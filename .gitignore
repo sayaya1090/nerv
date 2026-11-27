@@ -1,0 +1,22 @@
+# OS & Editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local AI agent workspace scratch & session logs
+.magi/
+.claude/
+.codex/
+SESSION_SUMMARY.md
+
+# NERV local runtime state & isolated worktrees
+.nerv/state/
+.nerv/cells/
+.nerv/logs/
+
+# Build & test artifacts
+/bin/
+/dist/
+coverage.out
+node_modules/
