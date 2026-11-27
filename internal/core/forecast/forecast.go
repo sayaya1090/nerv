@@ -25,22 +25,24 @@ const (
 	DefaultSimTrials    = 1000
 )
 
-// ETA holds the discriminated forecast details. P50/P85 are populated ONLY in StageEmpiricalDownhill.
+// ETA holds the discriminated forecast details (docs/CONTRACTS.md §5.3).
+// P50/P85 are populated ONLY in StageEmpiricalDownhill.
 type ETA struct {
-	Stage           Stage  `json:"stage"`
-	Method          string `json:"method,omitempty"`
-	MinTaskSamples  int    `json:"min_task_samples,omitempty"`
-	P50Minutes      *int   `json:"p50_minutes,omitempty"`
-	P85Minutes      *int   `json:"p85_minutes,omitempty"`
-	EvidenceSecured *bool  `json:"evidence_secured,omitempty"`
-	Note            string `json:"note"`
+	Stage              Stage  `json:"stage"`
+	Method             string `json:"method,omitempty"`
+	RequiredMinSamples int    `json:"required_min_samples,omitempty"`
+	ObservedMinSamples int    `json:"observed_min_samples,omitempty"`
+	P50Minutes         *int   `json:"p50_minutes,omitempty"`
+	P85Minutes         *int   `json:"p85_minutes,omitempty"`
+	EvidenceSecured    *bool  `json:"evidence_secured,omitempty"`
+	Note               string `json:"note"`
 }
 
 // View is the complete ForecastView returned to CLI and Web Console.
+// AtRisk is represented directly by HillPosition == caseflow.AtRisk without duplicate boolean fields.
 type View struct {
 	CaseID       string             `json:"case_id"`
 	HillPosition caseflow.HillState `json:"hill_position"`
-	AtRisk       bool               `json:"at_risk"`
 	GatesPassed  int                `json:"gates_passed"`
 	GatesTotal   int                `json:"gates_total"`
 	Appetite     caseflow.Appetite  `json:"appetite"`
@@ -67,7 +69,6 @@ func Compute(
 	v := View{
 		CaseID:       c.ID,
 		HillPosition: c.State,
-		AtRisk:       c.State == caseflow.AtRisk,
 		Appetite:     c.Appetite,
 	}
 
@@ -118,9 +119,10 @@ func Compute(
 			minSamples = 0
 		}
 		v.ETA = ETA{
-			Stage:          StageColdStart,
-			MinTaskSamples: minSamples,
-			Note:           "유사 태스크 완료 표본 5건 미만(콜드 스타트) — 예산 타이머 및 관문 진행도만 표시",
+			Stage:              StageColdStart,
+			RequiredMinSamples: MinEmpiricalSamples,
+			ObservedMinSamples: minSamples,
+			Note:               "유사 태스크 완료 표본 5건 미만(콜드 스타트) — 예산 타이머 및 관문 진행도만 표시",
 		}
 		return v
 	}
@@ -131,7 +133,6 @@ func Compute(
 	for trial := range DefaultSimTrials {
 		finishTime := make(map[string]float64, len(ratifiedPact.Tasks))
 		var criticalMax float64
-		// Pact tasks are assumed validated (acyclic); iterate until all resolved.
 		for len(finishTime) < len(ratifiedPact.Tasks) {
 			for _, t := range ratifiedPact.Tasks {
 				if _, done := finishTime[t.TaskID]; done {
@@ -180,12 +181,13 @@ func Compute(
 	p85 := int(math.Ceil(totals[int(float64(DefaultSimTrials)*0.85)-1]))
 
 	v.ETA = ETA{
-		Stage:          StageEmpiricalDownhill,
-		Method:         "monte_carlo_1000",
-		MinTaskSamples: minSamples,
-		P50Minutes:     &p50,
-		P85Minutes:     &p85,
-		Note:           "미완료 임계 경로 몬테카를로 1,000회 합성 시뮬레이션 기준",
+		Stage:              StageEmpiricalDownhill,
+		Method:             "monte_carlo_1000",
+		RequiredMinSamples: MinEmpiricalSamples,
+		ObservedMinSamples: minSamples,
+		P50Minutes:         &p50,
+		P85Minutes:         &p85,
+		Note:               "미완료 임계 경로 몬테카를로 1,000회 합성 시뮬레이션 기준",
 	}
 	return v
 }

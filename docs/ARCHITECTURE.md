@@ -69,8 +69,8 @@ flowchart TB
 
 ### 1.1 왜 전역 원장과 케이스 원장을 나누고 구역별로 분리하는가
 
-- **전역 상태 재생 보장**: `Seat` 배치, `Role Dossier` 변경(리플렉션·드림·관리자 수동 삭제 `dossier.pruned`), 공유 산출물 등재(`artifact.published`)는 개별 케이스가 끝난 뒤에도 살아남는 전역 상태입니다. 이를 케이스 원장에만 두면 전역 순서(`global_seq`)가 없어 상태를 결정론적으로 재구성할 수 없으므로 **전역 원장**과 **케이스 원장**을 분리합니다.
-- **원장 열람의 구역 격리**: 전역 원장을 `secure`와 `open` 두 파일로 물리 분리합니다. `open` 구역 프로세스나 열람자는 `ledger/open/global.jsonl`만 읽을 수 있으며, 혼합 케이스(`CASE-18` 등)의 원장은 `secure` 등급으로 보관하되 `open` 태스크에는 자기 태스크에 해당하는 투영 정보만 내려보냅니다.
+- **전역 상태 재생 보장**: `Seat` 배치, `Role Dossier` 변경(리플렉션·드림·관리자 수동 삭제 `dossier.pruned`), 공유 산출물 등재(`artifact.published`)는 개별 케이스가 끝난 뒤에도 살아남는 전역 상태입니다. 이를 케이스 원장에만 두면 전역 단조 순서(`stream: "global:secure" | "global:open"`의 `seq`)가 없어 상태를 결정론적으로 재구성할 수 없으므로 **전역 원장**과 **케이스 원장**을 분리합니다.
+- **원장 열람의 구역 격리**: 전역 원장을 `secure`와 `open` 두 파일로 물리 분리합니다. `open` 구역 프로세스나 열람자는 `ledger/open/global.jsonl`만 읽을 수 있으며, 교차 구역 열람 감사(`artifact.read`)와 혼합 케이스(`CASE-18` 등)의 케이스 원장은 `secure` 등급으로 보관하되 `open` 태스크에는 자기 태스크에 해당하는 투영 명세(`ProjectedTaskSpec`)만 내려보냅니다.
 
 ### 1.2 관리자 웹 콘솔 프레임워크 (`handbook` 기반 GWT 멀티모듈 + Go BFF)
 
@@ -122,38 +122,39 @@ stateDiagram-v2
         H_Down --> Integrating: 통합 재개 결정 시 복귀
     }
 
-    Downhill --> BlockedOnDecision: CONTEST / 예산 초과 / 재시도 소진 / 수축(Retire) 승인 대기
+    Downhill --> BlockedOnDecision: contest / budget_tripped / retries_exhausted / contract_retire / tainted_merge_approve 대기
     BlockedOnDecision --> H_Down: 내리막 중 결정 완료 (직전 세부 단계로 복귀)
-    BlockedOnDecision --> Closed: 관리자 케이스 중단(Aborted)
+    BlockedOnDecision --> Closed: 관리자 케이스 중단(aborted)
+    Integrating --> Closed: Loop 1 목표 지표 미달 시 자동 폐기(discarded — 원본 브랜치 무변경)
     Downhill --> Verified: 통합 재검증 통과 & 브랜치 반영 완료
     Verified --> Closed: 산출물 허브 등재 & 리플렉션 기록 완료
     Closed --> [*]
 ```
 
-*(비차단 결정 요청 — 예: 백엔드 조사는 계속하면서 마케터 배치나 공개본 반출을 미리 요청하는 경우 — 은 `Uphill` 상태를 유지한 채 `decision.requested` 이벤트만 발행하며, 해당 결정을 `depends_on`으로 둔 후속 태스크만 실행 대기합니다.)*
+*(비차단 결정 요청 — 예: 백엔드 조사는 계속하면서 마케터 배치(`dec_20261128_001`)나 공개본 반출(`dec_20261128_002`)을 미리 요청하는 경우 — 은 `Uphill` 상태를 유지한 채 `decision.requested`(`blocking_case: false`) 이벤트만 발행하며, 해당 결정을 `depends_on`으로 선언한 후속 태스크만 실행 대기합니다.)*
 
 ### 2.2 관리자 화면 구성 (상황판 + 결정 수신함)
 
-모든 결정 카드는 카드별 고유 선택지(`options[]`)와 전 카드 공통 제어 동작(`보류`, `케이스 중단`)을 분리해 일관된 조작을 제공합니다.
+모든 결정 카드는 9종 결정 유형(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`)별 고유 선택지(`options[]`)와 전 카드 공통 제어 동작(`defer`, `abort_case`)을 분리해 일관된 조작을 제공합니다.
 
 ```
 nerv / cases                                     ● 결정 대기 3건 · 진행 3건 · 정체 경보 1건
 ══════════════════════════════════════════════════════════════════════════════════════════
 [내가 결정해야 할 일 (Decision Inbox) — 3건]                      (공통 동작: [보류] [케이스 중단])
 ──────────────────────────────────────────────────────────────────────────────────────────
-1. [표준 직군 배치] CASE-18 신규 팀 요금제 출시 · Seat 'b2b-marketer' (프리셋: growth-marketer) 요청
+1. [표준 직군 배치 · dec_20261128_001] CASE-18 · Seat 'b2b-marketer' (프리셋: growth-marketer) 요청
    · 사유: 허브의 외부 조사본 'market/competitor-pricing@v2'와 공개 예정 기능 요약을 결합할 마케터 필요
    · 구성: Zone=open(사내코드 차단) | 하네스=agy(퍼블릭) | 초기 숙련도=초급(완료 0건)
    선택지: [1. 권장: b2b-marketer 배치 승인]  [2. 기존 리서처에게 겸임 지시]
 
-2. [산출물 반출 승인] CASE-18 'specs/team-plan-features@v1'(secure) → '@v1.public'(open) 게시 요청
-   · 목적: 반출 승인 후 'b2b-marketer'의 t3_launch_copy 태스크(depends_on: decision:dec_declass_12) 잠금 해제
-   · 스캐너: 시크릿·사내 도메인·절대경로·5줄 초과 코드 0건 통과
+2. [산출물 반출 승인 · dec_20261128_002] CASE-18 'specs/team-plan-features@v1'(secure) → '@v1.public'(open)
+   · 목적: 반출 승인 후 'b2b-marketer'의 t3_launch_copy_brief(depends_on: decision:dec_20261128_002) 잠금 해제
+   · 스캐너: 시크릿·사내 도메인·절대경로·5줄 초과 코드 0건 통과 (원본·공개본 SHA-256 고정)
    선택지: [1. 권장: 공개본 허브 게시 승인]  [2. 직접 마스킹 수정 후 게시]  [3. 반출 거절]
 
-3. [헌장 비준] CASE-11 주문 조회 p99 지연 개선 (기준 480ms → 목표 ≤200ms)
+3. [헌장 비준 · dec_20261128_003] CASE-11 주문 조회 p99 지연 개선 (기준 480ms → 목표 ≤200ms)
    · 담당 Seat: orders-api (프리셋: backend-dev · 완료 19건)
-   · 예측(Stage 2, 유사 표본 14건): P50 18분 ~ P85 32분 | 영향 반경: 공개 API 불변 · 즉시 git revert 가능
+   · 예측(Stage 2, 최소 관측 표본 14건 ≥ 기준 5건): P50 18분 ~ P85 32분 | 영향 반경: 공개 API 불변 · 즉시 git revert 가능
    선택지: [1. 권장: 배치 조회 전환만 실행]  [2. 복합 인덱스 추가 포함 실행]
 
 [진행 중인 케이스 (Active Cases)]
@@ -199,13 +200,15 @@ CASE-15  레거시 정산 배치 메모리 누수     ⚠ 오르막 정체 (At R
 | **직무 보관함 (`Role Dossier`) & 동료 피드백** | `secure` Seat나 `secure` 케이스에서 작성된 관리자 `correction_note` 및 동료 `handoff.rated.note`에는 `source_zone: "secure"`가 기록되며, 대상이 `open` Seat이면 **정량 등급(`useful` 등)만 전달되고 자유 텍스트 노트는 반출 승인 전까지 적재 차단** | `open` Seat의 Dossier는 `open` 실행에만 주입되므로 `secure` 코드 실행에 섞이지 않음 |
 | **실시간 조율 회기** | `secure` Seat와 `open` Seat의 동석 회의 원천 금지 | 반출 승인된 브리프와 검증된 허브 산출물로만 비동기 연결 |
 
-### 3.3 `tainted` 판정과 프롬프트 인젝션 격리 (`Extractor Quarantine`)
+### 3.3 `is_tainted` 판정과 프롬프트 인젝션 격리 (`Extractor Quarantine`)
 
 단순히 “셸 인자에 보간하지 않는다”는 규칙만으로는 외부 웹 문서 안에 숨은 프롬프트 인젝션 문장이 쓰기 권한을 가진 `secure` 코딩 에이전트를 조종하는 것을 막을 수 없습니다.
 
-1. **판정 기준과 전파 규칙**: 산출물 레코드는 불변 사실인 `origin_zone`(`open`|`secure`)과 `external_sourced`(`bool`)를 기록합니다. `external_sourced == true`이거나, 오염 해제 없이 오염된 입력을 읽은 태스크의 산출물은 **전파 규칙에 의해 오염 상태(`tainted = true`)를 상속**합니다.
-2. **쓰기 태스크 직접 주입 금지 (`Extractor Quarantine`)**: 파일 수정·셸 실행 권한이 있는 `secure` 구역 `Execute` 태스크는 자유 텍스트가 포함된 `tainted` 산출물을 직접 프롬프트 입력으로 받을 수 없습니다. 반드시 중간에 **도구·쓰기 권한이 전혀 없는 정형 추출 단계(`Consult` + 엄격한 JSON Schema: 숫자·열거형·검증된 식별자만 허용, 자유 산문 필드 금지)**를 거쳐 구조화 데이터로 정제하거나, 관리자가 원문을 확인해 `untaint_approved` 서명을 남긴 산출물만 소비할 수 있습니다.
-3. **병합 보호**: 만약 예외적으로 오염이 해제되지 않은 입력을 참조한 브랜치가 있다면 자동 병합은 영구 차단되며 관리자 수동 diff 승인을 요구합니다.
+1. **판정식과 전 입력 경로 전파 규칙**: 산출물과 태스크 출력은 불변 사실인 `origin_zone`(`open`|`secure`), `external_sourced`(`bool`), 오염 해제 영수증 `untainted_via`(`string | null`)를 기록하며, 런타임이 `is_tainted = (external_sourced || has_tainted_input) && untainted_via == null`로 판정합니다. 여기서 `has_tainted_input`은 생성 태스크의 **`derived_from`(정본 계보), `hub_inputs`, `local_inputs` 세 경로 모두**를 따라가며 하나라도 `is_tainted == true`이면 참이 됩니다.
+2. **쓰기 태스크 직접 주입 금지와 오염 해제(`untainted_via`)**: 파일 수정·셸 실행 권한이 있는 `secure` 구역 `cell_execute` 태스크는 `is_tainted == true`인 입력을 직접 받을 수 없습니다. 오염을 해제하는 합법적 경로는 두 가지뿐입니다:
+   - **`"strict_extract:<gate_receipt_id>"` (자동 정형 추출 격리)**: 도구·쓰기 권한이 전혀 없는 `mode: "consult_extract_only"` 태스크가 자유 산문 필드가 금지된 스키마 러너(`nerv-check-strict-extract`: 숫자·열거형·검증 식별자만 허용)를 통과하면 해당 출력에 `strict_extract` 영수증이 부여되어 `is_tainted = false`가 됩니다.
+   - **`"human_approval:<decision_id>"` (관리자 수동 검수)**: 관리자가 원문을 직접 확인하고 결정 수신함에서 `untaint_approve` 안건을 승인한 경우 부여됩니다.
+3. **병합 보호**: 만약 예외적으로 오염이 해제되지 않은 입력을 참조한 브랜치가 있다면 자동 병합은 차단되며, 결정 수신함의 `tainted_merge_approve` 수동 diff 승인을 거치지 않는 한 원본 브랜치에 반영할 수 없습니다.
 
 ---
 
@@ -226,20 +229,20 @@ LLM이 작성한 `Pact` 초안에 `sh -c "..."`나 임의 실행 파일 경로�
 
 ## 5. 8대 표준 직군 프리셋과 ‘리플렉션 + 드림’ 숙성 모델
 
-### 5.1 표준 직군 프리셋(`Archetype`)과 산출물 게시 권한
+### 5.1 표준 직군 프리셋(`Archetype`), 도구 권한(`tool_presets`), 산출물 게시 권한
 
-`Archetype`(직군 틀)과 `Seat`(배치된 담당 석)는 `1:N` 관계입니다. 각 직군은 게시할 수 있는 공유 산출물 네임스페이스 권한이 정해져 있어 역할 침범을 막습니다.
+`Archetype`(직군 틀)과 `Seat`(배치된 담당 석)는 `1:N` 관계입니다. 각 직군은 허용된 도구 프리셋(`tool_presets`: `repo-readonly`, `cell-write`, `web-research`, `browser-readonly` — 뒤의 2종은 `open` 구역 전용이며 `secure` 구역에서는 원천 차단)과 공유 산출물 네임스페이스 게시 권한이 고정되어 역할 침범을 막습니다.
 
-| 직군 ID (`Archetype`) | 기본 `Zone` | 게시 허용 허브 네임스페이스 | 기본 산출물 및 내장 검증 규칙 (`Playbook`) |
-|---|---|---|---|
-| `backend-dev` | `secure` | `services/<담당서비스>/**` | 서비스 코드 패치 · 단위/경합 테스트 · 벤치마크 비교 |
-| `frontend-dev` | `secure` | `ui/<담당모듈>/**` | UI 구현 · 접근성/레이아웃 검증 · 브라우저 테스트 |
-| `architect` | `secure` | `contracts/**`, `specs/**` | OpenAPI / Protobuf 계약 · `buf-breaking` / `oasdiff-breaking` 검증 |
-| `sre-ops` | `secure` | `ops/**`, `perf/**` | 장애 근본 원인 트레이스 · 재현 스크립트 · SLO 지표 변화 검증 |
-| `product-designer` | `secure` | `design/**`, `specs/**` | 화면 흐름·컴포넌트 상태 명세 · 카피 글자 수/반응형 제약 정의 |
-| `market-researcher` | `open` | `market/**` | 경쟁사·시장 조사 정형 JSON · **모든 수치에 접속 가능 출처 URL 필수** |
-| `growth-marketer` | `open` | `marketing/**` | 포지셔닝·랜딩 카피·전환 실험 가설 · **성공/가드레일 지표 및 출처 검증** |
-| `security-auditor` | `secure` | `security/**` | 권한·의존성·반출 위험 감사 리포트 · 재현/차단 증적 확인 |
+| 직군 ID (`Archetype`) | 기본 `Zone` | 기본 `tool_presets` | 게시 허용 허브 네임스페이스 | 기본 산출물 및 내장 검증 규칙 (`Playbook`) |
+|---|---|---|---|---|
+| `backend-dev` | `secure` | `repo-readonly`, `cell-write` | `services/<담당서비스>/**` | 서비스 코드 패치 · `go-test`/`gradle-test`/`cargo-test` · 벤치마크 비교 |
+| `frontend-dev` | `secure` | `repo-readonly`, `cell-write` | `ui/<담당모듈>/**` | UI 구현 · 접근성/레이아웃 검증 · `gradle-test`(`gwt-test` Playwright) |
+| `architect` | `secure` | `repo-readonly`, `cell-write` | `contracts/**`, `specs/**` | OpenAPI / Protobuf 계약 · `buf-breaking` / `oasdiff-breaking` 검증 |
+| `sre-ops` | `secure` | `repo-readonly`, `cell-write` | `ops/**`, `perf/**` | 장애 근본 원인 트레이스 · 재현 스크립트 · SLO 지표 변화 검증 |
+| `product-designer` | `secure` | `repo-readonly`, `cell-write` | `design/**`, `specs/**` | 화면 흐름·컴포넌트 상태 명세 · 카피 글자 수/반응형 제약 정의 |
+| `market-researcher` | `open` | `web-research`, `browser-readonly` | `market/**` | 경쟁사·시장 조사 정형 JSON · `nerv-check-json-schema` + `nerv-check-citations` |
+| `growth-marketer` | `open` | `web-research`, `browser-readonly` | `marketing/**` | 포지셔닝·랜딩 카피·실험 가설 · `nerv-check-json-schema` + `nerv-check-citations` |
+| `security-auditor` | `secure` | `repo-readonly` | `security/**` | 권한·의존성·반출 위험 감사 리포트 · 재현/차단 증적 확인 |
 
 ### 5.2 리플렉션(단기)과 드림(장기 공고화)의 구체적 예산·강등 규칙
 

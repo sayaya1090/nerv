@@ -35,9 +35,10 @@ func TestCaseHistoryResumeAndNonBlockingDecision(t *testing.T) {
 
 	// Non-blocking decision (e.g. pre-requesting marketer seat) MUST NOT stop Coordinating.
 	nonBlocking := caseflow.DecisionItem{
-		DecisionID:       "dec_prov_1",
+		DecisionID:       "dec_20261128_001",
+		RefID:            "sprop_20261128_001",
 		CaseID:           "CASE-18",
-		Kind:             "provision_seat",
+		Kind:             caseflow.KindProvisionSeat,
 		BlockingCase:     false,
 		Headline:         "b2b-marketer 배치 요청",
 		TriedAndEvidence: []string{"현재 등록된 마케터 Seat 없음"},
@@ -55,9 +56,9 @@ func TestCaseHistoryResumeAndNonBlockingDecision(t *testing.T) {
 		t.Fatalf("expected BlockedOnDecision on appetite exhaustion, got %s", st)
 	}
 	budgetDec := caseflow.DecisionItem{
-		DecisionID:       "dec_budget_1",
+		DecisionID:       "dec_20261128_099",
 		CaseID:           "CASE-18",
-		Kind:             "budget_tripped",
+		Kind:             caseflow.KindBudgetTripped,
 		BlockingCase:     true,
 		Headline:         "오르막 시간 예산 소진 연장 요청",
 		TriedAndEvidence: []string{"결제 API 스펙 조율 완료 직전"},
@@ -68,7 +69,7 @@ func TestCaseHistoryResumeAndNonBlockingDecision(t *testing.T) {
 	}
 
 	// Resolving restores shallow history -> Coordinating (not reset to Investigating!).
-	if err := c.ResolveDecision("dec_budget_1", "extend_20m", 20, 0); err != nil {
+	if err := c.ResolveDecision("dec_20261128_099", "extend_20m", 20, 0); err != nil {
 		t.Fatal(err)
 	}
 	if c.State != caseflow.Coordinating {
@@ -84,6 +85,25 @@ func TestZoneAndDossierInvariants(t *testing.T) {
 	}
 	if err := archetype.ValidateSeat(secSeat, pubProfile); !errors.Is(err, zone.ErrUnapprovedSecureProfile) {
 		t.Fatalf("expected ErrUnapprovedSecureProfile, got %v", err)
+	}
+
+	// Secure seat with web-research preset must be rejected even on an approved secure endpoint.
+	secProfile := zone.EndpointProfile{Name: "local-ollama", Zone: zone.Secure, ApprovedForSecure: true}
+	badPresetSeat := secSeat
+	badPresetSeat.ToolPresets = []archetype.ToolPreset{archetype.PresetWebResearch}
+	if err := archetype.ValidateSeat(badPresetSeat, secProfile); !errors.Is(err, archetype.ErrDisallowedToolPreset) {
+		t.Fatalf("expected ErrDisallowedToolPreset for web-research in secure zone, got %v", err)
+	}
+
+	// Taint clearance check: strict_extract and human_approval clear taint; empty string keeps taint.
+	if zone.IsTainted(false, true, "strict_extract:gate_01") {
+		t.Fatal("expected strict_extract receipt to clear taint")
+	}
+	if zone.IsTainted(true, false, "human_approval:dec_20261128_010") {
+		t.Fatal("expected human_approval receipt to clear taint")
+	}
+	if !zone.IsTainted(false, true, "") {
+		t.Fatal("expected tainted input without receipt to remain tainted")
 	}
 
 	// Open dossier must block secure-sourced correction text unless declassified.

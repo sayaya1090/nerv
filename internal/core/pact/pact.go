@@ -1,12 +1,17 @@
 package pact
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -30,9 +35,19 @@ func (tc TaskClass) Valid() bool {
 	}
 }
 
-const ModeConsultExtractOnly = "consult_extract_only"
+// TaskMode distinguishes read-only strict schema extraction from isolated Cell execution (docs/CONTRACTS.md §6.1).
+type TaskMode string
 
-// VerifyCmd binds a task check to an operator-allowlisted runner ID and safe relative cwd.
+const (
+	ModeConsultExtractOnly TaskMode = "consult_extract_only"
+	ModeCellExecute        TaskMode = "cell_execute"
+)
+
+func (m TaskMode) Valid() bool {
+	return m == ModeConsultExtractOnly || m == ModeCellExecute
+}
+
+// VerifyCmd binds a task check to an operator-allowlisted runner ID, safe relative cwd, and slot arguments.
 type VerifyCmd struct {
 	RunnerID string         `json:"runner_id"`
 	Cwd      string         `json:"cwd"`
@@ -52,25 +67,34 @@ type Budget struct {
 	MaxRetries int `json:"max_retries"`
 }
 
-// Task is one node in a Pact DAG.
+// DecisionNode declares an explicit manager decision dependency in a Pact DAG (docs/CONTRACTS.md §6.1).
+type DecisionNode struct {
+	DecisionID       string                `json:"decision_id"`
+	Kind             caseflow.DecisionKind `json:"kind"`
+	RefID            string                `json:"ref_id,omitempty"`
+	ZoneVisibility   zone.Zone             `json:"zone_visibility"`
+	UnlocksSeat      *string               `json:"unlocks_seat"`
+	UnlocksArtifacts []string              `json:"unlocks_artifacts"`
+}
+
+// Task is one node in a Pact DAG with uniform input/output field names across all tasks.
 type Task struct {
-	TaskID               string      `json:"task_id"`
-	TaskClass            TaskClass   `json:"task_class"`
-	Seat                 string      `json:"seat"`
-	Zone                 zone.Zone   `json:"zone"`
-	Mode                 string      `json:"mode,omitempty"`
-	PlaybookID           string      `json:"playbook_id,omitempty"`
-	Delegate             string      `json:"delegate"`
-	DependsOn            []string    `json:"depends_on"`
-	HubInputs            []string    `json:"hub_inputs,omitempty"`
-	PendingDeclassInputs []string    `json:"pending_declass_inputs,omitempty"`
-	LocalInputs          []string    `json:"local_inputs,omitempty"`
-	NonGoals             []string    `json:"non_goals"`
-	Outputs              []string    `json:"outputs,omitempty"`
-	PublishArtifacts     []string    `json:"publish_artifacts,omitempty"`
-	Handoff              HandoffSpec `json:"handoff"`
-	Budget               Budget      `json:"budget"`
-	VerifyCmds           []VerifyCmd `json:"verify_cmds"`
+	TaskID           string      `json:"task_id"`
+	TaskClass        TaskClass   `json:"task_class"`
+	Seat             string      `json:"seat"`
+	Zone             zone.Zone   `json:"zone"`
+	Mode             TaskMode    `json:"mode"`
+	PlaybookID       string      `json:"playbook_id,omitempty"`
+	Delegate         string      `json:"delegate"`
+	DependsOn        []string    `json:"depends_on"`
+	HubInputs        []string    `json:"hub_inputs"`
+	LocalInputs      []string    `json:"local_inputs"`
+	NonGoals         []string    `json:"non_goals"`
+	LocalOutputs     []string    `json:"local_outputs"`
+	PublishArtifacts []string    `json:"publish_artifacts"`
+	Handoff          HandoffSpec `json:"handoff"`
+	Budget           Budget      `json:"budget"`
+	VerifyCmds       []VerifyCmd `json:"verify_cmds"`
 }
 
 // OutcomeForecast summarizes expected blast radius and reversibility prior to execution.
@@ -90,27 +114,46 @@ type Pact struct {
 	CaseID          string          `json:"case_id"`
 	Zone            zone.Zone       `json:"zone"`
 	OutcomeForecast OutcomeForecast `json:"outcome_forecast"`
+	Decisions       []DecisionNode  `json:"decisions,omitempty"`
 	Tasks           []Task          `json:"tasks"`
 }
 
 // ProjectedTaskSpec is the redacted view handed to an open-zone Delegate so it never
-// sees secure task names, internal paths, or secure blast_radius entries.
+// sees secure task names, internal paths, or secure blast_radius entries (docs/CONTRACTS.md §6.2).
 type ProjectedTaskSpec struct {
-	PactID   string `json:"pact_id"`
-	Revision int    `json:"revision"`
-	CaseID   string `json:"case_id"`
-	Task     Task   `json:"task"`
+	SchemaVersion    int            `json:"schema_version"`
+	PactID           string         `json:"pact_id"`
+	PactSHA256       string         `json:"pact_sha256"`
+	Revision         int            `json:"revision"`
+	CaseID           string         `json:"case_id"`
+	ProjectedForZone zone.Zone      `json:"projected_for_zone"`
+	Decisions        []DecisionNode `json:"decisions"`
+	Task             Task           `json:"task"`
 }
 
 var (
 	ErrCycleDetected           = errors.New("cycle detected in pact task DAG")
 	ErrDisallowedRunner        = errors.New("verify_cmds runner_id is not in allowlist")
 	ErrUnsafeVerifyCwd         = errors.New("verify_cmds cwd escapes cell root")
-	ErrTaintedWriteTask        = errors.New("secure mutating task cannot consume tainted input directly; use consult_extract_only")
+	ErrInvalidSlotRef          = errors.New("verify_cmds slot reference is invalid or out of bounds")
+	ErrInvalidTaskMode         = errors.New("task mode must be consult_extract_only or cell_execute")
+	ErrUndeclaredDecision      = errors.New("task depends_on references an undeclared decision node")
+	ErrTaintedWriteTask        = errors.New("secure cell_execute task cannot consume tainted input without strict_extract clearance")
 	ErrArtifactNamespaceDenied = errors.New("seat is not permitted to publish declared artifact namespace")
 )
 
-// Validate checks schema invariants, runner allowlists, taint quarantine, seat namespace ownership,
+// ComputeSHA256 computes the canonical hex SHA-256 digest of p for pact.ratified integrity pinning.
+func ComputeSHA256(p Pact) (string, error) {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// Validate checks schema invariants, declared decision nodes, runner allowlists, $slot bindings,
+// full DAG taint propagation (including strict_extract clearance), seat namespace ownership,
 // and DAG acyclicity, returning the deterministic topological execution order of task IDs.
 func Validate(
 	p Pact,
@@ -128,6 +171,23 @@ func Validate(
 		return nil, errors.New("pact must contain at least one task")
 	}
 
+	decisionIndex := make(map[string]DecisionNode, len(p.Decisions))
+	for _, dn := range p.Decisions {
+		if !strings.HasPrefix(dn.DecisionID, "dec_") {
+			return nil, fmt.Errorf("decision node %q must use canonical prefix \"dec_\"", dn.DecisionID)
+		}
+		if !dn.Kind.Valid() {
+			return nil, fmt.Errorf("decision node %q has invalid kind %q", dn.DecisionID, dn.Kind)
+		}
+		if !dn.ZoneVisibility.Valid() {
+			return nil, fmt.Errorf("decision node %q has invalid zone_visibility %q", dn.DecisionID, dn.ZoneVisibility)
+		}
+		if _, dup := decisionIndex[dn.DecisionID]; dup {
+			return nil, fmt.Errorf("duplicate decision_id %q in pact.decisions", dn.DecisionID)
+		}
+		decisionIndex[dn.DecisionID] = dn
+	}
+
 	taskIndex := make(map[string]Task, len(p.Tasks))
 	for _, t := range p.Tasks {
 		if t.TaskID == "" {
@@ -138,6 +198,9 @@ func Validate(
 		}
 		if !t.TaskClass.Valid() {
 			return nil, fmt.Errorf("task %q has invalid task_class %q", t.TaskID, t.TaskClass)
+		}
+		if !t.Mode.Valid() {
+			return nil, fmt.Errorf("%w: task %q mode %q", ErrInvalidTaskMode, t.TaskID, t.Mode)
 		}
 		seat, ok := seats[t.Seat]
 		if !ok {
@@ -165,14 +228,8 @@ func Validate(
 			if !isSafeRelCwd(vc.Cwd) {
 				return nil, fmt.Errorf("%w: task %q cwd %q", ErrUnsafeVerifyCwd, t.TaskID, vc.Cwd)
 			}
-		}
-
-		// Extractor Quarantine: mutating secure tasks cannot directly ingest tainted hub inputs.
-		if t.Zone == zone.Secure && t.Mode != ModeConsultExtractOnly {
-			for _, inURI := range t.HubInputs {
-				if taintedArtifacts[inURI] {
-					return nil, fmt.Errorf("%w: task %q input %q", ErrTaintedWriteTask, t.TaskID, inURI)
-				}
+			if err := validateSlotArgs(vc.Args, t); err != nil {
+				return nil, fmt.Errorf("task %q runner %q: %w", t.TaskID, vc.RunnerID, err)
 			}
 		}
 
@@ -185,7 +242,7 @@ func Validate(
 		taskIndex[t.TaskID] = t
 	}
 
-	// Validate dependency edges (task:<id> or bare <id> for tasks, decision:<id> for external decisions)
+	// Validate dependency edges (task:<id> or bare <id> for tasks, decision:<id> for declared decisions)
 	// and compute topological order via Kahn's algorithm preserving declaration order.
 	inDegree := make(map[string]int, len(p.Tasks))
 	dependents := make(map[string][]string, len(p.Tasks))
@@ -194,9 +251,9 @@ func Validate(
 	}
 	for _, t := range p.Tasks {
 		for _, dep := range t.DependsOn {
-			if strings.HasPrefix(dep, "decision:") {
-				if len(strings.TrimPrefix(dep, "decision:")) == 0 {
-					return nil, fmt.Errorf("task %q has empty decision dependency", t.TaskID)
+			if decID, ok := strings.CutPrefix(dep, "decision:"); ok {
+				if _, exists := decisionIndex[decID]; !exists {
+					return nil, fmt.Errorf("%w: task %q references %q", ErrUndeclaredDecision, t.TaskID, dep)
 				}
 				continue
 			}
@@ -205,10 +262,8 @@ func Validate(
 			if !ok {
 				return nil, fmt.Errorf("task %q depends on unknown task %q", t.TaskID, dep)
 			}
-			// Cross-zone dependency check: an open task cannot depend directly on a secure task's raw output
-			// without a decision:<declass_id> gate.
 			if depTask.Zone == zone.Secure && t.Zone == zone.Open {
-				return nil, fmt.Errorf("open task %q cannot depend directly on secure task %q; depend on decision:<declass_id>", t.TaskID, depTaskID)
+				return nil, fmt.Errorf("open task %q cannot depend directly on secure task %q; depend on decision:<decision_id>", t.TaskID, depTaskID)
 			}
 			inDegree[t.TaskID]++
 			dependents[depTaskID] = append(dependents[depTaskID], t.TaskID)
@@ -237,12 +292,69 @@ func Validate(
 	if len(order) != len(p.Tasks) {
 		return nil, ErrCycleDetected
 	}
+
+	// Evaluate taint propagation in topological order across hub_inputs and local_inputs (docs/CONTRACTS.md §2):
+	// is_tainted = (external_sourced || has_tainted_input) && untainted_via == null
+	dynamicTaintedHub := make(map[string]bool, len(taintedArtifacts))
+	for k, v := range taintedArtifacts {
+		if v {
+			dynamicTaintedHub[k] = true
+		}
+	}
+	taintedLocal := make(map[string]bool)
+
+	for _, tid := range order {
+		t := taskIndex[tid]
+		hasTaintedInput := false
+		for _, inURI := range t.HubInputs {
+			if dynamicTaintedHub[inURI] {
+				hasTaintedInput = true
+				break
+			}
+		}
+		if !hasTaintedInput {
+			for _, loc := range t.LocalInputs {
+				if taintedLocal[loc] {
+					hasTaintedInput = true
+					break
+				}
+			}
+		}
+
+		if t.Zone == zone.Secure && t.Mode == ModeCellExecute && hasTaintedInput {
+			return nil, fmt.Errorf("%w: task %q", ErrTaintedWriteTask, t.TaskID)
+		}
+
+		var untaintedVia string
+		if t.Mode == ModeConsultExtractOnly && hasRunner(t, "nerv-check-strict-extract") {
+			untaintedVia = zone.UntaintStrictExtractPrefix + "planned_" + t.TaskID
+		}
+		outputTainted := zone.IsTainted(t.Zone == zone.Open, hasTaintedInput, untaintedVia)
+		if outputTainted {
+			for _, locOut := range t.LocalOutputs {
+				taintedLocal[locOut] = true
+			}
+			for _, pubOut := range t.PublishArtifacts {
+				dynamicTaintedHub[pubOut] = true
+			}
+		}
+	}
+
 	return order, nil
 }
 
 // ProjectForOpenTask builds a zone-safe projection for an open-zone task, stripping all secure
-// task definitions and secure dependencies from the wire payload.
+// task definitions, blast_radius entries, and secure-only decision nodes (docs/CONTRACTS.md §6.2).
 func ProjectForOpenTask(p Pact, taskID string) (ProjectedTaskSpec, error) {
+	digest, err := ComputeSHA256(p)
+	if err != nil {
+		return ProjectedTaskSpec{}, err
+	}
+	decMap := make(map[string]DecisionNode, len(p.Decisions))
+	for _, dn := range p.Decisions {
+		decMap[dn.DecisionID] = dn
+	}
+
 	for _, t := range p.Tasks {
 		if t.TaskID != taskID {
 			continue
@@ -250,24 +362,61 @@ func ProjectForOpenTask(p Pact, taskID string) (ProjectedTaskSpec, error) {
 		if t.Zone != zone.Open {
 			return ProjectedTaskSpec{}, fmt.Errorf("task %q is in zone %q, not open", taskID, t.Zone)
 		}
-		filteredDeps := make([]string, 0, len(t.DependsOn))
+		projDecisions := make([]DecisionNode, 0, len(t.DependsOn))
 		for _, d := range t.DependsOn {
-			if strings.HasPrefix(d, "decision:") {
-				filteredDeps = append(filteredDeps, d)
-				continue
+			if decID, ok := strings.CutPrefix(d, "decision:"); ok {
+				if dn, exists := decMap[decID]; exists && dn.ZoneVisibility == zone.Open {
+					projDecisions = append(projDecisions, dn)
+				}
 			}
-			filteredDeps = append(filteredDeps, d)
 		}
-		clone := t
-		clone.DependsOn = filteredDeps
 		return ProjectedTaskSpec{
-			PactID:   p.PactID,
-			Revision: p.Revision,
-			CaseID:   p.CaseID,
-			Task:     clone,
+			SchemaVersion:    p.SchemaVersion,
+			PactID:           p.PactID,
+			PactSHA256:       digest,
+			Revision:         p.Revision,
+			CaseID:           p.CaseID,
+			ProjectedForZone: zone.Open,
+			Decisions:        projDecisions,
+			Task:             t,
 		}, nil
 	}
 	return ProjectedTaskSpec{}, fmt.Errorf("task %q not found in pact %q", taskID, p.PactID)
+}
+
+func hasRunner(t Task, runnerID string) bool {
+	for _, vc := range t.VerifyCmds {
+		if vc.RunnerID == runnerID {
+			return true
+		}
+	}
+	return false
+}
+
+func validateSlotArgs(args map[string]any, t Task) error {
+	for k, raw := range args {
+		s, ok := raw.(string)
+		if !ok || !strings.HasPrefix(s, "$slot:") {
+			continue
+		}
+		expr := strings.TrimPrefix(s, "$slot:")
+		if idxStr, ok := strings.CutPrefix(expr, "local_output["); ok && strings.HasSuffix(idxStr, "]") {
+			idx, err := strconv.Atoi(strings.TrimSuffix(idxStr, "]"))
+			if err != nil || idx < 0 || idx >= len(t.LocalOutputs) {
+				return fmt.Errorf("%w: arg %q=%q (local_outputs len=%d)", ErrInvalidSlotRef, k, s, len(t.LocalOutputs))
+			}
+			continue
+		}
+		if idxStr, ok := strings.CutPrefix(expr, "publish_artifact["); ok && strings.HasSuffix(idxStr, "]") {
+			idx, err := strconv.Atoi(strings.TrimSuffix(idxStr, "]"))
+			if err != nil || idx < 0 || idx >= len(t.PublishArtifacts) {
+				return fmt.Errorf("%w: arg %q=%q (publish_artifacts len=%d)", ErrInvalidSlotRef, k, s, len(t.PublishArtifacts))
+			}
+			continue
+		}
+		return fmt.Errorf("%w: arg %q=%q", ErrInvalidSlotRef, k, s)
+	}
+	return nil
 }
 
 func isSafeRelCwd(cwd string) bool {

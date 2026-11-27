@@ -12,6 +12,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/forecast"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -189,7 +190,7 @@ func cmdStatus(dataDir string) int {
 
 	atRisk := 0
 	for _, r := range rows {
-		if r.Forecast.AtRisk {
+		if r.Forecast.HillPosition == caseflow.AtRisk {
 			atRisk++
 		}
 	}

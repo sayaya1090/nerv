@@ -3,6 +3,7 @@ package zone
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Zone represents a mandatory security boundary governing model endpoints,
@@ -27,6 +28,11 @@ type EndpointProfile struct {
 	BaseURL           string `json:"base_url"`
 	ApprovedForSecure bool   `json:"approved_for_secure"`
 }
+
+const (
+	UntaintStrictExtractPrefix = "strict_extract:"
+	UntaintHumanApprovalPrefix = "human_approval:"
+)
 
 var (
 	ErrInvalidZone             = errors.New("invalid security zone")
@@ -73,7 +79,6 @@ func CanFlowDirect(src, dst Zone) bool {
 
 // FilterNoteForTarget enforces No-Write-Down on free-text notes (such as handoff.rated.note
 // and decision.resolved.correction_note) entering a target Seat's RoleDossier.
-// Returns the permitted note text and whether the text was allowed through.
 func FilterNoteForTarget(sourceZone, targetZone Zone, declassified bool, note string) (string, bool) {
 	if CanFlowDirect(sourceZone, targetZone) || declassified {
 		return note, true
@@ -81,12 +86,26 @@ func FilterNoteForTarget(sourceZone, targetZone Zone, declassified bool, note st
 	return "", false
 }
 
-// IsTainted computes runtime taint status from immutable provenance facts.
-// An artifact or task context is tainted if it originated externally or has a tainted ancestor,
-// unless an explicit untaint approval (or strict numeric/enum schema extraction) cleared it.
-func IsTainted(externalSourced bool, hasTaintedAncestor bool, untaintApprovalID string) bool {
-	if untaintApprovalID != "" {
+// ValidUntaintedVia reports whether via is a recognized taint-clearance receipt
+// ("strict_extract:<gate_receipt_id>" or "human_approval:<decision_id>").
+func ValidUntaintedVia(via string) bool {
+	if rest, ok := strings.CutPrefix(via, UntaintStrictExtractPrefix); ok {
+		return strings.TrimSpace(rest) != ""
+	}
+	if rest, ok := strings.CutPrefix(via, UntaintHumanApprovalPrefix); ok {
+		return strings.TrimSpace(rest) != ""
+	}
+	return false
+}
+
+// IsTainted computes runtime taint status from immutable provenance facts (docs/CONTRACTS.md §2):
+//
+//	is_tainted = (external_sourced || has_tainted_input) && untainted_via == null
+//
+// where untainted_via must carry a valid strict_extract:<receipt> or human_approval:<decision> token.
+func IsTainted(externalSourced bool, hasTaintedInput bool, untaintedVia string) bool {
+	if ValidUntaintedVia(untaintedVia) {
 		return false
 	}
-	return externalSourced || hasTaintedAncestor
+	return externalSourced || hasTaintedInput
 }

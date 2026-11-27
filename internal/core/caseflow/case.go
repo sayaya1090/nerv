@@ -3,6 +3,7 @@ package caseflow
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -35,6 +36,33 @@ func (s HillState) IsUphill() bool {
 	}
 }
 
+// DecisionKind enumerates the 9 canonical manager decision categories (docs/CONTRACTS.md §1.2).
+type DecisionKind string
+
+const (
+	KindPactRatify          DecisionKind = "pact_ratify"
+	KindDeclassify          DecisionKind = "declassify"
+	KindProvisionSeat       DecisionKind = "provision_seat"
+	KindBudgetTripped       DecisionKind = "budget_tripped"
+	KindRetriesExhausted    DecisionKind = "retries_exhausted"
+	KindContest             DecisionKind = "contest"
+	KindContractRetire      DecisionKind = "contract_retire"
+	KindUntaintApprove      DecisionKind = "untaint_approve"
+	KindTaintedMergeApprove DecisionKind = "tainted_merge_approve"
+)
+
+// Valid reports whether k is one of the 9 canonical DecisionKind values.
+func (k DecisionKind) Valid() bool {
+	switch k {
+	case KindPactRatify, KindDeclassify, KindProvisionSeat,
+		KindBudgetTripped, KindRetriesExhausted, KindContest,
+		KindContractRetire, KindUntaintApprove, KindTaintedMergeApprove:
+		return true
+	default:
+		return false
+	}
+}
+
 // Appetite bounds time and cost before the circuit breaker stops autonomous work.
 type Appetite struct {
 	MaxMinutes   int     `json:"max_minutes"`
@@ -54,8 +82,9 @@ type DecisionOption struct {
 // DecisionItem is a structured card in the Manager Decision Inbox.
 type DecisionItem struct {
 	DecisionID       string           `json:"decision_id"`
+	RefID            string           `json:"ref_id,omitempty"`
 	CaseID           string           `json:"case_id"`
-	Kind             string           `json:"kind"`
+	Kind             DecisionKind     `json:"kind"`
 	BlockingCase     bool             `json:"blocking_case"`
 	Headline         string           `json:"headline"`
 	BlockingImpact   string           `json:"blocking_impact"`
@@ -67,10 +96,17 @@ type DecisionItem struct {
 	SelectedOption   string           `json:"selected_option,omitempty"`
 }
 
-// ValidateDecision ensures agents never escalate vague questions without evidence and options.
+// ValidateDecision ensures agents never escalate vague questions, invalid decision kinds,
+// or non-canonical decision_id prefixes.
 func ValidateDecision(d DecisionItem) error {
 	if d.DecisionID == "" || d.CaseID == "" {
 		return errors.New("decision_id and case_id are required")
+	}
+	if !strings.HasPrefix(d.DecisionID, "dec_") {
+		return fmt.Errorf("decision_id %q must use canonical prefix \"dec_\"", d.DecisionID)
+	}
+	if !d.Kind.Valid() {
+		return fmt.Errorf("invalid decision kind %q", d.Kind)
 	}
 	if d.Headline == "" {
 		return errors.New("headline is required")
@@ -134,6 +170,16 @@ func (c *Case) StartCoordinating() error {
 		return fmt.Errorf("cannot coordinate from state %s", c.State)
 	}
 	c.State = Coordinating
+	return nil
+}
+
+// DiscardIntegrating closes a Loop 1 case automatically when Integration Cell metrics miss target
+// (docs/ARCHITECTURE.md §2.1 Integrating --> Closed: resolution=discarded).
+func (c *Case) DiscardIntegrating() error {
+	if c.State != Integrating {
+		return fmt.Errorf("cannot discard case from state %s", c.State)
+	}
+	c.State = Closed
 	return nil
 }
 

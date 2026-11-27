@@ -2,20 +2,21 @@
 
 [↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [웹 콘솔 설계 →](WEB_UI.md)
 
-> **목표 스키마 명세 (2026-11-28).** 구역 분리형 2계층 원장, 허용목록 기반 `Pact`, 오염 전파(`tainted`), 직무 보관함(`Role Dossier`)의 정본 JSON 스키마입니다. [ARCHITECTURE.md](ARCHITECTURE.md)의 모든 상태명·제약과 1:1 대응합니다.
+> **목표 스키마 명세 (2026-11-28).** 구역 분리형 2계층 원장, 오염 해제 영수증(`untainted_via`), 결정 노드 선언형 `Pact` 및 `ProjectedTaskSpec`, 직무 보관함(`Role Dossier`)의 정본 JSON 스키마입니다. [ARCHITECTURE.md](ARCHITECTURE.md)의 모든 상태명·제약과 1:1 대응합니다.
 
 ---
 
 ## 1. 구역 분리형 2계층 이벤트 원장 (`Global` vs `Case`)
 
-케이스를 넘어 유지되는 전역 상태와 개별 케이스 진행 상태를 분리하고, 전역 원장은 보안 구역별로 물리 파일을 분리해 `open` 구역에서 `secure` 메타데이터가 재구성되는 것을 막습니다.
+케이스를 넘어 유지되는 전역 상태와 개별 케이스 진행 상태를 분리하고, 전역 원장은 보안 구역별로 물리 파일을 분리해 `open` 구역에서 `secure` 메타데이터가 재구성되는 것을 막습니다. 모든 원장 레코드는 동일한 엔벨로프 필드(`schema_version`, `stream`, `seq`, `type`, `zone`, `actor`, `ts`, `data`)를 사용하며, `seq`는 각 `stream` 안에서 `1`부터 단조 증가합니다.
 
-- **전역 `secure` 원장**: `<nerv-data>/ledger/secure/global.jsonl` (`global_seq` 단조 증가)
-- **전역 `open` 원장**: `<nerv-data>/ledger/open/global.jsonl` (`global_seq` 단조 증가)
-- **케이스 원장**: `<nerv-data>/cases/<caseId>/events.jsonl` (`case_seq` 단조 증가; 혼합 구역 케이스 원장은 `secure` 권한으로 보호하며 `open` 대의원에게는 투영된 태스크 입력만 전달)
+- **전역 `secure` 원장**: `<nerv-data>/ledger/secure/global.jsonl` (`stream: "global:secure"`, `seq` 단조 증가)
+- **전역 `open` 원장**: `<nerv-data>/ledger/open/global.jsonl` (`stream: "global:open"`, `seq` 단조 증가)
+- **케이스 원장**: `<nerv-data>/cases/<caseId>/events.jsonl` (`stream: "case:<caseId>"`, `seq` 단조 증가; 혼합 구역 케이스 원장은 `secure` 권한으로 보호하며 `open` 대의원에게는 §6.2의 투영 명세만 전달)
 
 ```json
 {
+  "schema_version": 1,
   "stream": "case:CASE-18",
   "seq": 14,
   "case_id": "CASE-18",
@@ -26,53 +27,62 @@
   "data": {
     "from": "investigating",
     "to": "coordinating",
-    "reason": "payments-api와 external-research 간 공개 기능 요약 반출 및 마케팅 병행 조율 시작"
+    "reason": "platform-architect와 saas-researcher 산출물 결합 및 공개 기능 요약 반출 조율 시작"
   }
 }
 ```
 
 ### 1.1 전역 원장(`global.jsonl`) 확정 사실 이벤트
 
-| 분류 | 이벤트 타입 | 기록 원장 및 핵심 페이로드 |
+| 분류 | 이벤트 타입 | 기록 원장 (`stream`) 및 핵심 페이로드 |
 |---|---|---|
-| **직군·숙련도** | `seat.proposed` | 해당 구역 원장 (`proposal_id`, `seat_id`, `archetype_id`, `case_id`) |
-| | `seat.provisioned` | 해당 구역 원장 (`seat_id`, `archetype_id`, `endpoint_profile`, `allowed_namespaces[]`) |
+| **직군·숙련도** | `seat.proposed` | 해당 구역 원장 (`proposal_id`, `decision_id`, `seat_id`, `archetype_id`, `case_id`) |
+| | `seat.provisioned` | 해당 구역 원장 (`seat_id`, `archetype_id`, `endpoint_profile`, `allowed_namespaces[]`, `tool_presets[]`) |
 | | `seat.retired` | 해당 구역 원장 (`seat_id`, `reason`) |
-| | `reflection.recorded` | 해당 Seat 구역 원장 (`seat_id`, `case_id`, `source_zone`, `episode`) — *상위 구역 출처 텍스트는 반출 승인 없이는 적재 불가* |
+| | `reflection.recorded` | 해당 Seat 구역 원장 (`seat_id`, `case_id`, `source_zone`, `declassified_from`, `episode`) — *상위 구역 출처 텍스트는 반출 영수증 없이는 적재 불가* |
 | | `dream.consolidated` | 해당 Seat 구역 원장 (`seat_id`, `prev_rev`, `new_rev`, `promoted_ids[]`, `superseded_ids[]`, `archived_ids[]`) |
 | | `dossier.pruned` | 해당 Seat 구역 원장 (`seat_id`, `removed_id`, `actor`: 관리자 수동 삭제 기록) |
-| **산출물·반출** | `artifact.published` | 산출물 `origin_zone` 원장 (`artifact_uri`, `version`, `sha256`, `external_sourced`, `derived_from[]`) |
-| | `artifact.declassified` | `secure` 원장에 반출 승인 영수증 기록 후, `open` 원장에 `@vN.public` 파생 산출물 등재 |
-| | `declass.rejected` | `secure` 원장 (`declass_id`, `reason`: 스캐너 차단 또는 관리자 거절) |
-| | `artifact.read` | 교차 구역(`open → secure`) 열람 감사 기록 (`artifact_uri`, `reader_seat`, `untainted_via`) |
-| | `artifact.stale_marked` | 해당 산출물 원장 (`artifact_uri`, `updated_upstream_uri`) |
+| **산출물·반출** | `artifact.published` | 산출물 `origin_zone` 원장 (`artifact_uri`, `version`, `sha256`, `external_sourced`, `untainted_via`, `derived_from[]`) |
+| | `artifact.declassified` | `secure` 원장에 반출 승인 영수증(`declass_id`, `decision_id`, `source_uri`, `source_sha256`, `target_public_uri`, `public_payload_sha256`, `approved_by`) 기록 후, `open` 원장에 `artifact.published`(`declassified_from_declass_id` 포함) 등재 |
+| | `artifact.declass_rejected` | `secure` 원장 (`declass_id`, `decision_id`, `source_uri`, `source_sha256`, `stage`: `scanner`\|`manager`, `reasons[]`) |
+| | `artifact.read` | **`secure` 전역 원장** (`artifact_uri`, `version`, `sha256`, `origin_zone`, `reader_seat`, `case_id`, `task_id`, `untainted_via`) — *`open → secure` 상향 열람 감사 시 내부 Seat 이름이 `open`에 노출되지 않도록 반드시 `secure` 원장에 기록* |
+| | `artifact.stale_marked` | 해당 산출물 원장 (`artifact_uri`, `version`, `updated_upstream_uri`) |
 
 ### 1.2 케이스 원장(`cases/<id>/events.jsonl`) 확정 사실 이벤트
 
-| 분류 | 이벤트 타입 | 핵심 페이로드 (`HillState` 열거값은 상태머신과 1:1 일치) |
+| 분류 | 이벤트 타입 | 핵심 페이로드 (`HillState` 및 `DecisionKind` 열거값은 코어·상태머신과 1:1 일치) |
 |---|---|---|
-| **케이스·언덕** | `case.opened` | `baseline`, `target`, `appetite`, `zone` (초기 상태 `triage`) |
+| **케이스·언덕** | `case.opened` | `goal`, `baseline`, `target`, `appetite`, `zone` (초기 상태 `triage`) |
 | | `evidence.recorded` | 오르막 재현 테스트·트레이스 확보 (`kind`, `artifact_ref`) |
 | | `hill.moved` | `from` / `to` ∈ `triage` \| `investigating` \| `at_risk` \| `coordinating` \| `pact_drafted` \| `crest_review` \| `cell_running` \| `gate_checking` \| `integrating` \| `blocked_on_decision` \| `verified` \| `closed` (복귀 시 `resume_target` 포함) |
 | | `case.closed` | `resolution` ∈ `verified` \| `discarded` \| `aborted` \| `rejected_in_triage`, `merge_commit_sha`, `measured_metrics` |
-| **관리자 결정** | `decision.requested` | `decision_id`, `blocking_case`(`bool`: 비차단 병렬 요청 여부), `kind` ∈ `pact_ratify` \| `declassify` \| `provision_seat` \| `budget_tripped` \| `contest` \| `contract_retire` |
+| **관리자 결정** | `decision.requested` | `decision_id`(`dec_*`), `ref_id`(연관 `sprop_*`/`decl_*` 선택), `blocking_case`(`bool`: `true`면 케이스 전체를 `blocked_on_decision`으로 정지, `false`면 진행 유지하고 의존 태스크만 대기), `kind` ∈ `pact_ratify` \| `declassify` \| `provision_seat` \| `budget_tripped` \| `retries_exhausted` \| `contest` \| `contract_retire` \| `untaint_approve` \| `tainted_merge_approve` |
 | | `decision.resolved` | `decision_id`, `selected_option` 또는 `system_action`(`defer`\|`abort_case`), `correction_note`, `source_zone` |
-| **실행·통합** | `pact.ratified` | `pact_id`, `schema_version`, `revision`, `approved_by` |
-| | `cell.completed` | `task_id`, `seat`, `task_class`, `delegate`, `duration_ms`, `tokens_used`, `interrupted`(`bool`) |
-| | `gate.evaluated` | `scope`(`task`\|`integration`), `passed`, `runner_results[]`, `verify_model_family`, `same_model_verified`(`bool`), `citations[]` |
+| **헌장·실행·통합** | `pact.drafted` | `pact_id`, `schema_version`, `revision`, `pact_sha256` |
+| | `pact.revised` | `pact_id`, `prev_revision`, `revision`, `prev_pact_sha256`, `pact_sha256`, `reason` |
+| | `pact.ratified` | `pact_id`, `schema_version`, `revision`, `pact_sha256`, `approved_by` (비준 시점 본문 해시 고정) |
+| | `cell.completed` | `task_id`, `seat`, `task_class`, `mode`, `delegate`, `model_family`, `duration_ms`, `tokens_used`, `untainted_via`, `interrupted`(`bool`) |
+| | `gate.evaluated` | `receipt_id`, `scope`(`task`\|`integration`), `task_id`, `passed`, `runner_results[]`, `producer_delegate`, `producer_model_family`, `verifier_delegate`, `verifier_model_family`, `same_model_verified`(`bool`), `citations[]` |
 | | `handoff.rated` | `from_seat`, `from_zone`, `to_seat`, `to_zone`, `score`(`useful`\|`incomplete`\|`contradictory`), `note` |
 
 ---
 
-## 2. 공유 산출물 허브 레코드 (`ArtifactRecord`)와 오염 판정
+## 2. 공유 산출물 허브 레코드 (`ArtifactRecord`)와 오염 판정식
 
-`tainted`를 정적 불변값과 혼동하지 않도록, 레코드에는 사실 속성(`origin_zone`, `external_sourced`, `untaint_approval_id`)만 기록하고 런타임이 `is_tainted = (external_sourced || has_tainted_ancestor) && untaint_approval_id == null`로 일관되게 판정합니다.
+`tainted`를 정적 불변값과 혼동하지 않도록 레코드에는 사실 속성(`origin_zone`, `external_sourced`, `untainted_via`)만 기록하고, 런타임이 아래 규칙으로 일관되게 판정합니다.
+
+- **오염 판정식**:
+  `is_tainted = (external_sourced || has_tainted_input) && untainted_via == null`
+- **입력 전파 범위(`has_tainted_input`)**: 산출물 또는 로컬 출력을 생성한 태스크가 참조한 **`derived_from`(정본 계보), `hub_inputs`(허브 입력), `local_inputs`(케이스 로컬 입력) 세 경로 중 하나라도 평가 시점에 `is_tainted == true`이면** `has_tainted_input = true`가 됩니다.
+- **유효 오염 해제 경로(`untainted_via`)**:
+  1. `"strict_extract:<gate_receipt_id>"`: 쓰기 권한이 없는 `mode: "consult_extract_only"` 태스크가 자유 산문 필드가 금지된 정형 스키마 러너(`nerv-check-strict-extract`)와 독립 검증을 통과한 경우 자동 부여됩니다. 따라서 정형 추출 출력(`scratch/extracted_seat_limits.json`)은 `is_tainted == false`가 되어 후속 `secure` 구현 태스크(`t1`, `t2`)를 오염시키지 않습니다.
+  2. `"human_approval:<decision_id>"`: 관리자가 원문을 직접 검토하고 `untaint_approve` 결정 카드를 승인한 경우 부여됩니다.
 
 ```json
 {
   "artifact_uri": "market/competitor-pricing",
   "version": 2,
-  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "sha256": "6a3f91c8d40e72b5a1983f4d7e1029bc84a651d20f7e38c91b42a560d8e71c34",
   "title": "국내외 협업 SaaS 4사 공개 팀 요금제 및 한도 비교표",
   "kind": "structured_json",
   "canonical": true,
@@ -82,13 +92,17 @@
   "source_case_id": "CASE-16",
   "origin_zone": "open",
   "external_sourced": true,
-  "untaint_approval_id": null,
+  "untainted_via": null,
   "derived_from": [],
   "stale": false,
   "gate_receipt": {
+    "receipt_id": "gate_20261127_041",
     "playbook_id": "market-researcher-v1",
-    "runners_passed": ["nerv-check-json-schema", "nerv-check-url-citations"],
-    "verified_by_delegate": "claude",
+    "runners_passed": ["nerv-check-json-schema", "nerv-check-citations"],
+    "producer_delegate": "agy",
+    "producer_model_family": "google-gemini",
+    "verifier_delegate": "claude",
+    "verifier_model_family": "anthropic-claude",
     "same_model_verified": false
   },
   "consumer_ratings": {
@@ -104,43 +118,48 @@
 
 ## 3. 표준 직군 배치 요청 (`SeatProposal`)과 직무 보관함 (`RoleDossier`)
 
-### 3.1 표준 직군 기반 Seat 배치 요청 (`Seat` : `Archetype` = N : 1)
+### 3.1 표준 직군 기반 신규 Seat 배치 요청 (`Seat` : `Archetype` = N : 1)
 
-`seat_id`는 조직 내 도메인 담당 이름(`b2b-marketer`, `orders-api`)이고, `archetype_id`는 8대 표준 직군 프리셋 이름입니다.
+`proposal_id`(`sprop_*`)는 배치 제안 자체의 식별자이며, 결정 수신함에 상정될 때 생성되는 결정 카드 식별자 `decision_id`(`dec_*`)와 명시적으로 연결됩니다. `Pact`의 `depends_on`은 언제나 `decision:<decision_id>` 이름공간만 참조합니다.
 
 ```json
 {
-  "proposal_id": "seat_prop_20261128_b2b_mkt",
+  "proposal_id": "sprop_20261128_001",
+  "decision_id": "dec_20261128_001",
   "case_id": "CASE-18",
   "seat_id": "b2b-marketer",
   "archetype_id": "growth-marketer",
   "gap_reason": "선행 케이스(CASE-16)에서 등재된 market/competitor-pricing@v2와 이번에 반출 요청한 specs/team-plan-features@v1.public을 결합해 팀 요금제 런칭 실험안을 작성할 전담 마케터 Seat가 없음",
   "allowed_namespaces": ["marketing/team-plan/**"],
+  "tool_presets": ["web-research", "browser-readonly"],
   "endpoint_profile": "public-gemini-agy",
   "delegate_preference": "agy",
   "zone": "open"
 }
 ```
 
-### 3.2 구역 출처가 검증되는 직무 보관함 (`RoleDossier`)
+### 3.2 구역 출처가 검증되는 숙련 Seat의 직무 보관함 (`RoleDossier`)
 
-`zone == "open"`인 Seat의 보관함에는 `source_zone == "open"`이거나 반출 승인(`declassified_from`)을 거친 노트만 기록될 수 있습니다(`secure` 소속 `product-designer`나 `frontend-dev`가 남긴 원문 코멘트는 반출 승인 없이는 점수 집계에만 반영되고 텍스트는 차단됨).
+위 §3.1의 `b2b-marketer`는 이제 막 배치를 요청한 초급 Seat(완료 0건)이므로, 아래 예시는 이미 6건의 조사를 완수한 기존 `open` 구역 Seat인 `saas-researcher`의 보관함입니다. `zone == "open"`인 Seat에는 `source_zone == "open"`이거나 반출 승인(`declassified_from`) 영수증이 있는 노트만 기록됩니다.
 
 ```json
 {
-  "seat_id": "b2b-marketer",
-  "archetype_id": "growth-marketer",
+  "seat_id": "saas-researcher",
+  "archetype_id": "market-researcher",
   "zone": "open",
   "dream_revision": 3,
   "budgets": {
     "max_active_tokens": 4096,
     "max_item_tokens": 256,
+    "max_episodic_buffer": 16,
+    "dream_trigger_episodes": 5,
     "stale_case_window": 10
   },
   "maturity": {
     "completed_cases": 6,
     "verified_artifacts": 8,
-    "useful_handoff_ratio": "7/8",
+    "useful_handoffs": 7,
+    "rated_handoffs": 8,
     "last_dream_at": "2026-11-28T06:45:00+09:00"
   },
   "standing_corrections": [
@@ -148,49 +167,68 @@
       "id": "corr_01",
       "pinned": true,
       "source_zone": "open",
-      "from_decision": "dec_20261128_012",
-      "rule": "개인용 무료 플랜 강조 대신 사내 코드 외부 유출 차단(보안 구역 분리)을 핵심 차별점으로 최상단에 배치할 것"
+      "declassified_from": {
+        "declass_id": "decl_20261125_004",
+        "origin_zone": "secure"
+      },
+      "from_decision": "dec_20261125_004",
+      "rule": "경쟁사 비교표 작성 시 비공개 엔터프라이즈 협의 요금제는 추정치를 적지 말고 반드시 unknown으로 표기할 것"
     }
   ],
   "semantic_principles": [
     {
       "id": "prin_02",
       "source_zone": "open",
-      "claim": "랜딩 카피 산출물 작성 시 헤드라인 28자·서브카피 60자 상한과 모바일 줄바꿈 기준을 함께 명시한다",
-      "applies_when": "웹 랜딩 페이지 노출용 카피 산출물 작성 시",
-      "excludes": "장문 포지셔닝 비교 메모",
-      "evidence_cases": ["CASE-12", "CASE-17"],
+      "claim": "SaaS 좌석당 단가 수집 시 연간 약정 할인가와 월간 정가를 분리된 수치 필드로 기록한다",
+      "applies_when": "B2B SaaS 요금제 비교 산출물 작성 시",
+      "excludes": "단순 기능 유무 체크리스트 조사",
+      "evidence_cases": ["CASE-12", "CASE-16"],
       "cases_since_last_cited": 1
     }
   ],
   "episodic_buffer": [
     {
       "episode_id": "ep_19",
-      "case_id": "CASE-17",
+      "case_id": "CASE-16",
       "source_zone": "open",
-      "lesson": "경쟁사 B사가 엔터프라이즈 요금제를 비공개 문의형으로 전환해 공개 가격 비교표에서 unknown 처리함",
-      "applies_when": "협업 SaaS 가격 비교 갱신 시",
+      "lesson": "경쟁사 B사가 2026년 11월 개편에서 감사 로그 내보내기를 팀 플랜 기본 제공으로 이동함",
+      "applies_when": "협업 SaaS 팀 플랜 기능 비교 갱신 시",
       "consolidated": false
     }
   ],
   "key_artifacts": [
-    "marketing/team-plan/launch-copy@v1"
+    "market/competitor-pricing@v2"
   ]
 }
 ```
 
 ---
 
-## 4. 표준 직군 내장 `Playbook` (`growth-marketer-v1`)
+## 4. 허용목록 러너 규격과 표준 직군 `Playbook` (`growth-marketer-v1`)
 
-검증식(`deterministic_runners`)은 임의 명령어가 아니라 허용목록 러너 ID와 인자 슬롯만 참조합니다.
+### 4.1 내장 검증 러너 허용목록 및 슬롯 바인딩 규약
+
+검증식(`deterministic_runners`, `verify_cmds`)은 임의의 파일 경로나 셸 문자열을 직접 받지 않고, 태스크에 선언된 입출력 슬롯 참조(`$slot:local_output[0]`, `$slot:publish_artifact[0]`)와 고정 옵션만 받습니다. 코디네이터는 `Verify Cell` 안에서 슬롯 참조를 실제 산출물 경로로 치환해 실행합니다.
+
+| `runner_id` | 허용 인자 키 | 검증 내용 |
+|---|---|---|
+| `nerv-check-json-schema` | `schema`, `input`(`$slot:*`) | 지정된 JSON Schema 초안 준수 여부 검사 |
+| `nerv-check-citations` | `input`(`$slot:*`) | 모든 수치·비교 주장에 허브 URI 또는 유효 출처 URL이 1:1 매핑되었는지 검사 |
+| `nerv-check-strict-extract` | `schema`, `input`(`$slot:*`) | 숫자·열거형·검증 식별자만 허용하고 자유 산문 필드가 없는지 검사(통과 시 `strict_extract` 오염 해제 영수증 발급) |
+| `go-test` | `pkg`, `race`(`bool`) | 지정 `cwd` 내 Go 단위·경합 테스트 실행 |
+| `gradle-test` | `module` | 지정 Gradle 서브모듈 `test` 태스크 실행 |
+| `cargo-test` | `package` | 지정 Rust 패키지 테스트 실행 |
+| `buf-lint` / `buf-breaking` | `against` | Protobuf 스키마 린트 및 하위호환 파괴 여부 검사 |
+| `oasdiff-breaking` | `base` | OpenAPI 명세의 기준 브랜치 대비 파괴적 변경 0건 검사 |
+
+### 4.2 `growth-marketer-v1` 플레이북 예시
 
 ```json
 {
   "playbook_id": "growth-marketer-v1",
   "archetype_id": "growth-marketer",
   "default_zone": "open",
-  "required_presets": ["web-research", "browser-readonly"],
+  "tool_presets": ["web-research", "browser-readonly"],
   "output_schema": "schemas/playbooks/marketing_experiment_brief.schema.json",
   "evidence_rules": [
     "참조한 공유 산출물 URI 또는 외부 공개 출처 URL을 모든 수치·비교 문장에 명시해야 함",
@@ -198,8 +236,21 @@
     "모든 카피·캠페인 제안에는 측정 가능한 1차 전환 지표와 기각 기준(guardrail metric)이 포함되어야 함"
   ],
   "deterministic_runners": [
-    { "runner_id": "nerv-check-json-schema", "cwd": ".", "args": { "schema": "schemas/playbooks/marketing_experiment_brief.schema.json", "input": "artifacts/out.json" } },
-    { "runner_id": "nerv-check-citations", "cwd": ".", "args": { "input": "artifacts/out.json" } }
+    {
+      "runner_id": "nerv-check-json-schema",
+      "cwd": ".",
+      "args": {
+        "schema": "schemas/playbooks/marketing_experiment_brief.schema.json",
+        "input": "$slot:publish_artifact[0]"
+      }
+    },
+    {
+      "runner_id": "nerv-check-citations",
+      "cwd": ".",
+      "args": {
+        "input": "$slot:publish_artifact[0]"
+      }
+    }
   ],
   "verify_rubric": [
     "Role Dossier의 standing_corrections(관리자 고정 교정 지침)와 충돌하는 문구가 없는가?",
@@ -222,7 +273,7 @@
   "kind": "pact_ratify",
   "blocking_case": true,
   "headline": "주문 조회 p99 지연 개선 헌장 비준 요청 (480ms → ≤200ms)",
-  "blocking_impact": "승인 전까지 orders-api 격리 Cell 구현(t1_batch_query) 대기",
+  "blocking_impact": "승인 전까지 케이스 전체가 blocked_on_decision 상태로 대기",
   "tried_and_evidence": [
     "실행 계획 분석 결과 orders_items 단건 루프 조회(N+1)가 전체 지연의 78%(374ms) 차지 확인",
     "읽기 전용 로컬 벤치마크에서 IN 배치 조회 전환 시 스키마 변경 없이 재현 쿼리 95ms 측정"
@@ -246,18 +297,25 @@
 }
 ```
 
-### 5.2 산출물 비식별 공개본 반출 요청 (`DeclassificationRequest`)
+### 5.2 해시 고정형 산출물 비식별 반출 요청 (`DeclassificationRequest`)
+
+원본 산출물 해시(`source_sha256`)와 반출할 공개 파생본 파일의 해시(`public_payload_sha256`)를 모두 요청서에 고정합니다. 관리자가 `decision_id`를 승인하는 시점에 두 해시 중 하나라도 바뀌어 있으면(TOCTOU 변조) 반출은 즉시 거절됩니다.
 
 ```json
 {
-  "declass_id": "dec_declass_12",
+  "declass_id": "decl_20261128_002",
+  "decision_id": "dec_20261128_002",
   "case_id": "CASE-18",
   "source_artifact": "specs/team-plan-features@v1",
+  "source_sha256": "3c7a89f120d4b6e8519a02c47f83d61be90425a7c1836d509e24b71a8f356c91",
   "target_public_uri": "specs/team-plan-features@v1.public",
   "from_zone": "secure",
   "to_zone": "open",
   "consumer_seats": ["b2b-marketer"],
-  "redacted_summary": "팀 요금제에서 사용자에게 공개되는 3가지 기능(팀 공유 보드, 감사 로그 내보내기, 역할별 승인 설정)의 사용자 관점 동작 요약. 내부 DB 테이블명 및 원가율 제외.",
+  "public_payload_path": "scratch/declass/team-plan-features.v1.public.md",
+  "public_payload_sha256": "81d4f07c29b5e631a4809c72e5b16d3f09a4782c61e53b90d472a81c5f603e28",
+  "public_content_preview": "팀 요금제 공개 기능 3종 요약:\n1. 팀 공유 보드 (최대 50명 동시 편집)\n2. 감사 로그 CSV 내보내기\n3. 역할별 반출 승인 권한 설정",
+  "redaction_notes": "내부 DB 테이블명(billing_ledger_v2) 및 엔터프라이즈 원가율 산식 제거 완료",
   "scanner_receipt": {
     "passed": true,
     "checked_rules": ["secret_tokens", "internal_domains", "abs_file_paths", "code_blocks_over_5_lines"],
@@ -269,13 +327,12 @@
 
 ### 5.3 우선순위 확정형 예측 상태 (`ForecastView`)
 
-`gates_total = 태스크 2개 + 통합 검증 1개 = 3`이며, 몬테카를로 1,000회 시뮬레이션 분포로 산출됩니다.
+`hill_position == "at_risk"` 자체가 오르막 정체 경보를 나타내므로 중복 불리언을 두지 않습니다. 표본 수는 최소 요구 임계값(`required_min_samples: 5`)과 미완료 태스크 중 실제 최소 관측 표본 수(`observed_min_samples`)를 분리해 표기합니다.
 
 ```json
 {
   "case_id": "CASE-11",
   "hill_position": "crest_review",
-  "at_risk": false,
   "gates_passed": 0,
   "gates_total": 3,
   "appetite": {
@@ -287,7 +344,8 @@
   "eta": {
     "stage": "empirical_downhill",
     "method": "monte_carlo_1000",
-    "min_task_samples": 14,
+    "required_min_samples": 5,
+    "observed_min_samples": 14,
     "p50_minutes": 18,
     "p85_minutes": 32,
     "note": "orders-api Seat의 patch_small 이력 14건 및 통합 검증 이력 합성 분포 기준"
@@ -297,13 +355,14 @@
 
 ---
 
-## 6. 결정 노드·오염 추출 격리·허용목록 러너가 반영된 `Pact` 정본
+## 6. 결정 노드 선언형 `Pact` 정본과 `open` 구역 투영 명세 (`ProjectedTaskSpec`)
 
-아래 `CASE-18`의 `Pact`는 모든 계약 제약을 만족합니다:
-1. `schema_version`과 `revision`을 명시합니다.
-2. OpenAPI 계약 게시(`contracts/billing-tier-api@v1`)는 게시 권한을 가진 `platform-architect`(`Archetype: architect`)가 수행하며, `external_sourced: true`인 경쟁사 가격표(`market/competitor-pricing@v2`)를 읽을 때는 쓰기 없는 정형 추출(`t0_extract_tier_limits`)을 거친 숫자 한도 값만 `secure` 구현으로 넘깁니다.
-3. `b2b-marketer`(`open`)의 `t3_launch_copy_brief`는 반출 승인 결정 노드(`decision:dec_declass_12`)와 직군 배치 결정 노드(`decision:dec_prov_b2b_mkt`)를 `depends_on`에 명시하여 타임라인 역전을 원천 방지하며, 실행 시에는 `secure` 태스크 정보가 제거된 **투영 명세(`t3` 단독 뷰)**만 전달받습니다.
-4. 모든 `verify_cmds`는 허용목록 `runner_id`와 명시적 `cwd`를 사용합니다.
+### 6.1 `CASE-18` 전체 `Pact` (`secure` 원장 보관 정본)
+
+아래 `Pact`는 모든 계약 제약을 만족합니다:
+1. `decisions[]` 배열에 태스크가 의존하는 모든 결정 노드(`dec_20261128_001`, `dec_20261128_002`)와 반출 승인이 잠금 해제하는 공개 산출물(`unlocks_artifacts`)을 명시적으로 선언합니다.
+2. 모든 태스크는 동일한 입출력 필드(`mode`, `hub_inputs`, `local_inputs`, `local_outputs`, `publish_artifacts`)를 사용합니다.
+3. `t0_extract_tier_limits`는 `mode: "consult_extract_only"` + `nerv-check-strict-extract`를 통과해 `untainted_via: "strict_extract:<receipt>"` 영수증을 받으므로, 이를 `local_inputs`로 읽는 `t1_billing_contract`와 후속 `t2_billing_impl`은 오염되지 않습니다.
 
 ```json
 {
@@ -319,6 +378,24 @@
     "compatibility": "backward_compatible",
     "rollback": "instant_git_revert"
   },
+  "decisions": [
+    {
+      "decision_id": "dec_20261128_001",
+      "kind": "provision_seat",
+      "ref_id": "sprop_20261128_001",
+      "zone_visibility": "open",
+      "unlocks_seat": "b2b-marketer",
+      "unlocks_artifacts": []
+    },
+    {
+      "decision_id": "dec_20261128_002",
+      "kind": "declassify",
+      "ref_id": "decl_20261128_002",
+      "zone_visibility": "open",
+      "unlocks_seat": null,
+      "unlocks_artifacts": ["specs/team-plan-features@v1.public"]
+    }
+  ],
   "tasks": [
     {
       "task_id": "t0_extract_tier_limits",
@@ -329,15 +406,24 @@
       "delegate": "agy",
       "depends_on": [],
       "hub_inputs": ["market/competitor-pricing@v2"],
+      "local_inputs": [],
       "non_goals": ["코드·스펙 파일 쓰기 금지 — 정형 숫자/열거형 한도 표만 추출"],
-      "outputs": ["scratch/extracted_seat_limits.json"],
+      "local_outputs": ["scratch/extracted_seat_limits.json"],
+      "publish_artifacts": [],
       "handoff": {
-        "answer_as": "자유 텍스트 필드가 없는 schemas/seat_limits_numeric.schema.json 준수 JSON",
-        "so_that": "외부 문서의 프롬프트 인젝션을 차단한 상태로 과금 스펙의 기본 좌석 수 상한 참고"
+        "answer_as": "자유 산문 필드가 없는 schemas/seat_limits_numeric.schema.json 준수 JSON",
+        "so_that": "외부 문서의 프롬프트 인젝션을 차단하고 strict_extract 오염 해제 영수증을 발급받아 과금 스펙에 전달"
       },
       "budget": { "max_minutes": 5, "max_tokens": 40000, "max_retries": 1 },
       "verify_cmds": [
-        { "runner_id": "nerv-check-strict-extract", "cwd": ".", "args": { "schema": "schemas/seat_limits_numeric.schema.json", "input": "scratch/extracted_seat_limits.json" } }
+        {
+          "runner_id": "nerv-check-strict-extract",
+          "cwd": ".",
+          "args": {
+            "schema": "schemas/seat_limits_numeric.schema.json",
+            "input": "$slot:local_output[0]"
+          }
+        }
       ]
     },
     {
@@ -345,11 +431,13 @@
       "task_class": "spec",
       "seat": "platform-architect",
       "zone": "secure",
+      "mode": "cell_execute",
       "delegate": "claude",
       "depends_on": ["task:t0_extract_tier_limits"],
       "hub_inputs": ["specs/team-plan-features@v1"],
       "local_inputs": ["scratch/extracted_seat_limits.json"],
       "non_goals": ["기존 개인 요금제 응답 필드 삭제·변경 금지"],
+      "local_outputs": [],
       "publish_artifacts": ["contracts/billing-tier-api@v1"],
       "handoff": {
         "answer_as": "하위호환 팀 요금제 OpenAPI 3.1 명세 파일",
@@ -365,10 +453,13 @@
       "task_class": "patch_small",
       "seat": "billing-api",
       "zone": "secure",
+      "mode": "cell_execute",
       "delegate": "codex",
       "depends_on": ["task:t1_billing_contract"],
       "hub_inputs": ["contracts/billing-tier-api@v1"],
+      "local_inputs": [],
       "non_goals": ["services/orders/** 수정 금지"],
+      "local_outputs": [],
       "publish_artifacts": [],
       "handoff": {
         "answer_as": "단위·경합 테스트를 통과한 Cell 브랜치 커밋",
@@ -384,12 +475,14 @@
       "task_class": "spec",
       "seat": "b2b-marketer",
       "zone": "open",
+      "mode": "cell_execute",
       "playbook_id": "growth-marketer-v1",
       "delegate": "agy",
-      "depends_on": ["decision:dec_prov_b2b_mkt", "decision:dec_declass_12"],
-      "hub_inputs": ["market/competitor-pricing@v2"],
-      "pending_declass_inputs": ["declass:dec_declass_12->specs/team-plan-features@v1.public"],
+      "depends_on": ["decision:dec_20261128_001", "decision:dec_20261128_002"],
+      "hub_inputs": ["market/competitor-pricing@v2", "specs/team-plan-features@v1.public"],
+      "local_inputs": [],
       "non_goals": ["미승인 사내 기능 추정 금지", "할인율 임의 확정 금지"],
+      "local_outputs": [],
       "publish_artifacts": ["marketing/team-plan/launch-copy@v1"],
       "handoff": {
         "answer_as": "타깃별 헤드라인·근거 출처·전환 실험 가설 3종 JSON",
@@ -397,10 +490,93 @@
       },
       "budget": { "max_minutes": 10, "max_tokens": 120000, "max_retries": 1 },
       "verify_cmds": [
-        { "runner_id": "nerv-check-json-schema", "cwd": ".", "args": { "schema": "schemas/playbooks/marketing_experiment_brief.schema.json", "input": "artifacts/out.json" } },
-        { "runner_id": "nerv-check-citations", "cwd": ".", "args": { "input": "artifacts/out.json" } }
+        {
+          "runner_id": "nerv-check-json-schema",
+          "cwd": ".",
+          "args": {
+            "schema": "schemas/playbooks/marketing_experiment_brief.schema.json",
+            "input": "$slot:publish_artifact[0]"
+          }
+        },
+        {
+          "runner_id": "nerv-check-citations",
+          "cwd": ".",
+          "args": {
+            "input": "$slot:publish_artifact[0]"
+          }
+        }
       ]
     }
   ]
+}
+```
+
+### 6.2 `open` 구역 대의원 전달용 투영 명세 (`ProjectedTaskSpec`)
+
+`b2b-marketer`(`open` 구역)가 `t3_launch_copy_brief`를 실행할 때 코디네이터가 실제로 전달하는 JSON입니다. `secure` 태스크(`t0`~`t2`), 사내 저장소 경로(`services/billing` 등 `blast_radius`), 비노출 결정 노드는 물리적으로 제거됩니다.
+
+```json
+{
+  "schema_version": 1,
+  "pact_id": "pact_20261128_team_plan_launch",
+  "pact_sha256": "9c1185a5c5e9fc54612808977ee8f548b2258d3167c210e589a304b2b3d17f42",
+  "revision": 1,
+  "case_id": "CASE-18",
+  "projected_for_zone": "open",
+  "decisions": [
+    {
+      "decision_id": "dec_20261128_001",
+      "kind": "provision_seat",
+      "ref_id": "sprop_20261128_001",
+      "zone_visibility": "open",
+      "unlocks_seat": "b2b-marketer",
+      "unlocks_artifacts": []
+    },
+    {
+      "decision_id": "dec_20261128_002",
+      "kind": "declassify",
+      "ref_id": "decl_20261128_002",
+      "zone_visibility": "open",
+      "unlocks_seat": null,
+      "unlocks_artifacts": ["specs/team-plan-features@v1.public"]
+    }
+  ],
+  "task": {
+    "task_id": "t3_launch_copy_brief",
+    "task_class": "spec",
+    "seat": "b2b-marketer",
+    "zone": "open",
+    "mode": "cell_execute",
+    "playbook_id": "growth-marketer-v1",
+    "delegate": "agy",
+    "depends_on": ["decision:dec_20261128_001", "decision:dec_20261128_002"],
+    "hub_inputs": ["market/competitor-pricing@v2", "specs/team-plan-features@v1.public"],
+    "local_inputs": [],
+    "non_goals": ["미승인 사내 기능 추정 금지", "할인율 임의 확정 금지"],
+    "local_outputs": [],
+    "publish_artifacts": ["marketing/team-plan/launch-copy@v1"],
+    "handoff": {
+      "answer_as": "타깃별 헤드라인·근거 출처·전환 실험 가설 3종 JSON",
+      "so_that": "관리자와 product-designer가 랜딩 실험 설계에 참조하기 위함"
+    },
+    "budget": { "max_minutes": 10, "max_tokens": 120000, "max_retries": 1 },
+    "verify_cmds": [
+      {
+        "runner_id": "nerv-check-json-schema",
+        "cwd": ".",
+        "args": {
+          "schema": "schemas/playbooks/marketing_experiment_brief.schema.json",
+          "input": "$slot:publish_artifact[0]"
+        }
+      },
+      {
+        "runner_id": "nerv-check-citations",
+        "cwd": ".",
+        "args": {
+          "input": "$slot:publish_artifact[0]"
+        }
+      }
+    ]
+  }
 }
 ```

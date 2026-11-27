@@ -41,14 +41,14 @@ func TestForecastPriorityAndMonteCarlo(t *testing.T) {
 
 	// 2. Priority 2: Fewer than 5 samples -> StageColdStart.
 	coldView := forecast.Compute(c, p, nil, nil, integ, 42)
-	if coldView.ETA.Stage != forecast.StageColdStart || coldView.ETA.P50Minutes != nil || coldView.GatesTotal != 3 {
-		t.Fatalf("expected cold_start with gates_total=3, got %+v", coldView)
+	if coldView.ETA.Stage != forecast.StageColdStart || coldView.ETA.P50Minutes != nil || coldView.GatesTotal != 3 || coldView.ETA.RequiredMinSamples != 5 || coldView.ETA.ObservedMinSamples != 0 {
+		t.Fatalf("expected cold_start with gates_total=3 and 0/5 samples, got %+v", coldView)
 	}
 
 	// 3. Priority 3: N >= 5 across critical path -> StageEmpiricalDownhill via Monte Carlo.
 	empView := forecast.Compute(c, p, nil, richHistory, integ, 42)
-	if empView.ETA.Stage != forecast.StageEmpiricalDownhill || empView.ETA.P50Minutes == nil || empView.ETA.P85Minutes == nil {
-		t.Fatalf("expected empirical_downhill with P50/P85, got %+v", empView)
+	if empView.ETA.Stage != forecast.StageEmpiricalDownhill || empView.ETA.P50Minutes == nil || empView.ETA.P85Minutes == nil || empView.ETA.ObservedMinSamples != 5 {
+		t.Fatalf("expected empirical_downhill with P50/P85 and observed_min_samples=5, got %+v", empView)
 	}
 	if *empView.ETA.P50Minutes > *empView.ETA.P85Minutes {
 		t.Fatalf("P50 (%d) cannot exceed P85 (%d)", *empView.ETA.P50Minutes, *empView.ETA.P85Minutes)

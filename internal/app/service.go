@@ -13,13 +13,12 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-// DefaultRunnerAllowlist returns NERV's built-in safe verification runner IDs.
+// DefaultRunnerAllowlist returns NERV's built-in safe verification runner IDs (docs/CONTRACTS.md §4.1).
 func DefaultRunnerAllowlist() map[string]bool {
 	return map[string]bool{
 		"nerv-check-json-schema":    true,
 		"nerv-check-citations":      true,
 		"nerv-check-strict-extract": true,
-		"nerv-check-url-citations":  true,
 		"go-test":                   true,
 		"gradle-test":               true,
 		"cargo-test":                true,
@@ -97,25 +96,34 @@ func (s *Service) OpenCase(ctx context.Context, id, goal string, z zone.Zone, ma
 }
 
 // RequestDeclassification runs the deterministic scanner first; if clean, queues a DecisionItem
-// in the Manager Decision Inbox; if dirty, records declass.rejected to the secure global ledger.
-func (s *Service) RequestDeclassification(ctx context.Context, caseID, declassID, sourceURI, summary string) (port.ScanReceipt, error) {
+// (decision_id = "dec_*", ref_id = "decl_*") in the Manager Decision Inbox; if dirty, records
+// artifact.declass_rejected to the secure global ledger.
+func (s *Service) RequestDeclassification(ctx context.Context, caseID, decisionID, sourceURI, summary string) (port.ScanReceipt, error) {
+	if !strings.HasPrefix(decisionID, "dec_") {
+		decisionID = "dec_" + decisionID
+	}
+	declassID := "decl_" + strings.TrimPrefix(decisionID, "dec_")
 	receipt := s.declass.Scan(summary)
 	if !receipt.Passed {
 		rejData, _ := json.Marshal(map[string]any{
-			"declass_id": declassID,
-			"findings":   receipt.Findings,
+			"declass_id":  declassID,
+			"decision_id": decisionID,
+			"source_uri":  sourceURI,
+			"stage":       "scanner",
+			"reasons":     receipt.Findings,
 		})
 		_, err := s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
-			Type: ledger.DeclassRejected, CaseID: caseID, Zone: zone.Secure,
+			Type: ledger.ArtifactDeclassRejected, CaseID: caseID, Zone: zone.Secure,
 			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: rejData,
 		})
 		return receipt, err
 	}
 
 	dec := caseflow.DecisionItem{
-		DecisionID:       declassID,
+		DecisionID:       decisionID,
+		RefID:            declassID,
 		CaseID:           caseID,
-		Kind:             "declassify",
+		Kind:             caseflow.KindDeclassify,
 		BlockingCase:     false,
 		Headline:         fmt.Sprintf("산출물 %s 비식별 공개본(.public) 반출 승인 요청", sourceURI),
 		BlockingImpact:   "반출 승인 전까지 open 구역 후속 태스크 대기",

@@ -144,6 +144,9 @@ func (s *Store) appendFile(path, stream string, forceZone zone.Zone, evs ...ledg
 	now := time.Now()
 	for _, ev := range evs {
 		lastSeq++
+		if ev.SchemaVersion == 0 {
+			ev.SchemaVersion = ledger.CurrentSchemaVersion
+		}
 		ev.Seq = lastSeq
 		ev.Stream = stream
 		if forceZone != "" {

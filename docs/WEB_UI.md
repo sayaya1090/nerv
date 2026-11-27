@@ -112,7 +112,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 | `__nerv_sse_cases` | `shell-ui` (`CaseStreamOwner`) | `cases-ui`, `inbox-ui` | 케이스 요약 목록 및 실시간 상태 전이(`case.state_changed`, `gate.passed`, `forecast.updated`) 스트림. |
 | `__nerv_sse_inbox` | `shell-ui` (`CaseStreamOwner`) | `shell-ui` 배지, `inbox-ui` | 미결 결정 카드 목록(`decision.requested`, `decision.resolved`) 및 긴급도 카운트. |
 | `__nerv_zone_context` | `shell-ui` (구역 전환기) | 전 화면 모듈 | 현재 열람 구역 모드(`secure` \| `open`)와 서버가 확인한 세션 열람 권한(`canReadSecure`). |
-| `__nerv_go` | `shell-ui` (`Router`) | 전 화면 모듈 | Clean URL 경로 이동(`go("/cases/CASE-18")`, `go("/inbox?focus=dec_declass_12")`). |
+| `__nerv_go` | `shell-ui` (`Router`) | 전 화면 모듈 | Clean URL 경로 이동(`go("/cases/CASE-18")`, `go("/inbox?focus=dec_20261128_002")`). |
 | `__nerv_labels` | `shell-ui` (`I18nStore`) | 전 화면 모듈 | 병합된 다국어/용어 사전 맵 재생. |
 
 ### 3.2 두 가지 필수 DOM 불변식 (`handbook` 실전 회귀 방지 규칙)
@@ -133,11 +133,11 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 
 ### 4.1 `inbox-ui` — 관리자 결정 수신함
 
-[CONTRACTS.md](CONTRACTS.md) 2절의 `decision_card` 스키마를 렌더링합니다.
+[CONTRACTS.md](CONTRACTS.md) §1.2·§5.1의 9종 결정 카드(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`)를 렌더링합니다.
 - **카드 종류별 전용 뷰**:
-  - `pact_ratify`: 영향 반경(`public_api_diff`, 롤백 방식), 허용목록 러너 목록, Stage 0/2 예측 배지, 선택지별 비교표를 함께 제시합니다.
-  - `provision_seat`: 요청된 `Archetype`, 대상 `Zone`, 연결할 `EndpointProfile` 검증 상태, 초기 권한 범위를 한눈에 보여주고 원클릭 승인합니다.
-  - `declassify` (`secure → open` 반출 심사): 결정론적 스캐너 통과 결과(`secrets_detected`, `internal_urls_detected` 등)와 공개 파생본(`@vN.public`) 전문을 나란히 보여주며, 관리자가 인라인 마스킹 편집 후 승인하거나 거절(`declass.rejected`)할 수 있습니다. **반출 후보 원문은 절대 `innerHTML`로 렌더링하지 않고 순수 텍스트 노드(`textContent`) 줄 단위 diff로만 표시합니다.**
+  - `pact_ratify`: 영향 반경(`blast_radius`, 롤백 방식), 고정된 `pact_sha256`, 선언된 결정 의존 노드(`decisions[]`), 허용목록 러너 목록, Stage 0/2 예측 배지를 함께 제시합니다.
+  - `provision_seat`: 요청된 `Archetype`, 대상 `Zone`, 허용 `tool_presets`, 연결할 `EndpointProfile` 검증 상태를 한눈에 보여주고 원클릭 승인합니다.
+  - `declassify` (`secure → open` 반출 심사): 원본 해시(`source_sha256`)와 공개 파생본 해시(`public_payload_sha256`), 스캐너 통과 영수증, 공개 파생본 전문(`public_content_preview`)을 나란히 보여주며, 관리자가 마스킹 수정 후 재해시·승인하거나 거절(`artifact.declass_rejected`)할 수 있습니다. **반출 후보 및 오염 해제 검토(`untaint_approve`) 원문은 절대 `innerHTML`로 렌더링하지 않고 순수 텍스트 노드(`textContent`) 줄 단위 diff로만 표시합니다.**
 - **조작 분리**: 카드 고유 선택지 버튼(`.nerv-decision-opt-<id>`)과 우측 상단 공통 제어 버튼(`.nerv-decision-btn-defer`, `.nerv-decision-btn-abort`)을 시각적·구조적으로 분리합니다.
 
 ### 4.2 `cases-ui` — 케이스 상황판 및 A3 상세 시트
@@ -157,8 +157,8 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 
 - **프로비저닝 탭**: 8대 표준 직군(`backend-dev` ~ `security-auditor`) 프리셋 카드에서 새 도메인 `Seat`(예: `payments-api`)를 생성하고 허용 허브 네임스페이스와 `EndpointProfile`을 바인딩합니다.
 - **`Role Dossier` 숙성·감사 탭**:
-  - 토큰 예산 게이지(`활성 토큰 / 4,096 토큰`)와 항목당 상한(`256 토큰`) 표시
-  - `standing_corrections`(관리자 고정 원칙), `learned_principles`(`applies_when` 조건 및 근거 케이스 링크 포함), 단기 리플렉션 에피소드 버퍼(최대 16건), 최근 **드림(Dream)** 공고화 가감 내역 열람
+  - 토큰 예산 게이지(`활성 토큰 / 4,096 토큰`), 항목당 상한(`256 토큰`), 에피소드 버퍼(`최대 16건`, 드림 트리거 `5건`) 표시
+  - `standing_corrections`(관리자 고정 원칙 및 `declassified_from` 출처 배지), `semantic_principles`(`applies_when` 조건 및 근거 케이스 링크 포함), 단기 리플렉션 에피소드 버퍼, 최근 **드림(Dream)** 공고화 가감 내역 열람
   - 잘못 학습된 원칙을 관리자가 즉시 삭제(`DELETE /api/seats/{seatId}/dossier/{entryId}` → 전역 원장에 `dossier.pruned` 기록)하거나 핀 고정(`pinned`) 토글
 
 ---

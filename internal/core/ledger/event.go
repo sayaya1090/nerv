@@ -7,22 +7,24 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
+const CurrentSchemaVersion = 1
+
 // Type names a persisted fact event in either a Global or Case JSONL ledger.
 type Type string
 
 // Global ledger fact event vocabulary (must match docs/CONTRACTS.md §1.1).
 const (
-	SeatProposed         Type = "seat.proposed"
-	SeatProvisioned      Type = "seat.provisioned"
-	SeatRetired          Type = "seat.retired"
-	ReflectionRecorded   Type = "reflection.recorded"
-	DreamConsolidated    Type = "dream.consolidated"
-	DossierPruned        Type = "dossier.pruned"
-	ArtifactPublished    Type = "artifact.published"
-	ArtifactDeclassified Type = "artifact.declassified"
-	DeclassRejected      Type = "declass.rejected"
-	ArtifactRead         Type = "artifact.read"
-	ArtifactStaleMarked  Type = "artifact.stale_marked"
+	SeatProposed            Type = "seat.proposed"
+	SeatProvisioned         Type = "seat.provisioned"
+	SeatRetired             Type = "seat.retired"
+	ReflectionRecorded      Type = "reflection.recorded"
+	DreamConsolidated       Type = "dream.consolidated"
+	DossierPruned           Type = "dossier.pruned"
+	ArtifactPublished       Type = "artifact.published"
+	ArtifactDeclassified    Type = "artifact.declassified"
+	ArtifactDeclassRejected Type = "artifact.declass_rejected"
+	ArtifactRead            Type = "artifact.read"
+	ArtifactStaleMarked     Type = "artifact.stale_marked"
 )
 
 // Case ledger fact event vocabulary (must match docs/CONTRACTS.md §1.2).
@@ -33,6 +35,8 @@ const (
 	CaseClosed        Type = "case.closed"
 	DecisionRequested Type = "decision.requested"
 	DecisionResolved  Type = "decision.resolved"
+	PactDrafted       Type = "pact.drafted"
+	PactRevised       Type = "pact.revised"
 	PactRatified      Type = "pact.ratified"
 	CellCompleted     Type = "cell.completed"
 	GateEvaluated     Type = "gate.evaluated"
@@ -44,7 +48,7 @@ func GlobalFactTypes() []Type {
 	return []Type{
 		SeatProposed, SeatProvisioned, SeatRetired,
 		ReflectionRecorded, DreamConsolidated, DossierPruned,
-		ArtifactPublished, ArtifactDeclassified, DeclassRejected,
+		ArtifactPublished, ArtifactDeclassified, ArtifactDeclassRejected,
 		ArtifactRead, ArtifactStaleMarked,
 	}
 }
@@ -54,7 +58,8 @@ func CaseFactTypes() []Type {
 	return []Type{
 		CaseOpened, EvidenceRecorded, HillMoved, CaseClosed,
 		DecisionRequested, DecisionResolved,
-		PactRatified, CellCompleted, GateEvaluated, HandoffRated,
+		PactDrafted, PactRevised, PactRatified,
+		CellCompleted, GateEvaluated, HandoffRated,
 	}
 }
 
@@ -66,12 +71,13 @@ type Actor struct {
 
 // Event is the common append-only JSONL envelope across global and case ledgers.
 type Event struct {
-	Stream string          `json:"stream"`
-	Seq    int64           `json:"seq"`
-	CaseID string          `json:"case_id,omitempty"`
-	Type   Type            `json:"type"`
-	Zone   zone.Zone       `json:"zone"`
-	Actor  Actor           `json:"actor"`
-	TS     time.Time       `json:"ts"`
-	Data   json.RawMessage `json:"data"`
+	SchemaVersion int             `json:"schema_version"`
+	Stream        string          `json:"stream"`
+	Seq           int64           `json:"seq"`
+	CaseID        string          `json:"case_id,omitempty"`
+	Type          Type            `json:"type"`
+	Zone          zone.Zone       `json:"zone"`
+	Actor         Actor           `json:"actor"`
+	TS            time.Time       `json:"ts"`
+	Data          json.RawMessage `json:"data"`
 }
