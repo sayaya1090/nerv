@@ -16,6 +16,7 @@ SESSION_SUMMARY.md
 .nerv/logs/
 
 # Build & test artifacts
+/nerv
 /bin/
 /dist/
 coverage.out

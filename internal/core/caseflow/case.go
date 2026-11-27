@@ -1,0 +1,257 @@
+package caseflow
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+// HillState enumerates the 12 canonical case lifecycle states (docs/CONTRACTS.md §1.2).
+type HillState string
+
+const (
+	Triage            HillState = "triage"
+	Investigating     HillState = "investigating"
+	AtRisk            HillState = "at_risk"
+	Coordinating      HillState = "coordinating"
+	PactDrafted       HillState = "pact_drafted"
+	CrestReview       HillState = "crest_review"
+	CellRunning       HillState = "cell_running"
+	GateChecking      HillState = "gate_checking"
+	Integrating       HillState = "integrating"
+	BlockedOnDecision HillState = "blocked_on_decision"
+	Verified          HillState = "verified"
+	Closed            HillState = "closed"
+)
+
+// IsUphill reports whether the case has not yet ratified a Pact.
+func (s HillState) IsUphill() bool {
+	switch s {
+	case Triage, Investigating, AtRisk, Coordinating, PactDrafted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Appetite bounds time and cost before the circuit breaker stops autonomous work.
+type Appetite struct {
+	MaxMinutes   int     `json:"max_minutes"`
+	SpentMinutes int     `json:"spent_minutes"`
+	MaxCostUSD   float64 `json:"max_cost_usd"`
+	SpentCostUSD float64 `json:"spent_cost_usd"`
+}
+
+// DecisionOption represents one actionable choice presented to the manager.
+type DecisionOption struct {
+	OptionID        string `json:"option_id"`
+	Label           string `json:"label"`
+	ExpectedOutcome string `json:"expected_outcome"`
+	Risk            string `json:"risk"`
+}
+
+// DecisionItem is a structured card in the Manager Decision Inbox.
+type DecisionItem struct {
+	DecisionID       string           `json:"decision_id"`
+	CaseID           string           `json:"case_id"`
+	Kind             string           `json:"kind"`
+	BlockingCase     bool             `json:"blocking_case"`
+	Headline         string           `json:"headline"`
+	BlockingImpact   string           `json:"blocking_impact"`
+	TriedAndEvidence []string         `json:"tried_and_evidence"`
+	Options          []DecisionOption `json:"options"`
+	SystemActions    []string         `json:"system_actions"`
+	Recommendation   string           `json:"recommendation"`
+	Resolved         bool             `json:"resolved"`
+	SelectedOption   string           `json:"selected_option,omitempty"`
+}
+
+// ValidateDecision ensures agents never escalate vague questions without evidence and options.
+func ValidateDecision(d DecisionItem) error {
+	if d.DecisionID == "" || d.CaseID == "" {
+		return errors.New("decision_id and case_id are required")
+	}
+	if d.Headline == "" {
+		return errors.New("headline is required")
+	}
+	if len(d.TriedAndEvidence) == 0 {
+		return errors.New("tried_and_evidence must contain at least one concrete observation")
+	}
+	if len(d.Options) == 0 {
+		return errors.New("options must contain at least one choice")
+	}
+	return nil
+}
+
+// Case holds the reconstructed state of a single problem-solving case.
+type Case struct {
+	ID              string                  `json:"case_id"`
+	Goal            string                  `json:"goal"`
+	Zone            zone.Zone               `json:"zone"`
+	State           HillState               `json:"state"`
+	ResumeTarget    HillState               `json:"resume_target,omitempty"`
+	EvidenceSecured bool                    `json:"evidence_secured"`
+	Appetite        Appetite                `json:"appetite"`
+	GatesPassed     int                     `json:"gates_passed"`
+	GatesTotal      int                     `json:"gates_total"`
+	Decisions       map[string]DecisionItem `json:"decisions"`
+}
+
+// New creates a Case in Triage state.
+func New(id, goal string, z zone.Zone, maxMinutes int, maxCostUSD float64) (*Case, error) {
+	if id == "" || goal == "" {
+		return nil, errors.New("case id and goal are required")
+	}
+	if !z.Valid() {
+		return nil, zone.ErrInvalidZone
+	}
+	if maxMinutes <= 0 || maxCostUSD <= 0 {
+		return nil, errors.New("appetite limits must be positive")
+	}
+	return &Case{
+		ID:        id,
+		Goal:      goal,
+		Zone:      z,
+		State:     Triage,
+		Appetite:  Appetite{MaxMinutes: maxMinutes, MaxCostUSD: maxCostUSD},
+		Decisions: make(map[string]DecisionItem),
+	}, nil
+}
+
+// Admit moves a Triage case into Uphill Investigating.
+func (c *Case) Admit() error {
+	if c.State != Triage {
+		return fmt.Errorf("cannot admit case in state %s", c.State)
+	}
+	c.State = Investigating
+	return nil
+}
+
+// StartCoordinating transitions Uphill investigation into multi-seat coordination.
+func (c *Case) StartCoordinating() error {
+	if c.State != Investigating && c.State != AtRisk {
+		return fmt.Errorf("cannot coordinate from state %s", c.State)
+	}
+	c.State = Coordinating
+	return nil
+}
+
+// RecordSpend updates spent time/cost and triggers either early AtRisk warning (50% without evidence)
+// or the 100% Appetite circuit breaker (BlockedOnDecision with shallow history preserved).
+func (c *Case) RecordSpend(addMinutes int, addCostUSD float64) HillState {
+	c.Appetite.SpentMinutes += addMinutes
+	c.Appetite.SpentCostUSD += addCostUSD
+
+	if c.State == Closed || c.State == Verified || c.State == BlockedOnDecision {
+		return c.State
+	}
+
+	exhausted := c.Appetite.SpentMinutes >= c.Appetite.MaxMinutes || c.Appetite.SpentCostUSD >= c.Appetite.MaxCostUSD
+	if exhausted {
+		c.ResumeTarget = c.resumePoint()
+		c.State = BlockedOnDecision
+		return c.State
+	}
+
+	halfTime := c.Appetite.SpentMinutes*2 >= c.Appetite.MaxMinutes
+	if c.State == Investigating && halfTime && !c.EvidenceSecured {
+		c.State = AtRisk
+	}
+	return c.State
+}
+
+// RecordEvidence marks reproduction/root-cause evidence found and clears AtRisk back to Investigating.
+func (c *Case) RecordEvidence() {
+	c.EvidenceSecured = true
+	if c.State == AtRisk {
+		c.State = Investigating
+	}
+}
+
+// RequestDecision adds a DecisionItem. Non-blocking decisions leave the active HillState running;
+// blocking decisions save ResumeTarget (shallow history) and move to BlockedOnDecision.
+func (c *Case) RequestDecision(d DecisionItem) error {
+	if len(d.SystemActions) == 0 {
+		d.SystemActions = []string{"defer", "abort_case"}
+	}
+	if err := ValidateDecision(d); err != nil {
+		return err
+	}
+	c.Decisions[d.DecisionID] = d
+	if d.BlockingCase && c.State != BlockedOnDecision && c.State != Closed {
+		c.ResumeTarget = c.resumePoint()
+		c.State = BlockedOnDecision
+	}
+	return nil
+}
+
+// ResolveDecision resolves a pending decision and restores the exact prior substate via ResumeTarget
+// when no other blocking decisions remain open.
+func (c *Case) ResolveDecision(decisionID, actionOrOption string, extendMinutes int, extendCostUSD float64) error {
+	d, ok := c.Decisions[decisionID]
+	if !ok {
+		return fmt.Errorf("unknown decision %q", decisionID)
+	}
+	if d.Resolved {
+		return fmt.Errorf("decision %q already resolved", decisionID)
+	}
+	if actionOrOption == "defer" {
+		return nil
+	}
+	if actionOrOption == "abort_case" {
+		d.Resolved = true
+		d.SelectedOption = "abort_case"
+		c.Decisions[decisionID] = d
+		c.State = Closed
+		return nil
+	}
+
+	validOpt := false
+	for _, opt := range d.Options {
+		if opt.OptionID == actionOrOption {
+			validOpt = true
+			break
+		}
+	}
+	if !validOpt {
+		return fmt.Errorf("unknown option %q for decision %q", actionOrOption, decisionID)
+	}
+
+	d.Resolved = true
+	d.SelectedOption = actionOrOption
+	c.Decisions[decisionID] = d
+
+	if extendMinutes > 0 {
+		c.Appetite.MaxMinutes += extendMinutes
+	}
+	if extendCostUSD > 0 {
+		c.Appetite.MaxCostUSD += extendCostUSD
+	}
+
+	if c.State == BlockedOnDecision && !c.hasOpenBlockingDecision() {
+		if c.ResumeTarget != "" {
+			c.State = c.ResumeTarget
+			c.ResumeTarget = ""
+		} else {
+			c.State = Investigating
+		}
+	}
+	return nil
+}
+
+func (c *Case) hasOpenBlockingDecision() bool {
+	for _, d := range c.Decisions {
+		if d.BlockingCase && !d.Resolved {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Case) resumePoint() HillState {
+	if c.State == AtRisk {
+		return Investigating
+	}
+	return c.State
+}
