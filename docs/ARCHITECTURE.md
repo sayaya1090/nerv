@@ -1,6 +1,6 @@
 # NERV — 아키텍처 명세
 
-[↑ 프로젝트 README](../README.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [웹 콘솔 설계 →](WEB_UI.md)
+[↑ 프로젝트 README](../README.md) · [핵심 유스케이스 →](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [런타임·CLI 운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
 
 > **목표 아키텍처 명세 (2026-11-28).** 본 문서는 구현 착수 전에 NERV(`nerv`)의 계층 구조, 전역/케이스 원장 분리, 상태머신, 예측 모델, 모델 엔드포인트 기반 보안 구역(`Zone`) 통제, `Cell` 병합 절차, 그리고 표준 직군 기반 리플렉션·드림 성장 모델을 정의합니다. 세부 JSON 스키마는 [CONTRACTS.md](CONTRACTS.md)에 있습니다.
 

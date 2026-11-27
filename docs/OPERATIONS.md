@@ -1,0 +1,111 @@
+# NERV — 런타임·CLI 운영 및 검증 가이드
+
+[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [← 핵심 유스케이스](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [웹 콘솔 설계 →](WEB_UI.md)
+
+> **실행 가능한 운영 기준서 (v0.1).** 본 문서는 `nerv` 단일 정적 바이너리의 디렉터리 구조, 설정 파일(`nerv.toml`), CLI 서브커맨드 규격, 격리 워크트리(`Cell`) 롤백 절차, 내장 검증 러너 및 신호 처리 동작을 설명합니다.
+
+---
+
+## 1. 빌드 및 테스트 검증 명령어
+
+외부 런타임 의존성 없이 Go 표준 도구체인(`Go 1.26+`)과 `git`만으로 빌드·검증합니다.
+
+```bash
+# 전체 정적 분석 + 레이스 디텍터 통합 테스트 (아키텍처 계층·어휘·문서 링크 검사 포함)
+make vet && make test-race
+
+# 정적 단일 바이너리 빌드 (./nerv 생성)
+make build
+```
+
+자동화 아키텍처 가드([arch_test.go](../internal/arch/arch_test.go))가 매 `go test` 실행 시 다음 세 가지를 강제합니다:
+1. `TestHexagonalLayering`: `internal/core`·`internal/port`의 외부 패키지 임포트 금지 및 `internal/app`의 `internal/adapter` 직접 참조 금지.
+2. `TestContractsEventVocabularyParity`: [CONTRACTS.md](CONTRACTS.md) §1.1·§1.2 이벤트 표와 `internal/core/ledger/event.go` 상수의 1:1 완전 일치.
+3. `TestDocumentationLinksAndUseCaseTestRefs`: 저장소 내 모든 마크다운 상대 링크 유효성 및 [USECASES.md](USECASES.md)가 인용한 `Test*` 함수의 실제 존재 여부 확인.
+
+---
+
+## 2. 런타임 상태 디렉터리 및 설정 파일 (`nerv.toml`)
+
+### 2.1 물리 파일 레이아웃 (`NERV_DATA_DIR`, 기본값 `.nerv/state`)
+
+```text
+<workspace>/
+├── nerv.toml                                 # 운영자 인가 엔드포인트 프로필 설정 (0600 권한)
+└── .nerv/
+    ├── state/                                # NERV_DATA_DIR 환경변수로 재지정 가능
+    │   ├── ledger/
+    │   │   ├── secure/global.jsonl           # secure Seat · 산출물 · 반출 영수증 · 열람 감사
+    │   │   └── open/global.jsonl             # open Seat · 외부 산출물 · 반출 승인된 .public 본
+    │   ├── dossiers/
+    │   │   ├── secure/<seatId>.json          # secure Seat 직무 보관함 스냅샷
+    │   │   └── open/<seatId>.json            # open Seat 직무 보관함 스냅샷
+    │   └── cases/
+    │       └── <caseId>/events.jsonl         # 개별 케이스 생명주기·결정·관문 영수증 원장
+    └── cells/                                # 일회용 격리 실행 디렉터리 (실행 후 자동 정리)
+        ├── open/<cellId>/                    # 저장소 미마운트 빈 스크래치 폴더
+        └── secure/{work,verify,integration}/ # 분리된 git worktree 디렉터리
+```
+
+### 2.2 `nerv.toml` 엔드포인트 프로필 규격
+
+`secure` 구역 Seat는 반드시 `zone = "secure"`이면서 `approved_for_secure = true`인 프로필에만 바인딩됩니다.
+
+```toml
+[endpoints.local-ollama]
+zone = "secure"
+base_url = "http://127.0.0.1:11434/v1"
+approved_for_secure = true
+
+[endpoints.vpc-vertex]
+zone = "secure"
+base_url = "https://asia-northeast3-aiplatform.googleapis.com"
+approved_for_secure = true
+
+[endpoints.public-cloud]
+zone = "open"
+base_url = "https://generativelanguage.googleapis.com"
+approved_for_secure = false
+```
+
+---
+
+## 3. `nerv` CLI 명령어 레퍼런스
+
+모든 명령어는 결정론적 종료 코드를 반환합니다: `0`(성공), `1`(검증 실패·보안 차단·런타임 오류), `2`(CLI 플래그/인자 오류).
+
+| 명령어 | 예시 | 동작 요약 |
+|---|---|---|
+| `nerv init` | `./nerv init` | `.nerv/state` 구역 분리 원장 디렉터리(`0700`)와 기본 `nerv.toml`(`0600`)을 초기화합니다. |
+| `nerv doctor` | `./nerv doctor` | 로컬 PATH에 설치된 4대 하네스(`magi`, `agy`, `claude`, `codex`)의 바이너리 경로, 버전, 기본 모델 계열을 실측 점검합니다. |
+| `nerv archetypes` | `./nerv archetypes` | 내장 8대 표준 직군 프리셋의 기본 구역, 플레이북 ID, 허용 도구(`tool_presets`), 허브 네임스페이스를 출력합니다. |
+| `nerv seat add` | `./nerv seat add -id billing-api -archetype backend-dev -delegate codex -ns "services/billing/**"` | N:1 명명 규칙·구역·네임스페이스 경계를 검증한 뒤 해당 구역 전역 원장에 `seat.provisioned`를 기록하고 초급 `RoleDossier`를 생성합니다. |
+| `nerv seats` | `./nerv seats -zone open` | 지정한 열람 구역(`secure` 또는 `open`)에서 볼 수 있는 활성 `Seat` 목록을 조회합니다(`open` 지정 시 `secure` Seat는 물리적으로 읽지 않음). |
+| `nerv case new` | `./nerv case new -id CASE-18 -goal "팀 요금제 출시" -zone secure -minutes 45 -cost 5.0` | 새 케이스를 생성하고 오르막 `investigating` 상태로 진입시킵니다. |
+| `nerv pact check` | `./nerv pact check -file pact.json` | `Pact` JSON 파일의 스키마 버전, 선언된 결정 노드(`decisions[]`), 러너 허용목록, `$slot` 바인딩, 오염 격리(`Extractor Quarantine`), DAG 무순환성 및 위상 실행 순서를 오프라인 검증합니다. |
+| `nerv declass` | `./nerv declass -case CASE-18 -id dec_20261128_002 -src specs/team@v1 -summary "..."` | 공개 요약본을 결정론적 스캐너로 먼저 검사합니다. 시크릿·내부 호스트·절대경로·5줄 초과 코드가 발견되면 즉시 종료 코드 `1`로 거절하고 `artifact.declass_rejected`를 남기며, 통과 시 결정 수신함에 상정합니다. |
+| `nerv decide` | `./nerv decide -case CASE-18 -id dec_20261128_002 -pick approve_public` | 대기 중인 결정 카드를 선택한 옵션 또는 공통 동작(`defer`, `abort_case`)으로 처리하고, 블로킹 상태였다면 얕은 히스토리(`resume_target`) 상태로 복귀시킵니다. |
+| `nerv hub` | `./nerv hub -zone open` | 지정 구역에서 접근 가능한 공유 산출물 허브(`Artifact Hub`) 목록과 실시간 오염(`TAINTED`) 판정 상태를 출력합니다. |
+| `nerv status` | `./nerv status` | 미결 결정 수신함(`Decision Inbox`) 카드 목록, 활성 케이스 언덕 상태, `AtRisk` 건수, 예산/ETA 현황판을 한 화면에 출력합니다. |
+
+---
+
+## 4. 프로세스 격리, 내장 검증 러너 및 즉시 롤백 절차
+
+### 4.1 프로세스 그룹 중단 (`Interrupt`) 및 읽기 전용 트리 감시
+- **고아 서브셸 방지 (`Setpgid: true`)**: `CLIDelegate`([cli.go](../internal/adapter/delegate/cli.go))는 모든 하네스 프로세스를 독립 프로세스 그룹으로 띄웁니다. 타임아웃·예산 초과·관리자 중단 시 단일 PID가 아니라 프로세스 그룹 전체(`-pgid`)에 `SIGTERM`을 보내고, 유예 시간(기본 `5초`) 내 종료하지 않으면 `-pgid` 전체에 `SIGKILL`을 전송해 백그라운드 자식 프로세스 잔류를 원천 차단합니다.
+- **읽기 전용 무결성 해시 (`TreeHash`)**: `Consult` 및 `Verify` 호출 전후에 작업 디렉터리 전체(파일 내용·퍼미션·심볼릭 링크)의 결정론적 SHA-256 해시를 대조합니다. 단 1바이트라도 변경되면 결과는 폐기되고 `ErrConsultMutatedTree` 오류를 반환합니다.
+
+### 4.2 내장 검증 러너(`nerv-check-*`) 판정 기준
+외부 바이너리 없이 코디네이터 프로세스 내부에서 즉시 실행되는 3종 정본 검사기입니다([executor.go](../internal/adapter/runner/executor.go)):
+- **`nerv-check-strict-extract`**: JSON 루트가 객체/배열인지 확인하고 모든 하위 값을 재귀 순회합니다. 숫자·불리언·`null` 외의 문자열 값은 공백·개행이 없는 64자 이내 식별자/열거형 토큰(`^[A-Za-z0-9_./:@-]{1,64}$`)만 허용합니다. 자연어 문장이나 프롬프트 인젝션 문자열이 하나라도 섞여 있으면 즉시 실패합니다.
+- **`nerv-check-json-schema`**: 유효한 비공백 JSON 객체 여부와 지정된 스키마 파일의 `required` 최상위 속성 존재 여부를 검증합니다.
+- **`nerv-check-citations`**: 산출물 내 `citations[]` 또는 `claims[]` 배열이 비어 있지 않으며, 모든 항목이 `https://` 공개 출처 URL 또는 `도메인/이름@vN` 형식의 공유 허브 산출물 주소를 인용하는지 검사합니다.
+
+### 4.3 통합 병합 커밋 즉시 롤백 (`instant_git_revert`)
+`Integration Cell`은 각 태스크 커밋을 `--no-ff`(Non-Fast-Forward) 머지 커밋으로 합친 뒤 전체 테스트 재통과 시에만 대상 브랜치 포인터를 전진시킵니다. 배포 후 이상 징후가 관측되면 케이스 종료 이벤트(`case.closed`)에 기록된 `merge_commit_sha` 하나로 즉시 되돌릴 수 있습니다:
+
+```bash
+# case.closed 이벤트에 기록된 통합 머지 커밋 SHA 확인 후 원자적 되돌리기
+git revert -m 1 <merge_commit_sha>
+```

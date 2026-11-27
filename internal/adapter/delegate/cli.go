@@ -1,0 +1,363 @@
+package delegate
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+var _ port.DelegateAdapter = (*CLIDelegate)(nil)
+
+var (
+	ErrConsultMutatedTree = errors.New("read-only Consult/Verify turn mutated files on disk")
+	ErrRunNotFound        = errors.New("active run_id not found")
+)
+
+// Config configures a native CLI harness adapter (magi, agy, claude, codex).
+type Config struct {
+	Harness             string               // "magi" | "agy" | "claude" | "codex"
+	BinaryOverride      string               // optional explicit executable path (used in tests or custom installs)
+	ModelFamilyOverride string               // optional model family override
+	Zone                zone.Zone            // optional bound security Zone validated during Probe
+	Endpoint            zone.EndpointProfile // optional bound EndpointProfile validated during Probe
+	InterruptGrace      time.Duration        // grace period between SIGTERM and SIGKILL (default 5s)
+}
+
+type activeProc struct {
+	pgid int
+	done chan struct{}
+}
+
+// CLIDelegate implements port.DelegateAdapter over native OS processes with process-group
+// signal isolation (`Setpgid: true`) and read-only tree-hash integrity checks.
+type CLIDelegate struct {
+	cfg   Config
+	mu    sync.Mutex
+	procs map[string]*activeProc
+}
+
+// NewCLIDelegate constructs a DelegateAdapter for one of the 4 supported harnesses.
+func NewCLIDelegate(cfg Config) *CLIDelegate {
+	if cfg.InterruptGrace <= 0 {
+		cfg.InterruptGrace = 5 * time.Second
+	}
+	return &CLIDelegate{
+		cfg:   cfg,
+		procs: make(map[string]*activeProc),
+	}
+}
+
+func (d *CLIDelegate) Name() string {
+	return d.cfg.Harness
+}
+
+func (d *CLIDelegate) ModelFamily() string {
+	if d.cfg.ModelFamilyOverride != "" {
+		return d.cfg.ModelFamilyOverride
+	}
+	return DefaultModelFamily(d.cfg.Harness)
+}
+
+func (d *CLIDelegate) binaryName() string {
+	if d.cfg.BinaryOverride != "" {
+		return d.cfg.BinaryOverride
+	}
+	return d.cfg.Harness
+}
+
+// Probe checks EndpointProfile Zone compatibility, binary availability, and CLI version responsiveness.
+func (d *CLIDelegate) Probe(ctx context.Context) (port.ProbeResult, error) {
+	res := port.ProbeResult{
+		Delegate:    d.cfg.Harness,
+		ModelFamily: d.ModelFamily(),
+	}
+	if d.cfg.Zone != "" {
+		if err := zone.ValidateSeatBinding(d.cfg.Zone, d.cfg.Endpoint); err != nil {
+			return res, err
+		}
+	}
+	binPath, err := exec.LookPath(d.binaryName())
+	if err != nil {
+		return res, err
+	}
+	res.BinaryPath = binPath
+
+	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	verFlag := "--version"
+	if d.cfg.Harness == "magi" {
+		verFlag = "-version"
+	}
+	cmd := exec.CommandContext(probeCtx, binPath, verFlag)
+	out, err := cmd.CombinedOutput()
+	if err != nil && d.cfg.Harness == "magi" {
+		cmd2 := exec.CommandContext(probeCtx, binPath, "--version")
+		out, err = cmd2.CombinedOutput()
+	}
+	line := firstNonEmptyLine(string(out))
+	if line == "" && err != nil {
+		return res, fmt.Errorf("probe %s failed: %w", d.cfg.Harness, err)
+	}
+	res.Version = line
+	res.Healthy = true
+	return res, nil
+}
+
+// Consult runs a strictly read-only turn and verifies via SHA-256 tree hashing that zero bytes changed in Workdir.
+func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	argv, err := BuildConsultArgs(d.cfg.Harness, req.Workdir, req.JSONSchema)
+	if err != nil {
+		return port.RunOutput{}, err
+	}
+	beforeHash, err := hashDirectory(req.Workdir)
+	if err != nil {
+		return port.RunOutput{}, fmt.Errorf("pre-consult tree hash: %w", err)
+	}
+	out, runErr := d.runProcess(ctx, req.RunID, req.Workdir, argv, req.Prompt)
+	afterHash, hashErr := hashDirectory(req.Workdir)
+	if hashErr != nil {
+		return out, fmt.Errorf("post-consult tree hash: %w", hashErr)
+	}
+	if beforeHash != afterHash {
+		return out, fmt.Errorf("%w: delegate %s modified %s", ErrConsultMutatedTree, d.cfg.Harness, req.Workdir)
+	}
+	return out, runErr
+}
+
+// Execute runs a Cell-scoped task turn, passing only ProjectedTaskSpec when req.Zone == open.
+func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	argv, err := BuildExecuteArgs(d.cfg.Harness, req.CellPath, req.MaxCostUSD, req.Task.Budget.MaxMinutes)
+	if err != nil {
+		return port.RunOutput{}, err
+	}
+	var stdinPayload []byte
+	if req.Zone == zone.Open && req.ProjectedSpec != nil {
+		stdinPayload, err = json.Marshal(req.ProjectedSpec)
+	} else {
+		stdinPayload, err = json.Marshal(req.Task)
+	}
+	if err != nil {
+		return port.RunOutput{}, err
+	}
+	return d.runProcess(ctx, req.RunID, req.CellPath, argv, string(stdinPayload))
+}
+
+// Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.
+func (d *CLIDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.RunOutput, error) {
+	argv, err := BuildVerifyArgs(d.cfg.Harness, req.VerifyCellPath, req.SchemaPath)
+	if err != nil {
+		return port.RunOutput{}, err
+	}
+	beforeHash, err := hashDirectory(req.VerifyCellPath)
+	if err != nil {
+		return port.RunOutput{}, fmt.Errorf("pre-verify tree hash: %w", err)
+	}
+	out, runErr := d.runProcess(ctx, req.RunID, req.VerifyCellPath, argv, req.Prompt)
+	afterHash, hashErr := hashDirectory(req.VerifyCellPath)
+	if hashErr != nil {
+		return out, fmt.Errorf("post-verify tree hash: %w", hashErr)
+	}
+	if beforeHash != afterHash {
+		return out, fmt.Errorf("%w: verifier %s modified %s", ErrConsultMutatedTree, d.cfg.Harness, req.VerifyCellPath)
+	}
+	if runErr != nil {
+		return out, runErr
+	}
+	var verdict port.VerifyVerdict
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out.Text)), &verdict); err != nil {
+		return out, fmt.Errorf("parse verifier JSON verdict: %w", err)
+	}
+	out.Verdict = &verdict
+	return out, nil
+}
+
+// Interrupt terminates the process group (-pgid) associated with runID via SIGTERM, escalating
+// to SIGKILL if the process group does not exit within InterruptGrace (ARCHITECTURE.md §6).
+func (d *CLIDelegate) Interrupt(ctx context.Context, runID string) error {
+	d.mu.Lock()
+	ap, ok := d.procs[runID]
+	d.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrRunNotFound, runID)
+	}
+
+	// Send SIGTERM to the entire process group (-pgid).
+	if err := syscall.Kill(-ap.pgid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+
+	timer := time.NewTimer(d.cfg.InterruptGrace)
+	defer timer.Stop()
+
+	select {
+	case <-ap.done:
+		return nil
+	case <-timer.C:
+		_ = syscall.Kill(-ap.pgid, syscall.SIGKILL)
+		<-ap.done
+		return nil
+	case <-ctx.Done():
+		_ = syscall.Kill(-ap.pgid, syscall.SIGKILL)
+		return ctx.Err()
+	}
+}
+
+func (d *CLIDelegate) runProcess(ctx context.Context, runID, workdir string, argv []string, stdinText string) (port.RunOutput, error) {
+	if err := AssertSafeArgs(argv); err != nil {
+		return port.RunOutput{}, err
+	}
+	binPath, err := exec.LookPath(d.binaryName())
+	if err != nil {
+		return port.RunOutput{}, err
+	}
+
+	start := time.Now()
+	cmd := exec.Command(binPath, argv...)
+	cmd.Dir = workdir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if stdinText != "" {
+		cmd.Stdin = strings.NewReader(stdinText)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Start(); err != nil {
+		return port.RunOutput{}, err
+	}
+
+	ap := &activeProc{
+		pgid: cmd.Process.Pid,
+		done: make(chan struct{}),
+	}
+	if runID != "" {
+		d.mu.Lock()
+		d.procs[runID] = ap
+		d.mu.Unlock()
+	}
+
+	// Tie context cancellation to process-group termination so orphaned subshells never leak.
+	stopWatch := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = syscall.Kill(-ap.pgid, syscall.SIGTERM)
+			select {
+			case <-ap.done:
+			case <-time.After(d.cfg.InterruptGrace):
+				_ = syscall.Kill(-ap.pgid, syscall.SIGKILL)
+			}
+		case <-stopWatch:
+		}
+	}()
+
+	waitErr := cmd.Wait()
+	close(stopWatch)
+	close(ap.done)
+	if runID != "" {
+		d.mu.Lock()
+		delete(d.procs, runID)
+		d.mu.Unlock()
+	}
+
+	dur := time.Since(start).Milliseconds()
+	out := port.RunOutput{
+		Text:        strings.TrimSpace(stdout.String()),
+		ModelFamily: d.ModelFamily(),
+		DurationMS:  dur,
+	}
+	if waitErr != nil {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		errMsg := strings.TrimSpace(stderr.String())
+		if errMsg != "" {
+			return out, fmt.Errorf("%s exited with error: %w (%s)", d.cfg.Harness, waitErr, errMsg)
+		}
+		return out, fmt.Errorf("%s exited with error: %w", d.cfg.Harness, waitErr)
+	}
+	return out, nil
+}
+
+func firstNonEmptyLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+func hashDirectory(dir string) (string, error) {
+	var rels []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Name() == ".git" {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		rels = append(rels, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	sort.Strings(rels)
+
+	h := sha256.New()
+	for _, rel := range rels {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		info, err := os.Lstat(full)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%s:%o\n", rel, info.Mode()&fs.ModePerm)
+		if info.Mode()&os.ModeSymlink != 0 {
+			link, err := os.Readlink(full)
+			if err != nil {
+				return "", err
+			}
+			fmt.Fprintf(h, "->%s\n", link)
+			continue
+		}
+		f, err := os.Open(full)
+		if err != nil {
+			return "", err
+		}
+		if _, err := io.Copy(h, f); err != nil {
+			f.Close()
+			return "", err
+		}
+		f.Close()
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}

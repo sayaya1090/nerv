@@ -1,0 +1,243 @@
+# NERV — 핵심 유스케이스 및 검증 추적표
+
+[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [런타임·CLI 운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
+
+> **문서-테스트 동기화 불변식.** 본 문서의 모든 유스케이스는 시퀀스 다이어그램(`mermaid`)과 실제 실행되는 자동화 테스트 함수를 1:1로 매핑합니다. `internal/arch/arch_test.go`의 `TestDocumentationLinksAndUseCaseTestRefs`가 본 문서에 기재된 `Test*` 함수의 실제 존재 여부와 링크 유효성을 매 빌드 자동 검사합니다.
+
+---
+
+## 0. 유스케이스 커버리지 매트릭스
+
+| UC ID | 유스케이스 명 | 핵심 계층 / 패키지 | 상태 | 대응 자동화 테스트 |
+|---|---|---|---|---|
+| **UC-01** | 표준 직군 기반 `Seat` 프로비저닝 및 구역·도구 권한 차단 | `core/archetype`, `core/zone`, `app.ProvisionSeat` | 구현됨 | `TestZoneAndDossierInvariants`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
+| **UC-02** | 오르막 50% `AtRisk` 경보, 100% 서킷 브레이커 및 얕은 히스토리 복귀 | `core/caseflow`, `core/forecast` | 구현됨 | `TestCaseHistoryResumeAndNonBlockingDecision`, `TestForecastPriorityAndMonteCarlo` |
+| **UC-03** | 외부 오염(`open`) 산출물의 `Extractor Quarantine` 정형 추출 및 오염 전파 차단 | `core/pact`, `adapter/runner`, `adapter/delegate` | 구현됨 | `TestValidatePactAndSecurityGuards`, `TestAllowlistRunnersAndSlotBinding`, `TestCLIDelegateProcessGroupInterruptAndReadOnlyGuard` |
+| **UC-04** | 해시 고정형(`SHA-256`) 비식별 공개 파생본(`@vN.public`) 반출 심사 및 TOCTOU 방어 | `adapter/declass`, `app.ApproveDeclassification` | 구현됨 | `TestDeclassificationScannerAndDelegateGuards`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
+| **UC-05** | 3종 격리실(`Work` → `Verify` → `Integration Cell`) 위상 병합·재검증 및 실패 시 무오염 롤백 | `adapter/cell`, `app.ExecutePact` | 구현됨 | `TestGitWorktreeCellsAndOpenZoneIsolation`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
+| **UC-06** | 구역 격리형 리플렉션(`Reflection`) 적재 및 드림(`Dream`) 기억 공고화·가지치기 | `core/dossier`, `adapter/store/jsonl` | 구현됨 | `TestZoneAndDossierInvariants`, `TestJSONLStoreConcurrentAppendAndZoneIsolation` |
+
+---
+
+## UC-01: 표준 직군(`Archetype`) 기반 `Seat` 프로비저닝 및 보안 차단
+
+### 목적과 사전 조건
+- **목적**: 에이전트가 임의 직군을 발명하지 못하도록 내장 8대 표준 직군(`backend-dev` ~ `security-auditor`)으로부터 도메인 전담 `Seat`(`N:1`)를 배치하되, 잘못된 모델 엔드포인트나 외부 웹 도구가 `secure` 구역에 연결되는 것을 기동 전에 차단합니다.
+- **사전 조건**: 운영자가 `nerv.toml` 또는 실행 구성에 `EndpointProfile`(`approved_for_secure`)을 등록한 상태입니다.
+
+### 실행 시퀀스
+
+```mermaid
+sequenceDiagram
+    actor Manager as 관리자 (CLI / 콘솔)
+    participant Svc as app.Service
+    participant Arch as core/archetype & zone
+    participant Ledger as jsonl.Store (global.jsonl)
+    participant Dossier as DossierStore
+
+    Manager->>Svc: ProvisionSeat(seat, endpointProfile)
+    Svc->>Arch: ValidateSeat(seat, endpointProfile)
+    Arch->>Arch: 1) seat_id != archetype_id (N:1 도메인 명명 검사)
+    Arch->>Arch: 2) ValidateSeatBinding (secure면 approved_for_secure 필수)
+    Arch->>Arch: 3) ToolPreset.AllowedInZone (secure에서 web-research 차단)
+    Arch->>Arch: 4) AllowedNamespaces ⊆ Archetype 접두사 검사
+    alt 검증 실패
+        Arch-->>Svc: ErrUnapprovedSecureProfile / ErrDisallowedToolPreset / ErrNamespaceOutOfBounds
+        Svc-->>Manager: 프로비저닝 즉시 거절 (원장 기록 없음)
+    else 검증 통과
+        Svc->>Ledger: AppendGlobal(seat.Zone, "seat.provisioned")
+        Svc->>Dossier: SaveDossier(초급 빈 RoleDossier, 토큰 상한 4096/256 설정)
+        Svc-->>Manager: 배치 완료
+    end
+```
+
+### 검증 테스트
+- `TestZoneAndDossierInvariants` ([case_test.go](../internal/core/caseflow/case_test.go)): 퍼블릭 엔드포인트의 `secure` 바인딩 거절(`ErrUnapprovedSecureProfile`) 및 `secure` Seat에 `web-research` 프리셋 부여 시 `ErrDisallowedToolPreset` 거절 검증.
+
+---
+
+## UC-02: 오르막 정체 경보(`AtRisk`), 서킷 브레이커 및 얕은 히스토리 복귀
+
+### 목적과 사전 조건
+- **목적**: 원인 미규명 상태에서 예산을 태우는 작업을 50% 지점에서 조기 감지(`at_risk`)하고, 100% 도달 시 멈춘 뒤 관리자 연장 결정이 나면 직전 세부 단계(`investigating` 또는 `coordinating`)로 정확히 복귀합니다. 또한 비차단 병렬 결정(`blocking_case: false`)은 진행 중인 조율을 멈추지 않습니다.
+
+### 실행 시퀀스
+
+```mermaid
+sequenceDiagram
+    participant Coord as 코디네이터
+    participant Case as caseflow.Case
+    participant Forecast as forecast.Compute
+    actor Manager as 관리자
+
+    Coord->>Case: RecordSpend(시간 50% 경과, evidence_secured=false)
+    Case-->>Coord: HillState = at_risk
+    Coord->>Forecast: Compute(case, pact=nil)
+    Forecast-->>Manager: Stage 1 (uphill_exploring, hill_position="at_risk", 가짜 시간 ETA 숨김)
+    Coord->>Case: RecordEvidence() + StartCoordinating()
+    Case-->>Coord: HillState = coordinating
+    Coord->>Case: RequestDecision(kind=provision_seat, blocking_case=false)
+    Note right of Case: 비차단 안건이므로 coordinating 상태 유지
+    Coord->>Case: RecordSpend(예산 100% 도달)
+    Case-->>Coord: ResumeTarget = coordinating, HillState = blocked_on_decision
+    Manager->>Case: ResolveDecision(dec_id, "extend_20m", +20m)
+    Case-->>Coord: HillState = coordinating (얕은 히스토리 복귀)
+```
+
+### 검증 테스트
+- `TestCaseHistoryResumeAndNonBlockingDecision` ([case_test.go](../internal/core/caseflow/case_test.go))
+- `TestForecastPriorityAndMonteCarlo` ([forecast_test.go](../internal/core/forecast/forecast_test.go)): Stage 1(`uphill_exploring`) > Stage 0(`cold_start`, 표본 5건 미만) > Stage 2(`empirical_downhill`, 1,000회 몬테카를로 `P50/P85`) 엄격 우선순위 검증.
+
+---
+
+## UC-03: 외부 오염 산출물(`open`)의 `Extractor Quarantine` 정형 추출 및 오염 전파 차단
+
+### 목적과 사전 조건
+- **목적**: 외부 웹에서 수집된 `open` 산출물(`market/competitor-pricing@v2`, `is_tainted == true`) 안에 숨은 프롬프트 인젝션 문장이 쓰기 권한을 가진 `secure` 코딩 대의원을 조종하지 못하도록 격리합니다.
+
+### 실행 시퀀스
+
+```mermaid
+sequenceDiagram
+    participant PactVal as pact.Validate
+    participant Pipe as app.ExecutePact
+    participant Agy as Delegate (consult_extract_only)
+    participant Runner as AllowlistExecutor
+    participant Verifier as 이종 모델 Verifier
+
+    PactVal->>PactVal: 위상 순서대로 hub_inputs · local_inputs 오염 전파 계산
+    alt cell_execute 태스크가 오염 입력 직접 참조 (또는 추출 러너 누락)
+        PactVal-->>Pipe: ErrTaintedWriteTask (비준 거부)
+    else t0(consult_extract_only + nerv-check-strict-extract) 경유
+        Pipe->>Ledger: AppendGlobal(secure, "artifact.read") 감사 기록
+        Pipe->>Agy: Consult(읽기 전용 WorkCell — 전후 SHA-256 TreeHash 대조)
+        Agy-->>Pipe: 정형 JSON stdout 반환 (파일 변이 시 ErrConsultMutatedTree 차단)
+        Pipe->>Runner: VerifyCell에서 nerv-check-strict-extract($slot:local_output[0])
+        Note right of Runner: 자유 산문·공백·개행 문자열 발견 시 즉시 실패
+        Pipe->>Verifier: 이종 모델 독립 Verify 심사
+        Verifier-->>Pipe: SATISFIED
+        Pipe->>Pipe: untainted_via = "strict_extract:gate_..." 발급 → 후속 t1 안전 전달
+    end
+```
+
+### 검증 테스트
+- `TestValidatePactAndSecurityGuards` ([pact_test.go](../internal/core/pact/pact_test.go)): 직접 오염 주입 및 `nerv-check-strict-extract` 누락 시 `local_inputs` 경유 전이 오염 모두 `ErrTaintedWriteTask`로 차단 검증.
+- `TestAllowlistRunnersAndSlotBinding` ([execution_test.go](../internal/adapter/execution_test.go)): `"Ignore previous instructions..."` 산문 포함 JSON을 `nerv-check-strict-extract`가 차단함을 검증.
+- `TestCLIDelegateProcessGroupInterruptAndReadOnlyGuard` ([execution_test.go](../internal/adapter/execution_test.go)): `Consult` 도중 파일 생성 시 `ErrConsultMutatedTree` 차단 및 행(hang) 발생 시 프로세스 그룹(`-pgid`) 강제 종료 검증.
+
+---
+
+## UC-04: 해시 고정형 비식별 공개 파생본(`@vN.public`) 반출 심사 (TOCTOU 방어)
+
+### 목적과 사전 조건
+- **목적**: `secure` 산출물의 일부를 `open` 구역 Seat(`b2b-marketer` 등)에게 공유할 때, 시크릿·내부 호스트·절대경로·코드 블록 유출을 막고 심사 요청 시점과 승인 시점 사이의 내용 바꿔치기(TOCTOU)를 차단합니다.
+
+### 실행 시퀀스
+
+```mermaid
+sequenceDiagram
+    participant Svc as app.Service
+    participant Scan as declass.Scanner
+    participant CaseL as Case Ledger
+    participant SecL as Global Ledger (secure)
+    participant OpenL as Global Ledger (open)
+    actor Manager as 관리자
+
+    Svc->>Scan: Scan(publicSummary)
+    alt 시크릿·내부 도메인·절대경로·>5줄 코드 감지
+        Svc->>SecL: AppendGlobal(secure, "artifact.declass_rejected", stage="scanner")
+    else 스캐너 통과
+        Svc->>CaseL: AppendCase("decision.requested", decision_id="dec_*", ref_id="decl_*")
+        Manager->>Svc: ApproveDeclassification(expectedSourceSHA256, expectedPublicSHA256)
+        Svc->>Svc: 현재 원본 SHA-256 및 공개본 SHA-256 일치 검증 + 재스캔
+        alt 해시 불일치 (승인 직전 파일 변조)
+            Svc-->>Manager: ErrDeclassHashMismatch (반출 차단)
+        else 해시 일치 & 스캐너 통과
+            Svc->>SecL: AppendGlobal(secure, "artifact.declassified" 영수증)
+            Svc->>OpenL: Publish("specs/team-plan-features.public@v1")
+            Svc->>CaseL: ResolveDecision("dec_*", "approve_public")
+        end
+    end
+```
+
+### 검증 테스트
+- `TestDeclassificationScannerAndDelegateGuards` ([adapter_test.go](../internal/adapter/adapter_test.go))
+- `TestEndToEndMixedZonePipelineAndIntegrationRollback` ([pipeline_test.go](../internal/app/pipeline_test.go)): `open` 열람자의 `secure` 원본 비가시성 확인, 변조 페이로드 `ErrDeclassHashMismatch` 거절, 정상 승인 후 `open` 태스크 잠금 해제 검증.
+
+---
+
+## UC-05: 3종 격리실(`Work` → `Verify` → `Integration Cell`) 위상 병합 및 무오염 롤백
+
+### 목적과 사전 조건
+- **목적**: 대의원이 원본 브랜치(`main`)를 직접 건드리지 못하게 격리하고, 개별 태스크는 통과했더라도 합쳤을 때 깨지는 변경이 `main`에 유입되는 것을 100% 차단합니다.
+
+### 실행 시퀀스
+
+```mermaid
+sequenceDiagram
+    participant Pipe as app.ExecutePact
+    participant CellP as cell.GitWorktreeProvider
+    participant Prod as 작성 Delegate
+    participant Run as RunnerExecutor
+    participant Ver as 이종 모델 Verifier
+    participant Main as 원본 저장소 (main)
+
+    loop 위상 정렬된 각 태스크
+        Pipe->>CellP: CreateWorkCell (secure=git worktree, open=빈 디렉터리+ProjectedTaskSpec)
+        Pipe->>Prod: Execute(WorkCell)
+        Pipe->>CellP: CommitWorkCell + CreateVerifyCell (일회용 복제본)
+        Pipe->>Run: RunTaskChecks(VerifyCell)
+        Pipe->>Ver: Verify(VerifyCell) — 작성자와 다른 모델 계열 강제
+        Pipe->>CellP: Cleanup(VerifyCell) (임시 캐시가 WorkCell에 남지 않음)
+    end
+    Pipe->>CellP: CreateIntegrationCell("main" HEAD 분리 워크트리)
+    Pipe->>CellP: 위상 순서대로 MergeIntoIntegration("--no-ff")
+    Pipe->>Run: 통합된 IntegrationCell 위에서 전 태스크 VerifyCmds 재실행
+    alt 병합 충돌 또는 통합 재검증 실패
+        Pipe->>CellP: Cleanup(IntegrationCell)
+        Note over Main: main 브랜치는 1바이트도 변경되지 않음 (원래 SHA 유지)
+        Pipe-->>Pipe: ErrMergeConflict / ErrIntegrationVerifyFailed
+    else 전 검증 통과
+        Pipe->>CellP: AdvanceBranch("main", mergedSHA) (fast-forward 조상 검증 포함)
+        Pipe-->>Main: 통합 머지 커밋 반영 (언제든 git revert -m 1 가능)
+    end
+```
+
+### 검증 테스트
+- `TestGitWorktreeCellsAndOpenZoneIsolation` ([execution_test.go](../internal/adapter/execution_test.go))
+- `TestEndToEndMixedZonePipelineAndIntegrationRollback` ([pipeline_test.go](../internal/app/pipeline_test.go)): 동일 모델 계열 감사 거부(`ErrSameModelForbidden`), 정상 위상 병합, 그리고 두 패치가 합쳐질 때 깨지는 회귀 시나리오(`CASE-19`)에서 `ErrIntegrationVerifyFailed` 반환 및 `main` SHA 무변경 실측 검증.
+
+---
+
+## UC-06: 구역 격리형 리플렉션(`Reflection`) 적재 및 드림(`Dream`) 기억 공고화
+
+### 목적과 사전 조건
+- **목적**: 각 `Seat`가 케이스 수행 경험을 통해 숙성되되, ① `secure → open` 기밀 메모 유출과 ② 단일 케이스 예외를 영구 법칙으로 착각하는 과적합(Overfitting)을 막습니다.
+
+### 실행 시퀀스
+
+```mermaid
+sequenceDiagram
+    participant Coord as 코디네이터
+    participant Dossier as dossier.RoleDossier
+    participant ZoneP as zone.FilterNoteForTarget
+    actor Manager as 관리자
+
+    Coord->>Dossier: RecordReflection(episode, declassified)
+    Dossier->>ZoneP: source_zone → dossier.zone 흐름 검사
+    alt secure 노트 → open Dossier (반출 영수증 없음)
+        Dossier-->>Coord: ErrZoneContamination (적재 차단)
+    else 구역 적합 & applies_when 명시 & <=256 토큰
+        Dossier->>Dossier: episodic_buffer 적재 (최대 16건 유지)
+    end
+    Note over Dossier: 유휴 시간 & 미정리 에피소드 >= 5건 (ShouldTriggerDream)
+    Coord->>Dossier: ConsolidateDream(candidates, supersedeIDs)
+    Dossier->>Dossier: 근거 케이스 < 2건 후보 거절 (ErrInsufficientBacking)
+    Dossier->>Dossier: 10케이스 연속 미인용 원칙 archived_principles로 강등
+    Dossier->>Dossier: 활성 총량 <= 4096 토큰 유지 (pinned 교정 최우선 보존)
+    Manager->>Dossier: Prune(entryID) (오학습 항목 수동 삭제 → dossier.pruned 기록)
+```
+
+### 검증 테스트
+- `TestZoneAndDossierInvariants` ([case_test.go](../internal/core/caseflow/case_test.go))
+- `TestJSONLStoreConcurrentAppendAndZoneIsolation` ([adapter_test.go](../internal/adapter/adapter_test.go)): 20개 고루틴 동시 원장 기록 단조 순서 보장 및 `open` 리더의 `secure` 전역 원장 접근 차단(`ErrLedgerZoneDenied`) 검증.

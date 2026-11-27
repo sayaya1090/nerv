@@ -3,20 +3,22 @@ package port
 import (
 	"context"
 
+	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
-// ProbeResult reports a native agent harness's health, version, model family, and endpoint.
+// ProbeResult reports a native agent harness's health, version, model family, and endpoint safety.
 type ProbeResult struct {
 	Delegate    string `json:"delegate"`
+	BinaryPath  string `json:"binary_path,omitempty"`
 	Version     string `json:"version"`
 	ModelFamily string `json:"model_family"`
 	Healthy     bool   `json:"healthy"`
 }
 
-// ConsultRequest runs a strictly read-only investigation or coordination turn.
+// ConsultRequest runs a strictly read-only investigation or strict-extract turn.
 type ConsultRequest struct {
 	RunID      string    `json:"run_id"`
 	Workdir    string    `json:"workdir"`
@@ -27,11 +29,12 @@ type ConsultRequest struct {
 
 // ExecuteRequest runs a scoped task inside an isolated Cell directory.
 type ExecuteRequest struct {
-	RunID      string    `json:"run_id"`
-	CellPath   string    `json:"cell_path"`
-	Zone       zone.Zone `json:"zone"`
-	Task       pact.Task `json:"task"`
-	MaxCostUSD float64   `json:"max_cost_usd,omitempty"`
+	RunID         string                  `json:"run_id"`
+	CellPath      string                  `json:"cell_path"`
+	Zone          zone.Zone               `json:"zone"`
+	Task          pact.Task               `json:"task"`
+	ProjectedSpec *pact.ProjectedTaskSpec `json:"projected_spec,omitempty"`
+	MaxCostUSD    float64                 `json:"max_cost_usd,omitempty"`
 }
 
 // VerifyRequest audits a candidate diff and runner output inside a disposable Verify Cell.
@@ -39,25 +42,129 @@ type VerifyRequest struct {
 	RunID          string    `json:"run_id"`
 	VerifyCellPath string    `json:"verify_cell_path"`
 	Zone           zone.Zone `json:"zone"`
-	SchemaPath     string    `json:"schema_path"`
+	SchemaPath     string    `json:"schema_path,omitempty"`
 	Prompt         string    `json:"prompt"`
+}
+
+// VerifyVerdict captures the structured audit judgement returned by an independent Verifier delegate.
+type VerifyVerdict struct {
+	Passed    bool     `json:"passed"`
+	Summary   string   `json:"summary"`
+	Citations []string `json:"citations"`
 }
 
 // RunOutput captures normalized output and resource consumption from a Delegate turn.
 type RunOutput struct {
-	Text       string `json:"text"`
-	TokensUsed int    `json:"tokens_used"`
-	DurationMS int64  `json:"duration_ms"`
+	Text        string         `json:"text"`
+	ModelFamily string         `json:"model_family"`
+	TokensUsed  int            `json:"tokens_used"`
+	DurationMS  int64          `json:"duration_ms"`
+	Verdict     *VerifyVerdict `json:"verdict,omitempty"`
 }
 
 // DelegateAdapter wraps a native agent harness (magi, agy, claude, codex) behind 5 operations.
 type DelegateAdapter interface {
 	Name() string
+	ModelFamily() string
 	Probe(ctx context.Context) (ProbeResult, error)
 	Consult(ctx context.Context, req ConsultRequest) (RunOutput, error)
 	Execute(ctx context.Context, req ExecuteRequest) (RunOutput, error)
 	Verify(ctx context.Context, req VerifyRequest) (RunOutput, error)
 	Interrupt(ctx context.Context, runID string) error
+}
+
+// CellKind distinguishes task worktrees, disposable verification clones, and coordinator merge cells.
+type CellKind string
+
+const (
+	CellWork        CellKind = "work"
+	CellVerify      CellKind = "verify"
+	CellIntegration CellKind = "integration"
+)
+
+// Cell represents an isolated filesystem directory managed by CellProvider.
+type Cell struct {
+	ID         string    `json:"id"`
+	Kind       CellKind  `json:"kind"`
+	Zone       zone.Zone `json:"zone"`
+	Path       string    `json:"path"`
+	Branch     string    `json:"branch,omitempty"`
+	BaseSHA    string    `json:"base_sha,omitempty"`
+	HeadSHA    string    `json:"head_sha,omitempty"`
+	RepoBacked bool      `json:"repo_backed"`
+}
+
+// CellProvider provisions and tears down isolated Work, Verify, and Integration Cells (docs/ARCHITECTURE.md §4.2).
+type CellProvider interface {
+	CreateWorkCell(ctx context.Context, caseID, taskID string, z zone.Zone, baseRef string) (Cell, error)
+	CommitWorkCell(ctx context.Context, cell Cell, message string) (Cell, bool, error)
+	CreateVerifyCell(ctx context.Context, source Cell) (Cell, error)
+	CreateIntegrationCell(ctx context.Context, caseID, targetBranch string) (Cell, error)
+	MergeIntoIntegration(ctx context.Context, integ Cell, commitSHA, message string) (string, error)
+	AdvanceBranch(ctx context.Context, targetBranch, commitSHA string) error
+	TreeHash(ctx context.Context, dir string) (string, error)
+	Cleanup(ctx context.Context, cell Cell) error
+}
+
+// RunnerResult records the deterministic exit status and captured log of a single VerifyCmd.
+type RunnerResult struct {
+	RunnerID   string `json:"runner_id"`
+	Cwd        string `json:"cwd"`
+	Passed     bool   `json:"passed"`
+	ExitCode   int    `json:"exit_code"`
+	Output     string `json:"output"`
+	DurationMS int64  `json:"duration_ms"`
+}
+
+// RunnerExecutor runs allowlisted verification commands inside a Verify or Integration Cell.
+type RunnerExecutor interface {
+	RunTaskChecks(ctx context.Context, cellPath string, task pact.Task) ([]RunnerResult, error)
+}
+
+// GateReceipt records verification provenance on a canonical ArtifactRecord (docs/CONTRACTS.md §2).
+type GateReceipt struct {
+	ReceiptID           string   `json:"receipt_id"`
+	PlaybookID          string   `json:"playbook_id,omitempty"`
+	RunnersPassed       []string `json:"runners_passed"`
+	ProducerDelegate    string   `json:"producer_delegate"`
+	ProducerModelFamily string   `json:"producer_model_family"`
+	VerifierDelegate    string   `json:"verifier_delegate"`
+	VerifierModelFamily string   `json:"verifier_model_family"`
+	SameModelVerified   bool     `json:"same_model_verified"`
+}
+
+// ArtifactRecord represents a canonical versioned entry in the Shared Artifact Hub (docs/CONTRACTS.md §2).
+type ArtifactRecord struct {
+	ArtifactURI             string      `json:"artifact_uri"`
+	Version                 int         `json:"version"`
+	SHA256                  string      `json:"sha256"`
+	Title                   string      `json:"title"`
+	Kind                    string      `json:"kind"`
+	Canonical               bool        `json:"canonical"`
+	Path                    string      `json:"path"`
+	ProducerSeat            string      `json:"producer_seat"`
+	ProducerArchetype       string      `json:"producer_archetype"`
+	SourceCaseID            string      `json:"source_case_id"`
+	OriginZone              zone.Zone   `json:"origin_zone"`
+	ExternalSourced         bool        `json:"external_sourced"`
+	UntaintedVia            string      `json:"untainted_via,omitempty"`
+	DeclassifiedFromDeclass string      `json:"declassified_from_declass_id,omitempty"`
+	DerivedFrom             []string    `json:"derived_from"`
+	Stale                   bool        `json:"stale"`
+	GateReceipt             GateReceipt `json:"gate_receipt"`
+}
+
+// ArtifactStore manages zone-separated canonical artifacts and lineage queries.
+type ArtifactStore interface {
+	Publish(ctx context.Context, rec ArtifactRecord) error
+	ListVisible(ctx context.Context, readerZone zone.Zone) ([]ArtifactRecord, error)
+	Lookup(ctx context.Context, readerZone zone.Zone, uriWithVersion string) (ArtifactRecord, bool, error)
+}
+
+// DossierStore persists and reconstructs per-Seat RoleDossiers within their security Zone.
+type DossierStore interface {
+	LoadDossier(ctx context.Context, seatID string, z zone.Zone) (*dossier.RoleDossier, error)
+	SaveDossier(ctx context.Context, d *dossier.RoleDossier) error
 }
 
 // LedgerStore persists global (zone-separated) and per-case append-only JSONL event streams.

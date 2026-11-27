@@ -1,6 +1,6 @@
 # NERV — 웹 콘솔 아키텍처 명세 (`handbook` 프레임워크 기반)
 
-[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md)
+[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [핵심 유스케이스 →](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [런타임·CLI 운영 가이드 →](OPERATIONS.md)
 
 > **목표 웹 아키텍처 명세 (2026-11-28).** 본 문서는 `handbook` 프로젝트에서 정립하고 `magi/clients/web/ui`에서 단일 바이너리 Go BFF와 결합해 검증한 **Java/GWT 멀티모듈 마이크로 프론트엔드 프레임워크**를 NERV 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`)에 적용하는 구조와 불변식을 정의합니다.
 

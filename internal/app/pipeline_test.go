@@ -1,0 +1,462 @@
+package app_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sayaya1090/nerv/internal/adapter/cell"
+	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/runner"
+	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/pact"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+// scriptedDelegate simulates deterministic multi-family agent behavior over real filesystem Cells.
+type scriptedDelegate struct {
+	name      string
+	family    string
+	onConsult func(req port.ConsultRequest) (string, error)
+	onExecute func(req port.ExecuteRequest) error
+	onVerify  func(req port.VerifyRequest) (port.VerifyVerdict, error)
+}
+
+func (s *scriptedDelegate) Name() string        { return s.name }
+func (s *scriptedDelegate) ModelFamily() string { return s.family }
+func (s *scriptedDelegate) Probe(_ context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{Delegate: s.name, ModelFamily: s.family, Version: "test-1.0", Healthy: true}, nil
+}
+func (s *scriptedDelegate) Consult(_ context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	txt, err := s.onConsult(req)
+	return port.RunOutput{Text: txt, ModelFamily: s.family, TokensUsed: 120, DurationMS: 15}, err
+}
+func (s *scriptedDelegate) Execute(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	var err error
+	if s.onExecute != nil {
+		err = s.onExecute(req)
+	}
+	return port.RunOutput{Text: "done", ModelFamily: s.family, TokensUsed: 450, DurationMS: 40}, err
+}
+func (s *scriptedDelegate) Verify(_ context.Context, req port.VerifyRequest) (port.RunOutput, error) {
+	v := port.VerifyVerdict{Passed: true, Summary: "SATISFIED", Citations: []string{"verified"}}
+	var err error
+	if s.onVerify != nil {
+		v, err = s.onVerify(req)
+	}
+	return port.RunOutput{Text: v.Summary, ModelFamily: s.family, Verdict: &v, DurationMS: 10}, err
+}
+func (s *scriptedDelegate) Interrupt(_ context.Context, _ string) error { return nil }
+
+func initBillingRepo(t *testing.T) (string, string) {
+	t.Helper()
+	repo := t.TempDir()
+	gitRun := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	gitRun("init", "-b", "main")
+	gitRun("config", "user.name", "Test")
+	gitRun("config", "user.email", "test@local.invalid")
+
+	if err := os.MkdirAll(filepath.Join(repo, "services", "billing"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	goMod := "module example.com/billing\n\ngo 1.22\n"
+	billingGo := "package billing\n\nfunc MaxTeamSeats() int { return 10 }\n"
+	billingTest := `package billing
+
+import "testing"
+
+func TestMaxTeamSeats(t *testing.T) {
+	if MaxTeamSeats() <= 0 {
+		t.Fatal("invalid max seats")
+	}
+}
+`
+	_ = os.WriteFile(filepath.Join(repo, "services", "billing", "go.mod"), []byte(goMod), 0o600)
+	_ = os.WriteFile(filepath.Join(repo, "services", "billing", "billing.go"), []byte(billingGo), 0o600)
+	_ = os.WriteFile(filepath.Join(repo, "services", "billing", "billing_test.go"), []byte(billingTest), 0o600)
+	gitRun("add", "-A")
+	gitRun("commit", "-m", "initial billing service")
+	head := gitRun("rev-parse", "main")
+	return repo, head
+}
+
+func shaHex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func TestEndToEndMixedZonePipelineAndIntegrationRollback(t *testing.T) {
+	ctx := context.Background()
+	repoDir, initialMainSHA := initBillingRepo(t)
+	stateDir := t.TempDir()
+	cellsDir := t.TempDir()
+
+	store, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewGitWorktreeProvider(repoDir, cellsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+
+	var sawOpenProjection *pact.ProjectedTaskSpec
+	agyDel := &scriptedDelegate{
+		name:   "agy",
+		family: "google-gemini",
+		onConsult: func(_ port.ConsultRequest) (string, error) {
+			return `{"recommended_max_seats": 50, "tier": "TEAM_PLAN"}`, nil
+		},
+		onExecute: func(req port.ExecuteRequest) error {
+			sawOpenProjection = req.ProjectedSpec
+			rel := runner.ArtifactRelPath("marketing/team-plan/launch-copy@v1")
+			full := filepath.Join(req.CellPath, rel)
+			if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+				return err
+			}
+			body := `{"experiment":"team_launch_v1","citations":["market/competitor-pricing@v2","specs/team-plan-features.public@v1"]}`
+			return os.WriteFile(full, []byte(body), 0o600)
+		},
+	}
+	codexDel := &scriptedDelegate{
+		name:   "codex",
+		family: "openai-gpt",
+		onExecute: func(req port.ExecuteRequest) error {
+			// Verify extracted untainted local_input was materialized into WorkCell!
+			if _, err := os.Stat(filepath.Join(req.CellPath, "scratch", "extracted_seat_limits.json")); err != nil {
+				return err
+			}
+			updated := "package billing\n\nfunc MaxTeamSeats() int { return 50 }\n"
+			return os.WriteFile(filepath.Join(req.CellPath, "services", "billing", "billing.go"), []byte(updated), 0o600)
+		},
+	}
+	claudeVerifier := &scriptedDelegate{
+		name:   "claude",
+		family: "anthropic-claude",
+	}
+
+	svc := app.NewService(store, declass.New()).WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{
+		"agy":    agyDel,
+		"codex":  codexDel,
+		"claude": claudeVerifier,
+	})
+
+	// 1. Provision Seats across secure and open zones.
+	secEP := zone.EndpointProfile{Name: "vpc-gateway", Zone: zone.Secure, ApprovedForSecure: true}
+	openEP := zone.EndpointProfile{Name: "public-gemini", Zone: zone.Open, ApprovedForSecure: false}
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "platform-architect", ArchetypeID: archetype.Architect, Zone: zone.Secure,
+		EndpointProfile: "vpc-gateway", Delegate: "agy", AllowedNamespaces: []string{"contracts/**", "specs/**"},
+	}, secEP); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "billing-api", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: "vpc-gateway", Delegate: "codex", AllowedNamespaces: []string{"services/billing/**"},
+	}, secEP); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "b2b-marketer", ArchetypeID: archetype.GrowthMarketer, Zone: zone.Open,
+		EndpointProfile: "public-gemini", Delegate: "agy", AllowedNamespaces: []string{"marketing/team-plan/**"},
+	}, openEP); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Seed Hub artifacts: tainted external pricing brief (open) + internal spec (secure).
+	srcSHA := shaHex("internal spec v1")
+	if err := svc.Artifacts().Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "specs/team-plan-features", Version: 1, SHA256: srcSHA,
+		Title: "Internal Team Plan Spec", OriginZone: zone.Secure, ProducerSeat: "platform-architect",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Artifacts().Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "market/competitor-pricing", Version: 2, SHA256: shaHex("competitor v2"),
+		Title: "Competitor Pricing", OriginZone: zone.Open, ExternalSourced: true, ProducerSeat: "saas-researcher",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open zone reader MUST NOT see internal secure artifact!
+	openVisible, err := svc.Artifacts().ListVisible(ctx, zone.Open)
+	if err != nil || len(openVisible) != 1 || openVisible[0].ArtifactURI != "market/competitor-pricing" {
+		t.Fatalf("open hub leaked secure artifact or missed open artifact: %+v err=%v", openVisible, err)
+	}
+
+	// 3. Open CASE-18, request & approve hash-pinned declassification (verifying TOCTOU hash mismatch guard).
+	if _, err := svc.OpenCase(ctx, "CASE-18", "신규 팀 요금제 출시", zone.Secure, 45, 5.0); err != nil {
+		t.Fatal(err)
+	}
+	publicSummary := "팀 요금제 공개 기능 요약: 최대 50석 및 감사 로그 내보내기 지원."
+	if _, err := svc.RequestDeclassification(ctx, "CASE-18", "dec_20261128_002", "specs/team-plan-features@v1", publicSummary); err != nil {
+		t.Fatal(err)
+	}
+
+	// Tampered payload hash must be rejected (TOCTOU protection).
+	err = svc.ApproveDeclassification(ctx, app.DeclassifyApproval{
+		CaseID:               "CASE-18",
+		DecisionID:           "dec_20261128_002",
+		DeclassID:            "decl_20261128_002",
+		ApprovalOption:       "approve_public",
+		ApprovedBy:           "manager",
+		SourceArtifactURI:    "specs/team-plan-features@v1",
+		ExpectedSourceSHA256: srcSHA,
+		TargetPublicURI:      "specs/team-plan-features@v1.public",
+		PublicPayload:        publicSummary + " TAMPERED",
+		ExpectedPublicSHA256: shaHex(publicSummary),
+		ProducerSeat:         "platform-architect",
+		ProducerArchetype:    "architect",
+	})
+	if !errors.Is(err, app.ErrDeclassHashMismatch) {
+		t.Fatalf("expected ErrDeclassHashMismatch on tampered payload, got %v", err)
+	}
+
+	// Authentic hash-matched approval succeeds and publishes .public to open Hub.
+	if err := svc.ApproveDeclassification(ctx, app.DeclassifyApproval{
+		CaseID:               "CASE-18",
+		DecisionID:           "dec_20261128_002",
+		DeclassID:            "decl_20261128_002",
+		ApprovalOption:       "approve_public",
+		ApprovedBy:           "manager",
+		SourceArtifactURI:    "specs/team-plan-features@v1",
+		ExpectedSourceSHA256: srcSHA,
+		TargetPublicURI:      "specs/team-plan-features@v1.public",
+		PublicPayload:        publicSummary,
+		ExpectedPublicSHA256: shaHex(publicSummary),
+		ProducerSeat:         "platform-architect",
+		ProducerArchetype:    "architect",
+	}); err != nil {
+		t.Fatalf("ApproveDeclassification failed: %v", err)
+	}
+
+	// 4. Ratify and execute mixed-zone Pact.
+	p := pact.Pact{
+		SchemaVersion: 1,
+		PactID:        "pact_case18",
+		Revision:      1,
+		CaseID:        "CASE-18",
+		Zone:          zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{
+			BlastRadius: []string{"services/billing"}, Compatibility: "backward_compatible", Rollback: "instant_git_revert",
+		},
+		Decisions: []pact.DecisionNode{
+			{
+				DecisionID:       "dec_20261128_002",
+				Kind:             caseflow.KindDeclassify,
+				RefID:            "decl_20261128_002",
+				ZoneVisibility:   zone.Open,
+				UnlocksArtifacts: []string{"specs/team-plan-features@v1.public"},
+			},
+		},
+		Tasks: []pact.Task{
+			{
+				TaskID:           "t0_extract",
+				TaskClass:        pact.TaskResearch,
+				Seat:             "platform-architect",
+				Zone:             zone.Secure,
+				Mode:             pact.ModeConsultExtractOnly,
+				Delegate:         "agy",
+				DependsOn:        []string{},
+				HubInputs:        []string{"market/competitor-pricing@v2"},
+				LocalInputs:      []string{},
+				NonGoals:         []string{"파일 수정 금지"},
+				LocalOutputs:     []string{"scratch/extracted_seat_limits.json"},
+				PublishArtifacts: []string{},
+				Handoff:          pact.HandoffSpec{AnswerAs: "JSON", SoThat: "좌석 상한 추출"},
+				Budget:           pact.Budget{MaxMinutes: 5, MaxTokens: 20000},
+				VerifyCmds: []pact.VerifyCmd{
+					{RunnerID: "nerv-check-strict-extract", Cwd: ".", Args: map[string]any{"input": "$slot:local_output[0]"}},
+				},
+			},
+			{
+				TaskID:           "t1_billing_impl",
+				TaskClass:        pact.TaskPatchSmall,
+				Seat:             "billing-api",
+				Zone:             zone.Secure,
+				Mode:             pact.ModeCellExecute,
+				Delegate:         "codex",
+				DependsOn:        []string{"task:t0_extract"},
+				HubInputs:        []string{"specs/team-plan-features@v1"},
+				LocalInputs:      []string{"scratch/extracted_seat_limits.json"},
+				NonGoals:         []string{"타 서비스 수정 금지"},
+				LocalOutputs:     []string{},
+				PublishArtifacts: []string{},
+				Handoff:          pact.HandoffSpec{AnswerAs: "Go 커밋", SoThat: "50석 상한 반영"},
+				Budget:           pact.Budget{MaxMinutes: 10, MaxTokens: 50000},
+				VerifyCmds: []pact.VerifyCmd{
+					{RunnerID: "go-test", Cwd: "services/billing", Args: map[string]any{"pkg": "./..."}},
+				},
+			},
+			{
+				TaskID:           "t2_launch_copy",
+				TaskClass:        pact.TaskSpec,
+				Seat:             "b2b-marketer",
+				Zone:             zone.Open,
+				Mode:             pact.ModeCellExecute,
+				Delegate:         "agy",
+				DependsOn:        []string{"decision:dec_20261128_002"},
+				HubInputs:        []string{"market/competitor-pricing@v2", "specs/team-plan-features@v1.public"},
+				LocalInputs:      []string{},
+				NonGoals:         []string{"미승인 기능 약속 금지"},
+				LocalOutputs:     []string{},
+				PublishArtifacts: []string{"marketing/team-plan/launch-copy@v1"},
+				Handoff:          pact.HandoffSpec{AnswerAs: "런칭 실험안 JSON", SoThat: "마케팅 집행"},
+				Budget:           pact.Budget{MaxMinutes: 10, MaxTokens: 40000},
+				VerifyCmds: []pact.VerifyCmd{
+					{RunnerID: "nerv-check-json-schema", Cwd: ".", Args: map[string]any{"input": "$slot:publish_artifact[0]"}},
+					{RunnerID: "nerv-check-citations", Cwd: ".", Args: map[string]any{"input": "$slot:publish_artifact[0]"}},
+				},
+			},
+		},
+	}
+
+	ratSHA, err := svc.RatifyPact(ctx, p, "manager")
+	if err != nil {
+		t.Fatalf("RatifyPact: %v", err)
+	}
+
+	// Cross-Model Gate check: using "agy" (google-gemini) to verify "agy" task must fail when AllowSameModelVerify=false!
+	_, err = svc.ExecutePact(ctx, p, ratSHA, app.ExecuteOptions{
+		TargetBranch:    "main",
+		DefaultVerifier: "agy",
+	})
+	if !errors.Is(err, app.ErrSameModelForbidden) {
+		t.Fatalf("expected ErrSameModelForbidden when producer & verifier share model family, got %v", err)
+	}
+
+	// Execute with independent verifier ("claude" = anthropic-claude) -> full pipeline succeeds!
+	summary, err := svc.ExecutePact(ctx, p, ratSHA, app.ExecuteOptions{
+		TargetBranch:    "main",
+		DefaultVerifier: "claude",
+		MeasuredMetrics: map[string]any{"max_team_seats": 50},
+	})
+	if err != nil {
+		t.Fatalf("ExecutePact failed: %v", err)
+	}
+	if summary.MergeCommitSHA == "" || summary.MergeCommitSHA == initialMainSHA {
+		t.Fatalf("expected main branch to advance to new merge commit, got %q", summary.MergeCommitSHA)
+	}
+	if !strings.HasPrefix(summary.UntaintedOutputs["scratch/extracted_seat_limits.json"], "strict_extract:gate_") {
+		t.Fatalf("expected strict_extract receipt on t0 output, got %+v", summary.UntaintedOutputs)
+	}
+	if sawOpenProjection == nil || sawOpenProjection.Task.TaskID != "t2_launch_copy" || sawOpenProjection.ProjectedForZone != zone.Open {
+		t.Fatalf("open delegate did not receive isolated ProjectedTaskSpec: %+v", sawOpenProjection)
+	}
+
+	// Verify main repo file now reflects merged 50-seat implementation.
+	mergedCode, err := os.ReadFile(filepath.Join(repoDir, "services", "billing", "billing.go"))
+	if err != nil || !strings.Contains(string(mergedCode), "return 50") {
+		t.Fatalf("expected merged billing.go on main to return 50, got %q err=%v", string(mergedCode), err)
+	}
+
+	// 5. Post-merge Integration Cell failure safety: two tasks pass individually in WorkCells,
+	//    but break combined test in IntegrationCell -> main branch MUST remain at summary.MergeCommitSHA!
+	if _, err := svc.OpenCase(ctx, "CASE-19", "충돌 회귀 검증", zone.Secure, 30, 3.0); err != nil {
+		t.Fatal(err)
+	}
+	// Task A renames expectation in test to 100 while changing billing.go in a compatible way;
+	// Task B changes billing.go on a different line/file that makes combined test fail.
+	codexSplit := &scriptedDelegate{
+		name:   "codex",
+		family: "openai-gpt",
+		onExecute: func(req port.ExecuteRequest) error {
+			if req.Task.TaskID == "tA_tighten_test" {
+				strictTest := `package billing
+
+import "testing"
+
+func TestMaxTeamSeats(t *testing.T) {
+	if MaxTeamSeats() != 50 {
+		t.Fatalf("expected 50, got %d", MaxTeamSeats())
+	}
+}
+`
+				return os.WriteFile(filepath.Join(req.CellPath, "services", "billing", "billing_test.go"), []byte(strictTest), 0o600)
+			}
+			// tB_change_value changes MaxTeamSeats() to 25 (passes old >0 test in its own WorkCell,
+			// but fails tA's ==50 assertion when combined in Integration Cell!).
+			changed := "package billing\n\nfunc MaxTeamSeats() int { return 25 }\n"
+			return os.WriteFile(filepath.Join(req.CellPath, "services", "billing", "billing.go"), []byte(changed), 0o600)
+		},
+	}
+	svc2 := app.NewService(store, declass.New()).WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{
+		"codex":  codexSplit,
+		"claude": claudeVerifier,
+	})
+	p19 := pact.Pact{
+		SchemaVersion:   1,
+		PactID:          "pact_case19",
+		Revision:        1,
+		CaseID:          "CASE-19",
+		Zone:            zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{BlastRadius: []string{"services/billing"}, Compatibility: "internal", Rollback: "instant_git_revert"},
+		Tasks: []pact.Task{
+			{
+				TaskID: "tA_tighten_test", TaskClass: pact.TaskPatchSmall, Seat: "billing-api",
+				Zone: zone.Secure, Mode: pact.ModeCellExecute, Delegate: "codex",
+				DependsOn: []string{}, HubInputs: []string{}, LocalInputs: []string{},
+				NonGoals: []string{"API 불변"}, LocalOutputs: []string{}, PublishArtifacts: []string{},
+				Handoff: pact.HandoffSpec{AnswerAs: "테스트 강화", SoThat: "정합성 검증"},
+				Budget:  pact.Budget{MaxMinutes: 5, MaxTokens: 20000},
+				VerifyCmds: []pact.VerifyCmd{
+					{RunnerID: "go-test", Cwd: "services/billing", Args: map[string]any{"pkg": "./..."}},
+				},
+			},
+			{
+				TaskID: "tB_change_value", TaskClass: pact.TaskPatchSmall, Seat: "billing-api",
+				Zone: zone.Secure, Mode: pact.ModeCellExecute, Delegate: "codex",
+				DependsOn: []string{}, HubInputs: []string{}, LocalInputs: []string{},
+				NonGoals: []string{"API 불변"}, LocalOutputs: []string{}, PublishArtifacts: []string{},
+				Handoff: pact.HandoffSpec{AnswerAs: "상수 변경", SoThat: "조정"},
+				Budget:  pact.Budget{MaxMinutes: 5, MaxTokens: 20000},
+				VerifyCmds: []pact.VerifyCmd{
+					{RunnerID: "go-test", Cwd: "services/billing", Args: map[string]any{"pkg": "./..."}},
+				},
+			},
+		},
+	}
+	sha19, err := svc2.RatifyPact(ctx, p19, "manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc2.ExecutePact(ctx, p19, sha19, app.ExecuteOptions{
+		TargetBranch:    "main",
+		DefaultVerifier: "claude",
+	})
+	if !errors.Is(err, app.ErrIntegrationVerifyFailed) {
+		t.Fatalf("expected ErrIntegrationVerifyFailed when combined patches break integration test, got %v", err)
+	}
+
+	// Verify main branch tip was NOT polluted by failed CASE-19 integration!
+	cmd := exec.Command("git", "rev-parse", "main")
+	cmd.Dir = repoDir
+	currHeadBytes, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(currHeadBytes)) != summary.MergeCommitSHA {
+		t.Fatalf("main branch was mutated despite Integration Cell failure: got %s, want %s",
+			strings.TrimSpace(string(currHeadBytes)), summary.MergeCommitSHA)
+	}
+}

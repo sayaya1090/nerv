@@ -1,6 +1,6 @@
 # NERV — 데이터·산출물·직군 계약 명세
 
-[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [웹 콘솔 설계 →](WEB_UI.md)
+[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [핵심 유스케이스 →](USECASES.md) · [런타임·CLI 운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
 
 > **목표 스키마 명세 (2026-11-28).** 구역 분리형 2계층 원장, 오염 해제 영수증(`untainted_via`), 결정 노드 선언형 `Pact` 및 `ProjectedTaskSpec`, 직무 보관함(`Role Dossier`)의 정본 JSON 스키마입니다. [ARCHITECTURE.md](ARCHITECTURE.md)의 모든 상태명·제약과 1:1 대응합니다.
 
@@ -519,7 +519,7 @@
 {
   "schema_version": 1,
   "pact_id": "pact_20261128_team_plan_launch",
-  "pact_sha256": "9c1185a5c5e9fc54612808977ee8f548b2258d3167c210e589a304b2b3d17f42",
+  "pact_sha256": "a106755fe02d84cb32fec146c841e41a8f85ae5fa6eff720e61c1a3b539e6d07",
   "revision": 1,
   "case_id": "CASE-18",
   "projected_for_zone": "open",

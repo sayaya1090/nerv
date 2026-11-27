@@ -1,8 +1,8 @@
 # NERV
 
-[아키텍처 명세](docs/ARCHITECTURE.md) · [데이터·산출물·직군 계약](docs/CONTRACTS.md) · [웹 콘솔 설계](docs/WEB_UI.md)
+[아키텍처 명세](docs/ARCHITECTURE.md) · [핵심 유스케이스](docs/USECASES.md) · [데이터·산출물·직군 계약](docs/CONTRACTS.md) · [런타임·CLI 운영 가이드](docs/OPERATIONS.md) · [웹 콘솔 설계](docs/WEB_UI.md)
 
-> **상태: v0.1 코어·CLI 구현 완료 및 웹 콘솔 설계 확정 (2026-11-28).** 헥사고날 도메인 코어(`internal/core`), 구역 분리형 2계층 JSONL 원장, 반출 스캐너, 4대 하네스 인자 빌더, `nerv` CLI(`cmd/nerv`)가 구현·검증되어 있으며, 관리자 웹 콘솔은 `handbook` 프로젝트의 GWT 멀티모듈 마이크로 프론트엔드 프레임워크를 따릅니다([docs/WEB_UI.md](docs/WEB_UI.md)).
+> **상태: 백엔드 v0.1 실행 엔진·CLI 구현 완료 및 웹 콘솔 설계 확정 (2026-11-28).** 헥사고날 도메인 코어(`internal/core`), 구역 분리형 2계층 JSONL 원장, 3종 `git worktree` 격리실(`Work`·`Verify`·`Integration Cell`), 내장 허용목록 러너(`nerv-check-*` 등), 4대 네이티브 대의원 실행기(`CLIDelegate` + 프로세스 그룹 `Interrupt`), 위상 병합 파이프라인(`ExecutePact`), `nerv` CLI가 구현·검증되어 있습니다. 관리자 웹 콘솔은 `handbook` 프로젝트의 GWT 멀티모듈 프레임워크를 따릅니다([docs/WEB_UI.md](docs/WEB_UI.md)).
 
 **NERV**(`nerv`)는 여러 네이티브 AI 에이전트(**Magi** `magi`, **Google Antigravity** `agy`, **Claude Code** `claude`, **OpenAI Codex** `codex` 및 도메인 MCP 에이전트)를 지휘해 소프트웨어와 MSA의 문제를 실제로 해결하고 지속 개선하는 **관리자용 문제 해결·작전 통제 런타임**입니다.
 
@@ -67,5 +67,7 @@ flowchart LR
 ## 문서 안내
 
 - [상세 아키텍처 명세](docs/ARCHITECTURE.md) — 계층·원장 분리, 언덕 상태머신, 몬테카를로 예측, 모델 엔드포인트 기반 Zone 통제, 통합 병합 절차, 8대 직군 및 리플렉션·드림 설계
-- [데이터·산출물·직군 계약](docs/CONTRACTS.md) — 전역/케이스 원장 어휘, 결정 카드, 공유 산출물, 직무 보관함, 허용목록 기반 `Pact` 정본 JSON 스키마
+- [핵심 유스케이스 및 검증 추적표](docs/USECASES.md) — `UC-01`~`UC-06` 시퀀스 다이어그램, 실패·복구 흐름 및 자동화 테스트(`Test*`) 1:1 매핑
+- [데이터·산출물·직군 계약](docs/CONTRACTS.md) — 전역/케이스 원장 어휘, 오염 해제(`untainted_via`), 결정 카드, 공유 산출물, 직무 보관함, `Pact` 및 `ProjectedTaskSpec` 정본 JSON 스키마
+- [런타임·CLI 운영 및 검증 가이드](docs/OPERATIONS.md) — `.nerv` 물리 레이아웃, `nerv.toml` 설정, `nerv` CLI 전 명령어 레퍼런스, 내장 러너 및 즉시 롤백 절차
 - [웹 콘솔 아키텍처 명세](docs/WEB_UI.md) — `handbook` 기반 GWT 멀티모듈(`nerv-bridge`·`shell-ui`·화면 모듈), Go BFF 단일 SSE 중계, Material Design 3 토큰 및 `gwt-test` Playwright 검증 규약

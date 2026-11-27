@@ -24,6 +24,22 @@ var forbiddenFlags = []string{
 	"--remote",
 }
 
+// DefaultModelFamily returns the canonical provider model family for Cross-Model Gate enforcement.
+func DefaultModelFamily(harness string) string {
+	switch harness {
+	case "agy":
+		return "google-gemini"
+	case "claude":
+		return "anthropic-claude"
+	case "codex":
+		return "openai-gpt"
+	case "magi":
+		return "magi-council"
+	default:
+		return "unknown"
+	}
+}
+
 // AssertSafeArgs verifies that no forbidden escape/remote flags appear in argv.
 func AssertSafeArgs(argv []string) error {
 	for _, arg := range argv {
@@ -64,6 +80,11 @@ func BuildConsultArgs(harness, workdir, jsonSchemaPath string) ([]string, error)
 		return nil, err
 	}
 	return slices.Clone(args), nil
+}
+
+// BuildVerifyArgs constructs read-only structured verification arguments for Verify Cell audits.
+func BuildVerifyArgs(harness, verifyCellPath, jsonSchemaPath string) ([]string, error) {
+	return BuildConsultArgs(harness, verifyCellPath, jsonSchemaPath)
 }
 
 // BuildExecuteArgs constructs verified Cell-scoped write invocation arguments for each native harness.

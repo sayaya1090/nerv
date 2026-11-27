@@ -28,20 +28,55 @@ func DefaultRunnerAllowlist() map[string]bool {
 	}
 }
 
-// Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, and status projection.
+// Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
+// and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
 	store       port.LedgerStore
 	declass     port.Declassifier
+	cells       port.CellProvider
+	runners     port.RunnerExecutor
+	artifacts   port.ArtifactStore
+	dossiers    port.DossierStore
+	delegates   map[string]port.DelegateAdapter
 	runnerAllow map[string]bool
 }
 
 // NewService constructs the core NERV application coordinator.
 func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
-	return &Service{
+	svc := &Service{
 		store:       store,
 		declass:     declass,
 		runnerAllow: DefaultRunnerAllowlist(),
 	}
+	if as, ok := store.(port.ArtifactStore); ok {
+		svc.artifacts = as
+	}
+	if ds, ok := store.(port.DossierStore); ok {
+		svc.dossiers = ds
+	}
+	return svc
+}
+
+// WithExecutionEngine attaches isolated CellProvider, allowlisted RunnerExecutor, and DelegateAdapters.
+func (s *Service) WithExecutionEngine(
+	cells port.CellProvider,
+	runners port.RunnerExecutor,
+	delegates map[string]port.DelegateAdapter,
+) *Service {
+	s.cells = cells
+	s.runners = runners
+	s.delegates = delegates
+	return s
+}
+
+// Artifacts returns the bound ArtifactStore port.
+func (s *Service) Artifacts() port.ArtifactStore {
+	return s.artifacts
+}
+
+// Dossiers returns the bound DossierStore port.
+func (s *Service) Dossiers() port.DossierStore {
+	return s.dossiers
 }
 
 type caseOpenedPayload struct {
