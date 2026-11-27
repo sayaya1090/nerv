@@ -1,0 +1,184 @@
+# NERV — 웹 콘솔 아키텍처 명세 (`handbook` 프레임워크 기반)
+
+[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md)
+
+> **목표 웹 아키텍처 명세 (2026-11-28).** 본 문서는 `handbook` 프로젝트에서 정립하고 `magi/clients/web/ui`에서 단일 바이너리 Go BFF와 결합해 검증한 **Java/GWT 멀티모듈 마이크로 프론트엔드 프레임워크**를 NERV 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`)에 적용하는 구조와 불변식을 정의합니다.
+
+---
+
+## 0. 왜 `handbook` GWT 멀티모듈 프레임워크를 쓰는가
+
+NERV의 웹 콘솔은 채팅창이 아니라 **결정 수신함, 케이스 언덕 차트, 보안 반출 심사기, 산출물 계보 허브, 직군 보관함(`Role Dossier`)** 다섯 영역이 실시간 이벤트 원장 위에서 맞물려 돌아가는 운영 통제 화면입니다. 단일 SPA 번들로 짜면 화면 간 상태가 뒤엉키고, 외부 CDN이나 npm 런타임 의존성을 끌어오면 NERV의 `secure` 폐쇄망·로컬 운영 원칙과 충돌합니다.
+
+`handbook`의 프론트엔드 아키텍처를 채택하면 다음 네 가지를 동시에 얻습니다.
+
+1. **화면 단위 물리 격리 (`1 모듈 = 1 화면`)**: 각 화면이 별도의 GWT 모듈(`<module>.nocache.js`)로 컴파일되어 지연 로드됩니다. 화면 모듈끼리는 서로를 임포트할 수 없으며 오직 `nerv-bridge`가 정의한 `window` 전역 계약으로만 통신합니다.
+2. **타입 안전한 도메인·반응형 상태 관리**: [CONTRACTS.md](CONTRACTS.md)의 JSON 계약과 1:1 대응하는 JsInterop DTO 위에서 `sayaya-rx`(`RxJS` `BehaviorSubject`) 슬라이스 스토어와 `Elemento` + `sayaya-ui`(Material Design 3 Web Components)로 뷰를 선언합니다.
+3. **무외부망(Zero-CDN) 단일 Go BFF 서빙**: Spring Cloud Gateway 대신 NERV의 Go 코디네이터(`cmd/nerv-web`)가 컴파일된 정적 자산과 로컬 벤더링 번들(`sayaya-ui.js`, `rxjs.js`, 폰트)을 직접 서빙하므로 외부 인터넷이 차단된 `secure` 환경에서도 그대로 동작합니다.
+4. **모듈별 독립 Playwright 브라우저 검증 (`gwt-test`)**: 전체 서버를 띄우지 않아도 각 화면 모듈이 고유 테스트 포트에서 실제 Chromium으로 컴파일된 JS와 MD3 컴포넌트를 검증합니다(`./gradlew test --parallel`).
+
+---
+
+## 1. 기술 스택 및 버전 카탈로그 (`gradle/libs.versions.toml`)
+
+`handbook` 및 `magi/clients/web/ui`와 동일한 검증된 버전을 고정합니다.
+
+| 계층 | 라이브러리 / 플러그인 | 버전 | 역할 및 제약 |
+|---|---|---|---|
+| **빌드 / 컴파일러** | `dev.sayaya.gwt` / GWT | `2.4.0` / `2.13.1` | Java → 최적화 JS 컴파일 (`sourceLevel = "auto"`, `strict = true`, `generateJsInteropExports = true`) |
+| **테스트 언어** | Kotlin (`jvm`) | `2.4.21` | `GwtTestSpec`(Kotest BDD) 브라우저 명세 작성용 |
+| **DOM 빌더** | `org.jboss.elemento:elemento-core` | `2.5.14` | 타입 안전 HTML/SVG 빌더 (`JSNI` 사용 전면 금지, Elemental2/JsInterop만 사용) |
+| **MD3 컴포넌트** | `dev.sayaya:ui` (`sayaya-ui`) | `2.5.0.9` | Material Web 2.5.0 기반 MD3 컴포넌트 래퍼 (대응 컴포넌트가 있는 곳에 네이티브 HTML 컨트롤 직접 사용 금지) |
+| **반응형 상태** | `dev.sayaya:rx` (`sayaya-rx`) | `3.0.0` | `RxJS` 바인딩 (`BehaviorSubject`, `Observable`) 기반 세분화 슬라이스 스토어 |
+| **의존성 주입** | `com.google.dagger:dagger-gwt` / `dagger-compiler` | `2.60.1` | 컴파일 타임 DI (**반드시 `dagger-gwt` 아티팩트 사용** — 일반 `dagger`는 `Dagger.gwt.xml`이 없어 `gwtCompile` 실패) |
+| **보일러플레이트** | `org.projectlombok:lombok` | `1.18.48` | 스토어 `@Delegate` 위임 및 불변 값 객체 생성 |
+| **브라우저/단위 검증** | `dev.sayaya:gwt-test` + `kotest` + `junit-jupiter` | `2.4.0` / `6.1.11` / `6.1.3` | 모듈별 헤드리스 Playwright 통합 검증 + 순수 도메인 JVM 단위 테스트 |
+| **로컬 BFF 서버** | Go 표준 `net/http` (`cmd/nerv-web`) | Go `1.26+` | `127.0.0.1` 루프백 바인딩, 정적 자산·벤더 번들 서빙, REST API 및 단일 `/api/events` SSE 중계 |
+
+---
+
+## 2. 디렉터리 및 모듈 분해 구조
+
+백엔드 코디네이터(Go)와 웹 프론트엔드(Gradle 멀티모듈)는 하나의 저장소 안에서 명확한 경계를 유지합니다.
+
+```text
+nerv/
+├── cmd/
+│   ├── nerv/                    # CLI 엔트리포인트
+│   └── nerv-web/                # 로컬 웹 콘솔 BFF 데몬 (정적 서빙 + REST + SSE)
+├── clients/web/
+│   ├── server/                  # Go HTTP 핸들러, 캐시 헤더 정책, 로컬 vendor 번들(sayaya-ui.js, rxjs.js, fonts)
+│   └── ui/                      # Gradle 멀티모듈 (루트 build.gradle.kts 단일 레시피 구성)
+│       ├── gradle/libs.versions.toml
+│       ├── build.gradle.kts     # 모듈 목록·포트 자동 할당(18190+i)·copyTestAssets·assembleConsole 정의
+│       ├── console.css          # MD3 시스템 토큰(--md-sys-*) 정의 정본
+│       ├── nerv-bridge/         # [라이브러리] window 전역 브리지 계약 + CONTRACTS.md 대응 JsType DTO
+│       ├── ui-components/       # [라이브러리] 공용 MD3 복합 위젯 (언덕 차트, ETA 배지, Zone 칩, Before/After 표)
+│       ├── shell-ui/            # [화면/셸] 상단 바, 서버 주도 메뉴 레일, URL 라우터, Frame 관리, 단일 SSE 소유자
+│       ├── inbox-ui/            # [화면] 결정 수신함 (헌장 비준, 직군 원클릭 배치, 반출 스캐너·마스킹 diff, 예산/수축 승인)
+│       ├── cases-ui/            # [화면] 진행 케이스 목록 + A3 케이스 시트 상세 (언덕 차트, Pact DAG, K/N 관문, 성적표)
+│       ├── hub-ui/              # [화면] 공유 산출물 허브 카탈로그, 계보(derived_from) 그래프, Stale 표시, 공개 파생본 조회
+│       ├── seats-ui/            # [화면] 8대 표준 직군 프로비저닝 + Seat별 Role Dossier 열람·가지치기·드림 이력
+│       └── demo-ui/             # [비운영 목] 정적 데모·시각 회귀 시험용 회선 목 (assembleConsole에서는 제외)
+```
+
+### 2.1 모듈 의존성 단방향 규칙
+
+```mermaid
+flowchart TB
+    SHELL["shell-ui<br/>(메뉴 레일 · 라우터 · FrameUpdater · 단일 SSE EventSource)"]
+    INBOX["inbox-ui<br/>(결정 수신함)"]
+    CASES["cases-ui<br/>(케이스 보드 · A3 상세)"]
+    HUB["hub-ui<br/>(산출물 허브 · 계보)"]
+    SEATS["seats-ui<br/>(8대 직군 · Role Dossier)"]
+
+    COMP["ui-components<br/>(HillChart · ForecastBadge · ZoneChip · OutcomeDiff)"]
+    BRIDGE["nerv-bridge<br/>(window 전역 계약 · JsInterop Wire DTO)"]
+
+    SHELL --> COMP & BRIDGE
+    INBOX --> COMP & BRIDGE
+    CASES --> COMP & BRIDGE
+    HUB --> COMP & BRIDGE
+    SEATS --> COMP & BRIDGE
+    COMP --> BRIDGE
+```
+
+- **화면 간 직접 참조 금지**: `inbox-ui`, `cases-ui`, `hub-ui`, `seats-ui`는 서로를 Gradle 의존성으로 추가할 수 없습니다. 예컨대 결정 수신함(`inbox-ui`)에서 케이스 이름을 눌러 상세 화면(`cases-ui`)으로 이동할 때는 `nerv-bridge`의 `NavigationBridge.go("/cases/CASE-18")`만 호출합니다.
+- **라이브러리 JAR 소스 포함 규약 (`handbook` #161 회귀 방지)**:
+  - `nerv-bridge`와 `ui-components`는 소비 모듈의 `gwtCompile`이 `.gwt.xml`과 `.java` 원본을 클래스패스에서 읽어야 하므로 `jar` 태스크에 `from(sourceSets.main.allSource)`를 포함합니다.
+  - 반대로 말단 화면 모듈(`*-ui`)에는 `allSource` JAR 패키징을 넣지 않습니다. Dagger가 생성한 `*ComponentImpl` 소스가 누락된 채 JAR만 참조되어 결과물이 48KB 빈 껍데기로 트리셰이킹되는 현상을 원천 차단하기 위함입니다.
+
+### 2.2 각 화면 모듈 내부의 클린 아키텍처 3계층
+
+모든 화면 모듈(`dev.sayaya.nerv.<screen>`)은 안쪽에서도 세 계층을 엄격히 지킵니다.
+
+1. **`client/domain` (순수 도메인 계층)**: Elemental2·DOM·브라우저 API 임포트가 전혀 없는 순수 모델과 계산 로직입니다(예: 언덕 단계별 표시 문구 판정, 반출 diff 줄 번호 매핑). 대응 단위 테스트는 GWT 컴파일 대상에서 제외되도록 `src/test/java/`의 `client` 바깥 패키지에서 JUnit 5로 즉시 실행합니다.
+2. **`client/usecase` (포트 및 반응형 슬라이스 스토어)**: 입력/출력 포트 인터페이스와 `@Singleton` + `@Delegate BehaviorSubject<T>` 기반 상태 슬라이스를 둡니다. 거대한 단일 상태 객체 대신 **관심사별로 쪼갠 슬라이스 스트림**(예: `PendingDecisionList`, `SelectedCaseDetail`, `ZoneFilterState`)을 구독해 무관한 DOM 서브트리가 다시 그려지지 않게 합니다.
+3. **`client/interfaces` (Elemento 뷰 · HTTP 어댑터 · Dagger 모듈)**: `sayaya-ui` 컴포넌트와 Elemento로 DOM을 조립하고 `fetch` API 어댑터를 연결합니다. `@GwtHtml` 브라우저 테스트에서는 프로덕션 `Module` 대신 네트워크 포트를 고정 픽스처/목으로 교체한 `TestModule`을 Dagger 컴포넌트에 꽂아 검증합니다.
+
+---
+
+## 3. 런타임 핵심 계약: `window` 브리지, `Frame` 마운트, 단일 SSE
+
+GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별도의 숨겨진 `0×0 <iframe>` 전역 스코프** 안에서 실행합니다. 따라서 한 모듈의 Java `static` 필드는 다른 모듈에서 절대 보이지 않으며(`null` 또는 별도 인스턴스), 교차 모듈 협력은 반드시 최상위 브라우저 창의 `window`(`domGlobal`) 프로퍼티를 거쳐야 합니다.
+
+### 3.1 `nerv-bridge`의 `window` 전역 슬롯 규약
+
+모든 브리지는 **늦게 로드된 화면 모듈도 즉시 현재 상태를 받도록 마지막 값을 보관·재생(Replay)**합니다.
+
+| `window` 프로퍼티 키 | 생산자 (Owner) | 소비자 | 전달 페이로드 및 역할 |
+|---|---|---|---|
+| `__nerv_render` | 각 화면 모듈 `Application` | `shell-ui` (`FrameUpdater`) | `Render` 콜백(`Element -> Boolean`). 화면 루트 트리를 셸의 `#nerv-frame` 슬롯 안에 마운트/해제합니다. |
+| `__nerv_sse_cases` | `shell-ui` (`CaseStreamOwner`) | `cases-ui`, `inbox-ui` | 케이스 요약 목록 및 실시간 상태 전이(`case.state_changed`, `gate.passed`, `forecast.updated`) 스트림. |
+| `__nerv_sse_inbox` | `shell-ui` (`CaseStreamOwner`) | `shell-ui` 배지, `inbox-ui` | 미결 결정 카드 목록(`decision.requested`, `decision.resolved`) 및 긴급도 카운트. |
+| `__nerv_zone_context` | `shell-ui` (구역 전환기) | 전 화면 모듈 | 현재 열람 구역 모드(`secure` \| `open`)와 서버가 확인한 세션 열람 권한(`canReadSecure`). |
+| `__nerv_go` | `shell-ui` (`Router`) | 전 화면 모듈 | Clean URL 경로 이동(`go("/cases/CASE-18")`, `go("/inbox?focus=dec_declass_12")`). |
+| `__nerv_labels` | `shell-ui` (`I18nStore`) | 전 화면 모듈 | 병합된 다국어/용어 사전 맵 재생. |
+
+### 3.2 두 가지 필수 DOM 불변식 (`handbook` 실전 회귀 방지 규칙)
+
+1. **`Application.onModuleLoad()`에서 `body().add()` 직접 호출 금지**:
+   전역 레이아웃(`body { position: fixed; inset: 0 }` + `#nerv-shell { height: 100dvh }`) 위에서 개별 모듈이 `body()`에 직접 요소를 붙이면 셸 뒤쪽이나 뷰포트 바깥(`y = 100dvh`)으로 밀려 화면이 백지처럼 보이는 회귀가 발생합니다. 모든 화면 모듈은 반드시 `WindowRenderBridge.next(frame -> { frame.appendChild(root); return true; })`를 통해서만 마운트합니다.
+2. **GWT 모듈 `rename-to` 이름과 DOM 요소 `id` 충돌 금지**:
+   GWT는 숨겨진 실행용 `<iframe>`에 `<module rename-to="...">`와 동일한 `id`를 부여합니다. 따라서 모듈 `rename-to` 값(`shell`, `inbox`, `cases`, `hub`, `seats`, `demo`)을 HTML 컨테이너 `id`로 재사용하면 `getElementById`가 `<iframe>`을 집어 옵니다. 모든 화면 컨테이너는 `nerv-inbox-view`처럼 접두사가 붙은 고유 ID와 테스트 전용 CSS 클래스(`.nerv-inbox-card`, `.nerv-inbox-btn-approve`)를 사용합니다.
+
+### 3.3 단일 SSE 스트림 소유권과 서버 주도 메뉴 (`/api/menus`)
+
+- **탭당 단일 `EventSource`**: HTTP/1.1 기준 브라우저의 호스트당 동시 연결 한도(6개)를 고갈시키지 않도록 `/api/events` SSE 연결은 오직 `shell-ui`만 엽니다. 화면 모듈은 `WindowHostEnv.hosted()`가 `true`이면 직접 SSE를 열지 않고 `__nerv_sse_*` 브리지를 구독합니다(단독 모듈 개발 모드인 `gwtDev`에서만 폴백 연결 허용).
+- **서버 주도 메뉴 공급 (`handbook` 원칙)**: 클라이언트가 임의로 가상 메뉴(Synthetic Menu)를 조합하지 않습니다. `shell-ui`는 초기 부트스트랩 시 Go BFF의 `GET /api/menus` 응답(현재 활성 구역과 초기 설정 상태에 따라 허용된 진입점·미결 건수 포함)을 받아 내비게이션 레일을 구성합니다.
+
+---
+
+## 4. 화면별 상세 설계 및 보안 구역(`Zone`) 반영
+
+### 4.1 `inbox-ui` — 관리자 결정 수신함
+
+[CONTRACTS.md](CONTRACTS.md) 2절의 `decision_card` 스키마를 렌더링합니다.
+- **카드 종류별 전용 뷰**:
+  - `pact_ratify`: 영향 반경(`public_api_diff`, 롤백 방식), 허용목록 러너 목록, Stage 0/2 예측 배지, 선택지별 비교표를 함께 제시합니다.
+  - `provision_seat`: 요청된 `Archetype`, 대상 `Zone`, 연결할 `EndpointProfile` 검증 상태, 초기 권한 범위를 한눈에 보여주고 원클릭 승인합니다.
+  - `declassify` (`secure → open` 반출 심사): 결정론적 스캐너 통과 결과(`secrets_detected`, `internal_urls_detected` 등)와 공개 파생본(`@vN.public`) 전문을 나란히 보여주며, 관리자가 인라인 마스킹 편집 후 승인하거나 거절(`declass.rejected`)할 수 있습니다. **반출 후보 원문은 절대 `innerHTML`로 렌더링하지 않고 순수 텍스트 노드(`textContent`) 줄 단위 diff로만 표시합니다.**
+- **조작 분리**: 카드 고유 선택지 버튼(`.nerv-decision-opt-<id>`)과 우측 상단 공통 제어 버튼(`.nerv-decision-btn-defer`, `.nerv-decision-btn-abort`)을 시각적·구조적으로 분리합니다.
+
+### 4.2 `cases-ui` — 케이스 상황판 및 A3 상세 시트
+
+- **상단 요약 보드**: 활성 케이스들의 언덕 위치(`▲ 오르막`, `⚠ At Risk`, `▲ 정점`, `▼ 내리막`), 관문 통과율(`K / gates_total`), 예측 단계별 일정/예산 바, 예상·실측 지표를 표(`tabular-nums` 고정폭 숫자 적용)로 정렬합니다.
+- **하단/우측 A3 케이스 시트**:
+  - `HillChartElement`(SVG 곡선 위 케이스 핀 배치 및 `Appetite` 50% 경과 정체 경보 강조)
+  - `Pact` 태스크·결정 의존성 DAG(`decision:<id>` 잠금 상태 시각화) 및 각 태스크의 `Verify Cell` / 이종 모델 감사 영수증(`same_model_verified` 경고 포함)
+  - `Integration Cell` 재검증 결과 및 `Before → After` 기준선 대비 실측 성적표
+
+### 4.3 `hub-ui` — 구역 인식 공유 산출물 허브
+
+- **서버 측 물리 분리 조회**: 콘솔 상단 구역 스위치를 `open`으로 전환하면 브라우저에서 필터링하는 것이 아니라 Go BFF의 `/api/open/hub`(`ledger/open/global.jsonl`만 읽는 전용 핸들러)만 호출합니다. `secure` 원본 산출물의 존재 여부나 제목조차 `open` API 응답에 실리지 않습니다.
+- **계보 및 오염(`tainted`) 시각화**: `derived_from` 체인을 방향 그래프로 그리고, 상위 정본이 새 버전으로 올라가 재검토가 필요한 하위 산출물에 `Stale` 칩을 표시합니다. `external_sourced: true`로부터 유래해 오염(`tainted`) 상태인 산출물은 호박색 경고 배지와 함께 `Extractor Quarantine` 정제 전까지 쓰기 태스크 입력으로 연결할 수 없음을 명시합니다.
+
+### 4.4 `seats-ui` — 8대 표준 직군 카탈로그 및 `Role Dossier` 관리
+
+- **프로비저닝 탭**: 8대 표준 직군(`backend-dev` ~ `security-auditor`) 프리셋 카드에서 새 도메인 `Seat`(예: `payments-api`)를 생성하고 허용 허브 네임스페이스와 `EndpointProfile`을 바인딩합니다.
+- **`Role Dossier` 숙성·감사 탭**:
+  - 토큰 예산 게이지(`활성 토큰 / 4,096 토큰`)와 항목당 상한(`256 토큰`) 표시
+  - `standing_corrections`(관리자 고정 원칙), `learned_principles`(`applies_when` 조건 및 근거 케이스 링크 포함), 단기 리플렉션 에피소드 버퍼(최대 16건), 최근 **드림(Dream)** 공고화 가감 내역 열람
+  - 잘못 학습된 원칙을 관리자가 즉시 삭제(`DELETE /api/seats/{seatId}/dossier/{entryId}` → 전역 원장에 `dossier.pruned` 기록)하거나 핀 고정(`pinned`) 토글
+
+---
+
+## 5. Go BFF (`cmd/nerv-web`) 서빙 및 보안 규약
+
+1. **루프백 기본 바인딩 및 인증**: 기본 리슨 주소는 `127.0.0.1:18180`(또는 유닉스 도메인 소켓)이며, 상태 변경 요청(`POST`/`PUT`/`DELETE`)에는 기동 시 발급된 세션 토큰 검증과 `Origin` 검사를 강제해 로컬 웹페이지 경유 CSRF를 차단합니다.
+2. **GWT 캐시 헤더 불변식**:
+   - `index.html`, `*/<module>.nocache.js`, `/api/*`: `Cache-Control: no-store` (코드 재컴파일 시 브라우저가 구버전 부트스트랩 스크립트를 잡는 현상 차단)
+   - `*/<md5>.cache.js`, `/vendor/*`, `/fonts/*`: `Cache-Control: public, max-age=31536000, immutable`
+3. **Clean URL 분리 (`handbook` #166 규약)**: `/cases/CASE-18` 같은 브라우저 직접 진입 경로는 `Accept` 헤더가 `text/html`을 포함하고 `application/json`이 아닐 때만 `shell-ui`의 `index.html`로 폴백하며, API 경로(`/api/*`)와 절대 섞이지 않게 분리합니다.
+
+---
+
+## 6. Material Design 3 디자인 토큰 및 테스트 표준
+
+### 6.1 디자인 언어 (`console.css`)
+- **하드코딩 색상 금지**: 모든 모듈 CSS는 `console.css`가 정의한 MD3 시스템 토큰(`--md-sys-color-surface-container-*`, `--md-sys-color-primary`, `--md-sys-color-error-container` 등)만 참조하며, 배경 컨테이너 토큰을 쓸 때는 반드시 짝이 되는 `on-*-container` 전경 토큰을 함께 지정합니다.
+- **수치 가독성**: ETA(`P50~P85`), 예산 타이머, 기준선/실측 지표, 토큰 사용량에는 `font-variant-numeric: tabular-nums`를 적용해 실시간 갱신 시 레이아웃 흔들림을 막습니다.
+
+### 6.2 JsInterop 및 테스트 작성 규칙
+- **JsInterop 제약 준수**: `@JsType(isNative = true)` DTO 클래스는 어떠한 부모 클래스나 인터페이스(`java.io.Serializable` 포함)도 상속·구현하지 않으며, `@JsOverlay` 메서드 안에서 재귀 호출이 필요하면 별도 `static` 헬퍼로 위임합니다.
+- **구체적 셀렉터 및 양방향 검증**: 모든 조작 요소에는 고유 CSS 클래스(예: `.nerv-seat-prune-btn`) 또는 `data-case-id` 속성을 부여합니다(`:first-child` 의존 금지). 각 화면 모듈의 `GwtTestSpec`은 단순 존재 확인(`shouldNotBeNull`)에 그치지 않고 **결정 승인 클릭 → 요청 페이로드 검증 → SSE 상태 반영 후 카드 소거/배지 감소**까지 데스크톱(`1280×800`)과 모바일(`390×844`) 두 뷰포트에서 검증합니다.

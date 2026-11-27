@@ -1,6 +1,6 @@
 # NERV — 아키텍처 명세
 
-[↑ 프로젝트 README](../README.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md)
+[↑ 프로젝트 README](../README.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [웹 콘솔 설계 →](WEB_UI.md)
 
 > **목표 아키텍처 명세 (2026-11-28).** 본 문서는 구현 착수 전에 NERV(`nerv`)의 계층 구조, 전역/케이스 원장 분리, 상태머신, 예측 모델, 모델 엔드포인트 기반 보안 구역(`Zone`) 통제, `Cell` 병합 절차, 그리고 표준 직군 기반 리플렉션·드림 성장 모델을 정의합니다. 세부 JSON 스키마는 [CONTRACTS.md](CONTRACTS.md)에 있습니다.
 
@@ -33,7 +33,7 @@
 ```mermaid
 flowchart TB
     subgraph manager ["관리자 화면 (감독 · 결정 · 예측)"]
-        WEB["nerv CLI & 로컬 웹 콘솔<br/>결정 수신함 · 케이스 언덕 차트 · 산출물 허브 · 직군 보관함"]
+        WEB["nerv CLI & handbook 기반 GWT 멀티모듈 웹 콘솔 (cmd/nerv-web + clients/web/ui)<br/>shell-ui · inbox-ui · cases-ui · hub-ui · seats-ui"]
     end
 
     subgraph nerv ["nerv 작전 통제 코디네이터"]
@@ -67,10 +67,17 @@ flowchart TB
     OPEN_DEL --> OPEN_CELLS
 ```
 
-### 왜 전역 원장과 케이스 원장을 나누고 구역별로 분리하는가
+### 1.1 왜 전역 원장과 케이스 원장을 나누고 구역별로 분리하는가
 
 - **전역 상태 재생 보장**: `Seat` 배치, `Role Dossier` 변경(리플렉션·드림·관리자 수동 삭제 `dossier.pruned`), 공유 산출물 등재(`artifact.published`)는 개별 케이스가 끝난 뒤에도 살아남는 전역 상태입니다. 이를 케이스 원장에만 두면 전역 순서(`global_seq`)가 없어 상태를 결정론적으로 재구성할 수 없으므로 **전역 원장**과 **케이스 원장**을 분리합니다.
 - **원장 열람의 구역 격리**: 전역 원장을 `secure`와 `open` 두 파일로 물리 분리합니다. `open` 구역 프로세스나 열람자는 `ledger/open/global.jsonl`만 읽을 수 있으며, 혼합 케이스(`CASE-18` 등)의 원장은 `secure` 등급으로 보관하되 `open` 태스크에는 자기 태스크에 해당하는 투영 정보만 내려보냅니다.
+
+### 1.2 관리자 웹 콘솔 프레임워크 (`handbook` 기반 GWT 멀티모듈 + Go BFF)
+
+관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`)은 `handbook` 프로젝트의 마이크로 프론트엔드 아키텍처를 채택합니다(상세 규약은 [WEB_UI.md](WEB_UI.md) 참조):
+- **화면 단위 GWT 모듈 분리**: 공용 라이브러리(`nerv-bridge`, `ui-components`) 위에 `shell-ui`, `inbox-ui`(결정 수신함), `cases-ui`(언덕 차트·A3 케이스 시트), `hub-ui`(공유 산출물 허브·계보), `seats-ui`(8대 직군·`Role Dossier` 관리)를 독립 모듈(`<module>.nocache.js`)로 컴파일합니다. 화면 모듈끼리는 직접 의존하지 않으며 `window` 전역 브리지(`WindowRenderBridge` 등)로만 협력합니다.
+- **기술 스택**: `dev.sayaya.gwt`(`2.4.0` / GWT `2.13.1`), `Elemento`(`2.5.14`), `sayaya-ui`(`2.5.0.9`, Material Design 3 Web Components), `sayaya-rx`(`3.0.0`, `BehaviorSubject` 슬라이스 스토어), `dagger-gwt`(`2.60.1`), `gwt-test`(`2.4.0` Playwright 브라우저 명세).
+- **무외부망 Go BFF 호스팅**: `cmd/nerv-web`이 로컬 벤더링된 `sayaya-ui.js`·`rxjs.js`와 컴파일된 콘솔 자산을 외부 CDN 호출 없이 직접 서빙하며, `shell-ui`가 탭당 단일 `/api/events` SSE 연결을 독점 소유합니다.
 
 ---
 
@@ -289,5 +296,5 @@ flowchart LR
 |---|---|---|
 | **v0.1 — 보안 바닥 & 코어 관통 슬라이스 (Dogfooding MVP)** | · **구역 분리형 2계층 원장**(`ledger/{secure,open}/global.jsonl` + 케이스 원장)<br/>· **`EndpointProfile` Zone 검증** + `tainted` 정형 추출 격리(`Extractor Quarantine`) + 반출 게이트<br/>· **`verify_cmds` 허용목록 러너** + `Verify Cell` / `Integration Cell` 병합·재검증기<br/>· 어댑터 2종(`secure` 코딩 1종 + `open` 조사 1종, `Interrupt` 포함) + `nerv` CLI 결정 수신함 + Stage 0/1 표시 | 실제 개발 저장소의 이슈 3건을 태워 `조사 정형 추출 → 투영 Pact 실행 → Integration Cell 재검증 병합 → Before/After 성적표` 완주 및 구역 우회 0건(`nerv eval` 실측) 확인. |
 | **v0.2 — 8대 표준 직군 & 리플렉션·드림(`Role Dossier`)** | · 4대 네이티브 어댑터 완비 (`agy --mode auto` 비대화형 스모크 검증 포함)<br/>· 8종 표준 직군 원클릭 배치(`SeatProvisioner`, 네임스페이스 게시 권한 적용)<br/>· 구역 규칙이 적용된 **`Reflection` + `Dream`(4,096 토큰 예산·10케이스 미인용 강등)** | 동일 직군 다중 Seat(`orders-api`, `payments-api`) 독립 숙성 및 `secure → open` 피드백 유출 차단 검증. |
-| **v0.3 — 관리자 로컬 웹 콘솔 & Stage 2 몬테카를로 ETA** | · 로컬 웹 콘솔(결정 수신함, 언덕 차트, 산출물 허브 계보 뷰, Dossier 관리/삭제 화면)<br/>· 완료 표본 `N ≥ 5` 구간 **몬테카를로 시뮬레이션 `P50/P85` ETA** 활성화 | 원문 로그 열람 없이 웹 화면만으로 케이스 감독·반출 승인·기억 가지치기 완결 확인. |
+| **v0.3 — `handbook` 기반 GWT 멀티모듈 웹 콘솔 & Stage 2 몬테카를로 ETA** | · `clients/web/ui`(`nerv-bridge`, `ui-components`, `shell-ui`, `inbox-ui`, `cases-ui`, `hub-ui`, `seats-ui`) + `cmd/nerv-web` Go BFF 단일 SSE 서빙<br/>· 모듈별 `GwtTestSpec` Playwright 데스크톱·모바일 검증 및 완료 표본 `N ≥ 5` 구간 **몬테카를로 시뮬레이션 `P50/P85` ETA** 활성화 | 원문 로그 열람 없이 웹 화면만으로 케이스 감독·반출 승인·기억 가지치기 완결 및 전 UI 모듈 `./gradlew test --parallel` 통과 확인. |
 | **v0.4 — MSA 2-루프 상시 자가개선 & 수축(Retire) 워크플로** | · 관측 신호 및 `Stale` 산출물 자동 Triage 적재<br/>· Loop 1 Keep-or-Discard 자동 벤치마크 루프 + Loop 2 `Expand → Migrate → Contract` 3단계 집행기 | 다중 마이크로서비스 픽스처에서 무인 성능 개선 폐기/채택 및 3단계 무중단 스키마 교체 E2E 통과. |
