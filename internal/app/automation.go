@@ -359,19 +359,8 @@ func (s *Service) TriageStaleArtifacts(ctx context.Context, openCases bool) ([]d
 	return opened, nil
 }
 
-func parseWinnerMetricSpec(spec string) (string, bool) {
-	raw := strings.TrimSpace(spec)
-	key, dir, hasDir := strings.Cut(raw, ":")
-	key = strings.TrimSpace(key)
-	dir = strings.ToLower(strings.TrimSpace(dir))
-	if hasDir && (dir == "max" || dir == "desc" || dir == "higher") {
-		return key, true
-	}
-	return key, false // default `:min` (lower is better, e.g. p99_ms, alloc_bytes)
-}
-
-func extractMetricValue(metricKey string, blobs map[string][]byte, publishes []port.ArtifactRecord, runText string, runnerRes []port.RunnerResult) (float64, bool) {
-	if metricKey == "" {
+func extractMetricFromSource(ms pact.WinnerMetricSpec, blobs map[string][]byte, publishes []port.ArtifactRecord, runnerRes []port.RunnerResult) (float64, bool) {
+	if ms.Key == "" {
 		return 0, false
 	}
 	tryJSONBytes := func(raw []byte) (float64, bool) {
@@ -379,52 +368,72 @@ func extractMetricValue(metricKey string, blobs map[string][]byte, publishes []p
 		if json.Unmarshal(raw, &obj) != nil {
 			return 0, false
 		}
-		if v, ok := numericFromAny(obj[metricKey]); ok {
+		if v, ok := numericFromAny(obj[ms.Key]); ok {
 			return v, true
 		}
 		if nested, ok := obj["metrics"].(map[string]any); ok {
-			if v, ok2 := numericFromAny(nested[metricKey]); ok2 {
+			if v, ok2 := numericFromAny(nested[ms.Key]); ok2 {
 				return v, true
 			}
 		}
 		return 0, false
 	}
 
-	blobKeys := make([]string, 0, len(blobs))
-	for k := range blobs {
-		blobKeys = append(blobKeys, k)
-	}
-	slices.Sort(blobKeys)
-	for _, k := range blobKeys {
-		if v, ok := tryJSONBytes(blobs[k]); ok {
-			return v, true
+	switch ms.Source {
+	case pact.MetricSourceRunner:
+		kvRe := regexp.MustCompile(regexp.QuoteMeta(ms.Key) + `\s*[:=]\s*(-?[0-9]+(?:\.[0-9]+)?)`)
+		for _, rr := range runnerRes {
+			if ms.Selector != "" && rr.RunnerID != ms.Selector {
+				continue
+			}
+			if v, ok := tryJSONBytes([]byte(strings.TrimSpace(rr.Output))); ok {
+				return v, true
+			}
+			if m := kvRe.FindStringSubmatch(rr.Output); len(m) == 2 {
+				if v, err := strconv.ParseFloat(m[1], 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+					return v, true
+				}
+			}
 		}
-	}
-	for _, pub := range publishes {
-		if v, ok := tryJSONBytes([]byte(pub.Content)); ok {
-			return v, true
+		return 0, false
+
+	case pact.MetricSourceLocalOutput:
+		if ms.Selector != "" {
+			raw, ok := blobs[ms.Selector]
+			if !ok {
+				return 0, false
+			}
+			return tryJSONBytes(raw)
 		}
-	}
-	if v, ok := tryJSONBytes([]byte(strings.TrimSpace(runText))); ok {
-		return v, true
-	}
-	kvRe := regexp.MustCompile(regexp.QuoteMeta(metricKey) + `\s*[:=]\s*(-?[0-9]+(?:\.[0-9]+)?)`)
-	if m := kvRe.FindStringSubmatch(runText); len(m) == 2 {
-		if v, err := strconv.ParseFloat(m[1], 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
-			return v, true
+		blobKeys := make([]string, 0, len(blobs))
+		for k := range blobs {
+			blobKeys = append(blobKeys, k)
 		}
-	}
-	for _, rr := range runnerRes {
-		if v, ok := tryJSONBytes([]byte(strings.TrimSpace(rr.Output))); ok {
-			return v, true
-		}
-		if m := kvRe.FindStringSubmatch(rr.Output); len(m) == 2 {
-			if v, err := strconv.ParseFloat(m[1], 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+		slices.Sort(blobKeys)
+		for _, k := range blobKeys {
+			if v, ok := tryJSONBytes(blobs[k]); ok {
 				return v, true
 			}
 		}
+		return 0, false
+
+	case pact.MetricSourceArtifact:
+		wantBase, wantVer := parseArtifactVersion(ms.Selector)
+		for _, pub := range publishes {
+			if ms.Selector != "" {
+				if pub.ArtifactURI != ms.Selector && !(pub.ArtifactURI == wantBase && pub.Version == wantVer) {
+					continue
+				}
+			}
+			if v, ok := tryJSONBytes([]byte(pub.Content)); ok {
+				return v, true
+			}
+		}
+		return 0, false
+
+	default:
+		return 0, false
 	}
-	return 0, false
 }
 
 func numericFromAny(v any) (float64, bool) {
@@ -516,7 +525,11 @@ func (s *Service) runCompetitiveFanOutTask(
 	if err != nil {
 		return waveTaskOutcome{}, err
 	}
-	metricKey, maximize := parseWinnerMetricSpec(task.WinnerMetric)
+	metricSpec, mErr := pact.ParseWinnerMetricSpec(task.WinnerMetric)
+	if mErr != nil {
+		return waveTaskOutcome{}, mErr
+	}
+	maximize := metricSpec.Maximize
 
 	type fanCandidateResult struct {
 		idx          int
@@ -816,15 +829,47 @@ func (s *Service) runCompetitiveFanOutTask(
 						},
 					})
 				}
-				if val, ok := extractMetricValue(metricKey, cr.localBlobs, cr.publishes, cr.runOut.Text, cr.runnerRes); ok {
-					cr.metricVal = val
-					cr.hasMetric = true
-				}
 			}
 			results[slot] = cr
 		}(idx, candProd)
 	}
 	wg.Wait()
+
+	// Resolve ONE authoritative metric source across ALL candidates so producer outputs NEVER override runner measurements
+	// and candidates are NEVER compared across different sources!
+	resolvedSpec := metricSpec
+	if resolvedSpec.Source == pact.MetricSourceAuto {
+		runnerProbe := pact.WinnerMetricSpec{Source: pact.MetricSourceRunner, Key: resolvedSpec.Key, Maximize: resolvedSpec.Maximize}
+		anyRunnerMeasured := false
+		for _, cr := range results {
+			if cr.verified || cr.quorumSplit {
+				if _, ok := extractMetricFromSource(runnerProbe, nil, nil, cr.runnerRes); ok {
+					anyRunnerMeasured = true
+					break
+				}
+			}
+		}
+		switch {
+		case anyRunnerMeasured:
+			resolvedSpec.Source = pact.MetricSourceRunner
+		case len(task.LocalOutputs) > 0:
+			resolvedSpec.Source = pact.MetricSourceLocalOutput
+			resolvedSpec.Selector = task.LocalOutputs[0]
+		case len(task.PublishArtifacts) > 0:
+			resolvedSpec.Source = pact.MetricSourceArtifact
+			resolvedSpec.Selector = task.PublishArtifacts[0]
+		default:
+			resolvedSpec.Source = pact.MetricSourceRunner
+		}
+	}
+	for i := range results {
+		if results[i].verified || results[i].quorumSplit {
+			if val, ok := extractMetricFromSource(resolvedSpec, results[i].localBlobs, results[i].publishes, results[i].runnerRes); ok {
+				results[i].metricVal = val
+				results[i].hasMetric = true
+			}
+		}
+	}
 
 	// Security invariant: if ANY fan_out candidate tampered with protected paths, clean up all cells and abort immediately!
 	for _, cr := range results {
@@ -899,6 +944,8 @@ func (s *Service) runCompetitiveFanOutTask(
 			}
 		} else if cr.quorumSplit {
 			if bestSplitIdx == -1 {
+				bestSplitIdx = i
+			} else if cr.hasMetric && !results[bestSplitIdx].hasMetric {
 				bestSplitIdx = i
 			} else if cr.hasMetric && results[bestSplitIdx].hasMetric {
 				best := results[bestSplitIdx].metricVal
@@ -1034,7 +1081,7 @@ func (s *Service) runCompetitiveFanOutTask(
 	out := waveTaskOutcome{
 		task:         task,
 		citedIDs:     citedIDs,
-		verifiedNote: fmt.Sprintf("fan_out_winner=%s %s=%v gates=[%s] verdict=%s", win.prodDel.Name(), metricKey, win.metricVal, strings.Join(win.passedNames, ","), verSummary),
+		verifiedNote: fmt.Sprintf("fan_out_winner=%s %s=%v gates=[%s] verdict=%s", win.prodDel.Name(), resolvedSpec.Key, win.metricVal, strings.Join(win.passedNames, ","), verSummary),
 		noteTainted:  taskSawExternalInput,
 		firstPass:    true,
 		minutesUsed:  int((totalDurationMS + 59999) / 60000),

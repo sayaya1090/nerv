@@ -162,8 +162,8 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 
 #### 3.3.4 재연결과 누락 방지
 
-- 셸은 스트림별 마지막 적용 `seq`를 기억하고, 연결 직후 `{"op":"resume","after":{"case:CASE-18":42,...}}`를 보냅니다. 서버는 그 이후 이벤트를 재전송하고 `stream.ready`를 보낸 뒤 실시간 이벤트를 이어 붙입니다. `after`에 없는 스트림은 현재 끝에서 시작합니다(새 케이스는 `case.opened`부터). 첫 연결을 포함해 `stream.ready`를 받을 때마다 셸은 현재 화면을 조용히 다시 조회합니다. 초기 REST 조회와 서버의 스트림 시작 위치 사이에 생긴 변경을 놓치지 않기 위해서입니다.
-- 한 스트림의 재전송분이 500건을 넘거나 구독자가 더 볼 수 없는 스트림을 `resume`하면 서버는 `stream.resync`를 보냅니다. 셸은 이를 받으면 현재 화면을 REST로 다시 조회합니다.
+- 셸은 스트림별 마지막 적용 `seq`를 기억하고, 연결 직후 `{"op":"resume","after":{"case:CASE-18":42,...}}`를 보냅니다. 서버는 그 이후 이벤트를 재전송하고 `stream.ready`를 보낸 뒤 실시간 이벤트를 이어 붙입니다. `after`에 없는 스트림은 현재 끝에서 시작합니다(새 케이스는 `case.opened`부터). 첫 연결을 포함해 `stream.ready`를 받을 때마다 셸은 서버가 확정한 최신 `cursors`로 로컬 커서를 덮어쓰고(사라진 키 제거 포함) 현재 화면을 조용히 다시 조회합니다. 초기 REST 조회와 서버의 스트림 시작 위치 사이에 생긴 변경이나 500건 초과 `stream.resync` 이후의 커서 불일치를 남기지 않기 위해서입니다.
+- 한 스트림의 재전송분이 500건을 넘거나 구독자가 더 볼 수 없는 스트림을 `resume`하면 서버는 `stream.resync`를 보낸 뒤 `stream.ready`에 최신 `cursors`를 실어 보냅니다. 셸은 이를 받으면 현재 화면을 REST로 다시 조회하고 최신 커서로 동기화합니다.
 - `resume` 프레임이 3.5KB(서버 수신 한도 4KB 아래)를 넘거나, 커서를 담은 직전 시도가 `stream.ready` 전에 닫혔으면 셸은 커서를 비우고 빈 `resume`으로 다시 연결한 뒤 REST로 재동기화합니다. 케이스가 많아도 재연결이 같은 크기로 계속 실패하지 않습니다.
 - 같은 `(stream, seq)`는 한 번만 발행합니다(중복 재전송 무해).
 
@@ -201,7 +201,7 @@ flowchart LR
 
 - **사전 위치**: 각 모듈의 `src/main/i18n/language.<locale>.json`(현재 `ko`, `en`). 키 접두어는 모듈별입니다(`shell.*`, `menu.*`, `inbox.*`, `cases.*`, `view.*` 등).
 - **병합**: Gradle `mergeI18n`이 모든 모듈의 사전을 `build/console/i18n/language.<locale>.json`으로 병합합니다(`assembleConsole`이 의존). **로케일 간 키 집합이 다르거나 같은 키가 모듈마다 다른 값이면 빌드가 실패**하므로 번역 누락이 배포되지 않습니다.
-- **로드·공유**: 셸이 시작 시 저장된 선택(`localStorage nerv.lang`) 또는 브라우저 언어(`en*`이면 `en`, 그 밖에는 `ko`)로 팩을 받아 `window.__nerv_labels`에 올리고 `<html lang>`을 맞춥니다. 정적 문구는 `data-i18n`·`data-i18n-label`·`data-i18n-aria-label` 속성으로, 셸 동적 문구는 `t(key, fallback, vars)`로, GWT 화면 모듈은 `Labels.t(key, fallback, args…)`로 읽습니다.
+- **로드·공유**: 셸이 시작 시 저장된 선택(`localStorage nerv.lang`) 또는 브라우저 언어(`en*`이면 `en`, 그 밖에는 `ko`)로 팩을 받아 `window.__nerv_labels`에 올리고 `<html lang>`을 맞춥니다. 정적 문구는 `data-i18n`·`data-i18n-label`·`data-i18n-placeholder`·`data-i18n-aria-label` 속성으로, 셸 동적 문구는 `t(key, fallback, vars)`로, GWT 화면 모듈은 `Labels.t(key, fallback, args…)`로 읽습니다.
 - **대체 규칙**: 모든 조회는 한국어 원문을 대체값으로 들고 있으므로 팩을 못 받거나 키가 없어도 화면이 비지 않습니다.
 - **언어 전환**: 로그인 화면과 툴바의 sayaya-ui 언어 선택(`md-outlined-select.lang-select`)으로 바꾸면 팩을 교체하고 메뉴·현재 화면을 새로고침 없이 다시 그립니다.
 - **번역하지 않는 것**: 서버·원장에서 온 데이터(케이스 헤드라인, 결정 근거, 에이전트 답변 등)와 서버로 보내는 값(롤백 사유 등)은 번역하지 않습니다. 메뉴 제목은 서버 값 대신 `menu.<id>` 키를 우선하고, 키가 없으면 서버 제목을 씁니다.
@@ -214,7 +214,7 @@ flowchart LR
 |---|---|
 | 세션 토큰·질의 입력 | `md-outlined-text-field` |
 | 구역·언어·질의 대상 선택 | `md-outlined-select` + `md-select-option` |
-| 좌측 내비게이션 목록 · 직무 보관함 목록 · 구획 분리 | `md-list` + `md-list-item` · `md-badge` · `md-divider` |
+| 좌측 내비게이션 레일 · 모바일 바 · 구획 분리 | `md-navigation-rail` + `md-navigation-rail-item` (`#railNav` + `#railMenu` 5획 버거 플로팅 드로어 · `#scrim`) · `md-navigation-bar` + `md-navigation-tab` (`#railBar` 모바일 하단 바) · `md-list` + `md-list-item` · `md-divider` |
 | 주 카드 · 하위 태스크/마일스톤 카드 | `md-outlined-card` (`View.card`/`cardIn`) · `md-filled-card` (`View.subCardIn`) |
 | 외부 트래커 링크 · 파이프라인 이동 · 계보 점프 | `md-assist-chip` (`md-chip-set`, 외부 링크는 `href` + `target="_blank"`) |
 | 질의 프롬프트 제안 · 산출물 상태 필터 | `md-suggestion-chip` (`.preset-chip`) · `md-filter-chip` (`.hub-filters`) |
@@ -229,7 +229,7 @@ flowchart LR
 
 - **상태**: `<html color-theme="light|dark">`. 사용자가 고른 값은 `localStorage nerv.theme`에 저장하고, 저장된 값이 없으면 속성을 비워 CSS가 OS의 `prefers-color-scheme`를 따릅니다.
 - **팔레트**: 기본 NERV 관제실 레이어는 다크(검정·주황)입니다. 라이트 테마는 같은 각진 관제실 구조(해저드 줄무늬·주황 모서리 브래킷)를 유지하면서 차가운 슬레이트 바탕(`surface: #f4f6f9`), 순백색 카드 표면(`surface-container-low/lowest: #ffffff`, `surface-container: #eef2f6`, `outline-variant: #cbd5e1`), 고대비 전경(`on-surface: #111827`, `on-surface-variant: #475569`)과 선명한 시맨틱 강조색(주황 `#b84200`, 적 `#be123c`, 녹 `#116e3a`, 황 `#925000`)을 적용합니다. `console.css`의 라이트 테마 블록이 `:root[color-theme="light"]`와 `@media (prefers-color-scheme: light) { :root:not([color-theme]) }`에 동일 토큰을 부여합니다.
-- **컴포넌트 호스트 단일 윤곽선 · 패딩 보존 불변식**: `md-outlined-card`, `md-filled-card`, `md-assist-chip`, `md-*-button`, `nav md-list-item` 호스트 요소에는 자체 `background`·`border`·`outline`을 덧입히지 않으며, 특히 `md-*-button` 호스트에 `padding: 0`을 선언하지 않고 `--md-*-button-leading-space` / `--md-*-button-trailing-space` 토큰으로만 여백을 조정합니다(`@material/web` 버튼은 `:host`의 `padding-inline`으로 내부 여백을 잡으므로 `padding: 0`을 주면 여백이 무너짐). 또한 `@material/web`이 호스트 `aria-current`를 `data-aria-current`로 위임하므로 활성 메뉴 선택자는 `:is([aria-current="page"], [data-aria-current="page"])`로 매칭합니다.
+- **컴포넌트 호스트 단일 윤곽선 · 패딩 보존 · 아이콘 비례 통일 불변식**: `md-outlined-card`, `md-filled-card`, `md-assist-chip`, `md-*-button`, `nav md-list-item` 호스트 요소에는 자체 `background`·`border`·`outline`을 덧입히지 않으며, 특히 `md-*-button` 호스트에 `padding: 0`을 선언하지 않고 `--md-*-button-leading-space` / `--md-*-button-trailing-space` 토큰으로만 여백을 조정합니다(`@material/web` 버튼은 `:host`의 `padding-inline`으로 내부 여백을 잡으므로 `padding: 0`을 주면 여백이 무너짐). 또한 텍스트 필드·셀렉트·아이콘 버튼·칩·인라인 배지의 SVG 아이콘은 `--md-outlined-text-field-leading-icon-size`·`--md-outlined-select-text-field-leading-icon-size`(`18px`, 모바일 `16px`), 버튼(`16px`), 칩(`15px`), 인라인 메타(`14px`)로 규격화해 데스크톱과 모바일 뷰포트 모두에서 종횡비 왜곡 없이 일정한 시각 밀도를 유지합니다. `@material/web`이 호스트 `aria-current`를 `data-aria-current`로 위임하므로 활성 메뉴 선택자는 `:is([aria-current="page"], [data-aria-current="page"])`로 매칭합니다.
 - **대비**: 두 테마 모두 본문·보조 텍스트·강조색(주황·적·녹·황)·주 버튼 글자가 WCAG AA 4.5:1 이상이며, 브라우저 회귀(`console.cjs`)가 이를 실측해 확인합니다.
 - **전환 UI**: 로그인 화면과 툴바의 sayaya-ui `md-icon-button.theme-toggle`(해/달 SVG). 접근성 이름은 다음 모드 안내(`theme.switch_to_dark` / `theme.switch_to_light`, ko/en)이며 언어를 바꾸면 함께 갱신됩니다.
 - **범위 밖**: 데모 전용 상단 배너(`demo.css`)는 "가짜 데이터" 경고라 테마와 무관하게 어두운 띠로 둡니다.
@@ -253,7 +253,7 @@ flowchart LR
 - **전체 케이스 진행 단계 파이프라인 (`stagePipeline`)**: 5개 실무 단계별로 현재 머물러 있는 케이스 건수와 클릭 가능한 케이스 칩(지연·차단 경보 강조)을 가로 흐름으로 보여주며, 개별 카드에는 5단계 진행 스텝 바(`stageStepper`)와 연결된 외부 트래커·PR 링크(`.ext-link`)를 표시합니다.
 - **무깜빡임 실시간 반영 및 깊이·관계 전환 애니메이션**: `/api/stream` 통합 이벤트 수신 시 화면을 지우지 않고 관련 이벤트를 묶어 백그라운드 조회 후 단일 프레임에 교체(`silent refresh`)하며, 수신함 카드 제거와 케이스 카드 표식은 즉시 제자리에서 반영합니다(§3.3.5). 반면 사용자 탐색 시에는 좌측 레일 동위 이동(`lateral-next`/`lateral-prev`)과 상위 목록 ↔ 상세 드릴다운(`depth-down`/`depth-up`, View Transitions API 및 계층 브레드크럼 연동)을 구분해 무엇이 어떤 깊이로 전환되는지 시각적으로 전달합니다.
 - **스쿼드(케이스 레일) × 팀(에이전트 좌석·하네스) 2차원 배정 격자 (`SquadMatrix`)**: `/agents` 주 관제 화면과 `/cases` 상황판에 공통 제공됩니다. 행은 스쿼드(`Case` 레일), 열은 팀(`Seat` 에이전트·배정 하네스·가동 상태)이며 교차 셀에 담당 태스크(`t1_...`), 상태(`실행 중`·`통과`·`승인 잠금`·`대기`), 교차 검증 영수증을 표시해 특정 에이전트의 다중 케이스 부하와 병목 지점을 동시에 파악합니다 (`open` 열람 시 `secure` 좌석·케이스·태스크 비노출).
-- **단계별 칸반 보드 및 케이스 상세 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하고, 케이스 상세(`/cases/<id>`)에서는 연결된 외부 이슈·PR 바로가기 링크, `Pact` 태스크·결정 의존성 방향 그래프(`FlowGraph`), 태스크 실행 칸반 보드를 함께 렌더링합니다.
+- **단계별 칸반 보드 · 제목 클릭 탐색 · 케이스 상세 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하며, 카드 제목(`h2.card-link-title`)과 케이스 코드(`code.card-link-code`, 키보드 `Enter`/`Space` 지원) 또는 `상세 보기` 버튼을 누르면 즉시 케이스 상세(`/cases/<id>`)로 진입합니다. 상세 화면에서는 연결된 외부 이슈·PR 바로가기 링크, `Pact` 태스크·결정 의존성 방향 그래프(`FlowGraph`), 태스크 실행 칸반 보드를 함께 렌더링합니다.
 
 ### 4.3 `hub-ui` · `releases-ui` — 계보 방향 그래프 및 연결 흐름 칸반
 

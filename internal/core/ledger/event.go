@@ -51,6 +51,8 @@ const (
 	CellCompleted     Type = "cell.completed"
 	GateEvaluated     Type = "gate.evaluated"
 	HandoffRated      Type = "handoff.rated"
+	DocReferenced     Type = "doc.referenced"
+	RetroExported     Type = "retro.exported"
 )
 
 // GlobalFactTypes returns the canonical global ledger vocabulary.
@@ -73,6 +75,7 @@ func CaseFactTypes() []Type {
 		DecisionRequested, DecisionInquired, DecisionResolved,
 		PactDrafted, PactRevised, PactRatified,
 		CellCompleted, GateEvaluated, HandoffRated,
+		DocReferenced, RetroExported,
 	}
 }
 

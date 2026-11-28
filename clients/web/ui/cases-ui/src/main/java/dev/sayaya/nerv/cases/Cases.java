@@ -71,10 +71,10 @@ public class Cases implements EntryPoint {
                 Labels.t("cases.s004", "총 ") + rows.size() + Labels.t("cases.s005", "건"),
                 "case-board"
         );
-        HTMLElement laneUphill = kanbanLane(lanes, Labels.t("cases.s006", "원인 분석 · 설계"), "active");
-        HTMLElement laneCrest = kanbanLane(lanes, Labels.t("cases.s007", "계획 검토 · 승인 대기"), "warn");
-        HTMLElement laneDownhill = kanbanLane(lanes, Labels.t("cases.s008", "구현 · 자동 검증"), "active");
-        HTMLElement laneDone = kanbanLane(lanes, Labels.t("cases.s009", "검증 완료 · 종결"), "done");
+        HTMLElement laneUphill = kanbanLaneWithIcon(lanes, Labels.t("cases.s006", "원인 분석 · 설계"), "active", Icons.MAGNIFYING_GLASS);
+        HTMLElement laneCrest = kanbanLaneWithIcon(lanes, Labels.t("cases.s007", "계획 검토 · 승인 대기"), "warn", Icons.SHIELD_CHECK);
+        HTMLElement laneDownhill = kanbanLaneWithIcon(lanes, Labels.t("cases.s008", "구현 · 자동 검증"), "active", Icons.GEARS);
+        HTMLElement laneDone = kanbanLaneWithIcon(lanes, Labels.t("cases.s009", "검증 완료 · 종결"), "done", Icons.CIRCLE_CHECK_SOLID);
 
         for (JSONObject row : rows) {
             String id = str(row, "case_id");
@@ -86,12 +86,14 @@ public class Cases implements EntryPoint {
                 case 3: targetLane = laneDone; break;
                 default: targetLane = laneUphill; break;
             }
+            Runnable openDetail = () -> Host.go("/cases/" + URL.encodePathSegment(id));
             HTMLElement c = cardIn(targetLane, id, str(row, "goal"), stateLabel(state), stateTone(state));
             c.setAttribute("data-case-id", id);
+            makeCardTitleClickable(c, openDetail);
             externalLinks(c, values(row, "external_links"));
             stageStepper(c, state);
             populateCaseMetrics(c, row);
-            actionWithIcon(c, Labels.t("cases.s010", "상세 보기"), () -> Host.go("/cases/" + URL.encodePathSegment(id)), false, Icons.ARROW_RIGHT, true);
+            actionWithIcon(c, Labels.t("cases.s010", "상세 보기"), openDetail, false, Icons.ARROW_RIGHT, true);
         }
         finishKanban(lanes);
     }
@@ -116,9 +118,9 @@ public class Cases implements EntryPoint {
         externalLinks(c, values(row, "external_links"));
         stageStepper(c, state);
         populateCaseMetrics(c, row);
-        field(c, Labels.t("cases.s014", "증거 확보"), "true".equals(str(row, "evidence_secured")) ? Labels.t("cases.s015", "확보") : Labels.t("cases.s016", "대기"));
+        fieldWithIcon(c, Labels.t("cases.s014", "증거 확보"), "true".equals(str(row, "evidence_secured")) ? Labels.t("cases.s015", "확보") : Labels.t("cases.s016", "대기"), Icons.FILE_LINES);
         String pactId = str(row, "pact_id");
-        if (!pactId.isEmpty()) field(c, Labels.t("cases.s017", "실행 헌장"), pactId);
+        if (!pactId.isEmpty()) fieldWithIcon(c, Labels.t("cases.s017", "실행 헌장"), pactId, Icons.CODE_BRANCH);
         for (JSONValue gt : values(row, "gate_tasks")) {
             JSONObject task = gt.isObject();
             String ver = str(task, "producer_delegate") + " → " + str(task, "verifier_delegate");
@@ -128,7 +130,13 @@ public class Cases implements EntryPoint {
         for (JSONValue item : values(row, "decisions")) {
             field(c, Labels.t("cases.s021", "관련 결정"), str(item.isObject(), "headline"));
         }
-        actionWithIcon(c, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
+        renderDocReferences(c, values(row, "doc_refs"));
+        HTMLElement detailActions = add(c, "footer", "");
+        actionWithIcon(detailActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
+        if ("true".equals(str(row, "can_export_retro"))) {
+            actionWithIcon(detailActions, Labels.t("cases.s069", "옵시디언 회고 노트 내보내기"),
+                    () -> Host.exportRetro(id, id + " · " + str(row, "goal")), false, Icons.FILE_LINES, false);
+        }
 
         List<JSONValue> dagRaw = values(row, "dag_nodes");
         if (!dagRaw.isEmpty()) {
@@ -139,10 +147,10 @@ public class Cases implements EntryPoint {
     }
 
     private void populateCaseMetrics(HTMLElement c, JSONObject row) {
-        field(c, Labels.t("cases.s023", "검증 관문"), str(row, "gates_passed") + " / " + str(row, "gates_total"));
+        fieldWithIcon(c, Labels.t("cases.s023", "검증 관문"), str(row, "gates_passed") + " / " + str(row, "gates_total"), Icons.SHIELD_CHECK);
         JSONObject budget = obj(row, "appetite");
         if (budget != null) {
-            field(c, Labels.t("cases.s024", "사용 시간"), str(budget, "spent_minutes") + " / " + str(budget, "max_minutes") + Labels.t("cases.s025", "분"));
+            fieldWithIcon(c, Labels.t("cases.s024", "사용 시간"), str(budget, "spent_minutes") + " / " + str(budget, "max_minutes") + Labels.t("cases.s025", "분"), Icons.CLOCK);
             progress(c, num(budget, "spent_minutes"), num(budget, "max_minutes"));
         }
         JSONObject fc = obj(row, "forecast");
@@ -150,9 +158,9 @@ public class Cases implements EntryPoint {
         if (eta != null) {
             String p50 = str(eta, "p50_minutes"), p85 = str(eta, "p85_minutes");
             if (!p50.isEmpty() && !p85.isEmpty()) {
-                field(c, Labels.t("cases.s026", "예측 ETA"), "P50 " + p50 + Labels.t("cases.s027", "분 ~ P85 ") + p85 + Labels.t("cases.s025", "분"));
+                fieldWithIcon(c, Labels.t("cases.s026", "예측 ETA"), "P50 " + p50 + Labels.t("cases.s027", "분 ~ P85 ") + p85 + Labels.t("cases.s025", "분"), Icons.BOLT);
             } else {
-                field(c, Labels.t("cases.s028", "예측 단계"), str(eta, "stage"));
+                fieldWithIcon(c, Labels.t("cases.s028", "예측 단계"), str(eta, "stage"), Icons.COMPASS_DRAFTING);
             }
         }
     }
@@ -168,10 +176,10 @@ public class Cases implements EntryPoint {
                 pactId.isEmpty() ? caseId : pactId,
                 "task-board"
         );
-        HTMLElement laneBlocked = kanbanLane(lanes, Labels.t("cases.s030", "승인 · 선행 잠금"), "warn");
-        HTMLElement lanePending = kanbanLane(lanes, Labels.t("cases.s031", "실행 대기"), "neutral");
-        HTMLElement laneRunning = kanbanLane(lanes, Labels.t("cases.s032", "실행 · 검증 중"), "active");
-        HTMLElement laneDone = kanbanLane(lanes, Labels.t("cases.s033", "검증 완료 · 판정"), "done");
+        HTMLElement laneBlocked = kanbanLaneWithIcon(lanes, Labels.t("cases.s030", "승인 · 선행 잠금"), "warn", Icons.LOCK);
+        HTMLElement lanePending = kanbanLaneWithIcon(lanes, Labels.t("cases.s031", "실행 대기"), "neutral", Icons.CLOCK);
+        HTMLElement laneRunning = kanbanLaneWithIcon(lanes, Labels.t("cases.s032", "실행 · 검증 중"), "active", Icons.GEARS);
+        HTMLElement laneDone = kanbanLaneWithIcon(lanes, Labels.t("cases.s033", "검증 완료 · 판정"), "done", Icons.CIRCLE_CHECK_SOLID);
 
         for (JSONValue val : dagRaw) {
             JSONObject n = val.isObject();

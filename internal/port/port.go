@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
@@ -288,4 +289,20 @@ type ExternalConnector interface {
 	FetchOpenItems(ctx context.Context) ([]ExternalIssueEnvelope, []ExternalPREnvelope, error)
 	VerifyAndParseWebhook(headers map[string]string, body []byte) ([]ExternalIssueEnvelope, []ExternalPREnvelope, error)
 	PushGovernanceStatus(ctx context.Context, status ExternalStatusPush) error
+}
+
+// CIStatusProvider is optionally implemented by read-only CI-capable ExternalConnectors (GitHub Actions, GitLab CI)
+// to query workflow/pipeline execution results strictly bound to (repository, workflow, candidate_sha).
+type CIStatusProvider interface {
+	RequiredWorkflows() []string
+	FetchCommitCIStatus(ctx context.Context, commitSHA string, requiredWorkflows []string) ([]delivery.CIWorkflowCheck, error)
+}
+
+// KnowledgeDocProvider is implemented by read-only document/runbook connectors (e.g. Confluence)
+// to pin page versions and content hashes onto Case/Decision references without treating them as approved canon.
+type KnowledgeDocProvider interface {
+	Name() string
+	Provider() string
+	Zone() zone.Zone
+	FetchDocSnapshot(ctx context.Context, pageRef string) (delivery.DocSnapshot, error)
 }

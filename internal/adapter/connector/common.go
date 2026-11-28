@@ -59,6 +59,45 @@ func sanitizeHTTPError(provider, method, rawURL string, err error) error {
 	return fmt.Errorf("%s %s %s failed: %w", provider, method, RedactedOrigin(rawURL), err)
 }
 
+const maxConnectorSyncPages = 20
+
+// parseSameOriginLinkNext extracts `rel="next"` from an RFC 5988 `Link` header and enforces same-origin
+// (`scheme://host`) with expectedBaseURL so a malicious `Link` header can never redirect SSRF to another host.
+func parseSameOriginLinkNext(linkHeader, expectedBaseURL string) string {
+	baseU, err := url.Parse(strings.TrimSpace(expectedBaseURL))
+	if err != nil || baseU.Scheme == "" || baseU.Host == "" {
+		return ""
+	}
+	for _, part := range strings.Split(linkHeader, ",") {
+		segs := strings.Split(part, ";")
+		if len(segs) < 2 {
+			continue
+		}
+		rawTarget := strings.TrimSpace(segs[0])
+		if !strings.HasPrefix(rawTarget, "<") || !strings.HasSuffix(rawTarget, ">") {
+			continue
+		}
+		rawTarget = strings.TrimSpace(rawTarget[1 : len(rawTarget)-1])
+		isNext := false
+		for _, param := range segs[1:] {
+			p := strings.ToLower(strings.TrimSpace(param))
+			if p == `rel="next"` || p == `rel=next` {
+				isNext = true
+				break
+			}
+		}
+		if !isNext {
+			continue
+		}
+		nextU, nErr := url.Parse(rawTarget)
+		if nErr != nil || !strings.EqualFold(nextU.Scheme, baseU.Scheme) || !strings.EqualFold(nextU.Host, baseU.Host) {
+			return ""
+		}
+		return nextU.String()
+	}
+	return ""
+}
+
 // BuildFromConfig instantiates ExternalConnectors for all `[integrations.<name>]` entries in cfg.
 func BuildFromConfig(cfg *config.Config, allowLoopbackForTest bool) (map[string]port.ExternalConnector, error) {
 	out := make(map[string]port.ExternalConnector)
@@ -77,10 +116,12 @@ func BuildFromConfig(cfg *config.Config, allowLoopbackForTest bool) (map[string]
 			conn, err = NewIncidentConnector(prof, allowLoopbackForTest)
 		case "slack":
 			conn, err = NewSlackConnector(prof, allowLoopbackForTest)
+		case "confluence":
+			conn, err = NewConfluenceConnector(prof, allowLoopbackForTest)
 		case "jira", "linear", "webhook":
 			conn, err = NewWebhookConnector(prof, allowLoopbackForTest)
 		default:
-			return nil, fmt.Errorf("integration %q: unsupported provider %q (want github, gitlab, jira, linear, sentry, alertmanager, slack, or webhook)", prof.Name, prof.Provider)
+			return nil, fmt.Errorf("integration %q: unsupported provider %q (want github, gitlab, confluence, jira, linear, sentry, alertmanager, slack, or webhook)", prof.Name, prof.Provider)
 		}
 		if err != nil {
 			return nil, err

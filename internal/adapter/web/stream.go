@@ -393,6 +393,7 @@ var streamDataKeys = map[string]bool{
 	"pact_id": true, "revision": true,
 	"artifact_uri": true, "version": true, "origin_zone": true,
 	"seat_id": true, "delegate": true, "release_id": true, "issue_id": true,
+	"ref_id": true, "provider": true, "vault": true,
 }
 
 // openCaseTaskSet returns the open-visible task IDs of a case's latest Pact (empty when unreadable: fail closed).
@@ -424,10 +425,16 @@ func projectStreamEvent(subscriber zone.Zone, stream string, streamZone zone.Zon
 		_ = json.Unmarshal(ev.Data, &raw)
 	}
 	if subscriber == zone.Open {
-		if streamZone != zone.Open {
+		if streamZone != zone.Open || ev.Zone == zone.Secure {
 			return StreamEnvelope{}, false
 		}
 		if strings.HasPrefix(t, "decision.") || strings.HasPrefix(t, "pact.") {
+			return StreamEnvelope{}, false
+		}
+		if oz, _ := raw["origin_zone"].(string); oz == string(zone.Secure) {
+			return StreamEnvelope{}, false
+		}
+		if decID, _ := raw["decision_id"].(string); decID != "" && strings.HasPrefix(t, "doc.") {
 			return StreamEnvelope{}, false
 		}
 		rawTask, hasTask := raw["task_id"]

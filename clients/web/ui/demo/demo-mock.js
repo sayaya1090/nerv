@@ -196,22 +196,42 @@
     const releases = [
       {release: {release_id: "REL-2026.12.01", version: "v1.8.0", title: "팀 요금제 출시 트레인", zone: "secure", state: "testing", release_date: "2026-12-01",
         included_cases: ["CASE-18", "CASE-11"], included_issues: ["ISS-42", "ISS-45"],
+        deployment: {environment: "production", strategy: "canary", candidate_sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7", required_workflows: ["ci.yml", "e2e-canary.yml"], rollback_ref: "v1.7.2"},
         test_schedule: [
           {milestone_id: "m1_unit", title: "단위·경합 회귀 테스트", owner_seat: "orders-api", planned_date: "2026-11-29", status: "passed", artifact_uri: "qa/unit-regression@v1"},
           {milestone_id: "m2_contract", title: "OpenAPI 하위호환 검증", owner_seat: "platform-architect", planned_date: "2026-11-30", status: "passed", artifact_uri: "contracts/billing-tier-api@v1"},
           {milestone_id: "m3_perf", title: "주문 배치 쿼리 카나리 벤치", owner_seat: "orders-api", planned_date: "2026-12-01", status: "running", artifact_uri: "perf/orders-batch-query-bench@v1"},
           {milestone_id: "m4_e2e", title: "스테이징 통합 시나리오 검증", owner_seat: "release-coordinator", planned_date: "2026-12-02", status: "pending"}
         ]},
+        ci_report: {
+          connector: "github-orders", provider: "github", repo: "acme/orders-service",
+          candidate_sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7",
+          required_workflows: ["ci.yml", "e2e-canary.yml"], overall_status: "running",
+          checks: [
+            {provider: "github", repo: "acme/orders-service", workflow: "ci.yml", commit_sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7", status: "passed", completed_at: "2026-11-28T16:40:12Z", run_url: "https://github.com/acme/orders-service/actions/runs/910421"},
+            {provider: "github", repo: "acme/orders-service", workflow: "e2e-canary.yml", commit_sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7", status: "running", completed_at: "2026-11-28T16:52:04Z", run_url: "https://github.com/acme/orders-service/actions/runs/910455"}
+          ]
+        },
         readiness: {ready: false, milestones_passed: 2, milestones_total: 4, blockers: [
           "테스트 일정 미통과: 스테이징 통합 시나리오 검증 (pending, 담당: qa-release, 예정: 2026-12-02)",
           "관리자 운영 배포 결정(deploy_approve → approve_deploy, 대상 Release 일치 및 미사용) 미승인"]}},
       {release: {release_id: "REL-2026.11.25", version: "v1.7.2", title: "인증 토큰 갱신 경합 핫픽스", zone: "secure", state: "released", release_date: "2026-11-25",
         included_cases: ["CASE-09"], included_issues: ["ISS-39"],
+        deployment: {environment: "production", strategy: "rolling", candidate_sha: "3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c", required_workflows: ["ci.yml", "sec-audit.yml"], rollback_ref: "v1.7.1"},
         test_schedule: [
           {milestone_id: "m1_race", title: "동시 갱신 경합 검증", owner_seat: "orders-api", planned_date: "2026-11-24", status: "passed", artifact_uri: "qa/auth-race@v1"},
           {milestone_id: "m2_sec", title: "토큰 폐기 감사", owner_seat: "release-coordinator", planned_date: "2026-11-25", status: "passed", artifact_uri: "sec/token-audit@v1"},
           {milestone_id: "m3_smoke", title: "운영 스모크 검증", owner_seat: "release-coordinator", planned_date: "2026-11-25", status: "passed", artifact_uri: "qa/prod-smoke@v1"}
         ]},
+        ci_report: {
+          connector: "github-auth", provider: "github", repo: "acme/auth-service",
+          candidate_sha: "3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c",
+          required_workflows: ["ci.yml", "sec-audit.yml"], overall_status: "passed",
+          checks: [
+            {provider: "github", repo: "acme/auth-service", workflow: "ci.yml", commit_sha: "3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c", status: "passed", completed_at: "2026-11-25T11:18:00Z", run_url: "https://github.com/acme/auth-service/actions/runs/884102"},
+            {provider: "github", repo: "acme/auth-service", workflow: "sec-audit.yml", commit_sha: "3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c", status: "passed", completed_at: "2026-11-25T11:22:30Z", run_url: "https://github.com/acme/auth-service/actions/runs/884109"}
+          ]
+        },
         readiness: {ready: true, milestones_passed: 3, milestones_total: 3, blockers: []}}
     ];
     const agents = [
@@ -221,7 +241,18 @@
       {delegate: "agy", model_family: "google-gemini", zone: "open", state: "rate_limited", model: "gemini-public", endpoint: "public-gemini", active_case_id: "CASE-21",
         last_error: "429 quota exceeded (가짜 오류)", recovery_hint: "15분 뒤 자동 재시도하거나 결정 수신함에서 다른 하네스로 전환하세요."}
     ];
-    return {cases, decisions, inquiries: {}, evidenceTokens: {}, artifacts, seats, dossiers, feedbacks, issues, releases, agents};
+    const docRefs = [
+      {ref_id: "docref_conf_983041", case_id: "CASE-11", decision_id: "dec_20261128_003", provider: "confluence", source_name: "ops-wiki",
+        doc_id: "983041", title: "주문 DB 배치 쿼리 전환 런북", origin_zone: "secure", authority: "reference_only", external_sourced: true,
+        reviewed_version: "12", current_version: "13", drifted: true, drift_notice: "검토한 버전 12 · 현재 버전 13",
+        url: "https://confluence.example.com/spaces/OPS/pages/983041",
+        snapshot_excerpt: "[런북 v12 스냅샷] IN 배치 조회 전환 시 청크 상한은 500건으로 고정하며, 스키마 변경 없이 즉시 git revert 가능해야 합니다."},
+      {ref_id: "docref_obs_adr04", case_id: "CASE-11", decision_id: "", provider: "obsidian", source_name: "team-vault",
+        doc_id: "adr/004-orders-batch-in.md", title: "ADR-004 주문 단건 N+1 해소 설계 메모", origin_zone: "secure", authority: "reference_only", external_sourced: true,
+        reviewed_version: "v1", drifted: false,
+        snapshot_excerpt: "[Vault 노트 스냅샷] orders_items 루프 쿼리가 p99 지연의 78%(374ms)를 차지함을 스테이징 트레이스로 실측함."}
+    ];
+    return {cases, decisions, inquiries: {}, evidenceTokens: {}, docRefs, artifacts, seats, dossiers, feedbacks, issues, releases, agents};
   }
 
   const pending = () => state.decisions.filter(d => !d.resolved);
@@ -299,7 +330,9 @@
         decisions[d.decision_id] = d;
       }
       const dag_nodes = (c.dag_nodes || []).filter(n => z === "secure" || n.zone === "open");
-      return {...c, decisions, dag_nodes, external_links: linksForCase(c.case_id, z)};
+      const doc_refs = (state.docRefs || []).filter(r => r.case_id === c.case_id && (z === "secure" || (r.origin_zone === "open" && !r.decision_id)));
+      const can_export_retro = z === "secure" && (c.state === "verified" || c.state === "closed");
+      return {...c, decisions, dag_nodes, doc_refs, can_export_retro, external_links: linksForCase(c.case_id, z)};
     });
   }
 
@@ -636,6 +669,11 @@
       if (method === "POST" && deployMatch) return deployDemoRelease(decodeURIComponent(deployMatch[1]));
       const rollbackMatch = /^\/api\/releases\/([^/]+)\/rollback$/.exec(path);
       if (method === "POST" && rollbackMatch) return rollbackDemoRelease(decodeURIComponent(rollbackMatch[1]));
+      const retroMatch = /^\/api\/cases\/([^/]+)\/retro$/.exec(path);
+      if (method === "POST" && retroMatch) {
+        const cid = decodeURIComponent(retroMatch[1]);
+        return json(200, {retro: {case_id: cid, vault: "team-vault", rel_path: "retrospectives/" + cid + ".md", authority: "retrospective_draft"}});
+      }
       if (method === "POST" && path === "/api/decisions/ask") {
         let body;
         try { body = JSON.parse(init.body || "{}"); } catch { return json(400, {error: "invalid JSON body"}); }
@@ -669,16 +707,18 @@
         if (role !== "manager") return json(403, {error: "manager decision inbox requires secure manager privilege"});
         if (z !== "secure") return json(403, {error: "manager decision inbox requires secure zone"});
         const items = pending();
-        const assignees = {}, inquiries = {}, case_links = {};
+        const assignees = {}, inquiries = {}, case_links = {}, doc_refs = {};
         for (const it of items) {
           assignees[it.decision_id] = assigneesForDecision(it);
           if (state.inquiries[it.decision_id]) inquiries[it.decision_id] = state.inquiries[it.decision_id];
+          const refs = (state.docRefs || []).filter(r => r.case_id === it.case_id && (!r.decision_id || r.decision_id === it.decision_id));
+          if (refs.length > 0) doc_refs[it.decision_id] = refs;
           if (!case_links[it.case_id]) {
             const lks = linksForCase(it.case_id, "secure");
             if (lks.length > 0) case_links[it.case_id] = lks;
           }
         }
-        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries, case_links});
+        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries, case_links, doc_refs});
       }
       case "/api/cases": return json(200, {zone: z, cases: casesFor(z), squad_matrix: squadMatrixFor(z)});
       case "/api/seats": {

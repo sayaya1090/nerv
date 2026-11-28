@@ -158,11 +158,65 @@ public class View {
         }
     }
 
+    public static void makeCardTitleClickable(HTMLElement cardEl, Runnable onOpen) {
+        if (cardEl == null || onOpen == null) return;
+        Element h2 = cardEl.querySelector("h2");
+        if (h2 != null) {
+            h2.className = "card-link-title";
+            h2.setAttribute("role", "link");
+            h2.setAttribute("tabindex", "0");
+            h2.addEventListener("click", evt -> onOpen.run());
+            h2.addEventListener("keydown", evt -> {
+                KeyboardEvent ke = Js.uncheckedCast(evt);
+                if ("Enter".equals(ke.key) || " ".equals(ke.key)) {
+                    evt.preventDefault();
+                    onOpen.run();
+                }
+            });
+        }
+        Element code = cardEl.querySelector("header > code");
+        if (code != null) {
+            String txt = code.textContent;
+            code.textContent = "";
+            code.className = "card-link-code";
+            code.setAttribute("role", "link");
+            code.setAttribute("tabindex", "0");
+            Icons.inline(code, Icons.FOLDER_OPEN);
+            code.appendChild(DomGlobal.document.createTextNode(txt));
+            code.addEventListener("click", evt -> onOpen.run());
+            code.addEventListener("keydown", evt -> {
+                KeyboardEvent ke = Js.uncheckedCast(evt);
+                if ("Enter".equals(ke.key) || " ".equals(ke.key)) {
+                    evt.preventDefault();
+                    onOpen.run();
+                }
+            });
+        }
+    }
+
+    public static void decorateCardBadge(HTMLElement cardEl, Icons.Icon icon) {
+        if (cardEl == null || icon == null) return;
+        Element sm = cardEl.querySelector("header > small");
+        if (sm != null) {
+            String txt = sm.textContent;
+            sm.textContent = "";
+            Icons.inline(sm, icon);
+            sm.appendChild(DomGlobal.document.createTextNode(txt));
+        }
+    }
+
     public static void field(Element parent, String label, String value) {
+        fieldWithIcon(parent, label, value, null);
+    }
+
+    public static void fieldWithIcon(Element parent, String label, String value, Icons.Icon icon) {
         if (value == null || value.isEmpty()) return;
         HTMLElement row = add(parent, "div", "");
         row.className = "field";
-        add(row, "span", label);
+        HTMLElement lbl = add(row, "span", "");
+        lbl.className = "field-label";
+        if (icon != null) Icons.inline(lbl, icon);
+        lbl.appendChild(DomGlobal.document.createTextNode(label));
         add(row, "strong", value);
     }
 
@@ -223,8 +277,13 @@ public class View {
             HTMLElement cnt = add(stepTop, "b", list.size() + Labels.t("view.s014", "건"));
             cnt.className = "lane-count";
 
-            HTMLElement title = add(step, "div", defs[i][1]);
+            Icons.Icon[] stepIcons = new Icons.Icon[]{
+                    Icons.MAGNIFYING_GLASS, Icons.COMPASS_DRAFTING, Icons.SHIELD_CHECK, Icons.GEARS, Icons.CIRCLE_CHECK_SOLID
+            };
+            HTMLElement title = add(step, "div", "");
             title.className = "pipeline-step-title";
+            Icons.inline(title, stepIcons[i]);
+            title.appendChild(DomGlobal.document.createTextNode(defs[i][1]));
             HTMLElement desc = add(step, "div", defs[i][2]);
             desc.className = "pipeline-step-desc";
 
@@ -260,10 +319,14 @@ public class View {
         bar.setAttribute("role", "group");
         bar.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
         for (int i = 0; i < labels.length; i++) {
-            HTMLElement pill = add(bar, "span", (i + 1) + ". " + labels[i]);
-            pill.className = "stepper-pill";
             String stepState = i < active ? "done" : (i == active ? (alert ? "alert" : "active") : "pending");
+            HTMLElement pill = add(bar, "span", "");
+            pill.className = "stepper-pill";
             pill.setAttribute("data-step", stepState);
+            if ("done".equals(stepState)) Icons.inline(pill, Icons.CHECK);
+            else if ("alert".equals(stepState)) Icons.inline(pill, Icons.TRIANGLE_EXCLAMATION_SOLID);
+            else if ("active".equals(stepState)) Icons.inline(pill, Icons.BOLT);
+            pill.appendChild(DomGlobal.document.createTextNode((i + 1) + ". " + labels[i]));
         }
     }
 
@@ -375,5 +438,176 @@ public class View {
                 Icons.slot(chip, "icon", Icons.forProvider(provider));
             }
         }
+    }
+
+    /**
+     * Renders read-only CI workflow execution results strictly bound to {@code candidate_sha}
+     * (used on both Release cards and {@code deploy_approve} Decision cards).
+     */
+    public static void renderCIReport(Element parent, JSONObject ciReport) {
+        if (parent == null || ciReport == null) return;
+        String candSha = str(ciReport, "candidate_sha");
+        List<JSONValue> checks = values(ciReport, "checks");
+        if (candSha.isEmpty() && checks.isEmpty()) return;
+
+        String overall = str(ciReport, "overall_status");
+        HTMLElement box = add(parent, "section", "");
+        box.className = "ci-status-panel";
+        box.setAttribute("data-ci-status", overall);
+
+        HTMLElement head = add(box, "div", "");
+        head.className = "ci-panel-head";
+        HTMLElement titleWrap = add(head, "span", "");
+        titleWrap.className = "ci-panel-title";
+        Icons.inline(titleWrap, ciStatusIcon(overall));
+        titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("view.s022", "후보 커밋 CI 검증")));
+
+        HTMLElement badge = add(head, "small", ciStatusLabel(overall));
+        badge.setAttribute("data-tone", ciStatusTone(overall));
+
+        String shortSha = candSha.length() > 10 ? candSha.substring(0, 10) : candSha;
+        String repo = str(ciReport, "repo");
+        String metaText = (repo.isEmpty() ? "" : repo + " @ ") + shortSha;
+        if (!metaText.isEmpty()) {
+            HTMLElement shaCode = add(box, "code", metaText);
+            shaCode.className = "ci-sha-code";
+            if (!candSha.isEmpty()) shaCode.setAttribute("title", candSha);
+        }
+
+        if (!checks.isEmpty()) {
+            HTMLElement list = add(box, "div", "");
+            list.className = "ci-check-list";
+            for (JSONValue val : checks) {
+                JSONObject chk = val == null ? null : val.isObject();
+                if (chk == null) continue;
+                String wf = str(chk, "workflow");
+                String st = str(chk, "status");
+                String doneAt = str(chk, "completed_at");
+                String runUrl = str(chk, "run_url");
+                String prov = str(chk, "provider");
+
+                HTMLElement row = add(list, "div", "");
+                row.className = "ci-check-row";
+                row.setAttribute("data-status", st);
+
+                HTMLElement wfLeft = add(row, "div", "");
+                wfLeft.className = "ci-check-main";
+                Icons.inline(wfLeft, ciStatusIcon(st));
+                add(wfLeft, "strong", wf);
+                HTMLElement stPill = add(wfLeft, "small", ciStatusLabel(st));
+                stPill.setAttribute("data-tone", ciStatusTone(st));
+
+                HTMLElement wfRight = add(row, "div", "");
+                wfRight.className = "ci-check-meta";
+                if (!doneAt.isEmpty()) {
+                    HTMLElement ts = add(wfRight, "span", doneAt);
+                    ts.className = "ci-check-time";
+                }
+                if (runUrl.startsWith("https://") || runUrl.startsWith("http://")) {
+                    HTMLElement chip = add(wfRight, "md-assist-chip", "");
+                    chip.className = "ext-link ci-run-link";
+                    chip.setAttribute("label", Labels.t("view.s023", "실행 로그"));
+                    chip.setAttribute("href", runUrl);
+                    chip.setAttribute("target", "_blank");
+                    if (!prov.isEmpty()) chip.setAttribute("data-provider", prov);
+                    Icons.slot(chip, "icon", Icons.forProvider(prov));
+                    chip.addEventListener("click", Event::stopPropagation);
+                }
+            }
+        }
+    }
+
+    /**
+     * Renders version/hash-pinned reference documents (Confluence runbooks &amp; Obsidian Vault Markdown notes),
+     * highlighting pre-approval drift ({@code 검토한 버전 12 · 현재 버전 13}) and separating unapproved notes from canon.
+     */
+    public static void renderDocReferences(Element parent, List<JSONValue> docRefs) {
+        if (parent == null || docRefs == null || docRefs.isEmpty()) return;
+        HTMLElement box = add(parent, "section", "");
+        box.className = "doc-refs-panel";
+
+        HTMLElement head = add(box, "div", "");
+        head.className = "ci-panel-head";
+        HTMLElement titleWrap = add(head, "span", "");
+        titleWrap.className = "ci-panel-title";
+        Icons.inline(titleWrap, Icons.FILE_LINES);
+        titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("view.s024", "참조 문서 스냅샷 (미승인 참고본 · 공식 지침 아님)")));
+
+        for (JSONValue val : docRefs) {
+            JSONObject ref = val == null ? null : val.isObject();
+            if (ref == null) continue;
+            String prov = str(ref, "provider");
+            String docId = str(ref, "doc_id");
+            String title = str(ref, "title");
+            String revVer = str(ref, "reviewed_version");
+            String url = str(ref, "url");
+            String excerpt = str(ref, "snapshot_excerpt");
+            boolean drifted = "true".equals(str(ref, "drifted"));
+            String driftNotice = str(ref, "drift_notice");
+
+            HTMLElement item = add(box, "div", "");
+            item.className = "doc-ref-item";
+            if (drifted) item.setAttribute("data-drifted", "true");
+
+            HTMLElement top = add(item, "div", "");
+            top.className = "ci-check-row";
+            HTMLElement left = add(top, "div", "");
+            left.className = "ci-check-main";
+            Icons.inline(left, Icons.forProvider(prov));
+            add(left, "strong", title.isEmpty() ? docId : title);
+            HTMLElement verBadge = add(left, "small",
+                    Labels.t("view.s025", "고정 버전 ") + (revVer.isEmpty() ? "—" : revVer));
+            verBadge.setAttribute("data-tone", drifted ? "warn" : "done");
+
+            HTMLElement right = add(top, "div", "");
+            right.className = "ci-check-meta";
+            add(right, "code", prov + ":" + docId);
+            if (url.startsWith("https://") || url.startsWith("http://")) {
+                HTMLElement chip = add(right, "md-assist-chip", "");
+                chip.className = "ext-link";
+                chip.setAttribute("label", Labels.t("view.s026", "원문 열기"));
+                chip.setAttribute("href", url);
+                chip.setAttribute("target", "_blank");
+                Icons.slot(chip, "icon", Icons.EXTERNAL_LINK);
+                chip.addEventListener("click", Event::stopPropagation);
+            }
+
+            if (drifted && !driftNotice.isEmpty()) {
+                HTMLElement warn = add(item, "div", "");
+                warn.className = "doc-drift-alert";
+                Icons.inline(warn, Icons.TRIANGLE_EXCLAMATION_SOLID);
+                warn.appendChild(DomGlobal.document.createTextNode(
+                        driftNotice + Labels.t("view.s027", " — 승인 전 원문이 변경되었습니다")));
+            }
+            if (!excerpt.isEmpty()) {
+                HTMLDetailsElement det = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+                det.className = "doc-reader doc-snapshot-reader";
+                add(det, "summary", Labels.t("view.s028", "검토 당시 고정 본문 스냅샷 열람"));
+                add(det, "pre", excerpt);
+                item.appendChild(det);
+            }
+        }
+    }
+
+    private static Icons.Icon ciStatusIcon(String st) {
+        if ("passed".equals(st)) return Icons.CIRCLE_CHECK_SOLID;
+        if ("running".equals(st)) return Icons.ARROWS_ROTATE;
+        if ("failed".equals(st) || "cancelled".equals(st)) return Icons.TRIANGLE_EXCLAMATION_SOLID;
+        return Icons.CLOCK;
+    }
+
+    private static String ciStatusTone(String st) {
+        if ("passed".equals(st)) return "done";
+        if ("running".equals(st)) return "warn";
+        if ("failed".equals(st) || "cancelled".equals(st)) return "error";
+        return "neutral";
+    }
+
+    private static String ciStatusLabel(String st) {
+        if ("passed".equals(st)) return Labels.t("view.s029", "필수 검사 통과");
+        if ("running".equals(st)) return Labels.t("view.s030", "재실행 · 진행 중");
+        if ("failed".equals(st)) return Labels.t("view.s031", "검사 실패");
+        if ("cancelled".equals(st)) return Labels.t("view.s032", "취소됨");
+        return Labels.t("view.s033", "해당 SHA 실행 없음");
     }
 }

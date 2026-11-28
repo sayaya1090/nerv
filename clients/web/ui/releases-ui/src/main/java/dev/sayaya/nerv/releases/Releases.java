@@ -236,10 +236,10 @@ public class Releases implements EntryPoint {
                 Labels.t("releases.s019", "총 ") + allMilestones.size() + Labels.t("releases.s020", "개 관문"),
                 "milestone-board"
         );
-        HTMLElement lanePending = kanbanLane(lanes, Labels.t("releases.s021", "대기 (Pending)"), "neutral");
-        HTMLElement laneRunning = kanbanLane(lanes, Labels.t("releases.s022", "검증 진행 (Running)"), "active");
-        HTMLElement lanePassed = kanbanLane(lanes, Labels.t("releases.s023", "통과 · 면제"), "done");
-        HTMLElement laneFailed = kanbanLane(lanes, Labels.t("releases.s024", "실패 · 차단"), "error");
+        HTMLElement lanePending = kanbanLaneWithIcon(lanes, Labels.t("releases.s021", "대기 (Pending)"), "neutral", Icons.CLOCK);
+        HTMLElement laneRunning = kanbanLaneWithIcon(lanes, Labels.t("releases.s022", "검증 진행 (Running)"), "active", Icons.GEARS);
+        HTMLElement lanePassed = kanbanLaneWithIcon(lanes, Labels.t("releases.s023", "통과 · 면제"), "done", Icons.CIRCLE_CHECK_SOLID);
+        HTMLElement laneFailed = kanbanLaneWithIcon(lanes, Labels.t("releases.s024", "실패 · 차단"), "error", Icons.BAN);
 
         for (int i = 0; i < allMilestones.size(); i++) {
             JSONObject m = allMilestones.get(i);
@@ -276,10 +276,10 @@ public class Releases implements EntryPoint {
                 Labels.t("releases.s019", "총 ") + releases.size() + Labels.t("releases.s034", "건"),
                 "release-board"
         );
-        HTMLElement lanePlan = kanbanLane(lanes, Labels.t("releases.s035", "계획 · 코드 프리즈"), "neutral");
-        HTMLElement laneTest = kanbanLane(lanes, Labels.t("releases.s036", "통합 검증 중"), "warn");
-        HTMLElement laneReady = kanbanLane(lanes, Labels.t("releases.s037", "배포 준비 완료"), "active");
-        HTMLElement laneShipped = kanbanLane(lanes, Labels.t("releases.s038", "배포 완료 · 롤백"), "done");
+        HTMLElement lanePlan = kanbanLaneWithIcon(lanes, Labels.t("releases.s035", "계획 · 코드 프리즈"), "neutral", Icons.COMPASS_DRAFTING);
+        HTMLElement laneTest = kanbanLaneWithIcon(lanes, Labels.t("releases.s036", "통합 검증 중"), "warn", Icons.SHIELD_CHECK);
+        HTMLElement laneReady = kanbanLaneWithIcon(lanes, Labels.t("releases.s037", "배포 준비 완료"), "active", Icons.BOLT);
+        HTMLElement laneShipped = kanbanLaneWithIcon(lanes, Labels.t("releases.s038", "배포 완료 · 롤백"), "done", Icons.ROCKET_SOLID);
 
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
@@ -301,6 +301,7 @@ public class Releases implements EntryPoint {
             HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
                     str(r, "title"), releaseStateLabel(state), tone);
             externalLinks(c, values(row, "external_links"));
+            renderCIReport(c, obj(row, "ci_report"));
             field(c, Labels.t("releases.s039", "배포 준비"), isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s029", "대기"));
             field(c, Labels.t("releases.s040", "검증 관문"), str(ready, "milestones_passed") + " / " + str(ready, "milestones_total"));
             progress(c, num(ready, "milestones_passed"), num(ready, "milestones_total"));

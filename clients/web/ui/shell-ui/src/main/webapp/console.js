@@ -70,11 +70,13 @@
       if (el.dataset.i18nFallback === undefined) el.dataset.i18nFallback = el.textContent;
       el.textContent = t(el.dataset.i18n, el.dataset.i18nFallback);
     }
-    for (const [attr, data] of [["label", "i18nLabel"], ["aria-label", "i18nAriaLabel"]]) {
+    for (const [attr, data] of [["label", "i18nLabel"], ["aria-label", "i18nAriaLabel"], ["placeholder", "i18nPlaceholder"]]) {
       for (const el of document.querySelectorAll("[data-" + data.replace(/[A-Z]/g, c => "-" + c.toLowerCase()) + "]")) {
         const fb = "i18nFallback" + attr.replace("-", "");
         if (el.dataset[fb] === undefined) el.dataset[fb] = el.getAttribute(attr) || "";
-        el.setAttribute(attr, t(el.dataset[data], el.dataset[fb]));
+        const nextVal = t(el.dataset[data], el.dataset[fb]);
+        el.setAttribute(attr, nextVal);
+        if (attr === "label" && "label" in el) el.label = nextVal;
       }
     }
     for (const sel of document.querySelectorAll(".lang-select")) sel.value = lang;
@@ -171,7 +173,7 @@
   const relevantTo = {
     // artifact.* too: a declassify approval resolves the card first and publishes the .public copy afterwards,
     // and the inbox keeps a publish-retry card until that publication lands.
-    inbox: /^(decision|pact|artifact)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact)\./,
+    inbox: /^(decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro)\./,
     agents: /^(delegate|seat|cell|gate|hill|case)\./, seats: /^(seat|dossier|reflection|dream)\./,
     hub: /^artifact\./, releases: /^(release|issue|feedback)\./
   };
@@ -228,8 +230,10 @@
     }
     n.textContent = message || "";
   }
-  function navHost() {
-    return $("nav-list") || document.querySelector("nav");
+  function clearNav() {
+    window.__nervRail?.close?.();
+    $("railNav")?.replaceChildren();
+    $("railBar")?.replaceChildren();
   }
   function clearPage() {
     page++;
@@ -271,7 +275,7 @@
     pending = null;
     closeConfirm();
     $("snackbar")?.close?.();
-    navHost().replaceChildren();
+    clearNav();
     $("workspace").hidden = true; $("login").hidden = false;
     $("token").value = ""; $("login-error").textContent = message;
     $("token").focus();
@@ -285,43 +289,113 @@
     return menus.find(m => m.path === location.pathname ||
       (m.id === "cases" && location.pathname.startsWith("/cases/")));
   }
+  function makeRailIconSlot(slotName, viewBox, pathD) {
+    const wrap = document.createElement("span");
+    wrap.setAttribute("slot", slotName);
+    wrap.className = "icwrap";
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", viewBox);
+    svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "nav-icon fa-icon");
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("fill", "currentColor");
+    p.setAttribute("d", pathD);
+    svg.append(p);
+    wrap.append(svg);
+    return wrap;
+  }
   function drawMenu() {
-    const nav = navHost();
-    nav.replaceChildren();
+    const railNav = $("railNav"), railBar = $("railBar");
+    if (!railNav) return;
+    railNav.replaceChildren();
+    railBar?.replaceChildren();
+    railNav.fullWidthIndicator = true;
+    const logoutEl = $("logout");
+    if (logoutEl) logoutEl.fullWidthIndicator = true;
     const currentId = menuPath()?.id;
-    for (const menu of menus) {
+    let activeIdx = -1;
+    const syncActive = () => {
+      railNav.activeIndex = activeIdx;
+      if (railBar) railBar.activeIndex = activeIdx;
+    };
+    menus.forEach((menu, idx) => {
       const isCurrent = menu.id === currentId;
-      const a = document.createElement("md-list-item");
-      a.type = "link"; a.setAttribute("type","link");
+      if (isCurrent) activeIdx = idx;
+      const fullTitle = t("menu." + menu.id, menu.title);
+      const shortTitle = t("menu." + menu.id + ".short", fullTitle);
+      const subTitle = t("menu." + menu.id + ".sub", fullTitle);
+      const a = document.createElement("md-navigation-rail-item");
+      a.className = "dest";
       a.href = menu.path; a.setAttribute("href", a.href);
+      a.label = shortTitle; a.setAttribute("label", shortTitle);
+      a.fullWidthIndicator = true;
+      a.title = fullTitle;
       const icons = MENU_ICONS[menu.id];
       if (icons) {
-        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        svg.setAttribute("slot", "start");
-        svg.setAttribute("viewBox", icons[0]);
-        svg.setAttribute("aria-hidden", "true");
-        svg.setAttribute("class", "nav-icon fa-icon");
-        const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        p.setAttribute("fill", "currentColor");
-        p.setAttribute("d", isCurrent ? icons[2] : icons[1]);
-        svg.append(p);
-        a.append(svg);
+        a.append(makeRailIconSlot("inactive-icon", icons[0], icons[1]));
+        a.append(makeRailIconSlot("active-icon", icons[0], icons[2]));
       }
-      const title = document.createElement("div"); title.slot = "headline"; title.textContent = t("menu."+menu.id, menu.title);
-      a.append(title);
-      if (isCurrent) a.setAttribute("aria-current","page");
+      const sub = document.createElement("span");
+      sub.slot = "supporting-text"; sub.className = "sub";
+      sub.textContent = fullTitle + " · " + subTitle;
+      a.append(sub);
+      if (isCurrent) {
+        a.active = true;
+        a.setAttribute("selected", "");
+      }
       if (menu.badge > 0) {
         const cap = menu.badge > 99 ? "99+" : String(menu.badge);
-        const badge=document.createElement("md-badge");
-        badge.slot="end"; badge.value=cap; badge.setAttribute("value",cap); badge.textContent=cap;
-        a.append(badge);
+        a.badgeValue = cap; a.showBadge = true;
       }
       a.addEventListener("click", e => {
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-        e.preventDefault(); go(menu.path);
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+          syncActive();
+          return;
+        }
+        e.preventDefault();
+        window.__nervRail?.close?.();
+        go(menu.path);
       });
-      nav.append(a);
-    }
+      railNav.append(a);
+
+      if (railBar) {
+        const tab = document.createElement("md-navigation-tab");
+        tab.className = "dest";
+        tab.dataset.href = a.href;
+        tab.label = shortTitle; tab.setAttribute("label", shortTitle);
+        tab.title = fullTitle;
+        if (icons) {
+          tab.append(makeRailIconSlot("inactive-icon", icons[0], icons[1]));
+          tab.append(makeRailIconSlot("active-icon", icons[0], icons[2]));
+        }
+        if (isCurrent) {
+          tab.active = true;
+          tab.setAttribute("selected", "");
+        }
+        if (menu.badge > 0) {
+          const cap = menu.badge > 99 ? "99+" : String(menu.badge);
+          tab.badgeValue = cap; tab.showBadge = true;
+        }
+        tab.addEventListener("click", e => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey) {
+            e.stopPropagation();
+            window.open(tab.dataset.href, "_blank");
+            syncActive();
+            return;
+          }
+          go(menu.path);
+        });
+        tab.addEventListener("auxclick", e => {
+          if (e.button !== 1) return;
+          e.preventDefault();
+          window.open(tab.dataset.href, "_blank");
+        });
+        railBar.append(tab);
+      }
+    });
+    syncActive();
+    window.__nervRail?.syncExpanded?.();
   }
   function go(path) {
     if (!zone) return;
@@ -387,7 +461,23 @@
       $("section-code").textContent="";
       return;
     }
-    $("heading").textContent=t("menu."+menu.id, menu.title); $("section-code").textContent=sections[menu.id];
+    $("heading").textContent=t("menu."+menu.id, menu.title);
+    const secEl = $("section-code");
+    secEl.replaceChildren();
+    const secIcons = MENU_ICONS[menu.id];
+    if (secIcons) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", secIcons[0]);
+      svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+      svg.setAttribute("aria-hidden", "true");
+      svg.setAttribute("class", "fa-icon eyebrow-icon");
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("fill", "currentColor");
+      p.setAttribute("d", secIcons[2]);
+      svg.append(p);
+      secEl.append(svg);
+    }
+    secEl.append(document.createTextNode(sections[menu.id]));
     if (!silent) {
       showNotice("");
       scheduleProgress();
@@ -489,7 +579,9 @@
             if (!alive()) return;
             let m; try { m = JSON.parse(ev.data); } catch { return; }
             if (m.type === "stream.ready") {
-              for (const [k,v] of Object.entries(m.cursors || {})) if (!(k in cursors)) cursors[k]=v;
+              const confirmed = m.cursors && typeof m.cursors === "object" ? m.cursors : {};
+              for (const k of Object.keys(cursors)) if (!(k in confirmed)) delete cursors[k];
+              for (const [k,v] of Object.entries(confirmed)) if (typeof v === "number") cursors[k]=v;
               ready=true;
               streamState(true); streamStatus?.next({state:"live", zone:streamZone}); delay=1000;
               // Also on the first ready: changes between the initial REST read and the server's stream start would
@@ -523,7 +615,7 @@
     pending=null; closeConfirm();
     streamState(false);
     connection?.abort(); resetLive(); clearTimeout(refreshTimer); refreshTimer=undefined;
-    clearPage(); navHost().replaceChildren();
+    clearPage(); clearNav();
     $("heading").textContent=t("shell.connecting","연결 중"); $("section-code").textContent="";
     try {
       const data=await request("/api/menus"+(selected?"?zone="+selected:""));
@@ -589,6 +681,22 @@
     pending={kind:"rollback", releaseId, reason:"운영 콘솔 긴급 롤백"};
     $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.rollback","배포된 릴리즈를 롤백합니다: ")+label;
     openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
+  }
+  async function exportRetro(caseId) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    try {
+      const res=await request("/api/cases/"+encodeURIComponent(caseId)+"/retro",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) showNotice(t("shell.done.retro","옵시디언 회고 노트를 내보냈습니다 ({path}).",{path:res?.retro?.rel_path || caseId}), false, true);
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
   }
   async function ask(caseId,decisionId,targetSeat,question) {
     const q=String(question||"").trim();
@@ -663,5 +771,5 @@
     $("apply").onclick=submitDecision;
     window.addEventListener("popstate",()=>{if(token)render();});
   }
-  window.NervConsole=Object.freeze({register,start,go,resolve,prune,deployRelease,rollbackRelease,ask,inspectEvidence,onEvidenceInvalidated});
+  window.NervConsole=Object.freeze({register,start,go,resolve,prune,deployRelease,rollbackRelease,exportRetro,ask,inspectEvidence,onEvidenceInvalidated});
 })();

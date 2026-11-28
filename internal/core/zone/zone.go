@@ -42,6 +42,7 @@ var (
 	ErrUnapprovedSecureProfile = errors.New("endpoint profile is not approved for secure zone")
 	ErrEndpointZoneMismatch    = errors.New("seat zone must match endpoint profile zone")
 	ErrZoneWriteDownDenied     = errors.New("direct secure-to-open write down is forbidden without declassification")
+	ErrZoneReadDenied          = errors.New("open-zone reader cannot access secure-zone entity")
 )
 
 // ValidateSeatBinding ensures a Seat's security zone matches its EndpointProfile zone

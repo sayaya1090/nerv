@@ -84,15 +84,21 @@ base_url = "https://generativelanguage.googleapis.com"
 allowed_domains = ["generativelanguage.googleapis.com", "docs.vendor.example"]
 approved_for_secure = false
 
-# 선택: 외부 이슈·PR·인시던트 얇은 동기화 어댑터 (폐쇄망 airgapped에서는 전면 금지, vpc-private에서는 사내 내부 URL만 허용)
+# 선택: 외부 이슈·PR·CI·런북 커넥터 (폐쇄망 airgapped에서는 전면 금지, vpc-private에서는 사내 내부 URL만 허용)
 [integrations.github]
-provider = "github"                           # github | gitlab | jira | linear | sentry | alertmanager | slack | webhook
+provider = "github"                           # github | gitlab | confluence | jira | linear | sentry | alertmanager | slack | webhook
 repo = "acme/orders-service"
 zone = "open"                                 # 인바운드 외부 텍스트는 open·secure 무관하게 항상 external_sourced=true 오염 격리
 sync_mode = "envelope_only"                   # 오염·승인·관문 영수증은 NERV 원장이 소유
+required_workflows = ["ci.yml", "e2e.yml"]    # 후보 SHA 기준 필수 GitHub Actions / GitLab CI 워크플로 이름
 allow_outbound_push = false                   # secure 커넥터가 퍼블릭 호스트로 상태를 내보내려면 hybrid-zones에서 명시적 true 필요
 auth_env = "GITHUB_TOKEN"                     # 시크릿 원문 기재 금지 — 환경변수 이름만 참조
 webhook_secret_env = "GITHUB_WEBHOOK_SECRET"  # POST /webhooks/github HMAC-SHA256 서명 검증용
+
+# 선택: 옵시디언 호환 로컬 마크다운 Vault (폐쇄망 airgapped에서도 secure Vault 사용 가능)
+[vaults.team-notes]
+path = "../team-vault"
+zone = "secure"
 
 # 다중 저장소(Polyrepo) MSA 환경일 때 서비스별 Git 루트 등록 (선택)
 [repos.orders]
@@ -124,8 +130,9 @@ path = "../payments-service"
 | `nerv decide` | `./nerv decide inspect 1` → `./nerv decide 1 1 <스냅샷토큰> [evtok_...]` | `nerv status` 스냅샷 토큰으로 큐 변동(TOCTOU)을 방어하며, 고위험(`risk_tier=high`) 승인 시에는 `nerv decide inspect`가 발급한 일회용 열람 토큰(`evtok_*`)을 필수로 검증·소진합니다. |
 | `nerv feedback` | `./nerv feedback add -id fb_01 -channel customer_portal -summary "..." -issue ISS-42` | 외부 고객(`open` 오염 격리) 및 내부 QA/관측(`secure`) 피드백을 수렴·조회합니다. |
 | `nerv issue` | `./nerv issue new -id ISS-42 -title "..." -severity high -case CASE-11 -release REL-01` | 피드백이 연결된 이슈를 등록하고 해결 케이스·목표 릴리즈를 추적합니다 (`nerv issues` 목록 별칭 지원). |
-| `nerv release` | `./nerv release plan ...` / `test ...` / `request-waive ...` / `request-deploy ...` / `deploy -id REL-01` / `rollback -id REL-01 -reason "..."` / `render ...` | 릴리즈·테스트 일정·마일스톤 면제 요청·후보 SHA 고정 배포 승인·원자적 CAS 운영 배포(`release.deployed`)·긴급 롤백(`release.rolled_back`)을 수행하고 실물 성적표(`deliverable.md`)를 발행합니다 (`nerv releases` 목록 별칭 지원). |
-| `nerv sync` | `./nerv sync list` / `./nerv sync pull -connector github` / `./nerv sync push -connector github -case CASE-18` | 8종 외부 프로바이더(`github`, `gitlab`, `jira`, `linear`, `sentry`, `alertmanager`, `slack`, `webhook`)와 얇은 통제 봉투(`external_ref`, `external_url`, `external_pr_refs[]`)를 동기화합니다 (`nerv connector` 별칭 지원; 인바운드 전 구역 오염 태깅 및 `secure` 퍼블릭 반출 차단 적용). |
+| `nerv release` | `./nerv release plan ...` / `test ...` / `ci -id REL-01` / `request-waive ...` / `request-deploy ...` / `deploy -id REL-01` / `rollback -id REL-01 -reason "..."` / `render ...` | 릴리즈·테스트 일정·후보 SHA 일치 읽기 전용 CI 점검(`ci`)·마일스톤 면제 요청·후보 SHA 고정 배포 승인·원자적 CAS 운영 배포(`release.deployed`)·긴급 롤백(`release.rolled_back`)을 수행하고 실물 성적표(`deliverable.md`)를 발행합니다 (`nerv releases` 목록 별칭 지원). |
+| `nerv sync` | `./nerv sync list` / `./nerv sync pull -connector github` / `./nerv sync push -connector github -case CASE-18` | 9종 외부 프로바이더(`github`, `gitlab`, `confluence`, `jira`, `linear`, `sentry`, `alertmanager`, `slack`, `webhook`)와 얇은 통제 봉투(`external_ref`, `external_url`, `external_pr_refs[]`)를 동기화합니다 (`nerv connector` 별칭 지원; 인바운드 전 구역 오염 태깅 및 `secure` 퍼블릭 반출 차단 적용). |
+| `nerv doc` | `./nerv doc attach -case CASE-11 [-decision dec_01] [-vault team-notes -file adr/04.md \| -confluence wiki -page 983041]` / `list -case CASE-11` / `export-retro -case CASE-09 -vault team-notes` | 옵시디언 마크다운 문서 또는 컨플루언스 런북의 버전·해시 고정 참고 스냅샷(`reference_only`)을 케이스·결정에 첨부·변경 점검하고, 종료 케이스를 옵시디언 회고 노트(`retrospectives/<CASE-ID>.md`)로 내보냅니다. |
 | `nerv hub` | `./nerv hub -zone open` / `./nerv hub publish ... -bootstrap` / `./nerv hub triage-stale [-open-cases]` | 공유 산출물 허브 조회, 운영자 참조 문서 부트스트랩 게시(`receipt_id="operator_bootstrap"`), 상위 정본 변경으로 인한 `stale` 산출물 일괄 점검·케이스 개설을 수행합니다. |
 | `nerv usage` | `./nerv usage [-zone secure\|open] [-json]` | 가시 구역 범위에서 좌석·하네스·케이스별 누적 토큰, 재시도 낭비 토큰, 첫 시도 관문 통과율 및 승인 품질(`rubber_stamp_warning`)을 집계합니다. |
 | `nerv status` | `./nerv status` | 미결 결정 수신함(`#1`, `#2` 번호 부여), 활성 케이스 언덕 현황, 예정된 릴리즈·테스트 관문(`K/N`)을 한 화면에 출력합니다. |

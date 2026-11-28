@@ -69,6 +69,13 @@ type storedEvidenceToken struct {
 	Consumed       bool   `json:"consumed"`
 }
 
+// VaultConfig registers an operator-approved local Obsidian-compatible Markdown Vault root and its security Zone.
+type VaultConfig struct {
+	Name string    `json:"name"`
+	Path string    `json:"path"`
+	Zone zone.Zone `json:"zone"`
+}
+
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
@@ -82,6 +89,7 @@ type Service struct {
 	dossiers          port.DossierStore
 	delegates         map[string]port.DelegateAdapter
 	connectors        map[string]port.ExternalConnector
+	vaults            map[string]VaultConfig
 	endpoints         []zone.EndpointProfile
 	runnerAllow       map[string]bool
 	releaseMu         sync.Mutex
@@ -89,7 +97,7 @@ type Service struct {
 	inflightInquiries map[string]int
 	evidenceMu        sync.Mutex
 	memEvidenceTokens map[string]storedEvidenceToken
-	memWebhookNonces  map[string]int64
+	memWebhookNonces  map[string]webhookReplayEntry
 	persistedTier     string
 }
 
@@ -106,7 +114,7 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 		runnerAllow:       DefaultRunnerAllowlist(),
 		inflightInquiries: make(map[string]int),
 		memEvidenceTokens: make(map[string]storedEvidenceToken),
-		memWebhookNonces:  make(map[string]int64),
+		memWebhookNonces:  make(map[string]webhookReplayEntry),
 	}
 	if rp, ok := store.(interface{ Root() string }); ok {
 		svc.stateRoot = rp.Root()

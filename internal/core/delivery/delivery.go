@@ -82,22 +82,23 @@ const (
 
 // Issue connects inbound Feedback signals to problem-solving Cases and outbound Releases.
 type Issue struct {
-	IssueID         string            `json:"issue_id"`
-	Title           string            `json:"title"`
-	Kind            string            `json:"kind"` // bug | regression | perf | security | feature | stale_artifact
-	Severity        Severity          `json:"severity"`
-	Status          IssueStatus       `json:"status"`
-	Zone            zone.Zone         `json:"zone"`
-	OwnerSeat       string            `json:"owner_seat,omitempty"`
-	FeedbackIDs     []string          `json:"feedback_ids,omitempty"`
-	UntaintedVia    string            `json:"untainted_via,omitempty"`
-	ActiveCaseID    string            `json:"active_case_id,omitempty"`
-	ExternalRef     string            `json:"external_ref,omitempty"`
-	ExternalURL     string            `json:"external_url,omitempty"`
-	ExternalPRRefs  []string          `json:"external_pr_refs,omitempty"`
-	ExternalPRURLs  map[string]string `json:"external_pr_urls,omitempty"`
-	TargetReleaseID string            `json:"target_release_id,omitempty"`
-	CreatedAt       string            `json:"created_at"`
+	IssueID            string            `json:"issue_id"`
+	Title              string            `json:"title"`
+	Kind               string            `json:"kind"` // bug | regression | perf | security | feature | stale_artifact
+	Severity           Severity          `json:"severity"`
+	Status             IssueStatus       `json:"status"`
+	ExternallyVerified bool              `json:"externally_verified,omitempty"`
+	Zone               zone.Zone         `json:"zone"`
+	OwnerSeat          string            `json:"owner_seat,omitempty"`
+	FeedbackIDs        []string          `json:"feedback_ids,omitempty"`
+	UntaintedVia       string            `json:"untainted_via,omitempty"`
+	ActiveCaseID       string            `json:"active_case_id,omitempty"`
+	ExternalRef        string            `json:"external_ref,omitempty"`
+	ExternalURL        string            `json:"external_url,omitempty"`
+	ExternalPRRefs     []string          `json:"external_pr_refs,omitempty"`
+	ExternalPRURLs     map[string]string `json:"external_pr_urls,omitempty"`
+	TargetReleaseID    string            `json:"target_release_id,omitempty"`
+	CreatedAt          string            `json:"created_at"`
 }
 
 // IsTainted propagates taint from any linked external Feedback onto this Issue unless cleared
@@ -185,15 +186,110 @@ const (
 // Production approval is derived strictly from the resolved DeployDecisionID in the Case/Global ledger,
 // never from an unverified boolean field in user input.
 type DeploymentPlan struct {
-	Environment      DeployEnvironment `json:"environment"`
-	Strategy         DeployStrategy    `json:"strategy"`
-	PlannedWindow    string            `json:"planned_window"`
-	CandidateSHA     string            `json:"candidate_sha,omitempty"`
-	RollbackRef      string            `json:"rollback_ref"`
-	RollbackReason   string            `json:"rollback_reason,omitempty"`
-	RolledBackAt     string            `json:"rolled_back_at,omitempty"`
-	DeployCaseID     string            `json:"deploy_case_id,omitempty"`
-	DeployDecisionID string            `json:"deploy_decision_id,omitempty"`
+	Environment       DeployEnvironment `json:"environment"`
+	Strategy          DeployStrategy    `json:"strategy"`
+	PlannedWindow     string            `json:"planned_window"`
+	CandidateSHA      string            `json:"candidate_sha,omitempty"`
+	Connector         string            `json:"connector,omitempty"`
+	RequiredWorkflows []string          `json:"required_workflows,omitempty"`
+	RollbackRef       string            `json:"rollback_ref"`
+	RollbackReason    string            `json:"rollback_reason,omitempty"`
+	RolledBackAt      string            `json:"rolled_back_at,omitempty"`
+	DeployCaseID      string            `json:"deploy_case_id,omitempty"`
+	DeployDecisionID  string            `json:"deploy_decision_id,omitempty"`
+}
+
+// CIStatusState classifies read-only CI verification status for an exact (repo, workflow, candidate_sha) tuple.
+type CIStatusState string
+
+const (
+	CIStatusPassed    CIStatusState = "passed"
+	CIStatusFailed    CIStatusState = "failed"
+	CIStatusRunning   CIStatusState = "running"
+	CIStatusCancelled CIStatusState = "cancelled"
+	CIStatusMissing   CIStatusState = "missing"
+)
+
+// CIWorkflowCheck captures the latest or currently-running CI execution strictly matching (Repo, Workflow, CommitSHA).
+type CIWorkflowCheck struct {
+	Provider    string        `json:"provider"`
+	Repo        string        `json:"repo"`
+	Workflow    string        `json:"workflow"`
+	CommitSHA   string        `json:"commit_sha"`
+	Status      CIStatusState `json:"status"`
+	Conclusion  string        `json:"conclusion,omitempty"`
+	RunID       string        `json:"run_id,omitempty"`
+	CompletedAt string        `json:"completed_at,omitempty"`
+	RunURL      string        `json:"run_url,omitempty"`
+}
+
+// ReleaseCIReport aggregates required workflow checks for a Release's pinned candidate_sha.
+type ReleaseCIReport struct {
+	Connector         string            `json:"connector,omitempty"`
+	Provider          string            `json:"provider,omitempty"`
+	Repo              string            `json:"repo,omitempty"`
+	CandidateSHA      string            `json:"candidate_sha"`
+	RequiredWorkflows []string          `json:"required_workflows,omitempty"`
+	OverallStatus     CIStatusState     `json:"overall_status"`
+	Checks            []CIWorkflowCheck `json:"checks,omitempty"`
+	CheckedAt         string            `json:"checked_at,omitempty"`
+	Error             string            `json:"error,omitempty"`
+}
+
+// DocAuthority explicitly separates unapproved external/vault reference documents from ratified NERV knowledge.
+const (
+	DocAuthorityReferenceOnly      = "reference_only"
+	DocAuthorityRetrospectiveDraft = "retrospective_draft"
+)
+
+// DocSnapshot represents a point-in-time read of an external Confluence page or local Obsidian Markdown note.
+type DocSnapshot struct {
+	Provider        string    `json:"provider"` // "obsidian" | "confluence"
+	SourceName      string    `json:"source_name,omitempty"`
+	DocID           string    `json:"doc_id"`
+	Title           string    `json:"title"`
+	OriginZone      zone.Zone `json:"origin_zone"`
+	Version         string    `json:"version"`
+	SHA256          string    `json:"sha256"`
+	URL             string    `json:"url,omitempty"`
+	SnapshotExcerpt string    `json:"snapshot_excerpt,omitempty"`
+}
+
+// DocReference pins the exact version and content SHA-256 of a runbook/requirement/vault document
+// read when preparing or reviewing a Case or DecisionItem (`authority == "reference_only"`, never auto-approved).
+type DocReference struct {
+	RefID           string    `json:"ref_id"`
+	CaseID          string    `json:"case_id"`
+	DecisionID      string    `json:"decision_id,omitempty"`
+	Provider        string    `json:"provider"` // "obsidian" | "confluence"
+	SourceName      string    `json:"source_name,omitempty"`
+	DocID           string    `json:"doc_id"`
+	Title           string    `json:"title"`
+	OriginZone      zone.Zone `json:"origin_zone"`
+	Authority       string    `json:"authority"` // always "reference_only"
+	ExternalSourced bool      `json:"external_sourced"`
+	ReviewedVersion string    `json:"reviewed_version"`
+	ReviewedSHA256  string    `json:"reviewed_sha256"`
+	URL             string    `json:"url,omitempty"`
+	SnapshotExcerpt string    `json:"snapshot_excerpt,omitempty"`
+	AttachedAt      string    `json:"attached_at"`
+	// Live drift fields populated at read time (never mutating the recorded ReviewedVersion/ReviewedSHA256!):
+	CurrentVersion string `json:"current_version,omitempty"`
+	CurrentSHA256  string `json:"current_sha256,omitempty"`
+	Drifted        bool   `json:"drifted,omitempty"`
+	DriftNotice    string `json:"drift_notice,omitempty"`
+}
+
+// RetroExportReceipt records an Obsidian-compatible Markdown retrospective export for a closed Case.
+type RetroExportReceipt struct {
+	CaseID     string    `json:"case_id"`
+	Vault      string    `json:"vault,omitempty"`
+	RelPath    string    `json:"rel_path"`
+	AbsPath    string    `json:"abs_path,omitempty"`
+	SHA256     string    `json:"sha256"`
+	Zone       zone.Zone `json:"zone"`
+	Authority  string    `json:"authority"` // always "retrospective_draft"
+	ExportedAt string    `json:"exported_at"`
 }
 
 // ReleaseState tracks the end-to-end release train lifecycle.
@@ -586,6 +682,12 @@ func buildExternalLink(ref, explicitURL string, isPR bool, origins map[string]st
 
 	case "slack":
 		return ExternalLink{Provider: "slack", Kind: "tracker", Ref: ref, Label: "Slack " + rest, URL: safeURL}
+
+	case "confluence":
+		return ExternalLink{Provider: "confluence", Kind: "doc", Ref: ref, Label: "Confluence " + rest, URL: safeURL}
+
+	case "obsidian":
+		return ExternalLink{Provider: "obsidian", Kind: "doc", Ref: ref, Label: "Obsidian " + rest, URL: safeURL}
 
 	default:
 		return ExternalLink{Provider: prov, Kind: "tracker", Ref: ref, Label: prov + ":" + rest, URL: safeURL}

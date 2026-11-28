@@ -277,6 +277,7 @@ func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
 		"RequestDeclassification": true, "ResolveDecision": true, "ResolveDecisionVerified": true,
 		"RequestPactRatification": true, "RatifyPact": true, "RatifyPactWithDecision": true,
 		"InvestigateCase": true, "ExecutePact": true,
+		"AttachVaultDoc": true, "AttachConfluenceDoc": true, "ExportCaseRetrospective": true,
 		"RetryCaseLearning": true, "WriteFile": true,
 	}
 	ast.Inspect(funcByName["run"].Body, func(sn ast.Node) bool {

@@ -28,6 +28,7 @@ var (
 	ErrTierForbidsExternalConnect = errors.New("external connectors are forbidden under airgapped deployment_tier")
 	ErrSecurePublicPushBlocked    = errors.New("secure connector push to public external host requires allow_outbound_push = true (and is forbidden under vpc-private)")
 	ErrWebhookReplayDetected      = errors.New("duplicate or stale webhook delivery rejected by replay guard")
+	ErrWebhookDeliveryInFlight    = errors.New("webhook delivery is currently in flight")
 	ErrWebhookReplayStoreCorrupt  = errors.New("webhook replay store is unreadable or corrupted")
 )
 
@@ -144,10 +145,19 @@ func (s *Service) HandleExternalWebhook(ctx context.Context, name string, header
 	if err := validateWebhookEventFreshness(body, time.Now()); err != nil {
 		return SyncSummary{}, err
 	}
-	if err := s.recordAndCheckWebhookReplay(conn.Name(), headers, body); err != nil {
+	commitReplay, abortReplay, err := s.beginWebhookReplayLease(conn.Name(), headers, body)
+	if err != nil {
 		return SyncSummary{}, err
 	}
-	return s.IngestExternalItems(ctx, conn.Name(), conn.Zone(), issues, prs)
+	sum, ingestErr := s.IngestExternalItems(ctx, conn.Name(), conn.Zone(), issues, prs)
+	if ingestErr != nil {
+		abortReplay()
+		return SyncSummary{}, ingestErr
+	}
+	if cErr := commitReplay(); cErr != nil {
+		return SyncSummary{}, cErr
+	}
+	return sum, nil
 }
 
 // IngestExternalItems idempotently upserts external Issue and PR envelopes into NERV's global ledger:
@@ -210,7 +220,17 @@ func (s *Service) IngestExternalItems(
 			updated.ExternalPRRefs = mergeUniqueStrings(updated.ExternalPRRefs, ei.LinkedPRRefs)
 			updated.ExternalPRURLs = mergePRURLMap(updated.ExternalPRURLs, updated.ExternalPRRefs, prURLByRef)
 			if ei.State == "closed" && updated.Status != delivery.IssueReleased {
+				if prev.Status != delivery.IssueVerified {
+					updated.ExternallyVerified = true
+				}
 				updated.Status = delivery.IssueVerified
+			} else if ei.State == "open" && prev.Status == delivery.IssueVerified && prev.ExternallyVerified {
+				updated.ExternallyVerified = false
+				if strings.TrimSpace(updated.ActiveCaseID) != "" {
+					updated.Status = delivery.IssueInCase
+				} else {
+					updated.Status = delivery.IssueOpen
+				}
 			}
 			if !equalIssueEnvelope(prev, updated) {
 				if err := s.UpdateIssue(ctx, updated); err != nil {
@@ -266,22 +286,25 @@ func (s *Service) IngestExternalItems(
 			kind = "bug"
 		}
 		status := delivery.IssueOpen
+		extVerified := false
 		if ei.State == "closed" {
 			status = delivery.IssueVerified
+			extVerified = true
 		}
 		mergedPRs := mergeUniqueStrings(nil, ei.LinkedPRRefs)
 		newIss := delivery.Issue{
-			IssueID:        issID,
-			Title:          ei.Title,
-			Kind:           kind,
-			Severity:       sev,
-			Status:         status,
-			Zone:           connZone,
-			FeedbackIDs:    []string{fbID},
-			ExternalRef:    extRef,
-			ExternalURL:    safeIssueURL,
-			ExternalPRRefs: mergedPRs,
-			ExternalPRURLs: mergePRURLMap(nil, mergedPRs, prURLByRef),
+			IssueID:            issID,
+			Title:              ei.Title,
+			Kind:               kind,
+			Severity:           sev,
+			Status:             status,
+			ExternallyVerified: extVerified,
+			Zone:               connZone,
+			FeedbackIDs:        []string{fbID},
+			ExternalRef:        extRef,
+			ExternalURL:        safeIssueURL,
+			ExternalPRRefs:     mergedPRs,
+			ExternalPRURLs:     mergePRURLMap(nil, mergedPRs, prURLByRef),
 		}
 		if err := s.OpenIssue(ctx, newIss); err != nil {
 			return sum, err
@@ -318,14 +341,19 @@ func (s *Service) IngestExternalItems(
 			nextPRs := mergeUniqueStrings(iss.ExternalPRRefs, []string{prRef})
 			nextPRURLs := mergePRURLMap(iss.ExternalPRURLs, nextPRs, prURLByRef)
 			nextStatus := iss.Status
+			nextExtVer := iss.ExternallyVerified
 			if pr.State == "merged" && nextStatus != delivery.IssueReleased {
+				if iss.Status != delivery.IssueVerified {
+					nextExtVer = true
+				}
 				nextStatus = delivery.IssueVerified
 			}
-			if !slices.Equal(iss.ExternalPRRefs, nextPRs) || !maps.Equal(iss.ExternalPRURLs, nextPRURLs) || nextStatus != iss.Status {
+			if !slices.Equal(iss.ExternalPRRefs, nextPRs) || !maps.Equal(iss.ExternalPRURLs, nextPRURLs) || nextStatus != iss.Status || nextExtVer != iss.ExternallyVerified {
 				prevCount := len(iss.ExternalPRRefs)
 				iss.ExternalPRRefs = nextPRs
 				iss.ExternalPRURLs = nextPRURLs
 				iss.Status = nextStatus
+				iss.ExternallyVerified = nextExtVer
 				if err := s.UpdateIssue(ctx, iss); err != nil {
 					return sum, err
 				}
@@ -354,7 +382,17 @@ func (s *Service) IngestExternalItems(
 				updated.ExternalPRRefs = mergeUniqueStrings(updated.ExternalPRRefs, []string{prRef})
 				updated.ExternalPRURLs = mergePRURLMap(updated.ExternalPRURLs, updated.ExternalPRRefs, prURLByRef)
 				if pr.State == "merged" && updated.Status != delivery.IssueReleased {
+					if prev.Status != delivery.IssueVerified {
+						updated.ExternallyVerified = true
+					}
 					updated.Status = delivery.IssueVerified
+				} else if pr.State == "open" && prev.Status == delivery.IssueVerified && prev.ExternallyVerified {
+					updated.ExternallyVerified = false
+					if strings.TrimSpace(updated.ActiveCaseID) != "" {
+						updated.Status = delivery.IssueInCase
+					} else {
+						updated.Status = delivery.IssueOpen
+					}
 				}
 				if !equalIssueEnvelope(prev, updated) {
 					if err := s.UpdateIssue(ctx, updated); err != nil {
@@ -389,21 +427,24 @@ func (s *Service) IngestExternalItems(
 					return sum, err
 				}
 				st := delivery.IssueOpen
+				extVer := false
 				if pr.State == "merged" {
 					st = delivery.IssueVerified
+					extVer = true
 				}
 				newIss := delivery.Issue{
-					IssueID:        issID,
-					Title:          pr.Title,
-					Kind:           "feature",
-					Severity:       delivery.SeverityMedium,
-					Status:         st,
-					Zone:           connZone,
-					FeedbackIDs:    []string{fbID},
-					ExternalRef:    prRef,
-					ExternalURL:    safePRURL,
-					ExternalPRRefs: []string{prRef},
-					ExternalPRURLs: mergePRURLMap(nil, []string{prRef}, prURLByRef),
+					IssueID:            issID,
+					Title:              pr.Title,
+					Kind:               "feature",
+					Severity:           delivery.SeverityMedium,
+					Status:             st,
+					ExternallyVerified: extVer,
+					Zone:               connZone,
+					FeedbackIDs:        []string{fbID},
+					ExternalRef:        prRef,
+					ExternalURL:        safePRURL,
+					ExternalPRRefs:     []string{prRef},
+					ExternalPRURLs:     mergePRURLMap(nil, []string{prRef}, prURLByRef),
 				}
 				if err := s.OpenIssue(ctx, newIss); err != nil {
 					return sum, err
@@ -565,6 +606,7 @@ func mergeUniqueStrings(base, extra []string) []string {
 func equalIssueEnvelope(a, b delivery.Issue) bool {
 	return a.Title == b.Title &&
 		a.Status == b.Status &&
+		a.ExternallyVerified == b.ExternallyVerified &&
 		a.ExternalURL == b.ExternalURL &&
 		slices.Equal(a.ExternalPRRefs, b.ExternalPRRefs) &&
 		maps.Equal(a.ExternalPRURLs, b.ExternalPRURLs)
@@ -694,11 +736,53 @@ func validateWebhookEventFreshness(body []byte, now time.Time) error {
 const (
 	webhookDeliveryIDRetentionSec = 365 * 24 * 3600 // 1-year retention for explicit delivery UUIDs
 	webhookSignatureRetentionSec  = 30 * 24 * 3600  // 30-day retention for signature+body digests
+	webhookInFlightLeaseSec       = 120             // 2-minute lease while ledger ingestion is in progress
 	maxWebhookReplayStoreEntries  = 10000
 )
 
-func (s *Service) recordAndCheckWebhookReplay(connectorName string, headers map[string]string, body []byte) error {
+type webhookReplayEntry struct {
+	State     string `json:"state"` // "in_flight" | "committed"
+	Token     string `json:"token,omitempty"`
+	ExpiresAt int64  `json:"expires_at"`
+}
+
+func parseWebhookReplayStore(raw []byte, nowUnix int64) (map[string]webhookReplayEntry, error) {
+	active := make(map[string]webhookReplayEntry)
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return active, nil
+	}
+	var structured map[string]webhookReplayEntry
+	if err := json.Unmarshal(raw, &structured); err == nil {
+		for k, ent := range structured {
+			if ent.State == "" {
+				return nil, fmt.Errorf("%w: entry %q missing state", ErrWebhookReplayStoreCorrupt, k)
+			}
+			if ent.ExpiresAt >= nowUnix {
+				active[k] = ent
+			}
+		}
+		return active, nil
+	}
+	// Backward-compatible upgrade for legacy map[string]int64 stores.
+	var legacy map[string]int64
+	if err := json.Unmarshal(raw, &legacy); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrWebhookReplayStoreCorrupt, err)
+	}
+	for k, exp := range legacy {
+		if exp >= nowUnix {
+			active[k] = webhookReplayEntry{State: "committed", ExpiresAt: exp}
+		}
+	}
+	return active, nil
+}
+
+// beginWebhookReplayLease acquires an `in_flight` lease for a webhook delivery before ledger writes.
+// Concurrent duplicate deliveries fail with ErrWebhookDeliveryInFlight; already-committed deliveries fail
+// with ErrWebhookReplayDetected; failed ledger writes call `abort()` to release the `in_flight` lease so
+// provider retries can re-ingest cleanly without losing the event.
+func (s *Service) beginWebhookReplayLease(connectorName string, headers map[string]string, body []byte) (func() error, func(), error) {
 	nowUnix := time.Now().Unix()
+	leaseToken := fmt.Sprintf("%x", time.Now().UTC().UnixNano())
 
 	type replayKey struct {
 		key string
@@ -720,59 +804,65 @@ func (s *Service) recordAndCheckWebhookReplay(connectorName string, headers map[
 	_, _ = h.Write(body)
 	keys = append(keys, replayKey{key: connectorName + ":sig:" + hex.EncodeToString(h.Sum(nil)), exp: nowUnix + webhookSignatureRetentionSec})
 
-	s.evidenceMu.Lock()
-	defer s.evidenceMu.Unlock()
-
 	if strings.TrimSpace(s.stateRoot) == "" {
+		s.evidenceMu.Lock()
 		if s.memWebhookNonces == nil {
-			s.memWebhookNonces = make(map[string]int64)
+			s.memWebhookNonces = make(map[string]webhookReplayEntry)
 		}
-		for k, exp := range s.memWebhookNonces {
-			if exp < nowUnix {
+		for k, ent := range s.memWebhookNonces {
+			if ent.ExpiresAt < nowUnix {
 				delete(s.memWebhookNonces, k)
 			}
 		}
 		for _, rk := range keys {
-			if exp, seen := s.memWebhookNonces[rk.key]; seen && exp >= nowUnix {
-				return ErrWebhookReplayDetected
+			if ent, seen := s.memWebhookNonces[rk.key]; seen && ent.ExpiresAt >= nowUnix {
+				s.evidenceMu.Unlock()
+				if ent.State == "in_flight" {
+					return nil, nil, ErrWebhookDeliveryInFlight
+				}
+				return nil, nil, ErrWebhookReplayDetected
 			}
 		}
 		for _, rk := range keys {
-			s.memWebhookNonces[rk.key] = rk.exp
-		}
-		return nil
-	}
-
-	if err := os.MkdirAll(s.stateRoot, 0o700); err != nil {
-		return err
-	}
-	lockPath := filepath.Join(s.stateRoot, "webhook-deliveries.json.lock")
-	target := filepath.Join(s.stateRoot, "webhook-deliveries.json")
-	return withExclusiveFileLock(lockPath, func() error {
-		active := make(map[string]int64)
-		raw, rErr := os.ReadFile(target)
-		if rErr != nil && !errors.Is(rErr, os.ErrNotExist) {
-			return fmt.Errorf("%w: %v", ErrWebhookReplayStoreCorrupt, rErr)
-		}
-		if rErr == nil && len(strings.TrimSpace(string(raw))) > 0 {
-			var onDisk map[string]int64
-			if uErr := json.Unmarshal(raw, &onDisk); uErr != nil {
-				return fmt.Errorf("%w: %v", ErrWebhookReplayStoreCorrupt, uErr)
+			s.memWebhookNonces[rk.key] = webhookReplayEntry{
+				State:     "in_flight",
+				Token:     leaseToken,
+				ExpiresAt: nowUnix + webhookInFlightLeaseSec,
 			}
-			for k, exp := range onDisk {
-				if exp >= nowUnix {
-					active[k] = exp
+		}
+		s.evidenceMu.Unlock()
+
+		commit := func() error {
+			s.evidenceMu.Lock()
+			defer s.evidenceMu.Unlock()
+			commitNow := time.Now().Unix()
+			for _, rk := range keys {
+				s.memWebhookNonces[rk.key] = webhookReplayEntry{
+					State:     "committed",
+					ExpiresAt: commitNow + (rk.exp - nowUnix),
+				}
+			}
+			return nil
+		}
+		abort := func() {
+			s.evidenceMu.Lock()
+			defer s.evidenceMu.Unlock()
+			for _, rk := range keys {
+				if cur, ok := s.memWebhookNonces[rk.key]; ok && cur.State == "in_flight" && cur.Token == leaseToken {
+					delete(s.memWebhookNonces, rk.key)
 				}
 			}
 		}
-		for _, rk := range keys {
-			if exp, seen := active[rk.key]; seen && exp >= nowUnix {
-				return ErrWebhookReplayDetected
-			}
-		}
-		for _, rk := range keys {
-			active[rk.key] = rk.exp
-		}
+		return commit, abort, nil
+	}
+
+	if err := os.MkdirAll(s.stateRoot, 0o700); err != nil {
+		return nil, nil, err
+	}
+	lockPath := filepath.Join(s.stateRoot, "webhook-deliveries.json.lock")
+	target := filepath.Join(s.stateRoot, "webhook-deliveries.json")
+
+	writeStore := func(active map[string]webhookReplayEntry) error {
 		if len(active) > maxWebhookReplayStoreEntries {
 			evictOldestReplayEntries(active, maxWebhookReplayStoreEntries)
 		}
@@ -785,17 +875,105 @@ func (s *Service) recordAndCheckWebhookReplay(connectorName string, headers map[
 			return err
 		}
 		return os.Rename(tmp, target)
+	}
+
+	s.evidenceMu.Lock()
+	acquireErr := withExclusiveFileLock(lockPath, func() error {
+		raw, rErr := os.ReadFile(target)
+		if rErr != nil && !errors.Is(rErr, os.ErrNotExist) {
+			return fmt.Errorf("%w: %v", ErrWebhookReplayStoreCorrupt, rErr)
+		}
+		var active map[string]webhookReplayEntry
+		if rErr == nil {
+			var pErr error
+			active, pErr = parseWebhookReplayStore(raw, nowUnix)
+			if pErr != nil {
+				return pErr
+			}
+		} else {
+			active = make(map[string]webhookReplayEntry)
+		}
+		for _, rk := range keys {
+			if ent, seen := active[rk.key]; seen && ent.ExpiresAt >= nowUnix {
+				if ent.State == "in_flight" {
+					return ErrWebhookDeliveryInFlight
+				}
+				return ErrWebhookReplayDetected
+			}
+		}
+		for _, rk := range keys {
+			active[rk.key] = webhookReplayEntry{
+				State:     "in_flight",
+				Token:     leaseToken,
+				ExpiresAt: nowUnix + webhookInFlightLeaseSec,
+			}
+		}
+		return writeStore(active)
 	})
+	s.evidenceMu.Unlock()
+	if acquireErr != nil {
+		return nil, nil, acquireErr
+	}
+
+	commit := func() error {
+		s.evidenceMu.Lock()
+		defer s.evidenceMu.Unlock()
+		return withExclusiveFileLock(lockPath, func() error {
+			commitNow := time.Now().Unix()
+			raw, rErr := os.ReadFile(target)
+			if rErr != nil && !errors.Is(rErr, os.ErrNotExist) {
+				return fmt.Errorf("%w: %v", ErrWebhookReplayStoreCorrupt, rErr)
+			}
+			active, pErr := parseWebhookReplayStore(raw, commitNow)
+			if pErr != nil {
+				return pErr
+			}
+			for _, rk := range keys {
+				active[rk.key] = webhookReplayEntry{
+					State:     "committed",
+					ExpiresAt: commitNow + (rk.exp - nowUnix),
+				}
+			}
+			return writeStore(active)
+		})
+	}
+	abort := func() {
+		s.evidenceMu.Lock()
+		defer s.evidenceMu.Unlock()
+		_ = withExclusiveFileLock(lockPath, func() error {
+			abortNow := time.Now().Unix()
+			raw, rErr := os.ReadFile(target)
+			if rErr != nil {
+				return nil
+			}
+			active, pErr := parseWebhookReplayStore(raw, abortNow)
+			if pErr != nil {
+				return nil
+			}
+			changed := false
+			for _, rk := range keys {
+				if cur, ok := active[rk.key]; ok && cur.State == "in_flight" && cur.Token == leaseToken {
+					delete(active, rk.key)
+					changed = true
+				}
+			}
+			if !changed {
+				return nil
+			}
+			return writeStore(active)
+		})
+	}
+	return commit, abort, nil
 }
 
-func evictOldestReplayEntries(active map[string]int64, limit int) {
+func evictOldestReplayEntries(active map[string]webhookReplayEntry, limit int) {
 	type kv struct {
 		k   string
 		exp int64
 	}
 	all := make([]kv, 0, len(active))
-	for k, exp := range active {
-		all = append(all, kv{k: k, exp: exp})
+	for k, ent := range active {
+		all = append(all, kv{k: k, exp: ent.ExpiresAt})
 	}
 	slices.SortFunc(all, func(a, b kv) int {
 		if a.exp != b.exp {

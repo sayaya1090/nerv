@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -59,12 +60,13 @@ func NewGitLabConnector(prof config.IntegrationProfile, allowLoopbackForTest boo
 	}, nil
 }
 
-func (g *GitLabConnector) Name() string           { return g.prof.Name }
-func (g *GitLabConnector) Provider() string       { return "gitlab" }
-func (g *GitLabConnector) Target() string         { return g.prof.Repo }
-func (g *GitLabConnector) Zone() zone.Zone        { return g.prof.Zone }
-func (g *GitLabConnector) EndpointOrigin() string { return RedactedOrigin(g.prof.APIBaseURL) }
-func (g *GitLabConnector) AllowsPublicPush() bool { return g.prof.AllowOutboundPush }
+func (g *GitLabConnector) Name() string                { return g.prof.Name }
+func (g *GitLabConnector) Provider() string            { return "gitlab" }
+func (g *GitLabConnector) Target() string              { return g.prof.Repo }
+func (g *GitLabConnector) Zone() zone.Zone             { return g.prof.Zone }
+func (g *GitLabConnector) EndpointOrigin() string      { return RedactedOrigin(g.prof.APIBaseURL) }
+func (g *GitLabConnector) AllowsPublicPush() bool      { return g.prof.AllowOutboundPush }
+func (g *GitLabConnector) RequiredWorkflows() []string { return slices.Clone(g.prof.RequiredWorkflows) }
 
 type glIssue struct {
 	IID    int      `json:"iid"`
@@ -92,21 +94,23 @@ type glMergeRequest struct {
 	} `json:"author"`
 }
 
-// FetchOpenItems fetches open GitLab Issues and open Merge Requests, cross-linking `#N` issue references.
+// FetchOpenItems fetches all open GitLab Issues and open Merge Requests across paginated API responses,
+// cross-linking `#N` issue references.
 func (g *GitLabConnector) FetchOpenItems(ctx context.Context) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {
+	const perPage = 100
 	encProj := url.PathEscape(g.prof.Repo)
-	issuesURL := fmt.Sprintf("%s/projects/%s/issues?state=opened&per_page=50", g.prof.APIBaseURL, encProj)
+	issuesBase := fmt.Sprintf("%s/projects/%s/issues?state=opened&per_page=%d", g.prof.APIBaseURL, encProj, perPage)
 	if len(g.prof.Labels) > 0 {
-		issuesURL += "&labels=" + url.QueryEscape(strings.Join(g.prof.Labels, ","))
+		issuesBase += "&labels=" + url.QueryEscape(strings.Join(g.prof.Labels, ","))
 	}
-	var rawIssues []glIssue
-	if err := g.doGET(ctx, issuesURL, &rawIssues); err != nil {
+	rawIssues, err := g.fetchAllIssues(ctx, issuesBase, perPage)
+	if err != nil {
 		return nil, nil, err
 	}
 
-	mrsURL := fmt.Sprintf("%s/projects/%s/merge_requests?state=opened&per_page=50", g.prof.APIBaseURL, encProj)
-	var rawMRs []glMergeRequest
-	if err := g.doGET(ctx, mrsURL, &rawMRs); err != nil {
+	mrsBase := fmt.Sprintf("%s/projects/%s/merge_requests?state=opened&per_page=%d", g.prof.APIBaseURL, encProj, perPage)
+	rawMRs, err := g.fetchAllMRs(ctx, mrsBase, perPage)
+	if err != nil {
 		return nil, nil, err
 	}
 
@@ -359,10 +363,86 @@ func (g *GitLabConnector) authToken() string {
 	return strings.TrimSpace(os.Getenv(strings.TrimSpace(g.prof.AuthEnv)))
 }
 
-func (g *GitLabConnector) doGET(ctx context.Context, rawURL string, dst any) error {
+func (g *GitLabConnector) fetchAllIssues(ctx context.Context, baseURL string, perPage int) ([]glIssue, error) {
+	var all []glIssue
+	seen := make(map[int]bool)
+	nextURL := baseURL + "&page=1"
+	for page := 1; page <= maxConnectorSyncPages && nextURL != ""; page++ {
+		var batch []glIssue
+		linkNext, hdrNextPage, err := g.doGETPage(ctx, nextURL, &batch)
+		if err != nil {
+			return nil, err
+		}
+		added := 0
+		for _, it := range batch {
+			if it.IID > 0 && !seen[it.IID] {
+				seen[it.IID] = true
+				all = append(all, it)
+				added++
+			}
+		}
+		if added == 0 {
+			break
+		}
+		if linkNext != "" {
+			nextURL = linkNext
+			continue
+		}
+		if hdrNextPage > page {
+			page = hdrNextPage - 1
+			nextURL = fmt.Sprintf("%s&page=%d", baseURL, hdrNextPage)
+			continue
+		}
+		if len(batch) < perPage {
+			break
+		}
+		nextURL = fmt.Sprintf("%s&page=%d", baseURL, page+1)
+	}
+	return all, nil
+}
+
+func (g *GitLabConnector) fetchAllMRs(ctx context.Context, baseURL string, perPage int) ([]glMergeRequest, error) {
+	var all []glMergeRequest
+	seen := make(map[int]bool)
+	nextURL := baseURL + "&page=1"
+	for page := 1; page <= maxConnectorSyncPages && nextURL != ""; page++ {
+		var batch []glMergeRequest
+		linkNext, hdrNextPage, err := g.doGETPage(ctx, nextURL, &batch)
+		if err != nil {
+			return nil, err
+		}
+		added := 0
+		for _, it := range batch {
+			if it.IID > 0 && !seen[it.IID] {
+				seen[it.IID] = true
+				all = append(all, it)
+				added++
+			}
+		}
+		if added == 0 {
+			break
+		}
+		if linkNext != "" {
+			nextURL = linkNext
+			continue
+		}
+		if hdrNextPage > page {
+			page = hdrNextPage - 1
+			nextURL = fmt.Sprintf("%s&page=%d", baseURL, hdrNextPage)
+			continue
+		}
+		if len(batch) < perPage {
+			break
+		}
+		nextURL = fmt.Sprintf("%s&page=%d", baseURL, page+1)
+	}
+	return all, nil
+}
+
+func (g *GitLabConnector) doGETPage(ctx context.Context, rawURL string, dst any) (string, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return err
+		return "", 0, err
 	}
 	req.Header.Set("Accept", "application/json")
 	if tok := g.authToken(); tok != "" {
@@ -370,17 +450,21 @@ func (g *GitLabConnector) doGET(ctx context.Context, rawURL string, dst any) err
 	}
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return sanitizeHTTPError("gitlab", http.MethodGet, rawURL, err)
+		return "", 0, sanitizeHTTPError("gitlab", http.MethodGet, rawURL, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	if err != nil {
-		return err
+		return "", 0, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("gitlab GET %s failed: HTTP %d", RedactedOrigin(rawURL), resp.StatusCode)
+		return "", 0, fmt.Errorf("gitlab GET %s failed: HTTP %d", RedactedOrigin(rawURL), resp.StatusCode)
 	}
-	return json.Unmarshal(body, dst)
+	if err := json.Unmarshal(body, dst); err != nil {
+		return "", 0, err
+	}
+	nextPage, _ := strconv.Atoi(strings.TrimSpace(resp.Header.Get("X-Next-Page")))
+	return parseSameOriginLinkNext(resp.Header.Get("Link"), g.prof.APIBaseURL), nextPage, nil
 }
 
 func (g *GitLabConnector) doPOST(ctx context.Context, rawURL string, payload any) error {
@@ -431,4 +515,169 @@ func classifyGitHubLabelsStrings(labels []string) (string, string) {
 		}
 	}
 	return kind, sev
+}
+
+type glCommitStatus struct {
+	ID         int64  `json:"id"`
+	SHA        string `json:"sha"`
+	Name       string `json:"name"`
+	Status     string `json:"status"` // "running" | "pending" | "created" | "preparing" | "success" | "failed" | "canceled" | "skipped"
+	TargetURL  string `json:"target_url"`
+	CreatedAt  string `json:"created_at"`
+	FinishedAt string `json:"finished_at"`
+}
+
+type glPipeline struct {
+	ID        int64  `json:"id"`
+	SHA       string `json:"sha"`
+	Status    string `json:"status"`
+	WebURL    string `json:"web_url"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// FetchCommitCIStatus queries GitLab CI commit statuses & pipelines strictly pinned to `(g.prof.Repo, workflow, commitSHA)`.
+// Never uses branch-latest pipelines, and reports `running` whenever a re-run/job for `(repo, workflow, sha)` is active.
+func (g *GitLabConnector) FetchCommitCIStatus(ctx context.Context, commitSHA string, requiredWorkflows []string) ([]delivery.CIWorkflowCheck, error) {
+	cleanSHA := strings.TrimSpace(commitSHA)
+	if !commitSHARe.MatchString(cleanSHA) {
+		return nil, fmt.Errorf("%w: invalid commit_sha %q", ErrInvalidExternalTarget, commitSHA)
+	}
+	workflows := slices.Clone(requiredWorkflows)
+	if len(workflows) == 0 {
+		workflows = slices.Clone(g.prof.RequiredWorkflows)
+	}
+	encProj := url.PathEscape(g.prof.Repo)
+	const perPage = 100
+
+	statusesBase := fmt.Sprintf("%s/projects/%s/repository/commits/%s/statuses?per_page=%d",
+		g.prof.APIBaseURL, encProj, url.PathEscape(cleanSHA), perPage)
+	var statuses []glCommitStatus
+	seenID := make(map[int64]bool)
+	nextURL := statusesBase + "&page=1"
+	for page := 1; page <= maxConnectorSyncPages && nextURL != ""; page++ {
+		var batch []glCommitStatus
+		linkNext, hdrNext, err := g.doGETPage(ctx, nextURL, &batch)
+		if err != nil {
+			return nil, err
+		}
+		added := 0
+		for _, st := range batch {
+			if st.ID <= 0 || seenID[st.ID] {
+				continue
+			}
+			seenID[st.ID] = true
+			if st.SHA != "" && !strings.EqualFold(strings.TrimSpace(st.SHA), cleanSHA) {
+				continue
+			}
+			statuses = append(statuses, st)
+			added++
+		}
+		if added == 0 {
+			break
+		}
+		if linkNext != "" {
+			nextURL = linkNext
+			continue
+		}
+		if hdrNext > page {
+			page = hdrNext - 1
+			nextURL = fmt.Sprintf("%s&page=%d", statusesBase, hdrNext)
+			continue
+		}
+		if len(batch) < perPage {
+			break
+		}
+		nextURL = fmt.Sprintf("%s&page=%d", statusesBase, page+1)
+	}
+
+	// Also inspect pipelines for exact sha when workflow "pipeline" is requested or no statuses were named.
+	var pipelines []glPipeline
+	pipeURL := fmt.Sprintf("%s/projects/%s/pipelines?sha=%s&per_page=20&page=1",
+		g.prof.APIBaseURL, encProj, url.QueryEscape(cleanSHA))
+	_, _, _ = g.doGETPage(ctx, pipeURL, &pipelines)
+	for _, p := range pipelines {
+		if p.ID <= 0 || !strings.EqualFold(strings.TrimSpace(p.SHA), cleanSHA) {
+			continue
+		}
+		statuses = append(statuses, glCommitStatus{
+			ID:         p.ID,
+			SHA:        p.SHA,
+			Name:       "gitlab-ci/pipeline",
+			Status:     p.Status,
+			TargetURL:  p.WebURL,
+			FinishedAt: p.UpdatedAt,
+		})
+	}
+
+	if len(workflows) == 0 {
+		for _, st := range statuses {
+			if n := strings.TrimSpace(st.Name); n != "" && !slices.Contains(workflows, n) {
+				workflows = append(workflows, n)
+			}
+		}
+	}
+
+	checks := make([]delivery.CIWorkflowCheck, 0, len(workflows))
+	for _, wf := range workflows {
+		var active *glCommitStatus
+		var latestDone *glCommitStatus
+		for i := range statuses {
+			st := statuses[i]
+			if !strings.EqualFold(strings.TrimSpace(st.Name), wf) &&
+				!(strings.EqualFold(wf, "pipeline") && strings.EqualFold(st.Name, "gitlab-ci/pipeline")) {
+				continue
+			}
+			if glStatusIsInProgress(st.Status) {
+				if active == nil || st.ID > active.ID {
+					c := st
+					active = &c
+				}
+				continue
+			}
+			if latestDone == nil || st.ID > latestDone.ID {
+				c := st
+				latestDone = &c
+			}
+		}
+		chk := delivery.CIWorkflowCheck{
+			Provider:  "gitlab",
+			Repo:      g.prof.Repo,
+			Workflow:  wf,
+			CommitSHA: cleanSHA,
+			Status:    delivery.CIStatusMissing,
+		}
+		switch {
+		case active != nil:
+			chk.Status = delivery.CIStatusRunning
+			chk.Conclusion = strings.ToLower(strings.TrimSpace(active.Status))
+			chk.RunID = strconv.FormatInt(active.ID, 10)
+			chk.CompletedAt = firstNonEmpty(active.FinishedAt, active.CreatedAt)
+			chk.RunURL = delivery.SanitizeExternalHTTPURL(active.TargetURL)
+		case latestDone != nil:
+			rawSt := strings.ToLower(strings.TrimSpace(latestDone.Status))
+			chk.Conclusion = rawSt
+			chk.RunID = strconv.FormatInt(latestDone.ID, 10)
+			chk.CompletedAt = firstNonEmpty(latestDone.FinishedAt, latestDone.CreatedAt)
+			chk.RunURL = delivery.SanitizeExternalHTTPURL(latestDone.TargetURL)
+			switch rawSt {
+			case "success":
+				chk.Status = delivery.CIStatusPassed
+			case "canceled", "skipped":
+				chk.Status = delivery.CIStatusCancelled
+			default:
+				chk.Status = delivery.CIStatusFailed
+			}
+		}
+		checks = append(checks, chk)
+	}
+	return checks, nil
+}
+
+func glStatusIsInProgress(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "running", "pending", "created", "preparing", "waiting_for_resource", "scheduled", "manual":
+		return true
+	default:
+		return false
+	}
 }

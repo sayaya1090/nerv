@@ -81,6 +81,8 @@ func run(args []string) int {
 		return cmdRelease(dataDir, []string{"list"})
 	case "sync", "connector":
 		return cmdSync(dataDir, args[1:])
+	case "doc":
+		return cmdDoc(dataDir, args[1:])
 	case "usage":
 		return cmdUsage(dataDir, args[1:])
 	case "declass":
@@ -1368,8 +1370,31 @@ func cmdRelease(dataDir string, args []string) int {
 			rel.ReleaseID, rel.Version, rel.State, rel.Deployment.RollbackRef)
 		return 0
 
+	case "ci":
+		fs := flag.NewFlagSet("release ci", flag.ContinueOnError)
+		id := fs.String("id", "", "release ID")
+		z := fs.String("zone", "secure", "reader zone (secure|open)")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*id) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv release ci -id REL-2026.12.01 [-zone secure|open]")
+			return 2
+		}
+		rep, err := svc.InspectReleaseCI(ctx, *id, zone.Zone(strings.TrimSpace(*z)))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv release ci: %v\n", err)
+			return 1
+		}
+		if rep == nil {
+			fmt.Printf("릴리즈 %s: 후보 SHA 또는 CI 커넥터가 아직 지정되지 않았습니다.\n", *id)
+			return 0
+		}
+		fmt.Printf("[RELEASE CI · %s · sha=%s · status=%s]\n", *id, rep.CandidateSHA, rep.OverallStatus)
+		for _, chk := range rep.Checks {
+			fmt.Printf("  - %-24s status=%-10s completed=%-22s url=%s\n", chk.Workflow, chk.Status, chk.CompletedAt, chk.RunURL)
+		}
+		return 0
+
 	default:
-		fmt.Fprintln(os.Stderr, "usage: nerv release [list | plan | test | request-deploy | request-waive | deploy | rollback | render]")
+		fmt.Fprintln(os.Stderr, "usage: nerv release [list | plan | test | request-deploy | request-waive | deploy | rollback | ci | render]")
 		return 2
 	}
 }
@@ -1488,6 +1513,92 @@ func cmdSync(dataDir string, args []string) int {
 
 	default:
 		fmt.Fprintln(os.Stderr, "usage: nerv sync [list | pull | push] ...")
+		return 2
+	}
+}
+
+func cmdDoc(dataDir string, args []string) int {
+	svc, err := openService(dataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+		return 1
+	}
+	ctx := context.Background()
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: nerv doc [attach | list | export-retro] ...")
+		return 2
+	}
+	switch args[0] {
+	case "attach":
+		fs := flag.NewFlagSet("doc attach", flag.ContinueOnError)
+		caseID := fs.String("case", "", "target Case ID")
+		decID := fs.String("decision", "", "optional Decision ID (dec_*)")
+		vault := fs.String("vault", "", "configured vault name or local vault directory")
+		file := fs.String("file", "", "relative Markdown path inside vault (.md)")
+		conf := fs.String("confluence", "", "configured Confluence connector name")
+		page := fs.String("page", "", "Confluence page ID or same-origin URL")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*caseID) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv doc attach -case CASE-01 [-decision dec_01] [-vault notes -file adr/01.md | -confluence wiki -page 983041]")
+			return 2
+		}
+		var ref delivery.DocReference
+		if strings.TrimSpace(*conf) != "" || strings.TrimSpace(*page) != "" {
+			connName := strings.TrimSpace(*conf)
+			if connName == "" {
+				connName = "confluence"
+			}
+			ref, err = svc.AttachConfluenceDoc(ctx, *caseID, *decID, connName, *page)
+		} else {
+			ref, err = svc.AttachVaultDoc(ctx, *caseID, *decID, *vault, *file)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv doc attach: %v\n", err)
+			return 1
+		}
+		fmt.Printf("attached reference_only doc %s (%s:%s) -> case=%s version=%s sha256=%s\n",
+			ref.RefID, ref.Provider, ref.DocID, ref.CaseID, ref.ReviewedVersion, ref.ReviewedSHA256[:12])
+		return 0
+
+	case "list":
+		fs := flag.NewFlagSet("doc list", flag.ContinueOnError)
+		caseID := fs.String("case", "", "target Case ID")
+		z := fs.String("zone", "secure", "reader zone (secure|open)")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*caseID) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv doc list -case CASE-01 [-zone secure|open]")
+			return 2
+		}
+		refs, err := svc.ListCaseDocReferences(ctx, *caseID, zone.Zone(strings.TrimSpace(*z)), true)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv doc list: %v\n", err)
+			return 1
+		}
+		for _, r := range refs {
+			drift := "고정 일치"
+			if r.Drifted {
+				drift = "변경 감지 (" + r.DriftNotice + ")"
+			}
+			fmt.Printf("%-18s %-12s %-24s ver=%-12s [%s]\n", r.RefID, r.Provider, r.DocID, r.ReviewedVersion, drift)
+		}
+		return 0
+
+	case "export-retro":
+		fs := flag.NewFlagSet("doc export-retro", flag.ContinueOnError)
+		caseID := fs.String("case", "", "closed/verified Case ID")
+		vault := fs.String("vault", "", "configured vault name or local vault directory")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*caseID) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv doc export-retro -case CASE-01 [-vault notes]")
+			return 2
+		}
+		rec, err := svc.ExportCaseRetrospective(ctx, *caseID, *vault)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv doc export-retro: %v\n", err)
+			return 1
+		}
+		fmt.Printf("exported retrospective draft (%s) -> %s (sha256=%s)\n", rec.CaseID, rec.RelPath, rec.SHA256[:12])
+		return 0
+
+	default:
+		fmt.Fprintln(os.Stderr, "usage: nerv doc [attach | list | export-retro] ...")
 		return 2
 	}
 }

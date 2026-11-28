@@ -38,26 +38,36 @@ type DelegateProfile struct {
 // Credentials are referenced strictly via environment variable names (`auth_env`, `webhook_secret_env`), never inline secrets.
 type IntegrationProfile struct {
 	Name              string    `json:"name"`
-	Provider          string    `json:"provider"`           // "github" | "jira" | "linear" | "webhook"
-	Repo              string    `json:"repo,omitempty"`     // "owner/repo" for github
-	Project           string    `json:"project,omitempty"`  // project key for jira/linear
-	Zone              zone.Zone `json:"zone"`               // defaults to "open" (external inputs tainted fail-closed)
-	APIBaseURL        string    `json:"api_base_url"`       // defaults to "https://api.github.com" for github
-	SyncMode          string    `json:"sync_mode"`          // "envelope_only"
-	AuthEnv           string    `json:"auth_env,omitempty"` // env var holding API bearer token
-	WebhookSecretEnv  string    `json:"webhook_secret_env,omitempty"`
+	Provider          string    `json:"provider"`                     // "github" | "gitlab" | "confluence" | "jira" | "linear" | "sentry" | "alertmanager" | "slack" | "webhook"
+	Repo              string    `json:"repo,omitempty"`               // "owner/repo" for github, "group/project" for gitlab
+	Project           string    `json:"project,omitempty"`            // project/space key for jira/linear/confluence
+	Zone              zone.Zone `json:"zone"`                         // defaults to "open" (external inputs tainted fail-closed)
+	APIBaseURL        string    `json:"api_base_url"`                 // defaults to "https://api.github.com" for github
+	SyncMode          string    `json:"sync_mode"`                    // "envelope_only"
+	AuthEnv           string    `json:"auth_env,omitempty"`           // env var holding API bearer token
+	WebhookSecretEnv  string    `json:"webhook_secret_env,omitempty"` // env var holding webhook HMAC/token secret
 	Labels            []string  `json:"labels,omitempty"`
+	RequiredWorkflows []string  `json:"required_workflows,omitempty"`  // required CI workflow/job names for candidate_sha verification
 	AllowOutboundPush bool      `json:"allow_outbound_push,omitempty"` // required to push secure metadata to non-private SaaS hosts
 }
 
+// VaultProfile configures an Obsidian-compatible local Markdown directory (`[vaults.<name>]` in nerv.toml)
+// for reference-only Case/Decision document attachment and closed-Case retrospective export.
+type VaultProfile struct {
+	Name string    `json:"name"`
+	Path string    `json:"path"`
+	Zone zone.Zone `json:"zone"` // defaults to "secure"
+}
+
 // Config holds operator-authorized deployment tier, endpoint profiles, repository roots, delegate overrides,
-// and external tracker connectors loaded from nerv.toml.
+// external tracker/CI/runbook connectors, and local Markdown vaults loaded from nerv.toml.
 type Config struct {
 	DeploymentTier string
 	Endpoints      map[string]zone.EndpointProfile
 	Repos          map[string]string
 	Delegates      map[string]DelegateProfile
 	Integrations   map[string]IntegrationProfile
+	Vaults         map[string]VaultProfile
 }
 
 // Load parses a minimal TOML configuration defining [endpoints.<name>], [repos.<id>], [delegates.<name>],
@@ -74,6 +84,7 @@ func Load(path string) (*Config, error) {
 		Repos:        make(map[string]string),
 		Delegates:    make(map[string]DelegateProfile),
 		Integrations: make(map[string]IntegrationProfile),
+		Vaults:       make(map[string]VaultProfile),
 	}
 	var currentKind, currentSection string
 
@@ -120,12 +131,23 @@ func Load(path string) (*Config, error) {
 					ip.SyncMode = "envelope_only"
 				}
 				switch strings.ToLower(currentSection) {
-				case "github", "gitlab", "jira", "linear", "sentry", "alertmanager", "slack", "webhook":
+				case "github", "gitlab", "confluence", "jira", "linear", "sentry", "alertmanager", "slack", "webhook":
 					if ip.Provider == "" {
 						ip.Provider = strings.ToLower(currentSection)
 					}
 				}
 				cfg.Integrations[currentSection] = ip
+				continue
+			}
+			if vaultName, ok := strings.CutPrefix(sec, "vaults."); ok && strings.TrimSpace(vaultName) != "" {
+				currentKind = "vault"
+				currentSection = strings.TrimSpace(vaultName)
+				vp := cfg.Vaults[currentSection]
+				vp.Name = currentSection
+				if vp.Zone == "" {
+					vp.Zone = zone.Secure
+				}
+				cfg.Vaults[currentSection] = vp
 				continue
 			}
 			currentKind = ""
@@ -179,6 +201,22 @@ func Load(path string) (*Config, error) {
 			cfg.Delegates[currentSection] = dp
 			continue
 		}
+		if currentKind == "vault" {
+			vp := cfg.Vaults[currentSection]
+			s, err := unquoteString(val)
+			if err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+			}
+			s = strings.TrimSpace(s)
+			switch key {
+			case "path":
+				vp.Path = s
+			case "zone":
+				vp.Zone = zone.Zone(s)
+			}
+			cfg.Vaults[currentSection] = vp
+			continue
+		}
 		if currentKind == "integration" {
 			ip := cfg.Integrations[currentSection]
 			switch key {
@@ -190,6 +228,12 @@ func Load(path string) (*Config, error) {
 					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 				}
 				ip.Labels = lbls
+			case "required_workflows":
+				wfs, err := parseCasePreservingArray(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				ip.RequiredWorkflows = wfs
 			case "allow_outbound_push":
 				b, err := strconv.ParseBool(val)
 				if err != nil {
@@ -289,6 +333,15 @@ func Load(path string) (*Config, error) {
 		}
 		cfg.Integrations[name] = ip
 	}
+	for name, vp := range cfg.Vaults {
+		if strings.TrimSpace(vp.Path) == "" {
+			return nil, fmt.Errorf("%s: [vaults.%s]: path is required", path, name)
+		}
+		if !vp.Zone.Valid() {
+			return nil, fmt.Errorf("%s: [vaults.%s]: %w (%q)", path, name, zone.ErrInvalidZone, vp.Zone)
+		}
+		cfg.Vaults[name] = vp
+	}
 	if cfg.DeploymentTier != "" {
 		if _, _, err := cfg.ValidateDeploymentTier(); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
@@ -351,6 +404,11 @@ func (c *Config) ValidateDeploymentTier() (string, []string, error) {
 		for _, ip := range c.AllIntegrations() {
 			violations = append(violations, fmt.Sprintf("integration %q (%s) is forbidden under airgapped tier", ip.Name, ip.Provider))
 		}
+		for _, vp := range c.AllVaults() {
+			if vp.Zone == zone.Open {
+				violations = append(violations, fmt.Sprintf("vault %q uses open zone under airgapped tier", vp.Name))
+			}
+		}
 	case TierVPCPrivate:
 		for _, ep := range c.AllEndpoints() {
 			if ep.Zone == zone.Open {
@@ -365,6 +423,11 @@ func (c *Config) ValidateDeploymentTier() (string, []string, error) {
 				violations = append(violations, fmt.Sprintf("integration %q uses open zone under vpc-private tier (use internal secure tracker only)", ip.Name))
 			} else if ip.APIBaseURL != "" && !IsPrivateOrInternalURL(ip.APIBaseURL) {
 				violations = append(violations, fmt.Sprintf("integration %q api_base_url %q targets public internet under vpc-private tier (use internal VPC/RFC1918 host)", ip.Name, ip.APIBaseURL))
+			}
+		}
+		for _, vp := range c.AllVaults() {
+			if vp.Zone == zone.Open {
+				violations = append(violations, fmt.Sprintf("vault %q uses open zone under vpc-private tier", vp.Name))
 			}
 		}
 	case TierHybridZones:
@@ -445,6 +508,55 @@ func parseStringOrArray(val string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+func parseCasePreservingArray(val string) ([]string, error) {
+	trimmed := strings.TrimSpace(val)
+	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		inner := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+		if inner == "" {
+			return nil, nil
+		}
+		var out []string
+		for _, item := range strings.Split(inner, ",") {
+			s, err := unquoteString(strings.TrimSpace(item))
+			if err != nil {
+				return nil, err
+			}
+			if clean := strings.TrimSpace(s); clean != "" {
+				out = append(out, clean)
+			}
+		}
+		return out, nil
+	}
+	s, err := unquoteString(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if clean := strings.TrimSpace(part); clean != "" {
+			out = append(out, clean)
+		}
+	}
+	return out, nil
+}
+
+// AllVaults returns configured local Obsidian-compatible Markdown Vault profiles sorted by name.
+func (c *Config) AllVaults() []VaultProfile {
+	if c == nil || len(c.Vaults) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(c.Vaults))
+	for k := range c.Vaults {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	out := make([]VaultProfile, 0, len(names))
+	for _, k := range names {
+		out = append(out, c.Vaults[k])
+	}
+	return out
 }
 
 // ResolveEndpoint looks up an EndpointProfile by name from nerv.toml.

@@ -164,7 +164,7 @@ func ValidateRuntimeOptions(opts Options, cfg *config.Config) error {
 	return nil
 }
 
-// WireConnectors attaches configured `[integrations.*]` ExternalConnectors onto svc.
+// WireConnectors attaches configured `[integrations.*]` ExternalConnectors and `[vaults.*]` Markdown vaults onto svc.
 func WireConnectors(svc *app.Service, cfg *config.Config, allowLoopbackForTest bool) error {
 	if cfg == nil {
 		return nil
@@ -175,6 +175,11 @@ func WireConnectors(svc *app.Service, cfg *config.Config, allowLoopbackForTest b
 		return err
 	}
 	svc.WithConnectors(conns)
+	vaults := make(map[string]app.VaultConfig, len(cfg.Vaults))
+	for _, vp := range cfg.AllVaults() {
+		vaults[vp.Name] = app.VaultConfig{Name: vp.Name, Path: vp.Path, Zone: vp.Zone}
+	}
+	svc.WithVaults(vaults)
 	return nil
 }
 

@@ -216,6 +216,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/decisions/resolve", s.handleResolveDecision)
 	s.mux.HandleFunc("GET /api/cases", s.handleCases)
 	s.mux.HandleFunc("POST /api/cases", s.handleCreateCase)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/docs", s.handleAttachCaseDoc)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/retro", s.handleExportCaseRetro)
 	s.mux.HandleFunc("GET /api/secure/hub", s.handleSecureHub)
 	s.mux.HandleFunc("GET /api/open/hub", s.handleOpenHub)
 	s.mux.HandleFunc("GET /api/seats", s.handleSeats)
@@ -286,18 +288,23 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	seats, _ := s.svc.ListSeats(r.Context(), zone.Secure)
 	allIssues, _ := s.svc.ListIssues(r.Context(), zone.Secure)
+	allRels, _ := s.svc.ListReleases(r.Context(), zone.Secure)
 	origins := s.svc.ConnectorProviderOrigins(zone.Secure)
 	inquiriesByDec := make(map[string][]app.DecisionInquiry)
 	assigneesByDec := make(map[string][]string)
 	caseLinksByCase := make(map[string][]delivery.ExternalLink)
+	ciByDec := make(map[string]*delivery.ReleaseCIReport)
+	docRefsByDec := make(map[string][]delivery.DocReference)
 	eventsByCase := make(map[string][]ledger.Event)
 	inquiriesByCase := make(map[string][]app.DecisionInquiry)
+	docsByCase := make(map[string][]delivery.DocReference)
 	for _, it := range items {
 		evs, loaded := eventsByCase[it.CaseID]
 		if !loaded {
 			evs, _ = s.store.ReadCase(r.Context(), it.CaseID, 0)
 			eventsByCase[it.CaseID] = evs
 			inquiriesByCase[it.CaseID] = app.ExtractDecisionInquiries(evs)
+			docsByCase[it.CaseID], _ = s.svc.ListCaseDocReferences(r.Context(), it.CaseID, zone.Secure, true)
 			if cObj, lErr := s.svc.LoadCase(r.Context(), it.CaseID); lErr == nil {
 				if links := s.svc.ResolveCaseExternalLinks(cObj, allIssues, origins, zone.Secure); len(links) > 0 {
 					caseLinksByCase[it.CaseID] = links
@@ -310,6 +317,22 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 				inquiriesByDec[it.DecisionID] = append(inquiriesByDec[it.DecisionID], inq)
 			}
 		}
+		for _, dr := range docsByCase[it.CaseID] {
+			if dr.DecisionID == "" || dr.DecisionID == it.DecisionID {
+				docRefsByDec[it.DecisionID] = append(docRefsByDec[it.DecisionID], dr)
+			}
+		}
+		if it.Kind == caseflow.KindDeployApprove && strings.TrimSpace(it.RefID) != "" {
+			if rel, ok := allRels[strings.TrimSpace(it.RefID)]; ok {
+				candSHA := strings.TrimSpace(it.TargetSHA256)
+				if candSHA == "" {
+					candSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
+				}
+				if ciRep, ciErr := s.svc.InspectCommitCI(r.Context(), rel, candSHA, zone.Secure); ciErr == nil && ciRep != nil {
+					ciByDec[it.DecisionID] = ciRep
+				}
+			}
+		}
 	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"snapshot_token": webInboxSnapshot(items),
@@ -317,6 +340,8 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		"inquiries":      inquiriesByDec,
 		"assignees":      assigneesByDec,
 		"case_links":     caseLinksByCase,
+		"ci_reports":     ciByDec,
+		"doc_refs":       docRefsByDec,
 	})
 }
 
@@ -452,14 +477,21 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	}
 	type caseView struct {
 		*caseflow.Case
-		PactID        string                  `json:"pact_id,omitempty"`
-		Forecast      forecast.View           `json:"forecast"`
-		GateTasks     []taskGateSummary       `json:"gate_tasks,omitempty"`
-		DAGNodes      []caseDAGNode           `json:"dag_nodes,omitempty"`
-		ExternalLinks []delivery.ExternalLink `json:"external_links,omitempty"`
+		PactID         string                  `json:"pact_id,omitempty"`
+		Forecast       forecast.View           `json:"forecast"`
+		GateTasks      []taskGateSummary       `json:"gate_tasks,omitempty"`
+		DAGNodes       []caseDAGNode           `json:"dag_nodes,omitempty"`
+		ExternalLinks  []delivery.ExternalLink `json:"external_links,omitempty"`
+		DocRefs        []delivery.DocReference `json:"doc_refs,omitempty"`
+		CanExportRetro bool                    `json:"can_export_retro,omitempty"`
 	}
 	zoneIssues, _ := s.svc.ListIssues(r.Context(), z)
 	origins := s.svc.ConnectorProviderOrigins(z)
+	zoneVaults := s.svc.ListVaults(z)
+	hasVaultByZone := make(map[zone.Zone]bool, len(zoneVaults))
+	for _, vc := range zoneVaults {
+		hasVaultByZone[vc.Zone] = true
+	}
 	var cases []any
 	var loadedForMatrix []loadedCaseForMatrix
 	for _, id := range ids {
@@ -629,13 +661,19 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			projectedPact = &pact.Pact{Tasks: visibleTasks}
 		}
 		fv := forecast.Compute(&cCopy, projectedPact, nil, nil, nil, 1)
+		docRefs, _ := s.svc.ListCaseDocReferences(r.Context(), cCopy.ID, z, true)
+		canRetro := z == zone.Secure &&
+			(cCopy.State == caseflow.Verified || cCopy.State == caseflow.Closed) &&
+			hasVaultByZone[cCopy.Zone]
 		cases = append(cases, caseView{
-			Case:          &cCopy,
-			PactID:        latestPactID,
-			Forecast:      fv,
-			GateTasks:     gateTasks,
-			DAGNodes:      dagNodes,
-			ExternalLinks: s.svc.ResolveCaseExternalLinks(&cCopy, zoneIssues, origins, z),
+			Case:           &cCopy,
+			PactID:         latestPactID,
+			Forecast:       fv,
+			GateTasks:      gateTasks,
+			DAGNodes:       dagNodes,
+			ExternalLinks:  s.svc.ResolveCaseExternalLinks(&cCopy, zoneIssues, origins, z),
+			DocRefs:        docRefs,
+			CanExportRetro: canRetro,
 		})
 		byTaskGate := make(map[string]matrixGateStatus, len(gateTasks))
 		for _, gt := range gateTasks {
@@ -853,9 +891,10 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type releaseView struct {
-		Release       delivery.Release         `json:"release"`
-		Readiness     delivery.ReadinessReport `json:"readiness"`
-		ExternalLinks []delivery.ExternalLink  `json:"external_links,omitempty"`
+		Release       delivery.Release          `json:"release"`
+		Readiness     delivery.ReadinessReport  `json:"readiness"`
+		CIReport      *delivery.ReleaseCIReport `json:"ci_report,omitempty"`
+		ExternalLinks []delivery.ExternalLink   `json:"external_links,omitempty"`
 	}
 	relIDs := make([]string, 0, len(rels))
 	for id := range rels {
@@ -885,9 +924,29 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		for _, cid := range rel.IncludedCases {
 			addUniq(caseLinksByID[cid])
 		}
+		var ciRep *delivery.ReleaseCIReport
+		if rep, ciErr := s.svc.InspectCommitCI(r.Context(), rel, rel.Deployment.CandidateSHA, z); ciErr == nil && rep != nil {
+			ciRep = rep
+			shortSHA := rep.CandidateSHA
+			if len(shortSHA) > 7 {
+				shortSHA = shortSHA[:7]
+			}
+			for _, chk := range rep.Checks {
+				if chk.RunURL != "" {
+					addUniq([]delivery.ExternalLink{{
+						Provider: chk.Provider,
+						Kind:     "ci",
+						Ref:      fmt.Sprintf("%s:ci:%s@%s", chk.Provider, chk.Workflow, shortSHA),
+						Label:    fmt.Sprintf("CI · %s (%s)", chk.Workflow, chk.Status),
+						URL:      chk.RunURL,
+					}})
+				}
+			}
+		}
 		out = append(out, releaseView{
 			Release:       rel,
 			Readiness:     rel.CheckReadiness(issues, resolved),
+			CIReport:      ciRep,
 			ExternalLinks: rLinks,
 		})
 	}
@@ -1024,7 +1083,69 @@ func (s *Server) handleConnectors(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "connectors": list})
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "connectors": list, "vaults": s.svc.ListVaults(z)})
+}
+
+func (s *Server) handleAttachCaseDoc(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		Provider   string `json:"provider"`
+		DecisionID string `json:"decision_id,omitempty"`
+		Vault      string `json:"vault,omitempty"`
+		File       string `json:"file,omitempty"`
+		Connector  string `json:"connector,omitempty"`
+		Page       string `json:"page,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	var ref delivery.DocReference
+	var err error
+	switch strings.ToLower(strings.TrimSpace(req.Provider)) {
+	case "", "obsidian", "markdown":
+		ref, err = s.svc.AttachVaultDoc(r.Context(), caseID, req.DecisionID, req.Vault, req.File)
+	case "confluence":
+		ref, err = s.svc.AttachConfluenceDoc(r.Context(), caseID, req.DecisionID, req.Connector, req.Page)
+	default:
+		writeJSONError(w, http.StatusBadRequest, "unsupported provider (want obsidian or confluence)")
+		return
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"doc_ref": ref})
+}
+
+func (s *Server) handleExportCaseRetro(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		Vault string `json:"vault,omitempty"`
+	}
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	receipt, err := s.svc.ExportCaseRetrospective(r.Context(), caseID, req.Vault)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	receipt.AbsPath = ""
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"retro": receipt})
 }
 
 func (s *Server) handleConnectorSync(w http.ResponseWriter, r *http.Request) {
@@ -1127,6 +1248,9 @@ func writeConnectorError(w http.ResponseWriter, err error) {
 	case errors.Is(err, app.ErrWebhookReplayDetected):
 		status = http.StatusConflict
 		msg = "duplicate webhook delivery rejected"
+	case errors.Is(err, app.ErrWebhookDeliveryInFlight):
+		status = http.StatusConflict
+		msg = "webhook delivery is already being processed"
 	case errors.Is(err, app.ErrWebhookReplayStoreCorrupt):
 		status = http.StatusInternalServerError
 		msg = "webhook replay protection store unavailable"

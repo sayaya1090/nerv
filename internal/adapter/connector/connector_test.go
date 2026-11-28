@@ -375,3 +375,111 @@ func TestGitHubAndJiraConnectorsTaintWebhookHMACSSRFAndNoWriteDown(t *testing.T)
 		t.Fatalf("expected 1 Slack governance card delivered, got %d", gotSlack)
 	}
 }
+
+func TestGitHubAndGitLabPaginationFetchesAllPagesAndBlocksCrossOriginLinkSSRF(t *testing.T) {
+	ctx := context.Background()
+
+	// GitHub multi-page Link header + cross-origin Link SSRF rejection:
+	var ghSrvURL string
+	ghPages := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		switch r.URL.Path {
+		case "/repos/acme/paged/issues":
+			switch page {
+			case "", "1":
+				w.Header().Set("Link", fmt.Sprintf("<%s/repos/acme/paged/issues?state=open&per_page=100&page=2>; rel=\"next\"", ghSrvURL))
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"number": 1, "title": "Issue page 1", "state": "open", "user": map[string]any{"login": "a"}},
+				})
+			case "2":
+				// Attempt cross-origin SSRF in page 2's Link header — must be ignored!
+				w.Header().Set("Link", `<http://169.254.169.254/latest/meta-data>; rel="next"`)
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"number": 2, "title": "Issue page 2 (#10)", "state": "open", "user": map[string]any{"login": "b"}},
+				})
+			default:
+				_ = json.NewEncoder(w).Encode([]any{})
+			}
+		case "/repos/acme/paged/pulls":
+			switch page {
+			case "", "1":
+				w.Header().Set("Link", fmt.Sprintf("<%s/repos/acme/paged/pulls?state=open&per_page=100&page=2>; rel=\"next\"", ghSrvURL))
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"number": 10, "title": "PR page 1 for #2", "body": "Closes #2", "state": "open", "user": map[string]any{"login": "c"}},
+				})
+			case "2":
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"number": 11, "title": "PR page 2 for #1", "body": "Fixes #1", "state": "open", "user": map[string]any{"login": "d"}},
+				})
+			default:
+				_ = json.NewEncoder(w).Encode([]any{})
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ghPages.Close()
+	ghSrvURL = ghPages.URL
+
+	ghConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+		Name: "gh-paged", Provider: "github", Repo: "acme/paged", Zone: zone.Open,
+		APIBaseURL: ghPages.URL, SyncMode: "envelope_only",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghIss, ghPRs, err := ghConn.FetchOpenItems(ctx)
+	if err != nil {
+		t.Fatalf("GitHub paginated FetchOpenItems: %v", err)
+	}
+	if len(ghIss) != 2 || len(ghPRs) != 2 {
+		t.Fatalf("expected 2 paginated GitHub issues and 2 PRs, got issues=%d prs=%d", len(ghIss), len(ghPRs))
+	}
+
+	// GitLab multi-page X-Next-Page header:
+	glPages := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/issues"):
+			if page == "" || page == "1" {
+				w.Header().Set("X-Next-Page", "2")
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"iid": 101, "title": "GL Issue p1", "state": "opened", "author": map[string]any{"username": "u1"}},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"iid": 102, "title": "GL Issue p2", "state": "opened", "author": map[string]any{"username": "u2"}},
+			})
+		case strings.HasSuffix(r.URL.Path, "/merge_requests"):
+			if page == "" || page == "1" {
+				w.Header().Set("X-Next-Page", "2")
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"iid": 201, "title": "GL MR p1 #102", "description": "Refs #102", "state": "opened", "author": map[string]any{"username": "u3"}},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"iid": 202, "title": "GL MR p2 #101", "description": "Refs #101", "state": "opened", "author": map[string]any{"username": "u4"}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer glPages.Close()
+
+	glConn, err := connector.NewGitLabConnector(config.IntegrationProfile{
+		Name: "gl-paged", Provider: "gitlab", Repo: "corp/billing", Zone: zone.Secure,
+		APIBaseURL: glPages.URL + "/api/v4", SyncMode: "envelope_only",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	glIss, glMRs, err := glConn.FetchOpenItems(ctx)
+	if err != nil {
+		t.Fatalf("GitLab paginated FetchOpenItems: %v", err)
+	}
+	if len(glIss) != 2 || len(glMRs) != 2 {
+		t.Fatalf("expected 2 paginated GitLab issues and 2 MRs, got issues=%d mrs=%d", len(glIss), len(glMRs))
+	}
+}

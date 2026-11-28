@@ -74,6 +74,8 @@
 | | `cell.completed` | `task_id`, `seat`, `task_class`, `mode`, `delegate`, `model_family`, `duration_ms`, `tokens_used`, `untainted_via`, `interrupted`(`bool`) |
 | | `gate.evaluated` | `receipt_id`, `scope`(`task`\|`integration`), `task_id`, `passed`, `runner_results[]`, `producer_delegate`, `producer_model_family`, `verifier_delegate`, `verifier_model_family`, `same_model_verified`(`bool`), `citations[]` |
 | | `handoff.rated` | `from_seat`, `from_zone`, `to_seat`, `to_zone`, `score`(`useful`\|`incomplete`\|`contradictory`), `note` |
+| **문서 근거·회고** | `doc.referenced` | `ref_id`, `provider`(`obsidian`\|`confluence`), `source_name`, `doc_id`, `title`, `decision_id`, `origin_zone`, `authority`(`reference_only` — 승인 지식과 엄격 분리), `reviewed_version`, `reviewed_sha256`, `snapshot_excerpt` |
+| | `retro.exported` | `case_id`, `vault`, `rel_path`, `sha256`, `zone`, `authority`(`retrospective_draft` — 미승인 마크다운 회고 노트 내보내기 기록) |
 
 ---
 
@@ -381,7 +383,7 @@
 1. `decisions[]` 배열에 태스크가 의존하는 모든 결정 노드(`dec_20261128_001`, `dec_20261128_002`)와 반출 승인이 잠금 해제하는 공개 산출물(`unlocks_artifacts`)을 명시적으로 선언합니다.
 2. 모든 태스크는 동일한 입출력 필드(`mode`, `hub_inputs`, `local_inputs`, `local_outputs`, `publish_artifacts`)를 사용합니다.
 3. `t0_extract_tier_limits`는 `mode: "consult_extract_only"` + `nerv-check-strict-extract`를 통과해 `untainted_via: "strict_extract:<receipt>"` 영수증을 받으므로, 이를 `local_inputs`로 읽는 `t1_billing_contract`와 후속 `t2_billing_impl`은 오염되지 않습니다.
-4. 각 태스크는 선택 필드로 **고위험 2인 이종 검증 정족수(`verify_quorum`: 기본 `1`, 고위험 `2` — `1:1` 판정 불일치 시 `contest` 결정 상정)**와 **정량 지표 경쟁 실행(`fan_out: 2` + 필수 `winner_metric`, 예: `"p99_ms:min"`)**을 선언할 수 있습니다. `winner_metric` 없이 `fan_out > 1`을 선언한 `Pact`는 사람에게 코드 diff 비교 부담을 떠넘기지 않도록 `pact.Validate`에서 거절합니다.
+4. 각 태스크는 선택 필드로 **고위험 2인 이종 검증 정족수(`verify_quorum`: 기본 `1`, 고위험 `2` — `1:1` 판정 불일치 시 `contest` 결정 상정)**와 **정량 지표 경쟁 실행(`fan_out: 2` + 필수 `winner_metric`, 예: `"runner:go-test@p99_ms:min"`, `"local_output:bench.json@p99_ms:min"`, `"p99_ms:min"`)**을 선언할 수 있습니다. `winner_metric` 없이 `fan_out > 1`을 선언한 `Pact`는 사람에게 코드 diff 비교 부담을 떠넘기지 않도록 `pact.Validate`에서 거절하며, 지표 비교는 태스크 단위 단일 출처(`runner` 실측값 최우선, 생산자 자유 응답 제외)로만 수행합니다.
 
 ```json
 {

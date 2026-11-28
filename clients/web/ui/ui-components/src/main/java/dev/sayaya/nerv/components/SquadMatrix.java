@@ -97,7 +97,9 @@ public final class SquadMatrix {
 
             HTMLElement top = add(th, "div", "");
             top.className = "team-top";
-            add(top, "code", sid);
+            HTMLElement seatCode = add(top, "code", "");
+            Icons.inline(seatCode, Icons.USERS);
+            seatCode.appendChild(elemental2.dom.DomGlobal.document.createTextNode(" " + sid));
             HTMLElement badge = add(top, "small", agentStateLabel(agState));
             badge.setAttribute("data-tone", agentStateTone(agState));
 
@@ -141,7 +143,9 @@ public final class SquadMatrix {
 
             HTMLElement rTop = add(linkBox, "div", "");
             rTop.className = "squad-top";
-            add(rTop, "code", cid);
+            HTMLElement cidCode = add(rTop, "code", "");
+            Icons.inline(cidCode, Icons.FOLDER_OPEN);
+            cidCode.appendChild(elemental2.dom.DomGlobal.document.createTextNode(" " + cid));
             HTMLElement sBadge = add(rTop, "small", caseStateShort(cState));
             sBadge.setAttribute("data-tone", caseStateTone(cState));
 

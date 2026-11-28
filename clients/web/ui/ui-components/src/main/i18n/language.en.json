@@ -60,5 +60,17 @@
   "view.s018": "Awaiting approval",
   "view.s019": "Run · verify",
   "view.s020": "Done",
-  "view.s021": "Progress stage"
+  "view.s021": "Progress stage",
+  "view.s022": "Candidate commit CI",
+  "view.s023": "View run",
+  "view.s024": "Referenced doc snapshot (unapproved reference · not official canon)",
+  "view.s025": "Pinned ver ",
+  "view.s026": "Open doc",
+  "view.s027": " — document changed before approval",
+  "view.s028": "Inspect snapshot captured at review time",
+  "view.s029": "Required checks passed",
+  "view.s030": "Re-running · in progress",
+  "view.s031": "Checks failed",
+  "view.s032": "Cancelled",
+  "view.s033": "No run on SHA"
 }

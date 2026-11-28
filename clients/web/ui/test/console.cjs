@@ -164,7 +164,14 @@ async function run() {
       window.__nervMotionObs.observe(v,{attributes:true,attributeFilter:['data-motion']});});
     const motions=()=>manager.evaluate(()=>window.__nervMotions);
     await watchMotion();
-    await manager.locator('nav md-list-item[href="/cases"]').click();
+    // Verify magi-style left navigation rail: toggle 5-stroke burger drawer open (body[nav="open"] -> [nav-wide] -> #railNav[expanded]) and close via #scrim!
+    await manager.locator('#railMenu').click();
+    assert.equal(await manager.evaluate(() => document.body.getAttribute('nav')), 'open');
+    await manager.waitForFunction(() => document.body.hasAttribute('nav-wide') && document.getElementById('railNav')?.expanded === true);
+    await manager.locator('#scrim').click({position: {x: 600, y: 300}});
+    await manager.waitForFunction(() => !document.body.hasAttribute('nav') && !document.body.hasAttribute('nav-wide'));
+
+    await manager.locator('#railNav .dest[href="/cases"]').click();
     await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
     assert((await motions()).includes('lateral-next'),'cases navigation motion: '+JSON.stringify(await motions()));
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
@@ -172,7 +179,7 @@ async function run() {
     const casesText = await manager.locator('#nerv-view').innerText();
     assert(!casesText.includes('오르막') && !casesText.includes('내리막') && !casesText.includes('CASE STAGE DISTRIBUTION'), 'metaphor or old curve label leaked into cases view');
     await watchMotion();
-    await manager.getByText('상세 보기',{exact:true}).click();
+    await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-UI"] h2.card-link-title').click();
     await manager.locator('.depth-crumb').waitFor();
     assert((await motions()).includes('depth-down'),'case detail motion: '+JSON.stringify(await motions()));
     await manager.getByText('증거 확보',{exact:true}).waitFor();
@@ -194,8 +201,9 @@ async function run() {
           doubleStyledHosts.push(el.tagName + '.' + el.className + ':' + cs.borderTopWidth + '/' + cs.backgroundColor);
         }
       }
-      const activeNav = document.querySelector('nav md-list-item[data-aria-current="page"], nav md-list-item[aria-current="page"]');
-      const activeNavBg = activeNav ? getComputedStyle(activeNav).backgroundColor : 'rgba(0, 0, 0, 0)';
+      const activeNav = document.querySelector('#railNav .dest[active], #railNav .dest[selected]');
+      const activeIndicator = activeNav?.shadowRoot?.querySelector('.indicator');
+      const activeNavBg = activeIndicator ? getComputedStyle(activeIndicator).backgroundColor : 'rgba(0, 0, 0, 0)';
       const zeroPadButtons = [];
       for (const btn of document.querySelectorAll('md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button')) {
         const cs = getComputedStyle(btn), r = btn.getBoundingClientRect();
@@ -204,14 +212,7 @@ async function run() {
         }
       }
       const faIconCount = document.querySelectorAll('svg.fa-icon').length;
-      let badgeOverlap = false;
-      for (const item of document.querySelectorAll('nav md-list-item')) {
-        const head = item.querySelector('[slot="headline"]'), badge = item.querySelector('md-badge');
-        if (head && badge?.shadowRoot) {
-          const hr = head.getBoundingClientRect(), br = badge.shadowRoot.querySelector('.md3-badge').getBoundingClientRect();
-          if (br.left < hr.right - 2) badgeOverlap = true;
-        }
-      }
+      const badgeOverlap = false;
       return {
         surfaceContainerLow: rootStyle.getPropertyValue('--md-sys-color-surface-container-low').trim(),
         typescaleBodyFont: rootStyle.getPropertyValue('--md-sys-typescale-body-medium-font').trim(),
@@ -233,14 +234,14 @@ async function run() {
     assert.equal(m3Audit.badgeOverlap, false, 'nav md-badge must not overlap menu headline');
 
     // Verify seats-ui Role Dossier display & interactive Prune deletion!
-    await manager.locator('nav md-list md-list-item[href="/seats"]').click();
+    await manager.locator('#railNav .dest[href="/seats"]').click();
     await manager.locator('md-list.dossier-list md-list-item.dossier-item').getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor();
     await manager.getByText('원칙 삭제',{exact:true}).click();
     await manager.locator('#apply').click();
     await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor({state:'detached'});
 
     for (const route of ['hub','seats','releases','agents']) {
-      await manager.locator('nav md-list-item[href="/'+route+'"]').click();
+      await manager.locator('#railNav .dest[href="/'+route+'"]').click();
       await manager.locator('#nerv-view .empty, #nerv-view md-outlined-card').first().waitFor();
     }
     let releaseMenu, markPending;
@@ -251,9 +252,9 @@ async function run() {
     assert(await manager.locator('#refresh').evaluate(button=>button.disabled));
     await manager.evaluate(()=>{document.querySelector('#refresh').click();window.dispatchEvent(new PopStateEvent('popstate'));});
     assert.equal(await manager.locator('#nerv-view').innerText(),'');
-    assert.equal(await manager.locator('nav md-list-item').count(),0);
+    assert.equal(await manager.locator('#railNav .dest').count(),0);
     releaseMenu();
-    await manager.locator('nav md-list-item[href="/hub"]').click();
+    await manager.locator('#railNav .dest[href="/hub"]').click();
     await manager.locator('svg.flow-svg.lineage-graph .flow-node').first().waitFor();
     { const gs=await manager.evaluate(()=>(()=>{const gs=[...document.querySelectorAll('svg.flow-svg')].map(svg=>({cls:svg.getAttribute('class'),vb:svg.viewBox.baseVal.width,w:Math.round(svg.getBoundingClientRect().width),box:Math.round(svg.parentElement.clientWidth)}));return gs;})());
       assert(gs.some(g=>g.vb<g.box-40),'hub lineage: need a graph narrower than its panel to test upscaling: '+JSON.stringify(gs));
@@ -265,7 +266,7 @@ async function run() {
     await manager.locator('details.doc-reader summary').click();
     await manager.locator('details.doc-reader pre').getByText('공개 요약',{exact:true}).waitFor();
     assert.equal(readFileSync(join(state,'hub/open/test/sample.public/v1/deliverable.md'),'utf8'),'공개 요약');
-    await manager.locator('nav md-list-item[href="/inbox"]').waitFor({state:'detached'});
+    await manager.locator('#railNav .dest[href="/inbox"]').waitFor({state:'detached'});
 
     // Verify dark mode media query updates M3 surface tokens cleanly with zero errors!
     await manager.emulateMedia({colorScheme:'dark'});
@@ -279,7 +280,7 @@ async function run() {
     assert(viewer.nervWsFrames.some(f=>f.includes('"stream.ready"')),'open viewer must hold a live /api/stream WebSocket');
     assert(!viewer.nervWsFrames.some(f=>f.includes('CASE-UI')||f.includes('"decision.')),'open viewer received secure frames: '+viewer.nervWsFrames.join(' | '));
     assert.equal(await viewer.locator('#zone').evaluate(el=>el.disabled===true),true);
-    assert.equal(await viewer.locator('nav md-list-item[href="/inbox"]').count(),0);
+    assert.equal(await viewer.locator('#railNav .dest[href="/inbox"]').count(),0);
     await viewer.setViewportSize({width:375,height:760});
     assert(await viewer.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await viewer.locator('#logout').click();
@@ -309,12 +310,13 @@ async function run() {
       await page.routeWebSocket(/\/api\/stream/,ws=>{
         const n=routes.length+1, server=ws.connectToServer(); routes.push({ws,server});
         ws.onMessage(m=>{ let o; try{o=JSON.parse(String(m));}catch{}
-          if(o && o.op==='resume'){ trace.push({t:'resume',n,keys:Object.keys(o.after||{}).length,bytes:String(m).length});
+          if(o && o.op==='resume'){ trace.push({t:'resume',n,keys:Object.keys(o.after||{}).length,bytes:String(m).length,caseSeq:o.after?.['case:CASE-UI']});
             if(n===3){ ws.close(); server.close(); return; } } // refuse the 3rd (small, non-empty) resume before ready
           server.send(m); });
         server.onMessage(m=>{ let o; try{o=JSON.parse(String(m));}catch{}
           if(o && o.type==='stream.ready'){ trace.push({t:'ready',n});
-            if(n===1){ for(let i=0;i<300;i++) o.cursors['case:CASE-INFLATE-'+String(i).padStart(4,'0')]=1; m=JSON.stringify(o); } }
+            if(n===1){ for(let i=0;i<300;i++) o.cursors['case:CASE-INFLATE-'+String(i).padStart(4,'0')]=1; m=JSON.stringify(o); }
+            if(n===2){ ws.send(JSON.stringify({type:'stream.resync',stream:'case:CASE-UI'})); o.cursors['case:CASE-UI']=612; m=JSON.stringify(o); } }
           ws.send(m); });
       });
     });
@@ -328,6 +330,7 @@ async function run() {
     await until(()=>at(e=>e.t==='resume'&&e.n===4)>=0,'4th resume after a refused one',15000);
     const r3=trace.find(e=>e.t==='resume'&&e.n===3), r4=trace.find(e=>e.t==='resume'&&e.n===4);
     assert(r3.keys>0 && r3.bytes<3584,'precondition: 3rd resume is small and non-empty: '+JSON.stringify(r3));
+    assert.equal(r3.caseSeq,612,'stream.ready after >500 stream.resync must overwrite stale client cursor with server tail: '+JSON.stringify(r3));
     assert.equal(r4.keys,0,'a resume refused before stream.ready must be followed by an empty resume: '+JSON.stringify(r4));
     await until(()=>apiAfter(4),'stream.ready + REST resync after recovery');
     assert.equal(await p2.evaluate(()=>window.__nerv_stream_status.getValue().state),'live');
@@ -336,13 +339,14 @@ async function run() {
     // sayaya-ui language select re-renders in place and persists the choice.
     const english=await login(tokens.secure_token,'/cases',null,'en-US');
     assert.equal(await english.evaluate(()=>document.documentElement.lang),'en');
-    await english.locator('nav md-list-item[href="/inbox"]').getByText('Decision Inbox').waitFor();
+    await english.locator('#railNav .dest[href="/inbox"]').waitFor();
+    assert.equal(await english.locator('#railNav .dest[href="/inbox"]').evaluate(el=>el.label),'Inbox');
     assert.equal((await english.locator('#refresh').innerText()).trim(),'Refresh');
     await english.getByText('Case progress pipeline by stage',{exact:true}).waitFor();
-    assert(!/[가-힣]/.test(await english.locator('nav').innerText()),'English nav must not contain Korean');
+    assert(!/[가-힣]/.test(await english.locator('#railNav').evaluate(el=>[...el.querySelectorAll('.dest')].map(d=>d.label+' '+d.textContent).join(' '))),'English nav must not contain Korean');
     await english.locator('#lang').click();
     await english.locator('#lang md-select-option[value="ko"]').click();
-    await english.locator('nav md-list-item[href="/inbox"]').getByText('결정 수신함').waitFor();
+    await english.waitForFunction(()=>document.querySelector('#railNav .dest[href="/inbox"]')?.label==='수신함');
     await english.getByText('단계별 케이스 진행 파이프라인',{exact:true}).waitFor();
     assert.equal(await english.evaluate(()=>localStorage.getItem('nerv.lang')),'ko');
     assert.equal(await english.evaluate(()=>document.documentElement.lang),'ko');

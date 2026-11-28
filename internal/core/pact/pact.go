@@ -154,9 +154,78 @@ var (
 	ErrInvalidVerifyQuorum      = errors.New("task verify_quorum must be 0, 1, or 2")
 	ErrInvalidFanOut            = errors.New("task fan_out must be between 0 and 3")
 	ErrFanOutRequiresMetric     = errors.New("task fan_out > 1 requires explicit quantitative winner_metric")
+	ErrInvalidWinnerMetric      = errors.New("task winner_metric has invalid source, selector, key, or direction")
 	ErrRetireRequiresPhaseBCase = errors.New("Phase C breaking_retire / contract_retire Pact must declare non-empty prerequisite_cases")
 	ErrRetireRequiresDecision   = errors.New("Phase C breaking_retire Pact must declare a contract_retire decision node")
 )
+
+// WinnerMetricSource pins the single authoritative origin from which competitive `fan_out` metrics are read.
+type WinnerMetricSource string
+
+const (
+	MetricSourceAuto        WinnerMetricSource = ""             // runner first (if any runner emits key); otherwise declared local_output[0] or artifact[0]
+	MetricSourceRunner      WinnerMetricSource = "runner"       // allowlisted verify_cmds runner output (`runner@key[:dir]` or `runner:<id>@key[:dir]`)
+	MetricSourceLocalOutput WinnerMetricSource = "local_output" // declared local_outputs JSON (`local_output@key[:dir]` or `local_output:<path>@key[:dir]`)
+	MetricSourceArtifact    WinnerMetricSource = "artifact"     // declared publish_artifacts JSON (`artifact@key[:dir]` or `artifact:<uri>@key[:dir]`)
+)
+
+// WinnerMetricSpec is a parsed `[<source>[:<selector>]@]<metric_key>[:min|:max]` declaration.
+type WinnerMetricSpec struct {
+	Source   WinnerMetricSource
+	Selector string
+	Key      string
+	Maximize bool
+}
+
+// ParseWinnerMetricSpec parses and validates a `winner_metric` declaration.
+// Producer stdout/prose (`runText`) is never a valid source.
+func ParseWinnerMetricSpec(spec string) (WinnerMetricSpec, error) {
+	raw := strings.TrimSpace(spec)
+	if raw == "" {
+		return WinnerMetricSpec{}, ErrFanOutRequiresMetric
+	}
+	var src WinnerMetricSource
+	var selector string
+	keyAndDir := raw
+	if atIdx := strings.LastIndex(raw, "@"); atIdx >= 0 {
+		prefix := strings.TrimSpace(raw[:atIdx])
+		keyAndDir = strings.TrimSpace(raw[atIdx+1:])
+		srcName, sel, hasSel := strings.Cut(prefix, ":")
+		switch WinnerMetricSource(strings.ToLower(strings.TrimSpace(srcName))) {
+		case MetricSourceRunner:
+			src = MetricSourceRunner
+		case MetricSourceLocalOutput:
+			src = MetricSourceLocalOutput
+		case MetricSourceArtifact:
+			src = MetricSourceArtifact
+		default:
+			return WinnerMetricSpec{}, fmt.Errorf("%w: unknown source %q in %q (want runner, local_output, or artifact)", ErrInvalidWinnerMetric, srcName, spec)
+		}
+		if hasSel {
+			selector = strings.TrimSpace(sel)
+			if selector == "" {
+				return WinnerMetricSpec{}, fmt.Errorf("%w: empty selector in %q", ErrInvalidWinnerMetric, spec)
+			}
+		}
+	}
+	key, dir, hasDir := strings.Cut(keyAndDir, ":")
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return WinnerMetricSpec{}, fmt.Errorf("%w: empty metric key in %q", ErrInvalidWinnerMetric, spec)
+	}
+	maximize := false
+	if hasDir {
+		switch strings.ToLower(strings.TrimSpace(dir)) {
+		case "min", "asc", "lower":
+			maximize = false
+		case "max", "desc", "higher":
+			maximize = true
+		default:
+			return WinnerMetricSpec{}, fmt.Errorf("%w: unsupported direction %q in %q (want min or max)", ErrInvalidWinnerMetric, dir, spec)
+		}
+	}
+	return WinnerMetricSpec{Source: src, Selector: selector, Key: key, Maximize: maximize}, nil
+}
 
 // ComputeSHA256 computes the canonical hex SHA-256 digest of p for pact.ratified integrity pinning.
 func ComputeSHA256(p Pact) (string, error) {
@@ -263,6 +332,35 @@ func Validate(
 		}
 		if len(t.VerifyCmds) == 0 {
 			return nil, fmt.Errorf("task %q must declare at least one verify_cmd", t.TaskID)
+		}
+		if strings.TrimSpace(t.WinnerMetric) != "" {
+			ms, mErr := ParseWinnerMetricSpec(t.WinnerMetric)
+			if mErr != nil {
+				return nil, fmt.Errorf("task %q: %w", t.TaskID, mErr)
+			}
+			switch ms.Source {
+			case MetricSourceRunner:
+				if ms.Selector != "" {
+					foundRunner := false
+					for _, vc := range t.VerifyCmds {
+						if vc.RunnerID == ms.Selector {
+							foundRunner = true
+							break
+						}
+					}
+					if !foundRunner {
+						return nil, fmt.Errorf("%w: task %q winner_metric references undeclared runner %q", ErrInvalidWinnerMetric, t.TaskID, ms.Selector)
+					}
+				}
+			case MetricSourceLocalOutput:
+				if len(t.LocalOutputs) == 0 || (ms.Selector != "" && !slices.Contains(t.LocalOutputs, ms.Selector)) {
+					return nil, fmt.Errorf("%w: task %q winner_metric local_output %q not in local_outputs", ErrInvalidWinnerMetric, t.TaskID, ms.Selector)
+				}
+			case MetricSourceArtifact:
+				if len(t.PublishArtifacts) == 0 || (ms.Selector != "" && !slices.Contains(t.PublishArtifacts, ms.Selector)) {
+					return nil, fmt.Errorf("%w: task %q winner_metric artifact %q not in publish_artifacts", ErrInvalidWinnerMetric, t.TaskID, ms.Selector)
+				}
+			}
 		}
 		for _, vc := range t.VerifyCmds {
 			if !allowedRunners[vc.RunnerID] {

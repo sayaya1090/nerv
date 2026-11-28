@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -45,12 +47,13 @@ func NewGitHubConnector(prof config.IntegrationProfile, allowLoopbackForTest boo
 	}, nil
 }
 
-func (g *GitHubConnector) Name() string           { return g.prof.Name }
-func (g *GitHubConnector) Provider() string       { return "github" }
-func (g *GitHubConnector) Target() string         { return g.prof.Repo }
-func (g *GitHubConnector) Zone() zone.Zone        { return g.prof.Zone }
-func (g *GitHubConnector) EndpointOrigin() string { return RedactedOrigin(g.prof.APIBaseURL) }
-func (g *GitHubConnector) AllowsPublicPush() bool { return g.prof.AllowOutboundPush }
+func (g *GitHubConnector) Name() string                { return g.prof.Name }
+func (g *GitHubConnector) Provider() string            { return "github" }
+func (g *GitHubConnector) Target() string              { return g.prof.Repo }
+func (g *GitHubConnector) Zone() zone.Zone             { return g.prof.Zone }
+func (g *GitHubConnector) EndpointOrigin() string      { return RedactedOrigin(g.prof.APIBaseURL) }
+func (g *GitHubConnector) AllowsPublicPush() bool      { return g.prof.AllowOutboundPush }
+func (g *GitHubConnector) RequiredWorkflows() []string { return slices.Clone(g.prof.RequiredWorkflows) }
 
 type ghLabel struct {
 	Name string `json:"name"`
@@ -90,21 +93,22 @@ type ghPull struct {
 	} `json:"base"`
 }
 
-// FetchOpenItems fetches open GitHub Issues (excluding PR entries on `/issues`) and open Pull Requests,
-// automatically cross-linking `#N` issue references in PR titles/bodies.
+// FetchOpenItems fetches all open GitHub Issues (excluding PR entries on `/issues`) and open Pull Requests
+// across paginated API responses, automatically cross-linking `#N` issue references in PR titles/bodies.
 func (g *GitHubConnector) FetchOpenItems(ctx context.Context) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {
-	issuesURL := fmt.Sprintf("%s/repos/%s/issues?state=open&per_page=50", g.prof.APIBaseURL, g.prof.Repo)
+	const perPage = 100
+	issuesBase := fmt.Sprintf("%s/repos/%s/issues?state=open&per_page=%d", g.prof.APIBaseURL, g.prof.Repo, perPage)
 	if len(g.prof.Labels) > 0 {
-		issuesURL += "&labels=" + url.QueryEscape(strings.Join(g.prof.Labels, ","))
+		issuesBase += "&labels=" + url.QueryEscape(strings.Join(g.prof.Labels, ","))
 	}
-	var rawIssues []ghIssue
-	if err := g.doGET(ctx, issuesURL, &rawIssues); err != nil {
+	rawIssues, err := g.fetchAllIssues(ctx, issuesBase, perPage)
+	if err != nil {
 		return nil, nil, err
 	}
 
-	pullsURL := fmt.Sprintf("%s/repos/%s/pulls?state=open&per_page=50", g.prof.APIBaseURL, g.prof.Repo)
-	var rawPulls []ghPull
-	if err := g.doGET(ctx, pullsURL, &rawPulls); err != nil {
+	pullsBase := fmt.Sprintf("%s/repos/%s/pulls?state=open&per_page=%d", g.prof.APIBaseURL, g.prof.Repo, perPage)
+	rawPulls, err := g.fetchAllPulls(ctx, pullsBase, perPage)
+	if err != nil {
 		return nil, nil, err
 	}
 
@@ -316,25 +320,88 @@ func (g *GitHubConnector) applyHeaders(req *http.Request) {
 	}
 }
 
-func (g *GitHubConnector) doGET(ctx context.Context, fullURL string, dst any) error {
+func (g *GitHubConnector) fetchAllIssues(ctx context.Context, baseURL string, perPage int) ([]ghIssue, error) {
+	var all []ghIssue
+	seen := make(map[int]bool)
+	nextURL := baseURL + "&page=1"
+	for page := 1; page <= maxConnectorSyncPages && nextURL != ""; page++ {
+		var batch []ghIssue
+		linkNext, err := g.doGETPage(ctx, nextURL, &batch)
+		if err != nil {
+			return nil, err
+		}
+		added := 0
+		for _, it := range batch {
+			if it.Number > 0 && !seen[it.Number] {
+				seen[it.Number] = true
+				all = append(all, it)
+				added++
+			}
+		}
+		if linkNext != "" && added > 0 {
+			nextURL = linkNext
+			continue
+		}
+		if len(batch) < perPage || added == 0 {
+			break
+		}
+		nextURL = fmt.Sprintf("%s&page=%d", baseURL, page+1)
+	}
+	return all, nil
+}
+
+func (g *GitHubConnector) fetchAllPulls(ctx context.Context, baseURL string, perPage int) ([]ghPull, error) {
+	var all []ghPull
+	seen := make(map[int]bool)
+	nextURL := baseURL + "&page=1"
+	for page := 1; page <= maxConnectorSyncPages && nextURL != ""; page++ {
+		var batch []ghPull
+		linkNext, err := g.doGETPage(ctx, nextURL, &batch)
+		if err != nil {
+			return nil, err
+		}
+		added := 0
+		for _, it := range batch {
+			if it.Number > 0 && !seen[it.Number] {
+				seen[it.Number] = true
+				all = append(all, it)
+				added++
+			}
+		}
+		if linkNext != "" && added > 0 {
+			nextURL = linkNext
+			continue
+		}
+		if len(batch) < perPage || added == 0 {
+			break
+		}
+		nextURL = fmt.Sprintf("%s&page=%d", baseURL, page+1)
+	}
+	return all, nil
+}
+
+func (g *GitHubConnector) doGETPage(ctx context.Context, fullURL string, dst any) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	g.applyHeaders(req)
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return sanitizeHTTPError("github", http.MethodGet, fullURL, err)
+		return "", sanitizeHTTPError("github", http.MethodGet, fullURL, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("github API GET %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
+		return "", fmt.Errorf("github API GET %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
 	}
-	return json.Unmarshal(raw, dst)
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return "", err
+	}
+	return parseSameOriginLinkNext(resp.Header.Get("Link"), g.prof.APIBaseURL), nil
 }
 
 func (g *GitHubConnector) doPOST(ctx context.Context, fullURL string, payload any) error {
@@ -358,4 +425,211 @@ func (g *GitHubConnector) doPOST(ctx context.Context, fullURL string, payload an
 		return fmt.Errorf("github API POST %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
 	}
 	return nil
+}
+
+type ghWorkflowRun struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Path       string `json:"path"` // e.g. ".github/workflows/ci.yml"
+	HeadSHA    string `json:"head_sha"`
+	Status     string `json:"status"`     // "queued" | "in_progress" | "completed" | "waiting" | "pending" | "requested"
+	Conclusion string `json:"conclusion"` // "success" | "failure" | "cancelled" | "timed_out" | ...
+	RunAttempt int    `json:"run_attempt"`
+	HTMLURL    string `json:"html_url"`
+	CreatedAt  string `json:"created_at"`
+	UpdatedAt  string `json:"updated_at"`
+	Repository struct {
+		FullName string `json:"full_name"`
+	} `json:"repository"`
+}
+
+// FetchCommitCIStatus queries GitHub Actions workflow runs strictly bound to `(g.prof.Repo, workflow, commitSHA)`.
+// INVARIANTS:
+//  1. Never accepts branch-latest runs: every returned run must match `g.prof.Repo` AND exact `head_sha == commitSHA`.
+//  2. Re-runs / active runs are never masked by an older `success`: if ANY matching run for `(repo, workflow, sha)` is
+//     still queued/in_progress/waiting/pending, its status is reported as `running`.
+func (g *GitHubConnector) FetchCommitCIStatus(ctx context.Context, commitSHA string, requiredWorkflows []string) ([]delivery.CIWorkflowCheck, error) {
+	cleanSHA := strings.TrimSpace(commitSHA)
+	if !commitSHARe.MatchString(cleanSHA) {
+		return nil, fmt.Errorf("%w: invalid commit_sha %q", ErrInvalidExternalTarget, commitSHA)
+	}
+	workflows := slices.Clone(requiredWorkflows)
+	if len(workflows) == 0 {
+		workflows = slices.Clone(g.prof.RequiredWorkflows)
+	}
+	const perPage = 100
+	baseURL := fmt.Sprintf("%s/repos/%s/actions/runs?head_sha=%s&per_page=%d",
+		g.prof.APIBaseURL, g.prof.Repo, url.QueryEscape(cleanSHA), perPage)
+
+	var allRuns []ghWorkflowRun
+	seenID := make(map[int64]bool)
+	nextURL := baseURL + "&page=1"
+	for page := 1; page <= maxConnectorSyncPages && nextURL != ""; page++ {
+		var resp struct {
+			WorkflowRuns []ghWorkflowRun `json:"workflow_runs"`
+		}
+		linkNext, err := g.doGETPage(ctx, nextURL, &resp)
+		if err != nil {
+			return nil, err
+		}
+		added := 0
+		for _, r := range resp.WorkflowRuns {
+			if r.ID <= 0 || seenID[r.ID] {
+				continue
+			}
+			seenID[r.ID] = true
+			// Hard SHA & repository guard: discard any run whose head_sha or repository does not match!
+			if !strings.EqualFold(strings.TrimSpace(r.HeadSHA), cleanSHA) {
+				continue
+			}
+			if r.Repository.FullName != "" && !strings.EqualFold(strings.TrimSpace(r.Repository.FullName), g.prof.Repo) {
+				continue
+			}
+			allRuns = append(allRuns, r)
+			added++
+		}
+		if linkNext != "" && added > 0 {
+			nextURL = linkNext
+			continue
+		}
+		if len(resp.WorkflowRuns) < perPage || added == 0 {
+			break
+		}
+		nextURL = fmt.Sprintf("%s&page=%d", baseURL, page+1)
+	}
+
+	if len(workflows) == 0 {
+		// Discover distinct workflows executed on this exact SHA if none were explicitly listed.
+		for _, r := range allRuns {
+			wf := ghCanonicalWorkflowName(r)
+			if wf != "" && !slices.Contains(workflows, wf) {
+				workflows = append(workflows, wf)
+			}
+		}
+	}
+
+	checks := make([]delivery.CIWorkflowCheck, 0, len(workflows))
+	for _, wf := range workflows {
+		var activeRun *ghWorkflowRun
+		var latestCompleted *ghWorkflowRun
+		for i := range allRuns {
+			r := allRuns[i]
+			if !ghRunMatchesWorkflow(r, wf) {
+				continue
+			}
+			if ghRunIsInProgress(r.Status) {
+				if activeRun == nil || ghRunNewer(r, *activeRun) {
+					rCopy := r
+					activeRun = &rCopy
+				}
+				continue
+			}
+			if latestCompleted == nil || ghRunNewer(r, *latestCompleted) {
+				rCopy := r
+				latestCompleted = &rCopy
+			}
+		}
+		chk := delivery.CIWorkflowCheck{
+			Provider:  "github",
+			Repo:      g.prof.Repo,
+			Workflow:  wf,
+			CommitSHA: cleanSHA,
+			Status:    delivery.CIStatusMissing,
+		}
+		switch {
+		case activeRun != nil:
+			chk.Status = delivery.CIStatusRunning
+			chk.Conclusion = strings.ToLower(strings.TrimSpace(activeRun.Status))
+			chk.RunID = strconv.FormatInt(activeRun.ID, 10)
+			chk.CompletedAt = firstNonEmpty(activeRun.UpdatedAt, activeRun.CreatedAt)
+			chk.RunURL = delivery.SanitizeExternalHTTPURL(activeRun.HTMLURL)
+		case latestCompleted != nil:
+			concl := strings.ToLower(strings.TrimSpace(latestCompleted.Conclusion))
+			chk.Conclusion = concl
+			chk.RunID = strconv.FormatInt(latestCompleted.ID, 10)
+			chk.CompletedAt = firstNonEmpty(latestCompleted.UpdatedAt, latestCompleted.CreatedAt)
+			chk.RunURL = delivery.SanitizeExternalHTTPURL(latestCompleted.HTMLURL)
+			switch concl {
+			case "success":
+				chk.Status = delivery.CIStatusPassed
+			case "cancelled", "skipped":
+				chk.Status = delivery.CIStatusCancelled
+			default:
+				chk.Status = delivery.CIStatusFailed
+			}
+		}
+		checks = append(checks, chk)
+	}
+	return checks, nil
+}
+
+func ghCanonicalWorkflowName(r ghWorkflowRun) string {
+	if clean := strings.TrimSpace(r.Name); clean != "" {
+		return clean
+	}
+	if p := strings.TrimSpace(r.Path); p != "" {
+		return path.Base(p)
+	}
+	return ""
+}
+
+func ghRunMatchesWorkflow(r ghWorkflowRun, target string) bool {
+	want := strings.TrimSpace(target)
+	if want == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(r.Name), want) {
+		return true
+	}
+	p := strings.TrimSpace(r.Path)
+	if p != "" && (strings.EqualFold(p, want) || strings.EqualFold(path.Base(p), want)) {
+		return true
+	}
+	return false
+}
+
+func ghRunIsInProgress(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "completed":
+		return false
+	case "in_progress", "queued", "waiting", "pending", "requested":
+		return true
+	default:
+		return strings.TrimSpace(status) != ""
+	}
+}
+
+func ghRunNewer(a, b ghWorkflowRun) bool {
+	if a.ID != b.ID {
+		return a.ID > b.ID
+	}
+	if a.RunAttempt != b.RunAttempt {
+		return a.RunAttempt > b.RunAttempt
+	}
+	return a.UpdatedAt > b.UpdatedAt
+}
+
+func mergeWorkflowNames(a, b []string) []string {
+	var out []string
+	seenLower := make(map[string]bool)
+	for _, list := range [][]string{b, a} {
+		for _, item := range list {
+			clean := strings.TrimSpace(item)
+			low := strings.ToLower(clean)
+			if clean != "" && !seenLower[low] {
+				seenLower[low] = true
+				out = append(out, clean)
+			}
+		}
+	}
+	return out
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }

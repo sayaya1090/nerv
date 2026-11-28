@@ -4,6 +4,7 @@ import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 
 import com.google.gwt.core.client.EntryPoint;
+import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
@@ -82,6 +83,8 @@ public class Inbox implements EntryPoint {
         JSONObject inquiriesMap = obj(payload, "inquiries");
         JSONObject assigneesMap = obj(payload, "assignees");
         JSONObject caseLinksMap = obj(payload, "case_links");
+        JSONObject ciReportsMap = obj(payload, "ci_reports");
+        JSONObject docRefsMap = obj(payload, "doc_refs");
         Set<String> activeKeys = new HashSet<>();
 
         for (JSONValue value : values(payload, "items")) {
@@ -98,17 +101,31 @@ public class Inbox implements EntryPoint {
             HTMLElement c = card(caseId + " · " + id, str(row, "headline"), decisionKindLabel(kind));
             c.setAttribute("data-decision-id", id);
             c.className = "inbox-card";
+            decorateCardBadge(c, decisionKindIcon(kind));
+            if (!caseId.isEmpty()) {
+                Element hdrCode = c.querySelector("header > code");
+                if (hdrCode != null) {
+                    String origCode = hdrCode.textContent;
+                    hdrCode.textContent = "";
+                    hdrCode.className = "card-link-code";
+                    hdrCode.setAttribute("role", "link");
+                    hdrCode.setAttribute("tabindex", "0");
+                    Icons.inline(hdrCode, Icons.FOLDER_OPEN);
+                    hdrCode.appendChild(DomGlobal.document.createTextNode(origCode));
+                    hdrCode.addEventListener("click", evt -> Host.go("/cases/" + URL.encodePathSegment(caseId)));
+                }
+            }
             if (caseLinksMap != null) {
                 externalLinks(c, values(caseLinksMap, caseId));
             }
 
             HTMLElement summaryStrip = add(c, "div", "");
             summaryStrip.className = "inbox-summary-grid";
-            summaryCell(summaryStrip, Labels.t("inbox.s001", "결정 유형"), decisionKindLabel(kind));
-            summaryCell(summaryStrip, Labels.t("inbox.s002", "위험 등급"), riskTierLabel(riskTier));
-            summaryCell(summaryStrip, Labels.t("inbox.s003", "보류 시 영향"), str(row, "blocking_impact"));
+            summaryCell(summaryStrip, Labels.t("inbox.s001", "결정 유형"), decisionKindLabel(kind), Icons.COMPASS_DRAFTING);
+            summaryCell(summaryStrip, Labels.t("inbox.s002", "위험 등급"), riskTierLabel(riskTier), highRisk ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.SHIELD_CHECK);
+            summaryCell(summaryStrip, Labels.t("inbox.s003", "보류 시 영향"), str(row, "blocking_impact"), Icons.CLOCK);
             if (!str(row, "ref_id").isEmpty()) {
-                summaryCell(summaryStrip, Labels.t("inbox.s004", "검토 대상"), str(row, "ref_id"));
+                summaryCell(summaryStrip, Labels.t("inbox.s004", "검토 대상"), str(row, "ref_id"), Icons.CODE_BRANCH);
             }
 
             JSONObject review = obj(row, "declassify");
@@ -117,14 +134,21 @@ public class Inbox implements EntryPoint {
             if (reviewable) {
                 HTMLElement declassMeta = add(c, "div", "");
                 declassMeta.className = "inbox-summary-grid";
-                summaryCell(declassMeta, Labels.t("inbox.s005", "사내 원본"), str(review, "source_uri"));
-                summaryCell(declassMeta, Labels.t("inbox.s006", "외부 게시 경로"), str(review, "target_public_uri"));
-                summaryCell(declassMeta, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s008", "원본 · 공개본 위변조 방지 고정됨"));
+                summaryCell(declassMeta, Labels.t("inbox.s005", "사내 원본"), str(review, "source_uri"), Icons.LOCK);
+                summaryCell(declassMeta, Labels.t("inbox.s006", "외부 게시 경로"), str(review, "target_public_uri"), Icons.GLOBE);
+                summaryCell(declassMeta, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s008", "원본 · 공개본 위변조 방지 고정됨"), Icons.SHIELD_CHECK_SOLID);
                 add(c, "pre", str(review, "public_payload"));
             } else if (declass) {
                 add(c, "p", Labels.t("inbox.s009", "검토할 공개본이 없습니다. 원본을 확인하고 반출을 다시 요청하세요."));
             } else if (!str(row, "target_sha256").isEmpty()) {
-                field(c, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s010", "승인 대상 스냅샷 고정됨"));
+                fieldWithIcon(c, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s010", "승인 대상 스냅샷 고정됨"), Icons.SHIELD_CHECK_SOLID);
+            }
+
+            if (ciReportsMap != null) {
+                renderCIReport(c, obj(ciReportsMap, id));
+            }
+            if (docRefsMap != null) {
+                renderDocReferences(c, values(docRefsMap, id));
             }
 
             // High-risk unresolved approvals require a server-issued one-time `evidence_token` minted by
@@ -225,13 +249,17 @@ public class Inbox implements EntryPoint {
                 choice.className = "inbox-option-row";
                 HTMLElement detailCol = add(choice, "div", "");
                 detailCol.className = "inbox-option-detail";
-                field(detailCol, Labels.t("inbox.s017", "예상 결과"), str(option, "expected_outcome"));
-                field(detailCol, Labels.t("inbox.s018", "검토 위험"), str(option, "risk"));
+                fieldWithIcon(detailCol, Labels.t("inbox.s017", "예상 결과"), str(option, "expected_outcome"), Icons.ARROW_RIGHT);
+                fieldWithIcon(detailCol, Labels.t("inbox.s018", "검토 위험"), str(option, "risk"), Icons.SHIELD_CHECK);
                 HTMLElement actionCol = add(choice, "div", "");
                 actionCol.className = "inbox-option-action";
                 boolean primary = key.equals(str(row, "recommendation"));
                 HTMLElement btn = add(actionCol, primary ? "md-filled-button" : "md-filled-tonal-button", label);
-                if (primary) Icons.slot(btn, "icon", Icons.CHECK);
+                if (primary) {
+                    Icons.slot(btn, "icon", Icons.CHECK);
+                } else {
+                    Icons.slot(btn, "icon", !isApproval ? Icons.BAN : Icons.CODE_BRANCH);
+                }
                 if (highRisk && isApproval && !alreadyResolved) {
                     gatedApprovalButtons.add(btn);
                     if (!tokenReady[0]) {
@@ -313,7 +341,9 @@ public class Inbox implements EntryPoint {
                 HTMLDetailsElement collapse = (HTMLDetailsElement) DomGlobal.document.createElement("details");
                 collapse.className = "inquiry-collapse";
                 if (expandedInquiries.contains(cardKey)) collapse.open = true;
-                add(collapse, "summary", Labels.t("inbox.s024", "참고용 질의응답 펼치기 (") + history.size() + Labels.t("inbox.s025", "건 · 미검증 응답은 승인 근거에서 제외)"));
+                HTMLElement colSum = add(collapse, "summary", "");
+                Icons.inline(colSum, Icons.COMMENT_QUESTION);
+                colSum.appendChild(DomGlobal.document.createTextNode(Labels.t("inbox.s024", "참고용 질의응답 펼치기 (") + history.size() + Labels.t("inbox.s025", "건 · 미검증 응답은 승인 근거에서 제외)")));
                 collapse.addEventListener("toggle", evt -> {
                     if (collapse.open) expandedInquiries.add(cardKey);
                     else expandedInquiries.remove(cardKey);
@@ -368,7 +398,8 @@ public class Inbox implements EntryPoint {
 
         HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         seatSelect.className = "inquiry-seat";
-        seatSelect.setAttribute("aria-label", Labels.t("inbox.s035", "질문할 담당 에이전트"));
+        seatSelect.setAttribute("label", Labels.t("inbox.s035", "질의 대상"));
+        seatSelect.setAttribute("aria-label", Labels.t("inbox.s035", "질의 대상"));
         Icons.slot(seatSelect, "leading-icon", Icons.USERS);
         String savedSeat = draftSeats.get(cardKey);
         String initialSeat = savedSeat != null && seats.contains(savedSeat) ? savedSeat : (seats.isEmpty() ? "" : seats.get(0));
@@ -383,6 +414,7 @@ public class Inbox implements EntryPoint {
 
         HTMLElement input = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
         input.className = "inquiry-input";
+        input.setAttribute("label", Labels.t("inbox.s038", "담당자에게 보낼 질문"));
         input.setAttribute("placeholder", Labels.t("inbox.s037", "담당자에게 근거·영향·롤백·대안을 질문하세요…"));
         input.setAttribute("aria-label", Labels.t("inbox.s038", "담당자에게 보낼 질문"));
         Icons.slot(input, "leading-icon", Icons.COMMENT_QUESTION);
@@ -438,12 +470,29 @@ public class Inbox implements EntryPoint {
         sendBtn.addEventListener("click", evt -> send.run());
     }
 
-    private static void summaryCell(HTMLElement grid, String label, String value) {
+    private static void summaryCell(HTMLElement grid, String label, String value, Icons.Icon icon) {
         if (value == null || value.isEmpty()) return;
         HTMLElement item = add(grid, "div", "");
         item.className = "inbox-summary-cell";
-        add(item, "span", label);
+        HTMLElement lbl = add(item, "span", "");
+        if (icon != null) Icons.inline(lbl, icon);
+        lbl.appendChild(DomGlobal.document.createTextNode(label));
         add(item, "strong", value);
+    }
+
+    private static Icons.Icon decisionKindIcon(String kind) {
+        if (kind == null) return Icons.INBOX;
+        switch (kind) {
+            case "pact_ratify": return Icons.FILE_LINES;
+            case "declassify": return Icons.GLOBE;
+            case "provision_seat": return Icons.USERS;
+            case "deploy_approve": return Icons.ROCKET_SOLID;
+            case "contest":
+            case "budget_tripped":
+            case "retries_exhausted":
+            case "tainted_merge_approve": return Icons.TRIANGLE_EXCLAMATION_SOLID;
+            default: return Icons.SHIELD_CHECK;
+        }
     }
 
     private static String decisionKindLabel(String kind) {

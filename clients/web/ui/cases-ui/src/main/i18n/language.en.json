@@ -66,5 +66,6 @@
   "cases.s065": "Running",
   "cases.s066": "Awaiting approval",
   "cases.s067": "Waiting on lock",
-  "cases.s068": "Aborted"
+  "cases.s068": "Aborted",
+  "cases.s069": "Export Obsidian retrospective"
 }

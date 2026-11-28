@@ -18,5 +18,6 @@ public final class Host {
     public static native void prune(String seatId, String seatZone, String entryId, String label);
     public static native void deployRelease(String releaseId, String label);
     public static native void rollbackRelease(String releaseId, String label);
+    public static native void exportRetro(String caseId, String label);
     public static native void ask(String caseId, String decisionId, String targetSeat, String question);
 }
