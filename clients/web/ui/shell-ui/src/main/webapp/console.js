@@ -9,7 +9,7 @@
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
   let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", syncPulseTimer;
-  let connection, refreshTimer, pending, submitting = false, evidenceInvalidated;
+  let connection, refreshTimer, pending, submitting = false, evidenceInvalidated, navInFlight = false;
 
   // Unified realtime event hub (WEB_UI.md §3.3). The shell owns the single WebSocket and republishes zone-projected
   // envelopes on RxJS subjects; GWT screen modules subscribe to the same objects through sayaya-rx (dev.sayaya.Rx),
@@ -17,13 +17,21 @@
   const rx = window.rxjs;
   const liveEvents = rx ? new rx.Subject() : null;
   const streamStatus = rx ? new rx.BehaviorSubject({state:"offline", zone:""}) : null;
+  // Session/zone boundaries reset every slice: accumulated IDs of one subscriber (e.g. secure) must never be
+  // visible to the next one (e.g. an open viewer logging in on the same tab).
+  const RESET = {};
+  const liveResets = rx ? new rx.Subject() : null;
   const sliceOf = (re, key) => {
     const slice = new rx.BehaviorSubject({});
-    liveEvents.pipe(rx.filter(e => re.test(e.type)),
-      rx.scan((acc, e) => ({...acc, [key(e)]: {type:e.type, seq:e.seq, data:e.data || {}}}), {}))
+    rx.merge(liveEvents.pipe(rx.filter(e => re.test(e.type))), liveResets)
+      .pipe(rx.scan((acc, e) => e === RESET ? {} : ({...acc, [key(e)]: {type:e.type, seq:e.seq, data:e.data || {}}}), {}))
       .subscribe(slice);
     return slice;
   };
+  function resetLive() {
+    liveResets?.next(RESET);
+    streamStatus?.next({state:"offline", zone:""});
+  }
   if (rx) {
     window.__nerv_events = liveEvents;
     window.__nerv_stream_status = streamStatus;
@@ -77,10 +85,11 @@
   function endSession(message = "") {
     epoch++;
     token = ""; zone = ""; menus = []; manager = false;
-    lastMenuId = ""; lastMenuIdx = -1; lastDetail = "";
+    lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
     evidenceInvalidated?.("*");
     $("refresh").disabled = false;
     connection?.abort();
+    resetLive();
     clearTimeout(refreshTimer); refreshTimer=undefined;
     clearPage();
     pending = null;
@@ -164,10 +173,14 @@
   }
   async function render(opts = {}) {
     if (!zone) return;
-    const silent = Boolean(opts.silent);
+    // A silent live refresh that supersedes an in-flight navigation render takes over that navigation, so it must
+    // keep the navigation's motion (otherwise depth-down/lateral transitions randomly vanish under live traffic).
+    const silent = Boolean(opts.silent) && !navInFlight;
+    if (!silent) navInFlight = true;
     const version = ++page, menu = menuPath();
     drawMenu();
     if (!menu) {
+      navInFlight = false;
       $("nerv-view").replaceChildren();
       $("heading").textContent="페이지를 찾을 수 없습니다";
       $("section-code").textContent="";
@@ -206,8 +219,9 @@
         commitSwap();
       }
       lastMenuId = menu.id; lastMenuIdx = nextIdx; lastDetail = detail;
+      if (version === page) navInFlight = false;
       if (!silent) $("notice").textContent="";
-    } catch (err) { if (version === page) fail(err); }
+    } catch (err) { if (version === page) { navInFlight = false; fail(err); } }
   }
   function applyMenu(data) {
     zone=data.zone;
@@ -241,8 +255,10 @@
   // WebSocket stream: one-time ticket (browsers cannot send X-Nerv-Token on upgrade) → /api/stream → resume.
   async function startStream(current, streamZone) {
     connection?.abort();
-    let delay=1000, reconnect=false, ws=null, aborted=false;
+    let delay=1000, ws=null, aborted=false, resumeFailed=false;
     const cursors={};
+    // Stay below the server's client-frame limit (stream.go streamMaxClientFrame = 4096 bytes).
+    const RESUME_LIMIT=3584;
     connection={abort(){ aborted=true; try { ws?.close(); } catch { /* already closed */ } }};
     const alive=()=>!aborted && current===epoch && zone===streamZone;
     const publish=env=>{
@@ -255,14 +271,29 @@
           if (!alive()) return done();
           const proto = location.protocol==="https:" ? "wss:" : "ws:";
           ws = new WebSocket(proto+"//"+location.host+"/api/stream?ticket="+encodeURIComponent(t.ticket));
-          ws.onopen = () => ws.send(JSON.stringify({op:"resume", after:cursors}));
+          let ready=false, sentCursors=false;
+          ws.onopen = () => {
+            let hello = JSON.stringify({op:"resume", after:cursors});
+            if (resumeFailed || new TextEncoder().encode(hello).length > RESUME_LIMIT) {
+              // Too many streams to resume (or the last resume was refused): start from the tail and resync over REST.
+              for (const k of Object.keys(cursors)) delete cursors[k];
+              hello = JSON.stringify({op:"resume", after:{}});
+              resumeFailed = false;
+              streamStatus?.next({state:"resyncing", zone:streamZone});
+            }
+            sentCursors = Object.keys(cursors).length > 0;
+            ws.send(hello);
+          };
           ws.onmessage = ev => {
             if (!alive()) return;
             let m; try { m = JSON.parse(ev.data); } catch { return; }
             if (m.type === "stream.ready") {
               for (const [k,v] of Object.entries(m.cursors || {})) if (!(k in cursors)) cursors[k]=v;
+              ready=true;
               streamState(true); streamStatus?.next({state:"live", zone:streamZone}); delay=1000;
-              if (reconnect) queueRefresh();
+              // Also on the first ready: changes between the initial REST read and the server's stream start would
+              // otherwise be in neither the response nor the replay.
+              queueRefresh();
               return;
             }
             if (m.type === "stream.resync") { streamStatus?.next({state:"resyncing", zone:streamZone}); queueRefresh(); return; }
@@ -273,14 +304,14 @@
             publish(m);
           };
           ws.onerror = () => {};
-          ws.onclose = () => done();
+          ws.onclose = () => { if (!ready && sentCursors) resumeFailed = true; done(); };
         }).catch(err => {
           if (err.status === 401 && alive()) { aborted=true; endSession("세션이 만료됐습니다."); }
           done();
         });
       });
       if (!alive()) return;
-      reconnect=true; streamState(false); streamStatus?.next({state:"offline", zone:streamZone});
+      streamState(false); streamStatus?.next({state:"offline", zone:streamZone});
       await new Promise(r=>setTimeout(r,delay));
       delay=Math.min(15000,delay*2);
     }
@@ -290,7 +321,7 @@
     zone=""; menus=[]; $("refresh").disabled=true;
     pending=null; closeConfirm();
     streamState(false);
-    connection?.abort(); clearTimeout(refreshTimer); refreshTimer=undefined;
+    connection?.abort(); resetLive(); clearTimeout(refreshTimer); refreshTimer=undefined;
     clearPage(); document.querySelector("nav").replaceChildren();
     $("heading").textContent="연결 중"; $("section-code").textContent="";
     try {

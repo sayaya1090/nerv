@@ -792,7 +792,7 @@
 | `GET /api/telemetry/usage?zone=secure\|open` *(목표)* | 구역 범위 내 좌석·하네스·케이스별 누적 토큰, 재시도 낭비 토큰, 소요 시간 및 예산 소진율(`UsageProjection`)을 반환합니다. |
 | `GET /api/events?zone=secure\|open&from_seq=N` | **하위 호환(콘솔 미사용, 제거 예정)**. SSE 스트림(`text/event-stream`, `Cache-Control: no-store`)으로 해당 구역 **전역 원장** 증분과 `inbox.changed`·`state.changed` 신호를 중계합니다. 케이스 원장은 감시하지 않습니다. |
 | `POST /api/stream/ticket` | 세션 토큰(관리자·열람자)으로 인증해 수명 30초·일회용 스트림 티켓(`{ticket, zone, expires_at}`)을 발급합니다. 열람자의 `zone=secure` 요청은 403입니다. |
-| `GET /api/stream?ticket=…` | WebSocket 업그레이드(콘솔의 실시간 경로). `Host` 허용목록과 **필수** 동일 출처 `Origin`(누락·타 출처 403)을 검사하고 티켓을 소진합니다(누락·재사용·만료 401). 전역·케이스 원장 이벤트를 구역 투영한 통합 이벤트 봉투로 보내며, 클라이언트 `resume` 프레임으로 누락분을 재전송합니다(봉투·재연결 규칙은 [WEB_UI.md](WEB_UI.md) §3.3). |
+| `GET /api/stream?ticket=…` | WebSocket 업그레이드(콘솔의 실시간 경로). `Host` 허용목록과 **필수** 동일 출처 `Origin`(누락·타 출처 403)을 검사하고 티켓을 소진합니다(누락·재사용·만료 401). 전역·케이스 원장 이벤트를 구역 투영한 통합 이벤트 봉투로 보내며, open 구독자에게는 `GET /api/cases`와 같은 태스크 가시성 규칙(`openVisibleTaskIDs`)을 적용하고, 클라이언트 `resume` 프레임(4KB 이하)으로 누락분을 재전송합니다(봉투·재연결 규칙은 [WEB_UI.md](WEB_UI.md) §3.3). |
 
 ```json
 {

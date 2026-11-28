@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -311,7 +312,7 @@ func (s *Server) streamInit(ctx context.Context, z zone.Zone, after, cursors map
 				continue
 			}
 			cursors[stream] = from
-			if err := s.emit(z, stream, sz, evs, cursors, send); err != nil {
+			if err := s.emit(ctx, z, stream, sz, evs, cursors, send); err != nil {
 				return err
 			}
 			continue
@@ -347,20 +348,32 @@ func (s *Server) streamPoll(ctx context.Context, z zone.Zone, cursors map[string
 			}
 			continue
 		}
-		if err := s.emit(z, stream, sz, evs, cursors, send); err != nil {
+		if err := s.emit(ctx, z, stream, sz, evs, cursors, send); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Server) emit(z zone.Zone, stream string, streamZone zone.Zone, evs []ledger.Event, cursors map[string]int64, send func(any) error) error {
+func (s *Server) emit(ctx context.Context, z zone.Zone, stream string, streamZone zone.Zone, evs []ledger.Event, cursors map[string]int64, send func(any) error) error {
+	// Open subscribers on a case stream get the same task visibility as GET /api/cases (latest Pact, open projection).
+	var taskVisible func(string) bool
+	if z == zone.Open && strings.HasPrefix(stream, "case:") {
+		caseID := strings.TrimPrefix(stream, "case:")
+		var vis map[string]bool
+		taskVisible = func(taskID string) bool {
+			if vis == nil {
+				vis = s.openCaseTaskSet(ctx, caseID)
+			}
+			return vis[taskID]
+		}
+	}
 	for _, ev := range evs {
 		if ev.Seq <= cursors[stream] {
 			continue
 		}
 		cursors[stream] = ev.Seq
-		env, ok := projectStreamEvent(z, stream, streamZone, ev)
+		env, ok := projectStreamEvent(z, stream, streamZone, ev, taskVisible)
 		if !ok {
 			continue
 		}
@@ -382,38 +395,73 @@ var streamDataKeys = map[string]bool{
 	"seat_id": true, "delegate": true, "release_id": true, "issue_id": true,
 }
 
-// projectStreamEvent applies the zone rule: open subscribers see only open streams and never decision.* or
-// pact.* events (decision IDs and declassify cards must not reach the open zone).
-func projectStreamEvent(subscriber zone.Zone, stream string, streamZone zone.Zone, ev ledger.Event) (StreamEnvelope, bool) {
+// openCaseTaskSet returns the open-visible task IDs of a case's latest Pact (empty when unreadable: fail closed).
+func (s *Server) openCaseTaskSet(ctx context.Context, caseID string) map[string]bool {
+	evs, err := s.store.ReadCase(ctx, caseID, 0)
+	if err != nil {
+		return map[string]bool{}
+	}
+	var raw *pact.Pact
+	for _, ev := range evs {
+		if ev.Type == ledger.PactDrafted || ev.Type == ledger.PactRevised {
+			if _, p := pactFromLedgerEvent(ev); p != nil {
+				raw = p
+			}
+		}
+	}
+	return openVisibleTaskIDs(raw)
+}
+
+// projectStreamEvent applies the zone rule for open subscribers:
+//   - only open streams, and never decision.* or pact.* events;
+//   - an event naming a task_id passes only if that task is open-visible (taskVisible, same rule as REST);
+//   - task-bound events (cell.*, gate.*, evidence.*) without a task_id fail closed, except integration gates;
+//   - receipt IDs are dropped (REST does not expose them to open viewers either).
+func projectStreamEvent(subscriber zone.Zone, stream string, streamZone zone.Zone, ev ledger.Event, taskVisible func(string) bool) (StreamEnvelope, bool) {
+	t := string(ev.Type)
+	var raw map[string]any
+	if len(ev.Data) > 0 {
+		_ = json.Unmarshal(ev.Data, &raw)
+	}
 	if subscriber == zone.Open {
 		if streamZone != zone.Open {
 			return StreamEnvelope{}, false
 		}
-		t := string(ev.Type)
 		if strings.HasPrefix(t, "decision.") || strings.HasPrefix(t, "pact.") {
 			return StreamEnvelope{}, false
 		}
+		rawTask, hasTask := raw["task_id"]
+		taskID, _ := rawTask.(string)
+		taskBound := strings.HasPrefix(t, "cell.") || strings.HasPrefix(t, "gate.") || strings.HasPrefix(t, "evidence.")
+		if taskID != "" {
+			if taskVisible == nil || !taskVisible(taskID) {
+				return StreamEnvelope{}, false
+			}
+		} else if hasTask {
+			return StreamEnvelope{}, false // empty or non-string task_id cannot be checked
+		} else if taskBound {
+			if scope, _ := raw["scope"].(string); !(ev.Type == ledger.GateEvaluated && scope == "integration") {
+				return StreamEnvelope{}, false
+			}
+		}
 	}
-	env := StreamEnvelope{Stream: stream, Seq: ev.Seq, Type: string(ev.Type), Zone: streamZone, CaseID: ev.CaseID}
+	env := StreamEnvelope{Stream: stream, Seq: ev.Seq, Type: t, Zone: streamZone, CaseID: ev.CaseID}
 	if strings.HasPrefix(stream, "case:") && env.CaseID == "" {
 		env.CaseID = strings.TrimPrefix(stream, "case:")
 	}
 	if !ev.TS.IsZero() {
 		env.TS = ev.TS.Format(time.RFC3339)
 	}
-	var raw map[string]any
-	if len(ev.Data) > 0 && json.Unmarshal(ev.Data, &raw) == nil {
-		for k, v := range raw {
-			if !streamDataKeys[k] {
-				continue
+	for k, v := range raw {
+		if !streamDataKeys[k] || (subscriber == zone.Open && k == "receipt_id") {
+			continue
+		}
+		switch v.(type) {
+		case string, float64, bool:
+			if env.Data == nil {
+				env.Data = map[string]any{}
 			}
-			switch v.(type) {
-			case string, float64, bool:
-				if env.Data == nil {
-					env.Data = map[string]any{}
-				}
-				env.Data[k] = v
-			}
+			env.Data[k] = v
 		}
 	}
 	return env, true

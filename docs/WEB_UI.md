@@ -158,12 +158,13 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 - `type`은 **원장 이벤트 이름을 그대로** 씁니다([CONTRACTS.md](CONTRACTS.md) §1.1·§1.2). 제어 프레임은 `stream.ready`(재전송 완료, `cursors` 포함)와 `stream.resync` 두 가지입니다.
 - `stream`·`seq`는 원장 스트림(`global:secure`, `global:open`, `case:<id>`)과 그 안의 단조 증가 번호입니다.
 - `data`는 허용목록(`streamDataKeys`: `from`, `to`, `state`, `task_id`, `passed`, `decision_id`, `kind`, `risk_tier`, `selected_option`, `artifact_uri`, `seat_id`, `delegate` 등)에 든 **문자열·숫자·불리언 값만** 담습니다. 사유·헤드라인·답변·Pact 본문 같은 자유 텍스트는 보내지 않으며, 화면은 구역 투영된 REST로 해당 항목을 다시 받습니다.
-- **구역 규칙**: `secure` 구독자는 모든 스트림을, `open` 구독자는 `global:open`과 `case.opened`가 `open`인 케이스 스트림만 받습니다. `open` 구독자에게는 `decision.*`·`pact.*` 이벤트를 **케이스 구역과 무관하게 일절** 보내지 않습니다.
+- **구역 규칙**: `secure` 구독자는 모든 스트림을, `open` 구독자는 `global:open`과 `case.opened`가 `open`인 케이스 스트림만 받습니다. `open` 구독자에게는 `decision.*`·`pact.*` 이벤트를 **케이스 구역과 무관하게 일절** 보내지 않습니다. open 케이스 안에서도 `task_id`가 있는 이벤트는 그 태스크가 최신 Pact의 open 투영(`projectPactForZone`)에 있을 때만 보냅니다. 이 판정은 `GET /api/cases`와 같은 함수(`openVisibleTaskIDs`)를 씁니다. `task_id` 없는 `cell.*`·`gate.*`·`evidence.*`는 통합 관문(`scope=integration`)을 빼고 막고, `receipt_id`는 open 구독자에게 보내지 않습니다.
 
 #### 3.3.4 재연결과 누락 방지
 
-- 셸은 스트림별 마지막 적용 `seq`를 기억하고, 연결 직후 `{"op":"resume","after":{"case:CASE-18":42,...}}`를 보냅니다. 서버는 그 이후 이벤트를 재전송하고 `stream.ready`를 보낸 뒤 실시간 이벤트를 이어 붙입니다. `after`에 없는 스트림은 현재 끝에서 시작합니다(새 케이스는 `case.opened`부터).
+- 셸은 스트림별 마지막 적용 `seq`를 기억하고, 연결 직후 `{"op":"resume","after":{"case:CASE-18":42,...}}`를 보냅니다. 서버는 그 이후 이벤트를 재전송하고 `stream.ready`를 보낸 뒤 실시간 이벤트를 이어 붙입니다. `after`에 없는 스트림은 현재 끝에서 시작합니다(새 케이스는 `case.opened`부터). 첫 연결을 포함해 `stream.ready`를 받을 때마다 셸은 현재 화면을 조용히 다시 조회합니다. 초기 REST 조회와 서버의 스트림 시작 위치 사이에 생긴 변경을 놓치지 않기 위해서입니다.
 - 한 스트림의 재전송분이 500건을 넘거나 구독자가 더 볼 수 없는 스트림을 `resume`하면 서버는 `stream.resync`를 보냅니다. 셸은 이를 받으면 현재 화면을 REST로 다시 조회합니다.
+- `resume` 프레임이 3.5KB(서버 수신 한도 4KB 아래)를 넘거나, 커서를 담은 직전 시도가 `stream.ready` 전에 닫혔으면 셸은 커서를 비우고 빈 `resume`으로 다시 연결한 뒤 REST로 재동기화합니다. 케이스가 많아도 재연결이 같은 크기로 계속 실패하지 않습니다.
 - 같은 `(stream, seq)`는 한 번만 발행합니다(중복 재전송 무해).
 
 #### 3.3.5 `sayaya-rx` 처리 파이프라인
@@ -178,7 +179,8 @@ flowchart LR
 ```
 
 - **허브**: 셸이 벤더링된 `rxjs.umd.min.js`(SRI 고정, `VENDOR_LOCK.json`)의 `rxjs.Subject`로 봉투를 발행하고 `window.__nerv_events`에 올립니다. sayaya-rx는 전역 `rxjs` 네임스페이스에 네이티브 바인딩하므로 GWT 화면 모듈이 같은 객체를 sayaya-rx `Observable`로 구독합니다.
-- **슬라이스**: `filter(type)` → `scan`(키별 접기)으로 만든 `BehaviorSubject`라 늦게 로드된 모듈도 구독 즉시 누적 값을 받습니다.
+- **슬라이스**: `filter(type)` → `scan`(키별 접기)으로 만든 `BehaviorSubject`라 늦게 로드된 모듈도 구독 즉시 누적 값을 받습니다. 로그아웃·세션 만료·로그인·구역 전환 때 셸이 `resetLive()`로 모든 슬라이스의 누적 상태와 연결 상태를 비웁니다. 같은 탭에서 열람자로 다시 로그인해도 이전 세션의 케이스·결정·좌석 ID가 남지 않습니다.
+- **탐색과 라이브 재조회의 경합**: 탐색 렌더가 진행 중일 때 라이브 재조회가 그 렌더를 대체하면, 대체한 렌더가 탐색의 전환 모션(`depth-down`, `lateral-*`)을 이어받습니다.
 - **조용한 재조회**: 화면별 관련 이벤트(예: 수신함은 `decision|pact|artifact`, 케이스는 `case|hill|cell|gate|evidence|decision|pact`; `decision.*`는 배지 때문에 모든 화면)만 `auditTime(250)`으로 묶어 한 번만 `silent refresh`합니다. 반출 승인은 결정 해소 뒤 공개본을 게시하므로 수신함은 `artifact.*`도 관련 이벤트로 봅니다.
 - **제자리 갱신**: 수신함은 `decision.resolved`를 받으면 `data-decision-id` 카드를 즉시 제거하고, 케이스 화면은 `hill.moved`·`gate.evaluated`·`cell.completed`·`case.*`를 받으면 `data-case-id` 카드·칩에 `data-live="updated"` 표식을 붙입니다. 화면을 다시 그릴 때마다 이전 구독을 해제합니다.
 - **연결 상태**: `__nerv_stream_status`를 상태줄과 연동하고, `resyncing`·`offline` 동안 기존 화면을 지우지 않습니다.
@@ -186,8 +188,8 @@ flowchart LR
 #### 3.3.6 데모와 검증
 
 - **정적 데모**(`demo-mock.js`): 가짜 티켓 발급과 가짜 `WebSocket`(같은 구역 규칙)을 제공하고, 7초마다 CASE-21·CASE-09 진행과 대의원 회복을 발행하는 **시뮬레이터**(`window.__nervDemoTick`)로 실시간 관제를 보여 줍니다. 사용자 결정·질의·보관함 정리도 실제 원장 이벤트 이름으로 발행합니다.
-- **서버 테스트**(`stream_test.go`): 다른 작성자의 케이스 원장 변경 실시간 수신과 자유 텍스트 제외, 연결 후 생긴 케이스 감지, open 구독자의 secure·`decision.*` 차단, `Origin` 누락·타 출처·재사용·만료·누락 티켓 거부, `resume` 재전송과 `stream.resync`.
-- **브라우저 회귀**(`console.cjs`): CLI가 다른 프로세스에서 케이스 원장에 결정을 기록하면 새로고침 없이 화면에 나타난다, 콘솔이 `/api/events` 요청을 하지 않는다, open 열람자 프레임에 secure 케이스·`decision.*`가 없다.
+- **서버 테스트**(`stream_test.go`): 다른 작성자의 케이스 원장 변경 실시간 수신과 자유 텍스트 제외, 연결 후 생긴 케이스 감지, open 구독자의 secure·`decision.*` 차단, `Origin` 누락·타 출처·재사용·만료·누락 티켓 거부, `resume` 재전송과 `stream.resync`, open 케이스 안 secure 태스크 이벤트 차단, 4KB를 넘는 `resume` 거부와 빈 `resume` 복구.
+- **브라우저 회귀**(`console.cjs`): CLI가 다른 프로세스에서 케이스 원장에 결정을 기록하면 새로고침 없이 화면에 나타난다, 콘솔이 `/api/events` 요청을 하지 않는다, open 열람자 프레임에 secure 케이스·`decision.*`가 없다, 같은 탭에서 로그아웃 후 열람자로 다시 로그인하면 슬라이스에 이전 secure ID가 없다, 탐색 전환 모션이 라이브 재조회에 묻히지 않는다.
 - **남은 목표**: `resync` 시 해당 슬라이스만 재스냅샷, 재조회 없이 슬라이스만으로 화면 렌더, 에이전트·좌석 화면의 제자리 갱신, 브라우저 수준 서버 재시작 `resume` 회귀, `/api/events` 제거.
 
 #### 3.3.7 서버 주도 메뉴 (`/api/menus`)

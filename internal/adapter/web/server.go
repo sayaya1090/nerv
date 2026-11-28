@@ -465,20 +465,12 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			for _, ev := range evs {
 				switch ev.Type {
 				case ledger.PactDrafted, ledger.PactRevised:
-					var pw struct {
-						PactID string     `json:"pact_id"`
-						Pact   *pact.Pact `json:"pact"`
+					pid, p := pactFromLedgerEvent(ev)
+					if pid != "" {
+						latestPactID = pid
 					}
-					if json.Unmarshal(ev.Data, &pw) == nil {
-						if pw.PactID != "" {
-							latestPactID = pw.PactID
-						}
-						if pw.Pact != nil && len(pw.Pact.Tasks) > 0 {
-							rawPact = pw.Pact
-							if rawPact.PactID != "" {
-								latestPactID = rawPact.PactID
-							}
-						}
+					if p != nil {
+						rawPact = p
 					}
 				case ledger.GateEvaluated:
 					var gp struct {
@@ -600,9 +592,10 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if z == zone.Open {
+			openTasks := openVisibleTaskIDs(rawPact) // same rule as the /api/stream filter
 			var openGates []taskGateSummary
 			for _, gt := range gateTasks {
-				if visibleTaskSet[gt.TaskID] {
+				if openTasks[gt.TaskID] {
 					openGates = append(openGates, gt)
 				}
 			}
@@ -1019,6 +1012,37 @@ type loadedCaseForMatrix struct {
 	Case    *caseflow.Case
 	RawPact *pact.Pact
 	ByGate  map[string]matrixGateStatus
+}
+
+// pactFromLedgerEvent decodes a pact.drafted / pact.revised payload. A Pact without tasks keeps the previous one.
+func pactFromLedgerEvent(ev ledger.Event) (string, *pact.Pact) {
+	var pw struct {
+		PactID string     `json:"pact_id"`
+		Pact   *pact.Pact `json:"pact"`
+	}
+	if json.Unmarshal(ev.Data, &pw) != nil {
+		return "", nil
+	}
+	pid := pw.PactID
+	if pw.Pact == nil || len(pw.Pact.Tasks) == 0 {
+		return pid, nil
+	}
+	if pw.Pact.PactID != "" {
+		pid = pw.Pact.PactID
+	}
+	return pid, pw.Pact
+}
+
+// openVisibleTaskIDs is the single task-visibility rule for open viewers, shared by GET /api/cases and /api/stream:
+// a task is visible only if projectPactForZone keeps it in the open projection of the latest Pact.
+func openVisibleTaskIDs(raw *pact.Pact) map[string]bool {
+	out := map[string]bool{}
+	if proj := projectPactForZone(raw, zone.Open); proj != nil {
+		for _, t := range proj.Tasks {
+			out[t.TaskID] = true
+		}
+	}
+	return out
 }
 
 // projectPactForZone is the single zone-projection chokepoint whenever a persisted Pact is read for web views:
