@@ -102,6 +102,12 @@ type DeclassifyApproval struct {
 // ProvisionSeat validates N:1 Archetype bounds, EndpointProfile Zone safety, and ToolPresets,
 // appends seat.provisioned to the target Zone's global ledger, and initializes an empty RoleDossier.
 func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zone.EndpointProfile) error {
+	if err := s.checkZoneAllowedByTier(seat.Zone); err != nil {
+		return err
+	}
+	if err := s.checkZoneAllowedByTier(ep.Zone); err != nil {
+		return err
+	}
 	if err := archetype.ValidateSeat(seat, ep); err != nil {
 		return err
 	}
@@ -379,7 +385,7 @@ func (s *Service) hasDeclassifiedReceipt(ctx context.Context, declassID string) 
 // cross-zone, decision-gated, or non-reversible Pacts MUST call RatifyPactWithDecision with a resolved pact_ratify decision!
 func (s *Service) RatifyPact(ctx context.Context, p pact.Pact, approvedBy string) (string, error) {
 	if !isEligibleForLoop1Auto(p) {
-		return "", fmt.Errorf("%w: pact %q has external decisions, open-zone tasks, or non-reversible changes", ErrRatifyDecisionRequired, p.PactID)
+		return "", fmt.Errorf("%w: pact %q has external decisions, open-zone tasks, allow_protected_paths, or non-reversible changes", ErrRatifyDecisionRequired, p.PactID)
 	}
 	return s.recordRatifiedPact(ctx, p, approvedBy, "auto_loop1")
 }
@@ -393,17 +399,29 @@ func (s *Service) RequestPactRatification(ctx context.Context, p pact.Pact, deci
 	if err != nil {
 		return err
 	}
+	riskTier := caseflow.DefaultRiskTier(caseflow.KindPactRatify)
+	evidence := []string{fmt.Sprintf("pact_sha256: %s", digest)}
+	var protTasks []string
+	for _, t := range p.Tasks {
+		if t.AllowProtectedPaths {
+			protTasks = append(protTasks, t.TaskID)
+		}
+	}
+	if len(protTasks) > 0 {
+		riskTier = caseflow.RiskHigh
+		evidence = append(evidence, fmt.Sprintf("보호 경로 쓰기 예외(allow_protected_paths) 포함 태스크: %s — 에이전트 설정·훅 파일 변경 허용 여부 확인 필수", strings.Join(protTasks, ", ")))
+	}
 	dec := caseflow.DecisionItem{
 		DecisionID:       decisionID,
 		RefID:            p.PactID,
 		TargetSHA256:     digest,
 		CaseID:           p.CaseID,
 		Kind:             caseflow.KindPactRatify,
-		RiskTier:         caseflow.DefaultRiskTier(caseflow.KindPactRatify),
+		RiskTier:         riskTier,
 		BlockingCase:     true,
 		Headline:         fmt.Sprintf("헌장 %s (rev %d) 비준 요청", p.PactID, p.Revision),
 		BlockingImpact:   "비준 전까지 내리막 Cell 실행 대기",
-		TriedAndEvidence: []string{fmt.Sprintf("pact_sha256: %s", digest)},
+		TriedAndEvidence: evidence,
 		Options: []caseflow.DecisionOption{
 			{OptionID: "approve_pact", Label: "(권장) 헌장 비준 및 실행 승인", ExpectedOutcome: "내리막 격리 실행 시작", Risk: p.OutcomeForecast.Rollback},
 			{OptionID: "reject_pact", Label: "헌장 반려 (범위·제약 재수정)", ExpectedOutcome: "원인 분석 단계로 복귀", Risk: "실행 지연"},
@@ -485,7 +503,7 @@ func isEligibleForLoop1Auto(p pact.Pact) bool {
 		return false
 	}
 	for _, t := range p.Tasks {
-		if t.Zone != zone.Secure {
+		if t.Zone != zone.Secure || t.AllowProtectedPaths {
 			return false
 		}
 	}
@@ -636,7 +654,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		}
 	}
 
-	checkpoints := s.loadTaskCheckpoints(ctx, p.CaseID, digest)
+	checkpoints := s.loadTaskCheckpoints(ctx, c, digest)
 
 	var stateMu sync.Mutex
 	localScratchBlobs := make(map[string][]byte)
@@ -682,8 +700,42 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		repoID := effectiveTaskRepoID(task, seat)
 
 		// 0. Idempotent Checkpoint Resume: if this exact (pact_sha256, task_id) already passed its Gate
-		//    in an earlier interrupted run, restore its outputs/commit SHA without re-running the Delegate!
+		//    in an earlier interrupted run (or had a verify_quorum=2 split verdict explicitly accepted via
+		//    `accept_task_output`), restore its outputs/commit SHA without re-running the Delegate!
 		if ckpt, ok := checkpoints[task.TaskID]; ok {
+			if !ckpt.AlreadyPassedInLedger && ckpt.ContestDecisionID != "" {
+				if err := s.appendHillMove(runCtx, p.CaseID, p.Zone, caseflow.CellRunning, caseflow.GateChecking, "contest accepted "+task.TaskID); err != nil {
+					return waveTaskOutcome{}, err
+				}
+				accPayload := map[string]any{
+					"receipt_id":            fmt.Sprintf("gate_%s_%s_contest_%x", p.CaseID, task.TaskID, time.Now().UTC().UnixNano()),
+					"pact_sha256":           digest,
+					"scope":                 "task",
+					"task_id":               task.TaskID,
+					"repo_id":               ckpt.RepoID,
+					"base_sha":              ckpt.BaseSHA,
+					"head_sha":              ckpt.HeadSHA,
+					"untainted_via":         ckpt.UntaintedVia,
+					"passed":                true,
+					"reason":                "contest_accepted",
+					"contest_decision_id":   ckpt.ContestDecisionID,
+					"runner_results":        ckpt.RunnerResults,
+					"producer_delegate":     ckpt.ProducerDelegate,
+					"producer_model_family": ckpt.ProducerModelFamily,
+					"verifier_delegate":     ckpt.VerifierDelegate,
+					"verifier_model_family": ckpt.VerifierModelFamily,
+					"local_outputs":         ckpt.LocalOutputs,
+					"local_provenance":      ckpt.LocalProvenance,
+					"pending_publishes":     ckpt.PendingPublishes,
+				}
+				accBytes, _ := json.Marshal(accPayload)
+				if _, err := s.store.AppendCase(runCtx, p.CaseID, ledger.Event{
+					Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone,
+					Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: accBytes,
+				}); err != nil {
+					return waveTaskOutcome{}, err
+				}
+			}
 			out := waveTaskOutcome{
 				task:       task,
 				resumed:    true,
@@ -997,9 +1049,11 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				}
 			}
 
-			var verOut port.RunOutput
+			var verOut, verOut2 port.RunOutput
+			var verDel2 port.DelegateAdapter
+			var ver1Passed, ver2Passed bool
 			verifierPassed := false
-			var splitContestErr error
+			isQuorumSplit := false
 			if allRunnersPassed {
 				verOut, err = verDel.Verify(runCtx, port.VerifyRequest{
 					RunID:          runID + "-verify",
@@ -1008,9 +1062,10 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 					SchemaPath:     verdictSchemaPath,
 					Prompt:         fmt.Sprintf("Verify task %s output and runner logs", task.TaskID),
 				})
-				ver1Passed := err == nil && verOut.Verdict != nil && verOut.Verdict.Passed
+				ver1Passed = err == nil && verOut.Verdict != nil && verOut.Verdict.Passed
 				if task.VerifyQuorum == 2 {
-					verDel2, err2 := s.selectSecondVerifier(prodDel, verDel)
+					var err2 error
+					verDel2, err2 = s.selectSecondVerifier(prodDel, verDel)
 					if err2 != nil {
 						_ = s.cells.Cleanup(runCtx, verifyCell)
 						_ = s.cells.Cleanup(runCtx, workCell)
@@ -1022,7 +1077,8 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 						_ = s.cells.Cleanup(runCtx, workCell)
 						return waveTaskOutcome{}, vc2Err
 					}
-					verOut2, v2Err := verDel2.Verify(runCtx, port.VerifyRequest{
+					var v2Err error
+					verOut2, v2Err = verDel2.Verify(runCtx, port.VerifyRequest{
 						RunID:          runID + "-verify2",
 						VerifyCellPath: verifyCell2.Path,
 						Zone:           task.Zone,
@@ -1030,25 +1086,21 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 						Prompt:         fmt.Sprintf("Verify task %s output and runner logs (quorum reviewer 2)", task.TaskID),
 					})
 					_ = s.cells.Cleanup(runCtx, verifyCell2)
-					ver2Passed := v2Err == nil && verOut2.Verdict != nil && verOut2.Verdict.Passed
+					ver2Passed = v2Err == nil && verOut2.Verdict != nil && verOut2.Verdict.Passed
 					if ver1Passed && ver2Passed {
 						verifierPassed = true
 					} else if ver1Passed != ver2Passed {
-						splitContestErr = s.escalateVerifySplitContest(runCtx, p, task, verDel, verOut, ver1Passed, verDel2, verOut2, ver2Passed)
+						isQuorumSplit = true
 					}
 				} else if ver1Passed {
 					verifierPassed = true
 				}
 			}
 			_ = s.cells.Cleanup(runCtx, verifyCell)
-			if splitContestErr != nil {
-				_ = s.cells.Cleanup(runCtx, workCell)
-				return waveTaskOutcome{}, splitContestErr
-			}
 
 			receiptID := fmt.Sprintf("gate_%s_%s_%x", p.CaseID, task.TaskID, time.Now().UTC().UnixNano())
 			var untaintedVia string
-			if allRunnersPassed && verifierPassed && task.Mode == pact.ModeConsultExtractOnly && hasStrictExtractRunner(task) {
+			if allRunnersPassed && (verifierPassed || isQuorumSplit) && task.Mode == pact.ModeConsultExtractOnly && hasStrictExtractRunner(task) {
 				untaintedVia = zone.UntaintStrictExtractPrefix + receiptID
 			}
 
@@ -1069,7 +1121,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				untainted:    make(map[string]string),
 			}
 
-			if allRunnersPassed && verifierPassed {
+			if allRunnersPassed && (verifierPassed || isQuorumSplit) {
 				stateMu.Lock()
 				combinedLineage := combineLineage(task.HubInputs, task.LocalInputs, localProvenance, untaintedOutputs)
 				stateMu.Unlock()
@@ -1083,6 +1135,10 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 						out.untainted[locOut] = untaintedVia
 					}
 					out.localProv[locOut] = combinedLineage
+				}
+				recVerDel := verDel
+				if isQuorumSplit && ver2Passed && verDel2 != nil {
+					recVerDel = verDel2
 				}
 				for _, pubURI := range task.PublishArtifacts {
 					baseURI, ver := parseArtifactVersion(pubURI)
@@ -1109,12 +1165,73 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 							RunnersPassed:       passedNames,
 							ProducerDelegate:    prodDel.Name(),
 							ProducerModelFamily: prodDel.ModelFamily(),
-							VerifierDelegate:    verDel.Name(),
-							VerifierModelFamily: verDel.ModelFamily(),
+							VerifierDelegate:    recVerDel.Name(),
+							VerifierModelFamily: recVerDel.ModelFamily(),
 							SameModelVerified:   sameModel,
 						},
 					})
 				}
+			}
+
+			if isQuorumSplit {
+				decID := fmt.Sprintf("dec_contest_%s_%s", p.CaseID, task.TaskID)
+				if _, exists := c.Decisions[decID]; exists {
+					for seq := 2; ; seq++ {
+						cand := fmt.Sprintf("dec_contest_%s_%s_%d", p.CaseID, task.TaskID, seq)
+						if _, taken := c.Decisions[cand]; !taken {
+							decID = cand
+							break
+						}
+					}
+				}
+				candSHA := computeCandidateOutputSHA256(digest, task.TaskID, workCell, out.localBlobs, out.publishes)
+				cellBytes, _ := json.Marshal(map[string]any{
+					"task_id":       task.TaskID,
+					"seat":          task.Seat,
+					"task_class":    task.TaskClass,
+					"mode":          task.Mode,
+					"delegate":      prodDel.Name(),
+					"model_family":  prodDel.ModelFamily(),
+					"duration_ms":   runOut.DurationMS,
+					"tokens_used":   runOut.TokensUsed,
+					"untainted_via": untaintedVia,
+					"interrupted":   false,
+				})
+				splitGateBytes, _ := json.Marshal(map[string]any{
+					"receipt_id":                   receiptID,
+					"pact_sha256":                  digest,
+					"scope":                        "task",
+					"task_id":                      task.TaskID,
+					"repo_id":                      workCell.RepoID,
+					"base_sha":                     workCell.BaseSHA,
+					"head_sha":                     workCell.HeadSHA,
+					"untainted_via":                untaintedVia,
+					"passed":                       false,
+					"reason":                       "verify_quorum_split",
+					"contest_decision_id":          decID,
+					"candidate_sha256":             candSHA,
+					"runner_results":               runnerRes,
+					"producer_delegate":            prodDel.Name(),
+					"producer_model_family":        prodDel.ModelFamily(),
+					"verifier_delegate":            verDel.Name(),
+					"verifier_model_family":        verDel.ModelFamily(),
+					"second_verifier_delegate":     verDel2.Name(),
+					"second_verifier_model_family": verDel2.ModelFamily(),
+					"same_model_verified":          sameModel,
+					"local_outputs":                out.localBlobs,
+					"local_provenance":             out.localProv,
+					"pending_publishes":            out.publishes,
+				})
+				if _, err := s.store.AppendCase(runCtx, p.CaseID,
+					ledger.Event{Type: ledger.CellCompleted, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "seat", ID: task.Seat}, Data: cellBytes},
+					ledger.Event{Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: splitGateBytes},
+				); err != nil {
+					_ = s.cells.Cleanup(runCtx, workCell)
+					return waveTaskOutcome{}, err
+				}
+				splitErr := s.escalateVerifySplitContest(runCtx, p, task, decID, candSHA, verDel, verOut, ver1Passed, verDel2, verOut2, ver2Passed)
+				_ = s.cells.Cleanup(runCtx, workCell)
+				return waveTaskOutcome{}, splitErr
 			}
 
 			cellBytes, _ := json.Marshal(map[string]any{
@@ -1607,18 +1724,28 @@ func sanitizeArtifactFilename(uri string) string {
 }
 
 type taskCheckpoint struct {
-	TaskID           string
-	RepoID           string
-	BaseSHA          string
-	HeadSHA          string
-	UntaintedVia     string
-	LocalOutputs     map[string][]byte
-	LocalProvenance  map[string][]string
-	PendingPublishes []port.ArtifactRecord
+	TaskID                string
+	RepoID                string
+	BaseSHA               string
+	HeadSHA               string
+	UntaintedVia          string
+	LocalOutputs          map[string][]byte
+	LocalProvenance       map[string][]string
+	PendingPublishes      []port.ArtifactRecord
+	AlreadyPassedInLedger bool
+	ContestDecisionID     string
+	RunnerResults         []port.RunnerResult
+	ProducerDelegate      string
+	ProducerModelFamily   string
+	VerifierDelegate      string
+	VerifierModelFamily   string
 }
 
-func (s *Service) loadTaskCheckpoints(ctx context.Context, caseID, pactDigest string) map[string]taskCheckpoint {
-	evs, err := s.store.ReadCase(ctx, caseID, 0)
+func (s *Service) loadTaskCheckpoints(ctx context.Context, c *caseflow.Case, pactDigest string) map[string]taskCheckpoint {
+	if c == nil {
+		return nil
+	}
+	evs, err := s.store.ReadCase(ctx, c.ID, 0)
 	if err != nil {
 		return nil
 	}
@@ -1628,35 +1755,91 @@ func (s *Service) loadTaskCheckpoints(ctx context.Context, caseID, pactDigest st
 			continue
 		}
 		var payload struct {
-			PactSHA256       string                `json:"pact_sha256"`
-			Scope            string                `json:"scope"`
-			TaskID           string                `json:"task_id"`
-			RepoID           string                `json:"repo_id"`
-			BaseSHA          string                `json:"base_sha"`
-			HeadSHA          string                `json:"head_sha"`
-			UntaintedVia     string                `json:"untainted_via"`
-			Passed           bool                  `json:"passed"`
-			LocalOutputs     map[string][]byte     `json:"local_outputs"`
-			LocalProvenance  map[string][]string   `json:"local_provenance"`
-			PendingPublishes []port.ArtifactRecord `json:"pending_publishes"`
+			PactSHA256          string                `json:"pact_sha256"`
+			Scope               string                `json:"scope"`
+			TaskID              string                `json:"task_id"`
+			RepoID              string                `json:"repo_id"`
+			BaseSHA             string                `json:"base_sha"`
+			HeadSHA             string                `json:"head_sha"`
+			UntaintedVia        string                `json:"untainted_via"`
+			Passed              bool                  `json:"passed"`
+			Reason              string                `json:"reason"`
+			ContestDecisionID   string                `json:"contest_decision_id"`
+			CandidateSHA256     string                `json:"candidate_sha256"`
+			RunnerResults       []port.RunnerResult   `json:"runner_results"`
+			ProducerDelegate    string                `json:"producer_delegate"`
+			ProducerModelFamily string                `json:"producer_model_family"`
+			VerifierDelegate    string                `json:"verifier_delegate"`
+			VerifierModelFamily string                `json:"verifier_model_family"`
+			LocalOutputs        map[string][]byte     `json:"local_outputs"`
+			LocalProvenance     map[string][]string   `json:"local_provenance"`
+			PendingPublishes    []port.ArtifactRecord `json:"pending_publishes"`
 		}
 		if json.Unmarshal(ev.Data, &payload) != nil {
 			continue
 		}
-		if payload.Scope == "task" && payload.Passed && payload.PactSHA256 == pactDigest && payload.TaskID != "" {
+		if payload.Scope != "task" || payload.PactSHA256 != pactDigest || payload.TaskID == "" {
+			continue
+		}
+		if payload.Passed {
 			out[payload.TaskID] = taskCheckpoint{
-				TaskID:           payload.TaskID,
-				RepoID:           payload.RepoID,
-				BaseSHA:          payload.BaseSHA,
-				HeadSHA:          payload.HeadSHA,
-				UntaintedVia:     payload.UntaintedVia,
-				LocalOutputs:     payload.LocalOutputs,
-				LocalProvenance:  payload.LocalProvenance,
-				PendingPublishes: payload.PendingPublishes,
+				TaskID:                payload.TaskID,
+				RepoID:                payload.RepoID,
+				BaseSHA:               payload.BaseSHA,
+				HeadSHA:               payload.HeadSHA,
+				UntaintedVia:          payload.UntaintedVia,
+				LocalOutputs:          payload.LocalOutputs,
+				LocalProvenance:       payload.LocalProvenance,
+				PendingPublishes:      payload.PendingPublishes,
+				AlreadyPassedInLedger: true,
+			}
+			continue
+		}
+		if payload.Reason == "verify_quorum_split" && payload.ContestDecisionID != "" {
+			dec, exists := c.Decisions[payload.ContestDecisionID]
+			if exists && dec.Resolved && dec.SelectedOption == "accept_task_output" &&
+				(dec.TargetSHA256 == "" || dec.TargetSHA256 == payload.CandidateSHA256) {
+				out[payload.TaskID] = taskCheckpoint{
+					TaskID:                payload.TaskID,
+					RepoID:                payload.RepoID,
+					BaseSHA:               payload.BaseSHA,
+					HeadSHA:               payload.HeadSHA,
+					UntaintedVia:          payload.UntaintedVia,
+					LocalOutputs:          payload.LocalOutputs,
+					LocalProvenance:       payload.LocalProvenance,
+					PendingPublishes:      payload.PendingPublishes,
+					AlreadyPassedInLedger: false,
+					ContestDecisionID:     payload.ContestDecisionID,
+					RunnerResults:         payload.RunnerResults,
+					ProducerDelegate:      payload.ProducerDelegate,
+					ProducerModelFamily:   payload.ProducerModelFamily,
+					VerifierDelegate:      payload.VerifierDelegate,
+					VerifierModelFamily:   payload.VerifierModelFamily,
+				}
 			}
 		}
 	}
 	return out
+}
+
+func computeCandidateOutputSHA256(pactDigest, taskID string, wc port.Cell, blobs map[string][]byte, publishes []port.ArtifactRecord) string {
+	if wc.HeadSHA != "" && len(blobs) == 0 && len(publishes) == 0 {
+		return wc.HeadSHA
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "pact:%s\ntask:%s\nrepo:%s\nbase:%s\nhead:%s\n", pactDigest, taskID, wc.RepoID, wc.BaseSHA, wc.HeadSHA)
+	keys := make([]string, 0, len(blobs))
+	for k := range blobs {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		fmt.Fprintf(h, "blob:%s:%s\n", k, sha256Hex(blobs[k]))
+	}
+	for _, pub := range publishes {
+		fmt.Fprintf(h, "pub:%s@v%d:%s\n", pub.ArtifactURI, pub.Version, pub.SHA256)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func (s *Service) pickCrossModelVerifier(ctx context.Context, z zone.Zone, producerFamily string) (port.DelegateAdapter, bool) {
@@ -1963,6 +2146,8 @@ func (s *Service) escalateVerifySplitContest(
 	ctx context.Context,
 	p pact.Pact,
 	task pact.Task,
+	decID string,
+	candidateSHA256 string,
 	v1 port.DelegateAdapter, out1 port.RunOutput, pass1 bool,
 	v2 port.DelegateAdapter, out2 port.RunOutput, pass2 bool,
 ) error {
@@ -1974,8 +2159,9 @@ func (s *Service) escalateVerifySplitContest(
 		sum2 = out2.Verdict.Summary
 	}
 	dec := caseflow.DecisionItem{
-		DecisionID:     fmt.Sprintf("dec_contest_%s_%s", p.CaseID, task.TaskID),
+		DecisionID:     decID,
 		RefID:          task.TaskID,
+		TargetSHA256:   candidateSHA256,
 		CaseID:         p.CaseID,
 		Kind:           caseflow.KindContest,
 		RiskTier:       caseflow.DefaultRiskTier(caseflow.KindContest),

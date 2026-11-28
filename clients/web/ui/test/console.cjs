@@ -83,6 +83,20 @@ async function run() {
     await manager.locator('details.evidence-gate summary').click();
     assert.equal((await minted).status(), 200);
     await manager.locator('md-filled-button:not([disabled])').filter({hasText:'(권장) 공개본 허브 게시 승인'}).waitFor();
+
+    // Simulate server-side token expiry/consumption: resolving with the stale token returns 400,
+    // which MUST automatically clear the cached token, reset details.evidence-gate, and allow re-minting!
+    writeFileSync(join(state, 'evidence-tokens.json'), '{}');
+    await approveBtn.click();
+    const expiredAttempt = manager.waitForResponse(r => r.url().endsWith('/api/decisions/resolve'));
+    await manager.locator('#apply').click();
+    assert.equal((await expiredAttempt).status(), 400);
+    await manager.locator('md-filled-button[disabled]').filter({hasText:'(권장) 공개본 허브 게시 승인'}).waitFor();
+    const reminted = manager.waitForResponse(r => r.url().endsWith('/api/decisions/evidence'));
+    await manager.locator('details.evidence-gate summary').click();
+    assert.equal((await reminted).status(), 200);
+    await manager.locator('md-filled-button:not([disabled])').filter({hasText:'(권장) 공개본 허브 게시 승인'}).waitFor();
+
     await approveBtn.click();
     // A file in place of the destination directory interrupts the first Hub write.
     const openRoot=join(state,'hub','open');

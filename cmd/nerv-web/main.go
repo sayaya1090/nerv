@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
@@ -44,8 +45,17 @@ func main() {
 		os.Exit(1)
 	}
 	svc := app.NewService(st, declass.New())
-	if cfg, cErr := config.Load("nerv.toml"); cErr == nil {
-		svc.WithEndpoints(cfg.AllEndpoints())
+	cfgPath := strings.TrimSpace(os.Getenv("NERV_CONFIG"))
+	if cfgPath == "" {
+		cfgPath = "nerv.toml"
+	}
+	if _, statErr := os.Stat(cfgPath); statErr == nil {
+		cfg, cErr := config.Load(cfgPath)
+		if cErr != nil {
+			fmt.Fprintf(os.Stderr, "nerv-web: load %s: %v\n", cfgPath, cErr)
+			os.Exit(1)
+		}
+		svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
 	}
 
 	srv, err := web.NewServer(svc, st, web.Config{

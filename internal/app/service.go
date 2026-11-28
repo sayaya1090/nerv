@@ -38,7 +38,10 @@ func DefaultRunnerAllowlist() map[string]bool {
 	}
 }
 
-var ErrEvidenceTokenRequired = errors.New("high-risk decision approval requires a valid server-issued one-time evidence_token")
+var (
+	ErrEvidenceTokenRequired = errors.New("high-risk decision approval requires a valid server-issued one-time evidence_token")
+	ErrTierForbidsOpenZone   = errors.New("open zone is forbidden under declared deployment_tier")
+)
 
 // EvidenceInspectionReceipt is returned when an operator explicitly inspects a decision's verification evidence,
 // minting a single-use token bound to the card's immutable EvidenceDigest.
@@ -71,6 +74,7 @@ type storedEvidenceToken struct {
 type Service struct {
 	store             port.LedgerStore
 	stateRoot         string
+	deploymentTier    string
 	declass           port.Declassifier
 	cells             port.CellProvider
 	runners           port.RunnerExecutor
@@ -125,6 +129,23 @@ func (s *Service) WithEndpoints(eps []zone.EndpointProfile) *Service {
 	return s
 }
 
+// WithDeploymentTier enforces operator-declared deployment_tier zone constraints
+// (forbidding open-zone Seats, routing switches, and Cases under airgapped or vpc-private).
+func (s *Service) WithDeploymentTier(tier string) *Service {
+	s.deploymentTier = strings.TrimSpace(tier)
+	return s
+}
+
+func (s *Service) checkZoneAllowedByTier(z zone.Zone) error {
+	switch s.deploymentTier {
+	case "airgapped", "vpc-private":
+		if z == zone.Open {
+			return fmt.Errorf("%w (%s)", ErrTierForbidsOpenZone, s.deploymentTier)
+		}
+	}
+	return nil
+}
+
 // Artifacts returns the bound ArtifactStore port.
 func (s *Service) Artifacts() port.ArtifactStore {
 	return s.artifacts
@@ -162,6 +183,9 @@ type decisionResolvedPayload struct {
 
 // OpenCase creates a new Case, admits it to Uphill Investigating, and records facts to the case ledger.
 func (s *Service) OpenCase(ctx context.Context, id, goal string, z zone.Zone, maxMinutes int, maxCostUSD float64) (*caseflow.Case, error) {
+	if err := s.checkZoneAllowedByTier(z); err != nil {
+		return nil, err
+	}
 	c, err := caseflow.New(id, goal, z, maxMinutes, maxCostUSD)
 	if err != nil {
 		return nil, err
@@ -319,13 +343,11 @@ func (s *Service) InspectDecisionEvidence(ctx context.Context, caseID, decisionI
 		ExpiresAtUnix:  now.Add(2 * time.Hour).Unix(),
 	}
 
-	s.evidenceMu.Lock()
-	tokens := s.loadEvidenceTokensLocked(now.Unix())
-	tokens[tokenHash] = entry
-	saveErr := s.saveEvidenceTokensLocked(tokens)
-	s.evidenceMu.Unlock()
-	if saveErr != nil {
-		return EvidenceInspectionReceipt{}, saveErr
+	if err := s.mutateEvidenceTokens(now.Unix(), func(tokens map[string]storedEvidenceToken) error {
+		tokens[tokenHash] = entry
+		return nil
+	}); err != nil {
+		return EvidenceInspectionReceipt{}, err
 	}
 
 	return EvidenceInspectionReceipt{
@@ -418,68 +440,96 @@ func (s *Service) consumeEvidenceToken(caseID, decisionID, expectedDigest, rawTo
 	tokenHash := sha256Hex([]byte(tok))
 	nowUnix := time.Now().Unix()
 
-	s.evidenceMu.Lock()
-	defer s.evidenceMu.Unlock()
-	tokens := s.loadEvidenceTokensLocked(nowUnix)
-	entry, ok := tokens[tokenHash]
-	if !ok || entry.Consumed || entry.ExpiresAtUnix < nowUnix ||
-		entry.CaseID != caseID || entry.DecisionID != decisionID || entry.EvidenceDigest != expectedDigest {
-		return "", ErrEvidenceTokenRequired
-	}
-	entry.Consumed = true
-	tokens[tokenHash] = entry
-	if err := s.saveEvidenceTokensLocked(tokens); err != nil {
+	if err := s.mutateEvidenceTokens(nowUnix, func(tokens map[string]storedEvidenceToken) error {
+		entry, ok := tokens[tokenHash]
+		if !ok || entry.Consumed || entry.ExpiresAtUnix < nowUnix ||
+			entry.CaseID != caseID || entry.DecisionID != decisionID || entry.EvidenceDigest != expectedDigest {
+			return ErrEvidenceTokenRequired
+		}
+		entry.Consumed = true
+		tokens[tokenHash] = entry
+		return nil
+	}); err != nil {
 		return "", err
 	}
 	return tokenHash, nil
 }
 
-func (s *Service) loadEvidenceTokensLocked(nowUnix int64) map[string]storedEvidenceToken {
-	merged := make(map[string]storedEvidenceToken, len(s.memEvidenceTokens))
-	for k, v := range s.memEvidenceTokens {
-		if v.ExpiresAtUnix >= nowUnix {
-			merged[k] = v
-		}
-	}
-	if s.stateRoot != "" {
-		path := filepath.Join(s.stateRoot, "evidence-tokens.json")
-		if raw, err := os.ReadFile(path); err == nil {
-			var onDisk map[string]storedEvidenceToken
-			if json.Unmarshal(raw, &onDisk) == nil {
-				for k, v := range onDisk {
-					if v.ExpiresAtUnix < nowUnix {
-						continue
-					}
-					if prev, exists := merged[k]; exists && prev.Consumed {
-						v.Consumed = true
-					}
-					merged[k] = v
-				}
+// mutateEvidenceTokens serializes read -> validate/mint/consume -> atomic write+rename across BOTH
+// goroutines (`s.evidenceMu`) AND OS processes (`nerv-web` vs `nerv decide`, via `syscall.Flock` on
+// `<stateRoot>/evidence-tokens.json.lock`), reading authoritative disk state inside the exclusive lock
+// so concurrent processes can neither double-consume a single-use token nor clobber each other's mints.
+func (s *Service) mutateEvidenceTokens(nowUnix int64, fn func(tokens map[string]storedEvidenceToken) error) error {
+	s.evidenceMu.Lock()
+	defer s.evidenceMu.Unlock()
+
+	if s.stateRoot == "" {
+		active := make(map[string]storedEvidenceToken, len(s.memEvidenceTokens))
+		for k, v := range s.memEvidenceTokens {
+			if v.ExpiresAtUnix >= nowUnix {
+				active[k] = v
 			}
 		}
-	}
-	s.memEvidenceTokens = merged
-	return merged
-}
-
-func (s *Service) saveEvidenceTokensLocked(tokens map[string]storedEvidenceToken) error {
-	s.memEvidenceTokens = tokens
-	if s.stateRoot == "" {
+		if err := fn(active); err != nil {
+			return err
+		}
+		s.memEvidenceTokens = active
 		return nil
 	}
-	data, err := json.Marshal(tokens)
-	if err != nil {
-		return err
-	}
+
 	if err := os.MkdirAll(s.stateRoot, 0o700); err != nil {
 		return err
 	}
+	lockPath := filepath.Join(s.stateRoot, "evidence-tokens.json.lock")
 	target := filepath.Join(s.stateRoot, "evidence-tokens.json")
-	tmp := target + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, target)
+
+	return withExclusiveFileLock(lockPath, func() error {
+		active := make(map[string]storedEvidenceToken)
+		raw, rErr := os.ReadFile(target)
+		if rErr == nil && len(strings.TrimSpace(string(raw))) > 0 {
+			var onDisk map[string]storedEvidenceToken
+			if uErr := json.Unmarshal(raw, &onDisk); uErr != nil {
+				return fmt.Errorf("corrupt evidence token store %s: %w", target, uErr)
+			}
+			for k, v := range onDisk {
+				if v.ExpiresAtUnix >= nowUnix {
+					active[k] = v
+				}
+			}
+		} else if rErr != nil && !os.IsNotExist(rErr) {
+			return rErr
+		}
+
+		if err := fn(active); err != nil {
+			return err
+		}
+
+		data, mErr := json.Marshal(active)
+		if mErr != nil {
+			return mErr
+		}
+		tmp := target + ".tmp"
+		tf, oErr := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if oErr != nil {
+			return oErr
+		}
+		if _, wErr := tf.Write(data); wErr != nil {
+			_ = tf.Close()
+			return wErr
+		}
+		if sErr := tf.Sync(); sErr != nil {
+			_ = tf.Close()
+			return sErr
+		}
+		if cErr := tf.Close(); cErr != nil {
+			return cErr
+		}
+		if rnErr := os.Rename(tmp, target); rnErr != nil {
+			return rnErr
+		}
+		s.memEvidenceTokens = active
+		return nil
+	})
 }
 
 func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string) error {

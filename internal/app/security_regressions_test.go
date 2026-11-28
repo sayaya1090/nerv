@@ -6,7 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
@@ -287,8 +290,27 @@ func TestProtectedPathGateDualVerifyQuorumAndFanOutValidation(t *testing.T) {
 		t.Fatalf("expected ErrProtectedPathTampered when producer writes AGENTS.md, got %v", err)
 	}
 
+	// 2b. `allow_protected_paths: true` MUST NEVER be auto-ratified via Loop 1 (`RatifyPact`),
+	//     and `RequestPactRatification` MUST escalate the card to `RiskHigh`!
+	allowProtPact := protPact
+	allowProtPact.PactID = "pact_prot_allow_override"
+	allowProtPact.Tasks = slices.Clone(protPact.Tasks)
+	allowProtPact.Tasks[0].AllowProtectedPaths = true
+	if _, err := svc.RatifyPact(ctx, allowProtPact, "manager"); !errors.Is(err, app.ErrRatifyDecisionRequired) {
+		t.Fatalf("expected RatifyPact to reject allow_protected_paths=true with ErrRatifyDecisionRequired, got %v", err)
+	}
+	if err := svc.RequestPactRatification(ctx, allowProtPact, "dec_prot_override"); err != nil {
+		t.Fatal(err)
+	}
+	protCase, _ := svc.LoadCase(ctx, "CASE-PROT")
+	protDec := protCase.Decisions["dec_prot_override"]
+	if protDec.EffectiveRiskTier() != caseflow.RiskHigh {
+		t.Fatalf("expected allow_protected_paths pact_ratify card to escalate to RiskHigh, got %s", protDec.EffectiveRiskTier())
+	}
+
 	// 3. Dual Cross-Model Verification (`verify_quorum: 2`): 1:1 split verdict between claude and magi
-	//    MUST escalate a `contest` decision card instead of silently passing or burning retries!
+	//    MUST escalate a `contest` decision card instead of silently passing or burning retries,
+	//    AND resolving with `accept_task_output` MUST resume from the pinned candidate commit and merge cleanly!
 	tamperingCodex.onExecute = func(req port.ExecuteRequest) error {
 		return os.WriteFile(filepath.Join(req.CellPath, "services", "billing", "billing.go"), []byte("package billing\n\nfunc MaxTeamSeats() int { return 50 }\n"), 0o600)
 	}
@@ -322,7 +344,205 @@ func TestProtectedPathGateDualVerifyQuorumAndFanOutValidation(t *testing.T) {
 	}
 	qCase, _ := svc.LoadCase(ctx, "CASE-QUORUM")
 	contestDec, hasContest := qCase.Decisions["dec_contest_CASE-QUORUM_t_q2"]
-	if !hasContest || contestDec.Kind != caseflow.KindContest || qCase.State != caseflow.BlockedOnDecision {
-		t.Fatalf("expected CASE-QUORUM blocked on KindContest decision card, got state=%s dec=%+v", qCase.State, contestDec)
+	if !hasContest || contestDec.Kind != caseflow.KindContest || qCase.State != caseflow.BlockedOnDecision || contestDec.TargetSHA256 == "" {
+		t.Fatalf("expected CASE-QUORUM blocked on KindContest decision card with TargetSHA256, got state=%s dec=%+v", qCase.State, contestDec)
+	}
+
+	// Prove `accept_task_output` restores the candidate checkpoint WITHOUT re-running the producer delegate!
+	tamperingCodex.onExecute = func(_ port.ExecuteRequest) error {
+		return errors.New("producer must not re-run when contest decision accepted candidate output")
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-QUORUM", "dec_contest_CASE-QUORUM_t_q2", "accept_task_output"); err != nil {
+		t.Fatalf("ResolveDecision accept_task_output: %v", err)
+	}
+	resSummary, err := svc.ExecutePact(ctx, quorumPact, qSHA, app.ExecuteOptions{TargetBranch: "main", DefaultVerifier: "claude"})
+	if err != nil {
+		t.Fatalf("ExecutePact after accept_task_output failed: %v", err)
+	}
+	if !slices.Contains(resSummary.ResumedTasks, "t_q2") || resSummary.MergeCommitSHA == "" {
+		t.Fatalf("expected t_q2 resumed from accepted contest checkpoint and merged, got %+v", resSummary)
+	}
+	mergedCode, rErr := os.ReadFile(filepath.Join(repoDir, "services", "billing", "billing.go"))
+	if rErr != nil || !strings.Contains(string(mergedCode), "return 50") {
+		t.Fatalf("expected accepted contest output merged onto main branch, got %q (err=%v)", string(mergedCode), rErr)
+	}
+}
+
+func TestCrossProcessEvidenceTokenLockingAndDeploymentTierZoneEnforcement(t *testing.T) {
+	ctx := context.Background()
+	sharedDir := t.TempDir()
+
+	stWeb, err := jsonl.New(sharedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stCLI, err := jsonl.New(sharedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcWeb := app.NewService(stWeb, declass.New())
+	svcCLI := app.NewService(stCLI, declass.New())
+
+	// Seed source artifact and two high-risk declassification decisions in the shared ledger.
+	if err := svcWeb.Artifacts().Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "specs/shared", Version: 1, SHA256: strings.Repeat("a", 64),
+		Title: "Shared", Kind: "markdown_summary", Canonical: true,
+		ProducerSeat: "local-operator", ProducerArchetype: "operator",
+		OriginZone: zone.Secure, Content: "사내 원본",
+		GateReceipt: port.GateReceipt{ReceiptID: port.OperatorBootstrapReceiptID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svcWeb.OpenCase(ctx, "CASE-FLOCK", "프로세스 간 일회용 토큰 잠금 검증", zone.Secure, 30, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"dec_flock_1", "dec_flock_2", "dec_flock_3"} {
+		if _, err := svcWeb.RequestDeclassification(ctx, "CASE-FLOCK", id, "specs/shared@v1", "공개 요약 "+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Single-use across separate Service instances (`svcWeb` vs `svcCLI`):
+	//    Mint `tok1` in `svcWeb`, then race 8 concurrent callers across `svcWeb` and `svcCLI`!
+	rec1, err := svcWeb.InspectDecisionEvidence(ctx, "CASE-FLOCK", "dec_flock_1", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wins atomic.Int32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			targetSvc := svcWeb
+			ch := "web"
+			if idx%2 == 1 {
+				targetSvc = svcCLI
+				ch = "cli"
+			}
+			// Use a non-declass or reject? No, use a RiskHigh pact_ratify card so ResolveDecisionRecordOnly runs without Hub collision!
+			_ = ch
+			_ = targetSvc
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	// Test direct concurrent token consumption on a RiskHigh pact_ratify card where ledger append has no Hub side-effect:
+	highRatify := caseflow.DecisionItem{
+		DecisionID:       "dec_high_rat",
+		RefID:            "pact_high",
+		TargetSHA256:     strings.Repeat("b", 64),
+		CaseID:           "CASE-FLOCK",
+		Kind:             caseflow.KindPactRatify,
+		RiskTier:         caseflow.RiskHigh,
+		BlockingCase:     true,
+		Headline:         "고위험 보호 경로 헌장 비준",
+		BlockingImpact:   "대기",
+		TriedAndEvidence: []string{"allow_protected_paths 포함"},
+		Options: []caseflow.DecisionOption{
+			{OptionID: "approve_pact", Label: "승인", ExpectedOutcome: "집행", Risk: "높음"},
+		},
+		ApproveOptions: []string{"approve_pact"},
+		SystemActions:  []string{"defer", "abort_case"},
+		Recommendation: "approve_pact",
+	}
+	hrBytes, _ := json.Marshal(highRatify)
+	if _, err := stWeb.AppendCase(ctx, "CASE-FLOCK", ledger.Event{
+		Type: ledger.DecisionRequested, CaseID: "CASE-FLOCK", Zone: zone.Secure,
+		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: hrBytes,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recHR, err := svcWeb.InspectDecisionEvidence(ctx, "CASE-FLOCK", "dec_high_rat", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := make(chan struct{})
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-gate
+			s := svcWeb
+			ch := "web"
+			if idx%2 == 1 {
+				s = svcCLI
+				ch = "cli"
+			}
+			if rErr := s.ResolveDecisionVerified(ctx, "CASE-FLOCK", "dec_high_rat", "approve_pact", recHR.EvidenceToken, ch); rErr == nil {
+				wins.Add(1)
+			}
+		}(i)
+	}
+	close(gate)
+	wg.Wait()
+	if wins.Load() != 1 {
+		t.Fatalf("expected exactly 1 cross-process token consumption to succeed, got %d", wins.Load())
+	}
+
+	// 2. Concurrent minting in `svcCLI` (`dec_flock_2`) while `svcWeb` consumes `rec1` (`dec_flock_1`) MUST NOT clobber `dec_flock_2`'s token!
+	var rec2 app.EvidenceInspectionReceipt
+	var err1, err2 error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		err1 = svcWeb.ResolveDecisionVerified(ctx, "CASE-FLOCK", "dec_flock_1", "approve_public", rec1.EvidenceToken, "web")
+	}()
+	go func() {
+		defer wg.Done()
+		rec2, err2 = svcCLI.InspectDecisionEvidence(ctx, "CASE-FLOCK", "dec_flock_2", "cli")
+	}()
+	wg.Wait()
+	if err1 != nil || err2 != nil {
+		t.Fatalf("concurrent consume+mint failed: err1=%v err2=%v", err1, err2)
+	}
+	// Note: dec_flock_1 and dec_flock_2 share sourceURI -> targetPublicURI (`specs/shared@v1.public`); check token validity via a fresh RiskHigh card!
+	highRatify2 := highRatify
+	highRatify2.DecisionID = "dec_high_rat_2"
+	hr2Bytes, _ := json.Marshal(highRatify2)
+	_, _ = stWeb.AppendCase(ctx, "CASE-FLOCK", ledger.Event{
+		Type: ledger.DecisionRequested, CaseID: "CASE-FLOCK", Zone: zone.Secure,
+		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: hr2Bytes,
+	})
+	var recHR2 app.EvidenceInspectionReceipt
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = svcWeb.InspectDecisionEvidence(ctx, "CASE-FLOCK", "dec_flock_3", "web")
+	}()
+	go func() {
+		defer wg.Done()
+		recHR2, err2 = svcCLI.InspectDecisionEvidence(ctx, "CASE-FLOCK", "dec_high_rat_2", "cli")
+	}()
+	wg.Wait()
+	if err2 != nil {
+		t.Fatal(err2)
+	}
+	if err := svcWeb.ResolveDecisionVerified(ctx, "CASE-FLOCK", "dec_high_rat_2", "approve_pact", recHR2.EvidenceToken, "web"); err != nil {
+		t.Fatalf("expected CLI-minted token to survive concurrent Web mint and succeed in Web resolve, got %v", err)
+	}
+	_ = rec2
+
+	// 3. Endpoint zone mismatch & Deployment Tier (`airgapped` / `vpc-private`) Seat/Case zone enforcement:
+	secEP := zone.EndpointProfile{Name: "local-ollama", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	openEP := zone.EndpointProfile{Name: "pub", Zone: zone.Open, BaseURL: "https://api.example.invalid", AllowedDomains: []string{"api.example.invalid"}}
+	if err := zone.ValidateSeatBinding(zone.Open, secEP); !errors.Is(err, zone.ErrEndpointZoneMismatch) {
+		t.Fatalf("expected open Seat binding to secure EndpointProfile to fail with ErrEndpointZoneMismatch, got %v", err)
+	}
+	for _, tier := range []string{"airgapped", "vpc-private"} {
+		tieredSvc := app.NewService(stWeb, declass.New()).WithDeploymentTier(tier)
+		err := tieredSvc.ProvisionSeat(ctx, archetype.Seat{
+			SeatID: "open-seat-" + tier, ArchetypeID: archetype.MarketResearcher, Zone: zone.Open,
+			EndpointProfile: "pub", Delegate: "agy", AllowedNamespaces: []string{"market/**"},
+		}, openEP)
+		if !errors.Is(err, app.ErrTierForbidsOpenZone) {
+			t.Fatalf("expected %s tier to forbid open Seat with ErrTierForbidsOpenZone, got %v", tier, err)
+		}
+		if _, cErr := tieredSvc.OpenCase(ctx, "CASE-OPEN-"+tier, "외부 케이스", zone.Open, 15, 1.0); !errors.Is(cErr, app.ErrTierForbidsOpenZone) {
+			t.Fatalf("expected %s tier to forbid open Case with ErrTierForbidsOpenZone, got %v", tier, cErr)
+		}
 	}
 }

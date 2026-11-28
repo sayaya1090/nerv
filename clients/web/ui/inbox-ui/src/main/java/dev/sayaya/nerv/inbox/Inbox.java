@@ -6,6 +6,7 @@ import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Live;
 import dev.sayaya.rx.Subscription;
+import elemental2.core.JsDate;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.HTMLDetailsElement;
@@ -26,15 +27,42 @@ import java.util.Set;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Inbox implements EntryPoint {
+    // Expire client-cached tokens 10 minutes before the server's 2-hour TTL so operators can re-mint seamlessly.
+    private static final double EVIDENCE_TOKEN_MAX_AGE_MS = 110.0 * 60.0 * 1000.0;
+
     private final Set<String> expandedEvidenceGates = new HashSet<>();
     private final Map<String, String> evidenceTokens = new HashMap<>();
+    private final Map<String, Double> evidenceTokenMintedAtMs = new HashMap<>();
     private final Set<String> expandedInquiries = new HashSet<>();
     private final Map<String, String> draftQuestions = new HashMap<>();
     private final Map<String, String> draftSeats = new HashMap<>();
 
     private Subscription live;
 
-    public void onModuleLoad() { Host.register("inbox", this::render); }
+    public void onModuleLoad() {
+        Host.onEvidenceInvalidated(this::clearToken);
+        Host.register("inbox", this::render);
+    }
+
+    private boolean hasFreshToken(String cardKey) {
+        String tok = evidenceTokens.get(cardKey);
+        if (tok == null || tok.isEmpty()) return false;
+        Double mintedAt = evidenceTokenMintedAtMs.get(cardKey);
+        if (mintedAt == null) return false;
+        return (JsDate.now() - mintedAt) < EVIDENCE_TOKEN_MAX_AGE_MS;
+    }
+
+    private void clearToken(String cardKey) {
+        if ("*".equals(cardKey)) {
+            evidenceTokens.clear();
+            evidenceTokenMintedAtMs.clear();
+            expandedEvidenceGates.clear();
+            return;
+        }
+        evidenceTokens.remove(cardKey);
+        evidenceTokenMintedAtMs.remove(cardKey);
+        expandedEvidenceGates.remove(cardKey);
+    }
 
     /** Removes a resolved card in place the moment decision.resolved arrives (before the shell's silent refetch). */
     private void onResolved(jsinterop.base.JsPropertyMap<Object> e) {
@@ -97,13 +125,21 @@ public class Inbox implements EntryPoint {
 
             // High-risk unresolved approvals require a server-issued one-time `evidence_token` minted by
             // `POST /api/decisions/evidence` when the manager opens `<details class="evidence-gate">`.
-            String existingTok = evidenceTokens.getOrDefault(cardKey, "");
-            boolean[] tokenReady = new boolean[]{!highRisk || alreadyResolved || !existingTok.isEmpty()};
+            boolean freshTok = hasFreshToken(cardKey);
+            if (!freshTok) {
+                evidenceTokens.remove(cardKey);
+                evidenceTokenMintedAtMs.remove(cardKey);
+            }
+            boolean[] tokenReady = new boolean[]{!highRisk || alreadyResolved || freshTok};
+            boolean[] requesting = new boolean[]{false};
             List<HTMLElement> gatedApprovalButtons = new ArrayList<>();
+            HTMLDetailsElement[] evGateHolder = new HTMLDetailsElement[]{null};
+            Runnable[] mintRunner = new Runnable[]{null};
 
             List<JSONValue> evItems = values(row, "tried_and_evidence");
             if (highRisk && !alreadyResolved && !evItems.isEmpty()) {
                 HTMLDetailsElement evGate = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+                evGateHolder[0] = evGate;
                 evGate.className = "doc-reader evidence-gate";
                 if (expandedEvidenceGates.contains(cardKey)) evGate.open = true;
                 HTMLElement gateSummary = add(evGate, "summary",
@@ -114,23 +150,45 @@ public class Inbox implements EntryPoint {
                     String line = humanizeEvidenceLine(item.isString().stringValue());
                     if (!line.isEmpty()) add(evGate, "blockquote", line);
                 }
-                boolean[] requesting = new boolean[]{false};
+                Runnable requestNewToken = () -> {
+                    if (requesting[0]) return;
+                    requesting[0] = true;
+                    tokenReady[0] = false;
+                    for (HTMLElement b : gatedApprovalButtons) b.setAttribute("disabled", "");
+                    gateSummary.textContent = "검증 근거 확인 중 · 일회용 승인 토큰 발급 요청…";
+                    Host.inspectEvidence(caseId, id, tok -> {
+                        requesting[0] = false;
+                        evidenceTokens.put(cardKey, tok);
+                        evidenceTokenMintedAtMs.put(cardKey, JsDate.now());
+                        tokenReady[0] = true;
+                        gateSummary.textContent = "검증 근거 열람 완료 · 일회용 승인 토큰 발급됨 (" + evItems.size() + "건)";
+                        for (HTMLElement b : gatedApprovalButtons) b.removeAttribute("disabled");
+                    });
+                };
+                mintRunner[0] = requestNewToken;
+
+                HTMLElement reissueBtn = add(evGate, "button", "일회용 승인 토큰 재발급");
+                reissueBtn.setAttribute("type", "button");
+                reissueBtn.className = "preset-chip reissue-token";
+                reissueBtn.addEventListener("click", evt -> {
+                    evidenceTokens.remove(cardKey);
+                    evidenceTokenMintedAtMs.remove(cardKey);
+                    requestNewToken.run();
+                });
+
                 evGate.addEventListener("toggle", evt -> {
                     if (evGate.open) {
                         expandedEvidenceGates.add(cardKey);
-                        if (!tokenReady[0] && !requesting[0]) {
-                            requesting[0] = true;
-                            gateSummary.textContent = "검증 근거 확인 중 · 일회용 승인 토큰 발급 요청…";
-                            Host.inspectEvidence(caseId, id, tok -> {
-                                requesting[0] = false;
-                                evidenceTokens.put(cardKey, tok);
-                                tokenReady[0] = true;
-                                gateSummary.textContent = "검증 근거 열람 완료 · 일회용 승인 토큰 발급됨 (" + evItems.size() + "건)";
-                                for (HTMLElement b : gatedApprovalButtons) b.removeAttribute("disabled");
-                            });
+                        if (!hasFreshToken(cardKey)) {
+                            requestNewToken.run();
                         }
+                    } else {
+                        expandedEvidenceGates.remove(cardKey);
                     }
                 });
+                if (evGate.open && !tokenReady[0]) {
+                    requestNewToken.run();
+                }
                 c.appendChild(evGate);
             } else {
                 for (JSONValue item : evItems) {
@@ -159,12 +217,20 @@ public class Inbox implements EntryPoint {
                 actionCol.className = "inbox-option-action";
                 boolean primary = key.equals(str(row, "recommendation"));
                 HTMLElement btn = add(actionCol, primary ? "md-filled-button" : "md-outlined-button", label);
-                if (highRisk && isApproval && !tokenReady[0]) {
-                    btn.setAttribute("disabled", "");
+                if (highRisk && isApproval && !alreadyResolved) {
                     gatedApprovalButtons.add(btn);
+                    if (!tokenReady[0]) {
+                        btn.setAttribute("disabled", "");
+                    }
                 }
-                btn.addEventListener("click", evt ->
-                        Host.resolve(caseId, id, key, label, snapshot, evidenceTokens.getOrDefault(cardKey, "")));
+                btn.addEventListener("click", evt -> {
+                    if (highRisk && isApproval && !alreadyResolved && !hasFreshToken(cardKey)) {
+                        if (evGateHolder[0] != null) evGateHolder[0].open = true;
+                        if (mintRunner[0] != null) mintRunner[0].run();
+                        return;
+                    }
+                    Host.resolve(caseId, id, key, label, snapshot, evidenceTokens.getOrDefault(cardKey, ""));
+                });
             }
             HTMLElement controls = add(c, "footer", "");
             for (JSONValue item : values(row, "system_actions")) {
@@ -174,6 +240,7 @@ public class Inbox implements EntryPoint {
             }
         }
         evidenceTokens.keySet().retainAll(activeKeys);
+        evidenceTokenMintedAtMs.keySet().retainAll(activeKeys);
         expandedEvidenceGates.retainAll(activeKeys);
         expandedInquiries.retainAll(activeKeys);
         draftQuestions.keySet().retainAll(activeKeys);

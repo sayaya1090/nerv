@@ -51,7 +51,7 @@ func run(args []string) int {
 	case "init":
 		return cmdInit(dataDir)
 	case "doctor":
-		return cmdDoctor()
+		return cmdDoctor(dataDir)
 	case "agent", "agents":
 		return cmdAgents(dataDir, args[1:])
 	case "status", "cases":
@@ -92,12 +92,34 @@ func run(args []string) int {
 	}
 }
 
+func defaultConfigPath(explicit string) string {
+	if strings.TrimSpace(explicit) != "" {
+		return strings.TrimSpace(explicit)
+	}
+	if env := strings.TrimSpace(os.Getenv("NERV_CONFIG")); env != "" {
+		return env
+	}
+	return "nerv.toml"
+}
+
 func openService(dataDir string) (*app.Service, error) {
 	st, err := jsonl.New(dataDir)
 	if err != nil {
 		return nil, err
 	}
-	return app.NewService(st, declass.New()), nil
+	svc := app.NewService(st, declass.New())
+	cfgPath := defaultConfigPath("")
+	if _, statErr := os.Stat(cfgPath); statErr == nil {
+		cfg, cErr := config.Load(cfgPath)
+		if cErr != nil {
+			if errors.Is(cErr, config.ErrDeploymentTierViolation) {
+				return nil, cErr
+			}
+		} else {
+			svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
+		}
+	}
+	return svc, nil
 }
 
 func cmdInit(dataDir string) int {
@@ -128,12 +150,9 @@ approved_for_secure = false
 	return 0
 }
 
-func cmdDoctor() int {
+func cmdDoctor(dataDir string) int {
 	exitCode := 0
-	cfgPath := os.Getenv("NERV_CONFIG")
-	if cfgPath == "" {
-		cfgPath = "nerv.toml"
-	}
+	cfgPath := defaultConfigPath("")
 	if _, statErr := os.Stat(cfgPath); statErr == nil {
 		cfg, err := config.Load(cfgPath)
 		if err != nil {
@@ -141,7 +160,21 @@ func cmdDoctor() int {
 			exitCode = 1
 		} else {
 			tier, violations, vErr := cfg.ValidateDeploymentTier()
-			if vErr != nil {
+			if (tier == config.TierAirgapped || tier == config.TierVPCPrivate) && dataDir != "" {
+				if _, stStat := os.Stat(dataDir); stStat == nil {
+					if st, sErr := jsonl.New(dataDir); sErr == nil {
+						svc := app.NewService(st, declass.New())
+						if seats, lErr := svc.ListSeats(context.Background(), zone.Secure); lErr == nil {
+							for _, seat := range seats {
+								if seat.Zone == zone.Open {
+									violations = append(violations, fmt.Sprintf("seat %q uses open zone under %s tier", seat.SeatID, tier))
+								}
+							}
+						}
+					}
+				}
+			}
+			if vErr != nil || len(violations) > 0 {
 				fmt.Fprintf(os.Stderr, "[DEPLOYMENT TIER] FAIL (%s -> %s): %s\n", cfgPath, tier, strings.Join(violations, "; "))
 				exitCode = 1
 			} else {
@@ -225,16 +258,14 @@ func cmdSeat(dataDir string, args []string) int {
 			*epName = "public-cloud"
 		}
 	}
-	cfgPath := *cfgFile
-	if cfgPath == "" {
-		cfgPath = os.Getenv("NERV_CONFIG")
-	}
-	if cfgPath == "" {
-		cfgPath = "nerv.toml"
-	}
+	cfgPath := defaultConfigPath(*cfgFile)
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nerv seat add: cannot load %s (%v) — run `nerv init` first\n", cfgPath, err)
+		return 1
+	}
+	if err := cfg.AllowsZone(seatZone); err != nil {
+		fmt.Fprintf(os.Stderr, "nerv seat add: %v\n", err)
 		return 1
 	}
 	ep, err := cfg.ResolveEndpoint(*epName)
@@ -256,6 +287,7 @@ func cmdSeat(dataDir string, args []string) int {
 		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
 		return 1
 	}
+	svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
 	if err := svc.ProvisionSeat(context.Background(), seat, ep); err != nil {
 		fmt.Fprintf(os.Stderr, "nerv seat add: %v\n", err)
 		return 1
@@ -278,30 +310,36 @@ func cmdSeatSwitch(dataDir string, args []string) int {
 		return 2
 	}
 	var resolvedEP *zone.EndpointProfile
+	var loadedCfg *config.Config
+	cfgPath := defaultConfigPath(*cfgFile)
 	if *epName != "" {
-		cfgPath := *cfgFile
-		if cfgPath == "" {
-			cfgPath = os.Getenv("NERV_CONFIG")
-		}
-		if cfgPath == "" {
-			cfgPath = "nerv.toml"
-		}
 		cfg, err := config.Load(cfgPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "nerv seat switch: load %s: %v\n", cfgPath, err)
 			return 1
 		}
+		loadedCfg = cfg
 		ep, err := cfg.ResolveEndpoint(*epName)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "nerv seat switch: %v\n", err)
 			return 1
 		}
 		resolvedEP = &ep
+	} else if *cfgFile != "" {
+		cfg, err := config.Load(cfgPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv seat switch: load %s: %v\n", cfgPath, err)
+			return 1
+		}
+		loadedCfg = cfg
 	}
 	svc, err := openService(dataDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
 		return 1
+	}
+	if loadedCfg != nil {
+		svc.WithEndpoints(loadedCfg.AllEndpoints()).WithDeploymentTier(loadedCfg.DeploymentTier)
 	}
 	if err := svc.SwitchSeatRouting(context.Background(), *id, zone.Zone(*z), app.SeatRoutingUpdate{
 		NewDelegate: *del,

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -113,5 +114,38 @@ func TestCLIHighRiskDecideRequiresOneTimeEvidenceTokenAndBootstrapReceiptDistinc
 	code, _, _ = captureRun(t, dataDir, "decide", "-case", "CASE-CLI", "-id", "dec_cli_02", "-pick", "approve_public", "-evidence-token", tok)
 	if code == 0 {
 		t.Fatal("expected replayed one-time evidence token to be rejected")
+	}
+}
+
+func TestCLIAirgappedDeploymentTierBlocksOpenSeatsAndOpenCases(t *testing.T) {
+	dataDir := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "airgapped.toml")
+	raw := `deployment_tier = "airgapped"
+[endpoints.local-ollama]
+zone = "secure"
+base_url = "http://127.0.0.1:11434/v1"
+approved_for_secure = true
+`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NERV_CONFIG", cfgPath)
+
+	// Attempting to register an open Seat bound to local-ollama under airgapped tier MUST fail!
+	code, _, errStr := captureRun(t, dataDir, "seat", "add", "-id", "ext-mkt", "-archetype", "growth-marketer", "-zone", "open", "-endpoint", "local-ollama", "-ns", "marketing/**")
+	if code == 0 || !strings.Contains(errStr, "airgapped") {
+		t.Fatalf("expected nerv seat add -zone open to fail under airgapped tier, got code=%d stderr=%q", code, errStr)
+	}
+
+	// Attempting to open an open-zone Case under airgapped tier MUST fail!
+	code, _, errStr = captureRun(t, dataDir, "case", "new", "-id", "CASE-OPEN", "-goal", "외부 조사", "-zone", "open")
+	if code == 0 || !strings.Contains(errStr, "airgapped") {
+		t.Fatalf("expected nerv case new -zone open to fail under airgapped tier, got code=%d stderr=%q", code, errStr)
+	}
+
+	// Secure Seat on local-ollama under airgapped tier succeeds cleanly!
+	code, _, errStr = captureRun(t, dataDir, "seat", "add", "-id", "orders-sec", "-archetype", "backend-dev", "-zone", "secure", "-endpoint", "local-ollama", "-ns", "services/orders/**")
+	if code != 0 {
+		t.Fatalf("expected secure seat add under airgapped tier to succeed, got code=%d stderr=%q", code, errStr)
 	}
 }

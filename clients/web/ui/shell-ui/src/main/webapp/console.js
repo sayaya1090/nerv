@@ -9,7 +9,7 @@
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
   let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", syncPulseTimer;
-  let connection, refreshTimer, pending, submitting = false;
+  let connection, refreshTimer, pending, submitting = false, evidenceInvalidated;
 
   // Unified realtime event hub (WEB_UI.md §3.3). The shell owns the single WebSocket and republishes zone-projected
   // envelopes on RxJS subjects; GWT screen modules subscribe to the same objects through sayaya-rx (dev.sayaya.Rx),
@@ -78,6 +78,7 @@
     epoch++;
     token = ""; zone = ""; menus = []; manager = false;
     lastMenuId = ""; lastMenuIdx = -1; lastDetail = "";
+    evidenceInvalidated?.("*");
     $("refresh").disabled = false;
     connection?.abort();
     clearTimeout(refreshTimer); refreshTimer=undefined;
@@ -313,6 +314,9 @@
     }
   }
 
+  function onEvidenceInvalidated(cb) {
+    evidenceInvalidated = typeof cb === "function" ? cb : undefined;
+  }
   async function inspectEvidence(caseId,decisionId,onToken) {
     if (!manager || zone!=="secure") return;
     const current=epoch;
@@ -371,6 +375,11 @@
       }
     } catch(err) {
       if (current===epoch && err.status===409) {await refresh(); if(current===epoch) {$("notice").setAttribute("data-error","true"); $("notice").textContent="수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요.";}}
+      else if (current===epoch && err.status===400 && action.kind==="decision") {
+        evidenceInvalidated?.(action.body.case_id+"/"+action.body.decision_id);
+        await refresh({silent:true});
+        if(current===epoch) fail(err);
+      }
       else if(current===epoch) fail(err);
     } finally {
       submitting=false; $("apply").disabled=false; pending=null;
@@ -394,5 +403,5 @@
     $("apply").onclick=submitDecision;
     window.addEventListener("popstate",()=>{if(token)render();});
   }
-  window.NervConsole=Object.freeze({register,start,go,resolve,prune,ask,inspectEvidence});
+  window.NervConsole=Object.freeze({register,start,go,resolve,prune,ask,inspectEvidence,onEvidenceInvalidated});
 })();

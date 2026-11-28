@@ -33,6 +33,9 @@ func (s *Service) RecordDelegateStatus(ctx context.Context, st telemetry.Delegat
 	if !st.Zone.Valid() {
 		return zone.ErrInvalidZone
 	}
+	if err := s.checkZoneAllowedByTier(st.Zone); err != nil {
+		return err
+	}
 	if !st.State.Valid() {
 		return fmt.Errorf("invalid delegate health state %q", st.State)
 	}
@@ -102,6 +105,9 @@ func (s *Service) SwitchSeatDelegate(ctx context.Context, seatID string, seatZon
 // SwitchSeatRouting hot-swaps a Seat's Model, EndpointProfile (provider), and/or Delegate harness
 // while enforcing Zone EndpointProfile binding rules and preserving its RoleDossier intact!
 func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone zone.Zone, upd SeatRoutingUpdate) error {
+	if err := s.checkZoneAllowedByTier(seatZone); err != nil {
+		return err
+	}
 	seats, err := s.ListSeats(ctx, seatZone)
 	if err != nil {
 		return err
@@ -110,9 +116,15 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 	if !ok {
 		return fmt.Errorf("seat %q not found in zone %s", seatID, seatZone)
 	}
+	if err := s.checkZoneAllowedByTier(seat.Zone); err != nil {
+		return err
+	}
 	prevDel, prevEP, prevMod := seat.Delegate, seat.EndpointProfile, seat.Model
 
 	if upd.NewEndpoint != nil {
+		if err := s.checkZoneAllowedByTier(upd.NewEndpoint.Zone); err != nil {
+			return err
+		}
 		if err := zone.ValidateSeatBinding(seat.Zone, *upd.NewEndpoint); err != nil {
 			return err
 		}
