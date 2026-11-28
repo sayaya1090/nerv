@@ -41,6 +41,28 @@ async function run() {
     await manager.getByText('공개본을 open 허브에 게시했습니다.').waitFor();
     assert.equal(await manager.locator('#nerv-view article').count(), 2);
 
+    // 메뉴 패널은 메인 화면과 독립적이어야 합니다: 페이지를 끝까지 내려도 세션 종료 버튼이 화면 안에 보여야 합니다.
+    await manager.setViewportSize({width: 1280, height: 560});
+    await manager.evaluate(() => window.scrollTo(0, 0));
+    await manager.waitForTimeout(100);
+    const atTop = await manager.evaluate(() => {
+      const r = document.getElementById('logout').getBoundingClientRect();
+      return {logoutTop: r.top, logoutBottom: r.bottom, vh: innerHeight, pageH: document.documentElement.scrollHeight};
+    });
+    assert(atTop.logoutTop >= 0 && atTop.logoutBottom <= atTop.vh, 'logout must be visible without scrolling: ' + JSON.stringify(atTop));
+    await manager.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await manager.waitForTimeout(100);
+    const sidebar = await manager.evaluate(() => {
+      const r = document.getElementById('logout').getBoundingClientRect();
+      const a = document.querySelector('aside').getBoundingClientRect();
+      return {scrolled: window.scrollY, logoutTop: r.top, logoutBottom: r.bottom, asideTop: a.top, vh: innerHeight};
+    });
+    assert(sidebar.scrolled > 0, 'test page must be taller than the viewport to exercise scrolling: ' + JSON.stringify(sidebar));
+    assert(sidebar.logoutTop >= 0 && sidebar.logoutBottom <= sidebar.vh, 'logout must stay visible after scrolling: ' + JSON.stringify(sidebar));
+    assert(sidebar.asideTop >= 0, 'sidebar must not scroll away: ' + JSON.stringify(sidebar));
+    await manager.evaluate(() => window.scrollTo(0, 0));
+    await manager.setViewportSize({width: 1280, height: 720});
+
     await manager.locator('nav a', {hasText: '케이스 상황판'}).click();
     await manager.locator('svg.hill-chart.fleet-hill circle.hill-pin').first().waitFor();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
