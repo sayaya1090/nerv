@@ -45,7 +45,7 @@ async function run() {
     if(existsSync(join(state,'web-open.token'))) Object.assign(tokens,JSON.parse(readFileSync(join(state,'web-open.token'))));
     browser=await chromium.launch();
     const errors=[];
-    async function login(value,path='/') {
+    async function login(value,path='/',setup) {
       const page=await browser.newPage();
       page.on('pageerror',err=>errors.push(err.message));
       page.nervWsFrames=[]; page.nervSse=[];
@@ -53,6 +53,7 @@ async function run() {
       page.on('request',r=>{ if(r.url().includes('/api/events')) page.nervSse.push(r.url()); });
       await page.exposeFunction('recordViolation',directive=>errors.push('CSP '+directive));
       await page.addInitScript(()=>document.addEventListener('securitypolicyviolation',e=>window.recordViolation(e.effectiveDirective)));
+      if (setup) await setup(page);
       await page.goto(url+path);
       await page.locator('#token').fill(value);
       await page.locator('#connect').click();
@@ -233,6 +234,43 @@ async function run() {
     await observer.locator('#workspace').waitFor();
     const leftover=await slices(observer);
     assert(!leftover.includes('CASE-UI') && !leftover.includes('dec_ui'),'secure realtime state leaked into the open session: '+leftover);
+    // Review P2 (88bb72f): proxy the real /api/stream to drive the client's recovery paths deterministically.
+    //  (a) every stream.ready, including the first, triggers a REST refetch of the current screen;
+    //  (b) a resume that would exceed the server's 4KB frame limit, or one refused before stream.ready,
+    //      falls back to an empty resume, reaches stream.ready and resyncs over REST.
+    const trace=[], routes=[];
+    const until=async (pred,what,ms=12000)=>{const end=Date.now()+ms; while(Date.now()<end){ if(pred()) return; await new Promise(r=>setTimeout(r,100)); }
+      throw new Error('P2 timeout waiting for '+what+': '+JSON.stringify(trace)); };
+    const at=pred=>trace.findIndex(pred);
+    const apiAfter=n=>{const r=at(e=>e.t==='ready'&&e.n===n); return r>=0 && trace.slice(r+1).some(e=>e.t==='api'&&e.p==='/api/cases');};
+    const p2=await login(tokens.secure_token,'/cases',async page=>{
+      page.on('request',r=>{const u=new URL(r.url()); if(u.pathname==='/api/cases') trace.push({t:'api',p:u.pathname});});
+      await page.routeWebSocket(/\/api\/stream/,ws=>{
+        const n=routes.length+1, server=ws.connectToServer(); routes.push({ws,server});
+        ws.onMessage(m=>{ let o; try{o=JSON.parse(String(m));}catch{}
+          if(o && o.op==='resume'){ trace.push({t:'resume',n,keys:Object.keys(o.after||{}).length,bytes:String(m).length});
+            if(n===3){ ws.close(); server.close(); return; } } // refuse the 3rd (small, non-empty) resume before ready
+          server.send(m); });
+        server.onMessage(m=>{ let o; try{o=JSON.parse(String(m));}catch{}
+          if(o && o.type==='stream.ready'){ trace.push({t:'ready',n});
+            if(n===1){ for(let i=0;i<300;i++) o.cursors['case:CASE-INFLATE-'+String(i).padStart(4,'0')]=1; m=JSON.stringify(o); } }
+          ws.send(m); });
+      });
+    });
+    await until(()=>apiAfter(1),'REST refetch after the first stream.ready');
+    routes[0].ws.close(); routes[0].server.close(); // reconnect with 300+ cursors held
+    await until(()=>at(e=>e.t==='resume'&&e.n===2)>=0,'2nd resume');
+    const r2=trace.find(e=>e.t==='resume'&&e.n===2);
+    assert.equal(r2.keys,0,'oversized cursors must fall back to an empty resume: '+JSON.stringify(r2));
+    await until(()=>apiAfter(2),'stream.ready + REST resync after the empty resume');
+    routes[1].ws.close(); routes[1].server.close(); // next resume carries real (small) cursors and is refused before ready
+    await until(()=>at(e=>e.t==='resume'&&e.n===4)>=0,'4th resume after a refused one',15000);
+    const r3=trace.find(e=>e.t==='resume'&&e.n===3), r4=trace.find(e=>e.t==='resume'&&e.n===4);
+    assert(r3.keys>0 && r3.bytes<3584,'precondition: 3rd resume is small and non-empty: '+JSON.stringify(r3));
+    assert.equal(r4.keys,0,'a resume refused before stream.ready must be followed by an empty resume: '+JSON.stringify(r4));
+    await until(()=>apiAfter(4),'stream.ready + REST resync after recovery');
+    assert.equal(await p2.evaluate(()=>window.__nerv_stream_status.getValue().state),'live');
+    assert(!trace.some(e=>e.t==='resume'&&e.bytes>=4096),'client must never send a resume over the 4KB server limit: '+JSON.stringify(trace));
     console.log('PASS · decision, realtime websocket (CLI→screen, open isolation), cross-tab refresh, six menus, deep link, zone isolation, mobile, logout');
   } finally {
     if (browser) await browser.close();
