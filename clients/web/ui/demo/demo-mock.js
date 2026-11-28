@@ -247,6 +247,49 @@
       {id: "releases", title: "릴리즈 · 배포 관문", path: "/releases"}, {id: "agents", title: "런타임 가동 상태", path: "/agents"});
     return {zone: z, menus: list};
   }
+  function buildDemoExternalLink(ref, isPR) {
+    const [provRaw, rest = ""] = String(ref || "").split(":");
+    const prov = provRaw.toLowerCase();
+    if (prov === "github" && rest.includes("#")) {
+      const [repo, num] = rest.split("#");
+      return {
+        provider: "github", kind: isPR ? "pr" : "issue", ref,
+        label: isPR ? `GitHub PR #${num}` : `GitHub #${num}`,
+        url: `https://github.com/${repo}/${isPR ? "pull" : "issues"}/${num}`
+      };
+    }
+    if (prov === "gitlab") {
+      const sep = rest.includes("!") ? "!" : "#";
+      const [repo, iid] = rest.split(sep);
+      return {
+        provider: "gitlab", kind: sep === "!" ? "pr" : "issue", ref,
+        label: sep === "!" ? `GitLab MR !${iid}` : `GitLab #${iid}`,
+        url: `https://gitlab.com/${repo}/-/${sep === "!" ? "merge_requests" : "issues"}/${iid}`
+      };
+    }
+    if (prov === "jira") {
+      return {provider: "jira", kind: "issue", ref, label: `Jira ${rest}`, url: `https://jira.example.com/browse/${rest}`};
+    }
+    return {provider: prov || "external", kind: "tracker", ref, label: ref};
+  }
+  function linksForIssue(iss) {
+    const out = [], seen = new Set();
+    const push = (r, isPR) => { if (r && !seen.has(r)) { seen.add(r); out.push(buildDemoExternalLink(r, isPR)); } };
+    if (iss.external_ref) push(iss.external_ref, (iss.external_pr_refs || []).includes(iss.external_ref));
+    for (const pr of (iss.external_pr_refs || [])) push(pr, true);
+    return out;
+  }
+  function linksForCase(caseId, z) {
+    const out = [], seen = new Set();
+    for (const iss of byZone(state.issues, z)) {
+      if (iss.active_case_id !== caseId) continue;
+      for (const lk of linksForIssue(iss)) {
+        if (!seen.has(lk.ref)) { seen.add(lk.ref); out.push(lk); }
+      }
+    }
+    return out;
+  }
+
   function casesFor(z) {
     return visibleCases(z).map(c => {
       const decisions = {};
@@ -256,7 +299,7 @@
         decisions[d.decision_id] = d;
       }
       const dag_nodes = (c.dag_nodes || []).filter(n => z === "secure" || n.zone === "open");
-      return {...c, decisions, dag_nodes};
+      return {...c, decisions, dag_nodes, external_links: linksForCase(c.case_id, z)};
     });
   }
 
@@ -626,12 +669,16 @@
         if (role !== "manager") return json(403, {error: "manager decision inbox requires secure manager privilege"});
         if (z !== "secure") return json(403, {error: "manager decision inbox requires secure zone"});
         const items = pending();
-        const assignees = {}, inquiries = {};
+        const assignees = {}, inquiries = {}, case_links = {};
         for (const it of items) {
           assignees[it.decision_id] = assigneesForDecision(it);
           if (state.inquiries[it.decision_id]) inquiries[it.decision_id] = state.inquiries[it.decision_id];
+          if (!case_links[it.case_id]) {
+            const lks = linksForCase(it.case_id, "secure");
+            if (lks.length > 0) case_links[it.case_id] = lks;
+          }
         }
-        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries});
+        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries, case_links});
       }
       case "/api/cases": return json(200, {zone: z, cases: casesFor(z), squad_matrix: squadMatrixFor(z)});
       case "/api/seats": {
@@ -643,15 +690,35 @@
         return json(200, {zone: z, seats: visibleSeats, dossiers});
       }
       case "/api/releases": {
-        const rels = state.releases.filter(r => z === "secure" || r.release.zone === "open");
-        const cList = visibleCases(z).map(c => ({case_id: c.case_id, goal: c.goal, state: c.state, zone: c.zone, gates_passed: c.gates_passed, gates_total: c.gates_total}));
+        const cList = visibleCases(z).map(c => ({
+          case_id: c.case_id, goal: c.goal, state: c.state, zone: c.zone,
+          gates_passed: c.gates_passed, gates_total: c.gates_total,
+          external_links: linksForCase(c.case_id, z)
+        }));
         const cIds = new Set(cList.map(c => c.case_id));
-        const rIds = new Set(rels.map(r => r.release.release_id));
+        const rawRels = state.releases.filter(r => z === "secure" || r.release.zone === "open");
+        const rIds = new Set(rawRels.map(r => r.release.release_id));
         const iss = byZone(state.issues, z).map(i => ({
           ...i,
           active_case_id: z === "secure" || cIds.has(i.active_case_id) ? i.active_case_id : "",
-          target_release_id: z === "secure" || rIds.has(i.target_release_id) ? i.target_release_id : ""
+          target_release_id: z === "secure" || rIds.has(i.target_release_id) ? i.target_release_id : "",
+          external_links: linksForIssue(i)
         }));
+        const issById = Object.fromEntries(iss.map(i => [i.issue_id, i]));
+        const rels = rawRels.map(r => {
+          const seen = new Set(), external_links = [];
+          for (const iid of (r.release.included_issues || [])) {
+            for (const lk of (issById[iid]?.external_links || [])) {
+              if (!seen.has(lk.ref)) { seen.add(lk.ref); external_links.push(lk); }
+            }
+          }
+          for (const cid of (r.release.included_cases || [])) {
+            for (const lk of linksForCase(cid, z)) {
+              if (!seen.has(lk.ref)) { seen.add(lk.ref); external_links.push(lk); }
+            }
+          }
+          return {...r, external_links};
+        });
         const issIds = new Set(iss.map(i => i.issue_id));
         const fbs = byZone(state.feedbacks, z, "origin_zone").map(f => ({
           ...f,

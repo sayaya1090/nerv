@@ -4,11 +4,20 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -17,7 +26,14 @@ import (
 var (
 	ErrConnectorNotConfigured     = errors.New("external connector is not configured")
 	ErrTierForbidsExternalConnect = errors.New("external connectors are forbidden under airgapped deployment_tier")
+	ErrSecurePublicPushBlocked    = errors.New("secure connector push to public external host requires allow_outbound_push = true (and is forbidden under vpc-private)")
+	ErrWebhookReplayDetected      = errors.New("duplicate or stale webhook delivery rejected by replay guard")
 )
+
+type outboundPolicyInspector interface {
+	EndpointOrigin() string
+	AllowsPublicPush() bool
+}
 
 // ConnectorInfo summarizes a registered external connector for CLI and Web BFF inspection.
 type ConnectorInfo struct {
@@ -103,15 +119,28 @@ func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncS
 	return s.IngestExternalItems(ctx, conn.Name(), conn.Zone(), issues, prs)
 }
 
-// HandleExternalWebhook verifies HMAC-SHA256 webhook authenticity via the named connector and ingests
-// the resulting Issue / PR Thin Governance Envelopes.
+// HandleExternalWebhook verifies HMAC-SHA256 webhook authenticity, enforces timestamp freshness & delivery-ID/payload
+// replay deduplication, and ingests the resulting Issue / PR Thin Governance Envelopes.
 func (s *Service) HandleExternalWebhook(ctx context.Context, name string, headers map[string]string, body []byte) (SyncSummary, error) {
 	conn, err := s.resolveConnector(name)
 	if err != nil {
 		return SyncSummary{}, err
 	}
+	if tsRaw := webhookHeaderCI(headers, "X-Nerv-Timestamp"); tsRaw != "" {
+		tsSec, parseErr := strconv.ParseInt(tsRaw, 10, 64)
+		if parseErr != nil {
+			return SyncSummary{}, port.ErrInvalidWebhookSignature
+		}
+		diff := time.Now().Unix() - tsSec
+		if diff < -300 || diff > 300 {
+			return SyncSummary{}, port.ErrInvalidWebhookSignature
+		}
+	}
 	issues, prs, err := conn.VerifyAndParseWebhook(headers, body)
 	if err != nil {
+		return SyncSummary{}, err
+	}
+	if err := s.recordAndCheckWebhookReplay(conn.Name(), headers, body); err != nil {
 		return SyncSummary{}, err
 	}
 	return s.IngestExternalItems(ctx, conn.Name(), conn.Zone(), issues, prs)
@@ -147,6 +176,12 @@ func (s *Service) IngestExternalItems(
 			byExtRef[iss.ExternalRef] = iss
 		}
 	}
+	prURLByRef := make(map[string]string, len(extPRs))
+	for _, pr := range extPRs {
+		if cleanURL := delivery.SanitizeExternalHTTPURL(pr.URL); cleanURL != "" && strings.TrimSpace(pr.ExternalRef) != "" {
+			prURLByRef[strings.TrimSpace(pr.ExternalRef)] = cleanURL
+		}
+	}
 
 	sum := SyncSummary{
 		Connector: connectorName,
@@ -158,13 +193,18 @@ func (s *Service) IngestExternalItems(
 		if extRef == "" || strings.TrimSpace(ei.Title) == "" {
 			continue
 		}
+		safeIssueURL := delivery.SanitizeExternalHTTPURL(ei.URL)
 		if prev, exists := byExtRef[extRef]; exists {
 			if prev.Zone != connZone {
 				return sum, fmt.Errorf("%w: external_ref %s already bound in zone %s", ErrCrossZoneIDCollision, extRef, prev.Zone)
 			}
 			updated := prev
 			updated.Title = ei.Title
+			if safeIssueURL != "" {
+				updated.ExternalURL = safeIssueURL
+			}
 			updated.ExternalPRRefs = mergeUniqueStrings(updated.ExternalPRRefs, ei.LinkedPRRefs)
+			updated.ExternalPRURLs = mergePRURLMap(updated.ExternalPRURLs, updated.ExternalPRRefs, prURLByRef)
 			if ei.State == "closed" && updated.Status != delivery.IssueReleased {
 				updated.Status = delivery.IssueVerified
 			}
@@ -197,13 +237,18 @@ func (s *Service) IngestExternalItems(
 		if reporter == "" {
 			reporter = connectorName
 		}
+		// SECURITY INVARIANT: ALL external connector inputs (even on `secure` connectors) originate outside NERV's
+		// verified execution boundary and MUST enter quarantined (`ExternalSourced = true` -> `tainted = true`)!
 		if err := s.RecordFeedback(ctx, delivery.Feedback{
-			FeedbackID:    fbID,
-			Channel:       channel,
-			OriginZone:    connZone,
-			Reporter:      reporter,
-			Summary:       fmt.Sprintf("[%s] %s", extRef, ei.Title),
-			LinkedIssueID: issID,
+			FeedbackID:      fbID,
+			Channel:         channel,
+			OriginZone:      connZone,
+			ExternalSourced: true,
+			ExternalRef:     extRef,
+			ExternalURL:     safeIssueURL,
+			Reporter:        reporter,
+			Summary:         fmt.Sprintf("[%s] %s", extRef, ei.Title),
+			LinkedIssueID:   issID,
 		}); err != nil {
 			return sum, err
 		}
@@ -220,6 +265,7 @@ func (s *Service) IngestExternalItems(
 		if ei.State == "closed" {
 			status = delivery.IssueVerified
 		}
+		mergedPRs := mergeUniqueStrings(nil, ei.LinkedPRRefs)
 		newIss := delivery.Issue{
 			IssueID:        issID,
 			Title:          ei.Title,
@@ -229,7 +275,9 @@ func (s *Service) IngestExternalItems(
 			Zone:           connZone,
 			FeedbackIDs:    []string{fbID},
 			ExternalRef:    extRef,
-			ExternalPRRefs: mergeUniqueStrings(nil, ei.LinkedPRRefs),
+			ExternalURL:    safeIssueURL,
+			ExternalPRRefs: mergedPRs,
+			ExternalPRURLs: mergePRURLMap(nil, mergedPRs, prURLByRef),
 		}
 		if err := s.OpenIssue(ctx, newIss); err != nil {
 			return sum, err
@@ -264,12 +312,15 @@ func (s *Service) IngestExternalItems(
 			}
 			matchedAny = true
 			nextPRs := mergeUniqueStrings(iss.ExternalPRRefs, []string{prRef})
+			nextPRURLs := mergePRURLMap(iss.ExternalPRURLs, nextPRs, prURLByRef)
 			nextStatus := iss.Status
 			if pr.State == "merged" && nextStatus != delivery.IssueReleased {
 				nextStatus = delivery.IssueVerified
 			}
-			if !slices.Equal(iss.ExternalPRRefs, nextPRs) || nextStatus != iss.Status {
+			if !slices.Equal(iss.ExternalPRRefs, nextPRs) || !maps.Equal(iss.ExternalPRURLs, nextPRURLs) || nextStatus != iss.Status {
+				prevCount := len(iss.ExternalPRRefs)
 				iss.ExternalPRRefs = nextPRs
+				iss.ExternalPRURLs = nextPRURLs
 				iss.Status = nextStatus
 				if err := s.UpdateIssue(ctx, iss); err != nil {
 					return sum, err
@@ -278,19 +329,26 @@ func (s *Service) IngestExternalItems(
 				if iss.ExternalRef != "" {
 					byExtRef[iss.ExternalRef] = iss
 				}
-				sum.PRsLinked++
+				if len(nextPRs) > prevCount {
+					sum.PRsLinked += len(nextPRs) - prevCount
+				}
 			}
 		}
 
 		// If an open/merged PR has no separate Issue yet, track it as its own Thin Governance Envelope Issue!
 		if !matchedAny && strings.TrimSpace(pr.Title) != "" {
+			safePRURL := delivery.SanitizeExternalHTTPURL(pr.URL)
 			if prev, exists := byExtRef[prRef]; exists {
 				if prev.Zone != connZone {
 					return sum, fmt.Errorf("%w: external PR %s already bound in zone %s", ErrCrossZoneIDCollision, prRef, prev.Zone)
 				}
 				updated := prev
 				updated.Title = pr.Title
+				if safePRURL != "" {
+					updated.ExternalURL = safePRURL
+				}
 				updated.ExternalPRRefs = mergeUniqueStrings(updated.ExternalPRRefs, []string{prRef})
+				updated.ExternalPRURLs = mergePRURLMap(updated.ExternalPRURLs, updated.ExternalPRRefs, prURLByRef)
 				if pr.State == "merged" && updated.Status != delivery.IssueReleased {
 					updated.Status = delivery.IssueVerified
 				}
@@ -314,12 +372,15 @@ func (s *Service) IngestExternalItems(
 					author = connectorName
 				}
 				if err := s.RecordFeedback(ctx, delivery.Feedback{
-					FeedbackID:    fbID,
-					Channel:       channel,
-					OriginZone:    connZone,
-					Reporter:      author,
-					Summary:       fmt.Sprintf("[PR %s] %s", prRef, pr.Title),
-					LinkedIssueID: issID,
+					FeedbackID:      fbID,
+					Channel:         channel,
+					OriginZone:      connZone,
+					ExternalSourced: true,
+					ExternalRef:     prRef,
+					ExternalURL:     safePRURL,
+					Reporter:        author,
+					Summary:         fmt.Sprintf("[PR %s] %s", prRef, pr.Title),
+					LinkedIssueID:   issID,
 				}); err != nil {
 					return sum, err
 				}
@@ -336,7 +397,9 @@ func (s *Service) IngestExternalItems(
 					Zone:           connZone,
 					FeedbackIDs:    []string{fbID},
 					ExternalRef:    prRef,
+					ExternalURL:    safePRURL,
 					ExternalPRRefs: []string{prRef},
+					ExternalPRURLs: mergePRURLMap(nil, []string{prRef}, prURLByRef),
 				}
 				if err := s.OpenIssue(ctx, newIss); err != nil {
 					return sum, err
@@ -360,6 +423,9 @@ func (s *Service) IngestExternalItems(
 func (s *Service) PushExternalGovernanceStatus(ctx context.Context, connectorName, issueID, caseID string) error {
 	conn, err := s.resolveConnector(connectorName)
 	if err != nil {
+		return err
+	}
+	if err := s.checkOutboundConnectorPolicy(conn); err != nil {
 		return err
 	}
 
@@ -493,5 +559,205 @@ func mergeUniqueStrings(base, extra []string) []string {
 }
 
 func equalIssueEnvelope(a, b delivery.Issue) bool {
-	return a.Title == b.Title && a.Status == b.Status && slices.Equal(a.ExternalPRRefs, b.ExternalPRRefs)
+	return a.Title == b.Title &&
+		a.Status == b.Status &&
+		a.ExternalURL == b.ExternalURL &&
+		slices.Equal(a.ExternalPRRefs, b.ExternalPRRefs) &&
+		maps.Equal(a.ExternalPRURLs, b.ExternalPRURLs)
+}
+
+func mergePRURLMap(prev map[string]string, prRefs []string, known map[string]string) map[string]string {
+	out := make(map[string]string)
+	for k, v := range prev {
+		if u := delivery.SanitizeExternalHTTPURL(v); u != "" {
+			out[k] = u
+		}
+	}
+	for _, ref := range prRefs {
+		if u, ok := known[ref]; ok && u != "" {
+			out[ref] = u
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func (s *Service) checkOutboundConnectorPolicy(conn port.ExternalConnector) error {
+	if conn.Zone() != zone.Secure {
+		return nil
+	}
+	insp, ok := conn.(outboundPolicyInspector)
+	if !ok {
+		return nil
+	}
+	origin := insp.EndpointOrigin()
+	if origin == "" || origin == "(redacted)" || isPrivateOrInternalOrigin(origin) {
+		return nil
+	}
+	if s.deploymentTier == "vpc-private" {
+		return fmt.Errorf("%w: %s (%s) under vpc-private tier", ErrSecurePublicPushBlocked, conn.Name(), origin)
+	}
+	if !insp.AllowsPublicPush() {
+		return fmt.Errorf("%w: %s (%s)", ErrSecurePublicPushBlocked, conn.Name(), origin)
+	}
+	return nil
+}
+
+func isPrivateOrInternalOrigin(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".corp") || strings.HasSuffix(host, ".lan") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate()
+	}
+	return false
+}
+
+func webhookHeaderCI(headers map[string]string, name string) string {
+	for k, v := range headers {
+		if strings.EqualFold(strings.TrimSpace(k), name) {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func (s *Service) recordAndCheckWebhookReplay(connectorName string, headers map[string]string, body []byte) error {
+	nowUnix := time.Now().Unix()
+	const ttlSec = 24 * 3600
+
+	var keys []string
+	for _, hName := range []string{"X-GitHub-Delivery", "X-Gitlab-Event-UUID", "X-Nerv-Delivery"} {
+		if id := webhookHeaderCI(headers, hName); id != "" {
+			keys = append(keys, connectorName+":id:"+id)
+		}
+	}
+	sigCombined := webhookHeaderCI(headers, "X-Slack-Signature") + "|" +
+		webhookHeaderCI(headers, "X-Slack-Request-Timestamp") + "|" +
+		webhookHeaderCI(headers, "X-Hub-Signature-256") + "|" +
+		webhookHeaderCI(headers, "X-Nerv-Signature-256") + "|" +
+		webhookHeaderCI(headers, "Sentry-Hook-Signature")
+	h := sha256.New()
+	_, _ = h.Write([]byte(connectorName + "\x00" + sigCombined + "\x00"))
+	_, _ = h.Write(body)
+	keys = append(keys, connectorName+":sig:"+hex.EncodeToString(h.Sum(nil)))
+
+	s.evidenceMu.Lock()
+	defer s.evidenceMu.Unlock()
+
+	if strings.TrimSpace(s.stateRoot) == "" {
+		if s.memWebhookNonces == nil {
+			s.memWebhookNonces = make(map[string]int64)
+		}
+		for k, exp := range s.memWebhookNonces {
+			if exp < nowUnix {
+				delete(s.memWebhookNonces, k)
+			}
+		}
+		for _, k := range keys {
+			if exp, seen := s.memWebhookNonces[k]; seen && exp >= nowUnix {
+				return ErrWebhookReplayDetected
+			}
+		}
+		for _, k := range keys {
+			s.memWebhookNonces[k] = nowUnix + ttlSec
+		}
+		return nil
+	}
+
+	if err := os.MkdirAll(s.stateRoot, 0o700); err != nil {
+		return err
+	}
+	lockPath := filepath.Join(s.stateRoot, "webhook-deliveries.json.lock")
+	target := filepath.Join(s.stateRoot, "webhook-deliveries.json")
+	return withExclusiveFileLock(lockPath, func() error {
+		active := make(map[string]int64)
+		if raw, rErr := os.ReadFile(target); rErr == nil && len(strings.TrimSpace(string(raw))) > 0 {
+			var onDisk map[string]int64
+			if uErr := json.Unmarshal(raw, &onDisk); uErr == nil {
+				for k, exp := range onDisk {
+					if exp >= nowUnix {
+						active[k] = exp
+					}
+				}
+			}
+		}
+		for _, k := range keys {
+			if exp, seen := active[k]; seen && exp >= nowUnix {
+				return ErrWebhookReplayDetected
+			}
+		}
+		for _, k := range keys {
+			active[k] = nowUnix + ttlSec
+		}
+		data, err := json.Marshal(active)
+		if err != nil {
+			return err
+		}
+		tmp := target + ".tmp"
+		if err := os.WriteFile(tmp, data, 0o600); err != nil {
+			return err
+		}
+		return os.Rename(tmp, target)
+	})
+}
+
+// ConnectorProviderOrigins returns sanitized `provider -> origin` mappings visible in readerZone
+// so Web BFF responses can build clickable links for enterprise self-hosted trackers.
+func (s *Service) ConnectorProviderOrigins(readerZone zone.Zone) map[string]string {
+	out := make(map[string]string)
+	for _, conn := range s.connectors {
+		if readerZone == zone.Open && conn.Zone() != zone.Open {
+			continue
+		}
+		if insp, ok := conn.(outboundPolicyInspector); ok {
+			orig := insp.EndpointOrigin()
+			if orig != "" && orig != "(redacted)" {
+				if _, exists := out[conn.Provider()]; !exists {
+					out[conn.Provider()] = orig
+				}
+			}
+		}
+	}
+	return out
+}
+
+// ResolveCaseExternalLinks aggregates deduplicated external tracker/PR links from both Case fields
+// and any zone-visible Issues linked to c.ID (`ActiveCaseID == c.ID`).
+func (s *Service) ResolveCaseExternalLinks(c *caseflow.Case, issues map[string]delivery.Issue, origins map[string]string, readerZone zone.Zone) []delivery.ExternalLink {
+	if c == nil || (readerZone == zone.Open && c.Zone != zone.Open) {
+		return nil
+	}
+	var links []delivery.ExternalLink
+	seen := make(map[string]bool)
+	appendUniq := func(items []delivery.ExternalLink) {
+		for _, it := range items {
+			if it.Ref == "" || seen[it.Ref] {
+				continue
+			}
+			seen[it.Ref] = true
+			links = append(links, it)
+		}
+	}
+	appendUniq(delivery.ResolveExternalLinks(c.ExternalRef, c.ExternalURL, c.ExternalPRRefs, c.ExternalPRURLs, origins))
+	var issIDs []string
+	for id, iss := range issues {
+		if iss.ActiveCaseID == c.ID && (readerZone != zone.Open || iss.Zone == zone.Open) {
+			issIDs = append(issIDs, id)
+		}
+	}
+	slices.Sort(issIDs)
+	for _, id := range issIDs {
+		iss := issues[id]
+		appendUniq(delivery.ResolveExternalLinks(iss.ExternalRef, iss.ExternalURL, iss.ExternalPRRefs, iss.ExternalPRURLs, origins))
+	}
+	return links
 }

@@ -2,7 +2,7 @@
 
 [↑ 프로젝트 README](../README.md) · [← 요구사항 정의서](REQUIREMENTS.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [인간 중심 UX 설계 →](UX_DESIGN.md) · [핵심 유스케이스 →](USECASES.md) · [클래스 설계 →](CLASS_DIAGRAM.md) · [운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
 
-> **목표 스키마 명세 (2026-11-28).** 구역 분리형 2계층 원장, 오염 해제 영수증(`untainted_via`), 결정 노드 선언형 `Pact` 및 `ProjectedTaskSpec`, 직무 보관함(`Role Dossier`)의 정본 JSON 스키마입니다. [ARCHITECTURE.md](ARCHITECTURE.md)의 모든 상태명·제약과 1:1 대응합니다.
+> **정본 스키마 명세 (2026-11-28).** 구역 분리형 2계층 원장, 오염 해제 영수증(`untainted_via`), 결정 노드 선언형 `Pact` 및 `ProjectedTaskSpec`, 직무 보관함(`Role Dossier`), 외부 커넥터 링크(`ExternalLink`), 비용·승인 품질 투영(`UsageProjection`) 및 웹 BFF REST/WebSocket 와이어 계약의 정본 JSON 스키마입니다. [ARCHITECTURE.md](ARCHITECTURE.md)의 모든 상태명·제약과 1:1 대응합니다.
 
 ---
 
@@ -49,13 +49,13 @@
 | | `artifact.declass_rejected` | `secure` 원장 (`declass_id`, `decision_id`, `source_uri`, `source_sha256`, `stage`: `scanner`\|`manager`, `reasons[]`) |
 | | `artifact.read` | **`secure` 전역 원장** (`artifact_uri`, `version`, `sha256`, `origin_zone`, `reader_seat`, `case_id`, `task_id`, `untainted_via`) — *`open → secure` 상향 열람 감사 시 내부 Seat 이름이 `open`에 노출되지 않도록 반드시 `secure` 원장에 기록* |
 | | `artifact.stale_marked` | 해당 산출물 원장 (`artifact_uri`, `version`, `updated_upstream_uri`) |
-| **피드백·이슈·릴리즈** | `feedback.recorded` | 출처 구역 원장 (`feedback_id`, `channel`, `origin_zone`, `external_sourced`, `summary`, `linked_issue_id`) |
-| | `issue.opened` | 해당 구역 원장 (`issue_id`, `title`, `kind`, `severity`, `status`, `feedback_ids[]`, `target_release_id`) |
+| **피드백·이슈·릴리즈** | `feedback.recorded` | 출처 구역 원장 (`feedback_id`, `channel`, `origin_zone`, `external_sourced`, `external_ref`, `external_url`, `summary`, `linked_issue_id`) |
+| | `issue.opened` | 해당 구역 원장 (`issue_id`, `external_ref`, `external_url`, `external_pr_refs[]`, `external_pr_urls[]`, `title`, `kind`, `severity`, `status`, `feedback_ids[]`, `target_release_id`) |
 | | `issue.updated` | 해당 구역 원장 (`issue_id`, `status`, `active_case_id`, `target_release_id`) |
 | | `release.planned` | 해당 구역 원장 (`release_id`, `version`, `freeze_date`, `release_date`, `test_schedule[]`, `deployment`) |
 | | `release.test_updated` | 해당 구역 원장 (`release_id`, `milestone_id`, `status`, `artifact_uri`) |
 | | `release.deployed` | 해당 구역 원장 (`release_id`, `version`, `candidate_sha`, `deploy_decision_id`) |
-| | `release.rolled_back` | 해당 구역 원장 (`release_id`, `rolled_back_to_ref`, `reason`) |
+| | `release.rolled_back` | 해당 구역 원장 (`release_id`, `rolled_back_to_ref`, `rolled_back_at`, `reason`, `actor`) |
 
 ### 1.2 케이스 원장(`cases/<id>/events.jsonl`) 확정 사실 이벤트
 
@@ -67,7 +67,7 @@
 | | `case.closed` | `resolution` ∈ `verified` \| `discarded` \| `aborted` \| `rejected_in_triage`, `merge_commit_sha`, `measured_metrics` |
 | **관리자 결정** | `decision.requested` | `decision_id`(`dec_*`), `ref_id`(연관 `pact_id`/`sprop_*`/`decl_*`/`release_id` 선택), `target_sha256`(비준 대상 본문 해시 선택), `risk_tier`(`low`\|`medium`\|`high`), `blocking_case`(`bool`: `true`면 케이스 전체를 `blocked_on_decision`으로 정지, `false`면 진행 유지하고 의존 태스크만 대기), `kind` ∈ `pact_ratify` \| `declassify` \| `provision_seat` \| `budget_tripped` \| `retries_exhausted` \| `contest` \| `contract_retire` \| `untaint_approve` \| `tainted_merge_approve` \| `deploy_approve` \| `milestone_waive` \| `delegate_failover` |
 | | `decision.inquired` | 결정 전 관리자 질의 및 응답 기록 (`inquiry_id`, `decision_id`, `target_seat`, `delegate`, `question`, `answer`, `source`: `delegate_consult`\|`context_brief`\|`security_alert`, `error`) |
-| | `decision.resolved` | `decision_id`, `selected_option` 또는 `system_action`(`defer`\|`abort_case`), `correction_note`, `source_zone` |
+| | `decision.resolved` | `decision_id`, `action`(`option_id` 또는 `defer`\|`abort_case`), `correction_note`, `source_zone` |
 | **헌장·실행·통합** | `pact.drafted` | `pact_id`, `schema_version`, `revision`, `pact_sha256` |
 | | `pact.revised` | `pact_id`, `prev_revision`, `revision`, `prev_pact_sha256`, `pact_sha256`, `reason` |
 | | `pact.ratified` | `pact_id`, `decision_id`(`dec_*` 또는 무인 통과 시 `auto_loop1`), `schema_version`, `revision`, `pact_sha256`, `approved_by` (비준 시점 본문 해시 고정) |
@@ -281,8 +281,11 @@
 ```json
 {
   "decision_id": "dec_20261128_003",
+  "ref_id": "pact_20261128_orders_n1",
+  "target_sha256": "b91d8c0f43e27a61580d9f4c2b3a17e6509c8d4f32e1b0a765984321fedcba09",
   "case_id": "CASE-11",
   "kind": "pact_ratify",
+  "risk_tier": "medium",
   "blocking_case": true,
   "headline": "주문 조회 p99 지연 개선 헌장 비준 요청 (480ms → ≤200ms)",
   "blocking_impact": "승인 전까지 케이스가 crest_review 상태에서 내리막(cell_running) 진입 대기",
@@ -304,10 +307,13 @@
       "risk": "운영 DB 인덱스 생성 잠금 검토 필요 (즉시 git revert 불가)"
     }
   ],
+  "approve_options": ["approve_batch_only", "approve_with_index"],
   "system_actions": ["defer", "abort_case"],
   "recommendation": "approve_batch_only"
 }
 ```
+
+> 기본 고위험(`risk_tier: "high"`) 결정 유형은 `declassify`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `milestone_waive`, `contest` 7종입니다. `approve_options[]`에 포함된 승인 선택지를 제출할 때는 서버가 발급한 미사용 `evtok_*` 일회용 근거 열람 토큰이 필수입니다(`contest` 카드의 `"retry_task"`처럼 재실행을 지시하는 비승인 선택지는 토큰 없이 선택 가능).
 
 ### 5.2 해시 고정형 산출물 비식별 반출 요청 (`DeclassificationRequest`)
 
@@ -611,7 +617,7 @@
 
 ### 7.1 외부/내부 피드백 (`Feedback`) 및 추적 이슈 (`Issue`)
 
-외부 고객 채널(`customer_portal`, `support_ticket`, `app_review`)로 들어온 피드백은 `external_sourced: true`가 강제되어 정형 추출 전까지 오염(`is_tainted == true`) 상태로 격리됩니다.
+외부 고객 채널(`customer_portal`, `support_ticket`, `app_review`)과 외부 커넥터(`github`, `gitlab`, `jira`, `linear`, `sentry`, `alertmanager`, `slack`, `webhook`)로 수렴된 모든 피드백은 커넥터 구역(`open`/`secure`)과 무관하게 `external_sourced: true`가 강제되어 정형 추출 전까지 오염(`is_tainted == true`) 상태로 격리됩니다.
 
 ```json
 {
@@ -620,6 +626,8 @@
   "origin_zone": "open",
   "external_sourced": true,
   "untainted_via": "strict_extract:gate_fb_01",
+  "external_ref": "github:acme/orders-service#142",
+  "external_url": "https://github.com/acme/orders-service/issues/142",
   "reporter": "enterprise-tenant-04",
   "summary": "팀 좌석 30명 초과 시 결제 내역 조회가 2초 이상 지연됨",
   "linked_issue_id": "ISS-42",
@@ -631,6 +639,7 @@
 {
   "issue_id": "ISS-42",
   "external_ref": "github:acme/orders-service#142",
+  "external_url": "https://github.com/acme/orders-service/issues/142",
   "title": "팀 요금제 좌석 조회 N+1 지연",
   "kind": "perf",
   "severity": "high",
@@ -640,12 +649,13 @@
   "feedback_ids": ["fb_20261128_01"],
   "active_case_id": "CASE-11",
   "target_release_id": "REL-2026.12.01",
-  "external_pr_refs": ["github:acme/orders-service!889"],
+  "external_pr_refs": ["github:acme/orders-service#889"],
+  "external_pr_urls": ["https://github.com/acme/orders-service/pull/889"],
   "created_at": "2026-11-28T09:15:00+09:00"
 }
 ```
 
-> `Issue`와 `Release`는 범용 이슈 트래커를 대체하는 무거운 문서 저장소가 아니라 **오염(`tainted`) 전파, 케이스 연결, 일회성 배포 승인 CAS를 강제하는 얇은 통제 봉투(`Thin Governance Envelope`)**입니다. GitHub Issues·Jira·GitLab MR을 사용하는 환경에서는 `external_ref`와 `external_pr_refs[]`만 매핑해 동기화하고, 폐쇄망(`airgapped`)에서는 외부 API 없이 동일 스키마로 완결 동작합니다.
+> `Issue`와 `Release`는 범용 이슈 트래커를 대체하는 무거운 문서 저장소가 아니라 **오염(`tainted`) 전파, 케이스 연결, 일회성 배포 승인 CAS를 강제하는 얇은 통제 봉투(`Thin Governance Envelope`)**입니다. GitHub Issues/PR(`#N`), GitLab Issues/MR(`!N`), Jira, Linear, Sentry 등을 사용하는 환경에서는 `external_ref`·`external_url`과 `external_pr_refs[]`·`external_pr_urls[]`를 매핑하며, 서버(`ResolveExternalLinks`)가 `http://`/`https://` 스킴·호스트 검증 및 자격 증명 제거(`SanitizeExternalHTTPURL`)를 거친 클릭 가능한 링크 배열(`external_links: [{label, url, kind, provider}]`)만 웹 UI로 내려보냅니다. 폐쇄망(`airgapped`)에서는 외부 API 없이 동일 스키마로 완결 동작합니다.
 
 ### 7.2 릴리즈 · 테스트 일정 · 배포 게이트 (`Release`)
 
@@ -738,34 +748,62 @@
 ```json
 {
   "zone": "secure",
-  "totals": {
-    "total_tokens": 284500,
-    "retry_waste_tokens": 31200,
-    "total_duration_ms": 1920000,
-    "spent_cost_usd": 6.45,
-    "first_pass_gate_rate": 0.86
-  },
+  "total_tokens": 284500,
+  "total_retry_waste_tokens": 31200,
+  "total_spent_cost_usd": 6.45,
+  "first_pass_gate_rate": 0.86,
   "by_seat": [
     {
       "seat_id": "orders-api",
-      "archetype_id": "backend-dev",
       "zone": "secure",
-      "completed_tasks": 6,
+      "runs_total": 7,
       "tokens_used": 142000,
-      "retry_tokens": 18000,
-      "avg_tokens_per_task": 23667
+      "retry_waste_tokens": 18000,
+      "gates_passed": 6,
+      "gates_total": 7,
+      "first_pass_gates": 5,
+      "first_pass_gate_rate": 0.83,
+      "duration_ms": 840000
     }
   ],
   "by_delegate": [
     {
       "delegate": "codex",
       "model_family": "openai-gpt",
-      "zone": "secure",
+      "runs_total": 7,
       "tokens_used": 142000,
-      "duration_ms": 840000,
-      "rate_limit_incidents": 1
+      "retry_waste_tokens": 18000,
+      "gates_passed": 6,
+      "gates_total": 7,
+      "first_pass_gates": 5,
+      "first_pass_gate_rate": 0.83,
+      "duration_ms": 840000
     }
-  ]
+  ],
+  "by_case": [
+    {
+      "case_id": "CASE-11",
+      "zone": "secure",
+      "state": "verified",
+      "tokens_used": 142000,
+      "retry_waste_tokens": 18000,
+      "spent_minutes": 14,
+      "max_minutes": 45,
+      "spent_cost_usd": 1.20,
+      "max_cost_usd": 2.00,
+      "gates_passed": 3,
+      "gates_total": 3,
+      "first_pass_gate_rate": 1.0
+    }
+  ],
+  "approval_quality": {
+    "resolved_total": 4,
+    "high_risk_total": 2,
+    "fast_high_risk_approvals": 0,
+    "recommendation_accept_rate": 0.75,
+    "post_approval_incident_rate": 0.0,
+    "rubber_stamp_warning": false
+  }
 }
 ```
 
@@ -773,30 +811,39 @@
 
 ## 9. 웹 콘솔 BFF (`cmd/nerv-web`) REST · 실시간 스트림 와이어 계약
 
-루프백 바인딩 강제(`127.0.0.1:18180`, 비루프백 바인딩 기본 거부) 또는 `0600` 유닉스 도메인 소켓(`-unix <sock>`) 및 `Host` 헤더 허용목록(DNS 리바인딩 차단) 기반 Go BFF(`internal/adapter/web`)와 GWT 멀티모듈(`nerv-bridge`) 사이의 HTTP/WebSocket 계약입니다. 기동 시 자격 증명은 평문 stdout이나 OS 임시정리기 대상인 `/tmp` 대신 사용자 소유 `0700` 전용 볼트(`$XDG_RUNTIME_DIR/nerv-web-credentials` 또는 `~/.nerv/run/web-credentials`, `internal/adapter/webcred`)에 관리자용(`web-session.token`)과 `open` 열람 전용(`web-open.token`) 별도 `0600` 파일로 분리 기록되며, **모든 `/api/*` 요청(`GET` 조회 및 `/api/events` SSE 포함)**은 `X-Nerv-Token`(또는 `__nerv_session` 쿠키; 상태 변경 시 `Origin`/`Sec-Fetch-Site` CSRF 검사 강제) 인증을 필수로 요구합니다.
+루프백 바인딩 강제(`127.0.0.1:18180`, 비루프백 바인딩 기본 거부) 또는 `0600` 유닉스 도메인 소켓(`-unix <sock>`) 및 `Host` 헤더 허용목록(DNS 리바인딩 차단) 기반 Go BFF(`internal/adapter/web`)와 GWT 멀티모듈(`nerv-bridge`) 사이의 HTTP/WebSocket 계약입니다. 기동 시 자격 증명은 평문 stdout이나 OS 임시정리기 대상인 `/tmp` 대신 사용자 소유 `0700` 전용 볼트(`$XDG_RUNTIME_DIR/nerv-web-credentials` 또는 `~/.nerv/run/web-credentials`, `internal/adapter/webcred`)에 관리자용(`web-session.token`)과 `open` 열람 전용(`web-open.token`) 별도 `0600` 파일로 분리 기록되며, **모든 `/api/*` 요청(`GET` 조회 및 `/api/events` SSE 포함)**은 `X-Nerv-Token`, `Authorization: Bearer <token>`, 또는 `__nerv_session` 쿠키(쿠키 인증 상태 변경 시 `Origin`/`Sec-Fetch-Site` CSRF 검사 강제) 인증을 필수로 요구합니다.
 
 | HTTP 엔드포인트 | 구역 경계 및 응답 규약 |
 |---|---|
 | `GET /api/menus?zone=secure\|open` | 서버 주도 내비게이션 레일 목록과 미결 배지 수(`badge`)를 반환합니다 (`open` 구역에서는 `inbox` 제외). |
-| `GET /api/inbox` | `secure` 전용 결정 수신함 목록(`items`), 담당 좌석 후보(`assignees`), 결정 전 질의응답 스레드(`inquiries`), TOCTOU 방어용 `snapshot_token`을 반환합니다 (`open` 요청 시 `403`). |
+| `GET /api/inbox` | `secure` 전용 결정 수신함 목록(`items`, 케이스별 `external_links` 포함), 담당 좌석 후보(`assignees`), 결정 전 질의응답 스레드(`inquiries`), TOCTOU 방어용 64자리 SHA-256 `snapshot_token`을 반환합니다 (`open` 요청 시 `403`). |
 | `POST /api/decisions/ask` | 결정 승인 전 담당 좌석(`target_seat`)에 읽기 전용 질의(`question`)를 보내 케이스 원장에 기록하고 응답(`inquiry`)을 반환합니다 (`snapshot_token` 불변 유지, `secure` 문맥의 `open` 모델 전달 금지). |
 | `POST /api/decisions/evidence` | 결정 카드(`{case_id, decision_id}`)의 검증 근거와 해시를 반환하고, 해당 카드의 `evidence_digest`에 구속된 서버 발급 일회용 열람 토큰(`evidence_token: "evtok_..."`)을 발급합니다. |
 | `POST /api/decisions/resolve` | `{case_id, decision_id, option, snapshot_token, evidence_token}`을 검증해 결정을 해소합니다. 고위험(`risk_tier=high`) 승인 선택지(`approve_options`)에는 미사용 `evidence_token`이 필수이며, 큐 변동으로 `snapshot_token`이 어긋나면 `409 Conflict`를 반환합니다. |
-| `GET /api/cases?zone=secure\|open` | 열람 구역에서 접근 가능한 케이스 상태 목록, 구역 투영된 `dag_nodes`, 스쿼드×팀 2차원 격자(`squad_matrix`)를 반환합니다 (`open` 구역에서는 `secure` 케이스·좌석·태스크 제외). |
+| `GET /api/cases?zone=secure\|open` | 열람 구역에서 접근 가능한 케이스 상태 목록(검증된 `external_links` 포함), 구역 투영된 `dag_nodes`, 스쿼드×팀 2차원 격자(`squad_matrix`)를 반환합니다 (`open` 구역에서는 `secure` 케이스·좌석·태스크 및 비가시 관문 제외). |
+| `POST /api/cases` | `secure` 관리자 전용 신규 케이스 개설 엔드포인트입니다 (`{case_id, goal, zone, max_minutes, max_cost_usd, external_ref}`). |
 | `GET /api/secure/hub` | `secure` 및 `open` 정본 산출물 전체, 전이 오염(`tainted`), 반출 원본 계보(`declassified_from_uri`)를 반환합니다. |
 | `GET /api/open/hub` | 물리 분리된 `ledger/open/global.jsonl`만 읽어 공개·외부 산출물만 반환합니다 (`secure` 메타데이터 및 `declassified_from_uri` 비노출). |
 | `GET /api/seats?zone=secure\|open` | 열람 구역에서 조회 가능한 활성 `Seat` 맵과 직무 보관함(`dossiers`, `active_tokens`)을 반환합니다. |
+| `POST /api/seats` | `secure` 관리자 전용 신규 `Seat` 프로비저닝 엔드포인트입니다. |
+| `POST /api/seats/{seatID}/switch` | `secure` 관리자 전용 좌석 3축 라우팅(모델·엔드포인트·하네스) 무손실 교체 엔드포인트입니다. |
+| `POST /api/seats/{seatID}/dream` | `secure` 관리자 전용 지정 좌석 직무 보관함 즉시 수면 공고화(`Dream`) 실행 엔드포인트입니다. |
 | `DELETE /api/seats/{seatID}/dossier/{entryID}` | 지정 `Role Dossier`에서 오학습된 원칙·교정을 즉시 제거하고 전역 원장에 수동 삭제 이벤트를 기록합니다. |
-| `GET /api/releases?zone=secure\|open` | 릴리즈 일정, 실시간 배포 준비도(`CheckReadiness`), 구역 필터링된 피드백→이슈→케이스→릴리즈 추적 그래프 데이터를 반환합니다. |
-| `GET /api/agents?zone=secure\|open` | 에이전트 가용성·잔여 쿼터 목록과 스쿼드(케이스 레일)×팀(직군 좌석·하네스) 배정 격자(`squad_matrix`)를 반환합니다. |
-| `GET /api/telemetry/usage?zone=secure\|open` *(목표)* | 구역 범위 내 좌석·하네스·케이스별 누적 토큰, 재시도 낭비 토큰, 소요 시간 및 예산 소진율(`UsageProjection`)을 반환합니다. |
-| `GET /api/events?zone=secure\|open&from_seq=N` | **하위 호환(콘솔 미사용, 제거 예정)**. SSE 스트림(`text/event-stream`, `Cache-Control: no-store`)으로 해당 구역 **전역 원장** 증분과 `inbox.changed`·`state.changed` 신호를 중계합니다. 케이스 원장은 감시하지 않습니다. |
+| `GET /api/releases?zone=secure\|open` | 릴리즈 일정, 실시간 배포 준비도(`CheckReadiness`), 구역 필터링된 피드백→이슈→케이스→릴리즈 추적 그래프(`external_links`, `case_links` 포함) 데이터를 반환합니다. |
+| `POST /api/releases/{releaseID}/deploy` | `secure` 관리자 전용 원자적 운영 배포 실행 엔드포인트입니다 (승인된 후보 커밋 SHA 고정 대조). |
+| `POST /api/releases/{releaseID}/rollback` | `secure` 관리자 전용 배포 완료 릴리즈 긴급 롤백 엔드포인트입니다 (`reason` 및 인증 주체 기록). |
+| `GET /api/connectors?zone=secure\|open` | 열람 구역 범위의 외부 커넥터 목록(비밀 웹훅 URL 경로 마스킹된 `target`)을 반환합니다. |
+| `POST /api/connectors/{name}/sync` | `secure` 관리자 전용 외부 커넥터 수동 인바운드 수집(`pull`) 또는 거버넌스 상태 반출(`push`) 엔드포인트입니다. |
+| `POST /webhooks/{name}` | 프로바이더별 HMAC/토큰 서명 검증 및 영속 리플레이 차단(`webhook-deliveries.json`, `±300s`)을 수행하는 외부 웹훅 수신 엔드포인트입니다. |
+| `GET /api/agents?zone=secure\|open` | 에이전트 가용성·잔여 쿼터 목록과 스쿼드×팀 배정 격자(`squad_matrix`)를 반환합니다. |
+| `GET /api/telemetry/usage?zone=secure\|open` | 구역 범위 내 좌석·하네스·케이스별 누적 토큰, 재시도 낭비 토큰, 첫 시도 관문 통과율 및 승인 품질 지표(`UsageProjection`)를 반환합니다. |
+| `GET /api/events?zone=secure\|open&from_seq=N` | **하위 호환(콘솔 미사용, 제거 예정)**. SSE 스트림(`text/event-stream`, `Cache-Control: no-store`)으로 해당 구역 **전역 원장** 증분과 수신함·상태 변경 신호를 중계합니다. 케이스 원장은 감시하지 않습니다. |
 | `POST /api/stream/ticket` | 세션 토큰(관리자·열람자)으로 인증해 수명 30초·일회용 스트림 티켓(`{ticket, zone, expires_at}`)을 발급합니다. 열람자의 `zone=secure` 요청은 403입니다. |
 | `GET /api/stream?ticket=…` | WebSocket 업그레이드(콘솔의 실시간 경로). `Host` 허용목록과 **필수** 동일 출처 `Origin`(누락·타 출처 403)을 검사하고 티켓을 소진합니다(누락·재사용·만료 401). 전역·케이스 원장 이벤트를 구역 투영한 통합 이벤트 봉투로 보내며, open 구독자에게는 `GET /api/cases`와 같은 태스크 가시성 규칙(`openVisibleTaskIDs`)을 적용하고, 클라이언트 `resume` 프레임(4KB 이하)으로 누락분을 재전송합니다(봉투·재연결 규칙은 [WEB_UI.md](WEB_UI.md) §3.3). |
 
 ```json
 {
-  "snapshot_token": "8f3c2a",
+  "snapshot_token": "8f3c2a91b40e7d62518a93f04c7e12b8605d94a3f21e8c07b654321980fedcba",
   "items": [
     {
       "decision_id": "dec_20261128_002",
@@ -820,16 +867,16 @@
 
 1. **승인 대상 고정 (`Target Binding`)**:
    - 헌장 비준(`pact_ratify`): `decision.requested`에 `ref_id = pact_id`와 `target_sha256 = ComputeSHA256(pact)`를 기록하고, `RatifyPactWithDecision` 호출 시 입력 `Pact`의 ID·해시가 둘 다 일치할 때만 비준합니다.
-   - 운영 배포(`deploy_approve`) 및 관문 면제(`milestone_waive`): 각각 `ref_id = <release_id>`와 `ref_id = <release_id>:<milestone_id>`를 고정하며 두 `kind`는 상호 호환되지 않습니다.
+   - 운영 배포(`deploy_approve`) 및 관문 면제(`milestone_waive`): 각각 `ref_id = <release_id>`(및 후보 커밋 `target_sha256`)와 `ref_id = <release_id>:<milestone_id>`를 고정하며 두 `kind`는 상호 호환되지 않습니다.
    - 반출 승인(`declassify`): 케이스 원장의 미결 `declassify` 결정을 먼저 검증·해소한 뒤에만 반출 영수증과 `open` 허브 공개본을 기록합니다.
 2. **일회성 소비 및 면제 폐기 (`Single-Use & Revocation`)**:
    - 전역 원장 상태 전이(`DeployRelease`, `RollbackRelease`, `UpdateReleaseMilestone`)는 파일 배타 락 아래 `AppendGlobalIfSeq`(`ErrLedgerSeqConflict`)로 직렬화됩니다.
    - `waived` 상태였던 마일스톤이 이후 `failed`·`running` 등 비면제 상태로 갱신되면 기존 `waive_decision_id`는 즉시 폐기(`revoked:<release_id>:<milestone_id>`)되어 동일 마일스톤 재면제에도 다시 쓸 수 없습니다.
 3. **중단 후 복구 계약 (`Crash & Partial-Write Recovery`)**:
-   - 케이스가 `crest_review`, `cell_running`, `gate_checking`, `integrating` 어느 상태에서 중단되더라도 동일 비준 `Pact`로 `ExecutePact`를 재호출하면 체크포인트(`refs/nerv/checkpoints/*`)부터 이어서 완주합니다.
+   - 케이스가 `crest_review`, `cell_running`, `gate_checking`, `integrating` 어느 상태에서 중단되더라도 동일 비준 `Pact`로 `ExecutePact`를 재호출하면 현재 `deployment_tier` 허용 여부를 대조한 뒤 체크포인트(`refs/nerv/checkpoints/*`)부터 이어서 완주합니다.
    - 케이스 종료(`case.closed`) 시 학습 계획(`learning`)을 함께 기록해 프로세스 중단 시에도 다음 Dossier 조회 시점에 누락 없이 복구 반영(`ApplyCaseLearning`)합니다.
    - `DeployRelease` / `RollbackRelease`에서 원장 기록 후 허브 성적표 게시만 실패한 경우 동일 명령 재실행으로 원장 중복 기록 없이 허브 산출물을 복구합니다.
-4. **장애·경합 수용 기준 7항목 (`Acceptance Invariants`)**:
+4. **장애·경합 수용 기준 9항목 (`Acceptance Invariants`)**:
    - **AC-01 (개정 헌장 재비준 차단)**: 승인 후 1필드라도 바뀐 `Pact`를 기존 결정 ID로 비준 시도 시 `ErrPactIntegrityMismatch` 반환.
    - **AC-02 (동시 배포 단일 기록)**: 동일 `release_id`에 20개 고루틴이 동시 `DeployRelease` 호출 시 성공은 정확히 1건이며 원장 배포 이벤트도 1건만 존재.
    - **AC-03 (면제 후 실패 시 재사용 차단)**: `waived → failed` 전이 후 기존 면제 결정으로 재면제 시도 시 `ErrWaiveApprovalRequired` 반환.

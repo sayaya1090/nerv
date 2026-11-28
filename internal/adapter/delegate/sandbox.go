@@ -269,14 +269,30 @@ var ProtectedHarnessRelPaths = []string{
 	".agents",
 	".cursor",
 	".vscode",
+	".git",
 	".git/hooks",
 	".git/config",
+	".github",
 	".gitmodules",
+	".gitattributes",
+	".gitconfig",
 	".nerv",
 	"AGENTS.md",
 	"CLAUDE.md",
 	"GEMINI.md",
 	"nerv.toml",
+}
+
+// IsProtectedBasename reports whether a file or directory basename matches a protected agent/git control name (case-insensitively).
+func IsProtectedBasename(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case ".claude", ".codex", ".gemini", ".agents", ".cursor", ".vscode",
+		".git", ".github", ".gitmodules", ".gitattributes", ".gitconfig", ".nerv",
+		"agents.md", "claude.md", "gemini.md", "nerv.toml":
+		return true
+	default:
+		return false
+	}
 }
 
 // SandboxSpec describes filesystem read/write and network rules for WrapWithOSSandbox.
@@ -416,12 +432,50 @@ func buildLinuxBwrapCommand(
 	} else {
 		wrapped = append(wrapped, "--bind", realWork, realWork)
 		if !spec.AllowProtectedWrites && realWork != "" {
-			for _, rel := range ProtectedHarnessRelPaths {
-				cand := filepath.Join(realWork, filepath.FromSlash(rel))
+			boundSet := make(map[string]bool)
+			bindRO := func(cand string) {
+				if boundSet[cand] {
+					return
+				}
 				if _, stErr := os.Lstat(cand); stErr == nil {
+					boundSet[cand] = true
 					wrapped = append(wrapped, "--ro-bind", cand, cand)
 				}
 			}
+			// Note: we cannot mount all of `.git` read-only if it is a directory where git needs index locks inside worktree?
+			// Wait: in a git worktree, `<realWork>/.git` is a regular pointer file (`gitdir: ...`), so mounting `<realWork>/.git` read-only when it is a regular file protects the worktree pointer while keeping `.git/hooks` and `.git/config` read-only when `.git` is a directory!
+			for _, rel := range ProtectedHarnessRelPaths {
+				cand := filepath.Join(realWork, filepath.FromSlash(rel))
+				if rel == ".git" {
+					if fi, stErr := os.Lstat(cand); stErr == nil && !fi.IsDir() {
+						bindRO(cand)
+					}
+					continue
+				}
+				bindRO(cand)
+			}
+			_ = filepath.WalkDir(realWork, func(p string, d os.DirEntry, wErr error) error {
+				if wErr != nil || p == realWork {
+					return nil
+				}
+				base := filepath.Base(p)
+				if strings.EqualFold(base, ".git") {
+					if !d.IsDir() {
+						bindRO(p)
+					}
+					if d.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if IsProtectedBasename(base) {
+					bindRO(p)
+					if d.IsDir() {
+						return filepath.SkipDir
+					}
+				}
+				return nil
+			})
 		}
 	}
 	for _, rf := range realAllowedFiles {

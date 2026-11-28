@@ -522,6 +522,7 @@ func (s *Service) runCompetitiveFanOutTask(
 		idx          int
 		prodDel      port.DelegateAdapter
 		verDel       port.DelegateAdapter
+		verDel2      port.DelegateAdapter
 		sameModel    bool
 		workCell     port.Cell
 		hasWorkCell  bool
@@ -529,7 +530,12 @@ func (s *Service) runCompetitiveFanOutTask(
 		runnerRes    []port.RunnerResult
 		passedNames  []string
 		verOut       port.RunOutput
+		verOut2      port.RunOutput
+		ver1Passed   bool
+		ver2Passed   bool
+		quorumSplit  bool
 		verified     bool
+		tampered     []string
 		metricVal    float64
 		hasMetric    bool
 		localBlobs   map[string][]byte
@@ -683,8 +689,9 @@ func (s *Service) runCompetitiveFanOutTask(
 				return
 			}
 
-			if task.Mode == pact.ModeCellExecute && !task.AllowProtectedPaths {
+			if !task.AllowProtectedPaths {
 				if tampered := diffProtectedCellPaths(wc.Path, protectedBefore); len(tampered) > 0 {
+					cr.tampered = tampered
 					cr.err = fmt.Errorf("%w: %s", ErrProtectedPathTampered, strings.Join(tampered, ", "))
 					results[slot] = cr
 					return
@@ -742,13 +749,49 @@ func (s *Service) runCompetitiveFanOutTask(
 					Endpoint: verEP,
 				})
 				cr.verOut = verOut
-				if vfErr == nil && verOut.Verdict != nil && verOut.Verdict.Passed {
+				valid1 := vfErr == nil && verOut.Verdict != nil
+				pass1 := valid1 && verOut.Verdict.Passed
+				cr.ver1Passed = pass1
+				if task.VerifyQuorum == 2 {
+					verDel2, v2SelErr := s.selectSecondVerifier(prodDel, verDel)
+					if v2SelErr != nil {
+						cr.err = v2SelErr
+					} else {
+						cr.verDel2 = verDel2
+						vcCell2, vc2Err := s.cells.CreateVerifyCell(runCtx, wc)
+						if vc2Err != nil {
+							cr.err = vc2Err
+						} else {
+							verOut2, vfErr2 := verDel2.Verify(runCtx, port.VerifyRequest{
+								RunID: runID + "-verify2", VerifyCellPath: vcCell2.Path, Zone: task.Zone,
+								SchemaPath: verdictSchemaPath, Prompt: fmt.Sprintf("Independent quorum verify #2 for task %s fan_out candidate %d", task.TaskID, slot+1),
+								Endpoint: verEP,
+							})
+							_ = s.cells.Cleanup(runCtx, vcCell2)
+							cr.verOut2 = verOut2
+							valid2 := vfErr2 == nil && verOut2.Verdict != nil
+							pass2 := valid2 && verOut2.Verdict.Passed
+							cr.ver2Passed = pass2
+							if valid1 && valid2 {
+								if pass1 && pass2 {
+									cr.verified = true
+								} else if pass1 != pass2 {
+									cr.quorumSplit = true
+								}
+							} else if vfErr != nil {
+								cr.err = vfErr
+							} else if vfErr2 != nil {
+								cr.err = vfErr2
+							}
+						}
+					}
+				} else if pass1 {
 					cr.verified = true
 				}
 			}
 			_ = s.cells.Cleanup(runCtx, vcCell)
 
-			if cr.verified {
+			if cr.verified || cr.quorumSplit {
 				for _, pubURI := range task.PublishArtifacts {
 					baseURI, ver := parseArtifactVersion(pubURI)
 					relPath := filepath.Join("artifacts", baseURI, fmt.Sprintf("v%d", ver), "output.json")
@@ -777,8 +820,35 @@ func (s *Service) runCompetitiveFanOutTask(
 	}
 	wg.Wait()
 
+	// Security invariant: if ANY fan_out candidate tampered with protected paths, clean up all cells and abort immediately!
+	for _, cr := range results {
+		if len(cr.tampered) > 0 || errors.Is(cr.err, ErrProtectedPathTampered) {
+			for _, c := range results {
+				if c.hasWorkCell {
+					_ = s.cells.Cleanup(runCtx, c.workCell)
+				}
+			}
+			gateData, _ := json.Marshal(map[string]any{
+				"receipt_id":        fmt.Sprintf("gate_tamper_%s_%s_%x", p.CaseID, task.TaskID, time.Now().UTC().UnixNano()),
+				"scope":             "task",
+				"task_id":           task.TaskID,
+				"passed":            false,
+				"reason":            "protected_path_tampered",
+				"tampered_paths":    cr.tampered,
+				"producer_delegate": cr.prodDel.Name(),
+			})
+			_, _ = s.store.AppendCase(runCtx, p.CaseID, ledger.Event{
+				Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone,
+				Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: gateData,
+			})
+			return waveTaskOutcome{}, fmt.Errorf("%w: task %s candidate %s modified %s",
+				ErrProtectedPathTampered, task.TaskID, cr.prodDel.Name(), strings.Join(cr.tampered, ", "))
+		}
+	}
+
 	// Record `cell.completed` for every executed candidate (accurate token accounting) and pick the quantitative winner!
 	winnerIdx := -1
+	bestSplitIdx := -1
 	var totalDurationMS int64
 	var contenderSummary []map[string]any
 
@@ -786,7 +856,7 @@ func (s *Service) runCompetitiveFanOutTask(
 		if cr.runOut.DurationMS > totalDurationMS {
 			totalDurationMS = cr.runOut.DurationMS
 		}
-		if cr.hasWorkCell && cr.err == nil {
+		if cr.hasWorkCell && cr.runOut.TokensUsed >= 0 && (cr.err == nil || cr.quorumSplit) {
 			cellBytes, _ := json.Marshal(map[string]any{
 				"task_id":       task.TaskID,
 				"seat":          task.Seat,
@@ -806,10 +876,11 @@ func (s *Service) runCompetitiveFanOutTask(
 			})
 		}
 		contenderSummary = append(contenderSummary, map[string]any{
-			"delegate":   cr.prodDel.Name(),
-			"verified":   cr.verified,
-			"has_metric": cr.hasMetric,
-			"metric":     cr.metricVal,
+			"delegate":     cr.prodDel.Name(),
+			"verified":     cr.verified,
+			"quorum_split": cr.quorumSplit,
+			"has_metric":   cr.hasMetric,
+			"metric":       cr.metricVal,
 		})
 		if cr.verified && cr.hasMetric {
 			if winnerIdx == -1 {
@@ -820,7 +891,64 @@ func (s *Service) runCompetitiveFanOutTask(
 					winnerIdx = i
 				}
 			}
+		} else if cr.quorumSplit {
+			if bestSplitIdx == -1 {
+				bestSplitIdx = i
+			} else if cr.hasMetric && results[bestSplitIdx].hasMetric {
+				best := results[bestSplitIdx].metricVal
+				if (maximize && cr.metricVal > best) || (!maximize && cr.metricVal < best) {
+					bestSplitIdx = i
+				}
+			}
 		}
+	}
+
+	// If `verify_quorum == 2` produced a 1:1 split on the only candidate (or on a candidate outperforming any 2/2 winner),
+	// do NOT silently bypass quorum — escalate to `contest` so the manager arbitrates!
+	escalateSplit := bestSplitIdx != -1 && (winnerIdx == -1 ||
+		(results[bestSplitIdx].hasMetric && ((maximize && results[bestSplitIdx].metricVal > results[winnerIdx].metricVal) ||
+			(!maximize && results[bestSplitIdx].metricVal < results[winnerIdx].metricVal))))
+	if escalateSplit {
+		sp := results[bestSplitIdx]
+		decID := fmt.Sprintf("dec_contest_%s_%s", p.CaseID, task.TaskID)
+		candSHA := computeCandidateOutputSHA256(pactDigest, task.TaskID, sp.workCell, sp.localBlobs, sp.publishes)
+		splitGateBytes, _ := json.Marshal(map[string]any{
+			"receipt_id":                   sp.receiptID,
+			"pact_sha256":                  pactDigest,
+			"scope":                        "task",
+			"task_id":                      task.TaskID,
+			"repo_id":                      sp.workCell.RepoID,
+			"base_sha":                     sp.workCell.BaseSHA,
+			"head_sha":                     sp.workCell.HeadSHA,
+			"untainted_via":                sp.untaintedVia,
+			"passed":                       false,
+			"fan_out":                      len(producers),
+			"reason":                       "verify_quorum_split",
+			"contest_decision_id":          decID,
+			"candidate_sha256":             candSHA,
+			"runner_results":               sp.runnerRes,
+			"producer_delegate":            sp.prodDel.Name(),
+			"producer_model_family":        sp.prodDel.ModelFamily(),
+			"verifier_delegate":            sp.verDel.Name(),
+			"verifier_model_family":        sp.verDel.ModelFamily(),
+			"second_verifier_delegate":     sp.verDel2.Name(),
+			"second_verifier_model_family": sp.verDel2.ModelFamily(),
+			"same_model_verified":          sp.sameModel,
+			"local_outputs":                sp.localBlobs,
+			"local_provenance":             sp.localProv,
+			"pending_publishes":            sp.publishes,
+		})
+		_, _ = s.store.AppendCase(runCtx, p.CaseID, ledger.Event{
+			Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone,
+			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: splitGateBytes,
+		})
+		splitErr := s.escalateVerifySplitContest(runCtx, p, task, decID, candSHA, sp.verDel, sp.verOut, sp.ver1Passed, sp.verDel2, sp.verOut2, sp.ver2Passed)
+		for _, cr := range results {
+			if cr.hasWorkCell {
+				_ = s.cells.Cleanup(runCtx, cr.workCell)
+			}
+		}
+		return waveTaskOutcome{}, splitErr
 	}
 
 	// Clean up all losing/failed candidate Work Cells immediately!
@@ -831,6 +959,18 @@ func (s *Service) runCompetitiveFanOutTask(
 	}
 
 	if winnerIdx == -1 {
+		failGateBytes, _ := json.Marshal(map[string]any{
+			"receipt_id": fmt.Sprintf("gate_fanout_fail_%s_%s_%x", p.CaseID, task.TaskID, time.Now().UTC().UnixNano()),
+			"scope":      "task",
+			"task_id":    task.TaskID,
+			"passed":     false,
+			"fan_out":    len(producers),
+			"reason":     "fan_out_no_verified_winner",
+		})
+		_, _ = s.store.AppendCase(runCtx, p.CaseID, ledger.Event{
+			Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone,
+			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: failGateBytes,
+		})
 		for _, cr := range results {
 			if cr.err != nil {
 				if cls := telemetry.ClassifyDelegateError(cr.err.Error()); !cls.RetryableSameDelegate {

@@ -36,14 +36,16 @@ func NewWebhookConnector(prof config.IntegrationProfile, allowLoopbackForTest bo
 	}, nil
 }
 
-func (w *WebhookConnector) Name() string     { return w.prof.Name }
-func (w *WebhookConnector) Provider() string { return w.prof.Provider }
-func (w *WebhookConnector) Zone() zone.Zone  { return w.prof.Zone }
+func (w *WebhookConnector) Name() string           { return w.prof.Name }
+func (w *WebhookConnector) Provider() string       { return w.prof.Provider }
+func (w *WebhookConnector) Zone() zone.Zone        { return w.prof.Zone }
+func (w *WebhookConnector) EndpointOrigin() string { return RedactedOrigin(w.prof.APIBaseURL) }
+func (w *WebhookConnector) AllowsPublicPush() bool { return w.prof.AllowOutboundPush }
 func (w *WebhookConnector) Target() string {
 	if strings.TrimSpace(w.prof.Project) != "" {
 		return w.prof.Project
 	}
-	return w.prof.APIBaseURL
+	return RedactedOrigin(w.prof.APIBaseURL)
 }
 
 type genericEnvelopeBatch struct {
@@ -68,7 +70,7 @@ func (w *WebhookConnector) FetchOpenItems(ctx context.Context) ([]port.ExternalI
 	}
 	resp, err := w.client.Do(req)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, sanitizeHTTPError(w.prof.Provider, http.MethodGet, w.prof.APIBaseURL, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
@@ -99,10 +101,11 @@ func (w *WebhookConnector) VerifyAndParseWebhook(headers map[string]string, body
 }
 
 func (w *WebhookConnector) parsePayload(body []byte) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {
-	// 1. Check Jira webhook shape: `{"issue":{"key":"ORD-42","fields":{...}}}`
+	// 1. Check Jira webhook shape: `{"issue":{"key":"ORD-42","self":"...","fields":{...}}}`
 	var jiraPayload struct {
 		Issue struct {
 			Key    string `json:"key"`
+			Self   string `json:"self"`
 			Fields struct {
 				Summary   string `json:"summary"`
 				Issuetype struct {
@@ -145,13 +148,21 @@ func (w *WebhookConnector) parsePayload(body []byte) ([]port.ExternalIssueEnvelo
 		if strings.Contains(tLower, "story") || strings.Contains(tLower, "feat") || strings.Contains(tLower, "task") {
 			kind = "feature"
 		}
+		issueKey := strings.TrimSpace(jiraPayload.Issue.Key)
+		browseURL := ""
+		if origin := RedactedOrigin(jiraPayload.Issue.Self); origin != "(redacted)" {
+			browseURL = origin + "/browse/" + issueKey
+		} else if origin := RedactedOrigin(w.prof.APIBaseURL); origin != "(redacted)" {
+			browseURL = origin + "/browse/" + issueKey
+		}
 		return []port.ExternalIssueEnvelope{{
-			ExternalRef: fmt.Sprintf("%s:%s", prefix, strings.TrimSpace(jiraPayload.Issue.Key)),
+			ExternalRef: fmt.Sprintf("%s:%s", prefix, issueKey),
 			Title:       sanitizeSingleLineTitle(jiraPayload.Issue.Fields.Summary, 200),
 			Kind:        kind,
 			Severity:    sev,
 			State:       state,
 			Reporter:    strings.TrimSpace(jiraPayload.Issue.Fields.Reporter.DisplayName),
+			URL:         browseURL,
 		}}, nil, nil
 	}
 
@@ -205,11 +216,12 @@ func (w *WebhookConnector) PushGovernanceStatus(ctx context.Context, status port
 	}
 	resp, err := w.client.Do(req)
 	if err != nil {
-		return err
+		return sanitizeHTTPError(w.prof.Provider, http.MethodPost, w.prof.APIBaseURL, err)
 	}
 	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("connector %q POST failed: HTTP %d", w.prof.Name, resp.StatusCode)
+		return fmt.Errorf("connector %q POST %s failed: HTTP %d", w.prof.Name, RedactedOrigin(w.prof.APIBaseURL), resp.StatusCode)
 	}
 	return nil
 }

@@ -42,14 +42,16 @@ func NewSlackConnector(prof config.IntegrationProfile, allowLoopbackForTest bool
 	}, nil
 }
 
-func (sc *SlackConnector) Name() string     { return sc.prof.Name }
-func (sc *SlackConnector) Provider() string { return "slack" }
-func (sc *SlackConnector) Zone() zone.Zone  { return sc.prof.Zone }
+func (sc *SlackConnector) Name() string           { return sc.prof.Name }
+func (sc *SlackConnector) Provider() string       { return "slack" }
+func (sc *SlackConnector) Zone() zone.Zone        { return sc.prof.Zone }
+func (sc *SlackConnector) EndpointOrigin() string { return RedactedOrigin(sc.prof.APIBaseURL) }
+func (sc *SlackConnector) AllowsPublicPush() bool { return sc.prof.AllowOutboundPush }
 func (sc *SlackConnector) Target() string {
 	if strings.TrimSpace(sc.prof.Project) != "" {
 		return sc.prof.Project // channel label e.g. "#eng-governance"
 	}
-	return sc.prof.APIBaseURL
+	return RedactedOrigin(sc.prof.APIBaseURL)
 }
 
 // FetchOpenItems returns empty slices for Slack (Slack events arrive via signed webhooks).
@@ -69,14 +71,8 @@ func (sc *SlackConnector) VerifyAndParseWebhook(headers map[string]string, body 
 	}
 	slackSig := headerValueCaseInsensitive(headers, "X-Slack-Signature")
 	slackTS := headerValueCaseInsensitive(headers, "X-Slack-Request-Timestamp")
-	if slackSig != "" {
-		if err := VerifySlackSignature(secret, slackTS, slackSig, body, time.Now()); err != nil {
-			return nil, nil, err
-		}
-	} else {
-		if err := VerifyHMACSHA256(secret, headerValueCaseInsensitive(headers, "X-Nerv-Signature-256"), body); err != nil {
-			return nil, nil, err
-		}
+	if err := VerifySlackSignature(secret, slackTS, slackSig, body, time.Now()); err != nil {
+		return nil, nil, err
 	}
 
 	var payload struct {
@@ -183,12 +179,12 @@ func (sc *SlackConnector) PushGovernanceStatus(ctx context.Context, update port.
 	}
 	resp, err := sc.client.Do(req)
 	if err != nil {
-		return err
+		return sanitizeHTTPError("slack", http.MethodPost, sc.prof.APIBaseURL, err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("slack POST %s failed: HTTP %d", sc.prof.APIBaseURL, resp.StatusCode)
+		return fmt.Errorf("slack POST %s failed: HTTP %d", RedactedOrigin(sc.prof.APIBaseURL), resp.StatusCode)
 	}
 	return nil
 }

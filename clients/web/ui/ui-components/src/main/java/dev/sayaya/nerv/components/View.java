@@ -305,4 +305,39 @@ public class View {
         c.className = "empty";
         add(c, "h2", message);
     }
+
+    /** Renders zone-filtered external tracker / PR / incident links (`↗ GitHub #142`, `↗ PR #148`, `↗ Jira BILL-219`). */
+    public static void externalLinks(Element parent, List<JSONValue> links) {
+        if (links == null || links.isEmpty()) return;
+        HTMLElement row = null;
+        for (JSONValue val : links) {
+            JSONObject obj = val == null ? null : val.isObject();
+            if (obj == null) continue;
+            String label = str(obj, "label");
+            String ref = str(obj, "ref");
+            String url = str(obj, "url");
+            String provider = str(obj, "provider");
+            if (label.isEmpty()) label = ref;
+            if (label.isEmpty()) continue;
+            if (row == null) {
+                row = add(parent, "div", "");
+                row.className = "ext-links";
+            }
+            boolean safeHttp = url.startsWith("https://") || url.startsWith("http://");
+            if (safeHttp) {
+                HTMLElement a = add(row, "a", "↗ " + label);
+                a.className = "ext-link";
+                a.setAttribute("href", url);
+                a.setAttribute("target", "_blank");
+                a.setAttribute("rel", "noopener noreferrer");
+                if (!provider.isEmpty()) a.setAttribute("data-provider", provider);
+                if (!ref.isEmpty()) a.setAttribute("title", ref);
+                a.addEventListener("click", Event::stopPropagation);
+            } else {
+                HTMLElement span = add(row, "span", label);
+                span.className = "ext-link ext-ref-only";
+                if (!provider.isEmpty()) span.setAttribute("data-provider", provider);
+            }
+        }
+    }
 }

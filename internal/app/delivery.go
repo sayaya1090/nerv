@@ -449,6 +449,9 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 		if !ok {
 			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
 		}
+		if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
+			return delivery.Release{}, err
+		}
 		if !rel.State.CanDeploy() {
 			if casAttempt == 0 && rel.State == delivery.ReleaseReleased && !s.hasMatchingReleaseDeliverable(ctx, rel) {
 				if _, pubErr := s.publishReleaseDeliverable(ctx, rel); pubErr != nil {
@@ -504,10 +507,26 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 }
 
 // RollbackRelease transitions an active `released` Release to `rolled_back` via atomic CAS (`AppendGlobalIfSeq`),
-// while allowing idempotent Hub deliverable repair if a previous Hub write failed after ledger commit.
+// recording the rollback reason, timestamp, and authenticated actor in the global ledger.
 func (s *Service) RollbackRelease(ctx context.Context, releaseID, reason string) (delivery.Release, error) {
+	return s.RollbackReleaseByActor(ctx, releaseID, reason, ledger.Actor{Kind: "manager", ID: "cli"})
+}
+
+// RollbackReleaseByActor transitions an active `released` Release to `rolled_back` with explicit actor & reason audit fields.
+func (s *Service) RollbackReleaseByActor(ctx context.Context, releaseID, reason string, actor ledger.Actor) (delivery.Release, error) {
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
+
+	cleanReason := strings.TrimSpace(reason)
+	if cleanReason == "" {
+		cleanReason = "operator emergency rollback"
+	}
+	if strings.TrimSpace(actor.Kind) == "" {
+		actor.Kind = "manager"
+	}
+	if strings.TrimSpace(actor.ID) == "" {
+		actor.ID = "local"
+	}
 
 	for casAttempt := 0; casAttempt < 3; casAttempt++ {
 		snap, err := s.loadConsistentDeliverySnapshot(ctx)
@@ -517,6 +536,9 @@ func (s *Service) RollbackRelease(ctx context.Context, releaseID, reason string)
 		rel, ok := snap.releases[releaseID]
 		if !ok {
 			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
+		}
+		if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
+			return delivery.Release{}, err
 		}
 		if !rel.State.CanRollback() {
 			if casAttempt == 0 && rel.State == delivery.ReleaseRolledBack && !s.hasMatchingReleaseDeliverable(ctx, rel) {
@@ -529,6 +551,8 @@ func (s *Service) RollbackRelease(ctx context.Context, releaseID, reason string)
 		}
 		expectedSeq := snap.seqByZone[rel.Zone]
 		rel.State = delivery.ReleaseRolledBack
+		rel.Deployment.RollbackReason = cleanReason
+		rel.Deployment.RolledBackAt = time.Now().UTC().Format(time.RFC3339)
 		b, err := json.Marshal(rel)
 		if err != nil {
 			return delivery.Release{}, err
@@ -536,7 +560,7 @@ func (s *Service) RollbackRelease(ctx context.Context, releaseID, reason string)
 		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, expectedSeq, ledger.Event{
 			Type:  ledger.ReleaseRolledBack,
 			Zone:  rel.Zone,
-			Actor: ledger.Actor{Kind: "manager", ID: "local"},
+			Actor: actor,
 			Data:  b,
 		})
 		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
@@ -912,5 +936,12 @@ func (s *Service) hasMatchingReleaseDeliverable(ctx context.Context, rel deliver
 	if err != nil || len(contentBytes) == 0 {
 		return false
 	}
-	return strings.Contains(string(contentBytes), "`"+string(rel.State)+"`")
+	txt := string(contentBytes)
+	if !strings.Contains(txt, "`"+string(rel.State)+"`") {
+		return false
+	}
+	if rel.State == delivery.ReleaseRolledBack && rel.Deployment.RollbackReason != "" {
+		return strings.Contains(txt, rel.Deployment.RollbackReason)
+	}
+	return true
 }

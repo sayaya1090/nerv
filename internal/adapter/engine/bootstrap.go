@@ -146,12 +146,19 @@ func BuildDelegates(opts Options, cfg *config.Config, primaryRepo string, extraR
 }
 
 // ValidateRuntimeOptions enforces deployment-tier security invariants on runtime flags:
-// `airgapped` and `vpc-private` tiers strictly forbid disabling OS process sandboxing (`DisableOSSandbox`).
+// `airgapped` and `vpc-private` tiers strictly forbid disabling OS process sandboxing (`DisableOSSandbox`)
+// or bypassing connector loopback SSRF guards (`AllowLoopbackTargets`).
 func ValidateRuntimeOptions(opts Options, cfg *config.Config) error {
-	if opts.DisableOSSandbox && cfg != nil {
-		tier := strings.TrimSpace(cfg.DeploymentTier)
-		if tier == config.TierAirgapped || tier == config.TierVPCPrivate {
+	if cfg == nil {
+		return nil
+	}
+	tier := strings.TrimSpace(cfg.DeploymentTier)
+	if tier == config.TierAirgapped || tier == config.TierVPCPrivate {
+		if opts.DisableOSSandbox {
 			return fmt.Errorf("%w: deployment_tier %q forbids disabling OS sandbox (NERV_DISABLE_OS_SANDBOX)", config.ErrDeploymentTierViolation, tier)
+		}
+		if opts.AllowLoopbackTargets {
+			return fmt.Errorf("%w: deployment_tier %q forbids NERV_ALLOW_LOOPBACK_CONNECTOR", config.ErrDeploymentTierViolation, tier)
 		}
 	}
 	return nil

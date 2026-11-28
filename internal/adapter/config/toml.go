@@ -37,16 +37,17 @@ type DelegateProfile struct {
 // IntegrationProfile configures a Thin Governance Envelope external connector (`[integrations.<name>]` in nerv.toml).
 // Credentials are referenced strictly via environment variable names (`auth_env`, `webhook_secret_env`), never inline secrets.
 type IntegrationProfile struct {
-	Name             string    `json:"name"`
-	Provider         string    `json:"provider"`           // "github" | "jira" | "linear" | "webhook"
-	Repo             string    `json:"repo,omitempty"`     // "owner/repo" for github
-	Project          string    `json:"project,omitempty"`  // project key for jira/linear
-	Zone             zone.Zone `json:"zone"`               // defaults to "open" (external inputs tainted fail-closed)
-	APIBaseURL       string    `json:"api_base_url"`       // defaults to "https://api.github.com" for github
-	SyncMode         string    `json:"sync_mode"`          // "envelope_only"
-	AuthEnv          string    `json:"auth_env,omitempty"` // env var holding API bearer token
-	WebhookSecretEnv string    `json:"webhook_secret_env,omitempty"`
-	Labels           []string  `json:"labels,omitempty"`
+	Name              string    `json:"name"`
+	Provider          string    `json:"provider"`           // "github" | "jira" | "linear" | "webhook"
+	Repo              string    `json:"repo,omitempty"`     // "owner/repo" for github
+	Project           string    `json:"project,omitempty"`  // project key for jira/linear
+	Zone              zone.Zone `json:"zone"`               // defaults to "open" (external inputs tainted fail-closed)
+	APIBaseURL        string    `json:"api_base_url"`       // defaults to "https://api.github.com" for github
+	SyncMode          string    `json:"sync_mode"`          // "envelope_only"
+	AuthEnv           string    `json:"auth_env,omitempty"` // env var holding API bearer token
+	WebhookSecretEnv  string    `json:"webhook_secret_env,omitempty"`
+	Labels            []string  `json:"labels,omitempty"`
+	AllowOutboundPush bool      `json:"allow_outbound_push,omitempty"` // required to push secure metadata to non-private SaaS hosts
 }
 
 // Config holds operator-authorized deployment tier, endpoint profiles, repository roots, delegate overrides,
@@ -189,6 +190,12 @@ func Load(path string) (*Config, error) {
 					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 				}
 				ip.Labels = lbls
+			case "allow_outbound_push":
+				b, err := strconv.ParseBool(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: invalid bool for allow_outbound_push: %w", path, lineNo, err)
+				}
+				ip.AllowOutboundPush = b
 			default:
 				s, err := unquoteString(val)
 				if err != nil {
@@ -356,6 +363,8 @@ func (c *Config) ValidateDeploymentTier() (string, []string, error) {
 		for _, ip := range c.AllIntegrations() {
 			if ip.Zone == zone.Open {
 				violations = append(violations, fmt.Sprintf("integration %q uses open zone under vpc-private tier (use internal secure tracker only)", ip.Name))
+			} else if ip.APIBaseURL != "" && !IsPrivateOrInternalURL(ip.APIBaseURL) {
+				violations = append(violations, fmt.Sprintf("integration %q api_base_url %q targets public internet under vpc-private tier (use internal VPC/RFC1918 host)", ip.Name, ip.APIBaseURL))
 			}
 		}
 	case TierHybridZones:
@@ -512,4 +521,17 @@ func unquoteString(s string) (string, error) {
 		return s[1 : len(s)-1], nil
 	}
 	return "", fmt.Errorf("expected quoted string, got %q", s)
+}
+
+// IsPrivateOrInternalURL reports whether rawURL targets a loopback, RFC1918 private IP, or internal corporate domain (`.internal` / `.corp` / `.lan`).
+func IsPrivateOrInternalURL(rawURL string) bool {
+	if isLoopbackOrPrivateEndpoint(rawURL) {
+		return true
+	}
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
+	return strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".corp") || strings.HasSuffix(host, ".lan")
 }

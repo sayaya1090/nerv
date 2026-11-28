@@ -155,7 +155,7 @@ public class Releases implements EntryPoint {
         }
 
         if (!nodes.isEmpty()) {
-            FlowGraph.render(
+            HTMLElement graphPanel = FlowGraph.render(
                     root(),
                     "DELIVERY TRACEABILITY GRAPH",
                     Labels.t("releases.s011", "피드백 → 이슈 → 케이스 → 릴리즈 연결 흐름 그래프"),
@@ -165,6 +165,21 @@ public class Releases implements EntryPoint {
                     nodes,
                     edges
             );
+            List<JSONValue> allIssueLinks = new ArrayList<>();
+            Map<String, Boolean> seenRefs = new LinkedHashMap<>();
+            for (JSONObject iss : issues) {
+                for (JSONValue lv : values(iss, "external_links")) {
+                    JSONObject lo = lv == null ? null : lv.isObject();
+                    String r = str(lo, "ref");
+                    if (lo != null && !r.isEmpty() && !seenRefs.containsKey(r)) {
+                        seenRefs.put(r, true);
+                        allIssueLinks.add(lv);
+                    }
+                }
+            }
+            if (graphPanel != null && !allIssueLinks.isEmpty()) {
+                externalLinks(graphPanel, allIssueLinks);
+            }
         }
     }
 
@@ -284,6 +299,7 @@ public class Releases implements EntryPoint {
             String relLabel = relId + " (" + str(r, "version") + ")";
             HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
                     str(r, "title"), releaseStateLabel(state), tone);
+            externalLinks(c, values(row, "external_links"));
             field(c, Labels.t("releases.s039", "배포 준비"), isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s029", "대기"));
             field(c, Labels.t("releases.s040", "검증 관문"), str(ready, "milestones_passed") + " / " + str(ready, "milestones_total"));
             progress(c, num(ready, "milestones_passed"), num(ready, "milestones_total"));

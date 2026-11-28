@@ -163,6 +163,8 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 			durMS    int64
 		}
 		lastCellByTask := make(map[string]pendingCellRun)
+		fanOutWaveByTask := make(map[string][]pendingCellRun)
+		splitWasteByTask := make(map[string]pendingCellRun)
 		attemptsByTask := make(map[string]int)
 		passedByTask := make(map[string]bool)
 		firstPassByTask := make(map[string]bool)
@@ -183,6 +185,21 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 		}
 		proj.TotalSpentCostUSD += c.Appetite.SpentCostUSD
 
+		addWaste := func(r pendingCellRun, sign int) {
+			if r.tokens <= 0 {
+				return
+			}
+			delta := r.tokens * sign
+			caseRow.RetryWasteTokens += delta
+			proj.TotalRetryWasteTokens += delta
+			if sr := seatAgg[r.seat]; sr != nil {
+				sr.RetryWasteTokens += delta
+			}
+			if dr := delAgg[r.delegate]; dr != nil {
+				dr.RetryWasteTokens += delta
+			}
+		}
+
 		for _, ev := range evs {
 			switch ev.Type {
 			case ledger.CellCompleted:
@@ -193,6 +210,7 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 					ModelFamily string `json:"model_family"`
 					DurationMS  int64  `json:"duration_ms"`
 					TokensUsed  int    `json:"tokens_used"`
+					FanOutSlot  int    `json:"fan_out_slot"`
 				}
 				if json.Unmarshal(ev.Data, &cp) != nil {
 					continue
@@ -208,21 +226,23 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 				if readerZone == zone.Open && tz != zone.Open {
 					continue
 				}
-				// If a previous cell run on the same task never reached a passing gate before another run started,
-				// attribute that prior run's tokens to retry waste.
-				if prev, hadUnclosed := lastCellByTask[cp.TaskID]; hadUnclosed {
-					caseRow.RetryWasteTokens += prev.tokens
-					proj.TotalRetryWasteTokens += prev.tokens
-					if sr := seatAgg[prev.seat]; sr != nil {
-						sr.RetryWasteTokens += prev.tokens
-					}
-					if dr := delAgg[prev.delegate]; dr != nil {
-						dr.RetryWasteTokens += prev.tokens
-					}
-				}
-				lastCellByTask[cp.TaskID] = pendingCellRun{
+				curRun := pendingCellRun{
 					seat: cp.Seat, delegate: cp.Delegate, family: cp.ModelFamily,
 					tokens: cp.TokensUsed, durMS: cp.DurationMS,
+				}
+				if cp.FanOutSlot > 0 {
+					if cp.FanOutSlot == 1 && len(fanOutWaveByTask[cp.TaskID]) > 0 {
+						for _, prev := range fanOutWaveByTask[cp.TaskID] {
+							addWaste(prev, 1)
+						}
+						delete(fanOutWaveByTask, cp.TaskID)
+					}
+					fanOutWaveByTask[cp.TaskID] = append(fanOutWaveByTask[cp.TaskID], curRun)
+				} else {
+					if prev, hadUnclosed := lastCellByTask[cp.TaskID]; hadUnclosed {
+						addWaste(prev, 1)
+					}
+					lastCellByTask[cp.TaskID] = curRun
 				}
 				caseRow.TokensUsed += cp.TokensUsed
 				proj.TotalTokens += cp.TokensUsed
@@ -256,6 +276,8 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 					Scope            string `json:"scope"`
 					TaskID           string `json:"task_id"`
 					Passed           bool   `json:"passed"`
+					FanOut           int    `json:"fan_out"`
+					Reason           string `json:"reason"`
 					ProducerDelegate string `json:"producer_delegate"`
 				}
 				if json.Unmarshal(ev.Data, &gp) != nil || gp.Scope != "task" || gp.TaskID == "" {
@@ -268,18 +290,56 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 				if readerZone == zone.Open && tz != zone.Open {
 					continue
 				}
+				if gp.Passed && gp.Reason == "contest_accepted" {
+					if prevSplit, ok := splitWasteByTask[gp.TaskID]; ok {
+						addWaste(prevSplit, -1)
+						delete(splitWasteByTask, gp.TaskID)
+						passedByTask[gp.TaskID] = true
+						if sr := seatAgg[prevSplit.seat]; sr != nil {
+							sr.GatesPassed++
+							if attemptsByTask[gp.TaskID] == 1 {
+								firstPassByTask[gp.TaskID] = true
+								sr.FirstPassGates++
+							}
+						}
+						delKey := gp.ProducerDelegate
+						if delKey == "" {
+							delKey = prevSplit.delegate
+						}
+						if dr := delAgg[delKey]; dr != nil {
+							dr.GatesPassed++
+							if attemptsByTask[gp.TaskID] == 1 {
+								dr.FirstPassGates++
+							}
+						}
+						continue
+					}
+				}
+
 				attemptsByTask[gp.TaskID]++
 				attemptNum := attemptsByTask[gp.TaskID]
+				waveRuns := fanOutWaveByTask[gp.TaskID]
+				delete(fanOutWaveByTask, gp.TaskID)
 				run, hasRun := lastCellByTask[gp.TaskID]
 				delete(lastCellByTask, gp.TaskID)
+				if !hasRun && len(waveRuns) > 0 {
+					run = waveRuns[0]
+					for _, wr := range waveRuns {
+						if gp.ProducerDelegate != "" && wr.delegate == gp.ProducerDelegate {
+							run = wr
+							break
+						}
+					}
+					hasRun = true
+				}
 
 				var sr *SeatUsageRow
 				if hasRun && run.seat != "" {
 					sr = seatAgg[run.seat]
 				}
-				delKey := run.delegate
+				delKey := gp.ProducerDelegate
 				if delKey == "" {
-					delKey = gp.ProducerDelegate
+					delKey = run.delegate
 				}
 				var dr *DelegateUsageRow
 				if delKey != "" {
@@ -293,6 +353,7 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 				}
 				if gp.Passed {
 					passedByTask[gp.TaskID] = true
+					delete(splitWasteByTask, gp.TaskID)
 					if sr != nil {
 						sr.GatesPassed++
 					}
@@ -308,14 +369,17 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 							dr.FirstPassGates++
 						}
 					}
-				} else if hasRun && run.tokens > 0 {
-					caseRow.RetryWasteTokens += run.tokens
-					proj.TotalRetryWasteTokens += run.tokens
-					if sr != nil {
-						sr.RetryWasteTokens += run.tokens
+				} else if len(waveRuns) > 0 {
+					for _, wr := range waveRuns {
+						addWaste(wr, 1)
 					}
-					if dr != nil {
-						dr.RetryWasteTokens += run.tokens
+					if gp.Reason == "verify_quorum_split" && hasRun {
+						splitWasteByTask[gp.TaskID] = run
+					}
+				} else if hasRun && run.tokens > 0 {
+					addWaste(run, 1)
+					if gp.Reason == "verify_quorum_split" {
+						splitWasteByTask[gp.TaskID] = run
 					}
 				}
 

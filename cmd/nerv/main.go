@@ -132,8 +132,10 @@ func openService(dataDir string) (*app.Service, error) {
 	if cfgErr != nil {
 		return nil, cfgErr
 	}
+	allowLoopback := os.Getenv("NERV_ALLOW_LOOPBACK_CONNECTOR") == "1"
 	if err := engine.ValidateRuntimeOptions(engine.Options{
-		DisableOSSandbox: os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1",
+		DisableOSSandbox:     os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1",
+		AllowLoopbackTargets: allowLoopback,
 	}, cfg); err != nil {
 		return nil, err
 	}
@@ -142,8 +144,14 @@ func openService(dataDir string) (*app.Service, error) {
 		return nil, err
 	}
 	svc := app.NewService(st, declass.New())
+	cfgTier := ""
 	if cfg != nil {
-		allowLoopback := os.Getenv("NERV_ALLOW_LOOPBACK_CONNECTOR") == "1"
+		cfgTier = cfg.DeploymentTier
+	}
+	if err := svc.EnforcePersistedDeploymentTier(cfgTier, cfg != nil); err != nil {
+		return nil, err
+	}
+	if cfg != nil {
 		if err := engine.WireConnectors(svc, cfg, allowLoopback); err != nil {
 			return nil, err
 		}
@@ -161,6 +169,13 @@ func openExecutionService(dataDir, explicitCfgPath, explicitRepoRoot string) (*a
 		return nil, err
 	}
 	svc := app.NewService(st, declass.New())
+	cfgTier := ""
+	if cfg != nil {
+		cfgTier = cfg.DeploymentTier
+	}
+	if err := svc.EnforcePersistedDeploymentTier(cfgTier, cfg != nil); err != nil {
+		return nil, err
+	}
 	disableSandbox := os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1"
 	allowLoopback := os.Getenv("NERV_ALLOW_LOOPBACK_CONNECTOR") == "1"
 	if err := engine.WireExecution(svc, engine.Options{
@@ -226,6 +241,20 @@ func cmdDoctor(dataDir string) int {
 							for _, seat := range seats {
 								if seat.Zone == zone.Open {
 									violations = append(violations, fmt.Sprintf("seat %q uses open zone under %s tier", seat.SeatID, tier))
+								}
+							}
+						}
+						if rows, _, dErr := svc.Dashboard(context.Background()); dErr == nil {
+							for _, row := range rows {
+								if row.Case != nil && row.Case.Zone == zone.Open {
+									violations = append(violations, fmt.Sprintf("case %q uses open zone under %s tier", row.Case.ID, tier))
+								}
+							}
+						}
+						if issues, iErr := svc.ListIssues(context.Background(), zone.Secure); iErr == nil {
+							for _, iss := range issues {
+								if iss.Zone == zone.Open {
+									violations = append(violations, fmt.Sprintf("issue %q uses open zone under %s tier", iss.IssueID, tier))
 								}
 							}
 						}
@@ -1843,11 +1872,13 @@ func printUsage() {
   nerv doctor                                    로컬 4대 네이티브 대의원(magi, agy, claude, codex) 점검
   nerv archetypes                                내장 9대 표준 직군 프리셋 조회
 	nerv seat add -id ID -archetype ARCH -ns NS    도메인 담당 Seat 프로비저닝
+	nerv seat dream [-id SEAT | -all]              직무 보관함(Role Dossier) 즉시 수면 공고화
 	nerv seats [-zone secure|open]                 가시 구역 내 등록된 Seat 목록 조회
-	nerv hub [-zone secure|open]                   공유 산출물 허브 및 실물 파일 경로 조회
+	nerv hub [-zone secure|open | publish | triage-stale] 공유 산출물 허브 조회·부트스트랩·Stale 점검
 	nerv pact [check | submit | ratify] -file PACT 헌장(Pact) 정합 검증·수신함 상정·비준
 	nerv case [new | investigate | run | retry-learning] 케이스 생성·조사·셀 실행·학습 재시도
-	nerv release [list | plan | test | request-deploy | deploy | rollback | render] 릴리즈 관문·배포·롤백
-	nerv sync [list | pull | push]                 GitHub 이슈·PR 및 외부 트래커 봉투 동기화
+	nerv release [list | plan | test | request-waive | request-deploy | deploy | rollback | render] 릴리즈 관문·배포·롤백
+	nerv sync [list | pull | push]                 외부 트래커(GitHub·GitLab·Jira·Linear 등) 봉투 동기화
+	nerv usage [-zone secure|open] [-json]         좌석·하네스·케이스별 토큰·재시도 낭비·승인 품질 집계
 	nerv declass -case ID -id dec_01 -src URI ...  보안 산출물 비식별 스캔 및 반출 승인 상정`)
 }

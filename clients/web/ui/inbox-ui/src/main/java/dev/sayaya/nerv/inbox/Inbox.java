@@ -80,6 +80,7 @@ public class Inbox implements EntryPoint {
         JSONObject payload = parse(source);
         JSONObject inquiriesMap = obj(payload, "inquiries");
         JSONObject assigneesMap = obj(payload, "assignees");
+        JSONObject caseLinksMap = obj(payload, "case_links");
         Set<String> activeKeys = new HashSet<>();
 
         for (JSONValue value : values(payload, "items")) {
@@ -96,6 +97,9 @@ public class Inbox implements EntryPoint {
             HTMLElement c = card(caseId + " · " + id, str(row, "headline"), decisionKindLabel(kind));
             c.setAttribute("data-decision-id", id);
             c.className = "inbox-card";
+            if (caseLinksMap != null) {
+                externalLinks(c, values(caseLinksMap, caseId));
+            }
 
             HTMLElement summaryStrip = add(c, "div", "");
             summaryStrip.className = "inbox-summary-grid";
@@ -172,7 +176,7 @@ public class Inbox implements EntryPoint {
                 mintRunner[0] = requestNewToken;
 
                 HTMLElement reissueBtn = add(evGate, "md-outlined-button", Labels.t("inbox.s016", "일회용 승인 토큰 재발급"));
-                reissueBtn.className = "preset-chip reissue-token";
+                reissueBtn.className = "reissue-token";
                 reissueBtn.addEventListener("click", evt -> {
                     evidenceTokens.remove(cardKey);
                     evidenceTokenMintedAtMs.remove(cardKey);

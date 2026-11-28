@@ -38,6 +38,7 @@ patch(join(out, "console.js"), [
 
 const mockTag = `<script src="${base}/demo-mock.js" data-base="${base}"></script>`;
 patch(join(out, "index.html"), [
+  ['href="/favicon.svg"', `href="${base}/favicon.svg"`, 1],
   ['href="/console.css">', `href="${base}/console.css"><link rel="stylesheet" href="${base}/demo.css">`, 1],
   ['src="/vendor/sayaya-ui.js"', `src="${base}/vendor/sayaya-ui.js"`, 1],
   ['src="/vendor/rxjs.umd.min.js"', `src="${base}/vendor/rxjs.umd.min.js"`, 1],

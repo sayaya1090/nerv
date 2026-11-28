@@ -26,11 +26,38 @@ var (
 )
 
 var (
-	safeGitHubRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-	issueNumRefRe    = regexp.MustCompile(`(?:^|[\s(])#([1-9][0-9]*)\b`)
-	nervIDRefRe      = regexp.MustCompile(`\b((?:CASE|ISS)-[A-Za-z0-9_-]+)\b`)
-	commitSHARe      = regexp.MustCompile(`^[0-9a-fA-F]{7,40}$`)
+	safeGitHubRepoRe    = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	safeSentryIssueIDRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	issueNumRefRe       = regexp.MustCompile(`(?:^|[\s(])#([1-9][0-9]*)\b`)
+	nervIDRefRe         = regexp.MustCompile(`\b((?:CASE|ISS)-[A-Za-z0-9_-]+)\b`)
+	commitSHARe         = regexp.MustCompile(`^[0-9a-fA-F]{7,40}$`)
+	cgnatNet            = mustParseCIDR("100.64.0.0/10")
 )
+
+func mustParseCIDR(s string) *net.IPNet {
+	_, n, err := net.ParseCIDR(s)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
+// RedactedOrigin returns only `scheme://host` (stripping secret webhook paths, query tokens, and userinfo).
+func RedactedOrigin(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "(redacted)"
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+func sanitizeHTTPError(provider, method, rawURL string, err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("%s %s %s failed: %w", provider, method, RedactedOrigin(rawURL), ue.Err)
+	}
+	return fmt.Errorf("%s %s %s failed: %w", provider, method, RedactedOrigin(rawURL), err)
+}
 
 // BuildFromConfig instantiates ExternalConnectors for all `[integrations.<name>]` entries in cfg.
 func BuildFromConfig(cfg *config.Config, allowLoopbackForTest bool) (map[string]port.ExternalConnector, error) {
@@ -92,27 +119,39 @@ func SignHMACSHA256(secret string, body []byte) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
-// ValidateExternalTargetURL ensures open-zone connectors use http/https and never target loopback,
-// link-local metadata (`169.254.169.254`), or RFC1918 private IPs (SSRF defense).
+// ValidateExternalTargetURL ensures connectors use http/https without embedded credentials and never target
+// loopback, unspecified, or cloud metadata (`169.254.169.254`) in ANY zone, while additionally blocking
+// RFC1918/CGNAT/internal hosts on `open`-zone connectors (SSRF defense).
 func ValidateExternalTargetURL(rawURL string, z zone.Zone, allowLoopbackForTest bool) error {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
-		return fmt.Errorf("%w: %q", ErrInvalidExternalTarget, rawURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil {
+		return fmt.Errorf("%w: %q", ErrInvalidExternalTarget, RedactedOrigin(rawURL))
 	}
-	if z == zone.Open && !allowLoopbackForTest {
+	if !allowLoopbackForTest {
 		host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
-		if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") {
-			return fmt.Errorf("%w: open connector cannot target internal/loopback host %q", ErrConnectorTargetBlocked, host)
+		if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+			return fmt.Errorf("%w: connector cannot target loopback host %q", ErrConnectorTargetBlocked, host)
 		}
-		if ip := net.ParseIP(host); ip != nil && isBlockedOpenIP(ip) {
-			return fmt.Errorf("%w: open connector blocked private/loopback/metadata IP %s", ErrConnectorTargetBlocked, ip.String())
+		if z == zone.Open && (strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".local")) {
+			return fmt.Errorf("%w: open connector cannot target internal host %q", ErrConnectorTargetBlocked, host)
+		}
+		if ip := net.ParseIP(host); ip != nil && isBlockedConnectorIP(ip, z) {
+			return fmt.Errorf("%w: connector blocked disallowed IP for zone %s", ErrConnectorTargetBlocked, z)
 		}
 	}
 	return nil
 }
 
-func isBlockedOpenIP(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+func isBlockedConnectorIP(ip net.IP, z zone.Zone) bool {
+	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	if z == zone.Open {
+		if ip.IsPrivate() || cgnatNet.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func newSafeHTTPClient(z zone.Zone, allowLoopbackForTest bool) *http.Client {
@@ -131,8 +170,8 @@ func newSafeHTTPClient(z zone.Zone, allowLoopbackForTest bool) *http.Client {
 				return nil, fmt.Errorf("no IP addresses resolved for %q", host)
 			}
 			for _, ipAddr := range ips {
-				if z == zone.Open && !allowLoopbackForTest && isBlockedOpenIP(ipAddr.IP) {
-					return nil, fmt.Errorf("%w: resolved %s -> %s", ErrConnectorTargetBlocked, host, ipAddr.IP.String())
+				if !allowLoopbackForTest && isBlockedConnectorIP(ipAddr.IP, z) {
+					return nil, fmt.Errorf("%w: resolved host %q to disallowed IP", ErrConnectorTargetBlocked, host)
 				}
 			}
 			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), portStr))
@@ -145,9 +184,15 @@ func newSafeHTTPClient(z zone.Zone, allowLoopbackForTest bool) *http.Client {
 			if len(via) >= 3 {
 				return errors.New("stopped after 3 redirects")
 			}
-			if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
-				// Never forward Authorization headers across host redirects!
-				return http.ErrUseLastResponse
+			if len(via) > 0 {
+				if !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+					// Never forward Authorization headers across host redirects!
+					return http.ErrUseLastResponse
+				}
+				if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+					// Block HTTPS -> HTTP downgrade redirects!
+					return http.ErrUseLastResponse
+				}
 			}
 			return nil
 		},

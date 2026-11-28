@@ -285,8 +285,11 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seats, _ := s.svc.ListSeats(r.Context(), zone.Secure)
+	allIssues, _ := s.svc.ListIssues(r.Context(), zone.Secure)
+	origins := s.svc.ConnectorProviderOrigins(zone.Secure)
 	inquiriesByDec := make(map[string][]app.DecisionInquiry)
 	assigneesByDec := make(map[string][]string)
+	caseLinksByCase := make(map[string][]delivery.ExternalLink)
 	eventsByCase := make(map[string][]ledger.Event)
 	inquiriesByCase := make(map[string][]app.DecisionInquiry)
 	for _, it := range items {
@@ -295,6 +298,11 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 			evs, _ = s.store.ReadCase(r.Context(), it.CaseID, 0)
 			eventsByCase[it.CaseID] = evs
 			inquiriesByCase[it.CaseID] = app.ExtractDecisionInquiries(evs)
+			if cObj, lErr := s.svc.LoadCase(r.Context(), it.CaseID); lErr == nil {
+				if links := s.svc.ResolveCaseExternalLinks(cObj, allIssues, origins, zone.Secure); len(links) > 0 {
+					caseLinksByCase[it.CaseID] = links
+				}
+			}
 		}
 		assigneesByDec[it.DecisionID] = app.ResolveDecisionAssignees(it, seats, evs)
 		for _, inq := range inquiriesByCase[it.CaseID] {
@@ -308,6 +316,7 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		"items":          items,
 		"inquiries":      inquiriesByDec,
 		"assignees":      assigneesByDec,
+		"case_links":     caseLinksByCase,
 	})
 }
 
@@ -443,11 +452,14 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	}
 	type caseView struct {
 		*caseflow.Case
-		PactID    string            `json:"pact_id,omitempty"`
-		Forecast  forecast.View     `json:"forecast"`
-		GateTasks []taskGateSummary `json:"gate_tasks,omitempty"`
-		DAGNodes  []caseDAGNode     `json:"dag_nodes,omitempty"`
+		PactID        string                  `json:"pact_id,omitempty"`
+		Forecast      forecast.View           `json:"forecast"`
+		GateTasks     []taskGateSummary       `json:"gate_tasks,omitempty"`
+		DAGNodes      []caseDAGNode           `json:"dag_nodes,omitempty"`
+		ExternalLinks []delivery.ExternalLink `json:"external_links,omitempty"`
 	}
+	zoneIssues, _ := s.svc.ListIssues(r.Context(), z)
+	origins := s.svc.ConnectorProviderOrigins(z)
 	var cases []any
 	var loadedForMatrix []loadedCaseForMatrix
 	for _, id := range ids {
@@ -618,11 +630,12 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		}
 		fv := forecast.Compute(&cCopy, projectedPact, nil, nil, nil, 1)
 		cases = append(cases, caseView{
-			Case:      &cCopy,
-			PactID:    latestPactID,
-			Forecast:  fv,
-			GateTasks: gateTasks,
-			DAGNodes:  dagNodes,
+			Case:          &cCopy,
+			PactID:        latestPactID,
+			Forecast:      fv,
+			GateTasks:     gateTasks,
+			DAGNodes:      dagNodes,
+			ExternalLinks: s.svc.ResolveCaseExternalLinks(&cCopy, zoneIssues, origins, z),
 		})
 		byTaskGate := make(map[string]matrixGateStatus, len(gateTasks))
 		for _, gt := range gateTasks {
@@ -805,9 +818,44 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		resolved, _ = s.svc.AllResolvedDecisions(r.Context())
 	}
 
+	origins := s.svc.ConnectorProviderOrigins(z)
+	type caseSummary struct {
+		CaseID        string                  `json:"case_id"`
+		Goal          string                  `json:"goal"`
+		State         caseflow.HillState      `json:"state"`
+		Zone          zone.Zone               `json:"zone"`
+		GatesPassed   int                     `json:"gates_passed"`
+		GatesTotal    int                     `json:"gates_total"`
+		ExternalLinks []delivery.ExternalLink `json:"external_links,omitempty"`
+	}
+	visibleCases := make(map[string]bool)
+	caseLinksByID := make(map[string][]delivery.ExternalLink)
+	var caseList []caseSummary
+	if caseIDs, cErr := s.store.ListCases(r.Context()); cErr == nil {
+		for _, cid := range caseIDs {
+			c, lErr := s.svc.LoadCase(r.Context(), cid)
+			if lErr != nil || (z == zone.Open && c.Zone != zone.Open) {
+				continue
+			}
+			visibleCases[c.ID] = true
+			cLinks := s.svc.ResolveCaseExternalLinks(c, issues, origins, z)
+			caseLinksByID[c.ID] = cLinks
+			caseList = append(caseList, caseSummary{
+				CaseID:        c.ID,
+				Goal:          c.Goal,
+				State:         c.State,
+				Zone:          c.Zone,
+				GatesPassed:   c.GatesPassed,
+				GatesTotal:    c.GatesTotal,
+				ExternalLinks: cLinks,
+			})
+		}
+	}
+
 	type releaseView struct {
-		Release   delivery.Release         `json:"release"`
-		Readiness delivery.ReadinessReport `json:"readiness"`
+		Release       delivery.Release         `json:"release"`
+		Readiness     delivery.ReadinessReport `json:"readiness"`
+		ExternalLinks []delivery.ExternalLink  `json:"external_links,omitempty"`
 	}
 	relIDs := make([]string, 0, len(rels))
 	for id := range rels {
@@ -819,40 +867,35 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	for _, id := range relIDs {
 		rel := rels[id]
 		visibleRels[id] = true
-		out = append(out, releaseView{Release: rel, Readiness: rel.CheckReadiness(issues, resolved)})
-	}
-
-	type caseSummary struct {
-		CaseID      string             `json:"case_id"`
-		Goal        string             `json:"goal"`
-		State       caseflow.HillState `json:"state"`
-		Zone        zone.Zone          `json:"zone"`
-		GatesPassed int                `json:"gates_passed"`
-		GatesTotal  int                `json:"gates_total"`
-	}
-	visibleCases := make(map[string]bool)
-	var caseList []caseSummary
-	if caseIDs, cErr := s.store.ListCases(r.Context()); cErr == nil {
-		for _, cid := range caseIDs {
-			c, lErr := s.svc.LoadCase(r.Context(), cid)
-			if lErr != nil || (z == zone.Open && c.Zone != zone.Open) {
-				continue
+		var rLinks []delivery.ExternalLink
+		seenRef := make(map[string]bool)
+		addUniq := func(items []delivery.ExternalLink) {
+			for _, it := range items {
+				if it.Ref != "" && !seenRef[it.Ref] {
+					seenRef[it.Ref] = true
+					rLinks = append(rLinks, it)
+				}
 			}
-			visibleCases[c.ID] = true
-			caseList = append(caseList, caseSummary{
-				CaseID:      c.ID,
-				Goal:        c.Goal,
-				State:       c.State,
-				Zone:        c.Zone,
-				GatesPassed: c.GatesPassed,
-				GatesTotal:  c.GatesTotal,
-			})
 		}
+		for _, iid := range rel.IncludedIssue {
+			if iss, ok := issues[iid]; ok && (z != zone.Open || iss.Zone == zone.Open) {
+				addUniq(delivery.ResolveExternalLinks(iss.ExternalRef, iss.ExternalURL, iss.ExternalPRRefs, iss.ExternalPRURLs, origins))
+			}
+		}
+		for _, cid := range rel.IncludedCases {
+			addUniq(caseLinksByID[cid])
+		}
+		out = append(out, releaseView{
+			Release:       rel,
+			Readiness:     rel.CheckReadiness(issues, resolved),
+			ExternalLinks: rLinks,
+		})
 	}
 
 	type feedbackView struct {
 		delivery.Feedback
-		Tainted bool `json:"tainted"`
+		Tainted       bool                    `json:"tainted"`
+		ExternalLinks []delivery.ExternalLink `json:"external_links,omitempty"`
 	}
 	fbByID := make(map[string]delivery.Feedback, len(feedbacks))
 	fbViews := make([]feedbackView, 0, len(feedbacks))
@@ -863,12 +906,17 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 				fb.LinkedIssueID = ""
 			}
 		}
-		fbViews = append(fbViews, feedbackView{Feedback: fb, Tainted: fb.IsTainted()})
+		fbViews = append(fbViews, feedbackView{
+			Feedback:      fb,
+			Tainted:       fb.IsTainted(),
+			ExternalLinks: delivery.ResolveExternalLinks(fb.ExternalRef, fb.ExternalURL, nil, nil, origins),
+		})
 	}
 
 	type issueView struct {
 		delivery.Issue
-		Tainted bool `json:"tainted"`
+		Tainted       bool                    `json:"tainted"`
+		ExternalLinks []delivery.ExternalLink `json:"external_links,omitempty"`
 	}
 	issIDs := make([]string, 0, len(issues))
 	for id := range issues {
@@ -886,7 +934,11 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 				iss.TargetReleaseID = ""
 			}
 		}
-		issViews = append(issViews, issueView{Issue: iss, Tainted: iss.IsTainted(fbByID)})
+		issViews = append(issViews, issueView{
+			Issue:         iss,
+			Tainted:       iss.IsTainted(fbByID),
+			ExternalLinks: delivery.ResolveExternalLinks(iss.ExternalRef, iss.ExternalURL, iss.ExternalPRRefs, iss.ExternalPRURLs, origins),
+		})
 	}
 
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
@@ -907,11 +959,9 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		CandidateSHA string `json:"candidate_sha,omitempty"`
 	}
-	if r.ContentLength > 0 {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
-			return
-		}
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
 	}
 	rel, err := s.svc.DeployRelease(r.Context(), releaseID, strings.TrimSpace(req.CandidateSHA))
 	if err != nil {
@@ -939,17 +989,15 @@ func (s *Server) handleRollbackRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Reason string `json:"reason,omitempty"`
 	}
-	if r.ContentLength > 0 {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
-			return
-		}
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
 	}
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" {
 		reason = "operator rollback via web console"
 	}
-	rel, err := s.svc.RollbackRelease(r.Context(), releaseID, reason)
+	rel, err := s.svc.RollbackReleaseByActor(r.Context(), releaseID, reason, ledger.Actor{Kind: "manager", ID: "web"})
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
@@ -990,11 +1038,9 @@ func (s *Server) handleConnectorSync(w http.ResponseWriter, r *http.Request) {
 		IssueID   string `json:"issue_id,omitempty"`
 		CaseID    string `json:"case_id,omitempty"`
 	}
-	if r.ContentLength > 0 {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
-			return
-		}
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
 	}
 	dir := strings.ToLower(strings.TrimSpace(req.Direction))
 	if dir == "" {
@@ -1057,20 +1103,46 @@ func (s *Server) handleExternalWebhook(w http.ResponseWriter, r *http.Request) {
 	writeNoStoreJSON(w, http.StatusOK, sum)
 }
 
+func decodeOptionalJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	if r.Body == nil {
+		return nil
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return nil
+	}
+	return json.Unmarshal(raw, dst)
+}
+
 func writeConnectorError(w http.ResponseWriter, err error) {
 	status := http.StatusBadRequest
+	msg := "external connector request failed"
 	switch {
 	case errors.Is(err, port.ErrInvalidWebhookSignature):
 		status = http.StatusUnauthorized
+		msg = "invalid or expired webhook signature"
+	case errors.Is(err, app.ErrWebhookReplayDetected):
+		status = http.StatusConflict
+		msg = "duplicate webhook delivery rejected"
 	case errors.Is(err, app.ErrConnectorNotConfigured):
 		status = http.StatusNotFound
-	case errors.Is(err, zone.ErrZoneWriteDownDenied),
-		errors.Is(err, app.ErrTierForbidsExternalConnect),
+		msg = "external connector is not configured"
+	case errors.Is(err, zone.ErrZoneWriteDownDenied):
+		status = http.StatusForbidden
+		msg = "zone write-down denied"
+	case errors.Is(err, app.ErrSecurePublicPushBlocked):
+		status = http.StatusForbidden
+		msg = "secure connector push to public external host is blocked"
+	case errors.Is(err, app.ErrTierForbidsExternalConnect),
 		errors.Is(err, app.ErrTierForbidsOpenZone),
 		errors.Is(err, app.ErrCrossZoneIDCollision):
 		status = http.StatusForbidden
+		msg = "blocked by deployment_tier or zone isolation policy"
 	}
-	writeJSONError(w, status, err.Error())
+	writeJSONError(w, status, msg)
 }
 
 func (s *Server) handleTelemetryUsage(w http.ResponseWriter, r *http.Request) {

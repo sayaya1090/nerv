@@ -63,9 +63,16 @@ func main() {
 			fmt.Fprintf(os.Stderr, "nerv-web: load %s: %v\n", cfgPath, cErr)
 			os.Exit(1)
 		}
+		if tErr := svc.EnforcePersistedDeploymentTier(cfg.DeploymentTier, true); tErr != nil {
+			fmt.Fprintf(os.Stderr, "nerv-web: %v\n", tErr)
+			os.Exit(1)
+		}
 		allowLoopback := os.Getenv("NERV_ALLOW_LOOPBACK_CONNECTOR") == "1"
 		disableSandbox := os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1"
-		if rErr := engine.ValidateRuntimeOptions(engine.Options{DisableOSSandbox: disableSandbox}, cfg); rErr != nil {
+		if rErr := engine.ValidateRuntimeOptions(engine.Options{
+			DisableOSSandbox:     disableSandbox,
+			AllowLoopbackTargets: allowLoopback,
+		}, cfg); rErr != nil {
 			fmt.Fprintf(os.Stderr, "nerv-web: %v\n", rErr)
 			os.Exit(1)
 		}
@@ -86,6 +93,9 @@ func main() {
 				os.Exit(1)
 			}
 		}
+	} else if tErr := svc.EnforcePersistedDeploymentTier("", false); tErr != nil {
+		fmt.Fprintf(os.Stderr, "nerv-web: %v\n", tErr)
+		os.Exit(1)
 	}
 
 	srv, err := web.NewServer(svc, st, web.Config{

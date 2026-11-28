@@ -16,7 +16,7 @@ async function run() {
   try {
     for(const [out,src] of [[web,'./cmd/nerv-web'],[cli,'./cmd/nerv']])
       execFileSync('go',['build','-o',out,src],{cwd:repo});
-    execFileSync(cli,['case','new','-id','CASE-UI','-goal','콘솔 회귀 검증'],{env});
+    execFileSync(cli,['case','new','-id','CASE-UI','-goal','콘솔 회귀 검증','-ext-ref','github:acme/orders-service#42'],{env});
     const hash=text=>require('node:crypto').createHash('sha256').update(text).digest('hex');
     const ledgerDir=join(state,'ledger','secure');
     mkdirSync(ledgerDir,{recursive:true});
@@ -64,6 +64,10 @@ async function run() {
     const observer=await login(tokens.secure_token);
     await observer.getByText('반출 거절',{exact:true}).waitFor();
     await manager.locator('pre').getByText('공개 요약',{exact:true}).waitFor();
+    await manager.locator('a.ext-link[href="https://github.com/acme/orders-service/issues/42"]').first().waitFor();
+    const favResp = await manager.request.get(url + '/favicon.svg');
+    assert.equal(favResp.status(), 200, 'favicon.svg must be served');
+    assert((favResp.headers()['content-type'] || '').includes('svg'), 'favicon must serve image/svg+xml');
     // Ask a pre-decision question BEFORE approving: standalone nerv-web has no live delegates,
     // so source must be labeled "코디네이터 요약 · 대의원 미호출" and collapsed by default on high-risk cards!
     await manager.locator('.inquiry-input input').fill('원가율이나 내부 경로가 남았나요?');
@@ -78,6 +82,21 @@ async function run() {
       return view.dataset.screen === 'inbox' && !getComputedStyle(view).gridTemplateColumns.includes(' ');
     });
     assert.equal(isSingleColInbox, true, 'decision inbox must render as full-width stacked single-column cards');
+    await manager.setViewportSize({width: 375, height: 800});
+    const mobileProtrusions = await manager.evaluate(() => {
+      const bad = [];
+      for (const row of document.querySelectorAll('.inbox-option-row, .inquiry-form, md-outlined-card')) {
+        const pr = row.getBoundingClientRect();
+        for (const ch of row.children) {
+          const r = ch.getBoundingClientRect();
+          if (r.width > 0 && (r.right > pr.right + 1.5 || r.left < pr.left - 1.5)) bad.push(ch.tagName + '.' + ch.className);
+        }
+      }
+      if (document.documentElement.scrollWidth > innerWidth + 1) bad.push('doc-scroll-x');
+      return bad;
+    });
+    assert.deepEqual(mobileProtrusions, [], 'mobile inbox elements must not protrude past parent container');
+    await manager.setViewportSize({width: 1280, height: 720});
     const approveBtn = manager.getByText('(권장) 공개본 허브 게시 승인',{exact:true});
     assert.notEqual(await approveBtn.getAttribute('disabled'), null, 'high-risk approval button must start disabled before evidence token');
     // Simulate a transient 500 error on the first evidence-token mint: the card MUST reset requesting state
@@ -165,15 +184,38 @@ async function run() {
         const br = getComputedStyle(el).borderTopLeftRadius;
         if (['5px', '7px', '14px', '2px', '3px', '6px'].includes(br)) badRadii.push(el.tagName + ':' + br);
       }
+      const doubleStyledHosts = [];
+      for (const el of document.querySelectorAll('md-outlined-card, md-assist-chip, md-filled-button, md-outlined-button, md-text-button, md-icon-button')) {
+        const cs = getComputedStyle(el);
+        if (parseFloat(cs.borderTopWidth) > 0 || cs.backgroundColor !== 'rgba(0, 0, 0, 0)') {
+          doubleStyledHosts.push(el.tagName + '.' + el.className + ':' + cs.borderTopWidth + '/' + cs.backgroundColor);
+        }
+      }
+      const activeNav = document.querySelector('nav md-list-item[data-aria-current="page"], nav md-list-item[aria-current="page"]');
+      const activeNavBg = activeNav ? getComputedStyle(activeNav).backgroundColor : 'rgba(0, 0, 0, 0)';
+      let badgeOverlap = false;
+      for (const item of document.querySelectorAll('nav md-list-item')) {
+        const head = item.querySelector('[slot="headline"]'), badge = item.querySelector('md-badge');
+        if (head && badge?.shadowRoot) {
+          const hr = head.getBoundingClientRect(), br = badge.shadowRoot.querySelector('.md3-badge').getBoundingClientRect();
+          if (br.left < hr.right - 2) badgeOverlap = true;
+        }
+      }
       return {
         surfaceContainerLow: rootStyle.getPropertyValue('--md-sys-color-surface-container-low').trim(),
         typescaleBodyFont: rootStyle.getPropertyValue('--md-sys-typescale-body-medium-font').trim(),
-        badRadii
+        badRadii,
+        doubleStyledHosts,
+        activeNavBg,
+        badgeOverlap
       };
     });
     assert(m3Audit.surfaceContainerLow !== '', 'missing M3 surface-container-low role');
     assert(m3Audit.typescaleBodyFont !== '', 'missing M3 typescale font role');
     assert.deepEqual(m3Audit.badRadii, []);
+    assert.deepEqual(m3Audit.doubleStyledHosts, [], 'sayaya-ui hosts must not carry duplicate border/background outside shadow DOM');
+    assert.notEqual(m3Audit.activeNavBg, 'rgba(0, 0, 0, 0)', 'active nav md-list-item must render highlighted container');
+    assert.equal(m3Audit.badgeOverlap, false, 'nav md-badge must not overlap menu headline');
 
     // Verify seats-ui Role Dossier display & interactive Prune deletion!
     await manager.locator('nav md-list-item[href="/seats"]').click();
@@ -299,7 +341,7 @@ async function run() {
         low:pairs.map(([a,b])=>[a,b,ratio(a,b)]).filter(r=>r[2]<4.5)};
     });
     let ts=await themeState();
-    assert.deepEqual([ts.attr,ts.surface,ts.mode],[null,'#f6f2ea','light'],'OS light without saved choice: '+JSON.stringify(ts));
+    assert.deepEqual([ts.attr,ts.surface,ts.mode],[null,'#f4f6f9','light'],'OS light without saved choice: '+JSON.stringify(ts));
     assert.deepEqual(ts.low,[],'light theme contrast below 4.5:1');
     assert.deepEqual(await themed.locator('#theme').evaluate(el=>[el.ariaLabel,el.title]),['다크 테마로 전환','다크 테마로 전환']);
     await themed.locator('#workspace').getByRole('button',{name:'다크 테마로 전환'}).waitFor();

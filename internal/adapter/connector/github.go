@@ -45,10 +45,12 @@ func NewGitHubConnector(prof config.IntegrationProfile, allowLoopbackForTest boo
 	}, nil
 }
 
-func (g *GitHubConnector) Name() string     { return g.prof.Name }
-func (g *GitHubConnector) Provider() string { return "github" }
-func (g *GitHubConnector) Target() string   { return g.prof.Repo }
-func (g *GitHubConnector) Zone() zone.Zone  { return g.prof.Zone }
+func (g *GitHubConnector) Name() string           { return g.prof.Name }
+func (g *GitHubConnector) Provider() string       { return "github" }
+func (g *GitHubConnector) Target() string         { return g.prof.Repo }
+func (g *GitHubConnector) Zone() zone.Zone        { return g.prof.Zone }
+func (g *GitHubConnector) EndpointOrigin() string { return RedactedOrigin(g.prof.APIBaseURL) }
+func (g *GitHubConnector) AllowsPublicPush() bool { return g.prof.AllowOutboundPush }
 
 type ghLabel struct {
 	Name string `json:"name"`
@@ -322,7 +324,7 @@ func (g *GitHubConnector) doGET(ctx context.Context, fullURL string, dst any) er
 	g.applyHeaders(req)
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return err
+		return sanitizeHTTPError("github", http.MethodGet, fullURL, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
@@ -330,7 +332,7 @@ func (g *GitHubConnector) doGET(ctx context.Context, fullURL string, dst any) er
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("github API GET %s failed: HTTP %d (%s)", fullURL, resp.StatusCode, sanitizeSingleLineTitle(string(raw), 160))
+		return fmt.Errorf("github API GET %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
 	}
 	return json.Unmarshal(raw, dst)
 }
@@ -348,12 +350,12 @@ func (g *GitHubConnector) doPOST(ctx context.Context, fullURL string, payload an
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return err
+		return sanitizeHTTPError("github", http.MethodPost, fullURL, err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("github API POST %s failed: HTTP %d (%s)", fullURL, resp.StatusCode, sanitizeSingleLineTitle(string(raw), 160))
+		return fmt.Errorf("github API POST %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
 	}
 	return nil
 }

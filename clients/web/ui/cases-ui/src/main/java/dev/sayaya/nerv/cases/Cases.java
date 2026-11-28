@@ -87,6 +87,7 @@ public class Cases implements EntryPoint {
             }
             HTMLElement c = cardIn(targetLane, id, str(row, "goal"), stateLabel(state), stateTone(state));
             c.setAttribute("data-case-id", id);
+            externalLinks(c, values(row, "external_links"));
             stageStepper(c, state);
             populateCaseMetrics(c, row);
             action(c, Labels.t("cases.s010", "상세 보기"), () -> Host.go("/cases/" + URL.encodePathSegment(id)), false);
@@ -109,6 +110,7 @@ public class Cases implements EntryPoint {
 
         HTMLElement c = card(id, str(row, "goal"), stateLabel(state));
         c.setAttribute("data-case-detail", id);
+        externalLinks(c, values(row, "external_links"));
         stageStepper(c, state);
         populateCaseMetrics(c, row);
         field(c, Labels.t("cases.s014", "증거 확보"), "true".equals(str(row, "evidence_secured")) ? Labels.t("cases.s015", "확보") : Labels.t("cases.s016", "대기"));

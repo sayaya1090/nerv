@@ -89,7 +89,14 @@ type Service struct {
 	inflightInquiries map[string]int
 	evidenceMu        sync.Mutex
 	memEvidenceTokens map[string]storedEvidenceToken
+	memWebhookNonces  map[string]int64
+	persistedTier     string
 }
+
+var (
+	ErrPersistedTierConfigMissing = errors.New("state directory has a persisted deployment_tier; explicit nerv.toml with matching deployment_tier is required")
+	ErrPersistedTierDowngrade     = errors.New("cannot omit or downgrade persisted deployment_tier on existing state directory")
+)
 
 // NewService constructs the core NERV application coordinator.
 func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
@@ -99,9 +106,16 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 		runnerAllow:       DefaultRunnerAllowlist(),
 		inflightInquiries: make(map[string]int),
 		memEvidenceTokens: make(map[string]storedEvidenceToken),
+		memWebhookNonces:  make(map[string]int64),
 	}
 	if rp, ok := store.(interface{ Root() string }); ok {
 		svc.stateRoot = rp.Root()
+	}
+	if svc.stateRoot != "" {
+		if saved := readPersistedDeploymentTier(svc.stateRoot); saved != "" {
+			svc.persistedTier = saved
+			svc.deploymentTier = saved
+		}
 	}
 	if as, ok := store.(port.ArtifactStore); ok {
 		svc.artifacts = as
@@ -131,10 +145,98 @@ func (s *Service) WithEndpoints(eps []zone.EndpointProfile) *Service {
 }
 
 // WithDeploymentTier enforces operator-declared deployment_tier zone constraints
-// (forbidding open-zone Seats, routing switches, and Cases under airgapped or vpc-private).
+// (forbidding open-zone Seats, routing switches, and Cases under airgapped or vpc-private)
+// and persists non-empty tiers into `<stateRoot>/deployment-tier.json`.
 func (s *Service) WithDeploymentTier(tier string) *Service {
-	s.deploymentTier = strings.TrimSpace(tier)
+	clean := strings.TrimSpace(tier)
+	if clean == "" {
+		// Preserve any tier already persisted in stateRoot if caller did not pass an explicit tier.
+		if s.persistedTier != "" {
+			s.deploymentTier = s.persistedTier
+		}
+		return s
+	}
+	s.deploymentTier = clean
+	if s.stateRoot != "" {
+		_ = writePersistedDeploymentTier(s.stateRoot, clean)
+		s.persistedTier = clean
+	}
 	return s
+}
+
+// PersistedDeploymentTier returns the deployment_tier previously persisted in stateRoot, if any.
+func (s *Service) PersistedDeploymentTier() string {
+	return s.persistedTier
+}
+
+// EnforcePersistedDeploymentTier ensures CLI and Web entrypoints cannot bypass a previously bound
+// deployment_tier by running from another directory without nerv.toml or by omitting deployment_tier.
+func (s *Service) EnforcePersistedDeploymentTier(configuredTier string, hasConfigFile bool) error {
+	cleanCfg := strings.TrimSpace(configuredTier)
+	if s.persistedTier != "" {
+		if !hasConfigFile {
+			return fmt.Errorf("%w (persisted=%s)", ErrPersistedTierConfigMissing, s.persistedTier)
+		}
+		if cleanCfg == "" {
+			return fmt.Errorf("%w: config omits deployment_tier while state directory is locked to %q", ErrPersistedTierDowngrade, s.persistedTier)
+		}
+		if deploymentTierRank(cleanCfg) < deploymentTierRank(s.persistedTier) {
+			return fmt.Errorf("%w: %s -> %s", ErrPersistedTierDowngrade, s.persistedTier, cleanCfg)
+		}
+	}
+	if cleanCfg != "" {
+		s.WithDeploymentTier(cleanCfg)
+	}
+	return nil
+}
+
+func deploymentTierRank(tier string) int {
+	switch strings.TrimSpace(tier) {
+	case "airgapped":
+		return 3
+	case "vpc-private":
+		return 2
+	case "hybrid-zones":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func readPersistedDeploymentTier(stateRoot string) string {
+	raw, err := os.ReadFile(filepath.Join(stateRoot, "deployment-tier.json"))
+	if err != nil {
+		return ""
+	}
+	var doc struct {
+		DeploymentTier string `json:"deployment_tier"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return ""
+	}
+	return strings.TrimSpace(doc.DeploymentTier)
+}
+
+func writePersistedDeploymentTier(stateRoot, tier string) error {
+	if strings.TrimSpace(stateRoot) == "" || strings.TrimSpace(tier) == "" {
+		return nil
+	}
+	if err := os.MkdirAll(stateRoot, 0o700); err != nil {
+		return err
+	}
+	lockPath := filepath.Join(stateRoot, "deployment-tier.json.lock")
+	target := filepath.Join(stateRoot, "deployment-tier.json")
+	return withExclusiveFileLock(lockPath, func() error {
+		b, err := json.Marshal(map[string]string{"deployment_tier": strings.TrimSpace(tier)})
+		if err != nil {
+			return err
+		}
+		tmp := target + ".tmp"
+		if err := os.WriteFile(tmp, b, 0o600); err != nil {
+			return err
+		}
+		return os.Rename(tmp, target)
+	})
 }
 
 func (s *Service) checkZoneAllowedByTier(z zone.Zone) error {
@@ -184,12 +286,14 @@ func (s *Service) Dossiers() port.DossierStore {
 }
 
 type caseOpenedPayload struct {
-	Goal           string    `json:"goal"`
-	ExternalRef    string    `json:"external_ref,omitempty"`
-	ExternalPRRefs []string  `json:"external_pr_refs,omitempty"`
-	Zone           zone.Zone `json:"zone"`
-	MaxMinutes     int       `json:"max_minutes"`
-	MaxCostUSD     float64   `json:"max_cost_usd"`
+	Goal           string            `json:"goal"`
+	ExternalRef    string            `json:"external_ref,omitempty"`
+	ExternalURL    string            `json:"external_url,omitempty"`
+	ExternalPRRefs []string          `json:"external_pr_refs,omitempty"`
+	ExternalPRURLs map[string]string `json:"external_pr_urls,omitempty"`
+	Zone           zone.Zone         `json:"zone"`
+	MaxMinutes     int               `json:"max_minutes"`
+	MaxCostUSD     float64           `json:"max_cost_usd"`
 }
 
 type hillMovedPayload struct {
@@ -683,7 +787,14 @@ func (s *Service) LoadCase(ctx context.Context, caseID string) (*caseflow.Case, 
 				return nil, err
 			}
 			c.ExternalRef = p.ExternalRef
+			c.ExternalURL = p.ExternalURL
 			c.ExternalPRRefs = slices.Clone(p.ExternalPRRefs)
+			if len(p.ExternalPRURLs) > 0 {
+				c.ExternalPRURLs = make(map[string]string, len(p.ExternalPRURLs))
+				for k, v := range p.ExternalPRURLs {
+					c.ExternalPRURLs[k] = v
+				}
+			}
 		case ledger.HillMoved:
 			if c == nil {
 				continue
@@ -890,12 +1001,20 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 	}
 	s.inflightInquiries[inqKey]++
 	s.inquiryMu.Unlock()
-	defer func() {
-		s.inquiryMu.Lock()
+	inflightReleased := false
+	releaseInflightLocked := func() {
+		if inflightReleased {
+			return
+		}
+		inflightReleased = true
 		s.inflightInquiries[inqKey]--
 		if s.inflightInquiries[inqKey] <= 0 {
 			delete(s.inflightInquiries, inqKey)
 		}
+	}
+	defer func() {
+		s.inquiryMu.Lock()
+		releaseInflightLocked()
 		s.inquiryMu.Unlock()
 	}()
 
@@ -995,10 +1114,13 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 								AskedAt:    time.Now().Format(time.RFC3339),
 							}
 							if alertBytes, mErr := json.Marshal(alertInq); mErr == nil {
+								s.inquiryMu.Lock()
 								_, _ = s.store.AppendCase(ctx, caseID, ledger.Event{
 									Type: ledger.DecisionInquired, CaseID: caseID, Zone: c.Zone,
 									Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: alertBytes,
 								})
+								releaseInflightLocked()
+								s.inquiryMu.Unlock()
 							}
 							return DecisionInquiry{}, fmt.Errorf("%w: %v", port.ErrConsultMutatedTree, cErr)
 						}
@@ -1047,14 +1169,18 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 	if err != nil {
 		return DecisionInquiry{}, err
 	}
-	if _, err := s.store.AppendCase(ctx, caseID, ledger.Event{
+	s.inquiryMu.Lock()
+	_, appendErr := s.store.AppendCase(ctx, caseID, ledger.Event{
 		Type:   ledger.DecisionInquired,
 		CaseID: caseID,
 		Zone:   c.Zone,
 		Actor:  ledger.Actor{Kind: "manager", ID: "web"},
 		Data:   payload,
-	}); err != nil {
-		return DecisionInquiry{}, err
+	})
+	releaseInflightLocked()
+	s.inquiryMu.Unlock()
+	if appendErr != nil {
+		return DecisionInquiry{}, appendErr
 	}
 	return inq, nil
 }

@@ -2,7 +2,7 @@
 
 저장소 루트에서 `make console`을 실행하고 http://127.0.0.1:18180 을 엽니다. 기본 상태 디렉터리는 `.nerv/state`이며 다른 디렉터리를 사용할 때는 `NERV_DATA_DIR`를 지정합니다. 세션 연결 화면에는 해당 디렉터리의 관리자 토큰 파일 `web-session.token` 또는 열람 토큰 파일 `web-open.token`의 값을 입력합니다. 브라우저는 토큰을 탭 메모리에만 보관합니다.
 
-`make console-build`는 일곱 GWT 진입 모듈과 공통 라이브러리를 컴파일해 `clients/web/ui/build/console`에 배치합니다. 같은 디렉터리를 `nerv-web -static`에 전달할 수 있습니다. 셸이 서버 메뉴와 브라우저 경로를 연결하고 인증 헤더가 필요한 SSE 연결을 탭당 하나씩 관리합니다. 결정 선택은 검토 당시의 수신함 스냅샷으로 제출하며, 충돌 응답이 오면 최신 목록을 표시합니다.
+`make console-build`는 일곱 GWT 진입 모듈(`shell-ui`, `inbox-ui`, `cases-ui`, `hub-ui`, `seats-ui`, `releases-ui`, `agents-ui`)과 공통 라이브러리(`nerv-bridge`, `ui-components`), 한·영 언어팩을 컴파일해 `clients/web/ui/build/console`에 배치합니다. 같은 디렉터리를 `nerv-web -static`에 전달할 수 있습니다. 셸이 서버 메뉴와 브라우저 경로, 다크/라이트 테마(`color-theme`), 일회용 티켓 기반 단일 WebSocket 스트림(`/api/stream`)을 탭당 하나씩 관리하며, 외부 커넥터가 연결된 케이스·이슈·릴리즈에는 원본 트래커·PR 바로가기 링크(`.ext-link`)를 표시합니다. 결정 선택은 검토 당시의 수신함 스냅샷으로 제출하며, 충돌 응답이 오면 최신 목록을 표시합니다.
 
 Material Web 컴포넌트는 [sayaya-ui v2.5.0.9](https://github.com/sayaya1090/sayaya-ui/releases/tag/v2.5.0.9)의 로컬 번들을 사용합니다. 브라우저가 index.html의 SHA-256 무결성 값으로 번들을 검증합니다.
 

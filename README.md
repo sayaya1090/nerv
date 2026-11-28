@@ -2,7 +2,7 @@
 
 [요구사항 정의서](docs/REQUIREMENTS.md) · [아키텍처 명세](docs/ARCHITECTURE.md) · [인간 중심 UX 설계](docs/UX_DESIGN.md) · [핵심 유스케이스](docs/USECASES.md) · [계약 스키마](docs/CONTRACTS.md) · [클래스 설계](docs/CLASS_DIAGRAM.md) · [운영 가이드](docs/OPERATIONS.md) · [웹 콘솔 설계](docs/WEB_UI.md)
 
-> **상태: 백엔드 v0.1 실행 엔진 · 피드백/이슈/릴리즈 거버넌스 · 설계 산출물 구축 완료 (2026-11-28).** 헥사고날 도메인 코어(`internal/core`), 구역 분리형 2계층 원장, 실물 마크다운/JSON 공유 산출물 허브, 피드백 수렴·이슈 추적·릴리즈 테스트 일정 관리(`core/delivery`), 3종 `git worktree` 격리실, 허용목록 러너, 4대 네이티브 대의원 실행기(`CLIDelegate`), 인간 친화적 단축 CLI(`nerv decide 1 1` 등)가 구현·검증되어 있습니다.
+> **상태: 코어 런타임 · 웹 운영 콘솔 · 외부 커넥터 거버넌스 구현 완료 (2026-11-28).** 헥사고날 도메인 코어(`internal/core`), 구역 분리형 2계층 원장, 실물 마크다운/JSON 공유 산출물 허브, 피드백·이슈·릴리즈 거버넌스(`core/delivery`), 3종 `git worktree` 격리실과 정량 지표 경쟁 실행(`fan_out`), 허용목록 러너, 4대 네이티브 대의원 실행기(`CLIDelegate`), 8종 외부 트래커·인시던트 커넥터(`adapter/connector`), 비용·승인 품질 집계(`UsageProjection`), 단축 CLI(`cmd/nerv`) 및 GWT 멀티모듈 웹 콘솔(`cmd/nerv-web` + `clients/web/ui`)이 구현·검증되어 있습니다.
 
 **NERV**(`nerv`)는 여러 네이티브 AI 에이전트(**Magi** `magi`, **Google Antigravity** `agy`, **Claude Code** `claude`, **OpenAI Codex** `codex` 및 도메인 MCP 에이전트)를 지휘해 소프트웨어와 MSA의 문제를 실제로 해결하고 지속 개선하는 **관리자용 문제 해결·작전 통제 런타임**입니다.
 
@@ -59,7 +59,7 @@ flowchart LR
 
 - **LLM이 임의의 검증 셸 명령어(`verify_cmds`)를 합성하게 두지 않는다.** 헌장의 모든 검증식은 운영자가 등록한 허용목록 검증 러너 ID와 고정 인자 규격만 호출할 수 있습니다.
 - **하네스 이름만으로 보안 구역을 믿지 않는다.** `secure` 구역 여부는 실행 바이너리가 아니라 연결된 **모델 엔드포인트 프로필과 OS 네트워크 격리**로 강제합니다.
-- **외부 웹 원문을 쓰기 권한이 있는 보안 에이전트 프롬프트에 직접 넣지 않는다.** 외부 유입(`open`) 자료는 정형 추출 격리 또는 관리자 확인을 거쳐 프롬프트 인젝션 경로를 끊습니다.
+- **외부 웹·트래커 원문을 쓰기 권한이 있는 보안 에이전트 프롬프트에 직접 넣지 않는다.** 외부 유입 자료(`open` 구역은 물론 `secure` 구역 커넥터로 수렴된 이슈·웹훅 본문 포함)는 모두 `external_sourced: true` 오염 상태로 격리되며, 정형 추출(`strict_extract`) 또는 관리자 검수(`untaint_approve`)를 거쳐 프롬프트 인젝션 경로를 끊습니다.
 - **검증 안 된 실패 추측이나 타 보안 구역의 내부 메모를 직무 보관함에 섞지 않는다.**
 
 ---
@@ -67,10 +67,10 @@ flowchart LR
 ## 설계 및 운영 산출물 안내
 
 - [사용자 요구사항 정의서 (SRS)](docs/REQUIREMENTS.md) — 닫힌 SDLC 고리(`Feedback → Issue → Case → Release`), 도메인 ER 다이어그램, 기능 요구사항(`FR-01`~`08`), 품질 속성 시나리오(`QAS-01`~`04`)
-- [상세 아키텍처 명세](docs/ARCHITECTURE.md) — 계층·원장 분리, 언덕 상태머신, 몬테카를로 예측, 모델 엔드포인트 기반 Zone 통제, 통합 병합 절차, 9대 직군 및 리플렉션·드림 설계
-- [인간 중심 인터페이스 & UX 디자인 명세](docs/UX_DESIGN.md) — 7초 판단 4단 카드, 생명주기 추적 리본, 암기 제로 키보드·CLI 단축 조작, 좌우 대조 반출 마스킹 및 배포 잠금 UI, MD3 토큰 체계
-- [핵심 유스케이스 및 검증 추적표](docs/USECASES.md) — `UC-01`~`UC-07` 시퀀스 다이어그램, 실패·복구 흐름 및 자동화 테스트(`Test*`) 1:1 매핑
-- [데이터·산출물·직군 계약](docs/CONTRACTS.md) — 전역/케이스 원장 어휘, 오염 해제(`untainted_via`), 결정 카드, 공유 산출물, 피드백·이슈·릴리즈 일정, `Pact` 및 `ProjectedTaskSpec` 정본 JSON 스키마
+- [상세 아키텍처 명세](docs/ARCHITECTURE.md) — 계층·원장 분리, 언덕 상태머신, 몬테카를로 예측, 모델 엔드포인트 기반 Zone 통제, 통합 병합 절차, 외부 커넥터 경계, 9대 직군 및 리플렉션·드림 설계
+- [인간 중심 인터페이스 & UX 디자인 명세](docs/UX_DESIGN.md) — 7초 판단 4단 카드, 생명주기 추적 리본, 암기 제로 키보드·CLI 단축 조작, 반출 심사 및 배포 잠금 UI, MD3 토큰·테마 체계
+- [핵심 유스케이스 및 검증 추적표](docs/USECASES.md) — `UC-01`~`UC-09` 시퀀스 다이어그램, 실패·복구 흐름 및 자동화 테스트(`Test*`) 1:1 매핑
+- [데이터·산출물·직군 계약](docs/CONTRACTS.md) — 전역/케이스 원장 어휘, 오염 해제(`untainted_via`), 결정 카드, 공유 산출물, 피드백·이슈·릴리즈·외부 링크, `Pact`·`UsageProjection` 및 REST/WebSocket 정본 스키마
 - [도메인·포트·어댑터 클래스 다이어그램](docs/CLASS_DIAGRAM.md) — 코어 엔티티 및 헥사고날 포트·어댑터 구조도
 - [런타임·CLI 운영 및 검증 가이드](docs/OPERATIONS.md) — `.nerv` 물리 레이아웃, `nerv.toml` 설정, `nerv` CLI 전 명령어 레퍼런스, 내장 러너 및 즉시 롤백 절차
-- [웹 콘솔 아키텍처 명세](docs/WEB_UI.md) — `handbook` 기반 GWT 멀티모듈(`nerv-bridge`·`shell-ui`·화면 모듈 6종), Go BFF 단일 WebSocket 통합 이벤트 스트림 + `sayaya-rx` 및 `gwt-test` Playwright 검증 규약
+- [웹 콘솔 아키텍처 명세](docs/WEB_UI.md) — `handbook` 기반 GWT 멀티모듈(`nerv-bridge`·`ui-components`·`shell-ui` 외 화면 모듈 6종), Go BFF 단일 WebSocket 통합 이벤트 스트림 + `sayaya-rx`, 다크/라이트 테마·다국어 및 Playwright 검증 규약

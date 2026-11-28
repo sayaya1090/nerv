@@ -1071,7 +1071,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				return waveTaskOutcome{}, err
 			}
 
-			if task.Mode == pact.ModeCellExecute && !task.AllowProtectedPaths {
+			if !task.AllowProtectedPaths {
 				if tampered := diffProtectedCellPaths(workCell.Path, protectedBefore); len(tampered) > 0 {
 					_ = s.cells.Cleanup(runCtx, workCell)
 					gateData, _ := json.Marshal(map[string]any{
@@ -2218,7 +2218,10 @@ var protectedCellRelPaths = []string{
 	".vscode",
 	".git/hooks",
 	".git/config",
+	".github",
 	".gitmodules",
+	".gitattributes",
+	".gitconfig",
 	".nerv",
 	"AGENTS.md",
 	"CLAUDE.md",
@@ -2226,46 +2229,134 @@ var protectedCellRelPaths = []string{
 	"nerv.toml",
 }
 
-func snapshotProtectedCellPaths(cellPath string) map[string]string {
-	out := make(map[string]string, len(protectedCellRelPaths))
-	for _, rel := range protectedCellRelPaths {
-		out[rel] = hashProtectedSubtree(filepath.Join(cellPath, filepath.FromSlash(rel)))
+func isProtectedPathComponent(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case ".claude", ".codex", ".gemini", ".agents", ".cursor", ".vscode",
+		".github", ".gitmodules", ".gitattributes", ".gitconfig", ".nerv",
+		"agents.md", "claude.md", "gemini.md", "nerv.toml":
+		return true
+	default:
+		return false
 	}
+}
+
+func snapshotProtectedCellPaths(cellPath string) map[string]string {
+	out := make(map[string]string, len(protectedCellRelPaths)+4)
+	for _, rel := range protectedCellRelPaths {
+		out[rel] = hashProtectedSubtree(filepath.Join(cellPath, filepath.FromSlash(rel)), true)
+	}
+	// Protect git worktree `.git` pointer file (when `.git` is a file or symlink rather than a directory).
+	gitRoot := filepath.Join(cellPath, ".git")
+	if fi, err := os.Lstat(gitRoot); err == nil && !fi.IsDir() {
+		out[".git"] = hashProtectedSubtree(gitRoot, false)
+	} else if err != nil && !os.IsNotExist(err) {
+		out[".git"] = "error:before:" + err.Error()
+	} else {
+		out[".git"] = "dir_or_absent"
+	}
+	// Also scan nested subdirectories for case-insensitive instruction/config files (e.g. `services/api/AGENTS.md`).
+	_ = filepath.WalkDir(cellPath, func(p string, d os.DirEntry, wErr error) error {
+		if p == cellPath {
+			return nil
+		}
+		if wErr != nil {
+			if !os.IsNotExist(wErr) {
+				if rel, rErr := filepath.Rel(cellPath, p); rErr == nil {
+					out[filepath.ToSlash(rel)] = "error:before:" + wErr.Error()
+				}
+			}
+			return nil
+		}
+		base := filepath.Base(p)
+		if strings.EqualFold(base, ".git") {
+			rel, rErr := filepath.Rel(cellPath, p)
+			if rErr == nil && rel != ".git" {
+				out[filepath.ToSlash(rel)] = hashProtectedSubtree(p, false)
+			}
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if isProtectedPathComponent(base) {
+			if rel, rErr := filepath.Rel(cellPath, p); rErr == nil {
+				slash := filepath.ToSlash(rel)
+				if _, exists := out[slash]; !exists {
+					out[slash] = hashProtectedSubtree(p, false)
+				}
+			}
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+		}
+		return nil
+	})
 	return out
 }
 
 func diffProtectedCellPaths(cellPath string, before map[string]string) []string {
+	after := snapshotProtectedCellPaths(cellPath)
+	seen := make(map[string]bool)
 	var changed []string
-	for _, rel := range protectedCellRelPaths {
-		now := hashProtectedSubtree(filepath.Join(cellPath, filepath.FromSlash(rel)))
-		if now != before[rel] {
-			changed = append(changed, rel)
+	checkKey := func(k, bVal, aVal string) {
+		if seen[k] {
+			return
+		}
+		if strings.HasPrefix(bVal, "error:") || strings.HasPrefix(aVal, "error:") || bVal != aVal {
+			seen[k] = true
+			changed = append(changed, k)
 		}
 	}
+	for k, bVal := range before {
+		aVal, ok := after[k]
+		if !ok {
+			aVal = hashProtectedSubtree(filepath.Join(cellPath, filepath.FromSlash(k)), true)
+		}
+		checkKey(k, bVal, aVal)
+	}
+	for k, aVal := range after {
+		bVal, ok := before[k]
+		if !ok {
+			bVal = "absent"
+		}
+		checkKey(k, bVal, aVal)
+	}
+	slices.Sort(changed)
 	return changed
 }
 
-func hashProtectedSubtree(root string) string {
+func hashProtectedSubtree(root string, allowNotDir bool) string {
 	info, err := os.Lstat(root)
 	if err != nil {
-		return "absent"
+		if os.IsNotExist(err) || (allowNotDir && strings.Contains(strings.ToLower(err.Error()), "not a directory")) {
+			return "absent"
+		}
+		return fmt.Sprintf("error:%v:%d", err, time.Now().UnixNano())
 	}
 	h := sha256.New()
 	if info.Mode()&os.ModeSymlink != 0 {
-		target, _ := os.Readlink(root)
+		target, lErr := os.Readlink(root)
+		if lErr != nil {
+			return fmt.Sprintf("error:%v:%d", lErr, time.Now().UnixNano())
+		}
 		fmt.Fprintf(h, "symlink:%s", target)
 		return hex.EncodeToString(h.Sum(nil))
 	}
 	if !info.IsDir() {
-		b, _ := os.ReadFile(root)
+		b, rErr := os.ReadFile(root)
+		if rErr != nil {
+			return fmt.Sprintf("error:%v:%d", rErr, time.Now().UnixNano())
+		}
 		fmt.Fprintf(h, "file:%o:", info.Mode().Perm())
 		h.Write(b)
 		return hex.EncodeToString(h.Sum(nil))
 	}
 	var entries []string
+	var walkFailure error
 	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, wErr error) error {
 		if wErr != nil {
-			return nil
+			walkFailure = wErr
+			return wErr
 		}
 		rel, rErr := filepath.Rel(root, p)
 		if rErr != nil || rel == "." {
@@ -2274,15 +2365,21 @@ func hashProtectedSubtree(root string) string {
 		entries = append(entries, filepath.ToSlash(rel))
 		return nil
 	})
+	if walkFailure != nil {
+		return fmt.Sprintf("error:%v:%d", walkFailure, time.Now().UnixNano())
+	}
 	slices.Sort(entries)
 	for _, rel := range entries {
 		full := filepath.Join(root, filepath.FromSlash(rel))
 		fi, stErr := os.Lstat(full)
 		if stErr != nil {
-			continue
+			return fmt.Sprintf("error:%v:%d", stErr, time.Now().UnixNano())
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
-			target, _ := os.Readlink(full)
+			target, lErr := os.Readlink(full)
+			if lErr != nil {
+				return fmt.Sprintf("error:%v:%d", lErr, time.Now().UnixNano())
+			}
 			fmt.Fprintf(h, "L:%s->%s\n", rel, target)
 			continue
 		}
@@ -2290,7 +2387,10 @@ func hashProtectedSubtree(root string) string {
 			fmt.Fprintf(h, "D:%s:%o\n", rel, fi.Mode().Perm())
 			continue
 		}
-		b, _ := os.ReadFile(full)
+		b, rErr := os.ReadFile(full)
+		if rErr != nil {
+			return fmt.Sprintf("error:%v:%d", rErr, time.Now().UnixNano())
+		}
 		fmt.Fprintf(h, "F:%s:%o:%s\n", rel, fi.Mode().Perm(), sha256Hex(b))
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -2335,31 +2435,41 @@ func (s *Service) escalateVerifySplitContest(
 	v2 port.DelegateAdapter, out2 port.RunOutput, pass2 bool,
 ) error {
 	sum1, sum2 := "", ""
+	var cits1, cits2 []string
 	if out1.Verdict != nil {
 		sum1 = out1.Verdict.Summary
+		cits1 = out1.Verdict.Citations
 	}
 	if out2.Verdict != nil {
 		sum2 = out2.Verdict.Summary
+		cits2 = out2.Verdict.Citations
+	}
+	evLines := []string{
+		fmt.Sprintf("검증기 #1 (%s · %s): passed=%v — %s", v1.Name(), v1.ModelFamily(), pass1, sum1),
+		fmt.Sprintf("검증기 #2 (%s · %s): passed=%v — %s", v2.Name(), v2.ModelFamily(), pass2, sum2),
+	}
+	if len(cits1) > 0 {
+		evLines = append(evLines, fmt.Sprintf("검증기 #1 citations: %s", strings.Join(cits1, ", ")))
+	}
+	if len(cits2) > 0 {
+		evLines = append(evLines, fmt.Sprintf("검증기 #2 citations: %s", strings.Join(cits2, ", ")))
 	}
 	dec := caseflow.DecisionItem{
-		DecisionID:     decID,
-		RefID:          task.TaskID,
-		TargetSHA256:   candidateSHA256,
-		CaseID:         p.CaseID,
-		Kind:           caseflow.KindContest,
-		RiskTier:       caseflow.DefaultRiskTier(caseflow.KindContest),
-		BlockingCase:   true,
-		Headline:       fmt.Sprintf("태스크 %s 2인 이종 검증 판정 불일치(1:1) — 관리자 재정 요청", task.TaskID),
-		BlockingImpact: "관리자 재정 전까지 통합 병합 보류",
-		TriedAndEvidence: []string{
-			fmt.Sprintf("검증기 #1 (%s · %s): passed=%v — %s", v1.Name(), v1.ModelFamily(), pass1, sum1),
-			fmt.Sprintf("검증기 #2 (%s · %s): passed=%v — %s", v2.Name(), v2.ModelFamily(), pass2, sum2),
-		},
+		DecisionID:       decID,
+		RefID:            task.TaskID,
+		TargetSHA256:     candidateSHA256,
+		CaseID:           p.CaseID,
+		Kind:             caseflow.KindContest,
+		RiskTier:         caseflow.DefaultRiskTier(caseflow.KindContest),
+		BlockingCase:     true,
+		Headline:         fmt.Sprintf("태스크 %s 2인 이종 검증 판정 불일치(1:1) — 관리자 재정 요청", task.TaskID),
+		BlockingImpact:   "관리자 재정 전까지 통합 병합 보류",
+		TriedAndEvidence: evLines,
 		Options: []caseflow.DecisionOption{
 			{OptionID: "retry_task", Label: "(권장) 두 검증 지적을 반영해 태스크 재실행", ExpectedOutcome: "CellRunning 복귀", Risk: "추가 토큰 소모"},
 			{OptionID: "accept_task_output", Label: "현재 태스크 산출물 채택 승인", ExpectedOutcome: "관문 통과 처리", Risk: "반대 검증기 지적 사항 감수"},
 		},
-		ApproveOptions: []string{"accept_task_output", "retry_task"},
+		ApproveOptions: []string{"accept_task_output"},
 		SystemActions:  []string{"defer", "abort_case"},
 		Recommendation: "retry_task",
 	}

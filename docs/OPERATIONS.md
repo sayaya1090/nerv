@@ -2,20 +2,23 @@
 
 [↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [← 핵심 유스케이스](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [웹 콘솔 설계 →](WEB_UI.md)
 
-> **실행 가능한 운영 기준서 (v0.1).** 본 문서는 `nerv` 단일 정적 바이너리의 디렉터리 구조, 설정 파일(`nerv.toml`), CLI 서브커맨드 규격, 격리 워크트리(`Cell`) 롤백 절차, 내장 검증 러너 및 신호 처리 동작을 설명합니다.
+> **실행 가능한 운영 기준서.** 본 문서는 `nerv` CLI와 `cmd/nerv-web` 로컬 웹 콘솔 BFF의 디렉터리 구조, 설정 파일(`nerv.toml`), CLI 서브커맨드 규격, 격리 워크트리(`Cell`) 롤백 절차, 외부 커넥터 동기화 및 내장 검증 러너 동작을 설명합니다.
 
 ---
 
 ## 1. 빌드 및 테스트 검증 명령어
 
-외부 런타임 의존성 없이 Go 표준 도구체인(`Go 1.26+`)과 `git`만으로 빌드·검증합니다.
+백엔드는 외부 런타임 의존성 없이 Go 표준 도구체인(`Go 1.26+`)과 `git`으로 빌드·검증하며, 웹 콘솔은 `Java 21` + Gradle 래퍼로 컴파일합니다.
 
 ```bash
-# 전체 정적 분석 + 레이스 디텍터 통합 테스트 (아키텍처 계층·어휘·문서 링크 검사 포함)
+# 전체 정적 분석 + 레이스 디텍터 통합 테스트 (아키텍처 계층·어휘·문서 링크·진입점 레지스트리 검사 포함)
 make vet && make test-race
 
-# 정적 단일 바이너리 빌드 (./nerv 생성)
-make build
+# 정적 CLI 바이너리(./nerv) 및 GWT 멀티모듈 웹 콘솔(clients/web/ui/build/console) 빌드
+make build && make console-build
+
+# Playwright E2E 브라우저 회귀 검증 (라이브 WebSocket·다크/라이트 테마·구역 격리·외부 링크 검사)
+node clients/web/ui/test/console.cjs
 ```
 
 자동화 아키텍처 가드([arch_test.go](../internal/arch/arch_test.go))가 매 `go test` 실행 시 다음 세 가지를 강제합니다:
@@ -31,29 +34,35 @@ make build
 
 ```text
 <workspace>/
-├── nerv.toml                                 # 운영자 인가 엔드포인트 프로필 설정 (0600 권한)
+├── nerv.toml                                 # 운영자 인가 엔드포인트 · 배포 등급 · 커넥터 설정 (0600 권한)
 └── .nerv/
-    ├── state/                                # NERV_DATA_DIR 환경변수로 재지정 가능
+    ├── state/                                # NERV_DATA_DIR 환경변수로 재지정 가능 (0700)
+    │   ├── deployment-tier.json              # 기동 시 고정된 배포 보안 등급 (설정 누락·하향 전환 방지)
+    │   ├── evidence-tokens.json              # 고위험 결정 승인용 일회용 근거 열람 토큰 저장소 (flock 보호)
+    │   ├── webhook-deliveries.json           # 서명된 외부 웹훅 리플레이 차단 영속 원장 (flock 보호)
     │   ├── ledger/
-    │   │   ├── secure/global.jsonl           # secure Seat · 산출물 · 반출 영수증 · 열람 감사
-    │   │   └── open/global.jsonl             # open Seat · 외부 산출물 · 반출 승인된 .public 본
+    │   │   ├── secure/global.jsonl           # secure Seat · 산출물 · 반출 영수증 · 열람 감사 (.lock/.idx.json 동반)
+    │   │   └── open/global.jsonl             # open Seat · 외부 산출물 · 반출 승인된 .public 본 (.lock/.idx.json 동반)
+    │   ├── hub/
+    │   │   ├── secure/<uri>/v<N>/            # secure 정본 산출물 실물 파일 (deliverable.md / output.json)
+    │   │   └── open/<uri>/v<N>/              # open 산출물 및 반출 승인된 .public 파생본 실물 파일
     │   ├── dossiers/
     │   │   ├── secure/<seatId>.json          # secure Seat 직무 보관함 스냅샷
     │   │   └── open/<seatId>.json            # open Seat 직무 보관함 스냅샷
     │   └── cases/
-    │       └── <caseId>/events.jsonl         # 개별 케이스 생명주기·결정·관문 영수증 원장
+    │       └── <caseId>/events.jsonl         # 개별 케이스 생명주기·결정·관문 영수증 원장 (.lock/.idx.json 동반)
     └── cells/                                # 일회용 격리 실행 디렉터리 (실행 후 자동 정리)
-        ├── open/<cellId>/                    # 저장소 미마운트 빈 스크래치 폴더
+        ├── open/<cellId>/                    # 저장소 외부 런타임 경로로 자동 격리되는 빈 스크래치 폴더
         └── secure/{work,verify,integration}/ # 분리된 git worktree 디렉터리
 ```
 
 ### 2.2 `nerv.toml` 배포 보안 등급(`deployment_tier`) 및 엔드포인트 프로필 규격
 
-최상위 `deployment_tier`(`"airgapped"` | `"vpc-private"` | `"hybrid-zones"`)는 단순 설명이 아니라 기동 시점과 `nerv doctor`가 강제하는 운영 등급입니다. `secure` 구역 Seat는 반드시 `zone = "secure"`이면서 `approved_for_secure = true`인 프로필에만 바인딩됩니다.
+최상위 `deployment_tier`(`"airgapped"` | `"vpc-private"` | `"hybrid-zones"`)는 단순 설명이 아니라 기동 시점과 `nerv doctor`가 강제하는 운영 등급입니다. 최초 기동 시 `<state>/deployment-tier.json`에 기록되며, 이후 `nerv.toml`이 사라지거나 더 낮은 보안 등급으로 바뀌면 기동을 즉시 거부합니다. `secure` 구역 Seat는 반드시 `zone = "secure"`이면서 `approved_for_secure = true`인 프로필에만 바인딩됩니다.
 
 ```toml
 # 배포 보안 등급: "airgapped" | "vpc-private" | "hybrid-zones"
-# - airgapped 선언 시 open 엔드포인트·allowed_domains·샌드박스 비활성화가 있으면 기동을 즉시 거부합니다.
+# - airgapped 선언 시 open 엔드포인트·open 자산·외부 커넥터·allowed_domains·샌드박스 비활성화가 있으면 기동을 즉시 거부합니다.
 deployment_tier = "hybrid-zones"
 
 [endpoints.local-ollama]
@@ -75,12 +84,13 @@ base_url = "https://generativelanguage.googleapis.com"
 allowed_domains = ["generativelanguage.googleapis.com", "docs.vendor.example"]
 approved_for_secure = false
 
-# 선택: 외부 이슈·PR 트래커 얇은 동기화 어댑터 (폐쇄망 airgapped 등급에서는 선언 시 즉시 차단)
+# 선택: 외부 이슈·PR·인시던트 얇은 동기화 어댑터 (폐쇄망 airgapped에서는 전면 금지, vpc-private에서는 사내 내부 URL만 허용)
 [integrations.github]
-provider = "github"
+provider = "github"                           # github | gitlab | jira | linear | sentry | alertmanager | slack | webhook
 repo = "acme/orders-service"
-zone = "open"                                 # 외부 공개 저장소 기본값 (자동 오염 태깅)
+zone = "open"                                 # 인바운드 외부 텍스트는 open·secure 무관하게 항상 external_sourced=true 오염 격리
 sync_mode = "envelope_only"                   # 오염·승인·관문 영수증은 NERV 원장이 소유
+allow_outbound_push = false                   # secure 커넥터가 퍼블릭 호스트로 상태를 내보내려면 hybrid-zones에서 명시적 true 필요
 auth_env = "GITHUB_TOKEN"                     # 시크릿 원문 기재 금지 — 환경변수 이름만 참조
 webhook_secret_env = "GITHUB_WEBHOOK_SECRET"  # POST /webhooks/github HMAC-SHA256 서명 검증용
 
@@ -101,21 +111,23 @@ path = "../payments-service"
 | 명령어 | 예시 | 동작 요약 |
 |---|---|---|
 | `nerv init` | `./nerv init` | `.nerv/state` 구역 분리 원장 디렉터리(`0700`)와 기본 `nerv.toml`(`0600`)을 초기화합니다. |
-| `nerv doctor` | `./nerv doctor` | 설치된 4대 하네스(`magi`, `agy`, `claude`, `codex`), OS 커널 샌드박스(`sandbox-exec`/`bwrap`), 이그레스 역프록시, `nerv.toml`의 선언된 `deployment_tier`(`airgapped` / `vpc-private` / `hybrid-zones`) 충족 여부를 실측 판정합니다 (미충족 시 종료 코드 `1`). |
-| `nerv agents` | `./nerv agents` / `./nerv agents report -delegate codex -state quota_exhausted -remaining 0 -reset 15:00` | 에이전트별 실시간 가용 상태(`healthy`, `degraded`, `quota_exhausted`, `auth_expired` 등), 잔여 쿼터(`%`), 리셋 예정 시각을 조회·갱신합니다. |
+| `nerv doctor` | `./nerv doctor` | 설치된 4대 하네스(`magi`, `agy`, `claude`, `codex`), OS 커널 샌드박스(`sandbox-exec`/`bwrap`), 이그레스 역프록시, 영속 고정된 `deployment_tier`(`airgapped` / `vpc-private` / `hybrid-zones`) 및 기존 원장 내 `open` 좌석·케이스·이슈 잔존 여부를 실측 판정합니다 (미충족 시 종료 코드 `1`). |
+| `nerv agents` | `./nerv agents` / `./nerv agents report -delegate codex -state quota_exhausted -remaining 0 -reset 15:00` | 에이전트별 실시간 가용 상태(`healthy`, `degraded`, `quota_exhausted`, `auth_expired` 등), 잔여 쿼터(`%`), 리셋 예정 시각을 조회·갱신합니다 (`nerv agent` 단축 별칭 지원). |
 | `nerv seat switch` | `./nerv seat switch -id billing-api [-model gpt-5-mini] [-endpoint vpc-vertex] [-delegate magi]` | 쿼터 소진·프로바이더 장애 시 담당 `Seat`의 `Role Dossier`를 유지한 채 모델(`--model`/`-model`), 엔드포인트(`nerv.toml`), 실행 하네스 3축 중 원하는 축을 즉시 교체합니다. |
+| `nerv seat dream` | `./nerv seat dream -id billing-api` / `./nerv seat dream -all` | 에피소드 5건 누적 전에도 지정 좌석(또는 전체 좌석)의 직무 보관함을 즉시 수면 공고화(`Dream`)합니다. |
 | `nerv archetypes` | `./nerv archetypes` | 내장 9대 표준 직군 프리셋의 기본 구역, 플레이북 ID, 허용 도구(`tool_presets`), 허브 네임스페이스를 출력합니다. |
 | `nerv seat add` | `./nerv seat add -id billing-api -archetype backend-dev -delegate codex -ns "services/billing/**"` | N:1 명명 규칙·구역·네임스페이스 경계를 검증한 뒤 해당 구역 전역 원장에 `seat.provisioned`를 기록하고 초급 `RoleDossier`를 생성합니다. |
 | `nerv seats` | `./nerv seats -zone open` | 지정한 열람 구역(`secure` 또는 `open`)에서 볼 수 있는 활성 `Seat` 목록을 조회합니다(`open` 지정 시 `secure` Seat는 물리적으로 읽지 않음). |
-| `nerv case` | `./nerv case new ...` / `investigate -id CASE-18 -seat billing-api -question "..."` / `run -id CASE-18` | 새 케이스 생성, 읽기 전용 격리 셀 원인 조사(`RoleDossier` 자동 회상 및 증거 등록), 비준된 `Pact`의 격리 셀 실행·이종 검증·통합 병합을 수행합니다. |
-| `nerv pact` | `./nerv pact check -file pact.json` / `submit -file pact.json` / `ratify -file pact.json [-decision dec_...]` | `Pact` 오프라인 정합성 검증, Loop 2 결정 수신함 비준 상정(`pact.drafted`), Loop 1 자동 비준 또는 승인된 결정 기반 비준(`pact.ratified`)을 수행합니다. |
+| `nerv case` | `./nerv case new ...` / `investigate -id CASE-18 -seat billing-api -question "..."` / `run -id CASE-18` / `retry-learning CASE-18` | 새 케이스 생성, 읽기 전용 격리 셀 원인 조사, 비준된 `Pact`의 격리 셀 실행·이종 검증·통합 병합, 종료 케이스 직무 학습 재적용을 수행합니다 (`nerv cases` 목록 별칭 지원). |
+| `nerv pact` | `./nerv pact check -file pact.json` / `submit -file pact.json` / `ratify -file pact.json [-decision dec_...]` | `Pact` 오프라인 정합성 검증, Loop 2 결정 수신함 비준 상정(`pact.drafted`), Loop 1 자동 비준(`allow_protected_paths` 미사용 시 한정) 또는 승인된 결정 기반 비준(`pact.ratified`)을 수행합니다. |
 | `nerv declass` | `./nerv declass -case CASE-18 -id dec_20261128_002 -src specs/team@v1 -summary "..."` | 공개 요약본을 결정론적 스캐너로 먼저 검사합니다. 시크릿·내부 호스트·절대경로·5줄 초과 코드가 발견되면 즉시 종료 코드 `1`로 거절하고 `artifact.declass_rejected`를 남기며, 통과 시 결정 수신함에 상정합니다. |
 | `nerv decide` | `./nerv decide inspect 1` → `./nerv decide 1 1 <스냅샷토큰> [evtok_...]` | `nerv status` 스냅샷 토큰으로 큐 변동(TOCTOU)을 방어하며, 고위험(`risk_tier=high`) 승인 시에는 `nerv decide inspect`가 발급한 일회용 열람 토큰(`evtok_*`)을 필수로 검증·소진합니다. |
 | `nerv feedback` | `./nerv feedback add -id fb_01 -channel customer_portal -summary "..." -issue ISS-42` | 외부 고객(`open` 오염 격리) 및 내부 QA/관측(`secure`) 피드백을 수렴·조회합니다. |
-| `nerv issue` | `./nerv issue new -id ISS-42 -title "..." -severity high -case CASE-11 -release REL-01` | 피드백이 연결된 이슈를 등록하고 해결 케이스·목표 릴리즈를 추적합니다. |
-| `nerv release` | `./nerv release plan ...` / `test ...` / `request-deploy ...` / `deploy -id REL-01` / `rollback -id REL-01` / `render ...` | 릴리즈·테스트 일정·배포 승인 상정·원자적 CAS 운영 배포(`release.deployed`)·긴급 롤백(`release.rolled_back`)을 수행하고 실물 마크다운 성적표(`deliverable.md`)를 허브에 발행합니다. |
-| `nerv sync` | `./nerv sync list` / `./nerv sync pull -connector github` / `./nerv sync push -connector github -case CASE-18` | GitHub Issues·PR, Jira, Linear 및 서명된 웹훅 외부 시스템과 얇은 통제 봉투(`external_ref`, `external_pr_refs[]`)를 동기화합니다(`secure → open` 역류 차단 및 `open` 유입 자동 오염 태깅 적용). |
-| `nerv hub` | `./nerv hub -zone open` / `./nerv hub publish -uri specs/ref -title "..." -content "..." -bootstrap` | 공유 산출물 허브를 조회하거나 운영자 참조 문서를 게시합니다(기본 `canonical=false`; 정본 부트스트랩은 `-bootstrap` 명시 시 `receipt_id="operator_bootstrap"`으로 교차 검증 영수증과 분리 기록). |
+| `nerv issue` | `./nerv issue new -id ISS-42 -title "..." -severity high -case CASE-11 -release REL-01` | 피드백이 연결된 이슈를 등록하고 해결 케이스·목표 릴리즈를 추적합니다 (`nerv issues` 목록 별칭 지원). |
+| `nerv release` | `./nerv release plan ...` / `test ...` / `request-waive ...` / `request-deploy ...` / `deploy -id REL-01` / `rollback -id REL-01 -reason "..."` / `render ...` | 릴리즈·테스트 일정·마일스톤 면제 요청·후보 SHA 고정 배포 승인·원자적 CAS 운영 배포(`release.deployed`)·긴급 롤백(`release.rolled_back`)을 수행하고 실물 성적표(`deliverable.md`)를 발행합니다 (`nerv releases` 목록 별칭 지원). |
+| `nerv sync` | `./nerv sync list` / `./nerv sync pull -connector github` / `./nerv sync push -connector github -case CASE-18` | 8종 외부 프로바이더(`github`, `gitlab`, `jira`, `linear`, `sentry`, `alertmanager`, `slack`, `webhook`)와 얇은 통제 봉투(`external_ref`, `external_url`, `external_pr_refs[]`)를 동기화합니다 (`nerv connector` 별칭 지원; 인바운드 전 구역 오염 태깅 및 `secure` 퍼블릭 반출 차단 적용). |
+| `nerv hub` | `./nerv hub -zone open` / `./nerv hub publish ... -bootstrap` / `./nerv hub triage-stale [-open-cases]` | 공유 산출물 허브 조회, 운영자 참조 문서 부트스트랩 게시(`receipt_id="operator_bootstrap"`), 상위 정본 변경으로 인한 `stale` 산출물 일괄 점검·케이스 개설을 수행합니다. |
+| `nerv usage` | `./nerv usage [-zone secure\|open] [-json]` | 가시 구역 범위에서 좌석·하네스·케이스별 누적 토큰, 재시도 낭비 토큰, 첫 시도 관문 통과율 및 승인 품질(`rubber_stamp_warning`)을 집계합니다. |
 | `nerv status` | `./nerv status` | 미결 결정 수신함(`#1`, `#2` 번호 부여), 활성 케이스 언덕 현황, 예정된 릴리즈·테스트 관문(`K/N`)을 한 화면에 출력합니다. |
 
 ---
@@ -129,8 +141,8 @@ path = "../payments-service"
 
 ### 4.2 내장 검증 러너(`nerv-check-*`) 판정 기준
 외부 바이너리 없이 코디네이터 프로세스 내부에서 즉시 실행되는 3종 정본 검사기입니다([executor.go](../internal/adapter/runner/executor.go)):
-- **`nerv-check-strict-extract`**: JSON 루트가 객체/배열인지 확인하고 모든 하위 값을 재귀 순회합니다. 숫자·불리언·`null` 외의 문자열 값은 공백·개행이 없는 64자 이내 식별자/열거형 토큰(`^[A-Za-z0-9_./:@-]{1,64}$`)만 허용합니다. 자연어 문장이나 프롬프트 인젝션 문자열이 하나라도 섞여 있으면 즉시 실패합니다.
-- **`nerv-check-json-schema`**: 유효한 비공백 JSON 객체 여부와 지정된 스키마 파일의 `required` 최상위 속성 존재 여부를 검증합니다.
+- **`nerv-check-strict-extract`**: JSON 루트가 객체/배열인지 확인하고 모든 하위 키·값을 재귀 순회합니다. 스키마 검증에 더해 숫자·불리언·`null` 외의 문자열 값은 대문자 열거형·식별자 토큰(`^[A-Z][A-Z0-9_]{0,31}$`)만 허용합니다. 소문자 산문, 공백·개행, URL이나 프롬프트 인젝션 문장이 하나라도 섞여 있으면 즉시 실패합니다.
+- **`nerv-check-json-schema`**: 유효한 비공백 JSON 여부를 검사하고, 지정된 스키마 파일의 `type`, `required`, `properties`, `items`, `enum`, `additionalProperties: false` 제약을 재귀적으로 검증합니다.
 - **`nerv-check-citations`**: 산출물 내 `citations[]` 또는 `claims[]` 배열이 비어 있지 않으며, 모든 항목이 `https://` 공개 출처 URL 또는 `도메인/이름@vN` 형식의 공유 허브 산출물 주소를 인용하는지 검사합니다.
 
 ### 4.3 통합 병합 커밋 즉시 롤백 (`instant_git_revert`)

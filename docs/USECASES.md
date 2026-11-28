@@ -18,7 +18,7 @@
 | **UC-06** | 오르막 기억 회상(`Recall`) · 구역 격리형 리플렉션(`Reflection`) · 자동 드림(`Dream`) 숙성 및 `flock` 원장 | `core/dossier`, `app.InvestigateCase`, `adapter/store/jsonl` | 구현됨 | `TestZoneAndDossierInvariants`, `TestMultiInstanceFlockAppendAndSparseIndexSeek`, `TestUphillRecallAndPostCaseReflectionAutoDreamLoop` |
 | **UC-07** | 피드백 수렴(오염 격리) → 이슈 추적 → 릴리즈·대상 구속형 배포 승인(단일 사용) 및 산출물 발행 | `core/delivery`, `app.PlanRelease`, `app.DeployRelease` | 구현됨 | `TestFeedbackTaintIssueLifecycleAndReleaseReadiness`, `TestStrictRatifyAllowlistReleaseSingleUseAndFailoverErrorAtomicity` |
 | **UC-08** | 에이전트 쿼터·인증·게이트웨이 장애 감지 · 재시도 단락 · 3축(모델·프로바이더·하네스) 무손실 페일오버 | `core/telemetry`, `app.SwitchSeatRouting` | 구현됨 | `TestClassifyDelegateErrorsAndFailoverCandidates`, `TestQuotaExhaustionShortCircuitAndSeamlessFailover` |
-| **UC-09** | 웹 콘솔 BFF(`cmd/nerv-web`) 구역 분리 API · `Origin`/세션 토큰 · 스냅샷 동시성 · 단일 SSE 중계 | `adapter/web`, `cmd/nerv-web` | 구현됨 | `TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE` |
+| **UC-09** | 웹 콘솔 BFF(`cmd/nerv-web`) 구역 분리 API · `Origin`/세션 토큰 · `/api/stream` WebSocket 통합 이벤트 · 외부 커넥터 경계 | `adapter/web`, `adapter/connector`, `cmd/nerv-web` | 구현됨 | `TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE`, `TestSecurityReviewRound2_ConnectorTaintOutboundReplaySSRFAndRedaction` |
 
 ---
 

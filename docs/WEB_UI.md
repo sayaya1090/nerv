@@ -2,7 +2,7 @@
 
 [↑ 프로젝트 README](../README.md) · [← 요구사항 정의서](REQUIREMENTS.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [← 인간 중심 UX 설계](UX_DESIGN.md) · [핵심 유스케이스 →](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [운영 가이드 →](OPERATIONS.md)
 
-> **목표 웹 아키텍처 명세 (2026-11-28).** 본 문서는 `handbook` 프로젝트에서 정립하고 `magi/clients/web/ui`에서 단일 바이너리 Go BFF와 결합해 검증한 **Java/GWT 멀티모듈 마이크로 프론트엔드 프레임워크**를 NERV 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`)에 적용하는 구조와 불변식을 정의합니다.
+> **웹 콘솔 아키텍처 명세 (2026-11-28).** 본 문서는 `handbook` 프로젝트에서 정립하고 `magi/clients/web/ui`에서 단일 바이너리 Go BFF와 결합해 검증한 **Java/GWT 멀티모듈 마이크로 프론트엔드 프레임워크**를 NERV 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`)에 구현한 구조와 불변식을 정의합니다.
 
 ---
 
@@ -15,7 +15,7 @@ NERV의 웹 콘솔은 채팅창이 아니라 **결정 수신함, 케이스 언�
 1. **화면 단위 물리 격리 (`1 모듈 = 1 화면`)**: 각 화면이 별도의 GWT 모듈(`<module>.nocache.js`)로 컴파일되어 지연 로드됩니다. 화면 모듈끼리는 서로를 임포트할 수 없으며 오직 `nerv-bridge`가 정의한 `window` 전역 계약으로만 통신합니다.
 2. **타입 안전한 도메인·반응형 상태 관리**: [CONTRACTS.md](CONTRACTS.md)의 JSON 계약과 1:1 대응하는 JsInterop DTO 위에서 `sayaya-rx`(`RxJS` `BehaviorSubject`) 슬라이스 스토어와 `Elemento` + `sayaya-ui`(Material Design 3 Web Components)로 뷰를 선언합니다.
 3. **무외부망(Zero-CDN) 단일 Go BFF 서빙**: Spring Cloud Gateway 대신 NERV의 Go 코디네이터(`cmd/nerv-web`)가 컴파일된 정적 자산과 로컬 벤더링 번들(`sayaya-ui.js`, `rxjs.js`, 폰트)을 직접 서빙하므로 외부 인터넷이 차단된 `secure` 환경에서도 그대로 동작합니다.
-4. **모듈별 독립 Playwright 브라우저 검증 (`gwt-test`)**: 전체 서버를 띄우지 않아도 각 화면 모듈이 고유 테스트 포트에서 실제 Chromium으로 컴파일된 JS와 MD3 컴포넌트를 검증합니다(`./gradlew test --parallel`).
+4. **실서버·정적 데모 Playwright 브라우저 검증 (`test/console.cjs`, `demo/demo-smoke.cjs`)**: 컴파일된 GWT 모듈과 MD3 웹 컴포넌트를 실제 Chromium에서 다크/라이트 테마, 데스크톱·모바일 뷰포트, 구역 격리, 실시간 WebSocket 재연결까지 검증합니다.
 
 ---
 
@@ -25,15 +25,12 @@ NERV의 웹 콘솔은 채팅창이 아니라 **결정 수신함, 케이스 언�
 
 | 계층 | 라이브러리 / 플러그인 | 버전 | 역할 및 제약 |
 |---|---|---|---|
-| **빌드 / 컴파일러** | `dev.sayaya.gwt` / GWT | `2.4.0` / `2.13.1` | Java → 최적화 JS 컴파일 (`sourceLevel = "auto"`, `strict = true`, `generateJsInteropExports = true`) |
-| **테스트 언어** | Kotlin (`jvm`) | `2.4.21` | `GwtTestSpec`(Kotest BDD) 브라우저 명세 작성용 |
+| **언어 / 컴파일러** | Java 21 + `dev.sayaya.gwt` / GWT | `2.4.0` / `2.13.1` | Java → 최적화 JS 컴파일 (`sourceLevel = "auto"`, `strict = true`, `generateJsInteropExports = true`) |
 | **DOM 빌더** | `org.jboss.elemento:elemento-core` | `2.5.14` | 타입 안전 HTML/SVG 빌더 (`JSNI` 사용 전면 금지, Elemental2/JsInterop만 사용) |
-| **MD3 컴포넌트** | `dev.sayaya:ui` (`sayaya-ui`) | `2.5.0.9` | Material Web 2.5.0 기반 MD3 컴포넌트 래퍼 (대응 컴포넌트가 있는 곳에 네이티브 HTML 컨트롤 직접 사용 금지) |
-| **반응형 상태** | `dev.sayaya:rx` (`sayaya-rx`) | `3.0.0` | `RxJS` 바인딩 (`BehaviorSubject`, `Observable`) 기반 세분화 슬라이스 스토어 |
-| **의존성 주입** | `com.google.dagger:dagger-gwt` / `dagger-compiler` | `2.60.1` | 컴파일 타임 DI (**반드시 `dagger-gwt` 아티팩트 사용** — 일반 `dagger`는 `Dagger.gwt.xml`이 없어 `gwtCompile` 실패) |
-| **보일러플레이트** | `org.projectlombok:lombok` | `1.18.48` | 스토어 `@Delegate` 위임 및 불변 값 객체 생성 |
-| **브라우저/단위 검증** | `dev.sayaya:gwt-test` + `kotest` + `junit-jupiter` | `2.4.0` / `6.1.11` / `6.1.3` | 모듈별 헤드리스 Playwright 통합 검증 + 순수 도메인 JVM 단위 테스트 |
-| **로컬 BFF 서버** | Go 표준 `net/http` (`cmd/nerv-web`) | Go `1.26+` | `127.0.0.1` 루프백 바인딩, 정적 자산·벤더 번들 서빙, REST API 및 탭당 단일 실시간 이벤트 스트림 중계(`/api/stream` WebSocket, `github.com/gorilla/websocket` — §3.3) |
+| **MD3 컴포넌트** | `dev.sayaya:ui` (`sayaya-ui`) | `2.5.0.9` | Material Web 2.5.0 기반 MD3 컴포넌트 래퍼 (`VENDOR_LOCK.json` 및 `index.html` SHA-256 무결성 검증) |
+| **반응형 상태** | `dev.sayaya:rx` (`sayaya-rx`) | `3.0.0` | 로컬 벤더링된 `rxjs.umd.min.js`에 바인딩되는 `BehaviorSubject`·`Observable` 슬라이스 스토어 |
+| **브라우저 회귀 검증** | Playwright (`clients/web/ui/test/console.cjs`) | Chromium E2E | 루프백 실서버 및 정적 데모(`demo/demo-smoke.cjs`)에서 WebSocket 스트림·구역 격리·레이아웃·WCAG AA 명도 대비 검증 |
+| **로컬 BFF 서버** | Go 표준 `net/http` (`cmd/nerv-web`) | Go `1.26+` | `127.0.0.1` 루프백 또는 `0600` 유닉스 소켓 바인딩, 정적 자산·벤더 번들 서빙, REST API 및 탭당 단일 WebSocket 스트림(`/api/stream`, `github.com/gorilla/websocket` — §3.3) |
 
 ---
 
@@ -46,57 +43,60 @@ nerv/
 ├── cmd/
 │   ├── nerv/                    # CLI 엔트리포인트
 │   └── nerv-web/                # 로컬 웹 콘솔 BFF 데몬 (정적 서빙 + REST + 실시간 이벤트 스트림)
-├── clients/web/
-│   ├── server/                  # Go HTTP 핸들러, 캐시 헤더 정책, 로컬 vendor 번들(sayaya-ui.js, rxjs.js, fonts)
-│   └── ui/                      # Gradle 멀티모듈 (루트 build.gradle.kts 단일 레시피 구성)
-│       ├── gradle/libs.versions.toml
-│       ├── build.gradle.kts     # 모듈 목록·포트 자동 할당(18190+i)·copyTestAssets·assembleConsole 정의
-│       ├── console.css          # MD3 시스템 토큰(--md-sys-*) 정의 정본
-│       ├── nerv-bridge/         # [라이브러리] window 전역 브리지 계약 + CONTRACTS.md 대응 JsType DTO
-│       ├── ui-components/       # [라이브러리] 공용 MD3 복합 위젯 (언덕 차트, ETA 배지, Zone 칩, Before/After 표)
-│       ├── shell-ui/            # [화면/셸] 상단 바, 서버 주도 메뉴 레일, URL 라우터, Frame 관리, 단일 실시간 스트림 소유자(`console.js` rxjs 허브)
-│       ├── inbox-ui/            # [화면] 결정 수신함 (헌장 비준, 직군 배치, 좌우 대조 반출 마스킹, 배포 승인)
-│       ├── cases-ui/            # [화면] 진행 케이스 목록 + A3 케이스 시트 상세 (언덕 차트, Pact DAG, K/N 관문, 성적표)
-│       ├── issues-ui/           # [화면] 피드백 수렴(오염 배지 포함) 집계 및 이슈 추적 보드 (Feedback → Issue → Case 연결)
-│       ├── releases-ui/         # [화면] 릴리즈 타임라인, 테스트 마일스톤 일정표, 배포 준비도(Readiness Gate) 및 롤백 제어
-│       ├── hub-ui/              # [화면] 공유 산출물 허브 3단 문서 리더(deliverable.md), 계보 그래프, Stale·공개본 열람
-│       ├── seats-ui/            # [화면] 9대 표준 직군 프로비저닝 + Seat별 Role Dossier 열람·가지치기·드림 이력
-│       └── demo-ui/             # [비운영 목] 정적 데모·시각 회귀 시험용 회선 목 (assembleConsole에서는 제외)
+├── internal/adapter/web/        # Go BFF HTTP 핸들러, 캐시·인증·CSRF 정책, /api/stream WebSocket 허브
+└── clients/web/ui/              # Gradle 멀티모듈 (루트 build.gradle.kts + settings.gradle.kts)
+    ├── gradle/libs.versions.toml
+    ├── VENDOR_LOCK.json         # 벤더 JS 번들 버전 및 SHA-256 체크섬 잠금 (arch_test.go 검증)
+    ├── build.gradle.kts         # 모듈 컴파일·mergeI18n·assembleConsole 정의
+    ├── nerv-bridge/             # [라이브러리] window 전역 브리지 계약 (WindowRenderBridge, Live, Labels 등)
+    ├── ui-components/           # [라이브러리] 공용 MD3 빌더(View), 단계 파이프라인, 스쿼드 격자, 외부 링크 칩
+    ├── shell-ui/                # [화면/셸] index.html, favicon.svg, console.css, console.js(단일 WebSocket · rxjs 허브 · 라우터)
+    ├── inbox-ui/                # [화면] 결정 수신함 (가로 스택 카드, 근거 게이트, 담당자 질의, 외부 자료 링크)
+    ├── cases-ui/                # [화면] 진행 단계 파이프라인 + 케이스 칸반 + 상세 DAG·관문·외부 이슈/PR 링크
+    ├── hub-ui/                  # [화면] 공유 산출물 허브 파생·반출 계보 그래프 + 상태 칸반 + 문서 리더
+    ├── seats-ui/                # [화면] 활성 에이전트 좌석 목록 + Role Dossier 숙성 열람·수동 가지치기
+    ├── releases-ui/             # [화면] 피드백→이슈→케이스→릴리즈 4열 추적 그래프(외부 링크 포함), 관문, 배포·롤백
+    ├── agents-ui/               # [화면] 에이전트 가용성·쿼터 관제 + 스쿼드×팀 2차원 배정 격자
+    ├── demo/                    # [정적 데모] 빌드 산출물 복사본에 가짜 API·시뮬레이터를 주입하는 스크립트(build-demo.mjs)
+    └── test/                    # [검증] Playwright 브라우저 회귀 스위트(console.cjs)
 ```
 
 ### 2.1 모듈 의존성 단방향 규칙
 
 ```mermaid
 flowchart TB
-    SHELL["shell-ui<br/>(메뉴 레일 · 라우터 · FrameUpdater · 단일 WebSocket · rxjs 허브)"]
+    SHELL["shell-ui<br/>(메뉴 레일 · 라우터 · 단일 WebSocket · rxjs 허브)"]
     INBOX["inbox-ui<br/>(결정 수신함)"]
-    CASES["cases-ui<br/>(케이스 보드 · A3 상세)"]
+    CASES["cases-ui<br/>(단계 파이프라인 · 케이스 상세)"]
     HUB["hub-ui<br/>(산출물 허브 · 계보)"]
-    SEATS["seats-ui<br/>(9대 직군 · Role Dossier)"]
+    SEATS["seats-ui<br/>(에이전트 좌석 · Role Dossier)"]
+    RELEASES["releases-ui<br/>(추적 그래프 · 배포 관문)"]
+    AGENTS["agents-ui<br/>(쿼터 관제 · 스쿼드×팀 격자)"]
 
-    COMP["ui-components<br/>(HillChart · ForecastBadge · ZoneChip · OutcomeDiff)"]
-    BRIDGE["nerv-bridge<br/>(window 전역 계약 · JsInterop Wire DTO)"]
+    COMP["ui-components<br/>(View · StagePipeline · SquadMatrix · Live · Labels)"]
+    BRIDGE["nerv-bridge<br/>(window 전역 계약 · WindowRenderBridge)"]
 
     SHELL --> COMP & BRIDGE
     INBOX --> COMP & BRIDGE
     CASES --> COMP & BRIDGE
     HUB --> COMP & BRIDGE
     SEATS --> COMP & BRIDGE
+    RELEASES --> COMP & BRIDGE
+    AGENTS --> COMP & BRIDGE
     COMP --> BRIDGE
 ```
 
-- **화면 간 직접 참조 금지**: `inbox-ui`, `cases-ui`, `hub-ui`, `seats-ui`는 서로를 Gradle 의존성으로 추가할 수 없습니다. 예컨대 결정 수신함(`inbox-ui`)에서 케이스 이름을 눌러 상세 화면(`cases-ui`)으로 이동할 때는 `nerv-bridge`의 `NavigationBridge.go("/cases/CASE-18")`만 호출합니다.
+- **화면 간 직접 참조 금지**: `inbox-ui`, `cases-ui`, `hub-ui`, `seats-ui`, `releases-ui`, `agents-ui`는 서로를 Gradle 의존성으로 추가할 수 없습니다. 예컨대 결정 수신함(`inbox-ui`)에서 케이스 이름을 눌러 상세 화면(`cases-ui`)으로 이동할 때는 `window.NervConsole` 라우팅 계약만 호출합니다.
 - **라이브러리 JAR 소스 포함 규약 (`handbook` #161 회귀 방지)**:
   - `nerv-bridge`와 `ui-components`는 소비 모듈의 `gwtCompile`이 `.gwt.xml`과 `.java` 원본을 클래스패스에서 읽어야 하므로 `jar` 태스크에 `from(sourceSets.main.allSource)`를 포함합니다.
-  - 반대로 말단 화면 모듈(`*-ui`)에는 `allSource` JAR 패키징을 넣지 않습니다. Dagger가 생성한 `*ComponentImpl` 소스가 누락된 채 JAR만 참조되어 결과물이 48KB 빈 껍데기로 트리셰이킹되는 현상을 원천 차단하기 위함입니다.
+  - 반대로 말단 화면 모듈(`*-ui`)에는 `allSource` JAR 패키징을 넣지 않습니다.
 
-### 2.2 각 화면 모듈 내부의 클린 아키텍처 3계층
+### 2.2 각 화면 모듈의 렌더링 및 데이터 바인딩 구조
 
-모든 화면 모듈(`dev.sayaya.nerv.<screen>`)은 안쪽에서도 세 계층을 엄격히 지킵니다.
-
-1. **`client/domain` (순수 도메인 계층)**: Elemental2·DOM·브라우저 API 임포트가 전혀 없는 순수 모델과 계산 로직입니다(예: 언덕 단계별 표시 문구 판정, 반출 diff 줄 번호 매핑). 대응 단위 테스트는 GWT 컴파일 대상에서 제외되도록 `src/test/java/`의 `client` 바깥 패키지에서 JUnit 5로 즉시 실행합니다.
-2. **`client/usecase` (포트 및 반응형 슬라이스 스토어)**: 입력/출력 포트 인터페이스와 `@Singleton` + `@Delegate BehaviorSubject<T>` 기반 상태 슬라이스를 둡니다. 거대한 단일 상태 객체 대신 **관심사별로 쪼갠 슬라이스 스트림**(예: `PendingDecisionList`, `SelectedCaseDetail`, `ZoneFilterState`)을 구독해 무관한 DOM 서브트리가 다시 그려지지 않게 합니다.
-3. **`client/interfaces` (Elemento 뷰 · HTTP 어댑터 · Dagger 모듈)**: `sayaya-ui` 컴포넌트와 Elemento로 DOM을 조립하고 `fetch` API 어댑터를 연결합니다. `@GwtHtml` 브라우저 테스트에서는 프로덕션 `Module` 대신 네트워크 포트를 고정 픽스처/목으로 교체한 `TestModule`을 Dagger 컴포넌트에 꽂아 검증합니다.
+모든 화면 진입 모듈(`dev.sayaya.nerv.<screen>`)은 일관된 경량 구조를 따릅니다:
+1. **초기 부트스트랩 및 등록**: `EntryPoint.onModuleLoad()`에서 `WindowRenderBridge.register("<screen>", container -> ...)`로 렌더 콜백을 등록해 지연 로드 직후에도 셸이 즉시 마운트할 수 있게 합니다.
+2. **타입 안전 MD3 DOM 조립 (`ui-components` `View`)**: 원시 HTML 컨트롤 대신 `sayaya-ui` 래퍼를 감싼 `View.card`, `View.filledButton`, `View.outlinedButton`, `View.assistChip`, `View.externalLinks` 헬퍼와 `textContent` 바인딩으로 XSS 없이 뷰를 선언합니다.
+3. **실시간 슬라이스 구독 (`Live.on`)**: 화면을 그릴 때 관심 있는 통합 이벤트 타입만 구독해 제자리 갱신하고, 재렌더나 화면 이탈 시 이전 구독을 해제합니다.
 
 ---
 
@@ -225,8 +225,9 @@ flowchart LR
 ### 3.6 다크/라이트 테마 — `handbook` color-theme 방식
 
 - **상태**: `<html color-theme="light|dark">`. 사용자가 고른 값은 `localStorage nerv.theme`에 저장하고, 저장된 값이 없으면 속성을 비워 CSS가 OS의 `prefers-color-scheme`를 따릅니다.
-- **팔레트**: 기본 NERV 관제실 레이어는 다크(검정·주황)입니다. 라이트는 같은 장식(각진 패널·해저드 줄무늬·주황 모서리)을 유지한 채 종이색 배경(`#f6f2ea`)과 진한 강조색(주황 `#b34700`, 적 `#c4161c`, 녹 `#1e7a43`, 황 `#8a5a00`)을 씁니다. `console.css` 끝의 "NERV 라이트 테마" 블록이 `:root[color-theme="light"]`와 `@media (prefers-color-scheme: light) { :root:not([color-theme]) }`에 같은 토큰을 적용합니다.
-- **대비**: 두 테마 모두 본문·보조 텍스트·강조색(주황·적·녹·황)·주 버튼 글자가 WCAG AA 4.5:1 이상이며, 브라우저 회귀가 이를 계산해 확인합니다.
+- **팔레트**: 기본 NERV 관제실 레이어는 다크(검정·주황)입니다. 라이트 테마는 같은 각진 관제실 구조(해저드 줄무늬·주황 모서리 브래킷)를 유지하면서 차가운 슬레이트 바탕(`surface: #f4f6f9`), 순백색 카드 표면(`surface-container-low/lowest: #ffffff`, `surface-container: #eef2f6`, `outline-variant: #cbd5e1`), 고대비 전경(`on-surface: #111827`, `on-surface-variant: #475569`)과 선명한 시맨틱 강조색(주황 `#b84200`, 적 `#be123c`, 녹 `#116e3a`, 황 `#925000`)을 적용합니다. `console.css`의 라이트 테마 블록이 `:root[color-theme="light"]`와 `@media (prefers-color-scheme: light) { :root:not([color-theme]) }`에 동일 토큰을 부여합니다.
+- **컴포넌트 호스트 단일 윤곽선 불변식**: `md-outlined-card`, `md-assist-chip`, `md-*-button`, `nav md-list-item` 호스트 요소에는 자체 `background`·`border`·`outline`을 덧입히지 않고 반드시 `--md-*` 커스텀 프로퍼티로만 외형을 제어해 내부 Shadow DOM과 이중 테두리·이중 음영 박스가 생기지 않게 합니다. 또한 `@material/web`이 호스트 `aria-current`를 `data-aria-current`로 위임하므로 활성 메뉴 선택자는 `:is([aria-current="page"], [data-aria-current="page"])`로 매칭합니다.
+- **대비**: 두 테마 모두 본문·보조 텍스트·강조색(주황·적·녹·황)·주 버튼 글자가 WCAG AA 4.5:1 이상이며, 브라우저 회귀(`console.cjs`)가 이를 실측해 확인합니다.
 - **전환 UI**: 로그인 화면과 툴바의 sayaya-ui `md-icon-button.theme-toggle`(해/달 SVG). 접근성 이름은 다음 모드 안내(`theme.switch_to_dark` / `theme.switch_to_light`, ko/en)이며 언어를 바꾸면 함께 갱신됩니다.
 - **범위 밖**: 데모 전용 상단 배너(`demo.css`)는 "가짜 데이터" 경고라 테마와 무관하게 어두운 띠로 둡니다.
 
@@ -241,32 +242,32 @@ flowchart LR
   - `pact_ratify`: 영향 반경(`blast_radius`, 롤백 방식), 고정된 `pact_sha256`, 선언된 결정 의존 노드(`decisions[]`), 허용목록 러너 목록, Stage 0/2 예측 배지를 함께 제시합니다.
   - `provision_seat`: 요청된 `Archetype`, 대상 `Zone`, 허용 `tool_presets`, 연결할 `EndpointProfile` 검증 상태를 한눈에 보여주고 원클릭 승인합니다.
   - `declassify` (`secure → open` 반출 심사): 원본과 공개본의 64자리 원시 `SHA-256` 해시는 서버가 내부 고정·대조하고 화면에는 `무결성 고정됨` 상태와 원본 URI, 게시 위치, 공개 파생본 전문(`pre`, `textContent` 전용)만 깔끔하게 제시합니다. 고위험(`risk_tier=high`) 승인은 관리자가 검증 근거 게이트(`details.evidence-gate`)를 열어 서버로부터 일회용 열람 토큰(`POST /api/decisions/evidence` → `evtok_*`)을 발급받아야만 활성화됩니다.
-- **조작 분리와 결정 전 담당자 질의 (`decision.inquired`)**: 카드 고유 선택지(`approve_options` 허용목록 기반)와 하단 공통 제어 버튼(`결정 보류`, `케이스 중단`)을 분리하며, 선택지 위에 **결정 전 담당자 질의 스레드(`.inquiry-box`, `참고용 · 승인 근거 아님`)**를 배치합니다. 에이전트 자유 산문 답변(`delegate_consult`)은 `에이전트 답변 · 검증 안 됨` 경고 배지와 함께 표시되고 고위험 카드에서는 기본 접힘(`details.inquiry-collapse`) 상태로 격리됩니다.
+- **조작 분리와 결정 전 담당자 질의 (`decision.inquired`) · 외부 자료 연결**: 카드 고유 선택지(`approve_options` 허용목록 기반)와 하단 공통 제어 버튼(`결정 보류`, `케이스 중단`)을 분리하며, 케이스 헤더에는 연관된 외부 이슈·PR 링크(`.ext-links` / `a.ext-link`, `↗ GitHub #142` 등, `target="_blank" rel="noopener noreferrer"`)를 함께 표시해 원본 티켓·코드 변경을 새 탭에서 바로 대조할 수 있습니다. 선택지 위에는 **결정 전 담당자 질의 스레드(`.inquiry-box`, `참고용 · 승인 근거 아님`)**를 배치하며, 에이전트 자유 산문 답변(`delegate_consult`)은 `에이전트 답변 · 검증 안 됨` 경고 배지와 함께 고위험 카드에서 기본 접힘(`details.inquiry-collapse`) 상태로 격리됩니다.
 
 ### 4.2 `cases-ui` / `agents-ui` — 단계 파이프라인 · 스쿼드×팀 2차원 격자 · 칸반 · 계층 전환 모션
 
 내부 설계 은유(`오르막`/`내리막`/`정점`, 종 모양 곡선)를 제거하고 **`접수 · 원인 분석` → `계획 수립` → `승인 대기` → `격리 실행 · 검증` → `통합 · 완료`** 직선형 단계 파이프라인으로 표시합니다.
-- **전체 케이스 진행 단계 파이프라인 (`stagePipeline`)**: 5개 실무 단계별로 현재 머물러 있는 케이스 건수와 클릭 가능한 케이스 칩(지연·차단 경보 강조)을 가로 흐름으로 보여주며, 개별 카드에는 5단계 진행 스텝 바(`stageStepper`)를 표시합니다.
+- **전체 케이스 진행 단계 파이프라인 (`stagePipeline`)**: 5개 실무 단계별로 현재 머물러 있는 케이스 건수와 클릭 가능한 케이스 칩(지연·차단 경보 강조)을 가로 흐름으로 보여주며, 개별 카드에는 5단계 진행 스텝 바(`stageStepper`)와 연결된 외부 트래커·PR 링크(`.ext-link`)를 표시합니다.
 - **무깜빡임 실시간 반영 및 깊이·관계 전환 애니메이션**: `/api/stream` 통합 이벤트 수신 시 화면을 지우지 않고 관련 이벤트를 묶어 백그라운드 조회 후 단일 프레임에 교체(`silent refresh`)하며, 수신함 카드 제거와 케이스 카드 표식은 즉시 제자리에서 반영합니다(§3.3.5). 반면 사용자 탐색 시에는 좌측 레일 동위 이동(`lateral-next`/`lateral-prev`)과 상위 목록 ↔ 상세 드릴다운(`depth-down`/`depth-up`, View Transitions API 및 계층 브레드크럼 연동)을 구분해 무엇이 어떤 깊이로 전환되는지 시각적으로 전달합니다.
-- **스쿼드(케이스 레일) × 팀(직군 좌석·하네스) 2차원 배정 격자 (`SquadMatrix`)**: `/agents` 주 관제 화면과 `/cases` 상황판에 공통 제공됩니다. 행은 목적 스쿼드(`Case` 레일), 열은 상설 직군 좌석(`Seat · 배정 하네스 · 가동 상태`)이며 교차 셀에 담당 태스크(`t1_...`), 상태(`실행 중`·`통과`·`승인 잠금`·`대기`), 교차 검증 영수증을 표시해 특정 에이전트의 다중 케이스 부하와 병목 지점을 동시에 파악합니다 (`open` 열람 시 `secure` 좌석·케이스·태스크 비노출).
-- **단계별 칸반 보드 및 케이스 상세 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하고, 케이스 상세(`/cases/<id>`)에서는 `Pact` 태스크·결정 의존성 방향 그래프(`FlowGraph`)와 태스크 실행 칸반 보드를 함께 렌더링합니다.
+- **스쿼드(케이스 레일) × 팀(에이전트 좌석·하네스) 2차원 배정 격자 (`SquadMatrix`)**: `/agents` 주 관제 화면과 `/cases` 상황판에 공통 제공됩니다. 행은 스쿼드(`Case` 레일), 열은 팀(`Seat` 에이전트·배정 하네스·가동 상태)이며 교차 셀에 담당 태스크(`t1_...`), 상태(`실행 중`·`통과`·`승인 잠금`·`대기`), 교차 검증 영수증을 표시해 특정 에이전트의 다중 케이스 부하와 병목 지점을 동시에 파악합니다 (`open` 열람 시 `secure` 좌석·케이스·태스크 비노출).
+- **단계별 칸반 보드 및 케이스 상세 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하고, 케이스 상세(`/cases/<id>`)에서는 연결된 외부 이슈·PR 바로가기 링크, `Pact` 태스크·결정 의존성 방향 그래프(`FlowGraph`), 태스크 실행 칸반 보드를 함께 렌더링합니다.
 
 ### 4.3 `hub-ui` · `releases-ui` — 계보 방향 그래프 및 연결 흐름 칸반
 
 - **`hub-ui` 파생·반출 계보 그래프 및 상태 칸반**: 콘솔 구역 스위치에 따라 `/api/secure/hub` 또는 `/api/open/hub`만 호출합니다. 상단에 정본 파생(`derived_from`, 실선)과 반출 공개본(`declassified_from_uri`, 점선 — `secure` 전용) 방향 그래프를 그리고, 하단 칸반 보드(`오염 · 정제 대기` / `재검토 필요` / `검증 정본 · 공개본`)에서 산출물 본문 리더(`details.doc-reader`, `textContent` 전용)를 열람합니다.
-- **`releases-ui` 추적 그래프 및 마일스톤·릴리즈 칸반**: `1. 피드백 수렴 → 2. 이슈 추적 → 3. 해결 케이스 → 4. 릴리즈 트레인` 4열 연결 흐름 그래프(`trace-graph`)와 테스트 마일스톤 관문 칸반, 릴리즈 단계별 칸반을 함께 표시하며, `secure` 관리자 세션에서는 관문 통과·승인을 마친 릴리즈의 운영 배포(`POST /api/releases/{releaseID}/deploy`)와 배포 완료 릴리즈의 긴급 롤백(`POST /api/releases/{releaseID}/rollback`) 조작을 지원합니다.
+- **`releases-ui` 추적 그래프 및 마일스톤·릴리즈 칸반**: `1. 피드백 수렴 → 2. 이슈 추적 → 3. 해결 케이스 → 4. 릴리즈 트레인` 4열 연결 흐름 그래프(`trace-graph`, 피드백·이슈·케이스별 외부 GitHub/GitLab/Jira/Sentry 링크 `.ext-link` 포함)와 테스트 마일스톤 관문 칸반, 릴리즈 단계별 칸반을 함께 표시하며, `secure` 관리자 세션에서는 관문 통과·승인을 마친 릴리즈의 운영 배포(`POST /api/releases/{releaseID}/deploy`)와 배포 완료 릴리즈의 긴급 롤백(`POST /api/releases/{releaseID}/rollback`) 조작을 지원합니다.
 
-### 4.5 비용 · 토큰 · 관문 효율 관제 뷰 (`cost-ui` / `UsageProjection`, 목표)
+### 4.5 비용 · 토큰 · 관문 효율 관제 (`UsageProjection` 구현 완료 · 전용 `cost-ui` 화면 후속)
 
-원장 스키마 추가 없이 `cell.completed`와 `gate.evaluated`를 구역 범위 내에서 집계(`GET /api/telemetry/usage`)하여 **직군 좌석(`Seat`)별 · 하네스(`Delegate`)별 · 케이스별 누적 토큰, 재시도 낭비 토큰(`retry_waste_tokens`), 첫 시도 관문 통과율(`first_pass_gate_rate`), 예산 소진액**을 막대 비교와 고정폭 수치 표(`tabular-nums`)로 제시합니다.
+원장 스키마 추가 없이 `cell.completed`, `gate.evaluated`, `decision.*`를 구역 범위 내에서 집계하는 백엔드 및 CLI(`GET /api/telemetry/usage`, `nerv usage`)가 구현되어 **에이전트 좌석(`Seat`)별 · 하네스(`Delegate`)별 · 케이스별 누적 토큰, 재시도 낭비 토큰(`retry_waste_tokens`), 첫 시도 관문 통과율(`first_pass_gate_rate`), 예산 소진액 및 고무도장 승인 품질(`approval_quality`)**을 반환합니다. 전용 웹 화면 모듈(`cost-ui`) 분리는 후속 작업입니다.
 
-### 4.4 `seats-ui` — 9대 표준 직군 카탈로그 및 `Role Dossier` 관리
+### 4.4 `seats-ui` — 에이전트 좌석 현황 및 `Role Dossier` 숙성·가지치기
 
-- **프로비저닝 탭**: 9대 표준 직군(`backend-dev` ~ `security-auditor`, `qa-release` 포함) 프리셋 카드에서 새 도메인 `Seat`(예: `payments-api`)를 생성하고 허용 허브 네임스페이스와 `EndpointProfile`을 바인딩합니다.
-- **`Role Dossier` 숙성·감사 탭**:
+- **활성 에이전트 좌석 열람 및 프로비저닝 경로**: 현재 화면(`seats-ui`)은 열람 구역에서 접근 가능한 활성 에이전트 좌석의 직군(`Archetype`), 배정 하네스·엔드포인트, 허용 네임스페이스 현황을 카드 형태로 표시합니다(신규 좌석 배치·3축 라우팅 전환·수동 드림 실행은 CLI 및 BFF `POST /api/seats*` 엔드포인트로 제공).
+- **`Role Dossier` 숙성·감사 뷰**:
   - 토큰 예산 게이지(`활성 토큰 / 4,096 토큰`), 항목당 상한(`256 토큰`), 에피소드 버퍼(`최대 16건`, 드림 트리거 `5건`) 표시
-  - `standing_corrections`(관리자 고정 원칙 및 `declassified_from` 출처 배지), `semantic_principles`(`applies_when` 조건 및 근거 케이스 링크 포함), 단기 리플렉션 에피소드 버퍼, 최근 **드림(Dream)** 공고화 가감 내역 열람
-  - 잘못 학습된 원칙을 관리자가 즉시 삭제(`DELETE /api/seats/{seatId}/dossier/{entryId}` → 전역 원장에 `dossier.pruned` 기록)하거나 핀 고정(`pinned`) 토글
+  - `standing_corrections`(관리자 고정 원칙 및 `declassified_from` 출처 배지), `semantic_principles`(`applies_when` 조건 및 근거 케이스 포함), 단기 리플렉션 에피소드 버퍼 열람
+  - 잘못 학습된 원칙·교정을 관리자가 즉시 삭제(`DELETE /api/seats/{seatId}/dossier/{entryId}` → 전역 원장에 `dossier.pruned` 기록)
 
 ---
 
@@ -288,4 +289,4 @@ flowchart LR
 
 ### 6.2 JsInterop 및 테스트 작성 규칙
 - **JsInterop 제약 준수**: `@JsType(isNative = true)` DTO 클래스는 어떠한 부모 클래스나 인터페이스(`java.io.Serializable` 포함)도 상속·구현하지 않으며, `@JsOverlay` 메서드 안에서 재귀 호출이 필요하면 별도 `static` 헬퍼로 위임합니다.
-- **구체적 셀렉터 및 양방향 검증**: 모든 조작 요소에는 고유 CSS 클래스(예: `.nerv-seat-prune-btn`) 또는 `data-case-id` 속성을 부여합니다(`:first-child` 의존 금지). 각 화면 모듈의 `GwtTestSpec`은 단순 존재 확인(`shouldNotBeNull`)에 그치지 않고 **결정 승인 클릭 → 요청 페이로드 검증 → 실시간 이벤트 반영 후 카드 소거/배지 감소**까지 데스크톱(`1280×800`)과 모바일(`390×844`) 두 뷰포트에서 검증합니다.
+- **구체적 셀렉터 및 양방향 검증**: 모든 조작 요소에는 고유 CSS 클래스(예: `.prune-btn`, `.ext-link`) 또는 `data-case-id`/`data-decision-id` 속성을 부여합니다(`:first-child` 의존 금지). Playwright 브라우저 스위트(`clients/web/ui/test/console.cjs`)는 데스크톱(`1440×900`)과 모바일(`390×844`), 다크·라이트 두 테마에서 **결정 승인 클릭 → 요청 페이로드 검증 → WebSocket 실시간 이벤트 반영 후 카드 소거/배지 감소 · 이중 테두리 0건 · WCAG AA 대비 4.5:1 이상**을 일괄 검증합니다.

@@ -3,6 +3,8 @@ package delivery
 import (
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -36,6 +38,8 @@ type Feedback struct {
 	Channel         FeedbackChannel `json:"channel"`
 	OriginZone      zone.Zone       `json:"origin_zone"`
 	ExternalSourced bool            `json:"external_sourced"`
+	ExternalRef     string          `json:"external_ref,omitempty"`
+	ExternalURL     string          `json:"external_url,omitempty"`
 	UntaintedVia    string          `json:"untainted_via,omitempty"`
 	Reporter        string          `json:"reporter"`
 	Summary         string          `json:"summary"`
@@ -78,20 +82,22 @@ const (
 
 // Issue connects inbound Feedback signals to problem-solving Cases and outbound Releases.
 type Issue struct {
-	IssueID         string      `json:"issue_id"`
-	Title           string      `json:"title"`
-	Kind            string      `json:"kind"` // bug | regression | perf | security | feature | stale_artifact
-	Severity        Severity    `json:"severity"`
-	Status          IssueStatus `json:"status"`
-	Zone            zone.Zone   `json:"zone"`
-	OwnerSeat       string      `json:"owner_seat,omitempty"`
-	FeedbackIDs     []string    `json:"feedback_ids,omitempty"`
-	UntaintedVia    string      `json:"untainted_via,omitempty"`
-	ActiveCaseID    string      `json:"active_case_id,omitempty"`
-	ExternalRef     string      `json:"external_ref,omitempty"`
-	ExternalPRRefs  []string    `json:"external_pr_refs,omitempty"`
-	TargetReleaseID string      `json:"target_release_id,omitempty"`
-	CreatedAt       string      `json:"created_at"`
+	IssueID         string            `json:"issue_id"`
+	Title           string            `json:"title"`
+	Kind            string            `json:"kind"` // bug | regression | perf | security | feature | stale_artifact
+	Severity        Severity          `json:"severity"`
+	Status          IssueStatus       `json:"status"`
+	Zone            zone.Zone         `json:"zone"`
+	OwnerSeat       string            `json:"owner_seat,omitempty"`
+	FeedbackIDs     []string          `json:"feedback_ids,omitempty"`
+	UntaintedVia    string            `json:"untainted_via,omitempty"`
+	ActiveCaseID    string            `json:"active_case_id,omitempty"`
+	ExternalRef     string            `json:"external_ref,omitempty"`
+	ExternalURL     string            `json:"external_url,omitempty"`
+	ExternalPRRefs  []string          `json:"external_pr_refs,omitempty"`
+	ExternalPRURLs  map[string]string `json:"external_pr_urls,omitempty"`
+	TargetReleaseID string            `json:"target_release_id,omitempty"`
+	CreatedAt       string            `json:"created_at"`
 }
 
 // IsTainted propagates taint from any linked external Feedback onto this Issue unless cleared
@@ -184,6 +190,8 @@ type DeploymentPlan struct {
 	PlannedWindow    string            `json:"planned_window"`
 	CandidateSHA     string            `json:"candidate_sha,omitempty"`
 	RollbackRef      string            `json:"rollback_ref"`
+	RollbackReason   string            `json:"rollback_reason,omitempty"`
+	RolledBackAt     string            `json:"rolled_back_at,omitempty"`
 	DeployCaseID     string            `json:"deploy_case_id,omitempty"`
 	DeployDecisionID string            `json:"deploy_decision_id,omitempty"`
 }
@@ -361,7 +369,12 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) string {
 	readiness := r.CheckReadiness(issues, resolvedDecisions)
 	statusBadge := "승인 대기 / 점검 중"
-	if readiness.Ready {
+	switch {
+	case r.State == ReleaseRolledBack:
+		statusBadge = "긴급 롤백됨 (Rolled Back)"
+	case r.State == ReleaseReleased:
+		statusBadge = "배포 완료 (Released)"
+	case readiness.Ready:
 		statusBadge = "배포 준비 완료 (Ready)"
 	}
 
@@ -371,8 +384,16 @@ func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions
 	fmt.Fprintf(&b, "- **현재 단계**: `%s` · **배포 판정**: **%s** (테스트 관문 `%d/%d`)\n",
 		r.State, statusBadge, readiness.MilestonesPassed, readiness.MilestonesTotal)
 	fmt.Fprintf(&b, "- **코드 프리즈**: `%s` · **목표 배포일**: `%s`\n", r.FreezeDate, r.ReleaseDate)
-	fmt.Fprintf(&b, "- **배포 환경 / 전략**: `%s` / `%s` (`롤백 기준점: %s`)\n\n",
+	fmt.Fprintf(&b, "- **배포 환경 / 전략**: `%s` / `%s` (`롤백 기준점: %s`)\n",
 		r.Deployment.Environment, r.Deployment.Strategy, r.Deployment.RollbackRef)
+	if r.State == ReleaseRolledBack && strings.TrimSpace(r.Deployment.RollbackReason) != "" {
+		fmt.Fprintf(&b, "- **롤백 사유**: %s", r.Deployment.RollbackReason)
+		if strings.TrimSpace(r.Deployment.RolledBackAt) != "" {
+			fmt.Fprintf(&b, " (`%s`)", r.Deployment.RolledBackAt)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
 
 	b.WriteString("## 1. 테스트 일정 및 검증 관문 현황\n\n")
 	b.WriteString("| 마일스톤 ID | 테스트 항목 | 담당 Seat | 목표 일정 | 상태 | 증적 산출물 |\n")
@@ -417,4 +438,156 @@ func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions
 		}
 	}
 	return b.String()
+}
+
+// ExternalLink represents a zone-filtered, scheme-validated external tracker/PR/incident reference for Web UI rendering.
+type ExternalLink struct {
+	Provider string `json:"provider"`
+	Kind     string `json:"kind"` // "issue" | "pr" | "incident" | "tracker"
+	Ref      string `json:"ref"`
+	Label    string `json:"label"`
+	URL      string `json:"url,omitempty"`
+}
+
+// SanitizeExternalHTTPURL accepts only valid absolute http/https URLs without embedded credentials.
+func SanitizeExternalHTTPURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.User != nil {
+		return ""
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return ""
+	}
+	return u.String()
+}
+
+// ResolveExternalLinks converts canonical external_ref and external_pr_refs (plus stored or connector-derived URLs)
+// into deduplicated ExternalLink items for UI display.
+func ResolveExternalLinks(extRef, extURL string, prRefs []string, prURLs map[string]string, providerOrigins map[string]string) []ExternalLink {
+	var out []ExternalLink
+	seen := make(map[string]bool)
+	addLink := func(ref, explicitURL string, isPR bool) {
+		r := strings.TrimSpace(ref)
+		if r == "" || seen[r] {
+			return
+		}
+		seen[r] = true
+		link := buildExternalLink(r, explicitURL, isPR, providerOrigins)
+		out = append(out, link)
+	}
+	if strings.TrimSpace(extRef) != "" {
+		isPR := slices.Contains(prRefs, strings.TrimSpace(extRef)) || strings.Contains(extRef, "!")
+		u := extURL
+		if u == "" && prURLs != nil {
+			u = prURLs[strings.TrimSpace(extRef)]
+		}
+		addLink(extRef, u, isPR)
+	}
+	for _, pr := range prRefs {
+		u := ""
+		if prURLs != nil {
+			u = prURLs[strings.TrimSpace(pr)]
+		}
+		addLink(pr, u, true)
+	}
+	return out
+}
+
+func buildExternalLink(ref, explicitURL string, isPR bool, origins map[string]string) ExternalLink {
+	safeURL := SanitizeExternalHTTPURL(explicitURL)
+	provider, rest, hasColon := strings.Cut(ref, ":")
+	if !hasColon {
+		return ExternalLink{Provider: "external", Kind: "tracker", Ref: ref, Label: ref, URL: safeURL}
+	}
+	prov := strings.ToLower(strings.TrimSpace(provider))
+	origin := ""
+	if origins != nil {
+		origin = strings.TrimRight(SanitizeExternalHTTPURL(origins[prov]), "/")
+	}
+	switch prov {
+	case "github":
+		repo, num, ok := strings.Cut(rest, "#")
+		label := "GitHub " + rest
+		if ok {
+			if isPR {
+				label = "GitHub PR #" + num
+			} else {
+				label = "GitHub #" + num
+			}
+			if safeURL == "" {
+				webBase := "https://github.com"
+				if origin != "" && origin != "https://api.github.com" {
+					webBase = strings.TrimSuffix(origin, "/api/v3")
+				}
+				seg := "issues"
+				if isPR {
+					seg = "pull"
+				}
+				safeURL = SanitizeExternalHTTPURL(fmt.Sprintf("%s/%s/%s/%s", webBase, repo, seg, num))
+			}
+		}
+		kind := "issue"
+		if isPR {
+			kind = "pr"
+		}
+		return ExternalLink{Provider: "github", Kind: kind, Ref: ref, Label: label, URL: safeURL}
+
+	case "gitlab":
+		if idx := strings.LastIndex(rest, "!"); idx > 0 {
+			repo, iid := rest[:idx], rest[idx+1:]
+			if safeURL == "" {
+				webBase := "https://gitlab.com"
+				if origin != "" {
+					webBase = strings.TrimSuffix(origin, "/api/v4")
+				}
+				safeURL = SanitizeExternalHTTPURL(fmt.Sprintf("%s/%s/-/merge_requests/%s", webBase, repo, iid))
+			}
+			return ExternalLink{Provider: "gitlab", Kind: "pr", Ref: ref, Label: "GitLab MR !" + iid, URL: safeURL}
+		}
+		if idx := strings.LastIndex(rest, "#"); idx > 0 {
+			repo, iid := rest[:idx], rest[idx+1:]
+			if safeURL == "" {
+				webBase := "https://gitlab.com"
+				if origin != "" {
+					webBase = strings.TrimSuffix(origin, "/api/v4")
+				}
+				safeURL = SanitizeExternalHTTPURL(fmt.Sprintf("%s/%s/-/issues/%s", webBase, repo, iid))
+			}
+			return ExternalLink{Provider: "gitlab", Kind: "issue", Ref: ref, Label: "GitLab #" + iid, URL: safeURL}
+		}
+		return ExternalLink{Provider: "gitlab", Kind: "issue", Ref: ref, Label: "GitLab " + rest, URL: safeURL}
+
+	case "jira":
+		if safeURL == "" && origin != "" {
+			safeURL = SanitizeExternalHTTPURL(origin + "/browse/" + url.PathEscape(rest))
+		}
+		return ExternalLink{Provider: "jira", Kind: "issue", Ref: ref, Label: "Jira " + rest, URL: safeURL}
+
+	case "linear":
+		return ExternalLink{Provider: "linear", Kind: "issue", Ref: ref, Label: "Linear " + rest, URL: safeURL}
+
+	case "sentry":
+		short := rest
+		if idx := strings.LastIndex(rest, "#"); idx >= 0 {
+			short = "#" + rest[idx+1:]
+		}
+		return ExternalLink{Provider: "sentry", Kind: "incident", Ref: ref, Label: "Sentry " + short, URL: safeURL}
+
+	case "alertmanager":
+		short := rest
+		if idx := strings.LastIndex(rest, "#"); idx >= 0 {
+			short = "#" + rest[idx+1:]
+		}
+		return ExternalLink{Provider: "alertmanager", Kind: "incident", Ref: ref, Label: "Alert " + short, URL: safeURL}
+
+	case "slack":
+		return ExternalLink{Provider: "slack", Kind: "tracker", Ref: ref, Label: "Slack " + rest, URL: safeURL}
+
+	default:
+		return ExternalLink{Provider: prov, Kind: "tracker", Ref: ref, Label: prov + ":" + rest, URL: safeURL}
+	}
 }

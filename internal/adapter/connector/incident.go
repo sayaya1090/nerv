@@ -47,9 +47,11 @@ func NewIncidentConnector(prof config.IntegrationProfile, allowLoopbackForTest b
 	}, nil
 }
 
-func (ic *IncidentConnector) Name() string     { return ic.prof.Name }
-func (ic *IncidentConnector) Provider() string { return ic.prof.Provider }
-func (ic *IncidentConnector) Zone() zone.Zone  { return ic.prof.Zone }
+func (ic *IncidentConnector) Name() string           { return ic.prof.Name }
+func (ic *IncidentConnector) Provider() string       { return ic.prof.Provider }
+func (ic *IncidentConnector) Zone() zone.Zone        { return ic.prof.Zone }
+func (ic *IncidentConnector) EndpointOrigin() string { return RedactedOrigin(ic.prof.APIBaseURL) }
+func (ic *IncidentConnector) AllowsPublicPush() bool { return ic.prof.AllowOutboundPush }
 func (ic *IncidentConnector) Target() string {
 	if strings.TrimSpace(ic.prof.Project) != "" {
 		return ic.prof.Project
@@ -57,7 +59,7 @@ func (ic *IncidentConnector) Target() string {
 	if strings.TrimSpace(ic.prof.Repo) != "" {
 		return ic.prof.Repo
 	}
-	return ic.prof.APIBaseURL
+	return RedactedOrigin(ic.prof.APIBaseURL)
 }
 
 type sentryIssueItem struct {
@@ -83,8 +85,11 @@ func (ic *IncidentConnector) FetchOpenItems(ctx context.Context) ([]port.Externa
 		return nil, nil, fmt.Errorf("%s integration %q has no api_base_url configured for polling", ic.prof.Provider, ic.prof.Name)
 	}
 	if ic.prof.Provider == "sentry" {
-		slug := strings.Trim(strings.TrimSpace(ic.Target()), "/")
-		if !strings.Contains(slug, "/") {
+		slug := strings.Trim(strings.TrimSpace(ic.prof.Project), "/")
+		if slug == "" {
+			slug = strings.Trim(strings.TrimSpace(ic.prof.Repo), "/")
+		}
+		if !safeGitHubRepoRe.MatchString(slug) {
 			return nil, nil, fmt.Errorf("sentry integration %q requires project = \"org/project\" (got %q)", ic.prof.Name, slug)
 		}
 		rawURL := fmt.Sprintf("%s/api/0/projects/%s/issues/?query=is:unresolved", ic.prof.APIBaseURL, slug)
@@ -196,15 +201,16 @@ func (ic *IncidentConnector) PushGovernanceStatus(ctx context.Context, update po
 		if idx := strings.LastIndex(s, "#"); idx >= 0 {
 			issueID = s[idx+1:]
 		}
-		if issueID == "" {
-			return fmt.Errorf("%w: missing sentry issue id in %q", ErrInvalidExternalTarget, update.TargetRef)
+		if issueID == "" || !safeSentryIssueIDRe.MatchString(issueID) {
+			return fmt.Errorf("%w: invalid sentry issue id in %q", ErrInvalidExternalTarget, update.TargetRef)
 		}
 		statusVal := "unresolved"
 		if update.State == "verified" || update.State == "closed" || update.State == "released" {
 			statusVal = "resolved"
 		}
 		b, _ := json.Marshal(map[string]any{"status": statusVal})
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, fmt.Sprintf("%s/api/0/issues/%s/", ic.prof.APIBaseURL, issueID), bytes.NewReader(b))
+		putURL := fmt.Sprintf("%s/api/0/issues/%s/", ic.prof.APIBaseURL, issueID)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, putURL, bytes.NewReader(b))
 		if err != nil {
 			return err
 		}
@@ -214,12 +220,12 @@ func (ic *IncidentConnector) PushGovernanceStatus(ctx context.Context, update po
 		}
 		resp, err := ic.client.Do(req)
 		if err != nil {
-			return err
+			return sanitizeHTTPError("sentry", http.MethodPut, putURL, err)
 		}
 		defer resp.Body.Close()
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return fmt.Errorf("sentry PUT issue %s failed: HTTP %d", issueID, resp.StatusCode)
+			return fmt.Errorf("sentry PUT %s failed: HTTP %d", RedactedOrigin(putURL), resp.StatusCode)
 		}
 		return nil
 	}
@@ -228,7 +234,8 @@ func (ic *IncidentConnector) PushGovernanceStatus(ctx context.Context, update po
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ic.prof.APIBaseURL+"/status", bytes.NewReader(b))
+	postURL := ic.prof.APIBaseURL + "/status"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, postURL, bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
@@ -236,14 +243,19 @@ func (ic *IncidentConnector) PushGovernanceStatus(ctx context.Context, update po
 	if tok := ic.authToken(); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
+	if secEnv := strings.TrimSpace(ic.prof.WebhookSecretEnv); secEnv != "" {
+		if sec := strings.TrimSpace(os.Getenv(secEnv)); sec != "" {
+			req.Header.Set("X-Nerv-Signature-256", SignHMACSHA256(sec, b))
+		}
+	}
 	resp, err := ic.client.Do(req)
 	if err != nil {
-		return err
+		return sanitizeHTTPError("alertmanager", http.MethodPost, postURL, err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("alertmanager POST status failed: HTTP %d", resp.StatusCode)
+		return fmt.Errorf("alertmanager POST %s failed: HTTP %d", RedactedOrigin(postURL), resp.StatusCode)
 	}
 	return nil
 }
@@ -351,7 +363,7 @@ func (ic *IncidentConnector) doGET(ctx context.Context, rawURL string, dst any) 
 	}
 	resp, err := ic.client.Do(req)
 	if err != nil {
-		return err
+		return sanitizeHTTPError(ic.prof.Provider, http.MethodGet, rawURL, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
@@ -359,7 +371,7 @@ func (ic *IncidentConnector) doGET(ctx context.Context, rawURL string, dst any) 
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%s GET %s failed: HTTP %d", ic.prof.Provider, rawURL, resp.StatusCode)
+		return fmt.Errorf("%s GET %s failed: HTTP %d", ic.prof.Provider, RedactedOrigin(rawURL), resp.StatusCode)
 	}
 	return json.Unmarshal(body, dst)
 }

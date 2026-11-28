@@ -2,7 +2,7 @@
 
 [↑ 프로젝트 README](../README.md) · [요구사항 정의서 →](REQUIREMENTS.md) · [인간 중심 UX 설계 →](UX_DESIGN.md) · [핵심 유스케이스 →](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [클래스 설계 →](CLASS_DIAGRAM.md) · [런타임·CLI 운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
 
-> **목표 아키텍처 명세 (2026-11-28).** 본 문서는 구현 착수 전에 NERV(`nerv`)의 계층 구조, 전역/케이스 원장 분리, 상태머신, 예측 모델, 모델 엔드포인트 기반 보안 구역(`Zone`) 통제, `Cell` 병합 절차, 그리고 표준 직군 기반 리플렉션·드림 성장 모델을 정의합니다. 세부 JSON 스키마는 [CONTRACTS.md](CONTRACTS.md)에 있습니다.
+> **아키텍처 정본 명세 (2026-11-28).** 본 문서는 NERV(`nerv`)의 헥사고날 계층 구조, 전역/케이스 원장 분리, 언덕 상태머신, 예측 모델, 모델 엔드포인트 기반 보안 구역(`Zone`) 통제, 3종 `Cell` 병합 절차, 외부 커넥터 통제 봉투, 표준 직군 기반 리플렉션·드림 숙성 모델을 정의합니다. 세부 JSON 스키마는 [CONTRACTS.md](CONTRACTS.md)에 있습니다.
 
 ---
 
@@ -33,7 +33,7 @@
 ```mermaid
 flowchart TB
     subgraph manager ["관리자 화면 (감독 · 결정 · 예측)"]
-        WEB["nerv CLI & handbook 기반 GWT 멀티모듈 웹 콘솔 (cmd/nerv-web + clients/web/ui)<br/>shell-ui · inbox-ui · cases-ui · hub-ui · seats-ui"]
+        WEB["nerv CLI & handbook 기반 GWT 멀티모듈 웹 콘솔 (cmd/nerv-web + clients/web/ui)<br/>shell-ui · inbox-ui · cases-ui · hub-ui · seats-ui · releases-ui · agents-ui"]
     end
 
     subgraph nerv ["nerv 작전 통제 코디네이터"]
@@ -75,9 +75,9 @@ flowchart TB
 ### 1.2 관리자 웹 콘솔 프레임워크 (`handbook` 기반 GWT 멀티모듈 + Go BFF)
 
 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`)은 `handbook` 프로젝트의 마이크로 프론트엔드 아키텍처를 채택합니다(상세 규약은 [WEB_UI.md](WEB_UI.md) 참조):
-- **화면 단위 GWT 모듈 분리**: 공용 라이브러리(`nerv-bridge`, `ui-components`) 위에 `shell-ui`, `inbox-ui`(결정 수신함), `cases-ui`(언덕 차트·A3 케이스 시트), `hub-ui`(공유 산출물 허브·계보), `seats-ui`(9대 직군·`Role Dossier` 관리)를 독립 모듈(`<module>.nocache.js`)로 컴파일합니다. 화면 모듈끼리는 직접 의존하지 않으며 `window` 전역 브리지(`WindowRenderBridge` 등)로만 협력합니다.
-- **기술 스택**: `dev.sayaya.gwt`(`2.4.0` / GWT `2.13.1`), `Elemento`(`2.5.14`), `sayaya-ui`(`2.5.0.9`, Material Design 3 Web Components), `sayaya-rx`(`3.0.0`, `BehaviorSubject` 슬라이스 스토어), `dagger-gwt`(`2.60.1`), `gwt-test`(`2.4.0` Playwright 브라우저 명세).
-- **무외부망 Go BFF 호스팅**: `cmd/nerv-web`이 로컬 벤더링된 `sayaya-ui.js`·`rxjs.js`와 컴파일된 콘솔 자산을 외부 CDN 호출 없이 직접 서빙하며, `shell-ui`가 탭당 단일 실시간 연결을 독점 소유합니다(`/api/stream` WebSocket 통합 이벤트 스트림 + `sayaya-rx` 슬라이스 스토어 — [WEB_UI.md](WEB_UI.md) §3.3).
+- **화면 단위 GWT 모듈 분리**: 공용 라이브러리(`nerv-bridge`, `ui-components`) 위에 `shell-ui`, `inbox-ui`(결정 수신함), `cases-ui`(진행 단계 파이프라인·케이스 보드·상세), `hub-ui`(공유 산출물 허브·계보), `seats-ui`(9대 직군·`Role Dossier` 열람·가지치기), `releases-ui`(추적 그래프·릴리즈 관문·배포/롤백), `agents-ui`(에이전트 쿼터·스쿼드×팀 배정 격자) 7개 모듈을 독립 `<module>.nocache.js`로 컴파일합니다. 화면 모듈끼리는 직접 의존하지 않으며 `window` 전역 브리지(`WindowRenderBridge` 등)로만 협력합니다.
+- **기술 스택**: Java 21, `dev.sayaya.gwt`(`2.4.0` / GWT `2.13.1`), `Elemento`(`2.5.14`), `sayaya-ui`(`2.5.0.9`, Material Design 3 Web Components), `sayaya-rx`(`3.0.0`, `BehaviorSubject` 슬라이스 스토어), Playwright E2E 브라우저 검증(`clients/web/ui/test/console.cjs`, `demo/demo-smoke.cjs`).
+- **무외부망 Go BFF 호스팅**: `cmd/nerv-web`이 로컬 벤더링된 `sayaya-ui.js`·`rxjs.umd.min.js`(SRI 고정)와 컴파일된 콘솔 자산·파비콘(`favicon.svg`)을 외부 CDN 호출 없이 직접 서빙하며, `shell-ui`가 탭당 단일 실시간 연결을 독점 소유합니다(`/api/stream` WebSocket 통합 이벤트 스트림 + `sayaya-rx` 슬라이스 스토어 — [WEB_UI.md](WEB_UI.md) §3.3).
 
 ---
 
@@ -138,7 +138,7 @@ stateDiagram-v2
 
 ### 2.2 관리자 화면 구성 (상황판 + 결정 수신함)
 
-모든 결정 카드는 11종 결정 유형(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `delegate_failover`)별 고유 선택지(`options[]`)와 전 카드 공통 제어 동작(`defer`, `abort_case`)을 분리해 일관된 조작을 제공합니다.
+모든 결정 카드는 12종 결정 유형(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `milestone_waive`, `delegate_failover`)별 고유 선택지(`options[]`)와 전 카드 공통 제어 동작(`defer`, `abort_case`)을 분리해 일관된 조작을 제공합니다. 2인 검증 불일치로 상정된 `contest` 카드는 고위험(`risk_tier: "high"`)으로 분류되어 현재 산출물 채택(`accept_task_output`) 시 일회용 근거 열람 토큰(`evtok_*`)을 요구하며, 단순 재실행(`retry_task`)은 즉시 실행할 수 있습니다.
 
 ```
 nerv / cases                                     ● 결정 대기 3건 · 진행 3건 · 정체 경보 1건
@@ -224,12 +224,12 @@ CASE-15  레거시 정산 배치 메모리 누수     ⚠ 오르막 정체 (At R
 
 ### 3.4 배포 보안 등급 프리셋 (`Deployment Security Tiers`)과 강제 판정
 
-개별 `EndpointProfile` 조합만 열어 두면 운영자가 현재 설정이 사내 감사 기준을 만족하는지 한눈에 판별하기 어렵습니다. `nerv.toml`의 최상위 `deployment_tier` 선언은 문서용 라벨이 아니라 기동 시점과 `nerv doctor`에서 강제하는 보안 불변식입니다.
+개별 `EndpointProfile` 조합만 열어 두면 운영자가 현재 설정이 사내 감사 기준을 만족하는지 한눈에 판별하기 어렵습니다. `nerv.toml`의 최상위 `deployment_tier` 선언은 문서용 라벨이 아니라 기동 시점과 `nerv doctor`에서 강제하는 보안 불변식이며, 상태 디렉터리(`<stateRoot>/deployment-tier.json`)에 영속 기록되어 이후 설정 파일이 누락되거나 하위 등급으로 완화된 채 기동하려 하면 즉시 거부합니다(`EnforcePersistedDeploymentTier`).
 
 | 배포 등급 (`deployment_tier`) | 허용 구역 | 엔드포인트 · 네트워크 필수 조건 | 위반 시 동작 |
 |---|---|---|---|
-| `airgapped` | `secure` 단독 | 루프백(`127.0.0.1`) 또는 사설망 내부 고정 엔드포인트만 허용. `open` 구역 `Seat`, `open` 엔드포인트, `allowed_domains`, `DisableOSSandbox` 선언 전면 금지 | `nerv doctor` 종료 코드 `1` 및 코디네이터 기동 즉시 거부 |
-| `vpc-private` | `secure` 단독 | `approved_for_secure = true`인 전용 VPC·무보존 게이트웨이 + 256비트 토큰 인증 역프록시(`StartEndpointEgressProxy`) 필수. 호스트 직접 외부망 통신 차단 | 미인증 엔드포인트 또는 샌드박스 비활성 시 기동 거부 |
+| `airgapped` | `secure` 단독 | 루프백(`127.0.0.1`) 또는 사설망 내부 고정 엔드포인트만 허용. `open` 구역 `Seat`·케이스·이슈, `open` 엔드포인트, 외부 커넥터(`integrations.*`), `allowed_domains`, `DisableOSSandbox`, `NERV_ALLOW_LOOPBACK_CONNECTOR` 선언 전면 금지 | `nerv doctor` 종료 코드 `1` 및 코디네이터 기동·재실행 즉시 거부 |
+| `vpc-private` | `secure` 단독 | `approved_for_secure = true`인 전용 VPC·무보존 게이트웨이 + 256비트 토큰 인증 역프록시(`StartEndpointEgressProxy`) 필수. 사내 사설/내부 호스트(`IsPrivateOrInternalURL`) 외 퍼블릭 SaaS 커넥터, `open` 자산, 루프백 커넥터 예외 전면 금지 | 미인증·퍼블릭 엔드포인트 또는 샌드박스 비활성 시 기동 거부 |
 | `hybrid-zones` *(기본 차별화 구성)* | `secure` + `open` 결합 | 물리 분리 원장(`ledger/{secure,open}`), `open` 도메인 허용목록 프록시 및 호스트 홈(`~`)·루프백 차단, 반출 스캐너 + 해시 고정 승인(`declassify`), 외부 입력 `Extractor Quarantine`, 웹 토큰 분리(`web-session.token` / `web-open.token`) | 경계 구성요소 누락 시 해당 구역 태스크 실행 차단 |
 
 > **설계 경계(의도적으로 채택하지 않는 방향):** NERV는 "한 화면에서 여러 에이전트를 띄운다"거나 "모든 것을 폐쇄망에 가둔다"를 핵심 가치로 삼지 않습니다. `airgapped`는 지원 등급 중 하나일 뿐이며, NERV의 고유 가치는 `hybrid-zones`에서 **`secure` 사내 코드 작업과 `open` 외부 웹 조사를 한 케이스 안에서 기밀 유출·프롬프트 오염 없이 결합하는 통제 구조**에 있습니다.
@@ -246,8 +246,8 @@ LLM이 작성한 `Pact` 초안에 `sh -c "..."`나 임의 실행 파일 경로�
 ### 4.2 보호 경로 불변 검증, 일회용 `Verify Cell`(고위험 2인 검증 포함) 및 `Integration Cell` 병합 순서
 
 1. **에이전트 설정·훅 보호 경로(`Protected Harness & Hook Paths`) 불변 강제**:
-   - 작업 `Cell`(`Execute`)에서도 에이전트 설정·확장·훅 경로(`.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.cursor/`, `.vscode/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.git/hooks/`, `.git/config`, `.gitmodules`, `nerv.toml`, `.nerv/`)는 수정할 수 없습니다.
-   - 1차로 OS 샌드박스(`bwrap --ro-bind` / Seatbelt `deny file-write*`)가 존재하는 보호 경로의 쓰기를 커널에서 차단하고, 2차로 `Verify Cell` 생성 직후 러너·검증 대의원을 호출하기 **전에** 코디네이터가 `git diff --name-status <BaseSHA>..<HeadSHA>`와 미추적 파일을 검사합니다. 명시적 관리자 예외 승인 없이 보호 경로가 추가·수정·삭제·심볼릭링크된 경우 러너를 실행하지 않고 즉시 `ErrProtectedPathTampered`로 관문을 실패 처리합니다.
+   - 작업 `Cell`(`Execute`)에서도 에이전트 설정·확장·훅 경로(`.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.cursor/`, `.vscode/`, `.github/`, `.git` 워크트리 포인터 파일 및 `.git/hooks/`, `.git/config`, `.gitattributes`, `.gitconfig`, `.gitmodules`, 루트 및 하위 디렉터리 내 대소문자 무관 `AGENTS.md`·`CLAUDE.md`·`GEMINI.md`, `nerv.toml`, `.nerv/`)는 수정하거나 `local_inputs`/`local_outputs` 슬롯으로 선언할 수 없습니다. `allow_protected_paths: true`가 선언된 `Pact`는 Loop 1 무인 자동 비준에서 제외되어 반드시 관리자 명시 비준을 거쳐야 합니다.
+   - 1차로 OS 샌드박스(`bwrap --ro-bind` / Seatbelt `deny file-write*`)가 존재하는 보호 경로의 쓰기를 커널에서 차단하고, 2차로 실행 전후 재귀 스냅샷(`snapshotProtectedCellPaths`, 읽기 오류 시 fail-closed)과 `git diff --name-status <BaseSHA>..<HeadSHA>`를 대조합니다. 명시적 관리자 예외 승인 없이 보호 경로가 추가·수정·삭제·심볼릭링크된 경우 러너를 실행하지 않고 즉시 `ErrProtectedPathTampered`로 관문을 실패 처리하며, `fan_out > 1` 경쟁 실행 중에는 다른 후보가 통과했더라도 단 하나의 후보에서 변조가 감지되는 즉시 전체 경쟁을 중단하고 감사 이벤트를 기록합니다.
 2. **태스크별 `Verify Cell` 검사 및 고위험 2인 이종 검증(`verify_quorum: 2`)**:
    - 에이전트가 자기 작업 `Cell`(파동 단위 병렬 상한 `MaxParallelCells` 지원)에서 실행을 마치면, 테스트 캐시·임시 파일이 산출물을 오염시키지 않도록 해당 커밋의 **일회용 복제본(`Verify Cell`)**에서 허용목록 러너를 돌립니다.
    - 일반 태스크(`verify_quorum: 1`)는 작성자와 다른 모델 계열의 독립 검증 대의원 1명이 감사하며, 페일오버로 모델 계열이 겹치면 가용한 타 모델 계열 검증기로 자동 재배정합니다.
@@ -311,11 +311,11 @@ flowchart LR
 
 | 메서드 | 허용 변이 | 목적 | 4대 하네스별 구체적 실행 규격 (금지 플래그 포함) |
 |---|---|---|---|
-| `Probe(ctx)` | 없음 | 실행 파일·버전·모델·인증·엔드포인트 `Zone` 적합성 확인 | **Magi**: 소켓 `about` 또는 `magi -doctor`<br/>**Antigravity**: `agy models` / `agy acp` 핸드셰이크<br/>**Claude**: `claude --version` 및 `claude auth` / 엔드포인트 점검<br/>**Codex**: `codex --version` 및 `codex login status` |
-| `Consult(ctx, req)` | **읽기 전용** | 오르막 조사 및 조율 회기 발언 (실행 전후 트리 해시 대조 강제) | **Magi**: 데몬 `looking` 세션 (`read`/`grep`/`glob`/`list`만 허용)<br/>**Antigravity**: `cwd` 고정 + `agy --print --mode plan --sandbox` *(`--sandbox`는 터미널 제한이므로 쓰기 차단은 `--mode plan` + OS 읽기 전용 샌드박스가 담당)*<br/>**Claude**: `claude -p --restricted --permission-mode plan --permission-prompts none --strict-mcp-config`<br/>**Codex**: `codex exec --json -C <dir> --sandbox read-only --ephemeral` |
-| `Execute(ctx, cell, task)` | **`cell.Path` 한정** | 내리막 격리 `Cell` 구현 및 정형 산출물 생성 | **Magi**: `cell.Path` 내 `magi --daemon --client-owned -profile standard -time-budget <B>`<br/>**Antigravity**: `cwd=cell.Path` + `agy --print --mode auto --sandbox --input-format stream-json --output-format stream-json` *(비대화형 `--mode auto` 무프롬프트 완주 여부는 M2 라이브 스모크 테스트 필수 검증 항목)*<br/>**Claude**: `cwd=cell.Path` + `claude -p --permission-mode acceptEdits --permission-prompts none --max-budget-usd <B> --output-format stream-json`<br/>**Codex**: `codex exec --json -C <cell.Path> --sandbox workspace-write --approve-for-me` |
-| `Verify(ctx, vcell, req)` | **`Verify Cell` 내 러너만** | 허용목록 러너 실행 후 작성자와 **다른 모델 계열**로 독립 감사 | 코디네이터가 `Verify Cell`에서 러너를 먼저 돌린 뒤, 대의원을 읽기 전용 + 스키마 강제 모드(`agy --json-schema`, `claude --json-schema`, `codex --output-schema`, `magi` 구조화 판정)로 호출해 `SATISFIED`/`UNSATISFIED` 인용 근거 수집 |
-| `Interrupt(ctx, runID)` | 프로세스 종료 | 예산 서킷 브레이커, 타임아웃, 관리자 중단 시 즉시 정지 | **Magi**: 소켓 `interrupt` 후 미종료 시 소유 파이프 닫기<br/>**CLI 3종(`agy`·`claude`·`codex`)**: 별도 프로세스 그룹(`Setpgid: true`) 전체에 `SIGTERM` 전송 → 5초 유예 후 `SIGKILL` |
+| `Probe(ctx)` | 없음 | 실행 파일·버전·모델·인증·엔드포인트 `Zone` 적합성 확인 | `ValidateSeatBinding` 선검증 후 격리된 일회용 `HOME`/`TMPDIR` 환경에서 버전 응답 확인 (`magi -version` / `--version`, `agy --version`, `claude --version`, `codex --version`) |
+| `Consult(ctx, req)` | **읽기 전용** | 오르막 조사 및 조율 회기 발언 (`.git` 포함 실행 전후 트리 해시 대조 강제) | **Magi**: `magi -p - -output json -profile safe -permission deny`<br/>**Antigravity**: `cwd` 고정 + `agy --print --mode plan --sandbox` *(`--sandbox`는 터미널 제한이므로 쓰기 차단은 `--mode plan` + OS 읽기 전용 샌드박스가 담당)*<br/>**Claude**: `claude -p --restricted --permission-mode plan --permission-prompts none --strict-mcp-config`<br/>**Codex**: `codex exec --json -C <dir> --sandbox read-only --ephemeral` |
+| `Execute(ctx, cell, task)` | **`cell.Path` 한정** | 내리막 격리 `Cell` 구현 및 정형 산출물 생성 | **Magi**: `cell.Path` 내 `magi -daemon -client-owned -profile standard -time-budget <Nm>`<br/>**Antigravity**: `cwd=cell.Path` + `agy --print --mode auto --sandbox --input-format stream-json --output-format stream-json`<br/>**Claude**: `cwd=cell.Path` + `claude -p --permission-mode acceptEdits --permission-prompts none --max-budget-usd <B> --output-format stream-json`<br/>**Codex**: `codex exec --json -C <cell.Path> --sandbox workspace-write --approve-for-me` |
+| `Verify(ctx, vcell, req)` | **`Verify Cell` 내 러너만** | 허용목록 러너 실행 후 작성자와 **다른 모델 계열**로 독립 감사 | 코디네이터가 `Verify Cell`에서 러너를 먼저 돌린 뒤, 대의원을 읽기 전용 + 스키마 강제 모드(`agy --json-schema`, `claude --json-schema`, `codex --output-schema`, `magi` JSON 스키마 프롬프트)로 호출해 `SATISFIED`/`UNSATISFIED` 인용 근거 수집 |
+| `Interrupt(ctx, runID)` | 프로세스 종료 | 예산 서킷 브레이커, 타임아웃, 관리자 중단 시 즉시 정지 | **전 하네스 공통 (`Setpgid: true`)**: 독립 프로세스 그룹(`-pgid`) 전체에 `SIGTERM` 전송 → 유예 시간(기본 `5초`) 후 미종료 시 `-pgid` 전체에 `SIGKILL` |
 
 - **전 하네스 공통 금지 플래그**: 영역 탈출 및 무단 원격 실행을 부르는 `--add-dir`, `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `agy --remote-agent`/`--remote-control`, `claude --cloud`/`--remote-control`, `codex --remote`는 어댑터 인자 빌더에서 하드코딩으로 차단합니다.
 
@@ -338,24 +338,28 @@ flowchart LR
 ### 7.1 정량 지표 한정 경쟁 실행 (`Metric-Driven Fan-Out`)
 
 일반 기능 구현 태스크에 복수 에이전트 경쟁 실행(`fan_out > 1`)을 기본 적용하면 쿼터 소모가 정직하게 N배로 늘어나고, 두 후보가 모두 관문을 통과했을 때 관리자가 원문 코드 diff 두 벌을 직접 읽고 골라야 하므로 [UX_DESIGN.md](UX_DESIGN.md)의 ‘원문 로그·코드를 뒤지지 않는 7초 결정’ 원칙을 훼손합니다.
-- **스키마 강제(현재 구현)**: `pact.Validate`는 `fan_out > 1`이면서 정량 승자 판정 지표(`winner_metric`, 예: `p99_ms`, `alloc_bytes`)가 비어 있는 `Pact`를 즉시 거절합니다(`ErrFanOutRequiresMetric`).
-- **경쟁 셀 자동 채택 집행기(목표, v0.4)**: 서로 다른 모델 계열 대의원 2개가 각자 독립 작업 `Cell`에서 패치를 만들고 모두 `Verify Cell`을 통과하면, 코디네이터가 사람 개입 없이 `winner_metric` 실측 우위 후보를 자동 채택하고 탈락 후보 브랜치는 폐기합니다(탈락·채택 이력은 `Role Dossier` 효과 비교 표본으로만 기록).
+- **스키마 강제**: `pact.Validate`는 `fan_out > 1`이면서 정량 승자 판정 지표(`winner_metric`, 예: `p99_ms:min`, `throughput_rps:max`)가 비어 있는 `Pact`를 즉시 거절합니다(`ErrFanOutRequiresMetric`).
+- **경쟁 셀 자동 채택 집행기 (`internal/app/automation.go`)**: 서로 다른 대의원 후보들이 각자 독립 작업 `Cell`에서 패치를 만들고 허용목록 러너와 요구된 검증 정족수(`verify_quorum`, `2`인 경우 `2/2` 통과 필수; `1:1` 판정 불일치 시 자동 채택하지 않고 `contest` 고위험 결정 카드로 상정)를 모두 통과하면, 코디네이터가 `winner_metric` 실측 우위 후보를 자동 채택하고 탈락 후보 브랜치는 폐기합니다. 어느 한 후보라도 보호 경로 변조(`ErrProtectedPathTampered`)를 일으키면 전체 경쟁을 즉시 중단합니다.
 
-### 7.2 외부 이슈·PR 도구와의 경계 (`Thin Governance Envelope`)
+### 7.2 외부 이슈·PR·인시던트 커넥터 경계 (`Thin Governance Envelope`)
 
 NERV가 Jira·GitHub Issues 같은 범용 이슈 트래커의 위키·코멘트·칸반 편집 기능을 자체 원장으로 중복 구현하면 유지보수 범위가 비대해집니다. 반대로 내부 이슈·릴리즈 원장을 통째로 없애고 외부 SaaS API를 유일한 원천으로 삼으면 **① 폐쇄망(`airgapped`) 단일 바이너리 자기완결성이 깨지고, ② 외부 고객 피드백의 전이 오염(`tainted`) 자동 판정과 일회성 배포 승인 CAS(`AppendGlobalIfSeq`)를 강제할 수 없습니다.**
-- **설계 원칙**: 내부 원장의 `Issue`·`Case`는 본문 편집기나 댓글 스레드를 갖지 않는 **얇은 통제 봉투(`Thin Governance Envelope`: 오염 판정, 연결 `case_id`, 결정 영수증, 마일스톤 관문 상태, `external_ref`·`external_pr_refs[]` 참조 필드)**로만 유지합니다.
-- **외부 웹훅·API 동기화 어댑터(목표)**: 외부 도구를 쓰는 조직은 `external_ref`(`"github:org/repo#142"`, `"jira:PAY-881"`)와 `external_pr_refs[]` 필드를 통해 단방향/양방향 동기화 어댑터로 연결하며, 외부 연결이 없는 폐쇄망에서는 동일 봉투가 단독으로 완결 동작합니다.
+- **설계 원칙**: 내부 원장의 `Feedback`·`Issue`·`Case`는 본문 편집기나 댓글 스레드를 갖지 않는 **얇은 통제 봉투(`Thin Governance Envelope`: 오염 판정, 연결 `case_id`, 결정 영수증, 마일스톤 관문 상태, `external_ref`·`external_url`·`external_pr_refs[]`·`external_pr_urls[]` 참조 필드)**로만 유지하며, 웹 콘솔(`inbox-ui`, `cases-ui`, `releases-ui`)은 검증된 `https://`/`http://` 외부 자료 링크(`external_links`)를 배지로 표시합니다.
+- **8종 외부 커넥터 및 구역·반출 보안 불변식 (`internal/adapter/connector`, `internal/app/connectors.go`)**:
+  1. **지원 프로바이더**: `github`(Issues/PR), `gitlab`(Issues/MR `!N`), `jira`, `linear`, `sentry`, `alertmanager`, `slack`, 일반 서명 `webhook` 8종을 지원합니다.
+  2. **인바운드 전 구역 오염 강제**: `zone = "open"`뿐 아니라 `zone = "secure"` 커넥터로 수렴된 외부 이슈·웹훅 텍스트도 항상 `external_sourced: true`(`is_tainted == true`)로 기록해, 외부 입력이 `Extractor Quarantine` 없이 `secure` 쓰기 태스크로 유입되는 경로를 차단합니다.
+  3. **아웃바운드 반출 통제 및 전 구역 SSRF 차단**: `secure` 커넥터의 외부 공개 호스트 상태 전송(`PushGovernanceStatus`)은 기본 차단되며(`ErrSecurePublicPushBlocked`), `hybrid-zones`에서 운영자가 `allow_outbound_push = true`를 명시한 경우에만 허용됩니다(`vpc-private`·`airgapped`에서는 퍼블릭 호스트 전송 원천 금지). 루프백·링크로컬(`169.254.0.0/16`)·미지정 주소(`0.0.0.0`) SSRF 차단과 HTTPS→HTTP 다운그레이드 리다이렉트 거부는 `open`·`secure` 전 구역 커넥터에 동일 적용됩니다.
+  4. **웹훅 재전송 차단 및 비밀 URL 마스킹**: 서명 검증(`X-Hub-Signature-256`, `X-Slack-Signature` + `X-Slack-Request-Timestamp`, 상수 시간 SHA-256 `X-Gitlab-Token`, `X-Nerv-Signature-256` + `X-Nerv-Timestamp` `±300s`) 후 배달 식별자·페이로드 다이제스트를 `<stateRoot>/webhook-deliveries.json`(`flock` 보호)에 영속 기록해 재전송(Replay)을 거부합니다. Slack/일반 웹훅의 비밀 토큰이 포함된 URL 경로·쿼리는 `Target()`, HTTP 클라이언트 오류, 웹 응답에서 모두 `RedactedOrigin`으로 마스킹됩니다.
 
 ---
 
-## 8. 수직 슬라이스 구현 로드맵 (보안 바닥 선행)
+## 8. 수직 슬라이스 구현 현황 및 후속 과제
 
-보안 구역의 근간인 모델 엔드포인트 검증, 원장 분리, 오염 격리, 검증 러너 허용목록은 나중으로 미루면 전체를 다시 짜야 하므로 **v0.1 코어 바닥에 즉시 포함**합니다.
+보안 구역의 근간인 모델 엔드포인트 검증, 원장 분리, 오염 격리, 검증 러너 허용목록을 v0.1 코어 바닥부터 포함해 수직 슬라이스 순으로 구현·검증했습니다.
 
-| 단계 | 수직 슬라이스 범위 | 통과 기준 (실전 검증) |
+| 단계 | 수직 슬라이스 범위 | 구현 및 검증 상태 |
 |---|---|---|
-| **v0.1 — 보안 바닥 & 코어 관통 슬라이스 (Dogfooding MVP)** | · **구역 분리형 2계층 원장**(`ledger/{secure,open}/global.jsonl` + 케이스 원장)<br/>· **`EndpointProfile` Zone 검증** + `tainted` 정형 추출 격리(`Extractor Quarantine`) + 반출 게이트<br/>· **`verify_cmds` 허용목록 러너** + `Verify Cell` / `Integration Cell` 병합·재검증기<br/>· 어댑터 2종(`secure` 코딩 1종 + `open` 조사 1종, `Interrupt` 포함) + `nerv` CLI 결정 수신함 + Stage 0/1 표시 | 실제 개발 저장소의 이슈 3건을 태워 `조사 정형 추출 → 투영 Pact 실행 → Integration Cell 재검증 병합 → Before/After 성적표` 완주 및 구역 우회 0건(`nerv eval` 실측) 확인. |
-| **v0.2 — 9대 표준 직군 & 리플렉션·드림(`Role Dossier`)** | · 4대 네이티브 어댑터 완비 (`agy --mode auto` 비대화형 스모크 검증 및 모델·프로바이더·하네스 3축 페일오버 포함)<br/>· 9종 표준 직군 원클릭 배치(`SeatProvisioner`, 네임스페이스 게시 권한 적용)<br/>· 구역 규칙이 적용된 **`Reflection` + `Dream`(4,096 토큰 예산·10케이스 미인용 강등)** | 동일 직군 다중 Seat(`orders-api`, `payments-api`) 독립 숙성 및 `secure → open` 피드백 유출 차단 검증. |
-| **v0.3 — `handbook` 기반 GWT 멀티모듈 웹 콘솔 & Stage 2 몬테카를로 ETA** | · `clients/web/ui`(`nerv-bridge`, `ui-components`, `shell-ui`, `inbox-ui`, `cases-ui`, `hub-ui`, `seats-ui`) + `cmd/nerv-web` Go BFF 단일 SSE 서빙<br/>· 모듈별 `GwtTestSpec` Playwright 데스크톱·모바일 검증 및 완료 표본 `N ≥ 5` 구간 **몬테카를로 시뮬레이션 `P50/P85` ETA** 활성화 | 원문 로그 열람 없이 웹 화면만으로 케이스 감독·반출 승인·기억 가지치기 완결 및 전 UI 모듈 `./gradlew test --parallel` 통과 확인. |
-| **v0.4 — MSA 2-루프 상시 자가개선 & 수축(Retire) 워크플로** | · 관측 신호 및 `Stale` 산출물 자동 Triage 적재<br/>· Loop 1 Keep-or-Discard 자동 벤치마크 루프 + Loop 2 `Expand → Migrate → Contract` 3단계 집행기 | 다중 마이크로서비스 픽스처에서 무인 성능 개선 폐기/채택 및 3단계 무중단 스키마 교체 E2E 통과. |
+| **v0.1 — 보안 바닥 & 코어 관통 슬라이스** | · 구역 분리형 2계층 원장(`ledger/{secure,open}/global.jsonl` + 케이스 원장)<br/>· `EndpointProfile` Zone 검증 + `tainted` 정형 추출 격리(`Extractor Quarantine`) + 반출 게이트<br/>· `verify_cmds` 허용목록 러너 + `Verify Cell` / `Integration Cell` 병합·재검증기 + 단축 CLI | **구현 완료** (`go test -race ./...`, `redteam_zone_bypass_test.go` 구역 우회 0건 검증) |
+| **v0.2 — 9대 표준 직군 & 리플렉션·드림(`Role Dossier`)** | · 4대 네이티브 어댑터(`magi`, `agy`, `claude`, `codex`) 및 모델·프로바이더·하네스 3축 페일오버<br/>· 9종 표준 직군 배치(`SeatProvisioner`, 네임스페이스 게시 권한 적용)<br/>· 구역 규칙이 적용된 `Reflection` + `Dream`(4,096 토큰 예산·미인용/무효 원칙 강등) | **구현 완료** (다중 Seat 독립 숙성, 오염 요약 배제, 고무도장 승인 품질 측정 포함) |
+| **v0.3 — `handbook` 기반 GWT 멀티모듈 웹 콘솔 & Stage 2 몬테카를로 ETA** | · `clients/web/ui`(`nerv-bridge`, `ui-components`, `shell-ui` 외 화면 모듈 6종) + `cmd/nerv-web` Go BFF 단일 WebSocket(`/api/stream`) 서빙<br/>· 다크/라이트 테마, 한·영 언어팩, 외부 트래커 링크 연동, Playwright E2E(`console.cjs`, `demo-smoke.cjs`) 및 몬테카를로 `P50/P85` ETA(`ComputeCalibrated` 포함) | **구현 완료** *(전용 비용 화면 `cost-ui` GWT 모듈과 하위 호환 `/api/events` SSE 제거는 후속 작업)* |
+| **v0.4 — MSA 2-루프 자가개선 · 경쟁 실행 · 외부 커넥터** | · `Stale` 산출물 점검(`nerv hub triage-stale`), Loop 1 자동 채택/폐기 루프, Loop 2 `Expand → Migrate → Contract`(`contract_retire`) 집행기<br/>· 정량 지표 경쟁 실행(`fan_out` + `winner_metric`) 및 8종 외부 트래커·인시던트 커넥터 | **구현 완료** *(상시 백그라운드 폴링 데몬 스케줄러는 후속 확장 영역)* |

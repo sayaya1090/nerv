@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -274,6 +275,15 @@ func Validate(
 				return nil, fmt.Errorf("task %q runner %q: %w", t.TaskID, vc.RunnerID, err)
 			}
 		}
+		for _, locPath := range append(slices.Clone(t.LocalInputs), t.LocalOutputs...) {
+			cleanLoc := strings.TrimSpace(locPath)
+			if cleanLoc == "" || !isSafeRelCwd(cleanLoc) {
+				return nil, fmt.Errorf("%w: task %q local path %q", ErrUnsafeVerifyCwd, t.TaskID, locPath)
+			}
+			if !t.AllowProtectedPaths && isProtectedTaskRelPath(cleanLoc) {
+				return nil, fmt.Errorf("task %q local path %q targets a protected harness/git path", t.TaskID, locPath)
+			}
+		}
 
 		// Namespace ownership check on published canonical artifacts.
 		for _, pub := range t.PublishArtifacts {
@@ -470,4 +480,18 @@ func isSafeRelCwd(cwd string) bool {
 		return false
 	}
 	return true
+}
+
+func isProtectedTaskRelPath(rel string) bool {
+	slash := filepath.ToSlash(filepath.Clean(rel))
+	parts := strings.Split(slash, "/")
+	for _, seg := range parts {
+		switch strings.ToLower(strings.TrimSpace(seg)) {
+		case ".git", ".github", ".gitmodules", ".gitattributes", ".gitconfig",
+			".claude", ".codex", ".gemini", ".agents", ".cursor", ".vscode", ".nerv",
+			"agents.md", "claude.md", "gemini.md", "nerv.toml":
+			return true
+		}
+	}
+	return false
 }

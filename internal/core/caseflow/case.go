@@ -39,7 +39,7 @@ func (s HillState) IsUphill() bool {
 	}
 }
 
-// DecisionKind enumerates the 9 canonical manager decision categories (docs/CONTRACTS.md §1.2).
+// DecisionKind enumerates the 12 canonical manager decision categories (docs/CONTRACTS.md §1.2).
 type DecisionKind string
 
 const (
@@ -90,9 +90,9 @@ const (
 // DefaultRiskTier assigns canonical risk tiers based on blast radius and security boundary impact.
 func DefaultRiskTier(kind DecisionKind) RiskTier {
 	switch kind {
-	case KindDeclassify, KindTaintedMergeApprove, KindContractRetire, KindDeployApprove, KindMilestoneWaive:
+	case KindDeclassify, KindTaintedMergeApprove, KindContractRetire, KindDeployApprove, KindMilestoneWaive, KindContest:
 		return RiskHigh
-	case KindPactRatify, KindUntaintApprove, KindContest:
+	case KindPactRatify, KindUntaintApprove:
 		return RiskMedium
 	default:
 		return RiskLow
@@ -221,7 +221,9 @@ type Case struct {
 	ID              string                  `json:"case_id"`
 	Goal            string                  `json:"goal"`
 	ExternalRef     string                  `json:"external_ref,omitempty"`
+	ExternalURL     string                  `json:"external_url,omitempty"`
 	ExternalPRRefs  []string                `json:"external_pr_refs,omitempty"`
+	ExternalPRURLs  map[string]string       `json:"external_pr_urls,omitempty"`
 	Zone            zone.Zone               `json:"zone"`
 	State           HillState               `json:"state"`
 	Aborted         bool                    `json:"aborted,omitempty"`

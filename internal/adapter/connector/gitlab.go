@@ -3,6 +3,7 @@ package connector
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -58,10 +59,12 @@ func NewGitLabConnector(prof config.IntegrationProfile, allowLoopbackForTest boo
 	}, nil
 }
 
-func (g *GitLabConnector) Name() string     { return g.prof.Name }
-func (g *GitLabConnector) Provider() string { return "gitlab" }
-func (g *GitLabConnector) Target() string   { return g.prof.Repo }
-func (g *GitLabConnector) Zone() zone.Zone  { return g.prof.Zone }
+func (g *GitLabConnector) Name() string           { return g.prof.Name }
+func (g *GitLabConnector) Provider() string       { return "gitlab" }
+func (g *GitLabConnector) Target() string         { return g.prof.Repo }
+func (g *GitLabConnector) Zone() zone.Zone        { return g.prof.Zone }
+func (g *GitLabConnector) EndpointOrigin() string { return RedactedOrigin(g.prof.APIBaseURL) }
+func (g *GitLabConnector) AllowsPublicPush() bool { return g.prof.AllowOutboundPush }
 
 type glIssue struct {
 	IID    int      `json:"iid"`
@@ -148,7 +151,9 @@ func (g *GitLabConnector) VerifyAndParseWebhook(headers map[string]string, body 
 	glTok := headerValueCaseInsensitive(headers, "X-Gitlab-Token")
 	hmacSig := headerValueCaseInsensitive(headers, "X-Nerv-Signature-256")
 	if glTok != "" {
-		if len(glTok) != len(secret) || subtle.ConstantTimeCompare([]byte(glTok), []byte(secret)) != 1 {
+		d1 := sha256.Sum256([]byte(glTok))
+		d2 := sha256.Sum256([]byte(secret))
+		if subtle.ConstantTimeCompare(d1[:], d2[:]) != 1 {
 			return nil, nil, port.ErrInvalidWebhookSignature
 		}
 	} else if err := VerifyHMACSHA256(secret, hmacSig, body); err != nil {
@@ -249,7 +254,7 @@ func (g *GitLabConnector) PushGovernanceStatus(ctx context.Context, update port.
 		switch update.State {
 		case "verified", "closed", "released":
 			glState = "success"
-		case "aborted", "failed":
+		case "aborted", "rolled_back", "failed":
 			glState = "failed"
 		}
 		stURL := fmt.Sprintf("%s/projects/%s/statuses/%s", g.prof.APIBaseURL, encProj, strings.TrimSpace(update.MergeCommitSHA))
@@ -365,7 +370,7 @@ func (g *GitLabConnector) doGET(ctx context.Context, rawURL string, dst any) err
 	}
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return err
+		return sanitizeHTTPError("gitlab", http.MethodGet, rawURL, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
@@ -373,7 +378,7 @@ func (g *GitLabConnector) doGET(ctx context.Context, rawURL string, dst any) err
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("gitlab GET %s failed: HTTP %d", rawURL, resp.StatusCode)
+		return fmt.Errorf("gitlab GET %s failed: HTTP %d", RedactedOrigin(rawURL), resp.StatusCode)
 	}
 	return json.Unmarshal(body, dst)
 }
@@ -393,12 +398,12 @@ func (g *GitLabConnector) doPOST(ctx context.Context, rawURL string, payload any
 	}
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return err
+		return sanitizeHTTPError("gitlab", http.MethodPost, rawURL, err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("gitlab POST %s failed: HTTP %d", rawURL, resp.StatusCode)
+		return fmt.Errorf("gitlab POST %s failed: HTTP %d", RedactedOrigin(rawURL), resp.StatusCode)
 	}
 	return nil
 }
