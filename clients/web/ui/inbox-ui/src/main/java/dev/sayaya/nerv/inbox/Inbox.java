@@ -16,6 +16,19 @@ public class Inbox implements EntryPoint {
             JSONObject row=value.isObject();
             String id=str(row,"decision_id"), caseId=str(row,"case_id");
             HTMLElement c=card(caseId+" / "+id,str(row,"headline"),str(row,"kind"));
+            field(c,"위험 등급",str(row,"risk_tier"));
+            JSONObject review=obj(row,"declassify");
+            boolean declass="declassify".equals(str(row,"kind"));
+            boolean reviewable=review!=null && !str(review,"source_sha256").isEmpty() && !str(review,"public_payload_sha256").isEmpty();
+            if(reviewable) {
+                field(c,"원본",str(review,"source_uri"));
+                field(c,"원본 SHA-256",str(review,"source_sha256"));
+                field(c,"공개본 SHA-256",str(review,"public_payload_sha256"));
+                field(c,"게시 위치",str(review,"target_public_uri"));
+                add(c,"pre",str(review,"public_payload"));
+            } else if(declass) {
+                add(c,"p","검토할 공개본이 없습니다. 원본을 확인하고 반출을 다시 요청하세요.");
+            }
             field(c,"영향",str(row,"blocking_impact"));
             field(c,"대상",str(row,"ref_id"));
             field(c,"검토 해시",str(row,"target_sha256"));
@@ -24,6 +37,7 @@ public class Inbox implements EntryPoint {
             for(JSONValue item:values(row,"options")){
                 JSONObject option=item.isObject();
                 String key=str(option,"option_id"),label=str(option,"label");
+                if(declass && !reviewable && (key.equals("approve_public") || key.equals("approve_declass"))) continue;
                 HTMLElement choice=add(c,"section","");
                 field(choice,"예상 결과",str(option,"expected_outcome"));
                 field(choice,"위험",str(option,"risk"));

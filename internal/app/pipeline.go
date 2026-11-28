@@ -160,10 +160,10 @@ func (s *Service) ListSeats(ctx context.Context, readerZone zone.Zone) (map[stri
 	return seats, nil
 }
 
-// ApproveDeclassification enforces TOCTOU hash pinning (CONTRACTS.md §5.2), re-runs the scanner,
-// validates and resolves the Case's KindDeclassify DecisionItem FIRST (so an invalid/replayed/wrong-option
-// decision NEVER leaks a .public artifact into the open Hub!), and only then appends artifact.declassified
-// and publishes the .public artifact in the open global ledger.
+// ApproveDeclassification enforces review-time ledger hash pinning (CONTRACTS.md §5.2 & §10),
+// verifies all URIs and digests against the DecisionItem's pinned DeclassifySpec (so a caller can
+// NEVER swap PublicPayload + ExpectedPublicSHA256 after manager review!), resolves the decision,
+// and idempotently resumes/completes receipt + open-Hub publication if a prior Hub write was interrupted.
 func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApproval) error {
 	if s.artifacts == nil {
 		return ErrEngineNotConfigured
@@ -177,11 +177,55 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 	if len(allowedOpts) == 0 {
 		allowedOpts = []string{"approve_declass", "approve_public"}
 	}
-	if !hasDec || dec.Kind != caseflow.KindDeclassify || dec.Resolved ||
-		(dec.RefID != "" && dec.RefID != req.DeclassID) ||
+	if !hasDec || dec.Kind != caseflow.KindDeclassify ||
+		(dec.RefID != "" && req.DeclassID != "" && dec.RefID != req.DeclassID) ||
 		!slices.Contains(allowedOpts, req.ApprovalOption) {
-		return fmt.Errorf("%w: decision %q is not an unresolved approved declassify decision for %q",
+		return fmt.Errorf("%w: decision %q is not an approved declassify decision for %q",
 			ErrDecisionNotApproved, req.DecisionID, req.DeclassID)
+	}
+	if dec.Resolved && dec.SelectedOption != req.ApprovalOption {
+		return fmt.Errorf("%w: decision %q was already resolved with %q",
+			ErrDecisionNotApproved, req.DecisionID, dec.SelectedOption)
+	}
+
+	// Enforce immutable binding against the DeclassifySpec pinned when the manager decision card was created!
+	if spec := dec.Declassify; spec != nil {
+		if req.DeclassID == "" {
+			req.DeclassID = spec.DeclassID
+		}
+		if req.SourceArtifactURI == "" {
+			req.SourceArtifactURI = spec.SourceURI
+		}
+		if req.TargetPublicURI == "" {
+			req.TargetPublicURI = spec.TargetPublicURI
+		}
+		if req.PublicPayload == "" && req.ExpectedPublicSHA256 == "" {
+			req.PublicPayload = spec.PublicPayload
+			req.ExpectedPublicSHA256 = spec.PublicPayloadSHA256
+		}
+		if req.SourceArtifactURI != spec.SourceURI || req.TargetPublicURI != spec.TargetPublicURI {
+			return fmt.Errorf("%w: declassify URI mismatch (got %s -> %s, approved %s -> %s)",
+				ErrDeclassHashMismatch, req.SourceArtifactURI, req.TargetPublicURI, spec.SourceURI, spec.TargetPublicURI)
+		}
+		if spec.SourceSHA256 != "" && req.ExpectedSourceSHA256 != "" && req.ExpectedSourceSHA256 != spec.SourceSHA256 {
+			return fmt.Errorf("%w: expected source sha256 %s does not match decision-pinned %s",
+				ErrDeclassHashMismatch, req.ExpectedSourceSHA256, spec.SourceSHA256)
+		}
+		if spec.SourceSHA256 != "" && req.ExpectedSourceSHA256 == "" {
+			req.ExpectedSourceSHA256 = spec.SourceSHA256
+		}
+		if spec.PublicPayloadSHA256 != "" && sha256Hex([]byte(req.PublicPayload)) != spec.PublicPayloadSHA256 {
+			return fmt.Errorf("%w: public payload differs from manager-reviewed text pinned in decision %s",
+				ErrDeclassHashMismatch, req.DecisionID)
+		}
+		if req.ProducerSeat == "" {
+			req.ProducerSeat = spec.ProducerSeat
+		}
+		if req.ProducerArchetype == "" {
+			req.ProducerArchetype = spec.ProducerArchetype
+		}
+	} else if dec.TargetSHA256 != "" && sha256Hex([]byte(req.PublicPayload)) != dec.TargetSHA256 {
+		return fmt.Errorf("%w: public payload sha256 does not match decision target_sha256", ErrDeclassHashMismatch)
 	}
 
 	srcRec, found, err := s.artifacts.Lookup(ctx, zone.Secure, req.SourceArtifactURI)
@@ -191,13 +235,29 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 	if !found {
 		return fmt.Errorf("source artifact %q not found in secure hub", req.SourceArtifactURI)
 	}
-	if srcRec.SHA256 != req.ExpectedSourceSHA256 {
+	if req.ExpectedSourceSHA256 != "" && srcRec.SHA256 != req.ExpectedSourceSHA256 {
 		return fmt.Errorf("%w: source sha256 got %s, want %s", ErrDeclassHashMismatch, srcRec.SHA256, req.ExpectedSourceSHA256)
 	}
 	pubHash := sha256Hex([]byte(req.PublicPayload))
-	if pubHash != req.ExpectedPublicSHA256 {
+	if req.ExpectedPublicSHA256 != "" && pubHash != req.ExpectedPublicSHA256 {
 		return fmt.Errorf("%w: public payload sha256 got %s, want %s", ErrDeclassHashMismatch, pubHash, req.ExpectedPublicSHA256)
 	}
+
+	baseURI, ver := splitPublicURI(req.TargetPublicURI)
+	pubLookupURI := fmt.Sprintf("%s@v%d", baseURI, ver)
+	existing, exists, err := s.artifacts.Lookup(ctx, zone.Open, pubLookupURI)
+	if err != nil {
+		return err
+	}
+	if exists {
+		if existing.SHA256 != pubHash || existing.SourceCaseID != req.CaseID || existing.DeclassifiedFromDeclass != req.DeclassID {
+			return fmt.Errorf("public artifact %q is already occupied", pubLookupURI)
+		}
+		if dec.Resolved {
+			return fmt.Errorf("%w: declassification decision %q was already resolved and published", ErrDecisionNotApproved, req.DecisionID)
+		}
+	}
+
 	scan := s.declass.Scan(req.PublicPayload)
 	if !scan.Passed {
 		rej, _ := json.Marshal(map[string]any{
@@ -216,37 +276,54 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 		return fmt.Errorf("scanner blocked public payload at approval time: %v", scan.Findings)
 	}
 
-	// Resolve DecisionItem BEFORE emitting declassified receipt or publishing into open Hub!
-	if err := s.ResolveDecision(ctx, req.CaseID, req.DecisionID, req.ApprovalOption); err != nil {
-		return err
+	if !dec.Resolved {
+		if err := s.resolveDecisionRecordOnly(ctx, c, req.CaseID, req.DecisionID, req.ApprovalOption); err != nil {
+			return err
+		}
 	}
 
-	receiptPayload, _ := json.Marshal(map[string]any{
-		"declass_id":            req.DeclassID,
-		"decision_id":           req.DecisionID,
-		"source_uri":            req.SourceArtifactURI,
-		"source_sha256":         srcRec.SHA256,
-		"target_public_uri":     req.TargetPublicURI,
-		"public_payload_sha256": pubHash,
-		"approved_by":           req.ApprovedBy,
-	})
-	if _, err := s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
-		Type: ledger.ArtifactDeclassified, CaseID: req.CaseID, Zone: zone.Secure,
-		Actor: ledger.Actor{Kind: "manager", ID: req.ApprovedBy}, Data: receiptPayload,
-	}); err != nil {
-		return err
+	if !s.hasDeclassifiedReceipt(ctx, req.DeclassID) {
+		approvedBy := strings.TrimSpace(req.ApprovedBy)
+		if approvedBy == "" {
+			approvedBy = "manager"
+		}
+		receiptPayload, _ := json.Marshal(map[string]any{
+			"declass_id":            req.DeclassID,
+			"decision_id":           req.DecisionID,
+			"source_uri":            req.SourceArtifactURI,
+			"source_sha256":         srcRec.SHA256,
+			"target_public_uri":     req.TargetPublicURI,
+			"public_payload_sha256": pubHash,
+			"approved_by":           approvedBy,
+		})
+		if _, err := s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+			Type: ledger.ArtifactDeclassified, CaseID: req.CaseID, Zone: zone.Secure,
+			Actor: ledger.Actor{Kind: "manager", ID: approvedBy}, Data: receiptPayload,
+		}); err != nil {
+			return err
+		}
 	}
 
-	baseURI, ver := splitPublicURI(req.TargetPublicURI)
+	if existingPub, pubExists, lErr := s.artifacts.Lookup(ctx, zone.Open, pubLookupURI); lErr == nil && pubExists && existingPub.SHA256 == pubHash {
+		return nil
+	}
+	prodSeat := req.ProducerSeat
+	if prodSeat == "" {
+		prodSeat = srcRec.ProducerSeat
+	}
+	prodArch := req.ProducerArchetype
+	if prodArch == "" {
+		prodArch = srcRec.ProducerArchetype
+	}
 	pubRec := port.ArtifactRecord{
 		ArtifactURI:             baseURI,
 		Version:                 ver,
 		SHA256:                  pubHash,
-		Title:                   srcRec.Title + " (Public Declassified)",
+		Title:                   baseURI,
 		Kind:                    "markdown_summary",
 		Canonical:               true,
-		ProducerSeat:            req.ProducerSeat,
-		ProducerArchetype:       req.ProducerArchetype,
+		ProducerSeat:            prodSeat,
+		ProducerArchetype:       prodArch,
 		SourceCaseID:            req.CaseID,
 		OriginZone:              zone.Open,
 		ExternalSourced:         false,
@@ -255,6 +332,28 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 		Content:                 req.PublicPayload,
 	}
 	return s.artifacts.Publish(ctx, pubRec)
+}
+
+func (s *Service) hasDeclassifiedReceipt(ctx context.Context, declassID string) bool {
+	if declassID == "" {
+		return false
+	}
+	evs, err := s.store.ReadGlobal(ctx, zone.Secure, zone.Secure, 0)
+	if err != nil {
+		return false
+	}
+	for _, ev := range evs {
+		if ev.Type != ledger.ArtifactDeclassified {
+			continue
+		}
+		var rec struct {
+			DeclassID string `json:"declass_id"`
+		}
+		if json.Unmarshal(ev.Data, &rec) == nil && rec.DeclassID == declassID {
+			return true
+		}
+	}
+	return false
 }
 
 // RatifyPact validates Loop 1 unattended eligibility when no decision_id is given;

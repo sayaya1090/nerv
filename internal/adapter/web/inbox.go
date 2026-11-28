@@ -1,0 +1,52 @@
+package web
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+// A durable approval can precede a failed Hub write. Keep its original card
+// available for retry with the same approved option until publication succeeds.
+func (s *Server) reviewInbox(ctx context.Context) ([]caseflow.DecisionItem, error) {
+	rows, inbox, err := s.svc.OrderedInbox(ctx)
+	if err != nil {
+		return nil, err
+	}
+	type publication struct{ caseID, declassID, digest string }
+	var published map[publication]bool
+	var retries []caseflow.DecisionItem
+	for _, row := range rows {
+		for _, card := range row.Case.Decisions {
+			if !card.Resolved || card.Declassify == nil || !slices.Contains(card.ApproveOptions, card.SelectedOption) {
+				continue
+			}
+			if published == nil {
+				artifacts, err := s.svc.Artifacts().ListVisible(ctx, zone.Open)
+				if err != nil {
+					return nil, err
+				}
+				published = make(map[publication]bool)
+				for _, artifact := range artifacts {
+					published[publication{artifact.SourceCaseID, artifact.DeclassifiedFromDeclass, artifact.SHA256}] = true
+				}
+			}
+			if published[publication{card.CaseID, card.RefID, card.Declassify.PublicPayloadSHA256}] {
+				continue
+			}
+			card.Options = []caseflow.DecisionOption{{OptionID: card.SelectedOption, Label: "승인된 공개본 게시 재시도"}}
+			card.SystemActions = nil
+			retries = append(retries, card)
+		}
+	}
+	slices.SortFunc(retries, func(a, b caseflow.DecisionItem) int {
+		if a.CaseID != b.CaseID {
+			return strings.Compare(a.CaseID, b.CaseID)
+		}
+		return strings.Compare(a.DecisionID, b.DecisionID)
+	})
+	return append(inbox, retries...), nil
+}

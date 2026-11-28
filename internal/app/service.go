@@ -164,19 +164,56 @@ func (s *Service) RequestDeclassification(ctx context.Context, caseID, decisionI
 		return receipt, err
 	}
 
+	c, err := s.LoadCase(ctx, caseID)
+	if err != nil {
+		return receipt, err
+	}
+	if c.Zone != zone.Secure {
+		return receipt, fmt.Errorf("declassification review requires a secure case")
+	}
+	pubHash := sha256Hex([]byte(summary))
+	targetPubURI := sourceURI
+	if !strings.HasSuffix(targetPubURI, ".public") {
+		targetPubURI += ".public"
+	}
+	var srcSHA, prodSeat, prodArch string
+	if s.artifacts != nil {
+		if srcRec, found, lErr := s.artifacts.Lookup(ctx, zone.Secure, sourceURI); lErr == nil && found {
+			srcSHA = srcRec.SHA256
+			prodSeat = srcRec.ProducerSeat
+			prodArch = srcRec.ProducerArchetype
+		}
+	}
+
 	dec := caseflow.DecisionItem{
-		DecisionID:       decisionID,
-		RefID:            declassID,
-		CaseID:           caseID,
-		Kind:             caseflow.KindDeclassify,
-		BlockingCase:     false,
-		Headline:         fmt.Sprintf("산출물 %s 비식별 공개본(.public) 반출 승인 요청", sourceURI),
-		BlockingImpact:   "반출 승인 전까지 open 구역 후속 태스크 대기",
-		TriedAndEvidence: []string{fmt.Sprintf("자동 스캐너 규칙 %d개 통과: %s", len(receipt.CheckedRules), strings.Join(receipt.CheckedRules, ", "))},
+		DecisionID:   decisionID,
+		RefID:        declassID,
+		TargetSHA256: pubHash,
+		Declassify: &caseflow.DeclassifySpec{
+			DeclassID:           declassID,
+			SourceURI:           sourceURI,
+			SourceSHA256:        srcSHA,
+			TargetPublicURI:     targetPubURI,
+			PublicPayload:       summary,
+			PublicPayloadSHA256: pubHash,
+			ProducerSeat:        prodSeat,
+			ProducerArchetype:   prodArch,
+		},
+		CaseID:         caseID,
+		Kind:           caseflow.KindDeclassify,
+		RiskTier:       caseflow.DefaultRiskTier(caseflow.KindDeclassify),
+		BlockingCase:   false,
+		Headline:       fmt.Sprintf("산출물 %s 비식별 공개본(.public) 반출 승인 요청", sourceURI),
+		BlockingImpact: "반출 승인 전까지 open 구역 후속 태스크 대기",
+		TriedAndEvidence: []string{
+			fmt.Sprintf("자동 스캐너 규칙 %d개 통과: %s", len(receipt.CheckedRules), strings.Join(receipt.CheckedRules, ", ")),
+			fmt.Sprintf("public_payload_sha256: %s", pubHash),
+		},
 		Options: []caseflow.DecisionOption{
 			{OptionID: "approve_public", Label: "(권장) 공개본 허브 게시 승인", ExpectedOutcome: "open 뷰에 .public 파생본 등재", Risk: "문맥상 비정형 기밀 유무 최종 확인 필요"},
 			{OptionID: "reject_declass", Label: "반출 거절", ExpectedOutcome: "외부 공유 차단", Risk: "open 구역 태스크 수행 불가"},
 		},
+		ApproveOptions: []string{"approve_public"},
 		SystemActions:  []string{"defer", "abort_case"},
 		Recommendation: "approve_public",
 	}
@@ -199,6 +236,33 @@ func (s *Service) ResolveDecision(ctx context.Context, caseID, decisionID, optio
 	if err != nil {
 		return err
 	}
+	decItem := c.Decisions[decisionID]
+	if decItem.Kind == caseflow.KindDeclassify && decItem.Declassify != nil {
+		allowed := decItem.ApproveOptions
+		if len(allowed) == 0 {
+			allowed = []string{"approve_public", "approve_declass"}
+		}
+		if slices.Contains(allowed, option) {
+			return s.ApproveDeclassification(ctx, DeclassifyApproval{
+				CaseID:               caseID,
+				DecisionID:           decisionID,
+				DeclassID:            decItem.Declassify.DeclassID,
+				ApprovalOption:       option,
+				ApprovedBy:           "manager",
+				SourceArtifactURI:    decItem.Declassify.SourceURI,
+				ExpectedSourceSHA256: decItem.Declassify.SourceSHA256,
+				TargetPublicURI:      decItem.Declassify.TargetPublicURI,
+				PublicPayload:        decItem.Declassify.PublicPayload,
+				ExpectedPublicSHA256: decItem.Declassify.PublicPayloadSHA256,
+				ProducerSeat:         decItem.Declassify.ProducerSeat,
+				ProducerArchetype:    decItem.Declassify.ProducerArchetype,
+			})
+		}
+	}
+	return s.resolveDecisionRecordOnly(ctx, c, caseID, decisionID, option)
+}
+
+func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option string) error {
 	decItem := c.Decisions[decisionID]
 	prev := c.State
 	if err := c.ResolveDecision(decisionID, option, 0, 0); err != nil {
@@ -261,7 +325,7 @@ func (s *Service) ResolveDecision(ctx context.Context, caseID, decisionID, optio
 			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvData,
 		})
 	}
-	_, err = s.store.AppendCase(ctx, caseID, evs...)
+	_, err := s.store.AppendCase(ctx, caseID, evs...)
 	return err
 }
 

@@ -2,6 +2,7 @@ package web
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -67,6 +69,7 @@ type Server struct {
 	maxSSEClients int32
 	activeSSE     atomic.Int32
 
+	resolveMu   sync.Mutex
 	subMu       sync.Mutex
 	subscribers map[chan struct{}]zone.Zone
 
@@ -157,6 +160,7 @@ func IsLoopbackListenAddr(addr string) bool {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 
 	// 1. DNS Rebinding Defense: enforce strict Host header allowlist on EVERY request!
 	if !s.isAllowedHost(r.Host) {
@@ -209,7 +213,7 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 	}
 	var menus []MenuEntry
 	if z == zone.Secure {
-		_, inbox, _ := s.svc.OrderedInbox(r.Context())
+		inbox, _ := s.reviewInbox(r.Context())
 		menus = append(menus, MenuEntry{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: len(inbox)})
 	}
 	caseIDs, _ := s.store.ListCases(r.Context())
@@ -244,23 +248,29 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "manager decision inbox requires secure zone")
 		return
 	}
-	_, items, err := s.svc.OrderedInbox(r.Context())
+	items, err := s.reviewInbox(r.Context())
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"snapshot_token": app.InboxSnapshotToken(items),
+		"snapshot_token": webInboxSnapshot(items),
 		"items":          items,
 	})
 }
 
+func webInboxSnapshot(items []caseflow.DecisionItem) string {
+	data, _ := json.Marshal(items)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
 func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		CaseID        string `json:"case_id"`
-		DecisionID    string `json:"decision_id"`
-		Option        string `json:"option"`
-		SnapshotToken string `json:"snapshot_token"`
+		CaseID         string `json:"case_id"`
+		DecisionID     string `json:"decision_id"`
+		Option         string `json:"option"`
+		SnapshotToken  string `json:"snapshot_token"`
+		EvidenceViewed *bool  `json:"evidence_viewed,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
@@ -270,12 +280,14 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "snapshot_token is required to prevent TOCTOU queue shifts")
 		return
 	}
-	_, currentInbox, err := s.svc.OrderedInbox(r.Context())
+	s.resolveMu.Lock()
+	defer s.resolveMu.Unlock()
+	currentInbox, err := s.reviewInbox(r.Context())
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	currSnap := app.InboxSnapshotToken(currentInbox)
+	currSnap := webInboxSnapshot(currentInbox)
 	if req.SnapshotToken != currSnap {
 		writeNoStoreJSON(w, http.StatusConflict, map[string]any{
 			"error":          "inbox queue shifted since snapshot; refresh before resolving",
@@ -283,12 +295,38 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	var card *caseflow.DecisionItem
+	for i := range currentInbox {
+		if currentInbox[i].DecisionID == req.DecisionID && currentInbox[i].CaseID == req.CaseID {
+			card = &currentInbox[i]
+			break
+		}
+	}
+	if card == nil || (card.Resolved && req.Option != card.SelectedOption) {
+		writeJSONError(w, http.StatusConflict, "decision is no longer in the inbox")
+		return
+	}
+	if req.EvidenceViewed != nil && !*req.EvidenceViewed && card.RiskTier == caseflow.RiskHigh &&
+		req.Option != "defer" && req.Option != "abort_case" && !strings.HasPrefix(req.Option, "reject_") {
+		writeJSONError(w, http.StatusBadRequest, "high-risk decision requires reviewing evidence before approval")
+		return
+	}
+	publish := card.Kind == caseflow.KindDeclassify && (req.Option == "approve_public" || req.Option == "approve_declass")
+	if publish && (card.Declassify == nil || card.Declassify.SourceSHA256 == "" || card.Declassify.PublicPayloadSHA256 == "") {
+		writeJSONError(w, http.StatusBadRequest, "원본과 공개본의 검토 해시가 필요합니다. 반출을 다시 요청하세요.")
+		return
+	}
 	if err := s.svc.ResolveDecision(r.Context(), req.CaseID, req.DecisionID, req.Option); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.broadcastSSE(zone.Secure)
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"resolved": true, "decision_id": req.DecisionID})
+	s.broadcastSSE(zone.Open)
+	resp := map[string]any{"resolved": true, "published": publish, "decision_id": req.DecisionID}
+	if publish {
+		resp["published_uri"] = card.Declassify.TargetPublicURI
+	}
+	writeNoStoreJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
@@ -309,6 +347,13 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		}
 		if z == zone.Open && c.Zone != zone.Open {
 			continue
+		}
+		if z == zone.Open {
+			for id, decision := range c.Decisions {
+				if decision.Kind == caseflow.KindDeclassify {
+					delete(c.Decisions, id)
+				}
+			}
 		}
 		cases = append(cases, c)
 	}
@@ -517,8 +562,11 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 				if _, err := fmt.Fprint(w, "event: inbox.changed\ndata: {}\n\n"); err != nil {
 					return
 				}
-				flusher.Flush()
 			}
+			if _, err := fmt.Fprintf(w, "event: state.changed\ndata: {\"zone\":%q}\n\n", z); err != nil {
+				return
+			}
+			flusher.Flush()
 
 			if err := sendDelta(); err != nil {
 				return

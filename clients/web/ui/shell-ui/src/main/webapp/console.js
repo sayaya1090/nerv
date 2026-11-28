@@ -64,7 +64,7 @@
     }
   }
   function go(path) {
-    if (!token) return;
+    if (!zone) return;
     history.pushState(null,"",path);
     render();
   }
@@ -85,6 +85,7 @@
     return promise;
   }
   async function render() {
+    if (!zone) return;
     clearPage();
     const version = page, menu = menuPath();
     drawMenu();
@@ -110,6 +111,7 @@
     $("zone").value=zone; $("zone").disabled=!manager;
   }
   async function refresh() {
+    if (!zone) return;
     const current=epoch;
     try {
       const data=await request("/api/menus?zone="+zone);
@@ -148,7 +150,7 @@
             const frame=buffer.slice(0,end); buffer=buffer.slice(end+2);
             const id=/^id: (\d+)$/m.exec(frame);
             if (id) cursor=Number(id[1]);
-            if (/^event: (ledger|inbox\.changed)$/m.test(frame)) queueRefresh();
+            if (/^event: (ledger|inbox\.changed|state\.changed)$/m.test(frame)) queueRefresh();
           }
         }
       } catch { /* reconnect while this session is active */ }
@@ -160,6 +162,9 @@
   }
   async function enter(selected) {
     const current=++epoch;
+    zone=""; menus=[]; $("refresh").disabled=true;
+    pending=null; if ($("confirm").open) $("confirm").close();
+    streamState(false);
     connection?.abort(); clearTimeout(refreshTimer); refreshTimer=undefined;
     clearPage(); document.querySelector("nav").replaceChildren();
     $("heading").textContent="연결 중"; $("section-code").textContent="";
@@ -167,7 +172,7 @@
       const data=await request("/api/menus"+(selected?"?zone="+selected:""));
       if (current!==epoch) return;
       if (!selected) manager=data.zone==="secure";
-      applyMenu(data);
+      applyMenu(data); $("refresh").disabled=false;
       if (location.pathname==="/" || (selected && !menuPath()) || (!manager && location.pathname==="/inbox"))
         history.replaceState(null,"",menus[0]?.path || "/");
       $("login").hidden=true; $("workspace").hidden=false;
@@ -186,8 +191,8 @@
     const body=JSON.stringify(pending), current=epoch;
     submitting=true; $("apply").disabled=true;
     try {
-      await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body});
-      if (current===epoch) {await refresh(); if(current===epoch) $("notice").textContent="결정을 기록했습니다.";}
+      const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body});
+      if (current===epoch) {await refresh(); if(current===epoch) $("notice").textContent=result.published?"공개본을 open 허브에 게시했습니다.":"결정을 기록했습니다.";}
     } catch(err) {
       if (current===epoch && err.status===409) {await refresh(); if(current===epoch) $("notice").textContent="수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요.";}
       else if(current===epoch) fail(err);

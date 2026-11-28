@@ -104,11 +104,25 @@ type DecisionOption struct {
 	Risk            string `json:"risk"`
 }
 
+// DeclassifySpec pins the exact source artifact, destination URI, and reviewed public payload digest
+// inside a KindDeclassify DecisionItem so neither post-review payload swaps nor partial publish failures can occur.
+type DeclassifySpec struct {
+	DeclassID           string `json:"declass_id"`
+	SourceURI           string `json:"source_uri"`
+	SourceSHA256        string `json:"source_sha256,omitempty"`
+	TargetPublicURI     string `json:"target_public_uri"`
+	PublicPayload       string `json:"public_payload"`
+	PublicPayloadSHA256 string `json:"public_payload_sha256"`
+	ProducerSeat        string `json:"producer_seat,omitempty"`
+	ProducerArchetype   string `json:"producer_archetype,omitempty"`
+}
+
 // DecisionItem is a structured card in the Manager Decision Inbox.
 type DecisionItem struct {
 	DecisionID       string           `json:"decision_id"`
 	RefID            string           `json:"ref_id,omitempty"`
 	TargetSHA256     string           `json:"target_sha256,omitempty"`
+	Declassify       *DeclassifySpec  `json:"declassify,omitempty"`
 	CaseID           string           `json:"case_id"`
 	Kind             DecisionKind     `json:"kind"`
 	RiskTier         RiskTier         `json:"risk_tier,omitempty"`

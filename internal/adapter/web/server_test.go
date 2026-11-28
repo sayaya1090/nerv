@@ -39,7 +39,7 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 	svc := app.NewService(st, declass.New())
 
 	if err := svc.Artifacts().Publish(ctx, port.ArtifactRecord{
-		ArtifactURI: "specs/secret-arch", OriginZone: zone.Secure, Title: "Internal Secret", Content: "top secret",
+		ArtifactURI: "specs/secret-arch", OriginZone: zone.Secure, Title: "Internal Secret", SHA256: "9d3b319476557b164750a707e93274a48268f689d9ffa41433e9e573a2b85d9f", Content: "top secret",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 	// 5. SSE stream (`/api/events?zone=open&once=1`) with OpenToken + MaxSSEClients cap (429)!
 	sseRec := httptest.NewRecorder()
 	srv.ServeHTTP(sseRec, newLoopbackReq(http.MethodGet, "/api/events?zone=open&once=1", "", srv.OpenToken()))
-	if sseRec.Header().Get("Cache-Control") != "no-store" || strings.Contains(sseRec.Body.String(), "secret-arch") || !strings.Contains(sseRec.Body.String(), "event: ledger") {
+	if sseRec.Header().Get("Cache-Control") != "no-store" || strings.Contains(sseRec.Body.String(), `"artifact_uri":"specs/secret-arch"`) || strings.Contains(sseRec.Body.String(), "Internal Secret") || !strings.Contains(sseRec.Body.String(), `"artifact_uri":"specs/secret-arch.public"`) || !strings.Contains(sseRec.Body.String(), "event: ledger") {
 		t.Fatalf("SSE open stream unexpected response: hdr=%v body=%s", sseRec.Header(), sseRec.Body.String())
 	}
 

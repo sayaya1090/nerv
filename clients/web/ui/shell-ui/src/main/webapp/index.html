@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light"><meta name="referrer" content="no-referrer">
 <title>NERV · 운영 콘솔</title><link rel="stylesheet" href="/console.css">
-<script defer src="/vendor/sayaya-ui.js"></script><script defer src="/console.js"></script>
+<script defer src="/vendor/sayaya-ui.js" integrity="sha256-66TudmWU7kZDBb29A5sp47w+laU4JodkakwX5H4/UtQ="></script><script defer src="/console.js"></script>
 <script defer src="/shell/shell.nocache.js"></script>
 </head>
 <body>
@@ -15,7 +15,7 @@
     <form id="login-form"><p class="eyebrow">WORKSPACE ACCESS</p><h1>콘솔 연결</h1>
       <p>사용할 구역의 토큰으로 세션을 시작하세요.</p>
       <label for="token">세션 토큰</label><input type="password" id="token" required autocomplete="off" spellcheck="false">
-      <p class="hint">서버 상태 디렉터리의 <code>web-session.token</code>에서 확인할 수 있습니다.</p>
+      <p class="hint">서버 상태 디렉터리의 관리자용 <code>web-session.token</code> 또는 열람용 <code>web-open.token</code>에서 확인할 수 있습니다.</p>
       <md-filled-button id="connect" type="submit" disabled>연결하기</md-filled-button><div id="login-error" role="alert"></div>
     </form>
   </div>
