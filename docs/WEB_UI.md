@@ -189,7 +189,7 @@ flowchart LR
 
 - **정적 데모**(`demo-mock.js`): 가짜 티켓 발급과 가짜 `WebSocket`(같은 구역 규칙)을 제공하고, 7초마다 CASE-21·CASE-09 진행과 대의원 회복을 발행하는 **시뮬레이터**(`window.__nervDemoTick`)로 실시간 관제를 보여 줍니다. 사용자 결정·질의·보관함 정리도 실제 원장 이벤트 이름으로 발행합니다.
 - **서버 테스트**(`stream_test.go`): 다른 작성자의 케이스 원장 변경 실시간 수신과 자유 텍스트 제외, 연결 후 생긴 케이스 감지, open 구독자의 secure·`decision.*` 차단, `Origin` 누락·타 출처·재사용·만료·누락 티켓 거부, `resume` 재전송과 `stream.resync`, open 케이스 안 secure 태스크 이벤트 차단, 4KB를 넘는 `resume` 거부와 빈 `resume` 복구.
-- **브라우저 회귀**(`console.cjs`): CLI가 다른 프로세스에서 케이스 원장에 결정을 기록하면 새로고침 없이 화면에 나타난다, 콘솔이 `/api/events` 요청을 하지 않는다, open 열람자 프레임에 secure 케이스·`decision.*`가 없다, 같은 탭에서 로그아웃 후 열람자로 다시 로그인하면 슬라이스에 이전 secure ID가 없다, 탐색 전환 모션이 라이브 재조회에 묻히지 않는다.
+- **브라우저 회귀**(`console.cjs`): CLI가 다른 프로세스에서 케이스 원장에 결정을 기록하면 새로고침 없이 화면에 나타난다, 콘솔이 `/api/events` 요청을 하지 않는다, open 열람자 프레임에 secure 케이스·`decision.*`가 없다, 같은 탭에서 로그아웃 후 열람자로 다시 로그인하면 슬라이스에 이전 secure ID가 없다, 탐색 전환 모션이 라이브 재조회에 묻히지 않는다. `routeWebSocket`으로 실제 스트림을 중계해 확인하는 항목도 있다. 첫 `stream.ready` 직후 현재 화면 REST 재조회가 일어나는지, 커서 300여 개를 주입한 재연결에서 빈 `resume` → `stream.ready` → REST 재동기화로 이어지는지, `ready` 전에 거부된 resume 다음 시도가 빈 `resume`으로 복구되는지, 4KB 이상 resume이 한 번도 나가지 않는지를 본다.
 - **남은 목표**: `resync` 시 해당 슬라이스만 재스냅샷, 재조회 없이 슬라이스만으로 화면 렌더, 에이전트·좌석 화면의 제자리 갱신, 브라우저 수준 서버 재시작 `resume` 회귀, `/api/events` 제거.
 
 #### 3.3.7 서버 주도 메뉴 (`/api/menus`)
