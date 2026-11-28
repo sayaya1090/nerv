@@ -140,5 +140,5 @@ git revert -m 1 <merge_commit_sha>
 
 - `<state>/web-session.token`은 코디네이터 전용 자격 증명 디렉터리의 파일을 가리킵니다. 서버는 리스너를 확보한 뒤 토큰을 게시합니다.
 - Linux에서 `open` 샌드박스는 `rootlesskit`, `slirp4netns`, `bwrap`과 비특권 사용자 네임스페이스를 사용합니다. 호스트 루프백 전달은 차단하며, 명시적으로 설정한 로컬 모델 엔드포인트는 인증 프록시를 통해 연결합니다.
-- 관리자 SSE의 `inbox.changed`를 수신한 콘솔은 `GET /api/inbox`를 다시 조회합니다. 연결을 새로 열 때도 수신함을 조회합니다.
+- 관리자 SSE의 `inbox.changed`를 수신한 콘솔은 `GET /api/inbox`를 다시 조회합니다. 연결을 새로 열 때도 수신함을 조회합니다. 현재 SSE는 케이스 원장을 감시하지 않으므로 CLI·실행 엔진이 바꾼 케이스 진행은 새로고침해야 보입니다. WebSocket 통합 이벤트 스트림(목표, [WEB_UI.md](WEB_UI.md) §3.3)으로 이행하면 해소됩니다.
 - 실행 요약의 `learning_error`는 종료된 케이스의 직무 학습 저장 오류입니다. 원인을 해소한 뒤 `nerv case retry-learning CASE-ID`를 실행하면 완료된 좌석의 집계와 영수증을 재사용합니다.

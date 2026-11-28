@@ -771,7 +771,7 @@
 
 ---
 
-## 9. 웹 콘솔 BFF (`cmd/nerv-web`) REST · SSE 와이어 계약
+## 9. 웹 콘솔 BFF (`cmd/nerv-web`) REST · 실시간 스트림 와이어 계약
 
 루프백 바인딩 강제(`127.0.0.1:18180`, 비루프백 바인딩 기본 거부) 또는 `0600` 유닉스 도메인 소켓(`-unix <sock>`) 및 `Host` 헤더 허용목록(DNS 리바인딩 차단) 기반 Go BFF(`internal/adapter/web`)와 GWT 멀티모듈(`nerv-bridge`) 사이의 HTTP/SSE 계약입니다. 기동 시 자격 증명은 평문 stdout이나 OS 임시정리기 대상인 `/tmp` 대신 사용자 소유 `0700` 전용 볼트(`$XDG_RUNTIME_DIR/nerv-web-credentials` 또는 `~/.nerv/run/web-credentials`, `internal/adapter/webcred`)에 관리자용(`web-session.token`)과 `open` 열람 전용(`web-open.token`) 별도 `0600` 파일로 분리 기록되며, **모든 `/api/*` 요청(`GET` 조회 및 `/api/events` SSE 포함)**은 `X-Nerv-Token`(또는 `__nerv_session` 쿠키; 상태 변경 시 `Origin`/`Sec-Fetch-Site` CSRF 검사 강제) 인증을 필수로 요구합니다.
 
@@ -790,7 +790,9 @@
 | `GET /api/releases?zone=secure\|open` | 릴리즈 일정, 실시간 배포 준비도(`CheckReadiness`), 구역 필터링된 피드백→이슈→케이스→릴리즈 추적 그래프 데이터를 반환합니다. |
 | `GET /api/agents?zone=secure\|open` | 에이전트 가용성·잔여 쿼터 목록과 스쿼드(케이스 레일)×팀(직군 좌석·하네스) 배정 격자(`squad_matrix`)를 반환합니다. |
 | `GET /api/telemetry/usage?zone=secure\|open` *(목표)* | 구역 범위 내 좌석·하네스·케이스별 누적 토큰, 재시도 낭비 토큰, 소요 시간 및 예산 소진율(`UsageProjection`)을 반환합니다. |
-| `GET /api/events?zone=secure\|open&from_seq=N` | 탭당 단일 SSE 스트림(`text/event-stream`, `Cache-Control: no-store`)으로 해당 구역 원장 증분 이벤트를 실시간 중계합니다. |
+| `GET /api/events?zone=secure\|open&from_seq=N` | **현재 구현(이행 기간 유지)**. 탭당 단일 SSE 스트림(`text/event-stream`, `Cache-Control: no-store`)으로 해당 구역 **전역 원장** 증분과 `inbox.changed`·`state.changed` 신호를 중계합니다. 케이스 원장은 감시하지 않습니다. |
+| `POST /api/stream/ticket` | **(목표)** 세션 토큰으로 인증해 수명 30초·일회용 스트림 티켓(`{ticket, zone, expires_at}`)을 발급합니다. 열람자 티켓은 `open`으로 고정됩니다. |
+| `GET /api/stream?ticket=…` | **(목표)** WebSocket 업그레이드. `Host` 허용목록과 동일 출처 `Origin`을 검사하고 티켓을 소진합니다. 전역·케이스 원장 이벤트를 구역 투영한 통합 이벤트 봉투로 보내며, 클라이언트 `resume` 프레임으로 누락분을 재전송합니다(봉투·재연결 규칙은 [WEB_UI.md](WEB_UI.md) §3.3). |
 
 ```json
 {

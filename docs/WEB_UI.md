@@ -33,7 +33,7 @@ NERV의 웹 콘솔은 채팅창이 아니라 **결정 수신함, 케이스 언�
 | **의존성 주입** | `com.google.dagger:dagger-gwt` / `dagger-compiler` | `2.60.1` | 컴파일 타임 DI (**반드시 `dagger-gwt` 아티팩트 사용** — 일반 `dagger`는 `Dagger.gwt.xml`이 없어 `gwtCompile` 실패) |
 | **보일러플레이트** | `org.projectlombok:lombok` | `1.18.48` | 스토어 `@Delegate` 위임 및 불변 값 객체 생성 |
 | **브라우저/단위 검증** | `dev.sayaya:gwt-test` + `kotest` + `junit-jupiter` | `2.4.0` / `6.1.11` / `6.1.3` | 모듈별 헤드리스 Playwright 통합 검증 + 순수 도메인 JVM 단위 테스트 |
-| **로컬 BFF 서버** | Go 표준 `net/http` (`cmd/nerv-web`) | Go `1.26+` | `127.0.0.1` 루프백 바인딩, 정적 자산·벤더 번들 서빙, REST API 및 단일 `/api/events` SSE 중계 |
+| **로컬 BFF 서버** | Go 표준 `net/http` (`cmd/nerv-web`) | Go `1.26+` | `127.0.0.1` 루프백 바인딩, 정적 자산·벤더 번들 서빙, REST API 및 탭당 단일 실시간 이벤트 스트림 중계(현재 `/api/events` SSE, 목표 `/api/stream` WebSocket — §3.3) |
 
 ---
 
@@ -45,7 +45,7 @@ NERV의 웹 콘솔은 채팅창이 아니라 **결정 수신함, 케이스 언�
 nerv/
 ├── cmd/
 │   ├── nerv/                    # CLI 엔트리포인트
-│   └── nerv-web/                # 로컬 웹 콘솔 BFF 데몬 (정적 서빙 + REST + SSE)
+│   └── nerv-web/                # 로컬 웹 콘솔 BFF 데몬 (정적 서빙 + REST + 실시간 이벤트 스트림)
 ├── clients/web/
 │   ├── server/                  # Go HTTP 핸들러, 캐시 헤더 정책, 로컬 vendor 번들(sayaya-ui.js, rxjs.js, fonts)
 │   └── ui/                      # Gradle 멀티모듈 (루트 build.gradle.kts 단일 레시피 구성)
@@ -54,7 +54,7 @@ nerv/
 │       ├── console.css          # MD3 시스템 토큰(--md-sys-*) 정의 정본
 │       ├── nerv-bridge/         # [라이브러리] window 전역 브리지 계약 + CONTRACTS.md 대응 JsType DTO
 │       ├── ui-components/       # [라이브러리] 공용 MD3 복합 위젯 (언덕 차트, ETA 배지, Zone 칩, Before/After 표)
-│       ├── shell-ui/            # [화면/셸] 상단 바, 서버 주도 메뉴 레일, URL 라우터, Frame 관리, 단일 SSE 소유자
+│       ├── shell-ui/            # [화면/셸] 상단 바, 서버 주도 메뉴 레일, URL 라우터, Frame 관리, 단일 실시간 스트림 소유자(`LiveEventHub`)
 │       ├── inbox-ui/            # [화면] 결정 수신함 (헌장 비준, 직군 배치, 좌우 대조 반출 마스킹, 배포 승인)
 │       ├── cases-ui/            # [화면] 진행 케이스 목록 + A3 케이스 시트 상세 (언덕 차트, Pact DAG, K/N 관문, 성적표)
 │       ├── issues-ui/           # [화면] 피드백 수렴(오염 배지 포함) 집계 및 이슈 추적 보드 (Feedback → Issue → Case 연결)
@@ -68,7 +68,7 @@ nerv/
 
 ```mermaid
 flowchart TB
-    SHELL["shell-ui<br/>(메뉴 레일 · 라우터 · FrameUpdater · 단일 SSE EventSource)"]
+    SHELL["shell-ui<br/>(메뉴 레일 · 라우터 · FrameUpdater · 단일 실시간 스트림 · LiveEventHub)"]
     INBOX["inbox-ui<br/>(결정 수신함)"]
     CASES["cases-ui<br/>(케이스 보드 · A3 상세)"]
     HUB["hub-ui<br/>(산출물 허브 · 계보)"]
@@ -100,7 +100,7 @@ flowchart TB
 
 ---
 
-## 3. 런타임 핵심 계약: `window` 브리지, `Frame` 마운트, 단일 SSE
+## 3. 런타임 핵심 계약: `window` 브리지, `Frame` 마운트, 통합 이벤트 스트림
 
 GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별도의 숨겨진 `0×0 <iframe>` 전역 스코프** 안에서 실행합니다. 따라서 한 모듈의 Java `static` 필드는 다른 모듈에서 절대 보이지 않으며(`null` 또는 별도 인스턴스), 교차 모듈 협력은 반드시 최상위 브라우저 창의 `window`(`domGlobal`) 프로퍼티를 거쳐야 합니다.
 
@@ -111,9 +111,11 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 | `window` 프로퍼티 키 | 생산자 (Owner) | 소비자 | 전달 페이로드 및 역할 |
 |---|---|---|---|
 | `__nerv_render` | 각 화면 모듈 `Application` | `shell-ui` (`FrameUpdater`) | `Render` 콜백(`Element -> Boolean`). 화면 루트 트리를 셸의 `#nerv-frame` 슬롯 안에 마운트/해제합니다. |
-| `__nerv_sse_cases` | `shell-ui` (`CaseStreamOwner`) | `cases-ui`, `inbox-ui` | 케이스 요약 목록 및 실시간 상태 전이(`case.state_changed`, `gate.passed`, `forecast.updated`) 스트림. |
-| `__nerv_sse_inbox` | `shell-ui` (`CaseStreamOwner`) | `shell-ui` 배지, `inbox-ui` | 미결 결정 카드 목록(`decision.requested`, `decision.resolved`) 및 긴급도 카운트. |
-| `__nerv_sse_agents` | `shell-ui` (`CaseStreamOwner`) | `shell-ui` 맥박 바, `seats-ui`, `inbox-ui` | 4대 대의원 실시간 가용 상태(`healthy`/`degraded`/`quota_exhausted`/`auth_expired`), 잔여 쿼터(`%`), 리셋 시각(`reset_at`). |
+| `__nerv_events` | `shell-ui` (`LiveEventHub`) | 전 화면 모듈 | 통합 이벤트 봉투(§3.3)의 `sayaya-rx` `Subject` 핸들. 화면 모듈은 `filter(type)`로 자기 관심 이벤트만 구독합니다(재생 없음 — 현재 상태는 아래 슬라이스가 보관). |
+| `__nerv_slice_cases` | `shell-ui` (`LiveEventHub`) | `cases-ui`, `agents-ui`, `inbox-ui` | 케이스 요약 슬라이스(`BehaviorSubject`). `case.opened`, `hill.moved`, `case.closed`, `cell.completed`, `gate.evaluated`, `pact.*` 이벤트를 케이스 단위로 접어(`scan`) 갱신합니다. |
+| `__nerv_slice_inbox` | `shell-ui` (`LiveEventHub`) | `shell-ui` 배지, `inbox-ui` | 미결 결정 카드 슬라이스. `decision.requested`, `decision.resolved`, `decision.inquired`로 카드 추가·소거·질의 스레드 추가를 반영하고, 스냅샷 토큰 재계산이 필요하면 해당 카드만 재조회합니다. |
+| `__nerv_slice_agents` | `shell-ui` (`LiveEventHub`) | `shell-ui` 맥박 바, `seats-ui`, `agents-ui` | 대의원 가용 상태 슬라이스. `delegate.status_changed`, `seat.provisioned`, `seat.delegate_switched`, `seat.retired`로 갱신합니다. |
+| `__nerv_stream_status` | `shell-ui` (`LiveEventHub`) | `shell-ui` 상태줄, 전 화면 모듈 | 연결 상태(`connecting`/`live`/`resyncing`/`offline`)와 구역별 마지막 적용 `seq`. `resyncing` 동안 화면은 기존 내용을 유지합니다. |
 | `__nerv_zone_context` | `shell-ui` (구역 전환기) | 전 화면 모듈 | 현재 열람 구역 모드(`secure` \| `open`)와 서버가 확인한 세션 열람 권한(`canReadSecure`). |
 | `__nerv_go` | `shell-ui` (`Router`) | 전 화면 모듈 | Clean URL 경로 이동(`go("/cases/CASE-18")`, `go("/inbox?focus=dec_20261128_002")`). |
 | `__nerv_labels` | `shell-ui` (`I18nStore`) | 전 화면 모듈 | 병합된 다국어/용어 사전 맵 재생. |
@@ -125,10 +127,74 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 2. **GWT 모듈 `rename-to` 이름과 DOM 요소 `id` 충돌 금지**:
    GWT는 숨겨진 실행용 `<iframe>`에 `<module rename-to="...">`와 동일한 `id`를 부여합니다. 따라서 모듈 `rename-to` 값(`shell`, `inbox`, `cases`, `hub`, `seats`, `demo`)을 HTML 컨테이너 `id`로 재사용하면 `getElementById`가 `<iframe>`을 집어 옵니다. 모든 화면 컨테이너는 `nerv-inbox-view`처럼 접두사가 붙은 고유 ID와 테스트 전용 CSS 클래스(`.nerv-inbox-card`, `.nerv-inbox-btn-approve`)를 사용합니다.
 
-### 3.3 단일 SSE 스트림 소유권과 서버 주도 메뉴 (`/api/menus`)
+### 3.3 통합 이벤트 스트림 (`handbook` 패턴, WebSocket + `sayaya-rx`)
 
-- **탭당 단일 `EventSource`**: HTTP/1.1 기준 브라우저의 호스트당 동시 연결 한도(6개)를 고갈시키지 않도록 `/api/events` SSE 연결은 오직 `shell-ui`만 엽니다. 화면 모듈은 `WindowHostEnv.hosted()`가 `true`이면 직접 SSE를 열지 않고 `__nerv_sse_*` 브리지를 구독합니다(단독 모듈 개발 모드인 `gwtDev`에서만 폴백 연결 허용).
-- **서버 주도 메뉴 공급 (`handbook` 원칙)**: 클라이언트가 임의로 가상 메뉴(Synthetic Menu)를 조합하지 않습니다. `shell-ui`는 초기 부트스트랩 시 Go BFF의 `GET /api/menus` 응답(현재 활성 구역과 초기 설정 상태에 따라 허용된 진입점·미결 건수 포함)을 받아 내비게이션 레일을 구성합니다.
+`handbook`의 `WorkspaceEventListener`처럼 **셸 하나가 서버 연결 하나를 소유하고, 타입이 붙은 도메인 이벤트를 받아 화면 모듈에 전파**합니다. 화면을 통째로 다시 조회하는 대신, 바뀐 카드·칸반 칸·격자 셀만 제자리에서 갱신하는 것이 목표입니다.
+
+#### 3.3.1 현재 구현과 목표의 차이
+
+| 항목 | 현재 구현 | 목표 (본 절의 설계) |
+|---|---|---|
+| 전송 | `GET /api/events` SSE, 클라이언트는 `fetch` 스트림으로 읽음(`X-Nerv-Token` 헤더) | `GET /api/stream` WebSocket, 탭당 1개 |
+| 감시 범위 | 전역 원장만 1초 주기로 조회. **케이스 원장(`hill.moved`, `gate.evaluated`, `decision.*`)은 감시하지 않음** | 전역 원장 + 케이스 원장 |
+| 메시지 | `ledger` 원문, `inbox.changed`, `state.changed` 신호 | 구역 투영을 거친 통합 이벤트 봉투(§3.3.3) |
+| 화면 반영 | 신호 수신 후 200ms 뒤 메뉴·현재 화면 전체 재조회(`silent refresh`) | `sayaya-rx` 슬라이스 스토어에서 해당 항목만 갱신 |
+| 외부 프로세스 변경 | CLI(`nerv decide`)·실행 엔진이 케이스 원장을 바꿔도 화면이 갱신되지 않음 | 원장 감시로 프로세스와 무관하게 반영 |
+
+`/api/events` SSE는 이행 기간 동안 유지하고, `/api/stream`이 브라우저 회귀를 통과하면 폐기합니다.
+
+#### 3.3.2 연결·인증 (WebSocket)
+
+- **티켓 인증**: 브라우저 `WebSocket`은 사용자 지정 헤더를 붙일 수 없으므로, 셸이 먼저 `POST /api/stream/ticket`(기존 `X-Nerv-Token` 인증)으로 **수명 30초·일회용 스트림 티켓**을 받고, 업그레이드 요청의 쿼리(`?ticket=`)로 제출합니다. 티켓은 발급 시점의 권한(관리자/열람자)과 구역에 묶이며, 열람자 티켓은 `open`으로 고정됩니다. 세션 토큰 자체는 URL에 싣지 않습니다.
+- **업그레이드 검사**: 기존 `/api/*`와 같은 `Host` 허용목록에 더해, 업그레이드 요청의 `Origin`이 동일 출처가 아니면 거부합니다(교차 사이트 WebSocket 하이재킹 방지).
+- **단방향 원칙**: 스트림은 서버 → 브라우저 통지 전용입니다. 결정 해소·질의 같은 상태 변경은 계속 REST(`POST /api/decisions/*`)로만 하며, 클라이언트가 보내는 프레임은 `resume`·`pong`·`zone` 전환 요청뿐입니다.
+- **연결 관리**: 서버는 25초마다 `ping`을 보내고 응답이 없으면 끊습니다. 연결 수 상한(기본 16)과 탭당 1개 원칙은 SSE 때와 같습니다. 끊기면 셸이 지수 백오프(1s→15s)로 재연결합니다.
+
+#### 3.3.3 통합 이벤트 봉투
+
+```json
+{"stream": "case:CASE-18", "seq": 42, "type": "hill.moved", "zone": "secure", "case_id": "CASE-18", "ts": "2026-11-28T17:10:00+09:00", "data": {"from": "cell_running", "to": "gate_checking"}}
+```
+
+- `type`은 **원장 이벤트 이름을 그대로** 씁니다([CONTRACTS.md](CONTRACTS.md) §1.1·§1.2). 별도의 화면용 이름을 만들지 않습니다.
+- `stream`·`seq`는 원장 스트림(`global:secure`, `global:open`, `case:<id>`)과 그 안의 단조 증가 번호입니다.
+- `data`는 **구역 투영 후의 요약**입니다. 원장 원문을 그대로 내보내지 않으며, `pact.drafted`의 Pact 본문, `decision.inquired`의 답변 전문처럼 큰 필드는 빼고 화면이 해당 항목만 재조회할 수 있는 키(`case_id`, `decision_id`, `task_id`)를 담습니다.
+- **구역 규칙**: `secure` 구독자는 모든 스트림을, `open` 구독자는 `global:open`과 `zone=open` 케이스 스트림만 받습니다. `open` 케이스 안에서도 `ZoneVisibility=open`이 아닌 결정 노드와 `declassify` 카드 이벤트는 보내지 않습니다(REST의 `projectPactForZone`과 같은 규칙).
+
+#### 3.3.4 재연결과 누락 방지
+
+- 셸은 스트림별 마지막 적용 `seq`를 기억하고, 재연결 직후 `{"op":"resume","after":{"case:CASE-18":42,...}}`를 보냅니다. 서버는 그 이후 이벤트를 재전송한 뒤 실시간 이벤트를 이어 붙입니다.
+- 재전송 범위가 서버 보존 한도를 넘거나 구역이 바뀌면 서버는 `{"type":"stream.resync","stream":...}`을 보내고, 셸은 **해당 슬라이스만** REST로 스냅샷을 다시 받습니다(화면 전체 재조회 금지).
+- 같은 `(stream, seq)`는 한 번만 적용합니다(중복 재전송 무해).
+
+#### 3.3.5 `sayaya-rx` 처리 파이프라인
+
+```mermaid
+flowchart LR
+  WS["WebSocket 프레임"] --> HUB["LiveEventHub Subject"]
+  HUB --> DEDUP["(stream, seq) 중복 제거"]
+  DEDUP --> CASES["cases 슬라이스 BehaviorSubject"]
+  DEDUP --> INBOX["inbox 슬라이스 BehaviorSubject"]
+  DEDUP --> AGENTS["agents 슬라이스 BehaviorSubject"]
+  CASES --> VIEW["화면 모듈: 바뀐 항목만 제자리 갱신"]
+  INBOX --> VIEW
+  AGENTS --> VIEW
+```
+
+- **허브**: 셸의 `LiveEventHub`가 프레임을 파싱해 `Subject<NervEvent>`로 발행하고 `share()`로 공유합니다. `handbook`처럼 `window` 브리지(`__nerv_events`)로 다른 GWT 모듈에 넘깁니다.
+- **슬라이스**: 각 슬라이스는 `filter(type)` → `scan`(키별 접기) → `distinctUntilChanged`로 만든 `BehaviorSubject`입니다. 늦게 로드된 화면 모듈도 구독 즉시 현재 값을 받습니다.
+- **고빈도 묶음**: 같은 케이스의 `cell.completed`·`gate.evaluated`가 몰리면 `auditTime(100)`(약 한 프레임)으로 묶어 한 번만 그립니다. 배지 숫자는 `bufferTime`으로 모아 깜빡임을 막습니다.
+- **제자리 갱신**: 화면 모듈은 `data-case-id`·`data-decision-id`로 해당 DOM 노드만 교체합니다. 사용자가 보고 있는 결정 카드가 바뀌면 확인 대화상자를 닫고 "내용이 바뀌었습니다"를 표시합니다(스냅샷 토큰 규칙 유지).
+- **연결 상태**: `__nerv_stream_status`를 상태줄에 표시하고, `resyncing`·`offline` 동안 기존 화면을 지우지 않습니다.
+
+#### 3.3.6 데모와 검증
+
+- **정적 데모**(`demo-mock.js`): 가짜 `WebSocket`을 제공하고, 몇 초마다 가짜 케이스가 단계를 넘어가거나 관문을 통과하는 **시뮬레이터**로 실시간 관제를 보여 줍니다. 사용자 결정도 같은 봉투로 발행합니다.
+- **브라우저 회귀**(`console.cjs`): (1) CLI가 다른 프로세스에서 케이스 원장을 바꾸면 새로고침 없이 해당 카드가 바뀐다, (2) `open` 열람자는 `secure` 케이스 이벤트를 받지 않는다, (3) 서버 재시작 후 `resume`으로 누락 없이 이어진다, (4) 잘못된 `Origin`·만료 티켓은 업그레이드가 거부된다.
+
+#### 3.3.7 서버 주도 메뉴 (`/api/menus`)
+
+- 클라이언트가 임의로 가상 메뉴(Synthetic Menu)를 조합하지 않습니다. `shell-ui`는 초기 부트스트랩 시 Go BFF의 `GET /api/menus` 응답(현재 활성 구역과 초기 설정 상태에 따라 허용된 진입점·미결 건수 포함)을 받아 내비게이션 레일을 구성하고, 이후 미결 건수 배지는 `inbox` 슬라이스로 갱신합니다.
 
 ---
 
@@ -147,7 +213,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 
 내부 설계 은유(`오르막`/`내리막`/`정점`, 종 모양 곡선)를 제거하고 **`접수 · 원인 분석` → `계획 수립` → `승인 대기` → `격리 실행 · 검증` → `통합 · 완료`** 직선형 단계 파이프라인으로 표시합니다.
 - **전체 케이스 진행 단계 파이프라인 (`stagePipeline`)**: 5개 실무 단계별로 현재 머물러 있는 케이스 건수와 클릭 가능한 케이스 칩(지연·차단 경보 강조)을 가로 흐름으로 보여주며, 개별 카드에는 5단계 진행 스텝 바(`stageStepper`)를 표시합니다.
-- **무깜빡임 실시간 SSE 동기화 및 깊이·관계 전환 애니메이션**: `/api/events` SSE 증분 수신 시 화면을 지우지 않고 백그라운드 조회 후 단일 프레임에 무깜빡임 교체(`silent refresh`)합니다. 반면 사용자 탐색 시에는 좌측 레일 동위 이동(`lateral-next`/`lateral-prev`)과 상위 목록 ↔ 상세 드릴다운(`depth-down`/`depth-up`, View Transitions API 및 계층 브레드크럼 연동)을 구분해 무엇이 어떤 깊이로 전환되는지 시각적으로 전달합니다.
+- **무깜빡임 실시간 반영 및 깊이·관계 전환 애니메이션**: 현재는 `/api/events` SSE 신호 수신 시 화면을 지우지 않고 백그라운드 조회 후 단일 프레임에 교체(`silent refresh`)하며, 목표 설계(§3.3)에서는 통합 이벤트로 바뀐 카드·칸반 칸·격자 셀만 제자리 갱신합니다. 반면 사용자 탐색 시에는 좌측 레일 동위 이동(`lateral-next`/`lateral-prev`)과 상위 목록 ↔ 상세 드릴다운(`depth-down`/`depth-up`, View Transitions API 및 계층 브레드크럼 연동)을 구분해 무엇이 어떤 깊이로 전환되는지 시각적으로 전달합니다.
 - **스쿼드(케이스 레일) × 팀(직군 좌석·하네스) 2차원 배정 격자 (`SquadMatrix`)**: `/agents` 주 관제 화면과 `/cases` 상황판에 공통 제공됩니다. 행은 목적 스쿼드(`Case` 레일), 열은 상설 직군 좌석(`Seat · 배정 하네스 · 가동 상태`)이며 교차 셀에 담당 태스크(`t1_...`), 상태(`실행 중`·`통과`·`승인 잠금`·`대기`), 교차 검증 영수증을 표시해 특정 에이전트의 다중 케이스 부하와 병목 지점을 동시에 파악합니다 (`open` 열람 시 `secure` 좌석·케이스·태스크 비노출).
 - **단계별 칸반 보드 및 케이스 상세 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하고, 케이스 상세(`/cases/<id>`)에서는 `Pact` 태스크·결정 의존성 방향 그래프(`FlowGraph`)와 태스크 실행 칸반 보드를 함께 렌더링합니다.
 
@@ -188,4 +254,4 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 
 ### 6.2 JsInterop 및 테스트 작성 규칙
 - **JsInterop 제약 준수**: `@JsType(isNative = true)` DTO 클래스는 어떠한 부모 클래스나 인터페이스(`java.io.Serializable` 포함)도 상속·구현하지 않으며, `@JsOverlay` 메서드 안에서 재귀 호출이 필요하면 별도 `static` 헬퍼로 위임합니다.
-- **구체적 셀렉터 및 양방향 검증**: 모든 조작 요소에는 고유 CSS 클래스(예: `.nerv-seat-prune-btn`) 또는 `data-case-id` 속성을 부여합니다(`:first-child` 의존 금지). 각 화면 모듈의 `GwtTestSpec`은 단순 존재 확인(`shouldNotBeNull`)에 그치지 않고 **결정 승인 클릭 → 요청 페이로드 검증 → SSE 상태 반영 후 카드 소거/배지 감소**까지 데스크톱(`1280×800`)과 모바일(`390×844`) 두 뷰포트에서 검증합니다.
+- **구체적 셀렉터 및 양방향 검증**: 모든 조작 요소에는 고유 CSS 클래스(예: `.nerv-seat-prune-btn`) 또는 `data-case-id` 속성을 부여합니다(`:first-child` 의존 금지). 각 화면 모듈의 `GwtTestSpec`은 단순 존재 확인(`shouldNotBeNull`)에 그치지 않고 **결정 승인 클릭 → 요청 페이로드 검증 → 실시간 이벤트 반영 후 카드 소거/배지 감소**까지 데스크톱(`1280×800`)과 모바일(`390×844`) 두 뷰포트에서 검증합니다.
