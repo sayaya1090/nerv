@@ -37,7 +37,43 @@
       }
     }
     for (const sel of document.querySelectorAll(".lang-select")) sel.value = lang;
+    renderThemeToggles();
   }
+  // Theme (handbook ThemeToggle pattern): <html color-theme="light|dark"> + localStorage nerv.theme.
+  // Without a saved choice the attribute stays unset and CSS follows prefers-color-scheme.
+  const ICON_SUN = "M12,7c-2.76,0-5,2.24-5,5s2.24,5,5,5 5-2.24,5-5-2.24-5-5-5zM2,13H4V11H2Zm18,0h2V11H20ZM11,2V4h2V2Zm0,18v2h2V20ZM5.99,4.58 4.58,5.99 6.34,7.76 7.76,6.34ZM18.36,17.64l-1.41,1.41 1.76,1.77 1.41-1.41ZM18.36,6.34l1.77-1.76-1.41-1.41-1.76,1.77ZM6.34,17.64l-1.76,1.77 1.41,1.41 1.76-1.77Z";
+  const ICON_MOON = "M12,3c-4.97,0-9,4.03-9,9s4.03,9,9,9 9-4.03,9-9c0-.46-.04-.92-.1-1.36-.98,1.37-2.58,2.26-4.4,2.26-2.98,0-5.4-2.42-5.4-5.4 0-1.82,.89-3.42,2.26-4.4-.44-.06-.9-.1-1.36-.1Z";
+  const systemDark = () => Boolean(window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+  function effectiveTheme() {
+    const attr = document.documentElement.getAttribute("color-theme");
+    return attr === "light" || attr === "dark" ? attr : (systemDark() ? "dark" : "light");
+  }
+  function renderThemeToggles() {
+    const dark = effectiveTheme() === "dark";
+    const label = dark ? t("theme.switch_to_light","라이트 테마로 전환") : t("theme.switch_to_dark","다크 테마로 전환");
+    for (const btn of document.querySelectorAll(".theme-toggle")) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+      svg.setAttribute("viewBox","0 0 24 24"); svg.setAttribute("aria-hidden","true");
+      const path = document.createElementNS("http://www.w3.org/2000/svg","path");
+      path.setAttribute("d", dark ? ICON_SUN : ICON_MOON); svg.append(path);
+      btn.replaceChildren(svg);
+      btn.setAttribute("aria-label",label); btn.title = label; btn.dataset.mode = dark ? "dark" : "light";
+    }
+  }
+  function applySavedTheme() {
+    let saved = null;
+    try { saved = localStorage.getItem("nerv.theme"); } catch { /* storage blocked */ }
+    if (saved === "light" || saved === "dark") document.documentElement.setAttribute("color-theme", saved);
+    else document.documentElement.removeAttribute("color-theme");
+  }
+  function toggleTheme() {
+    const next = effectiveTheme() === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("color-theme", next);
+    try { localStorage.setItem("nerv.theme", next); } catch { /* storage blocked */ }
+    renderThemeToggles();
+  }
+  applySavedTheme();
+
   async function loadLabels(next) {
     let pack = {};
     try {
@@ -495,6 +531,8 @@
   async function start() {
     await loadLabels(pickLang());
     for (const sel of document.querySelectorAll(".lang-select")) sel.addEventListener("change",()=>setLang(sel.value));
+    for (const btn of document.querySelectorAll(".theme-toggle")) btn.addEventListener("click",toggleTheme);
+    window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change",renderThemeToggles);
     $("connect").disabled=false;
     $("login-form").addEventListener("submit",async e=>{
       e.preventDefault();

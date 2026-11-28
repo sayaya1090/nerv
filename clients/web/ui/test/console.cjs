@@ -285,7 +285,34 @@ async function run() {
     await english.getByText('단계별 케이스 진행 파이프라인',{exact:true}).waitFor();
     assert.equal(await english.evaluate(()=>localStorage.getItem('nerv.lang')),'ko');
     assert.equal(await english.evaluate(()=>document.documentElement.lang),'ko');
-    console.log('PASS · i18n ko/en + language switch, sayaya-ui controls, decision, realtime websocket (CLI→screen, open isolation), cross-tab refresh, six menus, deep link, zone isolation, mobile, logout');
+    // Theme (handbook color-theme pattern): OS light without a saved choice → NERV light palette; the sayaya-ui toggle
+    // switches to dark, persists across reload; every text/accent token keeps WCAG AA contrast in both themes.
+    const themed=await login(tokens.secure_token,'/cases',page=>page.emulateMedia({colorScheme:'light'}));
+    const themeState=()=>themed.evaluate(()=>{
+      const cs=getComputedStyle(document.documentElement), v=k=>cs.getPropertyValue(k).trim();
+      const lum=h=>{const n=h.replace('#','');const c=[0,2,4].map(i=>parseInt(n.slice(i,i+2),16)/255).map(x=>x<=0.03928?x/12.92:((x+0.055)/1.055)**2.4);return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2];};
+      const ratio=(a,b)=>{const[x,y]=[lum(v(a)),lum(v(b))].sort((p,q)=>q-p);return Math.round((x+0.05)/(y+0.05)*100)/100;};
+      const pairs=[['--md-sys-color-on-surface','--md-sys-color-surface'],['--md-sys-color-on-surface-variant','--md-sys-color-surface-container-low'],
+        ['--nerv-orange','--md-sys-color-surface-container-low'],['--nerv-red','--md-sys-color-surface-container-low'],['--nerv-green','--md-sys-color-surface-container-low'],
+        ['--nerv-amber','--md-sys-color-surface-container-low'],['--md-sys-color-on-primary','--md-sys-color-primary'],['--nerv-black','--nerv-orange']];
+      return {attr:document.documentElement.getAttribute('color-theme'), surface:v('--md-sys-color-surface'), mode:document.querySelector('#theme').dataset.mode,
+        low:pairs.map(([a,b])=>[a,b,ratio(a,b)]).filter(r=>r[2]<4.5)};
+    });
+    let ts=await themeState();
+    assert.deepEqual([ts.attr,ts.surface,ts.mode],[null,'#f6f2ea','light'],'OS light without saved choice: '+JSON.stringify(ts));
+    assert.deepEqual(ts.low,[],'light theme contrast below 4.5:1');
+    assert.deepEqual(await themed.locator('#theme').evaluate(el=>[el.ariaLabel,el.title]),['다크 테마로 전환','다크 테마로 전환']);
+    await themed.locator('#workspace').getByRole('button',{name:'다크 테마로 전환'}).waitFor();
+    await themed.locator('#theme').click();
+    ts=await themeState();
+    assert.deepEqual([ts.attr,ts.surface,ts.mode],['dark','#07090b','dark']);
+    assert.deepEqual(ts.low,[],'dark theme contrast below 4.5:1');
+    assert.equal(await themed.evaluate(()=>localStorage.getItem('nerv.theme')),'dark');
+    await themed.reload(); await themed.locator('#theme-login').waitFor();
+    ts=await themeState();
+    assert.deepEqual([ts.attr,ts.surface],['dark','#07090b'],'saved theme must survive reload over OS light');
+    assert.deepEqual(await themed.locator('#theme-login').evaluate(el=>[el.ariaLabel,el.title]),['라이트 테마로 전환','라이트 테마로 전환']);
+    console.log('PASS · dark/light theme toggle + persistence + AA contrast, i18n ko/en + language switch, sayaya-ui controls, decision, realtime websocket (CLI→screen, open isolation), cross-tab refresh, six menus, deep link, zone isolation, mobile, logout');
   } finally {
     if (browser) await browser.close();
     if (server && server.exitCode===null && !server.signalCode) {const stopped=once(server,'exit');server.kill();await stopped;}

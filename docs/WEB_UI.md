@@ -221,6 +221,15 @@ flowchart LR
 
 표·SVG 흐름도·접이식 근거(`details`)처럼 sayaya-ui에 대응 컴포넌트가 없는 요소만 기본 HTML로 남깁니다. 폼 값은 `View.fieldValue`/`setFieldValue`로 읽고 씁니다.
 
+
+### 3.6 다크/라이트 테마 — `handbook` color-theme 방식
+
+- **상태**: `<html color-theme="light|dark">`. 사용자가 고른 값은 `localStorage nerv.theme`에 저장하고, 저장된 값이 없으면 속성을 비워 CSS가 OS의 `prefers-color-scheme`를 따릅니다.
+- **팔레트**: 기본 NERV 관제실 레이어는 다크(검정·주황)입니다. 라이트는 같은 장식(각진 패널·해저드 줄무늬·주황 모서리)을 유지한 채 종이색 배경(`#f6f2ea`)과 진한 강조색(주황 `#b34700`, 적 `#c4161c`, 녹 `#1e7a43`, 황 `#8a5a00`)을 씁니다. `console.css` 끝의 "NERV 라이트 테마" 블록이 `:root[color-theme="light"]`와 `@media (prefers-color-scheme: light) { :root:not([color-theme]) }`에 같은 토큰을 적용합니다.
+- **대비**: 두 테마 모두 본문·보조 텍스트·강조색(주황·적·녹·황)·주 버튼 글자가 WCAG AA 4.5:1 이상이며, 브라우저 회귀가 이를 계산해 확인합니다.
+- **전환 UI**: 로그인 화면과 툴바의 sayaya-ui `md-icon-button.theme-toggle`(해/달 SVG). 접근성 이름은 다음 모드 안내(`theme.switch_to_dark` / `theme.switch_to_light`, ko/en)이며 언어를 바꾸면 함께 갱신됩니다.
+- **범위 밖**: 데모 전용 상단 배너(`demo.css`)는 "가짜 데이터" 경고라 테마와 무관하게 어두운 띠로 둡니다.
+
 ---
 
 ## 4. 화면별 상세 설계 및 보안 구역(`Zone`) 반영
