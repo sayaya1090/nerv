@@ -22,6 +22,8 @@ import (
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/dossier"
+	"github.com/sayaya1090/nerv/internal/core/forecast"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -339,6 +341,18 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	type taskGateSummary struct {
+		TaskID            string `json:"task_id"`
+		Passed            bool   `json:"passed"`
+		ProducerDelegate  string `json:"producer_delegate,omitempty"`
+		VerifierDelegate  string `json:"verifier_delegate,omitempty"`
+		SameModelVerified bool   `json:"same_model_verified,omitempty"`
+	}
+	type caseView struct {
+		*caseflow.Case
+		Forecast  forecast.View     `json:"forecast"`
+		GateTasks []taskGateSummary `json:"gate_tasks,omitempty"`
+	}
 	var cases []any
 	for _, id := range ids {
 		c, err := s.svc.LoadCase(r.Context(), id)
@@ -349,13 +363,47 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if z == zone.Open {
-			for id, decision := range c.Decisions {
+			for decID, decision := range c.Decisions {
 				if decision.Kind == caseflow.KindDeclassify {
-					delete(c.Decisions, id)
+					delete(c.Decisions, decID)
 				}
 			}
 		}
-		cases = append(cases, c)
+		fv := forecast.Compute(c, nil, nil, nil, nil, 1)
+		var gateTasks []taskGateSummary
+		if evs, rErr := s.store.ReadCase(r.Context(), id, 0); rErr == nil {
+			byTask := make(map[string]taskGateSummary)
+			var taskOrder []string
+			for _, ev := range evs {
+				if ev.Type != ledger.GateEvaluated {
+					continue
+				}
+				var gp struct {
+					Scope             string `json:"scope"`
+					TaskID            string `json:"task_id"`
+					Passed            bool   `json:"passed"`
+					ProducerDelegate  string `json:"producer_delegate"`
+					VerifierDelegate  string `json:"verifier_delegate"`
+					SameModelVerified bool   `json:"same_model_verified"`
+				}
+				if json.Unmarshal(ev.Data, &gp) == nil && gp.Scope == "task" && gp.TaskID != "" {
+					if _, seen := byTask[gp.TaskID]; !seen {
+						taskOrder = append(taskOrder, gp.TaskID)
+					}
+					byTask[gp.TaskID] = taskGateSummary{
+						TaskID:            gp.TaskID,
+						Passed:            gp.Passed,
+						ProducerDelegate:  gp.ProducerDelegate,
+						VerifierDelegate:  gp.VerifierDelegate,
+						SameModelVerified: gp.SameModelVerified,
+					}
+				}
+			}
+			for _, tid := range taskOrder {
+				gateTasks = append(gateTasks, byTask[tid])
+			}
+		}
+		cases = append(cases, caseView{Case: c, Forecast: fv, GateTasks: gateTasks})
 	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "cases": cases})
 }
@@ -391,6 +439,16 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 	out := make([]hubItem, 0, len(list))
 	for _, rec := range list {
 		key := fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version)
+		if rec.Content == "" {
+			if bodyBytes, _, cErr := s.svc.Artifacts().ReadContent(r.Context(), readerZone, key); cErr == nil && len(bodyBytes) > 0 {
+				const maxPreviewBytes = 8192
+				if len(bodyBytes) > maxPreviewBytes {
+					rec.Content = string(bodyBytes[:maxPreviewBytes]) + "\n… (생략)"
+				} else {
+					rec.Content = string(bodyBytes)
+				}
+			}
+		}
 		out = append(out, hubItem{ArtifactRecord: rec, Tainted: tainted[key]})
 	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": readerZone, "artifacts": out})
@@ -406,7 +464,23 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "seats": seats})
+	type dossierView struct {
+		*dossier.RoleDossier
+		ActiveTokens int `json:"active_tokens"`
+	}
+	dossiers := make(map[string]dossierView)
+	if s.svc.Dossiers() != nil {
+		for seatID, st := range seats {
+			if z == zone.Open && st.Zone != zone.Open {
+				continue
+			}
+			if dos, dErr := s.svc.Dossiers().LoadDossier(r.Context(), seatID, st.Zone); dErr == nil && dos != nil {
+				rb := dos.Recall("")
+				dossiers[seatID] = dossierView{RoleDossier: dos, ActiveTokens: rb.TokensUsed}
+			}
+		}
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "seats": seats, "dossiers": dossiers})
 }
 
 func (s *Server) handlePruneDossier(w http.ResponseWriter, r *http.Request) {

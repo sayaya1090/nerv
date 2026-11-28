@@ -11,4 +11,5 @@ public final class Host {
     public static native void start();
     public static native void go(String path);
     public static native void resolve(String caseId, String decisionId, String option, String label, String snapshot);
+    public static native void prune(String seatId, String seatZone, String entryId, String label);
 }

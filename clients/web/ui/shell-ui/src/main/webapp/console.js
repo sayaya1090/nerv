@@ -25,7 +25,18 @@
   function clearPage() {
     page++;
     $("nerv-view").replaceChildren();
+    $("notice").removeAttribute("data-error");
     $("notice").textContent = "";
+  }
+  function closeConfirm() {
+    const dlg = $("confirm");
+    if (dlg.open) dlg.close();
+  }
+  function openConfirm() {
+    const dlg = $("confirm");
+    if (typeof dlg.show === "function") dlg.show();
+    else if (typeof dlg.showModal === "function") dlg.showModal();
+    else dlg.open = true;
   }
   function endSession(message = "") {
     epoch++;
@@ -35,7 +46,7 @@
     clearTimeout(refreshTimer); refreshTimer=undefined;
     clearPage();
     pending = null;
-    if ($("confirm").open) $("confirm").close();
+    closeConfirm();
     document.querySelector("nav").replaceChildren();
     $("workspace").hidden = true; $("login").hidden = false;
     $("token").value = ""; $("login-error").textContent = message;
@@ -43,7 +54,7 @@
   }
   function fail(err) {
     if (err.status === 401) endSession("세션이 만료됐습니다. 토큰을 다시 입력하세요.");
-    else $("notice").textContent = err.message;
+    else { $("notice").setAttribute("data-error","true"); $("notice").textContent = err.message; }
   }
   function menuPath() {
     return menus.find(m => m.path === location.pathname ||
@@ -164,7 +175,7 @@
   async function enter(selected) {
     const current=++epoch, prevZone=zone, prevMenus=menus;
     zone=""; menus=[]; $("refresh").disabled=true;
-    pending=null; if ($("confirm").open) $("confirm").close();
+    pending=null; closeConfirm();
     streamState(false);
     connection?.abort(); clearTimeout(refreshTimer); refreshTimer=undefined;
     clearPage(); document.querySelector("nav").replaceChildren();
@@ -192,23 +203,34 @@
 
   function resolve(caseId,decisionId,option,label,snapshot) {
     if (submitting || pending || !manager || zone!=="secure") return;
-    pending={case_id:caseId, decision_id:decisionId, option, snapshot_token:snapshot};
+    pending={kind:"decision", body:{case_id:caseId, decision_id:decisionId, option, snapshot_token:snapshot, evidence_viewed:true}};
     $("confirm-body").textContent=caseId+" · "+decisionId+"\n"+label;
-    $("confirm").showModal();
+    openConfirm();
+  }
+  function prune(seatId,seatZone,entryId,label) {
+    if (submitting || pending || !manager) return;
+    pending={kind:"prune", seatId, seatZone:seatZone||zone, entryId};
+    $("confirm-body").textContent=seatId+" · "+entryId+"\n직무 보관함 항목을 삭제합니다: "+label;
+    openConfirm();
   }
   async function submitDecision() {
     if (!pending || submitting) return;
-    const body=JSON.stringify(pending), current=epoch;
+    const action=pending, current=epoch;
     submitting=true; $("apply").disabled=true;
     try {
-      const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body});
-      if (current===epoch) {await refresh(); if(current===epoch) $("notice").textContent=result.published?"공개본을 open 허브에 게시했습니다.":"결정을 기록했습니다.";}
+      if (action.kind==="prune") {
+        await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
+        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent="직무 보관함 항목을 삭제했습니다 ("+action.entryId+").";}}
+      } else {
+        const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
+        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent=result.published?"공개본을 open 허브에 게시했습니다.":"결정을 기록했습니다.";}}
+      }
     } catch(err) {
-      if (current===epoch && err.status===409) {await refresh(); if(current===epoch) $("notice").textContent="수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요.";}
+      if (current===epoch && err.status===409) {await refresh(); if(current===epoch) {$("notice").setAttribute("data-error","true"); $("notice").textContent="수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요.";}}
       else if(current===epoch) fail(err);
     } finally {
       submitting=false; $("apply").disabled=false; pending=null;
-      if ($("confirm").open) $("confirm").close();
+      closeConfirm();
     }
   }
   function start() {
@@ -223,10 +245,10 @@
     $("zone").onchange=()=>enter($("zone").value);
     $("logout").onclick=()=>endSession();
     $("refresh").onclick=refresh;
-    $("cancel").onclick=()=>$("confirm").close();
+    $("cancel").onclick=()=>closeConfirm();
     $("confirm").addEventListener("close",()=>{pending=null;});
     $("apply").onclick=submitDecision;
     window.addEventListener("popstate",()=>{if(token)render();});
   }
-  window.NervConsole=Object.freeze({register,start,go,resolve});
+  window.NervConsole=Object.freeze({register,start,go,resolve,prune});
 })();

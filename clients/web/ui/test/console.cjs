@@ -23,7 +23,20 @@ async function run() {
     appendFileSync(join(ledgerDir,'global.jsonl'),JSON.stringify({
       schema_version:1,seq:1,stream:'global',type:'artifact.published',zone:'secure',
       data:{artifact_uri:'test/sample',version:1,sha256:hash('원본'),origin_zone:'secure',title:'Sample'}
+    })+'\n'+JSON.stringify({
+      schema_version:1,seq:2,stream:'global',type:'seat.provisioned',zone:'secure',
+      data:{seat_id:'orders-api',archetype_id:'backend-dev',zone:'secure',delegate:'codex',endpoint_profile:'local-ollama',allowed_namespaces:['services/orders/**']}
     })+'\n');
+    const dossierDir=join(state,'dossiers','secure');
+    mkdirSync(dossierDir,{recursive:true});
+    writeFileSync(join(dossierDir,'orders-api.json'),JSON.stringify({
+      revision:1,seat_id:'orders-api',archetype_id:'backend-dev',zone:'secure',dream_revision:2,
+      budgets:{max_active_tokens:4096,max_item_tokens:256,max_episodic_buffer:16,dream_trigger_episodes:5,stale_case_window:10},
+      maturity:{completed_cases:4,verified_artifacts:3},
+      standing_corrections:[],
+      semantic_principles:[{id:'prin_orders_1',source_zone:'secure',claim:'배치 조회 우선 적용',applies_when:'patch_small',evidence_cases:['CASE-1','CASE-2']}],
+      episodic_buffer:[]
+    }));
     execFileSync(cli,['declass','-case','CASE-UI','-id','dec_ui','-src','test/sample@v1','-summary','공개 요약'],{env});
     const port=process.env.NERV_UI_TEST_PORT || '18493', url='http://127.0.0.1:'+port;
     server=spawn(web,['-addr','127.0.0.1:'+port,'-static',join(repo,'clients/web/ui/build/console')],{env,stdio:['ignore','pipe','inherit']});
@@ -62,9 +75,36 @@ async function run() {
     await manager.locator('#apply').click();
     await observer.getByText('대기 중인 결정이 없습니다.').waitFor();
     await manager.locator('nav [href="/cases"]').click();
+    await manager.locator('svg.hill-chart circle.hill-pin').first().waitFor();
     await manager.getByText('상세 보기',{exact:true}).click();
     await manager.getByText('증거 확보',{exact:true}).waitFor();
     assert.match(manager.url(),/\/cases\/CASE-UI$/);
+
+    // Verify M3 tokens, shape scale (zero off-scale 5px/7px/14px radii), and dark mode support!
+    const m3Audit = await manager.evaluate(() => {
+      const rootStyle = getComputedStyle(document.documentElement);
+      const badRadii = [];
+      for (const el of document.querySelectorAll('*')) {
+        const br = getComputedStyle(el).borderTopLeftRadius;
+        if (['5px', '7px', '14px', '2px', '3px', '6px'].includes(br)) badRadii.push(el.tagName + ':' + br);
+      }
+      return {
+        surfaceContainerLow: rootStyle.getPropertyValue('--md-sys-color-surface-container-low').trim(),
+        typescaleBodyFont: rootStyle.getPropertyValue('--md-sys-typescale-body-medium-font').trim(),
+        badRadii
+      };
+    });
+    assert(m3Audit.surfaceContainerLow !== '', 'missing M3 surface-container-low role');
+    assert(m3Audit.typescaleBodyFont !== '', 'missing M3 typescale font role');
+    assert.deepEqual(m3Audit.badRadii, []);
+
+    // Verify seats-ui Role Dossier display & interactive Prune deletion!
+    await manager.locator('nav [href="/seats"]').click();
+    await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor();
+    await manager.getByText('원칙 삭제',{exact:true}).click();
+    await manager.locator('#apply').click();
+    await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor({state:'detached'});
+
     for (const route of ['hub','seats','releases','agents']) {
       await manager.locator('nav [href="/'+route+'"]').click();
       await manager.locator('#nerv-view .empty, #nerv-view article').first().waitFor();
@@ -81,8 +121,15 @@ async function run() {
     releaseMenu();
     await manager.locator('nav [href="/hub"]').click();
     await manager.getByText(hash('공개 요약'),{exact:true}).waitFor();
+    await manager.locator('details.doc-reader summary').click();
+    await manager.locator('details.doc-reader pre').getByText('공개 요약',{exact:true}).waitFor();
     assert.equal(readFileSync(join(state,'hub/open/test/sample.public/v1/deliverable.md'),'utf8'),'공개 요약');
     await manager.locator('nav [href="/inbox"]').waitFor({state:'detached'});
+
+    // Verify dark mode media query updates M3 surface tokens cleanly with zero errors!
+    await manager.emulateMedia({colorScheme:'dark'});
+    const darkSurface = await manager.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--md-sys-color-surface').trim());
+    assert.equal(darkSurface, '#0f1512');
     const viewer=await login(tokens.open_token,'/cases/CASE-UI');
     await viewer.getByText('이 구역에서 해당 항목을 찾을 수 없습니다.').waitFor();
     assert.equal(await viewer.locator('#zone').isDisabled(),true);
