@@ -77,6 +77,9 @@ async function run() {
     assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');
     await manager.getByText('증거 확보', {exact: true}).waitFor();
     await manager.locator('svg.flow-svg.dag-graph .flow-node').first().waitFor();
+    { const gs=await manager.evaluate(()=>(()=>{const gs=[...document.querySelectorAll('svg.flow-svg')].map(svg=>({cls:svg.getAttribute('class'),vb:svg.viewBox.baseVal.width,w:Math.round(svg.getBoundingClientRect().width),box:Math.round(svg.parentElement.clientWidth)}));return gs;})());
+      assert(gs.some(g=>g.vb<g.box-40),'case dag: need a graph narrower than its panel to test upscaling: '+JSON.stringify(gs));
+      assert(gs.every(g=>g.w<=g.vb+1),'case dag: flow graph upscaled beyond its drawn size: '+JSON.stringify(gs)); }
     assert.equal(await manager.locator('.task-board .lane').count(), 4);
     assert.match(new URL(manager.url()).pathname, at('/cases/CASE-11'));
 

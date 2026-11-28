@@ -162,6 +162,9 @@ public final class FlowGraph {
         Element svg = DomGlobal.document.createElementNS(SVG_NS, "svg");
         svg.setAttribute("class", "flow-svg " + (svgClass == null ? "" : svgClass));
         svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+        // Intrinsic size = drawn size, so wide desktop panels never upscale the graph (CSS caps it at 100%).
+        svg.setAttribute("width", String.valueOf(width));
+        svg.setAttribute("height", String.valueOf(height));
         svg.setAttribute("role", "img");
         svg.setAttribute("aria-label", heading);
         svg.setAttribute("style", "min-width:" + Math.min(width, 680) + "px");
