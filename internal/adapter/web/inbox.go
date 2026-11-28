@@ -24,6 +24,9 @@ func (s *Server) reviewInbox(ctx context.Context) ([]caseflow.DecisionItem, erro
 			if !card.Resolved || card.Declassify == nil || !slices.Contains(card.ApproveOptions, card.SelectedOption) {
 				continue
 			}
+			if s.svc.Artifacts() == nil {
+				continue
+			}
 			if published == nil {
 				artifacts, err := s.svc.Artifacts().ListVisible(ctx, zone.Open)
 				if err != nil {
@@ -34,7 +37,11 @@ func (s *Server) reviewInbox(ctx context.Context) ([]caseflow.DecisionItem, erro
 					published[publication{artifact.SourceCaseID, artifact.DeclassifiedFromDeclass, artifact.SHA256}] = true
 				}
 			}
-			if published[publication{card.CaseID, card.RefID, card.Declassify.PublicPayloadSHA256}] {
+			declassID := card.Declassify.DeclassID
+			if declassID == "" {
+				declassID = card.RefID
+			}
+			if published[publication{card.CaseID, declassID, card.Declassify.PublicPayloadSHA256}] {
 				continue
 			}
 			card.Options = []caseflow.DecisionOption{{OptionID: card.SelectedOption, Label: "승인된 공개본 게시 재시도"}}

@@ -81,3 +81,49 @@ func TestOpenNetworkRequiresIsolatedPublicEgress(t *testing.T) {
 		t.Fatalf("unexpected isolated network command: %v %v", argv, err)
 	}
 }
+
+func TestLinuxBwrapOpenZoneMasksEntireHostHomeEvenWhenWorkdirIsUnderHome(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	nestedWork := filepath.Join(fakeHome, "IdeaProjects", "nerv", "cells", "open-1")
+	siblingSecret := filepath.Join(fakeHome, "IdeaProjects", "secret-repo")
+	if err := os.MkdirAll(nestedWork, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(siblingSecret, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runHome := t.TempDir()
+	runTmp := t.TempDir()
+
+	_, wrapped, err := buildLinuxBwrapCommand(
+		"/usr/bin/bwrap",
+		"/usr/bin/sh",
+		[]string{"-c", "true"},
+		evalOrAbs(nestedWork), evalOrAbs(runHome), evalOrAbs(runTmp),
+		nil, nil,
+		SandboxSpec{
+			Workdir:     nestedWork,
+			SandboxHome: runHome,
+			SandboxTmp:  runTmp,
+			Zone:        zone.Open,
+		},
+	)
+	if err != nil {
+		t.Fatalf("buildLinuxBwrapCommand: %v", err)
+	}
+	realFakeHome := evalOrAbs(fakeHome)
+	homeTmpfsIdx := -1
+	workBindIdx := -1
+	for i := 0; i+1 < len(wrapped); i++ {
+		if wrapped[i] == "--tmpfs" && wrapped[i+1] == realFakeHome {
+			homeTmpfsIdx = i
+		}
+		if wrapped[i] == "--bind" && wrapped[i+1] == evalOrAbs(nestedWork) {
+			workBindIdx = i
+		}
+	}
+	if homeTmpfsIdx < 0 || workBindIdx <= homeTmpfsIdx {
+		t.Fatalf("expected entire host HOME %s to be masked with --tmpfs BEFORE re-binding nested Workdir (preventing sibling ~/IdeaProjects leak), got %v", realFakeHome, wrapped)
+	}
+}

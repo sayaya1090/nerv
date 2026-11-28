@@ -614,7 +614,9 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 	untaintedOutputs := make(map[string]string)
 	verifierRotations := make(map[string]string)
 	citedBySeat := make(map[string][]string)
+	retriedBySeat := make(map[string]bool)
 	verifiedNotesByTask := make(map[string]string)
+	taintedNotesByTask := make(map[string]bool)
 	var resumedTasks []string
 	var cleanupCells []port.Cell
 	var secureWorkCells []port.Cell
@@ -634,6 +636,8 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		rotatedVer   string
 		citedIDs     []string
 		verifiedNote string
+		noteTainted  bool
+		firstPass    bool
 		minutesUsed  int
 		workCell     *port.Cell
 		cleanupCell  *port.Cell
@@ -721,30 +725,40 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			}
 		}
 
-		// Audit cross-zone (open -> secure) artifact reads in the secure global ledger (CONTRACTS.md §1.1).
+		// Audit cross-zone (open -> secure) artifact reads in the secure global ledger (CONTRACTS.md §1.1)
+		// and track whether any task input carries open-origin or tainted prose so Verifier summaries never launder taint into secure Dossiers!
+		taskSawExternalInput := task.Zone == zone.Open
 		for _, inURI := range task.HubInputs {
+			if taintedMap[inURI] {
+				taskSawExternalInput = true
+			}
 			if rec, found, lErr := s.artifacts.Lookup(runCtx, task.Zone, inURI); lErr != nil {
 				return waveTaskOutcome{}, lErr
-			} else if found && rec.OriginZone == zone.Open && task.Zone == zone.Secure {
-				via := ""
-				if task.Mode == pact.ModeConsultExtractOnly && hasStrictExtractRunner(task) {
-					via = "pending_strict_extract"
+			} else if found {
+				if rec.OriginZone == zone.Open || rec.ExternalSourced {
+					taskSawExternalInput = true
 				}
-				readBytes, _ := json.Marshal(map[string]any{
-					"artifact_uri":  rec.ArtifactURI,
-					"version":       rec.Version,
-					"sha256":        rec.SHA256,
-					"origin_zone":   rec.OriginZone,
-					"reader_seat":   task.Seat,
-					"case_id":       p.CaseID,
-					"task_id":       task.TaskID,
-					"untainted_via": via,
-				})
-				if _, err := s.store.AppendGlobal(runCtx, zone.Secure, ledger.Event{
-					Type: ledger.ArtifactRead, CaseID: p.CaseID, Zone: zone.Secure,
-					Actor: ledger.Actor{Kind: "seat", ID: task.Seat}, Data: readBytes,
-				}); err != nil {
-					return waveTaskOutcome{}, err
+				if rec.OriginZone == zone.Open && task.Zone == zone.Secure {
+					via := ""
+					if task.Mode == pact.ModeConsultExtractOnly && hasStrictExtractRunner(task) {
+						via = "pending_strict_extract"
+					}
+					readBytes, _ := json.Marshal(map[string]any{
+						"artifact_uri":  rec.ArtifactURI,
+						"version":       rec.Version,
+						"sha256":        rec.SHA256,
+						"origin_zone":   rec.OriginZone,
+						"reader_seat":   task.Seat,
+						"case_id":       p.CaseID,
+						"task_id":       task.TaskID,
+						"untainted_via": via,
+					})
+					if _, err := s.store.AppendGlobal(runCtx, zone.Secure, ledger.Event{
+						Type: ledger.ArtifactRead, CaseID: p.CaseID, Zone: zone.Secure,
+						Actor: ledger.Actor{Kind: "seat", ID: task.Seat}, Data: readBytes,
+					}); err != nil {
+						return waveTaskOutcome{}, err
+					}
 				}
 			}
 		}
@@ -812,6 +826,13 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 
 			stateMu.Lock()
 			for _, locIn := range task.LocalInputs {
+				if untaintedOutputs[locIn] == "" && len(localProvenance[locIn]) > 0 {
+					for _, upURI := range localProvenance[locIn] {
+						if taintedMap[upURI] {
+							taskSawExternalInput = true
+						}
+					}
+				}
 				if data, ok := localScratchBlobs[locIn]; ok {
 					dst := filepath.Join(workCell.Path, filepath.FromSlash(locIn))
 					if mkErr := os.MkdirAll(filepath.Dir(dst), 0o700); mkErr != nil {
@@ -947,7 +968,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			}
 
 			verSummary := ""
-			if verOut.Verdict != nil && strings.TrimSpace(verOut.Verdict.Summary) != "" {
+			if !taskSawExternalInput && verOut.Verdict != nil && strings.TrimSpace(verOut.Verdict.Summary) != "" {
 				verSummary = strings.TrimSpace(verOut.Verdict.Summary)
 			}
 			out := waveTaskOutcome{
@@ -955,6 +976,8 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				rotatedVer:   rotatedVerifier,
 				citedIDs:     citedIDs,
 				verifiedNote: fmt.Sprintf("gates=[%s] verdict=%s (%s)", strings.Join(passedNames, ","), verSummary, task.Handoff.AnswerAs),
+				noteTainted:  taskSawExternalInput,
+				firstPass:    attempt == 1,
 				minutesUsed:  int((runOut.DurationMS + 59999) / 60000),
 				localBlobs:   make(map[string][]byte),
 				localProv:    make(map[string][]string),
@@ -1169,8 +1192,14 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			if len(out.citedIDs) > 0 {
 				citedBySeat[out.task.Seat] = append(citedBySeat[out.task.Seat], out.citedIDs...)
 			}
+			if !out.resumed && !out.firstPass {
+				retriedBySeat[out.task.Seat] = true
+			}
 			if out.verifiedNote != "" {
 				verifiedNotesByTask[out.task.TaskID] = out.verifiedNote
+			}
+			if out.noteTainted {
+				taintedNotesByTask[out.task.TaskID] = true
 			}
 			cumulativeMinutes += out.minutesUsed
 			for k, v := range out.localBlobs {
@@ -1300,6 +1329,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			); err != nil {
 				return ExecuteSummary{}, err
 			}
+			s.pruneCaseCheckpoints(ctx, p.CaseID)
 			return ExecuteSummary{CaseID: p.CaseID, ExecutionOrder: order, Discarded: true}, nil
 		}
 	}
@@ -1334,7 +1364,8 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 	}
 
 	// Phase 2 (Commit with compensating rollback): advance each repo branch; if a subsequent repo fails,
-	// atomically roll back already-advanced repositories to their Phase-1 tip!
+	// atomically roll back already-advanced repositories to their Phase-1 tip without wiping user edits,
+	// and explicitly surface any repository whose rollback failed!
 	var advancedRepos []string
 	for _, rID := range repoOrder {
 		plan := byRepo[rID]
@@ -1342,11 +1373,21 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			continue
 		}
 		if err := s.advanceRepoBranch(ctx, rID, opts.TargetBranch, plan.candidateSHA); err != nil {
+			var rbErrs []error
+			var unrolledRepos []string
 			for i := len(advancedRepos) - 1; i >= 0; i-- {
 				prevRepo := advancedRepos[i]
-				_ = s.rollbackRepoBranchAdvance(ctx, prevRepo, opts.TargetBranch, byRepo[prevRepo].candidateSHA, prevTipsByRepo[prevRepo])
+				if rbErr := s.rollbackRepoBranchAdvance(ctx, prevRepo, opts.TargetBranch, byRepo[prevRepo].candidateSHA, prevTipsByRepo[prevRepo]); rbErr != nil {
+					unrolledRepos = append(unrolledRepos, fmt.Sprintf("%s@%s", prevRepo, byRepo[prevRepo].candidateSHA))
+					rbErrs = append(rbErrs, fmt.Errorf("rollback repo %q failed (left at %s, restore target %s): %w",
+						prevRepo, byRepo[prevRepo].candidateSHA, prevTipsByRepo[prevRepo], rbErr))
+				}
 			}
 			s.markPublishedArtifactsStale(ctx, p.CaseID, opts.TargetBranch, pendingPublishes)
+			if len(rbErrs) > 0 {
+				return ExecuteSummary{}, fmt.Errorf("advance repo %q failed (%w); compensating rollback incomplete on %v: %w",
+					rID, err, unrolledRepos, errors.Join(rbErrs...))
+			}
 			return ExecuteSummary{}, err
 		}
 		advancedRepos = append(advancedRepos, rID)
@@ -1360,7 +1401,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 
 	verMove, _ := json.Marshal(hillMovedPayload{From: caseflow.Integrating, To: caseflow.Verified, Reason: "integration gate passed"})
 	closeMove, _ := json.Marshal(hillMovedPayload{From: caseflow.Verified, To: caseflow.Closed, Reason: "artifacts published and case closed"})
-	plan := planLearning(p, order, taskByID, seats, citedBySeat, verifiedNotesByTask)
+	plan := planLearning(p, order, taskByID, seats, citedBySeat, retriedBySeat, verifiedNotesByTask, taintedNotesByTask)
 	closeData, _ := json.Marshal(map[string]any{
 		"learning":         plan,
 		"resolution":       "verified",
@@ -1374,6 +1415,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 	)
 	var learningError string
 	if err == nil {
+		s.pruneCaseCheckpoints(ctx, p.CaseID)
 		if learningErr := s.applyLearning(ctx, p.CaseID, plan); learningErr != nil {
 			learningError = learningErr.Error()
 		}
@@ -1668,6 +1710,14 @@ func (s *Service) markPublishedArtifactsStale(ctx context.Context, caseID, targe
 			Type: ledger.ArtifactStaleMarked, CaseID: caseID, Zone: rec.OriginZone,
 			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: staleBytes,
 		})
+	}
+}
+
+func (s *Service) pruneCaseCheckpoints(ctx context.Context, caseID string) {
+	if pruner, ok := s.cells.(interface {
+		PruneCaseCheckpoints(ctx context.Context, caseID string) error
+	}); ok {
+		_ = pruner.PruneCaseCheckpoints(ctx, caseID)
 	}
 }
 

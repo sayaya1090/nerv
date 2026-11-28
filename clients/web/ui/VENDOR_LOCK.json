@@ -1,0 +1,11 @@
+{
+  "bundles": [
+    {
+      "path": "shell-ui/src/main/webapp/vendor/sayaya-ui.js",
+      "artifact": "dev.sayaya:ui",
+      "version": "2.5.0.9",
+      "upstream": "Material Web 2.5.0 (bundled local zero-CDN distribution)",
+      "sha256": "eba4ee766594ee464305bdbd039b29e3bc3e95a5382687646a4c17e47e3f52d4"
+    }
+  ]
+}

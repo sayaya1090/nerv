@@ -420,18 +420,24 @@ func (s *Server) handlePruneDossier(w http.ResponseWriter, r *http.Request) {
 	}
 	seatID := r.PathValue("seatID")
 	entryID := r.PathValue("entryID")
-	dos, err := s.svc.Dossiers().LoadDossier(r.Context(), seatID, z)
-	if err != nil || dos == nil {
-		writeJSONError(w, http.StatusNotFound, "dossier not found")
-		return
-	}
-	if !dos.Prune(entryID) {
-		writeJSONError(w, http.StatusNotFound, "entry_id not found in dossier")
-		return
-	}
-	if err := s.svc.Dossiers().SaveDossier(r.Context(), dos); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
+	for attempt := 0; attempt < 3; attempt++ {
+		dos, err := s.svc.Dossiers().LoadDossier(r.Context(), seatID, z)
+		if err != nil || dos == nil {
+			writeJSONError(w, http.StatusNotFound, "dossier not found")
+			return
+		}
+		if !dos.Prune(entryID) {
+			writeJSONError(w, http.StatusNotFound, "entry_id not found in dossier")
+			return
+		}
+		if err := s.svc.Dossiers().SaveDossier(r.Context(), dos); err != nil {
+			if attempt < 2 && strings.Contains(err.Error(), "changed since read") {
+				continue
+			}
+			writeJSONError(w, http.StatusConflict, err.Error())
+			return
+		}
+		break
 	}
 	evBytes, _ := json.Marshal(map[string]any{"seat_id": seatID, "removed_id": entryID, "actor": "manager"})
 	if _, err := s.store.AppendGlobal(r.Context(), z, ledger.Event{
@@ -728,9 +734,15 @@ func normalizeHostOnly(raw string) string {
 }
 
 func (s *Server) checkOrigin(r *http.Request) bool {
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "none" {
+		return false
+	}
 	orig := strings.TrimSpace(r.Header.Get("Origin"))
+	hasExplicitHeaderAuth := strings.TrimSpace(r.Header.Get("X-Nerv-Token")) != "" ||
+		strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if orig == "" {
-		return true
+		// Cookie-authenticated browser mutations MUST supply a matching Origin header (CSRF guard)!
+		return hasExplicitHeaderAuth
 	}
 	u, err := url.Parse(orig)
 	if err != nil || u.Host == "" {

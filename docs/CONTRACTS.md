@@ -727,7 +727,7 @@
 
 ## 9. 웹 콘솔 BFF (`cmd/nerv-web`) REST · SSE 와이어 계약
 
-루프백 바인딩 강제(`127.0.0.1:18180`, 비루프백 바인딩 기본 거부) 또는 `0600` 유닉스 도메인 소켓(`-unix <sock>`) 및 `Host` 헤더 허용목록(DNS 리바인딩 차단) 기반 Go BFF(`internal/adapter/web`)와 GWT 멀티모듈(`nerv-bridge`) 사이의 HTTP/SSE 계약입니다. 기동 시 자격 증명은 평문 stdout 대신 에이전트 샌드박스에서 마스킹된 전용 볼트 디렉터리(`0700`/`0600`, `internal/adapter/webcred`)에만 기록되며, **모든 `/api/*` 요청(`GET` 조회 및 `/api/events` SSE 포함)**은 `X-Nerv-Token`(또는 `__nerv_session` 쿠키) 인증을 필수로 요구합니다 (`secure_token`은 전 구역·관리자 권한, `open_token`은 `open` 구역 읽기 전용으로 강제 격리).
+루프백 바인딩 강제(`127.0.0.1:18180`, 비루프백 바인딩 기본 거부) 또는 `0600` 유닉스 도메인 소켓(`-unix <sock>`) 및 `Host` 헤더 허용목록(DNS 리바인딩 차단) 기반 Go BFF(`internal/adapter/web`)와 GWT 멀티모듈(`nerv-bridge`) 사이의 HTTP/SSE 계약입니다. 기동 시 자격 증명은 평문 stdout이나 OS 임시정리기 대상인 `/tmp` 대신 사용자 소유 `0700` 전용 볼트(`$XDG_RUNTIME_DIR/nerv-web-credentials` 또는 `~/.nerv/run/web-credentials`, `internal/adapter/webcred`)에 관리자용(`web-session.token`)과 `open` 열람 전용(`web-open.token`) 별도 `0600` 파일로 분리 기록되며, **모든 `/api/*` 요청(`GET` 조회 및 `/api/events` SSE 포함)**은 `X-Nerv-Token`(또는 `__nerv_session` 쿠키; 상태 변경 시 `Origin`/`Sec-Fetch-Site` CSRF 검사 강제) 인증을 필수로 요구합니다.
 
 | HTTP 엔드포인트 | 구역 경계 및 응답 규약 |
 |---|---|

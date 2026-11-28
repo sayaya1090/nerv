@@ -1,6 +1,9 @@
 package arch_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -181,10 +184,16 @@ func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
 	root := filepath.Clean(filepath.Join("..", ".."))
 	fset := token.NewFileSet()
 
-	// 1. Every registered /api/* HTTP route MUST require authentication!
+	// 1. Every registered /api/* HTTP route MUST require authentication and match HTTP verb mutability!
 	for route, spec := range RegisteredHTTPsurfaces {
 		if strings.Contains(route, "/api/") && !spec.AuthRequired {
 			t.Fatalf("surface security violation: API route %q declared with AuthRequired=false", route)
+		}
+		if verb, _, ok := strings.Cut(route, " "); ok {
+			verbMutates := verb == "POST" || verb == "PUT" || verb == "DELETE" || verb == "PATCH"
+			if spec.Mutates != verbMutates {
+				t.Fatalf("surface mutability mismatch on %q: verb=%s vs Mutates=%v", route, verb, spec.Mutates)
+			}
 		}
 	}
 
@@ -249,5 +258,40 @@ func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
 	})
 	if foundCmds < 15 {
 		t.Fatalf("AST CLI scanner self-check failed: found only %d subcommands", foundCmds)
+	}
+}
+
+// TestWebVendorBundleChecksumLock verifies that vendored frontend JS assets match their pinned
+// version and SHA-256 digest in `clients/web/ui/VENDOR_LOCK.json`.
+func TestWebVendorBundleChecksumLock(t *testing.T) {
+	root := filepath.Clean(filepath.Join("..", ".."))
+	uiRoot := filepath.Join(root, "clients", "web", "ui")
+	lockBytes, err := os.ReadFile(filepath.Join(uiRoot, "VENDOR_LOCK.json"))
+	if err != nil {
+		t.Fatalf("missing clients/web/ui/VENDOR_LOCK.json: %v", err)
+	}
+	var lock struct {
+		Bundles []struct {
+			Path    string `json:"path"`
+			Version string `json:"version"`
+			SHA256  string `json:"sha256"`
+		} `json:"bundles"`
+	}
+	if err := json.Unmarshal(lockBytes, &lock); err != nil || len(lock.Bundles) == 0 {
+		t.Fatalf("invalid VENDOR_LOCK.json: %v", err)
+	}
+	for _, b := range lock.Bundles {
+		if strings.TrimSpace(b.Version) == "" || len(b.SHA256) != 64 {
+			t.Fatalf("incomplete vendor lock entry: %+v", b)
+		}
+		data, err := os.ReadFile(filepath.Join(uiRoot, filepath.FromSlash(b.Path)))
+		if err != nil {
+			t.Fatalf("read vendored bundle %s: %v", b.Path, err)
+		}
+		sum := sha256.Sum256(data)
+		got := hex.EncodeToString(sum[:])
+		if got != b.SHA256 {
+			t.Fatalf("vendored bundle %s sha256 mismatch: got %s, want %s", b.Path, got, b.SHA256)
+		}
 	}
 }

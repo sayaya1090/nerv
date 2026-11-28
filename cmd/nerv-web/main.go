@@ -59,26 +59,24 @@ func main() {
 	}
 
 	tokFile := filepath.Join(statePath, "web-session.token")
+	openTokFile := filepath.Join(statePath, "web-open.token")
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	if *unixSock != "" {
-		_ = os.MkdirAll(filepath.Dir(*unixSock), 0o700)
-		_ = os.Remove(*unixSock)
-		ln, lErr := net.Listen("unix", *unixSock)
+		ln, lErr := listenUnixSocketSafely(*unixSock)
 		if lErr != nil {
 			fmt.Fprintf(os.Stderr, "nerv-web: listen unix %s: %v\n", *unixSock, lErr)
 			os.Exit(1)
 		}
 		defer ln.Close()
-		_ = os.Chmod(*unixSock, 0o600)
 		if cErr := webcred.Publish(statePath, srv.Token(), srv.OpenToken()); cErr != nil {
 			fmt.Fprintln(os.Stderr, "nerv-web:", cErr)
 			os.Exit(1)
 		}
-		fmt.Fprintf(os.Stdout, "nerv-web listening on unix:%s [0600] (credentials stored in %s [0600])\n", *unixSock, tokFile)
+		fmt.Fprintf(os.Stdout, "nerv-web listening on unix:%s [0600] (credentials: %s, open: %s [0600])\n", *unixSock, tokFile, openTokFile)
 		if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			fmt.Fprintf(os.Stderr, "nerv-web: %v\n", err)
 			os.Exit(1)
@@ -92,7 +90,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer listener.Close()
-	fmt.Fprintf(os.Stdout, "nerv-web listening on http://%s (credentials stored in %s [0600])\n", *addr, tokFile)
+	fmt.Fprintf(os.Stdout, "nerv-web listening on http://%s (credentials: %s, open: %s [0600])\n", *addr, tokFile, openTokFile)
 	if err := httpSrv.Serve(listener); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "nerv-web: %v\n", err)
 		os.Exit(1)
@@ -109,4 +107,35 @@ func listenWithCredentials(addr, statePath string, srv *web.Server) (net.Listene
 		return nil, err
 	}
 	return listener, nil
+}
+
+// listenUnixSocketSafely binds a 0600 Unix domain socket WITHOUT clobbering regular files/symlinks/dirs
+// or hijacking an active listener; only dead stale sockets owned by the current UID are cleaned up.
+func listenUnixSocketSafely(sockPath string) (net.Listener, error) {
+	if err := os.MkdirAll(filepath.Dir(sockPath), 0o700); err != nil {
+		return nil, err
+	}
+	if info, err := os.Lstat(sockPath); err == nil {
+		if info.Mode()&os.ModeSocket == 0 {
+			return nil, fmt.Errorf("refusing to overwrite non-socket path %s (mode %s)", sockPath, info.Mode())
+		}
+		if c, dErr := net.DialTimeout("unix", sockPath, 300*time.Millisecond); dErr == nil {
+			_ = c.Close()
+			return nil, fmt.Errorf("unix socket %s is already in use by an active server", sockPath)
+		}
+		if err := os.Remove(sockPath); err != nil {
+			return nil, err
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(sockPath, 0o600); err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
+	return ln, nil
 }

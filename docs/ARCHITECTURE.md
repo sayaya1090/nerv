@@ -278,7 +278,7 @@ flowchart LR
     DREAM --> CORE_MEM[("장기 직무 보관함<br/>(Role Dossier)")]
 ```
 
-- **회상 주입 순위**: 오르막 조사 시작 시 `1순위: 관리자 고정 교정(pinned: true)` → `2순위: 현재 태스크 조건과 applies_when이 매칭되는 장기 원칙(최근 인용순)` → `3순위: 미정리 최신 에피소드` 순으로 `4,096 토큰` 예산 안에서만 주입합니다.
+- **회상 주입 순위와 검증 요약 오염 차단**: 오르막 조사 시작 시 `1순위: 관리자 고정 교정(pinned: true)` → `2순위: 현재 태스크 조건과 applies_when이 매칭되는 장기 원칙(최근 인용순)` → `3순위: 미정리 최신 에피소드` 순으로 `4,096 토큰` 예산 안에서만 주입합니다. 외부(`open`) 또는 오염(`tainted`) 입력을 읽은 태스크의 검증 대의원 자유 산문(`VerifyVerdict.Summary`)은 오염(`tainted: true`)으로 분류되어 `secure` Seat의 `Role Dossier` 적재·승격·`recall_context` 회상에서 원천 배제됩니다.
 - **실증 효과 기반 즉시 강등 및 승인 품질 측정**: 장기 원칙이 3회 이상 인용(`cited_runs ≥ 3`)됐음에도 첫 시도 관문 통과(`clean_first_pass_runs == 0`)로 이어지지 못하면 10케이스 유예를 기다리지 않고 드림 단계에서 즉시 아카이브로 강등합니다. 또한 결정 카드를 3단계 위험 등급(`low`/`medium`/`high`)으로 분류하고 고위험 카드 초단기 승인(`<3초`), 권장안 수용률, 승인 후 롤백·실패율(`ComputeApprovalQuality`)을 원장에서 자동 측정해 고무도장 승인을 경보합니다.
 - **하네스 독립 승계**: `Role Dossier`는 NERV 표준 JSON 원장(`global.jsonl` 투영)이므로 `orders-api` Seat의 실행 대의원을 `codex`에서 `magi`로 바꾸더라도 도메인 지식은 그대로 유지됩니다.
 

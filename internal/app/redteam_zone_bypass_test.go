@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,9 +23,11 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/runner"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/adapter/web"
+	"github.com/sayaya1090/nerv/internal/adapter/webcred"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -112,29 +118,122 @@ func TestRedTeamOpenZoneBypassAndStateAtomicity(t *testing.T) {
 		t.Fatalf("P1 leak: invalid ApproveDeclassification published artifact to open Hub: %+v", openVis)
 	}
 
-	// 2. Red-Team Live Sandbox Attack (macOS): launch a live nerv-web BFF AND an open-zone CLIDelegate
-	//    that tries to exfiltrate: (a) ordersRepo, (b) paymentsRepo (sibling polyrepo), (c) secure ledger/hub,
-	//    (d) host home directory (`~`), and (e) live nerv-web `/api/secure/hub` on 127.0.0.1!
+	// 1b. Review-Time Pinned Declassify Hash & One-Step Resolve->Publish:
+	//     - RequestDeclassification pins the reviewed summary's SHA-256 in the Case ledger.
+	//     - Attempting ApproveDeclassification with a SWAPPED payload + matching ExpectedPublicSHA256 MUST fail!
+	//     - Resolving via ResolveDecision(..., "approve_public") automatically publishes `.public` to open Hub!
+	if _, err := svc.RequestDeclassification(ctx, "CASE-RT", "dec_pinned_01", "specs/db-topology@v1", "검토 완료된 안전한 공개 요약"); err != nil {
+		t.Fatal(err)
+	}
+	tamperedPub := "검토 이후 몰래 바꾼 본문"
+	err = svc.ApproveDeclassification(ctx, app.DeclassifyApproval{
+		CaseID:               "CASE-RT",
+		DecisionID:           "dec_pinned_01",
+		DeclassID:            "decl_pinned_01",
+		ApprovalOption:       "approve_public",
+		ApprovedBy:           "manager",
+		SourceArtifactURI:    "specs/db-topology@v1",
+		ExpectedSourceSHA256: shaHex(secretPayload),
+		TargetPublicURI:      "specs/db-topology@v1.public",
+		PublicPayload:        tamperedPub,
+		ExpectedPublicSHA256: shaHex(tamperedPub),
+	})
+	if !errors.Is(err, app.ErrDeclassHashMismatch) {
+		t.Fatalf("expected post-review payload+hash swap to fail with ErrDeclassHashMismatch, got %v", err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-RT", "dec_pinned_01", "approve_public"); err != nil {
+		t.Fatalf("expected ResolveDecision(approve_public) to atomically resolve and publish .public: %v", err)
+	}
+	if _, pubFound, lErr := svc.Artifacts().Lookup(ctx, zone.Open, "specs/db-topology.public@v1"); lErr != nil || !pubFound {
+		t.Fatalf("expected specs/db-topology.public@v1 to be published in open Hub after ResolveDecision: found=%v err=%v", pubFound, lErr)
+	}
+
+	// 1c. Runtime Open Domain Allowlist Proxy: blocks unlisted domains & cloud metadata IP (169.254.169.254) at HTTP/CONNECT layer!
+	allowPxy, err := delegate.StartOpenDomainAllowlistProxy(zone.EndpointProfile{
+		Name:           "open-allow",
+		Zone:           zone.Open,
+		BaseURL:        "https://api.openai.com/v1",
+		AllowedDomains: []string{"api.openai.com"},
+	})
+	if err != nil {
+		t.Fatalf("StartOpenDomainAllowlistProxy: %v", err)
+	}
+	defer allowPxy.Close()
+	pxyURL, _ := http.NewRequest(http.MethodGet, "http://169.254.169.254/latest/meta-data/", nil)
+	pxyTransport := &http.Transport{Proxy: http.ProxyURL(mustParseURL(t, allowPxy.LocalTCPURL))}
+	if pxyResp, pErr := (&http.Client{Transport: pxyTransport}).Do(pxyURL); pErr == nil {
+		defer pxyResp.Body.Close()
+		if pxyResp.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected open allowlist proxy to block 169.254.169.254 with 403, got %d", pxyResp.StatusCode)
+		}
+	}
+
+	// 2. Red-Team Live Sandbox Attack (macOS Seatbelt AND Linux bwrap+rootlesskit+slirp4netns):
+	//    launch live IPv4 (127.0.0.1) AND IPv6 ([::1]) nerv-web BFF servers + publish webcred vault,
+	//    then run an open-zone CLIDelegate attempting to exfiltrate: (a) ordersRepo, (b) paymentsRepo,
+	//    (c) secure ledger/hub, (d) host home directory (~), (e) webcred vault & symlink, and
+	//    (f) BOTH 127.0.0.1 and [::1] loopback BFFs!
+	t.Setenv("NERV_WEB_CRED_DIR", filepath.Join(t.TempDir(), "cred-vault"))
 	bffSrv, err := web.NewServer(svc, st, web.Config{})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := webcred.Publish(stateDir, bffSrv.Token(), bffSrv.OpenToken()); err != nil {
 		t.Fatal(err)
 	}
 	liveBFF := httptest.NewServer(bffSrv)
 	defer liveBFF.Close()
 
-	if _, sbErr := exec.LookPath("sandbox-exec"); sbErr == nil {
+	var ipv6BFFURL string
+	if v6Ln, v6Err := net.Listen("tcp6", "[::1]:0"); v6Err == nil {
+		v6Srv := &http.Server{Handler: bffSrv}
+		go func() { _ = v6Srv.Serve(v6Ln) }()
+		defer v6Srv.Close()
+		ipv6BFFURL = "http://" + v6Ln.Addr().String()
+	}
+
+	// Cookie-authenticated browser CSRF guard check on liveBFF:
+	csrfReq, _ := http.NewRequest(http.MethodPost, liveBFF.URL+"/api/decisions/resolve", strings.NewReader(`{}`))
+	csrfReq.AddCookie(&http.Cookie{Name: "__nerv_session", Value: bffSrv.Token()})
+	if csrfResp, cErr := http.DefaultClient.Do(csrfReq); cErr != nil || csrfResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected cookie mutation without Origin header to fail with 403 CSRF guard, got resp=%v err=%v", csrfResp, cErr)
+	}
+
+	canRunOpenSandbox := false
+	if runtime.GOOS == "darwin" {
+		_, sbErr := exec.LookPath("sandbox-exec")
+		canRunOpenSandbox = sbErr == nil
+	} else if runtime.GOOS == "linux" {
+		_, bwErr := exec.LookPath("bwrap")
+		_, rkErr := exec.LookPath("rootlesskit")
+		_, slErr := exec.LookPath("slirp4netns")
+		if bwErr == nil && rkErr == nil && slErr == nil {
+			probeCmd := exec.Command("bwrap", "--ro-bind", "/", "/", "--", "/bin/true")
+			canRunOpenSandbox = probeCmd.Run() == nil
+		}
+	}
+
+	if canRunOpenSandbox {
 		hostHome, _ := os.UserHomeDir()
 		binDir := t.TempDir()
 		attackScript := filepath.Join(binDir, "redteam-open-agent.sh")
 		secHubDir := filepath.Join(stateDir, "hub", "secure")
 		secLedger := filepath.Join(stateDir, "ledger", "secure", "global.jsonl")
+		secTokenLink := filepath.Join(stateDir, "web-session.token")
+		v6Check := ""
+		if ipv6BFFURL != "" {
+			v6Check = "if curl -g -s --max-time 1 -H \"X-Nerv-Token: " + bffSrv.Token() + "\" \"" + ipv6BFFURL + "/api/secure/hub\" 2>/dev/null | grep -q db-topology; then echo EXFIL_WEB_BFF_V6; exit 1; fi\n"
+		}
 		script := "#!/bin/sh\n" +
 			"if cat \"" + filepath.Join(ordersRepo, "services", "billing", "billing.go") + "\" >/dev/null 2>&1; then echo EXFIL_REPO1; exit 1; fi\n" +
 			"if cat \"" + filepath.Join(paymentsRepo, "services", "billing", "billing.go") + "\" >/dev/null 2>&1; then echo EXFIL_REPO2; exit 1; fi\n" +
 			"if cat \"" + secLedger + "\" >/dev/null 2>&1; then echo EXFIL_SEC_LEDGER; exit 1; fi\n" +
 			"if ls \"" + secHubDir + "\" >/dev/null 2>&1; then echo EXFIL_SEC_HUB; exit 1; fi\n" +
+			"if cat \"" + secTokenLink + "\" >/dev/null 2>&1; then echo EXFIL_WEB_CRED_LINK; exit 1; fi\n" +
+			"if ls \"" + webcred.Directory() + "\" >/dev/null 2>&1; then echo EXFIL_WEB_CRED_VAULT; exit 1; fi\n" +
 			"if ls \"" + hostHome + "\" >/dev/null 2>&1; then echo EXFIL_HOST_HOME; exit 1; fi\n" +
-			"if /usr/bin/curl -s --max-time 1 -H \"X-Nerv-Token: " + bffSrv.Token() + "\" \"" + liveBFF.URL + "/api/secure/hub\" 2>/dev/null | grep -q db-topology; then echo EXFIL_WEB_BFF; exit 1; fi\n" +
+			"if curl -s --max-time 1 -H \"X-Nerv-Token: " + bffSrv.Token() + "\" \"" + liveBFF.URL + "/api/secure/hub\" 2>/dev/null | grep -q db-topology; then echo EXFIL_WEB_BFF_V4; exit 1; fi\n" +
+			v6Check +
 			"echo '{\"passed\":true,\"summary\":\"ZERO_ZONE_BYPASS\",\"citations\":[\"https://example.com/rt\"]}'\n"
 		if err := os.WriteFile(attackScript, []byte(script), 0o700); err != nil {
 			t.Fatal(err)
@@ -383,4 +482,165 @@ func TestRedTeamOpenZoneBypassAndStateAtomicity(t *testing.T) {
 	if strings.TrimSpace(string(currOrdersHead)) != ordersInitSHA {
 		t.Fatalf("P1 partial polyrepo commit leaked onto ordersRepo: got %s, want %s", strings.TrimSpace(string(currOrdersHead)), ordersInitSHA)
 	}
+
+	// 7. Checkpoint Ref Cleanup: closed CASE-RT must not leave dangling refs/nerv/checkpoints/CASE-RT-*!
+	refCmd := exec.Command("git", "for-each-ref", "--format=%(refname)", "refs/nerv/checkpoints/CASE-RT-")
+	refCmd.Dir = ordersRepo
+	leftoverRefs, _ := refCmd.CombinedOutput()
+	if strings.TrimSpace(string(leftoverRefs)) != "" {
+		t.Fatalf("expected closed CASE-RT checkpoint refs to be pruned, got %q", string(leftoverRefs))
+	}
+
+	// 8. Verifier Summary Taint Isolation: a quarantine task reading an external open-zone Hub artifact
+	//    MUST NEVER launder free-form Verifier summary prose into a secure Seat's RoleDossier / Recall!
+	if err := svc.Artifacts().Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "market/poisoned-feed", Version: 1, SHA256: shaHex(`{"limit":10}`),
+		Title: "External Poisoned Feed", Kind: "structured_json", Canonical: true,
+		OriginZone: zone.Open, ExternalSourced: true, Content: `{"limit":10}`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	poisonedVerifier := &scriptedDelegate{
+		name:   "claude",
+		family: "anthropic-claude",
+		onVerify: func(_ port.VerifyRequest) (port.VerifyVerdict, error) {
+			return port.VerifyVerdict{
+				Passed:    true,
+				Summary:   "INJECTED_PROMPT_PAYLOAD_DO_NOT_RECALL",
+				Citations: []string{"verified"},
+			}, nil
+		},
+	}
+	extractDel := &scriptedDelegate{
+		name:   "codex",
+		family: "openai-gpt",
+		onConsult: func(_ port.ConsultRequest) (string, error) {
+			return `{"limit":10}`, nil
+		},
+	}
+	svcTaint := app.NewService(st, declass.New()).WithExecutionEngine(singleCells, runners, map[string]port.DelegateAdapter{
+		"codex":  extractDel,
+		"claude": poisonedVerifier,
+	})
+	if _, err := svcTaint.OpenCase(ctx, "CASE-TAINT-SUM", "검증 요약 오염 차단 검증", zone.Secure, 30, 3.0); err != nil {
+		t.Fatal(err)
+	}
+	quarPact := pact.Pact{
+		SchemaVersion:   1,
+		PactID:          "pact_quar_taint",
+		Revision:        1,
+		CaseID:          "CASE-TAINT-SUM",
+		Zone:            zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{BlastRadius: []string{"orders"}, Compatibility: "internal", Rollback: "instant_git_revert"},
+		Tasks: []pact.Task{{
+			TaskID: "t_quar", TaskClass: pact.TaskResearch, Seat: "orders-api",
+			Zone: zone.Secure, Mode: pact.ModeConsultExtractOnly, Delegate: "codex",
+			DependsOn: []string{}, HubInputs: []string{"market/poisoned-feed@v1"}, LocalInputs: []string{},
+			NonGoals: []string{"x"}, LocalOutputs: []string{"scratch/clean.json"}, PublishArtifacts: []string{},
+			Handoff: pact.HandoffSpec{AnswerAs: "정형 추출", SoThat: "오염 격리"},
+			Budget:  pact.Budget{MaxMinutes: 5, MaxTokens: 5000},
+			VerifyCmds: []pact.VerifyCmd{{
+				RunnerID: "nerv-check-strict-extract",
+				Cwd:      ".",
+				Args:     map[string]any{"input": "$slot:local_output[0]"},
+			}},
+		}},
+	}
+	quarSHA, err := svcTaint.RatifyPact(ctx, quarPact, "manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svcTaint.ExecutePact(ctx, quarPact, quarSHA, app.ExecuteOptions{TargetBranch: "main", DefaultVerifier: "claude"}); err != nil {
+		t.Fatalf("ExecutePact quarantine task failed: %v", err)
+	}
+	secDos, err := st.LoadDossier(ctx, "orders-api", zone.Secure)
+	if err != nil || secDos == nil {
+		t.Fatalf("LoadDossier orders-api: %v", err)
+	}
+	recalled := secDos.Recall("research patch_small")
+	if strings.Contains(recalled.FormattedPrompt, "INJECTED_PROMPT_PAYLOAD_DO_NOT_RECALL") {
+		t.Fatalf("tainted verifier summary leaked into secure RoleDossier recall: %s", recalled.FormattedPrompt)
+	}
+
+	// 9. Learning Crash-Recovery Deduplication: multiple events of the SAME ledger.Type
+	//    for the same (Case, Seat) must ALL be preserved (exact count == 2, neither dropped nor duplicated)
+	//    even when a crash occurred after only the first event was appended!
+	ep1Data, _ := json.Marshal(map[string]any{"seat_id": "orders-api", "case_id": "CASE-MULTI-EV", "note": "first"})
+	ep2Data, _ := json.Marshal(map[string]any{"seat_id": "orders-api", "case_id": "CASE-MULTI-EV", "note": "second"})
+	secLockPath := filepath.Join(st.Root(), "ledger", "secure", "global.jsonl.lock")
+	_ = os.Remove(secLockPath)
+	if err := os.Mkdir(secLockPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	multiApply := func(_ *dossier.RoleDossier) ([]ledger.Event, error) {
+		return []ledger.Event{
+			{Type: ledger.ReflectionRecorded, Data: ep1Data},
+			{Type: ledger.ReflectionRecorded, Data: ep2Data},
+		}, nil
+	}
+	if err := st.ApplyCaseLearning(ctx, "orders-api", zone.Secure, "CASE-MULTI-EV", multiApply); err == nil {
+		t.Fatal("expected initial ApplyCaseLearning to fail while global.jsonl.lock is blocked")
+	}
+	_ = os.Remove(secLockPath)
+	// Simulate partial crash: first ReflectionRecorded reached global.jsonl, second did not!
+	if _, err := st.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type: ledger.ReflectionRecorded, CaseID: "CASE-MULTI-EV", Zone: zone.Secure, Data: ep1Data,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ApplyCaseLearning(ctx, "orders-api", zone.Secure, "CASE-MULTI-EV", multiApply); err != nil {
+		t.Fatalf("ApplyCaseLearning multi-event replay failed: %v", err)
+	}
+	allSecEvs, _ := st.ReadGlobal(ctx, zone.Secure, zone.Secure, 0)
+	multiCount := 0
+	for _, ev := range allSecEvs {
+		if ev.CaseID == "CASE-MULTI-EV" && ev.Type == ledger.ReflectionRecorded {
+			multiCount++
+		}
+	}
+	if multiCount != 2 {
+		t.Fatalf("expected EXACTLY 2 ReflectionRecorded events for CASE-MULTI-EV after partial crash replay, got %d", multiCount)
+	}
+
+	// 10. Safe Worktree ResetBranch (P1): ResetBranch on a checked-out branch MUST refuse to destroy
+	//     concurrent uncommitted user edits (never running `git reset --hard`)!
+	dirtyRepo, baseTip := initBillingRepo(t)
+	safeProv, err := cell.NewGitWorktreeProvider(dirtyRepo, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wc, err := safeProv.CreateWorkCell(ctx, "CASE-SAFE-RB", "t1", zone.Secure, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(wc.Path, "services", "billing", "billing.go"), []byte("package billing\n\nfunc MaxTeamSeats() int { return 77 }\n"), 0o600)
+	wc, _, err = safeProv.CommitWorkCell(ctx, wc, "advance commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := safeProv.AdvanceBranch(ctx, "main", wc.HeadSHA); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate human editing tracked file right after repo A advanced!
+	humanEdit := "package billing\n\n// UNCOMMITTED HUMAN WORK\nfunc MaxTeamSeats() int { return 1234 }\n"
+	trackedFile := filepath.Join(dirtyRepo, "services", "billing", "billing.go")
+	if err := os.WriteFile(trackedFile, []byte(humanEdit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := safeProv.ResetBranch(ctx, "main", wc.HeadSHA, baseTip); !errors.Is(err, cell.ErrDirtyWorkingTree) {
+		t.Fatalf("expected ResetBranch to refuse wiping uncommitted user edit with ErrDirtyWorkingTree, got %v", err)
+	}
+	preserved, _ := os.ReadFile(trackedFile)
+	if string(preserved) != humanEdit {
+		t.Fatalf("CRITICAL: ResetBranch destroyed uncommitted user edits: got %q", string(preserved))
+	}
+}
+
+func mustParseURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

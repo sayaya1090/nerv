@@ -1,10 +1,12 @@
 package delegate
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -14,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/webcred"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -103,6 +106,13 @@ func BuildSanitizedEnv(
 	} else if z == zone.Open && explicitAuthKV != "" {
 		// In open zone (no secure proxy), forward ONLY the single operator-declared AuthEnv variable.
 		out = append(out, explicitAuthKV)
+	}
+	if z == zone.Open && len(ep.AllowedDomains) > 0 && isLoopbackHost(effectiveEndpointURL) {
+		// Force HTTP/HTTPS outbound through the local domain-allowlist proxy when allowed_domains is configured.
+		if u, err := url.Parse(effectiveEndpointURL); err == nil && u.Host != "" {
+			pxyBase := "http://" + u.Host
+			out = append(out, "HTTP_PROXY="+pxyBase, "HTTPS_PROXY="+pxyBase, "http_proxy="+pxyBase, "https_proxy="+pxyBase)
+		}
 	}
 	return out
 }
@@ -250,6 +260,7 @@ type SandboxSpec struct {
 	Zone             zone.Zone
 	AllowedLocalURL  string   // e.g. "http://127.0.0.1:54321"
 	ProxyUnixSocket  string   // Unix socket path bridged inside Linux bwrap --unshare-net
+	EnforceOpenProxy bool     // when true (open zone with allowed_domains), kernel blocks ALL direct egress except AllowedLocalURL!
 	DeniedReadPaths  []string // sensitive directories blocked at OS kernel level
 }
 
@@ -302,7 +313,7 @@ func WrapWithOSSandbox(binPath string, argv []string, spec SandboxSpec) (string,
 			return "", nil, fmt.Errorf("linux bwrap sandbox unavailable: %w", err)
 		}
 		bin, args, err := buildLinuxBwrapCommand(bwrapBin, binPath, argv, realWork, realHome, realRunTmp, realAllowedFiles, realDenied, spec)
-		if err != nil || spec.Zone != zone.Open {
+		if err != nil || spec.Zone != zone.Open || spec.EnforceOpenProxy {
 			return bin, args, err
 		}
 		return wrapOpenNetwork(bin, args)
@@ -336,29 +347,18 @@ func buildLinuxBwrapCommand(
 	if sysTmp != "" && sysTmp != "/tmp" {
 		wrapped = append(wrapped, "--tmpfs", sysTmp)
 	}
-	// Declarative Home-directory default-deny in open Zone: hide host ~ (blocking ~/IdeaProjects/*,
-	// sibling polyrepos, browser profiles, and credentials) before re-mounting only declared cell/home paths!
+	// Declarative Home-directory default-deny in open Zone: ALWAYS mask the ENTIRE host ~ with --tmpfs
+	// (even when Workdir/SandboxHome live nested under ~/IdeaProjects/nerv/..., preventing sibling
+	// ~/IdeaProjects/<other-repo> leakage!), then re-mount ONLY the exact declared Workdir/Home/Tmp/Binary paths below!
+	var bindHostBin string
 	if spec.Zone == zone.Open {
 		if hostHome, err := os.UserHomeDir(); err == nil && hostHome != "" {
 			realHostHome := evalOrAbs(hostHome)
-			realBin := evalOrAbs(binPath)
-			keepPaths := []string{realWork, realHome, realRunTmp, realBin}
-			keepPaths = append(keepPaths, realAllowedFiles...)
-			if !anyInsideDir(realHostHome, keepPaths) {
+			if realHostHome != "" && realHostHome != "/" {
 				wrapped = append(wrapped, "--tmpfs", realHostHome)
-			} else if entries, rErr := os.ReadDir(realHostHome); rErr == nil {
-				for _, ent := range entries {
-					sub := filepath.Join(realHostHome, ent.Name())
-					if anyInsideDir(sub, keepPaths) {
-						continue
-					}
-					if info, stErr := os.Stat(sub); stErr == nil {
-						if info.IsDir() {
-							wrapped = append(wrapped, "--tmpfs", sub)
-						} else {
-							wrapped = append(wrapped, "--ro-bind", "/dev/null", sub)
-						}
-					}
+				realBin := evalOrAbs(binPath)
+				if strings.HasPrefix(realBin, strings.TrimRight(realHostHome, "/")+"/") {
+					bindHostBin = realBin
 				}
 			}
 		}
@@ -391,14 +391,18 @@ func buildLinuxBwrapCommand(
 			wrapped = append(wrapped, "--ro-bind", rf, rf)
 		}
 	}
+	if bindHostBin != "" {
+		if _, stErr := os.Stat(bindHostBin); stErr == nil {
+			wrapped = append(wrapped, "--ro-bind", bindHostBin, bindHostBin)
+		}
+	}
 
-	// Keep the credential vault hidden even when a workdir bind exposes part of /tmp.
+	// Keep the credential vault hidden even when a workdir bind exposes part of /tmp or ~.
 	wrapped = append(wrapped, "--tmpfs", webcred.Directory())
 
-	// SECURITY INVARIANT (Critical #1): Linux secure-zone ALWAYS isolates network namespace (--unshare-net)!
-	// When an authorized endpoint is configured, ONLY its Unix domain socket is bind-mounted into the isolated
-	// network namespace and bridged onto 127.0.0.1:<port> inside the namespace.
-	if spec.Zone == zone.Secure {
+	// SECURITY INVARIANT (Critical #1): Linux secure-zone (and open-zone when allowed_domains proxy is active)
+	// ALWAYS isolates network namespace (--unshare-net) and bridges ONLY the authorized proxy Unix socket!
+	if spec.Zone == zone.Secure || spec.EnforceOpenProxy {
 		wrapped = append(wrapped, "--unshare-net")
 	}
 	if spec.Zone == zone.Secure || spec.Zone == zone.Open {
@@ -554,7 +558,7 @@ func buildDarwinSeatbeltProfile(
 	//      SSH_AUTH_SOCK, etc.) except the single authorized local TCP proxy port (localhost:<port>).
 	//    - open zone: allow public internet research, but BLOCK connecting to host loopback services
 	//      (such as `127.0.0.1:18180` nerv-web BFF, local databases, or internal daemons)!
-	if spec.Zone == zone.Secure {
+	if spec.Zone == zone.Secure || spec.EnforceOpenProxy {
 		b.WriteString("(deny network-outbound)\n")
 		if port := extractLoopbackPort(spec.AllowedLocalURL); port != "" {
 			fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", port)
@@ -611,6 +615,141 @@ func ValidateOpenEgressTarget(rawURL string, allowedDomains []string) error {
 		}
 	}
 	return nil
+}
+
+// StartOpenDomainAllowlistProxy launches a runtime HTTP reverse + forward/CONNECT proxy on 127.0.0.1:0
+// (and a compact Unix socket for Linux bwrap --unshare-net) that enforces `ep.AllowedDomains` AND blocks
+// loopback, RFC1918 private IPs, and cloud metadata (`169.254.0.0/16`) at DNS-resolution/dial time!
+// Paired with `SandboxSpec.EnforceOpenProxy = true`, the OS kernel blocks ALL direct network egress except
+// this local proxy, making `allowed_domains` a true runtime network enforcement boundary.
+func StartOpenDomainAllowlistProxy(ep zone.EndpointProfile) (EgressProxyHandle, error) {
+	if err := ValidateOpenEgressTarget(ep.BaseURL, ep.AllowedDomains); err != nil {
+		return EgressProxyHandle{}, err
+	}
+	target, err := url.Parse(ep.BaseURL)
+	if err != nil || target.Scheme == "" || target.Host == "" {
+		return EgressProxyHandle{}, fmt.Errorf("invalid open endpoint base_url %q", ep.BaseURL)
+	}
+	safeDialer := &net.Dialer{Timeout: 10 * time.Second}
+	safeDialCtx := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		if err := ValidateOpenEgressTarget("https://"+host, ep.AllowedDomains); err != nil {
+			return nil, err
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil || len(ips) == 0 {
+			return nil, fmt.Errorf("open egress DNS lookup failed for %q: %w", host, err)
+		}
+		for _, ipAddr := range ips {
+			ip := ipAddr.IP
+			if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+				return nil, fmt.Errorf("open egress DNS-rebinding blocked private/loopback/metadata IP %s for %q", ip.String(), host)
+			}
+		}
+		return safeDialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+	}
+
+	transport := &http.Transport{DialContext: safeDialCtx}
+	rp := httputil.NewSingleHostReverseProxy(target)
+	rp.Transport = transport
+	origDirector := rp.Director
+	rp.Director = func(req *http.Request) {
+		origDirector(req)
+		req.Host = target.Host
+	}
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodConnect {
+			conn, err := safeDialCtx(r.Context(), "tcp", r.Host)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				_ = conn.Close()
+				http.Error(w, "hijacking unsupported", http.StatusInternalServerError)
+				return
+			}
+			clientConn, _, err := hj.Hijack()
+			if err != nil {
+				_ = conn.Close()
+				return
+			}
+			_, _ = clientConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+			go func() {
+				defer conn.Close()
+				defer clientConn.Close()
+				_, _ = io.Copy(conn, clientConn)
+			}()
+			go func() {
+				defer conn.Close()
+				defer clientConn.Close()
+				_, _ = io.Copy(clientConn, conn)
+			}()
+			return
+		}
+		if r.URL.IsAbs() {
+			if err := ValidateOpenEgressTarget(r.URL.String(), ep.AllowedDomains); err != nil {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
+			outReq := r.Clone(r.Context())
+			outReq.RequestURI = ""
+			resp, err := transport.RoundTrip(outReq)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			defer resp.Body.Close()
+			for k, vals := range resp.Header {
+				for _, v := range vals {
+					w.Header().Add(k, v)
+				}
+			}
+			w.WriteHeader(resp.StatusCode)
+			_, _ = io.Copy(w, resp.Body)
+			return
+		}
+		rp.ServeHTTP(w, r)
+	})
+
+	tcpLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return EgressProxyHandle{}, err
+	}
+	sockDir, err := os.MkdirTemp(shortUnixSocketBaseDir(), "nvp")
+	if err != nil {
+		_ = tcpLn.Close()
+		return EgressProxyHandle{}, err
+	}
+	_ = os.Chmod(sockDir, 0o700)
+	sockPath := filepath.Join(sockDir, "s")
+	unixLn, err := net.Listen("unix", sockPath)
+	if err != nil {
+		_ = tcpLn.Close()
+		_ = os.RemoveAll(sockDir)
+		return EgressProxyHandle{}, err
+	}
+	_ = os.Chmod(sockPath, 0o600)
+
+	srv := &http.Server{Handler: handler}
+	go func() { _ = srv.Serve(tcpLn) }()
+	go func() { _ = srv.Serve(unixLn) }()
+
+	return EgressProxyHandle{
+		LocalTCPURL: "http://" + tcpLn.Addr().String(),
+		UnixSocket:  sockPath,
+		Close: func() {
+			_ = srv.Close()
+			_ = tcpLn.Close()
+			_ = unixLn.Close()
+			_ = os.RemoveAll(sockDir)
+		},
+	}, nil
 }
 
 func shortUnixSocketBaseDir() string {

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -27,6 +29,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/telemetry"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 func main() {
@@ -67,10 +70,14 @@ func run(args []string) int {
 		return cmdCase(dataDir, args[1:])
 	case "feedback":
 		return cmdFeedback(dataDir, args[1:])
-	case "issue", "issues":
+	case "issue":
 		return cmdIssue(dataDir, args[1:])
-	case "release", "releases":
+	case "issues":
+		return cmdIssue(dataDir, []string{"list"})
+	case "release":
 		return cmdRelease(dataDir, args[1:])
+	case "releases":
+		return cmdRelease(dataDir, []string{"list"})
 	case "declass":
 		return cmdDeclass(dataDir, args[1:])
 	case "decide":
@@ -386,6 +393,46 @@ func cmdSeats(dataDir string, args []string) int {
 }
 
 func cmdHub(dataDir string, args []string) int {
+	if len(args) > 0 && args[0] == "publish" {
+		fs := flag.NewFlagSet("hub publish", flag.ContinueOnError)
+		uri := fs.String("uri", "", "canonical artifact URI (e.g. specs/sample)")
+		title := fs.String("title", "", "artifact title")
+		content := fs.String("content", "", "artifact body text")
+		z := fs.String("zone", "secure", "origin zone (secure|open)")
+		seat := fs.String("seat", "local-operator", "producer seat")
+		kind := fs.String("kind", "markdown_summary", "artifact kind")
+		if err := fs.Parse(args[1:]); err != nil || *uri == "" || *title == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv hub publish -uri specs/sample -title \"...\" -content \"...\" [-zone secure]")
+			return 2
+		}
+		svc, err := openService(dataDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+			return 1
+		}
+		sum := sha256.Sum256([]byte(*content))
+		rec := port.ArtifactRecord{
+			ArtifactURI:       *uri,
+			Version:           0,
+			SHA256:            hex.EncodeToString(sum[:]),
+			Title:             *title,
+			Kind:              *kind,
+			Canonical:         true,
+			ProducerSeat:      *seat,
+			ProducerArchetype: "architect",
+			OriginZone:        zone.Zone(*z),
+			ExternalSourced:   zone.Zone(*z) == zone.Open,
+			DerivedFrom:       []string{},
+			Content:           *content,
+		}
+		if err := svc.Artifacts().Publish(context.Background(), rec); err != nil {
+			fmt.Fprintf(os.Stderr, "nerv hub publish: %v\n", err)
+			return 1
+		}
+		latest, _, _ := svc.Artifacts().Lookup(context.Background(), zone.Secure, *uri)
+		fmt.Printf("published %s@v%d (%s)\n", *uri, latest.Version, *z)
+		return 0
+	}
 	fs := flag.NewFlagSet("hub", flag.ContinueOnError)
 	z := fs.String("zone", "secure", "reader zone view (secure|open)")
 	if err := fs.Parse(args); err != nil {

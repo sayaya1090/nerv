@@ -170,6 +170,13 @@ func (m *MultiRepoProvider) TreeHash(ctx context.Context, dir string) (string, e
 	return p.TreeHash(ctx, dir)
 }
 
+func (m *MultiRepoProvider) PruneCaseCheckpoints(ctx context.Context, caseID string) error {
+	for _, gp := range m.providers {
+		_ = gp.PruneCaseCheckpoints(ctx, caseID)
+	}
+	return nil
+}
+
 func (m *MultiRepoProvider) Cleanup(ctx context.Context, c port.Cell) error {
 	p, _, err := m.ForRepo(c.RepoID)
 	if err != nil {

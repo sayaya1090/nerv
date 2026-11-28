@@ -298,13 +298,20 @@ func (d *CLIDelegate) runProcess(
 		}
 	}
 
-	// Front ALL secure-zone endpoints with an authenticated loopback + Unix-socket proxy so Seatbelt
-	// and Linux `bwrap --unshare-net` block arbitrary internet egress and unauthenticated local peers!
+	// Front ALL secure-zone endpoints AND any open-zone endpoint declaring `allowed_domains` with a local
+	// proxy so Seatbelt and Linux `bwrap --unshare-net` enforce egress rules at the OS kernel level!
 	var proxy EgressProxyHandle
 	proxy.Close = func() {}
 	allowedLocalURL := d.cfg.Endpoint.BaseURL
+	enforceOpenProxy := effectiveZone == zone.Open && len(d.cfg.Endpoint.AllowedDomains) > 0 && strings.TrimSpace(d.cfg.Endpoint.BaseURL) != ""
 	bridgeOpenEndpoint := runtime.GOOS == "linux" && !d.cfg.DisableOSSandbox && effectiveZone == zone.Open && isLoopbackHost(allowedLocalURL)
-	if bridgeOpenEndpoint || (effectiveZone == zone.Secure && strings.TrimSpace(d.cfg.Endpoint.BaseURL) != "") {
+	if enforceOpenProxy {
+		proxy, err = StartOpenDomainAllowlistProxy(d.cfg.Endpoint)
+		if err != nil {
+			return port.RunOutput{}, err
+		}
+		allowedLocalURL = proxy.LocalTCPURL
+	} else if bridgeOpenEndpoint || (effectiveZone == zone.Secure && strings.TrimSpace(d.cfg.Endpoint.BaseURL) != "") {
 		proxy, err = StartEndpointEgressProxy(d.cfg.Endpoint)
 		if err != nil {
 			return port.RunOutput{}, err
@@ -334,6 +341,7 @@ func (d *CLIDelegate) runProcess(
 			Zone:             effectiveZone,
 			AllowedLocalURL:  allowedLocalURL,
 			ProxyUnixSocket:  proxy.UnixSocket,
+			EnforceOpenProxy: enforceOpenProxy,
 			DeniedReadPaths:  d.effectiveDeniedReadPaths(workdir, effectiveZone),
 		})
 		if err != nil {

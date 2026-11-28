@@ -231,28 +231,21 @@ func (s *Service) UpdateReleaseMilestone(
 	defer s.releaseMu.Unlock()
 
 	for casAttempt := 0; casAttempt < 3; casAttempt++ {
-		expectedSeq, seqErr := s.lastGlobalSeq(ctx, rel.Zone)
-		if seqErr != nil {
-			return delivery.Release{}, "", seqErr
+		snap, snapErr := s.loadConsistentDeliverySnapshot(ctx)
+		if snapErr != nil {
+			return delivery.Release{}, "", snapErr
 		}
-		rels, err = s.ListReleases(ctx, zone.Secure)
-		if err != nil {
-			return delivery.Release{}, "", err
-		}
-		rel, ok = rels[releaseID]
+		rel, ok = snap.releases[releaseID]
 		if !ok {
 			return delivery.Release{}, "", fmt.Errorf("release %q not found", releaseID)
 		}
 		if !rel.State.CanUpdateMilestones() {
 			return delivery.Release{}, "", fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
 		}
+		expectedSeq := snap.seqByZone[rel.Zone]
 		if status == delivery.MilestoneWaived {
-			resolved, rErr := s.AllResolvedDecisions(ctx)
-			if rErr != nil {
-				return delivery.Release{}, "", rErr
-			}
 			expectedRef := releaseID + ":" + milestoneID
-			vd, exists := resolved[waiveDecisionID]
+			vd, exists := snap.resolved[waiveDecisionID]
 			if waiveDecisionID == "" || !exists ||
 				vd.Kind != string(caseflow.KindMilestoneWaive) ||
 				vd.RefID != expectedRef ||
@@ -411,11 +404,11 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 	defer s.releaseMu.Unlock()
 
 	for casAttempt := 0; casAttempt < 3; casAttempt++ {
-		rels, err := s.ListReleases(ctx, zone.Secure)
+		snap, err := s.loadConsistentDeliverySnapshot(ctx)
 		if err != nil {
 			return delivery.Release{}, err
 		}
-		rel, ok := rels[releaseID]
+		rel, ok := snap.releases[releaseID]
 		if !ok {
 			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
 		}
@@ -428,19 +421,9 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 			}
 			return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
 		}
-		expectedSeq, err := s.lastGlobalSeq(ctx, rel.Zone)
-		if err != nil {
-			return delivery.Release{}, err
-		}
-		issues, err := s.ListIssues(ctx, rel.Zone)
-		if err != nil {
-			return delivery.Release{}, err
-		}
-		resolved, err := s.AllResolvedDecisions(ctx)
-		if err != nil {
-			return delivery.Release{}, err
-		}
-		rep := rel.CheckReadiness(issues, resolved)
+		expectedSeq := snap.seqByZone[rel.Zone]
+		issues := snap.issuesForZone(rel.Zone)
+		rep := rel.CheckReadiness(issues, snap.resolved)
 		if !rep.Ready {
 			return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
 		}
@@ -479,11 +462,11 @@ func (s *Service) RollbackRelease(ctx context.Context, releaseID, reason string)
 	defer s.releaseMu.Unlock()
 
 	for casAttempt := 0; casAttempt < 3; casAttempt++ {
-		rels, err := s.ListReleases(ctx, zone.Secure)
+		snap, err := s.loadConsistentDeliverySnapshot(ctx)
 		if err != nil {
 			return delivery.Release{}, err
 		}
-		rel, ok := rels[releaseID]
+		rel, ok := snap.releases[releaseID]
 		if !ok {
 			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
 		}
@@ -496,10 +479,7 @@ func (s *Service) RollbackRelease(ctx context.Context, releaseID, reason string)
 			}
 			return delivery.Release{}, fmt.Errorf("%w: cannot rollback release %s in state %s (must be released)", ErrInvalidReleaseState, releaseID, rel.State)
 		}
-		expectedSeq, err := s.lastGlobalSeq(ctx, rel.Zone)
-		if err != nil {
-			return delivery.Release{}, err
-		}
+		expectedSeq := snap.seqByZone[rel.Zone]
 		rel.State = delivery.ReleaseRolledBack
 		b, err := json.Marshal(rel)
 		if err != nil {
@@ -739,15 +719,131 @@ func (s *Service) publishReleaseDeliverable(ctx context.Context, rel delivery.Re
 	return fmt.Sprintf("%s@v%d", uri, latest.Version), nil
 }
 
-func (s *Service) lastGlobalSeq(ctx context.Context, z zone.Zone) (int64, error) {
-	evs, err := s.store.ReadGlobal(ctx, zone.Secure, z, 0)
+type consistentDeliverySnapshot struct {
+	seqByZone map[zone.Zone]int64
+	releases  map[string]delivery.Release
+	allIssues map[string]delivery.Issue
+	openIssue map[string]delivery.Issue
+	resolved  map[string]delivery.VerifiedDecision
+}
+
+func (cs consistentDeliverySnapshot) issuesForZone(z zone.Zone) map[string]delivery.Issue {
+	if z == zone.Open {
+		return cs.openIssue
+	}
+	return cs.allIssues
+}
+
+// loadConsistentDeliverySnapshot reads each global ledger stream ONCE and derives expectedSeq,
+// releases, issues, and single-use decision consumption from the EXACT SAME event slice,
+// eliminating cross-process TOCTOU windows between state checks and AppendGlobalIfSeq!
+func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consistentDeliverySnapshot, error) {
+	snap := consistentDeliverySnapshot{
+		seqByZone: make(map[zone.Zone]int64, 2),
+		releases:  make(map[string]delivery.Release),
+		allIssues: make(map[string]delivery.Issue),
+		openIssue: make(map[string]delivery.Issue),
+		resolved:  make(map[string]delivery.VerifiedDecision),
+	}
+	ids, err := s.store.ListCases(ctx)
 	if err != nil {
-		return 0, err
+		return snap, err
 	}
-	if len(evs) == 0 {
-		return 0, nil
+	for _, cid := range ids {
+		c, err := s.LoadCase(ctx, cid)
+		if err != nil {
+			return snap, err
+		}
+		for decID, d := range c.Decisions {
+			if d.Resolved && d.SelectedOption != "" {
+				snap.resolved[decID] = delivery.VerifiedDecision{
+					DecisionID:     decID,
+					CaseID:         cid,
+					Kind:           string(d.Kind),
+					RefID:          d.RefID,
+					SelectedOption: d.SelectedOption,
+				}
+			}
+		}
 	}
-	return evs[len(evs)-1].Seq, nil
+
+	activeWaiveByTarget := make(map[string]string)
+	for _, z := range []zone.Zone{zone.Open, zone.Secure} {
+		evs, err := s.store.ReadGlobal(ctx, zone.Secure, z, 0)
+		if err != nil {
+			return snap, err
+		}
+		if len(evs) > 0 {
+			snap.seqByZone[z] = evs[len(evs)-1].Seq
+		}
+		for _, ev := range evs {
+			switch ev.Type {
+			case ledger.IssueOpened, ledger.IssueUpdated:
+				var iss delivery.Issue
+				if err := json.Unmarshal(ev.Data, &iss); err != nil {
+					return snap, err
+				}
+				if z == zone.Open {
+					snap.openIssue[iss.IssueID] = iss
+				}
+				if prev, exists := snap.allIssues[iss.IssueID]; exists && prev.Zone == zone.Secure && z == zone.Open {
+					continue
+				}
+				snap.allIssues[iss.IssueID] = iss
+
+			case ledger.ReleasePlanned, ledger.ReleaseTestUpdated, ledger.ReleaseDeployed, ledger.ReleaseRolledBack:
+				var r delivery.Release
+				if err := json.Unmarshal(ev.Data, &r); err != nil {
+					return snap, err
+				}
+				if !(snap.releases[r.ReleaseID].Zone == zone.Secure && z == zone.Open) {
+					snap.releases[r.ReleaseID] = r
+				}
+				switch ev.Type {
+				case ledger.ReleasePlanned, ledger.ReleaseTestUpdated:
+					for _, ms := range r.TestSchedule {
+						targetKey := r.ReleaseID + ":" + ms.MilestoneID
+						if ms.Status == delivery.MilestoneWaived && ms.WaiveDecisionID != "" {
+							if prevDec, hadPrev := activeWaiveByTarget[targetKey]; hadPrev && prevDec != ms.WaiveDecisionID {
+								if pvd, ok := snap.resolved[prevDec]; ok {
+									pvd.ConsumedByEntity = "revoked:" + targetKey
+									snap.resolved[prevDec] = pvd
+								}
+							}
+							if vd, ok := snap.resolved[ms.WaiveDecisionID]; ok && !strings.HasPrefix(vd.ConsumedByEntity, "revoked:") {
+								if vd.ConsumedByEntity == "" {
+									vd.ConsumedByEntity = targetKey
+									snap.resolved[ms.WaiveDecisionID] = vd
+								}
+							}
+							activeWaiveByTarget[targetKey] = ms.WaiveDecisionID
+						} else if prevDec, hadPrev := activeWaiveByTarget[targetKey]; hadPrev {
+							if pvd, ok := snap.resolved[prevDec]; ok {
+								pvd.ConsumedByEntity = "revoked:" + targetKey
+								snap.resolved[prevDec] = pvd
+							}
+							delete(activeWaiveByTarget, targetKey)
+						}
+					}
+				case ledger.ReleaseDeployed:
+					if r.Deployment.DeployDecisionID != "" {
+						if vd, ok := snap.resolved[r.Deployment.DeployDecisionID]; ok {
+							vd.ConsumedByEntity = r.ReleaseID
+							snap.resolved[r.Deployment.DeployDecisionID] = vd
+						}
+					}
+				case ledger.ReleaseRolledBack:
+					if r.Deployment.DeployDecisionID != "" {
+						if vd, ok := snap.resolved[r.Deployment.DeployDecisionID]; ok {
+							vd.ConsumedByEntity = "rolled_back:" + r.ReleaseID
+							snap.resolved[r.Deployment.DeployDecisionID] = vd
+						}
+					}
+				}
+			}
+		}
+	}
+	return snap, nil
 }
 
 func (s *Service) appendGlobalIfSeq(ctx context.Context, z zone.Zone, expectedLastSeq int64, evs ...ledger.Event) error {

@@ -43,4 +43,52 @@ func TestFailedBindPreservesPublishedCredentials(t *testing.T) {
 	if err != nil || !bytes.Contains(data, []byte(first.Token())) || bytes.Contains(data, []byte(second.Token())) {
 		t.Fatal("active credentials changed")
 	}
+	if bytes.Contains(data, []byte(first.OpenToken())) {
+		t.Fatal("manager web-session.token must not bundle open_token in the same file")
+	}
+	openLink := filepath.Join(state, "web-open.token")
+	openTarget, err := os.Readlink(openLink)
+	if err != nil || filepath.Dir(openTarget) != webcred.Directory() {
+		t.Fatalf("unexpected open credential location %s: %v", openTarget, err)
+	}
+	defer os.Remove(openTarget)
+	openData, err := os.ReadFile(openLink)
+	if err != nil || !bytes.Contains(openData, []byte(first.OpenToken())) || bytes.Contains(openData, []byte(first.Token())) {
+		t.Fatal("open viewer token file missing open_token or leaked manager secure_token")
+	}
+}
+
+func TestListenUnixSocketSafelyPreservesFilesAndActiveSockets(t *testing.T) {
+	// 1. Regular file MUST NOT be deleted or overwritten!
+	dir := t.TempDir()
+	regFile := filepath.Join(dir, "important.toml")
+	if err := os.WriteFile(regFile, []byte("keep=true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ln, err := listenUnixSocketSafely(regFile); err == nil {
+		ln.Close()
+		t.Fatal("expected listenUnixSocketSafely to reject regular file path")
+	}
+	gotBytes, err := os.ReadFile(regFile)
+	if err != nil || string(gotBytes) != "keep=true\n" {
+		t.Fatalf("regular file was deleted or modified: err=%v content=%q", err, string(gotBytes))
+	}
+
+	// 2. Active Unix socket listener MUST NOT be unlinked or hijacked!
+	sockDir, err := os.MkdirTemp("/tmp", "nvu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(sockDir)
+	sockPath := filepath.Join(sockDir, "w.sock")
+	activeLn, err := listenUnixSocketSafely(sockPath)
+	if err != nil {
+		t.Fatalf("first listenUnixSocketSafely failed: %v", err)
+	}
+	if dupLn, err := listenUnixSocketSafely(sockPath); err == nil {
+		dupLn.Close()
+		activeLn.Close()
+		t.Fatal("expected second listenUnixSocketSafely on active socket to fail without unlinking")
+	}
+	_ = activeLn.Close()
 }

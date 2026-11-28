@@ -193,21 +193,27 @@ func (s *Service) RunDreamConsolidation(
 	if s.dossiers == nil {
 		return nil, ErrEngineNotConfigured
 	}
-	dos, err := s.dossiers.LoadDossier(ctx, seatID, z)
-	if err != nil || dos == nil {
-		return nil, fmt.Errorf("load dossier for %s (%s): %w", seatID, z, err)
+	for attempt := 0; attempt < 3; attempt++ {
+		dos, err := s.dossiers.LoadDossier(ctx, seatID, z)
+		if err != nil || dos == nil {
+			return nil, fmt.Errorf("load dossier for %s (%s): %w", seatID, z, err)
+		}
+		ev, err := consolidateDream(dos, candidates, supersedeIDs)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.dossiers.SaveDossier(ctx, dos); err != nil {
+			if errors.Is(err, dossier.ErrConcurrentModification) && attempt < 2 {
+				continue
+			}
+			return nil, err
+		}
+		if _, err := s.store.AppendGlobal(ctx, z, ev); err != nil {
+			return nil, err
+		}
+		return dos, nil
 	}
-	ev, err := consolidateDream(dos, candidates, supersedeIDs)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.dossiers.SaveDossier(ctx, dos); err != nil {
-		return nil, err
-	}
-	if _, err := s.store.AppendGlobal(ctx, z, ev); err != nil {
-		return nil, err
-	}
-	return dos, nil
+	return nil, dossier.ErrConcurrentModification
 }
 
 func consolidateDream(dos *dossier.RoleDossier, candidates []dossier.Principle, supersedeIDs map[string]bool) (ledger.Event, error) {
@@ -248,14 +254,24 @@ func consolidateDream(dos *dossier.RoleDossier, candidates []dossier.Principle, 
 
 // seatLearning is the immutable, zone-filtered input saved with case.closed.
 type seatLearning struct {
-	SeatID    string           `json:"seat_id"`
-	Zone      zone.Zone        `json:"zone"`
-	Episode   *dossier.Episode `json:"episode,omitempty"`
-	Cited     []string         `json:"cited,omitempty"`
-	Artifacts int              `json:"artifacts"`
+	SeatID         string           `json:"seat_id"`
+	Zone           zone.Zone        `json:"zone"`
+	Episode        *dossier.Episode `json:"episode,omitempty"`
+	Cited          []string         `json:"cited,omitempty"`
+	Artifacts      int              `json:"artifacts"`
+	CleanFirstPass bool             `json:"clean_first_pass"`
 }
 
-func planLearning(p pact.Pact, order []string, taskByID map[string]pact.Task, seats map[string]archetype.Seat, citedBySeat map[string][]string, verifiedNotesByTask map[string]string) []*seatLearning {
+func planLearning(
+	p pact.Pact,
+	order []string,
+	taskByID map[string]pact.Task,
+	seats map[string]archetype.Seat,
+	citedBySeat map[string][]string,
+	retriedBySeat map[string]bool,
+	verifiedNotesByTask map[string]string,
+	taintedNotesByTask map[string]bool,
+) []*seatLearning {
 	var plan []*seatLearning
 	bySeat := make(map[string]*seatLearning)
 	for _, tid := range order {
@@ -266,17 +282,35 @@ func planLearning(p pact.Pact, order []string, taskByID map[string]pact.Task, se
 		}
 		sum, exists := bySeat[st.SeatID]
 		if !exists {
-			sum = &seatLearning{SeatID: st.SeatID, Zone: st.Zone, Cited: citedBySeat[st.SeatID]}
+			sum = &seatLearning{
+				SeatID:         st.SeatID,
+				Zone:           st.Zone,
+				Cited:          citedBySeat[st.SeatID],
+				CleanFirstPass: !retriedBySeat[st.SeatID],
+			}
 			bySeat[st.SeatID] = sum
 			plan = append(plan, sum)
 		}
 		sum.Artifacts += len(t.PublishArtifacts)
-		if t.Zone == st.Zone || st.Zone == zone.Secure {
+		noteTainted := taintedNotesByTask[tid] || t.Zone == zone.Open
+		if st.Zone == zone.Secure && noteTainted {
+			// SECURITY INVARIANT: NEVER record verifier free-form prose derived from open/tainted inputs
+			// as an untainted lesson in a secure Seat's RoleDossier (preventing recall_context injection)!
+			continue
+		}
+		if t.Zone == st.Zone {
 			note := strings.TrimSpace(verifiedNotesByTask[tid])
 			if note == "" {
 				note = t.Handoff.AnswerAs
 			}
-			sum.Episode = &dossier.Episode{EpisodeID: fmt.Sprintf("ep_%s_%s", p.CaseID, st.SeatID), CaseID: p.CaseID, SourceZone: st.Zone, AppliesWhen: string(t.TaskClass), Lesson: fmt.Sprintf("[%s/%s] %s", t.TaskClass, t.Mode, note)}
+			sum.Episode = &dossier.Episode{
+				EpisodeID:   fmt.Sprintf("ep_%s_%s", p.CaseID, st.SeatID),
+				CaseID:      p.CaseID,
+				SourceZone:  t.Zone,
+				Tainted:     noteTainted,
+				AppliesWhen: string(t.TaskClass),
+				Lesson:      fmt.Sprintf("[%s/%s] %s", t.TaskClass, t.Mode, note),
+			}
 		}
 	}
 	return plan
@@ -312,7 +346,7 @@ func (s *Service) applyLearning(ctx context.Context, caseID string, plan []*seat
 	}
 	for _, item := range plan {
 		err := s.dossiers.ApplyCaseLearning(ctx, item.SeatID, item.Zone, caseID, func(dos *dossier.RoleDossier) ([]ledger.Event, error) {
-			dos.MarkCaseCompleted(item.Cited, item.Artifacts)
+			dos.MarkCaseCompletedWithOutcome(item.Cited, item.Artifacts, item.CleanFirstPass)
 			var events []ledger.Event
 			if ep := item.Episode; ep != nil {
 				if err := dos.RecordReflection(*ep, false); err != nil {

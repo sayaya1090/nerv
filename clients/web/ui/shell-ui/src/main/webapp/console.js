@@ -30,6 +30,7 @@
   function endSession(message = "") {
     epoch++;
     token = ""; zone = ""; menus = []; manager = false;
+    $("refresh").disabled = false;
     connection?.abort();
     clearTimeout(refreshTimer); refreshTimer=undefined;
     clearPage();
@@ -112,10 +113,10 @@
   }
   async function refresh() {
     if (!zone) return;
-    const current=epoch;
+    const current=epoch, reqZone=zone;
     try {
-      const data=await request("/api/menus?zone="+zone);
-      if (current!==epoch) return;
+      const data=await request("/api/menus?zone="+reqZone);
+      if (current!==epoch || zone!==reqZone) return;
       applyMenu(data); await render();
     } catch (err) { if (current===epoch) fail(err); }
   }
@@ -126,15 +127,15 @@
     $("stream").classList.toggle("live",connected);
     $("stream").textContent=connected?"실시간 연결":"다시 연결 중";
   }
-  async function startStream(current) {
+  async function startStream(current, streamZone) {
     const controller=new AbortController();
     connection?.abort(); connection=controller;
     let delay=1000, cursor=0, reconnect=false;
-    while (current===epoch && !controller.signal.aborted) {
+    while (current===epoch && zone===streamZone && !controller.signal.aborted) {
       try {
-        const res=await fetch("/api/events?zone="+zone+"&from_seq="+cursor,{credentials:"omit",cache:"no-store",
+        const res=await fetch("/api/events?zone="+streamZone+"&from_seq="+cursor,{credentials:"omit",cache:"no-store",
           headers:{"X-Nerv-Token":token},signal:controller.signal});
-        if (current!==epoch) return;
+        if (current!==epoch || zone!==streamZone) return;
         if (res.status===401) {endSession("세션이 만료됐습니다.");return;}
         if (!res.ok || !res.body) throw new Error("stream");
         streamState(true); delay=1000;
@@ -143,7 +144,7 @@
         let buffer="";
         for (;;) {
           const {done,value}=await reader.read();
-          if (done || current!==epoch) break;
+          if (done || current!==epoch || zone!==streamZone) break;
           buffer+=value;
           let end;
           while ((end=buffer.indexOf("\n\n"))>=0) {
@@ -154,14 +155,14 @@
           }
         }
       } catch { /* reconnect while this session is active */ }
-      if (current!==epoch || controller.signal.aborted) return;
+      if (current!==epoch || zone!==streamZone || controller.signal.aborted) return;
       reconnect=true; streamState(false);
       await new Promise(done=>setTimeout(done,delay));
       delay=Math.min(15000,delay*2);
     }
   }
   async function enter(selected) {
-    const current=++epoch;
+    const current=++epoch, prevZone=zone, prevMenus=menus;
     zone=""; menus=[]; $("refresh").disabled=true;
     pending=null; if ($("confirm").open) $("confirm").close();
     streamState(false);
@@ -176,8 +177,17 @@
       if (location.pathname==="/" || (selected && !menuPath()) || (!manager && location.pathname==="/inbox"))
         history.replaceState(null,"",menus[0]?.path || "/");
       $("login").hidden=true; $("workspace").hidden=false;
-      streamState(false); render(); startStream(current);
-    } catch (err) { if (current===epoch) endSession(err.status===401?"토큰을 확인하고 다시 연결하세요.":err.message); }
+      streamState(false); render(); startStream(current, data.zone);
+    } catch (err) {
+      if (current===epoch) {
+        if (selected && prevZone && err.status!==401) {
+          zone=prevZone; menus=prevMenus; $("zone").value=prevZone; $("refresh").disabled=false;
+          render(); startStream(current, prevZone); fail(err);
+        } else {
+          endSession(err.status===401?"토큰을 확인하고 다시 연결하세요.":err.message);
+        }
+      }
+    }
   }
 
   function resolve(caseId,decisionId,option,label,snapshot) {

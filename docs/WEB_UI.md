@@ -168,7 +168,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 
 ## 5. Go BFF (`cmd/nerv-web`) 서빙 및 보안 규약
 
-1. **루프백 · `0600` 유닉스 소켓 강제 · 전 경로 토큰 인증 · DNS 리바인딩 방어**: 기본 리슨 주소는 `127.0.0.1:18180`(또는 `-unix <sock>` `0600` 유닉스 소켓)이며 비루프백 주소는 명시적 플래그 없이는 기동을 거부합니다. 세션 자격 증명(`secure_token`, `open_token`)은 stdout 노출 없이 샌드박스 마스킹 전용 볼트(`internal/adapter/webcred`, `0700`/`0600`)에 저장됩니다. `GET`과 `/api/events` SSE를 포함한 **모든 `/api/*` 경로**에 토큰 인증과 `Host` 헤더 루프백 허용목록 검사를 강제하고, 상태 변경 요청에는 `Origin` 검사 및 필수 `snapshot_token` 검증을 적용합니다. 또한 `open` 구역 에이전트 샌드박스는 로컬호스트(`localhost:*`) 접속 자체가 커널에서 차단됩니다.
+1. **루프백 · `0600` 유닉스 소켓 강제 · 볼트 분리 · 전 경로 인증 · CSRF/DNS 리바인딩 방어**: 기본 리슨 주소는 `127.0.0.1:18180`(또는 `-unix <sock>` `0600` 유닉스 소켓)이며 비루프백 주소는 명시적 플래그 없이는 기동을 거부합니다. 자격 증명은 `/tmp` 밖의 사용자 소유 `0700` 볼트(`$XDG_RUNTIME_DIR/nerv-web-credentials` 또는 `~/.nerv/run/web-credentials`)에 관리자 토큰(`web-session.token`)과 `open` 전용 토큰(`web-open.token`)을 별도 `0600` 파일로 분리 저장하고 샌드박스에서 마스킹합니다. 모든 `/api/*` 경로에 인증·`Host` 허용목록을 강제하며, 쿠키 인증 상태 변경 요청에는 비어 있지 않은 동일 출처 `Origin`과 `Sec-Fetch-Site` 검사를 요구합니다. 또한 `open` 구역 샌드박스는 IPv4(`127.0.0.1`)와 IPv6(`[::1]`) 루프백 접속이 모두 커널에서 차단됩니다.
 2. **GWT 캐시 헤더 불변식**:
    - `index.html`, `*/<module>.nocache.js`, `/api/*`: `Cache-Control: no-store` (코드 재컴파일 시 브라우저가 구버전 부트스트랩 스크립트를 잡는 현상 차단)
    - `*/<md5>.cache.js`, `/vendor/*`, `/fonts/*`: `Cache-Control: public, max-age=31536000, immutable`

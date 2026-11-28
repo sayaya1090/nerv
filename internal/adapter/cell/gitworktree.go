@@ -277,6 +277,8 @@ func (p *GitWorktreeProvider) CheckFastForward(ctx context.Context, targetBranch
 
 // ResetBranch atomically rewinds refs/heads/<targetBranch> from expectedCurrentSHA back to restoreSHA
 // as a compensating rollback when a later repository fails in a Polyrepo integration.
+// When targetBranch is checked out, ResetBranch verifies a clean working tree and uses `reset --keep`
+// (NEVER `reset --hard`) so concurrent uncommitted user edits can never be destroyed!
 func (p *GitWorktreeProvider) ResetBranch(ctx context.Context, targetBranch, expectedCurrentSHA, restoreSHA string) error {
 	ref := "refs/heads/" + targetBranch
 	checkedOut, _ := p.git(ctx, p.repoRoot, "symbolic-ref", "-q", "HEAD")
@@ -288,7 +290,14 @@ func (p *GitWorktreeProvider) ResetBranch(ctx context.Context, targetBranch, exp
 		if expectedCurrentSHA != "" && currSHA != expectedCurrentSHA {
 			return fmt.Errorf("%w: branch %s moved to %s before rollback", ErrBranchFastForward, targetBranch, currSHA)
 		}
-		_, err = p.git(ctx, p.repoRoot, "reset", "--hard", restoreSHA)
+		status, err := p.git(ctx, p.repoRoot, "status", "--porcelain")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(status) != "" {
+			return fmt.Errorf("%w: refusing rollback on checked-out branch %s with uncommitted edits", ErrDirtyWorkingTree, targetBranch)
+		}
+		_, err = p.git(ctx, p.repoRoot, "reset", "--keep", restoreSHA)
 		return err
 	}
 	_, err := p.git(ctx, p.repoRoot, "update-ref", ref, restoreSHA, expectedCurrentSHA)
@@ -369,6 +378,23 @@ func (p *GitWorktreeProvider) TreeHash(_ context.Context, dir string) (string, e
 		h.Write([]byte{'\n'})
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// PruneCaseCheckpoints deletes temporary `refs/nerv/checkpoints/<caseID>-*` refs once a Case closes
+// so completed cases never accumulate unbounded git refs over long-lived repository history.
+func (p *GitWorktreeProvider) PruneCaseCheckpoints(ctx context.Context, caseID string) error {
+	prefix := "refs/nerv/checkpoints/" + sanitizeToken(caseID) + "-"
+	out, err := p.git(ctx, p.repoRoot, "for-each-ref", "--format=%(refname)", prefix)
+	if err != nil || strings.TrimSpace(out) == "" {
+		return err
+	}
+	for _, ref := range strings.Split(out, "\n") {
+		r := strings.TrimSpace(ref)
+		if strings.HasPrefix(r, prefix) {
+			_, _ = p.git(ctx, p.repoRoot, "update-ref", "-d", r)
+		}
+	}
+	return nil
 }
 
 // Cleanup removes an ephemeral cell worktree (and temporary work branch if applicable) or scratch directory.

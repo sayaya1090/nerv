@@ -56,6 +56,7 @@ type Correction struct {
 type Principle struct {
 	ID                  string    `json:"id"`
 	SourceZone          zone.Zone `json:"source_zone"`
+	Tainted             bool      `json:"tainted,omitempty"`
 	Claim               string    `json:"claim"`
 	AppliesWhen         string    `json:"applies_when"`
 	Excludes            string    `json:"excludes,omitempty"`
@@ -71,6 +72,7 @@ type Episode struct {
 	EpisodeID    string    `json:"episode_id"`
 	CaseID       string    `json:"case_id"`
 	SourceZone   zone.Zone `json:"source_zone"`
+	Tainted      bool      `json:"tainted,omitempty"`
 	Lesson       string    `json:"lesson"`
 	AppliesWhen  string    `json:"applies_when"`
 	Consolidated bool      `json:"consolidated"`
@@ -93,9 +95,10 @@ type RoleDossier struct {
 }
 
 var (
-	ErrZoneContamination   = errors.New("cannot record higher-zone text into dossier without declassification")
-	ErrInsufficientBacking = errors.New("dream principle requires at least 2 distinct evidence_cases")
-	ErrItemExceedsBudget   = errors.New("dossier entry exceeds per-item token limit")
+	ErrZoneContamination      = errors.New("cannot record higher-zone text into dossier without declassification")
+	ErrInsufficientBacking    = errors.New("dream principle requires at least 2 distinct evidence_cases")
+	ErrItemExceedsBudget      = errors.New("dossier entry exceeds per-item token limit")
+	ErrConcurrentModification = errors.New("dossier changed since read")
 )
 
 // New creates an empty junior RoleDossier for a provisioned Seat with canonical default budgets.
@@ -296,9 +299,9 @@ func (d *RoleDossier) Recall(taskContext string) RecallBundle {
 		}
 	}
 
-	// Priority 2: Matching semantic principles.
+	// Priority 2: Matching semantic principles (excluding tainted principles in secure Zone!).
 	for _, p := range d.SemanticPrinciples {
-		if p.Superseded || !matchesAppliesWhen(p.AppliesWhen, p.Excludes, taskContext) {
+		if p.Superseded || (d.Zone == zone.Secure && (p.Tainted || p.SourceZone == zone.Open)) || !matchesAppliesWhen(p.AppliesWhen, p.Excludes, taskContext) {
 			continue
 		}
 		if tryAppend(fmt.Sprintf("[PRINCIPLE %s | when: %s] %s", p.ID, p.AppliesWhen, p.Claim)) {
@@ -306,10 +309,10 @@ func (d *RoleDossier) Recall(taskContext string) RecallBundle {
 		}
 	}
 
-	// Priority 3: Recent unconsolidated reflection episodes (newest first).
+	// Priority 3: Recent unconsolidated reflection episodes (newest first; excluding tainted episodes in secure Zone!).
 	for i := len(d.EpisodicBuffer) - 1; i >= 0; i-- {
 		ep := d.EpisodicBuffer[i]
-		if ep.Consolidated {
+		if ep.Consolidated || (d.Zone == zone.Secure && (ep.Tainted || ep.SourceZone == zone.Open)) {
 			continue
 		}
 		_ = tryAppend(fmt.Sprintf("[EPISODE %s | when: %s] %s", ep.CaseID, ep.AppliesWhen, ep.Lesson))
@@ -359,6 +362,7 @@ func (d *RoleDossier) ExtractAutoDreamCandidates() []Principle {
 	type group struct {
 		appliesWhen string
 		sourceZone  zone.Zone
+		tainted     bool
 		cases       []string
 		latestClaim string
 	}
@@ -368,10 +372,14 @@ func (d *RoleDossier) ExtractAutoDreamCandidates() []Principle {
 		if ep.Consolidated || strings.TrimSpace(ep.AppliesWhen) == "" {
 			continue
 		}
-		key := strings.ToLower(strings.TrimSpace(ep.AppliesWhen)) + "|" + string(ep.SourceZone)
+		// Never promote tainted episodes into active secure principles!
+		if d.Zone == zone.Secure && (ep.Tainted || ep.SourceZone == zone.Open) {
+			continue
+		}
+		key := fmt.Sprintf("%s|%s|tainted=%t", strings.ToLower(strings.TrimSpace(ep.AppliesWhen)), ep.SourceZone, ep.Tainted)
 		g, ok := byKey[key]
 		if !ok {
-			g = &group{appliesWhen: strings.TrimSpace(ep.AppliesWhen), sourceZone: ep.SourceZone}
+			g = &group{appliesWhen: strings.TrimSpace(ep.AppliesWhen), sourceZone: ep.SourceZone, tainted: ep.Tainted}
 			byKey[key] = g
 			order = append(order, key)
 		}
@@ -388,6 +396,7 @@ func (d *RoleDossier) ExtractAutoDreamCandidates() []Principle {
 		cand := Principle{
 			ID:            fmt.Sprintf("prin_%s_r%d_%d", d.SeatID, d.DreamRevision+1, idx+1),
 			SourceZone:    g.sourceZone,
+			Tainted:       g.tainted,
 			Claim:         g.latestClaim,
 			AppliesWhen:   g.appliesWhen,
 			EvidenceCases: uniqueStrings(g.cases),

@@ -79,7 +79,7 @@ func (s *Store) SaveDossier(_ context.Context, d *dossier.RoleDossier) error {
 			return err
 		}
 		if snap.RoleDossier != nil && d.Revision != snap.Revision {
-			return errors.New("dossier changed since read")
+			return dossier.ErrConcurrentModification
 		}
 		updated := *d
 		updated.Revision++
@@ -127,14 +127,15 @@ func (s *Store) ApplyCaseLearning(ctx context.Context, seatID string, z zone.Zon
 		if len(pending) == 0 {
 			return nil
 		}
-		// A crash after append but before clearing pending leaves an existing
-		// receipt. The seat lock serializes retries for this case/seat pair.
+		// A crash after append but before clearing pending leaves existing receipts.
+		// Match by canonical (Type, normalized Data) multiset counts (plus explicit learning_event_id
+		// when supplied) so multiple events of the same ledger.Type for one Seat are neither dropped nor duplicated!
 		if applied {
 			history, err := s.ReadGlobal(ctx, z, z, 0)
 			if err != nil {
 				return err
 			}
-			recorded := make(map[ledger.Type]bool)
+			recordedCounts := make(map[string]int)
 			for _, ev := range history {
 				if ev.CaseID != caseID {
 					continue
@@ -143,14 +144,18 @@ func (s *Store) ApplyCaseLearning(ctx context.Context, seatID string, z zone.Zon
 					SeatID string `json:"seat_id"`
 				}
 				if json.Unmarshal(ev.Data, &target) == nil && target.SeatID == seatID {
-					recorded[ev.Type] = true
+					recordedCounts[learningDedupKey(ev.Type, ev.Data)]++
 				}
 			}
+			seenPending := make(map[string]int)
 			var missing []ledger.Event
 			for _, ev := range pending {
-				if !recorded[ev.Type] {
-					missing = append(missing, ev)
+				key := learningDedupKey(ev.Type, ev.Data)
+				seenPending[key]++
+				if seenPending[key] <= recordedCounts[key] {
+					continue
 				}
+				missing = append(missing, ev)
 			}
 			pending = missing
 		}
@@ -162,4 +167,14 @@ func (s *Store) ApplyCaseLearning(ctx context.Context, seatID string, z zone.Zon
 		snap.Learning[caseID] = nil
 		return writeSnapshot(path, snap)
 	})
+}
+
+func learningDedupKey(t ledger.Type, raw json.RawMessage) string {
+	var v any
+	if len(raw) > 0 && json.Unmarshal(raw, &v) == nil {
+		if norm, err := json.Marshal(v); err == nil {
+			return string(t) + "|" + string(norm)
+		}
+	}
+	return string(t) + "|" + string(raw)
 }
