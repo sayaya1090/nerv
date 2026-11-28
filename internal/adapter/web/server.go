@@ -36,12 +36,13 @@ const sessionCookieName = "__nerv_session"
 
 // Config parameterizes the Go BFF + SSE server (`cmd/nerv-web`, docs/WEB_UI.md §5).
 type Config struct {
-	SessionToken  string   // manager token granting both secure & open zone access
-	OpenToken     string   // optional restricted viewer token confined strictly to open zone
-	AllowedHosts  []string // optional extra Host headers beyond 127.0.0.1 / localhost / [::1]
-	StaticRoot    string   // optional compiled GWT assets directory
-	SSEPollPeriod time.Duration
-	MaxSSEClients int
+	SessionToken    string   // manager token granting both secure & open zone access
+	OpenToken       string   // optional restricted viewer token confined strictly to open zone
+	AllowedHosts    []string // optional extra Host headers beyond 127.0.0.1 / localhost / [::1]
+	StaticRoot      string   // optional compiled GWT assets directory
+	SSEPollPeriod   time.Duration
+	MaxSSEClients   int
+	StreamTicketTTL time.Duration // lifetime of one-time /api/stream tickets (default 30s)
 }
 
 // MenuEntry represents a server-driven navigation rail destination (`GET /api/menus`).
@@ -77,6 +78,7 @@ type Server struct {
 	resolveMu   sync.Mutex
 	subMu       sync.Mutex
 	subscribers map[chan struct{}]zone.Zone
+	stream      *streamHub
 
 	mux *http.ServeMux
 }
@@ -134,6 +136,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		pollPeriod:    poll,
 		maxSSEClients: int32(maxSSE),
 		subscribers:   make(map[chan struct{}]zone.Zone),
+		stream:        newStreamHub(cfg.StreamTicketTTL),
 		mux:           http.NewServeMux(),
 	}
 	s.registerRoutes()
@@ -174,6 +177,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. Authenticate ALL `/api/*` requests (including GET and SSE!), never serving unauthenticated data!
+	// 2a. The WebSocket stream authenticates with a one-time ticket (browsers cannot send X-Nerv-Token on upgrade);
+	//     handleStream enforces strict same-origin Origin and ticket consumption itself.
+	if r.Method == http.MethodGet && r.URL.Path == "/api/stream" {
+		s.mux.ServeHTTP(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		priv := s.authenticate(r)
 		if priv == privUnauthenticated {
@@ -185,8 +194,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				writeJSONError(w, http.StatusForbidden, "cross-origin state mutation blocked")
 				return
 			}
-			// Open-only viewer tokens cannot perform manager state mutations!
-			if priv != privSecureManager {
+			// Open-only viewer tokens cannot perform manager state mutations! (Stream tickets are read-only
+			// and zone-bound, so viewers may obtain open-zone tickets.)
+			if priv != privSecureManager && r.URL.Path != "/api/stream/ticket" {
 				writeJSONError(w, http.StatusForbidden, "mutation requires secure manager session token")
 				return
 			}
@@ -210,6 +220,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/releases", s.handleReleases)
 	s.mux.HandleFunc("GET /api/agents", s.handleAgents)
 	s.mux.HandleFunc("GET /api/events", s.handleSSE)
+	s.mux.HandleFunc("POST /api/stream/ticket", s.handleStreamTicket)
+	s.mux.HandleFunc("GET /api/stream", s.handleStream)
 	s.mux.HandleFunc("/", s.handleAssetsOrCleanURL)
 }
 

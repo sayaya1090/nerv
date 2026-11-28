@@ -4,6 +4,8 @@ import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.Live;
+import dev.sayaya.rx.Subscription;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.HTMLDetailsElement;
@@ -30,9 +32,24 @@ public class Inbox implements EntryPoint {
     private final Map<String, String> draftQuestions = new HashMap<>();
     private final Map<String, String> draftSeats = new HashMap<>();
 
+    private Subscription live;
+
     public void onModuleLoad() { Host.register("inbox", this::render); }
 
+    /** Removes a resolved card in place the moment decision.resolved arrives (before the shell's silent refetch). */
+    private void onResolved(jsinterop.base.JsPropertyMap<Object> e) {
+        String decisionId = Live.data(e, "decision_id");
+        if (decisionId.isEmpty()) return;
+        elemental2.dom.Element card = root() == null ? null : root().querySelector("[data-decision-id='" + decisionId.replace("'", "") + "']");
+        if (card != null) {
+            card.setAttribute("data-live", "resolved");
+            DomGlobal.setTimeout(ignore -> { if (card.parentNode != null) card.parentNode.removeChild(card); }, 260);
+        }
+    }
+
     private void render(String source, String detail) {
+        Live.stop(live);
+        live = Live.on(this::onResolved, "decision.resolved");
         JSONObject payload = parse(source);
         JSONObject inquiriesMap = obj(payload, "inquiries");
         JSONObject assigneesMap = obj(payload, "assignees");
@@ -50,6 +67,7 @@ public class Inbox implements EntryPoint {
 
             String kind = str(row, "kind");
             HTMLElement c = card(caseId + " · " + id, str(row, "headline"), decisionKindLabel(kind));
+            c.setAttribute("data-decision-id", id);
             c.className = "inbox-card";
 
             HTMLElement summaryStrip = add(c, "div", "");

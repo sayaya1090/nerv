@@ -6,6 +6,13 @@
       "version": "2.5.0.9",
       "upstream": "Material Web 2.5.0 (bundled local zero-CDN distribution)",
       "sha256": "eba4ee766594ee464305bdbd039b29e3bc3e95a5382687646a4c17e47e3f52d4"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/rxjs.umd.min.js",
+      "artifact": "rxjs (UMD)",
+      "version": "bundled with dev.sayaya:rx 3.0.0 consumers",
+      "upstream": "RxJS UMD bundle (Apache-2.0), identical to sayaya1090/handbook app/src/main/webapp/js/rxjs.umd.min.js",
+      "sha256": "2152e8a794982170a4c1dae32a74e31a81218fd74781c27b0d628a02bf532413"
     }
   ]
 }

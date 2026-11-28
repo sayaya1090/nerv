@@ -11,6 +11,41 @@
   let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", syncPulseTimer;
   let connection, refreshTimer, pending, submitting = false;
 
+  // Unified realtime event hub (WEB_UI.md §3.3). The shell owns the single WebSocket and republishes zone-projected
+  // envelopes on RxJS subjects; GWT screen modules subscribe to the same objects through sayaya-rx (dev.sayaya.Rx),
+  // which binds natively to this global rxjs namespace.
+  const rx = window.rxjs;
+  const liveEvents = rx ? new rx.Subject() : null;
+  const streamStatus = rx ? new rx.BehaviorSubject({state:"offline", zone:""}) : null;
+  const sliceOf = (re, key) => {
+    const slice = new rx.BehaviorSubject({});
+    liveEvents.pipe(rx.filter(e => re.test(e.type)),
+      rx.scan((acc, e) => ({...acc, [key(e)]: {type:e.type, seq:e.seq, data:e.data || {}}}), {}))
+      .subscribe(slice);
+    return slice;
+  };
+  if (rx) {
+    window.__nerv_events = liveEvents;
+    window.__nerv_stream_status = streamStatus;
+    window.__nerv_slice_cases = sliceOf(/^(case|hill|cell|gate|evidence)\./, e => e.case_id || e.stream);
+    window.__nerv_slice_inbox = sliceOf(/^decision\./, e => (e.data && e.data.decision_id) || e.stream + ":" + e.seq);
+    window.__nerv_slice_agents = sliceOf(/^(delegate|seat)\./, e => (e.data && (e.data.seat_id || e.data.delegate)) || e.stream + ":" + e.seq);
+  }
+  // Which envelope types change each screen; decision.* also moves the inbox badge on every screen.
+  const relevantTo = {
+    // artifact.* too: a declassify approval resolves the card first and publishes the .public copy afterwards,
+    // and the inbox keeps a publish-retry card until that publication lands.
+    inbox: /^(decision|pact|artifact)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact)\./,
+    agents: /^(delegate|seat|cell|gate|hill|case)\./, seats: /^(seat|dossier|reflection|dream)\./,
+    hub: /^artifact\./, releases: /^(release|issue|feedback)\./
+  };
+  const isRelevant = e => /^decision\./.test(e.type) || Boolean(relevantTo[lastMenuId]?.test(e.type));
+  if (rx) {
+    // Coalesce bursts (e.g. cell.completed + gate.evaluated) into one flicker-free refetch per ~frame window.
+    liveEvents.pipe(rx.filter(isRelevant), rx.auditTime(250))
+      .subscribe(() => { if (zone) refresh({silent:true, livePulse:true}); });
+  }
+
   async function request(path, options = {}) {
     const res = await fetch(path, {...options, credentials:"omit", cache:"no-store",
       headers:{"X-Nerv-Token":token, ...options.headers}});
@@ -202,37 +237,50 @@
     $("stream").classList.toggle("live",connected);
     $("stream").textContent=connected?"실시간 연결":"다시 연결 중";
   }
+  // WebSocket stream: one-time ticket (browsers cannot send X-Nerv-Token on upgrade) → /api/stream → resume.
   async function startStream(current, streamZone) {
-    const controller=new AbortController();
-    connection?.abort(); connection=controller;
-    let delay=1000, cursor=0, reconnect=false;
-    while (current===epoch && zone===streamZone && !controller.signal.aborted) {
-      try {
-        const res=await fetch("/api/events?zone="+streamZone+"&from_seq="+cursor,{credentials:"omit",cache:"no-store",
-          headers:{"X-Nerv-Token":token},signal:controller.signal});
-        if (current!==epoch || zone!==streamZone) return;
-        if (res.status===401) {endSession("세션이 만료됐습니다.");return;}
-        if (!res.ok || !res.body) throw new Error("stream");
-        streamState(true); delay=1000;
-        if (reconnect) queueRefresh();
-        const reader=res.body.pipeThrough(new TextDecoderStream()).getReader();
-        let buffer="";
-        for (;;) {
-          const {done,value}=await reader.read();
-          if (done || current!==epoch || zone!==streamZone) break;
-          buffer+=value;
-          let end;
-          while ((end=buffer.indexOf("\n\n"))>=0) {
-            const frame=buffer.slice(0,end); buffer=buffer.slice(end+2);
-            const id=/^id: (\d+)$/m.exec(frame);
-            if (id) cursor=Number(id[1]);
-            if (/^event: (ledger|inbox\.changed|state\.changed)$/m.test(frame)) queueRefresh();
-          }
-        }
-      } catch { /* reconnect while this session is active */ }
-      if (current!==epoch || zone!==streamZone || controller.signal.aborted) return;
-      reconnect=true; streamState(false);
-      await new Promise(done=>setTimeout(done,delay));
+    connection?.abort();
+    let delay=1000, reconnect=false, ws=null, aborted=false;
+    const cursors={};
+    connection={abort(){ aborted=true; try { ws?.close(); } catch { /* already closed */ } }};
+    const alive=()=>!aborted && current===epoch && zone===streamZone;
+    const publish=env=>{
+      if (liveEvents) liveEvents.next(env);
+      else if (isRelevant(env)) queueRefresh();
+    };
+    while (alive()) {
+      await new Promise(done => {
+        request("/api/stream/ticket?zone="+streamZone,{method:"POST"}).then(t => {
+          if (!alive()) return done();
+          const proto = location.protocol==="https:" ? "wss:" : "ws:";
+          ws = new WebSocket(proto+"//"+location.host+"/api/stream?ticket="+encodeURIComponent(t.ticket));
+          ws.onopen = () => ws.send(JSON.stringify({op:"resume", after:cursors}));
+          ws.onmessage = ev => {
+            if (!alive()) return;
+            let m; try { m = JSON.parse(ev.data); } catch { return; }
+            if (m.type === "stream.ready") {
+              for (const [k,v] of Object.entries(m.cursors || {})) if (!(k in cursors)) cursors[k]=v;
+              streamState(true); streamStatus?.next({state:"live", zone:streamZone}); delay=1000;
+              if (reconnect) queueRefresh();
+              return;
+            }
+            if (m.type === "stream.resync") { streamStatus?.next({state:"resyncing", zone:streamZone}); queueRefresh(); return; }
+            if (m.stream && typeof m.seq === "number") {
+              if (cursors[m.stream] >= m.seq) return; // duplicate replay
+              cursors[m.stream] = m.seq;
+            }
+            publish(m);
+          };
+          ws.onerror = () => {};
+          ws.onclose = () => done();
+        }).catch(err => {
+          if (err.status === 401 && alive()) { aborted=true; endSession("세션이 만료됐습니다."); }
+          done();
+        });
+      });
+      if (!alive()) return;
+      reconnect=true; streamState(false); streamStatus?.next({state:"offline", zone:streamZone});
+      await new Promise(r=>setTimeout(r,delay));
       delay=Math.min(15000,delay*2);
     }
   }

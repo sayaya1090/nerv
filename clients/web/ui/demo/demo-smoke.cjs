@@ -93,6 +93,13 @@ async function run() {
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
     assert.equal(await manager.locator('.agent-board .lane').count(), 4);
 
+    // Live simulator over the fake WebSocket: the screen updates without any refresh click.
+    assert.equal(await manager.evaluate(() => window.__nerv_stream_status?.getValue().state), 'live');
+    const ticked = await manager.evaluate(() => window.__nervDemoTick());
+    assert(ticked, 'demo simulator should advance something');
+    await manager.getByText('실시간 연결 · 방금 갱신').waitFor({timeout: 5000});
+    assert.deepEqual(await manager.evaluate(() => performance.getEntriesByType('resource').filter(r => r.name.includes('/api/events')).length), 0);
+
     await manager.locator('#zone').selectOption('open');
     await manager.locator('nav a', {hasText: '공유 산출물 허브'}).click();
     await manager.getByText('specs/team-plan-features.public @v1').waitFor();

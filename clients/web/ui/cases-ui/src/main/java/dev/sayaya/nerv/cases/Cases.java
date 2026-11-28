@@ -5,6 +5,8 @@ import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.Live;
+import dev.sayaya.rx.Subscription;
 import dev.sayaya.nerv.components.FlowGraph;
 import dev.sayaya.nerv.components.SquadMatrix;
 import dev.sayaya.nerv.components.View.HillPin;
@@ -16,9 +18,18 @@ import java.util.List;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Cases implements EntryPoint {
+    private Subscription live;
+
     public void onModuleLoad() { Host.register("cases", this::render); }
 
     private void render(String source, String detail) {
+        Live.stop(live);
+        // Flag the touched case card/chips instantly; the shell refetches the projected snapshot right after.
+        live = Live.on(e -> {
+            String id = Live.text(e, "case_id");
+            Live.mark("data-case-id", id, "updated");
+            Live.mark("data-case-detail", id, "updated");
+        }, "hill.moved", "gate.evaluated", "cell.completed", "case.closed", "case.opened");
         JSONObject payload = parse(source);
         List<JSONObject> rows = new ArrayList<>();
         for (JSONValue value : values(payload, "cases")) {
