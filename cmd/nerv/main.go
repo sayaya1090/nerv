@@ -21,6 +21,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/forecast"
 	"github.com/sayaya1090/nerv/internal/core/pact"
+	"github.com/sayaya1090/nerv/internal/core/telemetry"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -42,6 +43,8 @@ func run(args []string) int {
 		return cmdInit(dataDir)
 	case "doctor":
 		return cmdDoctor()
+	case "agent", "agents":
+		return cmdAgents(dataDir, args[1:])
 	case "status", "cases":
 		return cmdStatus(dataDir)
 	case "archetypes":
@@ -150,8 +153,11 @@ func cmdArchetypes() int {
 }
 
 func cmdSeat(dataDir string, args []string) int {
+	if len(args) > 0 && args[0] == "switch" {
+		return cmdSeatSwitch(dataDir, args[1:])
+	}
 	if len(args) == 0 || args[0] != "add" {
-		fmt.Fprintln(os.Stderr, "usage: nerv seat add -id orders-api -archetype backend-dev [-zone secure|open] [-delegate codex] -ns \"services/orders/**\"")
+		fmt.Fprintln(os.Stderr, "usage: nerv seat [add | switch] ...")
 		return 2
 	}
 	fs := flag.NewFlagSet("seat add", flag.ContinueOnError)
@@ -218,6 +224,95 @@ func cmdSeat(dataDir string, args []string) int {
 		return 1
 	}
 	fmt.Printf("provisioned seat %s (archetype=%s zone=%s delegate=%s)\n", seat.SeatID, seat.ArchetypeID, seat.Zone, seat.Delegate)
+	return 0
+}
+
+func cmdSeatSwitch(dataDir string, args []string) int {
+	fs := flag.NewFlagSet("seat switch", flag.ContinueOnError)
+	id := fs.String("id", "", "seat ID to switch")
+	z := fs.String("zone", "secure", "seat zone (secure|open)")
+	del := fs.String("delegate", "", "new delegate harness (magi|agy|claude|codex)")
+	reason := fs.String("reason", "operator failover", "reason for switching delegate")
+	if err := fs.Parse(args); err != nil || *id == "" || *del == "" {
+		fmt.Fprintln(os.Stderr, "usage: nerv seat switch -id billing-api -delegate magi [-zone secure] [-reason \"codex quota exhausted\"]")
+		return 2
+	}
+	svc, err := openService(dataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+		return 1
+	}
+	if err := svc.SwitchSeatDelegate(context.Background(), *id, zone.Zone(*z), *del, *reason, ""); err != nil {
+		fmt.Fprintf(os.Stderr, "nerv seat switch: %v\n", err)
+		return 1
+	}
+	fmt.Printf("전환 완료: Seat %s 실행기가 %q로 교체되었습니다 (Role Dossier 도메인 기억 유지)\n", *id, *del)
+	return 0
+}
+
+func cmdAgents(dataDir string, args []string) int {
+	svc, err := openService(dataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+		return 1
+	}
+	ctx := context.Background()
+	if len(args) > 0 && args[0] == "report" {
+		fs := flag.NewFlagSet("agents report", flag.ContinueOnError)
+		del := fs.String("delegate", "", "delegate name (magi|agy|claude|codex)")
+		z := fs.String("zone", "secure", "zone (secure|open)")
+		state := fs.String("state", "healthy", "state (healthy|degraded|quota_exhausted|rate_limited|auth_expired|unreachable)")
+		rem := fs.Float64("remaining", -1, "remaining quota percentage (0..100)")
+		resetAt := fs.String("reset", "", "quota reset time (e.g. 15:00 or RFC3339)")
+		note := fs.String("note", "", "status/error note")
+		if err := fs.Parse(args[1:]); err != nil || *del == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv agents report -delegate codex -zone secure -state quota_exhausted [-remaining 0] [-reset 15:00] [-note \"...\"]")
+			return 2
+		}
+		st := telemetry.DelegateStatus{
+			Delegate:    *del,
+			ModelFamily: delegate.DefaultModelFamily(*del),
+			Zone:        zone.Zone(*z),
+			State:       telemetry.HealthState(*state),
+			Quota:       telemetry.QuotaWindow{RemainingPct: *rem, ResetAt: *resetAt},
+			LastError:   *note,
+		}
+		if err := svc.RecordDelegateStatus(ctx, st); err != nil {
+			fmt.Fprintf(os.Stderr, "nerv agents report: %v\n", err)
+			return 1
+		}
+		fmt.Printf("updated agent %s [%s] -> state=%s (remaining=%.0f%% reset=%s)\n",
+			st.Delegate, st.Zone, st.State, st.Quota.RemainingPct, st.Quota.ResetAt)
+		return 0
+	}
+
+	fleet, err := svc.ListDelegateStatuses(ctx, zone.Secure)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv agents: %v\n", err)
+		return 1
+	}
+	if len(fleet) == 0 {
+		fmt.Println("기록된 에이전트 상태 이벤트가 없습니다 (`nerv doctor`로 설치 점검 또는 `nerv agents report`로 쿼터 상태 등록).")
+		return 0
+	}
+	fmt.Printf("%-10s %-8s %-18s %-12s %-14s %s\n", "DELEGATE", "ZONE", "STATE", "QUOTA REM", "RESET AT", "ACTIVE / HINT")
+	fmt.Println(strings.Repeat("─", 96))
+	for _, ds := range fleet {
+		qStr := "—"
+		if ds.Quota.RemainingPct >= 0 {
+			qStr = fmt.Sprintf("%.0f%%", ds.Quota.RemainingPct)
+		}
+		rst := ds.Quota.ResetAt
+		if rst == "" {
+			rst = "—"
+		}
+		detail := ds.RecoveryHint
+		if ds.ActiveTaskID != "" {
+			detail = fmt.Sprintf("실행중: %s/%s (%s)", ds.ActiveCaseID, ds.ActiveTaskID, detail)
+		}
+		fmt.Printf("%-10s %-8s %-18s %-12s %-14s %s\n",
+			ds.Delegate, ds.Zone, ds.State, qStr, rst, detail)
+	}
 	return 0
 }
 
@@ -726,6 +821,7 @@ func cmdStatus(dataDir string) int {
 	}
 	issues, _ := svc.ListIssues(ctx, zone.Secure)
 	rels, _ := svc.ListReleases(ctx, zone.Secure)
+	fleet, _ := svc.ListDelegateStatuses(ctx, zone.Secure)
 
 	atRisk := 0
 	for _, r := range rows {
@@ -733,9 +829,29 @@ func cmdStatus(dataDir string) int {
 			atRisk++
 		}
 	}
+	unhealthyAgents := 0
+	for _, a := range fleet {
+		if !a.State.CanAcceptNewWork() {
+			unhealthyAgents++
+		}
+	}
 
-	fmt.Printf("nerv 상황판   ● 결정 대기 %d건 · 케이스 %d건(정체 %d) · 추적 이슈 %d건 · 릴리즈 %d건\n",
-		len(inbox), len(rows), atRisk, len(issues), len(rels))
+	fmt.Printf("nerv 상황판   ● 결정 대기 %d건 · 에이전트 경보 %d건 · 케이스 %d건(정체 %d) · 이슈 %d건 · 릴리즈 %d건\n",
+		len(inbox), unhealthyAgents, len(rows), atRisk, len(issues), len(rels))
+	if len(fleet) > 0 {
+		var chips []string
+		for _, a := range fleet {
+			chip := fmt.Sprintf("%s(%s):%s", a.Delegate, a.Zone, a.State)
+			if a.Quota.RemainingPct >= 0 {
+				chip += fmt.Sprintf(" %.0f%%", a.Quota.RemainingPct)
+			}
+			if a.Quota.ResetAt != "" {
+				chip += fmt.Sprintf("↻%s", a.Quota.ResetAt)
+			}
+			chips = append(chips, "["+chip+"]")
+		}
+		fmt.Printf("에이전트 맥박: %s   (교체: `nerv seat switch -id <Seat> -delegate <Agent>`)\n", strings.Join(chips, " "))
+	}
 	fmt.Println(strings.Repeat("═", 94))
 	fmt.Printf("[1. 내가 결정해야 할 일 (Decision Inbox) — %d건]   (빠른 결정: `nerv decide <#순번> <선택번호>`)\n", len(inbox))
 	fmt.Println(strings.Repeat("─", 94))
@@ -816,8 +932,10 @@ func printUsage() {
 	fmt.Println(`NERV — 관리자 중심 문제 해결 · 산출물 · 릴리즈 거버넌스 런타임
 
 빠른 조작 (일상 감독):
-  nerv status                                    결정 수신함 · 케이스 언덕 · 릴리즈 일정 통합 상황판
+  nerv status                                    결정 수신함 · 에이전트 맥박 · 케이스 · 릴리즈 통합 상황판
   nerv decide 1 1                                수신함 #1번 안건을 1번 권장 선택지로 즉시 승인
+  nerv agents [report ...]                       에이전트 가동·쿼터 소진·리셋 시각 조회 및 갱신
+  nerv seat switch -id SEAT -delegate AGENT      쿼터 소진 시 도메인 기억 유지한 채 대체 실행기로 즉시 전환
   nerv feedback [list | add ...]                 외부 고객(open) 및 내부 QA/관측(secure) 피드백 수렴
   nerv issue [list | new ...]                    피드백 연결 이슈 등록 및 케이스·릴리즈 추적
   nerv release [list | plan | test | render ...] 릴리즈·배포·테스트 일정 관리 및 마크다운 산출물 생성

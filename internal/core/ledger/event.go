@@ -16,7 +16,9 @@ type Type string
 const (
 	SeatProposed            Type = "seat.proposed"
 	SeatProvisioned         Type = "seat.provisioned"
+	SeatDelegateSwitched    Type = "seat.delegate_switched"
 	SeatRetired             Type = "seat.retired"
+	DelegateStatusChanged   Type = "delegate.status_changed"
 	ReflectionRecorded      Type = "reflection.recorded"
 	DreamConsolidated       Type = "dream.consolidated"
 	DossierPruned           Type = "dossier.pruned"
@@ -53,7 +55,8 @@ const (
 // GlobalFactTypes returns the canonical global ledger vocabulary.
 func GlobalFactTypes() []Type {
 	return []Type{
-		SeatProposed, SeatProvisioned, SeatRetired,
+		SeatProposed, SeatProvisioned, SeatDelegateSwitched, SeatRetired,
+		DelegateStatusChanged,
 		ReflectionRecorded, DreamConsolidated, DossierPruned,
 		ArtifactPublished, ArtifactDeclassified, ArtifactDeclassRejected,
 		ArtifactRead, ArtifactStaleMarked,

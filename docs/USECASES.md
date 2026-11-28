@@ -17,6 +17,7 @@
 | **UC-05** | 3종 격리실(`Work` → `Verify` → `Integration Cell`) 위상 병합·재검증 및 실패 시 무오염 롤백 | `adapter/cell`, `app.ExecutePact` | 구현됨 | `TestGitWorktreeCellsAndOpenZoneIsolation`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
 | **UC-06** | 구역 격리형 리플렉션(`Reflection`) 적재 및 드림(`Dream`) 기억 공고화·가지치기 | `core/dossier`, `adapter/store/jsonl` | 구현됨 | `TestZoneAndDossierInvariants`, `TestJSONLStoreConcurrentAppendAndZoneIsolation` |
 | **UC-07** | 피드백 수렴(오염 격리) → 이슈 추적 → 릴리즈·테스트 일정 및 마크다운 산출물 발행 | `core/delivery`, `app.PlanRelease` | 구현됨 | `TestFeedbackTaintIssueLifecycleAndReleaseReadiness` |
+| **UC-08** | 에이전트 쿼터 소진(`quota_exhausted`) 감지 · 재시도 단락 · `Role Dossier` 승계 페일오버 | `core/telemetry`, `app.SwitchSeatDelegate` | 구현됨 | `TestClassifyDelegateErrorsAndFailoverCandidates`, `TestQuotaExhaustionShortCircuitAndSeamlessFailover` |
 
 ---
 
@@ -272,3 +273,36 @@ sequenceDiagram
 
 ### 검증 테스트
 - `TestFeedbackTaintIssueLifecycleAndReleaseReadiness` ([delivery_test.go](../internal/core/delivery/delivery_test.go))
+
+---
+
+## UC-08: 에이전트 쿼터 소진(`quota_exhausted`) 감지 · 재시도 단락 · 무손실 페일오버
+
+### 목적과 사전 조건
+- **목적**: 실행 중 대의원의 세션/과금 쿼터가 소진되거나 인증이 만료됐을 때, 실패할 것이 확실한 동일 대의원 재시도로 시간을 허비하지 않고 즉시 관리자에게 가용 대체 대의원을 제안해 `Role Dossier` 기억 손실 없이 작업을 이어갑니다.
+
+### 실행 시퀀스
+
+```mermaid
+sequenceDiagram
+    participant Pipe as app.ExecutePact
+    participant Codex as codex (주 실행기)
+    participant Tel as telemetry.ClassifyDelegateError
+    participant Ledger as Global & Case Ledger
+    actor Manager as 관리자
+    participant Magi as magi (대체 실행기)
+
+    Pipe->>Codex: Execute(t1_billing_impl, MaxRetries=3)
+    Codex-->>Pipe: Error: "You've hit your usage limit · resets 15:00"
+    Pipe->>Tel: ClassifyDelegateError(err)
+    Tel-->>Pipe: State=quota_exhausted, RetryableSameDelegate=false
+    Note right of Pipe: 나머지 3회 재시도를 즉시 단락(Short-Circuit)
+    Pipe->>Ledger: RecordDelegateStatus(codex=quota_exhausted) + DecisionRequested(delegate_failover)
+    Manager->>Pipe: ResolveDecision("nerv decide 1 1" → "failover_magi")
+    Pipe->>Ledger: SwitchSeatDelegate(billing-api: codex → magi, RoleDossier 유지)
+    Pipe->>Magi: Execute(t1_billing_impl) → VerifyCell → IntegrationCell 병합 완료
+```
+
+### 검증 테스트
+- `TestClassifyDelegateErrorsAndFailoverCandidates` ([health_test.go](../internal/core/telemetry/health_test.go))
+- `TestQuotaExhaustionShortCircuitAndSeamlessFailover` ([pipeline_test.go](../internal/app/pipeline_test.go))

@@ -50,15 +50,16 @@ const (
 	KindUntaintApprove      DecisionKind = "untaint_approve"
 	KindTaintedMergeApprove DecisionKind = "tainted_merge_approve"
 	KindDeployApprove       DecisionKind = "deploy_approve"
+	KindDelegateFailover    DecisionKind = "delegate_failover"
 )
 
-// Valid reports whether k is one of the 10 canonical DecisionKind values.
+// Valid reports whether k is one of the 11 canonical DecisionKind values.
 func (k DecisionKind) Valid() bool {
 	switch k {
 	case KindPactRatify, KindDeclassify, KindProvisionSeat,
 		KindBudgetTripped, KindRetriesExhausted, KindContest,
 		KindContractRetire, KindUntaintApprove, KindTaintedMergeApprove,
-		KindDeployApprove:
+		KindDeployApprove, KindDelegateFailover:
 		return true
 	default:
 		return false

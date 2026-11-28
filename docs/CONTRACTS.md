@@ -36,9 +36,11 @@
 
 | 분류 | 이벤트 타입 | 기록 원장 (`stream`) 및 핵심 페이로드 |
 |---|---|---|
-| **직군·숙련도** | `seat.proposed` | 해당 구역 원장 (`proposal_id`, `decision_id`, `seat_id`, `archetype_id`, `case_id`) |
+| **직군·숙련도·가용성** | `seat.proposed` | 해당 구역 원장 (`proposal_id`, `decision_id`, `seat_id`, `archetype_id`, `case_id`) |
 | | `seat.provisioned` | 해당 구역 원장 (`seat_id`, `archetype_id`, `endpoint_profile`, `allowed_namespaces[]`, `tool_presets[]`) |
+| | `seat.delegate_switched` | 해당 구역 원장 (`seat_id`, `prev_delegate`, `new_delegate`, `reason`, `decision_id` — `Role Dossier` 무손실 승계) |
 | | `seat.retired` | 해당 구역 원장 (`seat_id`, `reason`) |
+| | `delegate.status_changed` | 해당 구역 원장 (`delegate`, `model_family`, `zone`, `state`, `quota`, `active_case_id`, `recovery_hint`) |
 | | `reflection.recorded` | 해당 Seat 구역 원장 (`seat_id`, `case_id`, `source_zone`, `declassified_from`, `episode`) — *상위 구역 출처 텍스트는 반출 영수증 없이는 적재 불가* |
 | | `dream.consolidated` | 해당 Seat 구역 원장 (`seat_id`, `prev_rev`, `new_rev`, `promoted_ids[]`, `superseded_ids[]`, `archived_ids[]`) |
 | | `dossier.pruned` | 해당 Seat 구역 원장 (`seat_id`, `removed_id`, `actor`: 관리자 수동 삭제 기록) |
@@ -63,7 +65,7 @@
 | | `evidence.recorded` | 오르막 재현 테스트·트레이스 확보 (`kind`, `artifact_ref`) |
 | | `hill.moved` | `from` / `to` ∈ `triage` \| `investigating` \| `at_risk` \| `coordinating` \| `pact_drafted` \| `crest_review` \| `cell_running` \| `gate_checking` \| `integrating` \| `blocked_on_decision` \| `verified` \| `closed` (복귀 시 `resume_target` 포함) |
 | | `case.closed` | `resolution` ∈ `verified` \| `discarded` \| `aborted` \| `rejected_in_triage`, `merge_commit_sha`, `measured_metrics` |
-| **관리자 결정** | `decision.requested` | `decision_id`(`dec_*`), `ref_id`(연관 `sprop_*`/`decl_*` 선택), `blocking_case`(`bool`: `true`면 케이스 전체를 `blocked_on_decision`으로 정지, `false`면 진행 유지하고 의존 태스크만 대기), `kind` ∈ `pact_ratify` \| `declassify` \| `provision_seat` \| `budget_tripped` \| `retries_exhausted` \| `contest` \| `contract_retire` \| `untaint_approve` \| `tainted_merge_approve` \| `deploy_approve` |
+| **관리자 결정** | `decision.requested` | `decision_id`(`dec_*`), `ref_id`(연관 `sprop_*`/`decl_*`/`seat_id` 선택), `blocking_case`(`bool`: `true`면 케이스 전체를 `blocked_on_decision`으로 정지, `false`면 진행 유지하고 의존 태스크만 대기), `kind` ∈ `pact_ratify` \| `declassify` \| `provision_seat` \| `budget_tripped` \| `retries_exhausted` \| `contest` \| `contract_retire` \| `untaint_approve` \| `tainted_merge_approve` \| `deploy_approve` \| `delegate_failover` |
 | | `decision.resolved` | `decision_id`, `selected_option` 또는 `system_action`(`defer`\|`abort_case`), `correction_note`, `source_zone` |
 | **헌장·실행·통합** | `pact.drafted` | `pact_id`, `schema_version`, `revision`, `pact_sha256` |
 | | `pact.revised` | `pact_id`, `prev_revision`, `revision`, `prev_pact_sha256`, `pact_sha256`, `reason` |
@@ -687,5 +689,36 @@
     "deploy_decision_id": "dec_20261202_010",
     "approved": false
   }
+}
+```
+
+---
+
+## 8. 에이전트 가용성·쿼터 상태 및 페일오버 스키마 (`telemetry`)
+
+하네스(`magi`, `agy`, `claude`, `codex`)별 실시간 가용 상태(`healthy`, `degraded`, `quota_exhausted`, `rate_limited`, `auth_expired`, `unreachable`, `offline`), 잔여 쿼터 비율(`remaining_pct`), 리셋 예정 시각(`reset_at`)을 정본 스키마로 관리합니다. 잔여 쿼터가 `15%` 이하이면 `degraded` 사전 경보로 전환되고, `0%` 또는 하드 쿼터 오류 감지 시 무의미한 동일 하네스 재시도를 즉시 중단한 뒤 `delegate_failover` 결정 카드를 상정합니다.
+
+```json
+{
+  "delegate": "codex",
+  "model_family": "openai-gpt",
+  "zone": "secure",
+  "endpoint": "vpc-openai",
+  "state": "quota_exhausted",
+  "active_case_id": "CASE-18",
+  "active_task_id": "t2_billing_impl",
+  "active_seat_id": "billing-api",
+  "consecutive_failures": 1,
+  "quota": {
+    "used_tokens": 180000,
+    "limit_tokens": 180000,
+    "used_usd": 5.00,
+    "limit_usd": 5.00,
+    "remaining_pct": 0,
+    "reset_at": "2026-11-28T15:00:00+09:00"
+  },
+  "last_error": "You've hit your usage limit · resets 15:00",
+  "recovery_hint": "쿼터 소진 감지 — 동일 에이전트 재시도를 중단하고 대체 하네스로 전환하거나 리셋 시각까지 대기하십시오",
+  "updated_at": "2026-11-28T10:25:00+09:00"
 }
 ```

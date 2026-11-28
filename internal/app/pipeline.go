@@ -18,6 +18,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
+	"github.com/sayaya1090/nerv/internal/core/telemetry"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -385,9 +386,15 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 	for _, tid := range order {
 		task := taskByID[tid]
 		seat := seats[task.Seat]
-		prodDel, ok := s.delegates[task.Delegate]
+		activeDelegateName := task.Delegate
+		if failDec, hasFailDec := c.Decisions[fmt.Sprintf("dec_failover_%s_%s", p.CaseID, task.TaskID)]; hasFailDec && failDec.Resolved {
+			if newDel, ok := strings.CutPrefix(failDec.SelectedOption, "failover_"); ok && newDel != "" {
+				activeDelegateName = newDel
+			}
+		}
+		prodDel, ok := s.delegates[activeDelegateName]
 		if !ok {
-			return ExecuteSummary{}, fmt.Errorf("delegate %q is not registered", task.Delegate)
+			return ExecuteSummary{}, fmt.Errorf("delegate %q is not registered", activeDelegateName)
 		}
 		verName := opts.VerifierByTask[task.TaskID]
 		if verName == "" {
@@ -434,6 +441,22 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		maxAttempts := task.Budget.MaxRetries + 1
 		if maxAttempts < 1 {
 			maxAttempts = 1
+		}
+
+		// Pre-flight check: if the assigned delegate is already recorded as quota_exhausted / auth_expired / unreachable,
+		// short-circuit immediately instead of launching a doomed Cell run!
+		if existingFleet, fErr := s.ListDelegateStatuses(ctx, task.Zone); fErr == nil {
+			for _, ds := range existingFleet {
+				if ds.Delegate == activeDelegateName && ds.Zone == task.Zone && !ds.State.CanAcceptNewWork() && ds.State != telemetry.StateRateLimited {
+					tCopy := task
+					tCopy.Delegate = activeDelegateName
+					return ExecuteSummary{}, s.escalateDelegateFailover(ctx, p, tCopy, prodDel.ModelFamily(), telemetry.FailureClassification{
+						State:                 ds.State,
+						RetryableSameDelegate: false,
+						RecoveryHint:          ds.RecoveryHint,
+					}, ds.LastError)
+				}
+			}
 		}
 
 		var passedGate bool
@@ -524,6 +547,12 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			}
 			if err != nil {
 				_ = s.cells.Cleanup(ctx, workCell)
+				// Classify error: if quota_exhausted, auth_expired, or unreachable, DO NOT burn retries —
+				// immediately record delegate status and escalate a delegate_failover decision card!
+				cls := telemetry.ClassifyDelegateError(err.Error())
+				if !cls.RetryableSameDelegate {
+					return ExecuteSummary{}, s.escalateDelegateFailover(ctx, p, task, prodDel.ModelFamily(), cls, err.Error())
+				}
 				return ExecuteSummary{}, err
 			}
 

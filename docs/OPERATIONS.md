@@ -78,6 +78,8 @@ approved_for_secure = false
 |---|---|---|
 | `nerv init` | `./nerv init` | `.nerv/state` 구역 분리 원장 디렉터리(`0700`)와 기본 `nerv.toml`(`0600`)을 초기화합니다. |
 | `nerv doctor` | `./nerv doctor` | 로컬 PATH에 설치된 4대 하네스(`magi`, `agy`, `claude`, `codex`)의 바이너리 경로, 버전, 기본 모델 계열을 실측 점검합니다. |
+| `nerv agents` | `./nerv agents` / `./nerv agents report -delegate codex -state quota_exhausted -remaining 0 -reset 15:00` | 에이전트별 실시간 가용 상태(`healthy`, `degraded`, `quota_exhausted`, `auth_expired` 등), 잔여 쿼터(`%`), 리셋 예정 시각을 조회·갱신합니다. |
+| `nerv seat switch` | `./nerv seat switch -id billing-api -delegate magi -reason "codex quota exhausted"` | 쿼터 소진·장애 발생 시 담당 `Seat`의 `Role Dossier`(도메인 기억)를 그대로 유지한 채 실행 대의원만 즉시 교체합니다. |
 | `nerv archetypes` | `./nerv archetypes` | 내장 8대 표준 직군 프리셋의 기본 구역, 플레이북 ID, 허용 도구(`tool_presets`), 허브 네임스페이스를 출력합니다. |
 | `nerv seat add` | `./nerv seat add -id billing-api -archetype backend-dev -delegate codex -ns "services/billing/**"` | N:1 명명 규칙·구역·네임스페이스 경계를 검증한 뒤 해당 구역 전역 원장에 `seat.provisioned`를 기록하고 초급 `RoleDossier`를 생성합니다. |
 | `nerv seats` | `./nerv seats -zone open` | 지정한 열람 구역(`secure` 또는 `open`)에서 볼 수 있는 활성 `Seat` 목록을 조회합니다(`open` 지정 시 `secure` Seat는 물리적으로 읽지 않음). |

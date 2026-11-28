@@ -182,14 +182,28 @@ func (s *Service) RequestDeclassification(ctx context.Context, caseID, decisionI
 }
 
 // ResolveDecision appends a manager decision resolution to the case ledger.
+// When resolving a delegate_failover card with "failover_<agent>", it automatically hot-swaps
+// the affected Seat's Delegate while preserving its RoleDossier.
 func (s *Service) ResolveDecision(ctx context.Context, caseID, decisionID, option string) error {
 	c, err := s.LoadCase(ctx, caseID)
 	if err != nil {
 		return err
 	}
+	decItem := c.Decisions[decisionID]
 	prev := c.State
 	if err := c.ResolveDecision(decisionID, option, 0, 0); err != nil {
 		return err
+	}
+	if decItem.Kind == caseflow.KindDelegateFailover && decItem.RefID != "" {
+		if newDel, ok := strings.CutPrefix(option, "failover_"); ok && newDel != "" {
+			if seats, sErr := s.ListSeats(ctx, zone.Secure); sErr == nil {
+				if st, exists := seats[decItem.RefID]; exists {
+					if err := s.SwitchSeatDelegate(ctx, st.SeatID, st.Zone, newDel, "delegate_failover approved", decisionID); err != nil {
+						return err
+					}
+				}
+			}
+		}
 	}
 	resData, _ := json.Marshal(decisionResolvedPayload{
 		DecisionID: decisionID, Action: option, SourceZone: c.Zone,

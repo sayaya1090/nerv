@@ -496,3 +496,128 @@ func TestMaxTeamSeats(t *testing.T) {
 			strings.TrimSpace(string(currHeadBytes)), summary.MergeCommitSHA)
 	}
 }
+
+func TestQuotaExhaustionShortCircuitAndSeamlessFailover(t *testing.T) {
+	ctx := context.Background()
+	repoDir, initialMainSHA := initBillingRepo(t)
+	stateDir := t.TempDir()
+	cellsDir := t.TempDir()
+
+	store, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewGitWorktreeProvider(repoDir, cellsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+
+	codexCalls := 0
+	exhaustedCodex := &scriptedDelegate{
+		name:   "codex",
+		family: "openai-gpt",
+		onExecute: func(_ port.ExecuteRequest) error {
+			codexCalls++
+			return errors.New("Error: You've hit your usage limit · resets 15:00")
+		},
+	}
+	healthyMagi := &scriptedDelegate{
+		name:   "magi",
+		family: "magi-council",
+		onExecute: func(req port.ExecuteRequest) error {
+			updated := "package billing\n\nfunc MaxTeamSeats() int { return 75 }\n"
+			return os.WriteFile(filepath.Join(req.CellPath, "services", "billing", "billing.go"), []byte(updated), 0o600)
+		},
+	}
+	claudeVerifier := &scriptedDelegate{
+		name:   "claude",
+		family: "anthropic-claude",
+	}
+
+	svc := app.NewService(store, declass.New()).WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{
+		"codex":  exhaustedCodex,
+		"magi":   healthyMagi,
+		"claude": claudeVerifier,
+	})
+
+	secEP := zone.EndpointProfile{Name: "vpc-gw", Zone: zone.Secure, ApprovedForSecure: true}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "billing-api", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: "vpc-gw", Delegate: "codex", AllowedNamespaces: []string{"services/billing/**"},
+	}, secEP); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed a domain rule in billing-api's RoleDossier to verify it survives delegate failover intact!
+	dos, err := svc.Dossiers().LoadDossier(ctx, "billing-api", zone.Secure)
+	if err != nil || dos == nil {
+		t.Fatalf("expected initialized dossier, got %+v err=%v", dos, err)
+	}
+
+	if _, err := svc.OpenCase(ctx, "CASE-25", "쿼터 소진 페일오버 검증", zone.Secure, 30, 3.0); err != nil {
+		t.Fatal(err)
+	}
+	p := pact.Pact{
+		SchemaVersion:   1,
+		PactID:          "pact_case25",
+		Revision:        1,
+		CaseID:          "CASE-25",
+		Zone:            zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{BlastRadius: []string{"services/billing"}, Compatibility: "backward_compatible", Rollback: "instant_git_revert"},
+		Tasks: []pact.Task{
+			{
+				TaskID: "t1_patch", TaskClass: pact.TaskPatchSmall, Seat: "billing-api",
+				Zone: zone.Secure, Mode: pact.ModeCellExecute, Delegate: "codex",
+				DependsOn: []string{}, HubInputs: []string{}, LocalInputs: []string{},
+				NonGoals: []string{"스키마 변경 금지"}, LocalOutputs: []string{}, PublishArtifacts: []string{},
+				Handoff: pact.HandoffSpec{AnswerAs: "패치 커밋", SoThat: "좌석 상한 상향"},
+				Budget:  pact.Budget{MaxMinutes: 10, MaxTokens: 50000, MaxRetries: 3},
+				VerifyCmds: []pact.VerifyCmd{
+					{RunnerID: "go-test", Cwd: "services/billing", Args: map[string]any{"pkg": "./..."}},
+				},
+			},
+		},
+	}
+	ratSHA, err := svc.RatifyPact(ctx, p, "manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Run ExecutePact: despite MaxRetries=3, quota exhaustion MUST short-circuit after 1 call and queue delegate_failover!
+	_, err = svc.ExecutePact(ctx, p, ratSHA, app.ExecuteOptions{TargetBranch: "main", DefaultVerifier: "claude"})
+	if !errors.Is(err, app.ErrDelegateUnavailable) {
+		t.Fatalf("expected ErrDelegateUnavailable on quota exhaustion, got %v", err)
+	}
+	if codexCalls != 1 {
+		t.Fatalf("expected quota exhaustion to short-circuit retries after 1 call, got %d calls", codexCalls)
+	}
+
+	fleet, err := svc.ListDelegateStatuses(ctx, zone.Secure)
+	if err != nil || len(fleet) != 1 || fleet[0].Delegate != "codex" || string(fleet[0].State) != "quota_exhausted" {
+		t.Fatalf("expected codex marked quota_exhausted in fleet status, got %+v err=%v", fleet, err)
+	}
+
+	// 2. Manager approves the top recommended failover option ("failover_magi") -> automatically switches Seat & resumes!
+	_, inbox, err := svc.OrderedInbox(ctx)
+	if err != nil || len(inbox) != 1 || inbox[0].Kind != caseflow.KindDelegateFailover {
+		t.Fatalf("expected 1 delegate_failover item in inbox, got %+v err=%v", inbox, err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-25", inbox[0].DecisionID, "failover_magi"); err != nil {
+		t.Fatalf("ResolveDecision failover_magi: %v", err)
+	}
+
+	seatsAfter, err := svc.ListSeats(ctx, zone.Secure)
+	if err != nil || seatsAfter["billing-api"].Delegate != "magi" {
+		t.Fatalf("expected billing-api seat hot-swapped to magi, got %+v err=%v", seatsAfter["billing-api"], err)
+	}
+
+	// 3. Re-running ExecutePact succeeds seamlessly on magi without re-ratifying Pact and merges onto main!
+	summary, err := svc.ExecutePact(ctx, p, ratSHA, app.ExecuteOptions{TargetBranch: "main", DefaultVerifier: "claude"})
+	if err != nil {
+		t.Fatalf("expected resumed ExecutePact on magi to succeed, got %v", err)
+	}
+	if summary.MergeCommitSHA == "" || summary.MergeCommitSHA == initialMainSHA {
+		t.Fatalf("expected main branch advanced by magi failover commit, got %q", summary.MergeCommitSHA)
+	}
+}

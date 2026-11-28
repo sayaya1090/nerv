@@ -113,6 +113,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 | `__nerv_render` | 각 화면 모듈 `Application` | `shell-ui` (`FrameUpdater`) | `Render` 콜백(`Element -> Boolean`). 화면 루트 트리를 셸의 `#nerv-frame` 슬롯 안에 마운트/해제합니다. |
 | `__nerv_sse_cases` | `shell-ui` (`CaseStreamOwner`) | `cases-ui`, `inbox-ui` | 케이스 요약 목록 및 실시간 상태 전이(`case.state_changed`, `gate.passed`, `forecast.updated`) 스트림. |
 | `__nerv_sse_inbox` | `shell-ui` (`CaseStreamOwner`) | `shell-ui` 배지, `inbox-ui` | 미결 결정 카드 목록(`decision.requested`, `decision.resolved`) 및 긴급도 카운트. |
+| `__nerv_sse_agents` | `shell-ui` (`CaseStreamOwner`) | `shell-ui` 맥박 바, `seats-ui`, `inbox-ui` | 4대 대의원 실시간 가용 상태(`healthy`/`degraded`/`quota_exhausted`/`auth_expired`), 잔여 쿼터(`%`), 리셋 시각(`reset_at`). |
 | `__nerv_zone_context` | `shell-ui` (구역 전환기) | 전 화면 모듈 | 현재 열람 구역 모드(`secure` \| `open`)와 서버가 확인한 세션 열람 권한(`canReadSecure`). |
 | `__nerv_go` | `shell-ui` (`Router`) | 전 화면 모듈 | Clean URL 경로 이동(`go("/cases/CASE-18")`, `go("/inbox?focus=dec_20261128_002")`). |
 | `__nerv_labels` | `shell-ui` (`I18nStore`) | 전 화면 모듈 | 병합된 다국어/용어 사전 맵 재생. |

@@ -122,7 +122,7 @@ stateDiagram-v2
         H_Down --> Integrating: 통합 재개 결정 시 복귀
     }
 
-    Downhill --> BlockedOnDecision: contest / budget_tripped / retries_exhausted / tainted_merge_approve 대기
+    Downhill --> BlockedOnDecision: contest / budget_tripped / retries_exhausted / delegate_failover / tainted_merge_approve 대기
     BlockedOnDecision --> H_Down: 내리막 중 결정 완료 (직전 세부 단계로 복귀)
     Uphill --> Closed: 관리자 케이스 중단(abort_case → aborted)
     CrestReview --> Closed: 관리자 케이스 중단(abort_case → aborted)
