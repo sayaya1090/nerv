@@ -10,10 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -43,7 +46,8 @@ type Config struct {
 	SessionToken            string   // manager token granting both secure & open zone access
 	OpenToken               string   // optional restricted viewer token confined strictly to open zone
 	AllowedHosts            []string // optional extra Host headers beyond 127.0.0.1 / localhost / [::1]
-	StaticRoot              string   // optional compiled GWT assets directory
+	StaticRoot              string   // optional compiled GWT assets directory on disk
+	StaticFS                fs.FS    // optional embedded GWT console filesystem when StaticRoot is empty
 	ConfigPath              string   // optional path to nerv.toml for /api/settings & /api/doctor
 	AllowLoopbackConnectors bool     // test-only loopback connector override
 	SSEPollPeriod           time.Duration
@@ -77,6 +81,7 @@ type Server struct {
 	openToken     string
 	allowedHosts  map[string]bool
 	staticRoot    string
+	staticFS      fs.FS
 	configPath    string
 	allowLoopback bool
 	settingsMu    sync.Mutex
@@ -144,6 +149,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		openToken:     opTok,
 		allowedHosts:  hosts,
 		staticRoot:    strings.TrimSpace(cfg.StaticRoot),
+		staticFS:      cfg.StaticFS,
 		configPath:    strings.TrimSpace(cfg.ConfigPath),
 		allowLoopback: cfg.AllowLoopbackConnectors,
 		pollPeriod:    poll,
@@ -3101,6 +3107,14 @@ func (s *Server) handleAssetsOrCleanURL(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 		}
+	} else if s.staticFS != nil {
+		cleanSlash := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if cleanSlash == "" || cleanSlash == "." {
+			cleanSlash = "index.html"
+		}
+		if fs.ValidPath(cleanSlash) && serveEmbeddedStaticFile(w, r, s.staticFS, cleanSlash) {
+			return
+		}
 	}
 
 	// Clean URL fallback ONLY when Accept includes text/html and NOT application/json (WEB_UI.md §5.3).
@@ -3119,8 +3133,44 @@ func (s *Server) handleAssetsOrCleanURL(w http.ResponseWriter, r *http.Request) 
 			http.ServeFile(w, r, realIdx)
 			return
 		}
+	} else if s.staticFS != nil {
+		if serveEmbeddedStaticFile(w, r, s.staticFS, "index.html") {
+			return
+		}
 	}
 	_, _ = w.Write([]byte(defaultShellHTML))
+}
+
+func serveEmbeddedStaticFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, relPath string) bool {
+	info, err := fs.Stat(fsys, relPath)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	data, err := fs.ReadFile(fsys, relPath)
+	if err != nil {
+		return false
+	}
+	ext := strings.ToLower(path.Ext(relPath))
+	switch ext {
+	case ".html":
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	case ".js", ".mjs":
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	case ".css":
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	case ".json":
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	case ".svg":
+		w.Header().Set("Content-Type", "image/svg+xml")
+	case ".woff2":
+		w.Header().Set("Content-Type", "font/woff2")
+	default:
+		if ct := mime.TypeByExtension(ext); ct != "" {
+			w.Header().Set("Content-Type", ct)
+		}
+	}
+	http.ServeContent(w, r, path.Base(relPath), info.ModTime(), strings.NewReader(string(data)))
+	return true
 }
 
 // resolveSafeStaticFile resolves symlinks on BOTH staticRoot and relPath and rejects any symlink or

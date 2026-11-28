@@ -25,3 +25,5 @@ node_modules/
 clients/web/ui/.gradle/
 clients/web/ui/**/build/
 clients/web/ui/**/gwt-unitCache/
+cmd/nerv-web/console/*
+!cmd/nerv-web/console/README.md

@@ -22,17 +22,29 @@ import (
 	"github.com/sayaya1090/nerv/internal/app"
 )
 
+var (
+	buildVersion = "dev"
+	buildCommit  = "none"
+	buildDate    = "unknown"
+)
+
 func main() {
+	showVersion := flag.Bool("version", false, "print nerv-web build version and exit")
 	addr := flag.String("addr", "127.0.0.1:18180", "loopback listen address (127.0.0.1:<port> or [::1]:<port>)")
 	unixSock := flag.String("unix", "", "optional 0600 Unix domain socket path (replaces TCP listener when set)")
 	allowNonLoopback := flag.Bool("allow-non-loopback", false, "explicit opt-in to bind non-loopback interfaces")
-	staticRoot := flag.String("static", "", "compiled GWT console static directory (auto-detects clients/web/ui/build/console when omitted)")
+	staticRoot := flag.String("static", "", "compiled GWT console static directory (auto-detects clients/web/ui/build/console or embedded console when omitted)")
 	dataDir := flag.String("state", "", "state directory (default $NERV_DATA_DIR or .nerv/state)")
 	cfgFlag := flag.String("config", "", "path to nerv.toml (default $NERV_CONFIG or ./nerv.toml)")
 	repoRoot := flag.String("repo", "", "optional repository root for isolated execution cells (when -enable-execution is set)")
 	enableExecution := flag.Bool("enable-execution", false, "opt-in to wire isolated Work/Verify/Integration Cell execution on nerv-web")
 	disableDelegates := flag.Bool("disable-delegates", false, "disable live read-only Consult delegates for /api/decisions/ask")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("nerv-web %s (%s, %s)\n", buildVersion, buildCommit, buildDate)
+		return
+	}
 
 	resolvedStatic := strings.TrimSpace(*staticRoot)
 	if resolvedStatic == "" {
@@ -142,6 +154,7 @@ func main() {
 		SessionToken:            os.Getenv("NERV_WEB_TOKEN"),
 		OpenToken:               os.Getenv("NERV_WEB_OPEN_TOKEN"),
 		StaticRoot:              resolvedStatic,
+		StaticFS:                embeddedConsoleFS(),
 		ConfigPath:              cfgPath,
 		AllowLoopbackConnectors: allowLoopback,
 	})

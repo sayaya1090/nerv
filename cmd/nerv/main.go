@@ -33,6 +33,12 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+var (
+	buildVersion = "dev"
+	buildCommit  = "none"
+	buildDate    = "unknown"
+)
+
 func main() {
 	os.Exit(run(os.Args[1:]))
 }
@@ -89,6 +95,8 @@ func run(args []string) int {
 		return cmdDeclass(dataDir, args[1:])
 	case "decide":
 		return cmdDecide(dataDir, args[1:])
+	case "-v", "--version", "version":
+		return cmdVersion()
 	case "-h", "--help", "help":
 		printUsage()
 		return 0
@@ -97,6 +105,11 @@ func run(args []string) int {
 		printUsage()
 		return 2
 	}
+}
+
+func cmdVersion() int {
+	fmt.Printf("nerv %s (%s, %s)\n", buildVersion, buildCommit, buildDate)
+	return 0
 }
 
 func defaultConfigPath(explicit string) string {
