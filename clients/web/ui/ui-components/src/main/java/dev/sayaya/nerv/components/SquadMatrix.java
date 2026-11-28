@@ -63,8 +63,8 @@ public final class SquadMatrix {
         HTMLElement titles = add(head, "div", "");
         HTMLElement eb = add(titles, "p", "CASE × AGENT MATRIX");
         eb.className = "eyebrow";
-        add(titles, "h3", "케이스 × 에이전트 배정 현황");
-        HTMLElement sub = add(head, "span", squads.size() + "개 케이스 × " + teams.size() + "개 전담 에이전트");
+        add(titles, "h3", Labels.t("matrix.s001", "케이스 × 에이전트 배정 현황"));
+        HTMLElement sub = add(head, "span", squads.size() + Labels.t("matrix.s002", "개 케이스 × ") + teams.size() + Labels.t("matrix.s003", "개 전담 에이전트"));
         sub.className = "panel-sub";
 
         HTMLElement scroll = add(section, "div", "");
@@ -79,14 +79,14 @@ public final class SquadMatrix {
 
         HTMLElement table = add(scroll, "table", "");
         table.className = "matrix-table";
-        table.setAttribute("aria-label", "케이스 및 에이전트 배정 현황");
+        table.setAttribute("aria-label", Labels.t("matrix.s004", "케이스 및 에이전트 배정 현황"));
 
         HTMLElement thead = add(table, "thead", "");
         HTMLElement headRow = add(thead, "tr", "");
         HTMLElement corner = add(headRow, "th", "");
         corner.className = "matrix-corner";
         corner.setAttribute("scope", "col");
-        add(corner, "span", "케이스 ╲ 에이전트");
+        add(corner, "span", Labels.t("matrix.s005", "케이스 ╲ 에이전트"));
 
         for (JSONObject tm : teams) {
             String sid = str(tm, "seat_id");
@@ -110,8 +110,8 @@ public final class SquadMatrix {
             HTMLElement load = add(th, "div", "");
             load.className = "team-load";
             load.textContent = running > 0
-                    ? ("실행 " + running + " · 배정 " + total + "건")
-                    : ("배정 " + total + "건");
+                    ? (Labels.t("matrix.s006", "실행 ") + running + Labels.t("matrix.s007", " · 배정 ") + total + Labels.t("matrix.s008", "건"))
+                    : (Labels.t("matrix.s009", "배정 ") + total + Labels.t("matrix.s008", "건"));
         }
 
         HTMLElement tbody = add(table, "tbody", "");
@@ -149,7 +149,7 @@ public final class SquadMatrix {
             goal.className = "squad-goal";
 
             HTMLElement gates = add(linkBox, "div",
-                    "관문 " + str(sq, "gates_passed") + " / " + str(sq, "gates_total"));
+                    Labels.t("matrix.s010", "관문 ") + str(sq, "gates_passed") + " / " + str(sq, "gates_total"));
             gates.className = "squad-gates";
 
             for (JSONObject tm : teams) {
@@ -160,7 +160,7 @@ public final class SquadMatrix {
                 if (tasks.isEmpty()) {
                     HTMLElement idle = add(td, "span", "—");
                     idle.className = "cell-idle";
-                    idle.setAttribute("aria-label", "배정 없음");
+                    idle.setAttribute("aria-label", Labels.t("matrix.s011", "배정 없음"));
                     continue;
                 }
                 for (JSONValue tv : tasks) {
@@ -199,14 +199,14 @@ public final class SquadMatrix {
                         dSpan.className = "mcell-del";
                     }
 
-                    HTMLElement tName = add(pill, "code", "uphill_consult".equals(tid) ? "사전 원인 분석" : tid);
+                    HTMLElement tName = add(pill, "code", "uphill_consult".equals(tid) ? Labels.t("matrix.s012", "사전 원인 분석") : tid);
                     tName.className = "mcell-id";
 
                     if (!verifier.isEmpty()) {
                         HTMLElement note = add(pill, "div", del + " → " + verifier);
                         note.className = "mcell-note";
                     } else if (!lockDec.isEmpty() && !"pending".equals(lockDec)) {
-                        HTMLElement note = add(pill, "div", "대기: " + lockDec);
+                        HTMLElement note = add(pill, "div", Labels.t("matrix.s013", "대기: ") + lockDec);
                         note.className = "mcell-note";
                     }
                 }
@@ -225,15 +225,15 @@ public final class SquadMatrix {
 
     private static String agentStateLabel(String st) {
         switch (st) {
-            case "healthy": return "정상";
-            case "idle": return "대기";
-            case "rate_limited": return "429 제한";
-            case "degraded": return "지연";
-            case "quota_exhausted": return "쿼터 소진";
-            case "auth_expired": return "인증 만료";
-            case "unreachable": return "연결 불가";
-            case "pending_seat": return "배치 대기";
-            default: return st.isEmpty() ? "대기" : st;
+            case "healthy": return Labels.t("matrix.s014", "정상");
+            case "idle": return Labels.t("matrix.s015", "대기");
+            case "rate_limited": return Labels.t("matrix.s016", "429 제한");
+            case "degraded": return Labels.t("matrix.s017", "지연");
+            case "quota_exhausted": return Labels.t("matrix.s018", "쿼터 소진");
+            case "auth_expired": return Labels.t("matrix.s019", "인증 만료");
+            case "unreachable": return Labels.t("matrix.s020", "연결 불가");
+            case "pending_seat": return Labels.t("matrix.s021", "배치 대기");
+            default: return st.isEmpty() ? Labels.t("matrix.s015", "대기") : st;
         }
     }
 
@@ -252,18 +252,18 @@ public final class SquadMatrix {
 
     private static String caseStateShort(String st) {
         switch (st) {
-            case "triage": return "분류";
-            case "investigating": return "원인 분석";
-            case "at_risk": return "지연 주의";
-            case "coordinating": return "설계 조율";
-            case "pact_drafted": return "계획 초안";
-            case "crest_review": return "계획 승인 대기";
-            case "blocked_on_decision": return "결정 대기";
-            case "cell_running": return "격리 구현";
-            case "gate_checking": return "관문 검증";
-            case "integrating": return "통합 병합";
-            case "verified": return "검증 완료";
-            case "closed": return "종결";
+            case "triage": return Labels.t("matrix.s022", "분류");
+            case "investigating": return Labels.t("matrix.s023", "원인 분석");
+            case "at_risk": return Labels.t("matrix.s024", "지연 주의");
+            case "coordinating": return Labels.t("matrix.s025", "설계 조율");
+            case "pact_drafted": return Labels.t("matrix.s026", "계획 초안");
+            case "crest_review": return Labels.t("matrix.s027", "계획 승인 대기");
+            case "blocked_on_decision": return Labels.t("matrix.s028", "결정 대기");
+            case "cell_running": return Labels.t("matrix.s029", "격리 구현");
+            case "gate_checking": return Labels.t("matrix.s030", "관문 검증");
+            case "integrating": return Labels.t("matrix.s031", "통합 병합");
+            case "verified": return Labels.t("matrix.s032", "검증 완료");
+            case "closed": return Labels.t("matrix.s033", "종결");
             default: return st;
         }
     }
@@ -278,12 +278,12 @@ public final class SquadMatrix {
 
     private static String taskStatusLabel(String st) {
         switch (st) {
-            case "running": return "▶ 실행 중";
-            case "passed": return "✓ 통과";
-            case "blocked": return "◆ 승인 잠금";
-            case "failed": return "✕ 실패";
-            case "cancelled": return "— 중단됨";
-            default: return "· 대기";
+            case "running": return Labels.t("matrix.s034", "▶ 실행 중");
+            case "passed": return Labels.t("matrix.s035", "✓ 통과");
+            case "blocked": return Labels.t("matrix.s036", "◆ 승인 잠금");
+            case "failed": return Labels.t("matrix.s037", "✕ 실패");
+            case "cancelled": return Labels.t("matrix.s038", "— 중단됨");
+            default: return Labels.t("matrix.s039", "· 대기");
         }
     }
 

@@ -1,5 +1,7 @@
 package dev.sayaya.nerv.releases;
 
+import dev.sayaya.nerv.components.Labels;
+
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
@@ -26,7 +28,7 @@ public class Releases implements EntryPoint {
         List<JSONObject> cases = objects(payload, "cases");
 
         if (releases.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()) {
-            empty(detail.isEmpty() ? "등록된 릴리즈가 없습니다." : "이 구역에서 해당 항목을 찾을 수 없습니다.");
+            empty(detail.isEmpty() ? Labels.t("releases.s001", "등록된 릴리즈가 없습니다.") : Labels.t("releases.s002", "이 구역에서 해당 항목을 찾을 수 없습니다."));
             return;
         }
 
@@ -59,7 +61,7 @@ public class Releases implements EntryPoint {
                     str(fb, "feedback_id"),
                     str(fb, "summary"),
                     str(fb, "channel"),
-                    tainted ? "오염 격리" : "내부 신호",
+                    tainted ? Labels.t("releases.s003", "오염 격리") : Labels.t("releases.s004", "내부 신호"),
                     tainted ? "warn" : "neutral",
                     0,
                     null
@@ -81,8 +83,8 @@ public class Releases implements EntryPoint {
                     nid,
                     iid + " · " + str(iss, "severity"),
                     str(iss, "title"),
-                    "상태: " + status,
-                    tainted ? "오염 주의" : issueStatusLabel(status),
+                    Labels.t("releases.s005", "상태: ") + status,
+                    tainted ? Labels.t("releases.s006", "오염 주의") : issueStatusLabel(status),
                     tone,
                     1,
                     null
@@ -120,8 +122,8 @@ public class Releases implements EntryPoint {
                     nid,
                     rid + " · " + str(r, "version"),
                     str(r, "title"),
-                    "관문 " + str(ready, "milestones_passed") + "/" + str(ready, "milestones_total") + " · " + str(r, "release_date"),
-                    "released".equals(rState) ? "배포됨" : (isReady ? "준비 완료" : "관문 대기"),
+                    Labels.t("releases.s007", "관문 ") + str(ready, "milestones_passed") + "/" + str(ready, "milestones_total") + " · " + str(r, "release_date"),
+                    "released".equals(rState) ? Labels.t("releases.s008", "배포됨") : (isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s010", "관문 대기")),
                     tone,
                     3,
                     null
@@ -147,10 +149,10 @@ public class Releases implements EntryPoint {
             FlowGraph.render(
                     root(),
                     "DELIVERY TRACEABILITY GRAPH",
-                    "피드백 → 이슈 → 케이스 → 릴리즈 연결 흐름 그래프",
-                    "케이스 노드를 클릭하면 상세 화면으로 이동합니다",
+                    Labels.t("releases.s011", "피드백 → 이슈 → 케이스 → 릴리즈 연결 흐름 그래프"),
+                    Labels.t("releases.s012", "케이스 노드를 클릭하면 상세 화면으로 이동합니다"),
                     "trace-graph",
-                    new String[]{"1. 피드백 수렴", "2. 이슈 추적", "3. 해결 케이스", "4. 릴리즈 트레인"},
+                    new String[]{Labels.t("releases.s013", "1. 피드백 수렴"), Labels.t("releases.s014", "2. 이슈 추적"), Labels.t("releases.s015", "3. 해결 케이스"), Labels.t("releases.s016", "4. 릴리즈 트레인")},
                     nodes,
                     edges
             );
@@ -169,9 +171,9 @@ public class Releases implements EntryPoint {
         String nid = "case:" + cid;
         known.put(nid, true);
         JSONObject c = caseById.get(cid);
-        String goal = c == null ? "연결된 해결 케이스" : str(c, "goal");
+        String goal = c == null ? Labels.t("releases.s017", "연결된 해결 케이스") : str(c, "goal");
         String st = c == null ? "in_case" : str(c, "state");
-        String meta = c == null ? "" : ("관문 " + str(c, "gates_passed") + "/" + str(c, "gates_total"));
+        String meta = c == null ? "" : (Labels.t("releases.s007", "관문 ") + str(c, "gates_passed") + "/" + str(c, "gates_total"));
         String tone = ("verified".equals(st) || "closed".equals(st)) ? "done"
                 : (("at_risk".equals(st) || "blocked_on_decision".equals(st)) ? "error" : "active");
         nodes.add(new FlowGraph.Node(
@@ -205,14 +207,14 @@ public class Releases implements EntryPoint {
         HTMLElement lanes = kanbanBoard(
                 root(),
                 "TEST MILESTONE KANBAN",
-                "테스트 마일스톤 검증 관문 칸반",
-                "총 " + allMilestones.size() + "개 관문",
+                Labels.t("releases.s018", "테스트 마일스톤 검증 관문 칸반"),
+                Labels.t("releases.s019", "총 ") + allMilestones.size() + Labels.t("releases.s020", "개 관문"),
                 "milestone-board"
         );
-        HTMLElement lanePending = kanbanLane(lanes, "대기 (Pending)", "neutral");
-        HTMLElement laneRunning = kanbanLane(lanes, "검증 진행 (Running)", "active");
-        HTMLElement lanePassed = kanbanLane(lanes, "통과 · 면제", "done");
-        HTMLElement laneFailed = kanbanLane(lanes, "실패 · 차단", "error");
+        HTMLElement lanePending = kanbanLane(lanes, Labels.t("releases.s021", "대기 (Pending)"), "neutral");
+        HTMLElement laneRunning = kanbanLane(lanes, Labels.t("releases.s022", "검증 진행 (Running)"), "active");
+        HTMLElement lanePassed = kanbanLane(lanes, Labels.t("releases.s023", "통과 · 면제"), "done");
+        HTMLElement laneFailed = kanbanLane(lanes, Labels.t("releases.s024", "실패 · 차단"), "error");
 
         for (int i = 0; i < allMilestones.size(); i++) {
             JSONObject m = allMilestones.get(i);
@@ -222,21 +224,21 @@ public class Releases implements EntryPoint {
             String badge;
             switch (status) {
                 case "running":
-                    target = laneRunning; tone = "active"; badge = "진행 중"; break;
+                    target = laneRunning; tone = "active"; badge = Labels.t("releases.s025", "진행 중"); break;
                 case "passed":
-                    target = lanePassed; tone = "done"; badge = "통과"; break;
+                    target = lanePassed; tone = "done"; badge = Labels.t("releases.s026", "통과"); break;
                 case "waived":
-                    target = lanePassed; tone = "warn"; badge = "승인 면제"; break;
+                    target = lanePassed; tone = "warn"; badge = Labels.t("releases.s027", "승인 면제"); break;
                 case "failed":
-                    target = laneFailed; tone = "error"; badge = "실패"; break;
+                    target = laneFailed; tone = "error"; badge = Labels.t("releases.s028", "실패"); break;
                 default:
-                    target = lanePending; tone = "neutral"; badge = "대기"; break;
+                    target = lanePending; tone = "neutral"; badge = Labels.t("releases.s029", "대기"); break;
             }
             HTMLElement card = subCardIn(target, owners.get(i) + " · " + str(m, "milestone_id"),
                     str(m, "title"), badge, tone);
-            field(card, "담당 에이전트", str(m, "owner_seat"));
-            field(card, "목표 일정", str(m, "planned_date"));
-            field(card, "증적 산출물", str(m, "artifact_uri"));
+            field(card, Labels.t("releases.s030", "담당 에이전트"), str(m, "owner_seat"));
+            field(card, Labels.t("releases.s031", "목표 일정"), str(m, "planned_date"));
+            field(card, Labels.t("releases.s032", "증적 산출물"), str(m, "artifact_uri"));
         }
         finishKanban(lanes);
     }
@@ -245,14 +247,14 @@ public class Releases implements EntryPoint {
         HTMLElement lanes = kanbanBoard(
                 root(),
                 "RELEASE TRAIN KANBAN",
-                "릴리즈 트레인 단계별 칸반",
-                "총 " + releases.size() + "건",
+                Labels.t("releases.s033", "릴리즈 트레인 단계별 칸반"),
+                Labels.t("releases.s019", "총 ") + releases.size() + Labels.t("releases.s034", "건"),
                 "release-board"
         );
-        HTMLElement lanePlan = kanbanLane(lanes, "계획 · 코드 프리즈", "neutral");
-        HTMLElement laneTest = kanbanLane(lanes, "통합 검증 중", "warn");
-        HTMLElement laneReady = kanbanLane(lanes, "배포 준비 완료", "active");
-        HTMLElement laneShipped = kanbanLane(lanes, "배포 완료 · 롤백", "done");
+        HTMLElement lanePlan = kanbanLane(lanes, Labels.t("releases.s035", "계획 · 코드 프리즈"), "neutral");
+        HTMLElement laneTest = kanbanLane(lanes, Labels.t("releases.s036", "통합 검증 중"), "warn");
+        HTMLElement laneReady = kanbanLane(lanes, Labels.t("releases.s037", "배포 준비 완료"), "active");
+        HTMLElement laneShipped = kanbanLane(lanes, Labels.t("releases.s038", "배포 완료 · 롤백"), "done");
 
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
@@ -273,20 +275,20 @@ public class Releases implements EntryPoint {
             String relLabel = relId + " (" + str(r, "version") + ")";
             HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
                     str(r, "title"), releaseStateLabel(state), tone);
-            field(c, "배포 준비", isReady ? "준비 완료" : "대기");
-            field(c, "검증 관문", str(ready, "milestones_passed") + " / " + str(ready, "milestones_total"));
+            field(c, Labels.t("releases.s039", "배포 준비"), isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s029", "대기"));
+            field(c, Labels.t("releases.s040", "검증 관문"), str(ready, "milestones_passed") + " / " + str(ready, "milestones_total"));
             progress(c, num(ready, "milestones_passed"), num(ready, "milestones_total"));
-            field(c, "릴리즈 일정", str(r, "release_date"));
+            field(c, Labels.t("releases.s041", "릴리즈 일정"), str(r, "release_date"));
             for (JSONValue item : values(ready, "blockers")) {
                 if (item.isString() != null) add(c, "blockquote", item.isString().stringValue());
             }
             if (canManage) {
                 if (isReady && !"released".equals(state) && !"rolled_back".equals(state)) {
                     HTMLElement controls = add(c, "footer", "");
-                    action(controls, "운영 배포 실행", () -> Host.deployRelease(relId, relLabel), true);
+                    action(controls, Labels.t("releases.s042", "운영 배포 실행"), () -> Host.deployRelease(relId, relLabel), true);
                 } else if ("released".equals(state)) {
                     HTMLElement controls = add(c, "footer", "");
-                    action(controls, "긴급 롤백 실행", () -> Host.rollbackRelease(relId, relLabel), false);
+                    action(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false);
                 }
             }
         }
@@ -303,23 +305,23 @@ public class Releases implements EntryPoint {
 
     private static String issueStatusLabel(String status) {
         switch (status) {
-            case "verified": return "검증됨";
-            case "scheduled": return "출시 배정";
-            case "released": return "배포됨";
-            case "in_case": return "케이스 진행";
-            case "triaged": return "분류됨";
-            default: return "접수";
+            case "verified": return Labels.t("releases.s044", "검증됨");
+            case "scheduled": return Labels.t("releases.s045", "출시 배정");
+            case "released": return Labels.t("releases.s008", "배포됨");
+            case "in_case": return Labels.t("releases.s046", "케이스 진행");
+            case "triaged": return Labels.t("releases.s047", "분류됨");
+            default: return Labels.t("releases.s048", "접수");
         }
     }
 
     private static String releaseStateLabel(String state) {
         switch (state) {
-            case "planning": return "출시 계획";
-            case "code_freeze": return "코드 프리즈";
-            case "testing": return "통합 검증";
-            case "ready_for_deploy": return "배포 대기";
-            case "released": return "배포 완료";
-            case "rolled_back": return "롤백됨";
+            case "planning": return Labels.t("releases.s049", "출시 계획");
+            case "code_freeze": return Labels.t("releases.s050", "코드 프리즈");
+            case "testing": return Labels.t("releases.s051", "통합 검증");
+            case "ready_for_deploy": return Labels.t("releases.s052", "배포 대기");
+            case "released": return Labels.t("releases.s053", "배포 완료");
+            case "rolled_back": return Labels.t("releases.s054", "롤백됨");
             default: return state;
         }
     }

@@ -1,0 +1,16 @@
+{
+  "agents.s001": "Runtime board by status",
+  "agents.s002": "Total ",
+  "agents.s003": " runtimes",
+  "agents.s004": "● Healthy",
+  "agents.s005": "· Idle",
+  "agents.s006": "⚠ Rate limited · degraded",
+  "agents.s007": "✕ Quota exhausted · down",
+  "agents.s008": "Model",
+  "agents.s009": "Endpoint",
+  "agents.s010": "Active cases",
+  "agents.s011": "Last error",
+  "agents.s012": "Recovery hint",
+  "agents.s013": "No runtime status has been reported.",
+  "agents.s014": "This item is not available in this zone."
+}
