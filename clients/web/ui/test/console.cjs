@@ -46,7 +46,7 @@ async function run() {
     browser=await chromium.launch();
     const errors=[];
     async function login(value,path='/',setup) {
-      const page=await browser.newPage();
+      const page=await browser.newPage({locale:'ko-KR'});
       page.on('pageerror',err=>errors.push(err.message));
       page.nervWsFrames=[]; page.nervSse=[];
       page.on('websocket',ws=>{ if(ws.url().includes('/api/stream')) ws.on('framereceived',f=>page.nervWsFrames.push(String(f.payload))); });
@@ -55,7 +55,7 @@ async function run() {
       await page.addInitScript(()=>document.addEventListener('securitypolicyviolation',e=>window.recordViolation(e.effectiveDirective)));
       if (setup) await setup(page);
       await page.goto(url+path);
-      await page.locator('#token').fill(value);
+      await page.locator('#token input').fill(value);
       await page.locator('#connect').click();
       await page.locator('#workspace').waitFor();
       return page;
@@ -142,7 +142,7 @@ async function run() {
       window.__nervMotionObs.observe(v,{attributes:true,attributeFilter:['data-motion']});});
     const motions=()=>manager.evaluate(()=>window.__nervMotions);
     await watchMotion();
-    await manager.locator('nav [href="/cases"]').click();
+    await manager.locator('nav md-list-item[href="/cases"]').click();
     await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
     assert((await motions()).includes('lateral-next'),'cases navigation motion: '+JSON.stringify(await motions()));
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
@@ -176,27 +176,27 @@ async function run() {
     assert.deepEqual(m3Audit.badRadii, []);
 
     // Verify seats-ui Role Dossier display & interactive Prune deletion!
-    await manager.locator('nav [href="/seats"]').click();
+    await manager.locator('nav md-list-item[href="/seats"]').click();
     await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor();
     await manager.getByText('원칙 삭제',{exact:true}).click();
     await manager.locator('#apply').click();
     await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor({state:'detached'});
 
     for (const route of ['hub','seats','releases','agents']) {
-      await manager.locator('nav [href="/'+route+'"]').click();
+      await manager.locator('nav md-list-item[href="/'+route+'"]').click();
       await manager.locator('#nerv-view .empty, #nerv-view article').first().waitFor();
     }
     let releaseMenu, markPending;
     const hold=new Promise(resolve=>releaseMenu=resolve), pending=new Promise(resolve=>markPending=resolve);
     await manager.route('**/api/menus?zone=open',async route=>{markPending();await hold;await route.continue();});
-    await manager.locator('#zone').selectOption('open');
+    await manager.locator('#zone').click().then(()=>manager.locator('#zone md-select-option[value=\"open\"]').click());
     await pending;
     assert(await manager.locator('#refresh').evaluate(button=>button.disabled));
     await manager.evaluate(()=>{document.querySelector('#refresh').click();window.dispatchEvent(new PopStateEvent('popstate'));});
     assert.equal(await manager.locator('#nerv-view').innerText(),'');
-    assert.equal(await manager.locator('nav a').count(),0);
+    assert.equal(await manager.locator('nav md-list-item').count(),0);
     releaseMenu();
-    await manager.locator('nav [href="/hub"]').click();
+    await manager.locator('nav md-list-item[href="/hub"]').click();
     await manager.locator('svg.flow-svg.lineage-graph .flow-node').first().waitFor();
     assert.equal(await manager.locator('.hub-board .lane').count(), 3);
     await manager.getByText('정본 내용 고정됨',{exact:true}).waitFor();
@@ -204,7 +204,7 @@ async function run() {
     await manager.locator('details.doc-reader summary').click();
     await manager.locator('details.doc-reader pre').getByText('공개 요약',{exact:true}).waitFor();
     assert.equal(readFileSync(join(state,'hub/open/test/sample.public/v1/deliverable.md'),'utf8'),'공개 요약');
-    await manager.locator('nav [href="/inbox"]').waitFor({state:'detached'});
+    await manager.locator('nav md-list-item[href="/inbox"]').waitFor({state:'detached'});
 
     // Verify dark mode media query updates M3 surface tokens cleanly with zero errors!
     await manager.emulateMedia({colorScheme:'dark'});
@@ -217,8 +217,8 @@ async function run() {
     await viewer.waitForTimeout(1800);
     assert(viewer.nervWsFrames.some(f=>f.includes('"stream.ready"')),'open viewer must hold a live /api/stream WebSocket');
     assert(!viewer.nervWsFrames.some(f=>f.includes('CASE-UI')||f.includes('"decision.')),'open viewer received secure frames: '+viewer.nervWsFrames.join(' | '));
-    assert.equal(await viewer.locator('#zone').isDisabled(),true);
-    assert.equal(await viewer.locator('nav [href="/inbox"]').count(),0);
+    assert.equal(await viewer.locator('#zone').evaluate(el=>el.disabled===true),true);
+    assert.equal(await viewer.locator('nav md-list-item[href="/inbox"]').count(),0);
     await viewer.setViewportSize({width:375,height:760});
     assert(await viewer.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await viewer.locator('#logout').click();
@@ -229,7 +229,7 @@ async function run() {
     assert((await slices(observer)).includes('dec_ui_live'),'precondition: the secure session accumulated decision events');
     await observer.locator('#logout').click();
     await observer.locator('#login').waitFor();
-    await observer.locator('#token').fill(tokens.open_token);
+    await observer.locator('#token input').fill(tokens.open_token);
     await observer.locator('#connect').click();
     await observer.locator('#workspace').waitFor();
     const leftover=await slices(observer);

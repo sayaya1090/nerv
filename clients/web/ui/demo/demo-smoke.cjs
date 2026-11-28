@@ -14,7 +14,7 @@ async function run() {
   const browser = await chromium.launch();
   const errors = [];
   const open = async () => {
-    const page = await browser.newPage();
+    const page = await browser.newPage({locale:'ko-KR'});
     page.on('pageerror', e => errors.push('pageerror: ' + e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
     await page.goto(url);
@@ -100,7 +100,7 @@ async function run() {
     await manager.getByText('실시간 연결 · 방금 갱신').waitFor({timeout: 5000});
     assert.deepEqual(await manager.evaluate(() => performance.getEntriesByType('resource').filter(r => r.name.includes('/api/events')).length), 0);
 
-    await manager.locator('#zone').selectOption('open');
+    await manager.locator('#zone').click().then(()=>manager.locator('#zone md-select-option[value=\"open\"]').click());
     await manager.locator('nav a', {hasText: '공유 산출물 허브'}).click();
     await manager.getByText('specs/team-plan-features.public @v1').waitFor();
     for (const title of ['전담 에이전트', '릴리즈', '런타임 가동 상태']) {
@@ -111,7 +111,7 @@ async function run() {
     const viewer = await open();
     await viewer.getByText('열람자로 체험', {exact: true}).click();
     await viewer.locator('#workspace').waitFor();
-    assert.equal(await viewer.locator('#zone').isDisabled(), true);
+    assert.equal(await viewer.locator('#zone').evaluate(el=>el.disabled===true), true);
     assert.equal(await viewer.locator('nav a', {hasText: '결정 수신함'}).count(), 0);
     await viewer.locator('#nerv-view article').first().waitFor();
     assert.equal(await viewer.locator('#nerv-view article', {hasText: 'CASE-18'}).count(), 0, 'viewer must not see secure cases');

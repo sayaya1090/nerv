@@ -11,6 +11,52 @@
   let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", syncPulseTimer;
   let connection, refreshTimer, pending, submitting = false, evidenceInvalidated, navInFlight = false;
 
+  // i18n (handbook LabelSharing pattern): merged build/i18n/language.<locale>.json, shared as window.__nerv_labels
+  // so GWT screen modules (ui-components Labels) read the same pack. Every lookup carries its Korean fallback.
+  const LOCALES = ["ko", "en"];
+  let lang = "ko", labels = {};
+  function pickLang() {
+    try { const saved = localStorage.getItem("nerv.lang"); if (LOCALES.includes(saved)) return saved; } catch { /* storage blocked */ }
+    return (navigator.language || "").toLowerCase().startsWith("en") ? "en" : "ko";
+  }
+  function t(key, fallback, vars) {
+    let text = Object.hasOwn(labels, key) ? String(labels[key]) : fallback;
+    if (vars) for (const [k, v] of Object.entries(vars)) text = text.split("{" + k + "}").join(String(v));
+    return text;
+  }
+  function applyStaticLabels() {
+    for (const el of document.querySelectorAll("[data-i18n]")) {
+      if (el.dataset.i18nFallback === undefined) el.dataset.i18nFallback = el.textContent;
+      el.textContent = t(el.dataset.i18n, el.dataset.i18nFallback);
+    }
+    for (const [attr, data] of [["label", "i18nLabel"], ["aria-label", "i18nAriaLabel"]]) {
+      for (const el of document.querySelectorAll("[data-" + data.replace(/[A-Z]/g, c => "-" + c.toLowerCase()) + "]")) {
+        const fb = "i18nFallback" + attr.replace("-", "");
+        if (el.dataset[fb] === undefined) el.dataset[fb] = el.getAttribute(attr) || "";
+        el.setAttribute(attr, t(el.dataset[data], el.dataset[fb]));
+      }
+    }
+    for (const sel of document.querySelectorAll(".lang-select")) sel.value = lang;
+  }
+  async function loadLabels(next) {
+    let pack = {};
+    try {
+      const res = await fetch((window.__nervBase || "") + "/i18n/language." + next + ".json", {credentials:"omit", cache:"no-store"});
+      if (res.ok) pack = await res.json();
+    } catch { /* fall back to built-in Korean */ }
+    labels = pack && typeof pack === "object" ? pack : {};
+    lang = next;
+    window.__nerv_labels = Object.freeze({...labels});
+    document.documentElement.lang = lang;
+    applyStaticLabels();
+  }
+  async function setLang(next) {
+    if (!LOCALES.includes(next) || next === lang) { applyStaticLabels(); return; }
+    try { localStorage.setItem("nerv.lang", next); } catch { /* storage blocked */ }
+    await loadLabels(next);
+    if (zone) { drawMenu(); await render({silent:true}); streamState($("stream").classList.contains("live")); }
+  }
+
   // Unified realtime event hub (WEB_UI.md §3.3). The shell owns the single WebSocket and republishes zone-projected
   // envelopes on RxJS subjects; GWT screen modules subscribe to the same objects through sayaya-rx (dev.sayaya.Rx),
   // which binds natively to this global rxjs namespace.
@@ -59,7 +105,7 @@
       headers:{"X-Nerv-Token":token, ...options.headers}});
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      const err = new Error(body.error || ("서버 응답 오류 (" + res.status + ")"));
+      const err = new Error(body.error || t("shell.error.server","서버 응답 오류 ({status})",{status:res.status}));
       err.status = res.status;
       throw err;
     }
@@ -100,7 +146,7 @@
     $("token").focus();
   }
   function fail(err) {
-    if (err.status === 401) endSession("세션이 만료됐습니다. 토큰을 다시 입력하세요.");
+    if (err.status === 401) endSession(t("shell.session.expired_retry","세션이 만료됐습니다. 토큰을 다시 입력하세요."));
     else { $("notice").setAttribute("data-error","true"); $("notice").textContent = err.message; }
   }
   function menuPath() {
@@ -111,10 +157,13 @@
     const nav = document.querySelector("nav");
     nav.replaceChildren();
     for (const menu of menus) {
-      const a = document.createElement("a");
-      a.href = menu.path; a.textContent = menu.title;
+      const a = document.createElement("md-list-item");
+      a.type = "link"; a.setAttribute("type","link");
+      a.href = menu.path; a.setAttribute("href", a.href);
+      const title = document.createElement("div"); title.slot = "headline"; title.textContent = t("menu."+menu.id, menu.title);
+      a.append(title);
       if (menu.id === menuPath()?.id) a.setAttribute("aria-current","page");
-      if (menu.badge > 0) { const badge=document.createElement("b"); badge.textContent=String(menu.badge); a.append(badge); }
+      if (menu.badge > 0) { const badge=document.createElement("md-badge"); badge.slot="end"; badge.value=String(menu.badge); badge.setAttribute("value",String(menu.badge)); badge.textContent=String(menu.badge); a.append(badge); }
       a.addEventListener("click", e => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault(); go(menu.path);
@@ -139,7 +188,7 @@
     loading.set(id,{promise,resolve});
     const script = document.createElement("script");
     script.src = "/" + id + "/" + id + ".nocache.js";
-    script.onerror = () => { loading.delete(id); script.remove(); reject(new Error("화면 모듈을 불러오지 못했습니다.")); };
+    script.onerror = () => { loading.delete(id); script.remove(); reject(new Error(t("shell.error.module","화면 모듈을 불러오지 못했습니다."))); };
     document.head.append(script);
     return promise;
   }
@@ -182,14 +231,14 @@
     if (!menu) {
       navInFlight = false;
       $("nerv-view").replaceChildren();
-      $("heading").textContent="페이지를 찾을 수 없습니다";
+      $("heading").textContent=t("shell.page.not_found","페이지를 찾을 수 없습니다");
       $("section-code").textContent="";
       return;
     }
-    $("heading").textContent=menu.title; $("section-code").textContent=sections[menu.id];
+    $("heading").textContent=t("menu."+menu.id, menu.title); $("section-code").textContent=sections[menu.id];
     if (!silent) {
       $("notice").removeAttribute("data-error");
-      $("notice").textContent="불러오는 중…";
+      $("notice").textContent=t("shell.loading","불러오는 중…");
     }
     const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
     try {
@@ -237,10 +286,10 @@
       if (current!==epoch || zone!==reqZone) return;
       applyMenu(data); await render({silent: opts.silent !== false});
       if (opts.livePulse && $("stream").classList.contains("live")) {
-        $("stream").textContent = "실시간 연결 · 방금 갱신";
+        $("stream").textContent = t("shell.stream.updated","실시간 연결 · 방금 갱신");
         clearTimeout(syncPulseTimer);
         syncPulseTimer = setTimeout(() => {
-          if ($("stream").classList.contains("live")) $("stream").textContent = "실시간 연결";
+          if ($("stream").classList.contains("live")) $("stream").textContent = t("shell.stream.live","실시간 연결");
         }, 2200);
       }
     } catch (err) { if (current===epoch) fail(err); }
@@ -250,7 +299,7 @@
   }
   function streamState(connected) {
     $("stream").classList.toggle("live",connected);
-    $("stream").textContent=connected?"실시간 연결":"다시 연결 중";
+    $("stream").textContent=connected?t("shell.stream.live","실시간 연결"):t("shell.stream.reconnecting","다시 연결 중");
   }
   // WebSocket stream: one-time ticket (browsers cannot send X-Nerv-Token on upgrade) → /api/stream → resume.
   async function startStream(current, streamZone) {
@@ -306,7 +355,7 @@
           ws.onerror = () => {};
           ws.onclose = () => { if (!ready && sentCursors) resumeFailed = true; done(); };
         }).catch(err => {
-          if (err.status === 401 && alive()) { aborted=true; endSession("세션이 만료됐습니다."); }
+          if (err.status === 401 && alive()) { aborted=true; endSession(t("shell.session.expired","세션이 만료됐습니다.")); }
           done();
         });
       });
@@ -323,7 +372,7 @@
     streamState(false);
     connection?.abort(); resetLive(); clearTimeout(refreshTimer); refreshTimer=undefined;
     clearPage(); document.querySelector("nav").replaceChildren();
-    $("heading").textContent="연결 중"; $("section-code").textContent="";
+    $("heading").textContent=t("shell.connecting","연결 중"); $("section-code").textContent="";
     try {
       const data=await request("/api/menus"+(selected?"?zone="+selected:""));
       if (current!==epoch) return;
@@ -339,7 +388,7 @@
           zone=prevZone; menus=prevMenus; $("zone").value=prevZone; $("refresh").disabled=false;
           render(); startStream(current, prevZone); fail(err);
         } else {
-          endSession(err.status===401?"토큰을 확인하고 다시 연결하세요.":err.message);
+          endSession(err.status===401?t("shell.session.check_token","토큰을 확인하고 다시 연결하세요."):err.message);
         }
       }
     }
@@ -374,19 +423,19 @@
   function prune(seatId,seatZone,entryId,label) {
     if (submitting || pending || !manager) return;
     pending={kind:"prune", seatId, seatZone:seatZone||zone, entryId};
-    $("confirm-body").textContent=seatId+" · "+entryId+"\n직무 보관함 항목을 삭제합니다: "+label;
+    $("confirm-body").textContent=seatId+" · "+entryId+"\n"+t("shell.confirm.prune","직무 보관함 항목을 삭제합니다: ")+label;
     openConfirm();
   }
   function deployRelease(releaseId,label) {
     if (submitting || pending || !manager || zone!=="secure") return;
     pending={kind:"deploy", releaseId};
-    $("confirm-body").textContent=releaseId+"\n운영 배포를 실행합니다: "+label;
+    $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.deploy","운영 배포를 실행합니다: ")+label;
     openConfirm();
   }
   function rollbackRelease(releaseId,label) {
     if (submitting || pending || !manager || zone!=="secure") return;
     pending={kind:"rollback", releaseId, reason:"운영 콘솔 긴급 롤백"};
-    $("confirm-body").textContent=releaseId+"\n배포된 릴리즈를 롤백합니다: "+label;
+    $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.rollback","배포된 릴리즈를 롤백합니다: ")+label;
     openConfirm();
   }
   async function ask(caseId,decisionId,targetSeat,question) {
@@ -395,7 +444,7 @@
     const current=epoch;
     submitting=true;
     $("notice").removeAttribute("data-error");
-    $("notice").textContent="담당 에이전트에 질문을 전달하는 중…";
+    $("notice").textContent=t("shell.ask.sending","담당 에이전트에 질문을 전달하는 중…");
     try {
       await request("/api/decisions/ask",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({case_id:caseId,decision_id:decisionId,target_seat:targetSeat,question:q})});
@@ -403,7 +452,7 @@
         await refresh();
         if (current===epoch) {
           $("notice").removeAttribute("data-error");
-          $("notice").textContent="담당 에이전트 답변을 기록했습니다.";
+          $("notice").textContent=t("shell.ask.recorded","담당 에이전트 답변을 기록했습니다.");
         }
       }
     } catch(err) {
@@ -419,19 +468,19 @@
     try {
       if (action.kind==="prune") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
-        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent="직무 보관함 항목을 삭제했습니다 ("+action.entryId+").";}}
+        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent=t("shell.done.prune","직무 보관함 항목을 삭제했습니다 ({id}).",{id:action.entryId});}}
       } else if (action.kind==="deploy") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
-        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent="릴리즈 배포를 기록했습니다 ("+action.releaseId+").";}}
+        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent=t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId});}}
       } else if (action.kind==="rollback") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/rollback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:action.reason})});
-        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent="릴리즈 롤백을 기록했습니다 ("+action.releaseId+").";}}
+        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent=t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId});}}
       } else {
         const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
-        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent=result.published?"공개본을 open 허브에 게시했습니다.":"결정을 기록했습니다.";}}
+        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent=result.published?t("shell.done.published","공개본을 open 허브에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다.");}}
       }
     } catch(err) {
-      if (current===epoch && err.status===409) {await refresh(); if(current===epoch) {$("notice").setAttribute("data-error","true"); $("notice").textContent="수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요.";}}
+      if (current===epoch && err.status===409) {await refresh(); if(current===epoch) {$("notice").setAttribute("data-error","true"); $("notice").textContent=t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요.");}}
       else if (current===epoch && err.status===400 && action.kind==="decision") {
         evidenceInvalidated?.(action.body.case_id+"/"+action.body.decision_id);
         await refresh({silent:true});
@@ -443,7 +492,9 @@
       closeConfirm();
     }
   }
-  function start() {
+  async function start() {
+    await loadLabels(pickLang());
+    for (const sel of document.querySelectorAll(".lang-select")) sel.addEventListener("change",()=>setLang(sel.value));
     $("connect").disabled=false;
     $("login-form").addEventListener("submit",async e=>{
       e.preventDefault();

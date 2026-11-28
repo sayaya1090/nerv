@@ -300,7 +300,7 @@ input, select {
 input:hover:not(:disabled), select:hover:not(:disabled) {
   border-color: var(--md-sys-color-on-surface);
 }
-input:focus-visible, select:focus-visible, nav a:focus-visible, summary:focus-visible {
+input:focus-visible, select:focus-visible, nav md-list-item:focus-visible, summary:focus-visible {
   outline: 2px solid var(--md-sys-color-primary);
   outline-offset: 2px;
 }
@@ -339,7 +339,7 @@ aside {
 .brand { margin: 0 16px; }
 .brand .wordmark { color: var(--md-sys-color-primary); }
 nav { display: grid; gap: 4px; }
-nav a {
+nav md-list-item {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -352,17 +352,17 @@ nav a {
   line-height: var(--md-sys-typescale-label-large-line-height);
   font-weight: var(--md-sys-typescale-label-large-weight);
 }
-nav a:hover {
+nav md-list-item:hover {
   background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
 }
-nav a:active {
+nav md-list-item:active {
   background: color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent);
 }
-nav a[aria-current="page"] {
+nav md-list-item[aria-current="page"] {
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
 }
-nav a[aria-current="page"]:hover {
+nav md-list-item[aria-current="page"]:hover {
   background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) 8%, var(--md-sys-color-secondary-container));
 }
 nav b {
@@ -1092,7 +1092,7 @@ article .inquiry-send { margin-top: 0; }
   }
   .brand { margin: 0; }
   nav { display: flex; overflow-x: auto; }
-  nav a { white-space: nowrap; min-height: 40px; padding: 8px 14px; }
+  nav md-list-item { white-space: nowrap; min-height: 40px; padding: 8px 14px; }
   #logout { position: absolute; right: 12px; top: 8px; margin: 0; }
   .toolbar { min-height: 60px; }
   .entry { grid-template-columns: 1fr; margin-top: 24px; }
@@ -1207,9 +1207,9 @@ h1, .insignia, article h2, .empty h2 { font-family: var(--nerv-font-display); fo
 
 /* 사이드바: 검정 레일 + 주황 활성 표시 */
 aside { background: var(--md-sys-color-surface-container-lowest); border-right: 1px solid var(--md-sys-color-outline-variant); box-shadow: inset 3px 0 0 var(--nerv-orange); }
-nav a { font-family: var(--nerv-font-mono); letter-spacing: 0.04em; border-left: 2px solid transparent; }
-nav a:hover { border-left-color: var(--nerv-amber); }
-nav a[aria-current="page"], nav a[aria-current="page"]:hover { background: var(--nerv-orange); color: var(--nerv-black); border-left-color: var(--nerv-red); }
+nav md-list-item { font-family: var(--nerv-font-mono); letter-spacing: 0.04em; border-left: 2px solid transparent; }
+nav md-list-item:hover { border-left-color: var(--nerv-amber); }
+nav md-list-item[aria-current="page"], nav md-list-item[aria-current="page"]:hover { background: var(--nerv-orange); color: var(--nerv-black); border-left-color: var(--nerv-red); }
 nav b { background: var(--nerv-red); color: var(--nerv-black); }
 
 /* 툴바: 단말기 상태줄 */
@@ -1428,7 +1428,7 @@ html[data-transition="depth-up"]::view-transition-new(root) { animation-name: ne
   animation: nerv-layer-rise 180ms cubic-bezier(0.2, 0, 0, 1) both;
   animation-delay: calc(var(--layer-order, 0) * 25ms);
 }
-nav a {
+nav md-list-item {
   transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 150ms cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -1440,7 +1440,7 @@ nav a {
 @media (prefers-reduced-motion: reduce) {
   .wire.live::before,
   #nerv-view[data-motion] > * { animation: none !important; }
-  .pipeline-chip, nav a { transition: none !important; }
+  .pipeline-chip, nav md-list-item { transition: none !important; }
 }
 @media (max-width: 760px) {
   .identity { border-right: 1px solid var(--nerv-orange); border-bottom: 0; }
@@ -1487,3 +1487,14 @@ nav a {
   [data-live="updated"] { animation: none; outline: 2px solid var(--md-sys-color-primary); }
   [data-live="resolved"] { transition: none; }
 }
+
+/* ==========================================================================
+   sayaya-ui 셸 컨트롤 (md-outlined-text-field · md-outlined-select · md-list-item · md-badge)
+   ========================================================================== */
+#login-form md-outlined-text-field { display: block; width: 100%; }
+.mast .lang-select { margin-left: auto; min-width: 140px; }
+.toolbar-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.toolbar-controls md-outlined-select { min-width: 140px; --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-small, 8px); }
+nav md-list-item { --md-list-item-container-color: transparent; border-radius: var(--md-sys-shape-corner-small, 8px); }
+nav md-list-item[aria-current="page"] { --md-list-item-label-text-color: inherit; --md-list-item-headline-color: inherit; }
+nav md-list-item md-badge { position: static; }

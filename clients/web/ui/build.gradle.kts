@@ -30,7 +30,42 @@ subprojects {
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     }
 }
+// I18N (handbook 방식): 모든 모듈의 src/main/i18n/language.<locale>.json을 병합해 build/i18n에 출력.
+// 로케일 간 키 집합이 다르거나 같은 키가 모듈마다 다른 값이면 빌드를 실패시킨다(번역 누락 방지).
+val i18nDirs = subprojects.map { it.file("src/main/i18n") }
+val mergeI18n = tasks.register("mergeI18n") {
+    val langFile = Regex("language\\.([a-z]{2})\\.json")
+    val sources = i18nDirs.filter { it.isDirectory }.flatMap { d -> d.listFiles()!!.filter { langFile.matches(it.name) } }.sortedBy { it.path }
+    inputs.files(sources)
+    val outDir = layout.buildDirectory.dir("i18n")
+    outputs.dir(outDir)
+    doLast {
+        val byLocale = sortedMapOf<String, java.util.TreeMap<String, String>>()
+        sources.forEach { f ->
+            val locale = langFile.matchEntire(f.name)!!.groupValues[1]
+            @Suppress("UNCHECKED_CAST")
+            val map = groovy.json.JsonSlurper().parse(f) as Map<String, Any>
+            val target = byLocale.getOrPut(locale) { java.util.TreeMap() }
+            map.forEach { (k, v) ->
+                val prev = target[k]
+                if (prev != null && prev != v.toString()) throw GradleException("i18n key '$k' redefined differently in $f")
+                target[k] = v.toString()
+            }
+        }
+        val keySets = byLocale.mapValues { it.value.keys.toSet() }
+        val all = keySets.values.flatten().toSet()
+        keySets.forEach { (loc, keys) ->
+            val missing = all - keys
+            if (missing.isNotEmpty()) throw GradleException("i18n locale '$loc' is missing keys: ${missing.sorted()}")
+        }
+        val out = outDir.get().asFile
+        out.deleteRecursively(); out.mkdirs()
+        byLocale.forEach { (loc, m) -> java.io.File(out, "language.$loc.json").writeText(groovy.json.JsonOutput.toJson(m) + "\n", Charsets.UTF_8) }
+    }
+}
 tasks.register<Sync>("assembleConsole") {
+    dependsOn(mergeI18n)
+    from(mergeI18n) { into("i18n") }
     screenProjects.forEach { screen ->
         dependsOn(":${screen}:gwtCompile")
         from(project(":${screen}").layout.buildDirectory.dir("gwt/war")) { include("${modules.getValue(screen).lowercase()}/**") }
