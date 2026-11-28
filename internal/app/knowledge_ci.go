@@ -31,15 +31,18 @@ var (
 
 // WithVaults registers operator-configured Obsidian-compatible local Markdown vaults (`[vaults.<name>]`).
 func (s *Service) WithVaults(vaults map[string]VaultConfig) *Service {
-	s.vaults = make(map[string]VaultConfig, len(vaults))
+	next := make(map[string]VaultConfig, len(vaults))
 	for k, v := range vaults {
 		if strings.TrimSpace(v.Path) != "" {
 			if v.Zone == "" {
 				v.Zone = zone.Secure
 			}
-			s.vaults[k] = v
+			next[k] = v
 		}
 	}
+	s.cfgMu.Lock()
+	s.vaults = next
+	s.cfgMu.Unlock()
 	return s
 }
 
@@ -48,8 +51,9 @@ func (s *Service) ListVaults(readerZone zone.Zone) []VaultConfig {
 	if !readerZone.Valid() {
 		return nil
 	}
-	names := make([]string, 0, len(s.vaults))
-	for name, v := range s.vaults {
+	snap := s.vaultsSnapshot()
+	names := make([]string, 0, len(snap))
+	for name, v := range snap {
 		if readerZone == zone.Open && v.Zone != zone.Open {
 			continue
 		}
@@ -58,13 +62,15 @@ func (s *Service) ListVaults(readerZone zone.Zone) []VaultConfig {
 	slices.Sort(names)
 	out := make([]VaultConfig, 0, len(names))
 	for _, n := range names {
-		out = append(out, s.vaults[n])
+		out = append(out, snap[n])
 	}
 	return out
 }
 
 // DeploymentTier returns the currently enforced deployment_tier on s (or empty when undeclared).
 func (s *Service) DeploymentTier() string {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
 	return s.deploymentTier
 }
 
@@ -99,7 +105,7 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 	if cleanSHA == "" {
 		return nil, nil
 	}
-	if s.deploymentTier == "airgapped" {
+	if s.DeploymentTier() == "airgapped" {
 		return nil, nil
 	}
 	conn, ciProv, ambiguous := s.selectCIConnectorForRelease(ctx, rel, readerZone)
@@ -130,6 +136,18 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 	if len(reqWFs) == 0 {
 		reqWFs = slices.Clone(ciProv.RequiredWorkflows())
 	}
+	if pErr := s.enforceConnectorOutboundReadPolicy(conn, rel.Zone); pErr != nil {
+		return &delivery.ReleaseCIReport{
+			Connector:         conn.Name(),
+			Provider:          conn.Provider(),
+			Repo:              conn.Target(),
+			CandidateSHA:      cleanSHA,
+			RequiredWorkflows: reqWFs,
+			OverallStatus:     delivery.CIStatusMissing,
+			CheckedAt:         time.Now().UTC().Format(time.RFC3339),
+			Error:             pErr.Error(),
+		}, nil
+	}
 	checks, err := ciProv.FetchCommitCIStatus(ctx, cleanSHA, reqWFs)
 	rep := &delivery.ReleaseCIReport{
 		Connector:         conn.Name(),
@@ -150,16 +168,17 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 }
 
 func (s *Service) selectCIConnectorForRelease(ctx context.Context, rel delivery.Release, readerZone zone.Zone) (port.ExternalConnector, port.CIStatusProvider, bool) {
+	snap := s.connectorsSnapshot()
 	wantName := strings.TrimSpace(rel.Deployment.Connector)
 	if wantName != "" {
-		c, ok := s.connectors[wantName]
+		c, ok := snap[wantName]
 		if !ok {
 			return nil, nil, false
 		}
 		if readerZone == zone.Open && c.Zone() != zone.Open {
 			return nil, nil, false
 		}
-		if rel.Zone == zone.Open && c.Zone() != zone.Open {
+		if c.Zone() != rel.Zone {
 			return nil, nil, false
 		}
 		if ci, ok := c.(port.CIStatusProvider); ok {
@@ -172,18 +191,18 @@ func (s *Service) selectCIConnectorForRelease(ctx context.Context, rel delivery.
 		conn port.ExternalConnector
 		ci   port.CIStatusProvider
 	}
-	names := make([]string, 0, len(s.connectors))
-	for k := range s.connectors {
+	names := make([]string, 0, len(snap))
+	for k := range snap {
 		names = append(names, k)
 	}
 	slices.Sort(names)
 	var candidates []cand
 	for _, name := range names {
-		c := s.connectors[name]
+		c := snap[name]
 		if readerZone == zone.Open && c.Zone() != zone.Open {
 			continue
 		}
-		if rel.Zone == zone.Open && c.Zone() != zone.Open {
+		if c.Zone() != rel.Zone {
 			continue
 		}
 		if ci, ok := c.(port.CIStatusProvider); ok {
@@ -303,11 +322,11 @@ func (s *Service) InspectAppGitOps(ctx context.Context, rel delivery.Release, re
 	if readerZone == zone.Open && rel.Zone != zone.Open {
 		return nil, zone.ErrZoneReadDenied
 	}
-	if s.deploymentTier == "airgapped" {
+	if s.DeploymentTier() == "airgapped" {
 		return nil, nil
 	}
-	gp := s.selectGitOpsProvider(rel, readerZone)
-	if gp == nil {
+	conn, gp := s.selectGitOpsProvider(rel, readerZone)
+	if conn == nil || gp == nil {
 		return nil, nil
 	}
 	appName := strings.TrimSpace(rel.Deployment.GitOpsApp)
@@ -316,6 +335,18 @@ func (s *Service) InspectAppGitOps(ctx context.Context, rel delivery.Release, re
 	}
 	if appName == "" {
 		return nil, nil
+	}
+	if pErr := s.enforceConnectorOutboundReadPolicy(conn, rel.Zone); pErr != nil {
+		return &delivery.ReleaseGitOpsReport{
+			Connector:    gp.Name(),
+			Provider:     gp.Provider(),
+			Application:  appName,
+			CandidateSHA: rel.Deployment.CandidateSHA,
+			SyncStatus:   delivery.GitOpsSyncUnknown,
+			HealthStatus: delivery.GitOpsHealthUnknown,
+			CheckedAt:    time.Now().UTC().Format(time.RFC3339),
+			Error:        pErr.Error(),
+		}, nil
 	}
 	rep, err := gp.FetchGitOpsStatus(ctx, appName, rel.Deployment.CandidateSHA)
 	if err != nil {
@@ -333,35 +364,42 @@ func (s *Service) InspectAppGitOps(ctx context.Context, rel delivery.Release, re
 	return &rep, nil
 }
 
-func (s *Service) selectGitOpsProvider(rel delivery.Release, readerZone zone.Zone) port.GitOpsStatusProvider {
+func (s *Service) selectGitOpsProvider(rel delivery.Release, readerZone zone.Zone) (port.ExternalConnector, port.GitOpsStatusProvider) {
+	snap := s.connectorsSnapshot()
 	want := strings.TrimSpace(rel.Deployment.GitOpsConnector)
 	if want != "" {
-		c, ok := s.connectors[want]
-		if !ok || (readerZone == zone.Open && c.Zone() != zone.Open) || (rel.Zone == zone.Open && c.Zone() != zone.Open) {
-			return nil
+		c, ok := snap[want]
+		if !ok || (readerZone == zone.Open && c.Zone() != zone.Open) || c.Zone() != rel.Zone {
+			return nil, nil
 		}
-		gp, _ := c.(port.GitOpsStatusProvider)
-		return gp
+		if gp, ok := c.(port.GitOpsStatusProvider); ok {
+			return c, gp
+		}
+		return nil, nil
 	}
-	names := make([]string, 0, len(s.connectors))
-	for k := range s.connectors {
+	names := make([]string, 0, len(snap))
+	for k := range snap {
 		names = append(names, k)
 	}
 	slices.Sort(names)
-	var matches []port.GitOpsStatusProvider
+	type cand struct {
+		conn port.ExternalConnector
+		gp   port.GitOpsStatusProvider
+	}
+	var matches []cand
 	for _, n := range names {
-		c := s.connectors[n]
-		if (readerZone == zone.Open && c.Zone() != zone.Open) || (rel.Zone == zone.Open && c.Zone() != zone.Open) {
+		c := snap[n]
+		if (readerZone == zone.Open && c.Zone() != zone.Open) || c.Zone() != rel.Zone {
 			continue
 		}
 		if gp, ok := c.(port.GitOpsStatusProvider); ok {
-			matches = append(matches, gp)
+			matches = append(matches, cand{conn: c, gp: gp})
 		}
 	}
 	if len(matches) == 1 {
-		return matches[0]
+		return matches[0].conn, matches[0].gp
 	}
-	return nil
+	return nil, nil
 }
 
 // InspectReleaseCanary evaluates operator-allowlisted Prometheus canary metrics for a Release visible to readerZone.
@@ -388,15 +426,27 @@ func (s *Service) InspectPlanCanary(ctx context.Context, rel delivery.Release, r
 	if readerZone == zone.Open && rel.Zone != zone.Open {
 		return nil, zone.ErrZoneReadDenied
 	}
-	if s.deploymentTier == "airgapped" {
+	if s.DeploymentTier() == "airgapped" {
 		return nil, nil
 	}
-	cp := s.selectCanaryProvider(rel, readerZone)
-	if cp == nil {
+	conn, cp := s.selectCanaryProvider(rel, readerZone)
+	if conn == nil || cp == nil {
 		return nil, nil
 	}
 	if strings.TrimSpace(rel.Deployment.DeployedAt) == "" && rel.State != delivery.ReleaseReleased && rel.State != delivery.ReleaseRolledBack {
 		return nil, nil
+	}
+	if pErr := s.enforceConnectorOutboundReadPolicy(conn, rel.Zone); pErr != nil {
+		return &delivery.ReleaseCanaryReport{
+			Connector:  cp.Name(),
+			Provider:   cp.Provider(),
+			ReleaseID:  rel.ReleaseID,
+			DeployedAt: rel.Deployment.DeployedAt,
+			Window:     cp.DefaultWindow(),
+			State:      delivery.CanaryUnavailable,
+			CheckedAt:  time.Now().UTC().Format(time.RFC3339),
+			Error:      pErr.Error(),
+		}, nil
 	}
 	rep, err := cp.FetchCanaryMetrics(ctx, rel.ReleaseID, rel.Deployment.DeployedAt, rel.Deployment.CanaryWindow)
 	if err != nil {
@@ -414,35 +464,42 @@ func (s *Service) InspectPlanCanary(ctx context.Context, rel delivery.Release, r
 	return &rep, nil
 }
 
-func (s *Service) selectCanaryProvider(rel delivery.Release, readerZone zone.Zone) port.CanaryMetricsProvider {
+func (s *Service) selectCanaryProvider(rel delivery.Release, readerZone zone.Zone) (port.ExternalConnector, port.CanaryMetricsProvider) {
+	snap := s.connectorsSnapshot()
 	want := strings.TrimSpace(rel.Deployment.CanaryConnector)
 	if want != "" {
-		c, ok := s.connectors[want]
-		if !ok || (readerZone == zone.Open && c.Zone() != zone.Open) || (rel.Zone == zone.Open && c.Zone() != zone.Open) {
-			return nil
+		c, ok := snap[want]
+		if !ok || (readerZone == zone.Open && c.Zone() != zone.Open) || c.Zone() != rel.Zone {
+			return nil, nil
 		}
-		cp, _ := c.(port.CanaryMetricsProvider)
-		return cp
+		if cp, ok := c.(port.CanaryMetricsProvider); ok {
+			return c, cp
+		}
+		return nil, nil
 	}
-	names := make([]string, 0, len(s.connectors))
-	for k := range s.connectors {
+	names := make([]string, 0, len(snap))
+	for k := range snap {
 		names = append(names, k)
 	}
 	slices.Sort(names)
-	var matches []port.CanaryMetricsProvider
+	type cand struct {
+		conn port.ExternalConnector
+		cp   port.CanaryMetricsProvider
+	}
+	var matches []cand
 	for _, n := range names {
-		c := s.connectors[n]
-		if (readerZone == zone.Open && c.Zone() != zone.Open) || (rel.Zone == zone.Open && c.Zone() != zone.Open) {
+		c := snap[n]
+		if (readerZone == zone.Open && c.Zone() != zone.Open) || c.Zone() != rel.Zone {
 			continue
 		}
 		if cp, ok := c.(port.CanaryMetricsProvider); ok {
-			matches = append(matches, cp)
+			matches = append(matches, cand{conn: c, cp: cp})
 		}
 	}
 	if len(matches) == 1 {
-		return matches[0]
+		return matches[0].conn, matches[0].cp
 	}
-	return nil
+	return nil, nil
 }
 
 // AttachVaultDoc reads a single Markdown file strictly inside an operator-configured Vault (`[vaults.<name>]`)
@@ -499,6 +556,9 @@ func (s *Service) AttachConfluenceDoc(ctx context.Context, caseID, decisionID, c
 	if !zone.CanFlowDirect(kp.Zone(), c.Zone) {
 		return delivery.DocReference{}, fmt.Errorf("%w: cannot attach %s confluence page to %s case %s",
 			zone.ErrZoneWriteDownDenied, kp.Zone(), c.Zone, c.ID)
+	}
+	if err := s.enforceConnectorOutboundReadPolicy(conn, c.Zone); err != nil {
+		return delivery.DocReference{}, err
 	}
 	snap, err := kp.FetchDocSnapshot(ctx, pageRef)
 	if err != nil {
@@ -678,7 +738,7 @@ func (s *Service) shouldCheckDocDrift(c *caseflow.Case, ref delivery.DocReferenc
 func (s *Service) populateLiveDocDrift(ctx context.Context, ref *delivery.DocReference, readerZone zone.Zone) {
 	switch ref.Provider {
 	case "obsidian":
-		vc, ok := s.vaults[ref.SourceName]
+		vc, ok, _ := s.vaultByName(ref.SourceName)
 		if !ok || (readerZone == zone.Open && vc.Zone != zone.Open) {
 			return
 		}
@@ -697,10 +757,10 @@ func (s *Service) populateLiveDocDrift(ctx context.Context, ref *delivery.DocRef
 			}
 		}
 	case "confluence":
-		if s.deploymentTier == "airgapped" {
+		if s.DeploymentTier() == "airgapped" {
 			return
 		}
-		conn, ok := s.connectors[ref.SourceName]
+		conn, ok := s.connectorByName(ref.SourceName)
 		if !ok || (readerZone == zone.Open && conn.Zone() != zone.Open) {
 			return
 		}
@@ -805,7 +865,7 @@ func (s *Service) exportCaseRetrospectiveInternal(ctx context.Context, caseID, v
 // PublishCaseReportToConfluence publishes a closed/verified Case report as a Confluence wiki page,
 // enforcing zone write-down rules, outbound public push policy, scanner checks, and human-edit preservation.
 func (s *Service) PublishCaseReportToConfluence(ctx context.Context, caseID, connectorName string) (delivery.RetroExportReceipt, error) {
-	if s.deploymentTier == "airgapped" {
+	if s.DeploymentTier() == "airgapped" {
 		return delivery.RetroExportReceipt{}, fmt.Errorf("%w: confluence publishing is forbidden under airgapped deployment_tier", ErrTierForbidsExternalConnect)
 	}
 	c, err := s.LoadCase(ctx, strings.TrimSpace(caseID))
@@ -1014,7 +1074,7 @@ func (s *Service) PublishReleaseNotes(ctx context.Context, releaseID, provider, 
 		return rec, nil
 
 	case "confluence":
-		if s.deploymentTier == "airgapped" {
+		if s.DeploymentTier() == "airgapped" {
 			return delivery.PublishedDocReceipt{}, fmt.Errorf("%w: confluence publishing is forbidden under airgapped deployment_tier", ErrTierForbidsExternalConnect)
 		}
 		pub, err := s.resolveDocPublisher(targetName, rel.Zone)
@@ -1147,14 +1207,15 @@ func (s *Service) resolveDocPublisher(connectorName string, defaultZone zone.Zon
 		}
 		return pub, nil
 	}
-	names := make([]string, 0, len(s.connectors))
-	for k := range s.connectors {
+	snap := s.connectorsSnapshot()
+	names := make([]string, 0, len(snap))
+	for k := range snap {
 		names = append(names, k)
 	}
 	slices.Sort(names)
 	for _, exactZone := range []bool{true, false} {
 		for _, n := range names {
-			c := s.connectors[n]
+			c := snap[n]
 			if exactZone && c.Zone() != defaultZone {
 				continue
 			}
@@ -1169,6 +1230,19 @@ func (s *Service) resolveDocPublisher(connectorName string, defaultZone zone.Zon
 	return nil, fmt.Errorf("%w: no confluence document publisher configured", ErrConnectorNotConfigured)
 }
 
+func (s *Service) enforceConnectorOutboundReadPolicy(conn port.ExternalConnector, entityZone zone.Zone) error {
+	if s.DeploymentTier() == "airgapped" {
+		return ErrTierForbidsExternalConnect
+	}
+	if err := s.checkZoneAllowedByTier(conn.Zone()); err != nil {
+		return err
+	}
+	if entityZone != zone.Secure && conn.Zone() != zone.Secure {
+		return nil
+	}
+	return s.checkOutboundConnectorPolicy(conn)
+}
+
 func (s *Service) enforcePublisherOutboundPolicy(pub port.KnowledgeDocPublisher, sourceZone zone.Zone) error {
 	if sourceZone != zone.Secure && pub.Zone() != zone.Secure {
 		return nil
@@ -1177,9 +1251,10 @@ func (s *Service) enforcePublisherOutboundPolicy(pub port.KnowledgeDocPublisher,
 	if isPrivateOrInternalOrigin(origin) {
 		return nil
 	}
-	if s.deploymentTier == "vpc-private" || s.deploymentTier == "airgapped" {
+	tier := s.DeploymentTier()
+	if tier == "vpc-private" || tier == "airgapped" {
 		return fmt.Errorf("%w: %s deployment_tier forbids pushing secure documents to public host %s",
-			ErrSecurePublicPushBlocked, s.deploymentTier, origin)
+			ErrSecurePublicPushBlocked, tier, origin)
 	}
 	if !pub.AllowsPublicPush() {
 		return fmt.Errorf("%w: set allow_outbound_push = true on [integrations.%s] to publish secure documents to %s",
@@ -1210,7 +1285,8 @@ func (s *Service) resolveVault(nameOrDir string, defaultZone zone.Zone, allowCLI
 		}
 		return VaultConfig{}, ErrVaultNotConfigured
 	}
-	if v, ok := s.vaults[clean]; ok {
+	v, ok, totalVaults := s.vaultByName(clean)
+	if ok {
 		if err := s.checkZoneAllowedByTier(v.Zone); err != nil {
 			return VaultConfig{}, err
 		}
@@ -1219,7 +1295,7 @@ func (s *Service) resolveVault(nameOrDir string, defaultZone zone.Zone, allowCLI
 	// Web API (`allowCLIDirectPath == false`) NEVER accepts raw filesystem directories!
 	// Even on local CLI (`allowCLIDirectPath == true`), raw directory paths are permitted ONLY when zero named vaults
 	// are configured, and are ALWAYS treated as `zone.Secure` so an `open` Case can never read/expose arbitrary host files!
-	if !allowCLIDirectPath || len(s.vaults) > 0 {
+	if !allowCLIDirectPath || totalVaults > 0 {
 		return VaultConfig{}, fmt.Errorf("%w: %q", ErrVaultNotConfigured, clean)
 	}
 	if err := s.checkZoneAllowedByTier(zone.Secure); err != nil {

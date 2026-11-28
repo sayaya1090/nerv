@@ -150,10 +150,12 @@ public class View {
 
     public static void finishKanban(HTMLElement lanesContainer) {
         NodeList<Element> laneEls = lanesContainer.querySelectorAll(".lane");
+        List<Carousel.SlideSpec> specs = new ArrayList<>();
         for (int i = 0; i < laneEls.getLength(); i++) {
             Element lane = laneEls.getAt(i);
             Element body = lane.querySelector(".lane-body");
             Element count = lane.querySelector(".lane-count");
+            Element titleEl = lane.querySelector(".lane-title span:last-child");
             if (body == null) continue;
             int n = body.childElementCount;
             if (count != null) count.textContent = String.valueOf(n);
@@ -161,7 +163,23 @@ public class View {
                 HTMLElement empty = add(body, "p", Labels.t("view.s001", "해당 단계 항목 없음"));
                 empty.className = "lane-empty";
             }
+            String title = titleEl != null ? titleEl.textContent : (Labels.t("flow.s002", "단계 ") + (i + 1));
+            String tone = lane.getAttribute("data-tone");
+            specs.add(new Carousel.SlideSpec(title, String.valueOf(n), tone, n > 0));
         }
+        if (lanesContainer.parentElement instanceof HTMLElement) {
+            Carousel.enhance((HTMLElement) lanesContainer.parentElement, lanesContainer, ".lane", specs);
+        }
+    }
+
+    public static void syncKanbanCarousel(HTMLElement lanesContainer) {
+        if (lanesContainer == null || !(lanesContainer.parentElement instanceof HTMLElement)) return;
+        NodeList<Element> counts = lanesContainer.querySelectorAll(".lane .lane-count");
+        List<String> vals = new ArrayList<>(counts.getLength());
+        for (int i = 0; i < counts.getLength(); i++) {
+            vals.add(counts.getAt(i).textContent);
+        }
+        Carousel.syncCounts((HTMLElement) lanesContainer.parentElement, vals);
     }
 
     public static void makeCardTitleClickable(HTMLElement cardEl, Runnable onOpen) {
@@ -275,6 +293,7 @@ public class View {
             step.className = "pipeline-step";
             String tone = hasAlert ? "warn" : (!list.isEmpty() ? (i == 4 ? "done" : "active") : "neutral");
             step.setAttribute("data-tone", tone);
+            if (list.isEmpty()) step.setAttribute("data-empty", "true");
 
             HTMLElement stepTop = add(step, "div", "");
             stepTop.className = "pipeline-step-head";
@@ -602,14 +621,19 @@ public class View {
         List<JSONValue> metrics = values(canaryReport, "metrics");
         if (state.isEmpty() && metrics.isEmpty()) return;
 
-        String tone = "healthy".equals(state) ? "done" : ("breached".equals(state) ? "error" : "warn");
-        String stateLabel = "healthy".equals(state) ? Labels.t("view.s039", "기준선 이내 정상")
-                : ("breached".equals(state) ? Labels.t("view.s040", "기준선 이탈 경보")
-                : Labels.t("view.s041", "카나리 관측 중"));
+        String tone = "healthy".equals(state) ? "done"
+                : (("breached".equals(state) || "ambiguous".equals(state)) ? "error" : "warn");
+        String stateLabel;
+        if ("healthy".equals(state)) stateLabel = Labels.t("view.s039", "기준선 이내 정상");
+        else if ("breached".equals(state)) stateLabel = Labels.t("view.s040", "기준선 이탈 경보");
+        else if ("missing".equals(state)) stateLabel = Labels.t("view.s049", "필수 지표 누락");
+        else if ("ambiguous".equals(state)) stateLabel = Labels.t("view.s050", "다중 시계열 오류");
+        else stateLabel = Labels.t("view.s041", "카나리 관측 중");
 
         HTMLElement box = add(parent, "section", "");
         box.className = "ci-status-panel canary-panel";
-        box.setAttribute("data-ci-status", "healthy".equals(state) ? "passed" : ("breached".equals(state) ? "failed" : "running"));
+        box.setAttribute("data-ci-status", "healthy".equals(state) ? "passed"
+                : (("breached".equals(state) || "ambiguous".equals(state)) ? "failed" : "running"));
 
         HTMLElement head = add(box, "div", "");
         head.className = "ci-panel-head";
@@ -631,7 +655,10 @@ public class View {
                 if (m == null) continue;
                 String key = str(m, "key");
                 String unit = str(m, "unit");
-                boolean breached = bool(m, "breached");
+                String mStatus = str(m, "status");
+                boolean breached = bool(m, "breached") || "breached".equals(mStatus);
+                boolean ambiguous = "ambiguous".equals(mStatus);
+                boolean missing = "missing".equals(mStatus) || (!bool(m, "has_after") && !ambiguous && !breached && !"ok".equals(mStatus));
                 double before = num(m, "baseline");
                 double current = num(m, "current");
                 double threshold = num(m, "threshold");
@@ -642,16 +669,22 @@ public class View {
                 row.className = "ci-check-row";
                 HTMLElement left = add(row, "div", "");
                 left.className = "ci-check-main";
-                Icons.inline(left, breached ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.CIRCLE_CHECK_SOLID);
+                Icons.inline(left, (breached || ambiguous || missing) ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.CIRCLE_CHECK_SOLID);
                 add(left, "strong", key);
-                HTMLElement stBadge = add(left, "small", breached ? Labels.t("view.s042", "이탈") : Labels.t("view.s043", "정상"));
-                stBadge.setAttribute("data-tone", breached ? "error" : "done");
+                String rowBadgeTxt = breached ? Labels.t("view.s042", "이탈")
+                        : (ambiguous ? Labels.t("view.s052", "다중 시계열")
+                        : (missing ? Labels.t("view.s051", "누락") : Labels.t("view.s043", "정상")));
+                String rowTone = (breached || ambiguous) ? "error" : (missing ? "warn" : "done");
+                HTMLElement stBadge = add(left, "small", rowBadgeTxt);
+                stBadge.setAttribute("data-tone", rowTone);
 
                 HTMLElement right = add(row, "div", "");
                 right.className = "ci-check-meta";
                 String suffix = unit.isEmpty() ? "" : unit;
-                add(right, "code", fmtNum(before) + suffix + " -> " + fmtNum(current) + suffix
+                String valText = missing ? ("— (" + Labels.t("view.s044", "기준 ") + cmp + fmtNum(threshold) + suffix + ")")
+                        : (fmtNum(before) + suffix + " -> " + fmtNum(current) + suffix
                         + " (" + Labels.t("view.s044", "기준 ") + cmp + fmtNum(threshold) + suffix + ")");
+                add(right, "code", valText);
             }
         }
         String dashUrl = str(canaryReport, "dashboard_url");

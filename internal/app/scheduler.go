@@ -49,16 +49,20 @@ type Scheduler struct {
 	mu       sync.Mutex
 	cfg      SchedulerConfig
 	running  bool
+	hostCtx  context.Context
 	cancel   context.CancelFunc
+	loopWG   sync.WaitGroup
 	onNotify func(zone.Zone)
 	jobs     map[string]*SchedulerJobStatus
+	inFlight map[string]bool
 }
 
 func newScheduler(svc *Service, cfg SchedulerConfig) *Scheduler {
 	sc := &Scheduler{
-		svc:  svc,
-		cfg:  cfg,
-		jobs: make(map[string]*SchedulerJobStatus, 3),
+		svc:      svc,
+		cfg:      cfg,
+		jobs:     make(map[string]*SchedulerJobStatus, 3),
+		inFlight: make(map[string]bool, 3),
 	}
 	sc.resetJobEntriesLocked()
 	return sc
@@ -75,7 +79,7 @@ func (sc *Scheduler) resetJobEntriesLocked() {
 	}
 	for _, d := range defs {
 		enabled := sc.cfg.Enabled && d.dur > 0
-		if d.name == "connector_sync" && sc.svc.deploymentTier == "airgapped" {
+		if d.name == "connector_sync" && sc.svc.DeploymentTier() == "airgapped" {
 			enabled = false
 		}
 		prev := sc.jobs[d.name]
@@ -110,19 +114,12 @@ func formatIntervalLabel(d time.Duration) string {
 
 // WithScheduler configures or updates the periodic background Scheduler on Service.
 func (s *Service) WithScheduler(cfg SchedulerConfig) *Service {
-	if s.scheduler == nil {
-		s.scheduler = newScheduler(s, cfg)
-		return s
-	}
 	s.scheduler.Reconfigure(cfg)
 	return s
 }
 
-// Scheduler returns the Service's background Scheduler (creating an idle disabled instance if unset).
+// Scheduler returns the Service's background Scheduler.
 func (s *Service) Scheduler() *Scheduler {
-	if s.scheduler == nil {
-		s.scheduler = newScheduler(s, SchedulerConfig{})
-	}
 	return s.scheduler
 }
 
@@ -131,64 +128,104 @@ func (s *Service) SchedulerStatus(readerZone zone.Zone) SchedulerStatus {
 	return s.Scheduler().Status(readerZone)
 }
 
-// Reconfigure updates intervals/enabled flags in-place and restarts active loops if running.
+// Reconfigure updates intervals/enabled flags in-place and starts or stops active loops whenever bound to a host context.
 func (sc *Scheduler) Reconfigure(cfg SchedulerConfig) {
 	sc.mu.Lock()
-	wasRunning := sc.running
-	notify := sc.onNotify
-	if sc.cancel != nil {
-		sc.cancel()
-		sc.cancel = nil
-		sc.running = false
-	}
+	oldCancel := sc.cancel
+	sc.cancel = nil
+	sc.running = false
 	sc.cfg = cfg
 	sc.resetJobEntriesLocked()
 	sc.mu.Unlock()
-	if wasRunning && cfg.Enabled {
-		sc.Start(context.Background(), notify)
+
+	if oldCancel != nil {
+		oldCancel()
+		sc.loopWG.Wait()
+	}
+
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	if sc.cfg.Enabled && sc.hostCtx != nil && sc.hostCtx.Err() == nil && !sc.running {
+		sc.startLoopsLocked()
 	}
 }
 
-// Start launches background goroutines for enabled scheduler jobs until ctx is cancelled or Stop is called.
+// Start binds the host lifecycle context and notification callback, launching background goroutines if enabled.
 func (sc *Scheduler) Start(parent context.Context, onNotify func(zone.Zone)) {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
+	if parent != nil {
+		sc.hostCtx = parent
+	}
+	if onNotify != nil {
+		sc.onNotify = onNotify
+	}
 	if sc.running {
 		return
 	}
-	sc.onNotify = onNotify
-	if !sc.cfg.Enabled {
+	if !sc.cfg.Enabled || sc.hostCtx == nil || sc.hostCtx.Err() != nil {
 		sc.resetJobEntriesLocked()
 		return
 	}
-	loopCtx, cancel := context.WithCancel(parent)
-	sc.cancel = cancel
-	sc.running = true
-	sc.resetJobEntriesLocked()
+	sc.startLoopsLocked()
+}
 
-	if sc.cfg.SyncInterval > 0 && sc.svc.deploymentTier != "airgapped" {
-		go sc.runLoop(loopCtx, "connector_sync", sc.cfg.SyncInterval)
+func (sc *Scheduler) startLoopsLocked() {
+	if sc.hostCtx == nil || sc.hostCtx.Err() != nil {
+		return
+	}
+	var activeJobs []struct {
+		name string
+		dur  time.Duration
+	}
+	if sc.cfg.SyncInterval > 0 && sc.svc.DeploymentTier() != "airgapped" {
+		activeJobs = append(activeJobs, struct {
+			name string
+			dur  time.Duration
+		}{"connector_sync", sc.cfg.SyncInterval})
 	}
 	if sc.cfg.DreamInterval > 0 {
-		go sc.runLoop(loopCtx, "idle_dream", sc.cfg.DreamInterval)
+		activeJobs = append(activeJobs, struct {
+			name string
+			dur  time.Duration
+		}{"idle_dream", sc.cfg.DreamInterval})
 	}
 	if sc.cfg.StaleInterval > 0 {
-		go sc.runLoop(loopCtx, "stale_triage", sc.cfg.StaleInterval)
+		activeJobs = append(activeJobs, struct {
+			name string
+			dur  time.Duration
+		}{"stale_triage", sc.cfg.StaleInterval})
+	}
+	sc.resetJobEntriesLocked()
+	if len(activeJobs) == 0 {
+		sc.running = false
+		return
+	}
+	loopCtx, cancel := context.WithCancel(sc.hostCtx)
+	sc.cancel = cancel
+	sc.running = true
+	for _, jb := range activeJobs {
+		sc.loopWG.Add(1)
+		go sc.runLoop(loopCtx, jb.name, jb.dur)
 	}
 }
 
-// Stop halts any active background scheduler loops.
+// Stop halts any active background scheduler loops and unbinds the host context.
 func (sc *Scheduler) Stop() {
 	sc.mu.Lock()
-	defer sc.mu.Unlock()
-	if sc.cancel != nil {
-		sc.cancel()
-		sc.cancel = nil
-	}
+	oldCancel := sc.cancel
+	sc.cancel = nil
+	sc.hostCtx = nil
 	sc.running = false
+	sc.mu.Unlock()
+	if oldCancel != nil {
+		oldCancel()
+		sc.loopWG.Wait()
+	}
 }
 
 func (sc *Scheduler) runLoop(ctx context.Context, jobName string, baseInterval time.Duration) {
+	defer sc.loopWG.Done()
 	for {
 		sc.mu.Lock()
 		errCount := 0
@@ -219,22 +256,47 @@ func (sc *Scheduler) runLoop(ctx context.Context, jobName string, baseInterval t
 // TriggerNow executes one scheduler job (`connector_sync`, `idle_dream`, or `stale_triage`) immediately.
 func (sc *Scheduler) TriggerNow(ctx context.Context, jobName string) (SchedulerJobStatus, error) {
 	clean := strings.ToLower(strings.TrimSpace(jobName))
+	switch clean {
+	case "connector_sync", "sync":
+		clean = "connector_sync"
+	case "idle_dream", "dream":
+		clean = "idle_dream"
+	case "stale_triage", "stale":
+		clean = "stale_triage"
+	default:
+		return SchedulerJobStatus{}, fmt.Errorf("unknown scheduler job %q (want connector_sync, idle_dream, or stale_triage)", jobName)
+	}
+
+	sc.mu.Lock()
+	if sc.inFlight[clean] {
+		var snap SchedulerJobStatus
+		if js, ok := sc.jobs[clean]; ok {
+			snap = *js
+		} else {
+			snap = SchedulerJobStatus{Job: clean}
+		}
+		sc.mu.Unlock()
+		return snap, nil
+	}
+	sc.inFlight[clean] = true
+	sc.mu.Unlock()
+	defer func() {
+		sc.mu.Lock()
+		delete(sc.inFlight, clean)
+		sc.mu.Unlock()
+	}()
+
 	var summary string
 	var runErr error
 	var touchedOpen bool
 
 	switch clean {
-	case "connector_sync", "sync":
-		clean = "connector_sync"
+	case "connector_sync":
 		summary, touchedOpen, runErr = sc.execConnectorSync(ctx)
-	case "idle_dream", "dream":
-		clean = "idle_dream"
+	case "idle_dream":
 		summary, touchedOpen, runErr = sc.execIdleDream(ctx)
-	case "stale_triage", "stale":
-		clean = "stale_triage"
+	case "stale_triage":
 		summary, touchedOpen, runErr = sc.execStaleTriage(ctx)
-	default:
-		return SchedulerJobStatus{}, fmt.Errorf("unknown scheduler job %q (want connector_sync, idle_dream, or stale_triage)", jobName)
 	}
 
 	nowStr := time.Now().UTC().Format(time.RFC3339)
@@ -269,7 +331,7 @@ func (sc *Scheduler) TriggerNow(ctx context.Context, jobName string) (SchedulerJ
 }
 
 func (sc *Scheduler) execConnectorSync(ctx context.Context) (string, bool, error) {
-	if sc.svc.deploymentTier == "airgapped" {
+	if sc.svc.DeploymentTier() == "airgapped" {
 		return "폐쇄망 등급으로 외부 동기화 비활성", false, nil
 	}
 	conns, err := sc.svc.ListConnectors(zone.Secure)
@@ -370,8 +432,8 @@ func (sc *Scheduler) Status(readerZone zone.Zone) SchedulerStatus {
 			continue
 		}
 		cp := *js
-		if readerZone == zone.Open && cp.LastStatus == "backoff" {
-			cp.LastSummary = "관리자 구역에서 상태 확인 필요"
+		if readerZone == zone.Open {
+			cp.LastSummary = ""
 		}
 		out = append(out, cp)
 	}

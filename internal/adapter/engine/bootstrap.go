@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -165,24 +166,63 @@ func ValidateRuntimeOptions(opts Options, cfg *config.Config) error {
 	return nil
 }
 
+// PrepareRuntimeConfig validates deployment_tier transitions, existing ledger state, runtime options,
+// and connector construction into a detached RuntimeConfigBundle WITHOUT mutating svc or touching disk.
+func PrepareRuntimeConfig(ctx context.Context, svc *app.Service, cfg *config.Config, opts Options) (app.RuntimeConfigBundle, error) {
+	if cfg == nil {
+		return app.RuntimeConfigBundle{}, nil
+	}
+	if _, _, err := cfg.ValidateDeploymentTier(); err != nil {
+		return app.RuntimeConfigBundle{}, err
+	}
+	if err := ValidateRuntimeOptions(opts, cfg); err != nil {
+		return app.RuntimeConfigBundle{}, err
+	}
+	if svc != nil {
+		if err := svc.CheckDeploymentTierTransition(cfg.DeploymentTier, true); err != nil {
+			return app.RuntimeConfigBundle{}, err
+		}
+		if err := svc.ValidateLedgerForTier(ctx, cfg.DeploymentTier); err != nil {
+			return app.RuntimeConfigBundle{}, err
+		}
+	}
+	conns, err := connector.BuildFromConfig(cfg, opts.AllowLoopbackTargets)
+	if err != nil {
+		return app.RuntimeConfigBundle{}, err
+	}
+	vaults := make(map[string]app.VaultConfig, len(cfg.Vaults))
+	for _, vp := range cfg.AllVaults() {
+		vaults[vp.Name] = app.VaultConfig{Name: vp.Name, Path: vp.Path, Zone: vp.Zone}
+	}
+	return app.RuntimeConfigBundle{
+		DeploymentTier: cfg.DeploymentTier,
+		Endpoints:      cfg.AllEndpoints(),
+		Connectors:     conns,
+		Vaults:         vaults,
+		Scheduler:      BuildSchedulerConfig(cfg),
+	}, nil
+}
+
 // WireConnectors attaches configured `[integrations.*]` ExternalConnectors and `[vaults.*]` Markdown vaults onto svc.
 func WireConnectors(svc *app.Service, cfg *config.Config, allowLoopbackForTest bool) error {
 	if cfg == nil {
 		return nil
 	}
-	svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
 	conns, err := connector.BuildFromConfig(cfg, allowLoopbackForTest)
 	if err != nil {
 		return err
 	}
-	svc.WithConnectors(conns)
 	vaults := make(map[string]app.VaultConfig, len(cfg.Vaults))
 	for _, vp := range cfg.AllVaults() {
 		vaults[vp.Name] = app.VaultConfig{Name: vp.Name, Path: vp.Path, Zone: vp.Zone}
 	}
-	svc.WithVaults(vaults)
-	svc.WithScheduler(BuildSchedulerConfig(cfg))
-	return nil
+	return svc.ApplyRuntimeConfig(app.RuntimeConfigBundle{
+		DeploymentTier: cfg.DeploymentTier,
+		Endpoints:      cfg.AllEndpoints(),
+		Connectors:     conns,
+		Vaults:         vaults,
+		Scheduler:      BuildSchedulerConfig(cfg),
+	})
 }
 
 // BuildSchedulerConfig parses duration strings in `[scheduler]` into an `app.SchedulerConfig`.

@@ -28,6 +28,8 @@ type PrometheusConnector struct {
 	client *http.Client
 }
 
+const maxCanaryWindow = 24 * time.Hour
+
 // NewPrometheusConnector validates `api_base_url` against SSRF and zone rules and constructs a read-only PrometheusConnector.
 func NewPrometheusConnector(prof config.IntegrationProfile, allowLoopbackForTest bool) (*PrometheusConnector, error) {
 	baseURL := strings.TrimRight(strings.TrimSpace(prof.APIBaseURL), "/")
@@ -36,6 +38,12 @@ func NewPrometheusConnector(prof config.IntegrationProfile, allowLoopbackForTest
 	}
 	if err := ValidateExternalTargetURL(baseURL, prof.Zone, allowLoopbackForTest); err != nil {
 		return nil, err
+	}
+	if win := strings.TrimSpace(prof.CanaryWindow); win != "" {
+		d, err := time.ParseDuration(win)
+		if err != nil || d <= 0 || d > maxCanaryWindow {
+			return nil, fmt.Errorf("prometheus integration %q canary_window %q must be > 0 and <= 24h", prof.Name, win)
+		}
 	}
 	prof.APIBaseURL = baseURL
 	return &PrometheusConnector{
@@ -49,6 +57,7 @@ func (p *PrometheusConnector) Provider() string       { return "prometheus" }
 func (p *PrometheusConnector) Target() string         { return RedactedOrigin(p.prof.APIBaseURL) }
 func (p *PrometheusConnector) Zone() zone.Zone        { return p.prof.Zone }
 func (p *PrometheusConnector) EndpointOrigin() string { return RedactedOrigin(p.prof.APIBaseURL) }
+func (p *PrometheusConnector) AllowsPublicPush() bool { return p.prof.AllowOutboundPush }
 func (p *PrometheusConnector) DefaultWindow() string {
 	return firstNonEmpty(p.prof.CanaryWindow, "15m")
 }
@@ -67,11 +76,20 @@ func (p *PrometheusConnector) PushGovernanceStatus(context.Context, port.Externa
 
 // FetchCanaryMetrics evaluates each operator-configured metric at `beforeTS = deployedAt` and `afterTS = min(now, deployedAt + window)`.
 func (p *PrometheusConnector) FetchCanaryMetrics(ctx context.Context, releaseID, deployedAt, windowOverride string) (delivery.ReleaseCanaryReport, error) {
+	if over := strings.TrimSpace(windowOverride); over != "" {
+		d, err := time.ParseDuration(over)
+		if err != nil || d <= 0 || d > maxCanaryWindow {
+			return delivery.ReleaseCanaryReport{}, fmt.Errorf("canary_window %q must be > 0 and <= 24h", over)
+		}
+	}
 	winRaw := strings.TrimSpace(firstNonEmpty(windowOverride, p.prof.CanaryWindow, "15m"))
 	winDur, err := time.ParseDuration(winRaw)
 	if err != nil || winDur <= 0 {
 		winDur = 15 * time.Minute
 		winRaw = "15m"
+	} else if winDur > maxCanaryWindow {
+		winDur = maxCanaryWindow
+		winRaw = "24h"
 	}
 	now := time.Now().UTC()
 	rep := delivery.ReleaseCanaryReport{
@@ -106,7 +124,10 @@ func (p *PrometheusConnector) FetchCanaryMetrics(ctx context.Context, releaseID,
 	slices.Sort(keys)
 
 	anyBreached := false
-	anyObserved := false
+	anyAmbiguous := false
+	anyMissing := false
+	observedCount := 0
+	okCount := 0
 	var checks []delivery.CanaryMetricCheck
 	for _, key := range keys {
 		spec := p.prof.Metrics[key]
@@ -127,25 +148,52 @@ func (p *PrometheusConnector) FetchCanaryMetrics(ctx context.Context, releaseID,
 		if spec.HasBaseline {
 			chk.Baseline = spec.Baseline
 			chk.HasBefore = true
-		} else if beforeVal, ok, qErr := p.queryInstantScalar(ctx, q, depTime); qErr == nil && ok {
-			chk.Baseline = beforeVal
-			chk.HasBefore = true
+		} else {
+			beforeVal, beforeState, beforeCount, qErr := p.queryInstantScalar(ctx, q, depTime)
+			if qErr != nil {
+				return rep, qErr
+			}
+			if beforeState == sampleAmbiguous {
+				chk.Status = "ambiguous"
+				chk.SeriesCount = beforeCount
+				anyAmbiguous = true
+			} else if beforeState == sampleObserved {
+				chk.Baseline = beforeVal
+				chk.HasBefore = true
+			}
 		}
-		afterVal, ok, qErr := p.queryInstantScalar(ctx, q, evalTime)
+		afterVal, afterState, afterCount, qErr := p.queryInstantScalar(ctx, q, evalTime)
 		if qErr != nil {
 			return rep, qErr
 		}
-		if ok {
+		switch afterState {
+		case sampleAmbiguous:
+			chk.Status = "ambiguous"
+			chk.SeriesCount = afterCount
+			anyAmbiguous = true
+		case sampleMissing:
+			if chk.Status != "ambiguous" {
+				chk.Status = "missing"
+			}
+			anyMissing = true
+		case sampleObserved:
 			chk.Current = afterVal
 			chk.HasAfter = true
-			anyObserved = true
+			if chk.SeriesCount == 0 {
+				chk.SeriesCount = 1
+			}
+			observedCount++
 			if dir == "min" {
 				chk.Breached = afterVal < spec.Threshold
 			} else {
 				chk.Breached = afterVal > spec.Threshold
 			}
 			if chk.Breached {
+				chk.Status = "breached"
 				anyBreached = true
+			} else if chk.Status != "ambiguous" {
+				chk.Status = "ok"
+				okCount++
 			}
 		}
 		checks = append(checks, chk)
@@ -154,20 +202,34 @@ func (p *PrometheusConnector) FetchCanaryMetrics(ctx context.Context, releaseID,
 	switch {
 	case anyBreached:
 		rep.State = delivery.CanaryBreached
-	case !anyObserved:
+	case anyAmbiguous:
+		rep.State = delivery.CanaryAmbiguous
+	case len(checks) == 0 || observedCount == 0:
 		rep.State = delivery.CanaryUnavailable
+	case anyMissing:
+		rep.State = delivery.CanaryMissing
 	case now.Before(endTime):
 		rep.State = delivery.CanaryObserving
-	default:
+	case okCount == len(checks):
 		rep.State = delivery.CanaryHealthy
+	default:
+		rep.State = delivery.CanaryMissing
 	}
 	return rep, nil
 }
 
-func (p *PrometheusConnector) queryInstantScalar(ctx context.Context, promQL string, ts time.Time) (float64, bool, error) {
+type canarySampleStatus int
+
+const (
+	sampleMissing canarySampleStatus = iota
+	sampleObserved
+	sampleAmbiguous
+)
+
+func (p *PrometheusConnector) queryInstantScalar(ctx context.Context, promQL string, ts time.Time) (float64, canarySampleStatus, int, error) {
 	u, err := url.Parse(p.prof.APIBaseURL + "/api/v1/query")
 	if err != nil {
-		return 0, false, err
+		return 0, sampleMissing, 0, err
 	}
 	qv := u.Query()
 	qv.Set("query", promQL)
@@ -176,7 +238,7 @@ func (p *PrometheusConnector) queryInstantScalar(ctx context.Context, promQL str
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return 0, false, err
+		return 0, sampleMissing, 0, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "nerv-governance-connector/1.0")
@@ -187,15 +249,15 @@ func (p *PrometheusConnector) queryInstantScalar(ctx context.Context, promQL str
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return 0, false, sanitizeHTTPError("prometheus", http.MethodGet, u.String(), err)
+		return 0, sampleMissing, 0, sanitizeHTTPError("prometheus", http.MethodGet, u.String(), err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	if err != nil {
-		return 0, false, err
+		return 0, sampleMissing, 0, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return 0, false, fmt.Errorf("prometheus GET %s failed: HTTP %d", RedactedOrigin(p.prof.APIBaseURL), resp.StatusCode)
+		return 0, sampleMissing, 0, fmt.Errorf("prometheus GET %s failed: HTTP %d", RedactedOrigin(p.prof.APIBaseURL), resp.StatusCode)
 	}
 
 	var payload struct {
@@ -206,23 +268,32 @@ func (p *PrometheusConnector) queryInstantScalar(ctx context.Context, promQL str
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return 0, false, fmt.Errorf("invalid prometheus response JSON: %w", err)
+		return 0, sampleMissing, 0, fmt.Errorf("invalid prometheus response JSON: %w", err)
 	}
 	if payload.Status != "success" || len(payload.Data.Result) == 0 {
-		return 0, false, nil
+		return 0, sampleMissing, 0, nil
 	}
 	if payload.Data.ResultType == "scalar" {
 		val, ok := parsePromSamplePair(payload.Data.Result)
-		return val, ok, nil
+		if !ok {
+			return 0, sampleMissing, 0, nil
+		}
+		return val, sampleObserved, 1, nil
+	}
+	if len(payload.Data.Result) > 1 {
+		return 0, sampleAmbiguous, len(payload.Data.Result), nil
 	}
 	var vecItem struct {
 		Value []json.RawMessage `json:"value"`
 	}
 	if err := json.Unmarshal(payload.Data.Result[0], &vecItem); err != nil {
-		return 0, false, nil
+		return 0, sampleMissing, 0, nil
 	}
 	val, ok := parsePromSamplePair(vecItem.Value)
-	return val, ok, nil
+	if !ok {
+		return 0, sampleMissing, 0, nil
+	}
+	return val, sampleObserved, 1, nil
 }
 
 func parsePromSamplePair(pair []json.RawMessage) (float64, bool) {

@@ -340,8 +340,8 @@ func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
 	})
 }
 
-// TestWebVendorBundleChecksumLock verifies that vendored frontend JS assets match their pinned
-// version and SHA-256 digest in `clients/web/ui/VENDOR_LOCK.json`.
+// TestWebVendorBundleChecksumLock verifies that ALL vendored frontend assets under `vendor/` match their pinned
+// version and SHA-256 digest in `clients/web/ui/VENDOR_LOCK.json`, with zero unlocked vendor files on disk.
 func TestWebVendorBundleChecksumLock(t *testing.T) {
 	root := filepath.Clean(filepath.Join("..", ".."))
 	uiRoot := filepath.Join(root, "clients", "web", "ui")
@@ -359,10 +359,12 @@ func TestWebVendorBundleChecksumLock(t *testing.T) {
 	if err := json.Unmarshal(lockBytes, &lock); err != nil || len(lock.Bundles) == 0 {
 		t.Fatalf("invalid VENDOR_LOCK.json: %v", err)
 	}
+	lockedPaths := make(map[string]bool, len(lock.Bundles))
 	for _, b := range lock.Bundles {
 		if strings.TrimSpace(b.Version) == "" || len(b.SHA256) != 64 {
 			t.Fatalf("incomplete vendor lock entry: %+v", b)
 		}
+		lockedPaths[b.Path] = true
 		data, err := os.ReadFile(filepath.Join(uiRoot, filepath.FromSlash(b.Path)))
 		if err != nil {
 			t.Fatalf("read vendored bundle %s: %v", b.Path, err)
@@ -372,5 +374,22 @@ func TestWebVendorBundleChecksumLock(t *testing.T) {
 		if got != b.SHA256 {
 			t.Fatalf("vendored bundle %s sha256 mismatch: got %s, want %s", b.Path, got, b.SHA256)
 		}
+	}
+	vendorDir := filepath.Join(uiRoot, "shell-ui", "src", "main", "webapp", "vendor")
+	if wErr := filepath.WalkDir(vendorDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasPrefix(d.Name(), ".") {
+			return err
+		}
+		rel, rErr := filepath.Rel(uiRoot, path)
+		if rErr != nil {
+			return rErr
+		}
+		rel = filepath.ToSlash(rel)
+		if !lockedPaths[rel] {
+			t.Errorf("unpinned vendor asset %q missing from clients/web/ui/VENDOR_LOCK.json", rel)
+		}
+		return nil
+	}); wErr != nil {
+		t.Fatalf("walk vendor directory: %v", wErr)
 	}
 }

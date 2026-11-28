@@ -261,6 +261,7 @@ public class Hub implements EntryPoint {
                 empty.className = "lane-empty";
             }
         }
+        syncKanbanCarousel(lanesContainer);
     }
 
     private static String resolveRef(String raw, Map<String, Boolean> knownIds, Map<String, String> latestByBase) {

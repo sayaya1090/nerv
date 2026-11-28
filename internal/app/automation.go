@@ -105,17 +105,18 @@ func (s *Service) ResolveConfiguredEndpoint(name string, seatZone zone.Zone) (zo
 			target = "local-ollama"
 		}
 	}
-	for _, ep := range s.endpoints {
+	eps := s.endpointsSnapshot()
+	for _, ep := range eps {
 		if ep.Name == target {
 			return ep, nil
 		}
 	}
-	for _, ep := range s.endpoints {
+	for _, ep := range eps {
 		if ep.Zone == seatZone && zone.ValidateSeatBinding(seatZone, ep) == nil {
 			return ep, nil
 		}
 	}
-	if seatZone == zone.Secure && (target == "local-ollama" || len(s.endpoints) == 0) {
+	if seatZone == zone.Secure && (target == "local-ollama" || len(eps) == 0) {
 		return zone.EndpointProfile{
 			Name:              target,
 			Zone:              zone.Secure,

@@ -222,7 +222,7 @@ func (s *Service) escalateDelegateFailover(
 			})
 		}
 	}
-	plan := telemetry.SuggestRecoveryPlan(task.Zone, task.Delegate, seatEndpoint, seatModel, s.endpoints, fleet)
+	plan := telemetry.SuggestRecoveryPlan(task.Zone, task.Delegate, seatEndpoint, seatModel, s.endpointsSnapshot(), fleet)
 
 	var opts []caseflow.DecisionOption
 	recommended := "wait_for_reset"

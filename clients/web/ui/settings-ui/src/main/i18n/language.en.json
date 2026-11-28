@@ -47,5 +47,13 @@
   "settings.s046": "Add connector",
   "settings.s047": "Model endpoint profiles",
   "settings.s048": "No endpoint profiles registered.",
-  "settings.s049": "Save & apply settings"
+  "settings.s049": "Save & apply settings",
+  "settings.s050": "Settings breadcrumb",
+  "settings.s051": "Back to operations view",
+  "settings.s052": "Switch to Secure manager zone",
+  "settings.s053": "Edit",
+  "settings.s054": "Endpoint name",
+  "settings.s055": "Base URL (base_url)",
+  "settings.s056": "Fallback model (fallback_model)",
+  "settings.s057": "Add endpoint"
 }

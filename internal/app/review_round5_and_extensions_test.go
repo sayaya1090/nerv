@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -419,5 +420,306 @@ func TestArgoCDPrometheusOutboundPublishAndScheduler(t *testing.T) {
 	docRep := svc.RunDoctor(ctx, "hybrid-zones", "declared", nil, nil)
 	if !docRep.TierPassed || len(docRep.Vaults) != 1 || !docRep.Vaults[0].Accessible {
 		t.Fatalf("unexpected DoctorReport: %+v", docRep)
+	}
+}
+
+func TestReviewRound6_CanaryCompletenessAmbiguitySchedulerToggleAndConcurrency(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Canary completeness & multi-series ambiguity checks:
+	var errRateSeries atomic.Value
+	errRateSeries.Store(`[{"metric":{"job":"orders"},"value":[1732800000,"0.002"]}]`)
+	var p95Series atomic.Value
+	p95Series.Store(`[]`) // missing p95 observation!
+
+	promSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		q := r.URL.Query().Get("query")
+		res := `[]`
+		if strings.Contains(q, "5..") {
+			res = errRateSeries.Load().(string)
+		} else {
+			res = p95Series.Load().(string)
+		}
+		_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":%s}}`, res)
+	}))
+	defer promSrv.Close()
+
+	promConn, err := connector.NewPrometheusConnector(config.IntegrationProfile{
+		Name:         "prom-r6",
+		Provider:     "prometheus",
+		Zone:         zone.Secure,
+		APIBaseURL:   promSrv.URL,
+		CanaryWindow: "10m",
+		Metrics: map[string]config.CanaryMetricSpec{
+			"error_rate": {Query: "rate(http_requests_total{status=~'5..'}[5m])", Threshold: 0.01, Direction: "max"},
+			"p95_ms":     {Query: "histogram_quantile(0.95, rate(http_duration_bucket[5m]))", Threshold: 250, Direction: "max"},
+		},
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deployedAt := time.Now().UTC().Add(-20 * time.Minute).Format(time.RFC3339)
+
+	// (a) error_rate is healthy (0.002 <= 0.01), but p95_ms is empty -> MUST NOT be healthy; MUST be missing!
+	repMissing, err := promConn.FetchCanaryMetrics(ctx, "REL-R6", deployedAt, "10m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repMissing.State != delivery.CanaryMissing {
+		t.Fatalf("expected CanaryMissing when p95_ms is empty despite healthy error_rate, got %+v", repMissing)
+	}
+
+	// (b) p95_ms returns multiple unaggregated time series -> MUST be ambiguous, NOT healthy!
+	p95Series.Store(`[{"metric":{"instance":"a"},"value":[1732800000,"110"]},{"metric":{"instance":"b"},"value":[1732800000,"420"]}]`)
+	repAmb, err := promConn.FetchCanaryMetrics(ctx, "REL-R6", deployedAt, "10m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repAmb.State != delivery.CanaryAmbiguous {
+		t.Fatalf("expected CanaryAmbiguous when PromQL returns 2 series, got %+v", repAmb)
+	}
+
+	// (c) Both configured metrics return a single valid scalar within threshold -> CanaryHealthy!
+	p95Series.Store(`[{"metric":{"job":"orders"},"value":[1732800000,"145"]}]`)
+	repOK, err := promConn.FetchCanaryMetrics(ctx, "REL-R6", deployedAt, "10m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repOK.State != delivery.CanaryHealthy {
+		t.Fatalf("expected CanaryHealthy when all configured metrics return single valid values within threshold, got %+v", repOK)
+	}
+
+	// 2. Scheduler started disabled (`enabled=false, running=false`), then enabled via Reconfigure -> MUST start running!
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New())
+	hostCtx, cancelHost := context.WithCancel(ctx)
+	defer cancelHost()
+
+	svc.WithScheduler(app.SchedulerConfig{Enabled: false, StaleInterval: 30 * time.Millisecond})
+	svc.Scheduler().Start(hostCtx, nil)
+	if s0 := svc.SchedulerStatus(zone.Secure); s0.Enabled || s0.Running {
+		t.Fatalf("expected disabled/stopped scheduler initially, got %+v", s0)
+	}
+
+	// Enable via Reconfigure (simulating /settings save):
+	svc.WithScheduler(app.SchedulerConfig{Enabled: true, StaleInterval: 20 * time.Millisecond})
+	s1 := svc.SchedulerStatus(zone.Secure)
+	if !s1.Enabled || !s1.Running {
+		t.Fatalf("expected enabled=true && running=true after Reconfigure, got %+v", s1)
+	}
+	// Disable then re-enable again:
+	svc.WithScheduler(app.SchedulerConfig{Enabled: false, StaleInterval: 20 * time.Millisecond})
+	if s2 := svc.SchedulerStatus(zone.Secure); s2.Enabled || s2.Running {
+		t.Fatalf("expected running=false after disabling scheduler, got %+v", s2)
+	}
+	svc.WithScheduler(app.SchedulerConfig{Enabled: true, StaleInterval: 20 * time.Millisecond})
+	if s3 := svc.SchedulerStatus(zone.Secure); !s3.Enabled || !s3.Running {
+		t.Fatalf("expected running=true after re-enabling scheduler, got %+v", s3)
+	}
+	svc.Scheduler().Stop()
+
+	// 3. Concurrent ApplyRuntimeConfig vs ListConnectors / ListVaults / DeploymentTier under -race:
+	var wg sync.WaitGroup
+	stopReaders := make(chan struct{})
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stopReaders:
+					return
+				default:
+					_, _ = svc.ListConnectors(zone.Secure)
+					_ = svc.ListVaults(zone.Secure)
+					_ = svc.DeploymentTier()
+					_ = svc.PersistedDeploymentTier()
+					_ = svc.ConnectorProviderOrigins(zone.Secure)
+				}
+			}
+		}()
+	}
+	for iter := 0; iter < 40; iter++ {
+		_ = svc.ApplyRuntimeConfig(app.RuntimeConfigBundle{
+			DeploymentTier: "hybrid-zones",
+			Connectors:     map[string]port.ExternalConnector{"prom-r6": promConn},
+			Vaults:         map[string]app.VaultConfig{"v1": {Name: "v1", Path: t.TempDir(), Zone: zone.Secure}},
+		})
+	}
+	close(stopReaders)
+	wg.Wait()
+
+	// 4. Canary window > 24h rejected at construction and at query time:
+	if _, badWinErr := connector.NewPrometheusConnector(config.IntegrationProfile{
+		Name:         "prom-bad-win",
+		Provider:     "prometheus",
+		Zone:         zone.Secure,
+		APIBaseURL:   promSrv.URL,
+		CanaryWindow: "48h",
+	}, true); badWinErr == nil {
+		t.Fatalf("expected error for canary_window > 24h on NewPrometheusConnector")
+	}
+	if _, overErr := promConn.FetchCanaryMetrics(ctx, "REL-R6", deployedAt, "72h"); overErr == nil {
+		t.Fatalf("expected error for windowOverride > 24h on FetchCanaryMetrics")
+	}
+
+	// 5. Scheduler Status(zone.Open) redacts LastSummary even when LastStatus == "ok":
+	if _, trigErr := svc.Scheduler().TriggerNow(ctx, "stale_triage"); trigErr != nil {
+		t.Fatal(trigErr)
+	}
+	secSched := svc.SchedulerStatus(zone.Secure)
+	openSched := svc.SchedulerStatus(zone.Open)
+	foundSecSummary := false
+	for _, jb := range secSched.Jobs {
+		if jb.Job == "stale_triage" && jb.LastSummary != "" {
+			foundSecSummary = true
+		}
+	}
+	if !foundSecSummary {
+		t.Fatalf("expected non-empty LastSummary for secure viewer, got %+v", secSched)
+	}
+	for _, jb := range openSched.Jobs {
+		if jb.LastSummary != "" {
+			t.Fatalf("open scheduler status leaked summary on job %s: %q", jb.Job, jb.LastSummary)
+		}
+	}
+
+	// 6. Same-zone connector selection & outbound read policy for CI, GitOps, and Canary:
+	openGH, err := connector.NewGitHubConnector(config.IntegrationProfile{
+		Name:     "gh-open-only",
+		Provider: "github",
+		Zone:     zone.Open,
+		Repo:     "acme/public-sdk",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openArgo, err := connector.NewArgoCDConnector(config.IntegrationProfile{
+		Name:       "argo-open-only",
+		Provider:   "argocd",
+		Zone:       zone.Open,
+		APIBaseURL: promSrv.URL,
+		App:        "public-app",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openProm, err := connector.NewPrometheusConnector(config.IntegrationProfile{
+		Name:       "prom-open-only",
+		Provider:   "prometheus",
+		Zone:       zone.Open,
+		APIBaseURL: promSrv.URL,
+		Metrics: map[string]config.CanaryMetricSpec{
+			"error_rate": {Query: "rate(http_requests_total{status=~'5..'}[5m])", Threshold: 0.01, Direction: "max"},
+		},
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.WithConnectors(map[string]port.ExternalConnector{
+		"gh-open-only":   openGH,
+		"argo-open-only": openArgo,
+		"prom-open-only": openProm,
+	})
+	secRel := delivery.Release{
+		ReleaseID: "REL-SEC-ONLY",
+		Version:   "v9.0.0",
+		Zone:      zone.Secure,
+		State:     delivery.ReleaseReleased,
+		Deployment: delivery.DeploymentPlan{
+			CandidateSHA:      "0123456789abcdef0123456789abcdef01234567",
+			RequiredWorkflows: []string{"ci.yml"},
+			GitOpsApp:         "orders-prod",
+			DeployedAt:        deployedAt,
+		},
+	}
+	ciCross, err := svc.InspectCommitCI(ctx, secRel, secRel.Deployment.CandidateSHA, zone.Secure)
+	if err != nil || ciCross == nil || ciCross.Connector != "" || ciCross.OverallStatus != delivery.CIStatusMissing {
+		t.Fatalf("secure release must never select open CI connector, got %+v err=%v", ciCross, err)
+	}
+	if goCross, gErr := svc.InspectAppGitOps(ctx, secRel, zone.Secure); gErr != nil || goCross != nil {
+		t.Fatalf("secure release must never select open ArgoCD connector, got %+v err=%v", goCross, gErr)
+	}
+	if canCross, cErr := svc.InspectPlanCanary(ctx, secRel, zone.Secure); cErr != nil || canCross != nil {
+		t.Fatalf("secure release must never select open Prometheus connector, got %+v err=%v", canCross, cErr)
+	}
+
+	// Secure connectors targeting public hosts without allow_outbound_push (or under vpc-private) MUST be blocked on read!
+	secPublicGH, err := connector.NewGitHubConnector(config.IntegrationProfile{
+		Name:              "gh-sec-pub",
+		Provider:          "github",
+		Zone:              zone.Secure,
+		Repo:              "acme/sec-orders",
+		AllowOutboundPush: false,
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secPublicArgo, err := connector.NewArgoCDConnector(config.IntegrationProfile{
+		Name:              "argo-sec-pub",
+		Provider:          "argocd",
+		Zone:              zone.Secure,
+		APIBaseURL:        "https://93.184.216.34",
+		App:               "orders-prod",
+		AllowOutboundPush: false,
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secPublicProm, err := connector.NewPrometheusConnector(config.IntegrationProfile{
+		Name:              "prom-sec-pub",
+		Provider:          "prometheus",
+		Zone:              zone.Secure,
+		APIBaseURL:        "https://93.184.216.34",
+		AllowOutboundPush: false,
+		Metrics: map[string]config.CanaryMetricSpec{
+			"error_rate": {Query: "up", Threshold: 1, Direction: "min"},
+		},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{
+		"gh-sec-pub":   secPublicGH,
+		"argo-sec-pub": secPublicArgo,
+		"prom-sec-pub": secPublicProm,
+	})
+	if ciPub, _ := svc.InspectCommitCI(ctx, secRel, secRel.Deployment.CandidateSHA, zone.Secure); ciPub == nil || !strings.Contains(ciPub.Error, "allow_outbound_push") {
+		t.Fatalf("expected secure CI query to public host without allow_outbound_push to be blocked, got %+v", ciPub)
+	}
+	if goPub, _ := svc.InspectAppGitOps(ctx, secRel, zone.Secure); goPub == nil || !strings.Contains(goPub.Error, "allow_outbound_push") {
+		t.Fatalf("expected secure GitOps query to public host without allow_outbound_push to be blocked, got %+v", goPub)
+	}
+	if canPub, _ := svc.InspectPlanCanary(ctx, secRel, zone.Secure); canPub == nil || !strings.Contains(canPub.Error, "allow_outbound_push") {
+		t.Fatalf("expected secure Canary query to public host without allow_outbound_push to be blocked, got %+v", canPub)
+	}
+
+	// 7. Confluence `_links.base` cross-origin host must be discarded in favor of configured api_base_url:
+	evilConfSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"42","title":"Runbook","version":{"number":3},"body":{"storage":{"value":"<p>safe</p>"}},"_links":{"base":"https://evil.example","webui":"/pages/42"}}`))
+	}))
+	defer evilConfSrv.Close()
+	confConn, err := connector.NewConfluenceConnector(config.IntegrationProfile{
+		Name:       "conf-origin-guard",
+		Provider:   "confluence",
+		Zone:       zone.Secure,
+		APIBaseURL: evilConfSrv.URL,
+		Project:    "OPS",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := confConn.FetchDocSnapshot(ctx, "42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(snap.URL, "evil.example") || !strings.HasPrefix(snap.URL, evilConfSrv.URL) {
+		t.Fatalf("expected Confluence cross-origin _links.base to be rejected, got URL=%q (want prefix %q)", snap.URL, evilConfSrv.URL)
 	}
 }

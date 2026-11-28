@@ -76,11 +76,22 @@ type VaultConfig struct {
 	Zone zone.Zone `json:"zone"`
 }
 
+// RuntimeConfigBundle holds pre-validated runtime endpoints, connectors, vaults, deployment tier,
+// and scheduler settings ready to be swapped atomically onto Service.
+type RuntimeConfigBundle struct {
+	DeploymentTier string
+	Endpoints      []zone.EndpointProfile
+	Connectors     map[string]port.ExternalConnector
+	Vaults         map[string]VaultConfig
+	Scheduler      SchedulerConfig
+}
+
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
 	store             port.LedgerStore
 	stateRoot         string
+	cfgMu             sync.RWMutex
 	deploymentTier    string
 	declass           port.Declassifier
 	cells             port.CellProvider
@@ -132,6 +143,7 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 	if ds, ok := store.(port.DossierStore); ok {
 		svc.dossiers = ds
 	}
+	svc.scheduler = newScheduler(svc, SchedulerConfig{})
 	return svc
 }
 
@@ -149,7 +161,9 @@ func (s *Service) WithExecutionEngine(
 
 // WithEndpoints registers operator-configured EndpointProfiles (from nerv.toml) for failover planning.
 func (s *Service) WithEndpoints(eps []zone.EndpointProfile) *Service {
+	s.cfgMu.Lock()
 	s.endpoints = slices.Clone(eps)
+	s.cfgMu.Unlock()
 	return s
 }
 
@@ -158,6 +172,8 @@ func (s *Service) WithEndpoints(eps []zone.EndpointProfile) *Service {
 // and persists non-empty tiers into `<stateRoot>/deployment-tier.json`.
 func (s *Service) WithDeploymentTier(tier string) *Service {
 	clean := strings.TrimSpace(tier)
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
 	if clean == "" {
 		// Preserve any tier already persisted in stateRoot if caller did not pass an explicit tier.
 		if s.persistedTier != "" {
@@ -175,24 +191,179 @@ func (s *Service) WithDeploymentTier(tier string) *Service {
 
 // PersistedDeploymentTier returns the deployment_tier previously persisted in stateRoot, if any.
 func (s *Service) PersistedDeploymentTier() string {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
 	return s.persistedTier
+}
+
+// CheckDeploymentTierTransition verifies non-downgrade invariants against persistedTier WITHOUT
+// mutating s.deploymentTier or writing deployment-tier.json on disk.
+func (s *Service) CheckDeploymentTierTransition(configuredTier string, hasConfigFile bool) error {
+	cleanCfg := strings.TrimSpace(configuredTier)
+	s.cfgMu.RLock()
+	persisted := s.persistedTier
+	s.cfgMu.RUnlock()
+	if persisted != "" {
+		if !hasConfigFile {
+			return fmt.Errorf("%w (persisted=%s)", ErrPersistedTierConfigMissing, persisted)
+		}
+		if cleanCfg == "" {
+			return fmt.Errorf("%w: config omits deployment_tier while state directory is locked to %q", ErrPersistedTierDowngrade, persisted)
+		}
+		if deploymentTierRank(cleanCfg) < deploymentTierRank(persisted) {
+			return fmt.Errorf("%w: %s -> %s", ErrPersistedTierDowngrade, persisted, cleanCfg)
+		}
+	}
+	return nil
+}
+
+// ValidateLedgerForTier ensures switching to airgapped or vpc-private is rejected if open-zone Seats,
+// Cases, or Issues already exist in the ledger.
+func (s *Service) ValidateLedgerForTier(ctx context.Context, tier string) error {
+	clean := strings.TrimSpace(tier)
+	if clean != "airgapped" && clean != "vpc-private" {
+		return nil
+	}
+	if seats, err := s.ListSeats(ctx, zone.Secure); err == nil {
+		for _, st := range seats {
+			if st.Zone == zone.Open {
+				return fmt.Errorf("%w: existing seat %q uses open zone under %s tier", ErrTierForbidsOpenZone, st.SeatID, clean)
+			}
+		}
+	}
+	if rows, _, err := s.Dashboard(ctx); err == nil {
+		for _, row := range rows {
+			if row.Case != nil && row.Case.Zone == zone.Open {
+				return fmt.Errorf("%w: existing case %q uses open zone under %s tier", ErrTierForbidsOpenZone, row.Case.ID, clean)
+			}
+		}
+	}
+	if issues, err := s.ListIssues(ctx, zone.Secure); err == nil {
+		for _, iss := range issues {
+			if iss.Zone == zone.Open {
+				return fmt.Errorf("%w: existing issue %q uses open zone under %s tier", ErrTierForbidsOpenZone, iss.IssueID, clean)
+			}
+		}
+	}
+	return nil
+}
+
+// ApplyRuntimeConfig atomically commits a pre-validated RuntimeConfigBundle onto Service (persisting
+// deployment-tier.json and swapping endpoints, connectors, vaults, and scheduler in one synchronized step).
+func (s *Service) ApplyRuntimeConfig(bundle RuntimeConfigBundle) error {
+	cleanTier := strings.TrimSpace(bundle.DeploymentTier)
+	newConns := make(map[string]port.ExternalConnector, len(bundle.Connectors))
+	for k, v := range bundle.Connectors {
+		if v != nil {
+			newConns[k] = v
+		}
+	}
+	newVaults := make(map[string]VaultConfig, len(bundle.Vaults))
+	for k, v := range bundle.Vaults {
+		if strings.TrimSpace(v.Path) != "" {
+			if v.Zone == "" {
+				v.Zone = zone.Secure
+			}
+			newVaults[k] = v
+		}
+	}
+	newEps := slices.Clone(bundle.Endpoints)
+
+	s.cfgMu.Lock()
+	if cleanTier != "" {
+		if s.stateRoot != "" {
+			if err := writePersistedDeploymentTier(s.stateRoot, cleanTier); err != nil {
+				s.cfgMu.Unlock()
+				return err
+			}
+			s.persistedTier = cleanTier
+		}
+		s.deploymentTier = cleanTier
+	} else if s.persistedTier != "" {
+		s.deploymentTier = s.persistedTier
+	}
+	s.endpoints = newEps
+	s.connectors = newConns
+	s.vaults = newVaults
+	s.cfgMu.Unlock()
+
+	s.WithScheduler(bundle.Scheduler)
+	return nil
+}
+
+// RecordRuntimeConfigChange appends a `runtime.configured` audit fact to `global:secure`.
+func (s *Service) RecordRuntimeConfigChange(ctx context.Context, actorID, tier, configSHA256 string, schedulerEnabled bool, changed []string) error {
+	if s.store == nil {
+		return nil
+	}
+	if strings.TrimSpace(actorID) == "" {
+		actorID = "web"
+	}
+	payload, err := json.Marshal(map[string]any{
+		"deployment_tier":   strings.TrimSpace(tier),
+		"config_sha256":     strings.TrimSpace(configSHA256),
+		"scheduler_enabled": schedulerEnabled,
+		"changed_sections":  changed,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.RuntimeConfigured,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "manager", ID: actorID},
+		Data:  payload,
+	})
+	return err
+}
+
+func (s *Service) connectorsSnapshot() map[string]port.ExternalConnector {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	out := make(map[string]port.ExternalConnector, len(s.connectors))
+	for k, v := range s.connectors {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *Service) connectorByName(name string) (port.ExternalConnector, bool) {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	c, ok := s.connectors[strings.TrimSpace(name)]
+	return c, ok
+}
+
+func (s *Service) vaultsSnapshot() map[string]VaultConfig {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	out := make(map[string]VaultConfig, len(s.vaults))
+	for k, v := range s.vaults {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *Service) vaultByName(name string) (VaultConfig, bool, int) {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	v, ok := s.vaults[strings.TrimSpace(name)]
+	return v, ok, len(s.vaults)
+}
+
+func (s *Service) endpointsSnapshot() []zone.EndpointProfile {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return slices.Clone(s.endpoints)
 }
 
 // EnforcePersistedDeploymentTier ensures CLI and Web entrypoints cannot bypass a previously bound
 // deployment_tier by running from another directory without nerv.toml or by omitting deployment_tier.
 func (s *Service) EnforcePersistedDeploymentTier(configuredTier string, hasConfigFile bool) error {
-	cleanCfg := strings.TrimSpace(configuredTier)
-	if s.persistedTier != "" {
-		if !hasConfigFile {
-			return fmt.Errorf("%w (persisted=%s)", ErrPersistedTierConfigMissing, s.persistedTier)
-		}
-		if cleanCfg == "" {
-			return fmt.Errorf("%w: config omits deployment_tier while state directory is locked to %q", ErrPersistedTierDowngrade, s.persistedTier)
-		}
-		if deploymentTierRank(cleanCfg) < deploymentTierRank(s.persistedTier) {
-			return fmt.Errorf("%w: %s -> %s", ErrPersistedTierDowngrade, s.persistedTier, cleanCfg)
-		}
+	if err := s.CheckDeploymentTierTransition(configuredTier, hasConfigFile); err != nil {
+		return err
 	}
+	cleanCfg := strings.TrimSpace(configuredTier)
 	if cleanCfg != "" {
 		s.WithDeploymentTier(cleanCfg)
 	}
@@ -249,22 +420,24 @@ func writePersistedDeploymentTier(stateRoot, tier string) error {
 }
 
 func (s *Service) checkZoneAllowedByTier(z zone.Zone) error {
-	switch s.deploymentTier {
+	tier := s.DeploymentTier()
+	switch tier {
 	case "airgapped", "vpc-private":
 		if z == zone.Open {
-			return fmt.Errorf("%w (%s)", ErrTierForbidsOpenZone, s.deploymentTier)
+			return fmt.Errorf("%w (%s)", ErrTierForbidsOpenZone, tier)
 		}
 	}
 	return nil
 }
 
 func (s *Service) resolveSeatEndpoint(seatZone zone.Zone, epName string) (*zone.EndpointProfile, error) {
-	if len(s.endpoints) == 0 || strings.TrimSpace(epName) == "" {
+	eps := s.endpointsSnapshot()
+	if len(eps) == 0 || strings.TrimSpace(epName) == "" {
 		return nil, nil
 	}
-	for i := range s.endpoints {
-		if s.endpoints[i].Name == epName {
-			ep := s.endpoints[i]
+	for i := range eps {
+		if eps[i].Name == epName {
+			ep := eps[i]
 			if err := zone.ValidateSeatBinding(seatZone, ep); err != nil {
 				return nil, err
 			}
@@ -275,9 +448,10 @@ func (s *Service) resolveSeatEndpoint(seatZone zone.Zone, epName string) (*zone.
 }
 
 func (s *Service) defaultZoneEndpoint(z zone.Zone) *zone.EndpointProfile {
-	for i := range s.endpoints {
-		if zone.ValidateSeatBinding(z, s.endpoints[i]) == nil {
-			ep := s.endpoints[i]
+	eps := s.endpointsSnapshot()
+	for i := range eps {
+		if zone.ValidateSeatBinding(z, eps[i]) == nil {
+			ep := eps[i]
 			return &ep
 		}
 	}
@@ -748,12 +922,14 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 				}
 			case strings.HasPrefix(option, "switch_endpoint:"):
 				epName := strings.TrimPrefix(option, "switch_endpoint:")
+				eps := s.endpointsSnapshot()
 				foundEP := false
-				for i := range s.endpoints {
-					if s.endpoints[i].Name == epName {
+				for i := range eps {
+					if eps[i].Name == epName {
 						foundEP = true
+						epCopy := eps[i]
 						if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
-							NewEndpoint: &s.endpoints[i], Reason: "endpoint failover approved", DecisionID: decisionID,
+							NewEndpoint: &epCopy, Reason: "endpoint failover approved", DecisionID: decisionID,
 						}); err != nil {
 							return err
 						}

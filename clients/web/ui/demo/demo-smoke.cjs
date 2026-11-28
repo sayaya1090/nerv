@@ -121,12 +121,24 @@ async function run() {
     await manager.locator('.cost-kpi-panel').waitFor();
     await manager.getByText('심사 품질 양호', {exact: true}).first().waitFor();
 
-    // Settings & Doctor screen:
+    // Settings & Doctor screen + non-destructive connector field merge:
     await manager.locator('#open-settings').click();
     await manager.locator('.doctor-panel').waitFor();
     await manager.getByText('정상 통과', {exact: true}).first().waitFor();
+    await manager.locator('#add-int-name input').fill('github-orders');
+    await manager.locator('#add-int-auth input').fill('GITHUB_APP_TOKEN');
+    await manager.locator('#add-int-btn').click();
     await manager.locator('#save-settings-btn').click();
     await manager.getByText('런타임 설정(nerv.toml)을 저장하고 즉시 반영했습니다.').first().waitFor();
+    const ghSaved = await manager.evaluate(async () => {
+      const r = await fetch('/api/settings?zone=secure', {headers: {'X-Nerv-Token': 'demo-manager'}});
+      const j = await r.json();
+      return (j.integrations || []).find(i => i.name === 'github-orders');
+    });
+    assert.equal(ghSaved?.auth_env, 'GITHUB_APP_TOKEN');
+    assert.equal(ghSaved?.repo, 'acme/orders-service');
+    assert.equal(ghSaved?.zone, 'secure');
+    assert.deepEqual(ghSaved?.required_workflows, ['ci.yml', 'e2e-canary.yml']);
 
     // Return to /agents to verify live simulator over the fake WebSocket:
     await manager.locator(`#railNav .dest[href="${base}/agents"]`).click();
@@ -153,6 +165,22 @@ async function run() {
     assert.equal(await viewer.locator('#nerv-view md-outlined-card', {hasText: 'CASE-18'}).count(), 0, 'viewer must not see secure cases');
     await viewer.setViewportSize({width: 375, height: 760});
     assert(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await viewer.locator('.case-board .carousel-chrome').waitFor();
+    assert.equal(await viewer.evaluate(() => {
+      const pt = document.querySelector('.pipeline-track');
+      return pt ? pt.scrollWidth <= pt.clientWidth + 2 : true;
+    }), true, 'mobile stage pipeline must stack vertically without horizontal scroll');
+    await viewer.locator('.case-board .carousel-mode-btn').click();
+    assert.equal(await viewer.evaluate(() => {
+      const lanes = document.querySelector('.case-board .lanes');
+      return lanes ? lanes.scrollWidth <= lanes.clientWidth + 2 : false;
+    }), true, 'stack toggle must eliminate horizontal scroll on kanban board');
+    await viewer.locator(`#railBar md-navigation-tab`).nth(1).click();
+    await viewer.locator('svg.flow-svg.flow-vertical').first().waitFor();
+    assert.equal(await viewer.evaluate(() => {
+      const fs = document.querySelector('.flow-scroll');
+      return fs ? fs.scrollWidth <= fs.clientWidth + 2 : false;
+    }), true, 'vertical FlowGraph must fit mobile width without horizontal scroll');
     await viewer.locator('#logout').click();
     await viewer.locator('#login').waitFor();
 

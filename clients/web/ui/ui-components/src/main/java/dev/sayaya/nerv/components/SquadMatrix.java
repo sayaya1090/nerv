@@ -216,7 +216,118 @@ public final class SquadMatrix {
                 }
             }
         }
+
+        // Mobile compact view: snap carousel of Case Squad cards (eliminates 1400px+ 2D table scroll on phones).
+        renderMobileCarousel(section, squads, teams);
         return section;
+    }
+
+    private static void renderMobileCarousel(HTMLElement section, List<JSONObject> squads, List<JSONObject> teams) {
+        HTMLElement mobileWrap = add(section, "div", "");
+        mobileWrap.className = "matrix-mobile";
+        HTMLElement track = add(mobileWrap, "div", "");
+        track.className = "matrix-slides";
+
+        List<Carousel.SlideSpec> specs = new ArrayList<>(squads.size());
+        for (JSONObject sq : squads) {
+            String cid = str(sq, "case_id");
+            String cState = str(sq, "state");
+            String tone = caseStateTone(cState);
+            JSONObject cells = obj(sq, "cells");
+
+            HTMLElement slide = add(track, "div", "");
+            slide.className = "matrix-slide";
+            slide.setAttribute("data-tone", tone);
+
+            Runnable openCase = () -> Host.go("/cases/" + URL.encodePathSegment(cid));
+            HTMLElement sHead = add(slide, "div", "");
+            sHead.className = "mslide-head";
+            sHead.setAttribute("role", "link");
+            sHead.setAttribute("tabindex", "0");
+            sHead.addEventListener("click", evt -> openCase.run());
+            sHead.addEventListener("keydown", evt -> {
+                KeyboardEvent ke = Js.uncheckedCast(evt);
+                if ("Enter".equals(ke.key) || " ".equals(ke.key)) {
+                    evt.preventDefault();
+                    openCase.run();
+                }
+            });
+
+            HTMLElement sTop = add(sHead, "div", "");
+            sTop.className = "squad-top";
+            HTMLElement cidCode = add(sTop, "code", "");
+            Icons.inline(cidCode, Icons.FOLDER_OPEN);
+            cidCode.appendChild(elemental2.dom.DomGlobal.document.createTextNode(" " + cid));
+            HTMLElement sBadge = add(sTop, "small", caseStateShort(cState));
+            sBadge.setAttribute("data-tone", tone);
+
+            HTMLElement goal = add(sHead, "div", str(sq, "goal"));
+            goal.className = "squad-goal";
+            HTMLElement gates = add(sHead, "div",
+                    Labels.t("matrix.s010", "관문 ") + str(sq, "gates_passed") + " / " + str(sq, "gates_total"));
+            gates.className = "squad-gates";
+
+            HTMLElement assignments = add(slide, "div", "");
+            assignments.className = "mslide-assignments";
+            int assignedCount = 0;
+
+            for (JSONObject tm : teams) {
+                String sid = str(tm, "seat_id");
+                List<JSONValue> tasks = cells == null ? new ArrayList<>() : values(cells, sid);
+                if (tasks.isEmpty()) continue;
+                for (JSONValue tv : tasks) {
+                    JSONObject t = tv.isObject();
+                    if (t == null) continue;
+                    assignedCount++;
+                    String tid = str(t, "task_id");
+                    String st = str(t, "status");
+                    String lockDec = str(t, "lock_decision_id");
+                    String verifier = str(t, "verifier_delegate");
+                    String del = str(t, "delegate");
+
+                    HTMLElement pill = add(assignments, "div", "");
+                    pill.className = "mcell-task mslide-task";
+                    pill.setAttribute("data-tone", taskStatusTone(st));
+                    pill.setAttribute("role", "link");
+                    pill.setAttribute("tabindex", "0");
+
+                    Runnable targetNav = ("blocked".equals(st) && !lockDec.isEmpty() && !"pending".equals(lockDec))
+                            ? () -> Host.go("/inbox")
+                            : openCase;
+                    pill.addEventListener("click", evt -> targetNav.run());
+                    pill.addEventListener("keydown", evt -> {
+                        KeyboardEvent ke = Js.uncheckedCast(evt);
+                        if ("Enter".equals(ke.key) || " ".equals(ke.key)) {
+                            evt.preventDefault();
+                            targetNav.run();
+                        }
+                    });
+
+                    HTMLElement pTop = add(pill, "div", "");
+                    pTop.className = "mcell-top";
+                    HTMLElement seatLabel = add(pTop, "code", sid);
+                    seatLabel.className = "mslide-seat";
+                    HTMLElement tag = add(pTop, "small", taskStatusLabel(st));
+                    tag.setAttribute("data-tone", taskStatusTone(st));
+
+                    HTMLElement tName = add(pill, "div",
+                            ("uphill_consult".equals(tid) ? Labels.t("matrix.s012", "사전 원인 분석") : tid)
+                                    + (verifier.isEmpty()
+                                    ? (del.isEmpty() ? "" : " (" + del + ")")
+                                    : (" (" + del + " → " + verifier + ")")));
+                    tName.className = "mcell-note";
+                    if (!lockDec.isEmpty() && !"pending".equals(lockDec)) {
+                        add(pill, "div", Labels.t("matrix.s013", "대기: ") + lockDec).className = "mcell-note";
+                    }
+                }
+            }
+            if (assignedCount == 0) {
+                HTMLElement idle = add(assignments, "p", Labels.t("matrix.s011", "배정 없음"));
+                idle.className = "lane-empty";
+            }
+            specs.add(new Carousel.SlideSpec(cid, String.valueOf(assignedCount), tone, assignedCount > 0));
+        }
+        Carousel.enhance(mobileWrap, track, ".matrix-slide", specs);
     }
 
     private static List<JSONObject> objects(JSONObject parent, String key) {

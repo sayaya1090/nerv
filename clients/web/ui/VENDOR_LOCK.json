@@ -13,6 +13,433 @@
       "version": "bundled with dev.sayaya:rx 3.0.0 consumers",
       "upstream": "RxJS UMD bundle (Apache-2.0), identical to sayaya1090/handbook app/src/main/webapp/js/rxjs.umd.min.js",
       "sha256": "2152e8a794982170a4c1dae32a74e31a81218fd74781c27b0d628a02bf532413"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/LICENSE.txt",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "a5476c3d107f303de4f3d1a10b3ecd44fc8d407b23979307b9e896c590855909"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/brands/github.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "0cea89287eba02df105a49afa7b1aa9113ff2c4392ec69fa8af1f07ed7059d66"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/brands/gitlab.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "dc244544f517a934887bc4f229fa714fe63fb95d9aaca8c1e4d6ad76d35c67b9"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/brands/jira.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "ba7762f9bc7461b51b716778510243b7b7337879cd9f8052005faf143b7db53b"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/brands/slack.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "79dc02666552ce8c5b02d7699f7cc2af0f5e05e5d3bb21b4a135b677d58e5de9"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/arrow-left.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "7188b79c8f4d7dbd7cb0198aab1d760b7eb6f3a3737df73e27d0ee21e4699c7f"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/arrow-right.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "ca70afdf9111a45439a6288f162807eb052278f4b53116a148f0cd3ba03482e8"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/arrow-up-right-from-square.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "0b7e165049d565608879b028127a99b13d7e0ec4d3ba38d4a66457c3ef06e1c7"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/arrows-rotate.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "e5ae0c6f3a385f0cbac121913a7ad3d4789ea2ab532235e4f15be58044ba86f2"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/ban.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "1e9f94144e82bea9da743ddc0588309fe5901806dfaf59a814d86829b7d41d01"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/bell-exclamation.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "4f19f373508756dbb7ecd0442d8364920695d0a46509babd34167a8c2755f646"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/box-archive.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "da8e7b4e3a3b9fc461fb1c84218877a3cb937694b832faca3e6c881691866fd4"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/bug.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "cb3eee6444fda95d105a6ca0308d6843ce1f32bdf2302abc3337e78fe8833eb5"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/chart-column.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "55cc17021cd3d35cd997c4a861bd4ffbfa05bdb648359ea54bff7c024065e3d5"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/circle-check.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "8465b4bb3851cbacb55fc3ab64b5d53607ff42706444c58f01c7abdeca817a86"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/clock.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "3b9dbba956a3a08b1df1103d3b779164ff49dca3cf47ceb91d8666770ddc2971"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/code-branch.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "192bc476b189be45e33a13e8c682c0cd2ee7ae5a4e3a14a3ec5faef2662059db"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/comment-question.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "c051e6264e1dbdb1e6b221623319b38711c39af73beca5eec9d1a227970fe8e6"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/compass-drafting.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "b8846049a7628c2b154889ab904bf1dc2e7fe8109b7e8c6d13a117a8aa635b5f"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/cubes.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "28bbad026a46149791297238fb5a6267852d3d343a163c70d981fdd318efa75c"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/diagram-project.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "772594de9d3f9591c918aa9a80af82662d0c8394d220a3a3b8b398b14879f027"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/file-lines.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "ae34ae85fa0aff8f436ea357b92b8caf5483b01ca617fb76092504d90f6239b4"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/folder-open.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "e53807be4785362c056ec63f9e0882443be2c3189a69d6a3dbf45ca5257b2183"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/gears.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "4b0066e8bd8592e3d6d15475954ec203be24a30b9fec6eaa497651dd3b0e3994"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/globe.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "5e2746bd939ef4be28d90b293820ddd551af189d23cece934e083d510bc77c7a"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/inbox.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "924641ffaa66cd77f193af5e7c9915e8f79ed98e18e498fa8e24312627f5ccea"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/key.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "3038365cacf5fdfbca6d2034109c7a59745ade31a9042889a85c5b8d5f57b167"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/lightbulb.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "811095380b0aad588ae7660cb0b43a669e3e2bef4bb3c14dfedf915e2ed8c347"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/lock.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "ad4072b0ed5b2cffc3a0adfba5ca3859fa237d73db30900fc0e1e452498fc3d8"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/magnifying-glass.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "c5394c81ea5717c88e4fcd925f4df87aec135e84e85f1bec1207a0c30ab201b5"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/moon.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "b78759a1870a1f63789c66e1287d59fa87909ec48d6e17ff75f133262e94cae0"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/plus.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "6251e902e319685b00be87532df3a4d0cd8c1bf5dddf3d2fb939896bf7fc0ec8"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/right-from-bracket.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "f6eb88c5a70c2080f4ef0a587d89d1e5a4fd6560a4ed8709518c6e885129261e"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/rocket.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "47c240df2c09a54462198a9308a218bbbd43ca4574e8d92eb23c5b1c0ab62325"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/rotate-left.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "c5079632b4e21de9da1fe008ba89885d3d1b07d3ecb1d63c4ebe53ed8522bcf3"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/server.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "51f25f98725eb4aaa96abcfd486783a7fe070484e7b5fc4fe26ce240eb519455"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/shield-check.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "b5cc9abcd40e5d4006d9d907dd912fcc482939e4e85769a394758ae611283926"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/sun-bright.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "58bf76176b3a6e153b60c7e244b6988ce49609e55b928a4e4c49212650c7ca59"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/trash-can.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "0fbf81b3c46d2e94b0c6b875d54003024ef643ff8473ef4b6d4eb5cf6d24ba1c"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/triangle-exclamation.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "e124566a41f2756d98eb2b0302e7a639366c83d6f7cb6c6bccb1fc58827097d0"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/users.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "df055f2551c998985774245705d1aa5911720d00e1ff30a438a84eb7b29651d7"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-regular/wave-pulse.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "6c85e23817b67261b965c335eef9f01f92473abc47587b20fcd0da448f6b5ebf"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/bolt.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "5e613440d96d74f025abbafd9e3fdcd5b724285036136c412e3b94f5c9b4325a"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/box-archive.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "0dd114e0c6741e533bedda3be5b8e28aa047863da272f75cc8cd3c86eb99d610"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/chart-column.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "f473b7baf756e4739cffa4128040ee4b9bbc6e0a0a1e787e539c243010958545"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/check.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "f67953a488b438aa2fcbdc1b2fa8081b70c0b880e5b0f77e344b6ea8f5317afb"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/circle-check.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "81372dcad8f8d73797150d7ccd06e227c9d0e2a75ce9280d34b96cabbb0cc232"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/folder-open.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "28f8e134b5b9497055a27351af822ef5e853e1bb97c90d35f25c77515f57acc9"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/gears.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "a81848e738972aaa62e58b0bb6b138530c837a8f371bdaa069803b87d41f0cf3"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/inbox.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "e85b898f1db5b5f7e4b366676c5ed162ee83b2a8f0cda8e757ae9b1c7ef4284c"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/moon.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "03617d8c05c487c19631b8b4920b77176ebb47020a25a11aecafb02ced3d36fa"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/paper-plane.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "2976b8ba1e7b274cb924ee0d73ccc03987c694d797181932cfae1f860b5fbd59"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/right-to-bracket.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "a320063bb09dd3bfe3d7cfcac38210e0927b39db1a2cecefc50d23e1f6e4c244"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/rocket.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "0e71c986fde92b199b452cac956998e808558ff912b777094612ca6ba977b1d4"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/server.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "e2912c86bd00fbf17cd49f2a6410c8deeafc09b2f2af3a322504c8ed8f0f829f"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/shield-check.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "8e8f481144f90ef34f646b5a48b59298b2ca820ee34d7bd3a1efe54cb95a15be"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/shield-halved.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "5b4c1f3b3581e945482a6edddd9662dd5ff1fee1068d67d4f347fcdd55a5074a"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/sun-bright.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "51bd92ed940bda530ce5720534445988fbb0bd5e0e66e1196814b0bd067c1f0d"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/thumbtack.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "1ac1be4238a8cd6880473a7d35cc0e3ee5eff7db833dbeabf0c2a6217d9a5c27"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/triangle-exclamation.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "64711d3b0412bc44a1c5e5b9b02ca7766ff078418413dae65741e06108f28d94"
+    },
+    {
+      "path": "shell-ui/src/main/webapp/vendor/fontawesome/sharp-solid/users.svg",
+      "artifact": "Font Awesome Pro+ SVG",
+      "version": "7.3.1",
+      "upstream": "Font Awesome Pro+ subset (bundled local zero-CDN SVG icon)",
+      "sha256": "1eec262606682980f5039241c1e2d828b18e071e49fc908b738cc41a3e6ec8d4"
     }
   ]
 }

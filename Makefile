@@ -1,9 +1,11 @@
 .PHONY: build test test-race vet fmt clean
 
 BINARY := nerv
+WEB_BINARY := nerv-web
 
 build:
 	CGO_ENABLED=0 go build -o $(BINARY) ./cmd/nerv
+	CGO_ENABLED=0 go build -o $(WEB_BINARY) ./cmd/nerv-web
 
 test:
 	go test ./...
@@ -18,7 +20,7 @@ fmt:
 	gofmt -w .
 
 clean:
-	rm -f $(BINARY) coverage.out
+	rm -f $(BINARY) $(WEB_BINARY) coverage.out
 
 .PHONY: console console-build
 console-build:

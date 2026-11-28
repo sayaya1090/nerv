@@ -380,8 +380,7 @@ func (s *Server) handleAskDecision(w http.ResponseWriter, r *http.Request) {
 		TargetSeat string `json:"target_seat"`
 		Question   string `json:"question"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
 	inq, err := s.svc.AskDecisionOwner(r.Context(), req.CaseID, req.DecisionID, req.TargetSeat, req.Question)
@@ -398,8 +397,7 @@ func (s *Server) handleInspectDecisionEvidence(w http.ResponseWriter, r *http.Re
 		CaseID     string `json:"case_id"`
 		DecisionID string `json:"decision_id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
 	receipt, err := s.svc.InspectDecisionEvidence(r.Context(), req.CaseID, req.DecisionID, "web")
@@ -424,8 +422,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		EvidenceToken  string `json:"evidence_token,omitempty"`
 		EvidenceViewed *bool  `json:"evidence_viewed,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
 	if strings.TrimSpace(req.SnapshotToken) == "" {
@@ -1142,7 +1139,7 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 		CandidateSHA string `json:"candidate_sha,omitempty"`
 	}
 	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		writeJSONDecodeError(w, err)
 		return
 	}
 	rel, err := s.svc.DeployRelease(r.Context(), releaseID, strings.TrimSpace(req.CandidateSHA))
@@ -1172,7 +1169,7 @@ func (s *Server) handleRollbackRelease(w http.ResponseWriter, r *http.Request) {
 		Reason string `json:"reason,omitempty"`
 	}
 	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		writeJSONDecodeError(w, err)
 		return
 	}
 	reason := strings.TrimSpace(req.Reason)
@@ -1233,8 +1230,7 @@ func (s *Server) handleAttachCaseDoc(w http.ResponseWriter, r *http.Request) {
 		Connector  string `json:"connector,omitempty"`
 		Page       string `json:"page,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
 	var ref delivery.DocReference
@@ -1269,7 +1265,7 @@ func (s *Server) handleExportCaseRetro(w http.ResponseWriter, r *http.Request) {
 		Connector string `json:"connector,omitempty"`
 	}
 	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		writeJSONDecodeError(w, err)
 		return
 	}
 	prov := strings.ToLower(strings.TrimSpace(req.Provider))
@@ -1306,7 +1302,7 @@ func (s *Server) handlePublishReleaseDocs(w http.ResponseWriter, r *http.Request
 		Connector string `json:"connector,omitempty"`
 	}
 	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		writeJSONDecodeError(w, err)
 		return
 	}
 	target := strings.TrimSpace(req.Vault)
@@ -1335,7 +1331,7 @@ func (s *Server) handleConnectorSync(w http.ResponseWriter, r *http.Request) {
 		CaseID    string `json:"case_id,omitempty"`
 	}
 	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		writeJSONDecodeError(w, err)
 		return
 	}
 	dir := strings.ToLower(strings.TrimSpace(req.Direction))
@@ -1399,11 +1395,34 @@ func (s *Server) handleExternalWebhook(w http.ResponseWriter, r *http.Request) {
 	writeNoStoreJSON(w, http.StatusOK, sum)
 }
 
+const maxWebJSONBodyBytes = 1 << 20 // 1 MiB
+
+func decodeRequiredJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if r.Body == nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebJSONBodyBytes))
+	if err != nil {
+		writeJSONDecodeError(w, err)
+		return false
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	return true
+}
+
 func decodeOptionalJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	if r.Body == nil {
 		return nil
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebJSONBodyBytes))
 	if err != nil {
 		return err
 	}
@@ -1411,6 +1430,15 @@ func decodeOptionalJSONBody(w http.ResponseWriter, r *http.Request, dst any) err
 		return nil
 	}
 	return json.Unmarshal(raw, dst)
+}
+
+func writeJSONDecodeError(w http.ResponseWriter, err error) {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "JSON request body exceeds 1MiB limit")
+		return
+	}
+	writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
 }
 
 func writeConnectorError(w http.ResponseWriter, err error) {
@@ -1469,8 +1497,7 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 		MaxMinutes  int       `json:"max_minutes,omitempty"`
 		MaxCostUSD  float64   `json:"max_cost_usd,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
 	if strings.TrimSpace(req.CaseID) == "" || strings.TrimSpace(req.Goal) == "" {
@@ -1516,8 +1543,7 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 		RepoID            string       `json:"repo_id,omitempty"`
 		AllowedNamespaces []string     `json:"allowed_namespaces"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
 	spec, ok := archetype.Lookup(req.ArchetypeID)
@@ -1577,8 +1603,7 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		NewModel    string    `json:"new_model,omitempty"`
 		Reason      string    `json:"reason,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
 	seatZone := req.Zone
@@ -1629,8 +1654,9 @@ func (s *Server) handleDreamSeat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Zone zone.Zone `json:"zone,omitempty"`
 	}
-	if r.ContentLength > 0 {
-		_ = json.NewDecoder(r.Body).Decode(&req)
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONDecodeError(w, err)
+		return
 	}
 	sums, err := s.svc.TriggerDreamConsolidation(r.Context(), seatID, req.Zone, false)
 	if err != nil {
@@ -1671,8 +1697,7 @@ func (s *Server) handleSchedulerRun(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Job string `json:"job"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
 	st, err := s.svc.Scheduler().TriggerNow(r.Context(), req.Job)
@@ -1704,12 +1729,13 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	priv := s.authenticate(r)
-	if priv != privSecureManager {
-		// Restricted open viewer receives display-only metadata without operator nerv.toml internals.
+	if priv != privSecureManager || z != zone.Secure {
+		// Restricted open viewer or open-zone view receives display-only metadata without operator nerv.toml internals.
 		writeNoStoreJSON(w, http.StatusOK, map[string]any{
-			"zone":            z,
-			"can_manage":      false,
-			"deployment_tier": s.svc.DeploymentTier(),
+			"zone":               z,
+			"can_manage":         false,
+			"is_manager_session": priv == privSecureManager,
+			"deployment_tier":    s.svc.DeploymentTier(),
 		})
 		return
 	}
@@ -1756,8 +1782,7 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		Vaults         []config.VaultProfile       `json:"vaults"`
 		Scheduler      config.SchedulerProfile     `json:"scheduler"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
 
@@ -1765,7 +1790,11 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	defer s.settingsMu.Unlock()
 
 	cfgPath := s.effectiveConfigPath()
-	existing, _ := config.Load(cfgPath)
+	existing, existingLoadErr := config.Load(cfgPath)
+	if existingLoadErr != nil && !os.IsNotExist(existingLoadErr) {
+		writeJSONError(w, http.StatusInternalServerError, "failed to load existing runtime configuration")
+		return
+	}
 	nextCfg := &config.Config{
 		DeploymentTier: strings.TrimSpace(req.DeploymentTier),
 		Endpoints:      make(map[string]zone.EndpointProfile, len(req.Endpoints)),
@@ -1817,35 +1846,249 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		nextCfg.Vaults[name] = vp
 	}
 
-	// Enforce persisted tier non-downgrade invariant BEFORE touching disk!
-	if err := s.svc.EnforcePersistedDeploymentTier(nextCfg.DeploymentTier, true); err != nil {
-		writeJSONError(w, http.StatusForbidden, err.Error())
-		return
-	}
-	if err := config.SaveAtomic(cfgPath, nextCfg); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	reloaded, err := config.Load(cfgPath)
+	// Stage and validate the entire configuration, Web API security boundary, tier transition,
+	// ledger compatibility, and connectors in memory BEFORE touching nerv.toml, deployment-tier.json,
+	// or live Service runtime state!
+	validatedCfg, err := config.ValidateRoundTrip(nextCfg)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+		writeJSONError(w, http.StatusBadRequest, sanitizeSettingsError(err, cfgPath))
 		return
 	}
-	if err := engine.WireConnectors(s.svc, reloaded, s.allowLoopback); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+	if policyErr := enforceWebSettingsSecurityPolicy(existing, validatedCfg, s.allowLoopback); policyErr != nil {
+		writeJSONError(w, http.StatusForbidden, policyErr.Error())
 		return
 	}
+	bundle, err := engine.PrepareRuntimeConfig(r.Context(), s.svc, validatedCfg, engine.Options{
+		DisableOSSandbox:     os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1",
+		AllowLoopbackTargets: s.allowLoopback,
+	})
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrPersistedTierDowngrade) || errors.Is(err, app.ErrPersistedTierConfigMissing) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, sanitizeSettingsError(err, cfgPath))
+		return
+	}
+
+	prevBytes, prevReadErr := os.ReadFile(cfgPath)
+	hadPrevFile := prevReadErr == nil
+	if err := config.SaveAtomic(cfgPath, validatedCfg); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to persist runtime configuration")
+		return
+	}
+	if err := s.svc.ApplyRuntimeConfig(bundle); err != nil {
+		if hadPrevFile {
+			_ = os.WriteFile(cfgPath, prevBytes, 0o600)
+		} else {
+			_ = os.Remove(cfgPath)
+		}
+		writeJSONError(w, http.StatusInternalServerError, "failed to apply runtime configuration")
+		return
+	}
+
+	var cfgDigest string
+	if savedBytes, rErr := os.ReadFile(cfgPath); rErr == nil {
+		sum := sha256.Sum256(savedBytes)
+		cfgDigest = hex.EncodeToString(sum[:])
+	}
+	changedSections := diffSettingsSections(existing, validatedCfg)
+	_ = s.svc.RecordRuntimeConfigChange(r.Context(), s.webActorID(r), validatedCfg.DeploymentTier, cfgDigest, validatedCfg.Scheduler.Enabled, changedSections)
+
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"saved":            true,
-		"deployment_tier":  reloaded.DeploymentTier,
-		"endpoints":        reloaded.AllEndpoints(),
-		"integrations":     reloaded.AllIntegrations(),
-		"vaults":           reloaded.AllVaults(),
-		"scheduler":        reloaded.Scheduler,
+		"deployment_tier":  validatedCfg.DeploymentTier,
+		"endpoints":        validatedCfg.AllEndpoints(),
+		"integrations":     validatedCfg.AllIntegrations(),
+		"vaults":           validatedCfg.AllVaults(),
+		"scheduler":        validatedCfg.Scheduler,
 		"scheduler_status": s.svc.SchedulerStatus(zone.Secure),
 	})
+}
+
+func enforceWebSettingsSecurityPolicy(existing, next *config.Config, allowLoopback bool) error {
+	var prevVaults map[string]config.VaultProfile
+	var prevEndpoints map[string]zone.EndpointProfile
+	var prevInts map[string]config.IntegrationProfile
+	if existing != nil {
+		prevVaults = existing.Vaults
+		prevEndpoints = existing.Endpoints
+		prevInts = existing.Integrations
+	}
+
+	for name, vp := range next.Vaults {
+		prev, ok := prevVaults[name]
+		if !ok {
+			return errors.New("registering new local filesystem vault paths via web API is forbidden; configure [vaults.*] in nerv.toml")
+		}
+		if strings.TrimSpace(prev.Path) != strings.TrimSpace(vp.Path) {
+			return errors.New("modifying local filesystem vault paths via web API is forbidden")
+		}
+		prevZone := prev.Zone
+		if prevZone == "" {
+			prevZone = zone.Secure
+		}
+		nextZone := vp.Zone
+		if nextZone == "" {
+			nextZone = zone.Secure
+		}
+		if prevZone != nextZone {
+			return errors.New("changing vault security zone via web API is forbidden")
+		}
+	}
+
+	for name, ep := range next.Endpoints {
+		prev, ok := prevEndpoints[name]
+		if !ok {
+			return errors.New("registering new LLM endpoints via web API is forbidden; configure [endpoints.*] in nerv.toml")
+		}
+		if strings.TrimSpace(prev.BaseURL) != strings.TrimSpace(ep.BaseURL) ||
+			prev.Zone != ep.Zone ||
+			prev.ApprovedForSecure != ep.ApprovedForSecure ||
+			!slices.Equal(prev.AllowedDomains, ep.AllowedDomains) {
+			return errors.New("modifying endpoint base_url, zone, approved_for_secure, or allowed_domains via web API is forbidden")
+		}
+	}
+
+	for name, ip := range next.Integrations {
+		prev, exists := prevInts[name]
+		if exists {
+			prevZone := prev.Zone
+			if prevZone == "" {
+				prevZone = zone.Open
+			}
+			if prevZone != ip.Zone {
+				return errors.New("changing connector security zone via web API is forbidden")
+			}
+			if !strings.EqualFold(strings.TrimSpace(prev.Provider), strings.TrimSpace(ip.Provider)) {
+				return errors.New("changing connector provider via web API is forbidden")
+			}
+			if !sameSettingsURLOrigin(prev.APIBaseURL, ip.APIBaseURL) {
+				return errors.New("changing connector api_base_url origin via web API is forbidden")
+			}
+			if ip.AllowOutboundPush {
+				if !prev.AllowOutboundPush ||
+					strings.TrimSpace(prev.Repo) != strings.TrimSpace(ip.Repo) ||
+					strings.TrimSpace(prev.Project) != strings.TrimSpace(ip.Project) ||
+					strings.TrimSpace(prev.App) != strings.TrimSpace(ip.App) {
+					return errors.New("enabling allow_outbound_push or retargeting an outbound-push connector via web API is forbidden")
+				}
+			}
+		} else {
+			if ip.AllowOutboundPush {
+				return errors.New("enabling allow_outbound_push via web API is forbidden; configure it in nerv.toml")
+			}
+			if ip.Zone == zone.Secure && !isPrivateSettingsOrigin(ip.APIBaseURL, allowLoopback) {
+				return errors.New("registering a secure-zone connector targeting a public external host via web API is forbidden; configure it in nerv.toml")
+			}
+		}
+	}
+	return nil
+}
+
+func sameSettingsURLOrigin(a, b string) bool {
+	ta := strings.TrimRight(strings.TrimSpace(a), "/")
+	tb := strings.TrimRight(strings.TrimSpace(b), "/")
+	if ta == tb {
+		return true
+	}
+	if ta == "" || tb == "" {
+		return false
+	}
+	ua, errA := url.Parse(ta)
+	ub, errB := url.Parse(tb)
+	if errA != nil || errB != nil || ua.Host == "" || ub.Host == "" {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
+func isPrivateSettingsOrigin(rawURL string, allowLoopback bool) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
+	if strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".corp") || strings.HasSuffix(host, ".lan") {
+		return true
+	}
+	if allowLoopback && (host == "localhost" || strings.HasSuffix(host, ".localhost")) {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsPrivate() || (allowLoopback && ip.IsLoopback())
+	}
+	return false
+}
+
+func sanitizeSettingsError(err error, cfgPath string) string {
+	if err == nil {
+		return ""
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return "invalid filesystem path in configuration"
+	}
+	msg := err.Error()
+	if clean := strings.TrimSpace(cfgPath); clean != "" && clean != "nerv.toml" {
+		msg = strings.ReplaceAll(msg, clean, "nerv.toml")
+		if dir := filepath.Dir(clean); dir != "" && dir != "." && dir != "/" {
+			msg = strings.ReplaceAll(msg, dir, "<config-dir>")
+		}
+	}
+	return msg
+}
+
+func diffSettingsSections(prev, next *config.Config) []string {
+	var changed []string
+	prevTier := ""
+	var prevSched config.SchedulerProfile
+	if prev != nil {
+		prevTier = prev.DeploymentTier
+		prevSched = prev.Scheduler
+	}
+	if prevTier != next.DeploymentTier {
+		changed = append(changed, "deployment_tier")
+	}
+	if prevSched != next.Scheduler {
+		changed = append(changed, "scheduler")
+	}
+	prevEP, _ := json.Marshal(func() any {
+		if prev == nil {
+			return []zone.EndpointProfile(nil)
+		}
+		return prev.AllEndpoints()
+	}())
+	nextEP, _ := json.Marshal(next.AllEndpoints())
+	if string(prevEP) != string(nextEP) {
+		changed = append(changed, "endpoints")
+	}
+	prevInt, _ := json.Marshal(func() any {
+		if prev == nil {
+			return []config.IntegrationProfile(nil)
+		}
+		return prev.AllIntegrations()
+	}())
+	nextInt, _ := json.Marshal(next.AllIntegrations())
+	if string(prevInt) != string(nextInt) {
+		changed = append(changed, "integrations")
+	}
+	prevV, _ := json.Marshal(func() any {
+		if prev == nil {
+			return []config.VaultProfile(nil)
+		}
+		return prev.AllVaults()
+	}())
+	nextV, _ := json.Marshal(next.AllVaults())
+	if string(prevV) != string(nextV) {
+		changed = append(changed, "vaults")
+	}
+	if len(changed) == 0 {
+		changed = []string{"unchanged"}
+	}
+	return changed
 }
 
 func (s *Server) handleDoctor(w http.ResponseWriter, r *http.Request) {

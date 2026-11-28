@@ -1,7 +1,8 @@
 // 운영 콘솔 빌드 산출물(build/console)을 복사해 GitHub Pages용 정적 데모를 만듭니다.
-// 원본 콘솔 소스는 건드리지 않고, 복사본에만 하위 경로 접두어와 가짜 API(demo-mock.js)를 주입합니다.
+// 원본 콘솔 소스는 건드리지 않고, 복사본에만 하위 경로 접두어와 가짜 API(demo-mock.js) 및 캐시 무효화 해시를 주입합니다.
 // 사용법: node demo/build-demo.mjs <console-dir> <out-dir> <base-path, 예: /nerv>
 import {cpSync, readFileSync, writeFileSync, rmSync, existsSync, readdirSync, statSync} from "node:fs";
+import {createHash} from "node:crypto";
 import {join, dirname} from "node:path";
 import {fileURLToPath} from "node:url";
 
@@ -16,6 +17,12 @@ rmSync(out, {recursive: true, force: true});
 cpSync(src, out, {recursive: true, filter: p => !p.endsWith(".devmode.js")});
 cpSync(join(here, "demo-mock.js"), join(out, "demo-mock.js"));
 cpSync(join(here, "demo.css"), join(out, "demo.css"));
+
+const assetHasher = createHash("sha256");
+for (const rel of ["console.js", "console.css", "demo-mock.js", "demo.css"]) {
+  assetHasher.update(readFileSync(join(out, rel)));
+}
+const ver = assetHasher.digest("hex").slice(0, 10);
 
 // 각 치환은 정확히 expected번 일어나야 합니다. 콘솔 코드가 바뀌면 여기서 실패해 조용히 깨진 데모가 배포되지 않습니다.
 function patch(file, rules) {
@@ -32,18 +39,18 @@ patch(join(out, "console.js"), [
   ["location.pathname", "window.__nervPath()", 5],
   ['history.pushState(null,"",path)', 'history.pushState(null,"",window.__nervBase+path)', 1],
   ['history.replaceState(null,"",menus[0]?.path || "/")', 'history.replaceState(null,"",window.__nervBase+(menus[0]?.path || "/"))', 1],
-  ['script.src = "/" + id', 'script.src = window.__nervBase + "/" + id', 1],
+  ['script.src = "/" + id + "/" + id + ".nocache.js"', `script.src = window.__nervBase + "/" + id + "/" + id + ".nocache.js?v=${ver}"`, 1],
   ["a.href = menu.path", "a.href = window.__nervBase + menu.path", 1],
 ]);
 
-const mockTag = `<script src="${base}/demo-mock.js" data-base="${base}"></script>`;
+const mockTag = `<script src="${base}/demo-mock.js?v=${ver}" data-base="${base}"></script>`;
 patch(join(out, "index.html"), [
-  ['href="/favicon.svg"', `href="${base}/favicon.svg"`, 1],
-  ['href="/console.css">', `href="${base}/console.css"><link rel="stylesheet" href="${base}/demo.css">`, 1],
+  ['href="/favicon.svg"', `href="${base}/favicon.svg?v=${ver}"`, 1],
+  ['href="/console.css">', `href="${base}/console.css?v=${ver}"><link rel="stylesheet" href="${base}/demo.css?v=${ver}">`, 1],
   ['src="/vendor/sayaya-ui.js"', `src="${base}/vendor/sayaya-ui.js"`, 1],
   ['src="/vendor/rxjs.umd.min.js"', `src="${base}/vendor/rxjs.umd.min.js"`, 1],
-  ['<script defer src="/console.js">', `${mockTag}<script defer src="${base}/console.js">`, 1],
-  ['src="/shell/shell.nocache.js"', `src="${base}/shell/shell.nocache.js"`, 1],
+  ['<script defer src="/console.js">', `${mockTag}<script defer src="${base}/console.js?v=${ver}">`, 1],
+  ['src="/shell/shell.nocache.js"', `src="${base}/shell/shell.nocache.js?v=${ver}"`, 1],
   ["<title>NERV - 운영 콘솔</title>", "<title>NERV - 운영 콘솔 데모</title>", 1],
 ]);
 
@@ -54,4 +61,4 @@ writeFileSync(join(out, ".nojekyll"), "");
 let files = 0;
 const walk = d => { for (const n of readdirSync(d)) { const p = join(d, n); statSync(p).isDirectory() ? walk(p) : files++; } };
 walk(out);
-console.log(`demo built: ${out} (base="${base || "/"}", ${files} files)`);
+console.log(`demo built: ${out} (base="${base || "/"}", ver="${ver}", ${files} files)`);

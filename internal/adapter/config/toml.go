@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -104,7 +105,10 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return loadReader(f, path)
+}
 
+func loadReader(r io.Reader, path string) (*Config, error) {
 	cfg := &Config{
 		Endpoints:    make(map[string]zone.EndpointProfile),
 		Repos:        make(map[string]string),
@@ -114,7 +118,7 @@ func Load(path string) (*Config, error) {
 	}
 	var currentKind, currentSection, currentSubKey string
 
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(r)
 	lineNo := 0
 	for sc.Scan() {
 		lineNo++
@@ -946,6 +950,18 @@ func FormatTOML(c *Config) string {
 		fmt.Fprintf(&b, "zone = %s\n\n", strconv.Quote(string(z)))
 	}
 	return b.String()
+}
+
+// ValidateRoundTrip validates c against deployment_tier rules, serializes it to TOML in memory,
+// and re-parses it without touching any file on disk.
+func ValidateRoundTrip(c *Config) (*Config, error) {
+	if c == nil {
+		return nil, errors.New("nil config")
+	}
+	if _, _, err := c.ValidateDeploymentTier(); err != nil {
+		return nil, err
+	}
+	return loadReader(strings.NewReader(FormatTOML(c)), "<memory>")
 }
 
 // SaveAtomic validates c against deployment_tier rules, writes it to a temporary 0600 file, re-parses it to verify

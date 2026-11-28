@@ -1,0 +1,218 @@
+package dev.sayaya.nerv.components;
+
+import elemental2.dom.DomGlobal;
+import elemental2.dom.Element;
+import elemental2.dom.HTMLElement;
+import elemental2.dom.NodeList;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static dev.sayaya.nerv.components.View.add;
+
+/**
+ * Material Design 3 mobile snap carousel controller with stage selector pills,
+ * prev/next controls, step dots, and an accessible "show all stacked" toggle
+ * (so users on vertical pages can also inspect every slide without horizontal swipe).
+ */
+public final class Carousel {
+    public static final class SlideSpec {
+        public final String title;
+        public final String count;
+        public final String tone;
+        public final boolean nonEmpty;
+
+        public SlideSpec(String title, String count, String tone, boolean nonEmpty) {
+            this.title = title == null ? "" : title;
+            this.count = count == null ? "" : count;
+            this.tone = tone == null || tone.isEmpty() ? "neutral" : tone;
+            this.nonEmpty = nonEmpty;
+        }
+    }
+
+    private Carousel() {}
+
+    public static void enhance(
+            HTMLElement section,
+            HTMLElement track,
+            String slideSelector,
+            List<SlideSpec> specs
+    ) {
+        if (section == null || track == null || specs == null || specs.size() <= 1) return;
+
+        Element old = section.querySelector(":scope > .carousel-chrome");
+        if (old != null && old.parentNode != null) {
+            old.parentNode.removeChild(old);
+        }
+
+        int total = specs.size();
+        int initialIndex = 0;
+        for (int i = 0; i < total; i++) {
+            if (specs.get(i).nonEmpty) {
+                initialIndex = i;
+                break;
+            }
+        }
+
+        HTMLElement chrome = (HTMLElement) DomGlobal.document.createElement("div");
+        chrome.className = "carousel-chrome";
+        section.insertBefore(chrome, track);
+
+        HTMLElement pills = add(chrome, "div", "");
+        pills.className = "carousel-pills";
+        pills.setAttribute("role", "tablist");
+        pills.setAttribute("aria-label", Labels.t("carousel.s001", "슬라이드 바로가기"));
+
+        List<HTMLElement> pillBtns = new ArrayList<>(total);
+        for (int i = 0; i < total; i++) {
+            SlideSpec sp = specs.get(i);
+            final int idx = i;
+            HTMLElement pill = add(pills, "button", "");
+            pill.setAttribute("type", "button");
+            pill.className = "carousel-pill";
+            pill.setAttribute("role", "tab");
+            pill.setAttribute("data-tone", sp.tone);
+            HTMLElement lbl = add(pill, "span", sp.title);
+            lbl.className = "carousel-pill-label";
+            if (!sp.count.isEmpty()) {
+                HTMLElement cnt = add(pill, "b", sp.count);
+                cnt.className = "carousel-pill-count";
+            }
+            pillBtns.add(pill);
+            pill.addEventListener("click", evt -> scrollToSlide(track, slideSelector, idx));
+        }
+
+        HTMLElement nav = add(chrome, "div", "");
+        nav.className = "carousel-nav";
+
+        HTMLElement pager = add(nav, "div", "");
+        pager.className = "carousel-pager";
+
+        HTMLElement prevBtn = add(pager, "button", "‹");
+        prevBtn.setAttribute("type", "button");
+        prevBtn.className = "carousel-arrow";
+        prevBtn.setAttribute("aria-label", Labels.t("carousel.s002", "이전 항목"));
+
+        HTMLElement status = add(pager, "span", "1 / " + total);
+        status.className = "carousel-status";
+
+        HTMLElement dots = add(pager, "div", "");
+        dots.className = "carousel-dots";
+        dots.setAttribute("aria-hidden", "true");
+        List<HTMLElement> dotEls = new ArrayList<>(total);
+        for (int i = 0; i < total; i++) {
+            HTMLElement dot = add(dots, "span", "");
+            dot.className = "carousel-dot";
+            dotEls.add(dot);
+        }
+
+        HTMLElement nextBtn = add(pager, "button", "›");
+        nextBtn.setAttribute("type", "button");
+        nextBtn.className = "carousel-arrow";
+        nextBtn.setAttribute("aria-label", Labels.t("carousel.s003", "다음 항목"));
+
+        HTMLElement modeBtn = add(nav, "button", Labels.t("carousel.s004", "세로 전체 보기"));
+        modeBtn.setAttribute("type", "button");
+        modeBtn.className = "carousel-mode-btn";
+        modeBtn.setAttribute("aria-pressed", "false");
+
+        final int[] activeIdx = new int[]{initialIndex};
+
+        Runnable syncUi = () -> {
+            int cur = Math.max(0, Math.min(total - 1, activeIdx[0]));
+            status.textContent = (cur + 1) + " / " + total;
+            if (cur <= 0) prevBtn.setAttribute("disabled", "");
+            else prevBtn.removeAttribute("disabled");
+            if (cur >= total - 1) nextBtn.setAttribute("disabled", "");
+            else nextBtn.removeAttribute("disabled");
+
+            for (int i = 0; i < total; i++) {
+                boolean active = i == cur;
+                HTMLElement p = pillBtns.get(i);
+                p.setAttribute("aria-selected", active ? "true" : "false");
+                if (active) p.setAttribute("data-active", "true");
+                else p.removeAttribute("data-active");
+
+                HTMLElement d = dotEls.get(i);
+                if (active) d.setAttribute("data-active", "true");
+                else d.removeAttribute("data-active");
+            }
+        };
+
+        prevBtn.addEventListener("click", evt -> {
+            int target = Math.max(0, activeIdx[0] - 1);
+            activeIdx[0] = target;
+            syncUi.run();
+            scrollToSlide(track, slideSelector, target);
+        });
+        nextBtn.addEventListener("click", evt -> {
+            int target = Math.min(total - 1, activeIdx[0] + 1);
+            activeIdx[0] = target;
+            syncUi.run();
+            scrollToSlide(track, slideSelector, target);
+        });
+
+        modeBtn.addEventListener("click", evt -> {
+            boolean stacked = "stack".equals(section.getAttribute("data-carousel-mode"));
+            if (stacked) {
+                section.removeAttribute("data-carousel-mode");
+                modeBtn.textContent = Labels.t("carousel.s004", "세로 전체 보기");
+                modeBtn.setAttribute("aria-pressed", "false");
+            } else {
+                section.setAttribute("data-carousel-mode", "stack");
+                modeBtn.textContent = Labels.t("carousel.s005", "캐러셀로 접기");
+                modeBtn.setAttribute("aria-pressed", "true");
+            }
+        });
+
+        track.addEventListener("scroll", evt -> {
+            if ("stack".equals(section.getAttribute("data-carousel-mode"))) return;
+            NodeList<Element> slides = track.querySelectorAll(slideSelector);
+            if (slides.getLength() == 0) return;
+            double scrollLeft = track.scrollLeft;
+            int best = 0;
+            double bestDist = Double.MAX_VALUE;
+            for (int i = 0; i < slides.getLength() && i < total; i++) {
+                HTMLElement sl = (HTMLElement) slides.getAt(i);
+                double dist = Math.abs(sl.offsetLeft - track.offsetLeft - scrollLeft);
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    best = i;
+                }
+            }
+            if (best != activeIdx[0]) {
+                activeIdx[0] = best;
+                syncUi.run();
+            }
+        });
+
+        syncUi.run();
+
+        if (initialIndex > 0 && DomGlobal.window.innerWidth <= 760) {
+            final int jumpTo = initialIndex;
+            DomGlobal.requestAnimationFrame(ts -> {
+                if (!track.isConnected || DomGlobal.window.innerWidth > 760) return;
+                NodeList<Element> slides = track.querySelectorAll(slideSelector);
+                if (jumpTo < slides.getLength()) {
+                    HTMLElement target = (HTMLElement) slides.getAt(jumpTo);
+                    track.scrollLeft = Math.max(0, target.offsetLeft - track.offsetLeft);
+                }
+            });
+        }
+    }
+
+    public static void syncCounts(HTMLElement section, List<String> counts) {
+        if (section == null || counts == null) return;
+        NodeList<Element> badges = section.querySelectorAll(".carousel-chrome .carousel-pill-count");
+        for (int i = 0; i < badges.getLength() && i < counts.size(); i++) {
+            badges.getAt(i).textContent = counts.get(i);
+        }
+    }
+
+    private static void scrollToSlide(HTMLElement track, String slideSelector, int index) {
+        NodeList<Element> slides = track.querySelectorAll(slideSelector);
+        if (index < 0 || index >= slides.getLength()) return;
+        HTMLElement target = (HTMLElement) slides.getAt(index);
+        track.scrollLeft = Math.max(0, target.offsetLeft - track.offsetLeft);
+    }
+}

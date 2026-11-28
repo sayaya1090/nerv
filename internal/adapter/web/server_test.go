@@ -606,7 +606,11 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 	}
 
 	svc := app.NewService(st, declass.New())
-	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok"})
+	srv, err := web.NewServer(svc, st, web.Config{
+		SessionToken: "mgr-tok",
+		OpenToken:    "open-tok",
+		ConfigPath:   filepath.Join(t.TempDir(), "nerv.toml"),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -828,5 +832,98 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 		if cRow.CaseID == "CASE-BFF-NEW" || cRow.CaseID == "CASE-REL" {
 			t.Fatalf("open usage endpoint leaked secure case %s", cRow.CaseID)
 		}
+	}
+
+	// Rejected POST /api/settings (e.g. switching to airgapped while an open connector remains)
+	// MUST NOT persist airgapped into deployment-tier.json or mutate s.svc.DeploymentTier()!
+	rValid := doJSON(http.MethodPost, "/api/settings", "mgr-tok", `{
+		"deployment_tier": "hybrid-zones",
+		"integrations": [{"name": "gh-open", "provider": "github", "zone": "open", "repo": "acme/orders"}]
+	}`)
+	rValid.Body.Close()
+	if rValid.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK on valid hybrid-zones POST /api/settings, got %d", rValid.StatusCode)
+	}
+	if svc.PersistedDeploymentTier() != "hybrid-zones" {
+		t.Fatalf("expected persisted tier hybrid-zones, got %q", svc.PersistedDeploymentTier())
+	}
+
+	rRejected := doJSON(http.MethodPost, "/api/settings", "mgr-tok", `{
+		"deployment_tier": "airgapped",
+		"integrations": [{"name": "gh-open", "provider": "github", "zone": "open", "repo": "acme/orders"}]
+	}`)
+	rRejected.Body.Close()
+	if rRejected.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 BadRequest when airgapped config still contains an open connector, got %d", rRejected.StatusCode)
+	}
+	if svc.PersistedDeploymentTier() != "hybrid-zones" || svc.DeploymentTier() != "hybrid-zones" {
+		t.Fatalf("rejected settings save corrupted persisted/live deployment_tier: persisted=%q live=%q",
+			svc.PersistedDeploymentTier(), svc.DeploymentTier())
+	}
+
+	// Open-zone GET /api/settings?zone=open even with manager token must return can_manage=false!
+	rOpenSet := doJSON(http.MethodGet, "/api/settings?zone=open", "mgr-tok", "")
+	var openSetBody map[string]any
+	_ = json.NewDecoder(rOpenSet.Body).Decode(&openSetBody)
+	rOpenSet.Body.Close()
+	if openSetBody["can_manage"] != false || openSetBody["is_manager_session"] != true {
+		t.Fatalf("expected can_manage=false, is_manager_session=true on /api/settings?zone=open, got %+v", openSetBody)
+	}
+
+	// Verify runtime.configured audit event was recorded in global:secure ledger on valid POST /api/settings!
+	secGlobalEvs, err := st.ReadGlobal(ctx, zone.Secure, zone.Secure, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundRuntimeCfgEvent := false
+	for _, ev := range secGlobalEvs {
+		if ev.Type == ledger.RuntimeConfigured {
+			foundRuntimeCfgEvent = true
+			break
+		}
+	}
+	if !foundRuntimeCfgEvent {
+		t.Fatalf("expected runtime.configured event in global:secure ledger after POST /api/settings")
+	}
+
+	// Security boundary checks on POST /api/settings:
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{
+			name: "new local vault path via web API",
+			body: `{"deployment_tier":"hybrid-zones","vaults":[{"name":"v-leak","zone":"open","path":"/tmp"}]}`,
+		},
+		{
+			name: "new LLM endpoint via web API",
+			body: `{"deployment_tier":"hybrid-zones","endpoints":[{"name":"ep-evil","zone":"secure","base_url":"https://api.example.com","approved_for_secure":true}]}`,
+		},
+		{
+			name: "enabling allow_outbound_push via web API",
+			body: `{"deployment_tier":"hybrid-zones","integrations":[{"name":"gh-open","provider":"github","zone":"open","repo":"acme/orders","allow_outbound_push":true}]}`,
+		},
+		{
+			name: "switching existing connector zone via web API",
+			body: `{"deployment_tier":"hybrid-zones","integrations":[{"name":"gh-open","provider":"github","zone":"secure","repo":"acme/orders"}]}`,
+		},
+		{
+			name: "new secure connector targeting public host via web API",
+			body: `{"deployment_tier":"hybrid-zones","integrations":[{"name":"gh-sec-pub","provider":"github","zone":"secure","repo":"acme/sec"}]}`,
+		},
+	} {
+		resp := doJSON(http.MethodPost, "/api/settings", "mgr-tok", tc.body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden for %s, got %d", tc.name, resp.StatusCode)
+		}
+	}
+
+	// Request body > 1 MiB must be rejected with 413 RequestEntityTooLarge!
+	oversized := `{"provider":"obsidian","vault":"v1","file":"` + strings.Repeat("a", (1<<20)+128) + `.md"}`
+	rTooBig := doJSON(http.MethodPost, "/api/cases/CASE-BFF-NEW/docs", "mgr-tok", oversized)
+	rTooBig.Body.Close()
+	if rTooBig.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 RequestEntityTooLarge on >1MiB JSON body, got %d", rTooBig.StatusCode)
 	}
 }

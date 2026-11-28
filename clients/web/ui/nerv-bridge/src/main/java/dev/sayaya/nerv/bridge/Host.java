@@ -13,6 +13,8 @@ public final class Host {
     public static native void register(String screen, Renderer renderer);
     public static native void start();
     public static native void go(String path);
+    public static native void goBack();
+    public static native void switchZone(String targetZone);
     public static native boolean canManage();
     public static native String currentZone();
     public static native String getLang();

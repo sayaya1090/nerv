@@ -47,5 +47,13 @@
   "settings.s046": "커넥터 추가",
   "settings.s047": "모델 엔드포인트 프로필",
   "settings.s048": "등록된 엔드포인트 프로필이 없습니다.",
-  "settings.s049": "설정 저장 및 즉시 반영"
+  "settings.s049": "설정 저장 및 즉시 반영",
+  "settings.s050": "설정 화면 경로",
+  "settings.s051": "이전 운영 화면으로 돌아가기",
+  "settings.s052": "Secure 관리자 구역으로 전환",
+  "settings.s053": "편집",
+  "settings.s054": "엔드포인트 이름",
+  "settings.s055": "기본 URL (base_url)",
+  "settings.s056": "기본 모델 (fallback_model)",
+  "settings.s057": "엔드포인트 추가"
 }

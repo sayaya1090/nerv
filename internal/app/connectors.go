@@ -57,12 +57,15 @@ type SyncSummary struct {
 
 // WithConnectors attaches operator-configured ExternalConnectors (`[integrations.*]`) onto Service.
 func (s *Service) WithConnectors(conns map[string]port.ExternalConnector) *Service {
-	s.connectors = make(map[string]port.ExternalConnector, len(conns))
+	next := make(map[string]port.ExternalConnector, len(conns))
 	for k, v := range conns {
 		if v != nil {
-			s.connectors[k] = v
+			next[k] = v
 		}
 	}
+	s.cfgMu.Lock()
+	s.connectors = next
+	s.cfgMu.Unlock()
 	return s
 }
 
@@ -72,8 +75,9 @@ func (s *Service) ListConnectors(readerZone zone.Zone) ([]ConnectorInfo, error) 
 	if !readerZone.Valid() {
 		return nil, zone.ErrInvalidZone
 	}
-	names := make([]string, 0, len(s.connectors))
-	for name, c := range s.connectors {
+	snap := s.connectorsSnapshot()
+	names := make([]string, 0, len(snap))
+	for name, c := range snap {
 		if readerZone == zone.Open && c.Zone() != zone.Open {
 			continue
 		}
@@ -82,7 +86,7 @@ func (s *Service) ListConnectors(readerZone zone.Zone) ([]ConnectorInfo, error) 
 	slices.Sort(names)
 	out := make([]ConnectorInfo, 0, len(names))
 	for _, name := range names {
-		c := s.connectors[name]
+		c := snap[name]
 		out = append(out, ConnectorInfo{
 			Name:     c.Name(),
 			Provider: c.Provider(),
@@ -94,10 +98,10 @@ func (s *Service) ListConnectors(readerZone zone.Zone) ([]ConnectorInfo, error) 
 }
 
 func (s *Service) resolveConnector(name string) (port.ExternalConnector, error) {
-	if s.deploymentTier == "airgapped" {
+	if s.DeploymentTier() == "airgapped" {
 		return nil, ErrTierForbidsExternalConnect
 	}
-	conn, ok := s.connectors[strings.TrimSpace(name)]
+	conn, ok := s.connectorByName(name)
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrConnectorNotConfigured, name)
 	}
@@ -170,7 +174,7 @@ func (s *Service) IngestExternalItems(
 	extIssues []port.ExternalIssueEnvelope,
 	extPRs []port.ExternalPREnvelope,
 ) (SyncSummary, error) {
-	if s.deploymentTier == "airgapped" {
+	if s.DeploymentTier() == "airgapped" {
 		return SyncSummary{}, ErrTierForbidsExternalConnect
 	}
 	if !connZone.Valid() {
@@ -650,7 +654,7 @@ func (s *Service) checkOutboundConnectorPolicy(conn port.ExternalConnector) erro
 	if isPrivateOrInternalOrigin(origin) {
 		return nil
 	}
-	if s.deploymentTier == "vpc-private" {
+	if s.DeploymentTier() == "vpc-private" {
 		return fmt.Errorf("%w: %s (%s) under vpc-private tier", ErrSecurePublicPushBlocked, conn.Name(), origin)
 	}
 	if !insp.AllowsPublicPush() {
@@ -993,7 +997,8 @@ func evictOldestReplayEntries(active map[string]webhookReplayEntry, limit int) {
 // so Web BFF responses can build clickable links for enterprise self-hosted trackers.
 func (s *Service) ConnectorProviderOrigins(readerZone zone.Zone) map[string]string {
 	out := make(map[string]string)
-	for _, conn := range s.connectors {
+	snap := s.connectorsSnapshot()
+	for _, conn := range snap {
 		if readerZone == zone.Open && conn.Zone() != zone.Open {
 			continue
 		}

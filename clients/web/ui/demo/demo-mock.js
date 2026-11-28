@@ -1017,6 +1017,21 @@
     if (rank(nextTier) < rank(state.settings.persisted_tier)) {
       return json(403, {error: "deployment_tier downgrade is forbidden"});
     }
+    const nextVaults = Array.isArray(body.vaults) ? body.vaults : state.settings.vaults;
+    const nextInts = Array.isArray(body.integrations) ? body.integrations : state.settings.integrations;
+    const nextEps = Array.isArray(body.endpoints) ? body.endpoints : state.settings.endpoints;
+    if (nextTier === "airgapped") {
+      if (nextInts.length > 0) {
+        return json(400, {error: "airgapped deployment_tier forbids external integrations; remove connectors first"});
+      }
+      if (nextVaults.some(v => v.zone === "open") || nextEps.some(e => e.zone === "open")) {
+        return json(400, {error: "airgapped deployment_tier forbids open-zone vaults or endpoints"});
+      }
+    } else if (nextTier === "vpc-private") {
+      if (nextVaults.some(v => v.zone === "open") || nextInts.some(i => i.zone === "open") || nextEps.some(e => e.zone === "open")) {
+        return json(400, {error: "vpc-private deployment_tier forbids open-zone connectors, vaults, or endpoints"});
+      }
+    }
     state.settings.deployment_tier = nextTier;
     state.settings.persisted_tier = nextTier;
     if (body.scheduler) {
@@ -1024,9 +1039,9 @@
       state.schedulerStatus.enabled = Boolean(body.scheduler.enabled);
       state.schedulerStatus.running = Boolean(body.scheduler.enabled);
     }
-    if (Array.isArray(body.vaults)) state.settings.vaults = body.vaults;
-    if (Array.isArray(body.integrations)) state.settings.integrations = body.integrations;
-    if (Array.isArray(body.endpoints)) state.settings.endpoints = body.endpoints;
+    state.settings.vaults = nextVaults;
+    state.settings.integrations = nextInts;
+    state.settings.endpoints = nextEps;
     broadcast({type: "connector.synced", zone: "secure", data: {saved: true}});
     return json(200, {saved: true, ...state.settings, scheduler_status: state.schedulerStatus});
   }
@@ -1193,8 +1208,10 @@
       case "/api/agents": return json(200, {zone: z, agents: byZone(state.agents, z), squad_matrix: squadMatrixFor(z), scheduler: state.schedulerStatus});
       case "/api/telemetry/usage": return json(200, usageFor(z));
       case "/api/settings": {
-        if (role !== "manager") return json(200, {zone: z, can_manage: false, deployment_tier: state.settings.deployment_tier});
-        return json(200, {zone: z, can_manage: true, ...state.settings, scheduler_status: state.schedulerStatus});
+        if (role !== "manager" || z !== "secure") {
+          return json(200, {zone: z, can_manage: false, is_manager_session: role === "manager", deployment_tier: state.settings.deployment_tier});
+        }
+        return json(200, {zone: z, can_manage: true, is_manager_session: true, ...state.settings, scheduler_status: state.schedulerStatus});
       }
       default: return json(404, {error: "unknown API endpoint"});
     }

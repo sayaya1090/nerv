@@ -4,6 +4,7 @@ import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONBoolean;
 import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONParser;
 import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
@@ -29,6 +30,15 @@ public class Settings implements EntryPoint {
     private void render(String source, String detail) {
         JSONObject payload = parse(source);
         boolean canManage = bool(payload, "can_manage");
+        boolean isManagerSession = bool(payload, "is_manager_session");
+
+        HTMLElement crumb = add(root(), "nav", "");
+        crumb.className = "depth-crumb";
+        crumb.setAttribute("aria-label", Labels.t("settings.s050", "설정 화면 경로"));
+        HTMLElement backBtn = add(crumb, "md-text-button", Labels.t("settings.s051", "이전 운영 화면으로 돌아가기"));
+        backBtn.className = "crumb-back";
+        Icons.slot(backBtn, "icon", Icons.ARROW_LEFT);
+        backBtn.addEventListener("click", evt -> Host.goBack());
 
         renderDisplayPreferencesPanel(str(payload, "zone"), str(payload, "deployment_tier"));
 
@@ -37,6 +47,11 @@ public class Settings implements EntryPoint {
             fieldWithIcon(note, Labels.t("settings.s003", "현재 접속 구역"), str(payload, "zone"), Icons.GLOBE);
             fieldWithIcon(note, Labels.t("settings.s004", "배포 보안 등급"), str(payload, "deployment_tier"), Icons.LOCK);
             add(note, "p", Labels.t("settings.s005", "언어 및 테마 설정은 모든 세션에서 즉시 변경할 수 있습니다. nerv.toml 런타임 구성 편집과 시스템 환경 진단(Doctor)은 관리자(secure) 토큰 세션에서만 허용됩니다."));
+            if (isManagerSession) {
+                HTMLElement foot = add(note, "footer", "");
+                actionWithIcon(foot, Labels.t("settings.s052", "Secure 관리자 구역으로 전환"),
+                        () -> Host.switchZone("secure"), true, Icons.SHIELD_CHECK_SOLID, false).id = "switch-secure-settings-btn";
+            }
             return;
         }
 
@@ -274,6 +289,16 @@ public class Settings implements EntryPoint {
         add(panel, "h3", Labels.t("settings.s032", "옵시디언 및 로컬 마크다운 Vault 목록")).className = "settings-subhead";
         HTMLElement vaultListEl = add(panel, "div", "");
         vaultListEl.className = "settings-item-list";
+
+        HTMLElement addVaultGrid = add(panel, "div", "");
+        addVaultGrid.className = "form-grid settings-add-grid";
+        HTMLElement vName = inputField(addVaultGrid, "add-vault-name", Labels.t("settings.s035", "Vault 이름"), "", "team-vault", Icons.BOX_ARCHIVE);
+        HTMLElement vZone = zoneSelectField(addVaultGrid, "add-vault-zone", Labels.t("settings.s036", "구역"), "secure");
+        HTMLElement vPath = inputField(addVaultGrid, "add-vault-path", Labels.t("settings.s037", "로컬 디렉터리 경로"), "", "/var/lib/nerv/vault", Icons.FOLDER_OPEN);
+        final boolean[] vZoneTouched = new boolean[]{false};
+        final String[] loadedVaultName = new String[]{""};
+        vZone.addEventListener("change", evt -> vZoneTouched[0] = true);
+
         Runnable[] redrawVaults = new Runnable[1];
         redrawVaults[0] = () -> {
             vaultListEl.textContent = "";
@@ -293,6 +318,15 @@ public class Settings implements EntryPoint {
                 add(left, "small", str(v, "zone")).setAttribute("data-tone", "secure".equals(str(v, "zone")) ? "done" : "active");
                 add(left, "code", str(v, "path"));
                 HTMLElement right = add(row, "div", "");
+                right.className = "ci-check-meta";
+                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
+                    setFieldValue(vName, str(v, "name"));
+                    setFieldValue(vZone, str(v, "zone").isEmpty() ? "secure" : str(v, "zone"));
+                    setFieldValue(vPath, str(v, "path"));
+                    loadedVaultName[0] = str(v, "name");
+                    vZoneTouched[0] = true;
+                    vPath.focus();
+                }, Icons.COMPASS_DRAFTING);
                 textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
                     vaults.remove(idx);
                     redrawVaults[0].run();
@@ -300,32 +334,59 @@ public class Settings implements EntryPoint {
             }
         };
         redrawVaults[0].run();
+        panel.insertBefore(vaultListEl, addVaultGrid);
 
-        HTMLElement addVaultGrid = add(panel, "div", "");
-        addVaultGrid.className = "form-grid settings-add-grid";
-        HTMLElement vName = inputField(addVaultGrid, "add-vault-name", Labels.t("settings.s035", "Vault 이름"), "", "team-vault", Icons.BOX_ARCHIVE);
-        HTMLElement vZone = zoneSelectField(addVaultGrid, "add-vault-zone", Labels.t("settings.s036", "구역"), "secure");
-        HTMLElement vPath = inputField(addVaultGrid, "add-vault-path", Labels.t("settings.s037", "로컬 디렉터리 경로"), "", "/var/lib/nerv/vault", Icons.FOLDER_OPEN);
         actionWithIcon(addVaultGrid, Labels.t("settings.s038", "Vault 추가"), () -> {
             String nm = fieldValue(vName).trim();
+            if (nm.isEmpty()) { vName.focus(); return; }
+            JSONObject prev = findByName(vaults, nm);
             String pt = fieldValue(vPath).trim();
-            if (nm.isEmpty() || pt.isEmpty()) return;
-            JSONObject nv = new JSONObject();
+            if (pt.isEmpty() && prev == null) { vPath.focus(); return; }
+            JSONObject nv = prev != null ? cloneObj(prev) : new JSONObject();
             nv.put("name", new JSONString(nm));
-            nv.put("zone", new JSONString(fieldValue(vZone)));
-            nv.put("path", new JSONString(pt));
-            upsertByName(vaults, nm, nv);
+            if (prev == null || vZoneTouched[0] || nm.equals(loadedVaultName[0])) {
+                nv.put("zone", new JSONString(fieldValue(vZone)));
+            }
+            if (!pt.isEmpty()) {
+                nv.put("path", new JSONString(pt));
+            }
+            replaceOrAddByName(vaults, nm, nv);
             setFieldValue(vName, "");
             setFieldValue(vPath, "");
+            loadedVaultName[0] = "";
+            vZoneTouched[0] = false;
             redrawVaults[0].run();
         }, false, Icons.PLUS, false).id = "add-vault-btn";
 
         divider(panel);
 
-        // 3. External Integrations Section (GitHub, GitLab, Confluence, Argo CD, Prometheus, Jira, Slack...)
+        // 3. External Integrations Section (preserves required_workflows, webhook_secret_env, metrics, sync_mode, etc.!)
         add(panel, "h3", Labels.t("settings.s039", "외부 연동 커넥터 (CI / GitOps / 카나리 / 문서 / 이슈)")).className = "settings-subhead";
         HTMLElement intListEl = add(panel, "div", "");
         intListEl.className = "settings-item-list";
+
+        HTMLElement addIntGrid = add(panel, "div", "");
+        addIntGrid.className = "form-grid settings-add-grid";
+        HTMLElement iName = inputField(addIntGrid, "add-int-name", Labels.t("settings.s041", "커넥터 이름"), "", "ops-wiki", Icons.CODE_BRANCH);
+        HTMLElement iProv = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        iProv.id = "add-int-provider";
+        iProv.setAttribute("label", Labels.t("settings.s042", "공급자 (provider)"));
+        Icons.slot(iProv, "leading-icon", Icons.EXTERNAL_LINK);
+        for (String p : new String[]{"github", "gitlab", "confluence", "argocd", "prometheus", "jira", "linear", "slack", "sentry", "alertmanager"}) {
+            appendOption(iProv, p, p, "github".equals(p));
+        }
+        addIntGrid.appendChild(iProv);
+        HTMLElement iZone = zoneSelectField(addIntGrid, "add-int-zone", Labels.t("settings.s036", "구역"), "secure");
+        HTMLElement iUrl = inputField(addIntGrid, "add-int-url", Labels.t("settings.s043", "API 주소 (api_base_url)"), "", "https://wiki.corp.internal", Icons.GLOBE);
+        HTMLElement iTarget = inputField(addIntGrid, "add-int-target", Labels.t("settings.s044", "저장소 / 스페이스 / 앱"), "", "acme/orders-service 또는 OPS", Icons.FOLDER_OPEN);
+        HTMLElement iAuth = inputField(addIntGrid, "add-int-auth", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "", "GITHUB_TOKEN", Icons.KEY);
+
+        final boolean[] iProvTouched = new boolean[]{false};
+        final boolean[] iZoneTouched = new boolean[]{false};
+        final String[] loadedIntName = new String[]{""};
+        iProv.addEventListener("change", evt -> iProvTouched[0] = true);
+        iZone.addEventListener("change", evt -> iZoneTouched[0] = true);
+
         Runnable[] redrawInts = new Runnable[1];
         redrawInts[0] = () -> {
             intListEl.textContent = "";
@@ -349,6 +410,21 @@ public class Settings implements EntryPoint {
                 add(left, "small", prov + " / " + str(it, "zone")).setAttribute("data-tone", "active");
                 if (!target.isEmpty()) add(left, "code", target);
                 HTMLElement right = add(row, "div", "");
+                right.className = "ci-check-meta";
+                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
+                    String existingTarget = !str(it, "repo").isEmpty() ? str(it, "repo")
+                            : (!str(it, "app").isEmpty() ? str(it, "app") : str(it, "project"));
+                    setFieldValue(iName, str(it, "name"));
+                    if (!prov.isEmpty()) setFieldValue(iProv, prov);
+                    setFieldValue(iZone, str(it, "zone").isEmpty() ? "secure" : str(it, "zone"));
+                    setFieldValue(iUrl, str(it, "api_base_url"));
+                    setFieldValue(iTarget, existingTarget);
+                    setFieldValue(iAuth, str(it, "auth_env"));
+                    loadedIntName[0] = str(it, "name");
+                    iProvTouched[0] = true;
+                    iZoneTouched[0] = true;
+                    iAuth.focus();
+                }, Icons.COMPASS_DRAFTING);
                 textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
                     integrations.remove(idx);
                     redrawInts[0].run();
@@ -356,40 +432,61 @@ public class Settings implements EntryPoint {
             }
         };
         redrawInts[0].run();
+        panel.insertBefore(intListEl, addIntGrid);
 
-        HTMLElement addIntGrid = add(panel, "div", "");
-        addIntGrid.className = "form-grid settings-add-grid";
-        HTMLElement iName = inputField(addIntGrid, "add-int-name", Labels.t("settings.s041", "커넥터 이름"), "", "ops-wiki", Icons.CODE_BRANCH);
-        HTMLElement iProv = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
-        iProv.id = "add-int-provider";
-        iProv.setAttribute("label", Labels.t("settings.s042", "공급자 (provider)"));
-        Icons.slot(iProv, "leading-icon", Icons.EXTERNAL_LINK);
-        for (String p : new String[]{"github", "gitlab", "confluence", "argocd", "prometheus", "jira", "linear", "slack", "sentry", "alertmanager"}) {
-            appendOption(iProv, p, p, "github".equals(p));
-        }
-        addIntGrid.appendChild(iProv);
-        HTMLElement iZone = zoneSelectField(addIntGrid, "add-int-zone", Labels.t("settings.s036", "구역"), "secure");
-        HTMLElement iUrl = inputField(addIntGrid, "add-int-url", Labels.t("settings.s043", "API 주소 (api_base_url)"), "", "https://wiki.corp.internal", Icons.GLOBE);
-        HTMLElement iTarget = inputField(addIntGrid, "add-int-target", Labels.t("settings.s044", "저장소 / 스페이스 / 앱"), "", "acme/orders-service 또는 OPS", Icons.FOLDER_OPEN);
-        HTMLElement iAuth = inputField(addIntGrid, "add-int-auth", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "", "GITHUB_TOKEN", Icons.KEY);
         actionWithIcon(addIntGrid, Labels.t("settings.s046", "커넥터 추가"), () -> {
             String nm = fieldValue(iName).trim();
-            if (nm.isEmpty()) return;
-            String prov = fieldValue(iProv);
-            String tgt = fieldValue(iTarget).trim();
-            JSONObject ni = new JSONObject();
+            if (nm.isEmpty()) { iName.focus(); return; }
+            JSONObject prev = findByName(integrations, nm);
+            boolean wasLoaded = prev != null && nm.equals(loadedIntName[0]);
+
+            JSONObject ni = prev != null ? cloneObj(prev) : new JSONObject();
             ni.put("name", new JSONString(nm));
+
+            String prov = (prev == null || iProvTouched[0] || wasLoaded) ? fieldValue(iProv) : str(prev, "provider");
+            if (prov.isEmpty()) prov = fieldValue(iProv);
             ni.put("provider", new JSONString(prov));
-            ni.put("zone", new JSONString(fieldValue(iZone)));
-            ni.put("sync_mode", new JSONString("envelope_only"));
-            if (!fieldValue(iUrl).trim().isEmpty()) ni.put("api_base_url", new JSONString(fieldValue(iUrl).trim()));
-            if (!fieldValue(iAuth).trim().isEmpty()) ni.put("auth_env", new JSONString(fieldValue(iAuth).trim()));
-            if ("github".equals(prov) || "gitlab".equals(prov)) ni.put("repo", new JSONString(tgt));
-            else if ("argocd".equals(prov)) ni.put("app", new JSONString(tgt));
-            else if (!tgt.isEmpty()) ni.put("project", new JSONString(tgt));
-            upsertByName(integrations, nm, ni);
+
+            if (prev == null || iZoneTouched[0] || wasLoaded) {
+                ni.put("zone", new JSONString(fieldValue(iZone)));
+            }
+            if (str(ni, "sync_mode").isEmpty()) {
+                ni.put("sync_mode", new JSONString("envelope_only"));
+            }
+
+            String urlVal = fieldValue(iUrl).trim();
+            if (!urlVal.isEmpty()) {
+                ni.put("api_base_url", new JSONString(urlVal));
+            } else if (wasLoaded) {
+                ni.put("api_base_url", new JSONString(""));
+            }
+
+            String authVal = fieldValue(iAuth).trim();
+            if (!authVal.isEmpty()) {
+                ni.put("auth_env", new JSONString(authVal));
+            } else if (wasLoaded) {
+                ni.put("auth_env", new JSONString(""));
+            }
+
+            String tgt = fieldValue(iTarget).trim();
+            if (!tgt.isEmpty() || wasLoaded) {
+                if ("github".equals(prov) || "gitlab".equals(prov)) {
+                    ni.put("repo", new JSONString(tgt));
+                } else if ("argocd".equals(prov)) {
+                    ni.put("app", new JSONString(tgt));
+                } else {
+                    ni.put("project", new JSONString(tgt));
+                }
+            }
+
+            replaceOrAddByName(integrations, nm, ni);
             setFieldValue(iName, "");
+            setFieldValue(iUrl, "");
             setFieldValue(iTarget, "");
+            setFieldValue(iAuth, "");
+            loadedIntName[0] = "";
+            iProvTouched[0] = false;
+            iZoneTouched[0] = false;
             redrawInts[0].run();
         }, false, Icons.PLUS, false).id = "add-int-btn";
 
@@ -399,6 +496,17 @@ public class Settings implements EntryPoint {
         add(panel, "h3", Labels.t("settings.s047", "모델 엔드포인트 프로필")).className = "settings-subhead";
         HTMLElement epListEl = add(panel, "div", "");
         epListEl.className = "settings-item-list";
+
+        HTMLElement addEpGrid = add(panel, "div", "");
+        addEpGrid.className = "form-grid settings-add-grid";
+        HTMLElement epName = inputField(addEpGrid, "add-ep-name", Labels.t("settings.s054", "엔드포인트 이름"), "", "local-ollama", Icons.SERVER);
+        HTMLElement epZone = zoneSelectField(addEpGrid, "add-ep-zone", Labels.t("settings.s036", "구역"), "secure");
+        HTMLElement epUrl = inputField(addEpGrid, "add-ep-url", Labels.t("settings.s055", "기본 URL (base_url)"), "", "http://127.0.0.1:11434/v1", Icons.GLOBE);
+        HTMLElement epModel = inputField(addEpGrid, "add-ep-model", Labels.t("settings.s056", "기본 모델 (fallback_model)"), "", "qwen2.5-coder:32b", Icons.BOLT);
+        final boolean[] epZoneTouched = new boolean[]{false};
+        final String[] loadedEpName = new String[]{""};
+        epZone.addEventListener("change", evt -> epZoneTouched[0] = true);
+
         Runnable[] redrawEps = new Runnable[1];
         redrawEps[0] = () -> {
             epListEl.textContent = "";
@@ -409,15 +517,26 @@ public class Settings implements EntryPoint {
             for (int i = 0; i < endpoints.size(); i++) {
                 final int idx = i;
                 JSONObject ep = endpoints.get(i);
+                String ez = !str(ep, "zone").isEmpty() ? str(ep, "zone") : str(ep, "kind");
                 HTMLElement row = add(epListEl, "div", "");
                 row.className = "ci-check-row settings-list-row";
                 HTMLElement left = add(row, "div", "");
                 left.className = "ci-check-main";
                 Icons.inline(left, Icons.SERVER);
                 add(left, "strong", str(ep, "name"));
-                add(left, "small", str(ep, "kind")).setAttribute("data-tone", "done");
+                if (!ez.isEmpty()) add(left, "small", ez).setAttribute("data-tone", "secure".equals(ez) ? "done" : "active");
                 if (!str(ep, "base_url").isEmpty()) add(left, "code", str(ep, "base_url"));
                 HTMLElement right = add(row, "div", "");
+                right.className = "ci-check-meta";
+                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
+                    setFieldValue(epName, str(ep, "name"));
+                    setFieldValue(epZone, "open".equals(str(ep, "zone")) ? "open" : "secure");
+                    setFieldValue(epUrl, str(ep, "base_url"));
+                    setFieldValue(epModel, str(ep, "fallback_model"));
+                    loadedEpName[0] = str(ep, "name");
+                    epZoneTouched[0] = true;
+                    epUrl.focus();
+                }, Icons.COMPASS_DRAFTING);
                 textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
                     endpoints.remove(idx);
                     redrawEps[0].run();
@@ -425,13 +544,44 @@ public class Settings implements EntryPoint {
             }
         };
         redrawEps[0].run();
+        panel.insertBefore(epListEl, addEpGrid);
+
+        actionWithIcon(addEpGrid, Labels.t("settings.s057", "엔드포인트 추가"), () -> {
+            String nm = fieldValue(epName).trim();
+            if (nm.isEmpty()) { epName.focus(); return; }
+            JSONObject prev = findByName(endpoints, nm);
+            boolean wasLoaded = prev != null && nm.equals(loadedEpName[0]);
+            String uVal = fieldValue(epUrl).trim();
+            if (uVal.isEmpty() && prev == null) { epUrl.focus(); return; }
+
+            JSONObject ne = prev != null ? cloneObj(prev) : new JSONObject();
+            ne.put("name", new JSONString(nm));
+            if (prev == null || epZoneTouched[0] || wasLoaded) {
+                String zVal = fieldValue(epZone);
+                ne.put("zone", new JSONString(zVal));
+                if (prev == null || epZoneTouched[0]) {
+                    ne.put("approved_for_secure", JSONBoolean.getInstance("secure".equals(zVal)));
+                }
+            }
+            if (!uVal.isEmpty()) ne.put("base_url", new JSONString(uVal));
+            String mVal = fieldValue(epModel).trim();
+            if (!mVal.isEmpty() || wasLoaded) ne.put("fallback_model", new JSONString(mVal));
+
+            replaceOrAddByName(endpoints, nm, ne);
+            setFieldValue(epName, "");
+            setFieldValue(epUrl, "");
+            setFieldValue(epModel, "");
+            loadedEpName[0] = "";
+            epZoneTouched[0] = false;
+            redrawEps[0].run();
+        }, false, Icons.PLUS, false).id = "add-ep-btn";
 
         HTMLElement saveActions = add(panel, "div", "");
         saveActions.className = "form-actions";
         HTMLElement saveBtn = actionWithIcon(saveActions, Labels.t("settings.s049", "설정 저장 및 즉시 반영"), () -> {
             JSONObject out = new JSONObject();
             out.put("deployment_tier", new JSONString(fieldValue(tierSelect)));
-            JSONObject schedOut = new JSONObject();
+            JSONObject schedOut = sched != null ? cloneObj(sched) : new JSONObject();
             schedOut.put("enabled", JSONBoolean.getInstance("true".equals(fieldValue(schedEnabled))));
             schedOut.put("sync_interval", new JSONString(fieldValue(syncInput).trim()));
             schedOut.put("dream_interval", new JSONString(fieldValue(dreamInput).trim()));
@@ -487,21 +637,30 @@ public class Settings implements EntryPoint {
         return opt;
     }
 
+    private static JSONObject cloneObj(JSONObject src) {
+        if (src == null) return new JSONObject();
+        JSONValue parsed = JSONParser.parseStrict(src.toString());
+        return parsed != null && parsed.isObject() != null ? parsed.isObject() : new JSONObject();
+    }
+
     private static List<JSONObject> cloneList(List<JSONValue> vals) {
         List<JSONObject> out = new ArrayList<>();
         for (JSONValue v : vals) {
-            if (v != null && v.isObject() != null) out.add(v.isObject());
+            if (v != null && v.isObject() != null) out.add(cloneObj(v.isObject()));
         }
         return out;
     }
 
-    private static void upsertByName(List<JSONObject> list, String name, JSONObject next) {
+    private static JSONObject findByName(List<JSONObject> list, String name) {
+        for (JSONObject item : list) {
+            if (name.equals(str(item, "name"))) return item;
+        }
+        return null;
+    }
+
+    private static void replaceOrAddByName(List<JSONObject> list, String name, JSONObject next) {
         for (int i = 0; i < list.size(); i++) {
             if (name.equals(str(list.get(i), "name"))) {
-                JSONObject prev = list.get(i);
-                if (prev.get("metrics") != null && next.get("metrics") == null) {
-                    next.put("metrics", prev.get("metrics"));
-                }
                 list.set(i, next);
                 return;
             }

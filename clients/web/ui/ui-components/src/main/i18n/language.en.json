@@ -87,5 +87,14 @@
   "view.s045": "Metrics dashboard",
   "view.s046": "Published completion reports & release notes",
   "view.s047": "Human-edited file preserved",
-  "view.s048": "Post-decision note"
+  "view.s048": "Post-decision note",
+  "view.s049": "Required metric missing",
+  "view.s050": "Ambiguous multi-series",
+  "view.s051": "Missing",
+  "view.s052": "Multi-series",
+  "carousel.s001": "Slide shortcuts",
+  "carousel.s002": "Previous slide",
+  "carousel.s003": "Next slide",
+  "carousel.s004": "Show all stacked",
+  "carousel.s005": "Collapse to carousel"
 }

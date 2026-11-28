@@ -14,7 +14,7 @@
   const modules = new Map();
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
-  let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", syncPulseTimer, progressTimer;
+  let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", lastMainPath = "", syncPulseTimer, progressTimer;
   let connection, refreshTimer, pending, submitting = false, evidenceInvalidated, navInFlight = false;
 
   // Font Awesome Pro+ 7.3.1 Sharp Regular (unselected) & Sharp Solid (selected) M3 destination pairs:
@@ -542,6 +542,7 @@
         clearSharedCaseFocus();
       }
       lastMenuId = menu.id; lastMenuIdx = nextIdx; lastDetail = detail;
+      if (menu.id !== "settings") lastMainPath = menu.path;
       if (version === page) { navInFlight = false; hideProgress(); }
     } catch (err) { if (version === page) { navInFlight = false; hideProgress(); fail(err); } }
   }
@@ -957,6 +958,8 @@
   }
   window.NervConsole=Object.freeze({
     register, start, go,
+    goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
+    switchZone: z => { if (token && manager) enter(String(z || "secure")); },
     canManage: () => Boolean(manager && zone === "secure"),
     currentZone: () => zone,
     getLang: () => lang,

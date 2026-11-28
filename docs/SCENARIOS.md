@@ -44,8 +44,9 @@ flowchart TD
 플랫폼 운영자가 NERV 실행 파일과 정적 웹 콘솔 자산을 빌드한 뒤, 대상 서비스 저장소 루트에서 원장을 초기화합니다.
 
 ```bash
-# NERV 저장소에서 CLI 바이너리와 GWT 웹 콘솔 정적 번들 빌드
+# NERV 저장소에서 CLI 바이너리(./nerv), 웹 서버(./nerv-web), GWT 웹 콘솔 정적 번들 빌드
 make build && make console-build
+# (직접 빌드할 경우: go build -o nerv ./cmd/nerv && go build -o nerv-web ./cmd/nerv-web)
 
 # 대상 서비스 저장소(예: ../orders-service)로 이동해 원장 초기화
 cd ../orders-service

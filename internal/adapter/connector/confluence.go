@@ -145,15 +145,7 @@ func (c *ConfluenceConnector) FetchDocSnapshot(ctx context.Context, pageRef stri
 	}
 	bodyVal := payload.Body.Storage.Value
 	sum := sha256.Sum256([]byte(payload.Title + "\n" + bodyVal))
-	webURL := ""
-	if payload.Links.WebUI != "" {
-		base := strings.TrimRight(firstNonEmpty(payload.Links.Base, c.prof.APIBaseURL), "/")
-		if strings.HasPrefix(payload.Links.WebUI, "http://") || strings.HasPrefix(payload.Links.WebUI, "https://") {
-			webURL = delivery.SanitizeExternalHTTPURL(payload.Links.WebUI)
-		} else {
-			webURL = delivery.SanitizeExternalHTTPURL(base + "/" + strings.TrimLeft(payload.Links.WebUI, "/"))
-		}
-	}
+	webURL := resolveSameOriginConfluenceWebURL(c.prof.APIBaseURL, payload.Links.Base, payload.Links.WebUI)
 	if webURL == "" {
 		webURL = delivery.SanitizeExternalHTTPURL(fmt.Sprintf("%s/pages/%s", c.prof.APIBaseURL, url.PathEscape(pageID)))
 	}
@@ -211,6 +203,34 @@ func stripHTMLToExcerpt(rawHTML string, maxRunes int) string {
 	runes := []rune(clean)
 	if maxRunes > 0 && len(runes) > maxRunes {
 		return string(runes[:maxRunes]) + "…"
+	}
+	return clean
+}
+
+// resolveSameOriginConfluenceWebURL ensures `_links.base` / `_links.webui` from a Confluence response
+// can never point operators at an untrusted cross-origin host different from configured `api_base_url`.
+func resolveSameOriginConfluenceWebURL(apiBaseURL, linksBase, linksWebUI string) string {
+	if strings.TrimSpace(linksWebUI) == "" {
+		return ""
+	}
+	base := strings.TrimRight(firstNonEmpty(linksBase, apiBaseURL), "/")
+	var raw string
+	if strings.HasPrefix(linksWebUI, "http://") || strings.HasPrefix(linksWebUI, "https://") {
+		raw = linksWebUI
+	} else {
+		raw = base + "/" + strings.TrimLeft(linksWebUI, "/")
+	}
+	clean := delivery.SanitizeExternalHTTPURL(raw)
+	if clean == "" {
+		return ""
+	}
+	baseU, bErr := url.Parse(strings.TrimSpace(apiBaseURL))
+	candU, cErr := url.Parse(clean)
+	if bErr != nil || cErr != nil || baseU.Host == "" || candU.Host == "" {
+		return ""
+	}
+	if !strings.EqualFold(baseU.Scheme, candU.Scheme) || !strings.EqualFold(baseU.Host, candU.Host) {
+		return ""
 	}
 	return clean
 }
@@ -312,15 +332,7 @@ func (c *ConfluenceConnector) PublishDocPage(ctx context.Context, req port.DocPu
 	if verNum <= 0 {
 		verNum = nextVer
 	}
-	webURL := ""
-	if respDoc.Links.WebUI != "" {
-		base := strings.TrimRight(firstNonEmpty(respDoc.Links.Base, c.prof.APIBaseURL), "/")
-		if strings.HasPrefix(respDoc.Links.WebUI, "http://") || strings.HasPrefix(respDoc.Links.WebUI, "https://") {
-			webURL = delivery.SanitizeExternalHTTPURL(respDoc.Links.WebUI)
-		} else {
-			webURL = delivery.SanitizeExternalHTTPURL(base + "/" + strings.TrimLeft(respDoc.Links.WebUI, "/"))
-		}
-	}
+	webURL := resolveSameOriginConfluenceWebURL(c.prof.APIBaseURL, respDoc.Links.Base, respDoc.Links.WebUI)
 	if webURL == "" && docID != "" {
 		webURL = delivery.SanitizeExternalHTTPURL(fmt.Sprintf("%s/spaces/%s/pages/%s", c.prof.APIBaseURL, url.PathEscape(spaceKey), url.PathEscape(docID)))
 	}

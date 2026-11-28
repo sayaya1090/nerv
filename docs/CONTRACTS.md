@@ -57,6 +57,7 @@
 | | `release.deployed` | 해당 구역 원장 (`release_id`, `version`, `candidate_sha`, `deploy_decision_id`) |
 | | `release.rolled_back` | 해당 구역 원장 (`release_id`, `rolled_back_to_ref`, `rolled_back_at`, `reason`, `actor`) |
 | | `release.doc_published` | 대상 문서 구역 원장 (`entity_kind: "release"`, `entity_id`, `provider`: `obsidian`\|`confluence`, `source_name`, `doc_id`, `version`, `url`, `rel_path`, `sha256`, `authority: "release_notes_draft"`, `preserved_existing`) |
+| **런타임 구성 감사** | `runtime.configured` | **`secure` 전역 원장** (`deployment_tier`, `config_sha256`, `scheduler_enabled`, `changed_sections[]` — 웹 설정 저장 감사 기록) |
 
 ### 1.2 케이스 원장(`cases/<id>/events.jsonl`) 확정 사실 이벤트
 

@@ -50,6 +50,7 @@ func (a *ArgoCDConnector) Target() string {
 }
 func (a *ArgoCDConnector) Zone() zone.Zone            { return a.prof.Zone }
 func (a *ArgoCDConnector) EndpointOrigin() string     { return RedactedOrigin(a.prof.APIBaseURL) }
+func (a *ArgoCDConnector) AllowsPublicPush() bool     { return a.prof.AllowOutboundPush }
 func (a *ArgoCDConnector) DefaultApplication() string { return strings.TrimSpace(a.prof.App) }
 
 func (a *ArgoCDConnector) FetchOpenItems(context.Context) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {

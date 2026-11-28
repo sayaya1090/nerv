@@ -35,6 +35,7 @@ const (
 	ReleaseDeployed         Type = "release.deployed"
 	ReleaseRolledBack       Type = "release.rolled_back"
 	ReleaseDocPublished     Type = "release.doc_published"
+	RuntimeConfigured       Type = "runtime.configured"
 )
 
 // Case ledger fact event vocabulary (must match docs/CONTRACTS.md §1.2).
@@ -66,6 +67,7 @@ func GlobalFactTypes() []Type {
 		ArtifactRead, ArtifactStaleMarked,
 		FeedbackRecorded, IssueOpened, IssueUpdated,
 		ReleasePlanned, ReleaseTestUpdated, ReleaseDeployed, ReleaseRolledBack, ReleaseDocPublished,
+		RuntimeConfigured,
 	}
 }
 

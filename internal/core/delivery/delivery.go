@@ -285,20 +285,24 @@ const (
 	CanaryObserving   CanaryState = "observing"
 	CanaryHealthy     CanaryState = "healthy"
 	CanaryBreached    CanaryState = "breached"
+	CanaryMissing     CanaryState = "missing"
+	CanaryAmbiguous   CanaryState = "ambiguous"
 	CanaryUnavailable CanaryState = "unavailable"
 )
 
 // CanaryMetricCheck compares pre-deploy baseline vs post-deploy observed Prometheus metric values against an allowlisted threshold.
 type CanaryMetricCheck struct {
-	Key       string  `json:"key"`
-	Unit      string  `json:"unit,omitempty"`
-	Baseline  float64 `json:"baseline"`
-	HasBefore bool    `json:"has_before"`
-	Current   float64 `json:"current"`
-	HasAfter  bool    `json:"has_after"`
-	Threshold float64 `json:"threshold"`
-	Direction string  `json:"direction,omitempty"` // "max" (default: Current > Threshold breaches) | "min"
-	Breached  bool    `json:"breached"`
+	Key         string  `json:"key"`
+	Unit        string  `json:"unit,omitempty"`
+	Baseline    float64 `json:"baseline"`
+	HasBefore   bool    `json:"has_before"`
+	Current     float64 `json:"current"`
+	HasAfter    bool    `json:"has_after"`
+	Threshold   float64 `json:"threshold"`
+	Direction   string  `json:"direction,omitempty"` // "max" (default: Current > Threshold breaches) | "min"
+	Breached    bool    `json:"breached"`
+	Status      string  `json:"status,omitempty"` // "ok" | "breached" | "missing" | "ambiguous"
+	SeriesCount int     `json:"series_count,omitempty"`
 }
 
 // ReleaseCanaryReport summarizes read-only Prometheus observation over `[deployed_at, deployed_at + window]`.

@@ -105,7 +105,7 @@ func (s *Service) RunDoctor(ctx context.Context, effectiveTier, tierMode string,
 	violations := slices.Clone(configViolations)
 	tier := strings.TrimSpace(effectiveTier)
 	if tier == "" {
-		tier = s.deploymentTier
+		tier = s.DeploymentTier()
 	}
 	if tier == "" {
 		tier = "hybrid-zones"
