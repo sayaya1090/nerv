@@ -69,8 +69,8 @@ public class View {
     }
 
     public static HTMLElement cardIn(Element parent, String id, String title, String status, String tone) {
-        HTMLElement c = add(parent, "article", "");
-        if (parent != root()) c.className = "kcard";
+        HTMLElement c = add(parent, "md-outlined-card", "");
+        c.className = parent != root() ? "nerv-card kcard" : "nerv-card";
         HTMLElement line = add(c, "header", "");
         add(line, "code", id);
         if (!status.isEmpty()) {
@@ -230,8 +230,8 @@ public class View {
             } else {
                 for (HillPin hp : list) {
                     boolean alert = "at_risk".equals(hp.state) || "blocked_on_decision".equals(hp.state);
-                    HTMLElement chip = add(items, "button", (alert ? "⚠ " : "") + hp.id + (hp.label.isEmpty() ? "" : " · " + hp.label));
-                    chip.setAttribute("type", "button");
+                    HTMLElement chip = add(items, "md-assist-chip", "");
+                    chip.setAttribute("label", (alert ? "⚠ " : "") + hp.id + (hp.label.isEmpty() ? "" : " · " + hp.label));
                     chip.className = "pipeline-chip";
                     chip.setAttribute("data-case-id", hp.id);
                     if (alert) chip.setAttribute("data-alert", "true");
@@ -288,6 +288,16 @@ public class View {
     public static void textAction(Element parent, String label, Runnable handler) {
         HTMLElement b = add(parent, "md-text-button", label);
         b.addEventListener("click", event -> handler.run());
+    }
+
+    /** Value of a sayaya-ui form field (md-outlined-text-field / md-outlined-select). */
+    public static String fieldValue(Element field) {
+        Object v = Js.asPropertyMap(field).get("value");
+        return v == null ? "" : String.valueOf(v);
+    }
+
+    public static void setFieldValue(Element field, String value) {
+        Js.asPropertyMap(field).set("value", value == null ? "" : value);
     }
 
     public static void empty(String message) {

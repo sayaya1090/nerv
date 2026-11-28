@@ -45,8 +45,8 @@ async function run() {
     if(existsSync(join(state,'web-open.token'))) Object.assign(tokens,JSON.parse(readFileSync(join(state,'web-open.token'))));
     browser=await chromium.launch();
     const errors=[];
-    async function login(value,path='/',setup) {
-      const page=await browser.newPage({locale:'ko-KR'});
+    async function login(value,path='/',setup,locale='ko-KR') {
+      const page=await browser.newPage({locale});
       page.on('pageerror',err=>errors.push(err.message));
       page.nervWsFrames=[]; page.nervSse=[];
       page.on('websocket',ws=>{ if(ws.url().includes('/api/stream')) ws.on('framereceived',f=>page.nervWsFrames.push(String(f.payload))); });
@@ -66,7 +66,7 @@ async function run() {
     await manager.locator('pre').getByText('공개 요약',{exact:true}).waitFor();
     // Ask a pre-decision question BEFORE approving: standalone nerv-web has no live delegates,
     // so source must be labeled "코디네이터 요약 · 대의원 미호출" and collapsed by default on high-risk cards!
-    await manager.locator('.inquiry-input').fill('원가율이나 내부 경로가 남았나요?');
+    await manager.locator('.inquiry-input input').fill('원가율이나 내부 경로가 남았나요?');
     await manager.locator('.inquiry-send').click();
     await manager.locator('details.inquiry-collapse summary').click();
     await manager.getByText('코디네이터 요약 · 대의원 미호출',{exact:true}).waitFor();
@@ -97,7 +97,7 @@ async function run() {
     await manager.getByText('승인 토큰 발급 실패 — 다시 눌러 재시도 (2건)', {exact: true}).waitFor();
 
     const minted = manager.waitForResponse(r => r.url().endsWith('/api/decisions/evidence'));
-    await manager.locator('button.reissue-token').click();
+    await manager.locator('.reissue-token').click();
     assert.equal((await minted).status(), 200);
     await manager.unroute('**/api/decisions/evidence');
     await manager.locator('md-filled-button:not([disabled])').filter({hasText:'(권장) 공개본 허브 게시 승인'}).waitFor();
@@ -184,7 +184,7 @@ async function run() {
 
     for (const route of ['hub','seats','releases','agents']) {
       await manager.locator('nav md-list-item[href="/'+route+'"]').click();
-      await manager.locator('#nerv-view .empty, #nerv-view article').first().waitFor();
+      await manager.locator('#nerv-view .empty, #nerv-view md-outlined-card').first().waitFor();
     }
     let releaseMenu, markPending;
     const hold=new Promise(resolve=>releaseMenu=resolve), pending=new Promise(resolve=>markPending=resolve);
@@ -271,7 +271,21 @@ async function run() {
     await until(()=>apiAfter(4),'stream.ready + REST resync after recovery');
     assert.equal(await p2.evaluate(()=>window.__nerv_stream_status.getValue().state),'live');
     assert(!trace.some(e=>e.t==='resume'&&e.bytes>=4096),'client must never send a resume over the 4KB server limit: '+JSON.stringify(trace));
-    console.log('PASS · decision, realtime websocket (CLI→screen, open isolation), cross-tab refresh, six menus, deep link, zone isolation, mobile, logout');
+    // i18n (handbook-style language packs): an en-US browser gets English shell + GWT screens; switching the
+    // sayaya-ui language select re-renders in place and persists the choice.
+    const english=await login(tokens.secure_token,'/cases',null,'en-US');
+    assert.equal(await english.evaluate(()=>document.documentElement.lang),'en');
+    await english.locator('nav md-list-item[href="/inbox"]').getByText('Decision Inbox').waitFor();
+    assert.equal((await english.locator('#refresh').innerText()).trim(),'Refresh');
+    await english.getByText('Case progress pipeline by stage',{exact:true}).waitFor();
+    assert(!/[가-힣]/.test(await english.locator('nav').innerText()),'English nav must not contain Korean');
+    await english.locator('#lang').click();
+    await english.locator('#lang md-select-option[value="ko"]').click();
+    await english.locator('nav md-list-item[href="/inbox"]').getByText('결정 수신함').waitFor();
+    await english.getByText('단계별 케이스 진행 파이프라인',{exact:true}).waitFor();
+    assert.equal(await english.evaluate(()=>localStorage.getItem('nerv.lang')),'ko');
+    assert.equal(await english.evaluate(()=>document.documentElement.lang),'ko');
+    console.log('PASS · i18n ko/en + language switch, sayaya-ui controls, decision, realtime websocket (CLI→screen, open isolation), cross-tab refresh, six menus, deep link, zone isolation, mobile, logout');
   } finally {
     if (browser) await browser.close();
     if (server && server.exitCode===null && !server.signalCode) {const stopped=once(server,'exit');server.kill();await stopped;}

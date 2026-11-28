@@ -13,9 +13,6 @@ import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
-import elemental2.dom.HTMLInputElement;
-import elemental2.dom.HTMLOptionElement;
-import elemental2.dom.HTMLSelectElement;
 import elemental2.dom.KeyboardEvent;
 import jsinterop.base.Js;
 
@@ -174,8 +171,7 @@ public class Inbox implements EntryPoint {
                 };
                 mintRunner[0] = requestNewToken;
 
-                HTMLElement reissueBtn = add(evGate, "button", Labels.t("inbox.s016", "일회용 승인 토큰 재발급"));
-                reissueBtn.setAttribute("type", "button");
+                HTMLElement reissueBtn = add(evGate, "md-outlined-button", Labels.t("inbox.s016", "일회용 승인 토큰 재발급"));
                 reissueBtn.className = "preset-chip reissue-token";
                 reissueBtn.addEventListener("click", evt -> {
                     evidenceTokens.remove(cardKey);
@@ -348,33 +344,31 @@ public class Inbox implements EntryPoint {
             }
         }
 
-        HTMLSelectElement seatSelect = (HTMLSelectElement) DomGlobal.document.createElement("select");
+        HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         seatSelect.className = "inquiry-seat";
         seatSelect.setAttribute("aria-label", Labels.t("inbox.s035", "질문할 담당 에이전트"));
+        String savedSeat = draftSeats.get(cardKey);
+        String initialSeat = savedSeat != null && seats.contains(savedSeat) ? savedSeat : (seats.isEmpty() ? "" : seats.get(0));
         for (String seatId : seats) {
-            HTMLOptionElement opt = (HTMLOptionElement) DomGlobal.document.createElement("option");
-            opt.value = seatId;
-            opt.textContent = Labels.t("inbox.s036", "담당 에이전트: ") + seatId;
+            HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+            opt.setAttribute("value", seatId);
+            if (seatId.equals(initialSeat)) opt.setAttribute("selected", "");
+            add(opt, "div", Labels.t("inbox.s036", "담당 에이전트: ") + seatId).setAttribute("slot", "headline");
             seatSelect.appendChild(opt);
         }
-        String savedSeat = draftSeats.get(cardKey);
-        if (savedSeat != null && seats.contains(savedSeat)) {
-            seatSelect.value = savedSeat;
-        }
-        seatSelect.addEventListener("change", evt -> draftSeats.put(cardKey, seatSelect.value));
+        seatSelect.addEventListener("change", evt -> draftSeats.put(cardKey, fieldValue(seatSelect)));
 
-        HTMLInputElement input = (HTMLInputElement) DomGlobal.document.createElement("input");
-        input.type = "text";
+        HTMLElement input = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
         input.className = "inquiry-input";
-        input.placeholder = Labels.t("inbox.s037", "담당자에게 근거·영향·롤백·대안을 질문하세요…");
+        input.setAttribute("placeholder", Labels.t("inbox.s037", "담당자에게 근거·영향·롤백·대안을 질문하세요…"));
         input.setAttribute("aria-label", Labels.t("inbox.s038", "담당자에게 보낼 질문"));
         String savedDraft = draftQuestions.get(cardKey);
         if (savedDraft != null) {
-            input.value = savedDraft;
+            setFieldValue(input, savedDraft);
         }
-        input.addEventListener("input", evt -> draftQuestions.put(cardKey, input.value));
+        input.addEventListener("input", evt -> draftQuestions.put(cardKey, fieldValue(input)));
 
-        HTMLElement presets = add(box, "div", "");
+        HTMLElement presets = add(box, "md-chip-set", "");
         presets.className = "inquiry-presets";
         String[] quickQuestions = new String[]{
                 Labels.t("inbox.s039", "실패 시 롤백과 복구 절차는?"),
@@ -382,11 +376,11 @@ public class Inbox implements EntryPoint {
                 Labels.t("inbox.s041", "놓친 부작용이나 선행 조건은?")
         };
         for (String preset : quickQuestions) {
-            HTMLElement btn = add(presets, "button", preset);
-            btn.setAttribute("type", "button");
+            HTMLElement btn = add(presets, "md-assist-chip", "");
+            btn.setAttribute("label", preset);
             btn.className = "preset-chip";
             btn.addEventListener("click", evt -> {
-                input.value = preset;
+                setFieldValue(input, preset);
                 draftQuestions.put(cardKey, preset);
                 input.focus();
             });
@@ -398,13 +392,13 @@ public class Inbox implements EntryPoint {
         formRow.appendChild(input);
 
         Runnable send = () -> {
-            String q = input.value == null ? "" : input.value.trim();
+            String q = fieldValue(input).trim();
             if (q.isEmpty()) {
                 input.focus();
                 return;
             }
             draftQuestions.remove(cardKey);
-            Host.ask(caseId, decisionId, seatSelect.value, q);
+            Host.ask(caseId, decisionId, fieldValue(seatSelect), q);
         };
         input.addEventListener("keydown", evt -> {
             KeyboardEvent ke = Js.uncheckedCast(evt);

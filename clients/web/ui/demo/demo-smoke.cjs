@@ -25,12 +25,12 @@ async function run() {
     const manager = await open();
     await manager.getByText('관리자로 체험', {exact: true}).click();
     await manager.locator('#workspace').waitFor();
-    await manager.locator('#nerv-view article').first().waitFor();
-    assert.equal(await manager.locator('#nerv-view article').count(), 3, 'inbox should show 3 demo decisions');
+    await manager.locator('#nerv-view md-outlined-card').first().waitFor();
+    assert.equal(await manager.locator('#nerv-view md-outlined-card').count(), 3, 'inbox should show 3 demo decisions');
     assert.match(new URL(manager.url()).pathname, at('/inbox'));
 
-    const declassCard = manager.locator('#nerv-view article', {hasText: 'dec_20261128_002'});
-    await declassCard.locator('.inquiry-input').fill('내부 테이블 이름이 완전히 제외됐나요?');
+    const declassCard = manager.locator('#nerv-view md-outlined-card', {hasText: 'dec_20261128_002'});
+    await declassCard.locator('.inquiry-input input').fill('내부 테이블 이름이 완전히 제외됐나요?');
     await declassCard.locator('.inquiry-send').click();
     await declassCard.locator('details.inquiry-collapse summary').click();
     await declassCard.getByText('에이전트 답변 · 검증 안 됨', {exact: true}).waitFor();
@@ -43,7 +43,7 @@ async function run() {
     await approveBtn.click();
     await manager.locator('#apply').click();
     await manager.getByText('공개본을 open 허브에 게시했습니다.').waitFor();
-    assert.equal(await manager.locator('#nerv-view article').count(), 2);
+    assert.equal(await manager.locator('#nerv-view md-outlined-card').count(), 2);
 
     // 메뉴 패널은 메인 화면과 독립적이어야 합니다: 페이지를 끝까지 내려도 세션 종료 버튼이 화면 안에 보여야 합니다.
     await manager.setViewportSize({width: 1280, height: 560});
@@ -67,12 +67,12 @@ async function run() {
     await manager.evaluate(() => window.scrollTo(0, 0));
     await manager.setViewportSize({width: 1280, height: 720});
 
-    await manager.locator('nav a', {hasText: '케이스 상황판'}).click();
+    await manager.locator('nav md-list-item', {hasText: '케이스 상황판'}).click();
     await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
-    await manager.locator('#nerv-view article').first().waitFor();
-    await manager.locator('#nerv-view article', {hasText: 'CASE-11'}).getByText('상세 보기', {exact: true}).click();
+    await manager.locator('#nerv-view md-outlined-card').first().waitFor();
+    await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-11'}).getByText('상세 보기', {exact: true}).click();
     await manager.locator('.depth-crumb').waitFor();
     assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');
     await manager.getByText('증거 확보', {exact: true}).waitFor();
@@ -80,16 +80,16 @@ async function run() {
     assert.equal(await manager.locator('.task-board .lane').count(), 4);
     assert.match(new URL(manager.url()).pathname, at('/cases/CASE-11'));
 
-    await manager.locator('nav a', {hasText: '공유 산출물 허브'}).click();
+    await manager.locator('nav md-list-item', {hasText: '공유 산출물 허브'}).click();
     await manager.locator('svg.flow-svg.lineage-graph .flow-edge').first().waitFor();
     assert.equal(await manager.locator('.hub-board .lane').count(), 3);
 
-    await manager.locator('nav a', {hasText: '릴리즈'}).click();
+    await manager.locator('nav md-list-item', {hasText: '릴리즈'}).click();
     await manager.locator('svg.flow-svg.trace-graph .flow-edge').first().waitFor();
     assert.equal(await manager.locator('.milestone-board .lane').count(), 4);
     assert.equal(await manager.locator('.release-board .lane').count(), 4);
 
-    await manager.locator('nav a', {hasText: '런타임 가동 상태'}).click();
+    await manager.locator('nav md-list-item', {hasText: '런타임 가동 상태'}).click();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
     assert.equal(await manager.locator('.agent-board .lane').count(), 4);
 
@@ -101,20 +101,20 @@ async function run() {
     assert.deepEqual(await manager.evaluate(() => performance.getEntriesByType('resource').filter(r => r.name.includes('/api/events')).length), 0);
 
     await manager.locator('#zone').click().then(()=>manager.locator('#zone md-select-option[value=\"open\"]').click());
-    await manager.locator('nav a', {hasText: '공유 산출물 허브'}).click();
+    await manager.locator('nav md-list-item', {hasText: '공유 산출물 허브'}).click();
     await manager.getByText('specs/team-plan-features.public @v1').waitFor();
     for (const title of ['전담 에이전트', '릴리즈', '런타임 가동 상태']) {
-      await manager.locator('nav a', {hasText: title}).click();
-      await manager.locator('#nerv-view article, #nerv-view .empty, #nerv-view .flow-panel').first().waitFor();
+      await manager.locator('nav md-list-item', {hasText: title}).click();
+      await manager.locator('#nerv-view md-outlined-card, #nerv-view .empty, #nerv-view .flow-panel').first().waitFor();
     }
 
     const viewer = await open();
     await viewer.getByText('열람자로 체험', {exact: true}).click();
     await viewer.locator('#workspace').waitFor();
     assert.equal(await viewer.locator('#zone').evaluate(el=>el.disabled===true), true);
-    assert.equal(await viewer.locator('nav a', {hasText: '결정 수신함'}).count(), 0);
-    await viewer.locator('#nerv-view article').first().waitFor();
-    assert.equal(await viewer.locator('#nerv-view article', {hasText: 'CASE-18'}).count(), 0, 'viewer must not see secure cases');
+    assert.equal(await viewer.locator('nav md-list-item', {hasText: '결정 수신함'}).count(), 0);
+    await viewer.locator('#nerv-view md-outlined-card').first().waitFor();
+    assert.equal(await viewer.locator('#nerv-view md-outlined-card', {hasText: 'CASE-18'}).count(), 0, 'viewer must not see secure cases');
     await viewer.setViewportSize({width: 375, height: 760});
     assert(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await viewer.locator('#logout').click();

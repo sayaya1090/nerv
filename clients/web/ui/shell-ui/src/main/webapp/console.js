@@ -205,7 +205,7 @@
   }
   function tagSharedCaseFocus(attr, caseId) {
     if (!caseId) return;
-    for (const el of $("nerv-view").querySelectorAll("article[" + attr + "], .kcard[" + attr + "]")) {
+    for (const el of $("nerv-view").querySelectorAll("md-outlined-card[" + attr + "], .kcard[" + attr + "]")) {
       if (el.getAttribute(attr) === caseId) {
         el.style.viewTransitionName = "nerv-case-focus";
         break;

@@ -101,8 +101,7 @@ public class Cases implements EntryPoint {
         HTMLElement crumb = add(root(), "nav", "");
         crumb.className = "depth-crumb";
         crumb.setAttribute("aria-label", Labels.t("cases.s011", "계층 경로"));
-        HTMLElement backBtn = add(crumb, "button", Labels.t("cases.s012", "← 전체 케이스 상황판"));
-        backBtn.setAttribute("type", "button");
+        HTMLElement backBtn = add(crumb, "md-text-button", Labels.t("cases.s012", "← 전체 케이스 상황판"));
         backBtn.className = "crumb-back";
         backBtn.addEventListener("click", evt -> Host.go("/cases"));
         add(crumb, "span", "›").className = "crumb-sep";
