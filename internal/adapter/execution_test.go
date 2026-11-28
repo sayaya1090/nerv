@@ -169,12 +169,13 @@ echo "fake-codex 1.0.0"
 	}
 
 	del := delegate.NewCLIDelegate(delegate.Config{
-		Harness:         "codex",
-		BinaryOverride:  scriptPath,
-		Zone:            zone.Secure,
-		Endpoint:        zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434", ApprovedForSecure: true},
-		PassEnvPrefixes: []string{"NERV_FAKE_"},
-		InterruptGrace:  80 * time.Millisecond,
+		Harness:          "codex",
+		BinaryOverride:   scriptPath,
+		Zone:             zone.Secure,
+		Endpoint:         zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434", ApprovedForSecure: true},
+		DisableOSSandbox: true, // isolate post-run TreeHash check from kernel-level Seatbelt write block tested below
+		PassEnvPrefixes:  []string{"NERV_FAKE_"},
+		InterruptGrace:   80 * time.Millisecond,
 	})
 
 	// 0. Host API keys/secrets MUST be scrubbed from Delegate subprocess environment, and Open Execute without projection must fail closed.
@@ -209,14 +210,13 @@ echo "fake-codex 1.0.0"
 		t.Fatalf("expected ErrConsultMutatedTree when Consult mutates workdir, got %v", err)
 	}
 
-	// 1b. OS-level sandbox (`sandbox-exec` on macOS) blocks rogue file writes at kernel level during Consult.
+	// 1b. Default-ON OS-level sandbox (`sandbox-exec` on macOS, DisableOSSandbox == false) blocks rogue file writes at kernel level during Consult.
 	if _, sbErr := exec.LookPath("sandbox-exec"); sbErr == nil {
 		sandboxedDel := delegate.NewCLIDelegate(delegate.Config{
 			Harness:         "codex",
 			BinaryOverride:  scriptPath,
 			Zone:            zone.Secure,
 			Endpoint:        zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434", ApprovedForSecure: true},
-			EnableOSSandbox: true,
 			PassEnvPrefixes: []string{"NERV_FAKE_"},
 			InterruptGrace:  80 * time.Millisecond,
 		})

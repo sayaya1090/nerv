@@ -92,6 +92,7 @@ type Seat struct {
 	Zone              zone.Zone    `json:"zone"`
 	EndpointProfile   string       `json:"endpoint_profile"`
 	Delegate          string       `json:"delegate"`
+	Model             string       `json:"model,omitempty"`
 	ToolPresets       []ToolPreset `json:"tool_presets,omitempty"`
 	AllowedNamespaces []string     `json:"allowed_namespaces"`
 }

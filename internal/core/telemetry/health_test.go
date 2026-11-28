@@ -51,4 +51,20 @@ func TestClassifyDelegateErrorsAndFailoverCandidates(t *testing.T) {
 	if !slices.Equal(cands, want) {
 		t.Fatalf("expected failover candidates %v, got %v", want, cands)
 	}
+
+	// 6. 3-axis SuggestRecoveryPlan proposes model switch, zone-safe provider switch, and harness switch (blocking unapproved open endpoints).
+	eps := []zone.EndpointProfile{
+		{Name: "anthropic-corp", Zone: zone.Secure, ApprovedForSecure: true, FallbackModel: "claude-sonnet-4-6"},
+		{Name: "vpc-bedrock", Zone: zone.Secure, ApprovedForSecure: true},
+		{Name: "public-open", Zone: zone.Open, ApprovedForSecure: false},
+	}
+	plan := telemetry.SuggestRecoveryPlan(zone.Secure, "claude", "anthropic-corp", "claude-opus-4-6", eps, fleet)
+	if len(plan) < 3 || plan[0].Axis != telemetry.AxisSwitchModel || plan[1].Axis != telemetry.AxisSwitchEndpoint || plan[1].Endpoint != "vpc-bedrock" {
+		t.Fatalf("unexpected 3-axis recovery plan: %+v", plan)
+	}
+	for _, act := range plan {
+		if act.Endpoint == "public-open" {
+			t.Fatal("unapproved open endpoint leaked into secure recovery plan")
+		}
+	}
 }

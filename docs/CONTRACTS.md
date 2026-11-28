@@ -38,7 +38,7 @@
 |---|---|---|
 | **직군·숙련도·가용성** | `seat.proposed` | 해당 구역 원장 (`proposal_id`, `decision_id`, `seat_id`, `archetype_id`, `case_id`) |
 | | `seat.provisioned` | 해당 구역 원장 (`seat_id`, `archetype_id`, `endpoint_profile`, `allowed_namespaces[]`, `tool_presets[]`) |
-| | `seat.delegate_switched` | 해당 구역 원장 (`seat_id`, `prev_delegate`, `new_delegate`, `reason`, `decision_id` — `Role Dossier` 무손실 승계) |
+| | `seat.delegate_switched` | 해당 구역 원장 (`seat_id`, `prev_delegate`, `new_delegate`, `prev_endpoint`, `new_endpoint`, `prev_model`, `new_model`, `reason`, `decision_id` — 3축 전환 시 `Role Dossier` 무손실 승계) |
 | | `seat.retired` | 해당 구역 원장 (`seat_id`, `reason`) |
 | | `delegate.status_changed` | 해당 구역 원장 (`delegate`, `model_family`, `zone`, `state`, `quota`, `active_case_id`, `recovery_hint`) |
 | | `reflection.recorded` | 해당 Seat 구역 원장 (`seat_id`, `case_id`, `source_zone`, `declassified_from`, `episode`) — *상위 구역 출처 텍스트는 반출 영수증 없이는 적재 불가* |
@@ -686,17 +686,17 @@
     "planned_window": "2026-12-03T02:00:00+09:00",
     "candidate_sha": "a106755fe02d84cb32fec146c841e41a8f85ae5f",
     "rollback_ref": "v1.3.2",
-    "deploy_decision_id": "dec_20261202_010",
-    "approved": false
+    "deploy_case_id": "CASE-18",
+    "deploy_decision_id": "dec_20261202_010"
   }
 }
 ```
 
 ---
 
-## 8. 에이전트 가용성·쿼터 상태 및 페일오버 스키마 (`telemetry`)
+## 8. 에이전트 가용성·쿼터 상태 및 3축 페일오버 스키마 (`telemetry`)
 
-하네스(`magi`, `agy`, `claude`, `codex`)별 실시간 가용 상태(`healthy`, `degraded`, `quota_exhausted`, `rate_limited`, `auth_expired`, `unreachable`, `offline`), 잔여 쿼터 비율(`remaining_pct`), 리셋 예정 시각(`reset_at`)을 정본 스키마로 관리합니다. 잔여 쿼터가 `15%` 이하이면 `degraded` 사전 경보로 전환되고, `0%` 또는 하드 쿼터 오류 감지 시 무의미한 동일 하네스 재시도를 즉시 중단한 뒤 `delegate_failover` 결정 카드를 상정합니다.
+하네스(`magi`, `agy`, `claude`, `codex`)·프로바이더(`endpoint`)·모델(`model`) 조합별 실시간 가용 상태(`healthy`, `degraded`, `quota_exhausted`, `rate_limited`, `auth_expired`, `unreachable`, `offline`), 잔여 쿼터 비율(`remaining_pct`), 리셋 예정 시각(`reset_at`)을 정본 스키마로 관리합니다. 잔여 쿼터가 `15%` 이하이면 `degraded` 사전 경보로 전환되고, `0%` 또는 하드 쿼터·인증·게이트웨이 오류 감지 시 무의미한 동일 조합 재시도를 즉시 단락한 뒤 충격이 가장 작은 순서(**① 모델 교체 `switch_model` → ② 프로바이더/엔드포인트 교체 `switch_endpoint` → ③ 하네스 교체 `switch_delegate`**)로 `delegate_failover` 결정 카드를 상정합니다.
 
 ```json
 {

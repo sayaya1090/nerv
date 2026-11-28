@@ -27,6 +27,8 @@ type EndpointProfile struct {
 	Zone              Zone   `json:"zone"`
 	BaseURL           string `json:"base_url"`
 	ApprovedForSecure bool   `json:"approved_for_secure"`
+	AuthEnv           string `json:"auth_env,omitempty"`       // operator-configured env var holding endpoint token
+	FallbackModel     string `json:"fallback_model,omitempty"` // optional fallback model on this endpoint
 }
 
 const (

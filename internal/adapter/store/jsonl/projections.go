@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -21,22 +22,47 @@ var (
 	_ port.DossierStore  = (*Store)(nil)
 )
 
-// Publish writes the physical deliverable file under <root>/hub/<origin_zone>/<uri>/v<N>/ (when Content is provided)
-// and appends an artifact.published fact to the artifact's origin_zone global ledger.
+var ErrInvalidArtifactURI = errors.New("invalid or unsafe artifact_uri")
+
+// canonicalArtifactURIRe enforces `<domain>/<segment>[/<segment>...]`, rejecting leading slashes,
+// `..` traversal segments, backslashes, or single-segment names.
+var canonicalArtifactURIRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)+$`)
+
+// ValidateArtifactURI ensures uri cannot traverse outside `<root>/hub/<zone>/`.
+func ValidateArtifactURI(uri string) error {
+	if strings.Contains(uri, "..") || !canonicalArtifactURIRe.MatchString(uri) {
+		return fmt.Errorf("%w: %q", ErrInvalidArtifactURI, uri)
+	}
+	return nil
+}
+
+// Publish validates rec.ArtifactURI, enforces strict `<root>/hub/<origin_zone>/` path containment,
+// writes the physical deliverable file when Content is provided, and appends artifact.published.
 func (s *Store) Publish(ctx context.Context, rec port.ArtifactRecord) error {
 	if !rec.OriginZone.Valid() {
 		return zone.ErrInvalidZone
 	}
+	if err := ValidateArtifactURI(rec.ArtifactURI); err != nil {
+		return err
+	}
 	if rec.Version <= 0 {
-		rec.Version = 1
+		nextV, err := s.NextVersion(ctx, rec.OriginZone, rec.ArtifactURI)
+		if err != nil {
+			return err
+		}
+		rec.Version = nextV
 	}
 	if rec.Content != "" {
 		ext := "deliverable.md"
 		if strings.Contains(rec.Kind, "json") {
 			ext = "output.json"
 		}
+		zoneRoot := filepath.Clean(filepath.Join(s.root, "hub", string(rec.OriginZone)))
 		rel := filepath.Join("hub", string(rec.OriginZone), filepath.FromSlash(rec.ArtifactURI), fmt.Sprintf("v%d", rec.Version), ext)
-		full := filepath.Join(s.root, rel)
+		full := filepath.Clean(filepath.Join(s.root, rel))
+		if !strings.HasPrefix(full, zoneRoot+string(filepath.Separator)) {
+			return fmt.Errorf("%w: resolved path %q escapes zone hub root", ErrInvalidArtifactURI, full)
+		}
 		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
 			return err
 		}
@@ -63,8 +89,26 @@ func (s *Store) Publish(ctx context.Context, rec port.ArtifactRecord) error {
 	return err
 }
 
+// NextVersion computes max(existing version) + 1 for artifactURI in targetZone so artifacts stay immutable.
+func (s *Store) NextVersion(ctx context.Context, targetZone zone.Zone, artifactURI string) (int, error) {
+	evs, err := s.ReadGlobal(ctx, zone.Secure, targetZone, 0)
+	if err != nil {
+		return 0, err
+	}
+	maxVer := 0
+	for _, ev := range evs {
+		if ev.Type == ledger.ArtifactPublished {
+			var rec port.ArtifactRecord
+			if json.Unmarshal(ev.Data, &rec) == nil && rec.ArtifactURI == artifactURI && rec.Version > maxVer {
+				maxVer = rec.Version
+			}
+		}
+	}
+	return maxVer + 1, nil
+}
+
 // ListVisible returns all canonical artifacts visible to readerZone:
-//   - readerZone == Open: reads ONLY ledger/open/global.jsonl (physical isolation; secure ledger is never opened).
+//   - readerZone == Open: reads ONLY ledger/open/global.jsonl.
 //   - readerZone == Secure: reads both ledger/secure/global.jsonl and ledger/open/global.jsonl.
 func (s *Store) ListVisible(ctx context.Context, readerZone zone.Zone) ([]port.ArtifactRecord, error) {
 	if !readerZone.Valid() {
@@ -110,8 +154,7 @@ func (s *Store) ListVisible(ctx context.Context, readerZone zone.Zone) ([]port.A
 	return out, nil
 }
 
-// Lookup finds a specific versioned artifact (e.g. "market/competitor-pricing@v2" or
-// "specs/team-plan-features@v1.public") visible to readerZone.
+// Lookup finds a specific versioned artifact visible to readerZone.
 func (s *Store) Lookup(ctx context.Context, readerZone zone.Zone, uriWithVersion string) (port.ArtifactRecord, bool, error) {
 	list, err := s.ListVisible(ctx, readerZone)
 	if err != nil {
@@ -128,7 +171,6 @@ func (s *Store) Lookup(ctx context.Context, readerZone zone.Zone, uriWithVersion
 }
 
 // ReadContent resolves a visible canonical artifact and returns its stored bytes from <root>/<rec.Path>.
-// Zone isolation is enforced via Lookup(readerZone), so open readers can NEVER access secure artifact files.
 func (s *Store) ReadContent(ctx context.Context, readerZone zone.Zone, uriWithVersion string) ([]byte, port.ArtifactRecord, error) {
 	rec, found, err := s.Lookup(ctx, readerZone, uriWithVersion)
 	if err != nil {
@@ -144,7 +186,11 @@ func (s *Store) ReadContent(ctx context.Context, readerZone zone.Zone, uriWithVe
 	if filepath.IsAbs(cleanRel) || strings.HasPrefix(cleanRel, "..") {
 		return nil, port.ArtifactRecord{}, fmt.Errorf("unsafe stored artifact path %q", rec.Path)
 	}
-	full := filepath.Join(s.root, cleanRel)
+	rootClean := filepath.Clean(s.root)
+	full := filepath.Clean(filepath.Join(rootClean, cleanRel))
+	if !strings.HasPrefix(full, rootClean+string(filepath.Separator)) {
+		return nil, port.ArtifactRecord{}, fmt.Errorf("unsafe stored artifact path %q", rec.Path)
+	}
 	data, err := os.ReadFile(full)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

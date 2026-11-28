@@ -1,13 +1,14 @@
 package telemetry
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
-// HealthState represents the live operational availability of a native Delegate harness + Endpoint.
+// HealthState represents the live operational availability of a native Delegate harness + Endpoint + Model.
 type HealthState string
 
 const (
@@ -20,7 +21,6 @@ const (
 	StateOffline        HealthState = "offline"         // CLI binary not installed
 )
 
-// Valid reports whether s is a canonical HealthState.
 func (s HealthState) Valid() bool {
 	switch s {
 	case StateHealthy, StateDegraded, StateQuotaExhausted,
@@ -31,7 +31,6 @@ func (s HealthState) Valid() bool {
 	}
 }
 
-// CanAcceptNewWork reports whether a delegate in state s can start new tasks.
 func (s HealthState) CanAcceptNewWork() bool {
 	return s == StateHealthy || s == StateDegraded
 }
@@ -46,10 +45,11 @@ type QuotaWindow struct {
 	ResetAt      string  `json:"reset_at,omitempty"` // RFC3339 or HH:MM reset time reported by provider
 }
 
-// DelegateStatus tracks the live operational state of a (Delegate, Endpoint, Zone) runtime binding.
+// DelegateStatus tracks the live operational state of a (Zone, Delegate, Endpoint, Model) runtime binding.
 type DelegateStatus struct {
 	Delegate            string      `json:"delegate"`
 	ModelFamily         string      `json:"model_family"`
+	Model               string      `json:"model,omitempty"`
 	Zone                zone.Zone   `json:"zone"`
 	Endpoint            string      `json:"endpoint"`
 	State               HealthState `json:"state"`
@@ -63,11 +63,8 @@ type DelegateStatus struct {
 	UpdatedAt           string      `json:"updated_at"`
 }
 
-// LowQuotaWarningPct triggers StateDegraded early warning before hard exhaustion hits.
 const LowQuotaWarningPct = 15.0
 
-// ApplyQuotaHeadroom transitions a healthy delegate into StateDegraded when remaining quota <= 15%,
-// or into StateQuotaExhausted when remaining quota reaches 0%.
 func (ds *DelegateStatus) ApplyQuotaHeadroom() {
 	if ds.Quota.RemainingPct < 0 {
 		return
@@ -75,32 +72,29 @@ func (ds *DelegateStatus) ApplyQuotaHeadroom() {
 	if ds.Quota.RemainingPct == 0 {
 		ds.State = StateQuotaExhausted
 		if ds.RecoveryHint == "" {
-			ds.RecoveryHint = "쿼터 리셋 대기 또는 대체 하네스(Seat switch)로 페일오버 권장"
+			ds.RecoveryHint = "쿼터 소진 — 모델 교체(switch_model), 프로바이더 교체(switch_endpoint), 또는 대체 하네스 전환 권장"
 		}
 		return
 	}
 	if ds.Quota.RemainingPct <= LowQuotaWarningPct && ds.State == StateHealthy {
 		ds.State = StateDegraded
 		if ds.RecoveryHint == "" {
-			ds.RecoveryHint = "잔여 쿼터 15% 이하 — 장시간 태스크 배정 전 예비 대의원 확인 권장"
+			ds.RecoveryHint = "잔여 쿼터 15% 이하 — 장시간 태스크 배정 전 예비 모델/프로바이더 확인 권장"
 		}
 	}
 }
 
-// FailureClassification categorizes a CLI/API failure output into a HealthState, whether retrying
-// on the SAME delegate makes sense, and an operator-friendly Korean recovery hint.
 type FailureClassification struct {
 	State                 HealthState
 	RetryableSameDelegate bool
 	RecoveryHint          string
 }
 
-// ClassifyDelegateError inspects stderr/stdout failure messages from magi, agy, claude, or codex
-// so NERV never wastes retries on hard quota exhaustion or expired credentials.
+// ClassifyDelegateError inspects stderr/stdout failure messages so NERV never wastes retries
+// on hard quota exhaustion or expired credentials.
 func ClassifyDelegateError(errText string) FailureClassification {
 	lower := strings.ToLower(errText)
 
-	// 1. Hard quota / billing / usage-cap exhaustion -> DO NOT retry on the same delegate!
 	for _, kw := range []string{
 		"hit your limit",
 		"usage limit",
@@ -115,12 +109,11 @@ func ClassifyDelegateError(errText string) FailureClassification {
 			return FailureClassification{
 				State:                 StateQuotaExhausted,
 				RetryableSameDelegate: false,
-				RecoveryHint:          "쿼터 소진 감지 — 동일 에이전트 재시도를 중단하고 대체 하네스로 전환하거나 리셋 시각까지 대기하십시오",
+				RecoveryHint:          "쿼터 소진 감지 — 동일 구성 재시도를 중단하고 ① 모델 교체, ② 프로바이더(엔드포인트) 교체, 또는 ③ 대체 하네스 전환을 선택하십시오",
 			}
 		}
 	}
 
-	// 2. Authentication / expired session -> DO NOT retry without operator re-login.
 	for _, kw := range []string{
 		"401",
 		"unauthorized",
@@ -134,12 +127,11 @@ func ClassifyDelegateError(errText string) FailureClassification {
 			return FailureClassification{
 				State:                 StateAuthExpired,
 				RetryableSameDelegate: false,
-				RecoveryHint:          "인증 만료 감지 — 해당 하네스 재로그인(claude auth / codex login / agy) 또는 타 대의원 전환이 필요합니다",
+				RecoveryHint:          "인증 만료 감지 — 다른 인가 프로바이더(엔드포인트)로 전환하거나 하네스 재로그인이 필요합니다",
 			}
 		}
 	}
 
-	// 3. Transient burst rate limit (429 / RESOURCE_EXHAUSTED without hard quota exhaustion) -> short backoff retryable.
 	for _, kw := range []string{
 		"429",
 		"rate_limit",
@@ -152,12 +144,11 @@ func ClassifyDelegateError(errText string) FailureClassification {
 			return FailureClassification{
 				State:                 StateRateLimited,
 				RetryableSameDelegate: true,
-				RecoveryHint:          "단기 호출 제한(429) — 백오프 대기 후 재시도하거나 여유 대의원으로 분산하십시오",
+				RecoveryHint:          "단기 호출 제한(429) — 백오프 대기 또는 경량 모델/타 프로바이더로 전환하십시오",
 			}
 		}
 	}
 
-	// 4. Endpoint / local model daemon unreachable -> DO NOT spin retries blindly.
 	for _, kw := range []string{
 		"connection refused",
 		"no such host",
@@ -169,7 +160,7 @@ func ClassifyDelegateError(errText string) FailureClassification {
 			return FailureClassification{
 				State:                 StateUnreachable,
 				RetryableSameDelegate: false,
-				RecoveryHint:          "모델 엔드포인트 연결 불가 — 로컬 서버(Ollama/vLLM) 또는 사내 게이트웨이 상태를 확인하십시오",
+				RecoveryHint:          "모델 엔드포인트 연결 불가 — 예비 프로바이더(엔드포인트)로 전환하거나 게이트웨이를 점검하십시오",
 			}
 		}
 	}
@@ -181,8 +172,26 @@ func ClassifyDelegateError(errText string) FailureClassification {
 	}
 }
 
-// SuggestFailoverDelegates returns healthy/degraded alternate delegates in the same security Zone,
-// ordered with healthy (>15% quota) delegates first.
+// RecoveryAxis distinguishes the 3 ways an operator can recover from quota/provider/agent issues.
+type RecoveryAxis string
+
+const (
+	AxisSwitchModel    RecoveryAxis = "switch_model"    // keep harness & provider, switch model tier
+	AxisSwitchEndpoint RecoveryAxis = "switch_endpoint" // keep harness, switch provider/endpoint profile
+	AxisSwitchDelegate RecoveryAxis = "switch_delegate" // switch to another healthy CLI harness
+)
+
+// RecoveryAction describes one concrete, zone-safe failover choice presented to the manager.
+type RecoveryAction struct {
+	OptionID string       `json:"option_id"`
+	Axis     RecoveryAxis `json:"axis"`
+	Delegate string       `json:"delegate"`
+	Endpoint string       `json:"endpoint,omitempty"`
+	Model    string       `json:"model,omitempty"`
+	Label    string       `json:"label"`
+}
+
+// SuggestFailoverDelegates returns healthy/degraded alternate delegates in the same security Zone.
 func SuggestFailoverDelegates(failedDelegate string, targetZone zone.Zone, fleet []DelegateStatus) []string {
 	var healthy, degraded []string
 	seen := make(map[string]bool)
@@ -202,4 +211,65 @@ func SuggestFailoverDelegates(failedDelegate string, targetZone zone.Zone, fleet
 	slices.Sort(healthy)
 	slices.Sort(degraded)
 	return append(healthy, degraded...)
+}
+
+// SuggestRecoveryPlan builds a 3-axis recovery menu ordered from least disruptive to broadest:
+//  1. Model switch on the same harness/endpoint (when fallbackModel != "" and differs from currentModel)
+//  2. Provider/Endpoint switch on the same harness (zone-approved alternate EndpointProfiles)
+//  3. Alternate healthy CLI Delegate harness in the same Zone
+func SuggestRecoveryPlan(
+	targetZone zone.Zone,
+	currentDelegate, currentEndpoint, currentModel string,
+	endpoints []zone.EndpointProfile,
+	fleet []DelegateStatus,
+) []RecoveryAction {
+	var actions []RecoveryAction
+
+	// 1. Model switch on current endpoint if fallback_model is configured and different.
+	for _, ep := range endpoints {
+		if ep.Name == currentEndpoint && ep.FallbackModel != "" && ep.FallbackModel != currentModel {
+			actions = append(actions, RecoveryAction{
+				OptionID: "switch_model:" + ep.FallbackModel,
+				Axis:     AxisSwitchModel,
+				Delegate: currentDelegate,
+				Endpoint: currentEndpoint,
+				Model:    ep.FallbackModel,
+				Label:    fmt.Sprintf("모델 교체: '%s' 유지, 모델을 '%s'로 전환", currentDelegate, ep.FallbackModel),
+			})
+		}
+	}
+
+	// 2. Provider/Endpoint switch on current delegate (strictly enforcing Zone seat-binding rules!).
+	sortedEPs := slices.Clone(endpoints)
+	slices.SortFunc(sortedEPs, func(a, b zone.EndpointProfile) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+	for _, ep := range sortedEPs {
+		if ep.Name == currentEndpoint {
+			continue
+		}
+		if zone.ValidateSeatBinding(targetZone, ep) != nil {
+			continue
+		}
+		actions = append(actions, RecoveryAction{
+			OptionID: "switch_endpoint:" + ep.Name,
+			Axis:     AxisSwitchEndpoint,
+			Delegate: currentDelegate,
+			Endpoint: ep.Name,
+			Model:    currentModel,
+			Label:    fmt.Sprintf("프로바이더 교체: '%s' 유지, 엔드포인트를 '%s'로 전환", currentDelegate, ep.Name),
+		})
+	}
+
+	// 3. Delegate harness switch in the same Zone.
+	for _, cand := range SuggestFailoverDelegates(currentDelegate, targetZone, fleet) {
+		actions = append(actions, RecoveryAction{
+			OptionID: "failover_" + cand,
+			Axis:     AxisSwitchDelegate,
+			Delegate: cand,
+			Endpoint: currentEndpoint,
+			Label:    fmt.Sprintf("하네스 교체: 실행기를 '%s'로 전환", cand),
+		})
+	}
+	return actions
 }

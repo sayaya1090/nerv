@@ -32,14 +32,17 @@ var (
 )
 
 // Config configures a native CLI harness adapter (magi, agy, claude, codex).
+// OS sandboxing is ENABLED BY DEFAULT (`DisableOSSandbox == false`, fail-closed).
 type Config struct {
 	Harness             string               // "magi" | "agy" | "claude" | "codex"
 	BinaryOverride      string               // optional explicit executable path (used in tests or custom installs)
+	Model               string               // optional model identifier passed via --model / -model
 	ModelFamilyOverride string               // optional model family override
 	Zone                zone.Zone            // bound security Zone validated during Probe & applied to env/sandbox
 	Endpoint            zone.EndpointProfile // bound EndpointProfile validated during Probe & applied to env/sandbox
-	EnableOSSandbox     bool                 // wrap child processes in OS Seatbelt (sandbox-exec) or Linux bwrap
-	PassEnvPrefixes     []string             // optional safe env prefixes forwarded in addition to baseSafeEnvKeys
+	DisableOSSandbox    bool                 // opt-out flag; false (default) enforces OS Seatbelt / bwrap sandboxing!
+	DeniedReadPaths     []string             // sensitive directories blocked at OS kernel level (e.g. repoRoot & secure ledger for open Zone)
+	PassEnvPrefixes     []string             // optional non-secret env prefixes forwarded to child
 	InterruptGrace      time.Duration        // grace period between SIGTERM and SIGKILL (default 5s)
 }
 
@@ -48,16 +51,15 @@ type activeProc struct {
 	done chan struct{}
 }
 
-// CLIDelegate implements port.DelegateAdapter over native OS processes with environment scrubbing,
-// optional OS sandboxing (`sandbox-exec` / `bwrap`), process-group signal isolation (`Setpgid: true`),
-// and full SHA-256 tree-hash integrity checks (including `.git`).
+// CLIDelegate implements port.DelegateAdapter with default-on OS sandboxing, loopback egress proxying
+// for remote secure endpoints, isolated per-run HOME, environment scrubbing, and full tree-hash checks.
 type CLIDelegate struct {
 	cfg   Config
 	mu    sync.Mutex
 	procs map[string]*activeProc
 }
 
-// NewCLIDelegate constructs a DelegateAdapter for one of the 4 supported harnesses.
+// NewCLIDelegate constructs a DelegateAdapter with OS sandboxing enabled by default.
 func NewCLIDelegate(cfg Config) *CLIDelegate {
 	if cfg.InterruptGrace <= 0 {
 		cfg.InterruptGrace = 5 * time.Second
@@ -106,12 +108,15 @@ func (d *CLIDelegate) Probe(ctx context.Context) (port.ProbeResult, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
+	tmpHome, _ := os.MkdirTemp("", "nerv-probe-home-*")
+	defer os.RemoveAll(tmpHome)
+
 	verFlag := "--version"
 	if d.cfg.Harness == "magi" {
 		verFlag = "-version"
 	}
 	cmd := exec.CommandContext(probeCtx, binPath, verFlag)
-	cmd.Env = BuildSanitizedEnv(os.Environ(), d.cfg.Zone, d.cfg.Endpoint, d.cfg.PassEnvPrefixes)
+	cmd.Env = BuildSanitizedEnv(os.Environ(), tmpHome, d.cfg.Zone, d.cfg.Endpoint, "", d.cfg.PassEnvPrefixes)
 	out, err := cmd.CombinedOutput()
 	if err != nil && d.cfg.Harness == "magi" {
 		cmd2 := exec.CommandContext(probeCtx, binPath, "--version")
@@ -130,7 +135,7 @@ func (d *CLIDelegate) Probe(ctx context.Context) (port.ProbeResult, error) {
 // Consult runs a strictly read-only turn and verifies via SHA-256 tree hashing (including .git)
 // that zero bytes changed in Workdir.
 func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
-	argv, err := BuildConsultArgs(d.cfg.Harness, req.Workdir, req.JSONSchema)
+	argv, err := BuildConsultArgsWithModel(d.cfg.Harness, req.Workdir, req.JSONSchema, d.cfg.Model)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -154,7 +159,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if req.Zone == zone.Open && req.ProjectedSpec == nil {
 		return port.RunOutput{}, ErrMissingOpenProjection
 	}
-	argv, err := BuildExecuteArgs(d.cfg.Harness, req.CellPath, req.MaxCostUSD, req.Task.Budget.MaxMinutes)
+	argv, err := BuildExecuteArgsWithModel(d.cfg.Harness, req.CellPath, req.MaxCostUSD, req.Task.Budget.MaxMinutes, d.cfg.Model)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -172,7 +177,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.
 func (d *CLIDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.RunOutput, error) {
-	argv, err := BuildVerifyArgs(d.cfg.Harness, req.VerifyCellPath, req.SchemaPath)
+	argv, err := BuildConsultArgsWithModel(d.cfg.Harness, req.VerifyCellPath, req.SchemaPath, d.cfg.Model)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -200,7 +205,7 @@ func (d *CLIDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.
 }
 
 // Interrupt terminates the process group (-pgid) associated with runID via SIGTERM, escalating
-// to SIGKILL if the process group does not exit within InterruptGrace (ARCHITECTURE.md §6).
+// to SIGKILL if the process group does not exit within InterruptGrace.
 func (d *CLIDelegate) Interrupt(ctx context.Context, runID string) error {
 	d.mu.Lock()
 	ap, ok := d.procs[runID]
@@ -250,10 +255,35 @@ func (d *CLIDelegate) runProcess(
 		effectiveZone = reqZone
 	}
 
+	// Create an isolated disposable HOME per run so CLI state writes never touch host ~ or Workdir.
+	sandboxHome, err := os.MkdirTemp("", "nerv-home-*")
+	if err != nil {
+		return port.RunOutput{}, err
+	}
+	defer os.RemoveAll(sandboxHome)
+
+	// For secure-zone remote endpoints, front them with a loopback proxy so Seatbelt blocks ALL internet egress.
+	allowedLocalURL := d.cfg.Endpoint.BaseURL
+	closeProxy := func() {}
+	if effectiveZone == zone.Secure && d.cfg.Endpoint.BaseURL != "" {
+		allowedLocalURL, closeProxy, err = StartEndpointEgressProxy(d.cfg.Endpoint)
+		if err != nil {
+			return port.RunOutput{}, err
+		}
+	}
+	defer closeProxy()
+
 	execBin := binPath
 	execArgv := argv
-	if d.cfg.EnableOSSandbox {
-		execBin, execArgv, err = WrapWithOSSandbox(binPath, argv, workdir, readOnly, effectiveZone, d.cfg.Endpoint)
+	if !d.cfg.DisableOSSandbox {
+		execBin, execArgv, err = WrapWithOSSandbox(binPath, argv, SandboxSpec{
+			Workdir:         workdir,
+			SandboxHome:     sandboxHome,
+			ReadOnlyWorkdir: readOnly,
+			Zone:            effectiveZone,
+			AllowedLocalURL: allowedLocalURL,
+			DeniedReadPaths: d.cfg.DeniedReadPaths,
+		})
 		if err != nil {
 			return port.RunOutput{}, err
 		}
@@ -262,7 +292,7 @@ func (d *CLIDelegate) runProcess(
 	start := time.Now()
 	cmd := exec.Command(execBin, execArgv...)
 	cmd.Dir = workdir
-	cmd.Env = BuildSanitizedEnv(os.Environ(), effectiveZone, d.cfg.Endpoint, d.cfg.PassEnvPrefixes)
+	cmd.Env = BuildSanitizedEnv(os.Environ(), sandboxHome, effectiveZone, d.cfg.Endpoint, allowedLocalURL, d.cfg.PassEnvPrefixes)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if stdinText != "" {
 		cmd.Stdin = strings.NewReader(stdinText)
@@ -336,8 +366,6 @@ func firstNonEmptyLine(s string) string {
 	return ""
 }
 
-// hashDirectoryIncludingGit hashes EVERY file and symlink under dir (including .git) so even rogue
-// `git commit` or `git tag` mutations inside a read-only Consult/Verify turn are caught.
 func hashDirectoryIncludingGit(dir string) (string, error) {
 	var rels []string
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {

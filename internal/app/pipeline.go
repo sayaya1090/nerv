@@ -27,6 +27,7 @@ var (
 	ErrEngineNotConfigured     = errors.New("execution engine ports are not configured on Service")
 	ErrDecisionNotApproved     = errors.New("task depends on a decision that is unresolved or did not select required_option")
 	ErrPactNotRatified         = errors.New("cannot execute Pact: no matching pact.ratified event recorded in case ledger")
+	ErrRatifyDecisionRequired  = errors.New("pact requires an explicit resolved pact_ratify decision_id (not eligible for Loop 1 auto)")
 	ErrInvalidExecutionState   = errors.New("cannot execute Pact: case must be in crest_review or cell_running state")
 	ErrSameModelForbidden      = errors.New("verifier model family matches producer model family under cross-model gate policy")
 	ErrTaskRetriesExhausted    = errors.New("task failed verification gate after exhausting max_retries")
@@ -229,14 +230,87 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 	return s.ResolveDecision(ctx, req.CaseID, req.DecisionID, req.ApprovalOption)
 }
 
-// RatifyPact validates p, computes its SHA-256 integrity digest, and records pact.drafted + pact.ratified
-// (with decision_id linkage) along with moving the case to CrestReview.
+// RatifyPact validates Loop 1 unattended eligibility when no decision_id is given;
+// cross-zone, decision-gated, or non-reversible Pacts MUST call RatifyPactWithDecision with a resolved pact_ratify decision!
 func (s *Service) RatifyPact(ctx context.Context, p pact.Pact, approvedBy string) (string, error) {
-	return s.RatifyPactWithDecision(ctx, p, approvedBy, "auto_loop1")
+	if !isEligibleForLoop1Auto(p) {
+		return "", fmt.Errorf("%w: pact %q has external decisions, open-zone tasks, or non-reversible changes", ErrRatifyDecisionRequired, p.PactID)
+	}
+	return s.recordRatifiedPact(ctx, p, approvedBy, "auto_loop1")
 }
 
-// RatifyPactWithDecision records pact.ratified linked to a specific manager decision_id (or "auto_loop1").
+// RequestPactRatification queues a pact_ratify DecisionItem in the Manager Decision Inbox for Loop 2 Pacts.
+func (s *Service) RequestPactRatification(ctx context.Context, p pact.Pact, decisionID string) error {
+	if !strings.HasPrefix(decisionID, "dec_") {
+		decisionID = "dec_" + decisionID
+	}
+	digest, err := pact.ComputeSHA256(p)
+	if err != nil {
+		return err
+	}
+	dec := caseflow.DecisionItem{
+		DecisionID:       decisionID,
+		RefID:            p.PactID,
+		CaseID:           p.CaseID,
+		Kind:             caseflow.KindPactRatify,
+		BlockingCase:     true,
+		Headline:         fmt.Sprintf("헌장 %s (rev %d) 비준 요청", p.PactID, p.Revision),
+		BlockingImpact:   "비준 전까지 내리막 Cell 실행 대기",
+		TriedAndEvidence: []string{fmt.Sprintf("pact_sha256: %s", digest)},
+		Options: []caseflow.DecisionOption{
+			{OptionID: "approve_pact", Label: "(권장) 헌장 비준 및 실행 승인", ExpectedOutcome: "내리막 격리 실행 시작", Risk: p.OutcomeForecast.Rollback},
+			{OptionID: "reject_pact", Label: "헌장 반려 (범위·제약 재수정)", ExpectedOutcome: "오르막 조사 복귀", Risk: "실행 지연"},
+		},
+		SystemActions:  []string{"defer", "abort_case"},
+		Recommendation: "approve_pact",
+	}
+	b, err := json.Marshal(dec)
+	if err != nil {
+		return err
+	}
+	_, err = s.store.AppendCase(ctx, p.CaseID, ledger.Event{
+		Type: ledger.DecisionRequested, CaseID: p.CaseID, Zone: p.Zone,
+		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: b,
+	})
+	return err
+}
+
+// RatifyPactWithDecision verifies that decisionID is a resolved pact_ratify DecisionItem in the Case ledger
+// before recording pact.ratified!
 func (s *Service) RatifyPactWithDecision(ctx context.Context, p pact.Pact, approvedBy, decisionID string) (string, error) {
+	if !strings.HasPrefix(decisionID, "dec_") {
+		return "", fmt.Errorf("%w: invalid decision_id %q", ErrRatifyDecisionRequired, decisionID)
+	}
+	c, err := s.LoadCase(ctx, p.CaseID)
+	if err != nil {
+		return "", err
+	}
+	dec, ok := c.Decisions[decisionID]
+	if !ok || dec.Kind != caseflow.KindPactRatify || !dec.Resolved || dec.SelectedOption == "" || dec.SelectedOption == "abort_case" || strings.HasPrefix(dec.SelectedOption, "reject") {
+		return "", fmt.Errorf("%w: decision %q is not a resolved pact_ratify approval", ErrRatifyDecisionRequired, decisionID)
+	}
+	return s.recordRatifiedPact(ctx, p, approvedBy, decisionID)
+}
+
+func isEligibleForLoop1Auto(p pact.Pact) bool {
+	if p.Zone != zone.Secure || len(p.Decisions) > 0 {
+		return false
+	}
+	if p.OutcomeForecast.Rollback != "instant_git_revert" {
+		return false
+	}
+	if p.OutcomeForecast.Compatibility != "backward_compatible" && p.OutcomeForecast.Compatibility != "internal" {
+		return false
+	}
+	for _, t := range p.Tasks {
+		if t.Zone != zone.Secure {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) recordRatifiedPact(ctx context.Context, p pact.Pact, approvedBy, decisionID string) (string, error) {
 	seats, err := s.ListSeats(ctx, zone.Secure)
 	if err != nil {
 		return "", err
@@ -450,7 +524,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				if ds.Delegate == activeDelegateName && ds.Zone == task.Zone && !ds.State.CanAcceptNewWork() && ds.State != telemetry.StateRateLimited {
 					tCopy := task
 					tCopy.Delegate = activeDelegateName
-					return ExecuteSummary{}, s.escalateDelegateFailover(ctx, p, tCopy, prodDel.ModelFamily(), telemetry.FailureClassification{
+					return ExecuteSummary{}, s.escalateDelegateFailover(ctx, p, tCopy, seat.EndpointProfile, seat.Model, prodDel.ModelFamily(), telemetry.FailureClassification{
 						State:                 ds.State,
 						RetryableSameDelegate: false,
 						RecoveryHint:          ds.RecoveryHint,
@@ -509,6 +583,16 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			runID := fmt.Sprintf("%s-%s-try%d", p.CaseID, task.TaskID, attempt)
 			var runOut port.RunOutput
 			if task.Mode == pact.ModeConsultExtractOnly {
+				consultSchema := extractSchemaPath
+				for _, vc := range task.VerifyCmds {
+					if relS, ok := vc.Args["schema"].(string); ok && strings.TrimSpace(relS) != "" {
+						cand := filepath.Join(workCell.Path, filepath.FromSlash(relS))
+						if _, stErr := os.Stat(cand); stErr == nil {
+							consultSchema = cand
+							break
+						}
+					}
+				}
 				prompt := fmt.Sprintf("Task %s (%s)\nInputs: %s\nAnswerAs: %s\nNonGoals: %s",
 					task.TaskID, task.Seat, strings.Join(stagedInputSummary, ", "),
 					task.Handoff.AnswerAs, strings.Join(task.NonGoals, "; "))
@@ -517,7 +601,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 					Workdir:    workCell.Path,
 					Zone:       task.Zone,
 					Prompt:     prompt,
-					JSONSchema: extractSchemaPath,
+					JSONSchema: consultSchema,
 				})
 				if err == nil && len(task.LocalOutputs) > 0 {
 					outFile := filepath.Join(workCell.Path, filepath.FromSlash(task.LocalOutputs[0]))
@@ -547,11 +631,11 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			}
 			if err != nil {
 				_ = s.cells.Cleanup(ctx, workCell)
-				// Classify error: if quota_exhausted, auth_expired, or unreachable, DO NOT burn retries —
-				// immediately record delegate status and escalate a delegate_failover decision card!
 				cls := telemetry.ClassifyDelegateError(err.Error())
 				if !cls.RetryableSameDelegate {
-					return ExecuteSummary{}, s.escalateDelegateFailover(ctx, p, task, prodDel.ModelFamily(), cls, err.Error())
+					tCopy := task
+					tCopy.Delegate = activeDelegateName
+					return ExecuteSummary{}, s.escalateDelegateFailover(ctx, p, tCopy, seat.EndpointProfile, seat.Model, prodDel.ModelFamily(), cls, err.Error())
 				}
 				return ExecuteSummary{}, err
 			}
@@ -834,6 +918,18 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 	var finalMergeSHA string
 	if candidateMergeSHA != "" && candidateMergeSHA != integBaseSHA {
 		if err := s.cells.AdvanceBranch(ctx, opts.TargetBranch, candidateMergeSHA); err != nil {
+			// Compensating events: mark published artifacts stale if target branch failed to advance!
+			for _, rec := range pendingPublishes {
+				staleBytes, _ := json.Marshal(map[string]any{
+					"artifact_uri":         rec.ArtifactURI,
+					"version":              rec.Version,
+					"updated_upstream_uri": "branch_advance_failed:" + opts.TargetBranch,
+				})
+				_, _ = s.store.AppendGlobal(ctx, rec.OriginZone, ledger.Event{
+					Type: ledger.ArtifactStaleMarked, CaseID: p.CaseID, Zone: rec.OriginZone,
+					Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: staleBytes,
+				})
+			}
 			return ExecuteSummary{}, err
 		}
 		finalMergeSHA = candidateMergeSHA
@@ -925,13 +1021,11 @@ func combineLineage(
 	var out []string
 	out = append(out, hubInputs...)
 	for _, loc := range localInputs {
-		// If the local input was cleared via strict_extract, record `untainted_local:<path>`;
-		// otherwise propagate its upstream tainted hub lineage so multi-hop taint tracking stays intact!
+		// Propagate only canonical upstream Hub URIs (`domain/name@vN`) when the local input was NOT
+		// cleared by strict_extract, keeping `derived_from` strictly canonical!
 		if untaintedOutputs[loc] != "" {
-			out = append(out, "untainted_local:"+loc)
 			continue
 		}
-		out = append(out, "local:"+loc)
 		out = append(out, localProvenance[loc]...)
 	}
 	slices.Sort(out)

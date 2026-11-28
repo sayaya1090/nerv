@@ -12,6 +12,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 func TestJSONLStoreConcurrentAppendAndZoneIsolation(t *testing.T) {
@@ -62,6 +63,29 @@ func TestJSONLStoreConcurrentAppendAndZoneIsolation(t *testing.T) {
 		if ev.Seq != int64(i+1) {
 			t.Fatalf("expected seq %d, got %d", i+1, ev.Seq)
 		}
+	}
+
+	// Hub Publish MUST block path-traversal ArtifactURI escapes and auto-increment versions.
+	if err := st.Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "../secure/escape",
+		OriginZone:  zone.Open,
+		Content:     "escape",
+	}); !errors.Is(err, jsonl.ErrInvalidArtifactURI) {
+		t.Fatalf("expected ErrInvalidArtifactURI on path traversal URI, got %v", err)
+	}
+	if err := st.Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "specs/billing", OriginZone: zone.Secure, Content: "v1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "specs/billing", OriginZone: zone.Secure, Content: "v2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	visible, err := st.ListVisible(ctx, zone.Secure)
+	if err != nil || len(visible) != 2 || visible[1].Version != 2 {
+		t.Fatalf("expected monotonic version 2 on second Publish, got %+v err=%v", visible, err)
 	}
 }
 

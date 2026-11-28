@@ -17,14 +17,14 @@
 | **UC-05** | 3종 격리실(`Work` → `Verify` → `Integration Cell`) 위상 병합·재검증 및 실패 시 무오염 롤백 | `adapter/cell`, `app.ExecutePact` | 구현됨 | `TestGitWorktreeCellsAndOpenZoneIsolation`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
 | **UC-06** | 구역 격리형 리플렉션(`Reflection`) 적재 및 드림(`Dream`) 기억 공고화·가지치기 | `core/dossier`, `adapter/store/jsonl` | 구현됨 | `TestZoneAndDossierInvariants`, `TestJSONLStoreConcurrentAppendAndZoneIsolation` |
 | **UC-07** | 피드백 수렴(오염 격리) → 이슈 추적 → 릴리즈·테스트 일정 및 마크다운 산출물 발행 | `core/delivery`, `app.PlanRelease` | 구현됨 | `TestFeedbackTaintIssueLifecycleAndReleaseReadiness` |
-| **UC-08** | 에이전트 쿼터 소진(`quota_exhausted`) 감지 · 재시도 단락 · `Role Dossier` 승계 페일오버 | `core/telemetry`, `app.SwitchSeatDelegate` | 구현됨 | `TestClassifyDelegateErrorsAndFailoverCandidates`, `TestQuotaExhaustionShortCircuitAndSeamlessFailover` |
+| **UC-08** | 에이전트 쿼터·인증·게이트웨이 장애 감지 · 재시도 단락 · 3축(모델·프로바이더·하네스) 무손실 페일오버 | `core/telemetry`, `app.SwitchSeatRouting` | 구현됨 | `TestClassifyDelegateErrorsAndFailoverCandidates`, `TestQuotaExhaustionShortCircuitAndSeamlessFailover` |
 
 ---
 
 ## UC-01: 표준 직군(`Archetype`) 기반 `Seat` 프로비저닝 및 보안 차단
 
 ### 목적과 사전 조건
-- **목적**: 에이전트가 임의 직군을 발명하지 못하도록 내장 8대 표준 직군(`backend-dev` ~ `security-auditor`)으로부터 도메인 전담 `Seat`(`N:1`)를 배치하되, 잘못된 모델 엔드포인트나 외부 웹 도구가 `secure` 구역에 연결되는 것을 기동 전에 차단합니다.
+- **목적**: 에이전트가 임의 직군을 발명하지 못하도록 내장 9대 표준 직군(`backend-dev` ~ `security-auditor`, `qa-release` 포함)으로부터 도메인 전담 `Seat`(`N:1`)를 배치하되, 잘못된 모델 엔드포인트나 외부 웹 도구가 `secure` 구역에 연결되는 것을 기동 전에 차단합니다.
 - **사전 조건**: 운영자가 `nerv.toml` 또는 실행 구성에 `EndpointProfile`(`approved_for_secure`)을 등록한 상태입니다.
 
 ### 실행 시퀀스
@@ -276,10 +276,10 @@ sequenceDiagram
 
 ---
 
-## UC-08: 에이전트 쿼터 소진(`quota_exhausted`) 감지 · 재시도 단락 · 무손실 페일오버
+## UC-08: 에이전트 쿼터·게이트웨이 장애 감지 · 재시도 단락 · 3축 무손실 페일오버
 
 ### 목적과 사전 조건
-- **목적**: 실행 중 대의원의 세션/과금 쿼터가 소진되거나 인증이 만료됐을 때, 실패할 것이 확실한 동일 대의원 재시도로 시간을 허비하지 않고 즉시 관리자에게 가용 대체 대의원을 제안해 `Role Dossier` 기억 손실 없이 작업을 이어갑니다.
+- **목적**: 실행 중 대의원의 모델별 쿼터가 소진되거나 프로바이더 장애·인증 만료가 발생했을 때, 실패할 것이 확실한 동일 구성 재시도로 시간을 허비하지 않고 즉시 충격이 작은 순서(`switch_model` → `switch_endpoint` → `switch_delegate`)로 대안을 제안해 `Role Dossier` 기억 손실 없이 작업을 이어갑니다.
 
 ### 실행 시퀀스
 

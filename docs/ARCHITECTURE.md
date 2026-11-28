@@ -15,8 +15,8 @@
 | **Case (케이스)** | 작업 티켓만 나열하면 원래 풀려던 문제와 기준선 수치가 사라집니다. | 해결할 단일 문제 또는 목표의 최상위 단위(Toyota A3 방식). 현상·기준선 수치, 목표 지표, 투입 한도(`Appetite`), 보안 등급, 헌장(`Pact`), 실측 결과를 묶습니다. | 관리자가 진행 상태·병목·결정 안건·결과를 조회하는 기본 단위가 됩니다. |
 | **Hill State (언덕 상태)** | 스텝 비율(“70% 완료”)은 원인을 못 찾고 헤매는 작업과 구현 막바지 작업을 구분하지 못합니다. | Shape Up 언덕 차트 기반 진행 지표입니다: **오르막(Uphill: 원인·해법 규명)** → **정점(Crest: 헌장 비준 대기)** → **내리막(Downhill: 격리 실행·관문 통과·통합 병합)**. | 오르막 내 재현 증거 확보 지연을 조기 경보(`At Risk`)로 잡고, 예산 소진 시 서킷 브레이커를 발동합니다. |
 | **Appetite (투입 한도)** | 끝없는 자율 재시도는 비용만 태우고 코드 처닝을 만듭니다. | 관리자가 Case나 태스크에 부여하는 최대 허용 시간·비용·재시도 예산입니다. | 한도 도달 시 어댑터가 `Interrupt`로 실행을 멈추고 결정 수신함으로 올립니다. |
-| **Archetype (표준 직군 프리셋)** | 에이전트가 매번 임의의 새 직군을 발명하게 두면 검증 기준 없는 페르소나가 난립합니다. | 실제 조직의 핵심 직무군 **8종**(`backend-dev`, `frontend-dev`, `architect`, `sre-ops`, `product-designer`, `market-researcher`, `growth-marketer`, `security-auditor`)에 대해 기본 도구·권장 구역·검증 규칙(`Playbook`)을 정의한 표준 틀입니다. | 프로비저닝 시 검증된 직군만 원클릭으로 배치되며, `Seat`와 `1:N` 관계를 맺습니다. |
-| **Seat (담당 석)** | 일회성 에이전트를 매번 띄웠다 지우면 우리 제품·코드에 대한 학습이 영원히 0에 머뭅니다. | 특정 `Archetype`으로부터 생성되어 개별 도메인이나 마이크로서비스를 전담하는 상시 직무 인스턴스입니다(예: `Archetype=backend-dev` → `Seat=orders-api`, `Seat=payments-api`). | 고유 도메인 ID를 가지며, 담당 하네스(`codex`↔`magi`)를 교체해도 직무 보관함(`Role Dossier`)을 그대로 승계합니다. |
+| **Archetype (표준 직군 프리셋)** | 에이전트가 매번 임의의 새 직군을 발명하게 두면 검증 기준 없는 페르소나가 난립합니다. | 실제 조직의 핵심 직무군 **9종**(`backend-dev`, `frontend-dev`, `architect`, `sre-ops`, `qa-release`, `product-designer`, `market-researcher`, `growth-marketer`, `security-auditor`)에 대해 기본 도구·권장 구역·검증 규칙(`Playbook`)을 정의한 표준 틀입니다. | 프로비저닝 시 검증된 직군만 원클릭으로 배치되며, `Seat`와 `1:N` 관계를 맺습니다. |
+| **Seat (담당 석)** | 일회성 에이전트를 매번 띄웠다 지우면 우리 제품·코드에 대한 학습이 영원히 0에 머뭅니다. | 특정 `Archetype`으로부터 생성되어 개별 도메인이나 마이크로서비스를 전담하는 상시 직무 인스턴스입니다(예: `Archetype=backend-dev` → `Seat=orders-api`, `Seat=payments-api`). | 고유 도메인 ID를 가지며, 모델·프로바이더(`EndpointProfile`)·하네스(`codex`↔`magi`) 3축 중 어느 것을 교체해도 직무 보관함(`Role Dossier`)을 그대로 승계합니다. |
 | **Role Dossier (직무 보관함)** | 범용 모델은 일반론만 알 뿐 우리 서비스의 과거 함정과 관리자의 판단 기준은 모릅니다. | 각 `Seat`가 케이스를 수행하며 리플렉션(단기)과 드림(장기 공고화)을 통해 관리하는 직무별 지식 저장소입니다. | 소속 `Zone` 경계를 지키는 범위 내에서만 교정·원칙을 축적하여 초급 담당자를 도메인 전문가로 숙성시킵니다. |
 | **Artifact Hub (산출물 허브)** | 산출물이 특정 태스크 인계에만 갇히면 다른 직군이 최신 스펙·조사표를 보지 못해 중복 작업을 합니다. | 타 직군이나 후속 케이스가 계속 참조할 **정본 산출물(Canonical Artifact)**을 주소(`도메인/이름@vN`)·계보(`derived_from`)·구역(`origin_zone`)과 함께 관리하는 애플리케이션 서비스입니다(하부 저장 포트는 `ArtifactStore`). | 케이스 로컬 임시물(Scratch)과 정본을 분리해 위키 쓰레기장화를 막고 구역 규칙에 따라 공유합니다. |
 | **Pact (헌장·계약)** | 말로만 합의하고 실행하면 제약 조건이 증발하고 역할 경계가 무너집니다. | 언덕 정점에서 확정되는 스키마 버전·리비전 관리 JSON 실행 계획서: 태스크·결정 의존성 DAG, `non_goals`, 입출력 산출물, 예산, **허용목록 기반 검증 러너(`verify_cmds`)**. | 사람 비준, 구역별 투영 뷰 생성, `Cell` 할당, 완료 시점(ETA) 계산, 통합 병합의 단일 기준이 됩니다. |
@@ -75,7 +75,7 @@ flowchart TB
 ### 1.2 관리자 웹 콘솔 프레임워크 (`handbook` 기반 GWT 멀티모듈 + Go BFF)
 
 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`)은 `handbook` 프로젝트의 마이크로 프론트엔드 아키텍처를 채택합니다(상세 규약은 [WEB_UI.md](WEB_UI.md) 참조):
-- **화면 단위 GWT 모듈 분리**: 공용 라이브러리(`nerv-bridge`, `ui-components`) 위에 `shell-ui`, `inbox-ui`(결정 수신함), `cases-ui`(언덕 차트·A3 케이스 시트), `hub-ui`(공유 산출물 허브·계보), `seats-ui`(8대 직군·`Role Dossier` 관리)를 독립 모듈(`<module>.nocache.js`)로 컴파일합니다. 화면 모듈끼리는 직접 의존하지 않으며 `window` 전역 브리지(`WindowRenderBridge` 등)로만 협력합니다.
+- **화면 단위 GWT 모듈 분리**: 공용 라이브러리(`nerv-bridge`, `ui-components`) 위에 `shell-ui`, `inbox-ui`(결정 수신함), `cases-ui`(언덕 차트·A3 케이스 시트), `hub-ui`(공유 산출물 허브·계보), `seats-ui`(9대 직군·`Role Dossier` 관리)를 독립 모듈(`<module>.nocache.js`)로 컴파일합니다. 화면 모듈끼리는 직접 의존하지 않으며 `window` 전역 브리지(`WindowRenderBridge` 등)로만 협력합니다.
 - **기술 스택**: `dev.sayaya.gwt`(`2.4.0` / GWT `2.13.1`), `Elemento`(`2.5.14`), `sayaya-ui`(`2.5.0.9`, Material Design 3 Web Components), `sayaya-rx`(`3.0.0`, `BehaviorSubject` 슬라이스 스토어), `dagger-gwt`(`2.60.1`), `gwt-test`(`2.4.0` Playwright 브라우저 명세).
 - **무외부망 Go BFF 호스팅**: `cmd/nerv-web`이 로컬 벤더링된 `sayaya-ui.js`·`rxjs.js`와 컴파일된 콘솔 자산을 외부 CDN 호출 없이 직접 서빙하며, `shell-ui`가 탭당 단일 `/api/events` SSE 연결을 독점 소유합니다.
 
@@ -138,7 +138,7 @@ stateDiagram-v2
 
 ### 2.2 관리자 화면 구성 (상황판 + 결정 수신함)
 
-모든 결정 카드는 9종 결정 유형(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`)별 고유 선택지(`options[]`)와 전 카드 공통 제어 동작(`defer`, `abort_case`)을 분리해 일관된 조작을 제공합니다.
+모든 결정 카드는 11종 결정 유형(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `delegate_failover`)별 고유 선택지(`options[]`)와 전 카드 공통 제어 동작(`defer`, `abort_case`)을 분리해 일관된 조작을 제공합니다.
 
 ```
 nerv / cases                                     ● 결정 대기 3건 · 진행 3건 · 정체 경보 1건
@@ -189,8 +189,8 @@ CASE-15  레거시 정산 배치 메모리 누수     ⚠ 오르막 정체 (At R
 `Zone`이 막는 위협은 **① 인가되지 않은 외부 모델 제공자로의 코드·로그 프롬프트 유출**과 **② 외부 웹/도구 네트워크로의 데이터 유출**, 그리고 **③ 외부 비신뢰 웹 텍스트에 의한 프롬프트 인젝션** 세 가지입니다.
 
 따라서 `Zone`은 에이전트 바이너리 이름(`claude`, `codex`, `agy`, `magi`)으로 정하지 않고 **`EndpointProfile`(모델 호출이 어디로 가는가) × `OS 샌드박스 정책`**으로 판정합니다:
-- **`secure` 구역 기동 조건**: 연결된 `EndpointProfile`이 운영자가 `nerv.toml`에 인가한 사내 로컬 서버(Ollama/vLLM), 전용 VPC 엔드포인트(Vertex AI/Bedrock Private), 또는 무보존 계약 사내 게이트웨이여야 하며, OS 샌드박스(`sandbox-exec`/`bwrap`)가 **해당 인가 엔드포인트 외 모든 외부 네트워크 이그레스를 프로세스 트리 전체(하네스 본체 + 자식 셸)에 대해 차단**합니다. 개인 퍼블릭 계정으로 로그인된 CLI는 `secure` Seat에 바인딩할 수 없습니다(`Probe` 단계에서 즉시 거절).
-- **`open` 구역 기동 조건**: 퍼블릭 모델 API 및 외부 웹검색·브라우저 도구를 사용할 수 있으나, 사내 `secure` 저장소 경로는 아예 마운트되지 않으며 오직 `ledger/open`과 `Artifact Hub`의 `open` 뷰에만 접근할 수 있습니다.
+- **`secure` 구역 기동 조건**: 연결된 `EndpointProfile`이 운영자가 `nerv.toml`에 인가한 사내 로컬 서버(Ollama/vLLM), 전용 VPC 엔드포인트(Vertex AI/Bedrock Private), 또는 무보존 계약 사내 게이트웨이여야 합니다. 기본 활성화된(`DisableOSSandbox == false`) OS 샌드박스(`sandbox-exec`/`bwrap`)가 호스트 자격증명 디렉터리(`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube` 등) 읽기를 차단하고 일회용 격리 `HOME`을 부여하며, 원격 VPC 엔드포인트 호출 시에는 코디네이터가 기동한 **로컬 루프백 역프록시(`127.0.0.1:<port>`)**만 열어 인가 `base_url` 단일 대상 외 모든 외부 네트워크 이그레스를 프로세스 트리 전체(하네스 본체 + 자식 셸)에 대해 차단합니다.
+- **`open` 구역 기동 조건**: 퍼블릭 모델 API 및 외부 웹검색·브라우저 도구를 사용할 수 있으나, 사내 `secure` 저장소 경로와 `secure` 원장 디렉터리는 미마운트 및 OS 커널 읽기 거부(`DeniedReadPaths`)로 이중 차단되며 오직 `ledger/open`과 `Artifact Hub`의 `open` 뷰에만 접근할 수 있습니다.
 
 ### 3.2 구역 간 모든 데이터 경로의 단일 불변식
 
@@ -230,7 +230,7 @@ LLM이 작성한 `Pact` 초안에 `sh -c "..."`나 임의 실행 파일 경로�
 
 ---
 
-## 5. 8대 표준 직군 프리셋과 ‘리플렉션 + 드림’ 숙성 모델
+## 5. 9대 표준 직군 프리셋과 ‘리플렉션 + 드림’ 숙성 모델
 
 ### 5.1 표준 직군 프리셋(`Archetype`), 도구 권한(`tool_presets`), 산출물 게시 권한
 
@@ -302,6 +302,6 @@ flowchart LR
 | 단계 | 수직 슬라이스 범위 | 통과 기준 (실전 검증) |
 |---|---|---|
 | **v0.1 — 보안 바닥 & 코어 관통 슬라이스 (Dogfooding MVP)** | · **구역 분리형 2계층 원장**(`ledger/{secure,open}/global.jsonl` + 케이스 원장)<br/>· **`EndpointProfile` Zone 검증** + `tainted` 정형 추출 격리(`Extractor Quarantine`) + 반출 게이트<br/>· **`verify_cmds` 허용목록 러너** + `Verify Cell` / `Integration Cell` 병합·재검증기<br/>· 어댑터 2종(`secure` 코딩 1종 + `open` 조사 1종, `Interrupt` 포함) + `nerv` CLI 결정 수신함 + Stage 0/1 표시 | 실제 개발 저장소의 이슈 3건을 태워 `조사 정형 추출 → 투영 Pact 실행 → Integration Cell 재검증 병합 → Before/After 성적표` 완주 및 구역 우회 0건(`nerv eval` 실측) 확인. |
-| **v0.2 — 8대 표준 직군 & 리플렉션·드림(`Role Dossier`)** | · 4대 네이티브 어댑터 완비 (`agy --mode auto` 비대화형 스모크 검증 포함)<br/>· 8종 표준 직군 원클릭 배치(`SeatProvisioner`, 네임스페이스 게시 권한 적용)<br/>· 구역 규칙이 적용된 **`Reflection` + `Dream`(4,096 토큰 예산·10케이스 미인용 강등)** | 동일 직군 다중 Seat(`orders-api`, `payments-api`) 독립 숙성 및 `secure → open` 피드백 유출 차단 검증. |
+| **v0.2 — 9대 표준 직군 & 리플렉션·드림(`Role Dossier`)** | · 4대 네이티브 어댑터 완비 (`agy --mode auto` 비대화형 스모크 검증 및 모델·프로바이더·하네스 3축 페일오버 포함)<br/>· 9종 표준 직군 원클릭 배치(`SeatProvisioner`, 네임스페이스 게시 권한 적용)<br/>· 구역 규칙이 적용된 **`Reflection` + `Dream`(4,096 토큰 예산·10케이스 미인용 강등)** | 동일 직군 다중 Seat(`orders-api`, `payments-api`) 독립 숙성 및 `secure → open` 피드백 유출 차단 검증. |
 | **v0.3 — `handbook` 기반 GWT 멀티모듈 웹 콘솔 & Stage 2 몬테카를로 ETA** | · `clients/web/ui`(`nerv-bridge`, `ui-components`, `shell-ui`, `inbox-ui`, `cases-ui`, `hub-ui`, `seats-ui`) + `cmd/nerv-web` Go BFF 단일 SSE 서빙<br/>· 모듈별 `GwtTestSpec` Playwright 데스크톱·모바일 검증 및 완료 표본 `N ≥ 5` 구간 **몬테카를로 시뮬레이션 `P50/P85` ETA** 활성화 | 원문 로그 열람 없이 웹 화면만으로 케이스 감독·반출 승인·기억 가지치기 완결 및 전 UI 모듈 `./gradlew test --parallel` 통과 확인. |
 | **v0.4 — MSA 2-루프 상시 자가개선 & 수축(Retire) 워크플로** | · 관측 신호 및 `Stale` 산출물 자동 Triage 적재<br/>· Loop 1 Keep-or-Discard 자동 벤치마크 루프 + Loop 2 `Expand → Migrate → Contract` 3단계 집행기 | 다중 마이크로서비스 픽스처에서 무인 성능 개선 폐기/채택 및 3단계 무중단 스키마 교체 E2E 통과. |

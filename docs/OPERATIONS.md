@@ -55,11 +55,14 @@ make build
 [endpoints.local-ollama]
 zone = "secure"
 base_url = "http://127.0.0.1:11434/v1"
+fallback_model = "qwen2.5-coder:32b"
 approved_for_secure = true
 
 [endpoints.vpc-vertex]
 zone = "secure"
 base_url = "https://asia-northeast3-aiplatform.googleapis.com"
+auth_env = "NERV_VPC_VERTEX_TOKEN"
+fallback_model = "gemini-2.5-flash"
 approved_for_secure = true
 
 [endpoints.public-cloud]
@@ -79,14 +82,14 @@ approved_for_secure = false
 | `nerv init` | `./nerv init` | `.nerv/state` 구역 분리 원장 디렉터리(`0700`)와 기본 `nerv.toml`(`0600`)을 초기화합니다. |
 | `nerv doctor` | `./nerv doctor` | 로컬 PATH에 설치된 4대 하네스(`magi`, `agy`, `claude`, `codex`)의 바이너리 경로, 버전, 기본 모델 계열을 실측 점검합니다. |
 | `nerv agents` | `./nerv agents` / `./nerv agents report -delegate codex -state quota_exhausted -remaining 0 -reset 15:00` | 에이전트별 실시간 가용 상태(`healthy`, `degraded`, `quota_exhausted`, `auth_expired` 등), 잔여 쿼터(`%`), 리셋 예정 시각을 조회·갱신합니다. |
-| `nerv seat switch` | `./nerv seat switch -id billing-api -delegate magi -reason "codex quota exhausted"` | 쿼터 소진·장애 발생 시 담당 `Seat`의 `Role Dossier`(도메인 기억)를 그대로 유지한 채 실행 대의원만 즉시 교체합니다. |
-| `nerv archetypes` | `./nerv archetypes` | 내장 8대 표준 직군 프리셋의 기본 구역, 플레이북 ID, 허용 도구(`tool_presets`), 허브 네임스페이스를 출력합니다. |
+| `nerv seat switch` | `./nerv seat switch -id billing-api [-model gpt-5-mini] [-endpoint vpc-vertex] [-delegate magi]` | 쿼터 소진·프로바이더 장애 시 담당 `Seat`의 `Role Dossier`를 유지한 채 모델(`--model`/`-model`), 엔드포인트(`nerv.toml`), 실행 하네스 3축 중 원하는 축을 즉시 교체합니다. |
+| `nerv archetypes` | `./nerv archetypes` | 내장 9대 표준 직군 프리셋의 기본 구역, 플레이북 ID, 허용 도구(`tool_presets`), 허브 네임스페이스를 출력합니다. |
 | `nerv seat add` | `./nerv seat add -id billing-api -archetype backend-dev -delegate codex -ns "services/billing/**"` | N:1 명명 규칙·구역·네임스페이스 경계를 검증한 뒤 해당 구역 전역 원장에 `seat.provisioned`를 기록하고 초급 `RoleDossier`를 생성합니다. |
 | `nerv seats` | `./nerv seats -zone open` | 지정한 열람 구역(`secure` 또는 `open`)에서 볼 수 있는 활성 `Seat` 목록을 조회합니다(`open` 지정 시 `secure` Seat는 물리적으로 읽지 않음). |
 | `nerv case new` | `./nerv case new -id CASE-18 -goal "팀 요금제 출시" -zone secure -minutes 45 -cost 5.0` | 새 케이스를 생성하고 오르막 `investigating` 상태로 진입시킵니다. |
 | `nerv pact check` | `./nerv pact check -file pact.json` | `Pact` JSON 파일의 스키마 버전, 선언된 결정 노드(`decisions[]`), 러너 허용목록, `$slot` 바인딩, 오염 격리(`Extractor Quarantine`), DAG 무순환성 및 위상 실행 순서를 오프라인 검증합니다. |
 | `nerv declass` | `./nerv declass -case CASE-18 -id dec_20261128_002 -src specs/team@v1 -summary "..."` | 공개 요약본을 결정론적 스캐너로 먼저 검사합니다. 시크릿·내부 호스트·절대경로·5줄 초과 코드가 발견되면 즉시 종료 코드 `1`로 거절하고 `artifact.declass_rejected`를 남기며, 통과 시 결정 수신함에 상정합니다. |
-| `nerv decide` | `./nerv decide 1 1` *(또는 `-case CASE-18 -id dec_... -pick ...`)* | 수신함 순번(`#1`)과 선택지 번호(`1`)만으로 즉시 결정하거나, 자동화 스크립트용 명시적 ID로 처리합니다. |
+| `nerv decide` | `./nerv decide 1 1 <스냅샷토큰>` *(또는 `-case CASE-18 -id dec_... -pick ...`)* | `nerv status`가 출력한 6자리 스냅샷 토큰으로 큐 변동(TOCTOU)을 방어하며 순번(`#1`)·선택지(`1`)로 즉시 결정하거나, 명시적 ID로 처리합니다. |
 | `nerv feedback` | `./nerv feedback add -id fb_01 -channel customer_portal -summary "..." -issue ISS-42` | 외부 고객(`open` 오염 격리) 및 내부 QA/관측(`secure`) 피드백을 수렴·조회합니다. |
 | `nerv issue` | `./nerv issue new -id ISS-42 -title "..." -severity high -case CASE-11 -release REL-01` | 피드백이 연결된 이슈를 등록하고 해결 케이스·목표 릴리즈를 추적합니다. |
 | `nerv release` | `./nerv release plan ...` / `test ...` / `render -id REL-01 -out release.md` | 릴리즈·테스트 일정·배포 관문을 관리하고 실물 마크다운 성적표 산출물(`deliverable.md`)을 허브 및 지정 경로에 발행합니다. |
@@ -97,9 +100,10 @@ approved_for_secure = false
 
 ## 4. 프로세스 격리, 내장 검증 러너 및 즉시 롤백 절차
 
-### 4.1 프로세스 그룹 중단 (`Interrupt`) 및 읽기 전용 트리 감시
-- **고아 서브셸 방지 (`Setpgid: true`)**: `CLIDelegate`([cli.go](../internal/adapter/delegate/cli.go))는 모든 하네스 프로세스를 독립 프로세스 그룹으로 띄웁니다. 타임아웃·예산 초과·관리자 중단 시 단일 PID가 아니라 프로세스 그룹 전체(`-pgid`)에 `SIGTERM`을 보내고, 유예 시간(기본 `5초`) 내 종료하지 않으면 `-pgid` 전체에 `SIGKILL`을 전송해 백그라운드 자식 프로세스 잔류를 원천 차단합니다.
-- **읽기 전용 무결성 해시 (`TreeHash`)**: `Consult` 및 `Verify` 호출 전후에 작업 디렉터리 전체(파일 내용·퍼미션·심볼릭 링크)의 결정론적 SHA-256 해시를 대조합니다. 단 1바이트라도 변경되면 결과는 폐기되고 `ErrConsultMutatedTree` 오류를 반환합니다.
+### 4.1 기본 활성화 OS 샌드박스 · 로컬 역프록시 이그레스 격리 · 프로세스 그룹 중단
+- **커널 수준 기본 샌드박스 (`DisableOSSandbox == false`)**: `CLIDelegate`([cli.go](../internal/adapter/delegate/cli.go), [sandbox.go](../internal/adapter/delegate/sandbox.go))는 macOS `sandbox-exec` 또는 Linux `bwrap`을 기본 강제합니다. 호스트 민감 경로(`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.config/gcloud`)와 교차 구역 디렉터리(`DeniedReadPaths`) 읽기를 커널에서 차단하고, 실행마다 격리된 일회용 `HOME`을 생성합니다. `secure` 구역에서 원격 사내 VPC 엔드포인트를 호출할 때는 코디네이터가 기동한 루프백 역프록시(`127.0.0.1:<port>`)만 허용해 인가된 `base_url` 외 외부 통신을 원천 봉쇄합니다.
+- **고아 서브셸 방지 (`Setpgid: true`)**: 모든 하네스 프로세스를 독립 프로세스 그룹으로 띄우며, 타임아웃·예산 초과·관리자 중단 시 단일 PID가 아니라 프로세스 그룹 전체(`-pgid`)에 `SIGTERM`을 보내고 유예 시간(기본 `5초`) 내 종료하지 않으면 `-pgid` 전체에 `SIGKILL`을 전송합니다.
+- **읽기 전용 무결성 해시 (`TreeHash`)**: OS 샌드박스에 더해 심층 방어로 `Consult` 및 `Verify` 호출 전후 작업 디렉터리 전체의 결정론적 SHA-256 해시를 대조합니다. 단 1바이트라도 변경되면 결과는 폐기되고 `ErrConsultMutatedTree` 오류를 반환합니다.
 
 ### 4.2 내장 검증 러너(`nerv-check-*`) 판정 기준
 외부 바이너리 없이 코디네이터 프로세스 내부에서 즉시 실행되는 3종 정본 검사기입니다([executor.go](../internal/adapter/runner/executor.go)):

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -38,6 +39,7 @@ type Service struct {
 	artifacts   port.ArtifactStore
 	dossiers    port.DossierStore
 	delegates   map[string]port.DelegateAdapter
+	endpoints   []zone.EndpointProfile
 	runnerAllow map[string]bool
 }
 
@@ -66,6 +68,12 @@ func (s *Service) WithExecutionEngine(
 	s.cells = cells
 	s.runners = runners
 	s.delegates = delegates
+	return s
+}
+
+// WithEndpoints registers operator-configured EndpointProfiles (from nerv.toml) for failover planning.
+func (s *Service) WithEndpoints(eps []zone.EndpointProfile) *Service {
+	s.endpoints = slices.Clone(eps)
 	return s
 }
 
@@ -195,11 +203,34 @@ func (s *Service) ResolveDecision(ctx context.Context, caseID, decisionID, optio
 		return err
 	}
 	if decItem.Kind == caseflow.KindDelegateFailover && decItem.RefID != "" {
-		if newDel, ok := strings.CutPrefix(option, "failover_"); ok && newDel != "" {
-			if seats, sErr := s.ListSeats(ctx, zone.Secure); sErr == nil {
-				if st, exists := seats[decItem.RefID]; exists {
-					if err := s.SwitchSeatDelegate(ctx, st.SeatID, st.Zone, newDel, "delegate_failover approved", decisionID); err != nil {
+		if seats, sErr := s.ListSeats(ctx, zone.Secure); sErr == nil {
+			if st, exists := seats[decItem.RefID]; exists {
+				switch {
+				case strings.HasPrefix(option, "failover_"):
+					newDel := strings.TrimPrefix(option, "failover_")
+					if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
+						NewDelegate: newDel, Reason: "delegate_failover approved", DecisionID: decisionID,
+					}); err != nil {
 						return err
+					}
+				case strings.HasPrefix(option, "switch_model:"):
+					newMod := strings.TrimPrefix(option, "switch_model:")
+					if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
+						NewModel: newMod, Reason: "model failover approved", DecisionID: decisionID,
+					}); err != nil {
+						return err
+					}
+				case strings.HasPrefix(option, "switch_endpoint:"):
+					epName := strings.TrimPrefix(option, "switch_endpoint:")
+					for i := range s.endpoints {
+						if s.endpoints[i].Name == epName {
+							if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
+								NewEndpoint: &s.endpoints[i], Reason: "endpoint failover approved", DecisionID: decisionID,
+							}); err != nil {
+								return err
+							}
+							break
+						}
 					}
 				}
 			}

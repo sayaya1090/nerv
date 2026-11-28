@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -16,6 +17,16 @@ import (
 )
 
 var ErrDelegateUnavailable = errors.New("assigned delegate is unavailable (quota_exhausted, auth_expired, or unreachable); failover decision queued")
+
+// SeatRoutingUpdate specifies 1..3 axes to hot-swap on a Seat (Delegate harness, EndpointProfile, and/or Model)
+// while keeping its RoleDossier intact.
+type SeatRoutingUpdate struct {
+	NewDelegate string
+	NewEndpoint *zone.EndpointProfile
+	NewModel    string
+	Reason      string
+	DecisionID  string
+}
 
 // RecordDelegateStatus persists a live health/quota transition to the target Zone's global ledger.
 func (s *Service) RecordDelegateStatus(ctx context.Context, st telemetry.DelegateStatus) error {
@@ -42,8 +53,7 @@ func (s *Service) RecordDelegateStatus(ctx context.Context, st telemetry.Delegat
 	return err
 }
 
-// ListDelegateStatuses reconstructs the latest operational health & quota state of each (Zone, Delegate)
-// visible to readerZone.
+// ListDelegateStatuses reconstructs the latest operational health & quota state of each runtime binding.
 func (s *Service) ListDelegateStatuses(ctx context.Context, readerZone zone.Zone) ([]telemetry.DelegateStatus, error) {
 	if !readerZone.Valid() {
 		return nil, zone.ErrInvalidZone
@@ -80,9 +90,18 @@ func (s *Service) ListDelegateStatuses(ctx context.Context, readerZone zone.Zone
 	return out, nil
 }
 
-// SwitchSeatDelegate hot-swaps a Seat's active Delegate harness while keeping its RoleDossier intact
-// (so quota exhaustion on e.g. codex can immediately fail over to magi or claude without losing domain memory!).
+// SwitchSeatDelegate is a convenience wrapper around SwitchSeatRouting for delegate-only hot-swaps.
 func (s *Service) SwitchSeatDelegate(ctx context.Context, seatID string, seatZone zone.Zone, newDelegate, reason, decisionID string) error {
+	return s.SwitchSeatRouting(ctx, seatID, seatZone, SeatRoutingUpdate{
+		NewDelegate: newDelegate,
+		Reason:      reason,
+		DecisionID:  decisionID,
+	})
+}
+
+// SwitchSeatRouting hot-swaps a Seat's Model, EndpointProfile (provider), and/or Delegate harness
+// while enforcing Zone EndpointProfile binding rules and preserving its RoleDossier intact!
+func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone zone.Zone, upd SeatRoutingUpdate) error {
 	seats, err := s.ListSeats(ctx, seatZone)
 	if err != nil {
 		return err
@@ -91,15 +110,31 @@ func (s *Service) SwitchSeatDelegate(ctx context.Context, seatID string, seatZon
 	if !ok {
 		return fmt.Errorf("seat %q not found in zone %s", seatID, seatZone)
 	}
-	prev := seat.Delegate
-	seat.Delegate = newDelegate
+	prevDel, prevEP, prevMod := seat.Delegate, seat.EndpointProfile, seat.Model
+
+	if upd.NewEndpoint != nil {
+		if err := zone.ValidateSeatBinding(seat.Zone, *upd.NewEndpoint); err != nil {
+			return err
+		}
+		seat.EndpointProfile = upd.NewEndpoint.Name
+	}
+	if strings.TrimSpace(upd.NewDelegate) != "" {
+		seat.Delegate = strings.TrimSpace(upd.NewDelegate)
+	}
+	if strings.TrimSpace(upd.NewModel) != "" {
+		seat.Model = strings.TrimSpace(upd.NewModel)
+	}
 
 	swBytes, err := json.Marshal(map[string]any{
 		"seat_id":       seatID,
-		"prev_delegate": prev,
-		"new_delegate":  newDelegate,
-		"reason":        reason,
-		"decision_id":   decisionID,
+		"prev_delegate": prevDel,
+		"new_delegate":  seat.Delegate,
+		"prev_endpoint": prevEP,
+		"new_endpoint":  seat.EndpointProfile,
+		"prev_model":    prevMod,
+		"new_model":     seat.Model,
+		"reason":        upd.Reason,
+		"decision_id":   upd.DecisionID,
 	})
 	if err != nil {
 		return err
@@ -129,13 +164,15 @@ func (s *Service) escalateDelegateFailover(
 	ctx context.Context,
 	p pact.Pact,
 	task pact.Task,
-	modelFamily string,
+	seatEndpoint, seatModel, modelFamily string,
 	cls telemetry.FailureClassification,
 	rawErr string,
 ) error {
 	st := telemetry.DelegateStatus{
 		Delegate:     task.Delegate,
 		ModelFamily:  modelFamily,
+		Model:        seatModel,
+		Endpoint:     seatEndpoint,
 		Zone:         task.Zone,
 		State:        cls.State,
 		ActiveCaseID: p.CaseID,
@@ -152,7 +189,6 @@ func (s *Service) escalateDelegateFailover(
 		return err
 	}
 
-	// Build candidate list from registered healthy delegates in the same Zone.
 	fleet, err := s.ListDelegateStatuses(ctx, task.Zone)
 	if err != nil {
 		return err
@@ -174,27 +210,27 @@ func (s *Service) escalateDelegateFailover(
 			})
 		}
 	}
-	candidates := telemetry.SuggestFailoverDelegates(task.Delegate, task.Zone, fleet)
+	plan := telemetry.SuggestRecoveryPlan(task.Zone, task.Delegate, seatEndpoint, seatModel, s.endpoints, fleet)
 
 	var opts []caseflow.DecisionOption
 	recommended := "wait_for_reset"
-	for i, cand := range candidates {
+	for i, act := range plan {
 		prefix := ""
 		if i == 0 {
 			prefix = "(권장) "
-			recommended = "failover_" + cand
+			recommended = act.OptionID
 		}
 		opts = append(opts, caseflow.DecisionOption{
-			OptionID:        "failover_" + cand,
-			Label:           fmt.Sprintf("%sSeat '%s'의 실행기를 '%s'로 전환 후 즉시 재개", prefix, task.Seat, cand),
-			ExpectedOutcome: fmt.Sprintf("Role Dossier 도메인 기억을 그대로 승계해 %s로 작업 속행", cand),
-			Risk:            "모델 특성에 따른 출력 문체 차이 (Verify Cell 동일 검증 적용)",
+			OptionID:        act.OptionID,
+			Label:           prefix + act.Label,
+			ExpectedOutcome: "Role Dossier 도메인 기억을 그대로 승계해 즉시 작업 속행",
+			Risk:            "Verify Cell 동일 검증 관문 통과 필수",
 		})
 	}
 	opts = append(opts, caseflow.DecisionOption{
 		OptionID:        "wait_for_reset",
-		Label:           "쿼터 리셋 또는 인증 복구 시점까지 대기",
-		ExpectedOutcome: "동일 하네스 유지",
+		Label:           "쿼터 리셋 또는 프로바이더 복구 시점까지 대기",
+		ExpectedOutcome: "기존 모델·프로바이더·하네스 유지",
 		Risk:            "리셋 시각까지 케이스 내리막 일정 지연",
 	})
 
@@ -205,7 +241,7 @@ func (s *Service) escalateDelegateFailover(
 		CaseID:         p.CaseID,
 		Kind:           caseflow.KindDelegateFailover,
 		BlockingCase:   true,
-		Headline:       fmt.Sprintf("에이전트 '%s' 가용 불가(%s) — Seat '%s' 대체 실행기 전환 요청", task.Delegate, cls.State, task.Seat),
+		Headline:       fmt.Sprintf("에이전트 '%s' 가용 불가(%s) — Seat '%s' 모델·프로바이더·하네스 전환 요청", task.Delegate, cls.State, task.Seat),
 		BlockingImpact: fmt.Sprintf("전환 또는 복구 전까지 %s 태스크 실행 대기", task.TaskID),
 		TriedAndEvidence: []string{
 			fmt.Sprintf("상태 분류: %s (%s)", cls.State, cls.RecoveryHint),

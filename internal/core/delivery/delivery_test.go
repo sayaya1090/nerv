@@ -9,7 +9,7 @@ import (
 )
 
 func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
-	// 1. External customer feedback is tainted until cleared via strict_extract or human_approval.
+	// 1. External customer feedback is tainted AND propagates taint onto the linked Issue!
 	fb := delivery.Feedback{
 		FeedbackID: "fb_20261128_01",
 		Channel:    delivery.ChannelCustomerPortal,
@@ -20,12 +20,8 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 	if !fb.IsTainted() {
 		t.Fatal("expected external customer_portal feedback to be tainted by default")
 	}
-	fb.UntaintedVia = "strict_extract:gate_fb_01"
-	if fb.IsTainted() {
-		t.Fatal("expected strict_extract receipt to clear feedback taint")
-	}
+	fbMap := map[string]delivery.Feedback{fb.FeedbackID: fb}
 
-	// 2. Issue linked to feedback and included in a Release blocks readiness until verified & tests pass.
 	issues := map[string]delivery.Issue{
 		"ISS-42": {
 			IssueID:         "ISS-42",
@@ -38,6 +34,21 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 			ActiveCaseID:    "CASE-11",
 			TargetReleaseID: "REL-2026.12.01",
 		},
+	}
+	if !issues["ISS-42"].IsTainted(fbMap) {
+		t.Fatal("expected Issue linked to tainted Feedback to inherit taint until cleared")
+	}
+
+	// Typo environment like "prod" must be rejected by ValidateRelease!
+	badEnv := delivery.Release{
+		ReleaseID:    "REL-BAD",
+		Version:      "v1.0.0",
+		Zone:         zone.Secure,
+		TestSchedule: []delivery.TestMilestone{{MilestoneID: "u", Title: "u", Status: delivery.MilestonePassed}},
+		Deployment:   delivery.DeploymentPlan{Environment: "prod", RollbackRef: "v0.9.0"},
+	}
+	if err := delivery.ValidateRelease(badEnv); err == nil {
+		t.Fatal("expected ValidateRelease to reject non-canonical environment 'prod'")
 	}
 
 	rel := delivery.Release{
@@ -52,13 +63,13 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 		IncludedIssue: []string{"ISS-42"},
 		TestSchedule: []delivery.TestMilestone{
 			{MilestoneID: "unit_regression", Title: "전체 단위·경합 회귀 테스트", OwnerSeat: "billing-api", PlannedDate: "2026-12-01", Status: delivery.MilestonePassed, ArtifactURI: "qa/unit-report@v1"},
-			{MilestoneID: "staging_e2e", Title: "스테이징 통합 시나리오 검증", OwnerSeat: "qa-lead", PlannedDate: "2026-12-02", Status: delivery.MilestonePending},
+			{MilestoneID: "staging_e2e", Title: "스테이징 통합 시나리오 검증", OwnerSeat: "qa-lead", PlannedDate: "2026-12-02", Status: delivery.MilestoneWaived, WaiveDecisionID: "dec_waive_01"},
 		},
 		Deployment: delivery.DeploymentPlan{
-			Environment: "production",
-			Strategy:    delivery.StrategyCanary,
-			RollbackRef: "v1.3.2",
-			Approved:    false,
+			Environment:      delivery.EnvProduction,
+			Strategy:         delivery.StrategyCanary,
+			RollbackRef:      "v1.3.2",
+			DeployDecisionID: "dec_deploy_01",
 		},
 	}
 
@@ -66,25 +77,27 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 		t.Fatalf("ValidateRelease failed: %v", err)
 	}
 
-	rep := rel.CheckReadiness(issues)
+	// Without resolved approve_waive and approve_deploy decisions, BOTH waived milestone and prod deploy are blocked!
+	rep := rel.CheckReadiness(issues, nil)
 	if rep.Ready || len(rep.Blockers) != 3 {
-		t.Fatalf("expected 3 blockers (pending test, unresolved issue, unapproved prod deploy), got %+v", rep)
+		t.Fatalf("expected 3 blockers (unapproved waive, unresolved issue, unapproved prod deploy), got %+v", rep)
 	}
 
-	// Mark issue verified, milestone passed, and production deployment approved -> Ready!
+	// Resolve issue + approve_waive + approve_deploy -> Ready!
 	iss := issues["ISS-42"]
 	iss.Status = delivery.IssueVerified
 	issues["ISS-42"] = iss
-	rel.TestSchedule[1].Status = delivery.MilestonePassed
-	rel.TestSchedule[1].ArtifactURI = "qa/staging-e2e@v1"
-	rel.Deployment.Approved = true
-
-	repReady := rel.CheckReadiness(issues)
-	if !repReady.Ready || repReady.MilestonesPassed != 2 {
-		t.Fatalf("expected release ready with 2/2 milestones, got %+v", repReady)
+	decisions := map[string]string{
+		"dec_waive_01":  "approve_waive",
+		"dec_deploy_01": "approve_deploy",
 	}
 
-	md := delivery.RenderReleaseMarkdown(rel, issues)
+	repReady := rel.CheckReadiness(issues, decisions)
+	if !repReady.Ready || repReady.MilestonesPassed != 2 {
+		t.Fatalf("expected release ready with 2/2 milestones after decision approvals, got %+v", repReady)
+	}
+
+	md := delivery.RenderReleaseMarkdown(rel, issues, decisions)
 	if !strings.Contains(md, "v1.4.0") || !strings.Contains(md, "ISS-42") || !strings.Contains(md, "배포 준비 완료") {
 		t.Fatalf("unexpected rendered markdown:\n%s", md)
 	}

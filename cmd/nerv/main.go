@@ -232,21 +232,50 @@ func cmdSeatSwitch(dataDir string, args []string) int {
 	id := fs.String("id", "", "seat ID to switch")
 	z := fs.String("zone", "secure", "seat zone (secure|open)")
 	del := fs.String("delegate", "", "new delegate harness (magi|agy|claude|codex)")
-	reason := fs.String("reason", "operator failover", "reason for switching delegate")
-	if err := fs.Parse(args); err != nil || *id == "" || *del == "" {
-		fmt.Fprintln(os.Stderr, "usage: nerv seat switch -id billing-api -delegate magi [-zone secure] [-reason \"codex quota exhausted\"]")
+	epName := fs.String("endpoint", "", "new endpoint profile from nerv.toml")
+	mod := fs.String("model", "", "new model identifier (e.g. claude-sonnet-4-6)")
+	cfgFile := fs.String("config", "", "path to nerv.toml")
+	reason := fs.String("reason", "operator failover", "reason for switching")
+	if err := fs.Parse(args); err != nil || *id == "" || (*del == "" && *epName == "" && *mod == "") {
+		fmt.Fprintln(os.Stderr, "usage: nerv seat switch -id billing-api [-delegate magi] [-endpoint vpc-bedrock] [-model claude-sonnet-4-6]")
 		return 2
+	}
+	var resolvedEP *zone.EndpointProfile
+	if *epName != "" {
+		cfgPath := *cfgFile
+		if cfgPath == "" {
+			cfgPath = os.Getenv("NERV_CONFIG")
+		}
+		if cfgPath == "" {
+			cfgPath = "nerv.toml"
+		}
+		cfg, err := config.Load(cfgPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv seat switch: load %s: %v\n", cfgPath, err)
+			return 1
+		}
+		ep, err := cfg.ResolveEndpoint(*epName)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv seat switch: %v\n", err)
+			return 1
+		}
+		resolvedEP = &ep
 	}
 	svc, err := openService(dataDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
 		return 1
 	}
-	if err := svc.SwitchSeatDelegate(context.Background(), *id, zone.Zone(*z), *del, *reason, ""); err != nil {
+	if err := svc.SwitchSeatRouting(context.Background(), *id, zone.Zone(*z), app.SeatRoutingUpdate{
+		NewDelegate: *del,
+		NewEndpoint: resolvedEP,
+		NewModel:    *mod,
+		Reason:      *reason,
+	}); err != nil {
 		fmt.Fprintf(os.Stderr, "nerv seat switch: %v\n", err)
 		return 1
 	}
-	fmt.Printf("전환 완료: Seat %s 실행기가 %q로 교체되었습니다 (Role Dossier 도메인 기억 유지)\n", *id, *del)
+	fmt.Printf("전환 완료: Seat %s 라우팅 갱신 (delegate=%q endpoint=%q model=%q, Role Dossier 유지)\n", *id, *del, *epName, *mod)
 	return 0
 }
 
@@ -602,6 +631,7 @@ func cmdRelease(dataDir string, args []string) int {
 			return 1
 		}
 		issues, _ := svc.ListIssues(ctx, zone.Secure)
+		resolved, _ := svc.AllResolvedDecisions(ctx)
 		if len(rels) == 0 {
 			fmt.Println("등록된 릴리즈 일정이 없습니다. `nerv release plan`으로 생성하십시오.")
 			return 0
@@ -615,7 +645,7 @@ func cmdRelease(dataDir string, args []string) int {
 		fmt.Println(strings.Repeat("─", 96))
 		for _, k := range keys {
 			r := rels[k]
-			rep := r.CheckReadiness(issues)
+			rep := r.CheckReadiness(issues, resolved)
 			fmt.Printf("%-16s %-10s %-16s %-12s %d/%-8d %s\n",
 				r.ReleaseID, r.Version, r.State, r.ReleaseDate, rep.MilestonesPassed, rep.MilestonesTotal, r.Title)
 		}
@@ -672,11 +702,12 @@ func cmdRelease(dataDir string, args []string) int {
 		ms := fs.String("milestone", "", "milestone ID (unit_regression|staging_e2e|security_audit)")
 		st := fs.String("status", "passed", "status (pending|running|passed|failed|waived)")
 		art := fs.String("artifact", "", "evidence artifact URI")
+		waiveDec := fs.String("waive-decision", "", "resolved approve_waive decision ID (required for waived)")
 		if err := fs.Parse(args[1:]); err != nil || *id == "" || *ms == "" {
-			fmt.Fprintln(os.Stderr, "usage: nerv release test -id REL-01 -milestone staging_e2e -status passed [-artifact qa/e2e@v1]")
+			fmt.Fprintln(os.Stderr, "usage: nerv release test -id REL-01 -milestone staging_e2e -status passed [-artifact qa/e2e@v1] [-waive-decision dec_...]")
 			return 2
 		}
-		_, uri, err := svc.UpdateReleaseMilestone(ctx, *id, *ms, delivery.MilestoneStatus(*st), *art)
+		_, uri, err := svc.UpdateReleaseMilestone(ctx, *id, *ms, delivery.MilestoneStatus(*st), *art, *waiveDec, "local")
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "nerv release test: %v\n", err)
 			return 1
@@ -735,8 +766,8 @@ func cmdDeclass(dataDir string, args []string) int {
 	return 0
 }
 
-// cmdDecide supports BOTH human-friendly 1-based shortcuts (`nerv decide 1 1` or `-id #1 -pick 1`)
-// and explicit IDs (`nerv decide -case CASE-01 -id dec_01 -pick approve_public`) for automation.
+// cmdDecide supports human-friendly 1-based shortcuts guarded by a 6-hex inbox snapshot token
+// (`nerv decide 1 1 <snap>` — preventing TOCTOU misfires if the inbox changes!) as well as explicit IDs.
 func cmdDecide(dataDir string, args []string) int {
 	svc, err := openService(dataDir)
 	if err != nil {
@@ -745,8 +776,8 @@ func cmdDecide(dataDir string, args []string) int {
 	}
 	ctx := context.Background()
 
-	// Ergonomic positional shortcut: `nerv decide <#index> <option_number|defer|abort_case>`
-	if len(args) == 2 && !strings.HasPrefix(args[0], "-") {
+	// Ergonomic positional shortcut: `nerv decide <#index> <option_number|defer|abort_case> <snap_token>`
+	if len(args) >= 2 && !strings.HasPrefix(args[0], "-") {
 		idxStr := strings.TrimPrefix(args[0], "#")
 		if idx, err := strconv.Atoi(idxStr); err == nil && idx >= 1 {
 			_, inbox, dErr := svc.OrderedInbox(ctx)
@@ -758,7 +789,13 @@ func cmdDecide(dataDir string, args []string) int {
 				fmt.Fprintf(os.Stderr, "nerv decide: 수신함 순번 #%d 없음 (현재 대기 %d건)\n", idx, len(inbox))
 				return 1
 			}
+			currSnap := app.InboxSnapshotToken(inbox)
 			target := inbox[idx-1]
+			if len(args) < 3 || args[2] != currSnap {
+				fmt.Fprintf(os.Stderr, "확인 필요 (수신함 변동 방지): 대상 안건은 [#%d · %s · %s] %q 입니다.\n  확정하려면 스냅샷 토큰을 포함해 실행하십시오: nerv decide %d %s %s\n",
+					idx, target.CaseID, target.DecisionID, target.Headline, idx, args[1], currSnap)
+				return 1
+			}
 			pick := resolveOptionPick(target, args[1])
 			if err := svc.ResolveDecision(ctx, target.CaseID, target.DecisionID, pick); err != nil {
 				fmt.Fprintf(os.Stderr, "nerv decide: %v\n", err)
@@ -771,32 +808,26 @@ func cmdDecide(dataDir string, args []string) int {
 
 	fs := flag.NewFlagSet("decide", flag.ContinueOnError)
 	caseID := fs.String("case", "", "case ID")
-	id := fs.String("id", "", "decision ID (dec_*) or inbox #index")
+	id := fs.String("id", "", "decision ID (dec_*)")
 	opt := fs.String("pick", "", "option ID, 1-based option number, or system action (defer|abort_case)")
-	if err := fs.Parse(args); err != nil || *id == "" || *opt == "" {
-		fmt.Fprintln(os.Stderr, "usage: nerv decide <#순번> <선택지번호|defer|abort_case>  OR  nerv decide -case CASE-01 -id dec_01 -pick OPT")
+	if err := fs.Parse(args); err != nil || *caseID == "" || *id == "" || *opt == "" {
+		fmt.Fprintln(os.Stderr, "usage: nerv decide <#순번> <선택번호> <스냅샷토큰>  OR  nerv decide -case CASE-01 -id dec_01 -pick OPT")
 		return 2
 	}
-	if idx, err := strconv.Atoi(strings.TrimPrefix(*id, "#")); err == nil && idx >= 1 && *caseID == "" {
-		_, inbox, dErr := svc.OrderedInbox(ctx)
-		if dErr != nil || idx > len(inbox) {
-			fmt.Fprintf(os.Stderr, "nerv decide: 수신함 순번 #%d 조회 실패\n", idx)
-			return 1
-		}
-		target := inbox[idx-1]
-		pick := resolveOptionPick(target, *opt)
-		if err := svc.ResolveDecision(ctx, target.CaseID, target.DecisionID, pick); err != nil {
-			fmt.Fprintf(os.Stderr, "nerv decide: %v\n", err)
-			return 1
-		}
-		fmt.Printf("결정 완료 [#%d · %s] %s → %q\n", idx, target.CaseID, target.DecisionID, pick)
-		return 0
-	}
-	if err := svc.ResolveDecision(ctx, *caseID, *id, *opt); err != nil {
+	c, err := svc.LoadCase(ctx, *caseID)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "nerv decide: %v\n", err)
 		return 1
 	}
-	fmt.Printf("resolved %s on %s with %q\n", *id, *caseID, *opt)
+	pick := *opt
+	if target, exists := c.Decisions[*id]; exists {
+		pick = resolveOptionPick(target, *opt)
+	}
+	if err := svc.ResolveDecision(ctx, *caseID, *id, pick); err != nil {
+		fmt.Fprintf(os.Stderr, "nerv decide: %v\n", err)
+		return 1
+	}
+	fmt.Printf("resolved %s on %s with %q\n", *id, *caseID, pick)
 	return 0
 }
 
@@ -852,8 +883,9 @@ func cmdStatus(dataDir string) int {
 		}
 		fmt.Printf("에이전트 맥박: %s   (교체: `nerv seat switch -id <Seat> -delegate <Agent>`)\n", strings.Join(chips, " "))
 	}
+	snapToken := app.InboxSnapshotToken(inbox)
 	fmt.Println(strings.Repeat("═", 94))
-	fmt.Printf("[1. 내가 결정해야 할 일 (Decision Inbox) — %d건]   (빠른 결정: `nerv decide <#순번> <선택번호>`)\n", len(inbox))
+	fmt.Printf("[1. 내가 결정해야 할 일 (Decision Inbox) — %d건 | 스냅샷 %s]   (빠른 결정: `nerv decide 1 1 %s`)\n", len(inbox), snapToken, snapToken)
 	fmt.Println(strings.Repeat("─", 94))
 	if len(inbox) == 0 {
 		fmt.Println("  대기 중인 결정 안건이 없습니다.")
@@ -903,9 +935,10 @@ func cmdStatus(dataDir string) int {
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
+		resolved, _ := svc.AllResolvedDecisions(ctx)
 		for _, k := range keys {
 			rel := rels[k]
-			rep := rel.CheckReadiness(issues)
+			rep := rel.CheckReadiness(issues, resolved)
 			readyStr := "점검중"
 			if rep.Ready {
 				readyStr = "배포가능"

@@ -72,7 +72,7 @@ flowchart TB
     INBOX["inbox-ui<br/>(결정 수신함)"]
     CASES["cases-ui<br/>(케이스 보드 · A3 상세)"]
     HUB["hub-ui<br/>(산출물 허브 · 계보)"]
-    SEATS["seats-ui<br/>(8대 직군 · Role Dossier)"]
+    SEATS["seats-ui<br/>(9대 직군 · Role Dossier)"]
 
     COMP["ui-components<br/>(HillChart · ForecastBadge · ZoneChip · OutcomeDiff)"]
     BRIDGE["nerv-bridge<br/>(window 전역 계약 · JsInterop Wire DTO)"]
@@ -136,7 +136,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 
 ### 4.1 `inbox-ui` — 관리자 결정 수신함
 
-[CONTRACTS.md](CONTRACTS.md) §1.2·§5.1의 9종 결정 카드(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`)를 렌더링합니다.
+[CONTRACTS.md](CONTRACTS.md) §1.2·§5.1의 11종 결정 카드(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `delegate_failover`)를 렌더링합니다.
 - **카드 종류별 전용 뷰**:
   - `pact_ratify`: 영향 반경(`blast_radius`, 롤백 방식), 고정된 `pact_sha256`, 선언된 결정 의존 노드(`decisions[]`), 허용목록 러너 목록, Stage 0/2 예측 배지를 함께 제시합니다.
   - `provision_seat`: 요청된 `Archetype`, 대상 `Zone`, 허용 `tool_presets`, 연결할 `EndpointProfile` 검증 상태를 한눈에 보여주고 원클릭 승인합니다.
@@ -156,9 +156,9 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 - **서버 측 물리 분리 조회**: 콘솔 상단 구역 스위치를 `open`으로 전환하면 브라우저에서 필터링하는 것이 아니라 Go BFF의 `/api/open/hub`(`ledger/open/global.jsonl`만 읽는 전용 핸들러)만 호출합니다. `secure` 원본 산출물의 존재 여부나 제목조차 `open` API 응답에 실리지 않습니다.
 - **계보 및 오염(`tainted`) 시각화**: `derived_from` 체인을 방향 그래프로 그리고, 상위 정본이 새 버전으로 올라가 재검토가 필요한 하위 산출물에 `Stale` 칩을 표시합니다. `external_sourced: true`로부터 유래해 오염(`tainted`) 상태인 산출물은 호박색 경고 배지와 함께 `Extractor Quarantine` 정제 전까지 쓰기 태스크 입력으로 연결할 수 없음을 명시합니다.
 
-### 4.4 `seats-ui` — 8대 표준 직군 카탈로그 및 `Role Dossier` 관리
+### 4.4 `seats-ui` — 9대 표준 직군 카탈로그 및 `Role Dossier` 관리
 
-- **프로비저닝 탭**: 8대 표준 직군(`backend-dev` ~ `security-auditor`) 프리셋 카드에서 새 도메인 `Seat`(예: `payments-api`)를 생성하고 허용 허브 네임스페이스와 `EndpointProfile`을 바인딩합니다.
+- **프로비저닝 탭**: 9대 표준 직군(`backend-dev` ~ `security-auditor`, `qa-release` 포함) 프리셋 카드에서 새 도메인 `Seat`(예: `payments-api`)를 생성하고 허용 허브 네임스페이스와 `EndpointProfile`을 바인딩합니다.
 - **`Role Dossier` 숙성·감사 탭**:
   - 토큰 예산 게이지(`활성 토큰 / 4,096 토큰`), 항목당 상한(`256 토큰`), 에피소드 버퍼(`최대 16건`, 드림 트리거 `5건`) 표시
   - `standing_corrections`(관리자 고정 원칙 및 `declassified_from` 출처 배지), `semantic_principles`(`applies_when` 조건 및 근거 케이스 링크 포함), 단기 리플렉션 에피소드 버퍼, 최근 **드림(Dream)** 공고화 가감 내역 열람

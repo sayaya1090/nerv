@@ -86,9 +86,23 @@ type Issue struct {
 	Zone            zone.Zone   `json:"zone"`
 	OwnerSeat       string      `json:"owner_seat,omitempty"`
 	FeedbackIDs     []string    `json:"feedback_ids,omitempty"`
+	UntaintedVia    string      `json:"untainted_via,omitempty"`
 	ActiveCaseID    string      `json:"active_case_id,omitempty"`
 	TargetReleaseID string      `json:"target_release_id,omitempty"`
 	CreatedAt       string      `json:"created_at"`
+}
+
+// IsTainted propagates taint from any linked external Feedback onto this Issue unless cleared
+// by a verified strict_extract or human_approval receipt (ARCHITECTURE.md §3.3).
+func (iss Issue) IsTainted(feedbackByID map[string]Feedback) bool {
+	hasTaintedFB := false
+	for _, fid := range iss.FeedbackIDs {
+		if fb, ok := feedbackByID[fid]; ok && fb.IsTainted() {
+			hasTaintedFB = true
+			break
+		}
+	}
+	return zone.IsTainted(iss.Zone == zone.Open, hasTaintedFB, iss.UntaintedVia)
 }
 
 // ValidateIssue checks required human-facing fields on an Issue.
@@ -127,14 +141,27 @@ func (ms MilestoneStatus) Valid() bool {
 
 // TestMilestone represents one scheduled test or audit gate on the Release calendar.
 type TestMilestone struct {
-	MilestoneID string          `json:"milestone_id"` // e.g. unit_regression, staging_e2e, security_audit, canary_smoke
-	Title       string          `json:"title"`
-	OwnerSeat   string          `json:"owner_seat"`
-	PlannedDate string          `json:"planned_date"` // YYYY-MM-DD or ISO-8601 window
-	CompletedAt string          `json:"completed_at,omitempty"`
-	Status      MilestoneStatus `json:"status"`
-	ArtifactURI string          `json:"artifact_uri,omitempty"` // test report deliverable in Artifact Hub
-	Note        string          `json:"note,omitempty"`
+	MilestoneID     string          `json:"milestone_id"`
+	Title           string          `json:"title"`
+	OwnerSeat       string          `json:"owner_seat"`
+	PlannedDate     string          `json:"planned_date"`
+	CompletedAt     string          `json:"completed_at,omitempty"`
+	Status          MilestoneStatus `json:"status"`
+	WaiveDecisionID string          `json:"waive_decision_id,omitempty"` // required when Status == waived
+	ArtifactURI     string          `json:"artifact_uri,omitempty"`
+	Note            string          `json:"note,omitempty"`
+}
+
+// DeployEnvironment strictly enumerates deployment targets so typos like "prod" never bypass production gates!
+type DeployEnvironment string
+
+const (
+	EnvStaging    DeployEnvironment = "staging"
+	EnvProduction DeployEnvironment = "production"
+)
+
+func (e DeployEnvironment) Valid() bool {
+	return e == EnvStaging || e == EnvProduction
 }
 
 // DeployStrategy enumerates supported rollout patterns.
@@ -147,14 +174,16 @@ const (
 )
 
 // DeploymentPlan defines the target window, rollout strategy, and rollback anchor of a Release.
+// Production approval is derived strictly from the resolved DeployDecisionID in the Case/Global ledger,
+// never from an unverified boolean field in user input.
 type DeploymentPlan struct {
-	Environment      string         `json:"environment"` // staging | production
-	Strategy         DeployStrategy `json:"strategy"`
-	PlannedWindow    string         `json:"planned_window"`
-	CandidateSHA     string         `json:"candidate_sha,omitempty"`
-	RollbackRef      string         `json:"rollback_ref"`
-	DeployDecisionID string         `json:"deploy_decision_id,omitempty"`
-	Approved         bool           `json:"approved"`
+	Environment      DeployEnvironment `json:"environment"`
+	Strategy         DeployStrategy    `json:"strategy"`
+	PlannedWindow    string            `json:"planned_window"`
+	CandidateSHA     string            `json:"candidate_sha,omitempty"`
+	RollbackRef      string            `json:"rollback_ref"`
+	DeployCaseID     string            `json:"deploy_case_id,omitempty"`
+	DeployDecisionID string            `json:"deploy_decision_id,omitempty"`
 }
 
 // ReleaseState tracks the end-to-end release train lifecycle.
@@ -168,6 +197,11 @@ const (
 	ReleaseReleased       ReleaseState = "released"
 	ReleaseRolledBack     ReleaseState = "rolled_back"
 )
+
+// CanUpdateMilestones prevents mutating test milestones on an already finalized Release.
+func (rs ReleaseState) CanUpdateMilestones() bool {
+	return rs != ReleaseReleased && rs != ReleaseRolledBack
+}
 
 // Release coordinates code freeze, test schedules, included Cases/Issues, and deployment sign-off.
 type Release struct {
@@ -194,13 +228,19 @@ type ReadinessReport struct {
 
 var ErrReleaseNotReady = errors.New("release readiness gate blocked deployment")
 
-// ValidateRelease checks structural invariants of a Release plan.
+// ValidateRelease checks structural and typed-environment invariants of a Release plan.
 func ValidateRelease(r Release) error {
 	if strings.TrimSpace(r.ReleaseID) == "" || strings.TrimSpace(r.Version) == "" {
 		return errors.New("release_id and version are required")
 	}
+	if strings.Contains(r.ReleaseID, "/") || strings.Contains(r.ReleaseID, "..") {
+		return fmt.Errorf("invalid release_id %q", r.ReleaseID)
+	}
 	if !r.Zone.Valid() {
 		return zone.ErrInvalidZone
+	}
+	if !r.Deployment.Environment.Valid() {
+		return fmt.Errorf("invalid deployment.environment %q (must be staging or production)", r.Deployment.Environment)
 	}
 	if len(r.TestSchedule) == 0 {
 		return errors.New("release must declare at least one test_schedule milestone")
@@ -211,15 +251,24 @@ func ValidateRelease(r Release) error {
 	return nil
 }
 
-// CheckReadiness evaluates all scheduled test milestones, linked issue verification states,
-// and manager deploy_approve status.
-func (r Release) CheckReadiness(issues map[string]Issue) ReadinessReport {
+// CheckReadiness evaluates all scheduled test milestones (requiring resolved approve_waive decisions
+// for waived milestones), linked issue verification states, and resolved approve_deploy decision
+// for production deployments.
+func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[string]string) ReadinessReport {
 	rep := ReadinessReport{
 		MilestonesTotal: len(r.TestSchedule),
 	}
 	for _, m := range r.TestSchedule {
-		if m.Status == MilestonePassed || m.Status == MilestoneWaived {
+		if m.Status == MilestonePassed {
 			rep.MilestonesPassed++
+			continue
+		}
+		if m.Status == MilestoneWaived {
+			if m.WaiveDecisionID != "" && resolvedDecisions[m.WaiveDecisionID] == "approve_waive" {
+				rep.MilestonesPassed++
+				continue
+			}
+			rep.Blockers = append(rep.Blockers, fmt.Sprintf("테스트 면제(waived) 미승인: %s (관리자 결정 approve_waive 필요)", m.Title))
 			continue
 		}
 		rep.Blockers = append(rep.Blockers, fmt.Sprintf("테스트 일정 미통과: %s (%s, 담당: %s, 예정: %s)",
@@ -236,17 +285,19 @@ func (r Release) CheckReadiness(issues map[string]Issue) ReadinessReport {
 				iss.IssueID, iss.Title, iss.Status))
 		}
 	}
-	if r.Deployment.Environment == "production" && !r.Deployment.Approved {
-		rep.Blockers = append(rep.Blockers, "관리자 운영 배포 승인(deploy_approve) 대기 중")
+	if r.Deployment.Environment == EnvProduction {
+		decID := r.Deployment.DeployDecisionID
+		if decID == "" || resolvedDecisions[decID] != "approve_deploy" {
+			rep.Blockers = append(rep.Blockers, "관리자 운영 배포 결정(deploy_approve → approve_deploy) 미승인")
+		}
 	}
 	rep.Ready = len(rep.Blockers) == 0
 	return rep
 }
 
-// RenderReleaseMarkdown produces a clean, human-readable Korean Markdown deliverable document
-// summarizing the Release schedule, test gate matrix, included Issues/Cases, and rollback runbook.
-func RenderReleaseMarkdown(r Release, issues map[string]Issue) string {
-	readiness := r.CheckReadiness(issues)
+// RenderReleaseMarkdown produces a clean, human-readable Korean Markdown deliverable document.
+func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions map[string]string) string {
+	readiness := r.CheckReadiness(issues, resolvedDecisions)
 	statusBadge := "승인 대기 / 점검 중"
 	if readiness.Ready {
 		statusBadge = "배포 준비 완료 (Ready)"
@@ -289,7 +340,7 @@ func RenderReleaseMarkdown(r Release, issues map[string]Issue) string {
 				fmt.Fprintf(&b, "| `%s` | `%s` | %s | %s | %d건 | `%s` |\n",
 					iss.IssueID, iss.Severity, iss.Title, caseRef, len(iss.FeedbackIDs), iss.Status)
 			} else {
-				fmt.Fprintf(&b, "| `%s` | — | (미조회) | — | 0건 | `unknown` |\n", id)
+				fmt.Fprintf(&b, "| `%s` | — | (비공개 또는 미조회) | — | 0건 | `unknown` |\n", id)
 			}
 		}
 		b.WriteString("\n")

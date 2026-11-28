@@ -340,9 +340,20 @@ func TestEndToEndMixedZonePipelineAndIntegrationRollback(t *testing.T) {
 		t.Fatalf("expected ErrPactNotRatified before RatifyPact, got %v", err)
 	}
 
-	ratSHA, err := svc.RatifyPact(ctx, p, "manager")
+	// Loop 2 cross-zone Pact MUST reject unattended RatifyPact("auto_loop1") and require a resolved pact_ratify decision!
+	if _, err := svc.RatifyPact(ctx, p, "manager"); !errors.Is(err, app.ErrRatifyDecisionRequired) {
+		t.Fatalf("expected ErrRatifyDecisionRequired on cross-zone Loop 2 Pact without decision_id, got %v", err)
+	}
+	if err := svc.RequestPactRatification(ctx, p, "dec_ratify_18"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-18", "dec_ratify_18", "approve_pact"); err != nil {
+		t.Fatal(err)
+	}
+
+	ratSHA, err := svc.RatifyPactWithDecision(ctx, p, "manager", "dec_ratify_18")
 	if err != nil {
-		t.Fatalf("RatifyPact: %v", err)
+		t.Fatalf("RatifyPactWithDecision: %v", err)
 	}
 
 	// If RequiredOption does not match (e.g., if Pact required a different option than selected), execution MUST be blocked!
@@ -355,7 +366,7 @@ func TestEndToEndMixedZonePipelineAndIntegrationRollback(t *testing.T) {
 		ZoneVisibility:   zone.Open,
 		UnlocksArtifacts: []string{"specs/team-plan-features@v1.public"},
 	}}
-	mismatchSHA, err := svc.RatifyPact(ctx, mismatchPact, "manager")
+	mismatchSHA, err := svc.RatifyPactWithDecision(ctx, mismatchPact, "manager", "dec_ratify_18")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +378,7 @@ func TestEndToEndMixedZonePipelineAndIntegrationRollback(t *testing.T) {
 	}
 
 	// Re-ratify authentic Pact and verify Cross-Model Gate check.
-	ratSHA, err = svc.RatifyPact(ctx, p, "manager")
+	ratSHA, err = svc.RatifyPactWithDecision(ctx, p, "manager", "dec_ratify_18")
 	if err != nil {
 		t.Fatal(err)
 	}

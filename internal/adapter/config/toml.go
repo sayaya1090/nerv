@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,8 +19,8 @@ type Config struct {
 	Endpoints map[string]zone.EndpointProfile
 }
 
-// Load parses a minimal TOML configuration defining [endpoints.<name>] sections.
-// Operator security policy (approved_for_secure) comes strictly from nerv.toml, never CLI flags.
+// Load parses a minimal TOML configuration defining [endpoints.<name>] sections,
+// preserving '#' characters inside quoted string values.
 func Load(path string) (*Config, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -34,10 +35,7 @@ func Load(path string) (*Config, error) {
 	lineNo := 0
 	for sc.Scan() {
 		lineNo++
-		line := strings.TrimSpace(sc.Text())
-		if idx := strings.IndexByte(line, '#'); idx >= 0 {
-			line = strings.TrimSpace(line[:idx])
-		}
+		line := strings.TrimSpace(stripTOMLComment(sc.Text()))
 		if line == "" {
 			continue
 		}
@@ -82,6 +80,18 @@ func Load(path string) (*Config, error) {
 				return nil, fmt.Errorf("%s:%d: invalid bool for approved_for_secure: %w", path, lineNo, err)
 			}
 			ep.ApprovedForSecure = b
+		case "auth_env":
+			s, err := unquoteString(val)
+			if err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+			}
+			ep.AuthEnv = s
+		case "fallback_model":
+			s, err := unquoteString(val)
+			if err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+			}
+			ep.FallbackModel = s
 		}
 		cfg.Endpoints[currentSection] = ep
 	}
@@ -98,6 +108,44 @@ func (c *Config) ResolveEndpoint(name string) (zone.EndpointProfile, error) {
 		return zone.EndpointProfile{}, fmt.Errorf("%w: %q", ErrEndpointNotConfigured, name)
 	}
 	return ep, nil
+}
+
+// AllEndpoints returns all configured EndpointProfiles in deterministic name order.
+func (c *Config) AllEndpoints() []zone.EndpointProfile {
+	names := make([]string, 0, len(c.Endpoints))
+	for k := range c.Endpoints {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	out := make([]zone.EndpointProfile, 0, len(names))
+	for _, n := range names {
+		out = append(out, c.Endpoints[n])
+	}
+	return out
+}
+
+func stripTOMLComment(s string) string {
+	inQuotes := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' && inQuotes {
+			escaped = true
+			continue
+		}
+		if ch == '"' {
+			inQuotes = !inQuotes
+			continue
+		}
+		if ch == '#' && !inQuotes {
+			return s[:i]
+		}
+	}
+	return s
 }
 
 func unquoteString(s string) (string, error) {
