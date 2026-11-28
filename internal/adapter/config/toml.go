@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,33 +35,57 @@ type DelegateProfile struct {
 	ModelFamily string
 }
 
+// CanaryMetricSpec defines an operator-allowlisted Prometheus PromQL metric check (`[integrations.<name>.metrics.<key>]`).
+type CanaryMetricSpec struct {
+	Key         string  `json:"key"`
+	Query       string  `json:"query"`
+	Threshold   float64 `json:"threshold"`
+	Unit        string  `json:"unit,omitempty"`
+	Direction   string  `json:"direction,omitempty"` // "max" (default) | "min"
+	Baseline    float64 `json:"baseline,omitempty"`
+	HasBaseline bool    `json:"has_baseline,omitempty"`
+}
+
 // IntegrationProfile configures a Thin Governance Envelope external connector (`[integrations.<name>]` in nerv.toml).
 // Credentials are referenced strictly via environment variable names (`auth_env`, `webhook_secret_env`), never inline secrets.
 type IntegrationProfile struct {
-	Name              string    `json:"name"`
-	Provider          string    `json:"provider"`                     // "github" | "gitlab" | "confluence" | "jira" | "linear" | "sentry" | "alertmanager" | "slack" | "webhook"
-	Repo              string    `json:"repo,omitempty"`               // "owner/repo" for github, "group/project" for gitlab
-	Project           string    `json:"project,omitempty"`            // project/space key for jira/linear/confluence
-	Zone              zone.Zone `json:"zone"`                         // defaults to "open" (external inputs tainted fail-closed)
-	APIBaseURL        string    `json:"api_base_url"`                 // defaults to "https://api.github.com" for github
-	SyncMode          string    `json:"sync_mode"`                    // "envelope_only"
-	AuthEnv           string    `json:"auth_env,omitempty"`           // env var holding API bearer token
-	WebhookSecretEnv  string    `json:"webhook_secret_env,omitempty"` // env var holding webhook HMAC/token secret
-	Labels            []string  `json:"labels,omitempty"`
-	RequiredWorkflows []string  `json:"required_workflows,omitempty"`  // required CI workflow/job names for candidate_sha verification
-	AllowOutboundPush bool      `json:"allow_outbound_push,omitempty"` // required to push secure metadata to non-private SaaS hosts
+	Name              string                      `json:"name"`
+	Provider          string                      `json:"provider"`                     // "github" | "gitlab" | "confluence" | "argocd" | "prometheus" | "jira" | "linear" | "sentry" | "alertmanager" | "slack" | "webhook"
+	Repo              string                      `json:"repo,omitempty"`               // "owner/repo" for github, "group/project" for gitlab
+	Project           string                      `json:"project,omitempty"`            // project/space key for jira/linear/confluence
+	ParentPageID      string                      `json:"parent_page_id,omitempty"`     // optional Confluence parent page ID for published reports/release notes
+	App               string                      `json:"app,omitempty"`                // default Argo CD application name
+	CanaryWindow      string                      `json:"canary_window,omitempty"`      // default Prometheus canary observation window (e.g. "15m")
+	Metrics           map[string]CanaryMetricSpec `json:"metrics,omitempty"`            // allowlisted Prometheus canary metric definitions
+	Zone              zone.Zone                   `json:"zone"`                         // defaults to "open" (external inputs tainted fail-closed)
+	APIBaseURL        string                      `json:"api_base_url"`                 // defaults to "https://api.github.com" for github
+	SyncMode          string                      `json:"sync_mode"`                    // "envelope_only"
+	AuthEnv           string                      `json:"auth_env,omitempty"`           // env var holding API bearer token
+	WebhookSecretEnv  string                      `json:"webhook_secret_env,omitempty"` // env var holding webhook HMAC/token secret
+	Labels            []string                    `json:"labels,omitempty"`
+	RequiredWorkflows []string                    `json:"required_workflows,omitempty"`  // required CI workflow/job names for candidate_sha verification
+	AllowOutboundPush bool                        `json:"allow_outbound_push,omitempty"` // required to push secure metadata to non-private SaaS hosts
 }
 
 // VaultProfile configures an Obsidian-compatible local Markdown directory (`[vaults.<name>]` in nerv.toml)
-// for reference-only Case/Decision document attachment and closed-Case retrospective export.
+// for reference-only Case/Decision document attachment and closed-Case/Release Markdown publication.
 type VaultProfile struct {
 	Name string    `json:"name"`
 	Path string    `json:"path"`
 	Zone zone.Zone `json:"zone"` // defaults to "secure"
 }
 
+// SchedulerProfile configures the background polling, idle Dream consolidation, and Stale artifact triage worker (`[scheduler]` in nerv.toml).
+type SchedulerProfile struct {
+	Enabled        bool   `json:"enabled"`
+	SyncInterval   string `json:"sync_interval,omitempty"`  // e.g. "2m"
+	DreamInterval  string `json:"dream_interval,omitempty"` // e.g. "30m"
+	StaleInterval  string `json:"stale_interval,omitempty"` // e.g. "15m"
+	OpenStaleCases bool   `json:"open_stale_cases,omitempty"`
+}
+
 // Config holds operator-authorized deployment tier, endpoint profiles, repository roots, delegate overrides,
-// external tracker/CI/runbook connectors, and local Markdown vaults loaded from nerv.toml.
+// external tracker/CI/runbook/GitOps/canary connectors, local Markdown vaults, and background scheduler settings loaded from nerv.toml.
 type Config struct {
 	DeploymentTier string
 	Endpoints      map[string]zone.EndpointProfile
@@ -68,6 +93,7 @@ type Config struct {
 	Delegates      map[string]DelegateProfile
 	Integrations   map[string]IntegrationProfile
 	Vaults         map[string]VaultProfile
+	Scheduler      SchedulerProfile
 }
 
 // Load parses a minimal TOML configuration defining [endpoints.<name>], [repos.<id>], [delegates.<name>],
@@ -86,7 +112,7 @@ func Load(path string) (*Config, error) {
 		Integrations: make(map[string]IntegrationProfile),
 		Vaults:       make(map[string]VaultProfile),
 	}
-	var currentKind, currentSection string
+	var currentKind, currentSection, currentSubKey string
 
 	sc := bufio.NewScanner(f)
 	lineNo := 0
@@ -98,6 +124,13 @@ func Load(path string) (*Config, error) {
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			sec := strings.TrimSpace(line[1 : len(line)-1])
+			currentSubKey = ""
+			if sec == "scheduler" {
+				currentKind = "scheduler"
+				currentSection = "scheduler"
+				cfg.Scheduler.Enabled = true
+				continue
+			}
 			if name, ok := strings.CutPrefix(sec, "endpoints."); ok && strings.TrimSpace(name) != "" {
 				currentKind = "endpoint"
 				currentSection = strings.TrimSpace(name)
@@ -119,9 +152,37 @@ func Load(path string) (*Config, error) {
 				cfg.Delegates[currentSection] = dp
 				continue
 			}
-			if intName, ok := strings.CutPrefix(sec, "integrations."); ok && strings.TrimSpace(intName) != "" {
+			if intRest, ok := strings.CutPrefix(sec, "integrations."); ok && strings.TrimSpace(intRest) != "" {
+				if idx := strings.Index(intRest, ".metrics."); idx > 0 {
+					intName := strings.TrimSpace(intRest[:idx])
+					metricKey := strings.TrimSpace(intRest[idx+len(".metrics."):])
+					if intName != "" && metricKey != "" {
+						currentKind = "integration_metric"
+						currentSection = intName
+						currentSubKey = metricKey
+						ip := cfg.Integrations[intName]
+						ip.Name = intName
+						if ip.Zone == "" {
+							ip.Zone = zone.Open
+						}
+						if ip.SyncMode == "" {
+							ip.SyncMode = "envelope_only"
+						}
+						if ip.Provider == "" && strings.EqualFold(intName, "prometheus") {
+							ip.Provider = "prometheus"
+						}
+						if ip.Metrics == nil {
+							ip.Metrics = make(map[string]CanaryMetricSpec)
+						}
+						ms := ip.Metrics[metricKey]
+						ms.Key = metricKey
+						ip.Metrics[metricKey] = ms
+						cfg.Integrations[intName] = ip
+						continue
+					}
+				}
 				currentKind = "integration"
-				currentSection = strings.TrimSpace(intName)
+				currentSection = strings.TrimSpace(intRest)
 				ip := cfg.Integrations[currentSection]
 				ip.Name = currentSection
 				if ip.Zone == "" {
@@ -131,7 +192,7 @@ func Load(path string) (*Config, error) {
 					ip.SyncMode = "envelope_only"
 				}
 				switch strings.ToLower(currentSection) {
-				case "github", "gitlab", "confluence", "jira", "linear", "sentry", "alertmanager", "slack", "webhook":
+				case "github", "gitlab", "confluence", "argocd", "prometheus", "jira", "linear", "sentry", "alertmanager", "slack", "webhook":
 					if ip.Provider == "" {
 						ip.Provider = strings.ToLower(currentSection)
 					}
@@ -201,6 +262,73 @@ func Load(path string) (*Config, error) {
 			cfg.Delegates[currentSection] = dp
 			continue
 		}
+		if currentKind == "scheduler" {
+			switch key {
+			case "enabled":
+				b, err := strconv.ParseBool(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: invalid bool for scheduler.enabled: %w", path, lineNo, err)
+				}
+				cfg.Scheduler.Enabled = b
+			case "open_stale_cases":
+				b, err := strconv.ParseBool(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: invalid bool for scheduler.open_stale_cases: %w", path, lineNo, err)
+				}
+				cfg.Scheduler.OpenStaleCases = b
+			case "sync_interval", "dream_interval", "stale_interval":
+				s, err := unquoteString(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				s = strings.TrimSpace(s)
+				switch key {
+				case "sync_interval":
+					cfg.Scheduler.SyncInterval = s
+				case "dream_interval":
+					cfg.Scheduler.DreamInterval = s
+				case "stale_interval":
+					cfg.Scheduler.StaleInterval = s
+				}
+			}
+			continue
+		}
+		if currentKind == "integration_metric" {
+			ip := cfg.Integrations[currentSection]
+			ms := ip.Metrics[currentSubKey]
+			switch key {
+			case "threshold":
+				fv, err := strconv.ParseFloat(val, 64)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: invalid float for threshold: %w", path, lineNo, err)
+				}
+				ms.Threshold = fv
+			case "baseline":
+				fv, err := strconv.ParseFloat(val, 64)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: invalid float for baseline: %w", path, lineNo, err)
+				}
+				ms.Baseline = fv
+				ms.HasBaseline = true
+			default:
+				s, err := unquoteString(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				s = strings.TrimSpace(s)
+				switch key {
+				case "query":
+					ms.Query = s
+				case "unit":
+					ms.Unit = s
+				case "direction":
+					ms.Direction = strings.ToLower(s)
+				}
+			}
+			ip.Metrics[currentSubKey] = ms
+			cfg.Integrations[currentSection] = ip
+			continue
+		}
 		if currentKind == "vault" {
 			vp := cfg.Vaults[currentSection]
 			s, err := unquoteString(val)
@@ -251,8 +379,14 @@ func Load(path string) (*Config, error) {
 					ip.Provider = strings.ToLower(s)
 				case "repo":
 					ip.Repo = s
-				case "project":
+				case "project", "space_key":
 					ip.Project = s
+				case "parent_page_id":
+					ip.ParentPageID = s
+				case "app":
+					ip.App = s
+				case "canary_window":
+					ip.CanaryWindow = s
 				case "zone":
 					ip.Zone = zone.Zone(s)
 				case "api_base_url":
@@ -333,9 +467,13 @@ func Load(path string) (*Config, error) {
 		}
 		cfg.Integrations[name] = ip
 	}
+	cfgDir := filepath.Dir(path)
 	for name, vp := range cfg.Vaults {
 		if strings.TrimSpace(vp.Path) == "" {
 			return nil, fmt.Errorf("%s: [vaults.%s]: path is required", path, name)
+		}
+		if !filepath.IsAbs(vp.Path) && cfgDir != "" && cfgDir != "." {
+			vp.Path = filepath.Clean(filepath.Join(cfgDir, vp.Path))
 		}
 		if !vp.Zone.Valid() {
 			return nil, fmt.Errorf("%s: [vaults.%s]: %w (%q)", path, name, zone.ErrInvalidZone, vp.Zone)
@@ -646,4 +784,198 @@ func IsPrivateOrInternalURL(rawURL string) bool {
 	}
 	host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
 	return strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".corp") || strings.HasSuffix(host, ".lan")
+}
+
+func quoteStringSliceTOML(items []string) string {
+	quoted := make([]string, 0, len(items))
+	for _, it := range items {
+		if s := strings.TrimSpace(it); s != "" {
+			quoted = append(quoted, strconv.Quote(s))
+		}
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
+}
+
+// FormatTOML serializes c into NERV's canonical TOML format (strictly referencing env var names, never inline secrets).
+func FormatTOML(c *Config) string {
+	if c == nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("# NERV operator configuration\n")
+	if strings.TrimSpace(c.DeploymentTier) != "" {
+		fmt.Fprintf(&b, "deployment_tier = %s\n\n", strconv.Quote(strings.TrimSpace(c.DeploymentTier)))
+	}
+	if c.Scheduler.Enabled || c.Scheduler.SyncInterval != "" || c.Scheduler.DreamInterval != "" || c.Scheduler.StaleInterval != "" {
+		b.WriteString("[scheduler]\n")
+		fmt.Fprintf(&b, "enabled = %t\n", c.Scheduler.Enabled)
+		if strings.TrimSpace(c.Scheduler.SyncInterval) != "" {
+			fmt.Fprintf(&b, "sync_interval = %s\n", strconv.Quote(strings.TrimSpace(c.Scheduler.SyncInterval)))
+		}
+		if strings.TrimSpace(c.Scheduler.DreamInterval) != "" {
+			fmt.Fprintf(&b, "dream_interval = %s\n", strconv.Quote(strings.TrimSpace(c.Scheduler.DreamInterval)))
+		}
+		if strings.TrimSpace(c.Scheduler.StaleInterval) != "" {
+			fmt.Fprintf(&b, "stale_interval = %s\n", strconv.Quote(strings.TrimSpace(c.Scheduler.StaleInterval)))
+		}
+		if c.Scheduler.OpenStaleCases {
+			b.WriteString("open_stale_cases = true\n")
+		}
+		b.WriteString("\n")
+	}
+	for _, ep := range c.AllEndpoints() {
+		fmt.Fprintf(&b, "[endpoints.%s]\n", ep.Name)
+		fmt.Fprintf(&b, "zone = %s\n", strconv.Quote(string(ep.Zone)))
+		fmt.Fprintf(&b, "base_url = %s\n", strconv.Quote(strings.TrimSpace(ep.BaseURL)))
+		if strings.TrimSpace(ep.AuthEnv) != "" {
+			fmt.Fprintf(&b, "auth_env = %s\n", strconv.Quote(strings.TrimSpace(ep.AuthEnv)))
+		}
+		if strings.TrimSpace(ep.FallbackModel) != "" {
+			fmt.Fprintf(&b, "fallback_model = %s\n", strconv.Quote(strings.TrimSpace(ep.FallbackModel)))
+		}
+		if len(ep.AllowedDomains) > 0 {
+			fmt.Fprintf(&b, "allowed_domains = %s\n", quoteStringSliceTOML(ep.AllowedDomains))
+		}
+		fmt.Fprintf(&b, "approved_for_secure = %t\n\n", ep.ApprovedForSecure)
+	}
+	repoNames := make([]string, 0, len(c.Repos))
+	for k := range c.Repos {
+		repoNames = append(repoNames, k)
+	}
+	slices.Sort(repoNames)
+	for _, rName := range repoNames {
+		fmt.Fprintf(&b, "[repos.%s]\npath = %s\n\n", rName, strconv.Quote(strings.TrimSpace(c.Repos[rName])))
+	}
+	delNames := make([]string, 0, len(c.Delegates))
+	for k := range c.Delegates {
+		delNames = append(delNames, k)
+	}
+	slices.Sort(delNames)
+	for _, dName := range delNames {
+		dp := c.Delegates[dName]
+		fmt.Fprintf(&b, "[delegates.%s]\n", dName)
+		if strings.TrimSpace(dp.Binary) != "" {
+			fmt.Fprintf(&b, "binary = %s\n", strconv.Quote(strings.TrimSpace(dp.Binary)))
+		}
+		if strings.TrimSpace(dp.Model) != "" {
+			fmt.Fprintf(&b, "model = %s\n", strconv.Quote(strings.TrimSpace(dp.Model)))
+		}
+		if strings.TrimSpace(dp.ModelFamily) != "" {
+			fmt.Fprintf(&b, "model_family = %s\n", strconv.Quote(strings.TrimSpace(dp.ModelFamily)))
+		}
+		b.WriteString("\n")
+	}
+	for _, ip := range c.AllIntegrations() {
+		fmt.Fprintf(&b, "[integrations.%s]\n", ip.Name)
+		fmt.Fprintf(&b, "provider = %s\n", strconv.Quote(strings.TrimSpace(ip.Provider)))
+		z := ip.Zone
+		if z == "" {
+			z = zone.Open
+		}
+		fmt.Fprintf(&b, "zone = %s\n", strconv.Quote(string(z)))
+		if strings.TrimSpace(ip.Repo) != "" {
+			fmt.Fprintf(&b, "repo = %s\n", strconv.Quote(strings.TrimSpace(ip.Repo)))
+		}
+		if strings.TrimSpace(ip.Project) != "" {
+			fmt.Fprintf(&b, "project = %s\n", strconv.Quote(strings.TrimSpace(ip.Project)))
+		}
+		if strings.TrimSpace(ip.ParentPageID) != "" {
+			fmt.Fprintf(&b, "parent_page_id = %s\n", strconv.Quote(strings.TrimSpace(ip.ParentPageID)))
+		}
+		if strings.TrimSpace(ip.App) != "" {
+			fmt.Fprintf(&b, "app = %s\n", strconv.Quote(strings.TrimSpace(ip.App)))
+		}
+		if strings.TrimSpace(ip.CanaryWindow) != "" {
+			fmt.Fprintf(&b, "canary_window = %s\n", strconv.Quote(strings.TrimSpace(ip.CanaryWindow)))
+		}
+		if strings.TrimSpace(ip.APIBaseURL) != "" {
+			fmt.Fprintf(&b, "api_base_url = %s\n", strconv.Quote(strings.TrimSpace(ip.APIBaseURL)))
+		}
+		syncMode := strings.TrimSpace(ip.SyncMode)
+		if syncMode == "" {
+			syncMode = "envelope_only"
+		}
+		fmt.Fprintf(&b, "sync_mode = %s\n", strconv.Quote(syncMode))
+		if len(ip.RequiredWorkflows) > 0 {
+			fmt.Fprintf(&b, "required_workflows = %s\n", quoteStringSliceTOML(ip.RequiredWorkflows))
+		}
+		if len(ip.Labels) > 0 {
+			fmt.Fprintf(&b, "labels = %s\n", quoteStringSliceTOML(ip.Labels))
+		}
+		if ip.AllowOutboundPush {
+			b.WriteString("allow_outbound_push = true\n")
+		}
+		if strings.TrimSpace(ip.AuthEnv) != "" {
+			fmt.Fprintf(&b, "auth_env = %s\n", strconv.Quote(strings.TrimSpace(ip.AuthEnv)))
+		}
+		if strings.TrimSpace(ip.WebhookSecretEnv) != "" {
+			fmt.Fprintf(&b, "webhook_secret_env = %s\n", strconv.Quote(strings.TrimSpace(ip.WebhookSecretEnv)))
+		}
+		b.WriteString("\n")
+		if len(ip.Metrics) > 0 {
+			mKeys := make([]string, 0, len(ip.Metrics))
+			for mk := range ip.Metrics {
+				mKeys = append(mKeys, mk)
+			}
+			slices.Sort(mKeys)
+			for _, mk := range mKeys {
+				ms := ip.Metrics[mk]
+				fmt.Fprintf(&b, "[integrations.%s.metrics.%s]\n", ip.Name, mk)
+				fmt.Fprintf(&b, "query = %s\n", strconv.Quote(strings.TrimSpace(ms.Query)))
+				fmt.Fprintf(&b, "threshold = %g\n", ms.Threshold)
+				if strings.TrimSpace(ms.Unit) != "" {
+					fmt.Fprintf(&b, "unit = %s\n", strconv.Quote(strings.TrimSpace(ms.Unit)))
+				}
+				if strings.TrimSpace(ms.Direction) != "" {
+					fmt.Fprintf(&b, "direction = %s\n", strconv.Quote(strings.TrimSpace(ms.Direction)))
+				}
+				if ms.HasBaseline {
+					fmt.Fprintf(&b, "baseline = %g\n", ms.Baseline)
+				}
+				b.WriteString("\n")
+			}
+		}
+	}
+	for _, vp := range c.AllVaults() {
+		fmt.Fprintf(&b, "[vaults.%s]\n", vp.Name)
+		fmt.Fprintf(&b, "path = %s\n", strconv.Quote(strings.TrimSpace(vp.Path)))
+		z := vp.Zone
+		if z == "" {
+			z = zone.Secure
+		}
+		fmt.Fprintf(&b, "zone = %s\n\n", strconv.Quote(string(z)))
+	}
+	return b.String()
+}
+
+// SaveAtomic validates c against deployment_tier rules, writes it to a temporary 0600 file, re-parses it to verify
+// round-trip integrity, and atomically replaces path.
+func SaveAtomic(path string, c *Config) error {
+	if c == nil {
+		return errors.New("nil config")
+	}
+	if _, _, err := c.ValidateDeploymentTier(); err != nil {
+		return err
+	}
+	cleanPath := strings.TrimSpace(path)
+	if cleanPath == "" {
+		cleanPath = "nerv.toml"
+	}
+	if err := os.MkdirAll(filepath.Dir(cleanPath), 0o700); err != nil {
+		return err
+	}
+	raw := FormatTOML(c)
+	tmp := cleanPath + ".tmp"
+	if err := os.WriteFile(tmp, []byte(raw), 0o600); err != nil {
+		return err
+	}
+	if _, err := Load(tmp); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, cleanPath); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

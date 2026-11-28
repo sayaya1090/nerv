@@ -6,7 +6,8 @@ plugins {
 val modules = mapOf(
     "nerv-bridge" to "Bridge", "ui-components" to "Components", "shell-ui" to "Shell",
     "inbox-ui" to "Inbox", "cases-ui" to "Cases", "seats-ui" to "Seats",
-    "releases-ui" to "Releases", "hub-ui" to "Hub", "agents-ui" to "Agents"
+    "releases-ui" to "Releases", "hub-ui" to "Hub", "agents-ui" to "Agents",
+    "cost-ui" to "Cost", "settings-ui" to "Settings"
 )
 val screenProjects = modules.keys.filter { it.endsWith("-ui") }
 val catalog = extensions.getByType<VersionCatalogsExtension>().named("libs")

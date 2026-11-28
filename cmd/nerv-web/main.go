@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
@@ -98,15 +101,22 @@ func main() {
 		os.Exit(1)
 	}
 
+	allowLoopback := os.Getenv("NERV_ALLOW_LOOPBACK_CONNECTOR") == "1"
 	srv, err := web.NewServer(svc, st, web.Config{
-		SessionToken: os.Getenv("NERV_WEB_TOKEN"),
-		OpenToken:    os.Getenv("NERV_WEB_OPEN_TOKEN"),
-		StaticRoot:   *staticRoot,
+		SessionToken:            os.Getenv("NERV_WEB_TOKEN"),
+		OpenToken:               os.Getenv("NERV_WEB_OPEN_TOKEN"),
+		StaticRoot:              *staticRoot,
+		ConfigPath:              cfgPath,
+		AllowLoopbackConnectors: allowLoopback,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nerv-web: init server: %v\n", err)
 		os.Exit(1)
 	}
+	schedCtx, stopSched := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSched()
+	svc.Scheduler().Start(schedCtx, srv.NotifyZone)
+	defer svc.Scheduler().Stop()
 
 	tokFile := filepath.Join(statePath, "web-session.token")
 	openTokFile := filepath.Join(statePath, "web-open.token")
@@ -115,6 +125,14 @@ func main() {
 		Handler:           srv,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	go func() {
+		<-schedCtx.Done()
+		stopSched()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(shutCtx)
+		_ = httpSrv.Close()
+	}()
 	if *unixSock != "" {
 		ln, lErr := listenUnixSocketSafely(*unixSock)
 		if lErr != nil {

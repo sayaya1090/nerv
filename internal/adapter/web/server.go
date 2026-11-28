@@ -16,12 +16,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/adapter/delegate"
+	"github.com/sayaya1090/nerv/internal/adapter/engine"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -36,15 +38,17 @@ import (
 
 const sessionCookieName = "__nerv_session"
 
-// Config parameterizes the Go BFF + SSE server (`cmd/nerv-web`, docs/WEB_UI.md §5).
+// Config parameterizes the Go BFF + WebSocket server (`cmd/nerv-web`, docs/WEB_UI.md §5).
 type Config struct {
-	SessionToken    string   // manager token granting both secure & open zone access
-	OpenToken       string   // optional restricted viewer token confined strictly to open zone
-	AllowedHosts    []string // optional extra Host headers beyond 127.0.0.1 / localhost / [::1]
-	StaticRoot      string   // optional compiled GWT assets directory
-	SSEPollPeriod   time.Duration
-	MaxSSEClients   int
-	StreamTicketTTL time.Duration // lifetime of one-time /api/stream tickets (default 30s)
+	SessionToken            string   // manager token granting both secure & open zone access
+	OpenToken               string   // optional restricted viewer token confined strictly to open zone
+	AllowedHosts            []string // optional extra Host headers beyond 127.0.0.1 / localhost / [::1]
+	StaticRoot              string   // optional compiled GWT assets directory
+	ConfigPath              string   // optional path to nerv.toml for /api/settings & /api/doctor
+	AllowLoopbackConnectors bool     // test-only loopback connector override
+	SSEPollPeriod           time.Duration
+	MaxSSEClients           int
+	StreamTicketTTL         time.Duration // lifetime of one-time /api/stream tickets (default 30s)
 }
 
 // MenuEntry represents a server-driven navigation rail destination (`GET /api/menus`).
@@ -63,9 +67,9 @@ const (
 	privSecureManager
 )
 
-// Server serves NERV's zone-aware REST API, single-stream SSE (`/api/events`), and GWT static assets
-// enforcing Host-header DNS-rebinding checks, mandatory token auth across ALL `/api/*` routes (including GET & SSE),
-// zone-bound token privileges, mandatory snapshot tokens, symlink-safe static serving, and bounded SSE fanout.
+// Server serves NERV's zone-aware REST API, WebSocket event stream (`/api/stream`), and GWT static assets
+// enforcing Host-header DNS-rebinding checks, mandatory token auth across ALL `/api/*` routes,
+// zone-bound token privileges, mandatory snapshot tokens, and symlink-safe static serving.
 type Server struct {
 	svc           *app.Service
 	store         port.LedgerStore
@@ -73,6 +77,9 @@ type Server struct {
 	openToken     string
 	allowedHosts  map[string]bool
 	staticRoot    string
+	configPath    string
+	allowLoopback bool
+	settingsMu    sync.Mutex
 	pollPeriod    time.Duration
 	maxSSEClients int32
 	activeSSE     atomic.Int32
@@ -135,6 +142,8 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		openToken:     opTok,
 		allowedHosts:  hosts,
 		staticRoot:    strings.TrimSpace(cfg.StaticRoot),
+		configPath:    strings.TrimSpace(cfg.ConfigPath),
+		allowLoopback: cfg.AllowLoopbackConnectors,
 		pollPeriod:    poll,
 		maxSSEClients: int32(maxSSE),
 		subscribers:   make(map[chan struct{}]zone.Zone),
@@ -228,12 +237,16 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/releases", s.handleReleases)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/deploy", s.handleDeployRelease)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/rollback", s.handleRollbackRelease)
+	s.mux.HandleFunc("POST /api/releases/{releaseID}/docs", s.handlePublishReleaseDocs)
 	s.mux.HandleFunc("GET /api/connectors", s.handleConnectors)
 	s.mux.HandleFunc("POST /api/connectors/{name}/sync", s.handleConnectorSync)
 	s.mux.HandleFunc("POST /webhooks/{name}", s.handleExternalWebhook)
 	s.mux.HandleFunc("GET /api/telemetry/usage", s.handleTelemetryUsage)
 	s.mux.HandleFunc("GET /api/agents", s.handleAgents)
-	s.mux.HandleFunc("GET /api/events", s.handleSSE)
+	s.mux.HandleFunc("POST /api/scheduler/run", s.handleSchedulerRun)
+	s.mux.HandleFunc("GET /api/settings", s.handleGetSettings)
+	s.mux.HandleFunc("POST /api/settings", s.handleSaveSettings)
+	s.mux.HandleFunc("GET /api/doctor", s.handleDoctor)
 	s.mux.HandleFunc("POST /api/stream/ticket", s.handleStreamTicket)
 	s.mux.HandleFunc("GET /api/stream", s.handleStream)
 	s.mux.HandleFunc("/", s.handleAssetsOrCleanURL)
@@ -262,10 +275,15 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 		MenuEntry{ID: "cases", Title: "케이스 상황판", Path: "/cases", Badge: visibleCases},
 		MenuEntry{ID: "hub", Title: "공유 산출물 허브", Path: "/hub"},
 		MenuEntry{ID: "seats", Title: "전담 에이전트", Path: "/seats"},
-		MenuEntry{ID: "releases", Title: "릴리즈 · 배포 관문", Path: "/releases"},
+		MenuEntry{ID: "releases", Title: "릴리즈 및 배포 관문", Path: "/releases"},
 		MenuEntry{ID: "agents", Title: "런타임 가동 상태", Path: "/agents"},
+		MenuEntry{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
 	)
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "menus": menus})
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"zone":       z,
+		"can_manage": s.authenticate(r) == privSecureManager,
+		"menus":      menus,
+	})
 }
 
 func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
@@ -294,6 +312,8 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	assigneesByDec := make(map[string][]string)
 	caseLinksByCase := make(map[string][]delivery.ExternalLink)
 	ciByDec := make(map[string]*delivery.ReleaseCIReport)
+	gitopsByDec := make(map[string]*delivery.ReleaseGitOpsReport)
+	canaryByDec := make(map[string]*delivery.ReleaseCanaryReport)
 	docRefsByDec := make(map[string][]delivery.DocReference)
 	eventsByCase := make(map[string][]ledger.Event)
 	inquiriesByCase := make(map[string][]app.DecisionInquiry)
@@ -331,6 +351,12 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 				if ciRep, ciErr := s.svc.InspectCommitCI(r.Context(), rel, candSHA, zone.Secure); ciErr == nil && ciRep != nil {
 					ciByDec[it.DecisionID] = ciRep
 				}
+				if goRep, goErr := s.svc.InspectAppGitOps(r.Context(), rel, zone.Secure); goErr == nil && goRep != nil {
+					gitopsByDec[it.DecisionID] = goRep
+				}
+				if canRep, canErr := s.svc.InspectPlanCanary(r.Context(), rel, zone.Secure); canErr == nil && canRep != nil {
+					canaryByDec[it.DecisionID] = canRep
+				}
 			}
 		}
 	}
@@ -341,6 +367,8 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		"assignees":      assigneesByDec,
 		"case_links":     caseLinksByCase,
 		"ci_reports":     ciByDec,
+		"gitops_reports": gitopsByDec,
+		"canary_reports": canaryByDec,
 		"doc_refs":       docRefsByDec,
 	})
 }
@@ -477,20 +505,31 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	}
 	type caseView struct {
 		*caseflow.Case
-		PactID         string                  `json:"pact_id,omitempty"`
-		Forecast       forecast.View           `json:"forecast"`
-		GateTasks      []taskGateSummary       `json:"gate_tasks,omitempty"`
-		DAGNodes       []caseDAGNode           `json:"dag_nodes,omitempty"`
-		ExternalLinks  []delivery.ExternalLink `json:"external_links,omitempty"`
-		DocRefs        []delivery.DocReference `json:"doc_refs,omitempty"`
-		CanExportRetro bool                    `json:"can_export_retro,omitempty"`
+		PactID         string                         `json:"pact_id,omitempty"`
+		Forecast       forecast.View                  `json:"forecast"`
+		GateTasks      []taskGateSummary              `json:"gate_tasks,omitempty"`
+		DAGNodes       []caseDAGNode                  `json:"dag_nodes,omitempty"`
+		ExternalLinks  []delivery.ExternalLink        `json:"external_links,omitempty"`
+		DocRefs        []delivery.DocReference        `json:"doc_refs,omitempty"`
+		PublishedDocs  []delivery.PublishedDocReceipt `json:"published_docs,omitempty"`
+		CanExportRetro bool                           `json:"can_export_retro,omitempty"`
+		CanPublishWiki bool                           `json:"can_publish_wiki,omitempty"`
 	}
 	zoneIssues, _ := s.svc.ListIssues(r.Context(), z)
 	origins := s.svc.ConnectorProviderOrigins(z)
 	zoneVaults := s.svc.ListVaults(z)
+	zoneConns, _ := s.svc.ListConnectors(z)
 	hasVaultByZone := make(map[zone.Zone]bool, len(zoneVaults))
 	for _, vc := range zoneVaults {
 		hasVaultByZone[vc.Zone] = true
+	}
+	hasConfluenceForZone := func(srcZone zone.Zone) bool {
+		for _, cs := range zoneConns {
+			if cs.Provider == "confluence" && zone.CanFlowDirect(srcZone, cs.Zone) {
+				return true
+			}
+		}
+		return false
 	}
 	var cases []any
 	var loadedForMatrix []loadedCaseForMatrix
@@ -634,7 +673,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 					ID:        t.TaskID,
 					Kind:      "task",
 					Label:     t.TaskID,
-					Sub:       t.Seat + " · " + t.Delegate,
+					Sub:       t.Seat + " / " + t.Delegate,
 					Zone:      t.Zone,
 					Status:    st,
 					DependsOn: deps,
@@ -662,18 +701,33 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		}
 		fv := forecast.Compute(&cCopy, projectedPact, nil, nil, nil, 1)
 		docRefs, _ := s.svc.ListCaseDocReferences(r.Context(), cCopy.ID, z, true)
-		canRetro := z == zone.Secure &&
-			(cCopy.State == caseflow.Verified || cCopy.State == caseflow.Closed) &&
-			hasVaultByZone[cCopy.Zone]
+		pubDocs, _ := s.svc.ListCasePublishedDocs(r.Context(), cCopy.ID, z)
+		caseLinks := s.svc.ResolveCaseExternalLinks(&cCopy, zoneIssues, origins, z)
+		for _, pd := range pubDocs {
+			if pd.URL != "" {
+				caseLinks = append(caseLinks, delivery.ExternalLink{
+					Provider: pd.Provider,
+					Kind:     "doc",
+					Ref:      fmt.Sprintf("%s:report:%s:%s", pd.Provider, cCopy.ID, pd.DocID),
+					Label:    fmt.Sprintf("Confluence 보고서 #%s", pd.DocID),
+					URL:      pd.URL,
+				})
+			}
+		}
+		isClosedCase := cCopy.State == caseflow.Verified || cCopy.State == caseflow.Closed
+		canRetro := z == zone.Secure && isClosedCase && hasVaultByZone[cCopy.Zone]
+		canWiki := z == zone.Secure && isClosedCase && hasConfluenceForZone(cCopy.Zone)
 		cases = append(cases, caseView{
 			Case:           &cCopy,
 			PactID:         latestPactID,
 			Forecast:       fv,
 			GateTasks:      gateTasks,
 			DAGNodes:       dagNodes,
-			ExternalLinks:  s.svc.ResolveCaseExternalLinks(&cCopy, zoneIssues, origins, z),
+			ExternalLinks:  caseLinks,
 			DocRefs:        docRefs,
+			PublishedDocs:  pubDocs,
 			CanExportRetro: canRetro,
+			CanPublishWiki: canWiki,
 		})
 		byTaskGate := make(map[string]matrixGateStatus, len(gateTasks))
 		for _, gt := range gateTasks {
@@ -686,7 +740,18 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	matrix := s.buildSquadMatrixFromLoaded(r.Context(), z, loadedForMatrix)
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "cases": cases, "squad_matrix": matrix})
+	vaultNames := make([]map[string]any, 0, len(zoneVaults))
+	for _, vc := range zoneVaults {
+		vaultNames = append(vaultNames, map[string]any{"name": vc.Name, "zone": vc.Zone})
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"zone":            z,
+		"deployment_tier": s.svc.DeploymentTier(),
+		"cases":           cases,
+		"squad_matrix":    matrix,
+		"vaults":          vaultNames,
+		"connectors":      zoneConns,
+	})
 }
 
 func (s *Server) handleSecureHub(w http.ResponseWriter, r *http.Request) {
@@ -891,10 +956,34 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type releaseView struct {
-		Release       delivery.Release          `json:"release"`
-		Readiness     delivery.ReadinessReport  `json:"readiness"`
-		CIReport      *delivery.ReleaseCIReport `json:"ci_report,omitempty"`
-		ExternalLinks []delivery.ExternalLink   `json:"external_links,omitempty"`
+		Release        delivery.Release               `json:"release"`
+		Readiness      delivery.ReadinessReport       `json:"readiness"`
+		CIReport       *delivery.ReleaseCIReport      `json:"ci_report,omitempty"`
+		GitOpsReport   *delivery.ReleaseGitOpsReport  `json:"gitops_report,omitempty"`
+		CanaryReport   *delivery.ReleaseCanaryReport  `json:"canary_report,omitempty"`
+		PublishedDocs  []delivery.PublishedDocReceipt `json:"published_docs,omitempty"`
+		CanExportVault bool                           `json:"can_export_vault,omitempty"`
+		CanPublishWiki bool                           `json:"can_publish_wiki,omitempty"`
+		ExternalLinks  []delivery.ExternalLink        `json:"external_links,omitempty"`
+	}
+	pubByRel, _ := s.svc.ListReleasePublishedDocs(r.Context(), z)
+	zoneVaults := s.svc.ListVaults(z)
+	zoneConns, _ := s.svc.ListConnectors(z)
+	hasVaultForRel := func(rz zone.Zone) bool {
+		for _, vc := range zoneVaults {
+			if zone.CanFlowDirect(rz, vc.Zone) {
+				return true
+			}
+		}
+		return false
+	}
+	hasWikiForRel := func(rz zone.Zone) bool {
+		for _, cs := range zoneConns {
+			if cs.Provider == "confluence" && zone.CanFlowDirect(rz, cs.Zone) {
+				return true
+			}
+		}
+		return false
 	}
 	relIDs := make([]string, 0, len(rels))
 	for id := range rels {
@@ -937,17 +1026,51 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 						Provider: chk.Provider,
 						Kind:     "ci",
 						Ref:      fmt.Sprintf("%s:ci:%s@%s", chk.Provider, chk.Workflow, shortSHA),
-						Label:    fmt.Sprintf("CI · %s (%s)", chk.Workflow, chk.Status),
+						Label:    fmt.Sprintf("CI %s (%s)", chk.Workflow, chk.Status),
 						URL:      chk.RunURL,
 					}})
 				}
 			}
 		}
+		var goRep *delivery.ReleaseGitOpsReport
+		if rep, goErr := s.svc.InspectAppGitOps(r.Context(), rel, z); goErr == nil && rep != nil {
+			goRep = rep
+			if rep.AppURL != "" {
+				addUniq([]delivery.ExternalLink{{
+					Provider: "argocd",
+					Kind:     "gitops",
+					Ref:      "argocd:" + rep.Application,
+					Label:    fmt.Sprintf("Argo CD %s (%s/%s)", rep.Application, rep.SyncStatus, rep.HealthStatus),
+					URL:      rep.AppURL,
+				}})
+			}
+		}
+		var canRep *delivery.ReleaseCanaryReport
+		if rep, canErr := s.svc.InspectPlanCanary(r.Context(), rel, z); canErr == nil && rep != nil {
+			canRep = rep
+		}
+		relPubDocs := pubByRel[rel.ReleaseID]
+		for _, pd := range relPubDocs {
+			if pd.URL != "" {
+				addUniq([]delivery.ExternalLink{{
+					Provider: pd.Provider,
+					Kind:     "doc",
+					Ref:      fmt.Sprintf("%s:relnote:%s:%s", pd.Provider, rel.ReleaseID, pd.DocID),
+					Label:    fmt.Sprintf("Confluence 릴리즈 노트 #%s", pd.DocID),
+					URL:      pd.URL,
+				}})
+			}
+		}
 		out = append(out, releaseView{
-			Release:       rel,
-			Readiness:     rel.CheckReadiness(issues, resolved),
-			CIReport:      ciRep,
-			ExternalLinks: rLinks,
+			Release:        rel,
+			Readiness:      rel.CheckReadiness(issues, resolved),
+			CIReport:       ciRep,
+			GitOpsReport:   goRep,
+			CanaryReport:   canRep,
+			PublishedDocs:  relPubDocs,
+			CanExportVault: z == zone.Secure && hasVaultForRel(rel.Zone),
+			CanPublishWiki: z == zone.Secure && hasWikiForRel(rel.Zone),
+			ExternalLinks:  rLinks,
 		})
 	}
 
@@ -1083,7 +1206,17 @@ func (s *Server) handleConnectors(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "connectors": list, "vaults": s.svc.ListVaults(z)})
+	vaults := s.svc.ListVaults(z)
+	safeVaults := make([]map[string]any, 0, len(vaults))
+	for _, vc := range vaults {
+		safeVaults = append(safeVaults, map[string]any{"name": vc.Name, "zone": vc.Zone})
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"zone":            z,
+		"deployment_tier": s.svc.DeploymentTier(),
+		"connectors":      list,
+		"vaults":          safeVaults,
+	})
 }
 
 func (s *Server) handleAttachCaseDoc(w http.ResponseWriter, r *http.Request) {
@@ -1131,13 +1264,26 @@ func (s *Server) handleExportCaseRetro(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Vault string `json:"vault,omitempty"`
+		Provider  string `json:"provider,omitempty"` // "obsidian" (default) | "confluence"
+		Vault     string `json:"vault,omitempty"`
+		Connector string `json:"connector,omitempty"`
 	}
 	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	receipt, err := s.svc.ExportCaseRetrospective(r.Context(), caseID, req.Vault)
+	prov := strings.ToLower(strings.TrimSpace(req.Provider))
+	var receipt delivery.RetroExportReceipt
+	var err error
+	switch prov {
+	case "", "obsidian", "markdown":
+		receipt, err = s.svc.ExportCaseRetrospective(r.Context(), caseID, req.Vault)
+	case "confluence":
+		receipt, err = s.svc.PublishCaseReportToConfluence(r.Context(), caseID, req.Connector)
+	default:
+		writeJSONError(w, http.StatusBadRequest, "unsupported provider (want obsidian or confluence)")
+		return
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1146,6 +1292,35 @@ func (s *Server) handleExportCaseRetro(w http.ResponseWriter, r *http.Request) {
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"retro": receipt})
+}
+
+func (s *Server) handlePublishReleaseDocs(w http.ResponseWriter, r *http.Request) {
+	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
+	if releaseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing releaseID")
+		return
+	}
+	var req struct {
+		Provider  string `json:"provider,omitempty"` // "obsidian" | "confluence"
+		Vault     string `json:"vault,omitempty"`
+		Connector string `json:"connector,omitempty"`
+	}
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	target := strings.TrimSpace(req.Vault)
+	if strings.EqualFold(strings.TrimSpace(req.Provider), "confluence") {
+		target = strings.TrimSpace(req.Connector)
+	}
+	rec, err := s.svc.PublishReleaseNotes(r.Context(), releaseID, req.Provider, target, false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"published_doc": rec})
 }
 
 func (s *Server) handleConnectorSync(w http.ResponseWriter, r *http.Request) {
@@ -1484,7 +1659,221 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	matrix := s.buildSquadMatrix(r.Context(), z)
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "agents": fleet, "squad_matrix": matrix})
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"zone":         z,
+		"agents":       fleet,
+		"squad_matrix": matrix,
+		"scheduler":    s.svc.SchedulerStatus(z),
+	})
+}
+
+func (s *Server) handleSchedulerRun(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Job string `json:"job"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	st, err := s.svc.Scheduler().TriggerNow(r.Context(), req.Job)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"job_status": st,
+		"scheduler":  s.svc.SchedulerStatus(zone.Secure),
+	})
+}
+
+func (s *Server) effectiveConfigPath() string {
+	if s.configPath != "" {
+		return s.configPath
+	}
+	if env := strings.TrimSpace(os.Getenv("NERV_CONFIG")); env != "" {
+		return env
+	}
+	return "nerv.toml"
+}
+
+func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	z, ok := s.authorizeZoneParam(w, r)
+	if !ok {
+		return
+	}
+	priv := s.authenticate(r)
+	if priv != privSecureManager {
+		// Restricted open viewer receives display-only metadata without operator nerv.toml internals.
+		writeNoStoreJSON(w, http.StatusOK, map[string]any{
+			"zone":            z,
+			"can_manage":      false,
+			"deployment_tier": s.svc.DeploymentTier(),
+		})
+		return
+	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+
+	cfgPath := s.effectiveConfigPath()
+	cfg, err := config.Load(cfgPath)
+	if err != nil && !os.IsNotExist(err) {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if cfg == nil {
+		cfg = &config.Config{
+			DeploymentTier: s.svc.DeploymentTier(),
+			Endpoints:      make(map[string]zone.EndpointProfile),
+			Integrations:   make(map[string]config.IntegrationProfile),
+			Vaults:         make(map[string]config.VaultProfile),
+		}
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"zone":             z,
+		"can_manage":       true,
+		"config_path":      filepath.Base(cfgPath),
+		"persisted_tier":   s.svc.PersistedDeploymentTier(),
+		"deployment_tier":  cfg.DeploymentTier,
+		"endpoints":        cfg.AllEndpoints(),
+		"integrations":     cfg.AllIntegrations(),
+		"vaults":           cfg.AllVaults(),
+		"scheduler":        cfg.Scheduler,
+		"scheduler_status": s.svc.SchedulerStatus(zone.Secure),
+	})
+}
+
+func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "settings modification requires secure manager privilege")
+		return
+	}
+	var req struct {
+		DeploymentTier string                      `json:"deployment_tier"`
+		Endpoints      []zone.EndpointProfile      `json:"endpoints"`
+		Integrations   []config.IntegrationProfile `json:"integrations"`
+		Vaults         []config.VaultProfile       `json:"vaults"`
+		Scheduler      config.SchedulerProfile     `json:"scheduler"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+
+	cfgPath := s.effectiveConfigPath()
+	existing, _ := config.Load(cfgPath)
+	nextCfg := &config.Config{
+		DeploymentTier: strings.TrimSpace(req.DeploymentTier),
+		Endpoints:      make(map[string]zone.EndpointProfile, len(req.Endpoints)),
+		Repos:          make(map[string]string),
+		Delegates:      make(map[string]config.DelegateProfile),
+		Integrations:   make(map[string]config.IntegrationProfile, len(req.Integrations)),
+		Vaults:         make(map[string]config.VaultProfile, len(req.Vaults)),
+		Scheduler:      req.Scheduler,
+	}
+	if existing != nil {
+		for k, v := range existing.Repos {
+			nextCfg.Repos[k] = v
+		}
+		for k, v := range existing.Delegates {
+			nextCfg.Delegates[k] = v
+		}
+	}
+	for _, ep := range req.Endpoints {
+		name := strings.TrimSpace(ep.Name)
+		if name == "" {
+			continue
+		}
+		ep.Name = name
+		nextCfg.Endpoints[name] = ep
+	}
+	for _, ip := range req.Integrations {
+		name := strings.TrimSpace(ip.Name)
+		if name == "" {
+			continue
+		}
+		ip.Name = name
+		if ip.SyncMode == "" {
+			ip.SyncMode = "envelope_only"
+		}
+		if ip.Zone == "" {
+			ip.Zone = zone.Open
+		}
+		nextCfg.Integrations[name] = ip
+	}
+	for _, vp := range req.Vaults {
+		name := strings.TrimSpace(vp.Name)
+		if name == "" {
+			continue
+		}
+		vp.Name = name
+		if vp.Zone == "" {
+			vp.Zone = zone.Secure
+		}
+		nextCfg.Vaults[name] = vp
+	}
+
+	// Enforce persisted tier non-downgrade invariant BEFORE touching disk!
+	if err := s.svc.EnforcePersistedDeploymentTier(nextCfg.DeploymentTier, true); err != nil {
+		writeJSONError(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if err := config.SaveAtomic(cfgPath, nextCfg); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	reloaded, err := config.Load(cfgPath)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := engine.WireConnectors(s.svc, reloaded, s.allowLoopback); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"saved":            true,
+		"deployment_tier":  reloaded.DeploymentTier,
+		"endpoints":        reloaded.AllEndpoints(),
+		"integrations":     reloaded.AllIntegrations(),
+		"vaults":           reloaded.AllVaults(),
+		"scheduler":        reloaded.Scheduler,
+		"scheduler_status": s.svc.SchedulerStatus(zone.Secure),
+	})
+}
+
+func (s *Server) handleDoctor(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "doctor diagnostics require secure manager privilege")
+		return
+	}
+	cfgPath := s.effectiveConfigPath()
+	var effTier, tierMode string
+	var cfgViolations []string
+	if cfg, err := config.Load(cfgPath); err == nil && cfg != nil {
+		t, viols, _ := cfg.ValidateDeploymentTier()
+		effTier = t
+		cfgViolations = viols
+		if cfg.DeploymentTier != "" {
+			tierMode = "declared"
+		} else {
+			tierMode = "inferred"
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		cfgViolations = append(cfgViolations, err.Error())
+	}
+	probes := make(map[string]port.DelegateAdapter, len(engine.DefaultHarnesses))
+	for _, h := range engine.DefaultHarnesses {
+		probes[h] = delegate.NewCLIDelegate(delegate.Config{Harness: h})
+	}
+	rep := s.svc.RunDoctor(r.Context(), effTier, tierMode, cfgViolations, probes)
+	writeNoStoreJSON(w, http.StatusOK, rep)
 }
 
 type squadTeamCol struct {
@@ -1816,99 +2205,9 @@ func (s *Server) buildSquadMatrixFromLoaded(ctx context.Context, z zone.Zone, lo
 	return squadMatrixView{Teams: teams, Squads: squads}
 }
 
-// handleSSE owns the single per-tab `/api/events` stream (WEB_UI.md §3.3), enforcing connection bounds
-// and zone-bound token authorization.
-func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
-	z, ok := s.authorizeZoneParam(w, r)
-	if !ok {
-		return
-	}
-	if s.activeSSE.Add(1) > s.maxSSEClients {
-		s.activeSSE.Add(-1)
-		writeJSONError(w, http.StatusTooManyRequests, "maximum concurrent SSE connections exceeded")
-		return
-	}
-	defer s.activeSSE.Add(-1)
-
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeJSONError(w, http.StatusInternalServerError, "streaming unsupported")
-		return
-	}
-	var fromSeq int64
-	if raw := strings.TrimSpace(r.URL.Query().Get("from_seq")); raw != "" {
-		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed >= 0 {
-			fromSeq = parsed
-		}
-	}
-
-	wakeCh := make(chan struct{}, 1)
-	s.subMu.Lock()
-	s.subscribers[wakeCh] = z
-	s.subMu.Unlock()
-	defer func() {
-		s.subMu.Lock()
-		delete(s.subscribers, wakeCh)
-		s.subMu.Unlock()
-	}()
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	_, _ = fmt.Fprintf(w, ": nerv-sse-connected zone=%s\n\n", z)
-	flusher.Flush()
-
-	sendDelta := func() error {
-		evs, err := s.store.ReadGlobal(r.Context(), z, z, fromSeq)
-		if err != nil {
-			return err
-		}
-		for _, ev := range evs {
-			b, err := json.Marshal(ev)
-			if err != nil {
-				continue
-			}
-			_, _ = fmt.Fprintf(w, "id: %d\nevent: ledger\ndata: %s\n\n", ev.Seq, string(b))
-			fromSeq = ev.Seq
-		}
-		if len(evs) > 0 {
-			flusher.Flush()
-		}
-		return nil
-	}
-
-	_ = sendDelta()
-	if r.URL.Query().Get("once") == "1" {
-		return
-	}
-
-	ticker := time.NewTicker(s.pollPeriod)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-wakeCh:
-			if z == zone.Secure {
-				if _, err := fmt.Fprint(w, "event: inbox.changed\ndata: {}\n\n"); err != nil {
-					return
-				}
-			}
-			if _, err := fmt.Fprintf(w, "event: state.changed\ndata: {\"zone\":%q}\n\n", z); err != nil {
-				return
-			}
-			flusher.Flush()
-
-			if err := sendDelta(); err != nil {
-				return
-			}
-		case <-ticker.C:
-			if err := sendDelta(); err != nil {
-				return
-			}
-		}
-	}
+// NotifyZone wakes live `/api/stream` WebSocket pollers subscribed to zone z.
+func (s *Server) NotifyZone(z zone.Zone) {
+	s.broadcastSSE(z)
 }
 
 func (s *Server) broadcastSSE(z zone.Zone) {

@@ -564,7 +564,7 @@ func TestQuotaExhaustionShortCircuitAndSeamlessFailover(t *testing.T) {
 		family: "openai-gpt",
 		onExecute: func(_ port.ExecuteRequest) error {
 			codexCalls++
-			return errors.New("Error: You've hit your usage limit · resets 15:00")
+			return errors.New("Error: You've hit your usage limit / resets 15:00")
 		},
 	}
 	healthyMagi := &scriptedDelegate{

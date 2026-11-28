@@ -1,0 +1,423 @@
+package app_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/adapter/connector"
+	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/adapter/web"
+	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+func TestReviewRound5_AllSixFindingsAndAuditFixes(t *testing.T) {
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openVaultDir := t.TempDir()
+	secVaultDir := t.TempDir()
+
+	// 1. P1 #2: Web API MUST reject raw host filesystem paths when zero vaults are configured!
+	svcZeroVault := app.NewService(st, declass.New())
+	webSrv, err := web.NewServer(svcZeroVault, st, web.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svcZeroVault.OpenCase(ctx, "CASE-OPEN-1", "Public marketing landing copy", zone.Open, 30, 1.5); err != nil {
+		t.Fatal(err)
+	}
+	secretHostDoc := filepath.Join(openVaultDir, "host-secret.md")
+	_ = os.WriteFile(secretHostDoc, []byte("# Host Secret\nSENSITIVE_HOST_NOTE\n"), 0o600)
+
+	rawAttachReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18180/api/cases/CASE-OPEN-1/docs",
+		strings.NewReader(fmt.Sprintf(`{"provider":"obsidian","vault":%q,"file":"host-secret.md"}`, openVaultDir)))
+	rawAttachReq.Header.Set("X-Nerv-Token", webSrv.Token())
+	rawAttachRec := httptest.NewRecorder()
+	webSrv.ServeHTTP(rawAttachRec, rawAttachReq)
+	if rawAttachRec.Code != http.StatusBadRequest {
+		t.Fatalf("P1 #2 regression: expected Web API to reject unconfigured raw host directory vault with 400, got %d (%s)",
+			rawAttachRec.Code, rawAttachRec.Body.String())
+	}
+	// Even via CLI helper with zero configured vaults, ad-hoc local directory is treated as `zone.Secure` and blocked on `open` Case!
+	if _, err := svcZeroVault.AttachVaultDocCLI(ctx, "CASE-OPEN-1", "", openVaultDir, "host-secret.md"); !errors.Is(err, zone.ErrZoneWriteDownDenied) {
+		t.Fatalf("P1 #2 regression: expected ad-hoc CLI vault path to default to secure and deny write-down to open case, got %v", err)
+	}
+
+	// 2. P1 #1 + P2 #5: Exporting open Case to registered open Vault MUST exclude `secure` decisions (`deploy_approve`, `milestone_waive`)
+	//    AND re-exporting after human edit MUST preserve human notes and write `.draft-*.md`!
+	svc := app.NewService(st, declass.New()).WithVaults(map[string]app.VaultConfig{
+		"open-vault": {Name: "open-vault", Path: openVaultDir, Zone: zone.Open},
+		"sec-vault":  {Name: "sec-vault", Path: secVaultDir, Zone: zone.Secure},
+	})
+	rel := delivery.Release{
+		ReleaseID: "REL-OPEN-MIX", Version: "v1.2.0", Title: "Public Launch", Zone: zone.Secure,
+		FreezeDate: "2026-12-01", ReleaseDate: "2026-12-02",
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "m_sec", Title: "Security Audit", OwnerSeat: "sec", PlannedDate: "2026-12-01", Status: delivery.MilestonePassed},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment: delivery.EnvProduction, Strategy: delivery.StrategyCanary,
+			PlannedWindow: "2026-12-02", CandidateSHA: "deadbeef1234", RollbackRef: "v1.1.0",
+			DeployCaseID: "CASE-OPEN-1", DeployDecisionID: "dec_sec_deploy",
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatal(err)
+	}
+	// Attach a secure deploy_approve decision onto the open Case (as allowed when release references a case):
+	if err := svc.RequestDeployApprovalWithCandidate(ctx, "CASE-OPEN-1", "dec_sec_deploy", "REL-OPEN-MIX", "deadbeef1234"); err != nil {
+		t.Fatal(err)
+	}
+	// Close CASE-OPEN-1 in open zone:
+	_, _ = st.AppendCase(ctx, "CASE-OPEN-1",
+		ledger.Event{Type: ledger.HillMoved, CaseID: "CASE-OPEN-1", Zone: zone.Open, Data: json.RawMessage(`{"from":"investigating","to":"closed"}`)},
+		ledger.Event{Type: ledger.CaseClosed, CaseID: "CASE-OPEN-1", Zone: zone.Open, Data: json.RawMessage(`{"resolution":"completed"}`)},
+	)
+	retro1, err := svc.ExportCaseRetrospective(ctx, "CASE-OPEN-1", "open-vault")
+	if err != nil {
+		t.Fatalf("ExportCaseRetrospective to open-vault failed: %v", err)
+	}
+	rawRetro1, err := os.ReadFile(retro1.AbsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawRetro1), "dec_sec_deploy") || strings.Contains(string(rawRetro1), "REL-OPEN-MIX") {
+		t.Fatalf("P1 #1 regression: open-vault retrospective leaked secure deploy_approve decision: %s", string(rawRetro1))
+	}
+
+	// Human edits `CASE-OPEN-1.md` to add retrospective notes -> re-export MUST preserve `CASE-OPEN-1.md` and create `.draft-*.md`!
+	humanEdited := string(rawRetro1) + "\n- 사람 작성 회고 메모: 절대 덮어쓰면 안 됨!\n"
+	if err := os.WriteFile(retro1.AbsPath, []byte(humanEdited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	retro2, err := svc.ExportCaseRetrospective(ctx, "CASE-OPEN-1", "open-vault")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !retro2.PreservedExisting || retro2.RelPath == retro1.RelPath || !strings.Contains(retro2.RelPath, ".draft-") {
+		t.Fatalf("P2 #5 regression: expected re-export after human edit to preserve existing file and create .draft-*, got %+v", retro2)
+	}
+	preservedDisk, _ := os.ReadFile(retro1.AbsPath)
+	if !strings.Contains(string(preservedDisk), "절대 덮어쓰면 안 됨!") {
+		t.Fatal("P2 #5 regression: human-edited retrospective note was overwritten!")
+	}
+
+	// 3. P1 #4: Approved decision's pinned document version (`v12`) MUST stay immutable when `v13` is attached later!
+	var wikiVer atomic.Int32
+	wikiVer.Store(12)
+	wikiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		v := wikiVer.Load()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "55501", "title": "Payment Runbook",
+			"version": map[string]any{"number": v},
+			"body":    map[string]any{"storage": map[string]any{"value": fmt.Sprintf("<p>Runbook body v%d</p>", v)}},
+		})
+	}))
+	defer wikiSrv.Close()
+
+	confConn, err := connector.NewConfluenceConnector(config.IntegrationProfile{
+		Name: "wiki", Provider: "confluence", Project: "OPS", Zone: zone.Secure,
+		APIBaseURL: wikiSrv.URL, SyncMode: "envelope_only",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Also add TWO CI connectors (`gh-a`, `gh-b`) to verify P1 #3 multi-repo ambiguity guard!
+	ciSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []any{
+			map[string]any{"id": 1001, "name": "ci.yml", "head_sha": "deadbeef1234", "status": "completed", "conclusion": "success", "html_url": "http://127.0.0.1/run/1"},
+		}})
+	}))
+	defer ciSrv.Close()
+	ghA, _ := connector.NewGitHubConnector(config.IntegrationProfile{
+		Name: "gh-a", Provider: "github", Repo: "acme/service-a", Zone: zone.Secure,
+		APIBaseURL: ciSrv.URL, SyncMode: "envelope_only", RequiredWorkflows: []string{"ci.yml"},
+	}, true)
+	ghB, _ := connector.NewGitHubConnector(config.IntegrationProfile{
+		Name: "gh-b", Provider: "github", Repo: "acme/service-b", Zone: zone.Secure,
+		APIBaseURL: ciSrv.URL, SyncMode: "envelope_only", RequiredWorkflows: []string{"ci.yml"},
+	}, true)
+	svc.WithConnectors(map[string]port.ExternalConnector{
+		"wiki": confConn, "gh-a": ghA, "gh-b": ghB,
+	})
+
+	if _, err := svc.OpenCase(ctx, "CASE-SEC-DOC", "Verify immutable decision doc version", zone.Secure, 30, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RequestDeployApprovalWithCandidate(ctx, "CASE-SEC-DOC", "dec_dep_sec", "REL-OPEN-MIX", "deadbeef1234"); err != nil {
+		t.Fatal(err)
+	}
+	refV12, err := svc.AttachConfluenceDoc(ctx, "CASE-SEC-DOC", "dec_dep_sec", "wiki", "55501")
+	if err != nil || refV12.ReviewedVersion != "12" {
+		t.Fatalf("AttachConfluenceDoc v12 failed: %+v err=%v", refV12, err)
+	}
+	evTok, err := svc.InspectDecisionEvidence(ctx, "CASE-SEC-DOC", "dec_dep_sec", "cli")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveDecisionVerified(ctx, "CASE-SEC-DOC", "dec_dep_sec", "approve_deploy", evTok.EvidenceToken, "cli"); err != nil {
+		t.Fatal(err)
+	}
+	// Audit Bug A-5 check: AllResolvedDecisions MUST preserve TargetSHA so CheckReadiness == true!
+	allRes, err := svc.AllResolvedDecisions(ctx)
+	if err != nil || allRes["dec_dep_sec"].TargetSHA != "deadbeef1234" {
+		t.Fatalf("Bug A-5 regression: AllResolvedDecisions lost TargetSHA: %+v", allRes["dec_dep_sec"])
+	}
+
+	// Bump Confluence to v13 AFTER decision is resolved:
+	wikiVer.Store(13)
+	// Direct attachment onto resolved decision MUST be rejected (`ErrDecisionAlreadyResolved`):
+	if _, err := svc.AttachConfluenceDoc(ctx, "CASE-SEC-DOC", "dec_dep_sec", "wiki", "55501"); !errors.Is(err, app.ErrDecisionAlreadyResolved) {
+		t.Fatalf("P1 #4 regression: expected ErrDecisionAlreadyResolved when re-attaching onto resolved decision, got %v", err)
+	}
+	// Subsequent case-level attachment records `PostDecision=true` WITHOUT overwriting v12!
+	refV13, err := svc.AttachConfluenceDoc(ctx, "CASE-SEC-DOC", "", "wiki", "55501")
+	if err != nil || !refV13.PostDecision || refV13.RefID == refV12.RefID {
+		t.Fatalf("P1 #4 regression: expected distinct PostDecision ref for post-approval v13 attachment, got %+v", refV13)
+	}
+	_, _ = st.AppendCase(ctx, "CASE-SEC-DOC", appTestClosedEvents("CASE-SEC-DOC")...)
+	secRetro, err := svc.ExportCaseRetrospective(ctx, "CASE-SEC-DOC", "sec-vault")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secRetroText, _ := os.ReadFile(secRetro.AbsPath)
+	if !strings.Contains(string(secRetroText), "고정 버전 `12`") || !strings.Contains(string(secRetroText), "승인 이후 후속 첨부 문서") || !strings.Contains(string(secRetroText), "고정 버전 `13`") {
+		t.Fatalf("P1 #4 regression: retrospective did not preserve v12 approval snapshot alongside v13 post-decision note:\n%s", string(secRetroText))
+	}
+
+	// 4. P1 #3: Multiple CI connectors without explicit `Deployment.Connector` MUST report `ambiguous`, NOT pick `gh-a`!
+	ambRep, err := svc.InspectReleaseCI(ctx, "REL-OPEN-MIX", zone.Secure)
+	if err != nil || ambRep == nil || ambRep.OverallStatus != delivery.CIStatusAmbiguous {
+		t.Fatalf("P1 #3 regression: expected CIStatusAmbiguous when multiple CI repos exist without pinned connector, got %+v err=%v", ambRep, err)
+	}
+	// Pinning `Connector: "gh-b"` resolves ambiguity cleanly:
+	relPinned := rel
+	relPinned.ReleaseID = "REL-PINNED"
+	relPinned.Deployment.Connector = "gh-b"
+	relPinned.Deployment.Environment = delivery.EnvStaging
+	if _, err := svc.PlanRelease(ctx, relPinned); err != nil {
+		t.Fatal(err)
+	}
+	pinRep, err := svc.InspectReleaseCI(ctx, "REL-PINNED", zone.Secure)
+	if err != nil || pinRep == nil || pinRep.Connector != "gh-b" || pinRep.OverallStatus != delivery.CIStatusPassed {
+		t.Fatalf("expected pinned gh-b CI report to pass, got %+v err=%v", pinRep, err)
+	}
+
+	// 5. P2 #6 + Bug A-8: Pre-upgrade legacy external `verified` issue (`ExternallyVerified == false`) MUST revert on external reopen!
+	legacyIss := delivery.Issue{
+		IssueID:            "ISS-EXT-legacy01",
+		Title:              "Legacy closed external bug",
+		Kind:               "bug",
+		Severity:           delivery.SeverityHigh,
+		Status:             delivery.IssueVerified,
+		ExternallyVerified: false, // pre-upgrade ledger had no ExternallyVerified field
+		Zone:               zone.Secure,
+		ExternalRef:        "github:acme/service-a#777",
+	}
+	if err := svc.OpenIssue(ctx, legacyIss); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.IngestExternalItems(ctx, "gh-a", zone.Secure, []port.ExternalIssueEnvelope{{
+		ExternalRef: "github:acme/service-a#777",
+		Title:       "Legacy closed external bug",
+		State:       "open",
+	}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	issuesAfter, _ := svc.ListIssues(ctx, zone.Secure)
+	if issuesAfter["ISS-EXT-legacy01"].Status != delivery.IssueOpen {
+		t.Fatalf("P2 #6 regression: pre-upgrade external verified issue stayed %s after external reopen!", issuesAfter["ISS-EXT-legacy01"].Status)
+	}
+}
+
+func TestArgoCDPrometheusOutboundPublishAndScheduler(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vaultDir := t.TempDir()
+
+	// Mock Argo CD (`/api/v1/applications/orders-prod`), Prometheus (`/api/v1/query`), and Confluence (`POST/PUT /rest/api/content`)
+	var argoHealth atomic.Value
+	argoHealth.Store("Degraded")
+	argoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": map[string]any{
+				"sync":           map[string]any{"status": "Synced", "revision": "7f3a91c88b0011223344556677889900aabbccdd"},
+				"health":         map[string]any{"status": argoHealth.Load().(string)},
+				"operationState": map[string]any{"finishedAt": "2026-11-29T03:00:00Z"},
+			},
+		})
+	}))
+	defer argoSrv.Close()
+
+	var promErrRate atomic.Value
+	promErrRate.Store("0.042") // 4.2% > 1.0% threshold -> breached!
+	promSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("query")
+		val := "120"
+		if strings.Contains(q, "error_rate") {
+			val = promErrRate.Load().(string)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "success",
+			"data": map[string]any{
+				"resultType": "vector",
+				"result":     []any{map[string]any{"value": []any{1764385200, val}}},
+			},
+		})
+	}))
+	defer promSrv.Close()
+
+	var publishedPages atomic.Int32
+	confSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := publishedPages.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":      fmt.Sprintf("900%d", n),
+			"title":   "Published NERV Document",
+			"version": map[string]any{"number": 1},
+			"_links":  map[string]any{"base": "http://127.0.0.1", "webui": fmt.Sprintf("/pages/900%d", n)},
+		})
+	}))
+	defer confSrv.Close()
+
+	argoConn, err := connector.NewArgoCDConnector(config.IntegrationProfile{
+		Name: "argocd", Provider: "argocd", App: "orders-prod", Zone: zone.Secure, APIBaseURL: argoSrv.URL, SyncMode: "envelope_only",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	promConn, err := connector.NewPrometheusConnector(config.IntegrationProfile{
+		Name: "prometheus", Provider: "prometheus", Zone: zone.Secure, APIBaseURL: promSrv.URL, SyncMode: "envelope_only",
+		CanaryWindow: "10m",
+		Metrics: map[string]config.CanaryMetricSpec{
+			"error_rate": {Key: "error_rate", Query: "job:http_error_rate:5m", Threshold: 0.01, Unit: "ratio", Direction: "max", Baseline: 0.002, HasBaseline: true},
+			"p95_ms":     {Key: "p95_ms", Query: "job:http_p95_ms:5m", Threshold: 200, Unit: "ms", Direction: "max", Baseline: 95, HasBaseline: true},
+		},
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confPub, err := connector.NewConfluenceConnector(config.IntegrationProfile{
+		Name: "wiki-pub", Provider: "confluence", Project: "REL", Zone: zone.Secure, APIBaseURL: confSrv.URL, SyncMode: "envelope_only",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc := app.NewService(st, declass.New()).
+		WithConnectors(map[string]port.ExternalConnector{
+			"argocd": argoConn, "prometheus": promConn, "wiki-pub": confPub,
+		}).
+		WithVaults(map[string]app.VaultConfig{
+			"sec-vault": {Name: "sec-vault", Path: vaultDir, Zone: zone.Secure},
+		}).
+		WithScheduler(app.SchedulerConfig{
+			Enabled: true, DreamInterval: time.Minute, StaleInterval: time.Minute,
+		})
+
+	if _, err := svc.OpenCase(ctx, "CASE-PUB-1", "Orders query optimization", zone.Secure, 30, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.AppendCase(ctx, "CASE-PUB-1", appTestClosedEvents("CASE-PUB-1")...)
+
+	if err := svc.OpenIssue(ctx, delivery.Issue{
+		IssueID: "ISS-PUB-1", Title: "Slow orders endpoint", Kind: "perf",
+		Severity: delivery.SeverityHigh, Status: delivery.IssueVerified, Zone: zone.Secure, ActiveCaseID: "CASE-PUB-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	deployedAt := time.Now().UTC().Add(-15 * time.Minute).Format(time.RFC3339)
+	rel := delivery.Release{
+		ReleaseID: "REL-OBS-1", Version: "v2.1.0", Title: "Orders Canary Release", Zone: zone.Secure,
+		FreezeDate: "2026-11-29", ReleaseDate: "2026-11-29",
+		IncludedCases: []string{"CASE-PUB-1"}, IncludedIssue: []string{"ISS-PUB-1"},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "m1", Title: "Regression", OwnerSeat: "qa", PlannedDate: "2026-11-29", Status: delivery.MilestonePassed},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment: delivery.EnvStaging, Strategy: delivery.StrategyCanary,
+			PlannedWindow: "2026-11-29", CandidateSHA: "7f3a91c", RollbackRef: "v2.0.9",
+			GitOpsApp: "orders-prod", DeployedAt: deployedAt,
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatal(err)
+	}
+	deployedRel, err := svc.DeployRelease(ctx, "REL-OBS-1", "7f3a91c")
+	if err != nil || deployedRel.State != delivery.ReleaseReleased {
+		t.Fatalf("DeployRelease failed: %+v err=%v", deployedRel, err)
+	}
+	// Bug A-8 verification: IncludedIssue MUST transition from verified -> released!
+	issMap, _ := svc.ListIssues(ctx, zone.Secure)
+	if issMap["ISS-PUB-1"].Status != delivery.IssueReleased {
+		t.Fatalf("Bug A-8 regression: expected ISS-PUB-1 status=released after DeployRelease, got %s", issMap["ISS-PUB-1"].Status)
+	}
+
+	// 1. Argo CD GitOps check: Synced + revision_match=true, but HealthStatus == Degraded!
+	goRep, err := svc.InspectReleaseGitOps(ctx, "REL-OBS-1", zone.Secure)
+	if err != nil || goRep == nil || !goRep.RevisionMatch || goRep.SyncStatus != delivery.GitOpsSynced || goRep.HealthStatus != delivery.GitOpsDegraded {
+		t.Fatalf("unexpected Argo CD GitOps report: %+v err=%v", goRep, err)
+	}
+
+	// 2. Prometheus Canary check: error_rate 0.042 > 0.01 -> CanaryBreached!
+	canRep, err := svc.InspectReleaseCanary(ctx, "REL-OBS-1", zone.Secure)
+	if err != nil || canRep == nil || canRep.State != delivery.CanaryBreached {
+		t.Fatalf("expected CanaryBreached when error_rate=0.042 > 0.01, got %+v err=%v", canRep, err)
+	}
+	promErrRate.Store("0.003")
+	canHealthy, err := svc.InspectReleaseCanary(ctx, "REL-OBS-1", zone.Secure)
+	if err != nil || canHealthy == nil || canHealthy.State != delivery.CanaryHealthy {
+		t.Fatalf("expected CanaryHealthy when error_rate=0.003 <= 0.01 after window, got %+v err=%v", canHealthy, err)
+	}
+
+	// 3. Publish Case report to Confluence AND Release Notes to BOTH Obsidian Vault & Confluence!
+	caseWikiRec, err := svc.PublishCaseReportToConfluence(ctx, "CASE-PUB-1", "wiki-pub")
+	if err != nil || caseWikiRec.Provider != "confluence" || caseWikiRec.URL == "" {
+		t.Fatalf("PublishCaseReportToConfluence failed: %+v err=%v", caseWikiRec, err)
+	}
+	relVaultRec, err := svc.PublishReleaseNotes(ctx, "REL-OBS-1", "obsidian", "sec-vault", false)
+	if err != nil || relVaultRec.RelPath != "releases/REL-OBS-1.md" {
+		t.Fatalf("PublishReleaseNotes to obsidian vault failed: %+v err=%v", relVaultRec, err)
+	}
+	relWikiRec, err := svc.PublishReleaseNotes(ctx, "REL-OBS-1", "confluence", "wiki-pub", false)
+	if err != nil || relWikiRec.Provider != "confluence" || relWikiRec.DocID == "" {
+		t.Fatalf("PublishReleaseNotes to confluence failed: %+v err=%v", relWikiRec, err)
+	}
+	pubByRel, err := svc.ListReleasePublishedDocs(ctx, zone.Secure)
+	if err != nil || len(pubByRel["REL-OBS-1"]) != 2 {
+		t.Fatalf("expected 2 published release note receipts on REL-OBS-1, got %+v err=%v", pubByRel, err)
+	}
+
+	// 4. Background Scheduler TriggerNow + Doctor probe:
+	jobSt, err := svc.Scheduler().TriggerNow(ctx, "stale_triage")
+	if err != nil || jobSt.LastStatus != "ok" || jobSt.RunsTotal != 1 {
+		t.Fatalf("Scheduler TriggerNow(stale_triage) failed: %+v err=%v", jobSt, err)
+	}
+	docRep := svc.RunDoctor(ctx, "hybrid-zones", "declared", nil, nil)
+	if !docRep.TierPassed || len(docRep.Vaults) != 1 || !docRep.Vaults[0].Accessible {
+		t.Fatalf("unexpected DoctorReport: %+v", docRep)
+	}
+}

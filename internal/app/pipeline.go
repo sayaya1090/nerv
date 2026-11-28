@@ -420,6 +420,16 @@ func (s *Service) RequestPactRatification(ctx context.Context, p pact.Pact, deci
 			return err
 		}
 	}
+	c, err := s.LoadCase(ctx, p.CaseID)
+	if err != nil {
+		return err
+	}
+	if c.State == caseflow.Closed || c.State == caseflow.Verified {
+		return fmt.Errorf("cannot submit pact for finalized case %s (state=%s)", c.ID, c.State)
+	}
+	if c.Zone != p.Zone {
+		return fmt.Errorf("pact zone %q does not match case %s zone %q", p.Zone, c.ID, c.Zone)
+	}
 	if !strings.HasPrefix(decisionID, "dec_") {
 		decisionID = "dec_" + decisionID
 	}
@@ -437,10 +447,11 @@ func (s *Service) RequestPactRatification(ctx context.Context, p pact.Pact, deci
 	}
 	if len(protTasks) > 0 {
 		riskTier = caseflow.RiskHigh
-		evidence = append(evidence, fmt.Sprintf("보호 경로 쓰기 예외(allow_protected_paths) 포함 태스크: %s — 에이전트 설정·훅 파일 변경 허용 여부 확인 필수", strings.Join(protTasks, ", ")))
+		evidence = append(evidence, fmt.Sprintf("보호 경로 쓰기 예외(allow_protected_paths) 포함 태스크: %s — 에이전트 설정/훅 파일 변경 허용 여부 확인 필수", strings.Join(protTasks, ", ")))
 	}
 	dec := caseflow.DecisionItem{
 		DecisionID:       decisionID,
+		Zone:             p.Zone,
 		RefID:            p.PactID,
 		TargetSHA256:     digest,
 		CaseID:           p.CaseID,
@@ -452,11 +463,15 @@ func (s *Service) RequestPactRatification(ctx context.Context, p pact.Pact, deci
 		TriedAndEvidence: evidence,
 		Options: []caseflow.DecisionOption{
 			{OptionID: "approve_pact", Label: "(권장) 헌장 비준 및 실행 승인", ExpectedOutcome: "내리막 격리 실행 시작", Risk: p.OutcomeForecast.Rollback},
-			{OptionID: "reject_pact", Label: "헌장 반려 (범위·제약 재수정)", ExpectedOutcome: "원인 분석 단계로 복귀", Risk: "실행 지연"},
+			{OptionID: "reject_pact", Label: "헌장 반려 (범위/제약 재수정)", ExpectedOutcome: "원인 분석 단계로 복귀", Risk: "실행 지연"},
 		},
 		ApproveOptions: []string{"approve_pact"},
 		SystemActions:  []string{"defer", "abort_case"},
 		Recommendation: "approve_pact",
+	}
+	prev := c.State
+	if err := c.RequestDecision(dec); err != nil {
+		return err
 	}
 	draftBytes, err := json.Marshal(map[string]any{
 		"pact_id":        p.PactID,
@@ -472,10 +487,19 @@ func (s *Service) RequestPactRatification(ctx context.Context, p pact.Pact, deci
 	if err != nil {
 		return err
 	}
-	_, err = s.store.AppendCase(ctx, p.CaseID,
-		ledger.Event{Type: ledger.PactDrafted, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: draftBytes},
-		ledger.Event{Type: ledger.DecisionRequested, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: b},
-	)
+	evs := []ledger.Event{
+		{Type: ledger.PactDrafted, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: draftBytes},
+		{Type: ledger.DecisionRequested, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: b},
+	}
+	if c.State != prev {
+		mvBytes, _ := json.Marshal(hillMovedPayload{
+			From: prev, To: c.State, ResumeTarget: c.ResumeTarget, Reason: "pact ratification requested",
+		})
+		evs = append(evs, ledger.Event{
+			Type: ledger.HillMoved, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes,
+		})
+	}
+	_, err = s.store.AppendCase(ctx, p.CaseID, evs...)
 	return err
 }
 
@@ -2463,8 +2487,8 @@ func (s *Service) escalateVerifySplitContest(
 		cits2 = out2.Verdict.Citations
 	}
 	evLines := []string{
-		fmt.Sprintf("검증기 #1 (%s · %s): passed=%v — %s", v1.Name(), v1.ModelFamily(), pass1, sum1),
-		fmt.Sprintf("검증기 #2 (%s · %s): passed=%v — %s", v2.Name(), v2.ModelFamily(), pass2, sum2),
+		fmt.Sprintf("검증기 #1 (%s / %s): passed=%v — %s", v1.Name(), v1.ModelFamily(), pass1, sum1),
+		fmt.Sprintf("검증기 #2 (%s / %s): passed=%v — %s", v2.Name(), v2.ModelFamily(), pass2, sum2),
 	}
 	if len(cits1) > 0 {
 		evLines = append(evLines, fmt.Sprintf("검증기 #1 citations: %s", strings.Join(cits1, ", ")))

@@ -123,6 +123,7 @@ type DeclassifySpec struct {
 // DecisionItem is a structured card in the Manager Decision Inbox.
 type DecisionItem struct {
 	DecisionID       string           `json:"decision_id"`
+	Zone             zone.Zone        `json:"zone,omitempty"`
 	RefID            string           `json:"ref_id,omitempty"`
 	TargetSHA256     string           `json:"target_sha256,omitempty"`
 	Declassify       *DeclassifySpec  `json:"declassify,omitempty"`

@@ -16,7 +16,7 @@ async function run() {
   try {
     for(const [out,src] of [[web,'./cmd/nerv-web'],[cli,'./cmd/nerv']])
       execFileSync('go',['build','-o',out,src],{cwd:repo});
-    execFileSync(cli,['case','new','-id','CASE-UI','-goal','콘솔 회귀 검증','-ext-ref','github:acme/orders-service#42'],{env});
+    execFileSync(cli,['case','new','-id','CASE-UI','-goal','콘솔 회귀 검증','-ext-ref','github:acme/orders-service#42'],{cwd:state,env});
     const hash=text=>require('node:crypto').createHash('sha256').update(text).digest('hex');
     const ledgerDir=join(state,'ledger','secure');
     mkdirSync(ledgerDir,{recursive:true});
@@ -37,11 +37,13 @@ async function run() {
       semantic_principles:[{id:'prin_orders_1',source_zone:'secure',claim:'배치 조회 우선 적용',applies_when:'patch_small',evidence_cases:['CASE-1','CASE-2']}],
       episodic_buffer:[]
     }));
-    execFileSync(cli,['declass','-case','CASE-UI','-id','dec_ui','-src','test/sample@v1','-summary','공개 요약'],{env});
+    execFileSync(cli,['declass','-case','CASE-UI','-id','dec_ui','-src','test/sample@v1','-summary','공개 요약'],{cwd:state,env});
+    const cfgPath = join(state, 'nerv.toml');
     const port=process.env.NERV_UI_TEST_PORT || '18493', url='http://127.0.0.1:'+port;
-    server=spawn(web,['-addr','127.0.0.1:'+port,'-static',join(repo,'clients/web/ui/build/console')],{env,stdio:['ignore','pipe','inherit']});
+    server=spawn(web,['-addr','127.0.0.1:'+port,'-static',join(repo,'clients/web/ui/build/console')],{cwd:state,env,stdio:['ignore','pipe','inherit']});
     await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('server exited');})]);
-    const tokens=JSON.parse(readFileSync(join(state,'web-session.token')));
+    const rawSessionJson = readFileSync(join(state,'web-session.token'),'utf8');
+    const tokens=JSON.parse(rawSessionJson);
     if(existsSync(join(state,'web-open.token'))) Object.assign(tokens,JSON.parse(readFileSync(join(state,'web-open.token'))));
     browser=await chromium.launch();
     const errors=[];
@@ -60,7 +62,8 @@ async function run() {
       await page.locator('#workspace').waitFor();
       return page;
     }
-    const manager=await login(tokens.secure_token);
+    // Verify JSON token unwrap (`web-session.token` pasted directly) AND raw token login!
+    const manager=await login(rawSessionJson);
     const observer=await login(tokens.secure_token);
     await observer.getByText('반출 거절',{exact:true}).waitFor();
     await manager.locator('pre').getByText('공개 요약',{exact:true}).waitFor();
@@ -70,12 +73,10 @@ async function run() {
     const favResp = await manager.request.get(url + '/favicon.svg');
     assert.equal(favResp.status(), 200, 'favicon.svg must be served');
     assert((favResp.headers()['content-type'] || '').includes('svg'), 'favicon must serve image/svg+xml');
-    // Ask a pre-decision question BEFORE approving: standalone nerv-web has no live delegates,
-    // so source must be labeled "코디네이터 요약 · 대의원 미호출" and collapsed by default on high-risk cards!
     await manager.locator('.inquiry-input input').fill('원가율이나 내부 경로가 남았나요?');
     await manager.locator('.inquiry-send').click();
     await manager.locator('details.inquiry-collapse summary').click();
-    await manager.getByText('코디네이터 요약 · 대의원 미호출',{exact:true}).waitFor();
+    await manager.getByText('코디네이터 요약 - 대의원 미호출',{exact:true}).waitFor();
     await manager.locator('.inquiry-turn .inquiry-a').first().waitFor();
     assert.equal(await manager.locator('#snackbar').evaluate(el => el.open), true, 'snackbar must open upon recording inquiry answer');
     const inboxText = await manager.locator('#nerv-view').innerText();
@@ -102,8 +103,6 @@ async function run() {
     await manager.setViewportSize({width: 1280, height: 720});
     const approveBtn = manager.getByText('(권장) 공개본 허브 게시 승인',{exact:true});
     assert.notEqual(await approveBtn.getAttribute('disabled'), null, 'high-risk approval button must start disabled before evidence token');
-    // Simulate a transient 500 error on the first evidence-token mint: the card MUST reset requesting state
-    // so clicking `.reissue-token` retries immediately without requiring a page reload!
     let failFirstMint = true;
     await manager.route('**/api/decisions/evidence', async route => {
       if (failFirstMint) {
@@ -124,8 +123,6 @@ async function run() {
     await manager.unroute('**/api/decisions/evidence');
     await manager.locator('md-filled-button:not([disabled])').filter({hasText:'(권장) 공개본 허브 게시 승인'}).waitFor();
 
-    // Simulate server-side token expiry/consumption: resolving with the stale token returns 400,
-    // which MUST automatically clear the cached token, reset details.evidence-gate, and allow re-minting!
     writeFileSync(join(state, 'evidence-tokens.json'), '{}');
     await approveBtn.click();
     const expiredAttempt = manager.waitForResponse(r => r.url().endsWith('/api/decisions/resolve'));
@@ -138,7 +135,6 @@ async function run() {
     await manager.locator('md-filled-button:not([disabled])').filter({hasText:'(권장) 공개본 허브 게시 승인'}).waitFor();
 
     await approveBtn.click();
-    // A file in place of the destination directory interrupts the first Hub write.
     const openRoot=join(state,'hub','open');
     mkdirSync(openRoot,{recursive:true});
     const obstruction=join(openRoot,'test');
@@ -151,20 +147,17 @@ async function run() {
     await manager.getByText('승인된 공개본 게시 재시도',{exact:true}).click();
     await manager.locator('#apply').click();
     await observer.getByText('대기 중인 결정이 없습니다.').waitFor();
-    // Realtime (WEB_UI.md §3.3): another process writes to the CASE ledger; the open console shows it with no refresh click.
     assert.equal(await observer.evaluate(()=>window.__nerv_stream_status?.getValue().state),'live');
-    execFileSync(cli,['declass','-case','CASE-UI','-id','dec_ui_live','-src','test/sample@v1','-summary','실시간 두번째 요약'],{env});
+    execFileSync(cli,['declass','-case','CASE-UI','-id','dec_ui_live','-src','test/sample@v1','-summary','실시간 두번째 요약'],{cwd:state,env});
     await observer.locator('pre').getByText('실시간 두번째 요약',{exact:true}).waitFor({timeout:8000});
     assert(observer.nervWsFrames.some(f=>f.includes('"decision.requested"')),'decision.requested must arrive over /api/stream');
     assert.deepEqual(observer.nervSse,[],'console must use the WebSocket stream, not SSE');
-    // A live silent refresh may land right after navigation and set data-motion="none" (no re-animation by design),
-    // so assert on the recorded history of navigation motions instead of the instantaneous attribute.
+
     const watchMotion=()=>manager.evaluate(()=>{const v=document.getElementById('nerv-view');window.__nervMotions=[];
       window.__nervMotionObs?.disconnect();window.__nervMotionObs=new MutationObserver(()=>window.__nervMotions.push(v.getAttribute('data-motion')));
       window.__nervMotionObs.observe(v,{attributes:true,attributeFilter:['data-motion']});});
     const motions=()=>manager.evaluate(()=>window.__nervMotions);
     await watchMotion();
-    // Verify magi-style left navigation rail: toggle 5-stroke burger drawer open (body[nav="open"] -> [nav-wide] -> #railNav[expanded]) and close via #scrim!
     await manager.locator('#railMenu').click();
     assert.equal(await manager.evaluate(() => document.body.getAttribute('nav')), 'open');
     await manager.waitForFunction(() => document.body.hasAttribute('nav-wide') && document.getElementById('railNav')?.expanded === true);
@@ -240,14 +233,23 @@ async function run() {
     await manager.locator('#apply').click();
     await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor({state:'detached'});
 
-    for (const route of ['hub','seats','releases','agents']) {
+    for (const route of ['hub','seats','releases','agents','cost']) {
       await manager.locator('#railNav .dest[href="/'+route+'"]').click();
-      await manager.locator('#nerv-view .empty, #nerv-view md-outlined-card').first().waitFor();
+      await manager.locator('#nerv-view .empty, #nerv-view md-outlined-card, #nerv-view .flow-panel').first().waitFor();
     }
+
+    // Verify Settings & Doctor screen live against real Go server!
+    await manager.locator('#open-settings').click();
+    await manager.locator('.doctor-panel').waitFor();
+    await manager.getByText('sandbox-exec', {exact: false}).first().waitFor();
+    await manager.locator('#save-settings-btn').click();
+    await manager.getByText('런타임 설정(nerv.toml)을 저장하고 즉시 반영했습니다.').first().waitFor();
+    assert(existsSync(cfgPath), 'POST /api/settings must atomically write nerv.toml');
+
     let releaseMenu, markPending;
     const hold=new Promise(resolve=>releaseMenu=resolve), pending=new Promise(resolve=>markPending=resolve);
     await manager.route('**/api/menus?zone=open',async route=>{markPending();await hold;await route.continue();});
-    await manager.locator('#zone').click().then(()=>manager.locator('#zone md-select-option[value=\"open\"]').click());
+    await manager.locator('#zone').click().then(()=>manager.locator('#zone md-select-option[value="open"]').click());
     await pending;
     assert(await manager.locator('#refresh').evaluate(button=>button.disabled));
     await manager.evaluate(()=>{document.querySelector('#refresh').click();window.dispatchEvent(new PopStateEvent('popstate'));});
@@ -268,14 +270,12 @@ async function run() {
     assert.equal(readFileSync(join(state,'hub/open/test/sample.public/v1/deliverable.md'),'utf8'),'공개 요약');
     await manager.locator('#railNav .dest[href="/inbox"]').waitFor({state:'detached'});
 
-    // Verify dark mode media query updates M3 surface tokens cleanly with zero errors!
     await manager.emulateMedia({colorScheme:'dark'});
     const darkSurface = await manager.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--md-sys-color-surface').trim());
-    // NERV 관제실 테마는 항상 어두운 팔레트를 쓰므로 다크 모드에서도 NERV 검정 surface여야 합니다.
     assert.equal(darkSurface, '#07090b');
     const viewer=await login(tokens.open_token,'/cases/CASE-UI');
     await viewer.getByText('이 구역에서 해당 항목을 찾을 수 없습니다.').waitFor();
-    execFileSync(cli,['declass','-case','CASE-UI','-id','dec_ui_hidden','-src','test/sample@v1','-summary','열람자에게 숨길 요약'],{env});
+    execFileSync(cli,['declass','-case','CASE-UI','-id','dec_ui_hidden','-src','test/sample@v1','-summary','열람자에게 숨길 요약'],{cwd:state,env});
     await viewer.waitForTimeout(1800);
     assert(viewer.nervWsFrames.some(f=>f.includes('"stream.ready"')),'open viewer must hold a live /api/stream WebSocket');
     assert(!viewer.nervWsFrames.some(f=>f.includes('CASE-UI')||f.includes('"decision.')),'open viewer received secure frames: '+viewer.nervWsFrames.join(' | '));
@@ -286,7 +286,7 @@ async function run() {
     await viewer.locator('#logout').click();
     await viewer.locator('#login').waitFor();
     assert.deepEqual(errors,[]);
-    // Review P1 (88bb72f): realtime slices must not survive a session boundary in the same tab.
+
     const slices=p=>p.evaluate(()=>JSON.stringify(['__nerv_slice_cases','__nerv_slice_inbox','__nerv_slice_agents'].map(k=>window[k]?.getValue())));
     assert((await slices(observer)).includes('dec_ui_live'),'precondition: the secure session accumulated decision events');
     await observer.locator('#logout').click();
@@ -296,10 +296,7 @@ async function run() {
     await observer.locator('#workspace').waitFor();
     const leftover=await slices(observer);
     assert(!leftover.includes('CASE-UI') && !leftover.includes('dec_ui'),'secure realtime state leaked into the open session: '+leftover);
-    // Review P2 (88bb72f): proxy the real /api/stream to drive the client's recovery paths deterministically.
-    //  (a) every stream.ready, including the first, triggers a REST refetch of the current screen;
-    //  (b) a resume that would exceed the server's 4KB frame limit, or one refused before stream.ready,
-    //      falls back to an empty resume, reaches stream.ready and resyncs over REST.
+
     const trace=[], routes=[];
     const until=async (pred,what,ms=12000)=>{const end=Date.now()+ms; while(Date.now()<end){ if(pred()) return; await new Promise(r=>setTimeout(r,100)); }
       throw new Error('P2 timeout waiting for '+what+': '+JSON.stringify(trace)); };
@@ -311,7 +308,7 @@ async function run() {
         const n=routes.length+1, server=ws.connectToServer(); routes.push({ws,server});
         ws.onMessage(m=>{ let o; try{o=JSON.parse(String(m));}catch{}
           if(o && o.op==='resume'){ trace.push({t:'resume',n,keys:Object.keys(o.after||{}).length,bytes:String(m).length,caseSeq:o.after?.['case:CASE-UI']});
-            if(n===3){ ws.close(); server.close(); return; } } // refuse the 3rd (small, non-empty) resume before ready
+            if(n===3){ ws.close(); server.close(); return; } }
           server.send(m); });
         server.onMessage(m=>{ let o; try{o=JSON.parse(String(m));}catch{}
           if(o && o.type==='stream.ready'){ trace.push({t:'ready',n});
@@ -321,12 +318,12 @@ async function run() {
       });
     });
     await until(()=>apiAfter(1),'REST refetch after the first stream.ready');
-    routes[0].ws.close(); routes[0].server.close(); // reconnect with 300+ cursors held
+    routes[0].ws.close(); routes[0].server.close();
     await until(()=>at(e=>e.t==='resume'&&e.n===2)>=0,'2nd resume');
     const r2=trace.find(e=>e.t==='resume'&&e.n===2);
     assert.equal(r2.keys,0,'oversized cursors must fall back to an empty resume: '+JSON.stringify(r2));
     await until(()=>apiAfter(2),'stream.ready + REST resync after the empty resume');
-    routes[1].ws.close(); routes[1].server.close(); // next resume carries real (small) cursors and is refused before ready
+    routes[1].ws.close(); routes[1].server.close();
     await until(()=>at(e=>e.t==='resume'&&e.n===4)>=0,'4th resume after a refused one',15000);
     const r3=trace.find(e=>e.t==='resume'&&e.n===3), r4=trace.find(e=>e.t==='resume'&&e.n===4);
     assert(r3.keys>0 && r3.bytes<3584,'precondition: 3rd resume is small and non-empty: '+JSON.stringify(r3));
@@ -335,8 +332,8 @@ async function run() {
     await until(()=>apiAfter(4),'stream.ready + REST resync after recovery');
     assert.equal(await p2.evaluate(()=>window.__nerv_stream_status.getValue().state),'live');
     assert(!trace.some(e=>e.t==='resume'&&e.bytes>=4096),'client must never send a resume over the 4KB server limit: '+JSON.stringify(trace));
-    // i18n (handbook-style language packs): an en-US browser gets English shell + GWT screens; switching the
-    // sayaya-ui language select re-renders in place and persists the choice.
+
+    // i18n + Settings screen: an en-US browser gets English shell + GWT screens; switching language inside /settings re-renders in place.
     const english=await login(tokens.secure_token,'/cases',null,'en-US');
     assert.equal(await english.evaluate(()=>document.documentElement.lang),'en');
     await english.locator('#railNav .dest[href="/inbox"]').waitFor();
@@ -344,15 +341,19 @@ async function run() {
     assert.equal((await english.locator('#refresh').innerText()).trim(),'Refresh');
     await english.getByText('Case progress pipeline by stage',{exact:true}).waitFor();
     assert(!/[가-힣]/.test(await english.locator('#railNav').evaluate(el=>[...el.querySelectorAll('.dest')].map(d=>d.label+' '+d.textContent).join(' '))),'English nav must not contain Korean');
+    await english.locator('#open-settings').click();
+    await english.locator('#lang').waitFor();
     await english.locator('#lang').click();
     await english.locator('#lang md-select-option[value="ko"]').click();
     await english.waitForFunction(()=>document.querySelector('#railNav .dest[href="/inbox"]')?.label==='수신함');
+    await english.locator('#railNav .dest[href="/cases"]').click();
     await english.getByText('단계별 케이스 진행 파이프라인',{exact:true}).waitFor();
     assert.equal(await english.evaluate(()=>localStorage.getItem('nerv.lang')),'ko');
     assert.equal(await english.evaluate(()=>document.documentElement.lang),'ko');
-    // Theme (handbook color-theme pattern): OS light without a saved choice → NERV light palette; the sayaya-ui toggle
-    // switches to dark, persists across reload; every text/accent token keeps WCAG AA contrast in both themes.
-    const themed=await login(tokens.secure_token,'/cases',page=>page.emulateMedia({colorScheme:'light'}));
+
+    // Theme on /settings: OS light without saved choice -> NERV light palette; toggle switches to dark, persists across reload, WCAG AA >= 4.5:1.
+    const themed=await login(tokens.secure_token,'/settings',page=>page.emulateMedia({colorScheme:'light'}));
+    await themed.locator('#theme').waitFor();
     const themeState=()=>themed.evaluate(()=>{
       const cs=getComputedStyle(document.documentElement), v=k=>cs.getPropertyValue(k).trim();
       const lum=h=>{const n=h.replace('#','');const c=[0,2,4].map(i=>parseInt(n.slice(i,i+2),16)/255).map(x=>x<=0.03928?x/12.92:((x+0.055)/1.055)**2.4);return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2];};
@@ -360,7 +361,7 @@ async function run() {
       const pairs=[['--md-sys-color-on-surface','--md-sys-color-surface'],['--md-sys-color-on-surface-variant','--md-sys-color-surface-container-low'],
         ['--nerv-orange','--md-sys-color-surface-container-low'],['--nerv-red','--md-sys-color-surface-container-low'],['--nerv-green','--md-sys-color-surface-container-low'],
         ['--nerv-amber','--md-sys-color-surface-container-low'],['--md-sys-color-on-primary','--md-sys-color-primary'],['--nerv-black','--nerv-orange']];
-      return {attr:document.documentElement.getAttribute('color-theme'), surface:v('--md-sys-color-surface'), mode:document.querySelector('#theme').dataset.mode,
+      return {attr:document.documentElement.getAttribute('color-theme'), surface:v('--md-sys-color-surface'), mode:(document.querySelector('#theme')||document.querySelector('#theme-login'))?.dataset.mode,
         low:pairs.map(([a,b])=>[a,b,ratio(a,b)]).filter(r=>r[2]<4.5)};
     });
     let ts=await themeState();
@@ -377,7 +378,7 @@ async function run() {
     ts=await themeState();
     assert.deepEqual([ts.attr,ts.surface],['dark','#07090b'],'saved theme must survive reload over OS light');
     assert.deepEqual(await themed.locator('#theme-login').evaluate(el=>[el.ariaLabel,el.title]),['라이트 테마로 전환','라이트 테마로 전환']);
-    console.log('PASS · dark/light theme toggle + persistence + AA contrast, i18n ko/en + language switch, sayaya-ui controls, decision, realtime websocket (CLI→screen, open isolation), cross-tab refresh, six menus, deep link, zone isolation, mobile, logout');
+    console.log('PASS - dark/light theme toggle + persistence + AA contrast, i18n ko/en + language switch on /settings, Doctor + nerv.toml hot-reload, Cost screen, sayaya-ui controls, decision, realtime websocket, seven menus, deep link, zone isolation, mobile, logout');
   } finally {
     if (browser) await browser.close();
     if (server && server.exitCode===null && !server.signalCode) {const stopped=once(server,'exit');server.kill();await stopped;}

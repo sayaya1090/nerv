@@ -1,4 +1,4 @@
 pluginManagement { repositories { mavenCentral(); gradlePluginPortal() } }
 dependencyResolutionManagement { repositories { mavenCentral() } }
 rootProject.name = "nerv-console"
-include("nerv-bridge", "ui-components", "shell-ui", "inbox-ui", "cases-ui", "seats-ui", "releases-ui", "hub-ui", "agents-ui")
+include("nerv-bridge", "ui-components", "shell-ui", "inbox-ui", "cases-ui", "seats-ui", "releases-ui", "hub-ui", "agents-ui", "cost-ui", "settings-ui")

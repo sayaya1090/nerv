@@ -220,11 +220,11 @@ func (s *Service) IngestExternalItems(
 			updated.ExternalPRRefs = mergeUniqueStrings(updated.ExternalPRRefs, ei.LinkedPRRefs)
 			updated.ExternalPRURLs = mergePRURLMap(updated.ExternalPRURLs, updated.ExternalPRRefs, prURLByRef)
 			if ei.State == "closed" && updated.Status != delivery.IssueReleased {
-				if prev.Status != delivery.IssueVerified {
+				if prev.Status != delivery.IssueVerified || !s.isCaseClosedOrVerified(ctx, prev.ActiveCaseID) {
 					updated.ExternallyVerified = true
 				}
 				updated.Status = delivery.IssueVerified
-			} else if ei.State == "open" && prev.Status == delivery.IssueVerified && prev.ExternallyVerified {
+			} else if ei.State == "open" && prev.Status == delivery.IssueVerified && (prev.ExternallyVerified || !s.isCaseClosedOrVerified(ctx, prev.ActiveCaseID)) {
 				updated.ExternallyVerified = false
 				if strings.TrimSpace(updated.ActiveCaseID) != "" {
 					updated.Status = delivery.IssueInCase
@@ -343,7 +343,7 @@ func (s *Service) IngestExternalItems(
 			nextStatus := iss.Status
 			nextExtVer := iss.ExternallyVerified
 			if pr.State == "merged" && nextStatus != delivery.IssueReleased {
-				if iss.Status != delivery.IssueVerified {
+				if iss.Status != delivery.IssueVerified || !s.isCaseClosedOrVerified(ctx, iss.ActiveCaseID) {
 					nextExtVer = true
 				}
 				nextStatus = delivery.IssueVerified
@@ -382,11 +382,11 @@ func (s *Service) IngestExternalItems(
 				updated.ExternalPRRefs = mergeUniqueStrings(updated.ExternalPRRefs, []string{prRef})
 				updated.ExternalPRURLs = mergePRURLMap(updated.ExternalPRURLs, updated.ExternalPRRefs, prURLByRef)
 				if pr.State == "merged" && updated.Status != delivery.IssueReleased {
-					if prev.Status != delivery.IssueVerified {
+					if prev.Status != delivery.IssueVerified || !s.isCaseClosedOrVerified(ctx, prev.ActiveCaseID) {
 						updated.ExternallyVerified = true
 					}
 					updated.Status = delivery.IssueVerified
-				} else if pr.State == "open" && prev.Status == delivery.IssueVerified && prev.ExternallyVerified {
+				} else if pr.State == "open" && prev.Status == delivery.IssueVerified && (prev.ExternallyVerified || !s.isCaseClosedOrVerified(ctx, prev.ActiveCaseID)) {
 					updated.ExternallyVerified = false
 					if strings.TrimSpace(updated.ActiveCaseID) != "" {
 						updated.Status = delivery.IssueInCase
@@ -1039,4 +1039,16 @@ func (s *Service) ResolveCaseExternalLinks(c *caseflow.Case, issues map[string]d
 		appendUniq(delivery.ResolveExternalLinks(iss.ExternalRef, iss.ExternalURL, iss.ExternalPRRefs, iss.ExternalPRURLs, origins))
 	}
 	return links
+}
+
+func (s *Service) isCaseClosedOrVerified(ctx context.Context, caseID string) bool {
+	clean := strings.TrimSpace(caseID)
+	if clean == "" {
+		return false
+	}
+	c, err := s.LoadCase(ctx, clean)
+	if err != nil || c == nil || c.Aborted {
+		return false
+	}
+	return c.State == caseflow.Closed || c.State == caseflow.Verified
 }

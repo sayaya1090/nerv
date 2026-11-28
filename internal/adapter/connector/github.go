@@ -195,9 +195,9 @@ func (g *GitHubConnector) PushGovernanceStatus(ctx context.Context, status port.
 	if err != nil {
 		return err
 	}
-	commentBody := fmt.Sprintf("[NERV Governance] `%s` · 상태=`%s`", status.EntityID, status.State)
+	commentBody := fmt.Sprintf("[NERV Governance] `%s` - 상태=`%s`", status.EntityID, status.State)
 	if status.GatesTotal > 0 {
-		commentBody += fmt.Sprintf(" · 검증 관문=`%d/%d`", status.GatesPassed, status.GatesTotal)
+		commentBody += fmt.Sprintf(" - 검증 관문=`%d/%d`", status.GatesPassed, status.GatesTotal)
 	}
 	if strings.TrimSpace(status.Summary) != "" {
 		commentBody += "\n\n" + sanitizeSingleLineTitle(status.Summary, 240)

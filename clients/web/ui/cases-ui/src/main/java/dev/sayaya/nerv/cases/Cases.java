@@ -13,6 +13,8 @@ import dev.sayaya.rx.Subscription;
 import dev.sayaya.nerv.components.FlowGraph;
 import dev.sayaya.nerv.components.SquadMatrix;
 import dev.sayaya.nerv.components.View.HillPin;
+import elemental2.dom.DomGlobal;
+import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 
 import java.util.ArrayList;
@@ -22,12 +24,13 @@ import static dev.sayaya.nerv.components.View.*;
 
 public class Cases implements EntryPoint {
     private Subscription live;
+    private boolean createOpen = false;
+    private boolean attachOpen = false;
 
     public void onModuleLoad() { Host.register("cases", this::render); }
 
     private void render(String source, String detail) {
         Live.stop(live);
-        // Flag the touched case card/chips instantly; the shell refetches the projected snapshot right after.
         live = Live.on(e -> {
             String id = Live.text(e, "case_id");
             Live.mark("data-case-id", id, "updated");
@@ -41,6 +44,11 @@ public class Cases implements EntryPoint {
             if (!detail.isEmpty() && !detail.equals(str(row, "case_id"))) continue;
             rows.add(row);
         }
+
+        if (detail.isEmpty() && Host.canManage()) {
+            renderCreateCasePanel(str(payload, "deployment_tier"));
+        }
+
         if (rows.isEmpty()) {
             empty(detail.isEmpty() ? Labels.t("cases.s001", "등록된 케이스가 없습니다.") : Labels.t("cases.s002", "이 구역에서 해당 항목을 찾을 수 없습니다."));
             return;
@@ -49,8 +57,68 @@ public class Cases implements EntryPoint {
         if (detail.isEmpty()) {
             renderOverview(rows, obj(payload, "squad_matrix"));
         } else {
-            renderDetail(rows.get(0));
+            renderDetail(rows.get(0), payload);
         }
+    }
+
+    private void renderCreateCasePanel(String deploymentTier) {
+        HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        panel.className = "flow-panel form-panel new-case-panel";
+        if (createOpen) panel.open = true;
+        panel.addEventListener("toggle", evt -> createOpen = panel.open);
+
+        HTMLElement sum = add(panel, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.PLUS);
+        add(sum, "span", Labels.t("cases.s070", "새 케이스 개설"));
+
+        HTMLElement grid = add(panel, "div", "");
+        grid.className = "form-grid";
+
+        HTMLElement idInput = textField(grid, Labels.t("cases.s071", "케이스 ID"), "CASE-25", Icons.FOLDER_OPEN);
+        idInput.id = "new-case-id";
+
+        HTMLElement zoneSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        zoneSelect.id = "new-case-zone";
+        zoneSelect.setAttribute("label", Labels.t("cases.s072", "보안 구역"));
+        Icons.slot(zoneSelect, "leading-icon", Icons.LOCK);
+        appendSelectOption(zoneSelect, "secure", "secure", true);
+        if (!"airgapped".equals(deploymentTier) && !"vpc-private".equals(deploymentTier)) {
+            appendSelectOption(zoneSelect, "open", "open", false);
+        }
+        grid.appendChild(zoneSelect);
+
+        HTMLElement goalInput = textField(grid, Labels.t("cases.s073", "해결 목표"), Labels.t("cases.s074", "예: 결제 웹훅 지연 원인 분석 및 수정"), Icons.COMPASS_DRAFTING);
+        goalInput.id = "new-case-goal";
+        goalInput.classList.add("form-span-full");
+
+        HTMLElement extInput = textField(grid, Labels.t("cases.s075", "외부 이슈 참조 (선택)"), "github:acme/orders-service#155", Icons.CODE_BRANCH);
+        extInput.id = "new-case-ext";
+
+        HTMLElement minInput = textField(grid, Labels.t("cases.s076", "시간 예산 (분)"), "45", Icons.CLOCK);
+        minInput.id = "new-case-minutes";
+        setFieldValue(minInput, "45");
+
+        HTMLElement costInput = textField(grid, Labels.t("cases.s077", "비용 예산 (USD)"), "2.0", Icons.BOLT);
+        costInput.id = "new-case-cost";
+        setFieldValue(costInput, "2.0");
+
+        HTMLElement actions = add(panel, "div", "");
+        actions.className = "form-actions";
+        actionWithIcon(actions, Labels.t("cases.s078", "케이스 개설 실행"), () -> {
+            String cid = fieldValue(idInput).trim();
+            String goal = fieldValue(goalInput).trim();
+            if (cid.isEmpty()) { idInput.focus(); return; }
+            if (goal.isEmpty()) { goalInput.focus(); return; }
+            int mins = 45;
+            try { mins = Integer.parseInt(fieldValue(minInput).trim()); } catch (Exception ignored) {}
+            double cost = 2.0;
+            try { cost = Double.parseDouble(fieldValue(costInput).trim()); } catch (Exception ignored) {}
+            createOpen = false;
+            Host.createCase(cid, goal, fieldValue(zoneSelect), fieldValue(extInput), mins, cost);
+        }, true, Icons.PLUS, false).id = "submit-new-case";
+
+        root().appendChild(panel);
     }
 
     private void renderOverview(List<JSONObject> rows, JSONObject squadMatrix) {
@@ -71,10 +139,10 @@ public class Cases implements EntryPoint {
                 Labels.t("cases.s004", "총 ") + rows.size() + Labels.t("cases.s005", "건"),
                 "case-board"
         );
-        HTMLElement laneUphill = kanbanLaneWithIcon(lanes, Labels.t("cases.s006", "원인 분석 · 설계"), "active", Icons.MAGNIFYING_GLASS);
-        HTMLElement laneCrest = kanbanLaneWithIcon(lanes, Labels.t("cases.s007", "계획 검토 · 승인 대기"), "warn", Icons.SHIELD_CHECK);
-        HTMLElement laneDownhill = kanbanLaneWithIcon(lanes, Labels.t("cases.s008", "구현 · 자동 검증"), "active", Icons.GEARS);
-        HTMLElement laneDone = kanbanLaneWithIcon(lanes, Labels.t("cases.s009", "검증 완료 · 종결"), "done", Icons.CIRCLE_CHECK_SOLID);
+        HTMLElement laneUphill = kanbanLaneWithIcon(lanes, Labels.t("cases.s006", "원인 분석 및 설계"), "active", Icons.MAGNIFYING_GLASS);
+        HTMLElement laneCrest = kanbanLaneWithIcon(lanes, Labels.t("cases.s007", "계획 검토 및 승인 대기"), "warn", Icons.SHIELD_CHECK);
+        HTMLElement laneDownhill = kanbanLaneWithIcon(lanes, Labels.t("cases.s008", "구현 및 자동 검증"), "active", Icons.GEARS);
+        HTMLElement laneDone = kanbanLaneWithIcon(lanes, Labels.t("cases.s009", "검증 완료 및 종결"), "done", Icons.CIRCLE_CHECK_SOLID);
 
         for (JSONObject row : rows) {
             String id = str(row, "case_id");
@@ -98,7 +166,7 @@ public class Cases implements EntryPoint {
         finishKanban(lanes);
     }
 
-    private void renderDetail(JSONObject row) {
+    private void renderDetail(JSONObject row, JSONObject payload) {
         String id = str(row, "case_id");
         String state = str(row, "state");
 
@@ -118,24 +186,39 @@ public class Cases implements EntryPoint {
         externalLinks(c, values(row, "external_links"));
         stageStepper(c, state);
         populateCaseMetrics(c, row);
-        fieldWithIcon(c, Labels.t("cases.s014", "증거 확보"), "true".equals(str(row, "evidence_secured")) ? Labels.t("cases.s015", "확보") : Labels.t("cases.s016", "대기"), Icons.FILE_LINES);
+        fieldWithIcon(c, Labels.t("cases.s014", "증거 확보"), bool(row, "evidence_secured") ? Labels.t("cases.s015", "확보") : Labels.t("cases.s016", "대기"), Icons.FILE_LINES);
         String pactId = str(row, "pact_id");
         if (!pactId.isEmpty()) fieldWithIcon(c, Labels.t("cases.s017", "실행 헌장"), pactId, Icons.CODE_BRANCH);
         for (JSONValue gt : values(row, "gate_tasks")) {
             JSONObject task = gt.isObject();
             String ver = str(task, "producer_delegate") + " → " + str(task, "verifier_delegate");
-            String status = "true".equals(str(task, "passed")) ? Labels.t("cases.s018", "통과") : Labels.t("cases.s019", "실패");
+            String status = bool(task, "passed") ? Labels.t("cases.s018", "통과") : Labels.t("cases.s019", "실패");
             field(c, Labels.t("cases.s020", "태스크 ") + str(task, "task_id"), status + " (" + ver + ")");
         }
+        List<String> openDecisionIds = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {
-            field(c, Labels.t("cases.s021", "관련 결정"), str(item.isObject(), "headline"));
+            JSONObject dec = item.isObject();
+            if (dec == null) continue;
+            field(c, Labels.t("cases.s021", "관련 결정"), str(dec, "headline"));
+            if (!bool(dec, "resolved") && !str(dec, "decision_id").isEmpty()) {
+                openDecisionIds.add(str(dec, "decision_id"));
+            }
         }
         renderDocReferences(c, values(row, "doc_refs"));
+        renderPublishedDocs(c, values(row, "published_docs"));
+        if (Host.canManage()) {
+            renderAttachDocBox(c, id, openDecisionIds, payload);
+        }
+
         HTMLElement detailActions = add(c, "footer", "");
         actionWithIcon(detailActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
-        if ("true".equals(str(row, "can_export_retro"))) {
-            actionWithIcon(detailActions, Labels.t("cases.s069", "옵시디언 회고 노트 내보내기"),
-                    () -> Host.exportRetro(id, id + " · " + str(row, "goal")), false, Icons.FILE_LINES, false);
+        if (bool(row, "can_export_retro")) {
+            actionWithIcon(detailActions, Labels.t("cases.s069", "보고서 발행 (Obsidian)"),
+                    () -> Host.publishCaseReport(id, "obsidian", ""), false, Icons.FILE_LINES, false);
+        }
+        if (bool(row, "can_publish_wiki")) {
+            actionWithIcon(detailActions, Labels.t("cases.s079", "보고서 발행 (Confluence)"),
+                    () -> Host.publishCaseReport(id, "confluence", ""), false, Icons.EXTERNAL_LINK, false);
         }
 
         List<JSONValue> dagRaw = values(row, "dag_nodes");
@@ -144,6 +227,101 @@ public class Cases implements EntryPoint {
         } else {
             renderLifecycleStageGraph(state);
         }
+    }
+
+    private void renderAttachDocBox(HTMLElement cardEl, String caseId, List<String> openDecisionIds, JSONObject payload) {
+        List<String> vaultNames = new ArrayList<>();
+        for (JSONValue v : values(payload, "vaults")) {
+            JSONObject vo = v.isObject();
+            if (vo != null && !str(vo, "name").isEmpty()) vaultNames.add(str(vo, "name"));
+        }
+        List<String> wikiConns = new ArrayList<>();
+        for (JSONValue v : values(payload, "connectors")) {
+            JSONObject co = v.isObject();
+            if (co != null && "confluence".equals(str(co, "provider")) && !str(co, "name").isEmpty()) {
+                wikiConns.add(str(co, "name"));
+            }
+        }
+
+        HTMLDetailsElement box = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        box.className = "inquiry-box attach-doc-panel";
+        if (attachOpen) box.open = true;
+        box.addEventListener("toggle", evt -> attachOpen = box.open);
+
+        HTMLElement sum = add(box, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.FILE_LINES);
+        add(sum, "span", Labels.t("cases.s080", "참고 문서 스냅샷 연결 (Obsidian / Confluence)"));
+
+        HTMLElement grid = add(box, "div", "");
+        grid.className = "form-grid";
+
+        HTMLElement provSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        provSelect.id = "attach-doc-provider";
+        provSelect.setAttribute("label", Labels.t("cases.s081", "문서 출처 종류"));
+        Icons.slot(provSelect, "leading-icon", Icons.FILE_LINES);
+        boolean defaultWiki = vaultNames.isEmpty() && !wikiConns.isEmpty();
+        appendSelectOption(provSelect, "obsidian", "Obsidian Vault", !defaultWiki);
+        appendSelectOption(provSelect, "confluence", "Confluence", defaultWiki);
+        grid.appendChild(provSelect);
+
+        HTMLElement srcInput = textField(grid, Labels.t("cases.s082", "Vault 또는 커넥터 이름"),
+                defaultWiki ? (wikiConns.isEmpty() ? "ops-wiki" : wikiConns.get(0))
+                        : (vaultNames.isEmpty() ? "team-vault" : vaultNames.get(0)),
+                Icons.BOX_ARCHIVE);
+        srcInput.id = "attach-doc-source";
+        if (defaultWiki && !wikiConns.isEmpty()) setFieldValue(srcInput, wikiConns.get(0));
+        else if (!defaultWiki && !vaultNames.isEmpty()) setFieldValue(srcInput, vaultNames.get(0));
+
+        HTMLElement docInput = textField(grid, Labels.t("cases.s083", "파일 경로 또는 페이지 ID"),
+                defaultWiki ? "983041" : "adr/004-orders-batch-in.md", Icons.EXTERNAL_LINK);
+        docInput.id = "attach-doc-path";
+
+        provSelect.addEventListener("change", evt -> {
+            boolean wiki = "confluence".equals(fieldValue(provSelect));
+            if (wiki && !wikiConns.isEmpty()) setFieldValue(srcInput, wikiConns.get(0));
+            else if (!wiki && !vaultNames.isEmpty()) setFieldValue(srcInput, vaultNames.get(0));
+            docInput.setAttribute("placeholder", wiki ? "983041" : "adr/004-orders-batch-in.md");
+        });
+
+        HTMLElement decSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        decSelect.id = "attach-doc-decision";
+        decSelect.setAttribute("label", Labels.t("cases.s084", "연결 대상 결정 (선택)"));
+        Icons.slot(decSelect, "leading-icon", Icons.SHIELD_CHECK);
+        appendSelectOption(decSelect, "", Labels.t("cases.s085", "케이스 전체 참고 문서"), true);
+        for (String did : openDecisionIds) {
+            appendSelectOption(decSelect, did, did, false);
+        }
+        grid.appendChild(decSelect);
+
+        HTMLElement actions = add(box, "div", "");
+        actions.className = "form-actions";
+        actionWithIcon(actions, Labels.t("cases.s086", "문서 스냅샷 연결"), () -> {
+            String targetDoc = fieldValue(docInput).trim();
+            if (targetDoc.isEmpty()) { docInput.focus(); return; }
+            attachOpen = false;
+            Host.attachCaseDoc(caseId, fieldValue(provSelect), fieldValue(decSelect), fieldValue(srcInput), targetDoc);
+        }, true, Icons.PLUS, false).id = "submit-attach-doc";
+
+        cardEl.appendChild(box);
+    }
+
+    private static HTMLElement textField(HTMLElement parent, String label, String placeholder, Icons.Icon icon) {
+        HTMLElement tf = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        tf.setAttribute("label", label);
+        tf.setAttribute("aria-label", label);
+        tf.setAttribute("placeholder", placeholder);
+        if (icon != null) Icons.slot(tf, "leading-icon", icon);
+        parent.appendChild(tf);
+        return tf;
+    }
+
+    private static void appendSelectOption(HTMLElement select, String val, String headline, boolean selected) {
+        HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+        opt.setAttribute("value", val);
+        if (selected) opt.setAttribute("selected", "");
+        add(opt, "div", headline).setAttribute("slot", "headline");
+        select.appendChild(opt);
     }
 
     private void populateCaseMetrics(HTMLElement c, JSONObject row) {
@@ -172,14 +350,14 @@ public class Cases implements EntryPoint {
         HTMLElement lanes = kanbanBoard(
                 root(),
                 "TASK EXECUTION KANBAN",
-                Labels.t("cases.s029", "헌장 태스크 · 결정 관문 칸반"),
+                Labels.t("cases.s029", "헌장 태스크 및 결정 관문 칸반"),
                 pactId.isEmpty() ? caseId : pactId,
                 "task-board"
         );
-        HTMLElement laneBlocked = kanbanLaneWithIcon(lanes, Labels.t("cases.s030", "승인 · 선행 잠금"), "warn", Icons.LOCK);
+        HTMLElement laneBlocked = kanbanLaneWithIcon(lanes, Labels.t("cases.s030", "승인 및 선행 잠금"), "warn", Icons.LOCK);
         HTMLElement lanePending = kanbanLaneWithIcon(lanes, Labels.t("cases.s031", "실행 대기"), "neutral", Icons.CLOCK);
-        HTMLElement laneRunning = kanbanLaneWithIcon(lanes, Labels.t("cases.s032", "실행 · 검증 중"), "active", Icons.GEARS);
-        HTMLElement laneDone = kanbanLaneWithIcon(lanes, Labels.t("cases.s033", "검증 완료 · 판정"), "done", Icons.CIRCLE_CHECK_SOLID);
+        HTMLElement laneRunning = kanbanLaneWithIcon(lanes, Labels.t("cases.s032", "실행 및 검증 중"), "active", Icons.GEARS);
+        HTMLElement laneDone = kanbanLaneWithIcon(lanes, Labels.t("cases.s033", "검증 완료 및 판정"), "done", Icons.CIRCLE_CHECK_SOLID);
 
         for (JSONValue val : dagRaw) {
             JSONObject n = val.isObject();
@@ -192,7 +370,7 @@ public class Cases implements EntryPoint {
             String status = str(n, "status");
             boolean isDecision = "decision".equals(kind);
 
-            String nodeCode = isDecision ? (Labels.t("cases.s034", "결정 · ") + zone) : (Labels.t("cases.s035", "태스크 · ") + zone);
+            String nodeCode = isDecision ? (Labels.t("cases.s034", "결정 / ") + zone) : (Labels.t("cases.s035", "태스크 / ") + zone);
             String badge = dagStatusLabel(status, isDecision);
             String tone = dagStatusTone(status);
             Runnable nav = isDecision && "blocked".equals(status) ? () -> Host.go("/inbox") : null;
@@ -222,7 +400,7 @@ public class Cases implements EntryPoint {
         FlowGraph.render(
                 root(),
                 "PACT DEPENDENCY GRAPH",
-                Labels.t("cases.s040", "태스크 · 결정 의존성 흐름도"),
+                Labels.t("cases.s040", "태스크 및 결정 의존성 흐름도"),
                 pactId.isEmpty() ? (Labels.t("cases.s041", "케이스 ") + caseId) : (Labels.t("cases.s042", "헌장 ") + pactId),
                 "dag-graph",
                 null,
@@ -233,12 +411,12 @@ public class Cases implements EntryPoint {
 
     private void renderLifecycleStageGraph(String currentState) {
         String[][] stages = new String[][]{
-                {"s0", "STAGE 1", Labels.t("cases.s043", "접수 · 분류"), "triage"},
-                {"s1", "STAGE 2", Labels.t("cases.s044", "원인 분석 · 증거 확보"), "investigating"},
-                {"s2", "STAGE 3", Labels.t("cases.s045", "실행 계획 · 승인"), "crest_review"},
-                {"s3", "STAGE 4", Labels.t("cases.s046", "격리 구현 · 검증"), "cell_running"},
+                {"s0", "STAGE 1", Labels.t("cases.s043", "접수 및 분류"), "triage"},
+                {"s1", "STAGE 2", Labels.t("cases.s044", "원인 분석 및 증거 확보"), "investigating"},
+                {"s2", "STAGE 3", Labels.t("cases.s045", "실행 계획 및 승인"), "crest_review"},
+                {"s3", "STAGE 4", Labels.t("cases.s046", "격리 구현 및 검증"), "cell_running"},
                 {"s4", "STAGE 5", Labels.t("cases.s047", "통합 병합 검증"), "integrating"},
-                {"s5", "STAGE 6", Labels.t("cases.s009", "검증 완료 · 종결"), "verified"}
+                {"s5", "STAGE 6", Labels.t("cases.s009", "검증 완료 및 종결"), "verified"}
         };
         int activeIdx = lifecycleIndex(currentState);
         boolean alert = "at_risk".equals(currentState) || "blocked_on_decision".equals(currentState);

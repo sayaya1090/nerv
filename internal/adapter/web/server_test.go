@@ -1,7 +1,6 @@
 package web_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/connector"
@@ -94,8 +92,8 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 		return r
 	}
 
-	// 1. CRITICAL: Unauthenticated GET/SSE requests MUST be rejected with 401 Unauthorized!
-	for _, ep := range []string{"/api/secure/hub", "/api/inbox", "/api/cases", "/api/events?zone=secure&once=1"} {
+	// 1. CRITICAL: Unauthenticated GET requests MUST be rejected with 401 Unauthorized!
+	for _, ep := range []string{"/api/secure/hub", "/api/inbox", "/api/cases", "/api/telemetry/usage?zone=secure", "/api/settings", "/api/doctor"} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, newLoopbackReq(http.MethodGet, ep, "", ""))
 		if rec.Code != http.StatusUnauthorized {
@@ -118,7 +116,7 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 	if recOpenHub.Code != http.StatusOK || strings.Contains(recOpenHub.Body.String(), "secret-arch") || !strings.Contains(recOpenHub.Body.String(), "public-survey") {
 		t.Fatalf("/api/open/hub failed or leaked secure artifact: code=%d body=%s", recOpenHub.Code, recOpenHub.Body.String())
 	}
-	for _, forbiddenEP := range []string{"/api/secure/hub", "/api/inbox", "/api/cases?zone=secure", "/api/events?zone=secure&once=1"} {
+	for _, forbiddenEP := range []string{"/api/secure/hub", "/api/inbox", "/api/cases?zone=secure", "/api/telemetry/usage?zone=secure", "/api/doctor"} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, newLoopbackReq(http.MethodGet, forbiddenEP, "", srv.OpenToken()))
 		if rec.Code != http.StatusForbidden {
@@ -205,25 +203,6 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 		t.Fatalf("expected evtok_* from /api/decisions/evidence, got %s err=%v", evMintRec.Body.String(), err)
 	}
 
-	// A second manager tab is already subscribed when the decision is resolved.
-	live := httptest.NewServer(srv)
-	defer live.Close()
-	streamCtx, stop := context.WithTimeout(ctx, 4*time.Second)
-	defer stop()
-	request, err := http.NewRequestWithContext(streamCtx, http.MethodGet, live.URL+"/api/events", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.Header.Set("X-Nerv-Token", srv.Token())
-	stream, err := live.Client().Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stream.Body.Close()
-	reader := bufio.NewScanner(stream.Body)
-	if !reader.Scan() || !strings.Contains(reader.Text(), "connected") {
-		t.Fatal("manager stream did not connect")
-	}
 	validRec := httptest.NewRecorder()
 	srv.ServeHTTP(validRec, newLoopbackReq(http.MethodPost, "/api/decisions/resolve",
 		`{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public","snapshot_token":"`+inboxResp.SnapshotToken+`","evidence_token":"`+evMintResp.EvidenceToken+`"}`, srv.Token()))
@@ -248,23 +227,11 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 		t.Fatalf("expected 400 Bad Request when replaying consumed/cross-card evidence_token, got %d", replayRec.Code)
 	}
 
-	foundRefresh := false
-	for reader.Scan() {
-		if reader.Text() == "event: inbox.changed" {
-			foundRefresh = true
-			break
-		}
-	}
-	if !foundRefresh {
-		t.Fatalf("missing inbox refresh: %v", reader.Err())
-	}
-	stream.Body.Close()
-	stop()
-	// 5. SSE stream (`/api/events?zone=open&once=1`) with OpenToken + MaxSSEClients cap (429)!
-	sseRec := httptest.NewRecorder()
-	srv.ServeHTTP(sseRec, newLoopbackReq(http.MethodGet, "/api/events?zone=open&once=1", "", srv.OpenToken()))
-	if sseRec.Header().Get("Cache-Control") != "no-store" || strings.Contains(sseRec.Body.String(), `"artifact_uri":"specs/secret-arch"`) || strings.Contains(sseRec.Body.String(), "Internal Secret") || !strings.Contains(sseRec.Body.String(), `"artifact_uri":"specs/secret-arch.public"`) || !strings.Contains(sseRec.Body.String(), "event: ledger") {
-		t.Fatalf("SSE open stream unexpected response: hdr=%v body=%s", sseRec.Header(), sseRec.Body.String())
+	// 5. Removed legacy `/api/events` SSE endpoint MUST return 404 (WebSocket `/api/stream` is sole realtime channel)!
+	sseGoneRec := httptest.NewRecorder()
+	srv.ServeHTTP(sseGoneRec, newLoopbackReq(http.MethodGet, "/api/events?zone=open&once=1", "", srv.OpenToken()))
+	if sseGoneRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 Not Found on removed /api/events SSE route, got %d (%s)", sseGoneRec.Code, sseGoneRec.Body.String())
 	}
 
 	// 6. Symlink inside staticRoot pointing outside staticRoot MUST NOT be served!
@@ -472,7 +439,7 @@ func TestWebBFFGraphAndKanbanPayloadsRespectZoneIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	abortedCases := req("/api/cases?zone=secure", srv.Token())
-	if strings.Contains(abortedCases.Body.String(), `"id":"t1_orders","kind":"task","label":"t1_orders","sub":"orders-api · codex","zone":"secure","status":"passed"`) {
+	if strings.Contains(abortedCases.Body.String(), `"id":"t1_orders","kind":"task","label":"t1_orders","sub":"orders-api / codex","zone":"secure","status":"passed"`) {
 		t.Fatalf("P2 regression: abort_case marked unexecuted task t1_orders as passed: %s", abortedCases.Body.String())
 	}
 	if !strings.Contains(abortedCases.Body.String(), `"status":"cancelled"`) {

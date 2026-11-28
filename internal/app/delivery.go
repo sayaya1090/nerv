@@ -362,7 +362,7 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 		TriedAndEvidence: evLines,
 		Options: []caseflow.DecisionOption{
 			{OptionID: "approve_deploy", Label: "(권장) 운영 배포 승인", ExpectedOutcome: "배포 잠금 해제 (고정 후보 SHA 1회 유효)", Risk: "운영 트래픽 반영"},
-			{OptionID: "reject_deploy", Label: "배포 보류·거절", ExpectedOutcome: "배포 차단 유지", Risk: "출시 일정 연기"},
+			{OptionID: "reject_deploy", Label: "배포 보류/거절", ExpectedOutcome: "배포 차단 유지", Risk: "출시 일정 연기"},
 		},
 		ApproveOptions: []string{"approve_deploy"},
 		SystemActions:  []string{"defer", "abort_case"},
@@ -482,6 +482,9 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 			return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
 		}
 		rel.State = delivery.ReleaseReleased
+		if strings.TrimSpace(rel.Deployment.DeployedAt) == "" {
+			rel.Deployment.DeployedAt = time.Now().UTC().Format(time.RFC3339)
+		}
 		b, err := json.Marshal(rel)
 		if err != nil {
 			return delivery.Release{}, err
@@ -497,6 +500,12 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 		}
 		if appErr != nil {
 			return delivery.Release{}, appErr
+		}
+		for _, iid := range rel.IncludedIssue {
+			if iss, hasIss := issues[iid]; hasIss && (iss.Status == delivery.IssueVerified || iss.Status == delivery.IssueScheduled) {
+				iss.Status = delivery.IssueReleased
+				_ = s.UpdateIssue(ctx, iss)
+			}
 		}
 		if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
 			return delivery.Release{}, err
@@ -656,6 +665,7 @@ func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery
 					CaseID:         cid,
 					Kind:           string(d.Kind),
 					RefID:          d.RefID,
+					TargetSHA:      strings.TrimSpace(d.TargetSHA256),
 					SelectedOption: d.SelectedOption,
 				}
 			}
@@ -769,7 +779,7 @@ func (s *Service) publishReleaseDeliverable(ctx context.Context, rel delivery.Re
 		ArtifactURI:       uri,
 		Version:           0, // auto-incremented by Store.Publish!
 		SHA256:            sha256Hex([]byte(md)),
-		Title:             fmt.Sprintf("%s (%s) 릴리즈·테스트·배포 계획서", rel.Version, rel.Title),
+		Title:             fmt.Sprintf("%s (%s) 릴리즈 및 테스트/배포 계획서", rel.Version, rel.Title),
 		Kind:              "markdown_deliverable",
 		Canonical:         true,
 		ProducerSeat:      "release-coordinator",

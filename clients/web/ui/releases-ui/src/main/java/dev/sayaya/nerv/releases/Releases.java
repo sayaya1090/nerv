@@ -36,7 +36,7 @@ public class Releases implements EntryPoint {
         renderTraceabilityGraph(feedbacks, issues, cases, releases);
         renderMilestoneKanban(releases);
         if (!releases.isEmpty()) {
-            renderReleaseKanban(releases, "secure".equals(str(payload, "zone")));
+            renderReleaseKanban(releases, Host.canManage());
         }
     }
 
@@ -56,7 +56,7 @@ public class Releases implements EntryPoint {
 
         for (JSONObject fb : feedbacks) {
             String fid = "fb:" + str(fb, "feedback_id");
-            boolean tainted = "true".equals(str(fb, "tainted"));
+            boolean tainted = bool(fb, "tainted");
             nodes.add(new FlowGraph.Node(
                     fid,
                     str(fb, "feedback_id"),
@@ -77,11 +77,11 @@ public class Releases implements EntryPoint {
         for (JSONObject iss : issues) {
             String iid = str(iss, "issue_id");
             String nid = "iss:" + iid;
-            boolean tainted = "true".equals(str(iss, "tainted"));
+            boolean tainted = bool(iss, "tainted");
             String status = str(iss, "status");
             String extRef = str(iss, "external_ref");
             List<JSONValue> extPrs = values(iss, "external_pr_refs");
-            String extMeta = extRef.isEmpty() ? "" : (" · " + extRef);
+            String extMeta = extRef.isEmpty() ? "" : (" / " + extRef);
             if (!extPrs.isEmpty() && extPrs.get(0).isString() != null) {
                 String firstPr = extPrs.get(0).isString().stringValue();
                 if (!firstPr.isEmpty() && !firstPr.equals(extRef)) {
@@ -91,7 +91,7 @@ public class Releases implements EntryPoint {
             String tone = tainted ? "error" : (("verified".equals(status) || "released".equals(status)) ? "done" : "active");
             nodes.add(new FlowGraph.Node(
                     nid,
-                    iid + " · " + str(iss, "severity"),
+                    iid + " / " + str(iss, "severity"),
                     str(iss, "title"),
                     Labels.t("releases.s005", "상태: ") + status + extMeta,
                     tainted ? Labels.t("releases.s006", "오염 주의") : issueStatusLabel(status),
@@ -125,14 +125,14 @@ public class Releases implements EntryPoint {
             if (r == null) continue;
             String rid = str(r, "release_id");
             String nid = "rel:" + rid;
-            boolean isReady = "true".equals(str(ready, "ready"));
+            boolean isReady = bool(ready, "ready");
             String rState = str(r, "state");
             String tone = "released".equals(rState) ? "done" : (isReady ? "active" : "warn");
             nodes.add(new FlowGraph.Node(
                     nid,
-                    rid + " · " + str(r, "version"),
+                    rid + " / " + str(r, "version"),
                     str(r, "title"),
-                    Labels.t("releases.s007", "관문 ") + str(ready, "milestones_passed") + "/" + str(ready, "milestones_total") + " · " + str(r, "release_date"),
+                    Labels.t("releases.s007", "관문 ") + str(ready, "milestones_passed") + "/" + str(ready, "milestones_total") + " | " + str(r, "release_date"),
                     "released".equals(rState) ? Labels.t("releases.s008", "배포됨") : (isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s010", "관문 대기")),
                     tone,
                     3,
@@ -238,8 +238,8 @@ public class Releases implements EntryPoint {
         );
         HTMLElement lanePending = kanbanLaneWithIcon(lanes, Labels.t("releases.s021", "대기 (Pending)"), "neutral", Icons.CLOCK);
         HTMLElement laneRunning = kanbanLaneWithIcon(lanes, Labels.t("releases.s022", "검증 진행 (Running)"), "active", Icons.GEARS);
-        HTMLElement lanePassed = kanbanLaneWithIcon(lanes, Labels.t("releases.s023", "통과 · 면제"), "done", Icons.CIRCLE_CHECK_SOLID);
-        HTMLElement laneFailed = kanbanLaneWithIcon(lanes, Labels.t("releases.s024", "실패 · 차단"), "error", Icons.BAN);
+        HTMLElement lanePassed = kanbanLaneWithIcon(lanes, Labels.t("releases.s023", "통과 및 면제"), "done", Icons.CIRCLE_CHECK_SOLID);
+        HTMLElement laneFailed = kanbanLaneWithIcon(lanes, Labels.t("releases.s024", "실패 및 차단"), "error", Icons.BAN);
 
         for (int i = 0; i < allMilestones.size(); i++) {
             JSONObject m = allMilestones.get(i);
@@ -259,7 +259,7 @@ public class Releases implements EntryPoint {
                 default:
                     target = lanePending; tone = "neutral"; badge = Labels.t("releases.s029", "대기"); break;
             }
-            HTMLElement card = subCardIn(target, owners.get(i) + " · " + str(m, "milestone_id"),
+            HTMLElement card = subCardIn(target, owners.get(i) + " / " + str(m, "milestone_id"),
                     str(m, "title"), badge, tone);
             field(card, Labels.t("releases.s030", "담당 에이전트"), str(m, "owner_seat"));
             field(card, Labels.t("releases.s031", "목표 일정"), str(m, "planned_date"));
@@ -276,17 +276,17 @@ public class Releases implements EntryPoint {
                 Labels.t("releases.s019", "총 ") + releases.size() + Labels.t("releases.s034", "건"),
                 "release-board"
         );
-        HTMLElement lanePlan = kanbanLaneWithIcon(lanes, Labels.t("releases.s035", "계획 · 코드 프리즈"), "neutral", Icons.COMPASS_DRAFTING);
+        HTMLElement lanePlan = kanbanLaneWithIcon(lanes, Labels.t("releases.s035", "계획 및 코드 프리즈"), "neutral", Icons.COMPASS_DRAFTING);
         HTMLElement laneTest = kanbanLaneWithIcon(lanes, Labels.t("releases.s036", "통합 검증 중"), "warn", Icons.SHIELD_CHECK);
         HTMLElement laneReady = kanbanLaneWithIcon(lanes, Labels.t("releases.s037", "배포 준비 완료"), "active", Icons.BOLT);
-        HTMLElement laneShipped = kanbanLaneWithIcon(lanes, Labels.t("releases.s038", "배포 완료 · 롤백"), "done", Icons.ROCKET_SOLID);
+        HTMLElement laneShipped = kanbanLaneWithIcon(lanes, Labels.t("releases.s038", "배포 완료 및 롤백"), "done", Icons.ROCKET_SOLID);
 
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
             JSONObject ready = obj(row, "readiness");
             if (r == null) continue;
             String state = str(r, "state");
-            boolean isReady = "true".equals(str(ready, "ready"));
+            boolean isReady = bool(ready, "ready");
 
             HTMLElement target;
             if ("testing".equals(state)) target = laneTest;
@@ -302,6 +302,9 @@ public class Releases implements EntryPoint {
                     str(r, "title"), releaseStateLabel(state), tone);
             externalLinks(c, values(row, "external_links"));
             renderCIReport(c, obj(row, "ci_report"));
+            renderGitOpsReport(c, obj(row, "gitops_report"));
+            renderCanaryReport(c, obj(row, "canary_report"));
+            renderPublishedDocs(c, values(row, "published_docs"));
             field(c, Labels.t("releases.s039", "배포 준비"), isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s029", "대기"));
             field(c, Labels.t("releases.s040", "검증 관문"), str(ready, "milestones_passed") + " / " + str(ready, "milestones_total"));
             progress(c, num(ready, "milestones_passed"), num(ready, "milestones_total"));
@@ -310,14 +313,26 @@ public class Releases implements EntryPoint {
                 if (item.isString() != null) add(c, "blockquote", item.isString().stringValue());
             }
             if (canManage) {
-                if (isReady && !"released".equals(state) && !"rolled_back".equals(state)) {
+                boolean canDeploy = isReady && !"released".equals(state) && !"rolled_back".equals(state);
+                boolean canRollback = "released".equals(state);
+                boolean canVault = bool(row, "can_export_vault");
+                boolean canWiki = bool(row, "can_publish_wiki");
+                if (canDeploy || canRollback || canVault || canWiki) {
                     divider(c);
                     HTMLElement controls = add(c, "footer", "");
-                    actionWithIcon(controls, Labels.t("releases.s042", "운영 배포 실행"), () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
-                } else if ("released".equals(state)) {
-                    divider(c);
-                    HTMLElement controls = add(c, "footer", "");
-                    actionWithIcon(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
+                    if (canDeploy) {
+                        actionWithIcon(controls, Labels.t("releases.s042", "운영 배포 실행"), () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
+                    } else if (canRollback) {
+                        actionWithIcon(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
+                    }
+                    if (canVault) {
+                        actionWithIcon(controls, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),
+                                () -> Host.publishReleaseDoc(relId, "obsidian", ""), false, Icons.FILE_LINES, false);
+                    }
+                    if (canWiki) {
+                        actionWithIcon(controls, Labels.t("releases.s056", "릴리즈 노트 (Confluence)"),
+                                () -> Host.publishReleaseDoc(relId, "confluence", ""), false, Icons.EXTERNAL_LINK, false);
+                    }
                 }
             }
         }

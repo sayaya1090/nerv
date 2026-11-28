@@ -1,0 +1,5 @@
+<module rename-to="settings">
+    <inherits name="dev.sayaya.nerv.Components"/>
+    <entry-point class="dev.sayaya.nerv.settings.Settings"/>
+    <source path="settings"/>
+</module>

@@ -232,7 +232,7 @@ func ComputeCalibrated(
 			ObservedMinSamples:  v.ETA.ObservedMinSamples,
 			CalibrationHitRate:  &rate,
 			CalibrationDegraded: true,
-			Note:                "과거 P85 적중률 미달(보정 이탈) — 신뢰 회복 전까지 예산 타이머·관문 모드로 자동 강등",
+			Note:                "과거 P85 적중률 미달(보정 이탈) — 신뢰 회복 전까지 예산 타이머 및 관문 모드로 자동 강등",
 		}
 		return v
 	}

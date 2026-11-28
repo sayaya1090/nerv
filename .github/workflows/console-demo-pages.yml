@@ -1,6 +1,6 @@
 # 운영 콘솔 정적 데모를 공개 저장소 sayaya1090/nerv-demo의 gh-pages 브랜치로 배포합니다.
 # (nerv는 비공개 저장소라 요금제상 Pages를 쓸 수 없어, 빌드 결과물만 별도 공개 저장소에 게시합니다.)
-# 데모는 가짜 API(clients/web/ui/demo/demo-mock.js)로만 동작하며 실제 NERV 서버·토큰과 연결되지 않습니다.
+# 데모는 가짜 API(clients/web/ui/demo/demo-mock.js)로만 동작하며 실제 NERV 서버나 토큰과 연결되지 않습니다.
 # 필요한 시크릿: NERV_DEMO_DEPLOY_KEY — nerv-demo 저장소에 쓰기 권한으로 등록된 deploy key의 개인키.
 name: console-demo-pages
 

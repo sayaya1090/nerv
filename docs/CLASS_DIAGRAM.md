@@ -1,6 +1,6 @@
-# NERV — 도메인·포트·어댑터 클래스 다이어그램
+# NERV — 도메인/포트/어댑터 클래스 다이어그램
 
-[↑ 프로젝트 README](../README.md) · [← 요구사항 정의서](REQUIREMENTS.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [계약 스키마 →](CONTRACTS.md) · [웹 콘솔 설계 →](WEB_UI.md)
+[↑ 프로젝트 README](../README.md) | [← 요구사항 정의서](REQUIREMENTS.md) | [← 아키텍처 명세](ARCHITECTURE.md) | [계약 스키마 →](CONTRACTS.md) | [웹 콘솔 설계 →](WEB_UI.md)
 
 > **헥사고날 의존성 규칙.** 모든 화살표는 바깥 계층(`cmd`, `adapter`, `app`)에서 안쪽 순수 계층(`port`, `core`)을 향합니다. `internal/arch/arch_test.go`의 `TestHexagonalLayering`이 매 테스트 실행 시 역방향 임포트를 정적 검사로 차단합니다.
 
@@ -140,7 +140,7 @@ classDiagram
 
 ---
 
-## 2. 포트 및 어댑터 계층 구조 (`internal/port` · `internal/adapter` · `internal/app`)
+## 2. 포트 및 어댑터 계층 구조 (`internal/port`, `internal/adapter`, `internal/app`)
 
 ```mermaid
 classDiagram

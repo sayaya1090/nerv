@@ -1,11 +1,13 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -26,15 +29,15 @@ var (
 	htmlTagStripRe         = regexp.MustCompile(`<[^>]+>`)
 )
 
-// ConfluenceConnector provides strictly read-only runbook/ADR/requirement page snapshots (`KnowledgeDocProvider`),
-// pinning page ID, integer version, and content SHA-256 so NERV can detect drift (`검토한 버전 12 · 현재 버전 13`)
-// before approval while keeping external wiki prose separated from approved Role Dossier / Hub canon.
+// ConfluenceConnector provides runbook/ADR/requirement page snapshots (`KnowledgeDocProvider`, pinning page ID,
+// integer version, and content SHA-256 to detect pre-approval drift) and controlled outbound publication (`KnowledgeDocPublisher`)
+// of Case completion reports and Release Notes without auto-ingesting wiki prose into Role Dossier or Hub canon.
 type ConfluenceConnector struct {
 	prof   config.IntegrationProfile
 	client *http.Client
 }
 
-// NewConfluenceConnector validates `api_base_url` against SSRF and zone policy and constructs a read-only ConfluenceConnector.
+// NewConfluenceConnector validates `api_base_url` against SSRF and zone policy and constructs a ConfluenceConnector.
 func NewConfluenceConnector(prof config.IntegrationProfile, allowLoopbackForTest bool) (*ConfluenceConnector, error) {
 	baseURL := strings.TrimRight(strings.TrimSpace(prof.APIBaseURL), "/")
 	if baseURL == "" {
@@ -57,7 +60,7 @@ func (c *ConfluenceConnector) Target() string {
 }
 func (c *ConfluenceConnector) Zone() zone.Zone        { return c.prof.Zone }
 func (c *ConfluenceConnector) EndpointOrigin() string { return RedactedOrigin(c.prof.APIBaseURL) }
-func (c *ConfluenceConnector) AllowsPublicPush() bool { return false }
+func (c *ConfluenceConnector) AllowsPublicPush() bool { return c.prof.AllowOutboundPush }
 
 func (c *ConfluenceConnector) FetchOpenItems(context.Context) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {
 	return nil, nil, nil
@@ -210,4 +213,207 @@ func stripHTMLToExcerpt(rawHTML string, maxRunes int) string {
 		return string(runes[:maxRunes]) + "…"
 	}
 	return clean
+}
+
+// PublishDocPage creates or safely updates a Confluence page for a closed Case report or Release Notes document.
+// If `PreviousDocID` was edited on Confluence since `PreviousVersion`, the human-edited wiki page is preserved
+// untouched (`PreservedExisting: true`) and a new revisioned draft page is created instead.
+func (c *ConfluenceConnector) PublishDocPage(ctx context.Context, req port.DocPublishRequest) (delivery.PublishedDocReceipt, error) {
+	spaceKey := strings.TrimSpace(c.prof.Project)
+	if spaceKey == "" {
+		return delivery.PublishedDocReceipt{}, fmt.Errorf("confluence integration %q requires project (space_key) to publish documents", c.prof.Name)
+	}
+	title := sanitizeSingleLineTitle(req.Title, 200)
+	if title == "" {
+		title = fmt.Sprintf("NERV %s %s", strings.ToUpper(req.EntityKind), req.EntityID)
+	}
+	storageHTML := markdownToConfluenceStorage(req.MarkdownBody)
+	sum := sha256.Sum256([]byte(title + "\n" + storageHTML))
+	digest := hex.EncodeToString(sum[:])
+
+	preservedExisting := false
+	updateID := ""
+	nextVer := 1
+	if strings.TrimSpace(req.PreviousDocID) != "" && strings.TrimSpace(req.PreviousVersion) != "" {
+		if cur, err := c.FetchDocSnapshot(ctx, req.PreviousDocID); err == nil {
+			if cur.Version == strings.TrimSpace(req.PreviousVersion) {
+				if pv, pErr := strconv.Atoi(cur.Version); pErr == nil && pv > 0 {
+					updateID = cur.DocID
+					nextVer = pv + 1
+				}
+			} else {
+				preservedExisting = true
+				title = sanitizeSingleLineTitle(fmt.Sprintf("%s (초안 %s)", title, time.Now().UTC().Format("20060102-150405")), 200)
+			}
+		}
+	}
+
+	var reqBody map[string]any
+	method := http.MethodPost
+	fullURL := c.prof.APIBaseURL + "/rest/api/content"
+	if updateID != "" {
+		method = http.MethodPut
+		fullURL = fmt.Sprintf("%s/rest/api/content/%s", c.prof.APIBaseURL, url.PathEscape(updateID))
+		reqBody = map[string]any{
+			"id":      updateID,
+			"type":    "page",
+			"title":   title,
+			"space":   map[string]any{"key": spaceKey},
+			"version": map[string]any{"number": nextVer},
+			"body": map[string]any{
+				"storage": map[string]any{"value": storageHTML, "representation": "storage"},
+			},
+		}
+	} else {
+		reqBody = map[string]any{
+			"type":  "page",
+			"title": title,
+			"space": map[string]any{"key": spaceKey},
+			"body": map[string]any{
+				"storage": map[string]any{"value": storageHTML, "representation": "storage"},
+			},
+		}
+		if parentID := strings.TrimSpace(c.prof.ParentPageID); parentID != "" && safeConfluencePageIDRe.MatchString(parentID) {
+			reqBody["ancestors"] = []map[string]any{{"id": parentID}}
+		}
+	}
+
+	rawReq, err := json.Marshal(reqBody)
+	if err != nil {
+		return delivery.PublishedDocReceipt{}, err
+	}
+	rawResp, status, err := c.doJSONRaw(ctx, method, fullURL, rawReq)
+	if err != nil {
+		return delivery.PublishedDocReceipt{}, err
+	}
+	if status < 200 || status >= 300 {
+		return delivery.PublishedDocReceipt{}, fmt.Errorf("confluence %s %s failed: HTTP %d", method, RedactedOrigin(c.prof.APIBaseURL), status)
+	}
+
+	var respDoc struct {
+		ID      string `json:"id"`
+		Title   string `json:"title"`
+		Version struct {
+			Number int `json:"number"`
+		} `json:"version"`
+		Links struct {
+			Base  string `json:"base"`
+			WebUI string `json:"webui"`
+		} `json:"_links"`
+	}
+	if err := json.Unmarshal(rawResp, &respDoc); err != nil {
+		return delivery.PublishedDocReceipt{}, fmt.Errorf("invalid confluence publish response JSON: %w", err)
+	}
+	docID := strings.TrimSpace(respDoc.ID)
+	if docID == "" {
+		docID = updateID
+	}
+	verNum := respDoc.Version.Number
+	if verNum <= 0 {
+		verNum = nextVer
+	}
+	webURL := ""
+	if respDoc.Links.WebUI != "" {
+		base := strings.TrimRight(firstNonEmpty(respDoc.Links.Base, c.prof.APIBaseURL), "/")
+		if strings.HasPrefix(respDoc.Links.WebUI, "http://") || strings.HasPrefix(respDoc.Links.WebUI, "https://") {
+			webURL = delivery.SanitizeExternalHTTPURL(respDoc.Links.WebUI)
+		} else {
+			webURL = delivery.SanitizeExternalHTTPURL(base + "/" + strings.TrimLeft(respDoc.Links.WebUI, "/"))
+		}
+	}
+	if webURL == "" && docID != "" {
+		webURL = delivery.SanitizeExternalHTTPURL(fmt.Sprintf("%s/spaces/%s/pages/%s", c.prof.APIBaseURL, url.PathEscape(spaceKey), url.PathEscape(docID)))
+	}
+	outTitle := sanitizeSingleLineTitle(respDoc.Title, 200)
+	if outTitle == "" {
+		outTitle = title
+	}
+	return delivery.PublishedDocReceipt{
+		EntityKind:        req.EntityKind,
+		EntityID:          req.EntityID,
+		Provider:          "confluence",
+		SourceName:        c.prof.Name,
+		DocID:             docID,
+		Title:             outTitle,
+		Version:           strconv.Itoa(verNum),
+		URL:               webURL,
+		SHA256:            digest,
+		Zone:              c.prof.Zone,
+		Authority:         req.Authority,
+		PreservedExisting: preservedExisting,
+		PublishedAt:       time.Now().UTC().Format(time.RFC3339),
+	}, nil
+}
+
+func (c *ConfluenceConnector) doJSONRaw(ctx context.Context, method, fullURL string, body []byte) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "nerv-governance-connector/1.0")
+	if envName := strings.TrimSpace(c.prof.AuthEnv); envName != "" {
+		if tok := strings.TrimSpace(os.Getenv(envName)); tok != "" {
+			if strings.Contains(tok, ":") && !strings.HasPrefix(strings.ToLower(tok), "bearer ") {
+				req.SetBasicAuth(strings.SplitN(tok, ":", 2)[0], strings.SplitN(tok, ":", 2)[1])
+			} else {
+				req.Header.Set("Authorization", "Bearer "+strings.TrimPrefix(tok, "Bearer "))
+			}
+		}
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, 0, sanitizeHTTPError("confluence", method, fullURL, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
+	if err != nil {
+		return nil, 0, err
+	}
+	return raw, resp.StatusCode, nil
+}
+
+func markdownToConfluenceStorage(md string) string {
+	var b strings.Builder
+	inList := false
+	closeList := func() {
+		if inList {
+			b.WriteString("</ul>")
+			inList = false
+		}
+	}
+	for _, rawLine := range strings.Split(md, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || trimmed == "---" {
+			closeList()
+			continue
+		}
+		switch {
+		case strings.HasPrefix(trimmed, "### "):
+			closeList()
+			b.WriteString("<h3>" + html.EscapeString(strings.TrimSpace(trimmed[4:])) + "</h3>")
+		case strings.HasPrefix(trimmed, "## "):
+			closeList()
+			b.WriteString("<h2>" + html.EscapeString(strings.TrimSpace(trimmed[3:])) + "</h2>")
+		case strings.HasPrefix(trimmed, "# "):
+			closeList()
+			b.WriteString("<h1>" + html.EscapeString(strings.TrimSpace(trimmed[2:])) + "</h1>")
+		case strings.HasPrefix(trimmed, "- "):
+			if !inList {
+				b.WriteString("<ul>")
+				inList = true
+			}
+			b.WriteString("<li>" + html.EscapeString(strings.TrimSpace(trimmed[2:])) + "</li>")
+		case strings.HasPrefix(trimmed, "> "):
+			closeList()
+			b.WriteString("<blockquote><p>" + html.EscapeString(strings.TrimSpace(trimmed[2:])) + "</p></blockquote>")
+		default:
+			closeList()
+			b.WriteString("<p>" + html.EscapeString(trimmed) + "</p>")
+		}
+	}
+	closeList()
+	return b.String()
 }

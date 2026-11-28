@@ -3,8 +3,14 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
-  const endpoints = {inbox:"inbox", cases:"cases", seats:"seats", releases:"releases", agents:"agents", hub:"hub"};
-  const sections = {inbox:"DECISIONS", cases:"CASES", seats:"AGENTS", releases:"RELEASES", agents:"RUNTIMES", hub:"ARTIFACTS"};
+  const endpoints = {
+    inbox:"inbox", cases:"cases", seats:"seats", releases:"releases",
+    agents:"agents", hub:"hub", cost:"telemetry/usage", settings:"settings"
+  };
+  const sections = {
+    inbox:"DECISIONS", cases:"CASES", seats:"AGENTS", releases:"RELEASES",
+    agents:"RUNTIMES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS"
+  };
   const modules = new Map();
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
@@ -43,6 +49,16 @@
       "0 0 448 512",
       "M48 80l0 96 352 0 0-96-352 0zM0 32l448 0 0 192-448 0 0-192zm264 72a24 24 0 1 1 0 48 24 24 0 1 1 0-48zm56 24a24 24 0 1 1 48 0 24 24 0 1 1 -48 0zM48 336l0 96 352 0 0-96-352 0zM0 288l448 0 0 192-448 0 0-192zm240 96a24 24 0 1 1 48 0 24 24 0 1 1 -48 0zm104-24a24 24 0 1 1 0 48 24 24 0 1 1 0-48z",
       "M448 32l-448 0 0 192 448 0 0-192zM280 104a24 24 0 1 1 0 48 24 24 0 1 1 0-48zm56 24a24 24 0 1 1 48 0 24 24 0 1 1 -48 0zM448 288l-448 0 0 192 448 0 0-192zM280 360a24 24 0 1 1 0 48 24 24 0 1 1 0-48zm56 24a24 24 0 1 1 48 0 24 24 0 1 1 -48 0z"
+    ],
+    cost: [
+      "0 0 512 512",
+      "M48 56l0-24-48 0 0 448 512 0 0-48-464 0 0-376zm448 8l-48 0 0 288 48 0 0-288zM272 128l-48 0 0 224 48 0 0-224zM160 224l-48 0 0 128 48 0 0-128zm224-8l0-24-48 0 0 160 48 0 0-136z",
+      "M64 32l0 384 448 0 0 64-512 0 0-448 64 0zM176 224l0 128-64 0 0-128 64 0zm112-64l0 192-64 0 0-224 64 0 0 32zm112 32l0 160-64 0 0-160 64 0zM512 96l0 256-64 0 0-288 64 0 0 32z"
+    ],
+    settings: [
+      "0 0 640 512",
+      "M188.2-55.3c5.4 1.4 32.3 8.6 80.6 21.6l18.8 5c-.5 10-1.6 28.9-3.1 56.7 2.7 2.5 5.3 5.1 7.8 7.8 27.8-1.5 46.7-2.5 56.7-3.1 1.4 5.4 8.6 32.3 21.6 80.6l5 18.8c-8.9 4.5-25.8 13.1-50.6 25.7-.8 3.6-1.8 7.2-2.9 10.7 15.2 23.3 25.5 39.2 31 47.6-3.9 3.9-23.6 23.6-59 59l-13.8 13.8c-8.4-5.5-24.2-15.8-47.5-31-3.5 1.1-7.1 2.1-10.7 2.9-12.6 24.8-21.1 41.7-25.7 50.6-5.4-1.4-32.3-8.6-80.6-21.6l-18.8-5c.5 10 1.6 28.9 3.1-56.7-2.7-2.5-5.3-5.1-7.8-7.8-27.8 1.5-46.7 2.5-56.7 3.1-1.4-5.4-8.6-32.3-21.6-80.6L9 123.8c8.9-4.5 25.8-13.1 50.6-25.7 .8-3.6 1.8 7.2 2.9-10.7-15.2-23.3-25.5-39.2-31-47.6 3.9-3.9 23.6-23.6 59-59l13.8-13.8c8.4 5.5 24.2 15.8 47.5 31 3.5-1.1 7.1-2.1 10.7-2.9 12.6-24.8 21.1-41.7 25.7-50.6zM213.4 1.1C203.1 21.4 196.7 34 194.1 39.1l-12.7 1.6c-8.1 1-15.9 3.1-23.3 6.3l-11.8 5c-4.8-3.1-16.6-10.9-35.7-23.3L93 46.3c12.4 19 20.2 30.9 23.2 35.6l-4.9 11.7c-1.5 3.7-2.9 7.5-3.9 11.5s-1.8 8-2.3 11.9l-1.6 12.6c-5 2.6-17.7 9-37.9 19.2l6.5 24.2c22.7-1.2 36.9-2 42.5-2.3l7.7 10.2c4.9 6.4 10.6 12.2 17.1 17.1l10.2 7.7c-.3 5.7-1.1 19.8-2.3 42.5l24.2 6.5c10.3-20.2 16.7-32.9 19.2-37.9l12.7-1.6c8.1-1 15.9-3.1 23.3-6.3l11.8-5c4.8 3.1 16.6 10.9 35.7 23.3l17.7-17.7c-12.4-19-20.2-30.9-23.2-35.6l4.9-11.7c1.5-3.7 2.9-7.5 3.9-11.5s1.8-8 2.3-11.9l1.6-12.6c5-2.6 17.7-9 37.9-19.2l-6.5-24.2c-22.7 1.2-36.9 2-42.5 2.3l-7.7-10.2c-4.9-6.4-10.6-12.2-17.1-17.1l-10.2-7.7c.3-5.7 1.1-19.8 2.3-42.5L213.4 1.1zM161.4 119.7a32 32 0 1 1 61.8 16.6 32 32 0 1 1 -61.8-16.6zM353 227.3c5.4-1.4 32.3-8.6 80.6-21.6l18.8-5c4.5 8.9 13.1 25.8 25.7 50.6 3.6 .8 7.2 1.8 10.7 2.9 23.3-15.2 39.2-25.5 47.5-31 3.9 3.9 23.6 23.6 59 59l13.8 13.8c-5.5 8.4-15.8 24.2-31 47.6 1.1 3.5 2.1 7.1 2.9 10.7 24.8 12.6 41.7 21.2 50.6 25.7-1.4 5.4-8.6 32.3-21.6 80.6l-5 18.8c-10-.5-28.9-1.6-56.7-3.1-2.5 2.7-5.1 5.3-7.8 7.8 1.5 27.8 2.5 46.7 3.1 56.7-5.4 1.4-32.3 8.6-80.6 21.6l-18.8 5c-4.5-8.9-13.1-25.8-25.7-50.6-3.6-.8-7.2-1.8-10.7-2.9-23.3 15.2-39.2 25.5-47.5 31-3.9-3.9-23.6-23.6-59-59l-13.8-13.8c5.5-8.4 15.8-24.2 31-47.6-1.1-3.5-2.1-7.1-2.9-10.7-24.8-12.6-41.7-21.2-50.6-25.7 1.4-5.4 8.6-32.3 21.6-80.6l5-18.8c10 .5 28.9 1.6 56.7 3.1 2.5-2.7 5.1-5.3 7.8-7.8-1.5-27.8-2.5-46.7-3.1-56.7zm50 36.3c1.2 22.7 2 36.8 2.3 42.5l-10.2 7.7c-6.5 4.9-12.2 10.7-17.1 17.1l-7.7 10.2c-5.7-.3-19.8-1.1-42.5-2.3L321.4 363c20.3 10.3 32.9 16.7 37.9 19.2l1.6 12.6c.5 4 1.3 7.9 2.3 11.9s2.4 7.8 3.9 11.5l4.9 11.7c-3.1 4.7-10.8 16.6-23.2 35.6l17.7 17.7c19-12.4 30.9-20.2 35.7-23.3l11.8 5c7.4 3.1 15.3 5.3 23.3 6.3l12.7 1.6c2.6 5.1 9 17.7 19.2 37.9l24.2-6.5c-1.2 22.7-2-36.8-2.3-42.5l10.2-7.7c6.5-4.9 12.2-10.7 17.1-17.1l7.7-10.2c5.7 .3 19.8 1.1 42.5 2.3l6.5-24.2c-20.3-10.3-32.9-16.7-37.9-19.2l-1.6-12.6c-.5-4-1.3-7.9-2.3-11.9s-2.4-7.8-3.9-11.5L524.4 338c3.1-4.7 10.8-16.6 23.2-35.6L530 284.6c-19 12.4-30.9-20.2-35.7 23.3l-11.8-5c-7.4-3.1-15.3-5.3-23.3-6.3l-12.7-1.6c-2.6-5.1-9-17.7-19.2-37.9l-24.2 6.5zm14.3 128.7a32 32 0 1 1 61.8-16.6 32 32 0 1 1 -61.8 16.6z",
+      "M464.7 261.9c10.4 1.4 20.4 4.2 29.9 8.1l53-35.3 49.8 49.8-35.3 53c1.9 4.7 3.7 9.6 5 14.7s2.3 10.2 3 15.2l57.1 28.2-18.2 68-63.5-4.1c-6.3 8.2-13.7 15.6-21.9 22l4.1 63.5-68 18.2-28.2-57c-10.4-1.4-20.4-4.2-30-8.1l-52.9 35.3-49.8-49.8 35.3-53c-1.9-4.7-3.6-9.6-5-14.7s-2.3-10.2-3-15.2l-57.1-28.2 18.2-68 63.5 4.1c6.3-8.2 13.6-15.6 21.9-22l-4.1-63.4 68-18.2 28.2 57zM448.1 340a44 44 0 1 0 0 88 44 44 0 1 0 0-88zM271.7-32.9l-4.1 63.4c8.3 6.4 15.6 13.8 21.9 22l63.5-4.1 18.2 68-57.1 28.2c-.7 5.1-1.6 10.2-3 15.2-1.4 5.1-3.1 10-5 14.7l35.3 53-49.8 49.8-53-35.3c-9.5 3.9-19.6 6.6-30 8.1l-28.2 57-68-18.2 4.1-63.5c-8.3-6.4-15.6-13.8-21.9-22l-63.5 4.2-18.2-68 57.1-28.3c.7-5.1 1.7-10.2 3-15.2 1.4-5.1 3.1-10 5-14.7L42.8 28.5 92.5-21.3 145.5 14c9.5-3.9 19.6-6.6 30-8.1l28.2-57 68 18.2zM192.1 84a44 44 0 1 0 .1 88 44 44 0 1 0 -.1-88z"
     ]
   };
   const CONFIRM_ICONS = {
@@ -147,8 +163,6 @@
   const rx = window.rxjs;
   const liveEvents = rx ? new rx.Subject() : null;
   const streamStatus = rx ? new rx.BehaviorSubject({state:"offline", zone:""}) : null;
-  // Session/zone boundaries reset every slice: accumulated IDs of one subscriber (e.g. secure) must never be
-  // visible to the next one (e.g. an open viewer logging in on the same tab).
   const RESET = {};
   const liveResets = rx ? new rx.Subject() : null;
   const sliceOf = (re, key) => {
@@ -169,17 +183,14 @@
     window.__nerv_slice_inbox = sliceOf(/^decision\./, e => (e.data && e.data.decision_id) || e.stream + ":" + e.seq);
     window.__nerv_slice_agents = sliceOf(/^(delegate|seat)\./, e => (e.data && (e.data.seat_id || e.data.delegate)) || e.stream + ":" + e.seq);
   }
-  // Which envelope types change each screen; decision.* also moves the inbox badge on every screen.
   const relevantTo = {
-    // artifact.* too: a declassify approval resolves the card first and publishes the .public copy afterwards,
-    // and the inbox keeps a publish-retry card until that publication lands.
     inbox: /^(decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro)\./,
     agents: /^(delegate|seat|cell|gate|hill|case)\./, seats: /^(seat|dossier|reflection|dream)\./,
-    hub: /^artifact\./, releases: /^(release|issue|feedback)\./
+    hub: /^artifact\./, releases: /^(release|issue|feedback)\./,
+    cost: /^(cell|gate|decision|case|release)\./, settings: /^(connector|seat)\./
   };
   const isRelevant = e => /^decision\./.test(e.type) || Boolean(relevantTo[lastMenuId]?.test(e.type));
   if (rx) {
-    // Coalesce bursts (e.g. cell.completed + gate.evaluated) into one flicker-free refetch per ~frame window.
     liveEvents.pipe(rx.filter(isRelevant), rx.auditTime(250))
       .subscribe(() => { if (zone) refresh({silent:true, livePulse:true}); });
   }
@@ -204,7 +215,6 @@
   }
   function scheduleProgress() {
     hideProgress();
-    // M3 Progress Indicators guideline: never flash a loading indicator for fast (<200ms) responses.
     progressTimer = setTimeout(() => {
       const bar = $("page-progress");
       if (bar && zone) bar.hidden = false;
@@ -286,7 +296,9 @@
     else showNotice(err.message, true, false);
   }
   function menuPath() {
-    return menus.find(m => m.path === location.pathname ||
+    const path = location.pathname;
+    if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
+    return menus.find(m => m.path === path ||
       (m.id === "cases" && location.pathname.startsWith("/cases/")));
   }
   function makeRailIconSlot(slotName, viewBox, pathD) {
@@ -313,7 +325,17 @@
     railNav.fullWidthIndicator = true;
     const logoutEl = $("logout");
     if (logoutEl) logoutEl.fullWidthIndicator = true;
+    const settingsEl = $("open-settings");
     const currentId = menuPath()?.id;
+    if (settingsEl) {
+      settingsEl.fullWidthIndicator = true;
+      const isSettings = currentId === "settings";
+      settingsEl.active = isSettings;
+      if (isSettings) settingsEl.setAttribute("selected", "");
+      else settingsEl.removeAttribute("selected");
+    }
+    const mobileSettingsBtn = $("mobile-settings");
+    if (mobileSettingsBtn) mobileSettingsBtn.dataset.active = currentId === "settings" ? "true" : "false";
     let activeIdx = -1;
     const syncActive = () => {
       railNav.activeIndex = activeIdx;
@@ -338,7 +360,7 @@
       }
       const sub = document.createElement("span");
       sub.slot = "supporting-text"; sub.className = "sub";
-      sub.textContent = fullTitle + " · " + subTitle;
+      sub.textContent = fullTitle + " / " + subTitle;
       a.append(sub);
       if (isCurrent) {
         a.active = true;
@@ -429,7 +451,13 @@
     }
     return lastMenuId ? "fade-in" : "initial";
   }
+  function clearSharedCaseFocus() {
+    for (const el of $("nerv-view").querySelectorAll("md-outlined-card, .kcard")) {
+      if (el.style.viewTransitionName) el.style.viewTransitionName = "";
+    }
+  }
   function tagSharedCaseFocus(attr, caseId) {
+    clearSharedCaseFocus();
     if (!caseId) return;
     for (const el of $("nerv-view").querySelectorAll("md-outlined-card[" + attr + "], .kcard[" + attr + "]")) {
       if (el.getAttribute(attr) === caseId) {
@@ -448,8 +476,6 @@
   }
   async function render(opts = {}) {
     if (!zone) return;
-    // A silent live refresh that supersedes an in-flight navigation render takes over that navigation, so it must
-    // keep the navigation's motion (otherwise depth-down/lateral transitions randomly vanish under live traffic).
     const silent = Boolean(opts.silent) && !navInFlight;
     if (!silent) navInFlight = true;
     const version = ++page, menu = menuPath();
@@ -504,11 +530,16 @@
 
       document.documentElement.dataset.transition = motion;
       if (!reduced && motion !== "none" && motion !== "initial" && typeof document.startViewTransition === "function") {
+        clearSharedCaseFocus();
         if (motion === "depth-down") tagSharedCaseFocus("data-case-id", focusCase);
         else if (motion === "depth-up") tagSharedCaseFocus("data-case-detail", focusCase);
-        await document.startViewTransition(commitSwap).updateCallbackDone;
+        const vt = document.startViewTransition(commitSwap);
+        vt.ready.catch(() => {});
+        vt.finished.catch(() => {}).finally(() => clearSharedCaseFocus());
+        await vt.updateCallbackDone.catch(() => {});
       } else {
         commitSwap();
+        clearSharedCaseFocus();
       }
       lastMenuId = menu.id; lastMenuIdx = nextIdx; lastDetail = detail;
       if (version === page) { navInFlight = false; hideProgress(); }
@@ -528,7 +559,7 @@
       if (current!==epoch || zone!==reqZone) return;
       applyMenu(data); await render({silent: opts.silent !== false});
       if (opts.livePulse && $("stream").classList.contains("live")) {
-        $("stream").textContent = t("shell.stream.updated","실시간 연결 · 방금 갱신");
+        $("stream").textContent = t("shell.stream.updated","실시간 연결 - 방금 갱신");
         clearTimeout(syncPulseTimer);
         syncPulseTimer = setTimeout(() => {
           if ($("stream").classList.contains("live")) $("stream").textContent = t("shell.stream.live","실시간 연결");
@@ -543,12 +574,11 @@
     $("stream").classList.toggle("live",connected);
     $("stream").textContent=connected?t("shell.stream.live","실시간 연결"):t("shell.stream.reconnecting","다시 연결 중");
   }
-  // WebSocket stream: one-time ticket (browsers cannot send X-Nerv-Token on upgrade) → /api/stream → resume.
+  // WebSocket stream: one-time ticket (browsers cannot send X-Nerv-Token on upgrade) -> /api/stream -> resume.
   async function startStream(current, streamZone) {
     connection?.abort();
     let delay=1000, ws=null, aborted=false, resumeFailed=false;
     const cursors={};
-    // Stay below the server's client-frame limit (stream.go streamMaxClientFrame = 4096 bytes).
     const RESUME_LIMIT=3584;
     connection={abort(){ aborted=true; try { ws?.close(); } catch { /* already closed */ } }};
     const alive=()=>!aborted && current===epoch && zone===streamZone;
@@ -566,7 +596,6 @@
           ws.onopen = () => {
             let hello = JSON.stringify({op:"resume", after:cursors});
             if (resumeFailed || new TextEncoder().encode(hello).length > RESUME_LIMIT) {
-              // Too many streams to resume (or the last resume was refused): start from the tail and resync over REST.
               for (const k of Object.keys(cursors)) delete cursors[k];
               hello = JSON.stringify({op:"resume", after:{}});
               resumeFailed = false;
@@ -584,14 +613,12 @@
               for (const [k,v] of Object.entries(confirmed)) if (typeof v === "number") cursors[k]=v;
               ready=true;
               streamState(true); streamStatus?.next({state:"live", zone:streamZone}); delay=1000;
-              // Also on the first ready: changes between the initial REST read and the server's stream start would
-              // otherwise be in neither the response nor the replay.
               queueRefresh();
               return;
             }
             if (m.type === "stream.resync") { streamStatus?.next({state:"resyncing", zone:streamZone}); queueRefresh(); return; }
             if (m.stream && typeof m.seq === "number") {
-              if (cursors[m.stream] >= m.seq) return; // duplicate replay
+              if (cursors[m.stream] >= m.seq) return;
               cursors[m.stream] = m.seq;
             }
             publish(m);
@@ -620,7 +647,7 @@
     try {
       const data=await request("/api/menus"+(selected?"?zone="+selected:""));
       if (current!==epoch) return;
-      if (!selected) manager=data.zone==="secure";
+      if (!selected) manager = Boolean(data.can_manage ?? (data.zone==="secure"));
       applyMenu(data); $("refresh").disabled=false;
       if (location.pathname==="/" || (selected && !menuPath()) || (!manager && location.pathname==="/inbox"))
         history.replaceState(null,"",menus[0]?.path || "/");
@@ -661,13 +688,13 @@
   function resolve(caseId,decisionId,option,label,snapshot,evidenceToken) {
     if (submitting || pending || !manager || zone!=="secure") return;
     pending={kind:"decision", body:{case_id:caseId, decision_id:decisionId, option, snapshot_token:snapshot, evidence_token:String(evidenceToken||"")}};
-    $("confirm-body").textContent=caseId+" · "+decisionId+"\n"+label;
+    $("confirm-body").textContent=caseId+" / "+decisionId+"\n"+label;
     openConfirm("shell.confirm.title", "결정 확인", "shell.apply.decision", "결정 적용");
   }
   function prune(seatId,seatZone,entryId,label) {
     if (submitting || pending || !manager) return;
     pending={kind:"prune", seatId, seatZone:seatZone||zone, entryId};
-    $("confirm-body").textContent=seatId+" · "+entryId+"\n"+t("shell.confirm.prune","직무 보관함 항목을 삭제합니다: ")+label;
+    $("confirm-body").textContent=seatId+" / "+entryId+"\n"+t("shell.confirm.prune","직무 보관함 항목을 삭제합니다: ")+label;
     openConfirm("shell.confirm.prune_title", "보관함 원칙 삭제", "shell.apply.prune", "원칙 삭제");
   }
   function deployRelease(releaseId,label) {
@@ -682,20 +709,157 @@
     $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.rollback","배포된 릴리즈를 롤백합니다: ")+label;
     openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
   }
-  async function exportRetro(caseId) {
+  async function publishCaseReport(caseId, provider, target) {
     if (submitting || !manager || zone!=="secure") return;
     const current=epoch;
     submitting=true;
+    const prov = String(provider || "obsidian").toLowerCase();
+    const payload = prov === "confluence" ? {provider:"confluence", connector:String(target||"")} : {provider:"obsidian", vault:String(target||"")};
     try {
-      const res=await request("/api/cases/"+encodeURIComponent(caseId)+"/retro",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
+      const res=await request("/api/cases/"+encodeURIComponent(caseId)+"/retro",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
       if (current===epoch) {
         await refresh({silent:true});
-        if (current===epoch) showNotice(t("shell.done.retro","옵시디언 회고 노트를 내보냈습니다 ({path}).",{path:res?.retro?.rel_path || caseId}), false, true);
+        if (current===epoch) {
+          const dest = res?.retro?.url || res?.retro?.rel_path || caseId;
+          showNotice(prov === "confluence"
+            ? t("shell.done.case_wiki","컨플루언스 완료 보고서를 발행했습니다 ({dest}).",{dest})
+            : t("shell.done.retro","옵시디언 회고 노트를 내보냈습니다 ({path}).",{path:dest}), false, true);
+        }
       }
     } catch(err) {
       if (current===epoch) fail(err);
     } finally {
       submitting=false;
+    }
+  }
+  function exportRetro(caseId) {
+    return publishCaseReport(caseId, "obsidian", "");
+  }
+  async function publishReleaseDoc(releaseId, provider, target) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    const prov = String(provider || "obsidian").toLowerCase();
+    const payload = prov === "confluence" ? {provider:"confluence", connector:String(target||"")} : {provider:"obsidian", vault:String(target||"")};
+    try {
+      const res=await request("/api/releases/"+encodeURIComponent(releaseId)+"/docs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          const dest = res?.published_doc?.url || res?.published_doc?.rel_path || releaseId;
+          showNotice(t("shell.done.release_doc","릴리즈 노트를 발행했습니다 ({dest}).",{dest}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function createCase(caseId, goal, caseZone, extRef, maxMinutes, maxCostUsd) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    try {
+      const created = await request("/api/cases",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          case_id:String(caseId||"").trim(),
+          goal:String(goal||"").trim(),
+          zone:String(caseZone||"secure").trim(),
+          external_ref:String(extRef||"").trim(),
+          max_minutes:Number(maxMinutes)||45,
+          max_cost_usd:Number(maxCostUsd)||2.0
+        })
+      });
+      if (current===epoch) {
+        const cid = created?.case_id || String(caseId||"").trim();
+        await refresh({silent:true});
+        if (current===epoch) {
+          go("/cases/" + encodeURIComponent(cid));
+          showNotice(t("shell.done.case_created","새 케이스를 개설했습니다 ({id}).",{id:cid}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function attachCaseDoc(caseId, provider, decisionId, source, docPathOrPage) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    const prov = String(provider || "obsidian").toLowerCase();
+    const payload = prov === "confluence"
+      ? {provider:"confluence", decision_id:String(decisionId||"").trim(), connector:String(source||"").trim(), page:String(docPathOrPage||"").trim()}
+      : {provider:"obsidian", decision_id:String(decisionId||"").trim(), vault:String(source||"").trim(), file:String(docPathOrPage||"").trim()};
+    try {
+      const res = await request("/api/cases/"+encodeURIComponent(caseId)+"/docs",{
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)
+      });
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.doc_attached","참고 문서 스냅샷을 연결했습니다 ({title}).",{title:res?.doc_ref?.title || docPathOrPage}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function runSchedulerJob(job) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    try {
+      const res = await request("/api/scheduler/run",{
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({job:String(job||"").trim()})
+      });
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(res?.job_status?.last_summary || t("shell.done.scheduler","스케줄러 작업을 실행했습니다 ({job}).",{job}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function saveSettings(settingsJson) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    try {
+      await request("/api/settings",{method:"POST", headers:{"Content-Type":"application/json"}, body:String(settingsJson||"{}")});
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.settings_saved","런타임 설정(nerv.toml)을 저장하고 즉시 반영했습니다."), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function runDoctor(onResult) {
+    if (!manager || zone!=="secure") {
+      if (typeof onResult === "function") onResult("{}");
+      return;
+    }
+    const current=epoch;
+    try {
+      const rep = await request("/api/doctor");
+      if (current===epoch && typeof onResult === "function") onResult(JSON.stringify(rep));
+    } catch(err) {
+      if (current===epoch) fail(err);
     }
   }
   async function ask(caseId,decisionId,targetSeat,question) {
@@ -750,6 +914,17 @@
       closeConfirm();
     }
   }
+  function unwrapTokenInput(raw) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed.startsWith("{")) return trimmed;
+    try {
+      const obj = JSON.parse(trimmed);
+      if (obj && typeof obj === "object") {
+        return String(obj.secure_token || obj.open_token || obj.token || trimmed).trim();
+      }
+    } catch { /* keep raw string */ }
+    return trimmed;
+  }
   async function start() {
     await loadLabels(pickLang());
     for (const sel of document.querySelectorAll(".lang-select")) sel.addEventListener("change",()=>setLang(sel.value));
@@ -758,18 +933,40 @@
     $("connect").disabled=false;
     $("login-form").addEventListener("submit",async e=>{
       e.preventDefault();
-      token=$("token").value.trim();
+      token=unwrapTokenInput($("token").value);
       if (!token) return;
       $("token").value=""; $("login-error").textContent=""; $("connect").disabled=true;
       try {await enter("");} finally {$("connect").disabled=false;}
     });
     $("zone").onchange=()=>enter($("zone").value);
     $("logout").onclick=()=>endSession();
+    const openSettings = e => {
+      e?.preventDefault?.();
+      window.__nervRail?.close?.();
+      go("/settings");
+    };
+    const settingsBtn = $("open-settings");
+    if (settingsBtn) settingsBtn.addEventListener("click", openSettings);
+    const mobSettingsBtn = $("mobile-settings");
+    if (mobSettingsBtn) mobSettingsBtn.addEventListener("click", openSettings);
     $("refresh").onclick=refresh;
     $("cancel").onclick=()=>closeConfirm();
     $("confirm").addEventListener("close",()=>{pending=null;});
     $("apply").onclick=submitDecision;
     window.addEventListener("popstate",()=>{if(token)render();});
   }
-  window.NervConsole=Object.freeze({register,start,go,resolve,prune,deployRelease,rollbackRelease,exportRetro,ask,inspectEvidence,onEvidenceInvalidated});
+  window.NervConsole=Object.freeze({
+    register, start, go,
+    canManage: () => Boolean(manager && zone === "secure"),
+    currentZone: () => zone,
+    getLang: () => lang,
+    setLang,
+    getTheme: () => effectiveTheme(),
+    toggleTheme,
+    syncPreferenceControls: applyStaticLabels,
+    resolve, prune, deployRelease, rollbackRelease,
+    exportRetro, publishCaseReport, publishReleaseDoc,
+    createCase, attachCaseDoc, runSchedulerJob, saveSettings, runDoctor,
+    ask, inspectEvidence, onEvidenceInvalidated
+  });
 })();

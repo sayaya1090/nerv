@@ -1,6 +1,6 @@
 # NERV — 핵심 유스케이스 및 검증 추적표
 
-[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [사용자 시나리오 →](SCENARIOS.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [런타임·CLI 운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
+[↑ 프로젝트 README](../README.md) | [← 아키텍처 명세](ARCHITECTURE.md) | [사용자 시나리오 →](SCENARIOS.md) | [데이터/산출물/직군 계약 →](CONTRACTS.md) | [런타임/CLI 운영 가이드 →](OPERATIONS.md) | [웹 콘솔 설계 →](WEB_UI.md)
 
 > **문서-테스트 동기화 불변식.** 본 문서의 모든 유스케이스는 시퀀스 다이어그램(`mermaid`)과 실제 실행되는 자동화 테스트 함수를 1:1로 매핑합니다. `internal/arch/arch_test.go`의 `TestDocumentationLinksAndUseCaseTestRefs`가 본 문서에 기재된 `Test*` 함수의 실제 존재 여부와 링크 유효성을 매 빌드 자동 검사합니다.
 
@@ -10,15 +10,15 @@
 
 | UC ID | 유스케이스 명 | 핵심 계층 / 패키지 | 상태 | 대응 자동화 테스트 |
 |---|---|---|---|---|
-| **UC-01** | 표준 직군 기반 `Seat` 프로비저닝 및 구역·도구 권한 차단 | `core/archetype`, `core/zone`, `app.ProvisionSeat` | 구현됨 | `TestZoneAndDossierInvariants`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
+| **UC-01** | 표준 직군 기반 `Seat` 프로비저닝 및 구역/도구 권한 차단 | `core/archetype`, `core/zone`, `app.ProvisionSeat` | 구현됨 | `TestZoneAndDossierInvariants`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
 | **UC-02** | 오르막 50% `AtRisk` 경보, 100% 서킷 브레이커 및 얕은 히스토리 복귀 | `core/caseflow`, `core/forecast` | 구현됨 | `TestCaseHistoryResumeAndNonBlockingDecision`, `TestForecastPriorityAndMonteCarlo` |
-| **UC-03** | 외부 오염(`open`) 산출물의 `Extractor Quarantine` 정형 추출 · OS 샌드박스 이그레스/읽기 격리 | `core/pact`, `adapter/runner`, `adapter/delegate` | 구현됨 | `TestValidatePactAndSecurityGuards`, `TestAllowlistRunnersAndSlotBinding`, `TestCLIDelegateProcessGroupInterruptAndReadOnlyGuard`, `TestModelFlagsDefaultSandboxReadDenyAndEgressProxy`, `TestLinuxBwrapAlwaysUnsharesNetworkInSecureZone` |
+| **UC-03** | 외부 오염(`open`) 산출물의 `Extractor Quarantine` 정형 추출, OS 샌드박스 이그레스/읽기 격리 | `core/pact`, `adapter/runner`, `adapter/delegate` | 구현됨 | `TestValidatePactAndSecurityGuards`, `TestAllowlistRunnersAndSlotBinding`, `TestCLIDelegateProcessGroupInterruptAndReadOnlyGuard`, `TestModelFlagsDefaultSandboxReadDenyAndEgressProxy`, `TestLinuxBwrapAlwaysUnsharesNetworkInSecureZone` |
 | **UC-04** | 해시 고정형(`SHA-256`) 비식별 공개 파생본(`@vN.public`) 반출 심사 및 TOCTOU 방어 | `adapter/declass`, `app.ApproveDeclassification` | 구현됨 | `TestDeclassificationScannerAndDelegateGuards`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
-| **UC-05** | 3종 격리실 위상 병합·체크포인트 복구·검증기 교차 재배정 및 다중 저장소(`Polyrepo`) 롤백 | `adapter/cell`, `app.ExecutePact` | 구현됨 | `TestGitWorktreeCellsAndOpenZoneIsolation`, `TestEndToEndMixedZonePipelineAndIntegrationRollback`, `TestCheckpointResumeParallelWavesAndVerifierAutoRotation` |
-| **UC-06** | 오르막 기억 회상(`Recall`) · 구역 격리형 리플렉션(`Reflection`) · 자동 드림(`Dream`) 숙성 및 `flock` 원장 | `core/dossier`, `app.InvestigateCase`, `adapter/store/jsonl` | 구현됨 | `TestZoneAndDossierInvariants`, `TestMultiInstanceFlockAppendAndSparseIndexSeek`, `TestUphillRecallAndPostCaseReflectionAutoDreamLoop` |
-| **UC-07** | 피드백 수렴(오염 격리) → 이슈 추적 → 릴리즈·대상 구속형 배포 승인(단일 사용) 및 산출물 발행 | `core/delivery`, `app.PlanRelease`, `app.DeployRelease` | 구현됨 | `TestFeedbackTaintIssueLifecycleAndReleaseReadiness`, `TestStrictRatifyAllowlistReleaseSingleUseAndFailoverErrorAtomicity` |
-| **UC-08** | 에이전트 쿼터·인증·게이트웨이 장애 감지 · 재시도 단락 · 3축(모델·프로바이더·하네스) 무손실 페일오버 | `core/telemetry`, `app.SwitchSeatRouting` | 구현됨 | `TestClassifyDelegateErrorsAndFailoverCandidates`, `TestQuotaExhaustionShortCircuitAndSeamlessFailover` |
-| **UC-09** | 웹 콘솔 BFF(`cmd/nerv-web`) 구역 분리 API · `Origin`/세션 토큰 · `/api/stream` WebSocket 통합 이벤트 · 외부 커넥터 경계 | `adapter/web`, `adapter/connector`, `cmd/nerv-web` | 구현됨 | `TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE`, `TestSecurityReviewRound2_ConnectorTaintOutboundReplaySSRFAndRedaction` |
+| **UC-05** | 3종 격리실 위상 병합/체크포인트 복구/검증기 교차 재배정 및 다중 저장소(`Polyrepo`) 롤백 | `adapter/cell`, `app.ExecutePact` | 구현됨 | `TestGitWorktreeCellsAndOpenZoneIsolation`, `TestEndToEndMixedZonePipelineAndIntegrationRollback`, `TestCheckpointResumeParallelWavesAndVerifierAutoRotation` |
+| **UC-06** | 오르막 기억 회상(`Recall`), 구역 격리형 리플렉션(`Reflection`), 자동 드림(`Dream`) 숙성 및 `flock` 원장 | `core/dossier`, `app.InvestigateCase`, `adapter/store/jsonl` | 구현됨 | `TestZoneAndDossierInvariants`, `TestMultiInstanceFlockAppendAndSparseIndexSeek`, `TestUphillRecallAndPostCaseReflectionAutoDreamLoop` |
+| **UC-07** | 피드백 수렴(오염 격리) → 이슈 추적 → 릴리즈/대상 구속형 배포 승인(단일 사용) 및 산출물 발행 | `core/delivery`, `app.PlanRelease`, `app.DeployRelease` | 구현됨 | `TestFeedbackTaintIssueLifecycleAndReleaseReadiness`, `TestStrictRatifyAllowlistReleaseSingleUseAndFailoverErrorAtomicity` |
+| **UC-08** | 에이전트 쿼터/인증/게이트웨이 장애 감지, 재시도 단락, 3축(모델/프로바이더/하네스) 무손실 페일오버 | `core/telemetry`, `app.SwitchSeatRouting` | 구현됨 | `TestClassifyDelegateErrorsAndFailoverCandidates`, `TestQuotaExhaustionShortCircuitAndSeamlessFailover` |
+| **UC-09** | 웹 콘솔 BFF(`cmd/nerv-web`) 구역 분리 API, `Origin`/세션 토큰, `/api/stream` WebSocket 통합 이벤트, 외부 커넥터 경계 | `adapter/web`, `adapter/connector`, `cmd/nerv-web` | 구현됨 | `TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE`, `TestSecurityReviewRound2_ConnectorTaintOutboundReplaySSRFAndRedaction` |
 
 ---
 
@@ -108,7 +108,7 @@ sequenceDiagram
     participant Runner as AllowlistExecutor
     participant Verifier as 이종 모델 Verifier
 
-    PactVal->>PactVal: 위상 순서대로 hub_inputs · local_inputs 오염 전파 계산
+    PactVal->>PactVal: 위상 순서대로 hub_inputs, local_inputs 오염 전파 계산
     alt cell_execute 태스크가 오염 입력 직접 참조 (또는 추출 러너 누락)
         PactVal-->>Pipe: ErrTaintedWriteTask (비준 거부)
     else t0(consult_extract_only + nerv-check-strict-extract) 경유
@@ -116,7 +116,7 @@ sequenceDiagram
         Pipe->>Agy: Consult(읽기 전용 WorkCell — 전후 SHA-256 TreeHash 대조)
         Agy-->>Pipe: 정형 JSON stdout 반환 (파일 변이 시 ErrConsultMutatedTree 차단)
         Pipe->>Runner: VerifyCell에서 nerv-check-strict-extract($slot:local_output[0])
-        Note right of Runner: 자유 산문·공백·개행 문자열 발견 시 즉시 실패
+        Note right of Runner: 자유 산문/공백/개행 문자열 발견 시 즉시 실패
         Pipe->>Verifier: 이종 모델 독립 Verify 심사
         Verifier-->>Pipe: SATISFIED
         Pipe->>Pipe: untainted_via = "strict_extract:gate_..." 발급 → 후속 t1 안전 전달
@@ -133,7 +133,7 @@ sequenceDiagram
 ## UC-04: 해시 고정형 비식별 공개 파생본(`@vN.public`) 반출 심사 (TOCTOU 방어)
 
 ### 목적과 사전 조건
-- **목적**: `secure` 산출물의 일부를 `open` 구역 Seat(`b2b-marketer` 등)에게 공유할 때, 시크릿·내부 호스트·절대경로·코드 블록 유출을 막고 심사 요청 시점과 승인 시점 사이의 내용 바꿔치기(TOCTOU)를 차단합니다.
+- **목적**: `secure` 산출물의 일부를 `open` 구역 Seat(`b2b-marketer` 등)에게 공유할 때, 시크릿/내부 호스트/절대경로/코드 블록 유출을 막고 심사 요청 시점과 승인 시점 사이의 내용 바꿔치기(TOCTOU)를 차단합니다.
 
 ### 실행 시퀀스
 
@@ -147,7 +147,7 @@ sequenceDiagram
     actor Manager as 관리자
 
     Svc->>Scan: Scan(publicSummary)
-    alt 시크릿·내부 도메인·절대경로·>5줄 코드 감지
+    alt 시크릿/내부 도메인/절대경로/>5줄 코드 감지
         Svc->>SecL: AppendGlobal(secure, "artifact.declass_rejected", stage="scanner")
     else 스캐너 통과
         Svc->>CaseL: AppendCase("decision.requested", decision_id="dec_*", ref_id="decl_*")
@@ -247,7 +247,7 @@ sequenceDiagram
 
 ---
 
-## UC-07: 피드백 수렴 → 이슈 추적 → 릴리즈·테스트 일정 및 실물 산출물 발행
+## UC-07: 피드백 수렴 → 이슈 추적 → 릴리즈/테스트 일정 및 실물 산출물 발행
 
 ### 목적과 사전 조건
 - **목적**: 외부 고객 피드백(`open` 오염 격리)과 내부 QA/관측 신호를 추적 가능한 `Issue`로 묶어 `Case`와 연결하고, 출시 전 테스트 일정(`test_schedule`)과 운영 배포 승인(`deploy_approve`)이 모두 충족될 때만 배포를 허가하며 사람이 즉시 읽을 수 있는 마크다운 성적표 산출물을 생성합니다.
@@ -279,10 +279,10 @@ sequenceDiagram
 
 ---
 
-## UC-08: 에이전트 쿼터·게이트웨이 장애 감지 · 재시도 단락 · 3축 무손실 페일오버
+## UC-08: 에이전트 쿼터/게이트웨이 장애 감지, 재시도 단락, 3축 무손실 페일오버
 
 ### 목적과 사전 조건
-- **목적**: 실행 중 대의원의 모델별 쿼터가 소진되거나 프로바이더 장애·인증 만료가 발생했을 때, 실패할 것이 확실한 동일 구성 재시도로 시간을 허비하지 않고 즉시 충격이 작은 순서(`switch_model` → `switch_endpoint` → `switch_delegate`)로 대안을 제안해 `Role Dossier` 기억 손실 없이 작업을 이어갑니다.
+- **목적**: 실행 중 대의원의 모델별 쿼터가 소진되거나 프로바이더 장애/인증 만료가 발생했을 때, 실패할 것이 확실한 동일 구성 재시도로 시간을 허비하지 않고 즉시 충격이 작은 순서(`switch_model` → `switch_endpoint` → `switch_delegate`)로 대안을 제안해 `Role Dossier` 기억 손실 없이 작업을 이어갑니다.
 
 ### 실행 시퀀스
 
@@ -296,7 +296,7 @@ sequenceDiagram
     participant Magi as magi (대체 실행기)
 
     Pipe->>Codex: Execute(t1_billing_impl, MaxRetries=3)
-    Codex-->>Pipe: Error: "You've hit your usage limit · resets 15:00"
+    Codex-->>Pipe: Error: "You've hit your usage limit, resets 15:00"
     Pipe->>Tel: ClassifyDelegateError(err)
     Tel-->>Pipe: State=quota_exhausted, RetryableSameDelegate=false
     Note right of Pipe: 나머지 3회 재시도를 즉시 단락(Short-Circuit)

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/config"
@@ -180,7 +181,33 @@ func WireConnectors(svc *app.Service, cfg *config.Config, allowLoopbackForTest b
 		vaults[vp.Name] = app.VaultConfig{Name: vp.Name, Path: vp.Path, Zone: vp.Zone}
 	}
 	svc.WithVaults(vaults)
+	svc.WithScheduler(BuildSchedulerConfig(cfg))
 	return nil
+}
+
+// BuildSchedulerConfig parses duration strings in `[scheduler]` into an `app.SchedulerConfig`.
+func BuildSchedulerConfig(cfg *config.Config) app.SchedulerConfig {
+	if cfg == nil {
+		return app.SchedulerConfig{}
+	}
+	parseDur := func(raw string) time.Duration {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			return 0
+		}
+		d, err := time.ParseDuration(s)
+		if err != nil || d < 0 {
+			return 0
+		}
+		return d
+	}
+	return app.SchedulerConfig{
+		Enabled:        cfg.Scheduler.Enabled,
+		SyncInterval:   parseDur(cfg.Scheduler.SyncInterval),
+		DreamInterval:  parseDur(cfg.Scheduler.DreamInterval),
+		StaleInterval:  parseDur(cfg.Scheduler.StaleInterval),
+		OpenStaleCases: cfg.Scheduler.OpenStaleCases,
+	}
 }
 
 // WireExecution attaches CellProvider, sandboxed AllowlistExecutor, ExternalConnectors, and full CLIDelegates onto svc

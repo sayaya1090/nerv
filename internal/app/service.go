@@ -91,6 +91,7 @@ type Service struct {
 	connectors        map[string]port.ExternalConnector
 	vaults            map[string]VaultConfig
 	endpoints         []zone.EndpointProfile
+	scheduler         *Scheduler
 	runnerAllow       map[string]bool
 	releaseMu         sync.Mutex
 	inquiryMu         sync.Mutex
@@ -308,6 +309,8 @@ type hillMovedPayload struct {
 	From         caseflow.HillState `json:"from"`
 	To           caseflow.HillState `json:"to"`
 	ResumeTarget caseflow.HillState `json:"resume_target,omitempty"`
+	SpentMinutes int                `json:"spent_minutes,omitempty"`
+	SpentCostUSD float64            `json:"spent_cost_usd,omitempty"`
 	Reason       string             `json:"reason,omitempty"`
 }
 
@@ -696,7 +699,19 @@ func (s *Service) mutateEvidenceTokens(nowUnix int64, fn func(tokens map[string]
 func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string) error {
 	decItem := c.Decisions[decisionID]
 	prev := c.State
-	if err := c.ResolveDecision(decisionID, option, 0, 0); err != nil {
+	extendMinutes := 0
+	if decItem.Kind == caseflow.KindBudgetTripped && strings.HasPrefix(option, "extend_") && strings.HasSuffix(option, "m") {
+		numStr := strings.TrimSuffix(strings.TrimPrefix(option, "extend_"), "m")
+		for _, ch := range numStr {
+			if ch >= '0' && ch <= '9' {
+				extendMinutes = extendMinutes*10 + int(ch-'0')
+			} else {
+				extendMinutes = 0
+				break
+			}
+		}
+	}
+	if err := c.ResolveDecision(decisionID, option, extendMinutes, 0); err != nil {
 		return err
 	}
 	if decItem.Kind == caseflow.KindDelegateFailover && decItem.RefID != "" {
@@ -754,6 +769,7 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 	resData, _ := json.Marshal(decisionResolvedPayload{
 		DecisionID:           decisionID,
 		Action:               option,
+		ExtendMinutes:        extendMinutes,
 		SourceZone:           c.Zone,
 		EvidenceVerification: evVerification,
 		EvidenceTokenSHA256:  tokenSHA,
@@ -783,6 +799,7 @@ func (s *Service) LoadCase(ctx context.Context, caseID string) (*caseflow.Case, 
 		return nil, fmt.Errorf("case %q not found", caseID)
 	}
 	var c *caseflow.Case
+	passedTasks := make(map[string]bool)
 	for _, ev := range evs {
 		switch ev.Type {
 		case ledger.CaseOpened:
@@ -815,9 +832,67 @@ func (s *Service) LoadCase(ctx context.Context, caseID string) (*caseflow.Case, 
 			if p.ResumeTarget != "" {
 				c.ResumeTarget = p.ResumeTarget
 			}
+			if p.SpentMinutes > 0 {
+				c.Appetite.SpentMinutes += p.SpentMinutes
+			}
+			if p.SpentCostUSD > 0 {
+				c.Appetite.SpentCostUSD += p.SpentCostUSD
+			}
 		case ledger.EvidenceRecorded:
 			if c != nil {
 				c.RecordEvidence()
+			}
+		case ledger.PactDrafted, ledger.PactRevised:
+			if c == nil {
+				continue
+			}
+			var p struct {
+				Pact pact.Pact `json:"pact"`
+			}
+			if json.Unmarshal(ev.Data, &p) == nil && len(p.Pact.Tasks) > 0 {
+				c.GatesTotal = len(p.Pact.Tasks)
+			}
+		case ledger.CellCompleted:
+			if c == nil {
+				continue
+			}
+			var p struct {
+				CostUSD    float64 `json:"cost_usd"`
+				DurationMS int64   `json:"duration_ms"`
+			}
+			if json.Unmarshal(ev.Data, &p) == nil {
+				if p.CostUSD > 0 {
+					c.Appetite.SpentCostUSD += p.CostUSD
+				}
+				if p.DurationMS > 0 {
+					c.Appetite.SpentMinutes += int((p.DurationMS + 59999) / 60000)
+				}
+			}
+		case ledger.GateEvaluated:
+			if c == nil {
+				continue
+			}
+			var p struct {
+				TaskID string `json:"task_id"`
+				Passed bool   `json:"passed"`
+			}
+			if json.Unmarshal(ev.Data, &p) == nil && strings.TrimSpace(p.TaskID) != "" {
+				if p.Passed {
+					passedTasks[strings.TrimSpace(p.TaskID)] = true
+				} else {
+					delete(passedTasks, strings.TrimSpace(p.TaskID))
+				}
+				c.GatesPassed = len(passedTasks)
+			}
+		case ledger.CaseClosed:
+			if c == nil {
+				continue
+			}
+			var p struct {
+				Resolution string `json:"resolution"`
+			}
+			if json.Unmarshal(ev.Data, &p) == nil && p.Resolution == "aborted" {
+				c.Aborted = true
 			}
 		case ledger.DecisionRequested:
 			if c == nil {
@@ -826,6 +901,9 @@ func (s *Service) LoadCase(ctx context.Context, caseID string) (*caseflow.Case, 
 			var d caseflow.DecisionItem
 			if err := json.Unmarshal(ev.Data, &d); err != nil {
 				return nil, err
+			}
+			if d.Zone == "" {
+				d.Zone = ev.Zone
 			}
 			_ = c.RequestDecision(d)
 		case ledger.DecisionResolved:
@@ -1144,7 +1222,7 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 
 	if answer == "" {
 		var b strings.Builder
-		fmt.Fprintf(&b, "[코디네이터 원장 요약 · 대의원 미호출] 담당 에이전트(%s) 관련 원장 기록 요약입니다.\n", seatID)
+		fmt.Fprintf(&b, "[코디네이터 원장 요약 - 대의원 미호출] 담당 에이전트(%s) 관련 원장 기록 요약입니다.\n", seatID)
 		fmt.Fprintf(&b, "• 안건 및 영향: %s (%s)\n", dec.Headline, dec.BlockingImpact)
 		if len(dec.TriedAndEvidence) > 0 {
 			fmt.Fprintf(&b, "• 원장 검증 근거: %s\n", strings.Join(dec.TriedAndEvidence, " / "))

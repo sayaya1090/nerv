@@ -326,7 +326,7 @@ func TestVaultMarkdownAndConfluenceDriftSeparationAndRetroExport(t *testing.T) {
 		t.Fatalf("expected pinned Confluence version 12 with reference_only authority, got %+v", confRef)
 	}
 
-	// 4. Mutate Confluence runbook to version 13 BEFORE approval -> Drift MUST show `"검토한 버전 12 · 현재 버전 13"`
+	// 4. Mutate Confluence runbook to version 13 BEFORE approval -> Drift MUST show `"검토한 버전 12 / 현재 버전 13"`
 	//    while preserving the pinned `ReviewedVersion == "12"` and original `SnapshotExcerpt`!
 	confVersion.Store(13)
 	refsBefore, err := svc.ListCaseDocReferences(ctx, "CASE-DOC-1", zone.Secure, true)
@@ -334,8 +334,8 @@ func TestVaultMarkdownAndConfluenceDriftSeparationAndRetroExport(t *testing.T) {
 		t.Fatalf("ListCaseDocReferences err=%v len=%d", err, len(refsBefore))
 	}
 	gotConf := refsBefore[1]
-	if !gotConf.Drifted || gotConf.DriftNotice != "검토한 버전 12 · 현재 버전 13" || gotConf.ReviewedVersion != "12" || !strings.Contains(gotConf.SnapshotExcerpt, "15분") {
-		t.Fatalf("expected exact drift notice '검토한 버전 12 · 현재 버전 13' with immutable v12 snapshot, got %+v", gotConf)
+	if !gotConf.Drifted || gotConf.DriftNotice != "검토한 버전 12 / 현재 버전 13" || gotConf.ReviewedVersion != "12" || !strings.Contains(gotConf.SnapshotExcerpt, "15분") {
+		t.Fatalf("expected exact drift notice '검토한 버전 12 / 현재 버전 13' with immutable v12 snapshot, got %+v", gotConf)
 	}
 
 	// 5. Exporting retrospective BEFORE case is closed MUST fail!

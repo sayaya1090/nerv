@@ -118,10 +118,14 @@ func BuildFromConfig(cfg *config.Config, allowLoopbackForTest bool) (map[string]
 			conn, err = NewSlackConnector(prof, allowLoopbackForTest)
 		case "confluence":
 			conn, err = NewConfluenceConnector(prof, allowLoopbackForTest)
+		case "argocd":
+			conn, err = NewArgoCDConnector(prof, allowLoopbackForTest)
+		case "prometheus":
+			conn, err = NewPrometheusConnector(prof, allowLoopbackForTest)
 		case "jira", "linear", "webhook":
 			conn, err = NewWebhookConnector(prof, allowLoopbackForTest)
 		default:
-			return nil, fmt.Errorf("integration %q: unsupported provider %q (want github, gitlab, confluence, jira, linear, sentry, alertmanager, slack, or webhook)", prof.Name, prof.Provider)
+			return nil, fmt.Errorf("integration %q: unsupported provider %q (want github, gitlab, confluence, argocd, prometheus, jira, linear, sentry, alertmanager, slack, or webhook)", prof.Name, prof.Provider)
 		}
 		if err != nil {
 			return nil, err

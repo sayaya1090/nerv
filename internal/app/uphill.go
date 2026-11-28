@@ -150,38 +150,39 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		spentMin = 1
 	}
 	nextState := c.RecordSpend(spentMin, req.CostUSD)
-	if nextState != prevState {
-		if nextState == caseflow.BlockedOnDecision {
-			dec := caseflow.DecisionItem{
-				DecisionID:       fmt.Sprintf("dec_budget_%s", c.ID),
-				CaseID:           c.ID,
-				Kind:             caseflow.KindBudgetTripped,
-				BlockingCase:     true,
-				Headline:         fmt.Sprintf("케이스 %s 오르막 조사 예산(Appetite) 100%% 소진", c.ID),
-				BlockingImpact:   "서킷 브레이커 발동 — 관리자 연장 또는 중단 결정 대기",
-				TriedAndEvidence: []string{fmt.Sprintf("누적 소요 %d/%d분", c.Appetite.SpentMinutes, c.Appetite.MaxMinutes)},
-				Options: []caseflow.DecisionOption{
-					{OptionID: "extend_15m", Label: "(권장) 15분 예산 연장 후 조사 재개", ExpectedOutcome: "직전 오르막 단계 복귀", Risk: "추가 시간 소모"},
-				},
-				ApproveOptions: []string{"extend_15m"},
-				SystemActions:  []string{"defer", "abort_case"},
-				Recommendation: "extend_15m",
-			}
-			decBytes, _ := json.Marshal(dec)
-			_, _ = s.store.AppendCase(ctx, c.ID, ledger.Event{
-				Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone,
-				Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decBytes,
-			})
+	if nextState != prevState && nextState == caseflow.BlockedOnDecision {
+		dec := caseflow.DecisionItem{
+			DecisionID:       fmt.Sprintf("dec_budget_%s", c.ID),
+			Zone:             c.Zone,
+			CaseID:           c.ID,
+			Kind:             caseflow.KindBudgetTripped,
+			BlockingCase:     true,
+			Headline:         fmt.Sprintf("케이스 %s 오르막 조사 예산(Appetite) 100%% 소진", c.ID),
+			BlockingImpact:   "서킷 브레이커 발동 — 관리자 연장 또는 중단 결정 대기",
+			TriedAndEvidence: []string{fmt.Sprintf("누적 소요 %d/%d분", c.Appetite.SpentMinutes, c.Appetite.MaxMinutes)},
+			Options: []caseflow.DecisionOption{
+				{OptionID: "extend_15m", Label: "(권장) 15분 예산 연장 후 조사 재개", ExpectedOutcome: "직전 오르막 단계 복귀", Risk: "추가 시간 소모"},
+			},
+			ApproveOptions: []string{"extend_15m"},
+			SystemActions:  []string{"defer", "abort_case"},
+			Recommendation: "extend_15m",
 		}
-		mvBytes, _ := json.Marshal(hillMovedPayload{
-			From: prevState, To: nextState, ResumeTarget: c.ResumeTarget, Reason: "uphill investigation spend update",
+		decBytes, _ := json.Marshal(dec)
+		_, _ = s.store.AppendCase(ctx, c.ID, ledger.Event{
+			Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone,
+			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decBytes,
 		})
-		if _, err := s.store.AppendCase(ctx, c.ID, ledger.Event{
-			Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone,
-			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes,
-		}); err != nil {
-			return InvestigateResult{}, err
-		}
+	}
+	mvBytes, _ := json.Marshal(hillMovedPayload{
+		From: prevState, To: nextState, ResumeTarget: c.ResumeTarget,
+		SpentMinutes: spentMin, SpentCostUSD: req.CostUSD,
+		Reason: "uphill investigation spend update",
+	})
+	if _, err := s.store.AppendCase(ctx, c.ID, ledger.Event{
+		Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone,
+		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes,
+	}); err != nil {
+		return InvestigateResult{}, err
 	}
 
 	return InvestigateResult{

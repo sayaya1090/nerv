@@ -298,11 +298,52 @@ type CIStatusProvider interface {
 	FetchCommitCIStatus(ctx context.Context, commitSHA string, requiredWorkflows []string) ([]delivery.CIWorkflowCheck, error)
 }
 
-// KnowledgeDocProvider is implemented by read-only document/runbook connectors (e.g. Confluence)
+// KnowledgeDocProvider is implemented by document/runbook connectors (e.g. Confluence)
 // to pin page versions and content hashes onto Case/Decision references without treating them as approved canon.
 type KnowledgeDocProvider interface {
 	Name() string
 	Provider() string
 	Zone() zone.Zone
 	FetchDocSnapshot(ctx context.Context, pageRef string) (delivery.DocSnapshot, error)
+}
+
+// DocPublishRequest carries a Case report or Release Notes Markdown document to be published to Confluence.
+type DocPublishRequest struct {
+	EntityKind      string    // "case" | "release"
+	EntityID        string    // e.g. "CASE-11" or "REL-2026.12.01"
+	Title           string    // page title
+	MarkdownBody    string    // formatted Markdown report/release notes
+	Authority       string    // "retrospective_draft" | "release_notes_draft"
+	SourceZone      zone.Zone // zone of the originating Case/Release
+	PreviousDocID   string    // previously published page ID (if re-publishing)
+	PreviousVersion string    // previously published integer version (to detect human wiki edits!)
+}
+
+// KnowledgeDocPublisher is optionally implemented by wiki/document connectors (e.g. Confluence)
+// to publish Case completion reports and Release Notes safely without overwriting human-edited wiki pages.
+type KnowledgeDocPublisher interface {
+	KnowledgeDocProvider
+	AllowsPublicPush() bool
+	EndpointOrigin() string
+	PublishDocPage(ctx context.Context, req DocPublishRequest) (delivery.PublishedDocReceipt, error)
+}
+
+// GitOpsStatusProvider is implemented by read-only GitOps deployment connectors (Argo CD)
+// to inspect live cluster sync status, synced revision vs candidate_sha, and application health.
+type GitOpsStatusProvider interface {
+	Name() string
+	Provider() string
+	Zone() zone.Zone
+	DefaultApplication() string
+	FetchGitOpsStatus(ctx context.Context, appName, candidateSHA string) (delivery.ReleaseGitOpsReport, error)
+}
+
+// CanaryMetricsProvider is implemented by read-only observability connectors (Prometheus)
+// to evaluate operator-allowlisted canary PromQL metrics over `[deployedAt, deployedAt + window]`.
+type CanaryMetricsProvider interface {
+	Name() string
+	Provider() string
+	Zone() zone.Zone
+	DefaultWindow() string
+	FetchCanaryMetrics(ctx context.Context, releaseID, deployedAt, windowOverride string) (delivery.ReleaseCanaryReport, error)
 }

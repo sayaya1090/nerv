@@ -44,7 +44,7 @@ patch(join(out, "index.html"), [
   ['src="/vendor/rxjs.umd.min.js"', `src="${base}/vendor/rxjs.umd.min.js"`, 1],
   ['<script defer src="/console.js">', `${mockTag}<script defer src="${base}/console.js">`, 1],
   ['src="/shell/shell.nocache.js"', `src="${base}/shell/shell.nocache.js"`, 1],
-  ["<title>NERV · 운영 콘솔</title>", "<title>NERV · 운영 콘솔 데모</title>", 1],
+  ["<title>NERV - 운영 콘솔</title>", "<title>NERV - 운영 콘솔 데모</title>", 1],
 ]);
 
 // GitHub Pages는 모르는 경로에 404.html을 돌려주므로, 깊은 링크(/nerv/cases/…)와 새로고침도 콘솔이 처리하게 합니다.

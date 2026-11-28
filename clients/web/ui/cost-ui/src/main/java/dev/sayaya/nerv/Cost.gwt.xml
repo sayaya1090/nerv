@@ -1,0 +1,5 @@
+<module rename-to="cost">
+    <inherits name="dev.sayaya.nerv.Components"/>
+    <entry-point class="dev.sayaya.nerv.cost.Cost"/>
+    <source path="cost"/>
+</module>

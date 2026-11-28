@@ -57,7 +57,7 @@ func TestCheckpointResumeParallelWavesAndVerifierAutoRotation(t *testing.T) {
 			}
 			// t2_payments fails with quota exhaustion on first run!
 			if t2Runs.Add(1) == 1 {
-				return errors.New("You've hit your usage limit · resets 16:00")
+				return errors.New("You've hit your usage limit / resets 16:00")
 			}
 			return nil
 		},

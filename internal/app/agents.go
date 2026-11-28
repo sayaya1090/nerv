@@ -242,7 +242,7 @@ func (s *Service) escalateDelegateFailover(
 	opts = append(opts, caseflow.DecisionOption{
 		OptionID:        "wait_for_reset",
 		Label:           "쿼터 리셋 또는 프로바이더 복구 시점까지 대기",
-		ExpectedOutcome: "기존 모델·프로바이더·하네스 유지",
+		ExpectedOutcome: "기존 모델/프로바이더/하네스 유지",
 		Risk:            "리셋 시각까지 케이스 내리막 일정 지연",
 	})
 
@@ -259,7 +259,7 @@ func (s *Service) escalateDelegateFailover(
 		CaseID:         p.CaseID,
 		Kind:           caseflow.KindDelegateFailover,
 		BlockingCase:   true,
-		Headline:       fmt.Sprintf("에이전트 '%s' 가용 불가(%s) — Seat '%s' 모델·프로바이더·하네스 전환 요청", task.Delegate, cls.State, task.Seat),
+		Headline:       fmt.Sprintf("에이전트 '%s' 가용 불가(%s) — Seat '%s' 모델/프로바이더/하네스 전환 요청", task.Delegate, cls.State, task.Seat),
 		BlockingImpact: fmt.Sprintf("전환 또는 복구 전까지 %s 태스크 실행 대기", task.TaskID),
 		TriedAndEvidence: []string{
 			fmt.Sprintf("상태 분류: %s (%s)", cls.State, cls.RecoveryHint),

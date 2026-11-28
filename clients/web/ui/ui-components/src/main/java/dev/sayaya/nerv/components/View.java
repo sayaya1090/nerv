@@ -46,6 +46,12 @@ public class View {
         return v.isNumber().doubleValue();
     }
 
+    public static boolean bool(JSONObject obj, String key) {
+        JSONValue v = obj == null ? null : obj.get(key);
+        if (v == null || v.isBoolean() == null) return false;
+        return v.isBoolean().booleanValue();
+    }
+
     public static JSONObject obj(JSONObject parent, String key) {
         if (parent == null) return null;
         JSONValue value = parent.get(key);
@@ -242,11 +248,11 @@ public class View {
         sub.className = "panel-sub";
 
         String[][] defs = new String[][]{
-                {"01", Labels.t("view.s004", "접수 · 원인 분석"), Labels.t("view.s005", "재현 증거 · 근본 원인 파악")},
-                {"02", Labels.t("view.s006", "실행 계획 수립"), Labels.t("view.s007", "태스크 · 검증 조건 구성")},
-                {"03", Labels.t("view.s008", "승인 · 결정 대기"), Labels.t("view.s009", "관리자 비준 · 반출 · 재정")},
-                {"04", Labels.t("view.s010", "격리 실행 · 검증"), Labels.t("view.s011", "독립 셀 구현 · 교차 검증")},
-                {"05", Labels.t("view.s012", "검증 완료 · 종결"), Labels.t("view.s013", "통합 병합 · 산출물 등재")}
+                {"01", Labels.t("view.s004", "접수 및 원인 분석"), Labels.t("view.s005", "재현 증거 및 근본 원인 파악")},
+                {"02", Labels.t("view.s006", "실행 계획 수립"), Labels.t("view.s007", "태스크 및 검증 조건 구성")},
+                {"03", Labels.t("view.s008", "승인 및 결정 대기"), Labels.t("view.s009", "관리자 비준 / 반출 / 재정")},
+                {"04", Labels.t("view.s010", "격리 실행 및 검증"), Labels.t("view.s011", "독립 셀 구현 및 교차 검증")},
+                {"05", Labels.t("view.s012", "검증 완료 및 종결"), Labels.t("view.s013", "통합 병합 및 산출물 등재")}
         };
         List<List<HillPin>> buckets = new ArrayList<>(defs.length);
         for (int i = 0; i < defs.length; i++) buckets.add(new ArrayList<>());
@@ -296,7 +302,7 @@ public class View {
                 for (HillPin hp : list) {
                     boolean alert = "at_risk".equals(hp.state) || "blocked_on_decision".equals(hp.state);
                     HTMLElement chip = add(items, "md-assist-chip", "");
-                    chip.setAttribute("label", hp.id + (hp.label.isEmpty() ? "" : " · " + hp.label));
+                    chip.setAttribute("label", hp.id + (hp.label.isEmpty() ? "" : " - " + hp.label));
                     chip.className = "pipeline-chip";
                     chip.setAttribute("data-case-id", hp.id);
                     Icons.slot(chip, "icon", alert ? Icons.TRIANGLE_EXCLAMATION_SOLID : (i == 4 ? Icons.CIRCLE_CHECK : Icons.FOLDER_OPEN));
@@ -310,7 +316,7 @@ public class View {
     }
 
     public static void stageStepper(Element parent, String state) {
-        String[] labels = new String[]{Labels.t("view.s016", "원인 분석"), Labels.t("view.s017", "계획 수립"), Labels.t("view.s018", "승인 대기"), Labels.t("view.s019", "실행·검증"), Labels.t("view.s020", "완료")};
+        String[] labels = new String[]{Labels.t("view.s016", "원인 분석"), Labels.t("view.s017", "계획 수립"), Labels.t("view.s018", "승인 대기"), Labels.t("view.s019", "실행 및 검증"), Labels.t("view.s020", "완료")};
         int active = pipelineStageIndex(state);
         boolean alert = "at_risk".equals(state) || "blocked_on_decision".equals(state);
 
@@ -447,10 +453,10 @@ public class View {
     public static void renderCIReport(Element parent, JSONObject ciReport) {
         if (parent == null || ciReport == null) return;
         String candSha = str(ciReport, "candidate_sha");
-        List<JSONValue> checks = values(ciReport, "checks");
-        if (candSha.isEmpty() && checks.isEmpty()) return;
-
         String overall = str(ciReport, "overall_status");
+        List<JSONValue> checks = values(ciReport, "checks");
+        if (candSha.isEmpty() && checks.isEmpty() && !"ambiguous".equals(overall)) return;
+
         HTMLElement box = add(parent, "section", "");
         box.className = "ci-status-panel";
         box.setAttribute("data-ci-status", overall);
@@ -472,6 +478,13 @@ public class View {
             HTMLElement shaCode = add(box, "code", metaText);
             shaCode.className = "ci-sha-code";
             if (!candSha.isEmpty()) shaCode.setAttribute("title", candSha);
+        }
+        String errText = str(ciReport, "error");
+        if (!errText.isEmpty()) {
+            HTMLElement warn = add(box, "div", "");
+            warn.className = "doc-drift-alert";
+            Icons.inline(warn, Icons.TRIANGLE_EXCLAMATION_SOLID);
+            warn.appendChild(DomGlobal.document.createTextNode(errText));
         }
 
         if (!checks.isEmpty()) {
@@ -517,9 +530,205 @@ public class View {
         }
     }
 
+    /** Renders read-only Argo CD GitOps sync and health verification against {@code candidate_sha}. */
+    public static void renderGitOpsReport(Element parent, JSONObject gitopsReport) {
+        if (parent == null || gitopsReport == null) return;
+        String app = str(gitopsReport, "application");
+        if (app.isEmpty()) return;
+
+        String sync = str(gitopsReport, "sync_status");
+        String health = str(gitopsReport, "health_status");
+        boolean revMatch = bool(gitopsReport, "revision_match");
+        String syncedRev = str(gitopsReport, "synced_revision");
+        String candSha = str(gitopsReport, "candidate_sha");
+        String finishedAt = str(gitopsReport, "finished_at");
+        String appUrl = str(gitopsReport, "app_url");
+
+        boolean ok = "Synced".equals(sync) && "Healthy".equals(health) && (candSha.isEmpty() || revMatch);
+        boolean degraded = "Degraded".equals(health) || "Missing".equals(health) || (!candSha.isEmpty() && !revMatch && !"Progressing".equals(health));
+        String tone = ok ? "done" : (degraded ? "error" : "warn");
+
+        HTMLElement box = add(parent, "section", "");
+        box.className = "ci-status-panel gitops-panel";
+        box.setAttribute("data-ci-status", ok ? "passed" : (degraded ? "failed" : "running"));
+
+        HTMLElement head = add(box, "div", "");
+        head.className = "ci-panel-head";
+        HTMLElement titleWrap = add(head, "span", "");
+        titleWrap.className = "ci-panel-title";
+        Icons.inline(titleWrap, Icons.CUBES);
+        titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("view.s035", "Argo CD 운영 동기화 상태")));
+
+        HTMLElement badge = add(head, "small", sync + " / " + health);
+        badge.setAttribute("data-tone", tone);
+
+        HTMLElement row = add(box, "div", "");
+        row.className = "ci-check-row";
+        HTMLElement left = add(row, "div", "");
+        left.className = "ci-check-main";
+        add(left, "strong", app);
+        if (!syncedRev.isEmpty()) {
+            String shortRev = syncedRev.length() > 10 ? syncedRev.substring(0, 10) : syncedRev;
+            add(left, "code", shortRev);
+        }
+        if (!candSha.isEmpty()) {
+            HTMLElement matchBadge = add(left, "small", revMatch
+                    ? Labels.t("view.s036", "후보 SHA 일치")
+                    : Labels.t("view.s037", "후보 SHA 불일치"));
+            matchBadge.setAttribute("data-tone", revMatch ? "done" : "error");
+        }
+
+        HTMLElement right = add(row, "div", "");
+        right.className = "ci-check-meta";
+        if (!finishedAt.isEmpty()) {
+            add(right, "span", finishedAt).className = "ci-check-time";
+        }
+        if (appUrl.startsWith("https://") || appUrl.startsWith("http://")) {
+            HTMLElement chip = add(right, "md-assist-chip", "");
+            chip.className = "ext-link";
+            chip.setAttribute("label", "Argo CD");
+            chip.setAttribute("href", appUrl);
+            chip.setAttribute("target", "_blank");
+            chip.setAttribute("data-provider", "argocd");
+            Icons.slot(chip, "icon", Icons.CUBES);
+            chip.addEventListener("click", Event::stopPropagation);
+        }
+    }
+
+    /** Renders read-only Prometheus canary metric observation (Before -> After vs Threshold). */
+    public static void renderCanaryReport(Element parent, JSONObject canaryReport) {
+        if (parent == null || canaryReport == null) return;
+        String state = str(canaryReport, "state");
+        List<JSONValue> metrics = values(canaryReport, "metrics");
+        if (state.isEmpty() && metrics.isEmpty()) return;
+
+        String tone = "healthy".equals(state) ? "done" : ("breached".equals(state) ? "error" : "warn");
+        String stateLabel = "healthy".equals(state) ? Labels.t("view.s039", "기준선 이내 정상")
+                : ("breached".equals(state) ? Labels.t("view.s040", "기준선 이탈 경보")
+                : Labels.t("view.s041", "카나리 관측 중"));
+
+        HTMLElement box = add(parent, "section", "");
+        box.className = "ci-status-panel canary-panel";
+        box.setAttribute("data-ci-status", "healthy".equals(state) ? "passed" : ("breached".equals(state) ? "failed" : "running"));
+
+        HTMLElement head = add(box, "div", "");
+        head.className = "ci-panel-head";
+        HTMLElement titleWrap = add(head, "span", "");
+        titleWrap.className = "ci-panel-title";
+        Icons.inline(titleWrap, Icons.WAVE_PULSE);
+        String win = str(canaryReport, "window");
+        titleWrap.appendChild(DomGlobal.document.createTextNode(
+                Labels.t("view.s038", "Prometheus 카나리 관측") + (win.isEmpty() ? "" : " (" + win + ")")));
+
+        HTMLElement badge = add(head, "small", stateLabel);
+        badge.setAttribute("data-tone", tone);
+
+        if (!metrics.isEmpty()) {
+            HTMLElement list = add(box, "div", "");
+            list.className = "ci-check-list";
+            for (JSONValue mv : metrics) {
+                JSONObject m = mv == null ? null : mv.isObject();
+                if (m == null) continue;
+                String key = str(m, "key");
+                String unit = str(m, "unit");
+                boolean breached = bool(m, "breached");
+                double before = num(m, "baseline");
+                double current = num(m, "current");
+                double threshold = num(m, "threshold");
+                String dir = str(m, "direction");
+                String cmp = "min".equals(dir) ? ">= " : "<= ";
+
+                HTMLElement row = add(list, "div", "");
+                row.className = "ci-check-row";
+                HTMLElement left = add(row, "div", "");
+                left.className = "ci-check-main";
+                Icons.inline(left, breached ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.CIRCLE_CHECK_SOLID);
+                add(left, "strong", key);
+                HTMLElement stBadge = add(left, "small", breached ? Labels.t("view.s042", "이탈") : Labels.t("view.s043", "정상"));
+                stBadge.setAttribute("data-tone", breached ? "error" : "done");
+
+                HTMLElement right = add(row, "div", "");
+                right.className = "ci-check-meta";
+                String suffix = unit.isEmpty() ? "" : unit;
+                add(right, "code", fmtNum(before) + suffix + " -> " + fmtNum(current) + suffix
+                        + " (" + Labels.t("view.s044", "기준 ") + cmp + fmtNum(threshold) + suffix + ")");
+            }
+        }
+        String dashUrl = str(canaryReport, "dashboard_url");
+        if (dashUrl.startsWith("https://") || dashUrl.startsWith("http://")) {
+            HTMLElement row = add(box, "div", "");
+            row.className = "ci-check-meta";
+            HTMLElement chip = add(row, "md-assist-chip", "");
+            chip.className = "ext-link";
+            chip.setAttribute("label", Labels.t("view.s045", "관측 대시보드"));
+            chip.setAttribute("href", dashUrl);
+            chip.setAttribute("target", "_blank");
+            chip.setAttribute("data-provider", "prometheus");
+            Icons.slot(chip, "icon", Icons.WAVE_PULSE);
+            chip.addEventListener("click", Event::stopPropagation);
+        }
+    }
+
+    /** Renders outbound published Case completion reports or Release Notes (Obsidian Vault / Confluence). */
+    public static void renderPublishedDocs(Element parent, List<JSONValue> publishedDocs) {
+        if (parent == null || publishedDocs == null || publishedDocs.isEmpty()) return;
+        HTMLElement box = add(parent, "section", "");
+        box.className = "doc-refs-panel published-docs-panel";
+
+        HTMLElement head = add(box, "div", "");
+        head.className = "ci-panel-head";
+        HTMLElement titleWrap = add(head, "span", "");
+        titleWrap.className = "ci-panel-title";
+        Icons.inline(titleWrap, Icons.FILE_LINES);
+        titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("view.s046", "발행된 완료 보고서 및 릴리즈 노트")));
+
+        for (JSONValue val : publishedDocs) {
+            JSONObject doc = val == null ? null : val.isObject();
+            if (doc == null) continue;
+            String prov = str(doc, "provider");
+            String src = str(doc, "source_name");
+            String title = str(doc, "title");
+            String ver = str(doc, "version");
+            String relPath = str(doc, "rel_path");
+            String docId = str(doc, "doc_id");
+            String url = str(doc, "url");
+            boolean preserved = bool(doc, "preserved_existing");
+
+            HTMLElement row = add(box, "div", "");
+            row.className = "ci-check-row";
+            HTMLElement left = add(row, "div", "");
+            left.className = "ci-check-main";
+            Icons.inline(left, Icons.forProvider(prov));
+            String display = !title.isEmpty() ? title : (!relPath.isEmpty() ? relPath : docId);
+            add(left, "strong", display);
+            HTMLElement provBadge = add(left, "small", prov + (ver.isEmpty() ? "" : " v" + ver));
+            provBadge.setAttribute("data-tone", "done");
+            if (preserved) {
+                HTMLElement pBadge = add(left, "small", Labels.t("view.s047", "기존 수기 편집본 보존됨"));
+                pBadge.setAttribute("data-tone", "warn");
+            }
+
+            HTMLElement right = add(row, "div", "");
+            right.className = "ci-check-meta";
+            String loc = !relPath.isEmpty() ? (src.isEmpty() ? relPath : src + ":" + relPath)
+                    : (src.isEmpty() ? docId : src + "#" + docId);
+            if (!loc.isEmpty()) add(right, "code", loc);
+            if (url.startsWith("https://") || url.startsWith("http://")) {
+                HTMLElement chip = add(right, "md-assist-chip", "");
+                chip.className = "ext-link";
+                chip.setAttribute("label", Labels.t("view.s026", "원문 열기"));
+                chip.setAttribute("href", url);
+                chip.setAttribute("target", "_blank");
+                chip.setAttribute("data-provider", prov);
+                Icons.slot(chip, "icon", Icons.EXTERNAL_LINK);
+                chip.addEventListener("click", Event::stopPropagation);
+            }
+        }
+    }
+
     /**
      * Renders version/hash-pinned reference documents (Confluence runbooks &amp; Obsidian Vault Markdown notes),
-     * highlighting pre-approval drift ({@code 검토한 버전 12 · 현재 버전 13}) and separating unapproved notes from canon.
+     * highlighting pre-approval drift and separating post-approval notes from frozen decision snapshots.
      */
     public static void renderDocReferences(Element parent, List<JSONValue> docRefs) {
         if (parent == null || docRefs == null || docRefs.isEmpty()) return;
@@ -531,7 +740,7 @@ public class View {
         HTMLElement titleWrap = add(head, "span", "");
         titleWrap.className = "ci-panel-title";
         Icons.inline(titleWrap, Icons.FILE_LINES);
-        titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("view.s024", "참조 문서 스냅샷 (미승인 참고본 · 공식 지침 아님)")));
+        titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("view.s024", "참조 문서 스냅샷 (미승인 참고본 / 공식 지침 아님)")));
 
         for (JSONValue val : docRefs) {
             JSONObject ref = val == null ? null : val.isObject();
@@ -542,7 +751,8 @@ public class View {
             String revVer = str(ref, "reviewed_version");
             String url = str(ref, "url");
             String excerpt = str(ref, "snapshot_excerpt");
-            boolean drifted = "true".equals(str(ref, "drifted"));
+            boolean drifted = bool(ref, "drifted");
+            boolean postDec = bool(ref, "post_decision");
             String driftNotice = str(ref, "drift_notice");
 
             HTMLElement item = add(box, "div", "");
@@ -558,6 +768,10 @@ public class View {
             HTMLElement verBadge = add(left, "small",
                     Labels.t("view.s025", "고정 버전 ") + (revVer.isEmpty() ? "—" : revVer));
             verBadge.setAttribute("data-tone", drifted ? "warn" : "done");
+            if (postDec) {
+                HTMLElement postBadge = add(left, "small", Labels.t("view.s048", "승인 이후 후속 첨부"));
+                postBadge.setAttribute("data-tone", "neutral");
+            }
 
             HTMLElement right = add(top, "div", "");
             right.className = "ci-check-meta";
@@ -589,25 +803,35 @@ public class View {
         }
     }
 
+    private static String fmtNum(double v) {
+        long rounded = Math.round(v * 100.0);
+        if (rounded % 100 == 0) return String.valueOf(rounded / 100);
+        if (rounded % 10 == 0) return (rounded / 100) + "." + Math.abs((rounded / 10) % 10);
+        long absRem = Math.abs(rounded % 100);
+        return (rounded / 100) + "." + (absRem < 10 ? "0" + absRem : String.valueOf(absRem));
+    }
+
     private static Icons.Icon ciStatusIcon(String st) {
         if ("passed".equals(st)) return Icons.CIRCLE_CHECK_SOLID;
         if ("running".equals(st)) return Icons.ARROWS_ROTATE;
+        if ("ambiguous".equals(st)) return Icons.TRIANGLE_EXCLAMATION_SOLID;
         if ("failed".equals(st) || "cancelled".equals(st)) return Icons.TRIANGLE_EXCLAMATION_SOLID;
         return Icons.CLOCK;
     }
 
     private static String ciStatusTone(String st) {
         if ("passed".equals(st)) return "done";
-        if ("running".equals(st)) return "warn";
+        if ("running".equals(st) || "ambiguous".equals(st)) return "warn";
         if ("failed".equals(st) || "cancelled".equals(st)) return "error";
         return "neutral";
     }
 
     private static String ciStatusLabel(String st) {
         if ("passed".equals(st)) return Labels.t("view.s029", "필수 검사 통과");
-        if ("running".equals(st)) return Labels.t("view.s030", "재실행 · 진행 중");
+        if ("running".equals(st)) return Labels.t("view.s030", "재실행 / 진행 중");
         if ("failed".equals(st)) return Labels.t("view.s031", "검사 실패");
         if ("cancelled".equals(st)) return Labels.t("view.s032", "취소됨");
+        if ("ambiguous".equals(st)) return Labels.t("view.s034", "CI 커넥터 선택 필요");
         return Labels.t("view.s033", "해당 SHA 실행 없음");
     }
 }

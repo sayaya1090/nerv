@@ -1,8 +1,8 @@
 # NERV — 아키텍처 명세
 
-[↑ 프로젝트 README](../README.md) · [요구사항 정의서 →](REQUIREMENTS.md) · [인간 중심 UX 설계 →](UX_DESIGN.md) · [핵심 유스케이스 →](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [클래스 설계 →](CLASS_DIAGRAM.md) · [런타임·CLI 운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
+[↑ 프로젝트 README](../README.md) | [요구사항 정의서 →](REQUIREMENTS.md) | [인간 중심 UX 설계 →](UX_DESIGN.md) | [핵심 유스케이스 →](USECASES.md) | [데이터/산출물/직군 계약 →](CONTRACTS.md) | [클래스 설계 →](CLASS_DIAGRAM.md) | [런타임/CLI 운영 가이드 →](OPERATIONS.md) | [웹 콘솔 설계 →](WEB_UI.md)
 
-> **아키텍처 정본 명세 (2026-11-28).** 본 문서는 NERV(`nerv`)의 헥사고날 계층 구조, 전역/케이스 원장 분리, 언덕 상태머신, 예측 모델, 모델 엔드포인트 기반 보안 구역(`Zone`) 통제, 3종 `Cell` 병합 절차, 외부 커넥터 통제 봉투, 표준 직군 기반 리플렉션·드림 숙성 모델을 정의합니다. 세부 JSON 스키마는 [CONTRACTS.md](CONTRACTS.md)에 있습니다.
+> **아키텍처 정본 명세 (2026-11-28).** 본 문서는 NERV(`nerv`)의 헥사고날 계층 구조, 전역/케이스 원장 분리, 언덕 상태머신, 예측 모델, 모델 엔드포인트 기반 보안 구역(`Zone`) 통제, 3종 `Cell` 병합 절차, 외부 커넥터 통제 봉투, 표준 직군 기반 리플렉션/드림 숙성 모델을 정의합니다. 세부 JSON 스키마는 [CONTRACTS.md](CONTRACTS.md)에 있습니다.
 
 ---
 
@@ -12,17 +12,17 @@
 
 | 용어 | 도입 배경 (왜 필요한가) | 정의 | 런타임 내 효과 |
 |---|---|---|---|
-| **Case (케이스)** | 작업 티켓만 나열하면 원래 풀려던 문제와 기준선 수치가 사라집니다. | 해결할 단일 문제 또는 목표의 최상위 단위(Toyota A3 방식). 현상·기준선 수치, 목표 지표, 투입 한도(`Appetite`), 보안 등급, 헌장(`Pact`), 실측 결과를 묶습니다. | 관리자가 진행 상태·병목·결정 안건·결과를 조회하는 기본 단위가 됩니다. |
-| **Hill State (언덕 상태)** | 스텝 비율(“70% 완료”)은 원인을 못 찾고 헤매는 작업과 구현 막바지 작업을 구분하지 못합니다. | Shape Up 언덕 차트 기반 진행 지표입니다: **오르막(Uphill: 원인·해법 규명)** → **정점(Crest: 헌장 비준 대기)** → **내리막(Downhill: 격리 실행·관문 통과·통합 병합)**. | 오르막 내 재현 증거 확보 지연을 조기 경보(`At Risk`)로 잡고, 예산 소진 시 서킷 브레이커를 발동합니다. |
-| **Appetite (투입 한도)** | 끝없는 자율 재시도는 비용만 태우고 코드 처닝을 만듭니다. | 관리자가 Case나 태스크에 부여하는 최대 허용 시간·비용·재시도 예산입니다. | 한도 도달 시 어댑터가 `Interrupt`로 실행을 멈추고 결정 수신함으로 올립니다. |
-| **Archetype (표준 직군 프리셋)** | 에이전트가 매번 임의의 새 직군을 발명하게 두면 검증 기준 없는 페르소나가 난립합니다. | 실제 조직의 핵심 직무군 **9종**(`backend-dev`, `frontend-dev`, `architect`, `sre-ops`, `qa-release`, `product-designer`, `market-researcher`, `growth-marketer`, `security-auditor`)에 대해 기본 도구·권장 구역·검증 규칙(`Playbook`)을 정의한 표준 틀입니다. | 프로비저닝 시 검증된 직군만 원클릭으로 배치되며, `Seat`와 `1:N` 관계를 맺습니다. |
-| **Seat (담당 석)** | 일회성 에이전트를 매번 띄웠다 지우면 우리 제품·코드에 대한 학습이 영원히 0에 머뭅니다. | 특정 `Archetype`으로부터 생성되어 개별 도메인이나 마이크로서비스를 전담하는 상시 직무 인스턴스입니다(예: `Archetype=backend-dev` → `Seat=orders-api`, `Seat=payments-api`). | 고유 도메인 ID를 가지며, 모델·프로바이더(`EndpointProfile`)·하네스(`codex`↔`magi`) 3축 중 어느 것을 교체해도 직무 보관함(`Role Dossier`)을 그대로 승계합니다. |
-| **Role Dossier (직무 보관함)** | 범용 모델은 일반론만 알 뿐 우리 서비스의 과거 함정과 관리자의 판단 기준은 모릅니다. | 각 `Seat`가 케이스를 수행하며 리플렉션(단기)과 드림(장기 공고화)을 통해 관리하는 직무별 지식 저장소입니다. | 소속 `Zone` 경계를 지키는 범위 내에서만 교정·원칙을 축적하여 초급 담당자를 도메인 전문가로 숙성시킵니다. |
-| **Artifact Hub (산출물 허브)** | 산출물이 특정 태스크 인계에만 갇히면 다른 직군이 최신 스펙·조사표를 보지 못해 중복 작업을 합니다. | 타 직군이나 후속 케이스가 계속 참조할 **정본 산출물(Canonical Artifact)**을 주소(`도메인/이름@vN`)·계보(`derived_from`)·구역(`origin_zone`)과 함께 관리하는 애플리케이션 서비스입니다(하부 저장 포트는 `ArtifactStore`). | 케이스 로컬 임시물(Scratch)과 정본을 분리해 위키 쓰레기장화를 막고 구역 규칙에 따라 공유합니다. |
-| **Pact (헌장·계약)** | 말로만 합의하고 실행하면 제약 조건이 증발하고 역할 경계가 무너집니다. | 언덕 정점에서 확정되는 스키마 버전·리비전 관리 JSON 실행 계획서: 태스크·결정 의존성 DAG, `non_goals`, 입출력 산출물, 예산, **허용목록 기반 검증 러너(`verify_cmds`)**. | 사람 비준, 구역별 투영 뷰 생성, `Cell` 할당, 완료 시점(ETA) 계산, 통합 병합의 단일 기준이 됩니다. |
+| **Case (케이스)** | 작업 티켓만 나열하면 원래 풀려던 문제와 기준선 수치가 사라집니다. | 해결할 단일 문제 또는 목표의 최상위 단위(Toyota A3 방식). 현상/기준선 수치, 목표 지표, 투입 한도(`Appetite`), 보안 등급, 헌장(`Pact`), 실측 결과를 묶습니다. | 관리자가 진행 상태/병목/결정 안건/결과를 조회하는 기본 단위가 됩니다. |
+| **Hill State (언덕 상태)** | 스텝 비율(“70% 완료”)은 원인을 못 찾고 헤매는 작업과 구현 막바지 작업을 구분하지 못합니다. | Shape Up 언덕 차트 기반 진행 지표입니다: **오르막(Uphill: 원인/해법 규명)** → **정점(Crest: 헌장 비준 대기)** → **내리막(Downhill: 격리 실행/관문 통과/통합 병합)**. | 오르막 내 재현 증거 확보 지연을 조기 경보(`At Risk`)로 잡고, 예산 소진 시 서킷 브레이커를 발동합니다. |
+| **Appetite (투입 한도)** | 끝없는 자율 재시도는 비용만 태우고 코드 처닝을 만듭니다. | 관리자가 Case나 태스크에 부여하는 최대 허용 시간/비용/재시도 예산입니다. | 한도 도달 시 어댑터가 `Interrupt`로 실행을 멈추고 결정 수신함으로 올립니다. |
+| **Archetype (표준 직군 프리셋)** | 에이전트가 매번 임의의 새 직군을 발명하게 두면 검증 기준 없는 페르소나가 난립합니다. | 실제 조직의 핵심 직무군 **9종**(`backend-dev`, `frontend-dev`, `architect`, `sre-ops`, `qa-release`, `product-designer`, `market-researcher`, `growth-marketer`, `security-auditor`)에 대해 기본 도구/권장 구역/검증 규칙(`Playbook`)을 정의한 표준 틀입니다. | 프로비저닝 시 검증된 직군만 원클릭으로 배치되며, `Seat`와 `1:N` 관계를 맺습니다. |
+| **Seat (담당 석)** | 일회성 에이전트를 매번 띄웠다 지우면 우리 제품/코드에 대한 학습이 영원히 0에 머뭅니다. | 특정 `Archetype`으로부터 생성되어 개별 도메인이나 마이크로서비스를 전담하는 상시 직무 인스턴스입니다(예: `Archetype=backend-dev` → `Seat=orders-api`, `Seat=payments-api`). | 고유 도메인 ID를 가지며, 모델/프로바이더(`EndpointProfile`)/하네스(`codex`↔`magi`) 3축 중 어느 것을 교체해도 직무 보관함(`Role Dossier`)을 그대로 승계합니다. |
+| **Role Dossier (직무 보관함)** | 범용 모델은 일반론만 알 뿐 우리 서비스의 과거 함정과 관리자의 판단 기준은 모릅니다. | 각 `Seat`가 케이스를 수행하며 리플렉션(단기)과 드림(장기 공고화)을 통해 관리하는 직무별 지식 저장소입니다. | 소속 `Zone` 경계를 지키는 범위 내에서만 교정/원칙을 축적하여 초급 담당자를 도메인 전문가로 숙성시킵니다. |
+| **Artifact Hub (산출물 허브)** | 산출물이 특정 태스크 인계에만 갇히면 다른 직군이 최신 스펙/조사표를 보지 못해 중복 작업을 합니다. | 타 직군이나 후속 케이스가 계속 참조할 **정본 산출물(Canonical Artifact)**을 주소(`도메인/이름@vN`)/계보(`derived_from`)/구역(`origin_zone`)과 함께 관리하는 애플리케이션 서비스입니다(하부 저장 포트는 `ArtifactStore`). | 케이스 로컬 임시물(Scratch)과 정본을 분리해 위키 쓰레기장화를 막고 구역 규칙에 따라 공유합니다. |
+| **Pact (헌장/계약)** | 말로만 합의하고 실행하면 제약 조건이 증발하고 역할 경계가 무너집니다. | 언덕 정점에서 확정되는 스키마 버전/리비전 관리 JSON 실행 계획서: 태스크/결정 의존성 DAG, `non_goals`, 입출력 산출물, 예산, **허용목록 기반 검증 러너(`verify_cmds`)**. | 사람 비준, 구역별 투영 뷰 생성, `Cell` 할당, 완료 시점(ETA) 계산, 통합 병합의 단일 기준이 됩니다. |
 | **Cell (격리실)** | 프롬프트 지시만으로는 CLI 에이전트의 셸 도구가 공유 트리를 건드리는 것을 못 막습니다. | 태스크 실행용 작업 `Cell`, 검증 전용 복제본 `Verify Cell`, 코디네이터 병합용 `Integration Cell`로 구분되는 일회용 격리 디렉터리(`git worktree` 또는 스냅샷 복사본). | 에이전트의 원본 브랜치 직접 접근을 차단하고, 검증 과정의 임시 파일 쓰기가 원본 산출물을 오염시키지 않게 합니다. |
 | **Gate (검증 관문)** | 만든 주체의 자기평가는 누락된 에지 케이스를 놓치며, 같은 모델은 같은 맹점을 공유합니다. | 태스크 완료 및 통합 병합을 승인하는 2중 관문입니다: (1) 허용목록 검증 러너(`Verify Cell`에서 실행) 통과 + (2) 기본 정책상 **작성자와 다른 모델 계열(Cross-Model Family)** 대의원의 독립 `Verify` 감사 통과. | 두 조건을 모두 통과한 영수증(`gate_receipt`)이 있어야만 산출물 등재와 브랜치 통합으로 진행합니다. |
-| **Zone (보안 구역)** | 사내 코드를 읽은 에이전트가 퍼블릭 LLM이나 외부 웹 도구로 맥락을 보내면 기밀이 유출됩니다. | **모델 엔드포인트 프로필(`EndpointProfile`)과 OS 네트워크 이그레스 정책**으로 정의되는 보안 등급(`secure` vs `open`). | 원장·산출물·Dossier·Pact 뷰·피드백 등 **모든 데이터 경로**에서 `secure → open` 무단 하향 유출을 차단합니다. |
+| **Zone (보안 구역)** | 사내 코드를 읽은 에이전트가 퍼블릭 LLM이나 외부 웹 도구로 맥락을 보내면 기밀이 유출됩니다. | **모델 엔드포인트 프로필(`EndpointProfile`)과 OS 네트워크 이그레스 정책**으로 정의되는 보안 등급(`secure` vs `open`). | 원장/산출물/Dossier/Pact 뷰/피드백 등 **모든 데이터 경로**에서 `secure → open` 무단 하향 유출을 차단합니다. |
 
 ---
 
@@ -32,34 +32,34 @@
 
 ```mermaid
 flowchart TB
-    subgraph manager ["관리자 화면 (감독 · 결정 · 예측)"]
-        WEB["nerv CLI & handbook 기반 GWT 멀티모듈 웹 콘솔 (cmd/nerv-web + clients/web/ui)<br/>shell-ui · inbox-ui · cases-ui · hub-ui · seats-ui · releases-ui · agents-ui"]
+    subgraph manager ["관리자 화면 (감독, 결정, 예측)"]
+        WEB["nerv CLI & handbook 기반 GWT 멀티모듈 웹 콘솔 (cmd/nerv-web + clients/web/ui)<br/>shell-ui, inbox-ui, cases-ui, hub-ui, seats-ui, releases-ui, agents-ui"]
     end
 
     subgraph nerv ["nerv 작전 통제 코디네이터"]
-        APP["app 서비스 계층<br/>CaseService · HubService · ProvisionService · Integrator"]
-        PORT["port 인터페이스 계층<br/>DelegateAdapter · LedgerStore · ArtifactStore · DossierStore · CellProvider"]
-        CORE["core 순수 도메인<br/>Case · HillState · Pact · Archetype · Forecast · ZonePolicy"]
+        APP["app 서비스 계층<br/>CaseService, HubService, ProvisionService, Integrator"]
+        PORT["port 인터페이스 계층<br/>DelegateAdapter, LedgerStore, ArtifactStore, DossierStore, CellProvider"]
+        CORE["core 순수 도메인<br/>Case, HillState, Pact, Archetype, Forecast, ZonePolicy"]
         APP --> PORT --> CORE
     end
 
     subgraph ledgers ["구역 분리형 2계층 이벤트 원장 (JSONL)"]
-        G_SEC[("전역 secure 원장<br/>ledger/secure/global.jsonl<br/>secure Seat · Dossier · Artifact")]
-        G_OPEN[("전역 open 원장<br/>ledger/open/global.jsonl<br/>open Seat · Dossier · 공개본 Artifact")]
+        G_SEC[("전역 secure 원장<br/>ledger/secure/global.jsonl<br/>secure Seat, Dossier, Artifact")]
+        G_OPEN[("전역 open 원장<br/>ledger/open/global.jsonl<br/>open Seat, Dossier, 공개본 Artifact")]
         C_LED[("케이스별 원장<br/>cases/&lt;caseId&gt;/events.jsonl")]
     end
 
     subgraph secure_zone ["보안 구역 (Zone: secure — 인가된 사내/엔터프라이즈 엔드포인트만 허용)"]
-        SEC_DEL["Delegate 실행기 (magi · codex · claude · agy)<br/>조건: EndpointProfile.zone == secure & 외부 웹 차단"]
+        SEC_DEL["Delegate 실행기 (magi, codex, claude, agy)<br/>조건: EndpointProfile.zone == secure & 외부 웹 차단"]
         SEC_CELLS[("보안 Cell / Verify Cell / Integration Cell<br/>인가 엔드포인트 외 OS 이그레스 전면 차단")]
     end
 
     subgraph open_zone ["비보안 구역 (Zone: open — 퍼블릭 모델 API 및 외부 웹 조사 허용)"]
-        OPEN_DEL["Delegate 실행기 (agy · claude · codex · magi)<br/>조건: 사내 저장소 마운트 원천 불가"]
+        OPEN_DEL["Delegate 실행기 (agy, claude, codex, magi)<br/>조건: 사내 저장소 마운트 원천 불가"]
         OPEN_CELLS[("비보안 빈 작업 Cell<br/>공개 웹/브라우저 조사 수행")]
     end
 
-    WEB <-->|유닉스 소켓 · WebSocket| APP
+    WEB <-->|유닉스 소켓, WebSocket| APP
     PORT --> G_SEC & G_OPEN & C_LED
     PORT <--> SEC_DEL
     PORT <-->|투영된 open 태스크 & 반출 승인본만 전달| OPEN_DEL
@@ -69,15 +69,15 @@ flowchart TB
 
 ### 1.1 왜 전역 원장과 케이스 원장을 나누고 구역별로 분리하는가
 
-- **전역 상태 재생 보장**: `Seat` 배치, `Role Dossier` 변경(리플렉션·드림·관리자 수동 삭제 `dossier.pruned`), 공유 산출물 등재(`artifact.published`)는 개별 케이스가 끝난 뒤에도 살아남는 전역 상태입니다. 이를 케이스 원장에만 두면 전역 단조 순서(`stream: "global:secure" | "global:open"`의 `seq`)가 없어 상태를 결정론적으로 재구성할 수 없으므로 **전역 원장**과 **케이스 원장**을 분리합니다.
+- **전역 상태 재생 보장**: `Seat` 배치, `Role Dossier` 변경(리플렉션/드림/관리자 수동 삭제 `dossier.pruned`), 공유 산출물 등재(`artifact.published`)는 개별 케이스가 끝난 뒤에도 살아남는 전역 상태입니다. 이를 케이스 원장에만 두면 전역 단조 순서(`stream: "global:secure" | "global:open"`의 `seq`)가 없어 상태를 결정론적으로 재구성할 수 없으므로 **전역 원장**과 **케이스 원장**을 분리합니다.
 - **원장 열람의 구역 격리 및 멀티프로세스 안전성**: 전역 원장을 `secure`와 `open` 두 파일로 물리 분리합니다. 모든 원장 쓰기는 OS 파일 배타 잠금(`flock`, `<stream>.lock`)으로 직렬화되어 `nerv` CLI와 `cmd/nerv-web` BFF 데몬이 동시에 안전하게 접근하며, 희소 바이트 오프셋 인덱스(`.idx.json`)와 증분 스트림 테일링(`O(delta)`)으로 장기 운영 시 풀스캔 지연을 막습니다. `open` 구역 프로세스나 열람자는 `ledger/open/global.jsonl`만 읽을 수 있으며, 혼합 케이스의 케이스 원장은 `secure` 등급으로 보관하되 `open` 태스크에는 투영 명세(`ProjectedTaskSpec`)만 내려보냅니다.
 
 ### 1.2 관리자 웹 콘솔 프레임워크 (`handbook` 기반 GWT 멀티모듈 + Go BFF)
 
 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`)은 `handbook` 프로젝트의 마이크로 프론트엔드 아키텍처를 채택합니다(상세 규약은 [WEB_UI.md](WEB_UI.md) 참조):
-- **화면 단위 GWT 모듈 분리**: 공용 라이브러리(`nerv-bridge`, `ui-components`) 위에 `shell-ui`, `inbox-ui`(결정 수신함), `cases-ui`(진행 단계 파이프라인·케이스 보드·상세), `hub-ui`(공유 산출물 허브·계보), `seats-ui`(9대 직군·`Role Dossier` 열람·가지치기), `releases-ui`(추적 그래프·릴리즈 관문·배포/롤백), `agents-ui`(에이전트 쿼터·스쿼드×팀 배정 격자) 7개 모듈을 독립 `<module>.nocache.js`로 컴파일합니다. 화면 모듈끼리는 직접 의존하지 않으며 `window` 전역 브리지(`WindowRenderBridge` 등)로만 협력합니다.
+- **화면 단위 GWT 모듈 분리**: 공용 라이브러리(`nerv-bridge`, `ui-components`) 위에 `shell-ui`, `inbox-ui`(결정 수신함), `cases-ui`(진행 단계 파이프라인/케이스 보드/상세), `hub-ui`(공유 산출물 허브/계보), `seats-ui`(9대 직군/`Role Dossier` 열람/가지치기), `releases-ui`(추적 그래프/릴리즈 관문/배포/롤백), `agents-ui`(에이전트 쿼터/스쿼드×팀 배정 격자) 7개 모듈을 독립 `<module>.nocache.js`로 컴파일합니다. 화면 모듈끼리는 직접 의존하지 않으며 `window` 전역 브리지(`WindowRenderBridge` 등)로만 협력합니다.
 - **기술 스택**: Java 21, `dev.sayaya.gwt`(`2.4.0` / GWT `2.13.1`), `Elemento`(`2.5.14`), `sayaya-ui`(`2.5.0.9`, Material Design 3 Web Components), `sayaya-rx`(`3.0.0`, `BehaviorSubject` 슬라이스 스토어), Playwright E2E 브라우저 검증(`clients/web/ui/test/console.cjs`, `demo/demo-smoke.cjs`).
-- **무외부망 Go BFF 호스팅**: `cmd/nerv-web`이 로컬 벤더링된 `sayaya-ui.js`·`rxjs.umd.min.js`(SRI 고정)와 컴파일된 콘솔 자산·파비콘(`favicon.svg`)을 외부 CDN 호출 없이 직접 서빙하며, `shell-ui`가 탭당 단일 실시간 연결을 독점 소유합니다(`/api/stream` WebSocket 통합 이벤트 스트림 + `sayaya-rx` 슬라이스 스토어 — [WEB_UI.md](WEB_UI.md) §3.3).
+- **무외부망 Go BFF 호스팅**: `cmd/nerv-web`이 로컬 벤더링된 `sayaya-ui.js`, `rxjs.umd.min.js`(SRI 고정)와 컴파일된 콘솔 자산/파비콘(`favicon.svg`)을 외부 CDN 호출 없이 직접 서빙하며, `shell-ui`가 탭당 단일 실시간 연결을 독점 소유합니다(`/api/stream` WebSocket 통합 이벤트 스트림 + `sayaya-rx` 슬라이스 스토어 — [WEB_UI.md](WEB_UI.md) §3.3).
 
 ---
 
@@ -85,13 +85,13 @@ flowchart TB
 
 ### 2.1 문제 생명주기 상태머신 (비차단 결정 분리 및 히스토리 복귀)
 
-반출 승인이나 추가 직군 배치처럼 **다른 독립 갈래의 조사·구현을 멈출 필요가 없는 결정**은 케이스 전체를 정지시키지 않고 결정 수신함에 병렬 안건으로 등록합니다. 케이스 전체가 멈추는 `BlockedOnDecision` 상태는 **모든 활성 갈래가 결정을 기다리거나 예산을 100% 소진했을 때만** 진입하며, 해결 시 얕은 히스토리 상태(`[H]`)를 통해 직전 세부 단계(`Investigating` 또는 `Coordinating`, `CellRunning` 또는 `Integrating`)로 복귀합니다.
+반출 승인이나 추가 직군 배치처럼 **다른 독립 갈래의 조사/구현을 멈출 필요가 없는 결정**은 케이스 전체를 정지시키지 않고 결정 수신함에 병렬 안건으로 등록합니다. 케이스 전체가 멈추는 `BlockedOnDecision` 상태는 **모든 활성 갈래가 결정을 기다리거나 예산을 100% 소진했을 때만** 진입하며, 해결 시 얕은 히스토리 상태(`[H]`)를 통해 직전 세부 단계(`Investigating` 또는 `Coordinating`, `CellRunning` 또는 `Integrating`)로 복귀합니다.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Triage: 관측 신호 또는 목표 유입
-    Triage --> Uphill: Case 채택 (기준선 · Appetite · Zone 확정)
-    Triage --> Closed: 중복·무가치 신호 기각
+    Triage --> Uphill: Case 채택 (기준선, Appetite, Zone 확정)
+    Triage --> Closed: 중복/무가치 신호 기각
 
     state "오르막 (Uphill — 불확실성 해소)" as Uphill {
         [*] --> Investigating
@@ -99,8 +99,8 @@ stateDiagram-v2
         Investigating --> AtRisk: Appetite 50% 경과 & 재현 증거 미확보
         AtRisk --> Investigating: 재현 증거 확보 또는 관리자 힌트 반영
         Investigating --> Coordinating: 복수 Seat 인터페이스 조율 필요 시
-        Investigating --> PactDrafted: 단일 Seat 원인·해법 규명 완료
-        Coordinating --> PactDrafted: 다중 Seat 산출물·경계 합의 완료
+        Investigating --> PactDrafted: 단일 Seat 원인/해법 규명 완료
+        Coordinating --> PactDrafted: 다중 Seat 산출물/경계 합의 완료
         H_Up --> Investigating: 직전 상태가 단독 조사일 때 복귀
         H_Up --> Coordinating: 직전 상태가 다중 조율일 때 복귀
     }
@@ -109,14 +109,14 @@ stateDiagram-v2
     BlockedOnDecision --> H_Up: 오르막 중 결정 완료 (직전 세부 단계로 복귀)
     PactDrafted --> CrestReview: 영향 반경 프리뷰 & 예측 산출 (Phase C 수축 시 contract_retire 승인 검증)
     CrestReview --> Downhill: 관리자 헌장 비준 (pact_ratify 승인 또는 Loop 1 무인 통과)
-    CrestReview --> Investigating: 관리자가 범위·제약 수정 지시
+    CrestReview --> Investigating: 관리자가 범위/제약 수정 지시
 
     state "내리막 (Downhill — 계약 집행 및 통합)" as Downhill {
         [*] --> CellRunning
         state H_Down <<choice>>
         CellRunning --> GateChecking: 태스크 완료 → Verify Cell에서 러너 + 독립 Verify
         GateChecking --> CellRunning: 결함 발견 (유계 재시도 이내)
-        GateChecking --> Integrating: 모든 태스크 Gate 통과 → Integration Cell 병합·재검증
+        GateChecking --> Integrating: 모든 태스크 Gate 통과 → Integration Cell 병합/재검증
         Integrating --> CellRunning: 병합 충돌 또는 통합 테스트 실패
         H_Down --> CellRunning: 실행 재개 결정 시 복귀
         H_Down --> Integrating: 통합 재개 결정 시 복귀
@@ -141,28 +141,28 @@ stateDiagram-v2
 모든 결정 카드는 12종 결정 유형(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `milestone_waive`, `delegate_failover`)별 고유 선택지(`options[]`)와 전 카드 공통 제어 동작(`defer`, `abort_case`)을 분리해 일관된 조작을 제공합니다. 2인 검증 불일치로 상정된 `contest` 카드는 고위험(`risk_tier: "high"`)으로 분류되어 현재 산출물 채택(`accept_task_output`) 시 일회용 근거 열람 토큰(`evtok_*`)을 요구하며, 단순 재실행(`retry_task`)은 즉시 실행할 수 있습니다.
 
 ```
-nerv / cases                                     ● 결정 대기 3건 · 진행 3건 · 정체 경보 1건
+nerv / cases                                     ● 결정 대기 3건, 진행 3건, 정체 경보 1건
 ══════════════════════════════════════════════════════════════════════════════════════════
 [내가 결정해야 할 일 (Decision Inbox) — 3건]                      (공통 동작: [보류] [케이스 중단])
 ──────────────────────────────────────────────────────────────────────────────────────────
-1. [표준 직군 배치 · dec_20261128_001] CASE-18 · Seat 'b2b-marketer' (프리셋: growth-marketer) 요청
-   · 사유: 허브의 외부 조사본 'market/competitor-pricing@v2'와 공개 예정 기능 요약을 결합할 마케터 필요
-   · 구성: Zone=open(사내코드 차단) | 하네스=agy(퍼블릭) | 초기 숙련도=초급(완료 0건)
+1. [표준 직군 배치, dec_20261128_001] CASE-18, Seat 'b2b-marketer' (프리셋: growth-marketer) 요청
+  , 사유: 허브의 외부 조사본 'market/competitor-pricing@v2'와 공개 예정 기능 요약을 결합할 마케터 필요
+  , 구성: Zone=open(사내코드 차단) | 하네스=agy(퍼블릭) | 초기 숙련도=초급(완료 0건)
    선택지: [1. 권장: b2b-marketer 배치 승인]  [2. 기존 리서처에게 겸임 지시]
 
-2. [산출물 반출 승인 · dec_20261128_002] CASE-18 'specs/team-plan-features@v1'(secure) → '@v1.public'(open)
-   · 목적: 반출 승인 후 'b2b-marketer'의 t3_launch_copy_brief(depends_on: decision:dec_20261128_002) 잠금 해제
-   · 스캐너: 시크릿·사내 도메인·절대경로·5줄 초과 코드 0건 통과 (원본·공개본 SHA-256 고정)
+2. [산출물 반출 승인, dec_20261128_002] CASE-18 'specs/team-plan-features@v1'(secure) → '@v1.public'(open)
+  , 목적: 반출 승인 후 'b2b-marketer'의 t3_launch_copy_brief(depends_on: decision:dec_20261128_002) 잠금 해제
+  , 스캐너: 시크릿/사내 도메인/절대경로/5줄 초과 코드 0건 통과 (원본/공개본 SHA-256 고정)
    선택지: [1. 권장: 공개본 허브 게시 승인]  [2. 직접 마스킹 수정 후 게시]  [3. 반출 거절]
 
-3. [헌장 비준 · dec_20261128_003] CASE-11 주문 조회 p99 지연 개선 (기준 480ms → 목표 ≤200ms)
-   · 담당 Seat: orders-api (프리셋: backend-dev · 완료 19건)
-   · 예측(Stage 2, 최소 관측 표본 14건 ≥ 기준 5건): P50 18분 ~ P85 32분 | 영향 반경: 공개 API 불변 · 즉시 git revert 가능
+3. [헌장 비준, dec_20261128_003] CASE-11 주문 조회 p99 지연 개선 (기준 480ms → 목표 ≤200ms)
+  , 담당 Seat: orders-api (프리셋: backend-dev, 완료 19건)
+  , 예측(Stage 2, 최소 관측 표본 14건 ≥ 기준 5건): P50 18분 ~ P85 32분 | 영향 반경: 공개 API 불변, 즉시 git revert 가능
    선택지: [1. 권장: 배치 조회 전환만 실행]  [2. 복합 인덱스 추가 포함 실행]
 
 [진행 중인 케이스 (Active Cases)]
 ──────────────────────────────────────────────────────────────────────────────────────────
-ID       문제 / 개선 목표                 언덕 위치 (Hill)           관문    일정 / 예산 상태       예상·실측 결과
+ID       문제 / 개선 목표                 언덕 위치 (Hill)           관문    일정 / 예산 상태       예상/실측 결과
 CASE-18  신규 팀 요금제 출시 준비         ▲ 오르막 (다중 조율 중)    —       예산 22% 사용 (35m 남음) 목표: 과금 API + 실험안 3종
 CASE-11  주문 조회 p99 480ms 병목 해소    ▲ 정점 (헌장 비준 대기)    0/3     ETA 18m ~ 32m (P50~85) 예측: p99 ≤200ms (API 불변)
 CASE-09  인증 토큰 갱신 경합 수정         ▼ 내리막 (통합 검증 중)    2/3     ETA 4m ~ 8m (P50~85)   실측: 에러율 1.2% → 0.0%
@@ -176,10 +176,10 @@ CASE-15  레거시 정산 배치 메모리 누수     ⚠ 오르막 정체 (At R
 1. **1순위 — Stage 1 (`uphill_exploring`)**: 케이스가 아직 `CrestReview`에 진입하기 전(`Triage`, `Investigating`, `AtRisk`, `Coordinating`, `PactDrafted`)인 경우. 표본이 아무리 많아도 헌장 작업 그래프가 심의 확정되지 않았으므로 시간 ETA를 숨기고, 관문 열은 `—`로 표시하며 **재현 증거 확보 여부와 서킷 브레이커 잔여 예산**만 표시합니다.
 2. **2순위 — Stage 0 (`cold_start`)**: 헌장이 심의(`CrestReview`) 또는 집행(`Downhill`) 단계에 진입했으나, 미완료 태스크 중 하나라도 `(Seat, TaskClass, Delegate)` 완료 이력 표본이 `N < 5`인 경우. 시간 ETA 대신 **잔여 예산 타이머와 관문 통과 수(`K / gates_total`)**만 표시합니다.
    - **관문 총수(`gates_total`) 정의**: `Pact 내 선언된 태스크 수 + 코디네이터 최종 통합 검증(Integration Gate) 1개`입니다(예: 태스크 2개면 `gates_total = 3`).
-   - **표준 `TaskClass` 5종**: `research`(조사·문헌 정리), `spec`(계약·설계·카피 작성), `patch_small`(단일 모듈 코드 수정), `patch_large`(다중 모듈·마이그레이션), `audit`(보안·성능 검증).
+   - **표준 `TaskClass` 5종**: `research`(조사/문헌 정리), `spec`(계약/설계/카피 작성), `patch_small`(단일 모듈 코드 수정), `patch_large`(다중 모듈/마이그레이션), `audit`(보안/성능 검증).
 3. **3순위 — Stage 2 (`empirical_downhill`)**: `Pact`가 확정되었고 미완료 태스크 전부가 표본 `N ≥ 5`를 충족하는 경우.
-   - **계산 방법(몬테카를로 DAG 시뮬레이션)**: 백분위수(`P50`, `P85`)끼리는 단순 덧셈할 수 없으므로, 각 미완료 태스크의 과거 실제 소요 시간 표본(재시도 시간 포함)에서 무작위 복원 추출을 수행해 DAG 최장 경로(Critical Path) 소요 시간을 **1,000회 시뮬레이션**한 뒤, 결과 분포의 50번째·85번째 백분위수를 `P50`·`P85`로 제시합니다.
-   - **실측 `P85` 적중률 보정(`ComputeCalibrated`) 자동 강등**: 과거 예측 보정 표본이 5건 이상 쌓였을 때 실제 완료 시간이 `P85` 이내로 들어온 비율이 `65%` 미만으로 무너지면, 부정확한 수치 노출을 멈추고 자동으로 **Stage 0(`cold_start`) 예산 타이머·관문 뷰**로 강등(`calibration_degraded: true`)해 관리자의 신뢰를 보호합니다.
+   - **계산 방법(몬테카를로 DAG 시뮬레이션)**: 백분위수(`P50`, `P85`)끼리는 단순 덧셈할 수 없으므로, 각 미완료 태스크의 과거 실제 소요 시간 표본(재시도 시간 포함)에서 무작위 복원 추출을 수행해 DAG 최장 경로(Critical Path) 소요 시간을 **1,000회 시뮬레이션**한 뒤, 결과 분포의 50번째/85번째 백분위수를 `P50`, `P85`로 제시합니다.
+   - **실측 `P85` 적중률 보정(`ComputeCalibrated`) 자동 강등**: 과거 예측 보정 표본이 5건 이상 쌓였을 때 실제 완료 시간이 `P85` 이내로 들어온 비율이 `65%` 미만으로 무너지면, 부정확한 수치 노출을 멈추고 자동으로 **Stage 0(`cold_start`) 예산 타이머/관문 뷰**로 강등(`calibration_degraded: true`)해 관리자의 신뢰를 보호합니다.
 
 ---
 
@@ -188,27 +188,27 @@ CASE-15  레거시 정산 배치 메모리 누수     ⚠ 오르막 정체 (At R
 ### 3.1 8대 위협 모델과 “선언된 것만 존재하는” `Zone` 격리 원칙
 
 `Zone`이 방어하는 위협은 다음 여덟 가지입니다:
-1. **외부 모델 유출**: 인가되지 않은 외부 모델 제공자로의 코드·로그 프롬프트 전송
-2. **외부 네트워크 유출**: 임의 웹·외부 API로의 기밀 유출
-3. **프롬프트 인젝션**: 외부 비신뢰 웹·피드백 텍스트에 의한 쓰기 에이전트 조종
+1. **외부 모델 유출**: 인가되지 않은 외부 모델 제공자로의 코드/로그 프롬프트 전송
+2. **외부 네트워크 유출**: 임의 웹/외부 API로의 기밀 유출
+3. **프롬프트 인젝션**: 외부 비신뢰 웹/피드백 텍스트에 의한 쓰기 에이전트 조종
 4. **로컬 서비스 경유 유출**: 호스트 루프백 포트(`127.0.0.1:18180` 웹 콘솔 등)나 호스트 유닉스 소켓(`/var/run/docker.sock`, `SSH_AUTH_SOCK`)을 통한 우회
-5. **코디네이터 진입점 표면 누락**: 신규 HTTP 라우트·CLI 명령 추가 시 구역·인증·변이 선언이 빠지는 결함. 컴파일·AST 정적 검증 레지스트리(`Surface Registry`, [surface_registry_test.go](../internal/arch/surface_registry_test.go), [arch_test.go](../internal/arch/arch_test.go))로 차단합니다.
+5. **코디네이터 진입점 표면 누락**: 신규 HTTP 라우트/CLI 명령 추가 시 구역/인증/변이 선언이 빠지는 결함. 컴파일/AST 정적 검증 레지스트리(`Surface Registry`, [surface_registry_test.go](../internal/arch/surface_registry_test.go), [arch_test.go](../internal/arch/arch_test.go))로 차단합니다.
 6. **외부 하네스 공급망 변동**: 외부 CLI 업데이트로 새 원격 플래그나 경로가 생기는 위험. 금지 플래그 하드코딩 차단과 구역 탈출 회귀 스위트(`Zone Escape Suite`, [redteam_zone_bypass_test.go](../internal/app/redteam_zone_bypass_test.go))로 상시 검증합니다.
-7. **생산 에이전트의 설정·훅 변조를 통한 검증 단계 오염 (`Verify Poisoning`)**: 작업 `Cell` 쓰기 권한을 가진 생산 에이전트가 `.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.vscode/`, `AGENTS.md`, `CLAUDE.md`, `.git/hooks/`, `nerv.toml` 등을 고쳐 직후 실행되는 검증 에이전트의 시스템 지침이나 훅 명령을 가로채는 공격입니다. 커널 샌드박스 쓰기 차단과 `Verify Cell` 진입 전 스냅샷 대조(`ErrProtectedPathTampered`) 두 겹으로 방어합니다.
-8. **결정 전 질의(`Ask Before Decide`)를 통한 관리자 판단 유도**: 오염된 입력을 접한 대의원이 자유 산문 질의응답(`/api/decisions/ask`)에서 사실과 다른 안심 문구를 생성해 고위험 승인을 유도하는 경로입니다. 질의는 빈 일회용 스크래치 셀에서만 실행하고, 화면에는 `에이전트 답변 · 검증 안 됨` 배지와 경고문을 붙여 고위험 카드에서 기본 접힘 처리하며, 승인 자체는 서버 발급 일회용 근거 열람 토큰(`evidence_token`)으로만 열리게 분리합니다.
+7. **생산 에이전트의 설정/훅 변조를 통한 검증 단계 오염 (`Verify Poisoning`)**: 작업 `Cell` 쓰기 권한을 가진 생산 에이전트가 `.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.vscode/`, `AGENTS.md`, `CLAUDE.md`, `.git/hooks/`, `nerv.toml` 등을 고쳐 직후 실행되는 검증 에이전트의 시스템 지침이나 훅 명령을 가로채는 공격입니다. 커널 샌드박스 쓰기 차단과 `Verify Cell` 진입 전 스냅샷 대조(`ErrProtectedPathTampered`) 두 겹으로 방어합니다.
+8. **결정 전 질의(`Ask Before Decide`)를 통한 관리자 판단 유도**: 오염된 입력을 접한 대의원이 자유 산문 질의응답(`/api/decisions/ask`)에서 사실과 다른 안심 문구를 생성해 고위험 승인을 유도하는 경로입니다. 질의는 빈 일회용 스크래치 셀에서만 실행하고, 화면에는 `에이전트 답변, 검증 안 됨` 배지와 경고문을 붙여 고위험 카드에서 기본 접힘 처리하며, 승인 자체는 서버 발급 일회용 근거 열람 토큰(`evidence_token`)으로만 열리게 분리합니다.
 
-따라서 `Zone`은 에이전트 바이너리 이름(`claude`, `codex`, `agy`, `magi`)으로 정하지 않고 **`EndpointProfile` × `선언형 마운트·이그레스 샌드박스`**로 판정합니다:
-- **`secure` 구역 기동 조건**: 인가된 사내 로컬 서버·전용 VPC·무보존 게이트웨이에만 연결됩니다. 기본 활성화된 OS 샌드박스(`sandbox-exec` / `bwrap --unshare-net`)가 실행별 격리 `HOME`·`TMPDIR`(`/tmp/nerv-runtime-<uid>`)만 쓰기 허용하고, **호스트 유닉스 소켓 전체를 차단**한 채 코디네이터가 기동한 **256비트 토큰 인증 역프록시** 단일 포트(Linux는 `--unshare-net` 내부 유닉스 소켓 브리지)만 허용합니다.
+따라서 `Zone`은 에이전트 바이너리 이름(`claude`, `codex`, `agy`, `magi`)으로 정하지 않고 **`EndpointProfile` × `선언형 마운트/이그레스 샌드박스`**로 판정합니다:
+- **`secure` 구역 기동 조건**: 인가된 사내 로컬 서버/전용 VPC/무보존 게이트웨이에만 연결됩니다. 기본 활성화된 OS 샌드박스(`sandbox-exec` / `bwrap --unshare-net`)가 실행별 격리 `HOME`, `TMPDIR`(`/tmp/nerv-runtime-<uid>`)만 쓰기 허용하고, **호스트 유닉스 소켓 전체를 차단**한 채 코디네이터가 기동한 **256비트 토큰 인증 역프록시** 단일 포트(Linux는 `--unshare-net` 내부 유닉스 소켓 브리지)만 허용합니다.
 - **`open` 구역 기동 조건 및 작업 디렉터리 fail-closed 불변식**: 사내 저장소 미마운트에 더해 `CLIDelegate`는 `open` 실행의 `Workdir`이 현재 프로세스 디렉터리(`cwd`), 임의의 `.git` 상위 디렉터리, 또는 `RepoRoot`/`ExtraRepoRoots` 내부에 위치하면 즉시 `ErrOpenWorkdirInsideRepo`로 실행을 거부합니다(`GitWorktreeProvider`도 저장소 내부 `.nerv/cells`가 전달되면 `open` 셀 루트를 자동으로 저장소 외부 런타임 경로로 격리 배치). 또한 **호스트 사용자 홈 디렉터리(`~`)와 `cwd`의 git 최상위 경로를 기본 읽기 거부**하고, 루프백(`localhost:*`), 사설망(`10/8`, `172.16/12`, `192.168/16`), 클라우드 메타데이터(`169.254.0.0/16`) 및 `allowed_domains` 밖의 외부 도메인 이그레스를 차단합니다(`ValidateOpenEgressTarget`). 웹 콘솔(`cmd/nerv-web -unix`)도 `0600` 유닉스 소켓과 구역별 토큰(`secure_token` / `open_token`)으로 격리됩니다.
 
 ### 3.2 구역 간 모든 데이터 경로의 단일 불변식
 
 단 하나의 우회로도 생기지 않도록 산출물, `Pact`, `Role Dossier`, 피드백, 원장 전부에 동일한 구역 경계를 적용합니다.
 
-| 데이터 경로 | `secure → open` 하향 통제 (`No Write Down`) | `open → secure` 상향 통제 (인젝션·오염 방어) |
+| 데이터 경로 | `secure → open` 하향 통제 (`No Write Down`) | `open → secure` 상향 통제 (인젝션/오염 방어) |
 |---|---|---|
 | **공유 산출물 허브** | 원본 비노출. 패턴 스캐너 + 관리자 반출 승인을 거친 `@vN.public` 파생본만 `open` 뷰에 등재 | 열람 가능하되 `external_sourced: true` 출처에 의해 **오염 문맥(`tainted`)**으로 판정됨 (아래 3.3 적용) |
-| **헌장 (`Pact`) 전달** | 혼합 케이스의 전체 `Pact`(`secure` 경로·`blast_radius` 포함)는 `secure` 원장에만 보관. `open` 대의원에게는 **자기 태스크와 `open` 입력만 남긴 투영 명세(`Projected Task Spec`)**만 전달 | `open` 대의원의 산출물은 미리 선언된 `publish_artifacts` 슬롯에만 등록 가능 |
+| **헌장 (`Pact`) 전달** | 혼합 케이스의 전체 `Pact`(`secure` 경로/`blast_radius` 포함)는 `secure` 원장에만 보관. `open` 대의원에게는 **자기 태스크와 `open` 입력만 남긴 투영 명세(`Projected Task Spec`)**만 전달 | `open` 대의원의 산출물은 미리 선언된 `publish_artifacts` 슬롯에만 등록 가능 |
 | **직무 보관함 (`Role Dossier`) & 동료 피드백** | `secure` Seat나 `secure` 케이스에서 작성된 관리자 `correction_note` 및 동료 `handoff.rated.note`에는 `source_zone: "secure"`가 기록되며, 대상이 `open` Seat이면 **정량 등급(`useful` 등)만 전달되고 자유 텍스트 노트는 반출 승인 전까지 적재 차단** | `open` Seat의 Dossier는 `open` 실행에만 주입되므로 `secure` 코드 실행에 섞이지 않음 |
 | **실시간 조율 회기** | `secure` Seat와 `open` Seat의 동석 회의 원천 금지 | 반출 승인된 브리프와 검증된 허브 산출물로만 비동기 연결 |
 
@@ -217,8 +217,8 @@ CASE-15  레거시 정산 배치 메모리 누수     ⚠ 오르막 정체 (At R
 단순히 “셸 인자에 보간하지 않는다”는 규칙만으로는 외부 웹 문서 안에 숨은 프롬프트 인젝션 문장이 쓰기 권한을 가진 `secure` 코딩 에이전트를 조종하는 것을 막을 수 없습니다.
 
 1. **판정식과 전 입력 경로 전파 규칙**: 산출물과 태스크 출력은 불변 사실인 `origin_zone`(`open`|`secure`), `external_sourced`(`bool`), 오염 해제 영수증 `untainted_via`(`string | null`)를 기록하며, 런타임이 `is_tainted = (external_sourced || has_tainted_input) && untainted_via == null`로 판정합니다. 여기서 `has_tainted_input`은 생성 태스크의 **`derived_from`(정본 계보), `hub_inputs`, `local_inputs` 세 경로 모두**를 따라가며 하나라도 `is_tainted == true`이면 참이 됩니다.
-2. **쓰기 태스크 직접 주입 금지와 오염 해제(`untainted_via`)**: 파일 수정·셸 실행 권한이 있는 `secure` 구역 `cell_execute` 태스크는 `is_tainted == true`인 입력을 직접 받을 수 없습니다. 오염을 해제하는 합법적 경로는 두 가지뿐입니다:
-   - **`"strict_extract:<gate_receipt_id>"` (자동 정형 추출 격리)**: 도구·쓰기 권한이 전혀 없는 `mode: "consult_extract_only"` 태스크가 자유 산문 필드가 금지된 스키마 러너(`nerv-check-strict-extract`: 숫자·열거형·검증 식별자만 허용)를 통과하면 해당 출력에 `strict_extract` 영수증이 부여되어 `is_tainted = false`가 됩니다.
+2. **쓰기 태스크 직접 주입 금지와 오염 해제(`untainted_via`)**: 파일 수정/셸 실행 권한이 있는 `secure` 구역 `cell_execute` 태스크는 `is_tainted == true`인 입력을 직접 받을 수 없습니다. 오염을 해제하는 합법적 경로는 두 가지뿐입니다:
+   - **`"strict_extract:<gate_receipt_id>"` (자동 정형 추출 격리)**: 도구/쓰기 권한이 전혀 없는 `mode: "consult_extract_only"` 태스크가 자유 산문 필드가 금지된 스키마 러너(`nerv-check-strict-extract`: 숫자/열거형/검증 식별자만 허용)를 통과하면 해당 출력에 `strict_extract` 영수증이 부여되어 `is_tainted = false`가 됩니다.
    - **`"human_approval:<decision_id>"` (관리자 수동 검수)**: 관리자가 원문을 직접 확인하고 결정 수신함에서 `untaint_approve` 안건을 승인한 경우 부여됩니다.
 3. **병합 보호**: 만약 예외적으로 오염이 해제되지 않은 입력을 참조한 브랜치가 있다면 자동 병합은 차단되며, 결정 수신함의 `tainted_merge_approve` 수동 diff 승인을 거치지 않는 한 원본 브랜치에 반영할 수 없습니다.
 
@@ -226,17 +226,17 @@ CASE-15  레거시 정산 배치 메모리 누수     ⚠ 오르막 정체 (At R
 
 개별 `EndpointProfile` 조합만 열어 두면 운영자가 현재 설정이 사내 감사 기준을 만족하는지 한눈에 판별하기 어렵습니다. `nerv.toml`의 최상위 `deployment_tier` 선언은 문서용 라벨이 아니라 기동 시점과 `nerv doctor`에서 강제하는 보안 불변식이며, 상태 디렉터리(`<stateRoot>/deployment-tier.json`)에 영속 기록되어 이후 설정 파일이 누락되거나 하위 등급으로 완화된 채 기동하려 하면 즉시 거부합니다(`EnforcePersistedDeploymentTier`).
 
-| 배포 등급 (`deployment_tier`) | 허용 구역 | 엔드포인트 · 네트워크 필수 조건 | 위반 시 동작 |
+| 배포 등급 (`deployment_tier`) | 허용 구역 | 엔드포인트, 네트워크 필수 조건 | 위반 시 동작 |
 |---|---|---|---|
-| `airgapped` | `secure` 단독 | 루프백(`127.0.0.1`) 또는 사설망 내부 고정 엔드포인트만 허용. `open` 구역 `Seat`·케이스·이슈, `open` 엔드포인트, 외부 커넥터(`integrations.*`), `allowed_domains`, `DisableOSSandbox`, `NERV_ALLOW_LOOPBACK_CONNECTOR` 선언 전면 금지 | `nerv doctor` 종료 코드 `1` 및 코디네이터 기동·재실행 즉시 거부 |
-| `vpc-private` | `secure` 단독 | `approved_for_secure = true`인 전용 VPC·무보존 게이트웨이 + 256비트 토큰 인증 역프록시(`StartEndpointEgressProxy`) 필수. 사내 사설/내부 호스트(`IsPrivateOrInternalURL`) 외 퍼블릭 SaaS 커넥터, `open` 자산, 루프백 커넥터 예외 전면 금지 | 미인증·퍼블릭 엔드포인트 또는 샌드박스 비활성 시 기동 거부 |
-| `hybrid-zones` *(기본 차별화 구성)* | `secure` + `open` 결합 | 물리 분리 원장(`ledger/{secure,open}`), `open` 도메인 허용목록 프록시 및 호스트 홈(`~`)·루프백 차단, 반출 스캐너 + 해시 고정 승인(`declassify`), 외부 입력 `Extractor Quarantine`, 웹 토큰 분리(`web-session.token` / `web-open.token`) | 경계 구성요소 누락 시 해당 구역 태스크 실행 차단 |
+| `airgapped` | `secure` 단독 | 루프백(`127.0.0.1`) 또는 사설망 내부 고정 엔드포인트만 허용. `open` 구역 `Seat`/케이스/이슈, `open` 엔드포인트, 외부 커넥터(`integrations.*`), `allowed_domains`, `DisableOSSandbox`, `NERV_ALLOW_LOOPBACK_CONNECTOR` 선언 전면 금지 | `nerv doctor` 종료 코드 `1` 및 코디네이터 기동/재실행 즉시 거부 |
+| `vpc-private` | `secure` 단독 | `approved_for_secure = true`인 전용 VPC/무보존 게이트웨이 + 256비트 토큰 인증 역프록시(`StartEndpointEgressProxy`) 필수. 사내 사설/내부 호스트(`IsPrivateOrInternalURL`) 외 퍼블릭 SaaS 커넥터, `open` 자산, 루프백 커넥터 예외 전면 금지 | 미인증/퍼블릭 엔드포인트 또는 샌드박스 비활성 시 기동 거부 |
+| `hybrid-zones` *(기본 차별화 구성)* | `secure` + `open` 결합 | 물리 분리 원장(`ledger/{secure,open}`), `open` 도메인 허용목록 프록시 및 호스트 홈(`~`)/루프백 차단, 반출 스캐너 + 해시 고정 승인(`declassify`), 외부 입력 `Extractor Quarantine`, 웹 토큰 분리(`web-session.token` / `web-open.token`) | 경계 구성요소 누락 시 해당 구역 태스크 실행 차단 |
 
-> **설계 경계(의도적으로 채택하지 않는 방향):** NERV는 "한 화면에서 여러 에이전트를 띄운다"거나 "모든 것을 폐쇄망에 가둔다"를 핵심 가치로 삼지 않습니다. `airgapped`는 지원 등급 중 하나일 뿐이며, NERV의 고유 가치는 `hybrid-zones`에서 **`secure` 사내 코드 작업과 `open` 외부 웹 조사를 한 케이스 안에서 기밀 유출·프롬프트 오염 없이 결합하는 통제 구조**에 있습니다.
+> **설계 경계(의도적으로 채택하지 않는 방향):** NERV는 "한 화면에서 여러 에이전트를 띄운다"거나 "모든 것을 폐쇄망에 가둔다"를 핵심 가치로 삼지 않습니다. `airgapped`는 지원 등급 중 하나일 뿐이며, NERV의 고유 가치는 `hybrid-zones`에서 **`secure` 사내 코드 작업과 `open` 외부 웹 조사를 한 케이스 안에서 기밀 유출/프롬프트 오염 없이 결합하는 통제 구조**에 있습니다.
 
 ---
 
-## 4. `Cell` 검증·통합 병합 절차 및 `verify_cmds` 허용목록
+## 4. `Cell` 검증/통합 병합 절차 및 `verify_cmds` 허용목록
 
 ### 4.1 허용목록 기반 검증 러너 (`Runner Allowlist`)
 
@@ -245,28 +245,28 @@ LLM이 작성한 `Pact` 초안에 `sh -c "..."`나 임의 실행 파일 경로�
 
 ### 4.2 보호 경로 불변 검증, 일회용 `Verify Cell`(고위험 2인 검증 포함) 및 `Integration Cell` 병합 순서
 
-1. **에이전트 설정·훅 보호 경로(`Protected Harness & Hook Paths`) 불변 강제**:
-   - 작업 `Cell`(`Execute`)에서도 에이전트 설정·확장·훅 경로(`.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.cursor/`, `.vscode/`, `.github/`, `.git` 워크트리 포인터 파일 및 `.git/hooks/`, `.git/config`, `.gitattributes`, `.gitconfig`, `.gitmodules`, 루트 및 하위 디렉터리 내 대소문자 무관 `AGENTS.md`·`CLAUDE.md`·`GEMINI.md`, `nerv.toml`, `.nerv/`)는 수정하거나 `local_inputs`/`local_outputs` 슬롯으로 선언할 수 없습니다. `allow_protected_paths: true`가 선언된 `Pact`는 Loop 1 무인 자동 비준에서 제외되어 반드시 관리자 명시 비준을 거쳐야 합니다.
-   - 1차로 OS 샌드박스(`bwrap --ro-bind` / Seatbelt `deny file-write*`)가 존재하는 보호 경로의 쓰기를 커널에서 차단하고, 2차로 실행 전후 재귀 스냅샷(`snapshotProtectedCellPaths`, 읽기 오류 시 fail-closed)과 `git diff --name-status <BaseSHA>..<HeadSHA>`를 대조합니다. 명시적 관리자 예외 승인 없이 보호 경로가 추가·수정·삭제·심볼릭링크된 경우 러너를 실행하지 않고 즉시 `ErrProtectedPathTampered`로 관문을 실패 처리하며, `fan_out > 1` 경쟁 실행 중에는 다른 후보가 통과했더라도 단 하나의 후보에서 변조가 감지되는 즉시 전체 경쟁을 중단하고 감사 이벤트를 기록합니다.
+1. **에이전트 설정/훅 보호 경로(`Protected Harness & Hook Paths`) 불변 강제**:
+   - 작업 `Cell`(`Execute`)에서도 에이전트 설정/확장/훅 경로(`.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.cursor/`, `.vscode/`, `.github/`, `.git` 워크트리 포인터 파일 및 `.git/hooks/`, `.git/config`, `.gitattributes`, `.gitconfig`, `.gitmodules`, 루트 및 하위 디렉터리 내 대소문자 무관 `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `nerv.toml`, `.nerv/`)는 수정하거나 `local_inputs`/`local_outputs` 슬롯으로 선언할 수 없습니다. `allow_protected_paths: true`가 선언된 `Pact`는 Loop 1 무인 자동 비준에서 제외되어 반드시 관리자 명시 비준을 거쳐야 합니다.
+   - 1차로 OS 샌드박스(`bwrap --ro-bind` / Seatbelt `deny file-write*`)가 존재하는 보호 경로의 쓰기를 커널에서 차단하고, 2차로 실행 전후 재귀 스냅샷(`snapshotProtectedCellPaths`, 읽기 오류 시 fail-closed)과 `git diff --name-status <BaseSHA>..<HeadSHA>`를 대조합니다. 명시적 관리자 예외 승인 없이 보호 경로가 추가/수정/삭제/심볼릭링크된 경우 러너를 실행하지 않고 즉시 `ErrProtectedPathTampered`로 관문을 실패 처리하며, `fan_out > 1` 경쟁 실행 중에는 다른 후보가 통과했더라도 단 하나의 후보에서 변조가 감지되는 즉시 전체 경쟁을 중단하고 감사 이벤트를 기록합니다.
 2. **태스크별 `Verify Cell` 검사 및 고위험 2인 이종 검증(`verify_quorum: 2`)**:
-   - 에이전트가 자기 작업 `Cell`(파동 단위 병렬 상한 `MaxParallelCells` 지원)에서 실행을 마치면, 테스트 캐시·임시 파일이 산출물을 오염시키지 않도록 해당 커밋의 **일회용 복제본(`Verify Cell`)**에서 허용목록 러너를 돌립니다.
+   - 에이전트가 자기 작업 `Cell`(파동 단위 병렬 상한 `MaxParallelCells` 지원)에서 실행을 마치면, 테스트 캐시/임시 파일이 산출물을 오염시키지 않도록 해당 커밋의 **일회용 복제본(`Verify Cell`)**에서 허용목록 러너를 돌립니다.
    - 일반 태스크(`verify_quorum: 1`)는 작성자와 다른 모델 계열의 독립 검증 대의원 1명이 감사하며, 페일오버로 모델 계열이 겹치면 가용한 타 모델 계열 검증기로 자동 재배정합니다.
-   - 고위험 태스크(`contract_retire`, `security-auditor` 감사, 반출·오염 해제 인접 태스크 등 `verify_quorum: 2`)는 **서로 다른 모델 계열(또는 독립 하네스·엔드포인트 조합) 검증 대의원 2명**을 각각 독립 `Verify Cell`에서 실행합니다. `2/2 SATISFIED`면 자동 통과하고, `2/2 UNSATISFIED`면 유계 재시도로 넘기며, **`1:1` 판정 불일치(Split Verdict)가 발생하면 자동 재시도로 토큰을 소모하지 않고 양측 인용 근거(`citations[]`)를 묶어 기존 `contest` 결정 카드로 즉시 상정**합니다.
+   - 고위험 태스크(`contract_retire`, `security-auditor` 감사, 반출/오염 해제 인접 태스크 등 `verify_quorum: 2`)는 **서로 다른 모델 계열(또는 독립 하네스/엔드포인트 조합) 검증 대의원 2명**을 각각 독립 `Verify Cell`에서 실행합니다. `2/2 SATISFIED`면 자동 통과하고, `2/2 UNSATISFIED`면 유계 재시도로 넘기며, **`1:1` 판정 불일치(Split Verdict)가 발생하면 자동 재시도로 토큰을 소모하지 않고 양측 인용 근거(`citations[]`)를 묶어 기존 `contest` 결정 카드로 즉시 상정**합니다.
    - 관문을 통과한 태스크는 케이스 원장에 체크포인트(`pact_sha256` + `refs/nerv/checkpoints/*` 커밋 SHA)를 남겨 중단 후 재개 시 중복 실행하지 않습니다.
 3. **위상 순서 통합 (`Integration Cell`, 다중 저장소 `Polyrepo` 지원) 및 재검증**: 개별 에이전트는 원본 저장소 브랜치에 직접 병합할 권한이 없습니다. 모든 태스크가 `Gate`를 통과하면 코디네이터의 **`Integrator` 서비스**가 저장소(`repo_id`)별 대상 브랜치 최신 HEAD로부터 별도의 **`Integration Cell` 워크트리**를 생성하고, `Pact` DAG의 위상 정렬 순서대로 각 `Cell`의 검증된 커밋을 병합(`--no-ff`)합니다.
-4. **병합 후 전체 재검증 및 다중 저장소 2단계 원자적 전진·롤백 보장**: 두 서비스/모듈 패치가 합쳐진 `Integration Cell` 위에서 모든 태스크의 `verify_cmds`를 **다시 한 번 실행**합니다. 충돌이나 통합 테스트 실패가 나면 원본 브랜치는 1바이트도 바뀌지 않은 채 `Integrating → CellRunning`으로 되돌아갑니다. 다중 저장소(`Polyrepo`) 통합에서는 1단계(`CheckFastForwardForRepo`)로 대상 저장소 전체의 fast-forward 가능 여부와 깨끗한 작업 트리를 먼저 확인한 뒤에만 2단계 브랜치 전진을 수행하고, 중간 저장소 갱신 실패 시 이미 전진한 저장소들을 1단계 기준점 SHA로 보상 복원(`ResetBranchForRepo`)합니다. 사후 장애 시에는 저장소별 통합 머지 커밋(`merge_commits_by_repo`)을 역순으로 `git revert -m 1 <merge_sha>`하여 되돌립니다.
+4. **병합 후 전체 재검증 및 다중 저장소 2단계 원자적 전진/롤백 보장**: 두 서비스/모듈 패치가 합쳐진 `Integration Cell` 위에서 모든 태스크의 `verify_cmds`를 **다시 한 번 실행**합니다. 충돌이나 통합 테스트 실패가 나면 원본 브랜치는 1바이트도 바뀌지 않은 채 `Integrating → CellRunning`으로 되돌아갑니다. 다중 저장소(`Polyrepo`) 통합에서는 1단계(`CheckFastForwardForRepo`)로 대상 저장소 전체의 fast-forward 가능 여부와 깨끗한 작업 트리를 먼저 확인한 뒤에만 2단계 브랜치 전진을 수행하고, 중간 저장소 갱신 실패 시 이미 전진한 저장소들을 1단계 기준점 SHA로 보상 복원(`ResetBranchForRepo`)합니다. 사후 장애 시에는 저장소별 통합 머지 커밋(`merge_commits_by_repo`)을 역순으로 `git revert -m 1 <merge_sha>`하여 되돌립니다.
 
-### 4.3 승인 대상 해시 고정 · 단일 소비 CAS · 중단 후 재개 설계
+### 4.3 승인 대상 해시 고정, 단일 소비 CAS, 중단 후 재개 설계
 
 1. **승인 대상 고정과 순서 불변식**:
-   - `RequestPactRatification`은 요청 당시 `pact_id`(`ref_id`)와 정본 SHA-256(`target_sha256`)을 결정 카드에 함께 기록하며, `RatifyPactWithDecision`은 입력 `Pact`의 ID·해시가 승인 당시 값과 정확히 일치할 때만 `pact.ratified`를 기록합니다(`ErrPactIntegrityMismatch`).
-   - `ApproveDeclassification`은 `secure` 원장에 반출 영수증을 남기거나 `open` 허브에 `.public` 파생본을 등재하기 **전에** 케이스의 미결 `declassify` 결정을 먼저 검증·해소해, 잘못된 결정 ID나 재사용 시도로 공개 허브가 오염되는 경로를 원천 차단합니다.
+   - `RequestPactRatification`은 요청 당시 `pact_id`(`ref_id`)와 정본 SHA-256(`target_sha256`)을 결정 카드에 함께 기록하며, `RatifyPactWithDecision`은 입력 `Pact`의 ID/해시가 승인 당시 값과 정확히 일치할 때만 `pact.ratified`를 기록합니다(`ErrPactIntegrityMismatch`).
+   - `ApproveDeclassification`은 `secure` 원장에 반출 영수증을 남기거나 `open` 허브에 `.public` 파생본을 등재하기 **전에** 케이스의 미결 `declassify` 결정을 먼저 검증/해소해, 잘못된 결정 ID나 재사용 시도로 공개 허브가 오염되는 경로를 원천 차단합니다.
    - 마일스톤 면제(`milestone_waive`)와 운영 배포 승인(`deploy_approve`)은 별도 `DecisionKind`로 분리되며, 한 번 `waived`에 사용된 면제 결정은 해당 마일스톤이 `failed` 등 비면제 상태로 바뀐 뒤에는 영구 폐기(`revoked:`)되어 재사용할 수 없습니다.
 2. **원장 시퀀스 CAS(`AppendGlobalIfSeq`)와 산출물 게시 복구**:
    - `DeployRelease`, `RollbackRelease`, `UpdateReleaseMilestone`은 전역 원장 배타 락(`flock`) 임계구역 안에서 기대 시퀀스 번호를 대조하는 `AppendGlobalIfSeq`(`ErrLedgerSeqConflict`)로 단일 소비를 보장합니다. 동시 배포 요청이 경합하더라도 `release.deployed`는 정확히 1건만 기록됩니다.
    - 원장에 `release.deployed` 또는 `release.rolled_back`이 기록된 직후 허브 산출물 쓰기에서 장애가 발생하면, 동일 명령 재호출이 미게시 상태를 감지해 중복 원장 이벤트 없이 성적표 산출물만 멱등 복구합니다.
 3. **전 내리막 단계 재개 및 명시적 `repo_id` 검증**:
-   - `ExecutePact`는 `crest_review`·`cell_running`뿐 아니라 중단 시점 상태가 `gate_checking`이나 `integrating`인 케이스도 재진입을 허용하며, 이미 관문을 통과한 태스크는 체크포인트(`refs/nerv/checkpoints/<cellID>`)에서 복원합니다.
+   - `ExecutePact`는 `crest_review`, `cell_running`뿐 아니라 중단 시점 상태가 `gate_checking`이나 `integrating`인 케이스도 재진입을 허용하며, 이미 관문을 통과한 태스크는 체크포인트(`refs/nerv/checkpoints/<cellID>`)에서 복원합니다.
    - 태스크나 Seat에 `repo_id`가 지정됐는데 실행 엔진이 단일 저장소 `CellProvider`로만 구성된 경우에는 기본 저장소에 조용히 덮어쓰지 않고 즉시 `ErrRepoProviderRequired`로 실패합니다.
 
 ---
@@ -279,28 +279,28 @@ LLM이 작성한 `Pact` 초안에 `sh -c "..."`나 임의 실행 파일 경로�
 
 | 직군 ID (`Archetype`) | 기본 `Zone` | 기본 `tool_presets` | 게시 허용 허브 네임스페이스 | 기본 산출물 및 내장 검증 규칙 (`Playbook`) |
 |---|---|---|---|---|
-| `backend-dev` | `secure` | `repo-readonly`, `cell-write` | `services/<담당서비스>/**` | 서비스 코드 패치 · `go-test`/`gradle-test`/`cargo-test` · 벤치마크 비교 |
-| `frontend-dev` | `secure` | `repo-readonly`, `cell-write` | `ui/<담당모듈>/**` | UI 구현 · 접근성/레이아웃 검증 · `gradle-test`(`gwt-test` Playwright) |
-| `architect` | `secure` | `repo-readonly`, `cell-write` | `contracts/**`, `specs/**` | OpenAPI / Protobuf 계약 · `buf-breaking` / `oasdiff-breaking` 검증 |
-| `sre-ops` | `secure` | `repo-readonly`, `cell-write` | `ops/**`, `perf/**` | 장애 근본 원인 트레이스 · 재현 스크립트 · SLO 지표 변화 검증 |
-| `qa-release` | `secure` | `repo-readonly`, `cell-write` | `qa/**`, `releases/**` | 릴리즈 테스트 일정 검증 · 스테이징 E2E 증적 · 배포 준비도 성적표 발행 |
-| `product-designer` | `secure` | `repo-readonly`, `cell-write` | `design/**`, `specs/**` | 화면 흐름·컴포넌트 상태 명세 · 카피 글자 수/반응형 제약 정의 |
-| `market-researcher` | `open` | `web-research`, `browser-readonly` | `market/**` | 경쟁사·시장 조사 정형 JSON · `nerv-check-json-schema` + `nerv-check-citations` |
-| `growth-marketer` | `open` | `web-research`, `browser-readonly` | `marketing/**` | 포지셔닝·랜딩 카피·실험 가설 · `nerv-check-json-schema` + `nerv-check-citations` |
-| `security-auditor` | `secure` | `repo-readonly` | `security/**` | 권한·의존성·반출 위험 감사 리포트 · 재현/차단 증적 확인 |
+| `backend-dev` | `secure` | `repo-readonly`, `cell-write` | `services/<담당서비스>/**` | 서비스 코드 패치, `go-test`/`gradle-test`/`cargo-test`, 벤치마크 비교 |
+| `frontend-dev` | `secure` | `repo-readonly`, `cell-write` | `ui/<담당모듈>/**` | UI 구현, 접근성/레이아웃 검증, `gradle-test`(`gwt-test` Playwright) |
+| `architect` | `secure` | `repo-readonly`, `cell-write` | `contracts/**`, `specs/**` | OpenAPI / Protobuf 계약, `buf-breaking` / `oasdiff-breaking` 검증 |
+| `sre-ops` | `secure` | `repo-readonly`, `cell-write` | `ops/**`, `perf/**` | 장애 근본 원인 트레이스, 재현 스크립트, SLO 지표 변화 검증 |
+| `qa-release` | `secure` | `repo-readonly`, `cell-write` | `qa/**`, `releases/**` | 릴리즈 테스트 일정 검증, 스테이징 E2E 증적, 배포 준비도 성적표 발행 |
+| `product-designer` | `secure` | `repo-readonly`, `cell-write` | `design/**`, `specs/**` | 화면 흐름/컴포넌트 상태 명세, 카피 글자 수/반응형 제약 정의 |
+| `market-researcher` | `open` | `web-research`, `browser-readonly` | `market/**` | 경쟁사/시장 조사 정형 JSON, `nerv-check-json-schema` + `nerv-check-citations` |
+| `growth-marketer` | `open` | `web-research`, `browser-readonly` | `marketing/**` | 포지셔닝/랜딩 카피/실험 가설, `nerv-check-json-schema` + `nerv-check-citations` |
+| `security-auditor` | `secure` | `repo-readonly` | `security/**` | 권한/의존성/반출 위험 감사 리포트, 재현/차단 증적 확인 |
 
-### 5.2 리플렉션(단기)과 드림(장기 공고화)의 구체적 예산·강등 규칙
+### 5.2 리플렉션(단기)과 드림(장기 공고화)의 구체적 예산/강등 규칙
 
 ```mermaid
 flowchart LR
     CASE["케이스 종료"] --> REFL["1. 리플렉션 (Reflection)<br/>동일 또는 하위 Zone 출처 사실만 필터링해<br/>맥락(applies_when) 달린 에피소드로 임시 적재"]
     REFL --> BUF[("단기 에피소드 버퍼<br/>(최대 16건)")]
-    BUF -->|"유휴 시간 &<br/>미정리 에피소드 ≥ 5건"| DREAM["2. 드림 (Dream — 수면 공고화)<br/>· ≥2개 케이스 반복 패턴 → 장기 원칙 승격<br/>· 최신 정본과 모순된 구기억 superseded 은퇴<br/>· 10케이스 연속 미인용 일반 원칙 → 아카이브 강등<br/>· 활성 총량 ≤ 4,096 토큰 / 항목당 ≤ 256 토큰 유지"]
+    BUF -->|"유휴 시간 &<br/>미정리 에피소드 ≥ 5건"| DREAM["2. 드림 (Dream — 수면 공고화)<br/>/ ≥2개 케이스 반복 패턴 → 장기 원칙 승격<br/>/ 최신 정본과 모순된 구기억 superseded 은퇴<br/>/ 10케이스 연속 미인용 일반 원칙 → 아카이브 강등<br/>/ 활성 총량 ≤ 4,096 토큰 / 항목당 ≤ 256 토큰 유지"]
     DREAM --> CORE_MEM[("장기 직무 보관함<br/>(Role Dossier)")]
 ```
 
-- **회상 주입 순위와 검증 요약 오염 차단**: 오르막 조사 시작 시 `1순위: 관리자 고정 교정(pinned: true)` → `2순위: 현재 태스크 조건과 applies_when이 매칭되는 장기 원칙(최근 인용순)` → `3순위: 미정리 최신 에피소드` 순으로 `4,096 토큰` 예산 안에서만 주입합니다. 외부(`open`) 또는 오염(`tainted`) 입력을 읽은 태스크의 검증 대의원 자유 산문(`VerifyVerdict.Summary`)은 오염(`tainted: true`)으로 분류되어 `secure` Seat의 `Role Dossier` 적재·승격·`recall_context` 회상에서 원천 배제됩니다.
-- **실증 효과 기반 즉시 강등 및 승인 품질 측정**: 장기 원칙이 3회 이상 인용(`cited_runs ≥ 3`)됐음에도 첫 시도 관문 통과(`clean_first_pass_runs == 0`)로 이어지지 못하면 10케이스 유예를 기다리지 않고 드림 단계에서 즉시 아카이브로 강등합니다. 또한 결정 카드를 3단계 위험 등급(`low`/`medium`/`high`)으로 분류하고 고위험 카드 초단기 승인(`<3초`), 권장안 수용률, 승인 후 롤백·실패율(`ComputeApprovalQuality`)을 원장에서 자동 측정해 고무도장 승인을 경보합니다.
+- **회상 주입 순위와 검증 요약 오염 차단**: 오르막 조사 시작 시 `1순위: 관리자 고정 교정(pinned: true)` → `2순위: 현재 태스크 조건과 applies_when이 매칭되는 장기 원칙(최근 인용순)` → `3순위: 미정리 최신 에피소드` 순으로 `4,096 토큰` 예산 안에서만 주입합니다. 외부(`open`) 또는 오염(`tainted`) 입력을 읽은 태스크의 검증 대의원 자유 산문(`VerifyVerdict.Summary`)은 오염(`tainted: true`)으로 분류되어 `secure` Seat의 `Role Dossier` 적재/승격/`recall_context` 회상에서 원천 배제됩니다.
+- **실증 효과 기반 즉시 강등 및 승인 품질 측정**: 장기 원칙이 3회 이상 인용(`cited_runs ≥ 3`)됐음에도 첫 시도 관문 통과(`clean_first_pass_runs == 0`)로 이어지지 못하면 10케이스 유예를 기다리지 않고 드림 단계에서 즉시 아카이브로 강등합니다. 또한 결정 카드를 3단계 위험 등급(`low`/`medium`/`high`)으로 분류하고 고위험 카드 초단기 승인(`<3초`), 권장안 수용률, 승인 후 롤백/실패율(`ComputeApprovalQuality`)을 원장에서 자동 측정해 고무도장 승인을 경보합니다.
 - **하네스 독립 승계**: `Role Dossier`는 NERV 표준 JSON 원장(`global.jsonl` 투영)이므로 `orders-api` Seat의 실행 대의원을 `codex`에서 `magi`로 바꾸더라도 도메인 지식은 그대로 유지됩니다.
 
 ---
@@ -311,7 +311,7 @@ flowchart LR
 
 | 메서드 | 허용 변이 | 목적 | 4대 하네스별 구체적 실행 규격 (금지 플래그 포함) |
 |---|---|---|---|
-| `Probe(ctx)` | 없음 | 실행 파일·버전·모델·인증·엔드포인트 `Zone` 적합성 확인 | `ValidateSeatBinding` 선검증 후 격리된 일회용 `HOME`/`TMPDIR` 환경에서 버전 응답 확인 (`magi -version` / `--version`, `agy --version`, `claude --version`, `codex --version`) |
+| `Probe(ctx)` | 없음 | 실행 파일/버전/모델/인증/엔드포인트 `Zone` 적합성 확인 | `ValidateSeatBinding` 선검증 후 격리된 일회용 `HOME`/`TMPDIR` 환경에서 버전 응답 확인 (`magi -version` / `--version`, `agy --version`, `claude --version`, `codex --version`) |
 | `Consult(ctx, req)` | **읽기 전용** | 오르막 조사 및 조율 회기 발언 (`.git` 포함 실행 전후 트리 해시 대조 강제) | **Magi**: `magi -p - -output json -profile safe -permission deny`<br/>**Antigravity**: `cwd` 고정 + `agy --print --mode plan --sandbox` *(`--sandbox`는 터미널 제한이므로 쓰기 차단은 `--mode plan` + OS 읽기 전용 샌드박스가 담당)*<br/>**Claude**: `claude -p --restricted --permission-mode plan --permission-prompts none --strict-mcp-config`<br/>**Codex**: `codex exec --json -C <dir> --sandbox read-only --ephemeral` |
 | `Execute(ctx, cell, task)` | **`cell.Path` 한정** | 내리막 격리 `Cell` 구현 및 정형 산출물 생성 | **Magi**: `cell.Path` 내 `magi -daemon -client-owned -profile standard -time-budget <Nm>`<br/>**Antigravity**: `cwd=cell.Path` + `agy --print --mode auto --sandbox --input-format stream-json --output-format stream-json`<br/>**Claude**: `cwd=cell.Path` + `claude -p --permission-mode acceptEdits --permission-prompts none --max-budget-usd <B> --output-format stream-json`<br/>**Codex**: `codex exec --json -C <cell.Path> --sandbox workspace-write --approve-for-me` |
 | `Verify(ctx, vcell, req)` | **`Verify Cell` 내 러너만** | 허용목록 러너 실행 후 작성자와 **다른 모델 계열**로 독립 감사 | 코디네이터가 `Verify Cell`에서 러너를 먼저 돌린 뒤, 대의원을 읽기 전용 + 스키마 강제 모드(`agy --json-schema`, `claude --json-schema`, `codex --output-schema`, `magi` JSON 스키마 프롬프트)로 호출해 `SATISFIED`/`UNSATISFIED` 인용 근거 수집 |
@@ -326,7 +326,7 @@ flowchart LR
 | 구분 | Loop 1: 단일 서비스 내부 개선 (Kaizen) | Loop 2: 다중 서비스 / 계약 경계 변경 |
 |---|---|---|
 | **시작 조건** | 구체적 관측 신호(슬로우 쿼리, 메모리 누수, 커버리지 공백, CVE) | 복수 서비스 연관 기능, API/스키마 변경, 상위 정본 변경(`Stale`), 외부 조사 결합 과제 |
-| **계약 규칙** | 공개 API·이벤트 스키마 바이트/AST **완전 불변** (`buf-breaking`/`oasdiff-breaking` 위반 0건) | 아래 **Expand-and-Contract 3단계** 강제 |
+| **계약 규칙** | 공개 API/이벤트 스키마 바이트/AST **완전 불변** (`buf-breaking`/`oasdiff-breaking` 위반 0건) | 아래 **Expand-and-Contract 3단계** 강제 |
 | **병합 조건** | `Integration Cell` 테스트 통과 + 기준선 대비 목표 지표 실측 개선(미달 시 자동 폐기) | 이종 모델 `Verify` + 통합 스테이징 E2E 통과 후 위상 순서대로 병합 |
 
 ### `Expand-and-Contract` 3단계와 수축(Phase C) 승인 규칙
@@ -337,31 +337,31 @@ flowchart LR
 
 ### 7.1 정량 지표 한정 경쟁 실행 (`Metric-Driven Fan-Out`)
 
-일반 기능 구현 태스크에 복수 에이전트 경쟁 실행(`fan_out > 1`)을 기본 적용하면 쿼터 소모가 정직하게 N배로 늘어나고, 두 후보가 모두 관문을 통과했을 때 관리자가 원문 코드 diff 두 벌을 직접 읽고 골라야 하므로 [UX_DESIGN.md](UX_DESIGN.md)의 ‘원문 로그·코드를 뒤지지 않는 7초 결정’ 원칙을 훼손합니다.
+일반 기능 구현 태스크에 복수 에이전트 경쟁 실행(`fan_out > 1`)을 기본 적용하면 쿼터 소모가 정직하게 N배로 늘어나고, 두 후보가 모두 관문을 통과했을 때 관리자가 원문 코드 diff 두 벌을 직접 읽고 골라야 하므로 [UX_DESIGN.md](UX_DESIGN.md)의 ‘원문 로그/코드를 뒤지지 않는 7초 결정’ 원칙을 훼손합니다.
 - **스키마 강제 및 단일 출처 실측 비교**: `pact.Validate`는 `fan_out > 1`이면서 정량 승자 판정 지표(`winner_metric`, 형식 `[<source>[:<selector>]@]<key>[:min|:max]`, 예: `runner:go-test@p99_ms:min`, `local_output:bench.json@throughput_rps:max`)가 비어 있거나 출처가 잘못된 `Pact`를 즉시 거절합니다(`ErrFanOutRequiresMetric`, `ErrInvalidWinnerMetric`). 출처 생략 시에도 러너 실측값이 하나라도 존재하면 러너 출력을 단일 기준 출처로 고정하며 생산자 자유 출력(`runText`)은 절대 신뢰하지 않습니다.
 - **경쟁 셀 자동 채택 집행기 (`internal/app/automation.go`)**: 서로 다른 대의원 후보들이 각자 독립 작업 `Cell`에서 패치를 만들고 허용목록 러너와 요구된 검증 정족수(`verify_quorum`, `2`인 경우 `2/2` 통과 필수; `1:1` 판정 불일치 시 지표 보유 우위 후보를 선정해 `contest` 고위험 결정 카드로 상정)를 모두 통과하면, 코디네이터가 단일 출처 `winner_metric` 우위 후보를 자동 채택하고 탈락 후보 브랜치는 폐기합니다. 어느 한 후보라도 보호 경로 변조(`ErrProtectedPathTampered`)를 일으키면 전체 경쟁을 즉시 중단합니다.
 
-### 7.2 외부 이슈·PR·CI·문서 커넥터 경계 (`Thin Governance Envelope` & `Reference-Only Snapshot`)
+### 7.2 외부 이슈/PR/CI/문서 커넥터 경계 (`Thin Governance Envelope` & `Reference-Only Snapshot`)
 
-NERV가 Jira·GitHub Issues·Confluence 같은 범용 트래커나 위키의 편집 기능을 자체 원장으로 중복 구현하면 유지보수 범위가 비대해집니다. 반대로 내부 이슈·릴리즈 원장을 통째로 없애고 외부 SaaS API를 유일한 원천으로 삼으면 **① 폐쇄망(`airgapped`) 단일 바이너리 자기완결성이 깨지고, ② 외부 고객 피드백의 전이 오염(`tainted`) 자동 판정과 일회성 배포 승인 CAS(`AppendGlobalIfSeq`)를 강제할 수 없습니다.**
-- **설계 원칙**: 내부 원장의 `Feedback`·`Issue`·`Case`는 본문 편집기나 댓글 스레드를 갖지 않는 **얇은 통제 봉투(`Thin Governance Envelope`: 오염 판정, 연결 `case_id`, 결정 영수증, 마일스톤 관문 상태, `external_ref`·`external_url`·`external_pr_refs[]`·`external_pr_urls[]` 참조 필드)**로만 유지하며, 웹 콘솔(`inbox-ui`, `cases-ui`, `releases-ui`)은 검증된 `https://`/`http://` 외부 자료 링크(`external_links`)를 배지로 표시합니다.
-- **9종 외부 커넥터 · 읽기 전용 CI 검증 · 구역·반출 보안 불변식 (`internal/adapter/connector`, `internal/app/connectors.go`, `internal/app/knowledge_ci.go`)**:
-  1. **지원 프로바이더**: `github`(Issues/PR + GitHub Actions 읽기 전용 CI), `gitlab`(Issues/MR `!N` + GitLab CI 읽기 전용 상태), `confluence`(읽기 전용 런북·ADR 페이지 버전 고정), `jira`, `linear`, `sentry`, `alertmanager`, `slack`, 일반 서명 `webhook` 9종과 로컬 파일시스템 기반 옵시디언 호환 마크다운 Vault(`[vaults.<name>]`)를 지원합니다.
-  2. **후보 커밋(`candidate_sha`) 고정 읽기 전용 CI 조회**: GitHub Actions·GitLab CI 조회(`FetchCommitCIStatus`, `nerv release ci`, 결정 수신함 `deploy_approve` 카드 및 릴리즈 카드)는 브랜치의 최신 성공 실행을 절대 가져오지 않고 **`(저장소, 필수 워크플로, 후보 SHA)` 3중 일치 실행만** 평가하며, 동일 SHA에서 재실행이 진행 중(`in_progress`/`queued`/`running`/`pending`)이면 이전 성공과 구별해 **`running`(재실행 · 진행 중)**으로 표시합니다.
-  3. **읽어온 문서와 승인 지식의 분리 (`authority: "reference_only"`)**: 로컬 옵시디언 Vault 마크다운 첨부(`nerv doc attach -vault ... -file ...`)와 컨플루언스 런북 연결(`nerv doc attach -confluence ... -page ...`)은 출처 구역 권한을 강제한 뒤 열람 당시 버전(`reviewed_version`)·SHA-256 해시(`reviewed_sha256`)·본문 스냅샷을 `doc.referenced`(`authority: "reference_only"`, `external_sourced: true`)로 고정합니다. 승인 전 문서가 편집되면 결정 카드에 **`검토한 버전 12 · 현재 버전 13`** 경고를 표시하되, 이미 내려진 결정의 근거 스냅샷은 사후 편집으로 바뀌지 않으며 미승인 메모가 `Role Dossier` 공식 지침으로 자동 유입되지 않습니다. 종료 케이스 회고 내보내기(`nerv doc export-retro`) 역시 `No-Write-Down` 구역 검사를 거쳐 `<vault>/retrospectives/<CASE-ID>.md`(`authority: "retrospective_draft"`)로만 기록됩니다.
-  4. **인바운드 전 구역 오염 강제**: `zone = "open"`뿐 아니라 `zone = "secure"` 커넥터로 수렴된 외부 이슈·웹훅 텍스트도 항상 `external_sourced: true`(`is_tainted == true`)로 기록해, 외부 입력이 `Extractor Quarantine` 없이 `secure` 쓰기 태스크로 유입되는 경로를 차단합니다.
-  5. **아웃바운드 반출 통제 및 전 구역 SSRF 차단**: `secure` 커넥터의 외부 공개 호스트 상태 전송(`PushGovernanceStatus`)은 기본 차단되며(`ErrSecurePublicPushBlocked`), `hybrid-zones`에서 운영자가 `allow_outbound_push = true`를 명시한 경우에만 허용됩니다(`vpc-private`·`airgapped`에서는 퍼블릭 호스트 전송 원천 금지). 루프백·링크로컬(`169.254.0.0/16`)·미지정 주소(`0.0.0.0`) SSRF 차단과 HTTPS→HTTP 다운그레이드 리다이렉트 거부는 `open`·`secure` 전 구역 커넥터에 동일 적용됩니다.
-  6. **웹훅 2단계 재전송 차단·이슈 재개 동기화·비밀 URL 마스킹**: 서명 검증(`X-Hub-Signature-256`, `X-Slack-Signature` + `X-Slack-Request-Timestamp`, 상수 시간 SHA-256 `X-Gitlab-Token`, `X-Nerv-Signature-256` + `X-Nerv-Timestamp` `±300s`) 후 `<stateRoot>/webhook-deliveries.json`(`flock` 보호)에 `in_flight` 임대를 먼저 잡아 동시 중복 요청을 차단하고, 원장 반영이 성공했을 때만 `committed`로 확정하며 실패 시 임대를 해제해 공급자 재시도가 누락 없이 재개되게 합니다. 또한 외부 종료로 `verified` 처리된 이슈(`externally_verified`)가 다시 열리면 즉시 미해결 상태로 되돌려 릴리즈 준비 관문을 차단합니다. Slack/일반 웹훅의 비밀 토큰이 포함된 URL 경로·쿼리는 `Target()`, HTTP 클라이언트 오류, 웹 응답에서 모두 `RedactedOrigin`으로 마스킹됩니다.
+NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편집 기능을 자체 원장으로 중복 구현하면 유지보수 범위가 비대해집니다. 반대로 내부 이슈/릴리즈 원장을 통째로 없애고 외부 SaaS API를 유일한 원천으로 삼으면 **① 폐쇄망(`airgapped`) 단일 바이너리 자기완결성이 깨지고, ② 외부 고객 피드백의 전이 오염(`tainted`) 자동 판정과 일회성 배포 승인 CAS(`AppendGlobalIfSeq`)를 강제할 수 없습니다.**
+- **설계 원칙**: 내부 원장의 `Feedback`, `Issue`, `Case`는 본문 편집기나 댓글 스레드를 갖지 않는 **얇은 통제 봉투(`Thin Governance Envelope`: 오염 판정, 연결 `case_id`, 결정 영수증, 마일스톤 관문 상태, `external_ref`, `external_url`, `external_pr_refs[]`, `external_pr_urls[]` 참조 필드)**로만 유지하며, 웹 콘솔(`inbox-ui`, `cases-ui`, `releases-ui`)은 검증된 `https://`/`http://` 외부 자료 링크(`external_links`)를 배지로 표시합니다.
+- **11종 외부 커넥터, 읽기 전용 CI/GitOps/카나리 검증, 양방향 문서 발행 및 보안 불변식 (`internal/adapter/connector`, `internal/app/connectors.go`, `internal/app/knowledge_ci.go`)**:
+  1. **지원 프로바이더**: `github`(Issues/PR + GitHub Actions 읽기 전용 CI), `gitlab`(Issues/MR `!N` + GitLab CI 읽기 전용 상태), `argocd`(읽기 전용 GitOps 동기화 및 애플리케이션 헬스 대조), `prometheus`(사전 선언 허용목록 PromQL 기반 읽기 전용 카나리 `Before -> After` 관측), `confluence`(런북/ADR 버전 고정 참조 + 완료 보고서 및 릴리즈 노트 발행), `jira`, `linear`, `sentry`, `alertmanager`, `slack`, 일반 서명 `webhook` 11종과 로컬 파일시스템 기반 옵시디언 호환 마크다운 Vault(`[vaults.<name>]`)를 지원합니다.
+  2. **후보 커밋(`candidate_sha`) 고정 CI/GitOps 및 카나리 조회**: 릴리즈에 CI 커넥터를 고정(`Deployment.Connector`)할 수 있으며, 다중 CI 저장소 환경에서 커넥터가 지정되지 않으면 임의 선택 대신 `ambiguous`(`CI 커넥터 선택 필요`)를 반환합니다. GitHub Actions와 GitLab CI는 **`(저장소, 필수 워크플로, 후보 SHA)` 3중 일치 실행만** 평가하며 재실행 중이면 `running`으로 표시합니다. 배포 후에는 Argo CD(`Synced`/`OutOfSync`, `RevisionMatch`, `Healthy`/`Degraded`)와 Prometheus 카나리 구간(`[deployed_at, deployed_at + window]`, LLM 임의 PromQL 합성 금지)을 대조합니다.
+  3. **승인 당시 문서 버전 불변 보존과 양방향 보고서/릴리즈 노트 발행**: 옵시디언 Vault 첨부와 컨플루언스 런북 연결은 열람 당시 버전(`reviewed_version`)과 SHA-256 해시를 고정하며, 이미 승인된 결정(`resolved == true`)에는 문서를 재첨부할 수 없고(`ErrDecisionAlreadyResolved`) 이후 케이스 차원 첨부는 `post_decision: true`로 분리됩니다. 웹 API는 등록된 Vault 이름만 허용하며 로컬 CLI 임시 경로는 항상 `secure` 구역으로 취급합니다. 종료 케이스 완료 보고서(`nerv doc export-retro`)와 릴리즈 노트(`nerv release publish-doc`)는 대상 Vault/Confluence 구역에 맞춰 비공개 결정을 자동 필터링(`zone.CanFlowDirect`)하고, 사람이 수기 편집한 기존 파일이나 위키 페이지는 덮어쓰지 않고 보존(`PreservedExisting: true`)합니다.
+  4. **인바운드 전 구역 오염 강제**: `zone = "open"`뿐 아니라 `zone = "secure"` 커넥터로 수렴된 외부 이슈/웹훅 텍스트도 항상 `external_sourced: true`(`is_tainted == true`)로 기록해, 외부 입력이 `Extractor Quarantine` 없이 `secure` 쓰기 태스크로 유입되는 경로를 차단합니다.
+  5. **아웃바운드 반출 통제 및 전 구역 SSRF 차단**: `secure` 커넥터의 외부 공개 호스트 상태 전송(`PushGovernanceStatus`)은 기본 차단되며(`ErrSecurePublicPushBlocked`), `hybrid-zones`에서 운영자가 `allow_outbound_push = true`를 명시한 경우에만 허용됩니다(`vpc-private`, `airgapped`에서는 퍼블릭 호스트 전송 원천 금지). 루프백/링크로컬(`169.254.0.0/16`)/미지정 주소(`0.0.0.0`) SSRF 차단과 HTTPS→HTTP 다운그레이드 리다이렉트 거부는 `open`, `secure` 전 구역 커넥터에 동일 적용됩니다.
+  6. **웹훅 2단계 재전송 차단/이슈 재개 동기화/비밀 URL 마스킹**: 서명 검증(`X-Hub-Signature-256`, `X-Slack-Signature` + `X-Slack-Request-Timestamp`, 상수 시간 SHA-256 `X-Gitlab-Token`, `X-Nerv-Signature-256` + `X-Nerv-Timestamp` `±300s`) 후 `<stateRoot>/webhook-deliveries.json`(`flock` 보호)에 `in_flight` 임대를 먼저 잡아 동시 중복 요청을 차단하고, 원장 반영이 성공했을 때만 `committed`로 확정하며 실패 시 임대를 해제해 공급자 재시도가 누락 없이 재개되게 합니다. 또한 외부 종료로 `verified` 처리된 이슈(`externally_verified`)가 다시 열리면 즉시 미해결 상태로 되돌려 릴리즈 준비 관문을 차단합니다. Slack/일반 웹훅의 비밀 토큰이 포함된 URL 경로/쿼리는 `Target()`, HTTP 클라이언트 오류, 웹 응답에서 모두 `RedactedOrigin`으로 마스킹됩니다.
 
 ---
 
 ## 8. 수직 슬라이스 구현 현황 및 후속 과제
 
-보안 구역의 근간인 모델 엔드포인트 검증, 원장 분리, 오염 격리, 검증 러너 허용목록을 v0.1 코어 바닥부터 포함해 수직 슬라이스 순으로 구현·검증했습니다.
+보안 구역의 근간인 모델 엔드포인트 검증, 원장 분리, 오염 격리, 검증 러너 허용목록을 v0.1 코어 바닥부터 포함해 수직 슬라이스 순으로 구현/검증했습니다.
 
 | 단계 | 수직 슬라이스 범위 | 구현 및 검증 상태 |
 |---|---|---|
-| **v0.1 — 보안 바닥 & 코어 관통 슬라이스** | · 구역 분리형 2계층 원장(`ledger/{secure,open}/global.jsonl` + 케이스 원장)<br/>· `EndpointProfile` Zone 검증 + `tainted` 정형 추출 격리(`Extractor Quarantine`) + 반출 게이트<br/>· `verify_cmds` 허용목록 러너 + `Verify Cell` / `Integration Cell` 병합·재검증기 + 단축 CLI | **구현 완료** (`go test -race ./...`, `redteam_zone_bypass_test.go` 구역 우회 0건 검증) |
-| **v0.2 — 9대 표준 직군 & 리플렉션·드림(`Role Dossier`)** | · 4대 네이티브 어댑터(`magi`, `agy`, `claude`, `codex`) 및 모델·프로바이더·하네스 3축 페일오버<br/>· 9종 표준 직군 배치(`SeatProvisioner`, 네임스페이스 게시 권한 적용)<br/>· 구역 규칙이 적용된 `Reflection` + `Dream`(4,096 토큰 예산·미인용/무효 원칙 강등) | **구현 완료** (다중 Seat 독립 숙성, 오염 요약 배제, 고무도장 승인 품질 측정 포함) |
-| **v0.3 — `handbook` 기반 GWT 멀티모듈 웹 콘솔 & Stage 2 몬테카를로 ETA** | · `clients/web/ui`(`nerv-bridge`, `ui-components`, `shell-ui` 외 화면 모듈 6종) + `cmd/nerv-web` Go BFF 단일 WebSocket(`/api/stream`) 서빙<br/>· 다크/라이트 테마, 한·영 언어팩, 외부 트래커 링크 연동, Playwright E2E(`console.cjs`, `demo-smoke.cjs`) 및 몬테카를로 `P50/P85` ETA(`ComputeCalibrated` 포함) | **구현 완료** *(전용 비용 화면 `cost-ui` GWT 모듈과 하위 호환 `/api/events` SSE 제거는 후속 작업)* |
-| **v0.4 — MSA 2-루프 자가개선 · 경쟁 실행 · 외부 커넥터** | · `Stale` 산출물 점검(`nerv hub triage-stale`), Loop 1 자동 채택/폐기 루프, Loop 2 `Expand → Migrate → Contract`(`contract_retire`) 집행기<br/>· 정량 지표 경쟁 실행(`fan_out` + `winner_metric`) 및 8종 외부 트래커·인시던트 커넥터 | **구현 완료** *(상시 백그라운드 폴링 데몬 스케줄러는 후속 확장 영역)* |
+| **v0.1 — 보안 바닥 & 코어 관통 슬라이스** |, 구역 분리형 2계층 원장(`ledger/{secure,open}/global.jsonl` + 케이스 원장)<br/>/ `EndpointProfile` Zone 검증 + `tainted` 정형 추출 격리(`Extractor Quarantine`) + 반출 게이트<br/>/ `verify_cmds` 허용목록 러너 + `Verify Cell` / `Integration Cell` 병합/재검증기 + 단축 CLI | **구현 완료** (`go test -race ./...`, `redteam_zone_bypass_test.go` 구역 우회 0건 검증) |
+| **v0.2 — 9대 표준 직군 & 리플렉션/드림(`Role Dossier`)** |, 4대 네이티브 어댑터(`magi`, `agy`, `claude`, `codex`) 및 모델/프로바이더/하네스 3축 페일오버<br/>/ 9종 표준 직군 배치(`SeatProvisioner`, 네임스페이스 게시 권한 적용)<br/>/ 구역 규칙이 적용된 `Reflection` + `Dream`(4,096 토큰 예산/미인용/무효 원칙 강등) | **구현 완료** (다중 Seat 독립 숙성, 오염 요약 배제, 고무도장 승인 품질 측정 포함) |
+| **v0.3 — `handbook` 기반 GWT 멀티모듈 웹 콘솔 & Stage 2 몬테카를로 ETA** | - `clients/web/ui`(`nerv-bridge`, `ui-components`, `shell-ui` 외 화면 모듈 8종: `inbox`, `cases`, `hub`, `seats`, `releases`, `agents`, `cost`, `settings`) + `cmd/nerv-web` Go BFF 단일 WebSocket(`/api/stream`) 서빙 (레거시 `/api/events` SSE 제거)<br/>- 다크/라이트 테마, 한/영 언어팩, 실시간 `Doctor` 진단 및 `nerv.toml` 설정 편집, Playwright E2E(`console.cjs`, `demo-smoke.cjs`) 및 몬테카를로 `P50/P85` ETA | **구현 완료** |
+| **v0.4 — MSA 2-루프 자가개선, 경쟁 실행, 11종 외부 거버넌스 및 상시 스케줄러** | - `Stale` 산출물 점검(`nerv hub triage-stale`), Loop 1 자동 채택/폐기 루프, Loop 2 `Expand → Migrate → Contract`(`contract_retire`) 집행기, 상시 백그라운드 스케줄러(`[scheduler]`: `connector_sync`, `idle_dream`, `stale_triage`)<br/>- 정량 지표 경쟁 실행(`fan_out` + `winner_metric`) 및 11종 외부 트래커/CI/GitOps(Argo CD)/카나리(Prometheus)/문서(Confluence/Obsidian 양방향 발행) 연동 | **구현 완료** |

@@ -33,7 +33,7 @@ async function run() {
     await declassCard.locator('.inquiry-input input').fill('내부 테이블 이름이 완전히 제외됐나요?');
     await declassCard.locator('.inquiry-send').click();
     await declassCard.locator('details.inquiry-collapse summary').click();
-    await declassCard.getByText('에이전트 답변 · 검증 안 됨', {exact: true}).waitFor();
+    await declassCard.getByText('에이전트 답변 - 검증 안 됨', {exact: true}).waitFor();
     await declassCard.locator('.inquiry-turn .inquiry-a').first().waitFor();
 
     const approveBtn = declassCard.getByText('(권장) 공개본 허브 게시 승인', {exact: true});
@@ -45,7 +45,7 @@ async function run() {
     await manager.getByText('공개본을 open 허브에 게시했습니다.').waitFor();
     assert.equal(await manager.locator('#nerv-view md-outlined-card').count(), 2);
 
-    // 메뉴 패널은 메인 화면과 독립적이어야 합니다: 페이지를 끝까지 내려도 세션 종료 버튼이 화면 안에 보여야 합니다.
+    // 메뉴 패널은 메인 화면과 독립적이어야 합니다: 페이지를 끝까지 내려도 설정 및 세션 종료 버튼이 화면 안에 보여야 합니다.
     await manager.setViewportSize({width: 1280, height: 560});
     await manager.evaluate(() => window.scrollTo(0, 0));
     await manager.waitForTimeout(100);
@@ -70,12 +70,14 @@ async function run() {
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
     await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
+    await manager.locator('details.new-case-panel summary').waitFor();
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
     await manager.locator('#nerv-view md-outlined-card').first().waitFor();
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-11'}).locator('h2.card-link-title').click();
     await manager.locator('.depth-crumb').waitFor();
     assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');
     await manager.getByText('증거 확보', {exact: true}).waitFor();
+    await manager.locator('details.attach-doc-panel summary').waitFor();
     await manager.locator('svg.flow-svg.dag-graph .flow-node').first().waitFor();
     { const gs=await manager.evaluate(()=>(()=>{const gs=[...document.querySelectorAll('svg.flow-svg')].map(svg=>({cls:svg.getAttribute('class'),vb:svg.viewBox.baseVal.width,w:Math.round(svg.getBoundingClientRect().width),box:Math.round(svg.parentElement.clientWidth)}));return gs;})());
       assert(gs.some(g=>g.vb<g.box-40),'case dag: need a graph narrower than its panel to test upscaling: '+JSON.stringify(gs));
@@ -83,31 +85,61 @@ async function run() {
     assert.equal(await manager.locator('.task-board .lane').count(), 4);
     assert.match(new URL(manager.url()).pathname, at('/cases/CASE-11'));
 
+    // Closed case CASE-07: verify Confluence & Obsidian completion report publishing!
+    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-07'}).locator('h2.card-link-title').click();
+    await manager.locator('.published-docs-panel').waitFor();
+    await manager.getByText('보고서 발행 (Confluence)', {exact: true}).click();
+    await manager.getByText('컨플루언스 완료 보고서를 발행했습니다', {exact: false}).waitFor();
+
     await manager.locator(`#railNav .dest[href="${base}/hub"]`).click();
     await manager.locator('svg.flow-svg.lineage-graph .flow-edge').first().waitFor();
     assert.equal(await manager.locator('.hub-board .lane').count(), 3);
 
+    // Releases: verify CI + Argo CD GitOps + Prometheus Canary + Release Notes publishing!
     await manager.locator(`#railNav .dest[href="${base}/releases"]`).click();
     await manager.locator('svg.flow-svg.trace-graph .flow-edge').first().waitFor();
     await manager.locator('.ci-status-panel').first().waitFor();
+    await manager.locator('.gitops-panel').first().waitFor();
+    await manager.locator('.canary-panel').first().waitFor();
+    await manager.locator('.published-docs-panel').first().waitFor();
+    await manager.getByText('릴리즈 노트 (Obsidian)', {exact: true}).first().click();
+    await manager.getByText('릴리즈 노트를 발행했습니다', {exact: false}).waitFor();
     assert.equal(await manager.locator('.milestone-board .lane').count(), 4);
     assert.equal(await manager.locator('.release-board .lane').count(), 4);
 
+    // Runtimes & Background Scheduler:
     await manager.locator(`#railNav .dest[href="${base}/agents"]`).click();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
+    await manager.locator('.scheduler-panel').waitFor();
+    await manager.getByText('즉시 실행', {exact: true}).first().click();
+    await manager.getByText('즉시 동기화 완료', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.agent-board .lane').count(), 4);
 
-    // Live simulator over the fake WebSocket: the screen updates without any refresh click.
+    // Cost & Approval Quality screen:
+    await manager.locator(`#railNav .dest[href="${base}/cost"]`).click();
+    await manager.locator('.cost-kpi-panel').waitFor();
+    await manager.getByText('심사 품질 양호', {exact: true}).first().waitFor();
+
+    // Settings & Doctor screen:
+    await manager.locator('#open-settings').click();
+    await manager.locator('.doctor-panel').waitFor();
+    await manager.getByText('정상 통과', {exact: true}).first().waitFor();
+    await manager.locator('#save-settings-btn').click();
+    await manager.getByText('런타임 설정(nerv.toml)을 저장하고 즉시 반영했습니다.').first().waitFor();
+
+    // Return to /agents to verify live simulator over the fake WebSocket:
+    await manager.locator(`#railNav .dest[href="${base}/agents"]`).click();
     assert.equal(await manager.evaluate(() => window.__nerv_stream_status?.getValue().state), 'live');
     const ticked = await manager.evaluate(() => window.__nervDemoTick());
     assert(ticked, 'demo simulator should advance something');
-    await manager.getByText('실시간 연결 · 방금 갱신').waitFor({timeout: 5000});
+    await manager.getByText('실시간 연결 - 방금 갱신').waitFor({timeout: 5000});
     assert.deepEqual(await manager.evaluate(() => performance.getEntriesByType('resource').filter(r => r.name.includes('/api/events')).length), 0);
 
-    await manager.locator('#zone').click().then(()=>manager.locator('#zone md-select-option[value=\"open\"]').click());
+    await manager.locator('#zone').click().then(()=>manager.locator('#zone md-select-option[value="open"]').click());
     await manager.locator(`#railNav .dest[href="${base}/hub"]`).click();
     await manager.getByText('specs/team-plan-features.public @v1').waitFor();
-    for (const slug of ['/seats', '/releases', '/agents']) {
+    for (const slug of ['/seats', '/releases', '/agents', '/cost']) {
       await manager.locator(`#railNav .dest[href="${base}${slug}"]`).click();
       await manager.locator('#nerv-view md-outlined-card, #nerv-view .empty, #nerv-view .flow-panel').first().waitFor();
     }
@@ -125,7 +157,7 @@ async function run() {
     await viewer.locator('#login').waitFor();
 
     assert.deepEqual(errors, []);
-    console.log('PASS · manager inbox, declassify publish, case detail, zone switch, all menus, viewer isolation, mobile, logout');
+    console.log('PASS - demo manager inbox, declassify, new case, case report, gitops/canary/release notes, scheduler, cost, settings/doctor, zone switch, viewer isolation, mobile, logout');
   } finally {
     await browser.close();
   }

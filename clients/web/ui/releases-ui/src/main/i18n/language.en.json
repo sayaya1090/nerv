@@ -21,8 +21,8 @@
   "releases.s020": " gates",
   "releases.s021": "Pending",
   "releases.s022": "Running",
-  "releases.s023": "Passed · waived",
-  "releases.s024": "Failed · blocked",
+  "releases.s023": "Passed & waived",
+  "releases.s024": "Failed & blocked",
   "releases.s025": "In progress",
   "releases.s026": "Passed",
   "releases.s027": "Waived",
@@ -33,10 +33,10 @@
   "releases.s032": "Evidence artifact",
   "releases.s033": "Release train kanban by stage",
   "releases.s034": " items",
-  "releases.s035": "Planning · code freeze",
+  "releases.s035": "Planning & code freeze",
   "releases.s036": "Integration testing",
   "releases.s037": "Ready to deploy",
-  "releases.s038": "Deployed · rolled back",
+  "releases.s038": "Deployed & rolled back",
   "releases.s039": "Deploy readiness",
   "releases.s040": "Verification gates",
   "releases.s041": "Release schedule",
@@ -52,5 +52,7 @@
   "releases.s051": "Integration testing",
   "releases.s052": "Awaiting deploy",
   "releases.s053": "Deployed",
-  "releases.s054": "Rolled back"
+  "releases.s054": "Rolled back",
+  "releases.s055": "Release notes (Obsidian)",
+  "releases.s056": "Release notes (Confluence)"
 }

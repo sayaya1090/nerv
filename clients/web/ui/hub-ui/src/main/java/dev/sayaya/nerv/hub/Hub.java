@@ -61,7 +61,7 @@ public class Hub implements EntryPoint {
             String badge = tainted ? Labels.t("hub.s003", "정제 필요") : (stale ? Labels.t("hub.s004", "재검토") : ("open".equals(zone) ? Labels.t("hub.s005", "공개본") : Labels.t("hub.s006", "정본")));
             String tone = tainted ? "error" : (stale ? "warn" : ("open".equals(zone) ? "active" : "done"));
             String caseId = str(row, "source_case_id");
-            String meta = str(row, "producer_seat") + (caseId.isEmpty() ? "" : " · " + caseId);
+            String meta = str(row, "producer_seat") + (caseId.isEmpty() ? "" : " / " + caseId);
             Runnable onClick = caseId.isEmpty() ? null : () -> Host.go("/cases/" + URL.encodePathSegment(caseId));
             nodes.add(new FlowGraph.Node(key, key, str(row, "title"), meta, badge, tone, -1, onClick));
         }
@@ -92,8 +92,8 @@ public class Hub implements EntryPoint {
         FlowGraph.render(
                 root(),
                 "ARTIFACT LINEAGE GRAPH",
-                Labels.t("hub.s013", "산출물 파생 · 반출 계보 그래프"),
-                Labels.t("hub.s014", "정본 파생(실선) · 비식별 공개 반출(점선)"),
+                Labels.t("hub.s013", "산출물 파생 및 반출 계보 그래프"),
+                Labels.t("hub.s014", "정본 파생(실선) / 비식별 공개 반출(점선)"),
                 "lineage-graph",
                 null,
                 nodes,
@@ -121,12 +121,12 @@ public class Hub implements EntryPoint {
         String[][] filterDefs = new String[][]{
                 {"tainted", Labels.t("hub.s003", "정제 필요")},
                 {"stale", Labels.t("hub.s026", "재검토 필요")},
-                {"clean", Labels.t("hub.s035", "검증 정본 · 공개본")}
+                {"clean", Labels.t("hub.s035", "검증 정본 및 공개본")}
         };
 
-        HTMLElement laneTainted = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("hub.s018", "⚠ 오염 · 정제 대기")), "error", Icons.TRIANGLE_EXCLAMATION_SOLID);
+        HTMLElement laneTainted = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("hub.s018", "⚠ 오염 및 정제 대기")), "error", Icons.TRIANGLE_EXCLAMATION_SOLID);
         HTMLElement laneStale = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("hub.s019", "↻ 재검토 필요 (Stale)")), "warn", Icons.ARROWS_ROTATE);
-        HTMLElement laneClean = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("hub.s020", "✓ 검증 정본 · 공개본")), "done", Icons.CIRCLE_CHECK_SOLID);
+        HTMLElement laneClean = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("hub.s020", "✓ 검증 정본 및 공개본")), "done", Icons.CIRCLE_CHECK_SOLID);
 
         Map<String, HTMLElement> cardByRef = new LinkedHashMap<>();
         List<HTMLElement> allCards = new ArrayList<>();

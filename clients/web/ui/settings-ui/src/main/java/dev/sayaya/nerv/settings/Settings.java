@@ -1,0 +1,524 @@
+package dev.sayaya.nerv.settings;
+
+import com.google.gwt.core.client.EntryPoint;
+import com.google.gwt.json.client.JSONArray;
+import com.google.gwt.json.client.JSONBoolean;
+import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONString;
+import com.google.gwt.json.client.JSONValue;
+import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.Icons;
+import dev.sayaya.nerv.components.Labels;
+import elemental2.dom.DomGlobal;
+import elemental2.dom.HTMLElement;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static dev.sayaya.nerv.components.View.*;
+
+public class Settings implements EntryPoint {
+    private String lastDoctorJson = "";
+    private boolean doctorLoading = false;
+
+    @Override
+    public void onModuleLoad() {
+        Host.register("settings", this::render);
+    }
+
+    private void render(String source, String detail) {
+        JSONObject payload = parse(source);
+        boolean canManage = bool(payload, "can_manage");
+
+        renderDisplayPreferencesPanel(str(payload, "zone"), str(payload, "deployment_tier"));
+
+        if (!canManage) {
+            HTMLElement note = card("VIEWER SESSION", Labels.t("settings.s001", "런타임 설정 및 환경 진단 권한 안내"), Labels.t("settings.s002", "열람 전용"));
+            fieldWithIcon(note, Labels.t("settings.s003", "현재 접속 구역"), str(payload, "zone"), Icons.GLOBE);
+            fieldWithIcon(note, Labels.t("settings.s004", "배포 보안 등급"), str(payload, "deployment_tier"), Icons.LOCK);
+            add(note, "p", Labels.t("settings.s005", "언어 및 테마 설정은 모든 세션에서 즉시 변경할 수 있습니다. nerv.toml 런타임 구성 편집과 시스템 환경 진단(Doctor)은 관리자(secure) 토큰 세션에서만 허용됩니다."));
+            return;
+        }
+
+        renderDoctorPanel();
+        renderRuntimeConfigEditor(payload);
+    }
+
+    private void renderDisplayPreferencesPanel(String zone, String tier) {
+        HTMLElement panel = add(root(), "section", "");
+        panel.className = "flow-panel prefs-panel";
+        HTMLElement head = add(panel, "header", "");
+        head.className = "panel-head";
+        HTMLElement titles = add(head, "div", "");
+        add(titles, "p", "DISPLAY PREFERENCES").className = "eyebrow";
+        add(titles, "h3", Labels.t("settings.s006", "화면 표시 언어 및 관제실 테마"));
+        add(head, "span", Labels.t("settings.s007", "브라우저에 자동 저장되며 상단 툴바는 보안 구역 전환에만 집중합니다")).className = "panel-sub";
+
+        HTMLElement grid = add(panel, "div", "");
+        grid.className = "prefs-controls-row";
+
+        HTMLElement langSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        langSelect.id = "lang";
+        langSelect.className = "lang-select";
+        langSelect.setAttribute("label", Labels.t("settings.s008", "표시 언어"));
+        Icons.slot(langSelect, "leading-icon", Icons.GLOBE);
+        String curLang = Host.getLang();
+        appendOption(langSelect, "ko", "한국어", !"en".equals(curLang));
+        appendOption(langSelect, "en", "English", "en".equals(curLang));
+        langSelect.addEventListener("change", evt -> Host.setLang(fieldValue(langSelect)));
+        grid.appendChild(langSelect);
+
+        HTMLElement themeWrap = add(grid, "div", "");
+        themeWrap.className = "theme-control-box";
+        HTMLElement themeBtn = (HTMLElement) DomGlobal.document.createElement("md-icon-button");
+        themeBtn.id = "theme";
+        themeBtn.className = "theme-toggle";
+        themeBtn.setAttribute("type", "button");
+        HTMLElement themeTip = (HTMLElement) DomGlobal.document.createElement("md-tooltip");
+        themeTip.id = "theme-tip";
+        themeTip.setAttribute("for", "theme");
+        themeTip.setAttribute("variant", "plain");
+        themeTip.setAttribute("position", "bottom");
+        HTMLElement themeDesc = add(themeWrap, "span", "");
+        themeDesc.className = "theme-mode-label";
+        Runnable updateThemeDesc = () -> {
+            boolean dark = "dark".equals(Host.getTheme());
+            themeDesc.textContent = dark
+                    ? Labels.t("settings.s009", "현재 테마: 다크 관제실 팔레트")
+                    : Labels.t("settings.s010", "현재 테마: 라이트 슬레이트 팔레트");
+        };
+        updateThemeDesc.run();
+        themeBtn.addEventListener("click", evt -> {
+            Host.toggleTheme();
+            updateThemeDesc.run();
+        });
+        themeWrap.insertBefore(themeTip, themeDesc);
+        themeWrap.insertBefore(themeBtn, themeTip);
+
+        HTMLElement scopeBox = add(grid, "div", "");
+        scopeBox.className = "inbox-summary-cell";
+        HTMLElement scopeLbl = add(scopeBox, "span", "");
+        Icons.inline(scopeLbl, Icons.SHIELD_CHECK);
+        scopeLbl.appendChild(DomGlobal.document.createTextNode(Labels.t("settings.s011", "활성 보안 구역 / 등급")));
+        add(scopeBox, "strong", (zone.isEmpty() ? Host.currentZone() : zone) + (tier.isEmpty() ? "" : " (" + tier + ")"));
+
+        Host.syncPreferenceControls();
+    }
+
+    private void renderDoctorPanel() {
+        HTMLElement panel = add(root(), "section", "");
+        panel.className = "flow-panel doctor-panel";
+        HTMLElement head = add(panel, "header", "");
+        head.className = "panel-head";
+        HTMLElement titles = add(head, "div", "");
+        add(titles, "p", "SYSTEM DOCTOR").className = "eyebrow";
+        add(titles, "h3", Labels.t("settings.s012", "시스템 환경 진단 (nerv doctor)"));
+
+        HTMLElement body = add(panel, "div", "");
+        body.className = "doctor-body";
+
+        Runnable runProbe = () -> {
+            if (doctorLoading) return;
+            doctorLoading = true;
+            body.textContent = "";
+            add(body, "p", Labels.t("settings.s013", "커널 샌드박스, CLI 하네스 4종, Vault, 커넥터 상태를 점검하는 중…"));
+            Host.runDoctor(jsonStr -> {
+                doctorLoading = false;
+                lastDoctorJson = jsonStr == null ? "" : jsonStr;
+                populateDoctorBody(body, lastDoctorJson);
+            });
+        };
+
+        HTMLElement runBtn = actionWithIcon(head, Labels.t("settings.s014", "진단 실행"), runProbe, false, Icons.ARROWS_ROTATE, false);
+        runBtn.id = "run-doctor-btn";
+
+        if (lastDoctorJson.isEmpty()) {
+            runProbe.run();
+        } else {
+            populateDoctorBody(body, lastDoctorJson);
+        }
+    }
+
+    private void populateDoctorBody(HTMLElement body, String jsonStr) {
+        body.textContent = "";
+        if (jsonStr == null || jsonStr.isEmpty() || "{}".equals(jsonStr)) {
+            add(body, "p", Labels.t("settings.s015", "진단 결과가 아직 없습니다. 상단의 진단 실행 버튼을 누르세요."));
+            return;
+        }
+        JSONObject rep = parse(jsonStr);
+        if (rep == null) return;
+
+        boolean overall = bool(rep, "overall_passed");
+        boolean tierPassed = bool(rep, "tier_passed");
+        JSONObject sb = obj(rep, "sandbox");
+        boolean sbPassed = sb != null && bool(sb, "passed");
+
+        HTMLElement strip = add(body, "div", "");
+        strip.className = "inbox-summary-grid kpi-strip";
+        doctorSummaryCell(strip, Labels.t("settings.s016", "종합 판정"),
+                overall ? Labels.t("settings.s017", "정상 통과") : Labels.t("settings.s018", "점검 필요"),
+                overall ? Icons.CIRCLE_CHECK_SOLID : Icons.TRIANGLE_EXCLAMATION_SOLID);
+        doctorSummaryCell(strip, Labels.t("settings.s004", "배포 보안 등급"),
+                str(rep, "deployment_tier") + " (" + str(rep, "tier_mode") + " / " + (tierPassed ? "OK" : "FAIL") + ")",
+                tierPassed ? Icons.SHIELD_CHECK_SOLID : Icons.TRIANGLE_EXCLAMATION_SOLID);
+        if (sb != null) {
+            doctorSummaryCell(strip, Labels.t("settings.s019", "OS 커널 샌드박스"),
+                    str(sb, "tool") + " — " + str(sb, "detail"),
+                    sbPassed ? Icons.LOCK : Icons.TRIANGLE_EXCLAMATION_SOLID);
+        }
+
+        for (JSONValue vv : values(rep, "tier_violations")) {
+            if (vv.isString() != null) {
+                HTMLElement warn = add(body, "div", "");
+                warn.className = "doc-drift-alert";
+                Icons.inline(warn, Icons.TRIANGLE_EXCLAMATION_SOLID);
+                warn.appendChild(DomGlobal.document.createTextNode(vv.isString().stringValue()));
+            }
+        }
+
+        List<JSONValue> dels = values(rep, "delegates");
+        if (!dels.isEmpty()) {
+            HTMLElement grid = add(body, "div", "");
+            grid.className = "scheduler-grid";
+            for (JSONValue dv : dels) {
+                JSONObject d = dv.isObject();
+                if (d == null) continue;
+                boolean healthy = bool(d, "healthy");
+                HTMLElement c = subCardIn(grid, str(d, "model_family"), str(d, "delegate"),
+                        healthy ? Labels.t("settings.s020", "감지됨") : Labels.t("settings.s021", "미감지"),
+                        healthy ? "done" : "neutral");
+                field(c, Labels.t("settings.s022", "버전 / 상태"), str(d, "version"));
+            }
+        }
+
+        List<JSONValue> vaults = values(rep, "vaults");
+        List<JSONValue> conns = values(rep, "connectors");
+        if (!vaults.isEmpty() || !conns.isEmpty()) {
+            HTMLElement subGrid = add(body, "div", "");
+            subGrid.className = "scheduler-grid";
+            for (JSONValue v : vaults) {
+                JSONObject vo = v.isObject();
+                if (vo == null) continue;
+                boolean acc = bool(vo, "accessible");
+                HTMLElement c = subCardIn(subGrid, "Obsidian / " + str(vo, "zone"), str(vo, "name"),
+                        acc ? "OK" : "ERROR", acc ? "done" : "error");
+                field(c, Labels.t("settings.s022", "버전 / 상태"), str(vo, "detail"));
+            }
+            for (JSONValue cv : conns) {
+                JSONObject co = cv.isObject();
+                if (co == null) continue;
+                HTMLElement c = subCardIn(subGrid, str(co, "provider") + " / " + str(co, "zone"), str(co, "name"), "CONFIGURED", "active");
+                field(c, Labels.t("settings.s023", "대상"), str(co, "target"));
+            }
+        }
+    }
+
+    private void renderRuntimeConfigEditor(JSONObject payload) {
+        String persistedTier = str(payload, "persisted_tier");
+        String currentTier = str(payload, "deployment_tier");
+        if (currentTier.isEmpty()) currentTier = persistedTier.isEmpty() ? "hybrid-zones" : persistedTier;
+
+        List<JSONObject> endpoints = cloneList(values(payload, "endpoints"));
+        List<JSONObject> vaults = cloneList(values(payload, "vaults"));
+        List<JSONObject> integrations = cloneList(values(payload, "integrations"));
+        JSONObject sched = obj(payload, "scheduler");
+
+        HTMLElement panel = add(root(), "section", "");
+        panel.className = "flow-panel settings-editor-panel";
+        HTMLElement head = add(panel, "header", "");
+        head.className = "panel-head";
+        HTMLElement titles = add(head, "div", "");
+        add(titles, "p", "RUNTIME CONFIGURATION").className = "eyebrow";
+        add(titles, "h3", Labels.t("settings.s024", "런타임 구성 편집기 (nerv.toml)"));
+        String cfgFile = str(payload, "config_path");
+        add(head, "span", (cfgFile.isEmpty() ? "nerv.toml" : cfgFile) + Labels.t("settings.s025", " — 저장 즉시 커넥터 및 스케줄러에 무중단 반영")).className = "panel-sub";
+
+        // 1. Tier & Scheduler Form Grid
+        HTMLElement coreGrid = add(panel, "div", "");
+        coreGrid.className = "form-grid";
+
+        HTMLElement tierSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        tierSelect.id = "cfg-tier";
+        tierSelect.setAttribute("label", Labels.t("settings.s004", "배포 보안 등급"));
+        Icons.slot(tierSelect, "leading-icon", Icons.SHIELD_CHECK_SOLID);
+        int minRank = tierRank(persistedTier);
+        for (String[] td : new String[][]{
+                {"hybrid-zones", "hybrid-zones (사내 secure + 공개 open)"},
+                {"vpc-private", "vpc-private (사내 전용 / open 금지)"},
+                {"airgapped", "airgapped (완전 폐쇄망 / 외부 연동 금지)"}
+        }) {
+            HTMLElement opt = appendOption(tierSelect, td[0], td[1], td[0].equals(currentTier));
+            if (tierRank(td[0]) < minRank) opt.setAttribute("disabled", "");
+        }
+        coreGrid.appendChild(tierSelect);
+
+        HTMLElement schedEnabled = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        schedEnabled.id = "cfg-sched-enabled";
+        schedEnabled.setAttribute("label", Labels.t("settings.s026", "백그라운드 스케줄러"));
+        Icons.slot(schedEnabled, "leading-icon", Icons.CLOCK);
+        boolean isSchedOn = sched != null && bool(sched, "enabled");
+        appendOption(schedEnabled, "true", Labels.t("settings.s027", "활성 (주기적 자동 실행)"), isSchedOn);
+        appendOption(schedEnabled, "false", Labels.t("settings.s028", "비활성 (수동 실행만)"), !isSchedOn);
+        coreGrid.appendChild(schedEnabled);
+
+        HTMLElement syncInput = inputField(coreGrid, "cfg-sched-sync", Labels.t("settings.s029", "동기화 주기 (sync_interval)"),
+                sched == null || str(sched, "sync_interval").isEmpty() ? "5m" : str(sched, "sync_interval"), "5m", Icons.ARROWS_ROTATE);
+        HTMLElement dreamInput = inputField(coreGrid, "cfg-sched-dream", Labels.t("settings.s030", "기억 공고화 주기 (dream_interval)"),
+                sched == null || str(sched, "dream_interval").isEmpty() ? "15m" : str(sched, "dream_interval"), "15m", Icons.LIGHTBULB);
+        HTMLElement staleInput = inputField(coreGrid, "cfg-sched-stale", Labels.t("settings.s031", "Stale 점검 주기 (stale_interval)"),
+                sched == null || str(sched, "stale_interval").isEmpty() ? "30m" : str(sched, "stale_interval"), "30m", Icons.CLOCK);
+
+        divider(panel);
+
+        // 2. Obsidian Vaults Section
+        add(panel, "h3", Labels.t("settings.s032", "옵시디언 및 로컬 마크다운 Vault 목록")).className = "settings-subhead";
+        HTMLElement vaultListEl = add(panel, "div", "");
+        vaultListEl.className = "settings-item-list";
+        Runnable[] redrawVaults = new Runnable[1];
+        redrawVaults[0] = () -> {
+            vaultListEl.textContent = "";
+            if (vaults.isEmpty()) {
+                add(vaultListEl, "p", Labels.t("settings.s033", "등록된 Vault가 없습니다.")).className = "lane-empty";
+                return;
+            }
+            for (int i = 0; i < vaults.size(); i++) {
+                final int idx = i;
+                JSONObject v = vaults.get(i);
+                HTMLElement row = add(vaultListEl, "div", "");
+                row.className = "ci-check-row settings-list-row";
+                HTMLElement left = add(row, "div", "");
+                left.className = "ci-check-main";
+                Icons.inline(left, Icons.FILE_LINES);
+                add(left, "strong", str(v, "name"));
+                add(left, "small", str(v, "zone")).setAttribute("data-tone", "secure".equals(str(v, "zone")) ? "done" : "active");
+                add(left, "code", str(v, "path"));
+                HTMLElement right = add(row, "div", "");
+                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
+                    vaults.remove(idx);
+                    redrawVaults[0].run();
+                }, Icons.TRASH_CAN);
+            }
+        };
+        redrawVaults[0].run();
+
+        HTMLElement addVaultGrid = add(panel, "div", "");
+        addVaultGrid.className = "form-grid settings-add-grid";
+        HTMLElement vName = inputField(addVaultGrid, "add-vault-name", Labels.t("settings.s035", "Vault 이름"), "", "team-vault", Icons.BOX_ARCHIVE);
+        HTMLElement vZone = zoneSelectField(addVaultGrid, "add-vault-zone", Labels.t("settings.s036", "구역"), "secure");
+        HTMLElement vPath = inputField(addVaultGrid, "add-vault-path", Labels.t("settings.s037", "로컬 디렉터리 경로"), "", "/var/lib/nerv/vault", Icons.FOLDER_OPEN);
+        actionWithIcon(addVaultGrid, Labels.t("settings.s038", "Vault 추가"), () -> {
+            String nm = fieldValue(vName).trim();
+            String pt = fieldValue(vPath).trim();
+            if (nm.isEmpty() || pt.isEmpty()) return;
+            JSONObject nv = new JSONObject();
+            nv.put("name", new JSONString(nm));
+            nv.put("zone", new JSONString(fieldValue(vZone)));
+            nv.put("path", new JSONString(pt));
+            upsertByName(vaults, nm, nv);
+            setFieldValue(vName, "");
+            setFieldValue(vPath, "");
+            redrawVaults[0].run();
+        }, false, Icons.PLUS, false).id = "add-vault-btn";
+
+        divider(panel);
+
+        // 3. External Integrations Section (GitHub, GitLab, Confluence, Argo CD, Prometheus, Jira, Slack...)
+        add(panel, "h3", Labels.t("settings.s039", "외부 연동 커넥터 (CI / GitOps / 카나리 / 문서 / 이슈)")).className = "settings-subhead";
+        HTMLElement intListEl = add(panel, "div", "");
+        intListEl.className = "settings-item-list";
+        Runnable[] redrawInts = new Runnable[1];
+        redrawInts[0] = () -> {
+            intListEl.textContent = "";
+            if (integrations.isEmpty()) {
+                add(intListEl, "p", Labels.t("settings.s040", "등록된 외부 연동 커넥터가 없습니다.")).className = "lane-empty";
+                return;
+            }
+            for (int i = 0; i < integrations.size(); i++) {
+                final int idx = i;
+                JSONObject it = integrations.get(i);
+                String prov = str(it, "provider");
+                String target = !str(it, "repo").isEmpty() ? str(it, "repo")
+                        : (!str(it, "project").isEmpty() ? str(it, "project")
+                        : (!str(it, "app").isEmpty() ? str(it, "app") : str(it, "api_base_url")));
+                HTMLElement row = add(intListEl, "div", "");
+                row.className = "ci-check-row settings-list-row";
+                HTMLElement left = add(row, "div", "");
+                left.className = "ci-check-main";
+                Icons.inline(left, Icons.forProvider(prov));
+                add(left, "strong", str(it, "name"));
+                add(left, "small", prov + " / " + str(it, "zone")).setAttribute("data-tone", "active");
+                if (!target.isEmpty()) add(left, "code", target);
+                HTMLElement right = add(row, "div", "");
+                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
+                    integrations.remove(idx);
+                    redrawInts[0].run();
+                }, Icons.TRASH_CAN);
+            }
+        };
+        redrawInts[0].run();
+
+        HTMLElement addIntGrid = add(panel, "div", "");
+        addIntGrid.className = "form-grid settings-add-grid";
+        HTMLElement iName = inputField(addIntGrid, "add-int-name", Labels.t("settings.s041", "커넥터 이름"), "", "ops-wiki", Icons.CODE_BRANCH);
+        HTMLElement iProv = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        iProv.id = "add-int-provider";
+        iProv.setAttribute("label", Labels.t("settings.s042", "공급자 (provider)"));
+        Icons.slot(iProv, "leading-icon", Icons.EXTERNAL_LINK);
+        for (String p : new String[]{"github", "gitlab", "confluence", "argocd", "prometheus", "jira", "linear", "slack", "sentry", "alertmanager"}) {
+            appendOption(iProv, p, p, "github".equals(p));
+        }
+        addIntGrid.appendChild(iProv);
+        HTMLElement iZone = zoneSelectField(addIntGrid, "add-int-zone", Labels.t("settings.s036", "구역"), "secure");
+        HTMLElement iUrl = inputField(addIntGrid, "add-int-url", Labels.t("settings.s043", "API 주소 (api_base_url)"), "", "https://wiki.corp.internal", Icons.GLOBE);
+        HTMLElement iTarget = inputField(addIntGrid, "add-int-target", Labels.t("settings.s044", "저장소 / 스페이스 / 앱"), "", "acme/orders-service 또는 OPS", Icons.FOLDER_OPEN);
+        HTMLElement iAuth = inputField(addIntGrid, "add-int-auth", Labels.t("settings.s045", "인증 환경변수 (auth_env)"), "", "GITHUB_TOKEN", Icons.KEY);
+        actionWithIcon(addIntGrid, Labels.t("settings.s046", "커넥터 추가"), () -> {
+            String nm = fieldValue(iName).trim();
+            if (nm.isEmpty()) return;
+            String prov = fieldValue(iProv);
+            String tgt = fieldValue(iTarget).trim();
+            JSONObject ni = new JSONObject();
+            ni.put("name", new JSONString(nm));
+            ni.put("provider", new JSONString(prov));
+            ni.put("zone", new JSONString(fieldValue(iZone)));
+            ni.put("sync_mode", new JSONString("envelope_only"));
+            if (!fieldValue(iUrl).trim().isEmpty()) ni.put("api_base_url", new JSONString(fieldValue(iUrl).trim()));
+            if (!fieldValue(iAuth).trim().isEmpty()) ni.put("auth_env", new JSONString(fieldValue(iAuth).trim()));
+            if ("github".equals(prov) || "gitlab".equals(prov)) ni.put("repo", new JSONString(tgt));
+            else if ("argocd".equals(prov)) ni.put("app", new JSONString(tgt));
+            else if (!tgt.isEmpty()) ni.put("project", new JSONString(tgt));
+            upsertByName(integrations, nm, ni);
+            setFieldValue(iName, "");
+            setFieldValue(iTarget, "");
+            redrawInts[0].run();
+        }, false, Icons.PLUS, false).id = "add-int-btn";
+
+        divider(panel);
+
+        // 4. Model Endpoints Section
+        add(panel, "h3", Labels.t("settings.s047", "모델 엔드포인트 프로필")).className = "settings-subhead";
+        HTMLElement epListEl = add(panel, "div", "");
+        epListEl.className = "settings-item-list";
+        Runnable[] redrawEps = new Runnable[1];
+        redrawEps[0] = () -> {
+            epListEl.textContent = "";
+            if (endpoints.isEmpty()) {
+                add(epListEl, "p", Labels.t("settings.s048", "등록된 엔드포인트 프로필이 없습니다.")).className = "lane-empty";
+                return;
+            }
+            for (int i = 0; i < endpoints.size(); i++) {
+                final int idx = i;
+                JSONObject ep = endpoints.get(i);
+                HTMLElement row = add(epListEl, "div", "");
+                row.className = "ci-check-row settings-list-row";
+                HTMLElement left = add(row, "div", "");
+                left.className = "ci-check-main";
+                Icons.inline(left, Icons.SERVER);
+                add(left, "strong", str(ep, "name"));
+                add(left, "small", str(ep, "kind")).setAttribute("data-tone", "done");
+                if (!str(ep, "base_url").isEmpty()) add(left, "code", str(ep, "base_url"));
+                HTMLElement right = add(row, "div", "");
+                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
+                    endpoints.remove(idx);
+                    redrawEps[0].run();
+                }, Icons.TRASH_CAN);
+            }
+        };
+        redrawEps[0].run();
+
+        HTMLElement saveActions = add(panel, "div", "");
+        saveActions.className = "form-actions";
+        HTMLElement saveBtn = actionWithIcon(saveActions, Labels.t("settings.s049", "설정 저장 및 즉시 반영"), () -> {
+            JSONObject out = new JSONObject();
+            out.put("deployment_tier", new JSONString(fieldValue(tierSelect)));
+            JSONObject schedOut = new JSONObject();
+            schedOut.put("enabled", JSONBoolean.getInstance("true".equals(fieldValue(schedEnabled))));
+            schedOut.put("sync_interval", new JSONString(fieldValue(syncInput).trim()));
+            schedOut.put("dream_interval", new JSONString(fieldValue(dreamInput).trim()));
+            schedOut.put("stale_interval", new JSONString(fieldValue(staleInput).trim()));
+            schedOut.put("open_stale_cases", JSONBoolean.getInstance(sched != null && bool(sched, "open_stale_cases")));
+            out.put("scheduler", schedOut);
+            out.put("vaults", toJsonArray(vaults));
+            out.put("integrations", toJsonArray(integrations));
+            out.put("endpoints", toJsonArray(endpoints));
+            Host.saveSettings(out.toString());
+        }, true, Icons.CHECK, false);
+        saveBtn.id = "save-settings-btn";
+    }
+
+    private static void doctorSummaryCell(HTMLElement grid, String label, String value, Icons.Icon icon) {
+        HTMLElement cell = add(grid, "div", "");
+        cell.className = "inbox-summary-cell";
+        HTMLElement lbl = add(cell, "span", "");
+        if (icon != null) Icons.inline(lbl, icon);
+        lbl.appendChild(DomGlobal.document.createTextNode(label));
+        add(cell, "strong", value);
+    }
+
+    private static HTMLElement inputField(HTMLElement parent, String id, String label, String val, String placeholder, Icons.Icon icon) {
+        HTMLElement tf = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        tf.id = id;
+        tf.setAttribute("label", label);
+        tf.setAttribute("aria-label", label);
+        tf.setAttribute("placeholder", placeholder);
+        if (icon != null) Icons.slot(tf, "leading-icon", icon);
+        if (val != null && !val.isEmpty()) setFieldValue(tf, val);
+        parent.appendChild(tf);
+        return tf;
+    }
+
+    private static HTMLElement zoneSelectField(HTMLElement parent, String id, String label, String defVal) {
+        HTMLElement sel = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        sel.id = id;
+        sel.setAttribute("label", label);
+        Icons.slot(sel, "leading-icon", Icons.LOCK);
+        appendOption(sel, "secure", "secure", "secure".equals(defVal));
+        appendOption(sel, "open", "open", "open".equals(defVal));
+        parent.appendChild(sel);
+        return sel;
+    }
+
+    private static HTMLElement appendOption(HTMLElement select, String val, String headline, boolean selected) {
+        HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+        opt.setAttribute("value", val);
+        if (selected) opt.setAttribute("selected", "");
+        add(opt, "div", headline).setAttribute("slot", "headline");
+        select.appendChild(opt);
+        return opt;
+    }
+
+    private static List<JSONObject> cloneList(List<JSONValue> vals) {
+        List<JSONObject> out = new ArrayList<>();
+        for (JSONValue v : vals) {
+            if (v != null && v.isObject() != null) out.add(v.isObject());
+        }
+        return out;
+    }
+
+    private static void upsertByName(List<JSONObject> list, String name, JSONObject next) {
+        for (int i = 0; i < list.size(); i++) {
+            if (name.equals(str(list.get(i), "name"))) {
+                JSONObject prev = list.get(i);
+                if (prev.get("metrics") != null && next.get("metrics") == null) {
+                    next.put("metrics", prev.get("metrics"));
+                }
+                list.set(i, next);
+                return;
+            }
+        }
+        list.add(next);
+    }
+
+    private static JSONArray toJsonArray(List<JSONObject> list) {
+        JSONArray arr = new JSONArray();
+        for (int i = 0; i < list.size(); i++) arr.set(i, list.get(i));
+        return arr;
+    }
+
+    private static int tierRank(String tier) {
+        if ("airgapped".equals(tier)) return 3;
+        if ("vpc-private".equals(tier)) return 2;
+        if ("hybrid-zones".equals(tier)) return 1;
+        return 0;
+    }
+}

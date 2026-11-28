@@ -62,7 +62,7 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 		IncludedCases: []string{"CASE-11", "CASE-18"},
 		IncludedIssue: []string{"ISS-42"},
 		TestSchedule: []delivery.TestMilestone{
-			{MilestoneID: "unit_regression", Title: "전체 단위·경합 회귀 테스트", OwnerSeat: "billing-api", PlannedDate: "2026-12-01", Status: delivery.MilestonePassed, ArtifactURI: "qa/unit-report@v1"},
+			{MilestoneID: "unit_regression", Title: "전체 단위/경합 회귀 테스트", OwnerSeat: "billing-api", PlannedDate: "2026-12-01", Status: delivery.MilestonePassed, ArtifactURI: "qa/unit-report@v1"},
 			{MilestoneID: "staging_e2e", Title: "스테이징 통합 시나리오 검증", OwnerSeat: "qa-lead", PlannedDate: "2026-12-02", Status: delivery.MilestoneWaived, WaiveDecisionID: "dec_waive_01"},
 		},
 		Deployment: delivery.DeploymentPlan{

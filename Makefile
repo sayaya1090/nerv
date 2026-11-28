@@ -32,5 +32,5 @@ console: console-build
 console-demo: console-build
 	cd clients/web/ui && node demo/build-demo.mjs build/console build/demo /nerv
 	rm -rf /tmp/nerv-demo-site && mkdir -p /tmp/nerv-demo-site && ln -s "$(CURDIR)/clients/web/ui/build/demo" /tmp/nerv-demo-site/nerv
-	@echo "demo: http://127.0.0.1:18571/nerv/  (관리자 demo-manager · 열람자 demo-viewer)"
+	@echo "demo: http://127.0.0.1:18571/nerv/  (관리자 demo-manager / 열람자 demo-viewer)"
 	python3 -m http.server 18571 --bind 127.0.0.1 --directory /tmp/nerv-demo-site

@@ -10,7 +10,7 @@ import (
 
 func TestClassifyDelegateErrorsAndFailoverCandidates(t *testing.T) {
 	// 1. Hard quota exhaustion must be classified as non-retryable on the same delegate.
-	q := telemetry.ClassifyDelegateError("Error: You've hit your limit · resets 3pm (Asia/Seoul)")
+	q := telemetry.ClassifyDelegateError("Error: You've hit your limit / resets 3pm (Asia/Seoul)")
 	if q.State != telemetry.StateQuotaExhausted || q.RetryableSameDelegate {
 		t.Fatalf("expected non-retryable StateQuotaExhausted, got %+v", q)
 	}

@@ -271,8 +271,23 @@ func cmdDoctor(dataDir string) int {
 				if cfg.DeploymentTier != "" {
 					mode = "declared"
 				}
-				fmt.Printf("[DEPLOYMENT TIER] PASS (%s): %s (%s, endpoints=%d)\n\n", cfgPath, tier, mode, len(cfg.Endpoints))
+				fmt.Printf("[DEPLOYMENT TIER] PASS (%s): %s (%s, endpoints=%d)\n", cfgPath, tier, mode, len(cfg.Endpoints))
 			}
+			sb := app.InspectOSSandbox(tier)
+			if !sb.Passed {
+				fmt.Fprintf(os.Stderr, "[OS SANDBOX]      FAIL (%s / %s): %s\n\n", sb.OS, sb.Tool, sb.Detail)
+				exitCode = 1
+			} else {
+				fmt.Printf("[OS SANDBOX]      PASS (%s / %s): %s\n\n", sb.OS, sb.Tool, sb.Detail)
+			}
+		}
+	} else {
+		sb := app.InspectOSSandbox("")
+		if !sb.Passed {
+			fmt.Fprintf(os.Stderr, "[OS SANDBOX]      FAIL (%s / %s): %s\n\n", sb.OS, sb.Tool, sb.Detail)
+			exitCode = 1
+		} else {
+			fmt.Printf("[OS SANDBOX]      PASS (%s / %s): %s\n\n", sb.OS, sb.Tool, sb.Detail)
 		}
 	}
 	harnesses := []string{"magi", "agy", "claude", "codex"}
@@ -937,7 +952,7 @@ func cmdCase(dataDir string, args []string) int {
 			fmt.Fprintf(os.Stderr, "nerv case investigate: %v\n", err)
 			return 1
 		}
-		fmt.Printf("[%s · %s] state=%s recalled_tokens=%d\n%s\n",
+		fmt.Printf("[%s / %s] state=%s recalled_tokens=%d\n%s\n",
 			res.CaseID, res.SeatID, res.ResultingHillState, res.RecalledTokens, res.Findings)
 		return 0
 
@@ -1213,13 +1228,19 @@ func cmdRelease(dataDir string, args []string) int {
 		relDate := fs.String("date", "2026-12-03", "target release date")
 		rollback := fs.String("rollback", "HEAD~1", "rollback git tag or commit")
 		candSHA := fs.String("sha", "", "candidate git commit SHA for deployment")
+		ciConn := fs.String("connector", "", "CI connector name in nerv.toml (e.g. github)")
+		reqWFs := fs.String("workflows", "", "comma-separated required CI workflow names")
+		gitopsConn := fs.String("gitops-connector", "", "Argo CD GitOps connector name in nerv.toml")
+		gitopsApp := fs.String("gitops-app", "", "Argo CD application name")
+		canaryConn := fs.String("canary-connector", "", "Prometheus canary connector name in nerv.toml")
+		canaryWin := fs.String("canary-window", "", "Prometheus canary observation window (e.g. 15m)")
 		issuesCSV := fs.String("issues", "", "comma-separated Issue IDs")
 		casesCSV := fs.String("cases", "", "comma-separated Case IDs")
 		envName := fs.String("env", "production", "target deployment environment (staging|production)")
 		depCase := fs.String("deploy-case", "", "Case ID governing production deploy approval")
 		depDec := fs.String("deploy-decision", "", "deploy_approve decision ID (defaults to dec_deploy_<id> when -deploy-case is set)")
 		if err := fs.Parse(args[1:]); err != nil || *id == "" || *ver == "" || *title == "" {
-			fmt.Fprintln(os.Stderr, "usage: nerv release plan -id REL-01 -version v1.4.0 -title \"...\" -freeze YYYY-MM-DD -date YYYY-MM-DD -rollback v1.3.0 [-sha <commit_sha>] [-issues ISS-1] [-deploy-case CASE-01] [-deploy-decision dec_deploy_REL-01]")
+			fmt.Fprintln(os.Stderr, "usage: nerv release plan -id REL-01 -version v1.4.0 -title \"...\" -freeze YYYY-MM-DD -date YYYY-MM-DD -rollback v1.3.0 [-sha <commit_sha>] [-connector github] [-workflows ci.yml,e2e.yml] [-gitops-app orders-prod] [-issues ISS-1] [-deploy-case CASE-01]")
 			return 2
 		}
 		effectiveDepDec := strings.TrimSpace(*depDec)
@@ -1236,18 +1257,24 @@ func cmdRelease(dataDir string, args []string) int {
 			IncludedCases: splitCSV(*casesCSV),
 			IncludedIssue: splitCSV(*issuesCSV),
 			TestSchedule: []delivery.TestMilestone{
-				{MilestoneID: "unit_regression", Title: "단위·경합 회귀 테스트", OwnerSeat: "backend-dev", PlannedDate: *freeze, Status: delivery.MilestonePending},
+				{MilestoneID: "unit_regression", Title: "단위 및 경합 회귀 테스트", OwnerSeat: "backend-dev", PlannedDate: *freeze, Status: delivery.MilestonePending},
 				{MilestoneID: "staging_e2e", Title: "스테이징 통합 시나리오 검증", OwnerSeat: "qa-release", PlannedDate: *relDate, Status: delivery.MilestonePending},
-				{MilestoneID: "security_audit", Title: "보안·반출 감사", OwnerSeat: "security-auditor", PlannedDate: *relDate, Status: delivery.MilestonePending},
+				{MilestoneID: "security_audit", Title: "보안 및 반출 감사", OwnerSeat: "security-auditor", PlannedDate: *relDate, Status: delivery.MilestonePending},
 			},
 			Deployment: delivery.DeploymentPlan{
-				Environment:      delivery.DeployEnvironment(*envName),
-				Strategy:         delivery.StrategyCanary,
-				PlannedWindow:    *relDate,
-				CandidateSHA:     strings.TrimSpace(*candSHA),
-				RollbackRef:      *rollback,
-				DeployCaseID:     strings.TrimSpace(*depCase),
-				DeployDecisionID: effectiveDepDec,
+				Environment:       delivery.DeployEnvironment(*envName),
+				Strategy:          delivery.StrategyCanary,
+				PlannedWindow:     *relDate,
+				CandidateSHA:      strings.TrimSpace(*candSHA),
+				Connector:         strings.TrimSpace(*ciConn),
+				RequiredWorkflows: splitCSV(*reqWFs),
+				GitOpsConnector:   strings.TrimSpace(*gitopsConn),
+				GitOpsApp:         strings.TrimSpace(*gitopsApp),
+				CanaryConnector:   strings.TrimSpace(*canaryConn),
+				CanaryWindow:      strings.TrimSpace(*canaryWin),
+				RollbackRef:       *rollback,
+				DeployCaseID:      strings.TrimSpace(*depCase),
+				DeployDecisionID:  effectiveDepDec,
 			},
 		}
 		artURI, err := svc.PlanRelease(ctx, rel)
@@ -1387,14 +1414,86 @@ func cmdRelease(dataDir string, args []string) int {
 			fmt.Printf("릴리즈 %s: 후보 SHA 또는 CI 커넥터가 아직 지정되지 않았습니다.\n", *id)
 			return 0
 		}
-		fmt.Printf("[RELEASE CI · %s · sha=%s · status=%s]\n", *id, rep.CandidateSHA, rep.OverallStatus)
+		fmt.Printf("[RELEASE CI | %s | sha=%s | status=%s]\n", *id, rep.CandidateSHA, rep.OverallStatus)
+		if rep.Error != "" {
+			fmt.Printf("  note: %s\n", rep.Error)
+		}
 		for _, chk := range rep.Checks {
 			fmt.Printf("  - %-24s status=%-10s completed=%-22s url=%s\n", chk.Workflow, chk.Status, chk.CompletedAt, chk.RunURL)
 		}
 		return 0
 
+	case "gitops":
+		fs := flag.NewFlagSet("release gitops", flag.ContinueOnError)
+		id := fs.String("id", "", "release ID")
+		z := fs.String("zone", "secure", "reader zone (secure|open)")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*id) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv release gitops -id REL-2026.12.01 [-zone secure|open]")
+			return 2
+		}
+		rep, err := svc.InspectReleaseGitOps(ctx, *id, zone.Zone(strings.TrimSpace(*z)))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv release gitops: %v\n", err)
+			return 1
+		}
+		if rep == nil {
+			fmt.Printf("릴리즈 %s: 연결된 Argo CD GitOps 앱이 설정되지 않았습니다.\n", *id)
+			return 0
+		}
+		fmt.Printf("[RELEASE GITOPS | %s | app=%s | sync=%s | health=%s | rev_match=%v]\n",
+			*id, rep.Application, rep.SyncStatus, rep.HealthStatus, rep.RevisionMatch)
+		return 0
+
+	case "canary":
+		fs := flag.NewFlagSet("release canary", flag.ContinueOnError)
+		id := fs.String("id", "", "release ID")
+		z := fs.String("zone", "secure", "reader zone (secure|open)")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*id) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv release canary -id REL-2026.12.01 [-zone secure|open]")
+			return 2
+		}
+		rep, err := svc.InspectReleaseCanary(ctx, *id, zone.Zone(strings.TrimSpace(*z)))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv release canary: %v\n", err)
+			return 1
+		}
+		if rep == nil {
+			fmt.Printf("릴리즈 %s: 카나리 배포 실측 대상이 아직 없습니다.\n", *id)
+			return 0
+		}
+		fmt.Printf("[RELEASE CANARY | %s | window=%s | state=%s]\n", *id, rep.Window, rep.State)
+		for _, m := range rep.Metrics {
+			fmt.Printf("  - %-16s before=%.4g after=%.4g threshold=%.4g (%s) breached=%v\n",
+				m.Key, m.Baseline, m.Current, m.Threshold, m.Unit, m.Breached)
+		}
+		return 0
+
+	case "publish-doc":
+		fs := flag.NewFlagSet("release publish-doc", flag.ContinueOnError)
+		id := fs.String("id", "", "release ID")
+		prov := fs.String("provider", "obsidian", "document provider (obsidian|confluence)")
+		vault := fs.String("vault", "", "configured vault name or local vault directory")
+		conf := fs.String("confluence", "", "configured Confluence connector name")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*id) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv release publish-doc -id REL-2026.12.01 [-provider obsidian -vault team-notes | -provider confluence -confluence wiki]")
+			return 2
+		}
+		target := *vault
+		pName := *prov
+		if strings.TrimSpace(*conf) != "" {
+			pName = "confluence"
+			target = *conf
+		}
+		rec, err := svc.PublishReleaseNotes(ctx, *id, pName, target, true)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv release publish-doc: %v\n", err)
+			return 1
+		}
+		fmt.Printf("published release notes (%s -> %s) id=%s sha256=%s\n", rec.EntityID, rec.Provider, rec.DocID, rec.SHA256[:12])
+		return 0
+
 	default:
-		fmt.Fprintln(os.Stderr, "usage: nerv release [list | plan | test | request-deploy | request-waive | deploy | rollback | ci | render]")
+		fmt.Fprintln(os.Stderr, "usage: nerv release [list | plan | test | request-deploy | request-waive | deploy | rollback | ci | gitops | canary | publish-doc | render]")
 		return 2
 	}
 }
@@ -1422,10 +1521,10 @@ func cmdUsage(dataDir string, args []string) int {
 		fmt.Println(string(b))
 		return 0
 	}
-	fmt.Printf("[USAGE & GOVERNANCE TELEMETRY · zone=%s]\n", proj.Zone)
-	fmt.Printf("  총 토큰: %d (재시도 낭비: %d) · 첫 시도 관문 통과율: %.1f%% · 누적 비용: $%.2f\n",
+	fmt.Printf("[USAGE & GOVERNANCE TELEMETRY | zone=%s]\n", proj.Zone)
+	fmt.Printf("  총 토큰: %d (재시도 낭비: %d) | 첫 시도 관문 통과율: %.1f%% | 누적 비용: $%.2f\n",
 		proj.TotalTokens, proj.TotalRetryWasteTokens, proj.FirstPassGateRate*100, proj.TotalSpentCostUSD)
-	fmt.Printf("  승인 품질: 해소=%d건 · 고위험 초단기(<3s)=%d건 · 권장안 수용률=%.1f%% · 사후 장애율=%.1f%% · 고무도장 경보=%v\n",
+	fmt.Printf("  승인 품질: 해소=%d건 | 고위험 초단기(<3s)=%d건 | 권장안 수용률=%.1f%% | 사후 장애율=%.1f%% | 고무도장 경보=%v\n",
 		proj.ApprovalQuality.TotalResolved, proj.ApprovalQuality.HighRiskFastApprovals,
 		proj.ApprovalQuality.RecommendationAcceptRate*100, proj.ApprovalQuality.PostApprovalIncidentRate*100,
 		proj.ApprovalQuality.RubberStampWarning)
@@ -1549,7 +1648,7 @@ func cmdDoc(dataDir string, args []string) int {
 			}
 			ref, err = svc.AttachConfluenceDoc(ctx, *caseID, *decID, connName, *page)
 		} else {
-			ref, err = svc.AttachVaultDoc(ctx, *caseID, *decID, *vault, *file)
+			ref, err = svc.AttachVaultDocCLI(ctx, *caseID, *decID, *vault, *file)
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "nerv doc attach: %v\n", err)
@@ -1585,16 +1684,26 @@ func cmdDoc(dataDir string, args []string) int {
 		fs := flag.NewFlagSet("doc export-retro", flag.ContinueOnError)
 		caseID := fs.String("case", "", "closed/verified Case ID")
 		vault := fs.String("vault", "", "configured vault name or local vault directory")
+		conf := fs.String("confluence", "", "configured Confluence connector name")
 		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*caseID) == "" {
-			fmt.Fprintln(os.Stderr, "usage: nerv doc export-retro -case CASE-01 [-vault notes]")
+			fmt.Fprintln(os.Stderr, "usage: nerv doc export-retro -case CASE-01 [-vault notes | -confluence wiki]")
 			return 2
 		}
-		rec, err := svc.ExportCaseRetrospective(ctx, *caseID, *vault)
+		var rec delivery.RetroExportReceipt
+		if strings.TrimSpace(*conf) != "" {
+			rec, err = svc.PublishCaseReportToConfluence(ctx, *caseID, *conf)
+		} else {
+			rec, err = svc.ExportCaseRetrospectiveCLI(ctx, *caseID, *vault)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "nerv doc export-retro: %v\n", err)
 			return 1
 		}
-		fmt.Printf("exported retrospective draft (%s) -> %s (sha256=%s)\n", rec.CaseID, rec.RelPath, rec.SHA256[:12])
+		loc := rec.RelPath
+		if loc == "" {
+			loc = rec.URL
+		}
+		fmt.Printf("exported retrospective draft (%s) -> %s (sha256=%s preserved_existing=%v)\n", rec.CaseID, loc, rec.SHA256[:12], rec.PreservedExisting)
 		return 0
 
 	default:
@@ -1662,7 +1771,7 @@ func cmdDecide(dataDir string, args []string) int {
 			currSnap := app.InboxSnapshotToken(inbox)
 			target := inbox[idx-1]
 			if len(args) < 3 || args[2] != currSnap {
-				fmt.Fprintf(os.Stderr, "확인 필요 (수신함 변동 방지): 대상 안건은 [#%d · %s · %s] %q 입니다.\n  확정하려면 스냅샷 토큰을 포함해 실행하십시오: nerv decide %d %s %s\n",
+				fmt.Fprintf(os.Stderr, "확인 필요 (수신함 변동 방지): 대상 안건은 [#%d / %s / %s] %q 입니다.\n  확정하려면 스냅샷 토큰을 포함해 실행하십시오: nerv decide %d %s %s\n",
 					idx, target.CaseID, target.DecisionID, target.Headline, idx, args[1], currSnap)
 				return 1
 			}
@@ -1679,7 +1788,7 @@ func cmdDecide(dataDir string, args []string) int {
 				fmt.Fprintf(os.Stderr, "nerv decide: %v\n", err)
 				return 1
 			}
-			fmt.Printf("결정 완료 [#%d · %s] %s → %q\n", idx, target.CaseID, target.DecisionID, pick)
+			fmt.Printf("결정 완료 [#%d / %s] %s -> %q\n", idx, target.CaseID, target.DecisionID, pick)
 			return 0
 		}
 	}
@@ -1761,19 +1870,19 @@ func cmdDecideInspect(ctx context.Context, svc *app.Service, args []string) int 
 }
 
 func printEvidenceReceipt(rec app.EvidenceInspectionReceipt) {
-	fmt.Printf("[근거 열람 완료 · 일회용 토큰 발급] %s / %s (위험등급=%s)\n", rec.CaseID, rec.DecisionID, rec.RiskTier)
+	fmt.Printf("[근거 열람 완료 / 일회용 토큰 발급] %s / %s (위험등급=%s)\n", rec.CaseID, rec.DecisionID, rec.RiskTier)
 	if rec.TargetSHA256 != "" {
-		fmt.Printf("  · 검토 대상 SHA-256: %s\n", rec.TargetSHA256)
+		fmt.Printf("  - 검토 대상 SHA-256: %s\n", rec.TargetSHA256)
 	}
 	for _, ev := range rec.TriedAndEvidence {
-		fmt.Printf("  · 검증 근거: %s\n", ev)
+		fmt.Printf("  - 검증 근거: %s\n", ev)
 	}
 	if rec.Declassify != nil {
-		fmt.Printf("  · 반출 원본 (%s): %s\n", rec.Declassify.SourceURI, rec.Declassify.SourceSHA256)
-		fmt.Printf("  · 공개본 (%s): %s\n", rec.Declassify.TargetPublicURI, rec.Declassify.PublicPayloadSHA256)
-		fmt.Printf("  · 공개본 전문:\n%s\n", rec.Declassify.PublicPayload)
+		fmt.Printf("  - 반출 원본 (%s): %s\n", rec.Declassify.SourceURI, rec.Declassify.SourceSHA256)
+		fmt.Printf("  - 공개본 (%s): %s\n", rec.Declassify.TargetPublicURI, rec.Declassify.PublicPayloadSHA256)
+		fmt.Printf("  - 공개본 전문:\n%s\n", rec.Declassify.PublicPayload)
 	}
-	fmt.Printf("  · 일회용 열람 토큰: %s\n", rec.EvidenceToken)
+	fmt.Printf("  - 일회용 열람 토큰: %s\n", rec.EvidenceToken)
 }
 
 func resolveOptionPick(d caseflow.DecisionItem, raw string) string {
@@ -1812,7 +1921,7 @@ func cmdStatus(dataDir string) int {
 		}
 	}
 
-	fmt.Printf("nerv 상황판   ● 결정 대기 %d건 · 에이전트 경보 %d건 · 케이스 %d건(정체 %d) · 이슈 %d건 · 릴리즈 %d건\n",
+	fmt.Printf("nerv 상황판   ● 결정 대기 %d건 | 에이전트 경보 %d건 | 케이스 %d건(정체 %d) | 이슈 %d건 | 릴리즈 %d건\n",
 		len(inbox), unhealthyAgents, len(rows), atRisk, len(issues), len(rels))
 	if len(fleet) > 0 {
 		var chips []string
@@ -1836,15 +1945,15 @@ func cmdStatus(dataDir string) int {
 		fmt.Println("  대기 중인 결정 안건이 없습니다.")
 	}
 	for i, d := range inbox {
-		fmt.Printf("#%d [%s] %s · %s (id=%s)\n", i+1, d.Kind, d.CaseID, d.Headline, d.DecisionID)
+		fmt.Printf("#%d [%s] %s - %s (id=%s)\n", i+1, d.Kind, d.CaseID, d.Headline, d.DecisionID)
 		for _, ev := range d.TriedAndEvidence {
-			fmt.Printf("   · 근거: %s\n", ev)
+			fmt.Printf("   - 근거: %s\n", ev)
 		}
 		var opts []string
 		for idx, o := range d.Options {
 			opts = append(opts, fmt.Sprintf("[%d] %s (%s)", idx+1, o.Label, o.OptionID))
 		}
-		fmt.Printf("   · 선택: %s  | 공통: [defer] [abort_case]\n", strings.Join(opts, "  "))
+		fmt.Printf("   - 선택: %s  | 공통: [defer] [abort_case]\n", strings.Join(opts, "  "))
 	}
 
 	fmt.Println()
@@ -1873,7 +1982,7 @@ func cmdStatus(dataDir string) int {
 
 	if len(rels) > 0 {
 		fmt.Println()
-		fmt.Println("[3. 예정된 릴리즈·배포·테스트 일정 (Release Train)]")
+		fmt.Println("[3. 예정된 릴리즈, 배포 및 테스트 일정 (Release Train)]")
 		fmt.Println(strings.Repeat("─", 94))
 		keys := make([]string, 0, len(rels))
 		for k := range rels {
@@ -1888,7 +1997,7 @@ func cmdStatus(dataDir string) int {
 			if rep.Ready {
 				readyStr = "배포가능"
 			}
-			fmt.Printf("  %s (%s) · %s · 목표일 %s · 테스트관문 %d/%d [%s]\n",
+			fmt.Printf("  %s (%s) | %s | 목표일 %s | 테스트관문 %d/%d [%s]\n",
 				rel.ReleaseID, rel.Version, rel.Title, rel.ReleaseDate,
 				rep.MilestonesPassed, rep.MilestonesTotal, readyStr)
 		}
@@ -1967,29 +2076,30 @@ func cmdInternalNetBridge(args []string) int {
 }
 
 func printUsage() {
-	fmt.Println(`NERV — 관리자 중심 문제 해결 · 산출물 · 릴리즈 거버넌스 런타임
+	fmt.Println(`NERV — 관리자 중심 문제 해결, 산출물 및 릴리즈 거버넌스 런타임
 
 빠른 조작 (일상 감독):
-  nerv status                                    결정 수신함 · 에이전트 맥박 · 케이스 · 릴리즈 통합 상황판
+  nerv status                                    결정 수신함, 에이전트 맥박, 케이스, 릴리즈 통합 상황판
   nerv decide 1 1                                수신함 #1번 안건을 1번 권장 선택지로 즉시 승인
-  nerv agents [report ...]                       에이전트 가동·쿼터 소진·리셋 시각 조회 및 갱신
+  nerv agents [report ...]                       에이전트 가동, 쿼터 소진 및 리셋 시각 조회/갱신
   nerv seat switch -id SEAT -delegate AGENT      쿼터 소진 시 도메인 기억 유지한 채 대체 실행기로 즉시 전환
   nerv feedback [list | add ...]                 외부 고객(open) 및 내부 QA/관측(secure) 피드백 수렴
-  nerv issue [list | new ...]                    피드백 연결 이슈 등록 및 케이스·릴리즈 추적
-  nerv release [list | plan | test | render ...] 릴리즈·배포·테스트 일정 관리 및 마크다운 산출물 생성
+  nerv issue [list | new ...]                    피드백 연결 이슈 등록 및 케이스/릴리즈 추적
+  nerv release [list | plan | test | render ...] 릴리즈, 배포, 테스트 일정 관리 및 문서 발행
 
 구성 및 거버넌스:
   nerv init                                      현재 작업공간에 .nerv 원장 및 기본 nerv.toml 생성
-  nerv doctor                                    로컬 4대 네이티브 대의원(magi, agy, claude, codex) 점검
+  nerv doctor                                    배포 등급, OS 샌드박스 및 4대 네이티브 대의원 점검
   nerv archetypes                                내장 9대 표준 직군 프리셋 조회
 	nerv seat add -id ID -archetype ARCH -ns NS    도메인 담당 Seat 프로비저닝
 	nerv seat dream [-id SEAT | -all]              직무 보관함(Role Dossier) 즉시 수면 공고화
 	nerv seats [-zone secure|open]                 가시 구역 내 등록된 Seat 목록 조회
-	nerv hub [-zone secure|open | publish | triage-stale] 공유 산출물 허브 조회·부트스트랩·Stale 점검
-	nerv pact [check | submit | ratify] -file PACT 헌장(Pact) 정합 검증·수신함 상정·비준
-	nerv case [new | investigate | run | retry-learning] 케이스 생성·조사·셀 실행·학습 재시도
-	nerv release [list | plan | test | request-waive | request-deploy | deploy | rollback | render] 릴리즈 관문·배포·롤백
-	nerv sync [list | pull | push]                 외부 트래커(GitHub·GitLab·Jira·Linear 등) 봉투 동기화
-	nerv usage [-zone secure|open] [-json]         좌석·하네스·케이스별 토큰·재시도 낭비·승인 품질 집계
+	nerv hub [-zone secure|open | publish | triage-stale] 공유 산출물 허브 조회, 부트스트랩 및 Stale 점검
+	nerv pact [check | submit | ratify] -file PACT 헌장(Pact) 정합 검증, 수신함 상정 및 비준
+	nerv case [new | investigate | run | retry-learning] 케이스 생성, 조사, 셀 실행 및 학습 재시도
+	nerv release [list | plan | test | request-waive | request-deploy | deploy | rollback | ci | gitops | canary | publish-doc | render] 릴리즈 관문, 관측 및 노트 발행
+	nerv doc [attach | list | export-retro]        옵시디언/컨플루언스 문서 버전 고정 첨부 및 결과 보고서 발행
+	nerv sync [list | pull | push]                 외부 트래커(GitHub, GitLab, Jira, Linear 등) 봉투 동기화
+	nerv usage [-zone secure|open] [-json]         좌석, 하네스, 케이스별 토큰, 재시도 낭비 및 승인 품질 집계
 	nerv declass -case ID -id dec_01 -src URI ...  보안 산출물 비식별 스캔 및 반출 승인 상정`)
 }

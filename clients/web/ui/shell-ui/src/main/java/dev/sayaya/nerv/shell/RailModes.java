@@ -4,8 +4,8 @@ package dev.sayaya.nerv.shell;
  * Pure state calculation for the two-column navigation rail (adapted from {@code magi/clients/web/ui/shell-ui}
  * {@code RailModes}):
  * <ul>
- *   <li>Collapsed + tools ≤ 1 → menu {@code COLLAPSE} (96dp icon+short-label rail) · tool {@code HIDE}.</li>
- *   <li>Collapsed + tools &gt; 1 (not dismissed) → menu {@code HIDE} · tool {@code EXPAND} on hover else {@code COLLAPSE}.</li>
+ *   <li>Collapsed + tools ≤ 1 → menu {@code COLLAPSE} (96dp icon+short-label rail), tool {@code HIDE}.</li>
+ *   <li>Collapsed + tools &gt; 1 (not dismissed) → menu {@code HIDE}, tool {@code EXPAND} on hover else {@code COLLAPSE}.</li>
  *   <li>Drawer open ({@code body[nav="open"]}) → menu {@code EXPAND} (full floating drawer with supporting text).</li>
  * </ul>
  */

@@ -84,6 +84,8 @@ public class Inbox implements EntryPoint {
         JSONObject assigneesMap = obj(payload, "assignees");
         JSONObject caseLinksMap = obj(payload, "case_links");
         JSONObject ciReportsMap = obj(payload, "ci_reports");
+        JSONObject gitopsReportsMap = obj(payload, "gitops_reports");
+        JSONObject canaryReportsMap = obj(payload, "canary_reports");
         JSONObject docRefsMap = obj(payload, "doc_refs");
         Set<String> activeKeys = new HashSet<>();
 
@@ -98,7 +100,7 @@ public class Inbox implements EntryPoint {
                     && row.get("resolved").isBoolean() != null && row.get("resolved").isBoolean().booleanValue();
 
             String kind = str(row, "kind");
-            HTMLElement c = card(caseId + " · " + id, str(row, "headline"), decisionKindLabel(kind));
+            HTMLElement c = card(caseId + " / " + id, str(row, "headline"), decisionKindLabel(kind));
             c.setAttribute("data-decision-id", id);
             c.className = "inbox-card";
             decorateCardBadge(c, decisionKindIcon(kind));
@@ -136,7 +138,7 @@ public class Inbox implements EntryPoint {
                 declassMeta.className = "inbox-summary-grid";
                 summaryCell(declassMeta, Labels.t("inbox.s005", "사내 원본"), str(review, "source_uri"), Icons.LOCK);
                 summaryCell(declassMeta, Labels.t("inbox.s006", "외부 게시 경로"), str(review, "target_public_uri"), Icons.GLOBE);
-                summaryCell(declassMeta, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s008", "원본 · 공개본 위변조 방지 고정됨"), Icons.SHIELD_CHECK_SOLID);
+                summaryCell(declassMeta, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s008", "원본 및 공개본 위변조 방지 고정됨"), Icons.SHIELD_CHECK_SOLID);
                 add(c, "pre", str(review, "public_payload"));
             } else if (declass) {
                 add(c, "p", Labels.t("inbox.s009", "검토할 공개본이 없습니다. 원본을 확인하고 반출을 다시 요청하세요."));
@@ -146,6 +148,12 @@ public class Inbox implements EntryPoint {
 
             if (ciReportsMap != null) {
                 renderCIReport(c, obj(ciReportsMap, id));
+            }
+            if (gitopsReportsMap != null) {
+                renderGitOpsReport(c, obj(gitopsReportsMap, id));
+            }
+            if (canaryReportsMap != null) {
+                renderCanaryReport(c, obj(canaryReportsMap, id));
             }
             if (docRefsMap != null) {
                 renderDocReferences(c, values(docRefsMap, id));
@@ -174,7 +182,7 @@ public class Inbox implements EntryPoint {
                 Element gateIcon = Icons.inline(gateSummary, tokenReady[0] ? Icons.SHIELD_CHECK_SOLID : Icons.LOCK);
                 HTMLElement gateText = add(gateSummary, "span",
                         tokenReady[0]
-                                ? Labels.t("inbox.s011", "검증 근거 열람 완료 · 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)")
+                                ? Labels.t("inbox.s011", "검증 근거 열람 완료 - 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)")
                                 : Labels.t("inbox.s013", "고위험 결정 — 승인 전 검증 근거 열람 필수 (") + evItems.size() + Labels.t("inbox.s012", "건)"));
                 for (JSONValue item : evItems) {
                     String line = humanizeEvidenceLine(item.isString().stringValue());
@@ -186,7 +194,7 @@ public class Inbox implements EntryPoint {
                     tokenReady[0] = false;
                     for (HTMLElement b : gatedApprovalButtons) b.setAttribute("disabled", "");
                     Icons.update(gateIcon, Icons.ARROWS_ROTATE);
-                    gateText.textContent = Labels.t("inbox.s014", "검증 근거 확인 중 · 일회용 승인 토큰 발급 요청…");
+                    gateText.textContent = Labels.t("inbox.s014", "검증 근거 확인 중 - 일회용 승인 토큰 발급 요청…");
                     Host.inspectEvidence(caseId, id, tok -> {
                         requesting[0] = false;
                         if (tok == null || tok.isEmpty()) {
@@ -199,7 +207,7 @@ public class Inbox implements EntryPoint {
                         evidenceTokenMintedAtMs.put(cardKey, JsDate.now());
                         tokenReady[0] = true;
                         Icons.update(gateIcon, Icons.SHIELD_CHECK_SOLID);
-                        gateText.textContent = Labels.t("inbox.s011", "검증 근거 열람 완료 · 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)");
+                        gateText.textContent = Labels.t("inbox.s011", "검증 근거 열람 완료 - 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)");
                         for (HTMLElement b : gatedApprovalButtons) b.removeAttribute("disabled");
                     });
                 };
@@ -318,7 +326,7 @@ public class Inbox implements EntryPoint {
         head.className = "inquiry-head";
         HTMLElement h3 = add(head, "h3", "");
         Icons.inline(h3, Icons.COMMENT_QUESTION);
-        add(h3, "span", Labels.t("inbox.s023", "결정 전 담당 에이전트 질의 · 참고 의견"));
+        add(h3, "span", Labels.t("inbox.s023", "결정 전 담당 에이전트 질의 및 참고 의견"));
 
         List<String> seats = new ArrayList<>();
         if (assigneesMap != null) {
@@ -343,7 +351,7 @@ public class Inbox implements EntryPoint {
                 if (expandedInquiries.contains(cardKey)) collapse.open = true;
                 HTMLElement colSum = add(collapse, "summary", "");
                 Icons.inline(colSum, Icons.COMMENT_QUESTION);
-                colSum.appendChild(DomGlobal.document.createTextNode(Labels.t("inbox.s024", "참고용 질의응답 펼치기 (") + history.size() + Labels.t("inbox.s025", "건 · 미검증 응답은 승인 근거에서 제외)")));
+                colSum.appendChild(DomGlobal.document.createTextNode(Labels.t("inbox.s024", "참고용 질의응답 펼치기 (") + history.size() + Labels.t("inbox.s025", "건 - 미검증 응답은 승인 근거에서 제외)")));
                 collapse.addEventListener("toggle", evt -> {
                     if (collapse.open) expandedInquiries.add(cardKey);
                     else expandedInquiries.remove(cardKey);
@@ -372,8 +380,8 @@ public class Inbox implements EntryPoint {
                 HTMLElement qEl = add(metaRow, "div", Labels.t("inbox.s026", "질문 (") + seat + Labels.t("inbox.s027", " 앞): ") + str(inq, "question"));
                 qEl.className = "inquiry-q";
 
-                String badgeText = isSecurityAlert ? Labels.t("inbox.s028", "보안 경보 · 응답 폐기")
-                        : (isAgentConsult ? Labels.t("inbox.s029", "에이전트 답변 · 검증 안 됨") : Labels.t("inbox.s030", "코디네이터 요약 · 대의원 미호출"));
+                String badgeText = isSecurityAlert ? Labels.t("inbox.s028", "보안 경보 - 응답 폐기")
+                        : (isAgentConsult ? Labels.t("inbox.s029", "에이전트 답변 - 검증 안 됨") : Labels.t("inbox.s030", "코디네이터 요약 - 대의원 미호출"));
                 String badgeTone = isSecurityAlert ? "error" : (isAgentConsult ? "warn" : "neutral");
                 HTMLElement srcBadge = add(metaRow, "small", badgeText);
                 srcBadge.setAttribute("data-tone", badgeTone);
@@ -384,7 +392,7 @@ public class Inbox implements EntryPoint {
                 }
 
                 String speaker = isAgentConsult
-                        ? (seat + (del.isEmpty() ? "" : " · " + del) + Labels.t("inbox.s032", " (미검증 의견)"))
+                        ? (seat + (del.isEmpty() ? "" : " / " + del) + Labels.t("inbox.s032", " (미검증 의견)"))
                         : Labels.t("inbox.s033", "코디네이터 (원장 사실 요약)");
                 HTMLElement aEl = add(turn, "div", speaker + ": " + str(inq, "answer"));
                 aEl.className = "inquiry-a";
@@ -415,7 +423,7 @@ public class Inbox implements EntryPoint {
         HTMLElement input = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
         input.className = "inquiry-input";
         input.setAttribute("label", Labels.t("inbox.s038", "담당자에게 보낼 질문"));
-        input.setAttribute("placeholder", Labels.t("inbox.s037", "담당자에게 근거·영향·롤백·대안을 질문하세요…"));
+        input.setAttribute("placeholder", Labels.t("inbox.s037", "담당자에게 근거, 영향, 롤백, 대안을 질문하세요…"));
         input.setAttribute("aria-label", Labels.t("inbox.s038", "담당자에게 보낼 질문"));
         Icons.slot(input, "leading-icon", Icons.COMMENT_QUESTION);
         String savedDraft = draftQuestions.get(cardKey);
@@ -515,7 +523,7 @@ public class Inbox implements EntryPoint {
     }
 
     private static String riskTierLabel(String tier) {
-        if ("high".equals(tier)) return Labels.t("inbox.s055", "높음 · 근거 열람 필수");
+        if ("high".equals(tier)) return Labels.t("inbox.s055", "높음 - 근거 열람 필수");
         if ("medium".equals(tier)) return Labels.t("inbox.s056", "보통");
         if ("low".equals(tier)) return Labels.t("inbox.s057", "낮음");
         return tier == null ? "" : tier;

@@ -1,13 +1,12 @@
 // NERV 운영 콘솔 데모용 가짜 API.
 // GitHub Pages 같은 정적 호스팅에서 콘솔을 체험할 수 있도록 /api/* 요청을 브라우저 안에서 처리합니다.
-// 모든 데이터는 가짜이며 실제 NERV 서버·에이전트·토큰과 연결되지 않습니다. 새로고침하면 처음 상태로 돌아갑니다.
+// 모든 데이터는 가짜이며 실제 NERV 서버나 에이전트, 토큰과 연결되지 않습니다. 새로고침하면 처음 상태로 돌아갑니다.
 // 응답 형태와 권한 규칙은 internal/adapter/web/server.go를 따릅니다.
 (() => {
   "use strict";
   const BASE = (document.currentScript?.dataset.base || "").replace(/\/+$/, "");
   const TOKENS = {"demo-manager": "manager", "demo-viewer": "viewer"};
 
-  // 하위 경로(예: /nerv)에 배포돼도 콘솔이 루트 기준 경로로 동작하도록 돕습니다.
   window.__nervBase = BASE;
   window.__nervPath = () => {
     let p = location.pathname;
@@ -40,7 +39,7 @@
     "팀 요금제에서 사용자에게 공개되는 기능 3가지 요약 (가짜 데이터)",
     "1. 팀 공유 보드: 팀원 전원이 같은 보드를 실시간으로 편집합니다.",
     "2. 감사 로그 내보내기: 관리자가 90일치 활동 기록을 CSV로 내려받습니다.",
-    "3. 역할별 승인 설정: 결제·초대 같은 민감 작업에 관리자 승인을 요구합니다.",
+    "3. 역할별 승인 설정: 결제나 초대 같은 민감 작업에 관리자 승인을 요구합니다.",
     "내부 테이블 이름과 원가율은 제외했습니다."
   ].join("\n");
 
@@ -60,60 +59,72 @@
     const cases = [
       {case_id: "CASE-18", zone: "secure", pact_id: "pact_20261128_team_plan",
         goal: "신규 팀 요금제 출시 준비 — 하위호환 과금 API와 랜딩 실험안 3종", state: "coordinating",
-        gates_passed: 1, gates_total: 4, appetite: {max_minutes: 45, spent_minutes: 10}, evidence_secured: true,
+        gates_passed: 1, gates_total: 4, appetite: {max_minutes: 45, spent_minutes: 10, max_cost_usd: 2.5, spent_cost_usd: 0.42}, evidence_secured: true,
         forecast: {eta: {stage: "cold_start"}},
         dag_nodes: [
           {id: "decision:dec_20261128_001", kind: "decision", label: "dec_20261128_001", sub: "provision_seat", zone: "open", status: "blocked"},
           {id: "decision:dec_20261128_002", kind: "decision", label: "dec_20261128_002", sub: "declassify", zone: "open", status: "blocked"},
-          {id: "t1_billing_contract", kind: "task", label: "t1_billing_contract", sub: "platform-architect · claude", zone: "secure", status: "passed"},
-          {id: "t2_tier_api", kind: "task", label: "t2_tier_api", sub: "payments-api · magi", zone: "secure", status: "running", depends_on: ["t1_billing_contract"]},
-          {id: "t3_landing_copy", kind: "task", label: "t3_landing_copy", sub: "b2b-marketer · agy", zone: "open", status: "blocked",
+          {id: "t1_billing_contract", kind: "task", label: "t1_billing_contract", sub: "platform-architect / claude", zone: "secure", status: "passed"},
+          {id: "t2_tier_api", kind: "task", label: "t2_tier_api", sub: "payments-api / magi", zone: "secure", status: "running", depends_on: ["t1_billing_contract"]},
+          {id: "t3_landing_copy", kind: "task", label: "t3_landing_copy", sub: "b2b-marketer / agy", zone: "open", status: "blocked",
             depends_on: ["decision:dec_20261128_001", "decision:dec_20261128_002"]}
         ]},
       {case_id: "CASE-11", zone: "secure", pact_id: "pact_20261128_orders_p99",
         goal: "주문 조회 p99 480ms 병목 해소 (목표 200ms 이하, 공개 API 불변)", state: "crest_review",
-        gates_passed: 0, gates_total: 3, appetite: {max_minutes: 45, spent_minutes: 7}, evidence_secured: true,
+        gates_passed: 0, gates_total: 3, appetite: {max_minutes: 45, spent_minutes: 7, max_cost_usd: 2.0, spent_cost_usd: 0.31}, evidence_secured: true,
         forecast: {eta: {stage: "empirical_downhill", p50_minutes: 18, p85_minutes: 31}},
         dag_nodes: [
           {id: "decision:dec_20261128_003", kind: "decision", label: "dec_20261128_003", sub: "pact_ratify", zone: "secure", status: "blocked"},
-          {id: "t1_batch_query", kind: "task", label: "t1_batch_query", sub: "orders-api · codex", zone: "secure", status: "blocked", depends_on: ["decision:dec_20261128_003"]},
-          {id: "t2_p99_bench", kind: "task", label: "t2_p99_bench", sub: "orders-api · magi", zone: "secure", status: "pending", depends_on: ["t1_batch_query"]},
-          {id: "t3_oas_compat", kind: "task", label: "t3_oas_compat", sub: "platform-architect · claude", zone: "secure", status: "pending", depends_on: ["t1_batch_query"]}
+          {id: "t1_batch_query", kind: "task", label: "t1_batch_query", sub: "orders-api / codex", zone: "secure", status: "blocked", depends_on: ["decision:dec_20261128_003"]},
+          {id: "t2_p99_bench", kind: "task", label: "t2_p99_bench", sub: "orders-api / magi", zone: "secure", status: "pending", depends_on: ["t1_batch_query"]},
+          {id: "t3_oas_compat", kind: "task", label: "t3_oas_compat", sub: "platform-architect / claude", zone: "secure", status: "pending", depends_on: ["t1_batch_query"]}
         ]},
       {case_id: "CASE-09", zone: "secure", pact_id: "pact_20261124_auth_refresh",
         goal: "인증 토큰 갱신 경합 수정 (에러율 1.2% → 0%)", state: "integrating",
-        gates_passed: 2, gates_total: 3, appetite: {max_minutes: 40, spent_minutes: 31}, evidence_secured: true,
+        gates_passed: 2, gates_total: 3, appetite: {max_minutes: 40, spent_minutes: 31, max_cost_usd: 2.0, spent_cost_usd: 1.18}, evidence_secured: true,
         forecast: {eta: {stage: "empirical_downhill", p50_minutes: 5, p85_minutes: 9}},
         gate_tasks: [
           {task_id: "t1_cas_refresh", passed: true, producer_delegate: "codex", verifier_delegate: "claude"},
           {task_id: "t2_race_suite", passed: true, producer_delegate: "codex", verifier_delegate: "magi"}
         ],
         dag_nodes: [
-          {id: "t1_cas_refresh", kind: "task", label: "t1_cas_refresh", sub: "orders-api · codex", zone: "secure", status: "passed"},
-          {id: "t2_race_suite", kind: "task", label: "t2_race_suite", sub: "orders-api · codex", zone: "secure", status: "passed", depends_on: ["t1_cas_refresh"]},
-          {id: "t3_integ_canary", kind: "task", label: "t3_integ_canary", sub: "release-coordinator · claude", zone: "secure", status: "running", depends_on: ["t2_race_suite"]}
+          {id: "t1_cas_refresh", kind: "task", label: "t1_cas_refresh", sub: "orders-api / codex", zone: "secure", status: "passed"},
+          {id: "t2_race_suite", kind: "task", label: "t2_race_suite", sub: "orders-api / codex", zone: "secure", status: "passed", depends_on: ["t1_cas_refresh"]},
+          {id: "t3_integ_canary", kind: "task", label: "t3_integ_canary", sub: "release-coordinator / claude", zone: "secure", status: "running", depends_on: ["t2_race_suite"]}
+        ]},
+      {case_id: "CASE-07", zone: "secure", pact_id: "pact_20261120_webhook_dedup",
+        goal: "외부 웹훅 처리 실패 시 재전송 차단 해소 (처리 중/완료 상태 분리)", state: "closed",
+        gates_passed: 2, gates_total: 2, appetite: {max_minutes: 35, spent_minutes: 22, max_cost_usd: 1.5, spent_cost_usd: 0.64}, evidence_secured: true,
+        forecast: {eta: {stage: "verified"}},
+        gate_tasks: [
+          {task_id: "t1_dedup_state", passed: true, producer_delegate: "codex", verifier_delegate: "claude"},
+          {task_id: "t2_replay_test", passed: true, producer_delegate: "codex", verifier_delegate: "magi"}
+        ],
+        dag_nodes: [
+          {id: "t1_dedup_state", kind: "task", label: "t1_dedup_state", sub: "orders-api / codex", zone: "secure", status: "passed"},
+          {id: "t2_replay_test", kind: "task", label: "t2_replay_test", sub: "orders-api / magi", zone: "secure", status: "passed", depends_on: ["t1_dedup_state"]}
         ]},
       {case_id: "CASE-15", zone: "secure", goal: "레거시 정산 배치 메모리 누수 — 재현 증거 확보 지연", state: "at_risk",
-        gates_passed: 0, gates_total: 0, appetite: {max_minutes: 60, spent_minutes: 41}, evidence_secured: false,
+        gates_passed: 0, gates_total: 0, appetite: {max_minutes: 60, spent_minutes: 41, max_cost_usd: 3.0, spent_cost_usd: 1.74}, evidence_secured: false,
         forecast: {eta: {stage: "uphill_exploring"}}},
       {case_id: "CASE-21", zone: "open", pact_id: "pact_20261128_saas_pricing",
         goal: "협업 SaaS 4사 공개 요금표 갱신 (출처 URL 필수)", state: "cell_running",
-        gates_passed: 1, gates_total: 2, appetite: {max_minutes: 20, spent_minutes: 6}, evidence_secured: true,
+        gates_passed: 1, gates_total: 2, appetite: {max_minutes: 20, spent_minutes: 6, max_cost_usd: 1.0, spent_cost_usd: 0.19}, evidence_secured: true,
         forecast: {eta: {stage: "cold_start"}},
         dag_nodes: [
-          {id: "t1_crawl_public", kind: "task", label: "t1_crawl_public", sub: "saas-researcher · agy", zone: "open", status: "passed"},
-          {id: "t2_extract_table", kind: "task", label: "t2_extract_table", sub: "saas-researcher · agy", zone: "open", status: "running", depends_on: ["t1_crawl_public"]}
+          {id: "t1_crawl_public", kind: "task", label: "t1_crawl_public", sub: "saas-researcher / agy", zone: "open", status: "passed"},
+          {id: "t2_extract_table", kind: "task", label: "t2_extract_table", sub: "saas-researcher / agy", zone: "open", status: "running", depends_on: ["t1_crawl_public"]}
         ]}
     ];
     const decisions = [
-      {decision_id: "dec_20261128_001", case_id: "CASE-18", kind: "provision_seat", risk_tier: "low",
+      {decision_id: "dec_20261128_001", case_id: "CASE-18", kind: "provision_seat", risk_tier: "low", zone: "open",
         headline: "전담 에이전트 배치: 'b2b-marketer' (역할 growth-marketer, open 구역)",
         blocking_impact: "승인 전까지 랜딩 카피 브리프 태스크(t3) 대기", ref_id: "sprop_20261128_001",
-        tried_and_evidence: ["허브의 외부 조사본 market/competitor-pricing@v2와 공개 예정 기능 요약을 결합할 전담 마케터 에이전트가 없음", "구성: Zone=open(사내 코드 차단) · 런타임=agy · 초기 숙련도 0건"],
+        tried_and_evidence: ["허브의 외부 조사본 market/competitor-pricing@v2와 공개 예정 기능 요약을 결합할 전담 마케터 에이전트가 없음", "구성: Zone=open(사내 코드 차단) / 런타임=agy / 초기 숙련도 0건"],
         options: [option("approve_seat", "(권장) b2b-marketer 에이전트 배치 승인", "open 구역 전담 에이전트 생성, 빈 직무 보관함으로 시작", "초기 숙련도 낮음"),
           option("assign_existing", "기존 리서처(saas-researcher)에게 겸임 지시", "에이전트 추가 없음", "리서처 업무 지연")],
         approve_options: ["approve_seat"], system_actions: ["defer", "abort_case"], recommendation: "approve_seat"},
-      {decision_id: "dec_20261128_002", case_id: "CASE-18", kind: "declassify", risk_tier: "high",
+      {decision_id: "dec_20261128_002", case_id: "CASE-18", kind: "declassify", risk_tier: "high", zone: "secure",
         headline: "산출물 specs/team-plan-features@v1 비식별 공개본(.public) 반출 승인 요청",
         blocking_impact: "반출 승인 전까지 open 구역 후속 태스크 대기", ref_id: "decl_20261128_002", target_sha256: h.publicSha,
         declassify: {declass_id: "decl_20261128_002", source_uri: "specs/team-plan-features@v1", source_sha256: h.sourceSha,
@@ -123,12 +134,12 @@
         options: [option("approve_public", "(권장) 공개본 허브 게시 승인", "open 뷰에 .public 파생본 등재", "문맥상 비정형 기밀 유무 최종 확인 필요"),
           option("reject_declass", "반출 거절", "외부 공유 차단", "open 구역 태스크 수행 불가")],
         approve_options: ["approve_public"], system_actions: ["defer", "abort_case"], recommendation: "approve_public"},
-      {decision_id: "dec_20261128_003", case_id: "CASE-11", kind: "pact_ratify", risk_tier: "medium",
+      {decision_id: "dec_20261128_003", case_id: "CASE-11", kind: "pact_ratify", risk_tier: "medium", zone: "secure",
         headline: "헌장 pact_20261128_orders_p99 (rev 1) 비준 요청 — 480ms → 200ms 이하",
         blocking_impact: "비준 전까지 orders-api 격리 Cell 구현(t1_batch_query) 대기", ref_id: "pact_20261128_orders_p99", target_sha256: h.pactSha,
         tried_and_evidence: ["실행 계획 분석: orders_items 단건 루프 조회(N+1)가 전체 지연의 78%(374ms)", "읽기 전용 벤치마크: IN 배치 조회 전환 시 스키마 변경 없이 95ms", "pact_sha256: " + h.pactSha],
-        options: [option("approve_pact", "(권장) 배치 조회 전환만 실행", "공개 API·DB 스키마 불변, 즉시 git revert 가능", "아이템 1,000개 초과 주문은 파라미터 분할 필요"),
-          option("reject_pact", "헌장 반려 (범위·제약 재수정)", "원인 분석 단계로 복귀", "실행 지연")],
+        options: [option("approve_pact", "(권장) 배치 조회 전환만 실행", "공개 API 및 DB 스키마 불변, 즉시 git revert 가능", "아이템 1,000개 초과 주문은 파라미터 분할 필요"),
+          option("reject_pact", "헌장 반려 (범위 및 제약 재수정)", "원인 분석 단계로 복귀", "실행 지연")],
         approve_options: ["approve_pact"], system_actions: ["defer", "abort_case"], recommendation: "approve_pact"}
     ];
     const artifacts = [
@@ -144,7 +155,7 @@
       {artifact_uri: "perf/orders-batch-query-bench", version: 1, title: "주문 조회 배치 전환 벤치마크", origin_zone: "secure",
         producer_seat: "orders-api", source_case_id: "CASE-11", tainted: false, stale: true, sha256: h.benchSha,
         derived_from: []},
-      {artifact_uri: "releases/REL-2026.12.01", version: 3, title: "v1.8.0 릴리즈·테스트·배포 계획서", origin_zone: "secure",
+      {artifact_uri: "releases/REL-2026.12.01", version: 3, title: "v1.8.0 릴리즈 및 테스트 배포 계획서", origin_zone: "secure",
         producer_seat: "release-coordinator", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.releaseSha,
         derived_from: ["contracts/billing-tier-api@v1", "perf/orders-batch-query-bench@v1"]}
     ];
@@ -196,9 +207,10 @@
     const releases = [
       {release: {release_id: "REL-2026.12.01", version: "v1.8.0", title: "팀 요금제 출시 트레인", zone: "secure", state: "testing", release_date: "2026-12-01",
         included_cases: ["CASE-18", "CASE-11"], included_issues: ["ISS-42", "ISS-45"],
-        deployment: {environment: "production", strategy: "canary", candidate_sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7", required_workflows: ["ci.yml", "e2e-canary.yml"], rollback_ref: "v1.7.2"},
+        deployment: {environment: "production", strategy: "canary", connector: "github-orders", gitops_connector: "argocd-prod", gitops_app: "orders-service-prod",
+          candidate_sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7", required_workflows: ["ci.yml", "e2e-canary.yml"], rollback_ref: "v1.7.2"},
         test_schedule: [
-          {milestone_id: "m1_unit", title: "단위·경합 회귀 테스트", owner_seat: "orders-api", planned_date: "2026-11-29", status: "passed", artifact_uri: "qa/unit-regression@v1"},
+          {milestone_id: "m1_unit", title: "단위 및 경합 회귀 테스트", owner_seat: "orders-api", planned_date: "2026-11-29", status: "passed", artifact_uri: "qa/unit-regression@v1"},
           {milestone_id: "m2_contract", title: "OpenAPI 하위호환 검증", owner_seat: "platform-architect", planned_date: "2026-11-30", status: "passed", artifact_uri: "contracts/billing-tier-api@v1"},
           {milestone_id: "m3_perf", title: "주문 배치 쿼리 카나리 벤치", owner_seat: "orders-api", planned_date: "2026-12-01", status: "running", artifact_uri: "perf/orders-batch-query-bench@v1"},
           {milestone_id: "m4_e2e", title: "스테이징 통합 시나리오 검증", owner_seat: "release-coordinator", planned_date: "2026-12-02", status: "pending"}
@@ -212,12 +224,21 @@
             {provider: "github", repo: "acme/orders-service", workflow: "e2e-canary.yml", commit_sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7", status: "running", completed_at: "2026-11-28T16:52:04Z", run_url: "https://github.com/acme/orders-service/actions/runs/910455"}
           ]
         },
+        gitops_report: {
+          connector: "argocd-prod", provider: "argocd", application: "orders-service-prod",
+          candidate_sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7",
+          sync_status: "OutOfSync", synced_revision: "3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c", revision_match: false,
+          health_status: "Progressing", finished_at: "2026-11-28T16:50:00Z",
+          app_url: "https://argocd.example.com/applications/orders-service-prod"
+        },
         readiness: {ready: false, milestones_passed: 2, milestones_total: 4, blockers: [
           "테스트 일정 미통과: 스테이징 통합 시나리오 검증 (pending, 담당: qa-release, 예정: 2026-12-02)",
           "관리자 운영 배포 결정(deploy_approve → approve_deploy, 대상 Release 일치 및 미사용) 미승인"]}},
       {release: {release_id: "REL-2026.11.25", version: "v1.7.2", title: "인증 토큰 갱신 경합 핫픽스", zone: "secure", state: "released", release_date: "2026-11-25",
-        included_cases: ["CASE-09"], included_issues: ["ISS-39"],
-        deployment: {environment: "production", strategy: "rolling", candidate_sha: "3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c", required_workflows: ["ci.yml", "sec-audit.yml"], rollback_ref: "v1.7.1"},
+        included_cases: ["CASE-09", "CASE-07"], included_issues: ["ISS-39"],
+        deployment: {environment: "production", strategy: "rolling", connector: "github-auth", gitops_connector: "argocd-prod", gitops_app: "auth-service-prod",
+          canary_connector: "prom-canary", canary_window: "15m", deployed_at: "2026-11-25T11:24:00Z",
+          candidate_sha: "3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c", required_workflows: ["ci.yml", "sec-audit.yml"], rollback_ref: "v1.7.1"},
         test_schedule: [
           {milestone_id: "m1_race", title: "동시 갱신 경합 검증", owner_seat: "orders-api", planned_date: "2026-11-24", status: "passed", artifact_uri: "qa/auth-race@v1"},
           {milestone_id: "m2_sec", title: "토큰 폐기 감사", owner_seat: "release-coordinator", planned_date: "2026-11-25", status: "passed", artifact_uri: "sec/token-audit@v1"},
@@ -232,6 +253,22 @@
             {provider: "github", repo: "acme/auth-service", workflow: "sec-audit.yml", commit_sha: "3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c", status: "passed", completed_at: "2026-11-25T11:22:30Z", run_url: "https://github.com/acme/auth-service/actions/runs/884109"}
           ]
         },
+        gitops_report: {
+          connector: "argocd-prod", provider: "argocd", application: "auth-service-prod",
+          candidate_sha: "3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c",
+          sync_status: "Synced", synced_revision: "3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c", revision_match: true,
+          health_status: "Healthy", finished_at: "2026-11-25T11:25:10Z",
+          app_url: "https://argocd.example.com/applications/auth-service-prod"
+        },
+        canary_report: {
+          connector: "prom-canary", provider: "prometheus", release_id: "REL-2026.11.25",
+          deployed_at: "2026-11-25T11:24:00Z", window: "15m", state: "healthy",
+          dashboard_url: "https://grafana.example.com/d/nerv-canary",
+          metrics: [
+            {key: "error_rate_5xx", unit: "%", baseline: 1.2, has_before: true, current: 0.04, has_after: true, threshold: 0.5, direction: "max", breached: false},
+            {key: "p95_latency_ms", unit: "ms", baseline: 210, has_before: true, current: 84, has_after: true, threshold: 200, direction: "max", breached: false}
+          ]
+        },
         readiness: {ready: true, milestones_passed: 3, milestones_total: 3, blockers: []}}
     ];
     const agents = [
@@ -242,17 +279,65 @@
         last_error: "429 quota exceeded (가짜 오류)", recovery_hint: "15분 뒤 자동 재시도하거나 결정 수신함에서 다른 하네스로 전환하세요."}
     ];
     const docRefs = [
-      {ref_id: "docref_conf_983041", case_id: "CASE-11", decision_id: "dec_20261128_003", provider: "confluence", source_name: "ops-wiki",
+      {ref_id: "docref_conf_983041_v12", case_id: "CASE-11", decision_id: "dec_20261128_003", provider: "confluence", source_name: "ops-wiki",
         doc_id: "983041", title: "주문 DB 배치 쿼리 전환 런북", origin_zone: "secure", authority: "reference_only", external_sourced: true,
-        reviewed_version: "12", current_version: "13", drifted: true, drift_notice: "검토한 버전 12 · 현재 버전 13",
+        reviewed_version: "12", current_version: "13", drifted: true, drift_notice: "검토한 버전 12 / 현재 버전 13",
         url: "https://confluence.example.com/spaces/OPS/pages/983041",
         snapshot_excerpt: "[런북 v12 스냅샷] IN 배치 조회 전환 시 청크 상한은 500건으로 고정하며, 스키마 변경 없이 즉시 git revert 가능해야 합니다."},
-      {ref_id: "docref_obs_adr04", case_id: "CASE-11", decision_id: "", provider: "obsidian", source_name: "team-vault",
+      {ref_id: "docref_obs_adr04_v1", case_id: "CASE-11", decision_id: "", provider: "obsidian", source_name: "team-vault",
         doc_id: "adr/004-orders-batch-in.md", title: "ADR-004 주문 단건 N+1 해소 설계 메모", origin_zone: "secure", authority: "reference_only", external_sourced: true,
         reviewed_version: "v1", drifted: false,
         snapshot_excerpt: "[Vault 노트 스냅샷] orders_items 루프 쿼리가 p99 지연의 78%(374ms)를 차지함을 스테이징 트레이스로 실측함."}
     ];
-    return {cases, decisions, inquiries: {}, evidenceTokens: {}, docRefs, artifacts, seats, dossiers, feedbacks, issues, releases, agents};
+    const publishedDocs = [
+      {entity_kind: "case", entity_id: "CASE-07", provider: "confluence", source_name: "ops-wiki", doc_id: "990811",
+        title: "[NERV 보고서] CASE-07 외부 웹훅 중복 수신 차단 회고", version: "2",
+        url: "https://confluence.example.com/spaces/OPS/pages/990811", zone: "secure",
+        authority: "retrospective_draft", sha256: "88f1a2b3c4d5", published_at: "2026-11-22T09:30:00Z"},
+      {entity_kind: "case", entity_id: "CASE-07", provider: "obsidian", source_name: "team-vault",
+        title: "CASE-07 완료 회고 노트", version: "v1", rel_path: "retrospectives/CASE-07.md", zone: "secure",
+        authority: "retrospective_draft", sha256: "77a1b2c3d4e5", published_at: "2026-11-22T09:28:00Z"},
+      {entity_kind: "release", entity_id: "REL-2026.11.25", provider: "confluence", source_name: "ops-wiki", doc_id: "991204",
+        title: "[NERV 릴리즈 노트] REL-2026.11.25 (v1.7.2)", version: "1",
+        url: "https://confluence.example.com/spaces/OPS/pages/991204", zone: "secure",
+        authority: "release_notes_draft", sha256: "66c1d2e3f4a5", published_at: "2026-11-25T11:30:00Z"}
+    ];
+    const settings = {
+      config_path: "nerv.toml",
+      persisted_tier: "hybrid-zones",
+      deployment_tier: "hybrid-zones",
+      scheduler: {enabled: true, sync_interval: "5m", dream_interval: "15m", stale_interval: "30m", open_stale_cases: false},
+      vaults: [
+        {name: "team-vault", zone: "secure", path: "/var/lib/nerv/vaults/team-vault"},
+        {name: "public-notes", zone: "open", path: "/var/lib/nerv/vaults/public-notes"}
+      ],
+      integrations: [
+        {name: "github-orders", provider: "github", zone: "secure", repo: "acme/orders-service", api_base_url: "https://api.github.com", auth_env: "GITHUB_TOKEN", sync_mode: "envelope_only", required_workflows: ["ci.yml", "e2e-canary.yml"]},
+        {name: "ops-wiki", provider: "confluence", zone: "secure", project: "OPS", parent_page_id: "980000", api_base_url: "https://confluence.example.com", auth_env: "CONFLUENCE_TOKEN", sync_mode: "envelope_only"},
+        {name: "argocd-prod", provider: "argocd", zone: "secure", app: "orders-service-prod", api_base_url: "https://argocd.example.com", auth_env: "ARGOCD_TOKEN", sync_mode: "envelope_only"},
+        {name: "prom-canary", provider: "prometheus", zone: "secure", project: "prod-k8s", canary_window: "15m", api_base_url: "https://prometheus.example.com", auth_env: "PROM_TOKEN", sync_mode: "envelope_only"}
+      ],
+      endpoints: [
+        {name: "corp-gateway", kind: "corp_gateway", base_url: "https://llm-gw.corp.internal/v1", auth_env: "CORP_LLM_KEY", allowed_zones: ["secure"]},
+        {name: "vpc-bedrock", kind: "vpc_private", base_url: "https://bedrock.vpc.internal", auth_env: "AWS_ACCESS_KEY_ID", allowed_zones: ["secure"]},
+        {name: "local-ollama", kind: "local", base_url: "http://127.0.0.1:11434", allowed_zones: ["secure", "open"]},
+        {name: "public-gemini", kind: "public_api", base_url: "https://generativelanguage.googleapis.com", auth_env: "GEMINI_API_KEY", allowed_zones: ["open"]}
+      ]
+    };
+    const schedulerStatus = {
+      enabled: true,
+      running: true,
+      updated_at: "2026-11-28T16:55:00Z",
+      jobs: [
+        {job: "connector_sync", enabled: true, interval: "5m0s", last_run_at: "2026-11-28T16:50:00Z", last_status: "ok", last_summary: "커넥터 2개 점검 완료 (신규 0건, 갱신 1건)", runs_total: 14},
+        {job: "idle_dream", enabled: true, interval: "15m0s", last_run_at: "2026-11-28T16:45:00Z", last_status: "ok", last_summary: "유휴 좌석 점검 완료 (공고화 1석)", runs_total: 6},
+        {job: "stale_triage", enabled: true, interval: "30m0s", last_run_at: "2026-11-28T16:30:00Z", last_status: "ok", last_summary: "갱신 필요 산출물 이슈 1건 점검 (연결 케이스 1건)", runs_total: 4}
+      ]
+    };
+    return {
+      cases, decisions, inquiries: {}, evidenceTokens: {}, docRefs, publishedDocs,
+      artifacts, seats, dossiers, feedbacks, issues, releases, agents, settings, schedulerStatus
+    };
   }
 
   const pending = () => state.decisions.filter(d => !d.resolved);
@@ -270,13 +355,18 @@
     if (role === "viewer" && z !== "open") return {status: 403, error: "open-scoped token cannot read secure zone"};
     return {zone: z};
   }
-  function menus(z) {
+  function menus(role, z) {
     const list = [];
     if (z === "secure") list.push({id: "inbox", title: "결정 수신함", path: "/inbox", badge: pending().length});
-    list.push({id: "cases", title: "케이스 상황판", path: "/cases", badge: visibleCases(z).length},
-      {id: "hub", title: "공유 산출물 허브", path: "/hub"}, {id: "seats", title: "전담 에이전트", path: "/seats"},
-      {id: "releases", title: "릴리즈 · 배포 관문", path: "/releases"}, {id: "agents", title: "런타임 가동 상태", path: "/agents"});
-    return {zone: z, menus: list};
+    list.push(
+      {id: "cases", title: "케이스 상황판", path: "/cases", badge: visibleCases(z).length},
+      {id: "hub", title: "공유 산출물 허브", path: "/hub"},
+      {id: "seats", title: "전담 에이전트", path: "/seats"},
+      {id: "releases", title: "릴리즈 및 배포 관문", path: "/releases"},
+      {id: "agents", title: "런타임 가동 상태", path: "/agents"},
+      {id: "cost", title: "비용 및 승인 품질", path: "/cost"}
+    );
+    return {zone: z, can_manage: role === "manager", menus: list};
   }
   function buildDemoExternalLink(ref, isPR) {
     const [provRaw, rest = ""] = String(ref || "").split(":");
@@ -318,6 +408,15 @@
         if (!seen.has(lk.ref)) { seen.add(lk.ref); out.push(lk); }
       }
     }
+    for (const pd of state.publishedDocs || []) {
+      if (pd.entity_kind === "case" && pd.entity_id === caseId && pd.url && (z === "secure" || pd.zone === "open")) {
+        const ref = `${pd.provider}:report:${caseId}:${pd.doc_id || pd.version}`;
+        if (!seen.has(ref)) {
+          seen.add(ref);
+          out.push({provider: pd.provider, kind: "doc", ref, label: `Confluence 보고서 #${pd.doc_id || "1"}`, url: pd.url});
+        }
+      }
+    }
     return out;
   }
 
@@ -326,13 +425,16 @@
       const decisions = {};
       for (const d of state.decisions) {
         if (d.case_id !== c.case_id) continue;
-        if (z === "open" && d.kind === "declassify") continue; // 서버와 같이 open 구역에는 반출 카드를 내보내지 않습니다.
+        if (z === "open" && d.zone !== "open") continue;
         decisions[d.decision_id] = d;
       }
       const dag_nodes = (c.dag_nodes || []).filter(n => z === "secure" || n.zone === "open");
       const doc_refs = (state.docRefs || []).filter(r => r.case_id === c.case_id && (z === "secure" || (r.origin_zone === "open" && !r.decision_id)));
-      const can_export_retro = z === "secure" && (c.state === "verified" || c.state === "closed");
-      return {...c, decisions, dag_nodes, doc_refs, can_export_retro, external_links: linksForCase(c.case_id, z)};
+      const published_docs = (state.publishedDocs || []).filter(p => p.entity_kind === "case" && p.entity_id === c.case_id && (z === "secure" || p.zone === "open"));
+      const isClosed = c.state === "verified" || c.state === "closed";
+      const can_export_retro = z === "secure" && isClosed && state.settings.vaults.some(v => c.zone === "open" || v.zone === "secure");
+      const can_publish_wiki = z === "secure" && isClosed && state.settings.integrations.some(i => i.provider === "confluence" && (c.zone === "open" || i.zone === "secure"));
+      return {...c, decisions, dag_nodes, doc_refs, published_docs, can_export_retro, can_publish_wiki, external_links: linksForCase(c.case_id, z)};
     });
   }
 
@@ -353,7 +455,7 @@
       const taskNodes = (c.dag_nodes || []).filter(n => n.kind === "task");
       if (taskNodes.length > 0) {
         for (const tn of taskNodes) {
-          const parts = String(tn.sub || "").split("·").map(s => s.trim());
+          const parts = String(tn.sub || "").split(/\s*\/\s*/).map(s => s.trim());
           const seatId = parts[0] || "unassigned", del = parts[1] || "";
           if (!teamMap.has(seatId)) {
             const ag = agByKey[tn.zone + ":" + del];
@@ -387,8 +489,98 @@
     return {teams, squads};
   }
 
+  function usageFor(z) {
+    const allSeats = [
+      {seat_id: "orders-api", zone: "secure", runs_total: 9, tokens_used: 48200, retry_waste_tokens: 4100, gates_passed: 7, gates_total: 8, first_pass_gates: 7, first_pass_gate_rate: 0.875, duration_ms: 192000},
+      {seat_id: "platform-architect", zone: "secure", runs_total: 5, tokens_used: 29400, retry_waste_tokens: 0, gates_passed: 5, gates_total: 5, first_pass_gates: 5, first_pass_gate_rate: 1.0, duration_ms: 118000},
+      {seat_id: "payments-api", zone: "secure", runs_total: 4, tokens_used: 21800, retry_waste_tokens: 3600, gates_passed: 3, gates_total: 4, first_pass_gates: 3, first_pass_gate_rate: 0.75, duration_ms: 94000},
+      {seat_id: "saas-researcher", zone: "open", runs_total: 4, tokens_used: 16500, retry_waste_tokens: 1200, gates_passed: 3, gates_total: 3, first_pass_gates: 3, first_pass_gate_rate: 1.0, duration_ms: 68000}
+    ].filter(s => z === "secure" || s.zone === "open");
+
+    const allDels = z === "open"
+      ? [{delegate: "agy", model_family: "google-gemini", runs_total: 4, tokens_used: 16500, retry_waste_tokens: 1200, gates_passed: 3, gates_total: 3, first_pass_gates: 3, first_pass_gate_rate: 1.0, duration_ms: 68000}]
+      : [
+          {delegate: "codex", model_family: "openai-gpt", runs_total: 9, tokens_used: 48200, retry_waste_tokens: 4100, gates_passed: 7, gates_total: 8, first_pass_gates: 7, first_pass_gate_rate: 0.875, duration_ms: 192000},
+          {delegate: "claude", model_family: "anthropic-claude", runs_total: 5, tokens_used: 29400, retry_waste_tokens: 0, gates_passed: 5, gates_total: 5, first_pass_gates: 5, first_pass_gate_rate: 1.0, duration_ms: 118000},
+          {delegate: "magi", model_family: "magi-council", runs_total: 4, tokens_used: 21800, retry_waste_tokens: 3600, gates_passed: 3, gates_total: 4, first_pass_gates: 3, first_pass_gate_rate: 0.75, duration_ms: 94000},
+          {delegate: "agy", model_family: "google-gemini", runs_total: 4, tokens_used: 16500, retry_waste_tokens: 1200, gates_passed: 3, gates_total: 3, first_pass_gates: 3, first_pass_gate_rate: 1.0, duration_ms: 68000}
+        ];
+
+    const by_case = visibleCases(z).map(c => ({
+      case_id: c.case_id,
+      zone: c.zone,
+      state: c.state,
+      tokens_used: c.zone === "open" ? 16500 : 24800,
+      retry_waste_tokens: c.state === "at_risk" ? 4100 : 800,
+      spent_minutes: c.appetite?.spent_minutes || 0,
+      max_minutes: c.appetite?.max_minutes || 45,
+      spent_cost_usd: c.appetite?.spent_cost_usd || 0.35,
+      max_cost_usd: c.appetite?.max_cost_usd || 2.0,
+      gates_passed: c.gates_passed || 0,
+      gates_total: c.gates_total || 0,
+      first_pass_gate_rate: (c.gates_total || 0) > 0 ? Math.min(1, (c.gates_passed || 0) / c.gates_total) : 1.0
+    }));
+
+    const total_tokens = allSeats.reduce((s, r) => s + r.tokens_used, 0);
+    const total_retry_waste_tokens = allSeats.reduce((s, r) => s + r.retry_waste_tokens, 0);
+    const total_spent_cost_usd = Number(by_case.reduce((s, r) => s + r.spent_cost_usd, 0).toFixed(2));
+    const resolvedCount = z === "secure" ? state.decisions.filter(d => d.resolved).length + 4 : 0;
+    return {
+      zone: z,
+      total_tokens,
+      total_retry_waste_tokens,
+      total_spent_cost_usd,
+      first_pass_gate_rate: z === "open" ? 1.0 : 0.9,
+      by_seat: allSeats,
+      by_delegate: allDels,
+      by_case,
+      approval_quality: {
+        total_resolved: resolvedCount,
+        high_risk_fast_approvals: 0,
+        recommendation_accept_rate: resolvedCount > 0 ? 0.75 : 0,
+        post_approval_incident_rate: 0,
+        rubber_stamp_warning: false
+      }
+    };
+  }
+
+  function doctorReport() {
+    const tier = state.settings.deployment_tier || "hybrid-zones";
+    const violations = [];
+    if ((tier === "airgapped" || tier === "vpc-private") && state.cases.some(c => c.zone === "open")) {
+      violations.push(`open 구역 케이스가 존재하여 ${tier} 등급 규칙과 충돌합니다.`);
+    }
+    return {
+      deployment_tier: tier,
+      tier_mode: "declared",
+      tier_passed: violations.length === 0,
+      tier_violations: violations,
+      sandbox: {
+        os: "darwin",
+        tool: "sandbox-exec",
+        binary_path: "/usr/bin/sandbox-exec",
+        available: true,
+        disabled_by_env: false,
+        passed: true,
+        detail: "커널 격리 도구 사용 가능 (/usr/bin/sandbox-exec)"
+      },
+      delegates: [
+        {delegate: "magi", version: "magi v0.9.4", model_family: "magi-council", healthy: true},
+        {delegate: "agy", version: "agy 2.1.0", model_family: "google-gemini", healthy: true},
+        {delegate: "claude", version: "claude-code 1.0.28", model_family: "anthropic-claude", healthy: true},
+        {delegate: "codex", version: "codex-cli 0.42.0", model_family: "openai-gpt", healthy: true}
+      ],
+      vaults: state.settings.vaults.map(v => ({name: v.name, zone: v.zone, accessible: true, detail: "정상 접근 가능"})),
+      connectors: state.settings.integrations.map(i => ({
+        name: i.name, provider: i.provider, zone: i.zone,
+        target: i.repo || i.project || i.app || i.api_base_url || "configured"
+      })),
+      overall_passed: violations.length === 0,
+      checked_at: new Date().toISOString()
+    };
+  }
+
   // ---- Fake unified event stream (WebSocket) — mirrors internal/adapter/web/stream.go ----
-  // Tickets are one-time; envelopes use real ledger event names; open sockets never get secure or decision.* events.
   const sockets = new Set();
   const streamSeq = {};
   const tickets = {};
@@ -440,7 +632,6 @@
     return new RealWebSocket(url, protocols);
   };
 
-  // ---- Live simulator: the demo control room moves on its own (cases advance, gates pass, agents recover) ----
   function tick() {
     if (!state) return null;
     const c21 = state.cases.find(c => c.case_id === "CASE-21");
@@ -504,7 +695,7 @@
     if (d.declassify?.producer_seat) push(d.declassify.producer_seat);
     const c = state.cases.find(x => x.case_id === d.case_id);
     for (const n of c?.dag_nodes || []) {
-      if (n.kind === "task" && n.sub) push(n.sub.split("·")[0].trim());
+      if (n.kind === "task" && n.sub) push(n.sub.split(/\s*\/\s*/)[0].trim());
     }
     for (const s of state.seats) push(s.seat_id);
     if (out.length === 0) push("coordinator");
@@ -522,7 +713,7 @@
     const del = seatObj?.delegate || "claude";
     let answer;
     if (card.kind === "declassify") {
-      answer = `[${seatId} 답변] 원본 사내 명세의 내부 테이블명·원가율·임계치는 모두 제거했고, 스캐너 4종 규칙을 통과한 고객 노출 기능 3가지만 남겼습니다. 반려 시 open 구역 마케터 태스크(t3_landing_copy)는 대기 상태로 유지됩니다.`;
+      answer = `[${seatId} 답변] 원본 사내 명세의 내부 테이블명, 원가율, 임계치는 모두 제거했고, 스캐너 4종 규칙을 통과한 고객 노출 기능 3가지만 남겼습니다. 반려 시 open 구역 마케터 태스크(t3_landing_copy)는 대기 상태로 유지됩니다.`;
     } else if (card.kind === "pact_ratify") {
       answer = `[${seatId} 답변] 공개 REST 스키마와 DB 마이그레이션 없이 단건 루프 조회만 500건 청크 IN 배치 쿼리로 치환합니다. 카나리 지표 이상 시 단일 커밋 git revert로 즉시 이전 상태로 복구됩니다.`;
     } else {
@@ -631,6 +822,11 @@
       return json(409, {error: "cannot mutate or re-deploy an already released or rolled_back release"});
     if (!row.readiness?.ready) return json(400, {error: "release is not ready for deploy"});
     row.release.state = "released";
+    row.release.deployment.deployed_at = new Date().toISOString();
+    for (const iid of row.release.included_issues || []) {
+      const iss = state.issues.find(i => i.issue_id === iid);
+      if (iss) iss.status = "released";
+    }
     broadcast({type: "release.deployed", zone: row.release.zone || "secure", data: {release_id: releaseId}});
     return json(200, {released: true, release: row.release});
   }
@@ -644,13 +840,211 @@
     return json(200, {rolled_back: true, release: row.release});
   }
 
+  function createDemoCase(body) {
+    const cid = String(body.case_id || "").trim();
+    const goal = String(body.goal || "").trim();
+    const cz = String(body.zone || "secure").trim();
+    if (!cid || !goal) return json(400, {error: "case_id and goal are required"});
+    if (state.cases.some(c => c.case_id === cid)) return json(400, {error: "case_id already exists"});
+    const tier = state.settings.deployment_tier || "hybrid-zones";
+    if (cz === "open" && (tier === "airgapped" || tier === "vpc-private"))
+      return json(403, {error: "open zone forbidden by deployment_tier"});
+    const nc = {
+      case_id: cid,
+      zone: cz,
+      goal,
+      state: "investigating",
+      gates_passed: 0,
+      gates_total: 0,
+      appetite: {max_minutes: Number(body.max_minutes) || 45, spent_minutes: 0, max_cost_usd: Number(body.max_cost_usd) || 2.0, spent_cost_usd: 0},
+      evidence_secured: false,
+      forecast: {eta: {stage: "cold_start"}}
+    };
+    state.cases.unshift(nc);
+    const ext = String(body.external_ref || "").trim();
+    if (ext) {
+      state.issues.push({
+        issue_id: "ISS-EXT-" + digest(cid + ext),
+        title: goal,
+        kind: "feature",
+        severity: "medium",
+        status: "in_case",
+        zone: cz,
+        feedback_ids: [],
+        active_case_id: cid,
+        external_ref: ext,
+        tainted: cz === "open"
+      });
+    }
+    broadcast({type: "case.opened", case_id: cid, zone: cz, data: {goal}});
+    return json(201, nc);
+  }
+
+  function attachDemoCaseDoc(cid, body) {
+    const c = state.cases.find(x => x.case_id === cid);
+    if (!c) return json(404, {error: "case not found"});
+    const decId = String(body.decision_id || "").trim();
+    if (decId) {
+      const dec = state.decisions.find(d => d.case_id === cid && d.decision_id === decId);
+      if (!dec) return json(400, {error: "decision not found on case"});
+      if (dec.resolved) return json(400, {error: "cannot attach reference document onto an already resolved decision"});
+    }
+    const prov = String(body.provider || "obsidian").toLowerCase();
+    const hasResolved = state.decisions.some(d => d.case_id === cid && d.resolved);
+    let ref;
+    if (prov === "confluence") {
+      const page = String(body.page || "").trim();
+      const conn = String(body.connector || "ops-wiki").trim();
+      if (!page) return json(400, {error: "confluence page ID is required"});
+      ref = {
+        ref_id: "docref_conf_" + page + "_" + Date.now(),
+        case_id: cid,
+        decision_id: decId,
+        post_decision: !decId && hasResolved,
+        provider: "confluence",
+        source_name: conn,
+        doc_id: page,
+        title: "Confluence 운영 지침 #" + page,
+        origin_zone: "secure",
+        authority: "reference_only",
+        external_sourced: true,
+        reviewed_version: "4",
+        drifted: false,
+        url: "https://confluence.example.com/spaces/OPS/pages/" + encodeURIComponent(page),
+        snapshot_excerpt: "[Confluence 고정 스냅샷] 운영 점검 및 롤백 기준이 확인되었습니다."
+      };
+    } else {
+      const vault = String(body.vault || "team-vault").trim();
+      const file = String(body.file || "").trim();
+      if (!state.settings.vaults.some(v => v.name === vault)) {
+        return json(400, {error: "web console requires a registered vault name"});
+      }
+      if (!file) return json(400, {error: "markdown file path is required"});
+      ref = {
+        ref_id: "docref_obs_" + digest(file) + "_" + Date.now(),
+        case_id: cid,
+        decision_id: decId,
+        post_decision: !decId && hasResolved,
+        provider: "obsidian",
+        source_name: vault,
+        doc_id: file,
+        title: file,
+        origin_zone: c.zone,
+        authority: "reference_only",
+        external_sourced: true,
+        reviewed_version: "v1",
+        drifted: false,
+        snapshot_excerpt: "[Obsidian Vault 고정 스냅샷] " + file + " 본문 해시가 원장에 고정되었습니다."
+      };
+    }
+    state.docRefs.push(ref);
+    broadcast({type: "doc.referenced", case_id: cid, zone: c.zone, data: {ref_id: ref.ref_id}});
+    return json(200, {doc_ref: ref});
+  }
+
+  function publishDemoCaseReport(cid, body) {
+    const c = state.cases.find(x => x.case_id === cid);
+    if (!c) return json(404, {error: "case not found"});
+    const prov = String(body.provider || "obsidian").toLowerCase();
+    const now = new Date().toISOString();
+    if (prov === "confluence") {
+      const docId = String(992000 + state.publishedDocs.length);
+      const url = "https://confluence.example.com/spaces/OPS/pages/" + docId;
+      const rec = {
+        entity_kind: "case", entity_id: cid, provider: "confluence", source_name: body.connector || "ops-wiki",
+        doc_id: docId, title: `[NERV 보고서] ${cid} ${c.goal}`, version: "1", url,
+        zone: c.zone, authority: "retrospective_draft", sha256: digest(cid + now), published_at: now
+      };
+      state.publishedDocs.push(rec);
+      broadcast({type: "case.retro_exported", case_id: cid, zone: c.zone, data: {provider: "confluence", url}});
+      return json(200, {retro: {case_id: cid, provider: "confluence", connector: rec.source_name, doc_id: docId, version: "1", url, authority: "retrospective_draft"}});
+    }
+    const relPath = "retrospectives/" + cid + ".md";
+    const rec = {
+      entity_kind: "case", entity_id: cid, provider: "obsidian", source_name: body.vault || "team-vault",
+      title: `${cid} 완료 회고 노트`, version: "v1", rel_path: relPath,
+      zone: c.zone, authority: "retrospective_draft", sha256: digest(cid + now), published_at: now
+    };
+    state.publishedDocs.push(rec);
+    broadcast({type: "case.retro_exported", case_id: cid, zone: c.zone, data: {provider: "obsidian", rel_path: relPath}});
+    return json(200, {retro: {case_id: cid, provider: "obsidian", vault: rec.source_name, rel_path: relPath, authority: "retrospective_draft"}});
+  }
+
+  function publishDemoReleaseDoc(rid, body) {
+    const row = state.releases.find(r => r.release.release_id === rid);
+    if (!row) return json(404, {error: "release not found"});
+    const prov = String(body.provider || "obsidian").toLowerCase();
+    const now = new Date().toISOString();
+    let rec;
+    if (prov === "confluence") {
+      const docId = String(993000 + state.publishedDocs.length);
+      rec = {
+        entity_kind: "release", entity_id: rid, provider: "confluence", source_name: body.connector || "ops-wiki",
+        doc_id: docId, title: `[NERV 릴리즈 노트] ${rid} (${row.release.version})`, version: "1",
+        url: "https://confluence.example.com/spaces/OPS/pages/" + docId,
+        zone: row.release.zone, authority: "release_notes_draft", sha256: digest(rid + now), published_at: now
+      };
+    } else {
+      rec = {
+        entity_kind: "release", entity_id: rid, provider: "obsidian", source_name: body.vault || "team-vault",
+        title: `${rid} (${row.release.version}) 릴리즈 노트`, version: "v1", rel_path: `releases/${rid}.md`,
+        zone: row.release.zone, authority: "release_notes_draft", sha256: digest(rid + now), published_at: now
+      };
+    }
+    state.publishedDocs.push(rec);
+    broadcast({type: "release.doc_published", zone: row.release.zone, data: {release_id: rid, provider: prov}});
+    return json(200, {published_doc: rec});
+  }
+
+  function runDemoScheduler(body) {
+    const jobName = String(body.job || "").trim();
+    const job = state.schedulerStatus.jobs.find(j => j.job === jobName);
+    if (!job) return json(400, {error: "unknown scheduler job"});
+    job.runs_total += 1;
+    job.last_run_at = new Date().toISOString();
+    job.last_status = "ok";
+    if (jobName === "connector_sync") job.last_summary = `커넥터 ${state.settings.integrations.length}개 즉시 동기화 완료`;
+    else if (jobName === "idle_dream") job.last_summary = "유휴 좌석 기억 공고화 즉시 점검 완료";
+    else job.last_summary = "갱신 필요 산출물(Stale) 즉시 점검 완료";
+    state.schedulerStatus.updated_at = job.last_run_at;
+    broadcast({type: "delegate.status_changed", zone: "secure", data: {job: jobName}});
+    return json(200, {job_status: job, scheduler: state.schedulerStatus});
+  }
+
+  function saveDemoSettings(body) {
+    const rank = t => t === "airgapped" ? 3 : (t === "vpc-private" ? 2 : 1);
+    const nextTier = String(body.deployment_tier || state.settings.deployment_tier);
+    if (rank(nextTier) < rank(state.settings.persisted_tier)) {
+      return json(403, {error: "deployment_tier downgrade is forbidden"});
+    }
+    state.settings.deployment_tier = nextTier;
+    state.settings.persisted_tier = nextTier;
+    if (body.scheduler) {
+      state.settings.scheduler = body.scheduler;
+      state.schedulerStatus.enabled = Boolean(body.scheduler.enabled);
+      state.schedulerStatus.running = Boolean(body.scheduler.enabled);
+    }
+    if (Array.isArray(body.vaults)) state.settings.vaults = body.vaults;
+    if (Array.isArray(body.integrations)) state.settings.integrations = body.integrations;
+    if (Array.isArray(body.endpoints)) state.settings.endpoints = body.endpoints;
+    broadcast({type: "connector.synced", zone: "secure", data: {saved: true}});
+    return json(200, {saved: true, ...state.settings, scheduler_status: state.schedulerStatus});
+  }
+
   function tokenOf(init) {
-    try { return new Headers(init.headers || {}).get("X-Nerv-Token") || ""; } catch { return ""; }
+    try {
+      let raw = (new Headers(init.headers || {}).get("X-Nerv-Token") || "").trim();
+      if (raw.startsWith("{")) {
+        const obj = JSON.parse(raw);
+        raw = String(obj.secure_token || obj.open_token || raw).trim();
+      }
+      return raw;
+    } catch { return ""; }
   }
   async function handle(path, params, init) {
     await ready;
     const method = String(init.method || "GET").toUpperCase();
-    const role = TOKENS[tokenOf(init).trim()];
+    const role = TOKENS[tokenOf(init)];
     if (!role) return json(401, {error: "missing or invalid session token"});
     if (method === "POST" && path === "/api/stream/ticket") {
       const zt = zoneFor(role, params);
@@ -659,6 +1053,9 @@
     }
     if (method !== "GET") {
       if (role !== "manager") return json(403, {error: "mutation requires secure manager session token"});
+      let body = {};
+      try { if (init.body) body = JSON.parse(init.body); } catch { return json(400, {error: "invalid JSON body"}); }
+
       const pruneMatch = /^\/api\/seats\/([^/]+)\/dossier\/([^/]+)$/.exec(path);
       if (method === "DELETE" && pruneMatch) {
         const zr = zoneFor(role, params);
@@ -669,26 +1066,22 @@
       if (method === "POST" && deployMatch) return deployDemoRelease(decodeURIComponent(deployMatch[1]));
       const rollbackMatch = /^\/api\/releases\/([^/]+)\/rollback$/.exec(path);
       if (method === "POST" && rollbackMatch) return rollbackDemoRelease(decodeURIComponent(rollbackMatch[1]));
+      const relDocsMatch = /^\/api\/releases\/([^/]+)\/docs$/.exec(path);
+      if (method === "POST" && relDocsMatch) return publishDemoReleaseDoc(decodeURIComponent(relDocsMatch[1]), body);
       const retroMatch = /^\/api\/cases\/([^/]+)\/retro$/.exec(path);
-      if (method === "POST" && retroMatch) {
-        const cid = decodeURIComponent(retroMatch[1]);
-        return json(200, {retro: {case_id: cid, vault: "team-vault", rel_path: "retrospectives/" + cid + ".md", authority: "retrospective_draft"}});
+      if (method === "POST" && retroMatch) return publishDemoCaseReport(decodeURIComponent(retroMatch[1]), body);
+      const caseDocsMatch = /^\/api\/cases\/([^/]+)\/docs$/.exec(path);
+      if (method === "POST" && caseDocsMatch) return attachDemoCaseDoc(decodeURIComponent(caseDocsMatch[1]), body);
+      if (method === "POST" && path === "/api/cases") return createDemoCase(body);
+      if (method === "POST" && path === "/api/scheduler/run") return runDemoScheduler(body);
+      if (method === "POST" && path === "/api/settings") return saveDemoSettings(body);
+      if (method === "POST" && path === "/api/decisions/ask") return askDecision(body);
+      if (method === "POST" && path === "/api/decisions/evidence") return inspectEvidence(body);
+      if (method === "POST" && path === "/api/decisions/resolve") {
+        if (!String(body.snapshot_token || "").trim()) return json(400, {error: "snapshot_token is required to prevent TOCTOU queue shifts"});
+        return resolveDecision(body);
       }
-      if (method === "POST" && path === "/api/decisions/ask") {
-        let body;
-        try { body = JSON.parse(init.body || "{}"); } catch { return json(400, {error: "invalid JSON body"}); }
-        return askDecision(body);
-      }
-      if (method === "POST" && path === "/api/decisions/evidence") {
-        let body;
-        try { body = JSON.parse(init.body || "{}"); } catch { return json(400, {error: "invalid JSON body"}); }
-        return inspectEvidence(body);
-      }
-      if (method !== "POST" || path !== "/api/decisions/resolve") return json(404, {error: "unknown API endpoint"});
-      let body;
-      try { body = JSON.parse(init.body || "{}"); } catch { return json(400, {error: "invalid JSON body"}); }
-      if (!String(body.snapshot_token || "").trim()) return json(400, {error: "snapshot_token is required to prevent TOCTOU queue shifts"});
-      return resolveDecision(body);
+      return json(404, {error: "unknown API endpoint"});
     }
     if (path === "/api/secure/hub") {
       if (role !== "manager") return json(403, {error: "secure hub requires secure manager privilege"});
@@ -698,11 +1091,15 @@
       const openArts = byZone(state.artifacts, "open", "origin_zone").map(({declassified_from_uri, ...rest}) => rest);
       return json(200, {zone: "open", artifacts: openArts});
     }
+    if (path === "/api/doctor") {
+      if (role !== "manager") return json(403, {error: "doctor diagnostics require secure manager privilege"});
+      return json(200, doctorReport());
+    }
     const zr = zoneFor(role, params);
     if (zr.error) return json(zr.status, {error: zr.error});
     const z = zr.zone;
     switch (path) {
-      case "/api/menus": return json(200, menus(z));
+      case "/api/menus": return json(200, menus(role, z));
       case "/api/inbox": {
         if (role !== "manager") return json(403, {error: "manager decision inbox requires secure manager privilege"});
         if (z !== "secure") return json(403, {error: "manager decision inbox requires secure zone"});
@@ -720,7 +1117,11 @@
         }
         return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries, case_links, doc_refs});
       }
-      case "/api/cases": return json(200, {zone: z, cases: casesFor(z), squad_matrix: squadMatrixFor(z)});
+      case "/api/cases": {
+        const vaults = state.settings.vaults.filter(v => z === "secure" || v.zone === "open").map(v => ({name: v.name, zone: v.zone}));
+        const connectors = state.settings.integrations.filter(i => z === "secure" || i.zone === "open").map(i => ({name: i.name, provider: i.provider, zone: i.zone}));
+        return json(200, {zone: z, deployment_tier: state.settings.deployment_tier, cases: casesFor(z), squad_matrix: squadMatrixFor(z), vaults, connectors});
+      }
       case "/api/seats": {
         const visibleSeats = byZone(state.seats, z);
         const dossiers = {};
@@ -757,7 +1158,30 @@
               if (!seen.has(lk.ref)) { seen.add(lk.ref); external_links.push(lk); }
             }
           }
-          return {...r, external_links};
+          if (r.gitops_report?.app_url) {
+            const ref = "argocd:" + r.gitops_report.application;
+            if (!seen.has(ref)) {
+              seen.add(ref);
+              external_links.push({provider: "argocd", kind: "gitops", ref, label: `Argo CD ${r.gitops_report.application} (${r.gitops_report.sync_status}/${r.gitops_report.health_status})`, url: r.gitops_report.app_url});
+            }
+          }
+          const published_docs = (state.publishedDocs || []).filter(p => p.entity_kind === "release" && p.entity_id === r.release.release_id && (z === "secure" || p.zone === "open"));
+          for (const pd of published_docs) {
+            if (pd.url) {
+              const ref = `${pd.provider}:relnote:${r.release.release_id}:${pd.doc_id || pd.version}`;
+              if (!seen.has(ref)) {
+                seen.add(ref);
+                external_links.push({provider: pd.provider, kind: "doc", ref, label: `Confluence 릴리즈 노트 #${pd.doc_id || "1"}`, url: pd.url});
+              }
+            }
+          }
+          return {
+            ...r,
+            published_docs,
+            can_export_vault: z === "secure" && state.settings.vaults.length > 0,
+            can_publish_wiki: z === "secure" && state.settings.integrations.some(i => i.provider === "confluence"),
+            external_links
+          };
         });
         const issIds = new Set(iss.map(i => i.issue_id));
         const fbs = byZone(state.feedbacks, z, "origin_zone").map(f => ({
@@ -766,7 +1190,12 @@
         }));
         return json(200, {zone: z, releases: rels, issues: iss, feedbacks: fbs, cases: cList});
       }
-      case "/api/agents": return json(200, {zone: z, agents: byZone(state.agents, z), squad_matrix: squadMatrixFor(z)});
+      case "/api/agents": return json(200, {zone: z, agents: byZone(state.agents, z), squad_matrix: squadMatrixFor(z), scheduler: state.schedulerStatus});
+      case "/api/telemetry/usage": return json(200, usageFor(z));
+      case "/api/settings": {
+        if (role !== "manager") return json(200, {zone: z, can_manage: false, deployment_tier: state.settings.deployment_tier});
+        return json(200, {zone: z, can_manage: true, ...state.settings, scheduler_status: state.schedulerStatus});
+      }
       default: return json(404, {error: "unknown API endpoint"});
     }
   }
@@ -784,10 +1213,10 @@
     const banner = document.createElement("div");
     banner.id = "demo-banner";
     banner.setAttribute("role", "note");
-    banner.textContent = "데모 · 모든 데이터는 가짜이며 실제 NERV 서버·에이전트·토큰과 연결되지 않습니다. 새로고침하면 처음 상태로 돌아갑니다.";
+    banner.textContent = "데모 — 모든 데이터는 가짜이며 실제 NERV 서버나 에이전트, 토큰과 연결되지 않습니다. 새로고침하면 처음 상태로 돌아갑니다.";
     document.body.prepend(banner);
     const hint = document.querySelector("#login-form .hint");
-    if (hint) hint.textContent = "데모 토큰 — 관리자: demo-manager · 열람자(open 구역): demo-viewer";
+    if (hint) hint.textContent = "데모 토큰 — 관리자: demo-manager | 열람자(open 구역): demo-viewer";
     const form = document.getElementById("login-form"), connect = document.getElementById("connect"), input = document.getElementById("token");
     if (!form || !connect || !input) return;
     const quick = document.createElement("div");

@@ -192,6 +192,11 @@ type DeploymentPlan struct {
 	CandidateSHA      string            `json:"candidate_sha,omitempty"`
 	Connector         string            `json:"connector,omitempty"`
 	RequiredWorkflows []string          `json:"required_workflows,omitempty"`
+	GitOpsConnector   string            `json:"gitops_connector,omitempty"`
+	GitOpsApp         string            `json:"gitops_app,omitempty"`
+	CanaryConnector   string            `json:"canary_connector,omitempty"`
+	CanaryWindow      string            `json:"canary_window,omitempty"`
+	DeployedAt        string            `json:"deployed_at,omitempty"`
 	RollbackRef       string            `json:"rollback_ref"`
 	RollbackReason    string            `json:"rollback_reason,omitempty"`
 	RolledBackAt      string            `json:"rolled_back_at,omitempty"`
@@ -208,6 +213,7 @@ const (
 	CIStatusRunning   CIStatusState = "running"
 	CIStatusCancelled CIStatusState = "cancelled"
 	CIStatusMissing   CIStatusState = "missing"
+	CIStatusAmbiguous CIStatusState = "ambiguous"
 )
 
 // CIWorkflowCheck captures the latest or currently-running CI execution strictly matching (Repo, Workflow, CommitSHA).
@@ -236,10 +242,85 @@ type ReleaseCIReport struct {
 	Error             string            `json:"error,omitempty"`
 }
 
-// DocAuthority explicitly separates unapproved external/vault reference documents from ratified NERV knowledge.
+// GitOpsSyncStatus classifies Argo CD synchronization state against the target Git revision.
+type GitOpsSyncStatus string
+
+const (
+	GitOpsSynced      GitOpsSyncStatus = "Synced"
+	GitOpsOutOfSync   GitOpsSyncStatus = "OutOfSync"
+	GitOpsSyncUnknown GitOpsSyncStatus = "Unknown"
+)
+
+// GitOpsHealthStatus classifies Argo CD live cluster application health.
+type GitOpsHealthStatus string
+
+const (
+	GitOpsHealthy       GitOpsHealthStatus = "Healthy"
+	GitOpsProgressing   GitOpsHealthStatus = "Progressing"
+	GitOpsDegraded      GitOpsHealthStatus = "Degraded"
+	GitOpsMissing       GitOpsHealthStatus = "Missing"
+	GitOpsHealthUnknown GitOpsHealthStatus = "Unknown"
+)
+
+// ReleaseGitOpsReport captures read-only Argo CD deployment sync and health state for a Release's candidate_sha.
+type ReleaseGitOpsReport struct {
+	Connector      string             `json:"connector,omitempty"`
+	Provider       string             `json:"provider"`
+	Application    string             `json:"application"`
+	CandidateSHA   string             `json:"candidate_sha,omitempty"`
+	SyncStatus     GitOpsSyncStatus   `json:"sync_status"`
+	SyncedRevision string             `json:"synced_revision,omitempty"`
+	RevisionMatch  bool               `json:"revision_match"`
+	HealthStatus   GitOpsHealthStatus `json:"health_status"`
+	FinishedAt     string             `json:"finished_at,omitempty"`
+	AppURL         string             `json:"app_url,omitempty"`
+	CheckedAt      string             `json:"checked_at,omitempty"`
+	Error          string             `json:"error,omitempty"`
+}
+
+// CanaryState classifies read-only post-deploy Prometheus canary observation status.
+type CanaryState string
+
+const (
+	CanaryObserving   CanaryState = "observing"
+	CanaryHealthy     CanaryState = "healthy"
+	CanaryBreached    CanaryState = "breached"
+	CanaryUnavailable CanaryState = "unavailable"
+)
+
+// CanaryMetricCheck compares pre-deploy baseline vs post-deploy observed Prometheus metric values against an allowlisted threshold.
+type CanaryMetricCheck struct {
+	Key       string  `json:"key"`
+	Unit      string  `json:"unit,omitempty"`
+	Baseline  float64 `json:"baseline"`
+	HasBefore bool    `json:"has_before"`
+	Current   float64 `json:"current"`
+	HasAfter  bool    `json:"has_after"`
+	Threshold float64 `json:"threshold"`
+	Direction string  `json:"direction,omitempty"` // "max" (default: Current > Threshold breaches) | "min"
+	Breached  bool    `json:"breached"`
+}
+
+// ReleaseCanaryReport summarizes read-only Prometheus observation over `[deployed_at, deployed_at + window]`.
+type ReleaseCanaryReport struct {
+	Connector    string              `json:"connector,omitempty"`
+	Provider     string              `json:"provider"`
+	ReleaseID    string              `json:"release_id"`
+	DeployedAt   string              `json:"deployed_at,omitempty"`
+	Window       string              `json:"window"`
+	WindowEndAt  string              `json:"window_end_at,omitempty"`
+	State        CanaryState         `json:"state"`
+	Metrics      []CanaryMetricCheck `json:"metrics,omitempty"`
+	DashboardURL string              `json:"dashboard_url,omitempty"`
+	CheckedAt    string              `json:"checked_at,omitempty"`
+	Error        string              `json:"error,omitempty"`
+}
+
+// DocAuthority explicitly separates unapproved external/vault reference documents and exported reports from ratified NERV knowledge.
 const (
 	DocAuthorityReferenceOnly      = "reference_only"
 	DocAuthorityRetrospectiveDraft = "retrospective_draft"
+	DocAuthorityReleaseNotesDraft  = "release_notes_draft"
 )
 
 // DocSnapshot represents a point-in-time read of an external Confluence page or local Obsidian Markdown note.
@@ -261,6 +342,7 @@ type DocReference struct {
 	RefID           string    `json:"ref_id"`
 	CaseID          string    `json:"case_id"`
 	DecisionID      string    `json:"decision_id,omitempty"`
+	PostDecision    bool      `json:"post_decision,omitempty"`
 	Provider        string    `json:"provider"` // "obsidian" | "confluence"
 	SourceName      string    `json:"source_name,omitempty"`
 	DocID           string    `json:"doc_id"`
@@ -280,16 +362,41 @@ type DocReference struct {
 	DriftNotice    string `json:"drift_notice,omitempty"`
 }
 
-// RetroExportReceipt records an Obsidian-compatible Markdown retrospective export for a closed Case.
+// RetroExportReceipt records an Obsidian Vault or Confluence Case report/retrospective publication for a closed Case.
 type RetroExportReceipt struct {
-	CaseID     string    `json:"case_id"`
-	Vault      string    `json:"vault,omitempty"`
-	RelPath    string    `json:"rel_path"`
-	AbsPath    string    `json:"abs_path,omitempty"`
-	SHA256     string    `json:"sha256"`
-	Zone       zone.Zone `json:"zone"`
-	Authority  string    `json:"authority"` // always "retrospective_draft"
-	ExportedAt string    `json:"exported_at"`
+	CaseID            string    `json:"case_id"`
+	Provider          string    `json:"provider,omitempty"` // "obsidian" | "confluence"
+	Vault             string    `json:"vault,omitempty"`
+	Connector         string    `json:"connector,omitempty"`
+	DocID             string    `json:"doc_id,omitempty"`
+	Title             string    `json:"title,omitempty"`
+	Version           string    `json:"version,omitempty"`
+	URL               string    `json:"url,omitempty"`
+	RelPath           string    `json:"rel_path,omitempty"`
+	AbsPath           string    `json:"abs_path,omitempty"`
+	SHA256            string    `json:"sha256"`
+	Zone              zone.Zone `json:"zone"`
+	Authority         string    `json:"authority"` // always "retrospective_draft"
+	PreservedExisting bool      `json:"preserved_existing,omitempty"`
+	ExportedAt        string    `json:"exported_at"`
+}
+
+// PublishedDocReceipt records an outbound Case report or Release Notes document published to Obsidian Vault or Confluence.
+type PublishedDocReceipt struct {
+	EntityKind        string    `json:"entity_kind"` // "case" | "release"
+	EntityID          string    `json:"entity_id"`
+	Provider          string    `json:"provider"` // "obsidian" | "confluence"
+	SourceName        string    `json:"source_name,omitempty"`
+	DocID             string    `json:"doc_id,omitempty"`
+	Title             string    `json:"title,omitempty"`
+	Version           string    `json:"version,omitempty"`
+	URL               string    `json:"url,omitempty"`
+	RelPath           string    `json:"rel_path,omitempty"`
+	SHA256            string    `json:"sha256"`
+	Zone              zone.Zone `json:"zone"`
+	Authority         string    `json:"authority"`
+	PreservedExisting bool      `json:"preserved_existing,omitempty"`
+	PublishedAt       string    `json:"published_at"`
 }
 
 // ReleaseState tracks the end-to-end release train lifecycle.
@@ -453,7 +560,7 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 					strings.TrimSpace(vd.TargetSHA), candSHA,
 				))
 			default:
-				rep.Blockers = append(rep.Blockers, "관리자 운영 배포 결정(deploy_approve → approve_deploy, 대상 Release 및 후보 SHA 일치·미사용) 미승인")
+				rep.Blockers = append(rep.Blockers, "관리자 운영 배포 결정(deploy_approve -> approve_deploy, 대상 Release 및 후보 SHA 일치/미사용) 미승인")
 			}
 		}
 	}
@@ -475,11 +582,11 @@ func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "# 릴리즈 계획 및 테스트·배포 성적표 — %s (%s)\n\n", r.Version, r.ReleaseID)
+	fmt.Fprintf(&b, "# 릴리즈 계획 및 테스트/배포 성적표 — %s (%s)\n\n", r.Version, r.ReleaseID)
 	fmt.Fprintf(&b, "- **릴리즈 제목**: %s\n", r.Title)
-	fmt.Fprintf(&b, "- **현재 단계**: `%s` · **배포 판정**: **%s** (테스트 관문 `%d/%d`)\n",
+	fmt.Fprintf(&b, "- **현재 단계**: `%s` | **배포 판정**: **%s** (테스트 관문 `%d/%d`)\n",
 		r.State, statusBadge, readiness.MilestonesPassed, readiness.MilestonesTotal)
-	fmt.Fprintf(&b, "- **코드 프리즈**: `%s` · **목표 배포일**: `%s`\n", r.FreezeDate, r.ReleaseDate)
+	fmt.Fprintf(&b, "- **코드 프리즈**: `%s` | **목표 배포일**: `%s`\n", r.FreezeDate, r.ReleaseDate)
 	fmt.Fprintf(&b, "- **배포 환경 / 전략**: `%s` / `%s` (`롤백 기준점: %s`)\n",
 		r.Deployment.Environment, r.Deployment.Strategy, r.Deployment.RollbackRef)
 	if r.State == ReleaseRolledBack && strings.TrimSpace(r.Deployment.RollbackReason) != "" {
@@ -688,6 +795,12 @@ func buildExternalLink(ref, explicitURL string, isPR bool, origins map[string]st
 
 	case "obsidian":
 		return ExternalLink{Provider: "obsidian", Kind: "doc", Ref: ref, Label: "Obsidian " + rest, URL: safeURL}
+
+	case "argocd":
+		return ExternalLink{Provider: "argocd", Kind: "gitops", Ref: ref, Label: "Argo CD " + rest, URL: safeURL}
+
+	case "prometheus":
+		return ExternalLink{Provider: "prometheus", Kind: "canary", Ref: ref, Label: "Prometheus " + rest, URL: safeURL}
 
 	default:
 		return ExternalLink{Provider: prov, Kind: "tracker", Ref: ref, Label: prov + ":" + rest, URL: safeURL}

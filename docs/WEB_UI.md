@@ -1,6 +1,6 @@
 # NERV — 웹 콘솔 아키텍처 명세 (`handbook` 프레임워크 기반)
 
-[↑ 프로젝트 README](../README.md) · [← 요구사항 정의서](REQUIREMENTS.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [← 인간 중심 UX 설계](UX_DESIGN.md) · [핵심 유스케이스 →](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [운영 가이드 →](OPERATIONS.md)
+[↑ 프로젝트 README](../README.md) | [← 요구사항 정의서](REQUIREMENTS.md) | [← 아키텍처 명세](ARCHITECTURE.md) | [← 인간 중심 UX 설계](UX_DESIGN.md) | [핵심 유스케이스 →](USECASES.md) | [데이터/산출물/직군 계약 →](CONTRACTS.md) | [운영 가이드 →](OPERATIONS.md)
 
 > **웹 콘솔 아키텍처 명세 (2026-11-28).** 본 문서는 `handbook` 프로젝트에서 정립하고 `magi/clients/web/ui`에서 단일 바이너리 Go BFF와 결합해 검증한 **Java/GWT 멀티모듈 마이크로 프론트엔드 프레임워크**를 NERV 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`)에 구현한 구조와 불변식을 정의합니다.
 
@@ -8,14 +8,14 @@
 
 ## 0. 왜 `handbook` GWT 멀티모듈 프레임워크를 쓰는가
 
-NERV의 웹 콘솔은 채팅창이 아니라 **결정 수신함, 케이스 언덕 차트, 보안 반출 심사기, 산출물 계보 허브, 직군 보관함(`Role Dossier`)** 다섯 영역이 실시간 이벤트 원장 위에서 맞물려 돌아가는 운영 통제 화면입니다. 단일 SPA 번들로 짜면 화면 간 상태가 뒤엉키고, 외부 CDN이나 npm 런타임 의존성을 끌어오면 NERV의 `secure` 폐쇄망·로컬 운영 원칙과 충돌합니다.
+NERV의 웹 콘솔은 채팅창이 아니라 **결정 수신함, 케이스 언덕 차트, 보안 반출 심사기, 산출물 계보 허브, 직군 보관함(`Role Dossier`)** 다섯 영역이 실시간 이벤트 원장 위에서 맞물려 돌아가는 운영 통제 화면입니다. 단일 SPA 번들로 짜면 화면 간 상태가 뒤엉키고, 외부 CDN이나 npm 런타임 의존성을 끌어오면 NERV의 `secure` 폐쇄망/로컬 운영 원칙과 충돌합니다.
 
 `handbook`의 프론트엔드 아키텍처를 채택하면 다음 네 가지를 동시에 얻습니다.
 
 1. **화면 단위 물리 격리 (`1 모듈 = 1 화면`)**: 각 화면이 별도의 GWT 모듈(`<module>.nocache.js`)로 컴파일되어 지연 로드됩니다. 화면 모듈끼리는 서로를 임포트할 수 없으며 오직 `nerv-bridge`가 정의한 `window` 전역 계약으로만 통신합니다.
-2. **타입 안전한 도메인·반응형 상태 관리**: [CONTRACTS.md](CONTRACTS.md)의 JSON 계약과 1:1 대응하는 JsInterop DTO 위에서 `sayaya-rx`(`RxJS` `BehaviorSubject`) 슬라이스 스토어와 `Elemento` + `sayaya-ui`(Material Design 3 Web Components)로 뷰를 선언합니다.
+2. **타입 안전한 도메인/반응형 상태 관리**: [CONTRACTS.md](CONTRACTS.md)의 JSON 계약과 1:1 대응하는 JsInterop DTO 위에서 `sayaya-rx`(`RxJS` `BehaviorSubject`) 슬라이스 스토어와 `Elemento` + `sayaya-ui`(Material Design 3 Web Components)로 뷰를 선언합니다.
 3. **무외부망(Zero-CDN) 단일 Go BFF 서빙**: Spring Cloud Gateway 대신 NERV의 Go 코디네이터(`cmd/nerv-web`)가 컴파일된 정적 자산과 로컬 벤더링 번들(`sayaya-ui.js`, `rxjs.js`, 폰트)을 직접 서빙하므로 외부 인터넷이 차단된 `secure` 환경에서도 그대로 동작합니다.
-4. **실서버·정적 데모 Playwright 브라우저 검증 (`test/console.cjs`, `demo/demo-smoke.cjs`)**: 컴파일된 GWT 모듈과 MD3 웹 컴포넌트를 실제 Chromium에서 다크/라이트 테마, 데스크톱·모바일 뷰포트, 구역 격리, 실시간 WebSocket 재연결까지 검증합니다.
+4. **실서버/정적 데모 Playwright 브라우저 검증 (`test/console.cjs`, `demo/demo-smoke.cjs`)**: 컴파일된 GWT 모듈과 MD3 웹 컴포넌트를 실제 Chromium에서 다크/라이트 테마, 데스크톱/모바일 뷰포트, 구역 격리, 실시간 WebSocket 재연결까지 검증합니다.
 
 ---
 
@@ -28,9 +28,9 @@ NERV의 웹 콘솔은 채팅창이 아니라 **결정 수신함, 케이스 언�
 | **언어 / 컴파일러** | Java 21 + `dev.sayaya.gwt` / GWT | `2.4.0` / `2.13.1` | Java → 최적화 JS 컴파일 (`sourceLevel = "auto"`, `strict = true`, `generateJsInteropExports = true`) |
 | **DOM 빌더** | `org.jboss.elemento:elemento-core` | `2.5.14` | 타입 안전 HTML/SVG 빌더 (`JSNI` 사용 전면 금지, Elemental2/JsInterop만 사용) |
 | **MD3 컴포넌트** | `dev.sayaya:ui` (`sayaya-ui`) | `2.5.0.9` | Material Web 2.5.0 기반 MD3 컴포넌트 래퍼 (`VENDOR_LOCK.json` 및 `index.html` SHA-256 무결성 검증) |
-| **반응형 상태** | `dev.sayaya:rx` (`sayaya-rx`) | `3.0.0` | 로컬 벤더링된 `rxjs.umd.min.js`에 바인딩되는 `BehaviorSubject`·`Observable` 슬라이스 스토어 |
-| **브라우저 회귀 검증** | Playwright (`clients/web/ui/test/console.cjs`) | Chromium E2E | 루프백 실서버 및 정적 데모(`demo/demo-smoke.cjs`)에서 WebSocket 스트림·구역 격리·레이아웃·WCAG AA 명도 대비 검증 |
-| **로컬 BFF 서버** | Go 표준 `net/http` (`cmd/nerv-web`) | Go `1.26+` | `127.0.0.1` 루프백 또는 `0600` 유닉스 소켓 바인딩, 정적 자산·벤더 번들 서빙, REST API 및 탭당 단일 WebSocket 스트림(`/api/stream`, `github.com/gorilla/websocket` — §3.3) |
+| **반응형 상태** | `dev.sayaya:rx` (`sayaya-rx`) | `3.0.0` | 로컬 벤더링된 `rxjs.umd.min.js`에 바인딩되는 `BehaviorSubject`, `Observable` 슬라이스 스토어 |
+| **브라우저 회귀 검증** | Playwright (`clients/web/ui/test/console.cjs`) | Chromium E2E | 루프백 실서버 및 정적 데모(`demo/demo-smoke.cjs`)에서 WebSocket 스트림/구역 격리/레이아웃/WCAG AA 명도 대비 검증 |
+| **로컬 BFF 서버** | Go 표준 `net/http` (`cmd/nerv-web`) | Go `1.26+` | `127.0.0.1` 루프백 또는 `0600` 유닉스 소켓 바인딩, 정적 자산/벤더 번들 서빙, REST API 및 탭당 단일 WebSocket 스트림(`/api/stream`, `github.com/gorilla/websocket` — §3.3) |
 
 ---
 
@@ -43,21 +43,23 @@ nerv/
 ├── cmd/
 │   ├── nerv/                    # CLI 엔트리포인트
 │   └── nerv-web/                # 로컬 웹 콘솔 BFF 데몬 (정적 서빙 + REST + 실시간 이벤트 스트림)
-├── internal/adapter/web/        # Go BFF HTTP 핸들러, 캐시·인증·CSRF 정책, /api/stream WebSocket 허브
+├── internal/adapter/web/        # Go BFF HTTP 핸들러, 캐시/인증/CSRF 정책, /api/stream WebSocket 허브
 └── clients/web/ui/              # Gradle 멀티모듈 (루트 build.gradle.kts + settings.gradle.kts)
     ├── gradle/libs.versions.toml
     ├── VENDOR_LOCK.json         # 벤더 JS 번들 버전 및 SHA-256 체크섬 잠금 (arch_test.go 검증)
-    ├── build.gradle.kts         # 모듈 컴파일·mergeI18n·assembleConsole 정의
+    ├── build.gradle.kts         # 모듈 컴파일/mergeI18n/assembleConsole 정의
     ├── nerv-bridge/             # [라이브러리] window 전역 브리지 계약 (WindowRenderBridge, Live, Labels 등)
-    ├── ui-components/           # [라이브러리] 공용 MD3 빌더(View), Font Awesome Pro+ SVG 아이콘(Icons), 파이프라인·격자·외부 링크 칩
-    ├── shell-ui/                # [화면/셸] index.html, favicon.svg, vendor/fontawesome/, console.css, console.js(단일 WebSocket · rxjs 허브 · 라우터)
-    ├── inbox-ui/                # [화면] 결정 수신함 (가로 스택 카드, 근거 게이트, 담당자 질의, 외부 자료 링크)
-    ├── cases-ui/                # [화면] 진행 단계 파이프라인 + 케이스 칸반 + 상세 DAG·관문·외부 이슈/PR 링크
-    ├── hub-ui/                  # [화면] 공유 산출물 허브 파생·반출 계보 그래프 + 상태 칸반 + 문서 리더
-    ├── seats-ui/                # [화면] 활성 에이전트 좌석 목록 + Role Dossier 숙성 열람·수동 가지치기
-    ├── releases-ui/             # [화면] 피드백→이슈→케이스→릴리즈 4열 추적 그래프(외부 링크 포함), 관문, 배포·롤백
-    ├── agents-ui/               # [화면] 에이전트 가용성·쿼터 관제 + 스쿼드×팀 2차원 배정 격자
-    ├── demo/                    # [정적 데모] 빌드 산출물 복사본에 가짜 API·시뮬레이터를 주입하는 스크립트(build-demo.mjs)
+    ├── ui-components/           # [라이브러리] 공용 MD3 빌더(View), Font Awesome Pro+ SVG 아이콘(Icons), 파이프라인/격자/외부 링크 칩
+    ├── shell-ui/                # [화면/셸] index.html, favicon.svg, vendor/fontawesome/, console.css, console.js(단일 WebSocket, rxjs 허브, 라우터)
+    ├── inbox-ui/                # [화면] 결정 수신함 (가로 스택 카드, 근거 게이트, 담당자 질의, CI/GitOps/카나리/문서 스냅샷)
+    ├── cases-ui/                # [화면] 새 케이스 개설 + 단계 파이프라인 + 칸반 + 상세 DAG/참고 문서 연결/완료 보고서 발행
+    ├── hub-ui/                  # [화면] 공유 산출물 허브 파생 및 반출 계보 그래프 + 상태 칸반 + 문서 리더
+    ├── seats-ui/                # [화면] 활성 에이전트 좌석 목록 + Role Dossier 숙성 열람 및 수동 가지치기
+    ├── releases-ui/             # [화면] 추적 그래프, CI/Argo CD/Prometheus 검증 패널, 배포/롤백, 릴리즈 노트 발행
+    ├── agents-ui/               # [화면] 에이전트 가용성 관제 + 상시 백그라운드 스케줄러 + 스쿼드×팀 2차원 배정 격자
+    ├── cost-ui/                 # [화면] 구역별 토큰 소비, 재시도 낭비, 1차 관문 통과율, 고무도장 승인 품질 관제
+    ├── settings-ui/             # [화면] 표시 언어/테마 설정 + 실시간 시스템 환경 진단(Doctor) + nerv.toml 무중단 편집기
+    ├── demo/                    # [정적 데모] 빌드 산출물 복사본에 가짜 API와 시뮬레이터를 주입하는 스크립트(build-demo.mjs)
     └── test/                    # [검증] Playwright 브라우저 회귀 스위트(console.cjs)
 ```
 
@@ -65,16 +67,16 @@ nerv/
 
 ```mermaid
 flowchart TB
-    SHELL["shell-ui<br/>(메뉴 레일 · 라우터 · 단일 WebSocket · rxjs 허브)"]
+    SHELL["shell-ui<br/>(메뉴 레일, 라우터, 단일 WebSocket, rxjs 허브)"]
     INBOX["inbox-ui<br/>(결정 수신함)"]
-    CASES["cases-ui<br/>(단계 파이프라인 · 케이스 상세)"]
-    HUB["hub-ui<br/>(산출물 허브 · 계보)"]
-    SEATS["seats-ui<br/>(에이전트 좌석 · Role Dossier)"]
-    RELEASES["releases-ui<br/>(추적 그래프 · 배포 관문)"]
-    AGENTS["agents-ui<br/>(쿼터 관제 · 스쿼드×팀 격자)"]
+    CASES["cases-ui<br/>(단계 파이프라인, 케이스 상세)"]
+    HUB["hub-ui<br/>(산출물 허브, 계보)"]
+    SEATS["seats-ui<br/>(에이전트 좌석, Role Dossier)"]
+    RELEASES["releases-ui<br/>(추적 그래프, 배포 관문)"]
+    AGENTS["agents-ui<br/>(쿼터 관제, 스쿼드×팀 격자)"]
 
-    COMP["ui-components<br/>(View · StagePipeline · SquadMatrix · Live · Labels)"]
-    BRIDGE["nerv-bridge<br/>(window 전역 계약 · WindowRenderBridge)"]
+    COMP["ui-components<br/>(View, StagePipeline, SquadMatrix, Live, Labels)"]
+    BRIDGE["nerv-bridge<br/>(window 전역 계약, WindowRenderBridge)"]
 
     SHELL --> COMP & BRIDGE
     INBOX --> COMP & BRIDGE
@@ -106,7 +108,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 
 ### 3.1 `nerv-bridge`의 `window` 전역 슬롯 규약
 
-모든 브리지는 **늦게 로드된 화면 모듈도 즉시 현재 상태를 받도록 마지막 값을 보관·재생(Replay)**합니다.
+모든 브리지는 **늦게 로드된 화면 모듈도 즉시 현재 상태를 받도록 마지막 값을 보관/재생(Replay)**합니다.
 
 | `window` 프로퍼티 키 | 생산자 (Owner) | 소비자 | 전달 페이로드 및 역할 |
 |---|---|---|---|
@@ -115,7 +117,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 | `__nerv_slice_cases` | `shell-ui` (`console.js`) | `cases-ui`, `agents-ui`, `inbox-ui` | 케이스 요약 슬라이스(`BehaviorSubject`). `case.*`, `hill.*`, `cell.*`, `gate.*`, `evidence.*` 이벤트를 케이스 단위로 접어(`scan`) 마지막 이벤트를 보관합니다. |
 | `__nerv_slice_inbox` | `shell-ui` (`console.js`) | `shell-ui` 배지, `inbox-ui` | 미결 결정 카드 슬라이스. `decision.*` 이벤트를 `decision_id` 단위로 접어 보관합니다(open 구독자에게는 `decision.*`가 오지 않으므로 항상 비어 있음). |
 | `__nerv_slice_agents` | `shell-ui` (`console.js`) | `shell-ui` 맥박 바, `seats-ui`, `agents-ui` | 대의원 가용 상태 슬라이스. `delegate.*`, `seat.*` 이벤트를 `seat_id`/`delegate` 단위로 접어 보관합니다. |
-| `__nerv_stream_status` | `shell-ui` (`console.js`) | `shell-ui` 상태줄, 전 화면 모듈 | 연결 상태(`live`/`resyncing`/`offline`)와 구역. `resyncing`·`offline` 동안 화면은 기존 내용을 유지합니다. |
+| `__nerv_stream_status` | `shell-ui` (`console.js`) | `shell-ui` 상태줄, 전 화면 모듈 | 연결 상태(`live`/`resyncing`/`offline`)와 구역. `resyncing`, `offline` 동안 화면은 기존 내용을 유지합니다. |
 | `__nerv_zone_context` | `shell-ui` (구역 전환기) | 전 화면 모듈 | 현재 열람 구역 모드(`secure` \| `open`)와 서버가 확인한 세션 열람 권한(`canReadSecure`). |
 | `__nerv_go` | `shell-ui` (`Router`) | 전 화면 모듈 | Clean URL 경로 이동(`go("/cases/CASE-18")`, `go("/inbox?focus=dec_20261128_002")`). |
 | `__nerv_labels` | `shell-ui` (`console.js`) | 전 화면 모듈 (`ui-components` `Labels.t(key, fallback)`) | 현재 로케일의 병합 언어팩(동결 객체). 언어를 바꾸면 새 팩으로 교체하고 현재 화면을 다시 그립니다(§3.4). |
@@ -136,16 +138,16 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 | 항목 | 이전(SSE) | 현재 구현 |
 |---|---|---|
 | 전송 | `GET /api/events` SSE, `fetch` 스트림(`X-Nerv-Token` 헤더) | `GET /api/stream` WebSocket, 탭당 1개. 셸은 더 이상 `/api/events`를 열지 않음 |
-| 감시 범위 | 전역 원장만 1초 주기 조회 | 전역 원장 + **케이스 원장**(`ListCases`로 새 케이스도 감지). 웹 경유 변경은 `broadcastSSE` 신호로 즉시, 그 외(CLI·실행 엔진)는 폴링 주기(기본 1초) 안에 반영 |
-| 메시지 | `ledger` 원문, `inbox.changed`, `state.changed` 신호 | 구역 투영·허용 키만 담은 통합 이벤트 봉투(§3.3.3) |
-| 화면 반영 | 신호마다 메뉴·현재 화면 재조회 | 현재 화면과 관련된 이벤트만 묶어 조용히 재조회 + 수신함 카드 제자리 제거·케이스 카드 표식(§3.3.5) |
+| 감시 범위 | 전역 원장만 1초 주기 조회 | 전역 원장 + **케이스 원장**(`ListCases`로 새 케이스도 감지). 웹 경유 변경은 `broadcastSSE` 신호로 즉시, 그 외(CLI/실행 엔진)는 폴링 주기(기본 1초) 안에 반영 |
+| 메시지 | `ledger` 원문, `inbox.changed`, `state.changed` 신호 | 구역 투영/허용 키만 담은 통합 이벤트 봉투(§3.3.3) |
+| 화면 반영 | 신호마다 메뉴/현재 화면 재조회 | 현재 화면과 관련된 이벤트만 묶어 조용히 재조회 + 수신함 카드 제자리 제거/케이스 카드 표식(§3.3.5) |
 
-`/api/events` SSE 핸들러는 하위 호환을 위해 서버에 남아 있지만 콘솔은 쓰지 않습니다. 제거는 후속 작업입니다.
+레거시 `/api/events` SSE 엔드포인트는 완전히 제거되었으며, 웹 콘솔과 서버 모두 단일 `/api/stream` WebSocket만 실시간 채널로 사용합니다.
 
-#### 3.3.2 연결·인증
+#### 3.3.2 연결/인증
 
-- **티켓 인증**: 브라우저 `WebSocket`은 사용자 지정 헤더를 붙일 수 없으므로, 셸이 먼저 `POST /api/stream/ticket?zone=`(기존 `X-Nerv-Token` 인증, 열람자 토큰도 허용)으로 **수명 30초(`Config.StreamTicketTTL`)·일회용 티켓**을 받고 업그레이드 쿼리(`?ticket=`)로 제출합니다. 티켓은 권한과 구역에 묶이며, 열람자는 `secure` 티켓을 받을 수 없습니다(403). 세션 토큰은 URL에 싣지 않습니다. 티켓은 성공 여부와 무관하게 한 번 제시되면 소진됩니다.
-- **업그레이드 검사**: 기존 `Host` 허용목록에 더해, `Origin` 헤더가 **반드시 있고** 요청 `Host`와 같은 출처여야 합니다(교차 사이트 WebSocket 하이재킹 방지). 누락·타 출처는 403, 누락·재사용·만료 티켓은 401입니다.
+- **티켓 인증**: 브라우저 `WebSocket`은 사용자 지정 헤더를 붙일 수 없으므로, 셸이 먼저 `POST /api/stream/ticket?zone=`(기존 `X-Nerv-Token` 인증, 열람자 토큰도 허용)으로 **수명 30초(`Config.StreamTicketTTL`)/일회용 티켓**을 받고 업그레이드 쿼리(`?ticket=`)로 제출합니다. 티켓은 권한과 구역에 묶이며, 열람자는 `secure` 티켓을 받을 수 없습니다(403). 세션 토큰은 URL에 싣지 않습니다. 티켓은 성공 여부와 무관하게 한 번 제시되면 소진됩니다.
+- **업그레이드 검사**: 기존 `Host` 허용목록에 더해, `Origin` 헤더가 **반드시 있고** 요청 `Host`와 같은 출처여야 합니다(교차 사이트 WebSocket 하이재킹 방지). 누락/타 출처는 403, 누락/재사용/만료 티켓은 401입니다.
 - **단방향 원칙**: 상태 변경은 계속 REST로만 합니다. 서버가 해석하는 클라이언트 프레임은 연결 직후(5초 안) 보내는 `resume` 하나이며, 수신 프레임은 4KB로 제한합니다. 구역 전환은 새 티켓으로 재연결합니다.
 - **연결 관리**: 서버는 25초마다 ping을 보내고 60초 동안 pong이 없으면 끊습니다. 동시 연결 상한은 `MaxSSEClients`(기본 16)와 같은 값을 별도 카운터로 적용합니다. 끊기면 셸이 지수 백오프(1s→15s)로 재연결합니다.
 
@@ -155,10 +157,10 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 {"stream": "case:CASE-18", "seq": 42, "type": "hill.moved", "zone": "secure", "case_id": "CASE-18", "ts": "2026-11-28T17:10:00+09:00", "data": {"from": "cell_running", "to": "gate_checking"}}
 ```
 
-- `type`은 **원장 이벤트 이름을 그대로** 씁니다([CONTRACTS.md](CONTRACTS.md) §1.1·§1.2). 제어 프레임은 `stream.ready`(재전송 완료, `cursors` 포함)와 `stream.resync` 두 가지입니다.
-- `stream`·`seq`는 원장 스트림(`global:secure`, `global:open`, `case:<id>`)과 그 안의 단조 증가 번호입니다.
-- `data`는 허용목록(`streamDataKeys`: `from`, `to`, `state`, `task_id`, `passed`, `decision_id`, `kind`, `risk_tier`, `selected_option`, `artifact_uri`, `seat_id`, `delegate` 등)에 든 **문자열·숫자·불리언 값만** 담습니다. 사유·헤드라인·답변·Pact 본문 같은 자유 텍스트는 보내지 않으며, 화면은 구역 투영된 REST로 해당 항목을 다시 받습니다.
-- **구역 규칙**: `secure` 구독자는 모든 스트림을, `open` 구독자는 `global:open`과 `case.opened`가 `open`인 케이스 스트림만 받습니다. `open` 구독자에게는 `decision.*`·`pact.*` 이벤트를 **케이스 구역과 무관하게 일절** 보내지 않습니다. open 케이스 안에서도 `task_id`가 있는 이벤트는 그 태스크가 최신 Pact의 open 투영(`projectPactForZone`)에 있을 때만 보냅니다. 이 판정은 `GET /api/cases`와 같은 함수(`openVisibleTaskIDs`)를 씁니다. `task_id` 없는 `cell.*`·`gate.*`·`evidence.*`는 통합 관문(`scope=integration`)을 빼고 막고, `receipt_id`는 open 구독자에게 보내지 않습니다.
+- `type`은 **원장 이벤트 이름을 그대로** 씁니다([CONTRACTS.md](CONTRACTS.md) §1.1, §1.2). 제어 프레임은 `stream.ready`(재전송 완료, `cursors` 포함)와 `stream.resync` 두 가지입니다.
+- `stream`, `seq`는 원장 스트림(`global:secure`, `global:open`, `case:<id>`)과 그 안의 단조 증가 번호입니다.
+- `data`는 허용목록(`streamDataKeys`: `from`, `to`, `state`, `task_id`, `passed`, `decision_id`, `kind`, `risk_tier`, `selected_option`, `artifact_uri`, `seat_id`, `delegate` 등)에 든 **문자열/숫자/불리언 값만** 담습니다. 사유/헤드라인/답변/Pact 본문 같은 자유 텍스트는 보내지 않으며, 화면은 구역 투영된 REST로 해당 항목을 다시 받습니다.
+- **구역 규칙**: `secure` 구독자는 모든 스트림을, `open` 구독자는 `global:open`과 `case.opened`가 `open`인 케이스 스트림만 받습니다. `open` 구독자에게는 `decision.*`, `pact.*` 이벤트를 **케이스 구역과 무관하게 일절** 보내지 않습니다. open 케이스 안에서도 `task_id`가 있는 이벤트는 그 태스크가 최신 Pact의 open 투영(`projectPactForZone`)에 있을 때만 보냅니다. 이 판정은 `GET /api/cases`와 같은 함수(`openVisibleTaskIDs`)를 씁니다. `task_id` 없는 `cell.*`, `gate.*`, `evidence.*`는 통합 관문(`scope=integration`)을 빼고 막고, `receipt_id`는 open 구독자에게 보내지 않습니다.
 
 #### 3.3.4 재연결과 누락 방지
 
@@ -179,32 +181,32 @@ flowchart LR
 ```
 
 - **허브**: 셸이 벤더링된 `rxjs.umd.min.js`(SRI 고정, `VENDOR_LOCK.json`)의 `rxjs.Subject`로 봉투를 발행하고 `window.__nerv_events`에 올립니다. sayaya-rx는 전역 `rxjs` 네임스페이스에 네이티브 바인딩하므로 GWT 화면 모듈이 같은 객체를 sayaya-rx `Observable`로 구독합니다.
-- **슬라이스**: `filter(type)` → `scan`(키별 접기)으로 만든 `BehaviorSubject`라 늦게 로드된 모듈도 구독 즉시 누적 값을 받습니다. 로그아웃·세션 만료·로그인·구역 전환 때 셸이 `resetLive()`로 모든 슬라이스의 누적 상태와 연결 상태를 비웁니다. 같은 탭에서 열람자로 다시 로그인해도 이전 세션의 케이스·결정·좌석 ID가 남지 않습니다.
+- **슬라이스**: `filter(type)` → `scan`(키별 접기)으로 만든 `BehaviorSubject`라 늦게 로드된 모듈도 구독 즉시 누적 값을 받습니다. 로그아웃/세션 만료/로그인/구역 전환 때 셸이 `resetLive()`로 모든 슬라이스의 누적 상태와 연결 상태를 비웁니다. 같은 탭에서 열람자로 다시 로그인해도 이전 세션의 케이스/결정/좌석 ID가 남지 않습니다.
 - **탐색과 라이브 재조회의 경합**: 탐색 렌더가 진행 중일 때 라이브 재조회가 그 렌더를 대체하면, 대체한 렌더가 탐색의 전환 모션(`depth-down`, `lateral-*`)을 이어받습니다.
 - **조용한 재조회**: 화면별 관련 이벤트(예: 수신함은 `decision|pact|artifact`, 케이스는 `case|hill|cell|gate|evidence|decision|pact`; `decision.*`는 배지 때문에 모든 화면)만 `auditTime(250)`으로 묶어 한 번만 `silent refresh`합니다. 반출 승인은 결정 해소 뒤 공개본을 게시하므로 수신함은 `artifact.*`도 관련 이벤트로 봅니다.
-- **제자리 갱신**: 수신함은 `decision.resolved`를 받으면 `data-decision-id` 카드를 즉시 제거하고, 케이스 화면은 `hill.moved`·`gate.evaluated`·`cell.completed`·`case.*`를 받으면 `data-case-id` 카드·칩에 `data-live="updated"` 표식을 붙입니다. 화면을 다시 그릴 때마다 이전 구독을 해제합니다.
-- **연결 상태**: `__nerv_stream_status`를 상태줄과 연동하고, `resyncing`·`offline` 동안 기존 화면을 지우지 않습니다.
+- **제자리 갱신**: 수신함은 `decision.resolved`를 받으면 `data-decision-id` 카드를 즉시 제거하고, 케이스 화면은 `hill.moved`, `gate.evaluated`, `cell.completed`, `case.*`를 받으면 `data-case-id` 카드/칩에 `data-live="updated"` 표식을 붙입니다. 화면을 다시 그릴 때마다 이전 구독을 해제합니다.
+- **연결 상태**: `__nerv_stream_status`를 상태줄과 연동하고, `resyncing`, `offline` 동안 기존 화면을 지우지 않습니다.
 
 #### 3.3.6 데모와 검증
 
-- **정적 데모**(`demo-mock.js`): 가짜 티켓 발급과 가짜 `WebSocket`(같은 구역 규칙)을 제공하고, 7초마다 CASE-21·CASE-09 진행과 대의원 회복을 발행하는 **시뮬레이터**(`window.__nervDemoTick`)로 실시간 관제를 보여 줍니다. 사용자 결정·질의·보관함 정리도 실제 원장 이벤트 이름으로 발행합니다.
-- **서버 테스트**(`stream_test.go`): 다른 작성자의 케이스 원장 변경 실시간 수신과 자유 텍스트 제외, 연결 후 생긴 케이스 감지, open 구독자의 secure·`decision.*` 차단, `Origin` 누락·타 출처·재사용·만료·누락 티켓 거부, `resume` 재전송과 `stream.resync`, open 케이스 안 secure 태스크 이벤트 차단, 4KB를 넘는 `resume` 거부와 빈 `resume` 복구.
-- **브라우저 회귀**(`console.cjs`): CLI가 다른 프로세스에서 케이스 원장에 결정을 기록하면 새로고침 없이 화면에 나타난다, 콘솔이 `/api/events` 요청을 하지 않는다, open 열람자 프레임에 secure 케이스·`decision.*`가 없다, 같은 탭에서 로그아웃 후 열람자로 다시 로그인하면 슬라이스에 이전 secure ID가 없다, 탐색 전환 모션이 라이브 재조회에 묻히지 않는다. `routeWebSocket`으로 실제 스트림을 중계해 확인하는 항목도 있다. 첫 `stream.ready` 직후 현재 화면 REST 재조회가 일어나는지, 커서 300여 개를 주입한 재연결에서 빈 `resume` → `stream.ready` → REST 재동기화로 이어지는지, `ready` 전에 거부된 resume 다음 시도가 빈 `resume`으로 복구되는지, 4KB 이상 resume이 한 번도 나가지 않는지를 본다.
-- **남은 목표**: `resync` 시 해당 슬라이스만 재스냅샷, 재조회 없이 슬라이스만으로 화면 렌더, 에이전트·좌석 화면의 제자리 갱신, 브라우저 수준 서버 재시작 `resume` 회귀, `/api/events` 제거.
+- **정적 데모**(`demo-mock.js`): 가짜 티켓 발급과 가짜 `WebSocket`(같은 구역 규칙)을 제공하고, 7초마다 CASE-21/CASE-09 진행과 대의원 회복을 발행하는 **시뮬레이터**(`window.__nervDemoTick`)로 실시간 관제를 보여 줍니다. 사용자 결정/질의/보관함 정리도 실제 원장 이벤트 이름으로 발행합니다.
+- **서버 테스트**(`stream_test.go`): 다른 작성자의 케이스 원장 변경 실시간 수신과 자유 텍스트 제외, 연결 후 생긴 케이스 감지, open 구독자의 secure/`decision.*` 차단, `Origin` 누락/타 출처/재사용/만료/누락 티켓 거부, `resume` 재전송과 `stream.resync`, open 케이스 안 secure 태스크 이벤트 차단, 4KB를 넘는 `resume` 거부와 빈 `resume` 복구.
+- **브라우저 회귀**(`console.cjs`): CLI가 다른 프로세스에서 케이스 원장에 결정을 기록하면 새로고침 없이 화면에 나타난다, 콘솔이 `/api/events` 요청을 하지 않는다, open 열람자 프레임에 secure 케이스/`decision.*`가 없다, 같은 탭에서 로그아웃 후 열람자로 다시 로그인하면 슬라이스에 이전 secure ID가 없다, 탐색 전환 모션이 라이브 재조회에 묻히지 않는다. `routeWebSocket`으로 실제 스트림을 중계해 확인하는 항목도 있다. 첫 `stream.ready` 직후 현재 화면 REST 재조회가 일어나는지, 커서 300여 개를 주입한 재연결에서 빈 `resume` → `stream.ready` → REST 재동기화로 이어지는지, `ready` 전에 거부된 resume 다음 시도가 빈 `resume`으로 복구되는지, 4KB 이상 resume이 한 번도 나가지 않는지를 본다.
+- **남은 목표**: `resync` 시 해당 슬라이스만 재스냅샷, 재조회 없이 슬라이스만으로 화면 렌더, 에이전트/좌석 화면의 제자리 갱신, 브라우저 수준 서버 재시작 `resume` 회귀, `/api/events` 제거.
 
 #### 3.3.7 서버 주도 메뉴 (`/api/menus`)
 
-- 클라이언트가 임의로 가상 메뉴(Synthetic Menu)를 조합하지 않습니다. `shell-ui`는 초기 부트스트랩 시 Go BFF의 `GET /api/menus` 응답(현재 활성 구역과 초기 설정 상태에 따라 허용된 진입점·미결 건수 포함)을 받아 내비게이션 레일을 구성하고, 이후 미결 건수 배지는 `inbox` 슬라이스로 갱신합니다.
+- 클라이언트가 임의로 가상 메뉴(Synthetic Menu)를 조합하지 않습니다. `shell-ui`는 초기 부트스트랩 시 Go BFF의 `GET /api/menus` 응답(현재 활성 구역과 초기 설정 상태에 따라 허용된 진입점/미결 건수 포함)을 받아 내비게이션 레일을 구성하고, 이후 미결 건수 배지는 `inbox` 슬라이스로 갱신합니다.
 
 
 ### 3.4 다국어(i18n) — `handbook` 언어팩 방식
 
 - **사전 위치**: 각 모듈의 `src/main/i18n/language.<locale>.json`(현재 `ko`, `en`). 키 접두어는 모듈별입니다(`shell.*`, `menu.*`, `inbox.*`, `cases.*`, `view.*` 등).
 - **병합**: Gradle `mergeI18n`이 모든 모듈의 사전을 `build/console/i18n/language.<locale>.json`으로 병합합니다(`assembleConsole`이 의존). **로케일 간 키 집합이 다르거나 같은 키가 모듈마다 다른 값이면 빌드가 실패**하므로 번역 누락이 배포되지 않습니다.
-- **로드·공유**: 셸이 시작 시 저장된 선택(`localStorage nerv.lang`) 또는 브라우저 언어(`en*`이면 `en`, 그 밖에는 `ko`)로 팩을 받아 `window.__nerv_labels`에 올리고 `<html lang>`을 맞춥니다. 정적 문구는 `data-i18n`·`data-i18n-label`·`data-i18n-placeholder`·`data-i18n-aria-label` 속성으로, 셸 동적 문구는 `t(key, fallback, vars)`로, GWT 화면 모듈은 `Labels.t(key, fallback, args…)`로 읽습니다.
+- **로드/공유**: 셸이 시작 시 저장된 선택(`localStorage nerv.lang`) 또는 브라우저 언어(`en*`이면 `en`, 그 밖에는 `ko`)로 팩을 받아 `window.__nerv_labels`에 올리고 `<html lang>`을 맞춥니다. 정적 문구는 `data-i18n`, `data-i18n-label`, `data-i18n-placeholder`, `data-i18n-aria-label` 속성으로, 셸 동적 문구는 `t(key, fallback, vars)`로, GWT 화면 모듈은 `Labels.t(key, fallback, args…)`로 읽습니다.
 - **대체 규칙**: 모든 조회는 한국어 원문을 대체값으로 들고 있으므로 팩을 못 받거나 키가 없어도 화면이 비지 않습니다.
-- **언어 전환**: 로그인 화면과 툴바의 sayaya-ui 언어 선택(`md-outlined-select.lang-select`)으로 바꾸면 팩을 교체하고 메뉴·현재 화면을 새로고침 없이 다시 그립니다.
-- **번역하지 않는 것**: 서버·원장에서 온 데이터(케이스 헤드라인, 결정 근거, 에이전트 답변 등)와 서버로 보내는 값(롤백 사유 등)은 번역하지 않습니다. 메뉴 제목은 서버 값 대신 `menu.<id>` 키를 우선하고, 키가 없으면 서버 제목을 씁니다.
+- **언어 전환**: 로그인 화면과 툴바의 sayaya-ui 언어 선택(`md-outlined-select.lang-select`)으로 바꾸면 팩을 교체하고 메뉴/현재 화면을 새로고침 없이 다시 그립니다.
+- **번역하지 않는 것**: 서버/원장에서 온 데이터(케이스 헤드라인, 결정 근거, 에이전트 답변 등)와 서버로 보내는 값(롤백 사유 등)은 번역하지 않습니다. 메뉴 제목은 서버 값 대신 `menu.<id>` 키를 우선하고, 키가 없으면 서버 제목을 씁니다.
 
 ### 3.5 sayaya-ui 컴포넌트 사용 규약
 
@@ -212,25 +214,25 @@ flowchart LR
 
 | 용도 | 컴포넌트 |
 |---|---|
-| 세션 토큰·질의 입력 | `md-outlined-text-field` |
-| 구역·언어·질의 대상 선택 | `md-outlined-select` + `md-select-option` |
-| 좌측 내비게이션 레일 · 모바일 바 · 구획 분리 | `md-navigation-rail` + `md-navigation-rail-item` (`#railNav` + `#railMenu` 5획 버거 플로팅 드로어 · `#scrim`) · `md-navigation-bar` + `md-navigation-tab` (`#railBar` 모바일 하단 바) · `md-list` + `md-list-item` · `md-divider` |
-| 주 카드 · 하위 태스크/마일스톤 카드 | `md-outlined-card` (`View.card`/`cardIn`) · `md-filled-card` (`View.subCardIn`) |
-| 외부 트래커 링크 · 파이프라인 이동 · 계보 점프 | `md-assist-chip` (`md-chip-set`, 외부 링크는 `href` + `target="_blank"`) |
-| 질의 프롬프트 제안 · 산출물 상태 필터 | `md-suggestion-chip` (`.preset-chip`) · `md-filter-chip` (`.hub-filters`) |
-| 버튼 위계 (주 · 대안/전송 · 보조 · 저강조) | `md-filled-button` · `md-filled-tonal-button` · `md-outlined-button` · `md-text-button` |
-| 대기 진행률 · 아이콘 툴팁 · 완료 알림 · 확정 모달 | `md-linear-progress` · `md-tooltip` · `md-snackbar` · `md-dialog[type="alert"]` |
-| 아이콘 시스템 (`slot="icon"` · `slot="leading-icon"` · `slot="start"`) | Font Awesome Pro+ 7.3.1 SVG (`vendor/fontawesome/{sharp-regular,sharp-solid,brands}/*.svg` · `ui-components` `Icons.java`) |
+| 세션 토큰/질의 입력 | `md-outlined-text-field` |
+| 구역/언어/질의 대상 선택 | `md-outlined-select` + `md-select-option` |
+| 좌측 내비게이션 레일, 모바일 바, 구획 분리 | `md-navigation-rail` + `md-navigation-rail-item` (`#railNav` + `#railMenu` 5획 버거 플로팅 드로어, `#scrim`), `md-navigation-bar` + `md-navigation-tab` (`#railBar` 모바일 하단 바), `md-list` + `md-list-item`, `md-divider` |
+| 주 카드, 하위 태스크/마일스톤 카드 | `md-outlined-card` (`View.card`/`cardIn`), `md-filled-card` (`View.subCardIn`) |
+| 외부 트래커 링크, 파이프라인 이동, 계보 점프 | `md-assist-chip` (`md-chip-set`, 외부 링크는 `href` + `target="_blank"`) |
+| 질의 프롬프트 제안, 산출물 상태 필터 | `md-suggestion-chip` (`.preset-chip`), `md-filter-chip` (`.hub-filters`) |
+| 버튼 위계 (주, 대안/전송, 보조, 저강조) | `md-filled-button`, `md-filled-tonal-button`, `md-outlined-button`, `md-text-button` |
+| 대기 진행률, 아이콘 툴팁, 완료 알림, 확정 모달 | `md-linear-progress`, `md-tooltip`, `md-snackbar`, `md-dialog[type="alert"]` |
+| 아이콘 시스템 (`slot="icon"`, `slot="leading-icon"`, `slot="start"`) | Font Awesome Pro+ 7.3.1 SVG (`vendor/fontawesome/{sharp-regular,sharp-solid,brands}/*.svg`, `ui-components` `Icons.java`) |
 
-표·SVG 흐름도·접이식 근거(`details`)처럼 sayaya-ui에 대응 컴포넌트가 없는 요소만 기본 HTML로 남깁니다. 폼 값은 `View.fieldValue`/`setFieldValue`로 읽고 씁니다. 내비게이션 레일은 비활성 항목에 `sharp-regular`, 활성 항목(`[aria-current="page"]`)에 `sharp-solid` 채움 SVG를 짝지어 표시하며, 외부 트래커 링크 칩(`.ext-link`)은 프로바이더별 브랜드·전술 SVG(`github`, `gitlab`, `jira`, `slack`, `sentry`, `linear`, `alertmanager`)를 렌더링합니다.
+표/SVG 흐름도/접이식 근거(`details`)처럼 sayaya-ui에 대응 컴포넌트가 없는 요소만 기본 HTML로 남깁니다. 폼 값은 `View.fieldValue`/`setFieldValue`로 읽고 씁니다. 내비게이션 레일은 비활성 항목에 `sharp-regular`, 활성 항목(`[aria-current="page"]`)에 `sharp-solid` 채움 SVG를 짝지어 표시하며, 외부 트래커 링크 칩(`.ext-link`)은 프로바이더별 브랜드/전술 SVG(`github`, `gitlab`, `jira`, `slack`, `sentry`, `linear`, `alertmanager`)를 렌더링합니다.
 
 
 ### 3.6 다크/라이트 테마 — `handbook` color-theme 방식
 
 - **상태**: `<html color-theme="light|dark">`. 사용자가 고른 값은 `localStorage nerv.theme`에 저장하고, 저장된 값이 없으면 속성을 비워 CSS가 OS의 `prefers-color-scheme`를 따릅니다.
-- **팔레트**: 기본 NERV 관제실 레이어는 다크(검정·주황)입니다. 라이트 테마는 같은 각진 관제실 구조(해저드 줄무늬·주황 모서리 브래킷)를 유지하면서 차가운 슬레이트 바탕(`surface: #f4f6f9`), 순백색 카드 표면(`surface-container-low/lowest: #ffffff`, `surface-container: #eef2f6`, `outline-variant: #cbd5e1`), 고대비 전경(`on-surface: #111827`, `on-surface-variant: #475569`)과 선명한 시맨틱 강조색(주황 `#b84200`, 적 `#be123c`, 녹 `#116e3a`, 황 `#925000`)을 적용합니다. `console.css`의 라이트 테마 블록이 `:root[color-theme="light"]`와 `@media (prefers-color-scheme: light) { :root:not([color-theme]) }`에 동일 토큰을 부여합니다.
-- **컴포넌트 호스트 단일 윤곽선 · 패딩 보존 · 아이콘 비례 통일 불변식**: `md-outlined-card`, `md-filled-card`, `md-assist-chip`, `md-*-button`, `nav md-list-item` 호스트 요소에는 자체 `background`·`border`·`outline`을 덧입히지 않으며, 특히 `md-*-button` 호스트에 `padding: 0`을 선언하지 않고 `--md-*-button-leading-space` / `--md-*-button-trailing-space` 토큰으로만 여백을 조정합니다(`@material/web` 버튼은 `:host`의 `padding-inline`으로 내부 여백을 잡으므로 `padding: 0`을 주면 여백이 무너짐). 또한 텍스트 필드·셀렉트·아이콘 버튼·칩·인라인 배지의 SVG 아이콘은 `--md-outlined-text-field-leading-icon-size`·`--md-outlined-select-text-field-leading-icon-size`(`18px`, 모바일 `16px`), 버튼(`16px`), 칩(`15px`), 인라인 메타(`14px`)로 규격화해 데스크톱과 모바일 뷰포트 모두에서 종횡비 왜곡 없이 일정한 시각 밀도를 유지합니다. `@material/web`이 호스트 `aria-current`를 `data-aria-current`로 위임하므로 활성 메뉴 선택자는 `:is([aria-current="page"], [data-aria-current="page"])`로 매칭합니다.
-- **대비**: 두 테마 모두 본문·보조 텍스트·강조색(주황·적·녹·황)·주 버튼 글자가 WCAG AA 4.5:1 이상이며, 브라우저 회귀(`console.cjs`)가 이를 실측해 확인합니다.
+- **팔레트**: 기본 NERV 관제실 레이어는 다크(검정/주황)입니다. 라이트 테마는 같은 각진 관제실 구조(해저드 줄무늬/주황 모서리 브래킷)를 유지하면서 차가운 슬레이트 바탕(`surface: #f4f6f9`), 순백색 카드 표면(`surface-container-low/lowest: #ffffff`, `surface-container: #eef2f6`, `outline-variant: #cbd5e1`), 고대비 전경(`on-surface: #111827`, `on-surface-variant: #475569`)과 선명한 시맨틱 강조색(주황 `#b84200`, 적 `#be123c`, 녹 `#116e3a`, 황 `#925000`)을 적용합니다. `console.css`의 라이트 테마 블록이 `:root[color-theme="light"]`와 `@media (prefers-color-scheme: light) { :root:not([color-theme]) }`에 동일 토큰을 부여합니다.
+- **컴포넌트 호스트 단일 윤곽선, 패딩 보존, 아이콘 비례 통일 불변식**: `md-outlined-card`, `md-filled-card`, `md-assist-chip`, `md-*-button`, `nav md-list-item` 호스트 요소에는 자체 `background`, `border`, `outline`을 덧입히지 않으며, 특히 `md-*-button` 호스트에 `padding: 0`을 선언하지 않고 `--md-*-button-leading-space` / `--md-*-button-trailing-space` 토큰으로만 여백을 조정합니다(`@material/web` 버튼은 `:host`의 `padding-inline`으로 내부 여백을 잡으므로 `padding: 0`을 주면 여백이 무너짐). 또한 텍스트 필드/셀렉트/아이콘 버튼/칩/인라인 배지의 SVG 아이콘은 `--md-outlined-text-field-leading-icon-size`, `--md-outlined-select-text-field-leading-icon-size`(`18px`, 모바일 `16px`), 버튼(`16px`), 칩(`15px`), 인라인 메타(`14px`)로 규격화해 데스크톱과 모바일 뷰포트 모두에서 종횡비 왜곡 없이 일정한 시각 밀도를 유지합니다. `@material/web`이 호스트 `aria-current`를 `data-aria-current`로 위임하므로 활성 메뉴 선택자는 `:is([aria-current="page"], [data-aria-current="page"])`로 매칭합니다.
+- **대비**: 두 테마 모두 본문/보조 텍스트/강조색(주황/적/녹/황)/주 버튼 글자가 WCAG AA 4.5:1 이상이며, 브라우저 회귀(`console.cjs`)가 이를 실측해 확인합니다.
 - **전환 UI**: 로그인 화면과 툴바의 sayaya-ui `md-icon-button.theme-toggle`(해/달 SVG). 접근성 이름은 다음 모드 안내(`theme.switch_to_dark` / `theme.switch_to_light`, ko/en)이며 언어를 바꾸면 함께 갱신됩니다.
 - **범위 밖**: 데모 전용 상단 배너(`demo.css`)는 "가짜 데이터" 경고라 테마와 무관하게 어두운 띠로 둡니다.
 
@@ -240,43 +242,44 @@ flowchart LR
 
 ### 4.1 `inbox-ui` — 관리자 결정 수신함
 
-[CONTRACTS.md](CONTRACTS.md) §1.2·§5.1의 12종 결정 카드(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `milestone_waive`, `delegate_failover`)와 3단계 위험 등급 배지(`low`/`medium`/`high`)를 렌더링합니다.
+[CONTRACTS.md](CONTRACTS.md) §1.2, §5.1의 12종 결정 카드(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `milestone_waive`, `delegate_failover`)와 3단계 위험 등급 배지(`low`/`medium`/`high`)를 렌더링합니다.
 - **카드 종류별 전용 뷰**:
   - `pact_ratify`: 영향 반경(`blast_radius`, 롤백 방식), 고정된 `pact_sha256`, 선언된 결정 의존 노드(`decisions[]`), 허용목록 러너 목록, Stage 0/2 예측 배지를 함께 제시합니다.
   - `provision_seat`: 요청된 `Archetype`, 대상 `Zone`, 허용 `tool_presets`, 연결할 `EndpointProfile` 검증 상태를 한눈에 보여주고 원클릭 승인합니다.
-  - `declassify` (`secure → open` 반출 심사): 원본과 공개본의 64자리 원시 `SHA-256` 해시는 서버가 내부 고정·대조하고 화면에는 `무결성 고정됨` 상태와 원본 URI, 게시 위치, 공개 파생본 전문(`pre`, `textContent` 전용)만 깔끔하게 제시합니다. 고위험(`risk_tier=high`) 승인은 관리자가 검증 근거 게이트(`details.evidence-gate`)를 열어 서버로부터 일회용 열람 토큰(`POST /api/decisions/evidence` → `evtok_*`)을 발급받아야만 활성화됩니다.
-- **조작 분리와 결정 전 담당자 질의 (`decision.inquired`) · 외부 자료 연결**: 카드 고유 선택지(`approve_options` 허용목록 기반)와 하단 공통 제어 버튼(`결정 보류`, `케이스 중단`)을 분리하며, 케이스 헤더에는 연관된 외부 이슈·PR 링크(`.ext-links` / `a.ext-link`, `↗ GitHub #142` 등, `target="_blank" rel="noopener noreferrer"`)를 함께 표시해 원본 티켓·코드 변경을 새 탭에서 바로 대조할 수 있습니다. 선택지 위에는 **결정 전 담당자 질의 스레드(`.inquiry-box`, `참고용 · 승인 근거 아님`)**를 배치하며, 에이전트 자유 산문 답변(`delegate_consult`)은 `에이전트 답변 · 검증 안 됨` 경고 배지와 함께 고위험 카드에서 기본 접힘(`details.inquiry-collapse`) 상태로 격리됩니다.
+  - `declassify` (`secure → open` 반출 심사): 원본과 공개본의 64자리 원시 `SHA-256` 해시는 서버가 내부 고정/대조하고 화면에는 `무결성 고정됨` 상태와 원본 URI, 게시 위치, 공개 파생본 전문(`pre`, `textContent` 전용)만 깔끔하게 제시합니다. 고위험(`risk_tier=high`) 승인은 관리자가 검증 근거 게이트(`details.evidence-gate`)를 열어 서버로부터 일회용 열람 토큰(`POST /api/decisions/evidence` → `evtok_*`)을 발급받아야만 활성화됩니다.
+- **조작 분리와 결정 전 담당자 질의 (`decision.inquired`), 외부 자료 연결**: 카드 고유 선택지(`approve_options` 허용목록 기반)와 하단 공통 제어 버튼(`결정 보류`, `케이스 중단`)을 분리하며, 케이스 헤더에는 연관된 외부 이슈/PR 링크(`.ext-links` / `a.ext-link`, `↗ GitHub #142` 등, `target="_blank" rel="noopener noreferrer"`)를 함께 표시해 원본 티켓/코드 변경을 새 탭에서 바로 대조할 수 있습니다. 선택지 위에는 **결정 전 담당자 질의 스레드(`.inquiry-box`, `참고용, 승인 근거 아님`)**를 배치하며, 에이전트 자유 산문 답변(`delegate_consult`)은 `에이전트 답변, 검증 안 됨` 경고 배지와 함께 고위험 카드에서 기본 접힘(`details.inquiry-collapse`) 상태로 격리됩니다.
 
-### 4.2 `cases-ui` / `agents-ui` — 단계 파이프라인 · 스쿼드×팀 2차원 격자 · 칸반 · 계층 전환 모션
+### 4.2 `cases-ui` / `agents-ui` — 단계 파이프라인, 스쿼드×팀 2차원 격자, 칸반, 계층 전환 모션
 
-내부 설계 은유(`오르막`/`내리막`/`정점`, 종 모양 곡선)를 제거하고 **`접수 · 원인 분석` → `계획 수립` → `승인 대기` → `격리 실행 · 검증` → `통합 · 완료`** 직선형 단계 파이프라인으로 표시합니다.
-- **전체 케이스 진행 단계 파이프라인 (`stagePipeline`)**: 5개 실무 단계별로 현재 머물러 있는 케이스 건수와 클릭 가능한 케이스 칩(지연·차단 경보 강조)을 가로 흐름으로 보여주며, 개별 카드에는 5단계 진행 스텝 바(`stageStepper`)와 연결된 외부 트래커·PR 링크(`.ext-link`)를 표시합니다.
-- **무깜빡임 실시간 반영 및 깊이·관계 전환 애니메이션**: `/api/stream` 통합 이벤트 수신 시 화면을 지우지 않고 관련 이벤트를 묶어 백그라운드 조회 후 단일 프레임에 교체(`silent refresh`)하며, 수신함 카드 제거와 케이스 카드 표식은 즉시 제자리에서 반영합니다(§3.3.5). 반면 사용자 탐색 시에는 좌측 레일 동위 이동(`lateral-next`/`lateral-prev`)과 상위 목록 ↔ 상세 드릴다운(`depth-down`/`depth-up`, View Transitions API 및 계층 브레드크럼 연동)을 구분해 무엇이 어떤 깊이로 전환되는지 시각적으로 전달합니다.
-- **스쿼드(케이스 레일) × 팀(에이전트 좌석·하네스) 2차원 배정 격자 (`SquadMatrix`)**: `/agents` 주 관제 화면과 `/cases` 상황판에 공통 제공됩니다. 행은 스쿼드(`Case` 레일), 열은 팀(`Seat` 에이전트·배정 하네스·가동 상태)이며 교차 셀에 담당 태스크(`t1_...`), 상태(`실행 중`·`통과`·`승인 잠금`·`대기`), 교차 검증 영수증을 표시해 특정 에이전트의 다중 케이스 부하와 병목 지점을 동시에 파악합니다 (`open` 열람 시 `secure` 좌석·케이스·태스크 비노출).
-- **단계별 칸반 보드 · 제목 클릭 탐색 · 케이스 상세 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하며, 카드 제목(`h2.card-link-title`)과 케이스 코드(`code.card-link-code`, 키보드 `Enter`/`Space` 지원) 또는 `상세 보기` 버튼을 누르면 즉시 케이스 상세(`/cases/<id>`)로 진입합니다. 상세 화면에서는 연결된 외부 이슈·PR 바로가기 링크, `Pact` 태스크·결정 의존성 방향 그래프(`FlowGraph`), 태스크 실행 칸반 보드를 함께 렌더링합니다.
+내부 설계 은유(`오르막`/`내리막`/`정점`, 종 모양 곡선)를 제거하고 **`접수, 원인 분석` → `계획 수립` → `승인 대기` → `격리 실행, 검증` → `통합, 완료`** 직선형 단계 파이프라인으로 표시합니다.
+- **전체 케이스 진행 단계 파이프라인 (`stagePipeline`)**: 5개 실무 단계별로 현재 머물러 있는 케이스 건수와 클릭 가능한 케이스 칩(지연/차단 경보 강조)을 가로 흐름으로 보여주며, 개별 카드에는 5단계 진행 스텝 바(`stageStepper`)와 연결된 외부 트래커/PR 링크(`.ext-link`)를 표시합니다.
+- **무깜빡임 실시간 반영 및 깊이/관계 전환 애니메이션**: `/api/stream` 통합 이벤트 수신 시 화면을 지우지 않고 관련 이벤트를 묶어 백그라운드 조회 후 단일 프레임에 교체(`silent refresh`)하며, 수신함 카드 제거와 케이스 카드 표식은 즉시 제자리에서 반영합니다(§3.3.5). 반면 사용자 탐색 시에는 좌측 레일 동위 이동(`lateral-next`/`lateral-prev`)과 상위 목록 ↔ 상세 드릴다운(`depth-down`/`depth-up`, View Transitions API 및 계층 브레드크럼 연동)을 구분해 무엇이 어떤 깊이로 전환되는지 시각적으로 전달합니다.
+- **스쿼드(케이스 레일) × 팀(에이전트 좌석/하네스) 2차원 배정 격자 (`SquadMatrix`)**: `/agents` 주 관제 화면과 `/cases` 상황판에 공통 제공됩니다. 행은 스쿼드(`Case` 레일), 열은 팀(`Seat` 에이전트/배정 하네스/가동 상태)이며 교차 셀에 담당 태스크(`t1_...`), 상태(`실행 중`, `통과`, `승인 잠금`, `대기`), 교차 검증 영수증을 표시해 특정 에이전트의 다중 케이스 부하와 병목 지점을 동시에 파악합니다 (`open` 열람 시 `secure` 좌석/케이스/태스크 비노출).
+- **단계별 칸반 보드, 제목 클릭 탐색, 케이스 상세 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하며, 카드 제목(`h2.card-link-title`)과 케이스 코드(`code.card-link-code`, 키보드 `Enter`/`Space` 지원) 또는 `상세 보기` 버튼을 누르면 즉시 케이스 상세(`/cases/<id>`)로 진입합니다. 상세 화면에서는 연결된 외부 이슈/PR 바로가기 링크, `Pact` 태스크/결정 의존성 방향 그래프(`FlowGraph`), 태스크 실행 칸반 보드를 함께 렌더링합니다.
 
-### 4.3 `hub-ui` · `releases-ui` — 계보 방향 그래프 및 연결 흐름 칸반
+### 4.3 `hub-ui`, `releases-ui` — 계보 방향 그래프 및 연결 흐름 칸반
 
-- **`hub-ui` 파생·반출 계보 그래프 및 상태 칸반**: 콘솔 구역 스위치에 따라 `/api/secure/hub` 또는 `/api/open/hub`만 호출합니다. 상단에 정본 파생(`derived_from`, 실선)과 반출 공개본(`declassified_from_uri`, 점선 — `secure` 전용) 방향 그래프를 그리고, 하단 칸반 보드(`오염 · 정제 대기` / `재검토 필요` / `검증 정본 · 공개본`)에서 산출물 본문 리더(`details.doc-reader`, `textContent` 전용)를 열람합니다.
-- **`releases-ui` 추적 그래프 및 마일스톤·릴리즈 칸반**: `1. 피드백 수렴 → 2. 이슈 추적 → 3. 해결 케이스 → 4. 릴리즈 트레인` 4열 연결 흐름 그래프(`trace-graph`, 피드백·이슈·케이스별 외부 GitHub/GitLab/Jira/Sentry 링크 `.ext-link` 포함)와 테스트 마일스톤 관문 칸반, 릴리즈 단계별 칸반을 함께 표시하며, `secure` 관리자 세션에서는 관문 통과·승인을 마친 릴리즈의 운영 배포(`POST /api/releases/{releaseID}/deploy`)와 배포 완료 릴리즈의 긴급 롤백(`POST /api/releases/{releaseID}/rollback`) 조작을 지원합니다.
+- **`hub-ui` 파생/반출 계보 그래프 및 상태 칸반**: 콘솔 구역 스위치에 따라 `/api/secure/hub` 또는 `/api/open/hub`만 호출합니다. 상단에 정본 파생(`derived_from`, 실선)과 반출 공개본(`declassified_from_uri`, 점선 — `secure` 전용) 방향 그래프를 그리고, 하단 칸반 보드(`오염, 정제 대기` / `재검토 필요` / `검증 정본, 공개본`)에서 산출물 본문 리더(`details.doc-reader`, `textContent` 전용)를 열람합니다.
+- **`releases-ui` 추적 그래프 및 마일스톤/릴리즈 칸반**: `1. 피드백 수렴 → 2. 이슈 추적 → 3. 해결 케이스 → 4. 릴리즈 트레인` 4열 연결 흐름 그래프(`trace-graph`, 피드백/이슈/케이스별 외부 GitHub/GitLab/Jira/Sentry 링크 `.ext-link` 포함)와 테스트 마일스톤 관문 칸반, 릴리즈 단계별 칸반을 함께 표시하며, `secure` 관리자 세션에서는 관문 통과/승인을 마친 릴리즈의 운영 배포(`POST /api/releases/{releaseID}/deploy`)와 배포 완료 릴리즈의 긴급 롤백(`POST /api/releases/{releaseID}/rollback`) 조작을 지원합니다.
 
-### 4.5 비용 · 토큰 · 관문 효율 관제 (`UsageProjection` 구현 완료 · 전용 `cost-ui` 화면 후속)
+### 4.5 `cost-ui` 및 `settings-ui` — 비용/승인 품질 관제와 시스템 진단 및 런타임 설정
 
-원장 스키마 추가 없이 `cell.completed`, `gate.evaluated`, `decision.*`를 구역 범위 내에서 집계하는 백엔드 및 CLI(`GET /api/telemetry/usage`, `nerv usage`)가 구현되어 **에이전트 좌석(`Seat`)별 · 하네스(`Delegate`)별 · 케이스별 누적 토큰, 재시도 낭비 토큰(`retry_waste_tokens`), 첫 시도 관문 통과율(`first_pass_gate_rate`), 예산 소진액 및 고무도장 승인 품질(`approval_quality`)**을 반환합니다. 전용 웹 화면 모듈(`cost-ui`) 분리는 후속 작업입니다.
+- **`cost-ui` (`/cost`)**: 원장 스키마 추가 없이 `cell.completed`, `gate.evaluated`, `decision.*`를 구역 범위 내에서 집계하는 `GET /api/telemetry/usage`(`UsageProjection`)를 시각화합니다. 총 소비 토큰, 재시도 낭비 토큰(`retry_waste_tokens`), 1차 관문 통과율(`first_pass_gate_rate`), 좌석/하네스/케이스별 예산 소진 현황과 고무도장 승인 품질 경보(`approval_quality.rubber_stamp_warning`)를 한 화면에서 점검합니다.
+- **`settings-ui` (`/settings`)**: 상단 툴바에서 개인 표시 환경 컨트롤을 분리해, 상단 툴바에는 실시간 연결 상태와 보안 구역(`Secure` / `Open`) 선택기만 남기고 좌측 하단 레일(`#open-settings`, 모바일은 상단 아이콘 버튼 `#mobile-settings`)을 통해 전용 설정 화면으로 진입합니다. 모든 세션에서 표시 언어(`#lang`)와 다크/라이트 테마(`#theme`)를 즉시 전환할 수 있으며, `secure` 관리자 세션에서는 실시간 시스템 환경 진단(`GET /api/doctor`: `deployment_tier`, OS 커널 샌드박스 `sandbox-exec`/`bwrap`, 4대 CLI 하네스, Vault, 커넥터)과 `nerv.toml` 런타임 설정 편집 및 무중단 반영(`GET/POST /api/settings`)을 지원합니다.
 
-### 4.4 `seats-ui` — 에이전트 좌석 현황 및 `Role Dossier` 숙성·가지치기
+### 4.4 `seats-ui` — 에이전트 좌석 현황 및 `Role Dossier` 숙성/가지치기
 
-- **활성 에이전트 좌석 열람 및 프로비저닝 경로**: 현재 화면(`seats-ui`)은 열람 구역에서 접근 가능한 활성 에이전트 좌석의 직군(`Archetype`), 배정 하네스·엔드포인트, 허용 네임스페이스 현황을 카드 형태로 표시합니다(신규 좌석 배치·3축 라우팅 전환·수동 드림 실행은 CLI 및 BFF `POST /api/seats*` 엔드포인트로 제공).
-- **`Role Dossier` 숙성·감사 뷰**:
+- **활성 에이전트 좌석 열람 및 프로비저닝 경로**: 현재 화면(`seats-ui`)은 열람 구역에서 접근 가능한 활성 에이전트 좌석의 직군(`Archetype`), 배정 하네스/엔드포인트, 허용 네임스페이스 현황을 카드 형태로 표시합니다(신규 좌석 배치/3축 라우팅 전환/수동 드림 실행은 CLI 및 BFF `POST /api/seats*` 엔드포인트로 제공).
+- **`Role Dossier` 숙성/감사 뷰**:
   - 토큰 예산 게이지(`활성 토큰 / 4,096 토큰`), 항목당 상한(`256 토큰`), 에피소드 버퍼(`최대 16건`, 드림 트리거 `5건`) 표시
   - `standing_corrections`(관리자 고정 원칙 및 `declassified_from` 출처 배지), `semantic_principles`(`applies_when` 조건 및 근거 케이스 포함), 단기 리플렉션 에피소드 버퍼 열람
-  - 잘못 학습된 원칙·교정을 관리자가 즉시 삭제(`DELETE /api/seats/{seatId}/dossier/{entryId}` → 전역 원장에 `dossier.pruned` 기록)
+  - 잘못 학습된 원칙/교정을 관리자가 즉시 삭제(`DELETE /api/seats/{seatId}/dossier/{entryId}` → 전역 원장에 `dossier.pruned` 기록)
 
 ---
 
 ## 5. Go BFF (`cmd/nerv-web`) 서빙 및 보안 규약
 
-1. **루프백 · `0600` 유닉스 소켓 강제 · 볼트 분리 · 전 경로 인증 · CSRF/DNS 리바인딩 방어**: 기본 리슨 주소는 `127.0.0.1:18180`(또는 `-unix <sock>` `0600` 유닉스 소켓)이며 비루프백 주소는 명시적 플래그 없이는 기동을 거부합니다. 자격 증명은 `/tmp` 밖의 사용자 소유 `0700` 볼트(`$XDG_RUNTIME_DIR/nerv-web-credentials` 또는 `~/.nerv/run/web-credentials`)에 관리자 토큰(`web-session.token`)과 `open` 전용 토큰(`web-open.token`)을 별도 `0600` 파일로 분리 저장하고 샌드박스에서 마스킹합니다. 모든 `/api/*` 경로에 인증·`Host` 허용목록을 강제하며, 쿠키 인증 상태 변경 요청에는 비어 있지 않은 동일 출처 `Origin`과 `Sec-Fetch-Site` 검사를 요구합니다. 또한 `open` 구역 샌드박스는 IPv4(`127.0.0.1`)와 IPv6(`[::1]`) 루프백 접속이 모두 커널에서 차단됩니다.
+1. **루프백, `0600` 유닉스 소켓 강제, 볼트 분리, 전 경로 인증, CSRF/DNS 리바인딩 방어**: 기본 리슨 주소는 `127.0.0.1:18180`(또는 `-unix <sock>` `0600` 유닉스 소켓)이며 비루프백 주소는 명시적 플래그 없이는 기동을 거부합니다. 자격 증명은 `/tmp` 밖의 사용자 소유 `0700` 볼트(`$XDG_RUNTIME_DIR/nerv-web-credentials` 또는 `~/.nerv/run/web-credentials`)에 관리자 토큰(`web-session.token`)과 `open` 전용 토큰(`web-open.token`)을 별도 `0600` 파일로 분리 저장하고 샌드박스에서 마스킹합니다. 모든 `/api/*` 경로에 인증/`Host` 허용목록을 강제하며, 쿠키 인증 상태 변경 요청에는 비어 있지 않은 동일 출처 `Origin`과 `Sec-Fetch-Site` 검사를 요구합니다. 또한 `open` 구역 샌드박스는 IPv4(`127.0.0.1`)와 IPv6(`[::1]`) 루프백 접속이 모두 커널에서 차단됩니다.
 2. **GWT 캐시 헤더 불변식**:
    - `index.html`, `*/<module>.nocache.js`, `/api/*`: `Cache-Control: no-store` (코드 재컴파일 시 브라우저가 구버전 부트스트랩 스크립트를 잡는 현상 차단)
    - `*/<md5>.cache.js`, `/vendor/*`, `/fonts/*`: `Cache-Control: public, max-age=31536000, immutable`
@@ -291,5 +294,5 @@ flowchart LR
 - **수치 가독성**: ETA(`P50~P85`), 예산 타이머, 기준선/실측 지표, 토큰 사용량에는 `font-variant-numeric: tabular-nums`를 적용해 실시간 갱신 시 레이아웃 흔들림을 막습니다.
 
 ### 6.2 JsInterop 및 테스트 작성 규칙
-- **JsInterop 제약 준수**: `@JsType(isNative = true)` DTO 클래스는 어떠한 부모 클래스나 인터페이스(`java.io.Serializable` 포함)도 상속·구현하지 않으며, `@JsOverlay` 메서드 안에서 재귀 호출이 필요하면 별도 `static` 헬퍼로 위임합니다.
-- **구체적 셀렉터 및 양방향 검증**: 모든 조작 요소에는 고유 CSS 클래스(예: `.prune-btn`, `.ext-link`) 또는 `data-case-id`/`data-decision-id` 속성을 부여합니다(`:first-child` 의존 금지). Playwright 브라우저 스위트(`clients/web/ui/test/console.cjs`)는 데스크톱(`1440×900`)과 모바일(`390×844`), 다크·라이트 두 테마에서 **결정 승인 클릭 → 요청 페이로드 검증 → WebSocket 실시간 이벤트 반영 후 카드 소거/배지 감소 · 이중 테두리 0건 · WCAG AA 대비 4.5:1 이상**을 일괄 검증합니다.
+- **JsInterop 제약 준수**: `@JsType(isNative = true)` DTO 클래스는 어떠한 부모 클래스나 인터페이스(`java.io.Serializable` 포함)도 상속/구현하지 않으며, `@JsOverlay` 메서드 안에서 재귀 호출이 필요하면 별도 `static` 헬퍼로 위임합니다.
+- **구체적 셀렉터 및 양방향 검증**: 모든 조작 요소에는 고유 CSS 클래스(예: `.prune-btn`, `.ext-link`) 또는 `data-case-id`/`data-decision-id` 속성을 부여합니다(`:first-child` 의존 금지). Playwright 브라우저 스위트(`clients/web/ui/test/console.cjs`)는 데스크톱(`1440×900`)과 모바일(`390×844`), 다크/라이트 두 테마에서 **결정 승인 클릭 → 요청 페이로드 검증 → WebSocket 실시간 이벤트 반영 후 카드 소거/배지 감소, 이중 테두리 0건, WCAG AA 대비 4.5:1 이상**을 일괄 검증합니다.

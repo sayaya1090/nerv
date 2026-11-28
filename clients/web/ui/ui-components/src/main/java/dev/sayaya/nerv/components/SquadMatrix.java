@@ -105,14 +105,14 @@ public final class SquadMatrix {
 
             HTMLElement meta = add(th, "div", "");
             meta.className = "team-meta";
-            meta.textContent = str(tm, "archetype_id") + " · " + str(tm, "delegate");
+            meta.textContent = str(tm, "archetype_id") + " / " + str(tm, "delegate");
 
             int total = loadBySeat.getOrDefault(sid, 0);
             int running = runningBySeat.getOrDefault(sid, 0);
             HTMLElement load = add(th, "div", "");
             load.className = "team-load";
             load.textContent = running > 0
-                    ? (Labels.t("matrix.s006", "실행 ") + running + Labels.t("matrix.s007", " · 배정 ") + total + Labels.t("matrix.s008", "건"))
+                    ? (Labels.t("matrix.s006", "실행 ") + running + Labels.t("matrix.s007", " / 배정 ") + total + Labels.t("matrix.s008", "건"))
                     : (Labels.t("matrix.s009", "배정 ") + total + Labels.t("matrix.s008", "건"));
         }
 
@@ -287,7 +287,7 @@ public final class SquadMatrix {
             case "blocked": return Labels.t("matrix.s036", "◆ 승인 잠금");
             case "failed": return Labels.t("matrix.s037", "✕ 실패");
             case "cancelled": return Labels.t("matrix.s038", "— 중단됨");
-            default: return Labels.t("matrix.s039", "· 대기");
+            default: return Labels.t("matrix.s039", "- 대기");
         }
     }
 

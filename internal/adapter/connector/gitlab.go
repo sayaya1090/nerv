@@ -239,7 +239,7 @@ func (g *GitLabConnector) PushGovernanceStatus(ctx context.Context, update port.
 	if err != nil {
 		return err
 	}
-	noteBody := fmt.Sprintf("**[NERV 거버넌스 상태 동기화]**\n- 단계: `%s` · 관문: `%d/%d`\n- 대상: `%s` (`%s`)\n- 요약: %s",
+	noteBody := fmt.Sprintf("**[NERV 거버넌스 상태 동기화]**\n- 단계: `%s` | 관문: `%d/%d`\n- 대상: `%s` (`%s`)\n- 요약: %s",
 		update.State, update.GatesPassed, update.GatesTotal,
 		emptyOrDash(update.EntityKind), emptyOrDash(update.EntityID),
 		sanitizeSingleLineTitle(update.Summary, 240),

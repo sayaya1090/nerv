@@ -428,6 +428,17 @@ nav { display: block; min-width: 0; }
   margin-top: auto;
   padding-top: 8px;
   border-top: 1px solid var(--md-sys-color-outline-variant);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#mobile-settings {
+  display: none;
+  --md-icon-button-icon-color: var(--nerv-amber, var(--md-sys-color-on-surface-variant));
+  --md-icon-button-hover-icon-color: var(--nerv-orange, var(--md-sys-color-primary));
+}
+#mobile-settings[data-active="true"] {
+  --md-icon-button-icon-color: var(--nerv-orange, var(--md-sys-color-primary));
 }
 .dest {
   background: transparent;
@@ -563,7 +574,8 @@ md-divider {
   gap: 8px;
 }
 .ci-status-panel[data-ci-status="passed"] { border-left: 3px solid var(--nerv-green, var(--md-sys-color-secondary)); }
-.ci-status-panel[data-ci-status="running"] { border-left: 3px solid var(--nerv-amber, var(--md-sys-color-tertiary)); }
+.ci-status-panel[data-ci-status="running"],
+.ci-status-panel[data-ci-status="ambiguous"] { border-left: 3px solid var(--nerv-amber, var(--md-sys-color-tertiary)); }
 .ci-status-panel[data-ci-status="failed"] { border-left: 3px solid var(--nerv-red, var(--md-sys-color-error)); }
 .doc-refs-panel { border-left: 3px solid var(--nerv-orange, var(--md-sys-color-primary)); }
 .ci-panel-head {
@@ -890,6 +902,15 @@ md-assist-chip.ext-link[data-provider="alertmanager"] {
   --md-assist-chip-hover-icon-color: var(--nerv-red);
   --md-assist-chip-focus-icon-color: var(--nerv-red);
 }
+md-assist-chip.ext-link[data-provider="argocd"],
+md-assist-chip.ext-link[data-provider="prometheus"] {
+  --md-assist-chip-label-text-color: var(--nerv-green);
+  --md-assist-chip-hover-label-text-color: var(--nerv-green);
+  --md-assist-chip-focus-label-text-color: var(--nerv-green);
+  --md-assist-chip-icon-color: var(--nerv-green);
+  --md-assist-chip-hover-icon-color: var(--nerv-green);
+  --md-assist-chip-focus-icon-color: var(--nerv-green);
+}
 md-outlined-card {
   display: block;
   position: relative;
@@ -1117,7 +1138,7 @@ blockquote {
   border-radius: var(--md-sys-shape-corner-small);
   padding: 8px;
 }
-/* 그린 크기(1:1)를 상한으로 두고 좁을 때만 줄입니다. 넓은 데스크톱에서 노드·글자가 확대되지 않게 합니다. */
+/* 그린 크기(1:1)를 상한으로 두고 좁을 때만 줄입니다. 넓은 데스크톱에서 노드/글자가 확대되지 않게 합니다. */
 .flow-svg { display: block; width: auto; max-width: 100%; height: auto; margin: 0 auto; }
 .flow-col-header {
   fill: var(--md-sys-color-on-surface-variant);
@@ -1658,6 +1679,9 @@ md-outlined-card .inquiry-send {
     flex: 1 1 auto;
     min-width: 0;
   }
+  #railBar md-navigation-tab {
+    min-width: 0;
+  }
   #railFoot {
     flex: none;
     margin-top: 0;
@@ -1665,6 +1689,13 @@ md-outlined-card .inquiry-send {
     padding-left: 2px;
     border-top: 0;
     border-left: 1px solid var(--md-sys-color-outline-variant);
+    flex-direction: row;
+  }
+  #railFoot #open-settings {
+    display: none !important;
+  }
+  #mobile-settings {
+    display: inline-flex;
   }
   #logout {
     width: 35px;
@@ -1727,8 +1758,8 @@ md-outlined-card .inquiry-send {
 
 /* ==========================================================================
    NERV 관제실 테마 레이어
-   위의 Material 3 토큰과 레이아웃을 그대로 두고, 뒤에서 토큰을 재정의해 검정·주황·경고색 팔레트와
-   해저드 줄무늬·육각 그리드·명조 헤드라인을 입힙니다. 원작 로고 등 상표 요소는 쓰지 않습니다.
+   위의 Material 3 토큰과 레이아웃을 그대로 두고, 뒤에서 토큰을 재정의해 검정/주황/경고색 팔레트와
+   해저드 줄무늬/육각 그리드/명조 헤드라인을 입힙니다. 원작 로고 등 상표 요소는 쓰지 않습니다.
    외부 글꼴은 CSP(default-src 'self') 때문에 쓰지 않고 시스템 글꼴만 사용합니다.
    ========================================================================== */
 :root {
@@ -1909,7 +1940,7 @@ h1, md-outlined-card h2, .empty h2 { font-family: var(--nerv-font-display); font
   100% { box-shadow: 0 0 0 0 transparent, 0 0 6px var(--nerv-green); opacity: 0.65; }
 }
 
-/* 카드·보드·그래프: 각진 패널 + 주황 모서리 표식·잠금 애니메이션. 본문은 대비 높은 기본 글꼴로 읽기 쉽게 유지 */
+/* 카드/보드/그래프: 각진 패널 + 주황 모서리 표식/잠금 애니메이션. 본문은 대비 높은 기본 글꼴로 읽기 쉽게 유지 */
 @keyframes nerv-bracket-lock {
   from { width: 6px; height: 6px; opacity: 0.35; }
   to { width: 18px; height: 18px; opacity: 1; }
@@ -2339,7 +2370,7 @@ nav md-list-item:hover .nav-icon {
 }
 
 /* ==========================================================================
-   sayaya-ui 셸 컨트롤 (md-outlined-text-field · md-outlined-select · md-list-item · md-badge)
+   sayaya-ui 셸 컨트롤 (md-outlined-text-field, md-outlined-select, md-list-item, md-badge)
    ========================================================================== */
 #login-form md-outlined-text-field {
   display: block;
@@ -2371,15 +2402,15 @@ nav md-list-item:hover .nav-icon {
   #rail .dest .nav-icon { transition: none !important; }
 }
 
-/* sayaya-ui 카드·칩 (md-outlined-card · md-assist-chip · md-chip-set) */
+/* sayaya-ui 카드/칩 (md-outlined-card, md-assist-chip, md-chip-set) */
 md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner-large, 0px); }
 .pipeline-items md-assist-chip, .inquiry-presets md-suggestion-chip, .ext-links md-assist-chip, .chips md-assist-chip, .hub-filters md-filter-chip { max-width: 100%; min-width: 0; }
 
 /* ==========================================================================
    NERV 라이트 테마 (handbook color-theme 방식)
    기본 NERV 레이어는 다크입니다. 사용자가 라이트를 고르거나(color-theme="light"), 선택이 없고 OS가 라이트면
-   같은 관제실 장식(각진 패널·해저드 줄무늬·주황 모서리)을 유지한 채 깨끗한 쿨 슬레이트·화이트 팔레트로 바꿉니다.
-   배경·카드 간 명도 층위를 또렷이 분리하고, 모든 전경·강조색은 WCAG AA(>= 4.5:1) 대비를 충족합니다.
+   같은 관제실 장식(각진 패널/해저드 줄무늬/주황 모서리)을 유지한 채 깨끗한 쿨 슬레이트/화이트 팔레트로 바꿉니다.
+   배경/카드 간 명도 층위를 또렷이 분리하고, 모든 전경/강조색은 WCAG AA(>= 4.5:1) 대비를 충족합니다.
    ========================================================================== */
 :root[color-theme="light"] {
   color-scheme: light;
@@ -2475,3 +2506,99 @@ md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner
 .theme-toggle { --md-icon-button-icon-color: var(--nerv-amber); --md-icon-button-hover-icon-color: var(--nerv-orange); }
 .theme-toggle svg { width: 20px; height: 20px; fill: currentColor; }
 .mast .theme-toggle { margin-left: 8px; }
+
+/* Settings, Doctor, Cost Telemetry, Scheduler, & Inline Form Panels */
+#nerv-view[data-screen="settings"],
+#nerv-view[data-screen="cost"] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.scheduler-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.form-panel summary.form-summary,
+.attach-doc-panel summary.form-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--md-sys-typescale-title-small-size);
+  line-height: var(--md-sys-typescale-title-small-line-height);
+  font-weight: var(--md-sys-typescale-title-small-weight);
+  color: var(--md-sys-color-primary);
+}
+.form-panel summary.form-summary::-webkit-details-marker,
+.attach-doc-panel summary.form-summary::-webkit-details-marker {
+  display: none;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+  margin-top: 14px;
+  align-items: center;
+}
+.form-grid md-outlined-text-field,
+.form-grid md-outlined-select {
+  width: 100%;
+  min-width: 0;
+  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
+  --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
+}
+.form-grid .form-span-full {
+  grid-column: 1 / -1;
+}
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+.prefs-controls-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 16px;
+  align-items: center;
+}
+.prefs-controls-row .lang-select {
+  width: 100%;
+  min-width: 0;
+  --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
+}
+.theme-control-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+}
+.theme-mode-label {
+  font-size: var(--md-sys-typescale-body-medium-size);
+  color: var(--md-sys-color-on-surface);
+}
+.settings-subhead {
+  margin: 8px 0 10px;
+  color: var(--md-sys-color-on-surface);
+}
+.settings-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.settings-list-row {
+  padding: 8px 12px;
+  background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+}
+.doctor-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}

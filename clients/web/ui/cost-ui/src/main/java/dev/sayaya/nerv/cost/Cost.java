@@ -1,0 +1,199 @@
+package dev.sayaya.nerv.cost;
+
+import com.google.gwt.core.client.EntryPoint;
+import com.google.gwt.http.client.URL;
+import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONValue;
+import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.Icons;
+import dev.sayaya.nerv.components.Labels;
+import elemental2.dom.DomGlobal;
+import elemental2.dom.HTMLElement;
+
+import java.util.List;
+
+import static dev.sayaya.nerv.components.View.*;
+
+public class Cost implements EntryPoint {
+    @Override
+    public void onModuleLoad() {
+        Host.register("cost", this::render);
+    }
+
+    private void render(String source, String detail) {
+        JSONObject payload = parse(source);
+        double totalTokens = num(payload, "total_tokens");
+        double retryWaste = num(payload, "total_retry_waste_tokens");
+        double totalCost = num(payload, "total_spent_cost_usd");
+        double firstPassRate = num(payload, "first_pass_gate_rate");
+        JSONObject aq = obj(payload, "approval_quality");
+
+        List<JSONValue> bySeat = values(payload, "by_seat");
+        List<JSONValue> byDelegate = values(payload, "by_delegate");
+        List<JSONValue> byCase = values(payload, "by_case");
+
+        renderSummaryPanel(totalTokens, retryWaste, totalCost, firstPassRate, aq);
+
+        if (bySeat.isEmpty() && byDelegate.isEmpty() && byCase.isEmpty()) {
+            empty(Labels.t("cost.s001", "집계된 실행 비용 및 토큰 기록이 없습니다."));
+            return;
+        }
+
+        if (!bySeat.isEmpty()) {
+            HTMLElement panel = add(root(), "section", "");
+            panel.className = "flow-panel cost-section";
+            HTMLElement head = add(panel, "header", "");
+            head.className = "panel-head";
+            HTMLElement titles = add(head, "div", "");
+            add(titles, "p", "SEAT EFFICIENCY").className = "eyebrow";
+            add(titles, "h3", Labels.t("cost.s014", "전담 에이전트 좌석별 토큰 효율 및 관문 통과율"));
+            add(head, "span", bySeat.size() + Labels.t("cost.s015", "개 좌석")).className = "panel-sub";
+
+            HTMLElement grid = add(panel, "div", "");
+            grid.className = "scheduler-grid";
+            for (JSONValue sv : bySeat) {
+                JSONObject s = sv.isObject();
+                if (s == null) continue;
+                String seatId = str(s, "seat_id");
+                double rate = num(s, "first_pass_gate_rate");
+                double waste = num(s, "retry_waste_tokens");
+                String tone = waste > 0 && rate < 0.5 ? "warn" : "done";
+                HTMLElement c = subCardIn(grid, str(s, "zone"), seatId, pct(rate), tone);
+                field(c, Labels.t("cost.s016", "총 실행 횟수"), Math.round(num(s, "runs_total")) + Labels.t("cost.s017", "회"));
+                field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(s, "tokens_used")));
+                field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(waste));
+                field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(s, "first_pass_gates")) + " / " + Math.round(num(s, "gates_total")));
+                progress(c, rate, 1.0);
+            }
+        }
+
+        if (!byDelegate.isEmpty()) {
+            HTMLElement panel = add(root(), "section", "");
+            panel.className = "flow-panel cost-section";
+            HTMLElement head = add(panel, "header", "");
+            head.className = "panel-head";
+            HTMLElement titles = add(head, "div", "");
+            add(titles, "p", "DELEGATE HARNESS USAGE").className = "eyebrow";
+            add(titles, "h3", Labels.t("cost.s021", "런타임 하네스별 토큰 소비 및 재시도 효율"));
+            add(head, "span", byDelegate.size() + Labels.t("cost.s022", "개 하네스")).className = "panel-sub";
+
+            HTMLElement grid = add(panel, "div", "");
+            grid.className = "scheduler-grid";
+            for (JSONValue dv : byDelegate) {
+                JSONObject d = dv.isObject();
+                if (d == null) continue;
+                double rate = num(d, "first_pass_gate_rate");
+                HTMLElement c = subCardIn(grid, str(d, "model_family"), str(d, "delegate"), pct(rate), rate >= 0.7 ? "active" : "neutral");
+                field(c, Labels.t("cost.s016", "총 실행 횟수"), Math.round(num(d, "runs_total")) + Labels.t("cost.s017", "회"));
+                field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(d, "tokens_used")));
+                field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(num(d, "retry_waste_tokens")));
+                field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(d, "first_pass_gates")) + " / " + Math.round(num(d, "gates_total")));
+            }
+        }
+
+        if (!byCase.isEmpty()) {
+            HTMLElement panel = add(root(), "section", "");
+            panel.className = "flow-panel cost-section";
+            HTMLElement head = add(panel, "header", "");
+            head.className = "panel-head";
+            HTMLElement titles = add(head, "div", "");
+            add(titles, "p", "CASE APPETITE & COST").className = "eyebrow";
+            add(titles, "h3", Labels.t("cost.s023", "케이스별 시간 및 비용 예산 소진 현황"));
+            add(head, "span", byCase.size() + Labels.t("cost.s024", "개 케이스")).className = "panel-sub";
+
+            HTMLElement grid = add(panel, "div", "");
+            grid.className = "scheduler-grid";
+            for (JSONValue cv : byCase) {
+                JSONObject cr = cv.isObject();
+                if (cr == null) continue;
+                String cid = str(cr, "case_id");
+                String st = str(cr, "state");
+                double spentCost = num(cr, "spent_cost_usd");
+                double maxCost = num(cr, "max_cost_usd");
+                String tone = ("verified".equals(st) || "closed".equals(st)) ? "done"
+                        : (maxCost > 0 && spentCost > maxCost * 0.85 ? "warn" : "active");
+                HTMLElement c = cardIn(grid, cid + " / " + str(cr, "zone"), cid, st, tone);
+                makeCardTitleClickable(c, () -> Host.go("/cases/" + URL.encodePathSegment(cid)));
+                field(c, Labels.t("cost.s025", "비용 소진"), "$" + fmtUsd(spentCost) + " / $" + fmtUsd(maxCost));
+                progress(c, spentCost, maxCost > 0 ? maxCost : 1.0);
+                field(c, Labels.t("cost.s026", "시간 소진"), Math.round(num(cr, "spent_minutes")) + " / " + Math.round(num(cr, "max_minutes")) + Labels.t("cost.s027", "분"));
+                field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(cr, "tokens_used"))
+                        + " (" + Labels.t("cost.s028", "낭비 ") + fmtInt(num(cr, "retry_waste_tokens")) + ")");
+                field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(cr, "gates_passed")) + " / " + Math.round(num(cr, "gates_total"))
+                        + " (" + pct(num(cr, "first_pass_gate_rate")) + ")");
+            }
+        }
+    }
+
+    private void renderSummaryPanel(double totalTokens, double retryWaste, double totalCost, double firstPassRate, JSONObject aq) {
+        HTMLElement panel = add(root(), "section", "");
+        panel.className = "flow-panel cost-kpi-panel";
+        HTMLElement head = add(panel, "header", "");
+        head.className = "panel-head";
+        HTMLElement titles = add(head, "div", "");
+        add(titles, "p", "USAGE & GOVERNANCE TELEMETRY").className = "eyebrow";
+        add(titles, "h3", Labels.t("cost.s002", "구역 전체 토큰 비용 및 승인 심사 품질 요약"));
+
+        boolean rubberStamp = aq != null && bool(aq, "rubber_stamp_warning");
+        HTMLElement badge = add(head, "small", rubberStamp
+                ? Labels.t("cost.s003", "고무도장 심사 경보")
+                : Labels.t("cost.s004", "심사 품질 양호"));
+        badge.setAttribute("data-tone", rubberStamp ? "error" : "done");
+
+        HTMLElement strip = add(panel, "div", "");
+        strip.className = "inbox-summary-grid kpi-strip";
+        kpiCell(strip, Labels.t("cost.s005", "총 소비 토큰"), fmtInt(totalTokens), Icons.CHART_COLUMN);
+        double wasteRatio = totalTokens > 0 ? (retryWaste / totalTokens) : 0;
+        kpiCell(strip, Labels.t("cost.s006", "재시도 낭비 토큰"), fmtInt(retryWaste) + " (" + pct(wasteRatio) + ")", Icons.ARROWS_ROTATE);
+        kpiCell(strip, Labels.t("cost.s007", "누적 지출 비용"), "$" + fmtUsd(totalCost), Icons.BOLT);
+        kpiCell(strip, Labels.t("cost.s008", "1차 관문 통과율"), pct(firstPassRate), Icons.CIRCLE_CHECK_SOLID);
+
+        if (aq != null) {
+            long resolved = Math.round(num(aq, "total_resolved"));
+            long fast = Math.round(num(aq, "high_risk_fast_approvals"));
+            String auditSummary = resolved + Labels.t("cost.s009", "건 처리 (3초 미만 고위험 승인 ") + fast + Labels.t("cost.s010", "건)");
+            kpiCell(strip, Labels.t("cost.s011", "관리자 승인 감사"), auditSummary,
+                    rubberStamp ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.SHIELD_CHECK_SOLID);
+            if (rubberStamp) {
+                HTMLElement alert = add(panel, "div", "");
+                alert.className = "doc-drift-alert";
+                Icons.inline(alert, Icons.TRIANGLE_EXCLAMATION_SOLID);
+                alert.appendChild(DomGlobal.document.createTextNode(
+                        Labels.t("cost.s012", "고위험 결정을 3초 미만에 승인했거나 권장안 무비판 수락 후 장애/롤백이 감지되었습니다 (사고율 ")
+                                + pct(num(aq, "post_approval_incident_rate")) + Labels.t("cost.s013", ").")));
+            }
+        }
+    }
+
+    private static void kpiCell(HTMLElement grid, String label, String value, Icons.Icon icon) {
+        HTMLElement cell = add(grid, "div", "");
+        cell.className = "inbox-summary-cell";
+        HTMLElement lbl = add(cell, "span", "");
+        if (icon != null) Icons.inline(lbl, icon);
+        lbl.appendChild(DomGlobal.document.createTextNode(label));
+        add(cell, "strong", value);
+    }
+
+    private static String fmtInt(double v) {
+        long n = Math.round(v);
+        String s = String.valueOf(Math.abs(n));
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            if (i > 0 && (s.length() - i) % 3 == 0) out.append(',');
+            out.append(s.charAt(i));
+        }
+        return (n < 0 ? "-" : "") + out;
+    }
+
+    private static String fmtUsd(double v) {
+        long cents = Math.round(v * 100.0);
+        long whole = cents / 100;
+        long rem = Math.abs(cents % 100);
+        return whole + "." + (rem < 10 ? "0" + rem : String.valueOf(rem));
+    }
+
+    private static String pct(double ratio) {
+        long p = Math.round(ratio * 100.0);
+        return p + "%";
+    }
+}
