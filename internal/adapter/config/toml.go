@@ -226,6 +226,21 @@ func (c *Config) ValidateDeploymentTier() (string, []string, error) {
 	return tier, nil, nil
 }
 
+// AllowsZone verifies whether security zone z is permitted under the declared deployment_tier.
+// Both airgapped and vpc-private tiers forbid open-zone Seats, Cases, and external egress.
+func (c *Config) AllowsZone(z zone.Zone) error {
+	if !z.Valid() {
+		return zone.ErrInvalidZone
+	}
+	tier := strings.TrimSpace(c.DeploymentTier)
+	if tier == TierAirgapped || tier == TierVPCPrivate {
+		if z == zone.Open {
+			return fmt.Errorf("%w (%s): open zone is forbidden under %s deployment_tier", ErrDeploymentTierViolation, tier, tier)
+		}
+	}
+	return nil
+}
+
 func isLoopbackOrPrivateEndpoint(rawURL string) bool {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u.Host == "" {

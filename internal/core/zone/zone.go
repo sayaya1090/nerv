@@ -40,11 +40,12 @@ const (
 var (
 	ErrInvalidZone             = errors.New("invalid security zone")
 	ErrUnapprovedSecureProfile = errors.New("endpoint profile is not approved for secure zone")
+	ErrEndpointZoneMismatch    = errors.New("seat zone must match endpoint profile zone")
 	ErrZoneWriteDownDenied     = errors.New("direct secure-to-open write down is forbidden without declassification")
 )
 
-// ValidateSeatBinding ensures a Seat in the secure zone never binds to a public
-// or unapproved model endpoint.
+// ValidateSeatBinding ensures a Seat's security zone matches its EndpointProfile zone
+// and that a Seat in the secure zone never binds to an unapproved model endpoint.
 func ValidateSeatBinding(seatZone Zone, profile EndpointProfile) error {
 	if !seatZone.Valid() || !profile.Zone.Valid() {
 		return ErrInvalidZone
@@ -53,6 +54,9 @@ func ValidateSeatBinding(seatZone Zone, profile EndpointProfile) error {
 		if profile.Zone != Secure || !profile.ApprovedForSecure {
 			return fmt.Errorf("%w: endpoint %q (zone=%s)", ErrUnapprovedSecureProfile, profile.Name, profile.Zone)
 		}
+	}
+	if seatZone != profile.Zone {
+		return fmt.Errorf("%w: seat zone=%s vs endpoint %q (zone=%s)", ErrEndpointZoneMismatch, seatZone, profile.Name, profile.Zone)
 	}
 	return nil
 }
