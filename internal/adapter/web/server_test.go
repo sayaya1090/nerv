@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/adapter/web"
 	"github.com/sayaya1090/nerv/internal/app"
@@ -613,5 +615,116 @@ func TestAskDecisionOwnerScratchCellRecallTaintFilterAndMutatedTreeEscalation(t 
 	afterBurst, _ := svc.ListDecisionInquiries(ctx, "CASE-INQ")
 	if len(afterBurst) != app.MaxInquiriesPerDecision {
 		t.Fatalf("expected concurrent inquiry burst to stop strictly at %d, got %d", app.MaxInquiriesPerDecision, len(afterBurst))
+	}
+}
+
+func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	spy := &spyConsultDelegate{name: "codex", retText: "consult ok"}
+	consultOnly := delegate.NewConsultOnlyDelegate(spy)
+	if _, err := consultOnly.Consult(ctx, port.ConsultRequest{RunID: "r1", Workdir: t.TempDir(), Zone: zone.Secure, Prompt: "hi"}); err != nil {
+		t.Fatalf("expected Consult to succeed on ConsultOnlyDelegate, got %v", err)
+	}
+	if _, err := consultOnly.Execute(ctx, port.ExecuteRequest{}); !errors.Is(err, delegate.ErrConsultOnlySurface) {
+		t.Fatalf("expected Execute to fail closed with ErrConsultOnlySurface, got %v", err)
+	}
+	if _, err := consultOnly.Verify(ctx, port.VerifyRequest{}); !errors.Is(err, delegate.ErrConsultOnlySurface) {
+		t.Fatalf("expected Verify to fail closed with ErrConsultOnlySurface, got %v", err)
+	}
+
+	svc := app.NewService(st, declass.New())
+	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	if _, err := svc.OpenCase(ctx, "CASE-REL", "릴리즈 배포 API 검증", zone.Secure, 20, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	rel := delivery.Release{
+		ReleaseID:   "REL-WEB-01",
+		Version:     "v3.0.0",
+		Title:       "웹 배포 검증",
+		Zone:        zone.Secure,
+		FreezeDate:  "2026-12-01",
+		ReleaseDate: "2026-12-02",
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "m1", Title: "단위 테스트", OwnerSeat: "orders-api", PlannedDate: "2026-12-01", Status: delivery.MilestonePending},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:      delivery.EnvProduction,
+			Strategy:         delivery.StrategyCanary,
+			RollbackRef:      "v2.9.0",
+			DeployCaseID:     "CASE-REL",
+			DeployDecisionID: "dec_dep_web_01",
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatal(err)
+	}
+
+	postRel := func(tok, action, body string) *http.Response {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/releases/REL-WEB-01/"+action, strings.NewReader(body))
+		req.Header.Set("X-Nerv-Token", tok)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// 1. Open viewer token MUST be blocked (403) on mutating release deploy endpoint!
+	r403 := postRel("open-tok", "deploy", `{}`)
+	r403.Body.Close()
+	if r403.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for open-only token on deploy, got %d", r403.StatusCode)
+	}
+
+	// 2. Unready release MUST return 400 Bad Request!
+	r400 := postRel("mgr-tok", "deploy", `{}`)
+	r400.Body.Close()
+	if r400.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unready release deploy, got %d", r400.StatusCode)
+	}
+
+	// 3. Pass milestone + approve production deploy decision -> deploy succeeds (200), duplicate deploy -> 409!
+	if _, _, err := svc.UpdateReleaseMilestone(ctx, "REL-WEB-01", "m1", delivery.MilestonePassed, "", "", "mgr"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RequestDeployApproval(ctx, "CASE-REL", "dec_dep_web_01", "REL-WEB-01"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-REL", "dec_dep_web_01", "approve_deploy"); err != nil {
+		t.Fatal(err)
+	}
+
+	r200 := postRel("mgr-tok", "deploy", `{"candidate_sha":"1234abcd"}`)
+	r200.Body.Close()
+	if r200.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on ready release deploy, got %d", r200.StatusCode)
+	}
+	r409 := postRel("mgr-tok", "deploy", `{}`)
+	r409.Body.Close()
+	if r409.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 on duplicate deploy, got %d", r409.StatusCode)
+	}
+
+	// 4. Rollback transitions released -> rolled_back (200), duplicate rollback -> 409!
+	rb200 := postRel("mgr-tok", "rollback", `{"reason":"canary error rate"}`)
+	rb200.Body.Close()
+	if rb200.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on release rollback, got %d", rb200.StatusCode)
+	}
+	rb409 := postRel("mgr-tok", "rollback", `{}`)
+	rb409.Body.Close()
+	if rb409.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 on duplicate rollback, got %d", rb409.StatusCode)
 	}
 }

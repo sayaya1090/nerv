@@ -18,7 +18,7 @@ public class Seats implements EntryPoint {
             JSONObject row = value.isObject();
             String seatId = str(row, "seat_id"), seatZone = str(row, "zone");
             HTMLElement c = card(str(row, "archetype_id"), seatId, seatZone);
-            field(c, "배정 에이전트", str(row, "delegate"));
+            field(c, "실행 런타임", str(row, "delegate"));
             field(c, "모델", str(row, "model"));
             field(c, "엔드포인트", str(row, "endpoint_profile"));
             field(c, "저장소", str(row, "repo_id"));
@@ -63,7 +63,7 @@ public class Seats implements EntryPoint {
             }
         }
         if (root().childElementCount == 0) {
-            empty(detail.isEmpty() ? "배치된 담당석이 없습니다." : "이 구역에서 해당 항목을 찾을 수 없습니다.");
+            empty(detail.isEmpty() ? "배치된 전담 에이전트가 없습니다." : "이 구역에서 해당 항목을 찾을 수 없습니다.");
         }
     }
 }

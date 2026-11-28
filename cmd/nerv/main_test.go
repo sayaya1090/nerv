@@ -6,12 +6,16 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -148,4 +152,195 @@ approved_for_secure = true
 	if code != 0 {
 		t.Fatalf("expected secure seat add under airgapped tier to succeed, got code=%d stderr=%q", code, errStr)
 	}
+
+	// Missing explicit NERV_CONFIG path MUST fail closed instead of starting with an empty tier!
+	t.Setenv("NERV_CONFIG", filepath.Join(t.TempDir(), "missing-nerv.toml"))
+	code, _, errStr = captureRun(t, dataDir, "case", "new", "-id", "CASE-MISSING-CFG", "-goal", "설정 누락 차단", "-zone", "open")
+	if code == 0 {
+		t.Fatalf("expected missing NERV_CONFIG file to fail closed, got code=0 stderr=%q", errStr)
+	}
+
+	// Malformed nerv.toml with syntax error MUST fail closed instead of dropping deployment_tier!
+	corruptCfg := filepath.Join(t.TempDir(), "corrupt.toml")
+	_ = os.WriteFile(corruptCfg, []byte("deployment_tier = \"airgapped\"\nBROKEN_LINE_WITHOUT_EQUALS\n"), 0o600)
+	t.Setenv("NERV_CONFIG", corruptCfg)
+	code, _, errStr = captureRun(t, dataDir, "case", "new", "-id", "CASE-CORRUPT-CFG", "-goal", "파싱 실패 차단", "-zone", "open")
+	if code == 0 {
+		t.Fatalf("expected malformed NERV_CONFIG to fail closed, got code=0 stderr=%q", errStr)
+	}
+}
+
+func TestCLIEndToEndInvestigatePactSubmitRatifyRunAndReleaseDeployRollback(t *testing.T) {
+	ctx := context.Background()
+	dataDir := filepath.Join(t.TempDir(), ".nerv", "state")
+	repoDir := filepath.Join(t.TempDir(), "orders-repo")
+	ordersPkg := filepath.Join(repoDir, "services", "orders")
+	if err := os.MkdirAll(ordersPkg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ordersPkg, "go.mod"), []byte("module example.com/orders\n\ngo 1.22\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ordersPkg, "orders.go"), []byte("package orders\n\nfunc BatchLimit() int { return 1 }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ordersPkg, "orders_test.go"), []byte("package orders\n\nimport \"testing\"\n\nfunc TestBatchLimit(t *testing.T) {\n\tif BatchLimit() != 500 {\n\t\tt.Fatalf(\"want 500, got %d\", BatchLimit())\n\t}\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, gitArgs := range [][]string{
+		{"init", "-b", "main"},
+		{"config", "user.name", "Test"},
+		{"config", "user.email", "test@local.invalid"},
+		{"add", "."},
+		{"commit", "-m", "initial orders service"},
+	} {
+		cmd := exec.Command("git", gitArgs...)
+		cmd.Dir = repoDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", gitArgs, err, string(out))
+		}
+	}
+
+	binDir := t.TempDir()
+	mockCodex := filepath.Join(binDir, "mock-codex")
+	codexScript := "#!/bin/sh\n" +
+		"is_write=0\n" +
+		"for arg in \"$@\"; do\n" +
+		"  if [ \"$arg\" = \"workspace-write\" ]; then is_write=1; fi\n" +
+		"done\n" +
+		"if [ \"$is_write\" = \"1\" ]; then\n" +
+		"  printf 'package orders\\n\\nfunc BatchLimit() int { return 500 }\\n' > services/orders/orders.go\n" +
+		"  printf '{\"ok\":true}\\n'\n" +
+		"else\n" +
+		"  printf '병목 원인 확인: 단건 조회를 500건 배치로 전환해야 합니다.\\n'\n" +
+		"fi\n"
+	if err := os.WriteFile(mockCodex, []byte(codexScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mockClaude := filepath.Join(binDir, "mock-claude")
+	claudeScript := "#!/bin/sh\n" +
+		"printf '{\"passed\":true,\"summary\":\"verified batch 500\",\"citations\":[\"services/orders/orders.go\"]}\\n'\n"
+	if err := os.WriteFile(mockClaude, []byte(claudeScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgPath := filepath.Join(t.TempDir(), "nerv.toml")
+	cfgRaw := `[endpoints.local-ollama]
+zone = "secure"
+base_url = "http://127.0.0.1:11434/v1"
+approved_for_secure = true
+
+[delegates.codex]
+binary = "` + mockCodex + `"
+
+[delegates.claude]
+binary = "` + mockClaude + `"
+`
+	if err := os.WriteFile(cfgPath, []byte(cfgRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NERV_CONFIG", cfgPath)
+	t.Setenv("NERV_DISABLE_OS_SANDBOX", "1")
+
+	// 1. Provision Seat & open Case
+	if code, _, errStr := captureRun(t, dataDir, "seat", "add", "-id", "orders-api", "-archetype", "backend-dev", "-delegate", "codex", "-endpoint", "local-ollama", "-ns", "services/orders/**"); code != 0 {
+		t.Fatalf("seat add failed: %s", errStr)
+	}
+	if code, _, errStr := captureRun(t, dataDir, "case", "new", "-id", "CASE-E2E", "-goal", "주문 배치 크기 500 상향"); code != 0 {
+		t.Fatalf("case new failed: %s", errStr)
+	}
+
+	// 2. Uphill Investigation via CLI (`nerv case investigate`)
+	code, out, errStr := captureRun(t, dataDir, "case", "investigate", "-id", "CASE-E2E", "-seat", "orders-api", "-question", "지연 원인은?", "-evidence", "repro_n1", "-repo", repoDir)
+	if code != 0 || !strings.Contains(out, "병목 원인 확인") {
+		t.Fatalf("case investigate failed: code=%d out=%q stderr=%q", code, out, errStr)
+	}
+
+	// 3. Submit Loop 2 Pact -> Approve -> Ratify -> Execute (`nerv pact submit` / `ratify` / `nerv case run`)
+	p := pact.Pact{
+		SchemaVersion:   1,
+		PactID:          "pact_e2e_orders",
+		Revision:        1,
+		CaseID:          "CASE-E2E",
+		Zone:            zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{BlastRadius: []string{"orders"}, Compatibility: "internal", Rollback: "manual_migration"},
+		Tasks: []pact.Task{{
+			TaskID: "t_orders_batch", TaskClass: pact.TaskPatchSmall, Seat: "orders-api",
+			Zone: zone.Secure, Mode: pact.ModeCellExecute, Delegate: "codex",
+			DependsOn: []string{}, HubInputs: []string{}, LocalInputs: []string{},
+			NonGoals: []string{"none"}, LocalOutputs: []string{}, PublishArtifacts: []string{},
+			Handoff:    pact.HandoffSpec{AnswerAs: "diff", SoThat: "500건 배치 상향"},
+			Budget:     pact.Budget{MaxMinutes: 5, MaxTokens: 2000},
+			VerifyCmds: []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "services/orders", Args: map[string]any{"pkg": "./..."}}},
+		}},
+	}
+	pactFile := filepath.Join(t.TempDir(), "pact.json")
+	pBytes, _ := json.Marshal(p)
+	_ = os.WriteFile(pactFile, pBytes, 0o600)
+
+	if code, _, errStr := captureRun(t, dataDir, "pact", "submit", "-file", pactFile, "-id", "dec_rat_e2e"); code != 0 {
+		t.Fatalf("pact submit failed: %s", errStr)
+	}
+	if code, _, errStr := captureRun(t, dataDir, "decide", "-case", "CASE-E2E", "-id", "dec_rat_e2e", "-pick", "approve_pact"); code != 0 {
+		t.Fatalf("decide pact_ratify failed: %s", errStr)
+	}
+	if code, _, errStr := captureRun(t, dataDir, "pact", "ratify", "-file", pactFile, "-decision", "dec_rat_e2e"); code != 0 {
+		t.Fatalf("pact ratify failed: %s", errStr)
+	}
+
+	// Execute ratified Pact directly from the Case ledger without passing `-file`!
+	code, out, errStr = captureRun(t, dataDir, "case", "run", "-id", "CASE-E2E", "-repo", repoDir)
+	if code != 0 || !strings.Contains(out, "executed case CASE-E2E") {
+		t.Fatalf("case run failed: code=%d out=%q stderr=%q", code, out, errStr)
+	}
+	mergedOrders, err := os.ReadFile(filepath.Join(ordersPkg, "orders.go"))
+	if err != nil || !strings.Contains(string(mergedOrders), "return 500") {
+		t.Fatalf("expected verified Cell commit merged onto main branch, got %q (err=%v)", string(mergedOrders), err)
+	}
+
+	// 4. End-to-end Release Plan -> Milestones -> Request-Deploy -> Inspect/Approve -> Deploy -> Rollback!
+	if code, _, errStr := captureRun(t, dataDir, "release", "plan", "-id", "REL-E2E", "-version", "v1.2.0", "-title", "배치 500 릴리즈", "-cases", "CASE-E2E", "-deploy-case", "CASE-E2E", "-deploy-decision", "dec_dep_e2e"); code != 0 {
+		t.Fatalf("release plan failed: %s", errStr)
+	}
+	for _, ms := range []string{"unit_regression", "staging_e2e", "security_audit"} {
+		if code, _, errStr := captureRun(t, dataDir, "release", "test", "-id", "REL-E2E", "-milestone", ms, "-status", "passed"); code != 0 {
+			t.Fatalf("release test %s failed: %s", ms, errStr)
+		}
+	}
+	if code, _, errStr := captureRun(t, dataDir, "release", "request-deploy", "-id", "REL-E2E", "-case", "CASE-E2E", "-decision", "dec_dep_e2e"); code != 0 {
+		t.Fatalf("release request-deploy failed: %s", errStr)
+	}
+	code, inspOut, errStr := captureRun(t, dataDir, "decide", "inspect", "-case", "CASE-E2E", "-id", "dec_dep_e2e")
+	if code != 0 {
+		t.Fatalf("decide inspect deploy failed: %s", errStr)
+	}
+	var depTok string
+	for _, f := range strings.Fields(inspOut) {
+		if strings.HasPrefix(f, "evtok_") {
+			depTok = f
+			break
+		}
+	}
+	if code, _, errStr := captureRun(t, dataDir, "decide", "-case", "CASE-E2E", "-id", "dec_dep_e2e", "-pick", "approve_deploy", "-evidence-token", depTok); code != 0 {
+		t.Fatalf("decide approve_deploy failed: %s", errStr)
+	}
+	if code, out, errStr = captureRun(t, dataDir, "release", "deploy", "-id", "REL-E2E", "-sha", "cafebabe"); code != 0 || !strings.Contains(out, string(delivery.ReleaseReleased)) {
+		t.Fatalf("release deploy failed: code=%d out=%q stderr=%q", code, out, errStr)
+	}
+	if code, out, errStr = captureRun(t, dataDir, "release", "rollback", "-id", "REL-E2E", "-reason", "canary latency spike"); code != 0 || !strings.Contains(out, string(delivery.ReleaseRolledBack)) {
+		t.Fatalf("release rollback failed: code=%d out=%q stderr=%q", code, out, errStr)
+	}
+
+	st, _ := jsonl.New(dataDir)
+	evs, _ := st.ReadCase(ctx, "CASE-E2E", 0)
+	closedFound := false
+	for _, ev := range evs {
+		if ev.Type == ledger.CaseClosed {
+			closedFound = true
+		}
+	}
+	if !closedFound {
+		t.Fatalf("expected CASE-E2E closed in ledger (last state check via events=%d)", len(evs))
+	}
+	_ = caseflow.Closed
 }

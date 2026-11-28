@@ -271,7 +271,10 @@ func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
 		"Publish": true, "AppendGlobal": true, "AppendCase": true, "OpenCase": true,
 		"ProvisionSeat": true, "SwitchSeatRouting": true, "RecordDelegateStatus": true,
 		"RecordFeedback": true, "OpenIssue": true, "PlanRelease": true, "UpdateReleaseMilestone": true,
+		"RequestDeployApproval": true, "RequestMilestoneWaive": true, "DeployRelease": true, "RollbackRelease": true,
 		"RequestDeclassification": true, "ResolveDecision": true, "ResolveDecisionVerified": true,
+		"RequestPactRatification": true, "RatifyPact": true, "RatifyPactWithDecision": true,
+		"InvestigateCase": true, "ExecutePact": true,
 		"RetryCaseLearning": true, "WriteFile": true,
 	}
 	ast.Inspect(funcByName["run"].Body, func(sn ast.Node) bool {

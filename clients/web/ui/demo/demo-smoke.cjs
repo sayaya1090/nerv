@@ -89,7 +89,7 @@ async function run() {
     assert.equal(await manager.locator('.milestone-board .lane').count(), 4);
     assert.equal(await manager.locator('.release-board .lane').count(), 4);
 
-    await manager.locator('nav a', {hasText: '에이전트'}).click();
+    await manager.locator('nav a', {hasText: '런타임 가동 상태'}).click();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
     assert.equal(await manager.locator('.agent-board .lane').count(), 4);
 
@@ -103,7 +103,7 @@ async function run() {
     await manager.locator('#zone').selectOption('open');
     await manager.locator('nav a', {hasText: '공유 산출물 허브'}).click();
     await manager.getByText('specs/team-plan-features.public @v1').waitFor();
-    for (const title of ['직군', '릴리즈', '에이전트']) {
+    for (const title of ['전담 에이전트', '릴리즈', '런타임 가동 상태']) {
       await manager.locator('nav a', {hasText: title}).click();
       await manager.locator('#nerv-view article, #nerv-view .empty, #nerv-view .flow-panel').first().waitFor();
     }

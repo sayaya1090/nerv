@@ -1,0 +1,189 @@
+package engine
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/sayaya1090/nerv/internal/adapter/cell"
+	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/adapter/delegate"
+	"github.com/sayaya1090/nerv/internal/adapter/runner"
+	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+// DefaultHarnesses lists the 4 standard native CLI harnesses supported by NERV.
+var DefaultHarnesses = []string{"magi", "agy", "claude", "codex"}
+
+// Options configures execution-engine or read-only consult assembly for `cmd/nerv` and `cmd/nerv-web`.
+type Options struct {
+	StateDir         string
+	ConfigPath       string
+	RepoRoot         string
+	CellsRoot        string
+	ConsultOnly      bool
+	DisableOSSandbox bool
+}
+
+// ResolveCellsRoot derives the ephemeral cells root directory alongside StateDir (e.g. `.nerv/cells`).
+func ResolveCellsRoot(stateDir, explicitCellsRoot string) string {
+	if strings.TrimSpace(explicitCellsRoot) != "" {
+		return strings.TrimSpace(explicitCellsRoot)
+	}
+	cleanState := filepath.Clean(stateDir)
+	if cleanState == "." || cleanState == "" {
+		return filepath.Join(".nerv", "cells")
+	}
+	return filepath.Join(filepath.Dir(cleanState), "cells")
+}
+
+// ResolveRepoRoots determines the primary repository root and any additional polyrepo roots from cfg/cwd.
+func ResolveRepoRoots(explicitRepoRoot string, cfg *config.Config) (string, []string) {
+	var extra []string
+	primary := strings.TrimSpace(explicitRepoRoot)
+	if cfg != nil && len(cfg.Repos) > 0 {
+		ids := make([]string, 0, len(cfg.Repos))
+		for id := range cfg.Repos {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		if defPath, hasDef := cfg.Repos["default"]; hasDef && primary == "" {
+			primary = defPath
+		}
+		for _, id := range ids {
+			p := strings.TrimSpace(cfg.Repos[id])
+			if p == "" {
+				continue
+			}
+			if primary == "" {
+				primary = p
+			} else if p != primary {
+				extra = append(extra, p)
+			}
+		}
+	}
+	if primary == "" {
+		if cwd, err := os.Getwd(); err == nil && cwd != "" {
+			primary = findGitTopOrDir(cwd)
+		} else {
+			primary = "."
+		}
+	}
+	return primary, extra
+}
+
+// BuildCellProvider constructs a MultiRepoProvider when `[repos.<id>]` entries exist in cfg,
+// or a single-repository GitWorktreeProvider otherwise.
+func BuildCellProvider(opts Options, cfg *config.Config) (port.CellProvider, string, []string, error) {
+	cellsRoot := ResolveCellsRoot(opts.StateDir, opts.CellsRoot)
+	primary, extra := ResolveRepoRoots(opts.RepoRoot, cfg)
+	if cfg != nil && len(cfg.Repos) > 0 {
+		mp, err := cell.NewMultiRepoProvider(cfg.Repos, "", cellsRoot)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		return mp, primary, extra, nil
+	}
+	gp, err := cell.NewGitWorktreeProvider(primary, cellsRoot)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return gp, primary, extra, nil
+}
+
+// BuildDelegates constructs native CLIDelegate adapters (with OS sandboxing enabled by default,
+// zone-matched nerv.toml endpoints, and automatic open-zone repository/state read-deny lists).
+// When opts.ConsultOnly is true, every adapter is wrapped in `NewConsultOnlyDelegate` so Execute/Verify fail closed.
+func BuildDelegates(opts Options, cfg *config.Config, primaryRepo string, extraRepos []string) map[string]port.DelegateAdapter {
+	var epMap map[string]zone.EndpointProfile
+	if cfg != nil && len(cfg.Endpoints) > 0 {
+		epMap = maps.Clone(cfg.Endpoints)
+	}
+	names := slices.Clone(DefaultHarnesses)
+	if cfg != nil {
+		for k := range cfg.Delegates {
+			if !slices.Contains(names, k) {
+				names = append(names, k)
+			}
+		}
+	}
+	slices.Sort(names)
+
+	out := make(map[string]port.DelegateAdapter, len(names))
+	for _, name := range names {
+		var binOverride, modelOverride, familyOverride string
+		if cfg != nil {
+			if dp, ok := cfg.Delegates[name]; ok {
+				binOverride = dp.Binary
+				modelOverride = dp.Model
+				familyOverride = dp.ModelFamily
+			}
+		}
+		var adapter port.DelegateAdapter = delegate.NewCLIDelegate(delegate.Config{
+			Harness:             name,
+			BinaryOverride:      binOverride,
+			Model:               modelOverride,
+			ModelFamilyOverride: familyOverride,
+			Endpoints:           epMap,
+			RepoRoot:            primaryRepo,
+			ExtraRepoRoots:      slices.Clone(extraRepos),
+			StateRoot:           opts.StateDir,
+			DisableOSSandbox:    opts.DisableOSSandbox,
+		})
+		if opts.ConsultOnly {
+			adapter = delegate.NewConsultOnlyDelegate(adapter)
+		}
+		out[name] = adapter
+	}
+	return out
+}
+
+// WireExecution attaches CellProvider, AllowlistExecutor, and full CLIDelegates onto svc
+// for Uphill investigation (`nerv case investigate`) and Downhill execution (`nerv case run`).
+func WireExecution(svc *app.Service, opts Options, cfg *config.Config) error {
+	if cfg != nil {
+		svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
+	}
+	cells, primary, extra, err := BuildCellProvider(opts, cfg)
+	if err != nil {
+		return err
+	}
+	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+	delegates := BuildDelegates(opts, cfg, primary, extra)
+	svc.WithExecutionEngine(cells, runners, delegates)
+	return nil
+}
+
+// WireWebConsult attaches read-only `ConsultOnlyDelegate` adapters onto svc (without write-capable
+// CellProvider or RunnerExecutor) so `cmd/nerv-web` can answer pre-decision manager inquiries safely.
+func WireWebConsult(svc *app.Service, opts Options, cfg *config.Config) {
+	opts.ConsultOnly = true
+	if cfg != nil {
+		svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
+	}
+	primary, extra := ResolveRepoRoots(opts.RepoRoot, cfg)
+	delegates := BuildDelegates(opts, cfg, primary, extra)
+	svc.WithExecutionEngine(nil, nil, delegates)
+}
+
+func findGitTopOrDir(start string) string {
+	abs, err := filepath.Abs(start)
+	if err != nil {
+		return start
+	}
+	cur := abs
+	for {
+		if _, stErr := os.Lstat(filepath.Join(cur, ".git")); stErr == nil {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur || parent == "/" {
+			return abs
+		}
+		cur = parent
+	}
+}

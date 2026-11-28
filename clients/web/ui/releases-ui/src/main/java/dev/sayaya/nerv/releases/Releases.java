@@ -33,7 +33,7 @@ public class Releases implements EntryPoint {
         renderTraceabilityGraph(feedbacks, issues, cases, releases);
         renderMilestoneKanban(releases);
         if (!releases.isEmpty()) {
-            renderReleaseKanban(releases);
+            renderReleaseKanban(releases, "secure".equals(str(payload, "zone")));
         }
     }
 
@@ -234,14 +234,14 @@ public class Releases implements EntryPoint {
             }
             HTMLElement card = subCardIn(target, owners.get(i) + " · " + str(m, "milestone_id"),
                     str(m, "title"), badge, tone);
-            field(card, "담당석", str(m, "owner_seat"));
+            field(card, "담당 에이전트", str(m, "owner_seat"));
             field(card, "목표 일정", str(m, "planned_date"));
             field(card, "증적 산출물", str(m, "artifact_uri"));
         }
         finishKanban(lanes);
     }
 
-    private void renderReleaseKanban(List<JSONObject> releases) {
+    private void renderReleaseKanban(List<JSONObject> releases, boolean canManage) {
         HTMLElement lanes = kanbanBoard(
                 root(),
                 "RELEASE TRAIN KANBAN",
@@ -269,7 +269,9 @@ public class Releases implements EntryPoint {
 
             String tone = "rolled_back".equals(state) ? "error"
                     : ("released".equals(state) ? "done" : (isReady ? "active" : "warn"));
-            HTMLElement c = cardIn(target, str(r, "release_id") + " / " + str(r, "version"),
+            String relId = str(r, "release_id");
+            String relLabel = relId + " (" + str(r, "version") + ")";
+            HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
                     str(r, "title"), releaseStateLabel(state), tone);
             field(c, "배포 준비", isReady ? "준비 완료" : "대기");
             field(c, "검증 관문", str(ready, "milestones_passed") + " / " + str(ready, "milestones_total"));
@@ -277,6 +279,15 @@ public class Releases implements EntryPoint {
             field(c, "릴리즈 일정", str(r, "release_date"));
             for (JSONValue item : values(ready, "blockers")) {
                 if (item.isString() != null) add(c, "blockquote", item.isString().stringValue());
+            }
+            if (canManage) {
+                if (isReady && !"released".equals(state) && !"rolled_back".equals(state)) {
+                    HTMLElement controls = add(c, "footer", "");
+                    action(controls, "운영 배포 실행", () -> Host.deployRelease(relId, relLabel), true);
+                } else if ("released".equals(state)) {
+                    HTMLElement controls = add(c, "footer", "");
+                    action(controls, "긴급 롤백 실행", () -> Host.rollbackRelease(relId, relLabel), false);
+                }
             }
         }
         finishKanban(lanes);

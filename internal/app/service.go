@@ -146,6 +146,32 @@ func (s *Service) checkZoneAllowedByTier(z zone.Zone) error {
 	return nil
 }
 
+func (s *Service) resolveSeatEndpoint(seatZone zone.Zone, epName string) (*zone.EndpointProfile, error) {
+	if len(s.endpoints) == 0 || strings.TrimSpace(epName) == "" {
+		return nil, nil
+	}
+	for i := range s.endpoints {
+		if s.endpoints[i].Name == epName {
+			ep := s.endpoints[i]
+			if err := zone.ValidateSeatBinding(seatZone, ep); err != nil {
+				return nil, err
+			}
+			return &ep, nil
+		}
+	}
+	return nil, fmt.Errorf("seat endpoint %q is not configured in nerv.toml", epName)
+}
+
+func (s *Service) defaultZoneEndpoint(z zone.Zone) *zone.EndpointProfile {
+	for i := range s.endpoints {
+		if zone.ValidateSeatBinding(z, s.endpoints[i]) == nil {
+			ep := s.endpoints[i]
+			return &ep
+		}
+	}
+	return nil
+}
+
 // Artifacts returns the bound ArtifactStore port.
 func (s *Service) Artifacts() port.ArtifactStore {
 	return s.artifacts
@@ -216,6 +242,9 @@ func (s *Service) OpenCase(ctx context.Context, id, goal string, z zone.Zone, ma
 // (decision_id = "dec_*", ref_id = "decl_*") in the Manager Decision Inbox; if dirty, records
 // artifact.declass_rejected to the secure global ledger.
 func (s *Service) RequestDeclassification(ctx context.Context, caseID, decisionID, sourceURI, summary string) (port.ScanReceipt, error) {
+	if err := s.checkZoneAllowedByTier(zone.Open); err != nil {
+		return port.ScanReceipt{}, err
+	}
 	if !strings.HasPrefix(decisionID, "dec_") {
 		decisionID = "dec_" + decisionID
 	}
@@ -803,6 +832,9 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 	if err != nil {
 		return DecisionInquiry{}, err
 	}
+	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
+		return DecisionInquiry{}, err
+	}
 	dec, ok := c.Decisions[decisionID]
 	if !ok {
 		return DecisionInquiry{}, fmt.Errorf("decision %q not found in case %q", decisionID, caseID)
@@ -900,13 +932,22 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 				if cellErr == nil {
 					defer os.RemoveAll(inqCellDir)
 					_ = os.WriteFile(filepath.Join(inqCellDir, "brief.txt"), []byte(strings.Join(contextLines, "\n")), 0o600)
-					prompt := "당신은 NERV 좌석 '" + st.SeatID + "' 담당 에이전트입니다. 작업 디렉터리의 brief.txt 사실만 바탕으로 관리자의 질문에 간결히 답하세요.\n\n관리자 질문: " + q
-					out, cErr := del.Consult(ctx, port.ConsultRequest{
-						RunID:   inqID,
-						Workdir: inqCellDir,
-						Zone:    st.Zone,
-						Prompt:  prompt,
-					})
+					prompt := "당신은 NERV 전담 에이전트 '" + st.SeatID + "'입니다. 작업 디렉터리의 brief.txt 사실만 바탕으로 관리자의 질문에 간결히 답하세요.\n\n관리자 질문: " + q
+					seatEP, epErr := s.resolveSeatEndpoint(st.Zone, st.EndpointProfile)
+					var out port.RunOutput
+					var cErr error
+					if epErr != nil {
+						cErr = epErr
+					} else {
+						out, cErr = del.Consult(ctx, port.ConsultRequest{
+							RunID:    inqID,
+							Workdir:  inqCellDir,
+							Zone:     st.Zone,
+							Prompt:   prompt,
+							Endpoint: seatEP,
+							Model:    st.Model,
+						})
+					}
 					if cErr != nil {
 						consultErrStr = cErr.Error()
 						if errors.Is(cErr, port.ErrConsultMutatedTree) {
@@ -942,7 +983,7 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 
 	if answer == "" {
 		var b strings.Builder
-		fmt.Fprintf(&b, "[코디네이터 원장 요약 · 대의원 미호출] 요청 좌석(%s) 관련 원장 기록 요약입니다.\n", seatID)
+		fmt.Fprintf(&b, "[코디네이터 원장 요약 · 대의원 미호출] 담당 에이전트(%s) 관련 원장 기록 요약입니다.\n", seatID)
 		fmt.Fprintf(&b, "• 안건 및 영향: %s (%s)\n", dec.Headline, dec.BlockingImpact)
 		if len(dec.TriedAndEvidence) > 0 {
 			fmt.Fprintf(&b, "• 원장 검증 근거: %s\n", strings.Join(dec.TriedAndEvidence, " / "))

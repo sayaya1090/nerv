@@ -23,9 +23,9 @@ public class Agents implements EntryPoint {
         if (!agents.isEmpty()) {
             HTMLElement lanes = kanbanBoard(
                     root(),
-                    "AGENT FLEET BOARD",
-                    "에이전트 상태별 가동 보드",
-                    "총 " + agents.size() + "개 에이전트",
+                    "RUNTIME FLEET BOARD",
+                    "런타임 상태별 가동 보드",
+                    "총 " + agents.size() + "개 런타임",
                     "agent-board"
             );
             HTMLElement laneHealthy = kanbanLane(lanes, "● 정상 가동", "active");
@@ -61,7 +61,7 @@ public class Agents implements EntryPoint {
             }
             finishKanban(lanes);
         } else {
-            empty(detail.isEmpty() ? "보고된 에이전트가 없습니다." : "이 구역에서 해당 항목을 찾을 수 없습니다.");
+            empty(detail.isEmpty() ? "보고된 런타임 상태가 없습니다." : "이 구역에서 해당 항목을 찾을 수 없습니다.");
         }
     }
 }

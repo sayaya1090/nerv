@@ -200,7 +200,7 @@ public class Cases implements EntryPoint {
             else targetLane = lanePending;
 
             HTMLElement item = subCardIn(targetLane, nodeCode, label, badge, tone);
-            if (!sub.isEmpty()) field(item, isDecision ? "결정 분류" : "담당석", sub);
+            if (!sub.isEmpty()) field(item, isDecision ? "결정 분류" : "담당 에이전트", sub);
             if (!depLabels.isEmpty()) field(item, "선행 조건", String.join(", ", depLabels));
         }
 
@@ -294,7 +294,7 @@ public class Cases implements EntryPoint {
             case "triage": return "접수 분류";
             case "investigating": return "원인 분석";
             case "at_risk": return "진행 지연 주의";
-            case "coordinating": return "복수 담당석 조율";
+            case "coordinating": return "복수 에이전트 조율";
             case "pact_drafted": return "실행 계획 초안";
             case "crest_review": return "계획 승인 대기";
             case "blocked_on_decision": return "관리자 결정 대기";

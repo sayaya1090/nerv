@@ -178,6 +178,9 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 	if s.artifacts == nil {
 		return ErrEngineNotConfigured
 	}
+	if err := s.checkZoneAllowedByTier(zone.Open); err != nil {
+		return err
+	}
 	c, err := s.LoadCase(ctx, req.CaseID)
 	if err != nil {
 		return err
@@ -392,6 +395,14 @@ func (s *Service) RatifyPact(ctx context.Context, p pact.Pact, approvedBy string
 
 // RequestPactRatification queues a pact_ratify DecisionItem in the Manager Decision Inbox for Loop 2 Pacts.
 func (s *Service) RequestPactRatification(ctx context.Context, p pact.Pact, decisionID string) error {
+	if err := s.checkZoneAllowedByTier(p.Zone); err != nil {
+		return err
+	}
+	for _, t := range p.Tasks {
+		if err := s.checkZoneAllowedByTier(t.Zone); err != nil {
+			return err
+		}
+	}
 	if !strings.HasPrefix(decisionID, "dec_") {
 		decisionID = "dec_" + decisionID
 	}
@@ -511,9 +522,22 @@ func isEligibleForLoop1Auto(p pact.Pact) bool {
 }
 
 func (s *Service) recordRatifiedPact(ctx context.Context, p pact.Pact, approvedBy, decisionID string) (string, error) {
+	if err := s.checkZoneAllowedByTier(p.Zone); err != nil {
+		return "", err
+	}
 	seats, err := s.ListSeats(ctx, zone.Secure)
 	if err != nil {
 		return "", err
+	}
+	for _, t := range p.Tasks {
+		if err := s.checkZoneAllowedByTier(t.Zone); err != nil {
+			return "", err
+		}
+		if st, ok := seats[t.Seat]; ok {
+			if err := s.checkZoneAllowedByTier(st.Zone); err != nil {
+				return "", err
+			}
+		}
 	}
 	tainted, err := s.TransitiveTaintedArtifacts(ctx, zone.Secure)
 	if err != nil {
@@ -585,6 +609,12 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 	if err != nil {
 		return ExecuteSummary{}, err
 	}
+	if err := s.checkZoneAllowedByTier(p.Zone); err != nil {
+		return ExecuteSummary{}, err
+	}
+	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
+		return ExecuteSummary{}, err
+	}
 	switch c.State {
 	case caseflow.CrestReview, caseflow.CellRunning, caseflow.GateChecking, caseflow.Integrating:
 	default:
@@ -594,6 +624,16 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 	seats, err := s.ListSeats(ctx, zone.Secure)
 	if err != nil {
 		return ExecuteSummary{}, err
+	}
+	for _, t := range p.Tasks {
+		if err := s.checkZoneAllowedByTier(t.Zone); err != nil {
+			return ExecuteSummary{}, fmt.Errorf("task %q: %w", t.TaskID, err)
+		}
+		if st, ok := seats[t.Seat]; ok {
+			if err := s.checkZoneAllowedByTier(st.Zone); err != nil {
+				return ExecuteSummary{}, fmt.Errorf("seat %q: %w", t.Seat, err)
+			}
+		}
 	}
 	taintedMap, err := s.TransitiveTaintedArtifacts(ctx, zone.Secure)
 	if err != nil {
@@ -953,12 +993,19 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				if recallPrompt != "" {
 					prompt += "\n\n" + recallPrompt
 				}
+				seatEP, epErr := s.resolveSeatEndpoint(task.Zone, seat.EndpointProfile)
+				if epErr != nil {
+					_ = s.cells.Cleanup(runCtx, workCell)
+					return waveTaskOutcome{}, epErr
+				}
 				runOut, err = prodDel.Consult(runCtx, port.ConsultRequest{
 					RunID:      runID,
 					Workdir:    workCell.Path,
 					Zone:       task.Zone,
 					Prompt:     prompt,
 					JSONSchema: consultSchema,
+					Endpoint:   seatEP,
+					Model:      seat.Model,
 				})
 				if err == nil && len(task.LocalOutputs) > 0 {
 					outFile := filepath.Join(workCell.Path, filepath.FromSlash(task.LocalOutputs[0]))
@@ -978,6 +1025,11 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 					}
 					proj = &pr
 				}
+				seatEP, epErr := s.resolveSeatEndpoint(task.Zone, seat.EndpointProfile)
+				if epErr != nil {
+					_ = s.cells.Cleanup(runCtx, workCell)
+					return waveTaskOutcome{}, epErr
+				}
 				runOut, err = prodDel.Execute(runCtx, port.ExecuteRequest{
 					RunID:         runID,
 					CellPath:      workCell.Path,
@@ -985,6 +1037,8 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 					Task:          task,
 					ProjectedSpec: proj,
 					RecallContext: recallPrompt,
+					Endpoint:      seatEP,
+					Model:         seat.Model,
 				})
 			}
 			if err != nil {
@@ -1052,17 +1106,33 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			var verOut, verOut2 port.RunOutput
 			var verDel2 port.DelegateAdapter
 			var ver1Passed, ver2Passed bool
+			var verFailureReason string
 			verifierPassed := false
 			isQuorumSplit := false
 			if allRunnersPassed {
+				verEP := s.defaultZoneEndpoint(task.Zone)
 				verOut, err = verDel.Verify(runCtx, port.VerifyRequest{
 					RunID:          runID + "-verify",
 					VerifyCellPath: verifyCell.Path,
 					Zone:           task.Zone,
 					SchemaPath:     verdictSchemaPath,
 					Prompt:         fmt.Sprintf("Verify task %s output and runner logs", task.TaskID),
+					Endpoint:       verEP,
 				})
-				ver1Passed = err == nil && verOut.Verdict != nil && verOut.Verdict.Passed
+				ver1Valid := err == nil && verOut.Verdict != nil
+				ver1Passed = ver1Valid && verOut.Verdict.Passed
+				if err != nil {
+					if cls := telemetry.ClassifyDelegateError(err.Error()); !cls.RetryableSameDelegate {
+						_ = s.cells.Cleanup(runCtx, verifyCell)
+						_ = s.cells.Cleanup(runCtx, workCell)
+						vTask := task
+						vTask.Delegate = verDel.Name()
+						return waveTaskOutcome{}, s.escalateDelegateFailover(runCtx, p, vTask, "", "", verDel.ModelFamily(), cls, err.Error())
+					}
+					verFailureReason = "verifier_error"
+				} else if !ver1Valid {
+					verFailureReason = "verifier_missing_verdict"
+				}
 				if task.VerifyQuorum == 2 {
 					var err2 error
 					verDel2, err2 = s.selectSecondVerifier(prodDel, verDel)
@@ -1084,15 +1154,32 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 						Zone:           task.Zone,
 						SchemaPath:     verdictSchemaPath,
 						Prompt:         fmt.Sprintf("Verify task %s output and runner logs (quorum reviewer 2)", task.TaskID),
+						Endpoint:       verEP,
 					})
 					_ = s.cells.Cleanup(runCtx, verifyCell2)
-					ver2Passed = v2Err == nil && verOut2.Verdict != nil && verOut2.Verdict.Passed
-					if ver1Passed && ver2Passed {
-						verifierPassed = true
-					} else if ver1Passed != ver2Passed {
-						isQuorumSplit = true
+					ver2Valid := v2Err == nil && verOut2.Verdict != nil
+					ver2Passed = ver2Valid && verOut2.Verdict.Passed
+					if v2Err != nil {
+						if cls := telemetry.ClassifyDelegateError(v2Err.Error()); !cls.RetryableSameDelegate {
+							_ = s.cells.Cleanup(runCtx, verifyCell)
+							_ = s.cells.Cleanup(runCtx, workCell)
+							vTask2 := task
+							vTask2.Delegate = verDel2.Name()
+							return waveTaskOutcome{}, s.escalateDelegateFailover(runCtx, p, vTask2, "", "", verDel2.ModelFamily(), cls, v2Err.Error())
+						}
+						verFailureReason = "second_verifier_error"
+					} else if !ver2Valid && verFailureReason == "" {
+						verFailureReason = "second_verifier_missing_verdict"
 					}
-				} else if ver1Passed {
+					// Escalate a 1:1 `contest` decision ONLY when BOTH verifiers returned valid structured verdicts!
+					if ver1Valid && ver2Valid {
+						if ver1Passed && ver2Passed {
+							verifierPassed = true
+						} else if ver1Passed != ver2Passed {
+							isQuorumSplit = true
+						}
+					}
+				} else if ver1Valid && ver1Passed {
 					verifierPassed = true
 				}
 			}
@@ -1268,6 +1355,9 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				"same_model_verified":   sameModel,
 				"citations":             citations,
 			}
+			if verFailureReason != "" {
+				gatePayload["reason"] = verFailureReason
+			}
 			if allRunnersPassed && verifierPassed {
 				gatePayload["local_outputs"] = out.localBlobs
 				gatePayload["local_provenance"] = out.localProv
@@ -1282,6 +1372,9 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				return waveTaskOutcome{}, err
 			}
 
+			if verFailureReason != "" {
+				gatePayload["reason"] = verFailureReason
+			}
 			if allRunnersPassed && verifierPassed {
 				if task.Mode == pact.ModeCellExecute && workCell.RepoBacked {
 					wcCopy := workCell
@@ -1687,6 +1780,59 @@ func (s *Service) loadRatifiedPactDigest(ctx context.Context, caseID, pactID str
 		return "", fmt.Errorf("%w: case=%s pact=%s", ErrPactNotRatified, caseID, pactID)
 	}
 	return latestSHA, nil
+}
+
+// LoadRatifiedPact reconstructs the latest ratified Pact and its pinned SHA-256 digest from caseID's ledger
+// so `nerv case run -id CASE-ID` can execute directly from the ratified ledger record without requiring `-file`.
+func (s *Service) LoadRatifiedPact(ctx context.Context, caseID string) (pact.Pact, string, error) {
+	evs, err := s.store.ReadCase(ctx, caseID, 0)
+	if err != nil {
+		return pact.Pact{}, "", err
+	}
+	draftsBySHA := make(map[string]pact.Pact)
+	var latestRatifiedSHA, latestPactID string
+	for _, ev := range evs {
+		switch ev.Type {
+		case ledger.PactDrafted, ledger.PactRevised:
+			var d struct {
+				PactSHA256 string     `json:"pact_sha256"`
+				Pact       *pact.Pact `json:"pact"`
+			}
+			if json.Unmarshal(ev.Data, &d) == nil && d.Pact != nil {
+				sha := d.PactSHA256
+				if sha == "" {
+					sha, _ = pact.ComputeSHA256(*d.Pact)
+				}
+				if sha != "" {
+					draftsBySHA[sha] = *d.Pact
+				}
+			}
+		case ledger.PactRatified:
+			var r struct {
+				PactID     string `json:"pact_id"`
+				PactSHA256 string `json:"pact_sha256"`
+			}
+			if json.Unmarshal(ev.Data, &r) == nil && r.PactSHA256 != "" {
+				latestPactID = r.PactID
+				latestRatifiedSHA = r.PactSHA256
+			}
+		}
+	}
+	if latestRatifiedSHA == "" {
+		return pact.Pact{}, "", fmt.Errorf("%w: case=%s", ErrPactNotRatified, caseID)
+	}
+	p, ok := draftsBySHA[latestRatifiedSHA]
+	if !ok {
+		return pact.Pact{}, "", fmt.Errorf("%w: ratified pact %s (sha256=%s) body not found in case ledger", ErrPactIntegrityMismatch, latestPactID, latestRatifiedSHA)
+	}
+	computed, err := pact.ComputeSHA256(p)
+	if err != nil {
+		return pact.Pact{}, "", err
+	}
+	if computed != latestRatifiedSHA {
+		return pact.Pact{}, "", fmt.Errorf("%w: computed %s vs ratified %s", ErrPactIntegrityMismatch, computed, latestRatifiedSHA)
+	}
+	return p, latestRatifiedSHA, nil
 }
 
 func hasStrictExtractRunner(t pact.Task) bool {

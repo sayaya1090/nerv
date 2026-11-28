@@ -12,6 +12,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/engine"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/adapter/web"
 	"github.com/sayaya1090/nerv/internal/adapter/webcred"
@@ -24,6 +25,8 @@ func main() {
 	allowNonLoopback := flag.Bool("allow-non-loopback", false, "explicit opt-in to bind non-loopback interfaces")
 	staticRoot := flag.String("static", "", "compiled GWT console static directory")
 	dataDir := flag.String("state", "", "state directory (default $NERV_DATA_DIR or .nerv/state)")
+	cfgFlag := flag.String("config", "", "path to nerv.toml (default $NERV_CONFIG or ./nerv.toml)")
+	disableDelegates := flag.Bool("disable-delegates", false, "disable live read-only Consult delegates for /api/decisions/ask")
 	flag.Parse()
 
 	if *unixSock == "" && !*allowNonLoopback && !web.IsLoopbackListenAddr(*addr) {
@@ -45,17 +48,31 @@ func main() {
 		os.Exit(1)
 	}
 	svc := app.NewService(st, declass.New())
-	cfgPath := strings.TrimSpace(os.Getenv("NERV_CONFIG"))
+	explicitCfg := strings.TrimSpace(*cfgFlag) != "" || strings.TrimSpace(os.Getenv("NERV_CONFIG")) != ""
+	cfgPath := strings.TrimSpace(*cfgFlag)
+	if cfgPath == "" {
+		cfgPath = strings.TrimSpace(os.Getenv("NERV_CONFIG"))
+	}
 	if cfgPath == "" {
 		cfgPath = "nerv.toml"
 	}
-	if _, statErr := os.Stat(cfgPath); statErr == nil {
+	_, statErr := os.Stat(cfgPath)
+	if statErr == nil || explicitCfg || !os.IsNotExist(statErr) {
 		cfg, cErr := config.Load(cfgPath)
 		if cErr != nil {
 			fmt.Fprintf(os.Stderr, "nerv-web: load %s: %v\n", cfgPath, cErr)
 			os.Exit(1)
 		}
-		svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
+		if *disableDelegates {
+			svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
+		} else {
+			engine.WireWebConsult(svc, engine.Options{
+				StateDir:         statePath,
+				ConfigPath:       cfgPath,
+				ConsultOnly:      true,
+				DisableOSSandbox: os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1",
+			}, cfg)
+		}
 	}
 
 	srv, err := web.NewServer(svc, st, web.Config{

@@ -218,6 +218,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/seats", s.handleSeats)
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}/dossier/{entryID}", s.handlePruneDossier)
 	s.mux.HandleFunc("GET /api/releases", s.handleReleases)
+	s.mux.HandleFunc("POST /api/releases/{releaseID}/deploy", s.handleDeployRelease)
+	s.mux.HandleFunc("POST /api/releases/{releaseID}/rollback", s.handleRollbackRelease)
 	s.mux.HandleFunc("GET /api/agents", s.handleAgents)
 	s.mux.HandleFunc("GET /api/events", s.handleSSE)
 	s.mux.HandleFunc("POST /api/stream/ticket", s.handleStreamTicket)
@@ -247,9 +249,9 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 	menus = append(menus,
 		MenuEntry{ID: "cases", Title: "케이스 상황판", Path: "/cases", Badge: visibleCases},
 		MenuEntry{ID: "hub", Title: "공유 산출물 허브", Path: "/hub"},
-		MenuEntry{ID: "seats", Title: "직군 담당석", Path: "/seats"},
+		MenuEntry{ID: "seats", Title: "전담 에이전트", Path: "/seats"},
 		MenuEntry{ID: "releases", Title: "릴리즈 · 배포 관문", Path: "/releases"},
-		MenuEntry{ID: "agents", Title: "에이전트 가동 상태", Path: "/agents"},
+		MenuEntry{ID: "agents", Title: "런타임 가동 상태", Path: "/agents"},
 	)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "menus": menus})
 }
@@ -891,6 +893,74 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		"feedbacks": fbViews,
 		"cases":     caseList,
 	})
+}
+
+func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
+	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
+	if releaseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing releaseID")
+		return
+	}
+	var req struct {
+		CandidateSHA string `json:"candidate_sha,omitempty"`
+	}
+	if r.ContentLength > 0 {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+	}
+	rel, err := s.svc.DeployRelease(r.Context(), releaseID, strings.TrimSpace(req.CandidateSHA))
+	if err != nil {
+		status := http.StatusBadRequest
+		switch {
+		case errors.Is(err, app.ErrReleaseFinalized), errors.Is(err, app.ErrInvalidReleaseState):
+			status = http.StatusConflict
+		case strings.Contains(err.Error(), "not found"):
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"released": true, "release": rel})
+}
+
+func (s *Server) handleRollbackRelease(w http.ResponseWriter, r *http.Request) {
+	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
+	if releaseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing releaseID")
+		return
+	}
+	var req struct {
+		Reason string `json:"reason,omitempty"`
+	}
+	if r.ContentLength > 0 {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+	}
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		reason = "operator rollback via web console"
+	}
+	rel, err := s.svc.RollbackRelease(r.Context(), releaseID, reason)
+	if err != nil {
+		status := http.StatusBadRequest
+		switch {
+		case errors.Is(err, app.ErrReleaseFinalized), errors.Is(err, app.ErrInvalidReleaseState):
+			status = http.StatusConflict
+		case strings.Contains(err.Error(), "not found"):
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"rolled_back": true, "release": rel})
 }
 
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {

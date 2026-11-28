@@ -366,6 +366,78 @@ func TestProtectedPathGateDualVerifyQuorumAndFanOutValidation(t *testing.T) {
 	if rErr != nil || !strings.Contains(string(mergedCode), "return 50") {
 		t.Fatalf("expected accepted contest output merged onto main branch, got %q (err=%v)", string(mergedCode), rErr)
 	}
+
+	// 3b. Verifier timeout / missing structured verdict on `verify_quorum: 2` MUST NOT create a 1:1 `contest` card!
+	tamperingCodex.onExecute = func(req port.ExecuteRequest) error {
+		return os.WriteFile(filepath.Join(req.CellPath, "services", "billing", "billing.go"), []byte("package billing\n\nfunc MaxTeamSeats() int { return 60 }\n"), 0o600)
+	}
+	rejectMagi.onVerify = func(_ port.VerifyRequest) (port.VerifyVerdict, error) {
+		return port.VerifyVerdict{}, errors.New("verifier process timed out waiting for response")
+	}
+	if _, err := svc.OpenCase(ctx, "CASE-QUORUM-ERR", "검증기 타임아웃 분쟁 오판 방지", zone.Secure, 20, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	quorumErrPact := quorumPact
+	quorumErrPact.PactID = "pact_quorum_timeout"
+	quorumErrPact.CaseID = "CASE-QUORUM-ERR"
+	quorumErrPact.Tasks = slices.Clone(quorumPact.Tasks)
+	quorumErrPact.Tasks[0].Budget.MaxRetries = 0
+	qeSHA, err := svc.RatifyPact(ctx, quorumErrPact, "manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ExecutePact(ctx, quorumErrPact, qeSHA, app.ExecuteOptions{TargetBranch: "main", DefaultVerifier: "claude"}); !errors.Is(err, app.ErrTaskRetriesExhausted) {
+		t.Fatalf("expected verifier timeout under verify_quorum=2 to trigger retry exhaustion rather than split contest, got %v", err)
+	}
+	qeCase, _ := svc.LoadCase(ctx, "CASE-QUORUM-ERR")
+	if _, hasSplit := qeCase.Decisions["dec_contest_CASE-QUORUM-ERR_t_q2"]; hasSplit {
+		t.Fatalf("verifier error without structured verdict must NOT create KindContest card: %+v", qeCase.Decisions)
+	}
+
+	// 4. Switching deployment_tier from `hybrid-zones` to `airgapped` MUST block re-executing a previously ratified open-task Pact!
+	openEP := zone.EndpointProfile{Name: "pub", Zone: zone.Open, BaseURL: "https://api.example.invalid", AllowedDomains: []string{"api.example.invalid"}}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "mkt-open", ArchetypeID: archetype.MarketResearcher, Zone: zone.Open,
+		EndpointProfile: "pub", Delegate: "codex", AllowedNamespaces: []string{"market/**"},
+	}, openEP); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.OpenCase(ctx, "CASE-TIER-SWITCH", "등급 전환 후 open 태스크 차단", zone.Secure, 20, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	hybridPact := pact.Pact{
+		SchemaVersion:   1,
+		PactID:          "pact_hybrid_open_task",
+		Revision:        1,
+		CaseID:          "CASE-TIER-SWITCH",
+		Zone:            zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{Compatibility: "internal", Rollback: "instant_git_revert"},
+		Tasks: []pact.Task{{
+			TaskID: "t_open_crawl", TaskClass: pact.TaskResearch, Seat: "mkt-open",
+			Zone: zone.Open, Mode: pact.ModeCellExecute, Delegate: "codex",
+			DependsOn: []string{}, HubInputs: []string{}, LocalInputs: []string{},
+			NonGoals: []string{"none"}, LocalOutputs: []string{}, PublishArtifacts: []string{"market/out@v1"},
+			Handoff:    pact.HandoffSpec{AnswerAs: "JSON", SoThat: "research"},
+			Budget:     pact.Budget{MaxMinutes: 5, MaxTokens: 2000},
+			VerifyCmds: []pact.VerifyCmd{{RunnerID: "nerv-check-json-schema", Cwd: ".", Args: map[string]any{"input": "$slot:publish_artifact[0]"}}},
+		}},
+	}
+	if err := svc.RequestPactRatification(ctx, hybridPact, "dec_rat_hybrid"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-TIER-SWITCH", "dec_rat_hybrid", "approve_pact"); err != nil {
+		t.Fatal(err)
+	}
+	hybridSHA, err := svc.RatifyPactWithDecision(ctx, hybridPact, "manager", "dec_rat_hybrid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	airgappedExecSvc := app.NewService(st, declass.New()).
+		WithDeploymentTier("airgapped").
+		WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{"codex": tamperingCodex, "claude": passClaude})
+	if _, err := airgappedExecSvc.ExecutePact(ctx, hybridPact, hybridSHA, app.ExecuteOptions{TargetBranch: "main", DefaultVerifier: "claude"}); !errors.Is(err, app.ErrTierForbidsOpenZone) {
+		t.Fatalf("expected ExecutePact under airgapped tier to reject pre-ratified open task with ErrTierForbidsOpenZone, got %v", err)
+	}
 }
 
 func TestCrossProcessEvidenceTokenLockingAndDeploymentTierZoneEnforcement(t *testing.T) {

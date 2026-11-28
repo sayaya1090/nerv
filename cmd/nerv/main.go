@@ -20,6 +20,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
+	"github.com/sayaya1090/nerv/internal/adapter/engine"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -102,22 +103,60 @@ func defaultConfigPath(explicit string) string {
 	return "nerv.toml"
 }
 
+func loadRuntimeConfig(explicit string) (*config.Config, string, error) {
+	if p := strings.TrimSpace(explicit); p != "" {
+		cfg, err := config.Load(p)
+		return cfg, p, err
+	}
+	if env := strings.TrimSpace(os.Getenv("NERV_CONFIG")); env != "" {
+		cfg, err := config.Load(env)
+		return cfg, env, err
+	}
+	const defPath = "nerv.toml"
+	if _, statErr := os.Stat(defPath); statErr != nil {
+		if os.IsNotExist(statErr) {
+			return nil, defPath, nil
+		}
+		return nil, defPath, statErr
+	}
+	cfg, err := config.Load(defPath)
+	return cfg, defPath, err
+}
+
 func openService(dataDir string) (*app.Service, error) {
+	cfg, _, cfgErr := loadRuntimeConfig("")
+	if cfgErr != nil {
+		return nil, cfgErr
+	}
 	st, err := jsonl.New(dataDir)
 	if err != nil {
 		return nil, err
 	}
 	svc := app.NewService(st, declass.New())
-	cfgPath := defaultConfigPath("")
-	if _, statErr := os.Stat(cfgPath); statErr == nil {
-		cfg, cErr := config.Load(cfgPath)
-		if cErr != nil {
-			if errors.Is(cErr, config.ErrDeploymentTierViolation) {
-				return nil, cErr
-			}
-		} else {
-			svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
-		}
+	if cfg != nil {
+		svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
+	}
+	return svc, nil
+}
+
+func openExecutionService(dataDir, explicitCfgPath, explicitRepoRoot string) (*app.Service, error) {
+	cfg, cfgPath, cfgErr := loadRuntimeConfig(explicitCfgPath)
+	if cfgErr != nil {
+		return nil, cfgErr
+	}
+	st, err := jsonl.New(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	svc := app.NewService(st, declass.New())
+	disableSandbox := os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1"
+	if err := engine.WireExecution(svc, engine.Options{
+		StateDir:         dataDir,
+		ConfigPath:       cfgPath,
+		RepoRoot:         explicitRepoRoot,
+		DisableOSSandbox: disableSandbox,
+	}, cfg); err != nil {
+		return nil, err
 	}
 	return svc, nil
 }
@@ -152,8 +191,10 @@ approved_for_secure = false
 
 func cmdDoctor(dataDir string) int {
 	exitCode := 0
+	explicitEnvCfg := strings.TrimSpace(os.Getenv("NERV_CONFIG")) != ""
 	cfgPath := defaultConfigPath("")
-	if _, statErr := os.Stat(cfgPath); statErr == nil {
+	_, statErr := os.Stat(cfgPath)
+	if statErr == nil || explicitEnvCfg || !os.IsNotExist(statErr) {
 		cfg, err := config.Load(cfgPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[DEPLOYMENT TIER] FAIL (%s): %v\n", cfgPath, err)
@@ -578,48 +619,154 @@ func cmdHub(dataDir string, args []string) int {
 }
 
 func cmdPact(dataDir string, args []string) int {
-	if len(args) == 0 || args[0] != "check" {
-		fmt.Fprintln(os.Stderr, "usage: nerv pact check -file <pact.json>")
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: nerv pact [check | submit | ratify] -file <pact.json> ...")
 		return 2
 	}
-	fs := flag.NewFlagSet("pact check", flag.ContinueOnError)
-	file := fs.String("file", "", "path to Pact JSON file")
-	if err := fs.Parse(args[1:]); err != nil || *file == "" {
-		fmt.Fprintln(os.Stderr, "usage: nerv pact check -file <pact.json>")
+	sub := args[0]
+	switch sub {
+	case "check":
+		fs := flag.NewFlagSet("pact check", flag.ContinueOnError)
+		file := fs.String("file", "", "path to Pact JSON file")
+		if err := fs.Parse(args[1:]); err != nil || *file == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv pact check -file <pact.json>")
+			return 2
+		}
+		p, err := readPactJSON(*file)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv pact check: %v\n", err)
+			return 1
+		}
+		svc, err := openService(dataDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+			return 1
+		}
+		ctx := context.Background()
+		seats, err := svc.ListSeats(ctx, zone.Secure)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv pact check: %v\n", err)
+			return 1
+		}
+		tainted, _ := svc.TransitiveTaintedArtifacts(ctx, zone.Secure)
+		order, err := pact.Validate(p, app.DefaultRunnerAllowlist(), seats, tainted)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "INVALID PACT: %v\n", err)
+			return 1
+		}
+		sum, _ := pact.ComputeSHA256(p)
+		fmt.Printf("VALID PACT %s (rev=%d sha256=%s)\n  topological order: %s\n", p.PactID, p.Revision, sum, strings.Join(order, " -> "))
+		return 0
+
+	case "submit":
+		fs := flag.NewFlagSet("pact submit", flag.ContinueOnError)
+		file := fs.String("file", "", "path to Pact JSON file")
+		decID := fs.String("id", "", "decision ID (defaults to dec_ratify_<pact_id>)")
+		if err := fs.Parse(args[1:]); err != nil || *file == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv pact submit -file <pact.json> [-id dec_ratify_01]")
+			return 2
+		}
+		p, err := readPactJSON(*file)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv pact submit: %v\n", err)
+			return 1
+		}
+		svc, err := openService(dataDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+			return 1
+		}
+		ctx := context.Background()
+		seats, err := svc.ListSeats(ctx, zone.Secure)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv pact submit: %v\n", err)
+			return 1
+		}
+		tainted, err := svc.TransitiveTaintedArtifacts(ctx, zone.Secure)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv pact submit: %v\n", err)
+			return 1
+		}
+		if _, err := pact.Validate(p, app.DefaultRunnerAllowlist(), seats, tainted); err != nil {
+			fmt.Fprintf(os.Stderr, "nerv pact submit: invalid pact: %v\n", err)
+			return 1
+		}
+		id := strings.TrimSpace(*decID)
+		if id == "" {
+			id = "dec_ratify_" + p.PactID
+		} else if !strings.HasPrefix(id, "dec_") {
+			id = "dec_" + id
+		}
+		if err := svc.RequestPactRatification(ctx, p, id); err != nil {
+			fmt.Fprintf(os.Stderr, "nerv pact submit: %v\n", err)
+			return 1
+		}
+		sum, _ := pact.ComputeSHA256(p)
+		fmt.Printf("submitted pact %s (sha256=%s) -> queued decision %s on case %s\n", p.PactID, sum, id, p.CaseID)
+		return 0
+
+	case "ratify":
+		fs := flag.NewFlagSet("pact ratify", flag.ContinueOnError)
+		file := fs.String("file", "", "path to Pact JSON file")
+		decision := fs.String("decision", "", "resolved pact_ratify decision ID (required for Loop 2 Pacts)")
+		by := fs.String("by", "local", "approving operator ID")
+		if err := fs.Parse(args[1:]); err != nil || *file == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv pact ratify -file <pact.json> [-decision dec_ratify_01] [-by local]")
+			return 2
+		}
+		p, err := readPactJSON(*file)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv pact ratify: %v\n", err)
+			return 1
+		}
+		svc, err := openService(dataDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+			return 1
+		}
+		ctx := context.Background()
+		var sha string
+		if strings.TrimSpace(*decision) != "" {
+			sha, err = svc.RatifyPactWithDecision(ctx, p, *by, strings.TrimSpace(*decision))
+		} else {
+			sha, err = svc.RatifyPact(ctx, p, *by)
+		}
+		if err != nil {
+			if errors.Is(err, app.ErrRatifyDecisionRequired) && strings.TrimSpace(*decision) == "" {
+				fmt.Fprintf(os.Stderr, "nerv pact ratify: %v\n  먼저 `nerv pact submit -file %s` 상정 및 `nerv decide` 승인 후 `-decision <dec_id>`로 비준하십시오.\n", err, *file)
+				return 1
+			}
+			fmt.Fprintf(os.Stderr, "nerv pact ratify: %v\n", err)
+			return 1
+		}
+		fmt.Printf("ratified pact %s on case %s (sha256=%s)\n", p.PactID, p.CaseID, sha)
+		return 0
+
+	default:
+		fmt.Fprintln(os.Stderr, "usage: nerv pact [check | submit | ratify] -file <pact.json> ...")
 		return 2
 	}
-	b, err := os.ReadFile(*file)
+}
+
+func readPactJSON(path string) (pact.Pact, error) {
+	b, err := os.ReadFile(path)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "nerv pact check: %v\n", err)
-		return 1
+		return pact.Pact{}, err
 	}
 	var p pact.Pact
 	if err := json.Unmarshal(b, &p); err != nil {
-		fmt.Fprintf(os.Stderr, "nerv pact check: invalid JSON: %v\n", err)
-		return 1
+		return pact.Pact{}, fmt.Errorf("invalid JSON: %w", err)
 	}
-	svc, err := openService(dataDir)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
-		return 1
-	}
-	seats, err := svc.ListSeats(context.Background(), zone.Secure)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "nerv pact check: %v\n", err)
-		return 1
-	}
-	order, err := pact.Validate(p, app.DefaultRunnerAllowlist(), seats, nil)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "INVALID PACT: %v\n", err)
-		return 1
-	}
-	sum, _ := pact.ComputeSHA256(p)
-	fmt.Printf("VALID PACT %s (rev=%d sha256=%s)\n  topological order: %s\n", p.PactID, p.Revision, sum, strings.Join(order, " -> "))
-	return 0
+	return p, nil
 }
 
 func cmdCase(dataDir string, args []string) int {
-	if len(args) > 0 && args[0] == "retry-learning" {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: nerv case [new | investigate | run | retry-learning] ...")
+		return 2
+	}
+	switch args[0] {
+	case "retry-learning":
 		if len(args) != 2 {
 			fmt.Fprintln(os.Stderr, "usage: nerv case retry-learning CASE-ID")
 			return 2
@@ -634,33 +781,159 @@ func cmdCase(dataDir string, args []string) int {
 		}
 		fmt.Println("learning complete:", args[1])
 		return 0
-	}
 
-	if len(args) == 0 || args[0] != "new" {
-		fmt.Fprintln(os.Stderr, "usage: nerv case new -id CASE-01 -goal \"...\" [-zone secure|open] [-minutes 45] [-cost 2.0]")
+	case "new":
+		fs := flag.NewFlagSet("case new", flag.ContinueOnError)
+		id := fs.String("id", "", "case identifier (e.g. CASE-01)")
+		goal := fs.String("goal", "", "problem statement and target metric")
+		z := fs.String("zone", "secure", "security zone (secure|open)")
+		mins := fs.Int("minutes", 45, "appetite max minutes")
+		cost := fs.Float64("cost", 2.0, "appetite max cost USD")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		svc, err := openService(dataDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+			return 1
+		}
+		c, err := svc.OpenCase(context.Background(), *id, *goal, zone.Zone(*z), *mins, *cost)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv case new: %v\n", err)
+			return 1
+		}
+		fmt.Printf("opened %s [%s] state=%s appetite=%dm/$%.2f\n", c.ID, c.Zone, c.State, c.Appetite.MaxMinutes, c.Appetite.MaxCostUSD)
+		return 0
+
+	case "investigate":
+		fs := flag.NewFlagSet("case investigate", flag.ContinueOnError)
+		id := fs.String("id", "", "case identifier (e.g. CASE-01)")
+		seat := fs.String("seat", "", "provisioned Seat ID to conduct read-only investigation")
+		question := fs.String("question", "", "investigation question or hypothesis")
+		inputsCSV := fs.String("inputs", "", "optional comma-separated Hub artifact URIs (uri@vN)")
+		baseRef := fs.String("base", "", "optional git base ref (default HEAD)")
+		evidence := fs.String("evidence", "", "optional reproduction/root-cause evidence ref to mark secured")
+		cost := fs.Float64("cost", 0, "optional estimated USD spend")
+		repoRoot := fs.String("repo", "", "optional repository root override")
+		cfgFile := fs.String("config", "", "path to nerv.toml")
+		if err := fs.Parse(args[1:]); err != nil || *id == "" || *seat == "" || strings.TrimSpace(*question) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv case investigate -id CASE-01 -seat orders-api -question \"...\" [-inputs uri@v1] [-evidence repro_ref] [-repo .] [-config nerv.toml]")
+			return 2
+		}
+		svc, err := openExecutionService(dataDir, *cfgFile, *repoRoot)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv case investigate: %v\n", err)
+			return 1
+		}
+		res, err := svc.InvestigateCase(context.Background(), app.InvestigateRequest{
+			CaseID:      *id,
+			SeatID:      *seat,
+			Question:    *question,
+			HubInputs:   splitCSV(*inputsCSV),
+			BaseRef:     *baseRef,
+			EvidenceRef: *evidence,
+			CostUSD:     *cost,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv case investigate: %v\n", err)
+			return 1
+		}
+		fmt.Printf("[%s · %s] state=%s recalled_tokens=%d\n%s\n",
+			res.CaseID, res.SeatID, res.ResultingHillState, res.RecalledTokens, res.Findings)
+		return 0
+
+	case "run":
+		fs := flag.NewFlagSet("case run", flag.ContinueOnError)
+		id := fs.String("id", "", "case identifier (optional when -file is provided)")
+		file := fs.String("file", "", "optional Pact JSON file (loads ratified Pact from case ledger when omitted)")
+		branch := fs.String("branch", "main", "target git branch for Integration Cell")
+		verifier := fs.String("verifier", "", "default cross-model verifier delegate (auto-rotates when omitted)")
+		verifierMap := fs.String("verifier-map", "", "optional comma-separated task_id=delegate overrides")
+		parallel := fs.Int("parallel", 1, "max parallel Work Cells per topological wave")
+		allowSameModel := fs.Bool("allow-same-model", false, "explicit single-model verification override for airgapped setups")
+		targetMetStr := fs.String("target-met", "", "optional Loop 1 outcome (true|false); false discards cleanly")
+		repoRoot := fs.String("repo", "", "optional repository root override")
+		cfgFile := fs.String("config", "", "path to nerv.toml")
+		if err := fs.Parse(args[1:]); err != nil || (*id == "" && *file == "") {
+			fmt.Fprintln(os.Stderr, "usage: nerv case run -id CASE-01 [-file pact.json] [-branch main] [-verifier claude] [-parallel 1] [-repo .] [-config nerv.toml]")
+			return 2
+		}
+		svc, err := openExecutionService(dataDir, *cfgFile, *repoRoot)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv case run: %v\n", err)
+			return 1
+		}
+		ctx := context.Background()
+		var p pact.Pact
+		var expectedSHA string
+		if *file != "" {
+			p, err = readPactJSON(*file)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "nerv case run: %v\n", err)
+				return 1
+			}
+			if *id != "" && p.CaseID != *id {
+				fmt.Fprintf(os.Stderr, "nerv case run: -id %q does not match pact case_id %q\n", *id, p.CaseID)
+				return 1
+			}
+			expectedSHA, err = pact.ComputeSHA256(p)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "nerv case run: %v\n", err)
+				return 1
+			}
+		} else {
+			p, expectedSHA, err = svc.LoadRatifiedPact(ctx, *id)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "nerv case run: %v\n", err)
+				return 1
+			}
+		}
+
+		defVerifier := strings.TrimSpace(*verifier)
+		autoRotate := false
+		if defVerifier == "" {
+			defVerifier = "claude"
+			autoRotate = true
+		}
+		byTask := make(map[string]string)
+		for _, pair := range splitCSV(*verifierMap) {
+			tid, del, ok := strings.Cut(pair, "=")
+			if !ok || strings.TrimSpace(tid) == "" || strings.TrimSpace(del) == "" {
+				fmt.Fprintf(os.Stderr, "nerv case run: invalid -verifier-map entry %q (want task_id=delegate)\n", pair)
+				return 2
+			}
+			byTask[strings.TrimSpace(tid)] = strings.TrimSpace(del)
+		}
+		var loop1Met *bool
+		if strings.TrimSpace(*targetMetStr) != "" {
+			b, bErr := strconv.ParseBool(strings.TrimSpace(*targetMetStr))
+			if bErr != nil {
+				fmt.Fprintf(os.Stderr, "nerv case run: invalid -target-met %q (want true or false)\n", *targetMetStr)
+				return 2
+			}
+			loop1Met = &b
+		}
+		sum, err := svc.ExecutePact(ctx, p, expectedSHA, app.ExecuteOptions{
+			TargetBranch:         *branch,
+			VerifierByTask:       byTask,
+			DefaultVerifier:      defVerifier,
+			AllowSameModelVerify: *allowSameModel,
+			AutoRotateVerifier:   autoRotate,
+			MaxParallelCells:     *parallel,
+			Loop1TargetMet:       loop1Met,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv case run: %v\n", err)
+			return 1
+		}
+		fmt.Printf("executed case %s (order=%s discarded=%v merge=%s published=%v)\n",
+			sum.CaseID, strings.Join(sum.ExecutionOrder, "->"), sum.Discarded, sum.MergeCommitSHA, sum.PublishedArtifacts)
+		return 0
+
+	default:
+		fmt.Fprintln(os.Stderr, "usage: nerv case [new | investigate | run | retry-learning] ...")
 		return 2
 	}
-	fs := flag.NewFlagSet("case new", flag.ContinueOnError)
-	id := fs.String("id", "", "case identifier (e.g. CASE-01)")
-	goal := fs.String("goal", "", "problem statement and target metric")
-	z := fs.String("zone", "secure", "security zone (secure|open)")
-	mins := fs.Int("minutes", 45, "appetite max minutes")
-	cost := fs.Float64("cost", 2.0, "appetite max cost USD")
-	if err := fs.Parse(args[1:]); err != nil {
-		return 2
-	}
-	svc, err := openService(dataDir)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
-		return 1
-	}
-	c, err := svc.OpenCase(context.Background(), *id, *goal, zone.Zone(*z), *mins, *cost)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "nerv case new: %v\n", err)
-		return 1
-	}
-	fmt.Printf("opened %s [%s] state=%s appetite=%dm/$%.2f\n", c.ID, c.Zone, c.State, c.Appetite.MaxMinutes, c.Appetite.MaxCostUSD)
-	return 0
 }
 
 func cmdFeedback(dataDir string, args []string) int {
@@ -838,9 +1111,16 @@ func cmdRelease(dataDir string, args []string) int {
 		rollback := fs.String("rollback", "HEAD~1", "rollback git tag or commit")
 		issuesCSV := fs.String("issues", "", "comma-separated Issue IDs")
 		casesCSV := fs.String("cases", "", "comma-separated Case IDs")
+		envName := fs.String("env", "production", "target deployment environment (staging|production)")
+		depCase := fs.String("deploy-case", "", "Case ID governing production deploy approval")
+		depDec := fs.String("deploy-decision", "", "deploy_approve decision ID (defaults to dec_deploy_<id> when -deploy-case is set)")
 		if err := fs.Parse(args[1:]); err != nil || *id == "" || *ver == "" || *title == "" {
-			fmt.Fprintln(os.Stderr, "usage: nerv release plan -id REL-01 -version v1.4.0 -title \"...\" -freeze YYYY-MM-DD -date YYYY-MM-DD -rollback v1.3.0 [-issues ISS-1]")
+			fmt.Fprintln(os.Stderr, "usage: nerv release plan -id REL-01 -version v1.4.0 -title \"...\" -freeze YYYY-MM-DD -date YYYY-MM-DD -rollback v1.3.0 [-issues ISS-1] [-deploy-case CASE-01] [-deploy-decision dec_deploy_REL-01]")
 			return 2
+		}
+		effectiveDepDec := strings.TrimSpace(*depDec)
+		if strings.TrimSpace(*depCase) != "" && effectiveDepDec == "" {
+			effectiveDepDec = "dec_deploy_" + *id
 		}
 		rel := delivery.Release{
 			ReleaseID:     *id,
@@ -857,10 +1137,12 @@ func cmdRelease(dataDir string, args []string) int {
 				{MilestoneID: "security_audit", Title: "보안·반출 감사", OwnerSeat: "security-auditor", PlannedDate: *relDate, Status: delivery.MilestonePending},
 			},
 			Deployment: delivery.DeploymentPlan{
-				Environment:   "production",
-				Strategy:      delivery.StrategyCanary,
-				PlannedWindow: *relDate,
-				RollbackRef:   *rollback,
+				Environment:      delivery.DeployEnvironment(*envName),
+				Strategy:         delivery.StrategyCanary,
+				PlannedWindow:    *relDate,
+				RollbackRef:      *rollback,
+				DeployCaseID:     strings.TrimSpace(*depCase),
+				DeployDecisionID: effectiveDepDec,
 			},
 		}
 		artURI, err := svc.PlanRelease(ctx, rel)
@@ -907,8 +1189,83 @@ func cmdRelease(dataDir string, args []string) int {
 			*out, rep.Ready, rep.MilestonesPassed, rep.MilestonesTotal, len(rep.Blockers))
 		return 0
 
+	case "request-deploy":
+		fs := flag.NewFlagSet("release request-deploy", flag.ContinueOnError)
+		id := fs.String("id", "", "release ID")
+		caseID := fs.String("case", "", "governing Case ID")
+		decID := fs.String("decision", "", "decision ID (defaults to dec_deploy_<id>)")
+		if err := fs.Parse(args[1:]); err != nil || *id == "" || *caseID == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv release request-deploy -id REL-01 -case CASE-01 [-decision dec_deploy_REL-01]")
+			return 2
+		}
+		dID := strings.TrimSpace(*decID)
+		if dID == "" {
+			dID = "dec_deploy_" + *id
+		}
+		if err := svc.RequestDeployApproval(ctx, *caseID, dID, *id); err != nil {
+			fmt.Fprintf(os.Stderr, "nerv release request-deploy: %v\n", err)
+			return 1
+		}
+		fmt.Printf("queued deploy_approve decision %s for release %s on case %s\n", dID, *id, *caseID)
+		return 0
+
+	case "request-waive":
+		fs := flag.NewFlagSet("release request-waive", flag.ContinueOnError)
+		id := fs.String("id", "", "release ID")
+		ms := fs.String("milestone", "", "milestone ID")
+		caseID := fs.String("case", "", "governing Case ID")
+		reason := fs.String("reason", "", "waiver justification")
+		decID := fs.String("decision", "", "decision ID (defaults to dec_waive_<id>_<milestone>)")
+		if err := fs.Parse(args[1:]); err != nil || *id == "" || *ms == "" || *caseID == "" || strings.TrimSpace(*reason) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv release request-waive -id REL-01 -milestone staging_e2e -case CASE-01 -reason \"...\" [-decision dec_waive_...]")
+			return 2
+		}
+		dID := strings.TrimSpace(*decID)
+		if dID == "" {
+			dID = fmt.Sprintf("dec_waive_%s_%s", *id, *ms)
+		}
+		if err := svc.RequestMilestoneWaive(ctx, *caseID, dID, *id, *ms, *reason); err != nil {
+			fmt.Fprintf(os.Stderr, "nerv release request-waive: %v\n", err)
+			return 1
+		}
+		fmt.Printf("queued milestone_waive decision %s for %s:%s on case %s\n", dID, *id, *ms, *caseID)
+		return 0
+
+	case "deploy":
+		fs := flag.NewFlagSet("release deploy", flag.ContinueOnError)
+		id := fs.String("id", "", "release ID")
+		sha := fs.String("sha", "", "optional candidate git commit SHA")
+		if err := fs.Parse(args[1:]); err != nil || *id == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv release deploy -id REL-01 [-sha <commit_sha>]")
+			return 2
+		}
+		rel, err := svc.DeployRelease(ctx, *id, strings.TrimSpace(*sha))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv release deploy: %v\n", err)
+			return 1
+		}
+		fmt.Printf("deployed release %s (%s) -> state=%s\n", rel.ReleaseID, rel.Version, rel.State)
+		return 0
+
+	case "rollback":
+		fs := flag.NewFlagSet("release rollback", flag.ContinueOnError)
+		id := fs.String("id", "", "release ID")
+		reason := fs.String("reason", "operator emergency rollback", "rollback reason")
+		if err := fs.Parse(args[1:]); err != nil || *id == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv release rollback -id REL-01 [-reason \"...\"]")
+			return 2
+		}
+		rel, err := svc.RollbackRelease(ctx, *id, *reason)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv release rollback: %v\n", err)
+			return 1
+		}
+		fmt.Printf("rolled back release %s (%s) -> state=%s (rollback_ref=%s)\n",
+			rel.ReleaseID, rel.Version, rel.State, rel.Deployment.RollbackRef)
+		return 0
+
 	default:
-		fmt.Fprintln(os.Stderr, "usage: nerv release [list | plan | test | render]")
+		fmt.Fprintln(os.Stderr, "usage: nerv release [list | plan | test | request-deploy | request-waive | deploy | rollback | render]")
 		return 2
 	}
 }
@@ -1292,11 +1649,11 @@ func printUsage() {
   nerv init                                      현재 작업공간에 .nerv 원장 및 기본 nerv.toml 생성
   nerv doctor                                    로컬 4대 네이티브 대의원(magi, agy, claude, codex) 점검
   nerv archetypes                                내장 9대 표준 직군 프리셋 조회
-  nerv seat add -id ID -archetype ARCH -ns NS    도메인 담당 Seat 프로비저닝
-  nerv seats [-zone secure|open]                 가시 구역 내 등록된 Seat 목록 조회
-  nerv hub [-zone secure|open]                   공유 산출물 허브 및 실물 파일 경로 조회
-  nerv pact check -file PACT.json                헌장(Pact) 스키마·러너·오염 격리·위상 순서 검증
-  nerv case new -id ID -goal "..." [options]     새 문제 해결 케이스 생성
-  nerv case retry-learning CASE-ID               종료된 케이스의 직무 학습 재시도
-  nerv declass -case ID -id dec_01 -src URI ...  보안 산출물 비식별 스캔 및 반출 승인 상정`)
+	nerv seat add -id ID -archetype ARCH -ns NS    도메인 담당 Seat 프로비저닝
+	nerv seats [-zone secure|open]                 가시 구역 내 등록된 Seat 목록 조회
+	nerv hub [-zone secure|open]                   공유 산출물 허브 및 실물 파일 경로 조회
+	nerv pact [check | submit | ratify] -file PACT 헌장(Pact) 정합 검증·수신함 상정·비준
+	nerv case [new | investigate | run | retry-learning] 케이스 생성·조사·셀 실행·학습 재시도
+	nerv release [list | plan | test | request-deploy | deploy | rollback | render] 릴리즈 관문·배포·롤백
+	nerv declass -case ID -id dec_01 -src URI ...  보안 산출물 비식별 스캔 및 반출 승인 상정`)
 }
