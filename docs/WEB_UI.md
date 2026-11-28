@@ -118,7 +118,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 | `__nerv_stream_status` | `shell-ui` (`console.js`) | `shell-ui` 상태줄, 전 화면 모듈 | 연결 상태(`live`/`resyncing`/`offline`)와 구역. `resyncing`·`offline` 동안 화면은 기존 내용을 유지합니다. |
 | `__nerv_zone_context` | `shell-ui` (구역 전환기) | 전 화면 모듈 | 현재 열람 구역 모드(`secure` \| `open`)와 서버가 확인한 세션 열람 권한(`canReadSecure`). |
 | `__nerv_go` | `shell-ui` (`Router`) | 전 화면 모듈 | Clean URL 경로 이동(`go("/cases/CASE-18")`, `go("/inbox?focus=dec_20261128_002")`). |
-| `__nerv_labels` | `shell-ui` (`I18nStore`) | 전 화면 모듈 | 병합된 다국어/용어 사전 맵 재생. |
+| `__nerv_labels` | `shell-ui` (`console.js`) | 전 화면 모듈 (`ui-components` `Labels.t(key, fallback)`) | 현재 로케일의 병합 언어팩(동결 객체). 언어를 바꾸면 새 팩으로 교체하고 현재 화면을 다시 그립니다(§3.4). |
 
 ### 3.2 두 가지 필수 DOM 불변식 (`handbook` 실전 회귀 방지 규칙)
 
@@ -195,6 +195,31 @@ flowchart LR
 #### 3.3.7 서버 주도 메뉴 (`/api/menus`)
 
 - 클라이언트가 임의로 가상 메뉴(Synthetic Menu)를 조합하지 않습니다. `shell-ui`는 초기 부트스트랩 시 Go BFF의 `GET /api/menus` 응답(현재 활성 구역과 초기 설정 상태에 따라 허용된 진입점·미결 건수 포함)을 받아 내비게이션 레일을 구성하고, 이후 미결 건수 배지는 `inbox` 슬라이스로 갱신합니다.
+
+
+### 3.4 다국어(i18n) — `handbook` 언어팩 방식
+
+- **사전 위치**: 각 모듈의 `src/main/i18n/language.<locale>.json`(현재 `ko`, `en`). 키 접두어는 모듈별입니다(`shell.*`, `menu.*`, `inbox.*`, `cases.*`, `view.*` 등).
+- **병합**: Gradle `mergeI18n`이 모든 모듈의 사전을 `build/console/i18n/language.<locale>.json`으로 병합합니다(`assembleConsole`이 의존). **로케일 간 키 집합이 다르거나 같은 키가 모듈마다 다른 값이면 빌드가 실패**하므로 번역 누락이 배포되지 않습니다.
+- **로드·공유**: 셸이 시작 시 저장된 선택(`localStorage nerv.lang`) 또는 브라우저 언어(`en*`이면 `en`, 그 밖에는 `ko`)로 팩을 받아 `window.__nerv_labels`에 올리고 `<html lang>`을 맞춥니다. 정적 문구는 `data-i18n`·`data-i18n-label`·`data-i18n-aria-label` 속성으로, 셸 동적 문구는 `t(key, fallback, vars)`로, GWT 화면 모듈은 `Labels.t(key, fallback, args…)`로 읽습니다.
+- **대체 규칙**: 모든 조회는 한국어 원문을 대체값으로 들고 있으므로 팩을 못 받거나 키가 없어도 화면이 비지 않습니다.
+- **언어 전환**: 로그인 화면과 툴바의 sayaya-ui 언어 선택(`md-outlined-select.lang-select`)으로 바꾸면 팩을 교체하고 메뉴·현재 화면을 새로고침 없이 다시 그립니다.
+- **번역하지 않는 것**: 서버·원장에서 온 데이터(케이스 헤드라인, 결정 근거, 에이전트 답변 등)와 서버로 보내는 값(롤백 사유 등)은 번역하지 않습니다. 메뉴 제목은 서버 값 대신 `menu.<id>` 키를 우선하고, 키가 없으면 서버 제목을 씁니다.
+
+### 3.5 sayaya-ui 컴포넌트 사용 규약
+
+대응 컴포넌트가 있는 곳에는 기본 HTML 컨트롤을 쓰지 않습니다(§2 기술 스택 표).
+
+| 용도 | 컴포넌트 |
+|---|---|
+| 세션 토큰·질의 입력 | `md-outlined-text-field` |
+| 구역·언어·질의 대상 선택 | `md-outlined-select` + `md-select-option` |
+| 좌측 메뉴 항목 · 미결 건수 | `md-list-item type="link"` · `md-badge` |
+| 카드(결정·케이스·산출물 등) | `md-outlined-card` (`View.card`/`cardIn`) |
+| 파이프라인 케이스 칩 · 질의 프리셋 | `md-assist-chip` (`md-chip-set`) |
+| 버튼 · 진행률 · 확인 대화상자 | `md-filled/outlined/text-button` · `md-linear-progress` · `md-dialog` |
+
+표·SVG 흐름도·접이식 근거(`details`)처럼 sayaya-ui에 대응 컴포넌트가 없는 요소만 기본 HTML로 남깁니다. 폼 값은 `View.fieldValue`/`setFieldValue`로 읽고 씁니다.
 
 ---
 

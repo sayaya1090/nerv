@@ -1,5 +1,7 @@
 package dev.sayaya.nerv.inbox;
 
+import dev.sayaya.nerv.components.Labels;
+
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
@@ -11,9 +13,6 @@ import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
-import elemental2.dom.HTMLInputElement;
-import elemental2.dom.HTMLOptionElement;
-import elemental2.dom.HTMLSelectElement;
 import elemental2.dom.KeyboardEvent;
 import jsinterop.base.Js;
 
@@ -100,11 +99,11 @@ public class Inbox implements EntryPoint {
 
             HTMLElement summaryStrip = add(c, "div", "");
             summaryStrip.className = "inbox-summary-grid";
-            summaryCell(summaryStrip, "결정 유형", decisionKindLabel(kind));
-            summaryCell(summaryStrip, "위험 등급", riskTierLabel(riskTier));
-            summaryCell(summaryStrip, "보류 시 영향", str(row, "blocking_impact"));
+            summaryCell(summaryStrip, Labels.t("inbox.s001", "결정 유형"), decisionKindLabel(kind));
+            summaryCell(summaryStrip, Labels.t("inbox.s002", "위험 등급"), riskTierLabel(riskTier));
+            summaryCell(summaryStrip, Labels.t("inbox.s003", "보류 시 영향"), str(row, "blocking_impact"));
             if (!str(row, "ref_id").isEmpty()) {
-                summaryCell(summaryStrip, "검토 대상", str(row, "ref_id"));
+                summaryCell(summaryStrip, Labels.t("inbox.s004", "검토 대상"), str(row, "ref_id"));
             }
 
             JSONObject review = obj(row, "declassify");
@@ -113,14 +112,14 @@ public class Inbox implements EntryPoint {
             if (reviewable) {
                 HTMLElement declassMeta = add(c, "div", "");
                 declassMeta.className = "inbox-summary-grid";
-                summaryCell(declassMeta, "사내 원본", str(review, "source_uri"));
-                summaryCell(declassMeta, "외부 게시 경로", str(review, "target_public_uri"));
-                summaryCell(declassMeta, "무결성 대조", "원본 · 공개본 위변조 방지 고정됨");
+                summaryCell(declassMeta, Labels.t("inbox.s005", "사내 원본"), str(review, "source_uri"));
+                summaryCell(declassMeta, Labels.t("inbox.s006", "외부 게시 경로"), str(review, "target_public_uri"));
+                summaryCell(declassMeta, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s008", "원본 · 공개본 위변조 방지 고정됨"));
                 add(c, "pre", str(review, "public_payload"));
             } else if (declass) {
-                add(c, "p", "검토할 공개본이 없습니다. 원본을 확인하고 반출을 다시 요청하세요.");
+                add(c, "p", Labels.t("inbox.s009", "검토할 공개본이 없습니다. 원본을 확인하고 반출을 다시 요청하세요."));
             } else if (!str(row, "target_sha256").isEmpty()) {
-                field(c, "무결성 대조", "승인 대상 스냅샷 고정됨");
+                field(c, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s010", "승인 대상 스냅샷 고정됨"));
             }
 
             // High-risk unresolved approvals require a server-issued one-time `evidence_token` minted by
@@ -144,8 +143,8 @@ public class Inbox implements EntryPoint {
                 if (expandedEvidenceGates.contains(cardKey)) evGate.open = true;
                 HTMLElement gateSummary = add(evGate, "summary",
                         tokenReady[0]
-                                ? "검증 근거 열람 완료 · 일회용 승인 토큰 발급됨 (" + evItems.size() + "건)"
-                                : "고위험 결정 — 승인 전 검증 근거 열람 필수 (" + evItems.size() + "건)");
+                                ? Labels.t("inbox.s011", "검증 근거 열람 완료 · 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)")
+                                : Labels.t("inbox.s013", "고위험 결정 — 승인 전 검증 근거 열람 필수 (") + evItems.size() + Labels.t("inbox.s012", "건)"));
                 for (JSONValue item : evItems) {
                     String line = humanizeEvidenceLine(item.isString().stringValue());
                     if (!line.isEmpty()) add(evGate, "blockquote", line);
@@ -155,25 +154,24 @@ public class Inbox implements EntryPoint {
                     requesting[0] = true;
                     tokenReady[0] = false;
                     for (HTMLElement b : gatedApprovalButtons) b.setAttribute("disabled", "");
-                    gateSummary.textContent = "검증 근거 확인 중 · 일회용 승인 토큰 발급 요청…";
+                    gateSummary.textContent = Labels.t("inbox.s014", "검증 근거 확인 중 · 일회용 승인 토큰 발급 요청…");
                     Host.inspectEvidence(caseId, id, tok -> {
                         requesting[0] = false;
                         if (tok == null || tok.isEmpty()) {
                             tokenReady[0] = false;
-                            gateSummary.textContent = "승인 토큰 발급 실패 — 다시 눌러 재시도 (" + evItems.size() + "건)";
+                            gateSummary.textContent = Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)");
                             return;
                         }
                         evidenceTokens.put(cardKey, tok);
                         evidenceTokenMintedAtMs.put(cardKey, JsDate.now());
                         tokenReady[0] = true;
-                        gateSummary.textContent = "검증 근거 열람 완료 · 일회용 승인 토큰 발급됨 (" + evItems.size() + "건)";
+                        gateSummary.textContent = Labels.t("inbox.s011", "검증 근거 열람 완료 · 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)");
                         for (HTMLElement b : gatedApprovalButtons) b.removeAttribute("disabled");
                     });
                 };
                 mintRunner[0] = requestNewToken;
 
-                HTMLElement reissueBtn = add(evGate, "button", "일회용 승인 토큰 재발급");
-                reissueBtn.setAttribute("type", "button");
+                HTMLElement reissueBtn = add(evGate, "md-outlined-button", Labels.t("inbox.s016", "일회용 승인 토큰 재발급"));
                 reissueBtn.className = "preset-chip reissue-token";
                 reissueBtn.addEventListener("click", evt -> {
                     evidenceTokens.remove(cardKey);
@@ -216,8 +214,8 @@ public class Inbox implements EntryPoint {
                 choice.className = "inbox-option-row";
                 HTMLElement detailCol = add(choice, "div", "");
                 detailCol.className = "inbox-option-detail";
-                field(detailCol, "예상 결과", str(option, "expected_outcome"));
-                field(detailCol, "검토 위험", str(option, "risk"));
+                field(detailCol, Labels.t("inbox.s017", "예상 결과"), str(option, "expected_outcome"));
+                field(detailCol, Labels.t("inbox.s018", "검토 위험"), str(option, "risk"));
                 HTMLElement actionCol = add(choice, "div", "");
                 actionCol.className = "inbox-option-action";
                 boolean primary = key.equals(str(row, "recommendation"));
@@ -240,7 +238,7 @@ public class Inbox implements EntryPoint {
             HTMLElement controls = add(c, "footer", "");
             for (JSONValue item : values(row, "system_actions")) {
                 String key = item.isString().stringValue();
-                String label = key.equals("defer") ? "결정 보류" : key.equals("abort_case") ? "케이스 중단" : key;
+                String label = key.equals("defer") ? Labels.t("inbox.s019", "결정 보류") : key.equals("abort_case") ? Labels.t("inbox.s020", "케이스 중단") : key;
                 action(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), false);
             }
         }
@@ -251,7 +249,7 @@ public class Inbox implements EntryPoint {
         draftQuestions.keySet().retainAll(activeKeys);
         draftSeats.keySet().retainAll(activeKeys);
         if (root().childElementCount == 0) {
-            empty(detail.isEmpty() ? "대기 중인 결정이 없습니다." : "이 구역에서 해당 항목을 찾을 수 없습니다.");
+            empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다."));
         }
     }
 
@@ -270,7 +268,7 @@ public class Inbox implements EntryPoint {
 
         HTMLElement head = add(box, "div", "");
         head.className = "inquiry-head";
-        add(head, "h3", "결정 전 담당 에이전트 질의 · 참고 의견");
+        add(head, "h3", Labels.t("inbox.s023", "결정 전 담당 에이전트 질의 · 참고 의견"));
 
         List<String> seats = new ArrayList<>();
         if (assigneesMap != null) {
@@ -293,7 +291,7 @@ public class Inbox implements EntryPoint {
                 HTMLDetailsElement collapse = (HTMLDetailsElement) DomGlobal.document.createElement("details");
                 collapse.className = "inquiry-collapse";
                 if (expandedInquiries.contains(cardKey)) collapse.open = true;
-                add(collapse, "summary", "참고용 질의응답 펼치기 (" + history.size() + "건 · 미검증 응답은 승인 근거에서 제외)");
+                add(collapse, "summary", Labels.t("inbox.s024", "참고용 질의응답 펼치기 (") + history.size() + Labels.t("inbox.s025", "건 · 미검증 응답은 승인 근거에서 제외)"));
                 collapse.addEventListener("toggle", evt -> {
                     if (collapse.open) expandedInquiries.add(cardKey);
                     else expandedInquiries.remove(cardKey);
@@ -319,72 +317,70 @@ public class Inbox implements EntryPoint {
 
                 HTMLElement metaRow = add(turn, "div", "");
                 metaRow.className = "inquiry-meta";
-                HTMLElement qEl = add(metaRow, "div", "질문 (" + seat + " 앞): " + str(inq, "question"));
+                HTMLElement qEl = add(metaRow, "div", Labels.t("inbox.s026", "질문 (") + seat + Labels.t("inbox.s027", " 앞): ") + str(inq, "question"));
                 qEl.className = "inquiry-q";
 
-                String badgeText = isSecurityAlert ? "보안 경보 · 응답 폐기"
-                        : (isAgentConsult ? "에이전트 답변 · 검증 안 됨" : "코디네이터 요약 · 대의원 미호출");
+                String badgeText = isSecurityAlert ? Labels.t("inbox.s028", "보안 경보 · 응답 폐기")
+                        : (isAgentConsult ? Labels.t("inbox.s029", "에이전트 답변 · 검증 안 됨") : Labels.t("inbox.s030", "코디네이터 요약 · 대의원 미호출"));
                 String badgeTone = isSecurityAlert ? "error" : (isAgentConsult ? "warn" : "neutral");
                 HTMLElement srcBadge = add(metaRow, "small", badgeText);
                 srcBadge.setAttribute("data-tone", badgeTone);
 
                 if (!errMsg.isEmpty()) {
-                    HTMLElement errEl = add(turn, "div", "대의원 호출 오류 기록: " + errMsg);
+                    HTMLElement errEl = add(turn, "div", Labels.t("inbox.s031", "대의원 호출 오류 기록: ") + errMsg);
                     errEl.className = "inquiry-err";
                 }
 
                 String speaker = isAgentConsult
-                        ? (seat + (del.isEmpty() ? "" : " · " + del) + " (미검증 의견)")
-                        : "코디네이터 (원장 사실 요약)";
+                        ? (seat + (del.isEmpty() ? "" : " · " + del) + Labels.t("inbox.s032", " (미검증 의견)"))
+                        : Labels.t("inbox.s033", "코디네이터 (원장 사실 요약)");
                 HTMLElement aEl = add(turn, "div", speaker + ": " + str(inq, "answer"));
                 aEl.className = "inquiry-a";
 
                 if (isAgentConsult) {
-                    HTMLElement warnEl = add(turn, "p", "주의: 검증되지 않은 에이전트 자유 산문입니다. 승인 여부는 상단 해시와 러너 영수증만으로 결정하세요.");
+                    HTMLElement warnEl = add(turn, "p", Labels.t("inbox.s034", "주의: 검증되지 않은 에이전트 자유 산문입니다. 승인 여부는 상단 해시와 러너 영수증만으로 결정하세요."));
                     warnEl.className = "inquiry-caution";
                 }
             }
         }
 
-        HTMLSelectElement seatSelect = (HTMLSelectElement) DomGlobal.document.createElement("select");
+        HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         seatSelect.className = "inquiry-seat";
-        seatSelect.setAttribute("aria-label", "질문할 담당 에이전트");
+        seatSelect.setAttribute("aria-label", Labels.t("inbox.s035", "질문할 담당 에이전트"));
+        String savedSeat = draftSeats.get(cardKey);
+        String initialSeat = savedSeat != null && seats.contains(savedSeat) ? savedSeat : (seats.isEmpty() ? "" : seats.get(0));
         for (String seatId : seats) {
-            HTMLOptionElement opt = (HTMLOptionElement) DomGlobal.document.createElement("option");
-            opt.value = seatId;
-            opt.textContent = "담당 에이전트: " + seatId;
+            HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+            opt.setAttribute("value", seatId);
+            if (seatId.equals(initialSeat)) opt.setAttribute("selected", "");
+            add(opt, "div", Labels.t("inbox.s036", "담당 에이전트: ") + seatId).setAttribute("slot", "headline");
             seatSelect.appendChild(opt);
         }
-        String savedSeat = draftSeats.get(cardKey);
-        if (savedSeat != null && seats.contains(savedSeat)) {
-            seatSelect.value = savedSeat;
-        }
-        seatSelect.addEventListener("change", evt -> draftSeats.put(cardKey, seatSelect.value));
+        seatSelect.addEventListener("change", evt -> draftSeats.put(cardKey, fieldValue(seatSelect)));
 
-        HTMLInputElement input = (HTMLInputElement) DomGlobal.document.createElement("input");
-        input.type = "text";
+        HTMLElement input = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
         input.className = "inquiry-input";
-        input.placeholder = "담당자에게 근거·영향·롤백·대안을 질문하세요…";
-        input.setAttribute("aria-label", "담당자에게 보낼 질문");
+        input.setAttribute("placeholder", Labels.t("inbox.s037", "담당자에게 근거·영향·롤백·대안을 질문하세요…"));
+        input.setAttribute("aria-label", Labels.t("inbox.s038", "담당자에게 보낼 질문"));
         String savedDraft = draftQuestions.get(cardKey);
         if (savedDraft != null) {
-            input.value = savedDraft;
+            setFieldValue(input, savedDraft);
         }
-        input.addEventListener("input", evt -> draftQuestions.put(cardKey, input.value));
+        input.addEventListener("input", evt -> draftQuestions.put(cardKey, fieldValue(input)));
 
-        HTMLElement presets = add(box, "div", "");
+        HTMLElement presets = add(box, "md-chip-set", "");
         presets.className = "inquiry-presets";
         String[] quickQuestions = new String[]{
-                "실패 시 롤백과 복구 절차는?",
-                "다른 선택지와 핵심 차이는?",
-                "놓친 부작용이나 선행 조건은?"
+                Labels.t("inbox.s039", "실패 시 롤백과 복구 절차는?"),
+                Labels.t("inbox.s040", "다른 선택지와 핵심 차이는?"),
+                Labels.t("inbox.s041", "놓친 부작용이나 선행 조건은?")
         };
         for (String preset : quickQuestions) {
-            HTMLElement btn = add(presets, "button", preset);
-            btn.setAttribute("type", "button");
+            HTMLElement btn = add(presets, "md-assist-chip", "");
+            btn.setAttribute("label", preset);
             btn.className = "preset-chip";
             btn.addEventListener("click", evt -> {
-                input.value = preset;
+                setFieldValue(input, preset);
                 draftQuestions.put(cardKey, preset);
                 input.focus();
             });
@@ -396,13 +392,13 @@ public class Inbox implements EntryPoint {
         formRow.appendChild(input);
 
         Runnable send = () -> {
-            String q = input.value == null ? "" : input.value.trim();
+            String q = fieldValue(input).trim();
             if (q.isEmpty()) {
                 input.focus();
                 return;
             }
             draftQuestions.remove(cardKey);
-            Host.ask(caseId, decisionId, seatSelect.value, q);
+            Host.ask(caseId, decisionId, fieldValue(seatSelect), q);
         };
         input.addEventListener("keydown", evt -> {
             KeyboardEvent ke = Js.uncheckedCast(evt);
@@ -411,7 +407,7 @@ public class Inbox implements EntryPoint {
                 send.run();
             }
         });
-        HTMLElement sendBtn = add(formRow, "md-outlined-button", "질문하기");
+        HTMLElement sendBtn = add(formRow, "md-outlined-button", Labels.t("inbox.s042", "질문하기"));
         sendBtn.className = "inquiry-send";
         sendBtn.addEventListener("click", evt -> send.run());
     }
@@ -427,26 +423,26 @@ public class Inbox implements EntryPoint {
     private static String decisionKindLabel(String kind) {
         if (kind == null) return "";
         switch (kind) {
-            case "pact_ratify": return "실행 헌장 비준";
-            case "declassify": return "공개 반출 심사";
-            case "provision_seat": return "전담 에이전트 배치";
-            case "budget_tripped": return "예산 한도 도달";
-            case "retries_exhausted": return "재시도 한도 도달";
-            case "contest": return "검증 판정 재정";
-            case "contract_retire": return "계약 축소 승인";
-            case "untaint_approve": return "외부 입력 정제 승인";
-            case "tainted_merge_approve": return "오염 주의 병합 심사";
-            case "deploy_approve": return "운영 배포 승인";
-            case "milestone_waive": return "검증 일정 면제";
-            case "delegate_failover": return "에이전트 전환";
+            case "pact_ratify": return Labels.t("inbox.s043", "실행 헌장 비준");
+            case "declassify": return Labels.t("inbox.s044", "공개 반출 심사");
+            case "provision_seat": return Labels.t("inbox.s045", "전담 에이전트 배치");
+            case "budget_tripped": return Labels.t("inbox.s046", "예산 한도 도달");
+            case "retries_exhausted": return Labels.t("inbox.s047", "재시도 한도 도달");
+            case "contest": return Labels.t("inbox.s048", "검증 판정 재정");
+            case "contract_retire": return Labels.t("inbox.s049", "계약 축소 승인");
+            case "untaint_approve": return Labels.t("inbox.s050", "외부 입력 정제 승인");
+            case "tainted_merge_approve": return Labels.t("inbox.s051", "오염 주의 병합 심사");
+            case "deploy_approve": return Labels.t("inbox.s052", "운영 배포 승인");
+            case "milestone_waive": return Labels.t("inbox.s053", "검증 일정 면제");
+            case "delegate_failover": return Labels.t("inbox.s054", "에이전트 전환");
             default: return kind;
         }
     }
 
     private static String riskTierLabel(String tier) {
-        if ("high".equals(tier)) return "높음 · 근거 열람 필수";
-        if ("medium".equals(tier)) return "보통";
-        if ("low".equals(tier)) return "낮음";
+        if ("high".equals(tier)) return Labels.t("inbox.s055", "높음 · 근거 열람 필수");
+        if ("medium".equals(tier)) return Labels.t("inbox.s056", "보통");
+        if ("low".equals(tier)) return Labels.t("inbox.s057", "낮음");
         return tier == null ? "" : tier;
     }
 
@@ -454,10 +450,10 @@ public class Inbox implements EntryPoint {
         if (raw == null) return "";
         String t = raw.trim();
         if (t.startsWith("public_payload_sha256:") || t.startsWith("source_sha256:")) {
-            return "공개 요약본 및 원본의 위변조 방지 지문이 서버에 고정되었습니다.";
+            return Labels.t("inbox.s058", "공개 요약본 및 원본의 위변조 방지 지문이 서버에 고정되었습니다.");
         }
         if (t.startsWith("pact_sha256:")) {
-            return "비준 요청된 실행 헌장 내용 전체가 서버에 변경 불가 상태로 고정되었습니다.";
+            return Labels.t("inbox.s059", "비준 요청된 실행 헌장 내용 전체가 서버에 변경 불가 상태로 고정되었습니다.");
         }
         return t;
     }

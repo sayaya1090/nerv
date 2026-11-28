@@ -1,5 +1,7 @@
 package dev.sayaya.nerv.cases;
 
+import dev.sayaya.nerv.components.Labels;
+
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
@@ -39,7 +41,7 @@ public class Cases implements EntryPoint {
             rows.add(row);
         }
         if (rows.isEmpty()) {
-            empty(detail.isEmpty() ? "등록된 케이스가 없습니다." : "이 구역에서 해당 항목을 찾을 수 없습니다.");
+            empty(detail.isEmpty() ? Labels.t("cases.s001", "등록된 케이스가 없습니다.") : Labels.t("cases.s002", "이 구역에서 해당 항목을 찾을 수 없습니다."));
             return;
         }
 
@@ -64,14 +66,14 @@ public class Cases implements EntryPoint {
         HTMLElement lanes = kanbanBoard(
                 root(),
                 "CASE KANBAN BOARD",
-                "단계별 케이스 진행 칸반",
-                "총 " + rows.size() + "건",
+                Labels.t("cases.s003", "단계별 케이스 진행 칸반"),
+                Labels.t("cases.s004", "총 ") + rows.size() + Labels.t("cases.s005", "건"),
                 "case-board"
         );
-        HTMLElement laneUphill = kanbanLane(lanes, "원인 분석 · 설계", "active");
-        HTMLElement laneCrest = kanbanLane(lanes, "계획 검토 · 승인 대기", "warn");
-        HTMLElement laneDownhill = kanbanLane(lanes, "구현 · 자동 검증", "active");
-        HTMLElement laneDone = kanbanLane(lanes, "검증 완료 · 종결", "done");
+        HTMLElement laneUphill = kanbanLane(lanes, Labels.t("cases.s006", "원인 분석 · 설계"), "active");
+        HTMLElement laneCrest = kanbanLane(lanes, Labels.t("cases.s007", "계획 검토 · 승인 대기"), "warn");
+        HTMLElement laneDownhill = kanbanLane(lanes, Labels.t("cases.s008", "구현 · 자동 검증"), "active");
+        HTMLElement laneDone = kanbanLane(lanes, Labels.t("cases.s009", "검증 완료 · 종결"), "done");
 
         for (JSONObject row : rows) {
             String id = str(row, "case_id");
@@ -87,7 +89,7 @@ public class Cases implements EntryPoint {
             c.setAttribute("data-case-id", id);
             stageStepper(c, state);
             populateCaseMetrics(c, row);
-            action(c, "상세 보기", () -> Host.go("/cases/" + URL.encodePathSegment(id)), false);
+            action(c, Labels.t("cases.s010", "상세 보기"), () -> Host.go("/cases/" + URL.encodePathSegment(id)), false);
         }
         finishKanban(lanes);
     }
@@ -98,31 +100,30 @@ public class Cases implements EntryPoint {
 
         HTMLElement crumb = add(root(), "nav", "");
         crumb.className = "depth-crumb";
-        crumb.setAttribute("aria-label", "계층 경로");
-        HTMLElement backBtn = add(crumb, "button", "← 전체 케이스 상황판");
-        backBtn.setAttribute("type", "button");
+        crumb.setAttribute("aria-label", Labels.t("cases.s011", "계층 경로"));
+        HTMLElement backBtn = add(crumb, "md-text-button", Labels.t("cases.s012", "← 전체 케이스 상황판"));
         backBtn.className = "crumb-back";
         backBtn.addEventListener("click", evt -> Host.go("/cases"));
         add(crumb, "span", "›").className = "crumb-sep";
-        add(crumb, "strong", id + " 상세 실행 계층").className = "crumb-current";
+        add(crumb, "strong", id + Labels.t("cases.s013", " 상세 실행 계층")).className = "crumb-current";
 
         HTMLElement c = card(id, str(row, "goal"), stateLabel(state));
         c.setAttribute("data-case-detail", id);
         stageStepper(c, state);
         populateCaseMetrics(c, row);
-        field(c, "증거 확보", "true".equals(str(row, "evidence_secured")) ? "확보" : "대기");
+        field(c, Labels.t("cases.s014", "증거 확보"), "true".equals(str(row, "evidence_secured")) ? Labels.t("cases.s015", "확보") : Labels.t("cases.s016", "대기"));
         String pactId = str(row, "pact_id");
-        if (!pactId.isEmpty()) field(c, "실행 헌장", pactId);
+        if (!pactId.isEmpty()) field(c, Labels.t("cases.s017", "실행 헌장"), pactId);
         for (JSONValue gt : values(row, "gate_tasks")) {
             JSONObject task = gt.isObject();
             String ver = str(task, "producer_delegate") + " → " + str(task, "verifier_delegate");
-            String status = "true".equals(str(task, "passed")) ? "통과" : "실패";
-            field(c, "태스크 " + str(task, "task_id"), status + " (" + ver + ")");
+            String status = "true".equals(str(task, "passed")) ? Labels.t("cases.s018", "통과") : Labels.t("cases.s019", "실패");
+            field(c, Labels.t("cases.s020", "태스크 ") + str(task, "task_id"), status + " (" + ver + ")");
         }
         for (JSONValue item : values(row, "decisions")) {
-            field(c, "관련 결정", str(item.isObject(), "headline"));
+            field(c, Labels.t("cases.s021", "관련 결정"), str(item.isObject(), "headline"));
         }
-        action(c, "목록으로", () -> Host.go("/cases"), false);
+        action(c, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false);
 
         List<JSONValue> dagRaw = values(row, "dag_nodes");
         if (!dagRaw.isEmpty()) {
@@ -133,10 +134,10 @@ public class Cases implements EntryPoint {
     }
 
     private void populateCaseMetrics(HTMLElement c, JSONObject row) {
-        field(c, "검증 관문", str(row, "gates_passed") + " / " + str(row, "gates_total"));
+        field(c, Labels.t("cases.s023", "검증 관문"), str(row, "gates_passed") + " / " + str(row, "gates_total"));
         JSONObject budget = obj(row, "appetite");
         if (budget != null) {
-            field(c, "사용 시간", str(budget, "spent_minutes") + " / " + str(budget, "max_minutes") + "분");
+            field(c, Labels.t("cases.s024", "사용 시간"), str(budget, "spent_minutes") + " / " + str(budget, "max_minutes") + Labels.t("cases.s025", "분"));
             progress(c, num(budget, "spent_minutes"), num(budget, "max_minutes"));
         }
         JSONObject fc = obj(row, "forecast");
@@ -144,9 +145,9 @@ public class Cases implements EntryPoint {
         if (eta != null) {
             String p50 = str(eta, "p50_minutes"), p85 = str(eta, "p85_minutes");
             if (!p50.isEmpty() && !p85.isEmpty()) {
-                field(c, "예측 ETA", "P50 " + p50 + "분 ~ P85 " + p85 + "분");
+                field(c, Labels.t("cases.s026", "예측 ETA"), "P50 " + p50 + Labels.t("cases.s027", "분 ~ P85 ") + p85 + Labels.t("cases.s025", "분"));
             } else {
-                field(c, "예측 단계", str(eta, "stage"));
+                field(c, Labels.t("cases.s028", "예측 단계"), str(eta, "stage"));
             }
         }
     }
@@ -158,14 +159,14 @@ public class Cases implements EntryPoint {
         HTMLElement lanes = kanbanBoard(
                 root(),
                 "TASK EXECUTION KANBAN",
-                "헌장 태스크 · 결정 관문 칸반",
+                Labels.t("cases.s029", "헌장 태스크 · 결정 관문 칸반"),
                 pactId.isEmpty() ? caseId : pactId,
                 "task-board"
         );
-        HTMLElement laneBlocked = kanbanLane(lanes, "승인 · 선행 잠금", "warn");
-        HTMLElement lanePending = kanbanLane(lanes, "실행 대기", "neutral");
-        HTMLElement laneRunning = kanbanLane(lanes, "실행 · 검증 중", "active");
-        HTMLElement laneDone = kanbanLane(lanes, "검증 완료 · 판정", "done");
+        HTMLElement laneBlocked = kanbanLane(lanes, Labels.t("cases.s030", "승인 · 선행 잠금"), "warn");
+        HTMLElement lanePending = kanbanLane(lanes, Labels.t("cases.s031", "실행 대기"), "neutral");
+        HTMLElement laneRunning = kanbanLane(lanes, Labels.t("cases.s032", "실행 · 검증 중"), "active");
+        HTMLElement laneDone = kanbanLane(lanes, Labels.t("cases.s033", "검증 완료 · 판정"), "done");
 
         for (JSONValue val : dagRaw) {
             JSONObject n = val.isObject();
@@ -178,7 +179,7 @@ public class Cases implements EntryPoint {
             String status = str(n, "status");
             boolean isDecision = "decision".equals(kind);
 
-            String nodeCode = isDecision ? ("결정 · " + zone) : ("태스크 · " + zone);
+            String nodeCode = isDecision ? (Labels.t("cases.s034", "결정 · ") + zone) : (Labels.t("cases.s035", "태스크 · ") + zone);
             String badge = dagStatusLabel(status, isDecision);
             String tone = dagStatusTone(status);
             Runnable nav = isDecision && "blocked".equals(status) ? () -> Host.go("/inbox") : null;
@@ -190,7 +191,7 @@ public class Cases implements EntryPoint {
                 String dep = depVal.isString().stringValue();
                 depLabels.add(dep);
                 String edgeStyle = "blocked".equals(status) ? "dashed" : ("running".equals(status) ? "active" : "normal");
-                edges.add(new FlowGraph.Edge(dep, nid, edgeStyle, dep.startsWith("decision:") ? "승인" : ""));
+                edges.add(new FlowGraph.Edge(dep, nid, edgeStyle, dep.startsWith("decision:") ? Labels.t("cases.s036", "승인") : ""));
             }
 
             HTMLElement targetLane;
@@ -200,16 +201,16 @@ public class Cases implements EntryPoint {
             else targetLane = lanePending;
 
             HTMLElement item = subCardIn(targetLane, nodeCode, label, badge, tone);
-            if (!sub.isEmpty()) field(item, isDecision ? "결정 분류" : "담당 에이전트", sub);
-            if (!depLabels.isEmpty()) field(item, "선행 조건", String.join(", ", depLabels));
+            if (!sub.isEmpty()) field(item, isDecision ? Labels.t("cases.s037", "결정 분류") : Labels.t("cases.s038", "담당 에이전트"), sub);
+            if (!depLabels.isEmpty()) field(item, Labels.t("cases.s039", "선행 조건"), String.join(", ", depLabels));
         }
 
         finishKanban(lanes);
         FlowGraph.render(
                 root(),
                 "PACT DEPENDENCY GRAPH",
-                "태스크 · 결정 의존성 흐름도",
-                pactId.isEmpty() ? ("케이스 " + caseId) : ("헌장 " + pactId),
+                Labels.t("cases.s040", "태스크 · 결정 의존성 흐름도"),
+                pactId.isEmpty() ? (Labels.t("cases.s041", "케이스 ") + caseId) : (Labels.t("cases.s042", "헌장 ") + pactId),
                 "dag-graph",
                 null,
                 nodes,
@@ -219,12 +220,12 @@ public class Cases implements EntryPoint {
 
     private void renderLifecycleStageGraph(String currentState) {
         String[][] stages = new String[][]{
-                {"s0", "STAGE 1", "접수 · 분류", "triage"},
-                {"s1", "STAGE 2", "원인 분석 · 증거 확보", "investigating"},
-                {"s2", "STAGE 3", "실행 계획 · 승인", "crest_review"},
-                {"s3", "STAGE 4", "격리 구현 · 검증", "cell_running"},
-                {"s4", "STAGE 5", "통합 병합 검증", "integrating"},
-                {"s5", "STAGE 6", "검증 완료 · 종결", "verified"}
+                {"s0", "STAGE 1", Labels.t("cases.s043", "접수 · 분류"), "triage"},
+                {"s1", "STAGE 2", Labels.t("cases.s044", "원인 분석 · 증거 확보"), "investigating"},
+                {"s2", "STAGE 3", Labels.t("cases.s045", "실행 계획 · 승인"), "crest_review"},
+                {"s3", "STAGE 4", Labels.t("cases.s046", "격리 구현 · 검증"), "cell_running"},
+                {"s4", "STAGE 5", Labels.t("cases.s047", "통합 병합 검증"), "integrating"},
+                {"s5", "STAGE 6", Labels.t("cases.s009", "검증 완료 · 종결"), "verified"}
         };
         int activeIdx = lifecycleIndex(currentState);
         boolean alert = "at_risk".equals(currentState) || "blocked_on_decision".equals(currentState);
@@ -232,7 +233,7 @@ public class Cases implements EntryPoint {
         List<FlowGraph.Edge> edges = new ArrayList<>();
         for (int i = 0; i < stages.length; i++) {
             String tone = i < activeIdx ? "done" : (i == activeIdx ? (alert ? "error" : "active") : "neutral");
-            String badge = i < activeIdx ? "완료" : (i == activeIdx ? stateLabel(currentState) : "예정");
+            String badge = i < activeIdx ? Labels.t("cases.s048", "완료") : (i == activeIdx ? stateLabel(currentState) : Labels.t("cases.s049", "예정"));
             nodes.add(new FlowGraph.Node(stages[i][0], stages[i][1], stages[i][2], stages[i][3], badge, tone, i, null));
             if (i > 0) {
                 edges.add(new FlowGraph.Edge(stages[i - 1][0], stages[i][0], i <= activeIdx ? "active" : "normal", ""));
@@ -241,8 +242,8 @@ public class Cases implements EntryPoint {
         FlowGraph.render(
                 root(),
                 "CASE LIFECYCLE GRAPH",
-                "케이스 생명주기 진행 흐름 그래프",
-                "현재 상태: " + stateLabel(currentState),
+                Labels.t("cases.s050", "케이스 생명주기 진행 흐름 그래프"),
+                Labels.t("cases.s051", "현재 상태: ") + stateLabel(currentState),
                 "stage-graph",
                 null,
                 nodes,
@@ -289,20 +290,20 @@ public class Cases implements EntryPoint {
     }
 
     private static String stateLabel(String state) {
-        if (state == null) return "대기";
+        if (state == null) return Labels.t("cases.s016", "대기");
         switch (state) {
-            case "triage": return "접수 분류";
-            case "investigating": return "원인 분석";
-            case "at_risk": return "진행 지연 주의";
-            case "coordinating": return "복수 에이전트 조율";
-            case "pact_drafted": return "실행 계획 초안";
-            case "crest_review": return "계획 승인 대기";
-            case "blocked_on_decision": return "관리자 결정 대기";
-            case "cell_running": return "격리 구현 중";
-            case "gate_checking": return "관문 검증 중";
-            case "integrating": return "통합 병합 검증";
-            case "verified": return "검증 완료";
-            case "closed": return "종결";
+            case "triage": return Labels.t("cases.s052", "접수 분류");
+            case "investigating": return Labels.t("cases.s053", "원인 분석");
+            case "at_risk": return Labels.t("cases.s054", "진행 지연 주의");
+            case "coordinating": return Labels.t("cases.s055", "복수 에이전트 조율");
+            case "pact_drafted": return Labels.t("cases.s056", "실행 계획 초안");
+            case "crest_review": return Labels.t("cases.s057", "계획 승인 대기");
+            case "blocked_on_decision": return Labels.t("cases.s058", "관리자 결정 대기");
+            case "cell_running": return Labels.t("cases.s059", "격리 구현 중");
+            case "gate_checking": return Labels.t("cases.s060", "관문 검증 중");
+            case "integrating": return Labels.t("cases.s047", "통합 병합 검증");
+            case "verified": return Labels.t("cases.s061", "검증 완료");
+            case "closed": return Labels.t("cases.s062", "종결");
             default: return state;
         }
     }
@@ -316,12 +317,12 @@ public class Cases implements EntryPoint {
     }
 
     private static String dagStatusLabel(String status, boolean isDecision) {
-        if ("passed".equals(status)) return isDecision ? "승인됨" : "통과";
-        if ("failed".equals(status)) return isDecision ? "거절됨" : "실패";
-        if ("running".equals(status)) return "실행 중";
-        if ("blocked".equals(status)) return isDecision ? "승인 대기" : "잠금 대기";
-        if ("cancelled".equals(status)) return "중단됨";
-        return "대기";
+        if ("passed".equals(status)) return isDecision ? Labels.t("cases.s063", "승인됨") : Labels.t("cases.s018", "통과");
+        if ("failed".equals(status)) return isDecision ? Labels.t("cases.s064", "거절됨") : Labels.t("cases.s019", "실패");
+        if ("running".equals(status)) return Labels.t("cases.s065", "실행 중");
+        if ("blocked".equals(status)) return isDecision ? Labels.t("cases.s066", "승인 대기") : Labels.t("cases.s067", "잠금 대기");
+        if ("cancelled".equals(status)) return Labels.t("cases.s068", "중단됨");
+        return Labels.t("cases.s016", "대기");
     }
 
     private static String dagStatusTone(String status) {

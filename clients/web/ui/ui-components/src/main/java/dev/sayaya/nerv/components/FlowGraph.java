@@ -95,7 +95,7 @@ public final class FlowGraph {
         }
 
         if (nodes.isEmpty()) {
-            HTMLElement emptyMsg = View.add(panel, "p", "표시할 그래프 노드가 없습니다.");
+            HTMLElement emptyMsg = View.add(panel, "p", Labels.t("flow.s001", "표시할 그래프 노드가 없습니다."));
             emptyMsg.className = "lane-empty";
             return panel;
         }
@@ -175,7 +175,7 @@ public final class FlowGraph {
 
         if (hasHeaders) {
             for (int c = 0; c <= maxCol; c++) {
-                String hdr = c < colHeaders.length ? colHeaders[c] : ("단계 " + (c + 1));
+                String hdr = c < colHeaders.length ? colHeaders[c] : (Labels.t("flow.s002", "단계 ") + (c + 1));
                 double cx = PAD_X + c * (NODE_W + COL_GAP) + NODE_W / 2.0;
                 Element label = svgEl("text");
                 label.setAttribute("class", "flow-col-header");

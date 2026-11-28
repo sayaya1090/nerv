@@ -1,5 +1,7 @@
 package dev.sayaya.nerv.hub;
 
+import dev.sayaya.nerv.components.Labels;
+
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
@@ -26,7 +28,7 @@ public class Hub implements EntryPoint {
             if (row != null) rows.add(row);
         }
         if (rows.isEmpty()) {
-            empty(detail.isEmpty() ? "게시된 산출물이 없습니다." : "이 구역에서 해당 항목을 찾을 수 없습니다.");
+            empty(detail.isEmpty() ? Labels.t("hub.s001", "게시된 산출물이 없습니다.") : Labels.t("hub.s002", "이 구역에서 해당 항목을 찾을 수 없습니다."));
             return;
         }
 
@@ -50,7 +52,7 @@ public class Hub implements EntryPoint {
             boolean tainted = "true".equals(str(row, "tainted"));
             boolean stale = "true".equals(str(row, "stale"));
             String zone = str(row, "origin_zone");
-            String badge = tainted ? "정제 필요" : (stale ? "재검토" : ("open".equals(zone) ? "공개본" : "정본"));
+            String badge = tainted ? Labels.t("hub.s003", "정제 필요") : (stale ? Labels.t("hub.s004", "재검토") : ("open".equals(zone) ? Labels.t("hub.s005", "공개본") : Labels.t("hub.s006", "정본")));
             String tone = tainted ? "error" : (stale ? "warn" : ("open".equals(zone) ? "active" : "done"));
             String caseId = str(row, "source_case_id");
             String meta = str(row, "producer_seat") + (caseId.isEmpty() ? "" : " · " + caseId);
@@ -66,26 +68,26 @@ public class Hub implements EntryPoint {
                 String resolved = resolveRef(rawRef, knownIds, latestByBase);
                 if (!knownIds.containsKey(resolved)) {
                     knownIds.put(resolved, true);
-                    nodes.add(new FlowGraph.Node(resolved, resolved, "상위 참조 산출물", "", "참조", "neutral", -1, null));
+                    nodes.add(new FlowGraph.Node(resolved, resolved, Labels.t("hub.s007", "상위 참조 산출물"), "", Labels.t("hub.s008", "참조"), "neutral", -1, null));
                 }
-                edges.add(new FlowGraph.Edge(resolved, targetKey, "normal", "파생"));
+                edges.add(new FlowGraph.Edge(resolved, targetKey, "normal", Labels.t("hub.s009", "파생")));
             }
             String declassSrc = str(row, "declassified_from_uri");
             if (!declassSrc.isEmpty()) {
                 String resolved = resolveRef(declassSrc, knownIds, latestByBase);
                 if (!knownIds.containsKey(resolved)) {
                     knownIds.put(resolved, true);
-                    nodes.add(new FlowGraph.Node(resolved, resolved, "반출 원본 산출물", "secure", "원본", "done", -1, null));
+                    nodes.add(new FlowGraph.Node(resolved, resolved, Labels.t("hub.s010", "반출 원본 산출물"), "secure", Labels.t("hub.s011", "원본"), "done", -1, null));
                 }
-                edges.add(new FlowGraph.Edge(resolved, targetKey, "dashed", "반출 승인"));
+                edges.add(new FlowGraph.Edge(resolved, targetKey, "dashed", Labels.t("hub.s012", "반출 승인")));
             }
         }
 
         FlowGraph.render(
                 root(),
                 "ARTIFACT LINEAGE GRAPH",
-                "산출물 파생 · 반출 계보 그래프",
-                "정본 파생(실선) · 비식별 공개 반출(점선)",
+                Labels.t("hub.s013", "산출물 파생 · 반출 계보 그래프"),
+                Labels.t("hub.s014", "정본 파생(실선) · 비식별 공개 반출(점선)"),
                 "lineage-graph",
                 null,
                 nodes,
@@ -97,13 +99,13 @@ public class Hub implements EntryPoint {
         HTMLElement lanes = kanbanBoard(
                 root(),
                 "ARTIFACT STATUS KANBAN",
-                "산출물 상태별 칸반 보드",
-                "총 " + rows.size() + "건",
+                Labels.t("hub.s015", "산출물 상태별 칸반 보드"),
+                Labels.t("hub.s016", "총 ") + rows.size() + Labels.t("hub.s017", "건"),
                 "hub-board"
         );
-        HTMLElement laneTainted = kanbanLane(lanes, "⚠ 오염 · 정제 대기", "error");
-        HTMLElement laneStale = kanbanLane(lanes, "↻ 재검토 필요 (Stale)", "warn");
-        HTMLElement laneClean = kanbanLane(lanes, "✓ 검증 정본 · 공개본", "done");
+        HTMLElement laneTainted = kanbanLane(lanes, Labels.t("hub.s018", "⚠ 오염 · 정제 대기"), "error");
+        HTMLElement laneStale = kanbanLane(lanes, Labels.t("hub.s019", "↻ 재검토 필요 (Stale)"), "warn");
+        HTMLElement laneClean = kanbanLane(lanes, Labels.t("hub.s020", "✓ 검증 정본 · 공개본"), "done");
 
         for (JSONObject row : rows) {
             boolean tainted = "true".equals(str(row, "tainted"));
@@ -114,22 +116,22 @@ public class Hub implements EntryPoint {
 
             HTMLElement c = cardIn(target, str(row, "artifact_uri") + " @v" + str(row, "version"),
                     str(row, "title"), originZone, tone);
-            field(c, "작성 에이전트", str(row, "producer_seat"));
-            field(c, "출처 케이스", str(row, "source_case_id"));
-            field(c, "검증 상태", tainted ? "정제 필요" : "오염 신호 없음");
-            if (stale) field(c, "갱신 상태", "재검토 필요");
+            field(c, Labels.t("hub.s021", "작성 에이전트"), str(row, "producer_seat"));
+            field(c, Labels.t("hub.s022", "출처 케이스"), str(row, "source_case_id"));
+            field(c, Labels.t("hub.s023", "검증 상태"), tainted ? Labels.t("hub.s003", "정제 필요") : Labels.t("hub.s024", "오염 신호 없음"));
+            if (stale) field(c, Labels.t("hub.s025", "갱신 상태"), Labels.t("hub.s026", "재검토 필요"));
             JSONObject receipt = obj(row, "gate_receipt");
             if (receipt != null) {
                 String receiptId = str(receipt, "receipt_id");
                 String verifier = str(receipt, "verifier_delegate");
                 if ("operator_bootstrap".equals(receiptId)) {
-                    field(c, "등재 경로", "운영자 부트스트랩 (Gate 미실행)");
+                    field(c, Labels.t("hub.s027", "등재 경로"), Labels.t("hub.s028", "운영자 부트스트랩 (Gate 미실행)"));
                 } else if (!verifier.isEmpty()) {
-                    field(c, "교차 검증", str(receipt, "producer_delegate") + " → " + verifier);
+                    field(c, Labels.t("hub.s029", "교차 검증"), str(receipt, "producer_delegate") + " → " + verifier);
                 }
             }
             if (!str(row, "sha256").isEmpty()) {
-                field(c, "무결성 검증", "정본 내용 고정됨");
+                field(c, Labels.t("hub.s030", "무결성 검증"), Labels.t("hub.s031", "정본 내용 고정됨"));
             }
 
             List<JSONValue> lineage = values(row, "derived_from");
@@ -138,7 +140,7 @@ public class Hub implements EntryPoint {
                 HTMLElement chips = add(c, "div", "");
                 chips.className = "chips";
                 if (!declassSrc.isEmpty()) {
-                    HTMLElement chip = add(chips, "span", "반출 원본: " + declassSrc);
+                    HTMLElement chip = add(chips, "span", Labels.t("hub.s032", "반출 원본: ") + declassSrc);
                     chip.className = "chip";
                 }
                 for (JSONValue item : lineage) {
@@ -153,7 +155,7 @@ public class Hub implements EntryPoint {
             if (!content.isEmpty()) {
                 HTMLElement reader = add(c, "details", "");
                 reader.className = "doc-reader";
-                add(reader, "summary", "산출물 본문 열람");
+                add(reader, "summary", Labels.t("hub.s033", "산출물 본문 열람"));
                 add(reader, "pre", content);
             }
         }

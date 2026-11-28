@@ -45,8 +45,8 @@ async function run() {
     if(existsSync(join(state,'web-open.token'))) Object.assign(tokens,JSON.parse(readFileSync(join(state,'web-open.token'))));
     browser=await chromium.launch();
     const errors=[];
-    async function login(value,path='/',setup) {
-      const page=await browser.newPage();
+    async function login(value,path='/',setup,locale='ko-KR') {
+      const page=await browser.newPage({locale});
       page.on('pageerror',err=>errors.push(err.message));
       page.nervWsFrames=[]; page.nervSse=[];
       page.on('websocket',ws=>{ if(ws.url().includes('/api/stream')) ws.on('framereceived',f=>page.nervWsFrames.push(String(f.payload))); });
@@ -55,7 +55,7 @@ async function run() {
       await page.addInitScript(()=>document.addEventListener('securitypolicyviolation',e=>window.recordViolation(e.effectiveDirective)));
       if (setup) await setup(page);
       await page.goto(url+path);
-      await page.locator('#token').fill(value);
+      await page.locator('#token input').fill(value);
       await page.locator('#connect').click();
       await page.locator('#workspace').waitFor();
       return page;
@@ -66,7 +66,7 @@ async function run() {
     await manager.locator('pre').getByText('공개 요약',{exact:true}).waitFor();
     // Ask a pre-decision question BEFORE approving: standalone nerv-web has no live delegates,
     // so source must be labeled "코디네이터 요약 · 대의원 미호출" and collapsed by default on high-risk cards!
-    await manager.locator('.inquiry-input').fill('원가율이나 내부 경로가 남았나요?');
+    await manager.locator('.inquiry-input input').fill('원가율이나 내부 경로가 남았나요?');
     await manager.locator('.inquiry-send').click();
     await manager.locator('details.inquiry-collapse summary').click();
     await manager.getByText('코디네이터 요약 · 대의원 미호출',{exact:true}).waitFor();
@@ -97,7 +97,7 @@ async function run() {
     await manager.getByText('승인 토큰 발급 실패 — 다시 눌러 재시도 (2건)', {exact: true}).waitFor();
 
     const minted = manager.waitForResponse(r => r.url().endsWith('/api/decisions/evidence'));
-    await manager.locator('button.reissue-token').click();
+    await manager.locator('.reissue-token').click();
     assert.equal((await minted).status(), 200);
     await manager.unroute('**/api/decisions/evidence');
     await manager.locator('md-filled-button:not([disabled])').filter({hasText:'(권장) 공개본 허브 게시 승인'}).waitFor();
@@ -142,7 +142,7 @@ async function run() {
       window.__nervMotionObs.observe(v,{attributes:true,attributeFilter:['data-motion']});});
     const motions=()=>manager.evaluate(()=>window.__nervMotions);
     await watchMotion();
-    await manager.locator('nav [href="/cases"]').click();
+    await manager.locator('nav md-list-item[href="/cases"]').click();
     await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
     assert((await motions()).includes('lateral-next'),'cases navigation motion: '+JSON.stringify(await motions()));
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
@@ -176,27 +176,27 @@ async function run() {
     assert.deepEqual(m3Audit.badRadii, []);
 
     // Verify seats-ui Role Dossier display & interactive Prune deletion!
-    await manager.locator('nav [href="/seats"]').click();
+    await manager.locator('nav md-list-item[href="/seats"]').click();
     await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor();
     await manager.getByText('원칙 삭제',{exact:true}).click();
     await manager.locator('#apply').click();
     await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor({state:'detached'});
 
     for (const route of ['hub','seats','releases','agents']) {
-      await manager.locator('nav [href="/'+route+'"]').click();
-      await manager.locator('#nerv-view .empty, #nerv-view article').first().waitFor();
+      await manager.locator('nav md-list-item[href="/'+route+'"]').click();
+      await manager.locator('#nerv-view .empty, #nerv-view md-outlined-card').first().waitFor();
     }
     let releaseMenu, markPending;
     const hold=new Promise(resolve=>releaseMenu=resolve), pending=new Promise(resolve=>markPending=resolve);
     await manager.route('**/api/menus?zone=open',async route=>{markPending();await hold;await route.continue();});
-    await manager.locator('#zone').selectOption('open');
+    await manager.locator('#zone').click().then(()=>manager.locator('#zone md-select-option[value=\"open\"]').click());
     await pending;
     assert(await manager.locator('#refresh').evaluate(button=>button.disabled));
     await manager.evaluate(()=>{document.querySelector('#refresh').click();window.dispatchEvent(new PopStateEvent('popstate'));});
     assert.equal(await manager.locator('#nerv-view').innerText(),'');
-    assert.equal(await manager.locator('nav a').count(),0);
+    assert.equal(await manager.locator('nav md-list-item').count(),0);
     releaseMenu();
-    await manager.locator('nav [href="/hub"]').click();
+    await manager.locator('nav md-list-item[href="/hub"]').click();
     await manager.locator('svg.flow-svg.lineage-graph .flow-node').first().waitFor();
     assert.equal(await manager.locator('.hub-board .lane').count(), 3);
     await manager.getByText('정본 내용 고정됨',{exact:true}).waitFor();
@@ -204,7 +204,7 @@ async function run() {
     await manager.locator('details.doc-reader summary').click();
     await manager.locator('details.doc-reader pre').getByText('공개 요약',{exact:true}).waitFor();
     assert.equal(readFileSync(join(state,'hub/open/test/sample.public/v1/deliverable.md'),'utf8'),'공개 요약');
-    await manager.locator('nav [href="/inbox"]').waitFor({state:'detached'});
+    await manager.locator('nav md-list-item[href="/inbox"]').waitFor({state:'detached'});
 
     // Verify dark mode media query updates M3 surface tokens cleanly with zero errors!
     await manager.emulateMedia({colorScheme:'dark'});
@@ -217,8 +217,8 @@ async function run() {
     await viewer.waitForTimeout(1800);
     assert(viewer.nervWsFrames.some(f=>f.includes('"stream.ready"')),'open viewer must hold a live /api/stream WebSocket');
     assert(!viewer.nervWsFrames.some(f=>f.includes('CASE-UI')||f.includes('"decision.')),'open viewer received secure frames: '+viewer.nervWsFrames.join(' | '));
-    assert.equal(await viewer.locator('#zone').isDisabled(),true);
-    assert.equal(await viewer.locator('nav [href="/inbox"]').count(),0);
+    assert.equal(await viewer.locator('#zone').evaluate(el=>el.disabled===true),true);
+    assert.equal(await viewer.locator('nav md-list-item[href="/inbox"]').count(),0);
     await viewer.setViewportSize({width:375,height:760});
     assert(await viewer.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await viewer.locator('#logout').click();
@@ -229,7 +229,7 @@ async function run() {
     assert((await slices(observer)).includes('dec_ui_live'),'precondition: the secure session accumulated decision events');
     await observer.locator('#logout').click();
     await observer.locator('#login').waitFor();
-    await observer.locator('#token').fill(tokens.open_token);
+    await observer.locator('#token input').fill(tokens.open_token);
     await observer.locator('#connect').click();
     await observer.locator('#workspace').waitFor();
     const leftover=await slices(observer);
@@ -271,7 +271,21 @@ async function run() {
     await until(()=>apiAfter(4),'stream.ready + REST resync after recovery');
     assert.equal(await p2.evaluate(()=>window.__nerv_stream_status.getValue().state),'live');
     assert(!trace.some(e=>e.t==='resume'&&e.bytes>=4096),'client must never send a resume over the 4KB server limit: '+JSON.stringify(trace));
-    console.log('PASS · decision, realtime websocket (CLI→screen, open isolation), cross-tab refresh, six menus, deep link, zone isolation, mobile, logout');
+    // i18n (handbook-style language packs): an en-US browser gets English shell + GWT screens; switching the
+    // sayaya-ui language select re-renders in place and persists the choice.
+    const english=await login(tokens.secure_token,'/cases',null,'en-US');
+    assert.equal(await english.evaluate(()=>document.documentElement.lang),'en');
+    await english.locator('nav md-list-item[href="/inbox"]').getByText('Decision Inbox').waitFor();
+    assert.equal((await english.locator('#refresh').innerText()).trim(),'Refresh');
+    await english.getByText('Case progress pipeline by stage',{exact:true}).waitFor();
+    assert(!/[가-힣]/.test(await english.locator('nav').innerText()),'English nav must not contain Korean');
+    await english.locator('#lang').click();
+    await english.locator('#lang md-select-option[value="ko"]').click();
+    await english.locator('nav md-list-item[href="/inbox"]').getByText('결정 수신함').waitFor();
+    await english.getByText('단계별 케이스 진행 파이프라인',{exact:true}).waitFor();
+    assert.equal(await english.evaluate(()=>localStorage.getItem('nerv.lang')),'ko');
+    assert.equal(await english.evaluate(()=>document.documentElement.lang),'ko');
+    console.log('PASS · i18n ko/en + language switch, sayaya-ui controls, decision, realtime websocket (CLI→screen, open isolation), cross-tab refresh, six menus, deep link, zone isolation, mobile, logout');
   } finally {
     if (browser) await browser.close();
     if (server && server.exitCode===null && !server.signalCode) {const stopped=once(server,'exit');server.kill();await stopped;}

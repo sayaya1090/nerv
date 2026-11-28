@@ -69,8 +69,8 @@ public class View {
     }
 
     public static HTMLElement cardIn(Element parent, String id, String title, String status, String tone) {
-        HTMLElement c = add(parent, "article", "");
-        if (parent != root()) c.className = "kcard";
+        HTMLElement c = add(parent, "md-outlined-card", "");
+        c.className = parent != root() ? "nerv-card kcard" : "nerv-card";
         HTMLElement line = add(c, "header", "");
         add(line, "code", id);
         if (!status.isEmpty()) {
@@ -146,7 +146,7 @@ public class View {
             int n = body.childElementCount;
             if (count != null) count.textContent = String.valueOf(n);
             if (n == 0) {
-                HTMLElement empty = add(body, "p", "해당 단계 항목 없음");
+                HTMLElement empty = add(body, "p", Labels.t("view.s001", "해당 단계 항목 없음"));
                 empty.className = "lane-empty";
             }
         }
@@ -177,16 +177,16 @@ public class View {
         HTMLElement titles = add(head, "div", "");
         HTMLElement eb = add(titles, "p", "STAGE PIPELINE");
         eb.className = "eyebrow";
-        add(titles, "h3", "단계별 케이스 진행 파이프라인");
-        HTMLElement sub = add(head, "span", "케이스 칩을 누르면 하위 상세 계층으로 진입합니다");
+        add(titles, "h3", Labels.t("view.s002", "단계별 케이스 진행 파이프라인"));
+        HTMLElement sub = add(head, "span", Labels.t("view.s003", "케이스 칩을 누르면 하위 상세 계층으로 진입합니다"));
         sub.className = "panel-sub";
 
         String[][] defs = new String[][]{
-                {"01", "접수 · 원인 분석", "재현 증거 · 근본 원인 파악"},
-                {"02", "실행 계획 수립", "태스크 · 검증 조건 구성"},
-                {"03", "승인 · 결정 대기", "관리자 비준 · 반출 · 재정"},
-                {"04", "격리 실행 · 검증", "독립 셀 구현 · 교차 검증"},
-                {"05", "검증 완료 · 종결", "통합 병합 · 산출물 등재"}
+                {"01", Labels.t("view.s004", "접수 · 원인 분석"), Labels.t("view.s005", "재현 증거 · 근본 원인 파악")},
+                {"02", Labels.t("view.s006", "실행 계획 수립"), Labels.t("view.s007", "태스크 · 검증 조건 구성")},
+                {"03", Labels.t("view.s008", "승인 · 결정 대기"), Labels.t("view.s009", "관리자 비준 · 반출 · 재정")},
+                {"04", Labels.t("view.s010", "격리 실행 · 검증"), Labels.t("view.s011", "독립 셀 구현 · 교차 검증")},
+                {"05", Labels.t("view.s012", "검증 완료 · 종결"), Labels.t("view.s013", "통합 병합 · 산출물 등재")}
         };
         List<List<HillPin>> buckets = new ArrayList<>(defs.length);
         for (int i = 0; i < defs.length; i++) buckets.add(new ArrayList<>());
@@ -214,7 +214,7 @@ public class View {
             stepTop.className = "pipeline-step-head";
             HTMLElement stepNo = add(stepTop, "code", defs[i][0]);
             stepNo.className = "pipeline-step-no";
-            HTMLElement cnt = add(stepTop, "b", list.size() + "건");
+            HTMLElement cnt = add(stepTop, "b", list.size() + Labels.t("view.s014", "건"));
             cnt.className = "lane-count";
 
             HTMLElement title = add(step, "div", defs[i][1]);
@@ -225,13 +225,13 @@ public class View {
             HTMLElement items = add(step, "div", "");
             items.className = "pipeline-items";
             if (list.isEmpty()) {
-                HTMLElement none = add(items, "span", "진행 건 없음");
+                HTMLElement none = add(items, "span", Labels.t("view.s015", "진행 건 없음"));
                 none.className = "pipeline-empty";
             } else {
                 for (HillPin hp : list) {
                     boolean alert = "at_risk".equals(hp.state) || "blocked_on_decision".equals(hp.state);
-                    HTMLElement chip = add(items, "button", (alert ? "⚠ " : "") + hp.id + (hp.label.isEmpty() ? "" : " · " + hp.label));
-                    chip.setAttribute("type", "button");
+                    HTMLElement chip = add(items, "md-assist-chip", "");
+                    chip.setAttribute("label", (alert ? "⚠ " : "") + hp.id + (hp.label.isEmpty() ? "" : " · " + hp.label));
                     chip.className = "pipeline-chip";
                     chip.setAttribute("data-case-id", hp.id);
                     if (alert) chip.setAttribute("data-alert", "true");
@@ -244,14 +244,14 @@ public class View {
     }
 
     public static void stageStepper(Element parent, String state) {
-        String[] labels = new String[]{"원인 분석", "계획 수립", "승인 대기", "실행·검증", "완료"};
+        String[] labels = new String[]{Labels.t("view.s016", "원인 분석"), Labels.t("view.s017", "계획 수립"), Labels.t("view.s018", "승인 대기"), Labels.t("view.s019", "실행·검증"), Labels.t("view.s020", "완료")};
         int active = pipelineStageIndex(state);
         boolean alert = "at_risk".equals(state) || "blocked_on_decision".equals(state);
 
         HTMLElement bar = add(parent, "div", "");
         bar.className = "stage-stepper";
         bar.setAttribute("role", "group");
-        bar.setAttribute("aria-label", "진행 단계");
+        bar.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
         for (int i = 0; i < labels.length; i++) {
             HTMLElement pill = add(bar, "span", (i + 1) + ". " + labels[i]);
             pill.className = "stepper-pill";
@@ -288,6 +288,16 @@ public class View {
     public static void textAction(Element parent, String label, Runnable handler) {
         HTMLElement b = add(parent, "md-text-button", label);
         b.addEventListener("click", event -> handler.run());
+    }
+
+    /** Value of a sayaya-ui form field (md-outlined-text-field / md-outlined-select). */
+    public static String fieldValue(Element field) {
+        Object v = Js.asPropertyMap(field).get("value");
+        return v == null ? "" : String.valueOf(v);
+    }
+
+    public static void setFieldValue(Element field, String value) {
+        Js.asPropertyMap(field).set("value", value == null ? "" : value);
     }
 
     public static void empty(String message) {
