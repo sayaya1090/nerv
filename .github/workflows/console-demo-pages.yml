@@ -1,0 +1,71 @@
+# 운영 콘솔 정적 데모를 GitHub Pages에 배포합니다.
+# 데모는 가짜 API(clients/web/ui/demo/demo-mock.js)로만 동작하며 실제 NERV 서버·토큰과 연결되지 않습니다.
+name: console-demo-pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "clients/web/ui/**"
+      - ".github/workflows/console-demo-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: console-demo-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/web/ui
+    env:
+      DEMO_BASE: /${{ github.event.repository.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: clients/web/ui/test/package-lock.json
+
+      - name: Build console (GWT)
+        run: ./gradlew assembleConsole --no-daemon --console=plain
+
+      - name: Build static demo
+        run: node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"
+
+      - name: Smoke test demo in Chromium
+        run: |
+          (cd test && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium)
+          site="$(mktemp -d)"
+          ln -s "$PWD/build/demo" "$site${DEMO_BASE}"
+          python3 -m http.server 18571 --bind 127.0.0.1 --directory "$site" &
+          for i in $(seq 1 30); do curl -fs "http://127.0.0.1:18571${DEMO_BASE}/" >/dev/null && break; sleep 1; done
+          node demo/demo-smoke.cjs "http://127.0.0.1:18571${DEMO_BASE}/"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: clients/web/ui/build/demo
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
