@@ -603,3 +603,128 @@ blockquote {
   }
   .page-heading { margin-top: 24px; }
 }
+
+/* ==========================================================================
+   NERV 관제실 테마 레이어
+   위의 Material 3 토큰과 레이아웃을 그대로 두고, 뒤에서 토큰을 재정의해 검정·주황·경고색 팔레트와
+   해저드 줄무늬·육각 그리드·명조 헤드라인을 입힙니다. 원작 로고 등 상표 요소는 쓰지 않습니다.
+   외부 글꼴은 CSP(default-src 'self') 때문에 쓰지 않고 시스템 글꼴만 사용합니다.
+   ========================================================================== */
+:root {
+  color-scheme: dark;
+  --nerv-black: #07090b;
+  --nerv-orange: #ff7a1a;
+  --nerv-red: #ff3b3b;
+  --nerv-green: #5ee08c;
+  --nerv-amber: #ffc240;
+  --nerv-font-display: "Hiragino Mincho ProN", "Yu Mincho", "AppleMyungjo", "Noto Serif CJK KR", "Noto Serif KR", "Batang", "Times New Roman", serif;
+  --nerv-hazard: repeating-linear-gradient(-45deg, var(--nerv-orange) 0 10px, var(--nerv-black) 10px 20px);
+  --nerv-hex: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 0l28 16v32L28 64 0 48V16zM28 64v33M0 16L-28 0M56 16L84 0' fill='none' stroke='%23ff7a1a' stroke-opacity='.16' stroke-width='1'/%3E%3C/svg%3E");
+
+  --md-sys-color-primary: #ff7a1a;
+  --md-sys-color-on-primary: #1a0a00;
+  --md-sys-color-primary-container: #4a2000;
+  --md-sys-color-on-primary-container: #ffdcc4;
+  --md-sys-color-secondary: #5ee08c;
+  --md-sys-color-on-secondary: #00210d;
+  --md-sys-color-secondary-container: #12371f;
+  --md-sys-color-on-secondary-container: #b6f5c8;
+  --md-sys-color-tertiary: #ffc240;
+  --md-sys-color-on-tertiary: #241a00;
+  --md-sys-color-tertiary-container: #4d3a00;
+  --md-sys-color-on-tertiary-container: #ffe6a8;
+  --md-sys-color-error: #ff3b3b;
+  --md-sys-color-on-error: #2a0000;
+  --md-sys-color-error-container: #5c0a0a;
+  --md-sys-color-on-error-container: #ffd9d6;
+  --md-sys-color-background: #07090b;
+  --md-sys-color-on-background: #f0ece4;
+  --md-sys-color-surface: #07090b;
+  --md-sys-color-surface-dim: #07090b;
+  --md-sys-color-surface-bright: #262d32;
+  --md-sys-color-surface-container-lowest: #040506;
+  --md-sys-color-surface-container-low: #0d1114;
+  --md-sys-color-surface-container: #11161a;
+  --md-sys-color-surface-container-high: #172025;
+  --md-sys-color-surface-container-highest: #1e282e;
+  --md-sys-color-on-surface: #f0ece4;
+  --md-sys-color-surface-variant: #1e282e;
+  --md-sys-color-on-surface-variant: #aeaaa1;
+  --md-sys-color-outline: #6f6a62;
+  --md-sys-color-outline-variant: #2b3439;
+  --md-sys-color-inverse-surface: #f0ece4;
+  --md-sys-color-inverse-on-surface: #11161a;
+  --md-sys-color-inverse-primary: #9c4300;
+
+  /* 각진 관제실 패널. Material 3 표준 단계 중 none(0px)과 extra-small(4px)만 사용합니다. */
+  --md-sys-shape-corner-extra-small: 0px;
+  --md-sys-shape-corner-small: 0px;
+  --md-sys-shape-corner-medium: 0px;
+  --md-sys-shape-corner-large: 0px;
+  --md-sys-shape-corner-extra-large: 4px;
+  --md-filled-button-container-shape: 0px;
+  --md-outlined-button-container-shape: 0px;
+  --md-text-button-container-shape: 0px;
+  --md-dialog-container-shape: 4px;
+}
+::selection { background: var(--nerv-orange); color: var(--nerv-black); }
+body { background: var(--nerv-black) var(--nerv-hex); background-attachment: fixed; }
+
+/* 헤드라인: 굵은 명조 + 단말기식 라벨 */
+h1, .insignia, article h2, .empty h2 { font-family: var(--nerv-font-display); font-weight: 900; letter-spacing: -0.01em; }
+.eyebrow { color: var(--nerv-red); text-transform: uppercase; letter-spacing: 0.22em; }
+.eyebrow:not(:empty)::before { content: "▲ "; }
+.wordmark { font-family: var(--nerv-font-display); font-weight: 900; font-style: normal; letter-spacing: 0.08em; color: var(--nerv-orange); }
+
+/* 상단 띠와 해저드 줄무늬 */
+.mast { position: relative; background: var(--nerv-black); border-bottom: 1px solid var(--nerv-orange); }
+.mast::after { content: ""; position: absolute; left: 0; right: 0; bottom: -8px; height: 6px; background: var(--nerv-hazard); }
+.mast span, .brand span { color: var(--nerv-amber); text-transform: uppercase; letter-spacing: 0.18em; font-family: var(--nerv-font-mono); }
+
+/* 로그인 식별 패널 */
+.identity { background: var(--nerv-black) var(--nerv-hex); color: var(--nerv-orange); border: 1px solid var(--nerv-orange); border-right: 0; }
+.identity::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 10px; background: var(--nerv-hazard); }
+.identity::after { content: "GOD'S IN HIS HEAVEN · ALL'S RIGHT WITH THE WORLD"; position: absolute; left: 24px; right: 24px; top: 26px; font: 600 10px/1.4 var(--nerv-font-mono); letter-spacing: 0.24em; color: var(--nerv-amber); }
+.mesh { background-image: linear-gradient(rgba(255,122,26,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,122,26,.07) 1px, transparent 1px); }
+.signal i { background: var(--nerv-orange); box-shadow: 0 0 12px rgba(255,122,26,.45); }
+.signal i:nth-child(3n) { background: var(--nerv-red); }
+.insignia { color: var(--nerv-orange); text-shadow: 0 0 18px rgba(255,122,26,.35); }
+#login-form { background: var(--md-sys-color-surface-container-low); border: 1px solid var(--nerv-orange); }
+
+/* 사이드바: 검정 레일 + 주황 활성 표시 */
+aside { background: var(--md-sys-color-surface-container-lowest); border-right: 1px solid var(--md-sys-color-outline-variant); box-shadow: inset 3px 0 0 var(--nerv-orange); }
+nav a { font-family: var(--nerv-font-mono); letter-spacing: 0.04em; border-left: 2px solid transparent; }
+nav a:hover { border-left-color: var(--nerv-amber); }
+nav a[aria-current="page"], nav a[aria-current="page"]:hover { background: var(--nerv-orange); color: var(--nerv-black); border-left-color: var(--nerv-red); }
+nav b { background: var(--nerv-red); color: var(--nerv-black); }
+
+/* 툴바: 단말기 상태줄 */
+.toolbar { position: relative; border-bottom: 1px solid var(--nerv-orange); }
+.toolbar::after { content: ""; position: absolute; left: 0; width: 120px; bottom: -4px; height: 3px; background: var(--nerv-hazard); }
+.wire { color: var(--nerv-amber); text-transform: uppercase; letter-spacing: 0.14em; }
+.wire::before { background: var(--nerv-red); box-shadow: 0 0 8px var(--nerv-red); }
+.wire.live::before { background: var(--nerv-green); box-shadow: 0 0 8px var(--nerv-green); animation: nerv-blink 1.6s steps(2, start) infinite; }
+@keyframes nerv-blink { to { opacity: .35; } }
+
+/* 카드: 각진 패널 + 주황 모서리 표식. 본문은 대비 높은 기본 글꼴로 읽기 쉽게 유지 */
+article, .empty { background: var(--md-sys-color-surface-container-low); border: 1px solid var(--md-sys-color-outline-variant); position: relative; }
+article::before { content: ""; position: absolute; left: -1px; top: -1px; width: 18px; height: 18px; border-top: 2px solid var(--nerv-orange); border-left: 2px solid var(--nerv-orange); pointer-events: none; }
+article header code { color: var(--nerv-orange); }
+small { background: transparent; border: 1px solid var(--nerv-amber); color: var(--nerv-amber); text-transform: uppercase; letter-spacing: 0.1em; }
+.field { border-top-color: var(--md-sys-color-outline-variant); }
+blockquote { background: var(--md-sys-color-surface-container); border-left-color: var(--nerv-amber); }
+.empty { border-style: dashed; border-color: var(--md-sys-color-outline); }
+#notice[data-error="true"] { border-left: 3px solid var(--nerv-red); }
+
+/* 언덕 차트: 주황 진행점, 위험은 빨강 */
+.hill-curve { stroke: var(--nerv-orange); }
+.hill-crest { stroke: var(--nerv-amber); }
+.hill-pin { fill: var(--nerv-orange); stroke: var(--nerv-black); }
+.hill-pin[data-alert="true"] { fill: var(--nerv-red); stroke: var(--nerv-black); }
+
+@media (prefers-reduced-motion: reduce) { .wire.live::before { animation: none; } }
+@media (max-width: 760px) {
+  .identity { border-right: 1px solid var(--nerv-orange); border-bottom: 0; }
+  .identity::after { display: none; }
+  aside { box-shadow: inset 0 3px 0 var(--nerv-orange); }
+}

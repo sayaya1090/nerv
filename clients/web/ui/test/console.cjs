@@ -129,7 +129,8 @@ async function run() {
     // Verify dark mode media query updates M3 surface tokens cleanly with zero errors!
     await manager.emulateMedia({colorScheme:'dark'});
     const darkSurface = await manager.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--md-sys-color-surface').trim());
-    assert.equal(darkSurface, '#0f1512');
+    // NERV 관제실 테마는 항상 어두운 팔레트를 쓰므로 다크 모드에서도 NERV 검정 surface여야 합니다.
+    assert.equal(darkSurface, '#07090b');
     const viewer=await login(tokens.open_token,'/cases/CASE-UI');
     await viewer.getByText('이 구역에서 해당 항목을 찾을 수 없습니다.').waitFor();
     assert.equal(await viewer.locator('#zone').isDisabled(),true);
