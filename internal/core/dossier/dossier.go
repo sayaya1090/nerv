@@ -76,6 +76,7 @@ type Episode struct {
 
 // RoleDossier holds the short-term episodic buffer and consolidated senior principles of a Seat.
 type RoleDossier struct {
+	Revision            int64        `json:"revision,omitempty"`
 	SeatID              string       `json:"seat_id"`
 	ArchetypeID         archetype.ID `json:"archetype_id"`
 	Zone                zone.Zone    `json:"zone"`

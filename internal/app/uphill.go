@@ -197,18 +197,29 @@ func (s *Service) RunDreamConsolidation(
 	if err != nil || dos == nil {
 		return nil, fmt.Errorf("load dossier for %s (%s): %w", seatID, z, err)
 	}
+	ev, err := consolidateDream(dos, candidates, supersedeIDs)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.dossiers.SaveDossier(ctx, dos); err != nil {
+		return nil, err
+	}
+	if _, err := s.store.AppendGlobal(ctx, z, ev); err != nil {
+		return nil, err
+	}
+	return dos, nil
+}
+
+func consolidateDream(dos *dossier.RoleDossier, candidates []dossier.Principle, supersedeIDs map[string]bool) (ledger.Event, error) {
 	prevRev := dos.DreamRevision
 	prevArchived := len(dos.ArchivedPrinciples)
 	if candidates == nil {
 		candidates = dos.ExtractAutoDreamCandidates()
 	}
 	if err := dos.ConsolidateDream(candidates, supersedeIDs); err != nil {
-		return nil, err
+		return ledger.Event{}, err
 	}
 	dos.Maturity.LastDreamAt = time.Now().UTC().Format(time.RFC3339)
-	if err := s.dossiers.SaveDossier(ctx, dos); err != nil {
-		return nil, err
-	}
 
 	promotedIDs := make([]string, 0, len(candidates))
 	for _, c := range candidates {
@@ -225,47 +236,28 @@ func (s *Service) RunDreamConsolidation(
 		archivedIDs = append(archivedIDs, dos.ArchivedPrinciples[i].ID)
 	}
 	evBytes, _ := json.Marshal(map[string]any{
-		"seat_id":        seatID,
+		"seat_id":        dos.SeatID,
 		"prev_rev":       prevRev,
 		"new_rev":        dos.DreamRevision,
 		"promoted_ids":   promotedIDs,
 		"superseded_ids": supIDs,
 		"archived_ids":   archivedIDs,
 	})
-	if _, err := s.store.AppendGlobal(ctx, z, ledger.Event{
-		Type: ledger.DreamConsolidated, Zone: z,
-		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: evBytes,
-	}); err != nil {
-		return nil, err
-	}
-	return dos, nil
+	return ledger.Event{Type: ledger.DreamConsolidated, Zone: dos.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: evBytes}, nil
 }
 
-// recordPostCaseLearning runs automatic post-case Reflection for every Seat that executed a task in p,
-// enforcing strict Zone flow (never leaking secure text into an open Seat's Dossier!), propagating all
-// ledger/storage errors, and auto-triggering Dream consolidation at DreamTriggerEpisodes (default 5).
-func (s *Service) recordPostCaseLearning(
-	ctx context.Context,
-	p pact.Pact,
-	order []string,
-	taskByID map[string]pact.Task,
-	seats map[string]archetype.Seat,
-	citedBySeat map[string][]string,
-	verifiedNotesByTask map[string]string,
-) error {
-	if s.dossiers == nil {
-		return nil
-	}
-	type seatSummary struct {
-		seat        archetype.Seat
-		appliesWhen string
-		lesson      string
-		sourceZone  zone.Zone
-		pubCount    int
-	}
-	var seatOrder []string
-	bySeat := make(map[string]*seatSummary)
+// seatLearning is the immutable, zone-filtered input saved with case.closed.
+type seatLearning struct {
+	SeatID    string           `json:"seat_id"`
+	Zone      zone.Zone        `json:"zone"`
+	Episode   *dossier.Episode `json:"episode,omitempty"`
+	Cited     []string         `json:"cited,omitempty"`
+	Artifacts int              `json:"artifacts"`
+}
 
+func planLearning(p pact.Pact, order []string, taskByID map[string]pact.Task, seats map[string]archetype.Seat, citedBySeat map[string][]string, verifiedNotesByTask map[string]string) []*seatLearning {
+	var plan []*seatLearning
+	bySeat := make(map[string]*seatLearning)
 	for _, tid := range order {
 		t := taskByID[tid]
 		st, ok := seats[t.Seat]
@@ -274,67 +266,75 @@ func (s *Service) recordPostCaseLearning(
 		}
 		sum, exists := bySeat[st.SeatID]
 		if !exists {
-			sum = &seatSummary{
-				seat:        st,
-				appliesWhen: string(t.TaskClass),
-				sourceZone:  t.Zone,
-			}
+			sum = &seatLearning{SeatID: st.SeatID, Zone: st.Zone, Cited: citedBySeat[st.SeatID]}
 			bySeat[st.SeatID] = sum
-			seatOrder = append(seatOrder, st.SeatID)
+			plan = append(plan, sum)
 		}
-		sum.pubCount += len(t.PublishArtifacts)
-		// Zone hygiene: only build lesson text from tasks matching <= seat.Zone!
+		sum.Artifacts += len(t.PublishArtifacts)
 		if t.Zone == st.Zone || st.Zone == zone.Secure {
-			sum.sourceZone = st.Zone
 			note := strings.TrimSpace(verifiedNotesByTask[tid])
 			if note == "" {
 				note = t.Handoff.AnswerAs
 			}
-			sum.lesson = fmt.Sprintf("[%s/%s] %s", t.TaskClass, t.Mode, note)
+			sum.Episode = &dossier.Episode{EpisodeID: fmt.Sprintf("ep_%s_%s", p.CaseID, st.SeatID), CaseID: p.CaseID, SourceZone: st.Zone, AppliesWhen: string(t.TaskClass), Lesson: fmt.Sprintf("[%s/%s] %s", t.TaskClass, t.Mode, note)}
 		}
 	}
+	return plan
+}
 
-	for _, seatID := range seatOrder {
-		sum := bySeat[seatID]
-		dos, err := s.dossiers.LoadDossier(ctx, seatID, sum.seat.Zone)
-		if err != nil {
-			return err
-		}
-		if dos == nil {
+// RetryCaseLearning replays only work persisted by a verified case closure.
+func (s *Service) RetryCaseLearning(ctx context.Context, caseID string) error {
+	evs, err := s.store.ReadCase(ctx, caseID, 0)
+	if err != nil {
+		return err
+	}
+	for _, ev := range evs {
+		if ev.Type != ledger.CaseClosed {
 			continue
 		}
-		dos.MarkCaseCompleted(citedBySeat[seatID], sum.pubCount)
-		if sum.lesson != "" {
-			ep := dossier.Episode{
-				EpisodeID:   fmt.Sprintf("ep_%s_%s", p.CaseID, seatID),
-				CaseID:      p.CaseID,
-				SourceZone:  sum.sourceZone,
-				Lesson:      sum.lesson,
-				AppliesWhen: sum.appliesWhen,
-			}
-			if rErr := dos.RecordReflection(ep, false); rErr != nil {
-				return rErr
-			}
-			refBytes, _ := json.Marshal(map[string]any{
-				"seat_id":     seatID,
-				"case_id":     p.CaseID,
-				"source_zone": ep.SourceZone,
-				"episode":     ep,
-			})
-			if _, err := s.store.AppendGlobal(ctx, sum.seat.Zone, ledger.Event{
-				Type: ledger.ReflectionRecorded, CaseID: p.CaseID, Zone: sum.seat.Zone,
-				Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: refBytes,
-			}); err != nil {
-				return err
-			}
+		var closed struct {
+			Learning []*seatLearning `json:"learning"`
 		}
-		if err := s.dossiers.SaveDossier(ctx, dos); err != nil {
+		if err := json.Unmarshal(ev.Data, &closed); err != nil {
 			return err
 		}
-		if dos.ShouldTriggerDream() {
-			if _, err := s.RunDreamConsolidation(ctx, seatID, sum.seat.Zone, nil, nil); err != nil {
-				return err
+		if closed.Learning == nil {
+			return errors.New("case has no recorded learning plan")
+		}
+		return s.applyLearning(ctx, caseID, closed.Learning)
+	}
+	return errors.New("case is not closed")
+}
+
+func (s *Service) applyLearning(ctx context.Context, caseID string, plan []*seatLearning) error {
+	if len(plan) > 0 && s.dossiers == nil {
+		return ErrEngineNotConfigured
+	}
+	for _, item := range plan {
+		err := s.dossiers.ApplyCaseLearning(ctx, item.SeatID, item.Zone, caseID, func(dos *dossier.RoleDossier) ([]ledger.Event, error) {
+			dos.MarkCaseCompleted(item.Cited, item.Artifacts)
+			var events []ledger.Event
+			if ep := item.Episode; ep != nil {
+				if err := dos.RecordReflection(*ep, false); err != nil {
+					return nil, err
+				}
+				data, err := json.Marshal(map[string]any{"seat_id": item.SeatID, "case_id": caseID, "source_zone": ep.SourceZone, "episode": ep})
+				if err != nil {
+					return nil, err
+				}
+				events = append(events, ledger.Event{Type: ledger.ReflectionRecorded, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: data})
 			}
+			if dos.ShouldTriggerDream() {
+				ev, err := consolidateDream(dos, nil, nil)
+				if err != nil {
+					return nil, err
+				}
+				events = append(events, ev)
+			}
+			return events, nil
+		})
+		if err != nil {
+			return fmt.Errorf("seat %s: %w", item.SeatID, err)
 		}
 	}
 	return nil

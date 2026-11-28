@@ -467,6 +467,23 @@ func cmdPact(dataDir string, args []string) int {
 }
 
 func cmdCase(dataDir string, args []string) int {
+	if len(args) > 0 && args[0] == "retry-learning" {
+		if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, "usage: nerv case retry-learning CASE-ID")
+			return 2
+		}
+		svc, err := openService(dataDir)
+		if err == nil {
+			err = svc.RetryCaseLearning(context.Background(), args[1])
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		fmt.Println("learning complete:", args[1])
+		return 0
+	}
+
 	if len(args) == 0 || args[0] != "new" {
 		fmt.Fprintln(os.Stderr, "usage: nerv case new -id CASE-01 -goal \"...\" [-zone secure|open] [-minutes 45] [-cost 2.0]")
 		return 2
@@ -1048,5 +1065,6 @@ func printUsage() {
   nerv hub [-zone secure|open]                   공유 산출물 허브 및 실물 파일 경로 조회
   nerv pact check -file PACT.json                헌장(Pact) 스키마·러너·오염 격리·위상 순서 검증
   nerv case new -id ID -goal "..." [options]     새 문제 해결 케이스 생성
+  nerv case retry-learning CASE-ID               종료된 케이스의 직무 학습 재시도
   nerv declass -case ID -id dec_01 -src URI ...  보안 산출물 비식별 스캔 및 반출 승인 상정`)
 }

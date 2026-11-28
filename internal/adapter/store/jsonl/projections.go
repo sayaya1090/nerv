@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -199,49 +198,6 @@ func (s *Store) ReadContent(ctx context.Context, readerZone zone.Zone, uriWithVe
 		return nil, port.ArtifactRecord{}, err
 	}
 	return data, rec, nil
-}
-
-// LoadDossier loads a Seat's RoleDossier snapshot from <root>/dossiers/<zone>/<seatId>.json.
-func (s *Store) LoadDossier(_ context.Context, seatID string, z zone.Zone) (*dossier.RoleDossier, error) {
-	path, err := s.dossierPath(seatID, z)
-	if err != nil {
-		return nil, err
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var d dossier.RoleDossier
-	if err := json.Unmarshal(b, &d); err != nil {
-		return nil, err
-	}
-	return &d, nil
-}
-
-// SaveDossier atomically writes a Seat's RoleDossier snapshot under its physically separated Zone folder.
-func (s *Store) SaveDossier(_ context.Context, d *dossier.RoleDossier) error {
-	if d == nil {
-		return errors.New("nil dossier")
-	}
-	path, err := s.dossierPath(d.SeatID, d.Zone)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(d, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }
 
 func (s *Store) dossierPath(seatID string, z zone.Zone) (string, error) {

@@ -66,6 +66,7 @@ type ExecuteOptions struct {
 
 // ExecuteSummary reports the verified result of a completed ExecutePact pipeline run.
 type ExecuteSummary struct {
+	LearningError      string            `json:"learning_error,omitempty"`
 	CaseID             string            `json:"case_id"`
 	ExecutionOrder     []string          `json:"execution_order"`
 	ResumedTasks       []string          `json:"resumed_tasks,omitempty"`
@@ -1198,7 +1199,9 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 
 	verMove, _ := json.Marshal(hillMovedPayload{From: caseflow.Integrating, To: caseflow.Verified, Reason: "integration gate passed"})
 	closeMove, _ := json.Marshal(hillMovedPayload{From: caseflow.Verified, To: caseflow.Closed, Reason: "artifacts published and case closed"})
+	plan := planLearning(p, order, taskByID, seats, citedBySeat, verifiedNotesByTask)
 	closeData, _ := json.Marshal(map[string]any{
+		"learning":         plan,
 		"resolution":       "verified",
 		"merge_commit_sha": finalMergeSHA,
 		"measured_metrics": opts.MeasuredMetrics,
@@ -1208,8 +1211,11 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		ledger.Event{Type: ledger.HillMoved, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: closeMove},
 		ledger.Event{Type: ledger.CaseClosed, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: closeData},
 	)
+	var learningError string
 	if err == nil {
-		err = s.recordPostCaseLearning(ctx, p, order, taskByID, seats, citedBySeat, verifiedNotesByTask)
+		if learningErr := s.applyLearning(ctx, p.CaseID, plan); learningErr != nil {
+			learningError = learningErr.Error()
+		}
 	}
 	if len(verifierRotations) == 0 {
 		verifierRotations = nil
@@ -1218,6 +1224,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		mergeCommitsByRepo = nil
 	}
 	return ExecuteSummary{
+		LearningError:      learningError,
 		CaseID:             p.CaseID,
 		ExecutionOrder:     order,
 		ResumedTasks:       resumedTasks,

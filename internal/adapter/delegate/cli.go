@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -295,7 +296,8 @@ func (d *CLIDelegate) runProcess(
 	var proxy EgressProxyHandle
 	proxy.Close = func() {}
 	allowedLocalURL := d.cfg.Endpoint.BaseURL
-	if effectiveZone == zone.Secure && strings.TrimSpace(d.cfg.Endpoint.BaseURL) != "" {
+	bridgeOpenEndpoint := runtime.GOOS == "linux" && !d.cfg.DisableOSSandbox && effectiveZone == zone.Open && isLoopbackHost(allowedLocalURL)
+	if bridgeOpenEndpoint || (effectiveZone == zone.Secure && strings.TrimSpace(d.cfg.Endpoint.BaseURL) != "") {
 		proxy, err = StartEndpointEgressProxy(d.cfg.Endpoint)
 		if err != nil {
 			return port.RunOutput{}, err

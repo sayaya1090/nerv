@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
@@ -64,7 +66,7 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 		SessionToken:  "tok-secure-manager-123",
 		OpenToken:     "tok-open-viewer-456",
 		StaticRoot:    staticDir,
-		MaxSSEClients: 1,
+		MaxSSEClients: 2,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +148,25 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 		t.Fatalf("expected 409 Conflict on stale snapshot_token, got %d", staleRec.Code)
 	}
 
+	// A second manager tab is already subscribed when the decision is resolved.
+	live := httptest.NewServer(srv)
+	defer live.Close()
+	streamCtx, stop := context.WithTimeout(ctx, 4*time.Second)
+	defer stop()
+	request, err := http.NewRequestWithContext(streamCtx, http.MethodGet, live.URL+"/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("X-Nerv-Token", srv.Token())
+	stream, err := live.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	reader := bufio.NewScanner(stream.Body)
+	if !reader.Scan() || !strings.Contains(reader.Text(), "connected") {
+		t.Fatal("manager stream did not connect")
+	}
 	validRec := httptest.NewRecorder()
 	srv.ServeHTTP(validRec, newLoopbackReq(http.MethodPost, "/api/decisions/resolve",
 		`{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public","snapshot_token":"`+inboxResp.SnapshotToken+`"}`, srv.Token()))
@@ -153,6 +174,18 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 		t.Fatalf("expected 200 OK on valid snapshot_token resolve, got %d (%s)", validRec.Code, validRec.Body.String())
 	}
 
+	foundRefresh := false
+	for reader.Scan() {
+		if reader.Text() == "event: inbox.changed" {
+			foundRefresh = true
+			break
+		}
+	}
+	if !foundRefresh {
+		t.Fatalf("missing inbox refresh: %v", reader.Err())
+	}
+	stream.Body.Close()
+	stop()
 	// 5. SSE stream (`/api/events?zone=open&once=1`) with OpenToken + MaxSSEClients cap (429)!
 	sseRec := httptest.NewRecorder()
 	srv.ServeHTTP(sseRec, newLoopbackReq(http.MethodGet, "/api/events?zone=open&once=1", "", srv.OpenToken()))

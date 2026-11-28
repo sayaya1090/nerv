@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/sayaya1090/nerv/internal/adapter/webcred"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -298,11 +299,25 @@ func WrapWithOSSandbox(binPath string, argv []string, spec SandboxSpec) (string,
 		if err != nil {
 			return "", nil, fmt.Errorf("linux bwrap sandbox unavailable: %w", err)
 		}
-		return buildLinuxBwrapCommand(bwrapBin, binPath, argv, realWork, realHome, realRunTmp, realAllowedFiles, realDenied, spec)
+		bin, args, err := buildLinuxBwrapCommand(bwrapBin, binPath, argv, realWork, realHome, realRunTmp, realAllowedFiles, realDenied, spec)
+		if err != nil || spec.Zone != zone.Open {
+			return bin, args, err
+		}
+		return wrapOpenNetwork(bin, args)
 
 	default:
 		return "", nil, fmt.Errorf("OS sandbox unsupported on GOOS=%s", runtime.GOOS)
 	}
+}
+
+// RootlessKit configures outbound networking in a private network namespace.
+// slirp4netns refuses host loopback forwarding, while its DNS remains available.
+func wrapOpenNetwork(bin string, args []string) (string, []string, error) {
+	kit, err := exec.LookPath("rootlesskit")
+	if err != nil {
+		return "", nil, fmt.Errorf("open Linux network sandbox requires rootlesskit and slirp4netns: %w", err)
+	}
+	return kit, append([]string{"--net=slirp4netns", "--disable-host-loopback", "--copy-up=/etc", "--", bin}, args...), nil
 }
 
 func buildLinuxBwrapCommand(
@@ -344,11 +359,16 @@ func buildLinuxBwrapCommand(
 		}
 	}
 
+	// Keep the credential vault hidden even when a workdir bind exposes part of /tmp.
+	wrapped = append(wrapped, "--tmpfs", webcred.Directory())
+
 	// SECURITY INVARIANT (Critical #1): Linux secure-zone ALWAYS isolates network namespace (--unshare-net)!
 	// When an authorized endpoint is configured, ONLY its Unix domain socket is bind-mounted into the isolated
 	// network namespace and bridged onto 127.0.0.1:<port> inside the namespace.
 	if spec.Zone == zone.Secure {
 		wrapped = append(wrapped, "--unshare-net")
+	}
+	if spec.Zone == zone.Secure || spec.Zone == zone.Open {
 		port := extractLoopbackPort(spec.AllowedLocalURL)
 		if port != "" && spec.ProxyUnixSocket != "" {
 			realSock := evalOrAbs(spec.ProxyUnixSocket)
@@ -468,6 +488,9 @@ func buildDarwinSeatbeltProfile(
 			fmt.Fprintf(&b, "(deny file-read* (subpath %q))\n", dp)
 		}
 	}
+
+	// Resolve the /tmp parent even before the web credential directory exists.
+	fmt.Fprintf(&b, "(deny file-read* (subpath %q))\n", filepath.Join(evalOrAbs(filepath.Dir(webcred.Directory())), filepath.Base(webcred.Directory())))
 
 	// 3. Kernel-enforced Write Confinement:
 	//    NEVER allow writes to global /tmp or os.TempDir()!

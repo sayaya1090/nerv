@@ -68,7 +68,7 @@ type Server struct {
 	activeSSE     atomic.Int32
 
 	subMu       sync.Mutex
-	subscribers map[chan struct{}]struct{}
+	subscribers map[chan struct{}]zone.Zone
 
 	mux *http.ServeMux
 }
@@ -125,7 +125,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		staticRoot:    strings.TrimSpace(cfg.StaticRoot),
 		pollPeriod:    poll,
 		maxSSEClients: int32(maxSSE),
-		subscribers:   make(map[chan struct{}]struct{}),
+		subscribers:   make(map[chan struct{}]zone.Zone),
 		mux:           http.NewServeMux(),
 	}
 	s.registerRoutes()
@@ -287,7 +287,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.broadcastSSE()
+	s.broadcastSSE(zone.Secure)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"resolved": true, "decision_id": req.DecisionID})
 }
 
@@ -396,7 +396,7 @@ func (s *Server) handlePruneDossier(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.broadcastSSE()
+	s.broadcastSSE(z)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"pruned": true, "seat_id": seatID, "removed_id": entryID})
 }
 
@@ -465,6 +465,16 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	wakeCh := make(chan struct{}, 1)
+	s.subMu.Lock()
+	s.subscribers[wakeCh] = z
+	s.subMu.Unlock()
+	defer func() {
+		s.subMu.Lock()
+		delete(s.subscribers, wakeCh)
+		s.subMu.Unlock()
+	}()
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "keep-alive")
@@ -496,16 +506,6 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	wakeCh := make(chan struct{}, 1)
-	s.subMu.Lock()
-	s.subscribers[wakeCh] = struct{}{}
-	s.subMu.Unlock()
-	defer func() {
-		s.subMu.Lock()
-		delete(s.subscribers, wakeCh)
-		s.subMu.Unlock()
-	}()
-
 	ticker := time.NewTicker(s.pollPeriod)
 	defer ticker.Stop()
 	for {
@@ -513,6 +513,13 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-wakeCh:
+			if z == zone.Secure {
+				if _, err := fmt.Fprint(w, "event: inbox.changed\ndata: {}\n\n"); err != nil {
+					return
+				}
+				flusher.Flush()
+			}
+
 			if err := sendDelta(); err != nil {
 				return
 			}
@@ -524,10 +531,13 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) broadcastSSE() {
+func (s *Server) broadcastSSE(z zone.Zone) {
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
-	for ch := range s.subscribers {
+	for ch, subscribed := range s.subscribers {
+		if subscribed != z {
+			continue
+		}
 		select {
 		case ch <- struct{}{}:
 		default:

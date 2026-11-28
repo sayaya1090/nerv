@@ -175,6 +175,7 @@ type ArtifactStore interface {
 
 // DossierStore persists and reconstructs per-Seat RoleDossiers within their security Zone.
 type DossierStore interface {
+	ApplyCaseLearning(ctx context.Context, seatID string, z zone.Zone, caseID string, apply func(*dossier.RoleDossier) ([]ledger.Event, error)) error
 	LoadDossier(ctx context.Context, seatID string, z zone.Zone) (*dossier.RoleDossier, error)
 	SaveDossier(ctx context.Context, d *dossier.RoleDossier) error
 }

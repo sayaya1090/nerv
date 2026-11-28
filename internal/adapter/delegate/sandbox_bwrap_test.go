@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/webcred"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -42,6 +43,9 @@ func TestLinuxBwrapAlwaysUnsharesNetworkInSecureZone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildLinuxBwrapCommand: %v", err)
 	}
+	if i := slices.Index(wrapped, webcred.Directory()); i < 1 || wrapped[i-1] != "--tmpfs" {
+		t.Fatal("credential vault is visible")
+	}
 	if !slices.Contains(wrapped, "--unshare-net") {
 		t.Fatalf("CRITICAL regression: Linux secure bwrap omitted --unshare-net when AllowedLocalURL was set: %v", wrapped)
 	}
@@ -60,5 +64,20 @@ func TestLinuxBwrapAlwaysUnsharesNetworkInSecureZone(t *testing.T) {
 	}
 	if !masked {
 		t.Fatalf("expected deniedRepo %s to be masked by --tmpfs, got %v", deniedRepo, wrapped)
+	}
+}
+
+func TestOpenNetworkRequiresIsolatedPublicEgress(t *testing.T) {
+	binDir := t.TempDir()
+	t.Setenv("PATH", binDir)
+	if _, _, err := wrapOpenNetwork("bwrap", nil); err == nil {
+		t.Fatal("missing network isolation helper accepted")
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "rootlesskit"), []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, argv, err := wrapOpenNetwork("bwrap", []string{"--", "delegate"})
+	if err != nil || !slices.Equal(argv, []string{"--net=slirp4netns", "--disable-host-loopback", "--copy-up=/etc", "--", "bwrap", "--", "delegate"}) {
+		t.Fatalf("unexpected isolated network command: %v %v", argv, err)
 	}
 }

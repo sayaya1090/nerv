@@ -393,6 +393,14 @@ func TestEndToEndMixedZonePipelineAndIntegrationRollback(t *testing.T) {
 	}
 
 	// Execute with independent verifier ("claude" = anthropic-claude) -> full pipeline succeeds!
+	// Interrupt only the first seat's post-close dossier transaction.
+	learningLock := filepath.Join(stateDir, "dossiers", "secure", "platform-architect.json.lock")
+	if err := os.Remove(learningLock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(learningLock, 0700); err != nil {
+		t.Fatal(err)
+	}
 	summary, err := svc.ExecutePact(ctx, p, ratSHA, app.ExecuteOptions{
 		TargetBranch:    "main",
 		DefaultVerifier: "claude",
@@ -400,6 +408,26 @@ func TestEndToEndMixedZonePipelineAndIntegrationRollback(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("ExecutePact failed: %v", err)
+	}
+	if summary.LearningError == "" {
+		t.Fatal("expected recoverable post-close learning error")
+	}
+	if err := os.Remove(learningLock); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovery := app.NewService(reopened, declass.New())
+	for i := 0; i < 2; i++ {
+		if err := recovery.RetryCaseLearning(ctx, p.CaseID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	learned, err := recovery.Dossiers().LoadDossier(ctx, "platform-architect", zone.Secure)
+	if err != nil || learned.Maturity.CompletedCases != 1 {
+		t.Fatalf("failed to recover learning: %+v %v", learned, err)
 	}
 	if summary.MergeCommitSHA == "" || summary.MergeCommitSHA == initialMainSHA {
 		t.Fatalf("expected main branch to advance to new merge commit, got %q", summary.MergeCommitSHA)

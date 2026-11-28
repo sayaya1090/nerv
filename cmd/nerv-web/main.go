@@ -1,9 +1,9 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +13,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/adapter/web"
+	"github.com/sayaya1090/nerv/internal/adapter/webcred"
 	"github.com/sayaya1090/nerv/internal/app"
 )
 
@@ -56,21 +57,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Persist session tokens strictly to a 0600 file inside statePath — NEVER print raw tokens to stdout!
+	listener, err := listenWithCredentials(*addr, statePath, srv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "nerv-web:", err)
+		os.Exit(1)
+	}
+	defer listener.Close()
 	tokFile := filepath.Join(statePath, "web-session.token")
-	tokBytes, _ := json.MarshalIndent(map[string]string{
-		"secure_token": srv.Token(),
-		"open_token":   srv.OpenToken(),
-	}, "", "  ")
-	tmpTok := tokFile + ".tmp"
-	if err := os.WriteFile(tmpTok, append(tokBytes, '\n'), 0o600); err != nil {
-		fmt.Fprintf(os.Stderr, "nerv-web: write token file: %v\n", err)
-		os.Exit(1)
-	}
-	if err := os.Rename(tmpTok, tokFile); err != nil {
-		fmt.Fprintf(os.Stderr, "nerv-web: commit token file: %v\n", err)
-		os.Exit(1)
-	}
 
 	httpSrv := &http.Server{
 		Addr:              *addr,
@@ -78,8 +71,20 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	fmt.Fprintf(os.Stdout, "nerv-web listening on http://%s (credentials stored in %s [0600])\n", *addr, tokFile)
-	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := httpSrv.Serve(listener); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "nerv-web: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func listenWithCredentials(addr, statePath string, srv *web.Server) (net.Listener, error) {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	if err = webcred.Publish(statePath, srv.Token(), srv.OpenToken()); err != nil {
+		listener.Close()
+		return nil, err
+	}
+	return listener, nil
 }
