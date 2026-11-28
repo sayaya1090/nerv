@@ -98,7 +98,7 @@ webhook_secret_env = "GITHUB_WEBHOOK_SECRET"  # POST /webhooks/github HMAC-SHA25
 # 선택: 읽기 전용 Argo CD GitOps 배포 정합성 관측
 [integrations.argocd]
 provider = "argocd"
-base_url = "https://argocd.internal.example"
+api_base_url = "https://argocd.internal.example"
 app = "orders-prod"
 zone = "secure"
 auth_env = "ARGOCD_TOKEN"
@@ -106,21 +106,23 @@ auth_env = "ARGOCD_TOKEN"
 # 선택: 읽기 전용 Prometheus 카나리 실측 점검 (운영자 허용 목록 PromQL 전용 — LLM 동적 쿼리 금지)
 [integrations.prometheus]
 provider = "prometheus"
-base_url = "http://prometheus.internal.example:9090"
+api_base_url = "http://prometheus.internal.example:9090"
 zone = "secure"
 canary_window = "15m"
 
 [integrations.prometheus.metrics.error_rate]
 query = "sum(rate(http_requests_total{job='orders',status=~'5..'}[5m])) / sum(rate(http_requests_total{job='orders'}[5m])) * 100"
-max = 1.0
+threshold = 1.0
+direction = "max"
 unit = "%"
 
 # 선택: 주기적 배경 작업 스케줄러 (nerv-web 기동 시 지터 및 지수 백오프 적용)
 [scheduler]
-connector_sync_interval = "5m"
-idle_dream_interval = "30m"
-stale_triage_interval = "15m"
-stale_open_cases = false
+enabled = true
+sync_interval = "5m"
+dream_interval = "30m"
+stale_interval = "15m"
+open_stale_cases = false
 
 # 선택: 옵시디언 호환 로컬 마크다운 Vault (폐쇄망 airgapped에서도 secure Vault 사용 가능)
 [vaults.team-notes]

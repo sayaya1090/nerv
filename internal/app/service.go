@@ -468,6 +468,32 @@ func (s *Service) Dossiers() port.DossierStore {
 	return s.dossiers
 }
 
+// HasInvestigationEngine reports whether isolated CellProvider and DelegateAdapters are wired for Uphill investigation.
+func (s *Service) HasInvestigationEngine() bool {
+	return s.cells != nil && len(s.delegates) > 0
+}
+
+// HasExecutionEngine reports whether isolated CellProvider, RunnerExecutor, ArtifactStore, and DelegateAdapters are wired for ExecutePact.
+func (s *Service) HasExecutionEngine() bool {
+	return s.cells != nil && s.runners != nil && s.artifacts != nil && len(s.delegates) > 0
+}
+
+// ConfiguredEndpointNames returns sorted endpoint profile names visible to readerZone.
+func (s *Service) ConfiguredEndpointNames(readerZone zone.Zone) []string {
+	eps := s.endpointsSnapshot()
+	names := make([]string, 0, len(eps))
+	for _, ep := range eps {
+		if readerZone == zone.Open && ep.Zone != zone.Open {
+			continue
+		}
+		if strings.TrimSpace(ep.Name) != "" {
+			names = append(names, ep.Name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 type caseOpenedPayload struct {
 	Goal           string            `json:"goal"`
 	ExternalRef    string            `json:"external_ref,omitempty"`

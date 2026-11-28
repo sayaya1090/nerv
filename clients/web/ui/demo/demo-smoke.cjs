@@ -95,8 +95,48 @@ async function run() {
     await manager.locator(`#railNav .dest[href="${base}/hub"]`).click();
     await manager.locator('svg.flow-svg.lineage-graph .flow-edge').first().waitFor();
     assert.equal(await manager.locator('.hub-board .lane').count(), 3);
+    await manager.locator('details.declass-request-box summary').first().click();
+    await manager.locator('.declass-summary-input textarea').first().fill('외부 공개용 기능 요약: 팀 멤버 수 기준 단순 과금 구조 안내');
+    await manager.locator('.submit-declass-btn').first().click();
+    await manager.getByText('반출 스캐너 통과 후 결정 수신함에 상정했습니다', {exact: false}).first().waitFor();
 
-    // Releases: verify CI + Argo CD GitOps + Prometheus Canary + Release Notes publishing!
+    // Seats provisioning + Dream consolidation from Web UI:
+    await manager.locator(`#railNav .dest[href="${base}/seats"]`).click();
+    await manager.locator('details.new-seat-panel summary').click();
+    await manager.locator('#new-seat-id input').fill('billing-api');
+    await manager.locator('#submit-new-seat').click();
+    await manager.getByText('전담 에이전트 좌석을 배치했습니다', {exact: false}).first().waitFor();
+    await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
+    await manager.getByText('직무 보관함 수면 공고화를 완료했습니다', {exact: false}).first().waitFor();
+
+    // End-to-end Case lifecycle from Web UI (Create -> Investigate -> Submit Pact -> Inbox Approve -> Ratify -> Run):
+    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await manager.locator('details.new-case-panel summary').click();
+    await manager.locator('#new-case-id input').fill('CASE-WEB-01');
+    await manager.locator('#new-case-goal input').fill('웹 콘솔 전 주기 실행 검증');
+    await manager.locator('#submit-new-case').click();
+    await manager.locator('[data-case-detail="CASE-WEB-01"]').waitFor();
+    await manager.locator('details.case-ops-panel summary').click();
+    await manager.locator('#inv-question input').fill('배치 쿼리 경합 지점 확인');
+    await manager.locator('#run-investigate-btn').click();
+    await manager.getByText('원인 조사를 완료했습니다', {exact: false}).first().waitFor();
+    await manager.locator('#submit-pact-btn').click();
+    await manager.getByText('실행 헌장을 검증하고 결정 수신함에 상정했습니다', {exact: false}).first().waitFor();
+    await manager.locator(`#railNav .dest[href="${base}/inbox"]`).click();
+    const pactCard = manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-WEB-01'});
+    await pactCard.getByText('(권장) 헌장 비준 및 실행 승인', {exact: true}).click();
+    await manager.locator('#apply').click();
+    await manager.getByText('결정을 기록했습니다.').first().waitFor();
+    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-WEB-01'}).locator('h2.card-link-title').click();
+    await manager.locator('#ratify-pact-btn').waitFor();
+    await manager.locator('#ratify-pact-btn').click();
+    await manager.getByText('실행 헌장을 비준 확정했습니다', {exact: false}).first().waitFor();
+    await manager.locator('#run-case-btn').waitFor();
+    await manager.locator('#run-case-btn').click();
+    await manager.getByText('케이스 격리 실행 및 검증을 완료했습니다', {exact: false}).first().waitFor();
+
+    // Releases: verify Plan Release + Milestone update + Request Deploy + CI/GitOps/Canary + Release Notes publishing!
     await manager.locator(`#railNav .dest[href="${base}/releases"]`).click();
     await manager.locator('svg.flow-svg.trace-graph .flow-edge').first().waitFor();
     await manager.locator('.ci-status-panel').first().waitFor();
@@ -104,7 +144,22 @@ async function run() {
     await manager.locator('.canary-panel').first().waitFor();
     await manager.locator('.published-docs-panel').first().waitFor();
     await manager.getByText('릴리즈 노트 (Obsidian)', {exact: true}).first().click();
-    await manager.getByText('릴리즈 노트를 발행했습니다', {exact: false}).waitFor();
+    await manager.getByText('릴리즈 노트를 발행했습니다', {exact: false}).first().waitFor();
+    await manager.locator('details.new-release-panel summary').click();
+    await manager.locator('#new-rel-id input').fill('REL-2026.12.20');
+    await manager.locator('#new-rel-version input').fill('v1.9.0');
+    await manager.locator('#new-rel-title input').fill('웹 콘솔 계획 출시');
+    await manager.locator('#new-rel-sha input').fill('11223344556677889900aabbccddeeff00112233');
+    await manager.locator('#submit-new-release').click();
+    await manager.getByText('새 릴리즈 계획을 등록했습니다', {exact: false}).first().waitFor();
+    for (const msId of ['unit_regression', 'staging_e2e', 'security_audit']) {
+      await manager.locator(`[data-milestone-key="REL-2026.12.20:${msId}"] .ms-pass-btn`).click();
+      await manager.getByText('마일스톤 상태를 갱신했습니다', {exact: false}).first().waitFor();
+    }
+    const newRelCard = manager.locator('#nerv-view md-outlined-card', {hasText: 'REL-2026.12.20'});
+    await newRelCard.locator('details.deploy-request-box summary').click();
+    await newRelCard.locator('.request-deploy-btn').click();
+    await manager.getByText('운영 배포 승인 카드를 결정 수신함에 상정했습니다', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.milestone-board .lane').count(), 4);
     assert.equal(await manager.locator('.release-board .lane').count(), 4);
 

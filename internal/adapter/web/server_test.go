@@ -926,4 +926,148 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 	if rTooBig.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("expected 413 RequestEntityTooLarge on >1MiB JSON body, got %d", rTooBig.StatusCode)
 	}
+
+	// 7. Full Web Governance Lifecycle:
+	// (a) Default ConsultOnly web server MUST return 503 ServiceUnavailable on /investigate and /run:
+	rInvDisabled := doJSON(http.MethodPost, "/api/cases/CASE-BFF-NEW/investigate", "mgr-tok", `{"seat_id":"payments-api","question":"원인 파악"}`)
+	rInvDisabled.Body.Close()
+	if rInvDisabled.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 ServiceUnavailable on /investigate when execution engine is not wired, got %d", rInvDisabled.StatusCode)
+	}
+
+	// (b) Pact Submit -> Inbox Approve -> Pact Ratify over Web API:
+	pactBody := `{
+		"decision_id": "dec_ratify_web_bff",
+		"pact": {
+			"schema_version": 1,
+			"pact_id": "pact_web_bff",
+			"revision": 1,
+			"case_id": "CASE-BFF-NEW",
+			"zone": "secure",
+			"outcome_forecast": {
+				"baseline": {},
+				"target": {},
+				"blast_radius": ["services/payments/**"],
+				"compatibility": "backward_compatible",
+				"rollback": "instant_git_revert"
+			},
+			"tasks": [{
+				"task_id": "t1_pay",
+				"task_class": "patch_small",
+				"seat": "payments-api",
+				"zone": "secure",
+				"mode": "cell_execute",
+				"delegate": "claude",
+				"depends_on": [],
+				"hub_inputs": [],
+				"local_inputs": [],
+				"non_goals": ["스키마 파괴 금지"],
+				"local_outputs": [],
+				"publish_artifacts": [],
+				"handoff": {"answer_as": "diff", "so_that": "검증"},
+				"budget": {"max_minutes": 10, "max_tokens": 12000, "max_retries": 1},
+				"verify_cmds": [{"runner_id": "go-test", "cwd": "."}]
+			}]
+		}
+	}`
+	rPactSub := doJSON(http.MethodPost, "/api/cases/CASE-BFF-NEW/pact/submit", "mgr-tok", pactBody)
+	rPactSub.Body.Close()
+	if rPactSub.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK on POST /api/cases/CASE-BFF-NEW/pact/submit, got %d", rPactSub.StatusCode)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-BFF-NEW", "dec_ratify_web_bff", "approve_pact"); err != nil {
+		t.Fatal(err)
+	}
+	rPactRat := doJSON(http.MethodPost, "/api/cases/CASE-BFF-NEW/pact/ratify", "mgr-tok", `{}`)
+	rPactRat.Body.Close()
+	if rPactRat.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK on POST /api/cases/CASE-BFF-NEW/pact/ratify after approval, got %d", rPactRat.StatusCode)
+	}
+
+	// (c) Declassification over Web API: scanner blocks secrets (422) and admits clean summary (200):
+	if err := svc.Artifacts().Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "services/payments/spec", Version: 1, SHA256: strings.Repeat("b", 64),
+		Title: "결제 명세", Kind: "markdown_summary", Canonical: true,
+		ProducerSeat: "payments-api", ProducerArchetype: "backend-dev", SourceCaseID: "CASE-BFF-NEW",
+		OriginZone: zone.Secure, Content: "사내 전용 명세",
+		GateReceipt: port.GateReceipt{ReceiptID: port.OperatorBootstrapReceiptID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rDeclassDirty := doJSON(http.MethodPost, "/api/declassify", "mgr-tok", `{
+		"case_id": "CASE-BFF-NEW",
+		"source_uri": "services/payments/spec@v1",
+		"summary": "내부 엔드포인트 https://pay.corp.internal 와 키 sk-live-1234567890abcdef12345678 노출"
+	}`)
+	rDeclassDirty.Body.Close()
+	if rDeclassDirty.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 UnprocessableEntity when declassify summary contains secret/internal host, got %d", rDeclassDirty.StatusCode)
+	}
+	rDeclassClean := doJSON(http.MethodPost, "/api/declassify", "mgr-tok", `{
+		"case_id": "CASE-BFF-NEW",
+		"decision_id": "dec_declass_web_01",
+		"source_uri": "services/payments/spec@v1",
+		"summary": "결제 재시도 정책 공개 안내 요약본"
+	}`)
+	rDeclassClean.Body.Close()
+	if rDeclassClean.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK on clean POST /api/declassify, got %d", rDeclassClean.StatusCode)
+	}
+
+	// (d) Plan Release -> Update Milestones -> Request Waive & Deploy -> Deploy over Web API:
+	rPlan := doJSON(http.MethodPost, "/api/releases", "mgr-tok", `{
+		"release_id": "REL-WEB-PLAN-1",
+		"version": "v4.0.0",
+		"title": "웹 계획 릴리즈",
+		"release_date": "2026-12-20",
+		"candidate_sha": "abcdef0123456789abcdef0123456789abcdef01",
+		"cases_csv": "CASE-REL",
+		"deploy_case_id": "CASE-REL"
+	}`)
+	rPlan.Body.Close()
+	if rPlan.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 Created on POST /api/releases, got %d", rPlan.StatusCode)
+	}
+	for _, ms := range []string{"unit_regression", "staging_e2e"} {
+		rMs := doJSON(http.MethodPost, "/api/releases/REL-WEB-PLAN-1/milestones/"+ms, "mgr-tok", `{"status":"passed"}`)
+		rMs.Body.Close()
+		if rMs.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200 OK updating milestone %s, got %d", ms, rMs.StatusCode)
+		}
+	}
+	rReqWaive := doJSON(http.MethodPost, "/api/releases/REL-WEB-PLAN-1/request-waive", "mgr-tok", `{
+		"milestone_id": "security_audit",
+		"case_id": "CASE-REL",
+		"decision_id": "dec_waive_web_1",
+		"reason": "사전 감사 완료"
+	}`)
+	rReqWaive.Body.Close()
+	if rReqWaive.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK on POST /request-waive, got %d", rReqWaive.StatusCode)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-REL", "dec_waive_web_1", "approve_waive"); err != nil {
+		t.Fatal(err)
+	}
+	rApplyWaive := doJSON(http.MethodPost, "/api/releases/REL-WEB-PLAN-1/milestones/security_audit", "mgr-tok", `{"status":"waived","waive_decision_id":"dec_waive_web_1"}`)
+	rApplyWaive.Body.Close()
+	if rApplyWaive.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK applying approved milestone waiver, got %d", rApplyWaive.StatusCode)
+	}
+	rReqDep := doJSON(http.MethodPost, "/api/releases/REL-WEB-PLAN-1/request-deploy", "mgr-tok", `{
+		"case_id": "CASE-REL",
+		"decision_id": "dec_deploy_web_plan_1",
+		"candidate_sha": "abcdef0123456789abcdef0123456789abcdef01"
+	}`)
+	rReqDep.Body.Close()
+	if rReqDep.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK on POST /request-deploy, got %d", rReqDep.StatusCode)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-REL", "dec_deploy_web_plan_1", "approve_deploy"); err != nil {
+		t.Fatal(err)
+	}
+	rDepFinal := doJSON(http.MethodPost, "/api/releases/REL-WEB-PLAN-1/deploy", "mgr-tok", `{}`)
+	rDepFinal.Body.Close()
+	if rDepFinal.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK deploying REL-WEB-PLAN-1 after web milestones & deploy approval, got %d", rDepFinal.StatusCode)
+	}
 }

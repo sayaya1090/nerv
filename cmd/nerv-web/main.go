@@ -26,11 +26,21 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:18180", "loopback listen address (127.0.0.1:<port> or [::1]:<port>)")
 	unixSock := flag.String("unix", "", "optional 0600 Unix domain socket path (replaces TCP listener when set)")
 	allowNonLoopback := flag.Bool("allow-non-loopback", false, "explicit opt-in to bind non-loopback interfaces")
-	staticRoot := flag.String("static", "", "compiled GWT console static directory")
+	staticRoot := flag.String("static", "", "compiled GWT console static directory (auto-detects clients/web/ui/build/console when omitted)")
 	dataDir := flag.String("state", "", "state directory (default $NERV_DATA_DIR or .nerv/state)")
 	cfgFlag := flag.String("config", "", "path to nerv.toml (default $NERV_CONFIG or ./nerv.toml)")
+	repoRoot := flag.String("repo", "", "optional repository root for isolated execution cells (when -enable-execution is set)")
+	enableExecution := flag.Bool("enable-execution", false, "opt-in to wire isolated Work/Verify/Integration Cell execution on nerv-web")
 	disableDelegates := flag.Bool("disable-delegates", false, "disable live read-only Consult delegates for /api/decisions/ask")
 	flag.Parse()
+
+	resolvedStatic := strings.TrimSpace(*staticRoot)
+	if resolvedStatic == "" {
+		cand := filepath.Join("clients", "web", "ui", "build", "console")
+		if info, stErr := os.Stat(filepath.Join(cand, "index.html")); stErr == nil && !info.IsDir() {
+			resolvedStatic = cand
+		}
+	}
 
 	if *unixSock == "" && !*allowNonLoopback && !web.IsLoopbackListenAddr(*addr) {
 		fmt.Fprintf(os.Stderr, "nerv-web: refusing non-loopback bind address %q without -allow-non-loopback\n", *addr)
@@ -84,10 +94,22 @@ func main() {
 				fmt.Fprintf(os.Stderr, "nerv-web: wire connectors: %v\n", wErr)
 				os.Exit(1)
 			}
+		} else if *enableExecution {
+			if wErr := engine.WireExecution(svc, engine.Options{
+				StateDir:             statePath,
+				ConfigPath:           cfgPath,
+				RepoRoot:             *repoRoot,
+				DisableOSSandbox:     disableSandbox,
+				AllowLoopbackTargets: allowLoopback,
+			}, cfg); wErr != nil {
+				fmt.Fprintf(os.Stderr, "nerv-web: wire execution engine: %v\n", wErr)
+				os.Exit(1)
+			}
 		} else {
 			if wErr := engine.WireWebConsult(svc, engine.Options{
 				StateDir:             statePath,
 				ConfigPath:           cfgPath,
+				RepoRoot:             *repoRoot,
 				ConsultOnly:          true,
 				DisableOSSandbox:     disableSandbox,
 				AllowLoopbackTargets: allowLoopback,
@@ -96,16 +118,30 @@ func main() {
 				os.Exit(1)
 			}
 		}
-	} else if tErr := svc.EnforcePersistedDeploymentTier("", false); tErr != nil {
-		fmt.Fprintf(os.Stderr, "nerv-web: %v\n", tErr)
-		os.Exit(1)
+	} else {
+		if tErr := svc.EnforcePersistedDeploymentTier("", false); tErr != nil {
+			fmt.Fprintf(os.Stderr, "nerv-web: %v\n", tErr)
+			os.Exit(1)
+		}
+		if *enableExecution && !*disableDelegates {
+			if wErr := engine.WireExecution(svc, engine.Options{
+				StateDir:             statePath,
+				ConfigPath:           cfgPath,
+				RepoRoot:             *repoRoot,
+				DisableOSSandbox:     os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1",
+				AllowLoopbackTargets: os.Getenv("NERV_ALLOW_LOOPBACK_CONNECTOR") == "1",
+			}, nil); wErr != nil {
+				fmt.Fprintf(os.Stderr, "nerv-web: wire execution engine: %v\n", wErr)
+				os.Exit(1)
+			}
+		}
 	}
 
 	allowLoopback := os.Getenv("NERV_ALLOW_LOOPBACK_CONNECTOR") == "1"
 	srv, err := web.NewServer(svc, st, web.Config{
 		SessionToken:            os.Getenv("NERV_WEB_TOKEN"),
 		OpenToken:               os.Getenv("NERV_WEB_OPEN_TOKEN"),
-		StaticRoot:              *staticRoot,
+		StaticRoot:              resolvedStatic,
 		ConfigPath:              cfgPath,
 		AllowLoopbackConnectors: allowLoopback,
 	})

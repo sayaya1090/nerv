@@ -34,5 +34,9 @@
   "hub.s033": "Read artifact body",
   "hub.s034": "Artifact status filter",
   "hub.s035": "Verified canonical & public",
-  "hub.s036": "No artifacts match the selected filters"
+  "hub.s036": "No artifacts match the selected filters",
+  "hub.s037": "Request de-identified public copy (.public)",
+  "hub.s038": "Governing Case ID",
+  "hub.s039": "De-identified public summary (no secrets, internal hosts, or >5 code lines)",
+  "hub.s040": "Scan & submit for declassification"
 }

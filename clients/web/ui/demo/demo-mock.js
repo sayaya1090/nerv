@@ -128,7 +128,7 @@
         headline: "산출물 specs/team-plan-features@v1 비식별 공개본(.public) 반출 승인 요청",
         blocking_impact: "반출 승인 전까지 open 구역 후속 태스크 대기", ref_id: "decl_20261128_002", target_sha256: h.publicSha,
         declassify: {declass_id: "decl_20261128_002", source_uri: "specs/team-plan-features@v1", source_sha256: h.sourceSha,
-          target_public_uri: "specs/team-plan-features@v1.public", public_payload: PUBLIC_SUMMARY, public_payload_sha256: h.publicSha,
+          target_public_uri: "specs/team-plan-features.public", public_payload: PUBLIC_SUMMARY, public_payload_sha256: h.publicSha,
           producer_seat: "product-designer", producer_archetype: "product-designer"},
         tried_and_evidence: ["자동 스캐너 규칙 4개 통과: secret_tokens, internal_domains, abs_file_paths, code_blocks_over_5_lines", "public_payload_sha256: " + h.publicSha],
         options: [option("approve_public", "(권장) 공개본 허브 게시 승인", "open 뷰에 .public 파생본 등재", "문맥상 비정형 기밀 유무 최종 확인 필요"),
@@ -434,7 +434,24 @@
       const isClosed = c.state === "verified" || c.state === "closed";
       const can_export_retro = z === "secure" && isClosed && state.settings.vaults.some(v => c.zone === "open" || v.zone === "secure");
       const can_publish_wiki = z === "secure" && isClosed && state.settings.integrations.some(i => i.provider === "confluence" && (c.zone === "open" || i.zone === "secure"));
-      return {...c, decisions, dag_nodes, doc_refs, published_docs, can_export_retro, can_publish_wiki, external_links: linksForCase(c.case_id, z)};
+      const pact_id = c.pact_id || "";
+      const pact_ratified = Boolean(z === "secure" && c.pact_ratified && !isClosed);
+      let ratify_decision_id = "";
+      let ratifyApproved = false;
+      if (z === "secure" && pact_id) {
+        for (const d of state.decisions) {
+          if (d.case_id === c.case_id && d.kind === "pact_ratify" && (!d.ref_id || d.ref_id === pact_id)) {
+            ratify_decision_id = d.decision_id;
+            if (d.resolved && d.selected_option === "approve_pact") ratifyApproved = true;
+          }
+        }
+      }
+      const can_ratify_pact = Boolean(z === "secure" && pact_id && !pact_ratified && !isClosed && (ratifyApproved || c.loop1_auto));
+      return {
+        ...c, pact_id, pact_ratified, can_ratify_pact, ratify_decision_id,
+        decisions, dag_nodes, doc_refs, published_docs, can_export_retro, can_publish_wiki,
+        external_links: linksForCase(c.case_id, z)
+      };
     });
   }
 
@@ -784,19 +801,36 @@
           if (n.kind === "task" && n.status !== "passed" && n.status !== "failed") n.status = "cancelled";
         }
       }
-      else if (card.kind === "pact_ratify") c.state = opt === "approve_pact" ? "cell_running" : "investigating";
+      else if (card.kind === "pact_ratify") {
+        c.state = opt === "approve_pact" ? (c.custom_pact ? "crest_review" : "cell_running") : "investigating";
+      }
       else if (card.kind === "declassify" && opt === "approve_public") {
-        state.artifacts.push({artifact_uri: "specs/team-plan-features.public", version: 1, title: "팀 요금제 공개 기능 요약 (.public)",
-          origin_zone: "open", producer_seat: "product-designer", source_case_id: card.case_id, tainted: false, stale: false,
-          sha256: state.publicSha, content: PUBLIC_SUMMARY, declassified_from_uri: "specs/team-plan-features@v1", derived_from: []});
+        const spec = card.declassify || {};
+        const srcUri = spec.source_uri || "specs/team-plan-features@v1";
+        const baseUri = String(spec.target_public_uri || (srcUri.replace(/@v\d+$/, "") + ".public")).replace(/@v\d+(?=\.public$|$)/, "");
+        const pubBody = spec.public_payload || PUBLIC_SUMMARY;
+        state.artifacts.push({
+          artifact_uri: baseUri, version: 1, title: `${baseUri} (.public)`,
+          origin_zone: "open", producer_seat: spec.producer_seat || "product-designer",
+          source_case_id: card.case_id, tainted: false, stale: false,
+          sha256: digest(pubBody), content: pubBody,
+          declassified_from_uri: srcUri, derived_from: []
+        });
         published = true;
       } else if (card.kind === "provision_seat" && opt === "approve_seat") {
         state.seats.push({seat_id: "b2b-marketer", archetype_id: "growth-marketer", zone: "open", delegate: "agy", model: "gemini-public",
           endpoint_profile: "public-gemini", allowed_namespaces: ["marketing/team-plan/**"]});
+      } else if (card.kind === "deploy_approve" && card.ref_id) {
+        const relRow = state.releases.find(r => r.release.release_id === card.ref_id);
+        if (relRow) recomputeDemoReleaseReadiness(relRow);
+      } else if (card.kind === "milestone_waive") {
+        const [relId] = String(card.ref_id || "").split(":");
+        const relRow = state.releases.find(r => r.release.release_id === relId);
+        if (relRow) recomputeDemoReleaseReadiness(relRow);
       }
-      syncCaseDagAfterDecision(c, card.decision_id, approved);
+      if (c) syncCaseDagAfterDecision(c, card.decision_id, approved);
       broadcast({type: "decision.resolved", case_id: card.case_id, zone: "secure", data: {decision_id: card.decision_id, selected_option: opt}});
-      if (published) broadcast({type: "artifact.published", zone: "open", data: {artifact_uri: "specs/team-plan-features.public", version: 1, origin_zone: "open"}});
+      if (published) broadcast({type: "artifact.published", zone: "open", data: {artifact_uri: card.declassify?.target_public_uri || "specs/team-plan-features.public", version: 1, origin_zone: "open"}});
     }
     const res = {resolved: true, published, decision_id: card.decision_id};
     if (published) res.published_uri = card.declassify.target_public_uri;
@@ -815,12 +849,45 @@
     return json(200, {pruned: true, seat_id: seatId, removed_id: entryId});
   }
 
+  function recomputeDemoReleaseReadiness(row) {
+    const r = row.release;
+    const schedule = r.test_schedule || [];
+    const passed = schedule.filter(m => m.status === "passed" || m.status === "waived").length;
+    const blockers = [];
+    for (const m of schedule) {
+      if (m.status !== "passed" && m.status !== "waived") {
+        blockers.push(`테스트 일정 미통과: ${m.title} (${m.status}, 담당: ${m.owner_seat}, 예정: ${m.planned_date})`);
+      }
+    }
+    const env = r.deployment?.environment || "production";
+    if (env === "production") {
+      const approvedDeploy = state.decisions.find(d =>
+        d.kind === "deploy_approve" && d.ref_id === r.release_id && d.resolved && d.selected_option === "approve_deploy" && !d.consumed_by_deploy
+      );
+      if (!approvedDeploy) {
+        blockers.push("관리자 운영 배포 결정(deploy_approve -> approve_deploy, 대상 Release 일치 및 미사용) 미승인");
+      }
+    }
+    row.readiness = {
+      ready: blockers.length === 0,
+      milestones_passed: passed,
+      milestones_total: schedule.length,
+      blockers
+    };
+    if (r.state !== "released" && r.state !== "rolled_back") {
+      r.state = blockers.length === 0 ? "ready_for_deploy" : (passed > 0 ? "testing" : "planning");
+    }
+  }
+
   function deployDemoRelease(releaseId) {
     const row = state.releases.find(r => r.release.release_id === releaseId);
     if (!row) return json(404, {error: "release not found"});
     if (row.release.state === "released" || row.release.state === "rolled_back")
       return json(409, {error: "cannot mutate or re-deploy an already released or rolled_back release"});
+    recomputeDemoReleaseReadiness(row);
     if (!row.readiness?.ready) return json(400, {error: "release is not ready for deploy"});
+    const dec = state.decisions.find(d => d.kind === "deploy_approve" && d.ref_id === releaseId && d.resolved && d.selected_option === "approve_deploy");
+    if (dec) dec.consumed_by_deploy = true;
     row.release.state = "released";
     row.release.deployment.deployed_at = new Date().toISOString();
     for (const iid of row.release.included_issues || []) {
@@ -1046,6 +1113,361 @@
     return json(200, {saved: true, ...state.settings, scheduler_status: state.schedulerStatus});
   }
 
+  function investigateDemoCase(cid, body) {
+    const c = state.cases.find(x => x.case_id === cid);
+    if (!c) return json(404, {error: "case not found"});
+    const seatId = String(body.seat_id || "").trim();
+    const question = String(body.question || "").trim();
+    if (!seatId || !question) return json(400, {error: "seat_id and question are required"});
+    if (body.evidence_ref) c.evidence_secured = true;
+    else c.evidence_secured = true;
+    c.appetite = c.appetite || {max_minutes: 45, spent_minutes: 0, max_cost_usd: 2.0, spent_cost_usd: 0};
+    c.appetite.spent_minutes = Math.min(c.appetite.max_minutes, (c.appetite.spent_minutes || 0) + 2);
+    const findings = `[격리 읽기 전용 조사 요약 - ${seatId}]\n질문: ${question}\n- 직무 보관함(Role Dossier) 원칙 2건 회상 완료\n- 재현 트레이스 및 호출 경로 확인 완료 (저장소 변경 0건)`;
+    broadcast({type: "evidence.recorded", case_id: cid, zone: c.zone, data: {seat_id: seatId}});
+    return json(200, {case_id: cid, seat_id: seatId, findings, recalled_tokens: 340, resulting_hill_state: c.state});
+  }
+
+  function submitDemoCasePact(cid, body) {
+    const c = state.cases.find(x => x.case_id === cid);
+    if (!c) return json(404, {error: "case not found"});
+    const p = body.pact || {};
+    const pactId = String(p.pact_id || ("pact_" + cid.toLowerCase())).trim();
+    const tasks = Array.isArray(p.tasks) ? p.tasks : [];
+    if (tasks.length === 0) return json(400, {error: "pact must contain at least one task"});
+    const decIdRaw = String(body.decision_id || ("dec_ratify_" + pactId)).trim();
+    const decId = decIdRaw.startsWith("dec_") ? decIdRaw : ("dec_" + decIdRaw);
+    const pactSha = digest(JSON.stringify(p));
+
+    c.pact_id = pactId;
+    c.custom_pact = p;
+    c.pact_ratified = false;
+    c.state = "blocked_on_decision";
+    c.gates_total = tasks.length;
+    c.gates_passed = 0;
+    c.dag_nodes = [
+      {id: "decision:" + decId, kind: "decision", label: decId, sub: "pact_ratify", zone: c.zone, status: "blocked"},
+      ...tasks.map(t => ({
+        id: t.task_id || "t1_impl",
+        kind: "task",
+        label: t.task_id || "t1_impl",
+        sub: `${t.seat || "orders-api"} / ${t.delegate || "codex"}`,
+        zone: t.zone || c.zone,
+        status: "blocked",
+        depends_on: ["decision:" + decId, ...(t.depends_on || [])]
+      }))
+    ];
+    state.decisions = state.decisions.filter(d => !(d.case_id === cid && d.decision_id === decId));
+    state.decisions.unshift({
+      decision_id: decId,
+      ref_id: pactId,
+      target_sha256: pactSha,
+      case_id: cid,
+      zone: c.zone,
+      kind: "pact_ratify",
+      risk_tier: "medium",
+      blocking_case: true,
+      headline: `헌장 ${pactId} (rev ${p.revision || 1}) 비준 요청`,
+      blocking_impact: "비준 전까지 내리막 Cell 실행 대기",
+      tried_and_evidence: [`pact_sha256: ${pactSha}`, `tasks: ${tasks.map(t => t.task_id).join(", ")}`],
+      options: [
+        {option_id: "approve_pact", label: "(권장) 헌장 비준 및 실행 승인", expected_outcome: "내리막 격리 실행 시작", risk: p.outcome_forecast?.rollback || "instant_git_revert"},
+        {option_id: "reject_pact", label: "헌장 반려 (범위/제약 재수정)", expected_outcome: "원인 분석 단계로 복귀", risk: "실행 지연"}
+      ],
+      approve_options: ["approve_pact"],
+      system_actions: ["defer", "abort_case"],
+      recommendation: "approve_pact",
+      resolved: false
+    });
+    broadcast({type: "pact.drafted", case_id: cid, zone: c.zone, data: {pact_id: pactId}});
+    broadcast({type: "decision.requested", case_id: cid, zone: "secure", data: {decision_id: decId, kind: "pact_ratify"}});
+    return json(200, {submitted: true, case_id: cid, pact_id: pactId, pact_sha256: pactSha, decision_id: decId});
+  }
+
+  function ratifyDemoCasePact(cid) {
+    const c = state.cases.find(x => x.case_id === cid);
+    if (!c || !c.pact_id) return json(400, {error: "no drafted pact on case"});
+    const dec = state.decisions.find(d => d.case_id === cid && d.kind === "pact_ratify" && (!d.ref_id || d.ref_id === c.pact_id));
+    if (dec && (!dec.resolved || dec.selected_option !== "approve_pact")) {
+      return json(403, {error: "pact requires an approved pact_ratify decision before ratification"});
+    }
+    c.pact_ratified = true;
+    c.state = "crest_review";
+    for (const n of (c.dag_nodes || [])) {
+      if (n.kind === "decision") n.status = "passed";
+      else if (n.status === "blocked") n.status = "pending";
+    }
+    broadcast({type: "pact.ratified", case_id: cid, zone: c.zone, data: {pact_id: c.pact_id}});
+    return json(200, {ratified: true, case_id: cid, pact_sha256: digest(c.pact_id)});
+  }
+
+  function runDemoCase(cid) {
+    const c = state.cases.find(x => x.case_id === cid);
+    if (!c || !c.pact_ratified) return json(400, {error: "cannot execute Pact: pact is not ratified"});
+    const taskNodes = (c.dag_nodes || []).filter(n => n.kind === "task");
+    c.gate_tasks = taskNodes.map(tn => {
+      const parts = String(tn.sub || "").split("/").map(s => s.trim());
+      const prod = parts[1] || "codex";
+      const ver = prod === "claude" ? "codex" : "claude";
+      tn.status = "passed";
+      return {task_id: tn.id, passed: true, producer_delegate: prod, verifier_delegate: ver, same_model_verified: false};
+    });
+    c.gates_total = Math.max(1, taskNodes.length);
+    c.gates_passed = c.gates_total;
+    c.state = "verified";
+    c.evidence_secured = true;
+    for (const iss of state.issues) {
+      if (iss.active_case_id === cid && iss.status !== "released") iss.status = "verified";
+    }
+    broadcast({type: "gate.evaluated", case_id: cid, zone: c.zone, data: {scope: "integration", passed: true}});
+    broadcast({type: "hill.moved", case_id: cid, zone: c.zone, data: {from: "cell_running", to: "verified"}});
+    return json(200, {
+      case_id: cid,
+      execution_order: taskNodes.map(t => t.id),
+      merge_commit_sha: digest(cid + Date.now()).padEnd(40, "0").slice(0, 40),
+      discarded: false
+    });
+  }
+
+  function requestDemoDeclassify(body) {
+    const cid = String(body.case_id || "").trim();
+    const srcUri = String(body.source_uri || "").trim();
+    const summary = String(body.summary || "").trim();
+    if (!cid || !srcUri || !summary) return json(400, {error: "case_id, source_uri, and summary are required"});
+    const findings = [];
+    if (/(sk-[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{12,}|ghp_[A-Za-z0-9]{16,}|Bearer\s+[A-Za-z0-9._-]{12,})/.test(summary)) {
+      findings.push("secret_token_pattern");
+    }
+    if (/\.(internal|corp|lan)\b/i.test(summary) || /\b(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+)\b/.test(summary)) {
+      findings.push("internal_host_or_private_ip");
+    }
+    if (/(\/Users\/|\/var\/lib\/|\/etc\/)/.test(summary)) {
+      findings.push("host_filesystem_path");
+    }
+    if (findings.length > 0) {
+      return json(422, {passed: false, findings, error: "반출 스캐너 차단: " + findings.join("; ")});
+    }
+    const decId = String(body.decision_id || ("dec_declass_" + digest(cid + srcUri + summary).slice(0, 8))).trim();
+    const baseSrc = srcUri.replace(/@v\d+$/, "");
+    const targetPub = baseSrc.endsWith(".public") ? baseSrc : (baseSrc + ".public");
+    state.decisions.unshift({
+      decision_id: decId,
+      ref_id: "decl_" + decId.replace(/^dec_/, ""),
+      target_sha256: digest(summary),
+      case_id: cid,
+      zone: "secure",
+      kind: "declassify",
+      risk_tier: "high",
+      blocking_case: false,
+      headline: `산출물 ${srcUri} 비식별 공개본(.public) 반출 승인 요청`,
+      blocking_impact: "반출 승인 전까지 open 구역 후속 태스크 대기",
+      tried_and_evidence: [
+        "자동 스캐너 규칙 4개 통과: secrets, internal_hosts, abs_paths, code_block_limit",
+        `source_uri: ${srcUri}`
+      ],
+      declassify: {
+        declass_id: "decl_" + decId.replace(/^dec_/, ""),
+        source_uri: srcUri,
+        source_sha256: digest(srcUri),
+        target_public_uri: targetPub,
+        public_payload: summary,
+        public_payload_sha256: digest(summary),
+        producer_seat: "platform-architect"
+      },
+      options: [
+        {option_id: "approve_public", label: "(권장) 공개본 허브 게시 승인", expected_outcome: "open 뷰에 .public 파생본 등재", risk: "문맥상 비정형 기밀 유무 최종 확인 필요"},
+        {option_id: "reject_declass", label: "반출 거절", expected_outcome: "외부 공유 차단", risk: "open 구역 태스크 수행 불가"}
+      ],
+      approve_options: ["approve_public"],
+      system_actions: ["defer", "abort_case"],
+      recommendation: "approve_public",
+      resolved: false
+    });
+    broadcast({type: "decision.requested", case_id: cid, zone: "secure", data: {decision_id: decId, kind: "declassify"}});
+    return json(200, {passed: true, decision_id: decId});
+  }
+
+  function splitCsv(s) {
+    return String(s || "").split(",").map(x => x.trim()).filter(Boolean);
+  }
+
+  function planDemoRelease(body) {
+    const rid = String(body.release_id || "").trim();
+    const ver = String(body.version || "").trim();
+    const title = String(body.title || "").trim();
+    if (!rid || !ver || !title) return json(400, {error: "release_id, version, and title are required"});
+    if (state.releases.some(r => r.release.release_id === rid)) return json(400, {error: "release_id already exists"});
+    const relDate = String(body.release_date || "2026-12-15").trim();
+    const candSha = String(body.candidate_sha || "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678").trim();
+    const wfs = Array.isArray(body.required_workflows) && body.required_workflows.length > 0 ? body.required_workflows : splitCsv(body.workflows_csv || "ci.yml");
+    const incCases = Array.isArray(body.included_cases) && body.included_cases.length > 0 ? body.included_cases : splitCsv(body.cases_csv);
+    const incIssues = Array.isArray(body.included_issues) && body.included_issues.length > 0 ? body.included_issues : splitCsv(body.issues_csv);
+    const depCase = String(body.deploy_case_id || incCases[0] || "CASE-18").trim();
+    const newRow = {
+      release: {
+        release_id: rid, version: ver, title, zone: "secure", state: "planning", release_date: relDate,
+        included_cases: incCases, included_issues: incIssues,
+        deployment: {
+          environment: "production", strategy: "canary",
+          connector: String(body.connector || "github-orders").trim(),
+          gitops_connector: String(body.gitops_connector || "argocd-prod").trim(),
+          gitops_app: String(body.gitops_app || "orders-service-prod").trim(),
+          candidate_sha: candSha,
+          required_workflows: wfs,
+          rollback_ref: String(body.rollback_ref || "HEAD~1").trim(),
+          deploy_case_id: depCase,
+          deploy_decision_id: "dec_deploy_" + rid
+        },
+        test_schedule: [
+          {milestone_id: "unit_regression", title: "단위 및 경합 회귀 테스트", owner_seat: "orders-api", planned_date: relDate, status: "pending"},
+          {milestone_id: "staging_e2e", title: "스테이징 통합 시나리오 검증", owner_seat: "release-coordinator", planned_date: relDate, status: "pending"},
+          {milestone_id: "security_audit", title: "보안 및 반출 감사", owner_seat: "platform-architect", planned_date: relDate, status: "pending"}
+        ]
+      },
+      ci_report: candSha ? {
+        connector: String(body.connector || "github-orders").trim(), provider: "github", repo: "acme/orders-service",
+        candidate_sha: candSha, required_workflows: wfs, overall_status: "passed",
+        checks: wfs.map(w => ({provider: "github", repo: "acme/orders-service", workflow: w, commit_sha: candSha, status: "passed", completed_at: new Date().toISOString(), run_url: "https://github.com/acme/orders-service/actions"}))
+      } : undefined
+    };
+    recomputeDemoReleaseReadiness(newRow);
+    state.releases.unshift(newRow);
+    broadcast({type: "release.planned", zone: "secure", data: {release_id: rid}});
+    return json(201, {planned: true, release: newRow.release});
+  }
+
+  function updateDemoReleaseMilestone(rid, msId, body) {
+    const row = state.releases.find(r => r.release.release_id === rid);
+    if (!row) return json(404, {error: "release not found"});
+    const ms = (row.release.test_schedule || []).find(m => m.milestone_id === msId);
+    if (!ms) return json(404, {error: "milestone not found"});
+    const st = String(body.status || "passed").trim();
+    if (st === "waived" && !body.waive_decision_id) {
+      return json(403, {error: "waived milestone requires an approved milestone_waive decision"});
+    }
+    ms.status = st;
+    if (body.artifact_uri) ms.artifact_uri = String(body.artifact_uri);
+    if (body.waive_decision_id) ms.waive_decision_id = String(body.waive_decision_id);
+    recomputeDemoReleaseReadiness(row);
+    broadcast({type: "release.test_updated", zone: "secure", data: {release_id: rid}});
+    return json(200, {updated: true, release: row.release});
+  }
+
+  function requestDemoReleaseDeploy(rid, body) {
+    const row = state.releases.find(r => r.release.release_id === rid);
+    if (!row) return json(404, {error: "release not found"});
+    const cid = String(body.case_id || row.release.deployment?.deploy_case_id || "CASE-18").trim();
+    const sha = String(body.candidate_sha || row.release.deployment?.candidate_sha || "").trim();
+    if (!sha) return json(400, {error: "candidate_sha is required before requesting production deploy approval"});
+    row.release.deployment.candidate_sha = sha;
+    row.release.deployment.deploy_case_id = cid;
+    const decId = "dec_deploy_" + rid;
+    state.decisions = state.decisions.filter(d => d.decision_id !== decId);
+    state.decisions.unshift({
+      decision_id: decId,
+      ref_id: rid,
+      target_sha256: sha,
+      case_id: cid,
+      zone: "secure",
+      kind: "deploy_approve",
+      risk_tier: "high",
+      blocking_case: false,
+      headline: `릴리즈 ${rid} 운영(production) 배포 승인 요청`,
+      blocking_impact: "승인 전까지 운영 배포 잠금 유지",
+      tried_and_evidence: [`target_release: ${rid}`, `candidate_sha: ${sha}`],
+      options: [
+        {option_id: "approve_deploy", label: "(권장) 운영 배포 승인", expected_outcome: "배포 잠금 해제 (고정 후보 SHA 1회 유효)", risk: "운영 트래픽 반영"},
+        {option_id: "reject_deploy", label: "배포 보류/거절", expected_outcome: "배포 차단 유지", risk: "출시 일정 연기"}
+      ],
+      approve_options: ["approve_deploy"],
+      system_actions: ["defer", "abort_case"],
+      recommendation: "approve_deploy",
+      resolved: false
+    });
+    broadcast({type: "decision.requested", case_id: cid, zone: "secure", data: {decision_id: decId, kind: "deploy_approve"}});
+    return json(200, {requested: true, release_id: rid, case_id: cid, decision_id: decId});
+  }
+
+  function requestDemoMilestoneWaive(rid, body) {
+    const row = state.releases.find(r => r.release.release_id === rid);
+    if (!row) return json(404, {error: "release not found"});
+    const msId = String(body.milestone_id || "").trim();
+    const cid = String(body.case_id || "CASE-18").trim();
+    const reason = String(body.reason || "").trim();
+    if (!msId || !cid || !reason) return json(400, {error: "milestone_id, case_id, and reason are required"});
+    const decId = `dec_waive_${rid}_${msId}`;
+    state.decisions = state.decisions.filter(d => d.decision_id !== decId);
+    state.decisions.unshift({
+      decision_id: decId,
+      ref_id: `${rid}:${msId}`,
+      case_id: cid,
+      zone: "secure",
+      kind: "milestone_waive",
+      risk_tier: "high",
+      blocking_case: false,
+      headline: `릴리즈 ${rid} 테스트 관문 ${msId} 면제(waive) 승인 요청`,
+      blocking_impact: "승인 전까지 waived 처리 및 배포 진행 불가",
+      tried_and_evidence: [`target: ${rid}:${msId}`, `사유: ${reason}`],
+      options: [
+        {option_id: "approve_waive", label: "해당 마일스톤 1회 면제 승인", expected_outcome: "관문 예외 통과", risk: "미검증 경로 잔존 위험"},
+        {option_id: "reject_waive", label: "면제 거절 (정식 테스트 수행 강제)", expected_outcome: "차단 유지", risk: "일정 지연"}
+      ],
+      approve_options: ["approve_waive"],
+      system_actions: ["defer", "abort_case"],
+      recommendation: "reject_waive",
+      resolved: false
+    });
+    broadcast({type: "decision.requested", case_id: cid, zone: "secure", data: {decision_id: decId, kind: "milestone_waive"}});
+    return json(200, {requested: true, release_id: rid, milestone_id: msId, case_id: cid, decision_id: decId});
+  }
+
+  function provisionDemoSeat(body) {
+    const sid = String(body.seat_id || "").trim();
+    const arch = String(body.archetype_id || "backend-dev").trim();
+    const sz = String(body.zone || "secure").trim();
+    const ns = Array.isArray(body.allowed_namespaces) ? body.allowed_namespaces : [];
+    if (!sid || ns.length === 0) return json(400, {error: "seat_id and allowed_namespaces are required"});
+    if (state.seats.some(s => s.seat_id === sid)) return json(400, {error: "seat_id already exists"});
+    const seat = {
+      seat_id: sid, archetype_id: arch, zone: sz,
+      delegate: String(body.delegate || "codex").trim(),
+      endpoint_profile: String(body.endpoint_profile || "corp-gateway").trim(),
+      model: String(body.model || "gpt-5-codex").trim(),
+      allowed_namespaces: ns
+    };
+    state.seats.push(seat);
+    state.dossiers[sid] = {
+      seat_id: sid, zone: sz, dream_revision: 0, active_tokens: 0,
+      budgets: {max_active_tokens: 4096}, maturity: {completed_cases: 0, verified_artifacts: 0},
+      standing_corrections: [], semantic_principles: []
+    };
+    broadcast({type: "seat.provisioned", zone: sz, data: {seat_id: sid}});
+    return json(201, seat);
+  }
+
+  function switchDemoSeat(sid, body) {
+    const seat = state.seats.find(s => s.seat_id === sid);
+    if (!seat) return json(404, {error: "seat not found"});
+    if (body.new_delegate) seat.delegate = String(body.new_delegate).trim();
+    if (body.new_endpoint) seat.endpoint_profile = String(body.new_endpoint).trim();
+    if (body.new_model) seat.model = String(body.new_model).trim();
+    broadcast({type: "seat.delegate_switched", zone: seat.zone, data: {seat_id: sid, delegate: seat.delegate}});
+    return json(200, {switched: true, seat_id: sid});
+  }
+
+  function dreamDemoSeat(sid) {
+    const seat = state.seats.find(s => s.seat_id === sid);
+    if (!seat) return json(404, {error: "seat not found"});
+    const dos = state.dossiers[sid] || (state.dossiers[sid] = {
+      seat_id: sid, zone: seat.zone, dream_revision: 0, active_tokens: 120,
+      budgets: {max_active_tokens: 4096}, maturity: {completed_cases: 1, verified_artifacts: 1},
+      standing_corrections: [], semantic_principles: []
+    });
+    dos.dream_revision = (dos.dream_revision || 0) + 1;
+    broadcast({type: "dream.consolidated", zone: seat.zone, data: {seat_id: sid}});
+    return json(200, {consolidated: true, seats: [{seat_id: sid, zone: seat.zone, new_rev: dos.dream_revision}]});
+  }
+
   function tokenOf(init) {
     try {
       let raw = (new Headers(init.headers || {}).get("X-Nerv-Token") || "").trim();
@@ -1083,11 +1505,32 @@
       if (method === "POST" && rollbackMatch) return rollbackDemoRelease(decodeURIComponent(rollbackMatch[1]));
       const relDocsMatch = /^\/api\/releases\/([^/]+)\/docs$/.exec(path);
       if (method === "POST" && relDocsMatch) return publishDemoReleaseDoc(decodeURIComponent(relDocsMatch[1]), body);
+      const relMsMatch = /^\/api\/releases\/([^/]+)\/milestones\/([^/]+)$/.exec(path);
+      if (method === "POST" && relMsMatch) return updateDemoReleaseMilestone(decodeURIComponent(relMsMatch[1]), decodeURIComponent(relMsMatch[2]), body);
+      const reqDeployMatch = /^\/api\/releases\/([^/]+)\/request-deploy$/.exec(path);
+      if (method === "POST" && reqDeployMatch) return requestDemoReleaseDeploy(decodeURIComponent(reqDeployMatch[1]), body);
+      const reqWaiveMatch = /^\/api\/releases\/([^/]+)\/request-waive$/.exec(path);
+      if (method === "POST" && reqWaiveMatch) return requestDemoMilestoneWaive(decodeURIComponent(reqWaiveMatch[1]), body);
+      if (method === "POST" && path === "/api/releases") return planDemoRelease(body);
+      if (method === "POST" && path === "/api/declassify") return requestDemoDeclassify(body);
+      const invMatch = /^\/api\/cases\/([^/]+)\/investigate$/.exec(path);
+      if (method === "POST" && invMatch) return investigateDemoCase(decodeURIComponent(invMatch[1]), body);
+      const pactSubMatch = /^\/api\/cases\/([^/]+)\/pact\/submit$/.exec(path);
+      if (method === "POST" && pactSubMatch) return submitDemoCasePact(decodeURIComponent(pactSubMatch[1]), body);
+      const pactRatMatch = /^\/api\/cases\/([^/]+)\/pact\/ratify$/.exec(path);
+      if (method === "POST" && pactRatMatch) return ratifyDemoCasePact(decodeURIComponent(pactRatMatch[1]));
+      const runCaseMatch = /^\/api\/cases\/([^/]+)\/run$/.exec(path);
+      if (method === "POST" && runCaseMatch) return runDemoCase(decodeURIComponent(runCaseMatch[1]));
       const retroMatch = /^\/api\/cases\/([^/]+)\/retro$/.exec(path);
       if (method === "POST" && retroMatch) return publishDemoCaseReport(decodeURIComponent(retroMatch[1]), body);
       const caseDocsMatch = /^\/api\/cases\/([^/]+)\/docs$/.exec(path);
       if (method === "POST" && caseDocsMatch) return attachDemoCaseDoc(decodeURIComponent(caseDocsMatch[1]), body);
       if (method === "POST" && path === "/api/cases") return createDemoCase(body);
+      if (method === "POST" && path === "/api/seats") return provisionDemoSeat(body);
+      const swSeatMatch = /^\/api\/seats\/([^/]+)\/switch$/.exec(path);
+      if (method === "POST" && swSeatMatch) return switchDemoSeat(decodeURIComponent(swSeatMatch[1]), body);
+      const drSeatMatch = /^\/api\/seats\/([^/]+)\/dream$/.exec(path);
+      if (method === "POST" && drSeatMatch) return dreamDemoSeat(decodeURIComponent(drSeatMatch[1]));
       if (method === "POST" && path === "/api/scheduler/run") return runDemoScheduler(body);
       if (method === "POST" && path === "/api/settings") return saveDemoSettings(body);
       if (method === "POST" && path === "/api/decisions/ask") return askDecision(body);
@@ -1100,7 +1543,8 @@
     }
     if (path === "/api/secure/hub") {
       if (role !== "manager") return json(403, {error: "secure hub requires secure manager privilege"});
-      return json(200, {zone: "secure", artifacts: state.artifacts});
+      const secCases = state.cases.filter(c => c.zone === "secure" && c.state !== "closed").map(c => c.case_id);
+      return json(200, {zone: "secure", deployment_tier: state.settings.deployment_tier, cases: secCases, artifacts: state.artifacts});
     }
     if (path === "/api/open/hub") {
       const openArts = byZone(state.artifacts, "open", "origin_zone").map(({declassified_from_uri, ...rest}) => rest);
@@ -1119,7 +1563,7 @@
         if (role !== "manager") return json(403, {error: "manager decision inbox requires secure manager privilege"});
         if (z !== "secure") return json(403, {error: "manager decision inbox requires secure zone"});
         const items = pending();
-        const assignees = {}, inquiries = {}, case_links = {}, doc_refs = {};
+        const assignees = {}, inquiries = {}, case_links = {}, doc_refs = {}, ci_reports = {}, gitops_reports = {};
         for (const it of items) {
           assignees[it.decision_id] = assigneesForDecision(it);
           if (state.inquiries[it.decision_id]) inquiries[it.decision_id] = state.inquiries[it.decision_id];
@@ -1129,13 +1573,28 @@
             const lks = linksForCase(it.case_id, "secure");
             if (lks.length > 0) case_links[it.case_id] = lks;
           }
+          if (it.kind === "deploy_approve" && it.ref_id) {
+            const relRow = state.releases.find(r => r.release.release_id === it.ref_id);
+            if (relRow?.ci_report) ci_reports[it.decision_id] = relRow.ci_report;
+            if (relRow?.gitops_report) gitops_reports[it.decision_id] = relRow.gitops_report;
+          }
         }
-        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries, case_links, doc_refs});
+        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries, case_links, doc_refs, ci_reports, gitops_reports});
       }
       case "/api/cases": {
         const vaults = state.settings.vaults.filter(v => z === "secure" || v.zone === "open").map(v => ({name: v.name, zone: v.zone}));
         const connectors = state.settings.integrations.filter(i => z === "secure" || i.zone === "open").map(i => ({name: i.name, provider: i.provider, zone: i.zone}));
-        return json(200, {zone: z, deployment_tier: state.settings.deployment_tier, cases: casesFor(z), squad_matrix: squadMatrixFor(z), vaults, connectors});
+        return json(200, {
+          zone: z,
+          deployment_tier: state.settings.deployment_tier,
+          investigate_enabled: z === "secure",
+          execution_enabled: z === "secure",
+          cases: casesFor(z),
+          squad_matrix: squadMatrixFor(z),
+          seats: z === "secure" ? state.seats : [],
+          vaults,
+          connectors
+        });
       }
       case "/api/seats": {
         const visibleSeats = byZone(state.seats, z);
@@ -1143,7 +1602,13 @@
         for (const s of visibleSeats) {
           if (state.dossiers[s.seat_id]) dossiers[s.seat_id] = state.dossiers[s.seat_id];
         }
-        return json(200, {zone: z, seats: visibleSeats, dossiers});
+        return json(200, {
+          zone: z,
+          deployment_tier: state.settings.deployment_tier,
+          endpoints: (state.settings.endpoints || []).map(e => e.name),
+          seats: visibleSeats,
+          dossiers
+        });
       }
       case "/api/releases": {
         const cList = visibleCases(z).map(c => ({
@@ -1190,9 +1655,18 @@
               }
             }
           }
+          const approved_waive_decisions = {};
+          if (z === "secure") {
+            for (const d of state.decisions) {
+              if (d.kind === "milestone_waive" && d.resolved && d.selected_option === "approve_waive" && String(d.ref_id || "").startsWith(r.release.release_id + ":")) {
+                approved_waive_decisions[d.ref_id.slice(r.release.release_id.length + 1)] = d.decision_id;
+              }
+            }
+          }
           return {
             ...r,
             published_docs,
+            approved_waive_decisions,
             can_export_vault: z === "secure" && state.settings.vaults.length > 0,
             can_publish_wiki: z === "secure" && state.settings.integrations.some(i => i.provider === "confluence"),
             external_links
@@ -1203,7 +1677,8 @@
           ...f,
           linked_issue_id: z === "secure" || issIds.has(f.linked_issue_id) ? f.linked_issue_id : ""
         }));
-        return json(200, {zone: z, releases: rels, issues: iss, feedbacks: fbs, cases: cList});
+        const connectors = state.settings.integrations.filter(i => z === "secure" || i.zone === "open").map(i => ({name: i.name, provider: i.provider, zone: i.zone}));
+        return json(200, {zone: z, releases: rels, issues: iss, feedbacks: fbs, cases: cList, connectors});
       }
       case "/api/agents": return json(200, {zone: z, agents: byZone(state.agents, z), squad_matrix: squadMatrixFor(z), scheduler: state.schedulerStatus});
       case "/api/telemetry/usage": return json(200, usageFor(z));

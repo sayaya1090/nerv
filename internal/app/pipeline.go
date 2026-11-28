@@ -544,6 +544,125 @@ func (s *Service) RatifyPactWithDecision(ctx context.Context, p pact.Pact, appro
 	return s.recordRatifiedPact(ctx, p, approvedBy, decisionID)
 }
 
+// IsEligibleForLoop1Auto reports whether p qualifies for unattended Loop 1 auto-ratification
+// without a separate human `pact_ratify` decision card.
+func IsEligibleForLoop1Auto(p pact.Pact) bool {
+	return isEligibleForLoop1Auto(p)
+}
+
+// SubmitCasePact validates `p` against allowlisted runners, provisioned seats, and transitive taint rules,
+// then appends `pact.drafted` + `decision.requested` (`pact_ratify`) onto `caseID`.
+func (s *Service) SubmitCasePact(ctx context.Context, caseID string, p pact.Pact, decisionID string) (string, string, error) {
+	cleanCase := strings.TrimSpace(caseID)
+	if cleanCase == "" {
+		return "", "", errors.New("case_id is required")
+	}
+	if strings.TrimSpace(p.CaseID) == "" {
+		p.CaseID = cleanCase
+	} else if strings.TrimSpace(p.CaseID) != cleanCase {
+		return "", "", fmt.Errorf("pact case_id %q does not match target case %q", p.CaseID, cleanCase)
+	}
+	if p.SchemaVersion == 0 {
+		p.SchemaVersion = 1
+	}
+	if p.Revision <= 0 {
+		p.Revision = 1
+	}
+	c, err := s.LoadCase(ctx, cleanCase)
+	if err != nil {
+		return "", "", err
+	}
+	if p.Zone == "" {
+		p.Zone = c.Zone
+	}
+	seats, err := s.ListSeats(ctx, zone.Secure)
+	if err != nil {
+		return "", "", err
+	}
+	tainted, err := s.TransitiveTaintedArtifacts(ctx, zone.Secure)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := pact.Validate(p, s.runnerAllow, seats, tainted); err != nil {
+		return "", "", err
+	}
+	id := strings.TrimSpace(decisionID)
+	if id == "" {
+		id = "dec_ratify_" + p.PactID
+	} else if !strings.HasPrefix(id, "dec_") {
+		id = "dec_" + id
+	}
+	if err := s.RequestPactRatification(ctx, p, id); err != nil {
+		return "", "", err
+	}
+	sum, _ := pact.ComputeSHA256(p)
+	return sum, id, nil
+}
+
+// RatifyCasePact ratifies either `override` (if non-nil) or the latest drafted Pact on `caseID`,
+// automatically binding the resolved `pact_ratify` decision when `decisionID` is omitted (or using Loop 1 auto when eligible).
+func (s *Service) RatifyCasePact(ctx context.Context, caseID, approvedBy, decisionID string, override *pact.Pact) (string, error) {
+	cleanCase := strings.TrimSpace(caseID)
+	if cleanCase == "" {
+		return "", errors.New("case_id is required")
+	}
+	var p pact.Pact
+	if override != nil {
+		p = *override
+		if strings.TrimSpace(p.CaseID) == "" {
+			p.CaseID = cleanCase
+		} else if strings.TrimSpace(p.CaseID) != cleanCase {
+			return "", fmt.Errorf("pact case_id %q does not match target case %q", p.CaseID, cleanCase)
+		}
+	} else {
+		evs, err := s.store.ReadCase(ctx, cleanCase, 0)
+		if err != nil {
+			return "", err
+		}
+		var found *pact.Pact
+		for _, ev := range evs {
+			if ev.Type == ledger.PactDrafted || ev.Type == ledger.PactRevised {
+				var pw struct {
+					Pact *pact.Pact `json:"pact"`
+				}
+				if json.Unmarshal(ev.Data, &pw) == nil && pw.Pact != nil && len(pw.Pact.Tasks) > 0 {
+					found = pw.Pact
+				}
+			}
+		}
+		if found == nil {
+			return "", fmt.Errorf("no drafted pact found on case %q", cleanCase)
+		}
+		p = *found
+	}
+	if strings.TrimSpace(approvedBy) == "" {
+		approvedBy = "web"
+	}
+	decID := strings.TrimSpace(decisionID)
+	if decID == "" {
+		if c, err := s.LoadCase(ctx, cleanCase); err == nil {
+			digest, _ := pact.ComputeSHA256(p)
+			ids := make([]string, 0, len(c.Decisions))
+			for id := range c.Decisions {
+				ids = append(ids, id)
+			}
+			slices.Sort(ids)
+			for _, id := range ids {
+				dec := c.Decisions[id]
+				if dec.Kind == caseflow.KindPactRatify && dec.Resolved && dec.RefID == p.PactID && dec.IsApprovalOption(dec.SelectedOption) {
+					if dec.TargetSHA256 == "" || dec.TargetSHA256 == digest {
+						decID = id
+					}
+				}
+			}
+		}
+	}
+	if decID != "" {
+		return s.RatifyPactWithDecision(ctx, p, approvedBy, decID)
+	}
+	return s.RatifyPact(ctx, p, approvedBy)
+}
+
 func isEligibleForLoop1Auto(p pact.Pact) bool {
 	if p.Zone != zone.Secure || len(p.Decisions) > 0 || len(p.PrerequisiteCases) > 0 {
 		return false

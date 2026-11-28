@@ -7,26 +7,42 @@ import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import elemental2.dom.DomGlobal;
+import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 import java.util.List;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Seats implements EntryPoint {
+    private boolean addOpen = false;
+
     public void onModuleLoad() { Host.register("seats", this::render); }
 
     private void render(String source, String detail) {
         JSONObject payload = parse(source);
         JSONObject dossiers = obj(payload, "dossiers");
+        boolean canManage = Host.canManage();
+        if (canManage) {
+            renderProvisionSeatPanel(payload);
+        }
+        int seatCards = 0;
         for (JSONValue value : values(payload, "seats")) {
             JSONObject row = value.isObject();
+            if (row == null) continue;
+            seatCards++;
             String seatId = str(row, "seat_id"), seatZone = str(row, "zone");
             HTMLElement c = card(str(row, "archetype_id"), seatId, seatZone);
+            c.setAttribute("data-seat-card", seatId);
             field(c, Labels.t("seats.s001", "실행 런타임"), str(row, "delegate"));
             field(c, Labels.t("seats.s002", "모델"), str(row, "model"));
             field(c, Labels.t("seats.s003", "엔드포인트"), str(row, "endpoint_profile"));
             field(c, Labels.t("seats.s004", "저장소"), str(row, "repo_id"));
             for (JSONValue item : values(row, "allowed_namespaces")) {
                 field(c, Labels.t("seats.s005", "허용 범위"), item.isString().stringValue());
+            }
+
+            if (canManage) {
+                renderSeatSwitchBox(c, seatId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"));
             }
 
             JSONObject dos = obj(dossiers, seatId);
@@ -104,9 +120,148 @@ public class Seats implements EntryPoint {
                     }
                 }
             }
+            if (canManage) {
+                HTMLElement foot = add(c, "footer", "");
+                HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "수면 공고화 (Dream)"),
+                        () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
+                dreamBtn.classList.add("dream-seat-btn");
+            }
         }
-        if (root().childElementCount == 0) {
+        if (seatCards == 0) {
             empty(detail.isEmpty() ? Labels.t("seats.s016", "배치된 전담 에이전트가 없습니다.") : Labels.t("seats.s017", "이 구역에서 해당 항목을 찾을 수 없습니다."));
         }
+    }
+
+    private void renderProvisionSeatPanel(JSONObject payload) {
+        String tier = str(payload, "deployment_tier");
+        String defaultEndpoint = "";
+        for (JSONValue ev : values(payload, "endpoints")) {
+            if (ev.isString() != null && !ev.isString().stringValue().isEmpty()) {
+                defaultEndpoint = ev.isString().stringValue();
+                break;
+            }
+        }
+
+        HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        panel.className = "flow-panel form-panel new-seat-panel";
+        if (addOpen) panel.open = true;
+        panel.addEventListener("toggle", evt -> addOpen = panel.open);
+
+        HTMLElement sum = add(panel, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.PLUS);
+        add(sum, "span", Labels.t("seats.s018", "전담 에이전트 좌석 신규 배치"));
+
+        HTMLElement grid = add(panel, "div", "");
+        grid.className = "form-grid";
+
+        HTMLElement idInput = seatTextField(grid, "new-seat-id", Labels.t("seats.s019", "좌석 ID (예: billing-api)"), "billing-api", Icons.SERVER);
+
+        HTMLElement archSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        archSelect.id = "new-seat-archetype";
+        archSelect.setAttribute("label", Labels.t("seats.s020", "표준 직군 (Archetype)"));
+        Icons.slot(archSelect, "leading-icon", Icons.COMPASS_DRAFTING);
+        String[] archetypes = new String[]{
+                "backend-dev", "frontend-dev", "architect", "qa-release",
+                "security-auditor", "market-researcher", "growth-marketer", "pm-analyst", "sre-ops"
+        };
+        for (String a : archetypes) {
+            appendSeatOption(archSelect, a, a, "backend-dev".equals(a));
+        }
+        grid.appendChild(archSelect);
+
+        HTMLElement zoneSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        zoneSelect.id = "new-seat-zone";
+        zoneSelect.setAttribute("label", Labels.t("seats.s021", "보안 구역"));
+        Icons.slot(zoneSelect, "leading-icon", Icons.LOCK);
+        appendSeatOption(zoneSelect, "secure", "secure", true);
+        if (!"airgapped".equals(tier) && !"vpc-private".equals(tier)) {
+            appendSeatOption(zoneSelect, "open", "open", false);
+        }
+        grid.appendChild(zoneSelect);
+
+        HTMLElement delSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        delSelect.id = "new-seat-delegate";
+        delSelect.setAttribute("label", Labels.t("seats.s022", "실행 하네스 (Delegate)"));
+        Icons.slot(delSelect, "leading-icon", Icons.GEARS);
+        for (String d : new String[]{"codex", "claude", "magi", "agy"}) {
+            appendSeatOption(delSelect, d, d, "codex".equals(d));
+        }
+        grid.appendChild(delSelect);
+
+        HTMLElement epInput = seatTextField(grid, "new-seat-endpoint", Labels.t("seats.s023", "엔드포인트 프로필 (선택)"),
+                defaultEndpoint.isEmpty() ? "local-ollama" : defaultEndpoint, Icons.GLOBE);
+        if (!defaultEndpoint.isEmpty()) setFieldValue(epInput, defaultEndpoint);
+
+        HTMLElement modelInput = seatTextField(grid, "new-seat-model", Labels.t("seats.s024", "모델 식별자 (선택)"), "gpt-5-codex", Icons.BOLT);
+        HTMLElement nsInput = seatTextField(grid, "new-seat-ns", Labels.t("seats.s025", "허용 산출물 범위 (쉼표 구분)"), "services/billing/**", Icons.FOLDER_OPEN);
+        nsInput.classList.add("form-span-full");
+        setFieldValue(nsInput, "services/billing/**");
+
+        HTMLElement actions = add(panel, "div", "");
+        actions.className = "form-actions";
+        actionWithIcon(actions, Labels.t("seats.s026", "좌석 배치 실행"), () -> {
+            String sid = fieldValue(idInput).trim();
+            String ns = fieldValue(nsInput).trim();
+            if (sid.isEmpty()) { idInput.focus(); return; }
+            if (ns.isEmpty()) { nsInput.focus(); return; }
+            addOpen = false;
+            Host.provisionSeat(sid, fieldValue(archSelect), fieldValue(zoneSelect), fieldValue(delSelect),
+                    fieldValue(epInput), fieldValue(modelInput), ns);
+        }, true, Icons.PLUS, false).id = "submit-new-seat";
+
+        root().appendChild(panel);
+    }
+
+    private void renderSeatSwitchBox(HTMLElement cardEl, String seatId, String seatZone, String curDel, String curEp, String curModel) {
+        HTMLElement box = add(cardEl, "details", "");
+        box.className = "inquiry-box seat-switch-box";
+        HTMLElement sum = add(box, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.ARROWS_ROTATE);
+        add(sum, "span", Labels.t("seats.s027", "3축 라우팅 전환 (하네스 / 엔드포인트 / 모델)"));
+
+        HTMLElement grid = add(box, "div", "");
+        grid.className = "form-grid";
+
+        HTMLElement delSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        delSelect.setAttribute("label", Labels.t("seats.s022", "실행 하네스 (Delegate)"));
+        Icons.slot(delSelect, "leading-icon", Icons.GEARS);
+        for (String d : new String[]{"codex", "claude", "magi", "agy"}) {
+            appendSeatOption(delSelect, d, d, d.equals(curDel));
+        }
+        grid.appendChild(delSelect);
+
+        HTMLElement epInput = seatTextField(grid, "", Labels.t("seats.s023", "엔드포인트 프로필 (선택)"), curEp, Icons.GLOBE);
+        if (!curEp.isEmpty()) setFieldValue(epInput, curEp);
+        HTMLElement modInput = seatTextField(grid, "", Labels.t("seats.s024", "모델 식별자 (선택)"), curModel, Icons.BOLT);
+        if (!curModel.isEmpty()) setFieldValue(modInput, curModel);
+        HTMLElement rsnInput = seatTextField(grid, "", Labels.t("seats.s028", "전환 사유"), "쿼터 분산 및 대체 라우팅", Icons.FILE_LINES);
+
+        HTMLElement act = add(box, "div", "");
+        act.className = "form-actions";
+        HTMLElement swBtn = actionWithIcon(act, Labels.t("seats.s029", "라우팅 전환 적용"), () -> {
+            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), fieldValue(epInput), fieldValue(modInput), fieldValue(rsnInput));
+        }, false, Icons.ARROWS_ROTATE, false);
+        swBtn.classList.add("switch-seat-btn");
+    }
+
+    private static HTMLElement seatTextField(HTMLElement parent, String id, String label, String placeholder, Icons.Icon icon) {
+        HTMLElement tf = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        if (id != null && !id.isEmpty()) tf.id = id;
+        tf.setAttribute("label", label);
+        tf.setAttribute("aria-label", label);
+        tf.setAttribute("placeholder", placeholder == null ? "" : placeholder);
+        if (icon != null) Icons.slot(tf, "leading-icon", icon);
+        parent.appendChild(tf);
+        return tf;
+    }
+
+    private static void appendSeatOption(HTMLElement select, String val, String headline, boolean selected) {
+        HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+        opt.setAttribute("value", val);
+        if (selected) opt.setAttribute("selected", "");
+        add(opt, "div", headline).setAttribute("slot", "headline");
+        select.appendChild(opt);
     }
 }

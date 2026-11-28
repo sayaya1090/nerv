@@ -812,6 +812,307 @@
       submitting=false;
     }
   }
+  async function investigateCase(caseId, seatId, question, evidenceRef, onResult) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    showNotice(t("shell.ops.investigating","격리 셀에서 원인 조사를 실행하는 중…"), false, false);
+    try {
+      const res = await request("/api/cases/"+encodeURIComponent(caseId)+"/investigate",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          seat_id:String(seatId||"").trim(),
+          question:String(question||"").trim(),
+          evidence_ref:String(evidenceRef||"").trim()
+        })
+      });
+      if (current===epoch) {
+        if (typeof onResult === "function") onResult(JSON.stringify(res || {}));
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.investigate","원인 조사를 완료했습니다 ({state}).",{state:res?.resulting_hill_state || "investigating"}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function submitCasePact(caseId, pactJson, decisionId) {
+    if (submitting || !manager || zone!=="secure") return;
+    let parsed;
+    try {
+      parsed = JSON.parse(String(pactJson || "{}"));
+    } catch {
+      showNotice(t("shell.error.pact_json","헌장(Pact) JSON 형식이 올바르지 않습니다."), true, true);
+      return;
+    }
+    const current=epoch;
+    submitting=true;
+    try {
+      const res = await request("/api/cases/"+encodeURIComponent(caseId)+"/pact/submit",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({pact:parsed, decision_id:String(decisionId||"").trim()})
+      });
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.pact_submitted","실행 헌장을 검증하고 결정 수신함에 상정했습니다 ({id}).",{id:res?.decision_id || ""}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function ratifyCasePact(caseId, decisionId) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    try {
+      const res = await request("/api/cases/"+encodeURIComponent(caseId)+"/pact/ratify",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({decision_id:String(decisionId||"").trim()})
+      });
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.pact_ratified","실행 헌장을 비준 확정했습니다 ({id}).",{id:res?.case_id || caseId}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function runCase(caseId, targetBranch, onResult) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    showNotice(t("shell.ops.running_case","격리 셀 실행 및 교차 검증 관문을 수행하는 중…"), false, false);
+    try {
+      const res = await request("/api/cases/"+encodeURIComponent(caseId)+"/run",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({target_branch:String(targetBranch||"main").trim()})
+      });
+      if (current===epoch) {
+        if (typeof onResult === "function") onResult(JSON.stringify(res || {}));
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.case_ran","케이스 격리 실행 및 검증을 완료했습니다 ({id}).",{id:caseId}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function requestDeclassify(caseId, decisionId, sourceUri, summary) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    try {
+      const res = await request("/api/declassify",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          case_id:String(caseId||"").trim(),
+          decision_id:String(decisionId||"").trim(),
+          source_uri:String(sourceUri||"").trim(),
+          summary:String(summary||"").trim()
+        })
+      });
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.declass_requested","반출 스캐너 통과 후 결정 수신함에 상정했습니다 ({id}).",{id:res?.decision_id || sourceUri}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) fail(err);
+      }
+    } finally {
+      submitting=false;
+    }
+  }
+  async function planRelease(releaseJson) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    try {
+      const res = await request("/api/releases",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:String(releaseJson || "{}")
+      });
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.release_planned","새 릴리즈 계획을 등록했습니다 ({id}).",{id:res?.release?.release_id || ""}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function updateReleaseMilestone(releaseId, milestoneId, status, artifactUri, waiveDecisionId) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    try {
+      await request("/api/releases/"+encodeURIComponent(releaseId)+"/milestones/"+encodeURIComponent(milestoneId),{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          status:String(status||"").trim(),
+          artifact_uri:String(artifactUri||"").trim(),
+          waive_decision_id:String(waiveDecisionId||"").trim()
+        })
+      });
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.milestone_updated","마일스톤 상태를 갱신했습니다 ({ms}: {st}).",{ms:milestoneId, st:status}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function requestReleaseDeploy(releaseId, caseId, candidateSha) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    try {
+      const res = await request("/api/releases/"+encodeURIComponent(releaseId)+"/request-deploy",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          case_id:String(caseId||"").trim(),
+          candidate_sha:String(candidateSha||"").trim()
+        })
+      });
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.deploy_requested","운영 배포 승인 카드를 결정 수신함에 상정했습니다 ({id}).",{id:res?.decision_id || releaseId}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function requestMilestoneWaive(releaseId, milestoneId, caseId, reason) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    try {
+      const res = await request("/api/releases/"+encodeURIComponent(releaseId)+"/request-waive",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          milestone_id:String(milestoneId||"").trim(),
+          case_id:String(caseId||"").trim(),
+          reason:String(reason||"").trim()
+        })
+      });
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.waive_requested","마일스톤 면제 승인 카드를 결정 수신함에 상정했습니다 ({id}).",{id:res?.decision_id || milestoneId}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    const ns = String(namespacesCsv||"").split(",").map(s=>s.trim()).filter(Boolean);
+    try {
+      const res = await request("/api/seats",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          seat_id:String(seatId||"").trim(),
+          archetype_id:String(archetypeId||"").trim(),
+          zone:String(seatZone||"").trim(),
+          delegate:String(delegate||"").trim(),
+          endpoint_profile:String(endpointProfile||"").trim(),
+          model:String(model||"").trim(),
+          allowed_namespaces:ns
+        })
+      });
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.seat_provisioned","전담 에이전트 좌석을 배치했습니다 ({id}).",{id:res?.seat_id || seatId}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    try {
+      await request("/api/seats/"+encodeURIComponent(seatId)+"/switch",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          zone:String(seatZone||"").trim(),
+          new_delegate:String(newDelegate||"").trim(),
+          new_endpoint:String(newEndpoint||"").trim(),
+          new_model:String(newModel||"").trim(),
+          reason:String(reason||"").trim()
+        })
+      });
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.seat_switched","좌석 라우팅을 전환했습니다 ({id}).",{id:seatId}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function dreamSeat(seatId, seatZone) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    try {
+      await request("/api/seats/"+encodeURIComponent(seatId)+"/dream",{
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({zone:String(seatZone||"").trim()})
+      });
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.seat_dream","직무 보관함 수면 공고화를 완료했습니다 ({id}).",{id:seatId}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
   async function runSchedulerJob(job) {
     if (submitting || !manager || zone!=="secure") return;
     const current=epoch;
@@ -969,7 +1270,11 @@
     syncPreferenceControls: applyStaticLabels,
     resolve, prune, deployRelease, rollbackRelease,
     exportRetro, publishCaseReport, publishReleaseDoc,
-    createCase, attachCaseDoc, runSchedulerJob, saveSettings, runDoctor,
+    createCase, investigateCase, submitCasePact, ratifyCasePact, runCase,
+    attachCaseDoc, requestDeclassify,
+    planRelease, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
+    provisionSeat, switchSeat, dreamSeat,
+    runSchedulerJob, saveSettings, runDoctor,
     ask, inspectEvidence, onEvidenceInvalidated
   });
 })();

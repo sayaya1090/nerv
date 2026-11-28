@@ -18,7 +18,9 @@ import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static dev.sayaya.nerv.components.View.*;
 
@@ -26,6 +28,8 @@ public class Cases implements EntryPoint {
     private Subscription live;
     private boolean createOpen = false;
     private boolean attachOpen = false;
+    private boolean opsOpen = false;
+    private final Map<String, String> lastFindingsByCase = new HashMap<>();
 
     public void onModuleLoad() { Host.register("cases", this::render); }
 
@@ -207,6 +211,10 @@ public class Cases implements EntryPoint {
         renderDocReferences(c, values(row, "doc_refs"));
         renderPublishedDocs(c, values(row, "published_docs"));
         if (Host.canManage()) {
+            boolean isFinalized = "verified".equals(state) || "closed".equals(state);
+            if (!isFinalized) {
+                renderCaseExecutionPanel(c, id, row, payload);
+            }
             renderAttachDocBox(c, id, openDecisionIds, payload);
         }
 
@@ -304,6 +312,220 @@ public class Cases implements EntryPoint {
         }, true, Icons.PLUS, false).id = "submit-attach-doc";
 
         cardEl.appendChild(box);
+    }
+
+    private void renderCaseExecutionPanel(HTMLElement cardEl, String caseId, JSONObject row, JSONObject payload) {
+        String caseZone = str(row, "zone").isEmpty() ? "secure" : str(row, "zone");
+        boolean invEnabled = bool(payload, "investigate_enabled");
+        boolean execEnabled = bool(payload, "execution_enabled");
+        boolean pactRatified = bool(row, "pact_ratified");
+        boolean canRatify = bool(row, "can_ratify_pact");
+        String pactId = str(row, "pact_id");
+        String ratifyDecId = str(row, "ratify_decision_id");
+
+        List<JSONObject> compatibleSeats = new ArrayList<>();
+        for (JSONValue sv : values(payload, "seats")) {
+            JSONObject so = sv.isObject();
+            if (so == null) continue;
+            String sz = str(so, "zone");
+            if ("open".equals(caseZone) && !"open".equals(sz)) continue;
+            compatibleSeats.add(so);
+        }
+        String defaultSeat = compatibleSeats.isEmpty() ? "orders-api" : str(compatibleSeats.get(0), "seat_id");
+        String defaultDel = compatibleSeats.isEmpty() ? "codex" : str(compatibleSeats.get(0), "delegate");
+        if (defaultDel.isEmpty()) defaultDel = "codex";
+
+        HTMLDetailsElement box = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        box.className = "inquiry-box case-ops-panel";
+        if (opsOpen || canRatify || pactRatified) box.open = true;
+        box.addEventListener("toggle", evt -> opsOpen = box.open);
+
+        HTMLElement sum = add(box, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.GEARS);
+        add(sum, "span", Labels.t("cases.s087", "케이스 실행 제어 (원인 조사 / 헌장 상정 / 격리 실행)"));
+
+        // 1. Uphill Investigate
+        add(box, "h4", Labels.t("cases.s088", "1. 읽기 전용 격리 원인 조사 (Investigate)")).className = "settings-subhead";
+        if (!invEnabled) {
+            HTMLElement hint = add(box, "p", Labels.t("cases.s094",
+                    "웹 실행 엔진 비활성: 실시간 격리 조사를 웹에서 구동하려면 nerv-web -enable-execution으로 기동하세요 (헌장 상정 및 비준은 즉시 가능)"));
+            hint.className = "panel-sub";
+        }
+        HTMLElement invGrid = add(box, "div", "");
+        invGrid.className = "form-grid";
+
+        HTMLElement seatField;
+        if (!compatibleSeats.isEmpty()) {
+            seatField = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+            seatField.id = "inv-seat";
+            seatField.setAttribute("label", Labels.t("cases.s089", "조사 담당 좌석 (Seat)"));
+            Icons.slot(seatField, "leading-icon", Icons.SERVER);
+            for (int i = 0; i < compatibleSeats.size(); i++) {
+                JSONObject st = compatibleSeats.get(i);
+                String sid = str(st, "seat_id");
+                appendSelectOption(seatField, sid, sid + " (" + str(st, "delegate") + ")", i == 0);
+            }
+            invGrid.appendChild(seatField);
+        } else {
+            seatField = textField(invGrid, Labels.t("cases.s089", "조사 담당 좌석 (Seat)"), defaultSeat, Icons.SERVER);
+            seatField.id = "inv-seat";
+            setFieldValue(seatField, defaultSeat);
+        }
+
+        HTMLElement evRefInput = textField(invGrid, Labels.t("cases.s092", "재현 증거 참조 ID (선택)"), "repro-trace", Icons.FILE_LINES);
+        evRefInput.id = "inv-evidence";
+
+        HTMLElement qInput = textField(invGrid, Labels.t("cases.s090", "조사 가설 및 질문"),
+                Labels.t("cases.s091", "예: 주문 목록 API에서 N+1 쿼리가 발생하는 호출 지점과 재현 조건을 확인해 줘"), Icons.MAGNIFYING_GLASS);
+        qInput.id = "inv-question";
+        qInput.classList.add("form-span-full");
+
+        HTMLElement findingsBox = add(box, "div", "");
+        findingsBox.className = "investigate-findings";
+        Runnable renderFindings = () -> {
+            findingsBox.textContent = "";
+            String f = lastFindingsByCase.get(caseId);
+            if (f != null && !f.isEmpty()) {
+                fieldWithIcon(findingsBox, Labels.t("cases.s095", "최근 원인 조사 결과"), caseId, Icons.LIGHTBULB);
+                add(findingsBox, "pre", f);
+            }
+        };
+        renderFindings.run();
+
+        HTMLElement invActions = add(box, "div", "");
+        invActions.className = "form-actions";
+        actionWithIcon(invActions, Labels.t("cases.s093", "원인 조사 실행"), () -> {
+            String sid = fieldValue(seatField).trim();
+            String q = fieldValue(qInput).trim();
+            if (sid.isEmpty()) { seatField.focus(); return; }
+            if (q.isEmpty()) { qInput.focus(); return; }
+            opsOpen = true;
+            Host.investigateCase(caseId, sid, q, fieldValue(evRefInput), jsonStr -> {
+                JSONObject res = parse(jsonStr);
+                String txt = str(res, "findings");
+                if (!txt.isEmpty()) {
+                    lastFindingsByCase.put(caseId, txt);
+                    renderFindings.run();
+                }
+            });
+        }, false, Icons.MAGNIFYING_GLASS, false).id = "run-investigate-btn";
+
+        divider(box);
+
+        // 2. Pact Draft & Submit
+        add(box, "h4", Labels.t("cases.s096", "2. 실행 헌장 (Pact JSON) 기안 및 비준 상정")).className = "settings-subhead";
+        HTMLElement pactGrid = add(box, "div", "");
+        pactGrid.className = "form-grid";
+
+        String suggestedPactId = pactId.isEmpty() ? ("pact_" + caseId.toLowerCase().replace('-', '_')) : pactId;
+        HTMLElement pactArea = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        pactArea.id = "pact-json-input";
+        pactArea.className = "form-span-full";
+        pactArea.setAttribute("type", "textarea");
+        pactArea.setAttribute("rows", "6");
+        pactArea.setAttribute("label", Labels.t("cases.s097", "실행 헌장 (Pact JSON)"));
+        pactArea.setAttribute("aria-label", Labels.t("cases.s097", "실행 헌장 (Pact JSON)"));
+        setFieldValue(pactArea, buildStarterPactJson(caseId, caseZone, suggestedPactId, defaultSeat, defaultDel));
+        pactGrid.appendChild(pactArea);
+
+        HTMLElement pactDecInput = textField(pactGrid, Labels.t("cases.s098", "비준 결정 ID (선택)"), "dec_ratify_" + suggestedPactId, Icons.SHIELD_CHECK);
+        pactDecInput.id = "pact-decision-id";
+
+        HTMLElement pactActions = add(box, "div", "");
+        pactActions.className = "form-actions";
+        actionWithIcon(pactActions, Labels.t("cases.s099", "헌장 검증 및 수신함 상정"), () -> {
+            String raw = fieldValue(pactArea).trim();
+            if (raw.isEmpty()) { pactArea.focus(); return; }
+            opsOpen = true;
+            Host.submitCasePact(caseId, raw, fieldValue(pactDecInput));
+        }, false, Icons.CODE_BRANCH, false).id = "submit-pact-btn";
+
+        divider(box);
+
+        // 3. Pact Ratify & Isolated Cell Execution
+        add(box, "h4", Labels.t("cases.s100", "3. 헌장 비준 확정 및 격리 셀 실행 (Run)")).className = "settings-subhead";
+        String ratStatus = pactRatified ? Labels.t("cases.s102", "비준 완료 (실행 준비됨)")
+                : (canRatify ? Labels.t("cases.s103", "비준 확정 가능")
+                : (!pactId.isEmpty() ? Labels.t("cases.s104", "결정 수신함 승인 대기 중")
+                : Labels.t("cases.s105", "헌장 미상정")));
+        fieldWithIcon(box, Labels.t("cases.s101", "헌장 비준 상태"), ratStatus, Icons.SHIELD_CHECK_SOLID);
+
+        HTMLElement runGrid = add(box, "div", "");
+        runGrid.className = "form-grid";
+        HTMLElement branchInput = textField(runGrid, Labels.t("cases.s107", "통합 대상 브랜치"), "main", Icons.CODE_BRANCH);
+        branchInput.id = "run-target-branch";
+        setFieldValue(branchInput, "main");
+
+        HTMLElement runActions = add(box, "div", "");
+        runActions.className = "form-actions";
+        if (!pactId.isEmpty() && !pactRatified && !canRatify) {
+            actionWithIcon(runActions, Labels.t("cases.s109", "수신함에서 승인하기"), () -> Host.go("/inbox"), false, Icons.ARROW_RIGHT, true);
+        }
+        if (canRatify) {
+            actionWithIcon(runActions, Labels.t("cases.s106", "헌장 비준 확정"), () -> {
+                opsOpen = true;
+                Host.ratifyCasePact(caseId, ratifyDecId);
+            }, true, Icons.SHIELD_CHECK_SOLID, false).id = "ratify-pact-btn";
+        }
+        if (pactRatified) {
+            HTMLElement runBtn = actionWithIcon(runActions, Labels.t("cases.s108", "격리 셀 실행 및 통합 검증"), () -> {
+                opsOpen = true;
+                Host.runCase(caseId, fieldValue(branchInput), jsonStr -> {});
+            }, true, Icons.ROCKET_SOLID, false);
+            runBtn.id = "run-case-btn";
+            if (!execEnabled) {
+                // Keep clickable so server returns explicit guidance if -enable-execution wasn't set,
+                // while visually keeping M3 button styling intact.
+                runBtn.setAttribute("title", Labels.t("cases.s094", ""));
+            }
+        }
+
+        cardEl.appendChild(box);
+    }
+
+    private static String buildStarterPactJson(String caseId, String caseZone, String pactId, String seatId, String delegate) {
+        return "{\n"
+                + "  \"schema_version\": 1,\n"
+                + "  \"pact_id\": \"" + escapeJsonStr(pactId) + "\",\n"
+                + "  \"revision\": 1,\n"
+                + "  \"case_id\": \"" + escapeJsonStr(caseId) + "\",\n"
+                + "  \"zone\": \"" + escapeJsonStr(caseZone) + "\",\n"
+                + "  \"outcome_forecast\": {\n"
+                + "    \"baseline\": {},\n"
+                + "    \"target\": {},\n"
+                + "    \"blast_radius\": [\"services/**\"],\n"
+                + "    \"compatibility\": \"backward_compatible\",\n"
+                + "    \"rollback\": \"instant_git_revert\"\n"
+                + "  },\n"
+                + "  \"tasks\": [\n"
+                + "    {\n"
+                + "      \"task_id\": \"t1_impl\",\n"
+                + "      \"task_class\": \"patch_small\",\n"
+                + "      \"seat\": \"" + escapeJsonStr(seatId) + "\",\n"
+                + "      \"zone\": \"" + escapeJsonStr(caseZone) + "\",\n"
+                + "      \"mode\": \"cell_execute\",\n"
+                + "      \"delegate\": \"" + escapeJsonStr(delegate) + "\",\n"
+                + "      \"depends_on\": [],\n"
+                + "      \"hub_inputs\": [],\n"
+                + "      \"local_inputs\": [],\n"
+                + "      \"non_goals\": [\"비호환 스키마 변경 금지\"],\n"
+                + "      \"local_outputs\": [],\n"
+                + "      \"publish_artifacts\": [],\n"
+                + "      \"handoff\": {\n"
+                + "        \"answer_as\": \"diff_and_test_report\",\n"
+                + "        \"so_that\": \"이종 교차 검증 및 통합 병합\"\n"
+                + "      },\n"
+                + "      \"budget\": {\"max_minutes\": 15, \"max_tokens\": 24000, \"max_retries\": 1},\n"
+                + "      \"verify_cmds\": [{\"runner_id\": \"go-test\", \"cwd\": \".\"}]\n"
+                + "    }\n"
+                + "  ]\n"
+                + "}";
+    }
+
+    private static String escapeJsonStr(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     private static HTMLElement textField(HTMLElement parent, String label, String placeholder, Icons.Icon icon) {

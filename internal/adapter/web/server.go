@@ -85,6 +85,8 @@ type Server struct {
 	activeSSE     atomic.Int32
 
 	resolveMu   sync.Mutex
+	caseExecMu  sync.Mutex
+	caseRunning map[string]bool
 	subMu       sync.Mutex
 	subscribers map[chan struct{}]zone.Zone
 	stream      *streamHub
@@ -146,6 +148,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		allowLoopback: cfg.AllowLoopbackConnectors,
 		pollPeriod:    poll,
 		maxSSEClients: int32(maxSSE),
+		caseRunning:   make(map[string]bool),
 		subscribers:   make(map[chan struct{}]zone.Zone),
 		stream:        newStreamHub(cfg.StreamTicketTTL),
 		mux:           http.NewServeMux(),
@@ -225,16 +228,25 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/decisions/resolve", s.handleResolveDecision)
 	s.mux.HandleFunc("GET /api/cases", s.handleCases)
 	s.mux.HandleFunc("POST /api/cases", s.handleCreateCase)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/investigate", s.handleInvestigateCase)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/pact/submit", s.handleSubmitCasePact)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/pact/ratify", s.handleRatifyCasePact)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/run", s.handleRunCase)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/docs", s.handleAttachCaseDoc)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/retro", s.handleExportCaseRetro)
 	s.mux.HandleFunc("GET /api/secure/hub", s.handleSecureHub)
 	s.mux.HandleFunc("GET /api/open/hub", s.handleOpenHub)
+	s.mux.HandleFunc("POST /api/declassify", s.handleRequestDeclassify)
 	s.mux.HandleFunc("GET /api/seats", s.handleSeats)
 	s.mux.HandleFunc("POST /api/seats", s.handleProvisionSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/switch", s.handleSwitchSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/dream", s.handleDreamSeat)
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}/dossier/{entryID}", s.handlePruneDossier)
 	s.mux.HandleFunc("GET /api/releases", s.handleReleases)
+	s.mux.HandleFunc("POST /api/releases", s.handlePlanRelease)
+	s.mux.HandleFunc("POST /api/releases/{releaseID}/milestones/{milestoneID}", s.handleUpdateReleaseMilestone)
+	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-deploy", s.handleRequestReleaseDeploy)
+	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-waive", s.handleRequestMilestoneWaive)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/deploy", s.handleDeployRelease)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/rollback", s.handleRollbackRelease)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/docs", s.handlePublishReleaseDocs)
@@ -502,15 +514,18 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	}
 	type caseView struct {
 		*caseflow.Case
-		PactID         string                         `json:"pact_id,omitempty"`
-		Forecast       forecast.View                  `json:"forecast"`
-		GateTasks      []taskGateSummary              `json:"gate_tasks,omitempty"`
-		DAGNodes       []caseDAGNode                  `json:"dag_nodes,omitempty"`
-		ExternalLinks  []delivery.ExternalLink        `json:"external_links,omitempty"`
-		DocRefs        []delivery.DocReference        `json:"doc_refs,omitempty"`
-		PublishedDocs  []delivery.PublishedDocReceipt `json:"published_docs,omitempty"`
-		CanExportRetro bool                           `json:"can_export_retro,omitempty"`
-		CanPublishWiki bool                           `json:"can_publish_wiki,omitempty"`
+		PactID           string                         `json:"pact_id,omitempty"`
+		PactRatified     bool                           `json:"pact_ratified,omitempty"`
+		CanRatifyPact    bool                           `json:"can_ratify_pact,omitempty"`
+		RatifyDecisionID string                         `json:"ratify_decision_id,omitempty"`
+		Forecast         forecast.View                  `json:"forecast"`
+		GateTasks        []taskGateSummary              `json:"gate_tasks,omitempty"`
+		DAGNodes         []caseDAGNode                  `json:"dag_nodes,omitempty"`
+		ExternalLinks    []delivery.ExternalLink        `json:"external_links,omitempty"`
+		DocRefs          []delivery.DocReference        `json:"doc_refs,omitempty"`
+		PublishedDocs    []delivery.PublishedDocReceipt `json:"published_docs,omitempty"`
+		CanExportRetro   bool                           `json:"can_export_retro,omitempty"`
+		CanPublishWiki   bool                           `json:"can_publish_wiki,omitempty"`
 	}
 	zoneIssues, _ := s.svc.ListIssues(r.Context(), z)
 	origins := s.svc.ConnectorProviderOrigins(z)
@@ -550,6 +565,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		byTask := make(map[string]taskGateSummary)
 		var rawPact *pact.Pact
 		var latestPactID string
+		ratifiedDigests := make(map[string]string)
 		if evs, rErr := s.store.ReadCase(r.Context(), id, 0); rErr == nil {
 			var taskOrder []string
 			for _, ev := range evs {
@@ -561,6 +577,14 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 					}
 					if p != nil {
 						rawPact = p
+					}
+				case ledger.PactRatified:
+					var rp struct {
+						PactID     string `json:"pact_id"`
+						PactSHA256 string `json:"pact_sha256"`
+					}
+					if json.Unmarshal(ev.Data, &rp) == nil && rp.PactID != "" && rp.PactSHA256 != "" {
+						ratifiedDigests[rp.PactID] = rp.PactSHA256
 					}
 				case ledger.GateEvaluated:
 					var gp struct {
@@ -714,17 +738,40 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		isClosedCase := cCopy.State == caseflow.Verified || cCopy.State == caseflow.Closed
 		canRetro := z == zone.Secure && isClosedCase && hasVaultByZone[cCopy.Zone]
 		canWiki := z == zone.Secure && isClosedCase && hasConfluenceForZone(cCopy.Zone)
+		var pactRatified, canRatifyPact bool
+		var ratifyDecID string
+		if z == zone.Secure && rawPact != nil && !isClosedCase {
+			rawDigest, dErr := pact.ComputeSHA256(*rawPact)
+			if dErr == nil && rawDigest != "" && ratifiedDigests[rawPact.PactID] == rawDigest {
+				pactRatified = true
+			}
+			decApproved := false
+			for did, dec := range cCopy.Decisions {
+				if dec.Kind == caseflow.KindPactRatify && dec.RefID == rawPact.PactID {
+					ratifyDecID = did
+					if dec.Resolved && dec.IsApprovalOption(dec.SelectedOption) && (dec.TargetSHA256 == "" || dec.TargetSHA256 == rawDigest) {
+						decApproved = true
+					}
+				}
+			}
+			if !pactRatified && (decApproved || app.IsEligibleForLoop1Auto(*rawPact)) {
+				canRatifyPact = true
+			}
+		}
 		cases = append(cases, caseView{
-			Case:           &cCopy,
-			PactID:         latestPactID,
-			Forecast:       fv,
-			GateTasks:      gateTasks,
-			DAGNodes:       dagNodes,
-			ExternalLinks:  caseLinks,
-			DocRefs:        docRefs,
-			PublishedDocs:  pubDocs,
-			CanExportRetro: canRetro,
-			CanPublishWiki: canWiki,
+			Case:             &cCopy,
+			PactID:           latestPactID,
+			PactRatified:     pactRatified,
+			CanRatifyPact:    canRatifyPact,
+			RatifyDecisionID: ratifyDecID,
+			Forecast:         fv,
+			GateTasks:        gateTasks,
+			DAGNodes:         dagNodes,
+			ExternalLinks:    caseLinks,
+			DocRefs:          docRefs,
+			PublishedDocs:    pubDocs,
+			CanExportRetro:   canRetro,
+			CanPublishWiki:   canWiki,
 		})
 		byTaskGate := make(map[string]matrixGateStatus, len(gateTasks))
 		for _, gt := range gateTasks {
@@ -741,13 +788,36 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	for _, vc := range zoneVaults {
 		vaultNames = append(vaultNames, map[string]any{"name": vc.Name, "zone": vc.Zone})
 	}
+	var seatList []map[string]any
+	if z == zone.Secure {
+		if seatsMap, sErr := s.svc.ListSeats(r.Context(), zone.Secure); sErr == nil {
+			sids := make([]string, 0, len(seatsMap))
+			for sid := range seatsMap {
+				sids = append(sids, sid)
+			}
+			slices.Sort(sids)
+			for _, sid := range sids {
+				st := seatsMap[sid]
+				seatList = append(seatList, map[string]any{
+					"seat_id":            st.SeatID,
+					"archetype_id":       st.ArchetypeID,
+					"delegate":           st.Delegate,
+					"zone":               st.Zone,
+					"allowed_namespaces": st.AllowedNamespaces,
+				})
+			}
+		}
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"zone":            z,
-		"deployment_tier": s.svc.DeploymentTier(),
-		"cases":           cases,
-		"squad_matrix":    matrix,
-		"vaults":          vaultNames,
-		"connectors":      zoneConns,
+		"zone":                z,
+		"deployment_tier":     s.svc.DeploymentTier(),
+		"investigate_enabled": z == zone.Secure && s.svc.HasInvestigationEngine(),
+		"execution_enabled":   z == zone.Secure && s.svc.HasExecutionEngine(),
+		"cases":               cases,
+		"squad_matrix":        matrix,
+		"seats":               seatList,
+		"vaults":              vaultNames,
+		"connectors":          zoneConns,
 	})
 }
 
@@ -827,7 +897,21 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 			DeclassifiedFromURI: declassSrc,
 		})
 	}
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": readerZone, "artifacts": out})
+	resp := map[string]any{"zone": readerZone, "artifacts": out}
+	if readerZone == zone.Secure {
+		var secCases []string
+		if cids, cErr := s.store.ListCases(r.Context()); cErr == nil {
+			for _, cid := range cids {
+				if cObj, lErr := s.svc.LoadCase(r.Context(), cid); lErr == nil && cObj.Zone == zone.Secure && cObj.State != caseflow.Closed {
+					secCases = append(secCases, cObj.ID)
+				}
+			}
+			slices.Sort(secCases)
+		}
+		resp["cases"] = secCases
+		resp["deployment_tier"] = s.svc.DeploymentTier()
+	}
+	writeNoStoreJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
@@ -856,7 +940,13 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "seats": seats, "dossiers": dossiers})
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"zone":            z,
+		"deployment_tier": s.svc.DeploymentTier(),
+		"endpoints":       s.svc.ConfiguredEndpointNames(z),
+		"seats":           seats,
+		"dossiers":        dossiers,
+	})
 }
 
 func (s *Server) handlePruneDossier(w http.ResponseWriter, r *http.Request) {
@@ -953,15 +1043,16 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type releaseView struct {
-		Release        delivery.Release               `json:"release"`
-		Readiness      delivery.ReadinessReport       `json:"readiness"`
-		CIReport       *delivery.ReleaseCIReport      `json:"ci_report,omitempty"`
-		GitOpsReport   *delivery.ReleaseGitOpsReport  `json:"gitops_report,omitempty"`
-		CanaryReport   *delivery.ReleaseCanaryReport  `json:"canary_report,omitempty"`
-		PublishedDocs  []delivery.PublishedDocReceipt `json:"published_docs,omitempty"`
-		CanExportVault bool                           `json:"can_export_vault,omitempty"`
-		CanPublishWiki bool                           `json:"can_publish_wiki,omitempty"`
-		ExternalLinks  []delivery.ExternalLink        `json:"external_links,omitempty"`
+		Release                delivery.Release               `json:"release"`
+		Readiness              delivery.ReadinessReport       `json:"readiness"`
+		CIReport               *delivery.ReleaseCIReport      `json:"ci_report,omitempty"`
+		GitOpsReport           *delivery.ReleaseGitOpsReport  `json:"gitops_report,omitempty"`
+		CanaryReport           *delivery.ReleaseCanaryReport  `json:"canary_report,omitempty"`
+		PublishedDocs          []delivery.PublishedDocReceipt `json:"published_docs,omitempty"`
+		ApprovedWaiveDecisions map[string]string              `json:"approved_waive_decisions,omitempty"`
+		CanExportVault         bool                           `json:"can_export_vault,omitempty"`
+		CanPublishWiki         bool                           `json:"can_publish_wiki,omitempty"`
+		ExternalLinks          []delivery.ExternalLink        `json:"external_links,omitempty"`
 	}
 	pubByRel, _ := s.svc.ListReleasePublishedDocs(r.Context(), z)
 	zoneVaults := s.svc.ListVaults(z)
@@ -1058,16 +1149,30 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 				}})
 			}
 		}
+		var approvedWaives map[string]string
+		if z == zone.Secure && len(resolved) > 0 {
+			for decID, vd := range resolved {
+				if vd.Kind == string(caseflow.KindMilestoneWaive) && vd.SelectedOption == "approve_waive" && vd.ConsumedByEntity == "" {
+					if msID, ok := strings.CutPrefix(vd.RefID, rel.ReleaseID+":"); ok && msID != "" {
+						if approvedWaives == nil {
+							approvedWaives = make(map[string]string)
+						}
+						approvedWaives[msID] = decID
+					}
+				}
+			}
+		}
 		out = append(out, releaseView{
-			Release:        rel,
-			Readiness:      rel.CheckReadiness(issues, resolved),
-			CIReport:       ciRep,
-			GitOpsReport:   goRep,
-			CanaryReport:   canRep,
-			PublishedDocs:  relPubDocs,
-			CanExportVault: z == zone.Secure && hasVaultForRel(rel.Zone),
-			CanPublishWiki: z == zone.Secure && hasWikiForRel(rel.Zone),
-			ExternalLinks:  rLinks,
+			Release:                rel,
+			Readiness:              rel.CheckReadiness(issues, resolved),
+			CIReport:               ciRep,
+			GitOpsReport:           goRep,
+			CanaryReport:           canRep,
+			PublishedDocs:          relPubDocs,
+			ApprovedWaiveDecisions: approvedWaives,
+			CanExportVault:         z == zone.Secure && hasVaultForRel(rel.Zone),
+			CanPublishWiki:         z == zone.Secure && hasWikiForRel(rel.Zone),
+			ExternalLinks:          rLinks,
 		})
 	}
 
@@ -1121,11 +1226,12 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"zone":      z,
-		"releases":  out,
-		"issues":    issViews,
-		"feedbacks": fbViews,
-		"cases":     caseList,
+		"zone":       z,
+		"releases":   out,
+		"issues":     issViews,
+		"feedbacks":  fbViews,
+		"cases":      caseList,
+		"connectors": zoneConns,
 	})
 }
 
@@ -1530,6 +1636,516 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 		s.broadcastSSE(zone.Open)
 	}
 	writeNoStoreJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) acquireCaseExecutionSlot(caseID string) bool {
+	s.caseExecMu.Lock()
+	defer s.caseExecMu.Unlock()
+	if s.caseRunning[caseID] {
+		return false
+	}
+	s.caseRunning[caseID] = true
+	return true
+}
+
+func (s *Server) releaseCaseExecutionSlot(caseID string) {
+	s.caseExecMu.Lock()
+	delete(s.caseRunning, caseID)
+	s.caseExecMu.Unlock()
+}
+
+func splitTrimCSV(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if clean := strings.TrimSpace(part); clean != "" {
+			out = append(out, clean)
+		}
+	}
+	return out
+}
+
+func (s *Server) handleInvestigateCase(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		SeatID      string   `json:"seat_id"`
+		Question    string   `json:"question"`
+		HubInputs   []string `json:"hub_inputs,omitempty"`
+		BaseRef     string   `json:"base_ref,omitempty"`
+		EvidenceRef string   `json:"evidence_ref,omitempty"`
+		CostUSD     float64  `json:"cost_usd,omitempty"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.SeatID) == "" || strings.TrimSpace(req.Question) == "" {
+		writeJSONError(w, http.StatusBadRequest, "seat_id and question are required")
+		return
+	}
+	if !s.svc.HasInvestigationEngine() {
+		writeJSONError(w, http.StatusServiceUnavailable, "웹 실행 엔진이 비활성 상태입니다 (nerv-web -enable-execution 옵션으로 기동하거나 nerv case investigate를 사용하세요)")
+		return
+	}
+	if !s.acquireCaseExecutionSlot(caseID) {
+		writeJSONError(w, http.StatusConflict, "해당 케이스에서 다른 조사 또는 실행 작업이 이미 진행 중입니다")
+		return
+	}
+	defer s.releaseCaseExecutionSlot(caseID)
+
+	res, err := s.svc.InvestigateCase(r.Context(), app.InvestigateRequest{
+		CaseID:      caseID,
+		SeatID:      strings.TrimSpace(req.SeatID),
+		Question:    strings.TrimSpace(req.Question),
+		HubInputs:   req.HubInputs,
+		BaseRef:     strings.TrimSpace(req.BaseRef),
+		EvidenceRef: strings.TrimSpace(req.EvidenceRef),
+		CostUSD:     req.CostUSD,
+	})
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrEngineNotConfigured) {
+			status = http.StatusServiceUnavailable
+		} else if errors.Is(err, app.ErrTierForbidsOpenZone) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleSubmitCasePact(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		Pact       pact.Pact `json:"pact"`
+		DecisionID string    `json:"decision_id,omitempty"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	sum, decID, err := s.svc.SubmitCasePact(r.Context(), caseID, req.Pact, req.DecisionID)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrTierForbidsOpenZone) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"submitted":   true,
+		"case_id":     caseID,
+		"pact_id":     req.Pact.PactID,
+		"pact_sha256": sum,
+		"decision_id": decID,
+	})
+}
+
+func (s *Server) handleRatifyCasePact(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		DecisionID string     `json:"decision_id,omitempty"`
+		Pact       *pact.Pact `json:"pact,omitempty"`
+	}
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONDecodeError(w, err)
+		return
+	}
+	sha, err := s.svc.RatifyCasePact(r.Context(), caseID, s.webActorID(r), req.DecisionID, req.Pact)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrRatifyDecisionRequired) || errors.Is(err, app.ErrTierForbidsOpenZone) {
+			status = http.StatusForbidden
+		} else if errors.Is(err, app.ErrPactIntegrityMismatch) {
+			status = http.StatusConflict
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"ratified":    true,
+		"case_id":     caseID,
+		"pact_sha256": sha,
+	})
+}
+
+func (s *Server) handleRunCase(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		TargetBranch         string `json:"target_branch,omitempty"`
+		DefaultVerifier      string `json:"default_verifier,omitempty"`
+		MaxParallelCells     int    `json:"max_parallel_cells,omitempty"`
+		AllowSameModelVerify bool   `json:"allow_same_model_verify,omitempty"`
+	}
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONDecodeError(w, err)
+		return
+	}
+	if !s.svc.HasExecutionEngine() {
+		writeJSONError(w, http.StatusServiceUnavailable, "웹 실행 엔진이 비활성 상태입니다 (nerv-web -enable-execution 옵션으로 기동하거나 nerv case run을 사용하세요)")
+		return
+	}
+	if !s.acquireCaseExecutionSlot(caseID) {
+		writeJSONError(w, http.StatusConflict, "해당 케이스에서 다른 조사 또는 실행 작업이 이미 진행 중입니다")
+		return
+	}
+	defer s.releaseCaseExecutionSlot(caseID)
+
+	p, expectedSHA, err := s.svc.LoadRatifiedPact(r.Context(), caseID)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	branch := strings.TrimSpace(req.TargetBranch)
+	if branch == "" {
+		branch = "main"
+	}
+	defVer := strings.TrimSpace(req.DefaultVerifier)
+	autoRotate := false
+	if defVer == "" {
+		defVer = "claude"
+		autoRotate = true
+	}
+	sum, err := s.svc.ExecutePact(r.Context(), p, expectedSHA, app.ExecuteOptions{
+		TargetBranch:         branch,
+		DefaultVerifier:      defVer,
+		AutoRotateVerifier:   autoRotate,
+		AllowSameModelVerify: req.AllowSameModelVerify,
+		MaxParallelCells:     req.MaxParallelCells,
+	})
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrEngineNotConfigured) {
+			status = http.StatusServiceUnavailable
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, sum)
+}
+
+func (s *Server) handleRequestDeclassify(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		CaseID     string `json:"case_id"`
+		DecisionID string `json:"decision_id,omitempty"`
+		SourceURI  string `json:"source_uri"`
+		Summary    string `json:"summary"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	caseID := strings.TrimSpace(req.CaseID)
+	srcURI := strings.TrimSpace(req.SourceURI)
+	summary := strings.TrimSpace(req.Summary)
+	if caseID == "" || srcURI == "" || summary == "" {
+		writeJSONError(w, http.StatusBadRequest, "case_id, source_uri, and summary are required")
+		return
+	}
+	decID := strings.TrimSpace(req.DecisionID)
+	if decID == "" {
+		sum := sha256.Sum256([]byte(caseID + "|" + srcURI + "|" + summary))
+		decID = "dec_declass_" + hex.EncodeToString(sum[:])[:8]
+	}
+	rec, err := s.svc.RequestDeclassification(r.Context(), caseID, decID, srcURI, summary)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrTierForbidsOpenZone) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if !rec.Passed {
+		writeNoStoreJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"passed":   false,
+			"findings": rec.Findings,
+			"error":    "반출 스캐너 차단: " + strings.Join(rec.Findings, "; "),
+		})
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"passed":        true,
+		"decision_id":   decID,
+		"checked_rules": rec.CheckedRules,
+	})
+}
+
+func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ReleaseID         string                   `json:"release_id"`
+		Version           string                   `json:"version"`
+		Title             string                   `json:"title"`
+		Zone              zone.Zone                `json:"zone,omitempty"`
+		FreezeDate        string                   `json:"freeze_date,omitempty"`
+		ReleaseDate       string                   `json:"release_date,omitempty"`
+		Environment       string                   `json:"environment,omitempty"`
+		Strategy          string                   `json:"strategy,omitempty"`
+		RollbackRef       string                   `json:"rollback_ref,omitempty"`
+		CandidateSHA      string                   `json:"candidate_sha,omitempty"`
+		Connector         string                   `json:"connector,omitempty"`
+		RequiredWorkflows []string                 `json:"required_workflows,omitempty"`
+		WorkflowsCSV      string                   `json:"workflows_csv,omitempty"`
+		GitOpsConnector   string                   `json:"gitops_connector,omitempty"`
+		GitOpsApp         string                   `json:"gitops_app,omitempty"`
+		CanaryConnector   string                   `json:"canary_connector,omitempty"`
+		CanaryWindow      string                   `json:"canary_window,omitempty"`
+		IncludedCases     []string                 `json:"included_cases,omitempty"`
+		CasesCSV          string                   `json:"cases_csv,omitempty"`
+		IncludedIssues    []string                 `json:"included_issues,omitempty"`
+		IssuesCSV         string                   `json:"issues_csv,omitempty"`
+		DeployCaseID      string                   `json:"deploy_case_id,omitempty"`
+		DeployDecisionID  string                   `json:"deploy_decision_id,omitempty"`
+		TestSchedule      []delivery.TestMilestone `json:"test_schedule,omitempty"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	relID := strings.TrimSpace(req.ReleaseID)
+	ver := strings.TrimSpace(req.Version)
+	title := strings.TrimSpace(req.Title)
+	if relID == "" || ver == "" || title == "" {
+		writeJSONError(w, http.StatusBadRequest, "release_id, version, and title are required")
+		return
+	}
+	relZone := req.Zone
+	if relZone == "" {
+		relZone = zone.Secure
+	}
+	relDate := strings.TrimSpace(req.ReleaseDate)
+	if relDate == "" {
+		relDate = time.Now().UTC().Add(48 * time.Hour).Format("2006-01-02")
+	}
+	freezeDate := strings.TrimSpace(req.FreezeDate)
+	if freezeDate == "" {
+		freezeDate = relDate
+	}
+	rollback := strings.TrimSpace(req.RollbackRef)
+	if rollback == "" {
+		rollback = "HEAD~1"
+	}
+	envName := delivery.DeployEnvironment(strings.TrimSpace(req.Environment))
+	if envName == "" {
+		envName = delivery.EnvProduction
+	}
+	strat := delivery.DeployStrategy(strings.TrimSpace(req.Strategy))
+	if strat == "" {
+		strat = delivery.StrategyCanary
+	}
+	wfs := slices.Clone(req.RequiredWorkflows)
+	if len(wfs) == 0 && strings.TrimSpace(req.WorkflowsCSV) != "" {
+		wfs = splitTrimCSV(req.WorkflowsCSV)
+	}
+	incCases := slices.Clone(req.IncludedCases)
+	if len(incCases) == 0 && strings.TrimSpace(req.CasesCSV) != "" {
+		incCases = splitTrimCSV(req.CasesCSV)
+	}
+	incIssues := slices.Clone(req.IncludedIssues)
+	if len(incIssues) == 0 && strings.TrimSpace(req.IssuesCSV) != "" {
+		incIssues = splitTrimCSV(req.IssuesCSV)
+	}
+	depCase := strings.TrimSpace(req.DeployCaseID)
+	depDec := strings.TrimSpace(req.DeployDecisionID)
+	if depCase != "" && depDec == "" {
+		depDec = "dec_deploy_" + relID
+	}
+	schedule := req.TestSchedule
+	if len(schedule) == 0 {
+		schedule = []delivery.TestMilestone{
+			{MilestoneID: "unit_regression", Title: "단위 및 경합 회귀 테스트", OwnerSeat: "backend-dev", PlannedDate: freezeDate, Status: delivery.MilestonePending},
+			{MilestoneID: "staging_e2e", Title: "스테이징 통합 시나리오 검증", OwnerSeat: "qa-release", PlannedDate: relDate, Status: delivery.MilestonePending},
+			{MilestoneID: "security_audit", Title: "보안 및 반출 감사", OwnerSeat: "security-auditor", PlannedDate: relDate, Status: delivery.MilestonePending},
+		}
+	}
+	rel := delivery.Release{
+		ReleaseID:     relID,
+		Version:       ver,
+		Title:         title,
+		Zone:          relZone,
+		FreezeDate:    freezeDate,
+		ReleaseDate:   relDate,
+		IncludedCases: incCases,
+		IncludedIssue: incIssues,
+		TestSchedule:  schedule,
+		Deployment: delivery.DeploymentPlan{
+			Environment:       envName,
+			Strategy:          strat,
+			PlannedWindow:     relDate,
+			CandidateSHA:      strings.TrimSpace(req.CandidateSHA),
+			Connector:         strings.TrimSpace(req.Connector),
+			RequiredWorkflows: wfs,
+			GitOpsConnector:   strings.TrimSpace(req.GitOpsConnector),
+			GitOpsApp:         strings.TrimSpace(req.GitOpsApp),
+			CanaryConnector:   strings.TrimSpace(req.CanaryConnector),
+			CanaryWindow:      strings.TrimSpace(req.CanaryWindow),
+			RollbackRef:       rollback,
+			DeployCaseID:      depCase,
+			DeployDecisionID:  depDec,
+		},
+	}
+	artURI, err := s.svc.PlanRelease(r.Context(), rel)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrCrossZoneIDCollision) || errors.Is(err, app.ErrTierForbidsOpenZone) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if relZone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusCreated, map[string]any{
+		"planned":      true,
+		"release":      rel,
+		"artifact_uri": artURI,
+	})
+}
+
+func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Request) {
+	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
+	milestoneID := strings.TrimSpace(r.PathValue("milestoneID"))
+	if releaseID == "" || milestoneID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing releaseID or milestoneID")
+		return
+	}
+	var req struct {
+		Status          string `json:"status"`
+		ArtifactURI     string `json:"artifact_uri,omitempty"`
+		WaiveDecisionID string `json:"waive_decision_id,omitempty"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	rel, uri, err := s.svc.UpdateReleaseMilestone(
+		r.Context(),
+		releaseID,
+		milestoneID,
+		delivery.MilestoneStatus(strings.TrimSpace(req.Status)),
+		strings.TrimSpace(req.ArtifactURI),
+		strings.TrimSpace(req.WaiveDecisionID),
+		s.webActorID(r),
+	)
+	if err != nil {
+		status := http.StatusBadRequest
+		switch {
+		case errors.Is(err, app.ErrReleaseFinalized):
+			status = http.StatusConflict
+		case errors.Is(err, app.ErrWaiveApprovalRequired):
+			status = http.StatusForbidden
+		case strings.Contains(err.Error(), "not found"):
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"updated":      true,
+		"release":      rel,
+		"artifact_uri": uri,
+	})
+}
+
+func (s *Server) handleRequestReleaseDeploy(w http.ResponseWriter, r *http.Request) {
+	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
+	if releaseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing releaseID")
+		return
+	}
+	var req struct {
+		CaseID       string `json:"case_id"`
+		CandidateSHA string `json:"candidate_sha,omitempty"`
+		DecisionID   string `json:"decision_id,omitempty"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	caseID := strings.TrimSpace(req.CaseID)
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "case_id is required")
+		return
+	}
+	decID := strings.TrimSpace(req.DecisionID)
+	if decID == "" {
+		decID = "dec_deploy_" + releaseID
+	}
+	if err := s.svc.RequestDeployApprovalWithCandidate(r.Context(), caseID, decID, releaseID, strings.TrimSpace(req.CandidateSHA)); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"requested":   true,
+		"release_id":  releaseID,
+		"case_id":     caseID,
+		"decision_id": decID,
+	})
+}
+
+func (s *Server) handleRequestMilestoneWaive(w http.ResponseWriter, r *http.Request) {
+	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
+	if releaseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing releaseID")
+		return
+	}
+	var req struct {
+		MilestoneID string `json:"milestone_id"`
+		CaseID      string `json:"case_id"`
+		Reason      string `json:"reason"`
+		DecisionID  string `json:"decision_id,omitempty"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	msID := strings.TrimSpace(req.MilestoneID)
+	caseID := strings.TrimSpace(req.CaseID)
+	reason := strings.TrimSpace(req.Reason)
+	if msID == "" || caseID == "" || reason == "" {
+		writeJSONError(w, http.StatusBadRequest, "milestone_id, case_id, and reason are required")
+		return
+	}
+	decID := strings.TrimSpace(req.DecisionID)
+	if decID == "" {
+		decID = fmt.Sprintf("dec_waive_%s_%s", releaseID, msID)
+	}
+	if err := s.svc.RequestMilestoneWaive(r.Context(), caseID, decID, releaseID, msID, reason); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"requested":    true,
+		"release_id":   releaseID,
+		"milestone_id": msID,
+		"case_id":      caseID,
+		"decision_id":  decID,
+	})
 }
 
 func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {

@@ -9,6 +9,7 @@ import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
+import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.HTMLElement;
 import elemental2.dom.NodeList;
@@ -39,7 +40,7 @@ public class Hub implements EntryPoint {
         }
 
         renderLineageGraph(rows);
-        renderHubKanban(rows);
+        renderHubKanban(rows, payload);
     }
 
     private void renderLineageGraph(List<JSONObject> rows) {
@@ -101,7 +102,20 @@ public class Hub implements EntryPoint {
         );
     }
 
-    private void renderHubKanban(List<JSONObject> rows) {
+    private void renderHubKanban(List<JSONObject> rows, JSONObject payload) {
+        String tier = str(payload, "deployment_tier");
+        boolean allowDeclass = Host.canManage()
+                && "secure".equals(Host.currentZone())
+                && !"airgapped".equals(tier)
+                && !"vpc-private".equals(tier);
+        String fallbackCaseId = "";
+        for (JSONValue cv : values(payload, "cases")) {
+            if (cv.isString() != null && !cv.isString().stringValue().isEmpty()) {
+                fallbackCaseId = cv.isString().stringValue();
+                break;
+            }
+        }
+
         HTMLElement lanes = kanbanBoard(
                 root(),
                 "ARTIFACT STATUS KANBAN",
@@ -191,6 +205,48 @@ public class Hub implements EntryPoint {
                 Icons.inline(sum, Icons.FILE_LINES);
                 add(sum, "span", Labels.t("hub.s033", "산출물 본문 열람"));
                 add(reader, "pre", content);
+            }
+
+            if (allowDeclass && "secure".equals(originZone) && !tainted && !uri.endsWith(".public")) {
+                String defCase = !str(row, "source_case_id").isEmpty() ? str(row, "source_case_id") : fallbackCaseId;
+                HTMLElement dBox = add(c, "details", "");
+                dBox.className = "inquiry-box declass-request-box";
+                HTMLElement dSum = add(dBox, "summary", "");
+                dSum.className = "form-summary";
+                Icons.inline(dSum, Icons.SHIELD_CHECK);
+                add(dSum, "span", Labels.t("hub.s037", "비식별 공개본(.public) 반출 요청"));
+
+                HTMLElement dGrid = add(dBox, "div", "");
+                dGrid.className = "form-grid";
+
+                HTMLElement caseInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+                caseInput.className = "declass-case-input";
+                caseInput.setAttribute("label", Labels.t("hub.s038", "심사 연결 케이스 ID"));
+                caseInput.setAttribute("aria-label", Labels.t("hub.s038", "심사 연결 케이스 ID"));
+                caseInput.setAttribute("placeholder", defCase.isEmpty() ? "CASE-18" : defCase);
+                Icons.slot(caseInput, "leading-icon", Icons.FOLDER_OPEN);
+                if (!defCase.isEmpty()) setFieldValue(caseInput, defCase);
+                dGrid.appendChild(caseInput);
+
+                HTMLElement sumInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+                sumInput.className = "declass-summary-input form-span-full";
+                sumInput.setAttribute("type", "textarea");
+                sumInput.setAttribute("rows", "3");
+                sumInput.setAttribute("label", Labels.t("hub.s039", "비식별 공개 요약문 (시크릿/사내 호스트/5줄 초과 코드 금지)"));
+                sumInput.setAttribute("aria-label", Labels.t("hub.s039", "비식별 공개 요약문 (시크릿/사내 호스트/5줄 초과 코드 금지)"));
+                sumInput.setAttribute("placeholder", str(row, "title") + " — 공개 요약본");
+                dGrid.appendChild(sumInput);
+
+                HTMLElement dAct = add(dBox, "div", "");
+                dAct.className = "form-actions";
+                HTMLElement subBtn = actionWithIcon(dAct, Labels.t("hub.s040", "스캐너 검사 및 반출 상정"), () -> {
+                    String cid = fieldValue(caseInput).trim();
+                    String pubSummary = fieldValue(sumInput).trim();
+                    if (cid.isEmpty()) { caseInput.focus(); return; }
+                    if (pubSummary.isEmpty()) { sumInput.focus(); return; }
+                    Host.requestDeclassify(cid, "", fullKey, pubSummary);
+                }, true, Icons.SHIELD_CHECK, false);
+                subBtn.classList.add("submit-declass-btn");
             }
         }
 

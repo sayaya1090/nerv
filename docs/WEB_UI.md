@@ -255,12 +255,12 @@ flowchart LR
 - **전체 케이스 진행 단계 파이프라인 (`stagePipeline`)**: 5개 실무 단계별로 현재 머물러 있는 케이스 건수와 클릭 가능한 케이스 칩(지연/차단 경보 강조)을 가로 흐름으로 보여주며, 개별 카드에는 5단계 진행 스텝 바(`stageStepper`)와 연결된 외부 트래커/PR 링크(`.ext-link`)를 표시합니다.
 - **무깜빡임 실시간 반영 및 깊이/관계 전환 애니메이션**: `/api/stream` 통합 이벤트 수신 시 화면을 지우지 않고 관련 이벤트를 묶어 백그라운드 조회 후 단일 프레임에 교체(`silent refresh`)하며, 수신함 카드 제거와 케이스 카드 표식은 즉시 제자리에서 반영합니다(§3.3.5). 반면 사용자 탐색 시에는 좌측 레일 동위 이동(`lateral-next`/`lateral-prev`)과 상위 목록 ↔ 상세 드릴다운(`depth-down`/`depth-up`, View Transitions API 및 계층 브레드크럼 연동)을 구분해 무엇이 어떤 깊이로 전환되는지 시각적으로 전달합니다.
 - **스쿼드(케이스 레일) × 팀(에이전트 좌석/하네스) 2차원 배정 격자 (`SquadMatrix`)**: `/agents` 주 관제 화면과 `/cases` 상황판에 공통 제공됩니다. 행은 스쿼드(`Case` 레일), 열은 팀(`Seat` 에이전트/배정 하네스/가동 상태)이며 교차 셀에 담당 태스크(`t1_...`), 상태(`실행 중`, `통과`, `승인 잠금`, `대기`), 교차 검증 영수증을 표시해 특정 에이전트의 다중 케이스 부하와 병목 지점을 동시에 파악합니다 (`open` 열람 시 `secure` 좌석/케이스/태스크 비노출).
-- **단계별 칸반 보드, 모바일 스냅 캐러셀, 제목 클릭 탐색, 케이스 상세 세로형 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하며(760px 이하 모바일에서는 단계 바로가기 알약, 이전/다음 탐색, 세로 전체 펼치기 토글을 갖춘 스냅 캐러셀로 전환되고, `SquadMatrix` 역시 2차원 표 대신 케이스별 배정 카드 캐러셀로 전환됨), 카드 제목(`h2.card-link-title`)과 케이스 코드(`code.card-link-code`, 키보드 `Enter`/`Space` 지원) 또는 `상세 보기` 버튼을 누르면 즉시 케이스 상세(`/cases/<id>`)로 진입합니다. 상세 화면에서는 연결된 외부 이슈/PR 바로가기 링크, 위에서 아래로 진행되는 `Pact` 태스크/결정 세로 의존성 방향 그래프(`FlowGraph`), 태스크 실행 칸반 보드를 함께 렌더링합니다.
+- **단계별 칸반 보드, 모바일 스냅 캐러셀, 제목 클릭 탐색, 케이스 상세 세로형 `FlowGraph` DAG 및 실행 제어 패널**: 케이스 목록을 4단계 칸반 레인으로 정렬하며(760px 이하 모바일에서는 단계 바로가기 알약, 이전/다음 탐색, 세로 전체 펼치기 토글을 갖춘 스냅 캐러셀로 전환되고, `SquadMatrix` 역시 2차원 표 대신 케이스별 배정 카드 캐러셀로 전환됨), 카드 제목(`h2.card-link-title`)과 케이스 코드(`code.card-link-code`, 키보드 `Enter`/`Space` 지원) 또는 `상세 보기` 버튼을 누르면 즉시 케이스 상세(`/cases/<id>`)로 진입합니다. 상세 화면에서는 연결된 외부 이슈/PR 바로가기 링크, `secure` 관리자 전용 케이스 실행 제어 패널(읽기 전용 격리 원인 조사 `POST /api/cases/{id}/investigate`, `Pact` JSON 검증 및 비준 상정 `POST /api/cases/{id}/pact/submit`, 비준 확정 `POST /api/cases/{id}/pact/ratify`, `-enable-execution` 기동 시 격리 셀 실행 `POST /api/cases/{id}/run`), 위에서 아래로 진행되는 `Pact` 태스크/결정 세로 의존성 방향 그래프(`FlowGraph`), 태스크 실행 칸반 보드를 함께 렌더링합니다.
 
-### 4.3 `hub-ui`, `releases-ui` — 세로 계보 방향 그래프 및 연결 흐름 칸반
+### 4.3 `hub-ui`, `releases-ui` — 세로 계보 방향 그래프, 반출 기안, 릴리즈 계획 및 관문 제어
 
-- **`hub-ui` 파생/반출 세로 계보 그래프 및 상태 칸반**: 콘솔 구역 스위치에 따라 `/api/secure/hub` 또는 `/api/open/hub`만 호출합니다. 상단에 정본 파생(`derived_from`, 실선)과 반출 공개본(`declassified_from_uri`, 점선 — `secure` 전용)을 위에서 아래로 흐르는 세로 방향 그래프로 그리고, 하단 칸반 보드(`오염, 정제 대기` / `재검토 필요` / `검증 정본, 공개본`)에서 산출물 본문 리더(`details.doc-reader`, `textContent` 전용)를 열람합니다.
-- **`releases-ui` 세로 추적 그래프 및 마일스톤/릴리즈 칸반**: `1. 피드백 수렴 ↓ 2. 이슈 추적 ↓ 3. 해결 케이스 ↓ 4. 릴리즈 트레인` 4단계 세로 연결 흐름 그래프(`trace-graph`, 피드백/이슈/케이스별 외부 GitHub/GitLab/Jira/Sentry 링크 `.ext-link` 포함)와 테스트 마일스톤 관문 칸반, 릴리즈 단계별 칸반을 함께 표시하며, `secure` 관리자 세션에서는 관문 통과/승인을 마친 릴리즈의 운영 배포(`POST /api/releases/{releaseID}/deploy`)와 배포 완료 릴리즈의 긴급 롤백(`POST /api/releases/{releaseID}/rollback`) 조작을 지원합니다.
+- **`hub-ui` 파생/반출 세로 계보 그래프, 상태 칸반, 반출 기안**: 콘솔 구역 스위치에 따라 `/api/secure/hub` 또는 `/api/open/hub`만 호출합니다. 상단에 정본 파생(`derived_from`, 실선)과 반출 공개본(`declassified_from_uri`, 점선 — `secure` 전용)을 위에서 아래로 흐르는 세로 방향 그래프로 그리고, 하단 칸반 보드(`오염, 정제 대기` / `재검토 필요` / `검증 정본, 공개본`)에서 산출물 본문 리더(`details.doc-reader`, `textContent` 전용)를 열람합니다. `secure` 관리자 세션에서는 정본 카드 안의 반출 요청 폼을 통해 공개 요약본을 작성하고 결정론적 스캐너 검사 후 결정 수신함에 상정(`POST /api/declassify`)할 수 있습니다.
+- **`releases-ui` 세로 추적 그래프, 신규 릴리즈 계획, 마일스톤 및 배포 관문 제어**: `1. 피드백 수렴 ↓ 2. 이슈 추적 ↓ 3. 해결 케이스 ↓ 4. 릴리즈 트레인` 4단계 세로 연결 흐름 그래프(`trace-graph`, 피드백/이슈/케이스별 외부 GitHub/GitLab/Jira/Sentry 링크 `.ext-link` 포함)와 테스트 마일스톤 관문 칸반, 릴리즈 단계별 칸반을 함께 표시합니다. `secure` 관리자 세션에서는 신규 릴리즈 계획 수립(`POST /api/releases`), 마일스톤 상태 갱신(`POST /api/releases/{id}/milestones/{ms}`) 및 면제 승인 요청(`POST /api/releases/{id}/request-waive`), 후보 SHA 고정 배포 승인 카드 상정(`POST /api/releases/{id}/request-deploy`), 관문 통과 릴리즈의 운영 배포(`POST /api/releases/{releaseID}/deploy`)와 긴급 롤백(`POST /api/releases/{releaseID}/rollback`) 조작을 웹에서 전 주기 수행합니다.
 
 ### 4.5 `cost-ui` 및 `settings-ui` — 비용/승인 품질 관제와 시스템 진단 및 런타임 설정
 
@@ -269,7 +269,7 @@ flowchart LR
 
 ### 4.4 `seats-ui` — 에이전트 좌석 현황 및 `Role Dossier` 숙성/가지치기
 
-- **활성 에이전트 좌석 열람 및 프로비저닝 경로**: 현재 화면(`seats-ui`)은 열람 구역에서 접근 가능한 활성 에이전트 좌석의 직군(`Archetype`), 배정 하네스/엔드포인트, 허용 네임스페이스 현황을 카드 형태로 표시합니다(신규 좌석 배치/3축 라우팅 전환/수동 드림 실행은 CLI 및 BFF `POST /api/seats*` 엔드포인트로 제공).
+- **활성 에이전트 좌석 열람, 신규 배치, 3축 전환, 수면 공고화**: `seats-ui`는 열람 구역에서 접근 가능한 활성 에이전트 좌석의 직군(`Archetype`), 배정 하네스/엔드포인트, 허용 네임스페이스 현황을 카드 형태로 표시하며, `secure` 관리자 세션에서는 신규 좌석 배치(`POST /api/seats`), 좌석별 3축 라우팅 전환(`POST /api/seats/{seatId}/switch`), 수동 수면 공고화(`POST /api/seats/{seatId}/dream`)를 웹 화면에서 바로 실행합니다.
 - **`Role Dossier` 숙성/감사 뷰**:
   - 토큰 예산 게이지(`활성 토큰 / 4,096 토큰`), 항목당 상한(`256 토큰`), 에피소드 버퍼(`최대 16건`, 드림 트리거 `5건`) 표시
   - `standing_corrections`(관리자 고정 원칙 및 `declassified_from` 출처 배지), `semantic_principles`(`applies_when` 조건 및 근거 케이스 포함), 단기 리플렉션 에피소드 버퍼 열람
