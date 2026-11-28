@@ -309,7 +309,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	for _, iss := range issues {
 		issueMap[iss.IssueID] = iss
 	}
-	var resolved map[string]string
+	var resolved map[string]delivery.VerifiedDecision
 	if z == zone.Secure {
 		resolved, _ = s.svc.AllResolvedDecisions(r.Context())
 	}

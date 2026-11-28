@@ -152,7 +152,7 @@ if [ "$NERV_FAKE_MODE" = "envcheck" ]; then
   exit 0
 fi
 if [ "$NERV_FAKE_MODE" = "mutate" ]; then
-  echo "rogue write" > rogue.txt
+  echo "rogue write" > rogue.txt || exit 1
   echo '{"ok":true}'
   exit 0
 fi

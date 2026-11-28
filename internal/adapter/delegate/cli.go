@@ -40,8 +40,10 @@ type Config struct {
 	ModelFamilyOverride string               // optional model family override
 	Zone                zone.Zone            // bound security Zone validated during Probe & applied to env/sandbox
 	Endpoint            zone.EndpointProfile // bound EndpointProfile validated during Probe & applied to env/sandbox
+	RepoRoot            string               // internal repository root automatically blocked from reading in open Zone!
+	StateRoot           string               // .nerv/state directory whose secure subtrees are blocked in open Zone!
 	DisableOSSandbox    bool                 // opt-out flag; false (default) enforces OS Seatbelt / bwrap sandboxing!
-	DeniedReadPaths     []string             // sensitive directories blocked at OS kernel level (e.g. repoRoot & secure ledger for open Zone)
+	DeniedReadPaths     []string             // additional sensitive directories blocked at OS kernel level
 	PassEnvPrefixes     []string             // optional non-secret env prefixes forwarded to child
 	InterruptGrace      time.Duration        // grace period between SIGTERM and SIGKILL (default 5s)
 }
@@ -110,13 +112,15 @@ func (d *CLIDelegate) Probe(ctx context.Context) (port.ProbeResult, error) {
 
 	tmpHome, _ := os.MkdirTemp("", "nerv-probe-home-*")
 	defer os.RemoveAll(tmpHome)
+	tmpDir, _ := os.MkdirTemp("", "nerv-probe-tmp-*")
+	defer os.RemoveAll(tmpDir)
 
 	verFlag := "--version"
 	if d.cfg.Harness == "magi" {
 		verFlag = "-version"
 	}
 	cmd := exec.CommandContext(probeCtx, binPath, verFlag)
-	cmd.Env = BuildSanitizedEnv(os.Environ(), tmpHome, d.cfg.Zone, d.cfg.Endpoint, "", d.cfg.PassEnvPrefixes)
+	cmd.Env = BuildSanitizedEnv(os.Environ(), tmpHome, tmpDir, d.cfg.Zone, d.cfg.Endpoint, "", "", d.cfg.PassEnvPrefixes)
 	out, err := cmd.CombinedOutput()
 	if err != nil && d.cfg.Harness == "magi" {
 		cmd2 := exec.CommandContext(probeCtx, binPath, "--version")
@@ -143,7 +147,7 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 	if err != nil {
 		return port.RunOutput{}, fmt.Errorf("pre-consult tree hash: %w", err)
 	}
-	out, runErr := d.runProcess(ctx, req.RunID, req.Workdir, req.Zone, true, argv, req.Prompt)
+	out, runErr := d.runProcess(ctx, req.RunID, req.Workdir, req.Zone, true, req.JSONSchema, argv, req.Prompt)
 	afterHash, hashErr := hashDirectoryIncludingGit(req.Workdir)
 	if hashErr != nil {
 		return out, fmt.Errorf("post-consult tree hash: %w", hashErr)
@@ -176,7 +180,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if strings.TrimSpace(req.RecallContext) != "" {
 		payloadStr = payloadStr + "\n\n" + req.RecallContext
 	}
-	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, false, argv, payloadStr)
+	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, false, "", argv, payloadStr)
 }
 
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.
@@ -189,7 +193,7 @@ func (d *CLIDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.
 	if err != nil {
 		return port.RunOutput{}, fmt.Errorf("pre-verify tree hash: %w", err)
 	}
-	out, runErr := d.runProcess(ctx, req.RunID, req.VerifyCellPath, req.Zone, true, argv, req.Prompt)
+	out, runErr := d.runProcess(ctx, req.RunID, req.VerifyCellPath, req.Zone, true, req.SchemaPath, argv, req.Prompt)
 	afterHash, hashErr := hashDirectoryIncludingGit(req.VerifyCellPath)
 	if hashErr != nil {
 		return out, fmt.Errorf("post-verify tree hash: %w", hashErr)
@@ -243,6 +247,7 @@ func (d *CLIDelegate) runProcess(
 	runID, workdir string,
 	reqZone zone.Zone,
 	readOnly bool,
+	schemaFile string,
 	argv []string,
 	stdinText string,
 ) (port.RunOutput, error) {
@@ -259,34 +264,60 @@ func (d *CLIDelegate) runProcess(
 		effectiveZone = reqZone
 	}
 
-	// Create an isolated disposable HOME per run so CLI state writes never touch host ~ or Workdir.
-	sandboxHome, err := os.MkdirTemp("", "nerv-home-*")
+	// Create isolated disposable HOME and TMPDIR per run so CLI state/temp writes never touch host ~,
+	// global /tmp, sibling runs, or read-only Consult/Verify schemas!
+	rtRoot, err := NervRuntimeTempRoot()
+	if err != nil {
+		return port.RunOutput{}, err
+	}
+	sandboxHome, err := os.MkdirTemp(rtRoot, "home-*")
 	if err != nil {
 		return port.RunOutput{}, err
 	}
 	defer os.RemoveAll(sandboxHome)
 
-	// For secure-zone remote endpoints, front them with a loopback proxy so Seatbelt blocks ALL internet egress.
+	sandboxTmp, err := os.MkdirTemp(rtRoot, "tmp-*")
+	if err != nil {
+		return port.RunOutput{}, err
+	}
+	defer os.RemoveAll(sandboxTmp)
+
+	// Front ALL secure-zone endpoints with an authenticated loopback + Unix-socket proxy so Seatbelt
+	// and Linux `bwrap --unshare-net` block arbitrary internet egress and unauthenticated local peers!
+	var proxy EgressProxyHandle
+	proxy.Close = func() {}
 	allowedLocalURL := d.cfg.Endpoint.BaseURL
-	closeProxy := func() {}
-	if effectiveZone == zone.Secure && d.cfg.Endpoint.BaseURL != "" {
-		allowedLocalURL, closeProxy, err = StartEndpointEgressProxy(d.cfg.Endpoint)
+	if effectiveZone == zone.Secure && strings.TrimSpace(d.cfg.Endpoint.BaseURL) != "" {
+		proxy, err = StartEndpointEgressProxy(d.cfg.Endpoint)
 		if err != nil {
 			return port.RunOutput{}, err
 		}
+		allowedLocalURL = proxy.LocalTCPURL
 	}
-	defer closeProxy()
+	defer proxy.Close()
+
+	var allowedReadFiles []string
+	if readOnly && strings.TrimSpace(schemaFile) != "" {
+		allowedReadFiles = append(allowedReadFiles, schemaFile)
+	}
+	// If BinaryOverride lives inside os.TempDir() (e.g. unit test helper scripts), explicitly allow reading that binary!
+	if strings.TrimSpace(d.cfg.BinaryOverride) != "" {
+		allowedReadFiles = append(allowedReadFiles, binPath)
+	}
 
 	execBin := binPath
 	execArgv := argv
 	if !d.cfg.DisableOSSandbox {
 		execBin, execArgv, err = WrapWithOSSandbox(binPath, argv, SandboxSpec{
-			Workdir:         workdir,
-			SandboxHome:     sandboxHome,
-			ReadOnlyWorkdir: readOnly,
-			Zone:            effectiveZone,
-			AllowedLocalURL: allowedLocalURL,
-			DeniedReadPaths: d.cfg.DeniedReadPaths,
+			Workdir:          workdir,
+			SandboxHome:      sandboxHome,
+			SandboxTmp:       sandboxTmp,
+			AllowedReadFiles: allowedReadFiles,
+			ReadOnlyWorkdir:  readOnly,
+			Zone:             effectiveZone,
+			AllowedLocalURL:  allowedLocalURL,
+			ProxyUnixSocket:  proxy.UnixSocket,
+			DeniedReadPaths:  d.effectiveDeniedReadPaths(workdir, effectiveZone),
 		})
 		if err != nil {
 			return port.RunOutput{}, err
@@ -296,7 +327,7 @@ func (d *CLIDelegate) runProcess(
 	start := time.Now()
 	cmd := exec.Command(execBin, execArgv...)
 	cmd.Dir = workdir
-	cmd.Env = BuildSanitizedEnv(os.Environ(), sandboxHome, effectiveZone, d.cfg.Endpoint, allowedLocalURL, d.cfg.PassEnvPrefixes)
+	cmd.Env = BuildSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone, d.cfg.Endpoint, allowedLocalURL, proxy.ProxyToken, d.cfg.PassEnvPrefixes)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if stdinText != "" {
 		cmd.Stdin = strings.NewReader(stdinText)
@@ -418,4 +449,63 @@ func hashDirectoryIncludingGit(dir string) (string, error) {
 		f.Close()
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// effectiveDeniedReadPaths automatically blocks internal repositories, nerv.toml, and secure ledger/hub/case
+// directories whenever running in open Zone (even if the caller left Config.DeniedReadPaths empty!).
+func (d *CLIDelegate) effectiveDeniedReadPaths(workdir string, effectiveZone zone.Zone) []string {
+	var paths []string
+	paths = append(paths, d.cfg.DeniedReadPaths...)
+
+	stateRoot := strings.TrimSpace(d.cfg.StateRoot)
+	if stateRoot == "" {
+		stateRoot = os.Getenv("NERV_DATA_DIR")
+	}
+	if stateRoot == "" {
+		stateRoot = filepath.Join(".nerv", "state")
+	}
+	if absState, err := filepath.Abs(stateRoot); err == nil {
+		if effectiveZone == zone.Open {
+			// Open-zone processes may NEVER read secure ledgers, secure dossiers, secure hub, or case ledgers!
+			paths = append(paths,
+				filepath.Join(absState, "ledger", "secure"),
+				filepath.Join(absState, "dossiers", "secure"),
+				filepath.Join(absState, "hub", "secure"),
+				filepath.Join(absState, "cases"),
+			)
+		} else {
+			// Even secure-zone child agents should not directly read raw coordinator ledgers outside their Cell.
+			paths = append(paths,
+				filepath.Join(absState, "ledger"),
+				filepath.Join(absState, "cases"),
+			)
+		}
+	}
+	if absToml, err := filepath.Abs("nerv.toml"); err == nil {
+		paths = append(paths, absToml)
+	}
+
+	if effectiveZone == zone.Open {
+		if strings.TrimSpace(d.cfg.RepoRoot) != "" {
+			paths = append(paths, d.cfg.RepoRoot)
+		}
+		if cwd, err := os.Getwd(); err == nil && cwd != "" && evalOrAbs(cwd) != evalOrAbs(workdir) {
+			paths = append(paths, detectGitToplevelOrDir(cwd))
+		}
+	}
+	return paths
+}
+
+func detectGitToplevelOrDir(dir string) string {
+	curr := evalOrAbs(dir)
+	for {
+		if _, err := os.Stat(filepath.Join(curr, ".git")); err == nil {
+			return curr
+		}
+		parent := filepath.Dir(curr)
+		if parent == curr || parent == "/" {
+			return evalOrAbs(dir)
+		}
+		curr = parent
+	}
 }

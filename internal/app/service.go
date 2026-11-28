@@ -203,36 +203,45 @@ func (s *Service) ResolveDecision(ctx context.Context, caseID, decisionID, optio
 		return err
 	}
 	if decItem.Kind == caseflow.KindDelegateFailover && decItem.RefID != "" {
-		if seats, sErr := s.ListSeats(ctx, zone.Secure); sErr == nil {
-			if st, exists := seats[decItem.RefID]; exists {
-				switch {
-				case strings.HasPrefix(option, "failover_"):
-					newDel := strings.TrimPrefix(option, "failover_")
+		seats, sErr := s.ListSeats(ctx, zone.Secure)
+		if sErr != nil {
+			return sErr
+		}
+		st, exists := seats[decItem.RefID]
+		if !exists {
+			return fmt.Errorf("failover target seat %q not found", decItem.RefID)
+		}
+		switch {
+		case strings.HasPrefix(option, "failover_"):
+			newDel := strings.TrimPrefix(option, "failover_")
+			if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
+				NewDelegate: newDel, Reason: "delegate_failover approved", DecisionID: decisionID,
+			}); err != nil {
+				return err
+			}
+		case strings.HasPrefix(option, "switch_model:"):
+			newMod := strings.TrimPrefix(option, "switch_model:")
+			if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
+				NewModel: newMod, Reason: "model failover approved", DecisionID: decisionID,
+			}); err != nil {
+				return err
+			}
+		case strings.HasPrefix(option, "switch_endpoint:"):
+			epName := strings.TrimPrefix(option, "switch_endpoint:")
+			foundEP := false
+			for i := range s.endpoints {
+				if s.endpoints[i].Name == epName {
+					foundEP = true
 					if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
-						NewDelegate: newDel, Reason: "delegate_failover approved", DecisionID: decisionID,
+						NewEndpoint: &s.endpoints[i], Reason: "endpoint failover approved", DecisionID: decisionID,
 					}); err != nil {
 						return err
 					}
-				case strings.HasPrefix(option, "switch_model:"):
-					newMod := strings.TrimPrefix(option, "switch_model:")
-					if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
-						NewModel: newMod, Reason: "model failover approved", DecisionID: decisionID,
-					}); err != nil {
-						return err
-					}
-				case strings.HasPrefix(option, "switch_endpoint:"):
-					epName := strings.TrimPrefix(option, "switch_endpoint:")
-					for i := range s.endpoints {
-						if s.endpoints[i].Name == epName {
-							if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
-								NewEndpoint: &s.endpoints[i], Reason: "endpoint failover approved", DecisionID: decisionID,
-							}); err != nil {
-								return err
-							}
-							break
-						}
-					}
+					break
 				}
+			}
+			if !foundEP {
+				return fmt.Errorf("failover endpoint %q is not configured", epName)
 			}
 		}
 	}

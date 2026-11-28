@@ -12,11 +12,11 @@
 |---|---|---|---|---|
 | **UC-01** | 표준 직군 기반 `Seat` 프로비저닝 및 구역·도구 권한 차단 | `core/archetype`, `core/zone`, `app.ProvisionSeat` | 구현됨 | `TestZoneAndDossierInvariants`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
 | **UC-02** | 오르막 50% `AtRisk` 경보, 100% 서킷 브레이커 및 얕은 히스토리 복귀 | `core/caseflow`, `core/forecast` | 구현됨 | `TestCaseHistoryResumeAndNonBlockingDecision`, `TestForecastPriorityAndMonteCarlo` |
-| **UC-03** | 외부 오염(`open`) 산출물의 `Extractor Quarantine` 정형 추출 및 오염 전파 차단 | `core/pact`, `adapter/runner`, `adapter/delegate` | 구현됨 | `TestValidatePactAndSecurityGuards`, `TestAllowlistRunnersAndSlotBinding`, `TestCLIDelegateProcessGroupInterruptAndReadOnlyGuard` |
+| **UC-03** | 외부 오염(`open`) 산출물의 `Extractor Quarantine` 정형 추출 · OS 샌드박스 이그레스/읽기 격리 | `core/pact`, `adapter/runner`, `adapter/delegate` | 구현됨 | `TestValidatePactAndSecurityGuards`, `TestAllowlistRunnersAndSlotBinding`, `TestCLIDelegateProcessGroupInterruptAndReadOnlyGuard`, `TestModelFlagsDefaultSandboxReadDenyAndEgressProxy`, `TestLinuxBwrapAlwaysUnsharesNetworkInSecureZone` |
 | **UC-04** | 해시 고정형(`SHA-256`) 비식별 공개 파생본(`@vN.public`) 반출 심사 및 TOCTOU 방어 | `adapter/declass`, `app.ApproveDeclassification` | 구현됨 | `TestDeclassificationScannerAndDelegateGuards`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
 | **UC-05** | 3종 격리실 위상 병합·체크포인트 복구·검증기 교차 재배정 및 다중 저장소(`Polyrepo`) 롤백 | `adapter/cell`, `app.ExecutePact` | 구현됨 | `TestGitWorktreeCellsAndOpenZoneIsolation`, `TestEndToEndMixedZonePipelineAndIntegrationRollback`, `TestCheckpointResumeParallelWavesAndVerifierAutoRotation` |
 | **UC-06** | 오르막 기억 회상(`Recall`) · 구역 격리형 리플렉션(`Reflection`) · 자동 드림(`Dream`) 숙성 및 `flock` 원장 | `core/dossier`, `app.InvestigateCase`, `adapter/store/jsonl` | 구현됨 | `TestZoneAndDossierInvariants`, `TestMultiInstanceFlockAppendAndSparseIndexSeek`, `TestUphillRecallAndPostCaseReflectionAutoDreamLoop` |
-| **UC-07** | 피드백 수렴(오염 격리) → 이슈 추적 → 릴리즈·테스트 일정 및 마크다운 산출물 발행 | `core/delivery`, `app.PlanRelease` | 구현됨 | `TestFeedbackTaintIssueLifecycleAndReleaseReadiness` |
+| **UC-07** | 피드백 수렴(오염 격리) → 이슈 추적 → 릴리즈·대상 구속형 배포 승인(단일 사용) 및 산출물 발행 | `core/delivery`, `app.PlanRelease`, `app.DeployRelease` | 구현됨 | `TestFeedbackTaintIssueLifecycleAndReleaseReadiness`, `TestStrictRatifyAllowlistReleaseSingleUseAndFailoverErrorAtomicity` |
 | **UC-08** | 에이전트 쿼터·인증·게이트웨이 장애 감지 · 재시도 단락 · 3축(모델·프로바이더·하네스) 무손실 페일오버 | `core/telemetry`, `app.SwitchSeatRouting` | 구현됨 | `TestClassifyDelegateErrorsAndFailoverCandidates`, `TestQuotaExhaustionShortCircuitAndSeamlessFailover` |
 | **UC-09** | 웹 콘솔 BFF(`cmd/nerv-web`) 구역 분리 API · `Origin`/세션 토큰 · 스냅샷 동시성 · 단일 SSE 중계 | `adapter/web`, `cmd/nerv-web` | 구현됨 | `TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE` |
 

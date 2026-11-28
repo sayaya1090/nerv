@@ -69,6 +69,7 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 			Environment:      delivery.EnvProduction,
 			Strategy:         delivery.StrategyCanary,
 			RollbackRef:      "v1.3.2",
+			DeployCaseID:     "CASE-18",
 			DeployDecisionID: "dec_deploy_01",
 		},
 	}
@@ -83,20 +84,43 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 		t.Fatalf("expected 3 blockers (unapproved waive, unresolved issue, unapproved prod deploy), got %+v", rep)
 	}
 
-	// Resolve issue + approve_waive + approve_deploy -> Ready!
 	iss := issues["ISS-42"]
 	iss.Status = delivery.IssueVerified
 	issues["ISS-42"] = iss
-	decisions := map[string]string{
-		"dec_waive_01":  "approve_waive",
-		"dec_deploy_01": "approve_deploy",
+
+	// Cross-release replay (RefID="REL-OTHER") or wrong Kind ("declassify") MUST NOT unlock readiness!
+	forged := map[string]delivery.VerifiedDecision{
+		"dec_waive_01":  {DecisionID: "dec_waive_01", CaseID: "CASE-18", Kind: "deploy_approve", RefID: "REL-OTHER:staging_e2e", SelectedOption: "approve_waive"},
+		"dec_deploy_01": {DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "declassify", RefID: "REL-2026.12.01", SelectedOption: "approve_deploy"},
+	}
+	if badRep := rel.CheckReadiness(issues, forged); badRep.Ready || len(badRep.Blockers) != 2 {
+		t.Fatalf("expected wrong RefID / wrong Kind approvals to be rejected, got %+v", badRep)
+	}
+
+	// Authentic target-bound, unconsumed decisions -> Ready!
+	decisions := map[string]delivery.VerifiedDecision{
+		"dec_waive_01":  {DecisionID: "dec_waive_01", CaseID: "CASE-18", Kind: "deploy_approve", RefID: "REL-2026.12.01:staging_e2e", SelectedOption: "approve_waive"},
+		"dec_deploy_01": {DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "deploy_approve", RefID: "REL-2026.12.01", SelectedOption: "approve_deploy"},
 	}
 
 	repReady := rel.CheckReadiness(issues, decisions)
 	if !repReady.Ready || repReady.MilestonesPassed != 2 {
-		t.Fatalf("expected release ready with 2/2 milestones after decision approvals, got %+v", repReady)
+		t.Fatalf("expected release ready with 2/2 milestones after target-bound approvals, got %+v", repReady)
 	}
 
+	// Once consumed by another release, replay MUST be blocked!
+	decisions["dec_deploy_01"] = delivery.VerifiedDecision{
+		DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "deploy_approve",
+		RefID: "REL-2026.12.01", SelectedOption: "approve_deploy", ConsumedByEntity: "REL-2026.11.01",
+	}
+	if replayed := rel.CheckReadiness(issues, decisions); replayed.Ready {
+		t.Fatalf("expected already-consumed deploy decision to be rejected, got %+v", replayed)
+	}
+
+	decisions["dec_deploy_01"] = delivery.VerifiedDecision{
+		DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "deploy_approve",
+		RefID: "REL-2026.12.01", SelectedOption: "approve_deploy",
+	}
 	md := delivery.RenderReleaseMarkdown(rel, issues, decisions)
 	if !strings.Contains(md, "v1.4.0") || !strings.Contains(md, "ISS-42") || !strings.Contains(md, "배포 준비 완료") {
 		t.Fatalf("unexpected rendered markdown:\n%s", md)

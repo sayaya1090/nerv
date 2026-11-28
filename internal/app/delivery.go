@@ -21,9 +21,10 @@ import (
 )
 
 var (
-	ErrWaiveApprovalRequired = errors.New("waived milestone requires a resolved approve_waive decision_id")
+	ErrWaiveApprovalRequired = errors.New("waived milestone requires a target-bound, unconsumed approve_waive decision_id")
 	ErrCrossZoneIDCollision  = errors.New("entity id already exists in a higher security zone")
-	ErrReleaseFinalized      = errors.New("cannot mutate test milestones of an already released or rolled_back release")
+	ErrReleaseFinalized      = errors.New("cannot mutate or re-deploy an already released or rolled_back release")
+	ErrInvalidReleaseState   = errors.New("invalid release state transition")
 )
 
 // RecordFeedback stores an inbound customer or operational feedback signal in its Zone's global ledger.
@@ -228,8 +229,14 @@ func (s *Service) UpdateReleaseMilestone(
 		if rErr != nil {
 			return delivery.Release{}, "", rErr
 		}
-		if waiveDecisionID == "" || resolved[waiveDecisionID] != "approve_waive" {
-			return delivery.Release{}, "", fmt.Errorf("%w: decision_id=%q", ErrWaiveApprovalRequired, waiveDecisionID)
+		expectedRef := releaseID + ":" + milestoneID
+		vd, exists := resolved[waiveDecisionID]
+		if waiveDecisionID == "" || !exists ||
+			vd.Kind != string(caseflow.KindDeployApprove) ||
+			vd.RefID != expectedRef ||
+			vd.SelectedOption != "approve_waive" ||
+			(vd.ConsumedByEntity != "" && vd.ConsumedByEntity != expectedRef) {
+			return delivery.Release{}, "", fmt.Errorf("%w: decision_id=%q target=%s", ErrWaiveApprovalRequired, waiveDecisionID, expectedRef)
 		}
 	}
 	if strings.TrimSpace(actorID) == "" {
@@ -271,8 +278,77 @@ func (s *Service) UpdateReleaseMilestone(
 	return rel, uri, err
 }
 
-// DeployRelease verifies full CheckReadiness (including resolved deploy_approve decision for production)
-// and emits release.deployed to the global ledger.
+// RequestDeployApproval queues a target-bound `deploy_approve` DecisionItem (`ref_id == releaseID`)
+// required to unlock production deployment for releaseID.
+func (s *Service) RequestDeployApproval(ctx context.Context, caseID, decisionID, releaseID string) error {
+	if !strings.HasPrefix(decisionID, "dec_") {
+		decisionID = "dec_" + decisionID
+	}
+	dec := caseflow.DecisionItem{
+		DecisionID:       decisionID,
+		RefID:            releaseID,
+		CaseID:           caseID,
+		Kind:             caseflow.KindDeployApprove,
+		BlockingCase:     false,
+		Headline:         fmt.Sprintf("릴리즈 %s 운영(production) 배포 승인 요청", releaseID),
+		BlockingImpact:   "승인 전까지 운영 배포 잠금 유지",
+		TriedAndEvidence: []string{fmt.Sprintf("target_release: %s", releaseID)},
+		Options: []caseflow.DecisionOption{
+			{OptionID: "approve_deploy", Label: "(권장) 운영 배포 승인", ExpectedOutcome: "배포 잠금 해제 (단일 릴리즈 1회 유효)", Risk: "운영 트래픽 반영"},
+			{OptionID: "reject_deploy", Label: "배포 보류·거절", ExpectedOutcome: "배포 차단 유지", Risk: "출시 일정 연기"},
+		},
+		ApproveOptions: []string{"approve_deploy"},
+		SystemActions:  []string{"defer", "abort_case"},
+		Recommendation: "approve_deploy",
+	}
+	b, err := json.Marshal(dec)
+	if err != nil {
+		return err
+	}
+	_, err = s.store.AppendCase(ctx, caseID, ledger.Event{
+		Type: ledger.DecisionRequested, CaseID: caseID, Zone: zone.Secure,
+		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: b,
+	})
+	return err
+}
+
+// RequestMilestoneWaive queues a target-bound `deploy_approve` DecisionItem (`ref_id == releaseID:milestoneID`)
+// required before a scheduled test milestone can be marked `waived`.
+func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID, releaseID, milestoneID, reason string) error {
+	if !strings.HasPrefix(decisionID, "dec_") {
+		decisionID = "dec_" + decisionID
+	}
+	targetRef := releaseID + ":" + milestoneID
+	dec := caseflow.DecisionItem{
+		DecisionID:       decisionID,
+		RefID:            targetRef,
+		CaseID:           caseID,
+		Kind:             caseflow.KindDeployApprove,
+		BlockingCase:     false,
+		Headline:         fmt.Sprintf("릴리즈 %s 테스트 관문 %s 면제(waive) 승인 요청", releaseID, milestoneID),
+		BlockingImpact:   "승인 전까지 waived 처리 및 배포 진행 불가",
+		TriedAndEvidence: []string{fmt.Sprintf("target: %s, 사유: %s", targetRef, reason)},
+		Options: []caseflow.DecisionOption{
+			{OptionID: "approve_waive", Label: "해당 마일스톤 1회 면제 승인", ExpectedOutcome: "관문 예외 통과", Risk: "미검증 경로 잔존 위험"},
+			{OptionID: "reject_waive", Label: "면제 거절 (정식 테스트 수행 강제)", ExpectedOutcome: "차단 유지", Risk: "일정 지연"},
+		},
+		ApproveOptions: []string{"approve_waive"},
+		SystemActions:  []string{"defer", "abort_case"},
+		Recommendation: "reject_waive",
+	}
+	b, err := json.Marshal(dec)
+	if err != nil {
+		return err
+	}
+	_, err = s.store.AppendCase(ctx, caseID, ledger.Event{
+		Type: ledger.DecisionRequested, CaseID: caseID, Zone: zone.Secure,
+		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: b,
+	})
+	return err
+}
+
+// DeployRelease verifies state eligibility and full CheckReadiness (including target-bound, unconsumed
+// deploy_approve decision for production) and emits release.deployed to the global ledger.
 func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA string) (delivery.Release, error) {
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
@@ -281,6 +357,9 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 	rel, ok := rels[releaseID]
 	if !ok {
 		return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
+	}
+	if !rel.State.CanDeploy() {
+		return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
 	}
 	issues, err := s.ListIssues(ctx, rel.Zone)
 	if err != nil {
@@ -310,11 +389,13 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 	}); err != nil {
 		return delivery.Release{}, err
 	}
-	_, _ = s.publishReleaseDeliverable(ctx, rel)
+	if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
+		return delivery.Release{}, err
+	}
 	return rel, nil
 }
 
-// RollbackRelease transitions a Release to rolled_back and records release.rolled_back.
+// RollbackRelease transitions an active `released` Release to `rolled_back` and records release.rolled_back.
 func (s *Service) RollbackRelease(ctx context.Context, releaseID, reason string) (delivery.Release, error) {
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
@@ -324,18 +405,26 @@ func (s *Service) RollbackRelease(ctx context.Context, releaseID, reason string)
 	if !ok {
 		return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
 	}
+	if !rel.State.CanRollback() {
+		return delivery.Release{}, fmt.Errorf("%w: cannot rollback release %s in state %s (must be released)", ErrInvalidReleaseState, releaseID, rel.State)
+	}
 	rel.State = delivery.ReleaseRolledBack
 	b, err := json.Marshal(rel)
 	if err != nil {
 		return delivery.Release{}, err
 	}
-	_, err = s.store.AppendGlobal(ctx, rel.Zone, ledger.Event{
+	if _, err := s.store.AppendGlobal(ctx, rel.Zone, ledger.Event{
 		Type:  ledger.ReleaseRolledBack,
 		Zone:  rel.Zone,
 		Actor: ledger.Actor{Kind: "manager", ID: "local"},
 		Data:  b,
-	})
-	return rel, err
+	}); err != nil {
+		return delivery.Release{}, err
+	}
+	if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
+		return delivery.Release{}, err
+	}
+	return rel, nil
 }
 
 // ExportReleaseDeliverable writes the human-readable Markdown deliverable using strictly rel.Zone-visible
@@ -396,13 +485,15 @@ func (s *Service) ListReleases(ctx context.Context, readerZone zone.Zone) (map[s
 	return rels, nil
 }
 
-// AllResolvedDecisions collects decision_id -> selected_option across all Case ledgers for cross-entity gates.
-func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]string, error) {
+// AllResolvedDecisions collects target-bound VerifiedDecisions (including Kind, RefID, CaseID,
+// SelectedOption, and single-use consumption tracking across global release events) so an approval
+// can NEVER be replayed across Releases, Milestones, or wrong DecisionKinds!
+func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery.VerifiedDecision, error) {
 	ids, err := s.store.ListCases(ctx)
 	if err != nil {
 		return nil, err
 	}
-	resolved := make(map[string]string)
+	resolved := make(map[string]delivery.VerifiedDecision)
 	for _, cid := range ids {
 		c, err := s.LoadCase(ctx, cid)
 		if err != nil {
@@ -410,7 +501,53 @@ func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]string, 
 		}
 		for decID, d := range c.Decisions {
 			if d.Resolved && d.SelectedOption != "" {
-				resolved[decID] = d.SelectedOption
+				resolved[decID] = delivery.VerifiedDecision{
+					DecisionID:     decID,
+					CaseID:         cid,
+					Kind:           string(d.Kind),
+					RefID:          d.RefID,
+					SelectedOption: d.SelectedOption,
+				}
+			}
+		}
+	}
+
+	// Scan global ledgers to mark decisions already consumed by deployed/rolled-back releases or waived milestones.
+	for _, z := range []zone.Zone{zone.Open, zone.Secure} {
+		evs, err := s.store.ReadGlobal(ctx, zone.Secure, z, 0)
+		if err != nil {
+			return nil, err
+		}
+		for _, ev := range evs {
+			switch ev.Type {
+			case ledger.ReleaseTestUpdated, ledger.ReleasePlanned:
+				var r delivery.Release
+				if json.Unmarshal(ev.Data, &r) == nil {
+					for _, ms := range r.TestSchedule {
+						if ms.Status == delivery.MilestoneWaived && ms.WaiveDecisionID != "" {
+							if vd, ok := resolved[ms.WaiveDecisionID]; ok && vd.ConsumedByEntity == "" {
+								vd.ConsumedByEntity = r.ReleaseID + ":" + ms.MilestoneID
+								resolved[ms.WaiveDecisionID] = vd
+							}
+						}
+					}
+				}
+			case ledger.ReleaseDeployed:
+				var r delivery.Release
+				if json.Unmarshal(ev.Data, &r) == nil && r.Deployment.DeployDecisionID != "" {
+					if vd, ok := resolved[r.Deployment.DeployDecisionID]; ok {
+						vd.ConsumedByEntity = r.ReleaseID
+						resolved[r.Deployment.DeployDecisionID] = vd
+					}
+				}
+			case ledger.ReleaseRolledBack:
+				var r delivery.Release
+				if json.Unmarshal(ev.Data, &r) == nil && r.Deployment.DeployDecisionID != "" {
+					if vd, ok := resolved[r.Deployment.DeployDecisionID]; ok {
+						vd.ConsumedByEntity = "rolled_back:" + r.ReleaseID
+						resolved[r.Deployment.DeployDecisionID] = vd
+					}
+				}
 			}
 		}
 	}
@@ -476,8 +613,11 @@ func (s *Service) publishReleaseDeliverable(ctx context.Context, rel delivery.Re
 		return "", err
 	}
 	latest, found, err := s.artifacts.Lookup(ctx, rel.Zone, uri)
-	if err == nil && found {
-		return fmt.Sprintf("%s@v%d", uri, latest.Version), nil
+	if err != nil {
+		return "", err
 	}
-	return uri + "@v1", nil
+	if !found {
+		return "", fmt.Errorf("published deliverable %q not found in hub after publish", uri)
+	}
+	return fmt.Sprintf("%s@v%d", uri, latest.Version), nil
 }

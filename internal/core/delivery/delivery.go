@@ -203,6 +203,33 @@ func (rs ReleaseState) CanUpdateMilestones() bool {
 	return rs != ReleaseReleased && rs != ReleaseRolledBack
 }
 
+// CanDeploy reports whether a Release is in a pre-deployment state eligible to transition to released.
+func (rs ReleaseState) CanDeploy() bool {
+	switch rs {
+	case ReleasePlanning, ReleaseCodeFreeze, ReleaseTesting, ReleaseReadyForDeploy:
+		return true
+	default:
+		return false
+	}
+}
+
+// CanRollback reports whether a Release has actually been deployed and can be rolled back.
+func (rs ReleaseState) CanRollback() bool {
+	return rs == ReleaseReleased
+}
+
+// VerifiedDecision carries the authenticated Kind, target entity RefID, CaseID, SelectedOption,
+// and single-use consumption state of a resolved DecisionItem so approvals can never be replayed
+// across different Releases, Milestones, or DecisionKinds!
+type VerifiedDecision struct {
+	DecisionID       string `json:"decision_id"`
+	CaseID           string `json:"case_id"`
+	Kind             string `json:"kind"`
+	RefID            string `json:"ref_id"`
+	SelectedOption   string `json:"selected_option"`
+	ConsumedByEntity string `json:"consumed_by_entity,omitempty"`
+}
+
 // Release coordinates code freeze, test schedules, included Cases/Issues, and deployment sign-off.
 type Release struct {
 	ReleaseID     string          `json:"release_id"`
@@ -251,10 +278,10 @@ func ValidateRelease(r Release) error {
 	return nil
 }
 
-// CheckReadiness evaluates all scheduled test milestones (requiring resolved approve_waive decisions
-// for waived milestones), linked issue verification states, and resolved approve_deploy decision
-// for production deployments.
-func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[string]string) ReadinessReport {
+// CheckReadiness evaluates all scheduled test milestones (requiring target-bound, single-use approve_waive
+// decisions for waived milestones), linked issue verification states, and target-bound, single-use
+// deploy_approve -> approve_deploy decisions for production deployments.
+func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {
 	rep := ReadinessReport{
 		MilestonesTotal: len(r.TestSchedule),
 	}
@@ -264,11 +291,17 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 			continue
 		}
 		if m.Status == MilestoneWaived {
-			if m.WaiveDecisionID != "" && resolvedDecisions[m.WaiveDecisionID] == "approve_waive" {
+			expectedRef := r.ReleaseID + ":" + m.MilestoneID
+			vd, ok := resolvedDecisions[m.WaiveDecisionID]
+			if ok &&
+				vd.Kind == "deploy_approve" &&
+				vd.RefID == expectedRef &&
+				vd.SelectedOption == "approve_waive" &&
+				(vd.ConsumedByEntity == "" || vd.ConsumedByEntity == expectedRef) {
 				rep.MilestonesPassed++
 				continue
 			}
-			rep.Blockers = append(rep.Blockers, fmt.Sprintf("테스트 면제(waived) 미승인: %s (관리자 결정 approve_waive 필요)", m.Title))
+			rep.Blockers = append(rep.Blockers, fmt.Sprintf("테스트 면제(waived) 미승인 또는 대상 불일치: %s (전용 approve_waive 결정 필요)", m.Title))
 			continue
 		}
 		rep.Blockers = append(rep.Blockers, fmt.Sprintf("테스트 일정 미통과: %s (%s, 담당: %s, 예정: %s)",
@@ -287,8 +320,15 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 	}
 	if r.Deployment.Environment == EnvProduction {
 		decID := r.Deployment.DeployDecisionID
-		if decID == "" || resolvedDecisions[decID] != "approve_deploy" {
-			rep.Blockers = append(rep.Blockers, "관리자 운영 배포 결정(deploy_approve → approve_deploy) 미승인")
+		vd, ok := resolvedDecisions[decID]
+		validDeploy := ok &&
+			vd.Kind == "deploy_approve" &&
+			vd.RefID == r.ReleaseID &&
+			(r.Deployment.DeployCaseID == "" || vd.CaseID == r.Deployment.DeployCaseID) &&
+			vd.SelectedOption == "approve_deploy" &&
+			(vd.ConsumedByEntity == "" || (vd.ConsumedByEntity == r.ReleaseID && r.State == ReleaseReleased))
+		if !validDeploy {
+			rep.Blockers = append(rep.Blockers, "관리자 운영 배포 결정(deploy_approve → approve_deploy, 대상 Release 일치 및 미사용) 미승인")
 		}
 	}
 	rep.Ready = len(rep.Blockers) == 0
@@ -296,7 +336,7 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 }
 
 // RenderReleaseMarkdown produces a clean, human-readable Korean Markdown deliverable document.
-func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions map[string]string) string {
+func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) string {
 	readiness := r.CheckReadiness(issues, resolvedDecisions)
 	statusBadge := "승인 대기 / 점검 중"
 	if readiness.Ready {

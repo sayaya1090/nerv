@@ -3,9 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -39,6 +43,8 @@ func run(args []string) int {
 	}
 
 	switch args[0] {
+	case "__netbridge":
+		return cmdInternalNetBridge(args[1:])
 	case "init":
 		return cmdInit(dataDir)
 	case "doctor":
@@ -959,6 +965,66 @@ func splitCSV(s string) []string {
 		}
 	}
 	return out
+}
+
+// cmdInternalNetBridge runs inside `bwrap --unshare-net` on Linux, binding `127.0.0.1:<port>` on the
+// isolated container loopback interface, relaying accepted streams exclusivamente to the bind-mounted
+// host Unix socket (`-unix`), and executing the wrapped child CLI process.
+func cmdInternalNetBridge(args []string) int {
+	fs := flag.NewFlagSet("__netbridge", flag.ContinueOnError)
+	port := fs.String("port", "", "loopback port inside isolated netns")
+	unixSock := fs.String("unix", "", "bind-mounted host egress unix socket")
+	if err := fs.Parse(args); err != nil || *port == "" || *unixSock == "" {
+		return 2
+	}
+	rest := fs.Args()
+	if len(rest) > 0 && rest[0] == "--" {
+		rest = rest[1:]
+	}
+	if len(rest) == 0 {
+		return 2
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:"+*port)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv __netbridge: listen: %v\n", err)
+		return 1
+	}
+	defer ln.Close()
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(tcpConn net.Conn) {
+				defer tcpConn.Close()
+				uConn, err := net.Dial("unix", *unixSock)
+				if err != nil {
+					return
+				}
+				defer uConn.Close()
+				done := make(chan struct{}, 2)
+				go func() { _, _ = io.Copy(uConn, tcpConn); done <- struct{}{} }()
+				go func() { _, _ = io.Copy(tcpConn, uConn); done <- struct{}{} }()
+				<-done
+			}(c)
+		}
+	}()
+
+	cmd := exec.Command(rest[0], rest[1:]...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return exitErr.ExitCode()
+		}
+		return 1
+	}
+	return 0
 }
 
 func printUsage() {

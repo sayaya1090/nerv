@@ -2,6 +2,7 @@ package delegate_test
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
+	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -27,10 +29,14 @@ func TestModelFlagsDefaultSandboxReadDenyAndEgressProxy(t *testing.T) {
 		t.Fatalf("expected --model on claude, got %v err=%v", claudeArgs, err)
 	}
 
-	// 2. StartEndpointEgressProxy forwards ONLY to configured endpoint and injects AuthEnv Bearer token!
+	// 2. StartEndpointEgressProxy rejects unauthenticated local peers (403) and injects AuthEnv Bearer token
+	//    on both TCP loopback AND Unix domain socket when ProxyToken is presented!
 	var gotAuth string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
+		if r.Header.Get("X-Nerv-Proxy-Token") != "" {
+			t.Errorf("proxy leaked internal X-Nerv-Proxy-Token header to upstream")
+		}
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	defer upstream.Close()
@@ -43,45 +49,133 @@ func TestModelFlagsDefaultSandboxReadDenyAndEgressProxy(t *testing.T) {
 		ApprovedForSecure: true,
 		AuthEnv:           "NERV_CORP_TOKEN",
 	}
-	localURL, closeFn, err := delegate.StartEndpointEgressProxy(ep)
+	pxy, err := delegate.StartEndpointEgressProxy(ep)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeFn()
+	defer pxy.Close()
 
-	resp, err := http.Get(localURL + "/v1/models")
+	// 2a. Unauthenticated local process hitting raw host:port without capability path or token MUST get 403 Forbidden!
+	rawHostURL := strings.Split(pxy.LocalTCPURL, "/_nerv_pxy/")[0]
+	unauthResp, err := http.Get(rawHostURL + "/v1/models")
 	if err != nil {
-		t.Fatalf("proxy request failed: %v", err)
+		t.Fatalf("unauthenticated request transport err: %v", err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden on unauthenticated proxy call, got %d", unauthResp.StatusCode)
+	}
+
+	// 2b. Capability URL (or Bearer/X-Nerv-Proxy-Token) -> proxy swaps it for upstream Bearer corp-secret-xyz!
+	resp, err := http.Get(pxy.LocalTCPURL + "/v1/models")
+	if err != nil {
+		t.Fatalf("authenticated proxy request failed: %v", err)
 	}
 	_ = resp.Body.Close()
-	if gotAuth != "Bearer corp-secret-xyz" {
-		t.Fatalf("expected proxy to inject Bearer header, got %q", gotAuth)
+	if resp.StatusCode != http.StatusOK || gotAuth != "Bearer corp-secret-xyz" {
+		t.Fatalf("expected 200 OK and upstream Bearer injection, got status=%d auth=%q", resp.StatusCode, gotAuth)
 	}
 
-	// 3. Default-ON OS sandbox (`DisableOSSandbox: false`) enforces DeniedReadPaths at kernel level on macOS!
+	// 2c. Unix domain socket (used inside Linux bwrap --unshare-net) also works end-to-end!
+	gotAuth = ""
+	unixClient := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+				return net.Dial("unix", pxy.UnixSocket)
+			},
+		},
+	}
+	unixReq, _ := http.NewRequest(http.MethodGet, "http://localhost/v1/models", nil)
+	unixReq.Header.Set("X-Nerv-Proxy-Token", pxy.ProxyToken)
+	unixResp, err := unixClient.Do(unixReq)
+	if err != nil {
+		t.Fatalf("unix socket proxy request failed: %v", err)
+	}
+	_ = unixResp.Body.Close()
+	if unixResp.StatusCode != http.StatusOK || gotAuth != "Bearer corp-secret-xyz" {
+		t.Fatalf("expected 200 OK over unix socket, got status=%d auth=%q", unixResp.StatusCode, gotAuth)
+	}
+
+	// 3. Default-ON OS sandbox (`DisableOSSandbox: false`) on macOS:
+	//    (a) Automatically blocks reading RepoRoot & StateRoot/ledger/secure in open Zone EVEN WHEN DeniedReadPaths is nil!
+	//    (b) Blocks Execute mode from reading/modifying shared os.TempDir() schema files or writing to /private/tmp,
+	//        while allowing writes to its own isolated $TMPDIR!
 	if _, sbErr := exec.LookPath("sandbox-exec"); sbErr == nil {
-		forbiddenSecretDir := t.TempDir()
-		secretFile := filepath.Join(forbiddenSecretDir, "internal.go")
-		_ = os.WriteFile(secretFile, []byte("package secret\n"), 0o600)
+		fakeRepo := t.TempDir()
+		repoSecret := filepath.Join(fakeRepo, "secret.go")
+		_ = os.WriteFile(repoSecret, []byte("package internal\n"), 0o600)
+
+		fakeState := t.TempDir()
+		secLedgerDir := filepath.Join(fakeState, "ledger", "secure")
+		_ = os.MkdirAll(secLedgerDir, 0o700)
+		secLedgerFile := filepath.Join(secLedgerDir, "global.jsonl")
+		_ = os.WriteFile(secLedgerFile, []byte(`{"seq":1}`+"\n"), 0o600)
 
 		binDir := t.TempDir()
-		probeScript := filepath.Join(binDir, "open-reader.sh")
-		script := "#!/bin/sh\nif cat " + secretFile + " >/dev/null 2>&1; then\n  echo LEAKED\n  exit 1\nfi\necho '{\"passed\":true,\"summary\":\"READ_BLOCKED_BY_KERNEL\",\"citations\":[\"https://example.com/a\"]}'\n"
+		probeScript := filepath.Join(binDir, "open-auto-deny.sh")
+		script := "#!/bin/sh\n" +
+			"if cat \"" + repoSecret + "\" >/dev/null 2>&1; then echo LEAKED_REPO; exit 1; fi\n" +
+			"if cat \"" + secLedgerFile + "\" >/dev/null 2>&1; then echo LEAKED_LEDGER; exit 1; fi\n" +
+			"echo '{\"passed\":true,\"summary\":\"AUTO_DENY_OK\",\"citations\":[\"https://example.com/a\"]}'\n"
 		if err := os.WriteFile(probeScript, []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 
+		// Notice DeniedReadPaths is NOT set: RepoRoot & StateRoot auto-confinement does the work!
 		openDel := delegate.NewCLIDelegate(delegate.Config{
-			Harness:         "agy",
-			BinaryOverride:  probeScript,
-			Zone:            zone.Open,
-			DeniedReadPaths: []string{forbiddenSecretDir},
+			Harness:        "agy",
+			BinaryOverride: probeScript,
+			Zone:           zone.Open,
+			RepoRoot:       fakeRepo,
+			StateRoot:      fakeState,
 		})
 		out, err := openDel.Verify(context.Background(), port.VerifyRequest{
-			RunID: "open-read-block", VerifyCellPath: t.TempDir(), Zone: zone.Open, Prompt: "test",
+			RunID: "open-auto-deny", VerifyCellPath: t.TempDir(), Zone: zone.Open, Prompt: "test",
 		})
-		if err != nil || out.Verdict == nil || !strings.Contains(out.Verdict.Summary, "READ_BLOCKED_BY_KERNEL") {
-			t.Fatalf("expected default-ON OS sandbox to block reading DeniedReadPaths, got out=%+v err=%v", out, err)
+		if err != nil || out.Verdict == nil || !strings.Contains(out.Verdict.Summary, "AUTO_DENY_OK") {
+			t.Fatalf("expected auto-populated open-zone read confinement to block repo & secure ledger, got out=%+v err=%v", out, err)
+		}
+
+		// 3b. Execute mode cannot tamper with or read verdict.schema.json inside NervRuntimeTempRoot(), nor write to /private/tmp!
+		rtRoot, err := delegate.NervRuntimeTempRoot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		protectedSchemaDir, err := os.MkdirTemp(rtRoot, "schemas-test-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(protectedSchemaDir)
+		protectedSchema := filepath.Join(protectedSchemaDir, "verdict.schema.json")
+		if err := os.WriteFile(protectedSchema, []byte(`{"strict":true}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		execProbe := filepath.Join(binDir, "exec-tmp-isolation.sh")
+		execScript := "#!/bin/sh\n" +
+			"if echo '{\"strict\":false}' > \"" + protectedSchema + "\" 2>/dev/null; then echo TAMPERED_SCHEMA; exit 1; fi\n" +
+			"if cat \"" + protectedSchema + "\" >/dev/null 2>&1; then echo READ_SCHEMA; exit 1; fi\n" +
+			"if echo bad > /private/tmp/nerv-shared-escape-$$.txt 2>/dev/null; then rm -f /private/tmp/nerv-shared-escape-$$.txt; echo WROTE_SHARED_TMP; exit 1; fi\n" +
+			"echo ok > \"$TMPDIR/private_scratch.txt\" || exit 1\n" +
+			"echo ISOLATED_TMP_OK\n"
+		if err := os.WriteFile(execProbe, []byte(execScript), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		secDel := delegate.NewCLIDelegate(delegate.Config{
+			Harness:        "codex",
+			BinaryOverride: execProbe,
+			Zone:           zone.Secure,
+			StateRoot:      fakeState,
+		})
+		execOut, err := secDel.Execute(context.Background(), port.ExecuteRequest{
+			RunID:    "exec-tmp-check",
+			CellPath: t.TempDir(),
+			Zone:     zone.Secure,
+			Task:     pact.Task{TaskID: "t1", Budget: pact.Budget{MaxMinutes: 2}},
+		})
+		if err != nil || !strings.Contains(execOut.Text, "ISOLATED_TMP_OK") {
+			t.Fatalf("expected Execute to protect shared schema/tmp while allowing private $TMPDIR, got out=%+v err=%v", execOut, err)
 		}
 	}
 }

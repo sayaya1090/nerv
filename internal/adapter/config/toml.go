@@ -146,7 +146,8 @@ func (c *Config) AllEndpoints() []zone.EndpointProfile {
 }
 
 func stripTOMLComment(s string) string {
-	inQuotes := false
+	inDouble := false
+	inSingle := false
 	escaped := false
 	for i := 0; i < len(s); i++ {
 		ch := s[i]
@@ -154,15 +155,19 @@ func stripTOMLComment(s string) string {
 			escaped = false
 			continue
 		}
-		if ch == '\\' && inQuotes {
+		if ch == '\\' && inDouble {
 			escaped = true
 			continue
 		}
-		if ch == '"' {
-			inQuotes = !inQuotes
+		if ch == '"' && !inSingle {
+			inDouble = !inDouble
 			continue
 		}
-		if ch == '#' && !inQuotes {
+		if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+			continue
+		}
+		if ch == '#' && !inDouble && !inSingle {
 			return s[:i]
 		}
 	}
@@ -172,6 +177,9 @@ func stripTOMLComment(s string) string {
 func unquoteString(s string) (string, error) {
 	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
 		return strconv.Unquote(s)
+	}
+	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
+		return s[1 : len(s)-1], nil
 	}
 	return "", fmt.Errorf("expected quoted string, got %q", s)
 }

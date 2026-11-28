@@ -267,6 +267,7 @@ func (s *Service) RequestPactRatification(ctx context.Context, p pact.Pact, deci
 			{OptionID: "approve_pact", Label: "(권장) 헌장 비준 및 실행 승인", ExpectedOutcome: "내리막 격리 실행 시작", Risk: p.OutcomeForecast.Rollback},
 			{OptionID: "reject_pact", Label: "헌장 반려 (범위·제약 재수정)", ExpectedOutcome: "오르막 조사 복귀", Risk: "실행 지연"},
 		},
+		ApproveOptions: []string{"approve_pact"},
 		SystemActions:  []string{"defer", "abort_case"},
 		Recommendation: "approve_pact",
 	}
@@ -282,7 +283,7 @@ func (s *Service) RequestPactRatification(ctx context.Context, p pact.Pact, deci
 }
 
 // RatifyPactWithDecision verifies that decisionID is a resolved pact_ratify DecisionItem in the Case ledger
-// before recording pact.ratified!
+// whose SelectedOption is in the explicit ApproveOptions allow-list before recording pact.ratified!
 func (s *Service) RatifyPactWithDecision(ctx context.Context, p pact.Pact, approvedBy, decisionID string) (string, error) {
 	if !strings.HasPrefix(decisionID, "dec_") {
 		return "", fmt.Errorf("%w: invalid decision_id %q", ErrRatifyDecisionRequired, decisionID)
@@ -292,8 +293,12 @@ func (s *Service) RatifyPactWithDecision(ctx context.Context, p pact.Pact, appro
 		return "", err
 	}
 	dec, ok := c.Decisions[decisionID]
-	if !ok || dec.Kind != caseflow.KindPactRatify || !dec.Resolved || dec.SelectedOption == "" || dec.SelectedOption == "abort_case" || strings.HasPrefix(dec.SelectedOption, "reject") {
-		return "", fmt.Errorf("%w: decision %q is not a resolved pact_ratify approval", ErrRatifyDecisionRequired, decisionID)
+	allowed := dec.ApproveOptions
+	if len(allowed) == 0 {
+		allowed = []string{"approve_pact"}
+	}
+	if !ok || dec.Kind != caseflow.KindPactRatify || !dec.Resolved || !slices.Contains(allowed, dec.SelectedOption) {
+		return "", fmt.Errorf("%w: decision %q is not an approved pact_ratify decision", ErrRatifyDecisionRequired, decisionID)
 	}
 	return s.recordRatifiedPact(ctx, p, approvedBy, decisionID)
 }
@@ -431,8 +436,13 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		}
 	}
 
-	// Prepare temporary read-only JSON schema files outside Cells for Consult & Verify schema-enforced calls.
-	schemaDir, err := os.MkdirTemp("", "nerv-schemas-*")
+	// Prepare temporary read-only JSON schema files inside isolated nerv-runtime-<uid> vault outside Cells
+	// so Execute runs cannot read or tamper with verification schemas!
+	rtRoot := filepath.Join(os.TempDir(), fmt.Sprintf("nerv-runtime-%d", os.Getuid()))
+	if err := os.MkdirAll(rtRoot, 0o700); err != nil {
+		return ExecuteSummary{}, err
+	}
+	schemaDir, err := os.MkdirTemp(rtRoot, "schemas-*")
 	if err != nil {
 		return ExecuteSummary{}, err
 	}

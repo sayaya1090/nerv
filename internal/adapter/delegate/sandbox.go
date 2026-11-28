@@ -1,6 +1,9 @@
 package delegate
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
@@ -15,31 +18,54 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
+// NervRuntimeTempRoot returns a dedicated 0700 directory isolating all per-run HOME, TMPDIR,
+// and coordinator JSON schema files away from normal directories so Seatbelt/bwrap can deny
+// reading sibling runs' directories and schemas without breaking getcwd() on Workdir parents.
+func NervRuntimeTempRoot() (string, error) {
+	dir := filepath.Join(os.TempDir(), fmt.Sprintf("nerv-runtime-%d", os.Getuid()))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	_ = os.Chmod(dir, 0o700)
+	return dir, nil
+}
+
 var baseSafeEnvKeys = map[string]bool{
 	"PATH":    true,
 	"USER":    true,
 	"LOGNAME": true,
 	"SHELL":   true,
-	"TMPDIR":  true,
 	"LANG":    true,
 	"LC_ALL":  true,
 	"TERM":    true,
 }
 
+// EgressProxyHandle describes an active per-run authenticated loopback & Unix-socket reverse proxy.
+type EgressProxyHandle struct {
+	LocalTCPURL string // e.g. "http://127.0.0.1:54321"
+	UnixSocket  string // e.g. "/var/.../nerv-proxy-xxx/egress.sock" (used inside Linux bwrap --unshare-net)
+	ProxyToken  string // 256-bit per-run capability token required on every request
+	Close       func()
+}
+
 // BuildSanitizedEnv constructs a clean environment slice for child Delegate processes:
 //   - Strips ALL ambient host secret keys (*_KEY, *_TOKEN, *_SECRET, AWS_*, GITHUB_*, OPENAI_*, etc.).
-//   - Sets an isolated per-run HOME (`sandboxHome`) so CLI state files never touch real ~/.ssh or ~/.claude.
+//   - Sets isolated per-run HOME (`sandboxHome`) and isolated per-run TMPDIR (`sandboxTmp`) so CLI state/temp
+//     files never touch real ~, /tmp, or sibling runs' schemas/homes.
 //   - Injects NERV_ENDPOINT_URL (pointed at the local egress proxy when active).
-//   - Only if ep.AuthEnv is explicitly authorized on the EndpointProfile AND no proxy is used, forwards that single token.
+//   - When proxyToken is set (secure zone), injects ONLY the disposable per-run proxyToken as the CLI's
+//     API key env vars so the child authenticates to the local proxy without ever seeing corporate AuthEnv!
 func BuildSanitizedEnv(
 	parentEnv []string,
 	sandboxHome string,
+	sandboxTmp string,
 	z zone.Zone,
 	ep zone.EndpointProfile,
 	effectiveEndpointURL string,
+	proxyToken string,
 	extraPassPrefixes []string,
 ) []string {
-	out := make([]string, 0, 16)
+	out := make([]string, 0, 20)
 	var explicitAuthKV string
 	for _, kv := range parentEnv {
 		k, _, ok := strings.Cut(kv, "=")
@@ -50,7 +76,7 @@ func BuildSanitizedEnv(
 			explicitAuthKV = kv
 		}
 		upper := strings.ToUpper(k)
-		if isSecretEnvName(upper) {
+		if isSecretEnvName(upper) || upper == "TMPDIR" || upper == "HOME" {
 			continue
 		}
 		if baseSafeEnvKeys[k] || hasAnyPrefix(k, extraPassPrefixes) {
@@ -60,6 +86,9 @@ func BuildSanitizedEnv(
 	if sandboxHome != "" {
 		out = append(out, "HOME="+sandboxHome)
 	}
+	if sandboxTmp != "" {
+		out = append(out, "TMPDIR="+sandboxTmp)
+	}
 	if z != "" {
 		out = append(out, "NERV_ZONE="+string(z))
 	}
@@ -68,8 +97,10 @@ func BuildSanitizedEnv(
 	} else if ep.BaseURL != "" {
 		out = append(out, "NERV_ENDPOINT_URL="+ep.BaseURL)
 	}
-	// When running in open zone with an explicit operator-configured AuthEnv (not proxied), forward that single variable.
-	if z == zone.Open && explicitAuthKV != "" {
+	if proxyToken != "" {
+		out = append(out, "NERV_PROXY_TOKEN="+proxyToken)
+	} else if z == zone.Open && explicitAuthKV != "" {
+		// In open zone (no secure proxy), forward ONLY the single operator-declared AuthEnv variable.
 		out = append(out, explicitAuthKV)
 	}
 	return out
@@ -98,56 +129,142 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 	return false
 }
 
-// StartEndpointEgressProxy launches an ephemeral loopback HTTP reverse proxy (`127.0.0.1:0`) that
-// forwards requests EXCLUSIVELY to ep.BaseURL (injecting Bearer credentials from ep.AuthEnv outside
-// the sandboxed child process). This allows the OS kernel sandbox (`sandbox-exec`) in zone.Secure
-// to block ALL internet outbound traffic except `127.0.0.1:<proxyPort>` even for remote VPC endpoints!
-func StartEndpointEgressProxy(ep zone.EndpointProfile) (localURL string, closeFn func(), err error) {
-	if strings.TrimSpace(ep.BaseURL) == "" || (isLoopbackEndpoint(ep.BaseURL) && strings.TrimSpace(ep.AuthEnv) == "") {
-		return ep.BaseURL, func() {}, nil
+// StartEndpointEgressProxy launches an ephemeral authenticated HTTP reverse proxy on BOTH `127.0.0.1:0`
+// AND a dedicated `0700` Unix domain socket (`egress.sock`).
+//   - Every request MUST present `Authorization: Bearer <ProxyToken>` or `X-Nerv-Proxy-Token: <ProxyToken>`,
+//     blocking unauthenticated local processes (such as open-zone agents) with 403 Forbidden.
+//   - The proxy strips ProxyToken and injects the real `ep.AuthEnv` Bearer credential outside the sandbox.
+//   - On Linux, `egress.sock` is bind-mounted into `bwrap --unshare-net` so secure-zone processes have
+//     ZERO host network access while still reaching their authorized EndpointProfile!
+func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error) {
+	if strings.TrimSpace(ep.BaseURL) == "" {
+		return EgressProxyHandle{Close: func() {}}, nil
 	}
 	target, err := url.Parse(ep.BaseURL)
 	if err != nil || target.Scheme == "" || target.Host == "" {
-		return "", nil, fmt.Errorf("invalid endpoint base_url %q", ep.BaseURL)
+		return EgressProxyHandle{}, fmt.Errorf("invalid endpoint base_url %q", ep.BaseURL)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+
+	rawTok := make([]byte, 32)
+	if _, err := rand.Read(rawTok); err != nil {
+		return EgressProxyHandle{}, err
+	}
+	proxyToken := hex.EncodeToString(rawTok)
+
+	tcpLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return "", nil, err
+		return EgressProxyHandle{}, err
 	}
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	origDirector := proxy.Director
-	authToken := ""
+	sockDir, err := os.MkdirTemp("", "nerv-pxy-*")
+	if err != nil {
+		_ = tcpLn.Close()
+		return EgressProxyHandle{}, err
+	}
+	_ = os.Chmod(sockDir, 0o700)
+	sockPath := filepath.Join(sockDir, "egress.sock")
+	unixLn, err := net.Listen("unix", sockPath)
+	if err != nil {
+		_ = tcpLn.Close()
+		_ = os.RemoveAll(sockDir)
+		return EgressProxyHandle{}, err
+	}
+	_ = os.Chmod(sockPath, 0o600)
+
+	rp := httputil.NewSingleHostReverseProxy(target)
+	origDirector := rp.Director
+	upstreamAuth := ""
 	if ep.AuthEnv != "" {
-		authToken = os.Getenv(ep.AuthEnv)
+		upstreamAuth = os.Getenv(ep.AuthEnv)
 	}
-	proxy.Director = func(req *http.Request) {
+	capabilityPrefix := "/_nerv_pxy/" + proxyToken
+	rp.Director = func(req *http.Request) {
+		if trimmed, ok := strings.CutPrefix(req.URL.Path, capabilityPrefix); ok {
+			if trimmed == "" {
+				req.URL.Path = "/"
+			} else {
+				req.URL.Path = trimmed
+			}
+		}
 		origDirector(req)
 		req.Host = target.Host
-		if authToken != "" && req.Header.Get("Authorization") == "" {
-			req.Header.Set("Authorization", "Bearer "+authToken)
+		req.Header.Del("X-Nerv-Proxy-Token")
+		if upstreamAuth != "" {
+			req.Header.Set("Authorization", "Bearer "+upstreamAuth)
+		} else {
+			req.Header.Del("Authorization")
 		}
 	}
-	srv := &http.Server{Handler: proxy}
-	go func() { _ = srv.Serve(ln) }()
-	return "http://" + ln.Addr().String(), func() { _ = srv.Close() }, nil
+
+	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !verifyProxyToken(r, proxyToken, capabilityPrefix) {
+			http.Error(w, "forbidden: invalid or missing nerv egress proxy token", http.StatusForbidden)
+			return
+		}
+		rp.ServeHTTP(w, r)
+	})
+
+	srv := &http.Server{Handler: guarded}
+	go func() { _ = srv.Serve(tcpLn) }()
+	go func() { _ = srv.Serve(unixLn) }()
+
+	closeFn := func() {
+		_ = srv.Close()
+		_ = tcpLn.Close()
+		_ = unixLn.Close()
+		_ = os.RemoveAll(sockDir)
+	}
+	return EgressProxyHandle{
+		LocalTCPURL: "http://" + tcpLn.Addr().String() + capabilityPrefix,
+		UnixSocket:  sockPath,
+		ProxyToken:  proxyToken,
+		Close:       closeFn,
+	}, nil
+}
+
+func verifyProxyToken(r *http.Request, expected, capabilityPrefix string) bool {
+	if strings.HasPrefix(r.URL.Path, capabilityPrefix+"/") || r.URL.Path == capabilityPrefix {
+		return true
+	}
+	cand := strings.TrimSpace(r.Header.Get("X-Nerv-Proxy-Token"))
+	if cand == "" {
+		if b, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+			cand = strings.TrimSpace(b)
+		}
+	}
+	if len(cand) != len(expected) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(cand), []byte(expected)) == 1
 }
 
 // SandboxSpec describes filesystem read/write and network rules for WrapWithOSSandbox.
 type SandboxSpec struct {
-	Workdir         string
-	SandboxHome     string
-	ReadOnlyWorkdir bool
-	Zone            zone.Zone
-	AllowedLocalURL string   // e.g. "http://127.0.0.1:54321" or "http://127.0.0.1:11434"
-	DeniedReadPaths []string // e.g. host ~/.ssh, internal repoRoot (when open), secure ledgers (when open)
+	Workdir          string
+	SandboxHome      string
+	SandboxTmp       string   // dedicated per-run TMPDIR (replaces shared /tmp write access!)
+	AllowedReadFiles []string // explicit read-only files outside Workdir (e.g. consult/verify JSON schema)
+	ReadOnlyWorkdir  bool
+	Zone             zone.Zone
+	AllowedLocalURL  string   // e.g. "http://127.0.0.1:54321"
+	ProxyUnixSocket  string   // Unix socket path bridged inside Linux bwrap --unshare-net
+	DeniedReadPaths  []string // sensitive directories blocked at OS kernel level
 }
 
 // WrapWithOSSandbox wraps binPath and argv in an OS-level process sandbox (`sandbox-exec` on macOS,
-// `bwrap` on Linux) enforcing read/write path confinement and secure-zone network egress isolation.
+// `bwrap` on Linux) enforcing read/write path confinement, per-run TMPDIR isolation, and unconditional
+// secure-zone network egress isolation on both macOS and Linux.
 func WrapWithOSSandbox(binPath string, argv []string, spec SandboxSpec) (string, []string, error) {
 	realWork := evalOrAbs(spec.Workdir)
 	realHome := evalOrAbs(spec.SandboxHome)
-	realTmp := evalOrAbs(os.TempDir())
+	realRunTmp := evalOrAbs(spec.SandboxTmp)
+	realSysTmp := evalOrAbs(os.TempDir())
+
+	var realAllowedFiles []string
+	for _, af := range spec.AllowedReadFiles {
+		if strings.TrimSpace(af) != "" {
+			realAllowedFiles = append(realAllowedFiles, evalOrAbs(af))
+		}
+	}
 
 	var realDenied []string
 	if hostHome, err := os.UserHomeDir(); err == nil && hostHome != "" {
@@ -170,7 +287,7 @@ func WrapWithOSSandbox(binPath string, argv []string, spec SandboxSpec) (string,
 		if err != nil {
 			return "", nil, fmt.Errorf("darwin OS sandbox unavailable: %w", err)
 		}
-		profile := buildDarwinSeatbeltProfile(realWork, realHome, realTmp, realDenied, spec)
+		profile := buildDarwinSeatbeltProfile(realWork, realHome, realRunTmp, realSysTmp, realAllowedFiles, realDenied, spec)
 		wrapped := make([]string, 0, len(argv)+3)
 		wrapped = append(wrapped, "-p", profile, binPath)
 		wrapped = append(wrapped, argv...)
@@ -181,73 +298,206 @@ func WrapWithOSSandbox(binPath string, argv []string, spec SandboxSpec) (string,
 		if err != nil {
 			return "", nil, fmt.Errorf("linux bwrap sandbox unavailable: %w", err)
 		}
-		wrapped := []string{"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"}
-		for _, dp := range realDenied {
-			if info, stErr := os.Stat(dp); stErr == nil && info.IsDir() {
-				wrapped = append(wrapped, "--tmpfs", dp)
-			}
-		}
-		if realHome != "" {
-			wrapped = append(wrapped, "--bind", realHome, realHome)
-		}
-		if !spec.ReadOnlyWorkdir {
-			wrapped = append(wrapped, "--bind", realWork, realWork)
-		}
-		// Only unshare network when completely offline; loopback proxy / local Ollama uses host loopback.
-		if spec.Zone == zone.Secure && strings.TrimSpace(spec.AllowedLocalURL) == "" {
-			wrapped = append(wrapped, "--unshare-net")
-		}
-		wrapped = append(wrapped, "--", binPath)
-		wrapped = append(wrapped, argv...)
-		return bwrapBin, wrapped, nil
+		return buildLinuxBwrapCommand(bwrapBin, binPath, argv, realWork, realHome, realRunTmp, realAllowedFiles, realDenied, spec)
 
 	default:
 		return "", nil, fmt.Errorf("OS sandbox unsupported on GOOS=%s", runtime.GOOS)
 	}
 }
 
-func buildDarwinSeatbeltProfile(realWork, realHome, realTmp string, deniedReads []string, spec SandboxSpec) string {
+func buildLinuxBwrapCommand(
+	bwrapBin, binPath string,
+	argv []string,
+	realWork, realHome, realRunTmp string,
+	realAllowedFiles, realDenied []string,
+	spec SandboxSpec,
+) (string, []string, error) {
+	// Mount an empty private tmpfs over /tmp (and realSysTmp if distinct) so shared temp dirs,
+	// verdict schemas, and sibling agent homes are completely invisible inside the container!
+	wrapped := []string{"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"}
+	sysTmp := evalOrAbs(os.TempDir())
+	if sysTmp != "" && sysTmp != "/tmp" {
+		wrapped = append(wrapped, "--tmpfs", sysTmp)
+	}
+	for _, dp := range realDenied {
+		if dp == "" || dp == realWork || dp == realHome || dp == realRunTmp {
+			continue
+		}
+		if info, stErr := os.Stat(dp); stErr == nil && info.IsDir() {
+			wrapped = append(wrapped, "--tmpfs", dp)
+		}
+	}
+	if realHome != "" {
+		wrapped = append(wrapped, "--bind", realHome, realHome)
+	}
+	if realRunTmp != "" {
+		wrapped = append(wrapped, "--bind", realRunTmp, realRunTmp)
+	}
+	if spec.ReadOnlyWorkdir {
+		wrapped = append(wrapped, "--ro-bind", realWork, realWork)
+	} else {
+		wrapped = append(wrapped, "--bind", realWork, realWork)
+	}
+	for _, rf := range realAllowedFiles {
+		if _, stErr := os.Stat(rf); stErr == nil {
+			wrapped = append(wrapped, "--ro-bind", rf, rf)
+		}
+	}
+
+	// SECURITY INVARIANT (Critical #1): Linux secure-zone ALWAYS isolates network namespace (--unshare-net)!
+	// When an authorized endpoint is configured, ONLY its Unix domain socket is bind-mounted into the isolated
+	// network namespace and bridged onto 127.0.0.1:<port> inside the namespace.
+	if spec.Zone == zone.Secure {
+		wrapped = append(wrapped, "--unshare-net")
+		port := extractLoopbackPort(spec.AllowedLocalURL)
+		if port != "" && spec.ProxyUnixSocket != "" {
+			realSock := evalOrAbs(spec.ProxyUnixSocket)
+			sockDir := filepath.Dir(realSock)
+			wrapped = append(wrapped, "--bind", sockDir, sockDir)
+			relayBin, relayArgs, err := buildInNamespaceUnixRelay(port, realSock, binPath, argv)
+			if err != nil {
+				return "", nil, err
+			}
+			wrapped = append(wrapped, "--", relayBin)
+			wrapped = append(wrapped, relayArgs...)
+			return bwrapBin, wrapped, nil
+		}
+	}
+
+	wrapped = append(wrapped, "--", binPath)
+	wrapped = append(wrapped, argv...)
+	return bwrapBin, wrapped, nil
+}
+
+// buildInNamespaceUnixRelay constructs the command run INSIDE `bwrap --unshare-net` that binds
+// `127.0.0.1:<port>` on the isolated container loopback interface, forwards accepted streams to
+// `unixSock` (the host EgressProxyHandle), and executes `binPath argv...`.
+func buildInNamespaceUnixRelay(port, unixSock, binPath string, argv []string) (string, []string, error) {
+	if selfExe, err := os.Executable(); err == nil && strings.HasSuffix(filepath.Base(selfExe), "nerv") {
+		args := []string{"__netbridge", "-port", port, "-unix", unixSock, "--", binPath}
+		args = append(args, argv...)
+		return selfExe, args, nil
+	}
+	if pyBin, err := exec.LookPath("python3"); err == nil {
+		const pyRelay = `import os, socket, sys, threading, subprocess
+port, usock = int(sys.argv[1]), sys.argv[2]
+cmd = sys.argv[3:]
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", port))
+srv.listen(32)
+def pipe(a, b):
+    try:
+        while True:
+            d = a.recv(16384)
+            if not d: break
+            b.sendall(d)
+    except Exception: pass
+    finally:
+        try: a.close()
+        except Exception: pass
+        try: b.close()
+        except Exception: pass
+def accept_loop():
+    while True:
+        try: c, _ = srv.accept()
+        except Exception: break
+        u = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        u.connect(usock)
+        threading.Thread(target=pipe, args=(c, u), daemon=True).start()
+        threading.Thread(target=pipe, args=(u, c), daemon=True).start()
+threading.Thread(target=accept_loop, daemon=True).start()
+sys.exit(subprocess.call(cmd))`
+		args := []string{"-c", pyRelay, port, unixSock, binPath}
+		args = append(args, argv...)
+		return pyBin, args, nil
+	}
+	if socatBin, err := exec.LookPath("socat"); err == nil {
+		shBin, shErr := exec.LookPath("sh")
+		if shErr == nil {
+			script := fmt.Sprintf(`"%s" TCP-LISTEN:%s,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:"%s" & exec "$@"`, socatBin, port, unixSock)
+			args := []string{"-c", script, "sh", binPath}
+			args = append(args, argv...)
+			return shBin, args, nil
+		}
+	}
+	return "", nil, fmt.Errorf("linux secure sandbox requires nerv binary, python3, or socat for --unshare-net unix-socket relay")
+}
+
+func buildDarwinSeatbeltProfile(
+	realWork, realHome, realRunTmp, _ string,
+	allowedReadFiles, deniedReads []string,
+	spec SandboxSpec,
+) string {
 	var b strings.Builder
 	b.WriteString("(version 1)\n")
 	b.WriteString("(allow default)\n")
 
-	// 1. Kernel-enforced Read Confinement: block host credential dirs (~/.ssh, ~/.aws, ...) AND
-	//    any zone-forbidden paths (e.g. internal repository & secure ledgers when running in open Zone!).
+	// 1. Isolate NERV's coordinator runtime root (`nerv-runtime-<uid>`, holding all schemas and sibling runs'
+	//    HOME/TMPDIR) from reading, then re-allow ONLY this run's own HOME, TMPDIR, and explicit schema files!
+	if rtRoot, err := NervRuntimeTempRoot(); err == nil {
+		realRTRoot := evalOrAbs(rtRoot)
+		fmt.Fprintf(&b, "(deny file-read* (subpath %q))\n", realRTRoot)
+		fmt.Fprintf(&b, "(allow file-read-metadata (literal %q))\n", realRTRoot)
+	}
+	if realWork != "" {
+		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", realWork)
+	}
+	if realHome != "" {
+		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", realHome)
+	}
+	if realRunTmp != "" {
+		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", realRunTmp)
+	}
+	for _, rf := range allowedReadFiles {
+		if rf != "" {
+			fmt.Fprintf(&b, "(allow file-read-metadata (literal %q))\n", filepath.Dir(rf))
+			fmt.Fprintf(&b, "(allow file-read* (literal %q))\n", rf)
+		}
+	}
+
+	// 2. Kernel-enforced Read Confinement: block host credential dirs (~/.ssh, ~/.aws, ...) AND
+	//    all zone-forbidden paths (internal repository, secure ledgers, nerv.toml) AFTER tmp rules so deny wins!
 	for _, dp := range deniedReads {
-		if dp != "" && dp != realWork && dp != realHome {
+		if dp == "" || dp == realWork || dp == realHome || dp == realRunTmp {
+			continue
+		}
+		if info, err := os.Stat(dp); err == nil && !info.IsDir() {
+			fmt.Fprintf(&b, "(deny file-read* (literal %q))\n", dp)
+		} else {
 			fmt.Fprintf(&b, "(deny file-read* (subpath %q))\n", dp)
 		}
 	}
 
-	// 2. Kernel-enforced Write Confinement:
-	//    - Consult/Verify: Workdir is strictly read-only; CLI scratch state writes go ONLY to isolated realHome or /dev/null.
-	//    - Execute: writes allowed ONLY inside realWork (Cell), isolated realHome, and temp dirs.
+	// 3. Kernel-enforced Write Confinement:
+	//    NEVER allow writes to global /tmp or os.TempDir()!
+	//    Writes are restricted strictly to /dev/null, this run's isolated HOME, this run's isolated TMPDIR,
+	//    and (for Execute only) realWork!
 	b.WriteString("(deny file-write*)\n")
 	b.WriteString("(allow file-write* (literal \"/dev/null\"))\n")
 	if realHome != "" {
 		fmt.Fprintf(&b, "(allow file-write* (subpath %q))\n", realHome)
 	}
-	if !spec.ReadOnlyWorkdir {
+	if realRunTmp != "" {
+		fmt.Fprintf(&b, "(allow file-write* (subpath %q))\n", realRunTmp)
+	}
+	if !spec.ReadOnlyWorkdir && realWork != "" {
 		fmt.Fprintf(&b, "(allow file-write* (subpath %q))\n", realWork)
-		if realTmp != "" {
-			fmt.Fprintf(&b, "(allow file-write* (subpath %q))\n", realTmp)
-		}
-		b.WriteString("(allow file-write* (subpath \"/private/tmp\"))\n")
 	}
 
-	// 3. Kernel-enforced Network Egress Confinement for ALL secure-zone runs!
-	//    Remote VPC/corporate endpoints are fronted by StartEndpointEgressProxy on 127.0.0.1:<port>,
-	//    so the sandboxed child process can ONLY talk to localhost:<port> and NEVER arbitrary internet hosts!
+	// 4. Kernel-enforced Network Egress Confinement for ALL secure-zone runs!
 	if spec.Zone == zone.Secure {
 		b.WriteString("(deny network-outbound)\n")
-		b.WriteString("(allow network-unix)\n")
+		b.WriteString("(allow network-outbound (remote unix-socket))\n")
 		if port := extractLoopbackPort(spec.AllowedLocalURL); port != "" {
 			fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", port)
-		} else if spec.AllowedLocalURL != "" {
-			b.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
 		}
 	}
 	return b.String()
+}
+
+func isParentOrEqual(a, b string) bool {
+	return a == b
 }
 
 func extractLoopbackPort(raw string) string {
@@ -256,15 +506,6 @@ func extractLoopbackPort(raw string) string {
 		return ""
 	}
 	return u.Port()
-}
-
-func isLoopbackEndpoint(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	h := u.Hostname()
-	return h == "127.0.0.1" || h == "localhost" || h == "::1"
 }
 
 func evalOrAbs(p string) string {

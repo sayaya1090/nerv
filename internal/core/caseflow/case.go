@@ -93,6 +93,7 @@ type DecisionItem struct {
 	BlockingImpact   string           `json:"blocking_impact"`
 	TriedAndEvidence []string         `json:"tried_and_evidence"`
 	Options          []DecisionOption `json:"options"`
+	ApproveOptions   []string         `json:"approve_options,omitempty"`
 	SystemActions    []string         `json:"system_actions"`
 	Recommendation   string           `json:"recommendation"`
 	Resolved         bool             `json:"resolved"`
