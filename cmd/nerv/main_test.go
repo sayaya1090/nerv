@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -307,7 +309,7 @@ binary = "` + mockClaude + `"
 			t.Fatalf("release test %s failed: %s", ms, errStr)
 		}
 	}
-	if code, _, errStr := captureRun(t, dataDir, "release", "request-deploy", "-id", "REL-E2E", "-case", "CASE-E2E", "-decision", "dec_dep_e2e"); code != 0 {
+	if code, _, errStr := captureRun(t, dataDir, "release", "request-deploy", "-id", "REL-E2E", "-case", "CASE-E2E", "-sha", "cafebabe", "-decision", "dec_dep_e2e"); code != 0 {
 		t.Fatalf("release request-deploy failed: %s", errStr)
 	}
 	code, inspOut, errStr := captureRun(t, dataDir, "decide", "inspect", "-case", "CASE-E2E", "-id", "dec_dep_e2e")
@@ -323,6 +325,10 @@ binary = "` + mockClaude + `"
 	}
 	if code, _, errStr := captureRun(t, dataDir, "decide", "-case", "CASE-E2E", "-id", "dec_dep_e2e", "-pick", "approve_deploy", "-evidence-token", depTok); code != 0 {
 		t.Fatalf("decide approve_deploy failed: %s", errStr)
+	}
+	// Attempting to deploy a swapped candidate SHA after approval MUST fail!
+	if code, _, _ := captureRun(t, dataDir, "release", "deploy", "-id", "REL-E2E", "-sha", "swapped_sha"); code == 0 {
+		t.Fatal("expected release deploy with unapproved candidate SHA to fail")
 	}
 	if code, out, errStr = captureRun(t, dataDir, "release", "deploy", "-id", "REL-E2E", "-sha", "cafebabe"); code != 0 || !strings.Contains(out, string(delivery.ReleaseReleased)) {
 		t.Fatalf("release deploy failed: code=%d out=%q stderr=%q", code, out, errStr)
@@ -343,4 +349,40 @@ binary = "` + mockClaude + `"
 		t.Fatalf("expected CASE-E2E closed in ledger (last state check via events=%d)", len(evs))
 	}
 	_ = caseflow.Closed
+
+	// 5. CLI External Connector (`nerv sync list` / `nerv sync pull` / `nerv sync push`) E2E:
+	ghMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/orders/issues":
+			_, _ = w.Write([]byte(`[{"number":12,"title":"CLI synced issue","state":"open","user":{"login":"ext"},"labels":[{"name":"bug"}]}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/orders/pulls":
+			_, _ = w.Write([]byte(`[{"number":15,"title":"Fix #12","body":"Closes #12","state":"open","merged":false,"user":{"login":"dev"},"head":{"ref":"fix-12","sha":"11223344"},"base":{"ref":"main"}}]`))
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/orders/issues/12/comments":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":99}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ghMock.Close()
+
+	connCfgPath := filepath.Join(t.TempDir(), "conn-nerv.toml")
+	connCfgRaw := cfgRaw + "\n[integrations.github]\nprovider = \"github\"\nrepo = \"acme/orders\"\nzone = \"open\"\napi_base_url = \"" + ghMock.URL + "\"\nsync_mode = \"envelope_only\"\n"
+	if err := os.WriteFile(connCfgPath, []byte(connCfgRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NERV_CONFIG", connCfgPath)
+	t.Setenv("NERV_ALLOW_LOOPBACK_CONNECTOR", "1")
+
+	if code, out, errStr := captureRun(t, dataDir, "sync", "list"); code != 0 || !strings.Contains(out, "acme/orders") {
+		t.Fatalf("nerv sync list failed: code=%d out=%q stderr=%q", code, out, errStr)
+	}
+	code, pullOut, errStr := captureRun(t, dataDir, "sync", "pull", "-connector", "github")
+	if code != 0 || !strings.Contains(pullOut, "opened=1") || !strings.Contains(pullOut, "prs_linked=1") {
+		t.Fatalf("nerv sync pull failed: code=%d out=%q stderr=%q", code, pullOut, errStr)
+	}
+	// Pushing secure CASE-E2E to open github connector MUST fail with No-Write-Down!
+	if code, _, _ := captureRun(t, dataDir, "sync", "push", "-connector", "github", "-case", "CASE-E2E"); code == 0 {
+		t.Fatal("expected nerv sync push of secure Case to open GitHub connector to fail")
+	}
 }

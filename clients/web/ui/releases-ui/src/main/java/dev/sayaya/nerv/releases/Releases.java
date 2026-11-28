@@ -78,12 +78,21 @@ public class Releases implements EntryPoint {
             String nid = "iss:" + iid;
             boolean tainted = "true".equals(str(iss, "tainted"));
             String status = str(iss, "status");
+            String extRef = str(iss, "external_ref");
+            List<JSONValue> extPrs = values(iss, "external_pr_refs");
+            String extMeta = extRef.isEmpty() ? "" : (" · " + extRef);
+            if (!extPrs.isEmpty() && extPrs.get(0).isString() != null) {
+                String firstPr = extPrs.get(0).isString().stringValue();
+                if (!firstPr.isEmpty() && !firstPr.equals(extRef)) {
+                    extMeta += " (" + firstPr + ")";
+                }
+            }
             String tone = tainted ? "error" : (("verified".equals(status) || "released".equals(status)) ? "done" : "active");
             nodes.add(new FlowGraph.Node(
                     nid,
                     iid + " · " + str(iss, "severity"),
                     str(iss, "title"),
-                    Labels.t("releases.s005", "상태: ") + status,
+                    Labels.t("releases.s005", "상태: ") + status + extMeta,
                     tainted ? Labels.t("releases.s006", "오염 주의") : issueStatusLabel(status),
                     tone,
                     1,

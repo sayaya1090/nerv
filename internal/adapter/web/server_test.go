@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/adapter/connector"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
@@ -660,6 +662,7 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 		Deployment: delivery.DeploymentPlan{
 			Environment:      delivery.EnvProduction,
 			Strategy:         delivery.StrategyCanary,
+			CandidateSHA:     "1234abcd",
 			RollbackRef:      "v2.9.0",
 			DeployCaseID:     "CASE-REL",
 			DeployDecisionID: "dec_dep_web_01",
@@ -705,6 +708,13 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Swapping candidate_sha after deploy_approve MUST fail with 400 Bad Request!
+	rSwap := postRel("mgr-tok", "deploy", `{"candidate_sha":"9999ffff"}`)
+	rSwap.Body.Close()
+	if rSwap.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on post-approval candidate_sha swap, got %d", rSwap.StatusCode)
+	}
+
 	r200 := postRel("mgr-tok", "deploy", `{"candidate_sha":"1234abcd"}`)
 	r200.Body.Close()
 	if r200.StatusCode != http.StatusOK {
@@ -726,5 +736,130 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 	rb409.Body.Close()
 	if rb409.StatusCode != http.StatusConflict {
 		t.Fatalf("expected 409 on duplicate rollback, got %d", rb409.StatusCode)
+	}
+
+	// 5. External Webhook (`POST /webhooks/github`) HMAC guard & Connector Registry (`GET /api/connectors`):
+	t.Setenv("WEB_TEST_GH_SECRET", "whsec_web_test")
+	ghConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+		Name:             "github",
+		Provider:         "github",
+		Repo:             "acme/web-test",
+		Zone:             zone.Open,
+		APIBaseURL:       "https://api.github.com",
+		SyncMode:         "envelope_only",
+		WebhookSecretEnv: "WEB_TEST_GH_SECRET",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.WithConnectors(map[string]port.ExternalConnector{"github": ghConn})
+
+	whPayload := []byte(`{"action":"opened","issue":{"number":7,"title":"Webhook issue","state":"open","user":{"login":"ext"}}}`)
+	// Unsigned webhook MUST be rejected with 401 Unauthorized!
+	badWHReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/webhooks/github", bytes.NewReader(whPayload))
+	badWHReq.Header.Set("X-GitHub-Event", "issues")
+	badWHResp, err := http.DefaultClient.Do(badWHReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badWHResp.Body.Close()
+	if badWHResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on unsigned webhook, got %d", badWHResp.StatusCode)
+	}
+
+	// Valid HMAC-SHA256 signed webhook ingests the issue envelope (200 OK)!
+	goodWHReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/webhooks/github", bytes.NewReader(whPayload))
+	goodWHReq.Header.Set("X-GitHub-Event", "issues")
+	goodWHReq.Header.Set("X-Hub-Signature-256", connector.SignHMACSHA256("whsec_web_test", whPayload))
+	goodWHResp, err := http.DefaultClient.Do(goodWHReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goodWHResp.Body.Close()
+	if goodWHResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on valid HMAC-signed webhook, got %d", goodWHResp.StatusCode)
+	}
+
+	// GET /api/connectors returns visible connectors (`open` viewer sees `open` github connector).
+	connReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/connectors?zone=open", nil)
+	connReq.Header.Set("X-Nerv-Token", "open-tok")
+	connResp, err := http.DefaultClient.Do(connReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connBody, _ := os.ReadFile("/dev/null")
+	_ = connBody
+	var connOut struct {
+		Connectors []app.ConnectorInfo `json:"connectors"`
+	}
+	_ = json.NewDecoder(connResp.Body).Decode(&connOut)
+	connResp.Body.Close()
+	if connResp.StatusCode != http.StatusOK || len(connOut.Connectors) != 1 || connOut.Connectors[0].Name != "github" {
+		t.Fatalf("expected open viewer to see open github connector, got status=%d body=%+v", connResp.StatusCode, connOut)
+	}
+
+	// 6. Operational BFF Endpoints (`POST /api/seats`, `/switch`, `/dream`, `POST /api/cases`) & `GET /api/telemetry/usage`:
+	doJSON := func(method, path, tok, body string) *http.Response {
+		var rdr *strings.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		} else {
+			rdr = strings.NewReader("")
+		}
+		req, _ := http.NewRequest(method, ts.URL+path, rdr)
+		req.Header.Set("X-Nerv-Token", tok)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// Open viewer MUST get 403 on `POST /api/seats` and `POST /api/cases`!
+	if r := doJSON(http.MethodPost, "/api/seats", "open-tok", `{"seat_id":"s1","archetype_id":"backend-dev","allowed_namespaces":["services/s1/**"]}`); r.StatusCode != http.StatusForbidden {
+		r.Body.Close()
+		t.Fatalf("expected 403 on open viewer POST /api/seats, got %d", r.StatusCode)
+	} else {
+		r.Body.Close()
+	}
+
+	rSeat := doJSON(http.MethodPost, "/api/seats", "mgr-tok", `{"seat_id":"payments-api","archetype_id":"backend-dev","delegate":"codex","allowed_namespaces":["services/payments/**"]}`)
+	rSeat.Body.Close()
+	if rSeat.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 Created on POST /api/seats, got %d", rSeat.StatusCode)
+	}
+
+	rSw := doJSON(http.MethodPost, "/api/seats/payments-api/switch", "mgr-tok", `{"new_delegate":"claude","reason":"web switch test"}`)
+	rSw.Body.Close()
+	if rSw.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK on POST /api/seats/payments-api/switch, got %d", rSw.StatusCode)
+	}
+
+	rDr := doJSON(http.MethodPost, "/api/seats/payments-api/dream", "mgr-tok", `{}`)
+	rDr.Body.Close()
+	if rDr.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK on POST /api/seats/payments-api/dream, got %d", rDr.StatusCode)
+	}
+
+	rCase := doJSON(http.MethodPost, "/api/cases", "mgr-tok", `{"case_id":"CASE-BFF-NEW","goal":"웹 개설 테스트","zone":"secure","max_minutes":25}`)
+	rCase.Body.Close()
+	if rCase.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 Created on POST /api/cases, got %d", rCase.StatusCode)
+	}
+
+	rUsageOpen := doJSON(http.MethodGet, "/api/telemetry/usage?zone=open", "open-tok", "")
+	var openUsage app.UsageProjection
+	_ = json.NewDecoder(rUsageOpen.Body).Decode(&openUsage)
+	rUsageOpen.Body.Close()
+	if rUsageOpen.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK on GET /api/telemetry/usage?zone=open, got %d", rUsageOpen.StatusCode)
+	}
+	for _, cRow := range openUsage.ByCase {
+		if cRow.CaseID == "CASE-BFF-NEW" || cRow.CaseID == "CASE-REL" {
+			t.Fatalf("open usage endpoint leaked secure case %s", cRow.CaseID)
+		}
 	}
 }

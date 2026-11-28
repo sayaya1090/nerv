@@ -63,15 +63,28 @@ func main() {
 			fmt.Fprintf(os.Stderr, "nerv-web: load %s: %v\n", cfgPath, cErr)
 			os.Exit(1)
 		}
+		allowLoopback := os.Getenv("NERV_ALLOW_LOOPBACK_CONNECTOR") == "1"
+		disableSandbox := os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1"
+		if rErr := engine.ValidateRuntimeOptions(engine.Options{DisableOSSandbox: disableSandbox}, cfg); rErr != nil {
+			fmt.Fprintf(os.Stderr, "nerv-web: %v\n", rErr)
+			os.Exit(1)
+		}
 		if *disableDelegates {
-			svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
+			if wErr := engine.WireConnectors(svc, cfg, allowLoopback); wErr != nil {
+				fmt.Fprintf(os.Stderr, "nerv-web: wire connectors: %v\n", wErr)
+				os.Exit(1)
+			}
 		} else {
-			engine.WireWebConsult(svc, engine.Options{
-				StateDir:         statePath,
-				ConfigPath:       cfgPath,
-				ConsultOnly:      true,
-				DisableOSSandbox: os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1",
-			}, cfg)
+			if wErr := engine.WireWebConsult(svc, engine.Options{
+				StateDir:             statePath,
+				ConfigPath:           cfgPath,
+				ConsultOnly:          true,
+				DisableOSSandbox:     disableSandbox,
+				AllowLoopbackTargets: allowLoopback,
+			}, cfg); wErr != nil {
+				fmt.Fprintf(os.Stderr, "nerv-web: wire runtime: %v\n", wErr)
+				os.Exit(1)
+			}
 		}
 	}
 

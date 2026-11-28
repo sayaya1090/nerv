@@ -68,6 +68,7 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 		Deployment: delivery.DeploymentPlan{
 			Environment:      delivery.EnvProduction,
 			Strategy:         delivery.StrategyCanary,
+			CandidateSHA:     "abc12345",
 			RollbackRef:      "v1.3.2",
 			DeployCaseID:     "CASE-18",
 			DeployDecisionID: "dec_deploy_01",
@@ -97,10 +98,19 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 		t.Fatalf("expected wrong RefID / wrong Kind approvals to be rejected, got %+v", badRep)
 	}
 
-	// Authentic target-bound, unconsumed decisions -> Ready!
+	// Mismatched candidate SHA on deploy_approve MUST NOT unlock readiness!
+	mismatchDec := map[string]delivery.VerifiedDecision{
+		"dec_waive_01":  {DecisionID: "dec_waive_01", CaseID: "CASE-18", Kind: "milestone_waive", RefID: "REL-2026.12.01:staging_e2e", SelectedOption: "approve_waive"},
+		"dec_deploy_01": {DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "deploy_approve", RefID: "REL-2026.12.01", TargetSHA: "other_sha_999", SelectedOption: "approve_deploy"},
+	}
+	if swRep := rel.CheckReadiness(issues, mismatchDec); swRep.Ready {
+		t.Fatalf("expected mismatched TargetSHA approval to be rejected, got %+v", swRep)
+	}
+
+	// Authentic target-bound + candidate_sha-bound, unconsumed decisions -> Ready!
 	decisions := map[string]delivery.VerifiedDecision{
 		"dec_waive_01":  {DecisionID: "dec_waive_01", CaseID: "CASE-18", Kind: "milestone_waive", RefID: "REL-2026.12.01:staging_e2e", SelectedOption: "approve_waive"},
-		"dec_deploy_01": {DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "deploy_approve", RefID: "REL-2026.12.01", SelectedOption: "approve_deploy"},
+		"dec_deploy_01": {DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "deploy_approve", RefID: "REL-2026.12.01", TargetSHA: "abc12345", SelectedOption: "approve_deploy"},
 	}
 
 	repReady := rel.CheckReadiness(issues, decisions)
@@ -111,7 +121,7 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 	// Once consumed by another release, replay MUST be blocked!
 	decisions["dec_deploy_01"] = delivery.VerifiedDecision{
 		DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "deploy_approve",
-		RefID: "REL-2026.12.01", SelectedOption: "approve_deploy", ConsumedByEntity: "REL-2026.11.01",
+		RefID: "REL-2026.12.01", TargetSHA: "abc12345", SelectedOption: "approve_deploy", ConsumedByEntity: "REL-2026.11.01",
 	}
 	if replayed := rel.CheckReadiness(issues, decisions); replayed.Ready {
 		t.Fatalf("expected already-consumed deploy decision to be rejected, got %+v", replayed)
@@ -119,7 +129,7 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 
 	decisions["dec_deploy_01"] = delivery.VerifiedDecision{
 		DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "deploy_approve",
-		RefID: "REL-2026.12.01", SelectedOption: "approve_deploy",
+		RefID: "REL-2026.12.01", TargetSHA: "abc12345", SelectedOption: "approve_deploy",
 	}
 	md := delivery.RenderReleaseMarkdown(rel, issues, decisions)
 	if !strings.Contains(md, "v1.4.0") || !strings.Contains(md, "ISS-42") || !strings.Contains(md, "배포 준비 완료") {

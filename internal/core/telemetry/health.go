@@ -101,6 +101,8 @@ func ClassifyDelegateError(errText string) FailureClassification {
 		"insufficient_quota",
 		"quota exceeded",
 		"quota_exceeded",
+		"quota exhausted",
+		"quota_exhausted",
 		"billing_hard_limit",
 		"credit balance is too low",
 		"exceeded your current quota",

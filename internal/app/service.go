@@ -81,6 +81,7 @@ type Service struct {
 	artifacts         port.ArtifactStore
 	dossiers          port.DossierStore
 	delegates         map[string]port.DelegateAdapter
+	connectors        map[string]port.ExternalConnector
 	endpoints         []zone.EndpointProfile
 	runnerAllow       map[string]bool
 	releaseMu         sync.Mutex
@@ -183,10 +184,12 @@ func (s *Service) Dossiers() port.DossierStore {
 }
 
 type caseOpenedPayload struct {
-	Goal       string    `json:"goal"`
-	Zone       zone.Zone `json:"zone"`
-	MaxMinutes int       `json:"max_minutes"`
-	MaxCostUSD float64   `json:"max_cost_usd"`
+	Goal           string    `json:"goal"`
+	ExternalRef    string    `json:"external_ref,omitempty"`
+	ExternalPRRefs []string  `json:"external_pr_refs,omitempty"`
+	Zone           zone.Zone `json:"zone"`
+	MaxMinutes     int       `json:"max_minutes"`
+	MaxCostUSD     float64   `json:"max_cost_usd"`
 }
 
 type hillMovedPayload struct {
@@ -209,6 +212,11 @@ type decisionResolvedPayload struct {
 
 // OpenCase creates a new Case, admits it to Uphill Investigating, and records facts to the case ledger.
 func (s *Service) OpenCase(ctx context.Context, id, goal string, z zone.Zone, maxMinutes int, maxCostUSD float64) (*caseflow.Case, error) {
+	return s.OpenCaseWithExternalRef(ctx, id, goal, "", z, maxMinutes, maxCostUSD)
+}
+
+// OpenCaseWithExternalRef creates a new Case with an optional external tracker reference (e.g. "github:org/repo#42").
+func (s *Service) OpenCaseWithExternalRef(ctx context.Context, id, goal, externalRef string, z zone.Zone, maxMinutes int, maxCostUSD float64) (*caseflow.Case, error) {
 	if err := s.checkZoneAllowedByTier(z); err != nil {
 		return nil, err
 	}
@@ -216,8 +224,9 @@ func (s *Service) OpenCase(ctx context.Context, id, goal string, z zone.Zone, ma
 	if err != nil {
 		return nil, err
 	}
+	c.ExternalRef = strings.TrimSpace(externalRef)
 	openData, err := json.Marshal(caseOpenedPayload{
-		Goal: goal, Zone: z, MaxMinutes: maxMinutes, MaxCostUSD: maxCostUSD,
+		Goal: goal, ExternalRef: c.ExternalRef, Zone: z, MaxMinutes: maxMinutes, MaxCostUSD: maxCostUSD,
 	})
 	if err != nil {
 		return nil, err
@@ -236,6 +245,17 @@ func (s *Service) OpenCase(ctx context.Context, id, goal string, z zone.Zone, ma
 	}
 	_ = c.Admit()
 	return c, nil
+}
+
+func extractJSONStringField(raw []byte, key string) string {
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return ""
+	}
+	if s, ok := m[key].(string); ok {
+		return strings.TrimSpace(s)
+	}
+	return ""
 }
 
 // RequestDeclassification runs the deterministic scanner first; if clean, queues a DecisionItem
@@ -568,45 +588,54 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 		return err
 	}
 	if decItem.Kind == caseflow.KindDelegateFailover && decItem.RefID != "" {
-		seats, sErr := s.ListSeats(ctx, zone.Secure)
-		if sErr != nil {
-			return sErr
-		}
-		st, exists := seats[decItem.RefID]
-		if !exists {
-			return fmt.Errorf("failover target seat %q not found", decItem.RefID)
-		}
-		switch {
-		case strings.HasPrefix(option, "failover_"):
-			newDel := strings.TrimPrefix(option, "failover_")
-			if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
-				NewDelegate: newDel, Reason: "delegate_failover approved", DecisionID: decisionID,
-			}); err != nil {
-				return err
-			}
-		case strings.HasPrefix(option, "switch_model:"):
-			newMod := strings.TrimPrefix(option, "switch_model:")
-			if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
-				NewModel: newMod, Reason: "model failover approved", DecisionID: decisionID,
-			}); err != nil {
-				return err
-			}
-		case strings.HasPrefix(option, "switch_endpoint:"):
-			epName := strings.TrimPrefix(option, "switch_endpoint:")
-			foundEP := false
-			for i := range s.endpoints {
-				if s.endpoints[i].Name == epName {
-					foundEP = true
-					if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
-						NewEndpoint: &s.endpoints[i], Reason: "endpoint failover approved", DecisionID: decisionID,
-					}); err != nil {
-						return err
-					}
-					break
+		if strings.HasPrefix(decItem.RefID, "verifier:") || strings.HasPrefix(decItem.RefID, "verifier2:") {
+			// Task-scoped verifier failover: NEVER mutate the producer Seat's routing!
+			if newVer, ok := strings.CutPrefix(option, "failover_"); ok {
+				if len(s.delegates) > 0 && s.delegates[newVer] == nil {
+					return fmt.Errorf("failover verifier delegate %q is not registered", newVer)
 				}
 			}
-			if !foundEP {
-				return fmt.Errorf("failover endpoint %q is not configured", epName)
+		} else {
+			seats, sErr := s.ListSeats(ctx, zone.Secure)
+			if sErr != nil {
+				return sErr
+			}
+			st, exists := seats[decItem.RefID]
+			if !exists {
+				return fmt.Errorf("failover target seat %q not found", decItem.RefID)
+			}
+			switch {
+			case strings.HasPrefix(option, "failover_"):
+				newDel := strings.TrimPrefix(option, "failover_")
+				if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
+					NewDelegate: newDel, Reason: "delegate_failover approved", DecisionID: decisionID,
+				}); err != nil {
+					return err
+				}
+			case strings.HasPrefix(option, "switch_model:"):
+				newMod := strings.TrimPrefix(option, "switch_model:")
+				if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
+					NewModel: newMod, Reason: "model failover approved", DecisionID: decisionID,
+				}); err != nil {
+					return err
+				}
+			case strings.HasPrefix(option, "switch_endpoint:"):
+				epName := strings.TrimPrefix(option, "switch_endpoint:")
+				foundEP := false
+				for i := range s.endpoints {
+					if s.endpoints[i].Name == epName {
+						foundEP = true
+						if err := s.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{
+							NewEndpoint: &s.endpoints[i], Reason: "endpoint failover approved", DecisionID: decisionID,
+						}); err != nil {
+							return err
+						}
+						break
+					}
+				}
+				if !foundEP {
+					return fmt.Errorf("failover endpoint %q is not configured", epName)
+				}
 			}
 		}
 	}
@@ -653,6 +682,8 @@ func (s *Service) LoadCase(ctx context.Context, caseID string) (*caseflow.Case, 
 			if err != nil {
 				return nil, err
 			}
+			c.ExternalRef = p.ExternalRef
+			c.ExternalPRRefs = slices.Clone(p.ExternalPRRefs)
 		case ledger.HillMoved:
 			if c == nil {
 				continue

@@ -116,6 +116,7 @@ func TestStrictRatifyAllowlistReleaseSingleUseAndFailoverErrorAtomicity(t *testi
 		Deployment: delivery.DeploymentPlan{
 			Environment:      delivery.EnvProduction,
 			Strategy:         delivery.StrategyCanary,
+			CandidateSHA:     "deadbeef",
 			RollbackRef:      "v1.9.0",
 			DeployCaseID:     "CASE-70",
 			DeployDecisionID: "dec_dep_70",
@@ -133,6 +134,10 @@ func TestStrictRatifyAllowlistReleaseSingleUseAndFailoverErrorAtomicity(t *testi
 	}
 	if _, err := svc.RollbackRelease(ctx, "REL-70", "premature"); !errors.Is(err, app.ErrInvalidReleaseState) {
 		t.Fatalf("expected RollbackRelease before deploy to fail with ErrInvalidReleaseState, got %v", err)
+	}
+	// Attempting to deploy a DIFFERENT candidate_sha than approved ("deadbeef") MUST be blocked!
+	if _, err := svc.DeployRelease(ctx, "REL-70", "swapped_evil_sha"); !errors.Is(err, delivery.ErrDeployCandidateMismatch) {
+		t.Fatalf("expected post-approval candidate_sha swap to fail with ErrDeployCandidateMismatch, got %v", err)
 	}
 
 	if _, err := svc.DeployRelease(ctx, "REL-70", "deadbeef"); err != nil {
@@ -616,5 +621,107 @@ func TestCrossProcessEvidenceTokenLockingAndDeploymentTierZoneEnforcement(t *tes
 		if _, cErr := tieredSvc.OpenCase(ctx, "CASE-OPEN-"+tier, "외부 케이스", zone.Open, 15, 1.0); !errors.Is(cErr, app.ErrTierForbidsOpenZone) {
 			t.Fatalf("expected %s tier to forbid open Case with ErrTierForbidsOpenZone, got %v", tier, cErr)
 		}
+	}
+}
+
+func TestVerifierFailoverPreservesProducerSeatAndSwitchesTaskVerifier(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New())
+	secEP := zone.EndpointProfile{Name: "local-ollama", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "orders-api", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: "local-ollama", Delegate: "codex", AllowedNamespaces: []string{"services/orders/**"},
+	}, secEP); err != nil {
+		t.Fatal(err)
+	}
+
+	repoDir, _ := initBillingRepo(t)
+	cells, err := cell.NewGitWorktreeProvider(repoDir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+	prodDel := &scriptedDelegate{
+		name:   "codex",
+		family: "openai-gpt",
+		onConsult: func(_ port.ConsultRequest) (string, error) {
+			return `{"STATUS":"OK"}`, nil
+		},
+	}
+	deadVer := &scriptedDelegate{
+		name:   "claude",
+		family: "anthropic-claude",
+		onVerify: func(_ port.VerifyRequest) (port.VerifyVerdict, error) {
+			return port.VerifyVerdict{}, errors.New("insufficient_quota: hit your limit until reset")
+		},
+	}
+	backupCalls := 0
+	backupVer := &scriptedDelegate{
+		name:   "magi",
+		family: "magi-council",
+		onVerify: func(_ port.VerifyRequest) (port.VerifyVerdict, error) {
+			backupCalls++
+			return port.VerifyVerdict{Passed: true, Summary: "verified by backup verifier", Citations: []string{"https://example.com/spec"}}, nil
+		},
+	}
+	svc.WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{
+		"codex":  prodDel,
+		"claude": deadVer,
+		"magi":   backupVer,
+	})
+
+	if _, err := svc.OpenCase(ctx, "CASE-VFAIL", "검증기 장애 복구 테스트", zone.Secure, 20, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	p := pact.Pact{
+		SchemaVersion: 1, PactID: "pact_vfail", Revision: 1, CaseID: "CASE-VFAIL", Zone: zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{
+			Compatibility: "backward_compatible", Rollback: "instant_git_revert", BlastRadius: []string{"orders"},
+		},
+		Tasks: []pact.Task{{
+			TaskID: "t1_ext", TaskClass: pact.TaskResearch, Seat: "orders-api", Zone: zone.Secure,
+			Mode: pact.ModeConsultExtractOnly, Delegate: "codex",
+			NonGoals:     []string{"none"},
+			LocalOutputs: []string{"scratch/out.json"},
+			Handoff:      pact.HandoffSpec{AnswerAs: "json", SoThat: "test verifier failover"},
+			Budget:       pact.Budget{MaxMinutes: 5, MaxTokens: 5000},
+			VerifyCmds:   []pact.VerifyCmd{{RunnerID: "nerv-check-strict-extract", Cwd: ".", Args: map[string]any{"input": "$slot:local_output[0]"}}},
+		}},
+	}
+	sha, err := svc.RatifyPact(ctx, p, "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. First run fails when verifier `claude` hits `quota_exhausted`, queuing `dec_verifier_failover_CASE-VFAIL_t1_ext`.
+	_, err = svc.ExecutePact(ctx, p, sha, app.ExecuteOptions{DefaultVerifier: "claude"})
+	if !errors.Is(err, app.ErrDelegateUnavailable) {
+		t.Fatalf("expected ErrDelegateUnavailable on verifier quota exhaustion, got %v", err)
+	}
+
+	// 2. Resolving `failover_magi` MUST NOT overwrite producer Seat `orders-api`'s delegate (`codex`)!
+	decID := "dec_verifier_failover_CASE-VFAIL_t1_ext"
+	if err := svc.ResolveDecision(ctx, "CASE-VFAIL", decID, "failover_magi"); err != nil {
+		t.Fatalf("ResolveDecision verifier failover: %v", err)
+	}
+	seatsAfter, err := svc.ListSeats(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seatsAfter["orders-api"].Delegate != "codex" {
+		t.Fatalf("producer seat delegate was wrongly mutated by verifier failover: got %q, want \"codex\"", seatsAfter["orders-api"].Delegate)
+	}
+
+	// 3. Re-running ExecutePact uses `magi` as verifier while keeping `codex` as producer, succeeding cleanly!
+	sum, err := svc.ExecutePact(ctx, p, sha, app.ExecuteOptions{DefaultVerifier: "claude"})
+	if err != nil {
+		t.Fatalf("expected ExecutePact resume with backup verifier magi to succeed, got %v", err)
+	}
+	if len(sum.ExecutionOrder) != 1 || backupCalls == 0 {
+		t.Fatalf("expected backup verifier magi to verify task, got backupCalls=%d sum=%+v", backupCalls, sum)
 	}
 }

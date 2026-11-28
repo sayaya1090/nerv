@@ -10,12 +10,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/core/pact"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
@@ -38,20 +41,38 @@ var (
 	canonicalURIRef  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_.-]*)+@v[1-9][0-9]*(\.public)?$`)
 )
 
-// AllowlistExecutor executes VerifyCmds strictly from an operator allowlist without shell interpolation.
-type AllowlistExecutor struct {
-	allowed map[string]bool
+// Config configures OS kernel sandboxing and read-confinement roots for external verification runners.
+// OS sandboxing is ENABLED BY DEFAULT (`DisableOSSandbox == false`, fail-closed).
+type Config struct {
+	RepoRoot         string
+	ExtraRepoRoots   []string
+	StateRoot        string
+	DisableOSSandbox bool
 }
 
-// NewAllowlistExecutor creates an AllowlistExecutor for the given runner allowlist.
+// AllowlistExecutor executes VerifyCmds strictly from an operator allowlist without shell interpolation,
+// confining external toolchains (`go-test`, `gradle-test`, `cargo-test`, `buf-*`, `oasdiff-*`) inside a
+// zone-aware OS sandbox with zero network egress and a scrubbed minimal environment.
+type AllowlistExecutor struct {
+	allowed map[string]bool
+	cfg     Config
+}
+
+// NewAllowlistExecutor creates an AllowlistExecutor with OS sandboxing enabled by default.
 func NewAllowlistExecutor(allowed map[string]bool) *AllowlistExecutor {
+	return NewAllowlistExecutorWithConfig(allowed, Config{})
+}
+
+// NewAllowlistExecutorWithConfig creates an AllowlistExecutor with explicit repository/state confinement roots.
+func NewAllowlistExecutorWithConfig(allowed map[string]bool, cfg Config) *AllowlistExecutor {
 	cp := make(map[string]bool, len(allowed))
 	for k, v := range allowed {
 		if v {
 			cp[k] = true
 		}
 	}
-	return &AllowlistExecutor{allowed: cp}
+	cfg.ExtraRepoRoots = slices.Clone(cfg.ExtraRepoRoots)
+	return &AllowlistExecutor{allowed: cp, cfg: cfg}
 }
 
 // RunTaskChecks runs every VerifyCmd declared on task inside cellPath, stopping at the first failure.
@@ -116,8 +137,77 @@ func (e *AllowlistExecutor) runOne(ctx context.Context, cellPath string, task pa
 	if err != nil {
 		return port.RunnerResult{}, err
 	}
-	cmd := exec.Command(bin, argv...)
+
+	effectiveZone := task.Zone
+	if !effectiveZone.Valid() {
+		effectiveZone = zone.Secure
+	}
+	if effectiveZone == zone.Open {
+		if err := delegate.ValidateOpenWorkdir(workDir, e.cfg.RepoRoot, e.cfg.ExtraRepoRoots); err != nil {
+			return port.RunnerResult{}, err
+		}
+	}
+
+	var binPath string
+	if strings.HasPrefix(bin, "./") {
+		binPath, err = safeJoin(workDir, strings.TrimPrefix(bin, "./"))
+		if err != nil {
+			return port.RunnerResult{}, err
+		}
+		if _, stErr := os.Stat(binPath); stErr != nil {
+			return port.RunnerResult{
+				RunnerID: vc.RunnerID, Cwd: vc.Cwd, Passed: false, ExitCode: 1,
+				Output: stErr.Error(), DurationMS: time.Since(start).Milliseconds(),
+			}, nil
+		}
+	} else {
+		binPath, err = exec.LookPath(bin)
+		if err != nil {
+			return port.RunnerResult{
+				RunnerID: vc.RunnerID, Cwd: vc.Cwd, Passed: false, ExitCode: 1,
+				Output: err.Error(), DurationMS: time.Since(start).Milliseconds(),
+			}, nil
+		}
+	}
+
+	rtRoot, err := delegate.NervRuntimeTempRoot()
+	if err != nil {
+		return port.RunnerResult{}, err
+	}
+	sandboxHome, err := os.MkdirTemp(rtRoot, "rhome-*")
+	if err != nil {
+		return port.RunnerResult{}, err
+	}
+	defer os.RemoveAll(sandboxHome)
+
+	sandboxTmp, err := os.MkdirTemp(rtRoot, "rtmp-*")
+	if err != nil {
+		return port.RunnerResult{}, err
+	}
+	defer os.RemoveAll(sandboxTmp)
+
+	execBin := binPath
+	execArgv := argv
+	if !e.cfg.DisableOSSandbox {
+		execBin, execArgv, err = delegate.WrapWithOSSandbox(binPath, argv, delegate.SandboxSpec{
+			Workdir:              cellPath,
+			SandboxHome:          sandboxHome,
+			SandboxTmp:           sandboxTmp,
+			AllowProtectedWrites: task.AllowProtectedPaths,
+			Zone:                 effectiveZone,
+			EnforceOpenProxy:     true, // block ALL external network and host loopback egress in every zone
+			DeniedReadPaths: delegate.EffectiveDeniedReadPaths(
+				cellPath, effectiveZone, e.cfg.StateRoot, e.cfg.RepoRoot, e.cfg.ExtraRepoRoots, nil,
+			),
+		})
+		if err != nil {
+			return port.RunnerResult{}, err
+		}
+	}
+
+	cmd := exec.Command(execBin, execArgv...)
 	cmd.Dir = workDir
+	cmd.Env = buildRunnerSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var combined limitedBuffer
 	combined.limit = maxRunnerOutputBytes
@@ -606,6 +696,33 @@ func safeJoin(root, rel string) (string, error) {
 		probe = parent
 	}
 	return candidate, nil
+}
+
+func buildRunnerSanitizedEnv(parentEnv []string, sandboxHome, sandboxTmp string, effectiveZone zone.Zone) []string {
+	env := delegate.BuildSanitizedEnv(parentEnv, sandboxHome, sandboxTmp, effectiveZone, zone.EndpointProfile{}, "", "", nil)
+	if effectiveZone == zone.Secure {
+		for _, kv := range parentEnv {
+			k, _, ok := strings.Cut(kv, "=")
+			if !ok {
+				continue
+			}
+			if k == "GOROOT" || k == "JAVA_HOME" {
+				env = append(env, kv)
+			}
+		}
+	}
+	env = append(env,
+		"GOCACHE="+filepath.Join(sandboxTmp, "go-build"),
+		"GOPATH="+filepath.Join(sandboxHome, "go"),
+		"GOPROXY=off",
+		"GOSUMDB=off",
+		"GOTOOLCHAIN=local",
+		"GRADLE_USER_HOME="+filepath.Join(sandboxHome, ".gradle"),
+		"CARGO_HOME="+filepath.Join(sandboxHome, ".cargo"),
+		"CARGO_NET_OFFLINE=true",
+		"NPM_CONFIG_CACHE="+filepath.Join(sandboxHome, ".npm"),
+	)
+	return env
 }
 
 func okResult(vc pact.VerifyCmd, start time.Time, msg string) port.RunnerResult {

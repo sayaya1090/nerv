@@ -575,10 +575,21 @@ func hashDirectoryIncludingGit(dir string) (string, error) {
 // effectiveDeniedReadPaths automatically blocks internal repositories, nerv.toml, and secure ledger/hub/case
 // directories whenever running in open Zone (even if the caller left Config.DeniedReadPaths empty!).
 func (d *CLIDelegate) effectiveDeniedReadPaths(workdir string, effectiveZone zone.Zone) []string {
-	var paths []string
-	paths = append(paths, d.cfg.DeniedReadPaths...)
+	return EffectiveDeniedReadPaths(workdir, effectiveZone, d.cfg.StateRoot, d.cfg.RepoRoot, d.cfg.ExtraRepoRoots, d.cfg.DeniedReadPaths)
+}
 
-	stateRoot := strings.TrimSpace(d.cfg.StateRoot)
+// EffectiveDeniedReadPaths computes the OS kernel read-deny list for child processes (shared by both
+// CLIDelegate and AllowlistExecutor verification runners).
+func EffectiveDeniedReadPaths(
+	workdir string,
+	effectiveZone zone.Zone,
+	stateRoot, repoRoot string,
+	extraRepoRoots, customDenied []string,
+) []string {
+	var paths []string
+	paths = append(paths, customDenied...)
+
+	stateRoot = strings.TrimSpace(stateRoot)
 	if stateRoot == "" {
 		stateRoot = os.Getenv("NERV_DATA_DIR")
 	}
@@ -595,7 +606,7 @@ func (d *CLIDelegate) effectiveDeniedReadPaths(workdir string, effectiveZone zon
 				filepath.Join(absState, "cases"),
 			)
 		} else {
-			// Even secure-zone child agents should not directly read raw coordinator ledgers outside their Cell.
+			// Even secure-zone child agents/runners should not directly read raw coordinator ledgers outside their Cell.
 			paths = append(paths,
 				filepath.Join(absState, "ledger"),
 				filepath.Join(absState, "cases"),
@@ -607,10 +618,10 @@ func (d *CLIDelegate) effectiveDeniedReadPaths(workdir string, effectiveZone zon
 	}
 
 	if effectiveZone == zone.Open {
-		if strings.TrimSpace(d.cfg.RepoRoot) != "" {
-			paths = append(paths, d.cfg.RepoRoot)
+		if strings.TrimSpace(repoRoot) != "" {
+			paths = append(paths, repoRoot)
 		}
-		paths = append(paths, d.cfg.ExtraRepoRoots...)
+		paths = append(paths, extraRepoRoots...)
 		if cwd, err := os.Getwd(); err == nil && cwd != "" {
 			if gitTop := findGitAncestor(cwd); gitTop != "" {
 				paths = append(paths, gitTop)
@@ -623,6 +634,12 @@ func (d *CLIDelegate) effectiveDeniedReadPaths(workdir string, effectiveZone zon
 }
 
 func (d *CLIDelegate) validateOpenWorkdir(workdir string) error {
+	return ValidateOpenWorkdir(workdir, d.cfg.RepoRoot, d.cfg.ExtraRepoRoots)
+}
+
+// ValidateOpenWorkdir fails closed if an open-zone process attempts to execute inside the coordinator's
+// working directory, any git repository, or any configured repository root.
+func ValidateOpenWorkdir(workdir, repoRoot string, extraRepoRoots []string) error {
 	if strings.TrimSpace(workdir) == "" {
 		return fmt.Errorf("%w: empty workdir", ErrOpenWorkdirInsideRepo)
 	}
@@ -634,10 +651,10 @@ func (d *CLIDelegate) validateOpenWorkdir(workdir string) error {
 		return fmt.Errorf("%w: workdir %q is inside git repository %q", ErrOpenWorkdirInsideRepo, realWork, gitTop)
 	}
 	var roots []string
-	if strings.TrimSpace(d.cfg.RepoRoot) != "" {
-		roots = append(roots, d.cfg.RepoRoot)
+	if strings.TrimSpace(repoRoot) != "" {
+		roots = append(roots, repoRoot)
 	}
-	roots = append(roots, d.cfg.ExtraRepoRoots...)
+	roots = append(roots, extraRepoRoots...)
 	for _, r := range roots {
 		cleanRoot := evalOrAbs(r)
 		if cleanRoot == "" {
