@@ -185,15 +185,16 @@ CASE-15  레거시 정산 배치 메모리 누수     ⚠ 오르막 정체 (At R
 
 ## 3. 보안 구역(`Zone`) 위협 모델과 전 경로 정보 흐름 통제
 
-### 3.1 6대 위협 모델과 “선언된 것만 존재하는” `Zone` 격리 원칙
+### 3.1 7대 위협 모델과 “선언된 것만 존재하는” `Zone` 격리 원칙
 
-`Zone`이 방어하는 위협은 다음 여섯 가지입니다:
+`Zone`이 방어하는 위협은 다음 일곱 가지입니다:
 1. **외부 모델 유출**: 인가되지 않은 외부 모델 제공자로의 코드·로그 프롬프트 전송
 2. **외부 네트워크 유출**: 임의 웹·외부 API로의 기밀 유출
 3. **프롬프트 인젝션**: 외부 비신뢰 웹·피드백 텍스트에 의한 쓰기 에이전트 조종
 4. **로컬 서비스 경유 유출**: 호스트 루프백 포트(`127.0.0.1:18180` 웹 콘솔 등)나 호스트 유닉스 소켓(`/var/run/docker.sock`, `SSH_AUTH_SOCK`)을 통한 우회
-5. **코디네이터 진입점 표면 누락**: 신규 HTTP 라우트·CLI 명령 추가 시 구역·인증 선언이 빠지는 결함 → 컴파일·AST 정적 검증 레지스트리(`Surface Registry`, [surface_registry_test.go](../internal/arch/surface_registry_test.go))로 원천 차단
-6. **외부 하네스 공급망 변동**: 외부 CLI 업데이트로 새 원격 플래그나 경로가 생기는 위험 → 금지 플래그 하드코딩 차단 + 구역 탈출 회귀 스위트(`Zone Escape Suite`, [redteam_zone_bypass_test.go](../internal/app/redteam_zone_bypass_test.go)) 상시 검증
+5. **코디네이터 진입점 표면 누락**: 신규 HTTP 라우트·CLI 명령 추가 시 구역·인증 선언이 빠지는 결함. 컴파일·AST 정적 검증 레지스트리(`Surface Registry`, [surface_registry_test.go](../internal/arch/surface_registry_test.go))로 차단합니다.
+6. **외부 하네스 공급망 변동**: 외부 CLI 업데이트로 새 원격 플래그나 경로가 생기는 위험. 금지 플래그 하드코딩 차단과 구역 탈출 회귀 스위트(`Zone Escape Suite`, [redteam_zone_bypass_test.go](../internal/app/redteam_zone_bypass_test.go))로 상시 검증합니다.
+7. **생산 에이전트의 설정·훅 변조를 통한 검증 단계 오염 (`Verify Poisoning`)**: 작업 `Cell` 쓰기 권한을 가진 생산 에이전트가 `.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.vscode/`, `AGENTS.md`, `CLAUDE.md`, `.git/hooks/`, `nerv.toml` 등을 고쳐 직후 실행되는 검증 에이전트의 시스템 지침이나 훅 명령을 가로채는 공격입니다. 커널 샌드박스 읽기 전용 마운트와 `Verify Cell` 사전 diff 차단(`ErrProtectedPathTampered`) 두 겹으로 방어합니다.
 
 따라서 `Zone`은 에이전트 바이너리 이름(`claude`, `codex`, `agy`, `magi`)으로 정하지 않고 **`EndpointProfile` × `선언형 마운트·이그레스 샌드박스`**로 판정합니다:
 - **`secure` 구역 기동 조건**: 인가된 사내 로컬 서버·전용 VPC·무보존 게이트웨이에만 연결됩니다. 기본 활성화된 OS 샌드박스(`sandbox-exec` / `bwrap --unshare-net`)가 실행별 격리 `HOME`·`TMPDIR`(`/tmp/nerv-rt-<uid>`)만 쓰기 허용하고, **호스트 유닉스 소켓 전체를 차단**한 채 코디네이터가 기동한 **256비트 토큰 인증 역프록시** 단일 포트(Linux는 `--unshare-net` 내부 유닉스 소켓 브리지)만 허용합니다.
@@ -220,6 +221,18 @@ CASE-15  레거시 정산 배치 메모리 누수     ⚠ 오르막 정체 (At R
    - **`"human_approval:<decision_id>"` (관리자 수동 검수)**: 관리자가 원문을 직접 확인하고 결정 수신함에서 `untaint_approve` 안건을 승인한 경우 부여됩니다.
 3. **병합 보호**: 만약 예외적으로 오염이 해제되지 않은 입력을 참조한 브랜치가 있다면 자동 병합은 차단되며, 결정 수신함의 `tainted_merge_approve` 수동 diff 승인을 거치지 않는 한 원본 브랜치에 반영할 수 없습니다.
 
+### 3.4 배포 보안 등급 프리셋 (`Deployment Security Tiers`)과 강제 판정
+
+개별 `EndpointProfile` 조합만 열어 두면 운영자가 현재 설정이 사내 감사 기준을 만족하는지 한눈에 판별하기 어렵습니다. `nerv.toml`의 최상위 `deployment_tier` 선언은 문서용 라벨이 아니라 기동 시점과 `nerv doctor`에서 강제하는 보안 불변식입니다.
+
+| 배포 등급 (`deployment_tier`) | 허용 구역 | 엔드포인트 · 네트워크 필수 조건 | 위반 시 동작 |
+|---|---|---|---|
+| `airgapped` | `secure` 단독 | 루프백(`127.0.0.1`) 또는 사설망 내부 고정 엔드포인트만 허용. `open` 구역 `Seat`, `open` 엔드포인트, `allowed_domains`, `DisableOSSandbox` 선언 전면 금지 | `nerv doctor` 종료 코드 `1` 및 코디네이터 기동 즉시 거부 |
+| `vpc-private` | `secure` 단독 | `approved_for_secure = true`인 전용 VPC·무보존 게이트웨이 + 256비트 토큰 인증 역프록시(`StartEndpointEgressProxy`) 필수. 호스트 직접 외부망 통신 차단 | 미인증 엔드포인트 또는 샌드박스 비활성 시 기동 거부 |
+| `hybrid-zones` *(기본 차별화 구성)* | `secure` + `open` 결합 | 물리 분리 원장(`ledger/{secure,open}`), `open` 도메인 허용목록 프록시 및 호스트 홈(`~`)·루프백 차단, 반출 스캐너 + 해시 고정 승인(`declassify`), 외부 입력 `Extractor Quarantine`, 웹 토큰 분리(`web-session.token` / `web-open.token`) | 경계 구성요소 누락 시 해당 구역 태스크 실행 차단 |
+
+> **설계 경계(의도적으로 채택하지 않는 방향):** NERV는 "한 화면에서 여러 에이전트를 띄운다"거나 "모든 것을 폐쇄망에 가둔다"를 핵심 가치로 삼지 않습니다. `airgapped`는 지원 등급 중 하나일 뿐이며, NERV의 고유 가치는 `hybrid-zones`에서 **`secure` 사내 코드 작업과 `open` 외부 웹 조사를 한 케이스 안에서 기밀 유출·프롬프트 오염 없이 결합하는 통제 구조**에 있습니다.
+
 ---
 
 ## 4. `Cell` 검증·통합 병합 절차 및 `verify_cmds` 허용목록
@@ -229,11 +242,18 @@ CASE-15  레거시 정산 배치 메모리 누수     ⚠ 오르막 정체 (At R
 LLM이 작성한 `Pact` 초안에 `sh -c "..."`나 임의 실행 파일 경로를 넣을 수 있으면 비준 클릭 한 번이 임의 명령 실행(RCE)이 됩니다.
 - `Pact`의 `verify_cmds`는 원시 `argv` 배열을 직접 받지 않고, 운영자가 `nerv.toml`에 사전 등록한 **`runner_id` + 작업 셀 내부 상대 `cwd` + 허용된 정형 인자**만 지정할 수 있습니다(내장 러너: `nerv-check-*`, `go-test`, `gradle-test`, `cargo-test`, `buf-lint`, `buf-breaking`, `oasdiff-breaking`). 등록되지 않은 러너나 `..` 경로가 포함된 `Pact`는 비준 전 스키마 검사에서 즉시 거절됩니다.
 
-### 4.2 일회용 `Verify Cell`과 코디네이터 `Integration Cell` 병합 순서
+### 4.2 보호 경로 불변 검증, 일회용 `Verify Cell`(고위험 2인 검증 포함) 및 `Integration Cell` 병합 순서
 
-1. **태스크별 `Verify Cell` 검사 및 교차 모델 자동 재배정**: 에이전트가 자기 작업 `Cell`(파동 단위 병렬 상한 `MaxParallelCells` 지원)에서 실행을 마치면, 테스트 실행이 남기는 캐시·임시 파일이 산출물을 오염시키지 않도록 NERV가 해당 커밋의 **일회용 복제본(`Verify Cell`)**을 떠서 허용목록 러너를 돌립니다. 이어 독립 검증 대의원(`Verify`, 기본 정책상 **작성자와 다른 모델 계열** 필수; 페일오버로 인해 기본 검증기와 모델 계열이 겹치면 가용한 타 모델 계열 검증기로 자동 재배정)이 diff와 러너 출력 로그를 심사합니다. 통과한 태스크는 케이스 원장에 체크포인트(`pact_sha256` + `refs/nerv/ckpt/*` 커밋 SHA)를 남겨 후속 태스크 장애 후 재개 시 이미 통과한 태스크를 중복 실행하지 않습니다.
-2. **위상 순서 통합 (`Integration Cell`, 다중 저장소 `Polyrepo` 지원) 및 재검증**: 개별 에이전트는 원본 저장소 브랜치에 직접 병합할 권한이 없습니다. 모든 태스크가 `Gate`를 통과하면 코디네이터의 **`Integrator` 서비스**가 저장소(`repo_id`)별 대상 브랜치 최신 HEAD로부터 별도의 **`Integration Cell` 워크트리**를 생성하고, `Pact` DAG의 위상 정렬 순서대로 각 `Cell`의 검증된 커밋을 병합(`--no-ff`)합니다.
-3. **병합 후 전체 재검증 및 다중 저장소 2단계 원자적 전진·롤백 보장**: 두 서비스/모듈 패치가 합쳐진 `Integration Cell` 위에서 모든 태스크의 `verify_cmds`를 **다시 한 번 실행**합니다. 충돌이나 통합 테스트 실패가 나면 원본 브랜치는 1바이트도 바뀌지 않은 채 `Integrating → CellRunning`으로 되돌아갑니다. 다중 저장소(`Polyrepo`) 통합에서는 1단계(`CheckFastForwardForRepo`)로 대상 저장소 전체의 fast-forward 가능 여부와 깨끗한 작업 트리를 먼저 확인한 뒤에만 2단계 브랜치 전진을 수행하고, 중간 저장소 갱신 실패 시 이미 전진한 저장소들을 1단계 기준점 SHA로 보상 복원(`ResetBranchForRepo`)합니다. 사후 장애 시에는 저장소별 통합 머지 커밋(`merge_commits_by_repo`)을 역순으로 `git revert -m 1 <merge_sha>`하여 되돌립니다.
+1. **에이전트 설정·훅 보호 경로(`Protected Harness & Hook Paths`) 불변 강제**:
+   - 작업 `Cell`(`Execute`)에서도 에이전트 설정·확장·훅 경로(`.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.cursor/`, `.vscode/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.git/hooks/`, `.git/config`, `.gitmodules`, `nerv.toml`, `.nerv/`)는 수정할 수 없습니다.
+   - 1차로 OS 샌드박스(`bwrap --ro-bind` / Seatbelt `deny file-write*`)가 존재하는 보호 경로의 쓰기를 커널에서 차단하고, 2차로 `Verify Cell` 생성 직후 러너·검증 대의원을 호출하기 **전에** 코디네이터가 `git diff --name-status <BaseSHA>..<HeadSHA>`와 미추적 파일을 검사합니다. 명시적 관리자 예외 승인 없이 보호 경로가 추가·수정·삭제·심볼릭링크된 경우 러너를 실행하지 않고 즉시 `ErrProtectedPathTampered`로 관문을 실패 처리합니다.
+2. **태스크별 `Verify Cell` 검사 및 고위험 2인 이종 검증(`verify_quorum: 2`)**:
+   - 에이전트가 자기 작업 `Cell`(파동 단위 병렬 상한 `MaxParallelCells` 지원)에서 실행을 마치면, 테스트 캐시·임시 파일이 산출물을 오염시키지 않도록 해당 커밋의 **일회용 복제본(`Verify Cell`)**에서 허용목록 러너를 돌립니다.
+   - 일반 태스크(`verify_quorum: 1`)는 작성자와 다른 모델 계열의 독립 검증 대의원 1명이 감사하며, 페일오버로 모델 계열이 겹치면 가용한 타 모델 계열 검증기로 자동 재배정합니다.
+   - 고위험 태스크(`contract_retire`, `security-auditor` 감사, 반출·오염 해제 인접 태스크 등 `verify_quorum: 2`)는 **서로 다른 모델 계열(또는 독립 하네스·엔드포인트 조합) 검증 대의원 2명**을 각각 독립 `Verify Cell`에서 실행합니다. `2/2 SATISFIED`면 자동 통과하고, `2/2 UNSATISFIED`면 유계 재시도로 넘기며, **`1:1` 판정 불일치(Split Verdict)가 발생하면 자동 재시도로 토큰을 소모하지 않고 양측 인용 근거(`citations[]`)를 묶어 기존 `contest` 결정 카드로 즉시 상정**합니다.
+   - 관문을 통과한 태스크는 케이스 원장에 체크포인트(`pact_sha256` + `refs/nerv/checkpoints/*` 커밋 SHA)를 남겨 중단 후 재개 시 중복 실행하지 않습니다.
+3. **위상 순서 통합 (`Integration Cell`, 다중 저장소 `Polyrepo` 지원) 및 재검증**: 개별 에이전트는 원본 저장소 브랜치에 직접 병합할 권한이 없습니다. 모든 태스크가 `Gate`를 통과하면 코디네이터의 **`Integrator` 서비스**가 저장소(`repo_id`)별 대상 브랜치 최신 HEAD로부터 별도의 **`Integration Cell` 워크트리**를 생성하고, `Pact` DAG의 위상 정렬 순서대로 각 `Cell`의 검증된 커밋을 병합(`--no-ff`)합니다.
+4. **병합 후 전체 재검증 및 다중 저장소 2단계 원자적 전진·롤백 보장**: 두 서비스/모듈 패치가 합쳐진 `Integration Cell` 위에서 모든 태스크의 `verify_cmds`를 **다시 한 번 실행**합니다. 충돌이나 통합 테스트 실패가 나면 원본 브랜치는 1바이트도 바뀌지 않은 채 `Integrating → CellRunning`으로 되돌아갑니다. 다중 저장소(`Polyrepo`) 통합에서는 1단계(`CheckFastForwardForRepo`)로 대상 저장소 전체의 fast-forward 가능 여부와 깨끗한 작업 트리를 먼저 확인한 뒤에만 2단계 브랜치 전진을 수행하고, 중간 저장소 갱신 실패 시 이미 전진한 저장소들을 1단계 기준점 SHA로 보상 복원(`ResetBranchForRepo`)합니다. 사후 장애 시에는 저장소별 통합 머지 커밋(`merge_commits_by_repo`)을 역순으로 `git revert -m 1 <merge_sha>`하여 되돌립니다.
 
 ### 4.3 승인 대상 해시 고정 · 단일 소비 CAS · 중단 후 재개 설계
 
@@ -313,6 +333,18 @@ flowchart LR
 1. **Phase A — 확장(Expand)**: 생산자 서비스(`architect` + 담당 `backend-dev`)가 새 필드/엔드포인트를 하위호환 방식으로 추가합니다(`buf-breaking` / `oasdiff-breaking` 통과 필수).
 2. **Phase B — 이관(Migrate)**: 모든 소비자 서비스 Seat가 새 필드를 사용하도록 전환하고, 구 필드 호출량이 0임을 관측 신호로 확인합니다.
 3. **Phase C — 수축(Contract / Retire)**: 유일하게 하위호환 린터 실패가 허용되는 예외 경로입니다. 코어가 ① 선행 이관 케이스(`Phase B`)들의 `Verified` 완료 영수증과 ② 관리자의 명시적 **`contract_retire` 결정 승인** 두 가지가 모두 확인될 때만 구 필드 삭제 `Pact`의 비준을 허가합니다.
+
+### 7.1 정량 지표 한정 경쟁 실행 (`Metric-Driven Fan-Out`)
+
+일반 기능 구현 태스크에 복수 에이전트 경쟁 실행(`fan_out > 1`)을 기본 적용하면 쿼터 소모가 정직하게 N배로 늘어나고, 두 후보가 모두 관문을 통과했을 때 관리자가 원문 코드 diff 두 벌을 직접 읽고 골라야 하므로 [UX_DESIGN.md](UX_DESIGN.md)의 ‘원문 로그·코드를 뒤지지 않는 7초 결정’ 원칙을 훼손합니다.
+- 따라서 `Pact` 태스크의 `fan_out: 2`는 **정량 승자 판정 지표(`winner_metric`, 예: 벤치마크 `p99_ms` 최소값, 메모리 할당량 최소값)가 함께 선언된 Loop 1 성능·최적화 태스크** 또는 관리자가 명시 요청한 경우에만 허용합니다.
+- 서로 다른 모델 계열 대의원 2개가 각자 독립 작업 `Cell`에서 패치를 만들고 모두 `Verify Cell`을 통과하면, 코디네이터가 사람 개입 없이 `winner_metric` 실측 우위 후보를 자동 채택하고 탈락 후보 브랜치는 폐기합니다(탈락·채택 이력은 `Role Dossier` 효과 비교 표본으로만 기록).
+
+### 7.2 외부 이슈·PR 도구와의 경계 (`Thin Governance Envelope`)
+
+NERV가 Jira·GitHub Issues 같은 범용 이슈 트래커의 위키·코멘트·칸반 편집 기능을 자체 원장으로 중복 구현하면 유지보수 범위가 비대해집니다. 반대로 내부 이슈·릴리즈 원장을 통째로 없애고 외부 SaaS API를 유일한 원천으로 삼으면 **① 폐쇄망(`airgapped`) 단일 바이너리 자기완결성이 깨지고, ② 외부 고객 피드백의 전이 오염(`tainted`) 자동 판정과 일회성 배포 승인 CAS(`AppendGlobalIfSeq`)를 강제할 수 없습니다.**
+- **설계 원칙**: 내부 원장의 `Issue`·`Release`는 본문 편집기나 댓글 스레드를 갖지 않는 **얇은 통제 봉투(`Thin Governance Envelope`: 오염 판정, 연결 `case_id`, 결정 영수증, 마일스톤 관문 상태)**로만 유지합니다.
+- 외부 도구를 쓰는 조직은 `external_ref`(`"github:org/repo#142"`, `"jira:PAY-881"`)와 `external_pr_refs[]` 필드를 통해 단방향/양방향 동기화 어댑터로 연결하며, 외부 연결이 없는 폐쇄망에서는 동일 봉투가 단독으로 완결 동작합니다.
 
 ---
 

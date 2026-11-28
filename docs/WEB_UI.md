@@ -141,20 +141,23 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
   - `pact_ratify`: 영향 반경(`blast_radius`, 롤백 방식), 고정된 `pact_sha256`, 선언된 결정 의존 노드(`decisions[]`), 허용목록 러너 목록, Stage 0/2 예측 배지를 함께 제시합니다.
   - `provision_seat`: 요청된 `Archetype`, 대상 `Zone`, 허용 `tool_presets`, 연결할 `EndpointProfile` 검증 상태를 한눈에 보여주고 원클릭 승인합니다.
   - `declassify` (`secure → open` 반출 심사): 원본 해시(`source_sha256`)와 공개 파생본 해시(`public_payload_sha256`), 스캐너 통과 영수증, 공개 파생본 전문(`public_content_preview`)을 나란히 보여주며, 관리자가 마스킹 수정 후 재해시·승인하거나 거절(`artifact.declass_rejected`)할 수 있습니다. **반출 후보 및 오염 해제 검토(`untaint_approve`) 원문은 절대 `innerHTML`로 렌더링하지 않고 순수 텍스트 노드(`textContent`) 줄 단위 diff로만 표시합니다.**
-- **조작 분리**: 카드 고유 선택지 버튼(`.nerv-decision-opt-<id>`)과 우측 상단 공통 제어 버튼(`.nerv-decision-btn-defer`, `.nerv-decision-btn-abort`)을 시각적·구조적으로 분리합니다.
+- **조작 분리와 결정 전 담당자 질의 (`decision.inquired`)**: 카드 고유 선택지 버튼과 하단 공통 제어 버튼(`결정 보류`, `케이스 중단`)을 분리하며, 선택지 바로 위에 **결정 전 담당자 질의 스레드(`.inquiry-box`)**를 배치합니다. 관리자는 담당 좌석(`assignees[]`, 예: `orders-api`, `product-designer`)을 골라 영향 범위·롤백 절차·대안 차이를 여러 차례 질문(`POST /api/decisions/ask`)하고 답변을 확인한 뒤 `snapshot_token` 충돌 없이 즉시 승인·반려할 수 있습니다.
 
-### 4.2 `cases-ui` — 케이스 상황판 및 A3 상세 시트
+### 4.2 `cases-ui` / `agents-ui` — 진행 분포 · 스쿼드×팀 2차원 격자 · 칸반 · DAG
 
-- **상단 요약 보드**: 활성 케이스들의 언덕 위치(`▲ 오르막`, `⚠ At Risk`, `▲ 정점`, `▼ 내리막`), 관문 통과율(`K / gates_total`), 예측 단계별 일정/예산 바, 예상·실측 지표를 표(`tabular-nums` 고정폭 숫자 적용)로 정렬합니다.
-- **하단/우측 A3 케이스 시트**:
-  - `HillChartElement`(SVG 곡선 위 케이스 핀 배치 및 `Appetite` 50% 경과 정체 경보 강조)
-  - `Pact` 태스크·결정 의존성 DAG(`decision:<id>` 잠금 상태 시각화) 및 각 태스크의 `Verify Cell` / 이종 모델 감사 영수증(`same_model_verified` 경고 포함)
-  - `Integration Cell` 재검증 결과 및 `Before → After` 기준선 대비 실측 성적표
+내부 설계 은유(`오르막`/`내리막`/`정점`)를 화면에 그대로 노출하지 않고 **`원인 분석 · 설계` → `계획 검토 · 승인 대기` → `구현 · 자동 검증` → `검증 완료 · 종결`** 실무 단계 용어로 표시합니다.
+- **전체 케이스 진행 단계 분포 (`fleetHillChart`)**: 모든 활성 케이스의 진행 위치와 지연·결정 대기 경보(`at_risk`, `blocked_on_decision`)를 한 곡선 위에 모아 보여주며 핀 클릭 시 케이스 상세로 이동합니다.
+- **스쿼드(케이스 레일) × 팀(직군 좌석·하네스) 2차원 배정 격자 (`SquadMatrix`)**: `/agents` 주 관제 화면과 `/cases` 상황판에 공통 제공됩니다. 행은 목적 스쿼드(`Case` 레일), 열은 상설 직군 좌석(`Seat · 배정 하네스 · 가동 상태`)이며 교차 셀에 담당 태스크(`t1_...`), 상태(`실행 중`·`통과`·`승인 잠금`·`대기`), 교차 검증 영수증을 표시해 특정 에이전트의 다중 케이스 부하와 병목 지점을 동시에 파악합니다 (`open` 열람 시 `secure` 좌석·케이스·태스크 비노출).
+- **단계별 칸반 보드 및 케이스 상세 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하고, 케이스 상세(`/cases/<id>`)에서는 `Pact` 태스크·결정 의존성 방향 그래프(`FlowGraph`)와 태스크 실행 칸반 보드를 함께 렌더링합니다.
 
-### 4.3 `hub-ui` — 구역 인식 공유 산출물 허브
+### 4.3 `hub-ui` · `releases-ui` — 계보 방향 그래프 및 연결 흐름 칸반
 
-- **서버 측 물리 분리 조회**: 콘솔 상단 구역 스위치를 `open`으로 전환하면 브라우저에서 필터링하는 것이 아니라 Go BFF의 `/api/open/hub`(`ledger/open/global.jsonl`만 읽는 전용 핸들러)만 호출합니다. `secure` 원본 산출물의 존재 여부나 제목조차 `open` API 응답에 실리지 않습니다.
-- **계보 및 오염(`tainted`) 시각화**: `derived_from` 체인을 방향 그래프로 그리고, 상위 정본이 새 버전으로 올라가 재검토가 필요한 하위 산출물에 `Stale` 칩을 표시합니다. `external_sourced: true`로부터 유래해 오염(`tainted`) 상태인 산출물은 호박색 경고 배지와 함께 `Extractor Quarantine` 정제 전까지 쓰기 태스크 입력으로 연결할 수 없음을 명시합니다.
+- **`hub-ui` 파생·반출 계보 그래프 및 상태 칸반**: 콘솔 구역 스위치에 따라 `/api/secure/hub` 또는 `/api/open/hub`만 호출합니다. 상단에 정본 파생(`derived_from`, 실선)과 반출 공개본(`declassified_from_uri`, 점선 — `secure` 전용) 방향 그래프를 그리고, 하단 칸반 보드(`오염 · 정제 대기` / `재검토 필요` / `검증 정본 · 공개본`)에서 산출물 본문 리더(`details.doc-reader`, `textContent` 전용)를 열람합니다.
+- **`releases-ui` 추적 그래프 및 마일스톤·릴리즈 칸반**: `1. 피드백 수렴 → 2. 이슈 추적 → 3. 해결 케이스 → 4. 릴리즈 트레인` 4열 연결 흐름 그래프(`trace-graph`)와 테스트 마일스톤 관문 칸반, 릴리즈 단계별 칸반을 함께 표시합니다.
+
+### 4.5 비용 · 토큰 · 관문 효율 관제 뷰 (`cost-ui` / `UsageProjection`, 목표)
+
+원장 스키마 추가 없이 `cell.completed`와 `gate.evaluated`를 구역 범위 내에서 집계(`GET /api/telemetry/usage`)하여 **직군 좌석(`Seat`)별 · 하네스(`Delegate`)별 · 케이스별 누적 토큰, 재시도 낭비 토큰(`retry_waste_tokens`), 첫 시도 관문 통과율(`first_pass_gate_rate`), 예산 소진액**을 막대 비교와 고정폭 수치 표(`tabular-nums`)로 제시합니다.
 
 ### 4.4 `seats-ui` — 9대 표준 직군 카탈로그 및 `Role Dossier` 관리
 

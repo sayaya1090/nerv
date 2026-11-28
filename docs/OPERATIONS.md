@@ -47,11 +47,15 @@ make build
         └── secure/{work,verify,integration}/ # 분리된 git worktree 디렉터리
 ```
 
-### 2.2 `nerv.toml` 엔드포인트 프로필 규격
+### 2.2 `nerv.toml` 배포 보안 등급(`deployment_tier`) 및 엔드포인트 프로필 규격
 
-`secure` 구역 Seat는 반드시 `zone = "secure"`이면서 `approved_for_secure = true`인 프로필에만 바인딩됩니다.
+최상위 `deployment_tier`(`"airgapped"` | `"vpc-private"` | `"hybrid-zones"`)는 단순 설명이 아니라 기동 시점과 `nerv doctor`가 강제하는 운영 등급입니다. `secure` 구역 Seat는 반드시 `zone = "secure"`이면서 `approved_for_secure = true`인 프로필에만 바인딩됩니다.
 
 ```toml
+# 배포 보안 등급: "airgapped" | "vpc-private" | "hybrid-zones"
+# - airgapped 선언 시 open 엔드포인트·allowed_domains·샌드박스 비활성화가 있으면 기동을 즉시 거부합니다.
+deployment_tier = "hybrid-zones"
+
 [endpoints.local-ollama]
 zone = "secure"
 base_url = "http://127.0.0.1:11434/v1"
@@ -68,7 +72,13 @@ approved_for_secure = true
 [endpoints.public-cloud]
 zone = "open"
 base_url = "https://generativelanguage.googleapis.com"
+allowed_domains = ["generativelanguage.googleapis.com", "docs.vendor.example"]
 approved_for_secure = false
+
+# 선택: 외부 이슈·PR 트래커 얇은 동기화 어댑터 (폐쇄망에서는 생략)
+[integrations.github]
+repo = "acme/orders-service"
+sync_mode = "envelope_only" # 오염·승인·관문 영수증은 NERV 원장이 소유
 
 # 다중 저장소(Polyrepo) MSA 환경일 때 서비스별 Git 루트 등록 (선택)
 [repos.orders]
@@ -87,7 +97,7 @@ path = "../payments-service"
 | 명령어 | 예시 | 동작 요약 |
 |---|---|---|
 | `nerv init` | `./nerv init` | `.nerv/state` 구역 분리 원장 디렉터리(`0700`)와 기본 `nerv.toml`(`0600`)을 초기화합니다. |
-| `nerv doctor` | `./nerv doctor` | 로컬 PATH에 설치된 4대 하네스(`magi`, `agy`, `claude`, `codex`)의 바이너리 경로, 버전, 기본 모델 계열을 실측 점검합니다. |
+| `nerv doctor` | `./nerv doctor` | 설치된 4대 하네스(`magi`, `agy`, `claude`, `codex`), OS 커널 샌드박스(`sandbox-exec`/`bwrap`), 이그레스 역프록시, `nerv.toml`의 선언된 `deployment_tier`(`airgapped` / `vpc-private` / `hybrid-zones`) 충족 여부를 실측 판정합니다 (미충족 시 종료 코드 `1`). |
 | `nerv agents` | `./nerv agents` / `./nerv agents report -delegate codex -state quota_exhausted -remaining 0 -reset 15:00` | 에이전트별 실시간 가용 상태(`healthy`, `degraded`, `quota_exhausted`, `auth_expired` 등), 잔여 쿼터(`%`), 리셋 예정 시각을 조회·갱신합니다. |
 | `nerv seat switch` | `./nerv seat switch -id billing-api [-model gpt-5-mini] [-endpoint vpc-vertex] [-delegate magi]` | 쿼터 소진·프로바이더 장애 시 담당 `Seat`의 `Role Dossier`를 유지한 채 모델(`--model`/`-model`), 엔드포인트(`nerv.toml`), 실행 하네스 3축 중 원하는 축을 즉시 교체합니다. |
 | `nerv archetypes` | `./nerv archetypes` | 내장 9대 표준 직군 프리셋의 기본 구역, 플레이북 ID, 허용 도구(`tool_presets`), 허브 네임스페이스를 출력합니다. |
@@ -110,7 +120,7 @@ path = "../payments-service"
 ### 4.1 기본 활성화 OS 샌드박스 · 로컬 역프록시 이그레스 격리 · 프로세스 그룹 중단
 - **커널 수준 기본 샌드박스 (`DisableOSSandbox == false`)**: `CLIDelegate`([cli.go](../internal/adapter/delegate/cli.go), [sandbox.go](../internal/adapter/delegate/sandbox.go))는 macOS `sandbox-exec` 또는 Linux `bwrap`을 기본 강제합니다. 호스트 민감 경로(`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.config/gcloud`)와 교차 구역 디렉터리(`DeniedReadPaths`) 읽기를 커널에서 차단하고, 실행마다 격리된 일회용 `HOME`을 생성합니다. `secure` 구역에서 원격 사내 VPC 엔드포인트를 호출할 때는 코디네이터가 기동한 루프백 역프록시(`127.0.0.1:<port>`)만 허용해 인가된 `base_url` 외 외부 통신을 원천 봉쇄합니다.
 - **고아 서브셸 방지 (`Setpgid: true`)**: 모든 하네스 프로세스를 독립 프로세스 그룹으로 띄우며, 타임아웃·예산 초과·관리자 중단 시 단일 PID가 아니라 프로세스 그룹 전체(`-pgid`)에 `SIGTERM`을 보내고 유예 시간(기본 `5초`) 내 종료하지 않으면 `-pgid` 전체에 `SIGKILL`을 전송합니다.
-- **읽기 전용 무결성 해시 (`TreeHash`)**: OS 샌드박스에 더해 심층 방어로 `Consult` 및 `Verify` 호출 전후 작업 디렉터리 전체의 결정론적 SHA-256 해시를 대조합니다. 단 1바이트라도 변경되면 결과는 폐기되고 `ErrConsultMutatedTree` 오류를 반환합니다.
+- **읽기 전용 무결성 해시 (`TreeHash`) 및 에이전트 설정·훅 쓰기 차단**: `Consult` 및 `Verify` 호출 전후 작업 디렉터리 전체의 결정론적 SHA-256 해시를 대조해 1바이트라도 바뀌면 즉시 폐기합니다. 또한 쓰기가 허용되는 작업 `Cell`(`Execute`)에서도 하네스 설정·확장·훅 경로(`.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.vscode/`, `AGENTS.md`, `CLAUDE.md`, `.git/hooks/`, `nerv.toml`, `.nerv/`)는 읽기 전용으로 고정하며, Gate 사전 diff 검사에서 변경이 감지되면 검증기를 띄우기 전에 `ErrProtectedPathTampered`로 차단합니다.
 
 ### 4.2 내장 검증 러너(`nerv-check-*`) 판정 기준
 외부 바이너리 없이 코디네이터 프로세스 내부에서 즉시 실행되는 3종 정본 검사기입니다([executor.go](../internal/adapter/runner/executor.go)):

@@ -373,6 +373,7 @@
 1. `decisions[]` 배열에 태스크가 의존하는 모든 결정 노드(`dec_20261128_001`, `dec_20261128_002`)와 반출 승인이 잠금 해제하는 공개 산출물(`unlocks_artifacts`)을 명시적으로 선언합니다.
 2. 모든 태스크는 동일한 입출력 필드(`mode`, `hub_inputs`, `local_inputs`, `local_outputs`, `publish_artifacts`)를 사용합니다.
 3. `t0_extract_tier_limits`는 `mode: "consult_extract_only"` + `nerv-check-strict-extract`를 통과해 `untainted_via: "strict_extract:<receipt>"` 영수증을 받으므로, 이를 `local_inputs`로 읽는 `t1_billing_contract`와 후속 `t2_billing_impl`은 오염되지 않습니다.
+4. 각 태스크는 선택 필드로 **고위험 2인 이종 검증 정족수(`verify_quorum`: 기본 `1`, 고위험 `2` — `1:1` 판정 불일치 시 `contest` 결정 상정)**와 **정량 지표 경쟁 실행(`fan_out: 2` + 필수 `winner_metric`, 예: `"p99_ms:min"`)**을 선언할 수 있습니다. `winner_metric` 없이 `fan_out > 1`을 선언한 `Pact`는 사람에게 코드 diff 비교 부담을 떠넘기지 않도록 `pact.Validate`에서 거절합니다.
 
 ```json
 {
@@ -627,6 +628,7 @@
 ```json
 {
   "issue_id": "ISS-42",
+  "external_ref": "github:acme/orders-service#142",
   "title": "팀 요금제 좌석 조회 N+1 지연",
   "kind": "perf",
   "severity": "high",
@@ -636,9 +638,12 @@
   "feedback_ids": ["fb_20261128_01"],
   "active_case_id": "CASE-11",
   "target_release_id": "REL-2026.12.01",
+  "external_pr_refs": ["github:acme/orders-service!889"],
   "created_at": "2026-11-28T09:15:00+09:00"
 }
 ```
+
+> `Issue`와 `Release`는 범용 이슈 트래커를 대체하는 무거운 문서 저장소가 아니라 **오염(`tainted`) 전파, 케이스 연결, 일회성 배포 승인 CAS를 강제하는 얇은 통제 봉투(`Thin Governance Envelope`)**입니다. GitHub Issues·Jira·GitLab MR을 사용하는 환경에서는 `external_ref`와 `external_pr_refs[]`만 매핑해 동기화하고, 폐쇄망(`airgapped`)에서는 외부 API 없이 동일 스키마로 완결 동작합니다.
 
 ### 7.2 릴리즈 · 테스트 일정 · 배포 게이트 (`Release`)
 
@@ -724,6 +729,44 @@
 }
 ```
 
+### 8.1 좌석·하네스·케이스별 비용·토큰 관제 투영 스키마 (`UsageProjection`)
+
+별도 원장 이벤트를 추가하지 않고, 케이스 원장의 `cell.completed`(`seat`, `delegate`, `model_family`, `tokens_used`, `duration_ms`), `gate.evaluated`(첫 시도 통과 여부 및 재시도 토큰 분류), `case.opened`/`Appetite`(`spent_minutes`, `spent_cost_usd`)만을 열람 구역(`readerZone`) 범위 안에서 결정론적으로 집계합니다(`open` 열람 시 `secure` 케이스·좌석 비용 및 존재 여부 비노출).
+
+```json
+{
+  "zone": "secure",
+  "totals": {
+    "total_tokens": 284500,
+    "retry_waste_tokens": 31200,
+    "total_duration_ms": 1920000,
+    "spent_cost_usd": 6.45,
+    "first_pass_gate_rate": 0.86
+  },
+  "by_seat": [
+    {
+      "seat_id": "orders-api",
+      "archetype_id": "backend-dev",
+      "zone": "secure",
+      "completed_tasks": 6,
+      "tokens_used": 142000,
+      "retry_tokens": 18000,
+      "avg_tokens_per_task": 23667
+    }
+  ],
+  "by_delegate": [
+    {
+      "delegate": "codex",
+      "model_family": "openai-gpt",
+      "zone": "secure",
+      "tokens_used": 142000,
+      "duration_ms": 840000,
+      "rate_limit_incidents": 1
+    }
+  ]
+}
+```
+
 ---
 
 ## 9. 웹 콘솔 BFF (`cmd/nerv-web`) REST · SSE 와이어 계약
@@ -733,15 +776,17 @@
 | HTTP 엔드포인트 | 구역 경계 및 응답 규약 |
 |---|---|
 | `GET /api/menus?zone=secure\|open` | 서버 주도 내비게이션 레일 목록과 미결 배지 수(`badge`)를 반환합니다 (`open` 구역에서는 `inbox` 제외). |
-| `GET /api/inbox` | `secure` 전용 결정 수신함 목록(`items`)과 TOCTOU 방어용 6자리 `snapshot_token`을 반환합니다 (`open` 요청 시 `403`). |
+| `GET /api/inbox` | `secure` 전용 결정 수신함 목록(`items`), 담당 좌석 후보(`assignees`), 결정 전 질의응답 스레드(`inquiries`), TOCTOU 방어용 `snapshot_token`을 반환합니다 (`open` 요청 시 `403`). |
+| `POST /api/decisions/ask` | 결정 승인 전 담당 좌석(`target_seat`)에 읽기 전용 질의(`question`)를 보내 케이스 원장에 기록하고 응답(`inquiry`)을 반환합니다 (`snapshot_token` 불변 유지, `secure` 문맥의 `open` 모델 전달 금지). |
 | `POST /api/decisions/resolve` | `{case_id, decision_id, option, snapshot_token}`을 검증해 결정을 해소합니다. 큐 변동으로 `snapshot_token`이 어긋나면 `409 Conflict`를 반환합니다. |
-| `GET /api/cases?zone=secure\|open` | 열람 구역에서 접근 가능한 케이스 상태 목록을 반환합니다 (`open` 구역에서는 `secure` 케이스 제외). |
-| `GET /api/secure/hub` | `secure` 및 `open` 정본 산출물 전체와 전이 오염(`tainted`) 판정값을 반환합니다. |
-| `GET /api/open/hub` | 물리 분리된 `ledger/open/global.jsonl`만 읽어 공개·외부 산출물만 반환합니다 (`secure` 메타데이터 비노출). |
-| `GET /api/seats?zone=secure\|open` | 열람 구역에서 조회 가능한 활성 `Seat`(`repo_id`, `model`, `endpoint_profile` 포함) 맵을 반환합니다. |
-| `DELETE /api/seats/{seatID}/dossier/{entryID}` | 지정 `Role Dossier`에서 오학습된 원칙·교정을 즉시 제거하고 전역 원장에 `dossier.pruned`를 기록합니다. |
-| `GET /api/releases?zone=secure\|open` | 릴리즈 일정과 실시간 배포 준비도(`CheckReadiness`) 성적표를 함께 반환합니다. |
-| `GET /api/agents?zone=secure\|open` | 상단 `Agent Fleet Pulse Bar`용 에이전트 가용성·잔여 쿼터 목록을 반환합니다. |
+| `GET /api/cases?zone=secure\|open` | 열람 구역에서 접근 가능한 케이스 상태 목록, 구역 투영된 `dag_nodes`, 스쿼드×팀 2차원 격자(`squad_matrix`)를 반환합니다 (`open` 구역에서는 `secure` 케이스·좌석·태스크 제외). |
+| `GET /api/secure/hub` | `secure` 및 `open` 정본 산출물 전체, 전이 오염(`tainted`), 반출 원본 계보(`declassified_from_uri`)를 반환합니다. |
+| `GET /api/open/hub` | 물리 분리된 `ledger/open/global.jsonl`만 읽어 공개·외부 산출물만 반환합니다 (`secure` 메타데이터 및 `declassified_from_uri` 비노출). |
+| `GET /api/seats?zone=secure\|open` | 열람 구역에서 조회 가능한 활성 `Seat` 맵과 직무 보관함(`dossiers`, `active_tokens`)을 반환합니다. |
+| `DELETE /api/seats/{seatID}/dossier/{entryID}` | 지정 `Role Dossier`에서 오학습된 원칙·교정을 즉시 제거하고 전역 원장에 수동 삭제 이벤트를 기록합니다. |
+| `GET /api/releases?zone=secure\|open` | 릴리즈 일정, 실시간 배포 준비도(`CheckReadiness`), 구역 필터링된 피드백→이슈→케이스→릴리즈 추적 그래프 데이터를 반환합니다. |
+| `GET /api/agents?zone=secure\|open` | 에이전트 가용성·잔여 쿼터 목록과 스쿼드(케이스 레일)×팀(직군 좌석·하네스) 배정 격자(`squad_matrix`)를 반환합니다. |
+| `GET /api/telemetry/usage?zone=secure\|open` *(목표)* | 구역 범위 내 좌석·하네스·케이스별 누적 토큰, 재시도 낭비 토큰, 소요 시간 및 예산 소진율(`UsageProjection`)을 반환합니다. |
 | `GET /api/events?zone=secure\|open&from_seq=N` | 탭당 단일 SSE 스트림(`text/event-stream`, `Cache-Control: no-store`)으로 해당 구역 원장 증분 이벤트를 실시간 중계합니다. |
 
 ```json
@@ -787,3 +832,5 @@
    - **AC-05 (다중 저장소 원자적 전진)**: 2개 이상 저장소 통합 중 후속 저장소가 더티 상태이거나 fast-forward 불가이면 선행 저장소 브랜치도 초기 SHA를 그대로 유지.
    - **AC-06 (`open` 샌드박스 경계 0유출)**: 긴 `$TMPDIR`(`>180B`) 환경에서도 프록시 유닉스 소켓이 `sun_path` 한도 안에서 기동되며, `open` 샌드박스 내부에서 사내 저장소·형제 저장소·`secure` 원장/허브·호스트 `~`·로컬 웹 BFF 조회가 전부 차단됨([redteam_zone_bypass_test.go](../internal/app/redteam_zone_bypass_test.go)).
    - **AC-07 (미등록 진입점 컴파일·테스트 차단)**: `RegisteredHTTPsurfaces` / `RegisteredCLISubcommands`에 등록되지 않은 라우트나 무인증 `/api/*` 핸들러 추가 시 `TestSurfaceRegistryCompletenessAndAuthInvariants` 즉시 실패.
+   - **AC-08 (에이전트 설정·훅 보호 경로 변조 차단)**: 작업 `Cell` 내부에서 `.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.vscode/`, `AGENTS.md`, `CLAUDE.md`, `.git/hooks/`, `nerv.toml` 수정·생성·심볼릭링크 시도 시 커널 샌드박스에서 거부되며, 우회 커밋이 존재하더라도 러너·검증 대의원 실행 전 Gate 사전 검사에서 `ErrProtectedPathTampered`로 즉시 차단.
+   - **AC-09 (고위험 2인 검증 불일치 상정)**: `verify_quorum == 2` 태스크에서 두 검증 대의원 판정이 `1:1`로 갈리면 자동 통과나 재시도 루프 없이 양측 `citations[]`가 첨부된 `contest` 결정 카드 생성.
