@@ -1,6 +1,6 @@
 # NERV — 핵심 유스케이스 및 검증 추적표
 
-[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [런타임·CLI 운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
+[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [사용자 시나리오 →](SCENARIOS.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [런타임·CLI 운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
 
 > **문서-테스트 동기화 불변식.** 본 문서의 모든 유스케이스는 시퀀스 다이어그램(`mermaid`)과 실제 실행되는 자동화 테스트 함수를 1:1로 매핑합니다. `internal/arch/arch_test.go`의 `TestDocumentationLinksAndUseCaseTestRefs`가 본 문서에 기재된 `Test*` 함수의 실제 존재 여부와 링크 유효성을 매 빌드 자동 검사합니다.
 

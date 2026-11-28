@@ -1,6 +1,6 @@
 # NERV — 런타임·CLI 운영 및 검증 가이드
 
-[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [← 핵심 유스케이스](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [웹 콘솔 설계 →](WEB_UI.md)
+[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [← 사용자 시나리오](SCENARIOS.md) · [← 핵심 유스케이스](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [웹 콘솔 설계 →](WEB_UI.md)
 
 > **실행 가능한 운영 기준서.** 본 문서는 `nerv` CLI와 `cmd/nerv-web` 로컬 웹 콘솔 BFF의 디렉터리 구조, 설정 파일(`nerv.toml`), CLI 서브커맨드 규격, 격리 워크트리(`Cell`) 롤백 절차, 외부 커넥터 동기화 및 내장 검증 러너 동작을 설명합니다.
 
@@ -167,4 +167,4 @@ git revert -m 1 <merge_commit_sha>
 - 콘솔은 `/api/stream` WebSocket으로 전역·케이스 원장 이벤트를 받아 현재 화면을 갱신합니다([WEB_UI.md](WEB_UI.md) §3.3). CLI·실행 엔진이 원장을 바꿔도 폴링 주기(기본 1초) 안에 새로고침 없이 반영됩니다. 재연결 시 놓친 이벤트는 `resume`으로 다시 받고, 재전송 한도를 넘으면 화면을 다시 조회합니다.
 - 실행 요약의 `learning_error`는 종료된 케이스의 직무 학습 저장 오류입니다. 원인을 해소한 뒤 `nerv case retry-learning CASE-ID`를 실행하면 완료된 좌석의 집계와 영수증을 재사용합니다.
 - 5건 누적 전에도 유휴 시간에 직무 기억을 즉시 공고화하려면 `nerv seat dream -id <seat_id>`(또는 전체 `-all`, 웹 `POST /api/seats/{seatID}/dream`)를 실행하며, 상위 정본 갱신으로 발생한 `stale` 산출물 일괄 점검은 `nerv hub triage-stale [-open-cases]`로 수행합니다.
-- 토큰·재시도 낭비·첫 시도 관문 통과율 및 고무도장 승인 품질(`RubberStampWarning`)은 `nerv usage [-zone secure|open] [-json]` 또는 `GET /api/telemetry/usage`로 조회하며, 외부 커넥터는 `github`, `gitlab`(MR `!N` 포함), `jira`, `linear`, `sentry`, `alertmanager`, `slack`, `webhook` 8종 프로바이더를 지원합니다.
+- 토큰·재시도 낭비·첫 시도 관문 통과율 및 고무도장 승인 품질(`RubberStampWarning`)은 `nerv usage [-zone secure|open] [-json]` 또는 `GET /api/telemetry/usage`로 조회하며, 외부 커넥터는 `github`, `gitlab`(MR `!N` 포함), `confluence`, `jira`, `linear`, `sentry`, `alertmanager`, `slack`, `webhook` 9종 프로바이더와 로컬 옵시디언 호환 마크다운 Vault(`[vaults.<name>]`)를 지원합니다.

@@ -139,6 +139,7 @@ func TestDocumentationLinksAndUseCaseTestRefs(t *testing.T) {
 		"docs/CONTRACTS.md",
 		"docs/CLASS_DIAGRAM.md",
 		"docs/USECASES.md",
+		"docs/SCENARIOS.md",
 		"docs/OPERATIONS.md",
 		"docs/WEB_UI.md",
 	}

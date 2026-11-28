@@ -1,6 +1,6 @@
 # NERV — 사용자 요구사항 정의서 (SRS & 도메인 모델)
 
-[↑ 프로젝트 README](../README.md) · [아키텍처 명세 →](ARCHITECTURE.md) · [인간 중심 UX 설계 →](UX_DESIGN.md) · [유스케이스 →](USECASES.md) · [계약 스키마 →](CONTRACTS.md) · [클래스 설계 →](CLASS_DIAGRAM.md) · [운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
+[↑ 프로젝트 README](../README.md) · [아키텍처 명세 →](ARCHITECTURE.md) · [인간 중심 UX 설계 →](UX_DESIGN.md) · [사용자 시나리오 →](SCENARIOS.md) · [유스케이스 →](USECASES.md) · [계약 스키마 →](CONTRACTS.md) · [클래스 설계 →](CLASS_DIAGRAM.md) · [운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
 
 ---
 
