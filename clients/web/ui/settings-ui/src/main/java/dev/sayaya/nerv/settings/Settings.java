@@ -285,30 +285,16 @@ public class Settings implements EntryPoint {
 
         divider(panel);
 
-        // 2. Obsidian Vaults Section
+        // 2. Obsidian Vaults Section (Read-Only in Web UI — host nerv.toml authority)
         add(panel, "h3", Labels.t("settings.s032", "옵시디언 및 로컬 마크다운 Vault 목록")).className = "settings-subhead";
+        add(panel, "p", Labels.t("settings.s058",
+                "보안 정책상 로컬 파일시스템 Vault 경로 및 구역 추가와 변경은 서버의 nerv.toml에서만 허용됩니다 (열람 전용).")).className = "panel-sub";
         HTMLElement vaultListEl = add(panel, "div", "");
         vaultListEl.className = "settings-item-list";
-
-        HTMLElement addVaultGrid = add(panel, "div", "");
-        addVaultGrid.className = "form-grid settings-add-grid";
-        HTMLElement vName = inputField(addVaultGrid, "add-vault-name", Labels.t("settings.s035", "Vault 이름"), "", "team-vault", Icons.BOX_ARCHIVE);
-        HTMLElement vZone = zoneSelectField(addVaultGrid, "add-vault-zone", Labels.t("settings.s036", "구역"), "secure");
-        HTMLElement vPath = inputField(addVaultGrid, "add-vault-path", Labels.t("settings.s037", "로컬 디렉터리 경로"), "", "/var/lib/nerv/vault", Icons.FOLDER_OPEN);
-        final boolean[] vZoneTouched = new boolean[]{false};
-        final String[] loadedVaultName = new String[]{""};
-        vZone.addEventListener("change", evt -> vZoneTouched[0] = true);
-
-        Runnable[] redrawVaults = new Runnable[1];
-        redrawVaults[0] = () -> {
-            vaultListEl.textContent = "";
-            if (vaults.isEmpty()) {
-                add(vaultListEl, "p", Labels.t("settings.s033", "등록된 Vault가 없습니다.")).className = "lane-empty";
-                return;
-            }
-            for (int i = 0; i < vaults.size(); i++) {
-                final int idx = i;
-                JSONObject v = vaults.get(i);
+        if (vaults.isEmpty()) {
+            add(vaultListEl, "p", Labels.t("settings.s033", "등록된 Vault가 없습니다.")).className = "lane-empty";
+        } else {
+            for (JSONObject v : vaults) {
                 HTMLElement row = add(vaultListEl, "div", "");
                 row.className = "ci-check-row settings-list-row";
                 HTMLElement left = add(row, "div", "");
@@ -319,44 +305,9 @@ public class Settings implements EntryPoint {
                 add(left, "code", str(v, "path"));
                 HTMLElement right = add(row, "div", "");
                 right.className = "ci-check-meta";
-                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
-                    setFieldValue(vName, str(v, "name"));
-                    setFieldValue(vZone, str(v, "zone").isEmpty() ? "secure" : str(v, "zone"));
-                    setFieldValue(vPath, str(v, "path"));
-                    loadedVaultName[0] = str(v, "name");
-                    vZoneTouched[0] = true;
-                    vPath.focus();
-                }, Icons.COMPASS_DRAFTING);
-                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
-                    vaults.remove(idx);
-                    redrawVaults[0].run();
-                }, Icons.TRASH_CAN);
+                add(right, "small", Labels.t("settings.s002", "열람 전용")).setAttribute("data-tone", "neutral");
             }
-        };
-        redrawVaults[0].run();
-        panel.insertBefore(vaultListEl, addVaultGrid);
-
-        actionWithIcon(addVaultGrid, Labels.t("settings.s038", "Vault 추가"), () -> {
-            String nm = fieldValue(vName).trim();
-            if (nm.isEmpty()) { vName.focus(); return; }
-            JSONObject prev = findByName(vaults, nm);
-            String pt = fieldValue(vPath).trim();
-            if (pt.isEmpty() && prev == null) { vPath.focus(); return; }
-            JSONObject nv = prev != null ? cloneObj(prev) : new JSONObject();
-            nv.put("name", new JSONString(nm));
-            if (prev == null || vZoneTouched[0] || nm.equals(loadedVaultName[0])) {
-                nv.put("zone", new JSONString(fieldValue(vZone)));
-            }
-            if (!pt.isEmpty()) {
-                nv.put("path", new JSONString(pt));
-            }
-            replaceOrAddByName(vaults, nm, nv);
-            setFieldValue(vName, "");
-            setFieldValue(vPath, "");
-            loadedVaultName[0] = "";
-            vZoneTouched[0] = false;
-            redrawVaults[0].run();
-        }, false, Icons.PLUS, false).id = "add-vault-btn";
+        }
 
         divider(panel);
 
@@ -492,31 +443,16 @@ public class Settings implements EntryPoint {
 
         divider(panel);
 
-        // 4. Model Endpoints Section
+        // 4. Model Endpoints Section (Read-Only in Web UI — host nerv.toml authority)
         add(panel, "h3", Labels.t("settings.s047", "모델 엔드포인트 프로필")).className = "settings-subhead";
+        add(panel, "p", Labels.t("settings.s059",
+                "보안 정책상 LLM 엔드포인트 주소, 구역, 인증 환경변수 추가와 변경은 서버의 nerv.toml에서만 허용됩니다 (열람 전용).")).className = "panel-sub";
         HTMLElement epListEl = add(panel, "div", "");
         epListEl.className = "settings-item-list";
-
-        HTMLElement addEpGrid = add(panel, "div", "");
-        addEpGrid.className = "form-grid settings-add-grid";
-        HTMLElement epName = inputField(addEpGrid, "add-ep-name", Labels.t("settings.s054", "엔드포인트 이름"), "", "local-ollama", Icons.SERVER);
-        HTMLElement epZone = zoneSelectField(addEpGrid, "add-ep-zone", Labels.t("settings.s036", "구역"), "secure");
-        HTMLElement epUrl = inputField(addEpGrid, "add-ep-url", Labels.t("settings.s055", "기본 URL (base_url)"), "", "http://127.0.0.1:11434/v1", Icons.GLOBE);
-        HTMLElement epModel = inputField(addEpGrid, "add-ep-model", Labels.t("settings.s056", "기본 모델 (fallback_model)"), "", "qwen2.5-coder:32b", Icons.BOLT);
-        final boolean[] epZoneTouched = new boolean[]{false};
-        final String[] loadedEpName = new String[]{""};
-        epZone.addEventListener("change", evt -> epZoneTouched[0] = true);
-
-        Runnable[] redrawEps = new Runnable[1];
-        redrawEps[0] = () -> {
-            epListEl.textContent = "";
-            if (endpoints.isEmpty()) {
-                add(epListEl, "p", Labels.t("settings.s048", "등록된 엔드포인트 프로필이 없습니다.")).className = "lane-empty";
-                return;
-            }
-            for (int i = 0; i < endpoints.size(); i++) {
-                final int idx = i;
-                JSONObject ep = endpoints.get(i);
+        if (endpoints.isEmpty()) {
+            add(epListEl, "p", Labels.t("settings.s048", "등록된 엔드포인트 프로필이 없습니다.")).className = "lane-empty";
+        } else {
+            for (JSONObject ep : endpoints) {
                 String ez = !str(ep, "zone").isEmpty() ? str(ep, "zone") : str(ep, "kind");
                 HTMLElement row = add(epListEl, "div", "");
                 row.className = "ci-check-row settings-list-row";
@@ -526,55 +462,12 @@ public class Settings implements EntryPoint {
                 add(left, "strong", str(ep, "name"));
                 if (!ez.isEmpty()) add(left, "small", ez).setAttribute("data-tone", "secure".equals(ez) ? "done" : "active");
                 if (!str(ep, "base_url").isEmpty()) add(left, "code", str(ep, "base_url"));
+                if (!str(ep, "fallback_model").isEmpty()) add(left, "small", str(ep, "fallback_model")).setAttribute("data-tone", "neutral");
                 HTMLElement right = add(row, "div", "");
                 right.className = "ci-check-meta";
-                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
-                    setFieldValue(epName, str(ep, "name"));
-                    setFieldValue(epZone, "open".equals(str(ep, "zone")) ? "open" : "secure");
-                    setFieldValue(epUrl, str(ep, "base_url"));
-                    setFieldValue(epModel, str(ep, "fallback_model"));
-                    loadedEpName[0] = str(ep, "name");
-                    epZoneTouched[0] = true;
-                    epUrl.focus();
-                }, Icons.COMPASS_DRAFTING);
-                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
-                    endpoints.remove(idx);
-                    redrawEps[0].run();
-                }, Icons.TRASH_CAN);
+                add(right, "small", Labels.t("settings.s002", "열람 전용")).setAttribute("data-tone", "neutral");
             }
-        };
-        redrawEps[0].run();
-        panel.insertBefore(epListEl, addEpGrid);
-
-        actionWithIcon(addEpGrid, Labels.t("settings.s057", "엔드포인트 추가"), () -> {
-            String nm = fieldValue(epName).trim();
-            if (nm.isEmpty()) { epName.focus(); return; }
-            JSONObject prev = findByName(endpoints, nm);
-            boolean wasLoaded = prev != null && nm.equals(loadedEpName[0]);
-            String uVal = fieldValue(epUrl).trim();
-            if (uVal.isEmpty() && prev == null) { epUrl.focus(); return; }
-
-            JSONObject ne = prev != null ? cloneObj(prev) : new JSONObject();
-            ne.put("name", new JSONString(nm));
-            if (prev == null || epZoneTouched[0] || wasLoaded) {
-                String zVal = fieldValue(epZone);
-                ne.put("zone", new JSONString(zVal));
-                if (prev == null || epZoneTouched[0]) {
-                    ne.put("approved_for_secure", JSONBoolean.getInstance("secure".equals(zVal)));
-                }
-            }
-            if (!uVal.isEmpty()) ne.put("base_url", new JSONString(uVal));
-            String mVal = fieldValue(epModel).trim();
-            if (!mVal.isEmpty() || wasLoaded) ne.put("fallback_model", new JSONString(mVal));
-
-            replaceOrAddByName(endpoints, nm, ne);
-            setFieldValue(epName, "");
-            setFieldValue(epUrl, "");
-            setFieldValue(epModel, "");
-            loadedEpName[0] = "";
-            epZoneTouched[0] = false;
-            redrawEps[0].run();
-        }, false, Icons.PLUS, false).id = "add-ep-btn";
+        }
 
         HTMLElement saveActions = add(panel, "div", "");
         saveActions.className = "form-actions";

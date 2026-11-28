@@ -275,6 +275,7 @@
       {delegate: "codex", model_family: "openai-gpt", zone: "secure", state: "healthy", model: "gpt-5-codex", endpoint: "corp-gateway", active_case_id: "CASE-09"},
       {delegate: "claude", model_family: "anthropic-claude", zone: "secure", state: "healthy", model: "claude-private", endpoint: "vpc-bedrock", active_case_id: "CASE-18"},
       {delegate: "magi", model_family: "magi-council", zone: "secure", state: "idle", model: "local-qwen", endpoint: "local-ollama"},
+      {delegate: "opencode", model_family: "opencode-multi", zone: "secure", state: "healthy", model: "ollama/qwen2.5-coder:32b", endpoint: "local-ollama"},
       {delegate: "agy", model_family: "google-gemini", zone: "open", state: "rate_limited", model: "gemini-public", endpoint: "public-gemini", active_case_id: "CASE-21",
         last_error: "429 quota exceeded (가짜 오류)", recovery_hint: "15분 뒤 자동 재시도하거나 결정 수신함에서 다른 하네스로 전환하세요."}
     ];
@@ -313,6 +314,7 @@
       ],
       integrations: [
         {name: "github-orders", provider: "github", zone: "secure", repo: "acme/orders-service", api_base_url: "https://api.github.com", auth_env: "GITHUB_TOKEN", sync_mode: "envelope_only", required_workflows: ["ci.yml", "e2e-canary.yml"]},
+        {name: "github-auth", provider: "github", zone: "secure", repo: "acme/auth-service", api_base_url: "https://api.github.com", auth_env: "GITHUB_APP_TOKEN", sync_mode: "envelope_only", required_workflows: ["ci.yml", "sec-audit.yml"]},
         {name: "ops-wiki", provider: "confluence", zone: "secure", project: "OPS", parent_page_id: "980000", api_base_url: "https://confluence.example.com", auth_env: "CONFLUENCE_TOKEN", sync_mode: "envelope_only"},
         {name: "argocd-prod", provider: "argocd", zone: "secure", app: "orders-service-prod", api_base_url: "https://argocd.example.com", auth_env: "ARGOCD_TOKEN", sync_mode: "envelope_only"},
         {name: "prom-canary", provider: "prometheus", zone: "secure", project: "prod-k8s", canary_window: "15m", api_base_url: "https://prometheus.example.com", auth_env: "PROM_TOKEN", sync_mode: "envelope_only"}
@@ -520,6 +522,7 @@
           {delegate: "codex", model_family: "openai-gpt", runs_total: 9, tokens_used: 48200, retry_waste_tokens: 4100, gates_passed: 7, gates_total: 8, first_pass_gates: 7, first_pass_gate_rate: 0.875, duration_ms: 192000},
           {delegate: "claude", model_family: "anthropic-claude", runs_total: 5, tokens_used: 29400, retry_waste_tokens: 0, gates_passed: 5, gates_total: 5, first_pass_gates: 5, first_pass_gate_rate: 1.0, duration_ms: 118000},
           {delegate: "magi", model_family: "magi-council", runs_total: 4, tokens_used: 21800, retry_waste_tokens: 3600, gates_passed: 3, gates_total: 4, first_pass_gates: 3, first_pass_gate_rate: 0.75, duration_ms: 94000},
+          {delegate: "opencode", model_family: "opencode-multi", runs_total: 3, tokens_used: 14200, retry_waste_tokens: 0, gates_passed: 3, gates_total: 3, first_pass_gates: 3, first_pass_gate_rate: 1.0, duration_ms: 52000},
           {delegate: "agy", model_family: "google-gemini", runs_total: 4, tokens_used: 16500, retry_waste_tokens: 1200, gates_passed: 3, gates_total: 3, first_pass_gates: 3, first_pass_gate_rate: 1.0, duration_ms: 68000}
         ];
 
@@ -585,7 +588,8 @@
         {delegate: "magi", version: "magi v0.9.4", model_family: "magi-council", healthy: true},
         {delegate: "agy", version: "agy 2.1.0", model_family: "google-gemini", healthy: true},
         {delegate: "claude", version: "claude-code 1.0.28", model_family: "anthropic-claude", healthy: true},
-        {delegate: "codex", version: "codex-cli 0.42.0", model_family: "openai-gpt", healthy: true}
+        {delegate: "codex", version: "codex-cli 0.42.0", model_family: "openai-gpt", healthy: true},
+        {delegate: "opencode", version: "opencode v2.2.7", model_family: "opencode-multi", healthy: true}
       ],
       vaults: state.settings.vaults.map(v => ({name: v.name, zone: v.zone, accessible: true, detail: "정상 접근 가능"})),
       connectors: state.settings.integrations.map(i => ({
@@ -1087,6 +1091,17 @@
     const nextVaults = Array.isArray(body.vaults) ? body.vaults : state.settings.vaults;
     const nextInts = Array.isArray(body.integrations) ? body.integrations : state.settings.integrations;
     const nextEps = Array.isArray(body.endpoints) ? body.endpoints : state.settings.endpoints;
+    const allowedAuthByOrigin = {};
+    for (const oldInt of state.settings.integrations) {
+      const orig = String(oldInt.api_base_url || (oldInt.provider === "github" ? "https://api.github.com" : "")).replace(/\/+$/, "").toLowerCase();
+      if (orig && oldInt.auth_env) (allowedAuthByOrigin[orig] ||= new Set()).add(oldInt.auth_env);
+    }
+    for (const ni of nextInts) {
+      const orig = String(ni.api_base_url || (ni.provider === "github" ? "https://api.github.com" : "")).replace(/\/+$/, "").toLowerCase();
+      if (ni.auth_env && !allowedAuthByOrigin[orig]?.has(ni.auth_env)) {
+        return json(403, {error: "binding an unapproved auth_env credential to connector host via web API is forbidden"});
+      }
+    }
     if (nextTier === "airgapped") {
       if (nextInts.length > 0) {
         return json(400, {error: "airgapped deployment_tier forbids external integrations; remove connectors first"});

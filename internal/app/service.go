@@ -224,25 +224,31 @@ func (s *Service) ValidateLedgerForTier(ctx context.Context, tier string) error 
 	if clean != "airgapped" && clean != "vpc-private" {
 		return nil
 	}
-	if seats, err := s.ListSeats(ctx, zone.Secure); err == nil {
-		for _, st := range seats {
-			if st.Zone == zone.Open {
-				return fmt.Errorf("%w: existing seat %q uses open zone under %s tier", ErrTierForbidsOpenZone, st.SeatID, clean)
-			}
+	seats, err := s.ListSeats(ctx, zone.Secure)
+	if err != nil {
+		return fmt.Errorf("inspect seats for %s tier: %w", clean, err)
+	}
+	for _, st := range seats {
+		if st.Zone == zone.Open {
+			return fmt.Errorf("%w: existing seat %q uses open zone under %s tier", ErrTierForbidsOpenZone, st.SeatID, clean)
 		}
 	}
-	if rows, _, err := s.Dashboard(ctx); err == nil {
-		for _, row := range rows {
-			if row.Case != nil && row.Case.Zone == zone.Open {
-				return fmt.Errorf("%w: existing case %q uses open zone under %s tier", ErrTierForbidsOpenZone, row.Case.ID, clean)
-			}
+	rows, _, err := s.Dashboard(ctx)
+	if err != nil {
+		return fmt.Errorf("inspect cases for %s tier: %w", clean, err)
+	}
+	for _, row := range rows {
+		if row.Case != nil && row.Case.Zone == zone.Open {
+			return fmt.Errorf("%w: existing case %q uses open zone under %s tier", ErrTierForbidsOpenZone, row.Case.ID, clean)
 		}
 	}
-	if issues, err := s.ListIssues(ctx, zone.Secure); err == nil {
-		for _, iss := range issues {
-			if iss.Zone == zone.Open {
-				return fmt.Errorf("%w: existing issue %q uses open zone under %s tier", ErrTierForbidsOpenZone, iss.IssueID, clean)
-			}
+	issues, err := s.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		return fmt.Errorf("inspect issues for %s tier: %w", clean, err)
+	}
+	for _, iss := range issues {
+		if iss.Zone == zone.Open {
+			return fmt.Errorf("%w: existing issue %q uses open zone under %s tier", ErrTierForbidsOpenZone, iss.IssueID, clean)
 		}
 	}
 	return nil

@@ -50,12 +50,12 @@ flowchart TB
     end
 
     subgraph secure_zone ["보안 구역 (Zone: secure — 인가된 사내/엔터프라이즈 엔드포인트만 허용)"]
-        SEC_DEL["Delegate 실행기 (magi, codex, claude, agy)<br/>조건: EndpointProfile.zone == secure & 외부 웹 차단"]
+        SEC_DEL["Delegate 실행기 (magi, codex, claude, agy, opencode)<br/>조건: EndpointProfile.zone == secure & 외부 웹 차단"]
         SEC_CELLS[("보안 Cell / Verify Cell / Integration Cell<br/>인가 엔드포인트 외 OS 이그레스 전면 차단")]
     end
 
     subgraph open_zone ["비보안 구역 (Zone: open — 퍼블릭 모델 API 및 외부 웹 조사 허용)"]
-        OPEN_DEL["Delegate 실행기 (agy, claude, codex, magi)<br/>조건: 사내 저장소 마운트 원천 불가"]
+        OPEN_DEL["Delegate 실행기 (agy, claude, codex, magi, opencode)<br/>조건: 사내 저장소 마운트 원천 불가"]
         OPEN_CELLS[("비보안 빈 작업 Cell<br/>공개 웹/브라우저 조사 수행")]
     end
 

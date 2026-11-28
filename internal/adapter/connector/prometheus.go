@@ -45,6 +45,11 @@ func NewPrometheusConnector(prof config.IntegrationProfile, allowLoopbackForTest
 			return nil, fmt.Errorf("prometheus integration %q canary_window %q must be > 0 and <= 24h", prof.Name, win)
 		}
 	}
+	for mKey, mSpec := range prof.Metrics {
+		if strings.TrimSpace(mSpec.Query) == "" {
+			return nil, fmt.Errorf("prometheus integration %q metric %q requires a non-empty PromQL query", prof.Name, mKey)
+		}
+	}
 	prof.APIBaseURL = baseURL
 	return &PrometheusConnector{
 		prof:   prof,
@@ -131,10 +136,6 @@ func (p *PrometheusConnector) FetchCanaryMetrics(ctx context.Context, releaseID,
 	var checks []delivery.CanaryMetricCheck
 	for _, key := range keys {
 		spec := p.prof.Metrics[key]
-		q := strings.TrimSpace(spec.Query)
-		if q == "" {
-			continue
-		}
 		dir := strings.ToLower(strings.TrimSpace(spec.Direction))
 		if dir != "min" {
 			dir = "max"
@@ -144,6 +145,13 @@ func (p *PrometheusConnector) FetchCanaryMetrics(ctx context.Context, releaseID,
 			Unit:      spec.Unit,
 			Threshold: spec.Threshold,
 			Direction: dir,
+		}
+		q := strings.TrimSpace(spec.Query)
+		if q == "" {
+			chk.Status = "missing"
+			anyMissing = true
+			checks = append(checks, chk)
+			continue
 		}
 		if spec.HasBaseline {
 			chk.Baseline = spec.Baseline

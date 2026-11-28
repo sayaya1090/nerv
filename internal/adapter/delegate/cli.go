@@ -35,10 +35,10 @@ var (
 	ErrRunNotFound           = errors.New("active run_id not found")
 )
 
-// Config configures a native CLI harness adapter (magi, agy, claude, codex).
+// Config configures a native CLI harness adapter (magi, agy, claude, codex, opencode).
 // OS sandboxing is ENABLED BY DEFAULT (`DisableOSSandbox == false`, fail-closed).
 type Config struct {
-	Harness             string                          // "magi" | "agy" | "claude" | "codex"
+	Harness             string                          // "magi" | "agy" | "claude" | "codex" | "opencode"
 	BinaryOverride      string                          // optional explicit executable path (used in tests or custom installs)
 	Model               string                          // optional model identifier passed via --model / -model
 	ModelFamilyOverride string                          // optional model family override
@@ -426,20 +426,39 @@ func (d *CLIDelegate) runProcess(
 
 	execBin := binPath
 	execArgv := argv
+	childEnv := BuildSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone, effectiveEP, allowedLocalURL, proxy.ProxyToken, d.cfg.PassEnvPrefixes)
+	if d.cfg.Harness == "opencode" {
+		if inlineCfg, adjusted := BuildOpenCodeInlineConfig(allowedLocalURL, proxy.ProxyToken, execArgv); inlineCfg != "" {
+			childEnv = append(childEnv, "OPENCODE_CONFIG_CONTENT="+inlineCfg)
+			execArgv = adjusted
+		}
+	}
+
+	sbSpec := SandboxSpec{
+		Workdir:              workdir,
+		SandboxHome:          sandboxHome,
+		SandboxTmp:           sandboxTmp,
+		AllowedReadFiles:     allowedReadFiles,
+		ReadOnlyWorkdir:      readOnly,
+		AllowProtectedWrites: allowProtectedWrites,
+		Zone:                 effectiveZone,
+		AllowedLocalURL:      allowedLocalURL,
+		ProxyUnixSocket:      proxy.UnixSocket,
+		EnforceOpenProxy:     enforceOpenProxy,
+		DeniedReadPaths:      d.effectiveDeniedReadPaths(workdir, effectiveZone),
+	}
 	if !d.cfg.DisableOSSandbox {
-		execBin, execArgv, err = WrapWithOSSandbox(binPath, argv, SandboxSpec{
-			Workdir:              workdir,
-			SandboxHome:          sandboxHome,
-			SandboxTmp:           sandboxTmp,
-			AllowedReadFiles:     allowedReadFiles,
-			ReadOnlyWorkdir:      readOnly,
-			AllowProtectedWrites: allowProtectedWrites,
-			Zone:                 effectiveZone,
-			AllowedLocalURL:      allowedLocalURL,
-			ProxyUnixSocket:      proxy.UnixSocket,
-			EnforceOpenProxy:     enforceOpenProxy,
-			DeniedReadPaths:      d.effectiveDeniedReadPaths(workdir, effectiveZone),
-		})
+		if d.cfg.Harness == "opencode" && strings.TrimSpace(d.cfg.BinaryOverride) == "" && runtime.GOOS == "darwin" {
+			srvURL, extraPort, pw, stopSrv, sErr := startSandboxedOpenCodeServer(ctx, binPath, workdir, childEnv, sbSpec, d.cfg.InterruptGrace)
+			if sErr != nil {
+				return port.RunOutput{}, sErr
+			}
+			defer stopSrv()
+			sbSpec.ExtraAllowedLocalPort = extraPort
+			execArgv = rewriteOpenCodeServerArgs(execArgv, srvURL)
+			childEnv = append(childEnv, "OPENCODE_SERVER_PASSWORD="+pw, "OPENCODE_PASSWORD="+pw)
+		}
+		execBin, execArgv, err = WrapWithOSSandbox(binPath, execArgv, sbSpec)
 		if err != nil {
 			return port.RunOutput{}, err
 		}
@@ -448,7 +467,7 @@ func (d *CLIDelegate) runProcess(
 	start := time.Now()
 	cmd := exec.Command(execBin, execArgv...)
 	cmd.Dir = workdir
-	cmd.Env = BuildSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone, effectiveEP, allowedLocalURL, proxy.ProxyToken, d.cfg.PassEnvPrefixes)
+	cmd.Env = childEnv
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if stdinText != "" {
 		cmd.Stdin = strings.NewReader(stdinText)
@@ -495,9 +514,15 @@ func (d *CLIDelegate) runProcess(
 	}
 
 	dur := time.Since(start).Milliseconds()
+	outText := strings.TrimSpace(stdout.String())
+	var outTokens int
+	if d.cfg.Harness == "opencode" {
+		outText, outTokens = NormalizeOpenCodeOutput(stdout.String(), strings.TrimSpace(schemaFile) != "")
+	}
 	out := port.RunOutput{
-		Text:        strings.TrimSpace(stdout.String()),
+		Text:        outText,
 		ModelFamily: d.ModelFamily(),
+		TokensUsed:  outTokens,
 		DurationMS:  dur,
 	}
 	if waitErr != nil {

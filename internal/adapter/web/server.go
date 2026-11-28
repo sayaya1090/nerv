@@ -2567,15 +2567,40 @@ func enforceWebSettingsSecurityPolicy(existing, next *config.Config, allowLoopba
 			return errors.New("registering new LLM endpoints via web API is forbidden; configure [endpoints.*] in nerv.toml")
 		}
 		if strings.TrimSpace(prev.BaseURL) != strings.TrimSpace(ep.BaseURL) ||
+			strings.TrimSpace(prev.AuthEnv) != strings.TrimSpace(ep.AuthEnv) ||
 			prev.Zone != ep.Zone ||
 			prev.ApprovedForSecure != ep.ApprovedForSecure ||
 			!slices.Equal(prev.AllowedDomains, ep.AllowedDomains) {
-			return errors.New("modifying endpoint base_url, zone, approved_for_secure, or allowed_domains via web API is forbidden")
+			return errors.New("modifying endpoint base_url, auth_env, zone, approved_for_secure, or allowed_domains via web API is forbidden")
+		}
+	}
+
+	allowedAuthByOrigin := make(map[string]map[string]bool)
+	allowedWebhookByOrigin := make(map[string]map[string]bool)
+	for _, oldInt := range prevInts {
+		orig := canonicalSettingsOrigin(oldInt.Provider, oldInt.APIBaseURL)
+		if orig == "" {
+			continue
+		}
+		if a := strings.TrimSpace(oldInt.AuthEnv); a != "" {
+			if allowedAuthByOrigin[orig] == nil {
+				allowedAuthByOrigin[orig] = make(map[string]bool)
+			}
+			allowedAuthByOrigin[orig][a] = true
+		}
+		if ws := strings.TrimSpace(oldInt.WebhookSecretEnv); ws != "" {
+			if allowedWebhookByOrigin[orig] == nil {
+				allowedWebhookByOrigin[orig] = make(map[string]bool)
+			}
+			allowedWebhookByOrigin[orig][ws] = true
 		}
 	}
 
 	for name, ip := range next.Integrations {
 		prev, exists := prevInts[name]
+		orig := canonicalSettingsOrigin(ip.Provider, ip.APIBaseURL)
+		authEnv := strings.TrimSpace(ip.AuthEnv)
+		webhookEnv := strings.TrimSpace(ip.WebhookSecretEnv)
 		if exists {
 			prevZone := prev.Zone
 			if prevZone == "" {
@@ -2589,6 +2614,12 @@ func enforceWebSettingsSecurityPolicy(existing, next *config.Config, allowLoopba
 			}
 			if !sameSettingsURLOrigin(prev.APIBaseURL, ip.APIBaseURL) {
 				return errors.New("changing connector api_base_url origin via web API is forbidden")
+			}
+			if authEnv != "" && authEnv != strings.TrimSpace(prev.AuthEnv) && !allowedAuthByOrigin[orig][authEnv] {
+				return errors.New("binding an unapproved auth_env credential to connector host via web API is forbidden; configure auth_env in nerv.toml")
+			}
+			if webhookEnv != "" && webhookEnv != strings.TrimSpace(prev.WebhookSecretEnv) && !allowedWebhookByOrigin[orig][webhookEnv] {
+				return errors.New("binding an unapproved webhook_secret_env credential to connector host via web API is forbidden; configure webhook_secret_env in nerv.toml")
 			}
 			if ip.AllowOutboundPush {
 				if !prev.AllowOutboundPush ||
@@ -2605,9 +2636,30 @@ func enforceWebSettingsSecurityPolicy(existing, next *config.Config, allowLoopba
 			if ip.Zone == zone.Secure && !isPrivateSettingsOrigin(ip.APIBaseURL, allowLoopback) {
 				return errors.New("registering a secure-zone connector targeting a public external host via web API is forbidden; configure it in nerv.toml")
 			}
+			if authEnv != "" && (orig == "" || !allowedAuthByOrigin[orig][authEnv]) {
+				return errors.New("binding auth_env on a new connector via web API requires an operator-authorized credential for that host in nerv.toml")
+			}
+			if webhookEnv != "" && (orig == "" || !allowedWebhookByOrigin[orig][webhookEnv]) {
+				return errors.New("binding webhook_secret_env on a new connector via web API requires an operator-authorized credential for that host in nerv.toml")
+			}
 		}
 	}
 	return nil
+}
+
+func canonicalSettingsOrigin(provider, rawURL string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(rawURL), "/")
+	if trimmed == "" && strings.EqualFold(strings.TrimSpace(provider), "github") {
+		trimmed = "https://api.github.com"
+	}
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
 }
 
 func sameSettingsURLOrigin(a, b string) bool {

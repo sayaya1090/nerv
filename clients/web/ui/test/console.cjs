@@ -242,9 +242,31 @@ async function run() {
     await manager.locator('#open-settings').click();
     await manager.locator('.doctor-panel').waitFor();
     await manager.getByText('sandbox-exec', {exact: false}).first().waitFor();
+    assert.equal(await manager.locator('#add-vault-btn').count(), 0, 'file-only Vault section must be read-only in Web UI');
+    assert.equal(await manager.locator('#add-ep-btn').count(), 0, 'file-only Endpoint section must be read-only in Web UI');
     await manager.locator('#save-settings-btn').click();
     await manager.getByText('런타임 설정(nerv.toml)을 저장하고 즉시 반영했습니다.').first().waitFor();
     assert(existsSync(cfgPath), 'POST /api/settings must atomically write nerv.toml');
+
+    // Verify FlowGraph resize listeners are cleaned up on screen navigation without resizing!
+    const resizeAdds = await manager.evaluate(async () => {
+      let active = 0;
+      const origAdd = window.addEventListener.bind(window);
+      const origRem = window.removeEventListener.bind(window);
+      const tracked = new Set();
+      window.addEventListener = (t, fn, opts) => { if (t === 'resize') { tracked.add(fn); active = tracked.size; } return origAdd(t, fn, opts); };
+      window.removeEventListener = (t, fn, opts) => { if (t === 'resize') { tracked.delete(fn); active = tracked.size; } return origRem(t, fn, opts); };
+      window.__trackedResizeCount = () => active;
+      return active;
+    });
+    assert.equal(resizeAdds, 0);
+    for (let round = 0; round < 3; round++) {
+      await manager.locator('#railNav .dest[href="/hub"]').click();
+      await manager.locator('svg.flow-svg.lineage-graph .flow-node').first().waitFor();
+      await manager.locator('#railNav .dest[href="/inbox"]').click();
+      await manager.locator('#nerv-view[data-screen="inbox"]').waitFor();
+    }
+    assert.equal(await manager.evaluate(() => window.__trackedResizeCount()), 0, 'FlowGraph resize listeners must be detached on screen navigation');
 
     let releaseMenu, markPending;
     const hold=new Promise(resolve=>releaseMenu=resolve), pending=new Promise(resolve=>markPending=resolve);

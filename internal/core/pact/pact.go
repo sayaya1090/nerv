@@ -586,8 +586,8 @@ func isProtectedTaskRelPath(rel string) bool {
 	for _, seg := range parts {
 		switch strings.ToLower(strings.TrimSpace(seg)) {
 		case ".git", ".github", ".gitmodules", ".gitattributes", ".gitconfig",
-			".claude", ".codex", ".gemini", ".agents", ".cursor", ".vscode", ".nerv",
-			"agents.md", "claude.md", "gemini.md", "nerv.toml":
+			".claude", ".codex", ".gemini", ".opencode", ".agents", ".cursor", ".vscode", ".nerv",
+			"agents.md", "claude.md", "gemini.md", "opencode.json", "opencode.jsonc", "nerv.toml":
 			return true
 		}
 	}

@@ -245,9 +245,19 @@
     $("railNav")?.replaceChildren();
     $("railBar")?.replaceChildren();
   }
+  const pageCleanups = [];
+  function onPageCleanup(fn) {
+    if (typeof fn === "function") pageCleanups.push(fn);
+  }
+  function runPageCleanups() {
+    while (pageCleanups.length > 0) {
+      try { pageCleanups.pop()(); } catch { /* ignore */ }
+    }
+  }
   function clearPage() {
     page++;
     hideProgress();
+    runPageCleanups();
     $("nerv-view").replaceChildren();
     showNotice("");
   }
@@ -520,6 +530,7 @@
       const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
       const commitSwap = () => {
+        runPageCleanups();
         $("nerv-view").replaceChildren();
         $("nerv-view").dataset.screen = menu.id;
         draw(JSON.stringify(body), detail);
@@ -1258,7 +1269,7 @@
     window.addEventListener("popstate",()=>{if(token)render();});
   }
   window.NervConsole=Object.freeze({
-    register, start, go,
+    register, onPageCleanup, start, go,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
     switchZone: z => { if (token && manager) enter(String(z || "secure")); },
     canManage: () => Boolean(manager && zone === "secure"),

@@ -2,9 +2,9 @@
 
 [요구사항 정의서](docs/REQUIREMENTS.md) | [아키텍처 명세](docs/ARCHITECTURE.md) | [인간 중심 UX 설계](docs/UX_DESIGN.md) | [사용자 시나리오](docs/SCENARIOS.md) | [핵심 유스케이스](docs/USECASES.md) | [계약 스키마](docs/CONTRACTS.md) | [클래스 설계](docs/CLASS_DIAGRAM.md) | [운영 가이드](docs/OPERATIONS.md) | [웹 콘솔 설계](docs/WEB_UI.md)
 
-> **상태: 코어 런타임, 웹 운영 콘솔, 외부 거버넌스 및 양방향 문서 발행 구현 완료 (2026-11-29).** 헥사고날 도메인 코어(`internal/core`), 구역 분리형 2계층 원장, 실물 마크다운/JSON 공유 산출물 허브, 피드백/이슈/릴리즈 거버넌스(`core/delivery`), 3종 `git worktree` 격리실과 정량 지표 경쟁 실행(`fan_out`), 허용목록 러너, 4대 네이티브 대의원 실행기(`CLIDelegate`), 11종 외부 트래커/CI/GitOps/카나리/문서/인시던트 커넥터(`adapter/connector`: GitHub, GitLab, Confluence, Argo CD, Prometheus, Jira, Linear, Sentry, Alertmanager, Slack, Webhook)와 옵시디언 호환 마크다운 Vault(양방향 완료 보고서 및 릴리즈 노트 발행 포함), 상시 백그라운드 스케줄러(`[scheduler]`), 비용 및 승인 품질 집계(`cost-ui` / `UsageProjection`), 시스템 환경 진단 및 설정 편집기(`settings-ui`), 단축 CLI(`cmd/nerv`) 및 GWT 멀티모듈 웹 콘솔(`cmd/nerv-web` + `clients/web/ui`)이 구현 및 검증되어 있습니다.
+> **상태: 코어 런타임, 웹 운영 콘솔, 외부 거버넌스 및 양방향 문서 발행 구현 완료 (2026-11-29).** 헥사고날 도메인 코어(`internal/core`), 구역 분리형 2계층 원장, 실물 마크다운/JSON 공유 산출물 허브, 피드백/이슈/릴리즈 거버넌스(`core/delivery`), 3종 `git worktree` 격리실과 정량 지표 경쟁 실행(`fan_out`), 허용목록 러너, 5대 네이티브 대의원 실행기(`CLIDelegate`: `magi`, `agy`, `claude`, `codex`, `opencode`), 11종 외부 트래커/CI/GitOps/카나리/문서/인시던트 커넥터(`adapter/connector`: GitHub, GitLab, Confluence, Argo CD, Prometheus, Jira, Linear, Sentry, Alertmanager, Slack, Webhook)와 옵시디언 호환 마크다운 Vault(양방향 완료 보고서 및 릴리즈 노트 발행 포함), 상시 백그라운드 스케줄러(`[scheduler]`), 비용 및 승인 품질 집계(`cost-ui` / `UsageProjection`), 시스템 환경 진단 및 설정 편집기(`settings-ui`), 단축 CLI(`cmd/nerv`) 및 GWT 멀티모듈 웹 콘솔(`cmd/nerv-web` + `clients/web/ui`)이 구현 및 검증되어 있습니다.
 
-**NERV**(`nerv`)는 여러 네이티브 AI 에이전트(**Magi** `magi`, **Google Antigravity** `agy`, **Claude Code** `claude`, **OpenAI Codex** `codex` 및 도메인 MCP 에이전트)를 지휘해 소프트웨어와 MSA의 문제를 실제로 해결하고 지속 개선하는 **관리자용 문제 해결/작전 통제 런타임**입니다.
+**NERV**(`nerv`)는 여러 네이티브 AI 에이전트(**Magi** `magi`, **Google Antigravity** `agy`, **Claude Code** `claude`, **OpenAI Codex** `codex`, **OpenCode** `opencode` 및 도메인 MCP 에이전트)를 지휘해 소프트웨어와 MSA의 문제를 실제로 해결하고 지속 개선하는 **관리자용 문제 해결/작전 통제 런타임**입니다.
 
 에이전트 간 토론은 다중 도메인 조율을 위한 보조 수단일 뿐입니다. NERV의 중심은 **“지금 어떤 사건(`Case`)을 풀고 있고, 어디에서 막혀 있으며, 관리자인 내가 무엇을 결정해야 하는가 — 그리고 각 담당 석(`Seat`)과 공유 산출물이 보안 경계를 어기지 않으면서 어떻게 축적되어 다음 문제를 더 정확히 푸는가”**에 있습니다.
 

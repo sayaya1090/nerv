@@ -133,7 +133,7 @@ func isSecretEnvName(upper string) bool {
 			return true
 		}
 	}
-	for _, pfx := range []string{"AWS_", "GITHUB_", "OPENAI_", "ANTHROPIC_", "GEMINI_", "GOOGLE_API_"} {
+	for _, pfx := range []string{"AWS_", "GITHUB_", "OPENAI_", "ANTHROPIC_", "GEMINI_", "GOOGLE_API_", "OPENCODE_"} {
 		if strings.HasPrefix(upper, pfx) {
 			return true
 		}
@@ -266,6 +266,7 @@ var ProtectedHarnessRelPaths = []string{
 	".claude",
 	".codex",
 	".gemini",
+	".opencode",
 	".agents",
 	".cursor",
 	".vscode",
@@ -280,15 +281,17 @@ var ProtectedHarnessRelPaths = []string{
 	"AGENTS.md",
 	"CLAUDE.md",
 	"GEMINI.md",
+	"opencode.json",
+	"opencode.jsonc",
 	"nerv.toml",
 }
 
 // IsProtectedBasename reports whether a file or directory basename matches a protected agent/git control name (case-insensitively).
 func IsProtectedBasename(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case ".claude", ".codex", ".gemini", ".agents", ".cursor", ".vscode",
+	case ".claude", ".codex", ".gemini", ".opencode", ".agents", ".cursor", ".vscode",
 		".git", ".github", ".gitmodules", ".gitattributes", ".gitconfig", ".nerv",
-		"agents.md", "claude.md", "gemini.md", "nerv.toml":
+		"agents.md", "claude.md", "gemini.md", "opencode.json", "opencode.jsonc", "nerv.toml":
 		return true
 	default:
 		return false
@@ -297,17 +300,18 @@ func IsProtectedBasename(name string) bool {
 
 // SandboxSpec describes filesystem read/write and network rules for WrapWithOSSandbox.
 type SandboxSpec struct {
-	Workdir              string
-	SandboxHome          string
-	SandboxTmp           string   // dedicated per-run TMPDIR (replaces shared /tmp write access!)
-	AllowedReadFiles     []string // explicit read-only files outside Workdir (e.g. consult/verify JSON schema)
-	ReadOnlyWorkdir      bool
-	AllowProtectedWrites bool // true ONLY when task explicitly sets allow_protected_paths
-	Zone                 zone.Zone
-	AllowedLocalURL      string   // e.g. "http://127.0.0.1:54321"
-	ProxyUnixSocket      string   // Unix socket path bridged inside Linux bwrap --unshare-net
-	EnforceOpenProxy     bool     // when true (open zone with allowed_domains), kernel blocks ALL direct egress except AllowedLocalURL!
-	DeniedReadPaths      []string // sensitive directories blocked at OS kernel level
+	Workdir               string
+	SandboxHome           string
+	SandboxTmp            string   // dedicated per-run TMPDIR (replaces shared /tmp write access!)
+	AllowedReadFiles      []string // explicit read-only files outside Workdir (e.g. consult/verify JSON schema)
+	ReadOnlyWorkdir       bool
+	AllowProtectedWrites  bool // true ONLY when task explicitly sets allow_protected_paths
+	Zone                  zone.Zone
+	AllowedLocalURL       string   // e.g. "http://127.0.0.1:54321"
+	ExtraAllowedLocalPort string   // optional single ephemeral loopback port for password-protected sidecar IPC inside the same sandbox
+	ProxyUnixSocket       string   // Unix socket path bridged inside Linux bwrap --unshare-net
+	EnforceOpenProxy      bool     // when true (open zone with allowed_domains), kernel blocks ALL direct egress except AllowedLocalURL!
+	DeniedReadPaths       []string // sensitive directories blocked at OS kernel level
 }
 
 // WrapWithOSSandbox wraps binPath and argv in an OS-level process sandbox (`sandbox-exec` on macOS,
@@ -667,12 +671,18 @@ func buildDarwinSeatbeltProfile(
 		if port := extractLoopbackPort(spec.AllowedLocalURL); port != "" {
 			fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", port)
 		}
+		if strings.TrimSpace(spec.ExtraAllowedLocalPort) != "" {
+			fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", strings.TrimSpace(spec.ExtraAllowedLocalPort))
+		}
 	} else if spec.Zone == zone.Open {
 		b.WriteString("(deny network-outbound (remote ip \"localhost:*\"))\n")
 		if isLoopbackHost(spec.AllowedLocalURL) {
 			if port := extractLoopbackPort(spec.AllowedLocalURL); port != "" {
 				fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", port)
 			}
+		}
+		if strings.TrimSpace(spec.ExtraAllowedLocalPort) != "" {
+			fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", strings.TrimSpace(spec.ExtraAllowedLocalPort))
 		}
 	}
 	return b.String()

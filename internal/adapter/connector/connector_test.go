@@ -482,4 +482,18 @@ func TestGitHubAndGitLabPaginationFetchesAllPagesAndBlocksCrossOriginLinkSSRF(t 
 	if len(glIss) != 2 || len(glMRs) != 2 {
 		t.Fatalf("expected 2 paginated GitLab issues and 2 MRs, got issues=%d mrs=%d", len(glIss), len(glMRs))
 	}
+
+	// 8. Prometheus empty PromQL query must be rejected by NewPrometheusConnector!
+	if _, err := connector.NewPrometheusConnector(config.IntegrationProfile{
+		Name:       "prom-empty-query",
+		Provider:   "prometheus",
+		Zone:       zone.Secure,
+		APIBaseURL: "http://127.0.0.1:9090",
+		Metrics: map[string]config.CanaryMetricSpec{
+			"err_rate": {Key: "err_rate", Query: "sum(rate(http_5xx[5m]))", Threshold: 0.5},
+			"p95":      {Key: "p95", Query: "   ", Threshold: 200},
+		},
+	}, true); err == nil {
+		t.Fatalf("expected NewPrometheusConnector to reject empty PromQL query")
+	}
 }

@@ -303,7 +303,7 @@ func cmdDoctor(dataDir string) int {
 			fmt.Printf("[OS SANDBOX]      PASS (%s / %s): %s\n\n", sb.OS, sb.Tool, sb.Detail)
 		}
 	}
-	harnesses := []string{"magi", "agy", "claude", "codex"}
+	harnesses := []string{"magi", "agy", "claude", "codex", "opencode"}
 	fmt.Printf("%-10s %-10s %-20s %s\n", "DELEGATE", "HEALTHY", "MODEL FAMILY", "VERSION / PATH")
 	fmt.Println(strings.Repeat("─", 86))
 	ctx := context.Background()
@@ -420,7 +420,7 @@ func cmdSeatSwitch(dataDir string, args []string) int {
 	fs := flag.NewFlagSet("seat switch", flag.ContinueOnError)
 	id := fs.String("id", "", "seat ID to switch")
 	z := fs.String("zone", "secure", "seat zone (secure|open)")
-	del := fs.String("delegate", "", "new delegate harness (magi|agy|claude|codex)")
+	del := fs.String("delegate", "", "new delegate harness (magi|agy|claude|codex|opencode)")
 	epName := fs.String("endpoint", "", "new endpoint profile from nerv.toml")
 	mod := fs.String("model", "", "new model identifier (e.g. claude-sonnet-4-6)")
 	cfgFile := fs.String("config", "", "path to nerv.toml")
@@ -509,7 +509,7 @@ func cmdAgents(dataDir string, args []string) int {
 	ctx := context.Background()
 	if len(args) > 0 && args[0] == "report" {
 		fs := flag.NewFlagSet("agents report", flag.ContinueOnError)
-		del := fs.String("delegate", "", "delegate name (magi|agy|claude|codex)")
+		del := fs.String("delegate", "", "delegate name (magi|agy|claude|codex|opencode)")
 		z := fs.String("zone", "secure", "zone (secure|open)")
 		state := fs.String("state", "healthy", "state (healthy|degraded|quota_exhausted|rate_limited|auth_expired|unreachable)")
 		rem := fs.Float64("remaining", -1, "remaining quota percentage (0..100)")

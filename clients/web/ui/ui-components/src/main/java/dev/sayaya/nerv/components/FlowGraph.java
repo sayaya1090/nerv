@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.components;
 
+import dev.sayaya.nerv.bridge.Host;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.EventListener;
@@ -165,8 +166,17 @@ public final class FlowGraph {
             drawSvg.run();
         };
         DomGlobal.window.addEventListener("resize", resizeHolder[0]);
+        registerCleanup(() -> DomGlobal.window.removeEventListener("resize", resizeHolder[0]));
 
         return panel;
+    }
+
+    private static void registerCleanup(Host.CleanupCallback fn) {
+        try {
+            Host.onPageCleanup(fn);
+        } catch (Throwable ignored) {
+            // Standalone unit harness without console.js falls back to lazy disconnect check on resize.
+        }
     }
 
     private static int measureAvailableWidth(HTMLElement panel, HTMLElement scroll) {

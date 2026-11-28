@@ -104,8 +104,8 @@ func TestDeclassificationScannerAndDelegateGuards(t *testing.T) {
 		t.Fatalf("expected clean summary to pass, got %+v", okRec)
 	}
 
-	// Verify all 4 harnesses produce safe Consult & Execute argv and block forbidden flags.
-	for _, h := range []string{"agy", "claude", "codex", "magi"} {
+	// Verify all 5 harnesses produce safe Consult & Execute argv and block forbidden flags.
+	for _, h := range []string{"agy", "claude", "codex", "magi", "opencode"} {
 		if _, err := delegate.BuildConsultArgs(h, "/tmp/cell", "/tmp/schema.json"); err != nil {
 			t.Fatalf("BuildConsultArgs(%s): %v", h, err)
 		}

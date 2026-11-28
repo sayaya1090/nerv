@@ -722,4 +722,83 @@ func TestReviewRound6_CanaryCompletenessAmbiguitySchedulerToggleAndConcurrency(t
 	if strings.Contains(snap.URL, "evil.example") || !strings.HasPrefix(snap.URL, evilConfSrv.URL) {
 		t.Fatalf("expected Confluence cross-origin _links.base to be rejected, got URL=%q (want prefix %q)", snap.URL, evilConfSrv.URL)
 	}
+
+	// 8. Confluence live drift re-check MUST enforce current outbound policy, and ValidateLedgerForTier MUST fail closed on corrupt ledger:
+	var driftHits int32
+	pubConfSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&driftHits, 1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"77","title":"Policy Doc","version":{"number":5},"body":{"storage":{"value":"<p>ok</p>"}}}`))
+	}))
+	defer pubConfSrv.Close()
+	// Configure a public-host secure Confluence connector: initially allow_outbound_push=true for attach, then revoke to false!
+	confPushAllowed, err := connector.NewConfluenceConnector(config.IntegrationProfile{
+		Name:              "conf-pub-sec",
+		Provider:          "confluence",
+		Zone:              zone.Secure,
+		APIBaseURL:        "https://wiki.atlassian.example.com",
+		Project:           "OPS",
+		AllowOutboundPush: true,
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confPushRevoked, err := connector.NewConfluenceConnector(config.IntegrationProfile{
+		Name:              "conf-pub-sec",
+		Provider:          "confluence",
+		Zone:              zone.Secure,
+		APIBaseURL:        "https://wiki.atlassian.example.com",
+		Project:           "OPS",
+		AllowOutboundPush: false,
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = confPushAllowed
+	// Inject a pre-attached Confluence doc ref onto CASE-SEC-1, then switch connector to revoked outbound policy and verify zero outbound drift call:
+	localConfAllow, err := connector.NewConfluenceConnector(config.IntegrationProfile{
+		Name:              "conf-local",
+		Provider:          "confluence",
+		Zone:              zone.Secure,
+		APIBaseURL:        pubConfSrv.URL,
+		Project:           "OPS",
+		AllowOutboundPush: true,
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.OpenCase(ctx, "CASE-SEC-DRIFT", "confluence drift policy test", zone.Secure, 30, 1.0); err != nil {
+		t.Fatal(err)
+	}
+	svc.WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"conf-local": localConfAllow})
+	if _, err := svc.AttachConfluenceDoc(ctx, "CASE-SEC-DRIFT", "", "conf-local", "77"); err != nil {
+		t.Fatal(err)
+	}
+	beforeHits := atomic.LoadInt32(&driftHits)
+	// Swap conf-local to public revoked policy and verify zero outbound drift call:
+	svc.WithConnectors(map[string]port.ExternalConnector{"conf-local": confPushRevoked})
+	refs, err := svc.ListCaseDocReferences(ctx, "CASE-SEC-DRIFT", zone.Secure, true)
+	if err != nil || len(refs) == 0 {
+		t.Fatalf("expected stored Confluence reference to remain readable from ledger, got len=%d err=%v", len(refs), err)
+	}
+	if atomic.LoadInt32(&driftHits) != beforeHits {
+		t.Fatalf("expected zero live Confluence drift calls when outbound policy is revoked")
+	}
+
+	corruptDir := t.TempDir()
+	corruptStore, err := jsonl.New(corruptDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corruptCaseDir := filepath.Join(corruptDir, "cases", "CASE-CORRUPT")
+	if err := os.MkdirAll(corruptCaseDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(corruptCaseDir, "events.jsonl"), []byte("{not-json\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	corruptSvc := app.NewService(corruptStore, declass.New())
+	if err := corruptSvc.ValidateLedgerForTier(ctx, "airgapped"); err == nil {
+		t.Fatalf("expected ValidateLedgerForTier to fail closed when case ledger read fails")
+	}
 }

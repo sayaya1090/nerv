@@ -1,0 +1,260 @@
+package delegate
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// BuildOpenCodeInlineConfig constructs an in-memory OPENCODE_CONFIG_CONTENT JSON document routing
+// OpenCode requests through NERV's authorized endpoint/proxy URL without touching Workdir on disk.
+func BuildOpenCodeInlineConfig(effectiveEndpointURL, proxyToken string, argv []string) (string, []string) {
+	baseURL := strings.TrimSpace(effectiveEndpointURL)
+	if baseURL == "" {
+		return "", argv
+	}
+	apiKey := strings.TrimSpace(proxyToken)
+	if apiKey == "" {
+		apiKey = "nerv-local"
+	}
+
+	var rawModel string
+	modelIdx := -1
+	for i := 0; i < len(argv)-1; i++ {
+		if argv[i] == "--model" || argv[i] == "-m" {
+			rawModel = strings.TrimSpace(argv[i+1])
+			modelIdx = i + 1
+			break
+		}
+	}
+
+	provName := "nerv"
+	modelKey := rawModel
+	adjustedArgv := append([]string(nil), argv...)
+	if rawModel != "" {
+		if prov, rest, hasSlash := strings.Cut(rawModel, "/"); hasSlash && prov != "" && rest != "" {
+			provName = prov
+			modelKey, _, _ = strings.Cut(rest, "#")
+		} else {
+			modelKey, _, _ = strings.Cut(rawModel, "#")
+			if modelIdx >= 0 {
+				adjustedArgv[modelIdx] = "nerv/" + rawModel
+			}
+		}
+	}
+
+	modelsMap := map[string]any{}
+	if modelKey != "" {
+		modelsMap[modelKey] = map[string]any{"name": modelKey}
+	}
+	provObj := map[string]any{
+		"npm":  "@ai-sdk/openai-compatible",
+		"name": "NERV Authorized Endpoint",
+		"options": map[string]any{
+			"baseURL": baseURL,
+			"apiKey":  apiKey,
+		},
+	}
+	if len(modelsMap) > 0 {
+		provObj["models"] = modelsMap
+	}
+	providers := map[string]any{
+		provName: provObj,
+	}
+	if provName != "nerv" {
+		providers["nerv"] = provObj
+	}
+
+	doc := map[string]any{
+		"$schema":  "https://opencode.ai/config.json",
+		"provider": providers,
+	}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		return "", argv
+	}
+	return string(b), adjustedArgv
+}
+
+// startSandboxedOpenCodeServer launches an ephemeral, password-protected `opencode serve` sidecar
+// inside the exact same OS sandbox on a single reserved loopback port so macOS Seatbelt never needs
+// broad `localhost:*` access while `opencode run --server` communicates cleanly with its private server.
+func startSandboxedOpenCodeServer(
+	ctx context.Context,
+	binPath, workdir string,
+	baseEnv []string,
+	spec SandboxSpec,
+	grace time.Duration,
+) (serverURL string, extraPort string, pw string, stop func(), err error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", "", "", nil, err
+	}
+	portNum := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	portStr := strconv.Itoa(portNum)
+
+	var pwBytes [24]byte
+	if _, err := rand.Read(pwBytes[:]); err != nil {
+		return "", "", "", nil, err
+	}
+	secretPW := hex.EncodeToString(pwBytes[:])
+
+	spec.ExtraAllowedLocalPort = portStr
+	srvArgs := []string{"serve", "--hostname", "127.0.0.1", "--port", portStr}
+	sbBin, sbArgv, err := WrapWithOSSandbox(binPath, srvArgs, spec)
+	if err != nil {
+		return "", "", "", nil, err
+	}
+
+	srvEnv := append([]string(nil), baseEnv...)
+	srvEnv = append(srvEnv,
+		"OPENCODE_SERVER_PASSWORD="+secretPW,
+		"OPENCODE_PASSWORD="+secretPW,
+	)
+	cmd := exec.Command(sbBin, sbArgv...)
+	cmd.Dir = workdir
+	cmd.Env = srvEnv
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return "", "", "", nil, err
+	}
+
+	pgid := cmd.Process.Pid
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+
+	cleanup := func() {
+		_ = syscall.Kill(-pgid, syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(grace):
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			<-done
+		}
+	}
+
+	healthURL := "http://127.0.0.1:" + portStr + "/global/health"
+	httpClient := &http.Client{Timeout: 300 * time.Millisecond}
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			cleanup()
+			return "", "", "", nil, ctx.Err()
+		case <-done:
+			cleanup()
+			return "", "", "", nil, fmt.Errorf("opencode sandboxed server exited prematurely")
+		default:
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+		req.SetBasicAuth("opencode", secretPW)
+		if resp, rErr := httpClient.Do(req); rErr == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return "http://127.0.0.1:" + portStr, portStr, secretPW, cleanup, nil
+			}
+		}
+		time.Sleep(80 * time.Millisecond)
+	}
+	cleanup()
+	return "", "", "", nil, fmt.Errorf("timed out waiting for sandboxed opencode server on port %s", portStr)
+}
+
+func rewriteOpenCodeServerArgs(argv []string, serverURL string) []string {
+	out := make([]string, 0, len(argv)+1)
+	replaced := false
+	for _, a := range argv {
+		if a == "--standalone" {
+			out = append(out, "--server", serverURL)
+			replaced = true
+			continue
+		}
+		out = append(out, a)
+	}
+	if !replaced {
+		out = append(out, "--server", serverURL)
+	}
+	return out
+}
+
+// NormalizeOpenCodeOutput extracts accumulated assistant text and token usage from OpenCode's
+// `--format json` JSONL stream, falling back cleanly to raw trimmed stdout when non-JSONL.
+func NormalizeOpenCodeOutput(raw string, stripCodeFence bool) (string, int) {
+	seen := make(map[string]string)
+	var order []string
+	var totalTokens int
+
+	sc := bufio.NewScanner(strings.NewReader(raw))
+	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var ev struct {
+			Part struct {
+				ID     string `json:"id"`
+				Type   string `json:"type"`
+				Text   string `json:"text"`
+				Tokens struct {
+					Input  int `json:"input"`
+					Output int `json:"output"`
+				} `json:"tokens"`
+			} `json:"part"`
+		}
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			continue
+		}
+		if ev.Part.Type == "text" && ev.Part.Text != "" {
+			id := ev.Part.ID
+			if id == "" {
+				id = strconv.Itoa(len(order))
+			}
+			if _, ok := seen[id]; !ok {
+				order = append(order, id)
+			}
+			seen[id] = ev.Part.Text
+		}
+		if ev.Part.Tokens.Input > 0 || ev.Part.Tokens.Output > 0 {
+			totalTokens += ev.Part.Tokens.Input + ev.Part.Tokens.Output
+		}
+	}
+
+	var text string
+	if len(order) > 0 {
+		var sb strings.Builder
+		for i, id := range order {
+			if i > 0 {
+				sb.WriteString("\n")
+			}
+			sb.WriteString(seen[id])
+		}
+		text = strings.TrimSpace(sb.String())
+	} else {
+		text = strings.TrimSpace(raw)
+	}
+
+	if stripCodeFence && strings.HasPrefix(text, "```") {
+		if nl := strings.IndexByte(text, '\n'); nl >= 0 {
+			inner := strings.TrimSpace(text[nl+1:])
+			if strings.HasSuffix(inner, "```") {
+				text = strings.TrimSpace(strings.TrimSuffix(inner, "```"))
+			}
+		}
+	}
+	return text, totalTokens
+}

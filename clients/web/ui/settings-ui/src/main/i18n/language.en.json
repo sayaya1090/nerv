@@ -11,7 +11,7 @@
   "settings.s010": "Active theme: Light slate palette",
   "settings.s011": "Active zone / tier",
   "settings.s012": "System diagnostics (nerv doctor)",
-  "settings.s013": "Probing OS sandbox, 4 CLI harnesses, Vaults, and Connectors…",
+  "settings.s013": "Probing OS sandbox, 5 CLI harnesses, Vaults, and Connectors…",
   "settings.s014": "Run Doctor",
   "settings.s015": "No diagnostics run yet. Press Run Doctor above.",
   "settings.s016": "Overall status",
@@ -55,5 +55,7 @@
   "settings.s054": "Endpoint name",
   "settings.s055": "Base URL (base_url)",
   "settings.s056": "Fallback model (fallback_model)",
-  "settings.s057": "Add endpoint"
+  "settings.s057": "Add endpoint",
+  "settings.s058": "Local filesystem Vault paths and zones are read-only in the browser; edit [vaults.*] directly in nerv.toml on the host.",
+  "settings.s059": "LLM endpoint URLs, zones, and auth_env bindings are read-only in the browser; edit [endpoints.*] directly in nerv.toml on the host."
 }

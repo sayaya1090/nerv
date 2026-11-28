@@ -14,7 +14,7 @@ var (
 	ErrInvalidModelName = errors.New("invalid model identifier")
 )
 
-var safeModelNameRe = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,96}$`)
+var safeModelNameRe = regexp.MustCompile(`^[A-Za-z0-9_.:/#-]{1,96}$`)
 
 var forbiddenFlags = []string{
 	"--add-dir",
@@ -38,6 +38,8 @@ func DefaultModelFamily(harness string) string {
 		return "openai-gpt"
 	case "magi":
 		return "magi-council"
+	case "opencode":
+		return "opencode-multi"
 	default:
 		return "unknown"
 	}
@@ -94,6 +96,11 @@ func BuildConsultArgsWithModel(harness, workdir, jsonSchemaPath, model string) (
 		if model != "" {
 			args = append(args, "-model", model)
 		}
+	case "opencode":
+		args = []string{"run", "--standalone", "--archived", "--agent", "plan", "--format", "json"}
+		if model != "" {
+			args = append(args, "--model", model)
+		}
 	default:
 		return nil, fmt.Errorf("unsupported harness %q", harness)
 	}
@@ -146,6 +153,11 @@ func BuildExecuteArgsWithModel(harness, cellPath string, maxBudgetUSD float64, m
 		}
 		if maxMinutes > 0 {
 			args = append(args, "-time-budget", fmt.Sprintf("%dm", maxMinutes))
+		}
+	case "opencode":
+		args = []string{"run", "--standalone", "--archived", "--agent", "build", "--auto", "--format", "json"}
+		if model != "" {
+			args = append(args, "--model", model)
 		}
 	default:
 		return nil, fmt.Errorf("unsupported harness %q", harness)

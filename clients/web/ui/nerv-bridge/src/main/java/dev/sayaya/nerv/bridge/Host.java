@@ -10,7 +10,9 @@ public final class Host {
     @JsFunction public interface TokenCallback { void accept(String token); }
     @JsFunction public interface JsonCallback { void accept(String json); }
     @JsFunction public interface InvalidationCallback { void onInvalidated(String cardKey); }
+    @JsFunction public interface CleanupCallback { void run(); }
     public static native void register(String screen, Renderer renderer);
+    public static native void onPageCleanup(CleanupCallback fn);
     public static native void start();
     public static native void go(String path);
     public static native void goBack();

@@ -184,7 +184,7 @@ public class Seats implements EntryPoint {
         delSelect.id = "new-seat-delegate";
         delSelect.setAttribute("label", Labels.t("seats.s022", "실행 하네스 (Delegate)"));
         Icons.slot(delSelect, "leading-icon", Icons.GEARS);
-        for (String d : new String[]{"codex", "claude", "magi", "agy"}) {
+        for (String d : new String[]{"codex", "claude", "magi", "agy", "opencode"}) {
             appendSeatOption(delSelect, d, d, "codex".equals(d));
         }
         grid.appendChild(delSelect);
@@ -227,7 +227,7 @@ public class Seats implements EntryPoint {
         HTMLElement delSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         delSelect.setAttribute("label", Labels.t("seats.s022", "실행 하네스 (Delegate)"));
         Icons.slot(delSelect, "leading-icon", Icons.GEARS);
-        for (String d : new String[]{"codex", "claude", "magi", "agy"}) {
+        for (String d : new String[]{"codex", "claude", "magi", "agy", "opencode"}) {
             appendSeatOption(delSelect, d, d, d.equals(curDel));
         }
         grid.appendChild(delSelect);

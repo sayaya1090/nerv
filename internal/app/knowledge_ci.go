@@ -717,7 +717,7 @@ func (s *Service) ListCaseDocReferences(ctx context.Context, caseID string, read
 	for _, id := range order {
 		ref := byRef[id]
 		if checkLiveDrift && s.shouldCheckDocDrift(c, ref) {
-			s.populateLiveDocDrift(ctx, &ref, readerZone)
+			s.populateLiveDocDrift(ctx, &ref, c.Zone, readerZone)
 		}
 		out = append(out, ref)
 	}
@@ -735,7 +735,7 @@ func (s *Service) shouldCheckDocDrift(c *caseflow.Case, ref delivery.DocReferenc
 	return c.State != caseflow.Closed && c.State != caseflow.Verified
 }
 
-func (s *Service) populateLiveDocDrift(ctx context.Context, ref *delivery.DocReference, readerZone zone.Zone) {
+func (s *Service) populateLiveDocDrift(ctx context.Context, ref *delivery.DocReference, caseZone, readerZone zone.Zone) {
 	switch ref.Provider {
 	case "obsidian":
 		vc, ok, _ := s.vaultByName(ref.SourceName)
@@ -762,6 +762,9 @@ func (s *Service) populateLiveDocDrift(ctx context.Context, ref *delivery.DocRef
 		}
 		conn, ok := s.connectorByName(ref.SourceName)
 		if !ok || (readerZone == zone.Open && conn.Zone() != zone.Open) {
+			return
+		}
+		if err := s.enforceConnectorOutboundReadPolicy(conn, caseZone); err != nil {
 			return
 		}
 		kp, isKP := conn.(port.KnowledgeDocProvider)

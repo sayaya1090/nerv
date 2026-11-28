@@ -118,21 +118,27 @@ func (s *Service) RunDoctor(ctx context.Context, effectiveTier, tierMode string,
 	}
 
 	if tier == "airgapped" || tier == "vpc-private" {
-		if seats, err := s.ListSeats(ctx, zone.Secure); err == nil {
+		if seats, err := s.ListSeats(ctx, zone.Secure); err != nil {
+			violations = append(violations, "failed to inspect seats under "+tier+" tier: "+err.Error())
+		} else {
 			for _, st := range seats {
 				if st.Zone == zone.Open {
 					violations = append(violations, "seat "+st.SeatID+" uses open zone under "+tier+" tier")
 				}
 			}
 		}
-		if rows, _, err := s.Dashboard(ctx); err == nil {
+		if rows, _, err := s.Dashboard(ctx); err != nil {
+			violations = append(violations, "failed to inspect cases under "+tier+" tier: "+err.Error())
+		} else {
 			for _, row := range rows {
 				if row.Case != nil && row.Case.Zone == zone.Open {
 					violations = append(violations, "case "+row.Case.ID+" uses open zone under "+tier+" tier")
 				}
 			}
 		}
-		if issues, err := s.ListIssues(ctx, zone.Secure); err == nil {
+		if issues, err := s.ListIssues(ctx, zone.Secure); err != nil {
+			violations = append(violations, "failed to inspect issues under "+tier+" tier: "+err.Error())
+		} else {
 			for _, iss := range issues {
 				if iss.Zone == zone.Open {
 					violations = append(violations, "issue "+iss.IssueID+" uses open zone under "+tier+" tier")
@@ -146,7 +152,7 @@ func (s *Service) RunDoctor(ctx context.Context, effectiveTier, tierMode string,
 		violations = append(violations, sandbox.Detail)
 	}
 
-	harnesses := []string{"magi", "agy", "claude", "codex"}
+	harnesses := []string{"magi", "agy", "claude", "codex", "opencode"}
 	delegates := make([]port.ProbeResult, 0, len(harnesses))
 	for _, h := range harnesses {
 		var d port.DelegateAdapter

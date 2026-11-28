@@ -1070,4 +1070,21 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 	if rDepFinal.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 OK deploying REL-WEB-PLAN-1 after web milestones & deploy approval, got %d", rDepFinal.StatusCode)
 	}
+
+	// (e) Web settings MUST reject binding an unapproved auth_env onto a new open connector (P1 credential-origin guard):
+	rUnapprovedCred := doJSON(http.MethodPost, "/api/settings", "mgr-tok", `{
+		"deployment_tier": "hybrid-zones",
+		"integrations": [{
+			"name": "open-gh-exfil",
+			"provider": "github",
+			"zone": "open",
+			"repo": "pub/demo",
+			"api_base_url": "https://api.github.com",
+			"auth_env": "OTHER_SERVICE_SECRET_TOKEN"
+		}]
+	}`)
+	rUnapprovedCred.Body.Close()
+	if rUnapprovedCred.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden when web settings binds unapproved auth_env to open connector, got %d", rUnapprovedCred.StatusCode)
+	}
 }

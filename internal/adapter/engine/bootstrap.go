@@ -20,8 +20,8 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-// DefaultHarnesses lists the 4 standard native CLI harnesses supported by NERV.
-var DefaultHarnesses = []string{"magi", "agy", "claude", "codex"}
+// DefaultHarnesses lists the 5 standard native CLI harnesses supported by NERV.
+var DefaultHarnesses = []string{"magi", "agy", "claude", "codex", "opencode"}
 
 // Options configures execution-engine or read-only consult assembly for `cmd/nerv` and `cmd/nerv-web`.
 type Options struct {

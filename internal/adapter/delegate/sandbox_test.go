@@ -21,7 +21,7 @@ import (
 )
 
 func TestModelFlagsDefaultSandboxReadDenyAndEgressProxy(t *testing.T) {
-	// 1. Model flag syntax across all 4 harnesses (magi uses -model, others use --model).
+	// 1. Model flag syntax across all 5 harnesses (magi uses -model, others use --model; opencode supports provider/model#variant).
 	magiArgs, err := delegate.BuildConsultArgsWithModel("magi", "/tmp", "", "gemini-3.1-pro")
 	if err != nil || !slices.Contains(magiArgs, "-model") {
 		t.Fatalf("expected -model on magi, got %v err=%v", magiArgs, err)
@@ -29,6 +29,20 @@ func TestModelFlagsDefaultSandboxReadDenyAndEgressProxy(t *testing.T) {
 	claudeArgs, err := delegate.BuildExecuteArgsWithModel("claude", "/tmp", 1.0, 5, "claude-sonnet-4-6")
 	if err != nil || !slices.Contains(claudeArgs, "--model") {
 		t.Fatalf("expected --model on claude, got %v err=%v", claudeArgs, err)
+	}
+	ocConsult, err := delegate.BuildConsultArgsWithModel("opencode", "/tmp", "/tmp/schema.json", "ollama/qwen2.5-coder:32b#high")
+	if err != nil || !slices.Contains(ocConsult, "plan") || !slices.Contains(ocConsult, "--model") {
+		t.Fatalf("expected plan + --model on opencode consult, got %v err=%v", ocConsult, err)
+	}
+	ocExec, err := delegate.BuildExecuteArgsWithModel("opencode", "/tmp", 1.0, 5, "openai/gpt-5")
+	if err != nil || !slices.Contains(ocExec, "build") || !slices.Contains(ocExec, "--auto") {
+		t.Fatalf("expected build + --auto on opencode execute, got %v err=%v", ocExec, err)
+	}
+	jsonlStream := "{\"part\":{\"id\":\"p1\",\"type\":\"text\",\"text\":\"```json\\n{\\\"passed\\\":true,\\\"summary\\\":\\\"ok\\\",\\\"citations\\\":[\\\"a.go:1\\\"]}\\n```\"}}\n" +
+		`{"part":{"id":"s1","type":"step-finish","tokens":{"input":120,"output":30}}}` + "\n"
+	parsedText, parsedTok := delegate.NormalizeOpenCodeOutput(jsonlStream, true)
+	if parsedTok != 150 || !strings.HasPrefix(parsedText, `{"passed":true`) {
+		t.Fatalf("NormalizeOpenCodeOutput unexpected text=%q tokens=%d", parsedText, parsedTok)
 	}
 
 	// 2. StartEndpointEgressProxy rejects unauthenticated local peers (403) and injects AuthEnv Bearer token

@@ -11,7 +11,7 @@
   "settings.s010": "현재 테마: 라이트 슬레이트 팔레트",
   "settings.s011": "활성 보안 구역 / 등급",
   "settings.s012": "시스템 환경 진단 (nerv doctor)",
-  "settings.s013": "커널 샌드박스, CLI 하네스 4종, Vault, 커넥터 상태를 점검하는 중…",
+  "settings.s013": "커널 샌드박스, CLI 하네스 5종, Vault, 커넥터 상태를 점검하는 중…",
   "settings.s014": "진단 실행",
   "settings.s015": "진단 결과가 아직 없습니다. 상단의 진단 실행 버튼을 누르세요.",
   "settings.s016": "종합 판정",
@@ -55,5 +55,7 @@
   "settings.s054": "엔드포인트 이름",
   "settings.s055": "기본 URL (base_url)",
   "settings.s056": "기본 모델 (fallback_model)",
-  "settings.s057": "엔드포인트 추가"
+  "settings.s057": "엔드포인트 추가",
+  "settings.s058": "보안 정책상 로컬 파일시스템 Vault 경로 및 구역 추가와 변경은 서버의 nerv.toml에서만 허용됩니다 (열람 전용).",
+  "settings.s059": "보안 정책상 LLM 엔드포인트 주소, 구역, 인증 환경변수 추가와 변경은 서버의 nerv.toml에서만 허용됩니다 (열람 전용)."
 }

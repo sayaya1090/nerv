@@ -100,10 +100,11 @@ async function run() {
     await manager.locator('.submit-declass-btn').first().click();
     await manager.getByText('반출 스캐너 통과 후 결정 수신함에 상정했습니다', {exact: false}).first().waitFor();
 
-    // Seats provisioning + Dream consolidation from Web UI:
+    // Seats provisioning (with opencode harness) + Dream consolidation from Web UI:
     await manager.locator(`#railNav .dest[href="${base}/seats"]`).click();
     await manager.locator('details.new-seat-panel summary').click();
     await manager.locator('#new-seat-id input').fill('billing-api');
+    await manager.locator('#new-seat-delegate').click().then(() => manager.locator('#new-seat-delegate md-select-option[value="opencode"]').click());
     await manager.locator('#submit-new-seat').click();
     await manager.getByText('전담 에이전트 좌석을 배치했습니다', {exact: false}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
@@ -180,6 +181,7 @@ async function run() {
     await manager.locator('#open-settings').click();
     await manager.locator('.doctor-panel').waitFor();
     await manager.getByText('정상 통과', {exact: true}).first().waitFor();
+    await manager.getByText('opencode v2.2.7', {exact: false}).first().waitFor();
     await manager.locator('#add-int-name input').fill('github-orders');
     await manager.locator('#add-int-auth input').fill('GITHUB_APP_TOKEN');
     await manager.locator('#add-int-btn').click();
