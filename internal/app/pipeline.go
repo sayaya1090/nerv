@@ -9,8 +9,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync/atomic"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -23,15 +24,30 @@ import (
 
 var (
 	ErrEngineNotConfigured     = errors.New("execution engine ports are not configured on Service")
-	ErrUnresolvedDecisionDep   = errors.New("task depends on an unresolved manager decision")
+	ErrDecisionNotApproved     = errors.New("task depends on a decision that is unresolved or did not select required_option")
+	ErrPactNotRatified         = errors.New("cannot execute Pact: no matching pact.ratified event recorded in case ledger")
+	ErrInvalidExecutionState   = errors.New("cannot execute Pact: case must be in crest_review or cell_running state")
 	ErrSameModelForbidden      = errors.New("verifier model family matches producer model family under cross-model gate policy")
 	ErrTaskRetriesExhausted    = errors.New("task failed verification gate after exhausting max_retries")
 	ErrIntegrationVerifyFailed = errors.New("post-merge re-verification failed inside Integration Cell")
 	ErrDeclassHashMismatch     = errors.New("declassification source or payload sha256 changed since request (TOCTOU blocked)")
-	ErrPactIntegrityMismatch   = errors.New("pact sha256 does not match ratified digest")
+	ErrPactIntegrityMismatch   = errors.New("pact sha256 does not match ratified digest in case ledger")
 )
 
-var receiptSeq atomic.Uint64
+const verdictJSONSchema = `{
+  "type": "object",
+  "required": ["passed", "summary", "citations"],
+  "additionalProperties": false,
+  "properties": {
+    "passed": { "type": "boolean" },
+    "summary": { "type": "string" },
+    "citations": { "type": "array", "items": { "type": "string" } }
+  }
+}`
+
+const defaultConsultExtractSchema = `{
+  "type": "object"
+}`
 
 // ExecuteOptions parameterizes a Downhill Pact execution & Integration Cell run.
 type ExecuteOptions struct {
@@ -135,8 +151,8 @@ func (s *Service) ListSeats(ctx context.Context, readerZone zone.Zone) (map[stri
 }
 
 // ApproveDeclassification enforces TOCTOU hash pinning (CONTRACTS.md §5.2), re-runs the scanner,
-// logs artifact.declassified in the secure global ledger, publishes the .public artifact in the
-// open global ledger, and resolves the corresponding DecisionItem.
+// logs artifact.declassified in the secure global ledger, publishes the .public artifact (with Content!)
+// in the open global ledger, and resolves the corresponding DecisionItem.
 func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApproval) error {
 	if s.artifacts == nil {
 		return ErrEngineNotConfigured
@@ -164,10 +180,12 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 			"stage":       "manager",
 			"reasons":     scan.Findings,
 		})
-		_, _ = s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		if _, err := s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
 			Type: ledger.ArtifactDeclassRejected, CaseID: req.CaseID, Zone: zone.Secure,
 			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: rej,
-		})
+		}); err != nil {
+			return err
+		}
 		return fmt.Errorf("scanner blocked public payload at approval time: %v", scan.Findings)
 	}
 
@@ -202,6 +220,7 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 		ExternalSourced:         false,
 		DeclassifiedFromDeclass: req.DeclassID,
 		DerivedFrom:             []string{},
+		Content:                 req.PublicPayload,
 	}
 	if err := s.artifacts.Publish(ctx, pubRec); err != nil {
 		return err
@@ -210,13 +229,18 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 }
 
 // RatifyPact validates p, computes its SHA-256 integrity digest, and records pact.drafted + pact.ratified
-// along with moving the case to CrestReview.
+// (with decision_id linkage) along with moving the case to CrestReview.
 func (s *Service) RatifyPact(ctx context.Context, p pact.Pact, approvedBy string) (string, error) {
+	return s.RatifyPactWithDecision(ctx, p, approvedBy, "auto_loop1")
+}
+
+// RatifyPactWithDecision records pact.ratified linked to a specific manager decision_id (or "auto_loop1").
+func (s *Service) RatifyPactWithDecision(ctx context.Context, p pact.Pact, approvedBy, decisionID string) (string, error) {
 	seats, err := s.ListSeats(ctx, zone.Secure)
 	if err != nil {
 		return "", err
 	}
-	tainted, err := s.currentTaintedArtifacts(ctx)
+	tainted, err := s.TransitiveTaintedArtifacts(ctx, zone.Secure)
 	if err != nil {
 		return "", err
 	}
@@ -239,6 +263,7 @@ func (s *Service) RatifyPact(ctx context.Context, p pact.Pact, approvedBy string
 	})
 	ratBytes, _ := json.Marshal(map[string]any{
 		"pact_id":        p.PactID,
+		"decision_id":    decisionID,
 		"schema_version": p.SchemaVersion,
 		"revision":       p.Revision,
 		"pact_sha256":    digest,
@@ -255,14 +280,11 @@ func (s *Service) RatifyPact(ctx context.Context, p pact.Pact, approvedBy string
 	return digest, err
 }
 
-// ExecutePact runs the complete Downhill pipeline:
-//  1. Validates Pact SHA-256 against the ratified ledger event, checks resolved decision:<id> gates, and computes topological order.
-//  2. Executes each task in an isolated Work Cell (`consult_extract_only` via read-only Consult + strict_extract receipt;
-//     `cell_execute` via isolated git worktree for secure or empty scratch cell with ProjectedTaskSpec for open).
-//  3. Runs allowlisted VerifyCmds inside a disposable Verify Cell + independent Cross-Model Verifier audit with bounded retries.
-//  4. Merges all secure commits in topological order inside an Integration Cell (`--no-ff`), re-runs all secure VerifyCmds,
-//     and advances TargetBranch ONLY if 100% pass (leaving TargetBranch untouched on conflict, failure, or Loop 1 discard).
-func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 string, opts ExecuteOptions) (ExecuteSummary, error) {
+// ExecutePact runs the complete Downhill pipeline, verifying ratification directly against the Case ledger,
+// enforcing RequiredOption on every decision:<id> dependency, staging hub_inputs into each Cell,
+// passing explicit JSON schemas to Consult/Verify, propagating all ledger write errors, and publishing
+// physical artifact contents before advancing TargetBranch.
+func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 string, opts ExecuteOptions) (ExecuteSummary, error) {
 	if s.cells == nil || s.runners == nil || s.artifacts == nil || len(s.delegates) == 0 {
 		return ExecuteSummary{}, ErrEngineNotConfigured
 	}
@@ -270,19 +292,32 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 		opts.TargetBranch = "main"
 	}
 
+	// SECURITY INVARIANT (Critical #2): always verify p's digest against the persisted pact.ratified event in the Case ledger!
+	ledgerSHA, err := s.loadRatifiedPactDigest(ctx, p.CaseID, p.PactID)
+	if err != nil {
+		return ExecuteSummary{}, err
+	}
 	digest, err := pact.ComputeSHA256(p)
 	if err != nil {
 		return ExecuteSummary{}, err
 	}
-	if ratifiedSHA256 != "" && digest != ratifiedSHA256 {
-		return ExecuteSummary{}, fmt.Errorf("%w: got %s, ratified %s", ErrPactIntegrityMismatch, digest, ratifiedSHA256)
+	if digest != ledgerSHA || (expectedSHA256 != "" && digest != expectedSHA256) {
+		return ExecuteSummary{}, fmt.Errorf("%w: computed %s vs ledger %s", ErrPactIntegrityMismatch, digest, ledgerSHA)
+	}
+
+	c, err := s.LoadCase(ctx, p.CaseID)
+	if err != nil {
+		return ExecuteSummary{}, err
+	}
+	if c.State != caseflow.CrestReview && c.State != caseflow.CellRunning {
+		return ExecuteSummary{}, fmt.Errorf("%w: current state is %s", ErrInvalidExecutionState, c.State)
 	}
 
 	seats, err := s.ListSeats(ctx, zone.Secure)
 	if err != nil {
 		return ExecuteSummary{}, err
 	}
-	taintedMap, err := s.currentTaintedArtifacts(ctx)
+	taintedMap, err := s.TransitiveTaintedArtifacts(ctx, zone.Secure)
 	if err != nil {
 		return ExecuteSummary{}, err
 	}
@@ -291,23 +326,43 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 		return ExecuteSummary{}, err
 	}
 
-	c, err := s.LoadCase(ctx, p.CaseID)
-	if err != nil {
-		return ExecuteSummary{}, err
+	// SECURITY INVARIANT (Critical #1): every referenced decision:<id> must be resolved WITH its exact RequiredOption!
+	decNodes := make(map[string]pact.DecisionNode, len(p.Decisions))
+	for _, dn := range p.Decisions {
+		decNodes[dn.DecisionID] = dn
 	}
-
-	// Verify all referenced decision:<id> nodes are resolved in the Case ledger.
 	taskByID := make(map[string]pact.Task, len(p.Tasks))
 	for _, t := range p.Tasks {
 		taskByID[t.TaskID] = t
 		for _, dep := range t.DependsOn {
 			if decID, ok := strings.CutPrefix(dep, "decision:"); ok {
+				dn, declared := decNodes[decID]
 				dec, exists := c.Decisions[decID]
-				if !exists || !dec.Resolved || dec.SelectedOption == "abort_case" {
-					return ExecuteSummary{}, fmt.Errorf("%w: task %q waiting on %s", ErrUnresolvedDecisionDep, t.TaskID, dep)
+				if !declared || !exists || !dec.Resolved || dec.SelectedOption != dn.RequiredOption {
+					gotOpt := ""
+					if exists {
+						gotOpt = dec.SelectedOption
+					}
+					return ExecuteSummary{}, fmt.Errorf("%w: task %q requires decision %s=%q (got %q)",
+						ErrDecisionNotApproved, t.TaskID, decID, dn.RequiredOption, gotOpt)
 				}
 			}
 		}
+	}
+
+	// Prepare temporary read-only JSON schema files outside Cells for Consult & Verify schema-enforced calls.
+	schemaDir, err := os.MkdirTemp("", "nerv-schemas-*")
+	if err != nil {
+		return ExecuteSummary{}, err
+	}
+	defer os.RemoveAll(schemaDir)
+	verdictSchemaPath := filepath.Join(schemaDir, "verdict.schema.json")
+	extractSchemaPath := filepath.Join(schemaDir, "extract.schema.json")
+	if err := os.WriteFile(verdictSchemaPath, []byte(verdictJSONSchema), 0o600); err != nil {
+		return ExecuteSummary{}, err
+	}
+	if err := os.WriteFile(extractSchemaPath, []byte(defaultConsultExtractSchema), 0o600); err != nil {
+		return ExecuteSummary{}, err
 	}
 
 	if err := s.appendHillMove(ctx, p.CaseID, p.Zone, c.State, caseflow.CellRunning, "starting downhill execution"); err != nil {
@@ -315,6 +370,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 	}
 
 	localScratchBlobs := make(map[string][]byte)
+	localProvenance := make(map[string][]string) // local_output path -> upstream hub URIs
 	untaintedOutputs := make(map[string]string)
 	var secureWorkCells []port.Cell
 	var secureExecTasks []pact.Task
@@ -349,9 +405,11 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 
 		// Audit cross-zone (open -> secure) artifact reads in the secure global ledger (CONTRACTS.md §1.1).
 		for _, inURI := range task.HubInputs {
-			if rec, found, _ := s.artifacts.Lookup(ctx, task.Zone, inURI); found && rec.OriginZone == zone.Open && task.Zone == zone.Secure {
+			if rec, found, lErr := s.artifacts.Lookup(ctx, task.Zone, inURI); lErr != nil {
+				return ExecuteSummary{}, lErr
+			} else if found && rec.OriginZone == zone.Open && task.Zone == zone.Secure {
 				via := ""
-				if task.Mode == pact.ModeConsultExtractOnly {
+				if task.Mode == pact.ModeConsultExtractOnly && hasStrictExtractRunner(task) {
 					via = "pending_strict_extract"
 				}
 				readBytes, _ := json.Marshal(map[string]any{
@@ -364,10 +422,12 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 					"task_id":       task.TaskID,
 					"untainted_via": via,
 				})
-				_, _ = s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+				if _, err := s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
 					Type: ledger.ArtifactRead, CaseID: p.CaseID, Zone: zone.Secure,
 					Actor: ledger.Actor{Kind: "seat", ID: task.Seat}, Data: readBytes,
-				})
+				}); err != nil {
+					return ExecuteSummary{}, err
+				}
 			}
 		}
 
@@ -383,7 +443,31 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 				return ExecuteSummary{}, err
 			}
 
-			// Materialize declared local_inputs from upstream tasks into workCell.
+			// Materialize declared hub_inputs (zone-filtered via task.Zone!) and local_inputs into workCell
+			// BEFORE taking Consult's pre-turn TreeHash so inputs are present and read-only integrity holds.
+			var stagedInputSummary []string
+			for _, inURI := range task.HubInputs {
+				content, rec, rErr := s.artifacts.ReadContent(ctx, task.Zone, inURI)
+				if rErr != nil {
+					_ = s.cells.Cleanup(ctx, workCell)
+					return ExecuteSummary{}, rErr
+				}
+				inRel := filepath.Join("scratch", "hub_inputs", sanitizeArtifactFilename(inURI))
+				inFull := filepath.Join(workCell.Path, inRel)
+				if err := os.MkdirAll(filepath.Dir(inFull), 0o700); err != nil {
+					_ = s.cells.Cleanup(ctx, workCell)
+					return ExecuteSummary{}, err
+				}
+				if len(content) == 0 {
+					metaBytes, _ := json.Marshal(rec)
+					content = metaBytes
+				}
+				if err := os.WriteFile(inFull, content, 0o600); err != nil {
+					_ = s.cells.Cleanup(ctx, workCell)
+					return ExecuteSummary{}, err
+				}
+				stagedInputSummary = append(stagedInputSummary, fmt.Sprintf("%s -> %s", inURI, filepath.ToSlash(inRel)))
+			}
 			for _, locIn := range task.LocalInputs {
 				if data, ok := localScratchBlobs[locIn]; ok {
 					dst := filepath.Join(workCell.Path, filepath.FromSlash(locIn))
@@ -395,17 +479,22 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 						_ = s.cells.Cleanup(ctx, workCell)
 						return ExecuteSummary{}, err
 					}
+					stagedInputSummary = append(stagedInputSummary, locIn)
 				}
 			}
 
 			runID := fmt.Sprintf("%s-%s-try%d", p.CaseID, task.TaskID, attempt)
 			var runOut port.RunOutput
 			if task.Mode == pact.ModeConsultExtractOnly {
+				prompt := fmt.Sprintf("Task %s (%s)\nInputs: %s\nAnswerAs: %s\nNonGoals: %s",
+					task.TaskID, task.Seat, strings.Join(stagedInputSummary, ", "),
+					task.Handoff.AnswerAs, strings.Join(task.NonGoals, "; "))
 				runOut, err = prodDel.Consult(ctx, port.ConsultRequest{
-					RunID:   runID,
-					Workdir: workCell.Path,
-					Zone:    task.Zone,
-					Prompt:  task.Handoff.AnswerAs,
+					RunID:      runID,
+					Workdir:    workCell.Path,
+					Zone:       task.Zone,
+					Prompt:     prompt,
+					JSONSchema: extractSchemaPath,
 				})
 				if err == nil && len(task.LocalOutputs) > 0 {
 					outFile := filepath.Join(workCell.Path, filepath.FromSlash(task.LocalOutputs[0]))
@@ -438,9 +527,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 				return ExecuteSummary{}, err
 			}
 
-			// Snapshot workCell commit (for secure cell_execute tasks) before cloning VerifyCell.
 			if task.Mode == pact.ModeCellExecute && workCell.RepoBacked {
-				// Remove temporary scratch inputs before committing repository changes so scratch stays out of git history.
 				_ = os.RemoveAll(filepath.Join(workCell.Path, "scratch"))
 				workCell, _, err = s.cells.CommitWorkCell(ctx, workCell, fmt.Sprintf("nerv(%s): %s", p.CaseID, task.TaskID))
 				if err != nil {
@@ -478,6 +565,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 					RunID:          runID + "-verify",
 					VerifyCellPath: verifyCell.Path,
 					Zone:           task.Zone,
+					SchemaPath:     verdictSchemaPath,
 					Prompt:         fmt.Sprintf("Verify task %s output and runner logs", task.TaskID),
 				})
 				if err == nil && verOut.Verdict != nil && verOut.Verdict.Passed {
@@ -486,9 +574,11 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 			}
 			_ = s.cells.Cleanup(ctx, verifyCell)
 
-			receiptID := fmt.Sprintf("gate_%s_%s_%d", p.CaseID, task.TaskID, receiptSeq.Add(1))
+			receiptID := fmt.Sprintf("gate_%s_%s_%x", p.CaseID, task.TaskID, time.Now().UTC().UnixNano())
+			// SECURITY INVARIANT (Important #1): strict_extract receipt requires BOTH ModeConsultExtractOnly
+			// AND passing the "nerv-check-strict-extract" runner (matching pact.Validate)!
 			var untaintedVia string
-			if allRunnersPassed && verifierPassed && task.Mode == pact.ModeConsultExtractOnly {
+			if allRunnersPassed && verifierPassed && task.Mode == pact.ModeConsultExtractOnly && hasStrictExtractRunner(task) {
 				untaintedVia = zone.UntaintStrictExtractPrefix + receiptID
 			}
 
@@ -521,13 +611,17 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 				"same_model_verified":   sameModel,
 				"citations":             citations,
 			})
-			_, _ = s.store.AppendCase(ctx, p.CaseID,
+			if _, err := s.store.AppendCase(ctx, p.CaseID,
 				ledger.Event{Type: ledger.CellCompleted, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "seat", ID: task.Seat}, Data: cellBytes},
 				ledger.Event{Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: gateBytes},
-			)
+			); err != nil {
+				_ = s.cells.Cleanup(ctx, workCell)
+				return ExecuteSummary{}, err
+			}
 
 			if allRunnersPassed && verifierPassed {
 				passedGate = true
+				combinedLineage := combineLineage(task.HubInputs, task.LocalInputs, localProvenance, untaintedOutputs)
 				for _, locOut := range task.LocalOutputs {
 					b, rErr := os.ReadFile(filepath.Join(workCell.Path, filepath.FromSlash(locOut)))
 					if rErr == nil {
@@ -536,6 +630,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 					if untaintedVia != "" {
 						untaintedOutputs[locOut] = untaintedVia
 					}
+					localProvenance[locOut] = combinedLineage
 				}
 				for _, pubURI := range task.PublishArtifacts {
 					baseURI, ver := parseArtifactVersion(pubURI)
@@ -548,14 +643,14 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 						Title:             task.Handoff.AnswerAs,
 						Kind:              "structured_json",
 						Canonical:         true,
-						Path:              filepath.ToSlash(relPath),
 						ProducerSeat:      seat.SeatID,
 						ProducerArchetype: string(seat.ArchetypeID),
 						SourceCaseID:      p.CaseID,
 						OriginZone:        task.Zone,
 						ExternalSourced:   task.Zone == zone.Open,
 						UntaintedVia:      untaintedVia,
-						DerivedFrom:       task.HubInputs,
+						DerivedFrom:       combinedLineage,
+						Content:           string(payloadBytes),
 						GateReceipt: port.GateReceipt{
 							ReceiptID:           receiptID,
 							PlaybookID:          task.PlaybookID,
@@ -579,7 +674,9 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 
 			_ = s.cells.Cleanup(ctx, workCell)
 			if attempt < maxAttempts {
-				_ = s.appendHillMove(ctx, p.CaseID, p.Zone, caseflow.GateChecking, caseflow.CellRunning, "retrying "+task.TaskID)
+				if err := s.appendHillMove(ctx, p.CaseID, p.Zone, caseflow.GateChecking, caseflow.CellRunning, "retrying "+task.TaskID); err != nil {
+					return ExecuteSummary{}, err
+				}
 			}
 		}
 
@@ -602,10 +699,12 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 			mvBytes, _ := json.Marshal(hillMovedPayload{
 				From: caseflow.GateChecking, To: caseflow.BlockedOnDecision, ResumeTarget: caseflow.CellRunning, Reason: "retries exhausted",
 			})
-			_, _ = s.store.AppendCase(ctx, p.CaseID,
+			if _, err := s.store.AppendCase(ctx, p.CaseID,
 				ledger.Event{Type: ledger.DecisionRequested, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decBytes},
 				ledger.Event{Type: ledger.HillMoved, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes},
-			)
+			); err != nil {
+				return ExecuteSummary{}, err
+			}
 			return ExecuteSummary{}, fmt.Errorf("%w: %s", ErrTaskRetriesExhausted, task.TaskID)
 		}
 	}
@@ -615,7 +714,8 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 		return ExecuteSummary{}, err
 	}
 
-	var finalMergeSHA string
+	var candidateMergeSHA string
+	var integBaseSHA string
 	if len(secureWorkCells) > 0 {
 		integCell, err := s.cells.CreateIntegrationCell(ctx, p.CaseID, opts.TargetBranch)
 		if err != nil {
@@ -623,6 +723,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 		}
 		defer func() { _ = s.cells.Cleanup(ctx, integCell) }()
 
+		integBaseSHA = integCell.BaseSHA
 		mergedSHA := integCell.HeadSHA
 		for i, wc := range secureWorkCells {
 			if wc.HeadSHA == "" || wc.HeadSHA == wc.BaseSHA {
@@ -636,7 +737,6 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 			}
 		}
 
-		// Re-run EVERY secure cell_execute task's VerifyCmds on the combined Integration Cell!
 		var allIntegResults []port.RunnerResult
 		integPassed := true
 		for _, st := range secureExecTasks {
@@ -654,22 +754,25 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 		}
 
 		integGateBytes, _ := json.Marshal(map[string]any{
-			"receipt_id":     fmt.Sprintf("gate_%s_integration_%d", p.CaseID, receiptSeq.Add(1)),
+			"receipt_id":     fmt.Sprintf("gate_%s_integration_%x", p.CaseID, time.Now().UTC().UnixNano()),
 			"scope":          "integration",
 			"passed":         integPassed,
 			"runner_results": allIntegResults,
 		})
-		_, _ = s.store.AppendCase(ctx, p.CaseID, ledger.Event{
+		if _, err := s.store.AppendCase(ctx, p.CaseID, ledger.Event{
 			Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone,
 			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: integGateBytes,
-		})
+		}); err != nil {
+			return ExecuteSummary{}, err
+		}
 
 		if !integPassed {
-			_ = s.appendHillMove(ctx, p.CaseID, p.Zone, caseflow.Integrating, caseflow.CellRunning, "integration re-verification failed")
+			if err := s.appendHillMove(ctx, p.CaseID, p.Zone, caseflow.Integrating, caseflow.CellRunning, "integration re-verification failed"); err != nil {
+				return ExecuteSummary{}, err
+			}
 			return ExecuteSummary{}, ErrIntegrationVerifyFailed
 		}
 
-		// Loop 1 Keep-or-Discard check: if target metric was missed, discard without advancing TargetBranch!
 		if opts.Loop1TargetMet != nil && !*opts.Loop1TargetMet {
 			closedBytes, _ := json.Marshal(map[string]any{
 				"resolution":       "discarded",
@@ -678,27 +781,33 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 			mvBytes, _ := json.Marshal(hillMovedPayload{
 				From: caseflow.Integrating, To: caseflow.Closed, Reason: "Loop 1 target metric not met; discarded cleanly",
 			})
-			_, _ = s.store.AppendCase(ctx, p.CaseID,
+			if _, err := s.store.AppendCase(ctx, p.CaseID,
 				ledger.Event{Type: ledger.HillMoved, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes},
 				ledger.Event{Type: ledger.CaseClosed, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: closedBytes},
-			)
-			return ExecuteSummary{CaseID: p.CaseID, ExecutionOrder: order, Discarded: true}, nil
-		}
-
-		if mergedSHA != "" && mergedSHA != integCell.BaseSHA {
-			if err := s.cells.AdvanceBranch(ctx, opts.TargetBranch, mergedSHA); err != nil {
+			); err != nil {
 				return ExecuteSummary{}, err
 			}
-			finalMergeSHA = mergedSHA
+			return ExecuteSummary{CaseID: p.CaseID, ExecutionOrder: order, Discarded: true}, nil
 		}
+		candidateMergeSHA = mergedSHA
 	}
 
+	// Publish canonical artifacts (with physical file Content) BEFORE advancing TargetBranch so a storage
+	// failure never leaves TargetBranch advanced without published artifacts or a closed case!
 	var pubURIs []string
 	for _, rec := range pendingPublishes {
 		if err := s.artifacts.Publish(ctx, rec); err != nil {
 			return ExecuteSummary{}, err
 		}
 		pubURIs = append(pubURIs, fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version))
+	}
+
+	var finalMergeSHA string
+	if candidateMergeSHA != "" && candidateMergeSHA != integBaseSHA {
+		if err := s.cells.AdvanceBranch(ctx, opts.TargetBranch, candidateMergeSHA); err != nil {
+			return ExecuteSummary{}, err
+		}
+		finalMergeSHA = candidateMergeSHA
 	}
 
 	verMove, _ := json.Marshal(hillMovedPayload{From: caseflow.Integrating, To: caseflow.Verified, Reason: "integration gate passed"})
@@ -722,33 +831,87 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, ratifiedSHA256 s
 	}, err
 }
 
-func (s *Service) currentTaintedArtifacts(ctx context.Context) (map[string]bool, error) {
-	tainted := make(map[string]bool)
+// TransitiveTaintedArtifacts evaluates multi-hop taint closure across all visible artifacts in readerZone.
+func (s *Service) TransitiveTaintedArtifacts(ctx context.Context, readerZone zone.Zone) (map[string]bool, error) {
 	if s.artifacts == nil {
-		return tainted, nil
+		return map[string]bool{}, nil
 	}
-	list, err := s.artifacts.ListVisible(ctx, zone.Secure)
+	list, err := s.artifacts.ListVisible(ctx, readerZone)
 	if err != nil {
 		return nil, err
 	}
-	byKey := make(map[string]port.ArtifactRecord, len(list))
+	nodes := make([]zone.TaintNode, 0, len(list))
 	for _, rec := range list {
-		key := fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version)
-		byKey[key] = rec
+		nodes = append(nodes, zone.TaintNode{
+			Key:             fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version),
+			ExternalSourced: rec.ExternalSourced,
+			UntaintedVia:    rec.UntaintedVia,
+			Inputs:          rec.DerivedFrom,
+		})
 	}
-	for key, rec := range byKey {
-		hasTaintedAnc := false
-		for _, anc := range rec.DerivedFrom {
-			if ancRec, ok := byKey[anc]; ok && zone.IsTainted(ancRec.ExternalSourced, false, ancRec.UntaintedVia) {
-				hasTaintedAnc = true
-				break
+	return zone.ComputeTaintedSet(nodes), nil
+}
+
+func (s *Service) loadRatifiedPactDigest(ctx context.Context, caseID, pactID string) (string, error) {
+	evs, err := s.store.ReadCase(ctx, caseID, 0)
+	if err != nil {
+		return "", err
+	}
+	var latestSHA string
+	for _, ev := range evs {
+		if ev.Type == ledger.PactRatified {
+			var payload struct {
+				PactID     string `json:"pact_id"`
+				PactSHA256 string `json:"pact_sha256"`
+			}
+			if err := json.Unmarshal(ev.Data, &payload); err != nil {
+				return "", err
+			}
+			if payload.PactID == pactID && payload.PactSHA256 != "" {
+				latestSHA = payload.PactSHA256
 			}
 		}
-		if zone.IsTainted(rec.ExternalSourced, hasTaintedAnc, rec.UntaintedVia) {
-			tainted[key] = true
+	}
+	if latestSHA == "" {
+		return "", fmt.Errorf("%w: case=%s pact=%s", ErrPactNotRatified, caseID, pactID)
+	}
+	return latestSHA, nil
+}
+
+func hasStrictExtractRunner(t pact.Task) bool {
+	for _, vc := range t.VerifyCmds {
+		if vc.RunnerID == "nerv-check-strict-extract" {
+			return true
 		}
 	}
-	return tainted, nil
+	return false
+}
+
+func combineLineage(
+	hubInputs []string,
+	localInputs []string,
+	localProvenance map[string][]string,
+	untaintedOutputs map[string]string,
+) []string {
+	var out []string
+	out = append(out, hubInputs...)
+	for _, loc := range localInputs {
+		// If the local input was cleared via strict_extract, record `untainted_local:<path>`;
+		// otherwise propagate its upstream tainted hub lineage so multi-hop taint tracking stays intact!
+		if untaintedOutputs[loc] != "" {
+			out = append(out, "untainted_local:"+loc)
+			continue
+		}
+		out = append(out, "local:"+loc)
+		out = append(out, localProvenance[loc]...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func sanitizeArtifactFilename(uri string) string {
+	r := strings.NewReplacer("/", "__", "@", "_")
+	return r.Replace(uri) + ".dat"
 }
 
 func (s *Service) appendHillMove(ctx context.Context, caseID string, z zone.Zone, from, to caseflow.HillState, reason string) error {

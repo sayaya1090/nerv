@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
@@ -158,10 +159,11 @@ func cmdSeat(dataDir string, args []string) int {
 	arch := fs.String("archetype", "", "archetype ID (e.g. backend-dev)")
 	z := fs.String("zone", "", "security zone (defaults to archetype default_zone)")
 	del := fs.String("delegate", "codex", "preferred delegate harness")
-	epName := fs.String("endpoint", "default", "endpoint profile name")
+	epName := fs.String("endpoint", "", "endpoint profile name defined in nerv.toml")
+	cfgFile := fs.String("config", "", "path to nerv.toml (default $NERV_CONFIG or ./nerv.toml)")
 	ns := fs.String("ns", "", "comma-separated allowed artifact namespaces")
 	if err := fs.Parse(args[1:]); err != nil || *id == "" || *arch == "" || *ns == "" {
-		fmt.Fprintln(os.Stderr, "usage: nerv seat add -id orders-api -archetype backend-dev [-zone secure|open] [-delegate codex] -ns \"services/orders/**\"")
+		fmt.Fprintln(os.Stderr, "usage: nerv seat add -id orders-api -archetype backend-dev [-endpoint local-ollama] [-delegate codex] -ns \"services/orders/**\"")
 		return 2
 	}
 	spec, ok := archetype.Lookup(archetype.ID(*arch))
@@ -173,16 +175,35 @@ func cmdSeat(dataDir string, args []string) int {
 	if *z != "" {
 		seatZone = zone.Zone(*z)
 	}
-	ep := zone.EndpointProfile{
-		Name:              *epName,
-		Zone:              seatZone,
-		ApprovedForSecure: seatZone == zone.Secure,
+	if *epName == "" {
+		if seatZone == zone.Secure {
+			*epName = "local-ollama"
+		} else {
+			*epName = "public-cloud"
+		}
+	}
+	cfgPath := *cfgFile
+	if cfgPath == "" {
+		cfgPath = os.Getenv("NERV_CONFIG")
+	}
+	if cfgPath == "" {
+		cfgPath = "nerv.toml"
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv seat add: cannot load %s (%v) — run `nerv init` first\n", cfgPath, err)
+		return 1
+	}
+	ep, err := cfg.ResolveEndpoint(*epName)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv seat add: %v\n", err)
+		return 1
 	}
 	seat := archetype.Seat{
 		SeatID:            *id,
 		ArchetypeID:       spec.ID,
 		Zone:              seatZone,
-		EndpointProfile:   *epName,
+		EndpointProfile:   ep.Name,
 		Delegate:          *del,
 		ToolPresets:       spec.DefaultToolPresets,
 		AllowedNamespaces: splitCSV(*ns),
@@ -245,7 +266,13 @@ func cmdHub(dataDir string, args []string) int {
 		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
 		return 1
 	}
-	list, err := svc.Artifacts().ListVisible(context.Background(), zone.Zone(*z))
+	readerZone := zone.Zone(*z)
+	list, err := svc.Artifacts().ListVisible(context.Background(), readerZone)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv hub: %v\n", err)
+		return 1
+	}
+	taintedSet, err := svc.TransitiveTaintedArtifacts(context.Background(), readerZone)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nerv hub: %v\n", err)
 		return 1
@@ -257,8 +284,8 @@ func cmdHub(dataDir string, args []string) int {
 	fmt.Printf("%-36s %-8s %-8s %-20s %s\n", "ARTIFACT URI", "ZONE", "TAINTED", "PRODUCER SEAT", "PATH / TITLE")
 	fmt.Println(strings.Repeat("─", 100))
 	for _, rec := range list {
-		tainted := zone.IsTainted(rec.ExternalSourced, false, rec.UntaintedVia)
 		uri := fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version)
+		tainted := taintedSet[uri]
 		label := rec.Title
 		if rec.Path != "" {
 			label = fmt.Sprintf("%s (%s)", rec.Title, rec.Path)

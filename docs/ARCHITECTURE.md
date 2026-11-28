@@ -105,10 +105,10 @@ stateDiagram-v2
         H_Up --> Coordinating: 직전 상태가 다중 조율일 때 복귀
     }
 
-    Uphill --> BlockedOnDecision: 전 갈래 블로킹 또는 Appetite 100% 소진(서킷 브레이커)
+    Uphill --> BlockedOnDecision: 전 갈래 블로킹(untaint_approve 등) 또는 Appetite 100% 소진(budget_tripped)
     BlockedOnDecision --> H_Up: 오르막 중 결정 완료 (직전 세부 단계로 복귀)
-    PactDrafted --> CrestReview: 영향 반경 프리뷰 & 예측 산출
-    CrestReview --> Downhill: 관리자 헌장 비준 (Loop 1 무인 조건 시 자동 통과)
+    PactDrafted --> CrestReview: 영향 반경 프리뷰 & 예측 산출 (Phase C 수축 시 contract_retire 승인 검증)
+    CrestReview --> Downhill: 관리자 헌장 비준 (pact_ratify 승인 또는 Loop 1 무인 통과)
     CrestReview --> Investigating: 관리자가 범위·제약 수정 지시
 
     state "내리막 (Downhill — 계약 집행 및 통합)" as Downhill {
@@ -122,9 +122,12 @@ stateDiagram-v2
         H_Down --> Integrating: 통합 재개 결정 시 복귀
     }
 
-    Downhill --> BlockedOnDecision: contest / budget_tripped / retries_exhausted / contract_retire / tainted_merge_approve 대기
+    Downhill --> BlockedOnDecision: contest / budget_tripped / retries_exhausted / tainted_merge_approve 대기
     BlockedOnDecision --> H_Down: 내리막 중 결정 완료 (직전 세부 단계로 복귀)
-    BlockedOnDecision --> Closed: 관리자 케이스 중단(aborted)
+    Uphill --> Closed: 관리자 케이스 중단(abort_case → aborted)
+    CrestReview --> Closed: 관리자 케이스 중단(abort_case → aborted)
+    Downhill --> Closed: 관리자 케이스 중단(abort_case → aborted)
+    BlockedOnDecision --> Closed: 관리자 케이스 중단(abort_case → aborted)
     Integrating --> Closed: Loop 1 목표 지표 미달 시 자동 폐기(discarded — 원본 브랜치 무변경)
     Downhill --> Verified: 통합 재검증 통과 & 브랜치 반영 완료
     Verified --> Closed: 산출물 허브 등재 & 리플렉션 기록 완료
@@ -170,8 +173,8 @@ CASE-15  레거시 정산 배치 메모리 누수     ⚠ 오르막 정체 (At R
 
 조건 중첩으로 인한 모호함을 없애기 위해 예측 단계는 **위에서 아래로 첫 번째 일치하는 규칙(엄격한 우선순위)**으로 결정합니다:
 
-1. **1순위 — Stage 1 (`uphill_exploring`)**: 케이스가 아직 `Pact` 비준 전(`Triage`, `Uphill` 내 모든 세부 상태)인 경우. 표본이 아무리 많아도 작업 그래프가 확정되지 않았으므로 시간 ETA를 숨기고, 관문 열은 `—`로 표시하며 **재현 증거 확보 여부와 서킷 브레이커 잔여 예산**만 표시합니다.
-2. **2순위 — Stage 0 (`cold_start`)**: `Pact`가 확정(`CrestReview` 또는 `Downhill`)되었으나, 미완료 태스크 중 하나라도 `(Seat, TaskClass, Delegate)` 완료 이력 표본이 `N < 5`인 경우. 시간 ETA 대신 **잔여 예산 타이머와 관문 통과 수(`K / gates_total`)**만 표시합니다.
+1. **1순위 — Stage 1 (`uphill_exploring`)**: 케이스가 아직 `CrestReview`에 진입하기 전(`Triage`, `Investigating`, `AtRisk`, `Coordinating`, `PactDrafted`)인 경우. 표본이 아무리 많아도 헌장 작업 그래프가 심의 확정되지 않았으므로 시간 ETA를 숨기고, 관문 열은 `—`로 표시하며 **재현 증거 확보 여부와 서킷 브레이커 잔여 예산**만 표시합니다.
+2. **2순위 — Stage 0 (`cold_start`)**: 헌장이 심의(`CrestReview`) 또는 집행(`Downhill`) 단계에 진입했으나, 미완료 태스크 중 하나라도 `(Seat, TaskClass, Delegate)` 완료 이력 표본이 `N < 5`인 경우. 시간 ETA 대신 **잔여 예산 타이머와 관문 통과 수(`K / gates_total`)**만 표시합니다.
    - **관문 총수(`gates_total`) 정의**: `Pact 내 선언된 태스크 수 + 코디네이터 최종 통합 검증(Integration Gate) 1개`입니다(예: 태스크 2개면 `gates_total = 3`).
    - **표준 `TaskClass` 5종**: `research`(조사·문헌 정리), `spec`(계약·설계·카피 작성), `patch_small`(단일 모듈 코드 수정), `patch_large`(다중 모듈·마이그레이션), `audit`(보안·성능 검증).
 3. **3순위 — Stage 2 (`empirical_downhill`)**: `Pact`가 확정되었고 미완료 태스크 전부가 표본 `N ≥ 5`를 충족하는 경우.

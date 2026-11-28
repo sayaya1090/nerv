@@ -25,6 +25,8 @@ var _ port.CellProvider = (*GitWorktreeProvider)(nil)
 var (
 	ErrMergeConflict     = errors.New("git merge conflict in integration cell")
 	ErrBranchFastForward = errors.New("target branch moved concurrently; refusing non-fast-forward advance")
+	ErrDirtyWorkingTree  = errors.New("refusing to advance checked-out target branch while working tree has uncommitted changes")
+	ErrSymlinkEscape     = errors.New("symbolic link inside cell snapshot is forbidden to prevent cell escape")
 	ErrNotRepoBackedCell = errors.New("operation requires a secure git-backed cell")
 )
 
@@ -258,6 +260,13 @@ func (p *GitWorktreeProvider) AdvanceBranch(ctx context.Context, targetBranch, c
 	// otherwise atomic update-ref with expected old value currSHA.
 	checkedOut, _ := p.git(ctx, p.repoRoot, "symbolic-ref", "-q", "HEAD")
 	if checkedOut == ref {
+		status, err := p.git(ctx, p.repoRoot, "status", "--porcelain")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(status) != "" {
+			return ErrDirtyWorkingTree
+		}
 		_, err = p.git(ctx, p.repoRoot, "merge", "--ff-only", commitSHA)
 		return err
 	}
@@ -361,6 +370,15 @@ func copyDirSnapshot(src, dst string) error {
 		rel, err := filepath.Rel(src, path)
 		if err != nil || rel == "." {
 			return err
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		// SECURITY INVARIANT: never follow symlinks during cell/scratch snapshotting so an agent
+		// cannot plant a symlink pointing outside the Cell (e.g. /etc or host ~/.ssh) to exfiltrate files.
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: %s", ErrSymlinkEscape, rel)
 		}
 		target := filepath.Join(dst, rel)
 		if d.IsDir() {

@@ -265,6 +265,7 @@ func TestEndToEndMixedZonePipelineAndIntegrationRollback(t *testing.T) {
 				DecisionID:       "dec_20261128_002",
 				Kind:             caseflow.KindDeclassify,
 				RefID:            "decl_20261128_002",
+				RequiredOption:   "approve_public",
 				ZoneVisibility:   zone.Open,
 				UnlocksArtifacts: []string{"specs/team-plan-features@v1.public"},
 			},
@@ -331,9 +332,44 @@ func TestEndToEndMixedZonePipelineAndIntegrationRollback(t *testing.T) {
 		},
 	}
 
+	// Unratified Pact MUST be rejected even if caller passes empty expectedSHA256!
+	if _, err := svc.ExecutePact(ctx, p, "", app.ExecuteOptions{
+		TargetBranch:    "main",
+		DefaultVerifier: "claude",
+	}); !errors.Is(err, app.ErrPactNotRatified) {
+		t.Fatalf("expected ErrPactNotRatified before RatifyPact, got %v", err)
+	}
+
 	ratSHA, err := svc.RatifyPact(ctx, p, "manager")
 	if err != nil {
 		t.Fatalf("RatifyPact: %v", err)
+	}
+
+	// If RequiredOption does not match (e.g., if Pact required a different option than selected), execution MUST be blocked!
+	mismatchPact := p
+	mismatchPact.PactID = "pact_rejected_check"
+	mismatchPact.Decisions = []pact.DecisionNode{{
+		DecisionID:       "dec_20261128_002",
+		Kind:             caseflow.KindDeclassify,
+		RequiredOption:   "some_unselected_option",
+		ZoneVisibility:   zone.Open,
+		UnlocksArtifacts: []string{"specs/team-plan-features@v1.public"},
+	}}
+	mismatchSHA, err := svc.RatifyPact(ctx, mismatchPact, "manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ExecutePact(ctx, mismatchPact, mismatchSHA, app.ExecuteOptions{
+		TargetBranch:    "main",
+		DefaultVerifier: "claude",
+	}); !errors.Is(err, app.ErrDecisionNotApproved) {
+		t.Fatalf("expected ErrDecisionNotApproved when RequiredOption was not chosen, got %v", err)
+	}
+
+	// Re-ratify authentic Pact and verify Cross-Model Gate check.
+	ratSHA, err = svc.RatifyPact(ctx, p, "manager")
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	// Cross-Model Gate check: using "agy" (google-gemini) to verify "agy" task must fail when AllowSameModelVerify=false!

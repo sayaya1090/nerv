@@ -98,14 +98,39 @@
 
 ---
 
-## 3. Material Design 3 디자인 토큰 및 반응형 규칙 (`console.css`)
+## 3. 정통 Material Design 3 (`MD3`) 디자인 시스템 명세 (`console.css` · `sayaya-ui`)
 
-`handbook/docs/design.md` 및 `material-3` 규약을 그대로 계승하되 작전 콘솔의 수치 가독성과 상태 식별성을 강화합니다.
+이름만 빌린 다크 테마가 아니라 **Material Design 3 공식 색 역할·톤 표면·셰이프·타이포·스테이트 레이어·웹 컴포넌트 규격**을 엄격하게 따릅니다(`sayaya-ui` `2.5.0.9` + `console.css`).
 
-| 영역 | 적용 규칙 |
-|---|---|
-| **테마 전환** | `<html color-theme="light\|dark">` 단일 속성으로 라이트/다크 전 토큰 전환 (`color-scheme` 동기화) |
-| **표면 계층 (Elevation 대신 Tonal Surface)** | 그림자 남발 대신 `surface-container-lowest`(문서 본문) → `low`(기본 배경) → `default`(카드) → `high`(강조 패널/드로어) → `highest`(모달·팔레트) 5단계 톤 차이로 깊이 표현 |
-| **색상 쌍 불변식** | 배경에 `--md-sys-color-*-container`를 쓰면 글자·아이콘은 반드시 대응하는 `--md-sys-color-on-*-container`를 짝지어 명도 대비(WCAG AA `4.5:1` 이상) 보장 |
-| **숫자 정렬** | ETA, 예산 타이머, 관문 비율(`2/3`), 전/후 성능 지표, 토큰 게이지 등 모든 숫자 열에 `font-variant-numeric: tabular-nums` 강제 |
-| **반응형 브레이크포인트** | 데스크톱(`≥ 1024px`): 좌측 내비게이션 레일 + 마스터/디테일 분할 뷰 · 모바일(`390×844` 기준 `< 768px`): 하단 내비게이션 바 + 풀스크린 바텀 시트 결정 카드(터치 타깃 최소 `48×48px`) |
+### 3.1 색 역할(`Color Roles`)과 컨테이너 짝 규칙 (`Pair Invariant`)
+
+모든 색은 `<html color-theme="light">` / `<html color-theme="dark">` 두 스킴의 `--md-sys-color-*` 토큰으로만 정의하며 컴포넌트 CSS 내 원시 HEX(`#...`) 하드코딩을 금지합니다.
+
+| MD3 역할군 | 배경 토큰 | 필수 전경 짝 토큰 (`WCAG AA ≥ 4.5:1`) | NERV 화면 내 시맨틱 용도 |
+|---|---|---|---|
+| **Primary** | `--md-sys-color-primary`<br/>`--md-sys-color-primary-container` | `--md-sys-color-on-primary`<br/>`--md-sys-color-on-primary-container` | 결정 카드의 `[1] (권장)` 주 행동 버튼, 활성 내비게이션 레일 인디케이터 |
+| **Secondary** | `--md-sys-color-secondary-container` | `--md-sys-color-on-secondary-container` | 대안 선택지(`md-filled-tonal-button`), `secure` 구역 배지, 보조 필터 칩 |
+| **Tertiary** | `--md-sys-color-tertiary-container` | `--md-sys-color-on-tertiary-container` | `open` 구역 배지, 드림(`Dream`) 승격 하이라이트, Stage 2 몬테카를로 ETA 칩 |
+| **Error** | `--md-sys-color-error`<br/>`--md-sys-color-error-container` | `--md-sys-color-on-error`<br/>`--md-sys-color-on-error-container` | 오르막 `AtRisk` 정체 경보, 스캐너 반출 차단, 오염(`tainted`) 및 배포 잠금 배너 |
+| **Surface 계층** | `surface-container-lowest` → `low` → `surface-container` → `high` → `highest` | `--md-sys-color-on-surface`<br/>`--md-sys-color-on-surface-variant` | **1px 테두리 남발 금지**: 그림자나 굵은 외곽선 대신 5단계 톤 표면 명도차로 앱 배경(`low`), 카드(`default`), 슬라이드오버 리더(`high`), 팔레트 모달(`highest`) 깊이 분리 (`outline-variant`는 데이터 표 구분선과 입력 외곽선에만 제한 사용) |
+
+### 3.2 셰이프 스케일 (`Shape Scale`)과 타이포그래피 5역할 (`Typescale`)
+
+| 스케일 분류 | 토큰 및 규격 | 적용 대상 |
+|---|---|---|
+| **Shape (모서리 곡률)** | `extra-small` (`4px`) · `small` (`8px`) · `medium` (`12px`) · `large` (`16px`) · `extra-large` (`28px`) · `full` (`9999px`) | 코드/diff 블록(`4px`), M3 칩·툴팁(`8px`), 결정·케이스 카드(`12px`), 우측 산출물 리더 드로어(`16px`), 확인 다이얼로그·`Cmd+K` 팔레트(`28px`), 모든 MD3 버튼·구역 필 배지(`full`) |
+| **Typescale (5대 역할)** | `Display` · `Headline`(`24/32`) · `Title`(`16/24`, weight 500) · `Body`(`14/20`) · `Label`(`14/20` 버튼, `11/16` 배지) | 본문 산문과 수치 열 분리; 모든 ETA·타이머·관문(`2/3`)·전후 지표·토큰 수치에는 `font-variant-numeric: tabular-nums` 강제 |
+
+### 3.3 스테이트 레이어 (`State Layers`)와 `sayaya-ui` 컴포넌트 매핑
+
+임의의 `opacity: 0.7`이나 배경색 덮어쓰기를 금지하고, `sayaya-ui` 내장 `<md-ripple>` 및 `<md-focus-ring>`이 제공하는 MD3 표준 상태 불투명도(**Hover `8%` · Focus/Pressed `12%` · Dragged `16%`**)를 그대로 사용합니다.
+
+| 화면 요소 | 사용하는 `sayaya-ui` (Material Web) 컴포넌트 | 사용성 근거 |
+|---|---|---|
+| 좌측 메뉴 / 모바일 하단 바 | `md-navigation-rail` (데스크톱 `≥1024px`) / `md-navigation-bar` (`<768px`) | 엄지 도달 영역(모바일)과 고정 폭 탐색(데스크톱) 자동 대응 및 미결 배지 표시 |
+| 결정 카드 권장 선택지 (`[1]`) | `md-filled-button` | 화면 내 시선이 가장 먼저 닿는 최고 강조(High-emphasis) 단일 행동 |
+| 결정 카드 대안 선택지 (`[2]`) | `md-filled-tonal-button` | 권장안과 경쟁하지 않으면서 클릭 가능한 2순위 강조(Medium-emphasis) |
+| 보류 / 내보내기 보조 동작 | `md-outlined-button` / `md-text-button` | 실수 클릭 위험을 낮춘 저강조(Low-emphasis) 배치 |
+| 케이스 중단 / 운영 배포 확정 | `md-dialog` + Error 톤 버튼 | 되돌리기 어려운 파괴적·운영 반영 동작에만 확인 모달 부여 |
+| 예산·토큰·테스트 관문 진행도 | `md-linear-progress` | 가짜 완료율 대신 잔여 예산 소진율과 테스트 관문(`K/N`)을 직관적으로 표현 |
+| 구역·심각도·오염 필터 | `md-filter-chip` / `md-assist-chip` | 다중 조건 조합 필터링 및 `tainted`/`Stale` 상태 즉시 인지 |

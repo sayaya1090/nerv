@@ -160,6 +160,7 @@ type ArtifactStore interface {
 	Publish(ctx context.Context, rec ArtifactRecord) error
 	ListVisible(ctx context.Context, readerZone zone.Zone) ([]ArtifactRecord, error)
 	Lookup(ctx context.Context, readerZone zone.Zone, uriWithVersion string) (ArtifactRecord, bool, error)
+	ReadContent(ctx context.Context, readerZone zone.Zone, uriWithVersion string) ([]byte, ArtifactRecord, error)
 }
 
 // DossierStore persists and reconstructs per-Seat RoleDossiers within their security Zone.

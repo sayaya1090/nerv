@@ -68,10 +68,13 @@ type Budget struct {
 }
 
 // DecisionNode declares an explicit manager decision dependency in a Pact DAG (docs/CONTRACTS.md §6.1).
+// RequiredOption specifies the exact option_id that unlocks dependent tasks (so rejecting a decision
+// never unlocks downstream execution).
 type DecisionNode struct {
 	DecisionID       string                `json:"decision_id"`
 	Kind             caseflow.DecisionKind `json:"kind"`
 	RefID            string                `json:"ref_id,omitempty"`
+	RequiredOption   string                `json:"required_option"`
 	ZoneVisibility   zone.Zone             `json:"zone_visibility"`
 	UnlocksSeat      *string               `json:"unlocks_seat"`
 	UnlocksArtifacts []string              `json:"unlocks_artifacts"`
@@ -178,6 +181,9 @@ func Validate(
 		}
 		if !dn.Kind.Valid() {
 			return nil, fmt.Errorf("decision node %q has invalid kind %q", dn.DecisionID, dn.Kind)
+		}
+		if strings.TrimSpace(dn.RequiredOption) == "" {
+			return nil, fmt.Errorf("decision node %q must declare non-empty required_option", dn.DecisionID)
 		}
 		if !dn.ZoneVisibility.Valid() {
 			return nil, fmt.Errorf("decision node %q has invalid zone_visibility %q", dn.DecisionID, dn.ZoneVisibility)

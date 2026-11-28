@@ -50,6 +50,7 @@ func validSamplePact() pact.Pact {
 				DecisionID:       "dec_20261128_001",
 				Kind:             caseflow.KindProvisionSeat,
 				RefID:            "sprop_20261128_001",
+				RequiredOption:   "approve_seat",
 				ZoneVisibility:   zone.Open,
 				UnlocksSeat:      &unlockSeat,
 				UnlocksArtifacts: []string{},
@@ -58,6 +59,7 @@ func validSamplePact() pact.Pact {
 				DecisionID:       "dec_20261128_002",
 				Kind:             caseflow.KindDeclassify,
 				RefID:            "decl_20261128_002",
+				RequiredOption:   "approve_public",
 				ZoneVisibility:   zone.Open,
 				UnlocksArtifacts: []string{"specs/team-plan-features@v1.public"},
 			},
@@ -205,5 +207,19 @@ func TestValidatePactAndSecurityGuards(t *testing.T) {
 	}
 	if proj.Task.TaskID != "t2_mkt" || proj.ProjectedForZone != zone.Open || len(proj.PactSHA256) != 64 || len(proj.Decisions) != 2 {
 		t.Fatalf("unexpected projected task spec: %+v", proj)
+	}
+
+	// 8. Multi-hop transitive taint closure (A -> B -> C) propagates unless cleared by valid untainted_via.
+	taintSet := zone.ComputeTaintedSet([]zone.TaintNode{
+		{Key: "market/raw@v1", ExternalSourced: true},
+		{Key: "specs/mid@v1", Inputs: []string{"market/raw@v1"}},
+		{Key: "specs/leaf@v1", Inputs: []string{"specs/mid@v1"}},
+		{Key: "specs/clean@v1", Inputs: []string{"specs/mid@v1"}, UntaintedVia: "strict_extract:gate_99"},
+	})
+	if !taintSet["specs/leaf@v1"] {
+		t.Fatal("expected 2-hop descendant specs/leaf@v1 to inherit taint")
+	}
+	if taintSet["specs/clean@v1"] {
+		t.Fatal("expected strict_extract receipt to stop multi-hop taint on specs/clean@v1")
 	}
 }

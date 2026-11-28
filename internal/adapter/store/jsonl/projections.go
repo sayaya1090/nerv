@@ -127,6 +127,34 @@ func (s *Store) Lookup(ctx context.Context, readerZone zone.Zone, uriWithVersion
 	return port.ArtifactRecord{}, false, nil
 }
 
+// ReadContent resolves a visible canonical artifact and returns its stored bytes from <root>/<rec.Path>.
+// Zone isolation is enforced via Lookup(readerZone), so open readers can NEVER access secure artifact files.
+func (s *Store) ReadContent(ctx context.Context, readerZone zone.Zone, uriWithVersion string) ([]byte, port.ArtifactRecord, error) {
+	rec, found, err := s.Lookup(ctx, readerZone, uriWithVersion)
+	if err != nil {
+		return nil, port.ArtifactRecord{}, err
+	}
+	if !found {
+		return nil, port.ArtifactRecord{}, fmt.Errorf("artifact %q not visible in zone %s", uriWithVersion, readerZone)
+	}
+	if strings.TrimSpace(rec.Path) == "" {
+		return nil, rec, nil
+	}
+	cleanRel := filepath.Clean(filepath.FromSlash(rec.Path))
+	if filepath.IsAbs(cleanRel) || strings.HasPrefix(cleanRel, "..") {
+		return nil, port.ArtifactRecord{}, fmt.Errorf("unsafe stored artifact path %q", rec.Path)
+	}
+	full := filepath.Join(s.root, cleanRel)
+	data, err := os.ReadFile(full)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, rec, nil
+		}
+		return nil, port.ArtifactRecord{}, err
+	}
+	return data, rec, nil
+}
+
 // LoadDossier loads a Seat's RoleDossier snapshot from <root>/dossiers/<zone>/<seatId>.json.
 func (s *Store) LoadDossier(_ context.Context, seatID string, z zone.Zone) (*dossier.RoleDossier, error) {
 	path, err := s.dossierPath(seatID, z)

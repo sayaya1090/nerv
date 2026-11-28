@@ -67,7 +67,7 @@
 | | `decision.resolved` | `decision_id`, `selected_option` 또는 `system_action`(`defer`\|`abort_case`), `correction_note`, `source_zone` |
 | **헌장·실행·통합** | `pact.drafted` | `pact_id`, `schema_version`, `revision`, `pact_sha256` |
 | | `pact.revised` | `pact_id`, `prev_revision`, `revision`, `prev_pact_sha256`, `pact_sha256`, `reason` |
-| | `pact.ratified` | `pact_id`, `schema_version`, `revision`, `pact_sha256`, `approved_by` (비준 시점 본문 해시 고정) |
+| | `pact.ratified` | `pact_id`, `decision_id`(`dec_*` 또는 무인 통과 시 `auto_loop1`), `schema_version`, `revision`, `pact_sha256`, `approved_by` (비준 시점 본문 해시 고정) |
 | | `cell.completed` | `task_id`, `seat`, `task_class`, `mode`, `delegate`, `model_family`, `duration_ms`, `tokens_used`, `untainted_via`, `interrupted`(`bool`) |
 | | `gate.evaluated` | `receipt_id`, `scope`(`task`\|`integration`), `task_id`, `passed`, `runner_results[]`, `producer_delegate`, `producer_model_family`, `verifier_delegate`, `verifier_model_family`, `same_model_verified`(`bool`), `citations[]` |
 | | `handoff.rated` | `from_seat`, `from_zone`, `to_seat`, `to_zone`, `score`(`useful`\|`incomplete`\|`contradictory`), `note` |
@@ -226,7 +226,7 @@
 | `gradle-test` | `module` | 지정 Gradle 서브모듈 `test` 태스크 실행 |
 | `cargo-test` | `package` | 지정 Rust 패키지 테스트 실행 |
 | `buf-lint` / `buf-breaking` | `against` | Protobuf 스키마 린트 및 하위호환 파괴 여부 검사 |
-| `oasdiff-breaking` | `base` | OpenAPI 명세의 기준 브랜치 대비 파괴적 변경 0건 검사 |
+| `oasdiff-breaking` | `base_spec`, `revision_spec` | 기준 OpenAPI 파일 대비 개정 명세 파일의 파괴적 변경 0건 검사 |
 
 ### 4.2 `growth-marketer-v1` 플레이북 예시
 
@@ -280,7 +280,7 @@
   "kind": "pact_ratify",
   "blocking_case": true,
   "headline": "주문 조회 p99 지연 개선 헌장 비준 요청 (480ms → ≤200ms)",
-  "blocking_impact": "승인 전까지 케이스 전체가 blocked_on_decision 상태로 대기",
+  "blocking_impact": "승인 전까지 케이스가 crest_review 상태에서 내리막(cell_running) 진입 대기",
   "tried_and_evidence": [
     "실행 계획 분석 결과 orders_items 단건 루프 조회(N+1)가 전체 지연의 78%(374ms) 차지 확인",
     "읽기 전용 로컬 벤치마크에서 IN 배치 조회 전환 시 스키마 변경 없이 재현 쿼리 95ms 측정"
@@ -390,6 +390,7 @@
       "decision_id": "dec_20261128_001",
       "kind": "provision_seat",
       "ref_id": "sprop_20261128_001",
+      "required_option": "approve_seat",
       "zone_visibility": "open",
       "unlocks_seat": "b2b-marketer",
       "unlocks_artifacts": []
@@ -398,6 +399,7 @@
       "decision_id": "dec_20261128_002",
       "kind": "declassify",
       "ref_id": "decl_20261128_002",
+      "required_option": "approve_public",
       "zone_visibility": "open",
       "unlocks_seat": null,
       "unlocks_artifacts": ["specs/team-plan-features@v1.public"]
@@ -452,7 +454,14 @@
       },
       "budget": { "max_minutes": 10, "max_tokens": 80000, "max_retries": 2 },
       "verify_cmds": [
-        { "runner_id": "oasdiff-breaking", "cwd": "contracts/openapi/billing", "args": { "base": "main" } }
+        {
+          "runner_id": "oasdiff-breaking",
+          "cwd": ".",
+          "args": {
+            "base_spec": "contracts/openapi/billing.base.yaml",
+            "revision_spec": "contracts/openapi/billing.yaml"
+          }
+        }
       ]
     },
     {
@@ -526,7 +535,7 @@
 {
   "schema_version": 1,
   "pact_id": "pact_20261128_team_plan_launch",
-  "pact_sha256": "a106755fe02d84cb32fec146c841e41a8f85ae5fa6eff720e61c1a3b539e6d07",
+  "pact_sha256": "92519b226be1bad509f3fdab4b87d1c96cea1989b58bf59d62c01984587cca9b",
   "revision": 1,
   "case_id": "CASE-18",
   "projected_for_zone": "open",
@@ -535,6 +544,7 @@
       "decision_id": "dec_20261128_001",
       "kind": "provision_seat",
       "ref_id": "sprop_20261128_001",
+      "required_option": "approve_seat",
       "zone_visibility": "open",
       "unlocks_seat": "b2b-marketer",
       "unlocks_artifacts": []
@@ -543,6 +553,7 @@
       "decision_id": "dec_20261128_002",
       "kind": "declassify",
       "ref_id": "decl_20261128_002",
+      "required_option": "approve_public",
       "zone_visibility": "open",
       "unlocks_seat": null,
       "unlocks_artifacts": ["specs/team-plan-features@v1.public"]

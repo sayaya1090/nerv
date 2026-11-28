@@ -26,8 +26,9 @@ import (
 var _ port.DelegateAdapter = (*CLIDelegate)(nil)
 
 var (
-	ErrConsultMutatedTree = errors.New("read-only Consult/Verify turn mutated files on disk")
-	ErrRunNotFound        = errors.New("active run_id not found")
+	ErrConsultMutatedTree    = errors.New("read-only Consult/Verify turn mutated files on disk")
+	ErrMissingOpenProjection = errors.New("open-zone Execute requires a redacted ProjectedTaskSpec (fail-closed)")
+	ErrRunNotFound           = errors.New("active run_id not found")
 )
 
 // Config configures a native CLI harness adapter (magi, agy, claude, codex).
@@ -35,8 +36,10 @@ type Config struct {
 	Harness             string               // "magi" | "agy" | "claude" | "codex"
 	BinaryOverride      string               // optional explicit executable path (used in tests or custom installs)
 	ModelFamilyOverride string               // optional model family override
-	Zone                zone.Zone            // optional bound security Zone validated during Probe
-	Endpoint            zone.EndpointProfile // optional bound EndpointProfile validated during Probe
+	Zone                zone.Zone            // bound security Zone validated during Probe & applied to env/sandbox
+	Endpoint            zone.EndpointProfile // bound EndpointProfile validated during Probe & applied to env/sandbox
+	EnableOSSandbox     bool                 // wrap child processes in OS Seatbelt (sandbox-exec) or Linux bwrap
+	PassEnvPrefixes     []string             // optional safe env prefixes forwarded in addition to baseSafeEnvKeys
 	InterruptGrace      time.Duration        // grace period between SIGTERM and SIGKILL (default 5s)
 }
 
@@ -45,8 +48,9 @@ type activeProc struct {
 	done chan struct{}
 }
 
-// CLIDelegate implements port.DelegateAdapter over native OS processes with process-group
-// signal isolation (`Setpgid: true`) and read-only tree-hash integrity checks.
+// CLIDelegate implements port.DelegateAdapter over native OS processes with environment scrubbing,
+// optional OS sandboxing (`sandbox-exec` / `bwrap`), process-group signal isolation (`Setpgid: true`),
+// and full SHA-256 tree-hash integrity checks (including `.git`).
 type CLIDelegate struct {
 	cfg   Config
 	mu    sync.Mutex
@@ -107,9 +111,11 @@ func (d *CLIDelegate) Probe(ctx context.Context) (port.ProbeResult, error) {
 		verFlag = "-version"
 	}
 	cmd := exec.CommandContext(probeCtx, binPath, verFlag)
+	cmd.Env = BuildSanitizedEnv(os.Environ(), d.cfg.Zone, d.cfg.Endpoint, d.cfg.PassEnvPrefixes)
 	out, err := cmd.CombinedOutput()
 	if err != nil && d.cfg.Harness == "magi" {
 		cmd2 := exec.CommandContext(probeCtx, binPath, "--version")
+		cmd2.Env = cmd.Env
 		out, err = cmd2.CombinedOutput()
 	}
 	line := firstNonEmptyLine(string(out))
@@ -121,18 +127,19 @@ func (d *CLIDelegate) Probe(ctx context.Context) (port.ProbeResult, error) {
 	return res, nil
 }
 
-// Consult runs a strictly read-only turn and verifies via SHA-256 tree hashing that zero bytes changed in Workdir.
+// Consult runs a strictly read-only turn and verifies via SHA-256 tree hashing (including .git)
+// that zero bytes changed in Workdir.
 func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
 	argv, err := BuildConsultArgs(d.cfg.Harness, req.Workdir, req.JSONSchema)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	beforeHash, err := hashDirectory(req.Workdir)
+	beforeHash, err := hashDirectoryIncludingGit(req.Workdir)
 	if err != nil {
 		return port.RunOutput{}, fmt.Errorf("pre-consult tree hash: %w", err)
 	}
-	out, runErr := d.runProcess(ctx, req.RunID, req.Workdir, argv, req.Prompt)
-	afterHash, hashErr := hashDirectory(req.Workdir)
+	out, runErr := d.runProcess(ctx, req.RunID, req.Workdir, req.Zone, true, argv, req.Prompt)
+	afterHash, hashErr := hashDirectoryIncludingGit(req.Workdir)
 	if hashErr != nil {
 		return out, fmt.Errorf("post-consult tree hash: %w", hashErr)
 	}
@@ -142,14 +149,17 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 	return out, runErr
 }
 
-// Execute runs a Cell-scoped task turn, passing only ProjectedTaskSpec when req.Zone == open.
+// Execute runs a Cell-scoped task turn. When req.Zone == open, ProjectedSpec is mandatory (fail-closed).
 func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	if req.Zone == zone.Open && req.ProjectedSpec == nil {
+		return port.RunOutput{}, ErrMissingOpenProjection
+	}
 	argv, err := BuildExecuteArgs(d.cfg.Harness, req.CellPath, req.MaxCostUSD, req.Task.Budget.MaxMinutes)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
 	var stdinPayload []byte
-	if req.Zone == zone.Open && req.ProjectedSpec != nil {
+	if req.Zone == zone.Open {
 		stdinPayload, err = json.Marshal(req.ProjectedSpec)
 	} else {
 		stdinPayload, err = json.Marshal(req.Task)
@@ -157,7 +167,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	return d.runProcess(ctx, req.RunID, req.CellPath, argv, string(stdinPayload))
+	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, false, argv, string(stdinPayload))
 }
 
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.
@@ -166,12 +176,12 @@ func (d *CLIDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	beforeHash, err := hashDirectory(req.VerifyCellPath)
+	beforeHash, err := hashDirectoryIncludingGit(req.VerifyCellPath)
 	if err != nil {
 		return port.RunOutput{}, fmt.Errorf("pre-verify tree hash: %w", err)
 	}
-	out, runErr := d.runProcess(ctx, req.RunID, req.VerifyCellPath, argv, req.Prompt)
-	afterHash, hashErr := hashDirectory(req.VerifyCellPath)
+	out, runErr := d.runProcess(ctx, req.RunID, req.VerifyCellPath, req.Zone, true, argv, req.Prompt)
+	afterHash, hashErr := hashDirectoryIncludingGit(req.VerifyCellPath)
 	if hashErr != nil {
 		return out, fmt.Errorf("post-verify tree hash: %w", hashErr)
 	}
@@ -199,7 +209,6 @@ func (d *CLIDelegate) Interrupt(ctx context.Context, runID string) error {
 		return fmt.Errorf("%w: %q", ErrRunNotFound, runID)
 	}
 
-	// Send SIGTERM to the entire process group (-pgid).
 	if err := syscall.Kill(-ap.pgid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return err
 	}
@@ -220,7 +229,14 @@ func (d *CLIDelegate) Interrupt(ctx context.Context, runID string) error {
 	}
 }
 
-func (d *CLIDelegate) runProcess(ctx context.Context, runID, workdir string, argv []string, stdinText string) (port.RunOutput, error) {
+func (d *CLIDelegate) runProcess(
+	ctx context.Context,
+	runID, workdir string,
+	reqZone zone.Zone,
+	readOnly bool,
+	argv []string,
+	stdinText string,
+) (port.RunOutput, error) {
 	if err := AssertSafeArgs(argv); err != nil {
 		return port.RunOutput{}, err
 	}
@@ -229,9 +245,24 @@ func (d *CLIDelegate) runProcess(ctx context.Context, runID, workdir string, arg
 		return port.RunOutput{}, err
 	}
 
+	effectiveZone := d.cfg.Zone
+	if effectiveZone == "" {
+		effectiveZone = reqZone
+	}
+
+	execBin := binPath
+	execArgv := argv
+	if d.cfg.EnableOSSandbox {
+		execBin, execArgv, err = WrapWithOSSandbox(binPath, argv, workdir, readOnly, effectiveZone, d.cfg.Endpoint)
+		if err != nil {
+			return port.RunOutput{}, err
+		}
+	}
+
 	start := time.Now()
-	cmd := exec.Command(binPath, argv...)
+	cmd := exec.Command(execBin, execArgv...)
 	cmd.Dir = workdir
+	cmd.Env = BuildSanitizedEnv(os.Environ(), effectiveZone, d.cfg.Endpoint, d.cfg.PassEnvPrefixes)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if stdinText != "" {
 		cmd.Stdin = strings.NewReader(stdinText)
@@ -254,7 +285,6 @@ func (d *CLIDelegate) runProcess(ctx context.Context, runID, workdir string, arg
 		d.mu.Unlock()
 	}
 
-	// Tie context cancellation to process-group termination so orphaned subshells never leak.
 	stopWatch := make(chan struct{})
 	go func() {
 		select {
@@ -306,17 +336,13 @@ func firstNonEmptyLine(s string) string {
 	return ""
 }
 
-func hashDirectory(dir string) (string, error) {
+// hashDirectoryIncludingGit hashes EVERY file and symlink under dir (including .git) so even rogue
+// `git commit` or `git tag` mutations inside a read-only Consult/Verify turn are caught.
+func hashDirectoryIncludingGit(dir string) (string, error) {
 	var rels []string
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
-		}
-		if d.Name() == ".git" {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
 		}
 		if d.IsDir() {
 			return nil

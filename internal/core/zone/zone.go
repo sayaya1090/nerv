@@ -109,3 +109,43 @@ func IsTainted(externalSourced bool, hasTaintedInput bool, untaintedVia string) 
 	}
 	return externalSourced || hasTaintedInput
 }
+
+// TaintNode describes an artifact's provenance for transitive taint closure evaluation.
+type TaintNode struct {
+	Key             string
+	ExternalSourced bool
+	UntaintedVia    string
+	Inputs          []string // union of derived_from, hub_inputs, and local_inputs
+}
+
+// ComputeTaintedSet computes the multi-hop transitive closure of taint across arbitrary-depth
+// lineage chains (A -> B -> C ...), stopping propagation at any node carrying a valid untainted_via receipt.
+func ComputeTaintedSet(nodes []TaintNode) map[string]bool {
+	tainted := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		if IsTainted(n.ExternalSourced, false, n.UntaintedVia) {
+			tainted[n.Key] = true
+		}
+	}
+	changed := true
+	for changed {
+		changed = false
+		for _, n := range nodes {
+			if tainted[n.Key] {
+				continue
+			}
+			hasTaintedIn := false
+			for _, inKey := range n.Inputs {
+				if tainted[inKey] {
+					hasTaintedIn = true
+					break
+				}
+			}
+			if hasTaintedIn && IsTainted(n.ExternalSourced, true, n.UntaintedVia) {
+				tainted[n.Key] = true
+				changed = true
+			}
+		}
+	}
+	return tainted
+}
