@@ -33,7 +33,7 @@ NERV의 웹 콘솔은 채팅창이 아니라 **결정 수신함, 케이스 언�
 | **의존성 주입** | `com.google.dagger:dagger-gwt` / `dagger-compiler` | `2.60.1` | 컴파일 타임 DI (**반드시 `dagger-gwt` 아티팩트 사용** — 일반 `dagger`는 `Dagger.gwt.xml`이 없어 `gwtCompile` 실패) |
 | **보일러플레이트** | `org.projectlombok:lombok` | `1.18.48` | 스토어 `@Delegate` 위임 및 불변 값 객체 생성 |
 | **브라우저/단위 검증** | `dev.sayaya:gwt-test` + `kotest` + `junit-jupiter` | `2.4.0` / `6.1.11` / `6.1.3` | 모듈별 헤드리스 Playwright 통합 검증 + 순수 도메인 JVM 단위 테스트 |
-| **로컬 BFF 서버** | Go 표준 `net/http` (`cmd/nerv-web`) | Go `1.26+` | `127.0.0.1` 루프백 바인딩, 정적 자산·벤더 번들 서빙, REST API 및 탭당 단일 실시간 이벤트 스트림 중계(현재 `/api/events` SSE, 목표 `/api/stream` WebSocket — §3.3) |
+| **로컬 BFF 서버** | Go 표준 `net/http` (`cmd/nerv-web`) | Go `1.26+` | `127.0.0.1` 루프백 바인딩, 정적 자산·벤더 번들 서빙, REST API 및 탭당 단일 실시간 이벤트 스트림 중계(`/api/stream` WebSocket, `github.com/gorilla/websocket` — §3.3) |
 
 ---
 
@@ -54,7 +54,7 @@ nerv/
 │       ├── console.css          # MD3 시스템 토큰(--md-sys-*) 정의 정본
 │       ├── nerv-bridge/         # [라이브러리] window 전역 브리지 계약 + CONTRACTS.md 대응 JsType DTO
 │       ├── ui-components/       # [라이브러리] 공용 MD3 복합 위젯 (언덕 차트, ETA 배지, Zone 칩, Before/After 표)
-│       ├── shell-ui/            # [화면/셸] 상단 바, 서버 주도 메뉴 레일, URL 라우터, Frame 관리, 단일 실시간 스트림 소유자(`LiveEventHub`)
+│       ├── shell-ui/            # [화면/셸] 상단 바, 서버 주도 메뉴 레일, URL 라우터, Frame 관리, 단일 실시간 스트림 소유자(`console.js` rxjs 허브)
 │       ├── inbox-ui/            # [화면] 결정 수신함 (헌장 비준, 직군 배치, 좌우 대조 반출 마스킹, 배포 승인)
 │       ├── cases-ui/            # [화면] 진행 케이스 목록 + A3 케이스 시트 상세 (언덕 차트, Pact DAG, K/N 관문, 성적표)
 │       ├── issues-ui/           # [화면] 피드백 수렴(오염 배지 포함) 집계 및 이슈 추적 보드 (Feedback → Issue → Case 연결)
@@ -68,7 +68,7 @@ nerv/
 
 ```mermaid
 flowchart TB
-    SHELL["shell-ui<br/>(메뉴 레일 · 라우터 · FrameUpdater · 단일 실시간 스트림 · LiveEventHub)"]
+    SHELL["shell-ui<br/>(메뉴 레일 · 라우터 · FrameUpdater · 단일 WebSocket · rxjs 허브)"]
     INBOX["inbox-ui<br/>(결정 수신함)"]
     CASES["cases-ui<br/>(케이스 보드 · A3 상세)"]
     HUB["hub-ui<br/>(산출물 허브 · 계보)"]
@@ -111,11 +111,11 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 | `window` 프로퍼티 키 | 생산자 (Owner) | 소비자 | 전달 페이로드 및 역할 |
 |---|---|---|---|
 | `__nerv_render` | 각 화면 모듈 `Application` | `shell-ui` (`FrameUpdater`) | `Render` 콜백(`Element -> Boolean`). 화면 루트 트리를 셸의 `#nerv-frame` 슬롯 안에 마운트/해제합니다. |
-| `__nerv_events` | `shell-ui` (`LiveEventHub`) | 전 화면 모듈 | 통합 이벤트 봉투(§3.3)의 `sayaya-rx` `Subject` 핸들. 화면 모듈은 `filter(type)`로 자기 관심 이벤트만 구독합니다(재생 없음 — 현재 상태는 아래 슬라이스가 보관). |
-| `__nerv_slice_cases` | `shell-ui` (`LiveEventHub`) | `cases-ui`, `agents-ui`, `inbox-ui` | 케이스 요약 슬라이스(`BehaviorSubject`). `case.opened`, `hill.moved`, `case.closed`, `cell.completed`, `gate.evaluated`, `pact.*` 이벤트를 케이스 단위로 접어(`scan`) 갱신합니다. |
-| `__nerv_slice_inbox` | `shell-ui` (`LiveEventHub`) | `shell-ui` 배지, `inbox-ui` | 미결 결정 카드 슬라이스. `decision.requested`, `decision.resolved`, `decision.inquired`로 카드 추가·소거·질의 스레드 추가를 반영하고, 스냅샷 토큰 재계산이 필요하면 해당 카드만 재조회합니다. |
-| `__nerv_slice_agents` | `shell-ui` (`LiveEventHub`) | `shell-ui` 맥박 바, `seats-ui`, `agents-ui` | 대의원 가용 상태 슬라이스. `delegate.status_changed`, `seat.provisioned`, `seat.delegate_switched`, `seat.retired`로 갱신합니다. |
-| `__nerv_stream_status` | `shell-ui` (`LiveEventHub`) | `shell-ui` 상태줄, 전 화면 모듈 | 연결 상태(`connecting`/`live`/`resyncing`/`offline`)와 구역별 마지막 적용 `seq`. `resyncing` 동안 화면은 기존 내용을 유지합니다. |
+| `__nerv_events` | `shell-ui` (`console.js`) | 전 화면 모듈 | 통합 이벤트 봉투(§3.3)의 `sayaya-rx` `Subject` 핸들. 화면 모듈은 `ui-components`의 `Live.on(handler, types...)`(sayaya-rx `filter`)로 자기 관심 이벤트만 구독합니다(재생 없음 — 누적 상태는 아래 슬라이스가 보관). |
+| `__nerv_slice_cases` | `shell-ui` (`console.js`) | `cases-ui`, `agents-ui`, `inbox-ui` | 케이스 요약 슬라이스(`BehaviorSubject`). `case.*`, `hill.*`, `cell.*`, `gate.*`, `evidence.*` 이벤트를 케이스 단위로 접어(`scan`) 마지막 이벤트를 보관합니다. |
+| `__nerv_slice_inbox` | `shell-ui` (`console.js`) | `shell-ui` 배지, `inbox-ui` | 미결 결정 카드 슬라이스. `decision.*` 이벤트를 `decision_id` 단위로 접어 보관합니다(open 구독자에게는 `decision.*`가 오지 않으므로 항상 비어 있음). |
+| `__nerv_slice_agents` | `shell-ui` (`console.js`) | `shell-ui` 맥박 바, `seats-ui`, `agents-ui` | 대의원 가용 상태 슬라이스. `delegate.*`, `seat.*` 이벤트를 `seat_id`/`delegate` 단위로 접어 보관합니다. |
+| `__nerv_stream_status` | `shell-ui` (`console.js`) | `shell-ui` 상태줄, 전 화면 모듈 | 연결 상태(`live`/`resyncing`/`offline`)와 구역. `resyncing`·`offline` 동안 화면은 기존 내용을 유지합니다. |
 | `__nerv_zone_context` | `shell-ui` (구역 전환기) | 전 화면 모듈 | 현재 열람 구역 모드(`secure` \| `open`)와 서버가 확인한 세션 열람 권한(`canReadSecure`). |
 | `__nerv_go` | `shell-ui` (`Router`) | 전 화면 모듈 | Clean URL 경로 이동(`go("/cases/CASE-18")`, `go("/inbox?focus=dec_20261128_002")`). |
 | `__nerv_labels` | `shell-ui` (`I18nStore`) | 전 화면 모듈 | 병합된 다국어/용어 사전 맵 재생. |
@@ -129,26 +129,25 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 
 ### 3.3 통합 이벤트 스트림 (`handbook` 패턴, WebSocket + `sayaya-rx`)
 
-`handbook`의 `WorkspaceEventListener`처럼 **셸 하나가 서버 연결 하나를 소유하고, 타입이 붙은 도메인 이벤트를 받아 화면 모듈에 전파**합니다. 화면을 통째로 다시 조회하는 대신, 바뀐 카드·칸반 칸·격자 셀만 제자리에서 갱신하는 것이 목표입니다.
+`handbook`의 `WorkspaceEventListener`처럼 **셸 하나가 서버 연결 하나를 소유하고, 타입이 붙은 도메인 이벤트를 받아 화면 모듈에 전파**합니다. 서버 구현은 `internal/adapter/web/stream.go`, 셸은 `shell-ui/src/main/webapp/console.js`, 화면 모듈 헬퍼는 `ui-components`의 `Live`입니다.
 
-#### 3.3.1 현재 구현과 목표의 차이
+#### 3.3.1 이행 현황
 
-| 항목 | 현재 구현 | 목표 (본 절의 설계) |
+| 항목 | 이전(SSE) | 현재 구현 |
 |---|---|---|
-| 전송 | `GET /api/events` SSE, 클라이언트는 `fetch` 스트림으로 읽음(`X-Nerv-Token` 헤더) | `GET /api/stream` WebSocket, 탭당 1개 |
-| 감시 범위 | 전역 원장만 1초 주기로 조회. **케이스 원장(`hill.moved`, `gate.evaluated`, `decision.*`)은 감시하지 않음** | 전역 원장 + 케이스 원장 |
-| 메시지 | `ledger` 원문, `inbox.changed`, `state.changed` 신호 | 구역 투영을 거친 통합 이벤트 봉투(§3.3.3) |
-| 화면 반영 | 신호 수신 후 200ms 뒤 메뉴·현재 화면 전체 재조회(`silent refresh`) | `sayaya-rx` 슬라이스 스토어에서 해당 항목만 갱신 |
-| 외부 프로세스 변경 | CLI(`nerv decide`)·실행 엔진이 케이스 원장을 바꿔도 화면이 갱신되지 않음 | 원장 감시로 프로세스와 무관하게 반영 |
+| 전송 | `GET /api/events` SSE, `fetch` 스트림(`X-Nerv-Token` 헤더) | `GET /api/stream` WebSocket, 탭당 1개. 셸은 더 이상 `/api/events`를 열지 않음 |
+| 감시 범위 | 전역 원장만 1초 주기 조회 | 전역 원장 + **케이스 원장**(`ListCases`로 새 케이스도 감지). 웹 경유 변경은 `broadcastSSE` 신호로 즉시, 그 외(CLI·실행 엔진)는 폴링 주기(기본 1초) 안에 반영 |
+| 메시지 | `ledger` 원문, `inbox.changed`, `state.changed` 신호 | 구역 투영·허용 키만 담은 통합 이벤트 봉투(§3.3.3) |
+| 화면 반영 | 신호마다 메뉴·현재 화면 재조회 | 현재 화면과 관련된 이벤트만 묶어 조용히 재조회 + 수신함 카드 제자리 제거·케이스 카드 표식(§3.3.5) |
 
-`/api/events` SSE는 이행 기간 동안 유지하고, `/api/stream`이 브라우저 회귀를 통과하면 폐기합니다.
+`/api/events` SSE 핸들러는 하위 호환을 위해 서버에 남아 있지만 콘솔은 쓰지 않습니다. 제거는 후속 작업입니다.
 
-#### 3.3.2 연결·인증 (WebSocket)
+#### 3.3.2 연결·인증
 
-- **티켓 인증**: 브라우저 `WebSocket`은 사용자 지정 헤더를 붙일 수 없으므로, 셸이 먼저 `POST /api/stream/ticket`(기존 `X-Nerv-Token` 인증)으로 **수명 30초·일회용 스트림 티켓**을 받고, 업그레이드 요청의 쿼리(`?ticket=`)로 제출합니다. 티켓은 발급 시점의 권한(관리자/열람자)과 구역에 묶이며, 열람자 티켓은 `open`으로 고정됩니다. 세션 토큰 자체는 URL에 싣지 않습니다.
-- **업그레이드 검사**: 기존 `/api/*`와 같은 `Host` 허용목록에 더해, 업그레이드 요청의 `Origin`이 동일 출처가 아니면 거부합니다(교차 사이트 WebSocket 하이재킹 방지).
-- **단방향 원칙**: 스트림은 서버 → 브라우저 통지 전용입니다. 결정 해소·질의 같은 상태 변경은 계속 REST(`POST /api/decisions/*`)로만 하며, 클라이언트가 보내는 프레임은 `resume`·`pong`·`zone` 전환 요청뿐입니다.
-- **연결 관리**: 서버는 25초마다 `ping`을 보내고 응답이 없으면 끊습니다. 연결 수 상한(기본 16)과 탭당 1개 원칙은 SSE 때와 같습니다. 끊기면 셸이 지수 백오프(1s→15s)로 재연결합니다.
+- **티켓 인증**: 브라우저 `WebSocket`은 사용자 지정 헤더를 붙일 수 없으므로, 셸이 먼저 `POST /api/stream/ticket?zone=`(기존 `X-Nerv-Token` 인증, 열람자 토큰도 허용)으로 **수명 30초(`Config.StreamTicketTTL`)·일회용 티켓**을 받고 업그레이드 쿼리(`?ticket=`)로 제출합니다. 티켓은 권한과 구역에 묶이며, 열람자는 `secure` 티켓을 받을 수 없습니다(403). 세션 토큰은 URL에 싣지 않습니다. 티켓은 성공 여부와 무관하게 한 번 제시되면 소진됩니다.
+- **업그레이드 검사**: 기존 `Host` 허용목록에 더해, `Origin` 헤더가 **반드시 있고** 요청 `Host`와 같은 출처여야 합니다(교차 사이트 WebSocket 하이재킹 방지). 누락·타 출처는 403, 누락·재사용·만료 티켓은 401입니다.
+- **단방향 원칙**: 상태 변경은 계속 REST로만 합니다. 서버가 해석하는 클라이언트 프레임은 연결 직후(5초 안) 보내는 `resume` 하나이며, 수신 프레임은 4KB로 제한합니다. 구역 전환은 새 티켓으로 재연결합니다.
+- **연결 관리**: 서버는 25초마다 ping을 보내고 60초 동안 pong이 없으면 끊습니다. 동시 연결 상한은 `MaxSSEClients`(기본 16)와 같은 값을 별도 카운터로 적용합니다. 끊기면 셸이 지수 백오프(1s→15s)로 재연결합니다.
 
 #### 3.3.3 통합 이벤트 봉투
 
@@ -156,41 +155,40 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 {"stream": "case:CASE-18", "seq": 42, "type": "hill.moved", "zone": "secure", "case_id": "CASE-18", "ts": "2026-11-28T17:10:00+09:00", "data": {"from": "cell_running", "to": "gate_checking"}}
 ```
 
-- `type`은 **원장 이벤트 이름을 그대로** 씁니다([CONTRACTS.md](CONTRACTS.md) §1.1·§1.2). 별도의 화면용 이름을 만들지 않습니다.
+- `type`은 **원장 이벤트 이름을 그대로** 씁니다([CONTRACTS.md](CONTRACTS.md) §1.1·§1.2). 제어 프레임은 `stream.ready`(재전송 완료, `cursors` 포함)와 `stream.resync` 두 가지입니다.
 - `stream`·`seq`는 원장 스트림(`global:secure`, `global:open`, `case:<id>`)과 그 안의 단조 증가 번호입니다.
-- `data`는 **구역 투영 후의 요약**입니다. 원장 원문을 그대로 내보내지 않으며, `pact.drafted`의 Pact 본문, `decision.inquired`의 답변 전문처럼 큰 필드는 빼고 화면이 해당 항목만 재조회할 수 있는 키(`case_id`, `decision_id`, `task_id`)를 담습니다.
-- **구역 규칙**: `secure` 구독자는 모든 스트림을, `open` 구독자는 `global:open`과 `zone=open` 케이스 스트림만 받습니다. `open` 케이스 안에서도 `ZoneVisibility=open`이 아닌 결정 노드와 `declassify` 카드 이벤트는 보내지 않습니다(REST의 `projectPactForZone`과 같은 규칙).
+- `data`는 허용목록(`streamDataKeys`: `from`, `to`, `state`, `task_id`, `passed`, `decision_id`, `kind`, `risk_tier`, `selected_option`, `artifact_uri`, `seat_id`, `delegate` 등)에 든 **문자열·숫자·불리언 값만** 담습니다. 사유·헤드라인·답변·Pact 본문 같은 자유 텍스트는 보내지 않으며, 화면은 구역 투영된 REST로 해당 항목을 다시 받습니다.
+- **구역 규칙**: `secure` 구독자는 모든 스트림을, `open` 구독자는 `global:open`과 `case.opened`가 `open`인 케이스 스트림만 받습니다. `open` 구독자에게는 `decision.*`·`pact.*` 이벤트를 **케이스 구역과 무관하게 일절** 보내지 않습니다.
 
 #### 3.3.4 재연결과 누락 방지
 
-- 셸은 스트림별 마지막 적용 `seq`를 기억하고, 재연결 직후 `{"op":"resume","after":{"case:CASE-18":42,...}}`를 보냅니다. 서버는 그 이후 이벤트를 재전송한 뒤 실시간 이벤트를 이어 붙입니다.
-- 재전송 범위가 서버 보존 한도를 넘거나 구역이 바뀌면 서버는 `{"type":"stream.resync","stream":...}`을 보내고, 셸은 **해당 슬라이스만** REST로 스냅샷을 다시 받습니다(화면 전체 재조회 금지).
-- 같은 `(stream, seq)`는 한 번만 적용합니다(중복 재전송 무해).
+- 셸은 스트림별 마지막 적용 `seq`를 기억하고, 연결 직후 `{"op":"resume","after":{"case:CASE-18":42,...}}`를 보냅니다. 서버는 그 이후 이벤트를 재전송하고 `stream.ready`를 보낸 뒤 실시간 이벤트를 이어 붙입니다. `after`에 없는 스트림은 현재 끝에서 시작합니다(새 케이스는 `case.opened`부터).
+- 한 스트림의 재전송분이 500건을 넘거나 구독자가 더 볼 수 없는 스트림을 `resume`하면 서버는 `stream.resync`를 보냅니다. 셸은 이를 받으면 현재 화면을 REST로 다시 조회합니다.
+- 같은 `(stream, seq)`는 한 번만 발행합니다(중복 재전송 무해).
 
 #### 3.3.5 `sayaya-rx` 처리 파이프라인
 
 ```mermaid
 flowchart LR
-  WS["WebSocket 프레임"] --> HUB["LiveEventHub Subject"]
-  HUB --> DEDUP["(stream, seq) 중복 제거"]
-  DEDUP --> CASES["cases 슬라이스 BehaviorSubject"]
-  DEDUP --> INBOX["inbox 슬라이스 BehaviorSubject"]
-  DEDUP --> AGENTS["agents 슬라이스 BehaviorSubject"]
-  CASES --> VIEW["화면 모듈: 바뀐 항목만 제자리 갱신"]
-  INBOX --> VIEW
-  AGENTS --> VIEW
+  WS["WebSocket 프레임"] --> DEDUP["(stream, seq) 중복 제거"]
+  DEDUP --> HUB["__nerv_events Subject"]
+  HUB --> SLICES["__nerv_slice_* BehaviorSubject"]
+  HUB --> REFRESH["관련 이벤트 auditTime(250) 후 조용한 재조회"]
+  HUB --> LIVE["화면 모듈 Live.on 제자리 갱신"]
 ```
 
-- **허브**: 셸의 `LiveEventHub`가 프레임을 파싱해 `Subject<NervEvent>`로 발행하고 `share()`로 공유합니다. `handbook`처럼 `window` 브리지(`__nerv_events`)로 다른 GWT 모듈에 넘깁니다.
-- **슬라이스**: 각 슬라이스는 `filter(type)` → `scan`(키별 접기) → `distinctUntilChanged`로 만든 `BehaviorSubject`입니다. 늦게 로드된 화면 모듈도 구독 즉시 현재 값을 받습니다.
-- **고빈도 묶음**: 같은 케이스의 `cell.completed`·`gate.evaluated`가 몰리면 `auditTime(100)`(약 한 프레임)으로 묶어 한 번만 그립니다. 배지 숫자는 `bufferTime`으로 모아 깜빡임을 막습니다.
-- **제자리 갱신**: 화면 모듈은 `data-case-id`·`data-decision-id`로 해당 DOM 노드만 교체합니다. 사용자가 보고 있는 결정 카드가 바뀌면 확인 대화상자를 닫고 "내용이 바뀌었습니다"를 표시합니다(스냅샷 토큰 규칙 유지).
-- **연결 상태**: `__nerv_stream_status`를 상태줄에 표시하고, `resyncing`·`offline` 동안 기존 화면을 지우지 않습니다.
+- **허브**: 셸이 벤더링된 `rxjs.umd.min.js`(SRI 고정, `VENDOR_LOCK.json`)의 `rxjs.Subject`로 봉투를 발행하고 `window.__nerv_events`에 올립니다. sayaya-rx는 전역 `rxjs` 네임스페이스에 네이티브 바인딩하므로 GWT 화면 모듈이 같은 객체를 sayaya-rx `Observable`로 구독합니다.
+- **슬라이스**: `filter(type)` → `scan`(키별 접기)으로 만든 `BehaviorSubject`라 늦게 로드된 모듈도 구독 즉시 누적 값을 받습니다.
+- **조용한 재조회**: 화면별 관련 이벤트(예: 수신함은 `decision|pact|artifact`, 케이스는 `case|hill|cell|gate|evidence|decision|pact`; `decision.*`는 배지 때문에 모든 화면)만 `auditTime(250)`으로 묶어 한 번만 `silent refresh`합니다. 반출 승인은 결정 해소 뒤 공개본을 게시하므로 수신함은 `artifact.*`도 관련 이벤트로 봅니다.
+- **제자리 갱신**: 수신함은 `decision.resolved`를 받으면 `data-decision-id` 카드를 즉시 제거하고, 케이스 화면은 `hill.moved`·`gate.evaluated`·`cell.completed`·`case.*`를 받으면 `data-case-id` 카드·칩에 `data-live="updated"` 표식을 붙입니다. 화면을 다시 그릴 때마다 이전 구독을 해제합니다.
+- **연결 상태**: `__nerv_stream_status`를 상태줄과 연동하고, `resyncing`·`offline` 동안 기존 화면을 지우지 않습니다.
 
 #### 3.3.6 데모와 검증
 
-- **정적 데모**(`demo-mock.js`): 가짜 `WebSocket`을 제공하고, 몇 초마다 가짜 케이스가 단계를 넘어가거나 관문을 통과하는 **시뮬레이터**로 실시간 관제를 보여 줍니다. 사용자 결정도 같은 봉투로 발행합니다.
-- **브라우저 회귀**(`console.cjs`): (1) CLI가 다른 프로세스에서 케이스 원장을 바꾸면 새로고침 없이 해당 카드가 바뀐다, (2) `open` 열람자는 `secure` 케이스 이벤트를 받지 않는다, (3) 서버 재시작 후 `resume`으로 누락 없이 이어진다, (4) 잘못된 `Origin`·만료 티켓은 업그레이드가 거부된다.
+- **정적 데모**(`demo-mock.js`): 가짜 티켓 발급과 가짜 `WebSocket`(같은 구역 규칙)을 제공하고, 7초마다 CASE-21·CASE-09 진행과 대의원 회복을 발행하는 **시뮬레이터**(`window.__nervDemoTick`)로 실시간 관제를 보여 줍니다. 사용자 결정·질의·보관함 정리도 실제 원장 이벤트 이름으로 발행합니다.
+- **서버 테스트**(`stream_test.go`): 다른 작성자의 케이스 원장 변경 실시간 수신과 자유 텍스트 제외, 연결 후 생긴 케이스 감지, open 구독자의 secure·`decision.*` 차단, `Origin` 누락·타 출처·재사용·만료·누락 티켓 거부, `resume` 재전송과 `stream.resync`.
+- **브라우저 회귀**(`console.cjs`): CLI가 다른 프로세스에서 케이스 원장에 결정을 기록하면 새로고침 없이 화면에 나타난다, 콘솔이 `/api/events` 요청을 하지 않는다, open 열람자 프레임에 secure 케이스·`decision.*`가 없다.
+- **남은 목표**: `resync` 시 해당 슬라이스만 재스냅샷, 재조회 없이 슬라이스만으로 화면 렌더, 에이전트·좌석 화면의 제자리 갱신, 브라우저 수준 서버 재시작 `resume` 회귀, `/api/events` 제거.
 
 #### 3.3.7 서버 주도 메뉴 (`/api/menus`)
 
@@ -213,7 +211,7 @@ flowchart LR
 
 내부 설계 은유(`오르막`/`내리막`/`정점`, 종 모양 곡선)를 제거하고 **`접수 · 원인 분석` → `계획 수립` → `승인 대기` → `격리 실행 · 검증` → `통합 · 완료`** 직선형 단계 파이프라인으로 표시합니다.
 - **전체 케이스 진행 단계 파이프라인 (`stagePipeline`)**: 5개 실무 단계별로 현재 머물러 있는 케이스 건수와 클릭 가능한 케이스 칩(지연·차단 경보 강조)을 가로 흐름으로 보여주며, 개별 카드에는 5단계 진행 스텝 바(`stageStepper`)를 표시합니다.
-- **무깜빡임 실시간 반영 및 깊이·관계 전환 애니메이션**: 현재는 `/api/events` SSE 신호 수신 시 화면을 지우지 않고 백그라운드 조회 후 단일 프레임에 교체(`silent refresh`)하며, 목표 설계(§3.3)에서는 통합 이벤트로 바뀐 카드·칸반 칸·격자 셀만 제자리 갱신합니다. 반면 사용자 탐색 시에는 좌측 레일 동위 이동(`lateral-next`/`lateral-prev`)과 상위 목록 ↔ 상세 드릴다운(`depth-down`/`depth-up`, View Transitions API 및 계층 브레드크럼 연동)을 구분해 무엇이 어떤 깊이로 전환되는지 시각적으로 전달합니다.
+- **무깜빡임 실시간 반영 및 깊이·관계 전환 애니메이션**: `/api/stream` 통합 이벤트 수신 시 화면을 지우지 않고 관련 이벤트를 묶어 백그라운드 조회 후 단일 프레임에 교체(`silent refresh`)하며, 수신함 카드 제거와 케이스 카드 표식은 즉시 제자리에서 반영합니다(§3.3.5). 반면 사용자 탐색 시에는 좌측 레일 동위 이동(`lateral-next`/`lateral-prev`)과 상위 목록 ↔ 상세 드릴다운(`depth-down`/`depth-up`, View Transitions API 및 계층 브레드크럼 연동)을 구분해 무엇이 어떤 깊이로 전환되는지 시각적으로 전달합니다.
 - **스쿼드(케이스 레일) × 팀(직군 좌석·하네스) 2차원 배정 격자 (`SquadMatrix`)**: `/agents` 주 관제 화면과 `/cases` 상황판에 공통 제공됩니다. 행은 목적 스쿼드(`Case` 레일), 열은 상설 직군 좌석(`Seat · 배정 하네스 · 가동 상태`)이며 교차 셀에 담당 태스크(`t1_...`), 상태(`실행 중`·`통과`·`승인 잠금`·`대기`), 교차 검증 영수증을 표시해 특정 에이전트의 다중 케이스 부하와 병목 지점을 동시에 파악합니다 (`open` 열람 시 `secure` 좌석·케이스·태스크 비노출).
 - **단계별 칸반 보드 및 케이스 상세 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하고, 케이스 상세(`/cases/<id>`)에서는 `Pact` 태스크·결정 의존성 방향 그래프(`FlowGraph`)와 태스크 실행 칸반 보드를 함께 렌더링합니다.
 

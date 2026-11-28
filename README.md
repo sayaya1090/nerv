@@ -73,4 +73,4 @@ flowchart LR
 - [데이터·산출물·직군 계약](docs/CONTRACTS.md) — 전역/케이스 원장 어휘, 오염 해제(`untainted_via`), 결정 카드, 공유 산출물, 피드백·이슈·릴리즈 일정, `Pact` 및 `ProjectedTaskSpec` 정본 JSON 스키마
 - [도메인·포트·어댑터 클래스 다이어그램](docs/CLASS_DIAGRAM.md) — 코어 엔티티 및 헥사고날 포트·어댑터 구조도
 - [런타임·CLI 운영 및 검증 가이드](docs/OPERATIONS.md) — `.nerv` 물리 레이아웃, `nerv.toml` 설정, `nerv` CLI 전 명령어 레퍼런스, 내장 러너 및 즉시 롤백 절차
-- [웹 콘솔 아키텍처 명세](docs/WEB_UI.md) — `handbook` 기반 GWT 멀티모듈(`nerv-bridge`·`shell-ui`·화면 모듈 6종), Go BFF 단일 실시간 이벤트 스트림(SSE → WebSocket + `sayaya-rx` 이행) 및 `gwt-test` Playwright 검증 규약
+- [웹 콘솔 아키텍처 명세](docs/WEB_UI.md) — `handbook` 기반 GWT 멀티모듈(`nerv-bridge`·`shell-ui`·화면 모듈 6종), Go BFF 단일 WebSocket 통합 이벤트 스트림 + `sayaya-rx` 및 `gwt-test` Playwright 검증 규약

@@ -15,6 +15,7 @@ subprojects {
     dependencies {
         add("compileOnly", "org.gwtproject:gwt-user:2.13.1")
         add("implementation", catalog.findLibrary("elemento-core").get())
+        add("implementation", catalog.findLibrary("rx").get())
         if (name != "nerv-bridge") add("implementation", project(":nerv-bridge"))
         if (name in screenProjects) add("implementation", project(":ui-components"))
     }

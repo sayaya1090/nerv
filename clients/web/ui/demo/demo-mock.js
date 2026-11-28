@@ -307,26 +307,101 @@
     return {teams, squads};
   }
 
-  const streams = new Set();
-  function broadcast() {
-    for (const s of streams) {
-      try { s.controller.enqueue(enc.encode(`event: state.changed\ndata: {"zone":"${s.zone}"}\n\n`)); } catch { streams.delete(s); }
+  // ---- Fake unified event stream (WebSocket) — mirrors internal/adapter/web/stream.go ----
+  // Tickets are one-time; envelopes use real ledger event names; open sockets never get secure or decision.* events.
+  const sockets = new Set();
+  const streamSeq = {};
+  const tickets = {};
+  function issueTicket(role, z) {
+    const t = "tk_demo_" + Math.random().toString(16).slice(2, 14);
+    tickets[t] = {role, zone: z, exp: Date.now() + 30000};
+    return json(200, {ticket: t, zone: z, expires_at: new Date(Date.now() + 30000).toISOString()});
+  }
+  function broadcast(env) {
+    if (!env || !env.type) return;
+    const stream = env.case_id ? "case:" + env.case_id : "global:" + (env.zone || "secure");
+    const seq = streamSeq[stream] = (streamSeq[stream] || 0) + 1;
+    const frame = {stream, seq, ts: new Date().toISOString(), ...env};
+    for (const sock of sockets) {
+      if (sock.zone === "open" && (frame.zone !== "open" || /^(decision|pact)\./.test(frame.type))) continue;
+      sock._deliver(frame);
     }
   }
-  function events(z, signal) {
-    if (signal?.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
-    let entry;
-    const body = new ReadableStream({
-      start(controller) {
-        entry = {controller, zone: z};
-        streams.add(entry);
-        controller.enqueue(enc.encode(`: nerv-demo-stream zone=${z}\n\n`));
-        signal?.addEventListener("abort", () => { streams.delete(entry); try { controller.close(); } catch {} });
-      },
-      cancel() { streams.delete(entry); }
-    });
-    return Promise.resolve(new Response(body, {status: 200, headers: {"Content-Type": "text/event-stream"}}));
+  const RealWebSocket = window.WebSocket;
+  class FakeNervSocket {
+    constructor(url) {
+      const u = new URL(url, location.href);
+      const t = tickets[u.searchParams.get("ticket") || ""];
+      delete tickets[u.searchParams.get("ticket") || ""];
+      this.readyState = 0; this.url = url;
+      this.onopen = this.onmessage = this.onclose = this.onerror = null;
+      setTimeout(() => {
+        if (!t || Date.now() > t.exp) { this.readyState = 3; this.onerror?.({}); this.onclose?.({code: 1008}); return; }
+        this.zone = t.zone; this.readyState = 1; sockets.add(this); this.onopen?.({});
+      }, 0);
+    }
+    send(msg) {
+      let m; try { m = JSON.parse(msg); } catch { return; }
+      if (m.op === "resume") this._deliver({type: "stream.ready", zone: this.zone, cursors: {...streamSeq}});
+    }
+    _deliver(frame) {
+      if (this.readyState !== 1) return;
+      setTimeout(() => this.onmessage?.({data: JSON.stringify(frame)}), 0);
+    }
+    close() {
+      if (this.readyState === 3) return;
+      this.readyState = 3; sockets.delete(this);
+      setTimeout(() => this.onclose?.({code: 1000}), 0);
+    }
   }
+  window.WebSocket = function (url, protocols) {
+    const path = new URL(url, location.href).pathname;
+    if (path === BASE + "/api/stream" || path === "/api/stream") return new FakeNervSocket(url);
+    return new RealWebSocket(url, protocols);
+  };
+
+  // ---- Live simulator: the demo control room moves on its own (cases advance, gates pass, agents recover) ----
+  function tick() {
+    if (!state) return null;
+    const c21 = state.cases.find(c => c.case_id === "CASE-21");
+    if (c21 && c21.state !== "closed") {
+      if (c21.state === "cell_running") {
+        c21.state = "gate_checking";
+        broadcast({type: "hill.moved", case_id: c21.case_id, zone: c21.zone, data: {from: "cell_running", to: "gate_checking"}});
+        return "CASE-21";
+      }
+      if (c21.state === "gate_checking") {
+        const done = c21.gates_passed + 1 >= c21.gates_total;
+        c21.gates_passed = Math.min(c21.gates_total, c21.gates_passed + 1);
+        broadcast({type: "gate.evaluated", case_id: c21.case_id, zone: c21.zone, data: {scope: "task", passed: true}});
+        const to = done ? "verified" : "cell_running";
+        c21.state = to;
+        broadcast({type: "hill.moved", case_id: c21.case_id, zone: c21.zone, data: {from: "gate_checking", to}});
+        return "CASE-21";
+      }
+      if (c21.state === "verified") {
+        c21.state = "closed";
+        broadcast({type: "case.closed", case_id: c21.case_id, zone: c21.zone, data: {resolution: "verified"}});
+        return "CASE-21";
+      }
+    }
+    const c09 = state.cases.find(c => c.case_id === "CASE-09");
+    if (c09 && c09.state === "integrating") {
+      c09.gates_passed = c09.gates_total; c09.state = "verified";
+      broadcast({type: "gate.evaluated", case_id: c09.case_id, zone: c09.zone, data: {scope: "integration", passed: true}});
+      broadcast({type: "hill.moved", case_id: c09.case_id, zone: c09.zone, data: {from: "integrating", to: "verified"}});
+      return "CASE-09";
+    }
+    const agy = state.agents.find(a => a.delegate === "agy");
+    if (agy && agy.state !== "healthy") {
+      agy.state = "healthy"; delete agy.last_error; delete agy.recovery_hint;
+      broadcast({type: "delegate.status_changed", zone: agy.zone, data: {delegate: "agy", state: "healthy"}});
+      return "agy";
+    }
+    return null;
+  }
+  window.__nervDemoTick = tick;
+  ready.then(() => setInterval(tick, 7000));
 
   function syncCaseDagAfterDecision(c, decisionId, approved) {
     if (!c?.dag_nodes) return;
@@ -386,7 +461,7 @@
       asked_at: new Date().toISOString()
     };
     list.push(inq);
-    broadcast();
+    broadcast({type: "decision.inquired", case_id: card.case_id, zone: "secure", data: {decision_id: card.decision_id, inquiry_id: inq.inquiry_id}});
     return json(200, {inquiry: inq});
   }
 
@@ -449,7 +524,8 @@
           endpoint_profile: "public-gemini", allowed_namespaces: ["marketing/team-plan/**"]});
       }
       syncCaseDagAfterDecision(c, card.decision_id, approved);
-      broadcast();
+      broadcast({type: "decision.resolved", case_id: card.case_id, zone: "secure", data: {decision_id: card.decision_id, selected_option: opt}});
+      if (published) broadcast({type: "artifact.published", zone: "open", data: {artifact_uri: "specs/team-plan-features.public", version: 1, origin_zone: "open"}});
     }
     const res = {resolved: true, published, decision_id: card.decision_id};
     if (published) res.published_uri = card.declassify.target_public_uri;
@@ -464,7 +540,7 @@
     dos.semantic_principles = (dos.semantic_principles || []).filter(e => e.id !== entryId);
     const after = dos.standing_corrections.length + dos.semantic_principles.length;
     if (before === after) return json(404, {error: "entry_id not found in dossier"});
-    broadcast();
+    broadcast({type: "dossier.pruned", zone: dos.zone || z, data: {seat_id: seatId}});
     return json(200, {pruned: true, seat_id: seatId, removed_id: entryId});
   }
 
@@ -476,6 +552,11 @@
     const method = String(init.method || "GET").toUpperCase();
     const role = TOKENS[tokenOf(init).trim()];
     if (!role) return json(401, {error: "missing or invalid session token"});
+    if (method === "POST" && path === "/api/stream/ticket") {
+      const zt = zoneFor(role, params);
+      if (zt.error) return json(zt.status, {error: zt.error});
+      return issueTicket(role, zt.zone);
+    }
     if (method !== "GET") {
       if (role !== "manager") return json(403, {error: "mutation requires secure manager session token"});
       const pruneMatch = /^\/api\/seats\/([^/]+)\/dossier\/([^/]+)$/.exec(path);
@@ -551,7 +632,6 @@
         return json(200, {zone: z, releases: rels, issues: iss, feedbacks: fbs, cases: cList});
       }
       case "/api/agents": return json(200, {zone: z, agents: byZone(state.agents, z), squad_matrix: squadMatrixFor(z)});
-      case "/api/events": return events(z, init.signal);
       default: return json(404, {error: "unknown API endpoint"});
     }
   }

@@ -40,6 +40,7 @@ const mockTag = `<script src="${base}/demo-mock.js" data-base="${base}"></script
 patch(join(out, "index.html"), [
   ['href="/console.css">', `href="${base}/console.css"><link rel="stylesheet" href="${base}/demo.css">`, 1],
   ['src="/vendor/sayaya-ui.js"', `src="${base}/vendor/sayaya-ui.js"`, 1],
+  ['src="/vendor/rxjs.umd.min.js"', `src="${base}/vendor/rxjs.umd.min.js"`, 1],
   ['<script defer src="/console.js">', `${mockTag}<script defer src="${base}/console.js">`, 1],
   ['src="/shell/shell.nocache.js"', `src="${base}/shell/shell.nocache.js"`, 1],
   ["<title>NERV · 운영 콘솔</title>", "<title>NERV · 운영 콘솔 데모</title>", 1],

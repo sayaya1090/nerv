@@ -1473,3 +1473,17 @@ nav a {
   }
   #logout { flex: none; margin: 0 8px; }
 }
+
+/* ==========================================================================
+   실시간 이벤트 표식 (WebSocket 통합 이벤트 스트림, WEB_UI.md §3.3)
+   ========================================================================== */
+[data-live="updated"] { animation: nerv-live-pulse 1.4s ease-out 1; }
+[data-live="resolved"] { transition: opacity .25s ease, transform .25s ease; opacity: 0; transform: scale(.98); }
+@keyframes nerv-live-pulse {
+  0% { box-shadow: 0 0 0 2px var(--md-sys-color-primary); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-live="updated"] { animation: none; outline: 2px solid var(--md-sys-color-primary); }
+  [data-live="resolved"] { transition: none; }
+}

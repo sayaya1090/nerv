@@ -1,0 +1,420 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+// Unified realtime event stream (docs/WEB_UI.md §3.3).
+//
+//   - POST /api/stream/ticket issues a short-lived one-time ticket bound to the caller's privilege and zone
+//     (browser WebSocket cannot attach the X-Nerv-Token header, and session tokens never go into URLs).
+//   - GET  /api/stream?ticket=… upgrades to a WebSocket after a mandatory same-origin Origin check and ticket
+//     consumption, then pushes zone-projected envelopes for BOTH global and case ledgers.
+//
+// The stream is server→browser notification only: state changes stay on REST. The only client frame the
+// server acts on is the initial {"op":"resume","after":{stream:seq}}.
+
+const (
+	streamDefaultTicketTTL = 30 * time.Second
+	streamMaxClientFrame   = 4096
+	streamPingPeriod       = 25 * time.Second
+	streamPongWait         = 60 * time.Second
+	streamHelloWait        = 5 * time.Second
+	streamReplayLimit      = 500 // events per stream replayed on resume before falling back to stream.resync
+)
+
+// StreamEnvelope is the unified event frame. Type is the ledger event name unchanged (CONTRACTS.md §1);
+// Data carries only whitelisted scalar keys so clients can re-fetch the touched item over REST.
+type StreamEnvelope struct {
+	Stream string         `json:"stream"`
+	Seq    int64          `json:"seq"`
+	Type   string         `json:"type"`
+	Zone   zone.Zone      `json:"zone,omitempty"`
+	CaseID string         `json:"case_id,omitempty"`
+	TS     string         `json:"ts,omitempty"`
+	Data   map[string]any `json:"data,omitempty"`
+}
+
+type streamTicket struct {
+	priv    authPrivilege
+	zone    zone.Zone
+	expires time.Time
+}
+
+type streamHub struct {
+	ttl     time.Duration
+	mu      sync.Mutex
+	tickets map[string]streamTicket
+	active  atomic.Int32
+
+	caseZoneMu sync.Mutex
+	caseZones  map[string]zone.Zone
+}
+
+func newStreamHub(ttl time.Duration) *streamHub {
+	if ttl <= 0 {
+		ttl = streamDefaultTicketTTL
+	}
+	return &streamHub{ttl: ttl, tickets: make(map[string]streamTicket), caseZones: make(map[string]zone.Zone)}
+}
+
+func (h *streamHub) issue(priv authPrivilege, z zone.Zone) (string, time.Time, error) {
+	tok, err := randomHexToken()
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	now := time.Now()
+	exp := now.Add(h.ttl)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for k, t := range h.tickets {
+		if now.After(t.expires) {
+			delete(h.tickets, k)
+		}
+	}
+	h.tickets[tok] = streamTicket{priv: priv, zone: z, expires: exp}
+	return tok, exp, nil
+}
+
+// consume removes the ticket unconditionally (single use) and reports whether it was valid and unexpired.
+func (h *streamHub) consume(tok string) (streamTicket, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t, ok := h.tickets[tok]
+	delete(h.tickets, tok)
+	if !ok || time.Now().After(t.expires) {
+		return streamTicket{}, false
+	}
+	return t, true
+}
+
+func (s *Server) handleStreamTicket(w http.ResponseWriter, r *http.Request) {
+	priv := s.authenticate(r)
+	if priv == privUnauthenticated {
+		writeJSONError(w, http.StatusUnauthorized, "missing or invalid session token")
+		return
+	}
+	z, ok := s.authorizeZoneParam(w, r)
+	if !ok {
+		return
+	}
+	tok, exp, err := s.stream.issue(priv, z)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "ticket generation failed")
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"ticket": tok, "zone": z, "expires_at": exp.UTC().Format(time.RFC3339)})
+}
+
+// isSameOriginStrict requires a present Origin whose host equals the request Host (cross-site WebSocket hijacking guard).
+func isSameOriginStrict(r *http.Request) bool {
+	orig := strings.TrimSpace(r.Header.Get("Origin"))
+	if orig == "" {
+		return false
+	}
+	u, err := url.Parse(orig)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	return strings.EqualFold(u.Host, r.Host)
+}
+
+func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
+	if !isSameOriginStrict(r) {
+		writeJSONError(w, http.StatusForbidden, "stream requires a same-origin Origin header")
+		return
+	}
+	ticket, ok := s.stream.consume(strings.TrimSpace(r.URL.Query().Get("ticket")))
+	if !ok {
+		writeJSONError(w, http.StatusUnauthorized, "missing, reused, or expired stream ticket")
+		return
+	}
+	if s.stream.active.Add(1) > s.maxSSEClients {
+		s.stream.active.Add(-1)
+		writeJSONError(w, http.StatusTooManyRequests, "maximum concurrent stream connections exceeded")
+		return
+	}
+	defer s.stream.active.Add(-1)
+
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }} // already verified above
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	conn.SetReadLimit(streamMaxClientFrame)
+
+	z := ticket.zone
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Initial resume frame (optional; absent within streamHelloWait means "start from now").
+	after := map[string]int64{}
+	_ = conn.SetReadDeadline(time.Now().Add(streamHelloWait))
+	if mt, msg, rErr := conn.ReadMessage(); rErr == nil && mt == websocket.TextMessage {
+		var hello struct {
+			Op    string           `json:"op"`
+			After map[string]int64 `json:"after"`
+		}
+		if json.Unmarshal(msg, &hello) == nil && hello.Op == "resume" && hello.After != nil {
+			after = hello.After
+		}
+	} else if rErr != nil {
+		if ne, isTimeout := rErr.(interface{ Timeout() bool }); !isTimeout || !ne.Timeout() {
+			return
+		}
+	}
+
+	// Reader goroutine: services pong/close control frames and ends the session on disconnect.
+	_ = conn.SetReadDeadline(time.Now().Add(streamPongWait))
+	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(streamPongWait)) })
+	go func() {
+		defer cancel()
+		for {
+			if _, _, err := conn.NextReader(); err != nil {
+				return
+			}
+		}
+	}()
+
+	wakeCh := make(chan struct{}, 1)
+	s.subMu.Lock()
+	s.subscribers[wakeCh] = z
+	s.subMu.Unlock()
+	defer func() {
+		s.subMu.Lock()
+		delete(s.subscribers, wakeCh)
+		s.subMu.Unlock()
+	}()
+
+	cursors := map[string]int64{}
+	send := func(v any) error {
+		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		return conn.WriteJSON(v)
+	}
+	if err := s.streamInit(ctx, z, after, cursors, send); err != nil {
+		return
+	}
+	if err := send(map[string]any{"type": "stream.ready", "zone": z, "cursors": cursors}); err != nil {
+		return
+	}
+
+	poll := time.NewTicker(s.pollPeriod)
+	defer poll.Stop()
+	ping := time.NewTicker(streamPingPeriod)
+	defer ping.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ping.C:
+			if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(10*time.Second)); err != nil {
+				return
+			}
+		case <-wakeCh:
+			if err := s.streamPoll(ctx, z, cursors, send); err != nil {
+				return
+			}
+		case <-poll.C:
+			if err := s.streamPoll(ctx, z, cursors, send); err != nil {
+				return
+			}
+		}
+	}
+}
+
+// visibleStreams lists every ledger stream the subscriber zone may observe, with each stream's zone.
+func (s *Server) visibleStreams(ctx context.Context, z zone.Zone) map[string]zone.Zone {
+	out := map[string]zone.Zone{"global:open": zone.Open}
+	if z == zone.Secure {
+		out["global:secure"] = zone.Secure
+	}
+	ids, err := s.store.ListCases(ctx)
+	if err != nil {
+		return out
+	}
+	for _, id := range ids {
+		cz := s.caseZone(ctx, id)
+		if cz == "" || (z == zone.Open && cz != zone.Open) {
+			continue
+		}
+		out["case:"+id] = cz
+	}
+	return out
+}
+
+// caseZone returns the zone recorded on a case's case.opened event (cached; a case never changes zone).
+func (s *Server) caseZone(ctx context.Context, caseID string) zone.Zone {
+	s.stream.caseZoneMu.Lock()
+	cz, ok := s.stream.caseZones[caseID]
+	s.stream.caseZoneMu.Unlock()
+	if ok {
+		return cz
+	}
+	evs, err := s.store.ReadCase(ctx, caseID, 0)
+	if err != nil || len(evs) == 0 {
+		return ""
+	}
+	cz = evs[0].Zone
+	for _, ev := range evs {
+		if ev.Type == ledger.CaseOpened && ev.Zone.Valid() {
+			cz = ev.Zone
+			break
+		}
+	}
+	if !cz.Valid() {
+		return ""
+	}
+	s.stream.caseZoneMu.Lock()
+	s.stream.caseZones[caseID] = cz
+	s.stream.caseZoneMu.Unlock()
+	return cz
+}
+
+func (s *Server) readStream(ctx context.Context, subscriber zone.Zone, stream string, from int64) ([]ledger.Event, error) {
+	switch stream {
+	case "global:secure":
+		return s.store.ReadGlobal(ctx, subscriber, zone.Secure, from)
+	case "global:open":
+		return s.store.ReadGlobal(ctx, subscriber, zone.Open, from)
+	default:
+		return s.store.ReadCase(ctx, strings.TrimPrefix(stream, "case:"), from)
+	}
+}
+
+// streamInit positions every visible stream's cursor: resumed streams replay after the client's seq (or emit
+// stream.resync beyond streamReplayLimit); all others start at the current tail (clients hold REST snapshots).
+func (s *Server) streamInit(ctx context.Context, z zone.Zone, after, cursors map[string]int64, send func(any) error) error {
+	for stream, sz := range s.visibleStreams(ctx, z) {
+		if from, resumed := after[stream]; resumed && from >= 0 {
+			evs, err := s.readStream(ctx, z, stream, from)
+			if err != nil {
+				continue
+			}
+			if len(evs) > streamReplayLimit {
+				cursors[stream] = evs[len(evs)-1].Seq
+				if err := send(map[string]any{"type": "stream.resync", "stream": stream}); err != nil {
+					return err
+				}
+				continue
+			}
+			cursors[stream] = from
+			if err := s.emit(z, stream, sz, evs, cursors, send); err != nil {
+				return err
+			}
+			continue
+		}
+		evs, err := s.readStream(ctx, z, stream, 0)
+		if err != nil {
+			continue
+		}
+		if len(evs) > 0 {
+			cursors[stream] = evs[len(evs)-1].Seq
+		} else {
+			cursors[stream] = 0
+		}
+	}
+	// A resumed stream that is no longer visible (e.g. zone change) must be re-snapshotted by the client.
+	for stream := range after {
+		if _, ok := cursors[stream]; !ok {
+			if err := send(map[string]any{"type": "stream.resync", "stream": stream}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Server) streamPoll(ctx context.Context, z zone.Zone, cursors map[string]int64, send func(any) error) error {
+	for stream, sz := range s.visibleStreams(ctx, z) {
+		from := cursors[stream] // new cases start at 0 so their case.opened is delivered
+		evs, err := s.readStream(ctx, z, stream, from)
+		if err != nil || len(evs) == 0 {
+			if _, known := cursors[stream]; !known {
+				cursors[stream] = 0
+			}
+			continue
+		}
+		if err := s.emit(z, stream, sz, evs, cursors, send); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) emit(z zone.Zone, stream string, streamZone zone.Zone, evs []ledger.Event, cursors map[string]int64, send func(any) error) error {
+	for _, ev := range evs {
+		if ev.Seq <= cursors[stream] {
+			continue
+		}
+		cursors[stream] = ev.Seq
+		env, ok := projectStreamEvent(z, stream, streamZone, ev)
+		if !ok {
+			continue
+		}
+		if err := send(env); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// streamDataKeys whitelists scalar keys copied into envelope data. Free text (headlines, answers, Pact bodies,
+// lessons, payloads) is never streamed; clients re-fetch the touched item over zone-projected REST.
+var streamDataKeys = map[string]bool{
+	"from": true, "to": true, "resume_target": true, "resolution": true, "state": true,
+	"task_id": true, "scope": true, "passed": true, "receipt_id": true,
+	"decision_id": true, "kind": true, "risk_tier": true, "selected_option": true, "inquiry_id": true, "source": true,
+	"pact_id": true, "revision": true,
+	"artifact_uri": true, "version": true, "origin_zone": true,
+	"seat_id": true, "delegate": true, "release_id": true, "issue_id": true,
+}
+
+// projectStreamEvent applies the zone rule: open subscribers see only open streams and never decision.* or
+// pact.* events (decision IDs and declassify cards must not reach the open zone).
+func projectStreamEvent(subscriber zone.Zone, stream string, streamZone zone.Zone, ev ledger.Event) (StreamEnvelope, bool) {
+	if subscriber == zone.Open {
+		if streamZone != zone.Open {
+			return StreamEnvelope{}, false
+		}
+		t := string(ev.Type)
+		if strings.HasPrefix(t, "decision.") || strings.HasPrefix(t, "pact.") {
+			return StreamEnvelope{}, false
+		}
+	}
+	env := StreamEnvelope{Stream: stream, Seq: ev.Seq, Type: string(ev.Type), Zone: streamZone, CaseID: ev.CaseID}
+	if strings.HasPrefix(stream, "case:") && env.CaseID == "" {
+		env.CaseID = strings.TrimPrefix(stream, "case:")
+	}
+	if !ev.TS.IsZero() {
+		env.TS = ev.TS.Format(time.RFC3339)
+	}
+	var raw map[string]any
+	if len(ev.Data) > 0 && json.Unmarshal(ev.Data, &raw) == nil {
+		for k, v := range raw {
+			if !streamDataKeys[k] {
+				continue
+			}
+			switch v.(type) {
+			case string, float64, bool:
+				if env.Data == nil {
+					env.Data = map[string]any{}
+				}
+				env.Data[k] = v
+			}
+		}
+	}
+	return env, true
+}

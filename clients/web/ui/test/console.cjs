@@ -48,6 +48,9 @@ async function run() {
     async function login(value,path='/') {
       const page=await browser.newPage();
       page.on('pageerror',err=>errors.push(err.message));
+      page.nervWsFrames=[]; page.nervSse=[];
+      page.on('websocket',ws=>{ if(ws.url().includes('/api/stream')) ws.on('framereceived',f=>page.nervWsFrames.push(String(f.payload))); });
+      page.on('request',r=>{ if(r.url().includes('/api/events')) page.nervSse.push(r.url()); });
       await page.exposeFunction('recordViolation',directive=>errors.push('CSP '+directive));
       await page.addInitScript(()=>document.addEventListener('securitypolicyviolation',e=>window.recordViolation(e.effectiveDirective)));
       await page.goto(url+path);
@@ -108,6 +111,12 @@ async function run() {
     await manager.getByText('승인된 공개본 게시 재시도',{exact:true}).click();
     await manager.locator('#apply').click();
     await observer.getByText('대기 중인 결정이 없습니다.').waitFor();
+    // Realtime (WEB_UI.md §3.3): another process writes to the CASE ledger; the open console shows it with no refresh click.
+    assert.equal(await observer.evaluate(()=>window.__nerv_stream_status?.getValue().state),'live');
+    execFileSync(cli,['declass','-case','CASE-UI','-id','dec_ui_live','-src','test/sample@v1','-summary','실시간 두번째 요약'],{env});
+    await observer.locator('pre').getByText('실시간 두번째 요약',{exact:true}).waitFor({timeout:8000});
+    assert(observer.nervWsFrames.some(f=>f.includes('"decision.requested"')),'decision.requested must arrive over /api/stream');
+    assert.deepEqual(observer.nervSse,[],'console must use the WebSocket stream, not SSE');
     await manager.locator('nav [href="/cases"]').click();
     await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
     assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'lateral-next');
@@ -178,6 +187,10 @@ async function run() {
     assert.equal(darkSurface, '#07090b');
     const viewer=await login(tokens.open_token,'/cases/CASE-UI');
     await viewer.getByText('이 구역에서 해당 항목을 찾을 수 없습니다.').waitFor();
+    execFileSync(cli,['declass','-case','CASE-UI','-id','dec_ui_hidden','-src','test/sample@v1','-summary','열람자에게 숨길 요약'],{env});
+    await viewer.waitForTimeout(1800);
+    assert(viewer.nervWsFrames.some(f=>f.includes('"stream.ready"')),'open viewer must hold a live /api/stream WebSocket');
+    assert(!viewer.nervWsFrames.some(f=>f.includes('CASE-UI')||f.includes('"decision.')),'open viewer received secure frames: '+viewer.nervWsFrames.join(' | '));
     assert.equal(await viewer.locator('#zone').isDisabled(),true);
     assert.equal(await viewer.locator('nav [href="/inbox"]').count(),0);
     await viewer.setViewportSize({width:375,height:760});
@@ -185,7 +198,7 @@ async function run() {
     await viewer.locator('#logout').click();
     await viewer.locator('#login').waitFor();
     assert.deepEqual(errors,[]);
-    console.log('PASS · decision, cross-tab refresh, six menus, deep link, zone isolation, mobile, logout');
+    console.log('PASS · decision, realtime websocket (CLI→screen, open isolation), cross-tab refresh, six menus, deep link, zone isolation, mobile, logout');
   } finally {
     if (browser) await browser.close();
     if (server && server.exitCode===null && !server.signalCode) {const stopped=once(server,'exit');server.kill();await stopped;}

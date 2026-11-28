@@ -59,7 +59,7 @@ flowchart TB
         OPEN_CELLS[("비보안 빈 작업 Cell<br/>공개 웹/브라우저 조사 수행")]
     end
 
-    WEB <-->|유닉스 소켓 · SSE→WebSocket| APP
+    WEB <-->|유닉스 소켓 · WebSocket| APP
     PORT --> G_SEC & G_OPEN & C_LED
     PORT <--> SEC_DEL
     PORT <-->|투영된 open 태스크 & 반출 승인본만 전달| OPEN_DEL
@@ -77,7 +77,7 @@ flowchart TB
 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`)은 `handbook` 프로젝트의 마이크로 프론트엔드 아키텍처를 채택합니다(상세 규약은 [WEB_UI.md](WEB_UI.md) 참조):
 - **화면 단위 GWT 모듈 분리**: 공용 라이브러리(`nerv-bridge`, `ui-components`) 위에 `shell-ui`, `inbox-ui`(결정 수신함), `cases-ui`(언덕 차트·A3 케이스 시트), `hub-ui`(공유 산출물 허브·계보), `seats-ui`(9대 직군·`Role Dossier` 관리)를 독립 모듈(`<module>.nocache.js`)로 컴파일합니다. 화면 모듈끼리는 직접 의존하지 않으며 `window` 전역 브리지(`WindowRenderBridge` 등)로만 협력합니다.
 - **기술 스택**: `dev.sayaya.gwt`(`2.4.0` / GWT `2.13.1`), `Elemento`(`2.5.14`), `sayaya-ui`(`2.5.0.9`, Material Design 3 Web Components), `sayaya-rx`(`3.0.0`, `BehaviorSubject` 슬라이스 스토어), `dagger-gwt`(`2.60.1`), `gwt-test`(`2.4.0` Playwright 브라우저 명세).
-- **무외부망 Go BFF 호스팅**: `cmd/nerv-web`이 로컬 벤더링된 `sayaya-ui.js`·`rxjs.js`와 컴파일된 콘솔 자산을 외부 CDN 호출 없이 직접 서빙하며, `shell-ui`가 탭당 단일 실시간 연결을 독점 소유합니다(현재 `/api/events` SSE, 목표 `/api/stream` WebSocket 통합 이벤트 스트림 + `sayaya-rx` 슬라이스 스토어 — [WEB_UI.md](WEB_UI.md) §3.3).
+- **무외부망 Go BFF 호스팅**: `cmd/nerv-web`이 로컬 벤더링된 `sayaya-ui.js`·`rxjs.js`와 컴파일된 콘솔 자산을 외부 CDN 호출 없이 직접 서빙하며, `shell-ui`가 탭당 단일 실시간 연결을 독점 소유합니다(`/api/stream` WebSocket 통합 이벤트 스트림 + `sayaya-rx` 슬라이스 스토어 — [WEB_UI.md](WEB_UI.md) §3.3).
 
 ---
 
