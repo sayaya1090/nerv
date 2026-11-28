@@ -65,7 +65,7 @@
 | | `evidence.recorded` | 오르막 재현 테스트·트레이스 확보 (`kind`, `artifact_ref`) |
 | | `hill.moved` | `from` / `to` ∈ `triage` \| `investigating` \| `at_risk` \| `coordinating` \| `pact_drafted` \| `crest_review` \| `cell_running` \| `gate_checking` \| `integrating` \| `blocked_on_decision` \| `verified` \| `closed` (복귀 시 `resume_target` 포함) |
 | | `case.closed` | `resolution` ∈ `verified` \| `discarded` \| `aborted` \| `rejected_in_triage`, `merge_commit_sha`, `measured_metrics` |
-| **관리자 결정** | `decision.requested` | `decision_id`(`dec_*`), `ref_id`(연관 `sprop_*`/`decl_*`/`seat_id` 선택), `blocking_case`(`bool`: `true`면 케이스 전체를 `blocked_on_decision`으로 정지, `false`면 진행 유지하고 의존 태스크만 대기), `kind` ∈ `pact_ratify` \| `declassify` \| `provision_seat` \| `budget_tripped` \| `retries_exhausted` \| `contest` \| `contract_retire` \| `untaint_approve` \| `tainted_merge_approve` \| `deploy_approve` \| `delegate_failover` |
+| **관리자 결정** | `decision.requested` | `decision_id`(`dec_*`), `ref_id`(연관 `pact_id`/`sprop_*`/`decl_*`/`release_id` 선택), `target_sha256`(비준 대상 본문 해시 선택), `risk_tier`(`low`\|`medium`\|`high`), `blocking_case`(`bool`: `true`면 케이스 전체를 `blocked_on_decision`으로 정지, `false`면 진행 유지하고 의존 태스크만 대기), `kind` ∈ `pact_ratify` \| `declassify` \| `provision_seat` \| `budget_tripped` \| `retries_exhausted` \| `contest` \| `contract_retire` \| `untaint_approve` \| `tainted_merge_approve` \| `deploy_approve` \| `milestone_waive` \| `delegate_failover` |
 | | `decision.resolved` | `decision_id`, `selected_option` 또는 `system_action`(`defer`\|`abort_case`), `correction_note`, `source_zone` |
 | **헌장·실행·통합** | `pact.drafted` | `pact_id`, `schema_version`, `revision`, `pact_sha256` |
 | | `pact.revised` | `pact_id`, `prev_revision`, `revision`, `prev_pact_sha256`, `pact_sha256`, `reason` |
@@ -727,7 +727,7 @@
 
 ## 9. 웹 콘솔 BFF (`cmd/nerv-web`) REST · SSE 와이어 계약
 
-루프백 바인딩 강제(`127.0.0.1:18180`, 비루프백 바인딩 기본 거부) 및 `Host` 헤더 허용목록(DNS 리바인딩 차단) 기반 Go BFF(`internal/adapter/web`)와 GWT 멀티모듈(`nerv-bridge`) 사이의 HTTP/SSE 계약입니다. 기동 시 토큰은 평문 stdout 대신 `<state>/web-session.token`(`0600`)에만 기록되며, **모든 `/api/*` 요청(`GET` 조회 및 `/api/events` SSE 포함)**은 `X-Nerv-Token`(또는 `__nerv_session` 쿠키) 인증을 필수로 요구합니다 (`secure_token`은 전 구역·관리자 권한, `open_token`은 `open` 구역 읽기 전용으로 강제 격리).
+루프백 바인딩 강제(`127.0.0.1:18180`, 비루프백 바인딩 기본 거부) 또는 `0600` 유닉스 도메인 소켓(`-unix <sock>`) 및 `Host` 헤더 허용목록(DNS 리바인딩 차단) 기반 Go BFF(`internal/adapter/web`)와 GWT 멀티모듈(`nerv-bridge`) 사이의 HTTP/SSE 계약입니다. 기동 시 자격 증명은 평문 stdout 대신 에이전트 샌드박스에서 마스킹된 전용 볼트 디렉터리(`0700`/`0600`, `internal/adapter/webcred`)에만 기록되며, **모든 `/api/*` 요청(`GET` 조회 및 `/api/events` SSE 포함)**은 `X-Nerv-Token`(또는 `__nerv_session` 쿠키) 인증을 필수로 요구합니다 (`secure_token`은 전 구역·관리자 권한, `open_token`은 `open` 구역 읽기 전용으로 강제 격리).
 
 | HTTP 엔드포인트 | 구역 경계 및 응답 규약 |
 |---|---|
@@ -752,6 +752,7 @@
       "ref_id": "decl_20261128_002",
       "case_id": "CASE-18",
       "kind": "declassify",
+      "risk_tier": "high",
       "blocking_case": false,
       "headline": "산출물 specs/team-plan-features@v1 비식별 공개본(.public) 반출 승인 요청",
       "recommendation": "approve_public"
@@ -759,3 +760,29 @@
   ]
 }
 ```
+
+---
+
+## 10. 승인 대상 고정 · 일회성 소비 · 중단 복구 및 경합 수용 기준
+
+승인 재사용, 부분 반영, 동시성 경합을 막기 위해 코어와 어댑터는 다음 계약을 강제합니다.
+
+1. **승인 대상 고정 (`Target Binding`)**:
+   - 헌장 비준(`pact_ratify`): `decision.requested`에 `ref_id = pact_id`와 `target_sha256 = ComputeSHA256(pact)`를 기록하고, `RatifyPactWithDecision` 호출 시 입력 `Pact`의 ID·해시가 둘 다 일치할 때만 비준합니다.
+   - 운영 배포(`deploy_approve`) 및 관문 면제(`milestone_waive`): 각각 `ref_id = <release_id>`와 `ref_id = <release_id>:<milestone_id>`를 고정하며 두 `kind`는 상호 호환되지 않습니다.
+   - 반출 승인(`declassify`): 케이스 원장의 미결 `declassify` 결정을 먼저 검증·해소한 뒤에만 반출 영수증과 `open` 허브 공개본을 기록합니다.
+2. **일회성 소비 및 면제 폐기 (`Single-Use & Revocation`)**:
+   - 전역 원장 상태 전이(`DeployRelease`, `RollbackRelease`, `UpdateReleaseMilestone`)는 파일 배타 락 아래 `AppendGlobalIfSeq`(`ErrLedgerSeqConflict`)로 직렬화됩니다.
+   - `waived` 상태였던 마일스톤이 이후 `failed`·`running` 등 비면제 상태로 갱신되면 기존 `waive_decision_id`는 즉시 폐기(`revoked:<release_id>:<milestone_id>`)되어 동일 마일스톤 재면제에도 다시 쓸 수 없습니다.
+3. **중단 후 복구 계약 (`Crash & Partial-Write Recovery`)**:
+   - 케이스가 `crest_review`, `cell_running`, `gate_checking`, `integrating` 어느 상태에서 중단되더라도 동일 비준 `Pact`로 `ExecutePact`를 재호출하면 체크포인트(`refs/nerv/checkpoints/*`)부터 이어서 완주합니다.
+   - 케이스 종료(`case.closed`) 시 학습 계획(`learning`)을 함께 기록해 프로세스 중단 시에도 다음 Dossier 조회 시점에 누락 없이 복구 반영(`ApplyCaseLearning`)합니다.
+   - `DeployRelease` / `RollbackRelease`에서 원장 기록 후 허브 성적표 게시만 실패한 경우 동일 명령 재실행으로 원장 중복 기록 없이 허브 산출물을 복구합니다.
+4. **장애·경합 수용 기준 7항목 (`Acceptance Invariants`)**:
+   - **AC-01 (개정 헌장 재비준 차단)**: 승인 후 1필드라도 바뀐 `Pact`를 기존 결정 ID로 비준 시도 시 `ErrPactIntegrityMismatch` 반환.
+   - **AC-02 (동시 배포 단일 기록)**: 동일 `release_id`에 20개 고루틴이 동시 `DeployRelease` 호출 시 성공은 정확히 1건이며 원장 배포 이벤트도 1건만 존재.
+   - **AC-03 (면제 후 실패 시 재사용 차단)**: `waived → failed` 전이 후 기존 면제 결정으로 재면제 시도 시 `ErrWaiveApprovalRequired` 반환.
+   - **AC-04 (미검증 반출 결정 선차단)**: 존재하지 않거나 이미 소비된 `decision_id`로 `ApproveDeclassification` 호출 시 `open` 허브 등재 건수 `0` 유지.
+   - **AC-05 (다중 저장소 원자적 전진)**: 2개 이상 저장소 통합 중 후속 저장소가 더티 상태이거나 fast-forward 불가이면 선행 저장소 브랜치도 초기 SHA를 그대로 유지.
+   - **AC-06 (`open` 샌드박스 경계 0유출)**: 긴 `$TMPDIR`(`>180B`) 환경에서도 프록시 유닉스 소켓이 `sun_path` 한도 안에서 기동되며, `open` 샌드박스 내부에서 사내 저장소·형제 저장소·`secure` 원장/허브·호스트 `~`·로컬 웹 BFF 조회가 전부 차단됨([redteam_zone_bypass_test.go](../internal/app/redteam_zone_bypass_test.go)).
+   - **AC-07 (미등록 진입점 컴파일·테스트 차단)**: `RegisteredHTTPsurfaces` / `RegisteredCLISubcommands`에 등록되지 않은 라우트나 무인증 `/api/*` 핸들러 추가 시 `TestSurfaceRegistryCompletenessAndAuthInvariants` 즉시 실패.

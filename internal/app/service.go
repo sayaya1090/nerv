@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/forecast"
@@ -41,6 +42,7 @@ type Service struct {
 	delegates   map[string]port.DelegateAdapter
 	endpoints   []zone.EndpointProfile
 	runnerAllow map[string]bool
+	releaseMu   sync.Mutex
 }
 
 // NewService constructs the core NERV application coordinator.

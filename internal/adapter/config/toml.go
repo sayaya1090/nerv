@@ -113,6 +113,18 @@ func Load(path string) (*Config, error) {
 				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 			}
 			ep.FallbackModel = s
+		case "allowed_domains":
+			s, err := unquoteString(val)
+			if err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+			}
+			var doms []string
+			for _, part := range strings.Split(s, ",") {
+				if clean := strings.ToLower(strings.TrimSpace(part)); clean != "" {
+					doms = append(doms, clean)
+				}
+			}
+			ep.AllowedDomains = doms
 		}
 		cfg.Endpoints[currentSection] = ep
 	}

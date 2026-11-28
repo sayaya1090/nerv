@@ -136,7 +136,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 
 ### 4.1 `inbox-ui` — 관리자 결정 수신함
 
-[CONTRACTS.md](CONTRACTS.md) §1.2·§5.1의 11종 결정 카드(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `delegate_failover`)를 렌더링합니다.
+[CONTRACTS.md](CONTRACTS.md) §1.2·§5.1의 12종 결정 카드(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `milestone_waive`, `delegate_failover`)와 3단계 위험 등급 배지(`low`/`medium`/`high`)를 렌더링합니다.
 - **카드 종류별 전용 뷰**:
   - `pact_ratify`: 영향 반경(`blast_radius`, 롤백 방식), 고정된 `pact_sha256`, 선언된 결정 의존 노드(`decisions[]`), 허용목록 러너 목록, Stage 0/2 예측 배지를 함께 제시합니다.
   - `provision_seat`: 요청된 `Archetype`, 대상 `Zone`, 허용 `tool_presets`, 연결할 `EndpointProfile` 검증 상태를 한눈에 보여주고 원클릭 승인합니다.
@@ -168,7 +168,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 
 ## 5. Go BFF (`cmd/nerv-web`) 서빙 및 보안 규약
 
-1. **루프백 강제 · 전 경로 토큰 인증 · DNS 리바인딩 방어**: 기본 리슨 주소는 `127.0.0.1:18180`이며 비루프백 주소는 명시적 플래그 없이는 기동을 거부합니다. 세션 토큰(`secure_token`, `open_token`)은 stdout 노출 없이 `<state>/web-session.token`(`0600`)에 저장됩니다. `GET`과 `/api/events` SSE를 포함한 **모든 `/api/*` 경로**에 토큰 인증과 `Host` 헤더 루프백 허용목록 검사를 강제하고, 상태 변경 요청에는 `Origin` 검사 및 필수 `snapshot_token` 검증을 적용합니다. 또한 `open` 구역 에이전트 샌드박스는 로컬호스트(`localhost:*`) 접속 자체가 커널에서 차단됩니다.
+1. **루프백 · `0600` 유닉스 소켓 강제 · 전 경로 토큰 인증 · DNS 리바인딩 방어**: 기본 리슨 주소는 `127.0.0.1:18180`(또는 `-unix <sock>` `0600` 유닉스 소켓)이며 비루프백 주소는 명시적 플래그 없이는 기동을 거부합니다. 세션 자격 증명(`secure_token`, `open_token`)은 stdout 노출 없이 샌드박스 마스킹 전용 볼트(`internal/adapter/webcred`, `0700`/`0600`)에 저장됩니다. `GET`과 `/api/events` SSE를 포함한 **모든 `/api/*` 경로**에 토큰 인증과 `Host` 헤더 루프백 허용목록 검사를 강제하고, 상태 변경 요청에는 `Origin` 검사 및 필수 `snapshot_token` 검증을 적용합니다. 또한 `open` 구역 에이전트 샌드박스는 로컬호스트(`localhost:*`) 접속 자체가 커널에서 차단됩니다.
 2. **GWT 캐시 헤더 불변식**:
    - `index.html`, `*/<module>.nocache.js`, `/api/*`: `Cache-Control: no-store` (코드 재컴파일 시 브라우저가 구버전 부트스트랩 스크립트를 잡는 현상 차단)
    - `*/<md5>.cache.js`, `/vendor/*`, `/fonts/*`: `Cache-Control: public, max-age=31536000, immutable`

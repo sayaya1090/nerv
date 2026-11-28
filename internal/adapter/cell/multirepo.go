@@ -12,6 +12,8 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+var _ port.TransactionalRepoCellProvider = (*MultiRepoProvider)(nil)
+
 var ErrRepoNotRegistered = errors.New("repository id is not registered in MultiRepoProvider")
 
 // MultiRepoProvider routes Cell creation, verification, and integration merges across multiple
@@ -142,6 +144,22 @@ func (m *MultiRepoProvider) AdvanceBranchForRepo(ctx context.Context, repoID, ta
 		return err
 	}
 	return p.AdvanceBranch(ctx, targetBranch, commitSHA)
+}
+
+func (m *MultiRepoProvider) CheckFastForwardForRepo(ctx context.Context, repoID, targetBranch, commitSHA string) (string, error) {
+	p, _, err := m.ForRepo(repoID)
+	if err != nil {
+		return "", err
+	}
+	return p.CheckFastForward(ctx, targetBranch, commitSHA)
+}
+
+func (m *MultiRepoProvider) ResetBranchForRepo(ctx context.Context, repoID, targetBranch, expectedCurrentSHA, restoreSHA string) error {
+	p, _, err := m.ForRepo(repoID)
+	if err != nil {
+		return err
+	}
+	return p.ResetBranch(ctx, targetBranch, expectedCurrentSHA, restoreSHA)
 }
 
 func (m *MultiRepoProvider) TreeHash(ctx context.Context, dir string) (string, error) {

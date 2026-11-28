@@ -250,28 +250,61 @@ func (p *GitWorktreeProvider) MergeIntoIntegration(ctx context.Context, integ po
 	return p.git(ctx, integ.Path, "rev-parse", "HEAD")
 }
 
-// AdvanceBranch atomically advances refs/heads/<targetBranch> to commitSHA ONLY if commitSHA is a
-// descendant of the current branch tip (preserving compare-and-swap fast-forward safety).
-func (p *GitWorktreeProvider) AdvanceBranch(ctx context.Context, targetBranch, commitSHA string) error {
+// CheckFastForward verifies without modifying any refs that commitSHA is a fast-forward descendant
+// of refs/heads/<targetBranch> and (when checked out) that repoRoot has a clean working tree,
+// returning the current branch tip SHA for 2-phase Polyrepo coordination.
+func (p *GitWorktreeProvider) CheckFastForward(ctx context.Context, targetBranch, commitSHA string) (string, error) {
 	ref := "refs/heads/" + targetBranch
 	currSHA, err := p.git(ctx, p.repoRoot, "rev-parse", "--verify", ref)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if _, err := p.git(ctx, p.repoRoot, "merge-base", "--is-ancestor", currSHA, commitSHA); err != nil {
-		return fmt.Errorf("%w: %s is not ancestor of %s", ErrBranchFastForward, currSHA, commitSHA)
+		return "", fmt.Errorf("%w: %s is not ancestor of %s", ErrBranchFastForward, currSHA, commitSHA)
 	}
-	// Check whether repoRoot currently has targetBranch checked out; if so, reset --keep/ff-only cleanly,
-	// otherwise atomic update-ref with expected old value currSHA.
 	checkedOut, _ := p.git(ctx, p.repoRoot, "symbolic-ref", "-q", "HEAD")
 	if checkedOut == ref {
 		status, err := p.git(ctx, p.repoRoot, "status", "--porcelain")
 		if err != nil {
-			return err
+			return "", err
 		}
 		if strings.TrimSpace(status) != "" {
-			return ErrDirtyWorkingTree
+			return "", ErrDirtyWorkingTree
 		}
+	}
+	return currSHA, nil
+}
+
+// ResetBranch atomically rewinds refs/heads/<targetBranch> from expectedCurrentSHA back to restoreSHA
+// as a compensating rollback when a later repository fails in a Polyrepo integration.
+func (p *GitWorktreeProvider) ResetBranch(ctx context.Context, targetBranch, expectedCurrentSHA, restoreSHA string) error {
+	ref := "refs/heads/" + targetBranch
+	checkedOut, _ := p.git(ctx, p.repoRoot, "symbolic-ref", "-q", "HEAD")
+	if checkedOut == ref {
+		currSHA, err := p.git(ctx, p.repoRoot, "rev-parse", "--verify", ref)
+		if err != nil {
+			return err
+		}
+		if expectedCurrentSHA != "" && currSHA != expectedCurrentSHA {
+			return fmt.Errorf("%w: branch %s moved to %s before rollback", ErrBranchFastForward, targetBranch, currSHA)
+		}
+		_, err = p.git(ctx, p.repoRoot, "reset", "--hard", restoreSHA)
+		return err
+	}
+	_, err := p.git(ctx, p.repoRoot, "update-ref", ref, restoreSHA, expectedCurrentSHA)
+	return err
+}
+
+// AdvanceBranch atomically advances refs/heads/<targetBranch> to commitSHA ONLY if commitSHA is a
+// descendant of the current branch tip (preserving compare-and-swap fast-forward safety).
+func (p *GitWorktreeProvider) AdvanceBranch(ctx context.Context, targetBranch, commitSHA string) error {
+	currSHA, err := p.CheckFastForward(ctx, targetBranch, commitSHA)
+	if err != nil {
+		return err
+	}
+	ref := "refs/heads/" + targetBranch
+	checkedOut, _ := p.git(ctx, p.repoRoot, "symbolic-ref", "-q", "HEAD")
+	if checkedOut == ref {
 		_, err = p.git(ctx, p.repoRoot, "merge", "--ff-only", commitSHA)
 		return err
 	}

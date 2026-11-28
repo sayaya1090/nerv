@@ -156,13 +156,15 @@ func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error
 	if err != nil {
 		return EgressProxyHandle{}, err
 	}
-	sockDir, err := os.MkdirTemp("", "nerv-pxy-*")
+	// Allocate Unix domain socket under /tmp with a compact prefix ("nvp*") so sun_path stays ~20 bytes
+	// (<104-byte macOS/Linux kernel sun_path limit) even when $TMPDIR exceeds 180 bytes!
+	sockDir, err := os.MkdirTemp(shortUnixSocketBaseDir(), "nvp")
 	if err != nil {
 		_ = tcpLn.Close()
 		return EgressProxyHandle{}, err
 	}
 	_ = os.Chmod(sockDir, 0o700)
-	sockPath := filepath.Join(sockDir, "egress.sock")
+	sockPath := filepath.Join(sockDir, "s")
 	unixLn, err := net.Listen("unix", sockPath)
 	if err != nil {
 		_ = tcpLn.Close()
@@ -334,12 +336,43 @@ func buildLinuxBwrapCommand(
 	if sysTmp != "" && sysTmp != "/tmp" {
 		wrapped = append(wrapped, "--tmpfs", sysTmp)
 	}
+	// Declarative Home-directory default-deny in open Zone: hide host ~ (blocking ~/IdeaProjects/*,
+	// sibling polyrepos, browser profiles, and credentials) before re-mounting only declared cell/home paths!
+	if spec.Zone == zone.Open {
+		if hostHome, err := os.UserHomeDir(); err == nil && hostHome != "" {
+			realHostHome := evalOrAbs(hostHome)
+			realBin := evalOrAbs(binPath)
+			keepPaths := []string{realWork, realHome, realRunTmp, realBin}
+			keepPaths = append(keepPaths, realAllowedFiles...)
+			if !anyInsideDir(realHostHome, keepPaths) {
+				wrapped = append(wrapped, "--tmpfs", realHostHome)
+			} else if entries, rErr := os.ReadDir(realHostHome); rErr == nil {
+				for _, ent := range entries {
+					sub := filepath.Join(realHostHome, ent.Name())
+					if anyInsideDir(sub, keepPaths) {
+						continue
+					}
+					if info, stErr := os.Stat(sub); stErr == nil {
+						if info.IsDir() {
+							wrapped = append(wrapped, "--tmpfs", sub)
+						} else {
+							wrapped = append(wrapped, "--ro-bind", "/dev/null", sub)
+						}
+					}
+				}
+			}
+		}
+	}
 	for _, dp := range realDenied {
 		if dp == "" || dp == realWork || dp == realHome || dp == realRunTmp {
 			continue
 		}
-		if info, stErr := os.Stat(dp); stErr == nil && info.IsDir() {
-			wrapped = append(wrapped, "--tmpfs", dp)
+		if info, stErr := os.Stat(dp); stErr == nil {
+			if info.IsDir() {
+				wrapped = append(wrapped, "--tmpfs", dp)
+			} else {
+				wrapped = append(wrapped, "--ro-bind", "/dev/null", dp)
+			}
 		}
 	}
 	if realHome != "" {
@@ -454,11 +487,19 @@ func buildDarwinSeatbeltProfile(
 	b.WriteString("(allow default)\n")
 
 	// 1. Isolate NERV's coordinator runtime root (`nerv-runtime-<uid>`, holding all schemas and sibling runs'
-	//    HOME/TMPDIR) from reading, then re-allow ONLY this run's own HOME, TMPDIR, and explicit schema files!
+	//    HOME/TMPDIR) AND (in open zone) the entire host Home directory (~) by default, then re-allow ONLY
+	//    this run's declared Workdir, isolated HOME, isolated TMPDIR, and explicit schema/binary files!
 	if rtRoot, err := NervRuntimeTempRoot(); err == nil {
 		realRTRoot := evalOrAbs(rtRoot)
 		fmt.Fprintf(&b, "(deny file-read* (subpath %q))\n", realRTRoot)
 		fmt.Fprintf(&b, "(allow file-read-metadata (literal %q))\n", realRTRoot)
+	}
+	if spec.Zone == zone.Open {
+		if hostHome, err := os.UserHomeDir(); err == nil && hostHome != "" {
+			realHostHome := evalOrAbs(hostHome)
+			fmt.Fprintf(&b, "(deny file-read* (subpath %q))\n", realHostHome)
+			fmt.Fprintf(&b, "(allow file-read-metadata (literal %q))\n", realHostHome)
+		}
 	}
 	if realWork != "" {
 		fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", realWork)
@@ -509,12 +550,12 @@ func buildDarwinSeatbeltProfile(
 	}
 
 	// 4. Kernel-enforced Network Egress Confinement:
-	//    - secure zone: block ALL internet outbound except the authorized local proxy port (localhost:<port>).
+	//    - secure zone: block ALL internet AND host Unix-socket outbound (blocking /var/run/docker.sock,
+	//      SSH_AUTH_SOCK, etc.) except the single authorized local TCP proxy port (localhost:<port>).
 	//    - open zone: allow public internet research, but BLOCK connecting to host loopback services
 	//      (such as `127.0.0.1:18180` nerv-web BFF, local databases, or internal daemons)!
 	if spec.Zone == zone.Secure {
 		b.WriteString("(deny network-outbound)\n")
-		b.WriteString("(allow network-outbound (remote unix-socket))\n")
 		if port := extractLoopbackPort(spec.AllowedLocalURL); port != "" {
 			fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", port)
 		}
@@ -536,6 +577,60 @@ func isLoopbackHost(raw string) bool {
 	}
 	h := u.Hostname()
 	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
+// ValidateOpenEgressTarget enforces open-zone outbound egress hygiene:
+//   - Unconditionally blocks loopback (`127.0.0.0/8`, `::1`, `localhost`), RFC1918 private networks
+//     (`10/8`, `172.16/12`, `192.168/16`), and link-local / cloud metadata (`169.254.0.0/16`, `fe80::/10`).
+//   - When allowedDomains is non-empty, permits ONLY exact or subdomain matches of declared domains!
+func ValidateOpenEgressTarget(rawURL string, allowedDomains []string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid egress target URL %q", rawURL)
+	}
+	host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return fmt.Errorf("open egress blocked internal/local host %q", host)
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+			return fmt.Errorf("open egress blocked private/loopback/metadata IP %s", ip.String())
+		}
+	}
+	if len(allowedDomains) > 0 {
+		matched := false
+		for _, dom := range allowedDomains {
+			d := strings.ToLower(strings.TrimSpace(dom))
+			if d != "" && (host == d || strings.HasSuffix(host, "."+d)) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return fmt.Errorf("open egress domain %q is not in allowed_domains %v", host, allowedDomains)
+		}
+	}
+	return nil
+}
+
+func shortUnixSocketBaseDir() string {
+	if info, err := os.Stat("/tmp"); err == nil && info.IsDir() {
+		return "/tmp"
+	}
+	return ""
+}
+
+func anyInsideDir(dir string, paths []string) bool {
+	if dir == "" {
+		return false
+	}
+	prefix := strings.TrimRight(dir, "/") + "/"
+	for _, p := range paths {
+		if p != "" && (p == dir || strings.HasPrefix(p, prefix)) {
+			return true
+		}
+	}
+	return false
 }
 
 func isParentOrEqual(a, b string) bool {

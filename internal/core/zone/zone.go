@@ -23,12 +23,13 @@ func (z Zone) Valid() bool {
 // EndpointProfile describes where a Delegate sends model prompts and tool context.
 // Security classification belongs to the endpoint + egress profile, never the CLI binary name.
 type EndpointProfile struct {
-	Name              string `json:"name"`
-	Zone              Zone   `json:"zone"`
-	BaseURL           string `json:"base_url"`
-	ApprovedForSecure bool   `json:"approved_for_secure"`
-	AuthEnv           string `json:"auth_env,omitempty"`       // operator-configured env var holding endpoint token
-	FallbackModel     string `json:"fallback_model,omitempty"` // optional fallback model on this endpoint
+	Name              string   `json:"name"`
+	Zone              Zone     `json:"zone"`
+	BaseURL           string   `json:"base_url"`
+	ApprovedForSecure bool     `json:"approved_for_secure"`
+	AuthEnv           string   `json:"auth_env,omitempty"`        // operator-configured env var holding endpoint token
+	FallbackModel     string   `json:"fallback_model,omitempty"`  // optional fallback model on this endpoint
+	AllowedDomains    []string `json:"allowed_domains,omitempty"` // optional domain allowlist for open-zone egress
 }
 
 const (

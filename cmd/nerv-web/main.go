@@ -19,12 +19,13 @@ import (
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:18180", "loopback listen address (127.0.0.1:<port> or [::1]:<port>)")
+	unixSock := flag.String("unix", "", "optional 0600 Unix domain socket path (replaces TCP listener when set)")
 	allowNonLoopback := flag.Bool("allow-non-loopback", false, "explicit opt-in to bind non-loopback interfaces")
 	staticRoot := flag.String("static", "", "compiled GWT console static directory")
 	dataDir := flag.String("state", "", "state directory (default $NERV_DATA_DIR or .nerv/state)")
 	flag.Parse()
 
-	if !*allowNonLoopback && !web.IsLoopbackListenAddr(*addr) {
+	if *unixSock == "" && !*allowNonLoopback && !web.IsLoopbackListenAddr(*addr) {
 		fmt.Fprintf(os.Stderr, "nerv-web: refusing non-loopback bind address %q without -allow-non-loopback\n", *addr)
 		os.Exit(1)
 	}
@@ -57,19 +58,40 @@ func main() {
 		os.Exit(1)
 	}
 
+	tokFile := filepath.Join(statePath, "web-session.token")
+	httpSrv := &http.Server{
+		Addr:              *addr,
+		Handler:           srv,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	if *unixSock != "" {
+		_ = os.MkdirAll(filepath.Dir(*unixSock), 0o700)
+		_ = os.Remove(*unixSock)
+		ln, lErr := net.Listen("unix", *unixSock)
+		if lErr != nil {
+			fmt.Fprintf(os.Stderr, "nerv-web: listen unix %s: %v\n", *unixSock, lErr)
+			os.Exit(1)
+		}
+		defer ln.Close()
+		_ = os.Chmod(*unixSock, 0o600)
+		if cErr := webcred.Publish(statePath, srv.Token(), srv.OpenToken()); cErr != nil {
+			fmt.Fprintln(os.Stderr, "nerv-web:", cErr)
+			os.Exit(1)
+		}
+		fmt.Fprintf(os.Stdout, "nerv-web listening on unix:%s [0600] (credentials stored in %s [0600])\n", *unixSock, tokFile)
+		if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			fmt.Fprintf(os.Stderr, "nerv-web: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	listener, err := listenWithCredentials(*addr, statePath, srv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "nerv-web:", err)
 		os.Exit(1)
 	}
 	defer listener.Close()
-	tokFile := filepath.Join(statePath, "web-session.token")
-
-	httpSrv := &http.Server{
-		Addr:              *addr,
-		Handler:           srv,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
 	fmt.Fprintf(os.Stdout, "nerv-web listening on http://%s (credentials stored in %s [0600])\n", *addr, tokFile)
 	if err := httpSrv.Serve(listener); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "nerv-web: %v\n", err)

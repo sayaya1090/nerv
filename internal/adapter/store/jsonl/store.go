@@ -20,7 +20,10 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-var _ port.LedgerStore = (*Store)(nil)
+var (
+	_ port.LedgerStore            = (*Store)(nil)
+	_ port.ConditionalLedgerStore = (*Store)(nil)
+)
 
 var ErrLedgerZoneDenied = errors.New("reader zone is not permitted to read target global ledger")
 
@@ -89,7 +92,18 @@ func (s *Store) AppendGlobal(_ context.Context, targetZone zone.Zone, evs ...led
 		return nil, err
 	}
 	stream := "global:" + string(targetZone)
-	return s.appendFile(path, stream, targetZone, evs...)
+	return s.appendFile(path, stream, targetZone, nil, evs...)
+}
+
+// AppendGlobalIfSeq atomically verifies under the exclusive `.lock` flock that the latest committed sequence
+// in targetZone equals expectedLastSeq before appending evs, returning port.ErrLedgerSeqConflict otherwise.
+func (s *Store) AppendGlobalIfSeq(_ context.Context, targetZone zone.Zone, expectedLastSeq int64, evs ...ledger.Event) ([]int64, error) {
+	path, err := s.globalPath(targetZone)
+	if err != nil {
+		return nil, err
+	}
+	stream := "global:" + string(targetZone)
+	return s.appendFile(path, stream, targetZone, &expectedLastSeq, evs...)
 }
 
 func (s *Store) ReadGlobal(_ context.Context, readerZone, targetZone zone.Zone, fromSeq int64) ([]ledger.Event, error) {
@@ -111,7 +125,7 @@ func (s *Store) AppendCase(_ context.Context, caseID string, evs ...ledger.Event
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	return s.appendFile(path, "case:"+caseID, "", evs...)
+	return s.appendFile(path, "case:"+caseID, "", nil, evs...)
 }
 
 func (s *Store) ReadCase(_ context.Context, caseID string, fromSeq int64) ([]ledger.Event, error) {
@@ -140,7 +154,7 @@ func (s *Store) ListCases(_ context.Context) ([]string, error) {
 	return ids, nil
 }
 
-func (s *Store) appendFile(path, stream string, forceZone zone.Zone, evs ...ledger.Event) ([]int64, error) {
+func (s *Store) appendFile(path, stream string, forceZone zone.Zone, expectedLastSeq *int64, evs ...ledger.Event) ([]int64, error) {
 	if len(evs) == 0 {
 		return nil, nil
 	}
@@ -156,6 +170,9 @@ func (s *Store) appendFile(path, stream string, forceZone zone.Zone, evs ...ledg
 		var lastSeq int64
 		if len(sc.events) > 0 {
 			lastSeq = sc.events[len(sc.events)-1].Seq
+		}
+		if expectedLastSeq != nil && lastSeq != *expectedLastSeq {
+			return fmt.Errorf("%w: stream %s got seq %d, expected %d", port.ErrLedgerSeqConflict, stream, lastSeq, *expectedLastSeq)
 		}
 
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)

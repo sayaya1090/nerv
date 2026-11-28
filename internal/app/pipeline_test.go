@@ -366,7 +366,13 @@ func TestEndToEndMixedZonePipelineAndIntegrationRollback(t *testing.T) {
 		ZoneVisibility:   zone.Open,
 		UnlocksArtifacts: []string{"specs/team-plan-features@v1.public"},
 	}}
-	mismatchSHA, err := svc.RatifyPactWithDecision(ctx, mismatchPact, "manager", "dec_ratify_18")
+	if err := svc.RequestPactRatification(ctx, mismatchPact, "dec_ratify_mismatch"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-18", "dec_ratify_mismatch", "approve_pact"); err != nil {
+		t.Fatal(err)
+	}
+	mismatchSHA, err := svc.RatifyPactWithDecision(ctx, mismatchPact, "manager", "dec_ratify_mismatch")
 	if err != nil {
 		t.Fatal(err)
 	}

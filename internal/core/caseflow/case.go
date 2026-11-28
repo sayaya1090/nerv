@@ -50,16 +50,17 @@ const (
 	KindUntaintApprove      DecisionKind = "untaint_approve"
 	KindTaintedMergeApprove DecisionKind = "tainted_merge_approve"
 	KindDeployApprove       DecisionKind = "deploy_approve"
+	KindMilestoneWaive      DecisionKind = "milestone_waive"
 	KindDelegateFailover    DecisionKind = "delegate_failover"
 )
 
-// Valid reports whether k is one of the 11 canonical DecisionKind values.
+// Valid reports whether k is one of the 12 canonical DecisionKind values.
 func (k DecisionKind) Valid() bool {
 	switch k {
 	case KindPactRatify, KindDeclassify, KindProvisionSeat,
 		KindBudgetTripped, KindRetriesExhausted, KindContest,
 		KindContractRetire, KindUntaintApprove, KindTaintedMergeApprove,
-		KindDeployApprove, KindDelegateFailover:
+		KindDeployApprove, KindMilestoneWaive, KindDelegateFailover:
 		return true
 	default:
 		return false
@@ -74,6 +75,27 @@ type Appetite struct {
 	SpentCostUSD float64 `json:"spent_cost_usd"`
 }
 
+// RiskTier classifies manager decision cards to prevent rubber-stamp approval fatigue.
+type RiskTier string
+
+const (
+	RiskLow    RiskTier = "low"
+	RiskMedium RiskTier = "medium"
+	RiskHigh   RiskTier = "high"
+)
+
+// DefaultRiskTier assigns canonical risk tiers based on blast radius and security boundary impact.
+func DefaultRiskTier(kind DecisionKind) RiskTier {
+	switch kind {
+	case KindDeclassify, KindTaintedMergeApprove, KindContractRetire, KindDeployApprove, KindMilestoneWaive:
+		return RiskHigh
+	case KindPactRatify, KindUntaintApprove, KindContest:
+		return RiskMedium
+	default:
+		return RiskLow
+	}
+}
+
 // DecisionOption represents one actionable choice presented to the manager.
 type DecisionOption struct {
 	OptionID        string `json:"option_id"`
@@ -86,8 +108,11 @@ type DecisionOption struct {
 type DecisionItem struct {
 	DecisionID       string           `json:"decision_id"`
 	RefID            string           `json:"ref_id,omitempty"`
+	TargetSHA256     string           `json:"target_sha256,omitempty"`
 	CaseID           string           `json:"case_id"`
 	Kind             DecisionKind     `json:"kind"`
+	RiskTier         RiskTier         `json:"risk_tier,omitempty"`
+	EvidenceViewed   bool             `json:"evidence_viewed,omitempty"`
 	BlockingCase     bool             `json:"blocking_case"`
 	Headline         string           `json:"headline"`
 	BlockingImpact   string           `json:"blocking_impact"`
@@ -101,7 +126,7 @@ type DecisionItem struct {
 }
 
 // ValidateDecision ensures agents never escalate vague questions, invalid decision kinds,
-// or non-canonical decision_id prefixes.
+// non-canonical decision_id prefixes, or ApproveOptions absent from Options.
 func ValidateDecision(d DecisionItem) error {
 	if d.DecisionID == "" || d.CaseID == "" {
 		return errors.New("decision_id and case_id are required")
@@ -120,6 +145,15 @@ func ValidateDecision(d DecisionItem) error {
 	}
 	if len(d.Options) == 0 {
 		return errors.New("options must contain at least one choice")
+	}
+	optSet := make(map[string]bool, len(d.Options))
+	for _, opt := range d.Options {
+		optSet[opt.OptionID] = true
+	}
+	for _, ao := range d.ApproveOptions {
+		if !optSet[ao] {
+			return fmt.Errorf("approve_option %q is not defined in options[]", ao)
+		}
 	}
 	return nil
 }

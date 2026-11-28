@@ -61,6 +61,8 @@ type Principle struct {
 	Excludes            string    `json:"excludes,omitempty"`
 	EvidenceCases       []string  `json:"evidence_cases"`
 	CasesSinceLastCited int       `json:"cases_since_last_cited"`
+	CitedRuns           int       `json:"cited_runs,omitempty"`
+	CleanFirstPassRuns  int       `json:"clean_first_pass_runs,omitempty"`
 	Superseded          bool      `json:"superseded,omitempty"`
 }
 
@@ -197,6 +199,12 @@ func (d *RoleDossier) ConsolidateDream(candidates []Principle, supersedeIDs map[
 			d.ArchivedPrinciples = append(d.ArchivedPrinciples, p)
 			continue
 		}
+		// Effectiveness demotion: if a principle was cited >= 3 times with 0 clean first-pass successes,
+		// demote immediately without waiting for StaleCaseWindow!
+		if p.CitedRuns >= 3 && p.CleanFirstPassRuns == 0 {
+			d.ArchivedPrinciples = append(d.ArchivedPrinciples, p)
+			continue
+		}
 		active = append(active, p)
 	}
 	active = append(active, candidates...)
@@ -317,8 +325,13 @@ func (d *RoleDossier) Recall(taskContext string) RecallBundle {
 	}
 }
 
-// MarkCaseCompleted increments completed case maturity and updates principle citation staleness counters.
+// MarkCaseCompleted increments completed case maturity and updates principle citation & effectiveness counters.
 func (d *RoleDossier) MarkCaseCompleted(citedPrincipleIDs []string, verifiedArtifactsDelta int) {
+	d.MarkCaseCompletedWithOutcome(citedPrincipleIDs, verifiedArtifactsDelta, true)
+}
+
+// MarkCaseCompletedWithOutcome tracks whether cited principles produced a clean first-pass gate pass.
+func (d *RoleDossier) MarkCaseCompletedWithOutcome(citedPrincipleIDs []string, verifiedArtifactsDelta int, cleanFirstPass bool) {
 	d.Maturity.CompletedCases++
 	if verifiedArtifactsDelta > 0 {
 		d.Maturity.VerifiedArtifacts += verifiedArtifactsDelta
@@ -330,6 +343,10 @@ func (d *RoleDossier) MarkCaseCompleted(citedPrincipleIDs []string, verifiedArti
 	for i := range d.SemanticPrinciples {
 		if citedSet[d.SemanticPrinciples[i].ID] {
 			d.SemanticPrinciples[i].CasesSinceLastCited = 0
+			d.SemanticPrinciples[i].CitedRuns++
+			if cleanFirstPass {
+				d.SemanticPrinciples[i].CleanFirstPassRuns++
+			}
 		} else {
 			d.SemanticPrinciples[i].CasesSinceLastCited++
 		}

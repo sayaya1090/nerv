@@ -294,14 +294,14 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 			expectedRef := r.ReleaseID + ":" + m.MilestoneID
 			vd, ok := resolvedDecisions[m.WaiveDecisionID]
 			if ok &&
-				vd.Kind == "deploy_approve" &&
+				vd.Kind == "milestone_waive" &&
 				vd.RefID == expectedRef &&
 				vd.SelectedOption == "approve_waive" &&
 				(vd.ConsumedByEntity == "" || vd.ConsumedByEntity == expectedRef) {
 				rep.MilestonesPassed++
 				continue
 			}
-			rep.Blockers = append(rep.Blockers, fmt.Sprintf("테스트 면제(waived) 미승인 또는 대상 불일치: %s (전용 approve_waive 결정 필요)", m.Title))
+			rep.Blockers = append(rep.Blockers, fmt.Sprintf("테스트 면제(waived) 미승인 또는 대상 불일치: %s (전용 milestone_waive → approve_waive 결정 필요)", m.Title))
 			continue
 		}
 		rep.Blockers = append(rep.Blockers, fmt.Sprintf("테스트 일정 미통과: %s (%s, 담당: %s, 예정: %s)",

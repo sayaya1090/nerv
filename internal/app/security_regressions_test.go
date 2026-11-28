@@ -95,13 +95,6 @@ func TestStrictRatifyAllowlistReleaseSingleUseAndFailoverErrorAtomicity(t *testi
 	// 2. Release single-use consumption & state machine guards:
 	//    - Cannot rollback before deploy!
 	//    - After REL-70 deploys using dec_dep_70, neither REL-71 nor a rolled-back REL-70 can reuse dec_dep_70!
-	if err := svc.RequestDeployApproval(ctx, "CASE-70", "dec_dep_70", "REL-70"); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.ResolveDecision(ctx, "CASE-70", "dec_dep_70", "approve_deploy"); err != nil {
-		t.Fatal(err)
-	}
-
 	rel70 := delivery.Release{
 		ReleaseID:   "REL-70",
 		Version:     "v2.0.0",
@@ -123,6 +116,12 @@ func TestStrictRatifyAllowlistReleaseSingleUseAndFailoverErrorAtomicity(t *testi
 	firstURI, err := svc.PlanRelease(ctx, rel70)
 	if err != nil || !strings.HasSuffix(firstURI, "@v1") {
 		t.Fatalf("expected PlanRelease to return @v1, got %q err=%v", firstURI, err)
+	}
+	if err := svc.RequestDeployApproval(ctx, "CASE-70", "dec_dep_70", "REL-70"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-70", "dec_dep_70", "approve_deploy"); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := svc.RollbackRelease(ctx, "REL-70", "premature"); !errors.Is(err, app.ErrInvalidReleaseState) {
 		t.Fatalf("expected RollbackRelease before deploy to fail with ErrInvalidReleaseState, got %v", err)

@@ -29,7 +29,8 @@ var (
 	ErrDecisionNotApproved     = errors.New("task depends on a decision that is unresolved or did not select required_option")
 	ErrPactNotRatified         = errors.New("cannot execute Pact: no matching pact.ratified event recorded in case ledger")
 	ErrRatifyDecisionRequired  = errors.New("pact requires an explicit resolved pact_ratify decision_id (not eligible for Loop 1 auto)")
-	ErrInvalidExecutionState   = errors.New("cannot execute Pact: case must be in crest_review or cell_running state")
+	ErrInvalidExecutionState   = errors.New("cannot execute Pact: case must be in crest_review, cell_running, gate_checking, or integrating state")
+	ErrRepoProviderRequired    = errors.New("task or seat specifies repo_id, which requires a multi-repo RepoCellProvider")
 	ErrSameModelForbidden      = errors.New("verifier model family matches producer model family under cross-model gate policy")
 	ErrTaskRetriesExhausted    = errors.New("task failed verification gate after exhausting max_retries")
 	ErrIntegrationVerifyFailed = errors.New("post-merge re-verification failed inside Integration Cell")
@@ -160,12 +161,29 @@ func (s *Service) ListSeats(ctx context.Context, readerZone zone.Zone) (map[stri
 }
 
 // ApproveDeclassification enforces TOCTOU hash pinning (CONTRACTS.md §5.2), re-runs the scanner,
-// logs artifact.declassified in the secure global ledger, publishes the .public artifact (with Content!)
-// in the open global ledger, and resolves the corresponding DecisionItem.
+// validates and resolves the Case's KindDeclassify DecisionItem FIRST (so an invalid/replayed/wrong-option
+// decision NEVER leaks a .public artifact into the open Hub!), and only then appends artifact.declassified
+// and publishes the .public artifact in the open global ledger.
 func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApproval) error {
 	if s.artifacts == nil {
 		return ErrEngineNotConfigured
 	}
+	c, err := s.LoadCase(ctx, req.CaseID)
+	if err != nil {
+		return err
+	}
+	dec, hasDec := c.Decisions[req.DecisionID]
+	allowedOpts := dec.ApproveOptions
+	if len(allowedOpts) == 0 {
+		allowedOpts = []string{"approve_declass", "approve_public"}
+	}
+	if !hasDec || dec.Kind != caseflow.KindDeclassify || dec.Resolved ||
+		(dec.RefID != "" && dec.RefID != req.DeclassID) ||
+		!slices.Contains(allowedOpts, req.ApprovalOption) {
+		return fmt.Errorf("%w: decision %q is not an unresolved approved declassify decision for %q",
+			ErrDecisionNotApproved, req.DecisionID, req.DeclassID)
+	}
+
 	srcRec, found, err := s.artifacts.Lookup(ctx, zone.Secure, req.SourceArtifactURI)
 	if err != nil {
 		return err
@@ -196,6 +214,11 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 			return err
 		}
 		return fmt.Errorf("scanner blocked public payload at approval time: %v", scan.Findings)
+	}
+
+	// Resolve DecisionItem BEFORE emitting declassified receipt or publishing into open Hub!
+	if err := s.ResolveDecision(ctx, req.CaseID, req.DecisionID, req.ApprovalOption); err != nil {
+		return err
 	}
 
 	receiptPayload, _ := json.Marshal(map[string]any{
@@ -231,10 +254,7 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 		DerivedFrom:             []string{},
 		Content:                 req.PublicPayload,
 	}
-	if err := s.artifacts.Publish(ctx, pubRec); err != nil {
-		return err
-	}
-	return s.ResolveDecision(ctx, req.CaseID, req.DecisionID, req.ApprovalOption)
+	return s.artifacts.Publish(ctx, pubRec)
 }
 
 // RatifyPact validates Loop 1 unattended eligibility when no decision_id is given;
@@ -258,8 +278,10 @@ func (s *Service) RequestPactRatification(ctx context.Context, p pact.Pact, deci
 	dec := caseflow.DecisionItem{
 		DecisionID:       decisionID,
 		RefID:            p.PactID,
+		TargetSHA256:     digest,
 		CaseID:           p.CaseID,
 		Kind:             caseflow.KindPactRatify,
+		RiskTier:         caseflow.DefaultRiskTier(caseflow.KindPactRatify),
 		BlockingCase:     true,
 		Headline:         fmt.Sprintf("헌장 %s (rev %d) 비준 요청", p.PactID, p.Revision),
 		BlockingImpact:   "비준 전까지 내리막 Cell 실행 대기",
@@ -284,10 +306,15 @@ func (s *Service) RequestPactRatification(ctx context.Context, p pact.Pact, deci
 }
 
 // RatifyPactWithDecision verifies that decisionID is a resolved pact_ratify DecisionItem in the Case ledger
-// whose SelectedOption is in the explicit ApproveOptions allow-list before recording pact.ratified!
+// whose RefID AND TargetSHA256 match p (blocking TOCTOU Pact modifications after manager approval!)
+// and whose SelectedOption is in the explicit ApproveOptions allow-list before recording pact.ratified!
 func (s *Service) RatifyPactWithDecision(ctx context.Context, p pact.Pact, approvedBy, decisionID string) (string, error) {
 	if !strings.HasPrefix(decisionID, "dec_") {
 		return "", fmt.Errorf("%w: invalid decision_id %q", ErrRatifyDecisionRequired, decisionID)
+	}
+	digest, err := pact.ComputeSHA256(p)
+	if err != nil {
+		return "", err
 	}
 	c, err := s.LoadCase(ctx, p.CaseID)
 	if err != nil {
@@ -300,6 +327,21 @@ func (s *Service) RatifyPactWithDecision(ctx context.Context, p pact.Pact, appro
 	}
 	if !ok || dec.Kind != caseflow.KindPactRatify || !dec.Resolved || !slices.Contains(allowed, dec.SelectedOption) {
 		return "", fmt.Errorf("%w: decision %q is not an approved pact_ratify decision", ErrRatifyDecisionRequired, decisionID)
+	}
+	if dec.RefID != p.PactID {
+		return "", fmt.Errorf("%w: decision %q approved pact %q, not %q", ErrPactIntegrityMismatch, decisionID, dec.RefID, p.PactID)
+	}
+	expectedDigest := dec.TargetSHA256
+	if expectedDigest == "" {
+		for _, evLine := range dec.TriedAndEvidence {
+			if rest, ok := strings.CutPrefix(strings.TrimSpace(evLine), "pact_sha256:"); ok {
+				expectedDigest = strings.TrimSpace(rest)
+				break
+			}
+		}
+	}
+	if expectedDigest == "" || expectedDigest != digest {
+		return "", fmt.Errorf("%w: pact modified after approval (approved sha256=%s vs input sha256=%s)", ErrPactIntegrityMismatch, expectedDigest, digest)
 	}
 	return s.recordRatifiedPact(ctx, p, approvedBy, decisionID)
 }
@@ -396,7 +438,9 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 	if err != nil {
 		return ExecuteSummary{}, err
 	}
-	if c.State != caseflow.CrestReview && c.State != caseflow.CellRunning {
+	switch c.State {
+	case caseflow.CrestReview, caseflow.CellRunning, caseflow.GateChecking, caseflow.Integrating:
+	default:
 		return ExecuteSummary{}, fmt.Errorf("%w: current state is %s", ErrInvalidExecutionState, c.State)
 	}
 
@@ -457,8 +501,10 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		return ExecuteSummary{}, err
 	}
 
-	if err := s.appendHillMove(ctx, p.CaseID, p.Zone, c.State, caseflow.CellRunning, "starting downhill execution"); err != nil {
-		return ExecuteSummary{}, err
+	if c.State != caseflow.CellRunning {
+		if err := s.appendHillMove(ctx, p.CaseID, p.Zone, c.State, caseflow.CellRunning, "starting downhill execution"); err != nil {
+			return ExecuteSummary{}, err
+		}
 	}
 
 	checkpoints := s.loadTaskCheckpoints(ctx, p.CaseID, digest)
@@ -1170,25 +1216,41 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 
 	var finalMergeSHA string
 	mergeCommitsByRepo := make(map[string]string)
+
+	// 2-Phase Polyrepo Branch Advance:
+	// Phase 1 (Pre-flight): verify fast-forward eligibility and clean working trees across ALL target repositories
+	// BEFORE mutating any branch ref so a dirty/diverged second repo never leaves partial branch advances!
+	prevTipsByRepo := make(map[string]string, len(repoOrder))
+	for _, rID := range repoOrder {
+		plan := byRepo[rID]
+		if plan.candidateSHA == "" || plan.candidateSHA == plan.baseSHA {
+			continue
+		}
+		prevTip, pfErr := s.preflightRepoBranchAdvance(ctx, rID, opts.TargetBranch, plan.candidateSHA)
+		if pfErr != nil {
+			s.markPublishedArtifactsStale(ctx, p.CaseID, opts.TargetBranch, pendingPublishes)
+			return ExecuteSummary{}, pfErr
+		}
+		prevTipsByRepo[rID] = prevTip
+	}
+
+	// Phase 2 (Commit with compensating rollback): advance each repo branch; if a subsequent repo fails,
+	// atomically roll back already-advanced repositories to their Phase-1 tip!
+	var advancedRepos []string
 	for _, rID := range repoOrder {
 		plan := byRepo[rID]
 		if plan.candidateSHA == "" || plan.candidateSHA == plan.baseSHA {
 			continue
 		}
 		if err := s.advanceRepoBranch(ctx, rID, opts.TargetBranch, plan.candidateSHA); err != nil {
-			for _, rec := range pendingPublishes {
-				staleBytes, _ := json.Marshal(map[string]any{
-					"artifact_uri":         rec.ArtifactURI,
-					"version":              rec.Version,
-					"updated_upstream_uri": "branch_advance_failed:" + opts.TargetBranch,
-				})
-				_, _ = s.store.AppendGlobal(ctx, rec.OriginZone, ledger.Event{
-					Type: ledger.ArtifactStaleMarked, CaseID: p.CaseID, Zone: rec.OriginZone,
-					Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: staleBytes,
-				})
+			for i := len(advancedRepos) - 1; i >= 0; i-- {
+				prevRepo := advancedRepos[i]
+				_ = s.rollbackRepoBranchAdvance(ctx, prevRepo, opts.TargetBranch, byRepo[prevRepo].candidateSHA, prevTipsByRepo[prevRepo])
 			}
+			s.markPublishedArtifactsStale(ctx, p.CaseID, opts.TargetBranch, pendingPublishes)
 			return ExecuteSummary{}, err
 		}
+		advancedRepos = append(advancedRepos, rID)
 		if finalMergeSHA == "" {
 			finalMergeSHA = plan.candidateSHA
 		}
@@ -1432,24 +1494,82 @@ func effectiveTaskRepoID(task pact.Task, seat archetype.Seat) string {
 }
 
 func (s *Service) createTaskWorkCell(ctx context.Context, repoID, caseID, taskID string, z zone.Zone, baseRef string) (port.Cell, error) {
-	if rcp, ok := s.cells.(port.RepoCellProvider); ok && repoID != "" {
+	if repoID != "" {
+		rcp, ok := s.cells.(port.RepoCellProvider)
+		if !ok {
+			return port.Cell{}, fmt.Errorf("%w: repo_id=%q", ErrRepoProviderRequired, repoID)
+		}
 		return rcp.CreateWorkCellForRepo(ctx, repoID, caseID, taskID, z, baseRef)
 	}
 	return s.cells.CreateWorkCell(ctx, caseID, taskID, z, baseRef)
 }
 
 func (s *Service) createRepoIntegrationCell(ctx context.Context, repoID, caseID, targetBranch string) (port.Cell, error) {
-	if rcp, ok := s.cells.(port.RepoCellProvider); ok && repoID != "" {
+	if repoID != "" {
+		rcp, ok := s.cells.(port.RepoCellProvider)
+		if !ok {
+			return port.Cell{}, fmt.Errorf("%w: repo_id=%q", ErrRepoProviderRequired, repoID)
+		}
 		return rcp.CreateIntegrationCellForRepo(ctx, repoID, caseID, targetBranch)
 	}
 	return s.cells.CreateIntegrationCell(ctx, caseID, targetBranch)
 }
 
 func (s *Service) advanceRepoBranch(ctx context.Context, repoID, targetBranch, commitSHA string) error {
-	if rcp, ok := s.cells.(port.RepoCellProvider); ok && repoID != "" {
+	if repoID != "" {
+		rcp, ok := s.cells.(port.RepoCellProvider)
+		if !ok {
+			return fmt.Errorf("%w: repo_id=%q", ErrRepoProviderRequired, repoID)
+		}
 		return rcp.AdvanceBranchForRepo(ctx, repoID, targetBranch, commitSHA)
 	}
 	return s.cells.AdvanceBranch(ctx, targetBranch, commitSHA)
+}
+
+func (s *Service) preflightRepoBranchAdvance(ctx context.Context, repoID, targetBranch, commitSHA string) (string, error) {
+	if txp, ok := s.cells.(port.TransactionalRepoCellProvider); ok {
+		return txp.CheckFastForwardForRepo(ctx, repoID, targetBranch, commitSHA)
+	}
+	if repoID != "" {
+		if _, ok := s.cells.(port.RepoCellProvider); !ok {
+			return "", fmt.Errorf("%w: repo_id=%q", ErrRepoProviderRequired, repoID)
+		}
+	}
+	if ffChecker, ok := s.cells.(interface {
+		CheckFastForward(ctx context.Context, targetBranch, commitSHA string) (string, error)
+	}); ok && repoID == "" {
+		return ffChecker.CheckFastForward(ctx, targetBranch, commitSHA)
+	}
+	return "", nil
+}
+
+func (s *Service) rollbackRepoBranchAdvance(ctx context.Context, repoID, targetBranch, expectedCurrentSHA, restoreSHA string) error {
+	if restoreSHA == "" {
+		return nil
+	}
+	if txp, ok := s.cells.(port.TransactionalRepoCellProvider); ok {
+		return txp.ResetBranchForRepo(ctx, repoID, targetBranch, expectedCurrentSHA, restoreSHA)
+	}
+	if resetter, ok := s.cells.(interface {
+		ResetBranch(ctx context.Context, targetBranch, expectedCurrentSHA, restoreSHA string) error
+	}); ok && repoID == "" {
+		return resetter.ResetBranch(ctx, targetBranch, expectedCurrentSHA, restoreSHA)
+	}
+	return nil
+}
+
+func (s *Service) markPublishedArtifactsStale(ctx context.Context, caseID, targetBranch string, pendingPublishes []port.ArtifactRecord) {
+	for _, rec := range pendingPublishes {
+		staleBytes, _ := json.Marshal(map[string]any{
+			"artifact_uri":         rec.ArtifactURI,
+			"version":              rec.Version,
+			"updated_upstream_uri": "branch_advance_failed:" + targetBranch,
+		})
+		_, _ = s.store.AppendGlobal(ctx, rec.OriginZone, ledger.Event{
+			Type: ledger.ArtifactStaleMarked, CaseID: caseID, Zone: rec.OriginZone,
+			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: staleBytes,
+		})
+	}
 }
 
 func (s *Service) appendHillMove(ctx context.Context, caseID string, z zone.Zone, from, to caseflow.HillState, reason string) error {

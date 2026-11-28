@@ -179,18 +179,25 @@ CASE-15  레거시 정산 배치 메모리 누수     ⚠ 오르막 정체 (At R
    - **표준 `TaskClass` 5종**: `research`(조사·문헌 정리), `spec`(계약·설계·카피 작성), `patch_small`(단일 모듈 코드 수정), `patch_large`(다중 모듈·마이그레이션), `audit`(보안·성능 검증).
 3. **3순위 — Stage 2 (`empirical_downhill`)**: `Pact`가 확정되었고 미완료 태스크 전부가 표본 `N ≥ 5`를 충족하는 경우.
    - **계산 방법(몬테카를로 DAG 시뮬레이션)**: 백분위수(`P50`, `P85`)끼리는 단순 덧셈할 수 없으므로, 각 미완료 태스크의 과거 실제 소요 시간 표본(재시도 시간 포함)에서 무작위 복원 추출을 수행해 DAG 최장 경로(Critical Path) 소요 시간을 **1,000회 시뮬레이션**한 뒤, 결과 분포의 50번째·85번째 백분위수를 `P50`·`P85`로 제시합니다.
+   - **실측 `P85` 적중률 보정(`ComputeCalibrated`) 자동 강등**: 과거 예측 보정 표본이 5건 이상 쌓였을 때 실제 완료 시간이 `P85` 이내로 들어온 비율이 `65%` 미만으로 무너지면, 부정확한 수치 노출을 멈추고 자동으로 **Stage 0(`cold_start`) 예산 타이머·관문 뷰**로 강등(`calibration_degraded: true`)해 관리자의 신뢰를 보호합니다.
 
 ---
 
 ## 3. 보안 구역(`Zone`) 위협 모델과 전 경로 정보 흐름 통제
 
-### 3.1 위협 모델과 모델 엔드포인트 기반 `Zone` 정의
+### 3.1 6대 위협 모델과 “선언된 것만 존재하는” `Zone` 격리 원칙
 
-`Zone`이 막는 위협은 **① 인가되지 않은 외부 모델 제공자로의 코드·로그 프롬프트 유출**과 **② 외부 웹/도구 네트워크로의 데이터 유출**, 그리고 **③ 외부 비신뢰 웹 텍스트에 의한 프롬프트 인젝션** 세 가지입니다.
+`Zone`이 방어하는 위협은 다음 여섯 가지입니다:
+1. **외부 모델 유출**: 인가되지 않은 외부 모델 제공자로의 코드·로그 프롬프트 전송
+2. **외부 네트워크 유출**: 임의 웹·외부 API로의 기밀 유출
+3. **프롬프트 인젝션**: 외부 비신뢰 웹·피드백 텍스트에 의한 쓰기 에이전트 조종
+4. **로컬 서비스 경유 유출**: 호스트 루프백 포트(`127.0.0.1:18180` 웹 콘솔 등)나 호스트 유닉스 소켓(`/var/run/docker.sock`, `SSH_AUTH_SOCK`)을 통한 우회
+5. **코디네이터 진입점 표면 누락**: 신규 HTTP 라우트·CLI 명령 추가 시 구역·인증 선언이 빠지는 결함 → 컴파일·AST 정적 검증 레지스트리(`Surface Registry`, [surface_registry_test.go](../internal/arch/surface_registry_test.go))로 원천 차단
+6. **외부 하네스 공급망 변동**: 외부 CLI 업데이트로 새 원격 플래그나 경로가 생기는 위험 → 금지 플래그 하드코딩 차단 + 구역 탈출 회귀 스위트(`Zone Escape Suite`, [redteam_zone_bypass_test.go](../internal/app/redteam_zone_bypass_test.go)) 상시 검증
 
-따라서 `Zone`은 에이전트 바이너리 이름(`claude`, `codex`, `agy`, `magi`)으로 정하지 않고 **`EndpointProfile`(모델 호출이 어디로 가는가) × `OS 샌드박스 정책`**으로 판정합니다:
-- **`secure` 구역 기동 조건**: 연결된 `EndpointProfile`이 운영자가 `nerv.toml`에 인가한 사내 로컬 서버(Ollama/vLLM), 전용 VPC 엔드포인트(Vertex AI/Bedrock Private), 또는 무보존 계약 사내 게이트웨이여야 합니다. 기본 활성화된(`DisableOSSandbox == false`) OS 샌드박스(`sandbox-exec`/`bwrap`)가 호스트 자격증명 디렉터리(`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube` 등) 읽기를 차단하고 일회용 격리 `HOME`을 부여하며, 원격 VPC 엔드포인트 호출 시에는 코디네이터가 기동한 **로컬 루프백 역프록시(`127.0.0.1:<port>`)**만 열어 인가 `base_url` 단일 대상 외 모든 외부 네트워크 이그레스를 프로세스 트리 전체(하네스 본체 + 자식 셸)에 대해 차단합니다.
-- **`open` 구역 기동 조건**: 퍼블릭 모델 API 및 외부 웹검색·브라우저 도구를 사용할 수 있으나, 사내 `secure` 저장소 경로와 `secure` 원장 디렉터리는 미마운트 및 OS 커널 읽기 거부(`DeniedReadPaths`)로 이중 차단되며 오직 `ledger/open`과 `Artifact Hub`의 `open` 뷰에만 접근할 수 있습니다.
+따라서 `Zone`은 에이전트 바이너리 이름(`claude`, `codex`, `agy`, `magi`)으로 정하지 않고 **`EndpointProfile` × `선언형 마운트·이그레스 샌드박스`**로 판정합니다:
+- **`secure` 구역 기동 조건**: 인가된 사내 로컬 서버·전용 VPC·무보존 게이트웨이에만 연결됩니다. 기본 활성화된 OS 샌드박스(`sandbox-exec` / `bwrap --unshare-net`)가 실행별 격리 `HOME`·`TMPDIR`(`/tmp/nerv-rt-<uid>`)만 쓰기 허용하고, **호스트 유닉스 소켓 전체를 차단**한 채 코디네이터가 기동한 **256비트 토큰 인증 역프록시** 단일 포트(Linux는 `--unshare-net` 내부 유닉스 소켓 브리지)만 허용합니다.
+- **`open` 구역 기동 조건**: 사내 저장소 미마운트에 더해 **호스트 사용자 홈 디렉터리(`~`) 전체를 기본 읽기 거부(Allow-list 전환)**하고, 루프백(`localhost:*`), 사설망(`10/8`, `172.16/12`, `192.168/16`), 클라우드 메타데이터(`169.254.0.0/16`) 및 `allowed_domains` 밖의 외부 도메인 이그레스를 차단합니다(`ValidateOpenEgressTarget`). 고위험 환경에서는 별도 OS 계정·경량 VM(`nerv-open` 분리 모드)으로 실행 상자를 물리 분리할 수 있으며, 웹 콘솔(`cmd/nerv-web -unix`)도 `0600` 유닉스 소켓과 구역별 토큰(`secure_token` / `open_token`)으로 격리됩니다.
 
 ### 3.2 구역 간 모든 데이터 경로의 단일 불변식
 
@@ -226,7 +233,20 @@ LLM이 작성한 `Pact` 초안에 `sh -c "..."`나 임의 실행 파일 경로�
 
 1. **태스크별 `Verify Cell` 검사 및 교차 모델 자동 재배정**: 에이전트가 자기 작업 `Cell`(파동 단위 병렬 상한 `MaxParallelCells` 지원)에서 실행을 마치면, 테스트 실행이 남기는 캐시·임시 파일이 산출물을 오염시키지 않도록 NERV가 해당 커밋의 **일회용 복제본(`Verify Cell`)**을 떠서 허용목록 러너를 돌립니다. 이어 독립 검증 대의원(`Verify`, 기본 정책상 **작성자와 다른 모델 계열** 필수; 페일오버로 인해 기본 검증기와 모델 계열이 겹치면 가용한 타 모델 계열 검증기로 자동 재배정)이 diff와 러너 출력 로그를 심사합니다. 통과한 태스크는 케이스 원장에 체크포인트(`pact_sha256` + `refs/nerv/ckpt/*` 커밋 SHA)를 남겨 후속 태스크 장애 후 재개 시 이미 통과한 태스크를 중복 실행하지 않습니다.
 2. **위상 순서 통합 (`Integration Cell`, 다중 저장소 `Polyrepo` 지원) 및 재검증**: 개별 에이전트는 원본 저장소 브랜치에 직접 병합할 권한이 없습니다. 모든 태스크가 `Gate`를 통과하면 코디네이터의 **`Integrator` 서비스**가 저장소(`repo_id`)별 대상 브랜치 최신 HEAD로부터 별도의 **`Integration Cell` 워크트리**를 생성하고, `Pact` DAG의 위상 정렬 순서대로 각 `Cell`의 검증된 커밋을 병합(`--no-ff`)합니다.
-3. **병합 후 전체 재검증 및 원자적 롤백 보장**: 두 서비스/모듈 패치가 합쳐진 `Integration Cell` 위에서 모든 태스크의 `verify_cmds`를 **다시 한 번 실행**합니다. 충돌이나 통합 테스트 실패가 나면 원본 브랜치는 1바이트도 바뀌지 않은 채 `Integrating → CellRunning`으로 되돌아갑니다. 모두 통과했을 때만 대상 브랜치 포인터를 통합 머지 커밋으로 전진시키므로, 문제 발생 시 언제나 `git revert -m 1 <merge_sha>` 한 줄로 즉시 롤백됩니다.
+3. **병합 후 전체 재검증 및 다중 저장소 2단계 원자적 전진·롤백 보장**: 두 서비스/모듈 패치가 합쳐진 `Integration Cell` 위에서 모든 태스크의 `verify_cmds`를 **다시 한 번 실행**합니다. 충돌이나 통합 테스트 실패가 나면 원본 브랜치는 1바이트도 바뀌지 않은 채 `Integrating → CellRunning`으로 되돌아갑니다. 다중 저장소(`Polyrepo`) 통합에서는 1단계(`CheckFastForwardForRepo`)로 대상 저장소 전체의 fast-forward 가능 여부와 깨끗한 작업 트리를 먼저 확인한 뒤에만 2단계 브랜치 전진을 수행하고, 중간 저장소 갱신 실패 시 이미 전진한 저장소들을 1단계 기준점 SHA로 보상 복원(`ResetBranchForRepo`)합니다. 사후 장애 시에는 저장소별 통합 머지 커밋(`merge_commits_by_repo`)을 역순으로 `git revert -m 1 <merge_sha>`하여 되돌립니다.
+
+### 4.3 승인 대상 해시 고정 · 단일 소비 CAS · 중단 후 재개 설계
+
+1. **승인 대상 고정과 순서 불변식**:
+   - `RequestPactRatification`은 요청 당시 `pact_id`(`ref_id`)와 정본 SHA-256(`target_sha256`)을 결정 카드에 함께 기록하며, `RatifyPactWithDecision`은 입력 `Pact`의 ID·해시가 승인 당시 값과 정확히 일치할 때만 `pact.ratified`를 기록합니다(`ErrPactIntegrityMismatch`).
+   - `ApproveDeclassification`은 `secure` 원장에 반출 영수증을 남기거나 `open` 허브에 `.public` 파생본을 등재하기 **전에** 케이스의 미결 `declassify` 결정을 먼저 검증·해소해, 잘못된 결정 ID나 재사용 시도로 공개 허브가 오염되는 경로를 원천 차단합니다.
+   - 마일스톤 면제(`milestone_waive`)와 운영 배포 승인(`deploy_approve`)은 별도 `DecisionKind`로 분리되며, 한 번 `waived`에 사용된 면제 결정은 해당 마일스톤이 `failed` 등 비면제 상태로 바뀐 뒤에는 영구 폐기(`revoked:`)되어 재사용할 수 없습니다.
+2. **원장 시퀀스 CAS(`AppendGlobalIfSeq`)와 산출물 게시 복구**:
+   - `DeployRelease`, `RollbackRelease`, `UpdateReleaseMilestone`은 전역 원장 배타 락(`flock`) 임계구역 안에서 기대 시퀀스 번호를 대조하는 `AppendGlobalIfSeq`(`ErrLedgerSeqConflict`)로 단일 소비를 보장합니다. 동시 배포 요청이 경합하더라도 `release.deployed`는 정확히 1건만 기록됩니다.
+   - 원장에 `release.deployed` 또는 `release.rolled_back`이 기록된 직후 허브 산출물 쓰기에서 장애가 발생하면, 동일 명령 재호출이 미게시 상태를 감지해 중복 원장 이벤트 없이 성적표 산출물만 멱등 복구합니다.
+3. **전 내리막 단계 재개 및 명시적 `repo_id` 검증**:
+   - `ExecutePact`는 `crest_review`·`cell_running`뿐 아니라 중단 시점 상태가 `gate_checking`이나 `integrating`인 케이스도 재진입을 허용하며, 이미 관문을 통과한 태스크는 체크포인트(`refs/nerv/checkpoints/<cellID>`)에서 복원합니다.
+   - 태스크나 Seat에 `repo_id`가 지정됐는데 실행 엔진이 단일 저장소 `CellProvider`로만 구성된 경우에는 기본 저장소에 조용히 덮어쓰지 않고 즉시 `ErrRepoProviderRequired`로 실패합니다.
 
 ---
 
@@ -259,6 +279,7 @@ flowchart LR
 ```
 
 - **회상 주입 순위**: 오르막 조사 시작 시 `1순위: 관리자 고정 교정(pinned: true)` → `2순위: 현재 태스크 조건과 applies_when이 매칭되는 장기 원칙(최근 인용순)` → `3순위: 미정리 최신 에피소드` 순으로 `4,096 토큰` 예산 안에서만 주입합니다.
+- **실증 효과 기반 즉시 강등 및 승인 품질 측정**: 장기 원칙이 3회 이상 인용(`cited_runs ≥ 3`)됐음에도 첫 시도 관문 통과(`clean_first_pass_runs == 0`)로 이어지지 못하면 10케이스 유예를 기다리지 않고 드림 단계에서 즉시 아카이브로 강등합니다. 또한 결정 카드를 3단계 위험 등급(`low`/`medium`/`high`)으로 분류하고 고위험 카드 초단기 승인(`<3초`), 권장안 수용률, 승인 후 롤백·실패율(`ComputeApprovalQuality`)을 원장에서 자동 측정해 고무도장 승인을 경보합니다.
 - **하네스 독립 승계**: `Role Dossier`는 NERV 표준 JSON 원장(`global.jsonl` 투영)이므로 `orders-api` Seat의 실행 대의원을 `codex`에서 `magi`로 바꾸더라도 도메인 지식은 그대로 유지됩니다.
 
 ---

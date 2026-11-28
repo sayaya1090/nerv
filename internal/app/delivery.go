@@ -224,63 +224,99 @@ func (s *Service) UpdateReleaseMilestone(
 	if !status.Valid() {
 		return delivery.Release{}, "", fmt.Errorf("invalid milestone status %q", status)
 	}
-	if status == delivery.MilestoneWaived {
-		resolved, rErr := s.AllResolvedDecisions(ctx)
-		if rErr != nil {
-			return delivery.Release{}, "", rErr
-		}
-		expectedRef := releaseID + ":" + milestoneID
-		vd, exists := resolved[waiveDecisionID]
-		if waiveDecisionID == "" || !exists ||
-			vd.Kind != string(caseflow.KindDeployApprove) ||
-			vd.RefID != expectedRef ||
-			vd.SelectedOption != "approve_waive" ||
-			(vd.ConsumedByEntity != "" && vd.ConsumedByEntity != expectedRef) {
-			return delivery.Release{}, "", fmt.Errorf("%w: decision_id=%q target=%s", ErrWaiveApprovalRequired, waiveDecisionID, expectedRef)
-		}
-	}
 	if strings.TrimSpace(actorID) == "" {
 		actorID = "local"
 	}
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
 
-	found := false
-	for i := range rel.TestSchedule {
-		if rel.TestSchedule[i].MilestoneID == milestoneID {
-			rel.TestSchedule[i].Status = status
-			rel.TestSchedule[i].WaiveDecisionID = waiveDecisionID
-			if artifactURI != "" {
-				rel.TestSchedule[i].ArtifactURI = artifactURI
-			}
-			if status == delivery.MilestonePassed || status == delivery.MilestoneWaived {
-				rel.TestSchedule[i].CompletedAt = time.Now().Format(time.RFC3339)
-			}
-			found = true
-			break
+	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		expectedSeq, seqErr := s.lastGlobalSeq(ctx, rel.Zone)
+		if seqErr != nil {
+			return delivery.Release{}, "", seqErr
 		}
+		rels, err = s.ListReleases(ctx, zone.Secure)
+		if err != nil {
+			return delivery.Release{}, "", err
+		}
+		rel, ok = rels[releaseID]
+		if !ok {
+			return delivery.Release{}, "", fmt.Errorf("release %q not found", releaseID)
+		}
+		if !rel.State.CanUpdateMilestones() {
+			return delivery.Release{}, "", fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+		}
+		if status == delivery.MilestoneWaived {
+			resolved, rErr := s.AllResolvedDecisions(ctx)
+			if rErr != nil {
+				return delivery.Release{}, "", rErr
+			}
+			expectedRef := releaseID + ":" + milestoneID
+			vd, exists := resolved[waiveDecisionID]
+			if waiveDecisionID == "" || !exists ||
+				vd.Kind != string(caseflow.KindMilestoneWaive) ||
+				vd.RefID != expectedRef ||
+				vd.SelectedOption != "approve_waive" ||
+				(vd.ConsumedByEntity != "" && vd.ConsumedByEntity != expectedRef) {
+				return delivery.Release{}, "", fmt.Errorf("%w: decision_id=%q target=%s", ErrWaiveApprovalRequired, waiveDecisionID, expectedRef)
+			}
+		}
+
+		found := false
+		for i := range rel.TestSchedule {
+			if rel.TestSchedule[i].MilestoneID == milestoneID {
+				rel.TestSchedule[i].Status = status
+				if status == delivery.MilestoneWaived {
+					rel.TestSchedule[i].WaiveDecisionID = waiveDecisionID
+				} else {
+					rel.TestSchedule[i].WaiveDecisionID = ""
+				}
+				if artifactURI != "" {
+					rel.TestSchedule[i].ArtifactURI = artifactURI
+				}
+				if status == delivery.MilestonePassed || status == delivery.MilestoneWaived {
+					rel.TestSchedule[i].CompletedAt = time.Now().Format(time.RFC3339)
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			return delivery.Release{}, "", fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
+		}
+		rel.State = delivery.ReleaseTesting
+		b, err := json.Marshal(rel)
+		if err != nil {
+			return delivery.Release{}, "", err
+		}
+		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, expectedSeq, ledger.Event{
+			Type:  ledger.ReleaseTestUpdated,
+			Zone:  rel.Zone,
+			Actor: ledger.Actor{Kind: "manager", ID: actorID},
+			Data:  b,
+		})
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+			continue
+		}
+		if appErr != nil {
+			return delivery.Release{}, "", appErr
+		}
+		uri, err := s.publishReleaseDeliverable(ctx, rel)
+		return rel, uri, err
 	}
-	if !found {
-		return delivery.Release{}, "", fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
-	}
-	rel.State = delivery.ReleaseTesting
-	b, err := json.Marshal(rel)
-	if err != nil {
-		return delivery.Release{}, "", err
-	}
-	if _, err := s.store.AppendGlobal(ctx, rel.Zone, ledger.Event{
-		Type:  ledger.ReleaseTestUpdated,
-		Zone:  rel.Zone,
-		Actor: ledger.Actor{Kind: "manager", ID: actorID},
-		Data:  b,
-	}); err != nil {
-		return delivery.Release{}, "", err
-	}
-	uri, err := s.publishReleaseDeliverable(ctx, rel)
-	return rel, uri, err
+	return delivery.Release{}, "", port.ErrLedgerSeqConflict
 }
 
 // RequestDeployApproval queues a target-bound `deploy_approve` DecisionItem (`ref_id == releaseID`)
 // required to unlock production deployment for releaseID.
 func (s *Service) RequestDeployApproval(ctx context.Context, caseID, decisionID, releaseID string) error {
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return err
+	}
+	if _, exists := rels[releaseID]; !exists {
+		return fmt.Errorf("release %q does not exist", releaseID)
+	}
 	if !strings.HasPrefix(decisionID, "dec_") {
 		decisionID = "dec_" + decisionID
 	}
@@ -289,6 +325,7 @@ func (s *Service) RequestDeployApproval(ctx context.Context, caseID, decisionID,
 		RefID:            releaseID,
 		CaseID:           caseID,
 		Kind:             caseflow.KindDeployApprove,
+		RiskTier:         caseflow.DefaultRiskTier(caseflow.KindDeployApprove),
 		BlockingCase:     false,
 		Headline:         fmt.Sprintf("릴리즈 %s 운영(production) 배포 승인 요청", releaseID),
 		BlockingImpact:   "승인 전까지 운영 배포 잠금 유지",
@@ -312,9 +349,27 @@ func (s *Service) RequestDeployApproval(ctx context.Context, caseID, decisionID,
 	return err
 }
 
-// RequestMilestoneWaive queues a target-bound `deploy_approve` DecisionItem (`ref_id == releaseID:milestoneID`)
+// RequestMilestoneWaive queues a target-bound `milestone_waive` DecisionItem (`ref_id == releaseID:milestoneID`)
 // required before a scheduled test milestone can be marked `waived`.
 func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID, releaseID, milestoneID, reason string) error {
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return err
+	}
+	rel, exists := rels[releaseID]
+	if !exists {
+		return fmt.Errorf("release %q does not exist", releaseID)
+	}
+	msFound := false
+	for _, ms := range rel.TestSchedule {
+		if ms.MilestoneID == milestoneID {
+			msFound = true
+			break
+		}
+	}
+	if !msFound {
+		return fmt.Errorf("milestone %q does not exist in release %q", milestoneID, releaseID)
+	}
 	if !strings.HasPrefix(decisionID, "dec_") {
 		decisionID = "dec_" + decisionID
 	}
@@ -323,7 +378,8 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID,
 		DecisionID:       decisionID,
 		RefID:            targetRef,
 		CaseID:           caseID,
-		Kind:             caseflow.KindDeployApprove,
+		Kind:             caseflow.KindMilestoneWaive,
+		RiskTier:         caseflow.DefaultRiskTier(caseflow.KindMilestoneWaive),
 		BlockingCase:     false,
 		Headline:         fmt.Sprintf("릴리즈 %s 테스트 관문 %s 면제(waive) 승인 요청", releaseID, milestoneID),
 		BlockingImpact:   "승인 전까지 waived 처리 및 배포 진행 불가",
@@ -348,83 +404,125 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID,
 }
 
 // DeployRelease verifies state eligibility and full CheckReadiness (including target-bound, unconsumed
-// deploy_approve decision for production) and emits release.deployed to the global ledger.
+// deploy_approve decision for production) and atomically emits release.deployed via CAS (`AppendGlobalIfSeq`),
+// while allowing idempotent Hub deliverable repair if a previous Hub write failed after ledger commit.
 func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA string) (delivery.Release, error) {
-	rels, err := s.ListReleases(ctx, zone.Secure)
-	if err != nil {
-		return delivery.Release{}, err
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+
+	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		rels, err := s.ListReleases(ctx, zone.Secure)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		rel, ok := rels[releaseID]
+		if !ok {
+			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
+		}
+		if !rel.State.CanDeploy() {
+			if casAttempt == 0 && rel.State == delivery.ReleaseReleased && !s.hasMatchingReleaseDeliverable(ctx, rel) {
+				if _, pubErr := s.publishReleaseDeliverable(ctx, rel); pubErr != nil {
+					return delivery.Release{}, pubErr
+				}
+				return rel, nil
+			}
+			return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+		}
+		expectedSeq, err := s.lastGlobalSeq(ctx, rel.Zone)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		issues, err := s.ListIssues(ctx, rel.Zone)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		resolved, err := s.AllResolvedDecisions(ctx)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		rep := rel.CheckReadiness(issues, resolved)
+		if !rep.Ready {
+			return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
+		}
+		rel.State = delivery.ReleaseReleased
+		if candidateSHA != "" {
+			rel.Deployment.CandidateSHA = candidateSHA
+		}
+		b, err := json.Marshal(rel)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, expectedSeq, ledger.Event{
+			Type:  ledger.ReleaseDeployed,
+			Zone:  rel.Zone,
+			Actor: ledger.Actor{Kind: "manager", ID: "local"},
+			Data:  b,
+		})
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+			continue
+		}
+		if appErr != nil {
+			return delivery.Release{}, appErr
+		}
+		if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
+			return delivery.Release{}, err
+		}
+		return rel, nil
 	}
-	rel, ok := rels[releaseID]
-	if !ok {
-		return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
-	}
-	if !rel.State.CanDeploy() {
-		return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
-	}
-	issues, err := s.ListIssues(ctx, rel.Zone)
-	if err != nil {
-		return delivery.Release{}, err
-	}
-	resolved, err := s.AllResolvedDecisions(ctx)
-	if err != nil {
-		return delivery.Release{}, err
-	}
-	rep := rel.CheckReadiness(issues, resolved)
-	if !rep.Ready {
-		return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
-	}
-	rel.State = delivery.ReleaseReleased
-	if candidateSHA != "" {
-		rel.Deployment.CandidateSHA = candidateSHA
-	}
-	b, err := json.Marshal(rel)
-	if err != nil {
-		return delivery.Release{}, err
-	}
-	if _, err := s.store.AppendGlobal(ctx, rel.Zone, ledger.Event{
-		Type:  ledger.ReleaseDeployed,
-		Zone:  rel.Zone,
-		Actor: ledger.Actor{Kind: "manager", ID: "local"},
-		Data:  b,
-	}); err != nil {
-		return delivery.Release{}, err
-	}
-	if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
-		return delivery.Release{}, err
-	}
-	return rel, nil
+	return delivery.Release{}, port.ErrLedgerSeqConflict
 }
 
-// RollbackRelease transitions an active `released` Release to `rolled_back` and records release.rolled_back.
+// RollbackRelease transitions an active `released` Release to `rolled_back` via atomic CAS (`AppendGlobalIfSeq`),
+// while allowing idempotent Hub deliverable repair if a previous Hub write failed after ledger commit.
 func (s *Service) RollbackRelease(ctx context.Context, releaseID, reason string) (delivery.Release, error) {
-	rels, err := s.ListReleases(ctx, zone.Secure)
-	if err != nil {
-		return delivery.Release{}, err
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+
+	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		rels, err := s.ListReleases(ctx, zone.Secure)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		rel, ok := rels[releaseID]
+		if !ok {
+			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
+		}
+		if !rel.State.CanRollback() {
+			if casAttempt == 0 && rel.State == delivery.ReleaseRolledBack && !s.hasMatchingReleaseDeliverable(ctx, rel) {
+				if _, pubErr := s.publishReleaseDeliverable(ctx, rel); pubErr != nil {
+					return delivery.Release{}, pubErr
+				}
+				return rel, nil
+			}
+			return delivery.Release{}, fmt.Errorf("%w: cannot rollback release %s in state %s (must be released)", ErrInvalidReleaseState, releaseID, rel.State)
+		}
+		expectedSeq, err := s.lastGlobalSeq(ctx, rel.Zone)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		rel.State = delivery.ReleaseRolledBack
+		b, err := json.Marshal(rel)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, expectedSeq, ledger.Event{
+			Type:  ledger.ReleaseRolledBack,
+			Zone:  rel.Zone,
+			Actor: ledger.Actor{Kind: "manager", ID: "local"},
+			Data:  b,
+		})
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+			continue
+		}
+		if appErr != nil {
+			return delivery.Release{}, appErr
+		}
+		if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
+			return delivery.Release{}, err
+		}
+		return rel, nil
 	}
-	rel, ok := rels[releaseID]
-	if !ok {
-		return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
-	}
-	if !rel.State.CanRollback() {
-		return delivery.Release{}, fmt.Errorf("%w: cannot rollback release %s in state %s (must be released)", ErrInvalidReleaseState, releaseID, rel.State)
-	}
-	rel.State = delivery.ReleaseRolledBack
-	b, err := json.Marshal(rel)
-	if err != nil {
-		return delivery.Release{}, err
-	}
-	if _, err := s.store.AppendGlobal(ctx, rel.Zone, ledger.Event{
-		Type:  ledger.ReleaseRolledBack,
-		Zone:  rel.Zone,
-		Actor: ledger.Actor{Kind: "manager", ID: "local"},
-		Data:  b,
-	}); err != nil {
-		return delivery.Release{}, err
-	}
-	if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
-		return delivery.Release{}, err
-	}
-	return rel, nil
+	return delivery.Release{}, port.ErrLedgerSeqConflict
 }
 
 // ExportReleaseDeliverable writes the human-readable Markdown deliverable using strictly rel.Zone-visible
@@ -513,6 +611,9 @@ func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery
 	}
 
 	// Scan global ledgers to mark decisions already consumed by deployed/rolled-back releases or waived milestones.
+	// If a milestone that previously consumed a waive decision later transitions away from `waived`
+	// (e.g. `waived -> failed`), permanently revoke that waive decision so it can NEVER be reused!
+	activeWaiveByTarget := make(map[string]string)
 	for _, z := range []zone.Zone{zone.Open, zone.Secure} {
 		evs, err := s.store.ReadGlobal(ctx, zone.Secure, z, 0)
 		if err != nil {
@@ -524,11 +625,27 @@ func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery
 				var r delivery.Release
 				if json.Unmarshal(ev.Data, &r) == nil {
 					for _, ms := range r.TestSchedule {
+						targetKey := r.ReleaseID + ":" + ms.MilestoneID
 						if ms.Status == delivery.MilestoneWaived && ms.WaiveDecisionID != "" {
-							if vd, ok := resolved[ms.WaiveDecisionID]; ok && vd.ConsumedByEntity == "" {
-								vd.ConsumedByEntity = r.ReleaseID + ":" + ms.MilestoneID
-								resolved[ms.WaiveDecisionID] = vd
+							if prevDec, hadPrev := activeWaiveByTarget[targetKey]; hadPrev && prevDec != ms.WaiveDecisionID {
+								if pvd, ok := resolved[prevDec]; ok {
+									pvd.ConsumedByEntity = "revoked:" + targetKey
+									resolved[prevDec] = pvd
+								}
 							}
+							if vd, ok := resolved[ms.WaiveDecisionID]; ok && !strings.HasPrefix(vd.ConsumedByEntity, "revoked:") {
+								if vd.ConsumedByEntity == "" {
+									vd.ConsumedByEntity = targetKey
+									resolved[ms.WaiveDecisionID] = vd
+								}
+							}
+							activeWaiveByTarget[targetKey] = ms.WaiveDecisionID
+						} else if prevDec, hadPrev := activeWaiveByTarget[targetKey]; hadPrev {
+							if pvd, ok := resolved[prevDec]; ok {
+								pvd.ConsumedByEntity = "revoked:" + targetKey
+								resolved[prevDec] = pvd
+							}
+							delete(activeWaiveByTarget, targetKey)
 						}
 					}
 				}
@@ -620,4 +737,35 @@ func (s *Service) publishReleaseDeliverable(ctx context.Context, rel delivery.Re
 		return "", fmt.Errorf("published deliverable %q not found in hub after publish", uri)
 	}
 	return fmt.Sprintf("%s@v%d", uri, latest.Version), nil
+}
+
+func (s *Service) lastGlobalSeq(ctx context.Context, z zone.Zone) (int64, error) {
+	evs, err := s.store.ReadGlobal(ctx, zone.Secure, z, 0)
+	if err != nil {
+		return 0, err
+	}
+	if len(evs) == 0 {
+		return 0, nil
+	}
+	return evs[len(evs)-1].Seq, nil
+}
+
+func (s *Service) appendGlobalIfSeq(ctx context.Context, z zone.Zone, expectedLastSeq int64, evs ...ledger.Event) error {
+	if casStore, ok := s.store.(port.ConditionalLedgerStore); ok {
+		_, err := casStore.AppendGlobalIfSeq(ctx, z, expectedLastSeq, evs...)
+		return err
+	}
+	_, err := s.store.AppendGlobal(ctx, z, evs...)
+	return err
+}
+
+func (s *Service) hasMatchingReleaseDeliverable(ctx context.Context, rel delivery.Release) bool {
+	if s.artifacts == nil {
+		return true
+	}
+	contentBytes, _, err := s.artifacts.ReadContent(ctx, rel.Zone, "releases/"+rel.ReleaseID)
+	if err != nil || len(contentBytes) == 0 {
+		return false
+	}
+	return strings.Contains(string(contentBytes), "`"+string(rel.State)+"`")
 }

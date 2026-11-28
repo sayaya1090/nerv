@@ -21,21 +21,31 @@ const (
 )
 
 const (
-	MinEmpiricalSamples = 5
-	DefaultSimTrials    = 1000
+	MinEmpiricalSamples   = 5
+	DefaultSimTrials      = 1000
+	MinCalibrationSamples = 5
+	MinAcceptableP85Hit   = 0.65
 )
+
+// CalibrationSample records one past forecast's P85 prediction vs actual elapsed minutes.
+type CalibrationSample struct {
+	PredictedP85Minutes int     `json:"predicted_p85_minutes"`
+	ActualMinutes       float64 `json:"actual_minutes"`
+}
 
 // ETA holds the discriminated forecast details (docs/CONTRACTS.md §5.3).
 // P50/P85 are populated ONLY in StageEmpiricalDownhill.
 type ETA struct {
-	Stage              Stage  `json:"stage"`
-	Method             string `json:"method,omitempty"`
-	RequiredMinSamples int    `json:"required_min_samples,omitempty"`
-	ObservedMinSamples int    `json:"observed_min_samples,omitempty"`
-	P50Minutes         *int   `json:"p50_minutes,omitempty"`
-	P85Minutes         *int   `json:"p85_minutes,omitempty"`
-	EvidenceSecured    *bool  `json:"evidence_secured,omitempty"`
-	Note               string `json:"note"`
+	Stage               Stage    `json:"stage"`
+	Method              string   `json:"method,omitempty"`
+	RequiredMinSamples  int      `json:"required_min_samples,omitempty"`
+	ObservedMinSamples  int      `json:"observed_min_samples,omitempty"`
+	P50Minutes          *int     `json:"p50_minutes,omitempty"`
+	P85Minutes          *int     `json:"p85_minutes,omitempty"`
+	EvidenceSecured     *bool    `json:"evidence_secured,omitempty"`
+	CalibrationHitRate  *float64 `json:"calibration_hit_rate,omitempty"`
+	CalibrationDegraded bool     `json:"calibration_degraded,omitempty"`
+	Note                string   `json:"note"`
 }
 
 // View is the complete ForecastView returned to CLI and Web Console.
@@ -189,5 +199,43 @@ func Compute(
 		P85Minutes:         &p85,
 		Note:               "미완료 임계 경로 몬테카를로 1,000회 합성 시뮬레이션 기준",
 	}
+	return v
+}
+
+// ComputeCalibrated wraps Compute with empirical P85 hit-rate calibration: if >= 5 historical
+// forecasts exist and actual completions fell within P85 less than 65% of the time, it automatically
+// demotes Stage 2 back to Stage 0 (cold_start) rather than displaying uncalibrated numbers.
+func ComputeCalibrated(
+	c *caseflow.Case,
+	ratifiedPact *pact.Pact,
+	completedTasks map[string]bool,
+	historyMinutes map[SampleKey][]float64,
+	integrationSamples []float64,
+	calibration []CalibrationSample,
+	seed uint64,
+) View {
+	v := Compute(c, ratifiedPact, completedTasks, historyMinutes, integrationSamples, seed)
+	if v.ETA.Stage != StageEmpiricalDownhill || len(calibration) < MinCalibrationSamples {
+		return v
+	}
+	hits := 0
+	for _, cs := range calibration {
+		if cs.ActualMinutes <= float64(cs.PredictedP85Minutes) {
+			hits++
+		}
+	}
+	rate := float64(hits) / float64(len(calibration))
+	if rate < MinAcceptableP85Hit {
+		v.ETA = ETA{
+			Stage:               StageColdStart,
+			RequiredMinSamples:  MinEmpiricalSamples,
+			ObservedMinSamples:  v.ETA.ObservedMinSamples,
+			CalibrationHitRate:  &rate,
+			CalibrationDegraded: true,
+			Note:                "과거 P85 적중률 미달(보정 이탈) — 신뢰 회복 전까지 예산 타이머·관문 모드로 자동 강등",
+		}
+		return v
+	}
+	v.ETA.CalibrationHitRate = &rate
 	return v
 }

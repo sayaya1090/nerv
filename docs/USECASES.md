@@ -274,6 +274,8 @@ sequenceDiagram
 
 ### 검증 테스트
 - `TestFeedbackTaintIssueLifecycleAndReleaseReadiness` ([delivery_test.go](../internal/core/delivery/delivery_test.go))
+- `TestRedTeamOpenZoneBypassAndStateAtomicity` ([redteam_zone_bypass_test.go](../internal/app/redteam_zone_bypass_test.go)): `open` 샌드박스 레드팀 침투 차단, 20고루틴 동시 배포 CAS 단일 소비, 면제 폐기 재사용 차단, 폴리레포 2단계 원자적 전진 검증.
+- `TestComputeApprovalQualityDetectsRubberStamping` ([approval_test.go](../internal/core/telemetry/approval_test.go)): 3단계 위험 등급 기반 초단기 고무도장 승인 감지 및 승인 품질 지표 검증.
 
 ---
 

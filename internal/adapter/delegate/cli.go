@@ -43,6 +43,7 @@ type Config struct {
 	Zone                zone.Zone            // bound security Zone validated during Probe & applied to env/sandbox
 	Endpoint            zone.EndpointProfile // bound EndpointProfile validated during Probe & applied to env/sandbox
 	RepoRoot            string               // internal repository root automatically blocked from reading in open Zone!
+	ExtraRepoRoots      []string             // additional polyrepo roots automatically blocked from reading in open Zone!
 	StateRoot           string               // .nerv/state directory whose secure subtrees are blocked in open Zone!
 	DisableOSSandbox    bool                 // opt-out flag; false (default) enforces OS Seatbelt / bwrap sandboxing!
 	DeniedReadPaths     []string             // additional sensitive directories blocked at OS kernel level
@@ -291,6 +292,12 @@ func (d *CLIDelegate) runProcess(
 	}
 	defer os.RemoveAll(sandboxTmp)
 
+	if effectiveZone == zone.Open && len(d.cfg.Endpoint.AllowedDomains) > 0 && strings.TrimSpace(d.cfg.Endpoint.BaseURL) != "" {
+		if err := ValidateOpenEgressTarget(d.cfg.Endpoint.BaseURL, d.cfg.Endpoint.AllowedDomains); err != nil {
+			return port.RunOutput{}, err
+		}
+	}
+
 	// Front ALL secure-zone endpoints with an authenticated loopback + Unix-socket proxy so Seatbelt
 	// and Linux `bwrap --unshare-net` block arbitrary internet egress and unauthenticated local peers!
 	var proxy EgressProxyHandle
@@ -499,6 +506,7 @@ func (d *CLIDelegate) effectiveDeniedReadPaths(workdir string, effectiveZone zon
 		if strings.TrimSpace(d.cfg.RepoRoot) != "" {
 			paths = append(paths, d.cfg.RepoRoot)
 		}
+		paths = append(paths, d.cfg.ExtraRepoRoots...)
 		if cwd, err := os.Getwd(); err == nil && cwd != "" && evalOrAbs(cwd) != evalOrAbs(workdir) {
 			paths = append(paths, detectGitToplevelOrDir(cwd))
 		}

@@ -1,0 +1,53 @@
+package arch_test
+
+// SurfaceSpec declares the mandatory security metadata for every HTTP endpoint and CLI subcommand.
+// Adding a new HTTP route or CLI subcommand without registering its Zone, AuthRequired, and Mutates
+// properties here immediately fails `TestSurfaceRegistryCompletenessAndAuthInvariants`.
+type SurfaceSpec struct {
+	Surface      string // "http" | "cli"
+	ID           string // e.g. "GET /api/inbox" or "decide"
+	ZoneScope    string // "secure_only" | "open_only" | "zone_param" | "local_operator"
+	AuthRequired bool   // MUST be true for every /api/* HTTP route!
+	Mutates      bool
+}
+
+var RegisteredHTTPsurfaces = map[string]SurfaceSpec{
+	"GET /api/menus":                               {Surface: "http", ID: "GET /api/menus", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
+	"GET /api/inbox":                               {Surface: "http", ID: "GET /api/inbox", ZoneScope: "secure_only", AuthRequired: true, Mutates: false},
+	"POST /api/decisions/resolve":                  {Surface: "http", ID: "POST /api/decisions/resolve", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
+	"GET /api/cases":                               {Surface: "http", ID: "GET /api/cases", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
+	"GET /api/secure/hub":                          {Surface: "http", ID: "GET /api/secure/hub", ZoneScope: "secure_only", AuthRequired: true, Mutates: false},
+	"GET /api/open/hub":                            {Surface: "http", ID: "GET /api/open/hub", ZoneScope: "open_only", AuthRequired: true, Mutates: false},
+	"GET /api/seats":                               {Surface: "http", ID: "GET /api/seats", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
+	"DELETE /api/seats/{seatID}/dossier/{entryID}": {Surface: "http", ID: "DELETE /api/seats/{seatID}/dossier/{entryID}", ZoneScope: "zone_param", AuthRequired: true, Mutates: true},
+	"GET /api/releases":                            {Surface: "http", ID: "GET /api/releases", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
+	"GET /api/agents":                              {Surface: "http", ID: "GET /api/agents", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
+	"GET /api/events":                              {Surface: "http", ID: "GET /api/events", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
+	"/":                                            {Surface: "http", ID: "/", ZoneScope: "local_operator", AuthRequired: false, Mutates: false},
+}
+
+var RegisteredCLISubcommands = map[string]SurfaceSpec{
+	"__netbridge": {Surface: "cli", ID: "__netbridge", ZoneScope: "secure_only", AuthRequired: false, Mutates: false},
+	"init":        {Surface: "cli", ID: "init", ZoneScope: "local_operator", AuthRequired: false, Mutates: true},
+	"doctor":      {Surface: "cli", ID: "doctor", ZoneScope: "local_operator", AuthRequired: false, Mutates: false},
+	"agent":       {Surface: "cli", ID: "agent", ZoneScope: "local_operator", AuthRequired: false, Mutates: true},
+	"agents":      {Surface: "cli", ID: "agents", ZoneScope: "local_operator", AuthRequired: false, Mutates: true},
+	"status":      {Surface: "cli", ID: "status", ZoneScope: "local_operator", AuthRequired: false, Mutates: false},
+	"cases":       {Surface: "cli", ID: "cases", ZoneScope: "local_operator", AuthRequired: false, Mutates: false},
+	"archetypes":  {Surface: "cli", ID: "archetypes", ZoneScope: "local_operator", AuthRequired: false, Mutates: false},
+	"seat":        {Surface: "cli", ID: "seat", ZoneScope: "local_operator", AuthRequired: false, Mutates: true},
+	"seats":       {Surface: "cli", ID: "seats", ZoneScope: "zone_param", AuthRequired: false, Mutates: false},
+	"hub":         {Surface: "cli", ID: "hub", ZoneScope: "zone_param", AuthRequired: false, Mutates: false},
+	"pact":        {Surface: "cli", ID: "pact", ZoneScope: "local_operator", AuthRequired: false, Mutates: false},
+	"case":        {Surface: "cli", ID: "case", ZoneScope: "local_operator", AuthRequired: false, Mutates: true},
+	"feedback":    {Surface: "cli", ID: "feedback", ZoneScope: "zone_param", AuthRequired: false, Mutates: true},
+	"issue":       {Surface: "cli", ID: "issue", ZoneScope: "zone_param", AuthRequired: false, Mutates: true},
+	"issues":      {Surface: "cli", ID: "issues", ZoneScope: "zone_param", AuthRequired: false, Mutates: true},
+	"release":     {Surface: "cli", ID: "release", ZoneScope: "zone_param", AuthRequired: false, Mutates: true},
+	"releases":    {Surface: "cli", ID: "releases", ZoneScope: "zone_param", AuthRequired: false, Mutates: true},
+	"declass":     {Surface: "cli", ID: "declass", ZoneScope: "secure_only", AuthRequired: false, Mutates: true},
+	"decide":      {Surface: "cli", ID: "decide", ZoneScope: "secure_only", AuthRequired: false, Mutates: true},
+	"-h":          {Surface: "cli", ID: "-h", ZoneScope: "local_operator", AuthRequired: false, Mutates: false},
+	"--help":      {Surface: "cli", ID: "--help", ZoneScope: "local_operator", AuthRequired: false, Mutates: false},
+	"help":        {Surface: "cli", ID: "help", ZoneScope: "local_operator", AuthRequired: false, Mutates: false},
+}

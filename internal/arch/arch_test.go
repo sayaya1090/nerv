@@ -173,3 +173,81 @@ func TestDocumentationLinksAndUseCaseTestRefs(t *testing.T) {
 		}
 	}
 }
+
+// TestSurfaceRegistryCompletenessAndAuthInvariants parses `internal/adapter/web/server.go` and `cmd/nerv/main.go`
+// via Go AST and fails the build if ANY new HTTP route or CLI subcommand is added without explicit registration
+// in SurfaceRegistry, or if ANY `/api/*` HTTP endpoint is declared with `AuthRequired: false`!
+func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
+	root := filepath.Clean(filepath.Join("..", ".."))
+	fset := token.NewFileSet()
+
+	// 1. Every registered /api/* HTTP route MUST require authentication!
+	for route, spec := range RegisteredHTTPsurfaces {
+		if strings.Contains(route, "/api/") && !spec.AuthRequired {
+			t.Fatalf("surface security violation: API route %q declared with AuthRequired=false", route)
+		}
+	}
+
+	// 2. AST scan of internal/adapter/web/server.go `mux.HandleFunc("<pattern>", ...)` calls.
+	webFile, err := parser.ParseFile(fset, filepath.Join(root, "internal", "adapter", "web", "server.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundRoutes := 0
+	ast.Inspect(webFile, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) < 2 {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "HandleFunc" {
+			return true
+		}
+		lit, ok := call.Args[0].(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		pattern := strings.Trim(lit.Value, `"`)
+		foundRoutes++
+		if _, declared := RegisteredHTTPsurfaces[pattern]; !declared {
+			t.Errorf("unregistered HTTP surface %q in server.go — must be declared in RegisteredHTTPsurfaces with ZoneScope & AuthRequired", pattern)
+		}
+		return true
+	})
+	if foundRoutes < 10 {
+		t.Fatalf("AST route scanner self-check failed: found only %d routes", foundRoutes)
+	}
+
+	// 3. AST scan of cmd/nerv/main.go top-level `switch args[0]` CLI subcommands.
+	cliFile, err := parser.ParseFile(fset, filepath.Join(root, "cmd", "nerv", "main.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundCmds := 0
+	ast.Inspect(cliFile, func(n ast.Node) bool {
+		fn, ok := n.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "run" {
+			return true
+		}
+		ast.Inspect(fn.Body, func(sn ast.Node) bool {
+			cc, ok := sn.(*ast.CaseClause)
+			if !ok {
+				return true
+			}
+			for _, expr := range cc.List {
+				if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					cmdName := strings.Trim(lit.Value, `"`)
+					foundCmds++
+					if _, declared := RegisteredCLISubcommands[cmdName]; !declared {
+						t.Errorf("unregistered CLI subcommand %q in cmd/nerv/main.go — must be declared in RegisteredCLISubcommands", cmdName)
+					}
+				}
+			}
+			return true
+		})
+		return false
+	})
+	if foundCmds < 15 {
+		t.Fatalf("AST CLI scanner self-check failed: found only %d subcommands", foundCmds)
+	}
+}

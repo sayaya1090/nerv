@@ -99,7 +99,7 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 
 	// Authentic target-bound, unconsumed decisions -> Ready!
 	decisions := map[string]delivery.VerifiedDecision{
-		"dec_waive_01":  {DecisionID: "dec_waive_01", CaseID: "CASE-18", Kind: "deploy_approve", RefID: "REL-2026.12.01:staging_e2e", SelectedOption: "approve_waive"},
+		"dec_waive_01":  {DecisionID: "dec_waive_01", CaseID: "CASE-18", Kind: "milestone_waive", RefID: "REL-2026.12.01:staging_e2e", SelectedOption: "approve_waive"},
 		"dec_deploy_01": {DecisionID: "dec_deploy_01", CaseID: "CASE-18", Kind: "deploy_approve", RefID: "REL-2026.12.01", SelectedOption: "approve_deploy"},
 	}
 

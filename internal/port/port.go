@@ -2,12 +2,16 @@ package port
 
 import (
 	"context"
+	"errors"
 
 	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
+
+// ErrLedgerSeqConflict indicates that a concurrent writer appended to the target stream after expectedLastSeq.
+var ErrLedgerSeqConflict = errors.New("ledger stream sequence changed concurrently (compare-and-swap conflict)")
 
 // ProbeResult reports a native agent harness's health, version, model family, and endpoint safety.
 type ProbeResult struct {
@@ -116,6 +120,14 @@ type RepoCellProvider interface {
 	AdvanceBranchForRepo(ctx context.Context, repoID, targetBranch, commitSHA string) error
 }
 
+// TransactionalRepoCellProvider optionally extends RepoCellProvider with 2-phase fast-forward pre-flight
+// checks and compensating branch rollback so Polyrepo integrations never leave partial branch advances.
+type TransactionalRepoCellProvider interface {
+	RepoCellProvider
+	CheckFastForwardForRepo(ctx context.Context, repoID, targetBranch, commitSHA string) (string, error)
+	ResetBranchForRepo(ctx context.Context, repoID, targetBranch, expectedCurrentSHA, restoreSHA string) error
+}
+
 // RunnerResult records the deterministic exit status and captured log of a single VerifyCmd.
 type RunnerResult struct {
 	RunnerID   string `json:"runner_id"`
@@ -187,6 +199,13 @@ type LedgerStore interface {
 	AppendCase(ctx context.Context, caseID string, evs ...ledger.Event) ([]int64, error)
 	ReadCase(ctx context.Context, caseID string, fromSeq int64) ([]ledger.Event, error)
 	ListCases(ctx context.Context) ([]string, error)
+}
+
+// ConditionalLedgerStore extends LedgerStore with optimistic compare-and-swap appends inside the OS flock
+// critical section so concurrent deployments or milestone updates can never double-consume a single-use approval.
+type ConditionalLedgerStore interface {
+	LedgerStore
+	AppendGlobalIfSeq(ctx context.Context, targetZone zone.Zone, expectedLastSeq int64, evs ...ledger.Event) ([]int64, error)
 }
 
 // ScanReceipt summarizes deterministic secret/path/domain checks on a declassification draft.
