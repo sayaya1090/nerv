@@ -13,5 +13,5 @@ Material Web 컴포넌트는 [sayaya-ui v2.5.0.9](https://github.com/sayaya1090/
 `demo/`는 실제 서버 없이 브라우저 안의 가짜 API로 콘솔을 체험하는 정적 데모입니다. 모든 데이터는 가짜이며 새로고침하면 처음 상태로 돌아갑니다. 원본 콘솔 소스는 바꾸지 않고, `demo/build-demo.mjs`가 빌드 산출물의 복사본에만 하위 경로와 가짜 API를 주입합니다. 콘솔 코드가 바뀌어 치환 대상이 맞지 않으면 데모 빌드가 실패합니다.
 
 - 로컬: 저장소 루트에서 `make console-demo` 후 http://127.0.0.1:18571/nerv/
-- 배포: `main`에 `clients/web/ui/**` 변경이 들어오면 `.github/workflows/console-demo-pages.yml`이 콘솔을 빌드하고, `demo/demo-smoke.cjs` 브라우저 검증을 통과한 경우에만 Pages에 게시합니다.
+- 배포: `main`에 `clients/web/ui/**` 변경이 들어오면 `.github/workflows/console-demo-pages.yml`이 콘솔을 빌드하고, `demo/demo-smoke.cjs` 브라우저 검증을 통과한 경우에만 공개 저장소 `sayaya1090/nerv-demo`의 `gh-pages`에 게시합니다(https://sayaya1090.github.io/nerv-demo/). nerv는 비공개라 요금제상 Pages를 직접 쓸 수 없어 빌드 결과물만 별도 저장소에 올립니다. 시크릿 `NERV_DEMO_DEPLOY_KEY`가 필요합니다.
 - 데모 토큰: 관리자 `demo-manager`, 열람자(open 구역) `demo-viewer`. 로그인 화면의 체험 버튼으로도 들어갈 수 있습니다.

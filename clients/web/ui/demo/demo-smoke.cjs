@@ -9,6 +9,8 @@ const assert = require('node:assert/strict');
 async function run() {
   const url = process.argv[2];
   if (!url) throw new Error('usage: demo-smoke.cjs <demo-url>');
+  const base = new URL(url).pathname.replace(/\/+$/, '');
+  const at = path => new RegExp('^' + base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + path + '$');
   const browser = await chromium.launch();
   const errors = [];
   const open = async () => {
@@ -25,7 +27,7 @@ async function run() {
     await manager.locator('#workspace').waitFor();
     await manager.locator('#nerv-view article').first().waitFor();
     assert.equal(await manager.locator('#nerv-view article').count(), 3, 'inbox should show 3 demo decisions');
-    assert.match(new URL(manager.url()).pathname, /^\/nerv\/inbox$/);
+    assert.match(new URL(manager.url()).pathname, at('/inbox'));
 
     await manager.getByText('(권장) 공개본 허브 게시 승인', {exact: true}).click();
     await manager.locator('#apply').click();
@@ -36,7 +38,7 @@ async function run() {
     await manager.locator('#nerv-view article').first().waitFor();
     await manager.locator('#nerv-view article', {hasText: 'CASE-11'}).getByText('상세 보기', {exact: true}).click();
     await manager.getByText('증거 확보', {exact: true}).waitFor();
-    assert.match(new URL(manager.url()).pathname, /^\/nerv\/cases\/CASE-11$/);
+    assert.match(new URL(manager.url()).pathname, at('/cases/CASE-11'));
 
     await manager.locator('#zone').selectOption('open');
     await manager.locator('nav a', {hasText: '공유 산출물 허브'}).click();

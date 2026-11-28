@@ -1,5 +1,7 @@
-# 운영 콘솔 정적 데모를 GitHub Pages에 배포합니다.
+# 운영 콘솔 정적 데모를 공개 저장소 sayaya1090/nerv-demo의 gh-pages 브랜치로 배포합니다.
+# (nerv는 비공개 저장소라 요금제상 Pages를 쓸 수 없어, 빌드 결과물만 별도 공개 저장소에 게시합니다.)
 # 데모는 가짜 API(clients/web/ui/demo/demo-mock.js)로만 동작하며 실제 NERV 서버·토큰과 연결되지 않습니다.
+# 필요한 시크릿: NERV_DEMO_DEPLOY_KEY — nerv-demo 저장소에 쓰기 권한으로 등록된 deploy key의 개인키.
 name: console-demo-pages
 
 on:
@@ -24,7 +26,8 @@ jobs:
       run:
         working-directory: clients/web/ui
     env:
-      DEMO_BASE: /${{ github.event.repository.name }}
+      DEMO_REPO: sayaya1090/nerv-demo
+      DEMO_BASE: /nerv-demo
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -53,19 +56,18 @@ jobs:
           for i in $(seq 1 30); do curl -fs "http://127.0.0.1:18571${DEMO_BASE}/" >/dev/null && break; sleep 1; done
           node demo/demo-smoke.cjs "http://127.0.0.1:18571${DEMO_BASE}/"
 
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: clients/web/ui/build/demo
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Publish to ${{ env.DEMO_REPO }} (gh-pages)
+        env:
+          DEPLOY_KEY: ${{ secrets.NERV_DEMO_DEPLOY_KEY }}
+        run: |
+          test -n "$DEPLOY_KEY" || { echo "::error::NERV_DEMO_DEPLOY_KEY secret is missing"; exit 1; }
+          keydir="$(mktemp -d)"
+          printf '%s\n' "$DEPLOY_KEY" > "$keydir/key" && chmod 600 "$keydir/key"
+          ssh-keyscan -t ed25519 github.com > "$keydir/known_hosts" 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i $keydir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$keydir/known_hosts"
+          cd build/demo
+          git init -q -b gh-pages
+          git -c user.name="nerv-demo-bot" -c user.email="nerv-demo-bot@users.noreply.github.com" add -A
+          git -c user.name="nerv-demo-bot" -c user.email="nerv-demo-bot@users.noreply.github.com" commit -q -m "Deploy console demo from ${GITHUB_REPOSITORY}@${GITHUB_SHA::7}"
+          git push -q --force "git@github.com:${DEMO_REPO}.git" gh-pages
+          rm -rf "$keydir" .git
