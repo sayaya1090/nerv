@@ -727,7 +727,7 @@
 
 ## 9. 웹 콘솔 BFF (`cmd/nerv-web`) REST · SSE 와이어 계약
 
-루프백 바인딩(`127.0.0.1:18180`) 기반 Go BFF(`internal/adapter/web`)와 GWT 멀티모듈(`nerv-bridge`) 사이의 HTTP/SSE 계약입니다. 모든 상태 변경 요청(`POST`/`PUT`/`DELETE`)은 `X-Nerv-Token` 헤더 검증과 동일 출처 `Origin` 검사를 통과해야 합니다.
+루프백 바인딩 강제(`127.0.0.1:18180`, 비루프백 바인딩 기본 거부) 및 `Host` 헤더 허용목록(DNS 리바인딩 차단) 기반 Go BFF(`internal/adapter/web`)와 GWT 멀티모듈(`nerv-bridge`) 사이의 HTTP/SSE 계약입니다. 기동 시 토큰은 평문 stdout 대신 `<state>/web-session.token`(`0600`)에만 기록되며, **모든 `/api/*` 요청(`GET` 조회 및 `/api/events` SSE 포함)**은 `X-Nerv-Token`(또는 `__nerv_session` 쿠키) 인증을 필수로 요구합니다 (`secure_token`은 전 구역·관리자 권한, `open_token`은 `open` 구역 읽기 전용으로 강제 격리).
 
 | HTTP 엔드포인트 | 구역 경계 및 응답 규약 |
 |---|---|

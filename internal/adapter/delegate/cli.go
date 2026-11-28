@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -169,18 +170,25 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	}
 	var stdinPayload []byte
 	if req.Zone == zone.Open {
-		stdinPayload, err = json.Marshal(req.ProjectedSpec)
+		projCopy := *req.ProjectedSpec
+		if strings.TrimSpace(req.RecallContext) != "" {
+			projCopy.RecallContext = req.RecallContext
+		}
+		stdinPayload, err = json.Marshal(projCopy)
 	} else {
-		stdinPayload, err = json.Marshal(req.Task)
+		type secureExecuteEnvelope struct {
+			pact.Task
+			RecallContext string `json:"recall_context,omitempty"`
+		}
+		stdinPayload, err = json.Marshal(secureExecuteEnvelope{
+			Task:          req.Task,
+			RecallContext: strings.TrimSpace(req.RecallContext),
+		})
 	}
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	payloadStr := string(stdinPayload)
-	if strings.TrimSpace(req.RecallContext) != "" {
-		payloadStr = payloadStr + "\n\n" + req.RecallContext
-	}
-	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, false, "", argv, payloadStr)
+	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, false, "", argv, string(stdinPayload))
 }
 
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.

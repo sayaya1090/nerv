@@ -168,7 +168,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 
 ## 5. Go BFF (`cmd/nerv-web`) 서빙 및 보안 규약
 
-1. **루프백 기본 바인딩 및 인증**: 기본 리슨 주소는 `127.0.0.1:18180`(또는 유닉스 도메인 소켓)이며, 상태 변경 요청(`POST`/`PUT`/`DELETE`)에는 기동 시 발급된 세션 토큰 검증과 `Origin` 검사를 강제해 로컬 웹페이지 경유 CSRF를 차단합니다.
+1. **루프백 강제 · 전 경로 토큰 인증 · DNS 리바인딩 방어**: 기본 리슨 주소는 `127.0.0.1:18180`이며 비루프백 주소는 명시적 플래그 없이는 기동을 거부합니다. 세션 토큰(`secure_token`, `open_token`)은 stdout 노출 없이 `<state>/web-session.token`(`0600`)에 저장됩니다. `GET`과 `/api/events` SSE를 포함한 **모든 `/api/*` 경로**에 토큰 인증과 `Host` 헤더 루프백 허용목록 검사를 강제하고, 상태 변경 요청에는 `Origin` 검사 및 필수 `snapshot_token` 검증을 적용합니다. 또한 `open` 구역 에이전트 샌드박스는 로컬호스트(`localhost:*`) 접속 자체가 커널에서 차단됩니다.
 2. **GWT 캐시 헤더 불변식**:
    - `index.html`, `*/<module>.nocache.js`, `/api/*`: `Cache-Control: no-store` (코드 재컴파일 시 브라우저가 구버전 부트스트랩 스크립트를 잡는 현상 차단)
    - `*/<md5>.cache.js`, `/vendor/*`, `/fonts/*`: `Cache-Control: public, max-age=31536000, immutable`

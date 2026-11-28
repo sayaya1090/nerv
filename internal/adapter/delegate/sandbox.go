@@ -485,15 +485,34 @@ func buildDarwinSeatbeltProfile(
 		fmt.Fprintf(&b, "(allow file-write* (subpath %q))\n", realWork)
 	}
 
-	// 4. Kernel-enforced Network Egress Confinement for ALL secure-zone runs!
+	// 4. Kernel-enforced Network Egress Confinement:
+	//    - secure zone: block ALL internet outbound except the authorized local proxy port (localhost:<port>).
+	//    - open zone: allow public internet research, but BLOCK connecting to host loopback services
+	//      (such as `127.0.0.1:18180` nerv-web BFF, local databases, or internal daemons)!
 	if spec.Zone == zone.Secure {
 		b.WriteString("(deny network-outbound)\n")
 		b.WriteString("(allow network-outbound (remote unix-socket))\n")
 		if port := extractLoopbackPort(spec.AllowedLocalURL); port != "" {
 			fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", port)
 		}
+	} else if spec.Zone == zone.Open {
+		b.WriteString("(deny network-outbound (remote ip \"localhost:*\"))\n")
+		if isLoopbackHost(spec.AllowedLocalURL) {
+			if port := extractLoopbackPort(spec.AllowedLocalURL); port != "" {
+				fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", port)
+			}
+		}
 	}
 	return b.String()
+}
+
+func isLoopbackHost(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	return h == "127.0.0.1" || h == "localhost" || h == "::1"
 }
 
 func isParentOrEqual(a, b string) bool {

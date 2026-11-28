@@ -133,6 +133,7 @@ type ProjectedTaskSpec struct {
 	ProjectedForZone zone.Zone      `json:"projected_for_zone"`
 	Decisions        []DecisionNode `json:"decisions"`
 	Task             Task           `json:"task"`
+	RecallContext    string         `json:"recall_context,omitempty"`
 }
 
 var (

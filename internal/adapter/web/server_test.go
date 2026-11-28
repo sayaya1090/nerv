@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,6 +21,14 @@ import (
 )
 
 func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
+	// 0. Loopback listen address validator rejects 0.0.0.0 and wildcard binds!
+	if web.IsLoopbackListenAddr("0.0.0.0:18180") || web.IsLoopbackListenAddr(":18180") {
+		t.Fatal("expected IsLoopbackListenAddr to reject wildcard/0.0.0.0 bind")
+	}
+	if !web.IsLoopbackListenAddr("127.0.0.1:18180") || !web.IsLoopbackListenAddr("[::1]:18180") {
+		t.Fatal("expected IsLoopbackListenAddr to accept 127.0.0.1 and [::1]")
+	}
+
 	ctx := context.Background()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
@@ -26,7 +36,6 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 	}
 	svc := app.NewService(st, declass.New())
 
-	// Seed a secure artifact, an open artifact, a seat, and a case with a pending decision.
 	if err := svc.Artifacts().Publish(ctx, port.ArtifactRecord{
 		ArtifactURI: "specs/secret-arch", OriginZone: zone.Secure, Title: "Internal Secret", Content: "top secret",
 	}); err != nil {
@@ -51,42 +60,78 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 	}
 
 	staticDir := t.TempDir()
-	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "tok-test-123456", StaticRoot: staticDir})
+	srv, err := web.NewServer(svc, st, web.Config{
+		SessionToken:  "tok-secure-manager-123",
+		OpenToken:     "tok-open-viewer-456",
+		StaticRoot:    staticDir,
+		MaxSSEClients: 1,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// 1. /api/open/hub MUST NOT leak secure artifacts!
-	reqOpenHub := httptest.NewRequest(http.MethodGet, "/api/open/hub", nil)
+	newLoopbackReq := func(method, target, body, tok string) *http.Request {
+		var r *http.Request
+		if body != "" {
+			r = httptest.NewRequest(method, "http://127.0.0.1:18180"+target, bytes.NewBufferString(body))
+		} else {
+			r = httptest.NewRequest(method, "http://127.0.0.1:18180"+target, nil)
+		}
+		if tok != "" {
+			r.Header.Set("X-Nerv-Token", tok)
+		}
+		return r
+	}
+
+	// 1. CRITICAL: Unauthenticated GET/SSE requests MUST be rejected with 401 Unauthorized!
+	for _, ep := range []string{"/api/secure/hub", "/api/inbox", "/api/cases", "/api/events?zone=secure&once=1"} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, newLoopbackReq(http.MethodGet, ep, "", ""))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 on unauthenticated %s, got %d (%s)", ep, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 2. DNS Rebinding Defense: non-loopback Host header MUST be rejected with 403 Forbidden even with valid token!
+	rebindReq := httptest.NewRequest(http.MethodGet, "http://evil-rebind.attacker.com:18180/api/secure/hub", nil)
+	rebindReq.Header.Set("X-Nerv-Token", srv.Token())
+	rebindRec := httptest.NewRecorder()
+	srv.ServeHTTP(rebindRec, rebindReq)
+	if rebindRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden on DNS rebinding Host header, got %d", rebindRec.Code)
+	}
+
+	// 3. OpenToken confinement: OpenToken can read /api/open/hub, but gets 403 on /api/secure/hub, /api/inbox, and ?zone=secure!
 	recOpenHub := httptest.NewRecorder()
-	srv.ServeHTTP(recOpenHub, reqOpenHub)
-	if recOpenHub.Code != http.StatusOK || strings.Contains(recOpenHub.Body.String(), "secret-arch") {
-		t.Fatalf("/api/open/hub leaked secure artifact or failed: code=%d body=%s", recOpenHub.Code, recOpenHub.Body.String())
+	srv.ServeHTTP(recOpenHub, newLoopbackReq(http.MethodGet, "/api/open/hub", "", srv.OpenToken()))
+	if recOpenHub.Code != http.StatusOK || strings.Contains(recOpenHub.Body.String(), "secret-arch") || !strings.Contains(recOpenHub.Body.String(), "public-survey") {
+		t.Fatalf("/api/open/hub failed or leaked secure artifact: code=%d body=%s", recOpenHub.Code, recOpenHub.Body.String())
 	}
-	if !strings.Contains(recOpenHub.Body.String(), "public-survey") {
-		t.Fatalf("expected /api/open/hub to include open artifact, got %s", recOpenHub.Body.String())
-	}
-
-	// 2. CSRF & SessionToken enforcement on POST /api/decisions/resolve.
-	noTokReq := httptest.NewRequest(http.MethodPost, "/api/decisions/resolve", bytes.NewBufferString(`{}`))
-	noTokRec := httptest.NewRecorder()
-	srv.ServeHTTP(noTokRec, noTokReq)
-	if noTokRec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 without X-Nerv-Token, got %d", noTokRec.Code)
+	for _, forbiddenEP := range []string{"/api/secure/hub", "/api/inbox", "/api/cases?zone=secure", "/api/events?zone=secure&once=1"} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, newLoopbackReq(http.MethodGet, forbiddenEP, "", srv.OpenToken()))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 when OpenToken accesses %s, got %d", forbiddenEP, rec.Code)
+		}
 	}
 
-	evilOriginReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18180/api/decisions/resolve", bytes.NewBufferString(`{}`))
+	// 4. CSRF, mandatory snapshot_token (400 when omitted!), stale snapshot_token (409), and valid resolve (200).
+	evilOriginReq := newLoopbackReq(http.MethodPost, "/api/decisions/resolve", `{}`, srv.Token())
 	evilOriginReq.Header.Set("Origin", "https://evil.example.com")
-	evilOriginReq.Header.Set("X-Nerv-Token", srv.Token())
 	evilOriginRec := httptest.NewRecorder()
 	srv.ServeHTTP(evilOriginRec, evilOriginReq)
 	if evilOriginRec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 on cross-origin POST, got %d", evilOriginRec.Code)
 	}
 
-	// 3. Stale snapshot_token returns 409 Conflict; valid snapshot_token resolves 200 OK!
+	missingSnapRec := httptest.NewRecorder()
+	srv.ServeHTTP(missingSnapRec, newLoopbackReq(http.MethodPost, "/api/decisions/resolve", `{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public"}`, srv.Token()))
+	if missingSnapRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request when snapshot_token is omitted, got %d", missingSnapRec.Code)
+	}
+
 	inboxRec := httptest.NewRecorder()
-	srv.ServeHTTP(inboxRec, httptest.NewRequest(http.MethodGet, "/api/inbox", nil))
+	srv.ServeHTTP(inboxRec, newLoopbackReq(http.MethodGet, "/api/inbox", "", srv.Token()))
 	var inboxResp struct {
 		SnapshotToken string `json:"snapshot_token"`
 	}
@@ -94,37 +139,40 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 		t.Fatalf("expected snapshot_token from /api/inbox, got %s err=%v", inboxRec.Body.String(), err)
 	}
 
-	staleBody := `{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public","snapshot_token":"dead00"}`
-	staleReq := httptest.NewRequest(http.MethodPost, "/api/decisions/resolve", bytes.NewBufferString(staleBody))
-	staleReq.Header.Set("X-Nerv-Token", srv.Token())
 	staleRec := httptest.NewRecorder()
-	srv.ServeHTTP(staleRec, staleReq)
+	srv.ServeHTTP(staleRec, newLoopbackReq(http.MethodPost, "/api/decisions/resolve",
+		`{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public","snapshot_token":"dead00"}`, srv.Token()))
 	if staleRec.Code != http.StatusConflict {
 		t.Fatalf("expected 409 Conflict on stale snapshot_token, got %d", staleRec.Code)
 	}
 
-	validBody := `{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public","snapshot_token":"` + inboxResp.SnapshotToken + `"}`
-	validReq := httptest.NewRequest(http.MethodPost, "/api/decisions/resolve", bytes.NewBufferString(validBody))
-	validReq.Header.Set("X-Nerv-Token", srv.Token())
 	validRec := httptest.NewRecorder()
-	srv.ServeHTTP(validRec, validReq)
+	srv.ServeHTTP(validRec, newLoopbackReq(http.MethodPost, "/api/decisions/resolve",
+		`{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public","snapshot_token":"`+inboxResp.SnapshotToken+`"}`, srv.Token()))
 	if validRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK on valid snapshot_token resolve, got %d (%s)", validRec.Code, validRec.Body.String())
 	}
 
-	// 4. SSE stream (`/api/events?zone=open&once=1`) emits only open-zone events with Cache-Control: no-store.
-	sseReq := httptest.NewRequest(http.MethodGet, "/api/events?zone=open&once=1", nil)
+	// 5. SSE stream (`/api/events?zone=open&once=1`) with OpenToken + MaxSSEClients cap (429)!
 	sseRec := httptest.NewRecorder()
-	srv.ServeHTTP(sseRec, sseReq)
-	if sseRec.Header().Get("Cache-Control") != "no-store" || strings.Contains(sseRec.Body.String(), "secret-arch") {
-		t.Fatalf("SSE open stream leaked secure event or missed no-store: hdr=%v body=%s", sseRec.Header(), sseRec.Body.String())
-	}
-	if !strings.Contains(sseRec.Body.String(), "event: ledger") {
-		t.Fatalf("expected SSE ledger event frame, got %s", sseRec.Body.String())
+	srv.ServeHTTP(sseRec, newLoopbackReq(http.MethodGet, "/api/events?zone=open&once=1", "", srv.OpenToken()))
+	if sseRec.Header().Get("Cache-Control") != "no-store" || strings.Contains(sseRec.Body.String(), "secret-arch") || !strings.Contains(sseRec.Body.String(), "event: ledger") {
+		t.Fatalf("SSE open stream unexpected response: hdr=%v body=%s", sseRec.Header(), sseRec.Body.String())
 	}
 
-	// 5. GWT cache-control & Clean URL fallback invariants (WEB_UI.md §5.2 & §5.3).
-	cleanHTMLReq := httptest.NewRequest(http.MethodGet, "/cases/CASE-90", nil)
+	// 6. Symlink inside staticRoot pointing outside staticRoot MUST NOT be served!
+	outsideFile := filepath.Join(t.TempDir(), "outside-secret.txt")
+	_ = os.WriteFile(outsideFile, []byte("SECRET"), 0o600)
+	if symErr := os.Symlink(outsideFile, filepath.Join(staticDir, "leak.txt")); symErr == nil {
+		symRec := httptest.NewRecorder()
+		srv.ServeHTTP(symRec, newLoopbackReq(http.MethodGet, "/leak.txt", "", ""))
+		if symRec.Code == http.StatusOK || strings.Contains(symRec.Body.String(), "SECRET") {
+			t.Fatalf("static server followed symlink outside StaticRoot! code=%d body=%s", symRec.Code, symRec.Body.String())
+		}
+	}
+
+	// 7. GWT Clean URL fallback & /api/* 404 JSON separation.
+	cleanHTMLReq := newLoopbackReq(http.MethodGet, "/cases/CASE-90", "", "")
 	cleanHTMLReq.Header.Set("Accept", "text/html,application/xhtml+xml")
 	cleanHTMLRec := httptest.NewRecorder()
 	srv.ServeHTTP(cleanHTMLRec, cleanHTMLReq)
@@ -132,7 +180,7 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 		t.Fatalf("expected Clean URL HTML fallback with no-store, got %d hdr=%v", cleanHTMLRec.Code, cleanHTMLRec.Header())
 	}
 
-	apiMissReq := httptest.NewRequest(http.MethodGet, "/api/nonexistent", nil)
+	apiMissReq := newLoopbackReq(http.MethodGet, "/api/nonexistent", "", srv.Token())
 	apiMissReq.Header.Set("Accept", "text/html")
 	apiMissRec := httptest.NewRecorder()
 	srv.ServeHTTP(apiMissRec, apiMissReq)

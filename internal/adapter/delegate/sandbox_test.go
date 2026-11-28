@@ -122,9 +122,25 @@ func TestModelFlagsDefaultSandboxReadDenyAndEgressProxy(t *testing.T) {
 		}
 
 		// Notice DeniedReadPaths is NOT set: RepoRoot & StateRoot auto-confinement does the work!
+		// ALSO verify open-zone Seatbelt blocks connecting to host loopback services (e.g. nerv-web on 127.0.0.1)!
+		localBFF := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("LOCAL_BFF_SECRET"))
+		}))
+		defer localBFF.Close()
+
+		loopbackBlockedScript := filepath.Join(binDir, "open-loopback-check.sh")
+		lbBody := "#!/bin/sh\n" +
+			"if /usr/bin/curl -s --max-time 1 \"" + localBFF.URL + "\" 2>/dev/null | grep -q LOCAL_BFF_SECRET; then echo LEAKED_LOOPBACK; exit 1; fi\n" +
+			"if cat \"" + repoSecret + "\" >/dev/null 2>&1; then echo LEAKED_REPO; exit 1; fi\n" +
+			"if cat \"" + secLedgerFile + "\" >/dev/null 2>&1; then echo LEAKED_LEDGER; exit 1; fi\n" +
+			"echo '{\"passed\":true,\"summary\":\"AUTO_DENY_OK\",\"citations\":[\"https://example.com/a\"]}'\n"
+		if err := os.WriteFile(loopbackBlockedScript, []byte(lbBody), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
 		openDel := delegate.NewCLIDelegate(delegate.Config{
 			Harness:        "agy",
-			BinaryOverride: probeScript,
+			BinaryOverride: loopbackBlockedScript,
 			Zone:           zone.Open,
 			RepoRoot:       fakeRepo,
 			StateRoot:      fakeState,
@@ -153,6 +169,8 @@ func TestModelFlagsDefaultSandboxReadDenyAndEgressProxy(t *testing.T) {
 
 		execProbe := filepath.Join(binDir, "exec-tmp-isolation.sh")
 		execScript := "#!/bin/sh\n" +
+			"STDIN_PAYLOAD=$(cat)\n" +
+			"echo \"$STDIN_PAYLOAD\" | /usr/bin/python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); assert d.get(\"recall_context\")==\"PINNED_RULE\"' || exit 1\n" +
 			"if echo '{\"strict\":false}' > \"" + protectedSchema + "\" 2>/dev/null; then echo TAMPERED_SCHEMA; exit 1; fi\n" +
 			"if cat \"" + protectedSchema + "\" >/dev/null 2>&1; then echo READ_SCHEMA; exit 1; fi\n" +
 			"if echo bad > /private/tmp/nerv-shared-escape-$$.txt 2>/dev/null; then rm -f /private/tmp/nerv-shared-escape-$$.txt; echo WROTE_SHARED_TMP; exit 1; fi\n" +
@@ -169,10 +187,11 @@ func TestModelFlagsDefaultSandboxReadDenyAndEgressProxy(t *testing.T) {
 			StateRoot:      fakeState,
 		})
 		execOut, err := secDel.Execute(context.Background(), port.ExecuteRequest{
-			RunID:    "exec-tmp-check",
-			CellPath: t.TempDir(),
-			Zone:     zone.Secure,
-			Task:     pact.Task{TaskID: "t1", Budget: pact.Budget{MaxMinutes: 2}},
+			RunID:         "exec-tmp-check",
+			CellPath:      t.TempDir(),
+			Zone:          zone.Secure,
+			RecallContext: "PINNED_RULE",
+			Task:          pact.Task{TaskID: "t1", Budget: pact.Budget{MaxMinutes: 2}},
 		})
 		if err != nil || !strings.Contains(execOut.Text, "ISOLATED_TMP_OK") {
 			t.Fatalf("expected Execute to protect shared schema/tmp while allowing private $TMPDIR, got out=%+v err=%v", execOut, err)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -147,6 +148,14 @@ func TestCheckpointResumeParallelWavesAndVerifierAutoRotation(t *testing.T) {
 	}
 	if t1Runs.Load() != 1 {
 		t.Fatalf("expected t1_orders to have run once, got %d", t1Runs.Load())
+	}
+
+	// Run aggressive `git gc --prune=now` on ordersRepo between runs to prove `refs/nerv/checkpoints/*`
+	// keeps t1_orders's HeadSHA reachable even after WorkCell cleanup and garbage collection!
+	gcCmd := exec.Command("git", "gc", "--prune=now")
+	gcCmd.Dir = ordersRepo
+	if out, gcErr := gcCmd.CombinedOutput(); gcErr != nil {
+		t.Fatalf("git gc --prune=now failed: %v (%s)", gcErr, string(out))
 	}
 
 	// Failover payments-api onto "claude" (which collides with DefaultVerifier="claude"!).

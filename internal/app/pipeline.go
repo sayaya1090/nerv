@@ -468,6 +468,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 	untaintedOutputs := make(map[string]string)
 	verifierRotations := make(map[string]string)
 	citedBySeat := make(map[string][]string)
+	verifiedNotesByTask := make(map[string]string)
 	var resumedTasks []string
 	var cleanupCells []port.Cell
 	var secureWorkCells []port.Cell
@@ -482,17 +483,18 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 	}()
 
 	type waveTaskOutcome struct {
-		task        pact.Task
-		resumed     bool
-		rotatedVer  string
-		citedIDs    []string
-		minutesUsed int
-		workCell    *port.Cell
-		cleanupCell *port.Cell
-		localBlobs  map[string][]byte
-		localProv   map[string][]string
-		untainted   map[string]string
-		publishes   []port.ArtifactRecord
+		task         pact.Task
+		resumed      bool
+		rotatedVer   string
+		citedIDs     []string
+		verifiedNote string
+		minutesUsed  int
+		workCell     *port.Cell
+		cleanupCell  *port.Cell
+		localBlobs   map[string][]byte
+		localProv    map[string][]string
+		untainted    map[string]string
+		publishes    []port.ArtifactRecord
 	}
 
 	runSingleTask := func(runCtx context.Context, task pact.Task) (waveTaskOutcome, error) {
@@ -798,14 +800,19 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				untaintedVia = zone.UntaintStrictExtractPrefix + receiptID
 			}
 
+			verSummary := ""
+			if verOut.Verdict != nil && strings.TrimSpace(verOut.Verdict.Summary) != "" {
+				verSummary = strings.TrimSpace(verOut.Verdict.Summary)
+			}
 			out := waveTaskOutcome{
-				task:        task,
-				rotatedVer:  rotatedVerifier,
-				citedIDs:    citedIDs,
-				minutesUsed: int((runOut.DurationMS + 59999) / 60000),
-				localBlobs:  make(map[string][]byte),
-				localProv:   make(map[string][]string),
-				untainted:   make(map[string]string),
+				task:         task,
+				rotatedVer:   rotatedVerifier,
+				citedIDs:     citedIDs,
+				verifiedNote: fmt.Sprintf("gates=[%s] verdict=%s (%s)", strings.Join(passedNames, ","), verSummary, task.Handoff.AnswerAs),
+				minutesUsed:  int((runOut.DurationMS + 59999) / 60000),
+				localBlobs:   make(map[string][]byte),
+				localProv:    make(map[string][]string),
+				untainted:    make(map[string]string),
 			}
 
 			if allRunnersPassed && verifierPassed {
@@ -1016,6 +1023,9 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			if len(out.citedIDs) > 0 {
 				citedBySeat[out.task.Seat] = append(citedBySeat[out.task.Seat], out.citedIDs...)
 			}
+			if out.verifiedNote != "" {
+				verifiedNotesByTask[out.task.TaskID] = out.verifiedNote
+			}
 			cumulativeMinutes += out.minutesUsed
 			for k, v := range out.localBlobs {
 				localScratchBlobs[k] = v
@@ -1199,7 +1209,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		ledger.Event{Type: ledger.CaseClosed, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: closeData},
 	)
 	if err == nil {
-		s.recordPostCaseLearning(ctx, p, order, taskByID, seats, citedBySeat)
+		err = s.recordPostCaseLearning(ctx, p, order, taskByID, seats, citedBySeat, verifiedNotesByTask)
 	}
 	if len(verifierRotations) == 0 {
 		verifierRotations = nil

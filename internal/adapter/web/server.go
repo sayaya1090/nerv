@@ -5,13 +5,17 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/app"
@@ -21,11 +25,16 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+const sessionCookieName = "__nerv_session"
+
 // Config parameterizes the Go BFF + SSE server (`cmd/nerv-web`, docs/WEB_UI.md §5).
 type Config struct {
-	SessionToken  string
-	StaticRoot    string // optional compiled GWT assets directory
+	SessionToken  string   // manager token granting both secure & open zone access
+	OpenToken     string   // optional restricted viewer token confined strictly to open zone
+	AllowedHosts  []string // optional extra Host headers beyond 127.0.0.1 / localhost / [::1]
+	StaticRoot    string   // optional compiled GWT assets directory
 	SSEPollPeriod time.Duration
+	MaxSSEClients int
 }
 
 // MenuEntry represents a server-driven navigation rail destination (`GET /api/menus`).
@@ -36,60 +45,145 @@ type MenuEntry struct {
 	Badge int    `json:"badge,omitempty"`
 }
 
+type authPrivilege int
+
+const (
+	privUnauthenticated authPrivilege = iota
+	privOpenOnly
+	privSecureManager
+)
+
 // Server serves NERV's zone-aware REST API, single-stream SSE (`/api/events`), and GWT static assets
-// enforcing session-token authentication, Origin CSRF checks, and GWT cache-control invariants.
+// enforcing Host-header DNS-rebinding checks, mandatory token auth across ALL `/api/*` routes (including GET & SSE),
+// zone-bound token privileges, mandatory snapshot tokens, symlink-safe static serving, and bounded SSE fanout.
 type Server struct {
-	svc        *app.Service
-	store      port.LedgerStore
-	token      string
-	staticRoot string
-	pollPeriod time.Duration
-	mux        *http.ServeMux
+	svc           *app.Service
+	store         port.LedgerStore
+	secureToken   string
+	openToken     string
+	allowedHosts  map[string]bool
+	staticRoot    string
+	pollPeriod    time.Duration
+	maxSSEClients int32
+	activeSSE     atomic.Int32
+
+	subMu       sync.Mutex
+	subscribers map[chan struct{}]struct{}
+
+	mux *http.ServeMux
 }
 
 // NewServer constructs a hardened NERV Web BFF handler around svc and store.
 func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, error) {
-	tok := strings.TrimSpace(cfg.SessionToken)
-	if tok == "" {
-		raw := make([]byte, 32)
-		if _, err := rand.Read(raw); err != nil {
+	secTok := strings.TrimSpace(cfg.SessionToken)
+	if secTok == "" {
+		var err error
+		secTok, err = randomHexToken()
+		if err != nil {
 			return nil, err
 		}
-		tok = hex.EncodeToString(raw)
 	}
+	opTok := strings.TrimSpace(cfg.OpenToken)
+	if opTok == "" {
+		var err error
+		opTok, err = randomHexToken()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if secTok == opTok {
+		return nil, errors.New("secure session token and open token must be distinct")
+	}
+
+	hosts := map[string]bool{
+		"127.0.0.1": true,
+		"localhost": true,
+		"::1":       true,
+	}
+	for _, h := range cfg.AllowedHosts {
+		clean := normalizeHostOnly(h)
+		if clean != "" {
+			hosts[clean] = true
+		}
+	}
+
 	poll := cfg.SSEPollPeriod
 	if poll <= 0 {
-		poll = 150 * time.Millisecond
+		poll = 1 * time.Second
 	}
+	maxSSE := cfg.MaxSSEClients
+	if maxSSE <= 0 {
+		maxSSE = 16
+	}
+
 	s := &Server{
-		svc:        svc,
-		store:      store,
-		token:      tok,
-		staticRoot: strings.TrimSpace(cfg.StaticRoot),
-		pollPeriod: poll,
-		mux:        http.NewServeMux(),
+		svc:           svc,
+		store:         store,
+		secureToken:   secTok,
+		openToken:     opTok,
+		allowedHosts:  hosts,
+		staticRoot:    strings.TrimSpace(cfg.StaticRoot),
+		pollPeriod:    poll,
+		maxSSEClients: int32(maxSSE),
+		subscribers:   make(map[chan struct{}]struct{}),
+		mux:           http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s, nil
 }
 
-// Token returns the active session token required on mutating requests (`X-Nerv-Token`).
+// Token returns the manager (`secure` + `open`) session token.
 func (s *Server) Token() string {
-	return s.token
+	return s.secureToken
+}
+
+// OpenToken returns the restricted `open`-only viewer token.
+func (s *Server) OpenToken() string {
+	return s.openToken
+}
+
+// IsLoopbackListenAddr verifies that addr binds strictly to a loopback interface (`127.0.0.1`, `::1`, or `localhost`).
+func IsLoopbackListenAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil || host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if isMutatingMethod(r.Method) {
-		if !s.checkOrigin(r) {
-			writeJSONError(w, http.StatusForbidden, "cross-origin state mutation blocked")
-			return
-		}
-		if !s.checkToken(r) {
+
+	// 1. DNS Rebinding Defense: enforce strict Host header allowlist on EVERY request!
+	if !s.isAllowedHost(r.Host) {
+		writeJSONError(w, http.StatusForbidden, "forbidden Host header (DNS rebinding guard)")
+		return
+	}
+
+	// 2. Authenticate ALL `/api/*` requests (including GET and SSE!), never serving unauthenticated data!
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		priv := s.authenticate(r)
+		if priv == privUnauthenticated {
 			writeJSONError(w, http.StatusUnauthorized, "missing or invalid session token")
 			return
 		}
+		if isMutatingMethod(r.Method) {
+			if !s.checkOrigin(r) {
+				writeJSONError(w, http.StatusForbidden, "cross-origin state mutation blocked")
+				return
+			}
+			// Open-only viewer tokens cannot perform manager state mutations!
+			if priv != privSecureManager {
+				writeJSONError(w, http.StatusForbidden, "mutation requires secure manager session token")
+				return
+			}
+		}
 	}
+
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -109,7 +203,7 @@ func (s *Server) registerRoutes() {
 }
 
 func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
-	z, ok := parseZoneParam(w, r)
+	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
 		return
 	}
@@ -138,7 +232,11 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
-	z, ok := parseZoneParam(w, r)
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "manager decision inbox requires secure manager privilege")
+		return
+	}
+	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
 		return
 	}
@@ -168,30 +266,33 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	if strings.TrimSpace(req.SnapshotToken) != "" {
-		_, currentInbox, err := s.svc.OrderedInbox(r.Context())
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		currSnap := app.InboxSnapshotToken(currentInbox)
-		if req.SnapshotToken != currSnap {
-			writeNoStoreJSON(w, http.StatusConflict, map[string]any{
-				"error":          "inbox queue shifted since snapshot; refresh before resolving",
-				"snapshot_token": currSnap,
-			})
-			return
-		}
+	if strings.TrimSpace(req.SnapshotToken) == "" {
+		writeJSONError(w, http.StatusBadRequest, "snapshot_token is required to prevent TOCTOU queue shifts")
+		return
+	}
+	_, currentInbox, err := s.svc.OrderedInbox(r.Context())
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	currSnap := app.InboxSnapshotToken(currentInbox)
+	if req.SnapshotToken != currSnap {
+		writeNoStoreJSON(w, http.StatusConflict, map[string]any{
+			"error":          "inbox queue shifted since snapshot; refresh before resolving",
+			"snapshot_token": currSnap,
+		})
+		return
 	}
 	if err := s.svc.ResolveDecision(r.Context(), req.CaseID, req.DecisionID, req.Option); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.broadcastSSE()
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"resolved": true, "decision_id": req.DecisionID})
 }
 
 func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
-	z, ok := parseZoneParam(w, r)
+	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
 		return
 	}
@@ -215,6 +316,10 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSecureHub(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "secure hub requires secure manager privilege")
+		return
+	}
 	s.serveHubForZone(w, r, zone.Secure)
 }
 
@@ -247,7 +352,7 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 }
 
 func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
-	z, ok := parseZoneParam(w, r)
+	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
 		return
 	}
@@ -260,7 +365,7 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePruneDossier(w http.ResponseWriter, r *http.Request) {
-	z, ok := parseZoneParam(w, r)
+	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
 		return
 	}
@@ -291,11 +396,12 @@ func (s *Server) handlePruneDossier(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.broadcastSSE()
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"pruned": true, "seat_id": seatID, "removed_id": entryID})
 }
 
 func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
-	z, ok := parseZoneParam(w, r)
+	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
 		return
 	}
@@ -305,10 +411,6 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	issues, _ := s.svc.ListIssues(r.Context(), z)
-	issueMap := make(map[string]delivery.Issue, len(issues))
-	for _, iss := range issues {
-		issueMap[iss.IssueID] = iss
-	}
 	var resolved map[string]delivery.VerifiedDecision
 	if z == zone.Secure {
 		resolved, _ = s.svc.AllResolvedDecisions(r.Context())
@@ -319,13 +421,13 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]releaseView, 0, len(rels))
 	for _, rel := range rels {
-		out = append(out, releaseView{Release: rel, Readiness: rel.CheckReadiness(issueMap, resolved)})
+		out = append(out, releaseView{Release: rel, Readiness: rel.CheckReadiness(issues, resolved)})
 	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "releases": out})
 }
 
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
-	z, ok := parseZoneParam(w, r)
+	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
 		return
 	}
@@ -337,12 +439,20 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "agents": fleet})
 }
 
-// handleSSE owns the single per-tab `/api/events` stream (WEB_UI.md §3.3), delivering zone-isolated ledger deltas.
+// handleSSE owns the single per-tab `/api/events` stream (WEB_UI.md §3.3), enforcing connection bounds
+// and zone-bound token authorization.
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
-	z, ok := parseZoneParam(w, r)
+	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
 		return
 	}
+	if s.activeSSE.Add(1) > s.maxSSEClients {
+		s.activeSSE.Add(-1)
+		writeJSONError(w, http.StatusTooManyRequests, "maximum concurrent SSE connections exceeded")
+		return
+	}
+	defer s.activeSSE.Add(-1)
+
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeJSONError(w, http.StatusInternalServerError, "streaming unsupported")
@@ -386,16 +496,41 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	wakeCh := make(chan struct{}, 1)
+	s.subMu.Lock()
+	s.subscribers[wakeCh] = struct{}{}
+	s.subMu.Unlock()
+	defer func() {
+		s.subMu.Lock()
+		delete(s.subscribers, wakeCh)
+		s.subMu.Unlock()
+	}()
+
 	ticker := time.NewTicker(s.pollPeriod)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-wakeCh:
+			if err := sendDelta(); err != nil {
+				return
+			}
 		case <-ticker.C:
 			if err := sendDelta(); err != nil {
 				return
 			}
+		}
+	}
+}
+
+func (s *Server) broadcastSSE() {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	for ch := range s.subscribers {
+		select {
+		case ch <- struct{}{}:
+		default:
 		}
 	}
 }
@@ -413,9 +548,8 @@ func (s *Server) handleAssetsOrCleanURL(w http.ResponseWriter, r *http.Request) 
 			cleanRel = "index.html"
 		}
 		if !strings.Contains(cleanRel, "..") {
-			candidate := filepath.Join(s.staticRoot, cleanRel)
-			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-				http.ServeFile(w, r, candidate)
+			if realFile, ok := resolveSafeStaticFile(s.staticRoot, cleanRel); ok {
+				http.ServeFile(w, r, realFile)
 				return
 			}
 		}
@@ -433,13 +567,36 @@ func (s *Server) handleAssetsOrCleanURL(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if s.staticRoot != "" {
-		idx := filepath.Join(s.staticRoot, "index.html")
-		if _, err := os.Stat(idx); err == nil {
-			http.ServeFile(w, r, idx)
+		if realIdx, ok := resolveSafeStaticFile(s.staticRoot, "index.html"); ok {
+			http.ServeFile(w, r, realIdx)
 			return
 		}
 	}
 	_, _ = w.Write([]byte(defaultShellHTML))
+}
+
+// resolveSafeStaticFile resolves symlinks on BOTH staticRoot and relPath and rejects any symlink or
+// path that escapes outside realStaticRoot!
+func resolveSafeStaticFile(staticRoot, relPath string) (string, bool) {
+	realRoot, err := filepath.EvalSymlinks(staticRoot)
+	if err != nil {
+		return "", false
+	}
+	realRoot = filepath.Clean(realRoot)
+	candidate := filepath.Join(realRoot, relPath)
+	lstat, err := os.Lstat(candidate)
+	if err != nil || lstat.IsDir() || lstat.Mode()&os.ModeSymlink != 0 {
+		return "", false
+	}
+	realCand, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", false
+	}
+	realCand = filepath.Clean(realCand)
+	if !strings.HasPrefix(realCand, realRoot+string(filepath.Separator)) {
+		return "", false
+	}
+	return realCand, true
 }
 
 func setAssetCacheHeaders(w http.ResponseWriter, urlPath string) {
@@ -451,17 +608,65 @@ func setAssetCacheHeaders(w http.ResponseWriter, urlPath string) {
 	}
 }
 
-func (s *Server) checkToken(r *http.Request) bool {
-	got := strings.TrimSpace(r.Header.Get("X-Nerv-Token"))
-	if got == "" {
+func (s *Server) authenticate(r *http.Request) authPrivilege {
+	cand := strings.TrimSpace(r.Header.Get("X-Nerv-Token"))
+	if cand == "" {
 		if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-			got = strings.TrimSpace(bearer)
+			cand = strings.TrimSpace(bearer)
 		}
 	}
-	if len(got) != len(s.token) {
-		return false
+	if cand == "" {
+		if c, err := r.Cookie(sessionCookieName); err == nil {
+			cand = strings.TrimSpace(c.Value)
+		}
 	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
+	if cand == "" {
+		return privUnauthenticated
+	}
+	if len(cand) == len(s.secureToken) && subtle.ConstantTimeCompare([]byte(cand), []byte(s.secureToken)) == 1 {
+		return privSecureManager
+	}
+	if len(cand) == len(s.openToken) && subtle.ConstantTimeCompare([]byte(cand), []byte(s.openToken)) == 1 {
+		return privOpenOnly
+	}
+	return privUnauthenticated
+}
+
+func (s *Server) authorizeZoneParam(w http.ResponseWriter, r *http.Request) (zone.Zone, bool) {
+	priv := s.authenticate(r)
+	raw := strings.TrimSpace(r.URL.Query().Get("zone"))
+	if raw == "" {
+		if priv == privOpenOnly {
+			return zone.Open, true
+		}
+		return zone.Secure, true
+	}
+	z := zone.Zone(raw)
+	if !z.Valid() {
+		writeJSONError(w, http.StatusBadRequest, "invalid zone parameter")
+		return "", false
+	}
+	if priv == privOpenOnly && z != zone.Open {
+		writeJSONError(w, http.StatusForbidden, "open-scoped token cannot read secure zone")
+		return "", false
+	}
+	return z, true
+}
+
+func (s *Server) isAllowedHost(hostHeader string) bool {
+	h := normalizeHostOnly(hostHeader)
+	return h != "" && s.allowedHosts[h]
+}
+
+func normalizeHostOnly(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if h, _, err := net.SplitHostPort(trimmed); err == nil {
+		return strings.ToLower(strings.Trim(h, "[]"))
+	}
+	return strings.ToLower(strings.Trim(trimmed, "[]"))
 }
 
 func (s *Server) checkOrigin(r *http.Request) bool {
@@ -480,17 +685,12 @@ func isMutatingMethod(m string) bool {
 	return m == http.MethodPost || m == http.MethodPut || m == http.MethodDelete || m == http.MethodPatch
 }
 
-func parseZoneParam(w http.ResponseWriter, r *http.Request) (zone.Zone, bool) {
-	raw := strings.TrimSpace(r.URL.Query().Get("zone"))
-	if raw == "" {
-		return zone.Secure, true
+func randomHexToken() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
 	}
-	z := zone.Zone(raw)
-	if !z.Valid() {
-		writeJSONError(w, http.StatusBadRequest, "invalid zone parameter")
-		return "", false
-	}
-	return z, true
+	return hex.EncodeToString(raw), nil
 }
 
 func writeNoStoreJSON(w http.ResponseWriter, code int, body any) {
