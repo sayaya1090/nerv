@@ -220,14 +220,15 @@ func (rs ReleaseState) CanRollback() bool {
 	return rs == ReleaseReleased
 }
 
-// VerifiedDecision carries the authenticated Kind, target entity RefID, CaseID, SelectedOption,
+// VerifiedDecision carries the authenticated Kind, target entity RefID, pinned TargetSHA, CaseID, SelectedOption,
 // and single-use consumption state of a resolved DecisionItem so approvals can never be replayed
-// across different Releases, Milestones, or DecisionKinds!
+// across different Releases, CandidateSHAs, Milestones, or DecisionKinds!
 type VerifiedDecision struct {
 	DecisionID       string `json:"decision_id"`
 	CaseID           string `json:"case_id"`
 	Kind             string `json:"kind"`
 	RefID            string `json:"ref_id"`
+	TargetSHA        string `json:"target_sha,omitempty"`
 	SelectedOption   string `json:"selected_option"`
 	ConsumedByEntity string `json:"consumed_by_entity,omitempty"`
 }
@@ -255,7 +256,11 @@ type ReadinessReport struct {
 	Blockers         []string `json:"blockers"`
 }
 
-var ErrReleaseNotReady = errors.New("release readiness gate blocked deployment")
+var (
+	ErrReleaseNotReady         = errors.New("release readiness gate blocked deployment")
+	ErrCandidateSHARequired    = errors.New("production deploy requires non-empty candidate_sha")
+	ErrDeployCandidateMismatch = errors.New("candidate_sha does not match approved deploy decision target")
+)
 
 // ValidateRelease checks structural and typed-environment invariants of a Release plan.
 func ValidateRelease(r Release) error {
@@ -321,6 +326,7 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 		}
 	}
 	if r.Deployment.Environment == EnvProduction {
+		candSHA := strings.TrimSpace(r.Deployment.CandidateSHA)
 		decID := r.Deployment.DeployDecisionID
 		vd, ok := resolvedDecisions[decID]
 		validDeploy := ok &&
@@ -328,9 +334,23 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 			vd.RefID == r.ReleaseID &&
 			(r.Deployment.DeployCaseID == "" || vd.CaseID == r.Deployment.DeployCaseID) &&
 			vd.SelectedOption == "approve_deploy" &&
+			candSHA != "" &&
+			strings.TrimSpace(vd.TargetSHA) != "" &&
+			strings.TrimSpace(vd.TargetSHA) == candSHA &&
 			(vd.ConsumedByEntity == "" || (vd.ConsumedByEntity == r.ReleaseID && r.State == ReleaseReleased))
 		if !validDeploy {
-			rep.Blockers = append(rep.Blockers, "관리자 운영 배포 결정(deploy_approve → approve_deploy, 대상 Release 일치 및 미사용) 미승인")
+			switch {
+			case candSHA == "":
+				rep.Blockers = append(rep.Blockers, "관리자 운영 배포 결정 미승인 및 배포 후보 커밋(candidate_sha) 미지정")
+			case ok && vd.Kind == "deploy_approve" && vd.RefID == r.ReleaseID && vd.SelectedOption == "approve_deploy" &&
+				strings.TrimSpace(vd.TargetSHA) != "" && strings.TrimSpace(vd.TargetSHA) != candSHA:
+				rep.Blockers = append(rep.Blockers, fmt.Sprintf(
+					"승인된 후보 SHA(%s)와 현재 배포 후보 SHA(%s) 불일치 — 새 후보에 대한 deploy_approve 재승인 필요",
+					strings.TrimSpace(vd.TargetSHA), candSHA,
+				))
+			default:
+				rep.Blockers = append(rep.Blockers, "관리자 운영 배포 결정(deploy_approve → approve_deploy, 대상 Release 및 후보 SHA 일치·미사용) 미승인")
+			}
 		}
 	}
 	rep.Ready = len(rep.Blockers) == 0

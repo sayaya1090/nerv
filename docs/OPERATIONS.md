@@ -75,10 +75,14 @@ base_url = "https://generativelanguage.googleapis.com"
 allowed_domains = ["generativelanguage.googleapis.com", "docs.vendor.example"]
 approved_for_secure = false
 
-# 선택: 외부 이슈·PR 트래커 얇은 동기화 어댑터 (폐쇄망에서는 생략)
+# 선택: 외부 이슈·PR 트래커 얇은 동기화 어댑터 (폐쇄망 airgapped 등급에서는 선언 시 즉시 차단)
 [integrations.github]
+provider = "github"
 repo = "acme/orders-service"
-sync_mode = "envelope_only" # 오염·승인·관문 영수증은 NERV 원장이 소유
+zone = "open"                                 # 외부 공개 저장소 기본값 (자동 오염 태깅)
+sync_mode = "envelope_only"                   # 오염·승인·관문 영수증은 NERV 원장이 소유
+auth_env = "GITHUB_TOKEN"                     # 시크릿 원문 기재 금지 — 환경변수 이름만 참조
+webhook_secret_env = "GITHUB_WEBHOOK_SECRET"  # POST /webhooks/github HMAC-SHA256 서명 검증용
 
 # 다중 저장소(Polyrepo) MSA 환경일 때 서비스별 Git 루트 등록 (선택)
 [repos.orders]
@@ -110,6 +114,7 @@ path = "../payments-service"
 | `nerv feedback` | `./nerv feedback add -id fb_01 -channel customer_portal -summary "..." -issue ISS-42` | 외부 고객(`open` 오염 격리) 및 내부 QA/관측(`secure`) 피드백을 수렴·조회합니다. |
 | `nerv issue` | `./nerv issue new -id ISS-42 -title "..." -severity high -case CASE-11 -release REL-01` | 피드백이 연결된 이슈를 등록하고 해결 케이스·목표 릴리즈를 추적합니다. |
 | `nerv release` | `./nerv release plan ...` / `test ...` / `request-deploy ...` / `deploy -id REL-01` / `rollback -id REL-01` / `render ...` | 릴리즈·테스트 일정·배포 승인 상정·원자적 CAS 운영 배포(`release.deployed`)·긴급 롤백(`release.rolled_back`)을 수행하고 실물 마크다운 성적표(`deliverable.md`)를 허브에 발행합니다. |
+| `nerv sync` | `./nerv sync list` / `./nerv sync pull -connector github` / `./nerv sync push -connector github -case CASE-18` | GitHub Issues·PR, Jira, Linear 및 서명된 웹훅 외부 시스템과 얇은 통제 봉투(`external_ref`, `external_pr_refs[]`)를 동기화합니다(`secure → open` 역류 차단 및 `open` 유입 자동 오염 태깅 적용). |
 | `nerv hub` | `./nerv hub -zone open` / `./nerv hub publish -uri specs/ref -title "..." -content "..." -bootstrap` | 공유 산출물 허브를 조회하거나 운영자 참조 문서를 게시합니다(기본 `canonical=false`; 정본 부트스트랩은 `-bootstrap` 명시 시 `receipt_id="operator_bootstrap"`으로 교차 검증 영수증과 분리 기록). |
 | `nerv status` | `./nerv status` | 미결 결정 수신함(`#1`, `#2` 번호 부여), 활성 케이스 언덕 현황, 예정된 릴리즈·테스트 관문(`K/N`)을 한 화면에 출력합니다. |
 
@@ -142,3 +147,5 @@ git revert -m 1 <merge_commit_sha>
 - Linux에서 `open` 샌드박스는 `rootlesskit`, `slirp4netns`, `bwrap`과 비특권 사용자 네임스페이스를 사용합니다. 호스트 루프백 전달은 차단하며, 명시적으로 설정한 로컬 모델 엔드포인트는 인증 프록시를 통해 연결합니다.
 - 콘솔은 `/api/stream` WebSocket으로 전역·케이스 원장 이벤트를 받아 현재 화면을 갱신합니다([WEB_UI.md](WEB_UI.md) §3.3). CLI·실행 엔진이 원장을 바꿔도 폴링 주기(기본 1초) 안에 새로고침 없이 반영됩니다. 재연결 시 놓친 이벤트는 `resume`으로 다시 받고, 재전송 한도를 넘으면 화면을 다시 조회합니다.
 - 실행 요약의 `learning_error`는 종료된 케이스의 직무 학습 저장 오류입니다. 원인을 해소한 뒤 `nerv case retry-learning CASE-ID`를 실행하면 완료된 좌석의 집계와 영수증을 재사용합니다.
+- 5건 누적 전에도 유휴 시간에 직무 기억을 즉시 공고화하려면 `nerv seat dream -id <seat_id>`(또는 전체 `-all`, 웹 `POST /api/seats/{seatID}/dream`)를 실행하며, 상위 정본 갱신으로 발생한 `stale` 산출물 일괄 점검은 `nerv hub triage-stale [-open-cases]`로 수행합니다.
+- 토큰·재시도 낭비·첫 시도 관문 통과율 및 고무도장 승인 품질(`RubberStampWarning`)은 `nerv usage [-zone secure|open] [-json]` 또는 `GET /api/telemetry/usage`로 조회하며, 외부 커넥터는 `github`, `gitlab`(MR `!N` 포함), `jira`, `linear`, `sentry`, `alertmanager`, `slack`, `webhook` 8종 프로바이더를 지원합니다.

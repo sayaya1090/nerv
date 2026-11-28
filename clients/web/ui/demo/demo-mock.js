@@ -181,13 +181,17 @@
     ];
     const issues = [
       {issue_id: "ISS-42", title: "주문 조회 N+1 지연 해소", kind: "perf", severity: "high", status: "in_case",
-        zone: "secure", feedback_ids: ["FB-101", "FB-104"], active_case_id: "CASE-11", target_release_id: "REL-2026.12.01", tainted: true},
+        zone: "secure", feedback_ids: ["FB-101", "FB-104"], active_case_id: "CASE-11", target_release_id: "REL-2026.12.01",
+        external_ref: "github:acme/orders-service#142", external_pr_refs: ["github:acme/orders-service#148"], tainted: true},
       {issue_id: "ISS-45", title: "하위호환 팀 요금제 과금 계약 도입", kind: "feature", severity: "medium", status: "in_case",
-        zone: "secure", feedback_ids: [], active_case_id: "CASE-18", target_release_id: "REL-2026.12.01", tainted: false},
+        zone: "secure", feedback_ids: [], active_case_id: "CASE-18", target_release_id: "REL-2026.12.01",
+        external_ref: "jira:BILL-219", tainted: false},
       {issue_id: "ISS-39", title: "인증 토큰 갱신 경합 핫픽스", kind: "bug", severity: "critical", status: "released",
-        zone: "secure", feedback_ids: [], active_case_id: "CASE-09", target_release_id: "REL-2026.11.25", tainted: false},
+        zone: "secure", feedback_ids: [], active_case_id: "CASE-09", target_release_id: "REL-2026.11.25",
+        external_ref: "github:acme/auth-service#88", external_pr_refs: ["github:acme/auth-service#89"], tainted: false},
       {issue_id: "ISS-51", title: "협업 SaaS 4사 공개 요금표 갱신", kind: "feature", severity: "low", status: "in_case",
-        zone: "open", feedback_ids: ["FB-109"], active_case_id: "CASE-21", target_release_id: "", tainted: true}
+        zone: "open", feedback_ids: ["FB-109"], active_case_id: "CASE-21", target_release_id: "",
+        external_ref: "github:acme/public-docs#19", tainted: true}
     ];
     const releases = [
       {release: {release_id: "REL-2026.12.01", version: "v1.8.0", title: "팀 요금제 출시 트레인", zone: "secure", state: "testing", release_date: "2026-12-01",

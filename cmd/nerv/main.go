@@ -79,6 +79,10 @@ func run(args []string) int {
 		return cmdRelease(dataDir, args[1:])
 	case "releases":
 		return cmdRelease(dataDir, []string{"list"})
+	case "sync", "connector":
+		return cmdSync(dataDir, args[1:])
+	case "usage":
+		return cmdUsage(dataDir, args[1:])
 	case "declass":
 		return cmdDeclass(dataDir, args[1:])
 	case "decide":
@@ -128,13 +132,21 @@ func openService(dataDir string) (*app.Service, error) {
 	if cfgErr != nil {
 		return nil, cfgErr
 	}
+	if err := engine.ValidateRuntimeOptions(engine.Options{
+		DisableOSSandbox: os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1",
+	}, cfg); err != nil {
+		return nil, err
+	}
 	st, err := jsonl.New(dataDir)
 	if err != nil {
 		return nil, err
 	}
 	svc := app.NewService(st, declass.New())
 	if cfg != nil {
-		svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
+		allowLoopback := os.Getenv("NERV_ALLOW_LOOPBACK_CONNECTOR") == "1"
+		if err := engine.WireConnectors(svc, cfg, allowLoopback); err != nil {
+			return nil, err
+		}
 	}
 	return svc, nil
 }
@@ -150,11 +162,13 @@ func openExecutionService(dataDir, explicitCfgPath, explicitRepoRoot string) (*a
 	}
 	svc := app.NewService(st, declass.New())
 	disableSandbox := os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1"
+	allowLoopback := os.Getenv("NERV_ALLOW_LOOPBACK_CONNECTOR") == "1"
 	if err := engine.WireExecution(svc, engine.Options{
-		StateDir:         dataDir,
-		ConfigPath:       cfgPath,
-		RepoRoot:         explicitRepoRoot,
-		DisableOSSandbox: disableSandbox,
+		StateDir:             dataDir,
+		ConfigPath:           cfgPath,
+		RepoRoot:             explicitRepoRoot,
+		DisableOSSandbox:     disableSandbox,
+		AllowLoopbackTargets: allowLoopback,
 	}, cfg); err != nil {
 		return nil, err
 	}
@@ -201,6 +215,9 @@ func cmdDoctor(dataDir string) int {
 			exitCode = 1
 		} else {
 			tier, violations, vErr := cfg.ValidateDeploymentTier()
+			if os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1" && (tier == config.TierAirgapped || tier == config.TierVPCPrivate) {
+				violations = append(violations, fmt.Sprintf("NERV_DISABLE_OS_SANDBOX=1 is forbidden under %s tier", tier))
+			}
 			if (tier == config.TierAirgapped || tier == config.TierVPCPrivate) && dataDir != "" {
 				if _, stStat := os.Stat(dataDir); stStat == nil {
 					if st, sErr := jsonl.New(dataDir); sErr == nil {
@@ -267,8 +284,11 @@ func cmdSeat(dataDir string, args []string) int {
 	if len(args) > 0 && args[0] == "switch" {
 		return cmdSeatSwitch(dataDir, args[1:])
 	}
+	if len(args) > 0 && args[0] == "dream" {
+		return cmdSeatDream(dataDir, args[1:])
+	}
 	if len(args) == 0 || args[0] != "add" {
-		fmt.Fprintln(os.Stderr, "usage: nerv seat [add | switch] ...")
+		fmt.Fprintln(os.Stderr, "usage: nerv seat [add | switch | dream] ...")
 		return 2
 	}
 	fs := flag.NewFlagSet("seat add", flag.ContinueOnError)
@@ -395,6 +415,32 @@ func cmdSeatSwitch(dataDir string, args []string) int {
 	return 0
 }
 
+func cmdSeatDream(dataDir string, args []string) int {
+	fs := flag.NewFlagSet("seat dream", flag.ContinueOnError)
+	id := fs.String("id", "", "seat ID to consolidate (omit with -all)")
+	z := fs.String("zone", "", "optional seat zone (secure|open)")
+	all := fs.Bool("all", false, "consolidate all provisioned seats")
+	if err := fs.Parse(args); err != nil || (!*all && strings.TrimSpace(*id) == "") {
+		fmt.Fprintln(os.Stderr, "usage: nerv seat dream [-id <seat_id> [-zone secure|open] | -all]")
+		return 2
+	}
+	svc, err := openService(dataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+		return 1
+	}
+	sums, err := svc.TriggerDreamConsolidation(context.Background(), strings.TrimSpace(*id), zone.Zone(strings.TrimSpace(*z)), *all)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv seat dream: %v\n", err)
+		return 1
+	}
+	for _, s := range sums {
+		fmt.Printf("consolidated seat %s [%s]: dream_revision=%d active_principles=%d archived=%d\n",
+			s.SeatID, s.Zone, s.DreamRevision, s.ActivePrinciples, s.ArchivedPrinciples)
+	}
+	return 0
+}
+
 func cmdAgents(dataDir string, args []string) int {
 	svc, err := openService(dataDir)
 	if err != nil {
@@ -496,6 +542,26 @@ func cmdSeats(dataDir string, args []string) int {
 }
 
 func cmdHub(dataDir string, args []string) int {
+	if len(args) > 0 && args[0] == "triage-stale" {
+		fs := flag.NewFlagSet("hub triage-stale", flag.ContinueOnError)
+		openCases := fs.Bool("open-cases", false, "also open re-verification Cases automatically")
+		if err := fs.Parse(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "usage: nerv hub triage-stale [-open-cases]")
+			return 2
+		}
+		svc, err := openService(dataDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+			return 1
+		}
+		issues, err := svc.TriageStaleArtifacts(context.Background(), *openCases)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv hub triage-stale: %v\n", err)
+			return 1
+		}
+		fmt.Printf("triaged stale artifacts: issues_opened_or_linked=%d\n", len(issues))
+		return 0
+	}
 	if len(args) > 0 && args[0] == "publish" {
 		fs := flag.NewFlagSet("hub publish", flag.ContinueOnError)
 		uri := fs.String("uri", "", "canonical artifact URI (e.g. specs/sample)")
@@ -576,6 +642,7 @@ func cmdHub(dataDir string, args []string) int {
 			return 1
 		}
 		latest, _, _ := svc.Artifacts().Lookup(ctx, zone.Secure, *uri)
+		_, _ = svc.PropagateUpstreamArtifactSupersede(ctx, latest)
 		fmt.Printf("published %s@v%d (%s, canonical=%v)\n", *uri, latest.Version, *z, canonical)
 		return 0
 	}
@@ -786,6 +853,7 @@ func cmdCase(dataDir string, args []string) int {
 		fs := flag.NewFlagSet("case new", flag.ContinueOnError)
 		id := fs.String("id", "", "case identifier (e.g. CASE-01)")
 		goal := fs.String("goal", "", "problem statement and target metric")
+		extRef := fs.String("ext-ref", "", "optional external tracker reference (e.g. github:org/repo#42)")
 		z := fs.String("zone", "secure", "security zone (secure|open)")
 		mins := fs.Int("minutes", 45, "appetite max minutes")
 		cost := fs.Float64("cost", 2.0, "appetite max cost USD")
@@ -797,7 +865,7 @@ func cmdCase(dataDir string, args []string) int {
 			fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
 			return 1
 		}
-		c, err := svc.OpenCase(context.Background(), *id, *goal, zone.Zone(*z), *mins, *cost)
+		c, err := svc.OpenCaseWithExternalRef(context.Background(), *id, *goal, *extRef, zone.Zone(*z), *mins, *cost)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "nerv case new: %v\n", err)
 			return 1
@@ -1042,9 +1110,11 @@ func cmdIssue(dataDir string, args []string) int {
 	z := fs.String("zone", "secure", "zone (secure|open)")
 	caseID := fs.String("case", "", "linked Case ID")
 	relID := fs.String("release", "", "target Release ID")
+	extRef := fs.String("ext-ref", "", "optional external tracker reference (e.g. github:org/repo#42 or jira:ORD-42)")
+	prRefs := fs.String("pr-refs", "", "optional comma-separated external PR references")
 	status := fs.String("status", "open", "initial status (open|triaged|in_case|verified|scheduled)")
 	if err := fs.Parse(args[1:]); err != nil || *id == "" || *title == "" {
-		fmt.Fprintln(os.Stderr, "usage: nerv issue new -id ISS-01 -title \"...\" [-severity high] [-kind bug] [-case CASE-01] [-release REL-01]")
+		fmt.Fprintln(os.Stderr, "usage: nerv issue new -id ISS-01 -title \"...\" [-severity high] [-kind bug] [-case CASE-01] [-release REL-01] [-ext-ref github:org/repo#42]")
 		return 2
 	}
 	iss := delivery.Issue{
@@ -1055,6 +1125,8 @@ func cmdIssue(dataDir string, args []string) int {
 		Status:          delivery.IssueStatus(*status),
 		Zone:            zone.Zone(*z),
 		ActiveCaseID:    *caseID,
+		ExternalRef:     strings.TrimSpace(*extRef),
+		ExternalPRRefs:  splitCSV(*prRefs),
 		TargetReleaseID: *relID,
 	}
 	if err := svc.OpenIssue(context.Background(), iss); err != nil {
@@ -1109,13 +1181,14 @@ func cmdRelease(dataDir string, args []string) int {
 		freeze := fs.String("freeze", "2026-12-01", "code freeze date")
 		relDate := fs.String("date", "2026-12-03", "target release date")
 		rollback := fs.String("rollback", "HEAD~1", "rollback git tag or commit")
+		candSHA := fs.String("sha", "", "candidate git commit SHA for deployment")
 		issuesCSV := fs.String("issues", "", "comma-separated Issue IDs")
 		casesCSV := fs.String("cases", "", "comma-separated Case IDs")
 		envName := fs.String("env", "production", "target deployment environment (staging|production)")
 		depCase := fs.String("deploy-case", "", "Case ID governing production deploy approval")
 		depDec := fs.String("deploy-decision", "", "deploy_approve decision ID (defaults to dec_deploy_<id> when -deploy-case is set)")
 		if err := fs.Parse(args[1:]); err != nil || *id == "" || *ver == "" || *title == "" {
-			fmt.Fprintln(os.Stderr, "usage: nerv release plan -id REL-01 -version v1.4.0 -title \"...\" -freeze YYYY-MM-DD -date YYYY-MM-DD -rollback v1.3.0 [-issues ISS-1] [-deploy-case CASE-01] [-deploy-decision dec_deploy_REL-01]")
+			fmt.Fprintln(os.Stderr, "usage: nerv release plan -id REL-01 -version v1.4.0 -title \"...\" -freeze YYYY-MM-DD -date YYYY-MM-DD -rollback v1.3.0 [-sha <commit_sha>] [-issues ISS-1] [-deploy-case CASE-01] [-deploy-decision dec_deploy_REL-01]")
 			return 2
 		}
 		effectiveDepDec := strings.TrimSpace(*depDec)
@@ -1140,6 +1213,7 @@ func cmdRelease(dataDir string, args []string) int {
 				Environment:      delivery.DeployEnvironment(*envName),
 				Strategy:         delivery.StrategyCanary,
 				PlannedWindow:    *relDate,
+				CandidateSHA:     strings.TrimSpace(*candSHA),
 				RollbackRef:      *rollback,
 				DeployCaseID:     strings.TrimSpace(*depCase),
 				DeployDecisionID: effectiveDepDec,
@@ -1193,16 +1267,17 @@ func cmdRelease(dataDir string, args []string) int {
 		fs := flag.NewFlagSet("release request-deploy", flag.ContinueOnError)
 		id := fs.String("id", "", "release ID")
 		caseID := fs.String("case", "", "governing Case ID")
+		sha := fs.String("sha", "", "candidate git commit SHA to pin on approval card")
 		decID := fs.String("decision", "", "decision ID (defaults to dec_deploy_<id>)")
 		if err := fs.Parse(args[1:]); err != nil || *id == "" || *caseID == "" {
-			fmt.Fprintln(os.Stderr, "usage: nerv release request-deploy -id REL-01 -case CASE-01 [-decision dec_deploy_REL-01]")
+			fmt.Fprintln(os.Stderr, "usage: nerv release request-deploy -id REL-01 -case CASE-01 [-sha <commit_sha>] [-decision dec_deploy_REL-01]")
 			return 2
 		}
 		dID := strings.TrimSpace(*decID)
 		if dID == "" {
 			dID = "dec_deploy_" + *id
 		}
-		if err := svc.RequestDeployApproval(ctx, *caseID, dID, *id); err != nil {
+		if err := svc.RequestDeployApprovalWithCandidate(ctx, *caseID, dID, *id, strings.TrimSpace(*sha)); err != nil {
 			fmt.Fprintf(os.Stderr, "nerv release request-deploy: %v\n", err)
 			return 1
 		}
@@ -1266,6 +1341,124 @@ func cmdRelease(dataDir string, args []string) int {
 
 	default:
 		fmt.Fprintln(os.Stderr, "usage: nerv release [list | plan | test | request-deploy | request-waive | deploy | rollback | render]")
+		return 2
+	}
+}
+
+func cmdUsage(dataDir string, args []string) int {
+	fs := flag.NewFlagSet("usage", flag.ContinueOnError)
+	z := fs.String("zone", "secure", "reader zone view (secure|open)")
+	asJSON := fs.Bool("json", false, "output JSON UsageProjection")
+	if err := fs.Parse(args); err != nil {
+		fmt.Fprintln(os.Stderr, "usage: nerv usage [-zone secure|open] [-json]")
+		return 2
+	}
+	svc, err := openService(dataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+		return 1
+	}
+	proj, err := svc.ComputeUsageProjection(context.Background(), zone.Zone(strings.TrimSpace(*z)))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv usage: %v\n", err)
+		return 1
+	}
+	if *asJSON {
+		b, _ := json.MarshalIndent(proj, "", "  ")
+		fmt.Println(string(b))
+		return 0
+	}
+	fmt.Printf("[USAGE & GOVERNANCE TELEMETRY · zone=%s]\n", proj.Zone)
+	fmt.Printf("  총 토큰: %d (재시도 낭비: %d) · 첫 시도 관문 통과율: %.1f%% · 누적 비용: $%.2f\n",
+		proj.TotalTokens, proj.TotalRetryWasteTokens, proj.FirstPassGateRate*100, proj.TotalSpentCostUSD)
+	fmt.Printf("  승인 품질: 해소=%d건 · 고위험 초단기(<3s)=%d건 · 권장안 수용률=%.1f%% · 사후 장애율=%.1f%% · 고무도장 경보=%v\n",
+		proj.ApprovalQuality.TotalResolved, proj.ApprovalQuality.HighRiskFastApprovals,
+		proj.ApprovalQuality.RecommendationAcceptRate*100, proj.ApprovalQuality.PostApprovalIncidentRate*100,
+		proj.ApprovalQuality.RubberStampWarning)
+	if len(proj.BySeat) > 0 {
+		fmt.Println(strings.Repeat("─", 86))
+		fmt.Printf("%-20s %-8s %-10s %-12s %-10s %s\n", "AGENT SEAT", "ZONE", "TOKENS", "RETRY WASTE", "RUNS", "FIRST-PASS RATE")
+		for _, r := range proj.BySeat {
+			fmt.Printf("%-20s %-8s %-10d %-12d %-10d %.1f%% (%d/%d)\n",
+				r.SeatID, r.Zone, r.TokensUsed, r.RetryWasteTokens, r.RunsTotal, r.FirstPassGateRate*100, r.FirstPassGates, r.GatesTotal)
+		}
+	}
+	return 0
+}
+
+func cmdSync(dataDir string, args []string) int {
+	svc, err := openService(dataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+		return 1
+	}
+	ctx := context.Background()
+	if len(args) == 0 || args[0] == "list" {
+		fs := flag.NewFlagSet("sync list", flag.ContinueOnError)
+		z := fs.String("zone", "secure", "reader zone view (secure|open)")
+		var rest []string
+		if len(args) > 0 {
+			rest = args[1:]
+		}
+		if err := fs.Parse(rest); err != nil {
+			return 2
+		}
+		conns, err := svc.ListConnectors(zone.Zone(*z))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv sync list: %v\n", err)
+			return 1
+		}
+		if len(conns) == 0 {
+			fmt.Println("등록된 외부 연동 커넥터가 없습니다 (`nerv.toml`의 `[integrations.<name>]`에서 설정하십시오).")
+			return 0
+		}
+		fmt.Printf("%-16s %-10s %-8s %s\n", "CONNECTOR", "PROVIDER", "ZONE", "TARGET")
+		fmt.Println(strings.Repeat("─", 72))
+		for _, c := range conns {
+			fmt.Printf("%-16s %-10s %-8s %s\n", c.Name, c.Provider, c.Zone, c.Target)
+		}
+		return 0
+	}
+
+	switch args[0] {
+	case "pull":
+		fs := flag.NewFlagSet("sync pull", flag.ContinueOnError)
+		name := fs.String("connector", "github", "configured integration name in nerv.toml")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*name) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv sync pull -connector github")
+			return 2
+		}
+		sum, err := svc.PullExternalConnector(ctx, *name)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv sync pull: %v\n", err)
+			return 1
+		}
+		fmt.Printf("synced %s [%s]: opened=%d updated=%d prs_linked=%d issues=%v\n",
+			sum.Connector, sum.Zone, sum.IssuesOpened, sum.IssuesUpdated, sum.PRsLinked, sum.SyncedIssueID)
+		return 0
+
+	case "push":
+		fs := flag.NewFlagSet("sync push", flag.ContinueOnError)
+		name := fs.String("connector", "github", "configured integration name in nerv.toml")
+		issueID := fs.String("issue", "", "NERV Issue ID to push status for")
+		caseID := fs.String("case", "", "NERV Case ID to push status for")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*name) == "" || (*issueID == "" && *caseID == "") {
+			fmt.Fprintln(os.Stderr, "usage: nerv sync push -connector github [-issue ISS-01 | -case CASE-01]")
+			return 2
+		}
+		if err := svc.PushExternalGovernanceStatus(ctx, *name, *issueID, *caseID); err != nil {
+			fmt.Fprintf(os.Stderr, "nerv sync push: %v\n", err)
+			return 1
+		}
+		target := *caseID
+		if target == "" {
+			target = *issueID
+		}
+		fmt.Printf("pushed governance status for %s via connector %s\n", target, *name)
+		return 0
+
+	default:
+		fmt.Fprintln(os.Stderr, "usage: nerv sync [list | pull | push] ...")
 		return 2
 	}
 }
@@ -1655,5 +1848,6 @@ func printUsage() {
 	nerv pact [check | submit | ratify] -file PACT 헌장(Pact) 정합 검증·수신함 상정·비준
 	nerv case [new | investigate | run | retry-learning] 케이스 생성·조사·셀 실행·학습 재시도
 	nerv release [list | plan | test | request-deploy | deploy | rollback | render] 릴리즈 관문·배포·롤백
+	nerv sync [list | pull | push]                 GitHub 이슈·PR 및 외부 트래커 봉투 동기화
 	nerv declass -case ID -id dec_01 -src URI ...  보안 산출물 비식별 스캔 및 반출 승인 상정`)
 }

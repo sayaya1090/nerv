@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/adapter/connector"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/adapter/runner"
 	"github.com/sayaya1090/nerv/internal/app"
@@ -21,12 +23,13 @@ var DefaultHarnesses = []string{"magi", "agy", "claude", "codex"}
 
 // Options configures execution-engine or read-only consult assembly for `cmd/nerv` and `cmd/nerv-web`.
 type Options struct {
-	StateDir         string
-	ConfigPath       string
-	RepoRoot         string
-	CellsRoot        string
-	ConsultOnly      bool
-	DisableOSSandbox bool
+	StateDir             string
+	ConfigPath           string
+	RepoRoot             string
+	CellsRoot            string
+	ConsultOnly          bool
+	DisableOSSandbox     bool
+	AllowLoopbackTargets bool
 }
 
 // ResolveCellsRoot derives the ephemeral cells root directory alongside StateDir (e.g. `.nerv/cells`).
@@ -142,32 +145,71 @@ func BuildDelegates(opts Options, cfg *config.Config, primaryRepo string, extraR
 	return out
 }
 
-// WireExecution attaches CellProvider, AllowlistExecutor, and full CLIDelegates onto svc
+// ValidateRuntimeOptions enforces deployment-tier security invariants on runtime flags:
+// `airgapped` and `vpc-private` tiers strictly forbid disabling OS process sandboxing (`DisableOSSandbox`).
+func ValidateRuntimeOptions(opts Options, cfg *config.Config) error {
+	if opts.DisableOSSandbox && cfg != nil {
+		tier := strings.TrimSpace(cfg.DeploymentTier)
+		if tier == config.TierAirgapped || tier == config.TierVPCPrivate {
+			return fmt.Errorf("%w: deployment_tier %q forbids disabling OS sandbox (NERV_DISABLE_OS_SANDBOX)", config.ErrDeploymentTierViolation, tier)
+		}
+	}
+	return nil
+}
+
+// WireConnectors attaches configured `[integrations.*]` ExternalConnectors onto svc.
+func WireConnectors(svc *app.Service, cfg *config.Config, allowLoopbackForTest bool) error {
+	if cfg == nil {
+		return nil
+	}
+	svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
+	conns, err := connector.BuildFromConfig(cfg, allowLoopbackForTest)
+	if err != nil {
+		return err
+	}
+	svc.WithConnectors(conns)
+	return nil
+}
+
+// WireExecution attaches CellProvider, sandboxed AllowlistExecutor, ExternalConnectors, and full CLIDelegates onto svc
 // for Uphill investigation (`nerv case investigate`) and Downhill execution (`nerv case run`).
 func WireExecution(svc *app.Service, opts Options, cfg *config.Config) error {
-	if cfg != nil {
-		svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
+	if err := ValidateRuntimeOptions(opts, cfg); err != nil {
+		return err
+	}
+	if err := WireConnectors(svc, cfg, opts.AllowLoopbackTargets); err != nil {
+		return err
 	}
 	cells, primary, extra, err := BuildCellProvider(opts, cfg)
 	if err != nil {
 		return err
 	}
-	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+	runners := runner.NewAllowlistExecutorWithConfig(app.DefaultRunnerAllowlist(), runner.Config{
+		RepoRoot:         primary,
+		ExtraRepoRoots:   slices.Clone(extra),
+		StateRoot:        opts.StateDir,
+		DisableOSSandbox: opts.DisableOSSandbox,
+	})
 	delegates := BuildDelegates(opts, cfg, primary, extra)
 	svc.WithExecutionEngine(cells, runners, delegates)
 	return nil
 }
 
-// WireWebConsult attaches read-only `ConsultOnlyDelegate` adapters onto svc (without write-capable
-// CellProvider or RunnerExecutor) so `cmd/nerv-web` can answer pre-decision manager inquiries safely.
-func WireWebConsult(svc *app.Service, opts Options, cfg *config.Config) {
+// WireWebConsult attaches ExternalConnectors and read-only `ConsultOnlyDelegate` adapters onto svc (without
+// write-capable CellProvider or RunnerExecutor) so `cmd/nerv-web` can receive signed webhooks and answer
+// pre-decision manager inquiries safely.
+func WireWebConsult(svc *app.Service, opts Options, cfg *config.Config) error {
 	opts.ConsultOnly = true
-	if cfg != nil {
-		svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
+	if err := ValidateRuntimeOptions(opts, cfg); err != nil {
+		return err
+	}
+	if err := WireConnectors(svc, cfg, opts.AllowLoopbackTargets); err != nil {
+		return err
 	}
 	primary, extra := ResolveRepoRoots(opts.RepoRoot, cfg)
 	delegates := BuildDelegates(opts, cfg, primary, extra)
 	svc.WithExecutionEngine(nil, nil, delegates)
+	return nil
 }
 
 func findGitTopOrDir(start string) string {

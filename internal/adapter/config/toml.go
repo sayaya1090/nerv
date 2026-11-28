@@ -34,16 +34,33 @@ type DelegateProfile struct {
 	ModelFamily string
 }
 
-// Config holds operator-authorized deployment tier, endpoint profiles, repository roots, and delegate overrides loaded from nerv.toml.
+// IntegrationProfile configures a Thin Governance Envelope external connector (`[integrations.<name>]` in nerv.toml).
+// Credentials are referenced strictly via environment variable names (`auth_env`, `webhook_secret_env`), never inline secrets.
+type IntegrationProfile struct {
+	Name             string    `json:"name"`
+	Provider         string    `json:"provider"`           // "github" | "jira" | "linear" | "webhook"
+	Repo             string    `json:"repo,omitempty"`     // "owner/repo" for github
+	Project          string    `json:"project,omitempty"`  // project key for jira/linear
+	Zone             zone.Zone `json:"zone"`               // defaults to "open" (external inputs tainted fail-closed)
+	APIBaseURL       string    `json:"api_base_url"`       // defaults to "https://api.github.com" for github
+	SyncMode         string    `json:"sync_mode"`          // "envelope_only"
+	AuthEnv          string    `json:"auth_env,omitempty"` // env var holding API bearer token
+	WebhookSecretEnv string    `json:"webhook_secret_env,omitempty"`
+	Labels           []string  `json:"labels,omitempty"`
+}
+
+// Config holds operator-authorized deployment tier, endpoint profiles, repository roots, delegate overrides,
+// and external tracker connectors loaded from nerv.toml.
 type Config struct {
 	DeploymentTier string
 	Endpoints      map[string]zone.EndpointProfile
 	Repos          map[string]string
 	Delegates      map[string]DelegateProfile
+	Integrations   map[string]IntegrationProfile
 }
 
-// Load parses a minimal TOML configuration defining [endpoints.<name>], [repos.<id>], and [delegates.<name>] sections,
-// preserving '#' characters inside quoted string values.
+// Load parses a minimal TOML configuration defining [endpoints.<name>], [repos.<id>], [delegates.<name>],
+// and [integrations.<name>] sections, preserving '#' characters inside quoted string values.
 func Load(path string) (*Config, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -52,9 +69,10 @@ func Load(path string) (*Config, error) {
 	defer f.Close()
 
 	cfg := &Config{
-		Endpoints: make(map[string]zone.EndpointProfile),
-		Repos:     make(map[string]string),
-		Delegates: make(map[string]DelegateProfile),
+		Endpoints:    make(map[string]zone.EndpointProfile),
+		Repos:        make(map[string]string),
+		Delegates:    make(map[string]DelegateProfile),
+		Integrations: make(map[string]IntegrationProfile),
 	}
 	var currentKind, currentSection string
 
@@ -87,6 +105,26 @@ func Load(path string) (*Config, error) {
 				dp := cfg.Delegates[currentSection]
 				dp.Name = currentSection
 				cfg.Delegates[currentSection] = dp
+				continue
+			}
+			if intName, ok := strings.CutPrefix(sec, "integrations."); ok && strings.TrimSpace(intName) != "" {
+				currentKind = "integration"
+				currentSection = strings.TrimSpace(intName)
+				ip := cfg.Integrations[currentSection]
+				ip.Name = currentSection
+				if ip.Zone == "" {
+					ip.Zone = zone.Open
+				}
+				if ip.SyncMode == "" {
+					ip.SyncMode = "envelope_only"
+				}
+				switch strings.ToLower(currentSection) {
+				case "github", "gitlab", "jira", "linear", "sentry", "alertmanager", "slack", "webhook":
+					if ip.Provider == "" {
+						ip.Provider = strings.ToLower(currentSection)
+					}
+				}
+				cfg.Integrations[currentSection] = ip
 				continue
 			}
 			currentKind = ""
@@ -140,6 +178,45 @@ func Load(path string) (*Config, error) {
 			cfg.Delegates[currentSection] = dp
 			continue
 		}
+		if currentKind == "integration" {
+			ip := cfg.Integrations[currentSection]
+			switch key {
+			case "token", "secret", "webhook_secret", "api_key", "password":
+				return nil, fmt.Errorf("%s:%d: inline secret %q is forbidden in [integrations.%s]; use auth_env / webhook_secret_env instead", path, lineNo, key, currentSection)
+			case "labels":
+				lbls, err := parseStringOrArray(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				ip.Labels = lbls
+			default:
+				s, err := unquoteString(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				s = strings.TrimSpace(s)
+				switch key {
+				case "provider":
+					ip.Provider = strings.ToLower(s)
+				case "repo":
+					ip.Repo = s
+				case "project":
+					ip.Project = s
+				case "zone":
+					ip.Zone = zone.Zone(s)
+				case "api_base_url":
+					ip.APIBaseURL = s
+				case "sync_mode":
+					ip.SyncMode = s
+				case "auth_env":
+					ip.AuthEnv = s
+				case "webhook_secret_env":
+					ip.WebhookSecretEnv = s
+				}
+			}
+			cfg.Integrations[currentSection] = ip
+			continue
+		}
 		ep := cfg.Endpoints[currentSection]
 		switch key {
 		case "zone":
@@ -184,6 +261,27 @@ func Load(path string) (*Config, error) {
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
+	for name, ip := range cfg.Integrations {
+		if ip.Provider == "" {
+			ip.Provider = "webhook"
+		}
+		if ip.Provider == "github" && ip.APIBaseURL == "" {
+			ip.APIBaseURL = "https://api.github.com"
+		}
+		if ip.Provider == "gitlab" && ip.APIBaseURL == "" {
+			ip.APIBaseURL = "https://gitlab.com/api/v4"
+		}
+		if ip.Provider == "sentry" && ip.APIBaseURL == "" {
+			ip.APIBaseURL = "https://sentry.io"
+		}
+		if !ip.Zone.Valid() {
+			return nil, fmt.Errorf("%s: [integrations.%s]: %w (%q)", path, name, zone.ErrInvalidZone, ip.Zone)
+		}
+		if ip.SyncMode != "envelope_only" {
+			return nil, fmt.Errorf("%s: [integrations.%s]: sync_mode must be \"envelope_only\" (got %q)", path, name, ip.SyncMode)
+		}
+		cfg.Integrations[name] = ip
+	}
 	if cfg.DeploymentTier != "" {
 		if _, _, err := cfg.ValidateDeploymentTier(); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
@@ -208,10 +306,18 @@ func (c *Config) ValidateDeploymentTier() (string, []string, error) {
 				allPrivateOrLoopback = false
 			}
 		}
+		for _, ip := range c.Integrations {
+			if ip.Zone == zone.Open {
+				hasOpen = true
+			}
+			if !isLoopbackOrPrivateEndpoint(ip.APIBaseURL) {
+				allPrivateOrLoopback = false
+			}
+		}
 		switch {
 		case hasOpen:
 			tier = TierHybridZones
-		case allPrivateOrLoopback:
+		case allPrivateOrLoopback && len(c.Integrations) == 0:
 			tier = TierAirgapped
 		default:
 			tier = TierVPCPrivate
@@ -235,6 +341,9 @@ func (c *Config) ValidateDeploymentTier() (string, []string, error) {
 				violations = append(violations, fmt.Sprintf("endpoint %q base_url %q is not loopback or RFC1918 private IP under airgapped tier", ep.Name, ep.BaseURL))
 			}
 		}
+		for _, ip := range c.AllIntegrations() {
+			violations = append(violations, fmt.Sprintf("integration %q (%s) is forbidden under airgapped tier", ip.Name, ip.Provider))
+		}
 	case TierVPCPrivate:
 		for _, ep := range c.AllEndpoints() {
 			if ep.Zone == zone.Open {
@@ -242,6 +351,11 @@ func (c *Config) ValidateDeploymentTier() (string, []string, error) {
 			}
 			if !ep.ApprovedForSecure {
 				violations = append(violations, fmt.Sprintf("endpoint %q must set approved_for_secure = true under vpc-private tier", ep.Name))
+			}
+		}
+		for _, ip := range c.AllIntegrations() {
+			if ip.Zone == zone.Open {
+				violations = append(violations, fmt.Sprintf("integration %q uses open zone under vpc-private tier (use internal secure tracker only)", ip.Name))
 			}
 		}
 	case TierHybridZones:
@@ -343,6 +457,20 @@ func (c *Config) AllEndpoints() []zone.EndpointProfile {
 	out := make([]zone.EndpointProfile, 0, len(names))
 	for _, n := range names {
 		out = append(out, c.Endpoints[n])
+	}
+	return out
+}
+
+// AllIntegrations returns all configured IntegrationProfiles in deterministic name order.
+func (c *Config) AllIntegrations() []IntegrationProfile {
+	names := make([]string, 0, len(c.Integrations))
+	for k := range c.Integrations {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	out := make([]IntegrationProfile, 0, len(names))
+	for _, n := range names {
+		out = append(out, c.Integrations[n])
 	}
 	return out
 }

@@ -300,31 +300,68 @@ func (s *Service) UpdateReleaseMilestone(
 	return delivery.Release{}, "", port.ErrLedgerSeqConflict
 }
 
-// RequestDeployApproval queues a target-bound `deploy_approve` DecisionItem (`ref_id == releaseID`)
-// required to unlock production deployment for releaseID.
+// RequestDeployApproval queues a target-bound `deploy_approve` DecisionItem (`ref_id == releaseID`,
+// `target_sha256 == rel.Deployment.CandidateSHA`) required to unlock production deployment for releaseID.
 func (s *Service) RequestDeployApproval(ctx context.Context, caseID, decisionID, releaseID string) error {
+	return s.RequestDeployApprovalWithCandidate(ctx, caseID, decisionID, releaseID, "")
+}
+
+// RequestDeployApprovalWithCandidate pins both `releaseID` and `candidateSHA` onto a `deploy_approve` DecisionItem
+// (persisting `candidateSHA` onto the Release plan if provided) so post-approval candidate swaps are blocked fail-closed.
+func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID, decisionID, releaseID, candidateSHA string) error {
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
 		return err
 	}
-	if _, exists := rels[releaseID]; !exists {
+	rel, exists := rels[releaseID]
+	if !exists {
 		return fmt.Errorf("release %q does not exist", releaseID)
 	}
 	if !strings.HasPrefix(decisionID, "dec_") {
 		decisionID = "dec_" + decisionID
 	}
+	pinnedSHA := strings.TrimSpace(candidateSHA)
+	if pinnedSHA == "" {
+		pinnedSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
+	}
+	if rel.Deployment.Environment == delivery.EnvProduction && pinnedSHA == "" {
+		return fmt.Errorf("%w: release %q requires candidate_sha before requesting production deploy approval", delivery.ErrCandidateSHARequired, releaseID)
+	}
+	needPlanUpdate := false
+	if pinnedSHA != "" && rel.Deployment.CandidateSHA != pinnedSHA {
+		rel.Deployment.CandidateSHA = pinnedSHA
+		needPlanUpdate = true
+	}
+	if rel.Deployment.DeployDecisionID != decisionID {
+		rel.Deployment.DeployDecisionID = decisionID
+		needPlanUpdate = true
+	}
+	if strings.TrimSpace(caseID) != "" && rel.Deployment.DeployCaseID != strings.TrimSpace(caseID) {
+		rel.Deployment.DeployCaseID = strings.TrimSpace(caseID)
+		needPlanUpdate = true
+	}
+	if needPlanUpdate {
+		if _, err := s.PlanRelease(ctx, rel); err != nil {
+			return err
+		}
+	}
+	evLines := []string{fmt.Sprintf("target_release: %s", releaseID)}
+	if pinnedSHA != "" {
+		evLines = append(evLines, fmt.Sprintf("candidate_sha: %s", pinnedSHA))
+	}
 	dec := caseflow.DecisionItem{
 		DecisionID:       decisionID,
 		RefID:            releaseID,
+		TargetSHA256:     pinnedSHA,
 		CaseID:           caseID,
 		Kind:             caseflow.KindDeployApprove,
 		RiskTier:         caseflow.DefaultRiskTier(caseflow.KindDeployApprove),
 		BlockingCase:     false,
 		Headline:         fmt.Sprintf("릴리즈 %s 운영(production) 배포 승인 요청", releaseID),
 		BlockingImpact:   "승인 전까지 운영 배포 잠금 유지",
-		TriedAndEvidence: []string{fmt.Sprintf("target_release: %s", releaseID)},
+		TriedAndEvidence: evLines,
 		Options: []caseflow.DecisionOption{
-			{OptionID: "approve_deploy", Label: "(권장) 운영 배포 승인", ExpectedOutcome: "배포 잠금 해제 (단일 릴리즈 1회 유효)", Risk: "운영 트래픽 반영"},
+			{OptionID: "approve_deploy", Label: "(권장) 운영 배포 승인", ExpectedOutcome: "배포 잠금 해제 (고정 후보 SHA 1회 유효)", Risk: "운영 트래픽 반영"},
 			{OptionID: "reject_deploy", Label: "배포 보류·거절", ExpectedOutcome: "배포 차단 유지", Risk: "출시 일정 연기"},
 		},
 		ApproveOptions: []string{"approve_deploy"},
@@ -423,14 +460,25 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 		}
 		expectedSeq := snap.seqByZone[rel.Zone]
 		issues := snap.issuesForZone(rel.Zone)
+		reqSHA := strings.TrimSpace(candidateSHA)
+		if reqSHA != "" {
+			if rel.Deployment.Environment == delivery.EnvProduction {
+				approvedSHA := ""
+				if vd, hasVD := snap.resolved[rel.Deployment.DeployDecisionID]; hasVD {
+					approvedSHA = strings.TrimSpace(vd.TargetSHA)
+				}
+				if approvedSHA != "" && reqSHA != approvedSHA {
+					return rel, fmt.Errorf("%w: %w (approved=%s, requested=%s)",
+						delivery.ErrReleaseNotReady, delivery.ErrDeployCandidateMismatch, approvedSHA, reqSHA)
+				}
+			}
+			rel.Deployment.CandidateSHA = reqSHA
+		}
 		rep := rel.CheckReadiness(issues, snap.resolved)
 		if !rep.Ready {
 			return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
 		}
 		rel.State = delivery.ReleaseReleased
-		if candidateSHA != "" {
-			rel.Deployment.CandidateSHA = candidateSHA
-		}
 		b, err := json.Marshal(rel)
 		if err != nil {
 			return delivery.Release{}, err
@@ -761,6 +809,7 @@ func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consisten
 					CaseID:         cid,
 					Kind:           string(d.Kind),
 					RefID:          d.RefID,
+					TargetSHA:      strings.TrimSpace(d.TargetSHA256),
 					SelectedOption: d.SelectedOption,
 				}
 			}

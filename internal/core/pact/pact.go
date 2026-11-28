@@ -116,14 +116,15 @@ type OutcomeForecast struct {
 
 // Pact is the versioned execution charter produced at the Hill Crest.
 type Pact struct {
-	SchemaVersion   int             `json:"schema_version"`
-	PactID          string          `json:"pact_id"`
-	Revision        int             `json:"revision"`
-	CaseID          string          `json:"case_id"`
-	Zone            zone.Zone       `json:"zone"`
-	OutcomeForecast OutcomeForecast `json:"outcome_forecast"`
-	Decisions       []DecisionNode  `json:"decisions,omitempty"`
-	Tasks           []Task          `json:"tasks"`
+	SchemaVersion     int             `json:"schema_version"`
+	PactID            string          `json:"pact_id"`
+	Revision          int             `json:"revision"`
+	CaseID            string          `json:"case_id"`
+	Zone              zone.Zone       `json:"zone"`
+	PrerequisiteCases []string        `json:"prerequisite_cases,omitempty"`
+	OutcomeForecast   OutcomeForecast `json:"outcome_forecast"`
+	Decisions         []DecisionNode  `json:"decisions,omitempty"`
+	Tasks             []Task          `json:"tasks"`
 }
 
 // ProjectedTaskSpec is the redacted view handed to an open-zone Delegate so it never
@@ -141,17 +142,19 @@ type ProjectedTaskSpec struct {
 }
 
 var (
-	ErrCycleDetected           = errors.New("cycle detected in pact task DAG")
-	ErrDisallowedRunner        = errors.New("verify_cmds runner_id is not in allowlist")
-	ErrUnsafeVerifyCwd         = errors.New("verify_cmds cwd escapes cell root")
-	ErrInvalidSlotRef          = errors.New("verify_cmds slot reference is invalid or out of bounds")
-	ErrInvalidTaskMode         = errors.New("task mode must be consult_extract_only or cell_execute")
-	ErrUndeclaredDecision      = errors.New("task depends_on references an undeclared decision node")
-	ErrTaintedWriteTask        = errors.New("secure cell_execute task cannot consume tainted input without strict_extract clearance")
-	ErrArtifactNamespaceDenied = errors.New("seat is not permitted to publish declared artifact namespace")
-	ErrInvalidVerifyQuorum     = errors.New("task verify_quorum must be 0, 1, or 2")
-	ErrInvalidFanOut           = errors.New("task fan_out must be between 0 and 3")
-	ErrFanOutRequiresMetric    = errors.New("task fan_out > 1 requires explicit quantitative winner_metric")
+	ErrCycleDetected            = errors.New("cycle detected in pact task DAG")
+	ErrDisallowedRunner         = errors.New("verify_cmds runner_id is not in allowlist")
+	ErrUnsafeVerifyCwd          = errors.New("verify_cmds cwd escapes cell root")
+	ErrInvalidSlotRef           = errors.New("verify_cmds slot reference is invalid or out of bounds")
+	ErrInvalidTaskMode          = errors.New("task mode must be consult_extract_only or cell_execute")
+	ErrUndeclaredDecision       = errors.New("task depends_on references an undeclared decision node")
+	ErrTaintedWriteTask         = errors.New("secure cell_execute task cannot consume tainted input without strict_extract clearance")
+	ErrArtifactNamespaceDenied  = errors.New("seat is not permitted to publish declared artifact namespace")
+	ErrInvalidVerifyQuorum      = errors.New("task verify_quorum must be 0, 1, or 2")
+	ErrInvalidFanOut            = errors.New("task fan_out must be between 0 and 3")
+	ErrFanOutRequiresMetric     = errors.New("task fan_out > 1 requires explicit quantitative winner_metric")
+	ErrRetireRequiresPhaseBCase = errors.New("Phase C breaking_retire / contract_retire Pact must declare non-empty prerequisite_cases")
+	ErrRetireRequiresDecision   = errors.New("Phase C breaking_retire Pact must declare a contract_retire decision node")
 )
 
 // ComputeSHA256 computes the canonical hex SHA-256 digest of p for pact.ratified integrity pinning.
@@ -201,6 +204,21 @@ func Validate(
 			return nil, fmt.Errorf("duplicate decision_id %q in pact.decisions", dn.DecisionID)
 		}
 		decisionIndex[dn.DecisionID] = dn
+	}
+
+	hasContractRetireNode := false
+	for _, dn := range p.Decisions {
+		if dn.Kind == caseflow.KindContractRetire {
+			hasContractRetireNode = true
+			break
+		}
+	}
+	isBreakingRetire := strings.EqualFold(strings.TrimSpace(p.OutcomeForecast.Compatibility), "breaking_retire")
+	if isBreakingRetire && !hasContractRetireNode {
+		return nil, ErrRetireRequiresDecision
+	}
+	if (isBreakingRetire || hasContractRetireNode) && len(p.PrerequisiteCases) == 0 {
+		return nil, ErrRetireRequiresPhaseBCase
 	}
 
 	taskIndex := make(map[string]Task, len(p.Tasks))

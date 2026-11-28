@@ -283,3 +283,127 @@ func (s *Service) escalateDelegateFailover(
 	}
 	return fmt.Errorf("%w: delegate=%s state=%s (%s)", ErrDelegateUnavailable, task.Delegate, cls.State, rawErr)
 }
+
+func (s *Service) escalateVerifierFailover(
+	ctx context.Context,
+	p pact.Pact,
+	task pact.Task,
+	verifierSlot int,
+	failedVerifier, verifierFamily, producerFamily string,
+	allowSameModel bool,
+	excludeDelegates []string,
+	cls telemetry.FailureClassification,
+	rawErr string,
+) error {
+	refTag := "verifier:" + task.TaskID
+	decID := fmt.Sprintf("dec_verifier_failover_%s_%s", p.CaseID, task.TaskID)
+	fromHill := caseflow.GateChecking
+	if verifierSlot == 2 {
+		refTag = "verifier2:" + task.TaskID
+		decID = fmt.Sprintf("dec_verifier2_failover_%s_%s", p.CaseID, task.TaskID)
+	}
+	st := telemetry.DelegateStatus{
+		Delegate:     failedVerifier,
+		ModelFamily:  verifierFamily,
+		Zone:         task.Zone,
+		State:        cls.State,
+		ActiveCaseID: p.CaseID,
+		ActiveTaskID: task.TaskID,
+		ActiveSeatID: refTag,
+		Quota:        telemetry.QuotaWindow{RemainingPct: -1},
+		LastError:    rawErr,
+		RecoveryHint: cls.RecoveryHint,
+	}
+	if cls.State == telemetry.StateQuotaExhausted {
+		st.Quota.RemainingPct = 0
+	}
+	if err := s.RecordDelegateStatus(ctx, st); err != nil {
+		return err
+	}
+
+	unhealthy := map[string]bool{failedVerifier: true}
+	if fleet, fErr := s.ListDelegateStatuses(ctx, task.Zone); fErr == nil {
+		for _, ds := range fleet {
+			if ds.Zone == task.Zone && !ds.State.CanAcceptNewWork() {
+				unhealthy[ds.Delegate] = true
+			}
+		}
+	}
+	for _, ex := range excludeDelegates {
+		if ex != "" {
+			unhealthy[ex] = true
+		}
+	}
+
+	var candNames []string
+	for name := range s.delegates {
+		candNames = append(candNames, name)
+	}
+	slices.Sort(candNames)
+
+	var opts []caseflow.DecisionOption
+	recommended := "wait_for_reset"
+	for _, name := range candNames {
+		if unhealthy[name] {
+			continue
+		}
+		cand := s.delegates[name]
+		if !allowSameModel && cand.ModelFamily() != "" && cand.ModelFamily() == producerFamily {
+			continue
+		}
+		optID := "failover_" + name
+		prefix := ""
+		if len(opts) == 0 {
+			prefix = "(권장) "
+			recommended = optID
+		}
+		opts = append(opts, caseflow.DecisionOption{
+			OptionID:        optID,
+			Label:           fmt.Sprintf("%s독립 검증 에이전트를 '%s' (%s)로 전환", prefix, name, cand.ModelFamily()),
+			ExpectedOutcome: fmt.Sprintf("생산 담당 에이전트(%s) 라우팅은 유지하고 %s 검증 관문만 대체 검증기로 재개", task.Seat, task.TaskID),
+			Risk:            "이종 모델 교차 검증 규칙 동일 적용",
+		})
+	}
+	opts = append(opts, caseflow.DecisionOption{
+		OptionID:        "wait_for_reset",
+		Label:           "쿼터 리셋 또는 프로바이더 복구 시점까지 대기",
+		ExpectedOutcome: "기존 검증기 배정 유지",
+		Risk:            "리셋 시각까지 검증 관문 대기",
+	})
+
+	var approveOpts []string
+	for _, o := range opts {
+		if o.OptionID != "wait_for_reset" {
+			approveOpts = append(approveOpts, o.OptionID)
+		}
+	}
+	dec := caseflow.DecisionItem{
+		DecisionID:     decID,
+		RefID:          refTag,
+		CaseID:         p.CaseID,
+		Kind:           caseflow.KindDelegateFailover,
+		BlockingCase:   true,
+		Headline:       fmt.Sprintf("검증 에이전트 '%s' 가용 불가(%s) — 태스크 '%s' 검증기 전환 요청", failedVerifier, cls.State, task.TaskID),
+		BlockingImpact: fmt.Sprintf("검증기 전환 또는 복구 전까지 %s 관문 대기 (생산 담당 에이전트 %s 라우팅 불변)", task.TaskID, task.Seat),
+		TriedAndEvidence: []string{
+			fmt.Sprintf("상태 분류: %s (%s)", cls.State, cls.RecoveryHint),
+			fmt.Sprintf("원인 출력: %s", rawErr),
+		},
+		Options:        opts,
+		ApproveOptions: approveOpts,
+		SystemActions:  []string{"defer", "abort_case"},
+		Recommendation: recommended,
+	}
+	decBytes, _ := json.Marshal(dec)
+	mvBytes, _ := json.Marshal(hillMovedPayload{
+		From: fromHill, To: caseflow.BlockedOnDecision, ResumeTarget: caseflow.CellRunning,
+		Reason: fmt.Sprintf("verifier delegate %s entered %s", failedVerifier, cls.State),
+	})
+	if _, err := s.store.AppendCase(ctx, p.CaseID,
+		ledger.Event{Type: ledger.DecisionRequested, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decBytes},
+		ledger.Event{Type: ledger.HillMoved, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes},
+	); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: verifier=%s state=%s (%s)", ErrDelegateUnavailable, failedVerifier, cls.State, rawErr)
+}

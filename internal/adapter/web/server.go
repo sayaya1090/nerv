@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/dossier"
@@ -213,13 +215,21 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/decisions/evidence", s.handleInspectDecisionEvidence)
 	s.mux.HandleFunc("POST /api/decisions/resolve", s.handleResolveDecision)
 	s.mux.HandleFunc("GET /api/cases", s.handleCases)
+	s.mux.HandleFunc("POST /api/cases", s.handleCreateCase)
 	s.mux.HandleFunc("GET /api/secure/hub", s.handleSecureHub)
 	s.mux.HandleFunc("GET /api/open/hub", s.handleOpenHub)
 	s.mux.HandleFunc("GET /api/seats", s.handleSeats)
+	s.mux.HandleFunc("POST /api/seats", s.handleProvisionSeat)
+	s.mux.HandleFunc("POST /api/seats/{seatID}/switch", s.handleSwitchSeat)
+	s.mux.HandleFunc("POST /api/seats/{seatID}/dream", s.handleDreamSeat)
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}/dossier/{entryID}", s.handlePruneDossier)
 	s.mux.HandleFunc("GET /api/releases", s.handleReleases)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/deploy", s.handleDeployRelease)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/rollback", s.handleRollbackRelease)
+	s.mux.HandleFunc("GET /api/connectors", s.handleConnectors)
+	s.mux.HandleFunc("POST /api/connectors/{name}/sync", s.handleConnectorSync)
+	s.mux.HandleFunc("POST /webhooks/{name}", s.handleExternalWebhook)
+	s.mux.HandleFunc("GET /api/telemetry/usage", s.handleTelemetryUsage)
 	s.mux.HandleFunc("GET /api/agents", s.handleAgents)
 	s.mux.HandleFunc("GET /api/events", s.handleSSE)
 	s.mux.HandleFunc("POST /api/stream/ticket", s.handleStreamTicket)
@@ -954,6 +964,314 @@ func (s *Server) handleRollbackRelease(w http.ResponseWriter, r *http.Request) {
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"rolled_back": true, "release": rel})
+}
+
+func (s *Server) handleConnectors(w http.ResponseWriter, r *http.Request) {
+	z, ok := s.authorizeZoneParam(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.svc.ListConnectors(z)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "connectors": list})
+}
+
+func (s *Server) handleConnectorSync(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	if name == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing connector name")
+		return
+	}
+	var req struct {
+		Direction string `json:"direction"`
+		IssueID   string `json:"issue_id,omitempty"`
+		CaseID    string `json:"case_id,omitempty"`
+	}
+	if r.ContentLength > 0 {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+	}
+	dir := strings.ToLower(strings.TrimSpace(req.Direction))
+	if dir == "" {
+		dir = "pull"
+	}
+	switch dir {
+	case "pull":
+		sum, err := s.svc.PullExternalConnector(r.Context(), name)
+		if err != nil {
+			writeConnectorError(w, err)
+			return
+		}
+		s.broadcastSSE(zone.Secure)
+		if sum.Zone == zone.Open {
+			s.broadcastSSE(zone.Open)
+		}
+		writeNoStoreJSON(w, http.StatusOK, sum)
+
+	case "push":
+		if err := s.svc.PushExternalGovernanceStatus(r.Context(), name, req.IssueID, req.CaseID); err != nil {
+			writeConnectorError(w, err)
+			return
+		}
+		writeNoStoreJSON(w, http.StatusOK, map[string]any{"pushed": true, "connector": name})
+
+	default:
+		writeJSONError(w, http.StatusBadRequest, "direction must be pull or push")
+	}
+}
+
+// handleExternalWebhook authenticates inbound external tracker webhooks (GitHub Issues/PRs, Jira, Linear)
+// strictly via constant-time HMAC-SHA256 (`X-Hub-Signature-256` / `X-Nerv-Signature-256`) before ingesting
+// Thin Governance Envelopes into the connector's target security Zone.
+func (s *Server) handleExternalWebhook(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	if name == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing connector name")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "webhook payload exceeds 1MiB limit")
+		return
+	}
+	headers := make(map[string]string, len(r.Header))
+	for k, vals := range r.Header {
+		if len(vals) > 0 {
+			headers[k] = vals[0]
+		}
+	}
+	sum, err := s.svc.HandleExternalWebhook(r.Context(), name, headers, body)
+	if err != nil {
+		writeConnectorError(w, err)
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if sum.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, sum)
+}
+
+func writeConnectorError(w http.ResponseWriter, err error) {
+	status := http.StatusBadRequest
+	switch {
+	case errors.Is(err, port.ErrInvalidWebhookSignature):
+		status = http.StatusUnauthorized
+	case errors.Is(err, app.ErrConnectorNotConfigured):
+		status = http.StatusNotFound
+	case errors.Is(err, zone.ErrZoneWriteDownDenied),
+		errors.Is(err, app.ErrTierForbidsExternalConnect),
+		errors.Is(err, app.ErrTierForbidsOpenZone),
+		errors.Is(err, app.ErrCrossZoneIDCollision):
+		status = http.StatusForbidden
+	}
+	writeJSONError(w, status, err.Error())
+}
+
+func (s *Server) handleTelemetryUsage(w http.ResponseWriter, r *http.Request) {
+	z, ok := s.authorizeZoneParam(w, r)
+	if !ok {
+		return
+	}
+	proj, err := s.svc.ComputeUsageProjection(r.Context(), z)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, proj)
+}
+
+func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		CaseID      string    `json:"case_id"`
+		Goal        string    `json:"goal"`
+		Zone        zone.Zone `json:"zone"`
+		ExternalRef string    `json:"external_ref,omitempty"`
+		MaxMinutes  int       `json:"max_minutes,omitempty"`
+		MaxCostUSD  float64   `json:"max_cost_usd,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if strings.TrimSpace(req.CaseID) == "" || strings.TrimSpace(req.Goal) == "" {
+		writeJSONError(w, http.StatusBadRequest, "case_id and goal are required")
+		return
+	}
+	z := req.Zone
+	if z == "" {
+		z = zone.Secure
+	}
+	maxMin := req.MaxMinutes
+	if maxMin <= 0 {
+		maxMin = 45
+	}
+	maxCost := req.MaxCostUSD
+	if maxCost <= 0 {
+		maxCost = 2.0
+	}
+	c, err := s.svc.OpenCaseWithExternalRef(r.Context(), strings.TrimSpace(req.CaseID), strings.TrimSpace(req.Goal), strings.TrimSpace(req.ExternalRef), z, maxMin, maxCost)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrTierForbidsOpenZone) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if c.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SeatID            string       `json:"seat_id"`
+		ArchetypeID       archetype.ID `json:"archetype_id"`
+		Zone              zone.Zone    `json:"zone,omitempty"`
+		EndpointProfile   string       `json:"endpoint_profile,omitempty"`
+		Delegate          string       `json:"delegate,omitempty"`
+		Model             string       `json:"model,omitempty"`
+		RepoID            string       `json:"repo_id,omitempty"`
+		AllowedNamespaces []string     `json:"allowed_namespaces"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	spec, ok := archetype.Lookup(req.ArchetypeID)
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("unknown archetype_id %q", req.ArchetypeID))
+		return
+	}
+	seatZone := spec.DefaultZone
+	if req.Zone != "" {
+		seatZone = req.Zone
+	}
+	delName := strings.TrimSpace(req.Delegate)
+	if delName == "" {
+		delName = "codex"
+	}
+	ep, err := s.svc.ResolveConfiguredEndpoint(req.EndpointProfile, seatZone)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	seat := archetype.Seat{
+		SeatID:            strings.TrimSpace(req.SeatID),
+		ArchetypeID:       spec.ID,
+		Zone:              seatZone,
+		EndpointProfile:   ep.Name,
+		Delegate:          delName,
+		Model:             strings.TrimSpace(req.Model),
+		RepoID:            strings.TrimSpace(req.RepoID),
+		ToolPresets:       spec.DefaultToolPresets,
+		AllowedNamespaces: req.AllowedNamespaces,
+	}
+	if err := s.svc.ProvisionSeat(r.Context(), seat, ep); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrTierForbidsOpenZone) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if seat.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusCreated, seat)
+}
+
+func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
+	seatID := strings.TrimSpace(r.PathValue("seatID"))
+	if seatID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing seatID")
+		return
+	}
+	var req struct {
+		Zone        zone.Zone `json:"zone,omitempty"`
+		NewDelegate string    `json:"new_delegate,omitempty"`
+		NewEndpoint string    `json:"new_endpoint,omitempty"`
+		NewModel    string    `json:"new_model,omitempty"`
+		Reason      string    `json:"reason,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	seatZone := req.Zone
+	if seatZone == "" {
+		seatZone = zone.Secure
+	}
+	var resolvedEP *zone.EndpointProfile
+	if strings.TrimSpace(req.NewEndpoint) != "" {
+		ep, err := s.svc.ResolveConfiguredEndpoint(req.NewEndpoint, seatZone)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		resolvedEP = &ep
+	}
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		reason = "operator switch via web console"
+	}
+	if err := s.svc.SwitchSeatRouting(r.Context(), seatID, seatZone, app.SeatRoutingUpdate{
+		NewDelegate: strings.TrimSpace(req.NewDelegate),
+		NewEndpoint: resolvedEP,
+		NewModel:    strings.TrimSpace(req.NewModel),
+		Reason:      reason,
+	}); err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		} else if errors.Is(err, app.ErrTierForbidsOpenZone) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if seatZone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"switched": true, "seat_id": seatID})
+}
+
+func (s *Server) handleDreamSeat(w http.ResponseWriter, r *http.Request) {
+	seatID := strings.TrimSpace(r.PathValue("seatID"))
+	if seatID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing seatID")
+		return
+	}
+	var req struct {
+		Zone zone.Zone `json:"zone,omitempty"`
+	}
+	if r.ContentLength > 0 {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	sums, err := s.svc.TriggerDreamConsolidation(r.Context(), seatID, req.Zone, false)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if len(sums) > 0 && sums[0].Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"consolidated": true, "seats": sums})
 }
 
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {

@@ -12,9 +12,10 @@ import (
 
 // ErrLedgerSeqConflict indicates that a concurrent writer appended to the target stream after expectedLastSeq.
 var (
-	ErrLedgerSeqConflict     = errors.New("ledger stream sequence changed concurrently (compare-and-swap conflict)")
-	ErrConsultMutatedTree    = errors.New("read-only Consult/Verify turn mutated files on disk")
-	ErrOpenWorkdirInsideRepo = errors.New("open-zone delegate Workdir cannot reside inside a git repository or RepoRoot (fail-closed)")
+	ErrLedgerSeqConflict       = errors.New("ledger stream sequence changed concurrently (compare-and-swap conflict)")
+	ErrConsultMutatedTree      = errors.New("read-only Consult/Verify turn mutated files on disk")
+	ErrOpenWorkdirInsideRepo   = errors.New("open-zone delegate Workdir cannot reside inside a git repository or RepoRoot (fail-closed)")
+	ErrInvalidWebhookSignature = errors.New("webhook HMAC-SHA256 signature verification failed or secret not configured")
 )
 
 // ProbeResult reports a native agent harness's health, version, model family, and endpoint safety.
@@ -236,4 +237,55 @@ type ScanReceipt struct {
 // Declassifier scans secure-to-open outbound summaries before queuing manager approval.
 type Declassifier interface {
 	Scan(text string) ScanReceipt
+}
+
+// ExternalIssueEnvelope is a Thin Governance Envelope for an external tracker issue (GitHub Issues, Jira, Linear).
+type ExternalIssueEnvelope struct {
+	ExternalRef  string   `json:"external_ref"` // e.g. "github:acme/orders#142" or "jira:ORD-42"
+	Title        string   `json:"title"`
+	Kind         string   `json:"kind,omitempty"`     // bug | regression | perf | security | feature
+	Severity     string   `json:"severity,omitempty"` // critical | high | medium | low
+	State        string   `json:"state"`              // open | closed
+	Reporter     string   `json:"reporter,omitempty"`
+	URL          string   `json:"url,omitempty"`
+	Labels       []string `json:"labels,omitempty"`
+	LinkedPRRefs []string `json:"linked_pr_refs,omitempty"`
+}
+
+// ExternalPREnvelope is a Thin Governance Envelope for an external pull/merge request (GitHub PR, GitLab MR).
+type ExternalPREnvelope struct {
+	ExternalRef     string   `json:"external_ref"` // e.g. "github:acme/orders#148"
+	Title           string   `json:"title"`
+	State           string   `json:"state"` // open | merged | closed
+	HeadRef         string   `json:"head_ref,omitempty"`
+	BaseRef         string   `json:"base_ref,omitempty"`
+	HeadSHA         string   `json:"head_sha,omitempty"`
+	Author          string   `json:"author,omitempty"`
+	URL             string   `json:"url,omitempty"`
+	LinkedIssueRefs []string `json:"linked_issue_refs,omitempty"`
+}
+
+// ExternalStatusPush carries strictly zone-safe NERV governance status back to an external issue or PR.
+type ExternalStatusPush struct {
+	TargetRef      string    `json:"target_ref"`  // e.g. "github:acme/orders#142"
+	EntityKind     string    `json:"entity_kind"` // "issue" | "case"
+	EntityID       string    `json:"entity_id"`
+	SourceZone     zone.Zone `json:"source_zone"`
+	State          string    `json:"state"`
+	Summary        string    `json:"summary"`
+	GatesPassed    int       `json:"gates_passed,omitempty"`
+	GatesTotal     int       `json:"gates_total,omitempty"`
+	MergeCommitSHA string    `json:"merge_commit_sha,omitempty"`
+}
+
+// ExternalConnector synchronizes Thin Governance Envelopes between external systems (GitHub Issues/PRs,
+// Jira, Linear, signed Webhooks) and NERV's zone-isolated ledger without ceding taint or approval ownership.
+type ExternalConnector interface {
+	Name() string
+	Provider() string
+	Target() string
+	Zone() zone.Zone
+	FetchOpenItems(ctx context.Context) ([]ExternalIssueEnvelope, []ExternalPREnvelope, error)
+	VerifyAndParseWebhook(headers map[string]string, body []byte) ([]ExternalIssueEnvelope, []ExternalPREnvelope, error)
+	PushGovernanceStatus(ctx context.Context, status ExternalStatusPush) error
 }

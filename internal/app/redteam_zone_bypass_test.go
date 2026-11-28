@@ -270,6 +270,7 @@ func TestRedTeamOpenZoneBypassAndStateAtomicity(t *testing.T) {
 		Deployment: delivery.DeploymentPlan{
 			Environment:      delivery.EnvProduction,
 			Strategy:         delivery.StrategyCanary,
+			CandidateSHA:     "cafebabe",
 			RollbackRef:      "v2.9.0",
 			DeployCaseID:     "CASE-RT",
 			DeployDecisionID: "dec_dep_race",

@@ -268,10 +268,12 @@ func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
 		}
 	}
 	mutatingSelectors := map[string]bool{
-		"Publish": true, "AppendGlobal": true, "AppendCase": true, "OpenCase": true,
+		"Publish": true, "AppendGlobal": true, "AppendCase": true, "OpenCase": true, "OpenCaseWithExternalRef": true,
 		"ProvisionSeat": true, "SwitchSeatRouting": true, "RecordDelegateStatus": true,
 		"RecordFeedback": true, "OpenIssue": true, "PlanRelease": true, "UpdateReleaseMilestone": true,
-		"RequestDeployApproval": true, "RequestMilestoneWaive": true, "DeployRelease": true, "RollbackRelease": true,
+		"RequestDeployApproval": true, "RequestDeployApprovalWithCandidate": true, "RequestMilestoneWaive": true, "DeployRelease": true, "RollbackRelease": true,
+		"PullExternalConnector": true, "PushExternalGovernanceStatus": true, "HandleExternalWebhook": true, "IngestExternalItems": true,
+		"TriggerDreamConsolidation": true, "RunDreamConsolidation": true, "TriageStaleArtifacts": true, "PropagateUpstreamArtifactSupersede": true,
 		"RequestDeclassification": true, "ResolveDecision": true, "ResolveDecisionVerified": true,
 		"RequestPactRatification": true, "RatifyPact": true, "RatifyPactWithDecision": true,
 		"InvestigateCase": true, "ExecutePact": true,

@@ -81,6 +81,23 @@ type ExecuteSummary struct {
 	UntaintedOutputs   map[string]string `json:"untainted_outputs,omitempty"`
 }
 
+type waveTaskOutcome struct {
+	task         pact.Task
+	resumed      bool
+	rotatedVer   string
+	citedIDs     []string
+	verifiedNote string
+	noteTainted  bool
+	firstPass    bool
+	minutesUsed  int
+	workCell     *port.Cell
+	cleanupCell  *port.Cell
+	localBlobs   map[string][]byte
+	localProv    map[string][]string
+	untainted    map[string]string
+	publishes    []port.ArtifactRecord
+}
+
 // DeclassifyApproval carries the hashes pinned at review time to prevent TOCTOU swaps.
 type DeclassifyApproval struct {
 	CaseID               string
@@ -504,7 +521,7 @@ func (s *Service) RatifyPactWithDecision(ctx context.Context, p pact.Pact, appro
 }
 
 func isEligibleForLoop1Auto(p pact.Pact) bool {
-	if p.Zone != zone.Secure || len(p.Decisions) > 0 {
+	if p.Zone != zone.Secure || len(p.Decisions) > 0 || len(p.PrerequisiteCases) > 0 {
 		return false
 	}
 	if p.OutcomeForecast.Rollback != "instant_git_revert" {
@@ -552,6 +569,9 @@ func (s *Service) recordRatifiedPact(ctx context.Context, p pact.Pact, approvedB
 	}
 	c, err := s.LoadCase(ctx, p.CaseID)
 	if err != nil {
+		return "", err
+	}
+	if err := s.verifyPhaseCPrerequisites(ctx, p, c); err != nil {
 		return "", err
 	}
 	draftBytes, _ := json.Marshal(map[string]any{
@@ -613,6 +633,9 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		return ExecuteSummary{}, err
 	}
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
+		return ExecuteSummary{}, err
+	}
+	if err := s.verifyPhaseCPrerequisites(ctx, p, c); err != nil {
 		return ExecuteSummary{}, err
 	}
 	switch c.State {
@@ -718,23 +741,6 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		}
 	}()
 
-	type waveTaskOutcome struct {
-		task         pact.Task
-		resumed      bool
-		rotatedVer   string
-		citedIDs     []string
-		verifiedNote string
-		noteTainted  bool
-		firstPass    bool
-		minutesUsed  int
-		workCell     *port.Cell
-		cleanupCell  *port.Cell
-		localBlobs   map[string][]byte
-		localProv    map[string][]string
-		untainted    map[string]string
-		publishes    []port.ArtifactRecord
-	}
-
 	runSingleTask := func(runCtx context.Context, task pact.Task) (waveTaskOutcome, error) {
 		seat := seats[task.Seat]
 		repoID := effectiveTaskRepoID(task, seat)
@@ -820,6 +826,11 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		}
 
 		explicitVer := opts.VerifierByTask[task.TaskID]
+		if verFailDec, hasVerFail := c.Decisions[fmt.Sprintf("dec_verifier_failover_%s_%s", p.CaseID, task.TaskID)]; hasVerFail && verFailDec.Resolved {
+			if newVer, ok := strings.CutPrefix(verFailDec.SelectedOption, "failover_"); ok && newVer != "" {
+				explicitVer = newVer
+			}
+		}
 		verName := explicitVer
 		if verName == "" {
 			verName = opts.DefaultVerifier
@@ -899,6 +910,14 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		maxAttempts := task.Budget.MaxRetries + 1
 		if maxAttempts < 1 {
 			maxAttempts = 1
+		}
+
+		if task.FanOut > 1 {
+			return s.runCompetitiveFanOutTask(
+				runCtx, p, digest, task, seat, repoID, prodDel, verDel, opts,
+				verdictSchemaPath, extractSchemaPath, recallPrompt, citedIDs, taintedMap,
+				&stateMu, localScratchBlobs, localProvenance, untaintedOutputs, taskSawExternalInput,
+			)
 		}
 
 		// Pre-flight check: short-circuit immediately if assigned delegate is already offline/exhausted.
@@ -1125,9 +1144,10 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 					if cls := telemetry.ClassifyDelegateError(err.Error()); !cls.RetryableSameDelegate {
 						_ = s.cells.Cleanup(runCtx, verifyCell)
 						_ = s.cells.Cleanup(runCtx, workCell)
-						vTask := task
-						vTask.Delegate = verDel.Name()
-						return waveTaskOutcome{}, s.escalateDelegateFailover(runCtx, p, vTask, "", "", verDel.ModelFamily(), cls, err.Error())
+						return waveTaskOutcome{}, s.escalateVerifierFailover(
+							runCtx, p, task, 1, verDel.Name(), verDel.ModelFamily(), prodDel.ModelFamily(),
+							opts.AllowSameModelVerify, []string{prodDel.Name()}, cls, err.Error(),
+						)
 					}
 					verFailureReason = "verifier_error"
 				} else if !ver1Valid {
@@ -1135,7 +1155,22 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				}
 				if task.VerifyQuorum == 2 {
 					var err2 error
-					verDel2, err2 = s.selectSecondVerifier(prodDel, verDel)
+					if ver2FailDec, hasV2Fail := c.Decisions[fmt.Sprintf("dec_verifier2_failover_%s_%s", p.CaseID, task.TaskID)]; hasV2Fail && ver2FailDec.Resolved {
+						if newVer2, ok := strings.CutPrefix(ver2FailDec.SelectedOption, "failover_"); ok && newVer2 != "" {
+							cand2, ok2 := s.delegates[newVer2]
+							if !ok2 {
+								err2 = fmt.Errorf("second verifier delegate %q is not registered", newVer2)
+							} else if cand2.Name() == verDel.Name() || (!opts.AllowSameModelVerify && cand2.ModelFamily() == prodDel.ModelFamily()) {
+								err2 = fmt.Errorf("%w: second verifier=%s(%s) conflicts with producer=%s(%s) or first verifier=%s",
+									ErrSameModelForbidden, cand2.Name(), cand2.ModelFamily(), prodDel.Name(), prodDel.ModelFamily(), verDel.Name())
+							} else {
+								verDel2 = cand2
+							}
+						}
+					}
+					if verDel2 == nil && err2 == nil {
+						verDel2, err2 = s.selectSecondVerifier(prodDel, verDel)
+					}
 					if err2 != nil {
 						_ = s.cells.Cleanup(runCtx, verifyCell)
 						_ = s.cells.Cleanup(runCtx, workCell)
@@ -1163,9 +1198,10 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 						if cls := telemetry.ClassifyDelegateError(v2Err.Error()); !cls.RetryableSameDelegate {
 							_ = s.cells.Cleanup(runCtx, verifyCell)
 							_ = s.cells.Cleanup(runCtx, workCell)
-							vTask2 := task
-							vTask2.Delegate = verDel2.Name()
-							return waveTaskOutcome{}, s.escalateDelegateFailover(runCtx, p, vTask2, "", "", verDel2.ModelFamily(), cls, v2Err.Error())
+							return waveTaskOutcome{}, s.escalateVerifierFailover(
+								runCtx, p, task, 2, verDel2.Name(), verDel2.ModelFamily(), prodDel.ModelFamily(),
+								opts.AllowSameModelVerify, []string{prodDel.Name(), verDel.Name()}, cls, v2Err.Error(),
+							)
 						}
 						verFailureReason = "second_verifier_error"
 					} else if !ver2Valid && verFailureReason == "" {
@@ -1636,6 +1672,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		if err := s.artifacts.Publish(ctx, rec); err != nil {
 			return ExecuteSummary{}, err
 		}
+		_, _ = s.PropagateUpstreamArtifactSupersede(ctx, rec)
 		pubURIs = append(pubURIs, fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version))
 	}
 
