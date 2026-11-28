@@ -32,6 +32,8 @@ async function run() {
     const declassCard = manager.locator('#nerv-view article', {hasText: 'dec_20261128_002'});
     await declassCard.locator('.inquiry-input').fill('내부 테이블 이름이 완전히 제외됐나요?');
     await declassCard.locator('.inquiry-send').click();
+    await declassCard.locator('details.inquiry-collapse summary').click();
+    await declassCard.getByText('에이전트 답변 · 검증 안 됨', {exact: true}).waitFor();
     await declassCard.locator('.inquiry-turn .inquiry-a').first().waitFor();
 
     await manager.getByText('(권장) 공개본 허브 게시 승인', {exact: true}).click();

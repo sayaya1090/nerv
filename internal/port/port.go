@@ -11,7 +11,11 @@ import (
 )
 
 // ErrLedgerSeqConflict indicates that a concurrent writer appended to the target stream after expectedLastSeq.
-var ErrLedgerSeqConflict = errors.New("ledger stream sequence changed concurrently (compare-and-swap conflict)")
+var (
+	ErrLedgerSeqConflict     = errors.New("ledger stream sequence changed concurrently (compare-and-swap conflict)")
+	ErrConsultMutatedTree    = errors.New("read-only Consult/Verify turn mutated files on disk")
+	ErrOpenWorkdirInsideRepo = errors.New("open-zone delegate Workdir cannot reside inside a git repository or RepoRoot (fail-closed)")
+)
 
 // ProbeResult reports a native agent harness's health, version, model family, and endpoint safety.
 type ProbeResult struct {

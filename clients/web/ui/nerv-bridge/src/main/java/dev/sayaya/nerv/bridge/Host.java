@@ -10,7 +10,7 @@ public final class Host {
     public static native void register(String screen, Renderer renderer);
     public static native void start();
     public static native void go(String path);
-    public static native void resolve(String caseId, String decisionId, String option, String label, String snapshot);
+    public static native void resolve(String caseId, String decisionId, String option, String label, String snapshot, boolean evidenceViewed);
     public static native void prune(String seatId, String seatZone, String entryId, String label);
     public static native void ask(String caseId, String decisionId, String targetSeat, String question);
 }

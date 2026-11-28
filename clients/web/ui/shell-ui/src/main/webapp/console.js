@@ -124,6 +124,7 @@
   }
   async function refresh() {
     if (!zone) return;
+    clearTimeout(refreshTimer); refreshTimer=undefined;
     const current=epoch, reqZone=zone;
     try {
       const data=await request("/api/menus?zone="+reqZone);
@@ -201,9 +202,9 @@
     }
   }
 
-  function resolve(caseId,decisionId,option,label,snapshot) {
+  function resolve(caseId,decisionId,option,label,snapshot,evidenceViewed) {
     if (submitting || pending || !manager || zone!=="secure") return;
-    pending={kind:"decision", body:{case_id:caseId, decision_id:decisionId, option, snapshot_token:snapshot, evidence_viewed:true}};
+    pending={kind:"decision", body:{case_id:caseId, decision_id:decisionId, option, snapshot_token:snapshot, evidence_viewed:Boolean(evidenceViewed)}};
     $("confirm-body").textContent=caseId+" · "+decisionId+"\n"+label;
     openConfirm();
   }

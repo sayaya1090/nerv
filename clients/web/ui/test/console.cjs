@@ -60,9 +60,12 @@ async function run() {
     const observer=await login(tokens.secure_token);
     await observer.getByText('반출 거절',{exact:true}).waitFor();
     await manager.locator('pre').getByText('공개 요약',{exact:true}).waitFor();
-    // Ask a pre-decision question to the responsible Seat BEFORE approving!
+    // Ask a pre-decision question BEFORE approving: standalone nerv-web has no live delegates,
+    // so source must be labeled "코디네이터 요약 · 대의원 미호출" and collapsed by default on high-risk cards!
     await manager.locator('.inquiry-input').fill('원가율이나 내부 경로가 남았나요?');
     await manager.locator('.inquiry-send').click();
+    await manager.locator('details.inquiry-collapse summary').click();
+    await manager.getByText('코디네이터 요약 · 대의원 미호출',{exact:true}).waitFor();
     await manager.locator('.inquiry-turn .inquiry-a').first().waitFor();
     await manager.getByText('(권장) 공개본 허브 게시 승인',{exact:true}).click();
     // A file in place of the destination directory interrupts the first Hub write.

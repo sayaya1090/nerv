@@ -235,11 +235,20 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 	if !found {
 		return fmt.Errorf("source artifact %q not found in secure hub", req.SourceArtifactURI)
 	}
-	if req.ExpectedSourceSHA256 != "" && srcRec.SHA256 != req.ExpectedSourceSHA256 {
+	if strings.TrimSpace(req.ExpectedSourceSHA256) == "" || strings.TrimSpace(srcRec.SHA256) == "" {
+		return fmt.Errorf("%w: missing mandatory source_sha256 for declassification", ErrDeclassHashMismatch)
+	}
+	if srcRec.SHA256 != req.ExpectedSourceSHA256 {
 		return fmt.Errorf("%w: source sha256 got %s, want %s", ErrDeclassHashMismatch, srcRec.SHA256, req.ExpectedSourceSHA256)
 	}
 	pubHash := sha256Hex([]byte(req.PublicPayload))
-	if req.ExpectedPublicSHA256 != "" && pubHash != req.ExpectedPublicSHA256 {
+	if strings.TrimSpace(req.ExpectedPublicSHA256) == "" && dec.TargetSHA256 != "" {
+		req.ExpectedPublicSHA256 = dec.TargetSHA256
+	}
+	if strings.TrimSpace(req.ExpectedPublicSHA256) == "" {
+		return fmt.Errorf("%w: missing mandatory public_payload_sha256 for declassification", ErrDeclassHashMismatch)
+	}
+	if pubHash != req.ExpectedPublicSHA256 {
 		return fmt.Errorf("%w: public payload sha256 got %s, want %s", ErrDeclassHashMismatch, pubHash, req.ExpectedPublicSHA256)
 	}
 

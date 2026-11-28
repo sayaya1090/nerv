@@ -28,7 +28,8 @@ import (
 var _ port.DelegateAdapter = (*CLIDelegate)(nil)
 
 var (
-	ErrConsultMutatedTree    = errors.New("read-only Consult/Verify turn mutated files on disk")
+	ErrConsultMutatedTree    = port.ErrConsultMutatedTree
+	ErrOpenWorkdirInsideRepo = port.ErrOpenWorkdirInsideRepo
 	ErrMissingOpenProjection = errors.New("open-zone Execute requires a redacted ProjectedTaskSpec (fail-closed)")
 	ErrRunNotFound           = errors.New("active run_id not found")
 )
@@ -274,6 +275,14 @@ func (d *CLIDelegate) runProcess(
 		effectiveZone = reqZone
 	}
 
+	// SECURITY INVARIANT (Fail-Closed): open-zone delegates may NEVER execute with Workdir inside ANY git
+	// repository or configured RepoRoot/ExtraRepoRoots (preventing Workdir="." from re-exposing internal code!).
+	if effectiveZone == zone.Open {
+		if err := d.validateOpenWorkdir(workdir); err != nil {
+			return port.RunOutput{}, err
+		}
+	}
+
 	// Create isolated disposable HOME and TMPDIR per run so CLI state/temp writes never touch host ~,
 	// global /tmp, sibling runs, or read-only Consult/Verify schemas!
 	rtRoot, err := NervRuntimeTempRoot()
@@ -515,23 +524,65 @@ func (d *CLIDelegate) effectiveDeniedReadPaths(workdir string, effectiveZone zon
 			paths = append(paths, d.cfg.RepoRoot)
 		}
 		paths = append(paths, d.cfg.ExtraRepoRoots...)
-		if cwd, err := os.Getwd(); err == nil && cwd != "" && evalOrAbs(cwd) != evalOrAbs(workdir) {
-			paths = append(paths, detectGitToplevelOrDir(cwd))
+		if cwd, err := os.Getwd(); err == nil && cwd != "" {
+			if gitTop := findGitAncestor(cwd); gitTop != "" {
+				paths = append(paths, gitTop)
+			} else if evalOrAbs(cwd) != evalOrAbs(workdir) {
+				paths = append(paths, evalOrAbs(cwd))
+			}
 		}
 	}
 	return paths
 }
 
-func detectGitToplevelOrDir(dir string) string {
+func (d *CLIDelegate) validateOpenWorkdir(workdir string) error {
+	if strings.TrimSpace(workdir) == "" {
+		return fmt.Errorf("%w: empty workdir", ErrOpenWorkdirInsideRepo)
+	}
+	realWork := evalOrAbs(workdir)
+	if cwd, err := os.Getwd(); err == nil && cwd != "" && realWork == evalOrAbs(cwd) {
+		return fmt.Errorf("%w: workdir %q equals coordinator working directory", ErrOpenWorkdirInsideRepo, realWork)
+	}
+	if gitTop := findGitAncestor(realWork); gitTop != "" {
+		return fmt.Errorf("%w: workdir %q is inside git repository %q", ErrOpenWorkdirInsideRepo, realWork, gitTop)
+	}
+	var roots []string
+	if strings.TrimSpace(d.cfg.RepoRoot) != "" {
+		roots = append(roots, d.cfg.RepoRoot)
+	}
+	roots = append(roots, d.cfg.ExtraRepoRoots...)
+	for _, r := range roots {
+		cleanRoot := evalOrAbs(r)
+		if cleanRoot == "" {
+			continue
+		}
+		if realWork == cleanRoot || strings.HasPrefix(realWork, cleanRoot+string(filepath.Separator)) {
+			return fmt.Errorf("%w: workdir %q is inside configured repo root %q", ErrOpenWorkdirInsideRepo, realWork, cleanRoot)
+		}
+	}
+	return nil
+}
+
+func findGitAncestor(dir string) string {
 	curr := evalOrAbs(dir)
+	if curr == "" {
+		return ""
+	}
 	for {
-		if _, err := os.Stat(filepath.Join(curr, ".git")); err == nil {
+		if _, err := os.Lstat(filepath.Join(curr, ".git")); err == nil {
 			return curr
 		}
 		parent := filepath.Dir(curr)
 		if parent == curr || parent == "/" {
-			return evalOrAbs(dir)
+			return ""
 		}
 		curr = parent
 	}
+}
+
+func detectGitToplevelOrDir(dir string) string {
+	if top := findGitAncestor(dir); top != "" {
+		return top
+	}
+	return evalOrAbs(dir)
 }

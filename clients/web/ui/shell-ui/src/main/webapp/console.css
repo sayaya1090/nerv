@@ -930,6 +930,13 @@ article.kcard h2 {
 }
 .inquiry-head { margin-bottom: 10px; }
 .inquiry-head h3 { color: var(--md-sys-color-on-surface); }
+.inquiry-collapse { margin-bottom: 12px; }
+.inquiry-collapse summary {
+  font-size: var(--md-sys-typescale-label-medium-size);
+  line-height: var(--md-sys-typescale-label-medium-line-height);
+  color: var(--md-sys-color-tertiary);
+  margin-bottom: 8px;
+}
 .inquiry-thread {
   display: flex;
   flex-direction: column;
@@ -942,11 +949,25 @@ article.kcard h2 {
   border-radius: var(--md-sys-shape-corner-small);
   border: 1px solid var(--md-sys-color-outline-variant);
 }
+.inquiry-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .inquiry-q {
   font-size: var(--md-sys-typescale-label-large-size);
   line-height: var(--md-sys-typescale-label-large-line-height);
   font-weight: var(--md-sys-typescale-label-large-weight);
   color: var(--md-sys-color-primary);
+}
+.inquiry-err {
+  margin-top: 6px;
+  font-family: var(--nerv-font-mono);
+  font-size: var(--md-sys-typescale-label-small-size);
+  line-height: var(--md-sys-typescale-label-small-line-height);
+  color: var(--md-sys-color-error);
 }
 .inquiry-a {
   margin-top: 6px;
@@ -954,6 +975,12 @@ article.kcard h2 {
   font-size: var(--md-sys-typescale-body-medium-size);
   line-height: var(--md-sys-typescale-body-medium-line-height);
   color: var(--md-sys-color-on-surface);
+}
+.inquiry-caution {
+  margin-top: 6px;
+  font-size: var(--md-sys-typescale-label-small-size);
+  line-height: var(--md-sys-typescale-label-small-line-height);
+  color: var(--md-sys-color-tertiary);
 }
 .inquiry-presets {
   display: flex;

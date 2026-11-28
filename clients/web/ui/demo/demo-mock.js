@@ -399,6 +399,9 @@
     const opt = String(body.option || "");
     if (!card.options.some(o => o.option_id === opt) && !card.system_actions.includes(opt))
       return json(400, {error: `unknown option "${opt}" for decision "${card.decision_id}"`});
+    const isApproval = opt !== "defer" && opt !== "abort_case" && !opt.startsWith("reject_");
+    if (card.risk_tier === "high" && isApproval && body.evidence_viewed !== true)
+      return json(400, {error: "high-risk decision requires reviewing evidence before approval"});
     const c = state.cases.find(x => x.case_id === card.case_id);
     let published = false;
     if (opt !== "defer") {

@@ -259,15 +259,19 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	seats, _ := s.svc.ListSeats(r.Context(), zone.Secure)
 	inquiriesByDec := make(map[string][]app.DecisionInquiry)
 	assigneesByDec := make(map[string][]string)
+	eventsByCase := make(map[string][]ledger.Event)
 	inquiriesByCase := make(map[string][]app.DecisionInquiry)
 	for _, it := range items {
-		assigneesByDec[it.DecisionID] = s.svc.DecisionAssignees(r.Context(), it.CaseID, it)
-		if _, loaded := inquiriesByCase[it.CaseID]; !loaded {
-			list, _ := s.svc.ListDecisionInquiries(r.Context(), it.CaseID)
-			inquiriesByCase[it.CaseID] = list
+		evs, loaded := eventsByCase[it.CaseID]
+		if !loaded {
+			evs, _ = s.store.ReadCase(r.Context(), it.CaseID, 0)
+			eventsByCase[it.CaseID] = evs
+			inquiriesByCase[it.CaseID] = app.ExtractDecisionInquiries(evs)
 		}
+		assigneesByDec[it.DecisionID] = app.ResolveDecisionAssignees(it, seats, evs)
 		for _, inq := range inquiriesByCase[it.CaseID] {
 			if inq.DecisionID == it.DecisionID {
 				inquiriesByDec[it.DecisionID] = append(inquiriesByDec[it.DecisionID], inq)
@@ -349,8 +353,8 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "decision is no longer in the inbox")
 		return
 	}
-	if req.EvidenceViewed != nil && !*req.EvidenceViewed && card.RiskTier == caseflow.RiskHigh &&
-		req.Option != "defer" && req.Option != "abort_case" && !strings.HasPrefix(req.Option, "reject_") {
+	isApproval := req.Option != "defer" && req.Option != "abort_case" && !strings.HasPrefix(req.Option, "reject_")
+	if card.RiskTier == caseflow.RiskHigh && isApproval && (req.EvidenceViewed == nil || !*req.EvidenceViewed) {
 		writeJSONError(w, http.StatusBadRequest, "high-risk decision requires reviewing evidence before approval")
 		return
 	}
@@ -406,6 +410,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		DAGNodes  []caseDAGNode     `json:"dag_nodes,omitempty"`
 	}
 	var cases []any
+	var loadedForMatrix []loadedCaseForMatrix
 	for _, id := range ids {
 		c, err := s.svc.LoadCase(r.Context(), id)
 		if err != nil {
@@ -424,7 +429,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		}
 		var gateTasks []taskGateSummary
 		byTask := make(map[string]taskGateSummary)
-		var latestPact *pact.Pact
+		var rawPact *pact.Pact
 		var latestPactID string
 		if evs, rErr := s.store.ReadCase(r.Context(), id, 0); rErr == nil {
 			var taskOrder []string
@@ -440,9 +445,9 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 							latestPactID = pw.PactID
 						}
 						if pw.Pact != nil && len(pw.Pact.Tasks) > 0 {
-							latestPact = pw.Pact
-							if latestPact.PactID != "" {
-								latestPactID = latestPact.PactID
+							rawPact = pw.Pact
+							if rawPact.PactID != "" {
+								latestPactID = rawPact.PactID
 							}
 						}
 					}
@@ -474,15 +479,13 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		latestPact := projectPactForZone(rawPact, z)
 		var visibleTasks []pact.Task
 		var dagNodes []caseDAGNode
 		if latestPact != nil {
 			visibleIDs := make(map[string]bool)
 			nodeStatus := make(map[string]string)
 			for _, dn := range latestPact.Decisions {
-				if z == zone.Open && dn.ZoneVisibility != zone.Open {
-					continue
-				}
 				nid := "decision:" + dn.DecisionID
 				visibleIDs[nid] = true
 				st := "blocked"
@@ -504,13 +507,9 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 				})
 			}
 			for _, t := range latestPact.Tasks {
-				if z == zone.Open && t.Zone != zone.Open {
-					continue
-				}
 				visibleTasks = append(visibleTasks, t)
 				visibleIDs[t.TaskID] = true
 			}
-			// Filter gateTasks to visible tasks if Pact is known in open zone.
 			if z == zone.Open && len(visibleTasks) > 0 {
 				filteredGates := gateTasks[:0]
 				for _, gt := range gateTasks {
@@ -587,8 +586,17 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			GateTasks: gateTasks,
 			DAGNodes:  dagNodes,
 		})
+		byTaskGate := make(map[string]matrixGateStatus, len(gateTasks))
+		for _, gt := range gateTasks {
+			byTaskGate[gt.TaskID] = matrixGateStatus{Passed: gt.Passed, Verifier: gt.VerifierDelegate}
+		}
+		loadedForMatrix = append(loadedForMatrix, loadedCaseForMatrix{
+			Case:    &cCopy,
+			RawPact: rawPact,
+			ByGate:  byTaskGate,
+		})
 	}
-	matrix := s.buildSquadMatrix(r.Context(), z)
+	matrix := s.buildSquadMatrixFromLoaded(r.Context(), z, loadedForMatrix)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "cases": cases, "squad_matrix": matrix})
 }
 
@@ -892,8 +900,103 @@ type squadMatrixView struct {
 	Squads []squadMatrixRow `json:"squads"`
 }
 
+type matrixGateStatus struct {
+	Passed   bool
+	Verifier string
+}
+
+type loadedCaseForMatrix struct {
+	Case    *caseflow.Case
+	RawPact *pact.Pact
+	ByGate  map[string]matrixGateStatus
+}
+
+// projectPactForZone is the single zone-projection chokepoint whenever a persisted Pact is read for web views:
+// in open zone it strips all secure tasks, non-open decisions, blast_radius, and cross-zone task dependencies.
+func projectPactForZone(p *pact.Pact, z zone.Zone) *pact.Pact {
+	if p == nil {
+		return nil
+	}
+	if z == zone.Secure {
+		cp := *p
+		return &cp
+	}
+	out := pact.Pact{
+		SchemaVersion: p.SchemaVersion,
+		PactID:        p.PactID,
+		Revision:      p.Revision,
+		CaseID:        p.CaseID,
+		Zone:          zone.Open,
+	}
+	visibleIDs := make(map[string]bool)
+	for _, dn := range p.Decisions {
+		if dn.ZoneVisibility == zone.Open {
+			out.Decisions = append(out.Decisions, dn)
+			visibleIDs["decision:"+dn.DecisionID] = true
+		}
+	}
+	for _, t := range p.Tasks {
+		if t.Zone == zone.Open {
+			visibleIDs[t.TaskID] = true
+			visibleIDs["task:"+t.TaskID] = true
+		}
+	}
+	for _, t := range p.Tasks {
+		if t.Zone != zone.Open {
+			continue
+		}
+		tCopy := t
+		tCopy.DependsOn = nil
+		for _, dep := range t.DependsOn {
+			if visibleIDs[dep] {
+				tCopy.DependsOn = append(tCopy.DependsOn, dep)
+			}
+		}
+		out.Tasks = append(out.Tasks, tCopy)
+	}
+	return &out
+}
+
 // buildSquadMatrix constructs a zone-isolated Squad(Case rail) x Team(Seat/Delegate) 2D assignment grid.
 func (s *Server) buildSquadMatrix(ctx context.Context, z zone.Zone) squadMatrixView {
+	var loaded []loadedCaseForMatrix
+	caseIDs, _ := s.store.ListCases(ctx)
+	for _, cid := range caseIDs {
+		c, err := s.svc.LoadCase(ctx, cid)
+		if err != nil || (z == zone.Open && c.Zone != zone.Open) {
+			continue
+		}
+		var rawPact *pact.Pact
+		byTaskGate := make(map[string]matrixGateStatus)
+		if evs, rErr := s.store.ReadCase(ctx, cid, 0); rErr == nil {
+			for _, ev := range evs {
+				switch ev.Type {
+				case ledger.PactDrafted, ledger.PactRevised:
+					var pw struct {
+						Pact *pact.Pact `json:"pact"`
+					}
+					if json.Unmarshal(ev.Data, &pw) == nil && pw.Pact != nil && len(pw.Pact.Tasks) > 0 {
+						rawPact = pw.Pact
+					}
+				case ledger.GateEvaluated:
+					var gp struct {
+						Scope            string `json:"scope"`
+						TaskID           string `json:"task_id"`
+						Passed           bool   `json:"passed"`
+						VerifierDelegate string `json:"verifier_delegate"`
+					}
+					if json.Unmarshal(ev.Data, &gp) == nil && gp.Scope == "task" && gp.TaskID != "" {
+						byTaskGate[gp.TaskID] = matrixGateStatus{Passed: gp.Passed, Verifier: gp.VerifierDelegate}
+					}
+				}
+			}
+		}
+		loaded = append(loaded, loadedCaseForMatrix{Case: c, RawPact: rawPact, ByGate: byTaskGate})
+	}
+	return s.buildSquadMatrixFromLoaded(ctx, z, loaded)
+}
+
+func (s *Server) buildSquadMatrixFromLoaded(ctx context.Context, z zone.Zone, loaded []loadedCaseForMatrix) squadMatrixView {
 	seatsMap, _ := s.svc.ListSeats(ctx, z)
 	fleet, _ := s.svc.ListDelegateStatuses(ctx, z)
 	agentStateByDel := make(map[string]string, len(fleet))
@@ -929,51 +1032,21 @@ func (s *Server) buildSquadMatrix(ctx context.Context, z zone.Zone) squadMatrixV
 	}
 
 	var squads []squadMatrixRow
-	caseIDs, _ := s.store.ListCases(ctx)
-	for _, cid := range caseIDs {
-		c, err := s.svc.LoadCase(ctx, cid)
-		if err != nil || (z == zone.Open && c.Zone != zone.Open) {
+	for _, item := range loaded {
+		c := item.Case
+		if c == nil || (z == zone.Open && c.Zone != zone.Open) {
 			continue
 		}
-		var latestPact *pact.Pact
-		byTaskGate := make(map[string]struct {
-			Passed   bool
-			Verifier string
-		})
-		if evs, rErr := s.store.ReadCase(ctx, cid, 0); rErr == nil {
-			for _, ev := range evs {
-				switch ev.Type {
-				case ledger.PactDrafted, ledger.PactRevised:
-					var pw struct {
-						Pact *pact.Pact `json:"pact"`
-					}
-					if json.Unmarshal(ev.Data, &pw) == nil && pw.Pact != nil && len(pw.Pact.Tasks) > 0 {
-						latestPact = pw.Pact
-					}
-				case ledger.GateEvaluated:
-					var gp struct {
-						Scope            string `json:"scope"`
-						TaskID           string `json:"task_id"`
-						Passed           bool   `json:"passed"`
-						VerifierDelegate string `json:"verifier_delegate"`
-					}
-					if json.Unmarshal(ev.Data, &gp) == nil && gp.Scope == "task" && gp.TaskID != "" {
-						byTaskGate[gp.TaskID] = struct {
-							Passed   bool
-							Verifier string
-						}{Passed: gp.Passed, Verifier: gp.VerifierDelegate}
-					}
-				}
-			}
-		}
+		rawPact := item.RawPact
+		byTaskGate := item.ByGate
 
 		cells := make(map[string][]squadCellTask)
 		gatesTotal := c.GatesTotal
 		gatesPassed := c.GatesPassed
-		if latestPact != nil {
-			decApproved := make(map[string]bool, len(latestPact.Decisions))
-			decVisible := make(map[string]bool, len(latestPact.Decisions))
-			for _, dn := range latestPact.Decisions {
+		if rawPact != nil {
+			decApproved := make(map[string]bool, len(rawPact.Decisions))
+			decVisible := make(map[string]bool, len(rawPact.Decisions))
+			for _, dn := range rawPact.Decisions {
 				if z == zone.Open && dn.ZoneVisibility != zone.Open {
 					continue
 				}
@@ -982,10 +1055,10 @@ func (s *Server) buildSquadMatrix(ctx context.Context, z zone.Zone) squadMatrixV
 					decApproved[dn.DecisionID] = true
 				}
 			}
-			taskDone := make(map[string]bool, len(latestPact.Tasks))
+			taskDone := make(map[string]bool, len(rawPact.Tasks))
 			visibleTaskCount := 0
 			passedTaskCount := 0
-			for _, t := range latestPact.Tasks {
+			for _, t := range rawPact.Tasks {
 				if z == zone.Open && t.Zone != zone.Open {
 					continue
 				}

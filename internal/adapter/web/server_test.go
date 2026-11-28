@@ -19,6 +19,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -160,8 +161,16 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 	askRec := httptest.NewRecorder()
 	srv.ServeHTTP(askRec, newLoopbackReq(http.MethodPost, "/api/decisions/ask",
 		`{"case_id":"CASE-90","decision_id":"dec_90","target_seat":"orders-api","question":"원가율이 포함됐나요?"}`, srv.Token()))
-	if askRec.Code != http.StatusOK || !strings.Contains(askRec.Body.String(), "원가율이 포함됐나요?") {
-		t.Fatalf("expected 200 OK from /api/decisions/ask, got %d: %s", askRec.Code, askRec.Body.String())
+	if askRec.Code != http.StatusOK || !strings.Contains(askRec.Body.String(), "원가율이 포함됐나요?") || !strings.Contains(askRec.Body.String(), `"delegate":"coordinator"`) || !strings.Contains(askRec.Body.String(), `"source":"context_brief"`) {
+		t.Fatalf("expected 200 OK with coordinator context_brief from /api/decisions/ask, got %d: %s", askRec.Code, askRec.Body.String())
+	}
+
+	// High-risk decision MUST reject omitted or false evidence_viewed (400 Bad Request)!
+	noEvRec := httptest.NewRecorder()
+	srv.ServeHTTP(noEvRec, newLoopbackReq(http.MethodPost, "/api/decisions/resolve",
+		`{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public","snapshot_token":"`+inboxResp.SnapshotToken+`"}`, srv.Token()))
+	if noEvRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request when evidence_viewed is omitted on RiskHigh approval, got %d (%s)", noEvRec.Code, noEvRec.Body.String())
 	}
 
 	// A second manager tab is already subscribed when the decision is resolved.
@@ -185,9 +194,9 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 	}
 	validRec := httptest.NewRecorder()
 	srv.ServeHTTP(validRec, newLoopbackReq(http.MethodPost, "/api/decisions/resolve",
-		`{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public","snapshot_token":"`+inboxResp.SnapshotToken+`"}`, srv.Token()))
+		`{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public","snapshot_token":"`+inboxResp.SnapshotToken+`","evidence_viewed":true}`, srv.Token()))
 	if validRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK on valid snapshot_token resolve, got %d (%s)", validRec.Code, validRec.Body.String())
+		t.Fatalf("expected 200 OK on valid snapshot_token + evidence_viewed resolve, got %d (%s)", validRec.Code, validRec.Body.String())
 	}
 
 	foundRefresh := false
@@ -389,5 +398,108 @@ func TestWebBFFGraphAndKanbanPayloadsRespectZoneIsolation(t *testing.T) {
 	}
 	if !strings.Contains(openRels.Body.String(), "FB-OPEN-1") || !strings.Contains(openRels.Body.String(), "ISS-OPEN-1") {
 		t.Fatalf("expected open feedback/issue in /api/releases?zone=open: %s", openRels.Body.String())
+	}
+}
+
+type spyConsultDelegate struct {
+	name       string
+	lastReq    port.ConsultRequest
+	briefBytes string
+	retText    string
+	retErr     error
+}
+
+func (s *spyConsultDelegate) Name() string        { return s.name }
+func (s *spyConsultDelegate) ModelFamily() string { return "spy-family" }
+func (s *spyConsultDelegate) Probe(context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{Delegate: s.name, Healthy: true}, nil
+}
+func (s *spyConsultDelegate) Consult(_ context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	s.lastReq = req
+	if b, err := os.ReadFile(filepath.Join(req.Workdir, "brief.txt")); err == nil {
+		s.briefBytes = string(b)
+	}
+	return port.RunOutput{Text: s.retText}, s.retErr
+}
+func (s *spyConsultDelegate) Execute(context.Context, port.ExecuteRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (s *spyConsultDelegate) Verify(context.Context, port.VerifyRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (s *spyConsultDelegate) Interrupt(context.Context, string) error { return nil }
+
+func TestAskDecisionOwnerScratchCellRecallTaintFilterAndMutatedTreeEscalation(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	spy := &spyConsultDelegate{name: "codex", retText: "배치 쿼리 청크 단위는 500건입니다."}
+	svc := app.NewService(st, declass.New()).WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{
+		"codex": spy,
+	})
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "orders-api", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: "local", Delegate: "codex", AllowedNamespaces: []string{"services/orders/**"},
+	}, zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}); err != nil {
+		t.Fatal(err)
+	}
+	// Seed RoleDossier with BOTH a clean principle AND a tainted/open-sourced principle:
+	// AskDecisionOwner MUST use Recall() so the tainted principle NEVER enters brief.txt!
+	dos, err := svc.Dossiers().LoadDossier(ctx, "orders-api", zone.Secure)
+	if err != nil || dos == nil {
+		t.Fatalf("load dossier: %v", err)
+	}
+	dos.SemanticPrinciples = []dossier.Principle{
+		{ID: "p_clean", SourceZone: zone.Secure, AppliesWhen: "patch_small", Claim: "CLEAN_PRINCIPLE_500", EvidenceCases: []string{"C1", "C2"}},
+		{ID: "p_tainted", SourceZone: zone.Open, Tainted: true, AppliesWhen: "patch_small", Claim: "POISONED_INJECTION_DO_NOT_INCLUDE", EvidenceCases: []string{"C3", "C4"}},
+	}
+	if err := svc.Dossiers().SaveDossier(ctx, dos); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.OpenCase(ctx, "CASE-INQ", "질의 격리 검증", zone.Secure, 30, 3.0); err != nil {
+		t.Fatal(err)
+	}
+	p := pact.Pact{
+		SchemaVersion: 1, PactID: "pact_inq", Revision: 1, CaseID: "CASE-INQ", Zone: zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{Compatibility: "internal", Rollback: "manual_migration"},
+		Tasks: []pact.Task{{
+			TaskID: "t1", TaskClass: pact.TaskPatchSmall, Seat: "orders-api", Zone: zone.Secure,
+			Mode: pact.ModeCellExecute, Delegate: "codex", NonGoals: []string{"none"},
+			Handoff:    pact.HandoffSpec{AnswerAs: "diff", SoThat: "test"},
+			Budget:     pact.Budget{MaxMinutes: 10, MaxTokens: 2000, MaxRetries: 1},
+			VerifyCmds: []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "."}},
+		}},
+	}
+	if err := svc.RequestPactRatification(ctx, p, "dec_inq_1"); err != nil {
+		t.Fatal(err)
+	}
+
+	inq, err := svc.AskDecisionOwner(ctx, "CASE-INQ", "dec_inq_1", "orders-api", "청크 단위가 몇 건인가요?")
+	if err != nil {
+		t.Fatalf("AskDecisionOwner failed: %v", err)
+	}
+	cwd, _ := os.Getwd()
+	if spy.lastReq.Workdir == "." || spy.lastReq.Workdir == "" || spy.lastReq.Workdir == cwd {
+		t.Fatalf("AskDecisionOwner passed unsafe Workdir %q (cwd=%q) instead of isolated scratch cell!", spy.lastReq.Workdir, cwd)
+	}
+	if !strings.Contains(spy.briefBytes, "CLEAN_PRINCIPLE_500") || strings.Contains(spy.briefBytes, "POISONED_INJECTION_DO_NOT_INCLUDE") {
+		t.Fatalf("Recall taint filter violated in brief.txt:\n%s", spy.briefBytes)
+	}
+	if inq.Source != "delegate_consult" || inq.Delegate != "codex" {
+		t.Fatalf("expected delegate_consult source, got %+v", inq)
+	}
+
+	// Simulate ErrConsultMutatedTree: MUST record security_alert in ledger AND return error!
+	spy.retErr = port.ErrConsultMutatedTree
+	if _, mErr := svc.AskDecisionOwner(ctx, "CASE-INQ", "dec_inq_1", "orders-api", "변조 테스트"); mErr == nil {
+		t.Fatal("expected ErrConsultMutatedTree to fail AskDecisionOwner loudly")
+	}
+	recorded, _ := svc.ListDecisionInquiries(ctx, "CASE-INQ")
+	if len(recorded) != 2 || recorded[1].Source != "security_alert" || recorded[1].Error == "" {
+		t.Fatalf("expected security_alert inquiry recorded on tree mutation, got %+v", recorded)
 	}
 }

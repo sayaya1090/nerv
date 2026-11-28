@@ -2,6 +2,7 @@ package delegate_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -196,5 +197,51 @@ func TestModelFlagsDefaultSandboxReadDenyAndEgressProxy(t *testing.T) {
 		if err != nil || !strings.Contains(execOut.Text, "ISOLATED_TMP_OK") {
 			t.Fatalf("expected Execute to protect shared schema/tmp while allowing private $TMPDIR, got out=%+v err=%v", execOut, err)
 		}
+	}
+}
+
+func TestOpenZoneConsultRejectsRepoWorkdirFailClosed(t *testing.T) {
+	fakeRepo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(fakeRepo, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(fakeRepo, "services", "orders")
+	if err := os.MkdirAll(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	echoBin := filepath.Join(binDir, "noop.sh")
+	if err := os.WriteFile(echoBin, []byte("#!/bin/sh\necho SHOULD_NEVER_RUN\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	openDel := delegate.NewCLIDelegate(delegate.Config{
+		Harness:          "agy",
+		BinaryOverride:   echoBin,
+		Zone:             zone.Open,
+		RepoRoot:         fakeRepo,
+		DisableOSSandbox: true,
+	})
+	for _, badDir := range []string{".", fakeRepo, subDir} {
+		out, err := openDel.Consult(context.Background(), port.ConsultRequest{
+			RunID:   "open-bad-workdir",
+			Workdir: badDir,
+			Zone:    zone.Open,
+			Prompt:  "read repo",
+		})
+		if !errors.Is(err, delegate.ErrOpenWorkdirInsideRepo) {
+			t.Fatalf("expected ErrOpenWorkdirInsideRepo for open Consult workdir=%q, got out=%+v err=%v", badDir, out, err)
+		}
+	}
+
+	cleanScratch := t.TempDir()
+	out, err := openDel.Consult(context.Background(), port.ConsultRequest{
+		RunID:   "open-clean-scratch",
+		Workdir: cleanScratch,
+		Zone:    zone.Open,
+		Prompt:  "safe scratch",
+	})
+	if err != nil {
+		t.Fatalf("expected clean non-repo scratch dir to succeed in open Consult, got err=%v (out=%+v)", err, out)
 	}
 }

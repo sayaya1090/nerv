@@ -66,7 +66,7 @@
 | | `hill.moved` | `from` / `to` ∈ `triage` \| `investigating` \| `at_risk` \| `coordinating` \| `pact_drafted` \| `crest_review` \| `cell_running` \| `gate_checking` \| `integrating` \| `blocked_on_decision` \| `verified` \| `closed` (복귀 시 `resume_target` 포함) |
 | | `case.closed` | `resolution` ∈ `verified` \| `discarded` \| `aborted` \| `rejected_in_triage`, `merge_commit_sha`, `measured_metrics` |
 | **관리자 결정** | `decision.requested` | `decision_id`(`dec_*`), `ref_id`(연관 `pact_id`/`sprop_*`/`decl_*`/`release_id` 선택), `target_sha256`(비준 대상 본문 해시 선택), `risk_tier`(`low`\|`medium`\|`high`), `blocking_case`(`bool`: `true`면 케이스 전체를 `blocked_on_decision`으로 정지, `false`면 진행 유지하고 의존 태스크만 대기), `kind` ∈ `pact_ratify` \| `declassify` \| `provision_seat` \| `budget_tripped` \| `retries_exhausted` \| `contest` \| `contract_retire` \| `untaint_approve` \| `tainted_merge_approve` \| `deploy_approve` \| `milestone_waive` \| `delegate_failover` |
-| | `decision.inquired` | 결정 전 관리자 질의 및 담당 좌석 응답 기록 (`inquiry_id`, `decision_id`, `target_seat`, `delegate`, `question`, `answer`, `source`: `delegate_consult`\|`context_brief`) |
+| | `decision.inquired` | 결정 전 관리자 질의 및 응답 기록 (`inquiry_id`, `decision_id`, `target_seat`, `delegate`, `question`, `answer`, `source`: `delegate_consult`\|`context_brief`\|`security_alert`, `error`) |
 | | `decision.resolved` | `decision_id`, `selected_option` 또는 `system_action`(`defer`\|`abort_case`), `correction_note`, `source_zone` |
 | **헌장·실행·통합** | `pact.drafted` | `pact_id`, `schema_version`, `revision`, `pact_sha256` |
 | | `pact.revised` | `pact_id`, `prev_revision`, `revision`, `prev_pact_sha256`, `pact_sha256`, `reason` |

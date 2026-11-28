@@ -788,11 +788,12 @@ func evalOrAbs(p string) string {
 	if strings.TrimSpace(p) == "" {
 		return ""
 	}
-	if real, err := filepath.EvalSymlinks(p); err == nil {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = p
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
 		return real
 	}
-	if abs, err := filepath.Abs(p); err == nil {
-		return abs
-	}
-	return p
+	return abs
 }

@@ -401,14 +401,58 @@ func cmdHub(dataDir string, args []string) int {
 		z := fs.String("zone", "secure", "origin zone (secure|open)")
 		seat := fs.String("seat", "local-operator", "producer seat")
 		kind := fs.String("kind", "markdown_summary", "artifact kind")
+		bootstrap := fs.Bool("bootstrap", false, "explicit operator bootstrap flag required when -seat local-operator marks canonical=true")
 		if err := fs.Parse(args[1:]); err != nil || *uri == "" || *title == "" {
-			fmt.Fprintln(os.Stderr, "usage: nerv hub publish -uri specs/sample -title \"...\" -content \"...\" [-zone secure]")
+			fmt.Fprintln(os.Stderr, "usage: nerv hub publish -uri specs/sample -title \"...\" -content \"...\" [-zone secure] [-seat <seat_id> | -bootstrap]")
 			return 2
+		}
+		targetZone := zone.Zone(*z)
+		if !targetZone.Valid() {
+			fmt.Fprintf(os.Stderr, "nerv hub publish: invalid zone %q\n", *z)
+			return 2
+		}
+		if targetZone == zone.Open {
+			if scan := declass.New().Scan(*content); !scan.Passed {
+				fmt.Fprintf(os.Stderr, "nerv hub publish: open-zone scanner blocked payload: %v\n", scan.Findings)
+				return 1
+			}
 		}
 		svc, err := openService(dataDir)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
 			return 1
+		}
+		ctx := context.Background()
+		prodArch := "operator"
+		canonical := *bootstrap
+		receipt := port.GateReceipt{}
+		if *seat != "local-operator" {
+			seats, sErr := svc.ListSeats(ctx, targetZone)
+			if sErr != nil {
+				fmt.Fprintf(os.Stderr, "nerv hub publish: %v\n", sErr)
+				return 1
+			}
+			st, exists := seats[*seat]
+			if !exists || st.Zone != targetZone {
+				fmt.Fprintf(os.Stderr, "nerv hub publish: seat %q is not provisioned in zone %s\n", *seat, targetZone)
+				return 1
+			}
+			if !st.CanPublishArtifact(*uri) {
+				fmt.Fprintf(os.Stderr, "nerv hub publish: seat %q is not permitted to publish %q\n", *seat, *uri)
+				return 1
+			}
+			prodArch = string(st.ArchetypeID)
+			if !*bootstrap {
+				fmt.Fprintln(os.Stderr, "nerv hub publish: canonical agent artifacts must pass ExecutePact Verify Gate (pass -bootstrap for operator-seeded reference files)")
+				return 1
+			}
+		}
+		if *bootstrap {
+			receipt = port.GateReceipt{
+				ReceiptID:        "operator_bootstrap",
+				ProducerDelegate: "operator",
+				VerifierDelegate: "operator",
+			}
 		}
 		sum := sha256.Sum256([]byte(*content))
 		rec := port.ArtifactRecord{
@@ -417,20 +461,21 @@ func cmdHub(dataDir string, args []string) int {
 			SHA256:            hex.EncodeToString(sum[:]),
 			Title:             *title,
 			Kind:              *kind,
-			Canonical:         true,
+			Canonical:         canonical,
 			ProducerSeat:      *seat,
-			ProducerArchetype: "architect",
-			OriginZone:        zone.Zone(*z),
-			ExternalSourced:   zone.Zone(*z) == zone.Open,
+			ProducerArchetype: prodArch,
+			OriginZone:        targetZone,
+			ExternalSourced:   targetZone == zone.Open,
 			DerivedFrom:       []string{},
 			Content:           *content,
+			GateReceipt:       receipt,
 		}
-		if err := svc.Artifacts().Publish(context.Background(), rec); err != nil {
+		if err := svc.Artifacts().Publish(ctx, rec); err != nil {
 			fmt.Fprintf(os.Stderr, "nerv hub publish: %v\n", err)
 			return 1
 		}
-		latest, _, _ := svc.Artifacts().Lookup(context.Background(), zone.Secure, *uri)
-		fmt.Printf("published %s@v%d (%s)\n", *uri, latest.Version, *z)
+		latest, _, _ := svc.Artifacts().Lookup(ctx, zone.Secure, *uri)
+		fmt.Printf("published %s@v%d (%s, canonical=%v)\n", *uri, latest.Version, *z, canonical)
 		return 0
 	}
 	fs := flag.NewFlagSet("hub", flag.ContinueOnError)
