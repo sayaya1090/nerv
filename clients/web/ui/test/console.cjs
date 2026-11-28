@@ -71,7 +71,7 @@ async function run() {
     await manager.getByText('코디네이터 요약 · 대의원 미호출',{exact:true}).waitFor();
     await manager.locator('.inquiry-turn .inquiry-a').first().waitFor();
     const inboxText = await manager.locator('#nerv-view').innerText();
-    assert(!inboxText.includes('원본 SHA-256') && !inboxText.includes('검토 해시'), 'raw SHA-256 labels must not clutter human inbox cards');
+    assert(!inboxText.includes('원본 SHA-256') && !inboxText.includes('검토 해시') && !inboxText.includes('담당석'), 'raw SHA-256 labels or deprecated 담당석 must not appear on inbox cards');
     const isSingleColInbox = await manager.evaluate(() => {
       const view = document.getElementById('nerv-view');
       return view.dataset.screen === 'inbox' && !getComputedStyle(view).gridTemplateColumns.includes(' ');
@@ -79,9 +79,26 @@ async function run() {
     assert.equal(isSingleColInbox, true, 'decision inbox must render as full-width stacked single-column cards');
     const approveBtn = manager.getByText('(권장) 공개본 허브 게시 승인',{exact:true});
     assert.notEqual(await approveBtn.getAttribute('disabled'), null, 'high-risk approval button must start disabled before evidence token');
-    const minted = manager.waitForResponse(r => r.url().endsWith('/api/decisions/evidence'));
+    // Simulate a transient 500 error on the first evidence-token mint: the card MUST reset requesting state
+    // so clicking `.reissue-token` retries immediately without requiring a page reload!
+    let failFirstMint = true;
+    await manager.route('**/api/decisions/evidence', async route => {
+      if (failFirstMint) {
+        failFirstMint = false;
+        await route.fulfill({status: 500, contentType: 'application/json', body: JSON.stringify({error: 'transient mint error'})});
+        return;
+      }
+      await route.continue();
+    });
+    const failedMint = manager.waitForResponse(r => r.url().endsWith('/api/decisions/evidence'));
     await manager.locator('details.evidence-gate summary').click();
+    assert.equal((await failedMint).status(), 500);
+    await manager.getByText('승인 토큰 발급 실패 — 다시 눌러 재시도 (2건)', {exact: true}).waitFor();
+
+    const minted = manager.waitForResponse(r => r.url().endsWith('/api/decisions/evidence'));
+    await manager.locator('button.reissue-token').click();
     assert.equal((await minted).status(), 200);
+    await manager.unroute('**/api/decisions/evidence');
     await manager.locator('md-filled-button:not([disabled])').filter({hasText:'(권장) 공개본 허브 게시 승인'}).waitFor();
 
     // Simulate server-side token expiry/consumption: resolving with the stale token returns 400,

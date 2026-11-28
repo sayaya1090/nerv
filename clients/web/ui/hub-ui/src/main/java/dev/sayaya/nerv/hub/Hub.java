@@ -114,7 +114,7 @@ public class Hub implements EntryPoint {
 
             HTMLElement c = cardIn(target, str(row, "artifact_uri") + " @v" + str(row, "version"),
                     str(row, "title"), originZone, tone);
-            field(c, "작성 담당석", str(row, "producer_seat"));
+            field(c, "작성 에이전트", str(row, "producer_seat"));
             field(c, "출처 케이스", str(row, "source_case_id"));
             field(c, "검증 상태", tainted ? "정제 필요" : "오염 신호 없음");
             if (stale) field(c, "갱신 상태", "재검토 필요");

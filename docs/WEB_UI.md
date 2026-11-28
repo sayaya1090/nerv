@@ -220,7 +220,7 @@ flowchart LR
 ### 4.3 `hub-ui` · `releases-ui` — 계보 방향 그래프 및 연결 흐름 칸반
 
 - **`hub-ui` 파생·반출 계보 그래프 및 상태 칸반**: 콘솔 구역 스위치에 따라 `/api/secure/hub` 또는 `/api/open/hub`만 호출합니다. 상단에 정본 파생(`derived_from`, 실선)과 반출 공개본(`declassified_from_uri`, 점선 — `secure` 전용) 방향 그래프를 그리고, 하단 칸반 보드(`오염 · 정제 대기` / `재검토 필요` / `검증 정본 · 공개본`)에서 산출물 본문 리더(`details.doc-reader`, `textContent` 전용)를 열람합니다.
-- **`releases-ui` 추적 그래프 및 마일스톤·릴리즈 칸반**: `1. 피드백 수렴 → 2. 이슈 추적 → 3. 해결 케이스 → 4. 릴리즈 트레인` 4열 연결 흐름 그래프(`trace-graph`)와 테스트 마일스톤 관문 칸반, 릴리즈 단계별 칸반을 함께 표시합니다.
+- **`releases-ui` 추적 그래프 및 마일스톤·릴리즈 칸반**: `1. 피드백 수렴 → 2. 이슈 추적 → 3. 해결 케이스 → 4. 릴리즈 트레인` 4열 연결 흐름 그래프(`trace-graph`)와 테스트 마일스톤 관문 칸반, 릴리즈 단계별 칸반을 함께 표시하며, `secure` 관리자 세션에서는 관문 통과·승인을 마친 릴리즈의 운영 배포(`POST /api/releases/{releaseID}/deploy`)와 배포 완료 릴리즈의 긴급 롤백(`POST /api/releases/{releaseID}/rollback`) 조작을 지원합니다.
 
 ### 4.5 비용 · 토큰 · 관문 효율 관제 뷰 (`cost-ui` / `UsageProjection`, 목표)
 

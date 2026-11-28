@@ -16,5 +16,7 @@ public final class Host {
     public static native void onEvidenceInvalidated(InvalidationCallback onInvalidated);
     public static native void resolve(String caseId, String decisionId, String option, String label, String snapshot, String evidenceToken);
     public static native void prune(String seatId, String seatZone, String entryId, String label);
+    public static native void deployRelease(String releaseId, String label);
+    public static native void rollbackRelease(String releaseId, String label);
     public static native void ask(String caseId, String decisionId, String targetSeat, String question);
 }

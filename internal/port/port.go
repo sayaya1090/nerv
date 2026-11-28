@@ -28,11 +28,13 @@ type ProbeResult struct {
 
 // ConsultRequest runs a strictly read-only investigation or strict-extract turn.
 type ConsultRequest struct {
-	RunID      string    `json:"run_id"`
-	Workdir    string    `json:"workdir"`
-	Zone       zone.Zone `json:"zone"`
-	Prompt     string    `json:"prompt"`
-	JSONSchema string    `json:"json_schema,omitempty"`
+	RunID      string                `json:"run_id"`
+	Workdir    string                `json:"workdir"`
+	Zone       zone.Zone             `json:"zone"`
+	Prompt     string                `json:"prompt"`
+	JSONSchema string                `json:"json_schema,omitempty"`
+	Endpoint   *zone.EndpointProfile `json:"endpoint,omitempty"`
+	Model      string                `json:"model,omitempty"`
 }
 
 // ExecuteRequest runs a scoped task inside an isolated Cell directory.
@@ -44,15 +46,19 @@ type ExecuteRequest struct {
 	ProjectedSpec *pact.ProjectedTaskSpec `json:"projected_spec,omitempty"`
 	RecallContext string                  `json:"recall_context,omitempty"`
 	MaxCostUSD    float64                 `json:"max_cost_usd,omitempty"`
+	Endpoint      *zone.EndpointProfile   `json:"endpoint,omitempty"`
+	Model         string                  `json:"model,omitempty"`
 }
 
 // VerifyRequest audits a candidate diff and runner output inside a disposable Verify Cell.
 type VerifyRequest struct {
-	RunID          string    `json:"run_id"`
-	VerifyCellPath string    `json:"verify_cell_path"`
-	Zone           zone.Zone `json:"zone"`
-	SchemaPath     string    `json:"schema_path,omitempty"`
-	Prompt         string    `json:"prompt"`
+	RunID          string                `json:"run_id"`
+	VerifyCellPath string                `json:"verify_cell_path"`
+	Zone           zone.Zone             `json:"zone"`
+	SchemaPath     string                `json:"schema_path,omitempty"`
+	Prompt         string                `json:"prompt"`
+	Endpoint       *zone.EndpointProfile `json:"endpoint,omitempty"`
+	Model          string                `json:"model,omitempty"`
 }
 
 // VerifyVerdict captures the structured audit judgement returned by an independent Verifier delegate.

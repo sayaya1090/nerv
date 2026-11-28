@@ -25,14 +25,24 @@ const (
 	TierHybridZones = "hybrid-zones"
 )
 
-// Config holds operator-authorized deployment tier, endpoint profiles, and repository roots loaded from nerv.toml.
+// DelegateProfile holds optional operator-configured executable path, default model, and family overrides
+// under `[delegates.<harness>]` in nerv.toml.
+type DelegateProfile struct {
+	Name        string
+	Binary      string
+	Model       string
+	ModelFamily string
+}
+
+// Config holds operator-authorized deployment tier, endpoint profiles, repository roots, and delegate overrides loaded from nerv.toml.
 type Config struct {
 	DeploymentTier string
 	Endpoints      map[string]zone.EndpointProfile
 	Repos          map[string]string
+	Delegates      map[string]DelegateProfile
 }
 
-// Load parses a minimal TOML configuration defining [endpoints.<name>] and [repos.<id>] sections,
+// Load parses a minimal TOML configuration defining [endpoints.<name>], [repos.<id>], and [delegates.<name>] sections,
 // preserving '#' characters inside quoted string values.
 func Load(path string) (*Config, error) {
 	f, err := os.Open(path)
@@ -44,6 +54,7 @@ func Load(path string) (*Config, error) {
 	cfg := &Config{
 		Endpoints: make(map[string]zone.EndpointProfile),
 		Repos:     make(map[string]string),
+		Delegates: make(map[string]DelegateProfile),
 	}
 	var currentKind, currentSection string
 
@@ -68,6 +79,14 @@ func Load(path string) (*Config, error) {
 			if repoID, ok := strings.CutPrefix(sec, "repos."); ok && strings.TrimSpace(repoID) != "" {
 				currentKind = "repo"
 				currentSection = strings.TrimSpace(repoID)
+				continue
+			}
+			if delName, ok := strings.CutPrefix(sec, "delegates."); ok && strings.TrimSpace(delName) != "" {
+				currentKind = "delegate"
+				currentSection = strings.TrimSpace(delName)
+				dp := cfg.Delegates[currentSection]
+				dp.Name = currentSection
+				cfg.Delegates[currentSection] = dp
 				continue
 			}
 			currentKind = ""
@@ -102,6 +121,23 @@ func Load(path string) (*Config, error) {
 				}
 				cfg.Repos[currentSection] = s
 			}
+			continue
+		}
+		if currentKind == "delegate" {
+			dp := cfg.Delegates[currentSection]
+			s, err := unquoteString(val)
+			if err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+			}
+			switch key {
+			case "binary":
+				dp.Binary = strings.TrimSpace(s)
+			case "model":
+				dp.Model = strings.TrimSpace(s)
+			case "model_family":
+				dp.ModelFamily = strings.TrimSpace(s)
+			}
+			cfg.Delegates[currentSection] = dp
 			continue
 		}
 		ep := cfg.Endpoints[currentSection]

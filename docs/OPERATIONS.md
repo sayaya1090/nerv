@@ -103,13 +103,13 @@ path = "../payments-service"
 | `nerv archetypes` | `./nerv archetypes` | 내장 9대 표준 직군 프리셋의 기본 구역, 플레이북 ID, 허용 도구(`tool_presets`), 허브 네임스페이스를 출력합니다. |
 | `nerv seat add` | `./nerv seat add -id billing-api -archetype backend-dev -delegate codex -ns "services/billing/**"` | N:1 명명 규칙·구역·네임스페이스 경계를 검증한 뒤 해당 구역 전역 원장에 `seat.provisioned`를 기록하고 초급 `RoleDossier`를 생성합니다. |
 | `nerv seats` | `./nerv seats -zone open` | 지정한 열람 구역(`secure` 또는 `open`)에서 볼 수 있는 활성 `Seat` 목록을 조회합니다(`open` 지정 시 `secure` Seat는 물리적으로 읽지 않음). |
-| `nerv case new` | `./nerv case new -id CASE-18 -goal "팀 요금제 출시" -zone secure -minutes 45 -cost 5.0` | 새 케이스를 생성하고 오르막 `investigating` 상태로 진입시킵니다. |
-| `nerv pact check` | `./nerv pact check -file pact.json` | `Pact` JSON 파일의 스키마 버전, 선언된 결정 노드(`decisions[]`), 러너 허용목록, `$slot` 바인딩, 오염 격리(`Extractor Quarantine`), DAG 무순환성 및 위상 실행 순서를 오프라인 검증합니다. |
+| `nerv case` | `./nerv case new ...` / `investigate -id CASE-18 -seat billing-api -question "..."` / `run -id CASE-18` | 새 케이스 생성, 읽기 전용 격리 셀 원인 조사(`RoleDossier` 자동 회상 및 증거 등록), 비준된 `Pact`의 격리 셀 실행·이종 검증·통합 병합을 수행합니다. |
+| `nerv pact` | `./nerv pact check -file pact.json` / `submit -file pact.json` / `ratify -file pact.json [-decision dec_...]` | `Pact` 오프라인 정합성 검증, Loop 2 결정 수신함 비준 상정(`pact.drafted`), Loop 1 자동 비준 또는 승인된 결정 기반 비준(`pact.ratified`)을 수행합니다. |
 | `nerv declass` | `./nerv declass -case CASE-18 -id dec_20261128_002 -src specs/team@v1 -summary "..."` | 공개 요약본을 결정론적 스캐너로 먼저 검사합니다. 시크릿·내부 호스트·절대경로·5줄 초과 코드가 발견되면 즉시 종료 코드 `1`로 거절하고 `artifact.declass_rejected`를 남기며, 통과 시 결정 수신함에 상정합니다. |
 | `nerv decide` | `./nerv decide inspect 1` → `./nerv decide 1 1 <스냅샷토큰> [evtok_...]` | `nerv status` 스냅샷 토큰으로 큐 변동(TOCTOU)을 방어하며, 고위험(`risk_tier=high`) 승인 시에는 `nerv decide inspect`가 발급한 일회용 열람 토큰(`evtok_*`)을 필수로 검증·소진합니다. |
 | `nerv feedback` | `./nerv feedback add -id fb_01 -channel customer_portal -summary "..." -issue ISS-42` | 외부 고객(`open` 오염 격리) 및 내부 QA/관측(`secure`) 피드백을 수렴·조회합니다. |
 | `nerv issue` | `./nerv issue new -id ISS-42 -title "..." -severity high -case CASE-11 -release REL-01` | 피드백이 연결된 이슈를 등록하고 해결 케이스·목표 릴리즈를 추적합니다. |
-| `nerv release` | `./nerv release plan ...` / `test ...` / `render -id REL-01 -out release.md` | 릴리즈·테스트 일정·배포 관문을 관리하고 실물 마크다운 성적표 산출물(`deliverable.md`)을 허브 및 지정 경로에 발행합니다. |
+| `nerv release` | `./nerv release plan ...` / `test ...` / `request-deploy ...` / `deploy -id REL-01` / `rollback -id REL-01` / `render ...` | 릴리즈·테스트 일정·배포 승인 상정·원자적 CAS 운영 배포(`release.deployed`)·긴급 롤백(`release.rolled_back`)을 수행하고 실물 마크다운 성적표(`deliverable.md`)를 허브에 발행합니다. |
 | `nerv hub` | `./nerv hub -zone open` / `./nerv hub publish -uri specs/ref -title "..." -content "..." -bootstrap` | 공유 산출물 허브를 조회하거나 운영자 참조 문서를 게시합니다(기본 `canonical=false`; 정본 부트스트랩은 `-bootstrap` 명시 시 `receipt_id="operator_bootstrap"`으로 교차 검증 영수증과 분리 기록). |
 | `nerv status` | `./nerv status` | 미결 결정 수신함(`#1`, `#2` 번호 부여), 활성 케이스 언덕 현황, 예정된 릴리즈·테스트 관문(`K/N`)을 한 화면에 출력합니다. |
 

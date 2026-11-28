@@ -107,11 +107,11 @@
     ];
     const decisions = [
       {decision_id: "dec_20261128_001", case_id: "CASE-18", kind: "provision_seat", risk_tier: "low",
-        headline: "표준 직군 배치: Seat 'b2b-marketer' (프리셋 growth-marketer, open 구역)",
+        headline: "전담 에이전트 배치: 'b2b-marketer' (역할 growth-marketer, open 구역)",
         blocking_impact: "승인 전까지 랜딩 카피 브리프 태스크(t3) 대기", ref_id: "sprop_20261128_001",
-        tried_and_evidence: ["허브의 외부 조사본 market/competitor-pricing@v2와 공개 예정 기능 요약을 결합할 전담 마케터 Seat가 없음", "구성: Zone=open(사내 코드 차단) · 하네스=agy · 초기 숙련도 0건"],
-        options: [option("approve_seat", "(권장) b2b-marketer 배치 승인", "open 구역 Seat 생성, 빈 직무 보관함으로 시작", "초기 숙련도 낮음"),
-          option("assign_existing", "기존 리서처(saas-researcher)에게 겸임 지시", "Seat 추가 없음", "리서처 업무 지연")],
+        tried_and_evidence: ["허브의 외부 조사본 market/competitor-pricing@v2와 공개 예정 기능 요약을 결합할 전담 마케터 에이전트가 없음", "구성: Zone=open(사내 코드 차단) · 런타임=agy · 초기 숙련도 0건"],
+        options: [option("approve_seat", "(권장) b2b-marketer 에이전트 배치 승인", "open 구역 전담 에이전트 생성, 빈 직무 보관함으로 시작", "초기 숙련도 낮음"),
+          option("assign_existing", "기존 리서처(saas-researcher)에게 겸임 지시", "에이전트 추가 없음", "리서처 업무 지연")],
         approve_options: ["approve_seat"], system_actions: ["defer", "abort_case"], recommendation: "approve_seat"},
       {decision_id: "dec_20261128_002", case_id: "CASE-18", kind: "declassify", risk_tier: "high",
         headline: "산출물 specs/team-plan-features@v1 비식별 공개본(.public) 반출 승인 요청",
@@ -239,8 +239,8 @@
     const list = [];
     if (z === "secure") list.push({id: "inbox", title: "결정 수신함", path: "/inbox", badge: pending().length});
     list.push({id: "cases", title: "케이스 상황판", path: "/cases", badge: visibleCases(z).length},
-      {id: "hub", title: "공유 산출물 허브", path: "/hub"}, {id: "seats", title: "직군 담당석", path: "/seats"},
-      {id: "releases", title: "릴리즈 · 배포 관문", path: "/releases"}, {id: "agents", title: "에이전트 가동 상태", path: "/agents"});
+      {id: "hub", title: "공유 산출물 허브", path: "/hub"}, {id: "seats", title: "전담 에이전트", path: "/seats"},
+      {id: "releases", title: "릴리즈 · 배포 관문", path: "/releases"}, {id: "agents", title: "런타임 가동 상태", path: "/agents"});
     return {zone: z, menus: list};
   }
   function casesFor(z) {
@@ -446,7 +446,7 @@
     } else if (card.kind === "pact_ratify") {
       answer = `[${seatId} 답변] 공개 REST 스키마와 DB 마이그레이션 없이 단건 루프 조회만 500건 청크 IN 배치 쿼리로 치환합니다. 카나리 지표 이상 시 단일 커밋 git revert로 즉시 이전 상태로 복구됩니다.`;
     } else {
-      answer = `[${seatId} 답변] 새로 배치되는 좌석은 open 구역 전용이라 사내 저장소와 secure 허브에 접근할 수 없으며, 승인된 .public 요약본과 외부 공개 자료만 읽습니다.`;
+      answer = `[${seatId} 답변] 새로 배치되는 전담 에이전트는 open 구역 전용이라 사내 저장소와 secure 허브에 접근할 수 없으며, 승인된 .public 요약본과 외부 공개 자료만 읽습니다.`;
     }
     const list = (state.inquiries[card.decision_id] ||= []);
     const inq = {
@@ -544,6 +544,26 @@
     return json(200, {pruned: true, seat_id: seatId, removed_id: entryId});
   }
 
+  function deployDemoRelease(releaseId) {
+    const row = state.releases.find(r => r.release.release_id === releaseId);
+    if (!row) return json(404, {error: "release not found"});
+    if (row.release.state === "released" || row.release.state === "rolled_back")
+      return json(409, {error: "cannot mutate or re-deploy an already released or rolled_back release"});
+    if (!row.readiness?.ready) return json(400, {error: "release is not ready for deploy"});
+    row.release.state = "released";
+    broadcast({type: "release.deployed", zone: row.release.zone || "secure", data: {release_id: releaseId}});
+    return json(200, {released: true, release: row.release});
+  }
+
+  function rollbackDemoRelease(releaseId) {
+    const row = state.releases.find(r => r.release.release_id === releaseId);
+    if (!row) return json(404, {error: "release not found"});
+    if (row.release.state !== "released") return json(409, {error: "release must be in released state to rollback"});
+    row.release.state = "rolled_back";
+    broadcast({type: "release.rolled_back", zone: row.release.zone || "secure", data: {release_id: releaseId}});
+    return json(200, {rolled_back: true, release: row.release});
+  }
+
   function tokenOf(init) {
     try { return new Headers(init.headers || {}).get("X-Nerv-Token") || ""; } catch { return ""; }
   }
@@ -565,6 +585,10 @@
         if (zr.error) return json(zr.status, {error: zr.error});
         return pruneDossier(decodeURIComponent(pruneMatch[1]), decodeURIComponent(pruneMatch[2]), zr.zone);
       }
+      const deployMatch = /^\/api\/releases\/([^/]+)\/deploy$/.exec(path);
+      if (method === "POST" && deployMatch) return deployDemoRelease(decodeURIComponent(deployMatch[1]));
+      const rollbackMatch = /^\/api\/releases\/([^/]+)\/rollback$/.exec(path);
+      if (method === "POST" && rollbackMatch) return rollbackDemoRelease(decodeURIComponent(rollbackMatch[1]));
       if (method === "POST" && path === "/api/decisions/ask") {
         let body;
         try { body = JSON.parse(init.body || "{}"); } catch { return json(400, {error: "invalid JSON body"}); }

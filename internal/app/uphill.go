@@ -55,6 +55,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if err != nil {
 		return InvestigateResult{}, err
 	}
+	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
+		return InvestigateResult{}, err
+	}
 	if c.State != caseflow.Investigating && c.State != caseflow.AtRisk && c.State != caseflow.Coordinating {
 		return InvestigateResult{}, fmt.Errorf("%w: current state is %s", ErrNotInUphillState, c.State)
 	}
@@ -65,6 +68,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	seat, ok := seats[req.SeatID]
 	if !ok {
 		return InvestigateResult{}, fmt.Errorf("seat %q is not provisioned", req.SeatID)
+	}
+	if err := s.checkZoneAllowedByTier(seat.Zone); err != nil {
+		return InvestigateResult{}, err
 	}
 	if seat.Zone == zone.Secure && c.Zone == zone.Open {
 		return InvestigateResult{}, errors.New("cannot run secure seat inside an open-zone case")
@@ -111,11 +117,17 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		prompt += "\n\n" + recall.FormattedPrompt
 	}
 
+	seatEP, err := s.resolveSeatEndpoint(seat.Zone, seat.EndpointProfile)
+	if err != nil {
+		return InvestigateResult{}, err
+	}
 	out, err := del.Consult(ctx, port.ConsultRequest{
-		RunID:   fmt.Sprintf("%s-uphill-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano()),
-		Workdir: workCell.Path,
-		Zone:    seat.Zone,
-		Prompt:  prompt,
+		RunID:    fmt.Sprintf("%s-uphill-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano()),
+		Workdir:  workCell.Path,
+		Zone:     seat.Zone,
+		Prompt:   prompt,
+		Endpoint: seatEP,
+		Model:    seat.Model,
 	})
 	if err != nil {
 		return InvestigateResult{}, err

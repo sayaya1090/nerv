@@ -4,7 +4,7 @@
   "use strict";
   const $ = id => document.getElementById(id);
   const endpoints = {inbox:"inbox", cases:"cases", seats:"seats", releases:"releases", agents:"agents", hub:"hub"};
-  const sections = {inbox:"DECISIONS", cases:"CASES", seats:"SEATS", releases:"RELEASES", agents:"AGENTS", hub:"ARTIFACTS"};
+  const sections = {inbox:"DECISIONS", cases:"CASES", seats:"AGENTS", releases:"RELEASES", agents:"RUNTIMES", hub:"ARTIFACTS"};
   const modules = new Map();
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
@@ -349,13 +349,21 @@
     evidenceInvalidated = typeof cb === "function" ? cb : undefined;
   }
   async function inspectEvidence(caseId,decisionId,onToken) {
-    if (!manager || zone!=="secure") return;
+    if (!manager || zone!=="secure") {
+      if (typeof onToken==="function") onToken("");
+      return;
+    }
     const current=epoch;
     try {
       const data=await request("/api/decisions/evidence",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({case_id:caseId,decision_id:decisionId})});
-      if (current===epoch && data?.evidence_token && typeof onToken==="function") onToken(String(data.evidence_token));
-    } catch(err) { if (current===epoch) fail(err); }
+      if (current===epoch && typeof onToken==="function") onToken(String(data?.evidence_token || ""));
+    } catch(err) {
+      if (current===epoch) {
+        if (typeof onToken==="function") onToken("");
+        fail(err);
+      }
+    }
   }
   function resolve(caseId,decisionId,option,label,snapshot,evidenceToken) {
     if (submitting || pending || !manager || zone!=="secure") return;
@@ -369,13 +377,25 @@
     $("confirm-body").textContent=seatId+" · "+entryId+"\n직무 보관함 항목을 삭제합니다: "+label;
     openConfirm();
   }
+  function deployRelease(releaseId,label) {
+    if (submitting || pending || !manager || zone!=="secure") return;
+    pending={kind:"deploy", releaseId};
+    $("confirm-body").textContent=releaseId+"\n운영 배포를 실행합니다: "+label;
+    openConfirm();
+  }
+  function rollbackRelease(releaseId,label) {
+    if (submitting || pending || !manager || zone!=="secure") return;
+    pending={kind:"rollback", releaseId, reason:"운영 콘솔 긴급 롤백"};
+    $("confirm-body").textContent=releaseId+"\n배포된 릴리즈를 롤백합니다: "+label;
+    openConfirm();
+  }
   async function ask(caseId,decisionId,targetSeat,question) {
     const q=String(question||"").trim();
     if (!q || submitting || !manager || zone!=="secure") return;
     const current=epoch;
     submitting=true;
     $("notice").removeAttribute("data-error");
-    $("notice").textContent="담당석에 질문을 전달하는 중…";
+    $("notice").textContent="담당 에이전트에 질문을 전달하는 중…";
     try {
       await request("/api/decisions/ask",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({case_id:caseId,decision_id:decisionId,target_seat:targetSeat,question:q})});
@@ -383,7 +403,7 @@
         await refresh();
         if (current===epoch) {
           $("notice").removeAttribute("data-error");
-          $("notice").textContent="담당석 답변을 기록했습니다.";
+          $("notice").textContent="담당 에이전트 답변을 기록했습니다.";
         }
       }
     } catch(err) {
@@ -400,6 +420,12 @@
       if (action.kind==="prune") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
         if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent="직무 보관함 항목을 삭제했습니다 ("+action.entryId+").";}}
+      } else if (action.kind==="deploy") {
+        await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
+        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent="릴리즈 배포를 기록했습니다 ("+action.releaseId+").";}}
+      } else if (action.kind==="rollback") {
+        await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/rollback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:action.reason})});
+        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent="릴리즈 롤백을 기록했습니다 ("+action.releaseId+").";}}
       } else {
         const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
         if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent=result.published?"공개본을 open 허브에 게시했습니다.":"결정을 기록했습니다.";}}
@@ -434,5 +460,5 @@
     $("apply").onclick=submitDecision;
     window.addEventListener("popstate",()=>{if(token)render();});
   }
-  window.NervConsole=Object.freeze({register,start,go,resolve,prune,ask,inspectEvidence,onEvidenceInvalidated});
+  window.NervConsole=Object.freeze({register,start,go,resolve,prune,deployRelease,rollbackRelease,ask,inspectEvidence,onEvidenceInvalidated});
 })();

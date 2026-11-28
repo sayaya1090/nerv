@@ -61,10 +61,10 @@ public final class SquadMatrix {
         HTMLElement head = add(section, "header", "");
         head.className = "panel-head";
         HTMLElement titles = add(head, "div", "");
-        HTMLElement eb = add(titles, "p", "CASE × SEAT MATRIX");
+        HTMLElement eb = add(titles, "p", "CASE × AGENT MATRIX");
         eb.className = "eyebrow";
-        add(titles, "h3", "케이스 × 담당석 배정 현황");
-        HTMLElement sub = add(head, "span", squads.size() + "개 케이스 × " + teams.size() + "개 담당석");
+        add(titles, "h3", "케이스 × 에이전트 배정 현황");
+        HTMLElement sub = add(head, "span", squads.size() + "개 케이스 × " + teams.size() + "개 전담 에이전트");
         sub.className = "panel-sub";
 
         HTMLElement scroll = add(section, "div", "");
@@ -79,14 +79,14 @@ public final class SquadMatrix {
 
         HTMLElement table = add(scroll, "table", "");
         table.className = "matrix-table";
-        table.setAttribute("aria-label", "케이스 및 담당석 배정 현황");
+        table.setAttribute("aria-label", "케이스 및 에이전트 배정 현황");
 
         HTMLElement thead = add(table, "thead", "");
         HTMLElement headRow = add(thead, "tr", "");
         HTMLElement corner = add(headRow, "th", "");
         corner.className = "matrix-corner";
         corner.setAttribute("scope", "col");
-        add(corner, "span", "케이스 ╲ 담당석");
+        add(corner, "span", "케이스 ╲ 에이전트");
 
         for (JSONObject tm : teams) {
             String sid = str(tm, "seat_id");

@@ -158,6 +158,11 @@ public class Inbox implements EntryPoint {
                     gateSummary.textContent = "검증 근거 확인 중 · 일회용 승인 토큰 발급 요청…";
                     Host.inspectEvidence(caseId, id, tok -> {
                         requesting[0] = false;
+                        if (tok == null || tok.isEmpty()) {
+                            tokenReady[0] = false;
+                            gateSummary.textContent = "승인 토큰 발급 실패 — 다시 눌러 재시도 (" + evItems.size() + "건)";
+                            return;
+                        }
                         evidenceTokens.put(cardKey, tok);
                         evidenceTokenMintedAtMs.put(cardKey, JsDate.now());
                         tokenReady[0] = true;
@@ -265,7 +270,7 @@ public class Inbox implements EntryPoint {
 
         HTMLElement head = add(box, "div", "");
         head.className = "inquiry-head";
-        add(head, "h3", "결정 전 담당석 질의 · 참고 의견");
+        add(head, "h3", "결정 전 담당 에이전트 질의 · 참고 의견");
 
         List<String> seats = new ArrayList<>();
         if (assigneesMap != null) {
@@ -343,11 +348,11 @@ public class Inbox implements EntryPoint {
 
         HTMLSelectElement seatSelect = (HTMLSelectElement) DomGlobal.document.createElement("select");
         seatSelect.className = "inquiry-seat";
-        seatSelect.setAttribute("aria-label", "질문할 담당석");
+        seatSelect.setAttribute("aria-label", "질문할 담당 에이전트");
         for (String seatId : seats) {
             HTMLOptionElement opt = (HTMLOptionElement) DomGlobal.document.createElement("option");
             opt.value = seatId;
-            opt.textContent = "담당석: " + seatId;
+            opt.textContent = "담당 에이전트: " + seatId;
             seatSelect.appendChild(opt);
         }
         String savedSeat = draftSeats.get(cardKey);
@@ -424,7 +429,7 @@ public class Inbox implements EntryPoint {
         switch (kind) {
             case "pact_ratify": return "실행 헌장 비준";
             case "declassify": return "공개 반출 심사";
-            case "provision_seat": return "담당석 신규 배치";
+            case "provision_seat": return "전담 에이전트 배치";
             case "budget_tripped": return "예산 한도 도달";
             case "retries_exhausted": return "재시도 한도 도달";
             case "contest": return "검증 판정 재정";

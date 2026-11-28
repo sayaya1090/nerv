@@ -31,25 +31,55 @@ var (
 	ErrConsultMutatedTree    = port.ErrConsultMutatedTree
 	ErrOpenWorkdirInsideRepo = port.ErrOpenWorkdirInsideRepo
 	ErrMissingOpenProjection = errors.New("open-zone Execute requires a redacted ProjectedTaskSpec (fail-closed)")
+	ErrConsultOnlySurface    = errors.New("delegate is bound in read-only consult mode; Execute and Verify are forbidden on this surface")
 	ErrRunNotFound           = errors.New("active run_id not found")
 )
 
 // Config configures a native CLI harness adapter (magi, agy, claude, codex).
 // OS sandboxing is ENABLED BY DEFAULT (`DisableOSSandbox == false`, fail-closed).
 type Config struct {
-	Harness             string               // "magi" | "agy" | "claude" | "codex"
-	BinaryOverride      string               // optional explicit executable path (used in tests or custom installs)
-	Model               string               // optional model identifier passed via --model / -model
-	ModelFamilyOverride string               // optional model family override
-	Zone                zone.Zone            // bound security Zone validated during Probe & applied to env/sandbox
-	Endpoint            zone.EndpointProfile // bound EndpointProfile validated during Probe & applied to env/sandbox
-	RepoRoot            string               // internal repository root automatically blocked from reading in open Zone!
-	ExtraRepoRoots      []string             // additional polyrepo roots automatically blocked from reading in open Zone!
-	StateRoot           string               // .nerv/state directory whose secure subtrees are blocked in open Zone!
-	DisableOSSandbox    bool                 // opt-out flag; false (default) enforces OS Seatbelt / bwrap sandboxing!
-	DeniedReadPaths     []string             // additional sensitive directories blocked at OS kernel level
-	PassEnvPrefixes     []string             // optional non-secret env prefixes forwarded to child
-	InterruptGrace      time.Duration        // grace period between SIGTERM and SIGKILL (default 5s)
+	Harness             string                          // "magi" | "agy" | "claude" | "codex"
+	BinaryOverride      string                          // optional explicit executable path (used in tests or custom installs)
+	Model               string                          // optional model identifier passed via --model / -model
+	ModelFamilyOverride string                          // optional model family override
+	Zone                zone.Zone                       // bound security Zone validated during Probe & applied to env/sandbox
+	Endpoint            zone.EndpointProfile            // bound EndpointProfile validated during Probe & applied to env/sandbox
+	Endpoints           map[string]zone.EndpointProfile // optional zone-matched EndpointProfile registry from nerv.toml
+	RepoRoot            string                          // internal repository root automatically blocked from reading in open Zone!
+	ExtraRepoRoots      []string                        // additional polyrepo roots automatically blocked from reading in open Zone!
+	StateRoot           string                          // .nerv/state directory whose secure subtrees are blocked in open Zone!
+	DisableOSSandbox    bool                            // opt-out flag; false (default) enforces OS Seatbelt / bwrap sandboxing!
+	DeniedReadPaths     []string                        // additional sensitive directories blocked at OS kernel level
+	PassEnvPrefixes     []string                        // optional non-secret env prefixes forwarded to child
+	InterruptGrace      time.Duration                   // grace period between SIGTERM and SIGKILL (default 5s)
+}
+
+type consultOnlyDelegate struct {
+	inner port.DelegateAdapter
+}
+
+// NewConsultOnlyDelegate wraps inner so ONLY read-only Probe/Consult/Interrupt operations are permitted,
+// blocking Execute and Verify fail-closed (used by `cmd/nerv-web` for pre-decision inquiries).
+func NewConsultOnlyDelegate(inner port.DelegateAdapter) port.DelegateAdapter {
+	return &consultOnlyDelegate{inner: inner}
+}
+
+func (c *consultOnlyDelegate) Name() string        { return c.inner.Name() }
+func (c *consultOnlyDelegate) ModelFamily() string { return c.inner.ModelFamily() }
+func (c *consultOnlyDelegate) Probe(ctx context.Context) (port.ProbeResult, error) {
+	return c.inner.Probe(ctx)
+}
+func (c *consultOnlyDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	return c.inner.Consult(ctx, req)
+}
+func (c *consultOnlyDelegate) Execute(context.Context, port.ExecuteRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, fmt.Errorf("%w: delegate %s", ErrConsultOnlySurface, c.inner.Name())
+}
+func (c *consultOnlyDelegate) Verify(context.Context, port.VerifyRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, fmt.Errorf("%w: delegate %s", ErrConsultOnlySurface, c.inner.Name())
+}
+func (c *consultOnlyDelegate) Interrupt(ctx context.Context, runID string) error {
+	return c.inner.Interrupt(ctx, runID)
 }
 
 type activeProc struct {
@@ -143,7 +173,8 @@ func (d *CLIDelegate) Probe(ctx context.Context) (port.ProbeResult, error) {
 // Consult runs a strictly read-only turn and verifies via SHA-256 tree hashing (including .git)
 // that zero bytes changed in Workdir.
 func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
-	argv, err := BuildConsultArgsWithModel(d.cfg.Harness, req.Workdir, req.JSONSchema, d.cfg.Model)
+	model := d.effectiveModel(req.Model)
+	argv, err := BuildConsultArgsWithModel(d.cfg.Harness, req.Workdir, req.JSONSchema, model)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -151,7 +182,7 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 	if err != nil {
 		return port.RunOutput{}, fmt.Errorf("pre-consult tree hash: %w", err)
 	}
-	out, runErr := d.runProcess(ctx, req.RunID, req.Workdir, req.Zone, true, false, req.JSONSchema, argv, req.Prompt)
+	out, runErr := d.runProcess(ctx, req.RunID, req.Workdir, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, req.Prompt)
 	afterHash, hashErr := hashDirectoryIncludingGit(req.Workdir)
 	if hashErr != nil {
 		return out, fmt.Errorf("post-consult tree hash: %w", hashErr)
@@ -167,7 +198,8 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if req.Zone == zone.Open && req.ProjectedSpec == nil {
 		return port.RunOutput{}, ErrMissingOpenProjection
 	}
-	argv, err := BuildExecuteArgsWithModel(d.cfg.Harness, req.CellPath, req.MaxCostUSD, req.Task.Budget.MaxMinutes, d.cfg.Model)
+	model := d.effectiveModel(req.Model)
+	argv, err := BuildExecuteArgsWithModel(d.cfg.Harness, req.CellPath, req.MaxCostUSD, req.Task.Budget.MaxMinutes, model)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -191,12 +223,13 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload))
+	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, req.Endpoint, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload))
 }
 
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.
 func (d *CLIDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.RunOutput, error) {
-	argv, err := BuildConsultArgsWithModel(d.cfg.Harness, req.VerifyCellPath, req.SchemaPath, d.cfg.Model)
+	model := d.effectiveModel(req.Model)
+	argv, err := BuildConsultArgsWithModel(d.cfg.Harness, req.VerifyCellPath, req.SchemaPath, model)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -204,7 +237,7 @@ func (d *CLIDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.
 	if err != nil {
 		return port.RunOutput{}, fmt.Errorf("pre-verify tree hash: %w", err)
 	}
-	out, runErr := d.runProcess(ctx, req.RunID, req.VerifyCellPath, req.Zone, true, false, req.SchemaPath, argv, req.Prompt)
+	out, runErr := d.runProcess(ctx, req.RunID, req.VerifyCellPath, req.Zone, req.Endpoint, true, false, req.SchemaPath, argv, req.Prompt)
 	afterHash, hashErr := hashDirectoryIncludingGit(req.VerifyCellPath)
 	if hashErr != nil {
 		return out, fmt.Errorf("post-verify tree hash: %w", hashErr)
@@ -253,10 +286,57 @@ func (d *CLIDelegate) Interrupt(ctx context.Context, runID string) error {
 	}
 }
 
+func (d *CLIDelegate) effectiveModel(reqModel string) string {
+	if strings.TrimSpace(reqModel) != "" {
+		return strings.TrimSpace(reqModel)
+	}
+	return d.cfg.Model
+}
+
+func (d *CLIDelegate) resolveEffectiveEndpoint(effectiveZone zone.Zone, reqEP *zone.EndpointProfile) (zone.EndpointProfile, error) {
+	if reqEP != nil {
+		if err := zone.ValidateSeatBinding(effectiveZone, *reqEP); err != nil {
+			return zone.EndpointProfile{}, err
+		}
+		return *reqEP, nil
+	}
+	if d.cfg.Endpoint.Name != "" || d.cfg.Endpoint.BaseURL != "" || len(d.cfg.Endpoint.AllowedDomains) > 0 || d.cfg.Endpoint.Zone != "" {
+		if d.cfg.Endpoint.Zone != "" {
+			if err := zone.ValidateSeatBinding(effectiveZone, d.cfg.Endpoint); err != nil {
+				return zone.EndpointProfile{}, err
+			}
+		}
+		return d.cfg.Endpoint, nil
+	}
+	if len(d.cfg.Endpoints) > 0 {
+		preferred := "local-ollama"
+		if effectiveZone == zone.Open {
+			preferred = "public-cloud"
+		}
+		if ep, ok := d.cfg.Endpoints[preferred]; ok && zone.ValidateSeatBinding(effectiveZone, ep) == nil {
+			return ep, nil
+		}
+		var names []string
+		for name := range d.cfg.Endpoints {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			ep := d.cfg.Endpoints[name]
+			if zone.ValidateSeatBinding(effectiveZone, ep) == nil {
+				return ep, nil
+			}
+		}
+		return zone.EndpointProfile{}, fmt.Errorf("no valid %s endpoint profile configured in nerv.toml", effectiveZone)
+	}
+	return d.cfg.Endpoint, nil
+}
+
 func (d *CLIDelegate) runProcess(
 	ctx context.Context,
 	runID, workdir string,
 	reqZone zone.Zone,
+	reqEP *zone.EndpointProfile,
 	readOnly bool,
 	allowProtectedWrites bool,
 	schemaFile string,
@@ -274,6 +354,10 @@ func (d *CLIDelegate) runProcess(
 	effectiveZone := d.cfg.Zone
 	if effectiveZone == "" {
 		effectiveZone = reqZone
+	}
+	effectiveEP, err := d.resolveEffectiveEndpoint(effectiveZone, reqEP)
+	if err != nil {
+		return port.RunOutput{}, err
 	}
 
 	// SECURITY INVARIANT (Fail-Closed): open-zone delegates may NEVER execute with Workdir inside ANY git
@@ -302,8 +386,8 @@ func (d *CLIDelegate) runProcess(
 	}
 	defer os.RemoveAll(sandboxTmp)
 
-	if effectiveZone == zone.Open && len(d.cfg.Endpoint.AllowedDomains) > 0 && strings.TrimSpace(d.cfg.Endpoint.BaseURL) != "" {
-		if err := ValidateOpenEgressTarget(d.cfg.Endpoint.BaseURL, d.cfg.Endpoint.AllowedDomains); err != nil {
+	if effectiveZone == zone.Open && len(effectiveEP.AllowedDomains) > 0 && strings.TrimSpace(effectiveEP.BaseURL) != "" {
+		if err := ValidateOpenEgressTarget(effectiveEP.BaseURL, effectiveEP.AllowedDomains); err != nil {
 			return port.RunOutput{}, err
 		}
 	}
@@ -313,17 +397,17 @@ func (d *CLIDelegate) runProcess(
 	// `bwrap --unshare-net` enforce egress domain allowlists at the OS kernel level!
 	var proxy EgressProxyHandle
 	proxy.Close = func() {}
-	allowedLocalURL := d.cfg.Endpoint.BaseURL
-	enforceOpenProxy := effectiveZone == zone.Open && len(d.cfg.Endpoint.AllowedDomains) > 0
+	allowedLocalURL := effectiveEP.BaseURL
+	enforceOpenProxy := effectiveZone == zone.Open && len(effectiveEP.AllowedDomains) > 0
 	bridgeOpenEndpoint := runtime.GOOS == "linux" && !d.cfg.DisableOSSandbox && effectiveZone == zone.Open && isLoopbackHost(allowedLocalURL)
 	if enforceOpenProxy {
-		proxy, err = StartOpenDomainAllowlistProxy(d.cfg.Endpoint)
+		proxy, err = StartOpenDomainAllowlistProxy(effectiveEP)
 		if err != nil {
 			return port.RunOutput{}, err
 		}
 		allowedLocalURL = proxy.LocalTCPURL
-	} else if bridgeOpenEndpoint || (effectiveZone == zone.Secure && strings.TrimSpace(d.cfg.Endpoint.BaseURL) != "") {
-		proxy, err = StartEndpointEgressProxy(d.cfg.Endpoint)
+	} else if bridgeOpenEndpoint || (effectiveZone == zone.Secure && strings.TrimSpace(effectiveEP.BaseURL) != "") {
+		proxy, err = StartEndpointEgressProxy(effectiveEP)
 		if err != nil {
 			return port.RunOutput{}, err
 		}
@@ -364,7 +448,7 @@ func (d *CLIDelegate) runProcess(
 	start := time.Now()
 	cmd := exec.Command(execBin, execArgv...)
 	cmd.Dir = workdir
-	cmd.Env = BuildSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone, d.cfg.Endpoint, allowedLocalURL, proxy.ProxyToken, d.cfg.PassEnvPrefixes)
+	cmd.Env = BuildSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone, effectiveEP, allowedLocalURL, proxy.ProxyToken, d.cfg.PassEnvPrefixes)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if stdinText != "" {
 		cmd.Stdin = strings.NewReader(stdinText)
