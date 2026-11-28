@@ -42,5 +42,7 @@
   "shell.stream.live": "Live",
   "shell.stream.reconnecting": "Reconnecting",
   "shell.stream.updated": "Live · just updated",
-  "shell.zone": "Zone"
+  "shell.zone": "Zone",
+  "theme.switch_to_dark": "Switch to dark theme",
+  "theme.switch_to_light": "Switch to light theme"
 }

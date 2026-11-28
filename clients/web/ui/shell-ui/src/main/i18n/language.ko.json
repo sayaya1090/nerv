@@ -42,5 +42,7 @@
   "shell.stream.live": "실시간 연결",
   "shell.stream.reconnecting": "다시 연결 중",
   "shell.stream.updated": "실시간 연결 · 방금 갱신",
-  "shell.zone": "구역"
+  "shell.zone": "구역",
+  "theme.switch_to_dark": "다크 테마로 전환",
+  "theme.switch_to_light": "라이트 테마로 전환"
 }

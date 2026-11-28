@@ -1504,3 +1504,103 @@ md-outlined-card { display: block; --md-outlined-card-container-shape: var(--md-
 .pipeline-items md-assist-chip, .inquiry-presets md-assist-chip { max-width: 100%; }
 .inquiry-form md-outlined-text-field { flex: 1 1 280px; }
 .inquiry-form md-outlined-select { min-width: 200px; }
+
+/* ==========================================================================
+   NERV 라이트 테마 (handbook color-theme 방식)
+   기본 NERV 레이어는 다크입니다. 사용자가 라이트를 고르거나(color-theme="light"), 선택이 없고 OS가 라이트면
+   같은 관제실 장식(각진 패널·해저드 줄무늬·주황 모서리)을 유지한 채 밝은 종이색 팔레트로 바꿉니다.
+   흰 배경 대비(WCAG AA 4.5:1)를 위해 강조색은 진한 톤을 쓰며, --nerv-black을 종이색으로 재정의해
+   배경과 "주황 위 글자"가 함께 뒤집힙니다.
+   ========================================================================== */
+:root[color-theme="light"] {
+  color-scheme: light;
+  --nerv-black: #f6f2ea;
+  --nerv-orange: #b34700;
+  --nerv-red: #c4161c;
+  --nerv-green: #1e7a43;
+  --nerv-amber: #8a5a00;
+  --md-sys-color-primary: #b34700;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #ffdcc4;
+  --md-sys-color-on-primary-container: #4a2000;
+  --md-sys-color-secondary: #1e7a43;
+  --md-sys-color-on-secondary: #ffffff;
+  --md-sys-color-secondary-container: #c8f0d5;
+  --md-sys-color-on-secondary-container: #00210d;
+  --md-sys-color-tertiary: #8a5a00;
+  --md-sys-color-on-tertiary: #ffffff;
+  --md-sys-color-tertiary-container: #ffe6a8;
+  --md-sys-color-on-tertiary-container: #2a1d00;
+  --md-sys-color-error: #c4161c;
+  --md-sys-color-on-error: #ffffff;
+  --md-sys-color-error-container: #ffdad6;
+  --md-sys-color-on-error-container: #410002;
+  --md-sys-color-background: #f6f2ea;
+  --md-sys-color-on-background: #1a1612;
+  --md-sys-color-surface: #f6f2ea;
+  --md-sys-color-surface-dim: #ddd6ca;
+  --md-sys-color-surface-bright: #fbf8f2;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #f0ebe2;
+  --md-sys-color-surface-container: #eae4da;
+  --md-sys-color-surface-container-high: #e3ddd2;
+  --md-sys-color-surface-container-highest: #ddd6ca;
+  --md-sys-color-on-surface: #1a1612;
+  --md-sys-color-surface-variant: #e3ddd2;
+  --md-sys-color-on-surface-variant: #4f4840;
+  --md-sys-color-outline: #7d756b;
+  --md-sys-color-outline-variant: #cfc7bb;
+  --md-sys-color-inverse-surface: #2f2a25;
+  --md-sys-color-inverse-on-surface: #f6f2ea;
+  --md-sys-color-inverse-primary: #ff9a52;
+  --nerv-hazard: repeating-linear-gradient(-45deg, #ff7a1a 0 10px, #1a1612 10px 20px);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([color-theme]) {
+    color-scheme: light;
+    --nerv-black: #f6f2ea;
+    --nerv-orange: #b34700;
+    --nerv-red: #c4161c;
+    --nerv-green: #1e7a43;
+    --nerv-amber: #8a5a00;
+    --md-sys-color-primary: #b34700;
+    --md-sys-color-on-primary: #ffffff;
+    --md-sys-color-primary-container: #ffdcc4;
+    --md-sys-color-on-primary-container: #4a2000;
+    --md-sys-color-secondary: #1e7a43;
+    --md-sys-color-on-secondary: #ffffff;
+    --md-sys-color-secondary-container: #c8f0d5;
+    --md-sys-color-on-secondary-container: #00210d;
+    --md-sys-color-tertiary: #8a5a00;
+    --md-sys-color-on-tertiary: #ffffff;
+    --md-sys-color-tertiary-container: #ffe6a8;
+    --md-sys-color-on-tertiary-container: #2a1d00;
+    --md-sys-color-error: #c4161c;
+    --md-sys-color-on-error: #ffffff;
+    --md-sys-color-error-container: #ffdad6;
+    --md-sys-color-on-error-container: #410002;
+    --md-sys-color-background: #f6f2ea;
+    --md-sys-color-on-background: #1a1612;
+    --md-sys-color-surface: #f6f2ea;
+    --md-sys-color-surface-dim: #ddd6ca;
+    --md-sys-color-surface-bright: #fbf8f2;
+    --md-sys-color-surface-container-lowest: #ffffff;
+    --md-sys-color-surface-container-low: #f0ebe2;
+    --md-sys-color-surface-container: #eae4da;
+    --md-sys-color-surface-container-high: #e3ddd2;
+    --md-sys-color-surface-container-highest: #ddd6ca;
+    --md-sys-color-on-surface: #1a1612;
+    --md-sys-color-surface-variant: #e3ddd2;
+    --md-sys-color-on-surface-variant: #4f4840;
+    --md-sys-color-outline: #7d756b;
+    --md-sys-color-outline-variant: #cfc7bb;
+    --md-sys-color-inverse-surface: #2f2a25;
+    --md-sys-color-inverse-on-surface: #f6f2ea;
+    --md-sys-color-inverse-primary: #ff9a52;
+    --nerv-hazard: repeating-linear-gradient(-45deg, #ff7a1a 0 10px, #1a1612 10px 20px);
+  }
+}
+:root[color-theme="dark"] { color-scheme: dark; }
+.theme-toggle { --md-icon-button-icon-color: var(--nerv-amber); --md-icon-button-hover-icon-color: var(--nerv-orange); }
+.theme-toggle svg { width: 24px; height: 24px; fill: currentColor; }
+.mast .theme-toggle { margin-left: 8px; }

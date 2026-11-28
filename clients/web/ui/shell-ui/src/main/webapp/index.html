@@ -9,7 +9,7 @@
 </head>
 <body>
 <main id="login">
-  <div class="mast"><b class="wordmark">NERV</b><span data-i18n="shell.brand.subtitle">운영 콘솔</span><md-outlined-select id="lang-login" class="lang-select" label="언어" data-i18n-label="shell.language"><md-select-option value="ko"><div slot="headline">한국어</div></md-select-option><md-select-option value="en"><div slot="headline">English</div></md-select-option></md-outlined-select></div>
+  <div class="mast"><b class="wordmark">NERV</b><span data-i18n="shell.brand.subtitle">운영 콘솔</span><md-outlined-select id="lang-login" class="lang-select" label="언어" data-i18n-label="shell.language"><md-select-option value="ko"><div slot="headline">한국어</div></md-select-option><md-select-option value="en"><div slot="headline">English</div></md-select-option></md-outlined-select><md-icon-button id="theme-login" class="theme-toggle" type="button"></md-icon-button></div>
   <div class="entry">
     <div class="identity" aria-hidden="true"><div class="mesh"></div><div class="signal"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="insignia">NERV</div></div>
     <form id="login-form"><p class="eyebrow">WORKSPACE ACCESS</p><h1 data-i18n="shell.login.title">콘솔 연결</h1>
@@ -22,7 +22,7 @@
 </main>
 <div id="workspace" hidden>
   <aside><div class="brand"><b class="wordmark">NERV</b><span data-i18n="shell.brand.subtitle">운영 콘솔</span></div><nav aria-label="콘솔 메뉴" data-i18n-aria-label="shell.nav.label"></nav><md-text-button id="logout" data-i18n="shell.logout">세션 종료</md-text-button></aside>
-  <main class="desk"><header class="toolbar"><div class="wire" id="stream" role="status">연결 중</div><div class="toolbar-controls"><md-outlined-select id="lang" class="lang-select" label="언어" data-i18n-label="shell.language"><md-select-option value="ko"><div slot="headline">한국어</div></md-select-option><md-select-option value="en"><div slot="headline">English</div></md-select-option></md-outlined-select><md-outlined-select id="zone" label="구역" data-i18n-label="shell.zone"><md-select-option value="secure"><div slot="headline">Secure</div></md-select-option><md-select-option value="open"><div slot="headline">Open</div></md-select-option></md-outlined-select></div></header>
+  <main class="desk"><header class="toolbar"><div class="wire" id="stream" role="status">연결 중</div><div class="toolbar-controls"><md-outlined-select id="lang" class="lang-select" label="언어" data-i18n-label="shell.language"><md-select-option value="ko"><div slot="headline">한국어</div></md-select-option><md-select-option value="en"><div slot="headline">English</div></md-select-option></md-outlined-select><md-icon-button id="theme" class="theme-toggle" type="button"></md-icon-button><md-outlined-select id="zone" label="구역" data-i18n-label="shell.zone"><md-select-option value="secure"><div slot="headline">Secure</div></md-select-option><md-select-option value="open"><div slot="headline">Open</div></md-select-option></md-outlined-select></div></header>
   <div class="page-heading"><div><p class="eyebrow" id="section-code"></p><h1 id="heading" tabindex="-1"></h1></div><md-outlined-button id="refresh" data-i18n="shell.refresh">새로고침</md-outlined-button></div>
   <p id="notice" role="status"></p><div id="nerv-view"></div></main>
 </div>
