@@ -1,0 +1,5 @@
+<module rename-to="inbox">
+    <inherits name="dev.sayaya.nerv.Components"/>
+    <entry-point class="dev.sayaya.nerv.inbox.Inbox"/>
+    <source path="inbox"/>
+</module>

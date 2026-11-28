@@ -1,0 +1,10 @@
+{
+  "name": "nerv-console-browser-test",
+  "private": true,
+  "scripts": {
+    "test": "node console.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1"
+  }
+}

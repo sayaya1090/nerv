@@ -1,0 +1,14 @@
+package dev.sayaya.nerv.bridge;
+
+import jsinterop.annotations.JsFunction;
+import jsinterop.annotations.JsPackage;
+import jsinterop.annotations.JsType;
+
+@JsType(isNative = true, namespace = JsPackage.GLOBAL, name = "NervConsole")
+public final class Host {
+    @JsFunction public interface Renderer { void render(String json, String detail); }
+    public static native void register(String screen, Renderer renderer);
+    public static native void start();
+    public static native void go(String path);
+    public static native void resolve(String caseId, String decisionId, String option, String label, String snapshot);
+}

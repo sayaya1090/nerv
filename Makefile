@@ -19,3 +19,10 @@ fmt:
 
 clean:
 	rm -f $(BINARY) coverage.out
+
+.PHONY: console console-build
+console-build:
+	cd clients/web/ui && ./gradlew assembleConsole
+
+console: console-build
+	go run ./cmd/nerv-web -static clients/web/ui/build/console

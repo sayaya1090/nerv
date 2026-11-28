@@ -1,0 +1,217 @@
+// The shell owns credentials, navigation and the single stream for this tab.
+// Screen modules receive only the JSON for the currently authorized view.
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const endpoints = {inbox:"inbox", cases:"cases", seats:"seats", releases:"releases", agents:"agents", hub:"hub"};
+  const sections = {inbox:"DECISIONS", cases:"CASES", seats:"SEATS", releases:"RELEASES", agents:"AGENTS", hub:"ARTIFACTS"};
+  const modules = new Map();
+  const loading = new Map();
+  let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
+  let connection, refreshTimer, pending, submitting = false;
+
+  async function request(path, options = {}) {
+    const res = await fetch(path, {...options, credentials:"omit", cache:"no-store",
+      headers:{"X-Nerv-Token":token, ...options.headers}});
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      const err = new Error(body.error || ("서버 응답 오류 (" + res.status + ")"));
+      err.status = res.status;
+      throw err;
+    }
+    return res.json();
+  }
+
+  function clearPage() {
+    page++;
+    $("nerv-view").replaceChildren();
+    $("notice").textContent = "";
+  }
+  function endSession(message = "") {
+    epoch++;
+    token = ""; zone = ""; menus = []; manager = false;
+    connection?.abort();
+    clearTimeout(refreshTimer); refreshTimer=undefined;
+    clearPage();
+    pending = null;
+    if ($("confirm").open) $("confirm").close();
+    document.querySelector("nav").replaceChildren();
+    $("workspace").hidden = true; $("login").hidden = false;
+    $("token").value = ""; $("login-error").textContent = message;
+    $("token").focus();
+  }
+  function fail(err) {
+    if (err.status === 401) endSession("세션이 만료됐습니다. 토큰을 다시 입력하세요.");
+    else $("notice").textContent = err.message;
+  }
+  function menuPath() {
+    return menus.find(m => m.path === location.pathname ||
+      (m.id === "cases" && location.pathname.startsWith("/cases/")));
+  }
+  function drawMenu() {
+    const nav = document.querySelector("nav");
+    nav.replaceChildren();
+    for (const menu of menus) {
+      const a = document.createElement("a");
+      a.href = menu.path; a.textContent = menu.title;
+      if (menu.id === menuPath()?.id) a.setAttribute("aria-current","page");
+      if (menu.badge > 0) { const badge=document.createElement("b"); badge.textContent=String(menu.badge); a.append(badge); }
+      a.addEventListener("click", e => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault(); go(menu.path);
+      });
+      nav.append(a);
+    }
+  }
+  function go(path) {
+    if (!token) return;
+    history.pushState(null,"",path);
+    render();
+  }
+  function register(id, fn) {
+    modules.set(id,fn);
+    loading.get(id)?.resolve(fn);
+  }
+  function screen(id) {
+    if (modules.has(id)) return Promise.resolve(modules.get(id));
+    if (loading.has(id)) return loading.get(id).promise;
+    let resolve, reject;
+    const promise = new Promise((yes,no) => { resolve=yes; reject=no; });
+    loading.set(id,{promise,resolve});
+    const script = document.createElement("script");
+    script.src = "/" + id + "/" + id + ".nocache.js";
+    script.onerror = () => { loading.delete(id); script.remove(); reject(new Error("화면 모듈을 불러오지 못했습니다.")); };
+    document.head.append(script);
+    return promise;
+  }
+  async function render() {
+    clearPage();
+    const version = page, menu = menuPath();
+    drawMenu();
+    if (!menu) {
+      $("heading").textContent="페이지를 찾을 수 없습니다";
+      $("section-code").textContent="";
+      return;
+    }
+    $("heading").textContent=menu.title; $("section-code").textContent=sections[menu.id];
+    $("notice").textContent="불러오는 중…";
+    const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
+    try {
+      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone),screen(menu.id)]);
+      if (page !== version) return;
+      const detail = menu.id === "cases" ? decodeURIComponent(location.pathname.slice(7)) : "";
+      draw(JSON.stringify(body), detail);
+      $("notice").textContent="";
+    } catch (err) { if (version === page) fail(err); }
+  }
+  function applyMenu(data) {
+    zone=data.zone;
+    menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && m.path === "/"+m.id);
+    $("zone").value=zone; $("zone").disabled=!manager;
+  }
+  async function refresh() {
+    const current=epoch;
+    try {
+      const data=await request("/api/menus?zone="+zone);
+      if (current!==epoch) return;
+      applyMenu(data); await render();
+    } catch (err) { if (current===epoch) fail(err); }
+  }
+  function queueRefresh() {
+    if (!refreshTimer) refreshTimer=setTimeout(() => {refreshTimer=undefined;refresh();},200);
+  }
+  function streamState(connected) {
+    $("stream").classList.toggle("live",connected);
+    $("stream").textContent=connected?"실시간 연결":"다시 연결 중";
+  }
+  async function startStream(current) {
+    const controller=new AbortController();
+    connection?.abort(); connection=controller;
+    let delay=1000, cursor=0, reconnect=false;
+    while (current===epoch && !controller.signal.aborted) {
+      try {
+        const res=await fetch("/api/events?zone="+zone+"&from_seq="+cursor,{credentials:"omit",cache:"no-store",
+          headers:{"X-Nerv-Token":token},signal:controller.signal});
+        if (current!==epoch) return;
+        if (res.status===401) {endSession("세션이 만료됐습니다.");return;}
+        if (!res.ok || !res.body) throw new Error("stream");
+        streamState(true); delay=1000;
+        if (reconnect) queueRefresh();
+        const reader=res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer="";
+        for (;;) {
+          const {done,value}=await reader.read();
+          if (done || current!==epoch) break;
+          buffer+=value;
+          let end;
+          while ((end=buffer.indexOf("\n\n"))>=0) {
+            const frame=buffer.slice(0,end); buffer=buffer.slice(end+2);
+            const id=/^id: (\d+)$/m.exec(frame);
+            if (id) cursor=Number(id[1]);
+            if (/^event: (ledger|inbox\.changed)$/m.test(frame)) queueRefresh();
+          }
+        }
+      } catch { /* reconnect while this session is active */ }
+      if (current!==epoch || controller.signal.aborted) return;
+      reconnect=true; streamState(false);
+      await new Promise(done=>setTimeout(done,delay));
+      delay=Math.min(15000,delay*2);
+    }
+  }
+  async function enter(selected) {
+    const current=++epoch;
+    connection?.abort(); clearTimeout(refreshTimer); refreshTimer=undefined;
+    clearPage(); document.querySelector("nav").replaceChildren();
+    $("heading").textContent="연결 중"; $("section-code").textContent="";
+    try {
+      const data=await request("/api/menus"+(selected?"?zone="+selected:""));
+      if (current!==epoch) return;
+      if (!selected) manager=data.zone==="secure";
+      applyMenu(data);
+      if (location.pathname==="/" || (selected && !menuPath()) || (!manager && location.pathname==="/inbox"))
+        history.replaceState(null,"",menus[0]?.path || "/");
+      $("login").hidden=true; $("workspace").hidden=false;
+      streamState(false); render(); startStream(current);
+    } catch (err) { if (current===epoch) endSession(err.status===401?"토큰을 확인하고 다시 연결하세요.":err.message); }
+  }
+
+  function resolve(caseId,decisionId,option,label,snapshot) {
+    if (submitting || pending || !manager || zone!=="secure") return;
+    pending={case_id:caseId, decision_id:decisionId, option, snapshot_token:snapshot};
+    $("confirm-body").textContent=caseId+" · "+decisionId+"\n"+label;
+    $("confirm").showModal();
+  }
+  async function submitDecision() {
+    if (!pending || submitting) return;
+    const body=JSON.stringify(pending), current=epoch;
+    submitting=true; $("apply").disabled=true;
+    try {
+      await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body});
+      if (current===epoch) {await refresh(); if(current===epoch) $("notice").textContent="결정을 기록했습니다.";}
+    } catch(err) {
+      if (current===epoch && err.status===409) {await refresh(); if(current===epoch) $("notice").textContent="수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요.";}
+      else if(current===epoch) fail(err);
+    } finally {
+      submitting=false; $("apply").disabled=false; pending=null;
+      if ($("confirm").open) $("confirm").close();
+    }
+  }
+  function start() {
+    $("connect").disabled=false;
+    $("login-form").addEventListener("submit",async e=>{
+      e.preventDefault();
+      token=$("token").value.trim();
+      if (!token) return;
+      $("token").value=""; $("login-error").textContent=""; $("connect").disabled=true;
+      try {await enter("");} finally {$("connect").disabled=false;}
+    });
+    $("zone").onchange=()=>enter($("zone").value);
+    $("logout").onclick=()=>endSession();
+    $("refresh").onclick=refresh;
+    $("cancel").onclick=()=>$("confirm").close();
+    $("confirm").addEventListener("close",()=>{pending=null;});
+    $("apply").onclick=submitDecision;
+    window.addEventListener("popstate",()=>{if(token)render();});
+  }
+  window.NervConsole=Object.freeze({register,start,go,resolve});
+})();

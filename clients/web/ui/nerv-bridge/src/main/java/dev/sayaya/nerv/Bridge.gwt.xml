@@ -1,0 +1,6 @@
+<module rename-to="bridge">
+    <inherits name="org.jboss.elemento.Core"/>
+    <inherits name="com.google.gwt.http.HTTP"/>
+    <inherits name="com.google.gwt.json.JSON"/>
+    <source path="bridge"/>
+</module>

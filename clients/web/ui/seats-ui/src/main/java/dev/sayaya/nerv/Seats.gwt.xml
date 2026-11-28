@@ -1,0 +1,5 @@
+<module rename-to="seats">
+    <inherits name="dev.sayaya.nerv.Components"/>
+    <entry-point class="dev.sayaya.nerv.seats.Seats"/>
+    <source path="seats"/>
+</module>

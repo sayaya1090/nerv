@@ -1,0 +1,5 @@
+<module rename-to="shell">
+    <inherits name="dev.sayaya.nerv.Components"/>
+    <entry-point class="dev.sayaya.nerv.shell.Shell"/>
+    <source path="shell"/>
+</module>

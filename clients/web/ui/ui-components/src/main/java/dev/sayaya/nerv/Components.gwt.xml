@@ -1,0 +1,4 @@
+<module rename-to="components">
+    <inherits name="dev.sayaya.nerv.Bridge"/>
+    <source path="components"/>
+</module>

@@ -1,0 +1,2 @@
+[libraries]
+elemento-core = { module = "org.jboss.elemento:elemento-core", version = "2.5.14" }

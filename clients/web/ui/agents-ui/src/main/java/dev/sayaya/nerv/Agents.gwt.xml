@@ -1,0 +1,5 @@
+<module rename-to="agents">
+    <inherits name="dev.sayaya.nerv.Components"/>
+    <entry-point class="dev.sayaya.nerv.agents.Agents"/>
+    <source path="agents"/>
+</module>
