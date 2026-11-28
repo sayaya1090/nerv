@@ -241,6 +241,181 @@ func (d *RoleDossier) Prune(id string) bool {
 	return false
 }
 
+// RecallBundle captures prioritized RoleDossier entries formatted within MaxActiveTokens (ARCHITECTURE.md §5.2).
+type RecallBundle struct {
+	FormattedPrompt   string   `json:"formatted_prompt"`
+	TokensUsed        int      `json:"tokens_used"`
+	CitedPrincipleIDs []string `json:"cited_principle_ids,omitempty"`
+}
+
+// Recall builds a budget-bounded memory prompt in strict priority order:
+//  1. Pinned StandingCorrections (then unpinned StandingCorrections)
+//  2. SemanticPrinciples whose AppliesWhen matches taskContext (most recently cited first)
+//  3. Unconsolidated EpisodicBuffer entries (most recent first)
+func (d *RoleDossier) Recall(taskContext string) RecallBundle {
+	if d == nil {
+		return RecallBundle{}
+	}
+	maxActive := d.Budgets.MaxActiveTokens
+	if maxActive <= 0 {
+		maxActive = DefaultMaxActiveTokens
+	}
+	used := 0
+	var lines []string
+	var cited []string
+
+	tryAppend := func(line string) bool {
+		cost := estimateTokens(line)
+		if used+cost > maxActive {
+			return false
+		}
+		used += cost
+		lines = append(lines, line)
+		return true
+	}
+
+	// Priority 1a: Pinned operator corrections.
+	for _, c := range d.StandingCorrections {
+		if c.Pinned {
+			_ = tryAppend(fmt.Sprintf("[PINNED CORRECTION %s] %s", c.ID, c.Rule))
+		}
+	}
+	// Priority 1b: Unpinned operator corrections.
+	for _, c := range d.StandingCorrections {
+		if !c.Pinned {
+			_ = tryAppend(fmt.Sprintf("[CORRECTION %s] %s", c.ID, c.Rule))
+		}
+	}
+
+	// Priority 2: Matching semantic principles.
+	for _, p := range d.SemanticPrinciples {
+		if p.Superseded || !matchesAppliesWhen(p.AppliesWhen, p.Excludes, taskContext) {
+			continue
+		}
+		if tryAppend(fmt.Sprintf("[PRINCIPLE %s | when: %s] %s", p.ID, p.AppliesWhen, p.Claim)) {
+			cited = append(cited, p.ID)
+		}
+	}
+
+	// Priority 3: Recent unconsolidated reflection episodes (newest first).
+	for i := len(d.EpisodicBuffer) - 1; i >= 0; i-- {
+		ep := d.EpisodicBuffer[i]
+		if ep.Consolidated {
+			continue
+		}
+		_ = tryAppend(fmt.Sprintf("[EPISODE %s | when: %s] %s", ep.CaseID, ep.AppliesWhen, ep.Lesson))
+	}
+
+	if len(lines) == 0 {
+		return RecallBundle{}
+	}
+	return RecallBundle{
+		FormattedPrompt:   "=== Role Dossier (" + d.SeatID + ") ===\n" + strings.Join(lines, "\n"),
+		TokensUsed:        used,
+		CitedPrincipleIDs: cited,
+	}
+}
+
+// MarkCaseCompleted increments completed case maturity and updates principle citation staleness counters.
+func (d *RoleDossier) MarkCaseCompleted(citedPrincipleIDs []string, verifiedArtifactsDelta int) {
+	d.Maturity.CompletedCases++
+	if verifiedArtifactsDelta > 0 {
+		d.Maturity.VerifiedArtifacts += verifiedArtifactsDelta
+	}
+	citedSet := make(map[string]bool, len(citedPrincipleIDs))
+	for _, id := range citedPrincipleIDs {
+		citedSet[id] = true
+	}
+	for i := range d.SemanticPrinciples {
+		if citedSet[d.SemanticPrinciples[i].ID] {
+			d.SemanticPrinciples[i].CasesSinceLastCited = 0
+		} else {
+			d.SemanticPrinciples[i].CasesSinceLastCited++
+		}
+	}
+}
+
+// ExtractAutoDreamCandidates groups unconsolidated episodes by (AppliesWhen, SourceZone) and promotes
+// patterns backed by >= 2 distinct CaseIDs into candidate Principles for ConsolidateDream.
+func (d *RoleDossier) ExtractAutoDreamCandidates() []Principle {
+	type group struct {
+		appliesWhen string
+		sourceZone  zone.Zone
+		cases       []string
+		latestClaim string
+	}
+	var order []string
+	byKey := make(map[string]*group)
+	for _, ep := range d.EpisodicBuffer {
+		if ep.Consolidated || strings.TrimSpace(ep.AppliesWhen) == "" {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(ep.AppliesWhen)) + "|" + string(ep.SourceZone)
+		g, ok := byKey[key]
+		if !ok {
+			g = &group{appliesWhen: strings.TrimSpace(ep.AppliesWhen), sourceZone: ep.SourceZone}
+			byKey[key] = g
+			order = append(order, key)
+		}
+		g.cases = append(g.cases, ep.CaseID)
+		g.latestClaim = ep.Lesson
+	}
+
+	var out []Principle
+	for idx, key := range order {
+		g := byKey[key]
+		if countUnique(g.cases) < 2 {
+			continue
+		}
+		cand := Principle{
+			ID:            fmt.Sprintf("prin_%s_r%d_%d", d.SeatID, d.DreamRevision+1, idx+1),
+			SourceZone:    g.sourceZone,
+			Claim:         g.latestClaim,
+			AppliesWhen:   g.appliesWhen,
+			EvidenceCases: uniqueStrings(g.cases),
+		}
+		if estimateTokens(cand.Claim+cand.AppliesWhen) <= d.maxItemTokens() {
+			out = append(out, cand)
+		}
+	}
+	return out
+}
+
+func matchesAppliesWhen(appliesWhen, excludes, contextStr string) bool {
+	aw := strings.ToLower(strings.TrimSpace(appliesWhen))
+	ctxLower := strings.ToLower(contextStr)
+	if excludes != "" && ctxLower != "" && strings.Contains(ctxLower, strings.ToLower(strings.TrimSpace(excludes))) {
+		return false
+	}
+	if aw == "" || aw == "*" || aw == "all" || aw == "always" || ctxLower == "" {
+		return true
+	}
+	if strings.Contains(ctxLower, aw) {
+		return true
+	}
+	for _, tok := range strings.FieldsFunc(aw, func(r rune) bool {
+		return r == ' ' || r == ',' || r == '/' || r == ':' || r == ';'
+	}) {
+		if len(tok) >= 3 && strings.Contains(ctxLower, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func uniqueStrings(items []string) []string {
+	seen := make(map[string]bool, len(items))
+	var out []string
+	for _, s := range items {
+		s = strings.TrimSpace(s)
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func (d *RoleDossier) maxItemTokens() int {
 	if d.Budgets.MaxItemTokens > 0 {
 		return d.Budgets.MaxItemTokens

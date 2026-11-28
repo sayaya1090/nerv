@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -57,6 +58,8 @@ type ExecuteOptions struct {
 	VerifierByTask       map[string]string // task_id -> verifier delegate name (e.g. "claude")
 	DefaultVerifier      string            // fallback verifier delegate name
 	AllowSameModelVerify bool              // operator override for air-gapped single-model environments
+	AutoRotateVerifier   bool              // auto-pick healthy cross-model verifier when DefaultVerifier conflicts
+	MaxParallelCells     int               // max concurrent Work Cells per topological wave (<=1 means sequential)
 	Loop1TargetMet       *bool             // optional Keep-or-Discard outcome; false triggers DiscardIntegrating
 	MeasuredMetrics      map[string]any    // optional After metrics recorded in case.closed
 }
@@ -65,7 +68,10 @@ type ExecuteOptions struct {
 type ExecuteSummary struct {
 	CaseID             string            `json:"case_id"`
 	ExecutionOrder     []string          `json:"execution_order"`
+	ResumedTasks       []string          `json:"resumed_tasks,omitempty"`
+	VerifierRotations  map[string]string `json:"verifier_rotations,omitempty"`
 	MergeCommitSHA     string            `json:"merge_commit_sha,omitempty"`
+	MergeCommitsByRepo map[string]string `json:"merge_commits_by_repo,omitempty"`
 	Discarded          bool              `json:"discarded"`
 	PublishedArtifacts []string          `json:"published_artifacts,omitempty"`
 	UntaintedOutputs   map[string]string `json:"untainted_outputs,omitempty"`
@@ -444,23 +450,81 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		return ExecuteSummary{}, err
 	}
 
+	checkpoints := s.loadTaskCheckpoints(ctx, p.CaseID, digest)
+
+	var stateMu sync.Mutex
 	localScratchBlobs := make(map[string][]byte)
 	localProvenance := make(map[string][]string) // local_output path -> upstream hub URIs
 	untaintedOutputs := make(map[string]string)
+	verifierRotations := make(map[string]string)
+	citedBySeat := make(map[string][]string)
+	var resumedTasks []string
+	var cleanupCells []port.Cell
 	var secureWorkCells []port.Cell
 	var secureExecTasks []pact.Task
 	var pendingPublishes []port.ArtifactRecord
+	cumulativeMinutes := c.Appetite.SpentMinutes
 
 	defer func() {
-		for _, wc := range secureWorkCells {
+		for _, wc := range cleanupCells {
 			_ = s.cells.Cleanup(ctx, wc)
 		}
 	}()
 
-	for _, tid := range order {
-		task := taskByID[tid]
+	type waveTaskOutcome struct {
+		task        pact.Task
+		resumed     bool
+		rotatedVer  string
+		citedIDs    []string
+		minutesUsed int
+		workCell    *port.Cell
+		cleanupCell *port.Cell
+		localBlobs  map[string][]byte
+		localProv   map[string][]string
+		untainted   map[string]string
+		publishes   []port.ArtifactRecord
+	}
+
+	runSingleTask := func(runCtx context.Context, task pact.Task) (waveTaskOutcome, error) {
 		seat := seats[task.Seat]
+		repoID := effectiveTaskRepoID(task, seat)
+
+		// 0. Idempotent Checkpoint Resume: if this exact (pact_sha256, task_id) already passed its Gate
+		//    in an earlier interrupted run, restore its outputs/commit SHA without re-running the Delegate!
+		if ckpt, ok := checkpoints[task.TaskID]; ok {
+			out := waveTaskOutcome{
+				task:       task,
+				resumed:    true,
+				localBlobs: ckpt.LocalOutputs,
+				localProv:  ckpt.LocalProvenance,
+				untainted:  make(map[string]string),
+				publishes:  ckpt.PendingPublishes,
+			}
+			if ckpt.UntaintedVia != "" {
+				for _, locOut := range task.LocalOutputs {
+					out.untainted[locOut] = ckpt.UntaintedVia
+				}
+			}
+			if task.Mode == pact.ModeCellExecute && task.Zone == zone.Secure && ckpt.HeadSHA != "" {
+				restoredCell := port.Cell{
+					ID:         "resumed-" + task.TaskID,
+					Kind:       port.CellWork,
+					Zone:       zone.Secure,
+					RepoID:     ckpt.RepoID,
+					BaseSHA:    ckpt.BaseSHA,
+					HeadSHA:    ckpt.HeadSHA,
+					RepoBacked: true,
+				}
+				out.workCell = &restoredCell
+			}
+			return out, nil
+		}
+
+		// Resolve active producer delegate (including Seat hot-swap or failover decision).
 		activeDelegateName := task.Delegate
+		if seat.Delegate != "" && seat.Delegate != task.Delegate {
+			activeDelegateName = seat.Delegate
+		}
 		if failDec, hasFailDec := c.Decisions[fmt.Sprintf("dec_failover_%s_%s", p.CaseID, task.TaskID)]; hasFailDec && failDec.Resolved {
 			if newDel, ok := strings.CutPrefix(failDec.SelectedOption, "failover_"); ok && newDel != "" {
 				activeDelegateName = newDel
@@ -468,26 +532,41 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		}
 		prodDel, ok := s.delegates[activeDelegateName]
 		if !ok {
-			return ExecuteSummary{}, fmt.Errorf("delegate %q is not registered", activeDelegateName)
+			return waveTaskOutcome{}, fmt.Errorf("delegate %q is not registered", activeDelegateName)
 		}
-		verName := opts.VerifierByTask[task.TaskID]
+
+		explicitVer := opts.VerifierByTask[task.TaskID]
+		verName := explicitVer
 		if verName == "" {
 			verName = opts.DefaultVerifier
 		}
 		verDel, ok := s.delegates[verName]
 		if !ok {
-			return ExecuteSummary{}, fmt.Errorf("verifier delegate %q is not registered", verName)
+			return waveTaskOutcome{}, fmt.Errorf("verifier delegate %q is not registered", verName)
 		}
+
+		// Cross-Model Gate with automatic Verifier Rotation when failover or AutoRotateVerifier caused a collision!
+		var rotatedVerifier string
 		sameModel := prodDel.ModelFamily() == verDel.ModelFamily()
 		if sameModel && !opts.AllowSameModelVerify {
-			return ExecuteSummary{}, fmt.Errorf("%w: producer=%s(%s) verifier=%s(%s)",
-				ErrSameModelForbidden, prodDel.Name(), prodDel.ModelFamily(), verDel.Name(), verDel.ModelFamily())
+			canAutoRotate := explicitVer == "" && (activeDelegateName != task.Delegate || opts.AutoRotateVerifier)
+			if canAutoRotate {
+				if alt, found := s.pickCrossModelVerifier(runCtx, task.Zone, prodDel.ModelFamily()); found {
+					verDel = alt
+					sameModel = false
+					rotatedVerifier = alt.Name()
+				}
+			}
+			if sameModel {
+				return waveTaskOutcome{}, fmt.Errorf("%w: producer=%s(%s) verifier=%s(%s)",
+					ErrSameModelForbidden, prodDel.Name(), prodDel.ModelFamily(), verDel.Name(), verDel.ModelFamily())
+			}
 		}
 
 		// Audit cross-zone (open -> secure) artifact reads in the secure global ledger (CONTRACTS.md §1.1).
 		for _, inURI := range task.HubInputs {
-			if rec, found, lErr := s.artifacts.Lookup(ctx, task.Zone, inURI); lErr != nil {
-				return ExecuteSummary{}, lErr
+			if rec, found, lErr := s.artifacts.Lookup(runCtx, task.Zone, inURI); lErr != nil {
+				return waveTaskOutcome{}, lErr
 			} else if found && rec.OriginZone == zone.Open && task.Zone == zone.Secure {
 				via := ""
 				if task.Mode == pact.ModeConsultExtractOnly && hasStrictExtractRunner(task) {
@@ -503,12 +582,23 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 					"task_id":       task.TaskID,
 					"untainted_via": via,
 				})
-				if _, err := s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+				if _, err := s.store.AppendGlobal(runCtx, zone.Secure, ledger.Event{
 					Type: ledger.ArtifactRead, CaseID: p.CaseID, Zone: zone.Secure,
 					Actor: ledger.Actor{Kind: "seat", ID: task.Seat}, Data: readBytes,
 				}); err != nil {
-					return ExecuteSummary{}, err
+					return waveTaskOutcome{}, err
 				}
+			}
+		}
+
+		// Load Seat's RoleDossier recall prompt (bounded <= 4,096 tokens within seat.Zone).
+		var recallPrompt string
+		var citedIDs []string
+		if s.dossiers != nil {
+			if dos, dErr := s.dossiers.LoadDossier(runCtx, seat.SeatID, seat.Zone); dErr == nil && dos != nil {
+				rb := dos.Recall(string(task.TaskClass) + " " + task.Handoff.AnswerAs + " " + task.Handoff.SoThat)
+				recallPrompt = rb.FormattedPrompt
+				citedIDs = rb.CitedPrincipleIDs
 			}
 		}
 
@@ -517,14 +607,13 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			maxAttempts = 1
 		}
 
-		// Pre-flight check: if the assigned delegate is already recorded as quota_exhausted / auth_expired / unreachable,
-		// short-circuit immediately instead of launching a doomed Cell run!
-		if existingFleet, fErr := s.ListDelegateStatuses(ctx, task.Zone); fErr == nil {
+		// Pre-flight check: short-circuit immediately if assigned delegate is already offline/exhausted.
+		if existingFleet, fErr := s.ListDelegateStatuses(runCtx, task.Zone); fErr == nil {
 			for _, ds := range existingFleet {
 				if ds.Delegate == activeDelegateName && ds.Zone == task.Zone && !ds.State.CanAcceptNewWork() && ds.State != telemetry.StateRateLimited {
 					tCopy := task
 					tCopy.Delegate = activeDelegateName
-					return ExecuteSummary{}, s.escalateDelegateFailover(ctx, p, tCopy, seat.EndpointProfile, seat.Model, prodDel.ModelFamily(), telemetry.FailureClassification{
+					return waveTaskOutcome{}, s.escalateDelegateFailover(runCtx, p, tCopy, seat.EndpointProfile, seat.Model, prodDel.ModelFamily(), telemetry.FailureClassification{
 						State:                 ds.State,
 						RetryableSameDelegate: false,
 						RecoveryHint:          ds.RecoveryHint,
@@ -533,52 +622,54 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			}
 		}
 
-		var passedGate bool
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
-			workCell, err := s.cells.CreateWorkCell(ctx, p.CaseID, task.TaskID, task.Zone, opts.TargetBranch)
+			workCell, err := s.createTaskWorkCell(runCtx, repoID, p.CaseID, task.TaskID, task.Zone, opts.TargetBranch)
 			if err != nil {
-				return ExecuteSummary{}, err
+				return waveTaskOutcome{}, err
 			}
 
-			// Materialize declared hub_inputs (zone-filtered via task.Zone!) and local_inputs into workCell
-			// BEFORE taking Consult's pre-turn TreeHash so inputs are present and read-only integrity holds.
 			var stagedInputSummary []string
 			for _, inURI := range task.HubInputs {
-				content, rec, rErr := s.artifacts.ReadContent(ctx, task.Zone, inURI)
+				content, rec, rErr := s.artifacts.ReadContent(runCtx, task.Zone, inURI)
 				if rErr != nil {
-					_ = s.cells.Cleanup(ctx, workCell)
-					return ExecuteSummary{}, rErr
+					_ = s.cells.Cleanup(runCtx, workCell)
+					return waveTaskOutcome{}, rErr
 				}
 				inRel := filepath.Join("scratch", "hub_inputs", sanitizeArtifactFilename(inURI))
 				inFull := filepath.Join(workCell.Path, inRel)
 				if err := os.MkdirAll(filepath.Dir(inFull), 0o700); err != nil {
-					_ = s.cells.Cleanup(ctx, workCell)
-					return ExecuteSummary{}, err
+					_ = s.cells.Cleanup(runCtx, workCell)
+					return waveTaskOutcome{}, err
 				}
 				if len(content) == 0 {
 					metaBytes, _ := json.Marshal(rec)
 					content = metaBytes
 				}
 				if err := os.WriteFile(inFull, content, 0o600); err != nil {
-					_ = s.cells.Cleanup(ctx, workCell)
-					return ExecuteSummary{}, err
+					_ = s.cells.Cleanup(runCtx, workCell)
+					return waveTaskOutcome{}, err
 				}
 				stagedInputSummary = append(stagedInputSummary, fmt.Sprintf("%s -> %s", inURI, filepath.ToSlash(inRel)))
 			}
+
+			stateMu.Lock()
 			for _, locIn := range task.LocalInputs {
 				if data, ok := localScratchBlobs[locIn]; ok {
 					dst := filepath.Join(workCell.Path, filepath.FromSlash(locIn))
-					if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-						_ = s.cells.Cleanup(ctx, workCell)
-						return ExecuteSummary{}, err
+					if mkErr := os.MkdirAll(filepath.Dir(dst), 0o700); mkErr != nil {
+						stateMu.Unlock()
+						_ = s.cells.Cleanup(runCtx, workCell)
+						return waveTaskOutcome{}, mkErr
 					}
-					if err := os.WriteFile(dst, data, 0o600); err != nil {
-						_ = s.cells.Cleanup(ctx, workCell)
-						return ExecuteSummary{}, err
+					if wrErr := os.WriteFile(dst, data, 0o600); wrErr != nil {
+						stateMu.Unlock()
+						_ = s.cells.Cleanup(runCtx, workCell)
+						return waveTaskOutcome{}, wrErr
 					}
 					stagedInputSummary = append(stagedInputSummary, locIn)
 				}
 			}
+			stateMu.Unlock()
 
 			runID := fmt.Sprintf("%s-%s-try%d", p.CaseID, task.TaskID, attempt)
 			var runOut port.RunOutput
@@ -596,7 +687,10 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				prompt := fmt.Sprintf("Task %s (%s)\nInputs: %s\nAnswerAs: %s\nNonGoals: %s",
 					task.TaskID, task.Seat, strings.Join(stagedInputSummary, ", "),
 					task.Handoff.AnswerAs, strings.Join(task.NonGoals, "; "))
-				runOut, err = prodDel.Consult(ctx, port.ConsultRequest{
+				if recallPrompt != "" {
+					prompt += "\n\n" + recallPrompt
+				}
+				runOut, err = prodDel.Consult(runCtx, port.ConsultRequest{
 					RunID:      runID,
 					Workdir:    workCell.Path,
 					Zone:       task.Zone,
@@ -616,51 +710,52 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				if task.Zone == zone.Open {
 					pr, prErr := pact.ProjectForOpenTask(p, task.TaskID)
 					if prErr != nil {
-						_ = s.cells.Cleanup(ctx, workCell)
-						return ExecuteSummary{}, prErr
+						_ = s.cells.Cleanup(runCtx, workCell)
+						return waveTaskOutcome{}, prErr
 					}
 					proj = &pr
 				}
-				runOut, err = prodDel.Execute(ctx, port.ExecuteRequest{
+				runOut, err = prodDel.Execute(runCtx, port.ExecuteRequest{
 					RunID:         runID,
 					CellPath:      workCell.Path,
 					Zone:          task.Zone,
 					Task:          task,
 					ProjectedSpec: proj,
+					RecallContext: recallPrompt,
 				})
 			}
 			if err != nil {
-				_ = s.cells.Cleanup(ctx, workCell)
+				_ = s.cells.Cleanup(runCtx, workCell)
 				cls := telemetry.ClassifyDelegateError(err.Error())
 				if !cls.RetryableSameDelegate {
 					tCopy := task
 					tCopy.Delegate = activeDelegateName
-					return ExecuteSummary{}, s.escalateDelegateFailover(ctx, p, tCopy, seat.EndpointProfile, seat.Model, prodDel.ModelFamily(), cls, err.Error())
+					return waveTaskOutcome{}, s.escalateDelegateFailover(runCtx, p, tCopy, seat.EndpointProfile, seat.Model, prodDel.ModelFamily(), cls, err.Error())
 				}
-				return ExecuteSummary{}, err
+				return waveTaskOutcome{}, err
 			}
 
 			if task.Mode == pact.ModeCellExecute && workCell.RepoBacked {
 				_ = os.RemoveAll(filepath.Join(workCell.Path, "scratch"))
-				workCell, _, err = s.cells.CommitWorkCell(ctx, workCell, fmt.Sprintf("nerv(%s): %s", p.CaseID, task.TaskID))
+				workCell, _, err = s.cells.CommitWorkCell(runCtx, workCell, fmt.Sprintf("nerv(%s): %s", p.CaseID, task.TaskID))
 				if err != nil {
-					_ = s.cells.Cleanup(ctx, workCell)
-					return ExecuteSummary{}, err
+					_ = s.cells.Cleanup(runCtx, workCell)
+					return waveTaskOutcome{}, err
 				}
 			}
 
-			if err := s.appendHillMove(ctx, p.CaseID, p.Zone, caseflow.CellRunning, caseflow.GateChecking, "verifying "+task.TaskID); err != nil {
-				_ = s.cells.Cleanup(ctx, workCell)
-				return ExecuteSummary{}, err
+			if err := s.appendHillMove(runCtx, p.CaseID, p.Zone, caseflow.CellRunning, caseflow.GateChecking, "verifying "+task.TaskID); err != nil {
+				_ = s.cells.Cleanup(runCtx, workCell)
+				return waveTaskOutcome{}, err
 			}
 
-			verifyCell, err := s.cells.CreateVerifyCell(ctx, workCell)
+			verifyCell, err := s.cells.CreateVerifyCell(runCtx, workCell)
 			if err != nil {
-				_ = s.cells.Cleanup(ctx, workCell)
-				return ExecuteSummary{}, err
+				_ = s.cells.Cleanup(runCtx, workCell)
+				return waveTaskOutcome{}, err
 			}
 
-			runnerRes, runCheckErr := s.runners.RunTaskChecks(ctx, verifyCell.Path, task)
+			runnerRes, runCheckErr := s.runners.RunTaskChecks(runCtx, verifyCell.Path, task)
 			allRunnersPassed := runCheckErr == nil && len(runnerRes) == len(task.VerifyCmds)
 			var passedNames []string
 			for _, rr := range runnerRes {
@@ -674,7 +769,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			var verOut port.RunOutput
 			verifierPassed := false
 			if allRunnersPassed {
-				verOut, err = verDel.Verify(ctx, port.VerifyRequest{
+				verOut, err = verDel.Verify(runCtx, port.VerifyRequest{
 					RunID:          runID + "-verify",
 					VerifyCellPath: verifyCell.Path,
 					Zone:           task.Zone,
@@ -685,71 +780,44 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 					verifierPassed = true
 				}
 			}
-			_ = s.cells.Cleanup(ctx, verifyCell)
+			_ = s.cells.Cleanup(runCtx, verifyCell)
 
 			receiptID := fmt.Sprintf("gate_%s_%s_%x", p.CaseID, task.TaskID, time.Now().UTC().UnixNano())
-			// SECURITY INVARIANT (Important #1): strict_extract receipt requires BOTH ModeConsultExtractOnly
-			// AND passing the "nerv-check-strict-extract" runner (matching pact.Validate)!
 			var untaintedVia string
 			if allRunnersPassed && verifierPassed && task.Mode == pact.ModeConsultExtractOnly && hasStrictExtractRunner(task) {
 				untaintedVia = zone.UntaintStrictExtractPrefix + receiptID
 			}
 
-			cellBytes, _ := json.Marshal(map[string]any{
-				"task_id":       task.TaskID,
-				"seat":          task.Seat,
-				"task_class":    task.TaskClass,
-				"mode":          task.Mode,
-				"delegate":      prodDel.Name(),
-				"model_family":  prodDel.ModelFamily(),
-				"duration_ms":   runOut.DurationMS,
-				"tokens_used":   runOut.TokensUsed,
-				"untainted_via": untaintedVia,
-				"interrupted":   false,
-			})
-			var citations []string
-			if verOut.Verdict != nil {
-				citations = verOut.Verdict.Citations
-			}
-			gateBytes, _ := json.Marshal(map[string]any{
-				"receipt_id":            receiptID,
-				"scope":                 "task",
-				"task_id":               task.TaskID,
-				"passed":                allRunnersPassed && verifierPassed,
-				"runner_results":        runnerRes,
-				"producer_delegate":     prodDel.Name(),
-				"producer_model_family": prodDel.ModelFamily(),
-				"verifier_delegate":     verDel.Name(),
-				"verifier_model_family": verDel.ModelFamily(),
-				"same_model_verified":   sameModel,
-				"citations":             citations,
-			})
-			if _, err := s.store.AppendCase(ctx, p.CaseID,
-				ledger.Event{Type: ledger.CellCompleted, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "seat", ID: task.Seat}, Data: cellBytes},
-				ledger.Event{Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: gateBytes},
-			); err != nil {
-				_ = s.cells.Cleanup(ctx, workCell)
-				return ExecuteSummary{}, err
+			out := waveTaskOutcome{
+				task:        task,
+				rotatedVer:  rotatedVerifier,
+				citedIDs:    citedIDs,
+				minutesUsed: int((runOut.DurationMS + 59999) / 60000),
+				localBlobs:  make(map[string][]byte),
+				localProv:   make(map[string][]string),
+				untainted:   make(map[string]string),
 			}
 
 			if allRunnersPassed && verifierPassed {
-				passedGate = true
+				stateMu.Lock()
 				combinedLineage := combineLineage(task.HubInputs, task.LocalInputs, localProvenance, untaintedOutputs)
+				stateMu.Unlock()
+
 				for _, locOut := range task.LocalOutputs {
 					b, rErr := os.ReadFile(filepath.Join(workCell.Path, filepath.FromSlash(locOut)))
 					if rErr == nil {
-						localScratchBlobs[locOut] = b
+						out.localBlobs[locOut] = b
 					}
 					if untaintedVia != "" {
-						untaintedOutputs[locOut] = untaintedVia
+						out.untainted[locOut] = untaintedVia
 					}
-					localProvenance[locOut] = combinedLineage
+					out.localProv[locOut] = combinedLineage
 				}
 				for _, pubURI := range task.PublishArtifacts {
 					baseURI, ver := parseArtifactVersion(pubURI)
 					relPath := filepath.Join("artifacts", baseURI, fmt.Sprintf("v%d", ver), "output.json")
 					payloadBytes, _ := os.ReadFile(filepath.Join(workCell.Path, relPath))
-					pendingPublishes = append(pendingPublishes, port.ArtifactRecord{
+					out.publishes = append(out.publishes, port.ArtifactRecord{
 						ArtifactURI:       baseURI,
 						Version:           ver,
 						SHA256:            sha256Hex(payloadBytes),
@@ -776,93 +844,259 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 						},
 					})
 				}
-				if task.Mode == pact.ModeCellExecute && workCell.RepoBacked {
-					secureWorkCells = append(secureWorkCells, workCell)
-					secureExecTasks = append(secureExecTasks, task)
-				} else {
-					_ = s.cells.Cleanup(ctx, workCell)
-				}
-				break
 			}
 
-			_ = s.cells.Cleanup(ctx, workCell)
+			cellBytes, _ := json.Marshal(map[string]any{
+				"task_id":       task.TaskID,
+				"seat":          task.Seat,
+				"task_class":    task.TaskClass,
+				"mode":          task.Mode,
+				"delegate":      prodDel.Name(),
+				"model_family":  prodDel.ModelFamily(),
+				"duration_ms":   runOut.DurationMS,
+				"tokens_used":   runOut.TokensUsed,
+				"untainted_via": untaintedVia,
+				"interrupted":   false,
+			})
+			var citations []string
+			if verOut.Verdict != nil {
+				citations = verOut.Verdict.Citations
+			}
+			gatePayload := map[string]any{
+				"receipt_id":            receiptID,
+				"pact_sha256":           digest,
+				"scope":                 "task",
+				"task_id":               task.TaskID,
+				"repo_id":               workCell.RepoID,
+				"base_sha":              workCell.BaseSHA,
+				"head_sha":              workCell.HeadSHA,
+				"untainted_via":         untaintedVia,
+				"passed":                allRunnersPassed && verifierPassed,
+				"runner_results":        runnerRes,
+				"producer_delegate":     prodDel.Name(),
+				"producer_model_family": prodDel.ModelFamily(),
+				"verifier_delegate":     verDel.Name(),
+				"verifier_model_family": verDel.ModelFamily(),
+				"same_model_verified":   sameModel,
+				"citations":             citations,
+			}
+			if allRunnersPassed && verifierPassed {
+				gatePayload["local_outputs"] = out.localBlobs
+				gatePayload["local_provenance"] = out.localProv
+				gatePayload["pending_publishes"] = out.publishes
+			}
+			gateBytes, _ := json.Marshal(gatePayload)
+			if _, err := s.store.AppendCase(runCtx, p.CaseID,
+				ledger.Event{Type: ledger.CellCompleted, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "seat", ID: task.Seat}, Data: cellBytes},
+				ledger.Event{Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: gateBytes},
+			); err != nil {
+				_ = s.cells.Cleanup(runCtx, workCell)
+				return waveTaskOutcome{}, err
+			}
+
+			if allRunnersPassed && verifierPassed {
+				if task.Mode == pact.ModeCellExecute && workCell.RepoBacked {
+					wcCopy := workCell
+					out.workCell = &wcCopy
+					out.cleanupCell = &wcCopy
+				} else {
+					_ = s.cells.Cleanup(runCtx, workCell)
+				}
+				return out, nil
+			}
+
+			_ = s.cells.Cleanup(runCtx, workCell)
 			if attempt < maxAttempts {
-				if err := s.appendHillMove(ctx, p.CaseID, p.Zone, caseflow.GateChecking, caseflow.CellRunning, "retrying "+task.TaskID); err != nil {
-					return ExecuteSummary{}, err
+				if err := s.appendHillMove(runCtx, p.CaseID, p.Zone, caseflow.GateChecking, caseflow.CellRunning, "retrying "+task.TaskID); err != nil {
+					return waveTaskOutcome{}, err
 				}
 			}
 		}
 
-		if !passedGate {
-			dec := caseflow.DecisionItem{
-				DecisionID:       fmt.Sprintf("dec_retry_%s_%s", p.CaseID, task.TaskID),
-				CaseID:           p.CaseID,
-				Kind:             caseflow.KindRetriesExhausted,
-				BlockingCase:     true,
-				Headline:         fmt.Sprintf("태스크 %s 검증 관문 재시도 한도(%d회) 소진", task.TaskID, task.Budget.MaxRetries),
-				BlockingImpact:   "관리자 개입 전까지 통합 병합 진행 중단",
-				TriedAndEvidence: []string{fmt.Sprintf("%d회 실행 및 Verify Cell 검사 실패", maxAttempts)},
-				Options: []caseflow.DecisionOption{
-					{OptionID: "retry_once", Label: "1회 추가 재시도 허용", ExpectedOutcome: "CellRunning으로 복귀", Risk: "추가 토큰 소비"},
-				},
-				SystemActions:  []string{"defer", "abort_case"},
-				Recommendation: "retry_once",
+		dec := caseflow.DecisionItem{
+			DecisionID:       fmt.Sprintf("dec_retry_%s_%s", p.CaseID, task.TaskID),
+			CaseID:           p.CaseID,
+			Kind:             caseflow.KindRetriesExhausted,
+			BlockingCase:     true,
+			Headline:         fmt.Sprintf("태스크 %s 검증 관문 재시도 한도(%d회) 소진", task.TaskID, task.Budget.MaxRetries),
+			BlockingImpact:   "관리자 개입 전까지 통합 병합 진행 중단",
+			TriedAndEvidence: []string{fmt.Sprintf("%d회 실행 및 Verify Cell 검사 실패", maxAttempts)},
+			Options: []caseflow.DecisionOption{
+				{OptionID: "retry_once", Label: "1회 추가 재시도 허용", ExpectedOutcome: "CellRunning으로 복귀", Risk: "추가 토큰 소비"},
+			},
+			SystemActions:  []string{"defer", "abort_case"},
+			Recommendation: "retry_once",
+		}
+		decBytes, _ := json.Marshal(dec)
+		mvBytes, _ := json.Marshal(hillMovedPayload{
+			From: caseflow.GateChecking, To: caseflow.BlockedOnDecision, ResumeTarget: caseflow.CellRunning, Reason: "retries exhausted",
+		})
+		if _, err := s.store.AppendCase(runCtx, p.CaseID,
+			ledger.Event{Type: ledger.DecisionRequested, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decBytes},
+			ledger.Event{Type: ledger.HillMoved, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes},
+		); err != nil {
+			return waveTaskOutcome{}, err
+		}
+		return waveTaskOutcome{}, fmt.Errorf("%w: %s", ErrTaskRetriesExhausted, task.TaskID)
+	}
+
+	// Execute tasks wave-by-wave (sequential when MaxParallelCells <= 1, bounded concurrent within each wave when > 1).
+	waves := buildTopologicalWaves(order, taskByID)
+	for _, wave := range waves {
+		outcomes := make([]waveTaskOutcome, len(wave))
+		if len(wave) == 1 || opts.MaxParallelCells <= 1 {
+			for i, tid := range wave {
+				out, err := runSingleTask(ctx, taskByID[tid])
+				if err != nil {
+					return ExecuteSummary{}, err
+				}
+				outcomes[i] = out
 			}
-			decBytes, _ := json.Marshal(dec)
-			mvBytes, _ := json.Marshal(hillMovedPayload{
-				From: caseflow.GateChecking, To: caseflow.BlockedOnDecision, ResumeTarget: caseflow.CellRunning, Reason: "retries exhausted",
-			})
-			if _, err := s.store.AppendCase(ctx, p.CaseID,
-				ledger.Event{Type: ledger.DecisionRequested, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decBytes},
-				ledger.Event{Type: ledger.HillMoved, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes},
-			); err != nil {
-				return ExecuteSummary{}, err
+		} else {
+			waveCtx, cancelWave := context.WithCancel(ctx)
+			sem := make(chan struct{}, opts.MaxParallelCells)
+			errs := make([]error, len(wave))
+			var wg sync.WaitGroup
+			wg.Add(len(wave))
+			for i, tid := range wave {
+				go func(idx int, task pact.Task) {
+					defer wg.Done()
+					select {
+					case sem <- struct{}{}:
+						defer func() { <-sem }()
+					case <-waveCtx.Done():
+						errs[idx] = waveCtx.Err()
+						return
+					}
+					out, err := runSingleTask(waveCtx, task)
+					if err != nil {
+						errs[idx] = err
+						cancelWave()
+						return
+					}
+					outcomes[idx] = out
+				}(i, taskByID[tid])
 			}
-			return ExecuteSummary{}, fmt.Errorf("%w: %s", ErrTaskRetriesExhausted, task.TaskID)
+			wg.Wait()
+			cancelWave()
+			for _, wErr := range errs {
+				if wErr != nil {
+					for _, o := range outcomes {
+						if o.cleanupCell != nil {
+							_ = s.cells.Cleanup(ctx, *o.cleanupCell)
+						}
+					}
+					return ExecuteSummary{}, wErr
+				}
+			}
+		}
+
+		// Deterministically commit wave outputs in exact topological wave order.
+		stateMu.Lock()
+		for _, out := range outcomes {
+			if out.cleanupCell != nil {
+				cleanupCells = append(cleanupCells, *out.cleanupCell)
+			}
+			if out.resumed {
+				resumedTasks = append(resumedTasks, out.task.TaskID)
+			}
+			if out.rotatedVer != "" {
+				verifierRotations[out.task.TaskID] = out.rotatedVer
+			}
+			if len(out.citedIDs) > 0 {
+				citedBySeat[out.task.Seat] = append(citedBySeat[out.task.Seat], out.citedIDs...)
+			}
+			cumulativeMinutes += out.minutesUsed
+			for k, v := range out.localBlobs {
+				localScratchBlobs[k] = v
+			}
+			for k, v := range out.localProv {
+				localProvenance[k] = v
+			}
+			for k, v := range out.untainted {
+				untaintedOutputs[k] = v
+			}
+			pendingPublishes = append(pendingPublishes, out.publishes...)
+			if out.workCell != nil {
+				secureWorkCells = append(secureWorkCells, *out.workCell)
+				secureExecTasks = append(secureExecTasks, out.task)
+			}
+		}
+		stateMu.Unlock()
+
+		if c.Appetite.MaxMinutes > 0 && cumulativeMinutes > c.Appetite.MaxMinutes {
+			return ExecuteSummary{}, fmt.Errorf("case %s exceeded appetite budget (%d/%d minutes)", p.CaseID, cumulativeMinutes, c.Appetite.MaxMinutes)
 		}
 	}
 
-	// Coordinator Integration Cell Phase: merge in topological order and re-verify before advancing TargetBranch.
+	// Coordinator Integration Cell Phase: merge in topological order per repository and re-verify before advancing TargetBranch.
 	if err := s.appendHillMove(ctx, p.CaseID, p.Zone, caseflow.GateChecking, caseflow.Integrating, "merging validated cells in topological order"); err != nil {
 		return ExecuteSummary{}, err
 	}
 
-	var candidateMergeSHA string
-	var integBaseSHA string
-	if len(secureWorkCells) > 0 {
-		integCell, err := s.cells.CreateIntegrationCell(ctx, p.CaseID, opts.TargetBranch)
-		if err != nil {
-			return ExecuteSummary{}, err
+	type repoIntegPlan struct {
+		repoID       string
+		cells        []port.Cell
+		tasks        []pact.Task
+		baseSHA      string
+		candidateSHA string
+	}
+	var repoOrder []string
+	byRepo := make(map[string]*repoIntegPlan)
+	for i, wc := range secureWorkCells {
+		rID := wc.RepoID
+		plan, ok := byRepo[rID]
+		if !ok {
+			plan = &repoIntegPlan{repoID: rID}
+			byRepo[rID] = plan
+			repoOrder = append(repoOrder, rID)
 		}
-		defer func() { _ = s.cells.Cleanup(ctx, integCell) }()
+		plan.cells = append(plan.cells, wc)
+		plan.tasks = append(plan.tasks, secureExecTasks[i])
+	}
 
-		integBaseSHA = integCell.BaseSHA
-		mergedSHA := integCell.HeadSHA
-		for i, wc := range secureWorkCells {
-			if wc.HeadSHA == "" || wc.HeadSHA == wc.BaseSHA {
-				continue
-			}
-			mergedSHA, err = s.cells.MergeIntoIntegration(ctx, integCell, wc.HeadSHA,
-				fmt.Sprintf("nerv(%s): integrate %s", p.CaseID, secureExecTasks[i].TaskID))
-			if err != nil {
-				_ = s.appendHillMove(ctx, p.CaseID, p.Zone, caseflow.Integrating, caseflow.CellRunning, "integration merge conflict")
-				return ExecuteSummary{}, err
-			}
-		}
-
+	if len(repoOrder) > 0 {
 		var allIntegResults []port.RunnerResult
 		integPassed := true
-		for _, st := range secureExecTasks {
-			resList, rErr := s.runners.RunTaskChecks(ctx, integCell.Path, st)
-			allIntegResults = append(allIntegResults, resList...)
-			if rErr != nil {
-				integPassed = false
-				break
+
+		for _, rID := range repoOrder {
+			plan := byRepo[rID]
+			integCell, err := s.createRepoIntegrationCell(ctx, rID, p.CaseID, opts.TargetBranch)
+			if err != nil {
+				return ExecuteSummary{}, err
 			}
-			for _, rr := range resList {
-				if !rr.Passed {
-					integPassed = false
+			defer func(ic port.Cell) { _ = s.cells.Cleanup(ctx, ic) }(integCell)
+
+			plan.baseSHA = integCell.BaseSHA
+			mergedSHA := integCell.HeadSHA
+			for i, wc := range plan.cells {
+				if wc.HeadSHA == "" || wc.HeadSHA == wc.BaseSHA {
+					continue
 				}
+				mergedSHA, err = s.cells.MergeIntoIntegration(ctx, integCell, wc.HeadSHA,
+					fmt.Sprintf("nerv(%s): integrate %s", p.CaseID, plan.tasks[i].TaskID))
+				if err != nil {
+					_ = s.appendHillMove(ctx, p.CaseID, p.Zone, caseflow.Integrating, caseflow.CellRunning, "integration merge conflict")
+					return ExecuteSummary{}, err
+				}
+			}
+			plan.candidateSHA = mergedSHA
+
+			for _, st := range plan.tasks {
+				resList, rErr := s.runners.RunTaskChecks(ctx, integCell.Path, st)
+				allIntegResults = append(allIntegResults, resList...)
+				if rErr != nil {
+					integPassed = false
+					break
+				}
+				for _, rr := range resList {
+					if !rr.Passed {
+						integPassed = false
+					}
+				}
+			}
+			if !integPassed {
+				break
 			}
 		}
 
@@ -902,11 +1136,9 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			}
 			return ExecuteSummary{CaseID: p.CaseID, ExecutionOrder: order, Discarded: true}, nil
 		}
-		candidateMergeSHA = mergedSHA
 	}
 
-	// Publish canonical artifacts (with physical file Content) BEFORE advancing TargetBranch so a storage
-	// failure never leaves TargetBranch advanced without published artifacts or a closed case!
+	// Publish canonical artifacts (with physical file Content) BEFORE advancing TargetBranch!
 	var pubURIs []string
 	for _, rec := range pendingPublishes {
 		if err := s.artifacts.Publish(ctx, rec); err != nil {
@@ -916,9 +1148,13 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 	}
 
 	var finalMergeSHA string
-	if candidateMergeSHA != "" && candidateMergeSHA != integBaseSHA {
-		if err := s.cells.AdvanceBranch(ctx, opts.TargetBranch, candidateMergeSHA); err != nil {
-			// Compensating events: mark published artifacts stale if target branch failed to advance!
+	mergeCommitsByRepo := make(map[string]string)
+	for _, rID := range repoOrder {
+		plan := byRepo[rID]
+		if plan.candidateSHA == "" || plan.candidateSHA == plan.baseSHA {
+			continue
+		}
+		if err := s.advanceRepoBranch(ctx, rID, opts.TargetBranch, plan.candidateSHA); err != nil {
 			for _, rec := range pendingPublishes {
 				staleBytes, _ := json.Marshal(map[string]any{
 					"artifact_uri":         rec.ArtifactURI,
@@ -932,7 +1168,12 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			}
 			return ExecuteSummary{}, err
 		}
-		finalMergeSHA = candidateMergeSHA
+		if finalMergeSHA == "" {
+			finalMergeSHA = plan.candidateSHA
+		}
+		if rID != "" {
+			mergeCommitsByRepo[rID] = plan.candidateSHA
+		}
 	}
 
 	verMove, _ := json.Marshal(hillMovedPayload{From: caseflow.Integrating, To: caseflow.Verified, Reason: "integration gate passed"})
@@ -947,10 +1188,22 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 		ledger.Event{Type: ledger.HillMoved, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: closeMove},
 		ledger.Event{Type: ledger.CaseClosed, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: closeData},
 	)
+	if err == nil {
+		s.recordPostCaseLearning(ctx, p, order, taskByID, seats, citedBySeat)
+	}
+	if len(verifierRotations) == 0 {
+		verifierRotations = nil
+	}
+	if len(mergeCommitsByRepo) == 0 {
+		mergeCommitsByRepo = nil
+	}
 	return ExecuteSummary{
 		CaseID:             p.CaseID,
 		ExecutionOrder:     order,
+		ResumedTasks:       resumedTasks,
+		VerifierRotations:  verifierRotations,
 		MergeCommitSHA:     finalMergeSHA,
+		MergeCommitsByRepo: mergeCommitsByRepo,
 		PublishedArtifacts: pubURIs,
 		UntaintedOutputs:   untaintedOutputs,
 	}, err
@@ -1035,6 +1288,141 @@ func combineLineage(
 func sanitizeArtifactFilename(uri string) string {
 	r := strings.NewReplacer("/", "__", "@", "_")
 	return r.Replace(uri) + ".dat"
+}
+
+type taskCheckpoint struct {
+	TaskID           string
+	RepoID           string
+	BaseSHA          string
+	HeadSHA          string
+	UntaintedVia     string
+	LocalOutputs     map[string][]byte
+	LocalProvenance  map[string][]string
+	PendingPublishes []port.ArtifactRecord
+}
+
+func (s *Service) loadTaskCheckpoints(ctx context.Context, caseID, pactDigest string) map[string]taskCheckpoint {
+	evs, err := s.store.ReadCase(ctx, caseID, 0)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]taskCheckpoint)
+	for _, ev := range evs {
+		if ev.Type != ledger.GateEvaluated {
+			continue
+		}
+		var payload struct {
+			PactSHA256       string                `json:"pact_sha256"`
+			Scope            string                `json:"scope"`
+			TaskID           string                `json:"task_id"`
+			RepoID           string                `json:"repo_id"`
+			BaseSHA          string                `json:"base_sha"`
+			HeadSHA          string                `json:"head_sha"`
+			UntaintedVia     string                `json:"untainted_via"`
+			Passed           bool                  `json:"passed"`
+			LocalOutputs     map[string][]byte     `json:"local_outputs"`
+			LocalProvenance  map[string][]string   `json:"local_provenance"`
+			PendingPublishes []port.ArtifactRecord `json:"pending_publishes"`
+		}
+		if json.Unmarshal(ev.Data, &payload) != nil {
+			continue
+		}
+		if payload.Scope == "task" && payload.Passed && payload.PactSHA256 == pactDigest && payload.TaskID != "" {
+			out[payload.TaskID] = taskCheckpoint{
+				TaskID:           payload.TaskID,
+				RepoID:           payload.RepoID,
+				BaseSHA:          payload.BaseSHA,
+				HeadSHA:          payload.HeadSHA,
+				UntaintedVia:     payload.UntaintedVia,
+				LocalOutputs:     payload.LocalOutputs,
+				LocalProvenance:  payload.LocalProvenance,
+				PendingPublishes: payload.PendingPublishes,
+			}
+		}
+	}
+	return out
+}
+
+func (s *Service) pickCrossModelVerifier(ctx context.Context, z zone.Zone, producerFamily string) (port.DelegateAdapter, bool) {
+	unhealthy := make(map[string]bool)
+	if fleet, err := s.ListDelegateStatuses(ctx, z); err == nil {
+		for _, ds := range fleet {
+			if ds.Zone == z && !ds.State.CanAcceptNewWork() {
+				unhealthy[ds.Delegate] = true
+			}
+		}
+	}
+	var names []string
+	for name := range s.delegates {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		if unhealthy[name] {
+			continue
+		}
+		cand := s.delegates[name]
+		if cand.ModelFamily() != "" && cand.ModelFamily() != producerFamily {
+			return cand, true
+		}
+	}
+	return nil, false
+}
+
+func buildTopologicalWaves(order []string, taskByID map[string]pact.Task) [][]string {
+	waveOf := make(map[string]int, len(order))
+	maxWave := -1
+	for _, tid := range order {
+		w := 0
+		for _, dep := range taskByID[tid].DependsOn {
+			if depTask, ok := strings.CutPrefix(dep, "task:"); ok {
+				if dw, exists := waveOf[depTask]; exists && dw+1 > w {
+					w = dw + 1
+				}
+			}
+		}
+		waveOf[tid] = w
+		if w > maxWave {
+			maxWave = w
+		}
+	}
+	if maxWave < 0 {
+		return nil
+	}
+	waves := make([][]string, maxWave+1)
+	for _, tid := range order {
+		w := waveOf[tid]
+		waves[w] = append(waves[w], tid)
+	}
+	return waves
+}
+
+func effectiveTaskRepoID(task pact.Task, seat archetype.Seat) string {
+	if strings.TrimSpace(task.RepoID) != "" {
+		return strings.TrimSpace(task.RepoID)
+	}
+	return strings.TrimSpace(seat.RepoID)
+}
+
+func (s *Service) createTaskWorkCell(ctx context.Context, repoID, caseID, taskID string, z zone.Zone, baseRef string) (port.Cell, error) {
+	if rcp, ok := s.cells.(port.RepoCellProvider); ok && repoID != "" {
+		return rcp.CreateWorkCellForRepo(ctx, repoID, caseID, taskID, z, baseRef)
+	}
+	return s.cells.CreateWorkCell(ctx, caseID, taskID, z, baseRef)
+}
+
+func (s *Service) createRepoIntegrationCell(ctx context.Context, repoID, caseID, targetBranch string) (port.Cell, error) {
+	if rcp, ok := s.cells.(port.RepoCellProvider); ok && repoID != "" {
+		return rcp.CreateIntegrationCellForRepo(ctx, repoID, caseID, targetBranch)
+	}
+	return s.cells.CreateIntegrationCell(ctx, caseID, targetBranch)
+}
+
+func (s *Service) advanceRepoBranch(ctx context.Context, repoID, targetBranch, commitSHA string) error {
+	if rcp, ok := s.cells.(port.RepoCellProvider); ok && repoID != "" {
+		return rcp.AdvanceBranchForRepo(ctx, repoID, targetBranch, commitSHA)
+	}
+	return s.cells.AdvanceBranch(ctx, targetBranch, commitSHA)
 }
 
 func (s *Service) appendHillMove(ctx context.Context, caseID string, z zone.Zone, from, to caseflow.HillState, reason string) error {

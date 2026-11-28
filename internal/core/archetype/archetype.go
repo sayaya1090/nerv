@@ -90,6 +90,7 @@ type Seat struct {
 	SeatID            string       `json:"seat_id"`
 	ArchetypeID       ID           `json:"archetype_id"`
 	Zone              zone.Zone    `json:"zone"`
+	RepoID            string       `json:"repo_id,omitempty"`
 	EndpointProfile   string       `json:"endpoint_profile"`
 	Delegate          string       `json:"delegate"`
 	Model             string       `json:"model,omitempty"`

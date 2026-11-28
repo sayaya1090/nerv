@@ -172,7 +172,11 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, false, argv, string(stdinPayload))
+	payloadStr := string(stdinPayload)
+	if strings.TrimSpace(req.RecallContext) != "" {
+		payloadStr = payloadStr + "\n\n" + req.RecallContext
+	}
+	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, false, argv, payloadStr)
 }
 
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.

@@ -136,6 +136,9 @@ func (p *GitWorktreeProvider) CommitWorkCell(ctx context.Context, c port.Cell, m
 	if err != nil {
 		return c, false, err
 	}
+	// Pin a durable checkpoint ref so commitSHA survives WorkCell directory cleanup if a later task
+	// fails/pauses and ExecutePact resumes from ledger checkpoints!
+	_, _ = p.git(ctx, p.repoRoot, "update-ref", "refs/nerv/ckpt/"+c.ID, head)
 	c.HeadSHA = head
 	return c, true, nil
 }

@@ -14,12 +14,13 @@ import (
 
 var ErrEndpointNotConfigured = errors.New("endpoint profile is not defined in nerv.toml")
 
-// Config holds operator-authorized endpoint profiles loaded from nerv.toml.
+// Config holds operator-authorized endpoint profiles and repository roots loaded from nerv.toml.
 type Config struct {
 	Endpoints map[string]zone.EndpointProfile
+	Repos     map[string]string
 }
 
-// Load parses a minimal TOML configuration defining [endpoints.<name>] sections,
+// Load parses a minimal TOML configuration defining [endpoints.<name>] and [repos.<id>] sections,
 // preserving '#' characters inside quoted string values.
 func Load(path string) (*Config, error) {
 	f, err := os.Open(path)
@@ -28,8 +29,11 @@ func Load(path string) (*Config, error) {
 	}
 	defer f.Close()
 
-	cfg := &Config{Endpoints: make(map[string]zone.EndpointProfile)}
-	var currentSection string
+	cfg := &Config{
+		Endpoints: make(map[string]zone.EndpointProfile),
+		Repos:     make(map[string]string),
+	}
+	var currentKind, currentSection string
 
 	sc := bufio.NewScanner(f)
 	lineNo := 0
@@ -42,12 +46,19 @@ func Load(path string) (*Config, error) {
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			sec := strings.TrimSpace(line[1 : len(line)-1])
 			if name, ok := strings.CutPrefix(sec, "endpoints."); ok && strings.TrimSpace(name) != "" {
+				currentKind = "endpoint"
 				currentSection = strings.TrimSpace(name)
 				ep := cfg.Endpoints[currentSection]
 				ep.Name = currentSection
 				cfg.Endpoints[currentSection] = ep
 				continue
 			}
+			if repoID, ok := strings.CutPrefix(sec, "repos."); ok && strings.TrimSpace(repoID) != "" {
+				currentKind = "repo"
+				currentSection = strings.TrimSpace(repoID)
+				continue
+			}
+			currentKind = ""
 			currentSection = ""
 			continue
 		}
@@ -60,6 +71,16 @@ func Load(path string) (*Config, error) {
 		}
 		key := strings.TrimSpace(k)
 		val := strings.TrimSpace(rawVal)
+		if currentKind == "repo" {
+			if key == "path" {
+				s, err := unquoteString(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				cfg.Repos[currentSection] = s
+			}
+			continue
+		}
 		ep := cfg.Endpoints[currentSection]
 		switch key {
 		case "zone":

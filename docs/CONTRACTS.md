@@ -722,3 +722,40 @@
   "updated_at": "2026-11-28T10:25:00+09:00"
 }
 ```
+
+---
+
+## 9. 웹 콘솔 BFF (`cmd/nerv-web`) REST · SSE 와이어 계약
+
+루프백 바인딩(`127.0.0.1:18180`) 기반 Go BFF(`internal/adapter/web`)와 GWT 멀티모듈(`nerv-bridge`) 사이의 HTTP/SSE 계약입니다. 모든 상태 변경 요청(`POST`/`PUT`/`DELETE`)은 `X-Nerv-Token` 헤더 검증과 동일 출처 `Origin` 검사를 통과해야 합니다.
+
+| HTTP 엔드포인트 | 구역 경계 및 응답 규약 |
+|---|---|
+| `GET /api/menus?zone=secure\|open` | 서버 주도 내비게이션 레일 목록과 미결 배지 수(`badge`)를 반환합니다 (`open` 구역에서는 `inbox` 제외). |
+| `GET /api/inbox` | `secure` 전용 결정 수신함 목록(`items`)과 TOCTOU 방어용 6자리 `snapshot_token`을 반환합니다 (`open` 요청 시 `403`). |
+| `POST /api/decisions/resolve` | `{case_id, decision_id, option, snapshot_token}`을 검증해 결정을 해소합니다. 큐 변동으로 `snapshot_token`이 어긋나면 `409 Conflict`를 반환합니다. |
+| `GET /api/cases?zone=secure\|open` | 열람 구역에서 접근 가능한 케이스 상태 목록을 반환합니다 (`open` 구역에서는 `secure` 케이스 제외). |
+| `GET /api/secure/hub` | `secure` 및 `open` 정본 산출물 전체와 전이 오염(`tainted`) 판정값을 반환합니다. |
+| `GET /api/open/hub` | 물리 분리된 `ledger/open/global.jsonl`만 읽어 공개·외부 산출물만 반환합니다 (`secure` 메타데이터 비노출). |
+| `GET /api/seats?zone=secure\|open` | 열람 구역에서 조회 가능한 활성 `Seat`(`repo_id`, `model`, `endpoint_profile` 포함) 맵을 반환합니다. |
+| `DELETE /api/seats/{seatID}/dossier/{entryID}` | 지정 `Role Dossier`에서 오학습된 원칙·교정을 즉시 제거하고 전역 원장에 `dossier.pruned`를 기록합니다. |
+| `GET /api/releases?zone=secure\|open` | 릴리즈 일정과 실시간 배포 준비도(`CheckReadiness`) 성적표를 함께 반환합니다. |
+| `GET /api/agents?zone=secure\|open` | 상단 `Agent Fleet Pulse Bar`용 에이전트 가용성·잔여 쿼터 목록을 반환합니다. |
+| `GET /api/events?zone=secure\|open&from_seq=N` | 탭당 단일 SSE 스트림(`text/event-stream`, `Cache-Control: no-store`)으로 해당 구역 원장 증분 이벤트를 실시간 중계합니다. |
+
+```json
+{
+  "snapshot_token": "8f3c2a",
+  "items": [
+    {
+      "decision_id": "dec_20261128_002",
+      "ref_id": "decl_20261128_002",
+      "case_id": "CASE-18",
+      "kind": "declassify",
+      "blocking_case": false,
+      "headline": "산출물 specs/team-plan-features@v1 비식별 공개본(.public) 반출 승인 요청",
+      "recommendation": "approve_public"
+    }
+  ]
+}
+```

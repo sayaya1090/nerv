@@ -34,6 +34,7 @@ type ExecuteRequest struct {
 	Zone          zone.Zone               `json:"zone"`
 	Task          pact.Task               `json:"task"`
 	ProjectedSpec *pact.ProjectedTaskSpec `json:"projected_spec,omitempty"`
+	RecallContext string                  `json:"recall_context,omitempty"`
 	MaxCostUSD    float64                 `json:"max_cost_usd,omitempty"`
 }
 
@@ -87,6 +88,7 @@ type Cell struct {
 	ID         string    `json:"id"`
 	Kind       CellKind  `json:"kind"`
 	Zone       zone.Zone `json:"zone"`
+	RepoID     string    `json:"repo_id,omitempty"`
 	Path       string    `json:"path"`
 	Branch     string    `json:"branch,omitempty"`
 	BaseSHA    string    `json:"base_sha,omitempty"`
@@ -104,6 +106,14 @@ type CellProvider interface {
 	AdvanceBranch(ctx context.Context, targetBranch, commitSHA string) error
 	TreeHash(ctx context.Context, dir string) (string, error)
 	Cleanup(ctx context.Context, cell Cell) error
+}
+
+// RepoCellProvider optionally extends CellProvider for Polyrepo MSA workspaces where Seats/Tasks bind to distinct repo_ids.
+type RepoCellProvider interface {
+	CellProvider
+	CreateWorkCellForRepo(ctx context.Context, repoID, caseID, taskID string, z zone.Zone, baseRef string) (Cell, error)
+	CreateIntegrationCellForRepo(ctx context.Context, repoID, caseID, targetBranch string) (Cell, error)
+	AdvanceBranchForRepo(ctx context.Context, repoID, targetBranch, commitSHA string) error
 }
 
 // RunnerResult records the deterministic exit status and captured log of a single VerifyCmd.

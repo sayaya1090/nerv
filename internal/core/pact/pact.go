@@ -86,6 +86,7 @@ type Task struct {
 	TaskClass        TaskClass   `json:"task_class"`
 	Seat             string      `json:"seat"`
 	Zone             zone.Zone   `json:"zone"`
+	RepoID           string      `json:"repo_id,omitempty"`
 	Mode             TaskMode    `json:"mode"`
 	PlaybookID       string      `json:"playbook_id,omitempty"`
 	Delegate         string      `json:"delegate"`

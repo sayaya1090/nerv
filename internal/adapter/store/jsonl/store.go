@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -22,14 +24,29 @@ var _ port.LedgerStore = (*Store)(nil)
 
 var ErrLedgerZoneDenied = errors.New("reader zone is not permitted to read target global ledger")
 
+const indexCheckpointStride = 100
+
+type offsetCheckpoint struct {
+	Seq    int64 `json:"seq"`
+	Offset int64 `json:"offset"`
+}
+
+type streamCache struct {
+	size   int64
+	events []ledger.Event
+}
+
 // Store implements port.LedgerStore over physically separated append-only JSONL files:
 //   - <root>/ledger/secure/global.jsonl
 //   - <root>/ledger/open/global.jsonl
 //   - <root>/cases/<caseId>/events.jsonl
+//
+// Cross-process safety is enforced via OS-level exclusive flock (<path>.lock), and read scalability
+// is maintained via incremental byte-offset delta tailing plus sparse checkpoint indexes (<path>.idx.json).
 type Store struct {
-	root string
-	mu   sync.Mutex
-	seqs map[string]int64
+	root    string
+	mu      sync.Mutex
+	streams map[string]*streamCache
 }
 
 // New opens or initializes a 2-tier zone-separated JSONL store at root.
@@ -43,7 +60,12 @@ func New(root string) (*Store, error) {
 			return nil, err
 		}
 	}
-	return &Store{root: root, seqs: make(map[string]int64)}, nil
+	return &Store{root: root, streams: make(map[string]*streamCache)}, nil
+}
+
+// Root returns the base state directory path of this Store.
+func (s *Store) Root() string {
+	return s.root
 }
 
 func (s *Store) globalPath(z zone.Zone) (string, error) {
@@ -78,7 +100,7 @@ func (s *Store) ReadGlobal(_ context.Context, readerZone, targetZone zone.Zone, 
 	if err != nil {
 		return nil, err
 	}
-	return readFileFrom(path, fromSeq)
+	return s.readStreamFrom(path, fromSeq)
 }
 
 func (s *Store) AppendCase(_ context.Context, caseID string, evs ...ledger.Event) ([]int64, error) {
@@ -97,7 +119,7 @@ func (s *Store) ReadCase(_ context.Context, caseID string, fromSeq int64) ([]led
 	if err != nil {
 		return nil, err
 	}
-	return readFileFrom(path, fromSeq)
+	return s.readStreamFrom(path, fromSeq)
 }
 
 func (s *Store) ListCases(_ context.Context) ([]string, error) {
@@ -119,89 +141,233 @@ func (s *Store) ListCases(_ context.Context) ([]string, error) {
 }
 
 func (s *Store) appendFile(path, stream string, forceZone zone.Zone, evs ...ledger.Event) ([]int64, error) {
+	if len(evs) == 0 {
+		return nil, nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	lastSeq, ok := s.seqs[path]
-	if !ok {
-		existing, err := readFileFrom(path, 0)
+	var assigned []int64
+	lockErr := withExclusiveFileLock(path+".lock", func() error {
+		sc, err := s.syncCacheLocked(path)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if len(existing) > 0 {
-			lastSeq = existing[len(existing)-1].Seq
+		var lastSeq int64
+		if len(sc.events) > 0 {
+			lastSeq = sc.events[len(sc.events)-1].Seq
 		}
-		s.seqs[path] = lastSeq
-	}
 
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-
-	assigned := make([]int64, 0, len(evs))
-	now := time.Now()
-	for _, ev := range evs {
-		lastSeq++
-		if ev.SchemaVersion == 0 {
-			ev.SchemaVersion = ledger.CurrentSchemaVersion
-		}
-		ev.Seq = lastSeq
-		ev.Stream = stream
-		if forceZone != "" {
-			ev.Zone = forceZone
-		}
-		if ev.TS.IsZero() {
-			ev.TS = now
-		}
-		if len(ev.Data) == 0 {
-			ev.Data = json.RawMessage("{}")
-		}
-		b, err := json.Marshal(ev)
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if _, err := f.Write(append(b, '\n')); err != nil {
-			return nil, err
+		defer f.Close()
+
+		currOffset := sc.size
+		var newCheckpoints []offsetCheckpoint
+		assigned = make([]int64, 0, len(evs))
+		appendedEvents := make([]ledger.Event, 0, len(evs))
+		now := time.Now()
+
+		for _, ev := range evs {
+			lastSeq++
+			if ev.SchemaVersion == 0 {
+				ev.SchemaVersion = ledger.CurrentSchemaVersion
+			}
+			ev.Seq = lastSeq
+			ev.Stream = stream
+			if forceZone != "" {
+				ev.Zone = forceZone
+			}
+			if ev.TS.IsZero() {
+				ev.TS = now
+			}
+			if len(ev.Data) == 0 {
+				ev.Data = json.RawMessage("{}")
+			}
+			b, err := json.Marshal(ev)
+			if err != nil {
+				return err
+			}
+			line := append(b, '\n')
+			eventStartOffset := currOffset
+			n, err := f.Write(line)
+			if err != nil {
+				return err
+			}
+			currOffset += int64(n)
+			if lastSeq%indexCheckpointStride == 0 {
+				newCheckpoints = append(newCheckpoints, offsetCheckpoint{Seq: lastSeq, Offset: eventStartOffset})
+			}
+			assigned = append(assigned, lastSeq)
+			appendedEvents = append(appendedEvents, ev)
 		}
-		assigned = append(assigned, lastSeq)
+		if err := f.Sync(); err != nil {
+			return err
+		}
+		sc.size = currOffset
+		sc.events = append(sc.events, appendedEvents...)
+		if len(newCheckpoints) > 0 {
+			_ = appendIndexCheckpoints(path+".idx.json", newCheckpoints)
+		}
+		return nil
+	})
+	if lockErr != nil {
+		return nil, lockErr
 	}
-	if err := f.Sync(); err != nil {
-		return nil, err
-	}
-	s.seqs[path] = lastSeq
 	return assigned, nil
 }
 
-func readFileFrom(path string, fromSeq int64) ([]ledger.Event, error) {
+func (s *Store) readStreamFrom(path string, fromSeq int64) ([]ledger.Event, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// Fast cold-start path when caller requests only tail events (fromSeq > 0) and cache is cold:
+	// jump directly to the nearest sparse byte-offset checkpoint instead of scanning from byte 0.
+	if _, warm := s.streams[path]; !warm && fromSeq > 0 {
+		if startOffset, ok := lookupIndexOffset(path+".idx.json", fromSeq); ok && startOffset > 0 {
+			evs, _, err := readDeltaFromOffset(path, startOffset)
+			if err != nil {
+				return nil, err
+			}
+			var filtered []ledger.Event
+			for _, ev := range evs {
+				if ev.Seq > fromSeq {
+					filtered = append(filtered, ev)
+				}
+			}
+			return filtered, nil
+		}
+	}
+
+	sc, err := s.syncCacheLocked(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(sc.events) == 0 {
+		return nil, nil
+	}
+	idx := sort.Search(len(sc.events), func(i int) bool {
+		return sc.events[i].Seq > fromSeq
+	})
+	if idx >= len(sc.events) {
+		return nil, nil
+	}
+	out := make([]ledger.Event, len(sc.events)-idx)
+	copy(out, sc.events[idx:])
+	return out, nil
+}
+
+// syncCacheLocked ensures s.streams[path] reflects the exact on-disk file length by reading ONLY
+// newly appended bytes since sc.size (O(delta) incremental tailing).
+func (s *Store) syncCacheLocked(path string) (*streamCache, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			sc := &streamCache{}
+			s.streams[path] = sc
+			return sc, nil
+		}
+		return nil, err
+	}
+	sc, ok := s.streams[path]
+	if !ok || info.Size() < sc.size {
+		sc = &streamCache{}
+		s.streams[path] = sc
+	}
+	if info.Size() == sc.size {
+		return sc, nil
+	}
+	delta, newOffset, err := readDeltaFromOffset(path, sc.size)
+	if err != nil {
+		return nil, err
+	}
+	sc.events = append(sc.events, delta...)
+	sc.size = newOffset
+	return sc, nil
+}
+
+func readDeltaFromOffset(path string, offset int64) ([]ledger.Event, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return nil, 0, nil
 		}
-		return nil, err
+		return nil, offset, err
 	}
 	defer f.Close()
 
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return nil, offset, err
+		}
+	}
 	var out []ledger.Event
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
+	reader := bufio.NewReaderSize(f, 64*1024)
+	curr := offset
+	for {
+		lineBytes, rErr := reader.ReadBytes('\n')
+		if len(lineBytes) > 0 {
+			// Only consume complete newline-terminated JSONL records so partial concurrent writes are never misread.
+			if lineBytes[len(lineBytes)-1] != '\n' && errors.Is(rErr, io.EOF) {
+				break
+			}
+			curr += int64(len(lineBytes))
+			trimmed := strings.TrimSpace(string(lineBytes))
+			if trimmed != "" {
+				var ev ledger.Event
+				if err := json.Unmarshal([]byte(trimmed), &ev); err != nil {
+					return nil, offset, err
+				}
+				out = append(out, ev)
+			}
 		}
-		var ev ledger.Event
-		if err := json.Unmarshal([]byte(line), &ev); err != nil {
-			return nil, err
-		}
-		if ev.Seq > fromSeq {
-			out = append(out, ev)
+		if rErr != nil {
+			if errors.Is(rErr, io.EOF) {
+				break
+			}
+			return nil, offset, rErr
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return nil, err
+	return out, curr, nil
+}
+
+func appendIndexCheckpoints(idxPath string, added []offsetCheckpoint) error {
+	var existing []offsetCheckpoint
+	if b, err := os.ReadFile(idxPath); err == nil && len(b) > 0 {
+		_ = json.Unmarshal(b, &existing)
 	}
-	return out, nil
+	existing = append(existing, added...)
+	b, err := json.Marshal(existing)
+	if err != nil {
+		return err
+	}
+	tmp := idxPath + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, idxPath)
+}
+
+func lookupIndexOffset(idxPath string, fromSeq int64) (int64, bool) {
+	b, err := os.ReadFile(idxPath)
+	if err != nil || len(b) == 0 {
+		return 0, false
+	}
+	var ckpts []offsetCheckpoint
+	if err := json.Unmarshal(b, &ckpts); err != nil || len(ckpts) == 0 {
+		return 0, false
+	}
+	var best int64
+	found := false
+	for _, c := range ckpts {
+		if c.Seq <= fromSeq {
+			best = c.Offset
+			found = true
+		} else {
+			break
+		}
+	}
+	return best, found
 }

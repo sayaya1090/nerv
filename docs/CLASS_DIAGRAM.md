@@ -22,6 +22,8 @@ classDiagram
         +Zone Zone
         +String BaseURL
         +bool ApprovedForSecure
+        +String AuthEnv
+        +String FallbackModel
     }
 
     class ArchetypeSpec {
@@ -36,8 +38,10 @@ classDiagram
         +String SeatID
         +ID ArchetypeID
         +Zone Zone
+        +String RepoID
         +String EndpointProfile
         +String Delegate
+        +String Model
         +ToolPreset[] ToolPresets
         +String[] AllowedNamespaces
         +CanPublishArtifact(uri) bool
@@ -54,6 +58,7 @@ classDiagram
         +Episode[] EpisodicBuffer
         +AddCorrection(c, declassified) error
         +RecordReflection(ep, declassified) error
+        +Recall(taskContext) RecallBundle
         +ShouldTriggerDream() bool
         +ConsolidateDream(candidates, supersede) error
         +Prune(id) bool
@@ -121,7 +126,7 @@ classDiagram
         +String[] IncludedIssue
         +TestMilestone[] TestSchedule
         +DeploymentPlan Deployment
-        +CheckReadiness(issues) ReadinessReport
+        +CheckReadiness(issues, resolvedDecisions) ReadinessReport
     }
 
     ArchetypeSpec "1" <-- "*" Seat : provisions
@@ -141,16 +146,22 @@ classDiagram
 classDiagram
     class Service {
         +OpenCase(ctx, id, goal, zone, min, cost) Case
+        +InvestigateCase(ctx, req) InvestigateResult
         +ProvisionSeat(ctx, seat, profile) error
+        +SwitchSeatRouting(ctx, seatID, zone, update) error
         +RecordFeedback(ctx, fb) error
         +OpenIssue(ctx, issue) error
         +PlanRelease(ctx, rel) String
-        +UpdateReleaseMilestone(ctx, relID, msID, status, art) Release
+        +UpdateReleaseMilestone(ctx, relID, msID, status, art, waiveDec, actor) Release
+        +DeployRelease(ctx, relID, actor) Release
+        +RollbackRelease(ctx, relID, reason, actor) Release
         +ExportReleaseDeliverable(ctx, relID, outPath) ReadinessReport
         +RequestDeclassification(ctx, caseID, decID, src, sum) ScanReceipt
         +ApproveDeclassification(ctx, req) error
         +RatifyPact(ctx, pact, approver) String
+        +RatifyPactWithDecision(ctx, pact, approver, decID) String
         +ExecutePact(ctx, pact, sha256, opts) ExecuteSummary
+        +RunDreamConsolidation(ctx, seatID, zone, cands, sup) RoleDossier
         +OrderedInbox(ctx) DecisionItem[]
     }
 

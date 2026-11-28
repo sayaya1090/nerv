@@ -1,0 +1,161 @@
+package cell
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+var ErrRepoNotRegistered = errors.New("repository id is not registered in MultiRepoProvider")
+
+// MultiRepoProvider routes Cell creation, verification, and integration merges across multiple
+// independent microservice Git repositories (Polyrepo MSA) while preserving open-zone zero-mount isolation.
+type MultiRepoProvider struct {
+	defaultRepo string
+	providers   map[string]*GitWorktreeProvider
+}
+
+// NewMultiRepoProvider initializes per-repository GitWorktreeProviders under cellsRoot/<repoID>.
+func NewMultiRepoProvider(repos map[string]string, defaultRepo, cellsRoot string) (*MultiRepoProvider, error) {
+	if len(repos) == 0 {
+		return nil, errors.New("repos map must not be empty")
+	}
+	provMap := make(map[string]*GitWorktreeProvider, len(repos))
+	var names []string
+	for id, repoPath := range repos {
+		cleanID := strings.TrimSpace(id)
+		if cleanID == "" {
+			continue
+		}
+		gp, err := NewGitWorktreeProvider(repoPath, filepath.Join(cellsRoot, sanitizeToken(cleanID)))
+		if err != nil {
+			return nil, fmt.Errorf("repo %q: %w", cleanID, err)
+		}
+		provMap[cleanID] = gp
+		names = append(names, cleanID)
+	}
+	sort.Strings(names)
+	if defaultRepo == "" {
+		if _, ok := provMap["default"]; ok {
+			defaultRepo = "default"
+		} else {
+			defaultRepo = names[0]
+		}
+	}
+	if _, ok := provMap[defaultRepo]; !ok {
+		return nil, fmt.Errorf("%w: default repo %q", ErrRepoNotRegistered, defaultRepo)
+	}
+	return &MultiRepoProvider{defaultRepo: defaultRepo, providers: provMap}, nil
+}
+
+// ForRepo resolves the GitWorktreeProvider for repoID (falling back to defaultRepo when empty).
+func (m *MultiRepoProvider) ForRepo(repoID string) (*GitWorktreeProvider, string, error) {
+	id := strings.TrimSpace(repoID)
+	if id == "" {
+		id = m.defaultRepo
+	}
+	p, ok := m.providers[id]
+	if !ok {
+		return nil, "", fmt.Errorf("%w: %q", ErrRepoNotRegistered, id)
+	}
+	return p, id, nil
+}
+
+func (m *MultiRepoProvider) CreateWorkCell(ctx context.Context, caseID, taskID string, z zone.Zone, baseRef string) (port.Cell, error) {
+	return m.CreateWorkCellForRepo(ctx, m.defaultRepo, caseID, taskID, z, baseRef)
+}
+
+func (m *MultiRepoProvider) CreateWorkCellForRepo(ctx context.Context, repoID, caseID, taskID string, z zone.Zone, baseRef string) (port.Cell, error) {
+	p, resolvedID, err := m.ForRepo(repoID)
+	if err != nil {
+		return port.Cell{}, err
+	}
+	c, err := p.CreateWorkCell(ctx, caseID, taskID, z, baseRef)
+	if err != nil {
+		return port.Cell{}, err
+	}
+	c.RepoID = resolvedID
+	return c, nil
+}
+
+func (m *MultiRepoProvider) CommitWorkCell(ctx context.Context, c port.Cell, message string) (port.Cell, bool, error) {
+	p, resolvedID, err := m.ForRepo(c.RepoID)
+	if err != nil {
+		return c, false, err
+	}
+	out, changed, err := p.CommitWorkCell(ctx, c, message)
+	out.RepoID = resolvedID
+	return out, changed, err
+}
+
+func (m *MultiRepoProvider) CreateVerifyCell(ctx context.Context, source port.Cell) (port.Cell, error) {
+	p, resolvedID, err := m.ForRepo(source.RepoID)
+	if err != nil {
+		return port.Cell{}, err
+	}
+	vc, err := p.CreateVerifyCell(ctx, source)
+	if err != nil {
+		return port.Cell{}, err
+	}
+	vc.RepoID = resolvedID
+	return vc, nil
+}
+
+func (m *MultiRepoProvider) CreateIntegrationCell(ctx context.Context, caseID, targetBranch string) (port.Cell, error) {
+	return m.CreateIntegrationCellForRepo(ctx, m.defaultRepo, caseID, targetBranch)
+}
+
+func (m *MultiRepoProvider) CreateIntegrationCellForRepo(ctx context.Context, repoID, caseID, targetBranch string) (port.Cell, error) {
+	p, resolvedID, err := m.ForRepo(repoID)
+	if err != nil {
+		return port.Cell{}, err
+	}
+	ic, err := p.CreateIntegrationCell(ctx, caseID, targetBranch)
+	if err != nil {
+		return port.Cell{}, err
+	}
+	ic.RepoID = resolvedID
+	return ic, nil
+}
+
+func (m *MultiRepoProvider) MergeIntoIntegration(ctx context.Context, integ port.Cell, commitSHA, message string) (string, error) {
+	p, _, err := m.ForRepo(integ.RepoID)
+	if err != nil {
+		return "", err
+	}
+	return p.MergeIntoIntegration(ctx, integ, commitSHA, message)
+}
+
+func (m *MultiRepoProvider) AdvanceBranch(ctx context.Context, targetBranch, commitSHA string) error {
+	return m.AdvanceBranchForRepo(ctx, m.defaultRepo, targetBranch, commitSHA)
+}
+
+func (m *MultiRepoProvider) AdvanceBranchForRepo(ctx context.Context, repoID, targetBranch, commitSHA string) error {
+	p, _, err := m.ForRepo(repoID)
+	if err != nil {
+		return err
+	}
+	return p.AdvanceBranch(ctx, targetBranch, commitSHA)
+}
+
+func (m *MultiRepoProvider) TreeHash(ctx context.Context, dir string) (string, error) {
+	p, _, err := m.ForRepo(m.defaultRepo)
+	if err != nil {
+		return "", err
+	}
+	return p.TreeHash(ctx, dir)
+}
+
+func (m *MultiRepoProvider) Cleanup(ctx context.Context, c port.Cell) error {
+	p, _, err := m.ForRepo(c.RepoID)
+	if err != nil {
+		return err
+	}
+	return p.Cleanup(ctx, c)
+}

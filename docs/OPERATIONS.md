@@ -69,6 +69,13 @@ approved_for_secure = true
 zone = "open"
 base_url = "https://generativelanguage.googleapis.com"
 approved_for_secure = false
+
+# 다중 저장소(Polyrepo) MSA 환경일 때 서비스별 Git 루트 등록 (선택)
+[repos.orders]
+path = "../orders-service"
+
+[repos.payments]
+path = "../payments-service"
 ```
 
 ---
