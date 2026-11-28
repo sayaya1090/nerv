@@ -4,12 +4,15 @@
 # 필요한 시크릿: NERV_DEMO_DEPLOY_KEY — nerv-demo 저장소에 쓰기 권한으로 등록된 deploy key의 개인키.
 name: console-demo-pages
 
+# push 자동 실행은 끕니다. 비공개 저장소의 Actions 결제가 막혀 있어 job이 시작조차 못 하고 매 push마다 실패했습니다
+# ("recent account payments have failed or your spending limit needs to be increased").
+# 그동안 데모는 수동으로 배포합니다. 결제가 정상화되면 아래 push 블록을 되살리면 됩니다.
+#   push:
+#     branches: [main]
+#     paths:
+#       - "clients/web/ui/**"
+#       - ".github/workflows/console-demo-pages.yml"
 on:
-  push:
-    branches: [main]
-    paths:
-      - "clients/web/ui/**"
-      - ".github/workflows/console-demo-pages.yml"
   workflow_dispatch:
 
 permissions:
