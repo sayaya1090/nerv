@@ -752,7 +752,8 @@ blockquote {
   border-radius: var(--md-sys-shape-corner-small);
   padding: 8px;
 }
-.flow-svg { display: block; width: 100%; height: auto; }
+/* 그린 크기(1:1)를 상한으로 두고 좁을 때만 줄입니다. 넓은 데스크톱에서 노드·글자가 확대되지 않게 합니다. */
+.flow-svg { display: block; width: auto; max-width: 100%; height: auto; margin: 0 auto; }
 .flow-col-header {
   fill: var(--md-sys-color-on-surface-variant);
   font-family: var(--nerv-font-sans);

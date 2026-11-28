@@ -240,6 +240,9 @@ async function run() {
     releaseMenu();
     await manager.locator('nav md-list-item[href="/hub"]').click();
     await manager.locator('svg.flow-svg.lineage-graph .flow-node').first().waitFor();
+    { const gs=await manager.evaluate(()=>(()=>{const gs=[...document.querySelectorAll('svg.flow-svg')].map(svg=>({cls:svg.getAttribute('class'),vb:svg.viewBox.baseVal.width,w:Math.round(svg.getBoundingClientRect().width),box:Math.round(svg.parentElement.clientWidth)}));return gs;})());
+      assert(gs.some(g=>g.vb<g.box-40),'hub lineage: need a graph narrower than its panel to test upscaling: '+JSON.stringify(gs));
+      assert(gs.every(g=>g.w<=g.vb+1),'hub lineage: flow graph upscaled beyond its drawn size: '+JSON.stringify(gs)); }
     assert.equal(await manager.locator('.hub-board .lane').count(), 3);
     await manager.getByText('정본 내용 고정됨',{exact:true}).waitFor();
     assert(!(await manager.locator('#nerv-view').innerText()).includes(hash('공개 요약')), 'raw SHA-256 hex must not be displayed on hub cards');
