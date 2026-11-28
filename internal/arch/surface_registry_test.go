@@ -14,6 +14,7 @@ type SurfaceSpec struct {
 var RegisteredHTTPsurfaces = map[string]SurfaceSpec{
 	"GET /api/menus":                               {Surface: "http", ID: "GET /api/menus", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
 	"GET /api/inbox":                               {Surface: "http", ID: "GET /api/inbox", ZoneScope: "secure_only", AuthRequired: true, Mutates: false},
+	"POST /api/decisions/ask":                      {Surface: "http", ID: "POST /api/decisions/ask", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"POST /api/decisions/resolve":                  {Surface: "http", ID: "POST /api/decisions/resolve", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"GET /api/cases":                               {Surface: "http", ID: "GET /api/cases", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
 	"GET /api/secure/hub":                          {Surface: "http", ID: "GET /api/secure/hub", ZoneScope: "secure_only", AuthRequired: true, Mutates: false},

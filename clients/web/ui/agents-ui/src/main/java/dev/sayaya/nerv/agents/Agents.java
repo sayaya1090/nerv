@@ -4,20 +4,64 @@ import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.SquadMatrix;
 import elemental2.dom.HTMLElement;
+
+import java.util.List;
+
 import static dev.sayaya.nerv.components.View.*;
 
 public class Agents implements EntryPoint {
-    public void onModuleLoad() { Host.register("agents",this::render); }
+    public void onModuleLoad() { Host.register("agents", this::render); }
 
-    private void render(String source,String detail) {
-        JSONObject payload=parse(source);
-        for(JSONValue value:values(payload,"agents")) {
-            JSONObject row=value.isObject();
-            HTMLElement c=card(str(row,"model_family"),str(row,"delegate"),str(row,"state"));
-            field(c,"모델",str(row,"model"));field(c,"엔드포인트",str(row,"endpoint"));
-            field(c,"작업 중인 케이스",str(row,"active_case_id"));field(c,"최근 오류",str(row,"last_error"));field(c,"복구 안내",str(row,"recovery_hint"));
+    private void render(String source, String detail) {
+        JSONObject payload = parse(source);
+        JSONObject matrix = obj(payload, "squad_matrix");
+        SquadMatrix.render(root(), matrix);
+
+        List<JSONValue> agents = values(payload, "agents");
+        if (!agents.isEmpty()) {
+            HTMLElement lanes = kanbanBoard(
+                    root(),
+                    "AGENT HARNESS FLEET",
+                    "하네스 상태별 가동 보드",
+                    "총 " + agents.size() + "개 하네스",
+                    "agent-board"
+            );
+            HTMLElement laneHealthy = kanbanLane(lanes, "● 정상 가동", "active");
+            HTMLElement laneIdle = kanbanLane(lanes, "· 유휴 대기", "neutral");
+            HTMLElement laneWarn = kanbanLane(lanes, "⚠ 속도 제한 · 지연", "warn");
+            HTMLElement laneDown = kanbanLane(lanes, "✕ 쿼터 소진 · 장애", "error");
+
+            for (JSONValue value : agents) {
+                JSONObject row = value.isObject();
+                if (row == null) continue;
+                String st = str(row, "state");
+                HTMLElement target;
+                String tone;
+                switch (st) {
+                    case "healthy":
+                        target = laneHealthy; tone = "active"; break;
+                    case "rate_limited":
+                    case "degraded":
+                        target = laneWarn; tone = "warn"; break;
+                    case "quota_exhausted":
+                    case "auth_expired":
+                    case "unreachable":
+                        target = laneDown; tone = "error"; break;
+                    default:
+                        target = laneIdle; tone = "neutral"; break;
+                }
+                HTMLElement c = cardIn(target, str(row, "model_family"), str(row, "delegate"), st, tone);
+                field(c, "모델", str(row, "model"));
+                field(c, "엔드포인트", str(row, "endpoint"));
+                field(c, "작업 중인 케이스", str(row, "active_case_id"));
+                field(c, "최근 오류", str(row, "last_error"));
+                field(c, "복구 안내", str(row, "recovery_hint"));
+            }
+            finishKanban(lanes);
+        } else {
+            empty(detail.isEmpty() ? "보고된 에이전트가 없습니다." : "이 구역에서 해당 항목을 찾을 수 없습니다.");
         }
-        if (root().childElementCount==0) empty(detail.isEmpty()?"보고된 에이전트가 없습니다.":"이 구역에서 해당 항목을 찾을 수 없습니다.");
     }
 }

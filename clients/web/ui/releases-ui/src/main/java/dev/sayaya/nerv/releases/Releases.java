@@ -1,26 +1,315 @@
 package dev.sayaya.nerv.releases;
 
 import com.google.gwt.core.client.EntryPoint;
+import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.FlowGraph;
 import elemental2.dom.HTMLElement;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 import static dev.sayaya.nerv.components.View.*;
 
 public class Releases implements EntryPoint {
-    public void onModuleLoad() { Host.register("releases",this::render); }
+    public void onModuleLoad() { Host.register("releases", this::render); }
 
-    private void render(String source,String detail) {
-        JSONObject payload=parse(source);
-        for(JSONValue value:values(payload,"releases")) {
-            JSONObject row=value.isObject();
-            JSONObject r=obj(row,"release"),ready=obj(row,"readiness");
-            HTMLElement c=card(str(r,"release_id")+" / "+str(r,"version"),str(r,"title"),str(r,"state"));
-            field(c,"배포 준비","true".equals(str(ready,"ready"))?"준비 완료":"대기");
-            field(c,"검증 관문",str(ready,"milestones_passed")+" / "+str(ready,"milestones_total"));
-            field(c,"릴리즈 일정",str(r,"release_date"));
-            for(JSONValue item:values(ready,"blockers")) add(c,"blockquote",item.isString().stringValue());
+    private void render(String source, String detail) {
+        JSONObject payload = parse(source);
+        List<JSONObject> releases = objects(payload, "releases");
+        List<JSONObject> issues = objects(payload, "issues");
+        List<JSONObject> feedbacks = objects(payload, "feedbacks");
+        List<JSONObject> cases = objects(payload, "cases");
+
+        if (releases.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()) {
+            empty(detail.isEmpty() ? "등록된 릴리즈가 없습니다." : "이 구역에서 해당 항목을 찾을 수 없습니다.");
+            return;
         }
-        if (root().childElementCount==0) empty(detail.isEmpty()?"등록된 릴리즈가 없습니다.":"이 구역에서 해당 항목을 찾을 수 없습니다.");
+
+        renderTraceabilityGraph(feedbacks, issues, cases, releases);
+        renderMilestoneKanban(releases);
+        if (!releases.isEmpty()) {
+            renderReleaseKanban(releases);
+        }
+    }
+
+    private void renderTraceabilityGraph(
+            List<JSONObject> feedbacks,
+            List<JSONObject> issues,
+            List<JSONObject> cases,
+            List<JSONObject> releases
+    ) {
+        List<FlowGraph.Node> nodes = new ArrayList<>();
+        List<FlowGraph.Edge> edges = new ArrayList<>();
+        Map<String, JSONObject> caseById = new LinkedHashMap<>();
+        for (JSONObject c : cases) caseById.put(str(c, "case_id"), c);
+
+        Map<String, Boolean> placedCases = new LinkedHashMap<>();
+        Map<String, Boolean> knownNodes = new LinkedHashMap<>();
+
+        for (JSONObject fb : feedbacks) {
+            String fid = "fb:" + str(fb, "feedback_id");
+            boolean tainted = "true".equals(str(fb, "tainted"));
+            nodes.add(new FlowGraph.Node(
+                    fid,
+                    str(fb, "feedback_id"),
+                    str(fb, "summary"),
+                    str(fb, "channel"),
+                    tainted ? "오염 격리" : "내부 신호",
+                    tainted ? "warn" : "neutral",
+                    0,
+                    null
+            ));
+            knownNodes.put(fid, true);
+            String linkedIss = str(fb, "linked_issue_id");
+            if (!linkedIss.isEmpty()) {
+                edges.add(new FlowGraph.Edge(fid, "iss:" + linkedIss, tainted ? "dashed" : "normal", ""));
+            }
+        }
+
+        for (JSONObject iss : issues) {
+            String iid = str(iss, "issue_id");
+            String nid = "iss:" + iid;
+            boolean tainted = "true".equals(str(iss, "tainted"));
+            String status = str(iss, "status");
+            String tone = tainted ? "error" : (("verified".equals(status) || "released".equals(status)) ? "done" : "active");
+            nodes.add(new FlowGraph.Node(
+                    nid,
+                    iid + " · " + str(iss, "severity"),
+                    str(iss, "title"),
+                    "상태: " + status,
+                    tainted ? "오염 주의" : issueStatusLabel(status),
+                    tone,
+                    1,
+                    null
+            ));
+            knownNodes.put(nid, true);
+
+            for (JSONValue fref : values(iss, "feedback_ids")) {
+                if (fref.isString() != null) {
+                    edges.add(new FlowGraph.Edge("fb:" + fref.isString().stringValue(), nid, tainted ? "dashed" : "normal", ""));
+                }
+            }
+            String activeCase = str(iss, "active_case_id");
+            String targetRel = str(iss, "target_release_id");
+            if (!activeCase.isEmpty()) {
+                ensureCaseNode(activeCase, caseById, placedCases, knownNodes, nodes);
+                edges.add(new FlowGraph.Edge(nid, "case:" + activeCase, "active", ""));
+                if (!targetRel.isEmpty()) {
+                    edges.add(new FlowGraph.Edge("case:" + activeCase, "rel:" + targetRel, "active", ""));
+                }
+            } else if (!targetRel.isEmpty()) {
+                edges.add(new FlowGraph.Edge(nid, "rel:" + targetRel, "normal", ""));
+            }
+        }
+
+        for (JSONObject row : releases) {
+            JSONObject r = obj(row, "release");
+            JSONObject ready = obj(row, "readiness");
+            if (r == null) continue;
+            String rid = str(r, "release_id");
+            String nid = "rel:" + rid;
+            boolean isReady = "true".equals(str(ready, "ready"));
+            String rState = str(r, "state");
+            String tone = "released".equals(rState) ? "done" : (isReady ? "active" : "warn");
+            nodes.add(new FlowGraph.Node(
+                    nid,
+                    rid + " · " + str(r, "version"),
+                    str(r, "title"),
+                    "관문 " + str(ready, "milestones_passed") + "/" + str(ready, "milestones_total") + " · " + str(r, "release_date"),
+                    "released".equals(rState) ? "배포됨" : (isReady ? "준비 완료" : "관문 대기"),
+                    tone,
+                    3,
+                    null
+            ));
+            knownNodes.put(nid, true);
+
+            for (JSONValue cref : values(r, "included_cases")) {
+                if (cref.isString() == null) continue;
+                String cid = cref.isString().stringValue();
+                ensureCaseNode(cid, caseById, placedCases, knownNodes, nodes);
+                edges.add(new FlowGraph.Edge("case:" + cid, nid, "active", ""));
+            }
+            for (JSONValue iref : values(r, "included_issues")) {
+                if (iref.isString() == null) continue;
+                String iid = iref.isString().stringValue();
+                if (knownNodes.containsKey("iss:" + iid)) {
+                    edges.add(new FlowGraph.Edge("iss:" + iid, nid, "normal", ""));
+                }
+            }
+        }
+
+        if (!nodes.isEmpty()) {
+            FlowGraph.render(
+                    root(),
+                    "DELIVERY TRACEABILITY GRAPH",
+                    "피드백 → 이슈 → 케이스 → 릴리즈 연결 흐름 그래프",
+                    "케이스 노드를 클릭하면 상세 화면으로 이동합니다",
+                    "trace-graph",
+                    new String[]{"1. 피드백 수렴", "2. 이슈 추적", "3. 해결 케이스", "4. 릴리즈 트레인"},
+                    nodes,
+                    edges
+            );
+        }
+    }
+
+    private void ensureCaseNode(
+            String cid,
+            Map<String, JSONObject> caseById,
+            Map<String, Boolean> placed,
+            Map<String, Boolean> known,
+            List<FlowGraph.Node> nodes
+    ) {
+        if (Boolean.TRUE.equals(placed.get(cid))) return;
+        placed.put(cid, true);
+        String nid = "case:" + cid;
+        known.put(nid, true);
+        JSONObject c = caseById.get(cid);
+        String goal = c == null ? "연결된 해결 케이스" : str(c, "goal");
+        String st = c == null ? "in_case" : str(c, "state");
+        String meta = c == null ? "" : ("관문 " + str(c, "gates_passed") + "/" + str(c, "gates_total"));
+        String tone = ("verified".equals(st) || "closed".equals(st)) ? "done"
+                : (("at_risk".equals(st) || "blocked_on_decision".equals(st)) ? "error" : "active");
+        nodes.add(new FlowGraph.Node(
+                nid,
+                cid,
+                goal,
+                meta,
+                st,
+                tone,
+                2,
+                () -> Host.go("/cases/" + URL.encodePathSegment(cid))
+        ));
+    }
+
+    private void renderMilestoneKanban(List<JSONObject> releases) {
+        List<JSONObject> allMilestones = new ArrayList<>();
+        List<String> owners = new ArrayList<>();
+        for (JSONObject row : releases) {
+            JSONObject r = obj(row, "release");
+            if (r == null) continue;
+            String relLabel = str(r, "release_id") + " (" + str(r, "version") + ")";
+            for (JSONValue mv : values(r, "test_schedule")) {
+                if (mv.isObject() != null) {
+                    allMilestones.add(mv.isObject());
+                    owners.add(relLabel);
+                }
+            }
+        }
+        if (allMilestones.isEmpty()) return;
+
+        HTMLElement lanes = kanbanBoard(
+                root(),
+                "TEST MILESTONE KANBAN",
+                "테스트 마일스톤 검증 관문 칸반",
+                "총 " + allMilestones.size() + "개 관문",
+                "milestone-board"
+        );
+        HTMLElement lanePending = kanbanLane(lanes, "대기 (Pending)", "neutral");
+        HTMLElement laneRunning = kanbanLane(lanes, "검증 진행 (Running)", "active");
+        HTMLElement lanePassed = kanbanLane(lanes, "통과 · 면제", "done");
+        HTMLElement laneFailed = kanbanLane(lanes, "실패 · 차단", "error");
+
+        for (int i = 0; i < allMilestones.size(); i++) {
+            JSONObject m = allMilestones.get(i);
+            String status = str(m, "status");
+            HTMLElement target;
+            String tone;
+            String badge;
+            switch (status) {
+                case "running":
+                    target = laneRunning; tone = "active"; badge = "진행 중"; break;
+                case "passed":
+                    target = lanePassed; tone = "done"; badge = "통과"; break;
+                case "waived":
+                    target = lanePassed; tone = "warn"; badge = "승인 면제"; break;
+                case "failed":
+                    target = laneFailed; tone = "error"; badge = "실패"; break;
+                default:
+                    target = lanePending; tone = "neutral"; badge = "대기"; break;
+            }
+            HTMLElement card = subCardIn(target, owners.get(i) + " · " + str(m, "milestone_id"),
+                    str(m, "title"), badge, tone);
+            field(card, "담당 좌석", str(m, "owner_seat"));
+            field(card, "목표 일정", str(m, "planned_date"));
+            field(card, "증적 산출물", str(m, "artifact_uri"));
+        }
+        finishKanban(lanes);
+    }
+
+    private void renderReleaseKanban(List<JSONObject> releases) {
+        HTMLElement lanes = kanbanBoard(
+                root(),
+                "RELEASE TRAIN KANBAN",
+                "릴리즈 트레인 단계별 칸반",
+                "총 " + releases.size() + "건",
+                "release-board"
+        );
+        HTMLElement lanePlan = kanbanLane(lanes, "계획 · 코드 프리즈", "neutral");
+        HTMLElement laneTest = kanbanLane(lanes, "통합 검증 중", "warn");
+        HTMLElement laneReady = kanbanLane(lanes, "배포 준비 완료", "active");
+        HTMLElement laneShipped = kanbanLane(lanes, "배포 완료 · 롤백", "done");
+
+        for (JSONObject row : releases) {
+            JSONObject r = obj(row, "release");
+            JSONObject ready = obj(row, "readiness");
+            if (r == null) continue;
+            String state = str(r, "state");
+            boolean isReady = "true".equals(str(ready, "ready"));
+
+            HTMLElement target;
+            if ("testing".equals(state)) target = laneTest;
+            else if ("ready_for_deploy".equals(state)) target = laneReady;
+            else if ("released".equals(state) || "rolled_back".equals(state)) target = laneShipped;
+            else target = lanePlan;
+
+            String tone = "rolled_back".equals(state) ? "error"
+                    : ("released".equals(state) ? "done" : (isReady ? "active" : "warn"));
+            HTMLElement c = cardIn(target, str(r, "release_id") + " / " + str(r, "version"),
+                    str(r, "title"), releaseStateLabel(state), tone);
+            field(c, "배포 준비", isReady ? "준비 완료" : "대기");
+            field(c, "검증 관문", str(ready, "milestones_passed") + " / " + str(ready, "milestones_total"));
+            progress(c, num(ready, "milestones_passed"), num(ready, "milestones_total"));
+            field(c, "릴리즈 일정", str(r, "release_date"));
+            for (JSONValue item : values(ready, "blockers")) {
+                if (item.isString() != null) add(c, "blockquote", item.isString().stringValue());
+            }
+        }
+        finishKanban(lanes);
+    }
+
+    private static List<JSONObject> objects(JSONObject parent, String key) {
+        List<JSONObject> list = new ArrayList<>();
+        for (JSONValue v : values(parent, key)) {
+            if (v.isObject() != null) list.add(v.isObject());
+        }
+        return list;
+    }
+
+    private static String issueStatusLabel(String status) {
+        switch (status) {
+            case "verified": return "검증됨";
+            case "scheduled": return "출시 배정";
+            case "released": return "배포됨";
+            case "in_case": return "케이스 진행";
+            case "triaged": return "분류됨";
+            default: return "접수";
+        }
+    }
+
+    private static String releaseStateLabel(String state) {
+        switch (state) {
+            case "planning": return "출시 계획";
+            case "code_freeze": return "코드 프리즈";
+            case "testing": return "통합 검증";
+            case "ready_for_deploy": return "배포 대기";
+            case "released": return "배포 완료";
+            case "rolled_back": return "롤백됨";
+            default: return state;
+        }
     }
 }

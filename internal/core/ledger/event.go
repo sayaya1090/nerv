@@ -43,6 +43,7 @@ const (
 	HillMoved         Type = "hill.moved"
 	CaseClosed        Type = "case.closed"
 	DecisionRequested Type = "decision.requested"
+	DecisionInquired  Type = "decision.inquired"
 	DecisionResolved  Type = "decision.resolved"
 	PactDrafted       Type = "pact.drafted"
 	PactRevised       Type = "pact.revised"
@@ -69,7 +70,7 @@ func GlobalFactTypes() []Type {
 func CaseFactTypes() []Type {
 	return []Type{
 		CaseOpened, EvidenceRecorded, HillMoved, CaseClosed,
-		DecisionRequested, DecisionResolved,
+		DecisionRequested, DecisionInquired, DecisionResolved,
 		PactDrafted, PactRevised, PactRatified,
 		CellCompleted, GateEvaluated, HandoffRated,
 	}

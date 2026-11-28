@@ -7,10 +7,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/forecast"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -417,4 +419,211 @@ func (s *Service) Dashboard(ctx context.Context) ([]DashboardRow, []caseflow.Dec
 		}
 	}
 	return rows, inbox, nil
+}
+
+// DecisionInquiry records one pre-decision manager question and the responsible Seat's grounded answer.
+type DecisionInquiry struct {
+	InquiryID  string `json:"inquiry_id"`
+	CaseID     string `json:"case_id"`
+	DecisionID string `json:"decision_id"`
+	TargetSeat string `json:"target_seat"`
+	Delegate   string `json:"delegate,omitempty"`
+	Question   string `json:"question"`
+	Answer     string `json:"answer"`
+	Source     string `json:"source"` // "delegate_consult" | "context_brief"
+	AskedAt    string `json:"asked_at"`
+}
+
+// DecisionAssignees returns ordered responsible Seat IDs that can answer pre-decision inquiries for dec.
+func (s *Service) DecisionAssignees(ctx context.Context, caseID string, dec caseflow.DecisionItem) []string {
+	var order []string
+	seen := make(map[string]bool)
+	push := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		order = append(order, id)
+	}
+	if dec.Declassify != nil {
+		push(dec.Declassify.ProducerSeat)
+	}
+	seats, _ := s.ListSeats(ctx, zone.Secure)
+	if dec.RefID != "" {
+		if _, ok := seats[dec.RefID]; ok {
+			push(dec.RefID)
+		}
+	}
+	if evs, err := s.store.ReadCase(ctx, caseID, 0); err == nil {
+		var latestPact *pact.Pact
+		for _, ev := range evs {
+			if ev.Type == ledger.PactDrafted || ev.Type == ledger.PactRevised {
+				var pw struct {
+					Pact *pact.Pact `json:"pact"`
+				}
+				if json.Unmarshal(ev.Data, &pw) == nil && pw.Pact != nil {
+					latestPact = pw.Pact
+				}
+			}
+		}
+		if latestPact != nil {
+			for _, t := range latestPact.Tasks {
+				push(t.Seat)
+			}
+		}
+	}
+	seatIDs := make([]string, 0, len(seats))
+	for id := range seats {
+		seatIDs = append(seatIDs, id)
+	}
+	slices.Sort(seatIDs)
+	for _, id := range seatIDs {
+		push(id)
+	}
+	if len(order) == 0 {
+		push("coordinator")
+	}
+	return order
+}
+
+// ListDecisionInquiries returns all recorded pre-decision Q&A turns for caseID in chronological order.
+func (s *Service) ListDecisionInquiries(ctx context.Context, caseID string) ([]DecisionInquiry, error) {
+	evs, err := s.store.ReadCase(ctx, caseID, 0)
+	if err != nil {
+		return nil, err
+	}
+	var out []DecisionInquiry
+	for _, ev := range evs {
+		if ev.Type != ledger.DecisionInquired {
+			continue
+		}
+		var inq DecisionInquiry
+		if json.Unmarshal(ev.Data, &inq) == nil && inq.DecisionID != "" {
+			out = append(out, inq)
+		}
+	}
+	return out, nil
+}
+
+// AskDecisionOwner sends a read-only pre-decision question to the responsible Seat/Delegate (never sending
+// secure Case context to an open-zone delegate!) or synthesizes a grounded answer from verified ledger facts,
+// persisting `decision.inquired` without invalidating the Decision Inbox snapshot token.
+func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targetSeat, question string) (DecisionInquiry, error) {
+	q := strings.TrimSpace(question)
+	if q == "" {
+		return DecisionInquiry{}, fmt.Errorf("질문 내용을 입력하세요")
+	}
+	c, err := s.LoadCase(ctx, caseID)
+	if err != nil {
+		return DecisionInquiry{}, err
+	}
+	dec, ok := c.Decisions[decisionID]
+	if !ok {
+		return DecisionInquiry{}, fmt.Errorf("decision %q not found in case %q", decisionID, caseID)
+	}
+	if dec.Resolved {
+		return DecisionInquiry{}, fmt.Errorf("이미 처리된 결정입니다")
+	}
+
+	assignees := s.DecisionAssignees(ctx, caseID, dec)
+	seatID := strings.TrimSpace(targetSeat)
+	if seatID == "" && len(assignees) > 0 {
+		seatID = assignees[0]
+	}
+	seats, _ := s.ListSeats(ctx, zone.Secure)
+	st, seatExists := seats[seatID]
+	delegateName := st.Delegate
+	if delegateName == "" {
+		delegateName = "coordinator"
+	}
+
+	// Build grounded context from Case, Decision, Pact, and Seat Dossier.
+	var contextLines []string
+	contextLines = append(contextLines, fmt.Sprintf("케이스 목표: %s (현재 단계: %s)", c.Goal, c.State))
+	contextLines = append(contextLines, fmt.Sprintf("안건 요약: %s", dec.Headline))
+	if dec.BlockingImpact != "" {
+		contextLines = append(contextLines, fmt.Sprintf("보류 시 영향: %s", dec.BlockingImpact))
+	}
+	for _, evLine := range dec.TriedAndEvidence {
+		contextLines = append(contextLines, "확인된 근거: "+evLine)
+	}
+	for _, opt := range dec.Options {
+		contextLines = append(contextLines, fmt.Sprintf("선택지 [%s]: %s → 예상 결과: %s / 위험: %s",
+			opt.OptionID, opt.Label, opt.ExpectedOutcome, opt.Risk))
+	}
+	if s.dossiers != nil && seatExists && (c.Zone == zone.Open || st.Zone == zone.Secure) {
+		if dos, dErr := s.dossiers.LoadDossier(ctx, st.SeatID, st.Zone); dErr == nil && dos != nil {
+			for _, cor := range dos.StandingCorrections {
+				contextLines = append(contextLines, "담당 좌석 수칙: "+cor.Rule)
+			}
+			for _, pr := range dos.SemanticPrinciples {
+				contextLines = append(contextLines, fmt.Sprintf("담당 좌석 원칙(%s): %s", pr.AppliesWhen, pr.Claim))
+			}
+		}
+	}
+
+	var answer string
+	source := "context_brief"
+	// SECURITY INVARIANT: Only invoke a live DelegateAdapter when its Seat Zone matches the Case Zone
+	// so secure Case/Decision details are NEVER sent to an open-zone public model!
+	if seatExists && st.Zone == c.Zone && len(s.delegates) > 0 {
+		if del, hasDel := s.delegates[st.Delegate]; hasDel {
+			prompt := "당신은 NERV 좌석 '" + st.SeatID + "' 담당 에이전트입니다. 관리자의 결정 전 질문에 검증된 사실만 간결히 답하세요.\n\n" +
+				strings.Join(contextLines, "\n") + "\n\n관리자 질문: " + q
+			if out, cErr := del.Consult(ctx, port.ConsultRequest{
+				RunID:   fmt.Sprintf("inq_%s_%d", decisionID, time.Now().UnixNano()),
+				Workdir: ".",
+				Zone:    st.Zone,
+				Prompt:  prompt,
+			}); cErr == nil && strings.TrimSpace(out.Text) != "" {
+				answer = strings.TrimSpace(out.Text)
+				source = "delegate_consult"
+			}
+		}
+	}
+
+	if answer == "" {
+		var b strings.Builder
+		fmt.Fprintf(&b, "[%s 담당 브리핑] 질문하신 %q 관련 확인 사항입니다.\n", seatID, q)
+		fmt.Fprintf(&b, "• 안건 핵심 및 영향: %s (%s)\n", dec.Headline, dec.BlockingImpact)
+		if len(dec.TriedAndEvidence) > 0 {
+			fmt.Fprintf(&b, "• 검증 근거: %s\n", strings.Join(dec.TriedAndEvidence, " / "))
+		}
+		for _, opt := range dec.Options {
+			if opt.OptionID == dec.Recommendation {
+				fmt.Fprintf(&b, "• 권장 선택지(%s): 예상 결과 '%s', 잔여 위험 '%s'",
+					opt.Label, opt.ExpectedOutcome, opt.Risk)
+				break
+			}
+		}
+		answer = b.String()
+	}
+
+	existing, _ := s.ListDecisionInquiries(ctx, caseID)
+	inq := DecisionInquiry{
+		InquiryID:  fmt.Sprintf("inq_%s_%d", decisionID, len(existing)+1),
+		CaseID:     caseID,
+		DecisionID: decisionID,
+		TargetSeat: seatID,
+		Delegate:   delegateName,
+		Question:   q,
+		Answer:     answer,
+		Source:     source,
+		AskedAt:    time.Now().Format(time.RFC3339),
+	}
+	payload, err := json.Marshal(inq)
+	if err != nil {
+		return DecisionInquiry{}, err
+	}
+	if _, err := s.store.AppendCase(ctx, caseID, ledger.Event{
+		Type:   ledger.DecisionInquired,
+		CaseID: caseID,
+		Zone:   c.Zone,
+		Actor:  ledger.Actor{Kind: "manager", ID: "web"},
+		Data:   payload,
+	}); err != nil {
+		return DecisionInquiry{}, err
+	}
+	return inq, nil
 }

@@ -387,20 +387,30 @@ func (s *Service) RequestPactRatification(ctx context.Context, p pact.Pact, deci
 		TriedAndEvidence: []string{fmt.Sprintf("pact_sha256: %s", digest)},
 		Options: []caseflow.DecisionOption{
 			{OptionID: "approve_pact", Label: "(권장) 헌장 비준 및 실행 승인", ExpectedOutcome: "내리막 격리 실행 시작", Risk: p.OutcomeForecast.Rollback},
-			{OptionID: "reject_pact", Label: "헌장 반려 (범위·제약 재수정)", ExpectedOutcome: "오르막 조사 복귀", Risk: "실행 지연"},
+			{OptionID: "reject_pact", Label: "헌장 반려 (범위·제약 재수정)", ExpectedOutcome: "원인 분석 단계로 복귀", Risk: "실행 지연"},
 		},
 		ApproveOptions: []string{"approve_pact"},
 		SystemActions:  []string{"defer", "abort_case"},
 		Recommendation: "approve_pact",
 	}
+	draftBytes, err := json.Marshal(map[string]any{
+		"pact_id":        p.PactID,
+		"schema_version": p.SchemaVersion,
+		"revision":       p.Revision,
+		"pact_sha256":    digest,
+		"pact":           p,
+	})
+	if err != nil {
+		return err
+	}
 	b, err := json.Marshal(dec)
 	if err != nil {
 		return err
 	}
-	_, err = s.store.AppendCase(ctx, p.CaseID, ledger.Event{
-		Type: ledger.DecisionRequested, CaseID: p.CaseID, Zone: p.Zone,
-		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: b,
-	})
+	_, err = s.store.AppendCase(ctx, p.CaseID,
+		ledger.Event{Type: ledger.PactDrafted, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: draftBytes},
+		ledger.Event{Type: ledger.DecisionRequested, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: b},
+	)
 	return err
 }
 
@@ -488,6 +498,7 @@ func (s *Service) recordRatifiedPact(ctx context.Context, p pact.Pact, approvedB
 		"schema_version": p.SchemaVersion,
 		"revision":       p.Revision,
 		"pact_sha256":    digest,
+		"pact":           p,
 	})
 	ratBytes, _ := json.Marshal(map[string]any{
 		"pact_id":        p.PactID,

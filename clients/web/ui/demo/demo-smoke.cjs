@@ -29,23 +29,46 @@ async function run() {
     assert.equal(await manager.locator('#nerv-view article').count(), 3, 'inbox should show 3 demo decisions');
     assert.match(new URL(manager.url()).pathname, at('/inbox'));
 
+    const declassCard = manager.locator('#nerv-view article', {hasText: 'dec_20261128_002'});
+    await declassCard.locator('.inquiry-input').fill('내부 테이블 이름이 완전히 제외됐나요?');
+    await declassCard.locator('.inquiry-send').click();
+    await declassCard.locator('.inquiry-turn .inquiry-a').first().waitFor();
+
     await manager.getByText('(권장) 공개본 허브 게시 승인', {exact: true}).click();
     await manager.locator('#apply').click();
     await manager.getByText('공개본을 open 허브에 게시했습니다.').waitFor();
     assert.equal(await manager.locator('#nerv-view article').count(), 2);
 
     await manager.locator('nav a', {hasText: '케이스 상황판'}).click();
+    await manager.locator('svg.hill-chart.fleet-hill circle.hill-pin').first().waitFor();
+    await manager.locator('.squad-matrix table.matrix-table').waitFor();
+    assert.equal(await manager.locator('.case-board .lane').count(), 4);
     await manager.locator('#nerv-view article').first().waitFor();
     await manager.locator('#nerv-view article', {hasText: 'CASE-11'}).getByText('상세 보기', {exact: true}).click();
     await manager.getByText('증거 확보', {exact: true}).waitFor();
+    await manager.locator('svg.flow-svg.dag-graph .flow-node').first().waitFor();
+    assert.equal(await manager.locator('.task-board .lane').count(), 4);
     assert.match(new URL(manager.url()).pathname, at('/cases/CASE-11'));
+
+    await manager.locator('nav a', {hasText: '공유 산출물 허브'}).click();
+    await manager.locator('svg.flow-svg.lineage-graph .flow-edge').first().waitFor();
+    assert.equal(await manager.locator('.hub-board .lane').count(), 3);
+
+    await manager.locator('nav a', {hasText: '릴리즈'}).click();
+    await manager.locator('svg.flow-svg.trace-graph .flow-edge').first().waitFor();
+    assert.equal(await manager.locator('.milestone-board .lane').count(), 4);
+    assert.equal(await manager.locator('.release-board .lane').count(), 4);
+
+    await manager.locator('nav a', {hasText: '에이전트'}).click();
+    await manager.locator('.squad-matrix table.matrix-table').waitFor();
+    assert.equal(await manager.locator('.agent-board .lane').count(), 4);
 
     await manager.locator('#zone').selectOption('open');
     await manager.locator('nav a', {hasText: '공유 산출물 허브'}).click();
     await manager.getByText('specs/team-plan-features.public @v1').waitFor();
     for (const title of ['직군', '릴리즈', '에이전트']) {
       await manager.locator('nav a', {hasText: title}).click();
-      await manager.locator('#nerv-view article, #nerv-view .empty').first().waitFor();
+      await manager.locator('#nerv-view article, #nerv-view .empty, #nerv-view .flow-panel').first().waitFor();
     }
 
     const viewer = await open();

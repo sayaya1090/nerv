@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +27,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/forecast"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -196,6 +199,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/menus", s.handleMenus)
 	s.mux.HandleFunc("GET /api/inbox", s.handleInbox)
+	s.mux.HandleFunc("POST /api/decisions/ask", s.handleAskDecision)
 	s.mux.HandleFunc("POST /api/decisions/resolve", s.handleResolveDecision)
 	s.mux.HandleFunc("GET /api/cases", s.handleCases)
 	s.mux.HandleFunc("GET /api/secure/hub", s.handleSecureHub)
@@ -255,10 +259,47 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	inquiriesByDec := make(map[string][]app.DecisionInquiry)
+	assigneesByDec := make(map[string][]string)
+	inquiriesByCase := make(map[string][]app.DecisionInquiry)
+	for _, it := range items {
+		assigneesByDec[it.DecisionID] = s.svc.DecisionAssignees(r.Context(), it.CaseID, it)
+		if _, loaded := inquiriesByCase[it.CaseID]; !loaded {
+			list, _ := s.svc.ListDecisionInquiries(r.Context(), it.CaseID)
+			inquiriesByCase[it.CaseID] = list
+		}
+		for _, inq := range inquiriesByCase[it.CaseID] {
+			if inq.DecisionID == it.DecisionID {
+				inquiriesByDec[it.DecisionID] = append(inquiriesByDec[it.DecisionID], inq)
+			}
+		}
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"snapshot_token": webInboxSnapshot(items),
 		"items":          items,
+		"inquiries":      inquiriesByDec,
+		"assignees":      assigneesByDec,
 	})
+}
+
+func (s *Server) handleAskDecision(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		CaseID     string `json:"case_id"`
+		DecisionID string `json:"decision_id"`
+		TargetSeat string `json:"target_seat"`
+		Question   string `json:"question"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	inq, err := s.svc.AskDecisionOwner(r.Context(), req.CaseID, req.DecisionID, req.TargetSeat, req.Question)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"inquiry": inq})
 }
 
 func webInboxSnapshot(items []caseflow.DecisionItem) string {
@@ -348,10 +389,21 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		VerifierDelegate  string `json:"verifier_delegate,omitempty"`
 		SameModelVerified bool   `json:"same_model_verified,omitempty"`
 	}
+	type caseDAGNode struct {
+		ID        string    `json:"id"`
+		Kind      string    `json:"kind"` // "decision" | "task"
+		Label     string    `json:"label"`
+		Sub       string    `json:"sub,omitempty"`
+		Zone      zone.Zone `json:"zone,omitempty"`
+		Status    string    `json:"status"` // "blocked" | "pending" | "running" | "passed" | "failed"
+		DependsOn []string  `json:"depends_on,omitempty"`
+	}
 	type caseView struct {
 		*caseflow.Case
+		PactID    string            `json:"pact_id,omitempty"`
 		Forecast  forecast.View     `json:"forecast"`
 		GateTasks []taskGateSummary `json:"gate_tasks,omitempty"`
+		DAGNodes  []caseDAGNode     `json:"dag_nodes,omitempty"`
 	}
 	var cases []any
 	for _, id := range ids {
@@ -362,40 +414,58 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		if z == zone.Open && c.Zone != zone.Open {
 			continue
 		}
-		if z == zone.Open {
-			for decID, decision := range c.Decisions {
-				if decision.Kind == caseflow.KindDeclassify {
-					delete(c.Decisions, decID)
-				}
+		cCopy := *c
+		cCopy.Decisions = make(map[string]caseflow.DecisionItem, len(c.Decisions))
+		for decID, decision := range c.Decisions {
+			if z == zone.Open && decision.Kind == caseflow.KindDeclassify {
+				continue
 			}
+			cCopy.Decisions[decID] = decision
 		}
-		fv := forecast.Compute(c, nil, nil, nil, nil, 1)
 		var gateTasks []taskGateSummary
+		byTask := make(map[string]taskGateSummary)
+		var latestPact *pact.Pact
+		var latestPactID string
 		if evs, rErr := s.store.ReadCase(r.Context(), id, 0); rErr == nil {
-			byTask := make(map[string]taskGateSummary)
 			var taskOrder []string
 			for _, ev := range evs {
-				if ev.Type != ledger.GateEvaluated {
-					continue
-				}
-				var gp struct {
-					Scope             string `json:"scope"`
-					TaskID            string `json:"task_id"`
-					Passed            bool   `json:"passed"`
-					ProducerDelegate  string `json:"producer_delegate"`
-					VerifierDelegate  string `json:"verifier_delegate"`
-					SameModelVerified bool   `json:"same_model_verified"`
-				}
-				if json.Unmarshal(ev.Data, &gp) == nil && gp.Scope == "task" && gp.TaskID != "" {
-					if _, seen := byTask[gp.TaskID]; !seen {
-						taskOrder = append(taskOrder, gp.TaskID)
+				switch ev.Type {
+				case ledger.PactDrafted, ledger.PactRevised:
+					var pw struct {
+						PactID string     `json:"pact_id"`
+						Pact   *pact.Pact `json:"pact"`
 					}
-					byTask[gp.TaskID] = taskGateSummary{
-						TaskID:            gp.TaskID,
-						Passed:            gp.Passed,
-						ProducerDelegate:  gp.ProducerDelegate,
-						VerifierDelegate:  gp.VerifierDelegate,
-						SameModelVerified: gp.SameModelVerified,
+					if json.Unmarshal(ev.Data, &pw) == nil {
+						if pw.PactID != "" {
+							latestPactID = pw.PactID
+						}
+						if pw.Pact != nil && len(pw.Pact.Tasks) > 0 {
+							latestPact = pw.Pact
+							if latestPact.PactID != "" {
+								latestPactID = latestPact.PactID
+							}
+						}
+					}
+				case ledger.GateEvaluated:
+					var gp struct {
+						Scope             string `json:"scope"`
+						TaskID            string `json:"task_id"`
+						Passed            bool   `json:"passed"`
+						ProducerDelegate  string `json:"producer_delegate"`
+						VerifierDelegate  string `json:"verifier_delegate"`
+						SameModelVerified bool   `json:"same_model_verified"`
+					}
+					if json.Unmarshal(ev.Data, &gp) == nil && gp.Scope == "task" && gp.TaskID != "" {
+						if _, seen := byTask[gp.TaskID]; !seen {
+							taskOrder = append(taskOrder, gp.TaskID)
+						}
+						byTask[gp.TaskID] = taskGateSummary{
+							TaskID:            gp.TaskID,
+							Passed:            gp.Passed,
+							ProducerDelegate:  gp.ProducerDelegate,
+							VerifierDelegate:  gp.VerifierDelegate,
+							SameModelVerified: gp.SameModelVerified,
+						}
 					}
 				}
 			}
@@ -403,9 +473,123 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 				gateTasks = append(gateTasks, byTask[tid])
 			}
 		}
-		cases = append(cases, caseView{Case: c, Forecast: fv, GateTasks: gateTasks})
+
+		var visibleTasks []pact.Task
+		var dagNodes []caseDAGNode
+		if latestPact != nil {
+			visibleIDs := make(map[string]bool)
+			nodeStatus := make(map[string]string)
+			for _, dn := range latestPact.Decisions {
+				if z == zone.Open && dn.ZoneVisibility != zone.Open {
+					continue
+				}
+				nid := "decision:" + dn.DecisionID
+				visibleIDs[nid] = true
+				st := "blocked"
+				if dec, exists := cCopy.Decisions[dn.DecisionID]; exists && dec.Resolved {
+					if dec.SelectedOption == dn.RequiredOption {
+						st = "passed"
+					} else {
+						st = "failed"
+					}
+				}
+				nodeStatus[nid] = st
+				dagNodes = append(dagNodes, caseDAGNode{
+					ID:     nid,
+					Kind:   "decision",
+					Label:  dn.DecisionID,
+					Sub:    string(dn.Kind),
+					Zone:   dn.ZoneVisibility,
+					Status: st,
+				})
+			}
+			for _, t := range latestPact.Tasks {
+				if z == zone.Open && t.Zone != zone.Open {
+					continue
+				}
+				visibleTasks = append(visibleTasks, t)
+				visibleIDs[t.TaskID] = true
+			}
+			// Filter gateTasks to visible tasks if Pact is known in open zone.
+			if z == zone.Open && len(visibleTasks) > 0 {
+				filteredGates := gateTasks[:0]
+				for _, gt := range gateTasks {
+					if visibleIDs[gt.TaskID] {
+						filteredGates = append(filteredGates, gt)
+					}
+				}
+				gateTasks = filteredGates
+			}
+			passedCount := 0
+			for _, t := range visibleTasks {
+				var deps []string
+				decBlocked := false
+				upstreamIncomplete := false
+				for _, rawDep := range t.DependsOn {
+					norm := rawDep
+					if !strings.HasPrefix(norm, "decision:") {
+						norm = strings.TrimPrefix(norm, "task:")
+					}
+					if !visibleIDs[norm] {
+						continue
+					}
+					deps = append(deps, norm)
+					if strings.HasPrefix(norm, "decision:") {
+						if nodeStatus[norm] != "passed" {
+							decBlocked = true
+						}
+					} else if nodeStatus[norm] != "passed" {
+						upstreamIncomplete = true
+					}
+				}
+				st := "pending"
+				if gt, evaluated := byTask[t.TaskID]; evaluated {
+					if gt.Passed {
+						st = "passed"
+						passedCount++
+					} else {
+						st = "failed"
+					}
+				} else if cCopy.State == caseflow.Verified || cCopy.State == caseflow.Closed {
+					st = "passed"
+					passedCount++
+				} else if decBlocked {
+					st = "blocked"
+				} else if !upstreamIncomplete && (cCopy.State == caseflow.CellRunning || cCopy.State == caseflow.GateChecking) {
+					st = "running"
+				}
+				nodeStatus[t.TaskID] = st
+				dagNodes = append(dagNodes, caseDAGNode{
+					ID:        t.TaskID,
+					Kind:      "task",
+					Label:     t.TaskID,
+					Sub:       t.Seat + " · " + t.Delegate,
+					Zone:      t.Zone,
+					Status:    st,
+					DependsOn: deps,
+				})
+			}
+			if cCopy.GatesTotal == 0 && len(visibleTasks) > 0 {
+				cCopy.GatesTotal = len(visibleTasks)
+				cCopy.GatesPassed = passedCount
+			}
+		}
+
+		var projectedPact *pact.Pact
+		if len(visibleTasks) > 0 {
+			projectedPact = &pact.Pact{Tasks: visibleTasks}
+		}
+		fv := forecast.Compute(&cCopy, projectedPact, nil, nil, nil, 1)
+		cases = append(cases, caseView{
+			Case:      &cCopy,
+			PactID:    latestPactID,
+			Forecast:  fv,
+			GateTasks: gateTasks,
+			DAGNodes:  dagNodes,
+		})
 	}
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "cases": cases})
+	matrix := s.buildSquadMatrix(r.Context(), z)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "cases": cases, "squad_matrix": matrix})
 }
 
 func (s *Server) handleSecureHub(w http.ResponseWriter, r *http.Request) {
@@ -432,9 +616,27 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 		return
 	}
 	tainted, _ := s.svc.TransitiveTaintedArtifacts(r.Context(), readerZone)
+	declassSourceByID := make(map[string]string)
+	if readerZone == zone.Secure {
+		if evs, rErr := s.store.ReadGlobal(r.Context(), zone.Secure, zone.Secure, 0); rErr == nil {
+			for _, ev := range evs {
+				if ev.Type != ledger.ArtifactDeclassified {
+					continue
+				}
+				var rec struct {
+					DeclassID string `json:"declass_id"`
+					SourceURI string `json:"source_uri"`
+				}
+				if json.Unmarshal(ev.Data, &rec) == nil && rec.DeclassID != "" && rec.SourceURI != "" {
+					declassSourceByID[rec.DeclassID] = rec.SourceURI
+				}
+			}
+		}
+	}
 	type hubItem struct {
 		port.ArtifactRecord
-		Tainted bool `json:"tainted"`
+		Tainted             bool   `json:"tainted"`
+		DeclassifiedFromURI string `json:"declassified_from_uri,omitempty"`
 	}
 	out := make([]hubItem, 0, len(list))
 	for _, rec := range list {
@@ -449,7 +651,15 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 				}
 			}
 		}
-		out = append(out, hubItem{ArtifactRecord: rec, Tainted: tainted[key]})
+		var declassSrc string
+		if readerZone == zone.Secure && rec.DeclassifiedFromDeclass != "" {
+			declassSrc = declassSourceByID[rec.DeclassifiedFromDeclass]
+		}
+		out = append(out, hubItem{
+			ArtifactRecord:      rec,
+			Tainted:             tainted[key],
+			DeclassifiedFromURI: declassSrc,
+		})
 	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": readerZone, "artifacts": out})
 }
@@ -536,19 +746,103 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	issues, _ := s.svc.ListIssues(r.Context(), z)
+	feedbacks, _ := s.svc.ListFeedback(r.Context(), z)
 	var resolved map[string]delivery.VerifiedDecision
 	if z == zone.Secure {
 		resolved, _ = s.svc.AllResolvedDecisions(r.Context())
 	}
+
 	type releaseView struct {
 		Release   delivery.Release         `json:"release"`
 		Readiness delivery.ReadinessReport `json:"readiness"`
 	}
-	out := make([]releaseView, 0, len(rels))
-	for _, rel := range rels {
+	relIDs := make([]string, 0, len(rels))
+	for id := range rels {
+		relIDs = append(relIDs, id)
+	}
+	slices.Sort(relIDs)
+	out := make([]releaseView, 0, len(relIDs))
+	visibleRels := make(map[string]bool, len(relIDs))
+	for _, id := range relIDs {
+		rel := rels[id]
+		visibleRels[id] = true
 		out = append(out, releaseView{Release: rel, Readiness: rel.CheckReadiness(issues, resolved)})
 	}
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "releases": out})
+
+	type caseSummary struct {
+		CaseID      string             `json:"case_id"`
+		Goal        string             `json:"goal"`
+		State       caseflow.HillState `json:"state"`
+		Zone        zone.Zone          `json:"zone"`
+		GatesPassed int                `json:"gates_passed"`
+		GatesTotal  int                `json:"gates_total"`
+	}
+	visibleCases := make(map[string]bool)
+	var caseList []caseSummary
+	if caseIDs, cErr := s.store.ListCases(r.Context()); cErr == nil {
+		for _, cid := range caseIDs {
+			c, lErr := s.svc.LoadCase(r.Context(), cid)
+			if lErr != nil || (z == zone.Open && c.Zone != zone.Open) {
+				continue
+			}
+			visibleCases[c.ID] = true
+			caseList = append(caseList, caseSummary{
+				CaseID:      c.ID,
+				Goal:        c.Goal,
+				State:       c.State,
+				Zone:        c.Zone,
+				GatesPassed: c.GatesPassed,
+				GatesTotal:  c.GatesTotal,
+			})
+		}
+	}
+
+	type feedbackView struct {
+		delivery.Feedback
+		Tainted bool `json:"tainted"`
+	}
+	fbByID := make(map[string]delivery.Feedback, len(feedbacks))
+	fbViews := make([]feedbackView, 0, len(feedbacks))
+	for _, fb := range feedbacks {
+		fbByID[fb.FeedbackID] = fb
+		if z == zone.Open && fb.LinkedIssueID != "" {
+			if _, ok := issues[fb.LinkedIssueID]; !ok {
+				fb.LinkedIssueID = ""
+			}
+		}
+		fbViews = append(fbViews, feedbackView{Feedback: fb, Tainted: fb.IsTainted()})
+	}
+
+	type issueView struct {
+		delivery.Issue
+		Tainted bool `json:"tainted"`
+	}
+	issIDs := make([]string, 0, len(issues))
+	for id := range issues {
+		issIDs = append(issIDs, id)
+	}
+	slices.Sort(issIDs)
+	issViews := make([]issueView, 0, len(issIDs))
+	for _, id := range issIDs {
+		iss := issues[id]
+		if z == zone.Open {
+			if iss.ActiveCaseID != "" && !visibleCases[iss.ActiveCaseID] {
+				iss.ActiveCaseID = ""
+			}
+			if iss.TargetReleaseID != "" && !visibleRels[iss.TargetReleaseID] {
+				iss.TargetReleaseID = ""
+			}
+		}
+		issViews = append(issViews, issueView{Issue: iss, Tainted: iss.IsTainted(fbByID)})
+	}
+
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"zone":      z,
+		"releases":  out,
+		"issues":    issViews,
+		"feedbacks": fbViews,
+		"cases":     caseList,
+	})
 }
 
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
@@ -561,7 +855,239 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "agents": fleet})
+	matrix := s.buildSquadMatrix(r.Context(), z)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": z, "agents": fleet, "squad_matrix": matrix})
+}
+
+type squadTeamCol struct {
+	SeatID      string    `json:"seat_id"`
+	ArchetypeID string    `json:"archetype_id"`
+	Delegate    string    `json:"delegate"`
+	Model       string    `json:"model,omitempty"`
+	Zone        zone.Zone `json:"zone"`
+	AgentState  string    `json:"agent_state"`
+}
+
+type squadCellTask struct {
+	TaskID           string `json:"task_id"`
+	TaskClass        string `json:"task_class,omitempty"`
+	Delegate         string `json:"delegate,omitempty"`
+	Status           string `json:"status"` // "blocked" | "pending" | "running" | "passed" | "failed"
+	VerifierDelegate string `json:"verifier_delegate,omitempty"`
+	LockDecisionID   string `json:"lock_decision_id,omitempty"`
+}
+
+type squadMatrixRow struct {
+	CaseID      string                     `json:"case_id"`
+	Goal        string                     `json:"goal"`
+	State       caseflow.HillState         `json:"state"`
+	Zone        zone.Zone                  `json:"zone"`
+	GatesPassed int                        `json:"gates_passed"`
+	GatesTotal  int                        `json:"gates_total"`
+	Cells       map[string][]squadCellTask `json:"cells"`
+}
+
+type squadMatrixView struct {
+	Teams  []squadTeamCol   `json:"teams"`
+	Squads []squadMatrixRow `json:"squads"`
+}
+
+// buildSquadMatrix constructs a zone-isolated Squad(Case rail) x Team(Seat/Delegate) 2D assignment grid.
+func (s *Server) buildSquadMatrix(ctx context.Context, z zone.Zone) squadMatrixView {
+	seatsMap, _ := s.svc.ListSeats(ctx, z)
+	fleet, _ := s.svc.ListDelegateStatuses(ctx, z)
+	agentStateByDel := make(map[string]string, len(fleet))
+	activeCaseByDel := make(map[string]string, len(fleet))
+	for _, ag := range fleet {
+		if z == zone.Open && ag.Zone != zone.Open {
+			continue
+		}
+		key := string(ag.Zone) + ":" + ag.Delegate
+		agentStateByDel[key] = string(ag.State)
+		if ag.ActiveCaseID != "" {
+			activeCaseByDel[key] = ag.ActiveCaseID
+		}
+	}
+
+	teamIndex := make(map[string]squadTeamCol, len(seatsMap))
+	for _, st := range seatsMap {
+		if z == zone.Open && st.Zone != zone.Open {
+			continue
+		}
+		agState := agentStateByDel[string(st.Zone)+":"+st.Delegate]
+		if agState == "" {
+			agState = "idle"
+		}
+		teamIndex[st.SeatID] = squadTeamCol{
+			SeatID:      st.SeatID,
+			ArchetypeID: string(st.ArchetypeID),
+			Delegate:    st.Delegate,
+			Model:       st.Model,
+			Zone:        st.Zone,
+			AgentState:  agState,
+		}
+	}
+
+	var squads []squadMatrixRow
+	caseIDs, _ := s.store.ListCases(ctx)
+	for _, cid := range caseIDs {
+		c, err := s.svc.LoadCase(ctx, cid)
+		if err != nil || (z == zone.Open && c.Zone != zone.Open) {
+			continue
+		}
+		var latestPact *pact.Pact
+		byTaskGate := make(map[string]struct {
+			Passed   bool
+			Verifier string
+		})
+		if evs, rErr := s.store.ReadCase(ctx, cid, 0); rErr == nil {
+			for _, ev := range evs {
+				switch ev.Type {
+				case ledger.PactDrafted, ledger.PactRevised:
+					var pw struct {
+						Pact *pact.Pact `json:"pact"`
+					}
+					if json.Unmarshal(ev.Data, &pw) == nil && pw.Pact != nil && len(pw.Pact.Tasks) > 0 {
+						latestPact = pw.Pact
+					}
+				case ledger.GateEvaluated:
+					var gp struct {
+						Scope            string `json:"scope"`
+						TaskID           string `json:"task_id"`
+						Passed           bool   `json:"passed"`
+						VerifierDelegate string `json:"verifier_delegate"`
+					}
+					if json.Unmarshal(ev.Data, &gp) == nil && gp.Scope == "task" && gp.TaskID != "" {
+						byTaskGate[gp.TaskID] = struct {
+							Passed   bool
+							Verifier string
+						}{Passed: gp.Passed, Verifier: gp.VerifierDelegate}
+					}
+				}
+			}
+		}
+
+		cells := make(map[string][]squadCellTask)
+		gatesTotal := c.GatesTotal
+		gatesPassed := c.GatesPassed
+		if latestPact != nil {
+			decApproved := make(map[string]bool, len(latestPact.Decisions))
+			decVisible := make(map[string]bool, len(latestPact.Decisions))
+			for _, dn := range latestPact.Decisions {
+				if z == zone.Open && dn.ZoneVisibility != zone.Open {
+					continue
+				}
+				decVisible[dn.DecisionID] = true
+				if dec, ok := c.Decisions[dn.DecisionID]; ok && dec.Resolved && dec.SelectedOption == dn.RequiredOption {
+					decApproved[dn.DecisionID] = true
+				}
+			}
+			taskDone := make(map[string]bool, len(latestPact.Tasks))
+			visibleTaskCount := 0
+			passedTaskCount := 0
+			for _, t := range latestPact.Tasks {
+				if z == zone.Open && t.Zone != zone.Open {
+					continue
+				}
+				visibleTaskCount++
+				if _, exists := teamIndex[t.Seat]; !exists {
+					agState := agentStateByDel[string(t.Zone)+":"+t.Delegate]
+					if agState == "" {
+						agState = "pending_seat"
+					}
+					teamIndex[t.Seat] = squadTeamCol{
+						SeatID:      t.Seat,
+						ArchetypeID: "pending",
+						Delegate:    t.Delegate,
+						Zone:        t.Zone,
+						AgentState:  agState,
+					}
+				}
+				var lockDec string
+				upstreamIncomplete := false
+				for _, dep := range t.DependsOn {
+					if decID, ok := strings.CutPrefix(dep, "decision:"); ok {
+						if !decApproved[decID] {
+							if z == zone.Secure || decVisible[decID] {
+								lockDec = decID
+							} else {
+								lockDec = "pending"
+							}
+						}
+					} else {
+						depTask := strings.TrimPrefix(dep, "task:")
+						if !taskDone[depTask] {
+							upstreamIncomplete = true
+						}
+					}
+				}
+				st := "pending"
+				var verifier string
+				if gt, evaluated := byTaskGate[t.TaskID]; evaluated {
+					verifier = gt.Verifier
+					if gt.Passed {
+						st = "passed"
+						taskDone[t.TaskID] = true
+						passedTaskCount++
+					} else {
+						st = "failed"
+					}
+				} else if c.State == caseflow.Verified || c.State == caseflow.Closed {
+					st = "passed"
+					taskDone[t.TaskID] = true
+					passedTaskCount++
+				} else if lockDec != "" {
+					st = "blocked"
+				} else if !upstreamIncomplete && (c.State == caseflow.CellRunning || c.State == caseflow.GateChecking) {
+					st = "running"
+				}
+				cells[t.Seat] = append(cells[t.Seat], squadCellTask{
+					TaskID:           t.TaskID,
+					TaskClass:        string(t.TaskClass),
+					Delegate:         t.Delegate,
+					Status:           st,
+					VerifierDelegate: verifier,
+					LockDecisionID:   lockDec,
+				})
+			}
+			if gatesTotal == 0 && visibleTaskCount > 0 {
+				gatesTotal = visibleTaskCount
+				gatesPassed = passedTaskCount
+			}
+		} else {
+			for _, tc := range teamIndex {
+				if activeCaseByDel[string(tc.Zone)+":"+tc.Delegate] == c.ID {
+					cells[tc.SeatID] = append(cells[tc.SeatID], squadCellTask{
+						TaskID:    "uphill_consult",
+						TaskClass: "research",
+						Delegate:  tc.Delegate,
+						Status:    "running",
+					})
+				}
+			}
+		}
+
+		squads = append(squads, squadMatrixRow{
+			CaseID:      c.ID,
+			Goal:        c.Goal,
+			State:       c.State,
+			Zone:        c.Zone,
+			GatesPassed: gatesPassed,
+			GatesTotal:  gatesTotal,
+			Cells:       cells,
+		})
+	}
+
+	seatIDs := make([]string, 0, len(teamIndex))
+	for id := range teamIndex {
+		seatIDs = append(seatIDs, id)
+	}
+	slices.Sort(seatIDs)
+	teams := make([]squadTeamCol, 0, len(seatIDs))
+	for _, id := range seatIDs {
+		teams = append(teams, teamIndex[id])
+	}
+	return squadMatrixView{Teams: teams, Squads: squads}
 }
 
 // handleSSE owns the single per-tab `/api/events` stream (WEB_UI.md §3.3), enforcing connection bounds

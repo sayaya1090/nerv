@@ -213,6 +213,29 @@
     $("confirm-body").textContent=seatId+" · "+entryId+"\n직무 보관함 항목을 삭제합니다: "+label;
     openConfirm();
   }
+  async function ask(caseId,decisionId,targetSeat,question) {
+    const q=String(question||"").trim();
+    if (!q || submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    $("notice").removeAttribute("data-error");
+    $("notice").textContent="담당 좌석에 질문을 전달하는 중…";
+    try {
+      await request("/api/decisions/ask",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({case_id:caseId,decision_id:decisionId,target_seat:targetSeat,question:q})});
+      if (current===epoch) {
+        await refresh();
+        if (current===epoch) {
+          $("notice").removeAttribute("data-error");
+          $("notice").textContent="담당 좌석 답변을 기록했습니다.";
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
   async function submitDecision() {
     if (!pending || submitting) return;
     const action=pending, current=epoch;
@@ -250,5 +273,5 @@
     $("apply").onclick=submitDecision;
     window.addEventListener("popstate",()=>{if(token)render();});
   }
-  window.NervConsole=Object.freeze({register,start,go,resolve,prune});
+  window.NervConsole=Object.freeze({register,start,go,resolve,prune,ask});
 })();

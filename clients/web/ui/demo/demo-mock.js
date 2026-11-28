@@ -58,16 +58,52 @@
 
   function seed(h) {
     const cases = [
-      {case_id: "CASE-18", zone: "secure", goal: "신규 팀 요금제 출시 준비 — 하위호환 과금 API와 랜딩 실험안 3종", state: "coordinating",
-        gates_passed: 0, gates_total: 4, appetite: {max_minutes: 45, spent_minutes: 10}, evidence_secured: true},
-      {case_id: "CASE-11", zone: "secure", goal: "주문 조회 p99 480ms 병목 해소 (목표 200ms 이하, 공개 API 불변)", state: "crest_review",
-        gates_passed: 0, gates_total: 3, appetite: {max_minutes: 45, spent_minutes: 7}, evidence_secured: true},
-      {case_id: "CASE-09", zone: "secure", goal: "인증 토큰 갱신 경합 수정 (에러율 1.2% → 0%)", state: "integrating",
-        gates_passed: 2, gates_total: 3, appetite: {max_minutes: 40, spent_minutes: 31}, evidence_secured: true},
+      {case_id: "CASE-18", zone: "secure", pact_id: "pact_20261128_team_plan",
+        goal: "신규 팀 요금제 출시 준비 — 하위호환 과금 API와 랜딩 실험안 3종", state: "coordinating",
+        gates_passed: 1, gates_total: 4, appetite: {max_minutes: 45, spent_minutes: 10}, evidence_secured: true,
+        forecast: {eta: {stage: "cold_start"}},
+        dag_nodes: [
+          {id: "decision:dec_20261128_001", kind: "decision", label: "dec_20261128_001", sub: "provision_seat", zone: "open", status: "blocked"},
+          {id: "decision:dec_20261128_002", kind: "decision", label: "dec_20261128_002", sub: "declassify", zone: "open", status: "blocked"},
+          {id: "t1_billing_contract", kind: "task", label: "t1_billing_contract", sub: "platform-architect · claude", zone: "secure", status: "passed"},
+          {id: "t2_tier_api", kind: "task", label: "t2_tier_api", sub: "payments-api · magi", zone: "secure", status: "running", depends_on: ["t1_billing_contract"]},
+          {id: "t3_landing_copy", kind: "task", label: "t3_landing_copy", sub: "b2b-marketer · agy", zone: "open", status: "blocked",
+            depends_on: ["decision:dec_20261128_001", "decision:dec_20261128_002"]}
+        ]},
+      {case_id: "CASE-11", zone: "secure", pact_id: "pact_20261128_orders_p99",
+        goal: "주문 조회 p99 480ms 병목 해소 (목표 200ms 이하, 공개 API 불변)", state: "crest_review",
+        gates_passed: 0, gates_total: 3, appetite: {max_minutes: 45, spent_minutes: 7}, evidence_secured: true,
+        forecast: {eta: {stage: "empirical_downhill", p50_minutes: 18, p85_minutes: 31}},
+        dag_nodes: [
+          {id: "decision:dec_20261128_003", kind: "decision", label: "dec_20261128_003", sub: "pact_ratify", zone: "secure", status: "blocked"},
+          {id: "t1_batch_query", kind: "task", label: "t1_batch_query", sub: "orders-api · codex", zone: "secure", status: "blocked", depends_on: ["decision:dec_20261128_003"]},
+          {id: "t2_p99_bench", kind: "task", label: "t2_p99_bench", sub: "orders-api · magi", zone: "secure", status: "pending", depends_on: ["t1_batch_query"]},
+          {id: "t3_oas_compat", kind: "task", label: "t3_oas_compat", sub: "platform-architect · claude", zone: "secure", status: "pending", depends_on: ["t1_batch_query"]}
+        ]},
+      {case_id: "CASE-09", zone: "secure", pact_id: "pact_20261124_auth_refresh",
+        goal: "인증 토큰 갱신 경합 수정 (에러율 1.2% → 0%)", state: "integrating",
+        gates_passed: 2, gates_total: 3, appetite: {max_minutes: 40, spent_minutes: 31}, evidence_secured: true,
+        forecast: {eta: {stage: "empirical_downhill", p50_minutes: 5, p85_minutes: 9}},
+        gate_tasks: [
+          {task_id: "t1_cas_refresh", passed: true, producer_delegate: "codex", verifier_delegate: "claude"},
+          {task_id: "t2_race_suite", passed: true, producer_delegate: "codex", verifier_delegate: "magi"}
+        ],
+        dag_nodes: [
+          {id: "t1_cas_refresh", kind: "task", label: "t1_cas_refresh", sub: "orders-api · codex", zone: "secure", status: "passed"},
+          {id: "t2_race_suite", kind: "task", label: "t2_race_suite", sub: "orders-api · codex", zone: "secure", status: "passed", depends_on: ["t1_cas_refresh"]},
+          {id: "t3_integ_canary", kind: "task", label: "t3_integ_canary", sub: "release-coordinator · claude", zone: "secure", status: "running", depends_on: ["t2_race_suite"]}
+        ]},
       {case_id: "CASE-15", zone: "secure", goal: "레거시 정산 배치 메모리 누수 — 재현 증거 확보 지연", state: "at_risk",
-        gates_passed: 0, gates_total: 0, appetite: {max_minutes: 60, spent_minutes: 41}, evidence_secured: false},
-      {case_id: "CASE-21", zone: "open", goal: "협업 SaaS 4사 공개 요금표 갱신 (출처 URL 필수)", state: "cell_running",
-        gates_passed: 1, gates_total: 2, appetite: {max_minutes: 20, spent_minutes: 6}, evidence_secured: true}
+        gates_passed: 0, gates_total: 0, appetite: {max_minutes: 60, spent_minutes: 41}, evidence_secured: false,
+        forecast: {eta: {stage: "uphill_exploring"}}},
+      {case_id: "CASE-21", zone: "open", pact_id: "pact_20261128_saas_pricing",
+        goal: "협업 SaaS 4사 공개 요금표 갱신 (출처 URL 필수)", state: "cell_running",
+        gates_passed: 1, gates_total: 2, appetite: {max_minutes: 20, spent_minutes: 6}, evidence_secured: true,
+        forecast: {eta: {stage: "cold_start"}},
+        dag_nodes: [
+          {id: "t1_crawl_public", kind: "task", label: "t1_crawl_public", sub: "saas-researcher · agy", zone: "open", status: "passed"},
+          {id: "t2_extract_table", kind: "task", label: "t2_extract_table", sub: "saas-researcher · agy", zone: "open", status: "running", depends_on: ["t1_crawl_public"]}
+        ]}
     ];
     const decisions = [
       {decision_id: "dec_20261128_001", case_id: "CASE-18", kind: "provision_seat", risk_tier: "low",
@@ -92,20 +128,25 @@
         blocking_impact: "비준 전까지 orders-api 격리 Cell 구현(t1_batch_query) 대기", ref_id: "pact_20261128_orders_p99", target_sha256: h.pactSha,
         tried_and_evidence: ["실행 계획 분석: orders_items 단건 루프 조회(N+1)가 전체 지연의 78%(374ms)", "읽기 전용 벤치마크: IN 배치 조회 전환 시 스키마 변경 없이 95ms", "pact_sha256: " + h.pactSha],
         options: [option("approve_pact", "(권장) 배치 조회 전환만 실행", "공개 API·DB 스키마 불변, 즉시 git revert 가능", "아이템 1,000개 초과 주문은 파라미터 분할 필요"),
-          option("reject_pact", "헌장 반려 (범위·제약 재수정)", "오르막 조사 복귀", "실행 지연")],
+          option("reject_pact", "헌장 반려 (범위·제약 재수정)", "원인 분석 단계로 복귀", "실행 지연")],
         approve_options: ["approve_pact"], system_actions: ["defer", "abort_case"], recommendation: "approve_pact"}
     ];
     const artifacts = [
       {artifact_uri: "market/competitor-pricing", version: 2, title: "국내외 협업 SaaS 4사 공개 팀 요금제 비교표", origin_zone: "open",
-        producer_seat: "saas-researcher", source_case_id: "CASE-16", external_sourced: true, tainted: true, stale: false, sha256: h.pricingSha},
-      {artifact_uri: "contracts/billing-tier-api", version: 1, title: "하위호환 팀 요금제 OpenAPI 3.1 계약", origin_zone: "secure",
-        producer_seat: "platform-architect", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.contractSha},
+        producer_seat: "saas-researcher", source_case_id: "CASE-21", external_sourced: true, tainted: true, stale: false, sha256: h.pricingSha,
+        derived_from: [], content: "| 서비스 | 팀 플랜 월 단가 | 비고 |\n|---|---|---|\n| SaaS A | $12 | 감사 로그 포함 |\n| SaaS B | $15 | SSO 기본 |"},
       {artifact_uri: "specs/team-plan-features", version: 1, title: "팀 요금제 기능 명세 (사내)", origin_zone: "secure",
-        producer_seat: "product-designer", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.sourceSha},
+        producer_seat: "product-designer", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.sourceSha,
+        derived_from: [], content: "# 팀 요금제 사내 정본 명세\n- 공유 보드 동시 편집\n- 90일 감사 로그 CSV 내보내기"},
+      {artifact_uri: "contracts/billing-tier-api", version: 1, title: "하위호환 팀 요금제 OpenAPI 3.1 계약", origin_zone: "secure",
+        producer_seat: "platform-architect", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.contractSha,
+        derived_from: ["specs/team-plan-features@v1"], gate_receipt: {producer_delegate: "claude", verifier_delegate: "codex"}},
       {artifact_uri: "perf/orders-batch-query-bench", version: 1, title: "주문 조회 배치 전환 벤치마크", origin_zone: "secure",
-        producer_seat: "orders-api", source_case_id: "CASE-11", tainted: false, stale: true, sha256: h.benchSha},
+        producer_seat: "orders-api", source_case_id: "CASE-11", tainted: false, stale: true, sha256: h.benchSha,
+        derived_from: []},
       {artifact_uri: "releases/REL-2026.12.01", version: 3, title: "v1.8.0 릴리즈·테스트·배포 계획서", origin_zone: "secure",
-        producer_seat: "release-coordinator", source_case_id: "", tainted: false, stale: false, sha256: h.releaseSha}
+        producer_seat: "release-coordinator", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.releaseSha,
+        derived_from: ["contracts/billing-tier-api@v1", "perf/orders-batch-query-bench@v1"]}
     ];
     const seats = [
       {seat_id: "orders-api", archetype_id: "backend-dev", zone: "secure", delegate: "codex", model: "gpt-5-codex", endpoint_profile: "corp-gateway", repo_id: "orders-service", allowed_namespaces: ["services/orders/**", "perf/**"]},
@@ -114,12 +155,59 @@
       {seat_id: "release-coordinator", archetype_id: "qa-release", zone: "secure", delegate: "claude", model: "claude-private", endpoint_profile: "vpc-bedrock", allowed_namespaces: ["qa/**", "releases/**"]},
       {seat_id: "saas-researcher", archetype_id: "market-researcher", zone: "open", delegate: "agy", model: "gemini-public", endpoint_profile: "public-gemini", allowed_namespaces: ["market/**"]}
     ];
+    const dossiers = {
+      "orders-api": {
+        seat_id: "orders-api", zone: "secure", dream_revision: 2, active_tokens: 612,
+        budgets: {max_active_tokens: 4096},
+        maturity: {completed_cases: 6, verified_artifacts: 5},
+        standing_corrections: [{id: "corr_orders_1", rule: "주문 상세 조회에서 단건 N+1 루프 쿼리 금지"}],
+        semantic_principles: [{id: "prin_orders_1", applies_when: "patch_small", claim: "IN 배치 조회 시 500건 단위 청크 분할 적용"}]
+      },
+      "saas-researcher": {
+        seat_id: "saas-researcher", zone: "open", dream_revision: 1, active_tokens: 280,
+        budgets: {max_active_tokens: 4096},
+        maturity: {completed_cases: 3, verified_artifacts: 3},
+        standing_corrections: [],
+        semantic_principles: [{id: "prin_saas_1", applies_when: "research", claim: "모든 요금 수치는 공식 가격표 URL과 수집 일자를 함께 기록"}]
+      }
+    };
+    const feedbacks = [
+      {feedback_id: "FB-101", channel: "customer_portal", origin_zone: "open", external_sourced: true, tainted: true,
+        summary: "팀 보드 멤버가 20명을 넘으면 주문 내역 탭 로딩이 느립니다", linked_issue_id: "ISS-42"},
+      {feedback_id: "FB-104", channel: "canary_slo", origin_zone: "secure", external_sourced: false, tainted: false,
+        summary: "주문 조회 API p99 480ms 경보 (SLO 200ms 초과)", linked_issue_id: "ISS-42"},
+      {feedback_id: "FB-109", channel: "support_ticket", origin_zone: "open", external_sourced: true, tainted: true,
+        summary: "경쟁사 대비 팀 요금제 공개 비교 안내 요청", linked_issue_id: "ISS-51"}
+    ];
+    const issues = [
+      {issue_id: "ISS-42", title: "주문 조회 N+1 지연 해소", kind: "perf", severity: "high", status: "in_case",
+        zone: "secure", feedback_ids: ["FB-101", "FB-104"], active_case_id: "CASE-11", target_release_id: "REL-2026.12.01", tainted: true},
+      {issue_id: "ISS-45", title: "하위호환 팀 요금제 과금 계약 도입", kind: "feature", severity: "medium", status: "in_case",
+        zone: "secure", feedback_ids: [], active_case_id: "CASE-18", target_release_id: "REL-2026.12.01", tainted: false},
+      {issue_id: "ISS-39", title: "인증 토큰 갱신 경합 핫픽스", kind: "bug", severity: "critical", status: "released",
+        zone: "secure", feedback_ids: [], active_case_id: "CASE-09", target_release_id: "REL-2026.11.25", tainted: false},
+      {issue_id: "ISS-51", title: "협업 SaaS 4사 공개 요금표 갱신", kind: "feature", severity: "low", status: "in_case",
+        zone: "open", feedback_ids: ["FB-109"], active_case_id: "CASE-21", target_release_id: "", tainted: true}
+    ];
     const releases = [
-      {release: {release_id: "REL-2026.12.01", version: "v1.8.0", title: "팀 요금제 출시 트레인", zone: "secure", state: "testing", release_date: "2026-12-01"},
+      {release: {release_id: "REL-2026.12.01", version: "v1.8.0", title: "팀 요금제 출시 트레인", zone: "secure", state: "testing", release_date: "2026-12-01",
+        included_cases: ["CASE-18", "CASE-11"], included_issues: ["ISS-42", "ISS-45"],
+        test_schedule: [
+          {milestone_id: "m1_unit", title: "단위·경합 회귀 테스트", owner_seat: "orders-api", planned_date: "2026-11-29", status: "passed", artifact_uri: "qa/unit-regression@v1"},
+          {milestone_id: "m2_contract", title: "OpenAPI 하위호환 검증", owner_seat: "platform-architect", planned_date: "2026-11-30", status: "passed", artifact_uri: "contracts/billing-tier-api@v1"},
+          {milestone_id: "m3_perf", title: "주문 배치 쿼리 카나리 벤치", owner_seat: "orders-api", planned_date: "2026-12-01", status: "running", artifact_uri: "perf/orders-batch-query-bench@v1"},
+          {milestone_id: "m4_e2e", title: "스테이징 통합 시나리오 검증", owner_seat: "release-coordinator", planned_date: "2026-12-02", status: "pending"}
+        ]},
         readiness: {ready: false, milestones_passed: 2, milestones_total: 4, blockers: [
           "테스트 일정 미통과: 스테이징 통합 시나리오 검증 (pending, 담당: qa-release, 예정: 2026-12-02)",
           "관리자 운영 배포 결정(deploy_approve → approve_deploy, 대상 Release 일치 및 미사용) 미승인"]}},
-      {release: {release_id: "REL-2026.11.25", version: "v1.7.2", title: "인증 토큰 갱신 경합 핫픽스", zone: "secure", state: "released", release_date: "2026-11-25"},
+      {release: {release_id: "REL-2026.11.25", version: "v1.7.2", title: "인증 토큰 갱신 경합 핫픽스", zone: "secure", state: "released", release_date: "2026-11-25",
+        included_cases: ["CASE-09"], included_issues: ["ISS-39"],
+        test_schedule: [
+          {milestone_id: "m1_race", title: "동시 갱신 경합 검증", owner_seat: "orders-api", planned_date: "2026-11-24", status: "passed", artifact_uri: "qa/auth-race@v1"},
+          {milestone_id: "m2_sec", title: "토큰 폐기 감사", owner_seat: "release-coordinator", planned_date: "2026-11-25", status: "passed", artifact_uri: "sec/token-audit@v1"},
+          {milestone_id: "m3_smoke", title: "운영 스모크 검증", owner_seat: "release-coordinator", planned_date: "2026-11-25", status: "passed", artifact_uri: "qa/prod-smoke@v1"}
+        ]},
         readiness: {ready: true, milestones_passed: 3, milestones_total: 3, blockers: []}}
     ];
     const agents = [
@@ -129,7 +217,7 @@
       {delegate: "agy", model_family: "google-gemini", zone: "open", state: "rate_limited", model: "gemini-public", endpoint: "public-gemini", active_case_id: "CASE-21",
         last_error: "429 quota exceeded (가짜 오류)", recovery_hint: "15분 뒤 자동 재시도하거나 결정 수신함에서 다른 하네스로 전환하세요."}
     ];
-    return {cases, decisions, artifacts, seats, releases, agents};
+    return {cases, decisions, inquiries: {}, artifacts, seats, dossiers, feedbacks, issues, releases, agents};
   }
 
   const pending = () => state.decisions.filter(d => !d.resolved);
@@ -163,8 +251,60 @@
         if (z === "open" && d.kind === "declassify") continue; // 서버와 같이 open 구역에는 반출 카드를 내보내지 않습니다.
         decisions[d.decision_id] = d;
       }
-      return {...c, decisions};
+      const dag_nodes = (c.dag_nodes || []).filter(n => z === "secure" || n.zone === "open");
+      return {...c, decisions, dag_nodes};
     });
+  }
+
+  function squadMatrixFor(z) {
+    const visibleSts = byZone(state.seats, z);
+    const visibleAgs = byZone(state.agents, z);
+    const agByKey = Object.fromEntries(visibleAgs.map(a => [a.zone + ":" + a.delegate, a]));
+    const teamMap = new Map();
+    for (const s of visibleSts) {
+      const ag = agByKey[s.zone + ":" + s.delegate];
+      teamMap.set(s.seat_id, {
+        seat_id: s.seat_id, archetype_id: s.archetype_id, delegate: s.delegate,
+        model: s.model || "", zone: s.zone, agent_state: ag?.state || "idle"
+      });
+    }
+    const squads = casesFor(z).map(c => {
+      const cells = {};
+      const taskNodes = (c.dag_nodes || []).filter(n => n.kind === "task");
+      if (taskNodes.length > 0) {
+        for (const tn of taskNodes) {
+          const parts = String(tn.sub || "").split("·").map(s => s.trim());
+          const seatId = parts[0] || "unassigned", del = parts[1] || "";
+          if (!teamMap.has(seatId)) {
+            const ag = agByKey[tn.zone + ":" + del];
+            teamMap.set(seatId, {
+              seat_id: seatId, archetype_id: "pending", delegate: del,
+              model: "", zone: tn.zone, agent_state: ag?.state || "pending_seat"
+            });
+          }
+          const gt = (c.gate_tasks || []).find(g => g.task_id === tn.id);
+          const lockDep = (tn.depends_on || []).find(d => d.startsWith("decision:"));
+          const lockId = tn.status === "blocked" && lockDep ? lockDep.slice(9) : "";
+          (cells[seatId] ||= []).push({
+            task_id: tn.id, delegate: del, status: tn.status,
+            verifier_delegate: gt?.verifier_delegate || "", lock_decision_id: lockId
+          });
+        }
+      } else {
+        for (const tm of teamMap.values()) {
+          const ag = agByKey[tm.zone + ":" + tm.delegate];
+          if (ag?.active_case_id === c.case_id) {
+            (cells[tm.seat_id] ||= []).push({task_id: "uphill_consult", delegate: tm.delegate, status: "running"});
+          }
+        }
+      }
+      return {
+        case_id: c.case_id, goal: c.goal, state: c.state, zone: c.zone,
+        gates_passed: c.gates_passed, gates_total: c.gates_total, cells
+      };
+    });
+    const teams = [...teamMap.values()].sort((a, b) => a.seat_id.localeCompare(b.seat_id));
+    return {teams, squads};
   }
 
   const streams = new Set();
@@ -188,6 +328,68 @@
     return Promise.resolve(new Response(body, {status: 200, headers: {"Content-Type": "text/event-stream"}}));
   }
 
+  function syncCaseDagAfterDecision(c, decisionId, approved) {
+    if (!c?.dag_nodes) return;
+    const target = "decision:" + decisionId;
+    for (const n of c.dag_nodes) {
+      if (n.id === target) n.status = approved ? "passed" : "failed";
+    }
+    const statusById = Object.fromEntries(c.dag_nodes.map(n => [n.id, n.status]));
+    for (const n of c.dag_nodes) {
+      if (n.kind !== "task" || n.status === "passed" || n.status === "failed") continue;
+      const deps = n.depends_on || [];
+      const blocked = deps.some(d => d.startsWith("decision:") && statusById[d] !== "passed");
+      n.status = blocked ? "blocked" : (c.state === "cell_running" ? "running" : "pending");
+    }
+  }
+
+  function assigneesForDecision(d) {
+    const out = [];
+    const push = s => { if (s && !out.includes(s)) out.push(s); };
+    if (d.declassify?.producer_seat) push(d.declassify.producer_seat);
+    const c = state.cases.find(x => x.case_id === d.case_id);
+    for (const n of c?.dag_nodes || []) {
+      if (n.kind === "task" && n.sub) push(n.sub.split("·")[0].trim());
+    }
+    for (const s of state.seats) push(s.seat_id);
+    if (out.length === 0) push("coordinator");
+    return out;
+  }
+
+  function askDecision(body) {
+    const q = String(body.question || "").trim();
+    if (!q) return json(400, {error: "질문 내용을 입력하세요"});
+    const card = pending().find(d => d.decision_id === body.decision_id && d.case_id === body.case_id);
+    if (!card) return json(404, {error: "대기 중인 결정을 찾을 수 없습니다"});
+    const assignees = assigneesForDecision(card);
+    const seatId = String(body.target_seat || "").trim() || assignees[0];
+    const seatObj = state.seats.find(s => s.seat_id === seatId);
+    const del = seatObj?.delegate || "claude";
+    let answer;
+    if (card.kind === "declassify") {
+      answer = `[${seatId} 답변] 원본 사내 명세의 내부 테이블명·원가율·임계치는 모두 제거했고, 스캐너 4종 규칙을 통과한 고객 노출 기능 3가지만 남겼습니다. 반려 시 open 구역 마케터 태스크(t3_landing_copy)는 대기 상태로 유지됩니다.`;
+    } else if (card.kind === "pact_ratify") {
+      answer = `[${seatId} 답변] 공개 REST 스키마와 DB 마이그레이션 없이 단건 루프 조회만 500건 청크 IN 배치 쿼리로 치환합니다. 카나리 지표 이상 시 단일 커밋 git revert로 즉시 이전 상태로 복구됩니다.`;
+    } else {
+      answer = `[${seatId} 답변] 새로 배치되는 좌석은 open 구역 전용이라 사내 저장소와 secure 허브에 접근할 수 없으며, 승인된 .public 요약본과 외부 공개 자료만 읽습니다.`;
+    }
+    const list = (state.inquiries[card.decision_id] ||= []);
+    const inq = {
+      inquiry_id: `inq_${card.decision_id}_${list.length + 1}`,
+      case_id: card.case_id,
+      decision_id: card.decision_id,
+      target_seat: seatId,
+      delegate: del,
+      question: q,
+      answer,
+      source: "delegate_consult",
+      asked_at: new Date().toISOString()
+    };
+    list.push(inq);
+    broadcast();
+    return json(200, {inquiry: inq});
+  }
+
   function resolveDecision(body) {
     const items = pending(), snap = snapshot(items);
     if (body.snapshot_token !== snap)
@@ -202,21 +404,36 @@
     if (opt !== "defer") {
       card.resolved = true;
       card.selected_option = opt;
+      const approved = (card.approve_options || []).includes(opt);
       if (opt === "abort_case") c.state = "closed";
       else if (card.kind === "pact_ratify") c.state = opt === "approve_pact" ? "cell_running" : "investigating";
       else if (card.kind === "declassify" && opt === "approve_public") {
-        state.artifacts.push({artifact_uri: "specs/team-plan-features.public", version: 1, title: "specs/team-plan-features.public",
-          origin_zone: "open", producer_seat: "product-designer", source_case_id: card.case_id, tainted: false, stale: false, sha256: state.publicSha});
+        state.artifacts.push({artifact_uri: "specs/team-plan-features.public", version: 1, title: "팀 요금제 공개 기능 요약 (.public)",
+          origin_zone: "open", producer_seat: "product-designer", source_case_id: card.case_id, tainted: false, stale: false,
+          sha256: state.publicSha, content: PUBLIC_SUMMARY, declassified_from_uri: "specs/team-plan-features@v1", derived_from: []});
         published = true;
       } else if (card.kind === "provision_seat" && opt === "approve_seat") {
         state.seats.push({seat_id: "b2b-marketer", archetype_id: "growth-marketer", zone: "open", delegate: "agy", model: "gemini-public",
           endpoint_profile: "public-gemini", allowed_namespaces: ["marketing/team-plan/**"]});
       }
+      syncCaseDagAfterDecision(c, card.decision_id, approved);
       broadcast();
     }
     const res = {resolved: true, published, decision_id: card.decision_id};
     if (published) res.published_uri = card.declassify.target_public_uri;
     return json(200, res);
+  }
+
+  function pruneDossier(seatId, entryId, z) {
+    const dos = state.dossiers[seatId];
+    if (!dos || (z === "open" && dos.zone !== "open")) return json(404, {error: "dossier not found"});
+    const before = (dos.standing_corrections?.length || 0) + (dos.semantic_principles?.length || 0);
+    dos.standing_corrections = (dos.standing_corrections || []).filter(e => e.id !== entryId);
+    dos.semantic_principles = (dos.semantic_principles || []).filter(e => e.id !== entryId);
+    const after = dos.standing_corrections.length + dos.semantic_principles.length;
+    if (before === after) return json(404, {error: "entry_id not found in dossier"});
+    broadcast();
+    return json(200, {pruned: true, seat_id: seatId, removed_id: entryId});
   }
 
   function tokenOf(init) {
@@ -228,8 +445,19 @@
     const role = TOKENS[tokenOf(init).trim()];
     if (!role) return json(401, {error: "missing or invalid session token"});
     if (method !== "GET") {
-      if (method !== "POST" || path !== "/api/decisions/resolve") return json(404, {error: "unknown API endpoint"});
       if (role !== "manager") return json(403, {error: "mutation requires secure manager session token"});
+      const pruneMatch = /^\/api\/seats\/([^/]+)\/dossier\/([^/]+)$/.exec(path);
+      if (method === "DELETE" && pruneMatch) {
+        const zr = zoneFor(role, params);
+        if (zr.error) return json(zr.status, {error: zr.error});
+        return pruneDossier(decodeURIComponent(pruneMatch[1]), decodeURIComponent(pruneMatch[2]), zr.zone);
+      }
+      if (method === "POST" && path === "/api/decisions/ask") {
+        let body;
+        try { body = JSON.parse(init.body || "{}"); } catch { return json(400, {error: "invalid JSON body"}); }
+        return askDecision(body);
+      }
+      if (method !== "POST" || path !== "/api/decisions/resolve") return json(404, {error: "unknown API endpoint"});
       let body;
       try { body = JSON.parse(init.body || "{}"); } catch { return json(400, {error: "invalid JSON body"}); }
       if (!String(body.snapshot_token || "").trim()) return json(400, {error: "snapshot_token is required to prevent TOCTOU queue shifts"});
@@ -239,7 +467,10 @@
       if (role !== "manager") return json(403, {error: "secure hub requires secure manager privilege"});
       return json(200, {zone: "secure", artifacts: state.artifacts});
     }
-    if (path === "/api/open/hub") return json(200, {zone: "open", artifacts: byZone(state.artifacts, "open", "origin_zone")});
+    if (path === "/api/open/hub") {
+      const openArts = byZone(state.artifacts, "open", "origin_zone").map(({declassified_from_uri, ...rest}) => rest);
+      return json(200, {zone: "open", artifacts: openArts});
+    }
     const zr = zoneFor(role, params);
     if (zr.error) return json(zr.status, {error: zr.error});
     const z = zr.zone;
@@ -249,12 +480,40 @@
         if (role !== "manager") return json(403, {error: "manager decision inbox requires secure manager privilege"});
         if (z !== "secure") return json(403, {error: "manager decision inbox requires secure zone"});
         const items = pending();
-        return json(200, {snapshot_token: snapshot(items), items});
+        const assignees = {}, inquiries = {};
+        for (const it of items) {
+          assignees[it.decision_id] = assigneesForDecision(it);
+          if (state.inquiries[it.decision_id]) inquiries[it.decision_id] = state.inquiries[it.decision_id];
+        }
+        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries});
       }
-      case "/api/cases": return json(200, {zone: z, cases: casesFor(z)});
-      case "/api/seats": return json(200, {zone: z, seats: byZone(state.seats, z)});
-      case "/api/releases": return json(200, {zone: z, releases: state.releases.filter(r => z === "secure" || r.release.zone === "open")});
-      case "/api/agents": return json(200, {zone: z, agents: byZone(state.agents, z)});
+      case "/api/cases": return json(200, {zone: z, cases: casesFor(z), squad_matrix: squadMatrixFor(z)});
+      case "/api/seats": {
+        const visibleSeats = byZone(state.seats, z);
+        const dossiers = {};
+        for (const s of visibleSeats) {
+          if (state.dossiers[s.seat_id]) dossiers[s.seat_id] = state.dossiers[s.seat_id];
+        }
+        return json(200, {zone: z, seats: visibleSeats, dossiers});
+      }
+      case "/api/releases": {
+        const rels = state.releases.filter(r => z === "secure" || r.release.zone === "open");
+        const cList = visibleCases(z).map(c => ({case_id: c.case_id, goal: c.goal, state: c.state, zone: c.zone, gates_passed: c.gates_passed, gates_total: c.gates_total}));
+        const cIds = new Set(cList.map(c => c.case_id));
+        const rIds = new Set(rels.map(r => r.release.release_id));
+        const iss = byZone(state.issues, z).map(i => ({
+          ...i,
+          active_case_id: z === "secure" || cIds.has(i.active_case_id) ? i.active_case_id : "",
+          target_release_id: z === "secure" || rIds.has(i.target_release_id) ? i.target_release_id : ""
+        }));
+        const issIds = new Set(iss.map(i => i.issue_id));
+        const fbs = byZone(state.feedbacks, z, "origin_zone").map(f => ({
+          ...f,
+          linked_issue_id: z === "secure" || issIds.has(f.linked_issue_id) ? f.linked_issue_id : ""
+        }));
+        return json(200, {zone: z, releases: rels, issues: iss, feedbacks: fbs, cases: cList});
+      }
+      case "/api/agents": return json(200, {zone: z, agents: byZone(state.agents, z), squad_matrix: squadMatrixFor(z)});
       case "/api/events": return events(z, init.signal);
       default: return json(404, {error: "unknown API endpoint"});
     }

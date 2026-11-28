@@ -60,6 +60,10 @@ async function run() {
     const observer=await login(tokens.secure_token);
     await observer.getByText('반출 거절',{exact:true}).waitFor();
     await manager.locator('pre').getByText('공개 요약',{exact:true}).waitFor();
+    // Ask a pre-decision question to the responsible Seat BEFORE approving!
+    await manager.locator('.inquiry-input').fill('원가율이나 내부 경로가 남았나요?');
+    await manager.locator('.inquiry-send').click();
+    await manager.locator('.inquiry-turn .inquiry-a').first().waitFor();
     await manager.getByText('(권장) 공개본 허브 게시 승인',{exact:true}).click();
     // A file in place of the destination directory interrupts the first Hub write.
     const openRoot=join(state,'hub','open');
@@ -75,9 +79,14 @@ async function run() {
     await manager.locator('#apply').click();
     await observer.getByText('대기 중인 결정이 없습니다.').waitFor();
     await manager.locator('nav [href="/cases"]').click();
-    await manager.locator('svg.hill-chart circle.hill-pin').first().waitFor();
+    await manager.locator('svg.hill-chart.fleet-hill circle.hill-pin').first().waitFor();
+    await manager.locator('.squad-matrix table.matrix-table').waitFor();
+    assert.equal(await manager.locator('.case-board .lane').count(), 4);
+    const casesText = await manager.locator('#nerv-view').innerText();
+    assert(!casesText.includes('오르막') && !casesText.includes('내리막'), 'metaphor jargon leaked into cases view');
     await manager.getByText('상세 보기',{exact:true}).click();
     await manager.getByText('증거 확보',{exact:true}).waitFor();
+    await manager.locator('svg.flow-svg.stage-graph .flow-node').first().waitFor();
     assert.match(manager.url(),/\/cases\/CASE-UI$/);
 
     // Verify M3 tokens, shape scale (zero off-scale 5px/7px/14px radii), and dark mode support!
@@ -120,6 +129,8 @@ async function run() {
     assert.equal(await manager.locator('nav a').count(),0);
     releaseMenu();
     await manager.locator('nav [href="/hub"]').click();
+    await manager.locator('svg.flow-svg.lineage-graph .flow-node').first().waitFor();
+    assert.equal(await manager.locator('.hub-board .lane').count(), 3);
     await manager.getByText(hash('공개 요약'),{exact:true}).waitFor();
     await manager.locator('details.doc-reader summary').click();
     await manager.locator('details.doc-reader pre').getByText('공개 요약',{exact:true}).waitFor();

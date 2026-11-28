@@ -18,6 +18,8 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/web"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -148,6 +150,20 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 		t.Fatalf("expected 409 Conflict on stale snapshot_token, got %d", staleRec.Code)
 	}
 
+	// Pre-decision inquiry: OpenToken is forbidden (403), Manager succeeds (200) AND preserves snapshot_token!
+	openAskRec := httptest.NewRecorder()
+	srv.ServeHTTP(openAskRec, newLoopbackReq(http.MethodPost, "/api/decisions/ask",
+		`{"case_id":"CASE-90","decision_id":"dec_90","question":"원가율이 포함됐나요?"}`, srv.OpenToken()))
+	if openAskRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden when OpenToken posts to /api/decisions/ask, got %d", openAskRec.Code)
+	}
+	askRec := httptest.NewRecorder()
+	srv.ServeHTTP(askRec, newLoopbackReq(http.MethodPost, "/api/decisions/ask",
+		`{"case_id":"CASE-90","decision_id":"dec_90","target_seat":"orders-api","question":"원가율이 포함됐나요?"}`, srv.Token()))
+	if askRec.Code != http.StatusOK || !strings.Contains(askRec.Body.String(), "원가율이 포함됐나요?") {
+		t.Fatalf("expected 200 OK from /api/decisions/ask, got %d: %s", askRec.Code, askRec.Body.String())
+	}
+
 	// A second manager tab is already subscribed when the decision is resolved.
 	live := httptest.NewServer(srv)
 	defer live.Close()
@@ -219,5 +235,159 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 	srv.ServeHTTP(apiMissRec, apiMissReq)
 	if apiMissRec.Code != http.StatusNotFound || !strings.Contains(apiMissRec.Header().Get("Content-Type"), "application/json") {
 		t.Fatalf("expected /api/* miss to return 404 JSON, never HTML fallback: code=%d hdr=%v", apiMissRec.Code, apiMissRec.Header())
+	}
+}
+
+func TestWebBFFGraphAndKanbanPayloadsRespectZoneIsolation(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New())
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "orders-api", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: "local", Delegate: "codex", AllowedNamespaces: []string{"services/orders/**"},
+	}, zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "saas-researcher", ArchetypeID: archetype.MarketResearcher, Zone: zone.Open,
+		EndpointProfile: "pub", Delegate: "agy", AllowedNamespaces: []string{"market/**"},
+	}, zone.EndpointProfile{Name: "pub", Zone: zone.Open}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.Artifacts().Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "specs/internal-spec", OriginZone: zone.Secure, Title: "Internal Spec",
+		SHA256: "9d3b319476557b164750a707e93274a48268f689d9ffa41433e9e573a2b85d9f", Content: "secret spec",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.OpenCase(ctx, "CASE-DAG", "주문 API 병목 및 요금표 갱신", zone.Secure, 45, 5.0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RequestDeclassification(ctx, "CASE-DAG", "dec_pub_1", "specs/internal-spec@v1", "외부 공개 요약본"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-DAG", "dec_pub_1", "approve_public"); err != nil {
+		t.Fatal(err)
+	}
+
+	p := pact.Pact{
+		SchemaVersion: 1, PactID: "pact_dag_1", Revision: 1, CaseID: "CASE-DAG", Zone: zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{Compatibility: "backward_compatible", Rollback: "instant_git_revert"},
+		Decisions: []pact.DecisionNode{{
+			DecisionID: "dec_pub_1", Kind: "declassify", RequiredOption: "approve_public", ZoneVisibility: zone.Open,
+		}},
+		Tasks: []pact.Task{
+			{
+				TaskID: "t1_orders", TaskClass: pact.TaskPatchSmall, Seat: "orders-api", Zone: zone.Secure,
+				Mode: pact.ModeCellExecute, Delegate: "codex", NonGoals: []string{"no schema break"},
+				Handoff:    pact.HandoffSpec{AnswerAs: "diff", SoThat: "latency drops"},
+				Budget:     pact.Budget{MaxMinutes: 15, MaxTokens: 8000, MaxRetries: 1},
+				VerifyCmds: []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "."}},
+			},
+			{
+				TaskID: "t2_market", TaskClass: pact.TaskResearch, Seat: "saas-researcher", Zone: zone.Open,
+				Mode: pact.ModeConsultExtractOnly, Delegate: "agy", DependsOn: []string{"decision:dec_pub_1"},
+				NonGoals:   []string{"no code edit"},
+				Handoff:    pact.HandoffSpec{AnswerAs: "json", SoThat: "compare pricing"},
+				Budget:     pact.Budget{MaxMinutes: 10, MaxTokens: 4000, MaxRetries: 1},
+				VerifyCmds: []pact.VerifyCmd{{RunnerID: "nerv-check-json-schema", Cwd: "."}},
+			},
+		},
+	}
+	if err := svc.RequestPactRatification(ctx, p, "dec_ratify_dag"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Delivery pipeline: Feedback -> Issue -> Case -> Release
+	if err := svc.RecordFeedback(ctx, delivery.Feedback{
+		FeedbackID: "FB-SEC-1", Channel: delivery.ChannelCanarySLO, OriginZone: zone.Secure,
+		Reporter: "sre", Summary: "내부 주문 p99 경보", LinkedIssueID: "ISS-SEC-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecordFeedback(ctx, delivery.Feedback{
+		FeedbackID: "FB-OPEN-1", Channel: delivery.ChannelCustomerPortal, OriginZone: zone.Open,
+		Reporter: "user1", Summary: "요금제 비교표 요청", LinkedIssueID: "ISS-OPEN-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.OpenIssue(ctx, delivery.Issue{
+		IssueID: "ISS-SEC-1", Title: "주문 지연", Kind: "perf", Severity: delivery.SeverityHigh,
+		Zone: zone.Secure, FeedbackIDs: []string{"FB-SEC-1"}, ActiveCaseID: "CASE-DAG", TargetReleaseID: "REL-SEC-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.OpenIssue(ctx, delivery.Issue{
+		IssueID: "ISS-OPEN-1", Title: "공개 요금표 갱신", Kind: "feature", Severity: delivery.SeverityLow,
+		Zone: zone.Open, FeedbackIDs: []string{"FB-OPEN-1"}, ActiveCaseID: "CASE-DAG", TargetReleaseID: "REL-SEC-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID: "REL-SEC-1", Version: "v2.0.0", Title: "사내 출시", Zone: zone.Secure,
+		ReleaseDate: "2026-12-10", IncludedCases: []string{"CASE-DAG"}, IncludedIssue: []string{"ISS-SEC-1"},
+		TestSchedule: []delivery.TestMilestone{{MilestoneID: "m1", Title: "통합 검증", OwnerSeat: "orders-api", PlannedDate: "2026-12-09", Status: delivery.MilestonePending}},
+		Deployment:   delivery.DeploymentPlan{Environment: delivery.EnvStaging, Strategy: delivery.StrategyCanary, RollbackRef: "v1.9.0"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := web.NewServer(svc, st, web.Config{
+		SessionToken: "tok-sec-graph",
+		OpenToken:    "tok-open-graph",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := func(target, tok string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18180"+target, nil)
+		r.Header.Set("X-Nerv-Token", tok)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, r)
+		return rec
+	}
+
+	// 1. /api/cases and /api/agents return reconstructed DAGNodes and squad_matrix in secure view,
+	// while open view NEVER leaks secure seats, secure cases, or secure tasks!
+	secCases := req("/api/cases?zone=secure", srv.Token())
+	if secCases.Code != http.StatusOK || !strings.Contains(secCases.Body.String(), `"id":"decision:dec_pub_1"`) || !strings.Contains(secCases.Body.String(), `"id":"t1_orders"`) || !strings.Contains(secCases.Body.String(), `"squad_matrix"`) {
+		t.Fatalf("expected dag_nodes and squad_matrix in secure /api/cases, got %d: %s", secCases.Code, secCases.Body.String())
+	}
+	openAgents := req("/api/agents?zone=open", srv.OpenToken())
+	if openAgents.Code != http.StatusOK || strings.Contains(openAgents.Body.String(), "orders-api") || strings.Contains(openAgents.Body.String(), "CASE-DAG") || strings.Contains(openAgents.Body.String(), "t1_orders") {
+		t.Fatalf("/api/agents?zone=open leaked secure seat/case/task in squad_matrix: %s", openAgents.Body.String())
+	}
+	if !strings.Contains(openAgents.Body.String(), "saas-researcher") {
+		t.Fatalf("expected open seat saas-researcher in /api/agents?zone=open squad_matrix: %s", openAgents.Body.String())
+	}
+
+	// 2. /api/secure/hub includes declassified_from_uri while /api/open/hub NEVER leaks internal-spec@v1!
+	secHub := req("/api/secure/hub", srv.Token())
+	if !strings.Contains(secHub.Body.String(), `"declassified_from_uri":"specs/internal-spec@v1"`) {
+		t.Fatalf("expected declassified_from_uri in /api/secure/hub, got: %s", secHub.Body.String())
+	}
+	openHub := req("/api/open/hub", srv.OpenToken())
+	if strings.Contains(openHub.Body.String(), "declassified_from_uri") || strings.Contains(openHub.Body.String(), `"specs/internal-spec@v1"`) {
+		t.Fatalf("/api/open/hub leaked secure source URI: %s", openHub.Body.String())
+	}
+
+	// 3. /api/releases returns traceability graph entities in secure view and strips all secure refs in open view!
+	secRels := req("/api/releases?zone=secure", srv.Token())
+	if !strings.Contains(secRels.Body.String(), "FB-SEC-1") || !strings.Contains(secRels.Body.String(), "ISS-SEC-1") || !strings.Contains(secRels.Body.String(), "REL-SEC-1") {
+		t.Fatalf("expected full traceability graph payload in secure /api/releases: %s", secRels.Body.String())
+	}
+	openRels := req("/api/releases?zone=open", srv.OpenToken())
+	for _, secret := range []string{"FB-SEC-1", "ISS-SEC-1", "REL-SEC-1", "CASE-DAG", "주문 지연"} {
+		if strings.Contains(openRels.Body.String(), secret) {
+			t.Fatalf("/api/releases?zone=open leaked secure entity %q: %s", secret, openRels.Body.String())
+		}
+	}
+	if !strings.Contains(openRels.Body.String(), "FB-OPEN-1") || !strings.Contains(openRels.Body.String(), "ISS-OPEN-1") {
+		t.Fatalf("expected open feedback/issue in /api/releases?zone=open: %s", openRels.Body.String())
 	}
 }
