@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.cases;
 
+import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 
 import com.google.gwt.core.client.EntryPoint;
@@ -90,7 +91,7 @@ public class Cases implements EntryPoint {
             externalLinks(c, values(row, "external_links"));
             stageStepper(c, state);
             populateCaseMetrics(c, row);
-            action(c, Labels.t("cases.s010", "상세 보기"), () -> Host.go("/cases/" + URL.encodePathSegment(id)), false);
+            actionWithIcon(c, Labels.t("cases.s010", "상세 보기"), () -> Host.go("/cases/" + URL.encodePathSegment(id)), false, Icons.ARROW_RIGHT, true);
         }
         finishKanban(lanes);
     }
@@ -102,8 +103,10 @@ public class Cases implements EntryPoint {
         HTMLElement crumb = add(root(), "nav", "");
         crumb.className = "depth-crumb";
         crumb.setAttribute("aria-label", Labels.t("cases.s011", "계층 경로"));
-        HTMLElement backBtn = add(crumb, "md-text-button", Labels.t("cases.s012", "← 전체 케이스 상황판"));
+        String rawBack = Labels.t("cases.s012", "← 전체 케이스 상황판");
+        HTMLElement backBtn = add(crumb, "md-text-button", rawBack.startsWith("← ") ? rawBack.substring(2) : rawBack);
         backBtn.className = "crumb-back";
+        Icons.slot(backBtn, "icon", Icons.ARROW_LEFT);
         backBtn.addEventListener("click", evt -> Host.go("/cases"));
         add(crumb, "span", "›").className = "crumb-sep";
         add(crumb, "strong", id + Labels.t("cases.s013", " 상세 실행 계층")).className = "crumb-current";
@@ -125,7 +128,7 @@ public class Cases implements EntryPoint {
         for (JSONValue item : values(row, "decisions")) {
             field(c, Labels.t("cases.s021", "관련 결정"), str(item.isObject(), "headline"));
         }
-        action(c, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false);
+        actionWithIcon(c, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
 
         List<JSONValue> dagRaw = values(row, "dag_nodes");
         if (!dagRaw.isEmpty()) {

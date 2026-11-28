@@ -64,7 +64,9 @@ async function run() {
     const observer=await login(tokens.secure_token);
     await observer.getByText('반출 거절',{exact:true}).waitFor();
     await manager.locator('pre').getByText('공개 요약',{exact:true}).waitFor();
-    await manager.locator('a.ext-link[href="https://github.com/acme/orders-service/issues/42"]').first().waitFor();
+    await manager.locator('md-assist-chip.ext-link[href="https://github.com/acme/orders-service/issues/42"]').first().waitFor();
+    await manager.locator('md-suggestion-chip.preset-chip').first().waitFor();
+    assert.equal(await manager.locator('#confirm').getAttribute('type'), 'alert', 'confirm dialog must declare M3 alertdialog type');
     const favResp = await manager.request.get(url + '/favicon.svg');
     assert.equal(favResp.status(), 200, 'favicon.svg must be served');
     assert((favResp.headers()['content-type'] || '').includes('svg'), 'favicon must serve image/svg+xml');
@@ -75,6 +77,7 @@ async function run() {
     await manager.locator('details.inquiry-collapse summary').click();
     await manager.getByText('코디네이터 요약 · 대의원 미호출',{exact:true}).waitFor();
     await manager.locator('.inquiry-turn .inquiry-a').first().waitFor();
+    assert.equal(await manager.locator('#snackbar').evaluate(el => el.open), true, 'snackbar must open upon recording inquiry answer');
     const inboxText = await manager.locator('#nerv-view').innerText();
     assert(!inboxText.includes('원본 SHA-256') && !inboxText.includes('검토 해시') && !inboxText.includes('담당석'), 'raw SHA-256 labels or deprecated 담당석 must not appear on inbox cards');
     const isSingleColInbox = await manager.evaluate(() => {
@@ -185,7 +188,7 @@ async function run() {
         if (['5px', '7px', '14px', '2px', '3px', '6px'].includes(br)) badRadii.push(el.tagName + ':' + br);
       }
       const doubleStyledHosts = [];
-      for (const el of document.querySelectorAll('md-outlined-card, md-assist-chip, md-filled-button, md-outlined-button, md-text-button, md-icon-button')) {
+      for (const el of document.querySelectorAll('md-outlined-card, md-filled-card, md-assist-chip, md-suggestion-chip, md-filter-chip, md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button, md-icon-button, md-list, md-divider')) {
         const cs = getComputedStyle(el);
         if (parseFloat(cs.borderTopWidth) > 0 || cs.backgroundColor !== 'rgba(0, 0, 0, 0)') {
           doubleStyledHosts.push(el.tagName + '.' + el.className + ':' + cs.borderTopWidth + '/' + cs.backgroundColor);
@@ -193,6 +196,14 @@ async function run() {
       }
       const activeNav = document.querySelector('nav md-list-item[data-aria-current="page"], nav md-list-item[aria-current="page"]');
       const activeNavBg = activeNav ? getComputedStyle(activeNav).backgroundColor : 'rgba(0, 0, 0, 0)';
+      const zeroPadButtons = [];
+      for (const btn of document.querySelectorAll('md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button')) {
+        const cs = getComputedStyle(btn), r = btn.getBoundingClientRect();
+        if (r.width > 0 && (parseFloat(cs.paddingLeft) < 7 || parseFloat(cs.paddingRight) < 7)) {
+          zeroPadButtons.push(btn.tagName + '#' + btn.id + ':' + cs.paddingLeft + '/' + cs.paddingRight);
+        }
+      }
+      const faIconCount = document.querySelectorAll('svg.fa-icon').length;
       let badgeOverlap = false;
       for (const item of document.querySelectorAll('nav md-list-item')) {
         const head = item.querySelector('[slot="headline"]'), badge = item.querySelector('md-badge');
@@ -206,6 +217,8 @@ async function run() {
         typescaleBodyFont: rootStyle.getPropertyValue('--md-sys-typescale-body-medium-font').trim(),
         badRadii,
         doubleStyledHosts,
+        zeroPadButtons,
+        faIconCount,
         activeNavBg,
         badgeOverlap
       };
@@ -214,12 +227,14 @@ async function run() {
     assert(m3Audit.typescaleBodyFont !== '', 'missing M3 typescale font role');
     assert.deepEqual(m3Audit.badRadii, []);
     assert.deepEqual(m3Audit.doubleStyledHosts, [], 'sayaya-ui hosts must not carry duplicate border/background outside shadow DOM');
+    assert.deepEqual(m3Audit.zeroPadButtons, [], 'md-*-button hosts must preserve M3 inline padding (never padding: 0)');
+    assert(m3Audit.faIconCount >= 8, 'Font Awesome Pro+ SVG icons must render across nav, toolbar, and cards');
     assert.notEqual(m3Audit.activeNavBg, 'rgba(0, 0, 0, 0)', 'active nav md-list-item must render highlighted container');
     assert.equal(m3Audit.badgeOverlap, false, 'nav md-badge must not overlap menu headline');
 
     // Verify seats-ui Role Dossier display & interactive Prune deletion!
-    await manager.locator('nav md-list-item[href="/seats"]').click();
-    await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor();
+    await manager.locator('nav md-list md-list-item[href="/seats"]').click();
+    await manager.locator('md-list.dossier-list md-list-item.dossier-item').getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor();
     await manager.getByText('원칙 삭제',{exact:true}).click();
     await manager.locator('#apply').click();
     await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor({state:'detached'});
@@ -244,6 +259,7 @@ async function run() {
       assert(gs.some(g=>g.vb<g.box-40),'hub lineage: need a graph narrower than its panel to test upscaling: '+JSON.stringify(gs));
       assert(gs.every(g=>g.w<=g.vb+1),'hub lineage: flow graph upscaled beyond its drawn size: '+JSON.stringify(gs)); }
     assert.equal(await manager.locator('.hub-board .lane').count(), 3);
+    assert.equal(await manager.locator('.hub-filters md-filter-chip').count(), 3, 'hub board must provide M3 filter chips');
     await manager.getByText('정본 내용 고정됨',{exact:true}).waitFor();
     assert(!(await manager.locator('#nerv-view').innerText()).includes(hash('공개 요약')), 'raw SHA-256 hex must not be displayed on hub cards');
     await manager.locator('details.doc-reader summary').click();
@@ -346,7 +362,7 @@ async function run() {
     let ts=await themeState();
     assert.deepEqual([ts.attr,ts.surface,ts.mode],[null,'#f4f6f9','light'],'OS light without saved choice: '+JSON.stringify(ts));
     assert.deepEqual(ts.low,[],'light theme contrast below 4.5:1');
-    assert.deepEqual(await themed.locator('#theme').evaluate(el=>[el.ariaLabel,el.title]),['다크 테마로 전환','다크 테마로 전환']);
+    assert.deepEqual(await themed.locator('#theme').evaluate(el=>[el.ariaLabel,el.title,document.getElementById('theme-tip')?.text]),['다크 테마로 전환','다크 테마로 전환','다크 테마로 전환']);
     await themed.locator('#workspace').getByRole('button',{name:'다크 테마로 전환'}).waitFor();
     await themed.locator('#theme').click();
     ts=await themeState();

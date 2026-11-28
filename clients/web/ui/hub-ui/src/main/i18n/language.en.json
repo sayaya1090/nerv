@@ -31,5 +31,8 @@
   "hub.s030": "Integrity",
   "hub.s031": "Canonical content pinned",
   "hub.s032": "Declassified from: ",
-  "hub.s033": "Read artifact body"
+  "hub.s033": "Read artifact body",
+  "hub.s034": "Artifact status filter",
+  "hub.s035": "Verified canonical · public",
+  "hub.s036": "No artifacts match the selected filters"
 }

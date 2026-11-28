@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.releases;
 
+import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 
 import com.google.gwt.core.client.EntryPoint;
@@ -309,11 +310,13 @@ public class Releases implements EntryPoint {
             }
             if (canManage) {
                 if (isReady && !"released".equals(state) && !"rolled_back".equals(state)) {
+                    divider(c);
                     HTMLElement controls = add(c, "footer", "");
-                    action(controls, Labels.t("releases.s042", "운영 배포 실행"), () -> Host.deployRelease(relId, relLabel), true);
+                    actionWithIcon(controls, Labels.t("releases.s042", "운영 배포 실행"), () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
                 } else if ("released".equals(state)) {
+                    divider(c);
                     HTMLElement controls = add(c, "footer", "");
-                    action(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false);
+                    actionWithIcon(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
                 }
             }
         }

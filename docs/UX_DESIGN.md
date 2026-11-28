@@ -159,10 +159,12 @@
 
 | 화면 요소 | 사용하는 `sayaya-ui` (Material Web) 컴포넌트 | 사용성 근거 |
 |---|---|---|
-| 좌측 내비게이션 메뉴 / 미결 건수 | `nav` 내 `md-list-item type="link"` + `md-badge` | 활성 메뉴 강조(`:is([aria-current="page"], [data-aria-current="page"])`) 및 미결 결정 건수 즉시 표시 |
-| 결정·케이스·산출물·릴리즈 카드 | `md-outlined-card` | 가로 스택 전체 폭 카드(결정 수신함)와 칸반 레인 카드의 일관된 표면 계층 유지 |
+| 좌측 내비게이션 목록 / 직무 보관함 목록 | `md-list` + `md-list-item` + `md-badge` + `md-divider` | 방향키(`ArrowUp`/`ArrowDown`) 탐색, 3중 활성 단서(인디케이터·채움 아이콘·굵은 라벨), 미결 배지 표시 |
+| 결정·케이스·산출물 주 카드 / 하위 카드 | `md-outlined-card` / `md-filled-card` | 상위 결정·케이스 카드와 하위 태스크·마일스톤 카드의 표면 계층 분리 |
 | 결정 카드 권장 선택지 (`[1]`) | `md-filled-button` | 화면 내 시선이 가장 먼저 닿는 최고 강조(High-emphasis) 단일 행동 |
-| 대안 선택지 · 보류 · 보조 동작 | `md-outlined-button` / `md-text-button` | 권장안과 경쟁하지 않는 중·저강조 행동 분리 |
-| 케이스 중단 / 운영 배포·롤백 확정 | `md-dialog` | 되돌리기 어려운 파괴적·운영 반영 동작에만 확인 모달 부여 |
-| 예산·토큰·쿼터 진행도 | `md-linear-progress` | 가짜 완료율 대신 잔여 예산·쿼터 소진율을 직관적으로 표현 |
-| 단계 파이프라인 케이스 칩 · 질의 프리셋 | `md-assist-chip` (`md-chip-set`) | 케이스 드릴다운 점프 및 결정 전 자주 묻는 질의 원클릭 입력 |
+| 대안 선택지 (`[2]`) · 질의 전송 | `md-filled-tonal-button` | 권장안과 경쟁하지 않으면서 외곽선 입력·칩과 명확히 구분되는 중강조(Medium-emphasis) |
+| 보조 동작 · 저강조 제어 (`결정 보류`, `원칙 삭제`) | `md-outlined-button` / `md-text-button` | 실수 클릭 위험을 낮춘 보조·저강조 배치 |
+| 확정 대화상자 · 하단 완료 알림 · 아이콘 툴팁 | `md-dialog[type="alert"]` · `md-snackbar` · `md-tooltip` | `alertdialog` 포커스 순환, 스크롤 위치 무관 완료 토스트, 키보드 포커스 툴팁 지원 |
+| 예산·토큰·200ms 지연 페이지 로딩 | `md-linear-progress` | 가짜 완료율 대신 잔여 예산 소진율과 무점프 상단 로딩 표시 |
+| 외부 링크 · 프롬프트 제안 · 산출물 상태 필터 | `md-assist-chip` · `md-suggestion-chip` · `md-filter-chip` (`md-chip-set`) | 교차 앱 링크 이동(`assist`), 추천 질문 입력(`suggestion`), 다중 상태 필터(`filter`)의 목적별 분리 |
+| 내비게이션 · 버튼 · 입력 · 프로바이더 아이콘 | Font Awesome Pro+ 7.3.1 SVG (`sharp-regular` / `sharp-solid` / `brands`) | 각진 관제실 조형과 어울리는 Sharp 기하 아이콘 및 GitHub·GitLab·Jira·Slack 브랜드 인라인 SVG(`currentColor`) |

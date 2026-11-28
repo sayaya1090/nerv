@@ -49,8 +49,8 @@ nerv/
     ├── VENDOR_LOCK.json         # 벤더 JS 번들 버전 및 SHA-256 체크섬 잠금 (arch_test.go 검증)
     ├── build.gradle.kts         # 모듈 컴파일·mergeI18n·assembleConsole 정의
     ├── nerv-bridge/             # [라이브러리] window 전역 브리지 계약 (WindowRenderBridge, Live, Labels 등)
-    ├── ui-components/           # [라이브러리] 공용 MD3 빌더(View), 단계 파이프라인, 스쿼드 격자, 외부 링크 칩
-    ├── shell-ui/                # [화면/셸] index.html, favicon.svg, console.css, console.js(단일 WebSocket · rxjs 허브 · 라우터)
+    ├── ui-components/           # [라이브러리] 공용 MD3 빌더(View), Font Awesome Pro+ SVG 아이콘(Icons), 파이프라인·격자·외부 링크 칩
+    ├── shell-ui/                # [화면/셸] index.html, favicon.svg, vendor/fontawesome/, console.css, console.js(단일 WebSocket · rxjs 허브 · 라우터)
     ├── inbox-ui/                # [화면] 결정 수신함 (가로 스택 카드, 근거 게이트, 담당자 질의, 외부 자료 링크)
     ├── cases-ui/                # [화면] 진행 단계 파이프라인 + 케이스 칸반 + 상세 DAG·관문·외부 이슈/PR 링크
     ├── hub-ui/                  # [화면] 공유 산출물 허브 파생·반출 계보 그래프 + 상태 칸반 + 문서 리더
@@ -214,19 +214,22 @@ flowchart LR
 |---|---|
 | 세션 토큰·질의 입력 | `md-outlined-text-field` |
 | 구역·언어·질의 대상 선택 | `md-outlined-select` + `md-select-option` |
-| 좌측 메뉴 항목 · 미결 건수 | `md-list-item type="link"` · `md-badge` |
-| 카드(결정·케이스·산출물 등) | `md-outlined-card` (`View.card`/`cardIn`) |
-| 파이프라인 케이스 칩 · 질의 프리셋 | `md-assist-chip` (`md-chip-set`) |
-| 버튼 · 진행률 · 확인 대화상자 | `md-filled/outlined/text-button` · `md-linear-progress` · `md-dialog` |
+| 좌측 내비게이션 목록 · 직무 보관함 목록 · 구획 분리 | `md-list` + `md-list-item` · `md-badge` · `md-divider` |
+| 주 카드 · 하위 태스크/마일스톤 카드 | `md-outlined-card` (`View.card`/`cardIn`) · `md-filled-card` (`View.subCardIn`) |
+| 외부 트래커 링크 · 파이프라인 이동 · 계보 점프 | `md-assist-chip` (`md-chip-set`, 외부 링크는 `href` + `target="_blank"`) |
+| 질의 프롬프트 제안 · 산출물 상태 필터 | `md-suggestion-chip` (`.preset-chip`) · `md-filter-chip` (`.hub-filters`) |
+| 버튼 위계 (주 · 대안/전송 · 보조 · 저강조) | `md-filled-button` · `md-filled-tonal-button` · `md-outlined-button` · `md-text-button` |
+| 대기 진행률 · 아이콘 툴팁 · 완료 알림 · 확정 모달 | `md-linear-progress` · `md-tooltip` · `md-snackbar` · `md-dialog[type="alert"]` |
+| 아이콘 시스템 (`slot="icon"` · `slot="leading-icon"` · `slot="start"`) | Font Awesome Pro+ 7.3.1 SVG (`vendor/fontawesome/{sharp-regular,sharp-solid,brands}/*.svg` · `ui-components` `Icons.java`) |
 
-표·SVG 흐름도·접이식 근거(`details`)처럼 sayaya-ui에 대응 컴포넌트가 없는 요소만 기본 HTML로 남깁니다. 폼 값은 `View.fieldValue`/`setFieldValue`로 읽고 씁니다.
+표·SVG 흐름도·접이식 근거(`details`)처럼 sayaya-ui에 대응 컴포넌트가 없는 요소만 기본 HTML로 남깁니다. 폼 값은 `View.fieldValue`/`setFieldValue`로 읽고 씁니다. 내비게이션 레일은 비활성 항목에 `sharp-regular`, 활성 항목(`[aria-current="page"]`)에 `sharp-solid` 채움 SVG를 짝지어 표시하며, 외부 트래커 링크 칩(`.ext-link`)은 프로바이더별 브랜드·전술 SVG(`github`, `gitlab`, `jira`, `slack`, `sentry`, `linear`, `alertmanager`)를 렌더링합니다.
 
 
 ### 3.6 다크/라이트 테마 — `handbook` color-theme 방식
 
 - **상태**: `<html color-theme="light|dark">`. 사용자가 고른 값은 `localStorage nerv.theme`에 저장하고, 저장된 값이 없으면 속성을 비워 CSS가 OS의 `prefers-color-scheme`를 따릅니다.
 - **팔레트**: 기본 NERV 관제실 레이어는 다크(검정·주황)입니다. 라이트 테마는 같은 각진 관제실 구조(해저드 줄무늬·주황 모서리 브래킷)를 유지하면서 차가운 슬레이트 바탕(`surface: #f4f6f9`), 순백색 카드 표면(`surface-container-low/lowest: #ffffff`, `surface-container: #eef2f6`, `outline-variant: #cbd5e1`), 고대비 전경(`on-surface: #111827`, `on-surface-variant: #475569`)과 선명한 시맨틱 강조색(주황 `#b84200`, 적 `#be123c`, 녹 `#116e3a`, 황 `#925000`)을 적용합니다. `console.css`의 라이트 테마 블록이 `:root[color-theme="light"]`와 `@media (prefers-color-scheme: light) { :root:not([color-theme]) }`에 동일 토큰을 부여합니다.
-- **컴포넌트 호스트 단일 윤곽선 불변식**: `md-outlined-card`, `md-assist-chip`, `md-*-button`, `nav md-list-item` 호스트 요소에는 자체 `background`·`border`·`outline`을 덧입히지 않고 반드시 `--md-*` 커스텀 프로퍼티로만 외형을 제어해 내부 Shadow DOM과 이중 테두리·이중 음영 박스가 생기지 않게 합니다. 또한 `@material/web`이 호스트 `aria-current`를 `data-aria-current`로 위임하므로 활성 메뉴 선택자는 `:is([aria-current="page"], [data-aria-current="page"])`로 매칭합니다.
+- **컴포넌트 호스트 단일 윤곽선 · 패딩 보존 불변식**: `md-outlined-card`, `md-filled-card`, `md-assist-chip`, `md-*-button`, `nav md-list-item` 호스트 요소에는 자체 `background`·`border`·`outline`을 덧입히지 않으며, 특히 `md-*-button` 호스트에 `padding: 0`을 선언하지 않고 `--md-*-button-leading-space` / `--md-*-button-trailing-space` 토큰으로만 여백을 조정합니다(`@material/web` 버튼은 `:host`의 `padding-inline`으로 내부 여백을 잡으므로 `padding: 0`을 주면 여백이 무너짐). 또한 `@material/web`이 호스트 `aria-current`를 `data-aria-current`로 위임하므로 활성 메뉴 선택자는 `:is([aria-current="page"], [data-aria-current="page"])`로 매칭합니다.
 - **대비**: 두 테마 모두 본문·보조 텍스트·강조색(주황·적·녹·황)·주 버튼 글자가 WCAG AA 4.5:1 이상이며, 브라우저 회귀(`console.cjs`)가 이를 실측해 확인합니다.
 - **전환 UI**: 로그인 화면과 툴바의 sayaya-ui `md-icon-button.theme-toggle`(해/달 SVG). 접근성 이름은 다음 모드 안내(`theme.switch_to_dark` / `theme.switch_to_light`, ko/en)이며 언어를 바꾸면 함께 갱신됩니다.
 - **범위 밖**: 데모 전용 상단 배너(`demo.css`)는 "가짜 데이터" 경고라 테마와 무관하게 어두운 띠로 둡니다.

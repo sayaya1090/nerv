@@ -28,6 +28,7 @@ var (
 	ErrTierForbidsExternalConnect = errors.New("external connectors are forbidden under airgapped deployment_tier")
 	ErrSecurePublicPushBlocked    = errors.New("secure connector push to public external host requires allow_outbound_push = true (and is forbidden under vpc-private)")
 	ErrWebhookReplayDetected      = errors.New("duplicate or stale webhook delivery rejected by replay guard")
+	ErrWebhookReplayStoreCorrupt  = errors.New("webhook replay store is unreadable or corrupted")
 )
 
 type outboundPolicyInspector interface {
@@ -138,6 +139,9 @@ func (s *Service) HandleExternalWebhook(ctx context.Context, name string, header
 	}
 	issues, prs, err := conn.VerifyAndParseWebhook(headers, body)
 	if err != nil {
+		return SyncSummary{}, err
+	}
+	if err := validateWebhookEventFreshness(body, time.Now()); err != nil {
 		return SyncSummary{}, err
 	}
 	if err := s.recordAndCheckWebhookReplay(conn.Name(), headers, body); err != nil {
@@ -588,12 +592,20 @@ func (s *Service) checkOutboundConnectorPolicy(conn port.ExternalConnector) erro
 	if conn.Zone() != zone.Secure {
 		return nil
 	}
+	// Fail-closed: a secure connector MUST expose a parseable http(s) EndpointOrigin.
 	insp, ok := conn.(outboundPolicyInspector)
 	if !ok {
-		return nil
+		return fmt.Errorf("%w: %s does not expose endpoint origin policy", ErrSecurePublicPushBlocked, conn.Name())
 	}
-	origin := insp.EndpointOrigin()
-	if origin == "" || origin == "(redacted)" || isPrivateOrInternalOrigin(origin) {
+	origin := strings.TrimSpace(insp.EndpointOrigin())
+	if origin == "" || origin == "(redacted)" {
+		return fmt.Errorf("%w: %s has invalid or unverified endpoint origin", ErrSecurePublicPushBlocked, conn.Name())
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+		return fmt.Errorf("%w: %s has malformed endpoint origin %q", ErrSecurePublicPushBlocked, conn.Name(), origin)
+	}
+	if isPrivateOrInternalOrigin(origin) {
 		return nil
 	}
 	if s.deploymentTier == "vpc-private" {
@@ -630,14 +642,72 @@ func webhookHeaderCI(headers map[string]string, name string) string {
 	return ""
 }
 
+// validateWebhookEventFreshness rejects stale (>24h old) or far-future (>15m) signed webhook events
+// whenever the provider payload carries an explicit event timestamp (`event_time`, `timestamp`, or
+// `issue`/`pull_request`/`object_attributes` `updated_at`), preventing delayed replay of captured events.
+func validateWebhookEventFreshness(body []byte, now time.Time) error {
+	if len(body) == 0 {
+		return nil
+	}
+	var probe struct {
+		EventTime int64  `json:"event_time"`
+		Timestamp string `json:"timestamp"`
+		Issue     struct {
+			UpdatedAt string `json:"updated_at"`
+		} `json:"issue"`
+		PullRequest struct {
+			UpdatedAt string `json:"updated_at"`
+		} `json:"pull_request"`
+		ObjectAttributes struct {
+			UpdatedAt string `json:"updated_at"`
+		} `json:"object_attributes"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return nil
+	}
+	const maxPast = 24 * time.Hour
+	const maxFuture = 15 * time.Minute
+	checkTime := func(evTime time.Time) error {
+		age := now.Sub(evTime)
+		if age > maxPast || age < -maxFuture {
+			return ErrWebhookReplayDetected
+		}
+		return nil
+	}
+	if probe.EventTime > 0 {
+		return checkTime(time.Unix(probe.EventTime, 0))
+	}
+	for _, cand := range []string{probe.Timestamp, probe.Issue.UpdatedAt, probe.PullRequest.UpdatedAt, probe.ObjectAttributes.UpdatedAt} {
+		raw := strings.TrimSpace(cand)
+		if raw == "" {
+			continue
+		}
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05 MST"} {
+			if parsed, err := time.Parse(layout, raw); err == nil {
+				return checkTime(parsed)
+			}
+		}
+	}
+	return nil
+}
+
+const (
+	webhookDeliveryIDRetentionSec = 365 * 24 * 3600 // 1-year retention for explicit delivery UUIDs
+	webhookSignatureRetentionSec  = 30 * 24 * 3600  // 30-day retention for signature+body digests
+	maxWebhookReplayStoreEntries  = 10000
+)
+
 func (s *Service) recordAndCheckWebhookReplay(connectorName string, headers map[string]string, body []byte) error {
 	nowUnix := time.Now().Unix()
-	const ttlSec = 24 * 3600
 
-	var keys []string
+	type replayKey struct {
+		key string
+		exp int64
+	}
+	var keys []replayKey
 	for _, hName := range []string{"X-GitHub-Delivery", "X-Gitlab-Event-UUID", "X-Nerv-Delivery"} {
 		if id := webhookHeaderCI(headers, hName); id != "" {
-			keys = append(keys, connectorName+":id:"+id)
+			keys = append(keys, replayKey{key: connectorName + ":id:" + id, exp: nowUnix + webhookDeliveryIDRetentionSec})
 		}
 	}
 	sigCombined := webhookHeaderCI(headers, "X-Slack-Signature") + "|" +
@@ -648,7 +718,7 @@ func (s *Service) recordAndCheckWebhookReplay(connectorName string, headers map[
 	h := sha256.New()
 	_, _ = h.Write([]byte(connectorName + "\x00" + sigCombined + "\x00"))
 	_, _ = h.Write(body)
-	keys = append(keys, connectorName+":sig:"+hex.EncodeToString(h.Sum(nil)))
+	keys = append(keys, replayKey{key: connectorName + ":sig:" + hex.EncodeToString(h.Sum(nil)), exp: nowUnix + webhookSignatureRetentionSec})
 
 	s.evidenceMu.Lock()
 	defer s.evidenceMu.Unlock()
@@ -662,13 +732,13 @@ func (s *Service) recordAndCheckWebhookReplay(connectorName string, headers map[
 				delete(s.memWebhookNonces, k)
 			}
 		}
-		for _, k := range keys {
-			if exp, seen := s.memWebhookNonces[k]; seen && exp >= nowUnix {
+		for _, rk := range keys {
+			if exp, seen := s.memWebhookNonces[rk.key]; seen && exp >= nowUnix {
 				return ErrWebhookReplayDetected
 			}
 		}
-		for _, k := range keys {
-			s.memWebhookNonces[k] = nowUnix + ttlSec
+		for _, rk := range keys {
+			s.memWebhookNonces[rk.key] = rk.exp
 		}
 		return nil
 	}
@@ -680,23 +750,31 @@ func (s *Service) recordAndCheckWebhookReplay(connectorName string, headers map[
 	target := filepath.Join(s.stateRoot, "webhook-deliveries.json")
 	return withExclusiveFileLock(lockPath, func() error {
 		active := make(map[string]int64)
-		if raw, rErr := os.ReadFile(target); rErr == nil && len(strings.TrimSpace(string(raw))) > 0 {
+		raw, rErr := os.ReadFile(target)
+		if rErr != nil && !errors.Is(rErr, os.ErrNotExist) {
+			return fmt.Errorf("%w: %v", ErrWebhookReplayStoreCorrupt, rErr)
+		}
+		if rErr == nil && len(strings.TrimSpace(string(raw))) > 0 {
 			var onDisk map[string]int64
-			if uErr := json.Unmarshal(raw, &onDisk); uErr == nil {
-				for k, exp := range onDisk {
-					if exp >= nowUnix {
-						active[k] = exp
-					}
+			if uErr := json.Unmarshal(raw, &onDisk); uErr != nil {
+				return fmt.Errorf("%w: %v", ErrWebhookReplayStoreCorrupt, uErr)
+			}
+			for k, exp := range onDisk {
+				if exp >= nowUnix {
+					active[k] = exp
 				}
 			}
 		}
-		for _, k := range keys {
-			if exp, seen := active[k]; seen && exp >= nowUnix {
+		for _, rk := range keys {
+			if exp, seen := active[rk.key]; seen && exp >= nowUnix {
 				return ErrWebhookReplayDetected
 			}
 		}
-		for _, k := range keys {
-			active[k] = nowUnix + ttlSec
+		for _, rk := range keys {
+			active[rk.key] = rk.exp
+		}
+		if len(active) > maxWebhookReplayStoreEntries {
+			evictOldestReplayEntries(active, maxWebhookReplayStoreEntries)
 		}
 		data, err := json.Marshal(active)
 		if err != nil {
@@ -708,6 +786,29 @@ func (s *Service) recordAndCheckWebhookReplay(connectorName string, headers map[
 		}
 		return os.Rename(tmp, target)
 	})
+}
+
+func evictOldestReplayEntries(active map[string]int64, limit int) {
+	type kv struct {
+		k   string
+		exp int64
+	}
+	all := make([]kv, 0, len(active))
+	for k, exp := range active {
+		all = append(all, kv{k: k, exp: exp})
+	}
+	slices.SortFunc(all, func(a, b kv) int {
+		if a.exp != b.exp {
+			if a.exp < b.exp {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.k, b.k)
+	})
+	for i := 0; i < len(all)-limit; i++ {
+		delete(active, all[i].k)
+	}
 }
 
 // ConnectorProviderOrigins returns sanitized `provider -> origin` mappings visible in readerZone

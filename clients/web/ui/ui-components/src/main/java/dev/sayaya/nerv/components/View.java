@@ -82,7 +82,7 @@ public class View {
     }
 
     public static HTMLElement subCardIn(Element parent, String id, String title, String status, String tone) {
-        HTMLElement c = add(parent, "div", "");
+        HTMLElement c = add(parent, "md-filled-card", "");
         c.className = "kcard subcard";
         HTMLElement line = add(c, "header", "");
         add(line, "code", id);
@@ -122,13 +122,19 @@ public class View {
     }
 
     public static HTMLElement kanbanLane(HTMLElement lanesContainer, String title, String tone) {
+        return kanbanLaneWithIcon(lanesContainer, title, tone, null);
+    }
+
+    public static HTMLElement kanbanLaneWithIcon(HTMLElement lanesContainer, String title, String tone, Icons.Icon icon) {
         HTMLElement lane = add(lanesContainer, "div", "");
         lane.className = "lane";
         if (tone != null && !tone.isEmpty()) lane.setAttribute("data-tone", tone);
         HTMLElement head = add(lane, "div", "");
         head.className = "lane-head";
-        HTMLElement name = add(head, "span", title);
+        HTMLElement name = add(head, "span", "");
         name.className = "lane-title";
+        if (icon != null) Icons.inline(name, icon);
+        add(name, "span", title);
         HTMLElement count = add(head, "b", "0");
         count.className = "lane-count";
         HTMLElement body = add(lane, "div", "");
@@ -231,9 +237,10 @@ public class View {
                 for (HillPin hp : list) {
                     boolean alert = "at_risk".equals(hp.state) || "blocked_on_decision".equals(hp.state);
                     HTMLElement chip = add(items, "md-assist-chip", "");
-                    chip.setAttribute("label", (alert ? "⚠ " : "") + hp.id + (hp.label.isEmpty() ? "" : " · " + hp.label));
+                    chip.setAttribute("label", hp.id + (hp.label.isEmpty() ? "" : " · " + hp.label));
                     chip.className = "pipeline-chip";
                     chip.setAttribute("data-case-id", hp.id);
+                    Icons.slot(chip, "icon", alert ? Icons.TRIANGLE_EXCLAMATION_SOLID : (i == 4 ? Icons.CIRCLE_CHECK : Icons.FOLDER_OPEN));
                     if (alert) chip.setAttribute("data-alert", "true");
                     if (hp.onClick != null) {
                         chip.addEventListener("click", evt -> hp.onClick.run());
@@ -280,14 +287,39 @@ public class View {
         }
     }
 
-    public static void action(Element parent, String label, Runnable handler, boolean primary) {
-        HTMLElement b = add(parent, primary ? "md-filled-button" : "md-outlined-button", label);
-        b.addEventListener("click", event -> handler.run());
+    public static HTMLElement action(Element parent, String label, Runnable handler, boolean primary) {
+        return actionWithIcon(parent, label, handler, primary, null, false);
     }
 
-    public static void textAction(Element parent, String label, Runnable handler) {
-        HTMLElement b = add(parent, "md-text-button", label);
+    public static HTMLElement actionWithIcon(Element parent, String label, Runnable handler, boolean primary, Icons.Icon icon, boolean trailing) {
+        HTMLElement b = add(parent, primary ? "md-filled-button" : "md-outlined-button", label);
+        if (trailing) b.setAttribute("trailing-icon", "");
+        if (icon != null) Icons.slot(b, "icon", icon);
         b.addEventListener("click", event -> handler.run());
+        return b;
+    }
+
+    public static HTMLElement tonalAction(Element parent, String label, Runnable handler) {
+        HTMLElement b = add(parent, "md-filled-tonal-button", label);
+        b.addEventListener("click", event -> handler.run());
+        return b;
+    }
+
+    public static HTMLElement textAction(Element parent, String label, Runnable handler) {
+        return textActionWithIcon(parent, label, handler, null);
+    }
+
+    public static HTMLElement textActionWithIcon(Element parent, String label, Runnable handler, Icons.Icon icon) {
+        HTMLElement b = add(parent, "md-text-button", label);
+        if (icon != null) Icons.slot(b, "icon", icon);
+        b.addEventListener("click", event -> handler.run());
+        return b;
+    }
+
+    public static HTMLElement divider(Element parent) {
+        HTMLElement d = add(parent, "md-divider", "");
+        d.className = "card-divider";
+        return d;
     }
 
     /** Value of a sayaya-ui form field (md-outlined-text-field / md-outlined-select). */
@@ -306,7 +338,7 @@ public class View {
         add(c, "h2", message);
     }
 
-    /** Renders zone-filtered external tracker / PR / incident links (`↗ GitHub #142`, `↗ PR #148`, `↗ Jira BILL-219`). */
+    /** Renders zone-filtered external tracker / PR / incident links using M3 `md-chip-set` + link `md-assist-chip`. */
     public static void externalLinks(Element parent, List<JSONValue> links) {
         if (links == null || links.isEmpty()) return;
         HTMLElement row = null;
@@ -320,23 +352,27 @@ public class View {
             if (label.isEmpty()) label = ref;
             if (label.isEmpty()) continue;
             if (row == null) {
-                row = add(parent, "div", "");
+                row = add(parent, "md-chip-set", "");
                 row.className = "ext-links";
             }
             boolean safeHttp = url.startsWith("https://") || url.startsWith("http://");
             if (safeHttp) {
-                HTMLElement a = add(row, "a", "↗ " + label);
-                a.className = "ext-link";
-                a.setAttribute("href", url);
-                a.setAttribute("target", "_blank");
-                a.setAttribute("rel", "noopener noreferrer");
-                if (!provider.isEmpty()) a.setAttribute("data-provider", provider);
-                if (!ref.isEmpty()) a.setAttribute("title", ref);
-                a.addEventListener("click", Event::stopPropagation);
+                HTMLElement chip = add(row, "md-assist-chip", "");
+                chip.className = "ext-link";
+                chip.setAttribute("label", label);
+                chip.setAttribute("href", url);
+                chip.setAttribute("target", "_blank");
+                if (!provider.isEmpty()) chip.setAttribute("data-provider", provider);
+                if (!ref.isEmpty()) chip.setAttribute("title", ref);
+                Icons.slot(chip, "icon", Icons.forProvider(provider));
+                chip.addEventListener("click", Event::stopPropagation);
             } else {
-                HTMLElement span = add(row, "span", label);
-                span.className = "ext-link ext-ref-only";
-                if (!provider.isEmpty()) span.setAttribute("data-provider", provider);
+                HTMLElement chip = add(row, "md-suggestion-chip", "");
+                chip.className = "ext-link ext-ref-only";
+                chip.setAttribute("label", label);
+                chip.setAttribute("disabled", "");
+                if (!provider.isEmpty()) chip.setAttribute("data-provider", provider);
+                Icons.slot(chip, "icon", Icons.forProvider(provider));
             }
         }
     }

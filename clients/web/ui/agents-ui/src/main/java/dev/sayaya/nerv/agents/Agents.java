@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.agents;
 
+import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 
 import com.google.gwt.core.client.EntryPoint;
@@ -30,10 +31,10 @@ public class Agents implements EntryPoint {
                     Labels.t("agents.s002", "총 ") + agents.size() + Labels.t("agents.s003", "개 런타임"),
                     "agent-board"
             );
-            HTMLElement laneHealthy = kanbanLane(lanes, Labels.t("agents.s004", "● 정상 가동"), "active");
-            HTMLElement laneIdle = kanbanLane(lanes, Labels.t("agents.s005", "· 유휴 대기"), "neutral");
-            HTMLElement laneWarn = kanbanLane(lanes, Labels.t("agents.s006", "⚠ 속도 제한 · 지연"), "warn");
-            HTMLElement laneDown = kanbanLane(lanes, Labels.t("agents.s007", "✕ 쿼터 소진 · 장애"), "error");
+            HTMLElement laneHealthy = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s004", "● 정상 가동")), "active", Icons.CIRCLE_CHECK_SOLID);
+            HTMLElement laneIdle = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s005", "· 유휴 대기")), "neutral", Icons.CLOCK);
+            HTMLElement laneWarn = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s006", "⚠ 속도 제한 · 지연")), "warn", Icons.TRIANGLE_EXCLAMATION_SOLID);
+            HTMLElement laneDown = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s007", "✕ 쿼터 소진 · 장애")), "error", Icons.BAN);
 
             for (JSONValue value : agents) {
                 JSONObject row = value.isObject();
@@ -65,5 +66,11 @@ public class Agents implements EntryPoint {
         } else {
             empty(detail.isEmpty() ? Labels.t("agents.s013", "보고된 런타임 상태가 없습니다.") : Labels.t("agents.s014", "이 구역에서 해당 항목을 찾을 수 없습니다."));
         }
+    }
+
+    private static String stripLeadGlyph(String s) {
+        if (s == null || s.length() < 2) return s == null ? "" : s;
+        char c0 = s.charAt(0);
+        return (c0 == '●' || c0 == '·' || c0 == '⚠' || c0 == '✕') && s.charAt(1) == ' ' ? s.substring(2) : s;
     }
 }

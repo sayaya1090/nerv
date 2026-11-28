@@ -992,6 +992,10 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			stateMu.Unlock()
 
 			protectedBefore := snapshotProtectedCellPaths(workCell.Path)
+			if !task.AllowProtectedPaths && hasProtectedSnapshotError(protectedBefore) {
+				_ = s.cells.Cleanup(runCtx, workCell)
+				return waveTaskOutcome{}, fmt.Errorf("%w: failed to snapshot protected cell paths before task %s", ErrProtectedPathTampered, task.TaskID)
+			}
 
 			runID := fmt.Sprintf("%s-%s-try%d", p.CaseID, task.TaskID, attempt)
 			var runOut port.RunOutput
@@ -2250,20 +2254,25 @@ func snapshotProtectedCellPaths(cellPath string) map[string]string {
 	if fi, err := os.Lstat(gitRoot); err == nil && !fi.IsDir() {
 		out[".git"] = hashProtectedSubtree(gitRoot, false)
 	} else if err != nil && !os.IsNotExist(err) {
-		out[".git"] = "error:before:" + err.Error()
+		out[".git"] = fmt.Sprintf("error:before:%v:%d", err, time.Now().UnixNano())
 	} else {
 		out[".git"] = "dir_or_absent"
 	}
 	// Also scan nested subdirectories for case-insensitive instruction/config files (e.g. `services/api/AGENTS.md`).
 	_ = filepath.WalkDir(cellPath, func(p string, d os.DirEntry, wErr error) error {
 		if p == cellPath {
+			if wErr != nil {
+				out["__cell_root__"] = fmt.Sprintf("error:root:%v:%d", wErr, time.Now().UnixNano())
+			}
 			return nil
 		}
 		if wErr != nil {
 			if !os.IsNotExist(wErr) {
+				key := "__walk_error__:" + p
 				if rel, rErr := filepath.Rel(cellPath, p); rErr == nil {
-					out[filepath.ToSlash(rel)] = "error:before:" + wErr.Error()
+					key = filepath.ToSlash(rel)
 				}
+				out[key] = fmt.Sprintf("error:walk:%v:%d", wErr, time.Now().UnixNano())
 			}
 			return nil
 		}
@@ -2292,6 +2301,15 @@ func snapshotProtectedCellPaths(cellPath string) map[string]string {
 		return nil
 	})
 	return out
+}
+
+func hasProtectedSnapshotError(snap map[string]string) bool {
+	for _, v := range snap {
+		if strings.HasPrefix(v, "error:") {
+			return true
+		}
+	}
+	return false
 }
 
 func diffProtectedCellPaths(cellPath string, before map[string]string) []string {

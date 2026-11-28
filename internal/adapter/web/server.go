@@ -997,7 +997,7 @@ func (s *Server) handleRollbackRelease(w http.ResponseWriter, r *http.Request) {
 	if reason == "" {
 		reason = "operator rollback via web console"
 	}
-	rel, err := s.svc.RollbackReleaseByActor(r.Context(), releaseID, reason, ledger.Actor{Kind: "manager", ID: "web"})
+	rel, err := s.svc.RollbackReleaseByActor(r.Context(), releaseID, reason, ledger.Actor{Kind: "manager", ID: s.webActorID(r)})
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
@@ -1127,6 +1127,9 @@ func writeConnectorError(w http.ResponseWriter, err error) {
 	case errors.Is(err, app.ErrWebhookReplayDetected):
 		status = http.StatusConflict
 		msg = "duplicate webhook delivery rejected"
+	case errors.Is(err, app.ErrWebhookReplayStoreCorrupt):
+		status = http.StatusInternalServerError
+		msg = "webhook replay protection store unavailable"
 	case errors.Is(err, app.ErrConnectorNotConfigured):
 		status = http.StatusNotFound
 		msg = "external connector is not configured"
@@ -1871,7 +1874,7 @@ func setAssetCacheHeaders(w http.ResponseWriter, urlPath string) {
 	}
 }
 
-func (s *Server) authenticate(r *http.Request) authPrivilege {
+func (s *Server) extractRequestCredential(r *http.Request) string {
 	cand := strings.TrimSpace(r.Header.Get("X-Nerv-Token"))
 	if cand == "" {
 		if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
@@ -1883,6 +1886,22 @@ func (s *Server) authenticate(r *http.Request) authPrivilege {
 			cand = strings.TrimSpace(c.Value)
 		}
 	}
+	return cand
+}
+
+// webActorID builds a non-secret audit actor identifier (`web:tok_<sha256[:8]>`) so ledger records
+// distinguish which session token performed a web mutation without exposing the raw token.
+func (s *Server) webActorID(r *http.Request) string {
+	cred := s.extractRequestCredential(r)
+	if cred == "" {
+		return "web"
+	}
+	sum := sha256.Sum256([]byte(cred))
+	return "web:tok_" + hex.EncodeToString(sum[:])[:8]
+}
+
+func (s *Server) authenticate(r *http.Request) authPrivilege {
+	cand := s.extractRequestCredential(r)
 	if cand == "" {
 		return privUnauthenticated
 	}

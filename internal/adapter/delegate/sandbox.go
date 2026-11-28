@@ -433,6 +433,11 @@ func buildLinuxBwrapCommand(
 		wrapped = append(wrapped, "--bind", realWork, realWork)
 		if !spec.AllowProtectedWrites && realWork != "" {
 			boundSet := make(map[string]bool)
+			// Note: in bubblewrap (`bwrap`), `--ro-bind /dev/null <dest>` inside a writable `--bind realWork realWork`
+			// calls `ensure_file` / `ensure_dir` (`creat`/`mkdir`) on the underlying git worktree directory, which would
+			// pollute the worktree with empty `AGENTS.md`/`.claude` inodes and trigger false tamper alerts. Therefore,
+			// kernel `--ro-bind` locks all existing protected files/dirs in place, while newly created protected paths
+			// are unconditionally caught and discarded before any commit/artifact extraction by `diffProtectedCellPaths`.
 			bindRO := func(cand string) {
 				if boundSet[cand] {
 					return

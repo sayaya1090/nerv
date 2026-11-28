@@ -8,8 +8,49 @@
   const modules = new Map();
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
-  let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", syncPulseTimer;
+  let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", syncPulseTimer, progressTimer;
   let connection, refreshTimer, pending, submitting = false, evidenceInvalidated, navInFlight = false;
+
+  // Font Awesome Pro+ 7.3.1 Sharp Regular (unselected) & Sharp Solid (selected) M3 destination pairs:
+  // [viewBox, regularPath, solidPath] so active nav items communicate state via indicator + filled icon + bold label.
+  const MENU_ICONS = {
+    inbox: [
+      "0 0 512 512",
+      "M48 336l0 96 416 0 0-96-83.2 0c-19.5 29.3-30.2 45.3-32 48l-185.7 0c-1.8-2.7-12.5-18.7-32-48L48 336zm415.6-48l-26-208-363.3 0-26 208 108.5 0c1.8 2.7 12.5 18.7 32 48l134.3 0c19.5-29.3 30.2-45.3 32-48l108.5 0zM0 288l32-256 448 0 32 256 0 192-512 0 0-192z",
+      "M447.5 288l-24-192-335 0-24 192 79.5 0 32 64 160 0 32-64 79.5 0zM0 288l32-256 448 0 32 256 0 192-512 0 0-192z"
+    ],
+    cases: [
+      "0 0 576 512",
+      "M256 32l64 48 192 0 0 80-48 0 0-32-160 0c-2.1-1.6-23.5-17.6-64-48L80 80 80 299.8 109.7 208 576 208c-2.6 8-28.5 88-77.7 240L32 448 32 32 256 32zm32 368l175.4 0 46.6-144-365.4 0-46.6 144 190 0z",
+      "M32 292.2l0-260.2 224 0 64 48 192 0 0 80-437.2 0C71.2 171.2 56.9 215.2 32 292.2zM498.3 448L32 448 109.7 208 576 208 498.3 448z"
+    ],
+    hub: [
+      "0 0 512 512",
+      "M464 80l0 64-416 0 0-64 416 0zM0 192l32 0 0 288 448 0 0-288 32 0 0-160-512 0 0 160zm80 0l352 0 0 240-352 0 0-240zm104 48l-24 0 0 48 192 0 0-48-168 0z",
+      "M0 32l512 0 0 96-512 0 0-96zM32 176l448 0 0 304-448 0 0-304zm152 64l-24 0 0 48 192 0 0-48-168 0z"
+    ],
+    seats: [
+      "0 0 640 512",
+      "M384 128a64 64 0 1 0 -128 0 64 64 0 1 0 128 0zm-176 0a112 112 0 1 1 224 0 112 112 0 1 1 -224 0zm252.8 76c5.9 2.6 12.4 4 19.2 4 26.5 0 48-21.5 48-48s-21.5-48-48-48l-.8 0c-1.6-16.6-5.8-32.4-12.1-47.1 4.2-.6 8.6-.9 12.9-.9 53 0 96 43 96 96s-43 96-96 96c-17.7 0-34.3-4.8-48.6-13.2 11.7-11.3 21.6-24.4 29.4-38.8zM208.6 242.8c-14.2 8.4-30.8 13.2-48.6 13.2-53 0-96-43-96-96s43-96 96-96c4.4 0 8.7 .3 12.9 .9-6.3 14.7-10.5 30.6-12.1 47.1l-.8 0c-26.5 0-48 21.5-48 48s21.5 48 48 48c6.8 0 13.3-1.4 19.2-4 7.8 14.4 17.7 27.5 29.4 38.8zM432 288l69.8 192-51.1 0-52.4-144-156.8 0-52.4 144-51.1 0 69.8-192 224 0zM151.2 304l-17.3 48-36.3 0-46.5 128-51.1 0 64-176 87.2 0zm354.8 48l-17.3-48 87.2 0 64 176-51.1 0-46.5-128-36.3 0z",
+      "M320 16a104 104 0 1 1 0 208 104 104 0 1 1 0-208zM96 88a72 72 0 1 1 0 144 72 72 0 1 1 0-144zm14.7 392l-110.7 0 48-192 107 0-41.8 181.2-2.5 10.8zm418.5 0l-2.5-10.8-41.8-181.2 107 0 48 192-110.7 0zM472 160a72 72 0 1 1 144 0 72 72 0 1 1 -144 0zM208 272l224 0 48 208-320 0 48-208z"
+    ],
+    releases: [
+      "0 0 576 512",
+      "M508.4 35.6l3.1 15.7c9 45 14.7 114-19.7 180.7-20.7 40-54.8 77.3-107.8 107.7L384 448c-85.3 51.2-138.7 83.2-160 96l0-158.1-1-1-64-64-1-1-158.1 0c12.8-21.3 44.8-74.7 96-160l108.3 0C234.7 106.9 272 72.8 312 52.2 378.7 17.7 447.7 23.5 492.7 32.5l15.7 3.1zM336 363.1c-19.4 8-40.7 15.2-64 21.6l0 74.5 64-38.4 0-57.8zM159.3 272c6.4-23.3 13.6-44.6 21.6-64l-57.8 0-38.4 64 74.5 0zm43.2 24.5l45 45c119.9-30.2 176-81.7 201.7-131.5 23.7-45.9 23.8-94.6 18.1-133.2-38.6-5.8-87.3-5.6-133.2 18.1-49.9 25.7-101.3 81.9-131.5 201.7zM368 136a40 40 0 1 1 0 80 40 40 0 1 1 0-80z",
+      "M0 320l160 0 64 64 0 160 160-96 0-122.1c141.4-83.5 135.5-212 120.6-286.5-74.5-14.9-203-20.8-286.5 120.6L96 160 0 320zM384 112a48 48 0 1 1 0 96 48 48 0 1 1 0-96z"
+    ],
+    agents: [
+      "0 0 448 512",
+      "M48 80l0 96 352 0 0-96-352 0zM0 32l448 0 0 192-448 0 0-192zm264 72a24 24 0 1 1 0 48 24 24 0 1 1 0-48zm56 24a24 24 0 1 1 48 0 24 24 0 1 1 -48 0zM48 336l0 96 352 0 0-96-352 0zM0 288l448 0 0 192-448 0 0-192zm240 96a24 24 0 1 1 48 0 24 24 0 1 1 -48 0zm104-24a24 24 0 1 1 0 48 24 24 0 1 1 0-48z",
+      "M448 32l-448 0 0 192 448 0 0-192zM280 104a24 24 0 1 1 0 48 24 24 0 1 1 0-48zm56 24a24 24 0 1 1 48 0 24 24 0 1 1 -48 0zM448 288l-448 0 0 192 448 0 0-192zM280 360a24 24 0 1 1 0 48 24 24 0 1 1 0-48zm56 24a24 24 0 1 1 48 0 24 24 0 1 1 -48 0z"
+    ]
+  };
+  const CONFIRM_ICONS = {
+    decision: ["0 0 512 512", "M267.6 4.5l207.5 80.5 19.2 7.4 1.2 20.5c2.9 50-4.9 126.3-37.3 200.9-32.7 75.2-91.1 150-189.4 192.6l-12.7 5.5-12.7-5.5C144.9 463.9 86.6 389.2 53.9 313.9 21.5 239.3 13.7 162.9 16.6 113L17.8 92.5 37 85 244.5 4.5 256 0 267.6 4.5zm45.8 165.3L227.8 287.6c-19.3-20-33.7-34.9-43.2-44.7l-34.5 33.3c6.2 6.4 27.2 28.1 63.1 65.2l19.8 20.6 16.8-23.1 102.4-140.8 14.1-19.4-38.8-28.2-14.1 19.4z"],
+    prune: ["0 0 448 512", "M304-16l-160 0-24 64-120 0 0 48 448 0 0-48-120 0-24-64zM32 144l0 368 384 0 0-368-48 0 0 320-288 0 0-320-48 0zm160 72l0-24-48 0 0 224 48 0 0-200zm112 0l0-24-48 0 0 224 48 0 0-200z"],
+    deploy: ["0 0 576 512", "M0 320l160 0 64 64 0 160 160-96 0-122.1c141.4-83.5 135.5-212 120.6-286.5-74.5-14.9-203-20.8-286.5 120.6L96 160 0 320zM384 112a48 48 0 1 1 0 96 48 48 0 1 1 0-96z"],
+    rollback: ["0 0 512 512", "M0-24l0 208 208 0-86.6-86.6c81.7-69.5 204.5-65.7 281.7 11.5 40.6 40.6 60.9 93.8 60.9 147.1 0 114.9-93.1 208-208 208-83.1 0-154.9-48.7-188.2-119.3L24.4 365.2C65.3 451.9 153.6 512 256 512 397.4 512 512 397.4 512 256 512 190.5 487 125 437 75 341.1-21 187.9-24.8 87.4 63.4L0-24zM48 91.9L92.1 136 48 136 48 91.9z"]
+  };
 
   // i18n (handbook LabelSharing pattern): merged build/i18n/language.<locale>.json, shared as window.__nerv_labels
   // so GWT screen modules (ui-components Labels) read the same pack. Every lookup carries its Korean fallback.
@@ -41,8 +82,8 @@
   }
   // Theme (handbook ThemeToggle pattern): <html color-theme="light|dark"> + localStorage nerv.theme.
   // Without a saved choice the attribute stays unset and CSS follows prefers-color-scheme.
-  const ICON_SUN = "M12,7c-2.76,0-5,2.24-5,5s2.24,5,5,5 5-2.24,5-5-2.24-5-5-5zM2,13H4V11H2Zm18,0h2V11H20ZM11,2V4h2V2Zm0,18v2h2V20ZM5.99,4.58 4.58,5.99 6.34,7.76 7.76,6.34ZM18.36,17.64l-1.41,1.41 1.76,1.77 1.41-1.41ZM18.36,6.34l1.77-1.76-1.41-1.41-1.76,1.77ZM6.34,17.64l-1.76,1.77 1.41,1.41 1.76-1.77Z";
-  const ICON_MOON = "M12,3c-4.97,0-9,4.03-9,9s4.03,9,9,9 9-4.03,9-9c0-.46-.04-.92-.1-1.36-.98,1.37-2.58,2.26-4.4,2.26-2.98,0-5.4-2.42-5.4-5.4 0-1.82,.89-3.42,2.26-4.4-.44-.06-.9-.1-1.36-.1Z";
+  const ICON_SUN = ["0 0 576 512", "M312 544l-48 0 0-112 48 0 0 112zM180.5 397.4l-79.2 79.2-33.9-33.9 79.2-79.2 33.9 33.9zm328.1 45.3l-33.9 33.9-79.2-79.2 33.9-33.9 79.2 79.2zM288 384a128 128 0 1 1 0-256 128 128 0 1 1 0 256zM112 280l-112 0 0-48 112 0 0 48zm464 0l-112 0 0-48 112 0 0 48zM180.5 114.6l-33.9 33.9-79.2-79.2 33.9-33.9 79.2 79.2zM508.6 69.3l-79.2 79.2-33.9-33.9 79.2-79.2 33.9 33.9zM312 80l-48 0 0-112 48 0 0 112z"];
+  const ICON_MOON = ["0 0 512 512", "M359.7 21.9C272.6 43.5 208 122.2 208 216 208 326.4 297.5 416 408 416 426.5 416 444.4 413.5 461.4 408.8 414.8 471.4 340.1 512 256 512 114.6 512 0 397.4 0 256S114.6 0 256 0c36.9 0 72 7.8 103.7 21.9z"];
   const systemDark = () => Boolean(window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
   function effectiveTheme() {
     const attr = document.documentElement.getAttribute("color-theme");
@@ -51,14 +92,19 @@
   function renderThemeToggles() {
     const dark = effectiveTheme() === "dark";
     const label = dark ? t("theme.switch_to_light","라이트 테마로 전환") : t("theme.switch_to_dark","다크 테마로 전환");
+    const spec = dark ? ICON_SUN : ICON_MOON;
     for (const btn of document.querySelectorAll(".theme-toggle")) {
       const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
-      svg.setAttribute("viewBox","0 0 24 24"); svg.setAttribute("aria-hidden","true");
+      svg.setAttribute("viewBox", spec[0]); svg.setAttribute("aria-hidden","true"); svg.setAttribute("class","fa-icon");
       const path = document.createElementNS("http://www.w3.org/2000/svg","path");
-      path.setAttribute("d", dark ? ICON_SUN : ICON_MOON); svg.append(path);
+      path.setAttribute("fill","currentColor"); path.setAttribute("d", spec[1]); svg.append(path);
       btn.replaceChildren(svg);
       btn.setAttribute("aria-label",label); btn.title = label; btn.dataset.mode = dark ? "dark" : "light";
+      const tip = $(btn.id + "-tip");
+      if (tip) tip.text = label;
     }
+    const sb = $("snackbar");
+    if (sb) sb.closeLabel = t("shell.close", "닫기");
   }
   function applySavedTheme() {
     let saved = null;
@@ -148,18 +194,66 @@
     return res.json();
   }
 
+  function hideProgress() {
+    clearTimeout(progressTimer);
+    progressTimer = undefined;
+    const bar = $("page-progress");
+    if (bar) bar.hidden = true;
+  }
+  function scheduleProgress() {
+    hideProgress();
+    // M3 Progress Indicators guideline: never flash a loading indicator for fast (<200ms) responses.
+    progressTimer = setTimeout(() => {
+      const bar = $("page-progress");
+      if (bar && zone) bar.hidden = false;
+    }, 200);
+  }
+  function showNotice(message, isError = false, toast = false) {
+    const n = $("notice");
+    const sb = $("snackbar");
+    if (toast && !isError && message && sb && typeof sb.show === "function") {
+      n.removeAttribute("data-error");
+      n.setAttribute("role", "status");
+      n.textContent = "";
+      sb.textContent = message;
+      sb.show();
+      return;
+    }
+    if (isError) {
+      n.setAttribute("data-error", "true");
+      n.setAttribute("role", "alert");
+    } else {
+      n.removeAttribute("data-error");
+      n.setAttribute("role", "status");
+    }
+    n.textContent = message || "";
+  }
+  function navHost() {
+    return $("nav-list") || document.querySelector("nav");
+  }
   function clearPage() {
     page++;
+    hideProgress();
     $("nerv-view").replaceChildren();
-    $("notice").removeAttribute("data-error");
-    $("notice").textContent = "";
+    showNotice("");
   }
   function closeConfirm() {
     const dlg = $("confirm");
     if (dlg.open) dlg.close();
   }
-  function openConfirm() {
+  function openConfirm(titleKey, titleFallback, applyKey, applyFallback) {
     const dlg = $("confirm");
+    const titleEl = $("confirm-title");
+    if (titleEl) titleEl.textContent = t(titleKey, titleFallback);
+    const applyLabel = $("apply-label") || $("apply");
+    applyLabel.textContent = t(applyKey, applyFallback);
+    const iconSvg = $("confirm-icon");
+    const spec = CONFIRM_ICONS[pending?.kind] || CONFIRM_ICONS.decision;
+    if (iconSvg && spec) {
+      iconSvg.setAttribute("viewBox", spec[0]);
+      const p = iconSvg.querySelector("path");
+      if (p) p.setAttribute("d", spec[1]);
+    }
     if (typeof dlg.show === "function") dlg.show();
     else if (typeof dlg.showModal === "function") dlg.showModal();
     else dlg.open = true;
@@ -176,30 +270,52 @@
     clearPage();
     pending = null;
     closeConfirm();
-    document.querySelector("nav").replaceChildren();
+    $("snackbar")?.close?.();
+    navHost().replaceChildren();
     $("workspace").hidden = true; $("login").hidden = false;
     $("token").value = ""; $("login-error").textContent = message;
     $("token").focus();
   }
   function fail(err) {
+    hideProgress();
     if (err.status === 401) endSession(t("shell.session.expired_retry","세션이 만료됐습니다. 토큰을 다시 입력하세요."));
-    else { $("notice").setAttribute("data-error","true"); $("notice").textContent = err.message; }
+    else showNotice(err.message, true, false);
   }
   function menuPath() {
     return menus.find(m => m.path === location.pathname ||
       (m.id === "cases" && location.pathname.startsWith("/cases/")));
   }
   function drawMenu() {
-    const nav = document.querySelector("nav");
+    const nav = navHost();
     nav.replaceChildren();
+    const currentId = menuPath()?.id;
     for (const menu of menus) {
+      const isCurrent = menu.id === currentId;
       const a = document.createElement("md-list-item");
       a.type = "link"; a.setAttribute("type","link");
       a.href = menu.path; a.setAttribute("href", a.href);
+      const icons = MENU_ICONS[menu.id];
+      if (icons) {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("slot", "start");
+        svg.setAttribute("viewBox", icons[0]);
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("class", "nav-icon fa-icon");
+        const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        p.setAttribute("fill", "currentColor");
+        p.setAttribute("d", isCurrent ? icons[2] : icons[1]);
+        svg.append(p);
+        a.append(svg);
+      }
       const title = document.createElement("div"); title.slot = "headline"; title.textContent = t("menu."+menu.id, menu.title);
       a.append(title);
-      if (menu.id === menuPath()?.id) a.setAttribute("aria-current","page");
-      if (menu.badge > 0) { const badge=document.createElement("md-badge"); badge.slot="end"; badge.value=String(menu.badge); badge.setAttribute("value",String(menu.badge)); badge.textContent=String(menu.badge); a.append(badge); }
+      if (isCurrent) a.setAttribute("aria-current","page");
+      if (menu.badge > 0) {
+        const cap = menu.badge > 99 ? "99+" : String(menu.badge);
+        const badge=document.createElement("md-badge");
+        badge.slot="end"; badge.value=cap; badge.setAttribute("value",cap); badge.textContent=cap;
+        a.append(badge);
+      }
       a.addEventListener("click", e => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault(); go(menu.path);
@@ -273,13 +389,14 @@
     }
     $("heading").textContent=t("menu."+menu.id, menu.title); $("section-code").textContent=sections[menu.id];
     if (!silent) {
-      $("notice").removeAttribute("data-error");
-      $("notice").textContent=t("shell.loading","불러오는 중…");
+      showNotice("");
+      scheduleProgress();
     }
     const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
     try {
       const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone),screen(menu.id)]);
       if (page !== version) return;
+      hideProgress();
       const detail = menu.id === "cases" ? decodeURIComponent(location.pathname.slice(7)) : "";
       const nextIdx = menus.findIndex(m => m.id === menu.id);
       const motion = computeMotion(menu.id, nextIdx, detail, silent);
@@ -304,9 +421,8 @@
         commitSwap();
       }
       lastMenuId = menu.id; lastMenuIdx = nextIdx; lastDetail = detail;
-      if (version === page) navInFlight = false;
-      if (!silent) $("notice").textContent="";
-    } catch (err) { if (version === page) { navInFlight = false; fail(err); } }
+      if (version === page) { navInFlight = false; hideProgress(); }
+    } catch (err) { if (version === page) { navInFlight = false; hideProgress(); fail(err); } }
   }
   function applyMenu(data) {
     zone=data.zone;
@@ -407,7 +523,7 @@
     pending=null; closeConfirm();
     streamState(false);
     connection?.abort(); resetLive(); clearTimeout(refreshTimer); refreshTimer=undefined;
-    clearPage(); document.querySelector("nav").replaceChildren();
+    clearPage(); navHost().replaceChildren();
     $("heading").textContent=t("shell.connecting","연결 중"); $("section-code").textContent="";
     try {
       const data=await request("/api/menus"+(selected?"?zone="+selected:""));
@@ -454,41 +570,39 @@
     if (submitting || pending || !manager || zone!=="secure") return;
     pending={kind:"decision", body:{case_id:caseId, decision_id:decisionId, option, snapshot_token:snapshot, evidence_token:String(evidenceToken||"")}};
     $("confirm-body").textContent=caseId+" · "+decisionId+"\n"+label;
-    openConfirm();
+    openConfirm("shell.confirm.title", "결정 확인", "shell.apply.decision", "결정 적용");
   }
   function prune(seatId,seatZone,entryId,label) {
     if (submitting || pending || !manager) return;
     pending={kind:"prune", seatId, seatZone:seatZone||zone, entryId};
     $("confirm-body").textContent=seatId+" · "+entryId+"\n"+t("shell.confirm.prune","직무 보관함 항목을 삭제합니다: ")+label;
-    openConfirm();
+    openConfirm("shell.confirm.prune_title", "보관함 원칙 삭제", "shell.apply.prune", "원칙 삭제");
   }
   function deployRelease(releaseId,label) {
     if (submitting || pending || !manager || zone!=="secure") return;
     pending={kind:"deploy", releaseId};
     $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.deploy","운영 배포를 실행합니다: ")+label;
-    openConfirm();
+    openConfirm("shell.confirm.deploy_title", "운영 배포 확인", "shell.apply.deploy", "배포 실행");
   }
   function rollbackRelease(releaseId,label) {
     if (submitting || pending || !manager || zone!=="secure") return;
     pending={kind:"rollback", releaseId, reason:"운영 콘솔 긴급 롤백"};
     $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.rollback","배포된 릴리즈를 롤백합니다: ")+label;
-    openConfirm();
+    openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
   }
   async function ask(caseId,decisionId,targetSeat,question) {
     const q=String(question||"").trim();
     if (!q || submitting || !manager || zone!=="secure") return;
     const current=epoch;
     submitting=true;
-    $("notice").removeAttribute("data-error");
-    $("notice").textContent=t("shell.ask.sending","담당 에이전트에 질문을 전달하는 중…");
+    showNotice(t("shell.ask.sending","담당 에이전트에 질문을 전달하는 중…"), false, false);
     try {
       await request("/api/decisions/ask",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({case_id:caseId,decision_id:decisionId,target_seat:targetSeat,question:q})});
       if (current===epoch) {
         await refresh();
         if (current===epoch) {
-          $("notice").removeAttribute("data-error");
-          $("notice").textContent=t("shell.ask.recorded","담당 에이전트 답변을 기록했습니다.");
+          showNotice(t("shell.ask.recorded","담당 에이전트 답변을 기록했습니다."), false, true);
         }
       }
     } catch(err) {
@@ -504,19 +618,19 @@
     try {
       if (action.kind==="prune") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
-        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent=t("shell.done.prune","직무 보관함 항목을 삭제했습니다 ({id}).",{id:action.entryId});}}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","직무 보관함 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true);}
       } else if (action.kind==="deploy") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
-        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent=t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId});}}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId}), false, true);}
       } else if (action.kind==="rollback") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/rollback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:action.reason})});
-        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent=t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId});}}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true);}
       } else {
         const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
-        if (current===epoch) {await refresh(); if(current===epoch) {$("notice").removeAttribute("data-error"); $("notice").textContent=result.published?t("shell.done.published","공개본을 open 허브에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다.");}}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.published?t("shell.done.published","공개본을 open 허브에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true);}
       }
     } catch(err) {
-      if (current===epoch && err.status===409) {await refresh(); if(current===epoch) {$("notice").setAttribute("data-error","true"); $("notice").textContent=t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요.");}}
+      if (current===epoch && err.status===409) {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
       else if (current===epoch && err.status===400 && action.kind==="decision") {
         evidenceInvalidated?.(action.body.case_id+"/"+action.body.decision_id);
         await refresh({silent:true});

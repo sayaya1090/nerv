@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.hub;
 
+import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 
 import com.google.gwt.core.client.EntryPoint;
@@ -8,12 +9,17 @@ import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
+import elemental2.dom.Element;
 import elemental2.dom.HTMLElement;
+import elemental2.dom.NodeList;
+import jsinterop.base.Js;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static dev.sayaya.nerv.components.View.*;
 
@@ -103,19 +109,46 @@ public class Hub implements EntryPoint {
                 Labels.t("hub.s016", "총 ") + rows.size() + Labels.t("hub.s017", "건"),
                 "hub-board"
         );
-        HTMLElement laneTainted = kanbanLane(lanes, Labels.t("hub.s018", "⚠ 오염 · 정제 대기"), "error");
-        HTMLElement laneStale = kanbanLane(lanes, Labels.t("hub.s019", "↻ 재검토 필요 (Stale)"), "warn");
-        HTMLElement laneClean = kanbanLane(lanes, Labels.t("hub.s020", "✓ 검증 정본 · 공개본"), "done");
+        Element boardSection = (Element) lanes.parentElement;
 
+        // M3 Filter Chips live outside the card collection and filter across all cards in the board.
+        Set<String> activeFilters = new HashSet<>();
+        HTMLElement filterSet = add(boardSection, "md-chip-set", "");
+        filterSet.className = "hub-filters";
+        filterSet.setAttribute("aria-label", Labels.t("hub.s034", "산출물 상태 필터"));
+        boardSection.insertBefore(filterSet, lanes);
+
+        String[][] filterDefs = new String[][]{
+                {"tainted", Labels.t("hub.s003", "정제 필요")},
+                {"stale", Labels.t("hub.s026", "재검토 필요")},
+                {"clean", Labels.t("hub.s035", "검증 정본 · 공개본")}
+        };
+
+        HTMLElement laneTainted = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("hub.s018", "⚠ 오염 · 정제 대기")), "error", Icons.TRIANGLE_EXCLAMATION_SOLID);
+        HTMLElement laneStale = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("hub.s019", "↻ 재검토 필요 (Stale)")), "warn", Icons.ARROWS_ROTATE);
+        HTMLElement laneClean = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("hub.s020", "✓ 검증 정본 · 공개본")), "done", Icons.CIRCLE_CHECK_SOLID);
+
+        Map<String, HTMLElement> cardByRef = new LinkedHashMap<>();
+        List<HTMLElement> allCards = new ArrayList<>();
         for (JSONObject row : rows) {
+            String uri = str(row, "artifact_uri");
+            String ver = str(row, "version");
+            String fullKey = uri + "@v" + ver;
             boolean tainted = "true".equals(str(row, "tainted"));
             boolean stale = "true".equals(str(row, "stale"));
+            String bucket = tainted ? "tainted" : (stale ? "stale" : "clean");
             HTMLElement target = tainted ? laneTainted : (stale ? laneStale : laneClean);
             String originZone = str(row, "origin_zone");
             String tone = tainted ? "error" : (stale ? "warn" : ("open".equals(originZone) ? "active" : "done"));
 
-            HTMLElement c = cardIn(target, str(row, "artifact_uri") + " @v" + str(row, "version"),
+            HTMLElement c = cardIn(target, uri + " @v" + ver,
                     str(row, "title"), originZone, tone);
+            c.setAttribute("data-hub-bucket", bucket);
+            c.setAttribute("data-artifact-ref", fullKey);
+            cardByRef.put(fullKey, c);
+            cardByRef.put(uri, c);
+            allCards.add(c);
+
             field(c, Labels.t("hub.s021", "작성 에이전트"), str(row, "producer_seat"));
             field(c, Labels.t("hub.s022", "출처 케이스"), str(row, "source_case_id"));
             field(c, Labels.t("hub.s023", "검증 상태"), tainted ? Labels.t("hub.s003", "정제 필요") : Labels.t("hub.s024", "오염 신호 없음"));
@@ -137,16 +170,15 @@ public class Hub implements EntryPoint {
             List<JSONValue> lineage = values(row, "derived_from");
             String declassSrc = str(row, "declassified_from_uri");
             if (!lineage.isEmpty() || !declassSrc.isEmpty()) {
-                HTMLElement chips = add(c, "div", "");
+                HTMLElement chips = add(c, "md-chip-set", "");
                 chips.className = "chips";
                 if (!declassSrc.isEmpty()) {
-                    HTMLElement chip = add(chips, "span", Labels.t("hub.s032", "반출 원본: ") + declassSrc);
-                    chip.className = "chip";
+                    appendLineageChip(chips, Labels.t("hub.s032", "반출 원본: ") + declassSrc, declassSrc, cardByRef);
                 }
                 for (JSONValue item : lineage) {
                     if (item.isString() != null) {
-                        HTMLElement chip = add(chips, "span", item.isString().stringValue());
-                        chip.className = "chip";
+                        String ref = item.isString().stringValue();
+                        appendLineageChip(chips, ref, ref, cardByRef);
                     }
                 }
             }
@@ -155,11 +187,80 @@ public class Hub implements EntryPoint {
             if (!content.isEmpty()) {
                 HTMLElement reader = add(c, "details", "");
                 reader.className = "doc-reader";
-                add(reader, "summary", Labels.t("hub.s033", "산출물 본문 열람"));
+                HTMLElement sum = add(reader, "summary", "");
+                Icons.inline(sum, Icons.FILE_LINES);
+                add(sum, "span", Labels.t("hub.s033", "산출물 본문 열람"));
                 add(reader, "pre", content);
             }
         }
+
+        Runnable applyFilter = () -> {
+            for (HTMLElement c : allCards) {
+                String b = c.getAttribute("data-hub-bucket");
+                boolean hide = !activeFilters.isEmpty() && !activeFilters.contains(b);
+                if (hide) c.setAttribute("hidden", "");
+                else c.removeAttribute("hidden");
+            }
+            updateFilteredLaneCounts(lanes);
+        };
+        for (String[] def : filterDefs) {
+            String key = def[0];
+            HTMLElement fc = add(filterSet, "md-filter-chip", "");
+            fc.className = "hub-filter-chip";
+            fc.setAttribute("label", def[1]);
+            Icons.slot(fc, "icon", "tainted".equals(key) ? Icons.TRIANGLE_EXCLAMATION : ("stale".equals(key) ? Icons.ARROWS_ROTATE : Icons.SHIELD_CHECK));
+            fc.addEventListener("click", evt -> {
+                boolean sel = Boolean.TRUE.equals(Js.asPropertyMap(fc).get("selected"));
+                if (sel) activeFilters.add(key);
+                else activeFilters.remove(key);
+                applyFilter.run();
+            });
+        }
         finishKanban(lanes);
+    }
+
+    private static void appendLineageChip(HTMLElement chipSet, String label, String ref, Map<String, HTMLElement> cardByRef) {
+        HTMLElement chip = add(chipSet, "md-assist-chip", "");
+        chip.className = "lineage-chip";
+        chip.setAttribute("label", label);
+        Icons.slot(chip, "icon", Icons.CODE_BRANCH);
+        chip.addEventListener("click", evt -> {
+            HTMLElement target = cardByRef.get(ref);
+            if (target != null) {
+                target.scrollIntoView();
+                target.setAttribute("data-live", "updated");
+            }
+        });
+    }
+
+    private static String stripLeadGlyph(String s) {
+        if (s == null || s.length() < 2) return s == null ? "" : s;
+        char c0 = s.charAt(0);
+        return (c0 == '⚠' || c0 == '↻' || c0 == '✓') && s.charAt(1) == ' ' ? s.substring(2) : s;
+    }
+
+    private static void updateFilteredLaneCounts(HTMLElement lanesContainer) {
+        NodeList<Element> laneEls = lanesContainer.querySelectorAll(".lane");
+        for (int i = 0; i < laneEls.getLength(); i++) {
+            Element lane = laneEls.getAt(i);
+            Element body = lane.querySelector(".lane-body");
+            Element count = lane.querySelector(".lane-count");
+            if (body == null) continue;
+            Element existingEmpty = body.querySelector(".lane-empty");
+            if (existingEmpty != null && existingEmpty.parentNode != null) {
+                existingEmpty.parentNode.removeChild(existingEmpty);
+            }
+            int visible = 0;
+            NodeList<Element> cards = body.querySelectorAll("md-outlined-card");
+            for (int j = 0; j < cards.getLength(); j++) {
+                if (!cards.getAt(j).hasAttribute("hidden")) visible++;
+            }
+            if (count != null) count.textContent = String.valueOf(visible);
+            if (visible == 0) {
+                HTMLElement empty = add(body, "p", Labels.t("hub.s036", "필터 조건에 해당하는 산출물 없음"));
+                empty.className = "lane-empty";
+            }
+        }
     }
 
     private static String resolveRef(String raw, Map<String, Boolean> knownIds, Map<String, String> latestByBase) {

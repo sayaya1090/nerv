@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.seats;
 
+import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 
 import com.google.gwt.core.client.EntryPoint;
@@ -46,21 +47,61 @@ public class Seats implements EntryPoint {
                 if (!episodes.isEmpty()) {
                     field(panel, Labels.t("seats.s011", "단기 에피소드"), episodes.size() + Labels.t("seats.s012", "건 대기"));
                 }
-                for (JSONValue cv : values(dos, "standing_corrections")) {
-                    JSONObject cor = cv.isObject();
-                    String entryId = str(cor, "id"), rule = str(cor, "rule");
-                    HTMLElement item = add(panel, "div", "");
-                    item.className = "dossier-item";
-                    add(item, "p", ("true".equals(str(cor, "pinned")) ? Labels.t("seats.s013", "[고정 교정] ") : Labels.t("seats.s014", "[교정] ")) + rule);
-                    textAction(item, Labels.t("seats.s015", "원칙 삭제"), () -> Host.prune(seatId, seatZone, entryId, rule));
-                }
-                for (JSONValue pv : values(dos, "semantic_principles")) {
-                    JSONObject prin = pv.isObject();
-                    String entryId = str(prin, "id"), claim = str(prin, "claim");
-                    HTMLElement item = add(panel, "div", "");
-                    item.className = "dossier-item";
-                    add(item, "p", "[" + str(prin, "applies_when") + "] " + claim);
-                    textAction(item, Labels.t("seats.s015", "원칙 삭제"), () -> Host.prune(seatId, seatZone, entryId, claim));
+                List<JSONValue> corrections = values(dos, "standing_corrections");
+                List<JSONValue> principles = values(dos, "semantic_principles");
+                if (!corrections.isEmpty() || !principles.isEmpty()) {
+                    HTMLElement list = add(panel, "md-list", "");
+                    list.className = "dossier-list";
+                    boolean first = true;
+                    for (JSONValue cv : corrections) {
+                        JSONObject cor = cv.isObject();
+                        if (cor == null) continue;
+                        if (!first) add(list, "md-divider", "");
+                        first = false;
+                        String entryId = str(cor, "id"), rule = str(cor, "rule");
+                        boolean pinned = "true".equals(str(cor, "pinned"));
+                        HTMLElement item = add(list, "md-list-item", "");
+                        item.className = "dossier-item";
+                        Icons.slot(item, "start", pinned ? Icons.THUMBTACK : Icons.COMPASS_DRAFTING);
+                        HTMLElement hl = add(item, "div", (pinned ? Labels.t("seats.s013", "[고정 교정] ") : Labels.t("seats.s014", "[교정] ")) + rule);
+                        hl.setAttribute("slot", "headline");
+                        HTMLElement delBtn = add(item, "md-text-button", Labels.t("seats.s015", "원칙 삭제"));
+                        delBtn.setAttribute("slot", "end");
+                        delBtn.className = "prune-btn";
+                        Icons.slot(delBtn, "icon", Icons.TRASH_CAN);
+                        delBtn.addEventListener("click", evt -> Host.prune(seatId, seatZone, entryId, rule));
+                    }
+                    for (JSONValue pv : principles) {
+                        JSONObject prin = pv.isObject();
+                        if (prin == null) continue;
+                        if (!first) add(list, "md-divider", "");
+                        first = false;
+                        String entryId = str(prin, "id"), claim = str(prin, "claim");
+                        HTMLElement item = add(list, "md-list-item", "");
+                        item.className = "dossier-item";
+                        Icons.slot(item, "start", Icons.LIGHTBULB);
+                        HTMLElement hl = add(item, "div", "[" + str(prin, "applies_when") + "] " + claim);
+                        hl.setAttribute("slot", "headline");
+                        List<JSONValue> evCases = values(prin, "evidence_cases");
+                        if (!evCases.isEmpty()) {
+                            StringBuilder sb = new StringBuilder();
+                            for (JSONValue ev : evCases) {
+                                if (ev.isString() != null) {
+                                    if (sb.length() > 0) sb.append(", ");
+                                    sb.append(ev.isString().stringValue());
+                                }
+                            }
+                            if (sb.length() > 0) {
+                                HTMLElement sup = add(item, "div", sb.toString());
+                                sup.setAttribute("slot", "supporting-text");
+                            }
+                        }
+                        HTMLElement delBtn = add(item, "md-text-button", Labels.t("seats.s015", "원칙 삭제"));
+                        delBtn.setAttribute("slot", "end");
+                        delBtn.className = "prune-btn";
+                        Icons.slot(delBtn, "icon", Icons.TRASH_CAN);
+                        delBtn.addEventListener("click", evt -> Host.prune(seatId, seatZone, entryId, claim));
+                    }
                 }
             }
         }

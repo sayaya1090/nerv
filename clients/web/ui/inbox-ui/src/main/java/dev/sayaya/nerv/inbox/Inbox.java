@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.inbox;
 
+import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 
 import com.google.gwt.core.client.EntryPoint;
@@ -145,7 +146,9 @@ public class Inbox implements EntryPoint {
                 evGateHolder[0] = evGate;
                 evGate.className = "doc-reader evidence-gate";
                 if (expandedEvidenceGates.contains(cardKey)) evGate.open = true;
-                HTMLElement gateSummary = add(evGate, "summary",
+                HTMLElement gateSummary = add(evGate, "summary", "");
+                Element gateIcon = Icons.inline(gateSummary, tokenReady[0] ? Icons.SHIELD_CHECK_SOLID : Icons.LOCK);
+                HTMLElement gateText = add(gateSummary, "span",
                         tokenReady[0]
                                 ? Labels.t("inbox.s011", "검증 근거 열람 완료 · 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)")
                                 : Labels.t("inbox.s013", "고위험 결정 — 승인 전 검증 근거 열람 필수 (") + evItems.size() + Labels.t("inbox.s012", "건)"));
@@ -158,18 +161,21 @@ public class Inbox implements EntryPoint {
                     requesting[0] = true;
                     tokenReady[0] = false;
                     for (HTMLElement b : gatedApprovalButtons) b.setAttribute("disabled", "");
-                    gateSummary.textContent = Labels.t("inbox.s014", "검증 근거 확인 중 · 일회용 승인 토큰 발급 요청…");
+                    Icons.update(gateIcon, Icons.ARROWS_ROTATE);
+                    gateText.textContent = Labels.t("inbox.s014", "검증 근거 확인 중 · 일회용 승인 토큰 발급 요청…");
                     Host.inspectEvidence(caseId, id, tok -> {
                         requesting[0] = false;
                         if (tok == null || tok.isEmpty()) {
                             tokenReady[0] = false;
-                            gateSummary.textContent = Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)");
+                            Icons.update(gateIcon, Icons.TRIANGLE_EXCLAMATION_SOLID);
+                            gateText.textContent = Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)");
                             return;
                         }
                         evidenceTokens.put(cardKey, tok);
                         evidenceTokenMintedAtMs.put(cardKey, JsDate.now());
                         tokenReady[0] = true;
-                        gateSummary.textContent = Labels.t("inbox.s011", "검증 근거 열람 완료 · 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)");
+                        Icons.update(gateIcon, Icons.SHIELD_CHECK_SOLID);
+                        gateText.textContent = Labels.t("inbox.s011", "검증 근거 열람 완료 · 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)");
                         for (HTMLElement b : gatedApprovalButtons) b.removeAttribute("disabled");
                     });
                 };
@@ -177,6 +183,7 @@ public class Inbox implements EntryPoint {
 
                 HTMLElement reissueBtn = add(evGate, "md-outlined-button", Labels.t("inbox.s016", "일회용 승인 토큰 재발급"));
                 reissueBtn.className = "reissue-token";
+                Icons.slot(reissueBtn, "icon", Icons.KEY);
                 reissueBtn.addEventListener("click", evt -> {
                     evidenceTokens.remove(cardKey);
                     evidenceTokenMintedAtMs.remove(cardKey);
@@ -223,7 +230,8 @@ public class Inbox implements EntryPoint {
                 HTMLElement actionCol = add(choice, "div", "");
                 actionCol.className = "inbox-option-action";
                 boolean primary = key.equals(str(row, "recommendation"));
-                HTMLElement btn = add(actionCol, primary ? "md-filled-button" : "md-outlined-button", label);
+                HTMLElement btn = add(actionCol, primary ? "md-filled-button" : "md-filled-tonal-button", label);
+                if (primary) Icons.slot(btn, "icon", Icons.CHECK);
                 if (highRisk && isApproval && !alreadyResolved) {
                     gatedApprovalButtons.add(btn);
                     if (!tokenReady[0]) {
@@ -239,11 +247,19 @@ public class Inbox implements EntryPoint {
                     Host.resolve(caseId, id, key, label, snapshot, evidenceTokens.getOrDefault(cardKey, ""));
                 });
             }
-            HTMLElement controls = add(c, "footer", "");
-            for (JSONValue item : values(row, "system_actions")) {
-                String key = item.isString().stringValue();
-                String label = key.equals("defer") ? Labels.t("inbox.s019", "결정 보류") : key.equals("abort_case") ? Labels.t("inbox.s020", "케이스 중단") : key;
-                action(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), false);
+            List<JSONValue> sysActions = values(row, "system_actions");
+            if (!sysActions.isEmpty()) {
+                divider(c);
+                HTMLElement controls = add(c, "footer", "");
+                for (JSONValue item : sysActions) {
+                    String key = item.isString().stringValue();
+                    String label = key.equals("defer") ? Labels.t("inbox.s019", "결정 보류") : key.equals("abort_case") ? Labels.t("inbox.s020", "케이스 중단") : key;
+                    if ("defer".equals(key)) {
+                        textActionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), Icons.CLOCK);
+                    } else {
+                        actionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), false, "abort_case".equals(key) ? Icons.BAN : null, false);
+                    }
+                }
             }
         }
         evidenceTokens.keySet().retainAll(activeKeys);
@@ -272,7 +288,9 @@ public class Inbox implements EntryPoint {
 
         HTMLElement head = add(box, "div", "");
         head.className = "inquiry-head";
-        add(head, "h3", Labels.t("inbox.s023", "결정 전 담당 에이전트 질의 · 참고 의견"));
+        HTMLElement h3 = add(head, "h3", "");
+        Icons.inline(h3, Icons.COMMENT_QUESTION);
+        add(h3, "span", Labels.t("inbox.s023", "결정 전 담당 에이전트 질의 · 참고 의견"));
 
         List<String> seats = new ArrayList<>();
         if (assigneesMap != null) {
@@ -351,6 +369,7 @@ public class Inbox implements EntryPoint {
         HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         seatSelect.className = "inquiry-seat";
         seatSelect.setAttribute("aria-label", Labels.t("inbox.s035", "질문할 담당 에이전트"));
+        Icons.slot(seatSelect, "leading-icon", Icons.USERS);
         String savedSeat = draftSeats.get(cardKey);
         String initialSeat = savedSeat != null && seats.contains(savedSeat) ? savedSeat : (seats.isEmpty() ? "" : seats.get(0));
         for (String seatId : seats) {
@@ -366,6 +385,7 @@ public class Inbox implements EntryPoint {
         input.className = "inquiry-input";
         input.setAttribute("placeholder", Labels.t("inbox.s037", "담당자에게 근거·영향·롤백·대안을 질문하세요…"));
         input.setAttribute("aria-label", Labels.t("inbox.s038", "담당자에게 보낼 질문"));
+        Icons.slot(input, "leading-icon", Icons.COMMENT_QUESTION);
         String savedDraft = draftQuestions.get(cardKey);
         if (savedDraft != null) {
             setFieldValue(input, savedDraft);
@@ -380,9 +400,10 @@ public class Inbox implements EntryPoint {
                 Labels.t("inbox.s041", "놓친 부작용이나 선행 조건은?")
         };
         for (String preset : quickQuestions) {
-            HTMLElement btn = add(presets, "md-assist-chip", "");
+            HTMLElement btn = add(presets, "md-suggestion-chip", "");
             btn.setAttribute("label", preset);
             btn.className = "preset-chip";
+            Icons.slot(btn, "icon", Icons.LIGHTBULB);
             btn.addEventListener("click", evt -> {
                 setFieldValue(input, preset);
                 draftQuestions.put(cardKey, preset);
@@ -411,8 +432,9 @@ public class Inbox implements EntryPoint {
                 send.run();
             }
         });
-        HTMLElement sendBtn = add(formRow, "md-outlined-button", Labels.t("inbox.s042", "질문하기"));
+        HTMLElement sendBtn = add(formRow, "md-filled-tonal-button", Labels.t("inbox.s042", "질문하기"));
         sendBtn.className = "inquiry-send";
+        Icons.slot(sendBtn, "icon", Icons.PAPER_PLANE);
         sendBtn.addEventListener("click", evt -> send.run());
     }
 

@@ -452,3 +452,89 @@ func TestSecurityReviewRound2_FanOutVerifyQuorumSplitProtectedTamperAndUsageAttr
 		}
 	}
 }
+
+type brokenOriginSecureConnector struct {
+	origin string
+}
+
+func (b *brokenOriginSecureConnector) Name() string           { return "broken-sec" }
+func (b *brokenOriginSecureConnector) Provider() string       { return "webhook" }
+func (b *brokenOriginSecureConnector) Target() string         { return "webhook:broken" }
+func (b *brokenOriginSecureConnector) Zone() zone.Zone        { return zone.Secure }
+func (b *brokenOriginSecureConnector) EndpointOrigin() string { return b.origin }
+func (b *brokenOriginSecureConnector) AllowsPublicPush() bool { return false }
+func (b *brokenOriginSecureConnector) FetchOpenItems(context.Context) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {
+	return nil, nil, nil
+}
+func (b *brokenOriginSecureConnector) VerifyAndParseWebhook(map[string]string, []byte) ([]port.ExternalIssueEnvelope, []port.ExternalPREnvelope, error) {
+	return nil, nil, nil
+}
+func (b *brokenOriginSecureConnector) PushGovernanceStatus(context.Context, port.ExternalStatusPush) error {
+	return nil
+}
+
+func TestSecurityReviewRound3_FailClosedPushCorruptReplayStoreAndEventTimestamp(t *testing.T) {
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_GH_WH_SECRET_R3", "gh_wh_r3")
+	ghConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+		Name:             "sec-gh-r3",
+		Provider:         "github",
+		Repo:             "acme/private-core",
+		Zone:             zone.Secure,
+		APIBaseURL:       "https://api.github.com",
+		SyncMode:         "envelope_only",
+		WebhookSecretEnv: "TEST_GH_WH_SECRET_R3",
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	brokenEmpty := &brokenOriginSecureConnector{origin: ""}
+	brokenRedacted := &brokenOriginSecureConnector{origin: "(redacted)"}
+
+	svc := app.NewService(st, declass.New()).WithConnectors(map[string]port.ExternalConnector{
+		"sec-gh-r3":       ghConn,
+		"broken-empty":    brokenEmpty,
+		"broken-redacted": brokenRedacted,
+	})
+	if _, err := svc.OpenCase(ctx, "CASE-R3-PUSH", "push policy check", zone.Secure, 20, 1.0); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Outbound push policy MUST fail closed when EndpointOrigin is "" or "(redacted)"!
+	for _, cname := range []string{"broken-empty", "broken-redacted"} {
+		if err := svc.PushExternalGovernanceStatus(ctx, cname, "", "CASE-R3-PUSH"); !errors.Is(err, app.ErrSecurePublicPushBlocked) {
+			t.Fatalf("expected %s with unverified origin to fail closed with ErrSecurePublicPushBlocked, got %v", cname, err)
+		}
+	}
+
+	// 2. Stale webhook event timestamp (>24h old) MUST be rejected with ErrWebhookReplayDetected even on first delivery!
+	stalePayload := []byte(`{"action":"opened","issue":{"number":91,"title":"Old replayed issue","state":"open","updated_at":"2020-01-01T00:00:00Z","user":{"login":"eve"}}}`)
+	staleSig := connector.SignHMACSHA256("gh_wh_r3", stalePayload)
+	if _, err := svc.HandleExternalWebhook(ctx, "sec-gh-r3", map[string]string{
+		"X-GitHub-Event":      "issues",
+		"X-GitHub-Delivery":   "deliv-stale-91",
+		"X-Hub-Signature-256": staleSig,
+	}, stalePayload); !errors.Is(err, app.ErrWebhookReplayDetected) {
+		t.Fatalf("expected stale webhook payload timestamp to fail with ErrWebhookReplayDetected, got %v", err)
+	}
+
+	// 3. Corrupted webhook-deliveries.json MUST fail closed with ErrWebhookReplayStoreCorrupt (never fail-open as empty)!
+	corruptPath := filepath.Join(stateDir, "webhook-deliveries.json")
+	if err := os.WriteFile(corruptPath, []byte("{corrupted-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	freshPayload := []byte(`{"action":"opened","issue":{"number":92,"title":"Fresh issue","state":"open","user":{"login":"alice"}}}`)
+	freshSig := connector.SignHMACSHA256("gh_wh_r3", freshPayload)
+	if _, err := svc.HandleExternalWebhook(ctx, "sec-gh-r3", map[string]string{
+		"X-GitHub-Event":      "issues",
+		"X-GitHub-Delivery":   "deliv-fresh-92",
+		"X-Hub-Signature-256": freshSig,
+	}, freshPayload); !errors.Is(err, app.ErrWebhookReplayStoreCorrupt) {
+		t.Fatalf("expected corrupted webhook replay store to fail closed with ErrWebhookReplayStoreCorrupt, got %v", err)
+	}
+}

@@ -627,6 +627,12 @@ func (s *Service) runCompetitiveFanOutTask(
 			stateMu.Unlock()
 
 			protectedBefore := snapshotProtectedCellPaths(wc.Path)
+			if !task.AllowProtectedPaths && hasProtectedSnapshotError(protectedBefore) {
+				cr.tampered = []string{"__snapshot_error__"}
+				cr.err = fmt.Errorf("%w: failed to snapshot protected cell paths before fan_out task %s", ErrProtectedPathTampered, task.TaskID)
+				results[slot] = cr
+				return
+			}
 			seatEP, epErr := s.resolveSeatEndpoint(task.Zone, seat.EndpointProfile)
 			if epErr != nil {
 				cr.err = epErr
