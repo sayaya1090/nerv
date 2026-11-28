@@ -117,16 +117,24 @@ async function run() {
     await observer.locator('pre').getByText('실시간 두번째 요약',{exact:true}).waitFor({timeout:8000});
     assert(observer.nervWsFrames.some(f=>f.includes('"decision.requested"')),'decision.requested must arrive over /api/stream');
     assert.deepEqual(observer.nervSse,[],'console must use the WebSocket stream, not SSE');
+    // A live silent refresh may land right after navigation and set data-motion="none" (no re-animation by design),
+    // so assert on the recorded history of navigation motions instead of the instantaneous attribute.
+    const watchMotion=()=>manager.evaluate(()=>{const v=document.getElementById('nerv-view');window.__nervMotions=[];
+      window.__nervMotionObs?.disconnect();window.__nervMotionObs=new MutationObserver(()=>window.__nervMotions.push(v.getAttribute('data-motion')));
+      window.__nervMotionObs.observe(v,{attributes:true,attributeFilter:['data-motion']});});
+    const motions=()=>manager.evaluate(()=>window.__nervMotions);
+    await watchMotion();
     await manager.locator('nav [href="/cases"]').click();
     await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
-    assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'lateral-next');
+    assert((await motions()).includes('lateral-next'),'cases navigation motion: '+JSON.stringify(await motions()));
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
     const casesText = await manager.locator('#nerv-view').innerText();
     assert(!casesText.includes('오르막') && !casesText.includes('내리막') && !casesText.includes('CASE STAGE DISTRIBUTION'), 'metaphor or old curve label leaked into cases view');
+    await watchMotion();
     await manager.getByText('상세 보기',{exact:true}).click();
     await manager.locator('.depth-crumb').waitFor();
-    assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');
+    assert((await motions()).includes('depth-down'),'case detail motion: '+JSON.stringify(await motions()));
     await manager.getByText('증거 확보',{exact:true}).waitFor();
     await manager.locator('svg.flow-svg.stage-graph .flow-node').first().waitFor();
     assert.match(manager.url(),/\/cases\/CASE-UI$/);
@@ -198,6 +206,16 @@ async function run() {
     await viewer.locator('#logout').click();
     await viewer.locator('#login').waitFor();
     assert.deepEqual(errors,[]);
+    // Review P1 (88bb72f): realtime slices must not survive a session boundary in the same tab.
+    const slices=p=>p.evaluate(()=>JSON.stringify(['__nerv_slice_cases','__nerv_slice_inbox','__nerv_slice_agents'].map(k=>window[k]?.getValue())));
+    assert((await slices(observer)).includes('dec_ui_live'),'precondition: the secure session accumulated decision events');
+    await observer.locator('#logout').click();
+    await observer.locator('#login').waitFor();
+    await observer.locator('#token').fill(tokens.open_token);
+    await observer.locator('#connect').click();
+    await observer.locator('#workspace').waitFor();
+    const leftover=await slices(observer);
+    assert(!leftover.includes('CASE-UI') && !leftover.includes('dec_ui'),'secure realtime state leaked into the open session: '+leftover);
     console.log('PASS · decision, realtime websocket (CLI→screen, open isolation), cross-tab refresh, six menus, deep link, zone isolation, mobile, logout');
   } finally {
     if (browser) await browser.close();

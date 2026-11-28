@@ -3,6 +3,7 @@ package web_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -295,4 +296,85 @@ func TestStreamResumeReplaysMissedEvents(t *testing.T) {
 	if !gotResync {
 		t.Fatal("expected stream.resync for an invisible resumed stream")
 	}
+}
+
+func (f *streamFixture) appendCase(id string, z zone.Zone, typ ledger.Type, data map[string]any) {
+	f.t.Helper()
+	raw, _ := json.Marshal(data)
+	if _, err := f.st.AppendCase(f.ctx, id, ledger.Event{Type: typ, CaseID: id, Zone: z,
+		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: raw}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// Review P1 (88bb72f): REST hides secure tasks inside an open case (projectPactForZone); the stream must apply the
+// same task visibility instead of trusting the case zone alone.
+func TestStreamOpenViewerNeverReceivesSecureTaskEventsInsideOpenCase(t *testing.T) {
+	f := newStreamFixture(t, 0)
+	f.openCase("CASE-MIX", zone.Open)
+	f.appendCase("CASE-MIX", zone.Open, ledger.PactDrafted, map[string]any{"pact_id": "pact_mix", "pact": map[string]any{
+		"pact_id": "pact_mix", "case_id": "CASE-MIX",
+		"tasks": []map[string]any{{"task_id": "t_open", "zone": "open"}, {"task_id": "t_sec", "zone": "secure"}},
+	}})
+	viewer := f.connect(f.srv.OpenToken(), "open", nil)
+	manager := f.connect(f.srv.Token(), "secure", nil)
+
+	f.appendCase("CASE-MIX", zone.Open, ledger.CellCompleted, map[string]any{"task_id": "t_sec", "seat_id": "secure-seat"})
+	f.appendCase("CASE-MIX", zone.Open, ledger.GateEvaluated, map[string]any{"scope": "task", "task_id": "t_sec", "receipt_id": "rcpt_sec", "passed": true})
+	f.appendCase("CASE-MIX", zone.Open, ledger.CellCompleted, map[string]any{"seat_id": "secure-seat"}) // task-less: fail closed
+	f.appendCase("CASE-MIX", zone.Open, ledger.GateEvaluated, map[string]any{"scope": "task", "task_id": "t_open", "receipt_id": "rcpt_open", "passed": true})
+
+	seen, ok := collect(viewer, 3*time.Second, func(e web.StreamEnvelope) bool { return e.Type == "gate.evaluated" && e.Data["task_id"] == "t_open" })
+	if !ok {
+		t.Fatalf("open task gate not delivered; saw %+v", seen)
+	}
+	for _, e := range seen {
+		if e.Data["task_id"] == "t_sec" || e.Data["seat_id"] == "secure-seat" || e.Data["receipt_id"] == "rcpt_sec" {
+			t.Fatalf("open viewer received secure task event %+v", e)
+		}
+		if _, has := e.Data["receipt_id"]; has {
+			t.Fatalf("receipt IDs are not exposed to open viewers by REST either: %+v", e)
+		}
+	}
+	// The manager still sees everything.
+	if seen, ok := collect(manager, 3*time.Second, func(e web.StreamEnvelope) bool { return e.Data["task_id"] == "t_sec" && e.Type == "gate.evaluated" }); !ok {
+		t.Fatalf("manager must receive secure task gate; saw %+v", seen)
+	}
+}
+
+// Review P2 (88bb72f): with many cases the resume frame built from stream.ready cursors exceeds the server's 4KB
+// client-frame limit and the server closes the socket before stream.ready. Clients must then fall back to an empty
+// resume (+ REST resync), which this test shows the server accepts.
+func TestStreamOversizedResumeIsRejectedButEmptyResumeRecovers(t *testing.T) {
+	f := newStreamFixture(t, 0)
+	for i := 0; i < 260; i++ {
+		f.openCase(fmt.Sprintf("CASE-BULK-%04d", i), zone.Secure)
+	}
+	_, tk := f.ticket(f.srv.Token(), "secure")
+	conn, _ := f.dial(tk, f.ts.URL)
+	_ = conn.WriteJSON(map[string]any{"op": "resume", "after": map[string]int64{}})
+	var ready struct {
+		Type    string           `json:"type"`
+		Cursors map[string]int64 `json:"cursors"`
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err := conn.ReadJSON(&ready); err != nil || ready.Type != "stream.ready" {
+		t.Fatalf("expected stream.ready, got %+v err=%v", ready, err)
+	}
+	conn.Close()
+	hello, _ := json.Marshal(map[string]any{"op": "resume", "after": ready.Cursors})
+	if len(hello) <= 4096 {
+		t.Fatalf("fixture too small: resume frame is %d bytes", len(hello))
+	}
+
+	_, tk = f.ticket(f.srv.Token(), "secure")
+	big, _ := f.dial(tk, f.ts.URL)
+	_ = big.WriteMessage(websocket.TextMessage, hello)
+	_ = big.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, msg, err := big.ReadMessage(); err == nil {
+		t.Fatalf("oversized resume must close the socket before stream.ready, got %s", msg)
+	}
+
+	again := f.connect(f.srv.Token(), "secure", map[string]int64{})
+	_ = again
 }
