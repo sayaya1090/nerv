@@ -151,6 +151,7 @@ type ArtifactRecord struct {
 	DeclassifiedFromDeclass string      `json:"declassified_from_declass_id,omitempty"`
 	DerivedFrom             []string    `json:"derived_from"`
 	Stale                   bool        `json:"stale"`
+	Content                 string      `json:"content,omitempty"`
 	GateReceipt             GateReceipt `json:"gate_receipt"`
 }
 

@@ -1,6 +1,6 @@
 # NERV — 웹 콘솔 아키텍처 명세 (`handbook` 프레임워크 기반)
 
-[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [핵심 유스케이스 →](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [런타임·CLI 운영 가이드 →](OPERATIONS.md)
+[↑ 프로젝트 README](../README.md) · [← 요구사항 정의서](REQUIREMENTS.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [← 인간 중심 UX 설계](UX_DESIGN.md) · [핵심 유스케이스 →](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [운영 가이드 →](OPERATIONS.md)
 
 > **목표 웹 아키텍처 명세 (2026-11-28).** 본 문서는 `handbook` 프로젝트에서 정립하고 `magi/clients/web/ui`에서 단일 바이너리 Go BFF와 결합해 검증한 **Java/GWT 멀티모듈 마이크로 프론트엔드 프레임워크**를 NERV 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`)에 적용하는 구조와 불변식을 정의합니다.
 
@@ -55,10 +55,12 @@ nerv/
 │       ├── nerv-bridge/         # [라이브러리] window 전역 브리지 계약 + CONTRACTS.md 대응 JsType DTO
 │       ├── ui-components/       # [라이브러리] 공용 MD3 복합 위젯 (언덕 차트, ETA 배지, Zone 칩, Before/After 표)
 │       ├── shell-ui/            # [화면/셸] 상단 바, 서버 주도 메뉴 레일, URL 라우터, Frame 관리, 단일 SSE 소유자
-│       ├── inbox-ui/            # [화면] 결정 수신함 (헌장 비준, 직군 원클릭 배치, 반출 스캐너·마스킹 diff, 예산/수축 승인)
+│       ├── inbox-ui/            # [화면] 결정 수신함 (헌장 비준, 직군 배치, 좌우 대조 반출 마스킹, 배포 승인)
 │       ├── cases-ui/            # [화면] 진행 케이스 목록 + A3 케이스 시트 상세 (언덕 차트, Pact DAG, K/N 관문, 성적표)
-│       ├── hub-ui/              # [화면] 공유 산출물 허브 카탈로그, 계보(derived_from) 그래프, Stale 표시, 공개 파생본 조회
-│       ├── seats-ui/            # [화면] 8대 표준 직군 프로비저닝 + Seat별 Role Dossier 열람·가지치기·드림 이력
+│       ├── issues-ui/           # [화면] 피드백 수렴(오염 배지 포함) 집계 및 이슈 추적 보드 (Feedback → Issue → Case 연결)
+│       ├── releases-ui/         # [화면] 릴리즈 타임라인, 테스트 마일스톤 일정표, 배포 준비도(Readiness Gate) 및 롤백 제어
+│       ├── hub-ui/              # [화면] 공유 산출물 허브 3단 문서 리더(deliverable.md), 계보 그래프, Stale·공개본 열람
+│       ├── seats-ui/            # [화면] 9대 표준 직군 프로비저닝 + Seat별 Role Dossier 열람·가지치기·드림 이력
 │       └── demo-ui/             # [비운영 목] 정적 데모·시각 회귀 시험용 회선 목 (assembleConsole에서는 제외)
 ```
 

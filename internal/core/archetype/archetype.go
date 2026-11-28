@@ -16,6 +16,7 @@ const (
 	FrontendDev      ID = "frontend-dev"
 	Architect        ID = "architect"
 	SREOps           ID = "sre-ops"
+	QARelease        ID = "qa-release"
 	ProductDesigner  ID = "product-designer"
 	MarketResearcher ID = "market-researcher"
 	GrowthMarketer   ID = "growth-marketer"
@@ -58,6 +59,7 @@ var catalog = map[ID]Spec{
 	FrontendDev:      {ID: FrontendDev, DefaultZone: zone.Secure, DefaultToolPresets: []ToolPreset{PresetRepoReadonly, PresetCellWrite}, NamespacePrefixes: []string{"ui/"}, DefaultPlaybookID: "frontend-dev-v1"},
 	Architect:        {ID: Architect, DefaultZone: zone.Secure, DefaultToolPresets: []ToolPreset{PresetRepoReadonly, PresetCellWrite}, NamespacePrefixes: []string{"contracts/", "specs/"}, DefaultPlaybookID: "architect-v1"},
 	SREOps:           {ID: SREOps, DefaultZone: zone.Secure, DefaultToolPresets: []ToolPreset{PresetRepoReadonly, PresetCellWrite}, NamespacePrefixes: []string{"ops/", "perf/"}, DefaultPlaybookID: "sre-ops-v1"},
+	QARelease:        {ID: QARelease, DefaultZone: zone.Secure, DefaultToolPresets: []ToolPreset{PresetRepoReadonly, PresetCellWrite}, NamespacePrefixes: []string{"qa/", "releases/"}, DefaultPlaybookID: "qa-release-v1"},
 	ProductDesigner:  {ID: ProductDesigner, DefaultZone: zone.Secure, DefaultToolPresets: []ToolPreset{PresetRepoReadonly, PresetCellWrite}, NamespacePrefixes: []string{"design/", "specs/"}, DefaultPlaybookID: "product-designer-v1"},
 	MarketResearcher: {ID: MarketResearcher, DefaultZone: zone.Open, DefaultToolPresets: []ToolPreset{PresetWebResearch, PresetBrowserReadonly}, NamespacePrefixes: []string{"market/"}, DefaultPlaybookID: "market-researcher-v1"},
 	GrowthMarketer:   {ID: GrowthMarketer, DefaultZone: zone.Open, DefaultToolPresets: []ToolPreset{PresetWebResearch, PresetBrowserReadonly}, NamespacePrefixes: []string{"marketing/"}, DefaultPlaybookID: "growth-marketer-v1"},
@@ -70,10 +72,10 @@ func Lookup(id ID) (Spec, bool) {
 	return s, ok
 }
 
-// All returns all 8 built-in archetypes in deterministic order.
+// All returns all 9 built-in archetypes in deterministic order.
 func All() []Spec {
 	order := []ID{
-		BackendDev, FrontendDev, Architect, SREOps,
+		BackendDev, FrontendDev, Architect, SREOps, QARelease,
 		ProductDesigner, MarketResearcher, GrowthMarketer, SecurityAuditor,
 	}
 	out := make([]Spec, 0, len(order))

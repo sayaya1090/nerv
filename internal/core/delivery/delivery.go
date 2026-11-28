@@ -1,0 +1,307 @@
+package delivery
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+// FeedbackChannel identifies where a user or operational observation originated.
+type FeedbackChannel string
+
+const (
+	ChannelCustomerPortal FeedbackChannel = "customer_portal"
+	ChannelSupportTicket  FeedbackChannel = "support_ticket"
+	ChannelAppReview      FeedbackChannel = "app_review"
+	ChannelQATesting      FeedbackChannel = "qa_testing"
+	ChannelCanarySLO      FeedbackChannel = "canary_slo"
+	ChannelPostmortem     FeedbackChannel = "postmortem"
+)
+
+// IsExternal reports whether ch originates from untrusted external inputs (open zone).
+func (ch FeedbackChannel) IsExternal() bool {
+	switch ch {
+	case ChannelCustomerPortal, ChannelSupportTicket, ChannelAppReview:
+		return true
+	default:
+		return false
+	}
+}
+
+// Feedback represents an inbound user or operational signal prior to or linked with an Issue.
+type Feedback struct {
+	FeedbackID      string          `json:"feedback_id"`
+	Channel         FeedbackChannel `json:"channel"`
+	OriginZone      zone.Zone       `json:"origin_zone"`
+	ExternalSourced bool            `json:"external_sourced"`
+	UntaintedVia    string          `json:"untainted_via,omitempty"`
+	Reporter        string          `json:"reporter"`
+	Summary         string          `json:"summary"`
+	LinkedIssueID   string          `json:"linked_issue_id,omitempty"`
+	CreatedAt       string          `json:"created_at"`
+}
+
+// IsTainted evaluates whether this feedback carries untrusted external prose that must pass
+// Extractor Quarantine before entering a secure cell_execute prompt.
+func (f Feedback) IsTainted() bool {
+	return zone.IsTainted(f.ExternalSourced || f.Channel.IsExternal(), false, f.UntaintedVia)
+}
+
+// Severity ranks operational urgency for human triage.
+type Severity string
+
+const (
+	SeverityCritical Severity = "critical"
+	SeverityHigh     Severity = "high"
+	SeverityMedium   Severity = "medium"
+	SeverityLow      Severity = "low"
+)
+
+func (s Severity) Valid() bool {
+	return s == SeverityCritical || s == SeverityHigh || s == SeverityMedium || s == SeverityLow
+}
+
+// IssueStatus tracks an Issue from initial report through Case resolution and Release shipment.
+type IssueStatus string
+
+const (
+	IssueOpen      IssueStatus = "open"
+	IssueTriaged   IssueStatus = "triaged"
+	IssueInCase    IssueStatus = "in_case"
+	IssueVerified  IssueStatus = "verified"
+	IssueScheduled IssueStatus = "scheduled"
+	IssueReleased  IssueStatus = "released"
+	IssueWontFix   IssueStatus = "wontfix"
+)
+
+// Issue connects inbound Feedback signals to problem-solving Cases and outbound Releases.
+type Issue struct {
+	IssueID         string      `json:"issue_id"`
+	Title           string      `json:"title"`
+	Kind            string      `json:"kind"` // bug | regression | perf | security | feature | stale_artifact
+	Severity        Severity    `json:"severity"`
+	Status          IssueStatus `json:"status"`
+	Zone            zone.Zone   `json:"zone"`
+	OwnerSeat       string      `json:"owner_seat,omitempty"`
+	FeedbackIDs     []string    `json:"feedback_ids,omitempty"`
+	ActiveCaseID    string      `json:"active_case_id,omitempty"`
+	TargetReleaseID string      `json:"target_release_id,omitempty"`
+	CreatedAt       string      `json:"created_at"`
+}
+
+// ValidateIssue checks required human-facing fields on an Issue.
+func ValidateIssue(iss Issue) error {
+	if strings.TrimSpace(iss.IssueID) == "" || strings.TrimSpace(iss.Title) == "" {
+		return errors.New("issue_id and title are required")
+	}
+	if !iss.Severity.Valid() {
+		return fmt.Errorf("invalid severity %q", iss.Severity)
+	}
+	if !iss.Zone.Valid() {
+		return zone.ErrInvalidZone
+	}
+	return nil
+}
+
+// MilestoneStatus tracks each scheduled test phase of a Release.
+type MilestoneStatus string
+
+const (
+	MilestonePending MilestoneStatus = "pending"
+	MilestoneRunning MilestoneStatus = "running"
+	MilestonePassed  MilestoneStatus = "passed"
+	MilestoneFailed  MilestoneStatus = "failed"
+	MilestoneWaived  MilestoneStatus = "waived"
+)
+
+func (ms MilestoneStatus) Valid() bool {
+	switch ms {
+	case MilestonePending, MilestoneRunning, MilestonePassed, MilestoneFailed, MilestoneWaived:
+		return true
+	default:
+		return false
+	}
+}
+
+// TestMilestone represents one scheduled test or audit gate on the Release calendar.
+type TestMilestone struct {
+	MilestoneID string          `json:"milestone_id"` // e.g. unit_regression, staging_e2e, security_audit, canary_smoke
+	Title       string          `json:"title"`
+	OwnerSeat   string          `json:"owner_seat"`
+	PlannedDate string          `json:"planned_date"` // YYYY-MM-DD or ISO-8601 window
+	CompletedAt string          `json:"completed_at,omitempty"`
+	Status      MilestoneStatus `json:"status"`
+	ArtifactURI string          `json:"artifact_uri,omitempty"` // test report deliverable in Artifact Hub
+	Note        string          `json:"note,omitempty"`
+}
+
+// DeployStrategy enumerates supported rollout patterns.
+type DeployStrategy string
+
+const (
+	StrategyRolling   DeployStrategy = "rolling"
+	StrategyCanary    DeployStrategy = "canary"
+	StrategyBlueGreen DeployStrategy = "blue_green"
+)
+
+// DeploymentPlan defines the target window, rollout strategy, and rollback anchor of a Release.
+type DeploymentPlan struct {
+	Environment      string         `json:"environment"` // staging | production
+	Strategy         DeployStrategy `json:"strategy"`
+	PlannedWindow    string         `json:"planned_window"`
+	CandidateSHA     string         `json:"candidate_sha,omitempty"`
+	RollbackRef      string         `json:"rollback_ref"`
+	DeployDecisionID string         `json:"deploy_decision_id,omitempty"`
+	Approved         bool           `json:"approved"`
+}
+
+// ReleaseState tracks the end-to-end release train lifecycle.
+type ReleaseState string
+
+const (
+	ReleasePlanning       ReleaseState = "planning"
+	ReleaseCodeFreeze     ReleaseState = "code_freeze"
+	ReleaseTesting        ReleaseState = "testing"
+	ReleaseReadyForDeploy ReleaseState = "ready_for_deploy"
+	ReleaseReleased       ReleaseState = "released"
+	ReleaseRolledBack     ReleaseState = "rolled_back"
+)
+
+// Release coordinates code freeze, test schedules, included Cases/Issues, and deployment sign-off.
+type Release struct {
+	ReleaseID     string          `json:"release_id"`
+	Version       string          `json:"version"`
+	Title         string          `json:"title"`
+	Zone          zone.Zone       `json:"zone"`
+	State         ReleaseState    `json:"state"`
+	FreezeDate    string          `json:"freeze_date"`
+	ReleaseDate   string          `json:"release_date"`
+	IncludedCases []string        `json:"included_cases,omitempty"`
+	IncludedIssue []string        `json:"included_issues,omitempty"`
+	TestSchedule  []TestMilestone `json:"test_schedule"`
+	Deployment    DeploymentPlan  `json:"deployment"`
+}
+
+// ReadinessReport summarizes whether a Release is safe to deploy and lists human-readable blockers.
+type ReadinessReport struct {
+	Ready            bool     `json:"ready"`
+	MilestonesPassed int      `json:"milestones_passed"`
+	MilestonesTotal  int      `json:"milestones_total"`
+	Blockers         []string `json:"blockers"`
+}
+
+var ErrReleaseNotReady = errors.New("release readiness gate blocked deployment")
+
+// ValidateRelease checks structural invariants of a Release plan.
+func ValidateRelease(r Release) error {
+	if strings.TrimSpace(r.ReleaseID) == "" || strings.TrimSpace(r.Version) == "" {
+		return errors.New("release_id and version are required")
+	}
+	if !r.Zone.Valid() {
+		return zone.ErrInvalidZone
+	}
+	if len(r.TestSchedule) == 0 {
+		return errors.New("release must declare at least one test_schedule milestone")
+	}
+	if strings.TrimSpace(r.Deployment.RollbackRef) == "" {
+		return errors.New("deployment.rollback_ref is required before planning a release")
+	}
+	return nil
+}
+
+// CheckReadiness evaluates all scheduled test milestones, linked issue verification states,
+// and manager deploy_approve status.
+func (r Release) CheckReadiness(issues map[string]Issue) ReadinessReport {
+	rep := ReadinessReport{
+		MilestonesTotal: len(r.TestSchedule),
+	}
+	for _, m := range r.TestSchedule {
+		if m.Status == MilestonePassed || m.Status == MilestoneWaived {
+			rep.MilestonesPassed++
+			continue
+		}
+		rep.Blockers = append(rep.Blockers, fmt.Sprintf("테스트 일정 미통과: %s (%s, 담당: %s, 예정: %s)",
+			m.Title, m.Status, m.OwnerSeat, m.PlannedDate))
+	}
+	for _, issID := range r.IncludedIssue {
+		iss, ok := issues[issID]
+		if !ok {
+			rep.Blockers = append(rep.Blockers, fmt.Sprintf("포함된 이슈 %s 정보를 찾을 수 없음", issID))
+			continue
+		}
+		if iss.Status != IssueVerified && iss.Status != IssueScheduled && iss.Status != IssueReleased {
+			rep.Blockers = append(rep.Blockers, fmt.Sprintf("포함된 이슈 미해결: %s (%s, 현재 상태: %s)",
+				iss.IssueID, iss.Title, iss.Status))
+		}
+	}
+	if r.Deployment.Environment == "production" && !r.Deployment.Approved {
+		rep.Blockers = append(rep.Blockers, "관리자 운영 배포 승인(deploy_approve) 대기 중")
+	}
+	rep.Ready = len(rep.Blockers) == 0
+	return rep
+}
+
+// RenderReleaseMarkdown produces a clean, human-readable Korean Markdown deliverable document
+// summarizing the Release schedule, test gate matrix, included Issues/Cases, and rollback runbook.
+func RenderReleaseMarkdown(r Release, issues map[string]Issue) string {
+	readiness := r.CheckReadiness(issues)
+	statusBadge := "승인 대기 / 점검 중"
+	if readiness.Ready {
+		statusBadge = "배포 준비 완료 (Ready)"
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "# 릴리즈 계획 및 테스트·배포 성적표 — %s (%s)\n\n", r.Version, r.ReleaseID)
+	fmt.Fprintf(&b, "- **릴리즈 제목**: %s\n", r.Title)
+	fmt.Fprintf(&b, "- **현재 단계**: `%s` · **배포 판정**: **%s** (테스트 관문 `%d/%d`)\n",
+		r.State, statusBadge, readiness.MilestonesPassed, readiness.MilestonesTotal)
+	fmt.Fprintf(&b, "- **코드 프리즈**: `%s` · **목표 배포일**: `%s`\n", r.FreezeDate, r.ReleaseDate)
+	fmt.Fprintf(&b, "- **배포 환경 / 전략**: `%s` / `%s` (`롤백 기준점: %s`)\n\n",
+		r.Deployment.Environment, r.Deployment.Strategy, r.Deployment.RollbackRef)
+
+	b.WriteString("## 1. 테스트 일정 및 검증 관문 현황\n\n")
+	b.WriteString("| 마일스톤 ID | 테스트 항목 | 담당 Seat | 목표 일정 | 상태 | 증적 산출물 |\n")
+	b.WriteString("|---|---|---|---|---|---|\n")
+	for _, m := range r.TestSchedule {
+		art := "—"
+		if m.ArtifactURI != "" {
+			art = "`" + m.ArtifactURI + "`"
+		}
+		fmt.Fprintf(&b, "| `%s` | %s | `%s` | %s | `%s` | %s |\n",
+			m.MilestoneID, m.Title, m.OwnerSeat, m.PlannedDate, m.Status, art)
+	}
+	b.WriteString("\n")
+
+	b.WriteString("## 2. 포함 이슈 및 해결 케이스 추적\n\n")
+	if len(r.IncludedIssue) == 0 {
+		b.WriteString("- 등록된 대상 이슈가 없습니다.\n\n")
+	} else {
+		b.WriteString("| 이슈 ID | 심각도 | 제목 | 연결 케이스 | 피드백 수 | 상태 |\n")
+		b.WriteString("|---|---|---|---|---|---|\n")
+		for _, id := range r.IncludedIssue {
+			if iss, ok := issues[id]; ok {
+				caseRef := "—"
+				if iss.ActiveCaseID != "" {
+					caseRef = "`" + iss.ActiveCaseID + "`"
+				}
+				fmt.Fprintf(&b, "| `%s` | `%s` | %s | %s | %d건 | `%s` |\n",
+					iss.IssueID, iss.Severity, iss.Title, caseRef, len(iss.FeedbackIDs), iss.Status)
+			} else {
+				fmt.Fprintf(&b, "| `%s` | — | (미조회) | — | 0건 | `unknown` |\n", id)
+			}
+		}
+		b.WriteString("\n")
+	}
+
+	b.WriteString("## 3. 잔여 배포 차단 요인 (Blockers)\n\n")
+	if len(readiness.Blockers) == 0 {
+		b.WriteString("- 차단 요인 없음 — 즉시 배포 가능 상태입니다.\n")
+	} else {
+		for _, blk := range readiness.Blockers {
+			fmt.Fprintf(&b, "- [ ] %s\n", blk)
+		}
+	}
+	return b.String()
+}

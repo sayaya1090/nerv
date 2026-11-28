@@ -130,8 +130,11 @@ func TestDocumentationLinksAndUseCaseTestRefs(t *testing.T) {
 
 	mdFiles := []string{
 		"README.md",
+		"docs/REQUIREMENTS.md",
 		"docs/ARCHITECTURE.md",
+		"docs/UX_DESIGN.md",
 		"docs/CONTRACTS.md",
+		"docs/CLASS_DIAGRAM.md",
 		"docs/USECASES.md",
 		"docs/OPERATIONS.md",
 		"docs/WEB_UI.md",

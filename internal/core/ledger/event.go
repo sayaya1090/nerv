@@ -25,6 +25,13 @@ const (
 	ArtifactDeclassRejected Type = "artifact.declass_rejected"
 	ArtifactRead            Type = "artifact.read"
 	ArtifactStaleMarked     Type = "artifact.stale_marked"
+	FeedbackRecorded        Type = "feedback.recorded"
+	IssueOpened             Type = "issue.opened"
+	IssueUpdated            Type = "issue.updated"
+	ReleasePlanned          Type = "release.planned"
+	ReleaseTestUpdated      Type = "release.test_updated"
+	ReleaseDeployed         Type = "release.deployed"
+	ReleaseRolledBack       Type = "release.rolled_back"
 )
 
 // Case ledger fact event vocabulary (must match docs/CONTRACTS.md §1.2).
@@ -50,6 +57,8 @@ func GlobalFactTypes() []Type {
 		ReflectionRecorded, DreamConsolidated, DossierPruned,
 		ArtifactPublished, ArtifactDeclassified, ArtifactDeclassRejected,
 		ArtifactRead, ArtifactStaleMarked,
+		FeedbackRecorded, IssueOpened, IssueUpdated,
+		ReleasePlanned, ReleaseTestUpdated, ReleaseDeployed, ReleaseRolledBack,
 	}
 }
 

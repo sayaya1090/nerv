@@ -1,6 +1,6 @@
 # NERV — 아키텍처 명세
 
-[↑ 프로젝트 README](../README.md) · [핵심 유스케이스 →](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [런타임·CLI 운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
+[↑ 프로젝트 README](../README.md) · [요구사항 정의서 →](REQUIREMENTS.md) · [인간 중심 UX 설계 →](UX_DESIGN.md) · [핵심 유스케이스 →](USECASES.md) · [데이터·산출물·직군 계약 →](CONTRACTS.md) · [클래스 설계 →](CLASS_DIAGRAM.md) · [런타임·CLI 운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
 
 > **목표 아키텍처 명세 (2026-11-28).** 본 문서는 구현 착수 전에 NERV(`nerv`)의 계층 구조, 전역/케이스 원장 분리, 상태머신, 예측 모델, 모델 엔드포인트 기반 보안 구역(`Zone`) 통제, `Cell` 병합 절차, 그리고 표준 직군 기반 리플렉션·드림 성장 모델을 정의합니다. 세부 JSON 스키마는 [CONTRACTS.md](CONTRACTS.md)에 있습니다.
 
@@ -239,6 +239,7 @@ LLM이 작성한 `Pact` 초안에 `sh -c "..."`나 임의 실행 파일 경로�
 | `frontend-dev` | `secure` | `repo-readonly`, `cell-write` | `ui/<담당모듈>/**` | UI 구현 · 접근성/레이아웃 검증 · `gradle-test`(`gwt-test` Playwright) |
 | `architect` | `secure` | `repo-readonly`, `cell-write` | `contracts/**`, `specs/**` | OpenAPI / Protobuf 계약 · `buf-breaking` / `oasdiff-breaking` 검증 |
 | `sre-ops` | `secure` | `repo-readonly`, `cell-write` | `ops/**`, `perf/**` | 장애 근본 원인 트레이스 · 재현 스크립트 · SLO 지표 변화 검증 |
+| `qa-release` | `secure` | `repo-readonly`, `cell-write` | `qa/**`, `releases/**` | 릴리즈 테스트 일정 검증 · 스테이징 E2E 증적 · 배포 준비도 성적표 발행 |
 | `product-designer` | `secure` | `repo-readonly`, `cell-write` | `design/**`, `specs/**` | 화면 흐름·컴포넌트 상태 명세 · 카피 글자 수/반응형 제약 정의 |
 | `market-researcher` | `open` | `web-research`, `browser-readonly` | `market/**` | 경쟁사·시장 조사 정형 JSON · `nerv-check-json-schema` + `nerv-check-citations` |
 | `growth-marketer` | `open` | `web-research`, `browser-readonly` | `marketing/**` | 포지셔닝·랜딩 카피·실험 가설 · `nerv-check-json-schema` + `nerv-check-citations` |

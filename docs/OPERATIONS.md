@@ -84,9 +84,12 @@ approved_for_secure = false
 | `nerv case new` | `./nerv case new -id CASE-18 -goal "팀 요금제 출시" -zone secure -minutes 45 -cost 5.0` | 새 케이스를 생성하고 오르막 `investigating` 상태로 진입시킵니다. |
 | `nerv pact check` | `./nerv pact check -file pact.json` | `Pact` JSON 파일의 스키마 버전, 선언된 결정 노드(`decisions[]`), 러너 허용목록, `$slot` 바인딩, 오염 격리(`Extractor Quarantine`), DAG 무순환성 및 위상 실행 순서를 오프라인 검증합니다. |
 | `nerv declass` | `./nerv declass -case CASE-18 -id dec_20261128_002 -src specs/team@v1 -summary "..."` | 공개 요약본을 결정론적 스캐너로 먼저 검사합니다. 시크릿·내부 호스트·절대경로·5줄 초과 코드가 발견되면 즉시 종료 코드 `1`로 거절하고 `artifact.declass_rejected`를 남기며, 통과 시 결정 수신함에 상정합니다. |
-| `nerv decide` | `./nerv decide -case CASE-18 -id dec_20261128_002 -pick approve_public` | 대기 중인 결정 카드를 선택한 옵션 또는 공통 동작(`defer`, `abort_case`)으로 처리하고, 블로킹 상태였다면 얕은 히스토리(`resume_target`) 상태로 복귀시킵니다. |
-| `nerv hub` | `./nerv hub -zone open` | 지정 구역에서 접근 가능한 공유 산출물 허브(`Artifact Hub`) 목록과 실시간 오염(`TAINTED`) 판정 상태를 출력합니다. |
-| `nerv status` | `./nerv status` | 미결 결정 수신함(`Decision Inbox`) 카드 목록, 활성 케이스 언덕 상태, `AtRisk` 건수, 예산/ETA 현황판을 한 화면에 출력합니다. |
+| `nerv decide` | `./nerv decide 1 1` *(또는 `-case CASE-18 -id dec_... -pick ...`)* | 수신함 순번(`#1`)과 선택지 번호(`1`)만으로 즉시 결정하거나, 자동화 스크립트용 명시적 ID로 처리합니다. |
+| `nerv feedback` | `./nerv feedback add -id fb_01 -channel customer_portal -summary "..." -issue ISS-42` | 외부 고객(`open` 오염 격리) 및 내부 QA/관측(`secure`) 피드백을 수렴·조회합니다. |
+| `nerv issue` | `./nerv issue new -id ISS-42 -title "..." -severity high -case CASE-11 -release REL-01` | 피드백이 연결된 이슈를 등록하고 해결 케이스·목표 릴리즈를 추적합니다. |
+| `nerv release` | `./nerv release plan ...` / `test ...` / `render -id REL-01 -out release.md` | 릴리즈·테스트 일정·배포 관문을 관리하고 실물 마크다운 성적표 산출물(`deliverable.md`)을 허브 및 지정 경로에 발행합니다. |
+| `nerv hub` | `./nerv hub -zone open` | 지정 구역에서 접근 가능한 공유 산출물 허브(`Artifact Hub`) 목록과 실물 파일 경로, 실시간 오염(`TAINTED`) 상태를 출력합니다. |
+| `nerv status` | `./nerv status` | 미결 결정 수신함(`#1`, `#2` 번호 부여), 활성 케이스 언덕 현황, 예정된 릴리즈·테스트 관문(`K/N`)을 한 화면에 출력합니다. |
 
 ---
 

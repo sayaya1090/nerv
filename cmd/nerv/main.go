@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
@@ -16,6 +17,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/forecast"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -53,6 +55,12 @@ func run(args []string) int {
 		return cmdPact(dataDir, args[1:])
 	case "case":
 		return cmdCase(dataDir, args[1:])
+	case "feedback":
+		return cmdFeedback(dataDir, args[1:])
+	case "issue", "issues":
+		return cmdIssue(dataDir, args[1:])
+	case "release", "releases":
+		return cmdRelease(dataDir, args[1:])
 	case "declass":
 		return cmdDeclass(dataDir, args[1:])
 	case "decide":
@@ -61,7 +69,7 @@ func run(args []string) int {
 		printUsage()
 		return 0
 	default:
-		fmt.Fprintf(os.Stderr, "nerv: unknown subcommand %q\n\n", args[0])
+		fmt.Fprintf(os.Stderr, "nerv: 알 수 없는 명령어 %q (`nerv help`로 사용법을 확인하십시오)\n\n", args[0])
 		printUsage()
 		return 2
 	}
@@ -246,12 +254,16 @@ func cmdHub(dataDir string, args []string) int {
 		fmt.Printf("no canonical artifacts visible in zone=%s.\n", *z)
 		return 0
 	}
-	fmt.Printf("%-38s %-8s %-10s %-18s %s\n", "ARTIFACT URI", "ZONE", "TAINTED", "PRODUCER SEAT", "TITLE")
-	fmt.Println(strings.Repeat("─", 96))
+	fmt.Printf("%-36s %-8s %-8s %-20s %s\n", "ARTIFACT URI", "ZONE", "TAINTED", "PRODUCER SEAT", "PATH / TITLE")
+	fmt.Println(strings.Repeat("─", 100))
 	for _, rec := range list {
 		tainted := zone.IsTainted(rec.ExternalSourced, false, rec.UntaintedVia)
 		uri := fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version)
-		fmt.Printf("%-38s %-8s %-10v %-18s %s\n", uri, rec.OriginZone, tainted, rec.ProducerSeat, rec.Title)
+		label := rec.Title
+		if rec.Path != "" {
+			label = fmt.Sprintf("%s (%s)", rec.Title, rec.Path)
+		}
+		fmt.Printf("%-36s %-8s %-8v %-20s %s\n", uri, rec.OriginZone, tainted, rec.ProducerSeat, label)
 	}
 	return 0
 }
@@ -325,6 +337,254 @@ func cmdCase(dataDir string, args []string) int {
 	return 0
 }
 
+func cmdFeedback(dataDir string, args []string) int {
+	svc, err := openService(dataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+		return 1
+	}
+	if len(args) == 0 || args[0] == "list" {
+		list, err := svc.ListFeedback(context.Background(), zone.Secure)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv feedback: %v\n", err)
+			return 1
+		}
+		if len(list) == 0 {
+			fmt.Println("수집된 피드백이 없습니다. `nerv feedback add`로 등록하십시오.")
+			return 0
+		}
+		fmt.Printf("%-16s %-16s %-8s %-8s %-10s %s\n", "ID", "CHANNEL", "ZONE", "TAINTED", "ISSUE", "SUMMARY")
+		fmt.Println(strings.Repeat("─", 92))
+		for _, fb := range list {
+			iss := fb.LinkedIssueID
+			if iss == "" {
+				iss = "—"
+			}
+			fmt.Printf("%-16s %-16s %-8s %-8v %-10s %s\n",
+				fb.FeedbackID, fb.Channel, fb.OriginZone, fb.IsTainted(), iss, fb.Summary)
+		}
+		return 0
+	}
+	if args[0] != "add" {
+		fmt.Fprintln(os.Stderr, "usage: nerv feedback add -id fb_01 -channel customer_portal|qa_testing|canary_slo -summary \"...\" [-issue ISS-01]")
+		return 2
+	}
+	fs := flag.NewFlagSet("feedback add", flag.ContinueOnError)
+	id := fs.String("id", "", "feedback ID (e.g. fb_01)")
+	ch := fs.String("channel", "customer_portal", "channel (customer_portal|support_ticket|app_review|qa_testing|canary_slo|postmortem)")
+	rep := fs.String("from", "user", "reporter identifier")
+	sum := fs.String("summary", "", "feedback summary")
+	iss := fs.String("issue", "", "optional linked issue ID")
+	if err := fs.Parse(args[1:]); err != nil || *id == "" || *sum == "" {
+		fmt.Fprintln(os.Stderr, "usage: nerv feedback add -id fb_01 -channel customer_portal|qa_testing|canary_slo -summary \"...\" [-issue ISS-01]")
+		return 2
+	}
+	fb := delivery.Feedback{
+		FeedbackID:    *id,
+		Channel:       delivery.FeedbackChannel(*ch),
+		Reporter:      *rep,
+		Summary:       *sum,
+		LinkedIssueID: *iss,
+	}
+	if err := svc.RecordFeedback(context.Background(), fb); err != nil {
+		fmt.Fprintf(os.Stderr, "nerv feedback add: %v\n", err)
+		return 1
+	}
+	fmt.Printf("recorded feedback %s (channel=%s tainted=%v)\n", fb.FeedbackID, fb.Channel, fb.IsTainted())
+	return 0
+}
+
+func cmdIssue(dataDir string, args []string) int {
+	svc, err := openService(dataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+		return 1
+	}
+	if len(args) == 0 || args[0] == "list" {
+		issues, err := svc.ListIssues(context.Background(), zone.Secure)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv issue: %v\n", err)
+			return 1
+		}
+		if len(issues) == 0 {
+			fmt.Println("등록된 이슈가 없습니다. `nerv issue new`로 생성하십시오.")
+			return 0
+		}
+		keys := make([]string, 0, len(issues))
+		for k := range issues {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		fmt.Printf("%-10s %-10s %-12s %-10s %-14s %s\n", "ISSUE", "SEVERITY", "STATUS", "CASE", "RELEASE", "TITLE")
+		fmt.Println(strings.Repeat("─", 92))
+		for _, k := range keys {
+			iss := issues[k]
+			cRef, rRef := iss.ActiveCaseID, iss.TargetReleaseID
+			if cRef == "" {
+				cRef = "—"
+			}
+			if rRef == "" {
+				rRef = "—"
+			}
+			fmt.Printf("%-10s %-10s %-12s %-10s %-14s %s\n",
+				iss.IssueID, iss.Severity, iss.Status, cRef, rRef, iss.Title)
+		}
+		return 0
+	}
+	if args[0] != "new" {
+		fmt.Fprintln(os.Stderr, "usage: nerv issue new -id ISS-01 -title \"...\" [-severity high] [-kind bug] [-case CASE-01] [-release REL-01]")
+		return 2
+	}
+	fs := flag.NewFlagSet("issue new", flag.ContinueOnError)
+	id := fs.String("id", "", "issue ID (e.g. ISS-01)")
+	title := fs.String("title", "", "issue title")
+	sev := fs.String("severity", "high", "severity (critical|high|medium|low)")
+	kind := fs.String("kind", "bug", "kind (bug|regression|perf|security|feature|stale_artifact)")
+	z := fs.String("zone", "secure", "zone (secure|open)")
+	caseID := fs.String("case", "", "linked Case ID")
+	relID := fs.String("release", "", "target Release ID")
+	status := fs.String("status", "open", "initial status (open|triaged|in_case|verified|scheduled)")
+	if err := fs.Parse(args[1:]); err != nil || *id == "" || *title == "" {
+		fmt.Fprintln(os.Stderr, "usage: nerv issue new -id ISS-01 -title \"...\" [-severity high] [-kind bug] [-case CASE-01] [-release REL-01]")
+		return 2
+	}
+	iss := delivery.Issue{
+		IssueID:         *id,
+		Title:           *title,
+		Kind:            *kind,
+		Severity:        delivery.Severity(*sev),
+		Status:          delivery.IssueStatus(*status),
+		Zone:            zone.Zone(*z),
+		ActiveCaseID:    *caseID,
+		TargetReleaseID: *relID,
+	}
+	if err := svc.OpenIssue(context.Background(), iss); err != nil {
+		fmt.Fprintf(os.Stderr, "nerv issue new: %v\n", err)
+		return 1
+	}
+	fmt.Printf("opened issue %s [%s/%s] -> %s\n", iss.IssueID, iss.Severity, iss.Status, iss.Title)
+	return 0
+}
+
+func cmdRelease(dataDir string, args []string) int {
+	svc, err := openService(dataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+		return 1
+	}
+	ctx := context.Background()
+	if len(args) == 0 || args[0] == "list" {
+		rels, err := svc.ListReleases(ctx, zone.Secure)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv release: %v\n", err)
+			return 1
+		}
+		issues, _ := svc.ListIssues(ctx, zone.Secure)
+		if len(rels) == 0 {
+			fmt.Println("등록된 릴리즈 일정이 없습니다. `nerv release plan`으로 생성하십시오.")
+			return 0
+		}
+		keys := make([]string, 0, len(rels))
+		for k := range rels {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		fmt.Printf("%-16s %-10s %-16s %-12s %-10s %s\n", "RELEASE ID", "VERSION", "STATE", "RELEASE DATE", "TESTS", "TITLE")
+		fmt.Println(strings.Repeat("─", 96))
+		for _, k := range keys {
+			r := rels[k]
+			rep := r.CheckReadiness(issues)
+			fmt.Printf("%-16s %-10s %-16s %-12s %d/%-8d %s\n",
+				r.ReleaseID, r.Version, r.State, r.ReleaseDate, rep.MilestonesPassed, rep.MilestonesTotal, r.Title)
+		}
+		return 0
+	}
+
+	switch args[0] {
+	case "plan":
+		fs := flag.NewFlagSet("release plan", flag.ContinueOnError)
+		id := fs.String("id", "", "release ID (e.g. REL-2026.12.01)")
+		ver := fs.String("version", "", "semantic version (e.g. v1.4.0)")
+		title := fs.String("title", "", "release title")
+		freeze := fs.String("freeze", "2026-12-01", "code freeze date")
+		relDate := fs.String("date", "2026-12-03", "target release date")
+		rollback := fs.String("rollback", "HEAD~1", "rollback git tag or commit")
+		issuesCSV := fs.String("issues", "", "comma-separated Issue IDs")
+		casesCSV := fs.String("cases", "", "comma-separated Case IDs")
+		if err := fs.Parse(args[1:]); err != nil || *id == "" || *ver == "" || *title == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv release plan -id REL-01 -version v1.4.0 -title \"...\" -freeze YYYY-MM-DD -date YYYY-MM-DD -rollback v1.3.0 [-issues ISS-1]")
+			return 2
+		}
+		rel := delivery.Release{
+			ReleaseID:     *id,
+			Version:       *ver,
+			Title:         *title,
+			Zone:          zone.Secure,
+			FreezeDate:    *freeze,
+			ReleaseDate:   *relDate,
+			IncludedCases: splitCSV(*casesCSV),
+			IncludedIssue: splitCSV(*issuesCSV),
+			TestSchedule: []delivery.TestMilestone{
+				{MilestoneID: "unit_regression", Title: "단위·경합 회귀 테스트", OwnerSeat: "backend-dev", PlannedDate: *freeze, Status: delivery.MilestonePending},
+				{MilestoneID: "staging_e2e", Title: "스테이징 통합 시나리오 검증", OwnerSeat: "qa-release", PlannedDate: *relDate, Status: delivery.MilestonePending},
+				{MilestoneID: "security_audit", Title: "보안·반출 감사", OwnerSeat: "security-auditor", PlannedDate: *relDate, Status: delivery.MilestonePending},
+			},
+			Deployment: delivery.DeploymentPlan{
+				Environment:   "production",
+				Strategy:      delivery.StrategyCanary,
+				PlannedWindow: *relDate,
+				RollbackRef:   *rollback,
+			},
+		}
+		artURI, err := svc.PlanRelease(ctx, rel)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv release plan: %v\n", err)
+			return 1
+		}
+		fmt.Printf("planned release %s (%s) -> deliverable published to Hub: %s\n", rel.ReleaseID, rel.Version, artURI)
+		return 0
+
+	case "test":
+		fs := flag.NewFlagSet("release test", flag.ContinueOnError)
+		id := fs.String("id", "", "release ID")
+		ms := fs.String("milestone", "", "milestone ID (unit_regression|staging_e2e|security_audit)")
+		st := fs.String("status", "passed", "status (pending|running|passed|failed|waived)")
+		art := fs.String("artifact", "", "evidence artifact URI")
+		if err := fs.Parse(args[1:]); err != nil || *id == "" || *ms == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv release test -id REL-01 -milestone staging_e2e -status passed [-artifact qa/e2e@v1]")
+			return 2
+		}
+		_, uri, err := svc.UpdateReleaseMilestone(ctx, *id, *ms, delivery.MilestoneStatus(*st), *art)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv release test: %v\n", err)
+			return 1
+		}
+		fmt.Printf("updated %s milestone %s=%s -> refreshed deliverable %s\n", *id, *ms, *st, uri)
+		return 0
+
+	case "render":
+		fs := flag.NewFlagSet("release render", flag.ContinueOnError)
+		id := fs.String("id", "", "release ID")
+		out := fs.String("out", "", "output Markdown file path")
+		if err := fs.Parse(args[1:]); err != nil || *id == "" || *out == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv release render -id REL-01 -out deliverables/REL-01.md")
+			return 2
+		}
+		rep, err := svc.ExportReleaseDeliverable(ctx, *id, *out)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv release render: %v\n", err)
+			return 1
+		}
+		fmt.Printf("wrote release deliverable to %s (ready=%v, gates=%d/%d, blockers=%d)\n",
+			*out, rep.Ready, rep.MilestonesPassed, rep.MilestonesTotal, len(rep.Blockers))
+		return 0
+
+	default:
+		fmt.Fprintln(os.Stderr, "usage: nerv release [list | plan | test | render]")
+		return 2
+	}
+}
+
 func cmdDeclass(dataDir string, args []string) int {
 	fs := flag.NewFlagSet("declass", flag.ContinueOnError)
 	caseID := fs.String("case", "", "case ID")
@@ -353,26 +613,76 @@ func cmdDeclass(dataDir string, args []string) int {
 	return 0
 }
 
+// cmdDecide supports BOTH human-friendly 1-based shortcuts (`nerv decide 1 1` or `-id #1 -pick 1`)
+// and explicit IDs (`nerv decide -case CASE-01 -id dec_01 -pick approve_public`) for automation.
 func cmdDecide(dataDir string, args []string) int {
-	fs := flag.NewFlagSet("decide", flag.ContinueOnError)
-	caseID := fs.String("case", "", "case ID")
-	id := fs.String("id", "", "decision ID (dec_*)")
-	opt := fs.String("pick", "", "option ID or system action (defer|abort_case)")
-	if err := fs.Parse(args); err != nil || *caseID == "" || *id == "" || *opt == "" {
-		fmt.Fprintln(os.Stderr, "usage: nerv decide -case CASE-01 -id dec_20261128_002 -pick <option_id|defer|abort_case>")
-		return 2
-	}
 	svc, err := openService(dataDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
 		return 1
 	}
-	if err := svc.ResolveDecision(context.Background(), *caseID, *id, *opt); err != nil {
+	ctx := context.Background()
+
+	// Ergonomic positional shortcut: `nerv decide <#index> <option_number|defer|abort_case>`
+	if len(args) == 2 && !strings.HasPrefix(args[0], "-") {
+		idxStr := strings.TrimPrefix(args[0], "#")
+		if idx, err := strconv.Atoi(idxStr); err == nil && idx >= 1 {
+			_, inbox, dErr := svc.OrderedInbox(ctx)
+			if dErr != nil {
+				fmt.Fprintf(os.Stderr, "nerv decide: %v\n", dErr)
+				return 1
+			}
+			if idx > len(inbox) {
+				fmt.Fprintf(os.Stderr, "nerv decide: 수신함 순번 #%d 없음 (현재 대기 %d건)\n", idx, len(inbox))
+				return 1
+			}
+			target := inbox[idx-1]
+			pick := resolveOptionPick(target, args[1])
+			if err := svc.ResolveDecision(ctx, target.CaseID, target.DecisionID, pick); err != nil {
+				fmt.Fprintf(os.Stderr, "nerv decide: %v\n", err)
+				return 1
+			}
+			fmt.Printf("결정 완료 [#%d · %s] %s → %q\n", idx, target.CaseID, target.DecisionID, pick)
+			return 0
+		}
+	}
+
+	fs := flag.NewFlagSet("decide", flag.ContinueOnError)
+	caseID := fs.String("case", "", "case ID")
+	id := fs.String("id", "", "decision ID (dec_*) or inbox #index")
+	opt := fs.String("pick", "", "option ID, 1-based option number, or system action (defer|abort_case)")
+	if err := fs.Parse(args); err != nil || *id == "" || *opt == "" {
+		fmt.Fprintln(os.Stderr, "usage: nerv decide <#순번> <선택지번호|defer|abort_case>  OR  nerv decide -case CASE-01 -id dec_01 -pick OPT")
+		return 2
+	}
+	if idx, err := strconv.Atoi(strings.TrimPrefix(*id, "#")); err == nil && idx >= 1 && *caseID == "" {
+		_, inbox, dErr := svc.OrderedInbox(ctx)
+		if dErr != nil || idx > len(inbox) {
+			fmt.Fprintf(os.Stderr, "nerv decide: 수신함 순번 #%d 조회 실패\n", idx)
+			return 1
+		}
+		target := inbox[idx-1]
+		pick := resolveOptionPick(target, *opt)
+		if err := svc.ResolveDecision(ctx, target.CaseID, target.DecisionID, pick); err != nil {
+			fmt.Fprintf(os.Stderr, "nerv decide: %v\n", err)
+			return 1
+		}
+		fmt.Printf("결정 완료 [#%d · %s] %s → %q\n", idx, target.CaseID, target.DecisionID, pick)
+		return 0
+	}
+	if err := svc.ResolveDecision(ctx, *caseID, *id, *opt); err != nil {
 		fmt.Fprintf(os.Stderr, "nerv decide: %v\n", err)
 		return 1
 	}
 	fmt.Printf("resolved %s on %s with %q\n", *id, *caseID, *opt)
 	return 0
+}
+
+func resolveOptionPick(d caseflow.DecisionItem, raw string) string {
+	if n, err := strconv.Atoi(raw); err == nil && n >= 1 && n <= len(d.Options) {
+		return d.Options[n-1].OptionID
+	}
+	return raw
 }
 
 func cmdStatus(dataDir string) int {
@@ -381,11 +691,14 @@ func cmdStatus(dataDir string) int {
 		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
 		return 1
 	}
-	rows, inbox, err := svc.Dashboard(context.Background())
+	ctx := context.Background()
+	rows, inbox, err := svc.OrderedInbox(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nerv status: %v\n", err)
 		return 1
 	}
+	issues, _ := svc.ListIssues(ctx, zone.Secure)
+	rels, _ := svc.ListReleases(ctx, zone.Secure)
 
 	atRisk := 0
 	for _, r := range rows {
@@ -394,47 +707,70 @@ func cmdStatus(dataDir string) int {
 		}
 	}
 
-	fmt.Printf("nerv / cases                                     ● 결정 대기 %d건 · 케이스 %d건 · 정체 경보 %d건\n", len(inbox), len(rows), atRisk)
-	fmt.Println(strings.Repeat("═", 90))
-	fmt.Printf("[내가 결정해야 할 일 (Decision Inbox) — %d건]\n", len(inbox))
-	fmt.Println(strings.Repeat("─", 90))
+	fmt.Printf("nerv 상황판   ● 결정 대기 %d건 · 케이스 %d건(정체 %d) · 추적 이슈 %d건 · 릴리즈 %d건\n",
+		len(inbox), len(rows), atRisk, len(issues), len(rels))
+	fmt.Println(strings.Repeat("═", 94))
+	fmt.Printf("[1. 내가 결정해야 할 일 (Decision Inbox) — %d건]   (빠른 결정: `nerv decide <#순번> <선택번호>`)\n", len(inbox))
+	fmt.Println(strings.Repeat("─", 94))
 	if len(inbox) == 0 {
 		fmt.Println("  대기 중인 결정 안건이 없습니다.")
 	}
 	for i, d := range inbox {
-		fmt.Printf("%d. [%s] %s · %s (id=%s)\n", i+1, d.Kind, d.CaseID, d.Headline, d.DecisionID)
+		fmt.Printf("#%d [%s] %s · %s (id=%s)\n", i+1, d.Kind, d.CaseID, d.Headline, d.DecisionID)
 		for _, ev := range d.TriedAndEvidence {
 			fmt.Printf("   · 근거: %s\n", ev)
 		}
 		var opts []string
-		for _, o := range d.Options {
-			opts = append(opts, fmt.Sprintf("[%s: %s]", o.OptionID, o.Label))
+		for idx, o := range d.Options {
+			opts = append(opts, fmt.Sprintf("[%d] %s (%s)", idx+1, o.Label, o.OptionID))
 		}
-		fmt.Printf("   · 선택지: %s  (공통: [defer] [abort_case])\n", strings.Join(opts, " "))
+		fmt.Printf("   · 선택: %s  | 공통: [defer] [abort_case]\n", strings.Join(opts, "  "))
 	}
 
 	fmt.Println()
-	fmt.Println("[진행 중인 케이스 (Active Cases)]")
-	fmt.Println(strings.Repeat("─", 90))
+	fmt.Println("[2. 진행 중인 케이스 (Active Cases)]")
+	fmt.Println(strings.Repeat("─", 94))
 	if len(rows) == 0 {
 		fmt.Println("  등록된 케이스가 없습니다. `nerv case new`로 시작하십시오.")
-		return 0
+	} else {
+		fmt.Printf("%-10s %-6s %-22s %-6s %-26s %s\n", "ID", "ZONE", "HILL", "GATES", "BUDGET / ETA", "GOAL")
+		for _, r := range rows {
+			gates := "—"
+			if r.Forecast.GatesTotal > 0 {
+				gates = fmt.Sprintf("%d/%d", r.Forecast.GatesPassed, r.Forecast.GatesTotal)
+			}
+			etaStr := fmt.Sprintf("예산 %d/%dm ($%.2f/$%.2f)",
+				r.Case.Appetite.SpentMinutes, r.Case.Appetite.MaxMinutes,
+				r.Case.Appetite.SpentCostUSD, r.Case.Appetite.MaxCostUSD,
+			)
+			if r.Forecast.ETA.Stage == forecast.StageEmpiricalDownhill && r.Forecast.ETA.P50Minutes != nil {
+				etaStr = fmt.Sprintf("ETA %dm~%dm (P50~85)", *r.Forecast.ETA.P50Minutes, *r.Forecast.ETA.P85Minutes)
+			}
+			fmt.Printf("%-10s %-6s %-22s %-6s %-26s %s\n",
+				r.Case.ID, r.Case.Zone, r.Case.State, gates, etaStr, r.Case.Goal)
+		}
 	}
-	fmt.Printf("%-10s %-6s %-22s %-6s %-26s %s\n", "ID", "ZONE", "HILL", "GATES", "BUDGET / ETA", "GOAL")
-	for _, r := range rows {
-		gates := "—"
-		if r.Forecast.GatesTotal > 0 {
-			gates = fmt.Sprintf("%d/%d", r.Forecast.GatesPassed, r.Forecast.GatesTotal)
+
+	if len(rels) > 0 {
+		fmt.Println()
+		fmt.Println("[3. 예정된 릴리즈·배포·테스트 일정 (Release Train)]")
+		fmt.Println(strings.Repeat("─", 94))
+		keys := make([]string, 0, len(rels))
+		for k := range rels {
+			keys = append(keys, k)
 		}
-		etaStr := fmt.Sprintf("예산 %d/%dm ($%.2f/$%.2f)",
-			r.Case.Appetite.SpentMinutes, r.Case.Appetite.MaxMinutes,
-			r.Case.Appetite.SpentCostUSD, r.Case.Appetite.MaxCostUSD,
-		)
-		if r.Forecast.ETA.Stage == forecast.StageEmpiricalDownhill && r.Forecast.ETA.P50Minutes != nil {
-			etaStr = fmt.Sprintf("ETA %dm~%dm (P50~85)", *r.Forecast.ETA.P50Minutes, *r.Forecast.ETA.P85Minutes)
+		slices.Sort(keys)
+		for _, k := range keys {
+			rel := rels[k]
+			rep := rel.CheckReadiness(issues)
+			readyStr := "점검중"
+			if rep.Ready {
+				readyStr = "배포가능"
+			}
+			fmt.Printf("  %s (%s) · %s · 목표일 %s · 테스트관문 %d/%d [%s]\n",
+				rel.ReleaseID, rel.Version, rel.Title, rel.ReleaseDate,
+				rep.MilestonesPassed, rep.MilestonesTotal, readyStr)
 		}
-		fmt.Printf("%-10s %-6s %-22s %-6s %-26s %s\n",
-			r.Case.ID, r.Case.Zone, r.Case.State, gates, etaStr, r.Case.Goal)
 	}
 	return 0
 }
@@ -450,18 +786,23 @@ func splitCSV(s string) []string {
 }
 
 func printUsage() {
-	fmt.Println(`NERV — 관리자용 문제 해결·작전 통제 런타임
+	fmt.Println(`NERV — 관리자 중심 문제 해결 · 산출물 · 릴리즈 거버넌스 런타임
 
-Usage:
+빠른 조작 (일상 감독):
+  nerv status                                    결정 수신함 · 케이스 언덕 · 릴리즈 일정 통합 상황판
+  nerv decide 1 1                                수신함 #1번 안건을 1번 권장 선택지로 즉시 승인
+  nerv feedback [list | add ...]                 외부 고객(open) 및 내부 QA/관측(secure) 피드백 수렴
+  nerv issue [list | new ...]                    피드백 연결 이슈 등록 및 케이스·릴리즈 추적
+  nerv release [list | plan | test | render ...] 릴리즈·배포·테스트 일정 관리 및 마크다운 산출물 생성
+
+구성 및 거버넌스:
   nerv init                                      현재 작업공간에 .nerv 원장 및 기본 nerv.toml 생성
-  nerv doctor                                    로컬 설치된 4대 네이티브 대의원(magi, agy, claude, codex) 점검
-  nerv status                                    결정 수신함 및 케이스 언덕 현황판 조회
-  nerv archetypes                                내장 8대 표준 직군 프리셋 및 도구 권한 조회
+  nerv doctor                                    로컬 4대 네이티브 대의원(magi, agy, claude, codex) 점검
+  nerv archetypes                                내장 9대 표준 직군 프리셋 조회
   nerv seat add -id ID -archetype ARCH -ns NS    도메인 담당 Seat 프로비저닝
   nerv seats [-zone secure|open]                 가시 구역 내 등록된 Seat 목록 조회
-  nerv hub [-zone secure|open]                   가시 구역 내 공유 산출물 허브(Artifact Hub) 조회
-  nerv pact check -file PACT.json                헌장(Pact) 스키마·러너 허용목록·오염 격리·위상 순서 검증
+  nerv hub [-zone secure|open]                   공유 산출물 허브 및 실물 파일 경로 조회
+  nerv pact check -file PACT.json                헌장(Pact) 스키마·러너·오염 격리·위상 순서 검증
   nerv case new -id ID -goal "..." [options]     새 문제 해결 케이스 생성
-  nerv declass -case ID -id dec_01 -src URI ...  보안 산출물 비식별 스캔 및 반출 승인 상정
-  nerv decide -case ID -id dec_01 -pick OPT      결정 수신함 안건 승인·거절 처리`)
+  nerv declass -case ID -id dec_01 -src URI ...  보안 산출물 비식별 스캔 및 반출 승인 상정`)
 }

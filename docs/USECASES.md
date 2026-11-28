@@ -16,6 +16,7 @@
 | **UC-04** | 해시 고정형(`SHA-256`) 비식별 공개 파생본(`@vN.public`) 반출 심사 및 TOCTOU 방어 | `adapter/declass`, `app.ApproveDeclassification` | 구현됨 | `TestDeclassificationScannerAndDelegateGuards`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
 | **UC-05** | 3종 격리실(`Work` → `Verify` → `Integration Cell`) 위상 병합·재검증 및 실패 시 무오염 롤백 | `adapter/cell`, `app.ExecutePact` | 구현됨 | `TestGitWorktreeCellsAndOpenZoneIsolation`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
 | **UC-06** | 구역 격리형 리플렉션(`Reflection`) 적재 및 드림(`Dream`) 기억 공고화·가지치기 | `core/dossier`, `adapter/store/jsonl` | 구현됨 | `TestZoneAndDossierInvariants`, `TestJSONLStoreConcurrentAppendAndZoneIsolation` |
+| **UC-07** | 피드백 수렴(오염 격리) → 이슈 추적 → 릴리즈·테스트 일정 및 마크다운 산출물 발행 | `core/delivery`, `app.PlanRelease` | 구현됨 | `TestFeedbackTaintIssueLifecycleAndReleaseReadiness` |
 
 ---
 
@@ -241,3 +242,33 @@ sequenceDiagram
 ### 검증 테스트
 - `TestZoneAndDossierInvariants` ([case_test.go](../internal/core/caseflow/case_test.go))
 - `TestJSONLStoreConcurrentAppendAndZoneIsolation` ([adapter_test.go](../internal/adapter/adapter_test.go)): 20개 고루틴 동시 원장 기록 단조 순서 보장 및 `open` 리더의 `secure` 전역 원장 접근 차단(`ErrLedgerZoneDenied`) 검증.
+
+---
+
+## UC-07: 피드백 수렴 → 이슈 추적 → 릴리즈·테스트 일정 및 실물 산출물 발행
+
+### 목적과 사전 조건
+- **목적**: 외부 고객 피드백(`open` 오염 격리)과 내부 QA/관측 신호를 추적 가능한 `Issue`로 묶어 `Case`와 연결하고, 출시 전 테스트 일정(`test_schedule`)과 운영 배포 승인(`deploy_approve`)이 모두 충족될 때만 배포를 허가하며 사람이 즉시 읽을 수 있는 마크다운 성적표 산출물을 생성합니다.
+
+### 실행 시퀀스
+
+```mermaid
+sequenceDiagram
+    actor Manager as 관리자 / QA
+    participant Svc as app.Service
+    participant Deliv as core/delivery
+    participant Hub as ArtifactStore (.nerv/state/hub)
+
+    Manager->>Svc: RecordFeedback(channel="customer_portal", summary="...")
+    Svc->>Deliv: Feedback.IsTainted() == true (외부 유입 오염 마킹)
+    Manager->>Svc: OpenIssue(ISS-42, feedback_ids=["fb_01"], target_release="REL-2026.12.01")
+    Manager->>Svc: PlanRelease(REL-2026.12.01, test_schedule=[unit, staging_e2e, security_audit])
+    Svc->>Deliv: RenderReleaseMarkdown(rel, issues)
+    Svc->>Hub: Publish("releases/REL-2026.12.01@v1" + 실물 deliverable.md 파일 기록)
+    Manager->>Svc: UpdateReleaseMilestone("staging_e2e", status="passed", artifact="qa/e2e@v1")
+    Svc->>Deliv: CheckReadiness(issues) — 모든 테스트 passed & 포함 이슈 verified & deploy_approve 확인
+    Svc->>Hub: Publish("releases/REL-2026.12.01@v2" 최신 성적표 갱신)
+```
+
+### 검증 테스트
+- `TestFeedbackTaintIssueLifecycleAndReleaseReadiness` ([delivery_test.go](../internal/core/delivery/delivery_test.go))

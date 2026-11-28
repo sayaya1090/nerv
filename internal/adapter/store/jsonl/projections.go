@@ -21,12 +21,35 @@ var (
 	_ port.DossierStore  = (*Store)(nil)
 )
 
-// Publish appends an artifact.published fact to the artifact's origin_zone global ledger.
+// Publish writes the physical deliverable file under <root>/hub/<origin_zone>/<uri>/v<N>/ (when Content is provided)
+// and appends an artifact.published fact to the artifact's origin_zone global ledger.
 func (s *Store) Publish(ctx context.Context, rec port.ArtifactRecord) error {
 	if !rec.OriginZone.Valid() {
 		return zone.ErrInvalidZone
 	}
-	b, err := json.Marshal(rec)
+	if rec.Version <= 0 {
+		rec.Version = 1
+	}
+	if rec.Content != "" {
+		ext := "deliverable.md"
+		if strings.Contains(rec.Kind, "json") {
+			ext = "output.json"
+		}
+		rel := filepath.Join("hub", string(rec.OriginZone), filepath.FromSlash(rec.ArtifactURI), fmt.Sprintf("v%d", rec.Version), ext)
+		full := filepath.Join(s.root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(full, []byte(rec.Content), 0o600); err != nil {
+			return err
+		}
+		if rec.Path == "" {
+			rec.Path = filepath.ToSlash(rel)
+		}
+	}
+	stored := rec
+	stored.Content = ""
+	b, err := json.Marshal(stored)
 	if err != nil {
 		return err
 	}

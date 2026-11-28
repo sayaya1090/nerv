@@ -1,6 +1,6 @@
 # NERV — 데이터·산출물·직군 계약 명세
 
-[↑ 프로젝트 README](../README.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [핵심 유스케이스 →](USECASES.md) · [런타임·CLI 운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
+[↑ 프로젝트 README](../README.md) · [← 요구사항 정의서](REQUIREMENTS.md) · [← 아키텍처 명세](ARCHITECTURE.md) · [인간 중심 UX 설계 →](UX_DESIGN.md) · [핵심 유스케이스 →](USECASES.md) · [클래스 설계 →](CLASS_DIAGRAM.md) · [운영 가이드 →](OPERATIONS.md) · [웹 콘솔 설계 →](WEB_UI.md)
 
 > **목표 스키마 명세 (2026-11-28).** 구역 분리형 2계층 원장, 오염 해제 영수증(`untainted_via`), 결정 노드 선언형 `Pact` 및 `ProjectedTaskSpec`, 직무 보관함(`Role Dossier`)의 정본 JSON 스키마입니다. [ARCHITECTURE.md](ARCHITECTURE.md)의 모든 상태명·제약과 1:1 대응합니다.
 
@@ -47,6 +47,13 @@
 | | `artifact.declass_rejected` | `secure` 원장 (`declass_id`, `decision_id`, `source_uri`, `source_sha256`, `stage`: `scanner`\|`manager`, `reasons[]`) |
 | | `artifact.read` | **`secure` 전역 원장** (`artifact_uri`, `version`, `sha256`, `origin_zone`, `reader_seat`, `case_id`, `task_id`, `untainted_via`) — *`open → secure` 상향 열람 감사 시 내부 Seat 이름이 `open`에 노출되지 않도록 반드시 `secure` 원장에 기록* |
 | | `artifact.stale_marked` | 해당 산출물 원장 (`artifact_uri`, `version`, `updated_upstream_uri`) |
+| **피드백·이슈·릴리즈** | `feedback.recorded` | 출처 구역 원장 (`feedback_id`, `channel`, `origin_zone`, `external_sourced`, `summary`, `linked_issue_id`) |
+| | `issue.opened` | 해당 구역 원장 (`issue_id`, `title`, `kind`, `severity`, `status`, `feedback_ids[]`, `target_release_id`) |
+| | `issue.updated` | 해당 구역 원장 (`issue_id`, `status`, `active_case_id`, `target_release_id`) |
+| | `release.planned` | 해당 구역 원장 (`release_id`, `version`, `freeze_date`, `release_date`, `test_schedule[]`, `deployment`) |
+| | `release.test_updated` | 해당 구역 원장 (`release_id`, `milestone_id`, `status`, `artifact_uri`) |
+| | `release.deployed` | 해당 구역 원장 (`release_id`, `version`, `candidate_sha`, `deploy_decision_id`) |
+| | `release.rolled_back` | 해당 구역 원장 (`release_id`, `rolled_back_to_ref`, `reason`) |
 
 ### 1.2 케이스 원장(`cases/<id>/events.jsonl`) 확정 사실 이벤트
 
@@ -56,7 +63,7 @@
 | | `evidence.recorded` | 오르막 재현 테스트·트레이스 확보 (`kind`, `artifact_ref`) |
 | | `hill.moved` | `from` / `to` ∈ `triage` \| `investigating` \| `at_risk` \| `coordinating` \| `pact_drafted` \| `crest_review` \| `cell_running` \| `gate_checking` \| `integrating` \| `blocked_on_decision` \| `verified` \| `closed` (복귀 시 `resume_target` 포함) |
 | | `case.closed` | `resolution` ∈ `verified` \| `discarded` \| `aborted` \| `rejected_in_triage`, `merge_commit_sha`, `measured_metrics` |
-| **관리자 결정** | `decision.requested` | `decision_id`(`dec_*`), `ref_id`(연관 `sprop_*`/`decl_*` 선택), `blocking_case`(`bool`: `true`면 케이스 전체를 `blocked_on_decision`으로 정지, `false`면 진행 유지하고 의존 태스크만 대기), `kind` ∈ `pact_ratify` \| `declassify` \| `provision_seat` \| `budget_tripped` \| `retries_exhausted` \| `contest` \| `contract_retire` \| `untaint_approve` \| `tainted_merge_approve` |
+| **관리자 결정** | `decision.requested` | `decision_id`(`dec_*`), `ref_id`(연관 `sprop_*`/`decl_*` 선택), `blocking_case`(`bool`: `true`면 케이스 전체를 `blocked_on_decision`으로 정지, `false`면 진행 유지하고 의존 태스크만 대기), `kind` ∈ `pact_ratify` \| `declassify` \| `provision_seat` \| `budget_tripped` \| `retries_exhausted` \| `contest` \| `contract_retire` \| `untaint_approve` \| `tainted_merge_approve` \| `deploy_approve` |
 | | `decision.resolved` | `decision_id`, `selected_option` 또는 `system_action`(`defer`\|`abort_case`), `correction_note`, `source_zone` |
 | **헌장·실행·통합** | `pact.drafted` | `pact_id`, `schema_version`, `revision`, `pact_sha256` |
 | | `pact.revised` | `pact_id`, `prev_revision`, `revision`, `prev_pact_sha256`, `pact_sha256`, `reason` |
@@ -577,6 +584,97 @@
         }
       }
     ]
+  }
+}
+```
+
+---
+
+## 7. 피드백 수렴 · 이슈 추적 · 릴리즈 및 테스트 일정 스키마 (`delivery`)
+
+### 7.1 외부/내부 피드백 (`Feedback`) 및 추적 이슈 (`Issue`)
+
+외부 고객 채널(`customer_portal`, `support_ticket`, `app_review`)로 들어온 피드백은 `external_sourced: true`가 강제되어 정형 추출 전까지 오염(`is_tainted == true`) 상태로 격리됩니다.
+
+```json
+{
+  "feedback_id": "fb_20261128_01",
+  "channel": "customer_portal",
+  "origin_zone": "open",
+  "external_sourced": true,
+  "untainted_via": "strict_extract:gate_fb_01",
+  "reporter": "enterprise-tenant-04",
+  "summary": "팀 좌석 30명 초과 시 결제 내역 조회가 2초 이상 지연됨",
+  "linked_issue_id": "ISS-42",
+  "created_at": "2026-11-28T09:10:00+09:00"
+}
+```
+
+```json
+{
+  "issue_id": "ISS-42",
+  "title": "팀 요금제 좌석 조회 N+1 지연",
+  "kind": "perf",
+  "severity": "high",
+  "status": "verified",
+  "zone": "secure",
+  "owner_seat": "orders-api",
+  "feedback_ids": ["fb_20261128_01"],
+  "active_case_id": "CASE-11",
+  "target_release_id": "REL-2026.12.01",
+  "created_at": "2026-11-28T09:15:00+09:00"
+}
+```
+
+### 7.2 릴리즈 · 테스트 일정 · 배포 게이트 (`Release`)
+
+계획 등록 및 각 테스트 마일스톤 갱신 시마다 `.nerv/state/hub/secure/releases/<releaseId>/v<N>/deliverable.md`에 사람이 바로 읽을 수 있는 마크다운 릴리즈 성적표 산출물이 함께 생성됩니다.
+
+```json
+{
+  "release_id": "REL-2026.12.01",
+  "version": "v1.4.0",
+  "title": "팀 요금제 정식 출시 및 결제 지연 개선",
+  "zone": "secure",
+  "state": "testing",
+  "freeze_date": "2026-12-01",
+  "release_date": "2026-12-03",
+  "included_cases": ["CASE-11", "CASE-18"],
+  "included_issues": ["ISS-42"],
+  "test_schedule": [
+    {
+      "milestone_id": "unit_regression",
+      "title": "전체 단위·경합 회귀 테스트",
+      "owner_seat": "orders-api",
+      "planned_date": "2026-12-01",
+      "completed_at": "2026-11-28T09:50:00+09:00",
+      "status": "passed",
+      "artifact_uri": "qa/unit-report@v1"
+    },
+    {
+      "milestone_id": "staging_e2e",
+      "title": "스테이징 통합 시나리오 검증",
+      "owner_seat": "qa-lead",
+      "planned_date": "2026-12-02",
+      "status": "pending"
+    },
+    {
+      "milestone_id": "security_audit",
+      "title": "보안·반출 감사",
+      "owner_seat": "sec-auditor",
+      "planned_date": "2026-12-02",
+      "status": "passed",
+      "artifact_uri": "security/rel-1201-audit@v1"
+    }
+  ],
+  "deployment": {
+    "environment": "production",
+    "strategy": "canary",
+    "planned_window": "2026-12-03T02:00:00+09:00",
+    "candidate_sha": "a106755fe02d84cb32fec146c841e41a8f85ae5f",
+    "rollback_ref": "v1.3.2",
+    "deploy_decision_id": "dec_20261202_010",
+    "approved": false
   }
 }
 ```
