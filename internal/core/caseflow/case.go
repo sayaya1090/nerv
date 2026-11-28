@@ -1,8 +1,11 @@
 package caseflow
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -139,6 +142,47 @@ type DecisionItem struct {
 	SelectedOption   string           `json:"selected_option,omitempty"`
 }
 
+// EffectiveRiskTier returns d.RiskTier when explicitly set, or DefaultRiskTier(d.Kind) otherwise.
+func (d DecisionItem) EffectiveRiskTier() RiskTier {
+	if d.RiskTier != "" {
+		return d.RiskTier
+	}
+	return DefaultRiskTier(d.Kind)
+}
+
+// IsApprovalOption reports whether option is an affirmative approval choice rather than a rejection,
+// defer, or abort_case action. When ApproveOptions is populated, it enforces that explicit allow-list.
+func (d DecisionItem) IsApprovalOption(option string) bool {
+	opt := strings.TrimSpace(option)
+	if opt == "" || opt == "defer" || opt == "abort_case" || slices.Contains(d.SystemActions, opt) {
+		return false
+	}
+	if len(d.ApproveOptions) > 0 {
+		return slices.Contains(d.ApproveOptions, opt)
+	}
+	return !strings.HasPrefix(opt, "reject_")
+}
+
+// EvidenceDigest computes a deterministic SHA-256 fingerprint over the immutable evidence and target hashes
+// displayed on this DecisionItem so one-time evidence tokens invalidate automatically if evidence changes.
+func (d DecisionItem) EvidenceDigest() string {
+	h := sha256.New()
+	fmt.Fprintf(h, "case:%s\ndec:%s\nkind:%s\ntarget:%s\n", d.CaseID, d.DecisionID, d.Kind, d.TargetSHA256)
+	for _, ev := range d.TriedAndEvidence {
+		fmt.Fprintf(h, "ev:%s\n", ev)
+	}
+	if d.Declassify != nil {
+		fmt.Fprintf(h, "declass:%s|%s|%s|%s|%s\n",
+			d.Declassify.DeclassID,
+			d.Declassify.SourceURI,
+			d.Declassify.SourceSHA256,
+			d.Declassify.TargetPublicURI,
+			d.Declassify.PublicPayloadSHA256,
+		)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // ValidateDecision ensures agents never escalate vague questions, invalid decision kinds,
 // non-canonical decision_id prefixes, or ApproveOptions absent from Options.
 func ValidateDecision(d DecisionItem) error {
@@ -176,8 +220,11 @@ func ValidateDecision(d DecisionItem) error {
 type Case struct {
 	ID              string                  `json:"case_id"`
 	Goal            string                  `json:"goal"`
+	ExternalRef     string                  `json:"external_ref,omitempty"`
+	ExternalPRRefs  []string                `json:"external_pr_refs,omitempty"`
 	Zone            zone.Zone               `json:"zone"`
 	State           HillState               `json:"state"`
+	Aborted         bool                    `json:"aborted,omitempty"`
 	ResumeTarget    HillState               `json:"resume_target,omitempty"`
 	EvidenceSecured bool                    `json:"evidence_secured"`
 	Appetite        Appetite                `json:"appetite"`
@@ -301,6 +348,7 @@ func (c *Case) ResolveDecision(decisionID, actionOrOption string, extendMinutes 
 		d.Resolved = true
 		d.SelectedOption = "abort_case"
 		c.Decisions[decisionID] = d
+		c.Aborted = true
 		c.State = Closed
 		return nil
 	}

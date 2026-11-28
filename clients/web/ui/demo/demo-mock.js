@@ -217,7 +217,7 @@
       {delegate: "agy", model_family: "google-gemini", zone: "open", state: "rate_limited", model: "gemini-public", endpoint: "public-gemini", active_case_id: "CASE-21",
         last_error: "429 quota exceeded (가짜 오류)", recovery_hint: "15분 뒤 자동 재시도하거나 결정 수신함에서 다른 하네스로 전환하세요."}
     ];
-    return {cases, decisions, inquiries: {}, artifacts, seats, dossiers, feedbacks, issues, releases, agents};
+    return {cases, decisions, inquiries: {}, evidenceTokens: {}, artifacts, seats, dossiers, feedbacks, issues, releases, agents};
   }
 
   const pending = () => state.decisions.filter(d => !d.resolved);
@@ -239,7 +239,7 @@
     const list = [];
     if (z === "secure") list.push({id: "inbox", title: "결정 수신함", path: "/inbox", badge: pending().length});
     list.push({id: "cases", title: "케이스 상황판", path: "/cases", badge: visibleCases(z).length},
-      {id: "hub", title: "공유 산출물 허브", path: "/hub"}, {id: "seats", title: "9대 직군 · Dossier", path: "/seats"},
+      {id: "hub", title: "공유 산출물 허브", path: "/hub"}, {id: "seats", title: "직군 담당석", path: "/seats"},
       {id: "releases", title: "릴리즈 · 배포 관문", path: "/releases"}, {id: "agents", title: "에이전트 가동 상태", path: "/agents"});
     return {zone: z, menus: list};
   }
@@ -390,6 +390,23 @@
     return json(200, {inquiry: inq});
   }
 
+  function inspectEvidence(body) {
+    const items = pending();
+    const card = items.find(d => d.decision_id === body.decision_id && d.case_id === body.case_id);
+    if (!card) return json(400, {error: "decision not found in inbox"});
+    const tok = "evtok_demo_" + Math.random().toString(16).slice(2, 14);
+    state.evidenceTokens[tok] = {case_id: card.case_id, decision_id: card.decision_id, consumed: false};
+    return json(200, {
+      evidence_token: tok,
+      case_id: card.case_id,
+      decision_id: card.decision_id,
+      kind: card.kind,
+      risk_tier: card.risk_tier,
+      tried_and_evidence: card.tried_and_evidence || [],
+      issued_at: new Date().toISOString()
+    });
+  }
+
   function resolveDecision(body) {
     const items = pending(), snap = snapshot(items);
     if (body.snapshot_token !== snap)
@@ -399,16 +416,28 @@
     const opt = String(body.option || "");
     if (!card.options.some(o => o.option_id === opt) && !card.system_actions.includes(opt))
       return json(400, {error: `unknown option "${opt}" for decision "${card.decision_id}"`});
-    const isApproval = opt !== "defer" && opt !== "abort_case" && !opt.startsWith("reject_");
-    if (card.risk_tier === "high" && isApproval && body.evidence_viewed !== true)
-      return json(400, {error: "high-risk decision requires reviewing evidence before approval"});
+    const allow = Array.isArray(card.approve_options) && card.approve_options.length > 0 ? card.approve_options : null;
+    const isApproval = opt !== "defer" && opt !== "abort_case" && (allow ? allow.includes(opt) : !opt.startsWith("reject_"));
+    if (card.risk_tier === "high" && isApproval && !card.resolved) {
+      const tok = String(body.evidence_token || "").trim();
+      const rec = state.evidenceTokens[tok];
+      if (!rec || rec.consumed || rec.case_id !== card.case_id || rec.decision_id !== card.decision_id)
+        return json(400, {error: "high-risk decision approval requires a valid server-issued one-time evidence_token"});
+      rec.consumed = true;
+    }
     const c = state.cases.find(x => x.case_id === card.case_id);
     let published = false;
     if (opt !== "defer") {
       card.resolved = true;
       card.selected_option = opt;
       const approved = (card.approve_options || []).includes(opt);
-      if (opt === "abort_case") c.state = "closed";
+      if (opt === "abort_case") {
+        c.aborted = true;
+        c.state = "closed";
+        for (const n of (c.dag_nodes || [])) {
+          if (n.kind === "task" && n.status !== "passed" && n.status !== "failed") n.status = "cancelled";
+        }
+      }
       else if (card.kind === "pact_ratify") c.state = opt === "approve_pact" ? "cell_running" : "investigating";
       else if (card.kind === "declassify" && opt === "approve_public") {
         state.artifacts.push({artifact_uri: "specs/team-plan-features.public", version: 1, title: "팀 요금제 공개 기능 요약 (.public)",
@@ -459,6 +488,11 @@
         let body;
         try { body = JSON.parse(init.body || "{}"); } catch { return json(400, {error: "invalid JSON body"}); }
         return askDecision(body);
+      }
+      if (method === "POST" && path === "/api/decisions/evidence") {
+        let body;
+        try { body = JSON.parse(init.body || "{}"); } catch { return json(400, {error: "invalid JSON body"}); }
+        return inspectEvidence(body);
       }
       if (method !== "POST" || path !== "/api/decisions/resolve") return json(404, {error: "unknown API endpoint"});
       let body;

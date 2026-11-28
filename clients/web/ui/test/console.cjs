@@ -67,7 +67,20 @@ async function run() {
     await manager.locator('details.inquiry-collapse summary').click();
     await manager.getByText('코디네이터 요약 · 대의원 미호출',{exact:true}).waitFor();
     await manager.locator('.inquiry-turn .inquiry-a').first().waitFor();
-    await manager.getByText('(권장) 공개본 허브 게시 승인',{exact:true}).click();
+    const inboxText = await manager.locator('#nerv-view').innerText();
+    assert(!inboxText.includes('원본 SHA-256') && !inboxText.includes('검토 해시'), 'raw SHA-256 labels must not clutter human inbox cards');
+    const isSingleColInbox = await manager.evaluate(() => {
+      const view = document.getElementById('nerv-view');
+      return view.dataset.screen === 'inbox' && !getComputedStyle(view).gridTemplateColumns.includes(' ');
+    });
+    assert.equal(isSingleColInbox, true, 'decision inbox must render as full-width stacked single-column cards');
+    const approveBtn = manager.getByText('(권장) 공개본 허브 게시 승인',{exact:true});
+    assert.notEqual(await approveBtn.getAttribute('disabled'), null, 'high-risk approval button must start disabled before evidence token');
+    const minted = manager.waitForResponse(r => r.url().endsWith('/api/decisions/evidence'));
+    await manager.locator('details.evidence-gate summary').click();
+    assert.equal((await minted).status(), 200);
+    await manager.locator('md-filled-button:not([disabled])').filter({hasText:'(권장) 공개본 허브 게시 승인'}).waitFor();
+    await approveBtn.click();
     // A file in place of the destination directory interrupts the first Hub write.
     const openRoot=join(state,'hub','open');
     mkdirSync(openRoot,{recursive:true});
@@ -82,12 +95,15 @@ async function run() {
     await manager.locator('#apply').click();
     await observer.getByText('대기 중인 결정이 없습니다.').waitFor();
     await manager.locator('nav [href="/cases"]').click();
-    await manager.locator('svg.hill-chart.fleet-hill circle.hill-pin').first().waitFor();
+    await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
+    assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'lateral-next');
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
     const casesText = await manager.locator('#nerv-view').innerText();
-    assert(!casesText.includes('오르막') && !casesText.includes('내리막'), 'metaphor jargon leaked into cases view');
+    assert(!casesText.includes('오르막') && !casesText.includes('내리막') && !casesText.includes('CASE STAGE DISTRIBUTION'), 'metaphor or old curve label leaked into cases view');
     await manager.getByText('상세 보기',{exact:true}).click();
+    await manager.locator('.depth-crumb').waitFor();
+    assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');
     await manager.getByText('증거 확보',{exact:true}).waitFor();
     await manager.locator('svg.flow-svg.stage-graph .flow-node').first().waitFor();
     assert.match(manager.url(),/\/cases\/CASE-UI$/);
@@ -134,7 +150,8 @@ async function run() {
     await manager.locator('nav [href="/hub"]').click();
     await manager.locator('svg.flow-svg.lineage-graph .flow-node').first().waitFor();
     assert.equal(await manager.locator('.hub-board .lane').count(), 3);
-    await manager.getByText(hash('공개 요약'),{exact:true}).waitFor();
+    await manager.getByText('정본 내용 고정됨',{exact:true}).waitFor();
+    assert(!(await manager.locator('#nerv-view').innerText()).includes(hash('공개 요약')), 'raw SHA-256 hex must not be displayed on hub cards');
     await manager.locator('details.doc-reader summary').click();
     await manager.locator('details.doc-reader pre').getByText('공개 요약',{exact:true}).waitFor();
     assert.equal(readFileSync(join(state,'hub/open/test/sample.public/v1/deliverable.md'),'utf8'),'공개 요약');

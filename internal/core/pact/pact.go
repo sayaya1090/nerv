@@ -82,23 +82,27 @@ type DecisionNode struct {
 
 // Task is one node in a Pact DAG with uniform input/output field names across all tasks.
 type Task struct {
-	TaskID           string      `json:"task_id"`
-	TaskClass        TaskClass   `json:"task_class"`
-	Seat             string      `json:"seat"`
-	Zone             zone.Zone   `json:"zone"`
-	RepoID           string      `json:"repo_id,omitempty"`
-	Mode             TaskMode    `json:"mode"`
-	PlaybookID       string      `json:"playbook_id,omitempty"`
-	Delegate         string      `json:"delegate"`
-	DependsOn        []string    `json:"depends_on"`
-	HubInputs        []string    `json:"hub_inputs"`
-	LocalInputs      []string    `json:"local_inputs"`
-	NonGoals         []string    `json:"non_goals"`
-	LocalOutputs     []string    `json:"local_outputs"`
-	PublishArtifacts []string    `json:"publish_artifacts"`
-	Handoff          HandoffSpec `json:"handoff"`
-	Budget           Budget      `json:"budget"`
-	VerifyCmds       []VerifyCmd `json:"verify_cmds"`
+	TaskID              string      `json:"task_id"`
+	TaskClass           TaskClass   `json:"task_class"`
+	Seat                string      `json:"seat"`
+	Zone                zone.Zone   `json:"zone"`
+	RepoID              string      `json:"repo_id,omitempty"`
+	Mode                TaskMode    `json:"mode"`
+	PlaybookID          string      `json:"playbook_id,omitempty"`
+	Delegate            string      `json:"delegate"`
+	VerifyQuorum        int         `json:"verify_quorum,omitempty"`
+	FanOut              int         `json:"fan_out,omitempty"`
+	WinnerMetric        string      `json:"winner_metric,omitempty"`
+	AllowProtectedPaths bool        `json:"allow_protected_paths,omitempty"`
+	DependsOn           []string    `json:"depends_on"`
+	HubInputs           []string    `json:"hub_inputs"`
+	LocalInputs         []string    `json:"local_inputs"`
+	NonGoals            []string    `json:"non_goals"`
+	LocalOutputs        []string    `json:"local_outputs"`
+	PublishArtifacts    []string    `json:"publish_artifacts"`
+	Handoff             HandoffSpec `json:"handoff"`
+	Budget              Budget      `json:"budget"`
+	VerifyCmds          []VerifyCmd `json:"verify_cmds"`
 }
 
 // OutcomeForecast summarizes expected blast radius and reversibility prior to execution.
@@ -145,6 +149,9 @@ var (
 	ErrUndeclaredDecision      = errors.New("task depends_on references an undeclared decision node")
 	ErrTaintedWriteTask        = errors.New("secure cell_execute task cannot consume tainted input without strict_extract clearance")
 	ErrArtifactNamespaceDenied = errors.New("seat is not permitted to publish declared artifact namespace")
+	ErrInvalidVerifyQuorum     = errors.New("task verify_quorum must be 0, 1, or 2")
+	ErrInvalidFanOut           = errors.New("task fan_out must be between 0 and 3")
+	ErrFanOutRequiresMetric    = errors.New("task fan_out > 1 requires explicit quantitative winner_metric")
 )
 
 // ComputeSHA256 computes the canonical hex SHA-256 digest of p for pact.ratified integrity pinning.
@@ -225,6 +232,15 @@ func Validate(
 		}
 		if t.Budget.MaxMinutes <= 0 || t.Budget.MaxTokens <= 0 {
 			return nil, fmt.Errorf("task %q must declare positive budget caps", t.TaskID)
+		}
+		if t.VerifyQuorum < 0 || t.VerifyQuorum > 2 {
+			return nil, fmt.Errorf("%w: task %q verify_quorum=%d", ErrInvalidVerifyQuorum, t.TaskID, t.VerifyQuorum)
+		}
+		if t.FanOut < 0 || t.FanOut > 3 {
+			return nil, fmt.Errorf("%w: task %q fan_out=%d", ErrInvalidFanOut, t.TaskID, t.FanOut)
+		}
+		if t.FanOut > 1 && strings.TrimSpace(t.WinnerMetric) == "" {
+			return nil, fmt.Errorf("%w: task %q", ErrFanOutRequiresMetric, t.TaskID)
 		}
 		if len(t.VerifyCmds) == 0 {
 			return nil, fmt.Errorf("task %q must declare at least one verify_cmd", t.TaskID)

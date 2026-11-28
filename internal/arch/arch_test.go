@@ -259,6 +259,76 @@ func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
 	if foundCmds < 15 {
 		t.Fatalf("AST CLI scanner self-check failed: found only %d subcommands", foundCmds)
 	}
+
+	// 4. Verify CLI `Mutates: false` declarations never invoke state-mutating Service/Store methods!
+	funcByName := make(map[string]*ast.FuncDecl)
+	for _, decl := range cliFile.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok {
+			funcByName[fn.Name.Name] = fn
+		}
+	}
+	mutatingSelectors := map[string]bool{
+		"Publish": true, "AppendGlobal": true, "AppendCase": true, "OpenCase": true,
+		"ProvisionSeat": true, "SwitchSeatRouting": true, "RecordDelegateStatus": true,
+		"RecordFeedback": true, "OpenIssue": true, "PlanRelease": true, "UpdateReleaseMilestone": true,
+		"RequestDeclassification": true, "ResolveDecision": true, "ResolveDecisionVerified": true,
+		"RetryCaseLearning": true, "WriteFile": true,
+	}
+	ast.Inspect(funcByName["run"].Body, func(sn ast.Node) bool {
+		cc, ok := sn.(*ast.CaseClause)
+		if !ok {
+			return true
+		}
+		var names []string
+		for _, expr := range cc.List {
+			if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				names = append(names, strings.Trim(lit.Value, `"`))
+			}
+		}
+		// Only inspect direct non-aliased dispatch (`cmdFoo(...)` without fixed read-only `"list"` arg).
+		ast.Inspect(&ast.BlockStmt{List: cc.Body}, func(bn ast.Node) bool {
+			call, ok := bn.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			ident, ok := call.Fun.(*ast.Ident)
+			if !ok || !strings.HasPrefix(ident.Name, "cmd") {
+				return true
+			}
+			// Skip alias dispatches like `cmdIssue(dataDir, []string{"list"})` that hardcode "list".
+			for _, arg := range call.Args {
+				if comp, isComp := arg.(*ast.CompositeLit); isComp {
+					for _, elt := range comp.Elts {
+						if lit, isLit := elt.(*ast.BasicLit); isLit && strings.Trim(lit.Value, `"`) == "list" {
+							return false
+						}
+					}
+				}
+			}
+			targetFn := funcByName[ident.Name]
+			if targetFn == nil {
+				return true
+			}
+			for _, cmdName := range names {
+				spec, exists := RegisteredCLISubcommands[cmdName]
+				if !exists || spec.Mutates {
+					continue
+				}
+				ast.Inspect(targetFn.Body, func(fnNode ast.Node) bool {
+					mc, ok := fnNode.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					if sel, ok := mc.Fun.(*ast.SelectorExpr); ok && mutatingSelectors[sel.Sel.Name] {
+						t.Errorf("CLI subcommand %q is declared Mutates=false in RegisteredCLISubcommands, but %s calls mutating method %q", cmdName, ident.Name, sel.Sel.Name)
+					}
+					return true
+				})
+			}
+			return true
+		})
+		return true
+	})
 }
 
 // TestWebVendorBundleChecksumLock verifies that vendored frontend JS assets match their pinned

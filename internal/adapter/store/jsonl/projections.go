@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -198,6 +200,44 @@ func (s *Store) ReadContent(ctx context.Context, readerZone zone.Zone, uriWithVe
 		return nil, port.ArtifactRecord{}, err
 	}
 	return data, rec, nil
+}
+
+// ReadRecordPreview reads at most maxBytes of an already-loaded ArtifactRecord directly from `<root>/<rec.Path>`
+// without re-scanning the global ledger or loading multi-megabyte files into memory.
+func (s *Store) ReadRecordPreview(rec port.ArtifactRecord, maxBytes int) (string, error) {
+	if strings.TrimSpace(rec.Path) == "" || maxBytes <= 0 {
+		return "", nil
+	}
+	cleanRel := filepath.Clean(filepath.FromSlash(rec.Path))
+	if filepath.IsAbs(cleanRel) || strings.HasPrefix(cleanRel, "..") {
+		return "", fmt.Errorf("unsafe stored artifact path %q", rec.Path)
+	}
+	rootClean := filepath.Clean(s.root)
+	full := filepath.Clean(filepath.Join(rootClean, cleanRel))
+	if !strings.HasPrefix(full, rootClean+string(filepath.Separator)) {
+		return "", fmt.Errorf("unsafe stored artifact path %q", rec.Path)
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	defer f.Close()
+
+	buf, err := io.ReadAll(io.LimitReader(f, int64(maxBytes+1)))
+	if err != nil {
+		return "", err
+	}
+	if len(buf) <= maxBytes {
+		return string(buf), nil
+	}
+	trimmed := buf[:maxBytes]
+	for len(trimmed) > 0 && !utf8.Valid(trimmed) {
+		trimmed = trimmed[:len(trimmed)-1]
+	}
+	return string(trimmed) + "\n… (생략)", nil
 }
 
 func (s *Store) dossierPath(seatID string, z zone.Zone) (string, error) {

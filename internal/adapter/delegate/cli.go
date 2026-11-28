@@ -151,7 +151,7 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 	if err != nil {
 		return port.RunOutput{}, fmt.Errorf("pre-consult tree hash: %w", err)
 	}
-	out, runErr := d.runProcess(ctx, req.RunID, req.Workdir, req.Zone, true, req.JSONSchema, argv, req.Prompt)
+	out, runErr := d.runProcess(ctx, req.RunID, req.Workdir, req.Zone, true, false, req.JSONSchema, argv, req.Prompt)
 	afterHash, hashErr := hashDirectoryIncludingGit(req.Workdir)
 	if hashErr != nil {
 		return out, fmt.Errorf("post-consult tree hash: %w", hashErr)
@@ -191,7 +191,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, false, "", argv, string(stdinPayload))
+	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload))
 }
 
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.
@@ -204,7 +204,7 @@ func (d *CLIDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.
 	if err != nil {
 		return port.RunOutput{}, fmt.Errorf("pre-verify tree hash: %w", err)
 	}
-	out, runErr := d.runProcess(ctx, req.RunID, req.VerifyCellPath, req.Zone, true, req.SchemaPath, argv, req.Prompt)
+	out, runErr := d.runProcess(ctx, req.RunID, req.VerifyCellPath, req.Zone, true, false, req.SchemaPath, argv, req.Prompt)
 	afterHash, hashErr := hashDirectoryIncludingGit(req.VerifyCellPath)
 	if hashErr != nil {
 		return out, fmt.Errorf("post-verify tree hash: %w", hashErr)
@@ -258,6 +258,7 @@ func (d *CLIDelegate) runProcess(
 	runID, workdir string,
 	reqZone zone.Zone,
 	readOnly bool,
+	allowProtectedWrites bool,
 	schemaFile string,
 	argv []string,
 	stdinText string,
@@ -307,12 +308,13 @@ func (d *CLIDelegate) runProcess(
 		}
 	}
 
-	// Front ALL secure-zone endpoints AND any open-zone endpoint declaring `allowed_domains` with a local
-	// proxy so Seatbelt and Linux `bwrap --unshare-net` enforce egress rules at the OS kernel level!
+	// Front ALL secure-zone endpoints AND EVERY open-zone endpoint declaring `allowed_domains` (even when
+	// `base_url` is omitted so the CLI uses its default endpoint!) with a local proxy so Seatbelt and Linux
+	// `bwrap --unshare-net` enforce egress domain allowlists at the OS kernel level!
 	var proxy EgressProxyHandle
 	proxy.Close = func() {}
 	allowedLocalURL := d.cfg.Endpoint.BaseURL
-	enforceOpenProxy := effectiveZone == zone.Open && len(d.cfg.Endpoint.AllowedDomains) > 0 && strings.TrimSpace(d.cfg.Endpoint.BaseURL) != ""
+	enforceOpenProxy := effectiveZone == zone.Open && len(d.cfg.Endpoint.AllowedDomains) > 0
 	bridgeOpenEndpoint := runtime.GOOS == "linux" && !d.cfg.DisableOSSandbox && effectiveZone == zone.Open && isLoopbackHost(allowedLocalURL)
 	if enforceOpenProxy {
 		proxy, err = StartOpenDomainAllowlistProxy(d.cfg.Endpoint)
@@ -342,16 +344,17 @@ func (d *CLIDelegate) runProcess(
 	execArgv := argv
 	if !d.cfg.DisableOSSandbox {
 		execBin, execArgv, err = WrapWithOSSandbox(binPath, argv, SandboxSpec{
-			Workdir:          workdir,
-			SandboxHome:      sandboxHome,
-			SandboxTmp:       sandboxTmp,
-			AllowedReadFiles: allowedReadFiles,
-			ReadOnlyWorkdir:  readOnly,
-			Zone:             effectiveZone,
-			AllowedLocalURL:  allowedLocalURL,
-			ProxyUnixSocket:  proxy.UnixSocket,
-			EnforceOpenProxy: enforceOpenProxy,
-			DeniedReadPaths:  d.effectiveDeniedReadPaths(workdir, effectiveZone),
+			Workdir:              workdir,
+			SandboxHome:          sandboxHome,
+			SandboxTmp:           sandboxTmp,
+			AllowedReadFiles:     allowedReadFiles,
+			ReadOnlyWorkdir:      readOnly,
+			AllowProtectedWrites: allowProtectedWrites,
+			Zone:                 effectiveZone,
+			AllowedLocalURL:      allowedLocalURL,
+			ProxyUnixSocket:      proxy.UnixSocket,
+			EnforceOpenProxy:     enforceOpenProxy,
+			DeniedReadPaths:      d.effectiveDeniedReadPaths(workdir, effectiveZone),
 		})
 		if err != nil {
 			return port.RunOutput{}, err

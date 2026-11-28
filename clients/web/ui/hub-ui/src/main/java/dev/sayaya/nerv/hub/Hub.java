@@ -114,15 +114,23 @@ public class Hub implements EntryPoint {
 
             HTMLElement c = cardIn(target, str(row, "artifact_uri") + " @v" + str(row, "version"),
                     str(row, "title"), originZone, tone);
-            field(c, "생성 좌석", str(row, "producer_seat"));
+            field(c, "작성 담당석", str(row, "producer_seat"));
             field(c, "출처 케이스", str(row, "source_case_id"));
             field(c, "검증 상태", tainted ? "정제 필요" : "오염 신호 없음");
             if (stale) field(c, "갱신 상태", "재검토 필요");
             JSONObject receipt = obj(row, "gate_receipt");
-            if (receipt != null && !str(receipt, "verifier_delegate").isEmpty()) {
-                field(c, "교차 검증", str(receipt, "producer_delegate") + " → " + str(receipt, "verifier_delegate"));
+            if (receipt != null) {
+                String receiptId = str(receipt, "receipt_id");
+                String verifier = str(receipt, "verifier_delegate");
+                if ("operator_bootstrap".equals(receiptId)) {
+                    field(c, "등재 경로", "운영자 부트스트랩 (Gate 미실행)");
+                } else if (!verifier.isEmpty()) {
+                    field(c, "교차 검증", str(receipt, "producer_delegate") + " → " + verifier);
+                }
             }
-            field(c, "SHA-256", str(row, "sha256"));
+            if (!str(row, "sha256").isEmpty()) {
+                field(c, "무결성 검증", "정본 내용 고정됨");
+            }
 
             List<JSONValue> lineage = values(row, "derived_from");
             String declassSrc = str(row, "declassified_from_uri");

@@ -644,3 +644,132 @@ func mustParseURL(t *testing.T, raw string) *url.URL {
 	}
 	return u
 }
+
+// TestRepoLocalCellsRootOpenTaskEndToEndWithCLIDelegate verifies that when GitWorktreeProvider is initialized
+// with the standard repo-local `<repo>/.nerv/cells` directory AND the coordinator runs from inside `<repo>`,
+// open-zone cells are placed outside the git repository so CLIDelegate's fail-closed `validateOpenWorkdir`
+// executes legitimate open tasks end-to-end while still blocking any repo-internal workdir!
+func TestRepoLocalCellsRootOpenTaskEndToEndWithCLIDelegate(t *testing.T) {
+	ctx := context.Background()
+	repoDir, _ := initBillingRepo(t)
+	stateDir := filepath.Join(repoDir, ".nerv", "state")
+	cellsDir := filepath.Join(repoDir, ".nerv", "cells")
+
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov, err := cell.NewGitWorktreeProvider(repoDir, cellsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+
+	// Create a fake CLI binary simulating an open-zone delegate (`agy`) that writes the structured output JSON
+	// AND asserts its cwd does NOT contain secret billing files from repoDir!
+	binDir := t.TempDir()
+	fakeAgy := filepath.Join(binDir, "agy")
+	script := "#!/bin/sh\nif [ -f services/billing/billing.go ]; then echo 'REPO_LEAK' >&2; exit 9; fi\nmkdir -p scratch\nprintf '{\"competitors\":[\"acme\"],\"checked\":true}' > scratch/market.json\necho '{\"passed\":true,\"summary\":\"verified\",\"citations\":[\"scratch/market.json\"]}'\n"
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeClaude := filepath.Join(binDir, "claude")
+	verifyScript := "#!/bin/sh\necho '{\"passed\":true,\"summary\":\"cross-model ok\",\"citations\":[\"scratch/market.json\"]}'\n"
+	if err := os.WriteFile(fakeClaude, []byte(verifyScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	openEP := zone.EndpointProfile{
+		Name:              "public-cloud",
+		Zone:              zone.Open,
+		BaseURL:           "https://api.example.invalid",
+		ApprovedForSecure: false,
+	}
+
+	openAgy := delegate.NewCLIDelegate(delegate.Config{
+		Harness:             "agy",
+		BinaryOverride:      fakeAgy,
+		ModelFamilyOverride: "google-gemini",
+		Zone:                zone.Open,
+		Endpoint:            openEP,
+		RepoRoot:            repoDir,
+		StateRoot:           stateDir,
+	})
+	openClaude := delegate.NewCLIDelegate(delegate.Config{
+		Harness:             "claude",
+		BinaryOverride:      fakeClaude,
+		ModelFamilyOverride: "anthropic-claude",
+		Zone:                zone.Open,
+		Endpoint:            openEP,
+		RepoRoot:            repoDir,
+		StateRoot:           stateDir,
+	})
+
+	svc := app.NewService(st, declass.New()).WithExecutionEngine(prov, runners, map[string]port.DelegateAdapter{
+		"agy":    openAgy,
+		"claude": openClaude,
+	})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "market-open",
+		ArchetypeID:       archetype.MarketResearcher,
+		Zone:              zone.Open,
+		EndpointProfile:   "public-cloud",
+		Delegate:          "agy",
+		AllowedNamespaces: []string{"market/**"},
+	}, openEP); err != nil {
+		t.Fatal(err)
+	}
+
+	// Run with process working directory INSIDE repoDir (simulating standard CLI execution in repo root)!
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(repoDir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+
+	if _, err := svc.OpenCase(ctx, "CASE-OPEN-E2E", "공개 경쟁사 기능 조사", zone.Open, 20, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	openPact := pact.Pact{
+		SchemaVersion:   1,
+		PactID:          "pact_open_e2e",
+		Revision:        1,
+		CaseID:          "CASE-OPEN-E2E",
+		Zone:            zone.Open,
+		OutcomeForecast: pact.OutcomeForecast{BlastRadius: []string{"market"}, Compatibility: "internal", Rollback: "discard_artifact"},
+		Tasks: []pact.Task{{
+			TaskID: "t_open_1", TaskClass: pact.TaskResearch, Seat: "market-open",
+			Zone: zone.Open, Mode: pact.ModeCellExecute, Delegate: "agy",
+			DependsOn: []string{}, HubInputs: []string{}, LocalInputs: []string{},
+			NonGoals: []string{"no internal code"}, LocalOutputs: []string{"scratch/market.json"},
+			PublishArtifacts: []string{"market/competitors"},
+			Handoff:          pact.HandoffSpec{AnswerAs: "JSON", SoThat: "비교표"},
+			Budget:           pact.Budget{MaxMinutes: 5, MaxTokens: 4000},
+			VerifyCmds: []pact.VerifyCmd{{
+				RunnerID: "nerv-check-json-schema",
+				Cwd:      ".",
+				Args:     map[string]any{"input": "$slot:local_output[0]", "required": []string{"competitors", "checked"}},
+			}},
+		}},
+	}
+	if err := svc.RequestPactRatification(ctx, openPact, "dec_rat_open_e2e"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-OPEN-E2E", "dec_rat_open_e2e", "approve_pact"); err != nil {
+		t.Fatal(err)
+	}
+	openSHA, err := svc.RatifyPactWithDecision(ctx, openPact, "manager", "dec_rat_open_e2e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.ExecutePact(ctx, openPact, openSHA, app.ExecuteOptions{TargetBranch: "main", DefaultVerifier: "claude"})
+	if err != nil {
+		t.Fatalf("expected open-zone ExecutePact with repo-local .nerv/cells to succeed end-to-end, got: %v", err)
+	}
+	if len(res.PublishedArtifacts) != 1 || res.PublishedArtifacts[0] != "market/competitors@v1" {
+		t.Fatalf("expected published open artifact market/competitors@v1, got %v", res.PublishedArtifacts)
+	}
+}

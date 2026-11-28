@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/dossier"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -165,12 +167,38 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 		t.Fatalf("expected 200 OK with coordinator context_brief from /api/decisions/ask, got %d: %s", askRec.Code, askRec.Body.String())
 	}
 
-	// High-risk decision MUST reject omitted or false evidence_viewed (400 Bad Request)!
+	// High-risk decision MUST reject omitted evidence_token AND client-only self-reported `"evidence_viewed": true`!
 	noEvRec := httptest.NewRecorder()
 	srv.ServeHTTP(noEvRec, newLoopbackReq(http.MethodPost, "/api/decisions/resolve",
 		`{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public","snapshot_token":"`+inboxResp.SnapshotToken+`"}`, srv.Token()))
 	if noEvRec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 Bad Request when evidence_viewed is omitted on RiskHigh approval, got %d (%s)", noEvRec.Code, noEvRec.Body.String())
+		t.Fatalf("expected 400 Bad Request when evidence_token is omitted on RiskHigh approval, got %d (%s)", noEvRec.Code, noEvRec.Body.String())
+	}
+	selfReportRec := httptest.NewRecorder()
+	srv.ServeHTTP(selfReportRec, newLoopbackReq(http.MethodPost, "/api/decisions/resolve",
+		`{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public","snapshot_token":"`+inboxResp.SnapshotToken+`","evidence_viewed":true}`, srv.Token()))
+	if selfReportRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request when client sends self-reported evidence_viewed=true without server evidence_token, got %d (%s)", selfReportRec.Code, selfReportRec.Body.String())
+	}
+
+	// Mint a server-issued one-time evidence_token via POST /api/decisions/evidence (OpenToken MUST get 403!).
+	openEvRec := httptest.NewRecorder()
+	srv.ServeHTTP(openEvRec, newLoopbackReq(http.MethodPost, "/api/decisions/evidence",
+		`{"case_id":"CASE-90","decision_id":"dec_90"}`, srv.OpenToken()))
+	if openEvRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden when OpenToken posts to /api/decisions/evidence, got %d", openEvRec.Code)
+	}
+	evMintRec := httptest.NewRecorder()
+	srv.ServeHTTP(evMintRec, newLoopbackReq(http.MethodPost, "/api/decisions/evidence",
+		`{"case_id":"CASE-90","decision_id":"dec_90"}`, srv.Token()))
+	if evMintRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK from /api/decisions/evidence, got %d (%s)", evMintRec.Code, evMintRec.Body.String())
+	}
+	var evMintResp struct {
+		EvidenceToken string `json:"evidence_token"`
+	}
+	if err := json.Unmarshal(evMintRec.Body.Bytes(), &evMintResp); err != nil || !strings.HasPrefix(evMintResp.EvidenceToken, "evtok_") {
+		t.Fatalf("expected evtok_* from /api/decisions/evidence, got %s err=%v", evMintRec.Body.String(), err)
 	}
 
 	// A second manager tab is already subscribed when the decision is resolved.
@@ -194,9 +222,26 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 	}
 	validRec := httptest.NewRecorder()
 	srv.ServeHTTP(validRec, newLoopbackReq(http.MethodPost, "/api/decisions/resolve",
-		`{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public","snapshot_token":"`+inboxResp.SnapshotToken+`","evidence_viewed":true}`, srv.Token()))
+		`{"case_id":"CASE-90","decision_id":"dec_90","option":"approve_public","snapshot_token":"`+inboxResp.SnapshotToken+`","evidence_token":"`+evMintResp.EvidenceToken+`"}`, srv.Token()))
 	if validRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK on valid snapshot_token + evidence_viewed resolve, got %d (%s)", validRec.Code, validRec.Body.String())
+		t.Fatalf("expected 200 OK on valid snapshot_token + server evidence_token resolve, got %d (%s)", validRec.Code, validRec.Body.String())
+	}
+
+	// Reusing a consumed evidence_token on another high-risk card MUST fail (400)!
+	if _, err := svc.RequestDeclassification(ctx, "CASE-90", "dec_91", "specs/secret-arch@v1", "두 번째 요약본"); err != nil {
+		t.Fatal(err)
+	}
+	inboxRec2 := httptest.NewRecorder()
+	srv.ServeHTTP(inboxRec2, newLoopbackReq(http.MethodGet, "/api/inbox", "", srv.Token()))
+	var inboxResp2 struct {
+		SnapshotToken string `json:"snapshot_token"`
+	}
+	_ = json.Unmarshal(inboxRec2.Body.Bytes(), &inboxResp2)
+	replayRec := httptest.NewRecorder()
+	srv.ServeHTTP(replayRec, newLoopbackReq(http.MethodPost, "/api/decisions/resolve",
+		`{"case_id":"CASE-90","decision_id":"dec_91","option":"approve_public","snapshot_token":"`+inboxResp2.SnapshotToken+`","evidence_token":"`+evMintResp.EvidenceToken+`"}`, srv.Token()))
+	if replayRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request when replaying consumed/cross-card evidence_token, got %d", replayRec.Code)
 	}
 
 	foundRefresh := false
@@ -399,9 +444,52 @@ func TestWebBFFGraphAndKanbanPayloadsRespectZoneIsolation(t *testing.T) {
 	if !strings.Contains(openRels.Body.String(), "FB-OPEN-1") || !strings.Contains(openRels.Body.String(), "ISS-OPEN-1") {
 		t.Fatalf("expected open feedback/issue in /api/releases?zone=open: %s", openRels.Body.String())
 	}
+
+	// 4. P1/P2 regressions:
+	//    (a) An open case with 0 visible open tasks MUST NOT leak secure gate_tasks!
+	//    (b) Aborting a case (`abort_case`) MUST mark unexecuted tasks `"cancelled"` (never `"passed"`!)
+	//    (c) ReadRecordPreview truncates >8KiB artifacts cleanly without O(N^2) ledger re-scans!
+	if _, err := svc.OpenCase(ctx, "CASE-OPEN-ZERO", "공개 케이스 무태스크 게이트 격리", zone.Open, 20, 1.0); err != nil {
+		t.Fatal(err)
+	}
+	secGateLeakBytes, _ := json.Marshal(map[string]any{
+		"scope": "task", "task_id": "t_sec_hidden", "passed": true,
+		"producer_delegate": "codex", "verifier_delegate": "claude",
+	})
+	_, _ = st.AppendCase(ctx, "CASE-OPEN-ZERO", ledger.Event{
+		Type: "gate.evaluated", CaseID: "CASE-OPEN-ZERO", Zone: zone.Open, Data: secGateLeakBytes,
+	})
+	openCasesRec := req("/api/cases?zone=open", srv.OpenToken())
+	if strings.Contains(openCasesRec.Body.String(), "t_sec_hidden") {
+		t.Fatalf("P1 regression: /api/cases?zone=open leaked unprojected gate_task t_sec_hidden: %s", openCasesRec.Body.String())
+	}
+
+	if err := svc.ResolveDecision(ctx, "CASE-DAG", "dec_ratify_dag", "abort_case"); err != nil {
+		t.Fatal(err)
+	}
+	abortedCases := req("/api/cases?zone=secure", srv.Token())
+	if strings.Contains(abortedCases.Body.String(), `"id":"t1_orders","kind":"task","label":"t1_orders","sub":"orders-api · codex","zone":"secure","status":"passed"`) {
+		t.Fatalf("P2 regression: abort_case marked unexecuted task t1_orders as passed: %s", abortedCases.Body.String())
+	}
+	if !strings.Contains(abortedCases.Body.String(), `"status":"cancelled"`) {
+		t.Fatalf("expected unexecuted task in aborted case to have status=cancelled, got: %s", abortedCases.Body.String())
+	}
+
+	bigBody := strings.Repeat("가나다라마바사아", 500) // 12,000 bytes (> 8192)
+	if err := svc.Artifacts().Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "market/large-doc", OriginZone: zone.Open, ExternalSourced: true,
+		Title: "Large Doc", Kind: "markdown_summary", Content: bigBody,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	openHubBig := req("/api/open/hub", srv.OpenToken())
+	if !strings.Contains(openHubBig.Body.String(), "… (생략)") {
+		t.Fatalf("expected >8KiB Hub artifact preview to be truncated via ReadRecordPreview, got len=%d", openHubBig.Body.Len())
+	}
 }
 
 type spyConsultDelegate struct {
+	mu         sync.Mutex
 	name       string
 	lastReq    port.ConsultRequest
 	briefBytes string
@@ -415,11 +503,15 @@ func (s *spyConsultDelegate) Probe(context.Context) (port.ProbeResult, error) {
 	return port.ProbeResult{Delegate: s.name, Healthy: true}, nil
 }
 func (s *spyConsultDelegate) Consult(_ context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	b, bErr := os.ReadFile(filepath.Join(req.Workdir, "brief.txt"))
+	s.mu.Lock()
 	s.lastReq = req
-	if b, err := os.ReadFile(filepath.Join(req.Workdir, "brief.txt")); err == nil {
+	if bErr == nil {
 		s.briefBytes = string(b)
 	}
-	return port.RunOutput{Text: s.retText}, s.retErr
+	retText, retErr := s.retText, s.retErr
+	s.mu.Unlock()
+	return port.RunOutput{Text: retText}, retErr
 }
 func (s *spyConsultDelegate) Execute(context.Context, port.ExecuteRequest) (port.RunOutput, error) {
 	return port.RunOutput{}, nil
@@ -494,12 +586,32 @@ func TestAskDecisionOwnerScratchCellRecallTaintFilterAndMutatedTreeEscalation(t 
 	}
 
 	// Simulate ErrConsultMutatedTree: MUST record security_alert in ledger AND return error!
+	spy.mu.Lock()
 	spy.retErr = port.ErrConsultMutatedTree
+	spy.mu.Unlock()
 	if _, mErr := svc.AskDecisionOwner(ctx, "CASE-INQ", "dec_inq_1", "orders-api", "변조 테스트"); mErr == nil {
 		t.Fatal("expected ErrConsultMutatedTree to fail AskDecisionOwner loudly")
 	}
 	recorded, _ := svc.ListDecisionInquiries(ctx, "CASE-INQ")
 	if len(recorded) != 2 || recorded[1].Source != "security_alert" || recorded[1].Error == "" {
 		t.Fatalf("expected security_alert inquiry recorded on tree mutation, got %+v", recorded)
+	}
+
+	// Concurrent cap test: 25 goroutines firing simultaneously MUST NEVER exceed MaxInquiriesPerDecision (10)!
+	spy.mu.Lock()
+	spy.retErr = nil
+	spy.mu.Unlock()
+	var wg sync.WaitGroup
+	for i := 0; i < 25; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = svc.AskDecisionOwner(ctx, "CASE-INQ", "dec_inq_1", "orders-api", "동시 질의 상한 테스트")
+		}()
+	}
+	wg.Wait()
+	afterBurst, _ := svc.ListDecisionInquiries(ctx, "CASE-INQ")
+	if len(afterBurst) != app.MaxInquiriesPerDecision {
+		t.Fatalf("expected concurrent inquiry burst to stop strictly at %d, got %d", app.MaxInquiriesPerDecision, len(afterBurst))
 	}
 }

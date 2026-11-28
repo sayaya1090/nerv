@@ -124,6 +124,8 @@
 }
 ```
 
+> **운영자 초기 참조 등재 예외 (`operator_bootstrap`)**: `nerv hub publish`는 기본적으로 비정본(`canonical: false`)으로만 기록되며 에이전트가 정본을 직접 올리는 우회로로 쓸 수 없습니다. 운영자가 초기 참조 명세를 시드할 때만 명시적 `-bootstrap` 플래그를 요구하며, 이때 `gate_receipt`는 `{"receipt_id": "operator_bootstrap"}`(`verifier_delegate` 비움, `GateReceipt.IsVerifiedGate() == false`)로 기록되어 자동 교차 검증(`Verify Gate`)을 통과한 정본 영수증과 엄격히 구분됩니다.
+
 ---
 
 ## 3. 표준 직군 배치 요청 (`SeatProposal`)과 직무 보관함 (`RoleDossier`)
@@ -778,7 +780,8 @@
 | `GET /api/menus?zone=secure\|open` | 서버 주도 내비게이션 레일 목록과 미결 배지 수(`badge`)를 반환합니다 (`open` 구역에서는 `inbox` 제외). |
 | `GET /api/inbox` | `secure` 전용 결정 수신함 목록(`items`), 담당 좌석 후보(`assignees`), 결정 전 질의응답 스레드(`inquiries`), TOCTOU 방어용 `snapshot_token`을 반환합니다 (`open` 요청 시 `403`). |
 | `POST /api/decisions/ask` | 결정 승인 전 담당 좌석(`target_seat`)에 읽기 전용 질의(`question`)를 보내 케이스 원장에 기록하고 응답(`inquiry`)을 반환합니다 (`snapshot_token` 불변 유지, `secure` 문맥의 `open` 모델 전달 금지). |
-| `POST /api/decisions/resolve` | `{case_id, decision_id, option, snapshot_token}`을 검증해 결정을 해소합니다. 큐 변동으로 `snapshot_token`이 어긋나면 `409 Conflict`를 반환합니다. |
+| `POST /api/decisions/evidence` | 결정 카드(`{case_id, decision_id}`)의 검증 근거와 해시를 반환하고, 해당 카드의 `evidence_digest`에 구속된 서버 발급 일회용 열람 토큰(`evidence_token: "evtok_..."`)을 발급합니다. |
+| `POST /api/decisions/resolve` | `{case_id, decision_id, option, snapshot_token, evidence_token}`을 검증해 결정을 해소합니다. 고위험(`risk_tier=high`) 승인 선택지(`approve_options`)에는 미사용 `evidence_token`이 필수이며, 큐 변동으로 `snapshot_token`이 어긋나면 `409 Conflict`를 반환합니다. |
 | `GET /api/cases?zone=secure\|open` | 열람 구역에서 접근 가능한 케이스 상태 목록, 구역 투영된 `dag_nodes`, 스쿼드×팀 2차원 격자(`squad_matrix`)를 반환합니다 (`open` 구역에서는 `secure` 케이스·좌석·태스크 제외). |
 | `GET /api/secure/hub` | `secure` 및 `open` 정본 산출물 전체, 전이 오염(`tainted`), 반출 원본 계보(`declassified_from_uri`)를 반환합니다. |
 | `GET /api/open/hub` | 물리 분리된 `ledger/open/global.jsonl`만 읽어 공개·외부 산출물만 반환합니다 (`secure` 메타데이터 및 `declassified_from_uri` 비노출). |

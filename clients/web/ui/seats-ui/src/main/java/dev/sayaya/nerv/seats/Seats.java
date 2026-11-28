@@ -18,7 +18,7 @@ public class Seats implements EntryPoint {
             JSONObject row = value.isObject();
             String seatId = str(row, "seat_id"), seatZone = str(row, "zone");
             HTMLElement c = card(str(row, "archetype_id"), seatId, seatZone);
-            field(c, "대의원", str(row, "delegate"));
+            field(c, "배정 에이전트", str(row, "delegate"));
             field(c, "모델", str(row, "model"));
             field(c, "엔드포인트", str(row, "endpoint_profile"));
             field(c, "저장소", str(row, "repo_id"));
@@ -30,7 +30,7 @@ public class Seats implements EntryPoint {
             if (dos != null) {
                 HTMLElement panel = add(c, "div", "");
                 panel.className = "dossier-panel";
-                add(panel, "h3", "Role Dossier 숙성 기억");
+                add(panel, "h3", "직무 숙성 기억");
                 JSONObject budgets = obj(dos, "budgets");
                 double activeTok = num(dos, "active_tokens");
                 double maxTok = budgets != null ? num(budgets, "max_active_tokens") : 4096;
@@ -63,7 +63,7 @@ public class Seats implements EntryPoint {
             }
         }
         if (root().childElementCount == 0) {
-            empty(detail.isEmpty() ? "배치된 좌석이 없습니다." : "이 구역에서 해당 항목을 찾을 수 없습니다.");
+            empty(detail.isEmpty() ? "배치된 담당석이 없습니다." : "이 구역에서 해당 항목을 찾을 수 없습니다.");
         }
     }
 }

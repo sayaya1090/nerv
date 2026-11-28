@@ -151,6 +151,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 				Options: []caseflow.DecisionOption{
 					{OptionID: "extend_15m", Label: "(권장) 15분 예산 연장 후 조사 재개", ExpectedOutcome: "직전 오르막 단계 복귀", Risk: "추가 시간 소모"},
 				},
+				ApproveOptions: []string{"extend_15m"},
 				SystemActions:  []string{"defer", "abort_case"},
 				Recommendation: "extend_15m",
 			}

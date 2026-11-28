@@ -200,6 +200,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/menus", s.handleMenus)
 	s.mux.HandleFunc("GET /api/inbox", s.handleInbox)
 	s.mux.HandleFunc("POST /api/decisions/ask", s.handleAskDecision)
+	s.mux.HandleFunc("POST /api/decisions/evidence", s.handleInspectDecisionEvidence)
 	s.mux.HandleFunc("POST /api/decisions/resolve", s.handleResolveDecision)
 	s.mux.HandleFunc("GET /api/cases", s.handleCases)
 	s.mux.HandleFunc("GET /api/secure/hub", s.handleSecureHub)
@@ -234,7 +235,7 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 	menus = append(menus,
 		MenuEntry{ID: "cases", Title: "케이스 상황판", Path: "/cases", Badge: visibleCases},
 		MenuEntry{ID: "hub", Title: "공유 산출물 허브", Path: "/hub"},
-		MenuEntry{ID: "seats", Title: "9대 직군 · Dossier", Path: "/seats"},
+		MenuEntry{ID: "seats", Title: "직군 담당석", Path: "/seats"},
 		MenuEntry{ID: "releases", Title: "릴리즈 · 배포 관문", Path: "/releases"},
 		MenuEntry{ID: "agents", Title: "에이전트 가동 상태", Path: "/agents"},
 	)
@@ -306,6 +307,23 @@ func (s *Server) handleAskDecision(w http.ResponseWriter, r *http.Request) {
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"inquiry": inq})
 }
 
+func (s *Server) handleInspectDecisionEvidence(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		CaseID     string `json:"case_id"`
+		DecisionID string `json:"decision_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	receipt, err := s.svc.InspectDecisionEvidence(r.Context(), req.CaseID, req.DecisionID, "web")
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, receipt)
+}
+
 func webInboxSnapshot(items []caseflow.DecisionItem) string {
 	data, _ := json.Marshal(items)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
@@ -317,6 +335,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		DecisionID     string `json:"decision_id"`
 		Option         string `json:"option"`
 		SnapshotToken  string `json:"snapshot_token"`
+		EvidenceToken  string `json:"evidence_token,omitempty"`
 		EvidenceViewed *bool  `json:"evidence_viewed,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -353,17 +372,13 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "decision is no longer in the inbox")
 		return
 	}
-	isApproval := req.Option != "defer" && req.Option != "abort_case" && !strings.HasPrefix(req.Option, "reject_")
-	if card.RiskTier == caseflow.RiskHigh && isApproval && (req.EvidenceViewed == nil || !*req.EvidenceViewed) {
-		writeJSONError(w, http.StatusBadRequest, "high-risk decision requires reviewing evidence before approval")
-		return
-	}
-	publish := card.Kind == caseflow.KindDeclassify && (req.Option == "approve_public" || req.Option == "approve_declass")
+	isApproval := card.IsApprovalOption(req.Option)
+	publish := card.Kind == caseflow.KindDeclassify && isApproval
 	if publish && (card.Declassify == nil || card.Declassify.SourceSHA256 == "" || card.Declassify.PublicPayloadSHA256 == "") {
 		writeJSONError(w, http.StatusBadRequest, "원본과 공개본의 검토 해시가 필요합니다. 반출을 다시 요청하세요.")
 		return
 	}
-	if err := s.svc.ResolveDecision(r.Context(), req.CaseID, req.DecisionID, req.Option); err != nil {
+	if err := s.svc.ResolveDecisionVerified(r.Context(), req.CaseID, req.DecisionID, req.Option, req.EvidenceToken, "web"); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -481,6 +496,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 
 		latestPact := projectPactForZone(rawPact, z)
 		var visibleTasks []pact.Task
+		visibleTaskSet := make(map[string]bool)
 		var dagNodes []caseDAGNode
 		if latestPact != nil {
 			visibleIDs := make(map[string]bool)
@@ -509,17 +525,11 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			for _, t := range latestPact.Tasks {
 				visibleTasks = append(visibleTasks, t)
 				visibleIDs[t.TaskID] = true
-			}
-			if z == zone.Open && len(visibleTasks) > 0 {
-				filteredGates := gateTasks[:0]
-				for _, gt := range gateTasks {
-					if visibleIDs[gt.TaskID] {
-						filteredGates = append(filteredGates, gt)
-					}
-				}
-				gateTasks = filteredGates
+				visibleTaskSet[t.TaskID] = true
 			}
 			passedCount := 0
+			caseCompletedClean := cCopy.State == caseflow.Verified ||
+				(cCopy.State == caseflow.Closed && !cCopy.Aborted && cCopy.GatesTotal > 0 && cCopy.GatesPassed >= cCopy.GatesTotal)
 			for _, t := range visibleTasks {
 				var deps []string
 				decBlocked := false
@@ -549,9 +559,11 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 					} else {
 						st = "failed"
 					}
-				} else if cCopy.State == caseflow.Verified || cCopy.State == caseflow.Closed {
+				} else if caseCompletedClean {
 					st = "passed"
 					passedCount++
+				} else if cCopy.Aborted || cCopy.State == caseflow.Closed {
+					st = "cancelled"
 				} else if decBlocked {
 					st = "blocked"
 				} else if !upstreamIncomplete && (cCopy.State == caseflow.CellRunning || cCopy.State == caseflow.GateChecking) {
@@ -572,6 +584,15 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 				cCopy.GatesTotal = len(visibleTasks)
 				cCopy.GatesPassed = passedCount
 			}
+		}
+		if z == zone.Open {
+			var openGates []taskGateSummary
+			for _, gt := range gateTasks {
+				if visibleTaskSet[gt.TaskID] {
+					openGates = append(openGates, gt)
+				}
+			}
+			gateTasks = openGates
 		}
 
 		var projectedPact *pact.Pact
@@ -646,12 +667,19 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 		Tainted             bool   `json:"tainted"`
 		DeclassifiedFromURI string `json:"declassified_from_uri,omitempty"`
 	}
+	previewReader, hasFastPreview := s.svc.Artifacts().(interface {
+		ReadRecordPreview(rec port.ArtifactRecord, maxBytes int) (string, error)
+	})
+	const maxPreviewBytes = 8192
 	out := make([]hubItem, 0, len(list))
 	for _, rec := range list {
 		key := fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version)
 		if rec.Content == "" {
-			if bodyBytes, _, cErr := s.svc.Artifacts().ReadContent(r.Context(), readerZone, key); cErr == nil && len(bodyBytes) > 0 {
-				const maxPreviewBytes = 8192
+			if hasFastPreview {
+				if preview, pErr := previewReader.ReadRecordPreview(rec, maxPreviewBytes); pErr == nil && preview != "" {
+					rec.Content = preview
+				}
+			} else if bodyBytes, _, cErr := s.svc.Artifacts().ReadContent(r.Context(), readerZone, key); cErr == nil && len(bodyBytes) > 0 {
 				if len(bodyBytes) > maxPreviewBytes {
 					rec.Content = string(bodyBytes[:maxPreviewBytes]) + "\n… (생략)"
 				} else {
@@ -1105,10 +1133,12 @@ func (s *Server) buildSquadMatrixFromLoaded(ctx context.Context, z zone.Zone, lo
 					} else {
 						st = "failed"
 					}
-				} else if c.State == caseflow.Verified || c.State == caseflow.Closed {
+				} else if c.State == caseflow.Verified || (c.State == caseflow.Closed && !c.Aborted && c.GatesTotal > 0 && c.GatesPassed >= c.GatesTotal) {
 					st = "passed"
 					taskDone[t.TaskID] = true
 					passedTaskCount++
+				} else if c.Aborted || c.State == caseflow.Closed {
+					st = "cancelled"
 				} else if lockDec != "" {
 					st = "blocked"
 				} else if !upstreamIncomplete && (c.State == caseflow.CellRunning || c.State == caseflow.GateChecking) {

@@ -47,7 +47,7 @@ public class Cases implements EntryPoint {
             pins.add(new HillPin(id, stateLabel(state), state,
                     () -> Host.go("/cases/" + URL.encodePathSegment(id))));
         }
-        fleetHillChart(root(), pins);
+        stagePipeline(root(), pins);
         SquadMatrix.render(root(), squadMatrix);
 
         HTMLElement lanes = kanbanBoard(
@@ -73,6 +73,8 @@ public class Cases implements EntryPoint {
                 default: targetLane = laneUphill; break;
             }
             HTMLElement c = cardIn(targetLane, id, str(row, "goal"), stateLabel(state), stateTone(state));
+            c.setAttribute("data-case-id", id);
+            stageStepper(c, state);
             populateCaseMetrics(c, row);
             action(c, "상세 보기", () -> Host.go("/cases/" + URL.encodePathSegment(id)), false);
         }
@@ -82,8 +84,20 @@ public class Cases implements EntryPoint {
     private void renderDetail(JSONObject row) {
         String id = str(row, "case_id");
         String state = str(row, "state");
+
+        HTMLElement crumb = add(root(), "nav", "");
+        crumb.className = "depth-crumb";
+        crumb.setAttribute("aria-label", "계층 경로");
+        HTMLElement backBtn = add(crumb, "button", "← 전체 케이스 상황판");
+        backBtn.setAttribute("type", "button");
+        backBtn.className = "crumb-back";
+        backBtn.addEventListener("click", evt -> Host.go("/cases"));
+        add(crumb, "span", "›").className = "crumb-sep";
+        add(crumb, "strong", id + " 상세 실행 계층").className = "crumb-current";
+
         HTMLElement c = card(id, str(row, "goal"), stateLabel(state));
-        hillChart(c, state);
+        c.setAttribute("data-case-detail", id);
+        stageStepper(c, state);
         populateCaseMetrics(c, row);
         field(c, "증거 확보", "true".equals(str(row, "evidence_secured")) ? "확보" : "대기");
         String pactId = str(row, "pact_id");
@@ -175,7 +189,7 @@ public class Cases implements EntryPoint {
             else targetLane = lanePending;
 
             HTMLElement item = subCardIn(targetLane, nodeCode, label, badge, tone);
-            if (!sub.isEmpty()) field(item, isDecision ? "결정 분류" : "담당 좌석", sub);
+            if (!sub.isEmpty()) field(item, isDecision ? "결정 분류" : "담당석", sub);
             if (!depLabels.isEmpty()) field(item, "선행 조건", String.join(", ", depLabels));
         }
 
@@ -183,7 +197,7 @@ public class Cases implements EntryPoint {
         FlowGraph.render(
                 root(),
                 "PACT DEPENDENCY GRAPH",
-                "태스크 · 결정 의존성 방향 그래프 (DAG)",
+                "태스크 · 결정 의존성 흐름도",
                 pactId.isEmpty() ? ("케이스 " + caseId) : ("헌장 " + pactId),
                 "dag-graph",
                 null,
@@ -269,7 +283,7 @@ public class Cases implements EntryPoint {
             case "triage": return "접수 분류";
             case "investigating": return "원인 분석";
             case "at_risk": return "진행 지연 주의";
-            case "coordinating": return "다좌석 설계 조율";
+            case "coordinating": return "복수 담당석 조율";
             case "pact_drafted": return "실행 계획 초안";
             case "crest_review": return "계획 승인 대기";
             case "blocked_on_decision": return "관리자 결정 대기";
@@ -295,6 +309,7 @@ public class Cases implements EntryPoint {
         if ("failed".equals(status)) return isDecision ? "거절됨" : "실패";
         if ("running".equals(status)) return "실행 중";
         if ("blocked".equals(status)) return isDecision ? "승인 대기" : "잠금 대기";
+        if ("cancelled".equals(status)) return "중단됨";
         return "대기";
     }
 

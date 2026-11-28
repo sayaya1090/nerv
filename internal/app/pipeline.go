@@ -25,17 +25,19 @@ import (
 )
 
 var (
-	ErrEngineNotConfigured     = errors.New("execution engine ports are not configured on Service")
-	ErrDecisionNotApproved     = errors.New("task depends on a decision that is unresolved or did not select required_option")
-	ErrPactNotRatified         = errors.New("cannot execute Pact: no matching pact.ratified event recorded in case ledger")
-	ErrRatifyDecisionRequired  = errors.New("pact requires an explicit resolved pact_ratify decision_id (not eligible for Loop 1 auto)")
-	ErrInvalidExecutionState   = errors.New("cannot execute Pact: case must be in crest_review, cell_running, gate_checking, or integrating state")
-	ErrRepoProviderRequired    = errors.New("task or seat specifies repo_id, which requires a multi-repo RepoCellProvider")
-	ErrSameModelForbidden      = errors.New("verifier model family matches producer model family under cross-model gate policy")
-	ErrTaskRetriesExhausted    = errors.New("task failed verification gate after exhausting max_retries")
-	ErrIntegrationVerifyFailed = errors.New("post-merge re-verification failed inside Integration Cell")
-	ErrDeclassHashMismatch     = errors.New("declassification source or payload sha256 changed since request (TOCTOU blocked)")
-	ErrPactIntegrityMismatch   = errors.New("pact sha256 does not match ratified digest in case ledger")
+	ErrEngineNotConfigured      = errors.New("execution engine ports are not configured on Service")
+	ErrDecisionNotApproved      = errors.New("task depends on a decision that is unresolved or did not select required_option")
+	ErrPactNotRatified          = errors.New("cannot execute Pact: no matching pact.ratified event recorded in case ledger")
+	ErrRatifyDecisionRequired   = errors.New("pact requires an explicit resolved pact_ratify decision_id (not eligible for Loop 1 auto)")
+	ErrInvalidExecutionState    = errors.New("cannot execute Pact: case must be in crest_review, cell_running, gate_checking, or integrating state")
+	ErrRepoProviderRequired     = errors.New("task or seat specifies repo_id, which requires a multi-repo RepoCellProvider")
+	ErrSameModelForbidden       = errors.New("verifier model family matches producer model family under cross-model gate policy")
+	ErrTaskRetriesExhausted     = errors.New("task failed verification gate after exhausting max_retries")
+	ErrIntegrationVerifyFailed  = errors.New("post-merge re-verification failed inside Integration Cell")
+	ErrDeclassHashMismatch      = errors.New("declassification source or payload sha256 changed since request (TOCTOU blocked)")
+	ErrPactIntegrityMismatch    = errors.New("pact sha256 does not match ratified digest in case ledger")
+	ErrProtectedPathTampered    = errors.New("protected harness or hook configuration path was modified inside Work Cell")
+	ErrVerifyQuorumSplitContest = errors.New("dual cross-model verifiers split 1:1; escalated contest decision card")
 )
 
 const verdictJSONSchema = `{
@@ -93,6 +95,8 @@ type DeclassifyApproval struct {
 	ExpectedPublicSHA256 string
 	ProducerSeat         string
 	ProducerArchetype    string
+	EvidenceVerification string
+	EvidenceTokenSHA256  string
 }
 
 // ProvisionSeat validates N:1 Archetype bounds, EndpointProfile Zone safety, and ToolPresets,
@@ -286,7 +290,7 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 	}
 
 	if !dec.Resolved {
-		if err := s.resolveDecisionRecordOnly(ctx, c, req.CaseID, req.DecisionID, req.ApprovalOption); err != nil {
+		if err := s.resolveDecisionRecordOnly(ctx, c, req.CaseID, req.DecisionID, req.ApprovalOption, req.EvidenceVerification, req.EvidenceTokenSHA256); err != nil {
 			return err
 		}
 	}
@@ -296,6 +300,10 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 		if approvedBy == "" {
 			approvedBy = "manager"
 		}
+		evVer := req.EvidenceVerification
+		if evVer == "" {
+			evVer = "self_reported_programmatic"
+		}
 		receiptPayload, _ := json.Marshal(map[string]any{
 			"declass_id":            req.DeclassID,
 			"decision_id":           req.DecisionID,
@@ -304,6 +312,8 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 			"target_public_uri":     req.TargetPublicURI,
 			"public_payload_sha256": pubHash,
 			"approved_by":           approvedBy,
+			"evidence_verification": evVer,
+			"evidence_token_sha256": req.EvidenceTokenSHA256,
 		})
 		if _, err := s.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
 			Type: ledger.ArtifactDeclassified, CaseID: req.CaseID, Zone: zone.Secure,
@@ -870,6 +880,8 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			}
 			stateMu.Unlock()
 
+			protectedBefore := snapshotProtectedCellPaths(workCell.Path)
+
 			runID := fmt.Sprintf("%s-%s-try%d", p.CaseID, task.TaskID, attempt)
 			var runOut port.RunOutput
 			if task.Mode == pact.ModeConsultExtractOnly {
@@ -934,6 +946,26 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				return waveTaskOutcome{}, err
 			}
 
+			if task.Mode == pact.ModeCellExecute && !task.AllowProtectedPaths {
+				if tampered := diffProtectedCellPaths(workCell.Path, protectedBefore); len(tampered) > 0 {
+					_ = s.cells.Cleanup(runCtx, workCell)
+					gateData, _ := json.Marshal(map[string]any{
+						"receipt_id":        fmt.Sprintf("gate_tamper_%s_%s_%x", p.CaseID, task.TaskID, time.Now().UTC().UnixNano()),
+						"scope":             "task",
+						"task_id":           task.TaskID,
+						"passed":            false,
+						"reason":            "protected_path_tampered",
+						"tampered_paths":    tampered,
+						"producer_delegate": prodDel.Name(),
+					})
+					_, _ = s.store.AppendCase(runCtx, p.CaseID, ledger.Event{
+						Type: ledger.GateEvaluated, CaseID: p.CaseID, Zone: p.Zone,
+						Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: gateData,
+					})
+					return waveTaskOutcome{}, fmt.Errorf("%w: task %s modified %s", ErrProtectedPathTampered, task.TaskID, strings.Join(tampered, ", "))
+				}
+			}
+
 			if task.Mode == pact.ModeCellExecute && workCell.RepoBacked {
 				_ = os.RemoveAll(filepath.Join(workCell.Path, "scratch"))
 				workCell, _, err = s.cells.CommitWorkCell(runCtx, workCell, fmt.Sprintf("nerv(%s): %s", p.CaseID, task.TaskID))
@@ -967,6 +999,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 
 			var verOut port.RunOutput
 			verifierPassed := false
+			var splitContestErr error
 			if allRunnersPassed {
 				verOut, err = verDel.Verify(runCtx, port.VerifyRequest{
 					RunID:          runID + "-verify",
@@ -975,11 +1008,43 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 					SchemaPath:     verdictSchemaPath,
 					Prompt:         fmt.Sprintf("Verify task %s output and runner logs", task.TaskID),
 				})
-				if err == nil && verOut.Verdict != nil && verOut.Verdict.Passed {
+				ver1Passed := err == nil && verOut.Verdict != nil && verOut.Verdict.Passed
+				if task.VerifyQuorum == 2 {
+					verDel2, err2 := s.selectSecondVerifier(prodDel, verDel)
+					if err2 != nil {
+						_ = s.cells.Cleanup(runCtx, verifyCell)
+						_ = s.cells.Cleanup(runCtx, workCell)
+						return waveTaskOutcome{}, err2
+					}
+					verifyCell2, vc2Err := s.cells.CreateVerifyCell(runCtx, workCell)
+					if vc2Err != nil {
+						_ = s.cells.Cleanup(runCtx, verifyCell)
+						_ = s.cells.Cleanup(runCtx, workCell)
+						return waveTaskOutcome{}, vc2Err
+					}
+					verOut2, v2Err := verDel2.Verify(runCtx, port.VerifyRequest{
+						RunID:          runID + "-verify2",
+						VerifyCellPath: verifyCell2.Path,
+						Zone:           task.Zone,
+						SchemaPath:     verdictSchemaPath,
+						Prompt:         fmt.Sprintf("Verify task %s output and runner logs (quorum reviewer 2)", task.TaskID),
+					})
+					_ = s.cells.Cleanup(runCtx, verifyCell2)
+					ver2Passed := v2Err == nil && verOut2.Verdict != nil && verOut2.Verdict.Passed
+					if ver1Passed && ver2Passed {
+						verifierPassed = true
+					} else if ver1Passed != ver2Passed {
+						splitContestErr = s.escalateVerifySplitContest(runCtx, p, task, verDel, verOut, ver1Passed, verDel2, verOut2, ver2Passed)
+					}
+				} else if ver1Passed {
 					verifierPassed = true
 				}
 			}
 			_ = s.cells.Cleanup(runCtx, verifyCell)
+			if splitContestErr != nil {
+				_ = s.cells.Cleanup(runCtx, workCell)
+				return waveTaskOutcome{}, splitContestErr
+			}
 
 			receiptID := fmt.Sprintf("gate_%s_%s_%x", p.CaseID, task.TaskID, time.Now().UTC().UnixNano())
 			var untaintedVia string
@@ -1130,6 +1195,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 			Options: []caseflow.DecisionOption{
 				{OptionID: "retry_once", Label: "1회 추가 재시도 허용", ExpectedOutcome: "CellRunning으로 복귀", Risk: "추가 토큰 소비"},
 			},
+			ApproveOptions: []string{"retry_once"},
 			SystemActions:  []string{"defer", "abort_case"},
 			Recommendation: "retry_once",
 		}
@@ -1775,4 +1841,167 @@ func splitPublicURI(uri string) (string, int) {
 		return base + ".public", v
 	}
 	return parseArtifactVersion(uri)
+}
+
+var protectedCellRelPaths = []string{
+	".claude",
+	".codex",
+	".gemini",
+	".agents",
+	".cursor",
+	".vscode",
+	".git/hooks",
+	".git/config",
+	".gitmodules",
+	".nerv",
+	"AGENTS.md",
+	"CLAUDE.md",
+	"GEMINI.md",
+	"nerv.toml",
+}
+
+func snapshotProtectedCellPaths(cellPath string) map[string]string {
+	out := make(map[string]string, len(protectedCellRelPaths))
+	for _, rel := range protectedCellRelPaths {
+		out[rel] = hashProtectedSubtree(filepath.Join(cellPath, filepath.FromSlash(rel)))
+	}
+	return out
+}
+
+func diffProtectedCellPaths(cellPath string, before map[string]string) []string {
+	var changed []string
+	for _, rel := range protectedCellRelPaths {
+		now := hashProtectedSubtree(filepath.Join(cellPath, filepath.FromSlash(rel)))
+		if now != before[rel] {
+			changed = append(changed, rel)
+		}
+	}
+	return changed
+}
+
+func hashProtectedSubtree(root string) string {
+	info, err := os.Lstat(root)
+	if err != nil {
+		return "absent"
+	}
+	h := sha256.New()
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, _ := os.Readlink(root)
+		fmt.Fprintf(h, "symlink:%s", target)
+		return hex.EncodeToString(h.Sum(nil))
+	}
+	if !info.IsDir() {
+		b, _ := os.ReadFile(root)
+		fmt.Fprintf(h, "file:%o:", info.Mode().Perm())
+		h.Write(b)
+		return hex.EncodeToString(h.Sum(nil))
+	}
+	var entries []string
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, wErr error) error {
+		if wErr != nil {
+			return nil
+		}
+		rel, rErr := filepath.Rel(root, p)
+		if rErr != nil || rel == "." {
+			return nil
+		}
+		entries = append(entries, filepath.ToSlash(rel))
+		return nil
+	})
+	slices.Sort(entries)
+	for _, rel := range entries {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		fi, stErr := os.Lstat(full)
+		if stErr != nil {
+			continue
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			target, _ := os.Readlink(full)
+			fmt.Fprintf(h, "L:%s->%s\n", rel, target)
+			continue
+		}
+		if fi.IsDir() {
+			fmt.Fprintf(h, "D:%s:%o\n", rel, fi.Mode().Perm())
+			continue
+		}
+		b, _ := os.ReadFile(full)
+		fmt.Fprintf(h, "F:%s:%o:%s\n", rel, fi.Mode().Perm(), sha256Hex(b))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (s *Service) selectSecondVerifier(prodDel, firstVer port.DelegateAdapter) (port.DelegateAdapter, error) {
+	names := make([]string, 0, len(s.delegates))
+	for k := range s.delegates {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	// Prefer a verifier whose model family differs from BOTH producer and first verifier.
+	for _, k := range names {
+		cand := s.delegates[k]
+		if k == firstVer.Name() || k == prodDel.Name() {
+			continue
+		}
+		if cand.ModelFamily() != prodDel.ModelFamily() && cand.ModelFamily() != firstVer.ModelFamily() {
+			return cand, nil
+		}
+	}
+	// Fallback to any distinct non-producer delegate in a different model family from producer.
+	for _, k := range names {
+		cand := s.delegates[k]
+		if k == firstVer.Name() || k == prodDel.Name() {
+			continue
+		}
+		if cand.ModelFamily() != prodDel.ModelFamily() {
+			return cand, nil
+		}
+	}
+	return nil, fmt.Errorf("verify_quorum=2 requires two distinct cross-model verifier delegates (producer=%s, first=%s)", prodDel.Name(), firstVer.Name())
+}
+
+func (s *Service) escalateVerifySplitContest(
+	ctx context.Context,
+	p pact.Pact,
+	task pact.Task,
+	v1 port.DelegateAdapter, out1 port.RunOutput, pass1 bool,
+	v2 port.DelegateAdapter, out2 port.RunOutput, pass2 bool,
+) error {
+	sum1, sum2 := "", ""
+	if out1.Verdict != nil {
+		sum1 = out1.Verdict.Summary
+	}
+	if out2.Verdict != nil {
+		sum2 = out2.Verdict.Summary
+	}
+	dec := caseflow.DecisionItem{
+		DecisionID:     fmt.Sprintf("dec_contest_%s_%s", p.CaseID, task.TaskID),
+		RefID:          task.TaskID,
+		CaseID:         p.CaseID,
+		Kind:           caseflow.KindContest,
+		RiskTier:       caseflow.DefaultRiskTier(caseflow.KindContest),
+		BlockingCase:   true,
+		Headline:       fmt.Sprintf("태스크 %s 2인 이종 검증 판정 불일치(1:1) — 관리자 재정 요청", task.TaskID),
+		BlockingImpact: "관리자 재정 전까지 통합 병합 보류",
+		TriedAndEvidence: []string{
+			fmt.Sprintf("검증기 #1 (%s · %s): passed=%v — %s", v1.Name(), v1.ModelFamily(), pass1, sum1),
+			fmt.Sprintf("검증기 #2 (%s · %s): passed=%v — %s", v2.Name(), v2.ModelFamily(), pass2, sum2),
+		},
+		Options: []caseflow.DecisionOption{
+			{OptionID: "retry_task", Label: "(권장) 두 검증 지적을 반영해 태스크 재실행", ExpectedOutcome: "CellRunning 복귀", Risk: "추가 토큰 소모"},
+			{OptionID: "accept_task_output", Label: "현재 태스크 산출물 채택 승인", ExpectedOutcome: "관문 통과 처리", Risk: "반대 검증기 지적 사항 감수"},
+		},
+		ApproveOptions: []string{"accept_task_output", "retry_task"},
+		SystemActions:  []string{"defer", "abort_case"},
+		Recommendation: "retry_task",
+	}
+	decBytes, _ := json.Marshal(dec)
+	mvBytes, _ := json.Marshal(hillMovedPayload{
+		From: caseflow.GateChecking, To: caseflow.BlockedOnDecision, ResumeTarget: caseflow.CellRunning,
+		Reason: "verify_quorum=2 split verdict",
+	})
+	_, _ = s.store.AppendCase(ctx, p.CaseID,
+		ledger.Event{Type: ledger.DecisionRequested, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decBytes},
+		ledger.Event{Type: ledger.HillMoved, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes},
+	)
+	return fmt.Errorf("%w: task=%s (%s=%v vs %s=%v)", ErrVerifyQuorumSplitContest, task.TaskID, v1.Name(), pass1, v2.Name(), pass2)
 }

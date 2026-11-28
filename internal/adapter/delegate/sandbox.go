@@ -98,6 +98,16 @@ func BuildSanitizedEnv(
 	}
 	if effectiveEndpointURL != "" {
 		out = append(out, "NERV_ENDPOINT_URL="+effectiveEndpointURL)
+	}
+	if z == zone.Open && len(ep.AllowedDomains) > 0 && isLoopbackHost(effectiveEndpointURL) {
+		out = append(out,
+			"HTTP_PROXY="+effectiveEndpointURL,
+			"HTTPS_PROXY="+effectiveEndpointURL,
+			"ALL_PROXY="+effectiveEndpointURL,
+			"http_proxy="+effectiveEndpointURL,
+			"https_proxy="+effectiveEndpointURL,
+			"all_proxy="+effectiveEndpointURL,
+		)
 	} else if ep.BaseURL != "" {
 		out = append(out, "NERV_ENDPOINT_URL="+ep.BaseURL)
 	}
@@ -250,18 +260,38 @@ func verifyProxyToken(r *http.Request, expected, capabilityPrefix string) bool {
 	return subtle.ConstantTimeCompare([]byte(cand), []byte(expected)) == 1
 }
 
+// ProtectedHarnessRelPaths lists agent configuration, instruction, and git hook paths inside a Work Cell
+// that a coding Delegate must NEVER create, overwrite, or symlink during Execute (defending against Verify Poisoning).
+var ProtectedHarnessRelPaths = []string{
+	".claude",
+	".codex",
+	".gemini",
+	".agents",
+	".cursor",
+	".vscode",
+	".git/hooks",
+	".git/config",
+	".gitmodules",
+	".nerv",
+	"AGENTS.md",
+	"CLAUDE.md",
+	"GEMINI.md",
+	"nerv.toml",
+}
+
 // SandboxSpec describes filesystem read/write and network rules for WrapWithOSSandbox.
 type SandboxSpec struct {
-	Workdir          string
-	SandboxHome      string
-	SandboxTmp       string   // dedicated per-run TMPDIR (replaces shared /tmp write access!)
-	AllowedReadFiles []string // explicit read-only files outside Workdir (e.g. consult/verify JSON schema)
-	ReadOnlyWorkdir  bool
-	Zone             zone.Zone
-	AllowedLocalURL  string   // e.g. "http://127.0.0.1:54321"
-	ProxyUnixSocket  string   // Unix socket path bridged inside Linux bwrap --unshare-net
-	EnforceOpenProxy bool     // when true (open zone with allowed_domains), kernel blocks ALL direct egress except AllowedLocalURL!
-	DeniedReadPaths  []string // sensitive directories blocked at OS kernel level
+	Workdir              string
+	SandboxHome          string
+	SandboxTmp           string   // dedicated per-run TMPDIR (replaces shared /tmp write access!)
+	AllowedReadFiles     []string // explicit read-only files outside Workdir (e.g. consult/verify JSON schema)
+	ReadOnlyWorkdir      bool
+	AllowProtectedWrites bool // true ONLY when task explicitly sets allow_protected_paths
+	Zone                 zone.Zone
+	AllowedLocalURL      string   // e.g. "http://127.0.0.1:54321"
+	ProxyUnixSocket      string   // Unix socket path bridged inside Linux bwrap --unshare-net
+	EnforceOpenProxy     bool     // when true (open zone with allowed_domains), kernel blocks ALL direct egress except AllowedLocalURL!
+	DeniedReadPaths      []string // sensitive directories blocked at OS kernel level
 }
 
 // WrapWithOSSandbox wraps binPath and argv in an OS-level process sandbox (`sandbox-exec` on macOS,
@@ -385,6 +415,14 @@ func buildLinuxBwrapCommand(
 		wrapped = append(wrapped, "--ro-bind", realWork, realWork)
 	} else {
 		wrapped = append(wrapped, "--bind", realWork, realWork)
+		if !spec.AllowProtectedWrites && realWork != "" {
+			for _, rel := range ProtectedHarnessRelPaths {
+				cand := filepath.Join(realWork, filepath.FromSlash(rel))
+				if _, stErr := os.Lstat(cand); stErr == nil {
+					wrapped = append(wrapped, "--ro-bind", cand, cand)
+				}
+			}
+		}
 	}
 	for _, rf := range realAllowedFiles {
 		if _, stErr := os.Stat(rf); stErr == nil {
@@ -551,6 +589,13 @@ func buildDarwinSeatbeltProfile(
 	}
 	if !spec.ReadOnlyWorkdir && realWork != "" {
 		fmt.Fprintf(&b, "(allow file-write* (subpath %q))\n", realWork)
+		if !spec.AllowProtectedWrites {
+			for _, rel := range ProtectedHarnessRelPaths {
+				cand := filepath.Join(realWork, filepath.FromSlash(rel))
+				fmt.Fprintf(&b, "(deny file-write* (literal %q))\n", cand)
+				fmt.Fprintf(&b, "(deny file-write* (subpath %q))\n", cand)
+			}
+		}
 	}
 
 	// 4. Kernel-enforced Network Egress Confinement:
@@ -623,12 +668,16 @@ func ValidateOpenEgressTarget(rawURL string, allowedDomains []string) error {
 // Paired with `SandboxSpec.EnforceOpenProxy = true`, the OS kernel blocks ALL direct network egress except
 // this local proxy, making `allowed_domains` a true runtime network enforcement boundary.
 func StartOpenDomainAllowlistProxy(ep zone.EndpointProfile) (EgressProxyHandle, error) {
-	if err := ValidateOpenEgressTarget(ep.BaseURL, ep.AllowedDomains); err != nil {
-		return EgressProxyHandle{}, err
-	}
-	target, err := url.Parse(ep.BaseURL)
-	if err != nil || target.Scheme == "" || target.Host == "" {
-		return EgressProxyHandle{}, fmt.Errorf("invalid open endpoint base_url %q", ep.BaseURL)
+	var target *url.URL
+	if strings.TrimSpace(ep.BaseURL) != "" {
+		if err := ValidateOpenEgressTarget(ep.BaseURL, ep.AllowedDomains); err != nil {
+			return EgressProxyHandle{}, err
+		}
+		parsed, err := url.Parse(ep.BaseURL)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+			return EgressProxyHandle{}, fmt.Errorf("invalid open endpoint base_url %q", ep.BaseURL)
+		}
+		target = parsed
 	}
 	safeDialer := &net.Dialer{Timeout: 10 * time.Second}
 	safeDialCtx := func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -653,12 +702,15 @@ func StartOpenDomainAllowlistProxy(ep zone.EndpointProfile) (EgressProxyHandle, 
 	}
 
 	transport := &http.Transport{DialContext: safeDialCtx}
-	rp := httputil.NewSingleHostReverseProxy(target)
-	rp.Transport = transport
-	origDirector := rp.Director
-	rp.Director = func(req *http.Request) {
-		origDirector(req)
-		req.Host = target.Host
+	var rp *httputil.ReverseProxy
+	if target != nil {
+		rp = httputil.NewSingleHostReverseProxy(target)
+		rp.Transport = transport
+		origDirector := rp.Director
+		rp.Director = func(req *http.Request) {
+			origDirector(req)
+			req.Host = target.Host
+		}
 	}
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -712,6 +764,10 @@ func StartOpenDomainAllowlistProxy(ep zone.EndpointProfile) (EgressProxyHandle, 
 			}
 			w.WriteHeader(resp.StatusCode)
 			_, _ = io.Copy(w, resp.Body)
+			return
+		}
+		if rp == nil {
+			http.Error(w, "open endpoint has no base_url; forward/CONNECT proxy requires absolute target host", http.StatusBadRequest)
 			return
 		}
 		rp.ServeHTTP(w, r)

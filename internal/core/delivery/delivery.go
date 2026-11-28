@@ -88,6 +88,8 @@ type Issue struct {
 	FeedbackIDs     []string    `json:"feedback_ids,omitempty"`
 	UntaintedVia    string      `json:"untainted_via,omitempty"`
 	ActiveCaseID    string      `json:"active_case_id,omitempty"`
+	ExternalRef     string      `json:"external_ref,omitempty"`
+	ExternalPRRefs  []string    `json:"external_pr_refs,omitempty"`
 	TargetReleaseID string      `json:"target_release_id,omitempty"`
 	CreatedAt       string      `json:"created_at"`
 }

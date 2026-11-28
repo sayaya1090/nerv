@@ -36,7 +36,11 @@ async function run() {
     await declassCard.getByText('에이전트 답변 · 검증 안 됨', {exact: true}).waitFor();
     await declassCard.locator('.inquiry-turn .inquiry-a').first().waitFor();
 
-    await manager.getByText('(권장) 공개본 허브 게시 승인', {exact: true}).click();
+    const approveBtn = declassCard.getByText('(권장) 공개본 허브 게시 승인', {exact: true});
+    assert.notEqual(await approveBtn.getAttribute('disabled'), null, 'demo high-risk approval must start disabled');
+    await declassCard.locator('details.evidence-gate summary').click();
+    await declassCard.locator('md-filled-button:not([disabled])').filter({hasText: '(권장) 공개본 허브 게시 승인'}).waitFor();
+    await approveBtn.click();
     await manager.locator('#apply').click();
     await manager.getByText('공개본을 open 허브에 게시했습니다.').waitFor();
     assert.equal(await manager.locator('#nerv-view article').count(), 2);
@@ -64,11 +68,13 @@ async function run() {
     await manager.setViewportSize({width: 1280, height: 720});
 
     await manager.locator('nav a', {hasText: '케이스 상황판'}).click();
-    await manager.locator('svg.hill-chart.fleet-hill circle.hill-pin').first().waitFor();
+    await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
     await manager.locator('#nerv-view article').first().waitFor();
     await manager.locator('#nerv-view article', {hasText: 'CASE-11'}).getByText('상세 보기', {exact: true}).click();
+    await manager.locator('.depth-crumb').waitFor();
+    assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');
     await manager.getByText('증거 확보', {exact: true}).waitFor();
     await manager.locator('svg.flow-svg.dag-graph .flow-node').first().waitFor();
     assert.equal(await manager.locator('.task-board .lane').count(), 4);

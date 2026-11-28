@@ -147,6 +147,8 @@ type RunnerExecutor interface {
 	RunTaskChecks(ctx context.Context, cellPath string, task pact.Task) ([]RunnerResult, error)
 }
 
+const OperatorBootstrapReceiptID = "operator_bootstrap"
+
 // GateReceipt records verification provenance on a canonical ArtifactRecord (docs/CONTRACTS.md §2).
 type GateReceipt struct {
 	ReceiptID           string   `json:"receipt_id"`
@@ -157,6 +159,12 @@ type GateReceipt struct {
 	VerifierDelegate    string   `json:"verifier_delegate"`
 	VerifierModelFamily string   `json:"verifier_model_family"`
 	SameModelVerified   bool     `json:"same_model_verified"`
+}
+
+// IsVerifiedGate reports whether r represents a real automated Verify Gate receipt
+// rather than an empty struct or an operator-seeded `-bootstrap` reference entry.
+func (r GateReceipt) IsVerifiedGate() bool {
+	return r.ReceiptID != "" && r.ReceiptID != OperatorBootstrapReceiptID && r.VerifierDelegate != ""
 }
 
 // ArtifactRecord represents a canonical versioned entry in the Shared Artifact Hub (docs/CONTRACTS.md §2).

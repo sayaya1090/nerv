@@ -8,6 +8,7 @@
   const modules = new Map();
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
+  let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", syncPulseTimer;
   let connection, refreshTimer, pending, submitting = false;
 
   async function request(path, options = {}) {
@@ -41,6 +42,7 @@
   function endSession(message = "") {
     epoch++;
     token = ""; zone = ""; menus = []; manager = false;
+    lastMenuId = ""; lastMenuIdx = -1; lastDetail = "";
     $("refresh").disabled = false;
     connection?.abort();
     clearTimeout(refreshTimer); refreshTimer=undefined;
@@ -96,25 +98,79 @@
     document.head.append(script);
     return promise;
   }
-  async function render() {
+  function computeMotion(nextId, nextIdx, nextDetail, silent) {
+    if (silent) return "none";
+    if (lastMenuId === "cases" && nextId === "cases") {
+      if (!lastDetail && nextDetail) return "depth-down";
+      if (lastDetail && !nextDetail) return "depth-up";
+    }
+    if (lastMenuIdx >= 0 && nextIdx >= 0 && nextIdx !== lastMenuIdx) {
+      return nextIdx > lastMenuIdx ? "lateral-next" : "lateral-prev";
+    }
+    return lastMenuId ? "fade-in" : "initial";
+  }
+  function tagSharedCaseFocus(attr, caseId) {
+    if (!caseId) return;
+    for (const el of $("nerv-view").querySelectorAll("article[" + attr + "], .kcard[" + attr + "]")) {
+      if (el.getAttribute(attr) === caseId) {
+        el.style.viewTransitionName = "nerv-case-focus";
+        break;
+      }
+    }
+  }
+  function applyHierarchyLayers(motion) {
+    const view = $("nerv-view");
+    view.dataset.motion = motion;
+    const kids = view.children;
+    for (let i = 0; i < kids.length; i++) {
+      kids[i].style.setProperty("--layer-order", String(Math.min(i, 5)));
+    }
+  }
+  async function render(opts = {}) {
     if (!zone) return;
-    clearPage();
-    const version = page, menu = menuPath();
+    const silent = Boolean(opts.silent);
+    const version = ++page, menu = menuPath();
     drawMenu();
     if (!menu) {
+      $("nerv-view").replaceChildren();
       $("heading").textContent="페이지를 찾을 수 없습니다";
       $("section-code").textContent="";
       return;
     }
     $("heading").textContent=menu.title; $("section-code").textContent=sections[menu.id];
-    $("notice").textContent="불러오는 중…";
+    if (!silent) {
+      $("notice").removeAttribute("data-error");
+      $("notice").textContent="불러오는 중…";
+    }
     const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
     try {
       const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone),screen(menu.id)]);
       if (page !== version) return;
       const detail = menu.id === "cases" ? decodeURIComponent(location.pathname.slice(7)) : "";
-      draw(JSON.stringify(body), detail);
-      $("notice").textContent="";
+      const nextIdx = menus.findIndex(m => m.id === menu.id);
+      const motion = computeMotion(menu.id, nextIdx, detail, silent);
+      const focusCase = motion === "depth-down" ? detail : (motion === "depth-up" ? lastDetail : "");
+      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+
+      const commitSwap = () => {
+        $("nerv-view").replaceChildren();
+        $("nerv-view").dataset.screen = menu.id;
+        draw(JSON.stringify(body), detail);
+        if (motion === "depth-down") tagSharedCaseFocus("data-case-detail", focusCase);
+        else if (motion === "depth-up") tagSharedCaseFocus("data-case-id", focusCase);
+        applyHierarchyLayers(reduced ? "none" : motion);
+      };
+
+      document.documentElement.dataset.transition = motion;
+      if (!reduced && motion !== "none" && motion !== "initial" && typeof document.startViewTransition === "function") {
+        if (motion === "depth-down") tagSharedCaseFocus("data-case-id", focusCase);
+        else if (motion === "depth-up") tagSharedCaseFocus("data-case-detail", focusCase);
+        await document.startViewTransition(commitSwap).updateCallbackDone;
+      } else {
+        commitSwap();
+      }
+      lastMenuId = menu.id; lastMenuIdx = nextIdx; lastDetail = detail;
+      if (!silent) $("notice").textContent="";
     } catch (err) { if (version === page) fail(err); }
   }
   function applyMenu(data) {
@@ -122,18 +178,25 @@
     menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && m.path === "/"+m.id);
     $("zone").value=zone; $("zone").disabled=!manager;
   }
-  async function refresh() {
+  async function refresh(opts = {}) {
     if (!zone) return;
     clearTimeout(refreshTimer); refreshTimer=undefined;
     const current=epoch, reqZone=zone;
     try {
       const data=await request("/api/menus?zone="+reqZone);
       if (current!==epoch || zone!==reqZone) return;
-      applyMenu(data); await render();
+      applyMenu(data); await render({silent: opts.silent !== false});
+      if (opts.livePulse && $("stream").classList.contains("live")) {
+        $("stream").textContent = "실시간 연결 · 방금 갱신";
+        clearTimeout(syncPulseTimer);
+        syncPulseTimer = setTimeout(() => {
+          if ($("stream").classList.contains("live")) $("stream").textContent = "실시간 연결";
+        }, 2200);
+      }
     } catch (err) { if (current===epoch) fail(err); }
   }
   function queueRefresh() {
-    if (!refreshTimer) refreshTimer=setTimeout(() => {refreshTimer=undefined;refresh();},200);
+    if (!refreshTimer) refreshTimer=setTimeout(() => {refreshTimer=undefined;refresh({silent:true,livePulse:true});},200);
   }
   function streamState(connected) {
     $("stream").classList.toggle("live",connected);
@@ -202,9 +265,18 @@
     }
   }
 
-  function resolve(caseId,decisionId,option,label,snapshot,evidenceViewed) {
+  async function inspectEvidence(caseId,decisionId,onToken) {
+    if (!manager || zone!=="secure") return;
+    const current=epoch;
+    try {
+      const data=await request("/api/decisions/evidence",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({case_id:caseId,decision_id:decisionId})});
+      if (current===epoch && data?.evidence_token && typeof onToken==="function") onToken(String(data.evidence_token));
+    } catch(err) { if (current===epoch) fail(err); }
+  }
+  function resolve(caseId,decisionId,option,label,snapshot,evidenceToken) {
     if (submitting || pending || !manager || zone!=="secure") return;
-    pending={kind:"decision", body:{case_id:caseId, decision_id:decisionId, option, snapshot_token:snapshot, evidence_viewed:Boolean(evidenceViewed)}};
+    pending={kind:"decision", body:{case_id:caseId, decision_id:decisionId, option, snapshot_token:snapshot, evidence_token:String(evidenceToken||"")}};
     $("confirm-body").textContent=caseId+" · "+decisionId+"\n"+label;
     openConfirm();
   }
@@ -220,7 +292,7 @@
     const current=epoch;
     submitting=true;
     $("notice").removeAttribute("data-error");
-    $("notice").textContent="담당 좌석에 질문을 전달하는 중…";
+    $("notice").textContent="담당석에 질문을 전달하는 중…";
     try {
       await request("/api/decisions/ask",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({case_id:caseId,decision_id:decisionId,target_seat:targetSeat,question:q})});
@@ -228,7 +300,7 @@
         await refresh();
         if (current===epoch) {
           $("notice").removeAttribute("data-error");
-          $("notice").textContent="담당 좌석 답변을 기록했습니다.";
+          $("notice").textContent="담당석 답변을 기록했습니다.";
         }
       }
     } catch(err) {
@@ -274,5 +346,5 @@
     $("apply").onclick=submitDecision;
     window.addEventListener("popstate",()=>{if(token)render();});
   }
-  window.NervConsole=Object.freeze({register,start,go,resolve,prune,ask});
+  window.NervConsole=Object.freeze({register,start,go,resolve,prune,ask,inspectEvidence});
 })();

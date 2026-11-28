@@ -31,27 +31,109 @@ var (
 )
 
 // GitWorktreeProvider implements port.CellProvider using git worktrees for secure tasks
-// and empty isolated scratch directories (zero repository mount) for open-zone tasks.
+// and empty isolated scratch directories (zero repository mount, always located outside any git repository)
+// for open-zone tasks.
 type GitWorktreeProvider struct {
-	repoRoot  string
-	cellsRoot string
-	seq       atomic.Uint64
+	repoRoot      string
+	cellsRoot     string
+	openCellsRoot string
+	seq           atomic.Uint64
 }
 
-// NewGitWorktreeProvider creates a provider rooted at repoRoot storing ephemeral cells under cellsRoot.
+// NewGitWorktreeProvider creates a provider rooted at repoRoot storing ephemeral secure cells under cellsRoot.
+// If cellsRoot lies inside repoRoot or any git repository (such as the default `<repo>/.nerv/cells`),
+// open-zone scratch and verify cells are automatically placed in an isolated user-owned runtime directory
+// outside all git repositories so fail-closed open sandbox checks (`validateOpenWorkdir`) never collide
+// with repository paths.
 func NewGitWorktreeProvider(repoRoot, cellsRoot string) (*GitWorktreeProvider, error) {
-	absRepo, err := filepath.Abs(repoRoot)
+	absRepo, err := evalExistingPath(repoRoot)
 	if err != nil {
 		return nil, err
 	}
-	absCells, err := filepath.Abs(cellsRoot)
+	absCells, err := evalExistingPath(cellsRoot)
 	if err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(absCells, 0o700); err != nil {
 		return nil, err
 	}
-	return &GitWorktreeProvider{repoRoot: absRepo, cellsRoot: absCells}, nil
+	openRoot, err := resolveIsolatedOpenCellsRoot(absRepo, absCells)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(openRoot, 0o700); err != nil {
+		return nil, err
+	}
+	return &GitWorktreeProvider{
+		repoRoot:      absRepo,
+		cellsRoot:     absCells,
+		openCellsRoot: openRoot,
+	}, nil
+}
+
+// OpenCellsRoot returns the physical root directory where open-zone work and verify cells are created.
+func (p *GitWorktreeProvider) OpenCellsRoot() string {
+	return p.openCellsRoot
+}
+
+func resolveIsolatedOpenCellsRoot(absRepo, absCells string) (string, error) {
+	candidate := filepath.Join(absCells, "open")
+	if !isPathInsideRepoOrGit(candidate, absRepo) {
+		return candidate, nil
+	}
+	tmpBase, err := evalExistingPath(os.TempDir())
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(absCells))
+	extRoot := filepath.Join(tmpBase, fmt.Sprintf("nerv-open-cells-%d", os.Getuid()), hex.EncodeToString(sum[:6]))
+	if isPathInsideRepoOrGit(extRoot, absRepo) {
+		return "", fmt.Errorf("cannot allocate open cells outside git repository (temp dir %q is inside a git repo)", tmpBase)
+	}
+	return extRoot, nil
+}
+
+func isPathInsideRepoOrGit(targetPath, absRepo string) bool {
+	cleanTarget := filepath.Clean(targetPath)
+	cleanRepo := filepath.Clean(absRepo)
+	if cleanRepo != "" && (cleanTarget == cleanRepo || strings.HasPrefix(cleanTarget, cleanRepo+string(filepath.Separator))) {
+		return true
+	}
+	cur := cleanTarget
+	for {
+		if _, err := os.Lstat(filepath.Join(cur, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return false
+		}
+		cur = parent
+	}
+}
+
+func evalExistingPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	// Resolve symlinks on the longest existing ancestor (e.g., /var -> /private/var on macOS).
+	cur := abs
+	var tail []string
+	for {
+		if resolved, rErr := filepath.EvalSymlinks(cur); rErr == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return filepath.Clean(resolved), nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(abs), nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 // CreateWorkCell creates either an empty non-repository scratch cell (zone == open)
@@ -63,9 +145,10 @@ func (p *GitWorktreeProvider) CreateWorkCell(ctx context.Context, caseID, taskID
 	n := p.seq.Add(1)
 	cellID := fmt.Sprintf("%s-%s-%d", sanitizeToken(caseID), sanitizeToken(taskID), n)
 
-	// SECURITY INVARIANT (ARCHITECTURE.md §3.1): open-zone cells NEVER mount or worktree the internal repository.
+	// SECURITY INVARIANT (ARCHITECTURE.md §3.1): open-zone cells NEVER mount or worktree the internal repository,
+	// and ALWAYS reside under p.openCellsRoot outside any git repository.
 	if z == zone.Open {
-		dir := filepath.Join(p.cellsRoot, "open", cellID)
+		dir := filepath.Join(p.openCellsRoot, cellID)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return port.Cell{}, err
 		}
@@ -152,7 +235,7 @@ func (p *GitWorktreeProvider) CreateVerifyCell(ctx context.Context, source port.
 	verifyID := fmt.Sprintf("verify-%s-%d", source.ID, n)
 
 	if !source.RepoBacked {
-		dst := filepath.Join(p.cellsRoot, "open", verifyID)
+		dst := filepath.Join(p.openCellsRoot, verifyID)
 		if err := copyDirSnapshot(source.Path, dst); err != nil {
 			return port.Cell{}, err
 		}

@@ -23,9 +23,9 @@ public class Agents implements EntryPoint {
         if (!agents.isEmpty()) {
             HTMLElement lanes = kanbanBoard(
                     root(),
-                    "AGENT HARNESS FLEET",
-                    "하네스 상태별 가동 보드",
-                    "총 " + agents.size() + "개 하네스",
+                    "AGENT FLEET BOARD",
+                    "에이전트 상태별 가동 보드",
+                    "총 " + agents.size() + "개 에이전트",
                     "agent-board"
             );
             HTMLElement laneHealthy = kanbanLane(lanes, "● 정상 가동", "active");

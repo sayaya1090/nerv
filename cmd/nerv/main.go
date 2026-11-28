@@ -129,6 +129,30 @@ approved_for_secure = false
 }
 
 func cmdDoctor() int {
+	exitCode := 0
+	cfgPath := os.Getenv("NERV_CONFIG")
+	if cfgPath == "" {
+		cfgPath = "nerv.toml"
+	}
+	if _, statErr := os.Stat(cfgPath); statErr == nil {
+		cfg, err := config.Load(cfgPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[DEPLOYMENT TIER] FAIL (%s): %v\n", cfgPath, err)
+			exitCode = 1
+		} else {
+			tier, violations, vErr := cfg.ValidateDeploymentTier()
+			if vErr != nil {
+				fmt.Fprintf(os.Stderr, "[DEPLOYMENT TIER] FAIL (%s -> %s): %s\n", cfgPath, tier, strings.Join(violations, "; "))
+				exitCode = 1
+			} else {
+				mode := "inferred"
+				if cfg.DeploymentTier != "" {
+					mode = "declared"
+				}
+				fmt.Printf("[DEPLOYMENT TIER] PASS (%s): %s (%s, endpoints=%d)\n\n", cfgPath, tier, mode, len(cfg.Endpoints))
+			}
+		}
+	}
 	harnesses := []string{"magi", "agy", "claude", "codex"}
 	fmt.Printf("%-10s %-10s %-20s %s\n", "DELEGATE", "HEALTHY", "MODEL FAMILY", "VERSION / PATH")
 	fmt.Println(strings.Repeat("─", 86))
@@ -146,7 +170,7 @@ func cmdDoctor() int {
 		}
 		fmt.Printf("%-10s %-10s %-20s %s (%s)\n", h, "yes", res.ModelFamily, res.Version, res.BinaryPath)
 	}
-	return 0
+	return exitCode
 }
 
 func cmdArchetypes() int {
@@ -449,9 +473,7 @@ func cmdHub(dataDir string, args []string) int {
 		}
 		if *bootstrap {
 			receipt = port.GateReceipt{
-				ReceiptID:        "operator_bootstrap",
-				ProducerDelegate: "operator",
-				VerifierDelegate: "operator",
+				ReceiptID: port.OperatorBootstrapReceiptID,
 			}
 		}
 		sum := sha256.Sum256([]byte(*content))
@@ -882,7 +904,8 @@ func cmdDeclass(dataDir string, args []string) int {
 }
 
 // cmdDecide supports human-friendly 1-based shortcuts guarded by a 6-hex inbox snapshot token
-// (`nerv decide 1 1 <snap>` — preventing TOCTOU misfires if the inbox changes!) as well as explicit IDs.
+// (`nerv decide 1 1 <snap> [evtok_...]` — preventing TOCTOU misfires and enforcing server-issued
+// one-time evidence tokens on RiskHigh approvals!) as well as `nerv decide inspect` and explicit IDs.
 func cmdDecide(dataDir string, args []string) int {
 	svc, err := openService(dataDir)
 	if err != nil {
@@ -891,7 +914,11 @@ func cmdDecide(dataDir string, args []string) int {
 	}
 	ctx := context.Background()
 
-	// Ergonomic positional shortcut: `nerv decide <#index> <option_number|defer|abort_case> <snap_token>`
+	if len(args) > 0 && args[0] == "inspect" {
+		return cmdDecideInspect(ctx, svc, args[1:])
+	}
+
+	// Ergonomic positional shortcut: `nerv decide <#index> <option_number|defer|abort_case> <snap_token> [evtok_...]`
 	if len(args) >= 2 && !strings.HasPrefix(args[0], "-") {
 		idxStr := strings.TrimPrefix(args[0], "#")
 		if idx, err := strconv.Atoi(idxStr); err == nil && idx >= 1 {
@@ -912,7 +939,15 @@ func cmdDecide(dataDir string, args []string) int {
 				return 1
 			}
 			pick := resolveOptionPick(target, args[1])
-			if err := svc.ResolveDecision(ctx, target.CaseID, target.DecisionID, pick); err != nil {
+			var evTok string
+			if len(args) >= 4 {
+				evTok = args[3]
+			}
+			if err := svc.ResolveDecisionVerified(ctx, target.CaseID, target.DecisionID, pick, evTok, "cli"); err != nil {
+				if errors.Is(err, app.ErrEvidenceTokenRequired) {
+					fmt.Fprintf(os.Stderr, "nerv decide: 고위험 결정 승인 전 검증 근거 열람 토큰이 필요합니다.\n  먼저 실행하십시오: nerv decide inspect %d\n", idx)
+					return 1
+				}
 				fmt.Fprintf(os.Stderr, "nerv decide: %v\n", err)
 				return 1
 			}
@@ -925,8 +960,9 @@ func cmdDecide(dataDir string, args []string) int {
 	caseID := fs.String("case", "", "case ID")
 	id := fs.String("id", "", "decision ID (dec_*)")
 	opt := fs.String("pick", "", "option ID, 1-based option number, or system action (defer|abort_case)")
+	evToken := fs.String("evidence-token", "", "one-time evidence inspection token (required for high-risk approvals)")
 	if err := fs.Parse(args); err != nil || *caseID == "" || *id == "" || *opt == "" {
-		fmt.Fprintln(os.Stderr, "usage: nerv decide <#순번> <선택번호> <스냅샷토큰>  OR  nerv decide -case CASE-01 -id dec_01 -pick OPT")
+		fmt.Fprintln(os.Stderr, "usage: nerv decide inspect <#순번 | -case ID -id dec_01>  OR  nerv decide <#순번> <선택번호> <스냅샷토큰> [evtok_...]  OR  nerv decide -case CASE-01 -id dec_01 -pick OPT [-evidence-token evtok_...]")
 		return 2
 	}
 	c, err := svc.LoadCase(ctx, *caseID)
@@ -938,12 +974,78 @@ func cmdDecide(dataDir string, args []string) int {
 	if target, exists := c.Decisions[*id]; exists {
 		pick = resolveOptionPick(target, *opt)
 	}
-	if err := svc.ResolveDecision(ctx, *caseID, *id, pick); err != nil {
+	if err := svc.ResolveDecisionVerified(ctx, *caseID, *id, pick, *evToken, "cli"); err != nil {
+		if errors.Is(err, app.ErrEvidenceTokenRequired) {
+			fmt.Fprintf(os.Stderr, "nerv decide: 고위험 결정 승인 전 검증 근거 열람 토큰이 필요합니다.\n  먼저 실행하십시오: nerv decide inspect -case %s -id %s\n", *caseID, *id)
+			return 1
+		}
 		fmt.Fprintf(os.Stderr, "nerv decide: %v\n", err)
 		return 1
 	}
 	fmt.Printf("resolved %s on %s with %q\n", *id, *caseID, pick)
 	return 0
+}
+
+func cmdDecideInspect(ctx context.Context, svc *app.Service, args []string) int {
+	if len(args) == 1 && !strings.HasPrefix(args[0], "-") {
+		idxStr := strings.TrimPrefix(args[0], "#")
+		idx, err := strconv.Atoi(idxStr)
+		if err != nil || idx < 1 {
+			fmt.Fprintln(os.Stderr, "usage: nerv decide inspect <#순번>  OR  nerv decide inspect -case CASE-01 -id dec_01")
+			return 2
+		}
+		_, inbox, dErr := svc.OrderedInbox(ctx)
+		if dErr != nil {
+			fmt.Fprintf(os.Stderr, "nerv decide inspect: %v\n", dErr)
+			return 1
+		}
+		if idx > len(inbox) {
+			fmt.Fprintf(os.Stderr, "nerv decide inspect: 수신함 순번 #%d 없음 (현재 대기 %d건)\n", idx, len(inbox))
+			return 1
+		}
+		target := inbox[idx-1]
+		rec, iErr := svc.InspectDecisionEvidence(ctx, target.CaseID, target.DecisionID, "cli")
+		if iErr != nil {
+			fmt.Fprintf(os.Stderr, "nerv decide inspect: %v\n", iErr)
+			return 1
+		}
+		printEvidenceReceipt(rec)
+		snap := app.InboxSnapshotToken(inbox)
+		fmt.Printf("\n승인 실행 예시: nerv decide %d 1 %s %s\n", idx, snap, rec.EvidenceToken)
+		return 0
+	}
+
+	fs := flag.NewFlagSet("decide inspect", flag.ContinueOnError)
+	caseID := fs.String("case", "", "case ID")
+	id := fs.String("id", "", "decision ID (dec_*)")
+	if err := fs.Parse(args); err != nil || *caseID == "" || *id == "" {
+		fmt.Fprintln(os.Stderr, "usage: nerv decide inspect <#순번>  OR  nerv decide inspect -case CASE-01 -id dec_01")
+		return 2
+	}
+	rec, err := svc.InspectDecisionEvidence(ctx, *caseID, *id, "cli")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv decide inspect: %v\n", err)
+		return 1
+	}
+	printEvidenceReceipt(rec)
+	fmt.Printf("\n승인 실행 예시: nerv decide -case %s -id %s -pick <OPT> -evidence-token %s\n", *caseID, *id, rec.EvidenceToken)
+	return 0
+}
+
+func printEvidenceReceipt(rec app.EvidenceInspectionReceipt) {
+	fmt.Printf("[근거 열람 완료 · 일회용 토큰 발급] %s / %s (위험등급=%s)\n", rec.CaseID, rec.DecisionID, rec.RiskTier)
+	if rec.TargetSHA256 != "" {
+		fmt.Printf("  · 검토 대상 SHA-256: %s\n", rec.TargetSHA256)
+	}
+	for _, ev := range rec.TriedAndEvidence {
+		fmt.Printf("  · 검증 근거: %s\n", ev)
+	}
+	if rec.Declassify != nil {
+		fmt.Printf("  · 반출 원본 (%s): %s\n", rec.Declassify.SourceURI, rec.Declassify.SourceSHA256)
+		fmt.Printf("  · 공개본 (%s): %s\n", rec.Declassify.TargetPublicURI, rec.Declassify.PublicPayloadSHA256)
+		fmt.Printf("  · 공개본 전문:\n%s\n", rec.Declassify.PublicPayload)
+	}
+	fmt.Printf("  · 일회용 열람 토큰: %s\n", rec.EvidenceToken)
 }
 
 func resolveOptionPick(d caseflow.DecisionItem, raw string) string {

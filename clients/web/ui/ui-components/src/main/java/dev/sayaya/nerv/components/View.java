@@ -169,170 +169,114 @@ public class View {
         Js.asPropertyMap(bar).set("value", ratio);
     }
 
-    public static void fleetHillChart(Element parent, List<HillPin> pins) {
+    public static void stagePipeline(Element parent, List<HillPin> pins) {
         HTMLElement panel = add(parent, "section", "");
-        panel.className = "flow-panel";
+        panel.className = "flow-panel stage-pipeline";
         HTMLElement head = add(panel, "header", "");
         head.className = "panel-head";
         HTMLElement titles = add(head, "div", "");
-        HTMLElement eb = add(titles, "p", "CASE STAGE DISTRIBUTION");
+        HTMLElement eb = add(titles, "p", "STAGE PIPELINE");
         eb.className = "eyebrow";
-        add(titles, "h3", "전체 케이스 진행 단계 분포");
-        HTMLElement sub = add(head, "span", "핀을 클릭하면 케이스 상세 DAG로 이동합니다");
+        add(titles, "h3", "단계별 케이스 진행 파이프라인");
+        HTMLElement sub = add(head, "span", "케이스 칩을 누르면 하위 상세 계층으로 진입합니다");
         sub.className = "panel-sub";
 
-        Element svg = DomGlobal.document.createElementNS(SVG_NS, "svg");
-        svg.setAttribute("class", "hill-chart fleet-hill");
-        svg.setAttribute("viewBox", "0 0 720 188");
-        svg.setAttribute("role", "img");
-        svg.setAttribute("aria-label", "전체 케이스 진행 단계 분포");
+        String[][] defs = new String[][]{
+                {"01", "접수 · 원인 분석", "재현 증거 · 근본 원인 파악"},
+                {"02", "실행 계획 수립", "태스크 · 검증 조건 구성"},
+                {"03", "승인 · 결정 대기", "관리자 비준 · 반출 · 재정"},
+                {"04", "격리 실행 · 검증", "독립 셀 구현 · 교차 검증"},
+                {"05", "검증 완료 · 종결", "통합 병합 · 산출물 등재"}
+        };
+        List<List<HillPin>> buckets = new ArrayList<>(defs.length);
+        for (int i = 0; i < defs.length; i++) buckets.add(new ArrayList<>());
+        for (HillPin hp : pins) {
+            buckets.get(pipelineStageIndex(hp.state)).add(hp);
+        }
 
-        Element crest = DomGlobal.document.createElementNS(SVG_NS, "line");
-        crest.setAttribute("class", "hill-crest");
-        crest.setAttribute("x1", "360"); crest.setAttribute("y1", "20");
-        crest.setAttribute("x2", "360"); crest.setAttribute("y2", "152");
-        svg.appendChild(crest);
-
-        Element crestLabel = DomGlobal.document.createElementNS(SVG_NS, "text");
-        crestLabel.setAttribute("class", "hill-label");
-        crestLabel.setAttribute("x", "360"); crestLabel.setAttribute("y", "14");
-        crestLabel.setAttribute("text-anchor", "middle");
-        crestLabel.textContent = "계획 검토 · 승인 관문";
-        svg.appendChild(crestLabel);
-
-        Element curve = DomGlobal.document.createElementNS(SVG_NS, "path");
-        curve.setAttribute("class", "hill-curve");
-        curve.setAttribute("d", "M 48 148 C 190 148, 264 34, 360 34 C 456 34, 530 148, 672 148");
-        svg.appendChild(curve);
-
-        Element upLabel = DomGlobal.document.createElementNS(SVG_NS, "text");
-        upLabel.setAttribute("class", "hill-label");
-        upLabel.setAttribute("x", "52"); upLabel.setAttribute("y", "174");
-        upLabel.textContent = "원인 분석 · 실행 계획 수립";
-        svg.appendChild(upLabel);
-
-        Element downLabel = DomGlobal.document.createElementNS(SVG_NS, "text");
-        downLabel.setAttribute("class", "hill-label");
-        downLabel.setAttribute("x", "668"); downLabel.setAttribute("y", "174");
-        downLabel.setAttribute("text-anchor", "end");
-        downLabel.textContent = "격리 구현 · 자동 검증 · 통합";
-        svg.appendChild(downLabel);
-
-        double[] placedX = new double[pins.size()];
-        for (int i = 0; i < pins.size(); i++) {
-            HillPin hp = pins.get(i);
-            double t = hillProgress(hp.state);
-            double x = 48 + 624 * t;
-            double bell = Math.exp(-Math.pow((t - 0.5) / 0.24, 2));
-            double y = 148 - 114 * bell;
-            int nearby = 0;
-            for (int j = 0; j < i; j++) {
-                if (Math.abs(placedX[j] - x) < 76) nearby++;
+        HTMLElement track = add(panel, "div", "");
+        track.className = "pipeline-track";
+        for (int i = 0; i < defs.length; i++) {
+            List<HillPin> list = buckets.get(i);
+            boolean hasAlert = false;
+            for (HillPin hp : list) {
+                if ("at_risk".equals(hp.state) || "blocked_on_decision".equals(hp.state)) {
+                    hasAlert = true;
+                    break;
+                }
             }
-            placedX[i] = x;
+            HTMLElement step = add(track, "div", "");
+            step.className = "pipeline-step";
+            String tone = hasAlert ? "warn" : (!list.isEmpty() ? (i == 4 ? "done" : "active") : "neutral");
+            step.setAttribute("data-tone", tone);
 
-            Element g = DomGlobal.document.createElementNS(SVG_NS, "g");
-            g.setAttribute("class", "hill-pin-group" + (hp.onClick != null ? " clickable" : ""));
-            boolean alert = "at_risk".equals(hp.state) || "blocked_on_decision".equals(hp.state);
+            HTMLElement stepTop = add(step, "div", "");
+            stepTop.className = "pipeline-step-head";
+            HTMLElement stepNo = add(stepTop, "code", defs[i][0]);
+            stepNo.className = "pipeline-step-no";
+            HTMLElement cnt = add(stepTop, "b", list.size() + "건");
+            cnt.className = "lane-count";
 
-            Element pin = DomGlobal.document.createElementNS(SVG_NS, "circle");
-            pin.setAttribute("class", "hill-pin");
-            pin.setAttribute("cx", String.valueOf(Math.round(x)));
-            pin.setAttribute("cy", String.valueOf(Math.round(y)));
-            pin.setAttribute("r", "7");
-            if (alert) pin.setAttribute("data-alert", "true");
-            g.appendChild(pin);
+            HTMLElement title = add(step, "div", defs[i][1]);
+            title.className = "pipeline-step-title";
+            HTMLElement desc = add(step, "div", defs[i][2]);
+            desc.className = "pipeline-step-desc";
 
-            double labelY = y - 14 - (nearby % 3) * 16;
-            if (labelY < 24) labelY = y + 20 + (nearby % 2) * 15;
-            Element tag = DomGlobal.document.createElementNS(SVG_NS, "text");
-            tag.setAttribute("class", "hill-pin-label" + (alert ? " alert" : ""));
-            tag.setAttribute("x", String.valueOf(Math.round(x)));
-            tag.setAttribute("y", String.valueOf(Math.round(labelY)));
-            tag.setAttribute("text-anchor", t < 0.16 ? "start" : (t > 0.84 ? "end" : "middle"));
-            tag.textContent = (alert ? "⚠ " : "") + hp.id + (hp.label.isEmpty() ? "" : " · " + hp.label);
-            g.appendChild(tag);
-
-            if (hp.onClick != null) {
-                g.setAttribute("role", "link");
-                g.setAttribute("tabindex", "0");
-                g.addEventListener("click", evt -> hp.onClick.run());
-                g.addEventListener("keydown", evt -> {
-                    KeyboardEvent ke = Js.uncheckedCast(evt);
-                    if ("Enter".equals(ke.key) || " ".equals(ke.key)) {
-                        evt.preventDefault();
-                        hp.onClick.run();
+            HTMLElement items = add(step, "div", "");
+            items.className = "pipeline-items";
+            if (list.isEmpty()) {
+                HTMLElement none = add(items, "span", "진행 건 없음");
+                none.className = "pipeline-empty";
+            } else {
+                for (HillPin hp : list) {
+                    boolean alert = "at_risk".equals(hp.state) || "blocked_on_decision".equals(hp.state);
+                    HTMLElement chip = add(items, "button", (alert ? "⚠ " : "") + hp.id + (hp.label.isEmpty() ? "" : " · " + hp.label));
+                    chip.setAttribute("type", "button");
+                    chip.className = "pipeline-chip";
+                    chip.setAttribute("data-case-id", hp.id);
+                    if (alert) chip.setAttribute("data-alert", "true");
+                    if (hp.onClick != null) {
+                        chip.addEventListener("click", evt -> hp.onClick.run());
                     }
-                });
+                }
             }
-            svg.appendChild(g);
         }
-        panel.appendChild(svg);
     }
 
-    public static void hillChart(Element parent, String state) {
-        Element svg = DomGlobal.document.createElementNS(SVG_NS, "svg");
-        svg.setAttribute("class", "hill-chart");
-        svg.setAttribute("viewBox", "0 0 320 88");
-        svg.setAttribute("role", "img");
-        svg.setAttribute("aria-label", "진행 단계 위치: " + state);
+    public static void stageStepper(Element parent, String state) {
+        String[] labels = new String[]{"원인 분석", "계획 수립", "승인 대기", "실행·검증", "완료"};
+        int active = pipelineStageIndex(state);
+        boolean alert = "at_risk".equals(state) || "blocked_on_decision".equals(state);
 
-        Element crest = DomGlobal.document.createElementNS(SVG_NS, "line");
-        crest.setAttribute("class", "hill-crest");
-        crest.setAttribute("x1", "160"); crest.setAttribute("y1", "10");
-        crest.setAttribute("x2", "160"); crest.setAttribute("y2", "72");
-        svg.appendChild(crest);
-
-        Element curve = DomGlobal.document.createElementNS(SVG_NS, "path");
-        curve.setAttribute("class", "hill-curve");
-        curve.setAttribute("d", "M 20 70 C 90 70, 118 16, 160 16 C 202 16, 230 70, 300 70");
-        svg.appendChild(curve);
-
-        Element upLabel = DomGlobal.document.createElementNS(SVG_NS, "text");
-        upLabel.setAttribute("class", "hill-label");
-        upLabel.setAttribute("x", "24"); upLabel.setAttribute("y", "84");
-        upLabel.textContent = "원인 분석 · 설계";
-        svg.appendChild(upLabel);
-
-        Element downLabel = DomGlobal.document.createElementNS(SVG_NS, "text");
-        downLabel.setAttribute("class", "hill-label");
-        downLabel.setAttribute("x", "212"); downLabel.setAttribute("y", "84");
-        downLabel.textContent = "구현 · 검증";
-        svg.appendChild(downLabel);
-
-        double t = hillProgress(state);
-        double x = 20 + 280 * t;
-        double bell = Math.exp(-Math.pow((t - 0.5) / 0.24, 2));
-        double y = 70 - 54 * bell;
-
-        Element pin = DomGlobal.document.createElementNS(SVG_NS, "circle");
-        pin.setAttribute("class", "hill-pin");
-        pin.setAttribute("cx", String.valueOf(Math.round(x)));
-        pin.setAttribute("cy", String.valueOf(Math.round(y)));
-        pin.setAttribute("r", "6");
-        if ("at_risk".equals(state) || "blocked_on_decision".equals(state)) {
-            pin.setAttribute("data-alert", "true");
+        HTMLElement bar = add(parent, "div", "");
+        bar.className = "stage-stepper";
+        bar.setAttribute("role", "group");
+        bar.setAttribute("aria-label", "진행 단계");
+        for (int i = 0; i < labels.length; i++) {
+            HTMLElement pill = add(bar, "span", (i + 1) + ". " + labels[i]);
+            pill.className = "stepper-pill";
+            String stepState = i < active ? "done" : (i == active ? (alert ? "alert" : "active") : "pending");
+            pill.setAttribute("data-step", stepState);
         }
-        svg.appendChild(pin);
-        parent.appendChild(svg);
     }
 
-    public static double hillProgress(String state) {
-        if (state == null) return 0.1;
+    public static int pipelineStageIndex(String state) {
+        if (state == null) return 0;
         switch (state) {
-            case "triage": return 0.08;
-            case "investigating": return 0.24;
-            case "at_risk": return 0.32;
-            case "coordinating": return 0.40;
-            case "pact_drafted": return 0.46;
-            case "crest_review": return 0.50;
-            case "cell_running": return 0.64;
-            case "gate_checking": return 0.76;
-            case "integrating": return 0.86;
-            case "blocked_on_decision": return 0.56;
+            case "pact_drafted":
+                return 1;
+            case "crest_review":
+            case "blocked_on_decision":
+                return 2;
+            case "cell_running":
+            case "gate_checking":
+            case "integrating":
+                return 3;
             case "verified":
-            case "closed": return 0.96;
-            default: return 0.20;
+            case "closed":
+                return 4;
+            default:
+                return 0;
         }
     }
 

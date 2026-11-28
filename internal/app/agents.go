@@ -234,6 +234,12 @@ func (s *Service) escalateDelegateFailover(
 		Risk:            "리셋 시각까지 케이스 내리막 일정 지연",
 	})
 
+	var approveOpts []string
+	for _, o := range opts {
+		if o.OptionID != "wait_for_reset" {
+			approveOpts = append(approveOpts, o.OptionID)
+		}
+	}
 	decID := fmt.Sprintf("dec_failover_%s_%s", p.CaseID, task.TaskID)
 	dec := caseflow.DecisionItem{
 		DecisionID:     decID,
@@ -248,6 +254,7 @@ func (s *Service) escalateDelegateFailover(
 			fmt.Sprintf("원인 출력: %s", rawErr),
 		},
 		Options:        opts,
+		ApproveOptions: approveOpts,
 		SystemActions:  []string{"defer", "abort_case"},
 		Recommendation: recommended,
 	}

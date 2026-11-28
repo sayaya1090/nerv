@@ -25,6 +25,7 @@ import static dev.sayaya.nerv.components.View.*;
 
 public class Inbox implements EntryPoint {
     private final Set<String> expandedEvidenceGates = new HashSet<>();
+    private final Map<String, String> evidenceTokens = new HashMap<>();
     private final Set<String> expandedInquiries = new HashSet<>();
     private final Map<String, String> draftQuestions = new HashMap<>();
     private final Map<String, String> draftSeats = new HashMap<>();
@@ -35,88 +36,130 @@ public class Inbox implements EntryPoint {
         JSONObject payload = parse(source);
         JSONObject inquiriesMap = obj(payload, "inquiries");
         JSONObject assigneesMap = obj(payload, "assignees");
+        Set<String> activeKeys = new HashSet<>();
 
         for (JSONValue value : values(payload, "items")) {
             JSONObject row = value.isObject();
             String id = str(row, "decision_id"), caseId = str(row, "case_id");
             String cardKey = caseId + "/" + id;
+            activeKeys.add(cardKey);
             String riskTier = str(row, "risk_tier");
             boolean highRisk = "high".equals(riskTier);
+            boolean alreadyResolved = row != null && row.get("resolved") != null
+                    && row.get("resolved").isBoolean() != null && row.get("resolved").isBoolean().booleanValue();
 
-            HTMLElement c = card(caseId + " / " + id, str(row, "headline"), str(row, "kind"));
-            field(c, "위험 등급", riskTier);
+            String kind = str(row, "kind");
+            HTMLElement c = card(caseId + " · " + id, str(row, "headline"), decisionKindLabel(kind));
+            c.className = "inbox-card";
+
+            HTMLElement summaryStrip = add(c, "div", "");
+            summaryStrip.className = "inbox-summary-grid";
+            summaryCell(summaryStrip, "결정 유형", decisionKindLabel(kind));
+            summaryCell(summaryStrip, "위험 등급", riskTierLabel(riskTier));
+            summaryCell(summaryStrip, "보류 시 영향", str(row, "blocking_impact"));
+            if (!str(row, "ref_id").isEmpty()) {
+                summaryCell(summaryStrip, "검토 대상", str(row, "ref_id"));
+            }
+
             JSONObject review = obj(row, "declassify");
-            boolean declass = "declassify".equals(str(row, "kind"));
+            boolean declass = "declassify".equals(kind);
             boolean reviewable = review != null && !str(review, "source_sha256").isEmpty() && !str(review, "public_payload_sha256").isEmpty();
             if (reviewable) {
-                field(c, "원본", str(review, "source_uri"));
-                field(c, "원본 SHA-256", str(review, "source_sha256"));
-                field(c, "공개본 SHA-256", str(review, "public_payload_sha256"));
-                field(c, "게시 위치", str(review, "target_public_uri"));
+                HTMLElement declassMeta = add(c, "div", "");
+                declassMeta.className = "inbox-summary-grid";
+                summaryCell(declassMeta, "사내 원본", str(review, "source_uri"));
+                summaryCell(declassMeta, "외부 게시 경로", str(review, "target_public_uri"));
+                summaryCell(declassMeta, "무결성 대조", "원본 · 공개본 위변조 방지 고정됨");
                 add(c, "pre", str(review, "public_payload"));
             } else if (declass) {
                 add(c, "p", "검토할 공개본이 없습니다. 원본을 확인하고 반출을 다시 요청하세요.");
+            } else if (!str(row, "target_sha256").isEmpty()) {
+                field(c, "무결성 대조", "승인 대상 스냅샷 고정됨");
             }
-            field(c, "영향", str(row, "blocking_impact"));
-            field(c, "대상", str(row, "ref_id"));
-            field(c, "검토 해시", str(row, "target_sha256"));
 
-            // Track whether required evidence was actually inspected by the manager:
-            // - Low/medium cards: true immediately.
-            // - Declassify high-risk cards: true when full public_payload + SHA-256 digests are rendered inline (`reviewable`).
-            // - Other high-risk cards: requires opening the collapsible evidence block before approval buttons unlock.
-            boolean[] evidenceViewed = new boolean[]{!highRisk || (declass && reviewable) || expandedEvidenceGates.contains(cardKey)};
+            // High-risk unresolved approvals require a server-issued one-time `evidence_token` minted by
+            // `POST /api/decisions/evidence` when the manager opens `<details class="evidence-gate">`.
+            String existingTok = evidenceTokens.getOrDefault(cardKey, "");
+            boolean[] tokenReady = new boolean[]{!highRisk || alreadyResolved || !existingTok.isEmpty()};
             List<HTMLElement> gatedApprovalButtons = new ArrayList<>();
 
             List<JSONValue> evItems = values(row, "tried_and_evidence");
-            if (highRisk && !declass && !evItems.isEmpty()) {
+            if (highRisk && !alreadyResolved && !evItems.isEmpty()) {
                 HTMLDetailsElement evGate = (HTMLDetailsElement) DomGlobal.document.createElement("details");
                 evGate.className = "doc-reader evidence-gate";
                 if (expandedEvidenceGates.contains(cardKey)) evGate.open = true;
-                add(evGate, "summary", "고위험 결정 — 승인 전 검증 근거 열람 필수 (" + evItems.size() + "건)");
+                HTMLElement gateSummary = add(evGate, "summary",
+                        tokenReady[0]
+                                ? "검증 근거 열람 완료 · 일회용 승인 토큰 발급됨 (" + evItems.size() + "건)"
+                                : "고위험 결정 — 승인 전 검증 근거 열람 필수 (" + evItems.size() + "건)");
                 for (JSONValue item : evItems) {
-                    add(evGate, "blockquote", item.isString().stringValue());
+                    String line = humanizeEvidenceLine(item.isString().stringValue());
+                    if (!line.isEmpty()) add(evGate, "blockquote", line);
                 }
+                boolean[] requesting = new boolean[]{false};
                 evGate.addEventListener("toggle", evt -> {
                     if (evGate.open) {
                         expandedEvidenceGates.add(cardKey);
-                        evidenceViewed[0] = true;
-                        for (HTMLElement b : gatedApprovalButtons) b.removeAttribute("disabled");
+                        if (!tokenReady[0] && !requesting[0]) {
+                            requesting[0] = true;
+                            gateSummary.textContent = "검증 근거 확인 중 · 일회용 승인 토큰 발급 요청…";
+                            Host.inspectEvidence(caseId, id, tok -> {
+                                requesting[0] = false;
+                                evidenceTokens.put(cardKey, tok);
+                                tokenReady[0] = true;
+                                gateSummary.textContent = "검증 근거 열람 완료 · 일회용 승인 토큰 발급됨 (" + evItems.size() + "건)";
+                                for (HTMLElement b : gatedApprovalButtons) b.removeAttribute("disabled");
+                            });
+                        }
                     }
                 });
                 c.appendChild(evGate);
             } else {
                 for (JSONValue item : evItems) {
-                    add(c, "blockquote", item.isString().stringValue());
+                    String line = humanizeEvidenceLine(item.isString().stringValue());
+                    if (!line.isEmpty()) add(c, "blockquote", line);
                 }
             }
 
             renderInquiryBox(c, caseId, id, cardKey, row, highRisk, inquiriesMap, assigneesMap);
 
             String snapshot = str(payload, "snapshot_token");
+            HTMLElement optionsStack = add(c, "div", "");
+            optionsStack.className = "inbox-options-list";
             for (JSONValue item : values(row, "options")) {
                 JSONObject option = item.isObject();
                 String key = str(option, "option_id"), label = str(option, "label");
-                if (declass && !reviewable && (key.equals("approve_public") || key.equals("approve_declass"))) continue;
-                boolean isReject = key.startsWith("reject_");
-                HTMLElement choice = add(c, "section", "");
-                field(choice, "예상 결과", str(option, "expected_outcome"));
-                field(choice, "위험", str(option, "risk"));
+                if (declass && !reviewable && isApprovalChoice(row, key)) continue;
+                boolean isApproval = isApprovalChoice(row, key);
+                HTMLElement choice = add(optionsStack, "section", "");
+                choice.className = "inbox-option-row";
+                HTMLElement detailCol = add(choice, "div", "");
+                detailCol.className = "inbox-option-detail";
+                field(detailCol, "예상 결과", str(option, "expected_outcome"));
+                field(detailCol, "검토 위험", str(option, "risk"));
+                HTMLElement actionCol = add(choice, "div", "");
+                actionCol.className = "inbox-option-action";
                 boolean primary = key.equals(str(row, "recommendation"));
-                HTMLElement btn = add(choice, primary ? "md-filled-button" : "md-outlined-button", label);
-                if (highRisk && !isReject && !evidenceViewed[0]) {
+                HTMLElement btn = add(actionCol, primary ? "md-filled-button" : "md-outlined-button", label);
+                if (highRisk && isApproval && !tokenReady[0]) {
                     btn.setAttribute("disabled", "");
                     gatedApprovalButtons.add(btn);
                 }
-                btn.addEventListener("click", evt -> Host.resolve(caseId, id, key, label, snapshot, evidenceViewed[0]));
+                btn.addEventListener("click", evt ->
+                        Host.resolve(caseId, id, key, label, snapshot, evidenceTokens.getOrDefault(cardKey, "")));
             }
             HTMLElement controls = add(c, "footer", "");
             for (JSONValue item : values(row, "system_actions")) {
                 String key = item.isString().stringValue();
                 String label = key.equals("defer") ? "결정 보류" : key.equals("abort_case") ? "케이스 중단" : key;
-                action(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, evidenceViewed[0]), false);
+                action(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), false);
             }
         }
+        evidenceTokens.keySet().retainAll(activeKeys);
+        expandedEvidenceGates.retainAll(activeKeys);
+        expandedInquiries.retainAll(activeKeys);
+        draftQuestions.keySet().retainAll(activeKeys);
+        draftSeats.keySet().retainAll(activeKeys);
         if (root().childElementCount == 0) {
             empty(detail.isEmpty() ? "대기 중인 결정이 없습니다." : "이 구역에서 해당 항목을 찾을 수 없습니다.");
         }
@@ -137,7 +180,7 @@ public class Inbox implements EntryPoint {
 
         HTMLElement head = add(box, "div", "");
         head.className = "inquiry-head";
-        add(head, "h3", "결정 전 담당자 질의 (참고용 · 승인 근거 아님)");
+        add(head, "h3", "결정 전 담당석 질의 · 참고 의견");
 
         List<String> seats = new ArrayList<>();
         if (assigneesMap != null) {
@@ -215,11 +258,11 @@ public class Inbox implements EntryPoint {
 
         HTMLSelectElement seatSelect = (HTMLSelectElement) DomGlobal.document.createElement("select");
         seatSelect.className = "inquiry-seat";
-        seatSelect.setAttribute("aria-label", "질문할 담당 좌석");
+        seatSelect.setAttribute("aria-label", "질문할 담당석");
         for (String seatId : seats) {
             HTMLOptionElement opt = (HTMLOptionElement) DomGlobal.document.createElement("option");
             opt.value = seatId;
-            opt.textContent = "담당: " + seatId;
+            opt.textContent = "담당석: " + seatId;
             seatSelect.appendChild(opt);
         }
         String savedSeat = draftSeats.get(cardKey);
@@ -281,5 +324,65 @@ public class Inbox implements EntryPoint {
         HTMLElement sendBtn = add(formRow, "md-outlined-button", "질문하기");
         sendBtn.className = "inquiry-send";
         sendBtn.addEventListener("click", evt -> send.run());
+    }
+
+    private static void summaryCell(HTMLElement grid, String label, String value) {
+        if (value == null || value.isEmpty()) return;
+        HTMLElement item = add(grid, "div", "");
+        item.className = "inbox-summary-cell";
+        add(item, "span", label);
+        add(item, "strong", value);
+    }
+
+    private static String decisionKindLabel(String kind) {
+        if (kind == null) return "";
+        switch (kind) {
+            case "pact_ratify": return "실행 헌장 비준";
+            case "declassify": return "공개 반출 심사";
+            case "provision_seat": return "담당석 신규 배치";
+            case "budget_tripped": return "예산 한도 도달";
+            case "retries_exhausted": return "재시도 한도 도달";
+            case "contest": return "검증 판정 재정";
+            case "contract_retire": return "계약 축소 승인";
+            case "untaint_approve": return "외부 입력 정제 승인";
+            case "tainted_merge_approve": return "오염 주의 병합 심사";
+            case "deploy_approve": return "운영 배포 승인";
+            case "milestone_waive": return "검증 일정 면제";
+            case "delegate_failover": return "에이전트 전환";
+            default: return kind;
+        }
+    }
+
+    private static String riskTierLabel(String tier) {
+        if ("high".equals(tier)) return "높음 · 근거 열람 필수";
+        if ("medium".equals(tier)) return "보통";
+        if ("low".equals(tier)) return "낮음";
+        return tier == null ? "" : tier;
+    }
+
+    private static String humanizeEvidenceLine(String raw) {
+        if (raw == null) return "";
+        String t = raw.trim();
+        if (t.startsWith("public_payload_sha256:") || t.startsWith("source_sha256:")) {
+            return "공개 요약본 및 원본의 위변조 방지 지문이 서버에 고정되었습니다.";
+        }
+        if (t.startsWith("pact_sha256:")) {
+            return "비준 요청된 실행 헌장 내용 전체가 서버에 변경 불가 상태로 고정되었습니다.";
+        }
+        return t;
+    }
+
+    private static boolean isApprovalChoice(JSONObject row, String optionId) {
+        if (optionId == null || optionId.isEmpty() || "defer".equals(optionId) || "abort_case".equals(optionId)) {
+            return false;
+        }
+        List<JSONValue> allow = values(row, "approve_options");
+        if (!allow.isEmpty()) {
+            for (JSONValue v : allow) {
+                if (v.isString() != null && optionId.equals(v.isString().stringValue())) return true;
+            }
+            return false;
+        }
+        return !optionId.startsWith("reject_");
     }
 }

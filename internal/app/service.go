@@ -38,27 +38,65 @@ func DefaultRunnerAllowlist() map[string]bool {
 	}
 }
 
+var ErrEvidenceTokenRequired = errors.New("high-risk decision approval requires a valid server-issued one-time evidence_token")
+
+// EvidenceInspectionReceipt is returned when an operator explicitly inspects a decision's verification evidence,
+// minting a single-use token bound to the card's immutable EvidenceDigest.
+type EvidenceInspectionReceipt struct {
+	EvidenceToken    string                   `json:"evidence_token"`
+	CaseID           string                   `json:"case_id"`
+	DecisionID       string                   `json:"decision_id"`
+	Kind             caseflow.DecisionKind    `json:"kind"`
+	RiskTier         caseflow.RiskTier        `json:"risk_tier"`
+	TargetSHA256     string                   `json:"target_sha256,omitempty"`
+	TriedAndEvidence []string                 `json:"tried_and_evidence"`
+	Declassify       *caseflow.DeclassifySpec `json:"declassify,omitempty"`
+	EvidenceDigest   string                   `json:"evidence_digest"`
+	IssuedAt         string                   `json:"issued_at"`
+}
+
+type storedEvidenceToken struct {
+	TokenSHA256    string `json:"token_sha256"`
+	CaseID         string `json:"case_id"`
+	DecisionID     string `json:"decision_id"`
+	EvidenceDigest string `json:"evidence_digest"`
+	Channel        string `json:"channel"`
+	IssuedAtUnix   int64  `json:"issued_at_unix"`
+	ExpiresAtUnix  int64  `json:"expires_at_unix"`
+	Consumed       bool   `json:"consumed"`
+}
+
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
-	store       port.LedgerStore
-	declass     port.Declassifier
-	cells       port.CellProvider
-	runners     port.RunnerExecutor
-	artifacts   port.ArtifactStore
-	dossiers    port.DossierStore
-	delegates   map[string]port.DelegateAdapter
-	endpoints   []zone.EndpointProfile
-	runnerAllow map[string]bool
-	releaseMu   sync.Mutex
+	store             port.LedgerStore
+	stateRoot         string
+	declass           port.Declassifier
+	cells             port.CellProvider
+	runners           port.RunnerExecutor
+	artifacts         port.ArtifactStore
+	dossiers          port.DossierStore
+	delegates         map[string]port.DelegateAdapter
+	endpoints         []zone.EndpointProfile
+	runnerAllow       map[string]bool
+	releaseMu         sync.Mutex
+	inquiryMu         sync.Mutex
+	inflightInquiries map[string]int
+	evidenceMu        sync.Mutex
+	memEvidenceTokens map[string]storedEvidenceToken
 }
 
 // NewService constructs the core NERV application coordinator.
 func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 	svc := &Service{
-		store:       store,
-		declass:     declass,
-		runnerAllow: DefaultRunnerAllowlist(),
+		store:             store,
+		declass:           declass,
+		runnerAllow:       DefaultRunnerAllowlist(),
+		inflightInquiries: make(map[string]int),
+		memEvidenceTokens: make(map[string]storedEvidenceToken),
+	}
+	if rp, ok := store.(interface{ Root() string }); ok {
+		svc.stateRoot = rp.Root()
 	}
 	if as, ok := store.(port.ArtifactStore); ok {
 		svc.artifacts = as
@@ -112,12 +150,14 @@ type hillMovedPayload struct {
 }
 
 type decisionResolvedPayload struct {
-	DecisionID     string    `json:"decision_id"`
-	Action         string    `json:"action"`
-	ExtendMinutes  int       `json:"extend_minutes,omitempty"`
-	ExtendCostUSD  float64   `json:"extend_cost_usd,omitempty"`
-	CorrectionNote string    `json:"correction_note,omitempty"`
-	SourceZone     zone.Zone `json:"source_zone"`
+	DecisionID           string    `json:"decision_id"`
+	Action               string    `json:"action"`
+	ExtendMinutes        int       `json:"extend_minutes,omitempty"`
+	ExtendCostUSD        float64   `json:"extend_cost_usd,omitempty"`
+	CorrectionNote       string    `json:"correction_note,omitempty"`
+	SourceZone           zone.Zone `json:"source_zone"`
+	EvidenceVerification string    `json:"evidence_verification,omitempty"`
+	EvidenceTokenSHA256  string    `json:"evidence_token_sha256,omitempty"`
 }
 
 // OpenCase creates a new Case, admits it to Uphill Investigating, and records facts to the case ledger.
@@ -241,41 +281,208 @@ func (s *Service) RequestDeclassification(ctx context.Context, caseID, decisionI
 	return receipt, err
 }
 
-// ResolveDecision appends a manager decision resolution to the case ledger.
-// When resolving a delegate_failover card with "failover_<agent>", it automatically hot-swaps
-// the affected Seat's Delegate while preserving its RoleDossier.
+// InspectDecisionEvidence loads the decision card, returns its full verification evidence and SHA-256 digests,
+// and mints a single-use server token (`evtok_*`) bound to `(caseID, decisionID, card.EvidenceDigest())`.
+// Both Web (`POST /api/decisions/evidence`) and CLI (`nerv decide inspect`) call this before approving high-risk cards.
+func (s *Service) InspectDecisionEvidence(ctx context.Context, caseID, decisionID, channel string) (EvidenceInspectionReceipt, error) {
+	c, err := s.LoadCase(ctx, caseID)
+	if err != nil {
+		return EvidenceInspectionReceipt{}, err
+	}
+	dec, ok := c.Decisions[decisionID]
+	if !ok {
+		return EvidenceInspectionReceipt{}, fmt.Errorf("decision %q not found in case %q", decisionID, caseID)
+	}
+	retryableDeclass := dec.Resolved && dec.Kind == caseflow.KindDeclassify && dec.IsApprovalOption(dec.SelectedOption)
+	if dec.Resolved && !retryableDeclass {
+		return EvidenceInspectionReceipt{}, fmt.Errorf("이미 처리된 결정입니다")
+	}
+
+	var randBuf [16]byte
+	if _, err := rand.Read(randBuf[:]); err != nil {
+		return EvidenceInspectionReceipt{}, fmt.Errorf("mint evidence token: %w", err)
+	}
+	rawToken := "evtok_" + hex.EncodeToString(randBuf[:])
+	tokenHash := sha256Hex([]byte(rawToken))
+	evDigest := dec.EvidenceDigest()
+	now := time.Now()
+	if strings.TrimSpace(channel) == "" {
+		channel = "operator"
+	}
+	entry := storedEvidenceToken{
+		TokenSHA256:    tokenHash,
+		CaseID:         caseID,
+		DecisionID:     decisionID,
+		EvidenceDigest: evDigest,
+		Channel:        channel,
+		IssuedAtUnix:   now.Unix(),
+		ExpiresAtUnix:  now.Add(2 * time.Hour).Unix(),
+	}
+
+	s.evidenceMu.Lock()
+	tokens := s.loadEvidenceTokensLocked(now.Unix())
+	tokens[tokenHash] = entry
+	saveErr := s.saveEvidenceTokensLocked(tokens)
+	s.evidenceMu.Unlock()
+	if saveErr != nil {
+		return EvidenceInspectionReceipt{}, saveErr
+	}
+
+	return EvidenceInspectionReceipt{
+		EvidenceToken:    rawToken,
+		CaseID:           caseID,
+		DecisionID:       decisionID,
+		Kind:             dec.Kind,
+		RiskTier:         dec.EffectiveRiskTier(),
+		TargetSHA256:     dec.TargetSHA256,
+		TriedAndEvidence: slices.Clone(dec.TriedAndEvidence),
+		Declassify:       dec.Declassify,
+		EvidenceDigest:   evDigest,
+		IssuedAt:         now.Format(time.RFC3339),
+	}, nil
+}
+
+// ResolveDecisionVerified enforces mandatory server/coordinator-issued one-time `evidence_token` verification
+// on all RiskHigh affirmative approvals (determined via DecisionItem.IsApprovalOption allow-list),
+// recording the exact verification mode and token SHA-256 in the audit ledger.
+func (s *Service) ResolveDecisionVerified(ctx context.Context, caseID, decisionID, option, evidenceToken, channel string) error {
+	c, err := s.LoadCase(ctx, caseID)
+	if err != nil {
+		return err
+	}
+	decItem, ok := c.Decisions[decisionID]
+	if !ok {
+		return fmt.Errorf("unknown decision %q", decisionID)
+	}
+	evMode := "not_required"
+	var tokenHash string
+	if decItem.EffectiveRiskTier() == caseflow.RiskHigh && decItem.IsApprovalOption(option) {
+		if decItem.Resolved && decItem.Kind == caseflow.KindDeclassify && option == decItem.SelectedOption {
+			// Decision was already durably approved under a verified token; completing interrupted Hub publish.
+			evMode = "prior_resolved_retry"
+		} else {
+			var cErr error
+			tokenHash, cErr = s.consumeEvidenceToken(caseID, decisionID, decItem.EvidenceDigest(), evidenceToken)
+			if cErr != nil {
+				return cErr
+			}
+			if strings.TrimSpace(channel) != "" {
+				evMode = "one_time_token:" + strings.TrimSpace(channel)
+			} else {
+				evMode = "one_time_token"
+			}
+		}
+	}
+	return s.resolveDecisionWithProvenance(ctx, c, caseID, decisionID, option, evMode, tokenHash)
+}
+
+// ResolveDecision appends a programmatic manager decision resolution to the case ledger,
+// explicitly marking `evidence_verification: "self_reported_programmatic"` so audit trails
+// distinguish internal programmatic calls from operator `one_time_token` approvals.
 func (s *Service) ResolveDecision(ctx context.Context, caseID, decisionID, option string) error {
 	c, err := s.LoadCase(ctx, caseID)
 	if err != nil {
 		return err
 	}
-	decItem := c.Decisions[decisionID]
-	if decItem.Kind == caseflow.KindDeclassify && decItem.Declassify != nil {
-		allowed := decItem.ApproveOptions
-		if len(allowed) == 0 {
-			allowed = []string{"approve_public", "approve_declass"}
-		}
-		if slices.Contains(allowed, option) {
-			return s.ApproveDeclassification(ctx, DeclassifyApproval{
-				CaseID:               caseID,
-				DecisionID:           decisionID,
-				DeclassID:            decItem.Declassify.DeclassID,
-				ApprovalOption:       option,
-				ApprovedBy:           "manager",
-				SourceArtifactURI:    decItem.Declassify.SourceURI,
-				ExpectedSourceSHA256: decItem.Declassify.SourceSHA256,
-				TargetPublicURI:      decItem.Declassify.TargetPublicURI,
-				PublicPayload:        decItem.Declassify.PublicPayload,
-				ExpectedPublicSHA256: decItem.Declassify.PublicPayloadSHA256,
-				ProducerSeat:         decItem.Declassify.ProducerSeat,
-				ProducerArchetype:    decItem.Declassify.ProducerArchetype,
-			})
-		}
-	}
-	return s.resolveDecisionRecordOnly(ctx, c, caseID, decisionID, option)
+	return s.resolveDecisionWithProvenance(ctx, c, caseID, decisionID, option, "self_reported_programmatic", "")
 }
 
-func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option string) error {
+func (s *Service) resolveDecisionWithProvenance(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string) error {
+	decItem := c.Decisions[decisionID]
+	if decItem.Kind == caseflow.KindDeclassify && decItem.Declassify != nil && decItem.IsApprovalOption(option) {
+		return s.ApproveDeclassification(ctx, DeclassifyApproval{
+			CaseID:               caseID,
+			DecisionID:           decisionID,
+			DeclassID:            decItem.Declassify.DeclassID,
+			ApprovalOption:       option,
+			ApprovedBy:           "manager",
+			SourceArtifactURI:    decItem.Declassify.SourceURI,
+			ExpectedSourceSHA256: decItem.Declassify.SourceSHA256,
+			TargetPublicURI:      decItem.Declassify.TargetPublicURI,
+			PublicPayload:        decItem.Declassify.PublicPayload,
+			ExpectedPublicSHA256: decItem.Declassify.PublicPayloadSHA256,
+			ProducerSeat:         decItem.Declassify.ProducerSeat,
+			ProducerArchetype:    decItem.Declassify.ProducerArchetype,
+			EvidenceVerification: evVerification,
+			EvidenceTokenSHA256:  tokenSHA,
+		})
+	}
+	return s.resolveDecisionRecordOnly(ctx, c, caseID, decisionID, option, evVerification, tokenSHA)
+}
+
+func (s *Service) consumeEvidenceToken(caseID, decisionID, expectedDigest, rawToken string) (string, error) {
+	tok := strings.TrimSpace(rawToken)
+	if !strings.HasPrefix(tok, "evtok_") || len(tok) < 16 {
+		return "", ErrEvidenceTokenRequired
+	}
+	tokenHash := sha256Hex([]byte(tok))
+	nowUnix := time.Now().Unix()
+
+	s.evidenceMu.Lock()
+	defer s.evidenceMu.Unlock()
+	tokens := s.loadEvidenceTokensLocked(nowUnix)
+	entry, ok := tokens[tokenHash]
+	if !ok || entry.Consumed || entry.ExpiresAtUnix < nowUnix ||
+		entry.CaseID != caseID || entry.DecisionID != decisionID || entry.EvidenceDigest != expectedDigest {
+		return "", ErrEvidenceTokenRequired
+	}
+	entry.Consumed = true
+	tokens[tokenHash] = entry
+	if err := s.saveEvidenceTokensLocked(tokens); err != nil {
+		return "", err
+	}
+	return tokenHash, nil
+}
+
+func (s *Service) loadEvidenceTokensLocked(nowUnix int64) map[string]storedEvidenceToken {
+	merged := make(map[string]storedEvidenceToken, len(s.memEvidenceTokens))
+	for k, v := range s.memEvidenceTokens {
+		if v.ExpiresAtUnix >= nowUnix {
+			merged[k] = v
+		}
+	}
+	if s.stateRoot != "" {
+		path := filepath.Join(s.stateRoot, "evidence-tokens.json")
+		if raw, err := os.ReadFile(path); err == nil {
+			var onDisk map[string]storedEvidenceToken
+			if json.Unmarshal(raw, &onDisk) == nil {
+				for k, v := range onDisk {
+					if v.ExpiresAtUnix < nowUnix {
+						continue
+					}
+					if prev, exists := merged[k]; exists && prev.Consumed {
+						v.Consumed = true
+					}
+					merged[k] = v
+				}
+			}
+		}
+	}
+	s.memEvidenceTokens = merged
+	return merged
+}
+
+func (s *Service) saveEvidenceTokensLocked(tokens map[string]storedEvidenceToken) error {
+	s.memEvidenceTokens = tokens
+	if s.stateRoot == "" {
+		return nil
+	}
+	data, err := json.Marshal(tokens)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(s.stateRoot, 0o700); err != nil {
+		return err
+	}
+	target := filepath.Join(s.stateRoot, "evidence-tokens.json")
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, target)
+}
+
+func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string) error {
 	decItem := c.Decisions[decisionID]
 	prev := c.State
 	if err := c.ResolveDecision(decisionID, option, 0, 0); err != nil {
@@ -325,7 +532,11 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 		}
 	}
 	resData, _ := json.Marshal(decisionResolvedPayload{
-		DecisionID: decisionID, Action: option, SourceZone: c.Zone,
+		DecisionID:           decisionID,
+		Action:               option,
+		SourceZone:           c.Zone,
+		EvidenceVerification: evVerification,
+		EvidenceTokenSHA256:  tokenSHA,
 	})
 	evs := []ledger.Event{{
 		Type: ledger.DecisionResolved, CaseID: caseID, Zone: c.Zone,
@@ -550,6 +761,8 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 		return DecisionInquiry{}, fmt.Errorf("이미 처리된 결정입니다")
 	}
 
+	inqKey := caseID + "/" + decisionID
+	s.inquiryMu.Lock()
 	caseEvs, _ := s.store.ReadCase(ctx, caseID, 0)
 	existing := ExtractDecisionInquiries(caseEvs)
 	decCount := 0
@@ -558,9 +771,20 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 			decCount++
 		}
 	}
-	if decCount >= MaxInquiriesPerDecision {
+	if decCount+s.inflightInquiries[inqKey] >= MaxInquiriesPerDecision {
+		s.inquiryMu.Unlock()
 		return DecisionInquiry{}, fmt.Errorf("결정당 최대 질의 횟수(%d회)를 초과했습니다", MaxInquiriesPerDecision)
 	}
+	s.inflightInquiries[inqKey]++
+	s.inquiryMu.Unlock()
+	defer func() {
+		s.inquiryMu.Lock()
+		s.inflightInquiries[inqKey]--
+		if s.inflightInquiries[inqKey] <= 0 {
+			delete(s.inflightInquiries, inqKey)
+		}
+		s.inquiryMu.Unlock()
+	}()
 
 	seats, _ := s.ListSeats(ctx, c.Zone)
 	assignees := ResolveDecisionAssignees(dec, seats, caseEvs)

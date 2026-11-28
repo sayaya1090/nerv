@@ -234,7 +234,7 @@ public class Releases implements EntryPoint {
             }
             HTMLElement card = subCardIn(target, owners.get(i) + " · " + str(m, "milestone_id"),
                     str(m, "title"), badge, tone);
-            field(card, "담당 좌석", str(m, "owner_seat"));
+            field(card, "담당석", str(m, "owner_seat"));
             field(card, "목표 일정", str(m, "planned_date"));
             field(card, "증적 산출물", str(m, "artifact_uri"));
         }

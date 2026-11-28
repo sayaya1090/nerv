@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -12,12 +14,22 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
-var ErrEndpointNotConfigured = errors.New("endpoint profile is not defined in nerv.toml")
+var (
+	ErrEndpointNotConfigured   = errors.New("endpoint profile is not defined in nerv.toml")
+	ErrDeploymentTierViolation = errors.New("nerv.toml violates declared deployment_tier security constraints")
+)
 
-// Config holds operator-authorized endpoint profiles and repository roots loaded from nerv.toml.
+const (
+	TierAirgapped   = "airgapped"
+	TierVPCPrivate  = "vpc-private"
+	TierHybridZones = "hybrid-zones"
+)
+
+// Config holds operator-authorized deployment tier, endpoint profiles, and repository roots loaded from nerv.toml.
 type Config struct {
-	Endpoints map[string]zone.EndpointProfile
-	Repos     map[string]string
+	DeploymentTier string
+	Endpoints      map[string]zone.EndpointProfile
+	Repos          map[string]string
 }
 
 // Load parses a minimal TOML configuration defining [endpoints.<name>] and [repos.<id>] sections,
@@ -63,6 +75,17 @@ func Load(path string) (*Config, error) {
 			continue
 		}
 		if currentSection == "" {
+			k, rawVal, ok := strings.Cut(line, "=")
+			if !ok {
+				return nil, fmt.Errorf("%s:%d: invalid key=value syntax", path, lineNo)
+			}
+			if strings.TrimSpace(k) == "deployment_tier" {
+				tier, err := unquoteString(strings.TrimSpace(rawVal))
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				cfg.DeploymentTier = strings.TrimSpace(tier)
+			}
 			continue
 		}
 		k, rawVal, ok := strings.Cut(line, "=")
@@ -114,15 +137,9 @@ func Load(path string) (*Config, error) {
 			}
 			ep.FallbackModel = s
 		case "allowed_domains":
-			s, err := unquoteString(val)
+			doms, err := parseStringOrArray(val)
 			if err != nil {
 				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
-			}
-			var doms []string
-			for _, part := range strings.Split(s, ",") {
-				if clean := strings.ToLower(strings.TrimSpace(part)); clean != "" {
-					doms = append(doms, clean)
-				}
 			}
 			ep.AllowedDomains = doms
 		}
@@ -131,7 +148,129 @@ func Load(path string) (*Config, error) {
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
+	if cfg.DeploymentTier != "" {
+		if _, _, err := cfg.ValidateDeploymentTier(); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
 	return cfg, nil
+}
+
+// ValidateDeploymentTier evaluates c against its declared `deployment_tier` (or infers the effective tier
+// when omitted) and returns any security violations.
+func (c *Config) ValidateDeploymentTier() (string, []string, error) {
+	tier := strings.TrimSpace(c.DeploymentTier)
+	explicit := tier != ""
+	if !explicit {
+		hasOpen := false
+		allPrivateOrLoopback := true
+		for _, ep := range c.Endpoints {
+			if ep.Zone == zone.Open {
+				hasOpen = true
+			}
+			if !isLoopbackOrPrivateEndpoint(ep.BaseURL) {
+				allPrivateOrLoopback = false
+			}
+		}
+		switch {
+		case hasOpen:
+			tier = TierHybridZones
+		case allPrivateOrLoopback:
+			tier = TierAirgapped
+		default:
+			tier = TierVPCPrivate
+		}
+	}
+
+	var violations []string
+	switch tier {
+	case TierAirgapped:
+		for _, ep := range c.AllEndpoints() {
+			if ep.Zone == zone.Open {
+				violations = append(violations, fmt.Sprintf("endpoint %q uses open zone under airgapped tier", ep.Name))
+			}
+			if !ep.ApprovedForSecure {
+				violations = append(violations, fmt.Sprintf("endpoint %q must set approved_for_secure = true under airgapped tier", ep.Name))
+			}
+			if len(ep.AllowedDomains) > 0 {
+				violations = append(violations, fmt.Sprintf("endpoint %q declares allowed_domains under airgapped tier", ep.Name))
+			}
+			if !isLoopbackOrPrivateEndpoint(ep.BaseURL) {
+				violations = append(violations, fmt.Sprintf("endpoint %q base_url %q is not loopback or RFC1918 private IP under airgapped tier", ep.Name, ep.BaseURL))
+			}
+		}
+	case TierVPCPrivate:
+		for _, ep := range c.AllEndpoints() {
+			if ep.Zone == zone.Open {
+				violations = append(violations, fmt.Sprintf("endpoint %q uses open zone under vpc-private tier", ep.Name))
+			}
+			if !ep.ApprovedForSecure {
+				violations = append(violations, fmt.Sprintf("endpoint %q must set approved_for_secure = true under vpc-private tier", ep.Name))
+			}
+		}
+	case TierHybridZones:
+		for _, ep := range c.AllEndpoints() {
+			if ep.Zone == zone.Secure && !ep.ApprovedForSecure {
+				violations = append(violations, fmt.Sprintf("secure endpoint %q must set approved_for_secure = true", ep.Name))
+			}
+			if explicit && ep.Zone == zone.Open && len(ep.AllowedDomains) == 0 {
+				violations = append(violations, fmt.Sprintf("open endpoint %q must declare non-empty allowed_domains under explicit hybrid-zones tier", ep.Name))
+			}
+		}
+	default:
+		return tier, []string{"unknown deployment_tier"}, fmt.Errorf("%w: unknown deployment_tier %q (want airgapped, vpc-private, or hybrid-zones)", ErrDeploymentTierViolation, tier)
+	}
+	if len(violations) > 0 {
+		return tier, violations, fmt.Errorf("%w (%s): %s", ErrDeploymentTierViolation, tier, strings.Join(violations, "; "))
+	}
+	return tier, nil, nil
+}
+
+func isLoopbackOrPrivateEndpoint(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
+	if host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate()
+	}
+	return false
+}
+
+func parseStringOrArray(val string) ([]string, error) {
+	trimmed := strings.TrimSpace(val)
+	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		inner := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+		if inner == "" {
+			return nil, nil
+		}
+		var out []string
+		for _, item := range strings.Split(inner, ",") {
+			s, err := unquoteString(strings.TrimSpace(item))
+			if err != nil {
+				return nil, err
+			}
+			if clean := strings.ToLower(strings.TrimSpace(s)); clean != "" {
+				out = append(out, clean)
+			}
+		}
+		return out, nil
+	}
+	s, err := unquoteString(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if clean := strings.ToLower(strings.TrimSpace(part)); clean != "" {
+			out = append(out, clean)
+		}
+	}
+	return out, nil
 }
 
 // ResolveEndpoint looks up an EndpointProfile by name from nerv.toml.
