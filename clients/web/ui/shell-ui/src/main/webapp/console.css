@@ -2962,6 +2962,32 @@ details > summary {
   color: var(--md-sys-color-on-surface);
   cursor: pointer;
 }
+.steering-cockpit {
+  border-color: var(--md-sys-color-primary);
+}
+.steering-lead {
+  margin: 6px 0 10px;
+  font-size: var(--md-sys-typescale-body-small-size);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.steering-live-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  background: var(--md-sys-color-surface-container-high);
+  border-radius: var(--md-sys-shape-corner-small);
+  font-size: var(--md-sys-typescale-body-small-size);
+  color: var(--md-sys-color-on-surface);
+}
+.case-steer-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px;
+}
 @media (max-width: 760px) {
   .carousel-chrome {
     display: flex;

@@ -299,3 +299,44 @@ func TestOpenAllowedDomainsWithEmptyBaseURLEnforcesAllowlistProxy(t *testing.T) 
 		t.Fatalf("expected HTTPS_PROXY=%s in BuildSanitizedEnv for open AllowedDomains, got %v", proxy.LocalTCPURL, env)
 	}
 }
+
+func TestOpenCodeInlineConfigAuthEnvAndProxySeparation(t *testing.T) {
+	// 1. Direct open endpoint with auth_env MUST reference {env:<auth_env>} instead of "nerv-local":
+	cfgDirect, argvDirect := delegate.BuildOpenCodeInlineConfig(
+		"https://openrouter.example/api/v1", "", "OPENROUTER_API_KEY",
+		[]string{"run", "--format", "json", "--model", "qwen-coder", "hi"},
+	)
+	if !strings.Contains(cfgDirect, `"{env:OPENROUTER_API_KEY}"`) || strings.Contains(cfgDirect, `"nerv-local"`) {
+		t.Fatalf("expected direct open config to use {env:OPENROUTER_API_KEY}, got %s", cfgDirect)
+	}
+	if argvDirect[4] != "nerv/qwen-coder" {
+		t.Fatalf("expected bare model to rewrite to nerv/qwen-coder, got %v", argvDirect)
+	}
+
+	// 2. Authenticated local egress proxy MUST use proxyToken rather than {env:...}:
+	cfgProxy, _ := delegate.BuildOpenCodeInlineConfig(
+		"http://127.0.0.1:54321/v1", "pxy_cap_token_99", "CORP_SECRET_KEY",
+		[]string{"run", "--model", "openai/gpt-5", "hi"},
+	)
+	if !strings.Contains(cfgProxy, `"pxy_cap_token_99"`) || strings.Contains(cfgProxy, "CORP_SECRET_KEY") {
+		t.Fatalf("expected proxy config to authenticate with proxyToken only, got %s", cfgProxy)
+	}
+
+	// 3. Default upstream provider URL (empty baseURL) with explicit open auth_env binds apiKey onto provider without baseURL:
+	cfgNoBase, _ := delegate.BuildOpenCodeInlineConfig(
+		"", "", "CUSTOM_OPENAI_KEY",
+		[]string{"run", "--model", "openai/gpt-5", "hi"},
+	)
+	if !strings.Contains(cfgNoBase, `"{env:CUSTOM_OPENAI_KEY}"`) || strings.Contains(cfgNoBase, `"baseURL"`) {
+		t.Fatalf("expected empty-baseURL open config to bind {env:CUSTOM_OPENAI_KEY} without baseURL, got %s", cfgNoBase)
+	}
+
+	// 4. Unauthenticated local endpoint (empty proxyToken & empty auth_env) falls back to nerv-local:
+	cfgLocal, _ := delegate.BuildOpenCodeInlineConfig(
+		"http://127.0.0.1:11434/v1", "", "",
+		[]string{"run", "--model", "llama3", "hi"},
+	)
+	if !strings.Contains(cfgLocal, `"nerv-local"`) {
+		t.Fatalf("expected unauthenticated local config to use nerv-local, got %s", cfgLocal)
+	}
+}

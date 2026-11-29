@@ -116,6 +116,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	}
 
 	prompt := fmt.Sprintf("Uphill Investigation for Case %s (%s)\nQuestion: %s", c.ID, c.Goal, req.Question)
+	if steerPrompt := s.FormatCaseSteeringPrompt(c.ID, seat.Zone); steerPrompt != "" {
+		prompt += "\n\n" + steerPrompt
+	}
 	if recall.FormattedPrompt != "" {
 		prompt += "\n\n" + recall.FormattedPrompt
 	}
@@ -124,16 +127,34 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if err != nil {
 		return InvestigateResult{}, err
 	}
-	out, err := del.Consult(ctx, port.ConsultRequest{
-		RunID:    fmt.Sprintf("%s-uphill-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano()),
+	runID := fmt.Sprintf("%s-uphill-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano())
+	invCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+		RunID:    runID,
+		CaseID:   c.ID,
+		TaskID:   "uphill_consult",
+		SeatID:   seat.SeatID,
+		Delegate: seat.Delegate,
+		Zone:     seat.Zone,
+		Mode:     "investigate",
+	})
+	out, err := del.Consult(invCtx, port.ConsultRequest{
+		RunID:    runID,
 		Workdir:  workCell.Path,
 		Zone:     seat.Zone,
 		Prompt:   prompt,
 		Endpoint: seatEP,
 		Model:    seat.Model,
 	})
+	interrupted := errors.Is(invCtx.Err(), context.Canceled) && ctx.Err() == nil
+	finishRun()
 	if err != nil {
+		if interrupted {
+			return InvestigateResult{}, ErrManagerInterrupted
+		}
 		return InvestigateResult{}, err
+	}
+	if interrupted {
+		return InvestigateResult{}, ErrManagerInterrupted
 	}
 
 	prevState := c.State

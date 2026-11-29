@@ -41,6 +41,9 @@ func (w *WebhookConnector) Provider() string       { return w.prof.Provider }
 func (w *WebhookConnector) Zone() zone.Zone        { return w.prof.Zone }
 func (w *WebhookConnector) EndpointOrigin() string { return RedactedOrigin(w.prof.APIBaseURL) }
 func (w *WebhookConnector) AllowsPublicPush() bool { return w.prof.AllowOutboundPush }
+func (w *WebhookConnector) SupportsIssueClose(_ string) bool {
+	return strings.TrimSpace(w.prof.APIBaseURL) != ""
+}
 func (w *WebhookConnector) Target() string {
 	if strings.TrimSpace(w.prof.Project) != "" {
 		return w.prof.Project

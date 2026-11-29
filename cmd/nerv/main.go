@@ -919,7 +919,7 @@ func readPactJSON(path string) (pact.Pact, error) {
 
 func cmdCase(dataDir string, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: nerv case [new | investigate | run | retry-learning] ...")
+		fmt.Fprintln(os.Stderr, "usage: nerv case [new | investigate | run | steer | retry-learning] ...")
 		return 2
 	}
 	switch args[0] {
@@ -1088,8 +1088,46 @@ func cmdCase(dataDir string, args []string) int {
 			sum.CaseID, strings.Join(sum.ExecutionOrder, "->"), sum.Discarded, sum.MergeCommitSHA, sum.PublishedArtifacts)
 		return 0
 
+	case "steer":
+		fs := flag.NewFlagSet("case steer", flag.ContinueOnError)
+		id := fs.String("id", "", "case ID to steer or interrupt")
+		seat := fs.String("seat", "", "optional target Seat ID")
+		session := fs.String("session", "", "optional steering session thread ID")
+		action := fs.String("action", "nudge", "action (nudge|interrupt|interrupt_and_steer)")
+		msg := fs.String("msg", "", "steering directive message (optional when -action interrupt)")
+		pin := fs.Bool("pin", false, "also pin directive into Seat RoleDossier standing_corrections")
+		cfgFile := fs.String("config", "", "path to nerv.toml")
+		repoRoot := fs.String("repo", "", "optional repository root override")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*id) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv case steer -id CASE-09 [-seat orders-api] [-action nudge|interrupt|interrupt_and_steer] [-pin] -msg \"...\"")
+			return 2
+		}
+		svc, err := openExecutionService(dataDir, *cfgFile, *repoRoot)
+		if err != nil {
+			svc, err = openService(dataDir)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "nerv case steer: %v\n", err)
+				return 1
+			}
+		}
+		res, err := svc.SteerCase(context.Background(), app.SteerCaseRequest{
+			CaseID:       *id,
+			SeatID:       *seat,
+			SessionID:    *session,
+			Action:       *action,
+			Directive:    *msg,
+			PinToDossier: *pin,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv case steer: %v\n", err)
+			return 1
+		}
+		fmt.Printf("[case=%s | action=%s | state=%s | interrupted=%d | pinned=%v]\n%s\n",
+			res.Entry.CaseID, res.Entry.Action, res.ResultingState, res.InterruptedCount, res.Entry.PinnedToDossier, res.Entry.AgentAck)
+		return 0
+
 	default:
-		fmt.Fprintln(os.Stderr, "usage: nerv case [new | investigate | run | retry-learning] ...")
+		fmt.Fprintln(os.Stderr, "usage: nerv case [new | investigate | run | steer | retry-learning] ...")
 		return 2
 	}
 }
@@ -2214,7 +2252,7 @@ func printUsage() {
 	nerv seats [-zone secure|open]                 가시 구역 내 등록된 Seat 목록 조회
 	nerv hub [-zone secure|open | publish | triage-stale] 공유 산출물 허브 조회, 부트스트랩 및 Stale 점검
 	nerv pact [check | submit | ratify] -file PACT 헌장(Pact) 정합 검증, 수신함 상정 및 비준
-	nerv case [new | investigate | run | retry-learning] 케이스 생성, 조사, 셀 실행 및 학습 재시도
+	nerv case [new | investigate | run | steer | retry-learning] 케이스 생성, 조사, 실시간 스티어링/중단 및 셀 실행
 	nerv release [list | plan | test | request-waive | request-deploy | deploy | rollback | ci | gitops | canary | publish-doc | render] 릴리즈 관문, 관측 및 노트 발행
 	nerv doc [attach | list | export-retro]        옵시디언/컨플루언스 문서 버전 고정 첨부 및 결과 보고서 발행
 	nerv sync [list | pull | push]                 외부 트래커(GitHub, GitLab, Jira, Linear 등) 봉투 동기화

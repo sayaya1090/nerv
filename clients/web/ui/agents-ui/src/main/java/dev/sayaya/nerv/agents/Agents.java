@@ -58,11 +58,32 @@ public class Agents implements EntryPoint {
                         target = laneIdle; tone = "neutral"; break;
                 }
                 HTMLElement c = cardIn(target, str(row, "model_family"), str(row, "delegate"), st, tone);
+                c.setAttribute("data-agent-delegate", str(row, "delegate"));
+                String activeCase = str(row, "active_case_id");
+                if (activeCase.isEmpty()) {
+                    for (JSONValue arv : values(payload, "active_runs")) {
+                        JSONObject ar = arv.isObject();
+                        if (ar != null && str(row, "delegate").equals(str(ar, "delegate"))) {
+                            activeCase = str(ar, "case_id");
+                            break;
+                        }
+                    }
+                }
                 field(c, Labels.t("agents.s008", "모델"), str(row, "model"));
                 field(c, Labels.t("agents.s009", "엔드포인트"), str(row, "endpoint"));
-                field(c, Labels.t("agents.s010", "작업 중인 케이스"), str(row, "active_case_id"));
+                field(c, Labels.t("agents.s010", "작업 중인 케이스"), activeCase);
                 field(c, Labels.t("agents.s011", "최근 오류"), str(row, "last_error"));
                 field(c, Labels.t("agents.s012", "복구 안내"), str(row, "recovery_hint"));
+                if (Host.canManage() && !activeCase.isEmpty()) {
+                    final String targetCaseId = activeCase;
+                    HTMLElement foot = add(c, "footer", "");
+                    HTMLElement steerBtn = actionWithIcon(foot, Labels.t("agents.s027", "방향 개입"),
+                            () -> Host.openCaseSteer(targetCaseId), false, Icons.COMPASS_DRAFTING, false);
+                    steerBtn.classList.add("agent-steer-btn");
+                    HTMLElement haltBtn = actionWithIcon(foot, Labels.t("agents.s028", "즉시 중단"),
+                            () -> Host.steerCase(targetCaseId, "{\"action\":\"interrupt\"}", r -> {}), false, Icons.BAN, false);
+                    haltBtn.classList.add("agent-interrupt-btn");
+                }
             }
             finishKanban(lanes);
         } else if (root().childElementCount == 0) {

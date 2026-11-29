@@ -20,6 +20,8 @@ import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 import elemental2.dom.HTMLInputElement;
+import elemental2.dom.KeyboardEvent;
+import jsinterop.base.Js;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -36,6 +38,7 @@ public class Cases implements EntryPoint {
     private boolean triageOpen = false;
     private boolean attachOpen = false;
     private boolean opsOpen = false;
+    private boolean steerOpen = false;
     private final Set<String> selectedIssueIds = new LinkedHashSet<>();
     private final Map<String, String> lastFindingsByCase = new HashMap<>();
 
@@ -159,6 +162,13 @@ public class Cases implements EntryPoint {
             if (sv.isObject() != null) seats.add(sv.isObject());
         }
         boolean hasAnyConnector = !values(payload, "connectors").isEmpty();
+        Set<String> verifiedCaseIds = new LinkedHashSet<>();
+        for (JSONObject cr : caseRows) {
+            String cst = str(cr, "state");
+            if ("verified".equals(cst) || ("closed".equals(cst) && !bool(cr, "aborted"))) {
+                verifiedCaseIds.add(str(cr, "case_id"));
+            }
+        }
 
         HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         panel.className = "flow-panel form-panel issue-triage-panel";
@@ -260,9 +270,12 @@ public class Cases implements EntryPoint {
                 resSelect.className = "close-issue-resolution";
                 resSelect.setAttribute("label", Labels.t("cases.s115", "종결 사유 구분"));
                 Icons.slot(resSelect, "leading-icon", Icons.SHIELD_CHECK);
-                appendSelectOption(resSelect, "not_needed", Labels.t("cases.s116", "케이스 불필요 안내 후 종결"), activeCase.isEmpty());
+                boolean canMarkCompleted = (!activeCase.isEmpty() && verifiedCaseIds.contains(activeCase)) || bool(iss, "externally_verified");
+                appendSelectOption(resSelect, "not_needed", Labels.t("cases.s116", "케이스 불필요 안내 후 종결"), !canMarkCompleted);
                 appendSelectOption(resSelect, "duplicate", Labels.t("cases.s117", "중복 이슈 안내 후 종결"), false);
-                appendSelectOption(resSelect, "completed", Labels.t("cases.s118", "처리 완료 안내 후 종결"), !activeCase.isEmpty());
+                if (canMarkCompleted) {
+                    appendSelectOption(resSelect, "completed", Labels.t("cases.s118", "처리 완료 안내 후 종결"), true);
+                }
                 cGrid.appendChild(resSelect);
 
                 HTMLElement commentInput = textField(cGrid, Labels.t("cases.s119", "종결 안내 댓글 (선택 - 비워두면 에이전트가 자동 작성)"), "", Icons.COMMENT_QUESTION);
@@ -439,9 +452,29 @@ public class Cases implements EntryPoint {
             c.setAttribute("data-case-id", id);
             makeCardTitleClickable(c, openDetail);
             externalLinks(c, values(row, "external_links"));
+            List<JSONValue> activeRuns = values(row, "active_runs");
+            List<JSONValue> steerNotes = values(row, "steering_notes");
+            if (!activeRuns.isEmpty() || !steerNotes.isEmpty()) {
+                HTMLElement pills = add(c, "div", "");
+                pills.className = "case-steer-pills";
+                if (!activeRuns.isEmpty()) {
+                    add(pills, "small", Labels.t("cases.s151", "실시간 실행 중")).setAttribute("data-tone", "active");
+                }
+                if (!steerNotes.isEmpty()) {
+                    add(pills, "small", Labels.t("cases.s149", "교정 지시 ") + steerNotes.size() + Labels.t("cases.s150", "건 적용 중"))
+                            .setAttribute("data-tone", "warn");
+                }
+            }
             stageStepper(c, state);
             populateCaseMetrics(c, row);
-            actionWithIcon(c, Labels.t("cases.s010", "상세 보기"), openDetail, false, Icons.ARROW_RIGHT, true);
+            HTMLElement cardFoot = add(c, "footer", "");
+            boolean isFinal = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
+            if (Host.canManage() && !isFinal) {
+                HTMLElement steerBtn = actionWithIcon(cardFoot, Labels.t("cases.s148", "개입 / 스티어링"),
+                        () -> Host.openCaseSteer(id), "at_risk".equals(state), Icons.COMPASS_DRAFTING, false);
+                steerBtn.classList.add("case-steer-shortcut-btn");
+            }
+            actionWithIcon(cardFoot, Labels.t("cases.s010", "상세 보기"), openDetail, false, Icons.ARROW_RIGHT, true);
         }
         finishKanban(lanes);
     }
@@ -486,9 +519,12 @@ public class Cases implements EntryPoint {
         }
         renderDocReferences(c, values(row, "doc_refs"));
         renderPublishedDocs(c, values(row, "published_docs"));
+        String focusTarget = Host.consumeSteerFocusCase();
+        boolean focusSteer = id.equals(focusTarget);
         if (Host.canManage()) {
-            boolean isFinalized = "verified".equals(state) || "closed".equals(state);
+            boolean isFinalized = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
             if (!isFinalized) {
+                renderMidFlightSteeringCockpit(c, id, state, row, payload, focusSteer);
                 renderCaseExecutionPanel(c, id, row, payload);
             }
             renderAttachDocBox(c, id, openDecisionIds, payload);
@@ -510,6 +546,206 @@ public class Cases implements EntryPoint {
             renderPactDagAndKanban(id, pactId, dagRaw);
         } else {
             renderLifecycleStageGraph(state);
+        }
+    }
+
+    private void renderMidFlightSteeringCockpit(HTMLElement cardEl, String caseId, String state, JSONObject row, JSONObject payload, boolean focusSteer) {
+        String caseZone = str(row, "zone");
+        if (caseZone.isEmpty()) caseZone = "secure";
+        List<JSONValue> activeRuns = values(row, "active_runs");
+        List<JSONValue> steeringNotes = values(row, "steering_notes");
+
+        HTMLDetailsElement box = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        box.id = "case-steering-cockpit";
+        box.className = "inquiry-box steering-cockpit";
+        boolean autoOpen = focusSteer || steerOpen
+                || "at_risk".equals(state) || "cell_running".equals(state)
+                || "gate_checking".equals(state) || "coordinating".equals(state)
+                || !activeRuns.isEmpty() || !steeringNotes.isEmpty();
+        if (autoOpen) box.open = true;
+        box.addEventListener("toggle", evt -> steerOpen = box.open);
+
+        HTMLElement sum = add(box, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.COMPASS_DRAFTING);
+        add(sum, "span", Labels.t("cases.s133", "결정 전 실시간 개입 및 스티어링 (방향 교정 / 즉시 중단)"));
+        if (!activeRuns.isEmpty()) {
+            add(sum, "small", Labels.t("cases.s135", "실행 중 프로세스 ") + activeRuns.size() + Labels.t("cases.s005", "건"))
+                    .setAttribute("data-tone", "active");
+        }
+
+        add(box, "p", Labels.t("cases.s134", "결정 카드가 올라오기 전이라도 진행 방향이 어긋나면 즉시 지시를 주입하거나 실행을 멈춰 방향을 틀 수 있습니다."))
+                .className = "steering-lead";
+
+        String preferredSeat = "";
+        if (!activeRuns.isEmpty()) {
+            HTMLElement liveBar = add(box, "div", "");
+            liveBar.className = "steering-live-banner";
+            Icons.inline(liveBar, Icons.WAVE_PULSE);
+            StringBuilder sb = new StringBuilder(Labels.t("cases.s156", "현재 실행 중: "));
+            for (int i = 0; i < activeRuns.size(); i++) {
+                JSONObject ar = activeRuns.get(i).isObject();
+                if (ar == null) continue;
+                if (preferredSeat.isEmpty()) preferredSeat = str(ar, "seat_id");
+                if (i > 0) sb.append(", ");
+                sb.append(str(ar, "seat_id")).append(" / ").append(str(ar, "delegate"));
+                if (!str(ar, "task_id").isEmpty()) sb.append(" (").append(str(ar, "task_id")).append(")");
+            }
+            add(liveBar, "strong", sb.toString());
+        }
+        if (preferredSeat.isEmpty()) {
+            for (JSONValue dn : values(row, "dag_nodes")) {
+                JSONObject n = dn.isObject();
+                if (n != null && "task".equals(str(n, "kind")) && !str(n, "sub").isEmpty()) {
+                    String sub = str(n, "sub");
+                    int slash = sub.indexOf('/');
+                    preferredSeat = (slash > 0 ? sub.substring(0, slash) : sub).trim();
+                    if (!preferredSeat.isEmpty()) break;
+                }
+            }
+        }
+
+        HTMLElement presets = add(box, "md-chip-set", "");
+        presets.className = "inquiry-presets steering-presets";
+        String[] presetTexts = new String[]{
+                Labels.t("cases.s145", "지금 접근 멈추고 원인 가설부터 다시 정리해"),
+                Labels.t("cases.s146", "스키마 및 공개 API 변경 없이 하위호환 범위만 수정해"),
+                Labels.t("cases.s147", "변경 범위를 핵심 파일 하나로 좁혀 최소 수정해")
+        };
+
+        HTMLElement grid = add(box, "div", "");
+        grid.className = "form-grid";
+
+        HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        seatSelect.id = "steer-seat-select";
+        seatSelect.setAttribute("label", Labels.t("cases.s136", "개입 대상 좌석"));
+        Icons.slot(seatSelect, "leading-icon", Icons.USERS);
+        List<JSONObject> matchingSeats = new ArrayList<>();
+        for (JSONValue sv : values(payload, "seats")) {
+            JSONObject st = sv.isObject();
+            if (st != null && caseZone.equals(str(st, "zone"))) matchingSeats.add(st);
+        }
+        boolean hasPreferred = false;
+        for (JSONObject st : matchingSeats) {
+            if (preferredSeat.equals(str(st, "seat_id"))) {
+                hasPreferred = true;
+                break;
+            }
+        }
+        appendSelectOption(seatSelect, "", Labels.t("cases.s137", "케이스 전체 에이전트 공통 지시"), matchingSeats.isEmpty());
+        for (int i = 0; i < matchingSeats.size(); i++) {
+            JSONObject st = matchingSeats.get(i);
+            String sid = str(st, "seat_id");
+            boolean sel = hasPreferred ? sid.equals(preferredSeat) : (i == 0);
+            appendSelectOption(seatSelect, sid, sid + " (" + str(st, "delegate") + ")", sel);
+        }
+        grid.appendChild(seatSelect);
+
+        String defaultSess = "case-" + caseId;
+        HTMLElement sessInput = textField(grid, Labels.t("cases.s138", "스티어링 세션 ID"), defaultSess, Icons.CODE_BRANCH);
+        sessInput.id = "steer-session-input";
+        setFieldValue(sessInput, defaultSess);
+
+        HTMLElement dirInput = textField(grid, Labels.t("cases.s139", "방향 교정 지시 내용"),
+                Labels.t("cases.s140", "예: 스키마 변경은 멈추고 기존 캐시 키 prefix 조정으로 우회해"), Icons.COMMENT_QUESTION);
+        dirInput.id = "steer-directive-input";
+        dirInput.classList.add("form-span-full");
+
+        for (String pt : presetTexts) {
+            HTMLElement chip = add(presets, "md-suggestion-chip", "");
+            chip.setAttribute("label", pt);
+            chip.className = "preset-chip";
+            Icons.slot(chip, "icon", Icons.LIGHTBULB);
+            chip.addEventListener("click", evt -> {
+                setFieldValue(dirInput, pt);
+                dirInput.focus();
+            });
+        }
+
+        HTMLElement pinRow = add(box, "label", "");
+        pinRow.className = "switch-row";
+        HTMLInputElement pinCb = (HTMLInputElement) DomGlobal.document.createElement("input");
+        pinCb.type = "checkbox";
+        pinCb.id = "steer-pin-dossier";
+        pinCb.className = "issue-triage-cb";
+        pinRow.appendChild(pinCb);
+        add(pinRow, "span", Labels.t("cases.s141", "이 지시를 선택 좌석의 영구 교정 규칙(Role Dossier)으로도 고정"));
+
+        java.util.function.Consumer<String> submitSteer = actionKind -> {
+            String msg = fieldValue(dirInput).trim();
+            if (!"interrupt".equals(actionKind) && msg.isEmpty()) {
+                dirInput.focus();
+                return;
+            }
+            JSONObject req = new JSONObject();
+            req.put("action", new JSONString(actionKind));
+            String sid = fieldValue(seatSelect).trim();
+            if (!sid.isEmpty()) req.put("seat_id", new JSONString(sid));
+            String sess = fieldValue(sessInput).trim();
+            if (!sess.isEmpty()) req.put("session_id", new JSONString(sess));
+            if (!msg.isEmpty()) req.put("directive", new JSONString(msg));
+            req.put("pin_to_dossier", JSONBoolean.getInstance(pinCb.checked && !sid.isEmpty() && !msg.isEmpty()));
+            steerOpen = true;
+            setFieldValue(dirInput, "");
+            Host.steerCase(caseId, req.toString(), r -> {});
+        };
+
+        dirInput.addEventListener("keydown", evt -> {
+            KeyboardEvent ke = Js.uncheckedCast(evt);
+            if ("Enter".equals(ke.key)) {
+                evt.preventDefault();
+                submitSteer.accept("nudge");
+            }
+        });
+
+        HTMLElement actions = add(box, "div", "");
+        actions.className = "form-actions steering-actions";
+        actionWithIcon(actions, Labels.t("cases.s142", "방향 교정 지시 전달"),
+                () -> submitSteer.accept("nudge"), false, Icons.PAPER_PLANE, false).id = "submit-steer-nudge";
+        actionWithIcon(actions, Labels.t("cases.s143", "중단 후 방향 재설정"),
+                () -> submitSteer.accept("interrupt_and_steer"), true, Icons.COMPASS_DRAFTING, false).id = "submit-steer-interrupt-steer";
+        actionWithIcon(actions, Labels.t("cases.s144", "즉시 일시중단"),
+                () -> submitSteer.accept("interrupt"), false, Icons.BAN, false).id = "submit-steer-halt";
+
+        if (!steeringNotes.isEmpty()) {
+            HTMLElement thread = add(box, "div", "");
+            thread.id = "case-steering-thread";
+            thread.className = "inquiry-thread";
+            for (JSONValue nv : steeringNotes) {
+                JSONObject note = nv.isObject();
+                if (note == null) continue;
+                String act = str(note, "action");
+                String seat = str(note, "seat_id");
+                String dir = str(note, "directive");
+                String ack = str(note, "agent_ack");
+                boolean pinned = bool(note, "pinned_to_dossier");
+
+                HTMLElement turn = add(thread, "div", "");
+                turn.className = "inquiry-turn";
+                turn.setAttribute("data-steer-action", act);
+
+                HTMLElement meta = add(turn, "div", "");
+                meta.className = "inquiry-meta";
+                String targetPrefix = seat.isEmpty() ? "" : ("[" + seat + "] ");
+                add(meta, "div", targetPrefix + (dir.isEmpty() ? Labels.t("cases.s153", "즉시 중단") : dir)).className = "inquiry-q";
+
+                String actLabel = "interrupt_and_steer".equals(act) ? Labels.t("cases.s152", "중단 후 재설정")
+                        : ("interrupt".equals(act) ? Labels.t("cases.s153", "즉시 중단") : Labels.t("cases.s154", "방향 교정"));
+                String actTone = "nudge".equals(act) ? "active" : "warn";
+                add(meta, "small", actLabel).setAttribute("data-tone", actTone);
+                if (pinned) {
+                    add(meta, "small", Labels.t("cases.s155", "보관함 고정됨")).setAttribute("data-tone", "done");
+                }
+                if (!ack.isEmpty()) {
+                    add(turn, "div", ack).className = "inquiry-a";
+                }
+            }
+        }
+
+        cardEl.appendChild(box);
+        if (focusSteer) {
+            box.scrollIntoView();
+            dirInput.focus();
         }
     }
 

@@ -349,7 +349,7 @@
       ]
     };
     return {
-      cases, decisions, inquiries: {}, seatInquiries: {}, evidenceTokens: {}, docRefs, publishedDocs,
+      cases, decisions, inquiries: {}, seatInquiries: {}, caseSteering: {}, evidenceTokens: {}, docRefs, publishedDocs,
       artifacts, seats, dossiers, feedbacks, issues, releases, agents, settings, schedulerStatus
     };
   }
@@ -461,9 +461,22 @@
         }
       }
       const can_ratify_pact = Boolean(z === "secure" && pact_id && !pact_ratified && !isClosed && (ratifyApproved || c.loop1_auto));
+      const steering_notes = z === "secure" ? (state.caseSteering[c.case_id] || []) : [];
+      const active_runs = state.agents
+        .filter(a => a.active_case_id === c.case_id && (z === "secure" || a.zone === "open"))
+        .map(a => ({
+          run_id: `run_${c.case_id}_${a.delegate}`,
+          case_id: c.case_id,
+          task_id: c.state === "investigating" || c.state === "at_risk" ? "uphill_consult" : "t1_impl",
+          seat_id: (state.seats.find(s => s.delegate === a.delegate && s.zone === a.zone)?.seat_id) || "orders-api",
+          delegate: a.delegate,
+          zone: a.zone,
+          mode: "execute"
+        }));
       return {
         ...c, pact_id, pact_ratified, can_ratify_pact, ratify_decision_id,
-        decisions, dag_nodes, doc_refs, published_docs, can_export_retro, can_publish_wiki,
+        decisions, dag_nodes, doc_refs, published_docs, steering_notes, active_runs,
+        can_export_retro, can_publish_wiki,
         external_links: linksForCase(c.case_id, z)
       };
     });
@@ -1566,6 +1579,13 @@
     if (seat && iss.zone === "secure" && seat.zone === "open") return json(403, {error: "direct secure-to-open write down is forbidden without declassification"});
     const resRaw = String(body.resolution || "not_needed").trim();
     const resKind = resRaw === "completed" || resRaw === "verified" ? "completed" : (resRaw === "duplicate" ? "duplicate" : "not_needed");
+    if (resKind === "completed") {
+      const linkedCase = iss.active_case_id ? state.cases.find(c => c.case_id === iss.active_case_id) : null;
+      const caseVerified = Boolean(linkedCase && !linkedCase.aborted && (linkedCase.state === "verified" || linkedCase.state === "closed"));
+      if (!caseVerified && !iss.externally_verified) {
+        return json(409, {error: "cannot close issue as completed until its linked case is verified/closed or external PR verification is recorded"});
+      }
+    }
     const nextStatus = resKind === "completed" ? "verified" : "wontfix";
     let comment = String(body.comment || "").trim();
     let commentSource = "operator";
@@ -1613,6 +1633,94 @@
     list.push(inq);
     broadcast({type: "seat.inquired", zone: seat.zone, data: {seat_id: seatId, session_id: session}});
     return json(200, inq);
+  }
+
+  function steerDemoCase(caseId, body) {
+    const c = state.cases.find(x => x.case_id === caseId);
+    if (!c) return json(404, {error: "case not found"});
+    if (c.state === "verified" || c.state === "closed" || c.aborted) {
+      return json(409, {error: "cannot steer or interrupt an already verified or closed case"});
+    }
+    const action = String(body.action || "nudge").trim();
+    const directive = String(body.directive || "").trim();
+    if ((action === "nudge" || action === "interrupt_and_steer") && !directive) {
+      return json(400, {error: "steering directive message is required"});
+    }
+    const seatId = String(body.seat_id || "").trim();
+    const seat = seatId ? state.seats.find(s => s.seat_id === seatId) : null;
+    if (seatId && !seat) return json(404, {error: "seat is not provisioned"});
+    if (seat && c.zone === "secure" && seat.zone === "open") {
+      return json(403, {error: "direct secure-to-open write down is forbidden without declassification"});
+    }
+    const prevState = c.state;
+    const interrupted = [];
+    if (action === "interrupt" || action === "interrupt_and_steer") {
+      for (const ag of state.agents) {
+        if (ag.active_case_id === caseId) {
+          interrupted.push(`run_${caseId}_${ag.delegate}`);
+          delete ag.active_case_id;
+        }
+      }
+      c.state = "coordinating";
+      if (c.forecast) c.forecast.hill_position = "coordinating";
+      broadcast({type: "hill.moved", case_id: caseId, zone: c.zone, data: {from: prevState, to: "coordinating"}});
+    }
+    let pinned = false;
+    if (body.pin_to_dossier && seat && directive) {
+      const dos = (state.dossiers[seat.seat_id] ||= {
+        seat_id: seat.seat_id, zone: seat.zone, dream_revision: 0, active_tokens: 120,
+        budgets: {max_active_tokens: 4096}, maturity: {completed_cases: 1, verified_artifacts: 1},
+        standing_corrections: [], semantic_principles: []
+      });
+      dos.standing_corrections = dos.standing_corrections || [];
+      dos.standing_corrections.push({
+        id: "cor_steer_" + (dos.standing_corrections.length + 1),
+        pinned: true,
+        source_zone: c.zone,
+        from_decision: "steer:" + caseId,
+        rule: directive
+      });
+      pinned = true;
+    }
+    const sess = String(body.session_id || ("case-" + caseId)).trim() || ("case-" + caseId);
+    const ack = action === "interrupt" && !directive
+      ? `실행 중이던 작업을 즉시 중단하고 케이스(${caseId})를 조율 대기 상태로 전환했습니다.`
+      : (seat
+        ? `[${seat.seat_id} 지시 반영] "${directive}" 기준에 맞춰 다음 조사 및 구현 범위를 즉시 조정합니다.`
+        : `케이스(${caseId}) 공통 스티어링 지시로 등록되어 이후 모든 에이전트 실행에 최우선 주입됩니다.`);
+    if (seat && directive) {
+      (state.seatInquiries[seat.seat_id] ||= []).push({
+        inquiry_id: `inq_steer_${caseId}_${Date.now()}`,
+        seat_id: seat.seat_id,
+        session_id: sess,
+        zone: seat.zone,
+        delegate: seat.delegate,
+        question: `[케이스 ${caseId} 스티어링] ${directive}`,
+        answer: ack,
+        source: "delegate_consult",
+        asked_at: new Date().toISOString()
+      });
+    }
+    const list = (state.caseSteering[caseId] ||= []);
+    const entry = {
+      steer_id: `steer_${caseId}_${list.length + 1}`,
+      case_id: caseId,
+      seat_id: seat ? seat.seat_id : "",
+      session_id: sess,
+      zone: c.zone,
+      action,
+      directive,
+      agent_ack: ack,
+      ack_source: action === "interrupt" && !directive ? "interrupt_halt" : "delegate_consult",
+      pinned_to_dossier: pinned,
+      interrupted_run_ids: interrupted,
+      previous_state: prevState,
+      resulting_state: c.state,
+      created_at: new Date().toISOString()
+    };
+    list.push(entry);
+    broadcast({type: "case.steered", case_id: caseId, zone: c.zone, data: {action, seat_id: entry.seat_id}});
+    return json(200, {entry, interrupted_count: interrupted.length, resulting_state: c.state});
   }
 
   function tokenOf(init) {
@@ -1668,6 +1776,8 @@
       if (method === "POST" && pactRatMatch) return ratifyDemoCasePact(decodeURIComponent(pactRatMatch[1]));
       const runCaseMatch = /^\/api\/cases\/([^/]+)\/run$/.exec(path);
       if (method === "POST" && runCaseMatch) return runDemoCase(decodeURIComponent(runCaseMatch[1]));
+      const steerCaseMatch = /^\/api\/cases\/([^/]+)\/steer$/.exec(path);
+      if (method === "POST" && steerCaseMatch) return steerDemoCase(decodeURIComponent(steerCaseMatch[1]), body);
       const retroMatch = /^\/api\/cases\/([^/]+)\/retro$/.exec(path);
       if (method === "POST" && retroMatch) return publishDemoCaseReport(decodeURIComponent(retroMatch[1]), body);
       const caseDocsMatch = /^\/api\/cases\/([^/]+)\/docs$/.exec(path);

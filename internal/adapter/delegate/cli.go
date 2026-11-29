@@ -428,7 +428,13 @@ func (d *CLIDelegate) runProcess(
 	execArgv := argv
 	childEnv := BuildSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone, effectiveEP, allowedLocalURL, proxy.ProxyToken, d.cfg.PassEnvPrefixes)
 	if d.cfg.Harness == "opencode" {
-		if inlineCfg, adjusted := BuildOpenCodeInlineConfig(allowedLocalURL, proxy.ProxyToken, execArgv); inlineCfg != "" {
+		openCodeEndpointURL := allowedLocalURL
+		if proxy.ProxyToken == "" && strings.TrimSpace(effectiveEP.BaseURL) == "" {
+			// Pure HTTP_PROXY/HTTPS_PROXY open allowlist without a custom base_url: keep baseURL empty so
+			// OpenCode talks to its native provider URL over HTTPS_PROXY using effectiveEP.AuthEnv!
+			openCodeEndpointURL = ""
+		}
+		if inlineCfg, adjusted := BuildOpenCodeInlineConfig(openCodeEndpointURL, proxy.ProxyToken, effectiveEP.AuthEnv, execArgv); inlineCfg != "" {
 			childEnv = append(childEnv, "OPENCODE_CONFIG_CONTENT="+inlineCfg)
 			execArgv = adjusted
 		}

@@ -739,7 +739,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -763,7 +766,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -794,7 +800,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -818,7 +827,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -845,7 +857,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -873,7 +888,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -894,7 +912,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -917,7 +938,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -967,7 +991,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -992,7 +1019,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -1016,7 +1046,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -1041,7 +1074,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -1071,7 +1107,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -1098,7 +1137,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -1119,7 +1161,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -1139,7 +1184,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -1157,7 +1205,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -1173,6 +1224,57 @@
       if (current===epoch && typeof onResult === "function") onResult(JSON.stringify(rep));
     } catch(err) {
       if (current===epoch) fail(err);
+    }
+  }
+  let steering = false;
+  let pendingSteerCase = "";
+  function openCaseSteer(caseId) {
+    const cid = String(caseId || "").trim();
+    if (!cid) return;
+    pendingSteerCase = cid;
+    go("/cases/" + encodeURIComponent(cid));
+  }
+  function consumeSteerFocusCase() {
+    const v = pendingSteerCase;
+    pendingSteerCase = "";
+    return v;
+  }
+  async function steerCase(caseId, bodyJson, onDone) {
+    const cid = String(caseId || "").trim();
+    if (!cid || steering || !manager || zone !== "secure") return;
+    let parsed = {};
+    try { parsed = JSON.parse(String(bodyJson || "{}")); } catch { /* ignore */ }
+    const act = String(parsed.action || "nudge");
+    const current = epoch;
+    steering = true;
+    showNotice(
+      act === "interrupt"
+        ? t("shell.ops.interrupting", "실행 중인 에이전트에 즉시 중단 신호를 전달하는 중…")
+        : t("shell.ops.steering", "에이전트 진행 방향 교정 지시를 반영하는 중…"),
+      false, false
+    );
+    try {
+      const res = await request("/api/cases/" + encodeURIComponent(cid) + "/steer", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: String(bodyJson || "{}")
+      });
+      if (current === epoch) {
+        if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+        await refresh({silent: true});
+        if (current === epoch) {
+          const msg = act === "interrupt"
+            ? t("shell.done.case_interrupted", "진행 작업을 즉시 중단하고 조율 대기 상태로 전환했습니다 ({id}).", {id: cid})
+            : (act === "interrupt_and_steer"
+              ? t("shell.done.case_interrupt_steered", "진행 작업을 중단하고 새 스티어링 지시를 적용했습니다 ({id}).", {id: cid})
+              : t("shell.done.case_steered", "실시간 방향 교정 지시를 에이전트에 전달했습니다 ({id}).", {id: cid}));
+          showNotice(msg, false, true);
+        }
+      }
+    } catch (err) {
+      if (current === epoch) fail(err);
+    } finally {
+      steering = false;
     }
   }
   async function triageIssues(bodyJson) {
@@ -1191,7 +1293,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -1214,7 +1319,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -1236,7 +1344,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -1257,7 +1368,10 @@
         }
       }
     } catch(err) {
-      if (current===epoch) fail(err);
+      if (current===epoch) {
+        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
+        else fail(err);
+      }
     } finally {
       submitting=false;
     }
@@ -1352,6 +1466,7 @@
     planRelease, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
     provisionSeat, switchSeat, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
+    steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, closeIssue, askSeat,
     ask, inspectEvidence, onEvidenceInvalidated
   });

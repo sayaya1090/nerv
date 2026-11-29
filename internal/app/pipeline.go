@@ -1118,6 +1118,13 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				citedIDs = rb.CitedPrincipleIDs
 			}
 		}
+		if steerPrompt := s.FormatCaseSteeringPrompt(p.CaseID, seat.Zone); steerPrompt != "" {
+			if recallPrompt != "" {
+				recallPrompt = steerPrompt + "\n\n" + recallPrompt
+			} else {
+				recallPrompt = steerPrompt
+			}
+		}
 
 		maxAttempts := task.Budget.MaxRetries + 1
 		if maxAttempts < 1 {
@@ -1211,6 +1218,19 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 
 			runID := fmt.Sprintf("%s-%s-try%d", p.CaseID, task.TaskID, attempt)
 			var runOut port.RunOutput
+			modeLabel := "execute"
+			if task.Mode == pact.ModeConsultExtractOnly {
+				modeLabel = "consult_extract"
+			}
+			attemptCtx, finishAttemptRun := s.registerActiveRun(runCtx, ActiveRunInfo{
+				RunID:    runID,
+				CaseID:   p.CaseID,
+				TaskID:   task.TaskID,
+				SeatID:   seat.SeatID,
+				Delegate: activeDelegateName,
+				Zone:     task.Zone,
+				Mode:     modeLabel,
+			})
 			if task.Mode == pact.ModeConsultExtractOnly {
 				consultSchema := extractSchemaPath
 				for _, vc := range task.VerifyCmds {
@@ -1230,10 +1250,11 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				}
 				seatEP, epErr := s.resolveSeatEndpoint(task.Zone, seat.EndpointProfile)
 				if epErr != nil {
+					finishAttemptRun()
 					_ = s.cells.Cleanup(runCtx, workCell)
 					return waveTaskOutcome{}, epErr
 				}
-				runOut, err = prodDel.Consult(runCtx, port.ConsultRequest{
+				runOut, err = prodDel.Consult(attemptCtx, port.ConsultRequest{
 					RunID:      runID,
 					Workdir:    workCell.Path,
 					Zone:       task.Zone,
@@ -1255,6 +1276,7 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				if task.Zone == zone.Open {
 					pr, prErr := pact.ProjectForOpenTask(p, task.TaskID)
 					if prErr != nil {
+						finishAttemptRun()
 						_ = s.cells.Cleanup(runCtx, workCell)
 						return waveTaskOutcome{}, prErr
 					}
@@ -1262,10 +1284,11 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 				}
 				seatEP, epErr := s.resolveSeatEndpoint(task.Zone, seat.EndpointProfile)
 				if epErr != nil {
+					finishAttemptRun()
 					_ = s.cells.Cleanup(runCtx, workCell)
 					return waveTaskOutcome{}, epErr
 				}
-				runOut, err = prodDel.Execute(runCtx, port.ExecuteRequest{
+				runOut, err = prodDel.Execute(attemptCtx, port.ExecuteRequest{
 					RunID:         runID,
 					CellPath:      workCell.Path,
 					Zone:          task.Zone,
@@ -1276,8 +1299,17 @@ func (s *Service) ExecutePact(ctx context.Context, p pact.Pact, expectedSHA256 s
 					Model:         seat.Model,
 				})
 			}
+			wasManagerInterrupt := errors.Is(attemptCtx.Err(), context.Canceled) && runCtx.Err() == nil
+			finishAttemptRun()
+			if wasManagerInterrupt || errors.Is(err, ErrManagerInterrupted) {
+				_ = s.cells.Cleanup(context.Background(), workCell)
+				return waveTaskOutcome{}, ErrManagerInterrupted
+			}
 			if err != nil {
 				_ = s.cells.Cleanup(runCtx, workCell)
+				if runCtx.Err() != nil {
+					return waveTaskOutcome{}, runCtx.Err()
+				}
 				cls := telemetry.ClassifyDelegateError(err.Error())
 				if !cls.RetryableSameDelegate {
 					tCopy := task

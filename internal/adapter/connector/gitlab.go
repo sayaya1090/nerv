@@ -67,6 +67,10 @@ func (g *GitLabConnector) Zone() zone.Zone             { return g.prof.Zone }
 func (g *GitLabConnector) EndpointOrigin() string      { return RedactedOrigin(g.prof.APIBaseURL) }
 func (g *GitLabConnector) AllowsPublicPush() bool      { return g.prof.AllowOutboundPush }
 func (g *GitLabConnector) RequiredWorkflows() []string { return slices.Clone(g.prof.RequiredWorkflows) }
+func (g *GitLabConnector) SupportsIssueClose(targetRef string) bool {
+	_, _, err := g.parseTargetRef(targetRef)
+	return err == nil
+}
 
 type glIssue struct {
 	IID    int      `json:"iid"`
@@ -256,8 +260,13 @@ func (g *GitLabConnector) PushGovernanceStatus(ctx context.Context, update port.
 	if err := g.doPOST(ctx, noteURL, map[string]any{"body": noteBody}); err != nil {
 		return err
 	}
-	if update.CloseIssue && kind == "issue" {
-		closeURL := fmt.Sprintf("%s/projects/%s/issues/%d", g.prof.APIBaseURL, encProj, iid)
+	if update.CloseIssue {
+		var closeURL string
+		if kind == "mr" {
+			closeURL = fmt.Sprintf("%s/projects/%s/merge_requests/%d", g.prof.APIBaseURL, encProj, iid)
+		} else {
+			closeURL = fmt.Sprintf("%s/projects/%s/issues/%d", g.prof.APIBaseURL, encProj, iid)
+		}
 		if err := g.doMethod(ctx, http.MethodPut, closeURL, map[string]any{"state_event": "close"}); err != nil {
 			return err
 		}

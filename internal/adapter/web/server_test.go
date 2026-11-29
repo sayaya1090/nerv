@@ -22,6 +22,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/web"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
@@ -1330,5 +1331,438 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 	srv.ServeHTTP(wSeatsOpen, rSeatsOpen)
 	if strings.Contains(wSeatsOpen.Body.String(), "결제 재시도 기본 정책은?") {
 		t.Fatalf("open viewer /api/seats leaked secure seat inquiry: %s", wSeatsOpen.Body.String())
+	}
+}
+
+type blockingSteerCellProvider struct {
+	root string
+}
+
+func (b *blockingSteerCellProvider) CreateWorkCell(_ context.Context, caseID, taskID string, z zone.Zone, _ string) (port.Cell, error) {
+	dir := filepath.Join(b.root, caseID+"-"+taskID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return port.Cell{}, err
+	}
+	return port.Cell{ID: caseID + "-" + taskID, Kind: port.CellWork, Zone: z, Path: dir}, nil
+}
+func (b *blockingSteerCellProvider) CommitWorkCell(_ context.Context, c port.Cell, _ string) (port.Cell, bool, error) {
+	return c, false, nil
+}
+func (b *blockingSteerCellProvider) CreateVerifyCell(_ context.Context, c port.Cell) (port.Cell, error) {
+	return c, nil
+}
+func (b *blockingSteerCellProvider) CreateIntegrationCell(_ context.Context, _, _ string) (port.Cell, error) {
+	return port.Cell{}, nil
+}
+func (b *blockingSteerCellProvider) MergeIntoIntegration(_ context.Context, _ port.Cell, _, _ string) (string, error) {
+	return "", nil
+}
+func (b *blockingSteerCellProvider) AdvanceBranch(_ context.Context, _, _ string) error { return nil }
+func (b *blockingSteerCellProvider) TreeHash(_ context.Context, _ string) (string, error) {
+	return "clean", nil
+}
+func (b *blockingSteerCellProvider) Cleanup(_ context.Context, c port.Cell) error {
+	return os.RemoveAll(c.Path)
+}
+
+type blockingSteerDelegate struct {
+	mu             sync.Mutex
+	blockNext      bool
+	startedCh      chan string
+	interruptedIDs []string
+	prompts        []string
+}
+
+func (d *blockingSteerDelegate) Name() string        { return "codex" }
+func (d *blockingSteerDelegate) ModelFamily() string { return "openai-gpt" }
+func (d *blockingSteerDelegate) Probe(_ context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{Delegate: "codex", ModelFamily: "openai-gpt", Healthy: true}, nil
+}
+func (d *blockingSteerDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	d.mu.Lock()
+	d.prompts = append(d.prompts, req.Prompt)
+	shouldBlock := d.blockNext && strings.Contains(req.RunID, "-uphill-")
+	if shouldBlock {
+		d.blockNext = false
+	}
+	d.mu.Unlock()
+	if shouldBlock {
+		select {
+		case d.startedCh <- req.RunID:
+		default:
+		}
+		<-ctx.Done()
+		return port.RunOutput{}, ctx.Err()
+	}
+	return port.RunOutput{Text: "조정된 방향으로 조사 완료", ModelFamily: "openai-gpt", TokensUsed: 42, DurationMS: 100}, nil
+}
+func (d *blockingSteerDelegate) Execute(_ context.Context, _ port.ExecuteRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (d *blockingSteerDelegate) Verify(_ context.Context, _ port.VerifyRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (d *blockingSteerDelegate) Interrupt(_ context.Context, runID string) error {
+	d.mu.Lock()
+	d.interruptedIDs = append(d.interruptedIDs, runID)
+	d.mu.Unlock()
+	return nil
+}
+
+func TestMidFlightSteerInterruptsLiveRunPinsDossierAndInjectsPrompt(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	del := &blockingSteerDelegate{
+		blockNext: true,
+		startedCh: make(chan string, 2),
+	}
+	ep := zone.EndpointProfile{Name: "local-ollama", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	svc := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{ep}).
+		WithExecutionEngine(&blockingSteerCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del})
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "orders-api",
+		ArchetypeID:       archetype.BackendDev,
+		Zone:              zone.Secure,
+		EndpointProfile:   "local-ollama",
+		Delegate:          "codex",
+		AllowedNamespaces: []string{"services/orders/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.OpenCase(ctx, "CASE-LIVE-STEER", "주문 배치 타임아웃 해결", zone.Secure, 45, 2.0); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doJSON := func(path, body string) *http.Response {
+		req, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:8570"+path, bytes.NewBufferString(body))
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		req.Header.Set("Origin", "http://127.0.0.1:8570")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec.Result()
+	}
+
+	// 1. Start a live blocking Uphill investigation on CASE-LIVE-STEER:
+	invDone := make(chan int, 1)
+	go func() {
+		r := doJSON("/api/cases/CASE-LIVE-STEER/investigate", `{"seat_id":"orders-api","question":"전체 테이블 마이그레이션 검토"}`)
+		r.Body.Close()
+		invDone <- r.StatusCode
+	}()
+
+	activeRunID := <-del.startedCh
+	if len(svc.ListActiveRuns(zone.Secure)) != 1 {
+		t.Fatalf("expected 1 active run registered on CASE-LIVE-STEER, got %+v", svc.ListActiveRuns(zone.Secure))
+	}
+
+	// 2. Manager sends mid-flight `interrupt_and_steer` with `pin_to_dossier = true` while investigation is running!
+	rSteer := doJSON("/api/cases/CASE-LIVE-STEER/steer", `{
+		"seat_id": "orders-api",
+		"action": "interrupt_and_steer",
+		"directive": "스키마 마이그레이션 절대 금지 - 기존 캐시 키 prefix 조정으로만 해결해",
+		"pin_to_dossier": true
+	}`)
+	rSteer.Body.Close()
+	if rSteer.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK on POST /steer, got %d", rSteer.StatusCode)
+	}
+
+	invStatus := <-invDone
+	if invStatus != http.StatusConflict {
+		t.Fatalf("expected interrupted investigate request to exit with 409 Conflict, got %d", invStatus)
+	}
+
+	del.mu.Lock()
+	gotInterrupted := append([]string(nil), del.interruptedIDs...)
+	del.mu.Unlock()
+	if len(gotInterrupted) != 1 || gotInterrupted[0] != activeRunID {
+		t.Fatalf("expected Delegate.Interrupt(%q), got %v", activeRunID, gotInterrupted)
+	}
+
+	cAfter, err := svc.LoadCase(ctx, "CASE-LIVE-STEER")
+	if err != nil || cAfter.State != caseflow.Coordinating {
+		t.Fatalf("expected CASE-LIVE-STEER to transition to coordinating after interrupt, got state=%q err=%v", cAfter.State, err)
+	}
+
+	dos, err := svc.Dossiers().LoadDossier(ctx, "orders-api", zone.Secure)
+	if err != nil || len(dos.StandingCorrections) != 1 || !dos.StandingCorrections[0].Pinned {
+		t.Fatalf("expected pinned StandingCorrection saved in orders-api RoleDossier, got %+v (err=%v)", dos, err)
+	}
+
+	// 3. Subsequent Uphill investigation automatically receives the injected `[관리자 실시간 방향 교정 지시]`!
+	rResumed := doJSON("/api/cases/CASE-LIVE-STEER/investigate", `{"seat_id":"orders-api","question":"캐시 키 구조 재점검"}`)
+	rResumed.Body.Close()
+	if rResumed.StatusCode != http.StatusOK {
+		t.Fatalf("expected resumed investigate to succeed with 200 OK, got %d", rResumed.StatusCode)
+	}
+	del.mu.Lock()
+	lastPrompt := del.prompts[len(del.prompts)-1]
+	del.mu.Unlock()
+	if !strings.Contains(lastPrompt, "[관리자 실시간 방향 교정 지시 - 최우선 준수]") ||
+		!strings.Contains(lastPrompt, "스키마 마이그레이션 절대 금지") {
+		t.Fatalf("expected resumed investigation prompt to include injected steering directive, got:\n%s", lastPrompt)
+	}
+}
+
+type failOnceArtifactStore struct {
+	port.ArtifactStore
+	mu       sync.Mutex
+	failNext bool
+}
+
+func (f *failOnceArtifactStore) Publish(ctx context.Context, rec port.ArtifactRecord) error {
+	f.mu.Lock()
+	shouldFail := f.failNext
+	f.failNext = false
+	f.mu.Unlock()
+	if shouldFail {
+		return errors.New("simulated transient artifact hub write failure")
+	}
+	return f.ArtifactStore.Publish(ctx, rec)
+}
+
+func TestReviewRound9_AllFiveBackendFindings(t *testing.T) {
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Mock GitLab & Slack endpoints for P2 #3 (MR close & unsupported close rejection before comment):
+	var glCalls []string
+	var slackCalls int
+	extMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		switch {
+		case strings.Contains(r.URL.Path, "/merge_requests/55/notes") && r.Method == http.MethodPost:
+			glCalls = append(glCalls, "POST_MR_NOTE")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":1}`))
+		case strings.HasSuffix(r.URL.Path, "/merge_requests/55") && r.Method == http.MethodPut:
+			glCalls = append(glCalls, "PUT_MR_CLOSE:"+string(b))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"iid":55,"state":"closed"}`))
+		case strings.Contains(r.URL.Path, "/slack"):
+			slackCalls++
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer extMock.Close()
+
+	t.Setenv("TEST_GL_R9_TOK", "glpat_r9")
+	glConn, err := connector.NewGitLabConnector(config.IntegrationProfile{
+		Name:       "gl-open",
+		Provider:   "gitlab",
+		Zone:       zone.Open,
+		APIBaseURL: extMock.URL + "/api/v4",
+		Repo:       "group/proj",
+		AuthEnv:    "TEST_GL_R9_TOK",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slackConn, err := connector.NewSlackConnector(config.IntegrationProfile{
+		Name:       "slack-open",
+		Provider:   "slack",
+		Zone:       zone.Open,
+		APIBaseURL: extMock.URL + "/slack",
+		Project:    "#ops",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc := app.NewService(st, declass.New()).WithConnectors(map[string]port.ExternalConnector{
+		"gl-open":    glConn,
+		"slack-open": slackConn,
+	})
+	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doJSON := func(path, body string) *http.Response {
+		req, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:8570"+path, bytes.NewBufferString(body))
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		req.Header.Set("Origin", "http://127.0.0.1:8570")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec.Result()
+	}
+
+	// 1. P1 #1: Open issue assigned to a `secure` Case MUST NEVER leak the `secure` Case ID into
+	//    `ledger/open/global.jsonl`, `ListIssues(zone.Open)`, or an `open` Release's Hub Markdown!
+	if _, err := svc.OpenCase(ctx, "CASE-SEC-R9", "기밀 결제 한도 개편", zone.Secure, 45, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.OpenIssue(ctx, delivery.Issue{
+		IssueID: "ISS-OPEN-R9", Title: "공개 포털 오류 제보", Kind: "bug",
+		Severity: delivery.SeverityHigh, Status: delivery.IssueOpen, Zone: zone.Open,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AssignIssuesToCase(ctx, []string{"ISS-OPEN-R9"}, "CASE-SEC-R9"); err != nil {
+		t.Fatal(err)
+	}
+	secIssues, _ := svc.ListIssues(ctx, zone.Secure)
+	if secIssues["ISS-OPEN-R9"].ActiveCaseID != "CASE-SEC-R9" {
+		t.Fatalf("expected secure reader to see ActiveCaseID=CASE-SEC-R9, got %+v", secIssues["ISS-OPEN-R9"])
+	}
+	openIssues, _ := svc.ListIssues(ctx, zone.Open)
+	if openIssues["ISS-OPEN-R9"].ActiveCaseID != "" {
+		t.Fatalf("open reader leaked secure ActiveCaseID: %+v", openIssues["ISS-OPEN-R9"])
+	}
+	rawOpenLedger, err := os.ReadFile(filepath.Join(stateDir, "ledger", "open", "global.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawOpenLedger), "CASE-SEC-R9") {
+		t.Fatalf("ledger/open/global.jsonl leaked secure Case ID: %s", string(rawOpenLedger))
+	}
+	if _, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID:     "REL-OPEN-R9",
+		Version:       "v2.0.0",
+		Title:         "공개 릴리스 계획",
+		Zone:          zone.Open,
+		FreezeDate:    "2026-12-01",
+		ReleaseDate:   "2026-12-05",
+		IncludedIssue: []string{"ISS-OPEN-R9"},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "m1", Title: "공개 스모크", OwnerSeat: "qa", PlannedDate: "2026-12-02", Status: delivery.MilestonePassed},
+		},
+		Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, Strategy: delivery.StrategyRolling, RollbackRef: "v1.9.0"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	openPlanBytes, _, err := svc.Artifacts().ReadContent(ctx, zone.Open, "releases/REL-OPEN-R9@v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(openPlanBytes), "CASE-SEC-R9") {
+		t.Fatalf("open Release Markdown leaked secure Case ID CASE-SEC-R9:\n%s", string(openPlanBytes))
+	}
+
+	// 2. P1 #2: Closing an unverified in-case issue as `completed` MUST fail with 409 Conflict (`ErrIssueVerificationRequired`)
+	//    and MUST NOT mark `ExternallyVerified = true` or pass Release readiness!
+	rPrematureComplete := doJSON("/api/issues/ISS-OPEN-R9/close", `{"resolution":"completed","comment":"수동 조기 완료 시도"}`)
+	rPrematureComplete.Body.Close()
+	if rPrematureComplete.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict when closing unverified in-case issue as completed, got %d", rPrematureComplete.StatusCode)
+	}
+	relsOpen, _ := svc.ListReleases(ctx, zone.Open)
+	issOpenNow, _ := svc.ListIssues(ctx, zone.Open)
+	if relsOpen["REL-OPEN-R9"].CheckReadiness(issOpenNow, nil).Ready {
+		t.Fatal("expected REL-OPEN-R9 readiness to remain blocked while ISS-OPEN-R9 is unverified")
+	}
+	// Once CASE-SEC-R9 is verified, closing as `completed` succeeds!
+	_, _ = st.AppendCase(ctx, "CASE-SEC-R9", ledger.Event{
+		Type: ledger.HillMoved, CaseID: "CASE-SEC-R9", Zone: zone.Secure,
+		Data: json.RawMessage(`{"from":"investigating","to":"verified"}`),
+	})
+	rVerifiedComplete := doJSON("/api/issues/ISS-OPEN-R9/close", `{"resolution":"completed","comment":"케이스 검증 완료 후 종결"}`)
+	rVerifiedComplete.Body.Close()
+	if rVerifiedComplete.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK closing issue as completed after linked case is verified, got %d", rVerifiedComplete.StatusCode)
+	}
+
+	// 3. P2 #3: GitLab MR (`gitlab:group/proj!55`) close sends PUT /merge_requests/55 state_event=close,
+	//    while unsupported close connector (`slack-open`) rejects BEFORE posting any message!
+	if err := svc.OpenIssue(ctx, delivery.Issue{
+		IssueID: "ISS-GL-MR-55", Title: "MR 유입 이슈", Kind: "feature",
+		Severity: delivery.SeverityLow, Status: delivery.IssueOpen, Zone: zone.Open,
+		ExternalRef: "gitlab:group/proj!55",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rGLClose := doJSON("/api/issues/ISS-GL-MR-55/close", `{"resolution":"not_needed","push_external":true,"connector":"gl-open"}`)
+	rGLClose.Body.Close()
+	if rGLClose.StatusCode != http.StatusOK || len(glCalls) != 2 || !strings.Contains(glCalls[1], `"state_event":"close"`) {
+		t.Fatalf("expected GitLab MR note + PUT merge_requests/55 state_event=close, got status=%d calls=%v", rGLClose.StatusCode, glCalls)
+	}
+	if err := svc.OpenIssue(ctx, delivery.Issue{
+		IssueID: "ISS-SLACK-NO-CLOSE", Title: "슬랙 알림 항목", Kind: "bug",
+		Severity: delivery.SeverityLow, Status: delivery.IssueOpen, Zone: zone.Open,
+		ExternalRef: "slack:ops#1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rSlackClose := doJSON("/api/issues/ISS-SLACK-NO-CLOSE/close", `{"resolution":"not_needed","push_external":true,"connector":"slack-open"}`)
+	rSlackClose.Body.Close()
+	if rSlackClose.StatusCode != http.StatusUnprocessableEntity || slackCalls != 0 {
+		t.Fatalf("expected 422 before posting to Slack when connector cannot close issues, got status=%d slackCalls=%d", rSlackClose.StatusCode, slackCalls)
+	}
+
+	// 4. P2 #4: `BundleIssuesIntoNewCase` resumes cleanly if retried after partial failure!
+	for _, id := range []string{"ISS-RETRY-1", "ISS-RETRY-2"} {
+		if err := svc.OpenIssue(ctx, delivery.Issue{
+			IssueID: id, Title: id, Kind: "bug", Severity: delivery.SeverityMedium, Status: delivery.IssueOpen, Zone: zone.Secure,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Simulate partial state where CASE-RETRY-B1 was opened and ISS-RETRY-1 bound, while ISS-RETRY-2 was not yet bound:
+	if _, err := svc.OpenCase(ctx, "CASE-RETRY-B1", "묶음 재시도 검증", zone.Secure, 45, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AssignIssuesToCase(ctx, []string{"ISS-RETRY-1"}, "CASE-RETRY-B1"); err != nil {
+		t.Fatal(err)
+	}
+	rBundleRetry := doJSON("/api/issues/triage", `{"mode":"bundle_new_case","issue_ids":["ISS-RETRY-1","ISS-RETRY-2"],"case_id":"CASE-RETRY-B1","goal":"묶음 재시도 검증","zone":"secure"}`)
+	rBundleRetry.Body.Close()
+	if rBundleRetry.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 Created resuming incomplete bundle on matching case, got %d", rBundleRetry.StatusCode)
+	}
+	afterRetryIss, _ := svc.ListIssues(ctx, zone.Secure)
+	if afterRetryIss["ISS-RETRY-2"].ActiveCaseID != "CASE-RETRY-B1" {
+		t.Fatalf("expected ISS-RETRY-2 to be bound after bundle retry, got %+v", afterRetryIss["ISS-RETRY-2"])
+	}
+	// Once all issues are bound, duplicate bundle call returns 409 Conflict!
+	rBundleDup := doJSON("/api/issues/triage", `{"mode":"bundle_new_case","issue_ids":["ISS-RETRY-1","ISS-RETRY-2"],"case_id":"CASE-RETRY-B1","goal":"묶음 재시도 검증","zone":"secure"}`)
+	rBundleDup.Body.Close()
+	if rBundleDup.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict on already-completed duplicate bundle call, got %d", rBundleDup.StatusCode)
+	}
+
+	// 5. P2 #5: `PlanRelease` retries missing Hub deliverable publish if initial Hub write failed after ledger append!
+	flakyArt := &failOnceArtifactStore{ArtifactStore: st, failNext: true}
+	flakyStore := struct {
+		port.LedgerStore
+		port.ArtifactStore
+	}{LedgerStore: st, ArtifactStore: flakyArt}
+	svcFlaky := app.NewService(flakyStore, declass.New())
+	relPlan := delivery.Release{
+		ReleaseID:   "REL-RETRY-HUB",
+		Version:     "v3.0.0",
+		Title:       "문서 재시도 검증",
+		Zone:        zone.Secure,
+		FreezeDate:  "2026-12-10",
+		ReleaseDate: "2026-12-12",
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "m1", Title: "회귀", OwnerSeat: "qa", PlannedDate: "2026-12-11", Status: delivery.MilestonePending},
+		},
+		Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, Strategy: delivery.StrategyCanary, RollbackRef: "v2.9.0"},
+	}
+	if _, err := svcFlaky.PlanRelease(ctx, relPlan); err == nil {
+		t.Fatal("expected first PlanRelease to fail on simulated Hub publish error")
+	}
+	uri, err := svcFlaky.PlanRelease(ctx, relPlan)
+	if err != nil || uri != "releases/REL-RETRY-HUB@v1" {
+		t.Fatalf("expected retry of PlanRelease to publish missing Hub deliverable, got uri=%q err=%v", uri, err)
+	}
+	if _, err := svcFlaky.PlanRelease(ctx, relPlan); !errors.Is(err, app.ErrReleaseAlreadyExists) {
+		t.Fatalf("expected subsequent PlanRelease after Hub deliverable exists to return ErrReleaseAlreadyExists, got %v", err)
 	}
 }

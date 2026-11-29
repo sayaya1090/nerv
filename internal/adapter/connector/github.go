@@ -54,6 +54,10 @@ func (g *GitHubConnector) Zone() zone.Zone             { return g.prof.Zone }
 func (g *GitHubConnector) EndpointOrigin() string      { return RedactedOrigin(g.prof.APIBaseURL) }
 func (g *GitHubConnector) AllowsPublicPush() bool      { return g.prof.AllowOutboundPush }
 func (g *GitHubConnector) RequiredWorkflows() []string { return slices.Clone(g.prof.RequiredWorkflows) }
+func (g *GitHubConnector) SupportsIssueClose(targetRef string) bool {
+	_, err := g.parseRepoIssueNumber(targetRef)
+	return err == nil
+}
 
 type ghLabel struct {
 	Name string `json:"name"`
@@ -219,7 +223,13 @@ func (g *GitHubConnector) PushGovernanceStatus(ctx context.Context, status port.
 			"state":        "closed",
 			"state_reason": stateReason,
 		}); err != nil {
-			return err
+			// GitHub Pull Requests bridged under /issues/{num} reject state_reason with HTTP 422; retry plain state=closed.
+			if strings.Contains(err.Error(), "HTTP 422") {
+				err = g.doMethod(ctx, http.MethodPatch, issueURL, map[string]string{"state": "closed"})
+			}
+			if err != nil {
+				return err
+			}
 		}
 	}
 	if sha := strings.TrimSpace(status.MergeCommitSHA); sha != "" && commitSHARe.MatchString(sha) {

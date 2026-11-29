@@ -89,29 +89,33 @@ type RuntimeConfigBundle struct {
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
-	store             port.LedgerStore
-	stateRoot         string
-	cfgMu             sync.RWMutex
-	deploymentTier    string
-	declass           port.Declassifier
-	cells             port.CellProvider
-	runners           port.RunnerExecutor
-	artifacts         port.ArtifactStore
-	dossiers          port.DossierStore
-	delegates         map[string]port.DelegateAdapter
-	connectors        map[string]port.ExternalConnector
-	vaults            map[string]VaultConfig
-	endpoints         []zone.EndpointProfile
-	scheduler         *Scheduler
-	runnerAllow       map[string]bool
-	releaseMu         sync.Mutex
-	inquiryMu         sync.Mutex
-	inflightInquiries map[string]int
-	memSeatInquiries  map[string][]SeatInquiry
-	evidenceMu        sync.Mutex
-	memEvidenceTokens map[string]storedEvidenceToken
-	memWebhookNonces  map[string]webhookReplayEntry
-	persistedTier     string
+	store               port.LedgerStore
+	stateRoot           string
+	cfgMu               sync.RWMutex
+	deploymentTier      string
+	declass             port.Declassifier
+	cells               port.CellProvider
+	runners             port.RunnerExecutor
+	artifacts           port.ArtifactStore
+	dossiers            port.DossierStore
+	delegates           map[string]port.DelegateAdapter
+	connectors          map[string]port.ExternalConnector
+	vaults              map[string]VaultConfig
+	endpoints           []zone.EndpointProfile
+	scheduler           *Scheduler
+	runnerAllow         map[string]bool
+	releaseMu           sync.Mutex
+	inquiryMu           sync.Mutex
+	inflightInquiries   map[string]int
+	memSeatInquiries    map[string][]SeatInquiry
+	memCaseSteering     map[string][]CaseSteeringEntry
+	memSecureIssueCases map[string]string
+	activeRunsMu        sync.Mutex
+	activeRuns          map[string]activeRunEntry
+	evidenceMu          sync.Mutex
+	memEvidenceTokens   map[string]storedEvidenceToken
+	memWebhookNonces    map[string]webhookReplayEntry
+	persistedTier       string
 }
 
 var (
@@ -122,13 +126,16 @@ var (
 // NewService constructs the core NERV application coordinator.
 func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 	svc := &Service{
-		store:             store,
-		declass:           declass,
-		runnerAllow:       DefaultRunnerAllowlist(),
-		inflightInquiries: make(map[string]int),
-		memSeatInquiries:  make(map[string][]SeatInquiry),
-		memEvidenceTokens: make(map[string]storedEvidenceToken),
-		memWebhookNonces:  make(map[string]webhookReplayEntry),
+		store:               store,
+		declass:             declass,
+		runnerAllow:         DefaultRunnerAllowlist(),
+		inflightInquiries:   make(map[string]int),
+		memSeatInquiries:    make(map[string][]SeatInquiry),
+		memCaseSteering:     make(map[string][]CaseSteeringEntry),
+		memSecureIssueCases: make(map[string]string),
+		activeRuns:          make(map[string]activeRunEntry),
+		memEvidenceTokens:   make(map[string]storedEvidenceToken),
+		memWebhookNonces:    make(map[string]webhookReplayEntry),
 	}
 	if rp, ok := store.(interface{ Root() string }); ok {
 		svc.stateRoot = rp.Root()

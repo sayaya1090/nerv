@@ -52,6 +52,16 @@ func (ic *IncidentConnector) Provider() string       { return ic.prof.Provider }
 func (ic *IncidentConnector) Zone() zone.Zone        { return ic.prof.Zone }
 func (ic *IncidentConnector) EndpointOrigin() string { return RedactedOrigin(ic.prof.APIBaseURL) }
 func (ic *IncidentConnector) AllowsPublicPush() bool { return ic.prof.AllowOutboundPush }
+func (ic *IncidentConnector) SupportsIssueClose(targetRef string) bool {
+	if ic.prof.Provider != "sentry" {
+		return false
+	}
+	s := strings.TrimPrefix(strings.TrimSpace(targetRef), "sentry:")
+	if idx := strings.LastIndex(s, "#"); idx >= 0 {
+		s = s[idx+1:]
+	}
+	return s != "" && safeSentryIssueIDRe.MatchString(s)
+}
 func (ic *IncidentConnector) Target() string {
 	if strings.TrimSpace(ic.prof.Project) != "" {
 		return ic.prof.Project

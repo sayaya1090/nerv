@@ -24,5 +24,7 @@
   "agents.s023": "Run now",
   "agents.s024": "External issue & PR sync",
   "agents.s025": "Idle seat Dream consolidation",
-  "agents.s026": "Stale artifact triage"
+  "agents.s026": "Stale artifact triage",
+  "agents.s027": "Steer case",
+  "agents.s028": "Interrupt"
 }

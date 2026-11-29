@@ -87,7 +87,8 @@ func (s *Service) ListFeedback(ctx context.Context, readerZone zone.Zone) ([]del
 	return out, nil
 }
 
-// OpenIssue creates a tracked Issue in the target Zone's global ledger, preventing open->secure ID collisions.
+// OpenIssue creates a tracked Issue in the target Zone's global ledger, preventing open->secure ID collisions
+// and keeping cross-zone `open` Issue -> `secure` Case bindings strictly out of `ledger/open/global.jsonl`.
 func (s *Service) OpenIssue(ctx context.Context, iss delivery.Issue) error {
 	if iss.Status == "" {
 		iss.Status = delivery.IssueOpen
@@ -106,45 +107,115 @@ func (s *Service) OpenIssue(ctx context.Context, iss delivery.Issue) error {
 	if prev, exists := existing[iss.IssueID]; exists && prev.Zone != iss.Zone {
 		return fmt.Errorf("%w: issue %s exists in zone %s", ErrCrossZoneIDCollision, iss.IssueID, prev.Zone)
 	}
-	b, err := json.Marshal(iss)
+	toPersist, secCaseBind, err := s.prepareIssueForZonePersistence(ctx, iss)
 	if err != nil {
 		return err
 	}
-	_, err = s.store.AppendGlobal(ctx, iss.Zone, ledger.Event{
+	b, err := json.Marshal(toPersist)
+	if err != nil {
+		return err
+	}
+	if _, err := s.store.AppendGlobal(ctx, toPersist.Zone, ledger.Event{
 		Type:  ledger.IssueOpened,
-		Zone:  iss.Zone,
+		Zone:  toPersist.Zone,
 		Actor: ledger.Actor{Kind: "manager", ID: "local"},
 		Data:  b,
-	})
-	return err
+	}); err != nil {
+		return err
+	}
+	if secCaseBind != "" {
+		return s.saveSecureCrossZoneIssueBinding(iss.IssueID, secCaseBind)
+	}
+	return nil
 }
 
-// UpdateIssue updates an existing Issue without crossing Zones.
+// UpdateIssue updates an existing Issue without crossing Zones or leaking `secure` Case IDs into `open` ledgers.
 func (s *Service) UpdateIssue(ctx context.Context, iss delivery.Issue) error {
-	if err := delivery.ValidateIssue(iss); err != nil {
-		return err
+	return s.UpdateIssuesBatch(ctx, []delivery.Issue{iss})
+}
+
+// UpdateIssuesBatch validates and persists one or more Issues atomically per Zone in a single AppendGlobal call,
+// storing any `open` Issue -> `secure` Case bindings exclusively in `secure` storage.
+func (s *Service) UpdateIssuesBatch(ctx context.Context, batch []delivery.Issue) error {
+	if len(batch) == 0 {
+		return nil
 	}
 	existing, err := s.ListIssues(ctx, zone.Secure)
 	if err != nil {
 		return err
 	}
-	if prev, exists := existing[iss.IssueID]; exists && prev.Zone != iss.Zone {
-		return fmt.Errorf("%w: issue %s belongs to zone %s", ErrCrossZoneIDCollision, iss.IssueID, prev.Zone)
+	evsByZone := make(map[zone.Zone][]ledger.Event)
+	secBindings := make(map[string]string)
+	for _, iss := range batch {
+		if err := delivery.ValidateIssue(iss); err != nil {
+			return err
+		}
+		if prev, exists := existing[iss.IssueID]; exists && prev.Zone != iss.Zone {
+			return fmt.Errorf("%w: issue %s belongs to zone %s", ErrCrossZoneIDCollision, iss.IssueID, prev.Zone)
+		}
+		toPersist, secCaseBind, pErr := s.prepareIssueForZonePersistence(ctx, iss)
+		if pErr != nil {
+			return pErr
+		}
+		b, mErr := json.Marshal(toPersist)
+		if mErr != nil {
+			return mErr
+		}
+		evsByZone[toPersist.Zone] = append(evsByZone[toPersist.Zone], ledger.Event{
+			Type:  ledger.IssueUpdated,
+			Zone:  toPersist.Zone,
+			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"},
+			Data:  b,
+		})
+		if iss.Zone == zone.Open {
+			secBindings[iss.IssueID] = secCaseBind
+		}
 	}
-	b, err := json.Marshal(iss)
-	if err != nil {
-		return err
+	for _, z := range []zone.Zone{zone.Secure, zone.Open} {
+		if len(evsByZone[z]) == 0 {
+			continue
+		}
+		if _, err := s.store.AppendGlobal(ctx, z, evsByZone[z]...); err != nil {
+			return err
+		}
 	}
-	_, err = s.store.AppendGlobal(ctx, iss.Zone, ledger.Event{
-		Type:  ledger.IssueUpdated,
-		Zone:  iss.Zone,
-		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"},
-		Data:  b,
-	})
-	return err
+	for issID, caseID := range secBindings {
+		if err := s.saveSecureCrossZoneIssueBinding(issID, caseID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// ListIssues reconstructs all tracked Issues visible to readerZone, ensuring open events never overwrite secure entries.
+func (s *Service) prepareIssueForZonePersistence(ctx context.Context, iss delivery.Issue) (delivery.Issue, string, error) {
+	cleanCase := strings.TrimSpace(iss.ActiveCaseID)
+	if iss.Zone != zone.Open || cleanCase == "" {
+		return iss, "", nil
+	}
+	c, err := s.LoadCase(ctx, cleanCase)
+	if err != nil || c == nil {
+		// Legacy or not-yet-visible case: strip non-open-verified ID from open ledger!
+		sanitized := iss
+		sanitized.ActiveCaseID = ""
+		if sanitized.Status == delivery.IssueInCase {
+			sanitized.Status = delivery.IssueTriaged
+		}
+		return sanitized, "", nil
+	}
+	if c.Zone == zone.Open {
+		return iss, "", nil
+	}
+	// Cross-zone binding (`open` Issue -> `secure` Case): NEVER write `secure` Case ID into `ledger/open/global.jsonl`!
+	sanitized := iss
+	sanitized.ActiveCaseID = ""
+	if sanitized.Status == delivery.IssueInCase {
+		sanitized.Status = delivery.IssueTriaged
+	}
+	return sanitized, c.ID, nil
+}
+
+// ListIssues reconstructs all tracked Issues visible to readerZone, ensuring open events never overwrite secure entries
+// and open-zone views NEVER see `secure` Case IDs.
 func (s *Service) ListIssues(ctx context.Context, readerZone zone.Zone) (map[string]delivery.Issue, error) {
 	zones := []zone.Zone{zone.Open}
 	if readerZone == zone.Secure {
@@ -170,7 +241,107 @@ func (s *Service) ListIssues(ctx context.Context, readerZone zone.Zone) (map[str
 			}
 		}
 	}
+	if readerZone == zone.Open {
+		openCases := s.openZoneCaseIDSet(ctx)
+		for id, iss := range issues {
+			if iss.ActiveCaseID != "" && !openCases[iss.ActiveCaseID] {
+				iss.ActiveCaseID = ""
+				if iss.Status == delivery.IssueInCase {
+					iss.Status = delivery.IssueTriaged
+				}
+				issues[id] = iss
+			}
+		}
+		return issues, nil
+	}
+	secBindings := s.readSecureCrossZoneIssueBindings()
+	for id, caseID := range secBindings {
+		if caseID == "" {
+			continue
+		}
+		if iss, ok := issues[id]; ok && iss.Zone == zone.Open && iss.ActiveCaseID == "" {
+			iss.ActiveCaseID = caseID
+			if iss.Status == delivery.IssueOpen || iss.Status == delivery.IssueTriaged {
+				iss.Status = delivery.IssueInCase
+			}
+			issues[id] = iss
+		}
+	}
 	return issues, nil
+}
+
+func (s *Service) openZoneCaseIDSet(ctx context.Context) map[string]bool {
+	out := make(map[string]bool)
+	ids, err := s.store.ListCases(ctx)
+	if err != nil {
+		return out
+	}
+	for _, cid := range ids {
+		if c, lErr := s.LoadCase(ctx, cid); lErr == nil && c != nil && c.Zone == zone.Open {
+			out[c.ID] = true
+		}
+	}
+	return out
+}
+
+func (s *Service) saveSecureCrossZoneIssueBinding(issueID, secureCaseID string) error {
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+
+	cleanIss := strings.TrimSpace(issueID)
+	cleanCase := strings.TrimSpace(secureCaseID)
+	if cleanIss == "" {
+		return nil
+	}
+	if s.stateRoot == "" {
+		if cleanCase == "" {
+			delete(s.memSecureIssueCases, cleanIss)
+		} else {
+			s.memSecureIssueCases[cleanIss] = cleanCase
+		}
+		return nil
+	}
+	dir := filepath.Join(s.stateRoot, "ledger", "secure")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	target := filepath.Join(dir, "cross-zone-issue-cases.json")
+	cur := make(map[string]string)
+	if raw, rErr := os.ReadFile(target); rErr == nil && len(strings.TrimSpace(string(raw))) > 0 {
+		_ = json.Unmarshal(raw, &cur)
+	}
+	if cleanCase == "" {
+		delete(cur, cleanIss)
+	} else {
+		cur[cleanIss] = cleanCase
+	}
+	b, err := json.Marshal(cur)
+	if err != nil {
+		return err
+	}
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, target)
+}
+
+func (s *Service) readSecureCrossZoneIssueBindings() map[string]string {
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+
+	out := make(map[string]string)
+	if s.stateRoot == "" {
+		for k, v := range s.memSecureIssueCases {
+			out[k] = v
+		}
+		return out
+	}
+	target := filepath.Join(s.stateRoot, "ledger", "secure", "cross-zone-issue-cases.json")
+	if raw, err := os.ReadFile(target); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+		_ = json.Unmarshal(raw, &out)
+	}
+	return out
 }
 
 // PlanRelease records a new Release plan & test schedule atomically via CAS and publishes its initial Markdown deliverable to Artifact Hub.
@@ -196,6 +367,14 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 		if prev, exists := snap.releases[rel.ReleaseID]; exists {
 			if prev.Zone != rel.Zone {
 				return "", fmt.Errorf("%w: release %s exists in zone %s", ErrCrossZoneIDCollision, rel.ReleaseID, prev.Zone)
+			}
+			// If a prior PlanRelease wrote ReleasePlanned to the ledger and failed while publishing the initial
+			// Hub deliverable, allow retrying the missing deliverable publish while preserving `prev` untouched!
+			if s.artifacts != nil && prev.State == delivery.ReleasePlanning && prev.Version == rel.Version && prev.Title == rel.Title {
+				uri := "releases/" + prev.ReleaseID
+				if _, found, lErr := s.artifacts.Lookup(ctx, prev.Zone, uri); lErr == nil && !found {
+					return s.publishReleaseDeliverable(ctx, prev)
+				}
 			}
 			return "", fmt.Errorf("%w: %s (state=%s)", ErrReleaseAlreadyExists, rel.ReleaseID, prev.State)
 		}
@@ -919,10 +1098,14 @@ func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consisten
 	if err != nil {
 		return snap, err
 	}
+	openCaseIDs := make(map[string]bool)
 	for _, cid := range ids {
 		c, err := s.LoadCase(ctx, cid)
 		if err != nil {
 			return snap, err
+		}
+		if c.Zone == zone.Open {
+			openCaseIDs[c.ID] = true
 		}
 		for decID, d := range c.Decisions {
 			if d.Resolved && d.SelectedOption != "" {
@@ -955,7 +1138,14 @@ func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consisten
 					return snap, err
 				}
 				if z == zone.Open {
-					snap.openIssue[iss.IssueID] = iss
+					openCopy := iss
+					if openCopy.ActiveCaseID != "" && !openCaseIDs[openCopy.ActiveCaseID] {
+						openCopy.ActiveCaseID = ""
+						if openCopy.Status == delivery.IssueInCase {
+							openCopy.Status = delivery.IssueTriaged
+						}
+					}
+					snap.openIssue[openCopy.IssueID] = openCopy
 				}
 				if prev, exists := snap.allIssues[iss.IssueID]; exists && prev.Zone == zone.Secure && z == zone.Open {
 					continue
@@ -1012,6 +1202,18 @@ func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consisten
 					}
 				}
 			}
+		}
+	}
+	for id, caseID := range s.readSecureCrossZoneIssueBindings() {
+		if caseID == "" {
+			continue
+		}
+		if iss, ok := snap.allIssues[id]; ok && iss.Zone == zone.Open && iss.ActiveCaseID == "" {
+			iss.ActiveCaseID = caseID
+			if iss.Status == delivery.IssueOpen || iss.Status == delivery.IssueTriaged {
+				iss.Status = delivery.IssueInCase
+			}
+			snap.allIssues[id] = iss
 		}
 	}
 	return snap, nil

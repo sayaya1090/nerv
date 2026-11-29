@@ -24,5 +24,7 @@
   "agents.s023": "즉시 실행",
   "agents.s024": "외부 이슈 및 PR 자동 동기화",
   "agents.s025": "유휴 좌석 기억 공고화 (Dream)",
-  "agents.s026": "갱신 필요 산출물(Stale) 점검"
+  "agents.s026": "갱신 필요 산출물(Stale) 점검",
+  "agents.s027": "방향 개입",
+  "agents.s028": "즉시 중단"
 }

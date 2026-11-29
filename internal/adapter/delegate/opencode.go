@@ -17,14 +17,25 @@ import (
 )
 
 // BuildOpenCodeInlineConfig constructs an in-memory OPENCODE_CONFIG_CONTENT JSON document routing
-// OpenCode requests through NERV's authorized endpoint/proxy URL without touching Workdir on disk.
-func BuildOpenCodeInlineConfig(effectiveEndpointURL, proxyToken string, argv []string) (string, []string) {
+// OpenCode requests through NERV's authorized endpoint/proxy URL without touching Workdir on disk:
+//   - When proxyToken != "" (authenticated egress reverse proxy), authenticates to the local proxy via proxyToken.
+//   - When proxyToken == "" (direct open endpoint or open allowlist proxy), references `{env:<authEnvName>}` when
+//     configured so authenticated open model servers receive the operator's declared API key, falling back to
+//     `nerv-local` only for unauthenticated local endpoints.
+func BuildOpenCodeInlineConfig(effectiveEndpointURL, proxyToken, authEnvName string, argv []string) (string, []string) {
 	baseURL := strings.TrimSpace(effectiveEndpointURL)
-	if baseURL == "" {
+	cleanProxyTok := strings.TrimSpace(proxyToken)
+	cleanAuthEnv := strings.TrimSpace(authEnvName)
+	if baseURL == "" && cleanProxyTok == "" && cleanAuthEnv == "" {
 		return "", argv
 	}
-	apiKey := strings.TrimSpace(proxyToken)
-	if apiKey == "" {
+	var apiKey string
+	switch {
+	case cleanProxyTok != "":
+		apiKey = cleanProxyTok
+	case cleanAuthEnv != "":
+		apiKey = "{env:" + cleanAuthEnv + "}"
+	default:
 		apiKey = "nerv-local"
 	}
 
@@ -36,6 +47,30 @@ func BuildOpenCodeInlineConfig(effectiveEndpointURL, proxyToken string, argv []s
 			modelIdx = i + 1
 			break
 		}
+	}
+
+	if baseURL == "" {
+		// Default upstream provider URL with an explicit open-zone auth_env: bind apiKey onto the provider
+		// without overriding baseURL so native provider routing (or HTTPS_PROXY) works seamlessly.
+		provName, _, hasSlash := strings.Cut(rawModel, "/")
+		if !hasSlash || strings.TrimSpace(provName) == "" {
+			return "", argv
+		}
+		doc := map[string]any{
+			"$schema": "https://opencode.ai/config.json",
+			"provider": map[string]any{
+				strings.TrimSpace(provName): map[string]any{
+					"options": map[string]any{
+						"apiKey": apiKey,
+					},
+				},
+			},
+		}
+		b, err := json.Marshal(doc)
+		if err != nil {
+			return "", argv
+		}
+		return string(b), argv
 	}
 
 	provName := "nerv"

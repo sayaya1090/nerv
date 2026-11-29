@@ -143,6 +143,19 @@ async function run() {
     await manager.locator('details[data-close-issue="ISS-60"] .submit-close-issue').click();
     await manager.getByText('이슈(ISS-60)에 종결 댓글을 남기고 외부 트래커까지 닫았습니다.').first().waitFor();
     await manager.locator('[data-issue-row="ISS-60"] .issue-resolution-note').waitFor();
+    await manager.waitForTimeout(350);
+
+    // Pre-decision mid-flight steering & interrupt from Case Board card -> Steering Cockpit:
+    await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"] .case-steer-shortcut-btn').click();
+    await manager.locator('#case-steering-cockpit[open]').waitFor();
+    await manager.locator('.steering-presets md-suggestion-chip').nth(1).click();
+    await manager.locator('#steer-pin-dossier').check();
+    await manager.locator('#submit-steer-interrupt-steer').click();
+    await manager.getByText('진행 작업을 중단하고 새 스티어링 지시를 적용했습니다 (CASE-BUNDLE-58).').first().waitFor();
+    await manager.locator('#case-steering-thread').getByText('중단 후 재설정', {exact: true}).waitFor();
+    await manager.locator('#case-steering-thread').getByText('보관함 고정됨', {exact: true}).waitFor();
+    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"]').getByText('교정 지시 1건 적용 중').waitFor();
 
     // End-to-end Case lifecycle from Web UI (Create -> Investigate -> Submit Pact -> Inbox Approve -> Ratify -> Run):
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
@@ -203,6 +216,8 @@ async function run() {
     await manager.locator(`#railNav .dest[href="${base}/agents"]`).click();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
     await manager.locator('.scheduler-panel').waitFor();
+    await manager.locator('[data-agent-delegate="codex"] .agent-interrupt-btn').click();
+    await manager.getByText('진행 작업을 즉시 중단하고 조율 대기 상태로 전환했습니다 (CASE-09).').first().waitFor();
     await manager.getByText('즉시 실행', {exact: true}).first().click();
     await manager.getByText('즉시 동기화 완료', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.agent-board .lane').count(), 4);

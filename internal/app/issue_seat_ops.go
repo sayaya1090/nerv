@@ -21,11 +21,17 @@ import (
 )
 
 var (
-	ErrCaseAlreadyExists      = errors.New("case already exists")
-	ErrIssueNotFound          = errors.New("issue not found")
-	ErrIssueAlreadyFinalized  = errors.New("cannot reassign or close an already released or wontfix issue")
-	ErrOutboundCommentBlocked = errors.New("outbound issue comment blocked by declassification secret scanner")
+	ErrCaseAlreadyExists         = errors.New("case already exists")
+	ErrIssueNotFound             = errors.New("issue not found")
+	ErrIssueAlreadyFinalized     = errors.New("cannot reassign or close an already released or wontfix issue")
+	ErrIssueVerificationRequired = errors.New("cannot close issue as completed until its linked case is verified/closed or external PR verification is recorded")
+	ErrOutboundCommentBlocked    = errors.New("outbound issue comment blocked by declassification secret scanner")
+	ErrConnectorCannotCloseIssue = errors.New("connector does not support closing external target")
 )
+
+type externalIssueCloser interface {
+	SupportsIssueClose(targetRef string) bool
+}
 
 var validSessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
@@ -128,10 +134,8 @@ func (s *Service) AssignIssuesToCase(ctx context.Context, issueIDs []string, cas
 		toUpdate = append(toUpdate, updated)
 	}
 
-	for i := range toUpdate {
-		if err := s.UpdateIssue(ctx, toUpdate[i]); err != nil {
-			return nil, err
-		}
+	if err := s.UpdateIssuesBatch(ctx, toUpdate); err != nil {
+		return nil, err
 	}
 	return toUpdate, nil
 }
@@ -171,15 +175,21 @@ func (s *Service) BundleIssuesIntoNewCase(
 	if maxCostUSD <= 0 {
 		maxCostUSD = 2.0
 	}
+	var existingCase *caseflow.Case
 	if evs, rErr := s.store.ReadCase(ctx, cleanCaseID, 0); rErr == nil && len(evs) > 0 {
-		return nil, nil, fmt.Errorf("%w: %s", ErrCaseAlreadyExists, cleanCaseID)
+		loaded, lErr := s.LoadCase(ctx, cleanCaseID)
+		if lErr != nil || loaded == nil || loaded.Zone != targetZone || loaded.Goal != cleanGoal || loaded.Aborted || loaded.State == caseflow.Closed {
+			return nil, nil, fmt.Errorf("%w: %s", ErrCaseAlreadyExists, cleanCaseID)
+		}
+		existingCase = loaded
 	}
 
 	allIssues, err := s.ListIssues(ctx, zone.Secure)
 	if err != nil {
 		return nil, nil, err
 	}
-	toUpdate := make([]delivery.Issue, 0, len(cleanIDs))
+	allOut := make([]delivery.Issue, 0, len(cleanIDs))
+	pendingUpdates := make([]delivery.Issue, 0, len(cleanIDs))
 	var primaryExtRef string
 	for _, id := range cleanIDs {
 		iss, exists := allIssues[id]
@@ -201,19 +211,26 @@ func (s *Service) BundleIssuesIntoNewCase(
 		if updated.Status == delivery.IssueOpen || updated.Status == delivery.IssueTriaged {
 			updated.Status = delivery.IssueInCase
 		}
-		toUpdate = append(toUpdate, updated)
-	}
-
-	c, err := s.OpenCaseWithExternalRef(ctx, cleanCaseID, cleanGoal, primaryExtRef, targetZone, maxMinutes, maxCostUSD)
-	if err != nil {
-		return nil, nil, err
-	}
-	for i := range toUpdate {
-		if err := s.UpdateIssue(ctx, toUpdate[i]); err != nil {
-			return c, nil, err
+		allOut = append(allOut, updated)
+		if iss.ActiveCaseID != cleanCaseID || iss.Status != updated.Status {
+			pendingUpdates = append(pendingUpdates, updated)
 		}
 	}
-	return c, toUpdate, nil
+
+	c := existingCase
+	if c == nil {
+		c, err = s.OpenCaseWithExternalRef(ctx, cleanCaseID, cleanGoal, primaryExtRef, targetZone, maxMinutes, maxCostUSD)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else if len(pendingUpdates) == 0 {
+		// Case already exists AND all requested issues were already bound on a completed prior call:
+		return nil, nil, fmt.Errorf("%w: %s", ErrCaseAlreadyExists, cleanCaseID)
+	}
+	if err := s.UpdateIssuesBatch(ctx, pendingUpdates); err != nil {
+		return c, nil, err
+	}
+	return c, allOut, nil
 }
 
 func normalizeIssueResolution(raw string) (kind string, targetStatus delivery.IssueStatus, err error) {
@@ -287,6 +304,12 @@ func (s *Service) CloseIssueWithAgentComment(ctx context.Context, req CloseIssue
 			linkedCase = c
 		}
 	}
+	if nextStatus == delivery.IssueVerified {
+		caseVerified := linkedCase != nil && !linkedCase.Aborted && (linkedCase.State == caseflow.Verified || linkedCase.State == caseflow.Closed)
+		if !caseVerified && !iss.ExternallyVerified {
+			return CloseIssueResult{}, fmt.Errorf("%w: issue %s (active_case=%q)", ErrIssueVerificationRequired, iss.IssueID, iss.ActiveCaseID)
+		}
+	}
 
 	comment := strings.TrimSpace(req.Comment)
 	commentSource := "operator"
@@ -317,6 +340,11 @@ func (s *Service) CloseIssueWithAgentComment(ctx context.Context, req CloseIssue
 		}
 		if targetRef == "" {
 			return CloseIssueResult{}, fmt.Errorf("issue %q has no external_ref to close on external tracker", iss.IssueID)
+		}
+		closer, canClose := conn.(externalIssueCloser)
+		if !canClose || !closer.SupportsIssueClose(targetRef) {
+			return CloseIssueResult{}, fmt.Errorf("%w: connector %q (%s) cannot close target %q",
+				ErrConnectorCannotCloseIssue, conn.Name(), conn.Provider(), targetRef)
 		}
 		// Mandatory outbound secret/path/host scan before posting any comment to an external tracker!
 		if s.declass != nil {
@@ -361,9 +389,6 @@ func (s *Service) CloseIssueWithAgentComment(ctx context.Context, req CloseIssue
 		updated.ClosedBySeat = chosenSeat.SeatID
 	} else {
 		updated.ClosedBySeat = "manager"
-	}
-	if nextStatus == delivery.IssueVerified && (linkedCase == nil || (linkedCase.State != caseflow.Verified && linkedCase.State != caseflow.Closed)) {
-		updated.ExternallyVerified = true
 	}
 	if err := s.UpdateIssue(ctx, updated); err != nil {
 		return CloseIssueResult{}, err

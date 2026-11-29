@@ -238,6 +238,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/cases/{caseID}/pact/submit", s.handleSubmitCasePact)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/pact/ratify", s.handleRatifyCasePact)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/run", s.handleRunCase)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/steer", s.handleSteerCase)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/docs", s.handleAttachCaseDoc)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/retro", s.handleExportCaseRetro)
 	s.mux.HandleFunc("POST /api/issues/triage", s.handleTriageIssues)
@@ -533,8 +534,15 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		ExternalLinks    []delivery.ExternalLink        `json:"external_links,omitempty"`
 		DocRefs          []delivery.DocReference        `json:"doc_refs,omitempty"`
 		PublishedDocs    []delivery.PublishedDocReceipt `json:"published_docs,omitempty"`
+		SteeringNotes    []app.CaseSteeringEntry        `json:"steering_notes,omitempty"`
+		ActiveRuns       []app.ActiveRunInfo            `json:"active_runs,omitempty"`
 		CanExportRetro   bool                           `json:"can_export_retro,omitempty"`
 		CanPublishWiki   bool                           `json:"can_publish_wiki,omitempty"`
+	}
+	activeRunsAll := s.svc.ListActiveRuns(z)
+	activeRunsByCase := make(map[string][]app.ActiveRunInfo)
+	for _, ar := range activeRunsAll {
+		activeRunsByCase[ar.CaseID] = append(activeRunsByCase[ar.CaseID], ar)
 	}
 	zoneIssues, _ := s.svc.ListIssues(r.Context(), z)
 	origins := s.svc.ConnectorProviderOrigins(z)
@@ -761,6 +769,10 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		var steeringNotes []app.CaseSteeringEntry
+		if z == zone.Secure {
+			steeringNotes, _ = s.svc.ListCaseSteering(r.Context(), cCopy.ID, z)
+		}
 		cases = append(cases, caseView{
 			Case:             &cCopy,
 			PactID:           latestPactID,
@@ -773,6 +785,8 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			ExternalLinks:    caseLinks,
 			DocRefs:          docRefs,
 			PublishedDocs:    pubDocs,
+			SteeringNotes:    steeringNotes,
+			ActiveRuns:       activeRunsByCase[cCopy.ID],
 			CanExportRetro:   canRetro,
 			CanPublishWiki:   canWiki,
 		})
@@ -1756,7 +1770,9 @@ func (s *Server) handleInvestigateCase(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		status := http.StatusBadRequest
-		if errors.Is(err, app.ErrEngineNotConfigured) {
+		if errors.Is(err, app.ErrManagerInterrupted) {
+			status = http.StatusConflict
+		} else if errors.Is(err, app.ErrEngineNotConfigured) {
 			status = http.StatusServiceUnavailable
 		} else if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {
 			status = http.StatusForbidden
@@ -1886,7 +1902,9 @@ func (s *Server) handleRunCase(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		status := http.StatusBadRequest
-		if errors.Is(err, app.ErrEngineNotConfigured) {
+		if errors.Is(err, app.ErrManagerInterrupted) {
+			status = http.StatusConflict
+		} else if errors.Is(err, app.ErrEngineNotConfigured) {
 			status = http.StatusServiceUnavailable
 		}
 		writeJSONError(w, status, err.Error())
@@ -1895,6 +1913,50 @@ func (s *Server) handleRunCase(w http.ResponseWriter, r *http.Request) {
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
 	writeNoStoreJSON(w, http.StatusOK, sum)
+}
+
+func (s *Server) handleSteerCase(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		SeatID       string `json:"seat_id,omitempty"`
+		SessionID    string `json:"session_id,omitempty"`
+		Action       string `json:"action"` // "nudge" | "interrupt" | "interrupt_and_steer"
+		Directive    string `json:"directive,omitempty"`
+		PinToDossier bool   `json:"pin_to_dossier,omitempty"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	res, err := s.svc.SteerCase(r.Context(), app.SteerCaseRequest{
+		CaseID:       caseID,
+		SeatID:       req.SeatID,
+		SessionID:    req.SessionID,
+		Action:       req.Action,
+		Directive:    req.Directive,
+		PinToDossier: req.PinToDossier,
+	})
+	if err != nil {
+		status := http.StatusBadRequest
+		switch {
+		case errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied):
+			status = http.StatusForbidden
+		case errors.Is(err, app.ErrCaseFinalized):
+			status = http.StatusConflict
+		case strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "not provisioned"):
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if res.Entry.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleRequestDeclassify(w http.ResponseWriter, r *http.Request) {
@@ -2040,14 +2102,14 @@ func (s *Server) handleCloseIssue(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
-		case errors.Is(err, app.ErrOutboundCommentBlocked):
+		case errors.Is(err, app.ErrOutboundCommentBlocked) || errors.Is(err, app.ErrConnectorCannotCloseIssue):
 			status = http.StatusUnprocessableEntity
 		case errors.Is(err, app.ErrTierForbidsOpenZone) ||
 			errors.Is(err, app.ErrTierForbidsExternalConnect) ||
 			errors.Is(err, app.ErrSecurePublicPushBlocked) ||
 			errors.Is(err, zone.ErrZoneWriteDownDenied):
 			status = http.StatusForbidden
-		case errors.Is(err, app.ErrIssueAlreadyFinalized):
+		case errors.Is(err, app.ErrIssueAlreadyFinalized) || errors.Is(err, app.ErrIssueVerificationRequired):
 			status = http.StatusConflict
 		case errors.Is(err, app.ErrIssueNotFound) || strings.Contains(err.Error(), "not provisioned"):
 			status = http.StatusNotFound
@@ -2517,6 +2579,7 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":         z,
 		"agents":       fleet,
+		"active_runs":  s.svc.ListActiveRuns(z),
 		"squad_matrix": matrix,
 		"scheduler":    s.svc.SchedulerStatus(z),
 	})
