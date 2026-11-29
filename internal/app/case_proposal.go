@@ -1,0 +1,536 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+// ProposeCaseForIssues creates a Triage-state Case Proposal (`KindCasePropose`) in the Manager Decision Inbox
+// for one or more unlinked Issues so the operator can confirm Case creation with a single click (`admit_case`),
+// merge into an active Case (`merge_case:<ID>`), or close as not needed (`close_wontfix`).
+func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (*caseflow.Case, *caseflow.DecisionItem, error) {
+	cleanIDs, err := normalizeIssueIDList(issueIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	slices.Sort(cleanIDs)
+
+	allIssues, err := s.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		return nil, nil, err
+	}
+	selected := make([]delivery.Issue, 0, len(cleanIDs))
+	hasSecureIssue := false
+	for _, id := range cleanIDs {
+		iss, exists := allIssues[id]
+		if !exists {
+			return nil, nil, fmt.Errorf("%w: %q", ErrIssueNotFound, id)
+		}
+		if iss.Status == delivery.IssueReleased || iss.Status == delivery.IssueWontFix {
+			return nil, nil, fmt.Errorf("%w: %s (status=%s)", ErrIssueAlreadyFinalized, iss.IssueID, iss.Status)
+		}
+		if strings.TrimSpace(iss.ActiveCaseID) != "" {
+			return nil, nil, fmt.Errorf("issue %s is already linked to case %s", iss.IssueID, iss.ActiveCaseID)
+		}
+		if iss.Zone == zone.Secure {
+			hasSecureIssue = true
+		}
+		selected = append(selected, iss)
+	}
+
+	caseIDs, err := s.store.ListCases(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	existingCaseIDs := make(map[string]bool, len(caseIDs))
+	var activeMergeCandidates []*caseflow.Case
+	for _, cid := range caseIDs {
+		existingCaseIDs[strings.ToUpper(cid)] = true
+		c, lErr := s.LoadCase(ctx, cid)
+		if lErr != nil || c == nil {
+			continue
+		}
+		// Idempotent return if an unresolved proposal already covers the exact same issue set.
+		for _, dec := range c.Decisions {
+			if !dec.Resolved && dec.Kind == caseflow.KindCasePropose && dec.CaseProposal != nil {
+				prevIDs := slices.Clone(dec.CaseProposal.IssueIDs)
+				slices.Sort(prevIDs)
+				if slices.Equal(prevIDs, cleanIDs) {
+					decCopy := dec
+					return c, &decCopy, nil
+				}
+			}
+		}
+		if !c.Aborted && c.State != caseflow.Closed && c.State != caseflow.Verified && c.State != caseflow.Triage {
+			canMergeAll := true
+			for _, iss := range selected {
+				if !zone.CanFlowDirect(iss.Zone, c.Zone) {
+					canMergeAll = false
+					break
+				}
+			}
+			if canMergeAll {
+				activeMergeCandidates = append(activeMergeCandidates, c)
+			}
+		}
+	}
+
+	seats, _ := s.ListSeats(ctx, zone.Secure)
+	targetZone, suggestedSeat := chooseProposalZoneAndSeat(selected, hasSecureIssue, seats, s.checkZoneAllowedByTier(zone.Open) == nil)
+	if err := s.checkZoneAllowedByTier(targetZone); err != nil {
+		return nil, nil, err
+	}
+
+	caseID := deriveProposedCaseID(selected, existingCaseIDs)
+	primary := selected[0]
+	var goal string
+	var headline string
+	if len(selected) == 1 {
+		goal = strings.TrimSpace(primary.Title)
+		headline = fmt.Sprintf("케이스 제안: %s (%s)", primary.Title, primary.IssueID)
+	} else {
+		goal = fmt.Sprintf("%s 외 %d건 통합 대응", strings.TrimSpace(primary.Title), len(selected)-1)
+		headline = fmt.Sprintf("케이스 제안: %s 외 %d건 (%s)", primary.Title, len(selected)-1, strings.Join(cleanIDs, ", "))
+	}
+
+	maxMinutes, maxCostUSD := defaultAppetiteForSeverity(selected)
+	c, err := caseflow.New(caseID, goal, targetZone, maxMinutes, maxCostUSD)
+	if err != nil {
+		return nil, nil, err
+	}
+	c.ExternalRef = strings.TrimSpace(primary.ExternalRef)
+	c.ExternalURL = strings.TrimSpace(primary.ExternalURL)
+	var mergedPRs []string
+	var mergedPRURLs map[string]string
+	for _, iss := range selected {
+		mergedPRs = mergeUniqueStrings(mergedPRs, iss.ExternalPRRefs)
+		mergedPRURLs = mergePRURLMap(mergedPRURLs, mergedPRs, iss.ExternalPRURLs)
+	}
+	c.ExternalPRRefs = mergedPRs
+	c.ExternalPRURLs = mergedPRURLs
+
+	var evidence []string
+	for _, iss := range selected {
+		refSuffix := ""
+		if strings.TrimSpace(iss.ExternalRef) != "" {
+			refSuffix = " [" + strings.TrimSpace(iss.ExternalRef) + "]"
+		}
+		evidence = append(evidence, fmt.Sprintf("유입 이슈 %s (%s/%s): %s%s", iss.IssueID, iss.Severity, iss.Kind, iss.Title, refSuffix))
+	}
+	evidence = append(evidence, fmt.Sprintf("제안 케이스: %s (보안 구역: %s, 시간 한도 %d분, 비용 한도 $%.2f)", caseID, targetZone, maxMinutes, maxCostUSD))
+	if suggestedSeat != "" {
+		if st, ok := seats[suggestedSeat]; ok {
+			evidence = append(evidence, fmt.Sprintf("추천 담당 에이전트: %s (%s / %s)", st.SeatID, st.ArchetypeID, st.Delegate))
+		} else {
+			evidence = append(evidence, fmt.Sprintf("추천 담당 에이전트: %s", suggestedSeat))
+		}
+	}
+
+	options := []caseflow.DecisionOption{
+		{
+			OptionID:        "admit_case",
+			Label:           "(권장) 제안된 케이스 생성 확인",
+			ExpectedOutcome: fmt.Sprintf("%s 케이스를 개설하고 연결 이슈 %d건 조사를 시작합니다", caseID, len(selected)),
+			Risk:            "실제 코드 변경 전 별도 실행 계획 승인 단계를 거칩니다",
+		},
+	}
+	slices.SortFunc(activeMergeCandidates, func(a, b *caseflow.Case) int {
+		return strings.Compare(a.ID, b.ID)
+	})
+	if len(activeMergeCandidates) > 2 {
+		activeMergeCandidates = activeMergeCandidates[:2]
+	}
+	for _, ac := range activeMergeCandidates {
+		options = append(options, caseflow.DecisionOption{
+			OptionID:        "merge_case:" + ac.ID,
+			Label:           fmt.Sprintf("기존 케이스(%s)에 연결", ac.ID),
+			ExpectedOutcome: fmt.Sprintf("새 케이스를 만들지 않고 %s 케이스에 이슈를 묶습니다", ac.ID),
+			Risk:            "기존 케이스의 조사 및 실행 범위가 넓어질 수 있습니다",
+		})
+	}
+	options = append(options, caseflow.DecisionOption{
+		OptionID:        "close_wontfix",
+		Label:           "케이스 불필요 - 이슈 종결",
+		ExpectedOutcome: "케이스 개설 없이 해당 이슈를 불필요(wontfix) 상태로 종결합니다",
+		Risk:            "외부 트래커 이슈는 자동으로 닫지 않습니다",
+	})
+
+	decID := "dec_propose_" + sanitizeProposalToken(strings.ToLower(caseID))
+	dec := caseflow.DecisionItem{
+		DecisionID:       decID,
+		Zone:             targetZone,
+		RefID:            strings.Join(cleanIDs, ","),
+		CaseID:           caseID,
+		Kind:             caseflow.KindCasePropose,
+		RiskTier:         caseflow.RiskLow,
+		BlockingCase:     false,
+		CaseProposal:     &caseflow.CaseProposalSpec{IssueIDs: cleanIDs, SuggestedSeat: suggestedSeat},
+		Headline:         headline,
+		BlockingImpact:   "확인 전까지 에이전트가 케이스 조사를 시작하지 않고 대기합니다",
+		TriedAndEvidence: evidence,
+		Options:          options,
+		ApproveOptions:   []string{"admit_case"},
+		SystemActions:    []string{"defer", "abort_case"},
+		Recommendation:   "admit_case",
+	}
+	if err := c.RequestDecision(dec); err != nil {
+		return nil, nil, err
+	}
+
+	openData, err := json.Marshal(caseOpenedPayload{
+		Goal:           c.Goal,
+		ExternalRef:    c.ExternalRef,
+		ExternalURL:    c.ExternalURL,
+		ExternalPRRefs: c.ExternalPRRefs,
+		ExternalPRURLs: c.ExternalPRURLs,
+		Zone:           c.Zone,
+		MaxMinutes:     maxMinutes,
+		MaxCostUSD:     maxCostUSD,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	decData, err := json.Marshal(c.Decisions[decID])
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := s.store.AppendCase(ctx, caseID,
+		ledger.Event{Type: ledger.CaseOpened, CaseID: caseID, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: openData},
+		ledger.Event{Type: ledger.DecisionRequested, CaseID: caseID, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decData},
+	); err != nil {
+		return nil, nil, err
+	}
+	savedDec := c.Decisions[decID]
+	return c, &savedDec, nil
+}
+
+// ProposeCasesForUnlinkedIssues scans all open/triaged Issues without an ActiveCaseID and generates
+// individual Case Proposals (`KindCasePropose`) for any Issue that has not yet had a proposal requested.
+func (s *Service) ProposeCasesForUnlinkedIssues(ctx context.Context) ([]string, error) {
+	alreadyProposed, err := s.proposedIssueIDSet(ctx)
+	if err != nil {
+		return nil, err
+	}
+	allIssues, err := s.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(allIssues))
+	for id, iss := range allIssues {
+		if strings.TrimSpace(iss.ActiveCaseID) != "" {
+			continue
+		}
+		if iss.Status != delivery.IssueOpen && iss.Status != delivery.IssueTriaged {
+			continue
+		}
+		if isStandalonePREnvelope(iss) {
+			continue
+		}
+		if alreadyProposed[id] {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+
+	var createdCaseIDs []string
+	var firstErr error
+	for _, id := range ids {
+		c, _, pErr := s.ProposeCaseForIssues(ctx, []string{id})
+		if pErr != nil {
+			if firstErr == nil {
+				firstErr = pErr
+			}
+			continue
+		}
+		if c != nil {
+			createdCaseIDs = append(createdCaseIDs, c.ID)
+		}
+	}
+	return createdCaseIDs, firstErr
+}
+
+func isStandalonePREnvelope(iss delivery.Issue) bool {
+	ext := strings.TrimSpace(iss.ExternalRef)
+	if ext == "" {
+		return false
+	}
+	return slices.Contains(iss.ExternalPRRefs, ext)
+}
+
+func (s *Service) autoProposeIssueIfEligible(ctx context.Context, issueID string) {
+	if !s.AutoProposeCasesEnabled() {
+		return
+	}
+	clean := strings.TrimSpace(issueID)
+	if clean == "" {
+		return
+	}
+	allIssues, iErr := s.ListIssues(ctx, zone.Secure)
+	if iErr != nil {
+		return
+	}
+	iss, ok := allIssues[clean]
+	if !ok || isStandalonePREnvelope(iss) {
+		return
+	}
+	alreadyProposed, err := s.proposedIssueIDSet(ctx)
+	if err != nil || alreadyProposed[clean] {
+		return
+	}
+	_, _, _ = s.ProposeCaseForIssues(ctx, []string{clean})
+}
+
+func (s *Service) proposedIssueIDSet(ctx context.Context) (map[string]bool, error) {
+	caseIDs, err := s.store.ListCases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool)
+	for _, cid := range caseIDs {
+		c, lErr := s.LoadCase(ctx, cid)
+		if lErr != nil || c == nil {
+			continue
+		}
+		for _, dec := range c.Decisions {
+			if dec.Kind == caseflow.KindCasePropose && dec.CaseProposal != nil {
+				for _, iid := range dec.CaseProposal.IssueIDs {
+					seen[strings.TrimSpace(iid)] = true
+				}
+			}
+		}
+	}
+	return seen, nil
+}
+
+func chooseProposalZoneAndSeat(issues []delivery.Issue, hasSecureIssue bool, seats map[string]archetype.Seat, openAllowed bool) (zone.Zone, string) {
+	repoHint := extractRepoHintFromIssues(issues)
+	pickBestSeat := func(z zone.Zone) (string, int) {
+		bestID := ""
+		bestScore := -1
+		ids := make([]string, 0, len(seats))
+		for id := range seats {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			st := seats[id]
+			if st.Zone != z {
+				continue
+			}
+			score := 1
+			if st.ArchetypeID == archetype.BackendDev || st.ArchetypeID == archetype.FrontendDev || st.ArchetypeID == archetype.SREOps || st.ArchetypeID == archetype.Architect {
+				score += 2
+			}
+			if repoHint != "" {
+				if strings.EqualFold(strings.TrimSpace(st.RepoID), repoHint) {
+					score += 20
+				} else if strings.Contains(strings.ToLower(st.SeatID), repoHint) || strings.Contains(strings.ToLower(st.RepoID), repoHint) {
+					score += 10
+				}
+			}
+			if score > bestScore {
+				bestScore = score
+				bestID = st.SeatID
+			}
+		}
+		return bestID, bestScore
+	}
+
+	if hasSecureIssue || !openAllowed {
+		seatID, _ := pickBestSeat(zone.Secure)
+		return zone.Secure, seatID
+	}
+
+	secSeat, secScore := pickBestSeat(zone.Secure)
+	openSeat, openScore := pickBestSeat(zone.Open)
+	if openSeat != "" && (secSeat == "" || openScore > secScore) {
+		return zone.Open, openSeat
+	}
+	return zone.Secure, secSeat
+}
+
+func extractRepoHintFromIssues(issues []delivery.Issue) string {
+	for _, iss := range issues {
+		ref := strings.TrimSpace(iss.ExternalRef)
+		if ref == "" {
+			continue
+		}
+		// e.g. "github:sayaya1090/nerv#42" -> "nerv", "jira:ORD-42" -> "ord"
+		_, rest, hasColon := strings.Cut(ref, ":")
+		if !hasColon {
+			rest = ref
+		}
+		beforeHash, _, _ := strings.Cut(rest, "#")
+		if idx := strings.LastIndex(beforeHash, "/"); idx >= 0 && idx+1 < len(beforeHash) {
+			return strings.ToLower(strings.TrimSpace(beforeHash[idx+1:]))
+		}
+		if idx := strings.Index(beforeHash, "-"); idx > 0 {
+			return strings.ToLower(strings.TrimSpace(beforeHash[:idx]))
+		}
+	}
+	return ""
+}
+
+func defaultAppetiteForSeverity(issues []delivery.Issue) (int, float64) {
+	for _, iss := range issues {
+		if iss.Severity == delivery.SeverityCritical {
+			return 60, 3.0
+		}
+	}
+	return 45, 2.0
+}
+
+func deriveProposedCaseID(issues []delivery.Issue, existingUpper map[string]bool) string {
+	base := ""
+	if len(issues) > 0 {
+		ref := strings.TrimSpace(issues[0].ExternalRef)
+		if ref != "" {
+			_, rest, hasColon := strings.Cut(ref, ":")
+			if !hasColon {
+				rest = ref
+			}
+			beforeHash, afterHash, hasHash := strings.Cut(rest, "#")
+			slug := beforeHash
+			if idx := strings.LastIndex(beforeHash, "/"); idx >= 0 && idx+1 < len(beforeHash) {
+				slug = beforeHash[idx+1:]
+			}
+			cleanSlug := strings.ToUpper(sanitizeProposalToken(slug))
+			if len(cleanSlug) > 12 {
+				cleanSlug = strings.Trim(cleanSlug[:12], "-")
+			}
+			cleanNum := strings.ToUpper(sanitizeProposalToken(afterHash))
+			if hasHash && cleanSlug != "" && cleanNum != "" {
+				base = fmt.Sprintf("CASE-%s-%s", cleanSlug, cleanNum)
+			} else if cleanSlug != "" {
+				base = "CASE-" + cleanSlug
+			}
+		}
+		if base == "" {
+			cleanIss := strings.ToUpper(sanitizeProposalToken(strings.TrimPrefix(strings.ToUpper(issues[0].IssueID), "ISS-")))
+			if len(cleanIss) > 14 {
+				cleanIss = strings.Trim(cleanIss[:14], "-")
+			}
+			if cleanIss != "" {
+				base = "CASE-" + cleanIss
+			}
+		}
+	}
+	if base == "" {
+		base = "CASE-PROPOSAL"
+	}
+	if !existingUpper[strings.ToUpper(base)] {
+		return base
+	}
+	for seq := 2; seq < 1000; seq++ {
+		cand := fmt.Sprintf("%s-%d", base, seq)
+		if !existingUpper[strings.ToUpper(cand)] {
+			return cand
+		}
+	}
+	return fmt.Sprintf("%s-%s", base, shortRefDigest(base))
+}
+
+func sanitizeProposalToken(raw string) string {
+	var b strings.Builder
+	lastSep := false
+	for _, r := range raw {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'):
+			b.WriteRune(r)
+			lastSep = false
+		default:
+			if b.Len() > 0 && !lastSep {
+				b.WriteByte('-')
+				lastSep = true
+			}
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		return "item"
+	}
+	return out
+}
+
+func (s *Service) validateCaseProposalAdmit(ctx context.Context, c *caseflow.Case, decItem caseflow.DecisionItem) ([]string, error) {
+	if decItem.Kind != caseflow.KindCasePropose || decItem.CaseProposal == nil {
+		return nil, errors.New("not a case_propose decision")
+	}
+	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
+		return nil, err
+	}
+	allIssues, err := s.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		return nil, err
+	}
+	var assignable []string
+	for _, rawID := range decItem.CaseProposal.IssueIDs {
+		id := strings.TrimSpace(rawID)
+		if id == "" {
+			continue
+		}
+		iss, exists := allIssues[id]
+		if !exists {
+			return nil, fmt.Errorf("%w: %q", ErrIssueNotFound, id)
+		}
+		if iss.Status == delivery.IssueReleased || iss.Status == delivery.IssueWontFix {
+			continue
+		}
+		if !zone.CanFlowDirect(iss.Zone, c.Zone) {
+			return nil, fmt.Errorf("%w: cannot assign %s issue %s to %s case %s",
+				zone.ErrZoneWriteDownDenied, iss.Zone, iss.IssueID, c.Zone, c.ID)
+		}
+		assignable = append(assignable, id)
+	}
+	if len(assignable) == 0 {
+		return nil, fmt.Errorf("%w: proposed issues already finalized", ErrIssueAlreadyFinalized)
+	}
+	return assignable, nil
+}
+
+func (s *Service) applyCaseProposalResolution(ctx context.Context, c *caseflow.Case, decItem caseflow.DecisionItem, option string) error {
+	if decItem.Kind != caseflow.KindCasePropose || decItem.CaseProposal == nil {
+		return errors.New("not a case_propose decision")
+	}
+	switch {
+	case option == "admit_case":
+		assignable, err := s.validateCaseProposalAdmit(ctx, c, decItem)
+		if err != nil {
+			return err
+		}
+		_, err = s.AssignIssuesToCase(ctx, assignable, c.ID)
+		return err
+	case strings.HasPrefix(option, "merge_case:"):
+		targetCaseID := strings.TrimSpace(strings.TrimPrefix(option, "merge_case:"))
+		if targetCaseID == "" {
+			return errors.New("missing target case_id in merge_case option")
+		}
+		_, err := s.AssignIssuesToCase(ctx, decItem.CaseProposal.IssueIDs, targetCaseID)
+		return err
+	case option == "close_wontfix":
+		for _, iid := range decItem.CaseProposal.IssueIDs {
+			if _, err := s.CloseIssueWithAgentComment(ctx, CloseIssueRequest{
+				IssueID:      iid,
+				Resolution:   "not_needed",
+				Comment:      "결정 수신함에서 케이스 불필요로 종결 처리함",
+				PushExternal: false,
+			}); err != nil && !errors.Is(err, ErrIssueAlreadyFinalized) {
+				return err
+			}
+		}
+		return nil
+	default:
+		return nil
+	}
+}

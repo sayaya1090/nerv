@@ -39,10 +39,11 @@ func (s HillState) IsUphill() bool {
 	}
 }
 
-// DecisionKind enumerates the 12 canonical manager decision categories (docs/CONTRACTS.md §1.2).
+// DecisionKind enumerates canonical manager decision categories (docs/CONTRACTS.md §1.2).
 type DecisionKind string
 
 const (
+	KindCasePropose         DecisionKind = "case_propose"
 	KindPactRatify          DecisionKind = "pact_ratify"
 	KindDeclassify          DecisionKind = "declassify"
 	KindProvisionSeat       DecisionKind = "provision_seat"
@@ -57,10 +58,10 @@ const (
 	KindDelegateFailover    DecisionKind = "delegate_failover"
 )
 
-// Valid reports whether k is one of the 12 canonical DecisionKind values.
+// Valid reports whether k is one of the canonical DecisionKind values.
 func (k DecisionKind) Valid() bool {
 	switch k {
-	case KindPactRatify, KindDeclassify, KindProvisionSeat,
+	case KindCasePropose, KindPactRatify, KindDeclassify, KindProvisionSeat,
 		KindBudgetTripped, KindRetriesExhausted, KindContest,
 		KindContractRetire, KindUntaintApprove, KindTaintedMergeApprove,
 		KindDeployApprove, KindMilestoneWaive, KindDelegateFailover:
@@ -120,27 +121,35 @@ type DeclassifySpec struct {
 	ProducerArchetype   string `json:"producer_archetype,omitempty"`
 }
 
+// CaseProposalSpec binds inbound Issue IDs and suggested Seat metadata onto a KindCasePropose DecisionItem
+// so the manager can confirm, merge into an active Case, or dismiss with a single click.
+type CaseProposalSpec struct {
+	IssueIDs      []string `json:"issue_ids"`
+	SuggestedSeat string   `json:"suggested_seat,omitempty"`
+}
+
 // DecisionItem is a structured card in the Manager Decision Inbox.
 type DecisionItem struct {
-	DecisionID       string           `json:"decision_id"`
-	Zone             zone.Zone        `json:"zone,omitempty"`
-	RefID            string           `json:"ref_id,omitempty"`
-	TargetSHA256     string           `json:"target_sha256,omitempty"`
-	Declassify       *DeclassifySpec  `json:"declassify,omitempty"`
-	CaseID           string           `json:"case_id"`
-	Kind             DecisionKind     `json:"kind"`
-	RiskTier         RiskTier         `json:"risk_tier,omitempty"`
-	EvidenceViewed   bool             `json:"evidence_viewed,omitempty"`
-	BlockingCase     bool             `json:"blocking_case"`
-	Headline         string           `json:"headline"`
-	BlockingImpact   string           `json:"blocking_impact"`
-	TriedAndEvidence []string         `json:"tried_and_evidence"`
-	Options          []DecisionOption `json:"options"`
-	ApproveOptions   []string         `json:"approve_options,omitempty"`
-	SystemActions    []string         `json:"system_actions"`
-	Recommendation   string           `json:"recommendation"`
-	Resolved         bool             `json:"resolved"`
-	SelectedOption   string           `json:"selected_option,omitempty"`
+	DecisionID       string            `json:"decision_id"`
+	Zone             zone.Zone         `json:"zone,omitempty"`
+	RefID            string            `json:"ref_id,omitempty"`
+	TargetSHA256     string            `json:"target_sha256,omitempty"`
+	Declassify       *DeclassifySpec   `json:"declassify,omitempty"`
+	CaseProposal     *CaseProposalSpec `json:"case_proposal,omitempty"`
+	CaseID           string            `json:"case_id"`
+	Kind             DecisionKind      `json:"kind"`
+	RiskTier         RiskTier          `json:"risk_tier,omitempty"`
+	EvidenceViewed   bool              `json:"evidence_viewed,omitempty"`
+	BlockingCase     bool              `json:"blocking_case"`
+	Headline         string            `json:"headline"`
+	BlockingImpact   string            `json:"blocking_impact"`
+	TriedAndEvidence []string          `json:"tried_and_evidence"`
+	Options          []DecisionOption  `json:"options"`
+	ApproveOptions   []string          `json:"approve_options,omitempty"`
+	SystemActions    []string          `json:"system_actions"`
+	Recommendation   string            `json:"recommendation"`
+	Resolved         bool              `json:"resolved"`
+	SelectedOption   string            `json:"selected_option,omitempty"`
 }
 
 // EffectiveRiskTier returns d.RiskTier when explicitly set, or DefaultRiskTier(d.Kind) otherwise.
@@ -180,6 +189,9 @@ func (d DecisionItem) EvidenceDigest() string {
 			d.Declassify.TargetPublicURI,
 			d.Declassify.PublicPayloadSHA256,
 		)
+	}
+	if d.CaseProposal != nil {
+		fmt.Fprintf(h, "proposal:%s|%s\n", strings.Join(d.CaseProposal.IssueIDs, ","), d.CaseProposal.SuggestedSeat)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -371,6 +383,18 @@ func (c *Case) ResolveDecision(decisionID, actionOrOption string, extendMinutes 
 	d.SelectedOption = actionOrOption
 	c.Decisions[decisionID] = d
 
+	if d.Kind == KindCasePropose {
+		if d.IsApprovalOption(actionOrOption) {
+			c.State = Investigating
+			c.ResumeTarget = ""
+		} else {
+			c.Aborted = true
+			c.State = Closed
+			c.ResumeTarget = ""
+		}
+		return nil
+	}
+
 	if extendMinutes > 0 {
 		c.Appetite.MaxMinutes += extendMinutes
 	}
@@ -403,4 +427,18 @@ func (c *Case) resumePoint() HillState {
 		return Investigating
 	}
 	return c.State
+}
+
+// IsDismissedProposal reports whether c was an auto-generated Triage proposal shell that was merged into
+// another Case or dismissed without ever entering active investigation.
+func (c *Case) IsDismissedProposal() bool {
+	if c == nil || !c.Aborted || c.State != Closed || len(c.Decisions) == 0 {
+		return false
+	}
+	for _, d := range c.Decisions {
+		if d.Kind != KindCasePropose {
+			return false
+		}
+	}
+	return true
 }

@@ -6,30 +6,65 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
-// PrepareCodexRuntime writes a disposable per-run `$HOME/.codex/config.toml` inside `sandboxHome`
-// when NERV routes Codex through an authorized endpoint/proxy URL, keeping host `~/.codex` untouched.
+// PrepareCodexRuntime writes a disposable per-run `$HOME/.codex/config.toml` (and stages `~/.codex/auth.json`
+// for secure-zone OAuth setups when `authEnvName` is unset) inside `sandboxHome`, keeping host `~/.codex` untouched.
 func PrepareCodexRuntime(
-	sandboxHome, workdir, allowedLocalURL, proxyToken, authEnvName string,
+	sandboxHome, workdir string,
+	effectiveZone zone.Zone,
+	outerOSSandboxActive bool,
+	allowedLocalURL, proxyToken, authEnvName string,
 	argv, childEnv []string,
 ) ([]string, []string, error) {
 	adjustedArgv := slices.Clone(argv)
 	adjustedEnv := slices.Clone(childEnv)
-	if findGitAncestor(workdir) == "" && !slices.Contains(adjustedArgv, "--skip-git-repo-check") {
+	// Always pass --skip-git-repo-check because isolated scratch dirs and ephemeral worktrees (.nerv/cells/*)
+	// are not listed in a fresh disposable $HOME/.codex/config.toml [projects] trust table.
+	if !slices.Contains(adjustedArgv, "--skip-git-repo-check") {
 		adjustedArgv = append(adjustedArgv, "--skip-git-repo-check")
+	}
+	// macOS Seatbelt (`sandbox-exec`) forbids nested `sandbox_init` calls inside an already-sandboxed process.
+	// When NERV's outer OS kernel sandbox is active, disable Codex's inner nested sandbox wrapper while keeping
+	// NERV's outer kernel read/write/network Seatbelt/bwrap confinement strictly enforced.
+	if outerOSSandboxActive && runtime.GOOS == "darwin" {
+		for i := 0; i+1 < len(adjustedArgv); i++ {
+			if adjustedArgv[i] == "--sandbox" && (adjustedArgv[i+1] == "read-only" || adjustedArgv[i+1] == "workspace-write") {
+				adjustedArgv[i+1] = "danger-full-access"
+			}
+		}
+	}
+	codexDir := filepath.Join(sandboxHome, ".codex")
+	stagedOAuth := false
+	if effectiveZone == zone.Secure && strings.TrimSpace(authEnvName) == "" {
+		if hostHome, hErr := os.UserHomeDir(); hErr == nil && strings.TrimSpace(hostHome) != "" {
+			if rawAuth, rErr := os.ReadFile(filepath.Join(hostHome, ".codex", "auth.json")); rErr == nil && len(rawAuth) > 0 {
+				if err := os.MkdirAll(codexDir, 0o700); err == nil {
+					if os.WriteFile(filepath.Join(codexDir, "auth.json"), rawAuth, 0o600) == nil {
+						stagedOAuth = true
+					}
+				}
+			}
+		}
 	}
 	baseURL := strings.TrimSpace(allowedLocalURL)
 	if baseURL == "" {
 		return adjustedArgv, adjustedEnv, nil
 	}
-	codexDir := filepath.Join(sandboxHome, ".codex")
 	if err := os.MkdirAll(codexDir, 0o700); err != nil {
 		return nil, nil, err
+	}
+	if stagedOAuth && strings.TrimSpace(authEnvName) == "" {
+		cfgTOML := fmt.Sprintf("model_provider = \"nerv\"\n\n[model_providers.nerv]\nname = \"openai\"\nbase_url = %q\nwire_api = \"responses\"\nrequires_openai_auth = true\n", baseURL)
+		if err := os.WriteFile(filepath.Join(codexDir, "config.toml"), []byte(cfgTOML), 0o600); err != nil {
+			return nil, nil, err
+		}
+		return adjustedArgv, adjustedEnv, nil
 	}
 	apiKeyVal := "nerv-local"
 	switch {
@@ -54,10 +89,17 @@ func PrepareCodexRuntime(
 func PrepareAgyRuntime(
 	sandboxHome string,
 	effectiveZone zone.Zone,
+	outerOSSandboxActive bool,
 	stdinText string,
 	argv []string,
 ) (adjustedArgv []string, remainingStdin string, allowedReadSubpaths []string) {
-	adjustedArgv = slices.Clone(argv)
+	adjustedArgv = make([]string, 0, len(argv)+1)
+	for _, a := range argv {
+		if outerOSSandboxActive && runtime.GOOS == "darwin" && a == "--sandbox" {
+			continue
+		}
+		adjustedArgv = append(adjustedArgv, a)
+	}
 	prompt := stdinText
 	if strings.TrimSpace(prompt) == "" {
 		prompt = " "
@@ -166,11 +208,33 @@ func stageHostMagiAndGeminiAuth(sandboxHome string) []string {
 			subpaths = append(subpaths, evalOrAbs(src))
 		}
 	}
-	copySmallFile("Library/Application Support/magi/config.toml")
+	if rawCfg, rErr := os.ReadFile(filepath.Join(hostHome, "Library", "Application Support", "magi", "config.toml")); rErr == nil {
+		dstCfg := filepath.Join(sandboxHome, "Library", "Application Support", "magi", "config.toml")
+		_ = os.MkdirAll(filepath.Dir(dstCfg), 0o700)
+		patched := string(rawCfg) + "\n[plugins.engram]\nenabled = false\n"
+		_ = os.WriteFile(dstCfg, []byte(patched), 0o600)
+	}
 	copySmallFile(".claude.json")
+	copySmallFile(".claude/settings.json")
+	copySmallFile(".codex/auth.json")
+	copySmallFile(".codex/config.toml")
+	_ = os.MkdirAll(filepath.Join(sandboxHome, ".claude"), 0o700)
+	_ = os.MkdirAll(filepath.Join(sandboxHome, ".codex"), 0o700)
+	pluginDataSrc := filepath.Join(hostHome, "Library", "Application Support", "magi", "plugin-data")
+	if entries, dErr := os.ReadDir(pluginDataSrc); dErr == nil {
+		pluginDataDst := filepath.Join(sandboxHome, "Library", "Application Support", "magi", "plugin-data")
+		_ = os.MkdirAll(pluginDataDst, 0o700)
+		for _, ent := range entries {
+			if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") {
+				continue
+			}
+			if raw, rErr := os.ReadFile(filepath.Join(pluginDataSrc, ent.Name())); rErr == nil {
+				_ = os.WriteFile(filepath.Join(pluginDataDst, ent.Name()), raw, 0o600)
+			}
+		}
+	}
 	linkReadSubpath("Library/Application Support/magi/plugins")
-	linkReadSubpath(".claude")
-	linkReadSubpath(".codex")
+	linkReadSubpath("Library/Application Support/magi/plugins-embedded")
 	return subpaths
 }
 

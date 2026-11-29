@@ -57,5 +57,7 @@
   "inbox.s056": "Medium",
   "inbox.s057": "Low",
   "inbox.s058": "Tamper-proof fingerprints of the open-zone summary and source are pinned on the server.",
-  "inbox.s059": "The full execution plan submitted for approval is pinned immutably on the server."
+  "inbox.s059": "The full execution plan submitted for approval is pinned immutably on the server.",
+  "inbox.s060": "Case proposal",
+  "inbox.s061": "Dismiss proposal"
 }

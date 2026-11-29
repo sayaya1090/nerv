@@ -266,7 +266,7 @@ public class Inbox implements EntryPoint {
                 if (primary) {
                     Icons.slot(btn, "icon", Icons.CHECK);
                 } else {
-                    Icons.slot(btn, "icon", !isApproval ? Icons.BAN : Icons.CODE_BRANCH);
+                    Icons.slot(btn, "icon", (isApproval || key.startsWith("merge_case:")) ? Icons.CODE_BRANCH : Icons.BAN);
                 }
                 if (highRisk && isApproval && !alreadyResolved) {
                     gatedApprovalButtons.add(btn);
@@ -274,10 +274,15 @@ public class Inbox implements EntryPoint {
                         btn.setAttribute("disabled", "");
                     }
                 }
+                boolean quickConfirm = "case_propose".equals(kind) && ("admit_case".equals(key) || key.startsWith("merge_case:"));
                 btn.addEventListener("click", evt -> {
                     if (highRisk && isApproval && !alreadyResolved && !hasFreshToken(cardKey)) {
                         if (evGateHolder[0] != null) evGateHolder[0].open = true;
                         if (mintRunner[0] != null) mintRunner[0].run();
+                        return;
+                    }
+                    if (quickConfirm) {
+                        Host.resolveQuick(caseId, id, key, snapshot);
                         return;
                     }
                     Host.resolve(caseId, id, key, label, snapshot, evidenceTokens.getOrDefault(cardKey, ""));
@@ -289,7 +294,11 @@ public class Inbox implements EntryPoint {
                 HTMLElement controls = add(c, "footer", "");
                 for (JSONValue item : sysActions) {
                     String key = item.isString().stringValue();
-                    String label = key.equals("defer") ? Labels.t("inbox.s019", "결정 보류") : key.equals("abort_case") ? Labels.t("inbox.s020", "케이스 중단") : key;
+                    String label = key.equals("defer")
+                            ? Labels.t("inbox.s019", "결정 보류")
+                            : (key.equals("abort_case")
+                            ? ("case_propose".equals(kind) ? Labels.t("inbox.s061", "제안 기각") : Labels.t("inbox.s020", "케이스 중단"))
+                            : key);
                     if ("defer".equals(key)) {
                         textActionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), Icons.CLOCK);
                     } else {
@@ -491,6 +500,7 @@ public class Inbox implements EntryPoint {
     private static Icons.Icon decisionKindIcon(String kind) {
         if (kind == null) return Icons.INBOX;
         switch (kind) {
+            case "case_propose": return Icons.LIGHTBULB;
             case "pact_ratify": return Icons.FILE_LINES;
             case "declassify": return Icons.GLOBE;
             case "provision_seat": return Icons.USERS;
@@ -506,6 +516,7 @@ public class Inbox implements EntryPoint {
     private static String decisionKindLabel(String kind) {
         if (kind == null) return "";
         switch (kind) {
+            case "case_propose": return Labels.t("inbox.s060", "케이스 제안");
             case "pact_ratify": return Labels.t("inbox.s043", "실행 헌장 비준");
             case "declassify": return Labels.t("inbox.s044", "공개 반출 심사");
             case "provision_seat": return Labels.t("inbox.s045", "전담 에이전트 배치");

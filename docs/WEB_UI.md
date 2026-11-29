@@ -247,8 +247,9 @@ flowchart LR
 
 ### 4.1 `inbox-ui` — 관리자 결정 수신함
 
-[CONTRACTS.md](CONTRACTS.md) §1.2, §5.1의 12종 결정 카드(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `milestone_waive`, `delegate_failover`)와 3단계 위험 등급 배지(`low`/`medium`/`high`)를 렌더링합니다.
+[CONTRACTS.md](CONTRACTS.md) §1.2, §5.1의 13종 결정 카드(`case_propose`, `pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `milestone_waive`, `delegate_failover`)와 3단계 위험 등급 배지(`low`/`medium`/`high`)를 렌더링합니다.
 - **카드 종류별 전용 뷰**:
+  - `case_propose` (케이스 제안): 유입된 이슈 요약, 자동 배정된 케이스 ID 및 한도, 추천 담당 에이전트를 보여주고 확인 버튼 한 번(`resolveQuick`)으로 케이스 개설 및 이슈 연결(`admit_case`) 또는 기존 케이스 병합(`merge_case:<ID>`)을 즉시 확정합니다.
   - `pact_ratify`: 영향 반경(`blast_radius`, 롤백 방식), 고정된 `pact_sha256`, 선언된 결정 의존 노드(`decisions[]`), 허용목록 러너 목록, Stage 0/2 예측 배지를 함께 제시합니다.
   - `provision_seat`: 요청된 `Archetype`, 대상 `Zone`, 허용 `tool_presets`, 연결할 `EndpointProfile` 검증 상태를 한눈에 보여주고 원클릭 승인합니다.
   - `declassify` (`secure → open` 반출 심사): 원본과 공개본의 64자리 원시 `SHA-256` 해시는 서버가 내부 고정/대조하고 화면에는 `무결성 고정됨` 상태와 원본 URI, 게시 위치, 공개 파생본 전문(`pre`, `textContent` 전용)만 깔끔하게 제시합니다. 고위험(`risk_tier=high`) 승인은 관리자가 검증 근거 게이트(`details.evidence-gate`)를 열어 서버로부터 일회용 열람 토큰(`POST /api/decisions/evidence` → `evtok_*`)을 발급받아야만 활성화됩니다.

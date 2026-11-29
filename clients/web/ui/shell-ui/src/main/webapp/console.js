@@ -719,6 +719,35 @@
     $("confirm-body").textContent=caseId+" / "+decisionId+"\n"+label;
     openConfirm("shell.confirm.title", "결정 확인", "shell.apply.decision", "결정 적용");
   }
+  async function resolveQuick(caseId,decisionId,option,snapshot) {
+    if (submitting || pending || !manager || zone!=="secure") return;
+    const current=epoch, opt=String(option||"");
+    submitting=true;
+    try {
+      await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({case_id:caseId,decision_id:decisionId,option:opt,snapshot_token:snapshot})});
+      if (current===epoch) {
+        await refresh();
+        if (current===epoch) {
+          const msg = opt==="admit_case"
+            ? t("shell.done.case_proposal_confirmed","제안된 케이스({id})를 확인했습니다.",{id:caseId})
+            : (opt.startsWith("merge_case:")
+              ? t("shell.done.case_proposal_merged","제안된 이슈를 기존 케이스({id})에 연결했습니다.",{id:opt.slice(11)})
+              : t("shell.done.decision","결정을 기록했습니다."));
+          showNotice(msg, false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch && err.status===409) {
+        await refresh();
+        if (current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 판단 근거를 확인하고 다시 선택하세요."), true, true);
+      } else if (current===epoch) {
+        fail(err);
+      }
+    } finally {
+      submitting=false;
+    }
+  }
   function prune(seatId,seatZone,entryId,label) {
     if (submitting || pending || !manager) return;
     pending={kind:"prune", seatId, seatZone:seatZone||zone, entryId};
@@ -1048,6 +1077,15 @@
         : t("shell.done.issues_assigned", "선택한 이슈 {n}건을 기존 케이스({id})에 연결했습니다.", {n: res.count || 0, id: res.case_id || ""})
     });
   }
+  function proposeIssues(bodyJson) {
+    return postManagerAction("/api/issues/propose", String(bodyJson || "{}"), {
+      doneNotice: res => res?.case_id
+        ? t("shell.done.issue_proposed_one", "케이스 제안({id})을 결정 수신함에 올렸습니다.", {id: res.case_id})
+        : ((res?.count || 0) > 0
+          ? t("shell.done.issues_proposed", "미연결 이슈 {n}건의 케이스 제안을 결정 수신함에 올렸습니다.", {n: res.count})
+          : t("shell.done.issues_proposed_none", "새로 케이스를 제안할 미연결 이슈가 없습니다."))
+    });
+  }
   function closeIssue(issueId, bodyJson) {
     const iid = String(issueId || "").trim();
     if (!iid) return;
@@ -1167,7 +1205,7 @@
     getTheme: () => effectiveTheme(),
     toggleTheme,
     syncPreferenceControls: applyStaticLabels,
-    resolve, prune, deployRelease, rollbackRelease,
+    resolve, resolveQuick, prune, deployRelease, rollbackRelease,
     exportRetro, publishCaseReport, publishReleaseDoc,
     createCase, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
@@ -1175,7 +1213,7 @@
     provisionSeat, switchSeat, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
-    triageIssues, closeIssue, askSeat,
+    triageIssues, proposeIssues, closeIssue, askSeat,
     ask, inspectEvidence, onEvidenceInvalidated
   });
 })();

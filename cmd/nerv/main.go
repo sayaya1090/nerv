@@ -1389,9 +1389,37 @@ func cmdIssue(dataDir string, args []string) int {
 		fmt.Printf("closed issue %s -> status=%s resolution=%s pushed_external=%v\n  %s\n",
 			res.Issue.IssueID, res.Issue.Status, res.Issue.ResolutionKind, res.PushedExternal, res.Comment)
 		return 0
+
+	case "propose":
+		fs := flag.NewFlagSet("issue propose", flag.ContinueOnError)
+		issuesCSV := fs.String("issues", "", "optional comma-separated issue IDs (proposes all unlinked open issues when omitted)")
+		if err := fs.Parse(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "usage: nerv issue propose [-issues ISS-01,ISS-02]")
+			return 2
+		}
+		if strings.TrimSpace(*issuesCSV) != "" {
+			c, dec, err := svc.ProposeCaseForIssues(context.Background(), splitCSV(*issuesCSV))
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "nerv issue propose: %v\n", err)
+				return 1
+			}
+			fmt.Printf("proposed case %s [%s] in decision inbox (%s)\n", c.ID, c.Zone, dec.DecisionID)
+			return 0
+		}
+		caseIDs, err := svc.ProposeCasesForUnlinkedIssues(context.Background())
+		if err != nil && len(caseIDs) == 0 {
+			fmt.Fprintf(os.Stderr, "nerv issue propose: %v\n", err)
+			return 1
+		}
+		if len(caseIDs) == 0 {
+			fmt.Println("케이스를 제안할 미연결 활성 이슈가 없습니다.")
+			return 0
+		}
+		fmt.Printf("proposed %d case(s) in decision inbox: %s\n", len(caseIDs), strings.Join(caseIDs, ", "))
+		return 0
 	}
 	if args[0] != "new" {
-		fmt.Fprintln(os.Stderr, "usage: nerv issue [list | new | assign | bundle | close] ...")
+		fmt.Fprintln(os.Stderr, "usage: nerv issue [list | new | assign | bundle | propose | close] ...")
 		return 2
 	}
 	fs := flag.NewFlagSet("issue new", flag.ContinueOnError)

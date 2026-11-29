@@ -136,6 +136,7 @@ sync_interval = "5m"
 dream_interval = "30m"
 stale_interval = "15m"
 open_stale_cases = false
+auto_propose_cases = true
 
 # 선택: 옵시디언 호환 로컬 마크다운 Vault (폐쇄망 airgapped에서도 secure Vault 사용 가능)
 [vaults.team-notes]

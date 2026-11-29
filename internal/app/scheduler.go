@@ -15,11 +15,12 @@ import (
 
 // SchedulerConfig configures periodic background connector polling, idle Dream consolidation, and Stale artifact triage.
 type SchedulerConfig struct {
-	Enabled        bool          `json:"enabled"`
-	SyncInterval   time.Duration `json:"sync_interval"`
-	DreamInterval  time.Duration `json:"dream_interval"`
-	StaleInterval  time.Duration `json:"stale_interval"`
-	OpenStaleCases bool          `json:"open_stale_cases"`
+	Enabled          bool          `json:"enabled"`
+	SyncInterval     time.Duration `json:"sync_interval"`
+	DreamInterval    time.Duration `json:"dream_interval"`
+	StaleInterval    time.Duration `json:"stale_interval"`
+	OpenStaleCases   bool          `json:"open_stale_cases"`
+	AutoProposeCases bool          `json:"auto_propose_cases"`
 }
 
 // SchedulerJobStatus reports runtime state and last outcome of one periodic background job.
@@ -126,6 +127,21 @@ func (s *Service) Scheduler() *Scheduler {
 // SchedulerStatus returns a zone-filtered snapshot of the background scheduler's jobs.
 func (s *Service) SchedulerStatus(readerZone zone.Zone) SchedulerStatus {
 	return s.Scheduler().Status(readerZone)
+}
+
+// AutoProposeCasesEnabled reports whether automatic Case Proposal generation (`case_propose`) is enabled on intake/sync.
+func (s *Service) AutoProposeCasesEnabled() bool {
+	if s.scheduler == nil {
+		return false
+	}
+	return s.scheduler.AutoProposeCasesEnabled()
+}
+
+// AutoProposeCasesEnabled reports whether `auto_propose_cases` is active in the scheduler configuration.
+func (sc *Scheduler) AutoProposeCasesEnabled() bool {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	return sc.cfg.AutoProposeCases
 }
 
 // Reconfigure updates intervals/enabled flags in-place and starts or stops active loops whenever bound to a host context.
@@ -364,6 +380,20 @@ func (sc *Scheduler) execConnectorSync(ctx context.Context) (string, bool, error
 	}
 	if firstErr != nil && synced == 0 {
 		return "", false, firstErr
+	}
+	proposedCount := 0
+	if sc.AutoProposeCasesEnabled() {
+		if proposedCaseIDs, pErr := sc.svc.ProposeCasesForUnlinkedIssues(ctx); pErr == nil && len(proposedCaseIDs) > 0 {
+			proposedCount = len(proposedCaseIDs)
+			for _, cid := range proposedCaseIDs {
+				if c, lErr := sc.svc.LoadCase(ctx, cid); lErr == nil && c != nil && c.Zone == zone.Open {
+					touchedOpen = true
+				}
+			}
+		}
+	}
+	if proposedCount > 0 {
+		return fmt.Sprintf("커넥터 %d개 점검 완료 (신규 %d건, 갱신 %d건, 케이스 제안 %d건)", synced, opened, updated, proposedCount), touchedOpen, nil
 	}
 	return fmt.Sprintf("커넥터 %d개 점검 완료 (신규 %d건, 갱신 %d건)", synced, opened, updated), touchedOpen, nil
 }

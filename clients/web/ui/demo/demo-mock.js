@@ -385,7 +385,7 @@
       config_path: "nerv.toml",
       persisted_tier: "hybrid-zones",
       deployment_tier: "hybrid-zones",
-      scheduler: {enabled: true, sync_interval: "5m", dream_interval: "15m", stale_interval: "30m", open_stale_cases: false},
+      scheduler: {enabled: true, sync_interval: "5m", dream_interval: "15m", stale_interval: "30m", open_stale_cases: false, auto_propose_cases: true},
       vaults: [
         {name: "team-vault", zone: "secure", path: "/var/lib/nerv/vaults/team-vault"},
         {name: "public-notes", zone: "open", path: "/var/lib/nerv/vaults/public-notes"}
@@ -422,7 +422,7 @@
 
   const pending = () => state.decisions.filter(d => !d.resolved);
   const snapshot = items => digest(items.map(d => d.case_id + ":" + d.decision_id + ":" + d.kind).join("\n"));
-  const visibleCases = z => state.cases.filter(c => z === "secure" || c.zone === "open");
+  const visibleCases = z => state.cases.filter(c => !c.dismissed_proposal && (z === "secure" || c.zone === "open"));
   const byZone = (list, z, key = "zone") => list.filter(x => z === "secure" || x[key] === "open");
 
   function json(status, body) {
@@ -483,7 +483,8 @@
   function linksForCase(caseId, z) {
     const out = [], seen = new Set();
     for (const iss of byZone(state.issues, z)) {
-      if (iss.active_case_id !== caseId) continue;
+      const propMatch = state.decisions.some(d => d.case_id === caseId && d.kind === "case_propose" && (d.case_proposal?.issue_ids || []).includes(iss.issue_id));
+      if (iss.active_case_id !== caseId && !propMatch) continue;
       for (const lk of linksForIssue(iss)) {
         if (!seen.has(lk.ref)) { seen.add(lk.ref); out.push(lk); }
       }
@@ -931,8 +932,32 @@
       if (opt === "abort_case") {
         c.aborted = true;
         c.state = "closed";
+        if (card.kind === "case_propose") c.dismissed_proposal = true;
         for (const n of (c.dag_nodes || [])) {
           if (n.kind === "task" && n.status !== "passed" && n.status !== "failed") n.status = "cancelled";
+        }
+      }
+      else if (card.kind === "case_propose") {
+        const propIds = card.case_proposal?.issue_ids || [];
+        if (opt === "admit_case") {
+          if (c) c.state = "investigating";
+          for (const iid of propIds) {
+            const iss = state.issues.find(i => i.issue_id === iid);
+            if (iss) { iss.active_case_id = card.case_id; if (iss.status === "open" || iss.status === "triaged") iss.status = "in_case"; }
+          }
+        } else if (opt.startsWith("merge_case:")) {
+          const targetCid = opt.slice("merge_case:".length).trim();
+          for (const iid of propIds) {
+            const iss = state.issues.find(i => i.issue_id === iid);
+            if (iss) { iss.active_case_id = targetCid; if (iss.status === "open" || iss.status === "triaged") iss.status = "in_case"; }
+          }
+          if (c) { c.aborted = true; c.state = "closed"; c.dismissed_proposal = true; }
+        } else if (opt === "close_wontfix") {
+          for (const iid of propIds) {
+            const iss = state.issues.find(i => i.issue_id === iid);
+            if (iss) { iss.status = "wontfix"; iss.resolution_kind = "not_needed"; iss.resolution_note = "결정 수신함에서 케이스 불필요로 종결 처리함"; iss.closed_by_seat = "manager"; }
+          }
+          if (c) { c.aborted = true; c.state = "closed"; c.dismissed_proposal = true; }
         }
       }
       else if (card.kind === "pact_ratify") {
@@ -1704,6 +1729,86 @@
     return json(400, {error: "invalid triage mode"});
   }
 
+  function proposeDemoCaseForIssueList(targetIssues) {
+    const cleanIds = targetIssues.map(i => i.issue_id);
+    const baseNum = String(targetIssues[0].issue_id || "90").replace(/^ISS-/i, "");
+    let cid = `CASE-PROP-${baseNum}`;
+    let seq = 2;
+    while (state.cases.some(c => c.case_id === cid)) cid = `CASE-PROP-${baseNum}-${seq++}`;
+    const targetZone = targetIssues.some(i => i.zone === "secure") ? "secure" : "secure";
+    const goal = targetIssues.length === 1 ? targetIssues[0].title : `${targetIssues[0].title} 외 ${targetIssues.length - 1}건 통합 대응`;
+    const created = {
+      case_id: cid, goal, zone: targetZone, state: "triage",
+      evidence_secured: false, pact_id: "", gates_passed: 0, gates_total: 0,
+      external_ref: targetIssues[0].external_ref || "",
+      appetite: {max_minutes: 45, spent_minutes: 0, max_cost_usd: 2.0, spent_cost_usd: 0},
+      forecast: {hill_position: "triage", eta_p50_minutes: 20, eta_p85_minutes: 35},
+      decisions: [], gate_tasks: [], dag_nodes: []
+    };
+    state.cases.unshift(created);
+    const activeCases = state.cases.filter(c => !c.aborted && !c.dismissed_proposal && c.state !== "closed" && c.state !== "verified" && c.state !== "triage").slice(0, 2);
+    const decId = "dec_propose_" + cid.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const options = [
+      {option_id: "admit_case", label: "(권장) 제안된 케이스 생성 확인", expected_outcome: `${cid} 케이스를 개설하고 연결 이슈 ${targetIssues.length}건 조사를 시작합니다`, risk: "실제 코드 변경 전 별도 실행 계획 승인 단계를 거칩니다"},
+      ...activeCases.map(ac => ({option_id: "merge_case:" + ac.case_id, label: `기존 케이스(${ac.case_id})에 연결`, expected_outcome: `새 케이스를 만들지 않고 ${ac.case_id} 케이스에 이슈를 묶습니다`, risk: "기존 케이스의 조사 및 실행 범위가 넓어질 수 있습니다"})),
+      {option_id: "close_wontfix", label: "케이스 불필요 - 이슈 종결", expected_outcome: "케이스 개설 없이 해당 이슈를 불필요(wontfix) 상태로 종결합니다", risk: "외부 트래커 이슈는 자동으로 닫지 않습니다"}
+    ];
+    const dec = {
+      decision_id: decId,
+      case_id: cid,
+      zone: targetZone,
+      ref_id: cleanIds.join(","),
+      kind: "case_propose",
+      risk_tier: "low",
+      blocking_case: false,
+      case_proposal: {issue_ids: cleanIds, suggested_seat: "orders-api"},
+      headline: targetIssues.length === 1 ? `케이스 제안: ${targetIssues[0].title} (${targetIssues[0].issue_id})` : `케이스 제안: ${targetIssues[0].title} 외 ${targetIssues.length - 1}건 (${cleanIds.join(", ")})`,
+      blocking_impact: "확인 전까지 에이전트가 케이스 조사를 시작하지 않고 대기합니다",
+      tried_and_evidence: [
+        ...targetIssues.map(i => `유입 이슈 ${i.issue_id} (${i.severity}/${i.kind}): ${i.title}`),
+        `제안 케이스: ${cid} (보안 구역: ${targetZone}, 시간 한도 45분, 비용 한도 $2.00)`,
+        "추천 담당 에이전트: orders-api (backend-dev / codex)"
+      ],
+      options,
+      approve_options: ["admit_case"],
+      system_actions: ["defer", "abort_case"],
+      recommendation: "admit_case",
+      resolved: false
+    };
+    state.decisions.unshift(dec);
+    broadcast({type: "decision.requested", case_id: cid, zone: targetZone, data: {decision_id: decId, kind: "case_propose"}});
+    return {cid, decId};
+  }
+
+  function proposeDemoIssues(body) {
+    const rawIds = Array.isArray(body?.issue_ids) ? body.issue_ids.map(x => String(x || "").trim()).filter(Boolean) : [];
+    if (rawIds.length > 0) {
+      const targetIssues = [];
+      for (const id of rawIds) {
+        const iss = state.issues.find(i => i.issue_id === id);
+        if (!iss) return json(404, {error: `issue not found: ${id}`});
+        if (iss.status === "wontfix" || iss.status === "released") return json(409, {error: "issue already finalized"});
+        if (iss.active_case_id) return json(400, {error: `issue ${id} is already linked to case ${iss.active_case_id}`});
+        targetIssues.push(iss);
+      }
+      const {cid, decId} = proposeDemoCaseForIssueList(targetIssues);
+      return json(201, {proposed: true, count: 1, case_id: cid, decision_id: decId, case_ids: [cid]});
+    }
+    const alreadyProposed = new Set();
+    for (const d of state.decisions) {
+      if (d.kind === "case_propose") {
+        for (const iid of (d.case_proposal?.issue_ids || [])) alreadyProposed.add(iid);
+      }
+    }
+    const createdIds = [];
+    for (const iss of state.issues) {
+      if (iss.active_case_id || (iss.status !== "open" && iss.status !== "triaged") || alreadyProposed.has(iss.issue_id)) continue;
+      const {cid} = proposeDemoCaseForIssueList([iss]);
+      createdIds.push(cid);
+    }
+    return json(200, {proposed: createdIds.length > 0, count: createdIds.length, case_ids: createdIds});
+  }
+
   function closeDemoIssue(issueId, body) {
     const iss = state.issues.find(i => i.issue_id === issueId);
     if (!iss) return json(404, {error: "issue not found"});
@@ -1957,6 +2062,7 @@
       const caseDocsMatch = /^\/api\/cases\/([^/]+)\/docs$/.exec(path);
       if (method === "POST" && caseDocsMatch) return attachDemoCaseDoc(decodeURIComponent(caseDocsMatch[1]), body);
       if (method === "POST" && path === "/api/issues/triage") return triageDemoIssues(body);
+      if (method === "POST" && path === "/api/issues/propose") return proposeDemoIssues(body);
       const closeIssMatch = /^\/api\/issues\/([^/]+)\/close$/.exec(path);
       if (method === "POST" && closeIssMatch) return closeDemoIssue(decodeURIComponent(closeIssMatch[1]), body);
       if (method === "POST" && path === "/api/cases") return createDemoCase(body);

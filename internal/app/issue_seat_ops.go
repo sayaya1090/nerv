@@ -638,10 +638,11 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 				askDir, dErr := os.MkdirTemp(rtRoot, "seat-ask-*")
 				if dErr == nil {
 					defer os.RemoveAll(askDir)
-					_ = os.WriteFile(filepath.Join(askDir, "brief.txt"), []byte(strings.Join(contextLines, "\n")), 0o600)
+					briefText := strings.Join(contextLines, "\n")
+					_ = os.WriteFile(filepath.Join(askDir, "brief.txt"), []byte(briefText), 0o600)
 					prompt := fmt.Sprintf(
-						"당신은 NERV 전담 에이전트 '%s' (세션 '%s')입니다. 작업 디렉터리의 brief.txt(도시에르 및 현재 세션 대화 이력)만 참조하여 관리자의 질문에 명확하고 간결하게 답하세요.\n\n질문: %s",
-						st.SeatID, sessID, q,
+						"당신은 NERV 담당 에이전트 '%s' (세션 '%s')입니다. 아래 컨텍스트 요약만 바탕으로 불필요한 파일 탐색 없이 관리자의 질문에 명확하고 간결하게 답하세요.\n\n[컨텍스트 요약]\n%s\n\n[질문]\n%s",
+						st.SeatID, sessID, briefText, q,
 					)
 					seatEP, epErr := s.resolveSeatEndpoint(st.Zone, st.EndpointProfile)
 					var out port.RunOutput
@@ -688,13 +689,22 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 
 	if answer == "" {
 		var b strings.Builder
-		fmt.Fprintf(&b, "[좌석 도시에르 브리핑 - 대의원 미연결] %s (%s / %s, 세션 %s)\n",
-			st.SeatID, st.ArchetypeID, st.Delegate, sessID)
+		if consultErrStr != "" {
+			fmt.Fprintf(&b, "[에이전트 런타임 호출 실패 - 에이전트 지식 요약으로 대체] %s (%s / %s, 세션 %s)\n",
+				st.SeatID, st.ArchetypeID, st.Delegate, sessID)
+		} else {
+			fmt.Fprintf(&b, "[에이전트 지식 요약 - 에이전트 런타임 미연결] %s (%s / %s, 세션 %s)\n",
+				st.SeatID, st.ArchetypeID, st.Delegate, sessID)
+		}
 		if len(st.AllowedNamespaces) > 0 {
 			fmt.Fprintf(&b, "- 담당 범위: %s\n", strings.Join(st.AllowedNamespaces, ", "))
 		}
-		fmt.Fprintf(&b, "- 참조된 도시에르 원칙 수: %d개 / 현재 세션 누적 대화: %d턴\n", recalledCount, len(sessionTurns))
-		fmt.Fprintf(&b, "- 실시간 CLI 대의원 응답을 받으려면 `nerv-web -enable-execution` 또는 `nerv seat ask`로 실행 엔진을 연결하세요.")
+		fmt.Fprintf(&b, "- 참조된 에이전트 지식 항목: %d개 / 현재 세션 누적 대화: %d턴\n", recalledCount, len(sessionTurns))
+		if consultErrStr != "" {
+			fmt.Fprintf(&b, "- 에이전트 런타임(%s) 호출 중 오류가 발생해 저장된 에이전트 지식 요약만 표시합니다.", st.Delegate)
+		} else {
+			fmt.Fprintf(&b, "- 실시간 응답을 받으려면 실행 엔진이 연결된 웹 서버 또는 `nerv seat ask`를 사용하세요.")
+		}
 		answer = b.String()
 	}
 

@@ -320,6 +320,25 @@ public class Cases implements EntryPoint {
         HTMLElement bulkGrid = add(panel, "div", "");
         bulkGrid.className = "issue-bulk-grid";
 
+        HTMLElement proposeBox = add(bulkGrid, "div", "");
+        proposeBox.className = "issue-bulk-box";
+        add(proposeBox, "h4", Labels.t("cases.s181", "케이스 자동 제안 받기"));
+        add(proposeBox, "p", Labels.t("cases.s182", "체크한 이슈가 있으면 묶어서 한 건으로 제안하고, 없으면 미연결 이슈 전체를 결정 수신함에 제안합니다.")).className = "panel-sub";
+        HTMLElement pActions = add(proposeBox, "div", "");
+        pActions.className = "form-actions";
+        actionWithIcon(pActions, Labels.t("cases.s183", "결정 수신함에 케이스 제안 올리기"), () -> {
+            JSONObject body = new JSONObject();
+            if (!selectedIssueIds.isEmpty()) {
+                JSONArray idsArr = new JSONArray();
+                int idx = 0;
+                for (String selId : selectedIssueIds) idsArr.set(idx++, new JSONString(selId));
+                body.put("issue_ids", idsArr);
+                selectedIssueIds.clear();
+            }
+            triageOpen = true;
+            Host.proposeIssues(body.toString());
+        }, true, Icons.LIGHTBULB, false).id = "submit-propose-issues";
+
         HTMLElement bundleBox = add(bulkGrid, "div", "");
         bundleBox.className = "issue-bulk-box";
         add(bundleBox, "h4", Labels.t("cases.s122", "선택한 이슈로 케이스 만들기"));

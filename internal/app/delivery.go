@@ -126,6 +126,10 @@ func (s *Service) OpenIssue(ctx context.Context, iss delivery.Issue) error {
 	if secCaseBind != "" {
 		return s.saveSecureCrossZoneIssueBinding(iss.IssueID, secCaseBind)
 	}
+	if s.AutoProposeCasesEnabled() && strings.TrimSpace(iss.ActiveCaseID) == "" &&
+		(iss.Status == delivery.IssueOpen || iss.Status == delivery.IssueTriaged) {
+		s.autoProposeIssueIfEligible(ctx, iss.IssueID)
+	}
 	return nil
 }
 

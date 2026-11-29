@@ -133,6 +133,26 @@ func (d *CLIDelegate) binaryName() string {
 	return d.cfg.Harness
 }
 
+// isNativeHarnessBinary returns true when no BinaryOverride is set OR when BinaryOverride points to a real
+// installed CLI binary whose basename matches d.cfg.Harness outside temporary test directories.
+func (d *CLIDelegate) isNativeHarnessBinary(binPath string) bool {
+	if strings.TrimSpace(d.cfg.BinaryOverride) == "" {
+		return true
+	}
+	base := strings.TrimSuffix(filepath.Base(strings.TrimSpace(binPath)), ".exe")
+	if base != d.cfg.Harness {
+		return false
+	}
+	cleanBin := evalOrAbs(binPath)
+	for _, td := range []string{os.TempDir(), "/tmp", "/private/tmp"} {
+		cleanTD := evalOrAbs(td)
+		if cleanTD != "" && (cleanBin == cleanTD || strings.HasPrefix(cleanBin, cleanTD+string(filepath.Separator))) {
+			return false
+		}
+	}
+	return true
+}
+
 // Probe checks EndpointProfile Zone compatibility, binary availability, and CLI version responsiveness.
 func (d *CLIDelegate) Probe(ctx context.Context) (port.ProbeResult, error) {
 	res := port.ProbeResult{
@@ -432,8 +452,9 @@ func (d *CLIDelegate) runProcess(
 	allowedLocalURL := effectiveEP.BaseURL
 	enforceOpenProxy := effectiveZone == zone.Open && len(effectiveEP.AllowedDomains) > 0
 	bridgeOpenEndpoint := runtime.GOOS == "linux" && !d.cfg.DisableOSSandbox && effectiveZone == zone.Open && isLoopbackHost(allowedLocalURL)
+	nativeHarnessBin := d.isNativeHarnessBinary(binPath)
 	nativeSecureCloudCLI := effectiveZone == zone.Secure &&
-		strings.TrimSpace(d.cfg.BinaryOverride) == "" &&
+		nativeHarnessBin &&
 		effectiveEP.ApprovedForSecure &&
 		strings.HasPrefix(strings.ToLower(strings.TrimSpace(effectiveEP.BaseURL)), "https://") &&
 		!isLoopbackHost(effectiveEP.BaseURL) &&
@@ -466,15 +487,15 @@ func (d *CLIDelegate) runProcess(
 	execBin := binPath
 	execArgv := argv
 	childEnv := BuildSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone, effectiveEP, allowedLocalURL, proxy.ProxyToken, d.cfg.PassEnvPrefixes)
-	if strings.TrimSpace(d.cfg.BinaryOverride) == "" {
+	if nativeHarnessBin {
 		switch d.cfg.Harness {
 		case "codex":
-			execArgv, childEnv, err = PrepareCodexRuntime(sandboxHome, workdir, allowedLocalURL, proxy.ProxyToken, effectiveEP.AuthEnv, execArgv, childEnv)
+			execArgv, childEnv, err = PrepareCodexRuntime(sandboxHome, workdir, effectiveZone, !d.cfg.DisableOSSandbox, allowedLocalURL, proxy.ProxyToken, effectiveEP.AuthEnv, execArgv, childEnv)
 			if err != nil {
 				return port.RunOutput{}, err
 			}
 		case "agy":
-			execArgv, stdinText, allowedReadSubpaths = PrepareAgyRuntime(sandboxHome, effectiveZone, stdinText, execArgv)
+			execArgv, stdinText, allowedReadSubpaths = PrepareAgyRuntime(sandboxHome, effectiveZone, !d.cfg.DisableOSSandbox, stdinText, execArgv)
 		case "magi":
 			execArgv, childEnv, allowedReadSubpaths = PrepareMagiRuntime(sandboxHome, effectiveZone, effectiveEP, allowedLocalURL, proxy.ProxyToken, execArgv, childEnv)
 		}
@@ -509,7 +530,7 @@ func (d *CLIDelegate) runProcess(
 	}
 	var openCodePW string
 	if !d.cfg.DisableOSSandbox {
-		if d.cfg.Harness == "opencode" && strings.TrimSpace(d.cfg.BinaryOverride) == "" && runtime.GOOS == "darwin" {
+		if d.cfg.Harness == "opencode" && nativeHarnessBin && runtime.GOOS == "darwin" {
 			srvURL, extraPort, pw, stopSrv, sErr := startSandboxedOpenCodeServer(ctx, binPath, workdir, childEnv, sbSpec, d.cfg.InterruptGrace)
 			if sErr != nil {
 				return port.RunOutput{}, sErr

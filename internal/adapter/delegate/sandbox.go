@@ -211,10 +211,11 @@ func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error
 		}
 		origDirector(req)
 		req.Host = target.Host
+		req.Header["X-Forwarded-For"] = nil
 		req.Header.Del("X-Nerv-Proxy-Token")
 		if upstreamAuth != "" {
 			req.Header.Set("Authorization", "Bearer "+upstreamAuth)
-		} else {
+		} else if b, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer "); ok && strings.TrimSpace(b) == proxyToken {
 			req.Header.Del("Authorization")
 		}
 	}
@@ -678,6 +679,8 @@ func buildDarwinSeatbeltProfile(
 	if spec.Zone == zone.Secure || spec.EnforceOpenProxy {
 		b.WriteString("(deny network-outbound)\n")
 		if spec.Zone == zone.Secure && !spec.EnforceOpenProxy && spec.AllowSecureCloudCLI {
+			b.WriteString("(allow network-outbound (literal \"/private/var/run/mDNSResponder\"))\n")
+			b.WriteString("(allow network-outbound (remote udp \"*:53\"))\n")
 			b.WriteString("(allow network-outbound (remote tcp \"*:443\"))\n")
 			b.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
 		}

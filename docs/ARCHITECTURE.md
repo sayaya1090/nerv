@@ -179,7 +179,7 @@ stateDiagram-v2
 
 ### 2.2 관리자 화면 구성 (상황판 + 결정 수신함)
 
-모든 결정 카드는 12종 결정 유형(`pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `milestone_waive`, `delegate_failover`)별 고유 선택지(`options[]`)와 전 카드 공통 제어 동작(`defer`, `abort_case`)을 분리해 일관된 조작을 제공합니다. 2인 검증 불일치로 상정된 `contest` 카드는 고위험(`risk_tier: "high"`)으로 분류되어 현재 산출물 채택(`accept_task_output`) 시 일회용 근거 열람 토큰(`evtok_*`)을 요구하며, 단순 재실행(`retry_task`)은 즉시 실행할 수 있습니다.
+모든 결정 카드는 13종 결정 유형(`case_propose`, `pact_ratify`, `declassify`, `provision_seat`, `budget_tripped`, `retries_exhausted`, `contest`, `contract_retire`, `untaint_approve`, `tainted_merge_approve`, `deploy_approve`, `milestone_waive`, `delegate_failover`)별 고유 선택지(`options[]`)와 전 카드 공통 제어 동작(`defer`, `abort_case`)을 분리해 일관된 조작을 제공합니다. 신규 이슈 유입 시 `auto_propose_cases = true`가 켜져 있으면 코디네이터가 `case_propose` 카드를 자동 생성해 운영자가 확인 버튼만 눌러 케이스를 개설할 수 있으며, 2인 검증 불일치로 상정된 `contest` 카드는 고위험(`risk_tier: "high"`)으로 분류되어 현재 산출물 채택(`accept_task_output`) 시 일회용 근거 열람 토큰(`evtok_*`)을 요구하고 단순 재실행(`retry_task`)은 즉시 실행할 수 있습니다.
 
 ```
 nerv / cases                                     ● 결정 대기 3건, 진행 3건, 정체 경보 1건

@@ -244,11 +244,12 @@ func BuildSchedulerConfig(cfg *config.Config) app.SchedulerConfig {
 		return d
 	}
 	return app.SchedulerConfig{
-		Enabled:        cfg.Scheduler.Enabled,
-		SyncInterval:   parseDur(cfg.Scheduler.SyncInterval),
-		DreamInterval:  parseDur(cfg.Scheduler.DreamInterval),
-		StaleInterval:  parseDur(cfg.Scheduler.StaleInterval),
-		OpenStaleCases: cfg.Scheduler.OpenStaleCases,
+		Enabled:          cfg.Scheduler.Enabled,
+		SyncInterval:     parseDur(cfg.Scheduler.SyncInterval),
+		DreamInterval:    parseDur(cfg.Scheduler.DreamInterval),
+		StaleInterval:    parseDur(cfg.Scheduler.StaleInterval),
+		OpenStaleCases:   cfg.Scheduler.OpenStaleCases,
+		AutoProposeCases: cfg.Scheduler.AutoProposeCases,
 	}
 }
 

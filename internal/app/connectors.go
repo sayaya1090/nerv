@@ -53,6 +53,7 @@ type SyncSummary struct {
 	IssuesUpdated int       `json:"issues_updated"`
 	PRsLinked     int       `json:"prs_linked"`
 	SyncedIssueID []string  `json:"synced_issue_ids,omitempty"`
+	CasesProposed []string  `json:"cases_proposed,omitempty"`
 }
 
 // WithConnectors attaches operator-configured ExternalConnectors (`[integrations.*]`) onto Service.
@@ -205,6 +206,15 @@ func (s *Service) IngestExternalItems(
 		Connector: connectorName,
 		Zone:      connZone,
 	}
+	var prevCaseSet map[string]bool
+	if s.AutoProposeCasesEnabled() {
+		if prevIDs, lErr := s.store.ListCases(ctx); lErr == nil {
+			prevCaseSet = make(map[string]bool, len(prevIDs))
+			for _, cid := range prevIDs {
+				prevCaseSet[cid] = true
+			}
+		}
+	}
 
 	for _, ei := range extIssues {
 		extRef := strings.TrimSpace(ei.ExternalRef)
@@ -247,6 +257,9 @@ func (s *Service) IngestExternalItems(
 				byExtRef[extRef] = updated
 				sum.IssuesUpdated++
 				sum.SyncedIssueID = append(sum.SyncedIssueID, updated.IssueID)
+				if s.AutoProposeCasesEnabled() && strings.TrimSpace(updated.ActiveCaseID) == "" && updated.Status == delivery.IssueOpen {
+					s.autoProposeIssueIfEligible(ctx, updated.IssueID)
+				}
 			}
 			continue
 		}
@@ -464,6 +477,17 @@ func (s *Service) IngestExternalItems(
 
 	slices.Sort(sum.SyncedIssueID)
 	sum.SyncedIssueID = slices.Compact(sum.SyncedIssueID)
+	if s.AutoProposeCasesEnabled() {
+		_, _ = s.ProposeCasesForUnlinkedIssues(ctx)
+		if afterIDs, lErr := s.store.ListCases(ctx); lErr == nil {
+			for _, cid := range afterIDs {
+				if prevCaseSet == nil || !prevCaseSet[cid] {
+					sum.CasesProposed = append(sum.CasesProposed, cid)
+				}
+			}
+			slices.Sort(sum.CasesProposed)
+		}
+	}
 	return sum, nil
 }
 
@@ -1036,6 +1060,17 @@ func (s *Service) ResolveCaseExternalLinks(c *caseflow.Case, issues map[string]d
 	for id, iss := range issues {
 		if iss.ActiveCaseID == c.ID && (readerZone != zone.Open || iss.Zone == zone.Open) {
 			issIDs = append(issIDs, id)
+		}
+	}
+	for _, d := range c.Decisions {
+		if d.CaseProposal != nil {
+			for _, id := range d.CaseProposal.IssueIDs {
+				if iss, exists := issues[id]; exists && (readerZone != zone.Open || iss.Zone == zone.Open) {
+					if !slices.Contains(issIDs, id) {
+						issIDs = append(issIDs, id)
+					}
+				}
+			}
 		}
 	}
 	slices.Sort(issIDs)

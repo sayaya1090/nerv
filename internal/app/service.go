@@ -268,13 +268,17 @@ func (s *Service) ValidateLedgerForTier(ctx context.Context, tier string) error 
 			return fmt.Errorf("%w: existing seat %q uses open zone under %s tier", ErrTierForbidsOpenZone, st.SeatID, clean)
 		}
 	}
-	rows, _, err := s.Dashboard(ctx)
+	caseIDs, err := s.store.ListCases(ctx)
 	if err != nil {
 		return fmt.Errorf("inspect cases for %s tier: %w", clean, err)
 	}
-	for _, row := range rows {
-		if row.Case != nil && row.Case.Zone == zone.Open {
-			return fmt.Errorf("%w: existing case %q uses open zone under %s tier", ErrTierForbidsOpenZone, row.Case.ID, clean)
+	for _, cid := range caseIDs {
+		c, lErr := s.LoadCase(ctx, cid)
+		if lErr != nil {
+			return fmt.Errorf("inspect case %q for %s tier: %w", cid, clean, lErr)
+		}
+		if c != nil && c.Zone == zone.Open {
+			return fmt.Errorf("%w: existing case %q uses open zone under %s tier", ErrTierForbidsOpenZone, c.ID, clean)
 		}
 	}
 	issues, err := s.ListIssues(ctx, zone.Secure)
@@ -964,6 +968,19 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 	if err := c.ResolveDecision(decisionID, option, extendMinutes, 0); err != nil {
 		return err
 	}
+	var postAppendProposalAdmit bool
+	if decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil && option != "defer" && option != "abort_case" {
+		if option == "admit_case" {
+			if _, err := s.validateCaseProposalAdmit(ctx, c, decItem); err != nil {
+				return err
+			}
+			postAppendProposalAdmit = true
+		} else {
+			if err := s.applyCaseProposalResolution(ctx, c, decItem, option); err != nil {
+				return err
+			}
+		}
+	}
 	if decItem.Kind == caseflow.KindDelegateFailover && decItem.RefID != "" {
 		if strings.HasPrefix(decItem.RefID, "verifier:") || strings.HasPrefix(decItem.RefID, "verifier2:") {
 			// Task-scoped verifier failover: NEVER mutate the producer Seat's routing!
@@ -1037,8 +1054,13 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvData,
 		})
 	}
-	_, err := s.store.AppendCase(ctx, caseID, evs...)
-	return err
+	if _, err := s.store.AppendCase(ctx, caseID, evs...); err != nil {
+		return err
+	}
+	if postAppendProposalAdmit {
+		return s.applyCaseProposalResolution(ctx, c, decItem, option)
+	}
+	return nil
 }
 
 // LoadCase reconstructs a Case deterministically by replaying its JSONL event stream.
@@ -1201,6 +1223,9 @@ func (s *Service) Dashboard(ctx context.Context) ([]DashboardRow, []caseflow.Dec
 		if err != nil {
 			return nil, nil, err
 		}
+		if c.IsDismissedProposal() {
+			continue
+		}
 		fv := forecast.Compute(c, nil, nil, nil, nil, 1)
 		rows = append(rows, DashboardRow{Case: c, Forecast: fv})
 		for _, d := range c.Decisions {
@@ -1250,6 +1275,9 @@ func ResolveDecisionAssignees(dec caseflow.DecisionItem, seats map[string]archet
 	}
 	if dec.Declassify != nil {
 		push(dec.Declassify.ProducerSeat)
+	}
+	if dec.CaseProposal != nil {
+		push(dec.CaseProposal.SuggestedSeat)
 	}
 	if dec.RefID != "" {
 		if _, ok := seats[dec.RefID]; ok {
@@ -1429,8 +1457,9 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 				inqCellDir, cellErr := os.MkdirTemp(rtRoot, "inq-cell-*")
 				if cellErr == nil {
 					defer os.RemoveAll(inqCellDir)
-					_ = os.WriteFile(filepath.Join(inqCellDir, "brief.txt"), []byte(strings.Join(contextLines, "\n")), 0o600)
-					prompt := "당신은 NERV 전담 에이전트 '" + st.SeatID + "'입니다. 작업 디렉터리의 brief.txt 사실만 바탕으로 관리자의 질문에 간결히 답하세요.\n\n관리자 질문: " + q
+					briefText := strings.Join(contextLines, "\n")
+					_ = os.WriteFile(filepath.Join(inqCellDir, "brief.txt"), []byte(briefText), 0o600)
+					prompt := "당신은 NERV 담당 에이전트 '" + st.SeatID + "'입니다. 아래 원장 사실만 바탕으로 불필요한 파일 탐색 없이 관리자의 질문에 간결히 답하세요.\n\n[원장 사실 요약]\n" + briefText + "\n\n[관리자 질문]\n" + q
 					seatEP, epErr := s.resolveSeatEndpoint(st.Zone, st.EndpointProfile)
 					var out port.RunOutput
 					var cErr error
@@ -1484,7 +1513,11 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 
 	if answer == "" {
 		var b strings.Builder
-		fmt.Fprintf(&b, "[코디네이터 원장 요약 - 대의원 미호출] 담당 에이전트(%s) 관련 원장 기록 요약입니다.\n", seatID)
+		if consultErrStr != "" {
+			fmt.Fprintf(&b, "[코디네이터 원장 요약 - 에이전트 런타임 호출 실패] 담당 에이전트(%s) 관련 원장 기록 요약입니다.\n", seatID)
+		} else {
+			fmt.Fprintf(&b, "[코디네이터 원장 요약 - 에이전트 런타임 미호출] 담당 에이전트(%s) 관련 원장 기록 요약입니다.\n", seatID)
+		}
 		fmt.Fprintf(&b, "• 안건 및 영향: %s (%s)\n", dec.Headline, dec.BlockingImpact)
 		if len(dec.TriedAndEvidence) > 0 {
 			fmt.Fprintf(&b, "• 원장 검증 근거: %s\n", strings.Join(dec.TriedAndEvidence, " / "))

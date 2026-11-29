@@ -27,6 +27,7 @@ public final class Host {
     public static native void inspectEvidence(String caseId, String decisionId, TokenCallback onToken);
     public static native void onEvidenceInvalidated(InvalidationCallback onInvalidated);
     public static native void resolve(String caseId, String decisionId, String option, String label, String snapshot, String evidenceToken);
+    public static native void resolveQuick(String caseId, String decisionId, String option, String snapshot);
     public static native void prune(String seatId, String seatZone, String entryId, String label);
     public static native void deployRelease(String releaseId, String label);
     public static native void rollbackRelease(String releaseId, String label);
@@ -52,6 +53,7 @@ public final class Host {
     public static native void saveSettings(String settingsJson);
     public static native void runDoctor(JsonCallback onResult);
     public static native void triageIssues(String bodyJson);
+    public static native void proposeIssues(String bodyJson);
     public static native void closeIssue(String issueId, String bodyJson);
     public static native void askSeat(String seatId, String sessionId, String question, JsonCallback onDone);
     public static native void steerCase(String caseId, String bodyJson, JsonCallback onDone);

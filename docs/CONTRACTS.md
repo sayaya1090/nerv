@@ -67,7 +67,7 @@
 | | `evidence.recorded` | 오르막 재현 테스트/트레이스 확보 (`kind`, `artifact_ref`) |
 | | `hill.moved` | `from` / `to` ∈ `triage` \| `investigating` \| `at_risk` \| `coordinating` \| `pact_drafted` \| `crest_review` \| `cell_running` \| `gate_checking` \| `integrating` \| `blocked_on_decision` \| `verified` \| `closed` (복귀 시 `resume_target` 포함) |
 | | `case.closed` | `resolution` ∈ `verified` \| `discarded` \| `aborted` \| `rejected_in_triage`, `merge_commit_sha`, `measured_metrics` |
-| **관리자 결정** | `decision.requested` | `decision_id`(`dec_*`), `ref_id`(연관 `pact_id`/`sprop_*`/`decl_*`/`release_id` 선택), `target_sha256`(비준 대상 본문 해시 선택), `risk_tier`(`low`\|`medium`\|`high`), `blocking_case`(`bool`: `true`면 케이스 전체를 `blocked_on_decision`으로 정지, `false`면 진행 유지하고 의존 태스크만 대기), `kind` ∈ `pact_ratify` \| `declassify` \| `provision_seat` \| `budget_tripped` \| `retries_exhausted` \| `contest` \| `contract_retire` \| `untaint_approve` \| `tainted_merge_approve` \| `deploy_approve` \| `milestone_waive` \| `delegate_failover` |
+| **관리자 결정** | `decision.requested` | `decision_id`(`dec_*`), `ref_id`(연관 이슈 ID/`pact_id`/`sprop_*`/`decl_*`/`release_id` 선택), `target_sha256`(비준 대상 본문 해시 선택), `risk_tier`(`low`\|`medium`\|`high`), `blocking_case`(`bool`: `true`면 케이스 전체를 `blocked_on_decision`으로 정지, `false`면 진행 유지하고 의존 태스크만 대기), `kind` ∈ `case_propose` \| `pact_ratify` \| `declassify` \| `provision_seat` \| `budget_tripped` \| `retries_exhausted` \| `contest` \| `contract_retire` \| `untaint_approve` \| `tainted_merge_approve` \| `deploy_approve` \| `milestone_waive` \| `delegate_failover` |
 | | `decision.inquired` | 결정 전 관리자 질의 및 응답 기록 (`inquiry_id`, `decision_id`, `target_seat`, `delegate`, `question`, `answer`, `source`: `delegate_consult`\|`context_brief`\|`security_alert`, `error`) |
 | | `decision.resolved` | `decision_id`, `action`(`option_id` 또는 `defer`\|`abort_case`), `correction_note`, `source_zone` |
 | **헌장/실행/통합** | `pact.drafted` | `pact_id`, `schema_version`, `revision`, `pact_sha256` |
@@ -841,6 +841,7 @@
 | `POST /api/cases/{caseID}/docs` | `secure` 관리자 전용 케이스/결정 참고 문서(등록된 Vault 또는 Confluence 버전 고정 스냅샷) 첨부 엔드포인트입니다. |
 | `POST /api/cases/{caseID}/retro` | `secure` 관리자 전용 종료 케이스 완료 보고서 양방향 발행(Obsidian Vault / Confluence) 엔드포인트입니다. |
 | `POST /api/issues/triage` | `secure` 관리자 전용 다중 이슈 묶음 신규 케이스 발행(`bundle`) 또는 기존 케이스 일괄 배정(`assign`) 엔드포인트입니다. |
+| `POST /api/issues/propose` | `secure` 관리자 전용 케이스 제안(`case_propose`) 상정 엔드포인트입니다. `issue_ids` 지정 시 묶음 제안 1건을, 생략 시 미연결 활성 이슈별 확인 카드를 결정 수신함에 생성합니다. |
 | `POST /api/issues/{issueID}/close` | `secure` 관리자 전용 에이전트 댓글 작성 및 외부 트래커 이슈/GitLab MR 종결 엔드포인트입니다 (`completed` 종결 자격 및 커넥터 지원 여부 선검증). |
 | `GET /api/secure/hub` | `secure` 및 `open` 정본 산출물 전체, 전이 오염(`tainted`), 반출 원본 계보(`declassified_from_uri`)를 반환합니다. |
 | `GET /api/open/hub` | 물리 분리된 `ledger/open/global.jsonl`만 읽어 공개/외부 산출물만 반환합니다 (`secure` 메타데이터 및 `declassified_from_uri` 비노출). |

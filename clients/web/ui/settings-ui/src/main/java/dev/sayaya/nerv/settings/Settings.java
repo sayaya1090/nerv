@@ -283,6 +283,15 @@ public class Settings implements EntryPoint {
         HTMLElement staleInput = inputField(coreGrid, "cfg-sched-stale", Labels.t("settings.s031", "Stale 점검 주기 (stale_interval)"),
                 sched == null || str(sched, "stale_interval").isEmpty() ? "30m" : str(sched, "stale_interval"), "30m", Icons.CLOCK);
 
+        HTMLElement autoProposeSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        autoProposeSelect.id = "cfg-sched-autopropose";
+        autoProposeSelect.setAttribute("label", Labels.t("settings.s060", "신규 이슈 케이스 자동 제안 (auto_propose_cases)"));
+        Icons.slot(autoProposeSelect, "leading-icon", Icons.LIGHTBULB);
+        boolean isAutoPropose = sched != null && bool(sched, "auto_propose_cases");
+        appendOption(autoProposeSelect, "true", Labels.t("settings.s061", "활성 (결정 수신함에 확인 카드 자동 생성)"), isAutoPropose);
+        appendOption(autoProposeSelect, "false", Labels.t("settings.s062", "비활성 (수동으로만 케이스 생성)"), !isAutoPropose);
+        coreGrid.appendChild(autoProposeSelect);
+
         divider(panel);
 
         // 2. Obsidian Vaults Section (Read-Only in Web UI — host nerv.toml authority)
@@ -486,6 +495,7 @@ public class Settings implements EntryPoint {
             schedOut.put("dream_interval", new JSONString(fieldValue(dreamInput).trim()));
             schedOut.put("stale_interval", new JSONString(fieldValue(staleInput).trim()));
             schedOut.put("open_stale_cases", JSONBoolean.getInstance(sched != null && bool(sched, "open_stale_cases")));
+            schedOut.put("auto_propose_cases", JSONBoolean.getInstance("true".equals(fieldValue(autoProposeSelect))));
             out.put("scheduler", schedOut);
             out.put("vaults", toJsonArray(vaults));
             out.put("integrations", toJsonArray(integrations));

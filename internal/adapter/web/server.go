@@ -394,6 +394,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/cases/{caseID}/docs", s.handleAttachCaseDoc)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/retro", s.handleExportCaseRetro)
 	s.mux.HandleFunc("POST /api/issues/triage", s.handleTriageIssues)
+	s.mux.HandleFunc("POST /api/issues/propose", s.handleProposeIssues)
 	s.mux.HandleFunc("POST /api/issues/{issueID}/close", s.handleCloseIssue)
 	s.mux.HandleFunc("GET /api/secure/hub", s.handleSecureHub)
 	s.mux.HandleFunc("GET /api/open/hub", s.handleOpenHub)
@@ -440,7 +441,7 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 	caseIDs, _ := s.store.ListCases(r.Context())
 	visibleCases := 0
 	for _, cid := range caseIDs {
-		if c, err := s.svc.LoadCase(r.Context(), cid); err == nil {
+		if c, err := s.svc.LoadCase(r.Context(), cid); err == nil && c != nil && !c.IsDismissedProposal() {
 			if z == zone.Secure || c.Zone == zone.Open {
 				visibleCases++
 			}
@@ -707,6 +708,9 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.Zone == zone.Open {
 			openCaseIDs[c.ID] = true
+		}
+		if c.IsDismissedProposal() {
+			continue
 		}
 		if z == zone.Open && c.Zone != zone.Open {
 			continue
@@ -1302,7 +1306,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	if caseIDs, cErr := s.store.ListCases(r.Context()); cErr == nil {
 		for _, cid := range caseIDs {
 			c, lErr := s.svc.LoadCase(r.Context(), cid)
-			if lErr != nil || (z == zone.Open && c.Zone != zone.Open) {
+			if lErr != nil || c == nil || c.IsDismissedProposal() || (z == zone.Open && c.Zone != zone.Open) {
 				continue
 			}
 			visibleCases[c.ID] = true
@@ -2298,6 +2302,63 @@ func (s *Server) handleTriageIssues(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) handleProposeIssues(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IssueIDs []string `json:"issue_ids,omitempty"`
+	}
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONDecodeError(w, err)
+		return
+	}
+	var cleanIDs []string
+	for _, raw := range req.IssueIDs {
+		if trimmed := strings.TrimSpace(raw); trimmed != "" {
+			cleanIDs = append(cleanIDs, trimmed)
+		}
+	}
+	if len(cleanIDs) > 0 {
+		c, dec, err := s.svc.ProposeCaseForIssues(r.Context(), cleanIDs)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {
+				status = http.StatusForbidden
+			} else if errors.Is(err, app.ErrIssueAlreadyFinalized) {
+				status = http.StatusConflict
+			} else if errors.Is(err, app.ErrIssueNotFound) {
+				status = http.StatusNotFound
+			}
+			writeJSONError(w, status, err.Error())
+			return
+		}
+		s.broadcastSSE(zone.Secure)
+		if c != nil && c.Zone == zone.Open {
+			s.broadcastSSE(zone.Open)
+		}
+		writeNoStoreJSON(w, http.StatusCreated, map[string]any{
+			"proposed":    true,
+			"count":       1,
+			"case_id":     c.ID,
+			"decision_id": dec.DecisionID,
+			"case_ids":    []string{c.ID},
+		})
+		return
+	}
+	createdIDs, err := s.svc.ProposeCasesForUnlinkedIssues(r.Context())
+	if err != nil && len(createdIDs) == 0 {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(createdIDs) > 0 {
+		s.broadcastSSE(zone.Secure)
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"proposed": len(createdIDs) > 0,
+		"count":    len(createdIDs),
+		"case_ids": createdIDs,
+	})
+}
+
 func (s *Server) handleCloseIssue(w http.ResponseWriter, r *http.Request) {
 	issueID := strings.TrimSpace(r.PathValue("issueID"))
 	if issueID == "" {
@@ -2804,6 +2865,9 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.Zone == zone.Open {
 			openCaseIDs[c.ID] = true
+		}
+		if c.IsDismissedProposal() {
+			continue
 		}
 		if z == zone.Open && c.Zone != zone.Open {
 			continue
@@ -3495,6 +3559,9 @@ func (s *Server) buildSquadMatrix(ctx context.Context, z zone.Zone) squadMatrixV
 		}
 		if c.Zone == zone.Open {
 			openCaseIDs[c.ID] = true
+		}
+		if c.IsDismissedProposal() {
+			continue
 		}
 		if z == zone.Open && c.Zone != zone.Open {
 			continue

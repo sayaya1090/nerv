@@ -78,11 +78,12 @@ type VaultProfile struct {
 
 // SchedulerProfile configures the background polling, idle Dream consolidation, and Stale artifact triage worker (`[scheduler]` in nerv.toml).
 type SchedulerProfile struct {
-	Enabled        bool   `json:"enabled"`
-	SyncInterval   string `json:"sync_interval,omitempty"`  // e.g. "2m"
-	DreamInterval  string `json:"dream_interval,omitempty"` // e.g. "30m"
-	StaleInterval  string `json:"stale_interval,omitempty"` // e.g. "15m"
-	OpenStaleCases bool   `json:"open_stale_cases,omitempty"`
+	Enabled          bool   `json:"enabled"`
+	SyncInterval     string `json:"sync_interval,omitempty"`  // e.g. "2m"
+	DreamInterval    string `json:"dream_interval,omitempty"` // e.g. "30m"
+	StaleInterval    string `json:"stale_interval,omitempty"` // e.g. "15m"
+	OpenStaleCases   bool   `json:"open_stale_cases,omitempty"`
+	AutoProposeCases bool   `json:"auto_propose_cases,omitempty"`
 }
 
 // Config holds operator-authorized deployment tier, endpoint profiles, repository roots, delegate overrides,
@@ -280,6 +281,12 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 					return nil, fmt.Errorf("%s:%d: invalid bool for scheduler.open_stale_cases: %w", path, lineNo, err)
 				}
 				cfg.Scheduler.OpenStaleCases = b
+			case "auto_propose_cases":
+				b, err := strconv.ParseBool(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: invalid bool for scheduler.auto_propose_cases: %w", path, lineNo, err)
+				}
+				cfg.Scheduler.AutoProposeCases = b
 			case "sync_interval", "dream_interval", "stale_interval":
 				s, err := unquoteString(val)
 				if err != nil {
@@ -810,7 +817,7 @@ func FormatTOML(c *Config) string {
 	if strings.TrimSpace(c.DeploymentTier) != "" {
 		fmt.Fprintf(&b, "deployment_tier = %s\n\n", strconv.Quote(strings.TrimSpace(c.DeploymentTier)))
 	}
-	if c.Scheduler.Enabled || c.Scheduler.SyncInterval != "" || c.Scheduler.DreamInterval != "" || c.Scheduler.StaleInterval != "" {
+	if c.Scheduler.Enabled || c.Scheduler.SyncInterval != "" || c.Scheduler.DreamInterval != "" || c.Scheduler.StaleInterval != "" || c.Scheduler.OpenStaleCases || c.Scheduler.AutoProposeCases {
 		b.WriteString("[scheduler]\n")
 		fmt.Fprintf(&b, "enabled = %t\n", c.Scheduler.Enabled)
 		if strings.TrimSpace(c.Scheduler.SyncInterval) != "" {
@@ -824,6 +831,9 @@ func FormatTOML(c *Config) string {
 		}
 		if c.Scheduler.OpenStaleCases {
 			b.WriteString("open_stale_cases = true\n")
+		}
+		if c.Scheduler.AutoProposeCases {
+			b.WriteString("auto_propose_cases = true\n")
 		}
 		b.WriteString("\n")
 	}

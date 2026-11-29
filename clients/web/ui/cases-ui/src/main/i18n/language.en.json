@@ -50,7 +50,7 @@
   "cases.s049": "Planned",
   "cases.s050": "Case phase flow graph",
   "cases.s051": "Current phase: ",
-  "cases.s052": "Intake triage",
+  "cases.s052": "Case proposal pending",
   "cases.s053": "Investigation",
   "cases.s054": "At risk",
   "cases.s055": "Coordinating assigned agents",
@@ -178,5 +178,8 @@
   "cases.s177": "Up to ",
   "cases.s178": " per task",
   "cases.s179": "Current task",
-  "cases.s180": "No issues linked to this case."
+  "cases.s180": "No issues linked to this case.",
+  "cases.s181": "Request case proposal",
+  "cases.s182": "Proposes one bundled case if issues are checked, or proposes cases for all unlinked issues into the Decision inbox.",
+  "cases.s183": "Send case proposal to Decision inbox"
 }

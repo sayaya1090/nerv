@@ -259,6 +259,17 @@ async function run() {
     await manager.locator('.connector-workflows-panel').getByText('조회 오류', {exact: true}).first().waitFor();
     await manager.locator('.connector-workflows-panel').getByText('NERV_MISSING_GH_TOKEN_P23', {exact: false}).first().waitFor();
 
+    // Case Proposal (`case_propose`): open an unlinked issue, propose to Inbox, and confirm in 1 single click (no #apply modal)!
+    execFileSync(cli, ['issue', 'new', '-id', 'ISS-PROP-1', '-title', '웹훅 재시도 대기열 정체 조사', '-ext-ref', 'github:acme/orders-service#77'], {cwd: state, env});
+    await manager.locator('#railNav .dest[href="/cases"]').click();
+    await manager.locator('details.issue-triage-panel > summary').click();
+    await manager.locator('#submit-propose-issues').click();
+    await manager.getByText('케이스 제안을 결정 수신함에 올렸습니다.', {exact: false}).first().waitFor();
+    await manager.locator('#railNav .dest[href="/inbox"]').click();
+    await manager.getByText('케이스 제안: 웹훅 재시도 대기열 정체 조사 (ISS-PROP-1)', {exact: false}).first().waitFor();
+    await manager.getByText('(권장) 제안된 케이스 생성 확인', {exact: true}).first().click();
+    await manager.getByText('제안된 케이스(CASE-ORDERS-SERVI-77)를 확인했습니다.', {exact: false}).first().waitFor();
+
     // Verify FlowGraph resize listeners are cleaned up on screen navigation without resizing!
     const resizeAdds = await manager.evaluate(async () => {
       let active = 0;
