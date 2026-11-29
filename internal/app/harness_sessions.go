@@ -2,9 +2,11 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -759,7 +761,7 @@ func (s *Service) discoverOpenCodeSessions(ctx context.Context, repoPath string)
 }
 
 // LoadHarnessSessionTurns extracts up to `maxTurns` recent user/assistant message pairs from a CLI harness's
-// on-disk session log (`magi`, `codex`, `claude`) strictly within the Seat's assigned repository root.
+// on-disk session log (`magi`, `codex`, `claude`, `agy`) strictly within the Seat's assigned repository root.
 func (s *Service) LoadHarnessSessionTurns(st archetype.Seat, sessionID string, maxTurns int) []SeatInquiry {
 	if st.Zone != zone.Secure {
 		return nil
@@ -783,6 +785,8 @@ func (s *Service) LoadHarnessSessionTurns(st archetype.Seat, sessionID string, m
 		turns = s.loadCodexSessionTurns(st, repoPath, cleanSess)
 	case "claude":
 		turns = s.loadClaudeSessionTurns(st, repoPath, cleanSess)
+	case "agy":
+		turns = s.loadAgySessionTurns(st, repoPath, cleanSess)
 	}
 	if len(turns) > maxTurns {
 		turns = turns[len(turns)-maxTurns:]
@@ -1079,6 +1083,129 @@ func (s *Service) loadClaudeSessionTurns(st archetype.Seat, repoPath, sessionID 
 				curAns.WriteString("\n\n")
 			}
 			curAns.WriteString(txt)
+		}
+	}
+	flushTurn()
+	return turns
+}
+
+func extractAgyUserRequest(raw, source string) string {
+	const openTag = "<USER_REQUEST>"
+	const closeTag = "</USER_REQUEST>"
+	if start := strings.Index(raw, openTag); start >= 0 {
+		body := raw[start+len(openTag):]
+		if end := strings.Index(body, closeTag); end >= 0 {
+			body = body[:end]
+		}
+		return strings.TrimSpace(body)
+	}
+	if source == "USER_EXPLICIT" {
+		trimmed := strings.TrimSpace(raw)
+		if !strings.HasPrefix(trimmed, "<") {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID string) []SeatInquiry {
+	root := agyDataDir()
+	if root == "" || !validSessionIDPattern.MatchString(sessionID) {
+		return nil
+	}
+	dbPath := filepath.Join(root, "conversation_summaries.db")
+	escapedID := strings.ReplaceAll(sessionID, "'", "''")
+	rawJSON, err := querySQLiteJSON(context.Background(), dbPath,
+		"SELECT last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, killed FROM conversation_summaries WHERE conversation_id = '"+escapedID+"' LIMIT 1;")
+	if err != nil || len(strings.TrimSpace(string(rawJSON))) == 0 {
+		return nil
+	}
+	var rows []struct {
+		LastModifiedTime     string `json:"last_modified_time"`
+		WorkspaceURIs        string `json:"workspace_uris"`
+		ParentConversationID string `json:"parent_conversation_id"`
+		NestingDepth         int    `json:"nesting_depth"`
+		Killed               int    `json:"killed"`
+	}
+	if json.Unmarshal(rawJSON, &rows) != nil || len(rows) == 0 {
+		return nil
+	}
+	row := rows[0]
+	if strings.TrimSpace(row.ParentConversationID) != "" || row.NestingDepth != 0 || row.Killed != 0 || !workspaceURIsMatchRepo(row.WorkspaceURIs, repoPath) {
+		return nil
+	}
+
+	logsDir := filepath.Join(root, "brain", sessionID, ".system_generated", "logs")
+	targetPath := filepath.Join(logsDir, "transcript_full.jsonl")
+	if _, statErr := os.Stat(targetPath); statErr != nil {
+		targetPath = filepath.Join(logsDir, "transcript.jsonl")
+	}
+	f, err := os.Open(targetPath)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	var turns []SeatInquiry
+	var curQ string
+	var curAns strings.Builder
+	var curTS string
+	flushTurn := func() {
+		if strings.TrimSpace(curQ) != "" && strings.TrimSpace(curAns.String()) != "" {
+			askedAt := curTS
+			if askedAt == "" {
+				askedAt = strings.TrimSpace(row.LastModifiedTime)
+			}
+			turns = append(turns, SeatInquiry{
+				InquiryID: fmt.Sprintf("resume_%s_%d", sessionID, len(turns)+1),
+				SeatID:    st.SeatID,
+				SessionID: sessionID,
+				Zone:      st.Zone,
+				Delegate:  st.Delegate,
+				Question:  strings.TrimSpace(curQ),
+				Answer:    strings.TrimSpace(curAns.String()),
+				Source:    "delegate_consult",
+				AskedAt:   askedAt,
+			})
+		}
+		curQ = ""
+		curAns.Reset()
+		curTS = ""
+	}
+
+	br := bufio.NewReaderSize(f, 64*1024)
+	for {
+		line, readErr := br.ReadBytes('\n')
+		if len(line) > 0 && (bytes.Contains(line, []byte(`"USER_INPUT"`)) || bytes.Contains(line, []byte(`"PLANNER_RESPONSE"`))) {
+			var ev struct {
+				Type      string `json:"type"`
+				Source    string `json:"source"`
+				CreatedAt string `json:"created_at"`
+				Content   string `json:"content"`
+			}
+			if json.Unmarshal(line, &ev) == nil {
+				switch ev.Type {
+				case "USER_INPUT":
+					if q := extractAgyUserRequest(ev.Content, ev.Source); q != "" {
+						flushTurn()
+						curQ = q
+						curTS = strings.TrimSpace(ev.CreatedAt)
+					}
+				case "PLANNER_RESPONSE":
+					if ans := strings.TrimSpace(ev.Content); ans != "" && curQ != "" {
+						if curAns.Len() > 0 {
+							curAns.WriteString("\n\n")
+						}
+						curAns.WriteString(ans)
+					}
+				}
+			}
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
+				break
+			}
+			break
 		}
 	}
 	flushTurn()

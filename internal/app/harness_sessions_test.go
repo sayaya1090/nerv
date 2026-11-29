@@ -132,7 +132,20 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 		_ = exec.Command(sqliteBin, agyDB,
 			"CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text, preview text, last_modified_time text, workspace_uris text, parent_conversation_id text, nesting_depth int, killed int);"+
 				"INSERT INTO conversation_summaries VALUES ('agy-conv-1','UI 스캔라인 레이어 조정','','2026-11-29T09:10:00Z','[\"file://"+filepath.ToSlash(realRepoA)+"\"]','',0,0);"+
+				"INSERT INTO conversation_summaries VALUES ('agy-beta-1','베타 대화','','2026-11-29T09:10:30Z','[\"file://"+filepath.ToSlash(realRepoB)+"\"]','',0,0);"+
 				"INSERT INTO conversation_summaries VALUES ('agy-child-1','sub','','2026-11-29T09:11:00Z','[\"file://"+filepath.ToSlash(realRepoA)+"\"]','agy-conv-1',1,0);").Run()
+		agyLogsA := filepath.Join(agyData, "brain", "agy-conv-1", ".system_generated", "logs")
+		_ = os.MkdirAll(agyLogsA, 0o700)
+		_ = os.WriteFile(filepath.Join(agyLogsA, "transcript_full.jsonl"), []byte(
+			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-29T09:09:50Z","content":"<USER_REQUEST>\n스캔라인 레이어 z-index 확인해줘\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nmeta\n</ADDITIONAL_METADATA>"}`+"\n"+
+				`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-29T09:10:00Z","content":"스캔라인 오버레이를 z-index 40으로 조정했습니다."}`+"\n",
+		), 0o600)
+		agyLogsB := filepath.Join(agyData, "brain", "agy-beta-1", ".system_generated", "logs")
+		_ = os.MkdirAll(agyLogsB, 0o700)
+		_ = os.WriteFile(filepath.Join(agyLogsB, "transcript_full.jsonl"), []byte(
+			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-29T09:10:20Z","content":"<USER_REQUEST>\n베타 전용 질문\n</USER_REQUEST>"}`+"\n"+
+				`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-29T09:10:30Z","content":"베타 전용 응답입니다."}`+"\n",
+		), 0o600)
 
 		_ = os.MkdirAll(opencodeData, 0o700)
 		ocDB := filepath.Join(opencodeData, "opencode.db")
@@ -228,5 +241,14 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 	sessCtx := svc.BuildSeatSessionContext(zone.Secure, "alpha-codex", "01a21ff7-1111-2222-3333-444455556666")
 	if !strings.Contains(sessCtx, "주 엔드포인트 원본 일치") {
 		t.Fatalf("expected BuildSeatSessionContext to inherit resumed codex session transcript, got:\n%s", sessCtx)
+	}
+	if hasSQLite {
+		agyTurns, err := svc.LoadSeatSessionTranscript(ctx, zone.Secure, "alpha-agy", "agy-conv-1")
+		if err != nil || len(agyTurns) != 1 || agyTurns[0].Question != "스캔라인 레이어 z-index 확인해줘" || !strings.Contains(agyTurns[0].Answer, "z-index 40") {
+			t.Fatalf("expected LoadSeatSessionTranscript to load agy Q/A turn, got %+v (err=%v)", agyTurns, err)
+		}
+		if betaLeak, _ := svc.LoadSeatSessionTranscript(ctx, zone.Secure, "alpha-agy", "agy-beta-1"); len(betaLeak) != 0 {
+			t.Fatalf("expected cross-repo agy session transcript to be blocked on alpha-agy, got %+v", betaLeak)
+		}
 	}
 }
