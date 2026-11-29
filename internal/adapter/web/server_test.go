@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1086,5 +1087,248 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 	rUnapprovedCred.Body.Close()
 	if rUnapprovedCred.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 Forbidden when web settings binds unapproved auth_env to open connector, got %d", rUnapprovedCred.StatusCode)
+	}
+
+	// (f) Round-8 regressions:
+	// 1) Duplicate POST /api/releases on an already-released ID MUST return 409 Conflict and preserve released state:
+	rDupRel := doJSON(http.MethodPost, "/api/releases", "mgr-tok", `{
+		"release_id": "REL-WEB-PLAN-1",
+		"version": "v4.0.1",
+		"title": "중복 덮어쓰기 시도",
+		"release_date": "2026-12-25"
+	}`)
+	rDupRel.Body.Close()
+	if rDupRel.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict on duplicate POST /api/releases, got %d", rDupRel.StatusCode)
+	}
+	relsAfterDup, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil || relsAfterDup["REL-WEB-PLAN-1"].State != delivery.ReleaseReleased {
+		t.Fatalf("expected REL-WEB-PLAN-1 to remain released after duplicate plan attempt, got state=%q err=%v", relsAfterDup["REL-WEB-PLAN-1"].State, err)
+	}
+
+	// 2) Typo/nonexistent case_id on /request-deploy and /request-waive MUST return 404 without creating orphan case ledgers:
+	rPlan2 := doJSON(http.MethodPost, "/api/releases", "mgr-tok", `{
+		"release_id": "REL-WEB-PLAN-2",
+		"version": "v4.1.0",
+		"title": "오타 케이스 방어 검증",
+		"release_date": "2026-12-28",
+		"candidate_sha": "1111222233334444555566667777888899990000"
+	}`)
+	rPlan2.Body.Close()
+	if rPlan2.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 Created for REL-WEB-PLAN-2, got %d", rPlan2.StatusCode)
+	}
+	rBadDeployCase := doJSON(http.MethodPost, "/api/releases/REL-WEB-PLAN-2/request-deploy", "mgr-tok", `{
+		"case_id": "CASE-TYPO-DOES-NOT-EXIST",
+		"candidate_sha": "1111222233334444555566667777888899990000"
+	}`)
+	rBadDeployCase.Body.Close()
+	if rBadDeployCase.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 NotFound on nonexistent case_id in /request-deploy, got %d", rBadDeployCase.StatusCode)
+	}
+	rBadWaiveCase := doJSON(http.MethodPost, "/api/releases/REL-WEB-PLAN-2/request-waive", "mgr-tok", `{
+		"milestone_id": "unit_regression",
+		"case_id": "CASE-TYPO-DOES-NOT-EXIST",
+		"reason": "typo test"
+	}`)
+	rBadWaiveCase.Body.Close()
+	if rBadWaiveCase.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 NotFound on nonexistent case_id in /request-waive, got %d", rBadWaiveCase.StatusCode)
+	}
+	if _, _, dErr := svc.Dashboard(ctx); dErr != nil {
+		t.Fatalf("expected Dashboard to stay healthy after rejected nonexistent case_id requests, got %v", dErr)
+	}
+
+	// 3) Loop 1 auto-ratifiable Pact with a pending pact_ratify decision MUST return can_ratify_pact=true and ratify_decision_id="",
+	//    and POST /pact/ratify with that ratify_decision_id ("") MUST succeed 200 OK instead of 403!
+	rLoop1Case := doJSON(http.MethodPost, "/api/cases", "mgr-tok", `{"case_id":"CASE-LOOP1-PENDING","goal":"Loop 1 자동 비준 검증","zone":"secure"}`)
+	rLoop1Case.Body.Close()
+	rLoop1Sub := doJSON(http.MethodPost, "/api/cases/CASE-LOOP1-PENDING/pact/submit", "mgr-tok", `{
+		"decision_id": "dec_ratify_loop1_pending",
+		"pact": {
+			"schema_version": 1,
+			"pact_id": "pact_loop1_pending",
+			"revision": 1,
+			"case_id": "CASE-LOOP1-PENDING",
+			"zone": "secure",
+			"goal": "Loop 1 자동 비준 검증",
+			"outcome_forecast": {"compatibility": "backward_compatible", "rollback": "instant_git_revert"},
+			"tasks": [{
+				"task_id": "t1_loop1",
+				"task_class": "patch_small",
+				"zone": "secure",
+				"seat": "payments-api",
+				"delegate": "claude",
+				"mode": "cell_execute",
+				"budget": {"max_minutes": 10, "max_tokens": 8000},
+				"write_paths": ["services/payments/retry.go"],
+				"non_goals": ["스키마 변경 금지"],
+				"handoff": {"answer_as": "패치 요약", "so_that": "통합 검증"},
+				"verify_cmds": [{"runner_id": "go-test", "cwd": "."}]
+			}]
+		}
+	}`)
+	rLoop1Sub.Body.Close()
+	if rLoop1Sub.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK submitting Loop 1 Pact, got %d", rLoop1Sub.StatusCode)
+	}
+	rCasesRaw := doJSON(http.MethodGet, "/api/cases?zone=secure", "mgr-tok", "")
+	var rawMap map[string]any
+	_ = json.NewDecoder(rCasesRaw.Body).Decode(&rawMap)
+	rCasesRaw.Body.Close()
+	var loop1CanRatify bool
+	var loop1RatifyDecID string
+	for _, item := range rawMap["cases"].([]any) {
+		m := item.(map[string]any)
+		if m["case_id"] == "CASE-LOOP1-PENDING" {
+			loop1CanRatify, _ = m["can_ratify_pact"].(bool)
+			loop1RatifyDecID, _ = m["ratify_decision_id"].(string)
+		}
+	}
+	if !loop1CanRatify || loop1RatifyDecID != "" {
+		t.Fatalf("expected Loop 1 Pact with pending decision to report can_ratify_pact=true and ratify_decision_id=\"\", got can=%v dec=%q", loop1CanRatify, loop1RatifyDecID)
+	}
+	rLoop1Ratify := doJSON(http.MethodPost, "/api/cases/CASE-LOOP1-PENDING/pact/ratify", "mgr-tok", `{"decision_id":""}`)
+	rLoop1Ratify.Body.Close()
+	if rLoop1Ratify.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK ratifying Loop 1 Pact without resolved decision, got %d", rLoop1Ratify.StatusCode)
+	}
+
+	// 4) InvestigateCase MUST reject running an open-zone Seat on a secure-zone Case (`ErrZoneWriteDownDenied`):
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "open-researcher",
+		ArchetypeID:       archetype.MarketResearcher,
+		Zone:              zone.Open,
+		EndpointProfile:   "pub",
+		Delegate:          "agy",
+		AllowedNamespaces: []string{"market/**"},
+	}, zone.EndpointProfile{Name: "pub", Zone: zone.Open}); err != nil {
+		t.Fatal(err)
+	}
+	if _, invErr := svc.InvestigateCase(ctx, app.InvestigateRequest{
+		CaseID:   "CASE-BFF-NEW",
+		SeatID:   "open-researcher",
+		Question: "기밀 결제 재시도 임계치 분석",
+	}); !errors.Is(invErr, zone.ErrZoneWriteDownDenied) {
+		t.Fatalf("expected ErrZoneWriteDownDenied when investigating secure case with open seat, got %v", invErr)
+	}
+
+	// 5) Multi-Issue Bundling & Case Assignment + Agent Comment & External Issue Close + Multi-Session Direct Seat Ask:
+	var ghClosedPayloads []string
+	var ghCloseComments []string
+	ghMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues/160/comments"):
+			ghCloseComments = append(ghCloseComments, string(b))
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":77}`))
+		case r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/issues/160"):
+			ghClosedPayloads = append(ghClosedPayloads, string(b))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"number":160,"state":"closed"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ghMock.Close()
+
+	t.Setenv("TEST_GH_CLOSE_TOKEN", "ghs_close_test")
+	ghOpenConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+		Name:       "gh-open-orders",
+		Provider:   "github",
+		Zone:       zone.Open,
+		APIBaseURL: ghMock.URL,
+		Repo:       "acme/orders",
+		AuthEnv:    "TEST_GH_CLOSE_TOKEN",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.WithConnectors(map[string]port.ExternalConnector{"gh-open-orders": ghOpenConn})
+
+	for _, iss := range []delivery.Issue{
+		{IssueID: "ISS-B1", Title: "주문 CSV 타임아웃", Kind: "perf", Severity: delivery.SeverityHigh, Status: delivery.IssueOpen, Zone: zone.Secure},
+		{IssueID: "ISS-B2", Title: "주문 검색 풀 고갈", Kind: "perf", Severity: delivery.SeverityHigh, Status: delivery.IssueOpen, Zone: zone.Open},
+		{IssueID: "ISS-B3", Title: "보조 캐시 미스 중복 쿼리", Kind: "perf", Severity: delivery.SeverityMedium, Status: delivery.IssueOpen, Zone: zone.Secure},
+		{IssueID: "ISS-CLOSE-160", Title: "단순 설정 문의", Kind: "feature", Severity: delivery.SeverityLow, Status: delivery.IssueOpen, Zone: zone.Open, ExternalRef: "github:acme/orders#160"},
+	} {
+		if err := svc.OpenIssue(ctx, iss); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 5a) Bundling a `secure` issue (`ISS-B1`) into an `open` Case MUST fail with 403 Forbidden:
+	rBadBundle := doJSON(http.MethodPost, "/api/issues/triage", "mgr-tok", `{"mode":"bundle_new_case","issue_ids":["ISS-B1","ISS-B2"],"case_id":"CASE-OPEN-LEAK","goal":"누출 시도","zone":"open"}`)
+	rBadBundle.Body.Close()
+	if rBadBundle.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden bundling secure issue into open case, got %d", rBadBundle.StatusCode)
+	}
+
+	// 5b) Bundling `ISS-B1` (secure) + `ISS-B2` (open) into a `secure` Case succeeds (`201`), AND `GET /api/cases?zone=open` hides the `secure` Case ID on `ISS-B2`!
+	rOkBundle := doJSON(http.MethodPost, "/api/issues/triage", "mgr-tok", `{"mode":"bundle_new_case","issue_ids":["ISS-B1","ISS-B2"],"case_id":"CASE-BUNDLED-1","goal":"유사 지연 통합 해결","zone":"secure"}`)
+	rOkBundle.Body.Close()
+	if rOkBundle.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 Created bundling issues into secure case, got %d", rOkBundle.StatusCode)
+	}
+	rOpenCasesView, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570/api/cases?zone=open", nil)
+	rOpenCasesView.Header.Set("X-Nerv-Token", "open-tok")
+	wOpenCasesView := httptest.NewRecorder()
+	srv.ServeHTTP(wOpenCasesView, rOpenCasesView)
+	if strings.Contains(wOpenCasesView.Body.String(), "CASE-BUNDLED-1") {
+		t.Fatalf("open viewer /api/cases leaked secure ActiveCaseID CASE-BUNDLED-1: %s", wOpenCasesView.Body.String())
+	}
+
+	// 5c) Assigning `ISS-B3` onto active `CASE-BUNDLED-1` succeeds (`200`):
+	rAssign := doJSON(http.MethodPost, "/api/issues/triage", "mgr-tok", `{"mode":"assign_existing_case","issue_ids":["ISS-B3"],"case_id":"CASE-BUNDLED-1"}`)
+	rAssign.Body.Close()
+	if rAssign.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK assigning issue onto existing case, got %d", rAssign.StatusCode)
+	}
+
+	// 5d) Closing `ISS-CLOSE-160` externally with a leaked secret in comment MUST be blocked (`422`) BEFORE touching GitHub or closing in ledger:
+	rLeakClose := doJSON(http.MethodPost, "/api/issues/ISS-CLOSE-160/close", "mgr-tok", `{"resolution":"not_needed","comment":"내부 토큰 ghp_1234567890abcdefghijklmnopqrstuv 참고","push_external":true}`)
+	rLeakClose.Body.Close()
+	if rLeakClose.StatusCode != http.StatusUnprocessableEntity || len(ghCloseComments) != 0 {
+		t.Fatalf("expected 422 scanner block with 0 GitHub calls, got status=%d calls=%d", rLeakClose.StatusCode, len(ghCloseComments))
+	}
+
+	// 5e) Closing `ISS-CLOSE-160` with `open-researcher` Seat auto-drafts clean comment, posts to GitHub, and PATCHes `state=closed`!
+	rOkClose := doJSON(http.MethodPost, "/api/issues/ISS-CLOSE-160/close", "mgr-tok", `{"seat_id":"open-researcher","resolution":"not_needed","push_external":true}`)
+	closeBody, _ := io.ReadAll(rOkClose.Body)
+	rOkClose.Body.Close()
+	if rOkClose.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK closing issue with agent comment, got %d: %s", rOkClose.StatusCode, string(closeBody))
+	}
+	if len(ghCloseComments) != 1 || len(ghClosedPayloads) != 1 || !strings.Contains(ghClosedPayloads[0], `"state":"closed"`) || !strings.Contains(ghClosedPayloads[0], `"not_planned"`) {
+		t.Fatalf("expected GitHub comment + state=closed (not_planned) PATCH, got comments=%v patches=%v", ghCloseComments, ghClosedPayloads)
+	}
+
+	// 5f) Multi-session direct Seat consultation (`default` & `arch-check`) + zone isolation on `GET /api/seats`:
+	rAskMissing := doJSON(http.MethodPost, "/api/seats/nonexistent-seat/ask", "mgr-tok", `{"session_id":"default","question":"없는 좌석"}`)
+	rAskMissing.Body.Close()
+	if rAskMissing.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 NotFound on nonexistent seat ask, got %d", rAskMissing.StatusCode)
+	}
+	rAsk1 := doJSON(http.MethodPost, "/api/seats/payments-api/ask", "mgr-tok", `{"session_id":"default","question":"결제 재시도 기본 정책은?"}`)
+	rAsk1.Body.Close()
+	rAsk2 := doJSON(http.MethodPost, "/api/seats/payments-api/ask", "mgr-tok", `{"session_id":"arch-check","question":"별도 세션 아키텍처 점검 질문"}`)
+	rAsk2.Body.Close()
+	if rAsk1.StatusCode != http.StatusOK || rAsk2.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK on multi-session seat ask, got %d / %d", rAsk1.StatusCode, rAsk2.StatusCode)
+	}
+	rSeatsSec, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570/api/seats?zone=secure", nil)
+	rSeatsSec.Header.Set("X-Nerv-Token", "mgr-tok")
+	wSeatsSec := httptest.NewRecorder()
+	srv.ServeHTTP(wSeatsSec, rSeatsSec)
+	if !strings.Contains(wSeatsSec.Body.String(), "arch-check") || !strings.Contains(wSeatsSec.Body.String(), "결제 재시도 기본 정책은?") {
+		t.Fatalf("expected secure /api/seats to return multi-session inquiries, got %s", wSeatsSec.Body.String())
+	}
+	rSeatsOpen, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570/api/seats?zone=open", nil)
+	rSeatsOpen.Header.Set("X-Nerv-Token", "open-tok")
+	wSeatsOpen := httptest.NewRecorder()
+	srv.ServeHTTP(wSeatsOpen, rSeatsOpen)
+	if strings.Contains(wSeatsOpen.Body.String(), "결제 재시도 기본 정책은?") {
+		t.Fatalf("open viewer /api/seats leaked secure seat inquiry: %s", wSeatsOpen.Body.String())
 	}
 }

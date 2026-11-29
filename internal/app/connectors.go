@@ -223,7 +223,7 @@ func (s *Service) IngestExternalItems(
 			}
 			updated.ExternalPRRefs = mergeUniqueStrings(updated.ExternalPRRefs, ei.LinkedPRRefs)
 			updated.ExternalPRURLs = mergePRURLMap(updated.ExternalPRURLs, updated.ExternalPRRefs, prURLByRef)
-			if ei.State == "closed" && updated.Status != delivery.IssueReleased {
+			if ei.State == "closed" && updated.Status != delivery.IssueReleased && updated.Status != delivery.IssueWontFix {
 				if prev.Status != delivery.IssueVerified || !s.isCaseClosedOrVerified(ctx, prev.ActiveCaseID) {
 					updated.ExternallyVerified = true
 				}

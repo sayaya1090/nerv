@@ -109,6 +109,40 @@ async function run() {
     await manager.getByText('전담 에이전트 좌석을 배치했습니다', {exact: false}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
     await manager.getByText('직무 보관함 수면 공고화를 완료했습니다', {exact: false}).first().waitFor();
+    await manager.locator('[data-seat-card="billing-api"] .ask-seat-shortcut-btn').click();
+    await manager.locator('#ask-seat-question input').fill('과금 이벤트 멱등성 키 규칙 알려줘');
+    await manager.locator('#submit-seat-ask').click();
+    await manager.getByText('전담 에이전트(billing-api) 직통 응답을 기록했습니다.', {exact: false}).first().waitFor();
+    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '[default]'}).first().waitFor();
+    await manager.locator('#new-seat-session-chip').click();
+    await manager.locator('#ask-seat-question input').fill('두 번째 독립 세션 질문입니다');
+    await manager.locator('#submit-seat-ask').click();
+    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '[s-2]'}).first().waitFor();
+    await manager.locator('[data-session-chip="default"]').click();
+    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '과금 이벤트 멱등성 키 규칙 알려줘'}).first().waitFor();
+
+    // Multi-issue bundling, active-case assignment, and agent comment + external tracker issue closing:
+    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await manager.locator('details.issue-triage-panel > summary').click();
+    await manager.locator('.issue-triage-cb[data-issue-id="ISS-58"]').check();
+    await manager.locator('.issue-triage-cb[data-issue-id="ISS-59"]').check();
+    await manager.locator('#bundle-case-id input').fill('CASE-BUNDLE-58');
+    await manager.locator('#bundle-case-goal input').fill('유사 주문 타임아웃 및 풀 대기 이슈 통합 해결');
+    await manager.locator('#submit-bundle-issues').click();
+    await manager.getByText('선택한 이슈 2건을 묶어 새 케이스(CASE-BUNDLE-58)를 개설했습니다.').first().waitFor();
+    await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-BUNDLE-58'}).first().waitFor();
+    await manager.waitForTimeout(350);
+
+    await manager.locator('.issue-triage-cb[data-issue-id="ISS-61"]').check();
+    await manager.locator('#assign-target-case').click().then(() => manager.locator('#assign-target-case md-select-option[value="CASE-11"]').click());
+    await manager.locator('#submit-assign-issues').click();
+    await manager.getByText('선택한 이슈 1건을 케이스(CASE-11)에 배정했습니다.').first().waitFor();
+    await manager.waitForTimeout(350);
+
+    await manager.locator('details[data-close-issue="ISS-60"] > summary').click();
+    await manager.locator('details[data-close-issue="ISS-60"] .submit-close-issue').click();
+    await manager.getByText('이슈(ISS-60)에 종결 댓글을 남기고 외부 트래커까지 닫았습니다.').first().waitFor();
+    await manager.locator('[data-issue-row="ISS-60"] .issue-resolution-note').waitFor();
 
     // End-to-end Case lifecycle from Web UI (Create -> Investigate -> Submit Pact -> Inbox Approve -> Ratify -> Run):
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
@@ -157,6 +191,7 @@ async function run() {
       await manager.locator(`[data-milestone-key="REL-2026.12.20:${msId}"] .ms-pass-btn`).click();
       await manager.getByText('마일스톤 상태를 갱신했습니다', {exact: false}).first().waitFor();
     }
+    await manager.waitForTimeout(350);
     const newRelCard = manager.locator('#nerv-view md-outlined-card', {hasText: 'REL-2026.12.20'});
     await newRelCard.locator('details.deploy-request-box summary').click();
     await newRelCard.locator('.request-deploy-btn').click();

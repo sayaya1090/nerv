@@ -544,6 +544,63 @@ func (s *Service) RatifyPactWithDecision(ctx context.Context, p pact.Pact, appro
 	return s.recordRatifiedPact(ctx, p, approvedBy, decisionID)
 }
 
+// ResolvePactRatifyEligibility jointly computes whether `p` (with SHA-256 `rawDigest`) can be ratified right now
+// and which approved `decision_id` (if any) must be submitted:
+//   - If a resolved & approved `pact_ratify` decision matching `(p.PactID, rawDigest)` exists -> `(true, approvedID)`.
+//   - Else if a resolved & rejected `pact_ratify` decision matching `(p.PactID, rawDigest)` exists -> `(false, "")`.
+//   - Else if `IsEligibleForLoop1Auto(p)` -> `(true, "")` (never returning an unresolved pending decision ID!).
+func ResolvePactRatifyEligibility(c *caseflow.Case, p pact.Pact, rawDigest string) (bool, string) {
+	if rawDigest == "" {
+		var err error
+		rawDigest, err = pact.ComputeSHA256(p)
+		if err != nil || rawDigest == "" {
+			return false, ""
+		}
+	}
+	var approvedID string
+	explicitlyRejected := false
+	if c != nil && len(c.Decisions) > 0 {
+		ids := make([]string, 0, len(c.Decisions))
+		for id := range c.Decisions {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			dec := c.Decisions[id]
+			if dec.Kind != caseflow.KindPactRatify || dec.RefID != p.PactID || !dec.Resolved {
+				continue
+			}
+			expectedDigest := strings.TrimSpace(dec.TargetSHA256)
+			if expectedDigest == "" {
+				for _, evLine := range dec.TriedAndEvidence {
+					if rest, ok := strings.CutPrefix(strings.TrimSpace(evLine), "pact_sha256:"); ok {
+						expectedDigest = strings.TrimSpace(rest)
+						break
+					}
+				}
+			}
+			if expectedDigest != "" && expectedDigest != rawDigest {
+				continue
+			}
+			if dec.IsApprovalOption(dec.SelectedOption) {
+				approvedID = id
+			} else {
+				explicitlyRejected = true
+			}
+		}
+	}
+	if approvedID != "" {
+		return true, approvedID
+	}
+	if explicitlyRejected {
+		return false, ""
+	}
+	if isEligibleForLoop1Auto(p) {
+		return true, ""
+	}
+	return false, ""
+}
+
 // IsEligibleForLoop1Auto reports whether p qualifies for unattended Loop 1 auto-ratification
 // without a separate human `pact_ratify` decision card.
 func IsEligibleForLoop1Auto(p pact.Pact) bool {
@@ -642,19 +699,11 @@ func (s *Service) RatifyCasePact(ctx context.Context, caseID, approvedBy, decisi
 	if decID == "" {
 		if c, err := s.LoadCase(ctx, cleanCase); err == nil {
 			digest, _ := pact.ComputeSHA256(p)
-			ids := make([]string, 0, len(c.Decisions))
-			for id := range c.Decisions {
-				ids = append(ids, id)
+			canRatify, approvedID := ResolvePactRatifyEligibility(c, p, digest)
+			if !canRatify {
+				return "", fmt.Errorf("%w: pact %q requires an approved pact_ratify decision", ErrRatifyDecisionRequired, p.PactID)
 			}
-			slices.Sort(ids)
-			for _, id := range ids {
-				dec := c.Decisions[id]
-				if dec.Kind == caseflow.KindPactRatify && dec.Resolved && dec.RefID == p.PactID && dec.IsApprovalOption(dec.SelectedOption) {
-					if dec.TargetSHA256 == "" || dec.TargetSHA256 == digest {
-						decID = id
-					}
-				}
-			}
+			decID = approvedID
 		}
 	}
 	if decID != "" {
@@ -735,11 +784,31 @@ func (s *Service) recordRatifiedPact(ctx context.Context, p pact.Pact, approvedB
 	mvBytes, _ := json.Marshal(hillMovedPayload{
 		From: c.State, To: caseflow.CrestReview, Reason: "pact ratified",
 	})
-	_, err = s.store.AppendCase(ctx, p.CaseID,
-		ledger.Event{Type: ledger.PactDrafted, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: draftBytes},
+	evs := []ledger.Event{
+		{Type: ledger.PactDrafted, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: draftBytes},
+	}
+	if decisionID == "auto_loop1" && c != nil {
+		ids := make([]string, 0, len(c.Decisions))
+		for id := range c.Decisions {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			dec := c.Decisions[id]
+			if dec.Kind == caseflow.KindPactRatify && !dec.Resolved && dec.RefID == p.PactID && (dec.TargetSHA256 == "" || dec.TargetSHA256 == digest) {
+				resBytes, _ := json.Marshal(decisionResolvedPayload{DecisionID: id, Action: "approve_pact"})
+				evs = append(evs, ledger.Event{
+					Type: ledger.DecisionResolved, CaseID: p.CaseID, Zone: p.Zone,
+					Actor: ledger.Actor{Kind: "manager", ID: approvedBy}, Data: resBytes,
+				})
+			}
+		}
+	}
+	evs = append(evs,
 		ledger.Event{Type: ledger.PactRatified, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "manager", ID: approvedBy}, Data: ratBytes},
 		ledger.Event{Type: ledger.HillMoved, CaseID: p.CaseID, Zone: p.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes},
 	)
+	_, err = s.store.AppendCase(ctx, p.CaseID, evs...)
 	return digest, err
 }
 

@@ -98,6 +98,9 @@ type Issue struct {
 	ExternalPRRefs     []string          `json:"external_pr_refs,omitempty"`
 	ExternalPRURLs     map[string]string `json:"external_pr_urls,omitempty"`
 	TargetReleaseID    string            `json:"target_release_id,omitempty"`
+	ResolutionKind     string            `json:"resolution_kind,omitempty"`
+	ResolutionNote     string            `json:"resolution_note,omitempty"`
+	ClosedBySeat       string            `json:"closed_by_seat,omitempty"`
 	CreatedAt          string            `json:"created_at"`
 }
 

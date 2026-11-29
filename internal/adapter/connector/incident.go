@@ -205,7 +205,7 @@ func (ic *IncidentConnector) PushGovernanceStatus(ctx context.Context, update po
 			return fmt.Errorf("%w: invalid sentry issue id in %q", ErrInvalidExternalTarget, update.TargetRef)
 		}
 		statusVal := "unresolved"
-		if update.State == "verified" || update.State == "closed" || update.State == "released" {
+		if update.CloseIssue || update.State == "verified" || update.State == "closed" || update.State == "released" || update.State == "wontfix" {
 			statusVal = "resolved"
 		}
 		b, _ := json.Marshal(map[string]any{"status": statusVal})

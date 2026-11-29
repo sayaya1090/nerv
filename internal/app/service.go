@@ -107,6 +107,7 @@ type Service struct {
 	releaseMu         sync.Mutex
 	inquiryMu         sync.Mutex
 	inflightInquiries map[string]int
+	memSeatInquiries  map[string][]SeatInquiry
 	evidenceMu        sync.Mutex
 	memEvidenceTokens map[string]storedEvidenceToken
 	memWebhookNonces  map[string]webhookReplayEntry
@@ -125,6 +126,7 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 		declass:           declass,
 		runnerAllow:       DefaultRunnerAllowlist(),
 		inflightInquiries: make(map[string]int),
+		memSeatInquiries:  make(map[string][]SeatInquiry),
 		memEvidenceTokens: make(map[string]storedEvidenceToken),
 		memWebhookNonces:  make(map[string]webhookReplayEntry),
 	}
@@ -1124,6 +1126,9 @@ func (s *Service) LoadCase(ctx context.Context, caseID string) (*caseflow.Case, 
 			}
 			_ = c.ResolveDecision(p.DecisionID, p.Action, p.ExtendMinutes, p.ExtendCostUSD)
 		}
+	}
+	if c == nil {
+		return nil, fmt.Errorf("case %q not found or missing case.opened event", caseID)
 	}
 	return c, nil
 }

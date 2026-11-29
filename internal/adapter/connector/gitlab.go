@@ -239,11 +239,14 @@ func (g *GitLabConnector) PushGovernanceStatus(ctx context.Context, update port.
 	if err != nil {
 		return err
 	}
-	noteBody := fmt.Sprintf("**[NERV 거버넌스 상태 동기화]**\n- 단계: `%s` | 관문: `%d/%d`\n- 대상: `%s` (`%s`)\n- 요약: %s",
-		update.State, update.GatesPassed, update.GatesTotal,
-		emptyOrDash(update.EntityKind), emptyOrDash(update.EntityID),
-		sanitizeSingleLineTitle(update.Summary, 240),
-	)
+	noteBody := strings.TrimSpace(update.CommentBody)
+	if noteBody == "" {
+		noteBody = fmt.Sprintf("**[NERV 거버넌스 상태 동기화]**\n- 단계: `%s` | 관문: `%d/%d`\n- 대상: `%s` (`%s`)\n- 요약: %s",
+			update.State, update.GatesPassed, update.GatesTotal,
+			emptyOrDash(update.EntityKind), emptyOrDash(update.EntityID),
+			sanitizeSingleLineTitle(update.Summary, 240),
+		)
+	}
 	var noteURL string
 	if kind == "mr" {
 		noteURL = fmt.Sprintf("%s/projects/%s/merge_requests/%d/notes", g.prof.APIBaseURL, encProj, iid)
@@ -252,6 +255,12 @@ func (g *GitLabConnector) PushGovernanceStatus(ctx context.Context, update port.
 	}
 	if err := g.doPOST(ctx, noteURL, map[string]any{"body": noteBody}); err != nil {
 		return err
+	}
+	if update.CloseIssue && kind == "issue" {
+		closeURL := fmt.Sprintf("%s/projects/%s/issues/%d", g.prof.APIBaseURL, encProj, iid)
+		if err := g.doMethod(ctx, http.MethodPut, closeURL, map[string]any{"state_event": "close"}); err != nil {
+			return err
+		}
 	}
 	if commitSHARe.MatchString(strings.TrimSpace(update.MergeCommitSHA)) {
 		glState := "running"
@@ -468,11 +477,15 @@ func (g *GitLabConnector) doGETPage(ctx context.Context, rawURL string, dst any)
 }
 
 func (g *GitLabConnector) doPOST(ctx context.Context, rawURL string, payload any) error {
+	return g.doMethod(ctx, http.MethodPost, rawURL, payload)
+}
+
+func (g *GitLabConnector) doMethod(ctx context.Context, method, rawURL string, payload any) error {
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
@@ -482,12 +495,12 @@ func (g *GitLabConnector) doPOST(ctx context.Context, rawURL string, payload any
 	}
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return sanitizeHTTPError("gitlab", http.MethodPost, rawURL, err)
+		return sanitizeHTTPError("gitlab", method, rawURL, err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("gitlab POST %s failed: HTTP %d", RedactedOrigin(rawURL), resp.StatusCode)
+		return fmt.Errorf("gitlab %s %s failed: HTTP %d", method, RedactedOrigin(rawURL), resp.StatusCode)
 	}
 	return nil
 }

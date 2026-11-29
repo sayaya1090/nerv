@@ -346,8 +346,11 @@ func cmdSeat(dataDir string, args []string) int {
 	if len(args) > 0 && args[0] == "dream" {
 		return cmdSeatDream(dataDir, args[1:])
 	}
+	if len(args) > 0 && args[0] == "ask" {
+		return cmdSeatAsk(dataDir, args[1:])
+	}
 	if len(args) == 0 || args[0] != "add" {
-		fmt.Fprintln(os.Stderr, "usage: nerv seat [add | switch | dream] ...")
+		fmt.Fprintln(os.Stderr, "usage: nerv seat [add | switch | dream | ask] ...")
 		return 2
 	}
 	fs := flag.NewFlagSet("seat add", flag.ContinueOnError)
@@ -497,6 +500,34 @@ func cmdSeatDream(dataDir string, args []string) int {
 		fmt.Printf("consolidated seat %s [%s]: dream_revision=%d active_principles=%d archived=%d\n",
 			s.SeatID, s.Zone, s.DreamRevision, s.ActivePrinciples, s.ArchivedPrinciples)
 	}
+	return 0
+}
+
+func cmdSeatAsk(dataDir string, args []string) int {
+	fs := flag.NewFlagSet("seat ask", flag.ContinueOnError)
+	id := fs.String("id", "", "seat ID to consult directly")
+	session := fs.String("session", "default", "session thread ID for multi-session conversation")
+	question := fs.String("q", "", "question or direct message for the seat")
+	cfgFile := fs.String("config", "", "path to nerv.toml")
+	repoRoot := fs.String("repo", "", "optional repository root override")
+	if err := fs.Parse(args); err != nil || strings.TrimSpace(*id) == "" || strings.TrimSpace(*question) == "" {
+		fmt.Fprintln(os.Stderr, "usage: nerv seat ask -id <seat_id> [-session default] -q \"...\" [-config nerv.toml] [-repo .]")
+		return 2
+	}
+	svc, err := openExecutionService(dataDir, *cfgFile, *repoRoot)
+	if err != nil {
+		svc, err = openService(dataDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv seat ask: %v\n", err)
+			return 1
+		}
+	}
+	inq, err := svc.AskSeatDirectly(context.Background(), zone.Secure, *id, *session, *question)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv seat ask: %v\n", err)
+		return 1
+	}
+	fmt.Printf("[%s | session=%s | source=%s]\n%s\n", inq.SeatID, inq.SessionID, inq.Source, inq.Answer)
 	return 0
 }
 
@@ -1157,8 +1188,81 @@ func cmdIssue(dataDir string, args []string) int {
 		}
 		return 0
 	}
+	switch args[0] {
+	case "assign":
+		fs := flag.NewFlagSet("issue assign", flag.ContinueOnError)
+		issuesCSV := fs.String("issues", "", "comma-separated issue IDs (e.g. ISS-01,ISS-02)")
+		caseID := fs.String("case", "", "target active Case ID")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*issuesCSV) == "" || strings.TrimSpace(*caseID) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv issue assign -issues ISS-01,ISS-02 -case CASE-01")
+			return 2
+		}
+		updated, err := svc.AssignIssuesToCase(context.Background(), splitCSV(*issuesCSV), *caseID)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv issue assign: %v\n", err)
+			return 1
+		}
+		fmt.Printf("assigned %d issue(s) onto case %s\n", len(updated), strings.TrimSpace(*caseID))
+		return 0
+
+	case "bundle":
+		fs := flag.NewFlagSet("issue bundle", flag.ContinueOnError)
+		issuesCSV := fs.String("issues", "", "comma-separated issue IDs to bundle (e.g. ISS-01,ISS-02)")
+		caseID := fs.String("case", "", "new Case ID (e.g. CASE-10)")
+		goal := fs.String("goal", "", "goal for the bundled Case")
+		z := fs.String("zone", "secure", "case security zone (secure|open)")
+		mins := fs.Int("minutes", 45, "appetite max minutes")
+		cost := fs.Float64("cost", 2.0, "appetite max cost USD")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*issuesCSV) == "" || strings.TrimSpace(*caseID) == "" || strings.TrimSpace(*goal) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv issue bundle -issues ISS-01,ISS-02 -case CASE-10 -goal \"...\" [-zone secure] [-minutes 45] [-cost 2.0]")
+			return 2
+		}
+		c, updated, err := svc.BundleIssuesIntoNewCase(context.Background(), splitCSV(*issuesCSV), *caseID, *goal, zone.Zone(*z), *mins, *cost)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv issue bundle: %v\n", err)
+			return 1
+		}
+		fmt.Printf("bundled %d issue(s) into new case %s [%s] (%s)\n", len(updated), c.ID, c.Zone, c.State)
+		return 0
+
+	case "close":
+		fs := flag.NewFlagSet("issue close", flag.ContinueOnError)
+		id := fs.String("id", "", "issue ID to close")
+		seat := fs.String("seat", "", "optional Seat ID to draft/attribute closing comment")
+		resolution := fs.String("resolution", "not_needed", "resolution (not_needed|duplicate|completed)")
+		comment := fs.String("comment", "", "optional closing comment (auto-drafted by seat when omitted)")
+		pushExt := fs.Bool("push-external", false, "also post comment and close issue on linked external tracker")
+		conn := fs.String("connector", "", "optional explicit connector name")
+		cfgFile := fs.String("config", "", "path to nerv.toml")
+		repoRoot := fs.String("repo", "", "optional repository root override")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*id) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv issue close -id ISS-01 [-seat orders-api] [-resolution not_needed|duplicate|completed] [-comment \"...\"] [-push-external] [-connector github-main]")
+			return 2
+		}
+		runSvc := svc
+		if strings.TrimSpace(*seat) != "" && strings.TrimSpace(*comment) == "" {
+			if execSvc, eErr := openExecutionService(dataDir, *cfgFile, *repoRoot); eErr == nil {
+				runSvc = execSvc
+			}
+		}
+		res, err := runSvc.CloseIssueWithAgentComment(context.Background(), app.CloseIssueRequest{
+			IssueID:      *id,
+			SeatID:       *seat,
+			Resolution:   *resolution,
+			Comment:      *comment,
+			PushExternal: *pushExt,
+			Connector:    *conn,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv issue close: %v\n", err)
+			return 1
+		}
+		fmt.Printf("closed issue %s -> status=%s resolution=%s pushed_external=%v\n  %s\n",
+			res.Issue.IssueID, res.Issue.Status, res.Issue.ResolutionKind, res.PushedExternal, res.Comment)
+		return 0
+	}
 	if args[0] != "new" {
-		fmt.Fprintln(os.Stderr, "usage: nerv issue new -id ISS-01 -title \"...\" [-severity high] [-kind bug] [-case CASE-01] [-release REL-01]")
+		fmt.Fprintln(os.Stderr, "usage: nerv issue [list | new | assign | bundle | close] ...")
 		return 2
 	}
 	fs := flag.NewFlagSet("issue new", flag.ContinueOnError)
@@ -2096,8 +2200,9 @@ func printUsage() {
   nerv decide 1 1                                수신함 #1번 안건을 1번 권장 선택지로 즉시 승인
   nerv agents [report ...]                       에이전트 가동, 쿼터 소진 및 리셋 시각 조회/갱신
   nerv seat switch -id SEAT -delegate AGENT      쿼터 소진 시 도메인 기억 유지한 채 대체 실행기로 즉시 전환
+  nerv seat ask -id SEAT [-session S] -q "..."   대기 중인 전담 에이전트 좌석에 멀티세션 직통 질의
   nerv feedback [list | add ...]                 외부 고객(open) 및 내부 QA/관측(secure) 피드백 수렴
-  nerv issue [list | new ...]                    피드백 연결 이슈 등록 및 케이스/릴리즈 추적
+  nerv issue [list | new | assign | bundle | close] 이슈 등록, 다중 묶음 케이스 발행/배정 및 에이전트 댓글 종결
   nerv release [list | plan | test | render ...] 릴리즈, 배포, 테스트 일정 관리 및 문서 발행
 
 구성 및 거버넌스:

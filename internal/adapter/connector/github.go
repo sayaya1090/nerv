@@ -195,16 +195,32 @@ func (g *GitHubConnector) PushGovernanceStatus(ctx context.Context, status port.
 	if err != nil {
 		return err
 	}
-	commentBody := fmt.Sprintf("[NERV Governance] `%s` - 상태=`%s`", status.EntityID, status.State)
-	if status.GatesTotal > 0 {
-		commentBody += fmt.Sprintf(" - 검증 관문=`%d/%d`", status.GatesPassed, status.GatesTotal)
-	}
-	if strings.TrimSpace(status.Summary) != "" {
-		commentBody += "\n\n" + sanitizeSingleLineTitle(status.Summary, 240)
+	commentBody := strings.TrimSpace(status.CommentBody)
+	if commentBody == "" {
+		commentBody = fmt.Sprintf("[NERV Governance] `%s` - 상태=`%s`", status.EntityID, status.State)
+		if status.GatesTotal > 0 {
+			commentBody += fmt.Sprintf(" - 검증 관문=`%d/%d`", status.GatesPassed, status.GatesTotal)
+		}
+		if strings.TrimSpace(status.Summary) != "" {
+			commentBody += "\n\n" + sanitizeSingleLineTitle(status.Summary, 240)
+		}
 	}
 	commentURL := fmt.Sprintf("%s/repos/%s/issues/%d/comments", g.prof.APIBaseURL, g.prof.Repo, num)
 	if err := g.doPOST(ctx, commentURL, map[string]string{"body": commentBody}); err != nil {
 		return err
+	}
+	if status.CloseIssue {
+		stateReason := "completed"
+		if status.State == "wontfix" || status.State == "not_needed" || status.State == "duplicate" {
+			stateReason = "not_planned"
+		}
+		issueURL := fmt.Sprintf("%s/repos/%s/issues/%d", g.prof.APIBaseURL, g.prof.Repo, num)
+		if err := g.doMethod(ctx, http.MethodPatch, issueURL, map[string]string{
+			"state":        "closed",
+			"state_reason": stateReason,
+		}); err != nil {
+			return err
+		}
 	}
 	if sha := strings.TrimSpace(status.MergeCommitSHA); sha != "" && commitSHARe.MatchString(sha) {
 		ghState := "pending"
@@ -405,11 +421,15 @@ func (g *GitHubConnector) doGETPage(ctx context.Context, fullURL string, dst any
 }
 
 func (g *GitHubConnector) doPOST(ctx context.Context, fullURL string, payload any) error {
+	return g.doMethod(ctx, http.MethodPost, fullURL, payload)
+}
+
+func (g *GitHubConnector) doMethod(ctx context.Context, method, fullURL string, payload any) error {
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
@@ -417,12 +437,12 @@ func (g *GitHubConnector) doPOST(ctx context.Context, fullURL string, payload an
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := g.client.Do(req)
 	if err != nil {
-		return sanitizeHTTPError("github", http.MethodPost, fullURL, err)
+		return sanitizeHTTPError("github", method, fullURL, err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("github API POST %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
+		return fmt.Errorf("github API %s %s failed: HTTP %d", method, RedactedOrigin(fullURL), resp.StatusCode)
 	}
 	return nil
 }

@@ -240,11 +240,14 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/cases/{caseID}/run", s.handleRunCase)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/docs", s.handleAttachCaseDoc)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/retro", s.handleExportCaseRetro)
+	s.mux.HandleFunc("POST /api/issues/triage", s.handleTriageIssues)
+	s.mux.HandleFunc("POST /api/issues/{issueID}/close", s.handleCloseIssue)
 	s.mux.HandleFunc("GET /api/secure/hub", s.handleSecureHub)
 	s.mux.HandleFunc("GET /api/open/hub", s.handleOpenHub)
 	s.mux.HandleFunc("POST /api/declassify", s.handleRequestDeclassify)
 	s.mux.HandleFunc("GET /api/seats", s.handleSeats)
 	s.mux.HandleFunc("POST /api/seats", s.handleProvisionSeat)
+	s.mux.HandleFunc("POST /api/seats/{seatID}/ask", s.handleAskSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/switch", s.handleSwitchSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/dream", s.handleDreamSeat)
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}/dossier/{entryID}", s.handlePruneDossier)
@@ -551,6 +554,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	}
 	var cases []any
 	var loadedForMatrix []loadedCaseForMatrix
+	visibleCaseIDs := make(map[string]bool)
 	for _, id := range ids {
 		c, err := s.svc.LoadCase(r.Context(), id)
 		if err != nil {
@@ -559,10 +563,11 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		if z == zone.Open && c.Zone != zone.Open {
 			continue
 		}
+		visibleCaseIDs[c.ID] = true
 		cCopy := *c
 		cCopy.Decisions = make(map[string]caseflow.DecisionItem, len(c.Decisions))
 		for decID, decision := range c.Decisions {
-			if z == zone.Open && decision.Kind == caseflow.KindDeclassify {
+			if z == zone.Open && (decision.Kind == caseflow.KindDeclassify || decision.Zone == zone.Secure) {
 				continue
 			}
 			cCopy.Decisions[decID] = decision
@@ -748,20 +753,12 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		var ratifyDecID string
 		if z == zone.Secure && rawPact != nil && !isClosedCase {
 			rawDigest, dErr := pact.ComputeSHA256(*rawPact)
-			if dErr == nil && rawDigest != "" && ratifiedDigests[rawPact.PactID] == rawDigest {
-				pactRatified = true
-			}
-			decApproved := false
-			for did, dec := range cCopy.Decisions {
-				if dec.Kind == caseflow.KindPactRatify && dec.RefID == rawPact.PactID {
-					ratifyDecID = did
-					if dec.Resolved && dec.IsApprovalOption(dec.SelectedOption) && (dec.TargetSHA256 == "" || dec.TargetSHA256 == rawDigest) {
-						decApproved = true
-					}
+			if dErr == nil && rawDigest != "" {
+				if ratifiedDigests[rawPact.PactID] == rawDigest {
+					pactRatified = true
+				} else {
+					canRatifyPact, ratifyDecID = app.ResolvePactRatifyEligibility(&cCopy, *rawPact, rawDigest)
 				}
-			}
-			if !pactRatified && (decApproved || app.IsEligibleForLoop1Auto(*rawPact)) {
-				canRatifyPact = true
 			}
 		}
 		cases = append(cases, caseView{
@@ -814,12 +811,54 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	type caseIssueView struct {
+		delivery.Issue
+		Tainted       bool                    `json:"tainted"`
+		ExternalLinks []delivery.ExternalLink `json:"external_links,omitempty"`
+	}
+	feedbacks, _ := s.svc.ListFeedback(r.Context(), z)
+	fbByID := make(map[string]delivery.Feedback, len(feedbacks))
+	for _, fb := range feedbacks {
+		fbByID[fb.FeedbackID] = fb
+	}
+	var openRelIDs map[string]bool
+	if z == zone.Open {
+		if rels, rErr := s.svc.ListReleases(r.Context(), z); rErr == nil {
+			openRelIDs = make(map[string]bool, len(rels))
+			for rid := range rels {
+				openRelIDs[rid] = true
+			}
+		}
+	}
+	issIDs := make([]string, 0, len(zoneIssues))
+	for iid := range zoneIssues {
+		issIDs = append(issIDs, iid)
+	}
+	slices.Sort(issIDs)
+	issList := make([]caseIssueView, 0, len(issIDs))
+	for _, iid := range issIDs {
+		iss := zoneIssues[iid]
+		if z == zone.Open {
+			if iss.ActiveCaseID != "" && !visibleCaseIDs[iss.ActiveCaseID] {
+				iss.ActiveCaseID = ""
+			}
+			if iss.TargetReleaseID != "" && !openRelIDs[iss.TargetReleaseID] {
+				iss.TargetReleaseID = ""
+			}
+		}
+		issList = append(issList, caseIssueView{
+			Issue:         iss,
+			Tainted:       iss.IsTainted(fbByID),
+			ExternalLinks: delivery.ResolveExternalLinks(iss.ExternalRef, iss.ExternalURL, iss.ExternalPRRefs, iss.ExternalPRURLs, origins),
+		})
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":                z,
 		"deployment_tier":     s.svc.DeploymentTier(),
 		"investigate_enabled": z == zone.Secure && s.svc.HasInvestigationEngine(),
 		"execution_enabled":   z == zone.Secure && s.svc.HasExecutionEngine(),
 		"cases":               cases,
+		"issues":              issList,
 		"squad_matrix":        matrix,
 		"seats":               seatList,
 		"vaults":              vaultNames,
@@ -946,12 +985,17 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	inquiries, _ := s.svc.ListSeatInquiries(r.Context(), z)
+	if inquiries == nil {
+		inquiries = make(map[string][]app.SeatInquiry)
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":            z,
 		"deployment_tier": s.svc.DeploymentTier(),
 		"endpoints":       s.svc.ConfiguredEndpointNames(z),
 		"seats":           seats,
 		"dossiers":        dossiers,
+		"inquiries":       inquiries,
 	})
 }
 
@@ -1714,7 +1758,7 @@ func (s *Server) handleInvestigateCase(w http.ResponseWriter, r *http.Request) {
 		status := http.StatusBadRequest
 		if errors.Is(err, app.ErrEngineNotConfigured) {
 			status = http.StatusServiceUnavailable
-		} else if errors.Is(err, app.ErrTierForbidsOpenZone) {
+		} else if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {
 			status = http.StatusForbidden
 		}
 		writeJSONError(w, status, err.Error())
@@ -1900,6 +1944,155 @@ func (s *Server) handleRequestDeclassify(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+func (s *Server) handleTriageIssues(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Mode       string    `json:"mode"` // "bundle_new_case" | "assign_existing_case"
+		IssueIDs   []string  `json:"issue_ids"`
+		CaseID     string    `json:"case_id"`
+		Goal       string    `json:"goal,omitempty"`
+		Zone       zone.Zone `json:"zone,omitempty"`
+		MaxMinutes int       `json:"max_minutes,omitempty"`
+		MaxCostUSD float64   `json:"max_cost_usd,omitempty"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	switch mode {
+	case "bundle_new_case", "bundle":
+		c, updated, err := s.svc.BundleIssuesIntoNewCase(
+			r.Context(), req.IssueIDs, req.CaseID, req.Goal, req.Zone, req.MaxMinutes, req.MaxCostUSD,
+		)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {
+				status = http.StatusForbidden
+			} else if errors.Is(err, app.ErrCaseAlreadyExists) || errors.Is(err, app.ErrIssueAlreadyFinalized) {
+				status = http.StatusConflict
+			} else if errors.Is(err, app.ErrIssueNotFound) {
+				status = http.StatusNotFound
+			}
+			writeJSONError(w, status, err.Error())
+			return
+		}
+		s.broadcastSSE(zone.Secure)
+		s.broadcastSSE(zone.Open)
+		writeNoStoreJSON(w, http.StatusCreated, map[string]any{
+			"mode":    "bundle_new_case",
+			"case":    c,
+			"issues":  updated,
+			"count":   len(updated),
+			"case_id": c.ID,
+		})
+
+	case "assign_existing_case", "assign":
+		updated, err := s.svc.AssignIssuesToCase(r.Context(), req.IssueIDs, req.CaseID)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {
+				status = http.StatusForbidden
+			} else if errors.Is(err, app.ErrIssueAlreadyFinalized) {
+				status = http.StatusConflict
+			} else if errors.Is(err, app.ErrIssueNotFound) || strings.Contains(err.Error(), "not found") {
+				status = http.StatusNotFound
+			}
+			writeJSONError(w, status, err.Error())
+			return
+		}
+		s.broadcastSSE(zone.Secure)
+		s.broadcastSSE(zone.Open)
+		writeNoStoreJSON(w, http.StatusOK, map[string]any{
+			"mode":    "assign_existing_case",
+			"case_id": strings.TrimSpace(req.CaseID),
+			"issues":  updated,
+			"count":   len(updated),
+		})
+
+	default:
+		writeJSONError(w, http.StatusBadRequest, "invalid triage mode (want bundle_new_case or assign_existing_case)")
+	}
+}
+
+func (s *Server) handleCloseIssue(w http.ResponseWriter, r *http.Request) {
+	issueID := strings.TrimSpace(r.PathValue("issueID"))
+	if issueID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing issueID")
+		return
+	}
+	var req struct {
+		SeatID       string `json:"seat_id,omitempty"`
+		Resolution   string `json:"resolution"`
+		Comment      string `json:"comment,omitempty"`
+		PushExternal bool   `json:"push_external,omitempty"`
+		Connector    string `json:"connector,omitempty"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	res, err := s.svc.CloseIssueWithAgentComment(r.Context(), app.CloseIssueRequest{
+		IssueID:      issueID,
+		SeatID:       req.SeatID,
+		Resolution:   req.Resolution,
+		Comment:      req.Comment,
+		PushExternal: req.PushExternal,
+		Connector:    req.Connector,
+	})
+	if err != nil {
+		status := http.StatusBadRequest
+		switch {
+		case errors.Is(err, app.ErrOutboundCommentBlocked):
+			status = http.StatusUnprocessableEntity
+		case errors.Is(err, app.ErrTierForbidsOpenZone) ||
+			errors.Is(err, app.ErrTierForbidsExternalConnect) ||
+			errors.Is(err, app.ErrSecurePublicPushBlocked) ||
+			errors.Is(err, zone.ErrZoneWriteDownDenied):
+			status = http.StatusForbidden
+		case errors.Is(err, app.ErrIssueAlreadyFinalized):
+			status = http.StatusConflict
+		case errors.Is(err, app.ErrIssueNotFound) || strings.Contains(err.Error(), "not provisioned"):
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if res.Issue.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
+	seatID := strings.TrimSpace(r.PathValue("seatID"))
+	if seatID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing seatID")
+		return
+	}
+	var req struct {
+		SessionID string `json:"session_id,omitempty"`
+		Question  string `json:"question"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	inq, err := s.svc.AskSeatDirectly(r.Context(), zone.Secure, seatID, req.SessionID, req.Question)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrTierForbidsOpenZone) {
+			status = http.StatusForbidden
+		} else if strings.Contains(err.Error(), "not provisioned") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if inq.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, inq)
+}
+
 func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ReleaseID         string                   `json:"release_id"`
@@ -2017,6 +2210,8 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		status := http.StatusBadRequest
 		if errors.Is(err, app.ErrCrossZoneIDCollision) || errors.Is(err, app.ErrTierForbidsOpenZone) {
 			status = http.StatusForbidden
+		} else if errors.Is(err, app.ErrReleaseAlreadyExists) {
+			status = http.StatusConflict
 		}
 		writeJSONError(w, status, err.Error())
 		return
@@ -2102,7 +2297,13 @@ func (s *Server) handleRequestReleaseDeploy(w http.ResponseWriter, r *http.Reque
 		decID = "dec_deploy_" + releaseID
 	}
 	if err := s.svc.RequestDeployApprovalWithCandidate(r.Context(), caseID, decID, releaseID, strings.TrimSpace(req.CandidateSHA)); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrReleaseFinalized) {
+			status = http.StatusConflict
+		} else if strings.Contains(err.Error(), "does not exist") || strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
 		return
 	}
 	s.broadcastSSE(zone.Secure)
@@ -2141,7 +2342,13 @@ func (s *Server) handleRequestMilestoneWaive(w http.ResponseWriter, r *http.Requ
 		decID = fmt.Sprintf("dec_waive_%s_%s", releaseID, msID)
 	}
 	if err := s.svc.RequestMilestoneWaive(r.Context(), caseID, decID, releaseID, msID, reason); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrReleaseFinalized) {
+			status = http.StatusConflict
+		} else if strings.Contains(err.Error(), "does not exist") || strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
 		return
 	}
 	s.broadcastSSE(zone.Secure)

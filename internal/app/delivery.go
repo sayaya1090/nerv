@@ -23,6 +23,7 @@ import (
 var (
 	ErrWaiveApprovalRequired = errors.New("waived milestone requires a target-bound, unconsumed approve_waive decision_id")
 	ErrCrossZoneIDCollision  = errors.New("entity id already exists in a higher security zone")
+	ErrReleaseAlreadyExists  = errors.New("release already exists")
 	ErrReleaseFinalized      = errors.New("cannot mutate or re-deploy an already released or rolled_back release")
 	ErrInvalidReleaseState   = errors.New("invalid release state transition")
 )
@@ -172,7 +173,7 @@ func (s *Service) ListIssues(ctx context.Context, readerZone zone.Zone) (map[str
 	return issues, nil
 }
 
-// PlanRelease records a Release plan & test schedule and publishes its initial Markdown deliverable to Artifact Hub.
+// PlanRelease records a new Release plan & test schedule atomically via CAS and publishes its initial Markdown deliverable to Artifact Hub.
 func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string, error) {
 	if rel.State == "" {
 		rel.State = delivery.ReleasePlanning
@@ -180,26 +181,84 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	if err := delivery.ValidateRelease(rel); err != nil {
 		return "", err
 	}
-	existing, err := s.ListReleases(ctx, zone.Secure)
-	if err != nil {
+	if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
 		return "", err
 	}
-	if prev, exists := existing[rel.ReleaseID]; exists && prev.Zone != rel.Zone {
-		return "", fmt.Errorf("%w: release %s exists in zone %s", ErrCrossZoneIDCollision, rel.ReleaseID, prev.Zone)
+
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+
+	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		snap, err := s.loadConsistentDeliverySnapshot(ctx)
+		if err != nil {
+			return "", err
+		}
+		if prev, exists := snap.releases[rel.ReleaseID]; exists {
+			if prev.Zone != rel.Zone {
+				return "", fmt.Errorf("%w: release %s exists in zone %s", ErrCrossZoneIDCollision, rel.ReleaseID, prev.Zone)
+			}
+			return "", fmt.Errorf("%w: %s (state=%s)", ErrReleaseAlreadyExists, rel.ReleaseID, prev.State)
+		}
+		b, err := json.Marshal(rel)
+		if err != nil {
+			return "", err
+		}
+		expectedSeq := snap.seqByZone[rel.Zone]
+		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, expectedSeq, ledger.Event{
+			Type:  ledger.ReleasePlanned,
+			Zone:  rel.Zone,
+			Actor: ledger.Actor{Kind: "manager", ID: "local"},
+			Data:  b,
+		})
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+			continue
+		}
+		if appErr != nil {
+			return "", appErr
+		}
+		return s.publishReleaseDeliverable(ctx, rel)
 	}
-	b, err := json.Marshal(rel)
-	if err != nil {
-		return "", err
+	return "", port.ErrLedgerSeqConflict
+}
+
+func (s *Service) updateExistingReleaseDeploymentCAS(ctx context.Context, releaseID string, mut func(*delivery.Release)) (delivery.Release, error) {
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+
+	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		snap, err := s.loadConsistentDeliverySnapshot(ctx)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		cur, exists := snap.releases[releaseID]
+		if !exists {
+			return delivery.Release{}, fmt.Errorf("release %q does not exist", releaseID)
+		}
+		if !cur.State.CanUpdateMilestones() {
+			return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, cur.State)
+		}
+		mut(&cur)
+		b, err := json.Marshal(cur)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		expectedSeq := snap.seqByZone[cur.Zone]
+		appErr := s.appendGlobalIfSeq(ctx, cur.Zone, expectedSeq, ledger.Event{
+			Type:  ledger.ReleasePlanned,
+			Zone:  cur.Zone,
+			Actor: ledger.Actor{Kind: "manager", ID: "local"},
+			Data:  b,
+		})
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+			continue
+		}
+		if appErr != nil {
+			return delivery.Release{}, appErr
+		}
+		_, _ = s.publishReleaseDeliverable(ctx, cur)
+		return cur, nil
 	}
-	if _, err := s.store.AppendGlobal(ctx, rel.Zone, ledger.Event{
-		Type:  ledger.ReleasePlanned,
-		Zone:  rel.Zone,
-		Actor: ledger.Actor{Kind: "manager", ID: "local"},
-		Data:  b,
-	}); err != nil {
-		return "", err
-	}
-	return s.publishReleaseDeliverable(ctx, rel)
+	return delivery.Release{}, port.ErrLedgerSeqConflict
 }
 
 // UpdateReleaseMilestone updates a test milestone status/evidence on a non-finalized Release,
@@ -309,6 +368,14 @@ func (s *Service) RequestDeployApproval(ctx context.Context, caseID, decisionID,
 // RequestDeployApprovalWithCandidate pins both `releaseID` and `candidateSHA` onto a `deploy_approve` DecisionItem
 // (persisting `candidateSHA` onto the Release plan if provided) so post-approval candidate swaps are blocked fail-closed.
 func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID, decisionID, releaseID, candidateSHA string) error {
+	cleanCase := strings.TrimSpace(caseID)
+	if cleanCase == "" {
+		return errors.New("case_id is required")
+	}
+	targetCase, cErr := s.LoadCase(ctx, cleanCase)
+	if cErr != nil || targetCase == nil {
+		return fmt.Errorf("case %q does not exist", cleanCase)
+	}
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
 		return err
@@ -316,6 +383,9 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 	rel, exists := rels[releaseID]
 	if !exists {
 		return fmt.Errorf("release %q does not exist", releaseID)
+	}
+	if !rel.State.CanUpdateMilestones() {
+		return fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
 	}
 	if !strings.HasPrefix(decisionID, "dec_") {
 		decisionID = "dec_" + decisionID
@@ -329,28 +399,33 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 	}
 	needPlanUpdate := false
 	if pinnedSHA != "" && rel.Deployment.CandidateSHA != pinnedSHA {
-		rel.Deployment.CandidateSHA = pinnedSHA
 		needPlanUpdate = true
 	}
 	if rel.Deployment.DeployDecisionID != decisionID {
-		rel.Deployment.DeployDecisionID = decisionID
 		needPlanUpdate = true
 	}
-	if strings.TrimSpace(caseID) != "" && rel.Deployment.DeployCaseID != strings.TrimSpace(caseID) {
-		rel.Deployment.DeployCaseID = strings.TrimSpace(caseID)
+	if rel.Deployment.DeployCaseID != cleanCase {
 		needPlanUpdate = true
 	}
 	if needPlanUpdate {
-		if _, err := s.PlanRelease(ctx, rel); err != nil {
+		if _, err := s.updateExistingReleaseDeploymentCAS(ctx, releaseID, func(cur *delivery.Release) {
+			if pinnedSHA != "" {
+				cur.Deployment.CandidateSHA = pinnedSHA
+			}
+			cur.Deployment.DeployDecisionID = decisionID
+			cur.Deployment.DeployCaseID = cleanCase
+		}); err != nil {
 			return err
 		}
 	}
+	caseID = cleanCase
 	evLines := []string{fmt.Sprintf("target_release: %s", releaseID)}
 	if pinnedSHA != "" {
 		evLines = append(evLines, fmt.Sprintf("candidate_sha: %s", pinnedSHA))
 	}
 	dec := caseflow.DecisionItem{
 		DecisionID:       decisionID,
+		Zone:             zone.Secure,
 		RefID:            releaseID,
 		TargetSHA256:     pinnedSHA,
 		CaseID:           caseID,
@@ -382,6 +457,14 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 // RequestMilestoneWaive queues a target-bound `milestone_waive` DecisionItem (`ref_id == releaseID:milestoneID`)
 // required before a scheduled test milestone can be marked `waived`.
 func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID, releaseID, milestoneID, reason string) error {
+	cleanCase := strings.TrimSpace(caseID)
+	if cleanCase == "" {
+		return errors.New("case_id is required")
+	}
+	targetCase, cErr := s.LoadCase(ctx, cleanCase)
+	if cErr != nil || targetCase == nil {
+		return fmt.Errorf("case %q does not exist", cleanCase)
+	}
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
 		return err
@@ -390,6 +473,10 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID,
 	if !exists {
 		return fmt.Errorf("release %q does not exist", releaseID)
 	}
+	if !rel.State.CanUpdateMilestones() {
+		return fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+	}
+	caseID = cleanCase
 	msFound := false
 	for _, ms := range rel.TestSchedule {
 		if ms.MilestoneID == milestoneID {
@@ -406,6 +493,7 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID,
 	targetRef := releaseID + ":" + milestoneID
 	dec := caseflow.DecisionItem{
 		DecisionID:       decisionID,
+		Zone:             zone.Secure,
 		RefID:            targetRef,
 		CaseID:           caseID,
 		Kind:             caseflow.KindMilestoneWaive,

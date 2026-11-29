@@ -184,7 +184,7 @@
     window.__nerv_slice_agents = sliceOf(/^(delegate|seat)\./, e => (e.data && (e.data.seat_id || e.data.delegate)) || e.stream + ":" + e.seq);
   }
   const relevantTo = {
-    inbox: /^(decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro)\./,
+    inbox: /^(decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue)\./,
     agents: /^(delegate|seat|cell|gate|hill|case)\./, seats: /^(seat|dossier|reflection|dream)\./,
     hub: /^artifact\./, releases: /^(release|issue|feedback)\./,
     cost: /^(cell|gate|decision|case|release)\./, settings: /^(connector|seat)\./
@@ -1175,6 +1175,72 @@
       if (current===epoch) fail(err);
     }
   }
+  async function triageIssues(bodyJson) {
+    if (submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    try {
+      const res = await request("/api/issues/triage",{method:"POST",headers:{"Content-Type":"application/json"},body:String(bodyJson||"{}")});
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          const msg = res.mode === "bundle_new_case"
+            ? t("shell.done.issues_bundled","선택한 이슈 {n}건을 묶어 새 케이스({id})를 개설했습니다.",{n:res.count||0, id:res.case_id||""})
+            : t("shell.done.issues_assigned","선택한 이슈 {n}건을 케이스({id})에 배정했습니다.",{n:res.count||0, id:res.case_id||""});
+          showNotice(msg, false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function closeIssue(issueId, bodyJson) {
+    const iid=String(issueId||"").trim();
+    if (!iid || submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    showNotice(t("shell.ops.closing_issue","에이전트 종결 댓글 작성 및 이슈 닫기를 처리하는 중…"), false, false);
+    try {
+      const res = await request("/api/issues/"+encodeURIComponent(iid)+"/close",{method:"POST",headers:{"Content-Type":"application/json"},body:String(bodyJson||"{}")});
+      if (current===epoch) {
+        await refresh({silent:true});
+        if (current===epoch) {
+          const msg = res.pushed_external
+            ? t("shell.done.issue_closed_ext","이슈({id})에 종결 댓글을 남기고 외부 트래커까지 닫았습니다.",{id:iid})
+            : t("shell.done.issue_closed","이슈({id})를 종결 댓글과 함께 닫았습니다.",{id:iid});
+          showNotice(msg, false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
+  async function askSeat(seatId, sessionId, question, onDone) {
+    const sid=String(seatId||"").trim(), q=String(question||"").trim();
+    if (!sid || !q || submitting || !manager || zone!=="secure") return;
+    const current=epoch;
+    submitting=true;
+    showNotice(t("shell.ask.sending","담당 에이전트에 질문을 전달하는 중…"), false, false);
+    try {
+      const inq = await request("/api/seats/"+encodeURIComponent(sid)+"/ask",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({session_id:String(sessionId||"default").trim()||"default", question:q})});
+      if (current===epoch) {
+        if (typeof onDone === "function") onDone(JSON.stringify(inq));
+        await refresh({silent:true});
+        if (current===epoch) {
+          showNotice(t("shell.done.seat_asked","전담 에이전트({id}) 직통 응답을 기록했습니다.",{id:sid}), false, true);
+        }
+      }
+    } catch(err) {
+      if (current===epoch) fail(err);
+    } finally {
+      submitting=false;
+    }
+  }
   async function ask(caseId,decisionId,targetSeat,question) {
     const q=String(question||"").trim();
     if (!q || submitting || !manager || zone!=="secure") return;
@@ -1286,6 +1352,7 @@
     planRelease, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
     provisionSeat, switchSeat, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
+    triageIssues, closeIssue, askSeat,
     ask, inspectEvidence, onEvidenceInvalidated
   });
 })();

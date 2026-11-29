@@ -28,5 +28,19 @@
   "seats.s027": "3-axis routing switch (harness / endpoint / model)",
   "seats.s028": "Switch reason",
   "seats.s029": "Apply routing switch",
-  "seats.s030": "Dream consolidation"
+  "seats.s030": "Dream consolidation",
+  "seats.s031": "Direct agent consultation console (multi-session)",
+  "seats.s032": "Target agent seat",
+  "seats.s033": "Session thread ID",
+  "seats.s034": "Direct message or question for the agent",
+  "seats.s035": "e.g. Summarize key invariants and edge cases for your owned service",
+  "seats.s036": "Send message",
+  "seats.s037": "New session",
+  "seats.s038": "Session: ",
+  "seats.s039": "Q: ",
+  "seats.s040": "Live agent response",
+  "seats.s041": "Dossier briefing",
+  "seats.s042": "Security alert - discarded",
+  "seats.s043": "Ask directly",
+  "seats.s044": "No messages in this session yet. Send a question above to start."
 }

@@ -274,6 +274,8 @@ type ExternalStatusPush struct {
 	SourceZone     zone.Zone `json:"source_zone"`
 	State          string    `json:"state"`
 	Summary        string    `json:"summary"`
+	CommentBody    string    `json:"comment_body,omitempty"`
+	CloseIssue     bool      `json:"close_issue,omitempty"`
 	GatesPassed    int       `json:"gates_passed,omitempty"`
 	GatesTotal     int       `json:"gates_total,omitempty"`
 	MergeCommitSHA string    `json:"merge_commit_sha,omitempty"`

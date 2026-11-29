@@ -202,7 +202,19 @@
         external_ref: "github:acme/auth-service#88", external_pr_refs: ["github:acme/auth-service#89"], tainted: false},
       {issue_id: "ISS-51", title: "협업 SaaS 4사 공개 요금표 갱신", kind: "feature", severity: "low", status: "in_case",
         zone: "open", feedback_ids: ["FB-109"], active_case_id: "CASE-21", target_release_id: "",
-        external_ref: "github:acme/public-docs#19", tainted: true}
+        external_ref: "github:acme/public-docs#19", tainted: true},
+      {issue_id: "ISS-58", title: "주문 목록 CSV 내보내기 시 504 타임아웃 발생", kind: "perf", severity: "high", status: "open",
+        zone: "secure", feedback_ids: ["FB-101"], active_case_id: "", target_release_id: "",
+        external_ref: "github:acme/orders-service#158", tainted: true},
+      {issue_id: "ISS-59", title: "대량 주문 검색 시 커넥션 풀 대기 지연", kind: "perf", severity: "high", status: "open",
+        zone: "secure", feedback_ids: ["FB-104"], active_case_id: "", target_release_id: "",
+        external_ref: "github:acme/orders-service#159", tainted: false},
+      {issue_id: "ISS-60", title: "샌드박스 API 키 발급 경로 단순 문의", kind: "feature", severity: "low", status: "open",
+        zone: "secure", feedback_ids: [], active_case_id: "", target_release_id: "",
+        external_ref: "github:acme/orders-service#160", tainted: false},
+      {issue_id: "ISS-61", title: "주문 단건 상세 조회 캐시 미스 시 보조 쿼리 중복", kind: "perf", severity: "medium", status: "open",
+        zone: "secure", feedback_ids: [], active_case_id: "", target_release_id: "",
+        external_ref: "github:acme/orders-service#161", tainted: false}
     ];
     const releases = [
       {release: {release_id: "REL-2026.12.01", version: "v1.8.0", title: "팀 요금제 출시 트레인", zone: "secure", state: "testing", release_date: "2026-12-01",
@@ -337,7 +349,7 @@
       ]
     };
     return {
-      cases, decisions, inquiries: {}, evidenceTokens: {}, docRefs, publishedDocs,
+      cases, decisions, inquiries: {}, seatInquiries: {}, evidenceTokens: {}, docRefs, publishedDocs,
       artifacts, seats, dossiers, feedbacks, issues, releases, agents, settings, schedulerStatus
     };
   }
@@ -1134,6 +1146,9 @@
     const seatId = String(body.seat_id || "").trim();
     const question = String(body.question || "").trim();
     if (!seatId || !question) return json(400, {error: "seat_id and question are required"});
+    const seat = state.seats.find(s => s.seat_id === seatId);
+    if (!seat) return json(400, {error: "seat is not provisioned"});
+    if (seat.zone !== c.zone) return json(403, {error: `cannot run ${seat.zone} seat on ${c.zone} case`});
     if (body.evidence_ref) c.evidence_secured = true;
     else c.evidence_secured = true;
     c.appetite = c.appetite || {max_minutes: 45, spent_minutes: 0, max_cost_usd: 2.0, spent_cost_usd: 0};
@@ -1311,7 +1326,7 @@
     const ver = String(body.version || "").trim();
     const title = String(body.title || "").trim();
     if (!rid || !ver || !title) return json(400, {error: "release_id, version, and title are required"});
-    if (state.releases.some(r => r.release.release_id === rid)) return json(400, {error: "release_id already exists"});
+    if (state.releases.some(r => r.release.release_id === rid)) return json(409, {error: "release already exists"});
     const relDate = String(body.release_date || "2026-12-15").trim();
     const candSha = String(body.candidate_sha || "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678").trim();
     const wfs = Array.isArray(body.required_workflows) && body.required_workflows.length > 0 ? body.required_workflows : splitCsv(body.workflows_csv || "ci.yml");
@@ -1483,6 +1498,123 @@
     return json(200, {consolidated: true, seats: [{seat_id: sid, zone: seat.zone, new_rev: dos.dream_revision}]});
   }
 
+  function triageDemoIssues(body) {
+    const mode = String(body.mode || "").trim();
+    const ids = Array.isArray(body.issue_ids) ? body.issue_ids.map(x => String(x || "").trim()).filter(Boolean) : [];
+    const cid = String(body.case_id || "").trim();
+    if (ids.length === 0 || !cid) return json(400, {error: "issue_ids and case_id are required"});
+    if (mode === "bundle_new_case" || mode === "bundle") {
+      const goal = String(body.goal || "").trim();
+      if (!goal) return json(400, {error: "goal is required"});
+      const targetZone = String(body.zone || "secure").trim() || "secure";
+      if (state.cases.some(c => c.case_id === cid)) return json(409, {error: "case already exists"});
+      const targetIssues = [];
+      for (const id of ids) {
+        const iss = state.issues.find(i => i.issue_id === id);
+        if (!iss) return json(404, {error: `issue not found: ${id}`});
+        if (iss.status === "wontfix" || iss.status === "released") return json(409, {error: "issue already finalized"});
+        if (iss.zone === "secure" && targetZone === "open") return json(403, {error: "direct secure-to-open write down is forbidden without declassification"});
+        targetIssues.push(iss);
+      }
+      const primaryExt = targetIssues.find(i => i.external_ref && i.zone === targetZone)?.external_ref || "";
+      const created = {
+        case_id: cid, goal, zone: targetZone, state: "investigating",
+        evidence_secured: false, pact_id: "", gates_passed: 0, gates_total: 0,
+        external_ref: primaryExt,
+        appetite: {max_minutes: 45, spent_minutes: 0, max_cost_usd: 2.0, spent_cost_usd: 0},
+        forecast: {hill_position: "investigating", eta_p50_minutes: 20, eta_p85_minutes: 35},
+        decisions: [], gate_tasks: [], dag_nodes: []
+      };
+      state.cases.unshift(created);
+      for (const iss of targetIssues) {
+        iss.active_case_id = cid;
+        if (iss.status === "open" || iss.status === "triaged") iss.status = "in_case";
+        broadcast({type: "issue.updated", zone: iss.zone, data: {issue_id: iss.issue_id, active_case_id: cid}});
+      }
+      broadcast({type: "case.opened", case_id: cid, zone: targetZone, data: {goal}});
+      return json(201, {mode: "bundle_new_case", case: created, case_id: cid, issues: targetIssues, count: targetIssues.length});
+    }
+    if (mode === "assign_existing_case" || mode === "assign") {
+      const targetCase = state.cases.find(c => c.case_id === cid);
+      if (!targetCase) return json(404, {error: "case not found"});
+      if (targetCase.state === "closed" || targetCase.aborted) return json(400, {error: "cannot assign issues onto closed case"});
+      const targetIssues = [];
+      for (const id of ids) {
+        const iss = state.issues.find(i => i.issue_id === id);
+        if (!iss) return json(404, {error: `issue not found: ${id}`});
+        if (iss.status === "wontfix" || iss.status === "released") return json(409, {error: "issue already finalized"});
+        if (iss.zone === "secure" && targetCase.zone === "open") return json(403, {error: "direct secure-to-open write down is forbidden without declassification"});
+        targetIssues.push(iss);
+      }
+      for (const iss of targetIssues) {
+        iss.active_case_id = cid;
+        if (iss.status === "open" || iss.status === "triaged") iss.status = "in_case";
+        broadcast({type: "issue.updated", zone: iss.zone, data: {issue_id: iss.issue_id, active_case_id: cid}});
+      }
+      return json(200, {mode: "assign_existing_case", case_id: cid, issues: targetIssues, count: targetIssues.length});
+    }
+    return json(400, {error: "invalid triage mode"});
+  }
+
+  function closeDemoIssue(issueId, body) {
+    const iss = state.issues.find(i => i.issue_id === issueId);
+    if (!iss) return json(404, {error: "issue not found"});
+    if (iss.status === "released") return json(409, {error: "issue already released"});
+    const seatId = String(body.seat_id || "").trim();
+    const seat = seatId ? state.seats.find(s => s.seat_id === seatId) : null;
+    if (seatId && !seat) return json(404, {error: "seat is not provisioned"});
+    if (seat && iss.zone === "secure" && seat.zone === "open") return json(403, {error: "direct secure-to-open write down is forbidden without declassification"});
+    const resRaw = String(body.resolution || "not_needed").trim();
+    const resKind = resRaw === "completed" || resRaw === "verified" ? "completed" : (resRaw === "duplicate" ? "duplicate" : "not_needed");
+    const nextStatus = resKind === "completed" ? "verified" : "wontfix";
+    let comment = String(body.comment || "").trim();
+    let commentSource = "operator";
+    if (!comment) {
+      const actor = seat ? `전담 에이전트 ${seat.seat_id} (${seat.delegate})` : "NERV 코디네이터";
+      comment = resKind === "completed"
+        ? `[${actor}] 요청하신 사항의 조치 및 검증이 완료되어 본 이슈(${iss.issue_id})를 해결 완료로 종결합니다.`
+        : `[${actor}] 검토 결과 별도 코드 변경 케이스 개설 없이 현행 동작/설정 범위에서 안내 가능한 사안으로 확인되어 본 이슈(${iss.issue_id})를 종결합니다.`;
+      commentSource = seat ? "delegate_consult" : "seat_template";
+    }
+    if (body.push_external && /(sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|\.corp\.internal)/.test(comment)) {
+      return json(422, {error: "outbound issue comment blocked by declassification secret scanner"});
+    }
+    iss.status = nextStatus;
+    iss.resolution_kind = resKind;
+    iss.resolution_note = comment;
+    iss.closed_by_seat = seat ? seat.seat_id : "manager";
+    const pushedExt = Boolean(body.push_external && iss.external_ref);
+    broadcast({type: "issue.updated", zone: iss.zone, data: {issue_id: iss.issue_id, status: iss.status}});
+    return json(200, {
+      issue: iss, comment, comment_source: commentSource,
+      pushed_external: pushedExt, connector_used: pushedExt ? "github-orders" : "", externally_closed: pushedExt
+    });
+  }
+
+  function askDemoSeat(seatId, body) {
+    const seat = state.seats.find(s => s.seat_id === seatId);
+    if (!seat) return json(404, {error: "seat is not provisioned"});
+    const q = String(body.question || "").trim();
+    if (!q) return json(400, {error: "question is required"});
+    const session = String(body.session_id || "default").trim() || "default";
+    const list = (state.seatInquiries[seatId] ||= []);
+    const sessionCount = list.filter(x => x.session_id === session).length;
+    const inq = {
+      inquiry_id: `inq_seat_${seatId}_${list.length + 1}`,
+      seat_id: seatId,
+      session_id: session,
+      zone: seat.zone,
+      delegate: seat.delegate,
+      question: q,
+      answer: `[${seatId} / 세션 ${session} 응답 #${sessionCount + 1}] 담당 범위(${(seat.allowed_namespaces || []).join(", ")}) 및 직무 보관함 원칙을 기준으로 확인했습니다. 요청하신 사안은 무중단 하위호환 범위를 유지한 채 즉시 대응 가능합니다.`,
+      source: "delegate_consult",
+      asked_at: new Date().toISOString()
+    };
+    list.push(inq);
+    broadcast({type: "seat.inquired", zone: seat.zone, data: {seat_id: seatId, session_id: session}});
+    return json(200, inq);
+  }
+
   function tokenOf(init) {
     try {
       let raw = (new Headers(init.headers || {}).get("X-Nerv-Token") || "").trim();
@@ -1540,8 +1672,13 @@
       if (method === "POST" && retroMatch) return publishDemoCaseReport(decodeURIComponent(retroMatch[1]), body);
       const caseDocsMatch = /^\/api\/cases\/([^/]+)\/docs$/.exec(path);
       if (method === "POST" && caseDocsMatch) return attachDemoCaseDoc(decodeURIComponent(caseDocsMatch[1]), body);
+      if (method === "POST" && path === "/api/issues/triage") return triageDemoIssues(body);
+      const closeIssMatch = /^\/api\/issues\/([^/]+)\/close$/.exec(path);
+      if (method === "POST" && closeIssMatch) return closeDemoIssue(decodeURIComponent(closeIssMatch[1]), body);
       if (method === "POST" && path === "/api/cases") return createDemoCase(body);
       if (method === "POST" && path === "/api/seats") return provisionDemoSeat(body);
+      const askSeatMatch = /^\/api\/seats\/([^/]+)\/ask$/.exec(path);
+      if (method === "POST" && askSeatMatch) return askDemoSeat(decodeURIComponent(askSeatMatch[1]), body);
       const swSeatMatch = /^\/api\/seats\/([^/]+)\/switch$/.exec(path);
       if (method === "POST" && swSeatMatch) return switchDemoSeat(decodeURIComponent(swSeatMatch[1]), body);
       const drSeatMatch = /^\/api\/seats\/([^/]+)\/dream$/.exec(path);
@@ -1599,12 +1736,20 @@
       case "/api/cases": {
         const vaults = state.settings.vaults.filter(v => z === "secure" || v.zone === "open").map(v => ({name: v.name, zone: v.zone}));
         const connectors = state.settings.integrations.filter(i => z === "secure" || i.zone === "open").map(i => ({name: i.name, provider: i.provider, zone: i.zone}));
+        const cList = casesFor(z);
+        const cIdSet = new Set(cList.map(c => c.case_id));
+        const issList = byZone(state.issues, z).map(i => ({
+          ...i,
+          active_case_id: z === "secure" || cIdSet.has(i.active_case_id) ? i.active_case_id : "",
+          external_links: linksForIssue(i)
+        }));
         return json(200, {
           zone: z,
           deployment_tier: state.settings.deployment_tier,
           investigate_enabled: z === "secure",
           execution_enabled: z === "secure",
-          cases: casesFor(z),
+          cases: cList,
+          issues: issList,
           squad_matrix: squadMatrixFor(z),
           seats: z === "secure" ? state.seats : [],
           vaults,
@@ -1613,16 +1758,18 @@
       }
       case "/api/seats": {
         const visibleSeats = byZone(state.seats, z);
-        const dossiers = {};
+        const dossiers = {}, inquiries = {};
         for (const s of visibleSeats) {
           if (state.dossiers[s.seat_id]) dossiers[s.seat_id] = state.dossiers[s.seat_id];
+          if (state.seatInquiries[s.seat_id]) inquiries[s.seat_id] = state.seatInquiries[s.seat_id];
         }
         return json(200, {
           zone: z,
           deployment_tier: state.settings.deployment_tier,
           endpoints: (state.settings.endpoints || []).map(e => e.name),
           seats: visibleSeats,
-          dossiers
+          dossiers,
+          inquiries
         });
       }
       case "/api/releases": {

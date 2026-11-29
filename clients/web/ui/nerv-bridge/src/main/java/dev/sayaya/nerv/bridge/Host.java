@@ -50,5 +50,8 @@ public final class Host {
     public static native void runSchedulerJob(String job);
     public static native void saveSettings(String settingsJson);
     public static native void runDoctor(JsonCallback onResult);
+    public static native void triageIssues(String bodyJson);
+    public static native void closeIssue(String issueId, String bodyJson);
+    public static native void askSeat(String seatId, String sessionId, String question, JsonCallback onDone);
     public static native void ask(String caseId, String decisionId, String targetSeat, String question);
 }

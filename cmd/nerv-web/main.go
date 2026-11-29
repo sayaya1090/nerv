@@ -33,7 +33,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:18180", "loopback listen address (127.0.0.1:<port> or [::1]:<port>)")
 	unixSock := flag.String("unix", "", "optional 0600 Unix domain socket path (replaces TCP listener when set)")
 	allowNonLoopback := flag.Bool("allow-non-loopback", false, "explicit opt-in to bind non-loopback interfaces")
-	staticRoot := flag.String("static", "", "compiled GWT console static directory (auto-detects clients/web/ui/build/console or embedded console when omitted)")
+	staticRoot := flag.String("static", "", "optional compiled GWT console directory on disk (overrides embedded console when explicitly set)")
 	dataDir := flag.String("state", "", "state directory (default $NERV_DATA_DIR or .nerv/state)")
 	cfgFlag := flag.String("config", "", "path to nerv.toml (default $NERV_CONFIG or ./nerv.toml)")
 	repoRoot := flag.String("repo", "", "optional repository root for isolated execution cells (when -enable-execution is set)")
@@ -47,12 +47,6 @@ func main() {
 	}
 
 	resolvedStatic := strings.TrimSpace(*staticRoot)
-	if resolvedStatic == "" {
-		cand := filepath.Join("clients", "web", "ui", "build", "console")
-		if info, stErr := os.Stat(filepath.Join(cand, "index.html")); stErr == nil && !info.IsDir() {
-			resolvedStatic = cand
-		}
-	}
 
 	if *unixSock == "" && !*allowNonLoopback && !web.IsLoopbackListenAddr(*addr) {
 		fmt.Fprintf(os.Stderr, "nerv-web: refusing non-loopback bind address %q without -allow-non-loopback\n", *addr)

@@ -10,11 +10,19 @@ import dev.sayaya.nerv.bridge.Host;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
+import elemental2.dom.KeyboardEvent;
+import jsinterop.base.Js;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Seats implements EntryPoint {
     private boolean addOpen = false;
+    private boolean askOpen = false;
+    private String activeAskSeat = "";
+    private String activeAskSession = "default";
 
     public void onModuleLoad() { Host.register("seats", this::render); }
 
@@ -22,8 +30,11 @@ public class Seats implements EntryPoint {
         JSONObject payload = parse(source);
         JSONObject dossiers = obj(payload, "dossiers");
         boolean canManage = Host.canManage();
+        final Runnable[] focusSeatInConsole = new Runnable[]{null};
+        final String[] targetSeatBucket = new String[]{""};
         if (canManage) {
             renderProvisionSeatPanel(payload);
+            renderDirectSeatConsolePanel(payload, targetSeatBucket, focusSeatInConsole);
         }
         int seatCards = 0;
         for (JSONValue value : values(payload, "seats")) {
@@ -122,6 +133,11 @@ public class Seats implements EntryPoint {
             }
             if (canManage) {
                 HTMLElement foot = add(c, "footer", "");
+                HTMLElement askBtn = actionWithIcon(foot, Labels.t("seats.s043", "직통 질의"), () -> {
+                    targetSeatBucket[0] = seatId;
+                    if (focusSeatInConsole[0] != null) focusSeatInConsole[0].run();
+                }, false, Icons.COMMENT_QUESTION, false);
+                askBtn.classList.add("ask-seat-shortcut-btn");
                 HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "수면 공고화 (Dream)"),
                         () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
                 dreamBtn.classList.add("dream-seat-btn");
@@ -210,6 +226,196 @@ public class Seats implements EntryPoint {
                     fieldValue(epInput), fieldValue(modelInput), ns);
         }, true, Icons.PLUS, false).id = "submit-new-seat";
 
+        root().appendChild(panel);
+    }
+
+    private void renderDirectSeatConsolePanel(JSONObject payload, String[] targetSeatBucket, Runnable[] focusSeatOut) {
+        List<JSONObject> seatRows = new ArrayList<>();
+        List<String> seatIds = new ArrayList<>();
+        for (JSONValue v : values(payload, "seats")) {
+            JSONObject r = v.isObject();
+            if (r == null || str(r, "seat_id").isEmpty()) continue;
+            seatRows.add(r);
+            seatIds.add(str(r, "seat_id"));
+        }
+        if (seatRows.isEmpty()) return;
+        if (activeAskSeat.isEmpty() || !seatIds.contains(activeAskSeat)) {
+            activeAskSeat = seatIds.get(0);
+        }
+        if (activeAskSession == null || activeAskSession.trim().isEmpty()) {
+            activeAskSession = "default";
+        }
+
+        JSONObject inquiriesMap = obj(payload, "inquiries");
+
+        HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        panel.className = "flow-panel form-panel seat-console-panel";
+        if (askOpen) panel.open = true;
+        panel.addEventListener("toggle", evt -> askOpen = panel.open);
+
+        HTMLElement sum = add(panel, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.COMMENT_QUESTION);
+        add(sum, "span", Labels.t("seats.s031", "대기 에이전트 직통 질의 창구 (멀티세션 지원)"));
+
+        HTMLElement grid = add(panel, "div", "");
+        grid.className = "form-grid";
+
+        HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        seatSelect.id = "ask-seat-select";
+        seatSelect.setAttribute("label", Labels.t("seats.s032", "질의 대상 좌석 (Seat)"));
+        Icons.slot(seatSelect, "leading-icon", Icons.USERS);
+        for (JSONObject r : seatRows) {
+            String sid = str(r, "seat_id");
+            String label = sid + " (" + str(r, "archetype_id") + " / " + str(r, "delegate") + " / " + str(r, "zone") + ")";
+            appendSeatOption(seatSelect, sid, label, sid.equals(activeAskSeat));
+        }
+        grid.appendChild(seatSelect);
+
+        HTMLElement sessionInput = seatTextField(grid, "ask-seat-session",
+                Labels.t("seats.s033", "세션 스레드 ID"), "default", Icons.CODE_BRANCH);
+        setFieldValue(sessionInput, activeAskSession);
+
+        HTMLElement chipRow = add(panel, "div", "");
+        chipRow.className = "session-chips";
+
+        HTMLElement qInput = seatTextField(panel, "ask-seat-question",
+                Labels.t("seats.s034", "에이전트에게 전달할 메시지 또는 질문"),
+                Labels.t("seats.s035", "예: 현재 담당 서비스의 핵심 제약사항과 주의할 부작용을 알려줘"),
+                Icons.COMMENT_QUESTION);
+        qInput.classList.add("form-span-full");
+
+        HTMLElement actions = add(panel, "div", "");
+        actions.className = "form-actions";
+
+        Runnable sendMessage = () -> {
+            String sid = fieldValue(seatSelect).trim();
+            String sess = fieldValue(sessionInput).trim();
+            String q = fieldValue(qInput).trim();
+            if (sid.isEmpty()) sid = activeAskSeat;
+            if (sess.isEmpty()) sess = "default";
+            if (q.isEmpty()) { qInput.focus(); return; }
+            activeAskSeat = sid;
+            activeAskSession = sess;
+            askOpen = true;
+            setFieldValue(qInput, "");
+            Host.askSeat(sid, sess, q, resJson -> {});
+        };
+        qInput.addEventListener("keydown", evt -> {
+            KeyboardEvent ke = Js.uncheckedCast(evt);
+            if ("Enter".equals(ke.key)) {
+                evt.preventDefault();
+                sendMessage.run();
+            }
+        });
+        actionWithIcon(actions, Labels.t("seats.s036", "질의 전송"), sendMessage, true, Icons.PAPER_PLANE, false).id = "submit-seat-ask";
+
+        HTMLElement thread = add(panel, "div", "");
+        thread.id = "seat-console-thread";
+        thread.className = "inquiry-thread";
+
+        final Runnable[] redrawTranscript = new Runnable[]{null};
+        redrawTranscript[0] = () -> {
+            while (chipRow.firstChild != null) chipRow.removeChild(chipRow.firstChild);
+            while (thread.firstChild != null) thread.removeChild(thread.firstChild);
+
+            List<JSONValue> seatTurns = inquiriesMap == null ? new ArrayList<>() : values(inquiriesMap, activeAskSeat);
+            Set<String> knownSessions = new LinkedHashSet<>();
+            knownSessions.add("default");
+            for (JSONValue tv : seatTurns) {
+                JSONObject to = tv.isObject();
+                if (to != null && !str(to, "session_id").isEmpty()) {
+                    knownSessions.add(str(to, "session_id"));
+                }
+            }
+            if (!activeAskSession.isEmpty()) knownSessions.add(activeAskSession);
+
+            for (String sName : knownSessions) {
+                HTMLElement chip = add(chipRow, "md-suggestion-chip", "");
+                chip.setAttribute("label", Labels.t("seats.s038", "세션: ") + sName);
+                chip.setAttribute("data-session-chip", sName);
+                Icons.slot(chip, "icon", sName.equals(activeAskSession) ? Icons.CIRCLE_CHECK_SOLID : Icons.CODE_BRANCH);
+                chip.addEventListener("click", evt -> {
+                    activeAskSession = sName;
+                    setFieldValue(sessionInput, sName);
+                    redrawTranscript[0].run();
+                });
+            }
+            HTMLElement newSessChip = add(chipRow, "md-suggestion-chip", "");
+            newSessChip.id = "new-seat-session-chip";
+            newSessChip.setAttribute("label", Labels.t("seats.s037", "새 세션 시작"));
+            Icons.slot(newSessChip, "icon", Icons.PLUS);
+            newSessChip.addEventListener("click", evt -> {
+                String nextSess = "s-" + (knownSessions.size() + 1);
+                activeAskSession = nextSess;
+                setFieldValue(sessionInput, nextSess);
+                redrawTranscript[0].run();
+                qInput.focus();
+            });
+
+            int rendered = 0;
+            for (JSONValue tv : seatTurns) {
+                JSONObject inq = tv.isObject();
+                if (inq == null) continue;
+                String sessId = str(inq, "session_id");
+                if (sessId.isEmpty()) sessId = "default";
+                if (!sessId.equals(activeAskSession)) continue;
+                rendered++;
+
+                String src = str(inq, "source");
+                boolean isLive = "delegate_consult".equals(src);
+                boolean isAlert = "security_alert".equals(src);
+                HTMLElement turn = add(thread, "div", "");
+                turn.className = "inquiry-turn";
+                turn.setAttribute("data-source", src.isEmpty() ? "dossier_brief" : src);
+
+                HTMLElement meta = add(turn, "div", "");
+                meta.className = "inquiry-meta";
+                add(meta, "div", "[" + sessId + "] " + Labels.t("seats.s039", "질문: ") + str(inq, "question")).className = "inquiry-q";
+
+                String bText = isAlert ? Labels.t("seats.s042", "보안 경보 - 응답 폐기")
+                        : (isLive ? Labels.t("seats.s040", "에이전트 직통 응답") : Labels.t("seats.s041", "좌석 도시에르 브리핑"));
+                String bTone = isAlert ? "error" : (isLive ? "active" : "neutral");
+                add(meta, "small", bText).setAttribute("data-tone", bTone);
+
+                String errMsg = str(inq, "error");
+                if (!errMsg.isEmpty()) {
+                    add(turn, "div", errMsg).className = "inquiry-err";
+                }
+                add(turn, "div", activeAskSeat + " (" + str(inq, "delegate") + "): " + str(inq, "answer")).className = "inquiry-a";
+            }
+            if (rendered == 0) {
+                add(thread, "p", Labels.t("seats.s044", "선택한 세션에 아직 주고받은 대화가 없습니다. 위 입력창에서 질문을 보내 세션을 시작하세요.")).className = "inquiry-caution";
+            }
+        };
+
+        seatSelect.addEventListener("change", evt -> {
+            String picked = fieldValue(seatSelect).trim();
+            if (!picked.isEmpty()) {
+                activeAskSeat = picked;
+                redrawTranscript[0].run();
+            }
+        });
+        sessionInput.addEventListener("input", evt -> {
+            String sVal = fieldValue(sessionInput).trim();
+            activeAskSession = sVal.isEmpty() ? "default" : sVal;
+            redrawTranscript[0].run();
+        });
+
+        focusSeatOut[0] = () -> {
+            String picked = targetSeatBucket[0];
+            if (picked != null && !picked.isEmpty()) {
+                activeAskSeat = picked;
+                setFieldValue(seatSelect, picked);
+            }
+            askOpen = true;
+            panel.open = true;
+            redrawTranscript[0].run();
+            panel.scrollIntoView();
+            qInput.focus();
+        };
+
+        redrawTranscript[0].run();
         root().appendChild(panel);
     }
 
