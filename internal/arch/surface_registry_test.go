@@ -71,6 +71,7 @@ var RegisteredCLISubcommands = map[string]SurfaceSpec{
 	"status":      {Surface: "cli", ID: "status", ZoneScope: "local_operator", AuthRequired: false, Mutates: false},
 	"cases":       {Surface: "cli", ID: "cases", ZoneScope: "local_operator", AuthRequired: false, Mutates: false},
 	"archetypes":  {Surface: "cli", ID: "archetypes", ZoneScope: "local_operator", AuthRequired: false, Mutates: false},
+	"templates":   {Surface: "cli", ID: "templates", ZoneScope: "local_operator", AuthRequired: false, Mutates: false},
 	"seat":        {Surface: "cli", ID: "seat", ZoneScope: "local_operator", AuthRequired: false, Mutates: true},
 	"seats":       {Surface: "cli", ID: "seats", ZoneScope: "zone_param", AuthRequired: false, Mutates: false},
 	"hub":         {Surface: "cli", ID: "hub", ZoneScope: "zone_param", AuthRequired: false, Mutates: true},

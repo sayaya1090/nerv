@@ -451,7 +451,10 @@ func numericFromAny(v any) (float64, bool) {
 	return 0, false
 }
 
-func (s *Service) selectFanOutProducers(ctx context.Context, z zone.Zone, primary port.DelegateAdapter, fanOut int) ([]port.DelegateAdapter, error) {
+func (s *Service) selectFanOutProducers(ctx context.Context, z zone.Zone, task pact.Task, seat archetype.Seat, primary port.DelegateAdapter, fanOut int) ([]port.DelegateAdapter, error) {
+	if err := s.validateTaskDelegateForSeat(task, seat, primary.Name()); err != nil {
+		return nil, err
+	}
 	unhealthy := make(map[string]bool)
 	if fleet, err := s.ListDelegateStatuses(ctx, z); err == nil {
 		for _, ds := range fleet {
@@ -470,7 +473,7 @@ func (s *Service) selectFanOutProducers(ctx context.Context, z zone.Zone, primar
 	}
 	slices.Sort(names)
 
-	// Pass 1: pick healthy delegates from distinct model families!
+	// Pass 1: pick healthy, capability-compatible delegates from distinct model families!
 	for _, k := range names {
 		if len(selected) >= fanOut {
 			break
@@ -479,11 +482,14 @@ func (s *Service) selectFanOutProducers(ctx context.Context, z zone.Zone, primar
 		if usedNames[k] || unhealthy[k] || usedFamilies[cand.ModelFamily()] {
 			continue
 		}
+		if s.validateTaskDelegateForSeat(task, seat, k) != nil {
+			continue
+		}
 		selected = append(selected, cand)
 		usedNames[k] = true
 		usedFamilies[cand.ModelFamily()] = true
 	}
-	// Pass 2: fill remaining slots with any healthy distinct delegate if needed.
+	// Pass 2: fill remaining slots with any healthy, capability-compatible distinct delegate if needed.
 	for _, k := range names {
 		if len(selected) >= fanOut {
 			break
@@ -491,11 +497,14 @@ func (s *Service) selectFanOutProducers(ctx context.Context, z zone.Zone, primar
 		if usedNames[k] || unhealthy[k] {
 			continue
 		}
+		if s.validateTaskDelegateForSeat(task, seat, k) != nil {
+			continue
+		}
 		selected = append(selected, s.delegates[k])
 		usedNames[k] = true
 	}
 	if len(selected) < 2 {
-		return nil, fmt.Errorf("task fan_out=%d requires at least 2 healthy registered delegates (have %d)", fanOut, len(selected))
+		return nil, fmt.Errorf("task fan_out=%d requires at least 2 healthy compatible delegates (have %d)", fanOut, len(selected))
 	}
 	return selected, nil
 }
@@ -528,7 +537,7 @@ func (s *Service) runCompetitiveFanOutTask(
 			return (stepCtx != nil && errors.Is(stepCtx.Err(), context.Canceled)) || errors.Is(parentRunCtx.Err(), context.Canceled)
 		}
 	}
-	producers, err := s.selectFanOutProducers(runCtx, task.Zone, primaryProd, task.FanOut)
+	producers, err := s.selectFanOutProducers(runCtx, task.Zone, task, seat, primaryProd, task.FanOut)
 	if err != nil {
 		return waveTaskOutcome{}, err
 	}
@@ -568,7 +577,7 @@ func (s *Service) runCompetitiveFanOutTask(
 	}
 
 	stateMu.Lock()
-	for _, locIn := range task.LocalInputs {
+	for _, locIn := range append(slices.Clone(task.LocalInputs), task.ImageInputs...) {
 		if untaintedOutputs[locIn] == "" && len(localProvenance[locIn]) > 0 {
 			for _, upURI := range localProvenance[locIn] {
 				if taintedMap[upURI] {
@@ -648,7 +657,8 @@ func (s *Service) runCompetitiveFanOutTask(
 			}
 
 			stateMu.Lock()
-			for _, locIn := range task.LocalInputs {
+			allLocalAndImages := append(slices.Clone(task.LocalInputs), task.ImageInputs...)
+			for _, locIn := range allLocalAndImages {
 				if data, ok := localScratchBlobs[locIn]; ok {
 					dst := filepath.Join(wc.Path, filepath.FromSlash(locIn))
 					_ = os.MkdirAll(filepath.Dir(dst), 0o700)
@@ -656,7 +666,7 @@ func (s *Service) runCompetitiveFanOutTask(
 					staged = append(staged, locIn)
 				}
 			}
-			combinedLineage := combineLineage(task.HubInputs, task.LocalInputs, localProvenance, untaintedOutputs)
+			combinedLineage := combineLineage(task.HubInputs, allLocalAndImages, localProvenance, untaintedOutputs)
 			stateMu.Unlock()
 
 			protectedBefore := snapshotProtectedCellPaths(wc.Path)
@@ -721,6 +731,7 @@ func (s *Service) runCompetitiveFanOutTask(
 				}
 				runOut, rErr = prodDel.Consult(candCtx, port.ConsultRequest{
 					RunID: runID, Workdir: wc.Path, Zone: task.Zone, Prompt: prompt,
+					ImagePaths: slices.Clone(task.ImageInputs),
 					JSONSchema: consultSchema, Endpoint: seatEP, Model: seat.Model,
 					OnOutput: func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
 				})
@@ -746,6 +757,7 @@ func (s *Service) runCompetitiveFanOutTask(
 				}
 				runOut, rErr = prodDel.Execute(candCtx, port.ExecuteRequest{
 					RunID: runID, CellPath: wc.Path, Zone: task.Zone, Task: task,
+					ImagePaths:    slices.Clone(task.ImageInputs),
 					ProjectedSpec: proj, RecallContext: recallPrompt, Endpoint: seatEP, Model: seat.Model,
 					OnOutput: func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
 				})

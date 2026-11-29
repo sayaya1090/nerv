@@ -1200,6 +1200,9 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 	if !ok {
 		return waveTaskOutcome{}, fmt.Errorf("delegate %q is not registered", activeDelegateName)
 	}
+	if err := s.validateTaskDelegateForSeat(task, seat, activeDelegateName); err != nil {
+		return waveTaskOutcome{}, err
+	}
 
 	explicitVer := opts.VerifierByTask[task.TaskID]
 	if verFailDec, hasVerFail := c.Decisions[fmt.Sprintf("dec_verifier_failover_%s_%s", p.CaseID, task.TaskID)]; hasVerFail && verFailDec.Resolved {

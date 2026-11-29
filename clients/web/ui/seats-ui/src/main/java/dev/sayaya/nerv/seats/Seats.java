@@ -589,34 +589,35 @@ public class Seats implements EntryPoint {
             List<JSONObject> cachedResume = loadedResumeTurns.get(resumeKey);
             if (cachedResume != null && !cachedResume.isEmpty()) {
                 turnsToRender.addAll(cachedResume);
-            } else {
-                for (JSONValue tv : seatTurns) {
-                    JSONObject inq = tv.isObject();
-                    if (inq == null) continue;
-                    String sessId = str(inq, "session_id");
-                    if (sessId.isEmpty()) sessId = "default";
-                    if (sessId.equals(activeAskSession)) {
-                        turnsToRender.add(inq);
+            }
+            for (JSONValue tv : seatTurns) {
+                JSONObject inq = tv.isObject();
+                if (inq == null) continue;
+                if (str(inq, "inquiry_id").startsWith("resume_")) continue;
+                String sessId = str(inq, "session_id");
+                if (sessId.isEmpty()) sessId = "default";
+                if (sessId.equals(activeAskSession)) {
+                    turnsToRender.add(inq);
+                }
+            }
+            if (!creatingNewSession[0] && !"default".equals(activeAskSession) && !fetchedResumeKeys.contains(resumeKey)) {
+                fetchedResumeKeys.add(resumeKey);
+                final String reqSeat = activeAskSeat;
+                final String reqSess = activeAskSession;
+                Host.loadSeatSessionTranscript(reqSeat, reqSess, rawJson -> {
+                    JSONObject rep = parse(rawJson);
+                    List<JSONObject> resumePrefix = new ArrayList<>();
+                    for (JSONValue rv : values(rep, "turns")) {
+                        JSONObject turnObj = rv.isObject();
+                        if (turnObj != null && str(turnObj, "inquiry_id").startsWith("resume_")) {
+                            resumePrefix.add(turnObj);
+                        }
                     }
-                }
-                if (turnsToRender.isEmpty() && !creatingNewSession[0] && !"default".equals(activeAskSession) && !fetchedResumeKeys.contains(resumeKey)) {
-                    fetchedResumeKeys.add(resumeKey);
-                    final String reqSeat = activeAskSeat;
-                    final String reqSess = activeAskSession;
-                    Host.loadSeatSessionTranscript(reqSeat, reqSess, rawJson -> {
-                        JSONObject rep = parse(rawJson);
-                        List<JSONObject> loaded = new ArrayList<>();
-                        for (JSONValue rv : values(rep, "turns")) {
-                            if (rv.isObject() != null) loaded.add(rv.isObject());
-                        }
-                        if (!loaded.isEmpty()) {
-                            loadedResumeTurns.put(reqSeat + "\n" + reqSess, loaded);
-                            if (reqSeat.equals(activeAskSeat) && reqSess.equals(activeAskSession)) {
-                                redrawTranscript[0].run();
-                            }
-                        }
-                    });
-                }
+                    loadedResumeTurns.put(reqSeat + "\n" + reqSess, resumePrefix);
+                    if (!resumePrefix.isEmpty() && reqSeat.equals(activeAskSeat) && reqSess.equals(activeAskSession)) {
+                        redrawTranscript[0].run();
+                    }
+                });
             }
 
             int rendered = 0;

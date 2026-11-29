@@ -184,60 +184,82 @@ func (s *Service) SelectTemplateRouteWithCapabilities(
 	return TemplateRoute{}, fmt.Errorf("no installed harness and configured model endpoint satisfy template %q (required_capabilities=%v) in zone %s", id, normCaps, z)
 }
 
+func effectiveTaskDelegateName(t pact.Task, seat archetype.Seat) string {
+	if sd := strings.TrimSpace(seat.Delegate); sd != "" {
+		return sd
+	}
+	return strings.TrimSpace(t.Delegate)
+}
+
+func (s *Service) validateTaskDelegateForSeat(t pact.Task, seat archetype.Seat, delName string) error {
+	cleanDel := strings.TrimSpace(delName)
+	if cleanDel == "" {
+		return fmt.Errorf("task %q has no resolved delegate", t.TaskID)
+	}
+	spec, hasSpec := archetype.Lookup(seat.ArchetypeID)
+	explicitTaskCaps := len(t.RequiredCapabilities) > 0 || len(t.ImageInputs) > 0
+	if (!hasSpec || spec.Legacy) && !explicitTaskCaps && len(seat.RequiredCapabilities) == 0 {
+		return nil
+	}
+	taskCaps, err := t.EffectiveRequiredCapabilities()
+	if err != nil {
+		return fmt.Errorf("task %q: %w", t.TaskID, err)
+	}
+	mergedCaps, err := archetype.NormalizeCapabilities(append(slices.Clone(seat.EffectiveRequiredCapabilities()), taskCaps...))
+	if err != nil {
+		return fmt.Errorf("task %q: %w", t.TaskID, err)
+	}
+	if hasSpec && !spec.Legacy {
+		if _, err := matchRequiredCapabilities(mergedCaps, s.delegates[cleanDel]); err != nil {
+			return fmt.Errorf("task %q delegate %q: %w", t.TaskID, cleanDel, err)
+		}
+		if epPtr, epErr := s.resolveSeatEndpoint(seat.Zone, seat.EndpointProfile); epErr == nil && epPtr != nil {
+			if !slices.Contains(epPtr.Harnesses, cleanDel) {
+				return fmt.Errorf("%w: task %q delegate %q is not declared on endpoint %q", archetype.ErrTemplateDelegateIncompatible, t.TaskID, cleanDel, epPtr.Name)
+			}
+			m, hasModel := epPtr.ResolveModel(seat.Model)
+			if !hasModel {
+				return fmt.Errorf("%w: seat %q model %q is not declared on endpoint %q", archetype.ErrTemplateModalityIncompatible, seat.SeatID, seat.Model, epPtr.Name)
+			}
+			modelCaps := archetype.EndpointModelCapabilities(*epPtr, m)
+			for _, rc := range mergedCaps {
+				if !slices.Contains(modelCaps, rc) {
+					return fmt.Errorf("%w: task %q requires capability %s unavailable on endpoint %q (model %q)", archetype.ErrTemplateModalityIncompatible, t.TaskID, rc, epPtr.Name, m.Name)
+				}
+			}
+		}
+		return nil
+	}
+	if s.delegates != nil && s.delegates[cleanDel] != nil {
+		var extraCaps []archetype.Capability
+		extraCaps = append(extraCaps, seat.RequiredCapabilities...)
+		extraCaps = append(extraCaps, t.RequiredCapabilities...)
+		if len(t.ImageInputs) > 0 {
+			extraCaps = append(extraCaps, archetype.CapVisionInput)
+		}
+		normExtra, _ := archetype.NormalizeCapabilities(extraCaps)
+		if len(normExtra) > 0 {
+			if _, err := matchRequiredCapabilities(normExtra, s.delegates[cleanDel]); err != nil {
+				return fmt.Errorf("task %q delegate %q: %w", t.TaskID, cleanDel, err)
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Service) validatePactTaskRuntimes(p pact.Pact, seats map[string]archetype.Seat) error {
 	for _, t := range p.Tasks {
 		seat, ok := seats[t.Seat]
 		if !ok {
 			continue
 		}
-		spec, hasSpec := archetype.Lookup(seat.ArchetypeID)
-		explicitTaskCaps := len(t.RequiredCapabilities) > 0 || len(t.ImageInputs) > 0
-		if (!hasSpec || spec.Legacy) && !explicitTaskCaps && len(seat.RequiredCapabilities) == 0 {
-			continue
+		effDel := effectiveTaskDelegateName(t, seat)
+		if err := s.validateTaskDelegateForSeat(t, seat, effDel); err != nil {
+			return err
 		}
-		taskCaps, err := t.EffectiveRequiredCapabilities()
-		if err != nil {
-			return fmt.Errorf("task %q: %w", t.TaskID, err)
-		}
-		mergedCaps, err := archetype.NormalizeCapabilities(append(slices.Clone(seat.EffectiveRequiredCapabilities()), taskCaps...))
-		if err != nil {
-			return fmt.Errorf("task %q: %w", t.TaskID, err)
-		}
-		delName := strings.TrimSpace(t.Delegate)
-		if delName == "" {
-			delName = strings.TrimSpace(seat.Delegate)
-		}
-		if hasSpec && !spec.Legacy {
-			if _, err := matchRequiredCapabilities(mergedCaps, s.delegates[delName]); err != nil {
-				return fmt.Errorf("task %q delegate %q: %w", t.TaskID, delName, err)
-			}
-			if epPtr, epErr := s.resolveSeatEndpoint(seat.Zone, seat.EndpointProfile); epErr == nil && epPtr != nil {
-				if !slices.Contains(epPtr.Harnesses, delName) {
-					return fmt.Errorf("%w: task %q delegate %q is not declared on endpoint %q", archetype.ErrTemplateDelegateIncompatible, t.TaskID, delName, epPtr.Name)
-				}
-				m, hasModel := epPtr.ResolveModel(seat.Model)
-				if !hasModel {
-					return fmt.Errorf("%w: seat %q model %q is not declared on endpoint %q", archetype.ErrTemplateModalityIncompatible, seat.SeatID, seat.Model, epPtr.Name)
-				}
-				modelCaps := archetype.EndpointModelCapabilities(*epPtr, m)
-				for _, rc := range mergedCaps {
-					if !slices.Contains(modelCaps, rc) {
-						return fmt.Errorf("%w: task %q requires capability %s unavailable on endpoint %q (model %q)", archetype.ErrTemplateModalityIncompatible, t.TaskID, rc, epPtr.Name, m.Name)
-					}
-				}
-			}
-		} else if s.delegates != nil && s.delegates[delName] != nil {
-			var extraCaps []archetype.Capability
-			extraCaps = append(extraCaps, seat.RequiredCapabilities...)
-			extraCaps = append(extraCaps, t.RequiredCapabilities...)
-			if len(t.ImageInputs) > 0 {
-				extraCaps = append(extraCaps, archetype.CapVisionInput)
-			}
-			normExtra, _ := archetype.NormalizeCapabilities(extraCaps)
-			if len(normExtra) > 0 {
-				if _, err := matchRequiredCapabilities(normExtra, s.delegates[delName]); err != nil {
-					return fmt.Errorf("task %q delegate %q: %w", t.TaskID, delName, err)
-				}
+		if rawTaskDel := strings.TrimSpace(t.Delegate); rawTaskDel != "" && rawTaskDel != effDel {
+			if err := s.validateTaskDelegateForSeat(t, seat, rawTaskDel); err != nil {
+				return err
 			}
 		}
 	}

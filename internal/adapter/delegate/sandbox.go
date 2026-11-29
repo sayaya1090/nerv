@@ -121,7 +121,12 @@ func BuildSanitizedEnv(
 			"ANTHROPIC_API_KEY="+proxyToken,
 			"GOOGLE_GEMINI_BASE_URL="+effectiveEndpointURL,
 			"GEMINI_API_KEY="+proxyToken,
+			"AGY_LLM_GATEWAY_URL="+effectiveEndpointURL,
+			"AGY_LLM_GATEWAY_API_KEY="+proxyToken,
 		)
+		if isOpenAICompatibleGateway(ep) {
+			out = append(out, "AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai")
+		}
 		if u, err := url.Parse(effectiveEndpointURL); err == nil && u.Host != "" {
 			authPxy := "http://nerv:" + proxyToken + "@" + u.Host
 			out = append(out,
@@ -136,6 +141,15 @@ func BuildSanitizedEnv(
 	} else if z == zone.Open && explicitAuthKV != "" {
 		// In open zone (no secure proxy), forward ONLY the single operator-declared AuthEnv variable.
 		out = append(out, explicitAuthKV)
+		if _, authVal, ok := strings.Cut(explicitAuthKV, "="); ok && strings.TrimSpace(authVal) != "" && strings.TrimSpace(ep.BaseURL) != "" {
+			out = append(out,
+				"AGY_LLM_GATEWAY_URL="+strings.TrimSpace(ep.BaseURL),
+				"AGY_LLM_GATEWAY_API_KEY="+strings.TrimSpace(authVal),
+			)
+			if isOpenAICompatibleGateway(ep) {
+				out = append(out, "AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai")
+			}
+		}
 	}
 	if z == zone.Open && len(ep.AllowedDomains) > 0 && isLoopbackHost(effectiveEndpointURL) {
 		// Force HTTP/HTTPS outbound through the local domain-allowlist proxy when allowed_domains is configured.
@@ -153,12 +167,24 @@ func isSecretEnvName(upper string) bool {
 			return true
 		}
 	}
-	for _, pfx := range []string{"AWS_", "GITHUB_", "OPENAI_", "ANTHROPIC_", "GEMINI_", "GOOGLE_API_", "OPENCODE_"} {
+	for _, pfx := range []string{"AWS_", "GITHUB_", "OPENAI_", "ANTHROPIC_", "GEMINI_", "GOOGLE_API_", "OPENCODE_", "AGY_LLM_GATEWAY_", "JETSKI_"} {
 		if strings.HasPrefix(upper, pfx) {
 			return true
 		}
 	}
 	return false
+}
+
+func isOpenAICompatibleGateway(ep zone.EndpointProfile) bool {
+	if strings.EqualFold(strings.TrimSpace(ep.AuthMode), zone.AuthModeCodexOAuth) || isAntigravityOAuthEndpoint(ep) {
+		return true
+	}
+	u, err := url.Parse(strings.TrimSpace(ep.BaseURL))
+	if err != nil {
+		return false
+	}
+	cleanPath := strings.TrimRight(strings.ToLower(u.Path), "/")
+	return strings.HasSuffix(cleanPath, "/v1")
 }
 
 func hasAnyPrefix(s string, prefixes []string) bool {
@@ -178,10 +204,10 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 //   - On Linux, `egress.sock` is bind-mounted into `bwrap --unshare-net` so secure-zone processes have
 //     ZERO host network access while still reaching their authorized EndpointProfile!
 func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error) {
-	return startEndpointEgressProxy(ep, nil)
+	return startEndpointEgressProxy(ep, nil, "")
 }
 
-func startEndpointEgressProxy(ep zone.EndpointProfile, testRT http.RoundTripper) (EgressProxyHandle, error) {
+func startEndpointEgressProxy(ep zone.EndpointProfile, testRT http.RoundTripper, agyBinOverride string) (EgressProxyHandle, error) {
 	if strings.TrimSpace(ep.BaseURL) == "" {
 		return EgressProxyHandle{Close: func() {}}, nil
 	}
@@ -381,6 +407,20 @@ func startEndpointEgressProxy(ep zone.EndpointProfile, testRT http.RoundTripper)
 			w.WriteHeader(resp.StatusCode)
 			_, _ = io.Copy(w, resp.Body)
 			return
+		}
+		if testRT == nil && isAntigravityOAuthEndpoint(ep) {
+			relPath := r.URL.Path
+			if trimmed, ok := strings.CutPrefix(relPath, capabilityPrefix); ok {
+				if trimmed == "" {
+					relPath = "/"
+				} else {
+					relPath = trimmed
+				}
+			}
+			if isOpenAIShimEndpointPath(relPath) {
+				serveAntigravityOpenAIShim(w, r, relPath, ep, agyBinOverride)
+				return
+			}
 		}
 		rp.ServeHTTP(w, r)
 	})

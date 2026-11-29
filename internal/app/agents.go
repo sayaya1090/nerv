@@ -363,7 +363,16 @@ func (s *Service) escalateDelegateFailover(
 			})
 		}
 	}
-	plan := telemetry.SuggestRecoveryPlan(task.Zone, task.Delegate, seatEndpoint, seatModel, s.endpointsSnapshot(), fleet)
+	seats, _ := s.ListSeats(ctx, task.Zone)
+	seat, hasSeat := seats[task.Seat]
+	var filteredFleet []telemetry.DelegateStatus
+	for _, f := range fleet {
+		if hasSeat && s.validateTaskDelegateForSeat(task, seat, f.Delegate) != nil && f.Delegate != task.Delegate {
+			continue
+		}
+		filteredFleet = append(filteredFleet, f)
+	}
+	plan := telemetry.SuggestRecoveryPlan(task.Zone, task.Delegate, seatEndpoint, seatModel, s.endpointsSnapshot(), filteredFleet)
 
 	var opts []caseflow.DecisionOption
 	recommended := "wait_for_reset"

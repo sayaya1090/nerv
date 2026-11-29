@@ -71,6 +71,28 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 		`{"seq":1,"sessionId":"s_child_subagent","type":"session.created","ts":"2026-11-29T08:02:00Z","data":{"workdir":"`+realRepoA+`","parent":"s_top_alpha_1"}}`+"\n",
 	), 0o600)
 
+	// 1b. Seed Magi shared sessions/ directory (P1-1 regression):
+	//   - s_shared_unattributed: NO workdir/project -> MUST NOT leak into alpha-magi list, transcript, or prompt context!
+	//   - s_shared_beta: workdir=realRepoB -> MUST NOT leak into alpha-magi!
+	//   - s_shared_alpha: workdir=realRepoA -> MUST appear in alpha-magi and load transcript cleanly!
+	magiShared := filepath.Join(magiData, "sessions")
+	if err := os.MkdirAll(magiShared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(magiShared, "s_shared_unattributed.jsonl"), []byte(
+		`{"seq":1,"sessionId":"s_shared_unattributed","type":"prompt.submitted","ts":"2026-11-29T08:05:00Z","data":{"messageId":"mu1","parts":[{"kind":"text","text":"출처 미상 민감 대화"}]}}`+"\n"+
+			`{"seq":2,"sessionId":"s_shared_unattributed","type":"part.appended","ts":"2026-11-29T08:05:05Z","data":{"messageId":"mu2","role":"assistant","part":{"kind":"text","text":"절대 다른 저장소에 노출되면 안 되는 응답"}}}`+"\n",
+	), 0o600)
+	_ = os.WriteFile(filepath.Join(magiShared, "s_shared_beta.jsonl"), []byte(
+		`{"seq":1,"sessionId":"s_shared_beta","type":"session.created","ts":"2026-11-29T08:06:00Z","data":{"workdir":"`+realRepoB+`"}}`+"\n"+
+			`{"seq":2,"sessionId":"s_shared_beta","type":"prompt.submitted","ts":"2026-11-29T08:06:01Z","data":{"messageId":"mb1","parts":[{"kind":"text","text":"베타 저장소 전용 대화"}]}}`+"\n",
+	), 0o600)
+	_ = os.WriteFile(filepath.Join(magiShared, "s_shared_alpha.jsonl"), []byte(
+		`{"seq":1,"sessionId":"s_shared_alpha","type":"prompt.submitted","ts":"2026-11-29T08:07:00Z","data":{"messageId":"ma1","parts":[{"kind":"text","text":"공용 폴더 알파 대화"}]}}`+"\n"+
+			`{"seq":2,"sessionId":"s_shared_alpha","type":"session.created","ts":"2026-11-29T08:07:01Z","data":{"workdir":"`+realRepoA+`"}}`+"\n"+
+			`{"seq":3,"sessionId":"s_shared_alpha","type":"part.appended","ts":"2026-11-29T08:07:02Z","data":{"messageId":"ma2","role":"assistant","part":{"kind":"text","text":"저장소 일치가 확인된 공용 알파 응답입니다."}}}`+"\n",
+	), 0o600)
+
 	// 2. Seed codex sessions (1 on repoA, 1 on repoB):
 	cdxDir := filepath.Join(codexHome, "sessions", "2026", "11", "29")
 	if err := os.MkdirAll(cdxDir, 0o700); err != nil {
@@ -155,8 +177,11 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 	}
 
 	sessIDs, sessMeta := svc.BuildSeatSessionsAndMeta(ctx, zone.Secure, nil, nil, nil, nil, nil)
-	if !slices.Contains(sessIDs["alpha-magi"], "s_top_alpha_1") || slices.Contains(sessIDs["alpha-magi"], "s_child_subagent") {
-		t.Fatalf("expected alpha-magi to list s_top_alpha_1 and hide child subagent, got %v", sessIDs["alpha-magi"])
+	if !slices.Contains(sessIDs["alpha-magi"], "s_top_alpha_1") || !slices.Contains(sessIDs["alpha-magi"], "s_shared_alpha") || slices.Contains(sessIDs["alpha-magi"], "s_child_subagent") {
+		t.Fatalf("expected alpha-magi to list s_top_alpha_1 + s_shared_alpha and hide child subagent, got %v", sessIDs["alpha-magi"])
+	}
+	if slices.Contains(sessIDs["alpha-magi"], "s_shared_unattributed") || slices.Contains(sessIDs["alpha-magi"], "s_shared_beta") {
+		t.Fatalf("P1-1 regression: shared Magi session without matching repo leaked into alpha-magi: %v", sessIDs["alpha-magi"])
 	}
 	if !slices.Contains(sessIDs["alpha-codex"], "01a21ff7-1111-2222-3333-444455556666") || slices.Contains(sessIDs["alpha-codex"], "01a21ff7-9999-9999-9999-999999999999") {
 		t.Fatalf("expected alpha-codex to list only repoA codex session, got %v", sessIDs["alpha-codex"])
@@ -186,6 +211,16 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 	turns, err := svc.LoadSeatSessionTranscript(ctx, zone.Secure, "alpha-magi", "s_top_alpha_1")
 	if err != nil || len(turns) != 1 || !strings.Contains(turns[0].Answer, "L2 캐시 무효화") {
 		t.Fatalf("expected LoadSeatSessionTranscript to load magi Q/A turn, got %+v (err=%v)", turns, err)
+	}
+	sharedTurns, err := svc.LoadSeatSessionTranscript(ctx, zone.Secure, "alpha-magi", "s_shared_alpha")
+	if err != nil || len(sharedTurns) != 1 || !strings.Contains(sharedTurns[0].Answer, "저장소 일치가 확인된 공용 알파 응답") {
+		t.Fatalf("expected LoadSeatSessionTranscript to load attributed shared magi session, got %+v (err=%v)", sharedTurns, err)
+	}
+	if unattrTurns, _ := svc.LoadSeatSessionTranscript(ctx, zone.Secure, "alpha-magi", "s_shared_unattributed"); len(unattrTurns) != 0 {
+		t.Fatalf("P1-1 regression: unattributed shared Magi transcript leaked into alpha-magi: %+v", unattrTurns)
+	}
+	if leakCtx := svc.BuildSeatSessionContext(zone.Secure, "alpha-magi", "s_shared_unattributed"); strings.Contains(leakCtx, "절대 다른 저장소에 노출되면 안 되는 응답") {
+		t.Fatalf("P1-1 regression: unattributed shared Magi session leaked into prompt context:\n%s", leakCtx)
 	}
 	sessCtx := svc.BuildSeatSessionContext(zone.Secure, "alpha-codex", "01a21ff7-1111-2222-3333-444455556666")
 	if !strings.Contains(sessCtx, "주 엔드포인트 원본 일치") {

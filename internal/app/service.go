@@ -547,11 +547,12 @@ func (s *Service) HasExecutionEngine() bool {
 	return s.cells != nil && s.runners != nil && s.artifacts != nil && len(s.delegates) > 0
 }
 
-// EndpointCapabilityView summarizes an endpoint profile's security zone, default model, and inferred modalities
+// EndpointCapabilityView summarizes an endpoint profile's security zone, declared harnesses, default model, and inferred modalities
 // without exposing internal auth_env names or private URLs to UI consumers.
 type EndpointCapabilityView struct {
 	Name             string    `json:"name"`
 	Zone             zone.Zone `json:"zone"`
+	Harnesses        []string  `json:"harnesses,omitempty"`
 	FallbackModel    string    `json:"fallback_model,omitempty"`
 	SupportsVision   bool      `json:"supports_vision"`
 	SupportsImageGen bool      `json:"supports_image_gen"`
@@ -586,9 +587,18 @@ func (s *Service) VisibleEndpointProfiles(readerZone zone.Zone) []EndpointCapabi
 		}
 		vis := slices.Contains(ep.ModelModalities, string(archetype.ModalityMultimodal))
 		img := slices.Contains(ep.ModelModalities, string(archetype.ModalityImageGen))
+		for _, m := range ep.DeclaredModels() {
+			if slices.Contains(m.Modalities, string(archetype.ModalityMultimodal)) || slices.Contains(m.Capabilities, string(archetype.CapVisionInput)) {
+				vis = true
+			}
+			if slices.Contains(m.Modalities, string(archetype.ModalityImageGen)) || slices.Contains(m.Capabilities, string(archetype.CapImageGen)) {
+				img = true
+			}
+		}
 		out = append(out, EndpointCapabilityView{
 			Name:             ep.Name,
 			Zone:             ep.Zone,
+			Harnesses:        slices.Clone(ep.Harnesses),
 			FallbackModel:    ep.FallbackModel,
 			SupportsVision:   vis,
 			SupportsImageGen: img,

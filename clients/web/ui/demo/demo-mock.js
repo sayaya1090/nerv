@@ -2121,7 +2121,15 @@
     if (sessTransMatch) {
       if (role !== "manager") return json(403, {error: "forbidden"});
       const sid = decodeURIComponent(sessTransMatch[1]), sess = decodeURIComponent(sessTransMatch[2]);
-      const turns = (state.seatInquiries[sid] || []).filter(x => (x.session_id || "default") === sess);
+      const prefix = sess === "resume-cli-01" ? [{
+        inquiry_id: "resume_1",
+        seat_id: sid,
+        session_id: sess,
+        question: "기존 CLI 세션에서 나눴던 아키텍처 점검 질문",
+        answer: "기존 CLI 세션에서 기록된 /resume 답변 본문입니다.",
+        delegate: "opencode"
+      }] : [];
+      const turns = [...prefix, ...(state.seatInquiries[sid] || []).filter(x => (x.session_id || "default") === sess)];
       return json(200, {seat_id: sid, session_id: sess, turns});
     }
     const zr = zoneFor(role, params);
@@ -2189,6 +2197,16 @@
           zone: z,
           deployment_tier: state.settings.deployment_tier,
           endpoints: (state.settings.endpoints || []).map(e => e.name),
+          endpoint_profiles: (state.settings.endpoints || [])
+            .filter(e => z === "secure" || e.zone === "open")
+            .map(e => ({
+              name: e.name,
+              zone: e.zone,
+              harnesses: Array.isArray(e.harnesses) && e.harnesses.length > 0 ? e.harnesses : ["codex", "opencode", "claude"],
+              fallback_model: e.fallback_model || "",
+              supports_vision: true,
+              supports_image_gen: false
+            })),
           repos: z === "secure" ? ["orders-service", "payments-service"] : [],
           templates: [
             {id: "code-readwrite", title_en: "Internal Workspace (Read & Write)", title_ko: "내부 수정 (읽기 및 쓰기)", summary_ko: "보안 구역 격리 워크트리에서 코드 탐색, 수정, 검증 러너 실행 가능 (외부 인터넷 차단)", summary_en: "Reads and modifies code inside an isolated secure worktree (no external egress)", default_zone: "secure", allowed_zones: ["secure"], modality: "text", required_capabilities: ["repo_read", "cell_write"], optional_capabilities: ["vision_input", "image_gen"], default_namespace: "services/**"},
@@ -2211,7 +2229,11 @@
           seats: visibleSeats,
           seat_sessions: Object.fromEntries(visibleSeats.map(s => [
             s.seat_id,
-            Array.from(new Set(["default", ...((state.seatInquiries[s.seat_id] || []).map(x => x.session_id).filter(Boolean))]))
+            Array.from(new Set([
+              "default",
+              ...(s.zone === "secure" ? ["resume-cli-01"] : []),
+              ...((state.seatInquiries[s.seat_id] || []).map(x => x.session_id).filter(Boolean))
+            ]))
           ])),
           dossiers,
           inquiries

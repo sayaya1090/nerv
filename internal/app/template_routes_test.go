@@ -2,15 +2,25 @@ package app_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
+	"github.com/sayaya1090/nerv/internal/adapter/runner"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -224,5 +234,255 @@ func TestTemplateRoutesMultiModelVisionConsultOnlyAndLifecycleEnforcement(t *tes
 	// Assigning vision task to vision seat with vision-capable delegate ("opencode") MUST succeed!
 	if _, _, pErr := svc.SubmitCasePact(ctx, "CASE-VIS-1", makeVisionPact("ui-vision-dev", "opencode"), "dec_vis_ok"); pErr != nil {
 		t.Fatalf("expected SubmitCasePact on ui-vision-dev + opencode to succeed, got %v", pErr)
+	}
+
+	// P3-1 regression: VisibleEndpointProfiles exposes Harnesses and computed SupportsVision!
+	visEPs := svc.VisibleEndpointProfiles(zone.Secure)
+	if len(visEPs) != 1 || !slices.Equal(visEPs[0].Harnesses, corpEP.Harnesses) || !visEPs[0].SupportsVision {
+		t.Fatalf("P3-1 regression: expected VisibleEndpointProfiles to include Harnesses=%v and SupportsVision=true, got %+v", corpEP.Harnesses, visEPs)
+	}
+}
+
+func TestExecutePactEnforcesResolvedDelegateFailoverAndFanOutVisionInputs(t *testing.T) {
+	ctx := context.Background()
+	repoDir, _ := initBillingRepo(t)
+	if err := os.MkdirAll(filepath.Join(repoDir, "screens"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "screens", "broken.png"), []byte("PNG_BYTES"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "screens/broken.png"}, {"commit", "-m", "add screen fixture"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repoDir
+		if out, gErr := cmd.CombinedOutput(); gErr != nil {
+			t.Fatalf("git %v: %v (%s)", args, gErr, string(out))
+		}
+	}
+
+	st, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewGitWorktreeProvider(repoDir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+
+	var mu sync.Mutex
+	consultImages := map[string][]string{}
+	executedDelegates := []string{}
+
+	makeVisionDel := func(name, fam string) *templateTestRuntime {
+		return &templateTestRuntime{
+			scriptedDelegate: scriptedDelegate{
+				name:   name,
+				family: fam,
+				onConsult: func(req port.ConsultRequest) (string, error) {
+					mu.Lock()
+					executedDelegates = append(executedDelegates, name)
+					consultImages[name] = slices.Clone(req.ImagePaths)
+					mu.Unlock()
+					return `{"score":95,"checked":true}`, nil
+				},
+			},
+			caps: []archetype.Capability{
+				archetype.CapRepoRead,
+				archetype.CapCellWrite,
+				archetype.CapWebEgress,
+				archetype.CapVisionInput,
+			},
+		}
+	}
+	claudeUnlisted := &templateTestRuntime{
+		scriptedDelegate: scriptedDelegate{
+			name:   "claude",
+			family: "anthropic-claude",
+			onConsult: func(_ port.ConsultRequest) (string, error) {
+				mu.Lock()
+				executedDelegates = append(executedDelegates, "claude")
+				mu.Unlock()
+				return `{"unexpected":true}`, nil
+			},
+		},
+		caps: []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite, archetype.CapWebEgress},
+	}
+
+	svc := app.NewService(st, declass.New()).
+		WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{
+			"codex":    makeVisionDel("codex", "openai-gpt"),
+			"opencode": makeVisionDel("opencode", "opencode-multi"),
+			"claude":   claudeUnlisted,
+		})
+
+	visionEP := zone.EndpointProfile{
+		Name:              "vision-gw",
+		Zone:              zone.Secure,
+		BaseURL:           "https://gateway.corp.internal/v1",
+		ApprovedForSecure: true,
+		FallbackModel:     "gpt-5.4",
+		Harnesses:         []string{"codex", "opencode"}, // Note: "claude" is NOT allowed on vision-gw!
+		Models: []zone.EndpointModel{
+			{Name: "gpt-5.4", Modalities: []string{"text", "multimodal"}},
+		},
+	}
+	svc.WithEndpoints([]zone.EndpointProfile{visionEP})
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:               "vision-reviewer",
+		ArchetypeID:          archetype.CodeReadOnly,
+		Zone:                 zone.Secure,
+		EndpointProfile:      visionEP.Name,
+		Delegate:             "codex",
+		Model:                "gpt-5.4",
+		RequiredCapabilities: []archetype.Capability{archetype.CapVisionInput},
+		AllowedNamespaces:    []string{"reviews/**"},
+	}, visionEP); err != nil {
+		t.Fatalf("ProvisionSeat: %v", err)
+	}
+
+	// Part A (P1-2 + P2-1): fan_out = 2 on ModeConsultExtractOnly with ImageInputs:
+	//   - selectFanOutProducers MUST exclude "claude" (unlisted on vision-gw & lacks vision_input) even though "claude" is healthy with a distinct ModelFamily!
+	//   - runCompetitiveFanOutTask MUST forward ImagePaths=["screens/broken.png"] to BOTH parallel Consult calls!
+	if _, err := svc.OpenCase(ctx, "CASE-FANOUT-VIS", "병렬 시각 검토", zone.Secure, 30, 5.0); err != nil {
+		t.Fatal(err)
+	}
+	fanOutPact := pact.Pact{
+		SchemaVersion: 1,
+		PactID:        "pact_fanout_vis",
+		Revision:      1,
+		CaseID:        "CASE-FANOUT-VIS",
+		Zone:          zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{
+			Baseline:      map[string]any{"ui": "unchecked"},
+			Target:        map[string]any{"ui": "verified"},
+			BlastRadius:   []string{"reviews/"},
+			Compatibility: "compatible",
+			Rollback:      "git revert",
+		},
+		Tasks: []pact.Task{{
+			TaskID:               "t_vis_fanout",
+			TaskClass:            pact.TaskAudit,
+			Seat:                 "vision-reviewer",
+			Zone:                 zone.Secure,
+			Mode:                 pact.ModeConsultExtractOnly,
+			Delegate:             "codex",
+			FanOut:               2,
+			WinnerMetric:         "local_output@score:max",
+			DependsOn:            []string{},
+			HubInputs:            []string{},
+			LocalInputs:          []string{},
+			ImageInputs:          []string{"screens/broken.png"},
+			RequiredCapabilities: []archetype.Capability{archetype.CapVisionInput},
+			NonGoals:             []string{"코드 수정 금지"},
+			LocalOutputs:         []string{"scratch/audit.json"},
+			PublishArtifacts:     []string{},
+			Handoff:              pact.HandoffSpec{AnswerAs: "JSON", SoThat: "시각 검증"},
+			Budget:               pact.Budget{MaxMinutes: 5, MaxTokens: 10000},
+			VerifyCmds:           []pact.VerifyCmd{{RunnerID: "nerv-check-strict-extract", Cwd: ".", Args: map[string]any{"input": "$slot:local_output[0]"}}},
+		}},
+	}
+	if err := svc.RequestPactRatification(ctx, fanOutPact, "dec_rat_fanout"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-FANOUT-VIS", "dec_rat_fanout", "approve_pact"); err != nil {
+		t.Fatal(err)
+	}
+	ratSHA, err := svc.RatifyPactWithDecision(ctx, fanOutPact, "manager", "dec_rat_fanout")
+	if err != nil {
+		t.Fatalf("RatifyPact(fanout): %v", err)
+	}
+	if _, err := svc.ExecutePact(ctx, fanOutPact, ratSHA, app.ExecuteOptions{DefaultVerifier: "claude"}); err != nil {
+		t.Fatalf("ExecutePact(fanout): %v", err)
+	}
+	mu.Lock()
+	if slices.Contains(executedDelegates, "claude") {
+		t.Fatalf("P1-2 regression: fan_out selected unlisted/non-vision delegate claude: %v", executedDelegates)
+	}
+	for _, wantDel := range []string{"codex", "opencode"} {
+		if !slices.Equal(consultImages[wantDel], []string{"screens/broken.png"}) {
+			t.Fatalf("P2-1 regression: expected parallel Consult on %s to receive ImagePaths=[screens/broken.png], got %v", wantDel, consultImages[wantDel])
+		}
+	}
+	mu.Unlock()
+
+	// Part B (P1-2): Resolved failover decision (`dec_failover_<case>_<task>`) switching to unlisted/incapable "claude"
+	// MUST be rejected at runtime before invoking claude!
+	if _, err := svc.OpenCase(ctx, "CASE-FAILOVER-GUARD", "장애 전환 하네스 검증", zone.Secure, 30, 5.0); err != nil {
+		t.Fatal(err)
+	}
+	singlePact := fanOutPact
+	singlePact.PactID = "pact_failover_guard"
+	singlePact.CaseID = "CASE-FAILOVER-GUARD"
+	singlePact.Tasks = slices.Clone(fanOutPact.Tasks)
+	singlePact.Tasks[0].TaskID = "t_single_vis"
+	singlePact.Tasks[0].FanOut = 1
+	singlePact.Tasks[0].WinnerMetric = ""
+	singlePact.Tasks[0].LocalOutputs = []string{"scratch/audit-single.json"}
+
+	if err := svc.RequestPactRatification(ctx, singlePact, "dec_rat_single"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-FAILOVER-GUARD", "dec_rat_single", "approve_pact"); err != nil {
+		t.Fatal(err)
+	}
+	ratSingleSHA, err := svc.RatifyPactWithDecision(ctx, singlePact, "manager", "dec_rat_single")
+	if err != nil {
+		t.Fatalf("RatifyPact(single): %v", err)
+	}
+	// Record & resolve a failover decision pointing to "failover_claude" (not allowed on vision-gw & lacks vision_input):
+	decID := "dec_failover_CASE-FAILOVER-GUARD_t_single_vis"
+	decBytes, _ := json.Marshal(caseflow.DecisionItem{
+		DecisionID:       decID,
+		RefID:            "vision-reviewer",
+		CaseID:           "CASE-FAILOVER-GUARD",
+		Kind:             caseflow.KindDelegateFailover,
+		BlockingCase:     true,
+		Headline:         "failover test",
+		BlockingImpact:   "태스크 대기",
+		TriedAndEvidence: []string{"rate limited"},
+		Options: []caseflow.DecisionOption{
+			{OptionID: "failover_claude", Label: "claude", ExpectedOutcome: "전환", Risk: "낮음"},
+		},
+		ApproveOptions: []string{"failover_claude"},
+		SystemActions:  []string{"defer", "abort_case"},
+		Recommendation: "failover_claude",
+	})
+	if _, err := st.AppendCase(ctx, "CASE-FAILOVER-GUARD", ledger.Event{
+		Type:   ledger.DecisionRequested,
+		CaseID: "CASE-FAILOVER-GUARD",
+		Zone:   zone.Secure,
+		Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
+		Data:   decBytes,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Defense 1: ResolveDecision itself rejects switching to unlisted/non-vision harness "claude":
+	if resErr := svc.ResolveDecision(ctx, "CASE-FAILOVER-GUARD", decID, "failover_claude"); resErr == nil || !strings.Contains(resErr.Error(), "claude") {
+		t.Fatalf("expected ResolveDecision to reject failover_claude, got %v", resErr)
+	}
+	// Defense 2: Even if a resolved failover decision already exists in the ledger, ExecutePact re-validates
+	// the final resolved delegate against endpoint allowlist + RequiredCapabilities before running!
+	if _, err := st.AppendCase(ctx, "CASE-FAILOVER-GUARD",
+		ledger.Event{
+			Type:   ledger.DecisionResolved,
+			CaseID: "CASE-FAILOVER-GUARD",
+			Zone:   zone.Secure,
+			Actor:  ledger.Actor{Kind: "manager", ID: "manager"},
+			Data:   []byte(`{"decision_id":"` + decID + `","action":"failover_claude"}`),
+		},
+		ledger.Event{
+			Type:   ledger.HillMoved,
+			CaseID: "CASE-FAILOVER-GUARD",
+			Zone:   zone.Secure,
+			Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
+			Data:   []byte(`{"from":"blocked_on_decision","to":"crest_review","reason":"resumed"}`),
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, execErr := svc.ExecutePact(ctx, singlePact, ratSingleSHA, app.ExecuteOptions{DefaultVerifier: "claude"}); execErr == nil || !strings.Contains(execErr.Error(), "claude") {
+		t.Fatalf("P1-2 regression: expected ExecutePact to reject failover to unlisted/non-vision harness claude, got %v", execErr)
 	}
 }

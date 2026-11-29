@@ -107,7 +107,7 @@ func BuildConsultArgsWithModel(harness, workdir, jsonSchemaPath, model string) (
 	var args []string
 	switch harness {
 	case "agy":
-		args = []string{"--mode", "plan", "--sandbox", "--output-format", "json"}
+		args = []string{"--mode", "plan", "--disable-slash-commands", "--sandbox", "--output-format", "json"}
 		if model != "" {
 			args = append(args, "--model", model)
 		}
@@ -165,7 +165,7 @@ func BuildExecuteArgsWithModel(harness, cellPath string, maxBudgetUSD float64, m
 	var args []string
 	switch harness {
 	case "agy":
-		args = []string{"--mode", "auto", "--sandbox", "--output-format", "json"}
+		args = []string{"--mode", "auto", "--disable-slash-commands", "--sandbox", "--output-format", "json"}
 		if model != "" {
 			args = append(args, "--model", model)
 		}

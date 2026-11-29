@@ -190,15 +190,21 @@ func magiDataRoots() []string {
 }
 
 func (s *Service) discoverMagiSessions(repoPath string) []SeatSessionSummary {
-	var candidateDirs []string
+	type magiScanDir struct {
+		path   string
+		shared bool
+	}
+	var candidateDirs []magiScanDir
 	enc := encodeWorkdirHyphen(repoPath)
 	for _, r := range magiDataRoots() {
-		candidateDirs = append(candidateDirs, filepath.Join(r, "projects", enc))
-		candidateDirs = append(candidateDirs, filepath.Join(r, "sessions"))
+		candidateDirs = append(candidateDirs,
+			magiScanDir{path: filepath.Join(r, "projects", enc), shared: false},
+			magiScanDir{path: filepath.Join(r, "sessions"), shared: true},
+		)
 	}
 	var out []SeatSessionSummary
-	for _, dir := range candidateDirs {
-		ents, err := os.ReadDir(dir)
+	for _, cd := range candidateDirs {
+		ents, err := os.ReadDir(cd.path)
 		if err != nil {
 			continue
 		}
@@ -206,12 +212,16 @@ func (s *Service) discoverMagiSessions(repoPath string) []SeatSessionSummary {
 			if de.IsDir() || !strings.HasSuffix(de.Name(), ".jsonl") {
 				continue
 			}
-			fullPath := filepath.Join(dir, de.Name())
+			fullPath := filepath.Join(cd.path, de.Name())
 			meta := s.inspectMagiSessionFile(fullPath, strings.TrimSuffix(de.Name(), ".jsonl"))
 			if !meta.valid || meta.isChild {
 				continue
 			}
-			if meta.workdir != "" && canonicalRepoPath(meta.workdir) != repoPath {
+			if cd.shared {
+				if strings.TrimSpace(meta.workdir) == "" || canonicalRepoPath(meta.workdir) != repoPath {
+					continue
+				}
+			} else if meta.workdir != "" && canonicalRepoPath(meta.workdir) != repoPath {
 				continue
 			}
 			out = append(out, SeatSessionSummary{
@@ -304,7 +314,7 @@ func (s *Service) inspectMagiSessionFile(path, fallbackID string) cachedHarnessF
 				}
 			}
 		}
-		if res.isChild || (res.valid && res.title != "") {
+		if res.isChild || (res.valid && res.title != "" && res.workdir != "") {
 			break
 		}
 	}
@@ -464,7 +474,7 @@ func (s *Service) inspectCodexSessionFile(path string) cachedHarnessFileMeta {
 				}
 			}
 		}
-		if res.isChild || (res.valid && res.title != "") {
+		if res.isChild || (res.valid && res.title != "" && res.workdir != "") {
 			break
 		}
 	}
@@ -787,25 +797,39 @@ func (s *Service) LoadHarnessSessionTurns(st archetype.Seat, sessionID string, m
 func (s *Service) loadMagiSessionTurns(st archetype.Seat, repoPath, sessionID string) []SeatInquiry {
 	enc := encodeWorkdirHyphen(repoPath)
 	var targetPath string
+	var fromShared bool
 	for _, r := range magiDataRoots() {
-		for _, cand := range []string{
-			filepath.Join(r, "projects", enc, sessionID+".jsonl"),
-			filepath.Join(r, "sessions", sessionID+".jsonl"),
-		} {
-			if _, err := os.Stat(cand); err == nil {
-				targetPath = cand
+		projCand := filepath.Join(r, "projects", enc, sessionID+".jsonl")
+		if _, err := os.Stat(projCand); err == nil {
+			meta := s.inspectMagiSessionFile(projCand, sessionID)
+			if meta.valid && !meta.isChild && (meta.workdir == "" || canonicalRepoPath(meta.workdir) == repoPath) {
+				targetPath = projCand
+				fromShared = false
 				break
 			}
 		}
-		if targetPath != "" {
-			break
+		sharedCand := filepath.Join(r, "sessions", sessionID+".jsonl")
+		if _, err := os.Stat(sharedCand); err == nil {
+			meta := s.inspectMagiSessionFile(sharedCand, sessionID)
+			if meta.valid && !meta.isChild && strings.TrimSpace(meta.workdir) != "" && canonicalRepoPath(meta.workdir) == repoPath {
+				targetPath = sharedCand
+				fromShared = true
+				break
+			}
 		}
 	}
 	if targetPath == "" {
 		return nil
 	}
 	meta := s.inspectMagiSessionFile(targetPath, sessionID)
-	if !meta.valid || meta.isChild || (meta.workdir != "" && canonicalRepoPath(meta.workdir) != repoPath) {
+	if !meta.valid || meta.isChild {
+		return nil
+	}
+	if fromShared {
+		if strings.TrimSpace(meta.workdir) == "" || canonicalRepoPath(meta.workdir) != repoPath {
+			return nil
+		}
+	} else if meta.workdir != "" && canonicalRepoPath(meta.workdir) != repoPath {
 		return nil
 	}
 	f, err := os.Open(targetPath)

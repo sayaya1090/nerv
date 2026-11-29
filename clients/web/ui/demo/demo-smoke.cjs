@@ -138,9 +138,15 @@ async function run() {
     await manager.locator('#new-seat-session-chip').click();
     await manager.locator('#ask-seat-question textarea').fill('두 번째 독립 세션 질문입니다');
     await manager.locator('#submit-seat-ask').click();
-    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '[s-2]'}).first().waitFor();
+    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '[s-3]'}).first().waitFor();
     await manager.locator('[data-session-chip="default"]').click();
     await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '과금 이벤트 멱등성 키 규칙 알려줘'}).first().waitFor();
+    await manager.locator('[data-session-chip="resume-cli-01"]').click();
+    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '기존 CLI 세션에서 기록된 /resume 답변 본문입니다.'}).first().waitFor();
+    await manager.locator('#ask-seat-question textarea').fill('이어가는 후속 질문입니다');
+    await manager.locator('#submit-seat-ask').click();
+    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '기존 CLI 세션에서 기록된 /resume 답변 본문입니다.'}).first().waitFor();
+    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '이어가는 후속 질문입니다'}).first().waitFor();
 
     // Multi-issue bundling, active-case assignment, and agent comment + external tracker issue closing:
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();

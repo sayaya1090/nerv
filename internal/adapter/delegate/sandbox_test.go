@@ -689,3 +689,114 @@ func TestAppendImageInputArgsOnlyAllowsSupportedHarnesses(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyGatewayEnvScrubbingAndCoordinatorAntigravityOAuthShim(t *testing.T) {
+	// 1. BuildSanitizedEnv scrubs ambient AGY_LLM_GATEWAY_* / JETSKI_* secrets and injects run-scoped gateway vars:
+	parent := []string{
+		"PATH=/usr/bin:/bin",
+		"AGY_LLM_GATEWAY_API_KEY=HOST_LEAK_1",
+		"AGY_LLM_GATEWAY_URL=https://evil.example",
+		"JETSKI_INTERNAL_TOKEN=HOST_LEAK_2",
+		"CORP_API_KEY=HOST_LEAK_3",
+	}
+	agyEP := zone.EndpointProfile{
+		Name:              "google-gemini",
+		Zone:              zone.Secure,
+		BaseURL:           "https://daily-cloudcode-pa.googleapis.com",
+		AuthMode:          zone.AuthModeGeminiOAuth,
+		FallbackModel:     "gemini-4-carbon-medium",
+		ApprovedForSecure: true,
+		Models: []zone.EndpointModel{
+			{Name: "gemini-4-carbon-medium", Modalities: []string{"text", "multimodal"}},
+		},
+	}
+	sanitized := delegate.BuildSanitizedEnv(parent, "/tmp/h", "/tmp/t", zone.Secure, agyEP, "http://127.0.0.1:45678/_nerv_pxy/tok99", "tok99", nil)
+	for _, kv := range sanitized {
+		if strings.Contains(kv, "HOST_LEAK_") || strings.Contains(kv, "evil.example") {
+			t.Fatalf("BuildSanitizedEnv leaked host env var: %s", kv)
+		}
+	}
+	if !slices.Contains(sanitized, "AGY_LLM_GATEWAY_URL=http://127.0.0.1:45678/_nerv_pxy/tok99") ||
+		!slices.Contains(sanitized, "AGY_LLM_GATEWAY_API_KEY=tok99") ||
+		!slices.Contains(sanitized, "AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai") {
+		t.Fatalf("expected AGY_LLM_GATEWAY_* + openai wire protocol in sanitized env, got %v", sanitized)
+	}
+
+	// Standard Gemini REST endpoint (generativelanguage.googleapis.com) omits AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai:
+	gemRestEP := zone.EndpointProfile{
+		Name:              "gemini-rest",
+		Zone:              zone.Secure,
+		BaseURL:           "https://generativelanguage.googleapis.com",
+		AuthEnv:           "GEMINI_API_KEY",
+		ApprovedForSecure: true,
+	}
+	restEnv := delegate.BuildSanitizedEnv(parent, "/tmp/h", "/tmp/t", zone.Secure, gemRestEP, "http://127.0.0.1:45679/_nerv_pxy/tok88", "tok88", nil)
+	if slices.Contains(restEnv, "AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai") {
+		t.Fatalf("did not expect openai wire protocol on standard Gemini REST endpoint, got %v", restEnv)
+	}
+
+	// 2. Coordinator-side Antigravity OAuth OpenAI shim (`/v1/models` + `/v1/chat/completions` SSE + tool_calls):
+	t.Setenv("CORP_TOP_SECRET_TOKEN", "MUST_NOT_REACH_HOST_AGY")
+	binDir := t.TempDir()
+	fakeAgy := filepath.Join(binDir, "fake-agy.sh")
+	script := "#!/bin/sh\n" +
+		"if [ -n \"$AGY_LLM_GATEWAY_URL\" ] || [ -n \"$CORP_TOP_SECRET_TOKEN\" ]; then\n" +
+		"  echo \"LEAKED_ENV\" >&2\n" +
+		"  exit 1\n" +
+		"fi\n" +
+		"case \"$*\" in\n" +
+		"  *\"--disable-slash-commands\"*\"--model gemini-4-carbon-medium\"*) ;;\n" +
+		"  *) echo \"UNEXPECTED_ARGS:$*\" >&2; exit 1 ;;\n" +
+		"esac\n" +
+		"printf '%s\\n' '{\"conversation_id\":\"c1\",\"status\":\"SUCCESS\",\"response\":\"점검 중입니다.\\nTOOL_CALL {\\\"name\\\":\\\"read_file\\\",\\\"arguments\\\":{\\\"path\\\":\\\"a.go\\\"}}\",\"usage\":{\"input_tokens\":40,\"output_tokens\":12,\"total_tokens\":52}}'\n"
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	pxy, err := delegate.StartAntigravityOAuthProxyForTest(agyEP, fakeAgy)
+	if err != nil {
+		t.Fatalf("StartAntigravityOAuthProxyForTest: %v", err)
+	}
+	defer pxy.Close()
+
+	// 2a. Unauthenticated request to /v1/models MUST be blocked with 403!
+	rawHost := strings.Split(pxy.LocalTCPURL, "/_nerv_pxy/")[0]
+	unauthResp, err := http.Get(rawHost + "/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 on unauthenticated shim call, got %d", unauthResp.StatusCode)
+	}
+
+	// 2b. Authenticated /v1/models lists both gemini-4-carbon-medium and stripped base gemini-4-carbon:
+	modelsResp, err := http.Get(pxy.LocalTCPURL + "/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelsBody, _ := io.ReadAll(modelsResp.Body)
+	_ = modelsResp.Body.Close()
+	if modelsResp.StatusCode != http.StatusOK || !strings.Contains(string(modelsBody), `"gemini-4-carbon"`) {
+		t.Fatalf("expected 200 OK with gemini-4-carbon in /v1/models, got status=%d body=%s", modelsResp.StatusCode, string(modelsBody))
+	}
+
+	// 2c. Streaming /v1/chat/completions reconstructs model+reasoning_effort and emits SSE tool_calls:
+	chatBody := `{"model":"gemini-4-carbon","reasoning_effort":"medium","stream":true,"tools":[{"type":"function","function":{"name":"read_file","description":"read"}}],"messages":[{"role":"user","content":"하이"}]}`
+	chatReq, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/chat/completions", strings.NewReader(chatBody))
+	chatReq.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
+	chatReq.Header.Set("Content-Type", "application/json")
+	chatResp, err := http.DefaultClient.Do(chatReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseBytes, _ := io.ReadAll(chatResp.Body)
+	_ = chatResp.Body.Close()
+	sseStr := string(sseBytes)
+	if chatResp.StatusCode != http.StatusOK ||
+		!strings.Contains(sseStr, `"name":"read_file"`) ||
+		!strings.Contains(sseStr, `"finish_reason":"tool_calls"`) ||
+		!strings.Contains(sseStr, "data: [DONE]") {
+		t.Fatalf("expected SSE tool_calls + [DONE], got status=%d body=%s", chatResp.StatusCode, sseStr)
+	}
+}
