@@ -3,6 +3,7 @@ package port
 import (
 	"context"
 	"errors"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/dossier"
@@ -34,6 +35,7 @@ type ConsultRequest struct {
 	Workdir    string                `json:"workdir"`
 	Zone       zone.Zone             `json:"zone"`
 	Prompt     string                `json:"prompt"`
+	ImagePaths []string              `json:"image_paths,omitempty"`
 	JSONSchema string                `json:"json_schema,omitempty"`
 	Endpoint   *zone.EndpointProfile `json:"endpoint,omitempty"`
 	Model      string                `json:"model,omitempty"`
@@ -46,6 +48,7 @@ type ExecuteRequest struct {
 	CellPath      string                  `json:"cell_path"`
 	Zone          zone.Zone               `json:"zone"`
 	Task          pact.Task               `json:"task"`
+	ImagePaths    []string                `json:"image_paths,omitempty"`
 	ProjectedSpec *pact.ProjectedTaskSpec `json:"projected_spec,omitempty"`
 	RecallContext string                  `json:"recall_context,omitempty"`
 	MaxCostUSD    float64                 `json:"max_cost_usd,omitempty"`
@@ -81,6 +84,13 @@ type RunOutput struct {
 	DurationMS  int64          `json:"duration_ms"`
 	Verdict     *VerifyVerdict `json:"verdict,omitempty"`
 }
+
+// TemplateRuntime reports the capabilities supported by the installed CLI harness for Seat provisioning and task routing.
+type TemplateRuntime interface{ TemplateCapabilities() []archetype.Capability }
+
+// ExecutionSurface distinguishes whether the current process surface (e.g. consult-only nerv-web vs CLI engine)
+// permits direct Execute/Verify runs without conflating surface restrictions with installed harness capabilities.
+type ExecutionSurface interface{ SurfaceCanExecuteWrite() bool }
 
 // DelegateAdapter wraps a native agent harness (magi, agy, claude, codex) behind 5 operations.
 type DelegateAdapter interface {

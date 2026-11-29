@@ -20,19 +20,153 @@ func (z Zone) Valid() bool {
 	return z == Secure || z == Open
 }
 
+// EndpointModel declares a model identifier exposed on an EndpointProfile along with its supported
+// modalities ("text", "multimodal", "image_gen") and optional explicit capabilities (e.g. "vision_input", "external_publish").
+type EndpointModel struct {
+	Name         string   `json:"name"`
+	Modalities   []string `json:"modalities,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
+}
+
 // EndpointProfile describes where a Delegate sends model prompts and tool context.
 // Security classification belongs to the endpoint + egress profile, never the CLI binary name.
 type EndpointProfile struct {
-	Name              string   `json:"name"`
-	Zone              Zone     `json:"zone"`
-	BaseURL           string   `json:"base_url"`
-	ApprovedForSecure bool     `json:"approved_for_secure"`
-	AuthEnv           string   `json:"auth_env,omitempty"`        // operator-configured env var holding endpoint token
-	FallbackModel     string   `json:"fallback_model,omitempty"`  // optional fallback model on this endpoint
-	AllowedDomains    []string `json:"allowed_domains,omitempty"` // optional domain allowlist for open-zone egress
+	Harnesses         []string        `json:"harnesses,omitempty"`
+	ModelModalities   []string        `json:"model_modalities,omitempty"`
+	Capabilities      []string        `json:"capabilities,omitempty"`
+	Models            []EndpointModel `json:"models,omitempty"`
+	Name              string          `json:"name"`
+	Zone              Zone            `json:"zone"`
+	BaseURL           string          `json:"base_url"`
+	ApprovedForSecure bool            `json:"approved_for_secure"`
+	AuthEnv           string          `json:"auth_env,omitempty"`        // operator-configured env var holding endpoint token
+	AuthMode          string          `json:"auth_mode,omitempty"`       // explicit host OAuth mode: "none" (default) | "codex_oauth" | "gemini_oauth"
+	FallbackModel     string          `json:"fallback_model,omitempty"`  // optional default/fallback model on this endpoint
+	AllowedDomains    []string        `json:"allowed_domains,omitempty"` // optional domain allowlist for egress
+}
+
+func effectiveModalities(mods []string) []string {
+	var out []string
+	for _, m := range mods {
+		if c := strings.TrimSpace(m); c != "" {
+			dup := false
+			for _, existing := range out {
+				if existing == c {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				out = append(out, c)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []string{"text"}
+	}
+	return out
+}
+
+func mergeUniqueStrings(base, extra []string) []string {
+	var out []string
+	for _, list := range [][]string{base, extra} {
+		for _, raw := range list {
+			s := strings.TrimSpace(raw)
+			if s == "" {
+				continue
+			}
+			dup := false
+			for _, existing := range out {
+				if existing == s {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// DeclaredModels returns the ordered model catalog for ep, placing FallbackModel first when set so default
+// route selection prefers FallbackModel while preserving per-model modalities and capabilities.
+func (ep EndpointProfile) DeclaredModels() []EndpointModel {
+	fb := strings.TrimSpace(ep.FallbackModel)
+	if len(ep.Models) == 0 {
+		return []EndpointModel{{
+			Name:         fb,
+			Modalities:   effectiveModalities(ep.ModelModalities),
+			Capabilities: mergeUniqueStrings(ep.Capabilities, nil),
+		}}
+	}
+	normalized := make([]EndpointModel, 0, len(ep.Models)+1)
+	seen := make(map[string]int, len(ep.Models)+1)
+	for _, m := range ep.Models {
+		name := strings.TrimSpace(m.Name)
+		mods := m.Modalities
+		if len(mods) == 0 {
+			mods = ep.ModelModalities
+		}
+		entry := EndpointModel{
+			Name:         name,
+			Modalities:   effectiveModalities(mods),
+			Capabilities: mergeUniqueStrings(ep.Capabilities, m.Capabilities),
+		}
+		if idx, exists := seen[name]; exists {
+			normalized[idx] = EndpointModel{
+				Name:         name,
+				Modalities:   mergeUniqueStrings(normalized[idx].Modalities, entry.Modalities),
+				Capabilities: mergeUniqueStrings(normalized[idx].Capabilities, entry.Capabilities),
+			}
+			continue
+		}
+		seen[name] = len(normalized)
+		normalized = append(normalized, entry)
+	}
+	if fb != "" {
+		if idx, exists := seen[fb]; exists {
+			if idx > 0 {
+				fbEntry := normalized[idx]
+				copy(normalized[1:idx+1], normalized[0:idx])
+				normalized[0] = fbEntry
+			}
+		} else {
+			fbEntry := EndpointModel{
+				Name:         fb,
+				Modalities:   effectiveModalities(ep.ModelModalities),
+				Capabilities: mergeUniqueStrings(ep.Capabilities, nil),
+			}
+			normalized = append([]EndpointModel{fbEntry}, normalized...)
+		}
+	}
+	return normalized
+}
+
+// ResolveModel looks up modelName against DeclaredModels (returning the default first entry when modelName is empty).
+func (ep EndpointProfile) ResolveModel(modelName string) (EndpointModel, bool) {
+	declared := ep.DeclaredModels()
+	clean := strings.TrimSpace(modelName)
+	if clean == "" {
+		if len(declared) == 0 {
+			return EndpointModel{}, false
+		}
+		return declared[0], true
+	}
+	for _, m := range declared {
+		if m.Name == clean {
+			return m, true
+		}
+	}
+	return EndpointModel{}, false
 }
 
 const (
+	AuthModeNone        = "none"
+	AuthModeCodexOAuth  = "codex_oauth"
+	AuthModeGeminiOAuth = "gemini_oauth"
+
 	UntaintStrictExtractPrefix = "strict_extract:"
 	UntaintHumanApprovalPrefix = "human_approval:"
 )

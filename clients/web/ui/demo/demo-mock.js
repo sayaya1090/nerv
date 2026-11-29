@@ -1640,6 +1640,8 @@
       delegate: String(body.delegate || "codex").trim(),
       endpoint_profile: String(body.endpoint_profile || "corp-gateway").trim(),
       model: String(body.model || "gpt-5-codex").trim(),
+      required_capabilities: Array.isArray(body.required_capabilities) ? body.required_capabilities : [],
+      instructions: String(body.instructions || ""),
       allowed_namespaces: ns
     };
     state.seats.push(seat);
@@ -2115,6 +2117,13 @@
       if (role !== "manager") return json(403, {error: "doctor diagnostics require secure manager privilege"});
       return json(200, doctorReport());
     }
+    const sessTransMatch = /^\/api\/seats\/([^/]+)\/sessions\/([^/]+)$/.exec(path);
+    if (sessTransMatch) {
+      if (role !== "manager") return json(403, {error: "forbidden"});
+      const sid = decodeURIComponent(sessTransMatch[1]), sess = decodeURIComponent(sessTransMatch[2]);
+      const turns = (state.seatInquiries[sid] || []).filter(x => (x.session_id || "default") === sess);
+      return json(200, {seat_id: sid, session_id: sess, turns});
+    }
     const zr = zoneFor(role, params);
     if (zr.error) return json(zr.status, {error: zr.error});
     const z = zr.zone;
@@ -2180,6 +2189,25 @@
           zone: z,
           deployment_tier: state.settings.deployment_tier,
           endpoints: (state.settings.endpoints || []).map(e => e.name),
+          repos: z === "secure" ? ["orders-service", "payments-service"] : [],
+          templates: [
+            {id: "code-readwrite", title_en: "Internal Workspace (Read & Write)", title_ko: "내부 수정 (읽기 및 쓰기)", summary_ko: "보안 구역 격리 워크트리에서 코드 탐색, 수정, 검증 러너 실행 가능 (외부 인터넷 차단)", summary_en: "Reads and modifies code inside an isolated secure worktree (no external egress)", default_zone: "secure", allowed_zones: ["secure"], modality: "text", required_capabilities: ["repo_read", "cell_write"], optional_capabilities: ["vision_input", "image_gen"], default_namespace: "services/**"},
+            {id: "code-readonly", title_en: "Internal Read-Only (Inspect & Verify)", title_ko: "내부 읽기 전용 (분석 및 검증)", summary_ko: "보안 구역 저장소를 읽기 전용으로 조사 및 검증하며 파일 쓰기 권한 차단", summary_en: "Strictly read-only repository inspection and verification", default_zone: "secure", allowed_zones: ["secure"], modality: "text", required_capabilities: ["repo_read"], optional_capabilities: ["vision_input"], default_namespace: "reviews/**"},
+            {id: "external-research", title_en: "External Work (Open Zone Only)", title_ko: "외부 작업 (개방 구역 전용)", summary_ko: "외부 허용 도메인 탐색, 시각/시장 분석, 대외 소통 초안 작성 (내부 저장소 마운트 차단)", summary_en: "Open-zone external endpoint for web research, visual analysis, and public comms (internal repos blocked)", default_zone: "open", allowed_zones: ["open"], modality: "text", required_capabilities: ["web_egress"], optional_capabilities: ["vision_input", "external_publish", "image_gen"], default_namespace: "research/**"}
+          ],
+          template_routes: z === "secure" ? [
+            {template: "code-readwrite", delegate: "codex", zone: "secure", endpoint: "corp-gateway", model: "gpt-5-codex", capabilities: ["repo_read", "cell_write", "vision_input"]},
+            {template: "code-readwrite", delegate: "opencode", zone: "secure", endpoint: "corp-gateway", model: "gpt-5-codex", capabilities: ["repo_read", "cell_write", "vision_input"]},
+            {template: "code-readwrite", delegate: "claude", zone: "secure", endpoint: "corp-gateway", model: "gpt-5-codex", capabilities: ["repo_read", "cell_write"]},
+            {template: "code-readwrite", delegate: "codex", zone: "secure", endpoint: "corp-gateway", model: "qwen3-coder:30b", capabilities: ["repo_read", "cell_write"]},
+            {template: "code-readwrite", delegate: "magi", zone: "secure", endpoint: "local-ollama", model: "local-qwen", capabilities: ["repo_read", "cell_write"]},
+            {template: "code-readonly", delegate: "claude", zone: "secure", endpoint: "vpc-bedrock", model: "claude-private", capabilities: ["repo_read"]},
+            {template: "external-research", delegate: "codex", zone: "open", endpoint: "public-gemini", model: "gemini-public", capabilities: ["web_egress", "vision_input"]},
+            {template: "external-research", delegate: "agy", zone: "open", endpoint: "public-gemini", model: "gemini-public", capabilities: ["web_egress"]}
+          ] : [
+            {template: "external-research", delegate: "codex", zone: "open", endpoint: "public-gemini", model: "gemini-public", capabilities: ["web_egress", "vision_input"]},
+            {template: "external-research", delegate: "agy", zone: "open", endpoint: "public-gemini", model: "gemini-public", capabilities: ["web_egress"]}
+          ],
           seats: visibleSeats,
           seat_sessions: Object.fromEntries(visibleSeats.map(s => [
             s.seat_id,

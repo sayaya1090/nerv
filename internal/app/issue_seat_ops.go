@@ -23,6 +23,7 @@ import (
 var (
 	ErrCaseAlreadyExists         = errors.New("case already exists")
 	ErrIssueNotFound             = errors.New("issue not found")
+	ErrIssueAlreadyAssigned      = errors.New("issue is already assigned to another case")
 	ErrIssueAlreadyFinalized     = errors.New("cannot reassign or close an already released or wontfix issue")
 	ErrIssueVerificationRequired = errors.New("cannot close issue as completed until its linked case is verified/closed or external PR verification is recorded")
 	ErrOutboundCommentBlocked    = errors.New("outbound issue comment blocked by declassification secret scanner")
@@ -113,6 +114,7 @@ func (s *Service) AssignIssuesToCase(ctx context.Context, issueIDs []string, cas
 	if err != nil {
 		return nil, err
 	}
+	allOut := make([]delivery.Issue, 0, len(cleanIDs))
 	toUpdate := make([]delivery.Issue, 0, len(cleanIDs))
 	for _, id := range cleanIDs {
 		iss, exists := allIssues[id]
@@ -131,13 +133,18 @@ func (s *Service) AssignIssuesToCase(ctx context.Context, issueIDs []string, cas
 		if updated.Status == delivery.IssueOpen || updated.Status == delivery.IssueTriaged {
 			updated.Status = delivery.IssueInCase
 		}
-		toUpdate = append(toUpdate, updated)
+		allOut = append(allOut, updated)
+		if iss.ActiveCaseID != targetCase.ID || iss.Status != updated.Status {
+			toUpdate = append(toUpdate, updated)
+		}
 	}
 
-	if err := s.UpdateIssuesBatch(ctx, toUpdate); err != nil {
-		return nil, err
+	if len(toUpdate) > 0 {
+		if err := s.UpdateIssuesBatch(ctx, toUpdate); err != nil {
+			return nil, err
+		}
 	}
-	return toUpdate, nil
+	return allOut, nil
 }
 
 // BundleIssuesIntoNewCase opens a new Case and atomically binds multiple selected Issues onto it (`N:1`),
@@ -567,6 +574,21 @@ func normalizeOptionalSessionID(raw string) (string, error) {
 	return clean, nil
 }
 
+// resolveEffectiveCaseRunSession resolves the effective session ID once at the start of an Uphill investigation
+// or Downhill Pact task:
+//  1. Explicit `explicitSession` when non-empty.
+//  2. Else `c.AssignedSession` when `c` has one and `seatID` matches `c.AssignedSeat` (or `c.AssignedSeat` is unset).
+//  3. Else `""` (session-unspecified run, which receives only Case-wide / session-agnostic steering).
+func resolveEffectiveCaseRunSession(explicitSession string, c *caseflow.Case, seatID string) (string, error) {
+	raw := strings.TrimSpace(explicitSession)
+	if raw == "" && c != nil && strings.TrimSpace(c.AssignedSession) != "" {
+		if c.AssignedSeat == "" || c.AssignedSeat == strings.TrimSpace(seatID) {
+			raw = strings.TrimSpace(c.AssignedSession)
+		}
+	}
+	return normalizeOptionalSessionID(raw)
+}
+
 // prepareSeatConsultWorkspace provisions an isolated read-only workspace for `st`:
 //   - For `secure` Seats when a CellProvider is configured: checks out a disposable Git worktree of the Seat's
 //     assigned project repository (`st.RepoID`), so the agent sees the real project files at `.` without touching
@@ -668,8 +690,15 @@ func (s *Service) BuildSeatSessionContext(seatZone zone.Zone, seatID, sessionID 
 	if !seatZone.Valid() || cleanSeat == "" || cleanSess == "" {
 		return ""
 	}
-	priorTurns := s.readSeatInquiriesForSeat(seatZone, cleanSeat)
 	var sessionTurns []SeatInquiry
+	if seatZone == zone.Secure && cleanSess != "default" {
+		if seats, sErr := s.ListSeats(context.Background(), zone.Secure); sErr == nil {
+			if st, ok := seats[cleanSeat]; ok && st.Zone == zone.Secure {
+				sessionTurns = append(sessionTurns, s.LoadHarnessSessionTurns(st, cleanSess, 6)...)
+			}
+		}
+	}
+	priorTurns := s.readSeatInquiriesForSeat(seatZone, cleanSeat)
 	for _, turn := range priorTurns {
 		if turn.SessionID == cleanSess {
 			sessionTurns = append(sessionTurns, turn)
@@ -691,7 +720,7 @@ func (s *Service) BuildSeatSessionContext(seatZone zone.Zone, seatID, sessionID 
 }
 
 // BuildSeatSessionsMap aggregates known session IDs per visible Seat in `readerZone` (`"default"` always first, followed
-// by sorted session IDs from direct inquiries and preloaded Case runs/steering/outputs) with ZERO extra Case ledger reads.
+// by newest `/resume` harness sessions + NERV sessions) with ZERO extra Case ledger reads.
 func (s *Service) BuildSeatSessionsMap(
 	ctx context.Context,
 	readerZone zone.Zone,
@@ -701,63 +730,145 @@ func (s *Service) BuildSeatSessionsMap(
 	steeringNotes []CaseSteeringEntry,
 	recentOutputs []CaseAgentOutputEntry,
 ) map[string][]string {
-	out := make(map[string][]string)
+	sessIDs, _ := s.BuildSeatSessionsAndMeta(ctx, readerZone, seats, inquiries, activeRuns, steeringNotes, recentOutputs)
+	return sessIDs
+}
+
+// BuildSeatSessionsAndMeta aggregates both ordered session IDs (`"default"` first, then `/resume` harness sessions
+// newest-first, then NERV sessions) and rich `SeatSessionSummary` metadata per Seat with ZERO extra Case ledger reads.
+func (s *Service) BuildSeatSessionsAndMeta(
+	ctx context.Context,
+	readerZone zone.Zone,
+	seats map[string]archetype.Seat,
+	inquiries map[string][]SeatInquiry,
+	activeRuns []ActiveRunInfo,
+	steeringNotes []CaseSteeringEntry,
+	recentOutputs []CaseAgentOutputEntry,
+) (map[string][]string, map[string][]SeatSessionSummary) {
+	outIDs := make(map[string][]string)
+	outMeta := make(map[string][]SeatSessionSummary)
 	if !readerZone.Valid() {
-		return out
+		return outIDs, outMeta
 	}
 	if seats == nil {
 		seats, _ = s.ListSeats(ctx, readerZone)
 	}
 	if inquiries == nil {
-		inquiries, _ = s.ListSeatInquiries(ctx, readerZone)
+		inquiries = s.ListSeatInquiriesFast(readerZone, seats)
 	}
-	seenBySeat := make(map[string]map[string]bool, len(seats))
-	addSess := func(seatID, sessID string) {
+	nervSeenBySeat := make(map[string]map[string]SeatSessionSummary, len(seats))
+	addNervSess := func(seatID, sessID, title, ts string) {
 		sid := strings.TrimSpace(seatID)
 		st, ok := seats[sid]
 		if !ok || (readerZone == zone.Open && st.Zone != zone.Open) {
 			return
 		}
-		if seenBySeat[sid] == nil {
-			seenBySeat[sid] = map[string]bool{"default": true}
+		if nervSeenBySeat[sid] == nil {
+			nervSeenBySeat[sid] = make(map[string]SeatSessionSummary)
 		}
 		clean := strings.TrimSpace(sessID)
-		if clean != "" && validSessionIDPattern.MatchString(clean) {
-			seenBySeat[sid][clean] = true
+		if clean == "" || clean == "default" || !validSessionIDPattern.MatchString(clean) {
+			return
 		}
+		cur := nervSeenBySeat[sid][clean]
+		cur.SessionID = clean
+		cur.Source = "nerv"
+		if cur.Title == "" && strings.TrimSpace(title) != "" {
+			cur.Title = compactOneLineTitle(title, 72)
+		}
+		if strings.TrimSpace(ts) > cur.UpdatedAt {
+			cur.UpdatedAt = strings.TrimSpace(ts)
+		}
+		nervSeenBySeat[sid][clean] = cur
 	}
+
 	for sid, st := range seats {
 		if readerZone == zone.Open && st.Zone != zone.Open {
 			continue
 		}
-		seenBySeat[sid] = map[string]bool{"default": true}
+		nervSeenBySeat[sid] = make(map[string]SeatSessionSummary)
 	}
 	for sid, list := range inquiries {
 		for _, inq := range list {
-			addSess(sid, inq.SessionID)
+			addNervSess(sid, inq.SessionID, inq.Question, inq.AskedAt)
 		}
 	}
 	for _, ar := range activeRuns {
-		addSess(ar.SeatID, ar.SessionID)
+		addNervSess(ar.SeatID, ar.SessionID, ar.RequestSummary, ar.StartedAt)
 	}
 	for _, stNote := range steeringNotes {
-		addSess(stNote.SeatID, stNote.SessionID)
+		addNervSess(stNote.SeatID, stNote.SessionID, stNote.Directive, stNote.CreatedAt)
 	}
 	for _, ro := range recentOutputs {
-		addSess(ro.SeatID, ro.SessionID)
+		addNervSess(ro.SeatID, ro.SessionID, ro.RequestSummary, ro.CreatedAt)
 	}
-	for sid, set := range seenBySeat {
-		var extras []string
-		for k := range set {
-			if k != "default" {
-				extras = append(extras, k)
+
+	for sid, nervMap := range nervSeenBySeat {
+		st := seats[sid]
+		var harnessList []SeatSessionSummary
+		if readerZone == zone.Secure && st.Zone == zone.Secure {
+			harnessList = s.DiscoverHarnessSessions(ctx, st)
+		}
+		combined := make([]SeatSessionSummary, 0, 1+len(harnessList)+len(nervMap))
+		combined = append(combined, SeatSessionSummary{
+			SessionID: "default",
+			Title:     "기본 세션 (default)",
+			Source:    "nerv",
+		})
+		seen := map[string]bool{"default": true}
+
+		var mergedRest []SeatSessionSummary
+		for _, hs := range harnessList {
+			if seen[hs.SessionID] {
+				continue
+			}
+			if nm, hasNerv := nervMap[hs.SessionID]; hasNerv {
+				if hs.Title == "" && nm.Title != "" {
+					hs.Title = nm.Title
+				}
+				if nm.UpdatedAt > hs.UpdatedAt {
+					hs.UpdatedAt = nm.UpdatedAt
+				}
+			}
+			seen[hs.SessionID] = true
+			mergedRest = append(mergedRest, hs)
+		}
+		var nervOnly []SeatSessionSummary
+		for k, nm := range nervMap {
+			if !seen[k] {
+				seen[k] = true
+				nervOnly = append(nervOnly, nm)
 			}
 		}
-		slices.Sort(extras)
-		list := make([]string, 0, 1+len(extras))
-		list = append(list, "default")
-		list = append(list, extras...)
-		out[sid] = list
+		slices.SortFunc(nervOnly, func(a, b SeatSessionSummary) int {
+			if a.UpdatedAt != b.UpdatedAt {
+				return strings.Compare(b.UpdatedAt, a.UpdatedAt)
+			}
+			return strings.Compare(a.SessionID, b.SessionID)
+		})
+		mergedRest = append(nervOnly, mergedRest...)
+		combined = append(combined, mergedRest...)
+
+		ids := make([]string, 0, len(combined))
+		for _, item := range combined {
+			ids = append(ids, item.SessionID)
+		}
+		outIDs[sid] = ids
+		outMeta[sid] = combined
+	}
+	return outIDs, outMeta
+}
+
+// ListSeatInquiriesFast reads stored SeatInquiry transcripts for an already-loaded `seats` map without re-reading ledgers.
+func (s *Service) ListSeatInquiriesFast(readerZone zone.Zone, seats map[string]archetype.Seat) map[string][]SeatInquiry {
+	out := make(map[string][]SeatInquiry, len(seats))
+	for sid, st := range seats {
+		if readerZone == zone.Open && st.Zone != zone.Open {
+			continue
+		}
+		if list := s.readSeatInquiriesForSeat(st.Zone, st.SeatID); len(list) > 0 {
+			out[sid] = list
+		}
 	}
 	return out
 }
@@ -797,8 +908,11 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 		}
 	}
 
-	priorTurns := s.readSeatInquiriesForSeat(st.Zone, st.SeatID)
 	var sessionTurns []SeatInquiry
+	if st.Zone == zone.Secure && sessID != "default" {
+		sessionTurns = append(sessionTurns, s.LoadHarnessSessionTurns(st, sessID, 6)...)
+	}
+	priorTurns := s.readSeatInquiriesForSeat(st.Zone, st.SeatID)
 	for _, turn := range priorTurns {
 		if turn.SessionID == sessID {
 			sessionTurns = append(sessionTurns, turn)
@@ -808,19 +922,12 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 		sessionTurns = sessionTurns[len(sessionTurns)-6:]
 	}
 
-	var contextLines []string
-	if strings.TrimSpace(st.RepoID) != "" {
-		contextLines = append(contextLines, fmt.Sprintf("좌석 ID: %s (역할: %s, 구역: %s, 런타임: %s, 담당 프로젝트 저장소: %s)",
-			st.SeatID, st.ArchetypeID, st.Zone, st.Delegate, st.RepoID))
-	} else {
-		contextLines = append(contextLines, fmt.Sprintf("좌석 ID: %s (역할: %s, 구역: %s, 런타임: %s)",
-			st.SeatID, st.ArchetypeID, st.Zone, st.Delegate))
-	}
-	if len(st.AllowedNamespaces) > 0 {
-		contextLines = append(contextLines, "산출물 허브 논리 범위(파일시스템 하위폴더가 아닌 허브 URI 접두사): "+strings.Join(st.AllowedNamespaces, ", "))
+	var contextSections []string
+	if inst := strings.TrimSpace(st.Instructions); inst != "" {
+		contextSections = append(contextSections, inst)
 	}
 	if caseCtx := s.buildLinkedCaseContextForSession(ctx, st, sessID); caseCtx != "" {
-		contextLines = append(contextLines, caseCtx)
+		contextSections = append(contextSections, caseCtx)
 	}
 	var recalledCount int
 	if s.dossiers != nil {
@@ -828,16 +935,17 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 			rb := dos.Recall(q)
 			recalledCount = len(rb.CitedPrincipleIDs)
 			if strings.TrimSpace(rb.FormattedPrompt) != "" {
-				contextLines = append(contextLines, rb.FormattedPrompt)
+				contextSections = append(contextSections, strings.TrimSpace(rb.FormattedPrompt))
 			}
 		}
 	}
 	if len(sessionTurns) > 0 {
-		contextLines = append(contextLines, fmt.Sprintf("--- 세션 [%s] 이전 대화 맥락 ---", sessID))
+		var turnLines []string
 		for _, pt := range sessionTurns {
-			contextLines = append(contextLines, "Q: "+pt.Question)
-			contextLines = append(contextLines, "A: "+pt.Answer)
+			turnLines = append(turnLines, "Q: "+pt.Question)
+			turnLines = append(turnLines, "A: "+pt.Answer)
 		}
+		contextSections = append(contextSections, strings.Join(turnLines, "\n"))
 	}
 
 	inqID := newRandomInquiryID("seat_" + st.SeatID)
@@ -847,22 +955,12 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 
 	if len(s.delegates) > 0 {
 		if del, hasDel := s.delegates[st.Delegate]; hasDel {
-			askDir, repoLabel, cleanupDir, dErr := s.prepareSeatConsultWorkspace(ctx, st, "seat-ask", inqID)
+			askDir, _, cleanupDir, dErr := s.prepareSeatConsultWorkspace(ctx, st, "seat-ask", inqID)
 			if dErr == nil {
 				defer cleanupDir()
-				briefText := strings.Join(contextLines, "\n")
-				var prompt string
-				if repoLabel != "" {
-					prompt = fmt.Sprintf(
-						"당신은 NERV 담당 에이전트 '%s' (세션 '%s')입니다. 현재 작업 디렉터리(.)는 담당 프로젝트 저장소(%s)의 격리 워크트리 루트입니다. 질문에 답하기 위해 필요한 코드, 설정, 문서를 현재 작업공간(.)에서 직접 읽기 전용으로 탐색해 확인하고 명확하게 답하세요(파일 생성/수정 금지).\n\n[컨텍스트 요약]\n%s\n\n[질문]\n%s",
-						st.SeatID, sessID, repoLabel, briefText, q,
-					)
-				} else {
-					_ = os.WriteFile(filepath.Join(askDir, "brief.txt"), []byte(briefText), 0o600)
-					prompt = fmt.Sprintf(
-						"당신은 NERV 담당 에이전트 '%s' (세션 '%s')입니다. 아래 컨텍스트 요약을 바탕으로 관리자의 질문에 명확하고 간결하게 답하세요.\n\n[컨텍스트 요약]\n%s\n\n[질문]\n%s",
-						st.SeatID, sessID, briefText, q,
-					)
+				prompt := q
+				if len(contextSections) > 0 {
+					prompt = strings.Join(contextSections, "\n\n") + "\n\n" + q
 				}
 				seatEP, epErr := s.resolveSeatEndpoint(st.Zone, st.EndpointProfile)
 				var out port.RunOutput

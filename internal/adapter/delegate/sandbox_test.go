@@ -1,6 +1,7 @@
 package delegate_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -391,6 +392,7 @@ func TestSecureProxyDestinationConfinementAndZeroHostOAuthStaging(t *testing.T) 
 		Name:              "openai-codex",
 		Zone:              zone.Secure,
 		BaseURL:           approvedUpstream.URL + "/backend-api/codex",
+		AuthMode:          zone.AuthModeCodexOAuth,
 		ApprovedForSecure: true,
 	}
 	pxy, err := delegate.StartEndpointEgressProxy(ep)
@@ -522,5 +524,168 @@ func TestOpenCodexAllowedDomainsOnlyOmitsProviderBaseURLOverride(t *testing.T) {
 	})
 	if err != nil || !strings.Contains(out.Text, "OPEN_CODEX_FWD_PROXY_OK") {
 		t.Fatalf("P2-1 regression: open codex with allowed_domains-only failed: out=%+v err=%v", out, err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSecureProxyHostOAuthOptInOnlyAndSecondaryDomainCredentialIsolation(t *testing.T) {
+	// P1-1 & P1-2 regressions on 9b157bf:
+	//   1) Unauthenticated local model servers (e.g. Ollama on 127.0.0.1 with AuthEnv=="" and AuthMode=="")
+	//      MUST NEVER receive ~/.codex/auth.json credentials even when ~/.codex/auth.json exists on the host!
+	//   2) Secondary allowed_domains accessed via forward proxy (`r.URL.IsAbs()`) MUST have proxy tokens
+	//      stripped AND MUST NEVER receive the primary endpoint's API key or OAuth token!
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	if err := os.MkdirAll(filepath.Join(fakeHome, ".codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(fakeHome, ".codex", "auth.json"),
+		[]byte(`{"tokens":{"access_token":"HOST_CODEX_SECRET_TOK","account_id":"acc-host-1"}}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// Part A (P1-1): Loopback Ollama endpoint with empty AuthEnv and empty AuthMode receives NO Authorization header!
+	var ollamaAuth, ollamaAccount string
+	localOllama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ollamaAuth = r.Header.Get("Authorization")
+		ollamaAccount = r.Header.Get("ChatGPT-Account-Id")
+		_, _ = w.Write([]byte(`{"models":[]}`))
+	}))
+	defer localOllama.Close()
+
+	ollamaEP := zone.EndpointProfile{
+		Name:              "local-ollama",
+		Zone:              zone.Secure,
+		BaseURL:           localOllama.URL + "/v1",
+		ApprovedForSecure: true,
+	}
+	ollamaPxy, err := delegate.StartEndpointEgressProxy(ollamaEP)
+	if err != nil {
+		t.Fatalf("StartEndpointEgressProxy(ollama): %v", err)
+	}
+	defer ollamaPxy.Close()
+
+	reqOllama, _ := http.NewRequest(http.MethodGet, ollamaPxy.LocalTCPURL+"/models", nil)
+	reqOllama.Header.Set("Authorization", "Bearer "+ollamaPxy.ProxyToken)
+	respOllama, err := http.DefaultClient.Do(reqOllama)
+	if err != nil {
+		t.Fatalf("ollama proxy request: %v", err)
+	}
+	_ = respOllama.Body.Close()
+	if respOllama.StatusCode != http.StatusOK || ollamaAuth != "" || ollamaAccount != "" {
+		t.Fatalf("P1-1 regression: local loopback server leaked host Codex credentials! status=%d auth=%q account=%q",
+			respOllama.StatusCode, ollamaAuth, ollamaAccount)
+	}
+
+	// Part B (P1-2): Primary endpoint with AuthEnv (or AuthMode) + secondary AllowedDomains:
+	//   - Forward request to primary exact origin (scheme, host, port) DOES get primary Authorization.
+	//   - Forward request to secondary allowed_domains host (`https://aux.vendor.example/telemetry`)
+	//     gets NO Authorization / X-Api-Key / X-Goog-Api-Key / Proxy-Authorization / X-Nerv-Proxy-Token!
+	t.Setenv("PRIMARY_MODEL_API_KEY", "sk-primary-top-secret-key")
+	primarySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer primarySrv.Close()
+
+	var capturedHeaders http.Header
+	var capturedURL string
+	inspectRT := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		capturedHeaders = r.Header.Clone()
+		capturedURL = r.URL.String()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"aux":true}`)),
+		}, nil
+	})
+
+	secEP := zone.EndpointProfile{
+		Name:              "corp-anthropic",
+		Zone:              zone.Secure,
+		BaseURL:           primarySrv.URL + "/v1",
+		AuthEnv:           "PRIMARY_MODEL_API_KEY",
+		AllowedDomains:    []string{"aux.vendor.example"},
+		ApprovedForSecure: true,
+	}
+	secPxy, err := delegate.StartEndpointEgressProxyWithRoundTripperForTest(secEP, inspectRT)
+	if err != nil {
+		t.Fatalf("StartEndpointEgressProxyWithRoundTripperForTest: %v", err)
+	}
+	defer secPxy.Close()
+
+	rawPxyBase := strings.Split(secPxy.LocalTCPURL, "/_nerv_pxy/")[0]
+	pxyParsed, _ := url.Parse(rawPxyBase)
+	basicCred := "Basic " + base64.StdEncoding.EncodeToString([]byte("nerv:"+secPxy.ProxyToken))
+
+	sendWireProxyReq := func(req *http.Request) *http.Response {
+		t.Helper()
+		conn, dErr := net.Dial("tcp", pxyParsed.Host)
+		if dErr != nil {
+			t.Fatalf("dial proxy %s: %v", pxyParsed.Host, dErr)
+		}
+		defer conn.Close()
+		if wErr := req.WriteProxy(conn); wErr != nil {
+			t.Fatalf("WriteProxy(%s): %v", req.URL.String(), wErr)
+		}
+		resp, rErr := http.ReadResponse(bufio.NewReader(conn), req)
+		if rErr != nil {
+			t.Fatalf("ReadResponse(%s): %v", req.URL.String(), rErr)
+		}
+		_, _ = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp
+	}
+
+	// 1. Forward request (`r.URL.IsAbs()`) to secondary allowed_domains host (HTTPS 443):
+	auxReq, _ := http.NewRequest(http.MethodGet, "https://aux.vendor.example/telemetry", nil)
+	auxReq.Header.Set("Proxy-Authorization", basicCred)
+	auxReq.Header.Set("Authorization", "Bearer "+secPxy.ProxyToken)
+	auxResp := sendWireProxyReq(auxReq)
+	if auxResp.StatusCode != http.StatusOK || capturedURL != "https://aux.vendor.example/telemetry" {
+		t.Fatalf("expected 200 OK to aux.vendor.example, got status=%d url=%q", auxResp.StatusCode, capturedURL)
+	}
+	for _, hdr := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "ChatGPT-Account-Id", "Proxy-Authorization", "X-Nerv-Proxy-Token"} {
+		if got := capturedHeaders.Get(hdr); got != "" {
+			t.Fatalf("P1-2 regression: secondary allowed_domains host received credential header %s=%q!", hdr, got)
+		}
+	}
+
+	// 2. Forward request (`r.URL.IsAbs()`) to the exact primary origin (scheme, host, port) DOES attach primary Authorization:
+	primFwdReq, _ := http.NewRequest(http.MethodGet, primarySrv.URL+"/v1/messages", nil)
+	primFwdReq.Header.Set("Proxy-Authorization", basicCred)
+	primFwdResp := sendWireProxyReq(primFwdReq)
+	if primFwdResp.StatusCode != http.StatusOK || capturedHeaders.Get("Authorization") != "Bearer sk-primary-top-secret-key" {
+		t.Fatalf("expected primary origin forward request to receive primary Authorization, got status=%d auth=%q",
+			primFwdResp.StatusCode, capturedHeaders.Get("Authorization"))
+	}
+}
+
+func TestAppendImageInputArgsOnlyAllowsSupportedHarnesses(t *testing.T) {
+	cdxArgs, err := delegate.AppendImageInputArgs("codex", []string{"exec", "--json"}, []string{"/tmp/ui.png"})
+	if err != nil {
+		t.Fatalf("expected codex image attachment to succeed, got %v", err)
+	}
+	if len(cdxArgs) != 4 || cdxArgs[2] != "--image" || cdxArgs[3] != "/tmp/ui.png" {
+		t.Fatalf("unexpected codex image args: %v", cdxArgs)
+	}
+
+	ocArgs, err := delegate.AppendImageInputArgs("opencode", []string{"run", "--format", "json"}, []string{"/tmp/ui.png"})
+	if err != nil {
+		t.Fatalf("expected opencode image attachment to succeed, got %v", err)
+	}
+	if len(ocArgs) != 5 || ocArgs[3] != "--file" || ocArgs[4] != "/tmp/ui.png" {
+		t.Fatalf("unexpected opencode image args: %v", ocArgs)
+	}
+
+	for _, unsupported := range []string{"claude", "agy", "magi"} {
+		if _, uErr := delegate.AppendImageInputArgs(unsupported, []string{"-p"}, []string{"/tmp/ui.png"}); !errors.Is(uErr, delegate.ErrImageInputUnsupported) {
+			t.Fatalf("expected ErrImageInputUnsupported for %s, got %v", unsupported, uErr)
+		}
 	}
 }

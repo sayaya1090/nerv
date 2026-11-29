@@ -71,6 +71,10 @@ node clients/web/ui/demo/demo-smoke.cjs
 
 ### 2.2 `nerv.toml` 배포 보안 등급(`deployment_tier`) 및 엔드포인트 프로필 규격
 
+`nerv templates`(또는 `nerv archetypes`)와 콘솔의 담당 에이전트 등록 화면에서 실행 경계(`code-readwrite`, `code-readonly`, `external-research`)와 필수 능력(`vision_input`, `external_publish`, `image_gen`) 조합별 실행 후보를 확인합니다. 각 엔드포인트의 `harnesses`에는 해당 프로토콜을 지원하도록 구성한 하네스를 지정합니다. 하나의 엔드포인트 뒤에 여러 모델을 둘 때는 `[endpoints.<이름>.models."<모델ID>"]` 하위 섹션으로 모델 목록과 각 모델의 `modalities`(`text`, `multimodal`, `image_gen`) 및 `capabilities`를 선언하고, 기본 선택 모델은 `fallback_model`에 지정합니다.
+
+NERV는 모델별 선언, 실제 설치된 하네스, 어댑터의 입출력 전달 지원(`codex --image`, `opencode --file`), 보안 구역을 함께 검사합니다. 기본 상담 모드의 `nerv-web`에서도 설치된 하네스가 조건을 만족하면 내부 수정(`code-readwrite`) 좌석을 등록할 수 있으며, 웹 프로세스 자체의 상담 전용 실행 제한은 그대로 유지됩니다. 등록 화면의 행동 지침 또는 CLI의 `-instructions`, `-require` 플래그로 담당자의 작업 기준과 필수 능력을 지정합니다.
+
 최상위 `deployment_tier`(`"airgapped"` | `"vpc-private"` | `"hybrid-zones"`)는 단순 설명이 아니라 기동 시점과 `nerv doctor`가 강제하는 운영 등급입니다. 최초 기동 시 `<state>/deployment-tier.json`에 기록되며, 이후 `nerv.toml`이 사라지거나 더 낮은 보안 등급으로 바뀌면 기동을 즉시 거부합니다. `secure` 구역 Seat는 반드시 `zone = "secure"`이면서 `approved_for_secure = true`인 프로필에만 바인딩됩니다.
 
 ```toml
@@ -82,18 +86,29 @@ deployment_tier = "hybrid-zones"
 zone = "secure"
 base_url = "http://127.0.0.1:11434/v1"
 fallback_model = "qwen2.5-coder:32b"
+harnesses = ["codex", "magi"]
+model_modalities = ["text"]
 approved_for_secure = true
 
 [endpoints.vpc-vertex]
 zone = "secure"
 base_url = "https://asia-northeast3-aiplatform.googleapis.com"
 auth_env = "NERV_VPC_VERTEX_TOKEN"
-fallback_model = "gemini-2.5-flash"
+fallback_model = "gemini-2.5-pro"
+harnesses = ["codex", "opencode", "agy"]
 approved_for_secure = true
+
+[endpoints.vpc-vertex.models."gemini-2.5-pro"]
+modalities = ["text", "multimodal"]
+
+[endpoints.vpc-vertex.models."qwen3-coder:30b"]
+modalities = ["text"]
 
 [endpoints.public-cloud]
 zone = "open"
 base_url = "https://generativelanguage.googleapis.com"
+harnesses = ["agy"]
+model_modalities = ["text"]
 allowed_domains = ["generativelanguage.googleapis.com", "docs.vendor.example"]
 approved_for_secure = false
 
@@ -165,8 +180,8 @@ path = "../payments-service"
 | `nerv seat switch` | `./nerv seat switch -id billing-api [-model gpt-5-mini] [-endpoint vpc-vertex] [-delegate magi]` | 쿼터 소진/프로바이더 장애 시 담당 에이전트(`Seat`)의 에이전트 지식(`Role Dossier`)을 유지한 채 모델(`--model`/`-model`), 모델 연결 프로필(`nerv.toml`), 에이전트 런타임 3축 중 원하는 축을 즉시 교체합니다. |
 | `nerv seat ask` | `./nerv seat ask -id billing-api [-session prebrief] -q "..."` | 케이스 개설 전이나 대기 중인 담당 에이전트(`Seat`)에 세션 ID(`-session`)별로 분리된 읽기 전용 질문을 보내고 답변을 보존합니다. |
 | `nerv seat dream` | `./nerv seat dream -id billing-api` / `./nerv seat dream -all` | 에피소드 5건 누적 전에도 지정 담당 에이전트(또는 전체)의 에이전트 지식을 즉시 정리(`Dream`)합니다. |
-| `nerv archetypes` | `./nerv archetypes` | 내장 9종 역할 템플릿(`Archetype`)의 기본 구역, 역할별 검증 규칙 ID, 허용 도구(`tool_presets`), 저장소 네임스페이스를 출력합니다. |
-| `nerv seat add` | `./nerv seat add -id billing-api -archetype backend-dev -delegate codex -ns "services/billing/**"` | 명명 규칙/보안 구역/저장소(`-repo`)/모델(`-model`)/네임스페이스 경계를 검증한 뒤 해당 구역 전역 원장에 `seat.provisioned`를 기록하고 초기 `RoleDossier`를 생성합니다. |
+| `nerv archetypes` | `./nerv archetypes` | 작업 템플릿별 요구 능력과 이 설치에서 선택 가능한 하네스, 엔드포인트, 모델 조합을 출력합니다. |
+| `nerv seat add` | `./nerv seat add -id billing-api -archetype code-readwrite -delegate codex -ns "services/billing/**"` | 명명 규칙/보안 구역/저장소(`-repo`)/모델(`-model`)/네임스페이스 경계를 검증한 뒤 해당 구역 전역 원장에 `seat.provisioned`를 기록하고 초기 `RoleDossier`를 생성합니다. |
 | `nerv seats` | `./nerv seats -zone open` | 지정한 열람 구역(`secure` 또는 `open`)에서 볼 수 있는 활성 `Seat` 목록을 조회합니다(`open` 지정 시 `secure` Seat는 물리적으로 읽지 않음). |
 | `nerv case` | `./nerv case new ...` / `investigate -id CASE-18 -seat billing-api -question "..."` / `outputs -id CASE-18` / `steer -id CASE-18 [-action nudge\|interrupt\|interrupt_and_steer] [-pin] -msg "..."` / `run -id CASE-18` / `retry-learning CASE-18` | 새 케이스 생성, 읽기 전용 격리 셀 원인 조사, 에이전트 최근 수행 출력 열람(`outputs`), 결정 전 실시간 방향 교정 및 실행 중인 하위 프로세스 즉시 중단(`steer`, 선택적 `Role Dossier` 영구 고정 `-pin` 및 후속 조사/실행 프롬프트 최우선 주입), 비준된 `Pact`의 격리 셀 실행/이종 검증/통합 병합, 종료 케이스 직무 학습 재적용을 수행합니다 (`nerv cases` 목록 별칭 지원). |
 | `nerv pact` | `./nerv pact check -file pact.json` / `submit -file pact.json` / `ratify -file pact.json [-decision dec_...]` | `Pact` 오프라인 정합성 검증, Loop 2 결정 수신함 비준 상정(`pact.drafted`), Loop 1 자동 비준(`allow_protected_paths` 미사용 시 한정) 또는 승인된 결정 기반 비준(`pact.ratified`)을 수행합니다. |

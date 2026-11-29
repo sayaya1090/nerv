@@ -803,6 +803,46 @@ func TestSessionBindingInInvestigateAndExecutePact(t *testing.T) {
 	if len(sessMap["billing-api"]) < 2 || sessMap["billing-api"][0] != "default" {
 		t.Fatalf("expected BuildSeatSessionsMap[billing-api] to list default + s-repro-7, got %+v", sessMap)
 	}
+
+	// 4. P2-1 regression: omitting SessionID restores Case AssignedSession AND never leaks directives from another session!
+	if _, err := svc.OpenCaseWithExternalRef(ctx, "CASE-SESS-2", "세션 격리 점검", "github:acme/billing#99", zone.Secure, 30, 1.5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SteerCase(ctx, app.SteerCaseRequest{
+		CaseID:    "CASE-SESS-2",
+		SeatID:    "billing-api",
+		SessionID: "s-alt-branch",
+		Action:    "nudge",
+		Directive: "ALT_SESSION_SECRET_DIRECTIVE_DO_NOT_LEAK",
+	}); err != nil {
+		t.Fatalf("SteerCase(s-alt-branch): %v", err)
+	}
+	if _, err := svc.SteerCase(ctx, app.SteerCaseRequest{
+		CaseID:    "CASE-SESS-2",
+		Action:    "nudge",
+		Directive: "CASE_WIDE_SHARED_RULE",
+	}); err != nil {
+		t.Fatalf("SteerCase(case-wide): %v", err)
+	}
+	// Run InvestigateCase WITHOUT SessionID -> must restore CASE-SESS-2's AssignedSession ("case-CASE-SESS-2")
+	// and include CASE_WIDE_SHARED_RULE while excluding ALT_SESSION_SECRET_DIRECTIVE_DO_NOT_LEAK!
+	invOmitted, err := svc.InvestigateCase(ctx, app.InvestigateRequest{
+		CaseID:   "CASE-SESS-2",
+		SeatID:   "billing-api",
+		Question: "기본 배속 세션 복원 점검",
+	})
+	if err != nil || invOmitted.SessionID != "case-CASE-SESS-2" {
+		t.Fatalf("expected omitted SessionID to restore AssignedSession=case-CASE-SESS-2, got res=%+v err=%v", invOmitted, err)
+	}
+	lastInvPrompt := consultPrompts[len(consultPrompts)-1]
+	if !strings.Contains(lastInvPrompt, "CASE_WIDE_SHARED_RULE") || strings.Contains(lastInvPrompt, "ALT_SESSION_SECRET_DIRECTIVE_DO_NOT_LEAK") {
+		t.Fatalf("P2-1 regression: omitted SessionID leaked unrelated session steering! prompt=\n%s", lastInvPrompt)
+	}
+	// Also verify direct FormatCaseSteeringPromptForSession with empty sessionID applies ONLY Case-wide/session-agnostic directives!
+	noSessSteer := svc.FormatCaseSteeringPromptForSession("CASE-SESS-2", zone.Secure, "billing-api", "")
+	if !strings.Contains(noSessSteer, "CASE_WIDE_SHARED_RULE") || strings.Contains(noSessSteer, "ALT_SESSION_SECRET_DIRECTIVE_DO_NOT_LEAK") {
+		t.Fatalf("P2-1 regression: empty session filter leaked session-specific directive: %s", noSessSteer)
+	}
 }
 
 func TestAskSeatAndDecisionInquiryRunInsideSeatProjectWorktree(t *testing.T) {
@@ -835,7 +875,7 @@ func TestAskSeatAndDecisionInquiryRunInsideSeatProjectWorktree(t *testing.T) {
 	}
 
 	var sawBillingGoInSeatAsk, sawOtherMarkerInSeatAsk bool
-	var sawCaseContextInSeatAsk bool
+	var sawCaseContextInSeatAsk, sawVerbatimDefaultAsk bool
 	var sawBillingGoInDecisionAsk bool
 	var sawBillingGoInOpenSeatAsk bool
 
@@ -849,9 +889,19 @@ func TestAskSeatAndDecisionInquiryRunInsideSeatProjectWorktree(t *testing.T) {
 				sawBillingGoInOpenSeatAsk = hasBilling == nil
 				return "open scratch ok", nil
 			}
-			if strings.Contains(req.Prompt, "[관리자 질문]") {
+			if req.Prompt == "안녕 테스트 메시지" {
+				sawVerbatimDefaultAsk = true
+				return "원문 수신 완료", nil
+			}
+			if strings.Contains(req.Prompt, "billing.go 어디를 수정하나요?") {
+				if strings.Contains(req.Prompt, "당신은 NERV") {
+					t.Errorf("unexpected NERV persona wrapper in decision inquiry prompt: %s", req.Prompt)
+				}
 				sawBillingGoInDecisionAsk = hasBilling == nil && os.IsNotExist(hasOther)
 				return "결정 질의 저장소 확인 완료", nil
+			}
+			if strings.Contains(req.Prompt, "당신은 NERV") {
+				t.Errorf("unexpected NERV persona wrapper in seat inquiry prompt: %s", req.Prompt)
 			}
 			sawBillingGoInSeatAsk = hasBilling == nil
 			sawOtherMarkerInSeatAsk = hasOther == nil
@@ -891,6 +941,12 @@ func TestAskSeatAndDecisionInquiryRunInsideSeatProjectWorktree(t *testing.T) {
 
 	if _, err := svc.OpenCaseWithExternalRef(ctx, "CASE-WS-1", "결제 타임아웃 점검", "github:acme/billing#12", zone.Secure, 30, 1.5); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := svc.AskSeatDirectly(ctx, zone.Secure, "billing-dev", "default", "안녕 테스트 메시지"); err != nil {
+		t.Fatalf("AskSeatDirectly verbatim default: %v", err)
+	}
+	if !sawVerbatimDefaultAsk {
+		t.Fatalf("expected fresh default session AskSeatDirectly to pass human prompt verbatim without NERV wrapper")
 	}
 	if _, err := svc.AskSeatDirectly(ctx, zone.Secure, "billing-dev", "case-CASE-WS-1", "현재 프로젝트 코드 경로 확인해줘"); err != nil {
 		t.Fatalf("AskSeatDirectly secure: %v", err)

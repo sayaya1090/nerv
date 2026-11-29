@@ -18,7 +18,7 @@
   "seats.s017": "이 보안 구역에서 해당 항목을 찾을 수 없습니다.",
   "seats.s018": "담당 에이전트 등록",
   "seats.s019": "담당 에이전트 ID (예: billing-api)",
-  "seats.s020": "역할 템플릿",
+  "seats.s020": "실행 경계",
   "seats.s021": "보안 구역",
   "seats.s022": "에이전트 런타임",
   "seats.s023": "모델 연결 프로필 (선택)",
@@ -45,5 +45,18 @@
   "seats.s044": "선택한 세션에 아직 주고받은 대화가 없습니다. 위 입력창에서 질문을 보내 세션을 시작하세요.",
   "seats.s045": "대화 세션 선택",
   "seats.s046": "+ 새 세션 열기",
-  "seats.s047": "새 세션 ID"
+  "seats.s047": "새 세션 ID",
+  "seats.route": "실행 구성",
+  "seats.instructions": "행동 지침",
+  "seats.requiredCaps": "필수 능력",
+  "seats.cap.vision_input": "이미지 입력 필수",
+  "seats.cap.external_publish": "외부 채널 게시",
+  "seats.cap.image_gen": "이미지 생성",
+  "seats.noRoute": "구성된 엔드포인트의 harnesses, models, 설치된 런타임과 보안 구역을 확인하세요.",
+  "seats.noHarnesses": "엔드포인트에 harnesses 항목이 비어 있습니다 (nerv.toml 설정 필요): ",
+  "seats.noVision": "이미지 입력을 실제로 전달할 수 있는 어댑터(codex, opencode)와 멀티모달 모델 조합이 필요합니다.",
+  "seats.noImage": "생성된 이미지를 산출물로 저장하는 어댑터와 이미지 생성 모델이 필요합니다.",
+  "seats.noPublish": "대상 채널에 게시할 수 있는 어댑터와 게시 권한이 선언된 개방 엔드포인트가 필요합니다.",
+  "seats.defaultModel": "기본 모델",
+  "seats.defaultRepo": "기본 저장소"
 }

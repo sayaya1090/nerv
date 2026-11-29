@@ -109,6 +109,7 @@ type Service struct {
 	scheduler           *Scheduler
 	runnerAllow         map[string]bool
 	releaseMu           sync.Mutex
+	proposalMu          sync.Mutex
 	inquiryMu           sync.Mutex
 	inflightInquiries   map[string]int
 	memSeatInquiries    map[string][]SeatInquiry
@@ -123,6 +124,9 @@ type Service struct {
 	evidenceMu          sync.Mutex
 	memEvidenceTokens   map[string]storedEvidenceToken
 	memWebhookNonces    map[string]webhookReplayEntry
+	harnessSessMu       sync.Mutex
+	harnessFileCache    map[string]cachedHarnessFileMeta
+	harnessListCache    map[string]cachedHarnessSessionList
 	persistedTier       string
 }
 
@@ -148,6 +152,8 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 		activeRuns:          make(map[string]activeRunEntry),
 		memEvidenceTokens:   make(map[string]storedEvidenceToken),
 		memWebhookNonces:    make(map[string]webhookReplayEntry),
+		harnessFileCache:    make(map[string]cachedHarnessFileMeta),
+		harnessListCache:    make(map[string]cachedHarnessSessionList),
 	}
 	if rp, ok := store.(interface{ Root() string }); ok {
 		svc.stateRoot = rp.Root()
@@ -541,6 +547,16 @@ func (s *Service) HasExecutionEngine() bool {
 	return s.cells != nil && s.runners != nil && s.artifacts != nil && len(s.delegates) > 0
 }
 
+// EndpointCapabilityView summarizes an endpoint profile's security zone, default model, and inferred modalities
+// without exposing internal auth_env names or private URLs to UI consumers.
+type EndpointCapabilityView struct {
+	Name             string    `json:"name"`
+	Zone             zone.Zone `json:"zone"`
+	FallbackModel    string    `json:"fallback_model,omitempty"`
+	SupportsVision   bool      `json:"supports_vision"`
+	SupportsImageGen bool      `json:"supports_image_gen"`
+}
+
 // ConfiguredEndpointNames returns sorted endpoint profile names visible to readerZone.
 func (s *Service) ConfiguredEndpointNames(readerZone zone.Zone) []string {
 	eps := s.endpointsSnapshot()
@@ -555,6 +571,53 @@ func (s *Service) ConfiguredEndpointNames(readerZone zone.Zone) []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// VisibleEndpointProfiles returns sorted capability summaries for endpoints visible to readerZone.
+func (s *Service) VisibleEndpointProfiles(readerZone zone.Zone) []EndpointCapabilityView {
+	eps := s.endpointsSnapshot()
+	out := make([]EndpointCapabilityView, 0, len(eps))
+	for _, ep := range eps {
+		if readerZone == zone.Open && ep.Zone != zone.Open {
+			continue
+		}
+		if strings.TrimSpace(ep.Name) == "" {
+			continue
+		}
+		vis := slices.Contains(ep.ModelModalities, string(archetype.ModalityMultimodal))
+		img := slices.Contains(ep.ModelModalities, string(archetype.ModalityImageGen))
+		out = append(out, EndpointCapabilityView{
+			Name:             ep.Name,
+			Zone:             ep.Zone,
+			FallbackModel:    ep.FallbackModel,
+			SupportsVision:   vis,
+			SupportsImageGen: img,
+		})
+	}
+	slices.SortFunc(out, func(a, b EndpointCapabilityView) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out
+}
+
+// ConfiguredRepoIDs returns sorted repository IDs configured in nerv.toml (strictly hidden from open readers).
+func (s *Service) ConfiguredRepoIDs(readerZone zone.Zone) []string {
+	if readerZone != zone.Secure {
+		return nil
+	}
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	if len(s.repos) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(s.repos))
+	for id := range s.repos {
+		if strings.TrimSpace(id) != "" {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 type caseOpenedPayload struct {
@@ -975,6 +1038,9 @@ func (s *Service) mutateEvidenceTokens(nowUnix int64, fn func(tokens map[string]
 
 func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string) error {
 	decItem := c.Decisions[decisionID]
+	if decItem.Resolved && decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil && decItem.SelectedOption == option {
+		return s.applyCaseProposalResolution(ctx, c, decItem, option)
+	}
 	prev := c.State
 	extendMinutes := 0
 	if decItem.Kind == caseflow.KindBudgetTripped && strings.HasPrefix(option, "extend_") && strings.HasSuffix(option, "m") {
@@ -1466,6 +1532,9 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 
 	// Build strictly zone-safe context lines and use RoleDossier.Recall() so tainted/cross-zone entries are excluded!
 	var contextLines []string
+	if seatExists && st.Zone == c.Zone && strings.TrimSpace(st.Instructions) != "" {
+		contextLines = append(contextLines, strings.TrimSpace(st.Instructions))
+	}
 	contextLines = append(contextLines, fmt.Sprintf("케이스 목표: %s (단계: %s)", c.Goal, c.State))
 	if !(c.Zone == zone.Open && dec.Kind == caseflow.KindDeclassify) {
 		contextLines = append(contextLines, fmt.Sprintf("안건 요약: %s", dec.Headline))
@@ -1519,15 +1588,12 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 			if cellErr == nil {
 				defer cleanupCell()
 				briefText := strings.Join(contextLines, "\n")
-				var prompt string
-				if repoLabel != "" {
-					prompt = fmt.Sprintf(
-						"당신은 NERV 담당 에이전트 '%s'입니다. 현재 작업 디렉터리(.)는 담당 프로젝트 저장소(%s)의 격리 워크트리 루트입니다. 아래 원장 사실 요약과 필요 시 프로젝트 코드/문서를 읽기 전용으로 확인하여 관리자의 질문에 간결하고 정확하게 답하세요(파일 수정 금지).\n\n[원장 사실 요약]\n%s\n\n[관리자 질문]\n%s",
-						st.SeatID, repoLabel, briefText, q,
-					)
-				} else {
+				if repoLabel == "" {
 					_ = os.WriteFile(filepath.Join(inqCellDir, "brief.txt"), []byte(briefText), 0o600)
-					prompt = "당신은 NERV 담당 에이전트 '" + st.SeatID + "'입니다. 아래 원장 사실 요약을 바탕으로 관리자의 질문에 간결히 답하세요.\n\n[원장 사실 요약]\n" + briefText + "\n\n[관리자 질문]\n" + q
+				}
+				prompt := q
+				if strings.TrimSpace(briefText) != "" {
+					prompt = briefText + "\n\n" + q
 				}
 				seatEP, epErr := s.resolveSeatEndpoint(st.Zone, st.EndpointProfile)
 				var out port.RunOutput

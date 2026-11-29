@@ -49,6 +49,9 @@ func (s *Server) reviewInbox(ctx context.Context) ([]caseflow.DecisionItem, erro
 			retries = append(retries, card)
 		}
 	}
+	if propRetries, pErr := s.svc.IncompleteCaseProposalRetries(ctx); pErr == nil {
+		retries = append(retries, propRetries...)
+	}
 	slices.SortFunc(retries, func(a, b caseflow.DecisionItem) int {
 		if a.CaseID != b.CaseID {
 			return strings.Compare(a.CaseID, b.CaseID)

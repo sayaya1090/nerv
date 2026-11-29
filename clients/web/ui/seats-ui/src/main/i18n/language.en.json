@@ -18,7 +18,7 @@
   "seats.s017": "This item is not available in this security zone.",
   "seats.s018": "Register assigned agent",
   "seats.s019": "Assigned agent ID (e.g. billing-api)",
-  "seats.s020": "Role template",
+  "seats.s020": "Execution boundary",
   "seats.s021": "Security zone",
   "seats.s022": "Agent runtime",
   "seats.s023": "Model endpoint profile (optional)",
@@ -45,5 +45,18 @@
   "seats.s044": "No messages in this session yet. Send a question above to start.",
   "seats.s045": "Select session",
   "seats.s046": "+ Open new session",
-  "seats.s047": "New session ID"
+  "seats.s047": "New session ID",
+  "seats.route": "Runtime configuration",
+  "seats.instructions": "Agent instructions",
+  "seats.requiredCaps": "Required capabilities",
+  "seats.cap.vision_input": "Vision input required",
+  "seats.cap.external_publish": "External publishing",
+  "seats.cap.image_gen": "Image generation",
+  "seats.noRoute": "Check configured endpoint harnesses, models, installed runtimes, and zone.",
+  "seats.noHarnesses": "Endpoint has no harnesses configured in nerv.toml: ",
+  "seats.noVision": "Requires an adapter that delivers image inputs (codex, opencode) paired with a multimodal model.",
+  "seats.noImage": "Requires an adapter that saves generated image artifacts paired with an image model.",
+  "seats.noPublish": "Requires an adapter that can publish externally on a publish-enabled open endpoint.",
+  "seats.defaultModel": "Default model",
+  "seats.defaultRepo": "Default repository"
 }

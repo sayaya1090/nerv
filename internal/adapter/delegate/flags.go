@@ -11,9 +11,44 @@ import (
 )
 
 var (
-	ErrForbiddenFlag    = errors.New("forbidden CLI flag blocked by NERV adapter guard")
-	ErrInvalidModelName = archetype.ErrInvalidModelName
+	ErrForbiddenFlag         = errors.New("forbidden CLI flag blocked by NERV adapter guard")
+	ErrInvalidModelName      = archetype.ErrInvalidModelName
+	ErrImageInputUnsupported = errors.New("selected CLI harness cannot attach local image inputs")
 )
+
+// SupportsImageInput reports whether the CLI harness has native local image file attachment flags.
+func SupportsImageInput(harness string) bool {
+	switch harness {
+	case "codex", "opencode":
+		return true
+	default:
+		return false
+	}
+}
+
+// AppendImageInputArgs appends verified local image attachment flags for harnesses that support vision file delivery.
+func AppendImageInputArgs(harness string, argv []string, imageFiles []string) ([]string, error) {
+	if len(imageFiles) == 0 {
+		return slices.Clone(argv), nil
+	}
+	out := slices.Clone(argv)
+	switch harness {
+	case "codex":
+		for _, img := range imageFiles {
+			out = append(out, "--image", img)
+		}
+	case "opencode":
+		for _, img := range imageFiles {
+			out = append(out, "--file", img)
+		}
+	default:
+		return nil, fmt.Errorf("%w: %q", ErrImageInputUnsupported, harness)
+	}
+	if err := AssertSafeArgs(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 
 // ValidateModelName checks model against the safe CLI model identifier grammar.
 func ValidateModelName(model string) error {

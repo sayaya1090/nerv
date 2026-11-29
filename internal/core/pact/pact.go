@@ -96,28 +96,30 @@ type DecisionNode struct {
 
 // Task is one node in a Pact DAG with uniform input/output field names across all tasks.
 type Task struct {
-	TaskID              string      `json:"task_id"`
-	TaskClass           TaskClass   `json:"task_class"`
-	Seat                string      `json:"seat"`
-	SessionID           string      `json:"session_id,omitempty"`
-	Zone                zone.Zone   `json:"zone"`
-	RepoID              string      `json:"repo_id,omitempty"`
-	Mode                TaskMode    `json:"mode"`
-	PlaybookID          string      `json:"playbook_id,omitempty"`
-	Delegate            string      `json:"delegate"`
-	VerifyQuorum        int         `json:"verify_quorum,omitempty"`
-	FanOut              int         `json:"fan_out,omitempty"`
-	WinnerMetric        string      `json:"winner_metric,omitempty"`
-	AllowProtectedPaths bool        `json:"allow_protected_paths,omitempty"`
-	DependsOn           []string    `json:"depends_on"`
-	HubInputs           []string    `json:"hub_inputs"`
-	LocalInputs         []string    `json:"local_inputs"`
-	NonGoals            []string    `json:"non_goals"`
-	LocalOutputs        []string    `json:"local_outputs"`
-	PublishArtifacts    []string    `json:"publish_artifacts"`
-	Handoff             HandoffSpec `json:"handoff"`
-	Budget              Budget      `json:"budget"`
-	VerifyCmds          []VerifyCmd `json:"verify_cmds"`
+	TaskID               string                 `json:"task_id"`
+	TaskClass            TaskClass              `json:"task_class"`
+	Seat                 string                 `json:"seat"`
+	SessionID            string                 `json:"session_id,omitempty"`
+	Zone                 zone.Zone              `json:"zone"`
+	RepoID               string                 `json:"repo_id,omitempty"`
+	Mode                 TaskMode               `json:"mode"`
+	PlaybookID           string                 `json:"playbook_id,omitempty"`
+	Delegate             string                 `json:"delegate"`
+	VerifyQuorum         int                    `json:"verify_quorum,omitempty"`
+	FanOut               int                    `json:"fan_out,omitempty"`
+	WinnerMetric         string                 `json:"winner_metric,omitempty"`
+	AllowProtectedPaths  bool                   `json:"allow_protected_paths,omitempty"`
+	DependsOn            []string               `json:"depends_on"`
+	HubInputs            []string               `json:"hub_inputs"`
+	LocalInputs          []string               `json:"local_inputs"`
+	ImageInputs          []string               `json:"image_inputs,omitempty"`
+	RequiredCapabilities []archetype.Capability `json:"required_capabilities,omitempty"`
+	NonGoals             []string               `json:"non_goals"`
+	LocalOutputs         []string               `json:"local_outputs"`
+	PublishArtifacts     []string               `json:"publish_artifacts"`
+	Handoff              HandoffSpec            `json:"handoff"`
+	Budget               Budget                 `json:"budget"`
+	VerifyCmds           []VerifyCmd            `json:"verify_cmds"`
 }
 
 // OutcomeForecast summarizes expected blast radius and reversibility prior to execution.
@@ -163,6 +165,7 @@ var (
 	ErrInvalidSlotRef           = errors.New("verify_cmds slot reference is invalid or out of bounds")
 	ErrInvalidTaskMode          = errors.New("task mode must be consult_extract_only or cell_execute")
 	ErrUndeclaredDecision       = errors.New("task depends_on references an undeclared decision node")
+	ErrSeatCapabilityMismatch   = errors.New("assigned seat does not satisfy task required capabilities")
 	ErrTaintedWriteTask         = errors.New("secure cell_execute task cannot consume tainted input without strict_extract clearance")
 	ErrArtifactNamespaceDenied  = errors.New("seat is not permitted to publish declared artifact namespace")
 	ErrInvalidVerifyQuorum      = errors.New("task verify_quorum must be 0, 1, or 2")
@@ -326,6 +329,34 @@ func Validate(
 		if seat.Zone != t.Zone {
 			return nil, fmt.Errorf("task %q zone %q does not match seat %q zone %q", t.TaskID, t.Zone, seat.SeatID, seat.Zone)
 		}
+		taskCaps, capErr := t.EffectiveRequiredCapabilities()
+		if capErr != nil {
+			return nil, fmt.Errorf("task %q: %w", t.TaskID, capErr)
+		}
+		if spec, ok := archetype.Lookup(seat.ArchetypeID); ok {
+			if !spec.Legacy {
+				if t.Zone == zone.Secure && t.Mode == ModeCellExecute && !slices.Contains(seat.ToolPresets, archetype.PresetCellWrite) {
+					return nil, fmt.Errorf("%w: task %q requires workspace write access unavailable to seat %q (%s)", ErrSeatCapabilityMismatch, t.TaskID, seat.SeatID, spec.ID)
+				}
+				seatCaps := seat.EffectiveRequiredCapabilities()
+				for _, rc := range taskCaps {
+					if !slices.Contains(seatCaps, rc) {
+						return nil, fmt.Errorf("%w: task %q requires capability %q not enabled on seat %q", ErrSeatCapabilityMismatch, t.TaskID, rc, seat.SeatID)
+					}
+				}
+			} else if len(t.RequiredCapabilities) > 0 || len(t.ImageInputs) > 0 {
+				seatCaps := seat.EffectiveRequiredCapabilities()
+				explicitCaps, _ := archetype.NormalizeCapabilities(t.RequiredCapabilities)
+				if len(t.ImageInputs) > 0 && !slices.Contains(explicitCaps, archetype.CapVisionInput) {
+					explicitCaps = append(explicitCaps, archetype.CapVisionInput)
+				}
+				for _, rc := range explicitCaps {
+					if !slices.Contains(seatCaps, rc) {
+						return nil, fmt.Errorf("%w: task %q requires capability %q not enabled on seat %q", ErrSeatCapabilityMismatch, t.TaskID, rc, seat.SeatID)
+					}
+				}
+			}
+		}
 		if sid := strings.TrimSpace(t.SessionID); sid != "" && !isValidTaskSessionID(sid) {
 			return nil, fmt.Errorf("task %q has invalid session_id %q", t.TaskID, t.SessionID)
 		}
@@ -390,7 +421,9 @@ func Validate(
 				return nil, fmt.Errorf("task %q runner %q: %w", t.TaskID, vc.RunnerID, err)
 			}
 		}
-		for _, locPath := range append(slices.Clone(t.LocalInputs), t.LocalOutputs...) {
+		allLocalPaths := append(slices.Clone(t.LocalInputs), t.ImageInputs...)
+		allLocalPaths = append(allLocalPaths, t.LocalOutputs...)
+		for _, locPath := range allLocalPaths {
 			cleanLoc := strings.TrimSpace(locPath)
 			if cleanLoc == "" || !isSafeRelCwd(cleanLoc) {
 				return nil, fmt.Errorf("%w: task %q local path %q", ErrUnsafeVerifyCwd, t.TaskID, locPath)
@@ -480,7 +513,7 @@ func Validate(
 			}
 		}
 		if !hasTaintedInput {
-			for _, loc := range t.LocalInputs {
+			for _, loc := range append(slices.Clone(t.LocalInputs), t.ImageInputs...) {
 				if taintedLocal[loc] {
 					hasTaintedInput = true
 					break
@@ -549,6 +582,33 @@ func ProjectForOpenTask(p Pact, taskID string) (ProjectedTaskSpec, error) {
 		}, nil
 	}
 	return ProjectedTaskSpec{}, fmt.Errorf("task %q not found in pact %q", taskID, p.PactID)
+}
+
+// EffectiveRequiredCapabilities computes the full set of runtime/model capabilities required by t.
+func (t Task) EffectiveRequiredCapabilities() ([]archetype.Capability, error) {
+	normExplicit, err := archetype.NormalizeCapabilities(t.RequiredCapabilities)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range normExplicit {
+		if !c.AllowedInZone(t.Zone) {
+			return nil, fmt.Errorf("%w: capability %q is forbidden in zone %s", archetype.ErrTemplateZoneIncompatible, c, t.Zone)
+		}
+	}
+	var merged []archetype.Capability
+	if t.Zone == zone.Secure {
+		merged = append(merged, archetype.CapRepoRead)
+		if t.Mode == ModeCellExecute {
+			merged = append(merged, archetype.CapCellWrite)
+		}
+	} else if t.Zone == zone.Open {
+		merged = append(merged, archetype.CapWebEgress)
+	}
+	if len(t.ImageInputs) > 0 {
+		merged = append(merged, archetype.CapVisionInput)
+	}
+	merged = append(merged, normExplicit...)
+	return archetype.NormalizeCapabilities(merged)
 }
 
 func hasRunner(t Task, runnerID string) bool {

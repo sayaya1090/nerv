@@ -42,6 +42,7 @@ public class Cases implements EntryPoint {
     private final Set<String> selectedIssueIds = new LinkedHashSet<>();
     private final Map<String, String> lastFindingsByCase = new HashMap<>();
     private final Map<String, String> activeTabByCase = new HashMap<>();
+    private JSONObject payloadForSessionTitles;
 
     public void onModuleLoad() { Host.register("cases", this::render); }
 
@@ -53,6 +54,7 @@ public class Cases implements EntryPoint {
             Live.mark("data-case-detail", id, "updated");
         }, "hill.moved", "gate.evaluated", "cell.completed", "case.closed", "case.opened");
         JSONObject payload = parse(source);
+        payloadForSessionTitles = payload;
         List<JSONObject> rows = new ArrayList<>();
         for (JSONValue value : values(payload, "cases")) {
             JSONObject row = value.isObject();
@@ -1564,6 +1566,7 @@ public class Cases implements EntryPoint {
     private static final class SessionPicker {
         final HTMLElement selectEl;
         final HTMLElement newInputEl;
+        Map<String, String> titles = new HashMap<>();
         boolean creatingNew = false;
 
         SessionPicker(HTMLElement selectEl, HTMLElement newInputEl) {
@@ -1596,7 +1599,9 @@ public class Cases implements EntryPoint {
             Icons.slot(selectEl, "leading-icon", Icons.CODE_BRANCH);
             for (String s : uniq) {
                 boolean selected = !creatingNew && s.equals(active);
-                appendSelectOption(selectEl, s, Labels.t("cases.s188", "세션: ") + s, selected);
+                String t = titles.get(s);
+                String headline = (!"default".equals(s) && t != null && !t.isEmpty()) ? (s + " - " + t) : s;
+                appendSelectOption(selectEl, s, headline, selected);
             }
             appendSelectOption(selectEl, "__new__", Labels.t("cases.s185", "+ 새 세션 열기"), creatingNew);
             setFieldValue(selectEl, creatingNew ? "__new__" : active);
@@ -1626,6 +1631,17 @@ public class Cases implements EntryPoint {
         newInput.setAttribute("hidden", "");
 
         SessionPicker picker = new SessionPicker(sel, newInput);
+        JSONObject metaAll = obj(payloadForSessionTitles, "seat_session_meta");
+        if (metaAll != null) {
+            for (String sidKey : metaAll.keySet()) {
+                for (JSONValue mv : values(metaAll, sidKey)) {
+                    JSONObject mo = mv.isObject();
+                    if (mo != null && !str(mo, "session_id").isEmpty() && !str(mo, "title").isEmpty()) {
+                        picker.titles.put(str(mo, "session_id"), str(mo, "title"));
+                    }
+                }
+            }
+        }
         picker.refreshOptions(existingSessions, initialSession);
 
         sel.addEventListener("change", evt -> {

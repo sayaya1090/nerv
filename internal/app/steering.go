@@ -714,11 +714,7 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 		return SteerCaseResult{}, errors.New("steering directive message is required")
 	}
 
-	rawSess := strings.TrimSpace(req.SessionID)
-	if rawSess == "" {
-		rawSess = defaultCaseSessionID(c.ID)
-	}
-	sessID, err := normalizeSeatSessionID(rawSess)
+	sessID, err := normalizeOptionalSessionID(req.SessionID)
 	if err != nil {
 		return SteerCaseResult{}, err
 	}
@@ -981,9 +977,14 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 			agentAck = "케이스 자동 진행을 일시 정지하고 관리자 조율(coordinating) 상태로 전환했습니다."
 		}
 	} else if hasSeat && directive != "" {
-		askPrompt := fmt.Sprintf("[케이스 %s (%s) 관리자 실시간 방향 교정 지시]\n지시 사항: %s\n위 지시를 다음 조사 및 구현에서 어떻게 반영할지 핵심만 간결히 답하세요.",
-			c.ID, c.Goal, directive)
-		if inq, aErr := s.AskSeatDirectly(ctx, zone.Secure, chosenSeat.SeatID, sessID, askPrompt); aErr == nil {
+		askSess := sessID
+		if askSess == "" {
+			askSess, _ = resolveEffectiveCaseRunSession("", c, chosenSeat.SeatID)
+			if askSess == "" {
+				askSess = defaultCaseSessionID(c.ID)
+			}
+		}
+		if inq, aErr := s.AskSeatDirectly(ctx, zone.Secure, chosenSeat.SeatID, askSess, directive); aErr == nil {
 			if inq.Source == "delegate_consult" {
 				agentAck = inq.Answer
 				ackSource = "delegate_consult"
@@ -1067,10 +1068,18 @@ func (s *Service) FormatCaseSteeringPromptForSession(caseID string, targetZone z
 		if d == "" {
 			continue
 		}
-		if cleanSeat != "" && e.SeatID != "" && e.SeatID != cleanSeat {
+		if cleanSeat == "" {
+			if e.SeatID != "" {
+				continue
+			}
+		} else if e.SeatID != "" && e.SeatID != cleanSeat {
 			continue
 		}
-		if cleanSess != "" && e.SessionID != "" && e.SessionID != "default" && e.SessionID != cleanSess {
+		if cleanSess == "" {
+			if e.SessionID != "" {
+				continue
+			}
+		} else if e.SessionID != "" && e.SessionID != cleanSess {
 			continue
 		}
 		switch {

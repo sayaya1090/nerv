@@ -103,13 +103,29 @@ async function run() {
     await manager.locator('.submit-declass-btn').first().click();
     await manager.getByText('반출 승인을 요청했습니다', {exact: false}).first().waitFor();
 
-    // Seats provisioning (with opencode harness) + Dream consolidation from Web UI:
+    // Seats provisioning (with capability template, opencode harness, custom instructions, & scanline z-index behind #rail):
     await manager.locator(`#railNav .dest[href="${base}/seats"]`).click();
+    const zCheck = await manager.evaluate(() => {
+      const railZ = Number(getComputedStyle(document.querySelector('#rail')).zIndex || 0);
+      const scanZ = Number(getComputedStyle(document.querySelector('#workspace'), '::before').zIndex || 0);
+      return {railZ, scanZ};
+    });
+    assert.ok(zCheck.railZ > zCheck.scanZ, `expected #rail z-index (${zCheck.railZ}) > workspace scanline z-index (${zCheck.scanZ})`);
     await manager.locator('details.new-seat-panel summary').click();
     await manager.locator('#new-seat-id input').fill('billing-api');
-    await manager.locator('#new-seat-delegate').click().then(() => manager.locator('#new-seat-delegate md-select-option[value="opencode"]').click());
+    assert.equal(await manager.locator('#new-seat-archetype md-select-option').count(), 3, 'expected 3 execution boundaries');
+    await manager.locator('#new-seat-capabilities md-filter-chip[data-capability="image_gen"]').click();
+    assert.equal(await manager.locator('#new-seat-route md-select-option').count(), 0);
+    assert.ok(await manager.locator('#submit-new-seat').evaluate(e => e.hasAttribute('disabled')));
+    await manager.locator('#new-seat-capabilities md-filter-chip[data-capability="image_gen"]').click();
+    await manager.locator('#new-seat-capabilities md-filter-chip[data-capability="vision_input"]').click();
+    assert.equal(await manager.locator('#new-seat-route md-select-option').count(), 2, 'only codex and opencode on vision model should remain');
+    await manager.locator('#new-seat-route').click().then(() => manager.locator('#new-seat-route md-select-option').filter({hasText: 'opencode / gpt-5-codex / corp-gateway / secure'}).first().click());
+    await manager.locator('#new-seat-instructions textarea').fill('검증 근거를 함께 기록');
     await manager.locator('#submit-new-seat').click();
     await manager.getByText('담당 에이전트를 등록했습니다', {exact: false}).first().waitFor();
+    await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '검증 근거를 함께 기록'}).first().waitFor();
+    await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '이미지 입력 필수'}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
     await manager.getByText('에이전트 지식을 정리했습니다', {exact: false}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"] .ask-seat-shortcut-btn').click();

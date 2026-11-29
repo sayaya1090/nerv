@@ -963,8 +963,9 @@
       doneNotice: res => t("shell.done.waive_requested", "마일스톤 면제를 요청했습니다 ({id}).", {id: res?.decision_id || milestoneId})
     });
   }
-  function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv) {
+  function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv) {
     const ns = String(namespacesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
+    const reqCaps = String(requiredCapabilitiesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
     return postManagerAction("/api/seats", {
       seat_id: String(seatId || "").trim(),
       archetype_id: String(archetypeId || "").trim(),
@@ -972,21 +973,43 @@
       delegate: String(delegate || "").trim(),
       endpoint_profile: String(endpointProfile || "").trim(),
       model: String(model || "").trim(),
+      repo_id: String(repoId || "").trim(),
+      required_capabilities: reqCaps,
+      instructions: String(instructions || "").trim(),
       allowed_namespaces: ns
     }, {
       doneNotice: res => t("shell.done.seat_provisioned", "담당 에이전트를 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
     });
   }
-  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason) {
+  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions) {
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", {
       zone: String(seatZone || "").trim(),
       new_delegate: String(newDelegate || "").trim(),
       new_endpoint: String(newEndpoint || "").trim(),
+      new_instructions: instructions,
       new_model: String(newModel || "").trim(),
       reason: String(reason || "").trim()
     }, {
       doneNotice: t("shell.done.seat_switched", "담당 에이전트 연결 구성을 변경했습니다 ({id}).", {id: seatId})
     });
+  }
+  async function loadSeatSessionTranscript(seatId, sessionId, onDone) {
+    if (!manager || zone !== "secure") {
+      if (typeof onDone === "function") onDone("{}");
+      return;
+    }
+    const sid = String(seatId || "").trim(), sess = String(sessionId || "").trim();
+    if (!sid || !sess) {
+      if (typeof onDone === "function") onDone("{}");
+      return;
+    }
+    const current = epoch;
+    try {
+      const rep = await request("/api/seats/" + encodeURIComponent(sid) + "/sessions/" + encodeURIComponent(sess));
+      if (current === epoch && typeof onDone === "function") onDone(JSON.stringify(rep || {}));
+    } catch {
+      if (current === epoch && typeof onDone === "function") onDone("{}");
+    }
   }
   function dreamSeat(seatId, seatZone) {
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/dream", {
@@ -1218,7 +1241,7 @@
     createCase, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     planRelease, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
-    provisionSeat, switchSeat, dreamSeat,
+    provisionSeat, switchSeat, loadSeatSessionTranscript, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, closeIssue, askSeat,

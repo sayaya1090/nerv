@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -71,6 +73,40 @@ type consultOnlyDelegate struct {
 // blocking Execute and Verify fail-closed (used by `cmd/nerv-web` for pre-decision inquiries).
 func NewConsultOnlyDelegate(inner port.DelegateAdapter) port.DelegateAdapter {
 	return &consultOnlyDelegate{inner: inner}
+}
+
+func (c *consultOnlyDelegate) TemplateCapabilities() []archetype.Capability {
+	runtime, ok := c.inner.(port.TemplateRuntime)
+	if !ok {
+		return nil
+	}
+	return slices.Clone(runtime.TemplateCapabilities())
+}
+
+func (c *consultOnlyDelegate) SurfaceCanExecuteWrite() bool { return false }
+
+func (d *CLIDelegate) SurfaceCanExecuteWrite() bool { return true }
+
+func (d *CLIDelegate) TemplateCapabilities() []archetype.Capability {
+	if _, err := exec.LookPath(d.binaryName()); err != nil {
+		return nil
+	}
+	switch d.cfg.Harness {
+	case "codex", "opencode":
+		return []archetype.Capability{
+			archetype.CapRepoRead,
+			archetype.CapCellWrite,
+			archetype.CapWebEgress,
+			archetype.CapVisionInput,
+		}
+	case "agy", "magi", "claude":
+		return []archetype.Capability{
+			archetype.CapRepoRead,
+			archetype.CapCellWrite,
+			archetype.CapWebEgress,
+		}
+	}
+	return nil
 }
 
 func (c *consultOnlyDelegate) Name() string        { return c.inner.Name() }
@@ -199,6 +235,47 @@ func (d *CLIDelegate) Probe(ctx context.Context) (port.ProbeResult, error) {
 	return res, nil
 }
 
+func resolveWorkdirImageInputs(workdir string, imagePaths []string) ([]string, error) {
+	if len(imagePaths) == 0 {
+		return nil, nil
+	}
+	if strings.TrimSpace(workdir) == "" {
+		return nil, errors.New("workdir is required when attaching image_paths")
+	}
+	baseReal := evalOrAbs(workdir)
+	resolved := make([]string, 0, len(imagePaths))
+	for _, raw := range imagePaths {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			continue
+		}
+		var cand string
+		if filepath.IsAbs(p) {
+			cand = filepath.Clean(p)
+		} else {
+			cleanRel := filepath.Clean(filepath.FromSlash(p))
+			if cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) {
+				return nil, fmt.Errorf("image path %q escapes workdir", raw)
+			}
+			cand = filepath.Join(baseReal, cleanRel)
+		}
+		realCand, err := filepath.EvalSymlinks(cand)
+		if err != nil {
+			return nil, fmt.Errorf("resolve image input %q: %w", raw, err)
+		}
+		info, stErr := os.Stat(realCand)
+		if stErr != nil || info.IsDir() {
+			return nil, fmt.Errorf("image input %q is not a regular file", raw)
+		}
+		rel, relErr := filepath.Rel(baseReal, realCand)
+		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, fmt.Errorf("image input %q resolves outside workdir %q", raw, baseReal)
+		}
+		resolved = append(resolved, realCand)
+	}
+	return resolved, nil
+}
+
 // Consult runs a strictly read-only turn and verifies via SHA-256 tree hashing (including .git)
 // that zero bytes changed in Workdir.
 func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
@@ -206,6 +283,16 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 	argv, err := BuildConsultArgsWithModel(d.cfg.Harness, req.Workdir, req.JSONSchema, model)
 	if err != nil {
 		return port.RunOutput{}, err
+	}
+	if len(req.ImagePaths) > 0 {
+		imgs, imgErr := resolveWorkdirImageInputs(req.Workdir, req.ImagePaths)
+		if imgErr != nil {
+			return port.RunOutput{}, imgErr
+		}
+		argv, err = AppendImageInputArgs(d.cfg.Harness, argv, imgs)
+		if err != nil {
+			return port.RunOutput{}, err
+		}
 	}
 	beforeHash, err := hashDirectoryIncludingGit(req.Workdir)
 	if err != nil {
@@ -231,6 +318,22 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	argv, err := BuildExecuteArgsWithModel(d.cfg.Harness, req.CellPath, req.MaxCostUSD, req.Task.Budget.MaxMinutes, model)
 	if err != nil {
 		return port.RunOutput{}, err
+	}
+	var allImages []string
+	for _, img := range append(slices.Clone(req.Task.ImageInputs), req.ImagePaths...) {
+		if c := strings.TrimSpace(img); c != "" && !slices.Contains(allImages, c) {
+			allImages = append(allImages, c)
+		}
+	}
+	if len(allImages) > 0 {
+		imgs, imgErr := resolveWorkdirImageInputs(req.CellPath, allImages)
+		if imgErr != nil {
+			return port.RunOutput{}, imgErr
+		}
+		argv, err = AppendImageInputArgs(d.cfg.Harness, argv, imgs)
+		if err != nil {
+			return port.RunOutput{}, err
+		}
 	}
 	var stdinPayload []byte
 	if req.Zone == zone.Open {

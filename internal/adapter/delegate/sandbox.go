@@ -178,6 +178,10 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 //   - On Linux, `egress.sock` is bind-mounted into `bwrap --unshare-net` so secure-zone processes have
 //     ZERO host network access while still reaching their authorized EndpointProfile!
 func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error) {
+	return startEndpointEgressProxy(ep, nil)
+}
+
+func startEndpointEgressProxy(ep zone.EndpointProfile, testRT http.RoundTripper) (EgressProxyHandle, error) {
 	if strings.TrimSpace(ep.BaseURL) == "" {
 		return EgressProxyHandle{Close: func() {}}, nil
 	}
@@ -229,13 +233,15 @@ func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error
 		}
 	}
 	capabilityPrefix := "/_nerv_pxy/" + proxyToken
-	applyUpstreamAuth := func(req *http.Request) {
+	stripProxyAuthHeaders := func(req *http.Request) {
 		req.Header["X-Forwarded-For"] = nil
 		req.Header.Del("X-Nerv-Proxy-Token")
 		req.Header.Del("Proxy-Authorization")
 		stripTokenHeaderIfMatches(req.Header, "Authorization", "Bearer "+proxyToken)
 		stripTokenHeaderIfMatches(req.Header, "X-Api-Key", proxyToken)
 		stripTokenHeaderIfMatches(req.Header, "X-Goog-Api-Key", proxyToken)
+	}
+	injectPrimaryUpstreamAuth := func(req *http.Request) {
 		if upstreamAuth != "" {
 			req.Header.Set("Authorization", "Bearer "+upstreamAuth)
 			if strings.Contains(targetHostLower, "anthropic") {
@@ -247,6 +253,12 @@ func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error
 		} else if ep.Zone == zone.Secure {
 			injectCoordinatorHostOAuth(req, ep, targetHostLower)
 		}
+	}
+	isPrimaryOrigin := func(scheme, host, port string) bool {
+		cleanHost := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+		return strings.EqualFold(strings.TrimSpace(scheme), target.Scheme) &&
+			cleanHost != "" && cleanHost == targetHostLower &&
+			strings.TrimSpace(port) == primaryPort
 	}
 	rp.Director = func(req *http.Request) {
 		if trimmed, ok := strings.CutPrefix(req.URL.Path, capabilityPrefix); ok {
@@ -263,7 +275,8 @@ func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error
 		}
 		origDirector(req)
 		req.Host = target.Host
-		applyUpstreamAuth(req)
+		stripProxyAuthHeaders(req)
+		injectPrimaryUpstreamAuth(req)
 	}
 
 	safeForwardDial := func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -290,7 +303,10 @@ func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error
 		}
 		return d.DialContext(ctx, network, addr)
 	}
-	fwdTransport := &http.Transport{DialContext: safeForwardDial}
+	var fwdTransport http.RoundTripper = &http.Transport{DialContext: safeForwardDial}
+	if testRT != nil {
+		fwdTransport = testRT
+	}
 
 	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !verifyProxyToken(r, proxyToken, capabilityPrefix) {
@@ -340,9 +356,17 @@ func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error
 				http.Error(w, err.Error(), http.StatusForbidden)
 				return
 			}
+			primaryMatch := isPrimaryOrigin(r.URL.Scheme, r.URL.Hostname(), absPort)
+			if !primaryMatch && !strings.EqualFold(r.URL.Scheme, "https") {
+				http.Error(w, "secure proxy blocked non-HTTPS scheme on secondary destination", http.StatusForbidden)
+				return
+			}
 			outReq := r.Clone(r.Context())
 			outReq.RequestURI = ""
-			applyUpstreamAuth(outReq)
+			stripProxyAuthHeaders(outReq)
+			if primaryMatch {
+				injectPrimaryUpstreamAuth(outReq)
+			}
 			resp, rtErr := fwdTransport.RoundTrip(outReq)
 			if rtErr != nil {
 				http.Error(w, rtErr.Error(), http.StatusBadGateway)
@@ -453,15 +477,19 @@ func isLoopbackOrPrivateHostLiteral(hostLower string) bool {
 }
 
 // injectCoordinatorHostOAuth reads host CLI OAuth access tokens strictly inside the Coordinator process
-// (NEVER exposing refresh tokens or auth files inside sandboxHome) when `ep.AuthEnv` is unset on a secure endpoint.
+// (NEVER exposing refresh tokens or auth files inside sandboxHome) ONLY when the operator explicitly opts in
+// via `ep.AuthMode` ("codex_oauth" or "gemini_oauth") on a secure endpoint with empty `ep.AuthEnv`.
 func injectCoordinatorHostOAuth(req *http.Request, ep zone.EndpointProfile, targetHostLower string) {
+	mode := strings.ToLower(strings.TrimSpace(ep.AuthMode))
+	if mode == "" || mode == zone.AuthModeNone {
+		return
+	}
 	hostHome, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(hostHome) == "" {
 		return
 	}
-	lowerName := strings.ToLower(ep.Name)
-	lowerURL := strings.ToLower(ep.BaseURL)
-	if strings.Contains(lowerName, "codex") || strings.Contains(lowerURL, "codex") || isLoopbackHost(ep.BaseURL) {
+	switch mode {
+	case zone.AuthModeCodexOAuth:
 		if raw, rErr := os.ReadFile(filepath.Join(hostHome, ".codex", "auth.json")); rErr == nil {
 			var doc struct {
 				OpenAIKey string `json:"OPENAI_API_KEY"`
@@ -480,12 +508,13 @@ func injectCoordinatorHostOAuth(req *http.Request, ep zone.EndpointProfile, targ
 					if acc := strings.TrimSpace(doc.Tokens.AccountID); acc != "" {
 						req.Header.Set("ChatGPT-Account-Id", acc)
 					}
-					return
 				}
 			}
 		}
-	}
-	if strings.Contains(targetHostLower, "googleapis.com") {
+	case zone.AuthModeGeminiOAuth:
+		if targetHostLower != "googleapis.com" && !strings.HasSuffix(targetHostLower, ".googleapis.com") {
+			return
+		}
 		if raw, rErr := os.ReadFile(filepath.Join(hostHome, ".gemini", "oauth_creds.json")); rErr == nil {
 			var doc struct {
 				AccessToken string `json:"access_token"`

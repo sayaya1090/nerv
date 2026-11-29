@@ -2012,8 +2012,35 @@ body {
   background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--nerv-orange) 42%, transparent) 35%, color-mix(in srgb, var(--nerv-amber) 70%, transparent) 50%, color-mix(in srgb, var(--nerv-orange) 42%, transparent) 65%, transparent 100%);
   box-shadow: 0 0 14px color-mix(in srgb, var(--nerv-orange) 35%, transparent);
   pointer-events: none;
-  z-index: 5;
+  z-index: 2;
   animation: nerv-hud-scanline 8.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.seat-capability-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 2px;
+}
+.seat-capability-chips .cap-chips-label {
+  font-size: var(--md-sys-typescale-label-medium-size, 0.75rem);
+  color: var(--md-sys-color-on-surface-variant);
+  margin-right: 4px;
+}
+.seat-capability-hint {
+  margin: 4px 0 8px;
+  padding: 10px 14px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-surface-container);
+  border-left: 3px solid var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-body-small-size, 0.8125rem);
+  line-height: 1.5;
+}
+.seat-capability-hint[data-tone="warn"] {
+  border-left-color: var(--md-sys-color-error);
+  color: var(--md-sys-color-error);
 }
 
 /* 헤드라인: 굵은 명조 + 단말기식 라벨 */
@@ -2028,7 +2055,7 @@ h1, md-outlined-card h2, .empty h2 { font-family: var(--nerv-font-display); font
 .wordmark { font-family: var(--nerv-font-display); font-weight: 900; font-style: normal; letter-spacing: 0.08em; color: var(--nerv-orange); }
 
 /* 상단 띠와 해저드 줄무늬 */
-.mast { position: relative; background: var(--nerv-black); border-bottom: 1px solid var(--nerv-orange); }
+.mast { position: relative; z-index: 5; background: var(--nerv-black); border-bottom: 1px solid var(--nerv-orange); }
 .mast::after { content: ""; position: absolute; left: 0; right: 0; bottom: -8px; height: 6px; background: var(--nerv-hazard); background-size: 28.28px 28.28px; animation: nerv-hazard-scroll 2.8s linear infinite; }
 .mast span, .brand span { color: var(--nerv-amber); text-transform: uppercase; letter-spacing: 0.18em; font-family: var(--nerv-font-mono); }
 

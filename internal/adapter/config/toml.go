@@ -136,9 +136,41 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 				cfg.Scheduler.Enabled = true
 				continue
 			}
-			if name, ok := strings.CutPrefix(sec, "endpoints."); ok && strings.TrimSpace(name) != "" {
+			if epRest, ok := strings.CutPrefix(sec, "endpoints."); ok && strings.TrimSpace(epRest) != "" {
+				if idx := strings.Index(epRest, ".models."); idx > 0 {
+					epName := strings.TrimSpace(epRest[:idx])
+					rawModelKey := strings.TrimSpace(epRest[idx+len(".models."):])
+					modelName := rawModelKey
+					if len(rawModelKey) >= 2 && ((rawModelKey[0] == '"' && rawModelKey[len(rawModelKey)-1] == '"') || (rawModelKey[0] == '\'' && rawModelKey[len(rawModelKey)-1] == '\'')) {
+						uq, uErr := unquoteString(rawModelKey)
+						if uErr != nil {
+							return nil, fmt.Errorf("%s:%d: %w", path, lineNo, uErr)
+						}
+						modelName = strings.TrimSpace(uq)
+					}
+					if epName == "" || modelName == "" {
+						return nil, fmt.Errorf("%s:%d: invalid endpoint model section [%s]", path, lineNo, sec)
+					}
+					currentKind = "endpoint_model"
+					currentSection = epName
+					currentSubKey = modelName
+					ep := cfg.Endpoints[epName]
+					ep.Name = epName
+					found := false
+					for _, m := range ep.Models {
+						if m.Name == modelName {
+							found = true
+							break
+						}
+					}
+					if !found {
+						ep.Models = append(ep.Models, zone.EndpointModel{Name: modelName})
+					}
+					cfg.Endpoints[epName] = ep
+					continue
+				}
 				currentKind = "endpoint"
-				currentSection = strings.TrimSpace(name)
+				currentSection = strings.TrimSpace(epRest)
 				ep := cfg.Endpoints[currentSection]
 				ep.Name = currentSection
 				cfg.Endpoints[currentSection] = ep
@@ -340,6 +372,48 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 			cfg.Integrations[currentSection] = ip
 			continue
 		}
+		if currentKind == "endpoint_model" {
+			ep := cfg.Endpoints[currentSection]
+			mIdx := -1
+			for i := range ep.Models {
+				if ep.Models[i].Name == currentSubKey {
+					mIdx = i
+					break
+				}
+			}
+			if mIdx < 0 {
+				ep.Models = append(ep.Models, zone.EndpointModel{Name: currentSubKey})
+				mIdx = len(ep.Models) - 1
+			}
+			switch key {
+			case "modalities", "model_modalities":
+				list, err := parseStringOrArray(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				for _, m := range list {
+					if m != "text" && m != "multimodal" && m != "image_gen" {
+						return nil, fmt.Errorf("%s:%d: unknown model modality %q", path, lineNo, m)
+					}
+				}
+				ep.Models[mIdx].Modalities = list
+			case "capabilities":
+				list, err := parseStringOrArray(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				for _, capName := range list {
+					if !isValidEndpointCapability(capName) {
+						return nil, fmt.Errorf("%s:%d: unknown capability %q", path, lineNo, capName)
+					}
+				}
+				ep.Models[mIdx].Capabilities = list
+			default:
+				return nil, fmt.Errorf("%s:%d: unsupported key %q in [endpoints.%s.models.%q]", path, lineNo, key, currentSection, currentSubKey)
+			}
+			cfg.Endpoints[currentSection] = ep
+			continue
+		}
 		if currentKind == "vault" {
 			vp := cfg.Vaults[currentSection]
 			s, err := unquoteString(val)
@@ -439,6 +513,58 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 			}
 			ep.AuthEnv = s
+		case "auth_mode":
+			s, err := unquoteString(val)
+			if err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+			}
+			mode := strings.ToLower(strings.TrimSpace(s))
+			switch mode {
+			case "", zone.AuthModeNone, zone.AuthModeCodexOAuth, zone.AuthModeGeminiOAuth:
+				ep.AuthMode = mode
+			default:
+				return nil, fmt.Errorf("%s:%d: unsupported auth_mode %q in [endpoints.%s] (expected \"none\", \"codex_oauth\", or \"gemini_oauth\")", path, lineNo, s, currentSection)
+			}
+		case "harnesses", "model_modalities", "capabilities", "models":
+			list, err := parseStringOrArray(val)
+			if err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+			}
+			switch key {
+			case "harnesses":
+				ep.Harnesses = list
+			case "model_modalities":
+				for _, m := range list {
+					if m != "text" && m != "multimodal" && m != "image_gen" {
+						return nil, fmt.Errorf("%s:%d: unknown model modality %q", path, lineNo, m)
+					}
+				}
+				ep.ModelModalities = list
+			case "capabilities":
+				for _, capName := range list {
+					if !isValidEndpointCapability(capName) {
+						return nil, fmt.Errorf("%s:%d: unknown capability %q", path, lineNo, capName)
+					}
+				}
+				ep.Capabilities = list
+			case "models":
+				for _, mName := range list {
+					clean := strings.TrimSpace(mName)
+					if clean == "" {
+						continue
+					}
+					exists := false
+					for _, existing := range ep.Models {
+						if existing.Name == clean {
+							exists = true
+							break
+						}
+					}
+					if !exists {
+						ep.Models = append(ep.Models, zone.EndpointModel{Name: clean})
+					}
+				}
+			}
 		case "fallback_model":
 			s, err := unquoteString(val)
 			if err != nil {
@@ -797,6 +923,15 @@ func IsPrivateOrInternalURL(rawURL string) bool {
 	return strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".corp") || strings.HasSuffix(host, ".lan")
 }
 
+func isValidEndpointCapability(capName string) bool {
+	switch strings.TrimSpace(capName) {
+	case "repo_read", "cell_write", "vision_input", "web_egress", "external_publish", "image_gen":
+		return true
+	default:
+		return false
+	}
+}
+
 func quoteStringSliceTOML(items []string) string {
 	quoted := make([]string, 0, len(items))
 	for _, it := range items {
@@ -844,6 +979,18 @@ func FormatTOML(c *Config) string {
 		if strings.TrimSpace(ep.AuthEnv) != "" {
 			fmt.Fprintf(&b, "auth_env = %s\n", strconv.Quote(strings.TrimSpace(ep.AuthEnv)))
 		}
+		if len(ep.Harnesses) > 0 {
+			fmt.Fprintf(&b, "harnesses = %s\n", quoteStringSliceTOML(ep.Harnesses))
+		}
+		if len(ep.ModelModalities) > 0 {
+			fmt.Fprintf(&b, "model_modalities = %s\n", quoteStringSliceTOML(ep.ModelModalities))
+		}
+		if len(ep.Capabilities) > 0 {
+			fmt.Fprintf(&b, "capabilities = %s\n", quoteStringSliceTOML(ep.Capabilities))
+		}
+		if strings.TrimSpace(ep.AuthMode) != "" {
+			fmt.Fprintf(&b, "auth_mode = %s\n", strconv.Quote(ep.AuthMode))
+		}
 		if strings.TrimSpace(ep.FallbackModel) != "" {
 			fmt.Fprintf(&b, "fallback_model = %s\n", strconv.Quote(strings.TrimSpace(ep.FallbackModel)))
 		}
@@ -851,6 +998,19 @@ func FormatTOML(c *Config) string {
 			fmt.Fprintf(&b, "allowed_domains = %s\n", quoteStringSliceTOML(ep.AllowedDomains))
 		}
 		fmt.Fprintf(&b, "approved_for_secure = %t\n\n", ep.ApprovedForSecure)
+		for _, m := range ep.Models {
+			if strings.TrimSpace(m.Name) == "" {
+				continue
+			}
+			fmt.Fprintf(&b, "[endpoints.%s.models.%s]\n", ep.Name, strconv.Quote(strings.TrimSpace(m.Name)))
+			if len(m.Modalities) > 0 {
+				fmt.Fprintf(&b, "modalities = %s\n", quoteStringSliceTOML(m.Modalities))
+			}
+			if len(m.Capabilities) > 0 {
+				fmt.Fprintf(&b, "capabilities = %s\n", quoteStringSliceTOML(m.Capabilities))
+			}
+			b.WriteString("\n")
+		}
 	}
 	repoNames := make([]string, 0, len(c.Repos))
 	for k := range c.Repos {

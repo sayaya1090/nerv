@@ -414,6 +414,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/open/hub", s.handleOpenHub)
 	s.mux.HandleFunc("POST /api/declassify", s.handleRequestDeclassify)
 	s.mux.HandleFunc("GET /api/seats", s.handleSeats)
+	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions/{sessionID}", s.handleSeatSessionTranscript)
 	s.mux.HandleFunc("POST /api/seats", s.handleProvisionSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/ask", s.handleAskSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/switch", s.handleSwitchSeat)
@@ -652,6 +653,10 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.svc.ResolveDecisionVerified(r.Context(), req.CaseID, req.DecisionID, req.Option, req.EvidenceToken, "web"); err != nil {
+		if errors.Is(err, app.ErrIssueAlreadyAssigned) {
+			writeJSONError(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -779,8 +784,22 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		cCopy := *c
 		cCopy.Decisions = make(map[string]caseflow.DecisionItem, len(c.Decisions))
 		for decID, decision := range c.Decisions {
-			if z == zone.Open && (decision.Kind == caseflow.KindDeclassify || decision.Zone == zone.Secure) {
-				continue
+			if z == zone.Open {
+				if decision.Kind == caseflow.KindDeclassify || decision.Zone == zone.Secure {
+					continue
+				}
+				if len(decision.Options) > 0 {
+					filteredOpts := make([]caseflow.DecisionOption, 0, len(decision.Options))
+					for _, opt := range decision.Options {
+						if targetID, isMerge := strings.CutPrefix(opt.OptionID, "merge_case:"); isMerge {
+							if !openCaseIDs[strings.TrimSpace(targetID)] {
+								continue
+							}
+						}
+						filteredOpts = append(filteredOpts, opt)
+					}
+					decision.Options = filteredOpts
+				}
 			}
 			cCopy.Decisions[decID] = decision
 		}
@@ -1090,6 +1109,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			ExternalLinks: delivery.ResolveExternalLinks(iss.ExternalRef, iss.ExternalURL, iss.ExternalPRRefs, iss.ExternalPRURLs, origins),
 		})
 	}
+	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seatsMapForSessions, nil, activeRunsAll, allSteeringNotes, allRecentOutputs)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":                z,
 		"deployment_tier":     s.svc.DeploymentTier(),
@@ -1099,7 +1119,8 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		"issues":              issList,
 		"squad_matrix":        matrix,
 		"seats":               seatList,
-		"seat_sessions":       s.svc.BuildSeatSessionsMap(r.Context(), z, seatsMapForSessions, nil, activeRunsAll, allSteeringNotes, allRecentOutputs),
+		"seat_sessions":       seatSessions,
+		"seat_session_meta":   seatSessionMeta,
 		"vaults":              vaultNames,
 		"connectors":          zoneConns,
 	})
@@ -1256,14 +1277,47 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 	if inquiries == nil {
 		inquiries = make(map[string][]app.SeatInquiry)
 	}
+	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, inquiries, nil, nil, nil)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"zone":            z,
-		"deployment_tier": s.svc.DeploymentTier(),
-		"endpoints":       s.svc.ConfiguredEndpointNames(z),
-		"seats":           seats,
-		"seat_sessions":   s.svc.BuildSeatSessionsMap(r.Context(), z, seats, inquiries, nil, nil, nil),
-		"dossiers":        dossiers,
-		"inquiries":       inquiries,
+		"zone":              z,
+		"deployment_tier":   s.svc.DeploymentTier(),
+		"templates":         archetype.All(),
+		"template_routes":   s.svc.TemplateRoutes(z),
+		"endpoints":         s.svc.ConfiguredEndpointNames(z),
+		"endpoint_profiles": s.svc.VisibleEndpointProfiles(z),
+		"repos":             s.svc.ConfiguredRepoIDs(z),
+		"seats":             seats,
+		"seat_sessions":     seatSessions,
+		"seat_session_meta": seatSessionMeta,
+		"dossiers":          dossiers,
+		"inquiries":         inquiries,
+	})
+}
+
+func (s *Server) handleSeatSessionTranscript(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "seat session transcript requires secure manager privilege")
+		return
+	}
+	seatID := strings.TrimSpace(r.PathValue("seatID"))
+	sessionID := strings.TrimSpace(r.PathValue("sessionID"))
+	if seatID == "" || sessionID == "" {
+		writeJSONError(w, http.StatusBadRequest, "seatID and sessionID are required")
+		return
+	}
+	turns, err := s.svc.LoadSeatSessionTranscript(r.Context(), zone.Secure, seatID, sessionID)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "not provisioned") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"seat_id":    seatID,
+		"session_id": sessionID,
+		"turns":      turns,
 	})
 }
 
@@ -2812,14 +2866,16 @@ func (s *Server) handleRequestMilestoneWaive(w http.ResponseWriter, r *http.Requ
 
 func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		SeatID            string       `json:"seat_id"`
-		ArchetypeID       archetype.ID `json:"archetype_id"`
-		Zone              zone.Zone    `json:"zone,omitempty"`
-		EndpointProfile   string       `json:"endpoint_profile,omitempty"`
-		Delegate          string       `json:"delegate,omitempty"`
-		Model             string       `json:"model,omitempty"`
-		RepoID            string       `json:"repo_id,omitempty"`
-		AllowedNamespaces []string     `json:"allowed_namespaces"`
+		SeatID               string                 `json:"seat_id"`
+		ArchetypeID          archetype.ID           `json:"archetype_id"`
+		Zone                 zone.Zone              `json:"zone,omitempty"`
+		EndpointProfile      string                 `json:"endpoint_profile,omitempty"`
+		Delegate             string                 `json:"delegate,omitempty"`
+		Model                string                 `json:"model,omitempty"`
+		RepoID               string                 `json:"repo_id,omitempty"`
+		RequiredCapabilities []archetype.Capability `json:"required_capabilities,omitempty"`
+		Instructions         string                 `json:"instructions,omitempty"`
+		AllowedNamespaces    []string               `json:"allowed_namespaces"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -2833,6 +2889,14 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 	if req.Zone != "" {
 		seatZone = req.Zone
 	}
+	if !spec.Legacy {
+		route, err := s.svc.SelectTemplateRouteWithCapabilities(spec.ID, seatZone, req.EndpointProfile, req.Delegate, req.Model, req.RequiredCapabilities)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		req.Delegate, req.EndpointProfile, req.Model = route.Delegate, route.Endpoint, route.Model
+	}
 	delName := strings.TrimSpace(req.Delegate)
 	if delName == "" {
 		delName = "codex"
@@ -2843,15 +2907,17 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seat := archetype.Seat{
-		SeatID:            strings.TrimSpace(req.SeatID),
-		ArchetypeID:       spec.ID,
-		Zone:              seatZone,
-		EndpointProfile:   ep.Name,
-		Delegate:          delName,
-		Model:             req.Model,
-		RepoID:            strings.TrimSpace(req.RepoID),
-		ToolPresets:       spec.DefaultToolPresets,
-		AllowedNamespaces: req.AllowedNamespaces,
+		SeatID:               strings.TrimSpace(req.SeatID),
+		ArchetypeID:          spec.ID,
+		Zone:                 seatZone,
+		EndpointProfile:      ep.Name,
+		Delegate:             delName,
+		Model:                req.Model,
+		RepoID:               strings.TrimSpace(req.RepoID),
+		RequiredCapabilities: req.RequiredCapabilities,
+		Instructions:         req.Instructions,
+		ToolPresets:          spec.DefaultPresetsForZone(seatZone),
+		AllowedNamespaces:    req.AllowedNamespaces,
 	}
 	if err := s.svc.ProvisionSeat(r.Context(), seat, ep); err != nil {
 		status := http.StatusBadRequest
@@ -2875,11 +2941,14 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Zone        zone.Zone `json:"zone,omitempty"`
-		NewDelegate string    `json:"new_delegate,omitempty"`
-		NewEndpoint string    `json:"new_endpoint,omitempty"`
-		NewModel    string    `json:"new_model,omitempty"`
-		Reason      string    `json:"reason,omitempty"`
+		Zone                    zone.Zone               `json:"zone,omitempty"`
+		NewArchetypeID          archetype.ID            `json:"new_archetype_id,omitempty"`
+		NewRequiredCapabilities *[]archetype.Capability `json:"new_required_capabilities,omitempty"`
+		NewDelegate             string                  `json:"new_delegate,omitempty"`
+		NewEndpoint             string                  `json:"new_endpoint,omitempty"`
+		NewModel                string                  `json:"new_model,omitempty"`
+		NewInstructions         *string                 `json:"new_instructions,omitempty"`
+		Reason                  string                  `json:"reason,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -2902,10 +2971,13 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		reason = "operator switch via web console"
 	}
 	if err := s.svc.SwitchSeatRouting(r.Context(), seatID, seatZone, app.SeatRoutingUpdate{
-		NewDelegate: strings.TrimSpace(req.NewDelegate),
-		NewEndpoint: resolvedEP,
-		NewModel:    req.NewModel,
-		Reason:      reason,
+		NewArchetypeID:          req.NewArchetypeID,
+		NewRequiredCapabilities: req.NewRequiredCapabilities,
+		NewDelegate:             strings.TrimSpace(req.NewDelegate),
+		NewEndpoint:             resolvedEP,
+		NewModel:                req.NewModel,
+		NewInstructions:         req.NewInstructions,
+		Reason:                  reason,
 	}); err != nil {
 		status := http.StatusBadRequest
 		if strings.Contains(err.Error(), "not found") {
@@ -3143,6 +3215,25 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		ep.Name = name
+		if existing != nil {
+			if prev, ok := existing.Endpoints[name]; ok {
+				if strings.TrimSpace(ep.AuthMode) == "" {
+					ep.AuthMode = prev.AuthMode
+				}
+				if len(ep.Harnesses) == 0 {
+					ep.Harnesses = slices.Clone(prev.Harnesses)
+				}
+				if len(ep.ModelModalities) == 0 {
+					ep.ModelModalities = slices.Clone(prev.ModelModalities)
+				}
+				if len(ep.Capabilities) == 0 {
+					ep.Capabilities = slices.Clone(prev.Capabilities)
+				}
+				if len(ep.Models) == 0 {
+					ep.Models = slices.Clone(prev.Models)
+				}
+			}
+		}
 		nextCfg.Endpoints[name] = ep
 	}
 	for _, ip := range req.Integrations {
@@ -3304,10 +3395,11 @@ func enforceWebSettingsSecurityPolicy(existing, next *config.Config, allowLoopba
 		}
 		if strings.TrimSpace(prev.BaseURL) != strings.TrimSpace(ep.BaseURL) ||
 			strings.TrimSpace(prev.AuthEnv) != strings.TrimSpace(ep.AuthEnv) ||
+			strings.TrimSpace(prev.AuthMode) != strings.TrimSpace(ep.AuthMode) ||
 			prev.Zone != ep.Zone ||
 			prev.ApprovedForSecure != ep.ApprovedForSecure ||
 			!slices.Equal(prev.AllowedDomains, ep.AllowedDomains) {
-			return errors.New("modifying endpoint base_url, auth_env, zone, approved_for_secure, or allowed_domains via web API is forbidden")
+			return errors.New("modifying endpoint base_url, auth_env, auth_mode, zone, approved_for_secure, or allowed_domains via web API is forbidden")
 		}
 	}
 

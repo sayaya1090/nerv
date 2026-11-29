@@ -50,8 +50,7 @@ type InvestigateResult struct {
 //  3. Records reproduction evidence when EvidenceRef is supplied and updates Case spend
 //     (auto-transitioning to AtRisk at 50% without evidence, or BlockedOnDecision at 100%).
 func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (InvestigateResult, error) {
-	sessID, err := normalizeOptionalSessionID(req.SessionID)
-	if err != nil {
+	if _, err := normalizeOptionalSessionID(req.SessionID); err != nil {
 		return InvestigateResult{}, err
 	}
 	c, err := s.LoadCase(ctx, req.CaseID)
@@ -68,6 +67,10 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	seat, ok := seats[req.SeatID]
 	if !ok {
 		return InvestigateResult{}, fmt.Errorf("seat %q is not provisioned", req.SeatID)
+	}
+	sessID, err := resolveEffectiveCaseRunSession(req.SessionID, c, seat.SeatID)
+	if err != nil {
+		return InvestigateResult{}, err
 	}
 	if err := s.checkZoneAllowedByTier(seat.Zone); err != nil {
 		return InvestigateResult{}, err
@@ -124,12 +127,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		}
 	}
 
-	prompt := fmt.Sprintf("Uphill Investigation for Case %s (%s)\nQuestion: %s", c.ID, c.Goal, req.Question)
-	if sessID != "" {
-		prompt = fmt.Sprintf("Uphill Investigation for Case %s (%s) [Session: %s]\nQuestion: %s", c.ID, c.Goal, sessID, req.Question)
-	}
-	if strings.TrimSpace(seat.RepoID) != "" {
-		prompt += fmt.Sprintf("\nWorkspace Root (.): isolated git worktree of repository %q (read-only exploration; do not modify files).", seat.RepoID)
+	prompt := strings.TrimSpace(req.Question)
+	if inst := strings.TrimSpace(seat.Instructions); inst != "" {
+		prompt = inst + "\n\n" + prompt
 	}
 	if steerPrompt := s.FormatCaseSteeringPromptForSession(c.ID, seat.Zone, seat.SeatID, sessID); steerPrompt != "" {
 		prompt += "\n\n" + steerPrompt

@@ -44,7 +44,7 @@
 
 | 내부 식별자 | 한국어 표시명 | 영어 표시명 | 사용 기준 및 런타임 역할 |
 |---|---|---|---|
-| `Archetype` | **역할 템플릿** | **Role template** | 9종 표준 직무 템플릿(`backend-dev`, `frontend-dev`, `architect`, `sre-ops`, `qa-release`, `product-designer`, `market-researcher`, `growth-marketer`, `security-auditor`) |
+| `Archetype` | **작업 템플릿** | **Task template** | 작업에 필요한 능력, 구역, 모델 입출력을 선언합니다. 엔드포인트 설정과 설치된 어댑터가 함께 충족하는 조합만 등록 후보가 됩니다. |
 | `Seat` | **담당 에이전트** | **Assigned agent** | 역할 템플릿으로부터 생성되어 특정 서비스나 도메인을 전담하며 에이전트 지식을 축적하는 인스턴스 |
 | `Delegate` | **에이전트 런타임** | **Agent runtime** | 실제 CLI 실행기(`magi`, `agy`, `claude`, `codex`, `opencode`) |
 | `EndpointProfile` | **모델 연결 프로필** | **Model endpoint profile** | `nerv.toml`에 정의된 모델 API 엔드포인트와 보안 구역 허용 정책 |
@@ -312,23 +312,19 @@ LLM이 작성한 `Pact` 초안에 `sh -c "..."`나 임의 실행 파일 경로�
 
 ---
 
-## 5. 9대 표준 직군 프리셋과 ‘리플렉션 + 드림’ 숙성 모델
+## 5. 실행 경계 템플릿과 ‘리플렉션 + 드림’ 숙성 모델
 
-### 5.1 표준 직군 프리셋(`Archetype`), 도구 권한(`tool_presets`), 산출물 게시 권한
+### 5.1 실행 경계 3모드와 필수 능력 조합
 
-`Archetype`(직군 틀)과 `Seat`(배치된 담당 석)는 `1:N` 관계입니다. 각 직군은 허용된 도구 프리셋(`tool_presets`: `repo-readonly`, `cell-write`, `web-research`, `browser-readonly` — 뒤의 2종은 `open` 구역 전용이며 `secure` 구역에서는 원천 차단)과 공유 산출물 네임스페이스 게시 권한이 고정되어 역할 침범을 막습니다.
+좌석을 만들 때 운영자는 먼저 OS 샌드박스와 네트워크 격리 경계를 뜻하는 **3가지 실행 경계** 중 하나를 고르고, 이어서 그 좌석이 수행할 작업에 꼭 필요한 추가 능력(`required_capabilities`)을 선택합니다. NERV는 두 조건을 모두 만족하는 엔드포인트, 하네스, 모델 조합만 후보로 제시합니다.
 
-| 직군 ID (`Archetype`) | 기본 `Zone` | 기본 `tool_presets` | 게시 허용 허브 네임스페이스 | 기본 산출물 및 내장 검증 규칙 (`Playbook`) |
-|---|---|---|---|---|
-| `backend-dev` | `secure` | `repo-readonly`, `cell-write` | `services/<담당서비스>/**` | 서비스 코드 패치, `go-test`/`gradle-test`/`cargo-test`, 벤치마크 비교 |
-| `frontend-dev` | `secure` | `repo-readonly`, `cell-write` | `ui/<담당모듈>/**` | UI 구현, 접근성/레이아웃 검증, `gradle-test`(`gwt-test` Playwright) |
-| `architect` | `secure` | `repo-readonly`, `cell-write` | `contracts/**`, `specs/**` | OpenAPI / Protobuf 계약, `buf-breaking` / `oasdiff-breaking` 검증 |
-| `sre-ops` | `secure` | `repo-readonly`, `cell-write` | `ops/**`, `perf/**` | 장애 근본 원인 트레이스, 재현 스크립트, SLO 지표 변화 검증 |
-| `qa-release` | `secure` | `repo-readonly`, `cell-write` | `qa/**`, `releases/**` | 릴리즈 테스트 일정 검증, 스테이징 E2E 증적, 배포 준비도 성적표 발행 |
-| `product-designer` | `secure` | `repo-readonly`, `cell-write` | `design/**`, `specs/**` | 화면 흐름/컴포넌트 상태 명세, 카피 글자 수/반응형 제약 정의 |
-| `market-researcher` | `open` | `web-research`, `browser-readonly` | `market/**` | 경쟁사/시장 조사 정형 JSON, `nerv-check-json-schema` + `nerv-check-citations` |
-| `growth-marketer` | `open` | `web-research`, `browser-readonly` | `marketing/**` | 포지셔닝/랜딩 카피/실험 가설, `nerv-check-json-schema` + `nerv-check-citations` |
-| `security-auditor` | `secure` | `repo-readonly` | `security/**` | 권한/의존성/반출 위험 감사 리포트, 재현/차단 증적 확인 |
+| 실행 경계 | 기본 필수 능력 | 추가 선택 가능 능력 | 구역 |
+|---|---|---|---|
+| `code-readwrite` | `repo_read`, `cell_write` (내부 저장소 조사 및 격리 작업공간 수정) | `vision_input`, `image_gen` | `secure` |
+| `code-readonly` | `repo_read` (내부 저장소 읽기 및 독립 검증 전용, 파일 쓰기 차단) | `vision_input` | `secure` |
+| `external-research` | `web_egress` (외부 허용 도메인 탐색, 분석, 대외 소통 초안 작성) | `vision_input`, `external_publish`, `image_gen` | `open` |
+
+엔드포인트가 선언한 모델별 모달리티/능력(`[endpoints.<name>.models."<id>"]`), 설치된 CLI 어댑터의 실제 전달 능력(`codex --image`, `opencode --file` 등), 보안 구역을 함께 대조합니다. 상담 전용 웹 콘솔(`nerv-web`)에서도 실행용 CLI가 설치되어 있으면 `code-readwrite` 좌석 등록 자체는 허용하되, 웹 프로세스의 직접 쓰기 실행(`Execute`/`Verify`) 차단은 그대로 유지합니다. 좌석 등록, 하네스/모델 전환, Pact 태스크 배정 모두 동일한 필수 능력 조건을 검사하며, 과거 직군 ID는 저장된 원장을 재생할 때 계속 해석합니다. [운영 설정](OPERATIONS.md)
 
 ### 5.2 리플렉션(단기)과 드림(장기 공고화)의 구체적 예산/강등 규칙
 

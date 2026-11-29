@@ -120,14 +120,45 @@ type DeclassifyApproval struct {
 // ProvisionSeat validates N:1 Archetype bounds, EndpointProfile Zone safety, repo/model bindings, and ToolPresets,
 // appends seat.provisioned to the target Zone's global ledger, and initializes an empty RoleDossier.
 func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zone.EndpointProfile) error {
+	seat.Instructions = strings.TrimSpace(seat.Instructions)
 	if err := s.checkZoneAllowedByTier(seat.Zone); err != nil {
 		return err
 	}
 	if err := s.checkZoneAllowedByTier(ep.Zone); err != nil {
 		return err
 	}
+	if seat.Zone == zone.Open && seat.Instructions != "" && s.declass != nil {
+		if scan := s.declass.Scan(seat.Instructions); !scan.Passed {
+			return fmt.Errorf("%w: open-zone seat instructions blocked by declassification scanner (%s)",
+				zone.ErrZoneWriteDownDenied, strings.Join(scan.Findings, "; "))
+		}
+	}
+	normCaps, capErr := archetype.NormalizeCapabilities(seat.RequiredCapabilities)
+	if capErr != nil {
+		return capErr
+	}
+	seat.RequiredCapabilities = normCaps
+	if spec, ok := archetype.Lookup(seat.ArchetypeID); ok && !spec.Legacy {
+		if seat.ToolPresets == nil {
+			seat.ToolPresets = spec.DefaultPresetsForZone(seat.Zone)
+		}
+		if seat.Model == "" {
+			if defModel, hasModel := ep.ResolveModel(""); hasModel {
+				seat.Model = defModel.Name
+			}
+		}
+	}
 	if err := archetype.ValidateSeat(seat, ep); err != nil {
 		return err
+	}
+	if spec, ok := archetype.Lookup(seat.ArchetypeID); ok && !spec.Legacy {
+		if _, err := matchRequiredCapabilities(seat.EffectiveRequiredCapabilities(), s.delegates[seat.Delegate]); err != nil {
+			return err
+		}
+	} else if len(seat.RequiredCapabilities) > 0 && s.delegates != nil && s.delegates[seat.Delegate] != nil {
+		if _, err := matchRequiredCapabilities(seat.RequiredCapabilities, s.delegates[seat.Delegate]); err != nil {
+			return err
+		}
 	}
 	if err := s.validateSeatRepoID(seat.RepoID); err != nil {
 		return err
@@ -647,6 +678,9 @@ func (s *Service) SubmitCasePact(ctx context.Context, caseID string, p pact.Pact
 	if _, err := pact.Validate(p, s.runnerAllow, seats, tainted); err != nil {
 		return "", "", err
 	}
+	if err := s.validatePactTaskRuntimes(p, seats); err != nil {
+		return "", "", err
+	}
 	id := strings.TrimSpace(decisionID)
 	if id == "" {
 		id = "dec_ratify_" + p.PactID
@@ -757,6 +791,9 @@ func (s *Service) recordRatifiedPact(ctx context.Context, p pact.Pact, approvedB
 		return "", err
 	}
 	if _, err := pact.Validate(p, s.runnerAllow, seats, tainted); err != nil {
+		return "", err
+	}
+	if err := s.validatePactTaskRuntimes(p, seats); err != nil {
 		return "", err
 	}
 	digest, err := pact.ComputeSHA256(p)
@@ -988,6 +1025,9 @@ func (s *Service) validateAndPreparePactExecution(ctx context.Context, p pact.Pa
 	}
 	order, err := pact.Validate(p, s.runnerAllow, seats, taintedMap)
 	if err != nil {
+		return nil, "", err
+	}
+	if err := s.validatePactTaskRuntimes(p, seats); err != nil {
 		return nil, "", err
 	}
 
@@ -1232,17 +1272,15 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 		}
 	}
 
-	effectiveSessionID := strings.TrimSpace(task.SessionID)
-	if effectiveSessionID == "" {
-		effectiveSessionID = strings.TrimSpace(opts.DefaultSessionID)
+	rawSessionID := strings.TrimSpace(task.SessionID)
+	if rawSessionID == "" {
+		rawSessionID = strings.TrimSpace(opts.DefaultSessionID)
 	}
-	if effectiveSessionID != "" {
-		normSess, sErr := normalizeOptionalSessionID(effectiveSessionID)
-		if sErr != nil {
-			return waveTaskOutcome{}, sErr
-		}
-		effectiveSessionID = normSess
+	effectiveSessionID, sErr := resolveEffectiveCaseRunSession(rawSessionID, c, seat.SeatID)
+	if sErr != nil {
+		return waveTaskOutcome{}, sErr
 	}
+	task.SessionID = effectiveSessionID
 
 	// Load Seat's RoleDossier recall prompt (bounded <= 4,096 tokens within seat.Zone).
 	var recallPrompt string
@@ -1266,6 +1304,13 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			recallPrompt = steerPrompt + "\n\n" + recallPrompt
 		} else {
 			recallPrompt = steerPrompt
+		}
+	}
+	if inst := strings.TrimSpace(seat.Instructions); inst != "" {
+		if recallPrompt != "" {
+			recallPrompt = inst + "\n\n" + recallPrompt
+		} else {
+			recallPrompt = inst
 		}
 	}
 
@@ -1328,7 +1373,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 		}
 
 		stateMu.Lock()
-		for _, locIn := range task.LocalInputs {
+		for _, locIn := range append(slices.Clone(task.LocalInputs), task.ImageInputs...) {
 			if untaintedOutputs[locIn] == "" && len(localProvenance[locIn]) > 0 {
 				for _, upURI := range localProvenance[locIn] {
 					if taintedMap[upURI] {
@@ -1428,6 +1473,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 				Workdir:    workCell.Path,
 				Zone:       task.Zone,
 				Prompt:     prompt,
+				ImagePaths: slices.Clone(task.ImageInputs),
 				JSONSchema: consultSchema,
 				Endpoint:   seatEP,
 				Model:      seat.Model,
@@ -1463,6 +1509,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 				CellPath:      workCell.Path,
 				Zone:          task.Zone,
 				Task:          task,
+				ImagePaths:    slices.Clone(task.ImageInputs),
 				ProjectedSpec: proj,
 				RecallContext: recallPrompt,
 				Endpoint:      seatEP,

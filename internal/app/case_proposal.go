@@ -13,6 +13,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 // ProposeCaseForIssues creates a Triage-state Case Proposal (`KindCasePropose`) in the Manager Decision Inbox
@@ -25,204 +26,216 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 	}
 	slices.Sort(cleanIDs)
 
-	allIssues, err := s.ListIssues(ctx, zone.Secure)
-	if err != nil {
-		return nil, nil, err
-	}
-	selected := make([]delivery.Issue, 0, len(cleanIDs))
-	hasSecureIssue := false
-	for _, id := range cleanIDs {
-		iss, exists := allIssues[id]
-		if !exists {
-			return nil, nil, fmt.Errorf("%w: %q", ErrIssueNotFound, id)
-		}
-		if iss.Status == delivery.IssueReleased || iss.Status == delivery.IssueWontFix {
-			return nil, nil, fmt.Errorf("%w: %s (status=%s)", ErrIssueAlreadyFinalized, iss.IssueID, iss.Status)
-		}
-		if strings.TrimSpace(iss.ActiveCaseID) != "" {
-			return nil, nil, fmt.Errorf("issue %s is already linked to case %s", iss.IssueID, iss.ActiveCaseID)
-		}
-		if iss.Zone == zone.Secure {
-			hasSecureIssue = true
-		}
-		selected = append(selected, iss)
-	}
+	s.proposalMu.Lock()
+	defer s.proposalMu.Unlock()
 
-	caseIDs, err := s.store.ListCases(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	existingCaseIDs := make(map[string]bool, len(caseIDs))
-	var activeMergeCandidates []*caseflow.Case
-	for _, cid := range caseIDs {
-		existingCaseIDs[strings.ToUpper(cid)] = true
-		c, lErr := s.LoadCase(ctx, cid)
-		if lErr != nil || c == nil {
-			continue
+	for attempt := 0; attempt < 8; attempt++ {
+		allIssues, err := s.ListIssues(ctx, zone.Secure)
+		if err != nil {
+			return nil, nil, err
 		}
-		// Idempotent return if an unresolved proposal already covers the exact same issue set.
-		for _, dec := range c.Decisions {
-			if !dec.Resolved && dec.Kind == caseflow.KindCasePropose && dec.CaseProposal != nil {
-				prevIDs := slices.Clone(dec.CaseProposal.IssueIDs)
-				slices.Sort(prevIDs)
-				if slices.Equal(prevIDs, cleanIDs) {
-					decCopy := dec
-					return c, &decCopy, nil
+		selected := make([]delivery.Issue, 0, len(cleanIDs))
+		hasSecureIssue := false
+		for _, id := range cleanIDs {
+			iss, exists := allIssues[id]
+			if !exists {
+				return nil, nil, fmt.Errorf("%w: %q", ErrIssueNotFound, id)
+			}
+			if iss.Status == delivery.IssueReleased || iss.Status == delivery.IssueWontFix {
+				return nil, nil, fmt.Errorf("%w: %s (status=%s)", ErrIssueAlreadyFinalized, iss.IssueID, iss.Status)
+			}
+			if strings.TrimSpace(iss.ActiveCaseID) != "" {
+				return nil, nil, fmt.Errorf("%w: %s is already linked to case %s", ErrIssueAlreadyAssigned, iss.IssueID, iss.ActiveCaseID)
+			}
+			if iss.Zone == zone.Secure {
+				hasSecureIssue = true
+			}
+			selected = append(selected, iss)
+		}
+
+		seats, _ := s.ListSeats(ctx, zone.Secure)
+		targetZone, suggestedSeat := chooseProposalZoneAndSeat(selected, hasSecureIssue, seats, s.checkZoneAllowedByTier(zone.Open) == nil)
+		if err := s.checkZoneAllowedByTier(targetZone); err != nil {
+			return nil, nil, err
+		}
+
+		caseIDs, err := s.store.ListCases(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		existingCaseIDs := make(map[string]bool, len(caseIDs))
+		var activeMergeCandidates []*caseflow.Case
+		for _, cid := range caseIDs {
+			existingCaseIDs[strings.ToUpper(cid)] = true
+			c, lErr := s.LoadCase(ctx, cid)
+			if lErr != nil || c == nil {
+				continue
+			}
+			// Idempotent return if an unresolved proposal already covers the exact same issue set.
+			for _, dec := range c.Decisions {
+				if !dec.Resolved && dec.Kind == caseflow.KindCasePropose && dec.CaseProposal != nil {
+					prevIDs := slices.Clone(dec.CaseProposal.IssueIDs)
+					slices.Sort(prevIDs)
+					if slices.Equal(prevIDs, cleanIDs) {
+						decCopy := dec
+						return c, &decCopy, nil
+					}
+				}
+			}
+			// P1-3: Only offer merge candidates whose Zone is visible to `targetZone` (never leaking secure Case IDs onto open cards!)
+			// AND into which all selected issues can flow directly.
+			if !c.Aborted && c.State != caseflow.Closed && c.State != caseflow.Verified && c.State != caseflow.Triage &&
+				zone.CanFlowDirect(c.Zone, targetZone) {
+				canMergeAll := true
+				for _, iss := range selected {
+					if !zone.CanFlowDirect(iss.Zone, c.Zone) {
+						canMergeAll = false
+						break
+					}
+				}
+				if canMergeAll {
+					activeMergeCandidates = append(activeMergeCandidates, c)
 				}
 			}
 		}
-		if !c.Aborted && c.State != caseflow.Closed && c.State != caseflow.Verified && c.State != caseflow.Triage {
-			canMergeAll := true
-			for _, iss := range selected {
-				if !zone.CanFlowDirect(iss.Zone, c.Zone) {
-					canMergeAll = false
-					break
-				}
-			}
-			if canMergeAll {
-				activeMergeCandidates = append(activeMergeCandidates, c)
-			}
-		}
-	}
 
-	seats, _ := s.ListSeats(ctx, zone.Secure)
-	targetZone, suggestedSeat := chooseProposalZoneAndSeat(selected, hasSecureIssue, seats, s.checkZoneAllowedByTier(zone.Open) == nil)
-	if err := s.checkZoneAllowedByTier(targetZone); err != nil {
-		return nil, nil, err
-	}
-
-	caseID := deriveProposedCaseID(selected, existingCaseIDs)
-	primary := selected[0]
-	var goal string
-	var headline string
-	if len(selected) == 1 {
-		goal = strings.TrimSpace(primary.Title)
-		headline = fmt.Sprintf("케이스 제안: %s (%s)", primary.Title, primary.IssueID)
-	} else {
-		goal = fmt.Sprintf("%s 외 %d건 통합 대응", strings.TrimSpace(primary.Title), len(selected)-1)
-		headline = fmt.Sprintf("케이스 제안: %s 외 %d건 (%s)", primary.Title, len(selected)-1, strings.Join(cleanIDs, ", "))
-	}
-
-	maxMinutes, maxCostUSD := defaultAppetiteForSeverity(selected)
-	c, err := caseflow.New(caseID, goal, targetZone, maxMinutes, maxCostUSD)
-	if err != nil {
-		return nil, nil, err
-	}
-	c.ExternalRef = strings.TrimSpace(primary.ExternalRef)
-	c.ExternalURL = strings.TrimSpace(primary.ExternalURL)
-	if suggestedSeat != "" {
-		c.AssignedSeat = suggestedSeat
-		c.AssignedSession = defaultCaseSessionID(caseID)
-	}
-	var mergedPRs []string
-	var mergedPRURLs map[string]string
-	for _, iss := range selected {
-		mergedPRs = mergeUniqueStrings(mergedPRs, iss.ExternalPRRefs)
-		mergedPRURLs = mergePRURLMap(mergedPRURLs, mergedPRs, iss.ExternalPRURLs)
-	}
-	c.ExternalPRRefs = mergedPRs
-	c.ExternalPRURLs = mergedPRURLs
-
-	var evidence []string
-	for _, iss := range selected {
-		refSuffix := ""
-		if strings.TrimSpace(iss.ExternalRef) != "" {
-			refSuffix = " [" + strings.TrimSpace(iss.ExternalRef) + "]"
-		}
-		evidence = append(evidence, fmt.Sprintf("유입 이슈 %s (%s/%s): %s%s", iss.IssueID, iss.Severity, iss.Kind, iss.Title, refSuffix))
-	}
-	evidence = append(evidence, fmt.Sprintf("제안 케이스: %s (보안 구역: %s, 시간 한도 %d분, 비용 한도 $%.2f)", caseID, targetZone, maxMinutes, maxCostUSD))
-	if suggestedSeat != "" {
-		if st, ok := seats[suggestedSeat]; ok {
-			evidence = append(evidence, fmt.Sprintf("추천 담당 에이전트: %s (%s / %s)", st.SeatID, st.ArchetypeID, st.Delegate))
+		caseID := deriveProposedCaseID(selected, existingCaseIDs)
+		primary := selected[0]
+		var goal string
+		var headline string
+		if len(selected) == 1 {
+			goal = strings.TrimSpace(primary.Title)
+			headline = fmt.Sprintf("케이스 제안: %s (%s)", primary.Title, primary.IssueID)
 		} else {
-			evidence = append(evidence, fmt.Sprintf("추천 담당 에이전트: %s", suggestedSeat))
+			goal = fmt.Sprintf("%s 외 %d건 통합 대응", strings.TrimSpace(primary.Title), len(selected)-1)
+			headline = fmt.Sprintf("케이스 제안: %s 외 %d건 (%s)", primary.Title, len(selected)-1, strings.Join(cleanIDs, ", "))
 		}
-	}
 
-	admitOutcome := fmt.Sprintf("%s 케이스를 개설하고 연결 이슈 %d건 조사를 시작합니다", caseID, len(selected))
-	if suggestedSeat != "" {
-		admitOutcome = fmt.Sprintf("%s 케이스를 개설해 %s 에이전트(세션 %s)에게 자동 배속하고 연결 이슈 %d건 조사를 시작합니다",
-			caseID, suggestedSeat, defaultCaseSessionID(caseID), len(selected))
-	}
-	options := []caseflow.DecisionOption{
-		{
-			OptionID:        "admit_case",
-			Label:           "(권장) 제안된 케이스 생성 확인",
-			ExpectedOutcome: admitOutcome,
-			Risk:            "실제 코드 변경 전 별도 실행 계획 승인 단계를 거칩니다",
-		},
-	}
-	slices.SortFunc(activeMergeCandidates, func(a, b *caseflow.Case) int {
-		return strings.Compare(a.ID, b.ID)
-	})
-	if len(activeMergeCandidates) > 2 {
-		activeMergeCandidates = activeMergeCandidates[:2]
-	}
-	for _, ac := range activeMergeCandidates {
-		options = append(options, caseflow.DecisionOption{
-			OptionID:        "merge_case:" + ac.ID,
-			Label:           fmt.Sprintf("기존 케이스(%s)에 연결", ac.ID),
-			ExpectedOutcome: fmt.Sprintf("새 케이스를 만들지 않고 %s 케이스에 이슈를 묶습니다", ac.ID),
-			Risk:            "기존 케이스의 조사 및 실행 범위가 넓어질 수 있습니다",
+		maxMinutes, maxCostUSD := defaultAppetiteForSeverity(selected)
+		c, err := caseflow.New(caseID, goal, targetZone, maxMinutes, maxCostUSD)
+		if err != nil {
+			return nil, nil, err
+		}
+		c.ExternalRef = strings.TrimSpace(primary.ExternalRef)
+		c.ExternalURL = strings.TrimSpace(primary.ExternalURL)
+		if suggestedSeat != "" {
+			c.AssignedSeat = suggestedSeat
+			c.AssignedSession = defaultCaseSessionID(caseID)
+		}
+		var mergedPRs []string
+		var mergedPRURLs map[string]string
+		for _, iss := range selected {
+			mergedPRs = mergeUniqueStrings(mergedPRs, iss.ExternalPRRefs)
+			mergedPRURLs = mergePRURLMap(mergedPRURLs, mergedPRs, iss.ExternalPRURLs)
+		}
+		c.ExternalPRRefs = mergedPRs
+		c.ExternalPRURLs = mergedPRURLs
+
+		var evidence []string
+		for _, iss := range selected {
+			refSuffix := ""
+			if strings.TrimSpace(iss.ExternalRef) != "" {
+				refSuffix = " [" + strings.TrimSpace(iss.ExternalRef) + "]"
+			}
+			evidence = append(evidence, fmt.Sprintf("유입 이슈 %s (%s/%s): %s%s", iss.IssueID, iss.Severity, iss.Kind, iss.Title, refSuffix))
+		}
+		evidence = append(evidence, fmt.Sprintf("제안 케이스: %s (보안 구역: %s, 시간 한도 %d분, 비용 한도 $%.2f)", caseID, targetZone, maxMinutes, maxCostUSD))
+		if suggestedSeat != "" {
+			if st, ok := seats[suggestedSeat]; ok {
+				evidence = append(evidence, fmt.Sprintf("추천 담당 에이전트: %s (%s / %s)", st.SeatID, st.ArchetypeID, st.Delegate))
+			} else {
+				evidence = append(evidence, fmt.Sprintf("추천 담당 에이전트: %s", suggestedSeat))
+			}
+		}
+
+		admitOutcome := fmt.Sprintf("%s 케이스를 개설하고 연결 이슈 %d건 조사를 시작합니다", caseID, len(selected))
+		if suggestedSeat != "" {
+			admitOutcome = fmt.Sprintf("%s 케이스를 개설해 %s 에이전트(세션 %s)에게 자동 배속하고 연결 이슈 %d건 조사를 시작합니다",
+				caseID, suggestedSeat, defaultCaseSessionID(caseID), len(selected))
+		}
+		options := []caseflow.DecisionOption{
+			{
+				OptionID:        "admit_case",
+				Label:           "(권장) 제안된 케이스 생성 확인",
+				ExpectedOutcome: admitOutcome,
+				Risk:            "실제 코드 변경 전 별도 실행 계획 승인 단계를 거칩니다",
+			},
+		}
+		slices.SortFunc(activeMergeCandidates, func(a, b *caseflow.Case) int {
+			return strings.Compare(a.ID, b.ID)
 		})
-	}
-	options = append(options, caseflow.DecisionOption{
-		OptionID:        "close_wontfix",
-		Label:           "케이스 불필요 - 이슈 종결",
-		ExpectedOutcome: "케이스 개설 없이 해당 이슈를 불필요(wontfix) 상태로 종결합니다",
-		Risk:            "외부 트래커 이슈는 자동으로 닫지 않습니다",
-	})
+		if len(activeMergeCandidates) > 2 {
+			activeMergeCandidates = activeMergeCandidates[:2]
+		}
+		for _, ac := range activeMergeCandidates {
+			options = append(options, caseflow.DecisionOption{
+				OptionID:        "merge_case:" + ac.ID,
+				Label:           fmt.Sprintf("기존 케이스(%s)에 연결", ac.ID),
+				ExpectedOutcome: fmt.Sprintf("새 케이스를 만들지 않고 %s 케이스에 이슈를 묶습니다", ac.ID),
+				Risk:            "기존 케이스의 조사 및 실행 범위가 넓어질 수 있습니다",
+			})
+		}
+		options = append(options, caseflow.DecisionOption{
+			OptionID:        "close_wontfix",
+			Label:           "케이스 불필요 - 이슈 종결",
+			ExpectedOutcome: "케이스 개설 없이 해당 이슈를 불필요(wontfix) 상태로 종결합니다",
+			Risk:            "외부 트래커 이슈는 자동으로 닫지 않습니다",
+		})
 
-	decID := "dec_propose_" + sanitizeProposalToken(strings.ToLower(caseID))
-	dec := caseflow.DecisionItem{
-		DecisionID:       decID,
-		Zone:             targetZone,
-		RefID:            strings.Join(cleanIDs, ","),
-		CaseID:           caseID,
-		Kind:             caseflow.KindCasePropose,
-		RiskTier:         caseflow.RiskLow,
-		BlockingCase:     false,
-		CaseProposal:     &caseflow.CaseProposalSpec{IssueIDs: cleanIDs, SuggestedSeat: suggestedSeat},
-		Headline:         headline,
-		BlockingImpact:   "확인 전까지 에이전트가 케이스 조사를 시작하지 않고 대기합니다",
-		TriedAndEvidence: evidence,
-		Options:          options,
-		ApproveOptions:   []string{"admit_case"},
-		SystemActions:    []string{"defer", "abort_case"},
-		Recommendation:   "admit_case",
-	}
-	if err := c.RequestDecision(dec); err != nil {
-		return nil, nil, err
-	}
+		decID := "dec_propose_" + sanitizeProposalToken(strings.ToLower(caseID))
+		dec := caseflow.DecisionItem{
+			DecisionID:       decID,
+			Zone:             targetZone,
+			RefID:            strings.Join(cleanIDs, ","),
+			CaseID:           caseID,
+			Kind:             caseflow.KindCasePropose,
+			RiskTier:         caseflow.RiskLow,
+			BlockingCase:     false,
+			CaseProposal:     &caseflow.CaseProposalSpec{IssueIDs: cleanIDs, SuggestedSeat: suggestedSeat},
+			Headline:         headline,
+			BlockingImpact:   "확인 전까지 에이전트가 케이스 조사를 시작하지 않고 대기합니다",
+			TriedAndEvidence: evidence,
+			Options:          options,
+			ApproveOptions:   []string{"admit_case"},
+			SystemActions:    []string{"defer", "abort_case"},
+			Recommendation:   "admit_case",
+		}
+		if err := c.RequestDecision(dec); err != nil {
+			return nil, nil, err
+		}
 
-	openData, err := json.Marshal(caseOpenedPayload{
-		Goal:            c.Goal,
-		AssignedSeat:    c.AssignedSeat,
-		AssignedSession: c.AssignedSession,
-		ExternalRef:     c.ExternalRef,
-		ExternalURL:     c.ExternalURL,
-		ExternalPRRefs:  c.ExternalPRRefs,
-		ExternalPRURLs:  c.ExternalPRURLs,
-		Zone:            c.Zone,
-		MaxMinutes:      maxMinutes,
-		MaxCostUSD:      maxCostUSD,
-	})
-	if err != nil {
-		return nil, nil, err
+		openData, err := json.Marshal(caseOpenedPayload{
+			Goal:            c.Goal,
+			AssignedSeat:    c.AssignedSeat,
+			AssignedSession: c.AssignedSession,
+			ExternalRef:     c.ExternalRef,
+			ExternalURL:     c.ExternalURL,
+			ExternalPRRefs:  c.ExternalPRRefs,
+			ExternalPRURLs:  c.ExternalPRURLs,
+			Zone:            c.Zone,
+			MaxMinutes:      maxMinutes,
+			MaxCostUSD:      maxCostUSD,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		decData, err := json.Marshal(c.Decisions[decID])
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := s.appendCaseIfSeq(ctx, caseID, 0,
+			ledger.Event{Type: ledger.CaseOpened, CaseID: caseID, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: openData},
+			ledger.Event{Type: ledger.DecisionRequested, CaseID: caseID, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decData},
+		); err != nil {
+			if errors.Is(err, port.ErrLedgerSeqConflict) {
+				continue
+			}
+			return nil, nil, err
+		}
+		savedDec := c.Decisions[decID]
+		return c, &savedDec, nil
 	}
-	decData, err := json.Marshal(c.Decisions[decID])
-	if err != nil {
-		return nil, nil, err
-	}
-	if _, err := s.store.AppendCase(ctx, caseID,
-		ledger.Event{Type: ledger.CaseOpened, CaseID: caseID, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: openData},
-		ledger.Event{Type: ledger.DecisionRequested, CaseID: caseID, Zone: targetZone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decData},
-	); err != nil {
-		return nil, nil, err
-	}
-	savedDec := c.Decisions[decID]
-	return c, &savedDec, nil
+	return nil, nil, fmt.Errorf("%w: concurrent case proposal allocation exhausted retries", port.ErrLedgerSeqConflict)
 }
 
 // ProposeCasesForUnlinkedIssues scans all open/triaged Issues without an ActiveCaseID and generates
@@ -349,7 +362,7 @@ func (s *Service) pickDefaultSeatForCase(ctx context.Context, z zone.Zone, exter
 			continue
 		}
 		score := 1
-		if st.ArchetypeID == archetype.BackendDev || st.ArchetypeID == archetype.FrontendDev || st.ArchetypeID == archetype.SREOps || st.ArchetypeID == archetype.Architect {
+		if archetype.IsCodeWorkspaceTemplate(st.ArchetypeID) {
 			score += 2
 		}
 		if repoHint != "" {
@@ -521,11 +534,11 @@ func sanitizeProposalToken(raw string) string {
 	return out
 }
 
-func (s *Service) validateCaseProposalAdmit(ctx context.Context, c *caseflow.Case, decItem caseflow.DecisionItem) ([]string, error) {
+func (s *Service) validateCaseProposalIssuesAssignable(ctx context.Context, decItem caseflow.DecisionItem, targetCaseID string, targetZone zone.Zone) ([]string, error) {
 	if decItem.Kind != caseflow.KindCasePropose || decItem.CaseProposal == nil {
 		return nil, errors.New("not a case_propose decision")
 	}
-	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
+	if err := s.checkZoneAllowedByTier(targetZone); err != nil {
 		return nil, err
 	}
 	allIssues, err := s.ListIssues(ctx, zone.Secure)
@@ -545,9 +558,12 @@ func (s *Service) validateCaseProposalAdmit(ctx context.Context, c *caseflow.Cas
 		if iss.Status == delivery.IssueReleased || iss.Status == delivery.IssueWontFix {
 			continue
 		}
-		if !zone.CanFlowDirect(iss.Zone, c.Zone) {
+		if !zone.CanFlowDirect(iss.Zone, targetZone) {
 			return nil, fmt.Errorf("%w: cannot assign %s issue %s to %s case %s",
-				zone.ErrZoneWriteDownDenied, iss.Zone, iss.IssueID, c.Zone, c.ID)
+				zone.ErrZoneWriteDownDenied, iss.Zone, iss.IssueID, targetZone, targetCaseID)
+		}
+		if active := strings.TrimSpace(iss.ActiveCaseID); active != "" && active != targetCaseID {
+			return nil, fmt.Errorf("%w: %s is already assigned to case %s", ErrIssueAlreadyAssigned, iss.IssueID, active)
 		}
 		assignable = append(assignable, id)
 	}
@@ -555,6 +571,25 @@ func (s *Service) validateCaseProposalAdmit(ctx context.Context, c *caseflow.Cas
 		return nil, fmt.Errorf("%w: proposed issues already finalized", ErrIssueAlreadyFinalized)
 	}
 	return assignable, nil
+}
+
+func (s *Service) validateCaseProposalAdmit(ctx context.Context, c *caseflow.Case, decItem caseflow.DecisionItem) ([]string, error) {
+	return s.validateCaseProposalIssuesAssignable(ctx, decItem, c.ID, c.Zone)
+}
+
+func (s *Service) validateCaseProposalMerge(ctx context.Context, decItem caseflow.DecisionItem, targetCaseID string) ([]string, error) {
+	cleanTarget := strings.TrimSpace(targetCaseID)
+	if cleanTarget == "" {
+		return nil, errors.New("missing target case_id in merge_case option")
+	}
+	targetCase, err := s.LoadCase(ctx, cleanTarget)
+	if err != nil {
+		return nil, err
+	}
+	if targetCase.Aborted || targetCase.State == caseflow.Closed {
+		return nil, fmt.Errorf("cannot assign issues onto closed or aborted case %q (state=%s)", targetCase.ID, targetCase.State)
+	}
+	return s.validateCaseProposalIssuesAssignable(ctx, decItem, targetCase.ID, targetCase.Zone)
 }
 
 func (s *Service) applyCaseProposalResolution(ctx context.Context, c *caseflow.Case, decItem caseflow.DecisionItem, option string) error {
@@ -571,12 +606,24 @@ func (s *Service) applyCaseProposalResolution(ctx context.Context, c *caseflow.C
 		return err
 	case strings.HasPrefix(option, "merge_case:"):
 		targetCaseID := strings.TrimSpace(strings.TrimPrefix(option, "merge_case:"))
-		if targetCaseID == "" {
-			return errors.New("missing target case_id in merge_case option")
+		assignable, err := s.validateCaseProposalMerge(ctx, decItem, targetCaseID)
+		if err != nil {
+			return err
 		}
-		_, err := s.AssignIssuesToCase(ctx, decItem.CaseProposal.IssueIDs, targetCaseID)
+		_, err = s.AssignIssuesToCase(ctx, assignable, targetCaseID)
 		return err
 	case option == "close_wontfix":
+		allIssues, err := s.ListIssues(ctx, zone.Secure)
+		if err != nil {
+			return err
+		}
+		for _, iid := range decItem.CaseProposal.IssueIDs {
+			if iss, exists := allIssues[strings.TrimSpace(iid)]; exists {
+				if active := strings.TrimSpace(iss.ActiveCaseID); active != "" && active != c.ID {
+					return fmt.Errorf("%w: %s is already assigned to case %s", ErrIssueAlreadyAssigned, iss.IssueID, active)
+				}
+			}
+		}
 		for _, iid := range decItem.CaseProposal.IssueIDs {
 			if _, err := s.CloseIssueWithAgentComment(ctx, CloseIssueRequest{
 				IssueID:      iid,
@@ -591,4 +638,75 @@ func (s *Service) applyCaseProposalResolution(ctx context.Context, c *caseflow.C
 	default:
 		return nil
 	}
+}
+
+// IncompleteCaseProposalRetries returns resolved `KindCasePropose` DecisionItems whose post-approval Issue ledger
+// update (`admit_case`, `merge_case:<ID>`, or `close_wontfix`) was interrupted before completing, allowing operators
+// to retry the exact same option idempotently from the Web Decision Inbox.
+func (s *Service) IncompleteCaseProposalRetries(ctx context.Context) ([]caseflow.DecisionItem, error) {
+	caseIDs, err := s.store.ListCases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	allIssues, err := s.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		return nil, err
+	}
+	var out []caseflow.DecisionItem
+	for _, cid := range caseIDs {
+		c, lErr := s.LoadCase(ctx, cid)
+		if lErr != nil || c == nil {
+			continue
+		}
+		for _, card := range c.Decisions {
+			if !card.Resolved || card.Kind != caseflow.KindCasePropose || card.CaseProposal == nil {
+				continue
+			}
+			opt := card.SelectedOption
+			incomplete := false
+			hasConflict := false
+			switch {
+			case opt == "admit_case" || strings.HasPrefix(opt, "merge_case:"):
+				targetCaseID := c.ID
+				if strings.HasPrefix(opt, "merge_case:") {
+					targetCaseID = strings.TrimSpace(strings.TrimPrefix(opt, "merge_case:"))
+				}
+				for _, rawID := range card.CaseProposal.IssueIDs {
+					iss, exists := allIssues[strings.TrimSpace(rawID)]
+					if !exists || iss.Status == delivery.IssueReleased || iss.Status == delivery.IssueWontFix {
+						continue
+					}
+					active := strings.TrimSpace(iss.ActiveCaseID)
+					if active == "" {
+						incomplete = true
+					} else if active != targetCaseID {
+						hasConflict = true
+					}
+				}
+			case opt == "close_wontfix":
+				for _, rawID := range card.CaseProposal.IssueIDs {
+					iss, exists := allIssues[strings.TrimSpace(rawID)]
+					if !exists {
+						continue
+					}
+					if strings.TrimSpace(iss.ActiveCaseID) != "" {
+						hasConflict = true
+					} else if iss.Status != delivery.IssueWontFix && iss.Status != delivery.IssueReleased {
+						incomplete = true
+					}
+				}
+			}
+			if incomplete && !hasConflict {
+				retryCard := card
+				retryCard.Options = []caseflow.DecisionOption{{
+					OptionID:        opt,
+					Label:           "중단된 이슈 연결 재시도 (" + opt + ")",
+					ExpectedOutcome: "이전 승인 시 중단된 이슈 상태 반영을 완료합니다",
+				}}
+				retryCard.SystemActions = nil
+				out = append(out, retryCard)
+			}
+		}
+	}
+	return out, nil
 }

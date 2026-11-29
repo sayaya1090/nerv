@@ -417,8 +417,9 @@ public class Inbox implements EntryPoint {
 
         HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         seatSelect.className = "inquiry-seat";
-        seatSelect.setAttribute("label", Labels.t("inbox.s035", "질의 대상"));
-        seatSelect.setAttribute("aria-label", Labels.t("inbox.s035", "질의 대상"));
+        seatSelect.setAttribute("label", Labels.t("inbox.s035", "담당 에이전트"));
+        seatSelect.setAttribute("placeholder", Labels.t("inbox.s035", "담당 에이전트"));
+        seatSelect.setAttribute("aria-label", Labels.t("inbox.s035", "담당 에이전트"));
         Icons.slot(seatSelect, "leading-icon", Icons.USERS);
         String savedSeat = draftSeats.get(cardKey);
         String initialSeat = savedSeat != null && seats.contains(savedSeat) ? savedSeat : (seats.isEmpty() ? "" : seats.get(0));
@@ -426,7 +427,7 @@ public class Inbox implements EntryPoint {
             HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
             opt.setAttribute("value", seatId);
             if (seatId.equals(initialSeat)) opt.setAttribute("selected", "");
-            add(opt, "div", Labels.t("inbox.s036", "담당 에이전트: ") + seatId).setAttribute("slot", "headline");
+            add(opt, "div", seatId).setAttribute("slot", "headline");
             seatSelect.appendChild(opt);
         }
         seatSelect.addEventListener("change", evt -> draftSeats.put(cardKey, fieldValue(seatSelect)));

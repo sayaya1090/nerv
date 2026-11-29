@@ -106,4 +106,72 @@ approved_for_secure = false
 	if len(pubEP.AllowedDomains) != 2 || pubEP.AllowedDomains[0] != "generativelanguage.googleapis.com" {
 		t.Fatalf("expected parsed array AllowedDomains, got %+v", pubEP.AllowedDomains)
 	}
+
+	// 4. Explicit auth_mode parses known modes and rejects unknown auth_mode values.
+	authCfgPath := filepath.Join(dir, "auth-mode.toml")
+	_ = os.WriteFile(authCfgPath, []byte(`
+deployment_tier = "hybrid-zones"
+[endpoints.codex-local]
+zone = "secure"
+base_url = "http://127.0.0.1:2455/v1"
+auth_mode = "codex_oauth"
+approved_for_secure = true
+`), 0o600)
+	authCfg, err := config.Load(authCfgPath)
+	if err != nil {
+		t.Fatalf("expected auth_mode=codex_oauth to load, got %v", err)
+	}
+	cdxEP, _ := authCfg.ResolveEndpoint("codex-local")
+	if cdxEP.AuthMode != "codex_oauth" {
+		t.Fatalf("expected AuthMode=codex_oauth, got %q", cdxEP.AuthMode)
+	}
+
+	badAuthPath := filepath.Join(dir, "bad-auth-mode.toml")
+	_ = os.WriteFile(badAuthPath, []byte(`
+[endpoints.bad]
+zone = "secure"
+base_url = "http://127.0.0.1:2455/v1"
+auth_mode = "magic_auto"
+approved_for_secure = true
+`), 0o600)
+	if _, err := config.Load(badAuthPath); err == nil {
+		t.Fatalf("expected unsupported auth_mode to fail loading")
+	}
+
+	// 5. Multi-model endpoint declaration and round-trip preservation via FormatTOML / ValidateRoundTrip.
+	multiModelPath := filepath.Join(dir, "multi-model.toml")
+	_ = os.WriteFile(multiModelPath, []byte(`
+deployment_tier = "hybrid-zones"
+[endpoints.corp-gateway]
+zone = "secure"
+base_url = "https://gateway.corp.internal/v1"
+harnesses = ["codex", "opencode", "claude"]
+fallback_model = "gpt-5.4"
+approved_for_secure = true
+
+[endpoints.corp-gateway.models."qwen3-coder:30b"]
+modalities = ["text"]
+
+[endpoints.corp-gateway.models."gpt-5.4"]
+modalities = ["text", "multimodal"]
+`), 0o600)
+	mmCfg, err := config.Load(multiModelPath)
+	if err != nil {
+		t.Fatalf("expected multi-model endpoint config to load, got %v", err)
+	}
+	rtCfg, err := config.ValidateRoundTrip(mmCfg)
+	if err != nil {
+		t.Fatalf("expected ValidateRoundTrip on multi-model config to succeed, got %v", err)
+	}
+	gwEP, err := rtCfg.ResolveEndpoint("corp-gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := gwEP.DeclaredModels()
+	if len(declared) != 2 || declared[0].Name != "gpt-5.4" || declared[1].Name != "qwen3-coder:30b" {
+		t.Fatalf("expected fallback_model gpt-5.4 first followed by qwen3-coder:30b, got %+v", declared)
+	}
+	if _, ok := gwEP.ResolveModel("qwen3-coder:30b"); !ok {
+		t.Fatal("expected qwen3-coder:30b to resolve on corp-gateway")
+	}
 }

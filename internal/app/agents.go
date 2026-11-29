@@ -19,14 +19,17 @@ import (
 
 var ErrDelegateUnavailable = errors.New("assigned delegate is unavailable (quota_exhausted, auth_expired, or unreachable); failover decision queued")
 
-// SeatRoutingUpdate specifies 1..3 axes to hot-swap on a Seat (Delegate harness, EndpointProfile, and/or Model)
-// while keeping its RoleDossier intact.
+// SeatRoutingUpdate specifies axes to hot-swap on a Seat (Delegate harness, EndpointProfile, Model,
+// boundary Template NewArchetypeID, RequiredCapabilities, and/or custom NewInstructions) while keeping its RoleDossier intact.
 type SeatRoutingUpdate struct {
-	NewDelegate string
-	NewEndpoint *zone.EndpointProfile
-	NewModel    string
-	Reason      string
-	DecisionID  string
+	NewArchetypeID          archetype.ID
+	NewRequiredCapabilities *[]archetype.Capability
+	NewDelegate             string
+	NewEndpoint             *zone.EndpointProfile
+	NewModel                string
+	NewInstructions         *string
+	Reason                  string
+	DecisionID              string
 }
 
 // RecordDelegateStatus persists a live health/quota transition to the target Zone's global ledger.
@@ -196,7 +199,24 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 		return err
 	}
 	prevDel, prevEP, prevMod := seat.Delegate, seat.EndpointProfile, seat.Model
+	capsChanged := false
 
+	if upd.NewArchetypeID != "" {
+		spec, ok := archetype.Lookup(upd.NewArchetypeID)
+		if !ok {
+			return fmt.Errorf("%w: %q", archetype.ErrUnknownArchetype, upd.NewArchetypeID)
+		}
+		seat.ArchetypeID = spec.ID
+		seat.ToolPresets = spec.DefaultPresetsForZone(seat.Zone)
+	}
+	if upd.NewRequiredCapabilities != nil {
+		normCaps, cErr := archetype.NormalizeCapabilities(*upd.NewRequiredCapabilities)
+		if cErr != nil {
+			return cErr
+		}
+		capsChanged = !slices.Equal(seat.RequiredCapabilities, normCaps)
+		seat.RequiredCapabilities = normCaps
+	}
 	if upd.NewEndpoint != nil {
 		if err := s.checkZoneAllowedByTier(upd.NewEndpoint.Zone); err != nil {
 			return err
@@ -214,6 +234,48 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 			return err
 		}
 		seat.Model = upd.NewModel
+	}
+	if upd.NewInstructions != nil {
+		cleanInst := strings.TrimSpace(*upd.NewInstructions)
+		if err := archetype.ValidateInstructions(cleanInst); err != nil {
+			return err
+		}
+		if seat.Zone == zone.Open && cleanInst != "" && s.declass != nil {
+			if scan := s.declass.Scan(cleanInst); !scan.Passed {
+				return fmt.Errorf("%w: open-zone seat instructions blocked by declassification scanner (%s)",
+					zone.ErrZoneWriteDownDenied, strings.Join(scan.Findings, "; "))
+			}
+		}
+		seat.Instructions = cleanInst
+	}
+	var checkEP zone.EndpointProfile
+	var hasCheckEP bool
+	if upd.NewEndpoint != nil {
+		checkEP = *upd.NewEndpoint
+		hasCheckEP = true
+	} else if epPtr, epErr := s.resolveSeatEndpoint(seat.Zone, seat.EndpointProfile); epErr == nil && epPtr != nil {
+		checkEP = *epPtr
+		hasCheckEP = true
+	}
+	routeChanged := prevDel != seat.Delegate || prevEP != seat.EndpointProfile || prevMod != seat.Model || upd.NewArchetypeID != "" || capsChanged
+	if spec, ok := archetype.Lookup(seat.ArchetypeID); ok && routeChanged {
+		if !spec.Legacy {
+			if !hasCheckEP || !slices.Contains(checkEP.Harnesses, seat.Delegate) {
+				return fmt.Errorf("%w: endpoint %q must declare harness %q", archetype.ErrTemplateDelegateIncompatible, seat.EndpointProfile, seat.Delegate)
+			}
+			if _, err := matchRequiredCapabilities(seat.EffectiveRequiredCapabilities(), s.delegates[seat.Delegate]); err != nil {
+				return err
+			}
+		} else if len(seat.RequiredCapabilities) > 0 && s.delegates != nil && s.delegates[seat.Delegate] != nil {
+			if _, err := matchRequiredCapabilities(seat.RequiredCapabilities, s.delegates[seat.Delegate]); err != nil {
+				return err
+			}
+		}
+	}
+	if hasCheckEP {
+		if err := archetype.ValidateSeat(seat, checkEP); err != nil {
+			return err
+		}
 	}
 
 	swBytes, err := json.Marshal(map[string]any{

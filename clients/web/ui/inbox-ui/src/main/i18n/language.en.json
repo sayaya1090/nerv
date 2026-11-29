@@ -33,7 +33,7 @@
   "inbox.s032": " (unverified opinion)",
   "inbox.s033": "Coordinator (ledger fact summary)",
   "inbox.s034": "Caution: this is unverified free-form agent prose. Decide only on the pinned hashes and verification records above.",
-  "inbox.s035": "Ask agent",
+  "inbox.s035": "Assigned agent",
   "inbox.s036": "Assigned agent: ",
   "inbox.s037": "Ask the assigned agent about evidence, impact, rollback or alternatives…",
   "inbox.s038": "Question for the assigned agent",

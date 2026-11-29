@@ -1,0 +1,1092 @@
+package app
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+// SeatSessionSummary describes one resumable conversation session belonging to a Seat (either recorded by NERV
+// or discovered from the underlying CLI harness's `/resume` store for the Seat's assigned project repository).
+type SeatSessionSummary struct {
+	SessionID string `json:"session_id"`
+	Title     string `json:"title,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+	Source    string `json:"source"` // "nerv" | "harness"
+}
+
+type cachedHarnessFileMeta struct {
+	size      int64
+	modNano   int64
+	valid     bool
+	sessionID string
+	workdir   string
+	title     string
+	updatedAt string
+	isChild   bool
+}
+
+type cachedHarnessSessionList struct {
+	expiresAt time.Time
+	items     []SeatSessionSummary
+}
+
+func canonicalRepoPath(p string) string {
+	clean := filepath.Clean(strings.TrimSpace(p))
+	if clean == "" || clean == "." {
+		return ""
+	}
+	if eval, err := filepath.EvalSymlinks(clean); err == nil && strings.TrimSpace(eval) != "" {
+		return filepath.Clean(eval)
+	}
+	return clean
+}
+
+func (s *Service) seatRepoRootPath(st archetype.Seat) string {
+	if st.Zone != zone.Secure {
+		return ""
+	}
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	if len(s.repos) == 0 {
+		return ""
+	}
+	if rid := strings.TrimSpace(st.RepoID); rid != "" {
+		return canonicalRepoPath(s.repos[rid])
+	}
+	if len(s.repos) == 1 {
+		for _, p := range s.repos {
+			return canonicalRepoPath(p)
+		}
+	}
+	return ""
+}
+
+func compactOneLineTitle(raw string, maxRunes int) string {
+	collapsed := strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
+	if collapsed == "" {
+		return ""
+	}
+	r := []rune(collapsed)
+	if len(r) > maxRunes {
+		return string(r[:maxRunes]) + "..."
+	}
+	return collapsed
+}
+
+func encodeWorkdirHyphen(workdir string) string {
+	var b strings.Builder
+	for _, r := range workdir {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	if b.Len() == 0 {
+		return "-"
+	}
+	return b.String()
+}
+
+// DiscoverHarnessSessions returns all top-level `/resume` sessions belonging to `st` and its assigned repository
+// across supported native harnesses (`magi`, `codex`, `claude`, `agy`, `opencode`), sorted newest-first.
+// SECURITY INVARIANT: strictly disabled for `open` zone seats or seats without a configured repository root.
+func (s *Service) DiscoverHarnessSessions(ctx context.Context, st archetype.Seat) []SeatSessionSummary {
+	if st.Zone != zone.Secure {
+		return nil
+	}
+	repoPath := s.seatRepoRootPath(st)
+	if repoPath == "" {
+		return nil
+	}
+	del := strings.ToLower(strings.TrimSpace(st.Delegate))
+	if del == "" {
+		return nil
+	}
+	cacheKey := del + "\x00" + repoPath
+	now := time.Now()
+
+	s.harnessSessMu.Lock()
+	if hit, ok := s.harnessListCache[cacheKey]; ok && now.Before(hit.expiresAt) {
+		cloned := slices.Clone(hit.items)
+		s.harnessSessMu.Unlock()
+		return cloned
+	}
+	s.harnessSessMu.Unlock()
+
+	var discovered []SeatSessionSummary
+	switch del {
+	case "magi":
+		discovered = s.discoverMagiSessions(repoPath)
+	case "codex":
+		discovered = s.discoverCodexSessions(repoPath)
+	case "claude":
+		discovered = s.discoverClaudeSessions(repoPath)
+	case "agy":
+		discovered = s.discoverAgySessions(ctx, repoPath)
+	case "opencode":
+		discovered = s.discoverOpenCodeSessions(ctx, repoPath)
+	}
+
+	var sanitized []SeatSessionSummary
+	seen := make(map[string]bool, len(discovered))
+	for _, it := range discovered {
+		sid := strings.TrimSpace(it.SessionID)
+		if sid == "" || !validSessionIDPattern.MatchString(sid) || seen[sid] {
+			continue
+		}
+		seen[sid] = true
+		it.SessionID = sid
+		it.Title = s.redactObservabilityText(compactOneLineTitle(it.Title, 72))
+		it.Source = "harness"
+		sanitized = append(sanitized, it)
+	}
+	slices.SortFunc(sanitized, func(a, b SeatSessionSummary) int {
+		if a.UpdatedAt != b.UpdatedAt {
+			return strings.Compare(b.UpdatedAt, a.UpdatedAt)
+		}
+		return strings.Compare(b.SessionID, a.SessionID)
+	})
+	if len(sanitized) > 500 {
+		sanitized = sanitized[:500]
+	}
+
+	s.harnessSessMu.Lock()
+	if len(s.harnessListCache) > 128 {
+		clear(s.harnessListCache)
+	}
+	s.harnessListCache[cacheKey] = cachedHarnessSessionList{
+		expiresAt: time.Now().Add(2 * time.Second),
+		items:     slices.Clone(sanitized),
+	}
+	s.harnessSessMu.Unlock()
+	return sanitized
+}
+
+func magiDataRoots() []string {
+	var roots []string
+	if d := strings.TrimSpace(os.Getenv("MAGI_DATA_DIR")); d != "" {
+		roots = append(roots, d)
+	}
+	if cacheBase, err := os.UserCacheDir(); err == nil && strings.TrimSpace(cacheBase) != "" {
+		roots = append(roots, filepath.Join(cacheBase, "magi"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		roots = append(roots, filepath.Join(home, ".magi"))
+	}
+	return roots
+}
+
+func (s *Service) discoverMagiSessions(repoPath string) []SeatSessionSummary {
+	var candidateDirs []string
+	enc := encodeWorkdirHyphen(repoPath)
+	for _, r := range magiDataRoots() {
+		candidateDirs = append(candidateDirs, filepath.Join(r, "projects", enc))
+		candidateDirs = append(candidateDirs, filepath.Join(r, "sessions"))
+	}
+	var out []SeatSessionSummary
+	for _, dir := range candidateDirs {
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, de := range ents {
+			if de.IsDir() || !strings.HasSuffix(de.Name(), ".jsonl") {
+				continue
+			}
+			fullPath := filepath.Join(dir, de.Name())
+			meta := s.inspectMagiSessionFile(fullPath, strings.TrimSuffix(de.Name(), ".jsonl"))
+			if !meta.valid || meta.isChild {
+				continue
+			}
+			if meta.workdir != "" && canonicalRepoPath(meta.workdir) != repoPath {
+				continue
+			}
+			out = append(out, SeatSessionSummary{
+				SessionID: meta.sessionID,
+				Title:     meta.title,
+				UpdatedAt: meta.updatedAt,
+				Source:    "harness",
+			})
+		}
+	}
+	return out
+}
+
+func (s *Service) inspectMagiSessionFile(path, fallbackID string) cachedHarnessFileMeta {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return cachedHarnessFileMeta{}
+	}
+	cacheKey := "magi\x00" + path
+	s.harnessSessMu.Lock()
+	if hit, ok := s.harnessFileCache[cacheKey]; ok && hit.size == fi.Size() && hit.modNano == fi.ModTime().UnixNano() {
+		s.harnessSessMu.Unlock()
+		return hit
+	}
+	s.harnessSessMu.Unlock()
+
+	f, err := os.Open(path)
+	if err != nil {
+		return cachedHarnessFileMeta{}
+	}
+	defer f.Close()
+
+	res := cachedHarnessFileMeta{
+		size:      fi.Size(),
+		modNano:   fi.ModTime().UnixNano(),
+		sessionID: fallbackID,
+		updatedAt: fi.ModTime().UTC().Format(time.RFC3339),
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	linesRead := 0
+	for sc.Scan() && linesRead < 32 {
+		linesRead++
+		var ev struct {
+			SessionID string          `json:"sessionId"`
+			Type      string          `json:"type"`
+			Data      json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(sc.Bytes(), &ev) != nil {
+			continue
+		}
+		if ev.SessionID != "" {
+			res.sessionID = ev.SessionID
+		}
+		switch ev.Type {
+		case "session.created":
+			res.valid = true
+			var created struct {
+				Workdir string `json:"workdir"`
+				Project string `json:"project"`
+				Parent  string `json:"parent"`
+			}
+			if json.Unmarshal(ev.Data, &created) == nil {
+				if strings.TrimSpace(created.Parent) != "" {
+					res.isChild = true
+					break
+				}
+				owner := strings.TrimSpace(created.Workdir)
+				if strings.TrimSpace(created.Project) != "" {
+					owner = strings.TrimSpace(created.Project)
+				}
+				res.workdir = owner
+			}
+		case "prompt.submitted":
+			res.valid = true
+			if res.title == "" {
+				var ps struct {
+					Parts []struct {
+						Kind string `json:"kind"`
+						Text string `json:"text"`
+					} `json:"parts"`
+				}
+				if json.Unmarshal(ev.Data, &ps) == nil {
+					for _, p := range ps.Parts {
+						if p.Kind == "text" && strings.TrimSpace(p.Text) != "" {
+							res.title = compactOneLineTitle(p.Text, 72)
+							break
+						}
+					}
+				}
+			}
+		}
+		if res.isChild || (res.valid && res.title != "") {
+			break
+		}
+	}
+
+	s.harnessSessMu.Lock()
+	if len(s.harnessFileCache) >= 4096 {
+		clear(s.harnessFileCache)
+	}
+	s.harnessFileCache[cacheKey] = res
+	s.harnessSessMu.Unlock()
+	return res
+}
+
+func codexHomeDir() string {
+	if d := strings.TrimSpace(os.Getenv("CODEX_HOME")); d != "" {
+		return d
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ""
+	}
+	return filepath.Join(home, ".codex")
+}
+
+func (s *Service) discoverCodexSessions(repoPath string) []SeatSessionSummary {
+	cdxHome := codexHomeDir()
+	if cdxHome == "" {
+		return nil
+	}
+	type idxMeta struct {
+		title     string
+		updatedAt string
+	}
+	indexByID := make(map[string]idxMeta)
+	if f, err := os.Open(filepath.Join(cdxHome, "session_index.jsonl")); err == nil {
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 64*1024), 512*1024)
+		for sc.Scan() {
+			var row struct {
+				ID         string `json:"id"`
+				ThreadName string `json:"thread_name"`
+				UpdatedAt  string `json:"updated_at"`
+			}
+			if json.Unmarshal(sc.Bytes(), &row) == nil && strings.TrimSpace(row.ID) != "" {
+				indexByID[strings.TrimSpace(row.ID)] = idxMeta{
+					title:     strings.TrimSpace(row.ThreadName),
+					updatedAt: strings.TrimSpace(row.UpdatedAt),
+				}
+			}
+		}
+		_ = f.Close()
+	}
+
+	matches, _ := filepath.Glob(filepath.Join(cdxHome, "sessions", "*", "*", "*", "*.jsonl"))
+	var out []SeatSessionSummary
+	for _, p := range matches {
+		meta := s.inspectCodexSessionFile(p)
+		if !meta.valid || meta.isChild || meta.sessionID == "" {
+			continue
+		}
+		if canonicalRepoPath(meta.workdir) != repoPath {
+			continue
+		}
+		title := meta.title
+		upd := meta.updatedAt
+		if idx, ok := indexByID[meta.sessionID]; ok {
+			if idx.title != "" {
+				title = idx.title
+			}
+			if idx.updatedAt != "" {
+				upd = idx.updatedAt
+			}
+		}
+		out = append(out, SeatSessionSummary{
+			SessionID: meta.sessionID,
+			Title:     title,
+			UpdatedAt: upd,
+			Source:    "harness",
+		})
+	}
+	return out
+}
+
+func (s *Service) inspectCodexSessionFile(path string) cachedHarnessFileMeta {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return cachedHarnessFileMeta{}
+	}
+	cacheKey := "codex\x00" + path
+	s.harnessSessMu.Lock()
+	if hit, ok := s.harnessFileCache[cacheKey]; ok && hit.size == fi.Size() && hit.modNano == fi.ModTime().UnixNano() {
+		s.harnessSessMu.Unlock()
+		return hit
+	}
+	s.harnessSessMu.Unlock()
+
+	f, err := os.Open(path)
+	if err != nil {
+		return cachedHarnessFileMeta{}
+	}
+	defer f.Close()
+
+	res := cachedHarnessFileMeta{
+		size:      fi.Size(),
+		modNano:   fi.ModTime().UnixNano(),
+		updatedAt: fi.ModTime().UTC().Format(time.RFC3339),
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	linesRead := 0
+	for sc.Scan() && linesRead < 24 {
+		linesRead++
+		var ev struct {
+			Type    string          `json:"type"`
+			Payload json.RawMessage `json:"payload"`
+		}
+		if json.Unmarshal(sc.Bytes(), &ev) != nil {
+			continue
+		}
+		if ev.Type == "session_meta" {
+			var sm struct {
+				ID           string          `json:"id"`
+				SessionID    string          `json:"session_id"`
+				Cwd          string          `json:"cwd"`
+				ThreadSource json.RawMessage `json:"thread_source"`
+			}
+			if json.Unmarshal(ev.Payload, &sm) == nil {
+				sid := strings.TrimSpace(sm.ID)
+				if sid == "" {
+					sid = strings.TrimSpace(sm.SessionID)
+				}
+				res.sessionID = sid
+				res.workdir = strings.TrimSpace(sm.Cwd)
+				res.valid = sid != "" && res.workdir != ""
+				tsRaw := strings.ToLower(string(sm.ThreadSource))
+				if strings.Contains(tsRaw, "subagent") {
+					res.isChild = true
+					break
+				}
+			}
+		} else if ev.Type == "response_item" && res.title == "" {
+			var ri struct {
+				Type    string `json:"type"`
+				Role    string `json:"role"`
+				Content []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			}
+			if json.Unmarshal(ev.Payload, &ri) == nil && ri.Type == "message" && ri.Role == "user" {
+				for _, c := range ri.Content {
+					t := strings.TrimSpace(c.Text)
+					if t != "" && !strings.HasPrefix(t, "<environment_context>") && !strings.HasPrefix(t, "<permissions") && !strings.HasPrefix(t, "# AGENTS.md") {
+						res.title = compactOneLineTitle(t, 72)
+						break
+					}
+				}
+			}
+		}
+		if res.isChild || (res.valid && res.title != "") {
+			break
+		}
+	}
+
+	s.harnessSessMu.Lock()
+	if len(s.harnessFileCache) >= 4096 {
+		clear(s.harnessFileCache)
+	}
+	s.harnessFileCache[cacheKey] = res
+	s.harnessSessMu.Unlock()
+	return res
+}
+
+func claudeConfigDir() string {
+	if d := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); d != "" {
+		return d
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude")
+}
+
+func (s *Service) discoverClaudeSessions(repoPath string) []SeatSessionSummary {
+	root := claudeConfigDir()
+	if root == "" {
+		return nil
+	}
+	projDir := filepath.Join(root, "projects", encodeWorkdirHyphen(repoPath))
+	ents, err := os.ReadDir(projDir)
+	if err != nil {
+		return nil
+	}
+	var out []SeatSessionSummary
+	for _, de := range ents {
+		name := de.Name()
+		if de.IsDir() || !strings.HasSuffix(name, ".jsonl") || strings.HasPrefix(name, "agent-") {
+			continue
+		}
+		stem := strings.TrimSuffix(name, ".jsonl")
+		meta := s.inspectClaudeSessionFile(filepath.Join(projDir, name), stem)
+		if !meta.valid || meta.isChild {
+			continue
+		}
+		out = append(out, SeatSessionSummary{
+			SessionID: meta.sessionID,
+			Title:     meta.title,
+			UpdatedAt: meta.updatedAt,
+			Source:    "harness",
+		})
+	}
+	return out
+}
+
+func (s *Service) inspectClaudeSessionFile(path, fallbackID string) cachedHarnessFileMeta {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return cachedHarnessFileMeta{}
+	}
+	cacheKey := "claude\x00" + path
+	s.harnessSessMu.Lock()
+	if hit, ok := s.harnessFileCache[cacheKey]; ok && hit.size == fi.Size() && hit.modNano == fi.ModTime().UnixNano() {
+		s.harnessSessMu.Unlock()
+		return hit
+	}
+	s.harnessSessMu.Unlock()
+
+	f, err := os.Open(path)
+	if err != nil {
+		return cachedHarnessFileMeta{}
+	}
+	defer f.Close()
+
+	res := cachedHarnessFileMeta{
+		size:      fi.Size(),
+		modNano:   fi.ModTime().UnixNano(),
+		valid:     true,
+		sessionID: fallbackID,
+		updatedAt: fi.ModTime().UTC().Format(time.RFC3339),
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	linesRead := 0
+	for sc.Scan() && linesRead < 24 {
+		linesRead++
+		var ev struct {
+			SessionID   string          `json:"sessionId"`
+			Type        string          `json:"type"`
+			Summary     string          `json:"summary"`
+			IsSidechain bool            `json:"isSidechain"`
+			Message     json.RawMessage `json:"message"`
+		}
+		if json.Unmarshal(sc.Bytes(), &ev) != nil {
+			continue
+		}
+		if ev.IsSidechain {
+			res.isChild = true
+			break
+		}
+		if strings.TrimSpace(ev.SessionID) != "" {
+			res.sessionID = strings.TrimSpace(ev.SessionID)
+		}
+		if ev.Type == "summary" && strings.TrimSpace(ev.Summary) != "" && res.title == "" {
+			res.title = compactOneLineTitle(ev.Summary, 72)
+		} else if ev.Type == "user" && res.title == "" {
+			var msg struct {
+				Content any `json:"content"`
+			}
+			if json.Unmarshal(ev.Message, &msg) == nil {
+				switch v := msg.Content.(type) {
+				case string:
+					res.title = compactOneLineTitle(v, 72)
+				case []any:
+					for _, item := range v {
+						if m, ok := item.(map[string]any); ok {
+							if txt, _ := m["text"].(string); strings.TrimSpace(txt) != "" {
+								res.title = compactOneLineTitle(txt, 72)
+								break
+							}
+						}
+					}
+				}
+			}
+		}
+		if res.title != "" {
+			break
+		}
+	}
+
+	s.harnessSessMu.Lock()
+	if len(s.harnessFileCache) >= 4096 {
+		clear(s.harnessFileCache)
+	}
+	s.harnessFileCache[cacheKey] = res
+	s.harnessSessMu.Unlock()
+	return res
+}
+
+func agyDataDir() string {
+	if d := strings.TrimSpace(os.Getenv("AGY_DATA_DIR")); d != "" {
+		return d
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ""
+	}
+	return filepath.Join(home, ".gemini", "antigravity-cli")
+}
+
+func workspaceURIsMatchRepo(rawURIs, repoPath string) bool {
+	target := "file://" + filepath.ToSlash(repoPath)
+	var list []string
+	if json.Unmarshal([]byte(rawURIs), &list) == nil && len(list) > 0 {
+		for _, u := range list {
+			cleanU := strings.TrimRight(strings.TrimSpace(u), "/")
+			if cleanU == target {
+				return true
+			}
+		}
+		return false
+	}
+	idx := strings.Index(rawURIs, target)
+	if idx < 0 {
+		return false
+	}
+	after := rawURIs[idx+len(target):]
+	return after == "" || after[0] == '"' || after[0] == ',' || after[0] == ']' || after[0] == ' '
+}
+
+func querySQLiteJSON(parentCtx context.Context, dbPath, query string) ([]byte, error) {
+	if _, err := os.Stat(dbPath); err != nil {
+		return nil, err
+	}
+	sqliteBin, err := exec.LookPath("sqlite3")
+	if err != nil {
+		return nil, err
+	}
+	qCtx, cancel := context.WithTimeout(parentCtx, 1500*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(qCtx, sqliteBin, "-readonly", "-json", dbPath, query)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Service) discoverAgySessions(ctx context.Context, repoPath string) []SeatSessionSummary {
+	root := agyDataDir()
+	if root == "" {
+		return nil
+	}
+	dbPath := filepath.Join(root, "conversation_summaries.db")
+	rawJSON, err := querySQLiteJSON(ctx, dbPath,
+		"SELECT conversation_id, title, preview, last_modified_time, workspace_uris FROM conversation_summaries WHERE parent_conversation_id = '' AND nesting_depth = 0 AND killed = 0 ORDER BY last_modified_time DESC LIMIT 500;")
+	if err != nil || len(strings.TrimSpace(string(rawJSON))) == 0 {
+		return nil
+	}
+	var rows []struct {
+		ConversationID   string `json:"conversation_id"`
+		Title            string `json:"title"`
+		Preview          string `json:"preview"`
+		LastModifiedTime string `json:"last_modified_time"`
+		WorkspaceURIs    string `json:"workspace_uris"`
+	}
+	if json.Unmarshal(rawJSON, &rows) != nil {
+		return nil
+	}
+	var out []SeatSessionSummary
+	for _, r := range rows {
+		if !workspaceURIsMatchRepo(r.WorkspaceURIs, repoPath) {
+			continue
+		}
+		title := strings.TrimSpace(r.Title)
+		if title == "" {
+			title = strings.TrimSpace(r.Preview)
+		}
+		out = append(out, SeatSessionSummary{
+			SessionID: strings.TrimSpace(r.ConversationID),
+			Title:     title,
+			UpdatedAt: strings.TrimSpace(r.LastModifiedTime),
+			Source:    "harness",
+		})
+	}
+	return out
+}
+
+func opencodeDataDir() string {
+	if d := strings.TrimSpace(os.Getenv("OPENCODE_DATA_DIR")); d != "" {
+		return d
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		return filepath.Join(xdg, "opencode")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ""
+	}
+	return filepath.Join(home, ".local", "share", "opencode")
+}
+
+func (s *Service) discoverOpenCodeSessions(ctx context.Context, repoPath string) []SeatSessionSummary {
+	root := opencodeDataDir()
+	if root == "" {
+		return nil
+	}
+	dbPath := filepath.Join(root, "opencode.db")
+	rawJSON, err := querySQLiteJSON(ctx, dbPath,
+		"SELECT id, directory, title, time_updated FROM session WHERE (parent_id IS NULL OR parent_id = '') AND time_archived IS NULL ORDER BY time_updated DESC LIMIT 500;")
+	if err != nil || len(strings.TrimSpace(string(rawJSON))) == 0 {
+		return nil
+	}
+	var rows []struct {
+		ID          string `json:"id"`
+		Directory   string `json:"directory"`
+		Title       string `json:"title"`
+		TimeUpdated int64  `json:"time_updated"`
+	}
+	if json.Unmarshal(rawJSON, &rows) != nil {
+		return nil
+	}
+	var out []SeatSessionSummary
+	for _, r := range rows {
+		if canonicalRepoPath(r.Directory) != repoPath {
+			continue
+		}
+		var upd string
+		if r.TimeUpdated > 1_000_000_000_000 {
+			upd = time.UnixMilli(r.TimeUpdated).UTC().Format(time.RFC3339)
+		} else if r.TimeUpdated > 0 {
+			upd = time.Unix(r.TimeUpdated, 0).UTC().Format(time.RFC3339)
+		}
+		out = append(out, SeatSessionSummary{
+			SessionID: strings.TrimSpace(r.ID),
+			Title:     strings.TrimSpace(r.Title),
+			UpdatedAt: upd,
+			Source:    "harness",
+		})
+	}
+	return out
+}
+
+// LoadHarnessSessionTurns extracts up to `maxTurns` recent user/assistant message pairs from a CLI harness's
+// on-disk session log (`magi`, `codex`, `claude`) strictly within the Seat's assigned repository root.
+func (s *Service) LoadHarnessSessionTurns(st archetype.Seat, sessionID string, maxTurns int) []SeatInquiry {
+	if st.Zone != zone.Secure {
+		return nil
+	}
+	cleanSess := strings.TrimSpace(sessionID)
+	if cleanSess == "" || cleanSess == "default" || !validSessionIDPattern.MatchString(cleanSess) {
+		return nil
+	}
+	repoPath := s.seatRepoRootPath(st)
+	if repoPath == "" {
+		return nil
+	}
+	if maxTurns <= 0 {
+		maxTurns = 12
+	}
+	var turns []SeatInquiry
+	switch strings.ToLower(strings.TrimSpace(st.Delegate)) {
+	case "magi":
+		turns = s.loadMagiSessionTurns(st, repoPath, cleanSess)
+	case "codex":
+		turns = s.loadCodexSessionTurns(st, repoPath, cleanSess)
+	case "claude":
+		turns = s.loadClaudeSessionTurns(st, repoPath, cleanSess)
+	}
+	if len(turns) > maxTurns {
+		turns = turns[len(turns)-maxTurns:]
+	}
+	for i := range turns {
+		turns[i].Question = s.redactObservabilityText(turns[i].Question)
+		turns[i].Answer = s.redactObservabilityText(turns[i].Answer)
+	}
+	return turns
+}
+
+func (s *Service) loadMagiSessionTurns(st archetype.Seat, repoPath, sessionID string) []SeatInquiry {
+	enc := encodeWorkdirHyphen(repoPath)
+	var targetPath string
+	for _, r := range magiDataRoots() {
+		for _, cand := range []string{
+			filepath.Join(r, "projects", enc, sessionID+".jsonl"),
+			filepath.Join(r, "sessions", sessionID+".jsonl"),
+		} {
+			if _, err := os.Stat(cand); err == nil {
+				targetPath = cand
+				break
+			}
+		}
+		if targetPath != "" {
+			break
+		}
+	}
+	if targetPath == "" {
+		return nil
+	}
+	meta := s.inspectMagiSessionFile(targetPath, sessionID)
+	if !meta.valid || meta.isChild || (meta.workdir != "" && canonicalRepoPath(meta.workdir) != repoPath) {
+		return nil
+	}
+	f, err := os.Open(targetPath)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	var turns []SeatInquiry
+	var curQ string
+	var curAns strings.Builder
+	var curTS string
+	flushTurn := func() {
+		if strings.TrimSpace(curQ) != "" && strings.TrimSpace(curAns.String()) != "" {
+			turns = append(turns, SeatInquiry{
+				InquiryID: fmt.Sprintf("resume_%s_%d", sessionID, len(turns)+1),
+				SeatID:    st.SeatID,
+				SessionID: sessionID,
+				Zone:      st.Zone,
+				Delegate:  st.Delegate,
+				Question:  strings.TrimSpace(curQ),
+				Answer:    strings.TrimSpace(curAns.String()),
+				Source:    "delegate_consult",
+				AskedAt:   curTS,
+			})
+		}
+		curQ = ""
+		curAns.Reset()
+	}
+
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
+	for sc.Scan() {
+		var ev struct {
+			Type string          `json:"type"`
+			TS   string          `json:"ts"`
+			Data json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(sc.Bytes(), &ev) != nil {
+			continue
+		}
+		switch ev.Type {
+		case "prompt.submitted":
+			flushTurn()
+			curTS = ev.TS
+			var ps struct {
+				Parts []struct {
+					Kind string `json:"kind"`
+					Text string `json:"text"`
+				} `json:"parts"`
+			}
+			if json.Unmarshal(ev.Data, &ps) == nil {
+				var qParts []string
+				for _, p := range ps.Parts {
+					if p.Kind == "text" && strings.TrimSpace(p.Text) != "" {
+						qParts = append(qParts, strings.TrimSpace(p.Text))
+					}
+				}
+				curQ = strings.Join(qParts, "\n")
+			}
+		case "part.appended":
+			var pa struct {
+				Role string `json:"role"`
+				Part struct {
+					Kind string `json:"kind"`
+					Text string `json:"text"`
+				} `json:"part"`
+			}
+			if json.Unmarshal(ev.Data, &pa) == nil && pa.Role == "assistant" && pa.Part.Kind == "text" && strings.TrimSpace(pa.Part.Text) != "" {
+				if curAns.Len() > 0 {
+					curAns.WriteString("\n\n")
+				}
+				curAns.WriteString(strings.TrimSpace(pa.Part.Text))
+			}
+		}
+	}
+	flushTurn()
+	return turns
+}
+
+func (s *Service) loadCodexSessionTurns(st archetype.Seat, repoPath, sessionID string) []SeatInquiry {
+	cdxHome := codexHomeDir()
+	if cdxHome == "" {
+		return nil
+	}
+	matches, _ := filepath.Glob(filepath.Join(cdxHome, "sessions", "*", "*", "*", "*"+sessionID+".jsonl"))
+	if len(matches) == 0 {
+		return nil
+	}
+	targetPath := matches[len(matches)-1]
+	meta := s.inspectCodexSessionFile(targetPath)
+	if !meta.valid || meta.isChild || canonicalRepoPath(meta.workdir) != repoPath {
+		return nil
+	}
+	f, err := os.Open(targetPath)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	var turns []SeatInquiry
+	var curQ string
+	var curAns strings.Builder
+	flushTurn := func() {
+		if strings.TrimSpace(curQ) != "" && strings.TrimSpace(curAns.String()) != "" {
+			turns = append(turns, SeatInquiry{
+				InquiryID: fmt.Sprintf("resume_%s_%d", sessionID, len(turns)+1),
+				SeatID:    st.SeatID,
+				SessionID: sessionID,
+				Zone:      st.Zone,
+				Delegate:  st.Delegate,
+				Question:  strings.TrimSpace(curQ),
+				Answer:    strings.TrimSpace(curAns.String()),
+				Source:    "delegate_consult",
+				AskedAt:   meta.updatedAt,
+			})
+		}
+		curQ = ""
+		curAns.Reset()
+	}
+
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
+	for sc.Scan() {
+		var ev struct {
+			Type    string          `json:"type"`
+			Payload json.RawMessage `json:"payload"`
+		}
+		if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Type != "response_item" {
+			continue
+		}
+		var ri struct {
+			Type    string `json:"type"`
+			Role    string `json:"role"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		if json.Unmarshal(ev.Payload, &ri) != nil || ri.Type != "message" {
+			continue
+		}
+		var parts []string
+		for _, c := range ri.Content {
+			t := strings.TrimSpace(c.Text)
+			if t == "" || strings.HasPrefix(t, "<environment_context>") || strings.HasPrefix(t, "<permissions") || strings.HasPrefix(t, "# AGENTS.md") {
+				continue
+			}
+			parts = append(parts, t)
+		}
+		txt := strings.Join(parts, "\n")
+		if txt == "" {
+			continue
+		}
+		if ri.Role == "user" {
+			flushTurn()
+			curQ = txt
+		} else if ri.Role == "assistant" && curQ != "" {
+			if curAns.Len() > 0 {
+				curAns.WriteString("\n\n")
+			}
+			curAns.WriteString(txt)
+		}
+	}
+	flushTurn()
+	return turns
+}
+
+func (s *Service) loadClaudeSessionTurns(st archetype.Seat, repoPath, sessionID string) []SeatInquiry {
+	root := claudeConfigDir()
+	if root == "" {
+		return nil
+	}
+	targetPath := filepath.Join(root, "projects", encodeWorkdirHyphen(repoPath), sessionID+".jsonl")
+	meta := s.inspectClaudeSessionFile(targetPath, sessionID)
+	if !meta.valid || meta.isChild {
+		return nil
+	}
+	f, err := os.Open(targetPath)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	var turns []SeatInquiry
+	var curQ string
+	var curAns strings.Builder
+	flushTurn := func() {
+		if strings.TrimSpace(curQ) != "" && strings.TrimSpace(curAns.String()) != "" {
+			turns = append(turns, SeatInquiry{
+				InquiryID: fmt.Sprintf("resume_%s_%d", sessionID, len(turns)+1),
+				SeatID:    st.SeatID,
+				SessionID: sessionID,
+				Zone:      st.Zone,
+				Delegate:  st.Delegate,
+				Question:  strings.TrimSpace(curQ),
+				Answer:    strings.TrimSpace(curAns.String()),
+				Source:    "delegate_consult",
+				AskedAt:   meta.updatedAt,
+			})
+		}
+		curQ = ""
+		curAns.Reset()
+	}
+
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
+	for sc.Scan() {
+		var ev struct {
+			Type    string          `json:"type"`
+			Message json.RawMessage `json:"message"`
+		}
+		if json.Unmarshal(sc.Bytes(), &ev) != nil || (ev.Type != "user" && ev.Type != "assistant") {
+			continue
+		}
+		var msg struct {
+			Content any `json:"content"`
+		}
+		if json.Unmarshal(ev.Message, &msg) != nil {
+			continue
+		}
+		var txt string
+		switch v := msg.Content.(type) {
+		case string:
+			txt = strings.TrimSpace(v)
+		case []any:
+			var parts []string
+			for _, item := range v {
+				if m, ok := item.(map[string]any); ok {
+					if m["type"] == "text" {
+						if t, _ := m["text"].(string); strings.TrimSpace(t) != "" {
+							parts = append(parts, strings.TrimSpace(t))
+						}
+					}
+				}
+			}
+			txt = strings.Join(parts, "\n")
+		}
+		if txt == "" {
+			continue
+		}
+		if ev.Type == "user" {
+			flushTurn()
+			curQ = txt
+		} else if ev.Type == "assistant" && curQ != "" {
+			if curAns.Len() > 0 {
+				curAns.WriteString("\n\n")
+			}
+			curAns.WriteString(txt)
+		}
+	}
+	flushTurn()
+	return turns
+}
+
+// LoadSeatSessionTranscript returns combined `/resume` harness turns + NERV SeatInquiry turns for `(seatID, sessionID)`.
+func (s *Service) LoadSeatSessionTranscript(ctx context.Context, readerZone zone.Zone, seatID, sessionID string) ([]SeatInquiry, error) {
+	if !readerZone.Valid() {
+		return nil, zone.ErrInvalidZone
+	}
+	cleanSeat := strings.TrimSpace(seatID)
+	sessID, err := normalizeSeatSessionID(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	seats, err := s.ListSeats(ctx, readerZone)
+	if err != nil {
+		return nil, err
+	}
+	st, ok := seats[cleanSeat]
+	if !ok || (readerZone == zone.Open && st.Zone != zone.Open) {
+		return nil, fmt.Errorf("seat %q is not provisioned", cleanSeat)
+	}
+	var out []SeatInquiry
+	if st.Zone == zone.Secure && sessID != "default" {
+		out = append(out, s.LoadHarnessSessionTurns(st, sessID, 25)...)
+	}
+	for _, inq := range s.readSeatInquiriesForSeat(st.Zone, st.SeatID) {
+		if inq.SessionID == sessID {
+			out = append(out, inq)
+		}
+	}
+	return out, nil
+}

@@ -63,8 +63,8 @@ func run(args []string) int {
 		return cmdAgents(dataDir, args[1:])
 	case "status", "cases":
 		return cmdStatus(dataDir)
-	case "archetypes":
-		return cmdArchetypes()
+	case "archetypes", "templates":
+		return cmdArchetypes(args[1:])
 	case "seat":
 		return cmdSeat(dataDir, args[1:])
 	case "seats":
@@ -237,7 +237,12 @@ func cmdInit(dataDir string) int {
 [endpoints.local-ollama]
 zone = "secure"
 base_url = "http://127.0.0.1:11434/v1"
+harnesses = ["codex", "magi", "opencode"]
+fallback_model = "qwen3-coder:30b"
 approved_for_secure = true
+
+[endpoints.local-ollama.models."qwen3-coder:30b"]
+modalities = ["text"]
 
 [endpoints.public-cloud]
 zone = "open"
@@ -351,18 +356,39 @@ func cmdDoctor(dataDir string) int {
 	return exitCode
 }
 
-func cmdArchetypes() int {
-	fmt.Printf("%-20s %-8s %-24s %-30s %s\n", "ARCHETYPE", "ZONE", "PLAYBOOK", "TOOL PRESETS", "NAMESPACES")
-	fmt.Println(strings.Repeat("─", 104))
-	for _, a := range archetype.All() {
-		presets := make([]string, 0, len(a.DefaultToolPresets))
-		for _, p := range a.DefaultToolPresets {
-			presets = append(presets, string(p))
+func cmdArchetypes(args []string) int {
+	fs := flag.NewFlagSet("archetypes", flag.ContinueOnError)
+	cfgFile := fs.String("config", "", "path to nerv.toml (default $NERV_CONFIG or ./nerv.toml)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	cfg, _, err := loadRuntimeConfig(*cfgFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	svc := app.NewService(nil, nil)
+	if cfg != nil {
+		svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
+		svc.WithExecutionEngine(nil, nil, engine.BuildDelegates(engine.Options{}, cfg, "", nil))
+	}
+	routes := svc.TemplateRoutes(zone.Secure)
+	for _, spec := range archetype.All() {
+		fmt.Printf("%s  %s  기본=%v 선택=%v\n", spec.ID, spec.TitleKO, spec.RequiredCapabilities, spec.OptionalCapabilities)
+		matched := false
+		for _, r := range routes {
+			if r.Template == spec.ID {
+				model := r.Model
+				if model == "" {
+					model = "(default model)"
+				}
+				fmt.Printf("  %s / %s / %s / %s  %v\n", r.Zone, r.Delegate, r.Endpoint, model, r.Capabilities)
+				matched = true
+			}
 		}
-		fmt.Printf("%-20s %-8s %-24s %-30s %s\n",
-			a.ID, a.DefaultZone, a.DefaultPlaybookID,
-			strings.Join(presets, ","),
-			strings.Join(a.NamespacePrefixes, ", "))
+		if !matched {
+			fmt.Println("  사용 가능한 실행 구성 없음 (nerv.toml의 harnesses 및 models 설정 확인)")
+		}
 	}
 	return 0
 }
@@ -383,16 +409,18 @@ func cmdSeat(dataDir string, args []string) int {
 	}
 	fs := flag.NewFlagSet("seat add", flag.ContinueOnError)
 	id := fs.String("id", "", "domain seat ID (e.g. orders-api)")
-	arch := fs.String("archetype", "", "archetype ID (e.g. backend-dev)")
+	arch := fs.String("archetype", "", "execution boundary ID (code-readwrite | code-readonly | external-research)")
 	z := fs.String("zone", "", "security zone (defaults to archetype default_zone)")
 	repoID := fs.String("repo", "", "optional repository ID from [repos.<id>] in nerv.toml")
-	del := fs.String("delegate", "codex", "preferred delegate harness")
+	del := fs.String("delegate", "", "optional harness filter")
 	mod := fs.String("model", "", "optional preferred model identifier")
+	reqCapsCSV := fs.String("require", "", "comma-separated additional required capabilities (vision_input,external_publish,image_gen)")
+	inst := fs.String("instructions", "", "optional per-agent behavioral instructions")
 	epName := fs.String("endpoint", "", "endpoint profile name defined in nerv.toml")
 	cfgFile := fs.String("config", "", "path to nerv.toml (default $NERV_CONFIG or ./nerv.toml)")
 	ns := fs.String("ns", "", "comma-separated allowed artifact namespaces")
-	if err := fs.Parse(args[1:]); err != nil || *id == "" || *arch == "" || *ns == "" {
-		fmt.Fprintln(os.Stderr, "usage: nerv seat add -id orders-api -archetype backend-dev [-repo orders] [-endpoint local-ollama] [-delegate codex] [-model qwen3-coder:30b] -ns \"services/orders/**\"")
+	if err := fs.Parse(args[1:]); err != nil || *id == "" || *arch == "" {
+		fmt.Fprintln(os.Stderr, "usage: nerv seat add -id orders-api -archetype code-readwrite [-require vision_input] [-repo orders] [-endpoint local-ollama] [-delegate codex] [-model qwen3-coder:30b] -ns \"services/orders/**\"")
 		return 2
 	}
 	spec, ok := archetype.Lookup(archetype.ID(*arch))
@@ -400,11 +428,21 @@ func cmdSeat(dataDir string, args []string) int {
 		fmt.Fprintf(os.Stderr, "nerv seat add: unknown archetype %q\n", *arch)
 		return 1
 	}
+	if strings.TrimSpace(*ns) == "" {
+		if spec.DefaultNamespace == "" {
+			fmt.Fprintln(os.Stderr, "-ns is required for this template")
+			return 2
+		}
+		*ns = spec.DefaultNamespace
+	}
 	seatZone := spec.DefaultZone
 	if *z != "" {
 		seatZone = zone.Zone(*z)
 	}
-	if *epName == "" {
+	if spec.Legacy && *del == "" {
+		*del = "codex"
+	}
+	if spec.Legacy && *epName == "" {
 		if seatZone == zone.Secure {
 			*epName = "local-ollama"
 		} else {
@@ -420,6 +458,25 @@ func cmdSeat(dataDir string, args []string) int {
 	if err := cfg.AllowsZone(seatZone); err != nil {
 		fmt.Fprintf(os.Stderr, "nerv seat add: %v\n", err)
 		return 1
+	}
+	svc, err := openService(dataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+		return 1
+	}
+	var reqCaps []archetype.Capability
+	for _, tok := range splitCSV(*reqCapsCSV) {
+		reqCaps = append(reqCaps, archetype.Capability(tok))
+	}
+	svc.WithEndpoints(cfg.AllEndpoints()).WithRepos(cfg.Repos).WithDeploymentTier(cfg.DeploymentTier)
+	if !spec.Legacy {
+		svc.WithExecutionEngine(nil, nil, engine.BuildDelegates(engine.Options{}, cfg, "", nil))
+		route, rErr := svc.SelectTemplateRouteWithCapabilities(spec.ID, seatZone, *epName, *del, *mod, reqCaps)
+		if rErr != nil {
+			fmt.Fprintln(os.Stderr, "nerv seat add:", rErr)
+			return 1
+		}
+		*epName, *del, *mod = route.Endpoint, route.Delegate, route.Model
 	}
 	ep, err := cfg.ResolveEndpoint(*epName)
 	if err != nil {
@@ -442,22 +499,18 @@ func cmdSeat(dataDir string, args []string) int {
 		return 1
 	}
 	seat := archetype.Seat{
-		SeatID:            *id,
-		ArchetypeID:       spec.ID,
-		Zone:              seatZone,
-		RepoID:            cleanRepo,
-		EndpointProfile:   ep.Name,
-		Delegate:          *del,
-		Model:             *mod,
-		ToolPresets:       spec.DefaultToolPresets,
-		AllowedNamespaces: splitCSV(*ns),
+		SeatID:               *id,
+		ArchetypeID:          spec.ID,
+		Zone:                 seatZone,
+		RepoID:               cleanRepo,
+		EndpointProfile:      ep.Name,
+		Delegate:             *del,
+		Model:                *mod,
+		RequiredCapabilities: reqCaps,
+		Instructions:         *inst,
+		ToolPresets:          spec.DefaultPresetsForZone(seatZone),
+		AllowedNamespaces:    splitCSV(*ns),
 	}
-	svc, err := openService(dataDir)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
-		return 1
-	}
-	svc.WithEndpoints(cfg.AllEndpoints()).WithRepos(cfg.Repos).WithDeploymentTier(cfg.DeploymentTier)
 	if err := svc.ProvisionSeat(context.Background(), seat, ep); err != nil {
 		fmt.Fprintf(os.Stderr, "nerv seat add: %v\n", err)
 		return 1
@@ -471,12 +524,15 @@ func cmdSeatSwitch(dataDir string, args []string) int {
 	id := fs.String("id", "", "seat ID to switch")
 	z := fs.String("zone", "secure", "seat zone (secure|open)")
 	del := fs.String("delegate", "", "new delegate harness (magi|agy|claude|codex|opencode)")
+	arch := fs.String("archetype", "", "optional new boundary ID (code-readwrite | code-readonly | external-research)")
 	epName := fs.String("endpoint", "", "new endpoint profile from nerv.toml")
 	mod := fs.String("model", "", "new model identifier (e.g. claude-sonnet-4-6)")
+	reqCapsFlag := fs.String("require", "\x00__unset__", "optional comma-separated required capabilities (pass \"\" to clear)")
+	inst := fs.String("instructions", "\x00__unset__", "optional updated behavioral instructions (pass \"\" to clear)")
 	cfgFile := fs.String("config", "", "path to nerv.toml")
 	reason := fs.String("reason", "operator failover", "reason for switching")
-	if err := fs.Parse(args); err != nil || *id == "" || (*del == "" && *epName == "" && *mod == "") {
-		fmt.Fprintln(os.Stderr, "usage: nerv seat switch -id billing-api [-delegate magi] [-endpoint vpc-bedrock] [-model claude-sonnet-4-6]")
+	if err := fs.Parse(args); err != nil || *id == "" || (*del == "" && *arch == "" && *epName == "" && *mod == "" && *reqCapsFlag == "\x00__unset__" && *inst == "\x00__unset__") {
+		fmt.Fprintln(os.Stderr, "usage: nerv seat switch -id billing-api [-archetype code-readwrite] [-require vision_input] [-delegate magi] [-endpoint vpc-bedrock] [-model claude-sonnet-4-6] [-instructions \"...\"]")
 		return 2
 	}
 	var resolvedEP *zone.EndpointProfile
@@ -495,8 +551,8 @@ func cmdSeatSwitch(dataDir string, args []string) int {
 			return 1
 		}
 		resolvedEP = &ep
-	} else if *cfgFile != "" {
-		cfg, err := config.Load(cfgPath)
+	} else {
+		cfg, _, err := loadRuntimeConfig(*cfgFile)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "nerv seat switch: load %s: %v\n", cfgPath, err)
 			return 1
@@ -510,12 +566,29 @@ func cmdSeatSwitch(dataDir string, args []string) int {
 	}
 	if loadedCfg != nil {
 		svc.WithEndpoints(loadedCfg.AllEndpoints()).WithDeploymentTier(loadedCfg.DeploymentTier)
+		svc.WithExecutionEngine(nil, nil, engine.BuildDelegates(engine.Options{}, loadedCfg, "", nil))
+	}
+	var instPtr *string
+	if *inst != "\x00__unset__" {
+		v := *inst
+		instPtr = &v
+	}
+	var reqCapsPtr *[]archetype.Capability
+	if *reqCapsFlag != "\x00__unset__" {
+		parsed := make([]archetype.Capability, 0)
+		for _, tok := range splitCSV(*reqCapsFlag) {
+			parsed = append(parsed, archetype.Capability(tok))
+		}
+		reqCapsPtr = &parsed
 	}
 	if err := svc.SwitchSeatRouting(context.Background(), *id, zone.Zone(*z), app.SeatRoutingUpdate{
-		NewDelegate: *del,
-		NewEndpoint: resolvedEP,
-		NewModel:    *mod,
-		Reason:      *reason,
+		NewArchetypeID:          archetype.ID(strings.TrimSpace(*arch)),
+		NewRequiredCapabilities: reqCapsPtr,
+		NewDelegate:             *del,
+		NewEndpoint:             resolvedEP,
+		NewModel:                *mod,
+		NewInstructions:         instPtr,
+		Reason:                  *reason,
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "nerv seat switch: %v\n", err)
 		return 1
@@ -2455,7 +2528,7 @@ func printUsage() {
 구성 및 거버넌스:
   nerv init                                      현재 작업공간에 .nerv 원장 및 기본 nerv.toml 생성
   nerv doctor                                    배포 등급, OS 샌드박스 및 5대 에이전트 런타임 점검
-  nerv archetypes                                내장 9종 역할 템플릿 조회
+  nerv templates                                 실행 경계 3모드 및 런타임 후보 조회 (별칭: archetypes)
 	nerv seat add -id ID -archetype ARCH -ns NS    담당 에이전트 등록
 	nerv seat dream [-id SEAT | -all]              에이전트 지식(Role Dossier) 정리
 	nerv seats [-zone secure|open]                 가시 구역 내 등록된 담당 에이전트 목록 조회
