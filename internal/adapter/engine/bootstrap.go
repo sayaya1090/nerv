@@ -197,6 +197,7 @@ func PrepareRuntimeConfig(ctx context.Context, svc *app.Service, cfg *config.Con
 	return app.RuntimeConfigBundle{
 		DeploymentTier: cfg.DeploymentTier,
 		Endpoints:      cfg.AllEndpoints(),
+		Repos:          maps.Clone(cfg.Repos),
 		Connectors:     conns,
 		Vaults:         vaults,
 		Scheduler:      BuildSchedulerConfig(cfg),
@@ -219,6 +220,7 @@ func WireConnectors(svc *app.Service, cfg *config.Config, allowLoopbackForTest b
 	return svc.ApplyRuntimeConfig(app.RuntimeConfigBundle{
 		DeploymentTier: cfg.DeploymentTier,
 		Endpoints:      cfg.AllEndpoints(),
+		Repos:          maps.Clone(cfg.Repos),
 		Connectors:     conns,
 		Vaults:         vaults,
 		Scheduler:      BuildSchedulerConfig(cfg),

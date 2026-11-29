@@ -52,14 +52,14 @@ nerv/
     ├── nerv-bridge/             # [라이브러리] window 전역 브리지 계약 (WindowRenderBridge, Live, Labels 등)
     ├── ui-components/           # [라이브러리] 공용 MD3 빌더(View), Font Awesome Pro+ SVG 아이콘(Icons), 파이프라인/격자/외부 링크 칩
     ├── shell-ui/                # [화면/셸] index.html, favicon.svg, vendor/fontawesome/, console.css, console.js(단일 WebSocket, rxjs 허브, 라우터)
-    ├── inbox-ui/                # [화면] 결정 수신함 (가로 스택 카드, 근거 게이트, 담당자 질의, CI/GitOps/카나리/문서 스냅샷)
-    ├── cases-ui/                # [화면] 새 케이스 + 다중 이슈 묶음/종결 + 단계 칸반 + 결정 전 실시간 스티어링/중단 콕핏 + 상세 DAG/보고서 발행
-    ├── hub-ui/                  # [화면] 공유 산출물 허브 파생 및 반출 계보 그래프 + 상태 칸반 + 문서 리더
-    ├── seats-ui/                # [화면] 활성 좌석 목록 + 유휴 좌석 멀티세션 직통 상담 + Role Dossier 숙성 열람 및 가지치기
-    ├── releases-ui/             # [화면] 추적 그래프, CI/Argo CD/Prometheus 검증 패널, 배포/롤백, 릴리즈 노트 발행
-    ├── agents-ui/               # [화면] 에이전트 가용성 관제 + 런타임 직통 개입/중단 + 상시 백그라운드 스케줄러 + 스쿼드×팀 2차원 격자
-    ├── cost-ui/                 # [화면] 구역별 토큰 소비, 재시도 낭비, 1차 관문 통과율, 고무도장 승인 품질 관제
-    ├── settings-ui/             # [화면] 표시 언어/테마 설정 + 실시간 시스템 환경 진단(Doctor) + nerv.toml 무중단 편집기
+    ├── inbox-ui/                # [화면] 결정 수신함 (결정 요청 카드, 판단 근거 게이트, 에이전트에게 질문, CI/GitOps/카나리/문서 스냅샷)
+    ├── cases-ui/                # [화면] 케이스 (새 케이스 만들기, 선택한 이슈로 케이스 만들기/기존 케이스에 연결, 진행 단계 칸반, 상세 6개 탭 및 실행 제어)
+    ├── hub-ui/                  # [화면] 산출물 저장소 (정본 산출물 파생 및 개방 구역 반출 계보 그래프 + 상태 칸반 + 문서 리더)
+    ├── seats-ui/                # [화면] 담당 에이전트 (담당 에이전트 등록, 에이전트에게 질문, 에이전트 지식 열람/원칙 삭제 및 에이전트 지식 정리)
+    ├── releases-ui/             # [화면] 릴리스 및 배포 (추적 그래프, 비동기 GitHub 워크플로/CI/Argo CD/Prometheus 패널, 배포 승인 요청/배포 실행/롤백)
+    ├── agents-ui/               # [화면] 런타임 상태 (에이전트 런타임 가용성, 추가 지시 보내기/실행 중단, 스케줄러, 케이스×담당 에이전트 격자)
+    ├── cost-ui/                 # [화면] 비용 및 승인 품질 (구역별 토큰 소비, 재시도 낭비, 1차 검증 관문 통과율, 심사 품질 관제)
+    ├── settings-ui/             # [화면] 설정 및 진단 (표시 언어/테마 설정 + 실시간 시스템 환경 진단(Doctor) + nerv.toml 무중단 편집기)
     ├── demo/                    # [정적 데모] 빌드 산출물 복사본에 가짜 API와 시뮬레이터를 주입하는 스크립트(build-demo.mjs)
     └── test/                    # [검증] Playwright 브라우저 회귀 스위트(console.cjs)
 ```
@@ -275,10 +275,10 @@ flowchart LR
 - **`cost-ui` (`/cost`)**: 원장 스키마 추가 없이 `cell.completed`, `gate.evaluated`, `decision.*`를 구역 범위 내에서 집계하는 `GET /api/telemetry/usage`(`UsageProjection`)를 시각화합니다. 총 소비 토큰, 재시도 낭비 토큰(`retry_waste_tokens`), 1차 관문 통과율(`first_pass_gate_rate`), 좌석/하네스/케이스별 예산 소진 현황과 고무도장 승인 품질 경보(`approval_quality.rubber_stamp_warning`)를 한 화면에서 점검합니다.
 - **`settings-ui` (`/settings`)**: 상단 툴바에서 개인 표시 환경 컨트롤을 분리해, 상단 툴바에는 실시간 연결 상태와 보안 구역(`Secure` / `Open`) 선택기만 남기고 좌측 하단 레일(`#open-settings`, 모바일은 상단 아이콘 버튼 `#mobile-settings`)을 통해 전용 설정 화면으로 진입합니다. 모든 세션에서 표시 언어(`#lang`)와 다크/라이트 테마(`#theme`)를 즉시 전환할 수 있으며, `secure` 관리자 세션에서는 실시간 시스템 환경 진단(`GET /api/doctor`: `deployment_tier`, OS 커널 샌드박스 `sandbox-exec`/`bwrap`, 5대 CLI 하네스, Vault, 커넥터)과 `nerv.toml` 런타임 설정 편집 및 무중단 반영(`GET/POST /api/settings`)을 지원합니다.
 
-### 4.4 `seats-ui` — 에이전트 좌석 현황, 유휴 좌석 멀티세션 상담 및 `Role Dossier` 숙성/가지치기
+### 4.4 `seats-ui` — 담당 에이전트 현황, 에이전트에게 질문 및 에이전트 지식 관리
 
-- **활성 에이전트 좌석 열람, 신규 배치, 3축 전환, 수면 공고화**: `seats-ui`는 열람 구역에서 접근 가능한 활성 에이전트 좌석의 직군(`Archetype`), 배정 하네스/엔드포인트, 허용 네임스페이스 현황을 카드 형태로 표시하며, `secure` 관리자 세션에서는 신규 좌석 배치(`POST /api/seats`), 좌석별 3축 라우팅 전환(`POST /api/seats/{seatId}/switch`), 수동 수면 공고화(`POST /api/seats/{seatId}/dream`)를 웹 화면에서 바로 실행합니다.
-- **유휴 좌석 멀티세션 직통 상담 창구 (`POST /api/seats/{seatId}/ask`)**: 진행 중인 케이스의 실시간 방향 교정/중단이 `/cases`와 `/agents`에 배치된 것과 역할을 나누어, `/seats`에는 케이스 개설 전 사전 브리핑이나 유휴 상태 좌석과의 주제별 대화를 위한 **멀티세션 직통 질의 패널**을 둡니다. 세션 ID별로 독립된 대화 스레드를 전환하거나 새 세션을 열어 읽기 전용 격리 환경에서 자유롭게 질의할 수 있습니다.
+- **담당 에이전트 열람, 등록, 3축 전환, 에이전트 지식 정리**: `seats-ui`는 열람 구역에서 접근 가능한 담당 에이전트의 역할 템플릿(`Archetype`), 배정 런타임/모델 연결 프로필, 허용 네임스페이스 현황을 카드 형태로 표시하며, `secure` 관리자 세션에서는 담당 에이전트 등록(`POST /api/seats`), 3축 라우팅 전환(`POST /api/seats/{seatId}/switch`), 에이전트 지식 정리(`POST /api/seats/{seatId}/dream`)를 웹 화면에서 바로 실행합니다.
+- **담당 에이전트에게 질문 (`POST /api/seats/{seatId}/ask`)**: 진행 중인 케이스의 추가 지시 보내기/실행 중단이 `/cases`와 `/agents`에 배치된 것과 역할을 나누어, `/seats`에는 케이스 개설 전 사전 브리핑이나 대기 중인 담당 에이전트와의 주제별 질의응답을 위한 **에이전트에게 질문 패널**을 둡니다. 세션 ID별로 독립된 대화 스레드를 전환하거나 새 세션을 열어 읽기 전용 격리 환경에서 질문할 수 있습니다.
 - **`Role Dossier` 숙성/감사 뷰**:
   - 토큰 예산 게이지(`활성 토큰 / 4,096 토큰`), 항목당 상한(`256 토큰`), 에피소드 버퍼(`최대 16건`, 드림 트리거 `5건`) 표시
   - `standing_corrections`(관리자 고정 원칙 및 `declassified_from` 출처 배지), `semantic_principles`(`applies_when` 조건 및 근거 케이스 포함), 단기 리플렉션 에피소드 버퍼 열람

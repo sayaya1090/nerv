@@ -6,23 +6,64 @@
 
 ---
 
-## 0. 용어 정의 (Glossary)
+## 0. 용어 정의 (Glossary — 내부 식별자와 표준 표시명 매핑)
 
-본 문서에서 사용하는 고유 용어는 아래 표에서 먼저 정의합니다.
+웹 콘솔과 문서에서는 운영자가 현재 단계와 버튼 동작을 즉시 파악할 수 있도록 아래 표준 표시명을 사용하며, API/이벤트/원장의 내부 식별자(`case_id`, `pact_id`, `seat_id`, `pact_ratify`, `declassify` 등)는 하위호환을 위해 기존 값을 그대로 유지합니다.
 
-| 용어 | 도입 배경 (왜 필요한가) | 정의 | 런타임 내 효과 |
+### 0.1 이슈에서 산출물까지
+
+| 내부 식별자 | 한국어 표시명 | 영어 표시명 | 사용 기준 및 런타임 역할 |
 |---|---|---|---|
-| **Case (케이스)** | 작업 티켓만 나열하면 원래 풀려던 문제와 기준선 수치가 사라집니다. | 해결할 단일 문제 또는 목표의 최상위 단위(Toyota A3 방식). 현상/기준선 수치, 목표 지표, 투입 한도(`Appetite`), 보안 등급, 헌장(`Pact`), 실측 결과를 묶습니다. | 관리자가 진행 상태/병목/결정 안건/결과를 조회하는 기본 단위가 됩니다. |
-| **Hill State (언덕 상태)** | 스텝 비율(“70% 완료”)은 원인을 못 찾고 헤매는 작업과 구현 막바지 작업을 구분하지 못합니다. | Shape Up 언덕 차트 기반 진행 지표입니다: **오르막(Uphill: 원인/해법 규명)** → **정점(Crest: 헌장 비준 대기)** → **내리막(Downhill: 격리 실행/관문 통과/통합 병합)**. | 오르막 내 재현 증거 확보 지연을 조기 경보(`At Risk`)로 잡고, 예산 소진 시 서킷 브레이커를 발동합니다. |
-| **Appetite (투입 한도)** | 끝없는 자율 재시도는 비용만 태우고 코드 처닝을 만듭니다. | 관리자가 Case나 태스크에 부여하는 최대 허용 시간/비용/재시도 예산입니다. | 한도 도달 시 어댑터가 `Interrupt`로 실행을 멈추고 결정 수신함으로 올립니다. |
-| **Archetype (표준 직군 프리셋)** | 에이전트가 매번 임의의 새 직군을 발명하게 두면 검증 기준 없는 페르소나가 난립합니다. | 실제 조직의 핵심 직무군 **9종**(`backend-dev`, `frontend-dev`, `architect`, `sre-ops`, `qa-release`, `product-designer`, `market-researcher`, `growth-marketer`, `security-auditor`)에 대해 기본 도구/권장 구역/검증 규칙(`Playbook`)을 정의한 표준 틀입니다. | 프로비저닝 시 검증된 직군만 원클릭으로 배치되며, `Seat`와 `1:N` 관계를 맺습니다. |
-| **Seat (담당 석)** | 일회성 에이전트를 매번 띄웠다 지우면 우리 제품/코드에 대한 학습이 영원히 0에 머뭅니다. | 특정 `Archetype`으로부터 생성되어 개별 도메인이나 마이크로서비스를 전담하는 상시 직무 인스턴스입니다(예: `Archetype=backend-dev` → `Seat=orders-api`, `Seat=payments-api`). | 고유 도메인 ID를 가지며, 모델/프로바이더(`EndpointProfile`)/하네스(`codex`↔`magi`) 3축 중 어느 것을 교체해도 직무 보관함(`Role Dossier`)을 그대로 승계합니다. |
-| **Role Dossier (직무 보관함)** | 범용 모델은 일반론만 알 뿐 우리 서비스의 과거 함정과 관리자의 판단 기준은 모릅니다. | 각 `Seat`가 케이스를 수행하며 리플렉션(단기)과 드림(장기 공고화)을 통해 관리하는 직무별 지식 저장소입니다. | 소속 `Zone` 경계를 지키는 범위 내에서만 교정/원칙을 축적하여 초급 담당자를 도메인 전문가로 숙성시킵니다. |
-| **Artifact Hub (산출물 허브)** | 산출물이 특정 태스크 인계에만 갇히면 다른 직군이 최신 스펙/조사표를 보지 못해 중복 작업을 합니다. | 타 직군이나 후속 케이스가 계속 참조할 **정본 산출물(Canonical Artifact)**을 주소(`도메인/이름@vN`)/계보(`derived_from`)/구역(`origin_zone`)과 함께 관리하는 애플리케이션 서비스입니다(하부 저장 포트는 `ArtifactStore`). | 케이스 로컬 임시물(Scratch)과 정본을 분리해 위키 쓰레기장화를 막고 구역 규칙에 따라 공유합니다. |
-| **Pact (헌장/계약)** | 말로만 합의하고 실행하면 제약 조건이 증발하고 역할 경계가 무너집니다. | 언덕 정점에서 확정되는 스키마 버전/리비전 관리 JSON 실행 계획서: 태스크/결정 의존성 DAG, `non_goals`, 입출력 산출물, 예산, **허용목록 기반 검증 러너(`verify_cmds`)**. | 사람 비준, 구역별 투영 뷰 생성, `Cell` 할당, 완료 시점(ETA) 계산, 통합 병합의 단일 기준이 됩니다. |
-| **Cell (격리실)** | 프롬프트 지시만으로는 CLI 에이전트의 셸 도구가 공유 트리를 건드리는 것을 못 막습니다. | 태스크 실행용 작업 `Cell`, 검증 전용 복제본 `Verify Cell`, 코디네이터 병합용 `Integration Cell`로 구분되는 일회용 격리 디렉터리(`git worktree` 또는 스냅샷 복사본). | 에이전트의 원본 브랜치 직접 접근을 차단하고, 검증 과정의 임시 파일 쓰기가 원본 산출물을 오염시키지 않게 합니다. |
-| **Gate (검증 관문)** | 만든 주체의 자기평가는 누락된 에지 케이스를 놓치며, 같은 모델은 같은 맹점을 공유합니다. | 태스크 완료 및 통합 병합을 승인하는 2중 관문입니다: (1) 허용목록 검증 러너(`Verify Cell`에서 실행) 통과 + (2) 기본 정책상 **작성자와 다른 모델 계열(Cross-Model Family)** 대의원의 독립 `Verify` 감사 통과. | 두 조건을 모두 통과한 영수증(`gate_receipt`)이 있어야만 산출물 등재와 브랜치 통합으로 진행합니다. |
-| **Zone (보안 구역)** | 사내 코드를 읽은 에이전트가 퍼블릭 LLM이나 외부 웹 도구로 맥락을 보내면 기밀이 유출됩니다. | **모델 엔드포인트 프로필(`EndpointProfile`)과 OS 네트워크 이그레스 정책**으로 정의되는 보안 등급(`secure` vs `open`). | 원장/산출물/Dossier/Pact 뷰/피드백 등 **모든 데이터 경로**에서 `secure → open` 무단 하향 유출을 차단합니다. |
+| `Issue` | **이슈** | **Issue** | 접수하거나 외부 트래커에서 연결한 문제 또는 요청(Jira 연동 시 공식 명칭인 **업무 항목(Work item)** 안내, 케이스 상세 탭에서는 **연결된 이슈**로 표시) |
+| `Case` | **케이스** | **Case** | 해결할 목표 하나를 중심으로 이슈, 실행 계획, 결정 요청, 실측 결과를 관리하는 최상위 단위 |
+| `Pact` | **실행 계획** | **Execution plan** | 작업, 의존성, 투입 한도, 허용목록 검증 기준(`verify_cmds`)을 담아 승인받는 JSON 계획 |
+| `Task` | **작업** | **Task** | 실행 계획에서 담당 에이전트에게 배정하는 개별 단위 업무 |
+| `Run` | **실행** | **Run** | 작업을 격리 작업공간에서 실제로 수행한 한 번의 기록(`받은 요청` / `현재 작업` / `최근 출력` 분리 표시) |
+| `Artifact` | **산출물** | **Artifact** | 작업에서 만들거나 참조하는 결과물 |
+| `Scratch` | **임시 산출물** | **Working artifact** | 해당 케이스 안에서만 쓰는 중간 결과물 |
+| `Canonical Artifact` | **정본 산출물** | **Canonical artifact** | 버전을 부여해 후속 작업과 다른 케이스가 참조하는 기준본 |
+| `Artifact Hub` | **산출물 저장소** | **Artifact repository** | 공유 산출물과 버전, 파생(`derived_from`) 및 반출 계보를 조회하는 저장소 |
+
+### 0.2 진행 단계, 한도, 검증
+
+| 내부 식별자 | 한국어 표시명 | 영어 표시명 | 사용 기준 및 런타임 역할 |
+|---|---|---|---|
+| `Hill State` | **진행 단계** | **Phase** | 케이스의 현재 위치 (`원인 및 해법 조사` → `실행 계획 승인 대기` → `실행 및 검증` → `검증 통과`) |
+| `Uphill` | **원인 및 해법 조사** | **Investigation** | 재현 근거와 근본 원인을 규명하는 초기 단계 |
+| `Crest` | **실행 계획 승인 대기** | **Awaiting plan approval** | 작성된 실행 계획이 사람의 승인을 기다리는 단계 |
+| `Downhill` | **실행 및 검증** | **Execution and verification** | 승인된 실행 계획을 격리 작업공간에서 수행하고 검증 관문을 통과하는 단계 |
+| `At Risk` | **지연 위험** | **At risk** | 시간 한도 절반 경과 시점까지 재현 근거가 확보되지 않았을 때 현재 단계와 함께 표시하는 경고 배지 |
+| `Appetite` | **투입 한도** | **Budget limits** | 케이스 또는 작업에 부여한 한도(상세 화면에서는 **시간 한도**, **비용 한도**, **재시도 한도**로 분리 표시) |
+| `Cell` | **격리 작업공간** | **Isolated workspace** | 원본 브랜치 오염을 막는 일회용 `git worktree` 또는 빈 스크래치 디렉터리 |
+| `Verify Cell` | **검증 작업공간** | **Verification workspace** | 허용목록 검증 러너와 교차 모델 감사를 독립 실행하는 복제 작업공간 |
+| `Integration Cell` | **통합 작업공간** | **Integration workspace** | 모든 작업을 위상 순서대로 병합하고 통합 검증을 수행하는 작업공간 |
+| `Gate` | **검증 관문** | **Verification gate** | 허용목록 러너 통과 + 이종 모델 계열 검증 통과로 구성되는 자동 검증 관문(결과는 **검증 통과**, 사람의 결정은 **승인**으로 구분) |
+| `gate_receipt` | **검증 통과 기록** | **Verification record** | 검증 관문을 통과했음을 증명하는 원장 영수증 |
+
+### 0.3 담당 에이전트, 런타임, 지식
+
+| 내부 식별자 | 한국어 표시명 | 영어 표시명 | 사용 기준 및 런타임 역할 |
+|---|---|---|---|
+| `Archetype` | **역할 템플릿** | **Role template** | 9종 표준 직무 템플릿(`backend-dev`, `frontend-dev`, `architect`, `sre-ops`, `qa-release`, `product-designer`, `market-researcher`, `growth-marketer`, `security-auditor`) |
+| `Seat` | **담당 에이전트** | **Assigned agent** | 역할 템플릿으로부터 생성되어 특정 서비스나 도메인을 전담하며 에이전트 지식을 축적하는 인스턴스 |
+| `Delegate` | **에이전트 런타임** | **Agent runtime** | 실제 CLI 실행기(`magi`, `agy`, `claude`, `codex`, `opencode`) |
+| `EndpointProfile` | **모델 연결 프로필** | **Model endpoint profile** | `nerv.toml`에 정의된 모델 API 엔드포인트와 보안 구역 허용 정책 |
+| `Playbook` | **역할별 검증 규칙** | **Role verification rules** | 역할 템플릿마다 요구되는 기본 검증 규칙 |
+| `Role Dossier` | **에이전트 지식** | **Agent knowledge** | 각 담당 에이전트가 케이스 수행을 통해 축적하고 승계하는 도메인 규칙 및 원칙 저장소 |
+| `Reflection` | **작업 회고** | **Task reflection** | 케이스 종료 직후 검증된 사실만 기록하는 단기 회고 |
+| `Dream` | **지식 정리** | **Knowledge consolidation** | 반복 확인된 회고를 장기 원칙으로 승격하고 토큰 예산 내로 정리하는 작업 |
+
+### 0.4 결정, 보안, 배포 및 콘솔 메뉴 표준
+
+| 내부 식별자 | 한국어 표시명 | 영어 표시명 | 사용 기준 및 버튼 동작 원칙 |
+|---|---|---|---|
+| `Decision Inbox` | **결정 수신함** | **Decision inbox** | 사람의 승인이 필요한 안건을 모아 처리하는 주 메뉴 |
+| `Decision Card` | **결정 요청** | **Decision request** | 개별 승인 안건 카드(`실행 계획 승인`, `반출 승인 요청`, `배포 승인 요청`, `마일스톤 면제` 등) |
+| `Evidence` | **판단 근거** | **Evidence** | 고위험 결정 승인 전 열람해야 하는 검증 결과와 해시 고정 요약 |
+| `Zone` (`secure` / `open`) | **보안 구역** (`보안 구역` / `개방 구역`) | **Security zone** (`Secure zone` / `Open zone`) | 모델 엔드포인트와 OS 네트워크 격리로 강제되는 데이터 경계 |
+| `Declassification request` | **반출 승인 요청** / **개방 구역에 게시** | **Declassification request** / **Publish to open zone** | 스캐너 통과 후 수신함에 올리는 **반출 승인 요청**과 승인 시 실행되는 **개방 구역에 게시**를 구분 표시 |
+| `Release` / `Deployment` | **릴리스** / **배포** | **Release** / **Deployment** | 출시 단위(**릴리스**, 주 메뉴 `릴리스 및 배포`)와 실제 환경 반영(**배포 승인 요청** / **배포 실행**)을 구분 표시 |
+| `Milestone waiver` | **마일스톤 면제** | **Milestone waiver** | 테스트 마일스톤 예외 승인 요청 |
 
 ---
 
@@ -295,7 +336,7 @@ LLM이 작성한 `Pact` 초안에 `sh -c "..."`나 임의 실행 파일 경로�
 flowchart LR
     CASE["케이스 종료"] --> REFL["1. 리플렉션 (Reflection)<br/>동일 또는 하위 Zone 출처 사실만 필터링해<br/>맥락(applies_when) 달린 에피소드로 임시 적재"]
     REFL --> BUF[("단기 에피소드 버퍼<br/>(최대 16건)")]
-    BUF -->|"유휴 시간 &<br/>미정리 에피소드 ≥ 5건"| DREAM["2. 드림 (Dream — 수면 공고화)<br/>/ ≥2개 케이스 반복 패턴 → 장기 원칙 승격<br/>/ 최신 정본과 모순된 구기억 superseded 은퇴<br/>/ 10케이스 연속 미인용 일반 원칙 → 아카이브 강등<br/>/ 활성 총량 ≤ 4,096 토큰 / 항목당 ≤ 256 토큰 유지"]
+    BUF -->|"유휴 시간 &<br/>미정리 에피소드 ≥ 5건"| DREAM["2. 드림 (Dream — 에이전트 지식 정리)<br/>/ ≥2개 케이스 반복 패턴 → 장기 원칙 승격<br/>/ 최신 정본과 모순된 구기억 superseded 은퇴<br/>/ 10케이스 연속 미인용 일반 원칙 → 아카이브 강등<br/>/ 활성 총량 ≤ 4,096 토큰 / 항목당 ≤ 256 토큰 유지"]
     DREAM --> CORE_MEM[("장기 직무 보관함<br/>(Role Dossier)")]
 ```
 
@@ -367,4 +408,4 @@ NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편�
 | **v0.2 — 9대 표준 직군 & 리플렉션/드림(`Role Dossier`)** |, 4대 네이티브 어댑터(`magi`, `agy`, `claude`, `codex`) 및 모델/프로바이더/하네스 3축 페일오버<br/>/ 9종 표준 직군 배치(`SeatProvisioner`, 네임스페이스 게시 권한 적용)<br/>/ 구역 규칙이 적용된 `Reflection` + `Dream`(4,096 토큰 예산/미인용/무효 원칙 강등) | **구현 완료** (다중 Seat 독립 숙성, 오염 요약 배제, 고무도장 승인 품질 측정 포함) |
 | **v0.3 — `handbook` 기반 GWT 멀티모듈 웹 콘솔 & Stage 2 몬테카를로 ETA** | - `clients/web/ui`(`nerv-bridge`, `ui-components`, `shell-ui` 외 화면 모듈 8종: `inbox`, `cases`, `hub`, `seats`, `releases`, `agents`, `cost`, `settings`) + `cmd/nerv-web` Go BFF 단일 WebSocket(`/api/stream`) 서빙 (레거시 `/api/events` SSE 제거)<br/>- 다크/라이트 테마, 한/영 언어팩, 실시간 `Doctor` 진단 및 `nerv.toml` 설정 편집, Playwright E2E(`console.cjs`, `demo-smoke.cjs`) 및 몬테카를로 `P50/P85` ETA | **구현 완료** |
 | **v0.4 — MSA 2-루프 자가개선, 경쟁 실행, 11종 외부 거버넌스 및 상시 스케줄러** | - `Stale` 산출물 점검(`nerv hub triage-stale`), Loop 1 자동 채택/폐기 루프, Loop 2 `Expand → Migrate → Contract`(`contract_retire`) 집행기, 상시 백그라운드 스케줄러(`[scheduler]`: `connector_sync`, `idle_dream`, `stale_triage`)<br/>- 정량 지표 경쟁 실행(`fan_out` + `winner_metric`) 및 11종 외부 트래커/CI/GitOps(Argo CD)/카나리(Prometheus)/문서(Confluence/Obsidian 양방향 발행) 연동 | **구현 완료** |
-| **v0.5 — OpenCode 5대 하네스, 단일 바이너리 내장 콘솔, 다중 이슈 종결 및 결정 전 실시간 스티어링** | - `opencode` 5번째 네이티브 대의원 통합(`opencode serve` 샌드박스 사이드카 및 프록시/`auth_env` 인증 분리) 및 `make install` 단일 바이너리(`go:embed`) 웹 콘솔 내장 서빙<br/>- 다중 이슈 일괄 케이스 발행/배정(`open → secure` 교차 케이스 ID 비노출 분리 저장), 에이전트 댓글 기반 이슈/GitLab MR 종결, 좌석 멀티세션 직통 질의 및 결정 전 실시간 스티어링/중단(`SteerCase`) | **구현 완료** |
+| **v0.5 — OpenCode 5대 런타임, 단일 바이너리 내장 콘솔, 다중 이슈 종결 및 결정 전 실행 제어** | - `opencode` 5번째 에이전트 런타임 통합(`opencode serve` 샌드박스 사이드카 및 프록시/`auth_env` 인증 분리) 및 `make install` 단일 바이너리(`go:embed`) 웹 콘솔 내장 서빙<br/>- 다중 이슈 일괄 케이스 생성/연결(`open → secure` 교차 케이스 ID 비노출 분리 저장), 에이전트 댓글 기반 이슈/GitLab MR 종결, 담당 에이전트에게 질문(멀티세션) 및 결정 전 추가 지시 보내기/실행 중단(`SteerCase`) | **구현 완료** |

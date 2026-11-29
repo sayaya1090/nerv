@@ -39,8 +39,9 @@ async function run() {
     }));
     execFileSync(cli,['declass','-case','CASE-UI','-id','dec_ui','-src','test/sample@v1','-summary','공개 요약'],{cwd:state,env});
     const cfgPath = join(state, 'nerv.toml');
+    writeFileSync(cfgPath, 'deployment_tier = "hybrid-zones"\n\n[integrations.gh-broken]\nprovider = "github"\nzone = "secure"\nrepo = "acme/orders-service"\nauth_env = "NERV_MISSING_GH_TOKEN_P23"\nallow_outbound_push = true\n');
     const port=process.env.NERV_UI_TEST_PORT || '18493', url='http://127.0.0.1:'+port;
-    server=spawn(web,['-addr','127.0.0.1:'+port,'-static',join(repo,'clients/web/ui/build/console')],{cwd:state,env,stdio:['ignore','pipe','inherit']});
+    server=spawn(web,['-addr','127.0.0.1:'+port,'-disable-delegates','-static',join(repo,'clients/web/ui/build/console')],{cwd:state,env,stdio:['ignore','pipe','inherit']});
     await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('server exited');})]);
     const rawSessionJson = readFileSync(join(state,'web-session.token'),'utf8');
     const tokens=JSON.parse(rawSessionJson);
@@ -76,7 +77,7 @@ async function run() {
     await manager.locator('.inquiry-input input').fill('원가율이나 내부 경로가 남았나요?');
     await manager.locator('.inquiry-send').click();
     await manager.locator('details.inquiry-collapse summary').click();
-    await manager.getByText('코디네이터 요약 - 대의원 미호출',{exact:true}).waitFor();
+    await manager.getByText('코디네이터 요약 - 에이전트 런타임 미호출',{exact:true}).waitFor();
     await manager.locator('.inquiry-turn .inquiry-a').first().waitFor();
     assert.equal(await manager.locator('#snackbar').evaluate(el => el.open), true, 'snackbar must open upon recording inquiry answer');
     const inboxText = await manager.locator('#nerv-view').innerText();
@@ -101,7 +102,7 @@ async function run() {
     });
     assert.deepEqual(mobileProtrusions, [], 'mobile inbox elements must not protrude past parent container');
     await manager.setViewportSize({width: 1280, height: 720});
-    const approveBtn = manager.getByText('(권장) 공개본 허브 게시 승인',{exact:true});
+    const approveBtn = manager.getByText('(권장) 개방 구역에 게시 승인',{exact:true});
     assert.notEqual(await approveBtn.getAttribute('disabled'), null, 'high-risk approval button must start disabled before evidence token');
     let failFirstMint = true;
     await manager.route('**/api/decisions/evidence', async route => {
@@ -121,18 +122,18 @@ async function run() {
     await manager.locator('.reissue-token').click();
     assert.equal((await minted).status(), 200);
     await manager.unroute('**/api/decisions/evidence');
-    await manager.locator('md-filled-button:not([disabled])').filter({hasText:'(권장) 공개본 허브 게시 승인'}).waitFor();
+    await manager.locator('md-filled-button:not([disabled])').filter({hasText:'(권장) 개방 구역에 게시 승인'}).waitFor();
 
     writeFileSync(join(state, 'evidence-tokens.json'), '{}');
     await approveBtn.click();
     const expiredAttempt = manager.waitForResponse(r => r.url().endsWith('/api/decisions/resolve'));
     await manager.locator('#apply').click();
     assert.equal((await expiredAttempt).status(), 400);
-    await manager.locator('md-filled-button[disabled]').filter({hasText:'(권장) 공개본 허브 게시 승인'}).waitFor();
+    await manager.locator('md-filled-button[disabled]').filter({hasText:'(권장) 개방 구역에 게시 승인'}).waitFor();
     const reminted = manager.waitForResponse(r => r.url().endsWith('/api/decisions/evidence'));
     await manager.locator('details.evidence-gate summary').click();
     assert.equal((await reminted).status(), 200);
-    await manager.locator('md-filled-button:not([disabled])').filter({hasText:'(권장) 공개본 허브 게시 승인'}).waitFor();
+    await manager.locator('md-filled-button:not([disabled])').filter({hasText:'(권장) 개방 구역에 게시 승인'}).waitFor();
 
     await approveBtn.click();
     const openRoot=join(state,'hub','open');
@@ -144,7 +145,7 @@ async function run() {
     assert.equal((await failed).status(),400);
     rmSync(obstruction);
     await manager.locator('#refresh').click();
-    await manager.getByText('승인된 공개본 게시 재시도',{exact:true}).click();
+    await manager.getByText('승인된 산출물 개방 구역에 게시 재시도',{exact:true}).click();
     await manager.locator('#apply').click();
     await observer.getByText('대기 중인 결정이 없습니다.').waitFor();
     assert.equal(await observer.evaluate(()=>window.__nerv_stream_status?.getValue().state),'live');
@@ -176,6 +177,10 @@ async function run() {
     await manager.locator('.depth-crumb').waitFor();
     assert((await motions()).includes('depth-down'),'case detail motion: '+JSON.stringify(await motions()));
     await manager.getByText('증거 확보',{exact:true}).waitFor();
+    await manager.getByText('시간 한도',{exact:true}).waitFor();
+    await manager.getByText('비용 한도',{exact:true}).waitFor();
+    await manager.getByText('재시도 한도',{exact:true}).waitFor();
+    assert.equal(await manager.locator('.case-detail-tabs .case-tab-btn').count(), 6, 'case detail must render 6 standardized tabs');
     await manager.locator('svg.flow-svg.stage-graph .flow-node').first().waitFor();
     assert.match(manager.url(),/\/cases\/CASE-UI$/);
 
@@ -246,7 +251,13 @@ async function run() {
     assert.equal(await manager.locator('#add-ep-btn').count(), 0, 'file-only Endpoint section must be read-only in Web UI');
     await manager.locator('#save-settings-btn').click();
     await manager.getByText('런타임 설정(nerv.toml)을 저장하고 즉시 반영했습니다.').first().waitFor();
-    assert(existsSync(cfgPath), 'POST /api/settings must atomically write nerv.toml');
+    assert(readFileSync(cfgPath, 'utf8').includes('[scheduler]'), 'POST /api/settings must atomically write nerv.toml');
+
+    // P2-1 & P2-3: /releases loads asynchronously from /api/releases/ci and renders missing auth_env as 조회 오류!
+    await manager.locator('#railNav .dest[href="/releases"]').click();
+    await manager.locator('.connector-workflows-panel').waitFor();
+    await manager.locator('.connector-workflows-panel').getByText('조회 오류', {exact: true}).first().waitFor();
+    await manager.locator('.connector-workflows-panel').getByText('NERV_MISSING_GH_TOKEN_P23', {exact: false}).first().waitFor();
 
     // Verify FlowGraph resize listeners are cleaned up on screen navigation without resizing!
     const resizeAdds = await manager.evaluate(async () => {

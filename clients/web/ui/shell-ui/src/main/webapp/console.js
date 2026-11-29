@@ -722,8 +722,8 @@
   function prune(seatId,seatZone,entryId,label) {
     if (submitting || pending || !manager) return;
     pending={kind:"prune", seatId, seatZone:seatZone||zone, entryId};
-    $("confirm-body").textContent=seatId+" / "+entryId+"\n"+t("shell.confirm.prune","직무 보관함 항목을 삭제합니다: ")+label;
-    openConfirm("shell.confirm.prune_title", "보관함 원칙 삭제", "shell.apply.prune", "원칙 삭제");
+    $("confirm-body").textContent=seatId+" / "+entryId+"\n"+t("shell.confirm.prune","에이전트 지식 항목을 삭제합니다: ")+label;
+    openConfirm("shell.confirm.prune_title", "에이전트 지식 원칙 삭제", "shell.apply.prune", "원칙 삭제");
   }
   function deployRelease(releaseId,label) {
     if (submitting || pending || !manager || zone!=="secure") return;
@@ -734,7 +734,7 @@
   function rollbackRelease(releaseId,label) {
     if (submitting || pending || !manager || zone!=="secure") return;
     pending={kind:"rollback", releaseId, reason:"운영 콘솔 긴급 롤백"};
-    $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.rollback","배포된 릴리즈를 롤백합니다: ")+label;
+    $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.rollback","배포된 릴리스를 롤백합니다: ")+label;
     openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
   }
   async function postManagerAction(path, body, opts = {}) {
@@ -798,9 +798,23 @@
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/docs", payload, {
       doneNotice: res => {
         const dest = res?.published_doc?.url || res?.published_doc?.rel_path || releaseId;
-        return t("shell.done.release_doc", "릴리즈 노트를 발행했습니다 ({dest}).", {dest});
+        return t("shell.done.release_doc", "릴리스 노트를 발행했습니다 ({dest}).", {dest});
       }
     });
+  }
+  async function loadConnectorCI(onResult) {
+    if (!zone) return;
+    const current = epoch, reqZone = zone;
+    try {
+      const data = await request("/api/releases/ci?zone=" + encodeURIComponent(reqZone));
+      if (current === epoch && zone === reqZone && typeof onResult === "function") {
+        onResult(JSON.stringify(data || {}));
+      }
+    } catch {
+      if (current === epoch && zone === reqZone && typeof onResult === "function") {
+        onResult("{}");
+      }
+    }
   }
   function createCase(caseId, goal, caseZone, extRef, maxMinutes, maxCostUsd) {
     const cleanId = String(caseId || "").trim();
@@ -832,7 +846,7 @@
       evidence_ref: String(evidenceRef || "").trim()
     }, {
       interruptible: true,
-      pendingNotice: t("shell.ops.investigating", "격리 셀에서 원인 조사를 실행하는 중…"),
+      pendingNotice: t("shell.ops.investigating", "격리 작업공간에서 원인 및 해법 조사를 실행하는 중…"),
       onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
       doneNotice: res => t("shell.done.investigate", "원인 조사를 완료했습니다 ({state}).", {state: res?.resulting_hill_state || "investigating"})
     });
@@ -843,21 +857,21 @@
     try {
       parsed = JSON.parse(String(pactJson || "{}"));
     } catch {
-      showNotice(t("shell.error.pact_json", "헌장(Pact) JSON 형식이 올바르지 않습니다."), true, true);
+      showNotice(t("shell.error.pact_json", "실행 계획(Pact) JSON 형식이 올바르지 않습니다."), true, true);
       return;
     }
     return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/pact/submit", {
       pact: parsed,
       decision_id: String(decisionId || "").trim()
     }, {
-      doneNotice: res => t("shell.done.pact_submitted", "실행 헌장을 검증하고 결정 수신함에 상정했습니다 ({id}).", {id: res?.decision_id || ""})
+      doneNotice: res => t("shell.done.pact_submitted", "실행 계획 승인을 요청했습니다 ({id}).", {id: res?.decision_id || ""})
     });
   }
   function ratifyCasePact(caseId, decisionId) {
     return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/pact/ratify", {
       decision_id: String(decisionId || "").trim()
     }, {
-      doneNotice: res => t("shell.done.pact_ratified", "실행 헌장을 비준 확정했습니다 ({id}).", {id: res?.case_id || caseId})
+      doneNotice: res => t("shell.done.pact_ratified", "실행 계획을 승인했습니다 ({id}).", {id: res?.case_id || caseId})
     });
   }
   function runCase(caseId, targetBranch, onResult) {
@@ -865,9 +879,9 @@
       target_branch: String(targetBranch || "main").trim()
     }, {
       interruptible: true,
-      pendingNotice: t("shell.ops.running_case", "격리 셀 실행 및 교차 검증 관문을 수행하는 중…"),
+      pendingNotice: t("shell.ops.running_case", "격리 작업공간 실행 및 검증 관문을 수행하는 중…"),
       onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
-      doneNotice: t("shell.done.case_ran", "케이스 격리 실행 및 검증을 완료했습니다 ({id}).", {id: caseId})
+      doneNotice: t("shell.done.case_ran", "케이스 격리 작업공간 실행 및 검증을 완료했습니다 ({id}).", {id: caseId})
     });
   }
   function requestDeclassify(caseId, decisionId, sourceUri, summary) {
@@ -878,12 +892,12 @@
       summary: String(summary || "").trim()
     }, {
       refreshOnError: true,
-      doneNotice: res => t("shell.done.declass_requested", "반출 스캐너 통과 후 결정 수신함에 상정했습니다 ({id}).", {id: res?.decision_id || sourceUri})
+      doneNotice: res => t("shell.done.declass_requested", "반출 승인을 요청했습니다 ({id}).", {id: res?.decision_id || sourceUri})
     });
   }
   function planRelease(releaseJson) {
     return postManagerAction("/api/releases", String(releaseJson || "{}"), {
-      doneNotice: res => t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
+      doneNotice: res => t("shell.done.release_planned", "새 릴리스 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
     });
   }
   function updateReleaseMilestone(releaseId, milestoneId, status, artifactUri, waiveDecisionId) {
@@ -900,7 +914,7 @@
       case_id: String(caseId || "").trim(),
       candidate_sha: String(candidateSha || "").trim()
     }, {
-      doneNotice: res => t("shell.done.deploy_requested", "운영 배포 승인 카드를 결정 수신함에 상정했습니다 ({id}).", {id: res?.decision_id || releaseId})
+      doneNotice: res => t("shell.done.deploy_requested", "배포 승인을 요청했습니다 ({id}).", {id: res?.decision_id || releaseId})
     });
   }
   function requestMilestoneWaive(releaseId, milestoneId, caseId, reason) {
@@ -909,7 +923,7 @@
       case_id: String(caseId || "").trim(),
       reason: String(reason || "").trim()
     }, {
-      doneNotice: res => t("shell.done.waive_requested", "마일스톤 면제 승인 카드를 결정 수신함에 상정했습니다 ({id}).", {id: res?.decision_id || milestoneId})
+      doneNotice: res => t("shell.done.waive_requested", "마일스톤 면제를 요청했습니다 ({id}).", {id: res?.decision_id || milestoneId})
     });
   }
   function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv) {
@@ -923,7 +937,7 @@
       model: String(model || "").trim(),
       allowed_namespaces: ns
     }, {
-      doneNotice: res => t("shell.done.seat_provisioned", "전담 에이전트 좌석을 배치했습니다 ({id}).", {id: res?.seat_id || seatId})
+      doneNotice: res => t("shell.done.seat_provisioned", "담당 에이전트를 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
     });
   }
   function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason) {
@@ -934,14 +948,14 @@
       new_model: String(newModel || "").trim(),
       reason: String(reason || "").trim()
     }, {
-      doneNotice: t("shell.done.seat_switched", "좌석 라우팅을 전환했습니다 ({id}).", {id: seatId})
+      doneNotice: t("shell.done.seat_switched", "담당 에이전트 연결 구성을 변경했습니다 ({id}).", {id: seatId})
     });
   }
   function dreamSeat(seatId, seatZone) {
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/dream", {
       zone: String(seatZone || "").trim()
     }, {
-      doneNotice: t("shell.done.seat_dream", "직무 보관함 수면 공고화를 완료했습니다 ({id}).", {id: seatId})
+      doneNotice: t("shell.done.seat_dream", "에이전트 지식을 정리했습니다 ({id}).", {id: seatId})
     });
   }
   function runSchedulerJob(job) {
@@ -994,8 +1008,8 @@
     steering = true;
     showNotice(
       act === "interrupt"
-        ? t("shell.ops.interrupting", "실행 중인 에이전트에 즉시 중단 신호를 전달하는 중…")
-        : t("shell.ops.steering", "에이전트 진행 방향 교정 지시를 반영하는 중…"),
+        ? t("shell.ops.interrupting", "실행을 중단하는 중…")
+        : t("shell.ops.steering", "에이전트에 추가 지시를 보내는 중…"),
       false, false
     );
     try {
@@ -1013,10 +1027,10 @@
             msg = res.entry.agent_ack;
           } else {
             msg = act === "interrupt"
-              ? t("shell.done.case_interrupted", "진행 작업을 즉시 중단하고 조율 대기 상태로 전환했습니다 ({id}).", {id: cid})
+              ? t("shell.done.case_interrupted", "실행을 중단했습니다 ({id}).", {id: cid})
               : (act === "interrupt_and_steer"
-                ? t("shell.done.case_interrupt_steered", "진행 작업을 중단하고 새 스티어링 지시를 적용했습니다 ({id}).", {id: cid})
-                : t("shell.done.case_steered", "실시간 방향 교정 지시를 에이전트에 전달했습니다 ({id}).", {id: cid}));
+                ? t("shell.done.case_interrupt_steered", "실행을 중단하고 새 지시를 적용했습니다 ({id}).", {id: cid})
+                : t("shell.done.case_steered", "추가 지시를 보냈습니다 ({id}).", {id: cid}));
           }
           showNotice(msg, false, true);
         }
@@ -1030,8 +1044,8 @@
   function triageIssues(bodyJson) {
     return postManagerAction("/api/issues/triage", String(bodyJson || "{}"), {
       doneNotice: res => res.mode === "bundle_new_case"
-        ? t("shell.done.issues_bundled", "선택한 이슈 {n}건을 묶어 새 케이스({id})를 개설했습니다.", {n: res.count || 0, id: res.case_id || ""})
-        : t("shell.done.issues_assigned", "선택한 이슈 {n}건을 케이스({id})에 배정했습니다.", {n: res.count || 0, id: res.case_id || ""})
+        ? t("shell.done.issues_bundled", "선택한 이슈 {n}건으로 케이스({id})를 만들었습니다.", {n: res.count || 0, id: res.case_id || ""})
+        : t("shell.done.issues_assigned", "선택한 이슈 {n}건을 기존 케이스({id})에 연결했습니다.", {n: res.count || 0, id: res.case_id || ""})
     });
   }
   function closeIssue(issueId, bodyJson) {
@@ -1051,9 +1065,9 @@
       session_id: String(sessionId || "default").trim() || "default",
       question: q
     }, {
-      pendingNotice: t("shell.ask.sending", "담당 에이전트에 질문을 전달하는 중…"),
+      pendingNotice: t("shell.ask.sending", "담당 에이전트에 질문을 보내는 중…"),
       onResult: inq => { if (typeof onDone === "function") onDone(JSON.stringify(inq)); },
-      doneNotice: t("shell.done.seat_asked", "전담 에이전트({id}) 직통 응답을 기록했습니다.", {id: sid})
+      doneNotice: t("shell.done.seat_asked", "담당 에이전트({id})의 답변을 기록했습니다.", {id: sid})
     });
   }
   function ask(caseId, decisionId, targetSeat, question) {
@@ -1066,7 +1080,7 @@
       question: q
     }, {
       loudRefresh: true,
-      pendingNotice: t("shell.ask.sending", "담당 에이전트에 질문을 전달하는 중…"),
+      pendingNotice: t("shell.ask.sending", "담당 에이전트에 질문을 보내는 중…"),
       doneNotice: t("shell.ask.recorded", "담당 에이전트 답변을 기록했습니다.")
     });
   }
@@ -1077,16 +1091,16 @@
     try {
       if (action.kind==="prune") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","직무 보관함 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true);}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","에이전트 지식 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true);}
       } else if (action.kind==="deploy") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId}), false, true);}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.deploy","릴리스 배포를 기록했습니다 ({id}).",{id:action.releaseId}), false, true);}
       } else if (action.kind==="rollback") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/rollback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:action.reason})});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true);}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.rollback","릴리스 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true);}
       } else {
         const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.published?t("shell.done.published","공개본을 open 허브에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true);}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.published?t("shell.done.published","산출물을 개방 구역에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true);}
       }
     } catch(err) {
       if (current===epoch && err.status===409) {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
@@ -1157,7 +1171,7 @@
     exportRetro, publishCaseReport, publishReleaseDoc,
     createCase, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
-    planRelease, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
+    planRelease, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
     provisionSeat, switchSeat, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,

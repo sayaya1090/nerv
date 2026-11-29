@@ -3,6 +3,7 @@ package archetype
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -103,9 +104,38 @@ var (
 	ErrSeatMatchesArchetypeID = errors.New("seat_id must be a domain identifier distinct from archetype_id")
 	ErrNamespaceOutOfBounds   = errors.New("seat allowed_namespace exceeds archetype namespace prefix")
 	ErrDisallowedToolPreset   = errors.New("tool preset is not permitted in seat zone")
+	ErrInvalidModelName       = errors.New("invalid model identifier")
+	ErrInvalidRepoID          = errors.New("invalid repository identifier")
 )
 
-// ValidateSeat checks N:1 naming discipline, endpoint zone safety, tool presets, and artifact namespace bounds.
+var (
+	safeModelNameRe = regexp.MustCompile(`^[A-Za-z0-9_.:/#-]{1,96}$`)
+	safeRepoIDRe    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+)
+
+// ValidateModelIdentifier enforces the exact CLI model-flag grammar accepted by DelegateAdapters.
+func ValidateModelIdentifier(model string) error {
+	if model == "" {
+		return nil
+	}
+	if !safeModelNameRe.MatchString(model) {
+		return fmt.Errorf("%w: %q", ErrInvalidModelName, model)
+	}
+	return nil
+}
+
+// ValidateRepoID checks that a non-empty repository identifier is a safe single token.
+func ValidateRepoID(repoID string) error {
+	if repoID == "" {
+		return nil
+	}
+	if !safeRepoIDRe.MatchString(repoID) {
+		return fmt.Errorf("%w: %q", ErrInvalidRepoID, repoID)
+	}
+	return nil
+}
+
+// ValidateSeat checks N:1 naming discipline, endpoint zone safety, model/repo identifiers, tool presets, and artifact namespace bounds.
 func ValidateSeat(s Seat, ep zone.EndpointProfile) error {
 	if strings.TrimSpace(s.SeatID) == "" {
 		return errors.New("seat_id is required")
@@ -118,6 +148,12 @@ func ValidateSeat(s Seat, ep zone.EndpointProfile) error {
 		return fmt.Errorf("%w: %q", ErrSeatMatchesArchetypeID, s.SeatID)
 	}
 	if err := zone.ValidateSeatBinding(s.Zone, ep); err != nil {
+		return err
+	}
+	if err := ValidateModelIdentifier(s.Model); err != nil {
+		return err
+	}
+	if err := ValidateRepoID(s.RepoID); err != nil {
 		return err
 	}
 	for _, preset := range s.ToolPresets {

@@ -41,6 +41,7 @@ public final class Host {
     public static native void attachCaseDoc(String caseId, String provider, String decisionId, String source, String docPathOrPage);
     public static native void requestDeclassify(String caseId, String decisionId, String sourceUri, String summary);
     public static native void planRelease(String releaseJson);
+    public static native void loadConnectorCI(JsonCallback onResult);
     public static native void updateReleaseMilestone(String releaseId, String milestoneId, String status, String artifactUri, String waiveDecisionId);
     public static native void requestReleaseDeploy(String releaseId, String caseId, String candidateSha);
     public static native void requestMilestoneWaive(String releaseId, String milestoneId, String caseId, String reason);

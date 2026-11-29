@@ -206,12 +206,33 @@ func openExecutionService(dataDir, explicitCfgPath, explicitRepoRoot string) (*a
 }
 
 func cmdInit(dataDir string) int {
-	if _, err := jsonl.New(dataDir); err != nil {
-		fmt.Fprintf(os.Stderr, "nerv init: %v\n", err)
+	cfgPath := strings.TrimSpace(defaultConfigPath(""))
+	if cfgPath == "" {
+		fmt.Fprintln(os.Stderr, "nerv init: empty config file path")
 		return 1
 	}
-	cfgPath := defaultConfigPath("")
-	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
+	if strings.HasSuffix(cfgPath, "/") || (os.PathSeparator != '/' && strings.HasSuffix(cfgPath, string(os.PathSeparator))) {
+		fmt.Fprintf(os.Stderr, "nerv init: config path %q must be a file, not a directory\n", cfgPath)
+		return 1
+	}
+	statInfo, statErr := os.Stat(cfgPath)
+	if statErr == nil && statInfo.IsDir() {
+		fmt.Fprintf(os.Stderr, "nerv init: config path %q is an existing directory\n", cfgPath)
+		return 1
+	}
+	if statErr != nil && !os.IsNotExist(statErr) {
+		fmt.Fprintf(os.Stderr, "nerv init: inspect %s: %v\n", cfgPath, statErr)
+		return 1
+	}
+	needWriteCfg := os.IsNotExist(statErr)
+	if needWriteCfg {
+		parentDir := filepath.Dir(cfgPath)
+		if parentDir != "" && parentDir != "." {
+			if err := os.MkdirAll(parentDir, 0o755); err != nil {
+				fmt.Fprintf(os.Stderr, "nerv init: create config parent directory %s: %v\n", parentDir, err)
+				return 1
+			}
+		}
 		defaultCfg := `# NERV operator configuration
 [endpoints.local-ollama]
 zone = "secure"
@@ -227,6 +248,13 @@ approved_for_secure = false
 			fmt.Fprintf(os.Stderr, "nerv init: write %s: %v\n", cfgPath, err)
 			return 1
 		}
+	}
+	if _, err := jsonl.New(dataDir); err != nil {
+		if needWriteCfg {
+			_ = os.Remove(cfgPath)
+		}
+		fmt.Fprintf(os.Stderr, "nerv init: %v\n", err)
+		return 1
 	}
 	abs, _ := filepath.Abs(dataDir)
 	fmt.Printf("initialized NERV ledger at %s and config %s\n", abs, cfgPath)
@@ -399,11 +427,19 @@ func cmdSeat(dataDir string, args []string) int {
 		return 1
 	}
 	cleanRepo := strings.TrimSpace(*repoID)
-	if cleanRepo != "" && len(cfg.Repos) > 0 {
-		if _, ok := cfg.Repos[cleanRepo]; !ok {
+	if cleanRepo != "" {
+		if len(cfg.Repos) == 0 {
+			fmt.Fprintf(os.Stderr, "nerv seat add: -repo %q requires [repos.%s] in %s\n", cleanRepo, cleanRepo, cfgPath)
+			return 1
+		}
+		if strings.TrimSpace(cfg.Repos[cleanRepo]) == "" {
 			fmt.Fprintf(os.Stderr, "nerv seat add: repo %q is not defined in %s\n", cleanRepo, cfgPath)
 			return 1
 		}
+	}
+	if err := archetype.ValidateModelIdentifier(*mod); err != nil {
+		fmt.Fprintf(os.Stderr, "nerv seat add: %v\n", err)
+		return 1
 	}
 	seat := archetype.Seat{
 		SeatID:            *id,
@@ -412,7 +448,7 @@ func cmdSeat(dataDir string, args []string) int {
 		RepoID:            cleanRepo,
 		EndpointProfile:   ep.Name,
 		Delegate:          *del,
-		Model:             strings.TrimSpace(*mod),
+		Model:             *mod,
 		ToolPresets:       spec.DefaultToolPresets,
 		AllowedNamespaces: splitCSV(*ns),
 	}
@@ -421,7 +457,7 @@ func cmdSeat(dataDir string, args []string) int {
 		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
 		return 1
 	}
-	svc.WithEndpoints(cfg.AllEndpoints()).WithDeploymentTier(cfg.DeploymentTier)
+	svc.WithEndpoints(cfg.AllEndpoints()).WithRepos(cfg.Repos).WithDeploymentTier(cfg.DeploymentTier)
 	if err := svc.ProvisionSeat(context.Background(), seat, ep); err != nil {
 		fmt.Fprintf(os.Stderr, "nerv seat add: %v\n", err)
 		return 1
@@ -554,16 +590,24 @@ func cmdAgents(dataDir string, args []string) int {
 		del := fs.String("delegate", "", "delegate name (magi|agy|claude|codex|opencode)")
 		z := fs.String("zone", "secure", "zone (secure|open)")
 		state := fs.String("state", "healthy", "state (healthy|degraded|quota_exhausted|rate_limited|auth_expired|unreachable)")
+		ep := fs.String("endpoint", "", "optional endpoint profile name")
+		mod := fs.String("model", "", "optional model identifier")
 		rem := fs.Float64("remaining", -1, "remaining quota percentage (0..100)")
 		resetAt := fs.String("reset", "", "quota reset time (e.g. 15:00 or RFC3339)")
 		note := fs.String("note", "", "status/error note")
 		if err := fs.Parse(args[1:]); err != nil || *del == "" {
-			fmt.Fprintln(os.Stderr, "usage: nerv agents report -delegate codex -zone secure -state quota_exhausted [-remaining 0] [-reset 15:00] [-note \"...\"]")
+			fmt.Fprintln(os.Stderr, "usage: nerv agents report -delegate codex -zone secure -state quota_exhausted [-endpoint NAME] [-model MODEL] [-remaining 0] [-reset 15:00] [-note \"...\"]")
 			return 2
+		}
+		if err := archetype.ValidateModelIdentifier(*mod); err != nil {
+			fmt.Fprintf(os.Stderr, "nerv agents report: %v\n", err)
+			return 1
 		}
 		st := telemetry.DelegateStatus{
 			Delegate:    *del,
 			ModelFamily: delegate.DefaultModelFamily(*del),
+			Model:       strings.TrimSpace(*mod),
+			Endpoint:    strings.TrimSpace(*ep),
 			Zone:        zone.Zone(*z),
 			State:       telemetry.HealthState(*state),
 			Quota:       telemetry.QuotaWindow{RemainingPct: *rem, ResetAt: *resetAt},
@@ -1823,6 +1867,7 @@ func cmdSync(dataDir string, args []string) int {
 		}
 		rz := zone.Zone(strings.TrimSpace(*z))
 		var reps []delivery.ReleaseCIReport
+		hadQueryFailure := false
 		if strings.TrimSpace(*name) != "" {
 			rep, cErr := svc.InspectConnectorCI(ctx, *name, *sha, rz)
 			if cErr != nil {
@@ -1831,6 +1876,9 @@ func cmdSync(dataDir string, args []string) int {
 			}
 			if rep != nil {
 				reps = append(reps, *rep)
+				if strings.TrimSpace(rep.Error) != "" {
+					hadQueryFailure = true
+				}
 			}
 		} else {
 			conns, cErr := svc.ListConnectors(rz)
@@ -1839,12 +1887,27 @@ func cmdSync(dataDir string, args []string) int {
 				return 1
 			}
 			for _, cn := range conns {
-				if rep, iErr := svc.InspectConnectorCI(ctx, cn.Name, *sha, rz); iErr == nil && rep != nil {
+				rep, iErr := svc.InspectConnectorCI(ctx, cn.Name, *sha, rz)
+				if iErr != nil {
+					if errors.Is(iErr, app.ErrConnectorNotCISupported) {
+						continue
+					}
+					fmt.Fprintf(os.Stderr, "nerv sync ci (%s): %v\n", cn.Name, iErr)
+					hadQueryFailure = true
+					continue
+				}
+				if rep != nil {
 					reps = append(reps, *rep)
+					if strings.TrimSpace(rep.Error) != "" {
+						hadQueryFailure = true
+					}
 				}
 			}
 		}
 		if len(reps) == 0 {
+			if hadQueryFailure {
+				return 1
+			}
 			fmt.Println("조회 가능한 GitHub/GitLab CI 커넥터가 없습니다.")
 			return 0
 		}
@@ -1854,10 +1917,14 @@ func cmdSync(dataDir string, args []string) int {
 				shortSHA = shortSHA[:7]
 			}
 			if shortSHA == "" {
-				shortSHA = "—"
+				shortSHA = "-"
 			}
-			fmt.Printf("[GITHUB WORKFLOWS | %s (%s) | sha=%s | overall=%s]\n",
-				rep.Connector, rep.Repo, shortSHA, rep.OverallStatus)
+			provUpper := strings.ToUpper(strings.TrimSpace(rep.Provider))
+			if provUpper == "" {
+				provUpper = "CI"
+			}
+			fmt.Printf("[%s WORKFLOWS | %s (%s) | sha=%s | overall=%s]\n",
+				provUpper, rep.Connector, rep.Repo, shortSHA, rep.OverallStatus)
 			if rep.Error != "" {
 				fmt.Printf("  ! %s\n", rep.Error)
 			}
@@ -1869,6 +1936,9 @@ func cmdSync(dataDir string, args []string) int {
 				fmt.Printf("  - %-26s status=%-10s conclusion=%-10s%s\n",
 					chk.Workflow, chk.Status, chk.Conclusion, urlPart)
 			}
+		}
+		if hadQueryFailure {
+			return 1
 		}
 		return 0
 
@@ -2338,31 +2408,31 @@ func cmdInternalNetBridge(args []string) int {
 }
 
 func printUsage() {
-	fmt.Println(`NERV — 관리자 중심 문제 해결, 산출물 및 릴리즈 거버넌스 런타임
+	fmt.Println(`NERV — 관리자 중심 문제 해결, 산출물 및 릴리스 거버넌스 런타임
 
 빠른 조작 (일상 감독):
-  nerv status                                    결정 수신함, 에이전트 맥박, 케이스, 릴리즈 통합 상황판
+  nerv status                                    결정 수신함, 에이전트 맥박, 케이스, 릴리스 통합 상황판
   nerv decide 1 1                                수신함 #1번 안건을 1번 권장 선택지로 즉시 승인
-  nerv agents [report ...]                       에이전트 가동, 쿼터 소진 및 리셋 시각 조회/갱신
-  nerv seat switch -id SEAT -delegate AGENT      쿼터 소진 시 도메인 기억 유지한 채 대체 실행기로 즉시 전환
-  nerv seat ask -id SEAT [-session S] -q "..."   대기 중인 전담 에이전트 좌석에 멀티세션 직통 질의
+  nerv agents [report ...]                       에이전트 런타임 가용성, 쿼터 소진 및 리셋 시각 조회/갱신
+  nerv seat switch -id SEAT -delegate AGENT      쿼터 소진 시 에이전트 지식을 유지한 채 대체 런타임으로 전환
+  nerv seat ask -id SEAT [-session S] -q "..."   대기 중인 담당 에이전트에 멀티세션 질문 보내기
   nerv feedback [list | add ...]                 외부 고객(open) 및 내부 QA/관측(secure) 피드백 수렴
-  nerv issue [list | new | assign | bundle | close] 이슈 등록, 다중 묶음 케이스 발행/배정 및 에이전트 댓글 종결
-  nerv release [list | plan | test | render ...] 릴리즈, 배포, 테스트 일정 관리 및 문서 발행
+  nerv issue [list | new | assign | bundle | close] 이슈 등록, 선택한 이슈로 케이스 만들기/연결 및 에이전트 댓글 종결
+  nerv release [list | plan | test | render ...] 릴리스, 배포, 테스트 일정 관리 및 문서 발행
 
 구성 및 거버넌스:
   nerv init                                      현재 작업공간에 .nerv 원장 및 기본 nerv.toml 생성
-  nerv doctor                                    배포 등급, OS 샌드박스 및 5대 네이티브 대의원 점검
-  nerv archetypes                                내장 9대 표준 직군 프리셋 조회
-	nerv seat add -id ID -archetype ARCH -ns NS    도메인 담당 Seat 프로비저닝
-	nerv seat dream [-id SEAT | -all]              직무 보관함(Role Dossier) 즉시 수면 공고화
-	nerv seats [-zone secure|open]                 가시 구역 내 등록된 Seat 목록 조회
-	nerv hub [-zone secure|open | publish | triage-stale] 공유 산출물 허브 조회, 부트스트랩 및 Stale 점검
-	nerv pact [check | submit | ratify] -file PACT 헌장(Pact) 정합 검증, 수신함 상정 및 비준
-	nerv case [new | investigate | run | steer | retry-learning] 케이스 생성, 조사, 실시간 스티어링/중단 및 셀 실행
-	nerv release [list | plan | test | request-waive | request-deploy | deploy | rollback | ci | gitops | canary | publish-doc | render] 릴리즈 관문, 관측 및 노트 발행
+  nerv doctor                                    배포 등급, OS 샌드박스 및 5대 에이전트 런타임 점검
+  nerv archetypes                                내장 9종 역할 템플릿 조회
+	nerv seat add -id ID -archetype ARCH -ns NS    담당 에이전트 등록
+	nerv seat dream [-id SEAT | -all]              에이전트 지식(Role Dossier) 정리
+	nerv seats [-zone secure|open]                 가시 구역 내 등록된 담당 에이전트 목록 조회
+	nerv hub [-zone secure|open | publish | triage-stale] 산출물 저장소 조회, 부트스트랩 및 Stale 점검
+	nerv pact [check | submit | ratify] -file PACT 실행 계획(Pact) 검증, 승인 요청 및 승인
+	nerv case [new | investigate | run | steer | retry-learning] 케이스 생성, 조사, 추가 지시 보내기/실행 중단 및 격리 작업공간 실행
+	nerv release [list | plan | test | request-waive | request-deploy | deploy | rollback | ci | gitops | canary | publish-doc | render] 릴리스 및 배포 관문, 관측 및 노트 발행
 	nerv doc [attach | list | export-retro]        옵시디언/컨플루언스 문서 버전 고정 첨부 및 결과 보고서 발행
-	nerv sync [list | pull | push]                 외부 트래커(GitHub, GitLab, Jira, Linear 등) 봉투 동기화
-	nerv usage [-zone secure|open] [-json]         좌석, 하네스, 케이스별 토큰, 재시도 낭비 및 승인 품질 집계
-	nerv declass -case ID -id dec_01 -src URI ...  보안 산출물 비식별 스캔 및 반출 승인 상정`)
+	nerv sync [list | ci | pull | push]            외부 트래커(GitHub, GitLab, Jira 업무 항목, Linear 등) 동기화 및 CI 조회
+	nerv usage [-zone secure|open] [-json]         담당 에이전트, 런타임, 케이스별 토큰, 재시도 낭비 및 승인 품질 집계
+	nerv declass -case ID -id dec_01 -src URI ...  보안 구역 산출물 스캔 및 반출 승인 요청`)
 }

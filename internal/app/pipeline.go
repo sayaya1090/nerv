@@ -116,7 +116,7 @@ type DeclassifyApproval struct {
 	EvidenceTokenSHA256  string
 }
 
-// ProvisionSeat validates N:1 Archetype bounds, EndpointProfile Zone safety, and ToolPresets,
+// ProvisionSeat validates N:1 Archetype bounds, EndpointProfile Zone safety, repo/model bindings, and ToolPresets,
 // appends seat.provisioned to the target Zone's global ledger, and initializes an empty RoleDossier.
 func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zone.EndpointProfile) error {
 	if err := s.checkZoneAllowedByTier(seat.Zone); err != nil {
@@ -126,6 +126,9 @@ func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zon
 		return err
 	}
 	if err := archetype.ValidateSeat(seat, ep); err != nil {
+		return err
+	}
+	if err := s.validateSeatRepoID(seat.RepoID); err != nil {
 		return err
 	}
 	b, err := json.Marshal(seat)
@@ -458,12 +461,12 @@ func (s *Service) RequestPactRatification(ctx context.Context, p pact.Pact, deci
 		Kind:             caseflow.KindPactRatify,
 		RiskTier:         riskTier,
 		BlockingCase:     true,
-		Headline:         fmt.Sprintf("헌장 %s (rev %d) 비준 요청", p.PactID, p.Revision),
-		BlockingImpact:   "비준 전까지 내리막 Cell 실행 대기",
+		Headline:         fmt.Sprintf("실행 계획 %s (rev %d) 승인 요청", p.PactID, p.Revision),
+		BlockingImpact:   "실행 계획 승인 전까지 격리 작업공간 실행 대기",
 		TriedAndEvidence: evidence,
 		Options: []caseflow.DecisionOption{
-			{OptionID: "approve_pact", Label: "(권장) 헌장 비준 및 실행 승인", ExpectedOutcome: "내리막 격리 실행 시작", Risk: p.OutcomeForecast.Rollback},
-			{OptionID: "reject_pact", Label: "헌장 반려 (범위/제약 재수정)", ExpectedOutcome: "원인 분석 단계로 복귀", Risk: "실행 지연"},
+			{OptionID: "approve_pact", Label: "(권장) 실행 계획 승인", ExpectedOutcome: "격리 작업공간 실행 및 검증 시작", Risk: p.OutcomeForecast.Rollback},
+			{OptionID: "reject_pact", Label: "실행 계획 반려 (범위 및 제약 재수정)", ExpectedOutcome: "원인 및 해법 조사 단계로 복귀", Risk: "실행 지연"},
 		},
 		ApproveOptions: []string{"approve_pact"},
 		SystemActions:  []string{"defer", "abort_case"},
@@ -2674,6 +2677,34 @@ func effectiveTaskRepoID(task pact.Task, seat archetype.Seat) string {
 		return strings.TrimSpace(task.RepoID)
 	}
 	return strings.TrimSpace(seat.RepoID)
+}
+
+func (s *Service) validateSeatRepoID(repoID string) error {
+	clean := strings.TrimSpace(repoID)
+	if clean == "" {
+		return nil
+	}
+	if s.cells != nil {
+		rcp, ok := s.cells.(port.RepoCellProvider)
+		if !ok {
+			return fmt.Errorf("%w: repo_id=%q", ErrRepoProviderRequired, clean)
+		}
+		if hr, hasCheck := rcp.(interface{ HasRepo(string) bool }); hasCheck && !hr.HasRepo(clean) {
+			return fmt.Errorf("unknown repo_id %q", clean)
+		}
+		return nil
+	}
+	s.cfgMu.RLock()
+	hasRepo := len(s.repos) > 0 && s.repos[clean] != ""
+	repoCount := len(s.repos)
+	s.cfgMu.RUnlock()
+	if repoCount == 0 {
+		return fmt.Errorf("%w: repo_id=%q (no [repos] configured)", ErrRepoProviderRequired, clean)
+	}
+	if !hasRepo {
+		return fmt.Errorf("unknown repo_id %q", clean)
+	}
+	return nil
 }
 
 func (s *Service) createTaskWorkCell(ctx context.Context, repoID, caseID, taskID string, z zone.Zone, baseRef string) (port.Cell, error) {

@@ -173,7 +173,7 @@ public class Agents implements EntryPoint {
     private static String jobTitle(String name) {
         switch (name) {
             case "connector_sync": return Labels.t("agents.s024", "외부 이슈 및 PR 자동 동기화");
-            case "idle_dream": return Labels.t("agents.s025", "유휴 좌석 기억 공고화 (Dream)");
+            case "idle_dream": return Labels.t("agents.s025", "유휴 담당 에이전트 지식 정리");
             case "stale_triage": return Labels.t("agents.s026", "갱신 필요 산출물(Stale) 점검");
             default: return name;
         }
@@ -183,11 +183,11 @@ public class Agents implements EntryPoint {
         HTMLElement foot = add(parent, "footer", "");
         if (inlineRunScoped) foot.className = "agent-run-actions";
         String suffix = inlineRunScoped ? " (" + targetCaseId + ")" : "";
-        HTMLElement steerBtn = actionWithIcon(foot, Labels.t("agents.s027", "방향 개입") + suffix,
+        HTMLElement steerBtn = actionWithIcon(foot, Labels.t("agents.s027", "추가 지시 보내기") + suffix,
                 () -> Host.openCaseSteer(targetCaseId), false, Icons.COMPASS_DRAFTING, false);
         steerBtn.classList.add("agent-steer-btn");
         steerBtn.setAttribute("data-case-id", targetCaseId);
-        HTMLElement haltBtn = actionWithIcon(foot, Labels.t("agents.s028", "즉시 중단") + suffix,
+        HTMLElement haltBtn = actionWithIcon(foot, Labels.t("agents.s028", "실행 중단") + suffix,
                 () -> Host.steerCase(targetCaseId, "{\"action\":\"interrupt\"}", r -> {}), false, Icons.BAN, false);
         haltBtn.classList.add("agent-interrupt-btn");
         haltBtn.setAttribute("data-case-id", targetCaseId);
@@ -198,6 +198,7 @@ public class Agents implements EntryPoint {
         String reqSum = "";
         String reqFull = "";
         String metaLabel = "";
+        String taskInfo = "";
         String runCaseId = "";
         String runId = "";
         boolean isLive = false;
@@ -209,8 +210,10 @@ public class Agents implements EntryPoint {
             reqSum = str(liveRun, "request_summary");
             reqFull = str(liveRun, "request_prompt");
             String taskPart = str(liveRun, "task_id");
+            String seatPart = str(liveRun, "seat_id");
             if (!text.isEmpty() || !reqSum.isEmpty() || inlineRunActions) {
-                metaLabel = runCaseId + (taskPart.isEmpty() ? "" : " / " + taskPart) + " / " + str(liveRun, "seat_id");
+                metaLabel = runCaseId + (taskPart.isEmpty() ? "" : " / " + taskPart) + " / " + seatPart;
+                taskInfo = (!taskPart.isEmpty() ? taskPart : runCaseId) + (seatPart.isEmpty() ? "" : " (" + seatPart + ")");
                 isLive = true;
             }
         }
@@ -224,7 +227,10 @@ public class Agents implements EntryPoint {
                 if (text.isEmpty()) text = str(rec, "headline");
                 reqSum = str(rec, "request_summary");
                 reqFull = str(rec, "request_prompt");
-                metaLabel = runCaseId + " / " + str(rec, "seat_id");
+                String taskPart = str(rec, "task_id");
+                String seatPart = str(rec, "seat_id");
+                metaLabel = runCaseId + " / " + seatPart;
+                taskInfo = (!taskPart.isEmpty() ? taskPart : runCaseId) + (seatPart.isEmpty() ? "" : " (" + seatPart + ")");
             }
         }
         if (text.isEmpty() && reqSum.isEmpty() && !inlineRunActions) return;
@@ -235,9 +241,15 @@ public class Agents implements EntryPoint {
         if (!runId.isEmpty()) box.setAttribute("data-run-id", runId);
         HTMLElement head = add(box, "div", "");
         head.className = "agent-output-meta";
-        add(head, "strong", Labels.t("agents.s029", "수신 요청 및 최근 출력") + (metaLabel.isEmpty() ? "" : " (" + metaLabel + ")"));
+        add(head, "strong", Labels.t("agents.s029", "실행 상세 (받은 요청 / 현재 작업 / 최근 출력)") + (metaLabel.isEmpty() ? "" : " (" + metaLabel + ")"));
         if (isLive) {
             add(head, "small", Labels.t("agents.s031", "실시간 출력 중")).setAttribute("data-tone", "active");
+        }
+        if (!taskInfo.isEmpty()) {
+            HTMLElement taskBox = add(box, "div", "");
+            taskBox.className = "agent-request-block agent-task-block";
+            add(taskBox, "span", Labels.t("agents.s035", "현재 작업") + ":").className = "agent-io-kicker";
+            add(taskBox, "span", taskInfo).className = "agent-request-summary";
         }
         if (!reqSum.isEmpty()) {
             HTMLElement reqBox = add(box, "div", "");

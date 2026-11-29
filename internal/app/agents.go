@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
@@ -78,21 +79,63 @@ func (s *Service) ListDelegateStatusesWithOpenCases(ctx context.Context, readerZ
 	if readerZone == zone.Secure {
 		zones = []zone.Zone{zone.Secure, zone.Open}
 	}
+	type seatRoute struct {
+		endpoint string
+		model    string
+	}
 	byKey := make(map[string]telemetry.DelegateStatus)
+	activeSeats := make(map[string]archetype.Seat)
+	switchedAfterStatus := make(map[string]bool)
 	for _, z := range zones {
 		evs, err := s.store.ReadGlobal(ctx, readerZone, z, 0)
 		if err != nil {
 			return nil, err
 		}
 		for _, ev := range evs {
-			if ev.Type == ledger.DelegateStatusChanged {
+			switch ev.Type {
+			case ledger.SeatProvisioned:
+				var st archetype.Seat
+				if json.Unmarshal(ev.Data, &st) == nil && st.SeatID != "" {
+					activeSeats[string(st.Zone)+":"+st.SeatID] = st
+				}
+			case ledger.SeatDelegateSwitched:
+				var sw struct {
+					NewDelegate string `json:"new_delegate"`
+				}
+				if json.Unmarshal(ev.Data, &sw) == nil && sw.NewDelegate != "" {
+					switchedAfterStatus[string(z)+":"+sw.NewDelegate] = true
+				}
+			case ledger.DelegateStatusChanged:
 				var st telemetry.DelegateStatus
 				if err := json.Unmarshal(ev.Data, &st); err != nil {
 					return nil, err
 				}
-				byKey[string(st.Zone)+":"+st.Delegate] = st
+				k := string(st.Zone) + ":" + st.Delegate
+				byKey[k] = st
+				delete(switchedAfterStatus, k)
 			}
 		}
+	}
+	routeByDelegate := make(map[string]seatRoute)
+	seatKeys := make([]string, 0, len(activeSeats))
+	for sk := range activeSeats {
+		seatKeys = append(seatKeys, sk)
+	}
+	slices.Sort(seatKeys)
+	for _, sk := range seatKeys {
+		st := activeSeats[sk]
+		if st.Delegate == "" {
+			continue
+		}
+		dk := string(st.Zone) + ":" + st.Delegate
+		cur := routeByDelegate[dk]
+		if cur.endpoint == "" && st.EndpointProfile != "" {
+			cur.endpoint = st.EndpointProfile
+		}
+		if cur.model == "" && st.Model != "" {
+			cur.model = st.Model
+		}
+		routeByDelegate[dk] = cur
 	}
 	if readerZone == zone.Open && openCases == nil {
 		openCases = s.openZoneCaseIDSet(ctx)
@@ -105,6 +148,18 @@ func (s *Service) ListDelegateStatusesWithOpenCases(ctx context.Context, readerZ
 	out := make([]telemetry.DelegateStatus, 0, len(keys))
 	for _, k := range keys {
 		item := byKey[k]
+		if rt, ok := routeByDelegate[k]; ok {
+			if item.Endpoint == "" || switchedAfterStatus[k] {
+				if rt.endpoint != "" {
+					item.Endpoint = rt.endpoint
+				}
+			}
+			if item.Model == "" || switchedAfterStatus[k] {
+				if rt.model != "" {
+					item.Model = rt.model
+				}
+			}
+		}
 		if readerZone == zone.Open && item.ActiveCaseID != "" && !openCases[item.ActiveCaseID] {
 			item.ActiveCaseID = ""
 			item.ActiveTaskID = ""
@@ -154,8 +209,11 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 	if strings.TrimSpace(upd.NewDelegate) != "" {
 		seat.Delegate = strings.TrimSpace(upd.NewDelegate)
 	}
-	if strings.TrimSpace(upd.NewModel) != "" {
-		seat.Model = strings.TrimSpace(upd.NewModel)
+	if upd.NewModel != "" {
+		if err := archetype.ValidateModelIdentifier(upd.NewModel); err != nil {
+			return err
+		}
+		seat.Model = upd.NewModel
 	}
 
 	swBytes, err := json.Marshal(map[string]any{

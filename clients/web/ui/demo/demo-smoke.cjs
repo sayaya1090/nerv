@@ -36,13 +36,13 @@ async function run() {
     await declassCard.getByText('에이전트 답변 - 검증 안 됨', {exact: true}).waitFor();
     await declassCard.locator('.inquiry-turn .inquiry-a').first().waitFor();
 
-    const approveBtn = declassCard.getByText('(권장) 공개본 허브 게시 승인', {exact: true});
+    const approveBtn = declassCard.getByText('(권장) 개방 구역에 게시 승인', {exact: true});
     assert.notEqual(await approveBtn.getAttribute('disabled'), null, 'demo high-risk approval must start disabled');
     await declassCard.locator('details.evidence-gate summary').click();
-    await declassCard.locator('md-filled-button:not([disabled])').filter({hasText: '(권장) 공개본 허브 게시 승인'}).waitFor();
+    await declassCard.locator('md-filled-button:not([disabled])').filter({hasText: '(권장) 개방 구역에 게시 승인'}).waitFor();
     await approveBtn.click();
     await manager.locator('#apply').click();
-    await manager.getByText('공개본을 open 허브에 게시했습니다.').waitFor();
+    await manager.getByText('산출물을 개방 구역에 게시했습니다.').waitFor();
     assert.equal(await manager.locator('#nerv-view md-outlined-card').count(), 2);
 
     // 메뉴 패널은 메인 화면과 독립적이어야 합니다: 페이지를 끝까지 내려도 설정 및 세션 종료 버튼이 화면 안에 보여야 합니다.
@@ -98,7 +98,7 @@ async function run() {
     await manager.locator('details.declass-request-box summary').first().click();
     await manager.locator('.declass-summary-input textarea').first().fill('외부 공개용 기능 요약: 팀 멤버 수 기준 단순 과금 구조 안내');
     await manager.locator('.submit-declass-btn').first().click();
-    await manager.getByText('반출 스캐너 통과 후 결정 수신함에 상정했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('반출 승인을 요청했습니다', {exact: false}).first().waitFor();
 
     // Seats provisioning (with opencode harness) + Dream consolidation from Web UI:
     await manager.locator(`#railNav .dest[href="${base}/seats"]`).click();
@@ -106,13 +106,13 @@ async function run() {
     await manager.locator('#new-seat-id input').fill('billing-api');
     await manager.locator('#new-seat-delegate').click().then(() => manager.locator('#new-seat-delegate md-select-option[value="opencode"]').click());
     await manager.locator('#submit-new-seat').click();
-    await manager.getByText('전담 에이전트 좌석을 배치했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('담당 에이전트를 등록했습니다', {exact: false}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
-    await manager.getByText('직무 보관함 수면 공고화를 완료했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('에이전트 지식을 정리했습니다', {exact: false}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"] .ask-seat-shortcut-btn').click();
     await manager.locator('#ask-seat-question input').fill('과금 이벤트 멱등성 키 규칙 알려줘');
     await manager.locator('#submit-seat-ask').click();
-    await manager.getByText('전담 에이전트(billing-api) 직통 응답을 기록했습니다.', {exact: false}).first().waitFor();
+    await manager.getByText('담당 에이전트(billing-api)의 답변을 기록했습니다.', {exact: false}).first().waitFor();
     await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '[default]'}).first().waitFor();
     await manager.locator('#new-seat-session-chip').click();
     await manager.locator('#ask-seat-question input').fill('두 번째 독립 세션 질문입니다');
@@ -129,14 +129,14 @@ async function run() {
     await manager.locator('#bundle-case-id input').fill('CASE-BUNDLE-58');
     await manager.locator('#bundle-case-goal input').fill('유사 주문 타임아웃 및 풀 대기 이슈 통합 해결');
     await manager.locator('#submit-bundle-issues').click();
-    await manager.getByText('선택한 이슈 2건을 묶어 새 케이스(CASE-BUNDLE-58)를 개설했습니다.').first().waitFor();
+    await manager.getByText('선택한 이슈 2건으로 케이스(CASE-BUNDLE-58)를 만들었습니다.').first().waitFor();
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-BUNDLE-58'}).first().waitFor();
     await manager.waitForTimeout(350);
 
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-61"]').check();
     await manager.locator('#assign-target-case').click().then(() => manager.locator('#assign-target-case md-select-option[value="CASE-11"]').click());
     await manager.locator('#submit-assign-issues').click();
-    await manager.getByText('선택한 이슈 1건을 케이스(CASE-11)에 배정했습니다.').first().waitFor();
+    await manager.getByText('선택한 이슈 1건을 기존 케이스(CASE-11)에 연결했습니다.').first().waitFor();
     await manager.waitForTimeout(350);
 
     await manager.locator('details[data-close-issue="ISS-60"] > summary').click();
@@ -154,12 +154,12 @@ async function run() {
     await manager.locator('.steering-presets md-suggestion-chip').nth(1).click();
     await manager.locator('#steer-pin-dossier').check();
     await manager.locator('#submit-steer-interrupt-steer').click();
-    await manager.getByText('진행 작업을 중단하고 새 스티어링 지시를 적용했습니다 (CASE-BUNDLE-58).').first().waitFor();
+    await manager.getByText('실행을 중단하고 새 지시를 적용했습니다 (CASE-BUNDLE-58).').first().waitFor();
     await manager.locator('#case-agent-output-feed').getByText('방향 재정렬 응답', {exact: false}).first().waitFor();
-    await manager.locator('#case-steering-thread').getByText('중단 후 재설정', {exact: true}).waitFor();
-    await manager.locator('#case-steering-thread').getByText('보관함 고정됨', {exact: true}).waitFor();
+    await manager.locator('#case-steering-thread').getByText('실행 중단 후 새 지시 적용', {exact: true}).waitFor();
+    await manager.locator('#case-steering-thread').getByText('에이전트 지식 고정됨', {exact: true}).waitFor();
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
-    await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"]').getByText('교정 지시 1건 적용 중').waitFor();
+    await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"]').getByText('추가 지시 1건 적용 중').waitFor();
 
     // End-to-end Case lifecycle from Web UI (Create -> Investigate -> Submit Pact -> Inbox Approve -> Ratify -> Run):
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
@@ -173,37 +173,38 @@ async function run() {
     await manager.locator('#run-investigate-btn').click();
     await manager.getByText('원인 조사를 완료했습니다', {exact: false}).first().waitFor();
     await manager.locator('#submit-pact-btn').click();
-    await manager.getByText('실행 헌장을 검증하고 결정 수신함에 상정했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('실행 계획 승인을 요청했습니다', {exact: false}).first().waitFor();
     await manager.locator(`#railNav .dest[href="${base}/inbox"]`).click();
     const pactCard = manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-WEB-01'});
-    await pactCard.getByText('(권장) 헌장 비준 및 실행 승인', {exact: true}).click();
+    await pactCard.getByText('(권장) 실행 계획 승인', {exact: true}).click();
     await manager.locator('#apply').click();
     await manager.getByText('결정을 기록했습니다.').first().waitFor();
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-WEB-01'}).locator('h2.card-link-title').click();
     await manager.locator('#ratify-pact-btn').waitFor();
     await manager.locator('#ratify-pact-btn').click();
-    await manager.getByText('실행 헌장을 비준 확정했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('실행 계획을 승인했습니다', {exact: false}).first().waitFor();
     await manager.locator('#run-case-btn').waitFor();
     await manager.locator('#run-case-btn').click();
-    await manager.getByText('케이스 격리 실행 및 검증을 완료했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('케이스 격리 작업공간 실행 및 검증을 완료했습니다', {exact: false}).first().waitFor();
 
     // Releases: verify Plan Release + Milestone update + Request Deploy + CI/GitOps/Canary + Release Notes publishing!
     await manager.locator(`#railNav .dest[href="${base}/releases"]`).click();
     await manager.locator('svg.flow-svg.trace-graph .flow-edge').first().waitFor();
     await manager.locator('.ci-status-panel').first().waitFor();
+    await manager.locator('.connector-workflows-panel').first().waitFor();
     await manager.locator('.gitops-panel').first().waitFor();
     await manager.locator('.canary-panel').first().waitFor();
     await manager.locator('.published-docs-panel').first().waitFor();
-    await manager.getByText('릴리즈 노트 (Obsidian)', {exact: true}).first().click();
-    await manager.getByText('릴리즈 노트를 발행했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('릴리스 노트 (Obsidian)', {exact: true}).first().click();
+    await manager.getByText('릴리스 노트를 발행했습니다', {exact: false}).first().waitFor();
     await manager.locator('details.new-release-panel summary').click();
     await manager.locator('#new-rel-id input').fill('REL-2026.12.20');
     await manager.locator('#new-rel-version input').fill('v1.9.0');
     await manager.locator('#new-rel-title input').fill('웹 콘솔 계획 출시');
     await manager.locator('#new-rel-sha input').fill('11223344556677889900aabbccddeeff00112233');
     await manager.locator('#submit-new-release').click();
-    await manager.getByText('새 릴리즈 계획을 등록했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('새 릴리스 계획을 등록했습니다', {exact: false}).first().waitFor();
     for (const msId of ['unit_regression', 'staging_e2e', 'security_audit']) {
       await manager.locator(`[data-milestone-key="REL-2026.12.20:${msId}"] .ms-pass-btn`).click();
       await manager.getByText('마일스톤 상태를 갱신했습니다', {exact: false}).first().waitFor();
@@ -212,7 +213,7 @@ async function run() {
     const newRelCard = manager.locator('#nerv-view md-outlined-card', {hasText: 'REL-2026.12.20'});
     await newRelCard.locator('details.deploy-request-box summary').click();
     await newRelCard.locator('.request-deploy-btn').click();
-    await manager.getByText('운영 배포 승인 카드를 결정 수신함에 상정했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('배포 승인을 요청했습니다', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.milestone-board .lane').count(), 4);
     assert.equal(await manager.locator('.release-board .lane').count(), 4);
 
@@ -224,7 +225,7 @@ async function run() {
     await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output .agent-request-block').getByText('최소 재현 테스트 확보', {exact: false}).first().waitFor();
     await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output').getByText('GOGC=50', {exact: false}).first().waitFor();
     await manager.locator('[data-agent-delegate="codex"] .agent-interrupt-btn').click();
-    await manager.getByText('진행 작업을 즉시 중단하고 조율 대기 상태로 전환했습니다 (CASE-09).').first().waitFor();
+    await manager.getByText('실행을 중단했습니다 (CASE-09).').first().waitFor();
     await manager.getByText('즉시 실행', {exact: true}).first().click();
     await manager.getByText('즉시 동기화 완료', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.agent-board .lane').count(), 4);

@@ -381,13 +381,13 @@ public class Inbox implements EntryPoint {
                 qEl.className = "inquiry-q";
 
                 String badgeText = isSecurityAlert ? Labels.t("inbox.s028", "보안 경보 - 응답 폐기")
-                        : (isAgentConsult ? Labels.t("inbox.s029", "에이전트 답변 - 검증 안 됨") : Labels.t("inbox.s030", "코디네이터 요약 - 대의원 미호출"));
+                        : (isAgentConsult ? Labels.t("inbox.s029", "에이전트 답변 - 검증 안 됨") : Labels.t("inbox.s030", "코디네이터 요약 - 에이전트 런타임 미호출"));
                 String badgeTone = isSecurityAlert ? "error" : (isAgentConsult ? "warn" : "neutral");
                 HTMLElement srcBadge = add(metaRow, "small", badgeText);
                 srcBadge.setAttribute("data-tone", badgeTone);
 
                 if (!errMsg.isEmpty()) {
-                    HTMLElement errEl = add(turn, "div", Labels.t("inbox.s031", "대의원 호출 오류 기록: ") + errMsg);
+                    HTMLElement errEl = add(turn, "div", Labels.t("inbox.s031", "에이전트 런타임 호출 오류 기록: ") + errMsg);
                     errEl.className = "inquiry-err";
                 }
 

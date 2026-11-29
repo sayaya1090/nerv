@@ -3,18 +3,22 @@ package delegate
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 )
 
 var (
 	ErrForbiddenFlag    = errors.New("forbidden CLI flag blocked by NERV adapter guard")
-	ErrInvalidModelName = errors.New("invalid model identifier")
+	ErrInvalidModelName = archetype.ErrInvalidModelName
 )
 
-var safeModelNameRe = regexp.MustCompile(`^[A-Za-z0-9_.:/#-]{1,96}$`)
+// ValidateModelName checks model against the safe CLI model identifier grammar.
+func ValidateModelName(model string) error {
+	return archetype.ValidateModelIdentifier(model)
+}
 
 var forbiddenFlags = []string{
 	"--add-dir",
@@ -62,18 +66,18 @@ func BuildConsultArgs(harness, workdir, jsonSchemaPath string) ([]string, error)
 
 // BuildConsultArgsWithModel constructs verified read-only invocation arguments with optional model override.
 func BuildConsultArgsWithModel(harness, workdir, jsonSchemaPath, model string) ([]string, error) {
-	if model != "" && !safeModelNameRe.MatchString(model) {
-		return nil, fmt.Errorf("%w: %q", ErrInvalidModelName, model)
+	if err := ValidateModelName(model); err != nil {
+		return nil, err
 	}
 	var args []string
 	switch harness {
 	case "agy":
-		args = []string{"--print", "--mode", "plan", "--sandbox"}
+		args = []string{"--mode", "plan", "--sandbox", "--output-format", "json"}
 		if model != "" {
 			args = append(args, "--model", model)
 		}
 		if jsonSchemaPath != "" {
-			args = append(args, "--output-format", "json", "--json-schema", jsonSchemaPath)
+			args = append(args, "--json-schema", jsonSchemaPath)
 		}
 	case "claude":
 		args = []string{"-p", "--restricted", "--permission-mode", "plan", "--permission-prompts", "none", "--strict-mcp-config"}
@@ -120,13 +124,13 @@ func BuildExecuteArgs(harness, cellPath string, maxBudgetUSD float64, maxMinutes
 
 // BuildExecuteArgsWithModel constructs verified Cell-scoped write arguments with optional model override.
 func BuildExecuteArgsWithModel(harness, cellPath string, maxBudgetUSD float64, maxMinutes int, model string) ([]string, error) {
-	if model != "" && !safeModelNameRe.MatchString(model) {
-		return nil, fmt.Errorf("%w: %q", ErrInvalidModelName, model)
+	if err := ValidateModelName(model); err != nil {
+		return nil, err
 	}
 	var args []string
 	switch harness {
 	case "agy":
-		args = []string{"--print", "--mode", "auto", "--sandbox", "--input-format", "stream-json", "--output-format", "stream-json"}
+		args = []string{"--mode", "auto", "--sandbox", "--output-format", "json"}
 		if model != "" {
 			args = append(args, "--model", model)
 		}

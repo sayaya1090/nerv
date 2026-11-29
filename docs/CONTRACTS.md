@@ -845,13 +845,14 @@
 | `GET /api/secure/hub` | `secure` 및 `open` 정본 산출물 전체, 전이 오염(`tainted`), 반출 원본 계보(`declassified_from_uri`)를 반환합니다. |
 | `GET /api/open/hub` | 물리 분리된 `ledger/open/global.jsonl`만 읽어 공개/외부 산출물만 반환합니다 (`secure` 메타데이터 및 `declassified_from_uri` 비노출). |
 | `POST /api/declassify` | `secure` 관리자 전용 공개 요약본 결정론적 스캐너 검증 및 `declassify` 결정 카드 상정 엔드포인트입니다. |
-| `GET /api/seats?zone=secure\|open` | 열람 구역에서 조회 가능한 활성 `Seat` 맵, 직무 보관함(`dossiers`, `active_tokens`) 및 좌석별 멀티세션 직통 질의 스레드를 반환합니다. |
-| `POST /api/seats` | `secure` 관리자 전용 신규 `Seat` 프로비저닝 엔드포인트입니다. |
-| `POST /api/seats/{seatID}/ask` | `secure` 관리자 전용 유휴/대기 좌석 대상 멀티세션(`session_id`) 직통 읽기 전용 질의 엔드포인트입니다. |
-| `POST /api/seats/{seatID}/switch` | `secure` 관리자 전용 좌석 3축 라우팅(모델/엔드포인트/하네스) 무손실 교체 엔드포인트입니다. |
-| `POST /api/seats/{seatID}/dream` | `secure` 관리자 전용 지정 좌석 직무 보관함 즉시 수면 공고화(`Dream`) 실행 엔드포인트입니다. |
-| `DELETE /api/seats/{seatID}/dossier/{entryID}` | 지정 `Role Dossier`에서 오학습된 원칙/교정을 즉시 제거하고 전역 원장에 수동 삭제 이벤트를 기록합니다. |
-| `GET /api/releases?zone=secure\|open` | 릴리즈 일정, 실시간 배포 준비도(`CheckReadiness`), 구역 필터링된 피드백→이슈→케이스→릴리즈 추적 그래프(`external_links`, `case_links` 포함) 데이터를 반환합니다. |
+| `GET /api/seats?zone=secure\|open` | 열람 구역에서 조회 가능한 활성 담당 에이전트(`Seat`) 맵, 에이전트 지식(`dossiers`, `active_tokens`) 및 담당 에이전트별 멀티세션 질의응답 스레드를 반환합니다. |
+| `POST /api/seats` | `secure` 관리자 전용 신규 담당 에이전트(`Seat`) 등록 엔드포인트입니다 (`repo_id` 및 `model` 정합성 선검증). |
+| `POST /api/seats/{seatID}/ask` | `secure` 관리자 전용 대기 중인 담당 에이전트 대상 멀티세션(`session_id`) 읽기 전용 질문 엔드포인트입니다. |
+| `POST /api/seats/{seatID}/switch` | `secure` 관리자 전용 담당 에이전트 3축 라우팅(모델/모델 연결 프로필/에이전트 런타임) 무손실 전환 엔드포인트입니다. |
+| `POST /api/seats/{seatID}/dream` | `secure` 관리자 전용 지정 담당 에이전트 지식 정리(`Dream`) 실행 엔드포인트입니다. |
+| `DELETE /api/seats/{seatID}/dossier/{entryID}` | 지정 에이전트 지식(`Role Dossier`)에서 오학습된 원칙/교정을 즉시 제거하고 전역 원장에 수동 삭제 이벤트를 기록합니다. |
+| `GET /api/releases?zone=secure\|open` | 로컬 릴리스 일정, 실시간 배포 준비도(`CheckReadiness`), 구역 필터링된 피드백→이슈→케이스→릴리스 추적 그래프(`external_links`, `case_links`, `has_connector_ci` 포함) 데이터를 외부 커넥터 지연 없이 즉시 반환합니다. |
+| `GET /api/releases/ci?zone=secure\|open` | 가시 구역의 GitHub 워크플로 커넥터들을 병렬 조회해 최신 CI 워크플로 보고서(`connector_ci`, 조회 실패 시 `error` 포함)를 반환합니다. |
 | `POST /api/releases` | `secure` 관리자 전용 신규 릴리즈 계획 등록 엔드포인트입니다 (중복 ID 재덮어쓰기 `409 Conflict` 방어). |
 | `POST /api/releases/{releaseID}/milestones/{milestoneID}` | `secure` 관리자 전용 릴리즈 테스트 마일스톤 상태/증적 갱신 엔드포인트입니다. |
 | `POST /api/releases/{releaseID}/request-deploy` | `secure` 관리자 전용 후보 커밋 SHA 고정 운영 배포 승인 카드 상정 엔드포인트입니다 (존재 케이스 선검증). |

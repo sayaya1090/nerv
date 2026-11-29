@@ -266,11 +266,11 @@ public class View {
         sub.className = "panel-sub";
 
         String[][] defs = new String[][]{
-                {"01", Labels.t("view.s004", "접수 및 원인 분석"), Labels.t("view.s005", "재현 증거 및 근본 원인 파악")},
-                {"02", Labels.t("view.s006", "실행 계획 수립"), Labels.t("view.s007", "태스크 및 검증 조건 구성")},
-                {"03", Labels.t("view.s008", "승인 및 결정 대기"), Labels.t("view.s009", "관리자 비준 / 반출 / 재정")},
-                {"04", Labels.t("view.s010", "격리 실행 및 검증"), Labels.t("view.s011", "독립 셀 구현 및 교차 검증")},
-                {"05", Labels.t("view.s012", "검증 완료 및 종결"), Labels.t("view.s013", "통합 병합 및 산출물 등재")}
+                {"01", Labels.t("view.s004", "원인 및 해법 조사"), Labels.t("view.s005", "재현 증거 및 근본 원인 파악")},
+                {"02", Labels.t("view.s006", "실행 계획 작성"), Labels.t("view.s007", "작업 및 검증 기준 구성")},
+                {"03", Labels.t("view.s008", "실행 계획 승인 대기"), Labels.t("view.s009", "실행 계획 승인 / 반출 승인 / 결정 요청")},
+                {"04", Labels.t("view.s010", "실행 및 검증"), Labels.t("view.s011", "격리 작업공간 실행 및 검증 작업공간 확인")},
+                {"05", Labels.t("view.s012", "검증 통과 및 종결"), Labels.t("view.s013", "통합 작업공간 병합 및 정본 산출물 등록")}
         };
         List<List<HillPin>> buckets = new ArrayList<>(defs.length);
         for (int i = 0; i < defs.length; i++) buckets.add(new ArrayList<>());
@@ -335,7 +335,7 @@ public class View {
     }
 
     public static void stageStepper(Element parent, String state) {
-        String[] labels = new String[]{Labels.t("view.s016", "원인 분석"), Labels.t("view.s017", "계획 수립"), Labels.t("view.s018", "승인 대기"), Labels.t("view.s019", "실행 및 검증"), Labels.t("view.s020", "완료")};
+        String[] labels = new String[]{Labels.t("view.s016", "조사"), Labels.t("view.s017", "실행 계획 작성"), Labels.t("view.s018", "계획 승인 대기"), Labels.t("view.s019", "실행 및 검증"), Labels.t("view.s020", "검증 통과")};
         int active = pipelineStageIndex(state);
         boolean alert = "at_risk".equals(state) || "blocked_on_decision".equals(state);
 
@@ -473,22 +473,24 @@ public class View {
         if (parent == null || ciReport == null) return;
         String candSha = str(ciReport, "candidate_sha");
         String overall = str(ciReport, "overall_status");
+        String errText = str(ciReport, "error");
         List<JSONValue> checks = values(ciReport, "checks");
-        if (candSha.isEmpty() && checks.isEmpty() && !"ambiguous".equals(overall)) return;
+        if (candSha.isEmpty() && checks.isEmpty() && errText.isEmpty() && !"ambiguous".equals(overall)) return;
 
+        boolean queryFailed = !errText.isEmpty() && ("missing".equals(overall) || overall.isEmpty());
         HTMLElement box = add(parent, "section", "");
         box.className = "ci-status-panel";
-        box.setAttribute("data-ci-status", overall);
+        box.setAttribute("data-ci-status", queryFailed ? "error" : overall);
 
         HTMLElement head = add(box, "div", "");
         head.className = "ci-panel-head";
         HTMLElement titleWrap = add(head, "span", "");
         titleWrap.className = "ci-panel-title";
-        Icons.inline(titleWrap, ciStatusIcon(overall));
+        Icons.inline(titleWrap, queryFailed ? Icons.TRIANGLE_EXCLAMATION_SOLID : ciStatusIcon(overall));
         titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("view.s022", "후보 커밋 CI 검증")));
 
-        HTMLElement badge = add(head, "small", ciStatusLabel(overall));
-        badge.setAttribute("data-tone", ciStatusTone(overall));
+        HTMLElement badge = add(head, "small", queryFailed ? Labels.t("view.s053", "조회 오류") : ciStatusLabel(overall));
+        badge.setAttribute("data-tone", queryFailed ? "error" : ciStatusTone(overall));
 
         String shortSha = candSha.length() > 10 ? candSha.substring(0, 10) : candSha;
         String repo = str(ciReport, "repo");
@@ -498,7 +500,6 @@ public class View {
             shaCode.className = "ci-sha-code";
             if (!candSha.isEmpty()) shaCode.setAttribute("title", candSha);
         }
-        String errText = str(ciReport, "error");
         if (!errText.isEmpty()) {
             HTMLElement warn = add(box, "div", "");
             warn.className = "doc-drift-alert";
@@ -713,7 +714,7 @@ public class View {
         HTMLElement titleWrap = add(head, "span", "");
         titleWrap.className = "ci-panel-title";
         Icons.inline(titleWrap, Icons.FILE_LINES);
-        titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("view.s046", "발행된 완료 보고서 및 릴리즈 노트")));
+        titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("view.s046", "발행된 완료 보고서 및 릴리스 노트")));
 
         for (JSONValue val : publishedDocs) {
             JSONObject doc = val == null ? null : val.isObject();

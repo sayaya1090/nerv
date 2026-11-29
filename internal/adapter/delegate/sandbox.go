@@ -305,11 +305,13 @@ type SandboxSpec struct {
 	SandboxHome           string
 	SandboxTmp            string   // dedicated per-run TMPDIR (replaces shared /tmp write access!)
 	AllowedReadFiles      []string // explicit read-only files outside Workdir (e.g. consult/verify JSON schema)
+	AllowedReadSubpaths   []string // explicit read-only directory subpaths outside Workdir (e.g. secure keychain/plugin dirs)
 	ReadOnlyWorkdir       bool
 	AllowProtectedWrites  bool // true ONLY when task explicitly sets allow_protected_paths
 	Zone                  zone.Zone
 	AllowedLocalURL       string   // e.g. "http://127.0.0.1:54321"
 	ExtraAllowedLocalPort string   // optional single ephemeral loopback port for password-protected sidecar IPC inside the same sandbox
+	AllowSecureCloudCLI   bool     // true ONLY for native secure-zone CLI harnesses bound to an approved remote https:// endpoint
 	ProxyUnixSocket       string   // Unix socket path bridged inside Linux bwrap --unshare-net
 	EnforceOpenProxy      bool     // when true (open zone with allowed_domains), kernel blocks ALL direct egress except AllowedLocalURL!
 	DeniedReadPaths       []string // sensitive directories blocked at OS kernel level
@@ -622,6 +624,12 @@ func buildDarwinSeatbeltProfile(
 			fmt.Fprintf(&b, "(allow file-read* (literal %q))\n", rf)
 		}
 	}
+	for _, sub := range spec.AllowedReadSubpaths {
+		if sub != "" {
+			realSub := evalOrAbs(sub)
+			fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", realSub)
+		}
+	}
 
 	// 2. Kernel-enforced Read Confinement: block host credential dirs (~/.ssh, ~/.aws, ...) AND
 	//    all zone-forbidden paths (internal repository, secure ledgers, nerv.toml) AFTER tmp rules so deny wins!
@@ -669,6 +677,10 @@ func buildDarwinSeatbeltProfile(
 	//      (such as `127.0.0.1:18180` nerv-web BFF, local databases, or internal daemons)!
 	if spec.Zone == zone.Secure || spec.EnforceOpenProxy {
 		b.WriteString("(deny network-outbound)\n")
+		if spec.Zone == zone.Secure && !spec.EnforceOpenProxy && spec.AllowSecureCloudCLI {
+			b.WriteString("(allow network-outbound (remote tcp \"*:443\"))\n")
+			b.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
+		}
 		if port := extractLoopbackPort(spec.AllowedLocalURL); port != "" {
 			fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", port)
 		}

@@ -41,6 +41,7 @@ public class Cases implements EntryPoint {
     private boolean steerOpen = false;
     private final Set<String> selectedIssueIds = new LinkedHashSet<>();
     private final Map<String, String> lastFindingsByCase = new HashMap<>();
+    private final Map<String, String> activeTabByCase = new HashMap<>();
 
     public void onModuleLoad() { Host.register("cases", this::render); }
 
@@ -86,7 +87,7 @@ public class Cases implements EntryPoint {
         HTMLElement sum = add(panel, "summary", "");
         sum.className = "form-summary";
         Icons.inline(sum, Icons.PLUS);
-        add(sum, "span", Labels.t("cases.s070", "새 케이스 개설"));
+        add(sum, "span", Labels.t("cases.s070", "새 케이스 만들기"));
 
         HTMLElement grid = add(panel, "div", "");
         grid.className = "form-grid";
@@ -104,24 +105,24 @@ public class Cases implements EntryPoint {
         }
         grid.appendChild(zoneSelect);
 
-        HTMLElement goalInput = textField(grid, Labels.t("cases.s073", "해결 목표"), Labels.t("cases.s074", "예: 결제 웹훅 지연 원인 분석 및 수정"), Icons.COMPASS_DRAFTING);
+        HTMLElement goalInput = textField(grid, Labels.t("cases.s073", "해결 목표"), Labels.t("cases.s074", "예: 결제 웹훅 지연 원인 조사 및 수정"), Icons.COMPASS_DRAFTING);
         goalInput.id = "new-case-goal";
         goalInput.classList.add("form-span-full");
 
-        HTMLElement extInput = textField(grid, Labels.t("cases.s075", "외부 이슈 참조 (선택)"), "github:acme/orders-service#155", Icons.CODE_BRANCH);
+        HTMLElement extInput = textField(grid, Labels.t("cases.s075", "연결된 이슈 참조 (선택)"), "github:acme/orders-service#155", Icons.CODE_BRANCH);
         extInput.id = "new-case-ext";
 
-        HTMLElement minInput = textField(grid, Labels.t("cases.s076", "시간 예산 (분)"), "45", Icons.CLOCK);
+        HTMLElement minInput = textField(grid, Labels.t("cases.s076", "시간 한도 (분)"), "45", Icons.CLOCK);
         minInput.id = "new-case-minutes";
         setFieldValue(minInput, "45");
 
-        HTMLElement costInput = textField(grid, Labels.t("cases.s077", "비용 예산 (USD)"), "2.0", Icons.BOLT);
+        HTMLElement costInput = textField(grid, Labels.t("cases.s077", "비용 한도 (USD)"), "2.0", Icons.BOLT);
         costInput.id = "new-case-cost";
         setFieldValue(costInput, "2.0");
 
         HTMLElement actions = add(panel, "div", "");
         actions.className = "form-actions";
-        actionWithIcon(actions, Labels.t("cases.s078", "케이스 개설 실행"), () -> {
+        actionWithIcon(actions, Labels.t("cases.s078", "새 케이스 만들기"), () -> {
             String cid = fieldValue(idInput).trim();
             String goal = fieldValue(goalInput).trim();
             if (cid.isEmpty()) { idInput.focus(); return; }
@@ -321,11 +322,11 @@ public class Cases implements EntryPoint {
 
         HTMLElement bundleBox = add(bulkGrid, "div", "");
         bundleBox.className = "issue-bulk-box";
-        add(bundleBox, "h4", Labels.t("cases.s122", "선택 이슈 묶어 새 케이스 발행"));
+        add(bundleBox, "h4", Labels.t("cases.s122", "선택한 이슈로 케이스 만들기"));
 
         HTMLElement bForm = add(bundleBox, "div", "");
         bForm.className = "form-grid";
-        HTMLElement bCaseId = textField(bForm, Labels.t("cases.s123", "묶음 케이스 ID"), "CASE-30", Icons.FOLDER_OPEN);
+        HTMLElement bCaseId = textField(bForm, Labels.t("cases.s123", "새 케이스 ID"), "CASE-30", Icons.FOLDER_OPEN);
         bCaseId.id = "bundle-case-id";
 
         HTMLElement bZone = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
@@ -338,14 +339,14 @@ public class Cases implements EntryPoint {
         }
         bForm.appendChild(bZone);
 
-        HTMLElement bGoal = textField(bForm, Labels.t("cases.s124", "묶음 해결 목표"),
+        HTMLElement bGoal = textField(bForm, Labels.t("cases.s124", "해결 목표"),
                 Labels.t("cases.s125", "예: 주문 목록 타임아웃 및 지연 관련 유사 이슈 통합 해결"), Icons.COMPASS_DRAFTING);
         bGoal.id = "bundle-case-goal";
         bGoal.classList.add("form-span-full");
 
         HTMLElement bActions = add(bundleBox, "div", "");
         bActions.className = "form-actions";
-        actionWithIcon(bActions, Labels.t("cases.s126", "선택 이슈로 케이스 발행"), () -> {
+        actionWithIcon(bActions, Labels.t("cases.s126", "선택한 이슈로 케이스 만들기"), () -> {
             if (selectedIssueIds.isEmpty()) return;
             String cid = fieldValue(bCaseId).trim();
             String goal = fieldValue(bGoal).trim();
@@ -376,14 +377,14 @@ public class Cases implements EntryPoint {
         if (!activeCases.isEmpty()) {
             HTMLElement assignBox = add(bulkGrid, "div", "");
             assignBox.className = "issue-bulk-box";
-            add(assignBox, "h4", Labels.t("cases.s127", "선택 이슈를 진행 중 케이스에 배정"));
+            add(assignBox, "h4", Labels.t("cases.s127", "기존 케이스에 연결"));
 
             HTMLElement aForm = add(assignBox, "div", "");
             aForm.className = "form-grid";
             HTMLElement targetSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
             targetSelect.id = "assign-target-case";
             targetSelect.classList.add("form-span-full");
-            targetSelect.setAttribute("label", Labels.t("cases.s128", "배정 대상 케이스"));
+            targetSelect.setAttribute("label", Labels.t("cases.s128", "연결할 기존 케이스"));
             Icons.slot(targetSelect, "leading-icon", Icons.DIAGRAM_PROJECT);
             for (int ci = 0; ci < activeCases.size(); ci++) {
                 JSONObject cr = activeCases.get(ci);
@@ -394,7 +395,7 @@ public class Cases implements EntryPoint {
 
             HTMLElement aActions = add(assignBox, "div", "");
             aActions.className = "form-actions";
-            actionWithIcon(aActions, Labels.t("cases.s129", "선택 이슈 케이스 배정"), () -> {
+            actionWithIcon(aActions, Labels.t("cases.s129", "기존 케이스에 연결"), () -> {
                 if (selectedIssueIds.isEmpty()) return;
                 String targetCid = fieldValue(targetSelect).trim();
                 if (targetCid.isEmpty()) return;
@@ -428,14 +429,14 @@ public class Cases implements EntryPoint {
         HTMLElement lanes = kanbanBoard(
                 root(),
                 "CASE KANBAN BOARD",
-                Labels.t("cases.s003", "단계별 케이스 진행 칸반"),
+                Labels.t("cases.s003", "진행 단계별 케이스 칸반"),
                 Labels.t("cases.s004", "총 ") + rows.size() + Labels.t("cases.s005", "건"),
                 "case-board"
         );
-        HTMLElement laneUphill = kanbanLaneWithIcon(lanes, Labels.t("cases.s006", "원인 분석 및 설계"), "active", Icons.MAGNIFYING_GLASS);
-        HTMLElement laneCrest = kanbanLaneWithIcon(lanes, Labels.t("cases.s007", "계획 검토 및 승인 대기"), "warn", Icons.SHIELD_CHECK);
-        HTMLElement laneDownhill = kanbanLaneWithIcon(lanes, Labels.t("cases.s008", "구현 및 자동 검증"), "active", Icons.GEARS);
-        HTMLElement laneDone = kanbanLaneWithIcon(lanes, Labels.t("cases.s009", "검증 완료 및 종결"), "done", Icons.CIRCLE_CHECK_SOLID);
+        HTMLElement laneUphill = kanbanLaneWithIcon(lanes, Labels.t("cases.s006", "원인 및 해법 조사"), "active", Icons.MAGNIFYING_GLASS);
+        HTMLElement laneCrest = kanbanLaneWithIcon(lanes, Labels.t("cases.s007", "실행 계획 승인 대기"), "warn", Icons.SHIELD_CHECK);
+        HTMLElement laneDownhill = kanbanLaneWithIcon(lanes, Labels.t("cases.s008", "실행 및 검증"), "active", Icons.GEARS);
+        HTMLElement laneDone = kanbanLaneWithIcon(lanes, Labels.t("cases.s009", "검증 통과 및 종결"), "done", Icons.CIRCLE_CHECK_SOLID);
 
         for (JSONObject row : rows) {
             String id = str(row, "case_id");
@@ -462,17 +463,17 @@ public class Cases implements EntryPoint {
                     add(pills, "small", Labels.t("cases.s151", "실시간 실행 중")).setAttribute("data-tone", "active");
                 }
                 if (!steerNotes.isEmpty()) {
-                    add(pills, "small", Labels.t("cases.s149", "교정 지시 ") + steerNotes.size() + Labels.t("cases.s150", "건 적용 중"))
+                    add(pills, "small", Labels.t("cases.s149", "추가 지시 ") + steerNotes.size() + Labels.t("cases.s150", "건 적용 중"))
                             .setAttribute("data-tone", "warn");
                 }
             }
             renderCaseCardOutputSnippet(c, activeRuns, recentOutputs);
             stageStepper(c, state);
-            populateCaseMetrics(c, row);
+            populateCaseMetrics(c, row, false);
             HTMLElement cardFoot = add(c, "footer", "");
             boolean isFinal = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
             if (Host.canManage() && !isFinal) {
-                HTMLElement steerBtn = actionWithIcon(cardFoot, Labels.t("cases.s148", "개입 / 스티어링"),
+                HTMLElement steerBtn = actionWithIcon(cardFoot, Labels.t("cases.s148", "추가 지시 보내기"),
                         () -> Host.openCaseSteer(id), "at_risk".equals(state), Icons.COMPASS_DRAFTING, false);
                 steerBtn.classList.add("case-steer-shortcut-btn");
             }
@@ -484,56 +485,93 @@ public class Cases implements EntryPoint {
     private void renderDetail(JSONObject row, JSONObject payload) {
         String id = str(row, "case_id");
         String state = str(row, "state");
+        String focusTarget = Host.consumeSteerFocusCase();
+        boolean focusSteer = id.equals(focusTarget);
+        if (focusSteer) {
+            activeTabByCase.put(id, "all");
+        }
 
         HTMLElement crumb = add(root(), "nav", "");
         crumb.className = "depth-crumb";
         crumb.setAttribute("aria-label", Labels.t("cases.s011", "계층 경로"));
-        String rawBack = Labels.t("cases.s012", "← 전체 케이스 상황판");
+        String rawBack = Labels.t("cases.s012", "← 전체 케이스");
         HTMLElement backBtn = add(crumb, "md-text-button", rawBack.startsWith("← ") ? rawBack.substring(2) : rawBack);
         backBtn.className = "crumb-back";
         Icons.slot(backBtn, "icon", Icons.ARROW_LEFT);
         backBtn.addEventListener("click", evt -> Host.go("/cases"));
         add(crumb, "span", "›").className = "crumb-sep";
-        add(crumb, "strong", id + Labels.t("cases.s013", " 상세 실행 계층")).className = "crumb-current";
+        add(crumb, "strong", id + Labels.t("cases.s013", " 상세")).className = "crumb-current";
 
         HTMLElement c = card(id, str(row, "goal"), stateLabel(state));
         c.setAttribute("data-case-detail", id);
         externalLinks(c, values(row, "external_links"));
         stageStepper(c, state);
-        populateCaseMetrics(c, row);
-        fieldWithIcon(c, Labels.t("cases.s014", "증거 확보"), bool(row, "evidence_secured") ? Labels.t("cases.s015", "확보") : Labels.t("cases.s016", "대기"), Icons.FILE_LINES);
+
+        HTMLElement tabBar = add(c, "div", "");
+        tabBar.className = "case-detail-tabs";
+        tabBar.setAttribute("role", "tablist");
+        String[][] tabs = new String[][]{
+                {"all", Labels.t("cases.s169", "전체")},
+                {"overview", Labels.t("cases.s170", "개요")},
+                {"issues", Labels.t("cases.s171", "연결된 이슈")},
+                {"plan", Labels.t("cases.s172", "실행 계획")},
+                {"runs", Labels.t("cases.s173", "실행 이력")},
+                {"artifacts", Labels.t("cases.s174", "산출물")}
+        };
+
+        HTMLElement secOverview = add(c, "div", "");
+        secOverview.className = "case-detail-section";
+        secOverview.setAttribute("data-case-section", "overview");
+        populateCaseMetrics(secOverview, row, true);
+        fieldWithIcon(secOverview, Labels.t("cases.s014", "증거 확보"), bool(row, "evidence_secured") ? Labels.t("cases.s015", "확보") : Labels.t("cases.s016", "대기"), Icons.FILE_LINES);
         String pactId = str(row, "pact_id");
-        if (!pactId.isEmpty()) fieldWithIcon(c, Labels.t("cases.s017", "실행 헌장"), pactId, Icons.CODE_BRANCH);
+        if (!pactId.isEmpty()) fieldWithIcon(secOverview, Labels.t("cases.s017", "실행 계획"), pactId, Icons.CODE_BRANCH);
         for (JSONValue gt : values(row, "gate_tasks")) {
             JSONObject task = gt.isObject();
             String ver = str(task, "producer_delegate") + " → " + str(task, "verifier_delegate");
-            String status = bool(task, "passed") ? Labels.t("cases.s018", "통과") : Labels.t("cases.s019", "실패");
-            field(c, Labels.t("cases.s020", "태스크 ") + str(task, "task_id"), status + " (" + ver + ")");
+            String status = bool(task, "passed") ? Labels.t("cases.s018", "검증 통과") : Labels.t("cases.s019", "실패");
+            field(secOverview, Labels.t("cases.s020", "작업 ") + str(task, "task_id"), status + " (" + ver + ")");
         }
         List<String> openDecisionIds = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {
             JSONObject dec = item.isObject();
             if (dec == null) continue;
-            field(c, Labels.t("cases.s021", "관련 결정"), str(dec, "headline"));
+            field(secOverview, Labels.t("cases.s021", "결정 요청"), str(dec, "headline"));
             if (!bool(dec, "resolved") && !str(dec, "decision_id").isEmpty()) {
                 openDecisionIds.add(str(dec, "decision_id"));
             }
         }
-        renderDocReferences(c, values(row, "doc_refs"));
-        renderPublishedDocs(c, values(row, "published_docs"));
-        String focusTarget = Host.consumeSteerFocusCase();
-        boolean focusSteer = id.equals(focusTarget);
+
+        HTMLElement secIssues = add(c, "div", "");
+        secIssues.className = "case-detail-section";
+        secIssues.setAttribute("data-case-section", "issues");
+        boolean hasLinkedIssues = renderCaseLinkedIssues(secIssues, id, payload);
+
+        HTMLElement secArtifacts = add(c, "div", "");
+        secArtifacts.className = "case-detail-section";
+        secArtifacts.setAttribute("data-case-section", "artifacts");
+        renderDocReferences(secArtifacts, values(row, "doc_refs"));
+        renderPublishedDocs(secArtifacts, values(row, "published_docs"));
+
+        HTMLElement secRuns = add(c, "div", "");
+        secRuns.className = "case-detail-section";
+        secRuns.setAttribute("data-case-section", "runs");
+
+        HTMLElement secPlan = add(c, "div", "");
+        secPlan.className = "case-detail-section";
+        secPlan.setAttribute("data-case-section", "plan");
+
         boolean isFinalized = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
         if (Host.canManage()) {
             if (!isFinalized) {
-                renderMidFlightSteeringCockpit(c, id, state, row, payload, focusSteer);
-                renderCaseExecutionPanel(c, id, row, payload);
+                renderMidFlightSteeringCockpit(secRuns, id, state, row, payload, focusSteer);
+                renderCaseExecutionPanel(secPlan, id, row, payload);
             } else {
-                renderReadOnlyOutputHistory(c, values(row, "recent_outputs"));
+                renderReadOnlyOutputHistory(secRuns, values(row, "recent_outputs"));
             }
-            renderAttachDocBox(c, id, openDecisionIds, payload);
+            renderAttachDocBox(secArtifacts, id, openDecisionIds, payload);
         } else {
-            renderReadOnlyOutputHistory(c, values(row, "recent_outputs"));
+            renderReadOnlyOutputHistory(secRuns, values(row, "recent_outputs"));
         }
 
         HTMLElement detailActions = add(c, "footer", "");
@@ -553,6 +591,89 @@ public class Cases implements EntryPoint {
         } else {
             renderLifecycleStageGraph(state);
         }
+        List<HTMLElement> graphPanels = new ArrayList<>();
+        elemental2.dom.NodeList<elemental2.dom.Element> pNodes = root().querySelectorAll(".flow-panel, .kanban-board");
+        for (int gi = 0; gi < pNodes.getLength(); gi++) {
+            graphPanels.add((HTMLElement) pNodes.getAt(gi));
+        }
+
+        List<HTMLElement> tabBtns = new ArrayList<>();
+        HTMLElement emptyIssuesHint = secIssues.querySelector(".case-linked-issues-empty") != null
+                ? (HTMLElement) secIssues.querySelector(".case-linked-issues-empty") : null;
+        java.util.function.Consumer<String> applyTab = selected -> {
+            activeTabByCase.put(id, selected);
+            boolean showAll = "all".equals(selected);
+            for (int ti = 0; ti < tabs.length; ti++) {
+                boolean active = tabs[ti][0].equals(selected);
+                HTMLElement btn = tabBtns.get(ti);
+                btn.setAttribute("aria-selected", active ? "true" : "false");
+                if (active) btn.setAttribute("data-active", "true");
+                else btn.removeAttribute("data-active");
+            }
+            setElementVisible(secOverview, showAll || "overview".equals(selected));
+            setElementVisible(secIssues, (showAll && hasLinkedIssues) || "issues".equals(selected));
+            if (emptyIssuesHint != null) {
+                setElementVisible(emptyIssuesHint, "issues".equals(selected) && !hasLinkedIssues);
+            }
+            setElementVisible(secPlan, showAll || "plan".equals(selected));
+            setElementVisible(secRuns, showAll || "runs".equals(selected));
+            setElementVisible(secArtifacts, showAll || "artifacts".equals(selected));
+            boolean showGraphs = showAll || "overview".equals(selected) || "plan".equals(selected);
+            for (HTMLElement gp : graphPanels) {
+                setElementVisible(gp, showGraphs);
+            }
+        };
+        for (String[] tab : tabs) {
+            String key = tab[0];
+            HTMLElement btn = add(tabBar, "button", tab[1]);
+            btn.setAttribute("type", "button");
+            btn.setAttribute("role", "tab");
+            btn.setAttribute("data-case-tab", key);
+            btn.className = "case-tab-btn";
+            btn.addEventListener("click", evt -> applyTab.accept(key));
+            tabBtns.add(btn);
+        }
+        String initialTab = activeTabByCase.containsKey(id) ? activeTabByCase.get(id) : "all";
+        applyTab.accept(initialTab);
+    }
+
+    private static void setElementVisible(HTMLElement el, boolean visible) {
+        if (el == null) return;
+        if (visible) el.removeAttribute("hidden");
+        else el.setAttribute("hidden", "");
+    }
+
+    private boolean renderCaseLinkedIssues(HTMLElement container, String caseId, JSONObject payload) {
+        List<JSONObject> linked = new ArrayList<>();
+        for (JSONValue v : values(payload, "issues")) {
+            JSONObject iss = v.isObject();
+            if (iss != null && caseId.equals(str(iss, "active_case_id"))) {
+                linked.add(iss);
+            }
+        }
+        if (linked.isEmpty()) {
+            HTMLElement emptyP = add(container, "p", Labels.t("cases.s180", "이 케이스에 연결된 이슈가 없습니다."));
+            emptyP.className = "agent-output-empty case-linked-issues-empty";
+            return false;
+        }
+        HTMLElement list = add(container, "div", "");
+        list.className = "issue-triage-list case-linked-issues-list";
+        for (JSONObject iss : linked) {
+            String iid = str(iss, "issue_id");
+            String status = str(iss, "status");
+            String sev = str(iss, "severity");
+            boolean finalized = "wontfix".equals(status) || "released".equals(status);
+            HTMLElement item = add(list, "div", "");
+            item.className = "issue-triage-row";
+            HTMLElement head = add(item, "div", "");
+            head.className = "issue-triage-head";
+            add(head, "code", iid);
+            HTMLElement badge = add(head, "small", status + (sev.isEmpty() ? "" : " / " + sev));
+            badge.setAttribute("data-tone", finalized ? "done" : ("critical".equals(sev) || "high".equals(sev) ? "warn" : "active"));
+            add(item, "strong", str(iss, "title")).className = "issue-triage-title";
+            externalLinks(item, values(iss, "external_links"));
+        }
+        return true;
     }
 
     private void renderMidFlightSteeringCockpit(HTMLElement cardEl, String caseId, String state, JSONObject row, JSONObject payload, boolean focusSteer) {
@@ -575,13 +696,13 @@ public class Cases implements EntryPoint {
         HTMLElement sum = add(box, "summary", "");
         sum.className = "form-summary";
         Icons.inline(sum, Icons.COMPASS_DRAFTING);
-        add(sum, "span", Labels.t("cases.s133", "결정 전 실시간 개입 및 스티어링 (방향 교정 / 즉시 중단)"));
+        add(sum, "span", Labels.t("cases.s133", "실행 이력 및 실행 제어 (추가 지시 보내기 / 실행 중단)"));
         if (!activeRuns.isEmpty()) {
-            add(sum, "small", Labels.t("cases.s135", "실행 중 프로세스 ") + activeRuns.size() + Labels.t("cases.s005", "건"))
+            add(sum, "small", Labels.t("cases.s135", "실행 중 작업 ") + activeRuns.size() + Labels.t("cases.s005", "건"))
                     .setAttribute("data-tone", "active");
         }
 
-        add(box, "p", Labels.t("cases.s134", "결정 카드가 올라오기 전이라도 진행 방향이 어긋나면 즉시 지시를 주입하거나 실행을 멈춰 방향을 틀 수 있습니다."))
+        add(box, "p", Labels.t("cases.s134", "결정 요청이 올라오기 전이라도 진행 방향이 어긋나면 추가 지시를 보내거나 실행을 중단할 수 있습니다."))
                 .className = "steering-lead";
 
         String preferredSeat = "";
@@ -717,11 +838,11 @@ public class Cases implements EntryPoint {
 
         HTMLElement actions = add(box, "div", "");
         actions.className = "form-actions steering-actions";
-        actionWithIcon(actions, Labels.t("cases.s142", "방향 교정 지시 전달"),
+        actionWithIcon(actions, Labels.t("cases.s142", "추가 지시 보내기"),
                 () -> submitSteer.accept("nudge"), false, Icons.PAPER_PLANE, false).id = "submit-steer-nudge";
-        actionWithIcon(actions, Labels.t("cases.s143", "중단 후 방향 재설정"),
+        actionWithIcon(actions, Labels.t("cases.s143", "실행 중단 후 새 지시 적용"),
                 () -> submitSteer.accept("interrupt_and_steer"), true, Icons.COMPASS_DRAFTING, false).id = "submit-steer-interrupt-steer";
-        actionWithIcon(actions, Labels.t("cases.s144", "즉시 일시중단"),
+        actionWithIcon(actions, Labels.t("cases.s144", "실행 중단"),
                 () -> submitSteer.accept("interrupt"), false, Icons.BAN, false).id = "submit-steer-halt";
 
         if (!steeringNotes.isEmpty()) {
@@ -744,14 +865,14 @@ public class Cases implements EntryPoint {
                 HTMLElement meta = add(turn, "div", "");
                 meta.className = "inquiry-meta";
                 String targetPrefix = seat.isEmpty() ? "" : ("[" + seat + "] ");
-                add(meta, "div", targetPrefix + (dir.isEmpty() ? Labels.t("cases.s153", "즉시 중단") : dir)).className = "inquiry-q";
+                add(meta, "div", targetPrefix + (dir.isEmpty() ? Labels.t("cases.s153", "실행 중단") : dir)).className = "inquiry-q";
 
-                String actLabel = "interrupt_and_steer".equals(act) ? Labels.t("cases.s152", "중단 후 재설정")
-                        : ("interrupt".equals(act) ? Labels.t("cases.s153", "즉시 중단") : Labels.t("cases.s154", "방향 교정"));
+                String actLabel = "interrupt_and_steer".equals(act) ? Labels.t("cases.s152", "실행 중단 후 새 지시 적용")
+                        : ("interrupt".equals(act) ? Labels.t("cases.s153", "실행 중단") : Labels.t("cases.s154", "추가 지시"));
                 String actTone = "nudge".equals(act) ? "active" : "warn";
                 add(meta, "small", actLabel).setAttribute("data-tone", actTone);
                 if (pinned) {
-                    add(meta, "small", Labels.t("cases.s155", "보관함 고정됨")).setAttribute("data-tone", "done");
+                    add(meta, "small", Labels.t("cases.s155", "에이전트 지식 고정됨")).setAttribute("data-tone", "done");
                 }
                 if (!ack.isEmpty()) {
                     add(turn, "div", ack).className = "inquiry-a";
@@ -833,6 +954,18 @@ public class Cases implements EntryPoint {
         }
     }
 
+    private void renderCurrentTaskBlock(HTMLElement itemEl, String taskId, String mode) {
+        String label = taskId == null ? "" : taskId.trim();
+        if (label.isEmpty() && "investigate".equals(mode)) {
+            label = Labels.t("cases.s006", "원인 및 해법 조사");
+        }
+        if (label.isEmpty()) return;
+        HTMLElement taskBox = add(itemEl, "div", "");
+        taskBox.className = "agent-request-block agent-current-task-block";
+        add(taskBox, "span", Labels.t("cases.s179", "현재 작업") + ":").className = "agent-io-kicker";
+        add(taskBox, "code", label);
+    }
+
     private void renderAgentOutputFeed(HTMLElement parent, List<JSONValue> activeRuns, List<JSONValue> recentOutputs) {
         HTMLElement feed = add(parent, "div", "");
         feed.id = "case-agent-output-feed";
@@ -843,7 +976,7 @@ public class Cases implements EntryPoint {
         HTMLElement title = add(head, "div", "");
         title.className = "agent-output-feed-title";
         Icons.inline(title, Icons.FILE_LINES);
-        add(title, "span", Labels.t("cases.s157", "에이전트 수신 요청 및 최근 출력 (개입 판단 참고용)"));
+        add(title, "span", Labels.t("cases.s157", "실행 상세 (받은 요청 / 현재 작업 / 최근 출력)"));
         add(head, "small", Labels.t("cases.s158", "에이전트 출력 원문, 미검증")).setAttribute("data-tone", "warn");
 
         boolean renderedAny = false;
@@ -871,6 +1004,7 @@ public class Cases implements EntryPoint {
             add(meta, "small", Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
 
             renderRequestBlock(item, reqSum, reqFull);
+            renderCurrentTaskBlock(item, str(ar, "task_id"), str(ar, "mode"));
             if (!rawOut.isEmpty()) {
                 add(item, "span", Labels.t("cases.s165", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
                 String tail = lastLines(rawOut, 4);
@@ -908,12 +1042,13 @@ public class Cases implements EntryPoint {
             if (!str(ro, "task_id").isEmpty()) who += " [" + str(ro, "task_id") + "]";
             add(meta, "strong", who);
 
-            String badgeText = "interrupted".equals(status) ? Labels.t("cases.s161", "관리자 중단됨")
-                    : ("failed".equals(status) ? Labels.t("cases.s162", "실행 실패") : Labels.t("cases.s160", "출력 완료"));
+            String badgeText = "interrupted".equals(status) ? Labels.t("cases.s161", "실행 중단됨")
+                    : ("failed".equals(status) ? Labels.t("cases.s162", "실행 실패") : Labels.t("cases.s160", "실행 완료"));
             String badgeTone = "interrupted".equals(status) ? "warn" : ("failed".equals(status) ? "error" : "done");
             add(meta, "small", badgeText).setAttribute("data-tone", badgeTone);
 
             renderRequestBlock(item, reqSum, reqFull);
+            renderCurrentTaskBlock(item, str(ro, "task_id"), str(ro, "mode"));
             if (!excerpt.isEmpty()) {
                 add(item, "span", Labels.t("cases.s165", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
                 String tail = lastLines(excerpt, 3);
@@ -1081,13 +1216,13 @@ public class Cases implements EntryPoint {
         HTMLElement sum = add(box, "summary", "");
         sum.className = "form-summary";
         Icons.inline(sum, Icons.GEARS);
-        add(sum, "span", Labels.t("cases.s087", "케이스 실행 제어 (원인 조사 / 헌장 상정 / 격리 실행)"));
+        add(sum, "span", Labels.t("cases.s087", "실행 계획 및 작업공간 제어 (원인 조사 / 실행 계획 승인 요청 / 실행)"));
 
         // 1. Uphill Investigate
-        add(box, "h4", Labels.t("cases.s088", "1. 읽기 전용 격리 원인 조사 (Investigate)")).className = "settings-subhead";
+        add(box, "h4", Labels.t("cases.s088", "1. 원인 및 해법 조사 (격리 작업공간 읽기 전용)")).className = "settings-subhead";
         if (!invEnabled) {
             HTMLElement hint = add(box, "p", Labels.t("cases.s094",
-                    "웹 실행 엔진 비활성: 실시간 격리 조사를 웹에서 구동하려면 nerv-web -enable-execution으로 기동하세요 (헌장 상정 및 비준은 즉시 가능)"));
+                    "웹 실행 엔진 비활성: 실시간 격리 작업공간 조사를 웹에서 구동하려면 nerv-web -enable-execution으로 기동하세요 (실행 계획 승인 요청 및 승인은 즉시 가능)"));
             hint.className = "panel-sub";
         }
         HTMLElement invGrid = add(box, "div", "");
@@ -1097,7 +1232,7 @@ public class Cases implements EntryPoint {
         if (!compatibleSeats.isEmpty()) {
             seatField = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
             seatField.id = "inv-seat";
-            seatField.setAttribute("label", Labels.t("cases.s089", "조사 담당 좌석 (Seat)"));
+            seatField.setAttribute("label", Labels.t("cases.s089", "조사 담당 에이전트"));
             Icons.slot(seatField, "leading-icon", Icons.SERVER);
             for (int i = 0; i < compatibleSeats.size(); i++) {
                 JSONObject st = compatibleSeats.get(i);
@@ -1106,12 +1241,12 @@ public class Cases implements EntryPoint {
             }
             invGrid.appendChild(seatField);
         } else {
-            seatField = textField(invGrid, Labels.t("cases.s089", "조사 담당 좌석 (Seat)"), defaultSeat, Icons.SERVER);
+            seatField = textField(invGrid, Labels.t("cases.s089", "조사 담당 에이전트"), defaultSeat, Icons.SERVER);
             seatField.id = "inv-seat";
             setFieldValue(seatField, defaultSeat);
         }
 
-        HTMLElement evRefInput = textField(invGrid, Labels.t("cases.s092", "재현 증거 참조 ID (선택)"), "repro-trace", Icons.FILE_LINES);
+        HTMLElement evRefInput = textField(invGrid, Labels.t("cases.s092", "판단 근거 참조 ID (선택)"), "repro-trace", Icons.FILE_LINES);
         evRefInput.id = "inv-evidence";
 
         HTMLElement qInput = textField(invGrid, Labels.t("cases.s090", "조사 가설 및 질문"),
@@ -1152,7 +1287,7 @@ public class Cases implements EntryPoint {
         divider(box);
 
         // 2. Pact Draft & Submit
-        add(box, "h4", Labels.t("cases.s096", "2. 실행 헌장 (Pact JSON) 기안 및 비준 상정")).className = "settings-subhead";
+        add(box, "h4", Labels.t("cases.s096", "2. 실행 계획 (Pact JSON) 작성 및 승인 요청")).className = "settings-subhead";
         HTMLElement pactGrid = add(box, "div", "");
         pactGrid.className = "form-grid";
 
@@ -1162,17 +1297,17 @@ public class Cases implements EntryPoint {
         pactArea.className = "form-span-full";
         pactArea.setAttribute("type", "textarea");
         pactArea.setAttribute("rows", "6");
-        pactArea.setAttribute("label", Labels.t("cases.s097", "실행 헌장 (Pact JSON)"));
-        pactArea.setAttribute("aria-label", Labels.t("cases.s097", "실행 헌장 (Pact JSON)"));
+        pactArea.setAttribute("label", Labels.t("cases.s097", "실행 계획 (Pact JSON)"));
+        pactArea.setAttribute("aria-label", Labels.t("cases.s097", "실행 계획 (Pact JSON)"));
         setFieldValue(pactArea, buildStarterPactJson(caseId, caseZone, suggestedPactId, defaultSeat, defaultDel));
         pactGrid.appendChild(pactArea);
 
-        HTMLElement pactDecInput = textField(pactGrid, Labels.t("cases.s098", "비준 결정 ID (선택)"), "dec_ratify_" + suggestedPactId, Icons.SHIELD_CHECK);
+        HTMLElement pactDecInput = textField(pactGrid, Labels.t("cases.s098", "승인 결정 ID (선택)"), "dec_ratify_" + suggestedPactId, Icons.SHIELD_CHECK);
         pactDecInput.id = "pact-decision-id";
 
         HTMLElement pactActions = add(box, "div", "");
         pactActions.className = "form-actions";
-        actionWithIcon(pactActions, Labels.t("cases.s099", "헌장 검증 및 수신함 상정"), () -> {
+        actionWithIcon(pactActions, Labels.t("cases.s099", "실행 계획 승인 요청"), () -> {
             String raw = fieldValue(pactArea).trim();
             if (raw.isEmpty()) { pactArea.focus(); return; }
             opsOpen = true;
@@ -1182,12 +1317,12 @@ public class Cases implements EntryPoint {
         divider(box);
 
         // 3. Pact Ratify & Isolated Cell Execution
-        add(box, "h4", Labels.t("cases.s100", "3. 헌장 비준 확정 및 격리 셀 실행 (Run)")).className = "settings-subhead";
-        String ratStatus = pactRatified ? Labels.t("cases.s102", "비준 완료 (실행 준비됨)")
-                : (canRatify ? Labels.t("cases.s103", "비준 확정 가능")
+        add(box, "h4", Labels.t("cases.s100", "3. 실행 계획 승인 및 격리 작업공간 실행")).className = "settings-subhead";
+        String ratStatus = pactRatified ? Labels.t("cases.s102", "승인 완료 (실행 준비됨)")
+                : (canRatify ? Labels.t("cases.s103", "실행 계획 승인 가능")
                 : (!pactId.isEmpty() ? Labels.t("cases.s104", "결정 수신함 승인 대기 중")
-                : Labels.t("cases.s105", "헌장 미상정")));
-        fieldWithIcon(box, Labels.t("cases.s101", "헌장 비준 상태"), ratStatus, Icons.SHIELD_CHECK_SOLID);
+                : Labels.t("cases.s105", "실행 계획 미작성")));
+        fieldWithIcon(box, Labels.t("cases.s101", "실행 계획 승인 상태"), ratStatus, Icons.SHIELD_CHECK_SOLID);
 
         HTMLElement runGrid = add(box, "div", "");
         runGrid.className = "form-grid";
@@ -1198,16 +1333,16 @@ public class Cases implements EntryPoint {
         HTMLElement runActions = add(box, "div", "");
         runActions.className = "form-actions";
         if (!pactId.isEmpty() && !pactRatified && !canRatify) {
-            actionWithIcon(runActions, Labels.t("cases.s109", "수신함에서 승인하기"), () -> Host.go("/inbox"), false, Icons.ARROW_RIGHT, true);
+            actionWithIcon(runActions, Labels.t("cases.s109", "결정 수신함에서 승인하기"), () -> Host.go("/inbox"), false, Icons.ARROW_RIGHT, true);
         }
         if (canRatify) {
-            actionWithIcon(runActions, Labels.t("cases.s106", "헌장 비준 확정"), () -> {
+            actionWithIcon(runActions, Labels.t("cases.s106", "실행 계획 승인"), () -> {
                 opsOpen = true;
                 Host.ratifyCasePact(caseId, ratifyDecId);
             }, true, Icons.SHIELD_CHECK_SOLID, false).id = "ratify-pact-btn";
         }
         if (pactRatified) {
-            HTMLElement runBtn = actionWithIcon(runActions, Labels.t("cases.s108", "격리 셀 실행 및 통합 검증"), () -> {
+            HTMLElement runBtn = actionWithIcon(runActions, Labels.t("cases.s108", "격리 작업공간 실행 및 검증"), () -> {
                 opsOpen = true;
                 Host.runCase(caseId, fieldValue(branchInput), jsonStr -> {});
             }, true, Icons.ROCKET_SOLID, false);
@@ -1284,12 +1419,20 @@ public class Cases implements EntryPoint {
         select.appendChild(opt);
     }
 
-    private void populateCaseMetrics(HTMLElement c, JSONObject row) {
+    private void populateCaseMetrics(HTMLElement c, JSONObject row, boolean showFullLimits) {
         fieldWithIcon(c, Labels.t("cases.s023", "검증 관문"), str(row, "gates_passed") + " / " + str(row, "gates_total"), Icons.SHIELD_CHECK);
         JSONObject budget = obj(row, "appetite");
         if (budget != null) {
-            fieldWithIcon(c, Labels.t("cases.s024", "사용 시간"), str(budget, "spent_minutes") + " / " + str(budget, "max_minutes") + Labels.t("cases.s025", "분"), Icons.CLOCK);
+            fieldWithIcon(c, Labels.t("cases.s024", "시간 한도"), str(budget, "spent_minutes") + " / " + str(budget, "max_minutes") + Labels.t("cases.s025", "분"), Icons.CLOCK);
             progress(c, num(budget, "spent_minutes"), num(budget, "max_minutes"));
+            if (showFullLimits) {
+                String spentUsd = str(budget, "spent_cost_usd").isEmpty() ? "0" : str(budget, "spent_cost_usd");
+                String maxUsd = str(budget, "max_cost_usd").isEmpty() ? "0" : str(budget, "max_cost_usd");
+                fieldWithIcon(c, Labels.t("cases.s175", "비용 한도"), "$" + spentUsd + " / $" + maxUsd, Icons.BOLT);
+                int retries = (int) num(row, "max_retries");
+                if (retries <= 0) retries = 2;
+                fieldWithIcon(c, Labels.t("cases.s176", "재시도 한도"), Labels.t("cases.s177", "작업당 최대 ") + retries + Labels.t("cases.s178", "회"), Icons.ARROWS_ROTATE);
+            }
         }
         JSONObject fc = obj(row, "forecast");
         JSONObject eta = obj(fc, "eta");

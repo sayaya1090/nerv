@@ -76,11 +76,12 @@ type VaultConfig struct {
 	Zone zone.Zone `json:"zone"`
 }
 
-// RuntimeConfigBundle holds pre-validated runtime endpoints, connectors, vaults, deployment tier,
-// and scheduler settings ready to be swapped atomically onto Service.
+// RuntimeConfigBundle holds pre-validated runtime endpoints, connectors, vaults, configured repos,
+// deployment tier, and scheduler settings ready to be swapped atomically onto Service.
 type RuntimeConfigBundle struct {
 	DeploymentTier string
 	Endpoints      []zone.EndpointProfile
+	Repos          map[string]string
 	Connectors     map[string]port.ExternalConnector
 	Vaults         map[string]VaultConfig
 	Scheduler      SchedulerConfig
@@ -102,6 +103,7 @@ type Service struct {
 	delegates           map[string]port.DelegateAdapter
 	connectors          map[string]port.ExternalConnector
 	vaults              map[string]VaultConfig
+	repos               map[string]string
 	endpoints           []zone.EndpointProfile
 	scheduler           *Scheduler
 	runnerAllow         map[string]bool
@@ -180,6 +182,22 @@ func (s *Service) WithExecutionEngine(
 func (s *Service) WithEndpoints(eps []zone.EndpointProfile) *Service {
 	s.cfgMu.Lock()
 	s.endpoints = slices.Clone(eps)
+	s.cfgMu.Unlock()
+	return s
+}
+
+// WithRepos registers operator-configured repository IDs (`[repos.<id>]` in nerv.toml) for Seat validation.
+func (s *Service) WithRepos(repos map[string]string) *Service {
+	next := make(map[string]string, len(repos))
+	for k, v := range repos {
+		cleanK := strings.TrimSpace(k)
+		cleanV := strings.TrimSpace(v)
+		if cleanK != "" && cleanV != "" {
+			next[cleanK] = cleanV
+		}
+	}
+	s.cfgMu.Lock()
+	s.repos = next
 	s.cfgMu.Unlock()
 	return s
 }
@@ -291,6 +309,14 @@ func (s *Service) ApplyRuntimeConfig(bundle RuntimeConfigBundle) error {
 		}
 	}
 	newEps := slices.Clone(bundle.Endpoints)
+	newRepos := make(map[string]string, len(bundle.Repos))
+	for k, v := range bundle.Repos {
+		cleanK := strings.TrimSpace(k)
+		cleanV := strings.TrimSpace(v)
+		if cleanK != "" && cleanV != "" {
+			newRepos[cleanK] = cleanV
+		}
+	}
 
 	s.cfgMu.Lock()
 	if cleanTier != "" {
@@ -306,6 +332,7 @@ func (s *Service) ApplyRuntimeConfig(bundle RuntimeConfigBundle) error {
 		s.deploymentTier = s.persistedTier
 	}
 	s.endpoints = newEps
+	s.repos = newRepos
 	s.connectors = newConns
 	s.vaults = newVaults
 	s.cfgMu.Unlock()
@@ -667,15 +694,15 @@ func (s *Service) RequestDeclassification(ctx context.Context, caseID, decisionI
 		Kind:           caseflow.KindDeclassify,
 		RiskTier:       caseflow.DefaultRiskTier(caseflow.KindDeclassify),
 		BlockingCase:   false,
-		Headline:       fmt.Sprintf("산출물 %s 비식별 공개본(.public) 반출 승인 요청", sourceURI),
-		BlockingImpact: "반출 승인 전까지 open 구역 후속 태스크 대기",
+		Headline:       fmt.Sprintf("산출물 %s 비식별 요약본(.public) 반출 승인 요청", sourceURI),
+		BlockingImpact: "반출 승인 전까지 개방 구역 후속 작업 대기",
 		TriedAndEvidence: []string{
 			fmt.Sprintf("자동 스캐너 규칙 %d개 통과: %s", len(receipt.CheckedRules), strings.Join(receipt.CheckedRules, ", ")),
 			fmt.Sprintf("public_payload_sha256: %s", pubHash),
 		},
 		Options: []caseflow.DecisionOption{
-			{OptionID: "approve_public", Label: "(권장) 공개본 허브 게시 승인", ExpectedOutcome: "open 뷰에 .public 파생본 등재", Risk: "문맥상 비정형 기밀 유무 최종 확인 필요"},
-			{OptionID: "reject_declass", Label: "반출 거절", ExpectedOutcome: "외부 공유 차단", Risk: "open 구역 태스크 수행 불가"},
+			{OptionID: "approve_public", Label: "(권장) 개방 구역에 게시 승인", ExpectedOutcome: "개방 구역 산출물 저장소에 .public 파생본 게시", Risk: "문맥상 비정형 기밀 유무 최종 확인 필요"},
+			{OptionID: "reject_declass", Label: "반출 거절", ExpectedOutcome: "외부 공유 차단", Risk: "개방 구역 작업 수행 불가"},
 		},
 		ApproveOptions: []string{"approve_public"},
 		SystemActions:  []string{"defer", "abort_case"},

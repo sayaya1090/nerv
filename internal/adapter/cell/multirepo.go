@@ -56,6 +56,12 @@ func NewMultiRepoProvider(repos map[string]string, defaultRepo, cellsRoot string
 	return &MultiRepoProvider{defaultRepo: defaultRepo, providers: provMap}, nil
 }
 
+// HasRepo reports whether repoID is explicitly registered in m.
+func (m *MultiRepoProvider) HasRepo(repoID string) bool {
+	_, ok := m.providers[strings.TrimSpace(repoID)]
+	return ok
+}
+
 // ForRepo resolves the GitWorktreeProvider for repoID (falling back to defaultRepo when empty).
 func (m *MultiRepoProvider) ForRepo(repoID string) (*GitWorktreeProvider, string, error) {
 	id := strings.TrimSpace(repoID)

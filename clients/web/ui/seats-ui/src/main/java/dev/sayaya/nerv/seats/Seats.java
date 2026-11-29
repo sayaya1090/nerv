@@ -44,12 +44,12 @@ public class Seats implements EntryPoint {
             String seatId = str(row, "seat_id"), seatZone = str(row, "zone");
             HTMLElement c = card(str(row, "archetype_id"), seatId, seatZone);
             c.setAttribute("data-seat-card", seatId);
-            field(c, Labels.t("seats.s001", "실행 런타임"), str(row, "delegate"));
+            field(c, Labels.t("seats.s001", "에이전트 런타임"), str(row, "delegate"));
             field(c, Labels.t("seats.s002", "모델"), str(row, "model"));
-            field(c, Labels.t("seats.s003", "엔드포인트"), str(row, "endpoint_profile"));
+            field(c, Labels.t("seats.s003", "모델 연결 프로필"), str(row, "endpoint_profile"));
             field(c, Labels.t("seats.s004", "저장소"), str(row, "repo_id"));
             for (JSONValue item : values(row, "allowed_namespaces")) {
-                field(c, Labels.t("seats.s005", "허용 범위"), item.isString().stringValue());
+                field(c, Labels.t("seats.s005", "담당 범위"), item.isString().stringValue());
             }
 
             if (canManage) {
@@ -60,19 +60,19 @@ public class Seats implements EntryPoint {
             if (dos != null) {
                 HTMLElement panel = add(c, "div", "");
                 panel.className = "dossier-panel";
-                add(panel, "h3", Labels.t("seats.s006", "직무 숙성 기억"));
+                add(panel, "h3", Labels.t("seats.s006", "에이전트 지식"));
                 JSONObject budgets = obj(dos, "budgets");
                 double activeTok = num(dos, "active_tokens");
                 double maxTok = budgets != null ? num(budgets, "max_active_tokens") : 4096;
-                field(panel, Labels.t("seats.s007", "토큰 예산"), Math.round(activeTok) + " / " + Math.round(maxTok > 0 ? maxTok : 4096) + Labels.t("seats.s008", " 토큰"));
+                field(panel, Labels.t("seats.s007", "지식 토큰 한도"), Math.round(activeTok) + " / " + Math.round(maxTok > 0 ? maxTok : 4096) + Labels.t("seats.s008", " 토큰"));
                 progress(panel, activeTok, maxTok > 0 ? maxTok : 4096);
                 JSONObject mat = obj(dos, "maturity");
                 if (mat != null) {
-                    field(panel, Labels.t("seats.s009", "완료 케이스"), str(mat, "completed_cases") + Labels.t("seats.s010", "건 (드림 rev ") + str(dos, "dream_revision") + ")");
+                    field(panel, Labels.t("seats.s009", "완료 케이스"), str(mat, "completed_cases") + Labels.t("seats.s010", "건 (정리 rev ") + str(dos, "dream_revision") + ")");
                 }
                 List<JSONValue> episodes = values(dos, "episodic_buffer");
                 if (!episodes.isEmpty()) {
-                    field(panel, Labels.t("seats.s011", "단기 에피소드"), episodes.size() + Labels.t("seats.s012", "건 대기"));
+                    field(panel, Labels.t("seats.s011", "작업 회고 대기"), episodes.size() + Labels.t("seats.s012", "건 대기"));
                 }
                 List<JSONValue> corrections = values(dos, "standing_corrections");
                 List<JSONValue> principles = values(dos, "semantic_principles");
@@ -133,18 +133,18 @@ public class Seats implements EntryPoint {
             }
             if (canManage) {
                 HTMLElement foot = add(c, "footer", "");
-                HTMLElement askBtn = actionWithIcon(foot, Labels.t("seats.s043", "직통 질의"), () -> {
+                HTMLElement askBtn = actionWithIcon(foot, Labels.t("seats.s043", "에이전트에게 질문"), () -> {
                     targetSeatBucket[0] = seatId;
                     if (focusSeatInConsole[0] != null) focusSeatInConsole[0].run();
                 }, false, Icons.COMMENT_QUESTION, false);
                 askBtn.classList.add("ask-seat-shortcut-btn");
-                HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "수면 공고화 (Dream)"),
+                HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "에이전트 지식 정리"),
                         () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
                 dreamBtn.classList.add("dream-seat-btn");
             }
         }
         if (seatCards == 0) {
-            empty(detail.isEmpty() ? Labels.t("seats.s016", "배치된 전담 에이전트가 없습니다.") : Labels.t("seats.s017", "이 구역에서 해당 항목을 찾을 수 없습니다."));
+            empty(detail.isEmpty() ? Labels.t("seats.s016", "등록된 담당 에이전트가 없습니다.") : Labels.t("seats.s017", "이 보안 구역에서 해당 항목을 찾을 수 없습니다."));
         }
     }
 
@@ -166,20 +166,20 @@ public class Seats implements EntryPoint {
         HTMLElement sum = add(panel, "summary", "");
         sum.className = "form-summary";
         Icons.inline(sum, Icons.PLUS);
-        add(sum, "span", Labels.t("seats.s018", "전담 에이전트 좌석 신규 배치"));
+        add(sum, "span", Labels.t("seats.s018", "담당 에이전트 등록"));
 
         HTMLElement grid = add(panel, "div", "");
         grid.className = "form-grid";
 
-        HTMLElement idInput = seatTextField(grid, "new-seat-id", Labels.t("seats.s019", "좌석 ID (예: billing-api)"), "billing-api", Icons.SERVER);
+        HTMLElement idInput = seatTextField(grid, "new-seat-id", Labels.t("seats.s019", "담당 에이전트 ID (예: billing-api)"), "billing-api", Icons.SERVER);
 
         HTMLElement archSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         archSelect.id = "new-seat-archetype";
-        archSelect.setAttribute("label", Labels.t("seats.s020", "표준 직군 (Archetype)"));
+        archSelect.setAttribute("label", Labels.t("seats.s020", "역할 템플릿"));
         Icons.slot(archSelect, "leading-icon", Icons.COMPASS_DRAFTING);
         String[] archetypes = new String[]{
                 "backend-dev", "frontend-dev", "architect", "qa-release",
-                "security-auditor", "market-researcher", "growth-marketer", "pm-analyst", "sre-ops"
+                "security-auditor", "market-researcher", "growth-marketer", "product-designer", "sre-ops"
         };
         for (String a : archetypes) {
             appendSeatOption(archSelect, a, a, "backend-dev".equals(a));
@@ -198,25 +198,25 @@ public class Seats implements EntryPoint {
 
         HTMLElement delSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         delSelect.id = "new-seat-delegate";
-        delSelect.setAttribute("label", Labels.t("seats.s022", "실행 하네스 (Delegate)"));
+        delSelect.setAttribute("label", Labels.t("seats.s022", "에이전트 런타임"));
         Icons.slot(delSelect, "leading-icon", Icons.GEARS);
         for (String d : new String[]{"codex", "claude", "magi", "agy", "opencode"}) {
             appendSeatOption(delSelect, d, d, "codex".equals(d));
         }
         grid.appendChild(delSelect);
 
-        HTMLElement epInput = seatTextField(grid, "new-seat-endpoint", Labels.t("seats.s023", "엔드포인트 프로필 (선택)"),
-                defaultEndpoint.isEmpty() ? "local-ollama" : defaultEndpoint, Icons.GLOBE);
+        HTMLElement epInput = seatTextField(grid, "new-seat-endpoint", Labels.t("seats.s023", "모델 연결 프로필 (선택)"),
+                defaultEndpoint.isEmpty() ? "openai-codex" : defaultEndpoint, Icons.GLOBE);
         if (!defaultEndpoint.isEmpty()) setFieldValue(epInput, defaultEndpoint);
 
-        HTMLElement modelInput = seatTextField(grid, "new-seat-model", Labels.t("seats.s024", "모델 식별자 (선택)"), "gpt-5-codex", Icons.BOLT);
-        HTMLElement nsInput = seatTextField(grid, "new-seat-ns", Labels.t("seats.s025", "허용 산출물 범위 (쉼표 구분)"), "services/billing/**", Icons.FOLDER_OPEN);
+        HTMLElement modelInput = seatTextField(grid, "new-seat-model", Labels.t("seats.s024", "모델 식별자 (선택)"), "gpt-6.2-astra", Icons.BOLT);
+        HTMLElement nsInput = seatTextField(grid, "new-seat-ns", Labels.t("seats.s025", "담당 산출물 범위 (쉼표 구분)"), "services/billing/**", Icons.FOLDER_OPEN);
         nsInput.classList.add("form-span-full");
         setFieldValue(nsInput, "services/billing/**");
 
         HTMLElement actions = add(panel, "div", "");
         actions.className = "form-actions";
-        actionWithIcon(actions, Labels.t("seats.s026", "좌석 배치 실행"), () -> {
+        actionWithIcon(actions, Labels.t("seats.s026", "담당 에이전트 등록"), () -> {
             String sid = fieldValue(idInput).trim();
             String ns = fieldValue(nsInput).trim();
             if (sid.isEmpty()) { idInput.focus(); return; }
@@ -256,14 +256,14 @@ public class Seats implements EntryPoint {
         HTMLElement sum = add(panel, "summary", "");
         sum.className = "form-summary";
         Icons.inline(sum, Icons.COMMENT_QUESTION);
-        add(sum, "span", Labels.t("seats.s031", "대기 에이전트 직통 질의 창구 (멀티세션 지원)"));
+        add(sum, "span", Labels.t("seats.s031", "담당 에이전트에게 질문 및 사전 브리핑 (멀티세션 지원)"));
 
         HTMLElement grid = add(panel, "div", "");
         grid.className = "form-grid";
 
         HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         seatSelect.id = "ask-seat-select";
-        seatSelect.setAttribute("label", Labels.t("seats.s032", "질의 대상 좌석 (Seat)"));
+        seatSelect.setAttribute("label", Labels.t("seats.s032", "질문할 담당 에이전트"));
         Icons.slot(seatSelect, "leading-icon", Icons.USERS);
         for (JSONObject r : seatRows) {
             String sid = str(r, "seat_id");
@@ -308,7 +308,7 @@ public class Seats implements EntryPoint {
                 sendMessage.run();
             }
         });
-        actionWithIcon(actions, Labels.t("seats.s036", "질의 전송"), sendMessage, true, Icons.PAPER_PLANE, false).id = "submit-seat-ask";
+        actionWithIcon(actions, Labels.t("seats.s036", "질문 보내기"), sendMessage, true, Icons.PAPER_PLANE, false).id = "submit-seat-ask";
 
         HTMLElement thread = add(panel, "div", "");
         thread.id = "seat-console-thread";
@@ -374,7 +374,7 @@ public class Seats implements EntryPoint {
                 add(meta, "div", "[" + sessId + "] " + Labels.t("seats.s039", "질문: ") + str(inq, "question")).className = "inquiry-q";
 
                 String bText = isAlert ? Labels.t("seats.s042", "보안 경보 - 응답 폐기")
-                        : (isLive ? Labels.t("seats.s040", "에이전트 직통 응답") : Labels.t("seats.s041", "좌석 도시에르 브리핑"));
+                        : (isLive ? Labels.t("seats.s040", "에이전트 답변") : Labels.t("seats.s041", "에이전트 지식 요약"));
                 String bTone = isAlert ? "error" : (isLive ? "active" : "neutral");
                 add(meta, "small", bText).setAttribute("data-tone", bTone);
 
@@ -425,28 +425,28 @@ public class Seats implements EntryPoint {
         HTMLElement sum = add(box, "summary", "");
         sum.className = "form-summary";
         Icons.inline(sum, Icons.ARROWS_ROTATE);
-        add(sum, "span", Labels.t("seats.s027", "3축 라우팅 전환 (하네스 / 엔드포인트 / 모델)"));
+        add(sum, "span", Labels.t("seats.s027", "런타임 / 모델 연결 프로필 / 모델 변경"));
 
         HTMLElement grid = add(box, "div", "");
         grid.className = "form-grid";
 
         HTMLElement delSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
-        delSelect.setAttribute("label", Labels.t("seats.s022", "실행 하네스 (Delegate)"));
+        delSelect.setAttribute("label", Labels.t("seats.s022", "에이전트 런타임"));
         Icons.slot(delSelect, "leading-icon", Icons.GEARS);
         for (String d : new String[]{"codex", "claude", "magi", "agy", "opencode"}) {
             appendSeatOption(delSelect, d, d, d.equals(curDel));
         }
         grid.appendChild(delSelect);
 
-        HTMLElement epInput = seatTextField(grid, "", Labels.t("seats.s023", "엔드포인트 프로필 (선택)"), curEp, Icons.GLOBE);
+        HTMLElement epInput = seatTextField(grid, "", Labels.t("seats.s023", "모델 연결 프로필 (선택)"), curEp, Icons.GLOBE);
         if (!curEp.isEmpty()) setFieldValue(epInput, curEp);
         HTMLElement modInput = seatTextField(grid, "", Labels.t("seats.s024", "모델 식별자 (선택)"), curModel, Icons.BOLT);
         if (!curModel.isEmpty()) setFieldValue(modInput, curModel);
-        HTMLElement rsnInput = seatTextField(grid, "", Labels.t("seats.s028", "전환 사유"), "쿼터 분산 및 대체 라우팅", Icons.FILE_LINES);
+        HTMLElement rsnInput = seatTextField(grid, "", Labels.t("seats.s028", "변경 사유"), "쿼터 분산 및 대체 라우팅", Icons.FILE_LINES);
 
         HTMLElement act = add(box, "div", "");
         act.className = "form-actions";
-        HTMLElement swBtn = actionWithIcon(act, Labels.t("seats.s029", "라우팅 전환 적용"), () -> {
+        HTMLElement swBtn = actionWithIcon(act, Labels.t("seats.s029", "연결 구성 변경 적용"), () -> {
             Host.switchSeat(seatId, seatZone, fieldValue(delSelect), fieldValue(epInput), fieldValue(modInput), fieldValue(rsnInput));
         }, false, Icons.ARROWS_ROTATE, false);
         swBtn.classList.add("switch-seat-btn");

@@ -44,7 +44,7 @@ func (s *Server) reviewInbox(ctx context.Context) ([]caseflow.DecisionItem, erro
 			if published[publication{card.CaseID, declassID, card.Declassify.PublicPayloadSHA256}] {
 				continue
 			}
-			card.Options = []caseflow.DecisionOption{{OptionID: card.SelectedOption, Label: "승인된 공개본 게시 재시도"}}
+			card.Options = []caseflow.DecisionOption{{OptionID: card.SelectedOption, Label: "승인된 산출물 개방 구역에 게시 재시도"}}
 			card.SystemActions = nil
 			retries = append(retries, card)
 		}

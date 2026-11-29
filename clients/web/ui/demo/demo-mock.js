@@ -118,28 +118,28 @@
     ];
     const decisions = [
       {decision_id: "dec_20261128_001", case_id: "CASE-18", kind: "provision_seat", risk_tier: "low", zone: "open",
-        headline: "전담 에이전트 배치: 'b2b-marketer' (역할 growth-marketer, open 구역)",
-        blocking_impact: "승인 전까지 랜딩 카피 브리프 태스크(t3) 대기", ref_id: "sprop_20261128_001",
-        tried_and_evidence: ["허브의 외부 조사본 market/competitor-pricing@v2와 공개 예정 기능 요약을 결합할 전담 마케터 에이전트가 없음", "구성: Zone=open(사내 코드 차단) / 런타임=agy / 초기 숙련도 0건"],
-        options: [option("approve_seat", "(권장) b2b-marketer 에이전트 배치 승인", "open 구역 전담 에이전트 생성, 빈 직무 보관함으로 시작", "초기 숙련도 낮음"),
+        headline: "담당 에이전트 등록: 'b2b-marketer' (역할 템플릿 growth-marketer, 개방 구역)",
+        blocking_impact: "승인 전까지 랜딩 카피 브리프 작업(t3) 대기", ref_id: "sprop_20261128_001",
+        tried_and_evidence: ["산출물 저장소의 외부 조사본 market/competitor-pricing@v2와 공개 예정 기능 요약을 결합할 담당 마케터 에이전트가 없음", "구성: Zone=open(사내 코드 차단) / 런타임=agy / 초기 숙련도 0건"],
+        options: [option("approve_seat", "(권장) b2b-marketer 담당 에이전트 등록 승인", "개방 구역 담당 에이전트 생성, 초기 에이전트 지식으로 시작", "초기 숙련도 낮음"),
           option("assign_existing", "기존 리서처(saas-researcher)에게 겸임 지시", "에이전트 추가 없음", "리서처 업무 지연")],
         approve_options: ["approve_seat"], system_actions: ["defer", "abort_case"], recommendation: "approve_seat"},
       {decision_id: "dec_20261128_002", case_id: "CASE-18", kind: "declassify", risk_tier: "high", zone: "secure",
-        headline: "산출물 specs/team-plan-features@v1 비식별 공개본(.public) 반출 승인 요청",
-        blocking_impact: "반출 승인 전까지 open 구역 후속 태스크 대기", ref_id: "decl_20261128_002", target_sha256: h.publicSha,
+        headline: "산출물 specs/team-plan-features@v1 개방 구역(.public) 반출 승인 요청",
+        blocking_impact: "반출 승인 전까지 개방 구역 후속 작업 대기", ref_id: "decl_20261128_002", target_sha256: h.publicSha,
         declassify: {declass_id: "decl_20261128_002", source_uri: "specs/team-plan-features@v1", source_sha256: h.sourceSha,
           target_public_uri: "specs/team-plan-features.public", public_payload: PUBLIC_SUMMARY, public_payload_sha256: h.publicSha,
           producer_seat: "product-designer", producer_archetype: "product-designer"},
         tried_and_evidence: ["자동 스캐너 규칙 4개 통과: secret_tokens, internal_domains, abs_file_paths, code_blocks_over_5_lines", "public_payload_sha256: " + h.publicSha],
-        options: [option("approve_public", "(권장) 공개본 허브 게시 승인", "open 뷰에 .public 파생본 등재", "문맥상 비정형 기밀 유무 최종 확인 필요"),
-          option("reject_declass", "반출 거절", "외부 공유 차단", "open 구역 태스크 수행 불가")],
+        options: [option("approve_public", "(권장) 개방 구역에 게시 승인", "개방 구역에 .public 파생본 게시", "문맥상 비정형 기밀 유무 최종 확인 필요"),
+          option("reject_declass", "반출 거절", "외부 공유 차단", "개방 구역 작업 수행 불가")],
         approve_options: ["approve_public"], system_actions: ["defer", "abort_case"], recommendation: "approve_public"},
       {decision_id: "dec_20261128_003", case_id: "CASE-11", kind: "pact_ratify", risk_tier: "medium", zone: "secure",
-        headline: "헌장 pact_20261128_orders_p99 (rev 1) 비준 요청 — 480ms → 200ms 이하",
-        blocking_impact: "비준 전까지 orders-api 격리 Cell 구현(t1_batch_query) 대기", ref_id: "pact_20261128_orders_p99", target_sha256: h.pactSha,
-        tried_and_evidence: ["실행 계획 분석: orders_items 단건 루프 조회(N+1)가 전체 지연의 78%(374ms)", "읽기 전용 벤치마크: IN 배치 조회 전환 시 스키마 변경 없이 95ms", "pact_sha256: " + h.pactSha],
+        headline: "실행 계획 pact_20261128_orders_p99 (rev 1) 승인 요청 — 480ms → 200ms 이하",
+        blocking_impact: "승인 전까지 orders-api 격리 작업공간 실행(t1_batch_query) 대기", ref_id: "pact_20261128_orders_p99", target_sha256: h.pactSha,
+        tried_and_evidence: ["원인 조사 분석: orders_items 단건 루프 조회(N+1)가 전체 지연의 78%(374ms)", "읽기 전용 벤치마크: IN 배치 조회 전환 시 스키마 변경 없이 95ms", "pact_sha256: " + h.pactSha],
         options: [option("approve_pact", "(권장) 배치 조회 전환만 실행", "공개 API 및 DB 스키마 불변, 즉시 git revert 가능", "아이템 1,000개 초과 주문은 파라미터 분할 필요"),
-          option("reject_pact", "헌장 반려 (범위 및 제약 재수정)", "원인 분석 단계로 복귀", "실행 지연")],
+          option("reject_pact", "실행 계획 반려 (범위 및 제약 재수정)", "원인 및 해법 조사 단계로 복귀", "실행 지연")],
         approve_options: ["approve_pact"], system_actions: ["defer", "abort_case"], recommendation: "approve_pact"}
     ];
     const artifacts = [
@@ -155,7 +155,7 @@
       {artifact_uri: "perf/orders-batch-query-bench", version: 1, title: "주문 조회 배치 전환 벤치마크", origin_zone: "secure",
         producer_seat: "orders-api", source_case_id: "CASE-11", tainted: false, stale: true, sha256: h.benchSha,
         derived_from: []},
-      {artifact_uri: "releases/REL-2026.12.01", version: 3, title: "v1.8.0 릴리즈 및 테스트 배포 계획서", origin_zone: "secure",
+      {artifact_uri: "releases/REL-2026.12.01", version: 3, title: "v1.8.0 릴리스 및 테스트 배포 계획서", origin_zone: "secure",
         producer_seat: "release-coordinator", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.releaseSha,
         derived_from: ["contracts/billing-tier-api@v1", "perf/orders-batch-query-bench@v1"]}
     ];
@@ -377,7 +377,7 @@
         title: "CASE-07 완료 회고 노트", version: "v1", rel_path: "retrospectives/CASE-07.md", zone: "secure",
         authority: "retrospective_draft", sha256: "77a1b2c3d4e5", published_at: "2026-11-22T09:28:00Z"},
       {entity_kind: "release", entity_id: "REL-2026.11.25", provider: "confluence", source_name: "ops-wiki", doc_id: "991204",
-        title: "[NERV 릴리즈 노트] REL-2026.11.25 (v1.7.2)", version: "1",
+        title: "[NERV 릴리스 노트] REL-2026.11.25 (v1.7.2)", version: "1",
         url: "https://confluence.example.com/spaces/OPS/pages/991204", zone: "secure",
         authority: "release_notes_draft", sha256: "66c1d2e3f4a5", published_at: "2026-11-25T11:30:00Z"}
     ];
@@ -439,11 +439,11 @@
     const list = [];
     if (z === "secure") list.push({id: "inbox", title: "결정 수신함", path: "/inbox", badge: pending().length});
     list.push(
-      {id: "cases", title: "케이스 상황판", path: "/cases", badge: visibleCases(z).length},
-      {id: "hub", title: "공유 산출물 허브", path: "/hub"},
-      {id: "seats", title: "전담 에이전트", path: "/seats"},
-      {id: "releases", title: "릴리즈 및 배포 관문", path: "/releases"},
-      {id: "agents", title: "런타임 가동 상태", path: "/agents"},
+      {id: "cases", title: "케이스", path: "/cases", badge: visibleCases(z).length},
+      {id: "hub", title: "산출물 저장소", path: "/hub"},
+      {id: "seats", title: "담당 에이전트", path: "/seats"},
+      {id: "releases", title: "릴리스 및 배포", path: "/releases"},
+      {id: "agents", title: "런타임 상태", path: "/agents"},
       {id: "cost", title: "비용 및 승인 품질", path: "/cost"}
     );
     return {zone: z, can_manage: role === "manager", menus: list};
@@ -1181,14 +1181,14 @@
       const docId = String(993000 + state.publishedDocs.length);
       rec = {
         entity_kind: "release", entity_id: rid, provider: "confluence", source_name: body.connector || "ops-wiki",
-        doc_id: docId, title: `[NERV 릴리즈 노트] ${rid} (${row.release.version})`, version: "1",
+        doc_id: docId, title: `[NERV 릴리스 노트] ${rid} (${row.release.version})`, version: "1",
         url: "https://confluence.example.com/spaces/OPS/pages/" + docId,
         zone: row.release.zone, authority: "release_notes_draft", sha256: digest(rid + now), published_at: now
       };
     } else {
       rec = {
         entity_kind: "release", entity_id: rid, provider: "obsidian", source_name: body.vault || "team-vault",
-        title: `${rid} (${row.release.version}) 릴리즈 노트`, version: "v1", rel_path: `releases/${rid}.md`,
+        title: `${rid} (${row.release.version}) 릴리스 노트`, version: "v1", rel_path: `releases/${rid}.md`,
         zone: row.release.zone, authority: "release_notes_draft", sha256: digest(rid + now), published_at: now
       };
     }
@@ -1330,12 +1330,12 @@
       kind: "pact_ratify",
       risk_tier: "medium",
       blocking_case: true,
-      headline: `헌장 ${pactId} (rev ${p.revision || 1}) 비준 요청`,
-      blocking_impact: "비준 전까지 내리막 Cell 실행 대기",
+      headline: `실행 계획 ${pactId} (rev ${p.revision || 1}) 승인 요청`,
+      blocking_impact: "승인 전까지 격리 작업공간 실행 대기",
       tried_and_evidence: [`pact_sha256: ${pactSha}`, `tasks: ${tasks.map(t => t.task_id).join(", ")}`],
       options: [
-        {option_id: "approve_pact", label: "(권장) 헌장 비준 및 실행 승인", expected_outcome: "내리막 격리 실행 시작", risk: p.outcome_forecast?.rollback || "instant_git_revert"},
-        {option_id: "reject_pact", label: "헌장 반려 (범위/제약 재수정)", expected_outcome: "원인 분석 단계로 복귀", risk: "실행 지연"}
+        {option_id: "approve_pact", label: "(권장) 실행 계획 승인", expected_outcome: "격리 작업공간 실행 시작", risk: p.outcome_forecast?.rollback || "instant_git_revert"},
+        {option_id: "reject_pact", label: "실행 계획 반려 (범위 및 제약 재수정)", expected_outcome: "원인 및 해법 조사 단계로 복귀", risk: "실행 지연"}
       ],
       approve_options: ["approve_pact"],
       system_actions: ["defer", "abort_case"],
@@ -1422,8 +1422,8 @@
       kind: "declassify",
       risk_tier: "high",
       blocking_case: false,
-      headline: `산출물 ${srcUri} 비식별 공개본(.public) 반출 승인 요청`,
-      blocking_impact: "반출 승인 전까지 open 구역 후속 태스크 대기",
+      headline: `산출물 ${srcUri} 개방 구역(.public) 반출 승인 요청`,
+      blocking_impact: "반출 승인 전까지 개방 구역 후속 작업 대기",
       tried_and_evidence: [
         "자동 스캐너 규칙 4개 통과: secrets, internal_hosts, abs_paths, code_block_limit",
         `source_uri: ${srcUri}`
@@ -1438,8 +1438,8 @@
         producer_seat: "platform-architect"
       },
       options: [
-        {option_id: "approve_public", label: "(권장) 공개본 허브 게시 승인", expected_outcome: "open 뷰에 .public 파생본 등재", risk: "문맥상 비정형 기밀 유무 최종 확인 필요"},
-        {option_id: "reject_declass", label: "반출 거절", expected_outcome: "외부 공유 차단", risk: "open 구역 태스크 수행 불가"}
+        {option_id: "approve_public", label: "(권장) 개방 구역에 게시 승인", expected_outcome: "개방 구역에 .public 파생본 게시", risk: "문맥상 비정형 기밀 유무 최종 확인 필요"},
+        {option_id: "reject_declass", label: "반출 거절", expected_outcome: "외부 공유 차단", risk: "개방 구역 작업 수행 불가"}
       ],
       approve_options: ["approve_public"],
       system_actions: ["defer", "abort_case"],
@@ -2097,7 +2097,7 @@
               const ref = `${pd.provider}:relnote:${r.release.release_id}:${pd.doc_id || pd.version}`;
               if (!seen.has(ref)) {
                 seen.add(ref);
-                external_links.push({provider: pd.provider, kind: "doc", ref, label: `Confluence 릴리즈 노트 #${pd.doc_id || "1"}`, url: pd.url});
+                external_links.push({provider: pd.provider, kind: "doc", ref, label: `Confluence 릴리스 노트 #${pd.doc_id || "1"}`, url: pd.url});
               }
             }
           }
@@ -2124,7 +2124,27 @@
           linked_issue_id: z === "secure" || issIds.has(f.linked_issue_id) ? f.linked_issue_id : ""
         }));
         const connectors = state.settings.integrations.filter(i => z === "secure" || i.zone === "open").map(i => ({name: i.name, provider: i.provider, zone: i.zone}));
-        return json(200, {zone: z, releases: rels, issues: iss, feedbacks: fbs, cases: cList, connectors});
+        const has_connector_ci = connectors.some(c => c.provider === "github");
+        return json(200, {zone: z, releases: rels, issues: iss, feedbacks: fbs, cases: cList, connectors, has_connector_ci});
+      }
+      case "/api/releases/ci": {
+        const ghConns = state.settings.integrations.filter(i => i.provider === "github" && (z === "secure" || i.zone === "open"));
+        const connector_ci = ghConns.map(c => {
+          const matchRel = state.releases.find(r => r.ci_report?.connector === c.name);
+          if (matchRel?.ci_report) return matchRel.ci_report;
+          return {
+            connector: c.name, provider: "github", repo: c.repo || "acme/orders-service",
+            candidate_sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7",
+            required_workflows: c.required_workflows || ["ci.yml"],
+            overall_status: "passed",
+            checks: (c.required_workflows || ["ci.yml"]).map(w => ({
+              provider: "github", repo: c.repo || "acme/orders-service", workflow: w,
+              commit_sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7", status: "passed",
+              completed_at: "2026-11-28T16:40:12Z", run_url: `https://github.com/${c.repo || "acme/orders-service"}/actions`
+            }))
+          };
+        });
+        return json(200, {zone: z, connector_ci});
       }
       case "/api/agents": return json(200, {
         zone: z,

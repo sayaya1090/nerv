@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -27,7 +29,10 @@ var (
 	ErrVaultPathEscape         = errors.New("markdown document path escapes allowed vault directory or is not a .md file")
 	ErrCaseNotClosedForRetro   = errors.New("case must be verified or closed before exporting a report or retrospective note")
 	ErrDecisionAlreadyResolved = errors.New("cannot attach or modify reference documents on an already-resolved decision")
+	ErrConnectorNotCISupported = errors.New("connector does not support CI workflow inspection")
 )
+
+var ciCommitSHARe = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
 
 // WithVaults registers operator-configured Obsidian-compatible local Markdown vaults (`[vaults.<name>]`).
 func (s *Service) WithVaults(vaults map[string]VaultConfig) *Service {
@@ -173,6 +178,8 @@ type latestWorkflowStatusProvider interface {
 
 // InspectConnectorCI inspects workflow runs directly on a configured CI connector (`github` / `gitlab`),
 // either for an explicit `commitSHA` or for the repository's latest workflow commit when `commitSHA == ""`.
+// Non-CI connectors return `ErrConnectorNotCISupported`; query/auth/SHA/policy failures on a CI connector
+// are preserved inside `rep.Error` so multi-connector CLI and Web views surface each repository's exact failure.
 func (s *Service) InspectConnectorCI(ctx context.Context, connectorName, commitSHA string, readerZone zone.Zone) (*delivery.ReleaseCIReport, error) {
 	if !readerZone.Valid() {
 		return nil, zone.ErrInvalidZone
@@ -189,31 +196,41 @@ func (s *Service) InspectConnectorCI(ctx context.Context, connectorName, commitS
 	}
 	ciProv, ok := conn.(port.CIStatusProvider)
 	if !ok {
-		return nil, fmt.Errorf("connector %q (%s) does not support CI workflow inspection", conn.Name(), conn.Provider())
-	}
-	if pErr := s.enforceConnectorOutboundReadPolicy(conn, conn.Zone()); pErr != nil {
-		return nil, pErr
+		return nil, fmt.Errorf("%w: connector %q (%s)", ErrConnectorNotCISupported, conn.Name(), conn.Provider())
 	}
 	reqWFs := slices.Clone(ciProv.RequiredWorkflows())
 	cleanSHA := strings.TrimSpace(commitSHA)
-	var checks []delivery.CIWorkflowCheck
-	var fetchErr error
-	if cleanSHA != "" {
-		checks, fetchErr = ciProv.FetchCommitCIStatus(ctx, cleanSHA, reqWFs)
-	} else if latestProv, okLatest := conn.(latestWorkflowStatusProvider); okLatest {
-		cleanSHA, checks, fetchErr = latestProv.FetchLatestWorkflowStatus(ctx)
-	} else {
-		return nil, fmt.Errorf("connector %q requires an explicit -sha commit hash", conn.Name())
-	}
 	rep := &delivery.ReleaseCIReport{
 		Connector:         conn.Name(),
 		Provider:          conn.Provider(),
 		Repo:              conn.Target(),
 		CandidateSHA:      cleanSHA,
 		RequiredWorkflows: reqWFs,
-		Checks:            checks,
 		CheckedAt:         time.Now().UTC().Format(time.RFC3339),
 	}
+	if pErr := s.enforceConnectorOutboundReadPolicy(conn, conn.Zone()); pErr != nil {
+		rep.OverallStatus = delivery.CIStatusMissing
+		rep.Error = pErr.Error()
+		return rep, nil
+	}
+	var checks []delivery.CIWorkflowCheck
+	var fetchErr error
+	if cleanSHA != "" {
+		if !ciCommitSHARe.MatchString(cleanSHA) {
+			rep.OverallStatus = delivery.CIStatusMissing
+			rep.Error = fmt.Sprintf("invalid commit SHA %q (expected 7..64 hex chars)", commitSHA)
+			return rep, nil
+		}
+		checks, fetchErr = ciProv.FetchCommitCIStatus(ctx, cleanSHA, reqWFs)
+	} else if latestProv, okLatest := conn.(latestWorkflowStatusProvider); okLatest {
+		cleanSHA, checks, fetchErr = latestProv.FetchLatestWorkflowStatus(ctx)
+		rep.CandidateSHA = cleanSHA
+	} else {
+		rep.OverallStatus = delivery.CIStatusMissing
+		rep.Error = fmt.Sprintf("connector %q (%s) requires an explicit -sha commit hash", conn.Name(), conn.Provider())
+		return rep, nil
+	}
+	rep.Checks = checks
 	if fetchErr != nil {
 		rep.OverallStatus = delivery.CIStatusMissing
 		rep.Error = fetchErr.Error()
@@ -223,8 +240,25 @@ func (s *Service) InspectConnectorCI(ctx context.Context, connectorName, commitS
 	return rep, nil
 }
 
+// HasLatestWorkflowConnectors reports in O(connectors) memory whether any connector visible to `readerZone`
+// supports standalone repository workflow status inspection (`/api/releases/ci`).
+func (s *Service) HasLatestWorkflowConnectors(readerZone zone.Zone) bool {
+	if !readerZone.Valid() || s.DeploymentTier() == "airgapped" {
+		return false
+	}
+	for _, c := range s.connectorsSnapshot() {
+		if readerZone == zone.Open && c.Zone() != zone.Open {
+			continue
+		}
+		if _, ok := c.(latestWorkflowStatusProvider); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // ListConnectorCIReports collects latest workflow status summaries across all CI connectors visible to `readerZone`
-// using a bounded per-connector timeout so offline environments never block `/api/releases`.
+// concurrently with a bounded per-connector timeout so slow external endpoints never compound serially.
 func (s *Service) ListConnectorCIReports(ctx context.Context, readerZone zone.Zone) []delivery.ReleaseCIReport {
 	if !readerZone.Valid() || s.DeploymentTier() == "airgapped" {
 		return nil
@@ -242,13 +276,28 @@ func (s *Service) ListConnectorCIReports(ctx context.Context, readerZone zone.Zo
 			names = append(names, name)
 		}
 	}
+	if len(names) == 0 {
+		return nil
+	}
 	slices.Sort(names)
+	results := make([]*delivery.ReleaseCIReport, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Add(1)
+		go func(idx int, connName string) {
+			defer wg.Done()
+			qCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+			rep, err := s.InspectConnectorCI(qCtx, connName, "", readerZone)
+			cancel()
+			if err == nil && rep != nil {
+				results[idx] = rep
+			}
+		}(i, name)
+	}
+	wg.Wait()
 	out := make([]delivery.ReleaseCIReport, 0, len(names))
-	for _, name := range names {
-		qCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
-		rep, err := s.InspectConnectorCI(qCtx, name, "", readerZone)
-		cancel()
-		if err == nil && rep != nil {
+	for _, rep := range results {
+		if rep != nil {
 			out = append(out, *rep)
 		}
 	}

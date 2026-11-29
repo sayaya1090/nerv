@@ -432,13 +432,19 @@ func (d *CLIDelegate) runProcess(
 	allowedLocalURL := effectiveEP.BaseURL
 	enforceOpenProxy := effectiveZone == zone.Open && len(effectiveEP.AllowedDomains) > 0
 	bridgeOpenEndpoint := runtime.GOOS == "linux" && !d.cfg.DisableOSSandbox && effectiveZone == zone.Open && isLoopbackHost(allowedLocalURL)
+	nativeSecureCloudCLI := effectiveZone == zone.Secure &&
+		strings.TrimSpace(d.cfg.BinaryOverride) == "" &&
+		effectiveEP.ApprovedForSecure &&
+		strings.HasPrefix(strings.ToLower(strings.TrimSpace(effectiveEP.BaseURL)), "https://") &&
+		!isLoopbackHost(effectiveEP.BaseURL) &&
+		(d.cfg.Harness == "agy" || d.cfg.Harness == "claude" || d.cfg.Harness == "magi")
 	if enforceOpenProxy {
 		proxy, err = StartOpenDomainAllowlistProxy(effectiveEP)
 		if err != nil {
 			return port.RunOutput{}, err
 		}
 		allowedLocalURL = proxy.LocalTCPURL
-	} else if bridgeOpenEndpoint || (effectiveZone == zone.Secure && strings.TrimSpace(effectiveEP.BaseURL) != "") {
+	} else if bridgeOpenEndpoint || (effectiveZone == zone.Secure && strings.TrimSpace(effectiveEP.BaseURL) != "" && !nativeSecureCloudCLI) {
 		proxy, err = StartEndpointEgressProxy(effectiveEP)
 		if err != nil {
 			return port.RunOutput{}, err
@@ -448,6 +454,7 @@ func (d *CLIDelegate) runProcess(
 	defer proxy.Close()
 
 	var allowedReadFiles []string
+	var allowedReadSubpaths []string
 	if readOnly && strings.TrimSpace(schemaFile) != "" {
 		allowedReadFiles = append(allowedReadFiles, schemaFile)
 	}
@@ -459,6 +466,19 @@ func (d *CLIDelegate) runProcess(
 	execBin := binPath
 	execArgv := argv
 	childEnv := BuildSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone, effectiveEP, allowedLocalURL, proxy.ProxyToken, d.cfg.PassEnvPrefixes)
+	if strings.TrimSpace(d.cfg.BinaryOverride) == "" {
+		switch d.cfg.Harness {
+		case "codex":
+			execArgv, childEnv, err = PrepareCodexRuntime(sandboxHome, workdir, allowedLocalURL, proxy.ProxyToken, effectiveEP.AuthEnv, execArgv, childEnv)
+			if err != nil {
+				return port.RunOutput{}, err
+			}
+		case "agy":
+			execArgv, stdinText, allowedReadSubpaths = PrepareAgyRuntime(sandboxHome, effectiveZone, stdinText, execArgv)
+		case "magi":
+			execArgv, childEnv, allowedReadSubpaths = PrepareMagiRuntime(sandboxHome, effectiveZone, effectiveEP, allowedLocalURL, proxy.ProxyToken, execArgv, childEnv)
+		}
+	}
 	if d.cfg.Harness == "opencode" {
 		openCodeEndpointURL := allowedLocalURL
 		if proxy.ProxyToken == "" && strings.TrimSpace(effectiveEP.BaseURL) == "" {
@@ -477,10 +497,12 @@ func (d *CLIDelegate) runProcess(
 		SandboxHome:          sandboxHome,
 		SandboxTmp:           sandboxTmp,
 		AllowedReadFiles:     allowedReadFiles,
+		AllowedReadSubpaths:  allowedReadSubpaths,
 		ReadOnlyWorkdir:      readOnly,
 		AllowProtectedWrites: allowProtectedWrites,
 		Zone:                 effectiveZone,
 		AllowedLocalURL:      allowedLocalURL,
+		AllowSecureCloudCLI:  nativeSecureCloudCLI,
 		ProxyUnixSocket:      proxy.UnixSocket,
 		EnforceOpenProxy:     enforceOpenProxy,
 		DeniedReadPaths:      d.effectiveDeniedReadPaths(workdir, effectiveZone),
@@ -571,11 +593,7 @@ func (d *CLIDelegate) runProcess(
 	}
 
 	dur := time.Since(start).Milliseconds()
-	outText := strings.TrimSpace(stdout.String())
-	var outTokens int
-	if d.cfg.Harness == "opencode" {
-		outText, outTokens = NormalizeOpenCodeOutput(stdout.String(), strings.TrimSpace(schemaFile) != "")
-	}
+	outText, outTokens := NormalizeHarnessOutput(d.cfg.Harness, stdout.String(), strings.TrimSpace(schemaFile) != "")
 	outText = zone.RedactSecrets(outText, redactSecrets...)
 	out := port.RunOutput{
 		Text:        outText,

@@ -33,18 +33,27 @@ public class Releases implements EntryPoint {
         List<JSONObject> feedbacks = objects(payload, "feedbacks");
         List<JSONObject> cases = objects(payload, "cases");
         List<JSONObject> connectorCI = objects(payload, "connector_ci");
+        boolean hasConnectorCI = bool(payload, "has_connector_ci");
 
         if (Host.canManage()) {
             renderPlanReleasePanel(payload, cases, issues);
         }
 
         if (!connectorCI.isEmpty()) {
-            renderConnectorWorkflowsPanel(connectorCI);
+            renderConnectorWorkflowsPanel(connectorCI, false);
+        } else if (hasConnectorCI) {
+            HTMLElement asyncSection = renderConnectorWorkflowsPanel(new ArrayList<>(), true);
+            Host.loadConnectorCI(json -> {
+                if (!asyncSection.isConnected) return;
+                JSONObject ciPayload = parse(json);
+                List<JSONObject> loaded = objects(ciPayload, "connector_ci");
+                populateConnectorWorkflowsBody(asyncSection, loaded, false);
+            });
         }
 
         if (releases.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()) {
-            if (connectorCI.isEmpty()) {
-                empty(detail.isEmpty() ? Labels.t("releases.s001", "등록된 릴리즈가 없습니다.") : Labels.t("releases.s002", "이 구역에서 해당 항목을 찾을 수 없습니다."));
+            if (connectorCI.isEmpty() && !hasConnectorCI) {
+                empty(detail.isEmpty() ? Labels.t("releases.s001", "등록된 릴리스가 없습니다.") : Labels.t("releases.s002", "이 보안 구역에서 해당 항목을 찾을 수 없습니다."));
             }
             return;
         }
@@ -540,16 +549,16 @@ public class Releases implements EntryPoint {
                     divider(c);
                     HTMLElement controls = add(c, "footer", "");
                     if (canDeploy) {
-                        actionWithIcon(controls, Labels.t("releases.s042", "운영 배포 실행"), () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
+                        actionWithIcon(controls, Labels.t("releases.s042", "배포 실행"), () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
                     } else if (canRollback) {
                         actionWithIcon(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
                     }
                     if (canVault) {
-                        actionWithIcon(controls, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),
+                        actionWithIcon(controls, Labels.t("releases.s055", "릴리스 노트 (Obsidian)"),
                                 () -> Host.publishReleaseDoc(relId, "obsidian", ""), false, Icons.FILE_LINES, false);
                     }
                     if (canWiki) {
-                        actionWithIcon(controls, Labels.t("releases.s056", "릴리즈 노트 (Confluence)"),
+                        actionWithIcon(controls, Labels.t("releases.s056", "릴리스 노트 (Confluence)"),
                                 () -> Host.publishReleaseDoc(relId, "confluence", ""), false, Icons.EXTERNAL_LINK, false);
                     }
                 }
@@ -558,25 +567,46 @@ public class Releases implements EntryPoint {
         finishKanban(lanes);
     }
 
-    private void renderConnectorWorkflowsPanel(List<JSONObject> connectorCI) {
+    private HTMLElement renderConnectorWorkflowsPanel(List<JSONObject> connectorCI, boolean loading) {
         HTMLElement section = add(root(), "section", "");
         section.className = "flow-panel connector-workflows-panel";
         HTMLElement head = add(section, "div", "");
         head.className = "panel-head";
         add(head, "p", "REPOSITORY WORKFLOWS").className = "panel-kicker";
         add(head, "h2", Labels.t("releases.s080", "연결 저장소 GitHub 워크플로 현황")).className = "panel-title";
+        HTMLElement bodyWrap = add(section, "div", "");
+        bodyWrap.className = "connector-workflows-body";
+        populateConnectorWorkflowsBody(section, connectorCI, loading);
+        return section;
+    }
 
-        HTMLElement grid = add(section, "div", "");
+    private void populateConnectorWorkflowsBody(HTMLElement section, List<JSONObject> connectorCI, boolean loading) {
+        HTMLElement bodyWrap = (HTMLElement) section.querySelector(".connector-workflows-body");
+        if (bodyWrap == null) return;
+        while (bodyWrap.firstChild != null) bodyWrap.removeChild(bodyWrap.firstChild);
+        if (loading) {
+            add(bodyWrap, "p", Labels.t("releases.s081", "연결된 저장소의 최신 워크플로 상태를 불러오는 중…")).className = "inquiry-caution";
+            return;
+        }
+        if (connectorCI.isEmpty()) {
+            section.remove();
+            return;
+        }
+        HTMLElement grid = add(bodyWrap, "div", "");
         grid.className = "form-grid";
         for (JSONObject rep : connectorCI) {
             String overall = str(rep, "overall_status");
-            String tone = "passed".equals(overall) ? "done"
+            String errText = str(rep, "error");
+            boolean hasErr = !errText.isEmpty() && ("missing".equals(overall) || overall.isEmpty());
+            String tone = hasErr ? "error"
+                    : ("passed".equals(overall) ? "done"
                     : ("running".equals(overall) ? "active"
-                    : ("failed".equals(overall) ? "error" : "warn"));
+                    : ("failed".equals(overall) ? "error" : "warn")));
+            String badge = hasErr ? Labels.t("view.s053", "조회 오류") : (overall.isEmpty() ? "missing" : overall);
             String sha = str(rep, "candidate_sha");
             if (sha.length() > 7) sha = sha.substring(0, 7);
             String sub = str(rep, "repo") + (sha.isEmpty() ? "" : (" @ " + sha));
-            HTMLElement card = cardIn(grid, str(rep, "connector"), sub, overall.isEmpty() ? "missing" : overall, tone);
+            HTMLElement card = cardIn(grid, str(rep, "connector"), sub, badge, tone);
             renderCIReport(card, rep);
         }
     }

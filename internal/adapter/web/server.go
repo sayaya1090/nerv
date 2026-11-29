@@ -405,6 +405,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/seats/{seatID}/dream", s.handleDreamSeat)
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}/dossier/{entryID}", s.handlePruneDossier)
 	s.mux.HandleFunc("GET /api/releases", s.handleReleases)
+	s.mux.HandleFunc("GET /api/releases/ci", s.handleReleasesCI)
 	s.mux.HandleFunc("POST /api/releases", s.handlePlanRelease)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/milestones/{milestoneID}", s.handleUpdateReleaseMilestone)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-deploy", s.handleRequestReleaseDeploy)
@@ -446,11 +447,11 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	menus = append(menus,
-		MenuEntry{ID: "cases", Title: "케이스 상황판", Path: "/cases", Badge: visibleCases},
-		MenuEntry{ID: "hub", Title: "공유 산출물 허브", Path: "/hub"},
-		MenuEntry{ID: "seats", Title: "전담 에이전트", Path: "/seats"},
-		MenuEntry{ID: "releases", Title: "릴리즈 및 배포 관문", Path: "/releases"},
-		MenuEntry{ID: "agents", Title: "런타임 가동 상태", Path: "/agents"},
+		MenuEntry{ID: "cases", Title: "케이스", Path: "/cases", Badge: visibleCases},
+		MenuEntry{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
+		MenuEntry{ID: "seats", Title: "담당 에이전트", Path: "/seats"},
+		MenuEntry{ID: "releases", Title: "릴리스 및 배포", Path: "/releases"},
+		MenuEntry{ID: "agents", Title: "런타임 상태", Path: "/agents"},
 		MenuEntry{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
 	)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
@@ -632,7 +633,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	isApproval := card.IsApprovalOption(req.Option)
 	publish := card.Kind == caseflow.KindDeclassify && isApproval
 	if publish && (card.Declassify == nil || card.Declassify.SourceSHA256 == "" || card.Declassify.PublicPayloadSHA256 == "") {
-		writeJSONError(w, http.StatusBadRequest, "원본과 공개본의 검토 해시가 필요합니다. 반출을 다시 요청하세요.")
+		writeJSONError(w, http.StatusBadRequest, "원본과 개방 구역 게시본의 검토 해시가 필요합니다. 반출 승인을 다시 요청하세요.")
 		return
 	}
 	if err := s.svc.ResolveDecisionVerified(r.Context(), req.CaseID, req.DecisionID, req.Option, req.EvidenceToken, "web"); err != nil {
@@ -680,6 +681,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		PactRatified     bool                           `json:"pact_ratified,omitempty"`
 		CanRatifyPact    bool                           `json:"can_ratify_pact,omitempty"`
 		RatifyDecisionID string                         `json:"ratify_decision_id,omitempty"`
+		MaxRetries       int                            `json:"max_retries"`
 		Forecast         forecast.View                  `json:"forecast"`
 		GateTasks        []taskGateSummary              `json:"gate_tasks,omitempty"`
 		DAGNodes         []caseDAGNode                  `json:"dag_nodes,omitempty"`
@@ -953,12 +955,19 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			}
 			recentOutputs = filteredOuts
 		}
+		maxRetries := 2
+		for _, vt := range visibleTasks {
+			if vt.Budget.MaxRetries > maxRetries {
+				maxRetries = vt.Budget.MaxRetries
+			}
+		}
 		cases = append(cases, caseView{
 			Case:             &cCopy,
 			PactID:           latestPactID,
 			PactRatified:     pactRatified,
 			CanRatifyPact:    canRatifyPact,
 			RatifyDecisionID: ratifyDecID,
+			MaxRetries:       maxRetries,
 			Forecast:         fv,
 			GateTasks:        gateTasks,
 			DAGNodes:         dagNodes,
@@ -1413,7 +1422,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 					Provider: pd.Provider,
 					Kind:     "doc",
 					Ref:      fmt.Sprintf("%s:relnote:%s:%s", pd.Provider, rel.ReleaseID, pd.DocID),
-					Label:    fmt.Sprintf("Confluence 릴리즈 노트 #%s", pd.DocID),
+					Label:    fmt.Sprintf("Confluence 릴리스 노트 #%s", pd.DocID),
 					URL:      pd.URL,
 				}})
 			}
@@ -1490,12 +1499,23 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"zone":             z,
+		"releases":         out,
+		"issues":           issViews,
+		"feedbacks":        fbViews,
+		"cases":            caseList,
+		"connectors":       zoneConns,
+		"has_connector_ci": s.svc.HasLatestWorkflowConnectors(z),
+	})
+}
+
+func (s *Server) handleReleasesCI(w http.ResponseWriter, r *http.Request) {
+	z, ok := s.authorizeZoneParam(w, r)
+	if !ok {
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":         z,
-		"releases":     out,
-		"issues":       issViews,
-		"feedbacks":    fbViews,
-		"cases":        caseList,
-		"connectors":   zoneConns,
 		"connector_ci": s.svc.ListConnectorCIReports(r.Context(), z),
 	})
 }
@@ -2664,7 +2684,7 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 		Zone:              seatZone,
 		EndpointProfile:   ep.Name,
 		Delegate:          delName,
-		Model:             strings.TrimSpace(req.Model),
+		Model:             req.Model,
 		RepoID:            strings.TrimSpace(req.RepoID),
 		ToolPresets:       spec.DefaultToolPresets,
 		AllowedNamespaces: req.AllowedNamespaces,
@@ -2720,7 +2740,7 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 	if err := s.svc.SwitchSeatRouting(r.Context(), seatID, seatZone, app.SeatRoutingUpdate{
 		NewDelegate: strings.TrimSpace(req.NewDelegate),
 		NewEndpoint: resolvedEP,
-		NewModel:    strings.TrimSpace(req.NewModel),
+		NewModel:    req.NewModel,
 		Reason:      reason,
 	}); err != nil {
 		status := http.StatusBadRequest
