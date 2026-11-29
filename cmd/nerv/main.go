@@ -210,7 +210,7 @@ func cmdInit(dataDir string) int {
 		fmt.Fprintf(os.Stderr, "nerv init: %v\n", err)
 		return 1
 	}
-	cfgPath := "nerv.toml"
+	cfgPath := defaultConfigPath("")
 	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
 		defaultCfg := `# NERV operator configuration
 [endpoints.local-ollama]
