@@ -567,6 +567,99 @@ func normalizeOptionalSessionID(raw string) (string, error) {
 	return clean, nil
 }
 
+// prepareSeatConsultWorkspace provisions an isolated read-only workspace for `st`:
+//   - For `secure` Seats when a CellProvider is configured: checks out a disposable Git worktree of the Seat's
+//     assigned project repository (`st.RepoID`), so the agent sees the real project files at `.` without touching
+//     the host working copy.
+//   - For `open` Seats (or when no Git repository/CellProvider is wired): creates an empty non-repository scratch dir.
+func (s *Service) prepareSeatConsultWorkspace(ctx context.Context, st archetype.Seat, purpose, runID string) (string, string, func(), error) {
+	cellProv := s.cells
+	if cellProv == nil {
+		cellProv = s.consultCells
+	}
+	if st.Zone == zone.Secure && cellProv != nil {
+		var wc port.Cell
+		var cErr error
+		if rcp, ok := cellProv.(port.RepoCellProvider); ok && strings.TrimSpace(st.RepoID) != "" {
+			wc, cErr = rcp.CreateWorkCellForRepo(ctx, st.RepoID, purpose, runID, zone.Secure, "")
+		} else {
+			wc, cErr = cellProv.CreateWorkCell(ctx, purpose, runID, zone.Secure, "")
+		}
+		if cErr == nil && strings.TrimSpace(wc.Path) != "" {
+			repoLabel := strings.TrimSpace(st.RepoID)
+			if repoLabel == "" {
+				repoLabel = strings.TrimSpace(wc.RepoID)
+			}
+			if repoLabel == "" {
+				repoLabel = "default"
+			}
+			return wc.Path, repoLabel, func() { _ = cellProv.Cleanup(context.Background(), wc) }, nil
+		}
+	}
+	rtRoot := filepath.Join(os.TempDir(), fmt.Sprintf("nerv-runtime-%d", os.Getuid()))
+	if err := os.MkdirAll(rtRoot, 0o700); err != nil {
+		return "", "", nil, err
+	}
+	dir, err := os.MkdirTemp(rtRoot, purpose+"-*")
+	if err != nil {
+		return "", "", nil, err
+	}
+	return dir, "", func() { _ = os.RemoveAll(dir) }, nil
+}
+
+func (s *Service) buildLinkedCaseContextForSession(ctx context.Context, st archetype.Seat, sessID string) string {
+	cleanSess := strings.TrimSpace(sessID)
+	if cleanSess == "" || cleanSess == "default" {
+		return ""
+	}
+	var targetCase *caseflow.Case
+	if candID, ok := strings.CutPrefix(cleanSess, "case-"); ok && strings.TrimSpace(candID) != "" {
+		if c, err := s.LoadCase(ctx, strings.TrimSpace(candID)); err == nil && c != nil {
+			targetCase = c
+		}
+	}
+	if targetCase == nil {
+		if cids, err := s.store.ListCases(ctx); err == nil {
+			for _, cid := range cids {
+				if c, lErr := s.LoadCase(ctx, cid); lErr == nil && c != nil && c.AssignedSession == cleanSess {
+					targetCase = c
+					break
+				}
+			}
+		}
+	}
+	if targetCase == nil || !zone.CanFlowDirect(targetCase.Zone, st.Zone) {
+		return ""
+	}
+	var lines []string
+	lines = append(lines, fmt.Sprintf("--- 연결된 케이스 [%s] ---", targetCase.ID))
+	lines = append(lines, fmt.Sprintf("목표: %s (현재 단계: %s)", targetCase.Goal, targetCase.State))
+	if strings.TrimSpace(targetCase.ExternalRef) != "" {
+		lines = append(lines, "외부 트래커 참조: "+strings.TrimSpace(targetCase.ExternalRef))
+	}
+	if allIssues, iErr := s.ListIssues(ctx, st.Zone); iErr == nil {
+		var issLines []string
+		for _, iss := range allIssues {
+			if iss.ActiveCaseID == targetCase.ID && zone.CanFlowDirect(iss.Zone, st.Zone) {
+				line := fmt.Sprintf("  - %s (%s/%s): %s", iss.IssueID, iss.Severity, iss.Kind, iss.Title)
+				if strings.TrimSpace(iss.ExternalRef) != "" {
+					line += " [" + strings.TrimSpace(iss.ExternalRef) + "]"
+				}
+				issLines = append(issLines, line)
+			}
+		}
+		slices.Sort(issLines)
+		if len(issLines) > 0 {
+			lines = append(lines, "연결된 이슈:")
+			lines = append(lines, issLines...)
+		}
+	}
+	if steer := s.FormatCaseSteeringPromptForSession(targetCase.ID, st.Zone, st.SeatID, cleanSess); steer != "" {
+		lines = append(lines, steer)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // BuildSeatSessionContext formats recent conversation turns for `(seatZone, seatID, sessionID)` so Uphill investigations
 // and Downhill Pact tasks assigned to a specific session inherit that session's prior Q&A context within the same Zone.
 func (s *Service) BuildSeatSessionContext(seatZone zone.Zone, seatID, sessionID string) string {
@@ -716,10 +809,18 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	}
 
 	var contextLines []string
-	contextLines = append(contextLines, fmt.Sprintf("좌석 ID: %s (아키타입: %s, 구역: %s, 대의원: %s)",
-		st.SeatID, st.ArchetypeID, st.Zone, st.Delegate))
+	if strings.TrimSpace(st.RepoID) != "" {
+		contextLines = append(contextLines, fmt.Sprintf("좌석 ID: %s (역할: %s, 구역: %s, 런타임: %s, 담당 프로젝트 저장소: %s)",
+			st.SeatID, st.ArchetypeID, st.Zone, st.Delegate, st.RepoID))
+	} else {
+		contextLines = append(contextLines, fmt.Sprintf("좌석 ID: %s (역할: %s, 구역: %s, 런타임: %s)",
+			st.SeatID, st.ArchetypeID, st.Zone, st.Delegate))
+	}
 	if len(st.AllowedNamespaces) > 0 {
-		contextLines = append(contextLines, "담당 네임스페이스: "+strings.Join(st.AllowedNamespaces, ", "))
+		contextLines = append(contextLines, "산출물 허브 논리 범위(파일시스템 하위폴더가 아닌 허브 URI 접두사): "+strings.Join(st.AllowedNamespaces, ", "))
+	}
+	if caseCtx := s.buildLinkedCaseContextForSession(ctx, st, sessID); caseCtx != "" {
+		contextLines = append(contextLines, caseCtx)
 	}
 	var recalledCount int
 	if s.dossiers != nil {
@@ -746,55 +847,60 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 
 	if len(s.delegates) > 0 {
 		if del, hasDel := s.delegates[st.Delegate]; hasDel {
-			rtRoot := filepath.Join(os.TempDir(), fmt.Sprintf("nerv-runtime-%d", os.Getuid()))
-			if mkErr := os.MkdirAll(rtRoot, 0o700); mkErr == nil {
-				askDir, dErr := os.MkdirTemp(rtRoot, "seat-ask-*")
-				if dErr == nil {
-					defer os.RemoveAll(askDir)
-					briefText := strings.Join(contextLines, "\n")
+			askDir, repoLabel, cleanupDir, dErr := s.prepareSeatConsultWorkspace(ctx, st, "seat-ask", inqID)
+			if dErr == nil {
+				defer cleanupDir()
+				briefText := strings.Join(contextLines, "\n")
+				var prompt string
+				if repoLabel != "" {
+					prompt = fmt.Sprintf(
+						"당신은 NERV 담당 에이전트 '%s' (세션 '%s')입니다. 현재 작업 디렉터리(.)는 담당 프로젝트 저장소(%s)의 격리 워크트리 루트입니다. 질문에 답하기 위해 필요한 코드, 설정, 문서를 현재 작업공간(.)에서 직접 읽기 전용으로 탐색해 확인하고 명확하게 답하세요(파일 생성/수정 금지).\n\n[컨텍스트 요약]\n%s\n\n[질문]\n%s",
+						st.SeatID, sessID, repoLabel, briefText, q,
+					)
+				} else {
 					_ = os.WriteFile(filepath.Join(askDir, "brief.txt"), []byte(briefText), 0o600)
-					prompt := fmt.Sprintf(
-						"당신은 NERV 담당 에이전트 '%s' (세션 '%s')입니다. 아래 컨텍스트 요약만 바탕으로 불필요한 파일 탐색 없이 관리자의 질문에 명확하고 간결하게 답하세요.\n\n[컨텍스트 요약]\n%s\n\n[질문]\n%s",
+					prompt = fmt.Sprintf(
+						"당신은 NERV 담당 에이전트 '%s' (세션 '%s')입니다. 아래 컨텍스트 요약을 바탕으로 관리자의 질문에 명확하고 간결하게 답하세요.\n\n[컨텍스트 요약]\n%s\n\n[질문]\n%s",
 						st.SeatID, sessID, briefText, q,
 					)
-					seatEP, epErr := s.resolveSeatEndpoint(st.Zone, st.EndpointProfile)
-					var out port.RunOutput
-					var cErr error
-					if epErr != nil {
-						cErr = epErr
-					} else {
-						out, cErr = del.Consult(ctx, port.ConsultRequest{
-							RunID:    inqID,
-							Workdir:  askDir,
-							Zone:     st.Zone,
-							Prompt:   prompt,
-							Endpoint: seatEP,
-							Model:    st.Model,
-						})
-					}
-					if cErr != nil {
-						consultErrStr = cErr.Error()
-						if errors.Is(cErr, port.ErrConsultMutatedTree) {
-							alertInq := SeatInquiry{
-								InquiryID: inqID,
-								SeatID:    st.SeatID,
-								SessionID: sessID,
-								Zone:      st.Zone,
-								Delegate:  st.Delegate,
-								Question:  q,
-								Answer:    "보안 경보: 읽기 전용 좌석 질의 중 작업 디렉터리 변조가 감지되어 응답을 폐기했습니다.",
-								Source:    "security_alert",
-								Error:     consultErrStr,
-								AskedAt:   time.Now().Format(time.RFC3339),
-							}
-							_ = s.appendSeatInquiryRecord(alertInq)
-							return SeatInquiry{}, fmt.Errorf("%w: %v", port.ErrConsultMutatedTree, cErr)
+				}
+				seatEP, epErr := s.resolveSeatEndpoint(st.Zone, st.EndpointProfile)
+				var out port.RunOutput
+				var cErr error
+				if epErr != nil {
+					cErr = epErr
+				} else {
+					out, cErr = del.Consult(ctx, port.ConsultRequest{
+						RunID:    inqID,
+						Workdir:  askDir,
+						Zone:     st.Zone,
+						Prompt:   prompt,
+						Endpoint: seatEP,
+						Model:    st.Model,
+					})
+				}
+				if cErr != nil {
+					consultErrStr = cErr.Error()
+					if errors.Is(cErr, port.ErrConsultMutatedTree) {
+						alertInq := SeatInquiry{
+							InquiryID: inqID,
+							SeatID:    st.SeatID,
+							SessionID: sessID,
+							Zone:      st.Zone,
+							Delegate:  st.Delegate,
+							Question:  q,
+							Answer:    "보안 경보: 읽기 전용 좌석 질의 중 작업 디렉터리 변조가 감지되어 응답을 폐기했습니다.",
+							Source:    "security_alert",
+							Error:     consultErrStr,
+							AskedAt:   time.Now().Format(time.RFC3339),
 						}
-					} else if strings.TrimSpace(out.Text) != "" {
-						answer = strings.TrimSpace(out.Text)
-						source = "delegate_consult"
-						recordedDelegate = st.Delegate
+						_ = s.appendSeatInquiryRecord(alertInq)
+						return SeatInquiry{}, fmt.Errorf("%w: %v", port.ErrConsultMutatedTree, cErr)
 					}
+				} else if strings.TrimSpace(out.Text) != "" {
+					answer = strings.TrimSpace(out.Text)
+					source = "delegate_consult"
+					recordedDelegate = st.Delegate
 				}
 			}
 		}

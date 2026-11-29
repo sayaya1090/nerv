@@ -128,6 +128,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if sessID != "" {
 		prompt = fmt.Sprintf("Uphill Investigation for Case %s (%s) [Session: %s]\nQuestion: %s", c.ID, c.Goal, sessID, req.Question)
 	}
+	if strings.TrimSpace(seat.RepoID) != "" {
+		prompt += fmt.Sprintf("\nWorkspace Root (.): isolated git worktree of repository %q (read-only exploration; do not modify files).", seat.RepoID)
+	}
 	if steerPrompt := s.FormatCaseSteeringPromptForSession(c.ID, seat.Zone, seat.SeatID, sessID); steerPrompt != "" {
 		prompt += "\n\n" + steerPrompt
 	}

@@ -97,6 +97,7 @@ type Service struct {
 	deploymentTier      string
 	declass             port.Declassifier
 	cells               port.CellProvider
+	consultCells        port.CellProvider
 	runners             port.RunnerExecutor
 	artifacts           port.ArtifactStore
 	dossiers            port.DossierStore
@@ -176,6 +177,13 @@ func (s *Service) WithExecutionEngine(
 	s.cells = cells
 	s.runners = runners
 	s.delegates = delegates
+	return s
+}
+
+// WithConsultCells attaches a read-only CellProvider used by AskSeatDirectly and AnswerDecisionInquiry
+// when full Downhill execution (`WithExecutionEngine`) is not enabled.
+func (s *Service) WithConsultCells(cells port.CellProvider) *Service {
+	s.consultCells = cells
 	return s
 }
 
@@ -1503,63 +1511,69 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 
 	// SECURITY INVARIANT:
 	//   1. Only invoke a live DelegateAdapter when Seat Zone == Case Zone (never sending secure context to open models).
-	//   2. ALWAYS execute inside a fresh empty disposable scratch directory under nerv-runtime-<uid> (NEVER "." or RepoRoot!).
+	//   2. Secure seats execute inside an isolated disposable read-only Git worktree of their assigned repository (`st.RepoID`),
+	//      while open seats execute inside an empty non-repository scratch directory under nerv-runtime-<uid>.
 	if seatExists && st.Zone == c.Zone && len(s.delegates) > 0 {
 		if del, hasDel := s.delegates[st.Delegate]; hasDel {
-			rtRoot := filepath.Join(os.TempDir(), fmt.Sprintf("nerv-runtime-%d", os.Getuid()))
-			if mkErr := os.MkdirAll(rtRoot, 0o700); mkErr == nil {
-				inqCellDir, cellErr := os.MkdirTemp(rtRoot, "inq-cell-*")
-				if cellErr == nil {
-					defer os.RemoveAll(inqCellDir)
-					briefText := strings.Join(contextLines, "\n")
+			inqCellDir, repoLabel, cleanupCell, cellErr := s.prepareSeatConsultWorkspace(ctx, st, "decision-ask", inqID)
+			if cellErr == nil {
+				defer cleanupCell()
+				briefText := strings.Join(contextLines, "\n")
+				var prompt string
+				if repoLabel != "" {
+					prompt = fmt.Sprintf(
+						"당신은 NERV 담당 에이전트 '%s'입니다. 현재 작업 디렉터리(.)는 담당 프로젝트 저장소(%s)의 격리 워크트리 루트입니다. 아래 원장 사실 요약과 필요 시 프로젝트 코드/문서를 읽기 전용으로 확인하여 관리자의 질문에 간결하고 정확하게 답하세요(파일 수정 금지).\n\n[원장 사실 요약]\n%s\n\n[관리자 질문]\n%s",
+						st.SeatID, repoLabel, briefText, q,
+					)
+				} else {
 					_ = os.WriteFile(filepath.Join(inqCellDir, "brief.txt"), []byte(briefText), 0o600)
-					prompt := "당신은 NERV 담당 에이전트 '" + st.SeatID + "'입니다. 아래 원장 사실만 바탕으로 불필요한 파일 탐색 없이 관리자의 질문에 간결히 답하세요.\n\n[원장 사실 요약]\n" + briefText + "\n\n[관리자 질문]\n" + q
-					seatEP, epErr := s.resolveSeatEndpoint(st.Zone, st.EndpointProfile)
-					var out port.RunOutput
-					var cErr error
-					if epErr != nil {
-						cErr = epErr
-					} else {
-						out, cErr = del.Consult(ctx, port.ConsultRequest{
-							RunID:    inqID,
-							Workdir:  inqCellDir,
-							Zone:     st.Zone,
-							Prompt:   prompt,
-							Endpoint: seatEP,
-							Model:    st.Model,
-						})
-					}
-					if cErr != nil {
-						consultErrStr = cErr.Error()
-						if errors.Is(cErr, port.ErrConsultMutatedTree) {
-							alertInq := DecisionInquiry{
-								InquiryID:  inqID,
-								CaseID:     caseID,
-								DecisionID: decisionID,
-								TargetSeat: seatID,
-								Delegate:   st.Delegate,
-								Question:   q,
-								Answer:     "보안 경보: 읽기 전용 질의 중 작업 디렉터리 변조가 감지되어 응답을 폐기했습니다.",
-								Source:     "security_alert",
-								Error:      consultErrStr,
-								AskedAt:    time.Now().Format(time.RFC3339),
-							}
-							if alertBytes, mErr := json.Marshal(alertInq); mErr == nil {
-								s.inquiryMu.Lock()
-								_, _ = s.store.AppendCase(ctx, caseID, ledger.Event{
-									Type: ledger.DecisionInquired, CaseID: caseID, Zone: c.Zone,
-									Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: alertBytes,
-								})
-								releaseInflightLocked()
-								s.inquiryMu.Unlock()
-							}
-							return DecisionInquiry{}, fmt.Errorf("%w: %v", port.ErrConsultMutatedTree, cErr)
+					prompt = "당신은 NERV 담당 에이전트 '" + st.SeatID + "'입니다. 아래 원장 사실 요약을 바탕으로 관리자의 질문에 간결히 답하세요.\n\n[원장 사실 요약]\n" + briefText + "\n\n[관리자 질문]\n" + q
+				}
+				seatEP, epErr := s.resolveSeatEndpoint(st.Zone, st.EndpointProfile)
+				var out port.RunOutput
+				var cErr error
+				if epErr != nil {
+					cErr = epErr
+				} else {
+					out, cErr = del.Consult(ctx, port.ConsultRequest{
+						RunID:    inqID,
+						Workdir:  inqCellDir,
+						Zone:     st.Zone,
+						Prompt:   prompt,
+						Endpoint: seatEP,
+						Model:    st.Model,
+					})
+				}
+				if cErr != nil {
+					consultErrStr = cErr.Error()
+					if errors.Is(cErr, port.ErrConsultMutatedTree) {
+						alertInq := DecisionInquiry{
+							InquiryID:  inqID,
+							CaseID:     caseID,
+							DecisionID: decisionID,
+							TargetSeat: seatID,
+							Delegate:   st.Delegate,
+							Question:   q,
+							Answer:     "보안 경보: 읽기 전용 질의 중 작업 디렉터리 변조가 감지되어 응답을 폐기했습니다.",
+							Source:     "security_alert",
+							Error:      consultErrStr,
+							AskedAt:    time.Now().Format(time.RFC3339),
 						}
-					} else if strings.TrimSpace(out.Text) != "" {
-						answer = strings.TrimSpace(out.Text)
-						source = "delegate_consult"
-						recordedDelegate = st.Delegate
+						if alertBytes, mErr := json.Marshal(alertInq); mErr == nil {
+							s.inquiryMu.Lock()
+							_, _ = s.store.AppendCase(ctx, caseID, ledger.Event{
+								Type: ledger.DecisionInquired, CaseID: caseID, Zone: c.Zone,
+								Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: alertBytes,
+							})
+							releaseInflightLocked()
+							s.inquiryMu.Unlock()
+						}
+						return DecisionInquiry{}, fmt.Errorf("%w: %v", port.ErrConsultMutatedTree, cErr)
 					}
+				} else if strings.TrimSpace(out.Text) != "" {
+					answer = strings.TrimSpace(out.Text)
+					source = "delegate_consult"
+					recordedDelegate = st.Delegate
 				}
 			}
 		}

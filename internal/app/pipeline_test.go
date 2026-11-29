@@ -804,3 +804,135 @@ func TestSessionBindingInInvestigateAndExecutePact(t *testing.T) {
 		t.Fatalf("expected BuildSeatSessionsMap[billing-api] to list default + s-repro-7, got %+v", sessMap)
 	}
 }
+
+func TestAskSeatAndDecisionInquiryRunInsideSeatProjectWorktree(t *testing.T) {
+	ctx := context.Background()
+	billingRepo, _ := initBillingRepo(t)
+	otherRepo, _ := initBillingRepo(t)
+	if err := os.WriteFile(filepath.Join(otherRepo, "OTHER_REPO_MARKER.txt"), []byte("other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmdAdd := exec.Command("git", "-C", otherRepo, "add", "-A")
+	if out, err := cmdAdd.CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v (%s)", err, string(out))
+	}
+	cmdCommit := exec.Command("git", "-C", otherRepo, "-c", "user.name=Test", "-c", "user.email=test@local.invalid", "commit", "-m", "add marker")
+	if out, err := cmdCommit.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v (%s)", err, string(out))
+	}
+
+	stateDir := t.TempDir()
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mp, err := cell.NewMultiRepoProvider(map[string]string{
+		"other":   otherRepo,
+		"billing": billingRepo,
+	}, "other", filepath.Join(stateDir, "cells"))
+	if err != nil {
+		t.Fatalf("NewMultiRepoProvider: %v", err)
+	}
+
+	var sawBillingGoInSeatAsk, sawOtherMarkerInSeatAsk bool
+	var sawCaseContextInSeatAsk bool
+	var sawBillingGoInDecisionAsk bool
+	var sawBillingGoInOpenSeatAsk bool
+
+	probeDel := &scriptedDelegate{
+		name:   "codex",
+		family: "openai",
+		onConsult: func(req port.ConsultRequest) (string, error) {
+			_, hasBilling := os.Stat(filepath.Join(req.Workdir, "services", "billing", "billing.go"))
+			_, hasOther := os.Stat(filepath.Join(req.Workdir, "OTHER_REPO_MARKER.txt"))
+			if req.Zone == zone.Open {
+				sawBillingGoInOpenSeatAsk = hasBilling == nil
+				return "open scratch ok", nil
+			}
+			if strings.Contains(req.Prompt, "[관리자 질문]") {
+				sawBillingGoInDecisionAsk = hasBilling == nil && os.IsNotExist(hasOther)
+				return "결정 질의 저장소 확인 완료", nil
+			}
+			sawBillingGoInSeatAsk = hasBilling == nil
+			sawOtherMarkerInSeatAsk = hasOther == nil
+			sawCaseContextInSeatAsk = strings.Contains(req.Prompt, "CASE-WS-1") && strings.Contains(req.Prompt, "결제 타임아웃 점검")
+			return "작업공간 확인 완료", nil
+		},
+	}
+
+	svc := app.NewService(st, declass.New()).
+		WithRepos(map[string]string{"other": otherRepo, "billing": billingRepo}).
+		WithExecutionEngine(mp, runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist()), map[string]port.DelegateAdapter{"codex": probeDel})
+	secEP := zone.EndpointProfile{Name: "sec-ep", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	openEP := zone.EndpointProfile{Name: "open-ep", Zone: zone.Open, BaseURL: "https://api.openai.com/v1"}
+	svc.WithEndpoints([]zone.EndpointProfile{secEP, openEP})
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "billing-dev",
+		ArchetypeID:       archetype.BackendDev,
+		Zone:              zone.Secure,
+		RepoID:            "billing",
+		EndpointProfile:   "sec-ep",
+		Delegate:          "codex",
+		AllowedNamespaces: []string{"services/billing/**"},
+	}, secEP); err != nil {
+		t.Fatalf("ProvisionSeat billing-dev: %v", err)
+	}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "open-scout",
+		ArchetypeID:       archetype.GrowthMarketer,
+		Zone:              zone.Open,
+		EndpointProfile:   "open-ep",
+		Delegate:          "codex",
+		AllowedNamespaces: []string{"marketing/**"},
+	}, openEP); err != nil {
+		t.Fatalf("ProvisionSeat open-scout: %v", err)
+	}
+
+	if _, err := svc.OpenCaseWithExternalRef(ctx, "CASE-WS-1", "결제 타임아웃 점검", "github:acme/billing#12", zone.Secure, 30, 1.5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AskSeatDirectly(ctx, zone.Secure, "billing-dev", "case-CASE-WS-1", "현재 프로젝트 코드 경로 확인해줘"); err != nil {
+		t.Fatalf("AskSeatDirectly secure: %v", err)
+	}
+	if !sawBillingGoInSeatAsk || sawOtherMarkerInSeatAsk {
+		t.Fatalf("expected billing-dev AskSeatDirectly to run inside isolated billing repo worktree (not empty tmp or other repo): hasBilling=%v hasOther=%v", sawBillingGoInSeatAsk, sawOtherMarkerInSeatAsk)
+	}
+	if !sawCaseContextInSeatAsk {
+		t.Fatalf("expected case-CASE-WS-1 session to inject linked Case goal into AskSeatDirectly prompt")
+	}
+
+	// Verify Decision Inbox inquiry (`AnswerDecisionInquiry`) also runs inside billing repo worktree:
+	p := pact.Pact{
+		SchemaVersion:   1,
+		PactID:          "pact_ws_1",
+		Revision:        1,
+		CaseID:          "CASE-WS-1",
+		Zone:            zone.Secure,
+		Decisions:       []pact.DecisionNode{{DecisionID: "dec_ws_1", Kind: caseflow.KindPactRatify, RequiredOption: "approve_pact", ZoneVisibility: zone.Secure}},
+		OutcomeForecast: pact.OutcomeForecast{Baseline: map[string]any{}, Target: map[string]any{}, BlastRadius: []string{"services/billing/**"}, Compatibility: "backward_compatible", Rollback: "instant_git_revert"},
+		Tasks: []pact.Task{{
+			TaskID: "t1", TaskClass: pact.TaskPatchSmall, Seat: "billing-dev", RepoID: "billing", Zone: zone.Secure, Mode: pact.ModeCellExecute, Delegate: "codex",
+			DependsOn: []string{"decision:dec_ws_1"}, HubInputs: []string{}, LocalInputs: []string{}, NonGoals: []string{"스키마 변경 금지"}, LocalOutputs: []string{},
+			Handoff: pact.HandoffSpec{AnswerAs: "diff", SoThat: "verify"}, Budget: pact.Budget{MaxMinutes: 10, MaxTokens: 8000},
+			VerifyCmds: []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "services/billing"}},
+		}},
+	}
+	if _, _, err := svc.SubmitCasePact(ctx, "CASE-WS-1", p, "dec_ws_1"); err != nil {
+		t.Fatalf("SubmitCasePact: %v", err)
+	}
+	if _, err := svc.AskDecisionOwner(ctx, "CASE-WS-1", "dec_ws_1", "billing-dev", "billing.go 어디를 수정하나요?"); err != nil {
+		t.Fatalf("AskDecisionOwner: %v", err)
+	}
+	if !sawBillingGoInDecisionAsk {
+		t.Fatalf("expected AnswerDecisionInquiry for secure seat billing-dev to run inside billing repo worktree")
+	}
+
+	// Verify open-zone seat still runs in empty non-repo scratch directory:
+	if _, err := svc.AskSeatDirectly(ctx, zone.Open, "open-scout", "default", "공개 요약 확인"); err != nil {
+		t.Fatalf("AskSeatDirectly open: %v", err)
+	}
+	if sawBillingGoInOpenSeatAsk {
+		t.Fatalf("SECURITY regression: open-zone AskSeatDirectly saw internal billing repository files!")
+	}
+}

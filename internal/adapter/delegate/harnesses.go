@@ -104,6 +104,17 @@ func PrepareMagiRuntime(
 	_ = effectiveZone
 	adjustedArgv = slices.Clone(argv)
 	adjustedEnv = slices.Clone(childEnv)
+	if slices.Contains(adjustedArgv, "-daemon") && slices.Contains(adjustedArgv, "-client-owned") {
+		rewritten := make([]string, 0, len(adjustedArgv)+4)
+		for _, a := range adjustedArgv {
+			if a == "-daemon" || a == "-client-owned" {
+				continue
+			}
+			rewritten = append(rewritten, a)
+		}
+		rewritten = append([]string{"-p", "-", "-output", "json", "-permission", "allow"}, rewritten...)
+		adjustedArgv = rewritten
+	}
 	if strings.TrimSpace(allowedLocalURL) != "" && (strings.TrimSpace(proxyToken) != "" || strings.TrimSpace(effectiveEP.BaseURL) != "") {
 		adjustedArgv = append(adjustedArgv, "-base-url", strings.TrimSpace(allowedLocalURL))
 		apiKey := "nerv-local"

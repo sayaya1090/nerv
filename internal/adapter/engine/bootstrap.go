@@ -291,6 +291,9 @@ func WireWebConsult(svc *app.Service, opts Options, cfg *config.Config) error {
 	primary, extra := ResolveRepoRoots(opts.RepoRoot, cfg)
 	delegates := BuildDelegates(opts, cfg, primary, extra)
 	svc.WithExecutionEngine(nil, nil, delegates)
+	if cells, _, _, cErr := BuildCellProvider(opts, cfg); cErr == nil && cells != nil {
+		svc.WithConsultCells(cells)
+	}
 	return nil
 }
 
