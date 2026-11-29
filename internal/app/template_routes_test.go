@@ -257,6 +257,7 @@ func TestTemplateRoutesMultiModelVisionConsultOnlyAndLifecycleEnforcement(t *tes
 			{Name: "gemini-4-carbon-medium", Modalities: []string{"text", "multimodal"}},
 		},
 	}
+	svc.WithEndpointAuthAvailability(func(string) bool { return true })
 	svc.WithEndpoints([]zone.EndpointProfile{corpEP, gemOAuthEP})
 	if _, err := svc.SelectTemplateRoute(archetype.CodeReadWrite, zone.Secure, "google-gemini", "codex", ""); err == nil {
 		t.Fatal("P2-3 regression: expected codex to be excluded on gemini_oauth endpoint")
@@ -266,6 +267,51 @@ func TestTemplateRoutesMultiModelVisionConsultOnlyAndLifecycleEnforcement(t *tes
 		[]archetype.Capability{archetype.CapVisionInput},
 	); err == nil {
 		t.Fatal("P2-1 regression: expected shim-backed opencode on daily-cloudcode-pa.googleapis.com to exclude vision_input")
+	}
+
+	// [P2-2] On Linux (where host Antigravity Keychain OAuth is unsupported), gemini_oauth routes MUST NOT
+	// appear in TemplateRoutes and ProvisionSeat MUST fail closed before first execution!
+	if app.DefaultEndpointAuthModeAvailableForGOOS("linux", zone.AuthModeGeminiOAuth) {
+		t.Fatal("P2-2 regression: expected gemini_oauth to be unavailable on linux")
+	}
+	svc.WithEndpointAuthAvailability(func(mode string) bool {
+		return app.DefaultEndpointAuthModeAvailableForGOOS("linux", mode)
+	})
+	for _, r := range svc.TemplateRoutes(zone.Secure) {
+		if r.Endpoint == "google-gemini" {
+			t.Fatalf("P2-2 regression: unavailable gemini_oauth route leaked into TemplateRoutes on linux: %+v", r)
+		}
+	}
+	if _, err := svc.SelectTemplateRoute(archetype.CodeReadWrite, zone.Secure, "google-gemini", "opencode", ""); err == nil {
+		t.Fatal("P2-2 regression: expected SelectTemplateRoute to reject gemini_oauth on linux")
+	}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "linux-oauth-seat",
+		ArchetypeID:       archetype.CodeReadWrite,
+		Zone:              zone.Secure,
+		EndpointProfile:   "google-gemini",
+		Delegate:          "opencode",
+		Model:             "gemini-4-carbon-medium",
+		AllowedNamespaces: []string{"services/**"},
+	}, gemOAuthEP); err == nil {
+		t.Fatal("P2-2 regression: expected ProvisionSeat to reject gemini_oauth when credential provider is unavailable")
+	}
+
+	// Bare Anthropic native REST endpoint (https://api.anthropic.com without /v1) MUST exclude magi (-base-url OpenAI wire protocol):
+	bareAnthropicEP := zone.EndpointProfile{
+		Name:              "anthropic-claude",
+		Zone:              zone.Secure,
+		BaseURL:           "https://api.anthropic.com",
+		ApprovedForSecure: true,
+		FallbackModel:     "claude-opus-5-5",
+		Harnesses:         []string{"claude", "magi"},
+		Models: []zone.EndpointModel{
+			{Name: "claude-opus-5-5", Modalities: []string{"text", "multimodal"}},
+		},
+	}
+	svc.WithEndpoints([]zone.EndpointProfile{corpEP, bareAnthropicEP})
+	if _, err := svc.SelectTemplateRoute(archetype.CodeReadWrite, zone.Secure, "anthropic-claude", "magi", ""); err == nil {
+		t.Fatal("expected magi to be excluded on bare https://api.anthropic.com endpoint")
 	}
 }
 

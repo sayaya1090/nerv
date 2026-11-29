@@ -239,6 +239,36 @@ async function run() {
     await manager.locator('#apply').click();
     await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor({state:'detached'});
 
+    // [P2-3] Form input started AFTER a livePulse fetch is already in-flight MUST NOT be wiped when the response arrives!
+    {
+      let releasePulseSeats, markPulseSeatsInFlight;
+      const holdPulseSeats = new Promise(r => releasePulseSeats = r);
+      const pulseSeatsInFlight = new Promise(r => markPulseSeatsInFlight = r);
+      let holdOnce = true;
+      await manager.route('**/api/seats?zone=secure', async route => {
+        if (holdOnce) {
+          holdOnce = false;
+          markPulseSeatsInFlight();
+          await holdPulseSeats;
+        }
+        await route.continue();
+      });
+      await manager.evaluate(() => {
+        document.activeElement?.blur?.();
+        window.__nerv_events?.next({type: 'seat.provisioned', stream: 'global', seq: 99999});
+      });
+      await pulseSeatsInFlight;
+      await manager.locator('details.new-seat-panel > summary').click();
+      await manager.locator('#new-seat-id input').click();
+      await manager.locator('#new-seat-id input').fill('keep-during-pulse');
+      releasePulseSeats();
+      await manager.waitForTimeout(250);
+      assert.equal(await manager.locator('#new-seat-id input').inputValue(), 'keep-during-pulse',
+        'P2-3 regression: form input started during in-flight livePulse fetch was wiped on response arrival');
+      await manager.unroute('**/api/seats?zone=secure');
+      await manager.evaluate(() => document.activeElement?.blur?.());
+    }
+
     for (const route of ['hub','seats','releases','agents','cost']) {
       await manager.locator('#railNav .dest[href="/'+route+'"]').click();
       await manager.locator('#nerv-view .empty, #nerv-view md-outlined-card, #nerv-view .flow-panel').first().waitFor();

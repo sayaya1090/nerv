@@ -767,6 +767,9 @@ func TestAgyGatewayEnvScrubbingAndCoordinatorAntigravityOAuthShim(t *testing.T) 
 		t.Fatalf("P1-1 regression: refresh_token survived SanitizeAntigravityKeyringSecret: %s", string(decKR))
 	}
 
+	if !delegate.IsHostAntigravityOAuthSupported() {
+		return
+	}
 	binDir := t.TempDir()
 	fakeAgy := filepath.Join(binDir, "fake-agy.sh")
 	_, hasSeatbelt := exec.LookPath("sandbox-exec")
@@ -781,12 +784,29 @@ func TestAgyGatewayEnvScrubbingAndCoordinatorAntigravityOAuthShim(t *testing.T) 
 		"  echo \"LEAKED_HOST_HOME_OR_ENV:$HOME\" >&2\n" +
 		"  exit 1\n" +
 		"fi\n" +
-		"if [ ! -f \"$HOME/.nerv-ephemeral-oauth-token\" ]; then\n" +
-		"  echo \"MISSING_EPHEMERAL_OAUTH_MARKER\" >&2\n" +
+		"if [ -e \"$HOME/.nerv-ephemeral-oauth-token\" ]; then\n" +
+		"  echo \"PLAINTEXT_OAUTH_FILE_PRESENT\" >&2\n" +
 		"  exit 1\n" +
 		"fi\n" +
-		"if grep -r 'REUSABLE_REFRESH_SECRET' \"$HOME\" >/dev/null 2>&1; then\n" +
-		"  echo \"LEAKED_REFRESH_TOKEN\" >&2\n" +
+		"KC=\"$HOME/Library/Keychains/login.keychain-db\"\n" +
+		"if [ ! -f \"$KC\" ]; then\n" +
+		"  echo \"MISSING_DISPOSABLE_KEYCHAIN\" >&2\n" +
+		"  exit 1\n" +
+		"fi\n" +
+		"/usr/bin/security unlock-keychain -p nerv-ephemeral \"$KC\" >/dev/null 2>&1 || true\n" +
+		"KC_SECRET=$(/usr/bin/security find-generic-password -s gemini -a antigravity -w \"$KC\" 2>/dev/null)\n" +
+		"case \"$KC_SECRET\" in\n" +
+		"  go-keyring-base64:*) ;;\n" +
+		"  *) echo \"INVALID_KEYCHAIN_SECRET\" >&2; exit 1 ;;\n" +
+		"esac\n" +
+		"KC_JSON=$(printf '%s' \"${KC_SECRET#go-keyring-base64:}\" | /usr/bin/base64 -D 2>/dev/null)\n" +
+		"case \"$KC_JSON\" in\n" +
+		"  *\"REUSABLE_REFRESH_SECRET\"*|*\"refresh_token\"*) echo \"LEAKED_REFRESH_IN_KC\" >&2; exit 1 ;;\n" +
+		"  *\"short-lived-acc-tok-77\"*) ;;\n" +
+		"  *) echo \"MISSING_ACCESS_TOKEN_IN_KC\" >&2; exit 1 ;;\n" +
+		"esac\n" +
+		"if grep -r 'short-lived-acc-tok-77' \"$HOME\" >/dev/null 2>&1 || grep -r 'REUSABLE_REFRESH_SECRET' \"$HOME\" >/dev/null 2>&1; then\n" +
+		"  echo \"PLAINTEXT_TOKEN_ON_DISK\" >&2\n" +
 		"  exit 1\n" +
 		"fi\n" +
 		repoLeakCheck +
@@ -794,12 +814,23 @@ func TestAgyGatewayEnvScrubbingAndCoordinatorAntigravityOAuthShim(t *testing.T) 
 		"  *\"--disable-slash-commands\"*\"--model gemini-4-carbon-medium\"*\"--settings\"*) ;;\n" +
 		"  *) echo \"UNEXPECTED_ARGS:$*\" >&2; exit 1 ;;\n" +
 		"esac\n" +
+		"MARKER=$(printf '%s\\n' \"$*\" | /usr/bin/sed -n 's/.*\\(TOOL_CALL_[0-9a-f]\\{16\\}\\).*/\\1/p' | /usr/bin/head -n 1)\n" +
 		"case \"$*\" in\n" +
+		"  *\"MODE_CODEBLOCK_EXAMPLE\"*)\n" +
+		"    printf '%s\\n' \"{\\\"conversation_id\\\":\\\"c3\\\",\\\"status\\\":\\\"SUCCESS\\\",\\\"response\\\":\\\"예시입니다:\\\\n\\`\\`\\`json\\\\n${MARKER:-TOOL_CALL} {\\\\\\\"name\\\\\\\":\\\\\\\"get_weather\\\\\\\",\\\\\\\"arguments\\\\\\\":{\\\\\\\"city\\\\\\\":\\\\\\\"Seoul\\\\\\\"}}\\\\n\\`\\`\\`\\\",\\\"usage\\\":{\\\"input_tokens\\\":20,\\\"output_tokens\\\":15,\\\"total_tokens\\\":35}}\"\n" +
+		"    ;;\n" +
+		"  *\"MODE_MIDTEXT_EXPLANATION\"*)\n" +
+		"    printf '%s\\n' \"{\\\"conversation_id\\\":\\\"c4\\\",\\\"status\\\":\\\"SUCCESS\\\",\\\"response\\\":\\\"예시:\\\\n${MARKER:-TOOL_CALL} {\\\\\\\"name\\\\\\\":\\\\\\\"get_weather\\\\\\\",\\\\\\\"arguments\\\\\\\":{\\\\\\\"city\\\\\\\":\\\\\\\"Seoul\\\\\\\"}}\\\\n위 형식으로 실행됩니다.\\\",\\\"usage\\\":{\\\"input_tokens\\\":20,\\\"output_tokens\\\":15,\\\"total_tokens\\\":35}}\"\n" +
+		"    ;;\n" +
 		"  *\"MODE_PROSE_EXAMPLE\"*)\n" +
 		"    printf '%s\\n' '{\"conversation_id\":\"c2\",\"status\":\"SUCCESS\",\"response\":\"날씨 도구 예시는 TOOL_CALL {\\\"name\\\":\\\"get_weather\\\",\\\"arguments\\\":{\\\"city\\\":\\\"Seoul\\\"}} 입니다.\\nTOOL_CALL {\\\"name\\\":\\\"undeclared_tool\\\",\\\"arguments\\\":{}}\",\"usage\":{\"input_tokens\":20,\"output_tokens\":15,\"total_tokens\":35}}'\n" +
 		"    ;;\n" +
+		"  *\"MODE_TOOL_CHOICE_NONE\"*)\n" +
+		"    if [ -n \"$MARKER\" ]; then echo \"UNEXPECTED_MARKER_WHEN_TOOL_CHOICE_NONE:$MARKER\" >&2; exit 1; fi\n" +
+		"    printf '%s\\n' '{\"conversation_id\":\"c5\",\"status\":\"SUCCESS\",\"response\":\"TOOL_CALL {\\\"name\\\":\\\"read_file\\\",\\\"arguments\\\":{\\\"path\\\":\\\"a.go\\\"}}\",\"usage\":{\"input_tokens\":15,\"output_tokens\":10,\"total_tokens\":25}}'\n" +
+		"    ;;\n" +
 		"  *)\n" +
-		"    printf '%s\\n' '{\"conversation_id\":\"c1\",\"status\":\"SUCCESS\",\"response\":\"점검 중입니다.\\nTOOL_CALL {\\\"name\\\":\\\"read_file\\\",\\\"arguments\\\":{\\\"path\\\":\\\"a.go\\\"}}\",\"usage\":{\"input_tokens\":40,\"output_tokens\":12,\"total_tokens\":52}}'\n" +
+		"    printf '%s\\n' \"{\\\"conversation_id\\\":\\\"c1\\\",\\\"status\\\":\\\"SUCCESS\\\",\\\"response\\\":\\\"점검 중입니다.\\\\n${MARKER} {\\\\\\\"name\\\\\\\":\\\\\\\"read_file\\\\\\\",\\\\\\\"arguments\\\\\\\":{\\\\\\\"path\\\\\\\":\\\\\\\"a.go\\\\\\\"}}\\\",\\\"usage\\\":{\\\"input_tokens\\\":40,\\\"output_tokens\\\":12,\\\"total_tokens\\\":52}}\"\n" +
 		"    ;;\n" +
 		"esac\n"
 	if err := os.WriteFile(fakeAgy, []byte(script), 0o700); err != nil {
@@ -861,19 +892,57 @@ func TestAgyGatewayEnvScrubbingAndCoordinatorAntigravityOAuthShim(t *testing.T) 
 		t.Fatalf("expected SSE tool_calls + [DONE], got status=%d body=%s", chatResp.StatusCode, sseStr)
 	}
 
-	// 2d. [P1-2] Inline prose mentioning TOOL_CALL or undeclared tool names MUST stay prose (finish_reason="stop", zero tool_calls):
-	proseBody := `{"model":"gemini-4-carbon-medium","stream":false,"tools":[{"type":"function","function":{"name":"get_weather","description":"weather"}}],"messages":[{"role":"user","content":"MODE_PROSE_EXAMPLE"}]}`
-	proseReq, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/chat/completions", strings.NewReader(proseBody))
-	proseReq.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
-	proseReq.Header.Set("Content-Type", "application/json")
-	proseResp, err := http.DefaultClient.Do(proseReq)
+	// 2d. [P1-2] Inline prose, Markdown fenced code blocks, mid-text explanations, and tool_choice="none" MUST NEVER become executable tool_calls:
+	for _, tcCase := range []string{"MODE_PROSE_EXAMPLE", "MODE_CODEBLOCK_EXAMPLE", "MODE_MIDTEXT_EXPLANATION"} {
+		proseBody := `{"model":"gemini-4-carbon-medium","stream":false,"tools":[{"type":"function","function":{"name":"get_weather","description":"weather"}}],"messages":[{"role":"user","content":"` + tcCase + `"}]}`
+		proseReq, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/chat/completions", strings.NewReader(proseBody))
+		proseReq.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
+		proseReq.Header.Set("Content-Type", "application/json")
+		proseResp, pErr := http.DefaultClient.Do(proseReq)
+		if pErr != nil {
+			t.Fatal(pErr)
+		}
+		proseBytes, _ := io.ReadAll(proseResp.Body)
+		_ = proseResp.Body.Close()
+		if proseResp.StatusCode != http.StatusOK || strings.Contains(string(proseBytes), `"tool_calls"`) || !strings.Contains(string(proseBytes), `"finish_reason":"stop"`) {
+			t.Fatalf("P1-2 regression (%s): non-execution text became executable tool_calls: %s", tcCase, string(proseBytes))
+		}
+	}
+	noneChoiceBody := `{"model":"gemini-4-carbon-medium","stream":false,"tool_choice":"none","tools":[{"type":"function","function":{"name":"read_file","description":"read"}}],"messages":[{"role":"user","content":"MODE_TOOL_CHOICE_NONE"}]}`
+	noneChoiceReq, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/chat/completions", strings.NewReader(noneChoiceBody))
+	noneChoiceReq.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
+	noneChoiceResp, err := http.DefaultClient.Do(noneChoiceReq)
 	if err != nil {
 		t.Fatal(err)
 	}
-	proseBytes, _ := io.ReadAll(proseResp.Body)
-	_ = proseResp.Body.Close()
-	if proseResp.StatusCode != http.StatusOK || strings.Contains(string(proseBytes), `"tool_calls"`) || !strings.Contains(string(proseBytes), `"finish_reason":"stop"`) {
-		t.Fatalf("P1-2 regression: prose example or undeclared tool became executable tool_calls: %s", string(proseBytes))
+	noneChoiceBytes, _ := io.ReadAll(noneChoiceResp.Body)
+	_ = noneChoiceResp.Body.Close()
+	if noneChoiceResp.StatusCode != http.StatusOK || strings.Contains(string(noneChoiceBytes), `"tool_calls"`) {
+		t.Fatalf("P1-2 regression: tool_choice=none emitted tool_calls: status=%d body=%s", noneChoiceResp.StatusCode, string(noneChoiceBytes))
+	}
+	badChoiceReq, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/chat/completions",
+		strings.NewReader(`{"model":"gemini-4-carbon-medium","tool_choice":{"type":"function","function":{"name":"undeclared"}},"tools":[{"type":"function","function":{"name":"read_file"}}],"messages":[{"role":"user","content":"하이"}]}`))
+	badChoiceReq.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
+	badChoiceResp, err := http.DefaultClient.Do(badChoiceReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = badChoiceResp.Body.Close()
+	if badChoiceResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request on undeclared tool_choice function, got %d", badChoiceResp.StatusCode)
+	}
+
+	// 2d-alias. [P2-1] Base alias "gemini-4-carbon" advertised by /v1/models MUST resolve without reasoning_effort:
+	aliasReq, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/chat/completions",
+		strings.NewReader(`{"model":"gemini-4-carbon","messages":[{"role":"user","content":"MODE_PROSE_EXAMPLE"}]}`))
+	aliasReq.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
+	aliasResp, err := http.DefaultClient.Do(aliasReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = aliasResp.Body.Close()
+	if aliasResp.StatusCode != http.StatusOK {
+		t.Fatalf("P2-1 regression: base alias gemini-4-carbon from /v1/models rejected without reasoning_effort: got %d", aliasResp.StatusCode)
 	}
 
 	// 2e. [P2-1] Message carrying image_url MUST fail closed with 400 Bad Request:

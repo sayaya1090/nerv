@@ -161,7 +161,7 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 	svc := app.NewService(st, declass.New()).WithRepos(map[string]string{
 		"alpha": realRepoA,
 		"beta":  realRepoB,
-	})
+	}).WithEndpointAuthAvailability(func(string) bool { return true })
 	names := []string{"magi", "agy", "opencode", "claude", "codex"}
 	runtimes := map[string]port.DelegateAdapter{}
 	for _, name := range names {

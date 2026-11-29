@@ -3,6 +3,7 @@ package archetype
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -402,11 +403,21 @@ func ValidateInstructions(inst string) error {
 }
 
 // IsEndpointHarnessProtocolCompatible reports whether `harness` speaks a wire protocol compatible with `ep`.
-// In particular, `codex` requires the OpenAI Responses API (`/responses`), which `gemini_oauth` endpoints do not expose.
+//   - `codex` requires the OpenAI Responses API (`/responses`), which `gemini_oauth` endpoints do not expose.
+//   - `magi` (`-base-url`) speaks OpenAI Chat Completions (`<base_url>/chat/completions`), so bare Anthropic
+//     native REST roots (`https://api.anthropic.com` without `/v1`) always fail with HTTP 404.
 func IsEndpointHarnessProtocolCompatible(ep zone.EndpointProfile, harness string) bool {
 	cleanHarness := strings.ToLower(strings.TrimSpace(harness))
 	if strings.EqualFold(strings.TrimSpace(ep.AuthMode), zone.AuthModeGeminiOAuth) && cleanHarness == "codex" {
 		return false
+	}
+	if cleanHarness == "magi" && strings.TrimSpace(ep.BaseURL) != "" {
+		if u, err := url.Parse(strings.TrimSpace(ep.BaseURL)); err == nil {
+			cleanPath := strings.TrimRight(strings.TrimSpace(u.Path), "/")
+			if strings.EqualFold(strings.TrimSpace(u.Hostname()), "api.anthropic.com") && cleanPath == "" {
+				return false
+			}
+		}
 	}
 	return true
 }

@@ -127,6 +127,9 @@ func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zon
 	if err := s.checkZoneAllowedByTier(ep.Zone); err != nil {
 		return err
 	}
+	if !s.isEndpointAuthAvailable(ep) {
+		return fmt.Errorf("%w: endpoint %q (auth_mode=%s)", ErrEndpointAuthUnavailable, ep.Name, ep.AuthMode)
+	}
 	if seat.Zone == zone.Open && seat.Instructions != "" && s.declass != nil {
 		if scan := s.declass.Scan(seat.Instructions); !scan.Passed {
 			return fmt.Errorf("%w: open-zone seat instructions blocked by declassification scanner (%s)",

@@ -32,6 +32,7 @@ public class Inbox implements EntryPoint {
     private static final double EVIDENCE_TOKEN_MAX_AGE_MS = 110.0 * 60.0 * 1000.0;
 
     private final Set<String> expandedEvidenceGates = new HashSet<>();
+    private final Set<String> failedEvidenceGates = new HashSet<>();
     private final Map<String, String> evidenceTokens = new HashMap<>();
     private final Map<String, Double> evidenceTokenMintedAtMs = new HashMap<>();
     private final Set<String> expandedInquiries = new HashSet<>();
@@ -58,11 +59,13 @@ public class Inbox implements EntryPoint {
             evidenceTokens.clear();
             evidenceTokenMintedAtMs.clear();
             expandedEvidenceGates.clear();
+            failedEvidenceGates.clear();
             return;
         }
         evidenceTokens.remove(cardKey);
         evidenceTokenMintedAtMs.remove(cardKey);
         expandedEvidenceGates.remove(cardKey);
+        failedEvidenceGates.remove(cardKey);
     }
 
     /** Removes a resolved card in place the moment decision.resolved arrives (before the shell's silent refetch). */
@@ -177,13 +180,18 @@ public class Inbox implements EntryPoint {
                 HTMLDetailsElement evGate = (HTMLDetailsElement) DomGlobal.document.createElement("details");
                 evGateHolder[0] = evGate;
                 evGate.className = "doc-reader evidence-gate";
-                if (expandedEvidenceGates.contains(cardKey)) evGate.open = true;
+                boolean wasExpanded = expandedEvidenceGates.contains(cardKey);
+                boolean hadFailedMint = failedEvidenceGates.contains(cardKey) && !tokenReady[0];
+                if (wasExpanded) evGate.open = true;
                 HTMLElement gateSummary = add(evGate, "summary", "");
-                Element gateIcon = Icons.inline(gateSummary, tokenReady[0] ? Icons.SHIELD_CHECK_SOLID : Icons.LOCK);
+                Element gateIcon = Icons.inline(gateSummary,
+                        tokenReady[0] ? Icons.SHIELD_CHECK_SOLID : (hadFailedMint ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.LOCK));
                 HTMLElement gateText = add(gateSummary, "span",
                         tokenReady[0]
                                 ? Labels.t("inbox.s011", "검증 근거 열람 완료 - 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)")
-                                : Labels.t("inbox.s013", "고위험 결정 — 승인 전 검증 근거 열람 필수 (") + evItems.size() + Labels.t("inbox.s012", "건)"));
+                                : (hadFailedMint
+                                        ? Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)")
+                                        : Labels.t("inbox.s013", "고위험 결정 — 승인 전 검증 근거 열람 필수 (") + evItems.size() + Labels.t("inbox.s012", "건)")));
                 for (JSONValue item : evItems) {
                     String line = humanizeEvidenceLine(item.isString().stringValue());
                     if (!line.isEmpty()) add(evGate, "blockquote", line);
@@ -192,6 +200,7 @@ public class Inbox implements EntryPoint {
                     if (requesting[0]) return;
                     requesting[0] = true;
                     tokenReady[0] = false;
+                    failedEvidenceGates.remove(cardKey);
                     for (HTMLElement b : gatedApprovalButtons) b.setAttribute("disabled", "");
                     Icons.update(gateIcon, Icons.ARROWS_ROTATE);
                     gateText.textContent = Labels.t("inbox.s014", "검증 근거 확인 중 - 일회용 승인 토큰 발급 요청…");
@@ -199,10 +208,12 @@ public class Inbox implements EntryPoint {
                         requesting[0] = false;
                         if (tok == null || tok.isEmpty()) {
                             tokenReady[0] = false;
+                            failedEvidenceGates.add(cardKey);
                             Icons.update(gateIcon, Icons.TRIANGLE_EXCLAMATION_SOLID);
                             gateText.textContent = Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)");
                             return;
                         }
+                        failedEvidenceGates.remove(cardKey);
                         evidenceTokens.put(cardKey, tok);
                         evidenceTokenMintedAtMs.put(cardKey, JsDate.now());
                         tokenReady[0] = true;
@@ -219,10 +230,16 @@ public class Inbox implements EntryPoint {
                 reissueBtn.addEventListener("click", evt -> {
                     evidenceTokens.remove(cardKey);
                     evidenceTokenMintedAtMs.remove(cardKey);
+                    failedEvidenceGates.remove(cardKey);
                     requestNewToken.run();
                 });
 
+                boolean[] ignoreInitialToggle = new boolean[]{wasExpanded};
                 evGate.addEventListener("toggle", evt -> {
+                    if (ignoreInitialToggle[0]) {
+                        ignoreInitialToggle[0] = false;
+                        if (evGate.open) return;
+                    }
                     if (evGate.open) {
                         expandedEvidenceGates.add(cardKey);
                         if (!hasFreshToken(cardKey)) {
@@ -230,9 +247,10 @@ public class Inbox implements EntryPoint {
                         }
                     } else {
                         expandedEvidenceGates.remove(cardKey);
+                        failedEvidenceGates.remove(cardKey);
                     }
                 });
-                if (evGate.open && !tokenReady[0]) {
+                if (wasExpanded && !tokenReady[0] && !hadFailedMint) {
                     requestNewToken.run();
                 }
                 c.appendChild(evGate);
@@ -310,6 +328,7 @@ public class Inbox implements EntryPoint {
         evidenceTokens.keySet().retainAll(activeKeys);
         evidenceTokenMintedAtMs.keySet().retainAll(activeKeys);
         expandedEvidenceGates.retainAll(activeKeys);
+        failedEvidenceGates.retainAll(activeKeys);
         expandedInquiries.retainAll(activeKeys);
         draftQuestions.keySet().retainAll(activeKeys);
         draftSeats.keySet().retainAll(activeKeys);

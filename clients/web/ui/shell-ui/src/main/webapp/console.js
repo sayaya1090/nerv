@@ -541,7 +541,19 @@
       const focusCase = motion === "depth-down" ? detail : (motion === "depth-up" ? lastDetail : "");
       const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
+      if (opts.livePulse && hasActiveFormInteractionInView()) {
+        if (version === page) { navInFlight = false; hideProgress(); }
+        queueRefresh(300);
+        return;
+      }
+
+      let swapped = false;
       const commitSwap = () => {
+        if (opts.livePulse && hasActiveFormInteractionInView()) {
+          queueRefresh(300);
+          return;
+        }
+        swapped = true;
         runPageCleanups();
         $("nerv-view").replaceChildren();
         $("nerv-view").dataset.screen = menu.id;
@@ -564,8 +576,10 @@
         commitSwap();
         clearSharedCaseFocus();
       }
-      lastMenuId = menu.id; lastMenuIdx = nextIdx; lastDetail = detail;
-      if (menu.id !== "settings") lastMainPath = menu.path;
+      if (swapped) {
+        lastMenuId = menu.id; lastMenuIdx = nextIdx; lastDetail = detail;
+        if (menu.id !== "settings") lastMainPath = menu.path;
+      }
       if (version === page) { navInFlight = false; hideProgress(); }
     } catch (err) { if (version === page) { navInFlight = false; hideProgress(); fail(err); } }
   }
@@ -584,7 +598,9 @@
     if (!active || !view.contains(active)) return false;
     while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
     const tag = (active?.tagName || "").toUpperCase();
-    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "MD-OUTLINED-TEXT-FIELD";
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
+      tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD" ||
+      active?.getAttribute?.("contenteditable") === "true";
   }
   async function refresh(opts = {}) {
     if (!zone) return;
@@ -603,7 +619,7 @@
         return;
       }
       if (!(opts.livePulse && lastMenuId === "settings")) {
-        await render({silent: opts.silent !== false});
+        await render({silent: opts.silent !== false, livePulse: Boolean(opts.livePulse)});
       }
       if (opts.livePulse && $("stream").classList.contains("live")) {
         $("stream").textContent = t("shell.stream.updated","실시간 연결 - 방금 갱신");

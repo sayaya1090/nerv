@@ -273,6 +273,9 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 		}
 	}
 	if hasCheckEP {
+		if !s.isEndpointAuthAvailable(checkEP) {
+			return fmt.Errorf("%w: endpoint %q (auth_mode=%s)", ErrEndpointAuthUnavailable, checkEP.Name, checkEP.AuthMode)
+		}
 		if err := archetype.ValidateSeat(seat, checkEP); err != nil {
 			return err
 		}

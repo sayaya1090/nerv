@@ -748,6 +748,9 @@ func (d *CLIDelegate) runProcess(
 			return out, ctx.Err()
 		}
 		errMsg := zone.RedactSecrets(strings.TrimSpace(stderr.String()), redactSecrets...)
+		if errMsg == "" {
+			errMsg = zone.RedactSecrets(strings.TrimSpace(ExtractHarnessErrorMessage(d.cfg.Harness, stdout.String())), redactSecrets...)
+		}
 		if errMsg != "" {
 			return out, fmt.Errorf("%s exited with error: %w (%s)", d.cfg.Harness, waitErr, errMsg)
 		}

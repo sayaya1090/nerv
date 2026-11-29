@@ -98,6 +98,7 @@ type openAIChatRequest struct {
 	Stream          bool                  `json:"stream,omitempty"`
 	Messages        []openAIChatMessage   `json:"messages"`
 	Tools           []openAIToolSpec      `json:"tools,omitempty"`
+	ToolChoice      json.RawMessage       `json:"tool_choice,omitempty"`
 	ResponseFormat  *openAIResponseFormat `json:"response_format,omitempty"`
 }
 
@@ -191,7 +192,7 @@ func serveAntigravityOpenAIShim(w http.ResponseWriter, r *http.Request, relPath 
 			writeOpenAIShimError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		prompt, declaredTools, err := renderAntigravityShimPrompt(req)
+		prompt, allowedTools, callMarker, err := renderAntigravityShimPrompt(req)
 		if err != nil {
 			writeOpenAIShimError(w, http.StatusBadRequest, err.Error())
 			return
@@ -201,7 +202,7 @@ func serveAntigravityOpenAIShim(w http.ResponseWriter, r *http.Request, relPath 
 			writeOpenAIShimError(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		calls, prose := splitAntigravityToolCalls(replyText, declaredTools)
+		calls, prose := splitAntigravityToolCalls(replyText, allowedTools, callMarker)
 		if req.Stream {
 			writeAntigravityShimSSE(w, resolvedModel, prose, calls, promptToks, completionToks)
 		} else {
@@ -258,6 +259,33 @@ func endpointDeclaresModel(ep zone.EndpointProfile, target string) bool {
 	return false
 }
 
+func resolveEndpointBaseAlias(ep zone.EndpointProfile, baseModel string) (string, bool) {
+	cleanBase := strings.TrimSpace(baseModel)
+	if cleanBase == "" {
+		return "", false
+	}
+	if fb := strings.TrimSpace(ep.FallbackModel); fb != "" {
+		if fbBase, ok := stripEffortSuffix(fb); ok && strings.EqualFold(fbBase, cleanBase) && endpointDeclaresModel(ep, fb) {
+			return fb, true
+		}
+	}
+	for _, suf := range []string{"-medium", "-high", "-low", "-xhigh"} {
+		cand := cleanBase + suf
+		for _, dm := range ep.DeclaredModels() {
+			if strings.EqualFold(strings.TrimSpace(dm.Name), cand) {
+				return strings.TrimSpace(dm.Name), true
+			}
+		}
+	}
+	for _, dm := range ep.DeclaredModels() {
+		name := strings.TrimSpace(dm.Name)
+		if b, ok := stripEffortSuffix(name); ok && strings.EqualFold(b, cleanBase) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
 func endpointHasExplicitModelCatalog(ep zone.EndpointProfile) bool {
 	if strings.TrimSpace(ep.FallbackModel) != "" {
 		return true
@@ -290,6 +318,19 @@ func resolveAntigravityShimModel(ep zone.EndpointProfile, rawModel, rawEffort st
 				strings.HasPrefix(lowerM, "claude-") ||
 				strings.HasPrefix(lowerM, "gpt-oss-"))) {
 				m = withEff
+			}
+		case "":
+			if hasCatalog && !endpointDeclaresModel(ep, m) {
+				if resolved, ok := resolveEndpointBaseAlias(ep, m); ok {
+					m = resolved
+				}
+			} else if !hasCatalog && strings.EqualFold(m, "gemini-4-carbon") {
+				m = "gemini-4-carbon-medium"
+			}
+		}
+		if hasCatalog && !endpointDeclaresModel(ep, m) {
+			if resolved, ok := resolveEndpointBaseAlias(ep, m); ok {
+				m = resolved
 			}
 		}
 	}
@@ -335,8 +376,70 @@ func extractAndValidateMessageText(raw json.RawMessage) (string, error) {
 	return strings.Join(out, "\n"), nil
 }
 
-func renderAntigravityShimPrompt(req openAIChatRequest) (string, map[string]bool, error) {
-	declaredTools := make(map[string]bool, len(req.Tools))
+func newToolCallMarker() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "TOOL_CALL_" + hex.EncodeToString(b[:])
+}
+
+func resolveAllowedToolsByChoice(tools []openAIToolSpec, rawChoice json.RawMessage) (map[string]bool, string, string, error) {
+	declared := make(map[string]bool, len(tools))
+	for _, t := range tools {
+		if name := strings.TrimSpace(t.Function.Name); name != "" {
+			declared[name] = true
+		}
+	}
+	trimmed := bytes.TrimSpace(rawChoice)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		if len(declared) == 0 {
+			return nil, "none", "", nil
+		}
+		return declared, "auto", "", nil
+	}
+	var choiceStr string
+	if json.Unmarshal(trimmed, &choiceStr) == nil {
+		switch strings.ToLower(strings.TrimSpace(choiceStr)) {
+		case "none":
+			return nil, "none", "", nil
+		case "auto":
+			if len(declared) == 0 {
+				return nil, "none", "", nil
+			}
+			return declared, "auto", "", nil
+		case "required":
+			if len(declared) == 0 {
+				return nil, "", "", errors.New(`tool_choice "required" requires at least one declared tool`)
+			}
+			return declared, "required", "", nil
+		default:
+			return nil, "", "", fmt.Errorf("unsupported tool_choice %q", choiceStr)
+		}
+	}
+	var choiceObj struct {
+		Type     string `json:"type"`
+		Function struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	}
+	if err := json.Unmarshal(trimmed, &choiceObj); err != nil {
+		return nil, "", "", fmt.Errorf("invalid tool_choice: %w", err)
+	}
+	if !strings.EqualFold(strings.TrimSpace(choiceObj.Type), "function") {
+		return nil, "", "", fmt.Errorf("unsupported tool_choice type %q", choiceObj.Type)
+	}
+	fnName := strings.TrimSpace(choiceObj.Function.Name)
+	if fnName == "" || !declared[fnName] {
+		return nil, "", "", fmt.Errorf("tool_choice function %q is not declared in tools", fnName)
+	}
+	return map[string]bool{fnName: true}, "forced", fnName, nil
+}
+
+func renderAntigravityShimPrompt(req openAIChatRequest) (string, map[string]bool, string, error) {
+	allowedTools, choiceMode, forcedName, err := resolveAllowedToolsByChoice(req.Tools, req.ToolChoice)
+	if err != nil {
+		return "", nil, "", err
+	}
+	var callMarker string
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -346,18 +449,26 @@ func renderAntigravityShimPrompt(req openAIChatRequest) (string, map[string]bool
 	add("Focus your response on the latest user request or tool results at the bottom of the conversation.")
 	add("Do not repeat, re-answer, or re-execute actions for previous already-resolved requests.")
 	add("")
-	if len(req.Tools) > 0 {
-		add("The runtime executes tools FOR you. To call one, reply with one line per call, each")
-		add("reading exactly:")
-		add(`TOOL_CALL {"name":"<tool name>","arguments":{...}}`)
-		add("and NOTHING else on such a line. Any other text is your answer to the user. The tools:")
+	if choiceMode != "none" && len(allowedTools) > 0 {
+		callMarker = newToolCallMarker()
+		add("The runtime executes tools FOR you. ONLY when you want the runtime to execute a tool right now,")
+		add("emit one unindented top-level line per call at the VERY END of your reply (never inside Markdown")
+		add("code fences, never indented or blockquoted, and with NO text after the tool-call lines) reading:")
+		add(callMarker + ` {"name":"<tool name>","arguments":{...}}`)
+		add("Never emit " + callMarker + " when merely explaining usage or showing code/documentation examples.")
+		switch choiceMode {
+		case "required":
+			add("IMPORTANT: tool_choice=required — you MUST emit at least one tool call at the end of your reply.")
+		case "forced":
+			add("IMPORTANT: tool_choice forces function " + forcedName + " — you MUST invoke ONLY " + forcedName + ".")
+		}
+		add("Available tools:")
 		for _, t := range req.Tools {
 			fn := t.Function
 			name := strings.TrimSpace(fn.Name)
-			if name == "" {
+			if name == "" || !allowedTools[name] {
 				continue
 			}
-			declaredTools[name] = true
 			add("- " + name + ": " + strings.TrimSpace(fn.Description))
 			if len(bytes.TrimSpace(fn.Parameters)) > 0 && !bytes.Equal(bytes.TrimSpace(fn.Parameters), []byte("null")) {
 				var compact bytes.Buffer
@@ -366,6 +477,9 @@ func renderAntigravityShimPrompt(req openAIChatRequest) (string, map[string]bool
 				}
 			}
 		}
+		add("")
+	} else if len(req.Tools) > 0 && choiceMode == "none" {
+		add("Tool execution is disabled for this turn (tool_choice=none). Reply in plain text only and do NOT invoke any tools.")
 		add("")
 	}
 	if req.ResponseFormat != nil {
@@ -390,7 +504,7 @@ func renderAntigravityShimPrompt(req openAIChatRequest) (string, map[string]bool
 		}
 		text, err := extractAndValidateMessageText(m.Content)
 		if err != nil {
-			return "", nil, err
+			return "", nil, "", err
 		}
 		if role == "tool" {
 			if strings.TrimSpace(m.ToolCallID) != "" {
@@ -409,8 +523,7 @@ func renderAntigravityShimPrompt(req openAIChatRequest) (string, map[string]bool
 				if args == "" {
 					args = "{}"
 				}
-				nameJSON, _ := json.Marshal(tc.Function.Name)
-				add(fmt.Sprintf(`TOOL_CALL {"name":%s,"arguments":%s}`, string(nameJSON), args))
+				add(fmt.Sprintf("[invoked tool %s with arguments %s]", strings.TrimSpace(tc.Function.Name), args))
 			}
 		}
 		add("")
@@ -424,7 +537,7 @@ func renderAntigravityShimPrompt(req openAIChatRequest) (string, map[string]bool
 		tail := full[len(full)-(maxAntigravityArgPromptLen-33*1024):]
 		full = head + "\n...[middle conversation elided for CLI argv limit]...\n" + tail
 	}
-	return full, declaredTools, nil
+	return full, allowedTools, callMarker, nil
 }
 
 func runSandboxedAgyModelCompletion(
@@ -661,75 +774,162 @@ func scanStrictBalancedJSONObject(s string, openIdx int) (string, int, bool) {
 	return "", openIdx, false
 }
 
+func parseMarkdownFencePrefix(rawLine string) (fenceChar byte, count int) {
+	s := strings.TrimRight(rawLine, "\r")
+	spaces := 0
+	for spaces < len(s) && spaces < 3 && s[spaces] == ' ' {
+		spaces++
+	}
+	if spaces >= len(s) {
+		return 0, 0
+	}
+	ch := s[spaces]
+	if ch != '`' && ch != '~' {
+		return 0, 0
+	}
+	n := 0
+	for spaces+n < len(s) && s[spaces+n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0
+	}
+	return ch, n
+}
+
+func markMarkdownFencedLines(lines []string) []bool {
+	fenced := make([]bool, len(lines))
+	var inFence bool
+	var fenceChar byte
+	var fenceLen int
+	for i, rawLine := range lines {
+		ch, n := parseMarkdownFencePrefix(rawLine)
+		if !inFence {
+			if ch != 0 {
+				rest := strings.TrimRight(rawLine, "\r")
+				idx := strings.IndexByte(rest, ch)
+				afterFence := rest[idx+n:]
+				// Backtick info strings cannot contain backticks (single-line ```inline``` is a code span, not an open block).
+				if ch == '`' && strings.ContainsRune(afterFence, '`') {
+					fenced[i] = true
+					continue
+				}
+				inFence = true
+				fenceChar = ch
+				fenceLen = n
+				fenced[i] = true
+			}
+			continue
+		}
+		fenced[i] = true
+		if ch == fenceChar && n >= fenceLen {
+			rest := strings.TrimRight(rawLine, "\r")
+			idx := strings.IndexByte(rest, ch)
+			if strings.TrimSpace(rest[idx+n:]) == "" {
+				inFence = false
+				fenceChar = 0
+				fenceLen = 0
+			}
+		}
+	}
+	return fenced
+}
+
+func parseSingleCandidateToolCallLine(rawLine, marker string, allowedTools map[string]bool) (parsedToolCall, bool) {
+	line := strings.TrimRight(rawLine, "\r")
+	// Real execution lines are top-level and unindented (never 4-space code blocks, tabs, or `>` blockquotes).
+	if !strings.HasPrefix(line, marker) {
+		return parsedToolCall{}, false
+	}
+	rest := line[len(marker):]
+	if len(rest) == 0 || (rest[0] != ' ' && rest[0] != '\t') {
+		return parsedToolCall{}, false
+	}
+	jsonPart := strings.TrimSpace(rest)
+	if !strings.HasPrefix(jsonPart, "{") {
+		return parsedToolCall{}, false
+	}
+	obj, after, ok := scanStrictBalancedJSONObject(jsonPart, 0)
+	if !ok || strings.TrimSpace(jsonPart[after:]) != "" {
+		return parsedToolCall{}, false
+	}
+	var parsed struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	dec := json.NewDecoder(strings.NewReader(obj))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&parsed); err != nil {
+		return parsedToolCall{}, false
+	}
+	toolName := strings.TrimSpace(parsed.Name)
+	if toolName == "" || !allowedTools[toolName] {
+		return parsedToolCall{}, false
+	}
+	argsStr := "{}"
+	rawArgs := bytes.TrimSpace(parsed.Arguments)
+	if len(rawArgs) > 0 && !bytes.Equal(rawArgs, []byte("null")) {
+		var argObj map[string]any
+		if json.Unmarshal(rawArgs, &argObj) != nil || argObj == nil {
+			return parsedToolCall{}, false
+		}
+		var compact bytes.Buffer
+		if json.Compact(&compact, rawArgs) != nil {
+			return parsedToolCall{}, false
+		}
+		argsStr = compact.String()
+	}
+	return parsedToolCall{Name: toolName, Args: argsStr}, true
+}
+
 // splitAntigravityToolCalls extracts structured tool calls ONLY when:
-//  1. The caller explicitly declared one or more tools (`len(declaredTools) > 0`),
-//  2. `TOOL_CALL {...}` appears as a standalone line (no preceding prose and no trailing text on that line),
-//  3. The JSON object is strictly balanced (never auto-closed), `name` is in `declaredTools`, and `arguments`
-//     is a valid JSON object (`map[string]any` or omitted/null).
-func splitAntigravityToolCalls(text string, declaredTools map[string]bool) ([]parsedToolCall, string) {
-	if len(declaredTools) == 0 {
+//  1. Tool calling is permitted for this request (`len(allowedTools) > 0` after applying `tool_choice`),
+//  2. The line starts at column 0 with this turn's per-request `callMarker` outside any Markdown code fence,
+//  3. Candidate lines form a contiguous trailing execution block at the very end of the reply (no prose after them),
+//  4. The JSON object is strictly balanced, `name` is in `allowedTools`, and `arguments` is a JSON object.
+func splitAntigravityToolCalls(text string, allowedTools map[string]bool, callMarker string) ([]parsedToolCall, string) {
+	if len(allowedTools) == 0 || strings.TrimSpace(callMarker) == "" {
 		return nil, strings.TrimSpace(text)
 	}
-	const marker = "TOOL_CALL"
 	lines := strings.Split(text, "\n")
+	fenced := markMarkdownFencedLines(lines)
+	candidates := make([]*parsedToolCall, len(lines))
+	for i, rawLine := range lines {
+		if fenced[i] {
+			continue
+		}
+		if tc, ok := parseSingleCandidateToolCallLine(rawLine, callMarker, allowedTools); ok {
+			tcCopy := tc
+			candidates[i] = &tcCopy
+		}
+	}
+
+	// Walk backwards from the end of the response to isolate the contiguous trailing execution block.
+	accepted := make([]bool, len(lines))
+	seenCallAtTail := false
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !fenced[i] && strings.TrimSpace(lines[i]) == "" {
+			continue
+		}
+		if candidates[i] != nil {
+			accepted[i] = true
+			seenCallAtTail = true
+			continue
+		}
+		break
+	}
+	if !seenCallAtTail {
+		return nil, strings.TrimSpace(text)
+	}
+
 	var calls []parsedToolCall
 	var proseLines []string
-
-	for _, rawLine := range lines {
-		trimmed := strings.TrimSpace(rawLine)
-		if !strings.HasPrefix(trimmed, marker) {
-			proseLines = append(proseLines, rawLine)
+	for i, rawLine := range lines {
+		if accepted[i] {
+			calls = append(calls, *candidates[i])
 			continue
 		}
-		rest := trimmed[len(marker):]
-		if len(rest) == 0 || (rest[0] != ' ' && rest[0] != '\t') {
-			proseLines = append(proseLines, rawLine)
-			continue
-		}
-		jsonPart := strings.TrimSpace(rest)
-		if !strings.HasPrefix(jsonPart, "{") {
-			proseLines = append(proseLines, rawLine)
-			continue
-		}
-		obj, after, ok := scanStrictBalancedJSONObject(jsonPart, 0)
-		if !ok || strings.TrimSpace(jsonPart[after:]) != "" {
-			proseLines = append(proseLines, rawLine)
-			continue
-		}
-		var parsed struct {
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments"`
-		}
-		dec := json.NewDecoder(strings.NewReader(obj))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&parsed); err != nil {
-			proseLines = append(proseLines, rawLine)
-			continue
-		}
-		toolName := strings.TrimSpace(parsed.Name)
-		if toolName == "" || !declaredTools[toolName] {
-			proseLines = append(proseLines, rawLine)
-			continue
-		}
-		argsStr := "{}"
-		rawArgs := bytes.TrimSpace(parsed.Arguments)
-		if len(rawArgs) > 0 && !bytes.Equal(rawArgs, []byte("null")) {
-			var argObj map[string]any
-			if json.Unmarshal(rawArgs, &argObj) != nil || argObj == nil {
-				proseLines = append(proseLines, rawLine)
-				continue
-			}
-			var compact bytes.Buffer
-			if json.Compact(&compact, rawArgs) != nil {
-				proseLines = append(proseLines, rawLine)
-				continue
-			}
-			argsStr = compact.String()
-		}
-		calls = append(calls, parsedToolCall{
-			Name: toolName,
-			Args: argsStr,
-		})
+		proseLines = append(proseLines, rawLine)
 	}
 	return calls, strings.TrimSpace(strings.Join(proseLines, "\n"))
 }

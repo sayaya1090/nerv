@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -128,12 +130,26 @@ type Service struct {
 	harnessFileCache    map[string]cachedHarnessFileMeta
 	harnessListCache    map[string]cachedHarnessSessionList
 	persistedTier       string
+	authModeAvailable   func(string) bool
 }
 
 var (
 	ErrPersistedTierConfigMissing = errors.New("state directory has a persisted deployment_tier; explicit nerv.toml with matching deployment_tier is required")
 	ErrPersistedTierDowngrade     = errors.New("cannot omit or downgrade persisted deployment_tier on existing state directory")
+	ErrEndpointAuthUnavailable    = errors.New("endpoint credential provider is not available on this host platform")
 )
+
+// DefaultEndpointAuthModeAvailableForGOOS reports whether `authMode`'s host credential provider is supported on `goos`.
+func DefaultEndpointAuthModeAvailableForGOOS(goos, authMode string) bool {
+	if strings.EqualFold(strings.TrimSpace(authMode), zone.AuthModeGeminiOAuth) {
+		if goos != "darwin" {
+			return false
+		}
+		_, err := exec.LookPath("/usr/bin/security")
+		return err == nil
+	}
+	return true
+}
 
 // NewService constructs the core NERV application coordinator.
 func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
@@ -154,6 +170,9 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 		memWebhookNonces:    make(map[string]webhookReplayEntry),
 		harnessFileCache:    make(map[string]cachedHarnessFileMeta),
 		harnessListCache:    make(map[string]cachedHarnessSessionList),
+		authModeAvailable: func(authMode string) bool {
+			return DefaultEndpointAuthModeAvailableForGOOS(runtime.GOOS, authMode)
+		},
 	}
 	if rp, ok := store.(interface{ Root() string }); ok {
 		svc.stateRoot = rp.Root()
@@ -199,6 +218,24 @@ func (s *Service) WithEndpoints(eps []zone.EndpointProfile) *Service {
 	s.endpoints = slices.Clone(eps)
 	s.cfgMu.Unlock()
 	return s
+}
+
+// WithEndpointAuthAvailability overrides host credential-provider availability detection (for cross-platform testing).
+func (s *Service) WithEndpointAuthAvailability(fn func(authMode string) bool) *Service {
+	s.cfgMu.Lock()
+	s.authModeAvailable = fn
+	s.cfgMu.Unlock()
+	return s
+}
+
+func (s *Service) isEndpointAuthAvailable(ep zone.EndpointProfile) bool {
+	s.cfgMu.RLock()
+	fn := s.authModeAvailable
+	s.cfgMu.RUnlock()
+	if fn == nil {
+		return DefaultEndpointAuthModeAvailableForGOOS(runtime.GOOS, ep.AuthMode)
+	}
+	return fn(ep.AuthMode)
 }
 
 // WithRepos registers operator-configured repository IDs (`[repos.<id>]` in nerv.toml) for Seat validation.

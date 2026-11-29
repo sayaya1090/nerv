@@ -46,7 +46,7 @@ func (s *Service) TemplateRoutes(reader zone.Zone) []TemplateRoute {
 	fallbackByEP := make(map[string]string, len(eps))
 	for _, ep := range eps {
 		fallbackByEP[ep.Name] = strings.TrimSpace(ep.FallbackModel)
-		if (reader == zone.Open && ep.Zone != zone.Open) || s.checkZoneAllowedByTier(ep.Zone) != nil {
+		if (reader == zone.Open && ep.Zone != zone.Open) || s.checkZoneAllowedByTier(ep.Zone) != nil || !s.isEndpointAuthAvailable(ep) {
 			continue
 		}
 		declaredModels := ep.DeclaredModels()

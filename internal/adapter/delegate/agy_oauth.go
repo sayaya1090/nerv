@@ -163,7 +163,7 @@ func WriteLockedDownAgySettings(sandboxHome string, denyAllInnerTools bool) (str
 		},
 	}
 	if denyAllInnerTools {
-		payload["toolPermission"] = "never"
+		payload["agentMode"] = "plan"
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -176,9 +176,20 @@ func WriteLockedDownAgySettings(sandboxHome string, denyAllInnerTools bool) (str
 	return settingsPath, nil
 }
 
+// IsHostAntigravityOAuthSupported reports whether the current OS host supports extracting and staging
+// Antigravity OAuth credentials via macOS Keychain (`darwin` with `/usr/bin/security`).
+func IsHostAntigravityOAuthSupported() bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	_, err := exec.LookPath("/usr/bin/security")
+	return err == nil
+}
+
 // StageEphemeralAntigravityOAuth stages ONLY a short-lived, refresh-token-stripped `access_token` inside
 // `sandboxHome` (`<sandboxHome>/Library/Keychains/login.keychain-db` on darwin) WITHOUT touching host keychain
-// preferences (`default-keychain` / `list-keychains`) and WITHOUT exposing `hostHome` or `refresh_token`.
+// preferences (`default-keychain` / `list-keychains`), WITHOUT writing any plaintext token file on disk,
+// and WITHOUT exposing `hostHome` or `refresh_token`.
 func StageEphemeralAntigravityOAuth(
 	ctx context.Context,
 	sandboxHome string,
@@ -188,6 +199,13 @@ func StageEphemeralAntigravityOAuth(
 ) (accessToken string, settingsPath string, err error) {
 	if !isAntigravityOAuthEndpoint(ep) {
 		return "", "", nil
+	}
+	if runtime.GOOS != "darwin" {
+		return "", "", fmt.Errorf("antigravity gemini_oauth staging requires darwin keychain (GOOS=%s)", runtime.GOOS)
+	}
+	secBin, err := exec.LookPath("/usr/bin/security")
+	if err != nil {
+		return "", "", fmt.Errorf("antigravity gemini_oauth staging requires /usr/bin/security: %w", err)
 	}
 	settingsPath, err = WriteLockedDownAgySettings(sandboxHome, denyAllInnerTools)
 	if err != nil {
@@ -206,40 +224,30 @@ func StageEphemeralAntigravityOAuth(
 		return "", settingsPath, err
 	}
 
-	// Record a 0600 marker file inside sandboxHome for cross-platform verification & test scripts,
-	// containing ONLY the short-lived access_token (never refresh_token).
-	if err := os.WriteFile(filepath.Join(sandboxHome, ".nerv-ephemeral-oauth-token"), []byte(accessTok), 0o600); err != nil {
-		return "", settingsPath, err
+	realHome := evalOrAbs(sandboxHome)
+	kcDir := filepath.Join(realHome, "Library", "Keychains")
+	if mkErr := os.MkdirAll(kcDir, 0o700); mkErr != nil {
+		return "", settingsPath, mkErr
 	}
-
-	if runtime.GOOS == "darwin" {
-		if secBin, lErr := exec.LookPath("/usr/bin/security"); lErr == nil {
-			realHome := evalOrAbs(sandboxHome)
-			kcDir := filepath.Join(realHome, "Library", "Keychains")
-			if mkErr := os.MkdirAll(kcDir, 0o700); mkErr != nil {
-				return "", settingsPath, mkErr
-			}
-			kcPath := filepath.Join(kcDir, "login.keychain-db")
-			sbEnv := []string{
-				"HOME=" + realHome,
-				"TMPDIR=" + realHome,
-				"PATH=/usr/bin:/bin:/usr/sbin:/sbin",
-			}
-			var stderr bytes.Buffer
-			createCmd := exec.CommandContext(ctx, secBin, "create-keychain", "-p", "nerv-ephemeral", kcPath)
-			createCmd.Env = sbEnv
-			createCmd.Stderr = &stderr
-			if cErr := createCmd.Run(); cErr != nil {
-				return "", settingsPath, fmt.Errorf("create disposable sandbox keychain: %w (%s)", cErr, strings.TrimSpace(stderr.String()))
-			}
-			stderr.Reset()
-			addCmd := exec.CommandContext(ctx, secBin, "add-generic-password", "-U", "-s", "gemini", "-a", "antigravity", "-w", sanitizedSecret, kcPath)
-			addCmd.Env = sbEnv
-			addCmd.Stderr = &stderr
-			if aErr := addCmd.Run(); aErr != nil {
-				return "", settingsPath, fmt.Errorf("populate disposable sandbox keychain: %w (%s)", aErr, strings.TrimSpace(stderr.String()))
-			}
-		}
+	kcPath := filepath.Join(kcDir, "login.keychain-db")
+	sbEnv := []string{
+		"HOME=" + realHome,
+		"TMPDIR=" + realHome,
+		"PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+	}
+	var stderr bytes.Buffer
+	createCmd := exec.CommandContext(ctx, secBin, "create-keychain", "-p", "nerv-ephemeral", kcPath)
+	createCmd.Env = sbEnv
+	createCmd.Stderr = &stderr
+	if cErr := createCmd.Run(); cErr != nil {
+		return "", settingsPath, fmt.Errorf("create disposable sandbox keychain: %w (%s)", cErr, strings.TrimSpace(stderr.String()))
+	}
+	stderr.Reset()
+	addCmd := exec.CommandContext(ctx, secBin, "add-generic-password", "-U", "-s", "gemini", "-a", "antigravity", "-w", sanitizedSecret, kcPath)
+	addCmd.Env = sbEnv
+	addCmd.Stderr = &stderr
+	if aErr := addCmd.Run(); aErr != nil {
+		return "", settingsPath, fmt.Errorf("populate disposable sandbox keychain: %w (%s)", aErr, strings.TrimSpace(stderr.String()))
 	}
 	return accessTok, settingsPath, nil
 }

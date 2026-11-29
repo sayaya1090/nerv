@@ -127,7 +127,8 @@ func PrepareAgyRuntimeForEndpoint(
 }
 
 // PrepareMagiRuntime wires NERV's authorized endpoint proxy via `-base-url` and run-scoped `MAGI_API_KEY`
-// without copying or symlinking any reusable host OAuth files or Keychains into `sandboxHome`.
+// inside `sandboxHome` (`MAGI_CONFIG_DIR` / `MAGI_DATA_DIR` / `MAGI_SOCKET_DIR`) without copying or symlinking
+// any reusable host OAuth files or Keychains into `sandboxHome`.
 func PrepareMagiRuntime(
 	sandboxHome string,
 	effectiveZone zone.Zone,
@@ -135,10 +136,16 @@ func PrepareMagiRuntime(
 	allowedLocalURL, proxyToken string,
 	argv, childEnv []string,
 ) (adjustedArgv []string, adjustedEnv []string, allowedReadSubpaths []string) {
-	_ = sandboxHome
 	_ = effectiveZone
 	adjustedArgv = slices.Clone(argv)
 	adjustedEnv = slices.Clone(childEnv)
+	isReadOnlyConsult := false
+	for i := 0; i+1 < len(adjustedArgv); i++ {
+		if adjustedArgv[i] == "-permission" && adjustedArgv[i+1] == "deny" {
+			isReadOnlyConsult = true
+			break
+		}
+	}
 	if slices.Contains(adjustedArgv, "-daemon") && slices.Contains(adjustedArgv, "-client-owned") {
 		rewritten := make([]string, 0, len(adjustedArgv)+4)
 		for _, a := range adjustedArgv {
@@ -149,6 +156,25 @@ func PrepareMagiRuntime(
 		}
 		rewritten = append([]string{"-p", "-", "-output", "json", "-permission", "allow"}, rewritten...)
 		adjustedArgv = rewritten
+	}
+	if strings.TrimSpace(sandboxHome) != "" {
+		cfgDir := filepath.Join(sandboxHome, ".magi-cfg")
+		dataDir := filepath.Join(sandboxHome, ".magi-data")
+		_ = os.MkdirAll(cfgDir, 0o700)
+		_ = os.MkdirAll(dataDir, 0o700)
+		if isReadOnlyConsult {
+			// In read-only Consult/Verify (`-permission deny`), tools are disabled and NERV owns verification;
+			// disable pre-flight exploration planner and multi-round council gate so single-turn consults
+			// complete in 1 LLM round instead of looping 10+ council rounds waiting for blocked tool evidence.
+			const consultCfg = "[orchestration]\nplanner = false\n\n[council]\nenabled = false\n"
+			_ = os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(consultCfg), 0o600)
+			adjustedEnv = append(adjustedEnv, "MAGI_WORKFLOW=false")
+		}
+		adjustedEnv = append(adjustedEnv,
+			"MAGI_CONFIG_DIR="+cfgDir,
+			"MAGI_SOCKET_DIR="+cfgDir,
+			"MAGI_DATA_DIR="+dataDir,
+		)
 	}
 	if strings.TrimSpace(allowedLocalURL) != "" && (strings.TrimSpace(proxyToken) != "" || strings.TrimSpace(effectiveEP.BaseURL) != "") {
 		adjustedArgv = append(adjustedArgv, "-base-url", strings.TrimSpace(allowedLocalURL))
@@ -319,6 +345,75 @@ func NormalizeMagiOutput(raw string, stripCodeFence bool) (string, int) {
 		text = unwrapMarkdownFence(text)
 	}
 	return text, totalTokens
+}
+
+// ExtractHarnessErrorMessage inspects structured JSON / JSONL stdout from CLI harnesses (`magi`, `agy`, `codex`)
+// when a child process exits non-zero without writing a human-readable message to stderr.
+func ExtractHarnessErrorMessage(harness, rawStdout string) string {
+	switch harness {
+	case "magi":
+		var lastErr string
+		sc := bufio.NewScanner(strings.NewReader(rawStdout))
+		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if !strings.HasPrefix(line, "{") {
+				continue
+			}
+			var ev struct {
+				Type string `json:"type"`
+				Data struct {
+					Message string `json:"message"`
+					Error   string `json:"error"`
+				} `json:"data"`
+			}
+			if json.Unmarshal([]byte(line), &ev) == nil && (ev.Type == "error" || ev.Type == "turn.failed") {
+				if m := strings.TrimSpace(ev.Data.Message); m != "" {
+					lastErr = m
+				} else if e := strings.TrimSpace(ev.Data.Error); e != "" {
+					lastErr = e
+				}
+			}
+		}
+		return lastErr
+	case "agy":
+		trimmed := strings.TrimSpace(rawStdout)
+		if strings.HasPrefix(trimmed, "{") {
+			var env struct {
+				Status string `json:"status"`
+				Error  string `json:"error"`
+			}
+			if json.Unmarshal([]byte(trimmed), &env) == nil && env.Status != "SUCCESS" && strings.TrimSpace(env.Error) != "" {
+				return strings.TrimSpace(env.Error)
+			}
+		}
+	case "codex":
+		var lastErr string
+		sc := bufio.NewScanner(strings.NewReader(rawStdout))
+		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if !strings.HasPrefix(line, "{") {
+				continue
+			}
+			var ev struct {
+				Type    string `json:"type"`
+				Message string `json:"message"`
+				Error   struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if json.Unmarshal([]byte(line), &ev) == nil && (ev.Type == "error" || ev.Type == "turn.failed") {
+				if m := strings.TrimSpace(ev.Message); m != "" {
+					lastErr = m
+				} else if m2 := strings.TrimSpace(ev.Error.Message); m2 != "" {
+					lastErr = m2
+				}
+			}
+		}
+		return lastErr
+	}
+	return ""
 }
 
 func unwrapMarkdownFence(text string) string {
