@@ -85,6 +85,12 @@ issue_or_renew_domain() {
   fi
 
   local MODE="" TOOL="acme" EMAIL="" DNS_PROVIDER="" WEBROOT=""
+  if [[ -f "${TLS_ROOT}/dns-credentials.env" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    source "${TLS_ROOT}/dns-credentials.env"
+    set +a
+  fi
   # shellcheck disable=SC1090
   source "$meta_file"
 
