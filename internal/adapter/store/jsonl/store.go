@@ -58,6 +58,13 @@ func New(root string) (*Store, error) {
 		filepath.Join(root, "ledger", "secure"),
 		filepath.Join(root, "ledger", "open"),
 		filepath.Join(root, "cases"),
+		filepath.Join(root, "active-runs"),
+		filepath.Join(root, "case-outputs", "secure"),
+		filepath.Join(root, "case-outputs", "open"),
+		filepath.Join(root, "case-steering", "secure"),
+		filepath.Join(root, "case-steering", "open"),
+		filepath.Join(root, "seat-inquiries", "secure"),
+		filepath.Join(root, "seat-inquiries", "open"),
 	} {
 		if err := os.MkdirAll(sub, 0o700); err != nil {
 			return nil, err
@@ -126,6 +133,19 @@ func (s *Store) AppendCase(_ context.Context, caseID string, evs ...ledger.Event
 		return nil, err
 	}
 	return s.appendFile(path, "case:"+caseID, "", nil, evs...)
+}
+
+// AppendCaseIfSeq atomically verifies under the exclusive per-case `.lock` flock that the latest committed
+// sequence in caseID equals expectedLastSeq before appending evs, returning port.ErrLedgerSeqConflict otherwise.
+func (s *Store) AppendCaseIfSeq(_ context.Context, caseID string, expectedLastSeq int64, evs ...ledger.Event) ([]int64, error) {
+	path, err := s.casePath(caseID)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	return s.appendFile(path, "case:"+caseID, "", &expectedLastSeq, evs...)
 }
 
 func (s *Store) ReadCase(_ context.Context, caseID string, fromSeq int64) ([]ledger.Event, error) {

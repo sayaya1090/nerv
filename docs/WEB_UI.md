@@ -162,7 +162,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 {"stream": "case:CASE-18", "seq": 42, "type": "hill.moved", "zone": "secure", "case_id": "CASE-18", "ts": "2026-11-28T17:10:00+09:00", "data": {"from": "cell_running", "to": "gate_checking"}}
 ```
 
-- `type`은 **원장 이벤트 이름을 그대로** 씁니다([CONTRACTS.md](CONTRACTS.md) §1.1, §1.2). 제어 프레임은 `stream.ready`(재전송 완료, `cursors` 포함)와 `stream.resync` 두 가지입니다.
+- `type`은 **원장 이벤트 이름을 그대로** 씁니다([CONTRACTS.md](CONTRACTS.md) §1.1, §1.2). 제어 프레임은 `stream.ready`(재전송 완료, `cursors` 포함), `stream.resync`(재전송 한도 초과 또는 가시성 변경), `stream.output`(구역별로 병합된 에이전트 실시간 출력 갱신 알림, 본문 텍스트 미포함) 세 가지입니다.
 - `stream`, `seq`는 원장 스트림(`global:secure`, `global:open`, `case:<id>`)과 그 안의 단조 증가 번호입니다.
 - `data`는 허용목록(`streamDataKeys`: `from`, `to`, `state`, `task_id`, `passed`, `decision_id`, `kind`, `risk_tier`, `selected_option`, `artifact_uri`, `seat_id`, `delegate` 등)에 든 **문자열/숫자/불리언 값만** 담습니다. 사유/헤드라인/답변/Pact 본문 같은 자유 텍스트는 보내지 않으며, 화면은 구역 투영된 REST로 해당 항목을 다시 받습니다.
 - **구역 규칙**: `secure` 구독자는 모든 스트림을, `open` 구독자는 `global:open`과 `case.opened`가 `open`인 케이스 스트림만 받습니다. `open` 구독자에게는 `decision.*`, `pact.*` 이벤트를 **케이스 구역과 무관하게 일절** 보내지 않습니다. open 케이스 안에서도 `task_id`가 있는 이벤트는 그 태스크가 최신 Pact의 open 투영(`projectPactForZone`)에 있을 때만 보냅니다. 이 판정은 `GET /api/cases`와 같은 함수(`openVisibleTaskIDs`)를 씁니다. `task_id` 없는 `cell.*`, `gate.*`, `evidence.*`는 통합 관문(`scope=integration`)을 빼고 막고, `receipt_id`는 open 구독자에게 보내지 않습니다.

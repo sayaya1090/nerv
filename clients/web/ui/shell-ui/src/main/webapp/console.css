@@ -3141,6 +3141,12 @@ details > summary {
   border-left: 3px solid var(--md-sys-color-primary);
   border-radius: var(--md-sys-shape-corner-extra-small);
 }
+.agent-run-actions {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 @media (max-width: 760px) {
   .carousel-chrome {
     display: flex;

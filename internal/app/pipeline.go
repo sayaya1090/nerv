@@ -1568,6 +1568,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			verEP := s.defaultZoneEndpoint(task.Zone)
 			verRunID := runID + "-verify"
 			verPrompt := fmt.Sprintf("Verify task %s output and runner logs", task.TaskID)
+			verReqSummary := fmt.Sprintf("검증 관문 심사 (%s)", task.TaskID)
 			verCtx, finishVerRun := s.registerActiveRun(runCtx, ActiveRunInfo{
 				RunID:          verRunID,
 				CaseID:         p.CaseID,
@@ -1576,7 +1577,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 				Delegate:       verDel.Name(),
 				Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
 				Mode:           "verify",
-				RequestSummary: fmt.Sprintf("검증 관문 심사 (%s)", task.TaskID),
+				RequestSummary: verReqSummary,
 				RequestPrompt:  verPrompt,
 			})
 			verOut, err = verDel.Verify(verCtx, port.VerifyRequest{
@@ -1589,6 +1590,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 				OnOutput:       func(chunk string) { s.UpdateActiveRunOutput(verRunID, chunk) },
 			})
 			verInterrupted := isInterruptedCtx(verCtx, runCtx)
+			s.recordVerifierTurnOutput(p.Zone, p.CaseID, task.TaskID, seat.SeatID, verDel.Name(), task.Zone, verRunID, verReqSummary, verPrompt, verOut, err, verInterrupted)
 			finishVerRun()
 			if verInterrupted || errors.Is(err, ErrManagerInterrupted) {
 				_ = s.cells.Cleanup(context.Background(), verifyCell)
@@ -1646,6 +1648,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 				}
 				ver2RunID := runID + "-verify2"
 				ver2Prompt := fmt.Sprintf("Verify task %s output and runner logs (quorum reviewer 2)", task.TaskID)
+				ver2ReqSummary := fmt.Sprintf("검증 관문 2차 심사 (%s)", task.TaskID)
 				ver2Ctx, finishVer2Run := s.registerActiveRun(runCtx, ActiveRunInfo{
 					RunID:          ver2RunID,
 					CaseID:         p.CaseID,
@@ -1654,7 +1657,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 					Delegate:       verDel2.Name(),
 					Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
 					Mode:           "verify",
-					RequestSummary: fmt.Sprintf("검증 관문 2차 심사 (%s)", task.TaskID),
+					RequestSummary: ver2ReqSummary,
 					RequestPrompt:  ver2Prompt,
 				})
 				var v2Err error
@@ -1668,6 +1671,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 					OnOutput:       func(chunk string) { s.UpdateActiveRunOutput(ver2RunID, chunk) },
 				})
 				ver2Interrupted := isInterruptedCtx(ver2Ctx, runCtx)
+				s.recordVerifierTurnOutput(p.Zone, p.CaseID, task.TaskID, seat.SeatID, verDel2.Name(), task.Zone, ver2RunID, ver2ReqSummary, ver2Prompt, verOut2, v2Err, ver2Interrupted)
 				finishVer2Run()
 				_ = s.cells.Cleanup(context.Background(), verifyCell2)
 				if ver2Interrupted || errors.Is(v2Err, ErrManagerInterrupted) {

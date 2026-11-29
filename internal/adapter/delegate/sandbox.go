@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -915,10 +916,27 @@ func evalOrAbs(p string) string {
 	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
-		abs = p
+		abs = filepath.Clean(p)
 	}
 	if real, err := filepath.EvalSymlinks(abs); err == nil {
 		return real
 	}
-	return abs
+	// When a denied subdirectory does not exist yet at sandbox launch (e.g. `<state>/case-outputs/secure`
+	// under `/var/folders/...` -> `/private/var/folders/...`), resolve symlinks on the nearest existing ancestor
+	// so kernel path rules still match files created later during execution.
+	curr := abs
+	var tail []string
+	for {
+		parent := filepath.Dir(curr)
+		if parent == curr {
+			return abs
+		}
+		tail = append(tail, filepath.Base(curr))
+		curr = parent
+		if realAncestor, err := filepath.EvalSymlinks(curr); err == nil {
+			slices.Reverse(tail)
+			parts := append([]string{realAncestor}, tail...)
+			return filepath.Join(parts...)
+		}
+	}
 }

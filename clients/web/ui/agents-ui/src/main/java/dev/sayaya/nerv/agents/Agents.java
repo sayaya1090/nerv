@@ -13,7 +13,10 @@ import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import static dev.sayaya.nerv.components.View.*;
 
@@ -41,6 +44,14 @@ public class Agents implements EntryPoint {
             HTMLElement laneWarn = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s006", "⚠ 속도 제한 및 지연")), "warn", Icons.TRIANGLE_EXCLAMATION_SOLID);
             HTMLElement laneDown = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s007", "✕ 쿼터 소진 및 장애")), "error", Icons.BAN);
 
+            Set<String> delegateZonePairs = new HashSet<>();
+            for (JSONValue value : agents) {
+                JSONObject row = value.isObject();
+                if (row == null) continue;
+                delegateZonePairs.add(str(row, "zone") + ":" + str(row, "delegate"));
+            }
+
+            List<JSONValue> activeRuns = values(payload, "active_runs");
             for (JSONValue value : agents) {
                 JSONObject row = value.isObject();
                 if (row == null) continue;
@@ -61,34 +72,52 @@ public class Agents implements EntryPoint {
                         target = laneIdle; tone = "neutral"; break;
                 }
                 HTMLElement c = cardIn(target, str(row, "model_family"), str(row, "delegate"), st, tone);
-                c.setAttribute("data-agent-delegate", str(row, "delegate"));
-                String activeCase = str(row, "active_case_id");
                 String delegateName = str(row, "delegate");
                 String agentZone = str(row, "zone");
-                JSONObject matchedRun = null;
-                for (JSONValue arv : values(payload, "active_runs")) {
+                c.setAttribute("data-agent-delegate", delegateName);
+
+                List<JSONObject> matchedRuns = new ArrayList<>();
+                Set<String> liveCaseIds = new LinkedHashSet<>();
+                for (JSONValue arv : activeRuns) {
                     JSONObject ar = arv.isObject();
-                    if (ar != null && delegateName.equals(str(ar, "delegate"))) {
-                        matchedRun = ar;
-                        if (activeCase.isEmpty()) activeCase = str(ar, "case_id");
-                        break;
-                    }
+                    if (ar == null || !delegateName.equals(str(ar, "delegate"))) continue;
+                    String arZone = str(ar, "zone");
+                    boolean zoneMatches = agentZone.isEmpty() || arZone.isEmpty() || agentZone.equals(arZone)
+                            || !delegateZonePairs.contains(arZone + ":" + delegateName);
+                    if (!zoneMatches) continue;
+                    matchedRuns.add(ar);
+                    String cid = str(ar, "case_id");
+                    if (!cid.isEmpty()) liveCaseIds.add(cid);
                 }
+
+                String activeCaseDisplay = liveCaseIds.isEmpty()
+                        ? str(row, "active_case_id")
+                        : String.join(", ", liveCaseIds);
                 field(c, Labels.t("agents.s008", "모델"), str(row, "model"));
                 field(c, Labels.t("agents.s009", "엔드포인트"), str(row, "endpoint"));
-                field(c, Labels.t("agents.s010", "작업 중인 케이스"), activeCase);
+                field(c, Labels.t("agents.s010", "작업 중인 케이스"), activeCaseDisplay);
                 field(c, Labels.t("agents.s011", "최근 오류"), str(row, "last_error"));
                 field(c, Labels.t("agents.s012", "복구 안내"), str(row, "recovery_hint"));
-                renderAgentRecentOutput(c, delegateName, agentZone, matchedRun, obj(payload, "recent_outputs"));
-                if (Host.canManage() && !activeCase.isEmpty()) {
-                    final String targetCaseId = activeCase;
-                    HTMLElement foot = add(c, "footer", "");
-                    HTMLElement steerBtn = actionWithIcon(foot, Labels.t("agents.s027", "방향 개입"),
-                            () -> Host.openCaseSteer(targetCaseId), false, Icons.COMPASS_DRAFTING, false);
-                    steerBtn.classList.add("agent-steer-btn");
-                    HTMLElement haltBtn = actionWithIcon(foot, Labels.t("agents.s028", "즉시 중단"),
-                            () -> Host.steerCase(targetCaseId, "{\"action\":\"interrupt\"}", r -> {}), false, Icons.BAN, false);
-                    haltBtn.classList.add("agent-interrupt-btn");
+
+                boolean canManage = Host.canManage();
+                if (matchedRuns.isEmpty()) {
+                    renderAgentRecentOutput(c, delegateName, agentZone, null, obj(payload, "recent_outputs"), false);
+                    String fallbackCase = str(row, "active_case_id");
+                    if (canManage && !fallbackCase.isEmpty()) {
+                        appendCaseActionFooter(c, fallbackCase, false);
+                    }
+                } else if (matchedRuns.size() == 1) {
+                    JSONObject singleRun = matchedRuns.get(0);
+                    renderAgentRecentOutput(c, delegateName, agentZone, singleRun, obj(payload, "recent_outputs"), false);
+                    String singleCase = str(singleRun, "case_id");
+                    if (singleCase.isEmpty()) singleCase = str(row, "active_case_id");
+                    if (canManage && !singleCase.isEmpty()) {
+                        appendCaseActionFooter(c, singleCase, false);
+                    }
+                } else {
+                    for (JSONObject liveRun : matchedRuns) {
+                        renderAgentRecentOutput(c, delegateName, agentZone, liveRun, null, canManage);
+                    }
                 }
             }
             finishKanban(lanes);
@@ -150,37 +179,60 @@ public class Agents implements EntryPoint {
         }
     }
 
-    private void renderAgentRecentOutput(HTMLElement cardEl, String delegateName, String zone, JSONObject liveRun, JSONObject recentMap) {
+    private static void appendCaseActionFooter(HTMLElement parent, String targetCaseId, boolean inlineRunScoped) {
+        HTMLElement foot = add(parent, "footer", "");
+        if (inlineRunScoped) foot.className = "agent-run-actions";
+        String suffix = inlineRunScoped ? " (" + targetCaseId + ")" : "";
+        HTMLElement steerBtn = actionWithIcon(foot, Labels.t("agents.s027", "방향 개입") + suffix,
+                () -> Host.openCaseSteer(targetCaseId), false, Icons.COMPASS_DRAFTING, false);
+        steerBtn.classList.add("agent-steer-btn");
+        steerBtn.setAttribute("data-case-id", targetCaseId);
+        HTMLElement haltBtn = actionWithIcon(foot, Labels.t("agents.s028", "즉시 중단") + suffix,
+                () -> Host.steerCase(targetCaseId, "{\"action\":\"interrupt\"}", r -> {}), false, Icons.BAN, false);
+        haltBtn.classList.add("agent-interrupt-btn");
+        haltBtn.setAttribute("data-case-id", targetCaseId);
+    }
+
+    private void renderAgentRecentOutput(HTMLElement cardEl, String delegateName, String zone, JSONObject liveRun, JSONObject recentMap, boolean inlineRunActions) {
         String text = "";
         String reqSum = "";
         String reqFull = "";
         String metaLabel = "";
+        String runCaseId = "";
+        String runId = "";
         boolean isLive = false;
         if (liveRun != null) {
+            runCaseId = str(liveRun, "case_id");
+            runId = str(liveRun, "run_id");
             text = str(liveRun, "latest_output");
             if (text.isEmpty()) text = str(liveRun, "output_headline");
             reqSum = str(liveRun, "request_summary");
             reqFull = str(liveRun, "request_prompt");
-            if (!text.isEmpty() || !reqSum.isEmpty()) {
-                metaLabel = str(liveRun, "case_id") + " / " + str(liveRun, "seat_id");
+            String taskPart = str(liveRun, "task_id");
+            if (!text.isEmpty() || !reqSum.isEmpty() || inlineRunActions) {
+                metaLabel = runCaseId + (taskPart.isEmpty() ? "" : " / " + taskPart) + " / " + str(liveRun, "seat_id");
                 isLive = true;
             }
         }
-        if (text.isEmpty() && reqSum.isEmpty() && recentMap != null) {
+        if (text.isEmpty() && reqSum.isEmpty() && !inlineRunActions && recentMap != null) {
             JSONObject rec = obj(recentMap, zone + ":" + delegateName);
             if (rec == null) rec = obj(recentMap, delegateName);
             if (rec != null) {
+                runCaseId = str(rec, "case_id");
+                runId = str(rec, "run_id");
                 text = str(rec, "excerpt");
                 if (text.isEmpty()) text = str(rec, "headline");
                 reqSum = str(rec, "request_summary");
                 reqFull = str(rec, "request_prompt");
-                metaLabel = str(rec, "case_id") + " / " + str(rec, "seat_id");
+                metaLabel = runCaseId + " / " + str(rec, "seat_id");
             }
         }
-        if (text.isEmpty() && reqSum.isEmpty()) return;
+        if (text.isEmpty() && reqSum.isEmpty() && !inlineRunActions) return;
 
         HTMLElement box = add(cardEl, "div", "");
         box.className = "agent-recent-output";
+        if (!runCaseId.isEmpty()) box.setAttribute("data-case-id", runCaseId);
+        if (!runId.isEmpty()) box.setAttribute("data-run-id", runId);
         HTMLElement head = add(box, "div", "");
         head.className = "agent-output-meta";
         add(head, "strong", Labels.t("agents.s029", "수신 요청 및 최근 출력") + (metaLabel.isEmpty() ? "" : " (" + metaLabel + ")"));
@@ -211,6 +263,9 @@ public class Agents implements EntryPoint {
                 add(exp, "pre", text).className = "agent-output-full";
                 box.appendChild(exp);
             }
+        }
+        if (inlineRunActions && !runCaseId.isEmpty()) {
+            appendCaseActionFooter(box, runCaseId, true);
         }
     }
 

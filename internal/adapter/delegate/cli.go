@@ -754,20 +754,39 @@ func EffectiveDeniedReadPaths(
 	if stateRoot == "" {
 		stateRoot = filepath.Join(".nerv", "state")
 	}
-	if absState, err := filepath.Abs(stateRoot); err == nil {
+	if absState := evalOrAbs(stateRoot); absState != "" {
 		if effectiveZone == zone.Open {
-			// Open-zone processes may NEVER read secure ledgers, secure dossiers, secure hub, or case ledgers!
+			// Open-zone processes may NEVER read secure ledgers, secure dossiers, secure hub, case ledgers,
+			// coordinator-only active-runs, or secure agent output/steering/inquiry/token stores!
 			paths = append(paths,
 				filepath.Join(absState, "ledger", "secure"),
 				filepath.Join(absState, "dossiers", "secure"),
 				filepath.Join(absState, "hub", "secure"),
 				filepath.Join(absState, "cases"),
+				filepath.Join(absState, "active-runs"),
+				filepath.Join(absState, "case-outputs", "secure"),
+				filepath.Join(absState, "case-steering", "secure"),
+				filepath.Join(absState, "seat-inquiries", "secure"),
+				filepath.Join(absState, "evidence-tokens.json"),
+				filepath.Join(absState, "evidence-tokens.json.lock"),
+				filepath.Join(absState, "webhook-deliveries.json"),
+				filepath.Join(absState, "webhook-deliveries.json.lock"),
+				filepath.Join(absState, "web-session.token"),
 			)
 		} else {
-			// Even secure-zone child agents/runners should not directly read raw coordinator ledgers outside their Cell.
+			// Even secure-zone child agents/runners should not directly read raw coordinator ledgers or runtime stores outside their Cell.
 			paths = append(paths,
 				filepath.Join(absState, "ledger"),
 				filepath.Join(absState, "cases"),
+				filepath.Join(absState, "active-runs"),
+				filepath.Join(absState, "case-outputs"),
+				filepath.Join(absState, "case-steering"),
+				filepath.Join(absState, "seat-inquiries"),
+				filepath.Join(absState, "evidence-tokens.json"),
+				filepath.Join(absState, "evidence-tokens.json.lock"),
+				filepath.Join(absState, "webhook-deliveries.json"),
+				filepath.Join(absState, "webhook-deliveries.json.lock"),
+				filepath.Join(absState, "web-session.token"),
 			)
 		}
 	}

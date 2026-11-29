@@ -20,6 +20,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 var (
@@ -142,6 +143,108 @@ type SteerCaseResult struct {
 	ResultingState   caseflow.HillState `json:"resulting_state"`
 }
 
+// AddRuntimeNotifyHook registers an optional listener invoked when active run registrations, live output tails,
+// or completed turn excerpts change, passing the visibility zone of the affected run (`secure` or `open`).
+func (s *Service) AddRuntimeNotifyHook(fn func(zone.Zone)) {
+	if fn == nil {
+		return
+	}
+	s.runtimeNotifyMu.Lock()
+	s.runtimeNotifyHooks = append(s.runtimeNotifyHooks, fn)
+	s.runtimeNotifyMu.Unlock()
+}
+
+func (s *Service) notifyRuntimeChange(visZone zone.Zone) {
+	s.runtimeNotifyMu.Lock()
+	hooks := slices.Clone(s.runtimeNotifyHooks)
+	s.runtimeNotifyMu.Unlock()
+	for _, fn := range hooks {
+		fn(zone.Secure)
+		if visZone == zone.Open {
+			fn(zone.Open)
+		}
+	}
+}
+
+// RuntimeOutputFingerprint computes a zone-isolated digest of all visible active runs (and their live output tails)
+// plus visible completed `case-outputs` records so `/api/stream` can emit coalesced `stream.output` wakeups for both
+// in-process and cross-process CLI executions without leaking any secure activity timing to open subscribers.
+func (s *Service) RuntimeOutputFingerprint(ctx context.Context, readerZone zone.Zone) string {
+	var openCases map[string]bool
+	if readerZone == zone.Open {
+		openCases = s.openZoneCaseIDSet(ctx)
+	}
+	runs := s.ListActiveRunsWithOpenCases(readerZone, openCases)
+	var b strings.Builder
+	for _, r := range runs {
+		b.WriteString(r.RunID)
+		b.WriteByte('|')
+		b.WriteString(r.Mode)
+		b.WriteByte('|')
+		b.WriteString(r.RequestSummary)
+		b.WriteByte('|')
+		b.WriteString(r.LatestOutput)
+		b.WriteByte('\n')
+	}
+	if s.stateRoot == "" {
+		s.inquiryMu.Lock()
+		keys := make([]string, 0, len(s.memCaseOutputs))
+		for k := range s.memCaseOutputs {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			if readerZone == zone.Open {
+				caseID, ok := strings.CutPrefix(k, "open/")
+				if !ok || !openCases[caseID] {
+					continue
+				}
+			}
+			list := s.memCaseOutputs[k]
+			lastID := ""
+			if len(list) > 0 {
+				lastID = list[len(list)-1].OutputID
+			}
+			fmt.Fprintf(&b, "mem:%s:%d:%s\n", k, len(list), lastID)
+		}
+		s.inquiryMu.Unlock()
+	} else {
+		zonesToScan := []zone.Zone{zone.Open}
+		if readerZone == zone.Secure {
+			zonesToScan = append(zonesToScan, zone.Secure)
+		}
+		for _, z := range zonesToScan {
+			dir := filepath.Join(s.stateRoot, "case-outputs", string(z))
+			ents, err := os.ReadDir(dir)
+			if err != nil {
+				continue
+			}
+			for _, de := range ents {
+				if de.IsDir() || !strings.HasSuffix(de.Name(), ".jsonl") {
+					continue
+				}
+				if readerZone == zone.Open {
+					stem := strings.TrimSuffix(de.Name(), ".jsonl")
+					matchedOpen := false
+					for cid := range openCases {
+						if sanitizeSeatFilename(cid) == stem {
+							matchedOpen = true
+							break
+						}
+					}
+					if !matchedOpen {
+						continue
+					}
+				}
+				if fi, stErr := de.Info(); stErr == nil {
+					fmt.Fprintf(&b, "file:%s/%s:%d:%d\n", z, de.Name(), fi.Size(), fi.ModTime().UnixNano())
+				}
+			}
+		}
+	}
+	return sha256Hex([]byte(b.String()))
+}
+
 func (s *Service) activeRunPaths(runID string) (dir, runFile, cancelFile string) {
 	if s.stateRoot == "" || strings.TrimSpace(runID) == "" {
 		return "", "", ""
@@ -207,6 +310,7 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 	}
 	s.activeRunsMu.Unlock()
 	s.writePersistedActiveRun(runFile, info)
+	s.notifyRuntimeChange(info.Zone)
 
 	doneCh := make(chan struct{})
 	if cancelFile != "" {
@@ -264,6 +368,7 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 			if cancelFile != "" {
 				_ = os.Remove(cancelFile)
 			}
+			s.notifyRuntimeChange(info.Zone)
 		})
 	}
 	return runCtx, cleanup
@@ -379,6 +484,9 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 	s.activeRunsMu.Unlock()
 	if ok && runFile != "" {
 		s.writePersistedActiveRun(runFile, updatedInfo)
+	}
+	if ok {
+		s.notifyRuntimeChange(updatedInfo.Zone)
 	}
 }
 
@@ -539,6 +647,7 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 	prevState := c.State
 	nextState := c.State
 	var interruptedIDs []string
+	completedBeforeInterrupt := false
 
 	if action == "interrupt" || action == "interrupt_and_steer" {
 		type stopTarget struct {
@@ -649,14 +758,32 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 		}
 		slices.Sort(interruptedIDs)
 
-		// Reload latest Case state in case the interrupted run appended a decision right before halting,
-		// and NEVER overwrite an unresolved blocking decision (`blocked_on_decision`) with `coordinating`!
-		if latestCase, lErr := s.LoadCase(ctx, c.ID); lErr == nil && latestCase != nil {
+		// Reload latest Case state + sequence under CAS (`AppendCaseIfSeq`):
+		// - NEVER overwrite an unresolved blocking decision (`blocked_on_decision`) with `coordinating`!
+		// - NEVER reopen an already finalized Case (`verified` / `closed` / aborted) that finished while waiting for stop confirmation!
+		// - Only transition from allowed active non-terminal departure states!
+		for casAttempt := 0; casAttempt < 5; casAttempt++ {
+			latestCase, latestEvs, lErr := s.LoadCaseWithEvents(ctx, c.ID)
+			if lErr != nil {
+				return SteerCaseResult{}, lErr
+			}
 			c = latestCase
 			prevState = c.State
 			nextState = c.State
-		}
-		if !hasUnresolvedBlockingDecision(c) && c.State != caseflow.Coordinating {
+			var lastSeq int64
+			if len(latestEvs) > 0 {
+				lastSeq = latestEvs[len(latestEvs)-1].Seq
+			}
+
+			if isFinalizedCaseState(c) {
+				completedBeforeInterrupt = true
+				interruptedIDs = nil
+				break
+			}
+			if !canInterruptTransitionToCoordinating(c) {
+				break
+			}
+
 			nextState = caseflow.Coordinating
 			reason := "manager mid-flight steering interrupt"
 			if directive != "" {
@@ -667,21 +794,26 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 				To:     nextState,
 				Reason: reason,
 			})
-			if _, err := s.store.AppendCase(ctx, c.ID, ledger.Event{
+			appErr := s.appendCaseIfSeq(ctx, c.ID, lastSeq, ledger.Event{
 				Type:   ledger.HillMoved,
 				CaseID: c.ID,
 				Zone:   c.Zone,
 				Actor:  ledger.Actor{Kind: "manager", ID: "steer"},
 				Data:   mvBytes,
-			}); err != nil {
-				return SteerCaseResult{}, err
+			})
+			if appErr == nil {
+				break
 			}
+			if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 4 {
+				continue
+			}
+			return SteerCaseResult{}, appErr
 		}
 	}
 
 	steerID := newRandomInquiryID("steer_" + c.ID)
 	pinned := false
-	if req.PinToDossier && hasSeat && directive != "" && s.dossiers != nil {
+	if !completedBeforeInterrupt && req.PinToDossier && hasSeat && directive != "" && s.dossiers != nil {
 		for attempt := 0; attempt < 3; attempt++ {
 			dos, dErr := s.dossiers.LoadDossier(ctx, chosenSeat.SeatID, chosenSeat.Zone)
 			if dErr != nil {
@@ -712,9 +844,19 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 
 	var agentAck string
 	ackSource := "queued_directive"
-	if action == "interrupt" && directive == "" {
+	if completedBeforeInterrupt {
+		ackSource = "already_completed"
+		agentAck = fmt.Sprintf("중단 확인 대기 중 케이스 작업이 이미 완료되어 최종 상태(%s)를 유지했습니다.", nextState)
+	} else if action == "interrupt" && directive == "" {
 		ackSource = "interrupt_halt"
-		if len(interruptedIDs) > 0 {
+		if nextState == caseflow.BlockedOnDecision || hasUnresolvedBlockingDecision(c) {
+			if len(interruptedIDs) > 0 {
+				agentAck = fmt.Sprintf("실행 중이던 작업 %d건(%s)에 즉시 중단 신호를 전달하고 미해결 결정 대기 상태(%s)를 유지했습니다.",
+					len(interruptedIDs), strings.Join(interruptedIDs, ", "), nextState)
+			} else {
+				agentAck = fmt.Sprintf("미해결 결정 카드가 존재하여 승인 대기 상태(%s)를 유지했습니다.", nextState)
+			}
+		} else if len(interruptedIDs) > 0 {
 			agentAck = fmt.Sprintf("실행 중이던 작업 %d건(%s)에 즉시 중단 신호(SIGTERM)를 전달하고 케이스를 조율(coordinating) 상태로 전환했습니다.",
 				len(interruptedIDs), strings.Join(interruptedIDs, ", "))
 		} else {
@@ -916,8 +1058,6 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 	}
 
 	s.inquiryMu.Lock()
-	defer s.inquiryMu.Unlock()
-
 	memKey := string(entry.Zone) + "/" + entry.CaseID
 	if s.stateRoot == "" {
 		list := append(s.memCaseOutputs[memKey], entry)
@@ -925,25 +1065,128 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 			list = list[len(list)-maxRecentCaseOutputs*2:]
 		}
 		s.memCaseOutputs[memKey] = list
+		s.inquiryMu.Unlock()
+		s.notifyRuntimeChange(entry.Zone)
 		return nil
 	}
 	p := s.caseOutputFilePath(entry.Zone, entry.CaseID)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		s.inquiryMu.Unlock()
 		return err
 	}
 	line, err := json.Marshal(entry)
 	if err != nil {
+		s.inquiryMu.Unlock()
 		return err
 	}
 	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
+		s.inquiryMu.Unlock()
 		return err
 	}
-	defer f.Close()
-	if _, err := f.Write(append(line, '\n')); err != nil {
+	_, wErr := f.Write(append(line, '\n'))
+	syncErr := f.Sync()
+	_ = f.Close()
+	s.inquiryMu.Unlock()
+	if wErr != nil {
+		return wErr
+	}
+	if syncErr != nil {
+		return syncErr
+	}
+	s.notifyRuntimeChange(entry.Zone)
+	return nil
+}
+
+func (s *Service) recordVerifierTurnOutput(
+	caseZone zone.Zone,
+	caseID, taskID, seatID, delegateName string,
+	taskZone zone.Zone,
+	runID, reqSummary, reqPrompt string,
+	verOut port.RunOutput,
+	verErr error,
+	wasInterrupted bool,
+) {
+	liveTail := s.ActiveRunOutputSnapshot(runID)
+	status := "completed"
+	excerpt := strings.TrimSpace(verOut.Text)
+	if excerpt == "" && verOut.Verdict != nil {
+		excerpt = strings.TrimSpace(verOut.Verdict.Summary)
+	}
+	if excerpt == "" {
+		excerpt = strings.TrimSpace(liveTail)
+	}
+	if wasInterrupted || errors.Is(verErr, ErrManagerInterrupted) {
+		status = "interrupted"
+	} else if verErr != nil {
+		status = "failed"
+		if excerpt == "" {
+			excerpt = verErr.Error()
+		}
+	} else if verOut.Verdict != nil && !verOut.Verdict.Passed {
+		status = "failed"
+	}
+	_ = s.RecordCaseAgentOutput(caseZone, CaseAgentOutputEntry{
+		RunID:          runID,
+		CaseID:         caseID,
+		TaskID:         taskID,
+		SeatID:         seatID,
+		Delegate:       delegateName,
+		Zone:           taskZone,
+		Mode:           "verify",
+		Status:         status,
+		RequestSummary: reqSummary,
+		RequestPrompt:  reqPrompt,
+		Excerpt:        excerpt,
+		TokensUsed:     verOut.TokensUsed,
+		DurationMS:     verOut.DurationMS,
+	})
+}
+
+func isFinalizedCaseState(c *caseflow.Case) bool {
+	if c == nil {
+		return false
+	}
+	return c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified
+}
+
+func canInterruptTransitionToCoordinating(c *caseflow.Case) bool {
+	if c == nil || isFinalizedCaseState(c) || hasUnresolvedBlockingDecision(c) {
+		return false
+	}
+	switch c.State {
+	case caseflow.Triage,
+		caseflow.Investigating,
+		caseflow.AtRisk,
+		caseflow.PactDrafted,
+		caseflow.CrestReview,
+		caseflow.CellRunning,
+		caseflow.GateChecking,
+		caseflow.Integrating:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) appendCaseIfSeq(ctx context.Context, caseID string, expectedLastSeq int64, evs ...ledger.Event) error {
+	if casStore, ok := s.store.(port.ConditionalLedgerStore); ok {
+		_, err := casStore.AppendCaseIfSeq(ctx, caseID, expectedLastSeq, evs...)
 		return err
 	}
-	return f.Sync()
+	curEvs, err := s.store.ReadCase(ctx, caseID, 0)
+	if err != nil {
+		return err
+	}
+	var curSeq int64
+	if len(curEvs) > 0 {
+		curSeq = curEvs[len(curEvs)-1].Seq
+	}
+	if curSeq != expectedLastSeq {
+		return fmt.Errorf("%w: case %s got seq %d, expected %d", port.ErrLedgerSeqConflict, caseID, curSeq, expectedLastSeq)
+	}
+	_, err = s.store.AppendCase(ctx, caseID, evs...)
+	return err
 }
 
 // ListCaseAgentOutputs returns up to maxRecentCaseOutputs recent agent turn outputs for caseID

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"flag"
 	"fmt"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -33,6 +35,12 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:18180", "loopback listen address (127.0.0.1:<port> or [::1]:<port>)")
 	unixSock := flag.String("unix", "", "optional 0600 Unix domain socket path (replaces TCP listener when set)")
 	allowNonLoopback := flag.Bool("allow-non-loopback", false, "explicit opt-in to bind non-loopback interfaces")
+	allowHosts := flag.String("allow-hosts", "", "comma-separated additional allowed Host/Origin hostnames for HTTPS or reverse proxies (default $NERV_WEB_ALLOW_HOSTS)")
+	basePath := flag.String("base-path", "", "optional URL subpath prefix for multi-instance routing, e.g. /magi (default $NERV_WEB_BASE_PATH)")
+	var routeFlags multiFlag
+	flag.Var(&routeFlags, "route", "repeatable sibling subpath route (/other=http://127.0.0.1:18181, default $NERV_WEB_ROUTES comma-separated)")
+	tlsCert := flag.String("tls-cert", "", "optional PEM certificate chain path to serve native HTTPS with automatic renewal reload (TLS 1.2+, default $NERV_WEB_TLS_CERT)")
+	tlsKey := flag.String("tls-key", "", "optional PEM private key path to serve native HTTPS (default $NERV_WEB_TLS_KEY)")
 	staticRoot := flag.String("static", "", "optional compiled GWT console directory on disk (overrides embedded console when explicitly set)")
 	dataDir := flag.String("state", "", "state directory (default $NERV_DATA_DIR or .nerv/state)")
 	cfgFlag := flag.String("config", "", "path to nerv.toml (default $NERV_CONFIG or ./nerv.toml)")
@@ -47,6 +55,46 @@ func main() {
 	}
 
 	resolvedStatic := strings.TrimSpace(*staticRoot)
+	certPath := strings.TrimSpace(*tlsCert)
+	if certPath == "" {
+		certPath = strings.TrimSpace(os.Getenv("NERV_WEB_TLS_CERT"))
+	}
+	keyPath := strings.TrimSpace(*tlsKey)
+	if keyPath == "" {
+		keyPath = strings.TrimSpace(os.Getenv("NERV_WEB_TLS_KEY"))
+	}
+	if (certPath == "") != (keyPath == "") {
+		fmt.Fprintln(os.Stderr, "nerv-web: -tls-cert and -tls-key must be provided together")
+		os.Exit(1)
+	}
+	if *unixSock != "" && certPath != "" {
+		fmt.Fprintln(os.Stderr, "nerv-web: cannot combine -unix with -tls-cert/-tls-key")
+		os.Exit(1)
+	}
+	rawHosts := strings.TrimSpace(*allowHosts)
+	if rawHosts == "" {
+		rawHosts = strings.TrimSpace(os.Getenv("NERV_WEB_ALLOW_HOSTS"))
+	}
+	var extraAllowedHosts []string
+	for _, item := range strings.Split(rawHosts, ",") {
+		if h := strings.TrimSpace(item); h != "" {
+			extraAllowedHosts = append(extraAllowedHosts, h)
+		}
+	}
+	resolvedBasePath := strings.TrimSpace(*basePath)
+	if resolvedBasePath == "" {
+		resolvedBasePath = strings.TrimSpace(os.Getenv("NERV_WEB_BASE_PATH"))
+	}
+	normBasePath, bpErr := web.NormalizeBasePath(resolvedBasePath)
+	if bpErr != nil {
+		fmt.Fprintf(os.Stderr, "nerv-web: %v\n", bpErr)
+		os.Exit(1)
+	}
+	proxyRoutes, rtErr := parseRouteEntries(routeFlags, os.Getenv("NERV_WEB_ROUTES"))
+	if rtErr != nil {
+		fmt.Fprintf(os.Stderr, "nerv-web: %v\n", rtErr)
+		os.Exit(1)
+	}
 
 	if *unixSock == "" && !*allowNonLoopback && !web.IsLoopbackListenAddr(*addr) {
 		fmt.Fprintf(os.Stderr, "nerv-web: refusing non-loopback bind address %q without -allow-non-loopback\n", *addr)
@@ -147,6 +195,9 @@ func main() {
 	srv, err := web.NewServer(svc, st, web.Config{
 		SessionToken:            os.Getenv("NERV_WEB_TOKEN"),
 		OpenToken:               os.Getenv("NERV_WEB_OPEN_TOKEN"),
+		AllowedHosts:            extraAllowedHosts,
+		BasePath:                normBasePath,
+		ProxyRoutes:             proxyRoutes,
 		StaticRoot:              resolvedStatic,
 		StaticFS:                embeddedConsoleFS(),
 		ConfigPath:              cfgPath,
@@ -167,6 +218,17 @@ func main() {
 		Addr:              *addr,
 		Handler:           srv,
 		ReadHeaderTimeout: 5 * time.Second,
+	}
+	if certPath != "" {
+		certLoader, tlErr := newReloadingCertLoader(certPath, keyPath)
+		if tlErr != nil {
+			fmt.Fprintf(os.Stderr, "nerv-web: load TLS keypair: %v\n", tlErr)
+			os.Exit(1)
+		}
+		httpSrv.TLSConfig = &tls.Config{
+			MinVersion:     tls.VersionTLS12,
+			GetCertificate: certLoader.GetCertificate,
+		}
 	}
 	go func() {
 		<-schedCtx.Done()
@@ -201,11 +263,99 @@ func main() {
 		os.Exit(1)
 	}
 	defer listener.Close()
-	fmt.Fprintf(os.Stdout, "nerv-web listening on http://%s (credentials: %s, open: %s [0600])\n", *addr, tokFile, openTokFile)
+	mountSuffix := ""
+	if normBasePath != "" {
+		mountSuffix = normBasePath + "/"
+	}
+	if certPath != "" {
+		fmt.Fprintf(os.Stdout, "nerv-web listening on https://%s%s [TLS 1.2+ auto-reload] (credentials: %s, open: %s [0600])\n", *addr, mountSuffix, tokFile, openTokFile)
+		if err := httpSrv.ServeTLS(listener, "", ""); err != nil && err != http.ErrServerClosed {
+			fmt.Fprintf(os.Stderr, "nerv-web: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	fmt.Fprintf(os.Stdout, "nerv-web listening on http://%s%s (credentials: %s, open: %s [0600])\n", *addr, mountSuffix, tokFile, openTokFile)
 	if err := httpSrv.Serve(listener); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "nerv-web: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+type multiFlag []string
+
+func (m *multiFlag) String() string { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error {
+	*m = append(*m, v)
+	return nil
+}
+
+func parseRouteEntries(flagVals []string, envVal string) (map[string]string, error) {
+	var raw []string
+	raw = append(raw, flagVals...)
+	for _, part := range strings.Split(strings.TrimSpace(envVal), ",") {
+		if strings.TrimSpace(part) != "" {
+			raw = append(raw, strings.TrimSpace(part))
+		}
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(raw))
+	for _, entry := range raw {
+		pfx, target, ok := strings.Cut(entry, "=")
+		if !ok || strings.TrimSpace(pfx) == "" || strings.TrimSpace(target) == "" {
+			return nil, fmt.Errorf("invalid -route %q (want /subpath=http://127.0.0.1:PORT)", entry)
+		}
+		out[strings.TrimSpace(pfx)] = strings.TrimSpace(target)
+	}
+	return out, nil
+}
+
+type reloadingCertLoader struct {
+	certPath string
+	keyPath  string
+	mu       sync.Mutex
+	cert     *tls.Certificate
+	certMod  time.Time
+	keyMod   time.Time
+}
+
+func newReloadingCertLoader(certPath, keyPath string) (*reloadingCertLoader, error) {
+	l := &reloadingCertLoader{certPath: certPath, keyPath: keyPath}
+	if _, err := l.loadIfNeeded(); err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+func (l *reloadingCertLoader) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return l.loadIfNeeded()
+}
+
+func (l *reloadingCertLoader) loadIfNeeded() (*tls.Certificate, error) {
+	cInfo, cErr := os.Stat(l.certPath)
+	kInfo, kErr := os.Stat(l.keyPath)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if cErr == nil && kErr == nil && l.cert != nil && cInfo.ModTime().Equal(l.certMod) && kInfo.ModTime().Equal(l.keyMod) {
+		return l.cert, nil
+	}
+	pair, err := tls.LoadX509KeyPair(l.certPath, l.keyPath)
+	if err != nil {
+		if l.cert != nil {
+			return l.cert, nil
+		}
+		return nil, err
+	}
+	l.cert = &pair
+	if cErr == nil {
+		l.certMod = cInfo.ModTime()
+	}
+	if kErr == nil {
+		l.keyMod = kInfo.ModTime()
+	}
+	return l.cert, nil
 }
 
 func listenWithCredentials(addr, statePath string, srv *web.Server) (net.Listener, error) {

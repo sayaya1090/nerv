@@ -14,10 +14,12 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -44,16 +46,41 @@ const sessionCookieName = "__nerv_session"
 
 // Config parameterizes the Go BFF + WebSocket server (`cmd/nerv-web`, docs/WEB_UI.md §5).
 type Config struct {
-	SessionToken            string   // manager token granting both secure & open zone access
-	OpenToken               string   // optional restricted viewer token confined strictly to open zone
-	AllowedHosts            []string // optional extra Host headers beyond 127.0.0.1 / localhost / [::1]
-	StaticRoot              string   // optional compiled GWT assets directory on disk
-	StaticFS                fs.FS    // optional embedded GWT console filesystem when StaticRoot is empty
-	ConfigPath              string   // optional path to nerv.toml for /api/settings & /api/doctor
-	AllowLoopbackConnectors bool     // test-only loopback connector override
+	SessionToken            string            // manager token granting both secure & open zone access
+	OpenToken               string            // optional restricted viewer token confined strictly to open zone
+	AllowedHosts            []string          // optional extra Host headers beyond 127.0.0.1 / localhost / [::1]
+	BasePath                string            // optional URL subpath prefix (e.g. "/magi") for multi-instance path routing
+	ProxyRoutes             map[string]string // optional sibling subpath -> loopback upstream URL map (e.g. "/other" -> "http://127.0.0.1:18181")
+	StaticRoot              string            // optional compiled GWT assets directory on disk
+	StaticFS                fs.FS             // optional embedded GWT console filesystem when StaticRoot is empty
+	ConfigPath              string            // optional path to nerv.toml for /api/settings & /api/doctor
+	AllowLoopbackConnectors bool              // test-only loopback connector override
 	SSEPollPeriod           time.Duration
 	MaxSSEClients           int
 	StreamTicketTTL         time.Duration // lifetime of one-time /api/stream tickets (default 30s)
+}
+
+var validBasePathPattern = regexp.MustCompile(`^/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
+
+type subpathProxyRoute struct {
+	prefix string
+	proxy  *httputil.ReverseProxy
+}
+
+// NormalizeBasePath validates and normalizes an optional URL subpath prefix (e.g. "/magi").
+func NormalizeBasePath(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "/" {
+		return "", nil
+	}
+	clean := strings.TrimRight(trimmed, "/")
+	if !validBasePathPattern.MatchString(clean) {
+		return "", fmt.Errorf("invalid base path %q (must look like /magi or /team/nerv)", raw)
+	}
+	if clean == "/api" || strings.HasPrefix(clean, "/api/") {
+		return "", fmt.Errorf("base path %q cannot use reserved /api prefix", raw)
+	}
+	return clean, nil
 }
 
 // MenuEntry represents a server-driven navigation rail destination (`GET /api/menus`).
@@ -76,19 +103,22 @@ const (
 // enforcing Host-header DNS-rebinding checks, mandatory token auth across ALL `/api/*` routes,
 // zone-bound token privileges, mandatory snapshot tokens, and symlink-safe static serving.
 type Server struct {
-	svc           *app.Service
-	store         port.LedgerStore
-	secureToken   string
-	openToken     string
-	allowedHosts  map[string]bool
-	staticRoot    string
-	staticFS      fs.FS
-	configPath    string
-	allowLoopback bool
-	settingsMu    sync.Mutex
-	pollPeriod    time.Duration
-	maxSSEClients int32
-	activeSSE     atomic.Int32
+	svc                  *app.Service
+	store                port.LedgerStore
+	secureToken          string
+	openToken            string
+	allowedHosts         map[string]bool
+	explicitAllowedHosts map[string]bool
+	basePath             string
+	proxyRoutes          []subpathProxyRoute
+	staticRoot           string
+	staticFS             fs.FS
+	configPath           string
+	allowLoopback        bool
+	settingsMu           sync.Mutex
+	pollPeriod           time.Duration
+	maxSSEClients        int32
+	activeSSE            atomic.Int32
 
 	resolveMu   sync.Mutex
 	caseExecMu  sync.Mutex
@@ -127,16 +157,51 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		"localhost": true,
 		"::1":       true,
 	}
+	explicitHosts := make(map[string]bool)
 	for _, h := range cfg.AllowedHosts {
 		clean := normalizeHostOnly(h)
 		if clean != "" {
 			hosts[clean] = true
+			explicitHosts[clean] = true
 		}
 	}
 
+	basePath, err := NormalizeBasePath(cfg.BasePath)
+	if err != nil {
+		return nil, err
+	}
+	var proxyRoutes []subpathProxyRoute
+	for rawPrefix, rawTarget := range cfg.ProxyRoutes {
+		pfx, pErr := NormalizeBasePath(rawPrefix)
+		if pErr != nil || pfx == "" {
+			return nil, fmt.Errorf("invalid proxy route prefix %q: %v", rawPrefix, pErr)
+		}
+		if pfx == basePath {
+			return nil, fmt.Errorf("proxy route prefix %q collides with server base path %q", pfx, basePath)
+		}
+		u, uErr := url.Parse(strings.TrimSpace(rawTarget))
+		if uErr != nil || (u.Scheme != "http" && u.Scheme != "https") || !IsLoopbackListenAddr(u.Host) {
+			return nil, fmt.Errorf("proxy route %q target %q must be an http(s) loopback address (e.g. http://127.0.0.1:18181)", pfx, rawTarget)
+		}
+		targetURL := &url.URL{Scheme: u.Scheme, Host: u.Host}
+		rp := &httputil.ReverseProxy{
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.SetURL(targetURL)
+				pr.Out.Host = pr.In.Host
+			},
+		}
+		proxyRoutes = append(proxyRoutes, subpathProxyRoute{prefix: pfx, proxy: rp})
+	}
+	slices.SortFunc(proxyRoutes, func(a, b subpathProxyRoute) int {
+		if len(a.prefix) != len(b.prefix) {
+			return len(b.prefix) - len(a.prefix)
+		}
+		return strings.Compare(a.prefix, b.prefix)
+	})
+
 	poll := cfg.SSEPollPeriod
 	if poll <= 0 {
-		poll = 1 * time.Second
+		poll = 500 * time.Millisecond
 	}
 	maxSSE := cfg.MaxSSEClients
 	if maxSSE <= 0 {
@@ -144,21 +209,29 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 	}
 
 	s := &Server{
-		svc:           svc,
-		store:         store,
-		secureToken:   secTok,
-		openToken:     opTok,
-		allowedHosts:  hosts,
-		staticRoot:    strings.TrimSpace(cfg.StaticRoot),
-		staticFS:      cfg.StaticFS,
-		configPath:    strings.TrimSpace(cfg.ConfigPath),
-		allowLoopback: cfg.AllowLoopbackConnectors,
-		pollPeriod:    poll,
-		maxSSEClients: int32(maxSSE),
-		caseRunning:   make(map[string]bool),
-		subscribers:   make(map[chan struct{}]zone.Zone),
-		stream:        newStreamHub(cfg.StreamTicketTTL),
-		mux:           http.NewServeMux(),
+		svc:                  svc,
+		store:                store,
+		secureToken:          secTok,
+		openToken:            opTok,
+		allowedHosts:         hosts,
+		explicitAllowedHosts: explicitHosts,
+		basePath:             basePath,
+		proxyRoutes:          proxyRoutes,
+		staticRoot:           strings.TrimSpace(cfg.StaticRoot),
+		staticFS:             cfg.StaticFS,
+		configPath:           strings.TrimSpace(cfg.ConfigPath),
+		allowLoopback:        cfg.AllowLoopbackConnectors,
+		pollPeriod:           poll,
+		maxSSEClients:        int32(maxSSE),
+		caseRunning:          make(map[string]bool),
+		subscribers:          make(map[chan struct{}]zone.Zone),
+		stream:               newStreamHub(cfg.StreamTicketTTL),
+		mux:                  http.NewServeMux(),
+	}
+	if svc != nil {
+		svc.AddRuntimeNotifyHook(func(visZone zone.Zone) {
+			s.NotifyZone(visZone)
+		})
 	}
 	s.registerRoutes()
 	return s, nil
@@ -188,13 +261,56 @@ func IsLoopbackListenAddr(addr string) bool {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
-
 	// 1. DNS Rebinding Defense: enforce strict Host header allowlist on EVERY request!
 	if !s.isAllowedHost(r.Host) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		writeJSONError(w, http.StatusForbidden, "forbidden Host header (DNS rebinding guard)")
 		return
+	}
+
+	// 1b. Sibling subpath routing (`-route /other=http://127.0.0.1:18181`) for multi-instance HTTPS gateways.
+	for _, rt := range s.proxyRoutes {
+		if r.URL.Path == rt.prefix {
+			http.Redirect(w, r, rt.prefix+"/", http.StatusMovedPermanently)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, rt.prefix+"/") {
+			if r.TLS != nil {
+				w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+			}
+			rt.proxy.ServeHTTP(w, r)
+			return
+		}
+	}
+
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+	if r.TLS != nil {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+	}
+
+	// 1c. Local subpath mount (`-base-path /magi`).
+	if s.basePath != "" {
+		if r.URL.Path == s.basePath {
+			http.Redirect(w, r, s.basePath+"/", http.StatusMovedPermanently)
+			return
+		}
+		if r.URL.Path == "/" && r.Method == http.MethodGet {
+			http.Redirect(w, r, s.basePath+"/", http.StatusFound)
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, s.basePath+"/") {
+			http.NotFound(w, r)
+			return
+		}
+		r2 := r.Clone(r.Context())
+		uCopy := *r.URL
+		uCopy.Path = strings.TrimPrefix(r.URL.Path, s.basePath)
+		if r.URL.RawPath != "" && strings.HasPrefix(r.URL.RawPath, s.basePath+"/") {
+			uCopy.RawPath = strings.TrimPrefix(r.URL.RawPath, s.basePath)
+		}
+		r2.URL = &uCopy
+		r = r2
 	}
 
 	// 2. Authenticate ALL `/api/*` requests (including GET and SSE!), never serving unauthenticated data!
@@ -3516,6 +3632,23 @@ func (s *Server) broadcastSSE(z zone.Zone) {
 	}
 }
 
+func (s *Server) rewriteIndexHTML(raw []byte) []byte {
+	if s.basePath == "" {
+		return raw
+	}
+	html := string(raw)
+	html = strings.Replace(html, "<html ", `<html data-nerv-base="`+s.basePath+`" `, 1)
+	html = strings.ReplaceAll(html, `href="/`, `href="`+s.basePath+`/`)
+	html = strings.ReplaceAll(html, `src="/`, `src="`+s.basePath+`/`)
+	return []byte(html)
+}
+
+func (s *Server) serveIndexBytes(w http.ResponseWriter, raw []byte) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(s.rewriteIndexHTML(raw))
+}
+
 func (s *Server) handleAssetsOrCleanURL(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		writeJSONError(w, http.StatusNotFound, "unknown API endpoint")
@@ -3530,6 +3663,12 @@ func (s *Server) handleAssetsOrCleanURL(w http.ResponseWriter, r *http.Request) 
 		}
 		if !strings.Contains(cleanRel, "..") {
 			if realFile, ok := resolveSafeStaticFile(s.staticRoot, cleanRel); ok {
+				if cleanRel == "index.html" && s.basePath != "" {
+					if raw, err := os.ReadFile(realFile); err == nil {
+						s.serveIndexBytes(w, raw)
+						return
+					}
+				}
 				http.ServeFile(w, r, realFile)
 				return
 			}
@@ -3539,8 +3678,16 @@ func (s *Server) handleAssetsOrCleanURL(w http.ResponseWriter, r *http.Request) 
 		if cleanSlash == "" || cleanSlash == "." {
 			cleanSlash = "index.html"
 		}
-		if fs.ValidPath(cleanSlash) && serveEmbeddedStaticFile(w, r, s.staticFS, cleanSlash) {
-			return
+		if fs.ValidPath(cleanSlash) {
+			if cleanSlash == "index.html" && s.basePath != "" {
+				if raw, err := fs.ReadFile(s.staticFS, "index.html"); err == nil {
+					s.serveIndexBytes(w, raw)
+					return
+				}
+			}
+			if serveEmbeddedStaticFile(w, r, s.staticFS, cleanSlash) {
+				return
+			}
 		}
 	}
 
@@ -3557,15 +3704,27 @@ func (s *Server) handleAssetsOrCleanURL(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if s.staticRoot != "" {
 		if realIdx, ok := resolveSafeStaticFile(s.staticRoot, "index.html"); ok {
+			if s.basePath != "" {
+				if raw, err := os.ReadFile(realIdx); err == nil {
+					s.serveIndexBytes(w, raw)
+					return
+				}
+			}
 			http.ServeFile(w, r, realIdx)
 			return
 		}
 	} else if s.staticFS != nil {
+		if s.basePath != "" {
+			if raw, err := fs.ReadFile(s.staticFS, "index.html"); err == nil {
+				s.serveIndexBytes(w, raw)
+				return
+			}
+		}
 		if serveEmbeddedStaticFile(w, r, s.staticFS, "index.html") {
 			return
 		}
 	}
-	_, _ = w.Write([]byte(defaultShellHTML))
+	s.serveIndexBytes(w, []byte(defaultShellHTML))
 }
 
 func serveEmbeddedStaticFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, relPath string) bool {
@@ -3710,6 +3869,22 @@ func normalizeHostOnly(raw string) string {
 	return strings.ToLower(strings.Trim(trimmed, "[]"))
 }
 
+func (s *Server) matchesOriginHost(r *http.Request, u *url.URL) bool {
+	if u == nil || u.Host == "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	// Support loopback HTTPS terminators (e.g. Tailscale Serve) that rewrite r.Host to 127.0.0.1:<port>
+	// while forwarding the browser's `Origin: https://<allowed-host>` header, strictly when the operator
+	// explicitly allowlisted `<allowed-host>` via Config.AllowedHosts (`-allow-hosts`).
+	if u.Scheme == "https" && s.explicitAllowedHosts[normalizeHostOnly(u.Host)] {
+		return true
+	}
+	return false
+}
+
 func (s *Server) checkOrigin(r *http.Request) bool {
 	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "none" {
 		return false
@@ -3725,7 +3900,7 @@ func (s *Server) checkOrigin(r *http.Request) bool {
 	if err != nil || u.Host == "" {
 		return false
 	}
-	return strings.EqualFold(u.Host, r.Host)
+	return s.matchesOriginHost(r, u)
 }
 
 func isMutatingMethod(m string) bool {

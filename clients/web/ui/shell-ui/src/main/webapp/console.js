@@ -3,6 +3,16 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
+  const BASE = (window.__nervBase || document.documentElement.dataset.nervBase || "").replace(/\/+$/, "");
+  window.__nervBase = BASE;
+  function appPath() {
+    if (typeof window.__nervPath === "function") return window.__nervPath();
+    let p = location.pathname;
+    if (BASE && (p === BASE || p.startsWith(BASE + "/"))) p = p.slice(BASE.length);
+    if (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1);
+    if (p === "" || p === "/index.html" || p === "/404.html") p = "/";
+    return p;
+  }
   const endpoints = {
     inbox:"inbox", cases:"cases", seats:"seats", releases:"releases",
     agents:"agents", hub:"hub", cost:"telemetry/usage", settings:"settings"
@@ -141,7 +151,7 @@
   async function loadLabels(next) {
     let pack = {};
     try {
-      const res = await fetch((window.__nervBase || "") + "/i18n/language." + next + ".json", {credentials:"omit", cache:"no-store"});
+      const res = await fetch(BASE + "/i18n/language." + next + ".json", {credentials:"omit", cache:"no-store"});
       if (res.ok) pack = await res.json();
     } catch { /* fall back to built-in Korean */ }
     labels = pack && typeof pack === "object" ? pack : {};
@@ -179,13 +189,13 @@
   if (rx) {
     window.__nerv_events = liveEvents;
     window.__nerv_stream_status = streamStatus;
-    window.__nerv_slice_cases = sliceOf(/^(case|hill|cell|gate|evidence)\./, e => e.case_id || e.stream);
+    window.__nerv_slice_cases = sliceOf(/^(case|hill|cell|gate|evidence)\.|^stream\.output$/, e => e.case_id || e.stream || e.type);
     window.__nerv_slice_inbox = sliceOf(/^decision\./, e => (e.data && e.data.decision_id) || e.stream + ":" + e.seq);
-    window.__nerv_slice_agents = sliceOf(/^(delegate|seat)\./, e => (e.data && (e.data.seat_id || e.data.delegate)) || e.stream + ":" + e.seq);
+    window.__nerv_slice_agents = sliceOf(/^(delegate|seat)\.|^stream\.output$/, e => (e.data && (e.data.seat_id || e.data.delegate)) || e.stream + ":" + e.seq);
   }
   const relevantTo = {
-    inbox: /^(decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue)\./,
-    agents: /^(delegate|seat|cell|gate|hill|case)\./, seats: /^(seat|dossier|reflection|dream)\./,
+    inbox: /^(decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue)\.|^stream\.output$/,
+    agents: /^(delegate|seat|cell|gate|hill|case)\.|^stream\.output$/, seats: /^(seat|dossier|reflection|dream)\./,
     hub: /^artifact\./, releases: /^(release|issue|feedback)\./,
     cost: /^(cell|gate|decision|case|release)\./, settings: /^(connector|seat)\./
   };
@@ -196,7 +206,8 @@
   }
 
   async function request(path, options = {}) {
-    const res = await fetch(path, {...options, credentials:"omit", cache:"no-store",
+    const reqUrl = path.startsWith("/") ? BASE + path : path;
+    const res = await fetch(reqUrl, {...options, credentials:"omit", cache:"no-store",
       headers:{"X-Nerv-Token":token, ...options.headers}});
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
@@ -306,10 +317,10 @@
     else showNotice(err.message, true, false);
   }
   function menuPath() {
-    const path = location.pathname;
+    const path = appPath();
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
     return menus.find(m => m.path === path ||
-      (m.id === "cases" && location.pathname.startsWith("/cases/")));
+      (m.id === "cases" && path.startsWith("/cases/")));
   }
   function makeRailIconSlot(slotName, viewBox, pathD) {
     const wrap = document.createElement("span");
@@ -359,7 +370,7 @@
       const subTitle = t("menu." + menu.id + ".sub", fullTitle);
       const a = document.createElement("md-navigation-rail-item");
       a.className = "dest";
-      a.href = menu.path; a.setAttribute("href", a.href);
+      a.href = BASE + menu.path; a.setAttribute("href", a.href);
       a.label = shortTitle; a.setAttribute("label", shortTitle);
       a.fullWidthIndicator = true;
       a.title = fullTitle;
@@ -431,7 +442,7 @@
   }
   function go(path) {
     if (!zone) return;
-    history.pushState(null,"",path);
+    history.pushState(null,"",BASE + path);
     render();
   }
   function register(id, fn) {
@@ -445,7 +456,7 @@
     const promise = new Promise((yes,no) => { resolve=yes; reject=no; });
     loading.set(id,{promise,resolve});
     const script = document.createElement("script");
-    script.src = "/" + id + "/" + id + ".nocache.js";
+    script.src = BASE + "/" + id + "/" + id + ".nocache.js";
     script.onerror = () => { loading.delete(id); script.remove(); reject(new Error(t("shell.error.module","화면 모듈을 불러오지 못했습니다."))); };
     document.head.append(script);
     return promise;
@@ -523,7 +534,8 @@
       const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone),screen(menu.id)]);
       if (page !== version) return;
       hideProgress();
-      const detail = menu.id === "cases" ? decodeURIComponent(location.pathname.slice(7)) : "";
+      const curAppPath = appPath();
+      const detail = menu.id === "cases" && curAppPath.startsWith("/cases/") ? decodeURIComponent(curAppPath.slice(7)) : "";
       const nextIdx = menus.findIndex(m => m.id === menu.id);
       const motion = computeMotion(menu.id, nextIdx, detail, silent);
       const focusCase = motion === "depth-down" ? detail : (motion === "depth-up" ? lastDetail : "");
@@ -606,7 +618,7 @@
         request("/api/stream/ticket?zone="+streamZone,{method:"POST"}).then(t => {
           if (!alive()) return done();
           const proto = location.protocol==="https:" ? "wss:" : "ws:";
-          ws = new WebSocket(proto+"//"+location.host+"/api/stream?ticket="+encodeURIComponent(t.ticket));
+          ws = new WebSocket(proto+"//"+location.host+BASE+"/api/stream?ticket="+encodeURIComponent(t.ticket));
           let ready=false, sentCursors=false;
           ws.onopen = () => {
             let hello = JSON.stringify({op:"resume", after:cursors});
@@ -664,8 +676,9 @@
       if (current!==epoch) return;
       if (!selected) manager = Boolean(data.can_manage ?? (data.zone==="secure"));
       applyMenu(data); $("refresh").disabled=false;
-      if (location.pathname==="/" || (selected && !menuPath()) || (!manager && location.pathname==="/inbox"))
-        history.replaceState(null,"",menus[0]?.path || "/");
+      const entryPath = appPath();
+      if (entryPath==="/" || (selected && !menuPath()) || (!manager && entryPath==="/inbox"))
+        history.replaceState(null,"",BASE + (menus[0]?.path || "/"));
       $("login").hidden=true; $("workspace").hidden=false;
       streamState(false); render(); startStream(current, data.zone);
     } catch (err) {
@@ -995,11 +1008,16 @@
         if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
         await refresh({silent: true});
         if (current === epoch) {
-          const msg = act === "interrupt"
-            ? t("shell.done.case_interrupted", "진행 작업을 즉시 중단하고 조율 대기 상태로 전환했습니다 ({id}).", {id: cid})
-            : (act === "interrupt_and_steer"
-              ? t("shell.done.case_interrupt_steered", "진행 작업을 중단하고 새 스티어링 지시를 적용했습니다 ({id}).", {id: cid})
-              : t("shell.done.case_steered", "실시간 방향 교정 지시를 에이전트에 전달했습니다 ({id}).", {id: cid}));
+          let msg;
+          if (res && res.entry && (res.entry.ack_source === "already_completed" || res.resulting_state === "blocked_on_decision") && res.entry.agent_ack) {
+            msg = res.entry.agent_ack;
+          } else {
+            msg = act === "interrupt"
+              ? t("shell.done.case_interrupted", "진행 작업을 즉시 중단하고 조율 대기 상태로 전환했습니다 ({id}).", {id: cid})
+              : (act === "interrupt_and_steer"
+                ? t("shell.done.case_interrupt_steered", "진행 작업을 중단하고 새 스티어링 지시를 적용했습니다 ({id}).", {id: cid})
+                : t("shell.done.case_steered", "실시간 방향 교정 지시를 에이전트에 전달했습니다 ({id}).", {id: cid}));
+          }
           showNotice(msg, false, true);
         }
       }

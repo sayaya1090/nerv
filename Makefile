@@ -26,12 +26,14 @@ install: build-embedded
 	mkdir -p "$(BINDIR)"
 	install -m 0755 $(BINARY) "$(BINDIR)/$(BINARY).tmp"
 	install -m 0755 $(WEB_BINARY) "$(BINDIR)/$(WEB_BINARY).tmp"
+	install -m 0755 scripts/nerv-https-renew.sh "$(BINDIR)/nerv-https-renew.tmp"
 	@if [ "$$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1; then \
 		codesign --force -s - "$(BINDIR)/$(BINARY).tmp" >/dev/null 2>&1 || true; \
 		codesign --force -s - "$(BINDIR)/$(WEB_BINARY).tmp" >/dev/null 2>&1 || true; \
 	fi
 	mv -f "$(BINDIR)/$(BINARY).tmp" "$(BINDIR)/$(BINARY)"
 	mv -f "$(BINDIR)/$(WEB_BINARY).tmp" "$(BINDIR)/$(WEB_BINARY)"
+	mv -f "$(BINDIR)/nerv-https-renew.tmp" "$(BINDIR)/nerv-https-renew"
 	rm -f $(BINARY) $(WEB_BINARY)
 
 test:

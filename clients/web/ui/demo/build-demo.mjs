@@ -36,11 +36,7 @@ function patch(file, rules) {
 }
 
 patch(join(out, "console.js"), [
-  ["location.pathname", "window.__nervPath()", 5],
-  ['history.pushState(null,"",path)', 'history.pushState(null,"",window.__nervBase+path)', 1],
-  ['history.replaceState(null,"",menus[0]?.path || "/")', 'history.replaceState(null,"",window.__nervBase+(menus[0]?.path || "/"))', 1],
-  ['script.src = "/" + id + "/" + id + ".nocache.js"', `script.src = window.__nervBase + "/" + id + "/" + id + ".nocache.js?v=${ver}"`, 1],
-  ["a.href = menu.path", "a.href = window.__nervBase + menu.path", 1],
+  ['script.src = BASE + "/" + id + "/" + id + ".nocache.js"', `script.src = BASE + "/" + id + "/" + id + ".nocache.js?v=${ver}"`, 1],
 ]);
 
 const mockTag = `<script src="${base}/demo-mock.js?v=${ver}" data-base="${base}"></script>`;

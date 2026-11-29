@@ -400,7 +400,68 @@ async function run() {
     ts=await themeState();
     assert.deepEqual([ts.attr,ts.surface],['dark','#07090b'],'saved theme must survive reload over OS light');
     assert.deepEqual(await themed.locator('#theme-login').evaluate(el=>[el.ariaLabel,el.title]),['라이트 테마로 전환','라이트 테마로 전환']);
-    console.log('PASS - dark/light theme toggle + persistence + AA contrast, i18n ko/en + language switch on /settings, Doctor + nerv.toml hot-reload, Cost screen, sayaya-ui controls, decision, realtime websocket, seven menus, deep link, zone isolation, mobile, logout');
+
+    // Round-11 E2E: (1) stream.output WebSocket frame refreshes open /agents view without reload,
+    // and (2) multiple concurrent active_runs on one delegate render per-run blocks + per-run interrupt targets!
+    let liveWs = null, agentsPolls = 0, steeredCaseId = '';
+    const multiAgents = await login(tokens.secure_token, '/agents', async page => {
+      await page.route('**/api/agents?zone=secure', async route => {
+        agentsPolls++;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            zone: 'secure',
+            agents: [{
+              delegate: 'codex', model_family: 'openai-gpt', model: 'gpt-5',
+              endpoint: 'local-ollama', zone: 'secure', state: 'healthy', active_case_id: 'CASE-MULTI-B'
+            }],
+            active_runs: [
+              {
+                run_id: 'CASE-MULTI-A-t1-try1', case_id: 'CASE-MULTI-A', task_id: 't1', seat_id: 'sec-dev',
+                delegate: 'codex', zone: 'secure', mode: 'execute',
+                request_summary: '요청 A 요약', latest_output: '출력 A 실시간 #' + agentsPolls
+              },
+              {
+                run_id: 'CASE-MULTI-B-t2-try1', case_id: 'CASE-MULTI-B', task_id: 't2', seat_id: 'sec-dev',
+                delegate: 'codex', zone: 'secure', mode: 'execute',
+                request_summary: '요청 B 요약', latest_output: '출력 B 실시간 #' + agentsPolls
+              }
+            ],
+            recent_outputs: {},
+            squad_matrix: {teams: [], squads: []},
+            scheduler: {enabled: false, jobs: []}
+          })
+        });
+      });
+      await page.route('**/api/cases/*/steer', async route => {
+        const m = route.request().url().match(/\/api\/cases\/([^/]+)\/steer/);
+        steeredCaseId = m ? decodeURIComponent(m[1]) : '';
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({resulting_state: 'coordinating', interrupted_count: 1, entry: {case_id: steeredCaseId, action: 'interrupt'}})
+        });
+      });
+      await page.routeWebSocket(/\/api\/stream/, ws => {
+        const srv = ws.connectToServer();
+        liveWs = ws;
+        ws.onMessage(m => srv.send(m));
+        srv.onMessage(m => ws.send(m));
+      });
+    });
+    await multiAgents.locator('[data-agent-delegate="codex"] .agent-recent-output[data-case-id="CASE-MULTI-A"]').waitFor();
+    await multiAgents.locator('[data-agent-delegate="codex"] .agent-recent-output[data-case-id="CASE-MULTI-B"]').waitFor();
+    await multiAgents.locator('[data-agent-delegate="codex"] .agent-recent-output[data-case-id="CASE-MULTI-A"]').getByText('요청 A 요약').waitFor();
+    await multiAgents.locator('[data-agent-delegate="codex"] .agent-recent-output[data-case-id="CASE-MULTI-B"]').getByText('요청 B 요약').waitFor();
+    await multiAgents.locator('[data-agent-delegate="codex"] .agent-recent-output[data-case-id="CASE-MULTI-A"] .agent-interrupt-btn').click();
+    await until(() => steeredCaseId === 'CASE-MULTI-A', 'per-run interrupt must target CASE-MULTI-A instead of row.active_case_id CASE-MULTI-B');
+    const pollsBeforeOutput = agentsPolls;
+    assert(liveWs, 'expected intercepted live /api/stream WebSocket');
+    liveWs.send(JSON.stringify({type: 'stream.output', zone: 'secure'}));
+    await until(() => agentsPolls > pollsBeforeOutput, 'stream.output WebSocket frame must trigger REST refresh on /agents');
+
+    console.log('PASS - dark/light theme toggle + persistence + AA contrast, i18n ko/en + language switch on /settings, Doctor + nerv.toml hot-reload, Cost screen, sayaya-ui controls, decision, realtime websocket + stream.output + multi-run agents, seven menus, deep link, zone isolation, mobile, logout');
   } finally {
     if (browser) await browser.close();
     if (server && server.exitCode===null && !server.signalCode) {const stopped=once(server,'exit');server.kill();await stopped;}

@@ -225,10 +225,12 @@ type LedgerStore interface {
 }
 
 // ConditionalLedgerStore extends LedgerStore with optimistic compare-and-swap appends inside the OS flock
-// critical section so concurrent deployments or milestone updates can never double-consume a single-use approval.
+// critical section so concurrent deployments, milestone updates, or interrupt transitions never race against
+// concurrent state changes.
 type ConditionalLedgerStore interface {
 	LedgerStore
 	AppendGlobalIfSeq(ctx context.Context, targetZone zone.Zone, expectedLastSeq int64, evs ...ledger.Event) ([]int64, error)
+	AppendCaseIfSeq(ctx context.Context, caseID string, expectedLastSeq int64, evs ...ledger.Event) ([]int64, error)
 }
 
 // ScanReceipt summarizes deterministic secret/path/domain checks on a declassification draft.

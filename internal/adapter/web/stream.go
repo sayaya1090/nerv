@@ -119,8 +119,9 @@ func (s *Server) handleStreamTicket(w http.ResponseWriter, r *http.Request) {
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"ticket": tok, "zone": z, "expires_at": exp.UTC().Format(time.RFC3339)})
 }
 
-// isSameOriginStrict requires a present Origin whose host equals the request Host (cross-site WebSocket hijacking guard).
-func isSameOriginStrict(r *http.Request) bool {
+// isStreamOriginAllowed requires a present Origin whose host equals the request Host or an explicitly
+// allowlisted HTTPS proxy hostname (`-allow-hosts`) (cross-site WebSocket hijacking guard).
+func (s *Server) isStreamOriginAllowed(r *http.Request) bool {
 	orig := strings.TrimSpace(r.Header.Get("Origin"))
 	if orig == "" {
 		return false
@@ -129,11 +130,11 @@ func isSameOriginStrict(r *http.Request) bool {
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return false
 	}
-	return strings.EqualFold(u.Host, r.Host)
+	return s.matchesOriginHost(r, u)
 }
 
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
-	if !isSameOriginStrict(r) {
+	if !s.isStreamOriginAllowed(r) {
 		writeJSONError(w, http.StatusForbidden, "stream requires a same-origin Origin header")
 		return
 	}
@@ -205,11 +206,58 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		return conn.WriteJSON(v)
 	}
+	var lastOutFP string
+	if s.svc != nil {
+		lastOutFP = s.svc.RuntimeOutputFingerprint(ctx, z)
+	}
 	if err := s.streamInit(ctx, z, after, cursors, send); err != nil {
 		return
 	}
 	if err := send(map[string]any{"type": "stream.ready", "zone": z, "cursors": cursors}); err != nil {
 		return
+	}
+
+	const minOutputInterval = 120 * time.Millisecond
+	var lastOutputSentAt time.Time
+	var pendingOutputTimer *time.Timer
+	var pendingOutputC <-chan time.Time
+	defer func() {
+		if pendingOutputTimer != nil {
+			pendingOutputTimer.Stop()
+		}
+	}()
+	checkRuntimeOutput := func(now time.Time) error {
+		if s.svc == nil {
+			return nil
+		}
+		curFP := s.svc.RuntimeOutputFingerprint(ctx, z)
+		if curFP == lastOutFP {
+			return nil
+		}
+		if since := now.Sub(lastOutputSentAt); since < minOutputInterval {
+			if pendingOutputC == nil {
+				wait := minOutputInterval - since
+				if pendingOutputTimer == nil {
+					pendingOutputTimer = time.NewTimer(wait)
+				} else {
+					pendingOutputTimer.Reset(wait)
+				}
+				pendingOutputC = pendingOutputTimer.C
+			}
+			return nil
+		}
+		if pendingOutputTimer != nil {
+			if !pendingOutputTimer.Stop() {
+				select {
+				case <-pendingOutputTimer.C:
+				default:
+				}
+			}
+			pendingOutputC = nil
+		}
+		lastOutFP = curFP
+		lastOutputSentAt = now
+		return send(map[string]any{"type": "stream.output", "zone": z})
 	}
 
 	poll := time.NewTicker(s.pollPeriod)
@@ -228,8 +276,19 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			if err := s.streamPoll(ctx, z, cursors, send); err != nil {
 				return
 			}
+			if err := checkRuntimeOutput(time.Now()); err != nil {
+				return
+			}
 		case <-poll.C:
 			if err := s.streamPoll(ctx, z, cursors, send); err != nil {
+				return
+			}
+			if err := checkRuntimeOutput(time.Now()); err != nil {
+				return
+			}
+		case t := <-pendingOutputC:
+			pendingOutputC = nil
+			if err := checkRuntimeOutput(t); err != nil {
 				return
 			}
 		}

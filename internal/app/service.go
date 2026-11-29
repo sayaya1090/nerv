@@ -114,6 +114,8 @@ type Service struct {
 	memSecureIssueCases map[string]string
 	activeRunsMu        sync.Mutex
 	activeRuns          map[string]activeRunEntry
+	runtimeNotifyMu     sync.Mutex
+	runtimeNotifyHooks  []func(zone.Zone)
 	evidenceMu          sync.Mutex
 	memEvidenceTokens   map[string]storedEvidenceToken
 	memWebhookNonces    map[string]webhookReplayEntry

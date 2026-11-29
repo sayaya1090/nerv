@@ -10,10 +10,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/connector"
@@ -1805,6 +1809,7 @@ type r10MockCellProvider struct {
 	root             string
 	mu               sync.Mutex
 	advancedBranches []string
+	onAdvanceBranch  func()
 }
 
 func (p *r10MockCellProvider) CreateWorkCell(_ context.Context, caseID, taskID string, z zone.Zone, _ string) (port.Cell, error) {
@@ -1845,8 +1850,12 @@ func (p *r10MockCellProvider) MergeIntoIntegration(_ context.Context, _ port.Cel
 
 func (p *r10MockCellProvider) AdvanceBranch(_ context.Context, targetBranch, commitSHA string) error {
 	p.mu.Lock()
+	hook := p.onAdvanceBranch
 	p.advancedBranches = append(p.advancedBranches, targetBranch+":"+commitSHA)
 	p.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	return nil
 }
 
@@ -1926,6 +1935,9 @@ func (d *r10StageBlockingDelegate) Verify(ctx context.Context, req port.VerifyRe
 	d.mu.Lock()
 	shouldBlock := d.blockVerify
 	d.mu.Unlock()
+	if req.OnOutput != nil {
+		req.OnOutput("검증 관문 심사 로그 스트리밍 중...\n")
+	}
 	if shouldBlock {
 		select {
 		case d.verifyStarted <- req.RunID:
@@ -2541,4 +2553,467 @@ func TestCaseAndAgentViewsSingleReadPerCaseAndAtomicRunIDHandoff(t *testing.T) {
 	if !strings.Contains(agentsAfter, liveRunID) {
 		t.Fatalf("expected liveRunID %q to remain visible in /api/agents recent_outputs immediately after completion, got:\n%s", liveRunID, agentsAfter)
 	}
+}
+
+func TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHistoryAndSubpathGateway(t *testing.T) {
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	secEP := zone.EndpointProfile{Name: "local-ollama", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	openEP := zone.EndpointProfile{Name: "public-cloud", Zone: zone.Open, BaseURL: "https://api.openai.example/v1"}
+
+	delCodex := &r10StageBlockingDelegate{
+		name:          "codex",
+		family:        "openai-gpt",
+		execStarted:   make(chan string, 8),
+		verifyStarted: make(chan string, 8),
+	}
+	delClaude := &r10StageBlockingDelegate{
+		name:          "claude",
+		family:        "anthropic-claude",
+		execStarted:   make(chan string, 8),
+		verifyStarted: make(chan string, 8),
+	}
+	cells := &r10MockCellProvider{root: t.TempDir()}
+	dels := map[string]port.DelegateAdapter{"codex": delCodex, "claude": delClaude}
+
+	svcWeb := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{secEP, openEP}).
+		WithExecutionEngine(cells, &r10PassRunner{}, dels)
+	svcSibling := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{secEP, openEP}).
+		WithExecutionEngine(cells, &r10PassRunner{}, dels)
+
+	if err := svcWeb.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "sec-dev", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: "local-ollama", Delegate: "codex", AllowedNamespaces: []string{"services/**"},
+	}, secEP); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svcWeb.OpenCase(ctx, "CASE-R11-STREAM", "실시간 에이전트 출력 알림 검증", zone.Secure, 45, 2.0); err != nil {
+		t.Fatal(err)
+	}
+
+	// -------------------------------------------------------------------------
+	// 1. P1 #1: Cross-process live output update emits coalesced `stream.output` over `/api/stream` within <1.2s,
+	//    while an `open` WebSocket subscriber receives ZERO frames for `secure` runs!
+	// -------------------------------------------------------------------------
+	srv, err := web.NewServer(svcWeb, st, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	dialStream := func(tok, z string) *websocket.Conn {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/stream/ticket?zone="+z, nil)
+		req.Header.Set("X-Nerv-Token", tok)
+		resp, dErr := http.DefaultClient.Do(req)
+		if dErr != nil {
+			t.Fatal(dErr)
+		}
+		defer resp.Body.Close()
+		var ticketBody struct {
+			Ticket string `json:"ticket"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&ticketBody); err != nil || ticketBody.Ticket == "" {
+			t.Fatalf("failed to issue ticket for %s: %v", z, err)
+		}
+		wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/stream?ticket=" + ticketBody.Ticket
+		hdr := http.Header{"Origin": []string{ts.URL}}
+		conn, _, wErr := websocket.DefaultDialer.Dial(wsURL, hdr)
+		if wErr != nil {
+			t.Fatalf("websocket dial (%s) failed: %v", z, wErr)
+		}
+		_ = conn.WriteJSON(map[string]any{"op": "resume", "after": map[string]int64{}})
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var ready map[string]any
+		if rErr := conn.ReadJSON(&ready); rErr != nil || ready["type"] != "stream.ready" {
+			t.Fatalf("expected stream.ready on %s, got %+v err=%v", z, ready, rErr)
+		}
+		return conn
+	}
+
+	secWS := dialStream("mgr-tok", "secure")
+	defer secWS.Close()
+	openWS := dialStream("open-tok", "open")
+	defer openWS.Close()
+
+	// Start InvestigateCase on `svcSibling` (different Service sharing only `stateDir`, zero ledger writes while streaming!)
+	sibDone := make(chan error, 1)
+	go func() {
+		_, sErr := svcSibling.InvestigateCase(ctx, app.InvestigateRequest{
+			CaseID: "CASE-R11-STREAM", SeatID: "sec-dev", Question: "외부 서비스 실시간 스트리밍 확인",
+		})
+		sibDone <- sErr
+	}()
+	sibRunID := <-delCodex.execStarted
+
+	// `secWS` MUST receive `stream.output` within 1.2s (default server poll is 500ms)!
+	_ = secWS.SetReadDeadline(time.Now().Add(1200 * time.Millisecond))
+	gotStreamOutput := false
+	for !gotStreamOutput {
+		var frame map[string]any
+		if rErr := secWS.ReadJSON(&frame); rErr != nil {
+			t.Fatalf("expected stream.output frame on secure WebSocket within 1.2s for cross-process run %s, got err=%v", sibRunID, rErr)
+		}
+		if frame["type"] == "stream.output" && frame["zone"] == "secure" {
+			gotStreamOutput = true
+		}
+	}
+
+	// `openWS` MUST NOT receive any frame for `secure` run output!
+	_ = openWS.SetReadDeadline(time.Now().Add(650 * time.Millisecond))
+	var leakedOpenFrame map[string]any
+	if oErr := openWS.ReadJSON(&leakedOpenFrame); oErr == nil {
+		t.Fatalf("open WebSocket leaked frame for secure output activity: %+v", leakedOpenFrame)
+	}
+
+	if _, err := svcWeb.SteerCase(ctx, app.SteerCaseRequest{CaseID: "CASE-R11-STREAM", Action: "interrupt"}); err != nil {
+		t.Fatal(err)
+	}
+	<-sibDone
+
+	// -------------------------------------------------------------------------
+	// 2. P2 #5 + P1 #2:
+	//    (a) Interrupting mid-Verify persists verifier's output & `status="interrupted"` (`mode="verify"`).
+	//    (b) Concurrent `SteerCase(interrupt)` while Phase-2 branch advance finishes `Verified -> Closed`
+	//        NEVER reopens `closed -> coordinating` (`ResultingState == closed`, `InterruptedCount == 0`)!
+	// -------------------------------------------------------------------------
+	if _, err := svcWeb.OpenCase(ctx, "CASE-R11-RACE", "중단 및 종결 경합 검증", zone.Secure, 45, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	pRace := pact.Pact{
+		SchemaVersion: 1, PactID: "PACT-R11-RACE", Revision: 1, CaseID: "CASE-R11-RACE", Zone: zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{
+			Baseline: map[string]any{"ok": 0}, Target: map[string]any{"ok": 1},
+			BlastRadius: []string{"services/orders/race.go"}, Compatibility: "backward_compatible", Rollback: "instant_git_revert",
+		},
+		Tasks: []pact.Task{{
+			TaskID: "t_race", Seat: "sec-dev", TaskClass: pact.TaskPatchSmall,
+			Mode: pact.ModeCellExecute, Zone: zone.Secure, Delegate: "codex",
+			NonGoals:   []string{"스키마 변경 금지"},
+			Handoff:    pact.HandoffSpec{AnswerAs: "구현 완료", SoThat: "검증 이력 및 완료 경합 검증"},
+			Budget:     pact.Budget{MaxMinutes: 10, MaxTokens: 2000},
+			VerifyCmds: []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "."}},
+		}},
+	}
+	if _, _, err := svcWeb.SubmitCasePact(ctx, "CASE-R11-RACE", pRace, "dec_ratify_r11"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcWeb.ResolveDecision(ctx, "CASE-R11-RACE", "dec_ratify_r11", "approve_pact"); err != nil {
+		t.Fatal(err)
+	}
+	r11Digest, err := svcWeb.RatifyCasePact(ctx, "CASE-R11-RACE", "mgr", "dec_ratify_r11", &pRace)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// (2a) Block inside `delClaude.Verify`, interrupt, and verify `ListCaseAgentOutputs` preserves verifier turn!
+	delClaude.mu.Lock()
+	delClaude.blockVerify = true
+	delClaude.mu.Unlock()
+	verIntDone := make(chan error, 1)
+	go func() {
+		_, pErr := svcWeb.ExecutePact(ctx, pRace, r11Digest, app.ExecuteOptions{
+			TargetBranch: "main", DefaultVerifier: "claude",
+		})
+		verIntDone <- pErr
+	}()
+	interruptedVerRunID := <-delClaude.verifyStarted
+	if _, err := svcSibling.SteerCase(ctx, app.SteerCaseRequest{CaseID: "CASE-R11-RACE", Action: "interrupt"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-verIntDone; !errors.Is(err, app.ErrManagerInterrupted) {
+		t.Fatalf("expected ErrManagerInterrupted, got %v", err)
+	}
+	delClaude.mu.Lock()
+	delClaude.blockVerify = false
+	delClaude.mu.Unlock()
+
+	outsAfterVerInt, err := svcWeb.ListCaseAgentOutputs(ctx, "CASE-R11-RACE", zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundInterruptedVerifier := false
+	for _, o := range outsAfterVerInt {
+		if o.RunID == interruptedVerRunID && o.Mode == "verify" && o.Status == "interrupted" && strings.Contains(o.Excerpt, "검증 관문 심사 로그 스트리밍 중") {
+			foundInterruptedVerifier = true
+			break
+		}
+	}
+	if !foundInterruptedVerifier {
+		t.Fatalf("expected interrupted verifier run %s to be persisted in ListCaseAgentOutputs, got %+v", interruptedVerRunID, outsAfterVerInt)
+	}
+
+	// (2b) Now run `ExecutePact` on `CASE-R11-CLOSE-RACE` into Phase-2 `AdvanceBranch`, trigger `SteerCase(interrupt)`
+	// while `AdvanceBranch` is finishing `Verified -> Closed`, and verify `CASE-R11-CLOSE-RACE` stays `closed`!
+	if _, err := svcWeb.OpenCase(ctx, "CASE-R11-CLOSE-RACE", "완료 직전 중단 경합 검증", zone.Secure, 45, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	pCloseRace := pRace
+	pCloseRace.PactID = "PACT-R11-CLOSE-RACE"
+	pCloseRace.CaseID = "CASE-R11-CLOSE-RACE"
+	if _, _, err := svcWeb.SubmitCasePact(ctx, "CASE-R11-CLOSE-RACE", pCloseRace, "dec_ratify_r11_close"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcWeb.ResolveDecision(ctx, "CASE-R11-CLOSE-RACE", "dec_ratify_r11_close", "approve_pact"); err != nil {
+		t.Fatal(err)
+	}
+	r11CloseDigest, err := svcWeb.RatifyCasePact(ctx, "CASE-R11-CLOSE-RACE", "mgr", "dec_ratify_r11_close", &pCloseRace)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	enteredAdvance := make(chan struct{})
+	releaseAdvance := make(chan struct{})
+	cells.mu.Lock()
+	cells.onAdvanceBranch = func() {
+		close(enteredAdvance)
+		<-releaseAdvance
+	}
+	cells.mu.Unlock()
+
+	execCloseDone := make(chan error, 1)
+	go func() {
+		_, pErr := svcWeb.ExecutePact(ctx, pCloseRace, r11CloseDigest, app.ExecuteOptions{
+			TargetBranch: "main", DefaultVerifier: "claude",
+		})
+		execCloseDone <- pErr
+	}()
+	<-enteredAdvance
+
+	steerRaceCh := make(chan app.SteerCaseResult, 1)
+	steerErrCh := make(chan error, 1)
+	go func() {
+		sr, sErr := svcSibling.SteerCase(ctx, app.SteerCaseRequest{
+			CaseID: "CASE-R11-CLOSE-RACE", Action: "interrupt",
+		})
+		if sErr != nil {
+			steerErrCh <- sErr
+			return
+		}
+		steerRaceCh <- sr
+	}()
+	// Give `SteerCase` 60ms to register `targetsByID` and enter the active-run confirmation wait loop, then let `AdvanceBranch` finish closing the Case!
+	time.Sleep(60 * time.Millisecond)
+	close(releaseAdvance)
+
+	if pErr := <-execCloseDone; pErr != nil {
+		t.Fatalf("expected Phase-2 ExecutePact to finish cleanly, got %v", pErr)
+	}
+	select {
+	case sErr := <-steerErrCh:
+		t.Fatalf("unexpected SteerCase error when racing with Case completion: %v", sErr)
+	case sr := <-steerRaceCh:
+		if sr.ResultingState != caseflow.Closed || sr.InterruptedCount != 0 {
+			t.Fatalf("expected racing SteerCase to report completed state=closed and InterruptedCount=0, got %+v", sr)
+		}
+	}
+	finalRaceCase, err := svcWeb.LoadCase(ctx, "CASE-R11-CLOSE-RACE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if finalRaceCase.State != caseflow.Closed {
+		t.Fatalf("CRITICAL REGRESSION: racing SteerCase reopened closed case into %q!", finalRaceCase.State)
+	}
+	outsAfterClose, err := svcWeb.ListCaseAgentOutputs(ctx, "CASE-R11-CLOSE-RACE", zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundCompletedVerifier := false
+	for _, o := range outsAfterClose {
+		if o.Mode == "verify" && o.Status == "completed" {
+			foundCompletedVerifier = true
+			break
+		}
+	}
+	if !foundCompletedVerifier {
+		t.Fatalf("expected completed verifier turn to be recorded in ListCaseAgentOutputs, got %+v", outsAfterClose)
+	}
+	cells.mu.Lock()
+	cells.onAdvanceBranch = nil
+	cells.mu.Unlock()
+
+	// -------------------------------------------------------------------------
+	// 3. P1 #3: External `StateRoot` (outside RepoRoot & $HOME) blocks `open` delegates from reading
+	//    `<state>/active-runs` and `<state>/case-outputs/secure` at OS sandbox level!
+	// -------------------------------------------------------------------------
+	extState, err := os.MkdirTemp("", "nerv-r11-ext-state-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(extState)
+	extWork, err := os.MkdirTemp("", "nerv-r11-open-work-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(extWork)
+	deniedList := delegate.EffectiveDeniedReadPaths(extWork, zone.Open, extState, t.TempDir(), nil, nil)
+	realExtState, _ := filepath.EvalSymlinks(extState)
+	if realExtState == "" {
+		realExtState = extState
+	}
+	wantDenied := []string{
+		filepath.Join(realExtState, "active-runs"),
+		filepath.Join(realExtState, "case-outputs", "secure"),
+		filepath.Join(realExtState, "case-steering", "secure"),
+		filepath.Join(realExtState, "seat-inquiries", "secure"),
+	}
+	for _, wd := range wantDenied {
+		found := false
+		for _, got := range deniedList {
+			if got == wd {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("EffectiveDeniedReadPaths(zone.Open) missing %q; got %v", wd, deniedList)
+		}
+	}
+	if _, sbErr := exec.LookPath("sandbox-exec"); sbErr == nil {
+		activeSecret := filepath.Join(realExtState, "active-runs", "sec-run.json")
+		outSecret := filepath.Join(realExtState, "case-outputs", "secure", "CASE-SEC.jsonl")
+		_ = os.MkdirAll(filepath.Dir(activeSecret), 0o700)
+		_ = os.MkdirAll(filepath.Dir(outSecret), 0o700)
+		_ = os.WriteFile(activeSecret, []byte(`{"secret":"ACTIVE_RUN"}`), 0o600)
+		_ = os.WriteFile(outSecret, []byte(`{"secret":"CASE_OUT"}`), 0o600)
+
+		probeBin := filepath.Join(t.TempDir(), "probe-r11-sandbox.sh")
+		probeBody := "#!/bin/sh\n" +
+			"if cat \"" + activeSecret + "\" >/dev/null 2>&1; then echo LEAKED_ACTIVE_RUNS; exit 1; fi\n" +
+			"if cat \"" + outSecret + "\" >/dev/null 2>&1; then echo LEAKED_CASE_OUTPUTS; exit 1; fi\n" +
+			"echo '{\"passed\":true,\"summary\":\"SANDBOX_R11_OK\",\"citations\":[\"https://example.com/r11\"]}'\n"
+		if err := os.WriteFile(probeBin, []byte(probeBody), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		openDel := delegate.NewCLIDelegate(delegate.Config{
+			Harness:        "agy",
+			BinaryOverride: probeBin,
+			Zone:           zone.Open,
+			RepoRoot:       t.TempDir(),
+			StateRoot:      extState,
+		})
+		vOut, vErr := openDel.Verify(ctx, port.VerifyRequest{
+			RunID: "r11-sb-probe", VerifyCellPath: extWork, Zone: zone.Open, Prompt: "verify isolation",
+		})
+		if vErr != nil || vOut.Verdict == nil || vOut.Verdict.Summary != "SANDBOX_R11_OK" {
+			t.Fatalf("expected OS sandbox to block reading active-runs & case-outputs/secure, got out=%+v err=%v", vOut, vErr)
+		}
+	}
+
+	// -------------------------------------------------------------------------
+	// 4. Multi-Instance Subpath Routing (`BasePath` + `ProxyRoutes`) & AllowedHosts HTTPS Origin:
+	// -------------------------------------------------------------------------
+	stB, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcB := app.NewService(stB, declass.New())
+	srvB, err := web.NewServer(svcB, stB, web.Config{
+		SessionToken: "tok-b",
+		OpenToken:    "open-b",
+		BasePath:     "/other",
+		AllowedHosts: []string{"nerv.example.com"},
+		StaticRoot:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsB := httptest.NewServer(srvB)
+	defer tsB.Close()
+
+	srvA, err := web.NewServer(svcWeb, st, web.Config{
+		SessionToken: "tok-a",
+		OpenToken:    "open-a",
+		BasePath:     "/magi",
+		AllowedHosts: []string{"nerv.example.com"},
+		ProxyRoutes:  map[string]string{"/other": tsB.URL},
+		StaticRoot:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsA := httptest.NewServer(srvA)
+	defer tsA.Close()
+
+	// Root `/` on front server redirects to `/magi/`:
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	rootResp, err := noFollow.Get(tsA.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rootResp.Body.Close()
+	if rootResp.StatusCode != http.StatusFound || rootResp.Header.Get("Location") != "/magi/" {
+		t.Fatalf("expected GET / to redirect to /magi/, got %d loc=%q", rootResp.StatusCode, rootResp.Header.Get("Location"))
+	}
+
+	// `/magi/` serves HTML tagged with `data-nerv-base="/magi"`, and `/other/` proxies to `srvB` with `data-nerv-base="/other"`:
+	for _, tc := range []struct {
+		urlPath string
+		wantTag string
+		tok     string
+	}{
+		{"/magi/", `data-nerv-base="/magi"`, "tok-a"},
+		{"/other/", `data-nerv-base="/other"`, "tok-b"},
+	} {
+		hResp, hErr := http.Get(tsA.URL + tc.urlPath)
+		if hErr != nil {
+			t.Fatal(hErr)
+		}
+		rawHTML, _ := io.ReadAll(hResp.Body)
+		_ = hResp.Body.Close()
+		if hResp.StatusCode != http.StatusOK || !strings.Contains(string(rawHTML), tc.wantTag) {
+			t.Fatalf("GET %s expected 200 containing %s, got %d:\n%s", tc.urlPath, tc.wantTag, hResp.StatusCode, string(rawHTML))
+		}
+		mReq, _ := http.NewRequest(http.MethodGet, tsA.URL+tc.urlPath+"api/menus?zone=secure", nil)
+		mReq.Header.Set("X-Nerv-Token", tc.tok)
+		mResp, mErr := http.DefaultClient.Do(mReq)
+		if mErr != nil || mResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %sapi/menus failed: resp=%v err=%v", tc.urlPath, mResp, mErr)
+		}
+		_ = mResp.Body.Close()
+	}
+
+	// WebSocket `/other/api/stream` tunnels cleanly through `srvA`'s subpath proxy to `srvB` AND accepts allowlisted `https://nerv.example.com` Origin!
+	tkReq, _ := http.NewRequest(http.MethodPost, tsA.URL+"/other/api/stream/ticket?zone=secure", nil)
+	tkReq.Header.Set("X-Nerv-Token", "tok-b")
+	tkReq.Header.Set("Origin", "https://nerv.example.com")
+	tkResp, err := http.DefaultClient.Do(tkReq)
+	if err != nil || tkResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /other/api/stream/ticket with allowlisted HTTPS Origin failed: resp=%v err=%v", tkResp, err)
+	}
+	var bTicket struct {
+		Ticket string `json:"ticket"`
+	}
+	_ = json.NewDecoder(tkResp.Body).Decode(&bTicket)
+	_ = tkResp.Body.Close()
+
+	proxiedWSURL := "ws" + strings.TrimPrefix(tsA.URL, "http") + "/other/api/stream?ticket=" + bTicket.Ticket
+	proxiedWS, _, err := websocket.DefaultDialer.Dial(proxiedWSURL, http.Header{"Origin": []string{"https://nerv.example.com"}})
+	if err != nil {
+		t.Fatalf("proxied WebSocket /other/api/stream dial failed: %v", err)
+	}
+	defer proxiedWS.Close()
+	_ = proxiedWS.WriteJSON(map[string]any{"op": "resume", "after": map[string]int64{}})
+	_ = proxiedWS.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var proxiedReady map[string]any
+	if err := proxiedWS.ReadJSON(&proxiedReady); err != nil || proxiedReady["type"] != "stream.ready" {
+		t.Fatalf("expected stream.ready over proxied /other/api/stream, got %+v err=%v", proxiedReady, err)
+	}
+
+	// Untrusted Origin (`https://evil.example.com`) MUST still be rejected with 403!
+	badReq, _ := http.NewRequest(http.MethodPost, tsA.URL+"/magi/api/stream/ticket?zone=secure", nil)
+	badReq.Header.Set("X-Nerv-Token", "tok-a")
+	badReq.Header.Set("Origin", "https://evil.example.com")
+	badResp, err := http.DefaultClient.Do(badReq)
+	if err != nil || badResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for untrusted HTTPS Origin, got resp=%v err=%v", badResp, err)
+	}
+	_ = badResp.Body.Close()
 }
