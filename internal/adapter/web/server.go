@@ -51,6 +51,7 @@ type Config struct {
 	AllowedHosts            []string          // optional extra Host headers beyond 127.0.0.1 / localhost / [::1]
 	BasePath                string            // optional URL subpath prefix (e.g. "/magi") for multi-instance path routing
 	ProxyRoutes             map[string]string // optional sibling subpath -> loopback upstream URL map (e.g. "/other" -> "http://127.0.0.1:18181")
+	HostRoutes              map[string]string // optional virtual-host domain -> loopback upstream URL map (e.g. "codemate.sayaya.dev" -> "http://127.0.0.1:18181")
 	StaticRoot              string            // optional compiled GWT assets directory on disk
 	StaticFS                fs.FS             // optional embedded GWT console filesystem when StaticRoot is empty
 	ConfigPath              string            // optional path to nerv.toml for /api/settings & /api/doctor
@@ -111,6 +112,7 @@ type Server struct {
 	explicitAllowedHosts map[string]bool
 	basePath             string
 	proxyRoutes          []subpathProxyRoute
+	hostRoutes           map[string]*httputil.ReverseProxy
 	staticRoot           string
 	staticFS             fs.FS
 	configPath           string
@@ -199,6 +201,27 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		return strings.Compare(a.prefix, b.prefix)
 	})
 
+	hostRoutes := make(map[string]*httputil.ReverseProxy, len(cfg.HostRoutes))
+	for rawHost, rawTarget := range cfg.HostRoutes {
+		cleanHost := normalizeHostOnly(rawHost)
+		if cleanHost == "" {
+			return nil, fmt.Errorf("invalid virtual-host route key %q", rawHost)
+		}
+		u, uErr := url.Parse(strings.TrimSpace(rawTarget))
+		if uErr != nil || (u.Scheme != "http" && u.Scheme != "https") || !IsLoopbackListenAddr(u.Host) {
+			return nil, fmt.Errorf("virtual-host route %q target %q must be an http(s) loopback address (e.g. http://127.0.0.1:18181)", cleanHost, rawTarget)
+		}
+		hosts[cleanHost] = true
+		explicitHosts[cleanHost] = true
+		targetURL := &url.URL{Scheme: u.Scheme, Host: u.Host}
+		hostRoutes[cleanHost] = &httputil.ReverseProxy{
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.SetURL(targetURL)
+				pr.Out.Host = pr.In.Host
+			},
+		}
+	}
+
 	poll := cfg.SSEPollPeriod
 	if poll <= 0 {
 		poll = 500 * time.Millisecond
@@ -217,6 +240,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		explicitAllowedHosts: explicitHosts,
 		basePath:             basePath,
 		proxyRoutes:          proxyRoutes,
+		hostRoutes:           hostRoutes,
 		staticRoot:           strings.TrimSpace(cfg.StaticRoot),
 		staticFS:             cfg.StaticFS,
 		configPath:           strings.TrimSpace(cfg.ConfigPath),
@@ -266,6 +290,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		writeJSONError(w, http.StatusForbidden, "forbidden Host header (DNS rebinding guard)")
 		return
+	}
+
+	// 1a. Host-based virtual-host routing (`-vhost codemate.sayaya.dev=http://127.0.0.1:18181`).
+	if len(s.hostRoutes) > 0 {
+		if vhp := s.hostRoutes[normalizeHostOnly(r.Host)]; vhp != nil {
+			if r.TLS != nil {
+				w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+			}
+			vhp.ServeHTTP(w, r)
+			return
+		}
 	}
 
 	// 1b. Sibling subpath routing (`-route /other=http://127.0.0.1:18181`) for multi-instance HTTPS gateways.

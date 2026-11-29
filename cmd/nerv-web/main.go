@@ -39,6 +39,8 @@ func main() {
 	basePath := flag.String("base-path", "", "optional URL subpath prefix for multi-instance routing, e.g. /magi (default $NERV_WEB_BASE_PATH)")
 	var routeFlags multiFlag
 	flag.Var(&routeFlags, "route", "repeatable sibling subpath route (/other=http://127.0.0.1:18181, default $NERV_WEB_ROUTES comma-separated)")
+	var vhostFlags multiFlag
+	flag.Var(&vhostFlags, "vhost", "repeatable virtual-host domain route (codemate.sayaya.dev=http://127.0.0.1:18181, default $NERV_WEB_VHOSTS comma-separated)")
 	tlsCert := flag.String("tls-cert", "", "optional PEM certificate chain path to serve native HTTPS with automatic renewal reload (TLS 1.2+, default $NERV_WEB_TLS_CERT)")
 	tlsKey := flag.String("tls-key", "", "optional PEM private key path to serve native HTTPS (default $NERV_WEB_TLS_KEY)")
 	staticRoot := flag.String("static", "", "optional compiled GWT console directory on disk (overrides embedded console when explicitly set)")
@@ -93,6 +95,11 @@ func main() {
 	proxyRoutes, rtErr := parseRouteEntries(routeFlags, os.Getenv("NERV_WEB_ROUTES"))
 	if rtErr != nil {
 		fmt.Fprintf(os.Stderr, "nerv-web: %v\n", rtErr)
+		os.Exit(1)
+	}
+	vhostRoutes, vhErr := parseRouteEntries(vhostFlags, os.Getenv("NERV_WEB_VHOSTS"))
+	if vhErr != nil {
+		fmt.Fprintf(os.Stderr, "nerv-web: %v\n", vhErr)
 		os.Exit(1)
 	}
 
@@ -198,6 +205,7 @@ func main() {
 		AllowedHosts:            extraAllowedHosts,
 		BasePath:                normBasePath,
 		ProxyRoutes:             proxyRoutes,
+		HostRoutes:              vhostRoutes,
 		StaticRoot:              resolvedStatic,
 		StaticFS:                embeddedConsoleFS(),
 		ConfigPath:              cfgPath,
@@ -312,50 +320,94 @@ func parseRouteEntries(flagVals []string, envVal string) (map[string]string, err
 	return out, nil
 }
 
+type cachedKeyPair struct {
+	cert    *tls.Certificate
+	certMod time.Time
+	keyMod  time.Time
+}
+
 type reloadingCertLoader struct {
-	certPath string
-	keyPath  string
-	mu       sync.Mutex
-	cert     *tls.Certificate
-	certMod  time.Time
-	keyMod   time.Time
+	defaultCertPath string
+	defaultKeyPath  string
+	tlsRoot         string
+	mu              sync.Mutex
+	byKey           map[string]cachedKeyPair
 }
 
 func newReloadingCertLoader(certPath, keyPath string) (*reloadingCertLoader, error) {
-	l := &reloadingCertLoader{certPath: certPath, keyPath: keyPath}
-	if _, err := l.loadIfNeeded(); err != nil {
+	var tlsRoot string
+	if filepath.Base(certPath) == "fullchain.pem" && filepath.Base(keyPath) == "privkey.pem" {
+		parent := filepath.Dir(certPath)
+		if parent == filepath.Dir(keyPath) {
+			tlsRoot = filepath.Dir(parent)
+		}
+	}
+	l := &reloadingCertLoader{
+		defaultCertPath: certPath,
+		defaultKeyPath:  keyPath,
+		tlsRoot:         tlsRoot,
+		byKey:           make(map[string]cachedKeyPair),
+	}
+	if _, err := l.loadPair(certPath, keyPath); err != nil {
 		return nil, err
 	}
 	return l, nil
 }
 
-func (l *reloadingCertLoader) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-	return l.loadIfNeeded()
+func isSafeSNIHostname(host string) bool {
+	if host == "" || len(host) > 253 || strings.Contains(host, "..") || strings.ContainsAny(host, `/\`) {
+		return false
+	}
+	for _, r := range host {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '-') {
+			return false
+		}
+	}
+	return true
 }
 
-func (l *reloadingCertLoader) loadIfNeeded() (*tls.Certificate, error) {
-	cInfo, cErr := os.Stat(l.certPath)
-	kInfo, kErr := os.Stat(l.keyPath)
+func (l *reloadingCertLoader) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	if hello != nil && l.tlsRoot != "" {
+		sni := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hello.ServerName), "."))
+		if isSafeSNIHostname(sni) {
+			candCert := filepath.Join(l.tlsRoot, sni, "fullchain.pem")
+			candKey := filepath.Join(l.tlsRoot, sni, "privkey.pem")
+			if _, stErr := os.Stat(candCert); stErr == nil {
+				if pair, err := l.loadPair(candCert, candKey); err == nil {
+					return pair, nil
+				}
+			}
+		}
+	}
+	return l.loadPair(l.defaultCertPath, l.defaultKeyPath)
+}
+
+func (l *reloadingCertLoader) loadPair(certPath, keyPath string) (*tls.Certificate, error) {
+	cacheKey := certPath + "|" + keyPath
+	cInfo, cErr := os.Stat(certPath)
+	kInfo, kErr := os.Stat(keyPath)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if cErr == nil && kErr == nil && l.cert != nil && cInfo.ModTime().Equal(l.certMod) && kInfo.ModTime().Equal(l.keyMod) {
-		return l.cert, nil
+	if cur, ok := l.byKey[cacheKey]; ok && cErr == nil && kErr == nil && cur.cert != nil &&
+		cInfo.ModTime().Equal(cur.certMod) && kInfo.ModTime().Equal(cur.keyMod) {
+		return cur.cert, nil
 	}
-	pair, err := tls.LoadX509KeyPair(l.certPath, l.keyPath)
+	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {
-		if l.cert != nil {
-			return l.cert, nil
+		if cur, ok := l.byKey[cacheKey]; ok && cur.cert != nil {
+			return cur.cert, nil
 		}
 		return nil, err
 	}
-	l.cert = &pair
+	entry := cachedKeyPair{cert: &pair}
 	if cErr == nil {
-		l.certMod = cInfo.ModTime()
+		entry.certMod = cInfo.ModTime()
 	}
 	if kErr == nil {
-		l.keyMod = kInfo.ModTime()
+		entry.keyMod = kInfo.ModTime()
 	}
-	return l.cert, nil
+	l.byKey[cacheKey] = entry
+	return entry.cert, nil
 }
 
 func listenWithCredentials(addr, statePath string, srv *web.Server) (net.Listener, error) {
