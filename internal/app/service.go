@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -92,45 +93,45 @@ type RuntimeConfigBundle struct {
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
-	store               port.LedgerStore
-	stateRoot           string
-	instanceID          string
-	cfgMu               sync.RWMutex
-	deploymentTier      string
-	declass             port.Declassifier
-	cells               port.CellProvider
-	consultCells        port.CellProvider
-	runners             port.RunnerExecutor
-	artifacts           port.ArtifactStore
-	dossiers            port.DossierStore
-	delegates           map[string]port.DelegateAdapter
-	connectors          map[string]port.ExternalConnector
-	vaults              map[string]VaultConfig
-	repos               map[string]string
-	endpoints           []zone.EndpointProfile
-	scheduler           *Scheduler
-	runnerAllow         map[string]bool
-	releaseMu           sync.Mutex
-	proposalMu          sync.Mutex
-	inquiryMu           sync.Mutex
-	inflightInquiries   map[string]int
-	memSeatInquiries    map[string][]SeatInquiry
-	memCaseSteering     map[string][]CaseSteeringEntry
-	memCaseOutputs      map[string][]CaseAgentOutputEntry
-	memSecureIssueCases map[string]string
-	activeRunDiskMu     sync.Mutex
-	activeRunsMu        sync.Mutex
-	activeRuns          map[string]activeRunEntry
-	runtimeNotifyMu     sync.Mutex
-	runtimeNotifyHooks  []func(zone.Zone)
-	evidenceMu          sync.Mutex
-	memEvidenceTokens   map[string]storedEvidenceToken
-	memWebhookNonces    map[string]webhookReplayEntry
-	harnessSessMu       sync.Mutex
-	harnessFileCache    map[string]cachedHarnessFileMeta
-	harnessListCache    map[string]cachedHarnessSessionList
-	persistedTier       string
-	authModeAvailable   func(string) bool
+	store                 port.LedgerStore
+	stateRoot             string
+	instanceID            string
+	cfgMu                 sync.RWMutex
+	deploymentTier        string
+	declass               port.Declassifier
+	cells                 port.CellProvider
+	consultCells          port.CellProvider
+	runners               port.RunnerExecutor
+	artifacts             port.ArtifactStore
+	dossiers              port.DossierStore
+	delegates             map[string]port.DelegateAdapter
+	connectors            map[string]port.ExternalConnector
+	vaults                map[string]VaultConfig
+	repos                 map[string]string
+	endpoints             []zone.EndpointProfile
+	scheduler             *Scheduler
+	runnerAllow           map[string]bool
+	releaseMu             sync.Mutex
+	proposalMu            sync.Mutex
+	inquiryMu             sync.Mutex
+	inflightInquiries     map[string]int
+	memSeatInquiries      map[string][]SeatInquiry
+	memCaseSteering       map[string][]CaseSteeringEntry
+	memCaseOutputs        map[string][]CaseAgentOutputEntry
+	memSecureIssueCases   map[string]string
+	activeRunDiskMu       sync.Mutex
+	activeRunsMu          sync.Mutex
+	activeRuns            map[string]activeRunEntry
+	runtimeNotifyMu       sync.Mutex
+	runtimeNotifyHooks    []func(zone.Zone)
+	evidenceMu            sync.Mutex
+	memEvidenceTokens     map[string]storedEvidenceToken
+	memWebhookNonces      map[string]webhookReplayEntry
+	harnessSessMu         sync.Mutex
+	harnessFileCache      map[string]cachedHarnessFileMeta
+	harnessListCache      map[string]cachedHarnessSessionList
+	persistedTier         string
+	endpointAuthAvailable func(zone.EndpointProfile) bool
 }
 
 var (
@@ -139,9 +140,25 @@ var (
 	ErrEndpointAuthUnavailable    = errors.New("endpoint credential provider is not available on this host platform")
 )
 
-// DefaultEndpointAuthModeAvailableForGOOS reports whether `authMode`'s host credential provider is supported on `goos`.
-func DefaultEndpointAuthModeAvailableForGOOS(goos, authMode string) bool {
-	if strings.EqualFold(strings.TrimSpace(authMode), zone.AuthModeGeminiOAuth) {
+func isAntigravityKeychainEndpoint(ep zone.EndpointProfile) bool {
+	if ep.Zone != zone.Secure || strings.TrimSpace(ep.AuthEnv) != "" {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(ep.AuthMode), zone.AuthModeGeminiOAuth) {
+		return false
+	}
+	u, err := url.Parse(strings.TrimSpace(ep.BaseURL))
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(u.Hostname()), "daily-cloudcode-pa.googleapis.com")
+}
+
+// DefaultEndpointAuthAvailableForGOOS reports whether `ep`'s host credential provider is supported on `goos`.
+// Standard Google Gemini REST OAuth endpoints (`generativelanguage.googleapis.com` using `~/.gemini/oauth_creds.json`)
+// work on both Linux and macOS; only the Antigravity Keychain endpoint (`daily-cloudcode-pa.googleapis.com`) requires darwin.
+func DefaultEndpointAuthAvailableForGOOS(goos string, ep zone.EndpointProfile) bool {
+	if isAntigravityKeychainEndpoint(ep) {
 		if goos != "darwin" {
 			return false
 		}
@@ -170,8 +187,8 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 		memWebhookNonces:    make(map[string]webhookReplayEntry),
 		harnessFileCache:    make(map[string]cachedHarnessFileMeta),
 		harnessListCache:    make(map[string]cachedHarnessSessionList),
-		authModeAvailable: func(authMode string) bool {
-			return DefaultEndpointAuthModeAvailableForGOOS(runtime.GOOS, authMode)
+		endpointAuthAvailable: func(ep zone.EndpointProfile) bool {
+			return DefaultEndpointAuthAvailableForGOOS(runtime.GOOS, ep)
 		},
 	}
 	if rp, ok := store.(interface{ Root() string }); ok {
@@ -221,21 +238,21 @@ func (s *Service) WithEndpoints(eps []zone.EndpointProfile) *Service {
 }
 
 // WithEndpointAuthAvailability overrides host credential-provider availability detection (for cross-platform testing).
-func (s *Service) WithEndpointAuthAvailability(fn func(authMode string) bool) *Service {
+func (s *Service) WithEndpointAuthAvailability(fn func(ep zone.EndpointProfile) bool) *Service {
 	s.cfgMu.Lock()
-	s.authModeAvailable = fn
+	s.endpointAuthAvailable = fn
 	s.cfgMu.Unlock()
 	return s
 }
 
 func (s *Service) isEndpointAuthAvailable(ep zone.EndpointProfile) bool {
 	s.cfgMu.RLock()
-	fn := s.authModeAvailable
+	fn := s.endpointAuthAvailable
 	s.cfgMu.RUnlock()
 	if fn == nil {
-		return DefaultEndpointAuthModeAvailableForGOOS(runtime.GOOS, ep.AuthMode)
+		return DefaultEndpointAuthAvailableForGOOS(runtime.GOOS, ep)
 	}
-	return fn(ep.AuthMode)
+	return fn(ep)
 }
 
 // WithRepos registers operator-configured repository IDs (`[repos.<id>]` in nerv.toml) for Seat validation.
@@ -1420,6 +1437,7 @@ type DecisionInquiry struct {
 	CaseID     string `json:"case_id"`
 	DecisionID string `json:"decision_id"`
 	TargetSeat string `json:"target_seat"`
+	SessionID  string `json:"session_id,omitempty"`
 	Delegate   string `json:"delegate,omitempty"`
 	Question   string `json:"question"`
 	Answer     string `json:"answer"`
@@ -1513,13 +1531,22 @@ func ExtractDecisionInquiries(evs []ledger.Event) []DecisionInquiry {
 	return out
 }
 
-// AskDecisionOwner runs a pre-decision inquiry inside an isolated disposable scratch directory (NEVER "." or RepoRoot!),
-// uses RoleDossier.Recall to enforce zone/taint filtering, records all Delegate errors (escalating ErrConsultMutatedTree),
-// and clearly separates unverified `delegate_consult` opinions from `context_brief` coordinator summaries.
+// AskDecisionOwner runs a pre-decision inquiry in the default session (`"default"`).
 func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targetSeat, question string) (DecisionInquiry, error) {
+	return s.AskDecisionOwnerInSession(ctx, caseID, decisionID, targetSeat, "default", question)
+}
+
+// AskDecisionOwnerInSession runs a pre-decision inquiry inside an isolated disposable scratch directory (NEVER "." or RepoRoot!),
+// inherits prior conversation turns for `sessionID`, uses RoleDossier.Recall to enforce zone/taint filtering, records all Delegate
+// errors (escalating ErrConsultMutatedTree), and separates unverified `delegate_consult` opinions from `context_brief` summaries.
+func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisionID, targetSeat, sessionID, question string) (DecisionInquiry, error) {
 	q := strings.TrimSpace(question)
 	if q == "" {
 		return DecisionInquiry{}, fmt.Errorf("질문 내용을 입력하세요")
+	}
+	sessID, err := normalizeSeatSessionID(sessionID)
+	if err != nil {
+		return DecisionInquiry{}, err
 	}
 	c, err := s.LoadCase(ctx, caseID)
 	if err != nil {
@@ -1619,6 +1646,27 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 			}
 		}
 	}
+	if seatExists && st.Zone == c.Zone {
+		if sessCtx := strings.TrimSpace(s.BuildSeatSessionContext(st.Zone, st.SeatID, sessID)); sessCtx != "" {
+			contextLines = append(contextLines, sessCtx)
+		}
+	}
+	var priorDecTurns []string
+	for _, prev := range existing {
+		prevSess := strings.TrimSpace(prev.SessionID)
+		if prevSess == "" {
+			prevSess = "default"
+		}
+		if prev.DecisionID == decisionID && prev.TargetSeat == seatID && prevSess == sessID && prev.Source != "security_alert" {
+			priorDecTurns = append(priorDecTurns, fmt.Sprintf("이전 질문: %s\n이전 답변: %s", prev.Question, prev.Answer))
+		}
+	}
+	if len(priorDecTurns) > 0 {
+		if len(priorDecTurns) > 5 {
+			priorDecTurns = priorDecTurns[len(priorDecTurns)-5:]
+		}
+		contextLines = append(contextLines, strings.Join(priorDecTurns, "\n\n"))
+	}
 
 	inqID := newRandomInquiryID(decisionID)
 	var answer, consultErrStr string
@@ -1665,6 +1713,7 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 							CaseID:     caseID,
 							DecisionID: decisionID,
 							TargetSeat: seatID,
+							SessionID:  sessID,
 							Delegate:   st.Delegate,
 							Question:   q,
 							Answer:     "보안 경보: 읽기 전용 질의 중 작업 디렉터리 변조가 감지되어 응답을 폐기했습니다.",
@@ -1720,6 +1769,7 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 		CaseID:     caseID,
 		DecisionID: decisionID,
 		TargetSeat: seatID,
+		SessionID:  sessID,
 		Delegate:   recordedDelegate,
 		Question:   q,
 		Answer:     answer,

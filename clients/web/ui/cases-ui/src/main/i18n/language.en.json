@@ -187,5 +187,8 @@
   "cases.s186": "New session ID",
   "cases.s187": "Task session",
   "cases.s188": "Session: ",
-  "cases.s189": "Assigned agent"
+  "cases.s189": "Assigned agent",
+  "cases.s190": "Exploring root cause (pre-ETA)",
+  "cases.s191": "Collecting baseline samples",
+  "cases.s192": "Empirical ETA"
 }

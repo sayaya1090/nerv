@@ -551,16 +551,18 @@ public class Cases implements EntryPoint {
         HTMLElement secOverview = add(c, "div", "");
         secOverview.className = "case-detail-section";
         secOverview.setAttribute("data-case-section", "overview");
+        HTMLElement metricsGrid = add(secOverview, "div", "");
+        metricsGrid.className = "case-metrics-grid";
         String detailAssignedSeat = str(row, "assigned_seat");
         String detailAssignedSess = str(row, "assigned_session");
         if (!detailAssignedSeat.isEmpty()) {
             String assignVal = detailAssignedSeat + (detailAssignedSess.isEmpty() ? "" : " (" + Labels.t("cases.s188", "세션: ") + detailAssignedSess + ")");
-            fieldWithIcon(secOverview, Labels.t("cases.s189", "배속 담당 에이전트"), assignVal, Icons.USERS);
+            fieldWithIcon(metricsGrid, Labels.t("cases.s189", "배속 담당 에이전트"), assignVal, Icons.USERS);
         }
-        populateCaseMetrics(secOverview, row, true);
-        fieldWithIcon(secOverview, Labels.t("cases.s014", "증거 확보"), bool(row, "evidence_secured") ? Labels.t("cases.s015", "확보") : Labels.t("cases.s016", "대기"), Icons.FILE_LINES);
+        populateCaseMetrics(metricsGrid, row, true);
+        fieldWithIcon(metricsGrid, Labels.t("cases.s014", "증거 확보"), bool(row, "evidence_secured") ? Labels.t("cases.s015", "확보") : Labels.t("cases.s016", "대기"), Icons.FILE_LINES);
         String pactId = str(row, "pact_id");
-        if (!pactId.isEmpty()) fieldWithIcon(secOverview, Labels.t("cases.s017", "실행 계획"), pactId, Icons.CODE_BRANCH);
+        if (!pactId.isEmpty()) fieldWithIcon(metricsGrid, Labels.t("cases.s017", "실행 계획"), pactId, Icons.CODE_BRANCH);
         for (JSONValue gt : values(row, "gate_tasks")) {
             JSONObject task = gt.isObject();
             String ver = str(task, "producer_delegate") + " → " + str(task, "verifier_delegate");
@@ -620,11 +622,12 @@ public class Cases implements EntryPoint {
                     () -> Host.publishCaseReport(id, "confluence", ""), false, Icons.EXTERNAL_LINK, false);
         }
 
+        HTMLElement stagePanel = renderLifecycleStageGraph(state);
+        stagePanel.classList.add("case-stage-panel");
         List<JSONValue> dagRaw = values(row, "dag_nodes");
         if (!dagRaw.isEmpty()) {
+            stagePanel.setAttribute("data-has-dag", "true");
             renderPactDagAndKanban(id, pactId, dagRaw);
-        } else {
-            renderLifecycleStageGraph(state);
         }
         List<HTMLElement> graphPanels = new ArrayList<>();
         elemental2.dom.NodeList<elemental2.dom.Element> pNodes = root().querySelectorAll(".flow-panel, .kanban-board");
@@ -1739,7 +1742,7 @@ public class Cases implements EntryPoint {
             if (!p50.isEmpty() && !p85.isEmpty()) {
                 fieldWithIcon(c, Labels.t("cases.s026", "예측 ETA"), "P50 " + p50 + Labels.t("cases.s027", "분 ~ P85 ") + p85 + Labels.t("cases.s025", "분"), Icons.BOLT);
             } else {
-                fieldWithIcon(c, Labels.t("cases.s028", "예측 단계"), str(eta, "stage"), Icons.COMPASS_DRAFTING);
+                fieldWithIcon(c, Labels.t("cases.s028", "예측 단계"), forecastStageLabel(str(eta, "stage")), Icons.COMPASS_DRAFTING);
             }
         }
     }
@@ -1810,7 +1813,7 @@ public class Cases implements EntryPoint {
         );
     }
 
-    private void renderLifecycleStageGraph(String currentState) {
+    private HTMLElement renderLifecycleStageGraph(String currentState) {
         String[][] stages = new String[][]{
                 {"s0", "STAGE 1", Labels.t("cases.s043", "접수 및 분류"), "triage"},
                 {"s1", "STAGE 2", Labels.t("cases.s044", "원인 분석 및 증거 확보"), "investigating"},
@@ -1831,7 +1834,7 @@ public class Cases implements EntryPoint {
                 edges.add(new FlowGraph.Edge(stages[i - 1][0], stages[i][0], i <= activeIdx ? "active" : "normal", ""));
             }
         }
-        FlowGraph.render(
+        return FlowGraph.render(
                 root(),
                 "CASE LIFECYCLE GRAPH",
                 Labels.t("cases.s050", "케이스 생명주기 진행 흐름 그래프"),
@@ -1841,6 +1844,22 @@ public class Cases implements EntryPoint {
                 nodes,
                 edges
         );
+    }
+
+    private static String forecastStageLabel(String stage) {
+        if (stage == null || stage.isEmpty()) return "";
+        switch (stage) {
+            case "uphill_exploring":
+                return Labels.t("cases.s190", "원인 탐색 중 (ETA 산출 전)");
+            case "cold_start":
+                return Labels.t("cases.s191", "초기 표본 수집 중");
+            case "empirical_downhill":
+                return Labels.t("cases.s192", "실측 기반 예측");
+            case "verified":
+                return Labels.t("cases.s061", "검증 완료");
+            default:
+                return stateLabel(stage);
+        }
     }
 
     private static int caseLane(String state) {

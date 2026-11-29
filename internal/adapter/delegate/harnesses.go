@@ -87,6 +87,14 @@ func PrepareAgyRuntime(
 	prompt := stdinText
 	if strings.TrimSpace(prompt) == "" {
 		prompt = " "
+	} else if strings.HasPrefix(strings.TrimLeft(prompt, " \t"), "/") {
+		// Prevent user text starting with `/...` from triggering slash command expansion while keeping `--mode plan` active.
+		prompt = "\n" + prompt
+	}
+	if len(prompt) > maxAntigravityArgPromptLen {
+		head := prompt[:32*1024]
+		tail := prompt[len(prompt)-(maxAntigravityArgPromptLen-33*1024):]
+		prompt = head + "\n...[middle conversation elided for CLI argv limit]...\n" + tail
 	}
 	adjustedArgv = append(adjustedArgv, "--print="+prompt)
 	return adjustedArgv, "", nil
@@ -107,12 +115,23 @@ func PrepareAgyRuntimeForEndpoint(
 	stdinText string,
 	argv, childEnv []string,
 ) (adjustedArgv []string, adjustedEnv []string, remainingStdin string, extraRedactSecret string, err error) {
-	baseArgv, remStdin, _ := PrepareAgyRuntime(sandboxHome, effectiveZone, outerOSSandboxActive, stdinText, argv)
+	isPlanMode := false
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == "--mode" && argv[i+1] == "plan" {
+			isPlanMode = true
+			break
+		}
+	}
+	effectiveStdin := stdinText
+	if isPlanMode && isAntigravityOAuthEndpoint(effectiveEP) && strings.TrimSpace(effectiveStdin) != "" {
+		effectiveStdin = effectiveStdin + "\n\n(Non-interactive headless consult: do not call ask_question, invoke_subagent, or run_command; answer directly from the context above.)"
+	}
+	baseArgv, remStdin, _ := PrepareAgyRuntime(sandboxHome, effectiveZone, outerOSSandboxActive, effectiveStdin, argv)
 	adjustedEnv = slices.Clone(childEnv)
 	if !isAntigravityOAuthEndpoint(effectiveEP) {
 		return baseArgv, adjustedEnv, remStdin, "", nil
 	}
-	accessTok, settingsPath, stErr := StageEphemeralAntigravityOAuth(ctx, sandboxHome, effectiveEP, false, nil)
+	accessTok, settingsPath, stErr := stageEphemeralAntigravityOAuthWithMode(ctx, sandboxHome, effectiveEP, false, isPlanMode, nil)
 	if stErr != nil {
 		return nil, nil, "", "", stErr
 	}
@@ -135,7 +154,7 @@ func PrepareMagiRuntime(
 	effectiveEP zone.EndpointProfile,
 	allowedLocalURL, proxyToken string,
 	argv, childEnv []string,
-) (adjustedArgv []string, adjustedEnv []string, allowedReadSubpaths []string) {
+) (adjustedArgv []string, adjustedEnv []string, allowedReadSubpaths []string, err error) {
 	_ = effectiveZone
 	adjustedArgv = slices.Clone(argv)
 	adjustedEnv = slices.Clone(childEnv)
@@ -160,14 +179,19 @@ func PrepareMagiRuntime(
 	if strings.TrimSpace(sandboxHome) != "" {
 		cfgDir := filepath.Join(sandboxHome, ".magi-cfg")
 		dataDir := filepath.Join(sandboxHome, ".magi-data")
-		_ = os.MkdirAll(cfgDir, 0o700)
-		_ = os.MkdirAll(dataDir, 0o700)
+		if mkErr := os.MkdirAll(cfgDir, 0o700); mkErr != nil {
+			return nil, nil, nil, fmt.Errorf("create magi sandbox config dir: %w", mkErr)
+		}
+		if mkErr := os.MkdirAll(dataDir, 0o700); mkErr != nil {
+			return nil, nil, nil, fmt.Errorf("create magi sandbox data dir: %w", mkErr)
+		}
 		if isReadOnlyConsult {
 			// In read-only Consult/Verify (`-permission deny`), tools are disabled and NERV owns verification;
-			// disable pre-flight exploration planner and multi-round council gate so single-turn consults
-			// complete in 1 LLM round instead of looping 10+ council rounds waiting for blocked tool evidence.
-			const consultCfg = "[orchestration]\nplanner = false\n\n[council]\nenabled = false\n"
-			_ = os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(consultCfg), 0o600)
+			// disable the multi-round council gate and workflow pipeline so single-turn consults complete cleanly.
+			const consultCfg = "[council]\nenabled = false\n"
+			if wErr := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(consultCfg), 0o600); wErr != nil {
+				return nil, nil, nil, fmt.Errorf("write magi consult config.toml: %w", wErr)
+			}
 			adjustedEnv = append(adjustedEnv, "MAGI_WORKFLOW=false")
 		}
 		adjustedEnv = append(adjustedEnv,
@@ -184,7 +208,7 @@ func PrepareMagiRuntime(
 		}
 		adjustedEnv = append(adjustedEnv, "MAGI_API_KEY="+apiKey)
 	}
-	return adjustedArgv, adjustedEnv, nil
+	return adjustedArgv, adjustedEnv, nil, nil
 }
 
 // NormalizeHarnessOutput extracts clean assistant text and token counts from each native CLI's
@@ -380,11 +404,25 @@ func ExtractHarnessErrorMessage(harness, rawStdout string) string {
 		trimmed := strings.TrimSpace(rawStdout)
 		if strings.HasPrefix(trimmed, "{") {
 			var env struct {
-				Status string `json:"status"`
-				Error  string `json:"error"`
+				Status        string `json:"status"`
+				Response      string `json:"response"`
+				Error         string `json:"error"`
+				DeniedActions []struct {
+					Action      string `json:"action"`
+					DisplayName string `json:"display_name"`
+				} `json:"denied_actions"`
 			}
-			if json.Unmarshal([]byte(trimmed), &env) == nil && env.Status != "SUCCESS" && strings.TrimSpace(env.Error) != "" {
-				return strings.TrimSpace(env.Error)
+			if json.Unmarshal([]byte(trimmed), &env) == nil {
+				if env.Status != "SUCCESS" && strings.TrimSpace(env.Error) != "" {
+					return strings.TrimSpace(env.Error)
+				}
+				if strings.TrimSpace(env.Response) == "" && len(env.DeniedActions) > 0 {
+					act := strings.TrimSpace(env.DeniedActions[0].Action)
+					if act == "" {
+						act = strings.TrimSpace(env.DeniedActions[0].DisplayName)
+					}
+					return "headless permission denied for action " + act
+				}
 			}
 		}
 	case "codex":

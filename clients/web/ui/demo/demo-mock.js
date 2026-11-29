@@ -861,6 +861,7 @@
     if (!card) return json(404, {error: "대기 중인 결정을 찾을 수 없습니다"});
     const assignees = assigneesForDecision(card);
     const seatId = String(body.target_seat || "").trim() || assignees[0];
+    const sessId = String(body.session_id || "default").trim() || "default";
     const seatObj = state.seats.find(s => s.seat_id === seatId);
     const del = seatObj?.delegate || "claude";
     let answer;
@@ -877,6 +878,7 @@
       case_id: card.case_id,
       decision_id: card.decision_id,
       target_seat: seatId,
+      session_id: sessId,
       delegate: del,
       question: q,
       answer,
@@ -2157,7 +2159,15 @@
             if (relRow?.gitops_report) gitops_reports[it.decision_id] = relRow.gitops_report;
           }
         }
-        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries, case_links, doc_refs, ci_reports, gitops_reports});
+        const seat_sessions = Object.fromEntries(byZone(state.seats, "secure").map(s => [
+          s.seat_id,
+          Array.from(new Set([
+            "default",
+            "resume-cli-01",
+            ...((state.seatInquiries[s.seat_id] || []).map(x => x.session_id).filter(Boolean))
+          ]))
+        ]));
+        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries, seat_sessions, case_links, doc_refs, ci_reports, gitops_reports});
       }
       case "/api/cases": {
         const vaults = state.settings.vaults.filter(v => z === "secure" || v.zone === "open").map(v => ({name: v.name, zone: v.zone}));

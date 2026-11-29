@@ -60,5 +60,5 @@ public final class Host {
     public static native void steerCase(String caseId, String bodyJson, JsonCallback onDone);
     public static native void openCaseSteer(String caseId);
     public static native String consumeSteerFocusCase();
-    public static native void ask(String caseId, String decisionId, String targetSeat, String question);
+    public static native void ask(String caseId, String decisionId, String targetSeat, String sessionId, String question);
 }

@@ -428,7 +428,6 @@ public class Seats implements EntryPoint {
         HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         panel.className = "flow-panel form-panel seat-console-panel";
         if (askOpen) panel.open = true;
-        panel.addEventListener("toggle", evt -> askOpen = panel.open);
 
         HTMLElement sum = add(panel, "summary", "");
         sum.className = "form-summary";
@@ -463,18 +462,25 @@ public class Seats implements EntryPoint {
         HTMLElement chipRow = add(panel, "div", "");
         chipRow.className = "session-chips";
 
+        HTMLElement thread = add(panel, "div", "");
+        thread.id = "seat-console-thread";
+        thread.className = "inquiry-thread chat-viewport";
+
+        HTMLElement composer = add(panel, "div", "");
+        composer.className = "chat-composer";
+
         HTMLElement qInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
         qInput.id = "ask-seat-question";
         qInput.className = "form-span-full agent-prompt-textarea";
         qInput.setAttribute("type", "textarea");
-        qInput.setAttribute("rows", "4");
+        qInput.setAttribute("rows", "3");
         qInput.setAttribute("label", Labels.t("seats.s034", "에이전트에게 보낼 메시지 또는 질문"));
         qInput.setAttribute("aria-label", Labels.t("seats.s034", "에이전트에게 보낼 메시지 또는 질문"));
         qInput.setAttribute("placeholder", Labels.t("seats.s035", "예: 현재 담당 서비스의 핵심 제약사항과 주의할 부작용을 알려줘"));
-        panel.appendChild(qInput);
+        composer.appendChild(qInput);
 
-        HTMLElement actions = add(panel, "div", "");
-        actions.className = "form-actions";
+        HTMLElement actions = add(composer, "div", "");
+        actions.className = "form-actions chat-composer-actions";
 
         Runnable sendMessage = () -> {
             String sid = fieldValue(seatSelect).trim();
@@ -502,9 +508,12 @@ public class Seats implements EntryPoint {
         });
         actionWithIcon(actions, Labels.t("seats.s036", "질문 보내기"), sendMessage, true, Icons.PAPER_PLANE, false).id = "submit-seat-ask";
 
-        HTMLElement thread = add(panel, "div", "");
-        thread.id = "seat-console-thread";
-        thread.className = "inquiry-thread";
+        panel.addEventListener("toggle", evt -> {
+            askOpen = panel.open;
+            if (panel.open) {
+                DomGlobal.requestAnimationFrame(ts -> thread.scrollTop = thread.scrollHeight);
+            }
+        });
 
         final Runnable[] redrawTranscript = new Runnable[]{null};
         redrawTranscript[0] = () -> {
@@ -562,7 +571,12 @@ public class Seats implements EntryPoint {
                 if (chipCount >= 12 && !sName.equals(activeAskSession)) continue;
                 chipCount++;
                 HTMLElement chip = add(chipRow, "md-suggestion-chip", "");
-                chip.setAttribute("label", Labels.t("seats.s038", "세션: ") + sName);
+                String chipTitle = titleBySession.get(sName);
+                String shortId = sName.length() > 14 ? (sName.substring(0, 8) + "…") : sName;
+                String chipLabel = (!"default".equals(sName) && chipTitle != null && !chipTitle.isEmpty())
+                        ? (Labels.t("seats.s038", "세션: ") + shortId + " - " + chipTitle)
+                        : (Labels.t("seats.s038", "세션: ") + sName);
+                chip.setAttribute("label", chipLabel);
                 chip.setAttribute("data-session-chip", sName);
                 Icons.slot(chip, "icon", (!creatingNewSession[0] && sName.equals(activeAskSession)) ? Icons.CIRCLE_CHECK_SOLID : Icons.CODE_BRANCH);
                 chip.addEventListener("click", evt -> {
@@ -625,36 +639,53 @@ public class Seats implements EntryPoint {
             for (JSONObject inq : turnsToRender) {
                 String sessId = str(inq, "session_id");
                 if (sessId.isEmpty()) sessId = activeAskSession;
+                String displaySess = sessId.length() > 18 ? (sessId.substring(0, 8) + "…") : sessId;
                 rendered++;
 
                 String src = str(inq, "source");
                 boolean isLive = "delegate_consult".equals(src);
                 boolean isAlert = "security_alert".equals(src);
                 HTMLElement turn = add(thread, "div", "");
-                turn.className = "inquiry-turn";
+                turn.className = "inquiry-turn chat-exchange";
                 turn.setAttribute("data-source", src.isEmpty() ? "dossier_brief" : src);
 
-                HTMLElement meta = add(turn, "div", "");
-                meta.className = "inquiry-meta";
-                add(meta, "div", "[" + sessId + "] " + Labels.t("seats.s039", "질문: ") + str(inq, "question")).className = "inquiry-q";
+                HTMLElement userBubble = add(turn, "div", "");
+                userBubble.className = "chat-bubble chat-bubble-user";
+                HTMLElement userMeta = add(userBubble, "div", "");
+                userMeta.className = "chat-bubble-meta";
+                HTMLElement sessTag = add(userMeta, "span", "[" + displaySess + "]");
+                sessTag.className = "chat-session-tag";
+                sessTag.title = sessId;
+                HTMLElement userBody = add(userBubble, "div", "");
+                userBody.className = "chat-user-body";
+                renderMarkdown(userBody, str(inq, "question"));
+
+                HTMLElement agentBubble = add(turn, "div", "");
+                agentBubble.className = "chat-bubble chat-bubble-agent";
+                HTMLElement agentHead = add(agentBubble, "div", "");
+                agentHead.className = "inquiry-meta chat-agent-head";
+                String delLabel = str(inq, "delegate");
+                String speakerText = delLabel.isEmpty() ? activeAskSeat : (activeAskSeat + " (" + delLabel + ")");
+                add(agentHead, "span", speakerText).className = "inquiry-speaker";
 
                 String bText = isAlert ? Labels.t("seats.s042", "보안 경보 - 응답 폐기")
                         : (isLive ? Labels.t("seats.s040", "에이전트 답변") : Labels.t("seats.s041", "에이전트 지식 요약"));
                 String bTone = isAlert ? "error" : (isLive ? "active" : "neutral");
-                add(meta, "small", bText).setAttribute("data-tone", bTone);
+                add(agentHead, "small", bText).setAttribute("data-tone", bTone);
 
                 String errMsg = str(inq, "error");
                 if (!errMsg.isEmpty()) {
-                    add(turn, "div", errMsg).className = "inquiry-err";
+                    add(agentBubble, "div", errMsg).className = "inquiry-err";
                 }
-                HTMLElement aEl = add(turn, "div", "");
+                HTMLElement aEl = add(agentBubble, "div", "");
                 aEl.className = "inquiry-a";
-                add(aEl, "div", activeAskSeat + " (" + str(inq, "delegate") + ")").className = "inquiry-speaker";
                 renderMarkdown(aEl, str(inq, "answer"));
             }
             if (rendered == 0) {
-                add(thread, "p", Labels.t("seats.s044", "선택한 세션에 아직 주고받은 대화가 없습니다. 위 입력창에서 질문을 보내 세션을 시작하세요.")).className = "inquiry-caution";
+                add(thread, "p", Labels.t("seats.s044", "선택한 세션에 아직 주고받은 대화가 없습니다. 아래 입력창에서 질문을 보내 세션을 시작하세요.")).className = "inquiry-caution chat-empty-hint";
             }
+            thread.scrollTop = thread.scrollHeight;
+            DomGlobal.requestAnimationFrame(ts -> thread.scrollTop = thread.scrollHeight);
         };
 
         seatSelect.addEventListener("change", evt -> {

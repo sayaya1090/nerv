@@ -942,10 +942,15 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	if len(sessionTurns) > 0 {
 		var turnLines []string
 		for _, pt := range sessionTurns {
+			if pt.Source == "dossier_brief" && pt.Delegate == "coordinator" {
+				continue
+			}
 			turnLines = append(turnLines, "Q: "+pt.Question)
 			turnLines = append(turnLines, "A: "+pt.Answer)
 		}
-		contextSections = append(contextSections, strings.Join(turnLines, "\n"))
+		if len(turnLines) > 0 {
+			contextSections = append(contextSections, trimUTF8Tail(strings.Join(turnLines, "\n"), 12*1024))
+		}
 	}
 
 	inqID := newRandomInquiryID("seat_" + st.SeatID)
@@ -956,7 +961,9 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	if len(s.delegates) > 0 {
 		if del, hasDel := s.delegates[st.Delegate]; hasDel {
 			askDir, _, cleanupDir, dErr := s.prepareSeatConsultWorkspace(ctx, st, "seat-ask", inqID)
-			if dErr == nil {
+			if dErr != nil {
+				consultErrStr = dErr.Error()
+			} else {
 				defer cleanupDir()
 				prompt := q
 				if len(contextSections) > 0 {
@@ -999,6 +1006,8 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 					answer = strings.TrimSpace(out.Text)
 					source = "delegate_consult"
 					recordedDelegate = st.Delegate
+				} else {
+					consultErrStr = fmt.Sprintf("%s returned an empty response", st.Delegate)
 				}
 			}
 		}

@@ -21,6 +21,7 @@ import jsinterop.base.Js;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,6 +39,7 @@ public class Inbox implements EntryPoint {
     private final Set<String> expandedInquiries = new HashSet<>();
     private final Map<String, String> draftQuestions = new HashMap<>();
     private final Map<String, String> draftSeats = new HashMap<>();
+    private final Map<String, String> draftSessions = new HashMap<>();
 
     private Subscription live;
 
@@ -85,6 +87,8 @@ public class Inbox implements EntryPoint {
         JSONObject payload = parse(source);
         JSONObject inquiriesMap = obj(payload, "inquiries");
         JSONObject assigneesMap = obj(payload, "assignees");
+        JSONObject seatSessionsMap = obj(payload, "seat_sessions");
+        JSONObject seatSessionMetaMap = obj(payload, "seat_session_meta");
         JSONObject caseLinksMap = obj(payload, "case_links");
         JSONObject ciReportsMap = obj(payload, "ci_reports");
         JSONObject gitopsReportsMap = obj(payload, "gitops_reports");
@@ -261,7 +265,7 @@ public class Inbox implements EntryPoint {
                 }
             }
 
-            renderInquiryBox(c, caseId, id, cardKey, row, highRisk, inquiriesMap, assigneesMap);
+            renderInquiryBox(c, caseId, id, cardKey, row, highRisk, inquiriesMap, assigneesMap, seatSessionsMap, seatSessionMetaMap);
 
             String snapshot = str(payload, "snapshot_token");
             HTMLElement optionsStack = add(c, "div", "");
@@ -332,6 +336,7 @@ public class Inbox implements EntryPoint {
         expandedInquiries.retainAll(activeKeys);
         draftQuestions.keySet().retainAll(activeKeys);
         draftSeats.keySet().retainAll(activeKeys);
+        draftSessions.keySet().retainAll(activeKeys);
         if (root().childElementCount == 0) {
             empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다."));
         }
@@ -345,7 +350,9 @@ public class Inbox implements EntryPoint {
             JSONObject decisionRow,
             boolean highRisk,
             JSONObject inquiriesMap,
-            JSONObject assigneesMap
+            JSONObject assigneesMap,
+            JSONObject seatSessionsMap,
+            JSONObject seatSessionMetaMap
     ) {
         HTMLElement box = add(cardEl, "div", "");
         box.className = "inquiry-box";
@@ -394,6 +401,7 @@ public class Inbox implements EntryPoint {
                 if (inq == null) continue;
                 String src = str(inq, "source");
                 String seat = str(inq, "target_seat");
+                String inqSess = str(inq, "session_id");
                 String del = str(inq, "delegate");
                 String errMsg = str(inq, "error");
                 boolean isAgentConsult = "delegate_consult".equals(src);
@@ -405,7 +413,8 @@ public class Inbox implements EntryPoint {
 
                 HTMLElement metaRow = add(turn, "div", "");
                 metaRow.className = "inquiry-meta";
-                HTMLElement qEl = add(metaRow, "div", Labels.t("inbox.s026", "질문 (") + seat + Labels.t("inbox.s027", " 앞): ") + str(inq, "question"));
+                String sessPrefix = (!inqSess.isEmpty() && !"default".equals(inqSess)) ? ("[" + inqSess + "] ") : "";
+                HTMLElement qEl = add(metaRow, "div", sessPrefix + Labels.t("inbox.s026", "질문 (") + seat + Labels.t("inbox.s027", " 앞): ") + str(inq, "question"));
                 qEl.className = "inquiry-q";
 
                 String badgeText = isSecurityAlert ? Labels.t("inbox.s028", "보안 경보 - 응답 폐기")
@@ -449,7 +458,120 @@ public class Inbox implements EntryPoint {
             add(opt, "div", seatId).setAttribute("slot", "headline");
             seatSelect.appendChild(opt);
         }
-        seatSelect.addEventListener("change", evt -> draftSeats.put(cardKey, fieldValue(seatSelect)));
+
+        HTMLElement sessionSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        sessionSelect.className = "inquiry-session";
+        sessionSelect.setAttribute("label", Labels.t("inbox.s062", "대화 세션 선택"));
+        sessionSelect.setAttribute("aria-label", Labels.t("inbox.s062", "대화 세션 선택"));
+        Icons.slot(sessionSelect, "leading-icon", Icons.CODE_BRANCH);
+
+        HTMLElement newSessionInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        newSessionInput.className = "inquiry-session-input";
+        newSessionInput.setAttribute("label", Labels.t("inbox.s064", "새 세션 ID"));
+        newSessionInput.setAttribute("aria-label", Labels.t("inbox.s064", "새 세션 ID"));
+        newSessionInput.setAttribute("placeholder", "s-2");
+        Icons.slot(newSessionInput, "leading-icon", Icons.CODE_BRANCH);
+        newSessionInput.setAttribute("hidden", "");
+
+        final boolean[] creatingNewSession = new boolean[]{false};
+        Runnable rebuildSessionOptions = () -> {
+            String curSeat = fieldValue(seatSelect).trim();
+            if (curSeat.isEmpty()) curSeat = initialSeat;
+            while (sessionSelect.firstChild != null) sessionSelect.removeChild(sessionSelect.firstChild);
+            Icons.slot(sessionSelect, "leading-icon", Icons.CODE_BRANCH);
+
+            Map<String, String> titleBySession = new HashMap<>();
+            if (seatSessionMetaMap != null && !curSeat.isEmpty()) {
+                for (JSONValue mv : values(seatSessionMetaMap, curSeat)) {
+                    JSONObject mo = mv.isObject();
+                    if (mo != null && !str(mo, "session_id").isEmpty() && !str(mo, "title").isEmpty()) {
+                        titleBySession.put(str(mo, "session_id"), str(mo, "title"));
+                    }
+                }
+            }
+            Set<String> known = new LinkedHashSet<>();
+            known.add("default");
+            if (seatSessionsMap != null && !curSeat.isEmpty()) {
+                for (JSONValue sv : values(seatSessionsMap, curSeat)) {
+                    if (sv.isString() != null && !sv.isString().stringValue().trim().isEmpty()) {
+                        known.add(sv.isString().stringValue().trim());
+                    }
+                }
+            }
+            for (JSONValue iv : history) {
+                JSONObject inq = iv.isObject();
+                if (inq != null && curSeat.equals(str(inq, "target_seat")) && !str(inq, "session_id").isEmpty()) {
+                    known.add(str(inq, "session_id"));
+                }
+            }
+            String activeSess = draftSessions.get(cardKey);
+            if (activeSess == null || activeSess.trim().isEmpty()) {
+                activeSess = "default";
+            }
+            if (!creatingNewSession[0]) {
+                known.add(activeSess);
+            }
+            for (String sName : known) {
+                HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+                opt.setAttribute("value", sName);
+                if (!creatingNewSession[0] && sName.equals(activeSess)) opt.setAttribute("selected", "");
+                String t = titleBySession.get(sName);
+                String headline = (!"default".equals(sName) && t != null && !t.isEmpty()) ? (sName + " - " + t) : sName;
+                add(opt, "div", headline).setAttribute("slot", "headline");
+                sessionSelect.appendChild(opt);
+            }
+            HTMLElement newOpt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+            newOpt.setAttribute("value", "__new__");
+            if (creatingNewSession[0]) newOpt.setAttribute("selected", "");
+            add(newOpt, "div", Labels.t("inbox.s063", "+ 새 세션 열기")).setAttribute("slot", "headline");
+            sessionSelect.appendChild(newOpt);
+            setFieldValue(sessionSelect, creatingNewSession[0] ? "__new__" : activeSess);
+            if (creatingNewSession[0]) {
+                newSessionInput.removeAttribute("hidden");
+                setFieldValue(newSessionInput, activeSess);
+            } else {
+                newSessionInput.setAttribute("hidden", "");
+            }
+        };
+        rebuildSessionOptions.run();
+
+        seatSelect.addEventListener("change", evt -> {
+            String pickedSeat = fieldValue(seatSelect);
+            draftSeats.put(cardKey, pickedSeat);
+            creatingNewSession[0] = false;
+            draftSessions.put(cardKey, "default");
+            rebuildSessionOptions.run();
+        });
+        sessionSelect.addEventListener("change", evt -> {
+            String pickedSess = fieldValue(sessionSelect).trim();
+            if ("__new__".equals(pickedSess)) {
+                Set<String> existing = new LinkedHashSet<>();
+                existing.add("default");
+                String curSeat = fieldValue(seatSelect).trim();
+                if (seatSessionsMap != null && !curSeat.isEmpty()) {
+                    for (JSONValue sv : values(seatSessionsMap, curSeat)) {
+                        if (sv.isString() != null && !sv.isString().stringValue().trim().isEmpty()) {
+                            existing.add(sv.isString().stringValue().trim());
+                        }
+                    }
+                }
+                int idx = Math.max(2, existing.size() + 1);
+                while (existing.contains("s-" + idx)) idx++;
+                String suggested = "s-" + idx;
+                creatingNewSession[0] = true;
+                draftSessions.put(cardKey, suggested);
+                rebuildSessionOptions.run();
+                newSessionInput.focus();
+            } else if (!pickedSess.isEmpty()) {
+                creatingNewSession[0] = false;
+                draftSessions.put(cardKey, pickedSess);
+                newSessionInput.setAttribute("hidden", "");
+            }
+        });
+        newSessionInput.addEventListener("input", evt -> {
+            String typed = fieldValue(newSessionInput).trim();
+            draftSessions.put(cardKey, typed.isEmpty() ? "default" : typed);
+        });
 
         HTMLElement input = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
         input.className = "inquiry-input agent-prompt-textarea";
@@ -486,6 +608,8 @@ public class Inbox implements EntryPoint {
         HTMLElement formRow = add(box, "div", "");
         formRow.className = "inquiry-form";
         formRow.appendChild(seatSelect);
+        formRow.appendChild(sessionSelect);
+        formRow.appendChild(newSessionInput);
         formRow.appendChild(input);
 
         Runnable send = () -> {
@@ -494,8 +618,15 @@ public class Inbox implements EntryPoint {
                 input.focus();
                 return;
             }
+            String selSess = fieldValue(sessionSelect).trim();
+            String resolvedSess = "__new__".equals(selSess) || creatingNewSession[0]
+                    ? fieldValue(newSessionInput).trim()
+                    : selSess;
+            if (resolvedSess.isEmpty()) resolvedSess = "default";
+            creatingNewSession[0] = false;
+            draftSessions.put(cardKey, resolvedSess);
             draftQuestions.remove(cardKey);
-            Host.ask(caseId, decisionId, fieldValue(seatSelect), q);
+            Host.ask(caseId, decisionId, fieldValue(seatSelect), resolvedSess, q);
         };
         input.addEventListener("keydown", evt -> {
             KeyboardEvent ke = Js.uncheckedCast(evt);

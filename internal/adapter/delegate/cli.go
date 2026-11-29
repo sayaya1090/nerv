@@ -616,7 +616,10 @@ func (d *CLIDelegate) runProcess(
 			if proxy.ProxyToken == "" && strings.TrimSpace(effectiveEP.BaseURL) == "" {
 				magiEndpointURL = ""
 			}
-			execArgv, childEnv, allowedReadSubpaths = PrepareMagiRuntime(sandboxHome, effectiveZone, effectiveEP, magiEndpointURL, proxy.ProxyToken, execArgv, childEnv)
+			execArgv, childEnv, allowedReadSubpaths, err = PrepareMagiRuntime(sandboxHome, effectiveZone, effectiveEP, magiEndpointURL, proxy.ProxyToken, execArgv, childEnv)
+			if err != nil {
+				return port.RunOutput{}, err
+			}
 		}
 	}
 	if d.cfg.Harness == "opencode" {
@@ -755,6 +758,11 @@ func (d *CLIDelegate) runProcess(
 			return out, fmt.Errorf("%s exited with error: %w (%s)", d.cfg.Harness, waitErr, errMsg)
 		}
 		return out, fmt.Errorf("%s exited with error: %w", d.cfg.Harness, waitErr)
+	}
+	if strings.TrimSpace(out.Text) == "" {
+		if errMsg := zone.RedactSecrets(strings.TrimSpace(ExtractHarnessErrorMessage(d.cfg.Harness, stdout.String())), redactSecrets...); errMsg != "" {
+			return out, fmt.Errorf("%s reported error: %s", d.cfg.Harness, errMsg)
+		}
 	}
 	return out, nil
 }

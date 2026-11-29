@@ -257,7 +257,7 @@ func TestTemplateRoutesMultiModelVisionConsultOnlyAndLifecycleEnforcement(t *tes
 			{Name: "gemini-4-carbon-medium", Modalities: []string{"text", "multimodal"}},
 		},
 	}
-	svc.WithEndpointAuthAvailability(func(string) bool { return true })
+	svc.WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 	svc.WithEndpoints([]zone.EndpointProfile{corpEP, gemOAuthEP})
 	if _, err := svc.SelectTemplateRoute(archetype.CodeReadWrite, zone.Secure, "google-gemini", "codex", ""); err == nil {
 		t.Fatal("P2-3 regression: expected codex to be excluded on gemini_oauth endpoint")
@@ -269,21 +269,41 @@ func TestTemplateRoutesMultiModelVisionConsultOnlyAndLifecycleEnforcement(t *tes
 		t.Fatal("P2-1 regression: expected shim-backed opencode on daily-cloudcode-pa.googleapis.com to exclude vision_input")
 	}
 
-	// [P2-2] On Linux (where host Antigravity Keychain OAuth is unsupported), gemini_oauth routes MUST NOT
-	// appear in TemplateRoutes and ProvisionSeat MUST fail closed before first execution!
-	if app.DefaultEndpointAuthModeAvailableForGOOS("linux", zone.AuthModeGeminiOAuth) {
-		t.Fatal("P2-2 regression: expected gemini_oauth to be unavailable on linux")
+	// [P2-2 & 7c094a0 P2-1] On Linux:
+	//   - Antigravity Keychain endpoint (`daily-cloudcode-pa.googleapis.com` + `gemini_oauth`) MUST be excluded/rejected!
+	//   - Standard Google Gemini REST OAuth endpoint (`generativelanguage.googleapis.com` + `gemini_oauth`, `~/.gemini/oauth_creds.json`) MUST remain available!
+	stdGeminiRestOAuthEP := zone.EndpointProfile{
+		Name:              "gemini-rest-oauth",
+		Zone:              zone.Secure,
+		BaseURL:           "https://generativelanguage.googleapis.com",
+		AuthMode:          zone.AuthModeGeminiOAuth,
+		ApprovedForSecure: true,
+		FallbackModel:     "gemini-2.5-pro",
+		Harnesses:         []string{"opencode"},
+		Models: []zone.EndpointModel{
+			{Name: "gemini-2.5-pro", Modalities: []string{"text", "multimodal"}},
+		},
 	}
-	svc.WithEndpointAuthAvailability(func(mode string) bool {
-		return app.DefaultEndpointAuthModeAvailableForGOOS("linux", mode)
+	if app.DefaultEndpointAuthAvailableForGOOS("linux", gemOAuthEP) {
+		t.Fatal("P2-2 regression: expected daily-cloudcode-pa.googleapis.com gemini_oauth to be unavailable on linux")
+	}
+	if !app.DefaultEndpointAuthAvailableForGOOS("linux", stdGeminiRestOAuthEP) {
+		t.Fatal("7c094a0 P2-1 regression: standard generativelanguage.googleapis.com gemini_oauth must remain available on linux")
+	}
+	svc.WithEndpoints([]zone.EndpointProfile{corpEP, gemOAuthEP, stdGeminiRestOAuthEP})
+	svc.WithEndpointAuthAvailability(func(ep zone.EndpointProfile) bool {
+		return app.DefaultEndpointAuthAvailableForGOOS("linux", ep)
 	})
 	for _, r := range svc.TemplateRoutes(zone.Secure) {
 		if r.Endpoint == "google-gemini" {
-			t.Fatalf("P2-2 regression: unavailable gemini_oauth route leaked into TemplateRoutes on linux: %+v", r)
+			t.Fatalf("P2-2 regression: unavailable Antigravity Keychain gemini_oauth route leaked into TemplateRoutes on linux: %+v", r)
 		}
 	}
+	if _, err := svc.SelectTemplateRoute(archetype.CodeReadWrite, zone.Secure, "gemini-rest-oauth", "opencode", ""); err != nil {
+		t.Fatalf("7c094a0 P2-1 regression: expected standard Gemini REST OAuth endpoint to remain selectable on linux, got %v", err)
+	}
 	if _, err := svc.SelectTemplateRoute(archetype.CodeReadWrite, zone.Secure, "google-gemini", "opencode", ""); err == nil {
-		t.Fatal("P2-2 regression: expected SelectTemplateRoute to reject gemini_oauth on linux")
+		t.Fatal("P2-2 regression: expected SelectTemplateRoute to reject Antigravity Keychain gemini_oauth on linux")
 	}
 	if err := svc.ProvisionSeat(ctx, archetype.Seat{
 		SeatID:            "linux-oauth-seat",

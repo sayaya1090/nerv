@@ -172,9 +172,9 @@ func TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE(t *testing.T) {
 	}
 	askRec := httptest.NewRecorder()
 	srv.ServeHTTP(askRec, newLoopbackReq(http.MethodPost, "/api/decisions/ask",
-		`{"case_id":"CASE-90","decision_id":"dec_90","target_seat":"orders-api","question":"원가율이 포함됐나요?"}`, srv.Token()))
-	if askRec.Code != http.StatusOK || !strings.Contains(askRec.Body.String(), "원가율이 포함됐나요?") || !strings.Contains(askRec.Body.String(), `"delegate":"coordinator"`) || !strings.Contains(askRec.Body.String(), `"source":"context_brief"`) {
-		t.Fatalf("expected 200 OK with coordinator context_brief from /api/decisions/ask, got %d: %s", askRec.Code, askRec.Body.String())
+		`{"case_id":"CASE-90","decision_id":"dec_90","target_seat":"orders-api","session_id":"review-s2","question":"원가율이 포함됐나요?"}`, srv.Token()))
+	if askRec.Code != http.StatusOK || !strings.Contains(askRec.Body.String(), "원가율이 포함됐나요?") || !strings.Contains(askRec.Body.String(), `"session_id":"review-s2"`) || !strings.Contains(askRec.Body.String(), `"delegate":"coordinator"`) || !strings.Contains(askRec.Body.String(), `"source":"context_brief"`) {
+		t.Fatalf("expected 200 OK with session_id=review-s2 coordinator context_brief from /api/decisions/ask, got %d: %s", askRec.Code, askRec.Body.String())
 	}
 
 	// High-risk decision MUST reject omitted evidence_token AND client-only self-reported `"evidence_viewed": true`!

@@ -150,20 +150,46 @@ func buildMinimalCoordinatorAuthEnv(hostHome, tmpDir, agyDir string) []string {
 }
 
 // WriteLockedDownAgySettings writes a session-local `settings.json` inside `sandboxHome` that disables
-// non-workspace file access and auto-proceed tool permissions when `agy` runs inside NERV's sandbox.
+// non-workspace file access and interactive approval prompts when `agy` runs headless inside NERV's sandbox.
 func WriteLockedDownAgySettings(sandboxHome string, denyAllInnerTools bool) (string, error) {
+	return writeAgySandboxSettings(sandboxHome, denyAllInnerTools, denyAllInnerTools)
+}
+
+func writeAgySandboxSettings(sandboxHome string, denyAllInnerTools bool, readOnlyConsult bool) (string, error) {
 	cfgDir := filepath.Join(sandboxHome, ".gemini", "antigravity-cli")
 	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
 		return "", err
 	}
-	payload := map[string]any{
-		"allowNonWorkspaceAccess": false,
-		"permissions": map[string]any{
-			"allow": []string{},
-		},
+	denyRules := []string{
+		"execute_url(*)",
+		"download_url(*)",
+		"mcp(*)",
 	}
 	if denyAllInnerTools {
-		payload["agentMode"] = "plan"
+		denyRules = append(denyRules,
+			"read_file(*)",
+			"write_file(*)",
+			"command(*)",
+			"read_url(*)",
+		)
+	} else if readOnlyConsult {
+		denyRules = append(denyRules,
+			"write_file(*)",
+			"command(*)",
+		)
+	}
+	payload := map[string]any{
+		"allowNonWorkspaceAccess": false,
+		"artifactReviewPolicy":    "always-proceed",
+		"permissions": map[string]any{
+			"allow": []string{},
+			"deny":  denyRules,
+		},
+	}
+	if !denyAllInnerTools && !readOnlyConsult {
+		// In Cell Execute mode (`--mode auto`), NERV's outer OS Seatbelt/bwrap sandbox enforces Cell write and
+		// network boundaries while preventing nested macOS `sandbox-exec`, so prevent interactive TUI stalls.
+		payload["toolPermission"] = "always-proceed"
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -186,15 +212,30 @@ func IsHostAntigravityOAuthSupported() bool {
 	return err == nil
 }
 
+func quoteSecurityBatchArg(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
 // StageEphemeralAntigravityOAuth stages ONLY a short-lived, refresh-token-stripped `access_token` inside
-// `sandboxHome` (`<sandboxHome>/Library/Keychains/login.keychain-db` on darwin) WITHOUT touching host keychain
-// preferences (`default-keychain` / `list-keychains`), WITHOUT writing any plaintext token file on disk,
-// and WITHOUT exposing `hostHome` or `refresh_token`.
+// `sandboxHome` (`<sandboxHome>/Library/Keychains/login.keychain-db` on darwin) via `security -i` stdin batching
+// WITHOUT passing secrets in process argv, WITHOUT writing any plaintext token file on disk, WITHOUT touching
+// host keychain preferences (`default-keychain` / `list-keychains`), and WITHOUT exposing `hostHome` or `refresh_token`.
 func StageEphemeralAntigravityOAuth(
 	ctx context.Context,
 	sandboxHome string,
 	ep zone.EndpointProfile,
 	denyAllInnerTools bool,
+	fetcher AntigravityOAuthFetcher,
+) (accessToken string, settingsPath string, err error) {
+	return stageEphemeralAntigravityOAuthWithMode(ctx, sandboxHome, ep, denyAllInnerTools, denyAllInnerTools, fetcher)
+}
+
+func stageEphemeralAntigravityOAuthWithMode(
+	ctx context.Context,
+	sandboxHome string,
+	ep zone.EndpointProfile,
+	denyAllInnerTools bool,
+	readOnlyConsult bool,
 	fetcher AntigravityOAuthFetcher,
 ) (accessToken string, settingsPath string, err error) {
 	if !isAntigravityOAuthEndpoint(ep) {
@@ -207,7 +248,7 @@ func StageEphemeralAntigravityOAuth(
 	if err != nil {
 		return "", "", fmt.Errorf("antigravity gemini_oauth staging requires /usr/bin/security: %w", err)
 	}
-	settingsPath, err = WriteLockedDownAgySettings(sandboxHome, denyAllInnerTools)
+	settingsPath, err = writeAgySandboxSettings(sandboxHome, denyAllInnerTools, readOnlyConsult)
 	if err != nil {
 		return "", "", err
 	}
@@ -235,19 +276,21 @@ func StageEphemeralAntigravityOAuth(
 		"TMPDIR=" + realHome,
 		"PATH=/usr/bin:/bin:/usr/sbin:/sbin",
 	}
+	batch := fmt.Sprintf(
+		"create-keychain -p %s %s\nadd-generic-password -U -s gemini -a antigravity -w %s %s\n",
+		quoteSecurityBatchArg("nerv-ephemeral"),
+		quoteSecurityBatchArg(kcPath),
+		quoteSecurityBatchArg(sanitizedSecret),
+		quoteSecurityBatchArg(kcPath),
+	)
 	var stderr bytes.Buffer
-	createCmd := exec.CommandContext(ctx, secBin, "create-keychain", "-p", "nerv-ephemeral", kcPath)
-	createCmd.Env = sbEnv
-	createCmd.Stderr = &stderr
-	if cErr := createCmd.Run(); cErr != nil {
-		return "", settingsPath, fmt.Errorf("create disposable sandbox keychain: %w (%s)", cErr, strings.TrimSpace(stderr.String()))
-	}
-	stderr.Reset()
-	addCmd := exec.CommandContext(ctx, secBin, "add-generic-password", "-U", "-s", "gemini", "-a", "antigravity", "-w", sanitizedSecret, kcPath)
-	addCmd.Env = sbEnv
-	addCmd.Stderr = &stderr
-	if aErr := addCmd.Run(); aErr != nil {
-		return "", settingsPath, fmt.Errorf("populate disposable sandbox keychain: %w (%s)", aErr, strings.TrimSpace(stderr.String()))
+	secCmd := exec.CommandContext(ctx, secBin, "-i")
+	secCmd.Env = sbEnv
+	secCmd.Stdin = strings.NewReader(batch)
+	secCmd.Stderr = &stderr
+	if sErr := secCmd.Run(); sErr != nil {
+		redactedErr := zone.RedactSecrets(strings.TrimSpace(stderr.String()), sanitizedSecret, accessTok)
+		return "", settingsPath, fmt.Errorf("stage disposable sandbox keychain: %w (%s)", sErr, redactedErr)
 	}
 	return accessTok, settingsPath, nil
 }

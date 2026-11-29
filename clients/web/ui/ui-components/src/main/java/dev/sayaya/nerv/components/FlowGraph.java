@@ -85,7 +85,7 @@ public final class FlowGraph {
             List<Edge> edges
     ) {
         HTMLElement panel = View.add(parent, "section", "");
-        panel.className = "flow-panel";
+        panel.className = "stage-graph".equals(svgClass) ? "flow-panel case-stage-panel" : "flow-panel";
         HTMLElement head = View.add(panel, "header", "");
         head.className = "panel-head";
         HTMLElement titles = View.add(head, "div", "");
@@ -133,7 +133,14 @@ public final class FlowGraph {
         HTMLElement scroll = View.add(panel, "div", "");
         scroll.className = "flow-scroll";
 
+        int maxNodesInAnyRank = 1;
+        for (List<Node> rNodes : ranks.values()) {
+            if (rNodes != null && rNodes.size() > maxNodesInAnyRank) {
+                maxNodesInAnyRank = rNodes.size();
+            }
+        }
         final int finalMaxRank = maxRank;
+        final int finalMaxNodesInAnyRank = maxNodesInAnyRank;
         final int[] lastSignature = new int[]{-1};
 
         Runnable drawSvg = () -> {
@@ -141,8 +148,9 @@ public final class FlowGraph {
             int maxPerRow = availW < 520
                     ? 1
                     : Math.max(1, (availW - PAD_X * 2 + COL_GAP) / (DEFAULT_NODE_W + COL_GAP));
-            int nodeW = maxPerRow == 1
-                    ? Math.min(264, Math.max(188, availW - PAD_X * 2))
+            boolean singleColFlow = maxPerRow == 1 || finalMaxNodesInAnyRank == 1;
+            int nodeW = singleColFlow
+                    ? Math.min(284, Math.max(188, availW - PAD_X * 2 - 12))
                     : DEFAULT_NODE_W;
             int sig = maxPerRow * 10000 + nodeW;
             if (sig == lastSignature[0] && scroll.childElementCount > 0) return;
@@ -221,6 +229,7 @@ public final class FlowGraph {
         List< double[] > headerBands = new ArrayList<>();
         List<String> headerTitles = new ArrayList<>();
 
+        int rankGap = "stage-graph".equals(svgClass) ? 30 : RANK_GAP;
         double curY = PAD_Y;
         int visualRowCounter = 0;
         int renderedRanks = 0;
@@ -228,7 +237,7 @@ public final class FlowGraph {
             List<Node> rNodes = ranks.get(r);
             if ((rNodes == null || rNodes.isEmpty()) && !hasHeaders) continue;
             if (renderedRanks > 0) {
-                curY += RANK_GAP;
+                curY += rankGap;
             }
             renderedRanks++;
 
@@ -365,10 +374,6 @@ public final class FlowGraph {
         }
         svg.appendChild(edgeLayer);
 
-        int maxCodeChars = Math.max(14, (nodeW - 92) / 7);
-        int maxTitleChars = Math.max(15, (nodeW - 24) / 10);
-        int maxMetaChars = Math.max(18, (nodeW - 24) / 8);
-
         Element nodeLayer = svgEl("g");
         nodeLayer.setAttribute("class", "flow-nodes");
         for (Node n : byId.values()) {
@@ -392,15 +397,22 @@ public final class FlowGraph {
             box.setAttribute("ry", "4");
             g.appendChild(box);
 
+            int bw = 0;
+            String clippedBadge = "";
+            if (!n.badge.isEmpty()) {
+                int maxBadgePx = Math.min(110, Math.max(48, nodeW / 2 - 16));
+                clippedBadge = clipToPx(n.badge, maxBadgePx, 6.2, 11.0);
+                bw = Math.max(46, Math.min(maxBadgePx + 14, (int) Math.ceil(approxTextPx(clippedBadge, 6.2, 11.0)) + 14));
+            }
+
             Element codeText = svgEl("text");
             codeText.setAttribute("class", "flow-node-code");
             codeText.setAttribute("x", "12");
             codeText.setAttribute("y", "20");
-            codeText.textContent = clip(n.code, maxCodeChars);
+            codeText.textContent = clipToPx(n.code, Math.max(56, nodeW - (bw > 0 ? bw + 28 : 24)), 6.8, 11.5);
             g.appendChild(codeText);
 
             if (!n.badge.isEmpty()) {
-                int bw = Math.max(44, Math.min(84, n.badge.length() * 11 + 14));
                 Element pill = svgEl("rect");
                 pill.setAttribute("class", "flow-node-pill");
                 pill.setAttribute("x", String.valueOf(nodeW - bw - 10));
@@ -416,7 +428,7 @@ public final class FlowGraph {
                 bt.setAttribute("x", String.valueOf(nodeW - 10 - bw / 2));
                 bt.setAttribute("y", "20");
                 bt.setAttribute("text-anchor", "middle");
-                bt.textContent = clip(n.badge, 7);
+                bt.textContent = clippedBadge;
                 g.appendChild(bt);
             }
 
@@ -424,7 +436,7 @@ public final class FlowGraph {
             titleText.setAttribute("class", "flow-node-title");
             titleText.setAttribute("x", "12");
             titleText.setAttribute("y", "41");
-            titleText.textContent = clip(n.title, maxTitleChars);
+            titleText.textContent = clipToPx(n.title, Math.max(110, nodeW - 24), 7.3, 13.0);
             g.appendChild(titleText);
 
             if (!n.meta.isEmpty()) {
@@ -432,7 +444,7 @@ public final class FlowGraph {
                 metaText.setAttribute("class", "flow-node-meta");
                 metaText.setAttribute("x", "12");
                 metaText.setAttribute("y", "57");
-                metaText.textContent = clip(n.meta, maxMetaChars);
+                metaText.textContent = clipToPx(n.meta, Math.max(110, nodeW - 24), 6.6, 11.5);
                 g.appendChild(metaText);
             }
 
@@ -500,6 +512,32 @@ public final class FlowGraph {
 
     private static long round(double v) {
         return Math.round(v);
+    }
+
+    private static double approxTextPx(String s, double asciiPx, double cjkPx) {
+        if (s == null || s.isEmpty()) return 0;
+        double w = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            w += ch < 128 ? asciiPx : cjkPx;
+        }
+        return w;
+    }
+
+    private static String clipToPx(String s, int maxPx, double asciiPx, double cjkPx) {
+        if (s == null) return "";
+        String t = s.trim();
+        if (approxTextPx(t, asciiPx, cjkPx) <= maxPx) return t;
+        double budget = Math.max(asciiPx, maxPx - cjkPx);
+        double acc = 0;
+        int end = 0;
+        for (int i = 0; i < t.length(); i++) {
+            double cw = t.charAt(i) < 128 ? asciiPx : cjkPx;
+            if (acc + cw > budget && i > 0) break;
+            acc += cw;
+            end = i + 1;
+        }
+        return t.substring(0, Math.max(1, end)) + "…";
     }
 
     private static String clip(String s, int maxChars) {

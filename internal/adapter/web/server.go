@@ -551,16 +551,20 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	seatInquiries, _ := s.svc.ListSeatInquiries(r.Context(), zone.Secure)
+	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), zone.Secure, seats, seatInquiries, nil, nil, nil)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"snapshot_token": webInboxSnapshot(items),
-		"items":          items,
-		"inquiries":      inquiriesByDec,
-		"assignees":      assigneesByDec,
-		"case_links":     caseLinksByCase,
-		"ci_reports":     ciByDec,
-		"gitops_reports": gitopsByDec,
-		"canary_reports": canaryByDec,
-		"doc_refs":       docRefsByDec,
+		"snapshot_token":    webInboxSnapshot(items),
+		"items":             items,
+		"inquiries":         inquiriesByDec,
+		"assignees":         assigneesByDec,
+		"seat_sessions":     seatSessions,
+		"seat_session_meta": seatSessionMeta,
+		"case_links":        caseLinksByCase,
+		"ci_reports":        ciByDec,
+		"gitops_reports":    gitopsByDec,
+		"canary_reports":    canaryByDec,
+		"doc_refs":          docRefsByDec,
 	})
 }
 
@@ -569,12 +573,13 @@ func (s *Server) handleAskDecision(w http.ResponseWriter, r *http.Request) {
 		CaseID     string `json:"case_id"`
 		DecisionID string `json:"decision_id"`
 		TargetSeat string `json:"target_seat"`
+		SessionID  string `json:"session_id,omitempty"`
 		Question   string `json:"question"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
-	inq, err := s.svc.AskDecisionOwner(r.Context(), req.CaseID, req.DecisionID, req.TargetSeat, req.Question)
+	inq, err := s.svc.AskDecisionOwnerInSession(r.Context(), req.CaseID, req.DecisionID, req.TargetSeat, req.SessionID, req.Question)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return

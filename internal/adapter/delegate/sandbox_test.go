@@ -426,12 +426,22 @@ func TestSecureProxyDestinationConfinementAndZeroHostOAuthStaging(t *testing.T) 
 	}
 
 	sbHomeMagi := t.TempDir()
-	magiArgv, _, magiSubs := delegate.PrepareMagiRuntime(sbHomeMagi, zone.Secure, ep, pxy.LocalTCPURL, pxy.ProxyToken, []string{"-p", "hi"}, nil)
-	if len(magiSubs) != 0 || !slices.Contains(magiArgv, "-base-url") {
-		t.Fatalf("expected PrepareMagiRuntime to pass -base-url with zero host read subpaths, got argv=%v subs=%v", magiArgv, magiSubs)
+	magiArgv, _, magiSubs, magiPrepErr := delegate.PrepareMagiRuntime(sbHomeMagi, zone.Secure, ep, pxy.LocalTCPURL, pxy.ProxyToken, []string{"-p", "-", "-permission", "deny"}, nil)
+	if magiPrepErr != nil || len(magiSubs) != 0 || !slices.Contains(magiArgv, "-base-url") {
+		t.Fatalf("expected PrepareMagiRuntime to pass -base-url with zero host read subpaths, got argv=%v subs=%v err=%v", magiArgv, magiSubs, magiPrepErr)
+	}
+	magiCfgBytes, cfgReadErr := os.ReadFile(filepath.Join(sbHomeMagi, ".magi-cfg", "config.toml"))
+	if cfgReadErr != nil || strings.Contains(string(magiCfgBytes), "orchestration") || !strings.Contains(string(magiCfgBytes), "[council]") {
+		t.Fatalf("expected valid magi consult config.toml without unknown orchestration keys, got %q (err=%v)", string(magiCfgBytes), cfgReadErr)
+	}
+	// Verify PrepareMagiRuntime propagates filesystem initialization errors (a882dff P2-2):
+	badHomeFile := filepath.Join(t.TempDir(), "not-a-dir")
+	_ = os.WriteFile(badHomeFile, []byte("x"), 0o600)
+	if _, _, _, badErr := delegate.PrepareMagiRuntime(badHomeFile, zone.Secure, ep, pxy.LocalTCPURL, pxy.ProxyToken, []string{"-p", "-"}, nil); badErr == nil {
+		t.Fatal("expected PrepareMagiRuntime to return error when sandboxHome is not a directory")
 	}
 	if _, stErr := os.Stat(filepath.Join(sbHomeMagi, ".gemini", "oauth_creds.json")); !os.IsNotExist(stErr) {
-		t.Fatalf("P1-2 regression: PrepareMagiRuntime copied host oauth_creds.json into sandboxHome!")
+		t.Fatalf("P1-2 regression: PrepareAgyRuntime/PrepareMagiRuntime copied host oauth_creds.json into sandboxHome!")
 	}
 
 	// Approved upstream request succeeds and Coordinator injects access_token + account_id outside sandbox:
@@ -932,7 +942,21 @@ func TestAgyGatewayEnvScrubbingAndCoordinatorAntigravityOAuthShim(t *testing.T) 
 		t.Fatalf("expected 400 Bad Request on undeclared tool_choice function, got %d", badChoiceResp.StatusCode)
 	}
 
-	// 2d-alias. [P2-1] Base alias "gemini-4-carbon" advertised by /v1/models MUST resolve without reasoning_effort:
+	// 2d-required. [7c094a0 P2-2] tool_choice="required" or forced function MUST fail closed when model omits tool calls:
+	reqMissingCall, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/chat/completions",
+		strings.NewReader(`{"model":"gemini-4-carbon-medium","tool_choice":"required","tools":[{"type":"function","function":{"name":"get_weather","description":"weather"}}],"messages":[{"role":"user","content":"MODE_PROSE_EXAMPLE"}]}`))
+	reqMissingCall.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
+	respMissingCall, err := http.DefaultClient.Do(reqMissingCall)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respMissingCall.Body.Close()
+	if respMissingCall.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 Bad Gateway when tool_choice=required receives plain text without tool calls, got %d", respMissingCall.StatusCode)
+	}
+
+	// 2d-alias. [P2-1 & 7c094a0 P2-3] Base alias "gemini-4-carbon" resolves when reasoning_effort is omitted,
+	// BUT explicit undeclared reasoning_effort="high" MUST fail closed with 400 Bad Request instead of silently downgrading to medium:
 	aliasReq, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/chat/completions",
 		strings.NewReader(`{"model":"gemini-4-carbon","messages":[{"role":"user","content":"MODE_PROSE_EXAMPLE"}]}`))
 	aliasReq.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
@@ -943,6 +967,17 @@ func TestAgyGatewayEnvScrubbingAndCoordinatorAntigravityOAuthShim(t *testing.T) 
 	_ = aliasResp.Body.Close()
 	if aliasResp.StatusCode != http.StatusOK {
 		t.Fatalf("P2-1 regression: base alias gemini-4-carbon from /v1/models rejected without reasoning_effort: got %d", aliasResp.StatusCode)
+	}
+	highEffortReq, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/chat/completions",
+		strings.NewReader(`{"model":"gemini-4-carbon","reasoning_effort":"high","messages":[{"role":"user","content":"MODE_PROSE_EXAMPLE"}]}`))
+	highEffortReq.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
+	highEffortResp, err := http.DefaultClient.Do(highEffortReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = highEffortResp.Body.Close()
+	if highEffortResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("7c094a0 P2-3 regression: explicit reasoning_effort=high silently fell back to medium instead of 400 Bad Request: got %d", highEffortResp.StatusCode)
 	}
 
 	// 2e. [P2-1] Message carrying image_url MUST fail closed with 400 Bad Request:

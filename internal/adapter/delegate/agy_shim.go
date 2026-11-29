@@ -192,7 +192,7 @@ func serveAntigravityOpenAIShim(w http.ResponseWriter, r *http.Request, relPath 
 			writeOpenAIShimError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		prompt, allowedTools, callMarker, err := renderAntigravityShimPrompt(req)
+		prompt, allowedTools, callMarker, choiceMode, forcedName, err := renderAntigravityShimPrompt(req)
 		if err != nil {
 			writeOpenAIShimError(w, http.StatusBadRequest, err.Error())
 			return
@@ -203,6 +203,18 @@ func serveAntigravityOpenAIShim(w http.ResponseWriter, r *http.Request, relPath 
 			return
 		}
 		calls, prose := splitAntigravityToolCalls(replyText, allowedTools, callMarker)
+		if (choiceMode == "required" || choiceMode == "forced") && len(calls) == 0 {
+			writeOpenAIShimError(w, http.StatusBadGateway, fmt.Sprintf("model response omitted required tool call (tool_choice=%s)", choiceMode))
+			return
+		}
+		if choiceMode == "forced" {
+			for _, c := range calls {
+				if c.Name != forcedName {
+					writeOpenAIShimError(w, http.StatusBadGateway, fmt.Sprintf("model invoked %q instead of forced tool %q", c.Name, forcedName))
+					return
+				}
+			}
+		}
 		if req.Stream {
 			writeAntigravityShimSSE(w, resolvedModel, prose, calls, promptToks, completionToks)
 		} else {
@@ -308,30 +320,26 @@ func resolveAntigravityShimModel(ep zone.EndpointProfile, rawModel, rawEffort st
 	}
 	hasCatalog := endpointHasExplicitModelCatalog(ep)
 	eff := strings.ToLower(strings.TrimSpace(rawEffort))
-	if _, alreadyHas := stripEffortSuffix(m); !alreadyHas {
+	if eff != "" {
 		switch eff {
 		case "low", "medium", "high", "xhigh":
-			withEff := m + "-" + eff
-			lowerM := strings.ToLower(m)
-			if endpointDeclaresModel(ep, withEff) || (!hasCatalog && (strings.HasPrefix(lowerM, "gemini-4-") ||
-				strings.HasPrefix(lowerM, "gemini-3.") ||
-				strings.HasPrefix(lowerM, "claude-") ||
-				strings.HasPrefix(lowerM, "gpt-oss-"))) {
-				m = withEff
-			}
-		case "":
-			if hasCatalog && !endpointDeclaresModel(ep, m) {
-				if resolved, ok := resolveEndpointBaseAlias(ep, m); ok {
-					m = resolved
-				}
-			} else if !hasCatalog && strings.EqualFold(m, "gemini-4-carbon") {
-				m = "gemini-4-carbon-medium"
-			}
+		default:
+			return "", fmt.Errorf("unsupported reasoning_effort %q", rawEffort)
 		}
+	}
+	if base, alreadyHas := stripEffortSuffix(m); alreadyHas {
+		if eff != "" && !strings.HasSuffix(strings.ToLower(m), "-"+eff) {
+			m = base + "-" + eff
+		}
+	} else if eff != "" {
+		m = m + "-" + eff
+	} else {
 		if hasCatalog && !endpointDeclaresModel(ep, m) {
 			if resolved, ok := resolveEndpointBaseAlias(ep, m); ok {
 				m = resolved
 			}
+		} else if !hasCatalog && strings.EqualFold(m, "gemini-4-carbon") {
+			m = "gemini-4-carbon-medium"
 		}
 	}
 	if err := ValidateModelName(m); err != nil {
@@ -434,10 +442,10 @@ func resolveAllowedToolsByChoice(tools []openAIToolSpec, rawChoice json.RawMessa
 	return map[string]bool{fnName: true}, "forced", fnName, nil
 }
 
-func renderAntigravityShimPrompt(req openAIChatRequest) (string, map[string]bool, string, error) {
+func renderAntigravityShimPrompt(req openAIChatRequest) (string, map[string]bool, string, string, string, error) {
 	allowedTools, choiceMode, forcedName, err := resolveAllowedToolsByChoice(req.Tools, req.ToolChoice)
 	if err != nil {
-		return "", nil, "", err
+		return "", nil, "", "", "", err
 	}
 	var callMarker string
 	var out []string
@@ -504,7 +512,7 @@ func renderAntigravityShimPrompt(req openAIChatRequest) (string, map[string]bool
 		}
 		text, err := extractAndValidateMessageText(m.Content)
 		if err != nil {
-			return "", nil, "", err
+			return "", nil, "", "", "", err
 		}
 		if role == "tool" {
 			if strings.TrimSpace(m.ToolCallID) != "" {
@@ -537,7 +545,7 @@ func renderAntigravityShimPrompt(req openAIChatRequest) (string, map[string]bool
 		tail := full[len(full)-(maxAntigravityArgPromptLen-33*1024):]
 		full = head + "\n...[middle conversation elided for CLI argv limit]...\n" + tail
 	}
-	return full, allowedTools, callMarker, nil
+	return full, allowedTools, callMarker, choiceMode, forcedName, nil
 }
 
 func runSandboxedAgyModelCompletion(

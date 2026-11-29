@@ -1175,13 +1175,16 @@
       doneNotice: t("shell.done.seat_asked", "담당 에이전트({id})의 답변을 기록했습니다.", {id: sid})
     });
   }
-  function ask(caseId, decisionId, targetSeat, question) {
-    const q = String(question || "").trim();
+  function ask(caseId, decisionId, targetSeat, sessionIdOrQuestion, maybeQuestion) {
+    const hasExplicitSession = maybeQuestion !== undefined;
+    const sess = hasExplicitSession ? (String(sessionIdOrQuestion || "default").trim() || "default") : "default";
+    const q = String(hasExplicitSession ? maybeQuestion : sessionIdOrQuestion || "").trim();
     if (!q) return;
     return postManagerAction("/api/decisions/ask", {
       case_id: caseId,
       decision_id: decisionId,
       target_seat: targetSeat,
+      session_id: sess,
       question: q
     }, {
       loudRefresh: true,

@@ -75,10 +75,15 @@ async function run() {
     assert.equal(favResp.status(), 200, 'favicon.svg must be served');
     assert((favResp.headers()['content-type'] || '').includes('svg'), 'favicon must serve image/svg+xml');
     assert.equal(await manager.locator('.inquiry-input').first().getAttribute('type'), 'textarea', 'inquiry input must be multi-line textarea');
+    await manager.locator('.inquiry-session').first().waitFor();
+    await manager.locator('.inquiry-session').first().click();
+    await manager.locator('.inquiry-session md-select-option[value="__new__"]').first().click();
+    await manager.locator('.inquiry-session-input input').first().fill('review-s2');
     await manager.locator('.inquiry-input textarea').fill('원가율이나 내부 경로가 남았나요?\n추가 검토 조건도 함께 알려주세요.');
     await manager.locator('.inquiry-send').click();
     await manager.locator('details.inquiry-collapse summary').click();
     await manager.getByText('코디네이터 요약 - 에이전트 런타임 미호출',{exact:true}).waitFor();
+    await manager.getByText('[review-s2] 질문 (orders-api 앞):', {exact: false}).first().waitFor();
     await manager.locator('.inquiry-turn .inquiry-a').first().waitFor();
     assert.equal(await manager.locator('#snackbar').evaluate(el => el.open), true, 'snackbar must open upon recording inquiry answer');
     const inboxText = await manager.locator('#nerv-view').innerText();
@@ -184,6 +189,23 @@ async function run() {
     assert.equal(await manager.locator('.case-detail-tabs .case-tab-btn').count(), 6, 'case detail must render 6 standardized tabs');
     await manager.locator('svg.flow-svg.stage-graph .flow-node').first().waitFor();
     assert.match(manager.url(),/\/cases\/CASE-UI$/);
+    const caseDetailLayout = await manager.evaluate(() => {
+      const viewEl = document.getElementById('nerv-view');
+      const crumbEl = document.querySelector('.depth-crumb');
+      const cardEl = document.querySelector('[data-case-detail="CASE-UI"]');
+      const stageEl = document.querySelector('.case-stage-panel');
+      const card = cardEl.getBoundingClientRect();
+      const stage = stageEl.getBoundingClientRect();
+      return {
+        crumbSpansFull: Math.abs(crumbEl.offsetWidth - viewEl.offsetWidth) <= 2,
+        sideBySide: Math.abs(card.top - stage.top) <= 12 && stage.left > card.right,
+        widthFillRatio: (cardEl.offsetWidth + stageEl.offsetWidth + 20) / viewEl.offsetWidth,
+        cardWidth: cardEl.offsetWidth,
+        stageWidth: stageEl.offsetWidth
+      };
+    });
+    assert(caseDetailLayout.crumbSpansFull && caseDetailLayout.sideBySide && caseDetailLayout.widthFillRatio >= 0.98,
+      'desktop case detail must pair primary card and stage graph without empty side columns: ' + JSON.stringify(caseDetailLayout));
 
     // Verify M3 tokens, shape scale (zero off-scale 5px/7px/14px radii), and dark mode support!
     const m3Audit = await manager.evaluate(() => {
@@ -238,6 +260,50 @@ async function run() {
     await manager.getByText('원칙 삭제',{exact:true}).click();
     await manager.locator('#apply').click();
     await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor({state:'detached'});
+
+    // Verify chat window layout, bounded scroll, GFM pipe table + <br> rendering, and bottom spacing beneath #submit-seat-ask!
+    await manager.locator('details.seat-console-panel > summary').click();
+    await manager.locator('#submit-seat-ask').waitFor();
+    await manager.locator('#ask-seat-question textarea').fill('검토 요약:\n| 항목 | 값 |\n|:---|---:|\n| 상태 | 정상<br>검증완료 |');
+    await manager.locator('#submit-seat-ask').click();
+    await manager.locator('#seat-console-thread .chat-bubble-user table.md-table').first().waitFor();
+    await manager.locator('#seat-console-thread .chat-bubble-user table.md-table td br').first().waitFor({state: 'attached'});
+    await manager.locator('#seat-console-thread .chat-bubble-agent').first().waitFor();
+    const seatChatLayout = await manager.evaluate(() => {
+      const btn = document.getElementById('submit-seat-ask');
+      const thread = document.getElementById('seat-console-thread');
+      const composer = document.querySelector('details.seat-console-panel .chat-composer');
+      const panel = document.querySelector('details.seat-console-panel');
+      const userBubble = thread.querySelector('.chat-bubble-user');
+      const agentBubble = thread.querySelector('.chat-bubble-agent');
+      const table = thread.querySelector('table.md-table');
+      const cs = getComputedStyle(thread);
+      const br = btn.getBoundingClientRect();
+      const tr = thread.getBoundingClientRect();
+      const cr = composer.getBoundingClientRect();
+      const pr = panel.getBoundingClientRect();
+      const ur = userBubble.getBoundingClientRect();
+      const ar = agentBubble.getBoundingClientRect();
+      return {
+        overflowY: cs.overflowY,
+        maxHeight: parseFloat(cs.maxHeight),
+        threadAboveComposer: Math.round(cr.top - tr.bottom),
+        gapToPanelBottom: Math.round(pr.bottom - br.bottom),
+        userRightAligned: Math.round(tr.right - ur.right) <= Math.round(ur.left - tr.left),
+        agentLeftAligned: Math.round(ar.left - tr.left) <= Math.round(tr.right - ar.right),
+        thCount: table ? table.querySelectorAll('th').length : 0,
+        rightAlignedCell: table?.querySelector('td[data-align="right"]')?.textContent || ''
+      };
+    });
+    assert.equal(seatChatLayout.overflowY, 'auto', 'seat chat viewport must be vertically scrollable');
+    assert(seatChatLayout.maxHeight >= 260 && seatChatLayout.maxHeight <= 600,
+      'seat chat viewport must bound vertical height: ' + JSON.stringify(seatChatLayout));
+    assert(seatChatLayout.threadAboveComposer >= 10 && seatChatLayout.gapToPanelBottom >= 22,
+      'chat composer must sit below viewport with generous bottom spacing: ' + JSON.stringify(seatChatLayout));
+    assert(seatChatLayout.userRightAligned && seatChatLayout.agentLeftAligned,
+      'user and agent chat bubbles must align to opposite sides: ' + JSON.stringify(seatChatLayout));
+    assert.equal(seatChatLayout.thCount, 2, 'GFM pipe table must render <th> cells');
+    assert.equal(seatChatLayout.rightAlignedCell, '정상검증완료', 'GFM table right-aligned cell with <br> must render cleanly');
 
     // [P2-3] Form input started AFTER a livePulse fetch is already in-flight MUST NOT be wiped when the response arrives!
     {

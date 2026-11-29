@@ -939,6 +939,46 @@ public class View {
                 }
                 continue;
             }
+            // 4b. GFM Pipe Table (| col1 | col2 | followed by | --- | --- |)
+            if (isTableStart(lines, i)) {
+                List<String> headCells = splitTableCells(trimmed);
+                List<String> aligns = parseTableAlignments(lines[i + 1].trim());
+                HTMLElement wrap = add(rootEl, "div", "");
+                wrap.className = "md-table-wrap";
+                HTMLElement table = add(wrap, "table", "");
+                table.className = "md-table";
+                HTMLElement thead = add(table, "thead", "");
+                HTMLElement headRow = add(thead, "tr", "");
+                for (int c = 0; c < headCells.size(); c++) {
+                    HTMLElement th = add(headRow, "th", "");
+                    if (c < aligns.size() && !aligns.get(c).isEmpty()) {
+                        th.setAttribute("data-align", aligns.get(c));
+                    }
+                    appendInlineMarkdown(th, headCells.get(c));
+                }
+                i += 2;
+                HTMLElement tbody = add(table, "tbody", "");
+                while (i < lines.length) {
+                    String rTrim = lines[i].trim();
+                    if (rTrim.isEmpty() || rTrim.indexOf('|') < 0 || rTrim.startsWith("```") || isHeadingLine(rTrim)) {
+                        break;
+                    }
+                    List<String> rowCells = splitTableCells(rTrim);
+                    int colCount = Math.max(headCells.size(), rowCells.size());
+                    HTMLElement tr = add(tbody, "tr", "");
+                    for (int c = 0; c < colCount; c++) {
+                        HTMLElement td = add(tr, "td", "");
+                        if (c < aligns.size() && !aligns.get(c).isEmpty()) {
+                            td.setAttribute("data-align", aligns.get(c));
+                        }
+                        if (c < rowCells.size()) {
+                            appendInlineMarkdown(td, rowCells.get(c));
+                        }
+                    }
+                    i++;
+                }
+                continue;
+            }
             // 5. Unordered list (- ... or * ...)
             if (isBulletItem(trimmed)) {
                 HTMLElement ul = add(rootEl, "ul", "");
@@ -975,7 +1015,7 @@ public class View {
                 if (curTrim.isEmpty() || curTrim.startsWith("```") || curTrim.startsWith(">")
                         || "---".equals(curTrim) || "***".equals(curTrim)
                         || isBulletItem(curTrim) || orderedPrefixLen(curTrim) > 0
-                        || isHeadingLine(curTrim)) {
+                        || isHeadingLine(curTrim) || isTableStart(lines, i)) {
                     break;
                 }
                 if (!firstLine) p.appendChild(DomGlobal.document.createElement("br"));
@@ -1007,6 +1047,93 @@ public class View {
         return 0;
     }
 
+    private static boolean isTableStart(String[] lines, int idx) {
+        if (idx + 1 >= lines.length) return false;
+        String head = lines[idx].trim();
+        if (head.isEmpty() || head.indexOf('|') < 0) return false;
+        return isTableSeparatorLine(lines[idx + 1].trim());
+    }
+
+    private static boolean isTableSeparatorLine(String sep) {
+        if (sep.isEmpty() || sep.indexOf('|') < 0 || sep.indexOf('-') < 0) return false;
+        List<String> cells = splitTableCells(sep);
+        if (cells.isEmpty()) return false;
+        for (String raw : cells) {
+            String c = raw.trim();
+            if (c.isEmpty()) return false;
+            int start = c.startsWith(":") ? 1 : 0;
+            int end = c.endsWith(":") ? c.length() - 1 : c.length();
+            if (end <= start) return false;
+            for (int k = start; k < end; k++) {
+                if (c.charAt(k) != '-') return false;
+            }
+        }
+        return true;
+    }
+
+    private static List<String> parseTableAlignments(String sep) {
+        List<String> cells = splitTableCells(sep);
+        List<String> out = new ArrayList<>(cells.size());
+        for (String raw : cells) {
+            String c = raw.trim();
+            boolean left = c.startsWith(":");
+            boolean right = c.endsWith(":");
+            if (left && right) out.add("center");
+            else if (right) out.add("right");
+            else if (left) out.add("left");
+            else out.add("");
+        }
+        return out;
+    }
+
+    private static List<String> splitTableCells(String line) {
+        String s = line.trim();
+        if (s.startsWith("|")) s = s.substring(1);
+        if (s.endsWith("|") && !s.endsWith("\\|")) s = s.substring(0, s.length() - 1);
+        List<String> cells = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        boolean inCode = false;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == '\\' && i + 1 < s.length() && s.charAt(i + 1) == '|') {
+                cur.append('|');
+                i++;
+                continue;
+            }
+            if (ch == '`') {
+                inCode = !inCode;
+                cur.append(ch);
+                continue;
+            }
+            if (ch == '|' && !inCode) {
+                cells.add(cur.toString().trim());
+                cur.setLength(0);
+                continue;
+            }
+            cur.append(ch);
+        }
+        cells.add(cur.toString().trim());
+        return cells;
+    }
+
+    private static int brTagLength(String text, int idx) {
+        int rem = text.length() - idx;
+        if (rem < 4 || text.charAt(idx) != '<') return 0;
+        char b = text.charAt(idx + 1);
+        char r = text.charAt(idx + 2);
+        if ((b != 'b' && b != 'B') || (r != 'r' && r != 'R')) return 0;
+        int k = idx + 3;
+        while (k < text.length() && text.charAt(k) == ' ') k++;
+        if (k < text.length() && text.charAt(k) == '/') {
+            k++;
+            while (k < text.length() && text.charAt(k) == ' ') k++;
+        }
+        if (k < text.length() && text.charAt(k) == '>') {
+            return (k - idx) + 1;
+        }
+        return 0;
+    }
+
     private static void appendInlineMarkdown(Element parent, String text) {
         if (text == null || text.isEmpty()) return;
         int i = 0;
@@ -1014,6 +1141,16 @@ public class View {
         StringBuilder plain = new StringBuilder();
         while (i < n) {
             char c = text.charAt(i);
+            // Safe explicit line break: <br>, <br/>, <br />
+            if (c == '<') {
+                int brLen = brTagLength(text, i);
+                if (brLen > 0) {
+                    flushPlain(parent, plain);
+                    parent.appendChild(DomGlobal.document.createElement("br"));
+                    i += brLen;
+                    continue;
+                }
+            }
             // Inline code: `...`
             if (c == '`') {
                 int end = text.indexOf('`', i + 1);

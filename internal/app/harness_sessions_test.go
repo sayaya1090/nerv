@@ -48,14 +48,19 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 
 	repoA := filepath.Join(fakeHome, "repos", "alpha")
 	repoB := filepath.Join(fakeHome, "repos", "beta")
+	repoSpace := filepath.Join(fakeHome, "repos", "Client Portal")
 	if err := os.MkdirAll(repoA, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(repoB, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(repoSpace, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	realRepoA, _ := filepath.EvalSymlinks(repoA)
 	realRepoB, _ := filepath.EvalSymlinks(repoB)
+	realRepoSpace, _ := filepath.EvalSymlinks(repoSpace)
 
 	// 1. Seed magi sessions (1 top-level on repoA, 1 child subagent on repoA that MUST be hidden, 1 on repoB):
 	magiProjA := filepath.Join(magiData, "projects", encodeHyphenPathForTest(realRepoA))
@@ -129,17 +134,36 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 		hasSQLite = true
 		_ = os.MkdirAll(agyData, 0o700)
 		agyDB := filepath.Join(agyData, "conversation_summaries.db")
+		encodedSpaceURI := "file://" + strings.ReplaceAll(filepath.ToSlash(realRepoSpace), " ", "%20")
 		_ = exec.Command(sqliteBin, agyDB,
 			"CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text, preview text, last_modified_time text, workspace_uris text, parent_conversation_id text, nesting_depth int, killed int);"+
 				"INSERT INTO conversation_summaries VALUES ('agy-conv-1','UI 스캔라인 레이어 조정','','2026-11-29T09:10:00Z','[\"file://"+filepath.ToSlash(realRepoA)+"\"]','',0,0);"+
+				"INSERT INTO conversation_summaries VALUES ('agy-multi-ab','다중 저장소 대화','','2026-11-29T09:10:15Z','[\"file://"+filepath.ToSlash(realRepoA)+"\",\"file://"+filepath.ToSlash(realRepoB)+"\"]','',0,0);"+
+				"INSERT INTO conversation_summaries VALUES ('agy-space-1','공백 경로 포털 점검','','2026-11-29T09:10:20Z','[\""+encodedSpaceURI+"\"]','',0,0);"+
 				"INSERT INTO conversation_summaries VALUES ('agy-beta-1','베타 대화','','2026-11-29T09:10:30Z','[\"file://"+filepath.ToSlash(realRepoB)+"\"]','',0,0);"+
 				"INSERT INTO conversation_summaries VALUES ('agy-child-1','sub','','2026-11-29T09:11:00Z','[\"file://"+filepath.ToSlash(realRepoA)+"\"]','agy-conv-1',1,0);").Run()
 		agyLogsA := filepath.Join(agyData, "brain", "agy-conv-1", ".system_generated", "logs")
 		_ = os.MkdirAll(agyLogsA, 0o700)
+		hugeGeneric := `{"step_index":1,"type":"GENERIC","content":"` + strings.Repeat("X", 2300*1024) + `"}`
 		_ = os.WriteFile(filepath.Join(agyLogsA, "transcript_full.jsonl"), []byte(
 			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-29T09:09:50Z","content":"<USER_REQUEST>\n스캔라인 레이어 z-index 확인해줘\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nmeta\n</ADDITIONAL_METADATA>"}`+"\n"+
-				`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-29T09:10:00Z","content":"스캔라인 오버레이를 z-index 40으로 조정했습니다."}`+"\n",
+				hugeGeneric+"\n"+
+				`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-29T09:10:00Z","content":"스캔라인 오버레이를 z-index 40으로 조정했습니다."}`+"\n",
 		), 0o600)
+		agyLogsMulti := filepath.Join(agyData, "brain", "agy-multi-ab", ".system_generated", "logs")
+		_ = os.MkdirAll(agyLogsMulti, 0o700)
+		_ = os.WriteFile(filepath.Join(agyLogsMulti, "transcript_full.jsonl"), []byte(
+			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-29T09:10:10Z","content":"<USER_REQUEST>\n베타 비밀 설계 포함 질문\n</USER_REQUEST>"}`+"\n"+
+				`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-29T09:10:15Z","content":"베타 저장소 기밀 내용입니다."}`+"\n",
+		), 0o600)
+		agyLogsSpace := filepath.Join(agyData, "brain", "agy-space-1", ".system_generated", "logs")
+		_ = os.MkdirAll(agyLogsSpace, 0o700)
+		var spaceBuf strings.Builder
+		for idx := 1; idx <= 4; idx++ {
+			spaceBuf.WriteString(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-29T09:10:20Z","content":"<USER_REQUEST>\n질문 ` + string(rune('0'+idx)) + `\n</USER_REQUEST>"}` + "\n")
+			spaceBuf.WriteString(`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-29T09:10:21Z","content":"응답 ` + string(rune('0'+idx)) + `"}` + "\n")
+		}
+		_ = os.WriteFile(filepath.Join(agyLogsSpace, "transcript_full.jsonl"), []byte(spaceBuf.String()), 0o600)
 		agyLogsB := filepath.Join(agyData, "brain", "agy-beta-1", ".system_generated", "logs")
 		_ = os.MkdirAll(agyLogsB, 0o700)
 		_ = os.WriteFile(filepath.Join(agyLogsB, "transcript_full.jsonl"), []byte(
@@ -159,9 +183,10 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 		t.Fatal(err)
 	}
 	svc := app.NewService(st, declass.New()).WithRepos(map[string]string{
-		"alpha": realRepoA,
-		"beta":  realRepoB,
-	}).WithEndpointAuthAvailability(func(string) bool { return true })
+		"alpha":  realRepoA,
+		"beta":   realRepoB,
+		"portal": realRepoSpace,
+	}).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 	names := []string{"magi", "agy", "opencode", "claude", "codex"}
 	runtimes := map[string]port.DelegateAdapter{}
 	for _, name := range names {
@@ -178,6 +203,7 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 		{SeatID: "alpha-codex", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, RepoID: "alpha", EndpointProfile: "cdx-ep", Delegate: "codex", AllowedNamespaces: []string{"services/**"}},
 		{SeatID: "alpha-claude", ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure, RepoID: "alpha", EndpointProfile: "sec-ep", Delegate: "claude", AllowedNamespaces: []string{"reviews/**"}},
 		{SeatID: "alpha-agy", ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure, RepoID: "alpha", EndpointProfile: "sec-ep", Delegate: "agy", AllowedNamespaces: []string{"ui/**"}},
+		{SeatID: "portal-agy", ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure, RepoID: "portal", EndpointProfile: "sec-ep", Delegate: "agy", AllowedNamespaces: []string{"ui/**"}},
 		{SeatID: "alpha-oc", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, RepoID: "alpha", EndpointProfile: "sec-ep", Delegate: "opencode", AllowedNamespaces: []string{"services/**"}},
 		{SeatID: "open-comms", ArchetypeID: archetype.ExternalOutreach, Zone: zone.Open, EndpointProfile: "open-ep", Delegate: "codex", AllowedNamespaces: []string{"outreach/**"}},
 	} {
@@ -206,8 +232,11 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 		t.Fatalf("expected alpha-claude to list cl-sess-77 and hide sidechain, got %v", sessIDs["alpha-claude"])
 	}
 	if hasSQLite {
-		if !slices.Contains(sessIDs["alpha-agy"], "agy-conv-1") || slices.Contains(sessIDs["alpha-agy"], "agy-child-1") {
-			t.Fatalf("expected alpha-agy to list agy-conv-1 and hide child, got %v", sessIDs["alpha-agy"])
+		if !slices.Contains(sessIDs["alpha-agy"], "agy-conv-1") || slices.Contains(sessIDs["alpha-agy"], "agy-child-1") || slices.Contains(sessIDs["alpha-agy"], "agy-multi-ab") {
+			t.Fatalf("expected alpha-agy to list agy-conv-1 and exclude child + multi-repo session, got %v", sessIDs["alpha-agy"])
+		}
+		if !slices.Contains(sessIDs["portal-agy"], "agy-space-1") {
+			t.Fatalf("expected portal-agy to match percent-encoded Client%%20Portal URI, got %v", sessIDs["portal-agy"])
 		}
 		if !slices.Contains(sessIDs["alpha-oc"], "ses_oc_alpha_1") {
 			t.Fatalf("expected alpha-oc to list ses_oc_alpha_1, got %v", sessIDs["alpha-oc"])
@@ -249,6 +278,13 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 		}
 		if betaLeak, _ := svc.LoadSeatSessionTranscript(ctx, zone.Secure, "alpha-agy", "agy-beta-1"); len(betaLeak) != 0 {
 			t.Fatalf("expected cross-repo agy session transcript to be blocked on alpha-agy, got %+v", betaLeak)
+		}
+		if multiLeak, _ := svc.LoadSeatSessionTranscript(ctx, zone.Secure, "alpha-agy", "agy-multi-ab"); len(multiLeak) != 0 {
+			t.Fatalf("cad8ebc P1 regression: multi-repo agy session transcript leaked into single-repo alpha-agy: %+v", multiLeak)
+		}
+		limited := svc.LoadHarnessSessionTurns(archetype.Seat{SeatID: "portal-agy", Zone: zone.Secure, RepoID: "portal", Delegate: "agy"}, "agy-space-1", 2)
+		if len(limited) != 2 || limited[0].Question != "질문 3" || limited[1].Question != "질문 4" {
+			t.Fatalf("cad8ebc P2 regression: expected sliding window maxTurns=2 on Client Portal session, got %+v", limited)
 		}
 	}
 }

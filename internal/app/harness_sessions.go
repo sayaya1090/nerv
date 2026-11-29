@@ -5,8 +5,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -627,24 +628,45 @@ func agyDataDir() string {
 	return filepath.Join(home, ".gemini", "antigravity-cli")
 }
 
+func fileURIToCanonicalPath(rawURI string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(rawURI))
+	if err != nil || !strings.EqualFold(u.Scheme, "file") || strings.TrimSpace(u.Path) == "" {
+		return "", false
+	}
+	p := filepath.FromSlash(u.Path)
+	canon := canonicalRepoPath(p)
+	if canon == "" {
+		return "", false
+	}
+	return canon, true
+}
+
+// workspaceURIsMatchRepo returns true ONLY when `rawURIs` parses to at least one valid `file:` URI
+// AND EVERY workspace URI attached to the session resolves exclusively to `repoPath` (preventing multi-repo
+// sessions from leaking turns about sibling repositories into a single-repo Seat, while properly decoding
+// percent-encoded characters such as `%20` in repository directory names).
 func workspaceURIsMatchRepo(rawURIs, repoPath string) bool {
-	target := "file://" + filepath.ToSlash(repoPath)
+	targetRepo := canonicalRepoPath(repoPath)
+	if targetRepo == "" {
+		return false
+	}
 	var list []string
-	if json.Unmarshal([]byte(rawURIs), &list) == nil && len(list) > 0 {
-		for _, u := range list {
-			cleanU := strings.TrimRight(strings.TrimSpace(u), "/")
-			if cleanU == target {
-				return true
+	if json.Unmarshal([]byte(strings.TrimSpace(rawURIs)), &list) == nil {
+		if len(list) == 0 {
+			return false
+		}
+		for _, rawU := range list {
+			resolved, ok := fileURIToCanonicalPath(rawU)
+			if !ok || resolved != targetRepo {
+				return false
 			}
 		}
-		return false
+		return true
 	}
-	idx := strings.Index(rawURIs, target)
-	if idx < 0 {
-		return false
+	if resolved, ok := fileURIToCanonicalPath(rawURIs); ok {
+		return resolved == targetRepo
 	}
-	after := rawURIs[idx+len(target):]
-	return after == "" || after[0] == '"' || after[0] == ',' || after[0] == ']' || after[0] == ' '
+	return false
 }
 
 func querySQLiteJSON(parentCtx context.Context, dbPath, query string) ([]byte, error) {
@@ -780,13 +802,13 @@ func (s *Service) LoadHarnessSessionTurns(st archetype.Seat, sessionID string, m
 	var turns []SeatInquiry
 	switch strings.ToLower(strings.TrimSpace(st.Delegate)) {
 	case "magi":
-		turns = s.loadMagiSessionTurns(st, repoPath, cleanSess)
+		turns = s.loadMagiSessionTurns(st, repoPath, cleanSess, maxTurns)
 	case "codex":
-		turns = s.loadCodexSessionTurns(st, repoPath, cleanSess)
+		turns = s.loadCodexSessionTurns(st, repoPath, cleanSess, maxTurns)
 	case "claude":
-		turns = s.loadClaudeSessionTurns(st, repoPath, cleanSess)
+		turns = s.loadClaudeSessionTurns(st, repoPath, cleanSess, maxTurns)
 	case "agy":
-		turns = s.loadAgySessionTurns(st, repoPath, cleanSess)
+		turns = s.loadAgySessionTurns(st, repoPath, cleanSess, maxTurns)
 	}
 	if len(turns) > maxTurns {
 		turns = turns[len(turns)-maxTurns:]
@@ -798,7 +820,53 @@ func (s *Service) LoadHarnessSessionTurns(st archetype.Seat, sessionID string, m
 	return turns
 }
 
-func (s *Service) loadMagiSessionTurns(st archetype.Seat, repoPath, sessionID string) []SeatInquiry {
+const (
+	maxHarnessJSONLLineBytes = 2 * 1024 * 1024
+	maxTurnAnswerAccBytes    = 256 * 1024
+)
+
+func appendBoundedTurn(turns []SeatInquiry, turn SeatInquiry, maxTurns int) []SeatInquiry {
+	if maxTurns <= 0 {
+		maxTurns = 12
+	}
+	if len(turns) >= maxTurns {
+		copy(turns, turns[1:])
+		turns[maxTurns-1] = turn
+		return turns
+	}
+	return append(turns, turn)
+}
+
+func readBoundedJSONLLine(br *bufio.Reader, maxBytes int) ([]byte, bool, error) {
+	frag, err := br.ReadSlice('\n')
+	if !errors.Is(err, bufio.ErrBufferFull) {
+		if len(frag) > maxBytes {
+			return nil, true, err
+		}
+		return frag, false, err
+	}
+	var acc []byte
+	overflow := false
+	acc = append(acc, frag...)
+	if len(acc) > maxBytes {
+		acc = nil
+		overflow = true
+	}
+	for errors.Is(err, bufio.ErrBufferFull) {
+		frag, err = br.ReadSlice('\n')
+		if !overflow {
+			if len(acc)+len(frag) > maxBytes {
+				acc = nil
+				overflow = true
+			} else {
+				acc = append(acc, frag...)
+			}
+		}
+	}
+	return acc, overflow, err
+}
+
+func (s *Service) loadMagiSessionTurns(st archetype.Seat, repoPath, sessionID string, maxTurns int) []SeatInquiry {
 	enc := encodeWorkdirHyphen(repoPath)
 	var targetPath string
 	var fromShared bool
@@ -843,13 +911,15 @@ func (s *Service) loadMagiSessionTurns(st archetype.Seat, repoPath, sessionID st
 	defer f.Close()
 
 	var turns []SeatInquiry
+	var seq int
 	var curQ string
 	var curAns strings.Builder
 	var curTS string
 	flushTurn := func() {
 		if strings.TrimSpace(curQ) != "" && strings.TrimSpace(curAns.String()) != "" {
-			turns = append(turns, SeatInquiry{
-				InquiryID: fmt.Sprintf("resume_%s_%d", sessionID, len(turns)+1),
+			seq++
+			turns = appendBoundedTurn(turns, SeatInquiry{
+				InquiryID: fmt.Sprintf("resume_%s_%d", sessionID, seq),
 				SeatID:    st.SeatID,
 				SessionID: sessionID,
 				Zone:      st.Zone,
@@ -858,7 +928,7 @@ func (s *Service) loadMagiSessionTurns(st archetype.Seat, repoPath, sessionID st
 				Answer:    strings.TrimSpace(curAns.String()),
 				Source:    "delegate_consult",
 				AskedAt:   curTS,
-			})
+			}, maxTurns)
 		}
 		curQ = ""
 		curAns.Reset()
@@ -914,7 +984,7 @@ func (s *Service) loadMagiSessionTurns(st archetype.Seat, repoPath, sessionID st
 	return turns
 }
 
-func (s *Service) loadCodexSessionTurns(st archetype.Seat, repoPath, sessionID string) []SeatInquiry {
+func (s *Service) loadCodexSessionTurns(st archetype.Seat, repoPath, sessionID string, maxTurns int) []SeatInquiry {
 	cdxHome := codexHomeDir()
 	if cdxHome == "" {
 		return nil
@@ -935,12 +1005,14 @@ func (s *Service) loadCodexSessionTurns(st archetype.Seat, repoPath, sessionID s
 	defer f.Close()
 
 	var turns []SeatInquiry
+	var seq int
 	var curQ string
 	var curAns strings.Builder
 	flushTurn := func() {
 		if strings.TrimSpace(curQ) != "" && strings.TrimSpace(curAns.String()) != "" {
-			turns = append(turns, SeatInquiry{
-				InquiryID: fmt.Sprintf("resume_%s_%d", sessionID, len(turns)+1),
+			seq++
+			turns = appendBoundedTurn(turns, SeatInquiry{
+				InquiryID: fmt.Sprintf("resume_%s_%d", sessionID, seq),
 				SeatID:    st.SeatID,
 				SessionID: sessionID,
 				Zone:      st.Zone,
@@ -949,7 +1021,7 @@ func (s *Service) loadCodexSessionTurns(st archetype.Seat, repoPath, sessionID s
 				Answer:    strings.TrimSpace(curAns.String()),
 				Source:    "delegate_consult",
 				AskedAt:   meta.updatedAt,
-			})
+			}, maxTurns)
 		}
 		curQ = ""
 		curAns.Reset()
@@ -1002,7 +1074,7 @@ func (s *Service) loadCodexSessionTurns(st archetype.Seat, repoPath, sessionID s
 	return turns
 }
 
-func (s *Service) loadClaudeSessionTurns(st archetype.Seat, repoPath, sessionID string) []SeatInquiry {
+func (s *Service) loadClaudeSessionTurns(st archetype.Seat, repoPath, sessionID string, maxTurns int) []SeatInquiry {
 	root := claudeConfigDir()
 	if root == "" {
 		return nil
@@ -1019,12 +1091,14 @@ func (s *Service) loadClaudeSessionTurns(st archetype.Seat, repoPath, sessionID 
 	defer f.Close()
 
 	var turns []SeatInquiry
+	var seq int
 	var curQ string
 	var curAns strings.Builder
 	flushTurn := func() {
 		if strings.TrimSpace(curQ) != "" && strings.TrimSpace(curAns.String()) != "" {
-			turns = append(turns, SeatInquiry{
-				InquiryID: fmt.Sprintf("resume_%s_%d", sessionID, len(turns)+1),
+			seq++
+			turns = appendBoundedTurn(turns, SeatInquiry{
+				InquiryID: fmt.Sprintf("resume_%s_%d", sessionID, seq),
 				SeatID:    st.SeatID,
 				SessionID: sessionID,
 				Zone:      st.Zone,
@@ -1033,7 +1107,7 @@ func (s *Service) loadClaudeSessionTurns(st archetype.Seat, repoPath, sessionID 
 				Answer:    strings.TrimSpace(curAns.String()),
 				Source:    "delegate_consult",
 				AskedAt:   meta.updatedAt,
-			})
+			}, maxTurns)
 		}
 		curQ = ""
 		curAns.Reset()
@@ -1108,10 +1182,13 @@ func extractAgyUserRequest(raw, source string) string {
 	return ""
 }
 
-func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID string) []SeatInquiry {
+func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID string, maxTurns int) []SeatInquiry {
 	root := agyDataDir()
 	if root == "" || !validSessionIDPattern.MatchString(sessionID) {
 		return nil
+	}
+	if maxTurns <= 0 {
+		maxTurns = 12
 	}
 	dbPath := filepath.Join(root, "conversation_summaries.db")
 	escapedID := strings.ReplaceAll(sessionID, "'", "''")
@@ -1146,18 +1223,20 @@ func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID str
 	}
 	defer f.Close()
 
-	var turns []SeatInquiry
+	turns := make([]SeatInquiry, 0, maxTurns)
+	var seq int
 	var curQ string
 	var curAns strings.Builder
 	var curTS string
 	flushTurn := func() {
 		if strings.TrimSpace(curQ) != "" && strings.TrimSpace(curAns.String()) != "" {
+			seq++
 			askedAt := curTS
 			if askedAt == "" {
 				askedAt = strings.TrimSpace(row.LastModifiedTime)
 			}
-			turns = append(turns, SeatInquiry{
-				InquiryID: fmt.Sprintf("resume_%s_%d", sessionID, len(turns)+1),
+			turns = appendBoundedTurn(turns, SeatInquiry{
+				InquiryID: fmt.Sprintf("resume_%s_%d", sessionID, seq),
 				SeatID:    st.SeatID,
 				SessionID: sessionID,
 				Zone:      st.Zone,
@@ -1166,7 +1245,7 @@ func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID str
 				Answer:    strings.TrimSpace(curAns.String()),
 				Source:    "delegate_consult",
 				AskedAt:   askedAt,
-			})
+			}, maxTurns)
 		}
 		curQ = ""
 		curAns.Reset()
@@ -1175,8 +1254,8 @@ func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID str
 
 	br := bufio.NewReaderSize(f, 64*1024)
 	for {
-		line, readErr := br.ReadBytes('\n')
-		if len(line) > 0 && (bytes.Contains(line, []byte(`"USER_INPUT"`)) || bytes.Contains(line, []byte(`"PLANNER_RESPONSE"`))) {
+		line, tooLong, readErr := readBoundedJSONLLine(br, maxHarnessJSONLLineBytes)
+		if !tooLong && len(line) > 0 && (bytes.Contains(line, []byte(`"USER_INPUT"`)) || bytes.Contains(line, []byte(`"PLANNER_RESPONSE"`))) {
 			var ev struct {
 				Type      string `json:"type"`
 				Source    string `json:"source"`
@@ -1192,9 +1271,13 @@ func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID str
 						curTS = strings.TrimSpace(ev.CreatedAt)
 					}
 				case "PLANNER_RESPONSE":
-					if ans := strings.TrimSpace(ev.Content); ans != "" && curQ != "" {
+					if ans := strings.TrimSpace(ev.Content); ans != "" && curQ != "" && curAns.Len() < maxTurnAnswerAccBytes {
 						if curAns.Len() > 0 {
 							curAns.WriteString("\n\n")
+						}
+						rem := maxTurnAnswerAccBytes - curAns.Len()
+						if len(ans) > rem {
+							ans = ans[:rem]
 						}
 						curAns.WriteString(ans)
 					}
@@ -1202,9 +1285,6 @@ func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID str
 			}
 		}
 		if readErr != nil {
-			if readErr == io.EOF {
-				break
-			}
 			break
 		}
 	}
