@@ -2,6 +2,7 @@ package delegate
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -89,6 +90,40 @@ func PrepareAgyRuntime(
 	}
 	adjustedArgv = append(adjustedArgv, "--print="+prompt)
 	return adjustedArgv, "", nil
+}
+
+// PrepareAgyRuntimeForEndpoint configures a sandboxed `agy` invocation for `effectiveEP`:
+//   - On `auth_mode = "gemini_oauth"` (`daily-cloudcode-pa.googleapis.com`), stages ONLY a short-lived,
+//     refresh-token-stripped `access_token` inside `sandboxHome` plus a locked-down `--settings` file, and
+//     strips `AGY_LLM_GATEWAY_*` so the single OS-sandboxed `agy` process speaks native CloudCode HTTPS
+//     through NERV's `StartEndpointEgressProxy` (`CONNECT` tunnel) without any host subprocess!
+//   - On all other endpoints (OpenAI-compatible or standard Gemini REST), preserves `AGY_LLM_GATEWAY_*`.
+func PrepareAgyRuntimeForEndpoint(
+	ctx context.Context,
+	sandboxHome string,
+	effectiveZone zone.Zone,
+	effectiveEP zone.EndpointProfile,
+	outerOSSandboxActive bool,
+	stdinText string,
+	argv, childEnv []string,
+) (adjustedArgv []string, adjustedEnv []string, remainingStdin string, extraRedactSecret string, err error) {
+	baseArgv, remStdin, _ := PrepareAgyRuntime(sandboxHome, effectiveZone, outerOSSandboxActive, stdinText, argv)
+	adjustedEnv = slices.Clone(childEnv)
+	if !isAntigravityOAuthEndpoint(effectiveEP) {
+		return baseArgv, adjustedEnv, remStdin, "", nil
+	}
+	accessTok, settingsPath, stErr := StageEphemeralAntigravityOAuth(ctx, sandboxHome, effectiveEP, false, nil)
+	if stErr != nil {
+		return nil, nil, "", "", stErr
+	}
+	adjustedEnv = stripAgyGatewayEnvVars(adjustedEnv)
+	if strings.TrimSpace(settingsPath) != "" && len(baseArgv) > 0 {
+		withSettings := make([]string, 0, len(baseArgv)+2)
+		withSettings = append(withSettings, "--settings", settingsPath)
+		withSettings = append(withSettings, baseArgv...)
+		baseArgv = withSettings
+	}
+	return baseArgv, adjustedEnv, remStdin, accessTok, nil
 }
 
 // PrepareMagiRuntime wires NERV's authorized endpoint proxy via `-base-url` and run-scoped `MAGI_API_KEY`

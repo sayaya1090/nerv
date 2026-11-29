@@ -556,6 +556,7 @@ func (d *CLIDelegate) runProcess(
 	enforceOpenProxy := effectiveZone == zone.Open && len(effectiveEP.AllowedDomains) > 0
 	bridgeOpenEndpoint := runtime.GOOS == "linux" && !d.cfg.DisableOSSandbox && effectiveZone == zone.Open && isLoopbackHost(allowedLocalURL)
 	nativeHarnessBin := d.isNativeHarnessBinary(binPath)
+	effectiveDenied := d.effectiveDeniedReadPaths(workdir, effectiveZone)
 	if enforceOpenProxy {
 		proxy, err = StartOpenDomainAllowlistProxy(effectiveEP)
 		if err != nil {
@@ -563,7 +564,14 @@ func (d *CLIDelegate) runProcess(
 		}
 		allowedLocalURL = proxy.LocalTCPURL
 	} else if bridgeOpenEndpoint || (effectiveZone == zone.Secure && strings.TrimSpace(effectiveEP.BaseURL) != "") {
-		proxy, err = StartEndpointEgressProxy(effectiveEP)
+		proxy, err = StartEndpointEgressProxyWithPolicy(effectiveEP, ProxySandboxPolicy{
+			EnforceOSSandbox: !d.cfg.DisableOSSandbox,
+			Zone:             effectiveZone,
+			StateRoot:        d.cfg.StateRoot,
+			RepoRoot:         d.cfg.RepoRoot,
+			ExtraRepoRoots:   d.cfg.ExtraRepoRoots,
+			DeniedReadPaths:  effectiveDenied,
+		})
 		if err != nil {
 			return port.RunOutput{}, err
 		}
@@ -573,6 +581,7 @@ func (d *CLIDelegate) runProcess(
 
 	var allowedReadFiles []string
 	var allowedReadSubpaths []string
+	var extraRedactSecret string
 	if readOnly && strings.TrimSpace(schemaFile) != "" {
 		allowedReadFiles = append(allowedReadFiles, schemaFile)
 	}
@@ -598,7 +607,10 @@ func (d *CLIDelegate) runProcess(
 				return port.RunOutput{}, err
 			}
 		case "agy":
-			execArgv, stdinText, allowedReadSubpaths = PrepareAgyRuntime(sandboxHome, effectiveZone, !d.cfg.DisableOSSandbox, stdinText, execArgv)
+			execArgv, childEnv, stdinText, extraRedactSecret, err = PrepareAgyRuntimeForEndpoint(ctx, sandboxHome, effectiveZone, effectiveEP, !d.cfg.DisableOSSandbox, stdinText, execArgv, childEnv)
+			if err != nil {
+				return port.RunOutput{}, err
+			}
 		case "magi":
 			magiEndpointURL := allowedLocalURL
 			if proxy.ProxyToken == "" && strings.TrimSpace(effectiveEP.BaseURL) == "" {
@@ -632,7 +644,7 @@ func (d *CLIDelegate) runProcess(
 		AllowedLocalURL:      allowedLocalURL,
 		ProxyUnixSocket:      proxy.UnixSocket,
 		EnforceOpenProxy:     enforceOpenProxy,
-		DeniedReadPaths:      d.effectiveDeniedReadPaths(workdir, effectiveZone),
+		DeniedReadPaths:      effectiveDenied,
 	}
 	var openCodePW string
 	if !d.cfg.DisableOSSandbox {
@@ -659,6 +671,9 @@ func (d *CLIDelegate) runProcess(
 	}
 	if openCodePW != "" {
 		redactSecrets = append(redactSecrets, openCodePW)
+	}
+	if extraRedactSecret != "" {
+		redactSecrets = append(redactSecrets, extraRedactSecret)
 	}
 	if authKey := strings.TrimSpace(effectiveEP.AuthEnv); authKey != "" {
 		if v := strings.TrimSpace(os.Getenv(authKey)); v != "" {

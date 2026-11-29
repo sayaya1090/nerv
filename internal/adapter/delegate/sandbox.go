@@ -204,10 +204,14 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 //   - On Linux, `egress.sock` is bind-mounted into `bwrap --unshare-net` so secure-zone processes have
 //     ZERO host network access while still reaching their authorized EndpointProfile!
 func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error) {
-	return startEndpointEgressProxy(ep, nil, "")
+	return startEndpointEgressProxy(ep, nil, defaultProxySandboxPolicy(ep))
 }
 
-func startEndpointEgressProxy(ep zone.EndpointProfile, testRT http.RoundTripper, agyBinOverride string) (EgressProxyHandle, error) {
+func StartEndpointEgressProxyWithPolicy(ep zone.EndpointProfile, policy ProxySandboxPolicy) (EgressProxyHandle, error) {
+	return startEndpointEgressProxy(ep, nil, policy)
+}
+
+func startEndpointEgressProxy(ep zone.EndpointProfile, testRT http.RoundTripper, policy ProxySandboxPolicy) (EgressProxyHandle, error) {
 	if strings.TrimSpace(ep.BaseURL) == "" {
 		return EgressProxyHandle{Close: func() {}}, nil
 	}
@@ -305,12 +309,16 @@ func startEndpointEgressProxy(ep zone.EndpointProfile, testRT http.RoundTripper,
 		injectPrimaryUpstreamAuth(req)
 	}
 
+	effectiveConnectDomains := ep.AllowedDomains
+	if isAntigravityOAuthEndpoint(ep) {
+		effectiveConnectDomains = antigravityImplicitConnectDomains(ep)
+	}
 	safeForwardDial := func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, dErr := net.SplitHostPort(addr)
 		if dErr != nil {
 			return nil, dErr
 		}
-		if err := validateSecureProxyDestination(host, port, targetHostLower, primaryPort, ep.AllowedDomains); err != nil {
+		if err := validateSecureProxyDestination(host, port, targetHostLower, primaryPort, effectiveConnectDomains); err != nil {
 			return nil, err
 		}
 		d := &net.Dialer{Timeout: 10 * time.Second}
@@ -418,7 +426,7 @@ func startEndpointEgressProxy(ep zone.EndpointProfile, testRT http.RoundTripper,
 				}
 			}
 			if isOpenAIShimEndpointPath(relPath) {
-				serveAntigravityOpenAIShim(w, r, relPath, ep, agyBinOverride)
+				serveAntigravityOpenAIShim(w, r, relPath, ep, policy)
 				return
 			}
 		}

@@ -2719,7 +2719,7 @@ md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner
 }
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 12px;
   margin-top: 14px;
   align-items: center;
@@ -2731,8 +2731,24 @@ md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner
   --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
   --md-outlined-select-text-field-container-shape: var(--md-sys-shape-corner-small, 0px);
 }
+md-outlined-select,
+md-filled-select,
+md-select-option,
+md-outlined-text-field:not([type="textarea"]) {
+  white-space: nowrap;
+}
+md-outlined-select::part(menu),
+md-filled-select::part(menu) {
+  min-width: max(var(--__menu-min-width, 100%), min(max-content, 92vw));
+  max-width: min(92vw, 760px);
+}
 .form-grid .form-span-full {
   grid-column: 1 / -1;
+}
+@media (min-width: 760px) {
+  .form-grid .form-span-2 {
+    grid-column: span 2;
+  }
 }
 .form-actions {
   display: flex;

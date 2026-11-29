@@ -735,25 +735,86 @@ func TestAgyGatewayEnvScrubbingAndCoordinatorAntigravityOAuthShim(t *testing.T) 
 		t.Fatalf("did not expect openai wire protocol on standard Gemini REST endpoint, got %v", restEnv)
 	}
 
-	// 2. Coordinator-side Antigravity OAuth OpenAI shim (`/v1/models` + `/v1/chat/completions` SSE + tool_calls):
-	t.Setenv("CORP_TOP_SECRET_TOKEN", "MUST_NOT_REACH_HOST_AGY")
+	// 2. Coordinator-side Antigravity OAuth OpenAI shim (P1-1, P1-2, P2-1, P2-2, P2-3 regressions):
+	//   - [P1-1] Model subprocess runs inside WrapWithOSSandbox (blocking RepoRoot, StateRoot, host HOME)
+	//            and receives ONLY a refresh-token-stripped short-lived access_token in an isolated HOME!
+	//   - [P1-2] Plain-text prose examples of TOOL_CALL, undeclared tools, non-object arguments, or requests
+	//            with zero declared tools NEVER convert into executable tool_calls!
+	//   - [P2-1] Messages carrying image_url fail closed with HTTP 400 instead of silently dropping images!
+	//   - [P2-2] Models absent from ep.DeclaredModels() fail closed with HTTP 400!
+	//   - [P2-3] OpenAI Responses API (/responses, /v1/responses) fails closed with HTTP 400!
+	t.Setenv("CORP_TOP_SECRET_TOKEN", "MUST_NOT_REACH_MODEL_PROC")
+	hostHome := t.TempDir()
+	t.Setenv("HOME", hostHome)
+	hostSecretFile := filepath.Join(hostHome, ".ssh", "id_ed25519")
+	_ = os.MkdirAll(filepath.Dir(hostSecretFile), 0o700)
+	_ = os.WriteFile(hostSecretFile, []byte("HOST_SSH_PRIVATE_KEY"), 0o600)
+
+	forbiddenRepo := t.TempDir()
+	forbiddenRepoFile := filepath.Join(forbiddenRepo, "internal_secret.go")
+	_ = os.WriteFile(forbiddenRepoFile, []byte("package secret\n"), 0o600)
+
+	// Verify SanitizeAntigravityKeyringSecret strips refresh_token unconditionally:
+	rawKeyring := "go-keyring-base64:" + base64.StdEncoding.EncodeToString([]byte(
+		`{"token":{"access_token":"short-lived-acc-tok-77","refresh_token":"1//REUSABLE_REFRESH_SECRET","expiry":"2099-01-01T00:00:00Z"},"auth_method":"consumer"}`,
+	))
+	sanitizedKR, gotAcc, _, krErr := delegate.SanitizeAntigravityKeyringSecret(rawKeyring)
+	if krErr != nil || gotAcc != "short-lived-acc-tok-77" {
+		t.Fatalf("SanitizeAntigravityKeyringSecret failed: tok=%q err=%v", gotAcc, krErr)
+	}
+	decKR, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(sanitizedKR, "go-keyring-base64:"))
+	if strings.Contains(string(decKR), "REUSABLE_REFRESH_SECRET") || strings.Contains(string(decKR), "refresh_token") {
+		t.Fatalf("P1-1 regression: refresh_token survived SanitizeAntigravityKeyringSecret: %s", string(decKR))
+	}
+
 	binDir := t.TempDir()
 	fakeAgy := filepath.Join(binDir, "fake-agy.sh")
+	_, hasSeatbelt := exec.LookPath("sandbox-exec")
+	enforceSB := hasSeatbelt == nil
+	repoLeakCheck := ""
+	if enforceSB {
+		repoLeakCheck = "if cat \"" + forbiddenRepoFile + "\" >/dev/null 2>&1; then echo \"LEAKED_REPO\" >&2; exit 1; fi\n" +
+			"if cat \"" + hostSecretFile + "\" >/dev/null 2>&1; then echo \"LEAKED_SSH\" >&2; exit 1; fi\n"
+	}
 	script := "#!/bin/sh\n" +
-		"if [ -n \"$AGY_LLM_GATEWAY_URL\" ] || [ -n \"$CORP_TOP_SECRET_TOKEN\" ]; then\n" +
-		"  echo \"LEAKED_ENV\" >&2\n" +
+		"if [ \"$HOME\" = \"" + hostHome + "\" ] || [ -n \"$AGY_LLM_GATEWAY_URL\" ] || [ -n \"$CORP_TOP_SECRET_TOKEN\" ]; then\n" +
+		"  echo \"LEAKED_HOST_HOME_OR_ENV:$HOME\" >&2\n" +
 		"  exit 1\n" +
 		"fi\n" +
+		"if [ ! -f \"$HOME/.nerv-ephemeral-oauth-token\" ]; then\n" +
+		"  echo \"MISSING_EPHEMERAL_OAUTH_MARKER\" >&2\n" +
+		"  exit 1\n" +
+		"fi\n" +
+		"if grep -r 'REUSABLE_REFRESH_SECRET' \"$HOME\" >/dev/null 2>&1; then\n" +
+		"  echo \"LEAKED_REFRESH_TOKEN\" >&2\n" +
+		"  exit 1\n" +
+		"fi\n" +
+		repoLeakCheck +
 		"case \"$*\" in\n" +
-		"  *\"--disable-slash-commands\"*\"--model gemini-4-carbon-medium\"*) ;;\n" +
+		"  *\"--disable-slash-commands\"*\"--model gemini-4-carbon-medium\"*\"--settings\"*) ;;\n" +
 		"  *) echo \"UNEXPECTED_ARGS:$*\" >&2; exit 1 ;;\n" +
 		"esac\n" +
-		"printf '%s\\n' '{\"conversation_id\":\"c1\",\"status\":\"SUCCESS\",\"response\":\"점검 중입니다.\\nTOOL_CALL {\\\"name\\\":\\\"read_file\\\",\\\"arguments\\\":{\\\"path\\\":\\\"a.go\\\"}}\",\"usage\":{\"input_tokens\":40,\"output_tokens\":12,\"total_tokens\":52}}'\n"
+		"case \"$*\" in\n" +
+		"  *\"MODE_PROSE_EXAMPLE\"*)\n" +
+		"    printf '%s\\n' '{\"conversation_id\":\"c2\",\"status\":\"SUCCESS\",\"response\":\"날씨 도구 예시는 TOOL_CALL {\\\"name\\\":\\\"get_weather\\\",\\\"arguments\\\":{\\\"city\\\":\\\"Seoul\\\"}} 입니다.\\nTOOL_CALL {\\\"name\\\":\\\"undeclared_tool\\\",\\\"arguments\\\":{}}\",\"usage\":{\"input_tokens\":20,\"output_tokens\":15,\"total_tokens\":35}}'\n" +
+		"    ;;\n" +
+		"  *)\n" +
+		"    printf '%s\\n' '{\"conversation_id\":\"c1\",\"status\":\"SUCCESS\",\"response\":\"점검 중입니다.\\nTOOL_CALL {\\\"name\\\":\\\"read_file\\\",\\\"arguments\\\":{\\\"path\\\":\\\"a.go\\\"}}\",\"usage\":{\"input_tokens\":40,\"output_tokens\":12,\"total_tokens\":52}}'\n" +
+		"    ;;\n" +
+		"esac\n"
 	if err := os.WriteFile(fakeAgy, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
-	pxy, err := delegate.StartAntigravityOAuthProxyForTest(agyEP, fakeAgy)
+	pxy, err := delegate.StartAntigravityOAuthProxyForTest(agyEP, delegate.ProxySandboxPolicy{
+		EnforceOSSandbox: enforceSB,
+		Zone:             zone.Secure,
+		RepoRoot:         forbiddenRepo,
+		AgyBinOverride:   fakeAgy,
+		OAuthFetcher: func(_ context.Context) (string, error) {
+			return rawKeyring, nil
+		},
+	})
 	if err != nil {
 		t.Fatalf("StartAntigravityOAuthProxyForTest: %v", err)
 	}
@@ -781,7 +842,7 @@ func TestAgyGatewayEnvScrubbingAndCoordinatorAntigravityOAuthShim(t *testing.T) 
 		t.Fatalf("expected 200 OK with gemini-4-carbon in /v1/models, got status=%d body=%s", modelsResp.StatusCode, string(modelsBody))
 	}
 
-	// 2c. Streaming /v1/chat/completions reconstructs model+reasoning_effort and emits SSE tool_calls:
+	// 2c. Streaming /v1/chat/completions reconstructs model+reasoning_effort and emits SSE tool_calls for declared tools:
 	chatBody := `{"model":"gemini-4-carbon","reasoning_effort":"medium","stream":true,"tools":[{"type":"function","function":{"name":"read_file","description":"read"}}],"messages":[{"role":"user","content":"하이"}]}`
 	chatReq, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/chat/completions", strings.NewReader(chatBody))
 	chatReq.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
@@ -798,5 +859,58 @@ func TestAgyGatewayEnvScrubbingAndCoordinatorAntigravityOAuthShim(t *testing.T) 
 		!strings.Contains(sseStr, `"finish_reason":"tool_calls"`) ||
 		!strings.Contains(sseStr, "data: [DONE]") {
 		t.Fatalf("expected SSE tool_calls + [DONE], got status=%d body=%s", chatResp.StatusCode, sseStr)
+	}
+
+	// 2d. [P1-2] Inline prose mentioning TOOL_CALL or undeclared tool names MUST stay prose (finish_reason="stop", zero tool_calls):
+	proseBody := `{"model":"gemini-4-carbon-medium","stream":false,"tools":[{"type":"function","function":{"name":"get_weather","description":"weather"}}],"messages":[{"role":"user","content":"MODE_PROSE_EXAMPLE"}]}`
+	proseReq, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/chat/completions", strings.NewReader(proseBody))
+	proseReq.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
+	proseReq.Header.Set("Content-Type", "application/json")
+	proseResp, err := http.DefaultClient.Do(proseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proseBytes, _ := io.ReadAll(proseResp.Body)
+	_ = proseResp.Body.Close()
+	if proseResp.StatusCode != http.StatusOK || strings.Contains(string(proseBytes), `"tool_calls"`) || !strings.Contains(string(proseBytes), `"finish_reason":"stop"`) {
+		t.Fatalf("P1-2 regression: prose example or undeclared tool became executable tool_calls: %s", string(proseBytes))
+	}
+
+	// 2e. [P2-1] Message carrying image_url MUST fail closed with 400 Bad Request:
+	imgBody := `{"model":"gemini-4-carbon-medium","messages":[{"role":"user","content":[{"type":"text","text":"봐줘"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}]}`
+	imgReq, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/chat/completions", strings.NewReader(imgBody))
+	imgReq.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
+	imgResp, err := http.DefaultClient.Do(imgReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = imgResp.Body.Close()
+	if imgResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("P2-1 regression: expected 400 Bad Request on image_url input, got %d", imgResp.StatusCode)
+	}
+
+	// 2f. [P2-2] Undeclared model on endpoint MUST fail closed with 400 Bad Request:
+	badModBody := `{"model":"gemini-4-neon-high","messages":[{"role":"user","content":"하이"}]}`
+	badModReq, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/chat/completions", strings.NewReader(badModBody))
+	badModReq.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
+	badModResp, err := http.DefaultClient.Do(badModReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = badModResp.Body.Close()
+	if badModResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("P2-2 regression: expected 400 Bad Request on undeclared model, got %d", badModResp.StatusCode)
+	}
+
+	// 2g. [P2-3] OpenAI Responses API (/v1/responses) on gemini_oauth MUST fail closed with 400 Bad Request:
+	respAPIReq, _ := http.NewRequest(http.MethodPost, pxy.LocalTCPURL+"/v1/responses", strings.NewReader(`{"model":"gemini-4-carbon-medium"}`))
+	respAPIReq.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
+	respAPIResp, err := http.DefaultClient.Do(respAPIReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respAPIResp.Body.Close()
+	if respAPIResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("P2-3 regression: expected 400 Bad Request on /v1/responses over gemini_oauth, got %d", respAPIResp.StatusCode)
 	}
 }

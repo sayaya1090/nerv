@@ -526,13 +526,13 @@ func cmdSeatSwitch(dataDir string, args []string) int {
 	del := fs.String("delegate", "", "new delegate harness (magi|agy|claude|codex|opencode)")
 	arch := fs.String("archetype", "", "optional new boundary ID (code-readwrite | code-readonly | external-research)")
 	epName := fs.String("endpoint", "", "new endpoint profile from nerv.toml")
-	mod := fs.String("model", "", "new model identifier (e.g. claude-sonnet-4-6)")
+	mod := fs.String("model", "", "new model identifier (e.g. claude-opus-5-5)")
 	reqCapsFlag := fs.String("require", "\x00__unset__", "optional comma-separated required capabilities (pass \"\" to clear)")
 	inst := fs.String("instructions", "\x00__unset__", "optional updated behavioral instructions (pass \"\" to clear)")
 	cfgFile := fs.String("config", "", "path to nerv.toml")
 	reason := fs.String("reason", "operator failover", "reason for switching")
 	if err := fs.Parse(args); err != nil || *id == "" || (*del == "" && *arch == "" && *epName == "" && *mod == "" && *reqCapsFlag == "\x00__unset__" && *inst == "\x00__unset__") {
-		fmt.Fprintln(os.Stderr, "usage: nerv seat switch -id billing-api [-archetype code-readwrite] [-require vision_input] [-delegate magi] [-endpoint vpc-bedrock] [-model claude-sonnet-4-6] [-instructions \"...\"]")
+		fmt.Fprintln(os.Stderr, "usage: nerv seat switch -id billing-api [-archetype code-readwrite] [-require vision_input] [-delegate magi] [-endpoint vpc-bedrock] [-model claude-opus-5-5] [-instructions \"...\"]")
 		return 2
 	}
 	var resolvedEP *zone.EndpointProfile

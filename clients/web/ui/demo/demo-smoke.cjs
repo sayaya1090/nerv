@@ -112,6 +112,15 @@ async function run() {
     });
     assert.ok(zCheck.railZ > zCheck.scanZ, `expected #rail z-index (${zCheck.railZ}) > workspace scanline z-index (${zCheck.scanZ})`);
     await manager.locator('details.new-seat-panel summary').click();
+    const seatFormBoxes = await manager.evaluate(() => {
+      return ['#new-seat-id', '#new-seat-archetype', '#new-seat-route'].map(sel => {
+        const el = document.querySelector(sel);
+        return {sel, h: el ? Math.round(el.getBoundingClientRect().height) : 0};
+      });
+    });
+    for (const b of seatFormBoxes) {
+      assert.ok(b.h > 0 && b.h <= 60, `expected single-line input/select height <= 60px for ${b.sel}, got ${b.h}px`);
+    }
     await manager.locator('#new-seat-id input').fill('billing-api');
     assert.equal(await manager.locator('#new-seat-archetype md-select-option').count(), 3, 'expected 3 execution boundaries');
     await manager.locator('#new-seat-capabilities md-filter-chip[data-capability="image_gen"]').click();
@@ -195,6 +204,7 @@ async function run() {
     await manager.locator('#new-case-goal input').fill('웹 콘솔 전 주기 실행 검증');
     await manager.locator('#submit-new-case').click();
     await manager.locator('[data-case-detail="CASE-WEB-01"]').waitFor();
+    await manager.waitForTimeout(350);
     await manager.locator('details.case-ops-panel summary').click();
     assert.equal(await manager.locator('#inv-question').getAttribute('type'), 'textarea', 'case investigate question must be multi-line textarea');
     assert.equal(await manager.locator('#steer-directive-input').getAttribute('type'), 'textarea', 'case steer directive must be multi-line textarea');

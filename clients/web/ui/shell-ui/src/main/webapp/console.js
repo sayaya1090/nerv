@@ -574,14 +574,34 @@
     menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && m.path === "/"+m.id);
     $("zone").value=zone; $("zone").disabled=!manager;
   }
+  function hasActiveFormInteractionInView() {
+    const view = $("nerv-view");
+    if (!view) return false;
+    for (const sel of view.querySelectorAll("md-outlined-select, md-filled-select")) {
+      if (sel.open === true || sel.hasAttribute("open")) return true;
+    }
+    let active = document.activeElement;
+    if (!active || !view.contains(active)) return false;
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    const tag = (active?.tagName || "").toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "MD-OUTLINED-TEXT-FIELD";
+  }
   async function refresh(opts = {}) {
     if (!zone) return;
     clearTimeout(refreshTimer); refreshTimer=undefined;
+    if (opts.livePulse && hasActiveFormInteractionInView()) {
+      queueRefresh(300);
+      return;
+    }
     const current=epoch, reqZone=zone;
     try {
       const data=await request("/api/menus?zone="+reqZone);
       if (current!==epoch || zone!==reqZone) return;
       applyMenu(data);
+      if (opts.livePulse && hasActiveFormInteractionInView()) {
+        queueRefresh(300);
+        return;
+      }
       if (!(opts.livePulse && lastMenuId === "settings")) {
         await render({silent: opts.silent !== false});
       }
@@ -594,8 +614,8 @@
       }
     } catch (err) { if (current===epoch) fail(err); }
   }
-  function queueRefresh() {
-    if (!refreshTimer) refreshTimer=setTimeout(() => {refreshTimer=undefined;refresh({silent:true,livePulse:true});},200);
+  function queueRefresh(delayMs = 200) {
+    if (!refreshTimer) refreshTimer=setTimeout(() => {refreshTimer=undefined;refresh({silent:true,livePulse:true});},delayMs);
   }
   function streamState(connected) {
     $("stream").classList.toggle("live",connected);
@@ -1195,7 +1215,61 @@
     } catch { /* keep raw string */ }
     return trimmed;
   }
+  function installSingleLineInputGuards() {
+    if (typeof CSSStyleSheet === "undefined") return;
+    const attachShadowRule = (tagName, cssText) => {
+      const apply = () => {
+        const Ctor = customElements.get(tagName);
+        if (!Ctor) return;
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(cssText);
+        if (Array.isArray(Ctor.elementStyles) && !Ctor.__nervNoWrapApplied) {
+          Ctor.elementStyles.push(sheet);
+          Ctor.__nervNoWrapApplied = true;
+        }
+        for (const el of document.querySelectorAll(tagName)) {
+          const sr = el.shadowRoot;
+          if (sr && Array.isArray(sr.adoptedStyleSheets) && !sr.adoptedStyleSheets.includes(sheet)) {
+            sr.adoptedStyleSheets = [...sr.adoptedStyleSheets, sheet];
+          }
+        }
+      };
+      if (customElements.get(tagName)) apply();
+      else customElements.whenDefined(tagName).then(apply);
+    };
+    const selectCSS = `
+      #label {
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+        display: block !important;
+        min-width: 0 !important;
+      }
+      md-menu {
+        min-width: max(var(--__menu-min-width, 100%), min(max-content, 92vw)) !important;
+        max-width: min(92vw, 760px) !important;
+      }
+    `;
+    attachShadowRule("md-outlined-select", selectCSS);
+    attachShadowRule("md-filled-select", selectCSS);
+    attachShadowRule("md-select-option", `
+      md-item {
+        white-space: nowrap !important;
+      }
+    `);
+    const fieldLabelCSS = `
+      .label.resting, .label.floating {
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+        max-width: 100% !important;
+      }
+    `;
+    attachShadowRule("md-outlined-field", fieldLabelCSS);
+    attachShadowRule("md-filled-field", fieldLabelCSS);
+  }
   async function start() {
+    installSingleLineInputGuards();
     await loadLabels(pickLang());
     for (const sel of document.querySelectorAll(".lang-select")) sel.addEventListener("change",()=>setLang(sel.value));
     for (const btn of document.querySelectorAll(".theme-toggle")) btn.addEventListener("click",toggleTheme);

@@ -401,6 +401,37 @@ func ValidateInstructions(inst string) error {
 	return nil
 }
 
+// IsEndpointHarnessProtocolCompatible reports whether `harness` speaks a wire protocol compatible with `ep`.
+// In particular, `codex` requires the OpenAI Responses API (`/responses`), which `gemini_oauth` endpoints do not expose.
+func IsEndpointHarnessProtocolCompatible(ep zone.EndpointProfile, harness string) bool {
+	cleanHarness := strings.ToLower(strings.TrimSpace(harness))
+	if strings.EqualFold(strings.TrimSpace(ep.AuthMode), zone.AuthModeGeminiOAuth) && cleanHarness == "codex" {
+		return false
+	}
+	return true
+}
+
+// EndpointHarnessModelCapabilities returns the capabilities supported by `(ep, m)` when accessed via `harness`.
+// On `gemini_oauth` (`daily-cloudcode-pa.googleapis.com`), non-native harnesses use the text-only chat-completions
+// shim, so `vision_input` is excluded until image forwarding is supported on that gateway path.
+func EndpointHarnessModelCapabilities(ep zone.EndpointProfile, harness string, m zone.EndpointModel) []Capability {
+	caps := EndpointModelCapabilities(ep, m)
+	cleanHarness := strings.ToLower(strings.TrimSpace(harness))
+	if strings.EqualFold(strings.TrimSpace(ep.AuthMode), zone.AuthModeGeminiOAuth) &&
+		strings.Contains(strings.ToLower(strings.TrimSpace(ep.BaseURL)), "daily-cloudcode-pa.googleapis.com") &&
+		cleanHarness != "agy" {
+		filtered := make([]Capability, 0, len(caps))
+		for _, c := range caps {
+			if c == CapVisionInput {
+				continue
+			}
+			filtered = append(filtered, c)
+		}
+		return filtered
+	}
+	return caps
+}
+
 // ValidateSeat enforces template zone eligibility, endpoint zone safety, harness declaration,
 // model & endpoint capability satisfaction, tool presets, custom instruction bounds, and artifact namespace prefixes.
 func ValidateSeat(s Seat, ep zone.EndpointProfile) error {
@@ -449,25 +480,31 @@ func ValidateSeat(s Seat, ep zone.EndpointProfile) error {
 		if !slices.Contains(ep.Harnesses, s.Delegate) {
 			return fmt.Errorf("%w: endpoint %q does not declare harness %q", ErrTemplateDelegateIncompatible, ep.Name, s.Delegate)
 		}
+		if !IsEndpointHarnessProtocolCompatible(ep, s.Delegate) {
+			return fmt.Errorf("%w: endpoint %q (auth_mode=%s) wire protocol is incompatible with harness %q", ErrTemplateDelegateIncompatible, ep.Name, ep.AuthMode, s.Delegate)
+		}
 		matchedModel, hasModel := ep.ResolveModel(s.Model)
 		if !hasModel {
 			return fmt.Errorf("%w: model %q is not declared on endpoint %q", ErrTemplateModalityIncompatible, s.Model, ep.Name)
 		}
-		modelCaps := EndpointModelCapabilities(ep, matchedModel)
+		modelCaps := EndpointHarnessModelCapabilities(ep, s.Delegate, matchedModel)
 		for _, reqCap := range s.EffectiveRequiredCapabilities() {
 			if !slices.Contains(modelCaps, reqCap) {
-				return fmt.Errorf("%w: endpoint %q (model %q) lacks capability %s", ErrTemplateModalityIncompatible, ep.Name, matchedModel.Name, reqCap)
+				return fmt.Errorf("%w: endpoint %q (model %q, harness %q) lacks capability %s", ErrTemplateModalityIncompatible, ep.Name, matchedModel.Name, s.Delegate, reqCap)
 			}
 		}
 	} else if len(normCaps) > 0 {
+		if !IsEndpointHarnessProtocolCompatible(ep, s.Delegate) {
+			return fmt.Errorf("%w: endpoint %q (auth_mode=%s) wire protocol is incompatible with harness %q", ErrTemplateDelegateIncompatible, ep.Name, ep.AuthMode, s.Delegate)
+		}
 		matchedModel, hasModel := ep.ResolveModel(s.Model)
 		if !hasModel {
 			return fmt.Errorf("%w: model %q is not declared on endpoint %q", ErrTemplateModalityIncompatible, s.Model, ep.Name)
 		}
-		modelCaps := EndpointModelCapabilities(ep, matchedModel)
+		modelCaps := EndpointHarnessModelCapabilities(ep, s.Delegate, matchedModel)
 		for _, reqCap := range normCaps {
 			if !slices.Contains(modelCaps, reqCap) {
-				return fmt.Errorf("%w: endpoint %q (model %q) lacks capability %s", ErrTemplateModalityIncompatible, ep.Name, matchedModel.Name, reqCap)
+				return fmt.Errorf("%w: endpoint %q (model %q, harness %q) lacks capability %s", ErrTemplateModalityIncompatible, ep.Name, matchedModel.Name, s.Delegate, reqCap)
 			}
 		}
 	}

@@ -218,6 +218,7 @@ public class Seats implements EntryPoint {
 
         HTMLElement routeSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         routeSelect.id = "new-seat-route";
+        routeSelect.classList.add("form-span-2");
         routeSelect.setAttribute("label", Labels.t("seats.route", "실행 구성"));
         routeSelect.setAttribute("aria-label", Labels.t("seats.route", "실행 구성"));
         Icons.slot(routeSelect, "leading-icon", Icons.GEARS);

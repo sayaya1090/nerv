@@ -155,20 +155,23 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 		runtimes[name] = &templateTestRuntime{scriptedDelegate: scriptedDelegate{name: name}, caps: []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite, archetype.CapWebEgress}}
 	}
 	svc.WithExecutionEngine(nil, nil, runtimes)
-	secEP := zone.EndpointProfile{Harnesses: names, Name: "sec-ep", Zone: zone.Secure, BaseURL: "https://daily-cloudcode-pa.googleapis.com", AuthMode: zone.AuthModeGeminiOAuth, FallbackModel: "gemini-4-carbon-medium", ApprovedForSecure: true}
+	secEP := zone.EndpointProfile{Harnesses: []string{"magi", "agy", "opencode", "claude"}, Name: "sec-ep", Zone: zone.Secure, BaseURL: "https://daily-cloudcode-pa.googleapis.com", AuthMode: zone.AuthModeGeminiOAuth, FallbackModel: "gemini-4-carbon-medium", ApprovedForSecure: true}
+	cdxEP := zone.EndpointProfile{Harnesses: []string{"codex"}, Name: "cdx-ep", Zone: zone.Secure, BaseURL: "http://127.0.0.1:2455/v1", AuthMode: zone.AuthModeCodexOAuth, FallbackModel: "gpt-6.2-astra", ApprovedForSecure: true}
 	openEP := zone.EndpointProfile{Harnesses: names, Name: "open-ep", Zone: zone.Open, BaseURL: "https://generativelanguage.googleapis.com", AllowedDomains: []string{"generativelanguage.googleapis.com"}}
-	svc.WithEndpoints([]zone.EndpointProfile{secEP, openEP})
+	svc.WithEndpoints([]zone.EndpointProfile{secEP, cdxEP, openEP})
 
 	for _, seat := range []archetype.Seat{
 		{SeatID: "alpha-magi", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, RepoID: "alpha", EndpointProfile: "sec-ep", Delegate: "magi", AllowedNamespaces: []string{"services/**"}},
-		{SeatID: "alpha-codex", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, RepoID: "alpha", EndpointProfile: "sec-ep", Delegate: "codex", AllowedNamespaces: []string{"services/**"}},
+		{SeatID: "alpha-codex", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, RepoID: "alpha", EndpointProfile: "cdx-ep", Delegate: "codex", AllowedNamespaces: []string{"services/**"}},
 		{SeatID: "alpha-claude", ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure, RepoID: "alpha", EndpointProfile: "sec-ep", Delegate: "claude", AllowedNamespaces: []string{"reviews/**"}},
 		{SeatID: "alpha-agy", ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure, RepoID: "alpha", EndpointProfile: "sec-ep", Delegate: "agy", AllowedNamespaces: []string{"ui/**"}},
 		{SeatID: "alpha-oc", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, RepoID: "alpha", EndpointProfile: "sec-ep", Delegate: "opencode", AllowedNamespaces: []string{"services/**"}},
 		{SeatID: "open-comms", ArchetypeID: archetype.ExternalOutreach, Zone: zone.Open, EndpointProfile: "open-ep", Delegate: "codex", AllowedNamespaces: []string{"outreach/**"}},
 	} {
 		ep := secEP
-		if seat.Zone == zone.Open {
+		if seat.EndpointProfile == "cdx-ep" {
+			ep = cdxEP
+		} else if seat.Zone == zone.Open {
 			ep = openEP
 		}
 		if err := svc.ProvisionSeat(ctx, seat, ep); err != nil {

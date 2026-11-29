@@ -52,8 +52,11 @@ func (s *Service) TemplateRoutes(reader zone.Zone) []TemplateRoute {
 		declaredModels := ep.DeclaredModels()
 		for _, spec := range archetype.All() {
 			for _, m := range declaredModels {
-				modelCaps := archetype.EndpointModelCapabilities(ep, m)
 				for _, name := range ep.Harnesses {
+					if !archetype.IsEndpointHarnessProtocolCompatible(ep, name) {
+						continue
+					}
+					modelCaps := archetype.EndpointHarnessModelCapabilities(ep, name, m)
 					runtimeCaps, err := matchRequiredCapabilities(spec.RequiredCapabilities, s.delegates[name])
 					if err != nil {
 						continue
@@ -217,14 +220,17 @@ func (s *Service) validateTaskDelegateForSeat(t pact.Task, seat archetype.Seat, 
 			if !slices.Contains(epPtr.Harnesses, cleanDel) {
 				return fmt.Errorf("%w: task %q delegate %q is not declared on endpoint %q", archetype.ErrTemplateDelegateIncompatible, t.TaskID, cleanDel, epPtr.Name)
 			}
+			if !archetype.IsEndpointHarnessProtocolCompatible(*epPtr, cleanDel) {
+				return fmt.Errorf("%w: task %q delegate %q is protocol-incompatible with endpoint %q (auth_mode=%s)", archetype.ErrTemplateDelegateIncompatible, t.TaskID, cleanDel, epPtr.Name, epPtr.AuthMode)
+			}
 			m, hasModel := epPtr.ResolveModel(seat.Model)
 			if !hasModel {
 				return fmt.Errorf("%w: seat %q model %q is not declared on endpoint %q", archetype.ErrTemplateModalityIncompatible, seat.SeatID, seat.Model, epPtr.Name)
 			}
-			modelCaps := archetype.EndpointModelCapabilities(*epPtr, m)
+			modelCaps := archetype.EndpointHarnessModelCapabilities(*epPtr, cleanDel, m)
 			for _, rc := range mergedCaps {
 				if !slices.Contains(modelCaps, rc) {
-					return fmt.Errorf("%w: task %q requires capability %s unavailable on endpoint %q (model %q)", archetype.ErrTemplateModalityIncompatible, t.TaskID, rc, epPtr.Name, m.Name)
+					return fmt.Errorf("%w: task %q requires capability %s unavailable on endpoint %q (model %q, delegate %q)", archetype.ErrTemplateModalityIncompatible, t.TaskID, rc, epPtr.Name, m.Name, cleanDel)
 				}
 			}
 		}

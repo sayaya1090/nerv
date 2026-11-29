@@ -241,6 +241,32 @@ func TestTemplateRoutesMultiModelVisionConsultOnlyAndLifecycleEnforcement(t *tes
 	if len(visEPs) != 1 || !slices.Equal(visEPs[0].Harnesses, corpEP.Harnesses) || !visEPs[0].SupportsVision {
 		t.Fatalf("P3-1 regression: expected VisibleEndpointProfiles to include Harnesses=%v and SupportsVision=true, got %+v", corpEP.Harnesses, visEPs)
 	}
+
+	// P2-1 & P2-3 regressions on gemini_oauth (daily-cloudcode-pa.googleapis.com):
+	//   - codex (Responses API) MUST be excluded even if listed in ep.Harnesses!
+	//   - opencode (shim-backed on daily-cloudcode-pa.googleapis.com) MUST NOT advertise vision_input!
+	gemOAuthEP := zone.EndpointProfile{
+		Name:              "google-gemini",
+		Zone:              zone.Secure,
+		BaseURL:           "https://daily-cloudcode-pa.googleapis.com",
+		AuthMode:          zone.AuthModeGeminiOAuth,
+		ApprovedForSecure: true,
+		FallbackModel:     "gemini-4-carbon-medium",
+		Harnesses:         []string{"codex", "opencode"},
+		Models: []zone.EndpointModel{
+			{Name: "gemini-4-carbon-medium", Modalities: []string{"text", "multimodal"}},
+		},
+	}
+	svc.WithEndpoints([]zone.EndpointProfile{corpEP, gemOAuthEP})
+	if _, err := svc.SelectTemplateRoute(archetype.CodeReadWrite, zone.Secure, "google-gemini", "codex", ""); err == nil {
+		t.Fatal("P2-3 regression: expected codex to be excluded on gemini_oauth endpoint")
+	}
+	if _, err := svc.SelectTemplateRouteWithCapabilities(
+		archetype.CodeReadWrite, zone.Secure, "google-gemini", "opencode", "",
+		[]archetype.Capability{archetype.CapVisionInput},
+	); err == nil {
+		t.Fatal("P2-1 regression: expected shim-backed opencode on daily-cloudcode-pa.googleapis.com to exclude vision_input")
+	}
 }
 
 func TestExecutePactEnforcesResolvedDelegateFailoverAndFanOutVisionInputs(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -24,6 +26,35 @@ const (
 	maxAntigravityShimBodyBytes = 8 * 1024 * 1024
 	maxAntigravityArgPromptLen  = 96 * 1024
 )
+
+var (
+	errShimImageInputUnsupported = errors.New("antigravity chat-completions gateway does not support image inputs; select a native multimodal harness")
+	errShimResponsesUnsupported  = errors.New("endpoint auth_mode gemini_oauth does not support OpenAI Responses API (/responses)")
+)
+
+// ProxySandboxPolicy carries the Seat's OS sandbox & filesystem read-deny policy into StartEndpointEgressProxy
+// so any Coordinator-managed model adapter subprocess is confined under the exact same OS sandbox guarantees.
+type ProxySandboxPolicy struct {
+	EnforceOSSandbox bool
+	Zone             zone.Zone
+	StateRoot        string
+	RepoRoot         string
+	ExtraRepoRoots   []string
+	DeniedReadPaths  []string
+	AgyBinOverride   string
+	OAuthFetcher     AntigravityOAuthFetcher
+}
+
+func defaultProxySandboxPolicy(ep zone.EndpointProfile) ProxySandboxPolicy {
+	z := ep.Zone
+	if z == "" {
+		z = zone.Secure
+	}
+	return ProxySandboxPolicy{
+		EnforceOSSandbox: true,
+		Zone:             z,
+	}
+}
 
 func isAntigravityOAuthEndpoint(ep zone.EndpointProfile) bool {
 	if ep.Zone != zone.Secure || strings.TrimSpace(ep.AuthEnv) != "" {
@@ -39,9 +70,22 @@ func isAntigravityOAuthEndpoint(ep zone.EndpointProfile) bool {
 	return strings.EqualFold(strings.TrimSpace(u.Hostname()), "daily-cloudcode-pa.googleapis.com")
 }
 
+func antigravityImplicitConnectDomains(ep zone.EndpointProfile) []string {
+	if !isAntigravityOAuthEndpoint(ep) {
+		return nil
+	}
+	out := slices.Clone(ep.AllowedDomains)
+	for _, dom := range []string{"www.googleapis.com", "aicode.googleapis.com"} {
+		if !slices.Contains(out, dom) {
+			out = append(out, dom)
+		}
+	}
+	return out
+}
+
 func isOpenAIShimEndpointPath(relPath string) bool {
 	switch strings.TrimRight(strings.TrimSpace(relPath), "/") {
-	case "/models", "/v1/models", "/chat/completions", "/v1/chat/completions":
+	case "/models", "/v1/models", "/chat/completions", "/v1/chat/completions", "/responses", "/v1/responses":
 		return true
 	default:
 		return false
@@ -97,9 +141,13 @@ type parsedToolCall struct {
 	Args string
 }
 
-func serveAntigravityOpenAIShim(w http.ResponseWriter, r *http.Request, relPath string, ep zone.EndpointProfile, agyBinOverride string) {
+func serveAntigravityOpenAIShim(w http.ResponseWriter, r *http.Request, relPath string, ep zone.EndpointProfile, policy ProxySandboxPolicy) {
 	cleanPath := strings.TrimRight(strings.TrimSpace(relPath), "/")
 	switch cleanPath {
+	case "/responses", "/v1/responses":
+		writeOpenAIShimError(w, http.StatusBadRequest, errShimResponsesUnsupported.Error())
+		return
+
 	case "/models", "/v1/models":
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -130,26 +178,30 @@ func serveAntigravityOpenAIShim(w http.ResponseWriter, r *http.Request, relPath 
 		defer r.Body.Close()
 		rawBody, err := io.ReadAll(io.LimitReader(r.Body, maxAntigravityShimBodyBytes+1))
 		if err != nil || len(rawBody) > maxAntigravityShimBodyBytes {
-			http.Error(w, "invalid or oversized chat completion request body", http.StatusBadRequest)
+			writeOpenAIShimError(w, http.StatusBadRequest, "invalid or oversized chat completion request body")
 			return
 		}
 		var req openAIChatRequest
 		if err := json.Unmarshal(rawBody, &req); err != nil {
-			http.Error(w, fmt.Sprintf("invalid JSON request: %v", err), http.StatusBadRequest)
+			writeOpenAIShimError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON request: %v", err))
 			return
 		}
 		resolvedModel, err := resolveAntigravityShimModel(ep, req.Model, req.ReasoningEffort)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			writeOpenAIShimError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		prompt := renderAntigravityShimPrompt(req)
-		replyText, promptToks, completionToks, err := runNeutralHostAgyCompletion(r, resolvedModel, prompt, agyBinOverride)
+		prompt, declaredTools, err := renderAntigravityShimPrompt(req)
+		if err != nil {
+			writeOpenAIShimError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		replyText, promptToks, completionToks, err := runSandboxedAgyModelCompletion(r, ep, resolvedModel, prompt, policy)
 		if err != nil {
 			writeOpenAIShimError(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		calls, prose := splitAntigravityToolCalls(replyText)
+		calls, prose := splitAntigravityToolCalls(replyText, declaredTools)
 		if req.Stream {
 			writeAntigravityShimSSE(w, resolvedModel, prose, calls, promptToks, completionToks)
 		} else {
@@ -206,6 +258,18 @@ func endpointDeclaresModel(ep zone.EndpointProfile, target string) bool {
 	return false
 }
 
+func endpointHasExplicitModelCatalog(ep zone.EndpointProfile) bool {
+	if strings.TrimSpace(ep.FallbackModel) != "" {
+		return true
+	}
+	for _, m := range ep.Models {
+		if strings.TrimSpace(m.Name) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func resolveAntigravityShimModel(ep zone.EndpointProfile, rawModel, rawEffort string) (string, error) {
 	m := strings.TrimSpace(rawModel)
 	if m == "" {
@@ -214,17 +278,17 @@ func resolveAntigravityShimModel(ep zone.EndpointProfile, rawModel, rawEffort st
 	if m == "" {
 		m = "gemini-4-carbon-medium"
 	}
+	hasCatalog := endpointHasExplicitModelCatalog(ep)
 	eff := strings.ToLower(strings.TrimSpace(rawEffort))
 	if _, alreadyHas := stripEffortSuffix(m); !alreadyHas {
 		switch eff {
 		case "low", "medium", "high", "xhigh":
 			withEff := m + "-" + eff
 			lowerM := strings.ToLower(m)
-			if endpointDeclaresModel(ep, withEff) ||
-				strings.HasPrefix(lowerM, "gemini-4-") ||
+			if endpointDeclaresModel(ep, withEff) || (!hasCatalog && (strings.HasPrefix(lowerM, "gemini-4-") ||
 				strings.HasPrefix(lowerM, "gemini-3.") ||
 				strings.HasPrefix(lowerM, "claude-") ||
-				strings.HasPrefix(lowerM, "gpt-oss-") {
+				strings.HasPrefix(lowerM, "gpt-oss-"))) {
 				m = withEff
 			}
 		}
@@ -232,35 +296,47 @@ func resolveAntigravityShimModel(ep zone.EndpointProfile, rawModel, rawEffort st
 	if err := ValidateModelName(m); err != nil {
 		return "", fmt.Errorf("invalid model identifier %q: %w", m, err)
 	}
+	if hasCatalog && !endpointDeclaresModel(ep, m) {
+		return "", fmt.Errorf("model %q is not declared on endpoint %q", m, ep.Name)
+	}
 	return m, nil
 }
 
-func extractMessageText(raw json.RawMessage) string {
+func extractAndValidateMessageText(raw json.RawMessage) (string, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return ""
+		return "", nil
 	}
 	var s string
 	if json.Unmarshal(trimmed, &s) == nil {
-		return s
+		return s, nil
 	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+	var parts []map[string]any
+	if err := json.Unmarshal(trimmed, &parts); err != nil {
+		return "", fmt.Errorf("unsupported chat message content format: %w", err)
 	}
-	if json.Unmarshal(trimmed, &parts) == nil {
-		var out []string
-		for _, p := range parts {
-			if p.Text != "" || p.Type == "text" || p.Type == "input_text" || p.Type == "output_text" {
-				out = append(out, p.Text)
-			}
+	var out []string
+	for _, p := range parts {
+		tp, _ := p["type"].(string)
+		cleanType := strings.ToLower(strings.TrimSpace(tp))
+		if _, hasImg := p["image_url"]; hasImg {
+			return "", errShimImageInputUnsupported
 		}
-		return strings.Join(out, "\n")
+		switch cleanType {
+		case "image_url", "input_image", "image", "file", "audio", "input_audio":
+			return "", errShimImageInputUnsupported
+		case "", "text", "input_text", "output_text":
+			txt, _ := p["text"].(string)
+			out = append(out, txt)
+		default:
+			return "", fmt.Errorf("unsupported content part type %q on antigravity chat-completions gateway", cleanType)
+		}
 	}
-	return ""
+	return strings.Join(out, "\n"), nil
 }
 
-func renderAntigravityShimPrompt(req openAIChatRequest) string {
+func renderAntigravityShimPrompt(req openAIChatRequest) (string, map[string]bool, error) {
+	declaredTools := make(map[string]bool, len(req.Tools))
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -279,8 +355,9 @@ func renderAntigravityShimPrompt(req openAIChatRequest) string {
 			fn := t.Function
 			name := strings.TrimSpace(fn.Name)
 			if name == "" {
-				name = "?"
+				continue
 			}
+			declaredTools[name] = true
 			add("- " + name + ": " + strings.TrimSpace(fn.Description))
 			if len(bytes.TrimSpace(fn.Parameters)) > 0 && !bytes.Equal(bytes.TrimSpace(fn.Parameters), []byte("null")) {
 				var compact bytes.Buffer
@@ -311,7 +388,10 @@ func renderAntigravityShimPrompt(req openAIChatRequest) string {
 		if role == "" {
 			role = "user"
 		}
-		text := extractMessageText(m.Content)
+		text, err := extractAndValidateMessageText(m.Content)
+		if err != nil {
+			return "", nil, err
+		}
 		if role == "tool" {
 			if strings.TrimSpace(m.ToolCallID) != "" {
 				add("[tool result for " + strings.TrimSpace(m.ToolCallID) + "]")
@@ -344,40 +424,127 @@ func renderAntigravityShimPrompt(req openAIChatRequest) string {
 		tail := full[len(full)-(maxAntigravityArgPromptLen-33*1024):]
 		full = head + "\n...[middle conversation elided for CLI argv limit]...\n" + tail
 	}
-	return full
+	return full, declaredTools, nil
 }
 
-func runNeutralHostAgyCompletion(r *http.Request, model, prompt, agyBinOverride string) (string, int, int, error) {
-	agyBin, err := resolveHostAgyBinary(agyBinOverride)
+func runSandboxedAgyModelCompletion(
+	r *http.Request,
+	ep zone.EndpointProfile,
+	model, prompt string,
+	policy ProxySandboxPolicy,
+) (string, int, int, error) {
+	agyBin, err := resolveHostAgyBinary(policy.AgyBinOverride)
 	if err != nil {
 		return "", 0, 0, err
 	}
-	neutralDir, err := os.MkdirTemp("", "nerv-agy-llm-*")
+	rtRoot, err := NervRuntimeTempRoot()
 	if err != nil {
 		return "", 0, 0, err
 	}
-	defer os.RemoveAll(neutralDir)
+	modelHome, err := os.MkdirTemp(rtRoot, "agy-mhome-*")
+	if err != nil {
+		return "", 0, 0, err
+	}
+	defer os.RemoveAll(modelHome)
 
-	hostHome, _ := os.UserHomeDir()
-	env := buildNeutralHostAgyEnv(hostHome, neutralDir, filepath.Dir(agyBin))
+	modelTmp, err := os.MkdirTemp(rtRoot, "agy-mtmp-*")
+	if err != nil {
+		return "", 0, 0, err
+	}
+	defer os.RemoveAll(modelTmp)
+
+	modelWorkdir, err := os.MkdirTemp(rtRoot, "agy-mwork-*")
+	if err != nil {
+		return "", 0, 0, err
+	}
+	defer os.RemoveAll(modelWorkdir)
+
+	// Step 1 (Host OAuth separation): Coordinator extracts short-lived access_token and strips refresh_token
+	// before staging into `modelHome` — the model process NEVER receives host `HOME` or `refresh_token`.
+	accessTok, settingsPath, err := StageEphemeralAntigravityOAuth(r.Context(), modelHome, ep, true, policy.OAuthFetcher)
+	if err != nil {
+		return "", 0, 0, fmt.Errorf("stage ephemeral antigravity OAuth token: %w", err)
+	}
+
+	// Step 2 (Network confinement): dedicated CONNECT-only egress proxy restricted to `daily-cloudcode-pa.googleapis.com:443`
+	// (plus `ep.AllowedDomains` and OAuth userinfo/AICode endpoints on `:443`).
+	connectEP := ep
+	connectEP.AllowedDomains = antigravityImplicitConnectDomains(ep)
+	connectEP.AuthMode = zone.AuthModeNone
+	connectProxy, err := startEndpointEgressProxy(connectEP, nil, ProxySandboxPolicy{EnforceOSSandbox: false})
+	if err != nil {
+		return "", 0, 0, fmt.Errorf("start model egress proxy: %w", err)
+	}
+	defer connectProxy.Close()
+
+	effectiveZone := policy.Zone
+	if effectiveZone == "" {
+		effectiveZone = zone.Secure
+	}
+	rawEnv := BuildSanitizedEnv(os.Environ(), modelHome, modelTmp, effectiveZone, connectEP, connectProxy.LocalTCPURL, connectProxy.ProxyToken, nil)
+	childEnv := stripAgyGatewayEnvVars(rawEnv)
+
 	args := []string{
-		"--sandbox",
 		"--disable-slash-commands",
 		"--output-format", "json",
 		"--model", model,
-		"--print=" + prompt,
+	}
+	if strings.TrimSpace(settingsPath) != "" {
+		args = append(args, "--settings", settingsPath)
+	}
+	if !policy.EnforceOSSandbox || runtime.GOOS != "darwin" {
+		args = append(args, "--sandbox")
+	}
+	args = append(args, "--print="+prompt)
+
+	denied := EffectiveDeniedReadPaths(
+		modelWorkdir,
+		effectiveZone,
+		policy.StateRoot,
+		policy.RepoRoot,
+		policy.ExtraRepoRoots,
+		policy.DeniedReadPaths,
+	)
+	if strings.TrimSpace(policy.RepoRoot) != "" {
+		denied = append(denied, policy.RepoRoot)
+	}
+	denied = append(denied, policy.ExtraRepoRoots...)
+
+	var allowedReadFiles []string
+	if strings.TrimSpace(policy.AgyBinOverride) != "" {
+		allowedReadFiles = append(allowedReadFiles, agyBin)
 	}
 
-	cmd := exec.Command(agyBin, args...)
-	cmd.Dir = neutralDir
-	cmd.Env = env
+	execBin := agyBin
+	execArgs := args
+	if policy.EnforceOSSandbox {
+		sbSpec := SandboxSpec{
+			Workdir:          modelWorkdir,
+			SandboxHome:      modelHome,
+			SandboxTmp:       modelTmp,
+			AllowedReadFiles: allowedReadFiles,
+			ReadOnlyWorkdir:  true,
+			Zone:             effectiveZone,
+			AllowedLocalURL:  connectProxy.LocalTCPURL,
+			ProxyUnixSocket:  connectProxy.UnixSocket,
+			DeniedReadPaths:  denied,
+		}
+		execBin, execArgs, err = WrapWithOSSandbox(agyBin, args, sbSpec)
+		if err != nil {
+			return "", 0, 0, err
+		}
+	}
+
+	cmd := exec.Command(execBin, execArgs...)
+	cmd.Dir = modelWorkdir
+	cmd.Env = childEnv
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 2 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return "", 0, 0, fmt.Errorf("start host agy backend: %w", err)
+		return "", 0, 0, fmt.Errorf("start sandboxed agy model process: %w", err)
 	}
 	done := make(chan struct{})
 	go func() {
@@ -394,15 +561,20 @@ func runNeutralHostAgyCompletion(r *http.Request, model, prompt, agyBinOverride 
 	}()
 	waitErr := cmd.Wait()
 	close(done)
+
+	redact := []string{connectProxy.ProxyToken}
+	if strings.TrimSpace(accessTok) != "" {
+		redact = append(redact, accessTok)
+	}
 	if waitErr != nil {
-		errMsg := strings.TrimSpace(stderr.String())
+		errMsg := zone.RedactSecrets(strings.TrimSpace(stderr.String()), redact...)
 		if errMsg != "" {
-			return "", 0, 0, fmt.Errorf("host agy backend failed: %w (%s)", waitErr, errMsg)
+			return "", 0, 0, fmt.Errorf("sandboxed agy model process failed: %w (%s)", waitErr, errMsg)
 		}
-		return "", 0, 0, fmt.Errorf("host agy backend failed: %w", waitErr)
+		return "", 0, 0, fmt.Errorf("sandboxed agy model process failed: %w", waitErr)
 	}
 
-	raw := strings.TrimSpace(stdout.String())
+	raw := zone.RedactSecrets(strings.TrimSpace(stdout.String()), redact...)
 	var envDoc struct {
 		Status   string `json:"status"`
 		Response string `json:"response"`
@@ -422,6 +594,21 @@ func runNeutralHostAgyCompletion(r *http.Request, model, prompt, agyBinOverride 
 	return text, total, 0, nil
 }
 
+func stripAgyGatewayEnvVars(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(strings.ToUpper(k), "AGY_LLM_GATEWAY_") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 func resolveHostAgyBinary(override string) (string, error) {
 	if strings.TrimSpace(override) != "" {
 		return exec.LookPath(strings.TrimSpace(override))
@@ -438,34 +625,12 @@ func resolveHostAgyBinary(override string) (string, error) {
 	return "", fmt.Errorf("agy binary not found on coordinator host")
 }
 
-func buildNeutralHostAgyEnv(hostHome, neutralTmp, agyDir string) []string {
-	var env []string
-	pathVal := os.Getenv("PATH")
-	if agyDir != "" && !strings.Contains(pathVal, agyDir) {
-		if pathVal == "" {
-			pathVal = agyDir
-		} else {
-			pathVal = agyDir + string(os.PathListSeparator) + pathVal
-		}
+// scanStrictBalancedJSONObject parses a single balanced `{...}` JSON object starting at openIdx WITHOUT
+// auto-completing truncated/unclosed braces.
+func scanStrictBalancedJSONObject(s string, openIdx int) (string, int, bool) {
+	if openIdx < 0 || openIdx >= len(s) || s[openIdx] != '{' {
+		return "", openIdx, false
 	}
-	if pathVal != "" {
-		env = append(env, "PATH="+pathVal)
-	}
-	if strings.TrimSpace(hostHome) != "" {
-		env = append(env, "HOME="+hostHome)
-	}
-	if strings.TrimSpace(neutralTmp) != "" {
-		env = append(env, "TMPDIR="+neutralTmp)
-	}
-	for _, k := range []string{"USER", "LOGNAME", "LANG", "LC_ALL", "TERM"} {
-		if v := os.Getenv(k); v != "" {
-			env = append(env, k+"="+v)
-		}
-	}
-	return env
-}
-
-func scanBalancedJSONObject(s string, openIdx int) (string, int, bool) {
 	depth := 0
 	inStr := false
 	esc := false
@@ -493,59 +658,80 @@ func scanBalancedJSONObject(s string, openIdx int) (string, int, bool) {
 			}
 		}
 	}
-	if !inStr && depth > 0 {
-		return s[openIdx:] + strings.Repeat("}", depth), len(s), true
-	}
 	return "", openIdx, false
 }
 
-func splitAntigravityToolCalls(text string) ([]parsedToolCall, string) {
+// splitAntigravityToolCalls extracts structured tool calls ONLY when:
+//  1. The caller explicitly declared one or more tools (`len(declaredTools) > 0`),
+//  2. `TOOL_CALL {...}` appears as a standalone line (no preceding prose and no trailing text on that line),
+//  3. The JSON object is strictly balanced (never auto-closed), `name` is in `declaredTools`, and `arguments`
+//     is a valid JSON object (`map[string]any` or omitted/null).
+func splitAntigravityToolCalls(text string, declaredTools map[string]bool) ([]parsedToolCall, string) {
+	if len(declaredTools) == 0 {
+		return nil, strings.TrimSpace(text)
+	}
 	const marker = "TOOL_CALL"
+	lines := strings.Split(text, "\n")
 	var calls []parsedToolCall
-	var prose strings.Builder
-	i := 0
-	for i < len(text) {
-		rel := strings.Index(text[i:], marker)
-		if rel < 0 {
-			break
-		}
-		s := i + rel
-		e := s + len(marker)
-		openRel := strings.IndexByte(text[e:], '{')
-		if openRel < 0 || strings.TrimSpace(text[e:e+openRel]) != "" {
-			prose.WriteString(text[i:e])
-			i = e
+	var proseLines []string
+
+	for _, rawLine := range lines {
+		trimmed := strings.TrimSpace(rawLine)
+		if !strings.HasPrefix(trimmed, marker) {
+			proseLines = append(proseLines, rawLine)
 			continue
 		}
-		openIdx := e + openRel
-		obj, after, ok := scanBalancedJSONObject(text, openIdx)
-		if ok {
-			var parsed struct {
-				Name      string          `json:"name"`
-				Arguments json.RawMessage `json:"arguments"`
-			}
-			if json.Unmarshal([]byte(obj), &parsed) == nil && strings.TrimSpace(parsed.Name) != "" {
-				prose.WriteString(text[i:s])
-				argsStr := "{}"
-				if len(bytes.TrimSpace(parsed.Arguments)) > 0 && !bytes.Equal(bytes.TrimSpace(parsed.Arguments), []byte("null")) {
-					var compact bytes.Buffer
-					if json.Compact(&compact, parsed.Arguments) == nil {
-						argsStr = compact.String()
-					}
-				}
-				calls = append(calls, parsedToolCall{
-					Name: strings.TrimSpace(parsed.Name),
-					Args: argsStr,
-				})
-				i = after
+		rest := trimmed[len(marker):]
+		if len(rest) == 0 || (rest[0] != ' ' && rest[0] != '\t') {
+			proseLines = append(proseLines, rawLine)
+			continue
+		}
+		jsonPart := strings.TrimSpace(rest)
+		if !strings.HasPrefix(jsonPart, "{") {
+			proseLines = append(proseLines, rawLine)
+			continue
+		}
+		obj, after, ok := scanStrictBalancedJSONObject(jsonPart, 0)
+		if !ok || strings.TrimSpace(jsonPart[after:]) != "" {
+			proseLines = append(proseLines, rawLine)
+			continue
+		}
+		var parsed struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		dec := json.NewDecoder(strings.NewReader(obj))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&parsed); err != nil {
+			proseLines = append(proseLines, rawLine)
+			continue
+		}
+		toolName := strings.TrimSpace(parsed.Name)
+		if toolName == "" || !declaredTools[toolName] {
+			proseLines = append(proseLines, rawLine)
+			continue
+		}
+		argsStr := "{}"
+		rawArgs := bytes.TrimSpace(parsed.Arguments)
+		if len(rawArgs) > 0 && !bytes.Equal(rawArgs, []byte("null")) {
+			var argObj map[string]any
+			if json.Unmarshal(rawArgs, &argObj) != nil || argObj == nil {
+				proseLines = append(proseLines, rawLine)
 				continue
 			}
+			var compact bytes.Buffer
+			if json.Compact(&compact, rawArgs) != nil {
+				proseLines = append(proseLines, rawLine)
+				continue
+			}
+			argsStr = compact.String()
 		}
-		prose.WriteString(text[i:e])
-		i = e
+		calls = append(calls, parsedToolCall{
+			Name: toolName,
+			Args: argsStr,
+		})
 	}
-	prose.WriteString(text[i:])
-	return calls, strings.TrimSpace(prose.String())
+	return calls, strings.TrimSpace(strings.Join(proseLines, "\n"))
 }
 
 func newToolCallID() string {
@@ -678,7 +864,7 @@ func writeOpenAIShimError(w http.ResponseWriter, status int, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"error": map[string]any{
 			"message": message,
-			"type":    "upstream_error",
+			"type":    "invalid_request_error",
 		},
 	})
 }
