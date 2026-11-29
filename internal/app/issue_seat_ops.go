@@ -584,6 +584,12 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	if err := s.checkZoneAllowedByTier(st.Zone); err != nil {
 		return SeatInquiry{}, err
 	}
+	if st.Zone == zone.Open && s.declass != nil {
+		if scan := s.declass.Scan(q); !scan.Passed {
+			return SeatInquiry{}, fmt.Errorf("%w: outbound question to open seat %q blocked by declassification scanner (%s)",
+				zone.ErrZoneWriteDownDenied, st.SeatID, strings.Join(scan.Findings, "; "))
+		}
+	}
 
 	priorTurns := s.readSeatInquiriesForSeat(st.Zone, st.SeatID)
 	var sessionTurns []SeatInquiry
@@ -746,6 +752,10 @@ func (s *Service) seatInquiryFilePath(z zone.Zone, seatID string) string {
 }
 
 func (s *Service) appendSeatInquiryRecord(inq SeatInquiry) error {
+	inq.Question = s.redactObservabilityText(inq.Question)
+	inq.Answer = s.redactObservabilityText(inq.Answer)
+	inq.Error = s.redactObservabilityText(inq.Error)
+
 	s.inquiryMu.Lock()
 	defer s.inquiryMu.Unlock()
 

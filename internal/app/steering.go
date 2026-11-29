@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -50,9 +51,14 @@ type ActiveRunInfo struct {
 }
 
 const (
-	maxAgentOutputExcerptBytes  = 3072
-	maxAgentOutputHeadlineRunes = 160
-	maxRecentCaseOutputs        = 10
+	maxAgentOutputExcerptBytes   = 3072
+	maxAgentOutputHeadlineRunes  = 160
+	maxRecentCaseOutputs         = 10
+	maxStoredCaseOutputsOnDisk   = 32
+	compactCaseOutputThreshold   = 48 * 1024
+	maxCaseOutputTailReadBytes   = 128 * 1024
+	activeRunPersistInterval     = 100 * time.Millisecond
+	delegateInterruptCallTimeout = 5 * time.Second
 )
 
 // CaseAgentOutputEntry records bounded recent output (and the request sent to the agent) from an investigation,
@@ -81,10 +87,12 @@ func effectiveVisibilityZone(caseZone, itemZone zone.Zone) zone.Zone {
 }
 
 type activeRunEntry struct {
-	info       ActiveRunInfo
-	cancel     context.CancelFunc
-	runFile    string
-	cancelFile string
+	info          ActiveRunInfo
+	cancel        context.CancelFunc
+	runFile       string
+	cancelFile    string
+	lastPersistAt time.Time
+	persistTimer  *time.Timer
 }
 
 type persistedActiveRun struct {
@@ -287,12 +295,46 @@ func (s *Service) writePersistedActiveRun(runFile string, info ActiveRunInfo) {
 	}
 }
 
+func (s *Service) collectRuntimeSecretLiterals() []string {
+	var out []string
+	s.cfgMu.RLock()
+	eps := slices.Clone(s.endpoints)
+	s.cfgMu.RUnlock()
+	for _, ep := range eps {
+		if k := strings.TrimSpace(ep.AuthEnv); k != "" {
+			if v := strings.TrimSpace(os.Getenv(k)); len(v) >= 6 {
+				out = append(out, v)
+			}
+		}
+	}
+	for _, kv := range os.Environ() {
+		name, val, ok := strings.Cut(kv, "=")
+		if !ok || len(strings.TrimSpace(val)) < 8 {
+			continue
+		}
+		upper := strings.ToUpper(strings.TrimSpace(name))
+		if strings.HasSuffix(upper, "_TOKEN") || strings.HasSuffix(upper, "_API_KEY") ||
+			strings.HasSuffix(upper, "_SECRET") || strings.HasSuffix(upper, "_PASSWORD") ||
+			strings.HasSuffix(upper, "_PASSWD") || upper == "API_KEY" || upper == "SECRET_KEY" {
+			out = append(out, strings.TrimSpace(val))
+		}
+	}
+	return out
+}
+
+func (s *Service) redactObservabilityText(text string) string {
+	if text == "" {
+		return ""
+	}
+	return zone.RedactSecrets(text, s.collectRuntimeSecretLiterals()...)
+}
+
 func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) (context.Context, func()) {
 	if info.StartedAt == "" {
 		info.StartedAt = time.Now().UTC().Format(time.RFC3339)
 	}
-	info.RequestPrompt = trimUTF8Head(strings.TrimSpace(info.RequestPrompt), maxAgentOutputExcerptBytes)
-	info.RequestSummary = extractFirstMeaningfulLine(info.RequestSummary, maxAgentOutputHeadlineRunes)
+	info.RequestPrompt = trimUTF8Head(strings.TrimSpace(s.redactObservabilityText(info.RequestPrompt)), maxAgentOutputExcerptBytes)
+	info.RequestSummary = extractFirstMeaningfulLine(s.redactObservabilityText(info.RequestSummary), maxAgentOutputHeadlineRunes)
 	if info.RequestSummary == "" && info.RequestPrompt != "" {
 		info.RequestSummary = extractFirstMeaningfulLine(info.RequestPrompt, maxAgentOutputHeadlineRunes)
 	}
@@ -326,7 +368,9 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 						cancel()
 						if len(s.delegates) > 0 && delName != "" && delName != "coordinator" {
 							if del, ok := s.delegates[delName]; ok && del != nil {
-								_ = del.Interrupt(context.Background(), runID)
+								intCtx, intCancel := context.WithTimeout(context.Background(), delegateInterruptCallTimeout)
+								_ = del.Interrupt(intCtx, runID)
+								intCancel()
 							}
 						}
 						if mode == "pipeline" && caseID != "" {
@@ -342,7 +386,9 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 								sib.cancel()
 								if len(s.delegates) > 0 && sib.info.Delegate != "" && sib.info.Delegate != "coordinator" {
 									if del, ok := s.delegates[sib.info.Delegate]; ok && del != nil {
-										_ = del.Interrupt(context.Background(), sib.info.RunID)
+										intCtx, intCancel := context.WithTimeout(context.Background(), delegateInterruptCallTimeout)
+										_ = del.Interrupt(intCtx, sib.info.RunID)
+										intCancel()
 									}
 								}
 							}
@@ -360,6 +406,9 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 			close(doneCh)
 			cancel()
 			s.activeRunsMu.Lock()
+			if cur, exists := s.activeRuns[info.RunID]; exists && cur.persistTimer != nil {
+				cur.persistTimer.Stop()
+			}
 			delete(s.activeRuns, info.RunID)
 			s.activeRunsMu.Unlock()
 			if runFile != "" {
@@ -461,28 +510,61 @@ func (s *Service) ListActiveRunsWithOpenCases(readerZone zone.Zone, openCases ma
 	return out
 }
 
-// UpdateActiveRunOutput appends a normalized live output chunk onto a running Delegate's tail buffer.
+// UpdateActiveRunOutput appends a normalized live output chunk onto a running Delegate's tail buffer,
+// scrubbing secrets across chunk boundaries and coalescing on-disk `active-runs` writes to avoid per-line I/O amplification.
 func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 	if strings.TrimSpace(runID) == "" || chunk == "" {
 		return
 	}
+	secrets := s.collectRuntimeSecretLiterals()
 	var updatedInfo ActiveRunInfo
 	var runFile string
+	writeNow := false
+	now := time.Now()
+
 	s.activeRunsMu.Lock()
 	ent, ok := s.activeRuns[runID]
 	if ok {
-		combined := ent.info.LatestOutput + chunk
+		combined := zone.RedactSecrets(ent.info.LatestOutput+chunk, secrets...)
 		ent.info.LatestOutput = trimUTF8Tail(combined, maxAgentOutputExcerptBytes)
 		if hl := extractLastNonEmptyLine(ent.info.LatestOutput, maxAgentOutputHeadlineRunes); hl != "" {
 			ent.info.OutputHeadline = hl
 		}
-		ent.info.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-		s.activeRuns[runID] = ent
+		ent.info.UpdatedAt = now.UTC().Format(time.RFC3339)
 		updatedInfo = ent.info
 		runFile = ent.runFile
+		if runFile != "" {
+			if since := now.Sub(ent.lastPersistAt); since >= activeRunPersistInterval {
+				ent.lastPersistAt = now
+				if ent.persistTimer != nil {
+					ent.persistTimer.Stop()
+					ent.persistTimer = nil
+				}
+				writeNow = true
+			} else if ent.persistTimer == nil {
+				wait := activeRunPersistInterval - since
+				ent.persistTimer = time.AfterFunc(wait, func() {
+					var deferredInfo ActiveRunInfo
+					var deferredFile string
+					s.activeRunsMu.Lock()
+					if cur, still := s.activeRuns[runID]; still {
+						cur.lastPersistAt = time.Now()
+						cur.persistTimer = nil
+						s.activeRuns[runID] = cur
+						deferredInfo = cur.info
+						deferredFile = cur.runFile
+					}
+					s.activeRunsMu.Unlock()
+					if deferredFile != "" {
+						s.writePersistedActiveRun(deferredFile, deferredInfo)
+					}
+				})
+			}
+		}
+		s.activeRuns[runID] = ent
 	}
 	s.activeRunsMu.Unlock()
-	if ok && runFile != "" {
+	if ok && writeNow && runFile != "" {
 		s.writePersistedActiveRun(runFile, updatedInfo)
 	}
 	if ok {
@@ -671,11 +753,17 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 		}
 		s.activeRunsMu.Unlock()
 
+		var directInterruptErr error
 		for _, ent := range toStopLocal {
 			ent.cancel()
 			if len(s.delegates) > 0 && ent.info.Delegate != "" && ent.info.Delegate != "coordinator" {
 				if del, ok := s.delegates[ent.info.Delegate]; ok && del != nil {
-					_ = del.Interrupt(ctx, ent.info.RunID)
+					intCtx, intCancel := context.WithTimeout(ctx, delegateInterruptCallTimeout)
+					iErr := del.Interrupt(intCtx, ent.info.RunID)
+					intCancel()
+					if iErr != nil && !strings.Contains(strings.ToLower(iErr.Error()), "not found") {
+						directInterruptErr = iErr
+					}
 				}
 			}
 		}
@@ -733,6 +821,9 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 					break
 				}
 				if time.Now().After(deadline) {
+					if directInterruptErr != nil {
+						return SteerCaseResult{}, fmt.Errorf("%w: case %s still has running work (%v)", ErrInterruptUnconfirmed, c.ID, directInterruptErr)
+					}
 					return SteerCaseResult{}, fmt.Errorf("%w: case %s still has running work", ErrInterruptUnconfirmed, c.ID)
 				}
 				select {
@@ -741,6 +832,10 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 				case <-time.After(20 * time.Millisecond):
 				}
 			}
+		}
+
+		if directInterruptErr != nil {
+			return SteerCaseResult{}, fmt.Errorf("%w: %v", ErrInterruptUnconfirmed, directInterruptErr)
 		}
 
 		hasNonPipeline := false
@@ -961,6 +1056,9 @@ func (s *Service) caseSteeringFilePath(z zone.Zone, caseID string) string {
 }
 
 func (s *Service) appendCaseSteeringEntry(entry CaseSteeringEntry) error {
+	entry.Directive = s.redactObservabilityText(entry.Directive)
+	entry.AgentAck = s.redactObservabilityText(entry.AgentAck)
+
 	s.inquiryMu.Lock()
 	defer s.inquiryMu.Unlock()
 
@@ -1029,7 +1127,8 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 	if strings.TrimSpace(entry.CaseID) == "" {
 		return nil
 	}
-	rawExcerpt := strings.TrimSpace(entry.Excerpt)
+	secrets := s.collectRuntimeSecretLiterals()
+	rawExcerpt := strings.TrimSpace(zone.RedactSecrets(entry.Excerpt, secrets...))
 	if rawExcerpt == "" && entry.Status != "interrupted" {
 		return nil
 	}
@@ -1037,12 +1136,13 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 		rawExcerpt = "(출력 생성 전 관리자 즉시 중단됨)"
 	}
 	entry.Zone = effectiveVisibilityZone(caseZone, entry.Zone)
-	entry.RequestPrompt = trimUTF8Head(strings.TrimSpace(entry.RequestPrompt), maxAgentOutputExcerptBytes)
-	entry.RequestSummary = extractFirstMeaningfulLine(entry.RequestSummary, maxAgentOutputHeadlineRunes)
+	entry.RequestPrompt = trimUTF8Head(strings.TrimSpace(zone.RedactSecrets(entry.RequestPrompt, secrets...)), maxAgentOutputExcerptBytes)
+	entry.RequestSummary = extractFirstMeaningfulLine(zone.RedactSecrets(entry.RequestSummary, secrets...), maxAgentOutputHeadlineRunes)
 	if entry.RequestSummary == "" && entry.RequestPrompt != "" {
 		entry.RequestSummary = extractFirstMeaningfulLine(entry.RequestPrompt, maxAgentOutputHeadlineRunes)
 	}
 	entry.Excerpt = trimUTF8Tail(rawExcerpt, maxAgentOutputExcerptBytes)
+	entry.Headline = strings.TrimSpace(zone.RedactSecrets(entry.Headline, secrets...))
 	if strings.TrimSpace(entry.Headline) == "" {
 		if entry.Status == "interrupted" {
 			entry.Headline = extractLastNonEmptyLine(entry.Excerpt, maxAgentOutputHeadlineRunes)
@@ -1086,7 +1186,11 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 	}
 	_, wErr := f.Write(append(line, '\n'))
 	syncErr := f.Sync()
+	fi, stErr := f.Stat()
 	_ = f.Close()
+	if wErr == nil && syncErr == nil && stErr == nil && fi.Size() > compactCaseOutputThreshold {
+		s.compactCaseOutputFileLocked(p)
+	}
 	s.inquiryMu.Unlock()
 	if wErr != nil {
 		return wErr
@@ -1096,6 +1200,41 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 	}
 	s.notifyRuntimeChange(entry.Zone)
 	return nil
+}
+
+func (s *Service) compactCaseOutputFileLocked(path string) {
+	items := scanCaseOutputFileBounded(path, maxCaseOutputTailReadBytes*2)
+	if len(items) <= maxStoredCaseOutputsOnDisk {
+		return
+	}
+	items = items[len(items)-maxStoredCaseOutputsOnDisk:]
+	dir := filepath.Dir(path)
+	tf, err := os.CreateTemp(dir, "case-out-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpPath := tf.Name()
+	_ = tf.Chmod(0o600)
+	ok := true
+	for _, it := range items {
+		b, mErr := json.Marshal(it)
+		if mErr != nil {
+			ok = false
+			break
+		}
+		if _, wErr := tf.Write(append(b, '\n')); wErr != nil {
+			ok = false
+			break
+		}
+	}
+	if !ok || tf.Sync() != nil || tf.Close() != nil {
+		_ = tf.Close()
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if os.Rename(tmpPath, path) != nil {
+		_ = os.Remove(tmpPath)
+	}
 }
 
 func (s *Service) recordVerifierTurnOutput(
@@ -1306,17 +1445,35 @@ func (s *Service) readCaseOutputEntries(z zone.Zone, caseID string) []CaseAgentO
 	if s.stateRoot == "" {
 		return slices.Clone(s.memCaseOutputs[memKey])
 	}
-	p := s.caseOutputFilePath(z, caseID)
-	f, err := os.Open(p)
+	return scanCaseOutputFileBounded(s.caseOutputFilePath(z, caseID), maxCaseOutputTailReadBytes)
+}
+
+func scanCaseOutputFileBounded(path string, maxTailBytes int64) []CaseAgentOutputEntry {
+	f, err := os.Open(path)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
 
+	skipPartialFirstLine := false
+	if maxTailBytes > 0 {
+		if fi, stErr := f.Stat(); stErr == nil && fi.Size() > maxTailBytes {
+			if _, sErr := f.Seek(fi.Size()-maxTailBytes, io.SeekStart); sErr == nil {
+				skipPartialFirstLine = true
+			}
+		}
+	}
+
 	var out []CaseAgentOutputEntry
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	first := true
 	for sc.Scan() {
+		if first && skipPartialFirstLine {
+			first = false
+			continue
+		}
+		first = false
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue

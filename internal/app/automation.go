@@ -567,6 +567,19 @@ func (s *Service) runCompetitiveFanOutTask(
 		err          error
 	}
 
+	stateMu.Lock()
+	for _, locIn := range task.LocalInputs {
+		if untaintedOutputs[locIn] == "" && len(localProvenance[locIn]) > 0 {
+			for _, upURI := range localProvenance[locIn] {
+				if taintedMap[upURI] {
+					taskSawExternalInput = true
+					break
+				}
+			}
+		}
+	}
+	stateMu.Unlock()
+
 	results := make([]fanCandidateResult, len(producers))
 	var wg sync.WaitGroup
 	wg.Add(len(producers))
@@ -1051,15 +1064,15 @@ func (s *Service) runCompetitiveFanOutTask(
 		}
 	}
 
-	// Record `cell.completed` for every executed candidate (accurate token accounting) and pick the quantitative winner!
+	// Record `cell.completed` for every executed candidate (accurate token & Appetite compute accounting) and pick the quantitative winner!
 	winnerIdx := -1
 	bestSplitIdx := -1
-	var totalDurationMS int64
+	var sumMinutesUsed int
 	var contenderSummary []map[string]any
 
 	for i, cr := range results {
-		if cr.runOut.DurationMS > totalDurationMS {
-			totalDurationMS = cr.runOut.DurationMS
+		if cr.runOut.DurationMS > 0 {
+			sumMinutesUsed += int((cr.runOut.DurationMS + 59999) / 60000)
 		}
 		if cr.hasWorkCell && cr.runOut.TokensUsed >= 0 && (cr.err == nil || cr.quorumSplit) {
 			cellBytes, _ := json.Marshal(map[string]any{
@@ -1238,7 +1251,7 @@ func (s *Service) runCompetitiveFanOutTask(
 		verifiedNote: fmt.Sprintf("fan_out_winner=%s %s=%v gates=[%s] verdict=%s", win.prodDel.Name(), resolvedSpec.Key, win.metricVal, strings.Join(win.passedNames, ","), verSummary),
 		noteTainted:  taskSawExternalInput,
 		firstPass:    true,
-		minutesUsed:  int((totalDurationMS + 59999) / 60000),
+		minutesUsed:  sumMinutesUsed,
 		localBlobs:   win.localBlobs,
 		localProv:    win.localProv,
 		untainted:    win.untainted,

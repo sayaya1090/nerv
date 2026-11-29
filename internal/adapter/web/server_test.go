@@ -3017,3 +3017,313 @@ func TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHisto
 	}
 	_ = badResp.Body.Close()
 }
+
+type magiSecretAndFanOutDelegate struct {
+	name         string
+	family       string
+	interruptErr error
+	blockConsult chan string
+}
+
+func (d *magiSecretAndFanOutDelegate) Name() string        { return d.name }
+func (d *magiSecretAndFanOutDelegate) ModelFamily() string { return d.family }
+func (d *magiSecretAndFanOutDelegate) Probe(_ context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{Delegate: d.name, ModelFamily: d.family, Healthy: true}, nil
+}
+func (d *magiSecretAndFanOutDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	if d.blockConsult != nil {
+		d.blockConsult <- req.RunID
+		<-ctx.Done()
+		return port.RunOutput{}, ctx.Err()
+	}
+	if req.OnOutput != nil {
+		// Split a GitHub token across two separate chunks + include env secret & custom AuthEnv value!
+		req.OnOutput("streaming chunk1 ghp_123456")
+		req.OnOutput("7890abcdefghijklmnop and CUSTOM_API_KEY=my_raw_secret_val\n")
+	}
+	return port.RunOutput{
+		Text:        `{"note":"auth=super_secret_ep_tok_999999 and Bearer tok_abcdefghijklmnop"}`,
+		ModelFamily: d.family,
+		TokensUsed:  10,
+		DurationMS:  10,
+	}, nil
+}
+func (d *magiSecretAndFanOutDelegate) Execute(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	if len(req.Task.LocalOutputs) > 0 {
+		outFile := filepath.Join(req.CellPath, filepath.FromSlash(req.Task.LocalOutputs[0]))
+		_ = os.MkdirAll(filepath.Dir(outFile), 0o700)
+		_ = os.WriteFile(outFile, []byte(`{"latency_ms":9}`), 0o600)
+	}
+	return port.RunOutput{
+		Text:        "done",
+		ModelFamily: d.family,
+		TokensUsed:  40,
+		DurationMS:  45000, // 45s -> rounds up to 1 minute per candidate!
+	}, nil
+}
+func (d *magiSecretAndFanOutDelegate) Verify(_ context.Context, _ port.VerifyRequest) (port.RunOutput, error) {
+	return port.RunOutput{
+		Text:        "verified",
+		ModelFamily: d.family,
+		TokensUsed:  15,
+		DurationMS:  50,
+		Verdict:     &port.VerifyVerdict{Passed: true, Summary: "TAINTED_VERDICT_MARKER"},
+	}, nil
+}
+func (d *magiSecretAndFanOutDelegate) Interrupt(_ context.Context, _ string) error {
+	return d.interruptErr
+}
+
+func TestMagiReview_SecretRedactionBoundedInterruptFailClosedVisibilityFanOutAndSeatScan(t *testing.T) {
+	// 1. Fail-closed EffectiveItemVisibility for unexpected zone values:
+	if got := zone.EffectiveItemVisibility(zone.Open, zone.Zone("unexpected")); got != zone.Secure {
+		t.Fatalf("EffectiveItemVisibility(open, unexpected) = %q, want secure (fail-closed)", got)
+	}
+	if zone.CanReaderSeeCaseItem(zone.Open, zone.Open, zone.Zone("unexpected")) {
+		t.Fatal("CanReaderSeeCaseItem must reject unexpected item zone for open reader")
+	}
+
+	// 2. Secret redaction across AuthEnv, split chunks, runOut.Text, stderr, and request_prompt:
+	t.Setenv("TEST_MAGI_EP_AUTH", "super_secret_ep_tok_999999")
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secEP := zone.EndpointProfile{
+		Name: "local-ollama", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1",
+		ApprovedForSecure: true, AuthEnv: "TEST_MAGI_EP_AUTH",
+	}
+	openEP := zone.EndpointProfile{Name: "public-cloud", Zone: zone.Open, BaseURL: "https://api.openai.example/v1"}
+
+	delCodex := &magiSecretAndFanOutDelegate{name: "codex", family: "openai-gpt"}
+	delClaude := &magiSecretAndFanOutDelegate{name: "claude", family: "anthropic-claude"}
+	delGemini := &magiSecretAndFanOutDelegate{name: "magi", family: "google-gemini"}
+	cells := &r10MockCellProvider{root: t.TempDir()}
+
+	svc := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{secEP, openEP}).
+		WithExecutionEngine(cells, &r10PassRunner{}, map[string]port.DelegateAdapter{
+			"codex": delCodex, "claude": delClaude, "magi": delGemini,
+		})
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "sec-dev", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: "local-ollama", Delegate: "codex", AllowedNamespaces: []string{"services/**"},
+	}, secEP); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "open-scout", ArchetypeID: archetype.MarketResearcher, Zone: zone.Open,
+		EndpointProfile: "public-cloud", Delegate: "codex", AllowedNamespaces: []string{"market/**"},
+	}, openEP); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.OpenCase(ctx, "CASE-MAGI-REDACT", "비밀 마스킹 검증", zone.Open, 30, 1.0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.InvestigateCase(ctx, app.InvestigateRequest{
+		CaseID: "CASE-MAGI-REDACT", SeatID: "open-scout",
+		Question: "Check key sk-proj-1234567890abcdefghij and super_secret_ep_tok_999999",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	outs, err := svc.ListCaseAgentOutputs(ctx, "CASE-MAGI-REDACT", zone.Open)
+	if err != nil || len(outs) == 0 {
+		t.Fatalf("expected persisted case output, got len=%d err=%v", len(outs), err)
+	}
+	blob, _ := json.Marshal(outs)
+	for _, leak := range []string{"ghp_1234567890abcdefghijklmnop", "my_raw_secret_val", "super_secret_ep_tok_999999", "tok_abcdefghijklmnop", "sk-proj-1234567890abcdefghij"} {
+		if strings.Contains(string(blob), leak) {
+			t.Fatalf("persisted CaseAgentOutputEntry leaked unredacted secret %q:\n%s", leak, string(blob))
+		}
+	}
+
+	// 3. `case-outputs/*.jsonl` bounded compaction (80 large writes -> <= 32 entries on disk):
+	for i := 0; i < 80; i++ {
+		if err := svc.RecordCaseAgentOutput(zone.Open, app.CaseAgentOutputEntry{
+			RunID:          fmt.Sprintf("bulk-run-%d", i),
+			CaseID:         "CASE-MAGI-REDACT",
+			SeatID:         "open-scout",
+			Delegate:       "codex",
+			Zone:           zone.Open,
+			Mode:           "investigate",
+			Status:         "completed",
+			RequestSummary: "대량 로그 상한 테스트",
+			Excerpt:        strings.Repeat("x", 1200) + fmt.Sprintf(" #%d", i),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outPath := filepath.Join(stateDir, "case-outputs", "open", "CASE-MAGI-REDACT.jsonl")
+	rawOutBytes, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lineCount := len(strings.Split(strings.TrimSpace(string(rawOutBytes)), "\n"))
+	if lineCount > 32 || len(rawOutBytes) > 64*1024 {
+		t.Fatalf("expected case-outputs JSONL to compact to <=32 lines and <=64KB, got lines=%d bytes=%d", lineCount, len(rawOutBytes))
+	}
+
+	// 4. CLIDelegate `cmd.WaitDelay` + bounded `Interrupt` when a child detaches pgid and holds stdout open,
+	//    plus CLIDelegate stderr secret redaction:
+	orphanScript := filepath.Join(t.TempDir(), "orphan-holder.sh")
+	orphanBody := "#!/bin/sh\n" +
+		"python3 -c 'import os,time; os.setsid() if hasattr(os,\"setsid\") else None; time.sleep(15)' &\n" +
+		"echo \"stderr secret sk-live-9876543210abcdefghij\" >&2\n" +
+		"sleep 15\n"
+	if err := os.WriteFile(orphanScript, []byte(orphanBody), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cliDel := delegate.NewCLIDelegate(delegate.Config{
+		Harness:          "agy",
+		BinaryOverride:   orphanScript,
+		Zone:             zone.Secure,
+		Endpoint:         secEP,
+		DisableOSSandbox: true,
+		InterruptGrace:   150 * time.Millisecond,
+	})
+	cliDone := make(chan error, 1)
+	go func() {
+		_, cErr := cliDel.Consult(ctx, port.ConsultRequest{
+			RunID: "orphan-run-1", Workdir: t.TempDir(), Zone: zone.Secure, Prompt: "hold stdout", Endpoint: &secEP,
+		})
+		cliDone <- cErr
+	}()
+	time.Sleep(150 * time.Millisecond)
+	intStart := time.Now()
+	intErr := cliDel.Interrupt(ctx, "orphan-run-1")
+	intElapsed := time.Since(intStart)
+	if intElapsed > 5*time.Second {
+		t.Fatalf("CLIDelegate.Interrupt hung for %s (want bounded <=5s); err=%v", intElapsed, intErr)
+	}
+	select {
+	case <-cliDone:
+	case <-time.After(4 * time.Second):
+		t.Fatal("cmd.Wait() hung despite cmd.WaitDelay when orphan grandchild held stdout")
+	}
+
+	// Also verify CLIDelegate stderr error strings scrub secrets before returning:
+	errScript := filepath.Join(t.TempDir(), "stderr-secret.sh")
+	if err := os.WriteFile(errScript, []byte("#!/bin/sh\necho 'fatal: sk-live-9876543210abcdefghij and super_secret_ep_tok_999999' >&2\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	errDel := delegate.NewCLIDelegate(delegate.Config{
+		Harness: "agy", BinaryOverride: errScript, Zone: zone.Secure, Endpoint: secEP, DisableOSSandbox: true,
+	})
+	_, subErr := errDel.Consult(ctx, port.ConsultRequest{
+		RunID: "stderr-redact-1", Workdir: t.TempDir(), Zone: zone.Secure, Prompt: "fail", Endpoint: &secEP,
+	})
+	if subErr == nil || strings.Contains(subErr.Error(), "sk-live-9876543210abcdefghij") || strings.Contains(subErr.Error(), "super_secret_ep_tok_999999") {
+		t.Fatalf("expected stderr error to scrub secret tokens, got %v", subErr)
+	}
+
+	// Verify SteerCase propagates delegate.Interrupt error (`ErrInterruptUnconfirmed`) instead of discarding `_ =`:
+	stuckDel := &magiSecretAndFanOutDelegate{
+		name:         "codex",
+		family:       "openai-gpt",
+		interruptErr: delegate.ErrDelegateInterruptTimeout,
+		blockConsult: make(chan string, 2),
+	}
+	svcStuck := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{secEP, openEP}).
+		WithExecutionEngine(cells, &r10PassRunner{}, map[string]port.DelegateAdapter{"codex": stuckDel})
+	if _, err := svcStuck.OpenCase(ctx, "CASE-MAGI-STUCK", "중단 미확인 반환 검증", zone.Secure, 30, 1.0); err != nil {
+		t.Fatal(err)
+	}
+	stuckDone := make(chan error, 1)
+	go func() {
+		_, sErr := svcStuck.InvestigateCase(ctx, app.InvestigateRequest{
+			CaseID: "CASE-MAGI-STUCK", SeatID: "sec-dev", Question: "중단 타임아웃 전파",
+		})
+		stuckDone <- sErr
+	}()
+	<-stuckDel.blockConsult
+	_, steerStuckErr := svcStuck.SteerCase(ctx, app.SteerCaseRequest{CaseID: "CASE-MAGI-STUCK", Action: "interrupt"})
+	<-stuckDone
+	if !errors.Is(steerStuckErr, app.ErrInterruptUnconfirmed) {
+		t.Fatalf("expected SteerCase to return ErrInterruptUnconfirmed when delegate.Interrupt times out, got %v", steerStuckErr)
+	}
+
+	// 5. Fan-out Appetite budget sums ALL candidates (`2 * 1 min = 2 min` > `MaxMinutes: 1` -> fails budget!)
+	//    AND fan-out local input upstream taint marks winner dossier note tainted (`TAINTED_VERDICT_MARKER` omitted):
+	if _, err := svc.OpenCase(ctx, "CASE-MAGI-FANBUDGET", "병렬 후보 예산 합산 검증", zone.Secure, 1, 5.0); err != nil {
+		t.Fatal(err)
+	}
+	pFanBudget := pact.Pact{
+		SchemaVersion: 1, PactID: "PACT-MAGI-FANB", Revision: 1, CaseID: "CASE-MAGI-FANBUDGET", Zone: zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{
+			Baseline: map[string]any{"latency_ms": 50}, Target: map[string]any{"latency_ms": 9},
+			BlastRadius: []string{"services/orders/fan.go"}, Compatibility: "backward_compatible", Rollback: "instant_git_revert",
+		},
+		Tasks: []pact.Task{{
+			TaskID: "t_fan_budget", Seat: "sec-dev", TaskClass: pact.TaskPatchSmall,
+			Mode: pact.ModeCellExecute, Zone: zone.Secure, Delegate: "codex",
+			FanOut: 2, WinnerMetric: "runner@latency_ms:min",
+			NonGoals:   []string{"외부 패키지 금지"},
+			Handoff:    pact.HandoffSpec{AnswerAs: "최적화", SoThat: "예산 합산 확인"},
+			Budget:     pact.Budget{MaxMinutes: 10, MaxTokens: 2000},
+			VerifyCmds: []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "."}},
+		}},
+	}
+	if _, _, err := svc.SubmitCasePact(ctx, "CASE-MAGI-FANBUDGET", pFanBudget, "dec_fanb"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-MAGI-FANBUDGET", "dec_fanb", "approve_pact"); err != nil {
+		t.Fatal(err)
+	}
+	fanBDigest, err := svc.RatifyCasePact(ctx, "CASE-MAGI-FANBUDGET", "mgr", "dec_fanb", &pFanBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fanBErr := svc.ExecutePact(ctx, pFanBudget, fanBDigest, app.ExecuteOptions{
+		TargetBranch: "main", DefaultVerifier: "magi",
+	})
+	if fanBErr == nil || !strings.Contains(fanBErr.Error(), "exceeded appetite budget (2/1 minutes)") {
+		t.Fatalf("expected fan_out=2 (2 * 45s = 2 min) to exceed 1-minute Appetite budget, got %v", fanBErr)
+	}
+
+	// 6. Direct `open` Seat inquiry outbound declassification scan + `/api/settings` audit rollback:
+	cfgPath := filepath.Join(t.TempDir(), "nerv.toml")
+	if err := os.WriteFile(cfgPath, []byte("deployment_tier = \"hybrid\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok", ConfigPath: cfgPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	askReq, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:8570/api/seats/open-scout/ask",
+		bytes.NewBufferString(`{"question":"Please inspect /Users/sayaya/secret.go and sk-live-secret1234567890abcdef"}`))
+	askReq.Header.Set("X-Nerv-Token", "mgr-tok")
+	askReq.Header.Set("Content-Type", "application/json")
+	askW := httptest.NewRecorder()
+	srv.ServeHTTP(askW, askReq)
+	if askW.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden when sending internal path/secret to open Seat via /api/seats/ask, got %d: %s", askW.Code, askW.Body.String())
+	}
+
+	// Block `ledger/secure/global.jsonl.lock` as a directory so `RecordRuntimeConfigChange` fails, and verify `nerv.toml` rolls back!
+	lockPath := filepath.Join(stateDir, "ledger", "secure", "global.jsonl.lock")
+	_ = os.Remove(lockPath)
+	if err := os.Mkdir(lockPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(lockPath)
+
+	setReq, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:8570/api/settings",
+		bytes.NewBufferString(`{"deployment_tier":"hybrid","scheduler":{"enabled":true,"sync_interval":"5m"}}`))
+	setReq.Header.Set("X-Nerv-Token", "mgr-tok")
+	setReq.Header.Set("Content-Type", "application/json")
+	setW := httptest.NewRecorder()
+	srv.ServeHTTP(setW, setReq)
+	if setW.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 when settings audit append fails, got %d: %s", setW.Code, setW.Body.String())
+	}
+	restoredCfg, _ := os.ReadFile(cfgPath)
+	if strings.Contains(string(restoredCfg), "enabled = true") {
+		t.Fatalf("expected nerv.toml to roll back when settings audit write fails, got:\n%s", string(restoredCfg))
+	}
+}

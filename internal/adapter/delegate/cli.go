@@ -28,11 +28,20 @@ import (
 var _ port.DelegateAdapter = (*CLIDelegate)(nil)
 
 var (
-	ErrConsultMutatedTree    = port.ErrConsultMutatedTree
-	ErrOpenWorkdirInsideRepo = port.ErrOpenWorkdirInsideRepo
-	ErrMissingOpenProjection = errors.New("open-zone Execute requires a redacted ProjectedTaskSpec (fail-closed)")
-	ErrConsultOnlySurface    = errors.New("delegate is bound in read-only consult mode; Execute and Verify are forbidden on this surface")
-	ErrRunNotFound           = errors.New("active run_id not found")
+	ErrConsultMutatedTree       = port.ErrConsultMutatedTree
+	ErrOpenWorkdirInsideRepo    = port.ErrOpenWorkdirInsideRepo
+	ErrMissingOpenProjection    = errors.New("open-zone Execute requires a redacted ProjectedTaskSpec (fail-closed)")
+	ErrConsultOnlySurface       = errors.New("delegate is bound in read-only consult mode; Execute and Verify are forbidden on this surface")
+	ErrRunNotFound              = errors.New("active run_id not found")
+	ErrDelegateInterruptTimeout = errors.New("delegate process did not exit within post-SIGKILL timeout")
+)
+
+const (
+	maxDelegateCaptureBytes = 4 * 1024 * 1024
+	maxStreamLineBytes      = 64 * 1024
+	streamChunkHoldBytes    = 128
+	defaultProcessWaitDelay = 2 * time.Second
+	postSIGKILLWaitLimit    = 2 * time.Second
 )
 
 // Config configures a native CLI harness adapter (magi, agy, claude, codex, opencode).
@@ -257,7 +266,8 @@ func (d *CLIDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.
 }
 
 // Interrupt terminates the process group (-pgid) associated with runID via SIGTERM, escalating
-// to SIGKILL if the process group does not exit within InterruptGrace.
+// to SIGKILL if the process group does not exit within InterruptGrace, and bounding the post-SIGKILL
+// wait so orphan grandchildren holding descriptors can never block callers indefinitely.
 func (d *CLIDelegate) Interrupt(ctx context.Context, runID string) error {
 	d.mu.Lock()
 	ap, ok := d.procs[runID]
@@ -270,19 +280,40 @@ func (d *CLIDelegate) Interrupt(ctx context.Context, runID string) error {
 		return err
 	}
 
-	timer := time.NewTimer(d.cfg.InterruptGrace)
+	grace := d.cfg.InterruptGrace
+	if grace <= 0 {
+		grace = 2 * time.Second
+	}
+	timer := time.NewTimer(grace)
 	defer timer.Stop()
+
+	waitAfterKill := func() error {
+		killTimer := time.NewTimer(postSIGKILLWaitLimit)
+		defer killTimer.Stop()
+		select {
+		case <-ap.done:
+			return nil
+		case <-killTimer.C:
+			return fmt.Errorf("%w: run %q (pgid %d)", ErrDelegateInterruptTimeout, runID, ap.pgid)
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %v", ErrDelegateInterruptTimeout, ctx.Err())
+		}
+	}
 
 	select {
 	case <-ap.done:
 		return nil
 	case <-timer.C:
 		_ = syscall.Kill(-ap.pgid, syscall.SIGKILL)
-		<-ap.done
-		return nil
+		return waitAfterKill()
 	case <-ctx.Done():
 		_ = syscall.Kill(-ap.pgid, syscall.SIGKILL)
-		return ctx.Err()
+		select {
+		case <-ap.done:
+			return nil
+		case <-time.After(250 * time.Millisecond):
+			return fmt.Errorf("%w: %v", ErrDelegateInterruptTimeout, ctx.Err())
+		}
 	}
 }
 
@@ -454,6 +485,7 @@ func (d *CLIDelegate) runProcess(
 		EnforceOpenProxy:     enforceOpenProxy,
 		DeniedReadPaths:      d.effectiveDeniedReadPaths(workdir, effectiveZone),
 	}
+	var openCodePW string
 	if !d.cfg.DisableOSSandbox {
 		if d.cfg.Harness == "opencode" && strings.TrimSpace(d.cfg.BinaryOverride) == "" && runtime.GOOS == "darwin" {
 			srvURL, extraPort, pw, stopSrv, sErr := startSandboxedOpenCodeServer(ctx, binPath, workdir, childEnv, sbSpec, d.cfg.InterruptGrace)
@@ -461,6 +493,7 @@ func (d *CLIDelegate) runProcess(
 				return port.RunOutput{}, sErr
 			}
 			defer stopSrv()
+			openCodePW = pw
 			sbSpec.ExtraAllowedLocalPort = extraPort
 			execArgv = rewriteOpenCodeServerArgs(execArgv, srvURL)
 			childEnv = append(childEnv, "OPENCODE_SERVER_PASSWORD="+pw, "OPENCODE_PASSWORD="+pw)
@@ -471,18 +504,33 @@ func (d *CLIDelegate) runProcess(
 		}
 	}
 
+	var redactSecrets []string
+	if proxy.ProxyToken != "" {
+		redactSecrets = append(redactSecrets, proxy.ProxyToken)
+	}
+	if openCodePW != "" {
+		redactSecrets = append(redactSecrets, openCodePW)
+	}
+	if authKey := strings.TrimSpace(effectiveEP.AuthEnv); authKey != "" {
+		if v := strings.TrimSpace(os.Getenv(authKey)); v != "" {
+			redactSecrets = append(redactSecrets, v)
+		}
+	}
+
 	start := time.Now()
 	cmd := exec.Command(execBin, execArgv...)
 	cmd.Dir = workdir
 	cmd.Env = childEnv
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = defaultProcessWaitDelay
 	if stdinText != "" {
 		cmd.Stdin = strings.NewReader(stdinText)
 	}
-	var stdout, stderr bytes.Buffer
-	tap := newStreamTapWriter(&stdout, proxy.ProxyToken, onOutput)
+	stdout := &cappedBuffer{limit: maxDelegateCaptureBytes}
+	stderr := &cappedBuffer{limit: maxDelegateCaptureBytes}
+	tap := newStreamTapWriter(stdout, redactSecrets, onOutput)
 	cmd.Stdout = tap
-	cmd.Stderr = &stderr
+	cmd.Stderr = stderr
 
 	if err := cmd.Start(); err != nil {
 		return port.RunOutput{}, err
@@ -528,6 +576,7 @@ func (d *CLIDelegate) runProcess(
 	if d.cfg.Harness == "opencode" {
 		outText, outTokens = NormalizeOpenCodeOutput(stdout.String(), strings.TrimSpace(schemaFile) != "")
 	}
+	outText = zone.RedactSecrets(outText, redactSecrets...)
 	out := port.RunOutput{
 		Text:        outText,
 		ModelFamily: d.ModelFamily(),
@@ -538,7 +587,7 @@ func (d *CLIDelegate) runProcess(
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		errMsg := strings.TrimSpace(stderr.String())
+		errMsg := zone.RedactSecrets(strings.TrimSpace(stderr.String()), redactSecrets...)
 		if errMsg != "" {
 			return out, fmt.Errorf("%s exited with error: %w (%s)", d.cfg.Harness, waitErr, errMsg)
 		}
@@ -556,18 +605,48 @@ func firstNonEmptyLine(s string) string {
 	return ""
 }
 
-type streamTapWriter struct {
-	buf          *bytes.Buffer
-	redactSecret string
-	onOutput     func(string)
-	lineBuf      string
+type cappedBuffer struct {
+	buf   bytes.Buffer
+	limit int
 }
 
-func newStreamTapWriter(buf *bytes.Buffer, redactSecret string, onOutput func(string)) *streamTapWriter {
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	origLen := len(p)
+	if c.limit <= 0 {
+		return origLen, nil
+	}
+	rem := c.limit - c.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			p = p[:rem]
+		}
+		_, _ = c.buf.Write(p)
+	}
+	return origLen, nil
+}
+
+func (c *cappedBuffer) String() string {
+	return c.buf.String()
+}
+
+type streamTapWriter struct {
+	buf           io.Writer
+	redactSecrets []string
+	onOutput      func(string)
+	lineBuf       string
+}
+
+func newStreamTapWriter(buf io.Writer, redactSecrets []string, onOutput func(string)) *streamTapWriter {
+	var cleaned []string
+	for _, s := range redactSecrets {
+		if t := strings.TrimSpace(s); t != "" {
+			cleaned = append(cleaned, t)
+		}
+	}
 	return &streamTapWriter{
-		buf:          buf,
-		redactSecret: strings.TrimSpace(redactSecret),
-		onOutput:     onOutput,
+		buf:           buf,
+		redactSecrets: cleaned,
+		onOutput:      onOutput,
 	}
 }
 
@@ -584,11 +663,18 @@ func (w *streamTapWriter) Write(p []byte) (int, error) {
 		}
 		rawLine := w.lineBuf[:idx]
 		w.lineBuf = w.lineBuf[idx+1:]
-		w.emitLine(rawLine)
+		w.emitLine(rawLine, true)
 	}
-	if len(w.lineBuf) > 512 && !strings.HasPrefix(strings.TrimSpace(w.lineBuf), "{") {
-		w.emitLine(w.lineBuf)
-		w.lineBuf = ""
+	trimmed := strings.TrimSpace(w.lineBuf)
+	if len(w.lineBuf) > maxStreamLineBytes {
+		// Hard upper bound even for lines starting with `{` so malformed/huge single-line JSON never grows unboundedly.
+		emitNow, holdTail := zone.SplitSafeRedactionWindow(w.lineBuf, streamChunkHoldBytes)
+		w.emitChunk(emitNow)
+		w.lineBuf = holdTail
+	} else if len(w.lineBuf) > 1024 && !strings.HasPrefix(trimmed, "{") {
+		emitNow, holdTail := zone.SplitSafeRedactionWindow(w.lineBuf, streamChunkHoldBytes)
+		w.emitChunk(emitNow)
+		w.lineBuf = holdTail
 	}
 	return n, err
 }
@@ -598,19 +684,29 @@ func (w *streamTapWriter) flush() {
 		w.lineBuf = ""
 		return
 	}
-	w.emitLine(w.lineBuf)
+	w.emitLine(w.lineBuf, true)
 	w.lineBuf = ""
 }
 
-func (w *streamTapWriter) emitLine(rawLine string) {
+func (w *streamTapWriter) emitChunk(rawChunk string) {
+	if strings.TrimSpace(rawChunk) == "" {
+		return
+	}
+	redacted := zone.RedactSecrets(rawChunk, w.redactSecrets...)
+	w.onOutput(redacted)
+}
+
+func (w *streamTapWriter) emitLine(rawLine string, withNewline bool) {
 	norm := normalizeAgentStreamLine(rawLine)
 	if norm == "" {
 		return
 	}
-	if w.redactSecret != "" {
-		norm = strings.ReplaceAll(norm, w.redactSecret, "[REDACTED]")
+	norm = zone.RedactSecrets(norm, w.redactSecrets...)
+	if withNewline {
+		w.onOutput(norm + "\n")
+	} else {
+		w.onOutput(norm)
 	}
-	w.onOutput(norm + "\n")
 }
 
 // normalizeAgentStreamLine extracts human-readable agent output from stream-json / opencode JSONL events

@@ -209,6 +209,7 @@ func (e *AllowlistExecutor) runOne(ctx context.Context, cellPath string, task pa
 	cmd.Dir = workDir
 	cmd.Env = buildRunnerSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = 2 * time.Second
 	var combined limitedBuffer
 	combined.limit = maxRunnerOutputBytes
 	cmd.Stdout = &combined

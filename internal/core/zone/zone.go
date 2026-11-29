@@ -86,10 +86,10 @@ func CanFlowDirect(src, dst Zone) bool {
 }
 
 // EffectiveItemVisibility computes the reader zone required to view a Case-scoped item
-// (task, active run, agent output, or inquiry). Any item attached to a `secure` parent Case
-// inherits `secure` visibility even when the individual task executes in `open`.
+// (task, active run, agent output, or inquiry). Fail-closed: only when BOTH parentCaseZone and itemZone
+// are explicitly `open` is visibility `open`; any `secure`, empty, or unrecognized zone resolves to `secure`.
 func EffectiveItemVisibility(parentCaseZone, itemZone Zone) Zone {
-	if parentCaseZone == Secure || itemZone == Secure || itemZone == "" {
+	if parentCaseZone != Open || itemZone != Open {
 		return Secure
 	}
 	return Open

@@ -2308,7 +2308,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 	inq, err := s.svc.AskSeatDirectly(r.Context(), zone.Secure, seatID, req.SessionID, req.Question)
 	if err != nil {
 		status := http.StatusBadRequest
-		if errors.Is(err, app.ErrTierForbidsOpenZone) {
+		if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {
 			status = http.StatusForbidden
 		} else if strings.Contains(err.Error(), "not provisioned") {
 			status = http.StatusNotFound
@@ -2974,17 +2974,38 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var prevBundle app.RuntimeConfigBundle
+	var hasPrevBundle bool
+	if existing != nil {
+		if pb, pbErr := engine.PrepareRuntimeConfig(r.Context(), s.svc, existing, engine.Options{
+			DisableOSSandbox:     os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1",
+			AllowLoopbackTargets: s.allowLoopback,
+		}); pbErr == nil {
+			prevBundle = pb
+			hasPrevBundle = true
+		}
+	}
+
 	prevBytes, prevReadErr := os.ReadFile(cfgPath)
 	hadPrevFile := prevReadErr == nil
+	restorePrevFile := func() error {
+		if hadPrevFile {
+			return os.WriteFile(cfgPath, prevBytes, 0o600)
+		}
+		if rmErr := os.Remove(cfgPath); rmErr != nil && !os.IsNotExist(rmErr) {
+			return rmErr
+		}
+		return nil
+	}
+
 	if err := config.SaveAtomic(cfgPath, validatedCfg); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to persist runtime configuration")
 		return
 	}
 	if err := s.svc.ApplyRuntimeConfig(bundle); err != nil {
-		if hadPrevFile {
-			_ = os.WriteFile(cfgPath, prevBytes, 0o600)
-		} else {
-			_ = os.Remove(cfgPath)
+		if rbErr := restorePrevFile(); rbErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to apply runtime configuration and failed to restore previous nerv.toml")
+			return
 		}
 		writeJSONError(w, http.StatusInternalServerError, "failed to apply runtime configuration")
 		return
@@ -2996,7 +3017,19 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		cfgDigest = hex.EncodeToString(sum[:])
 	}
 	changedSections := diffSettingsSections(existing, validatedCfg)
-	_ = s.svc.RecordRuntimeConfigChange(r.Context(), s.webActorID(r), validatedCfg.DeploymentTier, cfgDigest, validatedCfg.Scheduler.Enabled, changedSections)
+	if auditErr := s.svc.RecordRuntimeConfigChange(r.Context(), s.webActorID(r), validatedCfg.DeploymentTier, cfgDigest, validatedCfg.Scheduler.Enabled, changedSections); auditErr != nil {
+		rbFileErr := restorePrevFile()
+		var rbMemErr error
+		if hasPrevBundle {
+			rbMemErr = s.svc.ApplyRuntimeConfig(prevBundle)
+		}
+		if rbFileErr != nil || rbMemErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to record configuration audit event and rollback was incomplete")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, "failed to record configuration audit event")
+		return
+	}
 
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
