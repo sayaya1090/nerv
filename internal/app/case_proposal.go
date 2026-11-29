@@ -110,6 +110,10 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 	}
 	c.ExternalRef = strings.TrimSpace(primary.ExternalRef)
 	c.ExternalURL = strings.TrimSpace(primary.ExternalURL)
+	if suggestedSeat != "" {
+		c.AssignedSeat = suggestedSeat
+		c.AssignedSession = defaultCaseSessionID(caseID)
+	}
 	var mergedPRs []string
 	var mergedPRURLs map[string]string
 	for _, iss := range selected {
@@ -136,11 +140,16 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 		}
 	}
 
+	admitOutcome := fmt.Sprintf("%s 케이스를 개설하고 연결 이슈 %d건 조사를 시작합니다", caseID, len(selected))
+	if suggestedSeat != "" {
+		admitOutcome = fmt.Sprintf("%s 케이스를 개설해 %s 에이전트(세션 %s)에게 자동 배속하고 연결 이슈 %d건 조사를 시작합니다",
+			caseID, suggestedSeat, defaultCaseSessionID(caseID), len(selected))
+	}
 	options := []caseflow.DecisionOption{
 		{
 			OptionID:        "admit_case",
 			Label:           "(권장) 제안된 케이스 생성 확인",
-			ExpectedOutcome: fmt.Sprintf("%s 케이스를 개설하고 연결 이슈 %d건 조사를 시작합니다", caseID, len(selected)),
+			ExpectedOutcome: admitOutcome,
 			Risk:            "실제 코드 변경 전 별도 실행 계획 승인 단계를 거칩니다",
 		},
 	}
@@ -188,14 +197,16 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 	}
 
 	openData, err := json.Marshal(caseOpenedPayload{
-		Goal:           c.Goal,
-		ExternalRef:    c.ExternalRef,
-		ExternalURL:    c.ExternalURL,
-		ExternalPRRefs: c.ExternalPRRefs,
-		ExternalPRURLs: c.ExternalPRURLs,
-		Zone:           c.Zone,
-		MaxMinutes:     maxMinutes,
-		MaxCostUSD:     maxCostUSD,
+		Goal:            c.Goal,
+		AssignedSeat:    c.AssignedSeat,
+		AssignedSession: c.AssignedSession,
+		ExternalRef:     c.ExternalRef,
+		ExternalURL:     c.ExternalURL,
+		ExternalPRRefs:  c.ExternalPRRefs,
+		ExternalPRURLs:  c.ExternalPRURLs,
+		Zone:            c.Zone,
+		MaxMinutes:      maxMinutes,
+		MaxCostUSD:      maxCostUSD,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -311,6 +322,53 @@ func (s *Service) proposedIssueIDSet(ctx context.Context) (map[string]bool, erro
 		}
 	}
 	return seen, nil
+}
+
+func (s *Service) pickDefaultSeatForCase(ctx context.Context, z zone.Zone, externalRef, goal string) string {
+	seats, err := s.ListSeats(ctx, zone.Secure)
+	if err != nil || len(seats) == 0 {
+		return ""
+	}
+	var synth []delivery.Issue
+	if strings.TrimSpace(externalRef) != "" {
+		synth = append(synth, delivery.Issue{ExternalRef: strings.TrimSpace(externalRef), Zone: z})
+	}
+	repoHint := extractRepoHintFromIssues(synth)
+	goalLower := strings.ToLower(strings.TrimSpace(goal))
+
+	bestID := ""
+	bestScore := -1
+	ids := make([]string, 0, len(seats))
+	for id := range seats {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		st := seats[id]
+		if st.Zone != z {
+			continue
+		}
+		score := 1
+		if st.ArchetypeID == archetype.BackendDev || st.ArchetypeID == archetype.FrontendDev || st.ArchetypeID == archetype.SREOps || st.ArchetypeID == archetype.Architect {
+			score += 2
+		}
+		if repoHint != "" {
+			if strings.EqualFold(strings.TrimSpace(st.RepoID), repoHint) {
+				score += 20
+			} else if strings.Contains(strings.ToLower(st.SeatID), repoHint) || strings.Contains(strings.ToLower(st.RepoID), repoHint) {
+				score += 10
+			}
+		} else if goalLower != "" {
+			if rid := strings.ToLower(strings.TrimSpace(st.RepoID)); rid != "" && strings.Contains(goalLower, rid) {
+				score += 12
+			}
+		}
+		if score > bestScore {
+			bestScore = score
+			bestID = st.SeatID
+		}
+	}
+	return bestID
 }
 
 func chooseProposalZoneAndSeat(issues []delivery.Issue, hasSecureIssue bool, seats map[string]archetype.Seat, openAllowed bool) (zone.Zone, string) {

@@ -113,5 +113,6 @@
   "shell.zone.open": "Open zone",
   "shell.zone.secure": "Secure zone",
   "theme.switch_to_dark": "Switch to dark theme",
-  "theme.switch_to_light": "Switch to light theme"
+  "theme.switch_to_light": "Switch to light theme",
+  "shell.done.case_proposal_assigned": "Confirmed proposed case ({id}) and assigned agent ({seat})."
 }

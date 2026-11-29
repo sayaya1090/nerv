@@ -25,6 +25,7 @@ var ErrNotInUphillState = errors.New("case must be in an uphill state (investiga
 type InvestigateRequest struct {
 	CaseID      string
 	SeatID      string
+	SessionID   string
 	Question    string
 	HubInputs   []string
 	BaseRef     string
@@ -36,6 +37,7 @@ type InvestigateRequest struct {
 type InvestigateResult struct {
 	CaseID             string             `json:"case_id"`
 	SeatID             string             `json:"seat_id"`
+	SessionID          string             `json:"session_id,omitempty"`
 	Findings           string             `json:"findings"`
 	RecalledTokens     int                `json:"recalled_tokens"`
 	CitedPrinciples    []string           `json:"cited_principles,omitempty"`
@@ -48,6 +50,10 @@ type InvestigateResult struct {
 //  3. Records reproduction evidence when EvidenceRef is supplied and updates Case spend
 //     (auto-transitioning to AtRisk at 50% without evidence, or BlockedOnDecision at 100%).
 func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (InvestigateResult, error) {
+	sessID, err := normalizeOptionalSessionID(req.SessionID)
+	if err != nil {
+		return InvestigateResult{}, err
+	}
 	c, err := s.LoadCase(ctx, req.CaseID)
 	if err != nil {
 		return InvestigateResult{}, err
@@ -119,8 +125,14 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	}
 
 	prompt := fmt.Sprintf("Uphill Investigation for Case %s (%s)\nQuestion: %s", c.ID, c.Goal, req.Question)
-	if steerPrompt := s.FormatCaseSteeringPrompt(c.ID, seat.Zone); steerPrompt != "" {
+	if sessID != "" {
+		prompt = fmt.Sprintf("Uphill Investigation for Case %s (%s) [Session: %s]\nQuestion: %s", c.ID, c.Goal, sessID, req.Question)
+	}
+	if steerPrompt := s.FormatCaseSteeringPromptForSession(c.ID, seat.Zone, seat.SeatID, sessID); steerPrompt != "" {
 		prompt += "\n\n" + steerPrompt
+	}
+	if sessCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, sessID); sessCtx != "" {
+		prompt += "\n\n" + sessCtx
 	}
 	if recall.FormattedPrompt != "" {
 		prompt += "\n\n" + recall.FormattedPrompt
@@ -136,6 +148,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		CaseID:         c.ID,
 		TaskID:         "uphill_consult",
 		SeatID:         seat.SeatID,
+		SessionID:      sessID,
 		Delegate:       seat.Delegate,
 		Zone:           effectiveVisibilityZone(c.Zone, seat.Zone),
 		Mode:           "investigate",
@@ -174,6 +187,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		CaseID:         c.ID,
 		TaskID:         "uphill_consult",
 		SeatID:         seat.SeatID,
+		SessionID:      sessID,
 		Delegate:       seat.Delegate,
 		Zone:           seat.Zone,
 		Mode:           "investigate",
@@ -251,6 +265,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	return InvestigateResult{
 		CaseID:             c.ID,
 		SeatID:             seat.SeatID,
+		SessionID:          sessID,
 		Findings:           out.Text,
 		RecalledTokens:     recall.TokensUsed,
 		CitedPrinciples:    recall.CitedPrincipleIDs,

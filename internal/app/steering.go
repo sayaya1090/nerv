@@ -39,6 +39,7 @@ type ActiveRunInfo struct {
 	CaseID         string    `json:"case_id"`
 	TaskID         string    `json:"task_id,omitempty"`
 	SeatID         string    `json:"seat_id"`
+	SessionID      string    `json:"session_id,omitempty"`
 	Delegate       string    `json:"delegate"`
 	Zone           zone.Zone `json:"zone"`
 	Mode           string    `json:"mode"` // "investigate" | "execute" | "consult_extract"
@@ -69,6 +70,7 @@ type CaseAgentOutputEntry struct {
 	CaseID         string    `json:"case_id"`
 	TaskID         string    `json:"task_id,omitempty"`
 	SeatID         string    `json:"seat_id"`
+	SessionID      string    `json:"session_id,omitempty"`
 	Delegate       string    `json:"delegate"`
 	Zone           zone.Zone `json:"zone"`
 	Mode           string    `json:"mode"`   // "investigate" | "execute" | "consult_extract" | "verify"
@@ -295,6 +297,27 @@ func (s *Service) writePersistedActiveRun(runFile string, info ActiveRunInfo) {
 	}
 }
 
+// persistActiveRunIfLive serializes on-disk active-run writes with cleanup() removal (`activeRunDiskMu` -> `activeRunsMu`),
+// ensuring a delayed flush timer or concurrent output chunk can NEVER recreate `runFile` after a run finishes.
+func (s *Service) persistActiveRunIfLive(runID, runFile string) {
+	if runID == "" || runFile == "" {
+		return
+	}
+	s.activeRunDiskMu.Lock()
+	defer s.activeRunDiskMu.Unlock()
+	s.activeRunsMu.Lock()
+	cur, alive := s.activeRuns[runID]
+	var snap ActiveRunInfo
+	if alive {
+		snap = cur.info
+	}
+	s.activeRunsMu.Unlock()
+	if !alive {
+		return
+	}
+	s.writePersistedActiveRun(runFile, snap)
+}
+
 func (s *Service) collectRuntimeSecretLiterals() []string {
 	var out []string
 	s.cfgMu.RLock()
@@ -351,7 +374,7 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 		cancelFile: cancelFile,
 	}
 	s.activeRunsMu.Unlock()
-	s.writePersistedActiveRun(runFile, info)
+	s.persistActiveRunIfLive(info.RunID, runFile)
 	s.notifyRuntimeChange(info.Zone)
 
 	doneCh := make(chan struct{})
@@ -405,6 +428,7 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 		once.Do(func() {
 			close(doneCh)
 			cancel()
+			s.activeRunDiskMu.Lock()
 			s.activeRunsMu.Lock()
 			if cur, exists := s.activeRuns[info.RunID]; exists && cur.persistTimer != nil {
 				cur.persistTimer.Stop()
@@ -417,6 +441,7 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 			if cancelFile != "" {
 				_ = os.Remove(cancelFile)
 			}
+			s.activeRunDiskMu.Unlock()
 			s.notifyRuntimeChange(info.Zone)
 		})
 	}
@@ -544,19 +569,17 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 			} else if ent.persistTimer == nil {
 				wait := activeRunPersistInterval - since
 				ent.persistTimer = time.AfterFunc(wait, func() {
-					var deferredInfo ActiveRunInfo
 					var deferredFile string
 					s.activeRunsMu.Lock()
 					if cur, still := s.activeRuns[runID]; still {
 						cur.lastPersistAt = time.Now()
 						cur.persistTimer = nil
 						s.activeRuns[runID] = cur
-						deferredInfo = cur.info
 						deferredFile = cur.runFile
 					}
 					s.activeRunsMu.Unlock()
 					if deferredFile != "" {
-						s.writePersistedActiveRun(deferredFile, deferredInfo)
+						s.persistActiveRunIfLive(runID, deferredFile)
 					}
 				})
 			}
@@ -565,7 +588,7 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 	}
 	s.activeRunsMu.Unlock()
 	if ok && writeNow && runFile != "" {
-		s.writePersistedActiveRun(runFile, updatedInfo)
+		s.persistActiveRunIfLive(runID, runFile)
 	}
 	if ok {
 		s.notifyRuntimeChange(updatedInfo.Zone)
@@ -1023,6 +1046,12 @@ func (s *Service) CaseSteeringForLoaded(c *caseflow.Case, readerZone zone.Zone) 
 // FormatCaseSteeringPrompt formats active manager steering directives for caseID so InvestigateCase
 // and ExecutePact automatically enforce them on subsequent agent turns within compatible zones.
 func (s *Service) FormatCaseSteeringPrompt(caseID string, targetZone zone.Zone) string {
+	return s.FormatCaseSteeringPromptForSession(caseID, targetZone, "", "")
+}
+
+// FormatCaseSteeringPromptForSession formats active manager steering directives for caseID filtered to general
+// Case-wide directives plus directives targeting `seatID` / `sessionID`.
+func (s *Service) FormatCaseSteeringPromptForSession(caseID string, targetZone zone.Zone, seatID, sessionID string) string {
 	var entries []CaseSteeringEntry
 	if targetZone == zone.Secure {
 		entries = append(entries, s.readCaseSteeringEntries(zone.Open, caseID)...)
@@ -1030,15 +1059,26 @@ func (s *Service) FormatCaseSteeringPrompt(caseID string, targetZone zone.Zone) 
 	} else {
 		entries = s.readCaseSteeringEntries(zone.Open, caseID)
 	}
+	cleanSeat := strings.TrimSpace(seatID)
+	cleanSess := strings.TrimSpace(sessionID)
 	var lines []string
 	for _, e := range entries {
 		d := strings.TrimSpace(e.Directive)
 		if d == "" {
 			continue
 		}
-		if e.SeatID != "" {
+		if cleanSeat != "" && e.SeatID != "" && e.SeatID != cleanSeat {
+			continue
+		}
+		if cleanSess != "" && e.SessionID != "" && e.SessionID != "default" && e.SessionID != cleanSess {
+			continue
+		}
+		switch {
+		case e.SeatID != "" && e.SessionID != "":
+			lines = append(lines, fmt.Sprintf("- [%s / 세션:%s 대상 지시] %s", e.SeatID, e.SessionID, d))
+		case e.SeatID != "":
 			lines = append(lines, fmt.Sprintf("- [%s 대상 지시] %s", e.SeatID, d))
-		} else {
+		default:
 			lines = append(lines, "- "+d)
 		}
 	}

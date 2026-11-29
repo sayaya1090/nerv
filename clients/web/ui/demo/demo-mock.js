@@ -865,7 +865,7 @@
     const del = seatObj?.delegate || "claude";
     let answer;
     if (card.kind === "declassify") {
-      answer = `[${seatId} 답변] 원본 사내 명세의 내부 테이블명, 원가율, 임계치는 모두 제거했고, 스캐너 4종 규칙을 통과한 고객 노출 기능 3가지만 남겼습니다. 반려 시 open 구역 마케터 태스크(t3_landing_copy)는 대기 상태로 유지됩니다.`;
+      answer = `**민감 항목 제거 완료**: 원본 사내 명세의 내부 테이블명, 원가율, 임계치는 모두 제거했습니다.\n\n- **검증 통과**: 스캐너 4종 규칙을 통과한 고객 노출 기능 3가지만 남겼습니다.\n- **보류 영향**: 반려 시 \`t3_landing_copy\` 작업은 대기 상태로 유지됩니다.`;
     } else if (card.kind === "pact_ratify") {
       answer = `[${seatId} 답변] 공개 REST 스키마와 DB 마이그레이션 없이 단건 루프 조회만 500건 청크 IN 배치 쿼리로 치환합니다. 카나리 지표 이상 시 단일 커밋 git revert로 즉시 이전 상태로 복구됩니다.`;
     } else {
@@ -1287,6 +1287,7 @@
     const c = state.cases.find(x => x.case_id === cid);
     if (!c) return json(404, {error: "case not found"});
     const seatId = String(body.seat_id || "").trim();
+    const sessionId = String(body.session_id || "").trim();
     const question = String(body.question || "").trim();
     if (!seatId || !question) return json(400, {error: "seat_id and question are required"});
     const seat = state.seats.find(s => s.seat_id === seatId);
@@ -1296,12 +1297,13 @@
     else c.evidence_secured = true;
     c.appetite = c.appetite || {max_minutes: 45, spent_minutes: 0, max_cost_usd: 2.0, spent_cost_usd: 0};
     c.appetite.spent_minutes = Math.min(c.appetite.max_minutes, (c.appetite.spent_minutes || 0) + 2);
-    const findings = `[격리 읽기 전용 조사 요약 - ${seatId}]\n질문: ${question}\n- 직무 보관함(Role Dossier) 원칙 2건 회상 완료\n- 재현 트레이스 및 호출 경로 확인 완료 (저장소 변경 0건)`;
+    const findings = `[격리 읽기 전용 조사 요약 - ${seatId}${sessionId ? " / 세션 " + sessionId : ""}]\n질문: ${question}\n- 직무 보관함(Role Dossier) 원칙 2건 회상 완료\n- 재현 트레이스 및 호출 경로 확인 완료 (저장소 변경 0건)`;
     (state.caseOutputs[cid] ||= []).push({
       output_id: `out_${cid}_${Date.now()}`,
       case_id: cid,
       task_id: "uphill_consult",
       seat_id: seatId,
+      ...(sessionId ? {session_id: sessionId} : {}),
       delegate: seat.delegate,
       zone: c.zone,
       mode: "investigate",
@@ -1313,7 +1315,7 @@
       created_at: new Date().toISOString()
     });
     broadcast({type: "evidence.recorded", case_id: cid, zone: c.zone, data: {seat_id: seatId}});
-    return json(200, {case_id: cid, seat_id: seatId, findings, recalled_tokens: 340, resulting_hill_state: c.state});
+    return json(200, {case_id: cid, seat_id: seatId, ...(sessionId ? {session_id: sessionId} : {}), findings, recalled_tokens: 340, resulting_hill_state: c.state});
   }
 
   function submitDemoCasePact(cid, body) {
@@ -1389,15 +1391,32 @@
     return json(200, {ratified: true, case_id: cid, pact_sha256: digest(c.pact_id)});
   }
 
-  function runDemoCase(cid) {
+  function runDemoCase(cid, body = {}) {
     const c = state.cases.find(x => x.case_id === cid);
     if (!c || !c.pact_ratified) return json(400, {error: "cannot execute Pact: pact is not ratified"});
+    const runSess = String(body.session_id || "").trim();
     const taskNodes = (c.dag_nodes || []).filter(n => n.kind === "task");
     c.gate_tasks = taskNodes.map(tn => {
       const parts = String(tn.sub || "").split("/").map(s => s.trim());
+      const seatName = parts[0] || "orders-api";
       const prod = parts[1] || "codex";
       const ver = prod === "claude" ? "codex" : "claude";
       tn.status = "passed";
+      (state.caseOutputs[cid] ||= []).push({
+        output_id: `out_${cid}_${tn.id}_${Date.now()}`,
+        case_id: cid,
+        task_id: tn.id,
+        seat_id: seatName,
+        ...(runSess ? {session_id: runSess} : {}),
+        delegate: prod,
+        zone: c.zone,
+        mode: "execute",
+        status: "completed",
+        request_summary: `${tn.id} 격리 셀 구현 및 검증`,
+        headline: `${tn.id} 구현 및 교차 검증 통과 (${prod} -> ${ver})`,
+        excerpt: `[${seatName} / ${prod}] 격리 워크트리 패치 작성 및 러너 검증 통과`,
+        created_at: new Date().toISOString()
+      });
       return {task_id: tn.id, passed: true, producer_delegate: prod, verifier_delegate: ver, same_model_verified: false};
     });
     c.gates_total = Math.max(1, taskNodes.length);
@@ -2054,7 +2073,7 @@
       const pactRatMatch = /^\/api\/cases\/([^/]+)\/pact\/ratify$/.exec(path);
       if (method === "POST" && pactRatMatch) return ratifyDemoCasePact(decodeURIComponent(pactRatMatch[1]));
       const runCaseMatch = /^\/api\/cases\/([^/]+)\/run$/.exec(path);
-      if (method === "POST" && runCaseMatch) return runDemoCase(decodeURIComponent(runCaseMatch[1]));
+      if (method === "POST" && runCaseMatch) return runDemoCase(decodeURIComponent(runCaseMatch[1]), body);
       const steerCaseMatch = /^\/api\/cases\/([^/]+)\/steer$/.exec(path);
       if (method === "POST" && steerCaseMatch) return steerDemoCase(decodeURIComponent(steerCaseMatch[1]), body);
       const retroMatch = /^\/api\/cases\/([^/]+)\/retro$/.exec(path);
@@ -2142,6 +2161,10 @@
           issues: issList,
           squad_matrix: squadMatrixFor(z),
           seats: z === "secure" ? state.seats : [],
+          seat_sessions: Object.fromEntries(byZone(state.seats, z).map(s => [
+            s.seat_id,
+            Array.from(new Set(["default", ...((state.seatInquiries[s.seat_id] || []).map(x => x.session_id).filter(Boolean))]))
+          ])),
           vaults,
           connectors
         });
@@ -2158,6 +2181,10 @@
           deployment_tier: state.settings.deployment_tier,
           endpoints: (state.settings.endpoints || []).map(e => e.name),
           seats: visibleSeats,
+          seat_sessions: Object.fromEntries(visibleSeats.map(s => [
+            s.seat_id,
+            Array.from(new Set(["default", ...((state.seatInquiries[s.seat_id] || []).map(x => x.session_id).filter(Boolean))]))
+          ])),
           dossiers,
           inquiries
         });

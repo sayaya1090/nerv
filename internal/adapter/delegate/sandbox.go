@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -109,11 +111,28 @@ func BuildSanitizedEnv(
 			"https_proxy="+effectiveEndpointURL,
 			"all_proxy="+effectiveEndpointURL,
 		)
-	} else if ep.BaseURL != "" {
+	} else if effectiveEndpointURL == "" && ep.BaseURL != "" {
 		out = append(out, "NERV_ENDPOINT_URL="+ep.BaseURL)
 	}
 	if proxyToken != "" {
-		out = append(out, "NERV_PROXY_TOKEN="+proxyToken)
+		out = append(out,
+			"NERV_PROXY_TOKEN="+proxyToken,
+			"ANTHROPIC_BASE_URL="+effectiveEndpointURL,
+			"ANTHROPIC_API_KEY="+proxyToken,
+			"GOOGLE_GEMINI_BASE_URL="+effectiveEndpointURL,
+			"GEMINI_API_KEY="+proxyToken,
+		)
+		if u, err := url.Parse(effectiveEndpointURL); err == nil && u.Host != "" {
+			authPxy := "http://nerv:" + proxyToken + "@" + u.Host
+			out = append(out,
+				"HTTP_PROXY="+authPxy,
+				"HTTPS_PROXY="+authPxy,
+				"http_proxy="+authPxy,
+				"https_proxy="+authPxy,
+				"NO_PROXY=127.0.0.1,localhost",
+				"no_proxy=127.0.0.1,localhost",
+			)
+		}
 	} else if z == zone.Open && explicitAuthKV != "" {
 		// In open zone (no secure proxy), forward ONLY the single operator-declared AuthEnv variable.
 		out = append(out, explicitAuthKV)
@@ -200,7 +219,35 @@ func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error
 	if ep.AuthEnv != "" {
 		upstreamAuth = os.Getenv(ep.AuthEnv)
 	}
+	targetHostLower := strings.ToLower(target.Hostname())
+	primaryPort := target.Port()
+	if primaryPort == "" {
+		if strings.EqualFold(target.Scheme, "https") {
+			primaryPort = "443"
+		} else {
+			primaryPort = "80"
+		}
+	}
 	capabilityPrefix := "/_nerv_pxy/" + proxyToken
+	applyUpstreamAuth := func(req *http.Request) {
+		req.Header["X-Forwarded-For"] = nil
+		req.Header.Del("X-Nerv-Proxy-Token")
+		req.Header.Del("Proxy-Authorization")
+		stripTokenHeaderIfMatches(req.Header, "Authorization", "Bearer "+proxyToken)
+		stripTokenHeaderIfMatches(req.Header, "X-Api-Key", proxyToken)
+		stripTokenHeaderIfMatches(req.Header, "X-Goog-Api-Key", proxyToken)
+		if upstreamAuth != "" {
+			req.Header.Set("Authorization", "Bearer "+upstreamAuth)
+			if strings.Contains(targetHostLower, "anthropic") {
+				req.Header.Set("X-Api-Key", upstreamAuth)
+			}
+			if strings.Contains(targetHostLower, "googleapis.com") || strings.Contains(strings.ToUpper(ep.AuthEnv), "GEMINI") {
+				req.Header.Set("X-Goog-Api-Key", upstreamAuth)
+			}
+		} else if ep.Zone == zone.Secure {
+			injectCoordinatorHostOAuth(req, ep, targetHostLower)
+		}
+	}
 	rp.Director = func(req *http.Request) {
 		if trimmed, ok := strings.CutPrefix(req.URL.Path, capabilityPrefix); ok {
 			if trimmed == "" {
@@ -208,21 +255,107 @@ func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error
 			} else {
 				req.URL.Path = trimmed
 			}
+			if rawTrimmed, rawOK := strings.CutPrefix(req.URL.RawPath, capabilityPrefix); rawOK {
+				req.URL.RawPath = rawTrimmed
+			} else {
+				req.URL.RawPath = ""
+			}
 		}
 		origDirector(req)
 		req.Host = target.Host
-		req.Header["X-Forwarded-For"] = nil
-		req.Header.Del("X-Nerv-Proxy-Token")
-		if upstreamAuth != "" {
-			req.Header.Set("Authorization", "Bearer "+upstreamAuth)
-		} else if b, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer "); ok && strings.TrimSpace(b) == proxyToken {
-			req.Header.Del("Authorization")
-		}
+		applyUpstreamAuth(req)
 	}
+
+	safeForwardDial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, dErr := net.SplitHostPort(addr)
+		if dErr != nil {
+			return nil, dErr
+		}
+		if err := validateSecureProxyDestination(host, port, targetHostLower, primaryPort, ep.AllowedDomains); err != nil {
+			return nil, err
+		}
+		d := &net.Dialer{Timeout: 10 * time.Second}
+		if !isLoopbackOrPrivateHostLiteral(targetHostLower) {
+			ips, rErr := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if rErr != nil || len(ips) == 0 {
+				return nil, fmt.Errorf("secure proxy DNS lookup failed for %q: %w", host, rErr)
+			}
+			for _, ipAddr := range ips {
+				ip := ipAddr.IP
+				if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+					return nil, fmt.Errorf("secure proxy blocked private/loopback DNS resolution %s for %q", ip.String(), host)
+				}
+			}
+			return d.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		}
+		return d.DialContext(ctx, network, addr)
+	}
+	fwdTransport := &http.Transport{DialContext: safeForwardDial}
 
 	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !verifyProxyToken(r, proxyToken, capabilityPrefix) {
 			http.Error(w, "forbidden: invalid or missing nerv egress proxy token", http.StatusForbidden)
+			return
+		}
+		if r.Method == http.MethodConnect {
+			conn, dErr := safeForwardDial(r.Context(), "tcp", r.Host)
+			if dErr != nil {
+				http.Error(w, dErr.Error(), http.StatusForbidden)
+				return
+			}
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				_ = conn.Close()
+				http.Error(w, "hijacking unsupported", http.StatusInternalServerError)
+				return
+			}
+			clientConn, _, hErr := hj.Hijack()
+			if hErr != nil {
+				_ = conn.Close()
+				return
+			}
+			_, _ = clientConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+			go func() {
+				defer conn.Close()
+				defer clientConn.Close()
+				_, _ = io.Copy(conn, clientConn)
+			}()
+			go func() {
+				defer conn.Close()
+				defer clientConn.Close()
+				_, _ = io.Copy(clientConn, conn)
+			}()
+			return
+		}
+		if r.URL.IsAbs() {
+			absPort := r.URL.Port()
+			if absPort == "" {
+				if strings.EqualFold(r.URL.Scheme, "https") {
+					absPort = "443"
+				} else {
+					absPort = "80"
+				}
+			}
+			if err := validateSecureProxyDestination(r.URL.Hostname(), absPort, targetHostLower, primaryPort, ep.AllowedDomains); err != nil {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
+			outReq := r.Clone(r.Context())
+			outReq.RequestURI = ""
+			applyUpstreamAuth(outReq)
+			resp, rtErr := fwdTransport.RoundTrip(outReq)
+			if rtErr != nil {
+				http.Error(w, rtErr.Error(), http.StatusBadGateway)
+				return
+			}
+			defer resp.Body.Close()
+			for k, vals := range resp.Header {
+				for _, v := range vals {
+					w.Header().Add(k, v)
+				}
+			}
+			w.WriteHeader(resp.StatusCode)
+			_, _ = io.Copy(w, resp.Body)
 			return
 		}
 		rp.ServeHTTP(w, r)
@@ -247,19 +380,121 @@ func StartEndpointEgressProxy(ep zone.EndpointProfile) (EgressProxyHandle, error
 }
 
 func verifyProxyToken(r *http.Request, expected, capabilityPrefix string) bool {
-	if strings.HasPrefix(r.URL.Path, capabilityPrefix+"/") || r.URL.Path == capabilityPrefix {
+	if capabilityPrefix != "" && (strings.HasPrefix(r.URL.Path, capabilityPrefix+"/") || r.URL.Path == capabilityPrefix) {
 		return true
 	}
-	cand := strings.TrimSpace(r.Header.Get("X-Nerv-Proxy-Token"))
-	if cand == "" {
-		if b, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-			cand = strings.TrimSpace(b)
+	var candidates []string
+	if v := strings.TrimSpace(r.Header.Get("X-Nerv-Proxy-Token")); v != "" {
+		candidates = append(candidates, v)
+	}
+	if b, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && strings.TrimSpace(b) != "" {
+		candidates = append(candidates, strings.TrimSpace(b))
+	}
+	if v := strings.TrimSpace(r.Header.Get("X-Api-Key")); v != "" {
+		candidates = append(candidates, v)
+	}
+	if v := strings.TrimSpace(r.Header.Get("X-Goog-Api-Key")); v != "" {
+		candidates = append(candidates, v)
+	}
+	if basic, ok := strings.CutPrefix(r.Header.Get("Proxy-Authorization"), "Basic "); ok {
+		if dec, err := base64.StdEncoding.DecodeString(strings.TrimSpace(basic)); err == nil {
+			if _, pw, hasColon := strings.Cut(string(dec), ":"); hasColon && strings.TrimSpace(pw) != "" {
+				candidates = append(candidates, strings.TrimSpace(pw))
+			}
 		}
 	}
-	if len(cand) != len(expected) {
-		return false
+	for _, cand := range candidates {
+		if len(cand) == len(expected) && subtle.ConstantTimeCompare([]byte(cand), []byte(expected)) == 1 {
+			return true
+		}
 	}
-	return subtle.ConstantTimeCompare([]byte(cand), []byte(expected)) == 1
+	return false
+}
+
+func stripTokenHeaderIfMatches(h http.Header, key, expectedVal string) {
+	cur := strings.TrimSpace(h.Get(key))
+	if cur != "" && len(cur) == len(expectedVal) && subtle.ConstantTimeCompare([]byte(cur), []byte(expectedVal)) == 1 {
+		h.Del(key)
+	}
+}
+
+func validateSecureProxyDestination(rawHost, rawPort, primaryHostLower, primaryPort string, allowedDomains []string) error {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(rawHost), "[]"))
+	p := strings.TrimSpace(rawPort)
+	if h == "" || p == "" {
+		return fmt.Errorf("missing target host or port")
+	}
+	if primaryHostLower != "" && h == primaryHostLower {
+		if primaryPort != "" && p != primaryPort {
+			return fmt.Errorf("secure proxy blocked unapproved port %q on %q (expected %q)", p, h, primaryPort)
+		}
+		return nil
+	}
+	for _, dom := range allowedDomains {
+		d := strings.ToLower(strings.TrimSpace(dom))
+		if d != "" && (h == d || strings.HasSuffix(h, "."+d)) {
+			if p != "443" {
+				return fmt.Errorf("secure proxy blocked non-HTTPS port %q on allowed domain %q", p, h)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("secure proxy blocked unapproved destination %s:%s", h, p)
+}
+
+func isLoopbackOrPrivateHostLiteral(hostLower string) bool {
+	if hostLower == "localhost" || strings.HasSuffix(hostLower, ".internal") || strings.HasSuffix(hostLower, ".local") {
+		return true
+	}
+	if ip := net.ParseIP(hostLower); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate()
+	}
+	return false
+}
+
+// injectCoordinatorHostOAuth reads host CLI OAuth access tokens strictly inside the Coordinator process
+// (NEVER exposing refresh tokens or auth files inside sandboxHome) when `ep.AuthEnv` is unset on a secure endpoint.
+func injectCoordinatorHostOAuth(req *http.Request, ep zone.EndpointProfile, targetHostLower string) {
+	hostHome, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(hostHome) == "" {
+		return
+	}
+	lowerName := strings.ToLower(ep.Name)
+	lowerURL := strings.ToLower(ep.BaseURL)
+	if strings.Contains(lowerName, "codex") || strings.Contains(lowerURL, "codex") || isLoopbackHost(ep.BaseURL) {
+		if raw, rErr := os.ReadFile(filepath.Join(hostHome, ".codex", "auth.json")); rErr == nil {
+			var doc struct {
+				OpenAIKey string `json:"OPENAI_API_KEY"`
+				Tokens    struct {
+					AccessToken string `json:"access_token"`
+					AccountID   string `json:"account_id"`
+				} `json:"tokens"`
+			}
+			if json.Unmarshal(raw, &doc) == nil {
+				tok := strings.TrimSpace(doc.Tokens.AccessToken)
+				if tok == "" {
+					tok = strings.TrimSpace(doc.OpenAIKey)
+				}
+				if tok != "" {
+					req.Header.Set("Authorization", "Bearer "+tok)
+					if acc := strings.TrimSpace(doc.Tokens.AccountID); acc != "" {
+						req.Header.Set("ChatGPT-Account-Id", acc)
+					}
+					return
+				}
+			}
+		}
+	}
+	if strings.Contains(targetHostLower, "googleapis.com") {
+		if raw, rErr := os.ReadFile(filepath.Join(hostHome, ".gemini", "oauth_creds.json")); rErr == nil {
+			var doc struct {
+				AccessToken string `json:"access_token"`
+			}
+			if json.Unmarshal(raw, &doc) == nil && strings.TrimSpace(doc.AccessToken) != "" {
+				req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(doc.AccessToken))
+			}
+		}
+	}
 }
 
 // ProtectedHarnessRelPaths lists agent configuration, instruction, and git hook paths inside a Work Cell
@@ -312,7 +547,6 @@ type SandboxSpec struct {
 	Zone                  zone.Zone
 	AllowedLocalURL       string   // e.g. "http://127.0.0.1:54321"
 	ExtraAllowedLocalPort string   // optional single ephemeral loopback port for password-protected sidecar IPC inside the same sandbox
-	AllowSecureCloudCLI   bool     // true ONLY for native secure-zone CLI harnesses bound to an approved remote https:// endpoint
 	ProxyUnixSocket       string   // Unix socket path bridged inside Linux bwrap --unshare-net
 	EnforceOpenProxy      bool     // when true (open zone with allowed_domains), kernel blocks ALL direct egress except AllowedLocalURL!
 	DeniedReadPaths       []string // sensitive directories blocked at OS kernel level
@@ -336,7 +570,14 @@ func WrapWithOSSandbox(binPath string, argv []string, spec SandboxSpec) (string,
 
 	var realDenied []string
 	if hostHome, err := os.UserHomeDir(); err == nil && hostHome != "" {
-		for _, sub := range []string{".ssh", ".aws", ".gnupg", ".kube", ".config/gcloud"} {
+		for _, sub := range []string{
+			".ssh", ".aws", ".gnupg", ".kube", ".config/gcloud",
+			".gemini", ".claude", ".claude.json",
+			".codex/auth.json", ".codex/config.toml",
+			"Library/Keychains",
+			"Library/Application Support/Antigravity",
+			"Library/Application Support/magi/plugin-data",
+		} {
 			p := filepath.Join(hostHome, sub)
 			if _, stErr := os.Stat(p); stErr == nil {
 				realDenied = append(realDenied, evalOrAbs(p))
@@ -678,12 +919,6 @@ func buildDarwinSeatbeltProfile(
 	//      (such as `127.0.0.1:18180` nerv-web BFF, local databases, or internal daemons)!
 	if spec.Zone == zone.Secure || spec.EnforceOpenProxy {
 		b.WriteString("(deny network-outbound)\n")
-		if spec.Zone == zone.Secure && !spec.EnforceOpenProxy && spec.AllowSecureCloudCLI {
-			b.WriteString("(allow network-outbound (literal \"/private/var/run/mDNSResponder\"))\n")
-			b.WriteString("(allow network-outbound (remote udp \"*:53\"))\n")
-			b.WriteString("(allow network-outbound (remote tcp \"*:443\"))\n")
-			b.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
-		}
 		if port := extractLoopbackPort(spec.AllowedLocalURL); port != "" {
 			fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", port)
 		}

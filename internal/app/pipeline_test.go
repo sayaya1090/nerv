@@ -666,3 +666,141 @@ func TestQuotaExhaustionShortCircuitAndSeamlessFailover(t *testing.T) {
 		t.Fatalf("expected main branch advanced by magi failover commit, got %q", summary.MergeCommitSHA)
 	}
 }
+
+func TestSessionBindingInInvestigateAndExecutePact(t *testing.T) {
+	ctx := context.Background()
+	repoDir, _ := initBillingRepo(t)
+	stateDir := t.TempDir()
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cells, err := cell.NewGitWorktreeProvider(repoDir, filepath.Join(stateDir, "cells"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var consultPrompts []string
+	var execRecallContexts []string
+	codexDel := &scriptedDelegate{
+		name:   "codex",
+		family: "openai",
+		onConsult: func(req port.ConsultRequest) (string, error) {
+			consultPrompts = append(consultPrompts, req.Prompt)
+			return "멱등성 키는 billing_event_id 기준으로 검증합니다.", nil
+		},
+		onExecute: func(req port.ExecuteRequest) error {
+			execRecallContexts = append(execRecallContexts, req.RecallContext)
+			updated := "package billing\n\nfunc MaxTeamSeats() int { return 90 }\n"
+			return os.WriteFile(filepath.Join(req.CellPath, "services", "billing", "billing.go"), []byte(updated), 0o600)
+		},
+	}
+	claudeDel := &scriptedDelegate{name: "claude", family: "anthropic"}
+
+	svc := app.NewService(st, declass.New()).
+		WithExecutionEngine(
+			cells,
+			runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist()),
+			map[string]port.DelegateAdapter{"codex": codexDel, "claude": claudeDel},
+		)
+	ep := zone.EndpointProfile{Name: "local-llm", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{ep})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "billing-api",
+		ArchetypeID:       archetype.BackendDev,
+		Zone:              zone.Secure,
+		EndpointProfile:   "local-llm",
+		Delegate:          "codex",
+		AllowedNamespaces: []string{"services/billing/**"},
+	}, ep); err != nil {
+		t.Fatalf("ProvisionSeat: %v", err)
+	}
+
+	// 1. Operator starts named session "s-repro-7" on billing-api via AskSeatDirectly:
+	inq, err := svc.AskSeatDirectly(ctx, zone.Secure, "billing-api", "s-repro-7", "중복 과금 방지 핵심 규칙 요약해줘")
+	if err != nil || inq.SessionID != "s-repro-7" {
+		t.Fatalf("AskSeatDirectly: inq=%+v err=%v", inq, err)
+	}
+
+	// 2. Open Case and assign Uphill investigation to session "s-repro-7":
+	if _, err := svc.OpenCase(ctx, "CASE-SESS-1", "중복 과금 경합 수정", zone.Secure, 30, 1.5); err != nil {
+		t.Fatal(err)
+	}
+	invRes, err := svc.InvestigateCase(ctx, app.InvestigateRequest{
+		CaseID:      "CASE-SESS-1",
+		SeatID:      "billing-api",
+		SessionID:   "s-repro-7",
+		Question:    "재시도 시 경합 지점 확인",
+		EvidenceRef: "repro-1",
+	})
+	if err != nil || invRes.SessionID != "s-repro-7" {
+		t.Fatalf("InvestigateCase with session: res=%+v err=%v", invRes, err)
+	}
+	if len(consultPrompts) < 2 || !strings.Contains(consultPrompts[len(consultPrompts)-1], "s-repro-7") || !strings.Contains(consultPrompts[len(consultPrompts)-1], "중복 과금 방지 핵심 규칙 요약해줘") {
+		t.Fatalf("expected InvestigateCase prompt to inherit s-repro-7 conversation context, got:\n%s", consultPrompts[len(consultPrompts)-1])
+	}
+
+	// 3. Draft & execute Loop-1 Pact assigning task to session "s-repro-7":
+	p := pact.Pact{
+		SchemaVersion: 1,
+		PactID:        "pact_sess_1",
+		Revision:      1,
+		CaseID:        "CASE-SESS-1",
+		Zone:          zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{
+			Baseline:      map[string]any{},
+			Target:        map[string]any{},
+			BlastRadius:   []string{"services/billing/**"},
+			Compatibility: "backward_compatible",
+			Rollback:      "instant_git_revert",
+		},
+		Tasks: []pact.Task{
+			{
+				TaskID:       "t1_fix",
+				TaskClass:    pact.TaskPatchSmall,
+				Seat:         "billing-api",
+				SessionID:    "s-repro-7",
+				Zone:         zone.Secure,
+				Mode:         pact.ModeCellExecute,
+				Delegate:     "codex",
+				DependsOn:    []string{},
+				HubInputs:    []string{},
+				LocalInputs:  []string{},
+				NonGoals:     []string{"스키마 변경 금지"},
+				LocalOutputs: []string{},
+				Handoff:      pact.HandoffSpec{AnswerAs: "patch", SoThat: "verify"},
+				Budget:       pact.Budget{MaxMinutes: 10, MaxTokens: 8000, MaxRetries: 0},
+				VerifyCmds:   []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "services/billing"}},
+			},
+		},
+	}
+	ratSHA, err := svc.RatifyPact(ctx, p, "manager")
+	if err != nil {
+		t.Fatalf("RatifyPact: %v", err)
+	}
+	if _, err := svc.ExecutePact(ctx, p, ratSHA, app.ExecuteOptions{TargetBranch: "main", DefaultVerifier: "claude"}); err != nil {
+		t.Fatalf("ExecutePact: %v", err)
+	}
+	if len(execRecallContexts) != 1 || !strings.Contains(execRecallContexts[0], "s-repro-7") || !strings.Contains(execRecallContexts[0], "billing_event_id") {
+		t.Fatalf("expected ExecutePact task RecallContext to inherit s-repro-7 session transcript, got:\n%s", execRecallContexts)
+	}
+
+	cLoaded, err := svc.LoadCase(ctx, "CASE-SESS-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outs := svc.CaseAgentOutputsForLoaded(cLoaded, zone.Secure, nil)
+	foundSessOutput := false
+	for _, ro := range outs {
+		if ro.TaskID == "t1_fix" && ro.SessionID == "s-repro-7" {
+			foundSessOutput = true
+		}
+	}
+	if !foundSessOutput {
+		t.Fatalf("expected CaseAgentOutputsForLoaded to record session_id=s-repro-7 on t1_fix, got %+v", outs)
+	}
+	sessMap := svc.BuildSeatSessionsMap(ctx, zone.Secure, nil, nil, nil, nil, outs)
+	if len(sessMap["billing-api"]) < 2 || sessMap["billing-api"][0] != "default" {
+		t.Fatalf("expected BuildSeatSessionsMap[billing-api] to list default + s-repro-7, got %+v", sessMap)
+	}
+}

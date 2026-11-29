@@ -724,13 +724,16 @@
     const current=epoch, opt=String(option||"");
     submitting=true;
     try {
-      await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},
+      const res = await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({case_id:caseId,decision_id:decisionId,option:opt,snapshot_token:snapshot})});
       if (current===epoch) {
         await refresh();
         if (current===epoch) {
+          const seat = String(res?.assigned_seat || "").trim();
           const msg = opt==="admit_case"
-            ? t("shell.done.case_proposal_confirmed","제안된 케이스({id})를 확인했습니다.",{id:caseId})
+            ? (seat
+              ? t("shell.done.case_proposal_assigned","제안된 케이스({id})를 확인하고 담당 에이전트({seat})에게 배속했습니다.",{id:caseId, seat})
+              : t("shell.done.case_proposal_confirmed","제안된 케이스({id})를 확인했습니다.",{id:caseId}))
             : (opt.startsWith("merge_case:")
               ? t("shell.done.case_proposal_merged","제안된 이슈를 기존 케이스({id})에 연결했습니다.",{id:opt.slice(11)})
               : t("shell.done.decision","결정을 기록했습니다."));
@@ -853,7 +856,8 @@
       zone: String(caseZone || "secure").trim(),
       external_ref: String(extRef || "").trim(),
       max_minutes: Number(maxMinutes) || 45,
-      max_cost_usd: Number(maxCostUsd) || 2.0
+      max_cost_usd: Number(maxCostUsd) || 2.0,
+      auto_investigate: true
     }, {
       afterRefresh: res => go("/cases/" + encodeURIComponent(res?.case_id || cleanId)),
       doneNotice: res => t("shell.done.case_created", "새 케이스를 개설했습니다 ({id}).", {id: res?.case_id || cleanId})
@@ -868,9 +872,11 @@
       doneNotice: res => t("shell.done.doc_attached", "참고 문서 스냅샷을 연결했습니다 ({title}).", {title: res?.doc_ref?.title || docPathOrPage})
     });
   }
-  function investigateCase(caseId, seatId, question, evidenceRef, onResult) {
+  function investigateCase(caseId, seatId, sessionId, question, evidenceRef, onResult) {
+    const cleanSess = String(sessionId || "").trim();
     return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/investigate", {
       seat_id: String(seatId || "").trim(),
+      ...(cleanSess ? {session_id: cleanSess} : {}),
       question: String(question || "").trim(),
       evidence_ref: String(evidenceRef || "").trim()
     }, {
@@ -903,9 +909,11 @@
       doneNotice: res => t("shell.done.pact_ratified", "실행 계획을 승인했습니다 ({id}).", {id: res?.case_id || caseId})
     });
   }
-  function runCase(caseId, targetBranch, onResult) {
+  function runCase(caseId, targetBranch, sessionId, onResult) {
+    const cleanSess = String(sessionId || "").trim();
     return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/run", {
-      target_branch: String(targetBranch || "main").trim()
+      target_branch: String(targetBranch || "main").trim(),
+      ...(cleanSess ? {session_id: cleanSess} : {})
     }, {
       interruptible: true,
       pendingNotice: t("shell.ops.running_case", "격리 작업공간 실행 및 검증 관문을 수행하는 중…"),

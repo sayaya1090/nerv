@@ -1026,6 +1026,7 @@ func cmdCase(dataDir string, args []string) int {
 		fs := flag.NewFlagSet("case investigate", flag.ContinueOnError)
 		id := fs.String("id", "", "case identifier (e.g. CASE-01)")
 		seat := fs.String("seat", "", "provisioned Seat ID to conduct read-only investigation")
+		sessionID := fs.String("session", "", "optional Seat session ID (e.g. default or repro-1)")
 		question := fs.String("question", "", "investigation question or hypothesis")
 		inputsCSV := fs.String("inputs", "", "optional comma-separated Hub artifact URIs (uri@vN)")
 		baseRef := fs.String("base", "", "optional git base ref (default HEAD)")
@@ -1045,6 +1046,7 @@ func cmdCase(dataDir string, args []string) int {
 		res, err := svc.InvestigateCase(context.Background(), app.InvestigateRequest{
 			CaseID:      *id,
 			SeatID:      *seat,
+			SessionID:   *sessionID,
 			Question:    *question,
 			HubInputs:   splitCSV(*inputsCSV),
 			BaseRef:     *baseRef,
@@ -1064,6 +1066,7 @@ func cmdCase(dataDir string, args []string) int {
 		id := fs.String("id", "", "case identifier (optional when -file is provided)")
 		file := fs.String("file", "", "optional Pact JSON file (loads ratified Pact from case ledger when omitted)")
 		branch := fs.String("branch", "main", "target git branch for Integration Cell")
+		sessionID := fs.String("session", "", "optional fallback Seat session ID for tasks without session_id")
 		verifier := fs.String("verifier", "", "default cross-model verifier delegate (auto-rotates when omitted)")
 		verifierMap := fs.String("verifier-map", "", "optional comma-separated task_id=delegate overrides")
 		parallel := fs.Int("parallel", 1, "max parallel Work Cells per topological wave")
@@ -1132,6 +1135,7 @@ func cmdCase(dataDir string, args []string) int {
 		}
 		sum, err := svc.ExecutePact(ctx, p, expectedSHA, app.ExecuteOptions{
 			TargetBranch:         *branch,
+			DefaultSessionID:     *sessionID,
 			VerifierByTask:       byTask,
 			DefaultVerifier:      defVerifier,
 			AllowSameModelVerify: *allowSameModel,

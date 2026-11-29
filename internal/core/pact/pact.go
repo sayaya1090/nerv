@@ -48,6 +48,19 @@ func (m TaskMode) Valid() bool {
 	return m == ModeConsultExtractOnly || m == ModeCellExecute
 }
 
+func isValidTaskSessionID(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // VerifyCmd binds a task check to an operator-allowlisted runner ID, safe relative cwd, and slot arguments.
 type VerifyCmd struct {
 	RunnerID string         `json:"runner_id"`
@@ -86,6 +99,7 @@ type Task struct {
 	TaskID              string      `json:"task_id"`
 	TaskClass           TaskClass   `json:"task_class"`
 	Seat                string      `json:"seat"`
+	SessionID           string      `json:"session_id,omitempty"`
 	Zone                zone.Zone   `json:"zone"`
 	RepoID              string      `json:"repo_id,omitempty"`
 	Mode                TaskMode    `json:"mode"`
@@ -311,6 +325,9 @@ func Validate(
 		}
 		if seat.Zone != t.Zone {
 			return nil, fmt.Errorf("task %q zone %q does not match seat %q zone %q", t.TaskID, t.Zone, seat.SeatID, seat.Zone)
+		}
+		if sid := strings.TrimSpace(t.SessionID); sid != "" && !isValidTaskSessionID(sid) {
+			return nil, fmt.Errorf("task %q has invalid session_id %q", t.TaskID, t.SessionID)
 		}
 		if len(t.NonGoals) == 0 {
 			return nil, fmt.Errorf("task %q must declare explicit non_goals", t.TaskID)

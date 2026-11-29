@@ -13,8 +13,9 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
-// PrepareCodexRuntime writes a disposable per-run `$HOME/.codex/config.toml` (and stages `~/.codex/auth.json`
-// for secure-zone OAuth setups when `authEnvName` is unset) inside `sandboxHome`, keeping host `~/.codex` untouched.
+// PrepareCodexRuntime writes a disposable per-run `$HOME/.codex/config.toml` inside `sandboxHome`
+// when NERV routes Codex through an authorized endpoint/proxy URL, keeping host `~/.codex` untouched
+// and NEVER copying reusable host OAuth files into `sandboxHome`.
 func PrepareCodexRuntime(
 	sandboxHome, workdir string,
 	effectiveZone zone.Zone,
@@ -39,32 +40,13 @@ func PrepareCodexRuntime(
 			}
 		}
 	}
-	codexDir := filepath.Join(sandboxHome, ".codex")
-	stagedOAuth := false
-	if effectiveZone == zone.Secure && strings.TrimSpace(authEnvName) == "" {
-		if hostHome, hErr := os.UserHomeDir(); hErr == nil && strings.TrimSpace(hostHome) != "" {
-			if rawAuth, rErr := os.ReadFile(filepath.Join(hostHome, ".codex", "auth.json")); rErr == nil && len(rawAuth) > 0 {
-				if err := os.MkdirAll(codexDir, 0o700); err == nil {
-					if os.WriteFile(filepath.Join(codexDir, "auth.json"), rawAuth, 0o600) == nil {
-						stagedOAuth = true
-					}
-				}
-			}
-		}
-	}
 	baseURL := strings.TrimSpace(allowedLocalURL)
 	if baseURL == "" {
 		return adjustedArgv, adjustedEnv, nil
 	}
+	codexDir := filepath.Join(sandboxHome, ".codex")
 	if err := os.MkdirAll(codexDir, 0o700); err != nil {
 		return nil, nil, err
-	}
-	if stagedOAuth && strings.TrimSpace(authEnvName) == "" {
-		cfgTOML := fmt.Sprintf("model_provider = \"nerv\"\n\n[model_providers.nerv]\nname = \"openai\"\nbase_url = %q\nwire_api = \"responses\"\nrequires_openai_auth = true\n", baseURL)
-		if err := os.WriteFile(filepath.Join(codexDir, "config.toml"), []byte(cfgTOML), 0o600); err != nil {
-			return nil, nil, err
-		}
-		return adjustedArgv, adjustedEnv, nil
 	}
 	apiKeyVal := "nerv-local"
 	switch {
@@ -84,8 +66,7 @@ func PrepareCodexRuntime(
 }
 
 // PrepareAgyRuntime attaches the prompt cleanly to `--print=<prompt>` (avoiding `--print` consuming `--mode`)
-// and stages read-only Gemini/Antigravity sign-in state inside `sandboxHome` for secure-zone invocations
-// so `agy` never opens an interactive OAuth browser window.
+// without copying any reusable host OAuth files or Keychain symlinks into `sandboxHome`.
 func PrepareAgyRuntime(
 	sandboxHome string,
 	effectiveZone zone.Zone,
@@ -93,6 +74,8 @@ func PrepareAgyRuntime(
 	stdinText string,
 	argv []string,
 ) (adjustedArgv []string, remainingStdin string, allowedReadSubpaths []string) {
+	_ = sandboxHome
+	_ = effectiveZone
 	adjustedArgv = make([]string, 0, len(argv)+1)
 	for _, a := range argv {
 		if outerOSSandboxActive && runtime.GOOS == "darwin" && a == "--sandbox" {
@@ -105,14 +88,11 @@ func PrepareAgyRuntime(
 		prompt = " "
 	}
 	adjustedArgv = append(adjustedArgv, "--print="+prompt)
-	if effectiveZone == zone.Secure {
-		allowedReadSubpaths = stageHostGeminiAuth(sandboxHome)
-	}
-	return adjustedArgv, "", allowedReadSubpaths
+	return adjustedArgv, "", nil
 }
 
-// PrepareMagiRuntime wires explicit loopback OpenAI-compatible endpoints via `-base-url` when configured,
-// or stages read-only Magi plugin/keychain state inside `sandboxHome` for secure-zone native backend plugins.
+// PrepareMagiRuntime wires NERV's authorized endpoint proxy via `-base-url` and run-scoped `MAGI_API_KEY`
+// without copying or symlinking any reusable host OAuth files or Keychains into `sandboxHome`.
 func PrepareMagiRuntime(
 	sandboxHome string,
 	effectiveZone zone.Zone,
@@ -120,122 +100,19 @@ func PrepareMagiRuntime(
 	allowedLocalURL, proxyToken string,
 	argv, childEnv []string,
 ) (adjustedArgv []string, adjustedEnv []string, allowedReadSubpaths []string) {
+	_ = sandboxHome
+	_ = effectiveZone
 	adjustedArgv = slices.Clone(argv)
 	adjustedEnv = slices.Clone(childEnv)
-	if strings.TrimSpace(allowedLocalURL) != "" && isLoopbackHost(effectiveEP.BaseURL) {
+	if strings.TrimSpace(allowedLocalURL) != "" && (strings.TrimSpace(proxyToken) != "" || strings.TrimSpace(effectiveEP.BaseURL) != "") {
 		adjustedArgv = append(adjustedArgv, "-base-url", strings.TrimSpace(allowedLocalURL))
 		apiKey := "nerv-local"
 		if strings.TrimSpace(proxyToken) != "" {
 			apiKey = strings.TrimSpace(proxyToken)
 		}
 		adjustedEnv = append(adjustedEnv, "MAGI_API_KEY="+apiKey)
-		return adjustedArgv, adjustedEnv, nil
 	}
-	if effectiveZone == zone.Secure {
-		allowedReadSubpaths = stageHostMagiAndGeminiAuth(sandboxHome)
-	}
-	return adjustedArgv, adjustedEnv, allowedReadSubpaths
-}
-
-func stageHostGeminiAuth(sandboxHome string) []string {
-	hostHome, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(hostHome) == "" {
-		return nil
-	}
-	var readSubpaths []string
-	copySmallFile := func(rel string) {
-		src := filepath.Join(hostHome, filepath.FromSlash(rel))
-		data, rErr := os.ReadFile(src)
-		if rErr != nil {
-			return
-		}
-		dst := filepath.Join(sandboxHome, filepath.FromSlash(rel))
-		_ = os.MkdirAll(filepath.Dir(dst), 0o700)
-		_ = os.WriteFile(dst, data, 0o600)
-	}
-	linkReadSubpath := func(rel string) {
-		src := filepath.Join(hostHome, filepath.FromSlash(rel))
-		if _, stErr := os.Stat(src); stErr != nil {
-			return
-		}
-		dst := filepath.Join(sandboxHome, filepath.FromSlash(rel))
-		_ = os.MkdirAll(filepath.Dir(dst), 0o700)
-		if os.Symlink(src, dst) == nil {
-			readSubpaths = append(readSubpaths, evalOrAbs(src))
-		}
-	}
-	for _, rel := range []string{
-		".gemini/oauth_creds.json",
-		".gemini/google_accounts.json",
-		".gemini/state.json",
-		".gemini/installation_id",
-		".gemini/settings.json",
-		".gemini/antigravity-cli/jetski_state.pbtxt",
-		".gemini/antigravity-cli/installation_id",
-		".gemini/antigravity-cli/settings.json",
-	} {
-		copySmallFile(rel)
-	}
-	linkReadSubpath("Library/Keychains")
-	linkReadSubpath("Library/Application Support/Antigravity")
-	return readSubpaths
-}
-
-func stageHostMagiAndGeminiAuth(sandboxHome string) []string {
-	subpaths := stageHostGeminiAuth(sandboxHome)
-	hostHome, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(hostHome) == "" {
-		return subpaths
-	}
-	copySmallFile := func(rel string) {
-		src := filepath.Join(hostHome, filepath.FromSlash(rel))
-		data, rErr := os.ReadFile(src)
-		if rErr != nil {
-			return
-		}
-		dst := filepath.Join(sandboxHome, filepath.FromSlash(rel))
-		_ = os.MkdirAll(filepath.Dir(dst), 0o700)
-		_ = os.WriteFile(dst, data, 0o600)
-	}
-	linkReadSubpath := func(rel string) {
-		src := filepath.Join(hostHome, filepath.FromSlash(rel))
-		if _, stErr := os.Stat(src); stErr != nil {
-			return
-		}
-		dst := filepath.Join(sandboxHome, filepath.FromSlash(rel))
-		_ = os.MkdirAll(filepath.Dir(dst), 0o700)
-		if os.Symlink(src, dst) == nil {
-			subpaths = append(subpaths, evalOrAbs(src))
-		}
-	}
-	if rawCfg, rErr := os.ReadFile(filepath.Join(hostHome, "Library", "Application Support", "magi", "config.toml")); rErr == nil {
-		dstCfg := filepath.Join(sandboxHome, "Library", "Application Support", "magi", "config.toml")
-		_ = os.MkdirAll(filepath.Dir(dstCfg), 0o700)
-		patched := string(rawCfg) + "\n[plugins.engram]\nenabled = false\n"
-		_ = os.WriteFile(dstCfg, []byte(patched), 0o600)
-	}
-	copySmallFile(".claude.json")
-	copySmallFile(".claude/settings.json")
-	copySmallFile(".codex/auth.json")
-	copySmallFile(".codex/config.toml")
-	_ = os.MkdirAll(filepath.Join(sandboxHome, ".claude"), 0o700)
-	_ = os.MkdirAll(filepath.Join(sandboxHome, ".codex"), 0o700)
-	pluginDataSrc := filepath.Join(hostHome, "Library", "Application Support", "magi", "plugin-data")
-	if entries, dErr := os.ReadDir(pluginDataSrc); dErr == nil {
-		pluginDataDst := filepath.Join(sandboxHome, "Library", "Application Support", "magi", "plugin-data")
-		_ = os.MkdirAll(pluginDataDst, 0o700)
-		for _, ent := range entries {
-			if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") {
-				continue
-			}
-			if raw, rErr := os.ReadFile(filepath.Join(pluginDataSrc, ent.Name())); rErr == nil {
-				_ = os.WriteFile(filepath.Join(pluginDataDst, ent.Name()), raw, 0o600)
-			}
-		}
-	}
-	linkReadSubpath("Library/Application Support/magi/plugins")
-	linkReadSubpath("Library/Application Support/magi/plugins-embedded")
-	return subpaths
+	return adjustedArgv, adjustedEnv, nil
 }
 
 // NormalizeHarnessOutput extracts clean assistant text and token counts from each native CLI's

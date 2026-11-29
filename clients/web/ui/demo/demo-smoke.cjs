@@ -30,11 +30,14 @@ async function run() {
     assert.match(new URL(manager.url()).pathname, at('/inbox'));
 
     const declassCard = manager.locator('#nerv-view md-outlined-card', {hasText: 'dec_20261128_002'});
-    await declassCard.locator('.inquiry-input input').fill('내부 테이블 이름이 완전히 제외됐나요?');
+    assert.equal(await declassCard.locator('.inquiry-input').getAttribute('type'), 'textarea', 'demo inquiry input must be multi-line textarea');
+    await declassCard.locator('.inquiry-input textarea').fill('내부 테이블 이름이 완전히 제외됐나요?');
     await declassCard.locator('.inquiry-send').click();
     await declassCard.locator('details.inquiry-collapse summary').click();
     await declassCard.getByText('에이전트 답변 - 검증 안 됨', {exact: true}).waitFor();
-    await declassCard.locator('.inquiry-turn .inquiry-a').first().waitFor();
+    await declassCard.locator('.inquiry-turn .inquiry-a .md-prose strong').first().waitFor();
+    await declassCard.locator('.inquiry-turn .inquiry-a .md-prose code.md-inline-code').first().waitFor();
+    await declassCard.locator('.inquiry-turn .inquiry-a .md-prose ul.md-list li').first().waitFor();
 
     const approveBtn = declassCard.getByText('(권장) 개방 구역에 게시 승인', {exact: true});
     assert.notEqual(await approveBtn.getAttribute('disabled'), null, 'demo high-risk approval must start disabled');
@@ -110,12 +113,14 @@ async function run() {
     await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
     await manager.getByText('에이전트 지식을 정리했습니다', {exact: false}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"] .ask-seat-shortcut-btn').click();
-    await manager.locator('#ask-seat-question input').fill('과금 이벤트 멱등성 키 규칙 알려줘');
+    assert.equal(await manager.locator('#ask-seat-question').getAttribute('type'), 'textarea', 'seat ask question must be multi-line textarea');
+    assert.equal(await manager.locator('#ask-seat-session-select md-select-option[value="__new__"]').count(), 1, 'seat session select must offer + Open new session');
+    await manager.locator('#ask-seat-question textarea').fill('과금 이벤트 멱등성 키 규칙 알려줘\n중복 결제 방지 조건도 정리해 줘');
     await manager.locator('#submit-seat-ask').click();
     await manager.getByText('담당 에이전트(billing-api)의 답변을 기록했습니다.', {exact: false}).first().waitFor();
     await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '[default]'}).first().waitFor();
     await manager.locator('#new-seat-session-chip').click();
-    await manager.locator('#ask-seat-question input').fill('두 번째 독립 세션 질문입니다');
+    await manager.locator('#ask-seat-question textarea').fill('두 번째 독립 세션 질문입니다');
     await manager.locator('#submit-seat-ask').click();
     await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '[s-2]'}).first().waitFor();
     await manager.locator('[data-session-chip="default"]').click();
@@ -169,9 +174,16 @@ async function run() {
     await manager.locator('#submit-new-case').click();
     await manager.locator('[data-case-detail="CASE-WEB-01"]').waitFor();
     await manager.locator('details.case-ops-panel summary').click();
-    await manager.locator('#inv-question input').fill('배치 쿼리 경합 지점 확인');
+    assert.equal(await manager.locator('#inv-question').getAttribute('type'), 'textarea', 'case investigate question must be multi-line textarea');
+    assert.equal(await manager.locator('#steer-directive-input').getAttribute('type'), 'textarea', 'case steer directive must be multi-line textarea');
+    assert.equal(await manager.locator('#inv-session-select md-select-option[value="__new__"]').count(), 1, 'investigate session picker must offer + Open new session');
+    assert.equal(await manager.locator('#steer-session-select md-select-option[value="__new__"]').count(), 1, 'steer session picker must offer + Open new session');
+    await manager.locator('#inv-session-select').click().then(() => manager.locator('#inv-session-select md-select-option[value="__new__"]').click());
+    await manager.locator('#inv-session-input input').fill('repro-sess-1');
+    await manager.locator('#inv-question textarea').fill('배치 쿼리 경합 지점 확인\n락 대기 여부도 함께 조사');
     await manager.locator('#run-investigate-btn').click();
     await manager.getByText('원인 조사를 완료했습니다', {exact: false}).first().waitFor();
+    await manager.locator('#case-agent-output-feed').getByText('세션: repro-sess-1').first().waitFor();
     await manager.locator('#submit-pact-btn').click();
     await manager.getByText('실행 계획 승인을 요청했습니다', {exact: false}).first().waitFor();
     await manager.locator(`#railNav .dest[href="${base}/inbox"]`).click();
@@ -185,6 +197,8 @@ async function run() {
     await manager.locator('#ratify-pact-btn').click();
     await manager.getByText('실행 계획을 승인했습니다', {exact: false}).first().waitFor();
     await manager.locator('#run-case-btn').waitFor();
+    assert.equal(await manager.locator('#run-session-select md-select-option[value="repro-sess-1"]').count(), 1, 'run session picker must include session from investigation');
+    await manager.locator('#run-session-select').click().then(() => manager.locator('#run-session-select md-select-option[value="repro-sess-1"]').click());
     await manager.locator('#run-case-btn').click();
     await manager.getByText('케이스 격리 작업공간 실행 및 검증을 완료했습니다', {exact: false}).first().waitFor();
 
@@ -198,6 +212,7 @@ async function run() {
     await manager.locator('.published-docs-panel').first().waitFor();
     await manager.getByText('릴리스 노트 (Obsidian)', {exact: true}).first().click();
     await manager.getByText('릴리스 노트를 발행했습니다', {exact: false}).first().waitFor();
+    await manager.waitForTimeout(350);
     await manager.locator('details.new-release-panel summary').click();
     await manager.locator('#new-rel-id input').fill('REL-2026.12.20');
     await manager.locator('#new-rel-version input').fill('v1.9.0');

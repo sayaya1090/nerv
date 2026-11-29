@@ -125,6 +125,9 @@ type Server struct {
 	resolveMu   sync.Mutex
 	caseExecMu  sync.Mutex
 	caseRunning map[string]bool
+	bgCtx       context.Context
+	bgCancel    context.CancelFunc
+	bgWG        sync.WaitGroup
 	subMu       sync.Mutex
 	subscribers map[chan struct{}]zone.Zone
 	stream      *streamHub
@@ -231,6 +234,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		maxSSE = 16
 	}
 
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	s := &Server{
 		svc:                  svc,
 		store:                store,
@@ -248,6 +252,8 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		pollPeriod:           poll,
 		maxSSEClients:        int32(maxSSE),
 		caseRunning:          make(map[string]bool),
+		bgCtx:                bgCtx,
+		bgCancel:             bgCancel,
 		subscribers:          make(map[chan struct{}]zone.Zone),
 		stream:               newStreamHub(cfg.StreamTicketTTL),
 		mux:                  http.NewServeMux(),
@@ -269,6 +275,14 @@ func (s *Server) Token() string {
 // OpenToken returns the restricted `open`-only viewer token.
 func (s *Server) OpenToken() string {
 	return s.openToken
+}
+
+// Close cancels background auto-investigation tasks and waits for clean shutdown.
+func (s *Server) Close() {
+	if s.bgCancel != nil {
+		s.bgCancel()
+	}
+	s.bgWG.Wait()
 }
 
 // IsLoopbackListenAddr verifies that addr binds strictly to a loopback interface (`127.0.0.1`, `::1`, or `localhost`).
@@ -647,6 +661,20 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	if publish {
 		resp["published_uri"] = card.Declassify.TargetPublicURI
 	}
+	if card.Kind == caseflow.KindCasePropose && req.Option == "admit_case" {
+		if cLoaded, lErr := s.svc.LoadCase(r.Context(), req.CaseID); lErr == nil && cLoaded != nil {
+			if cLoaded.AssignedSeat != "" {
+				resp["assigned_seat"] = cLoaded.AssignedSeat
+			}
+			if cLoaded.AssignedSession != "" {
+				resp["assigned_session"] = cLoaded.AssignedSession
+			}
+		}
+		if seatID, started := s.startAutoInvestigationIfIdle(req.CaseID); seatID != "" {
+			resp["assigned_seat"] = seatID
+			resp["auto_investigating"] = started
+		}
+	}
 	writeNoStoreJSON(w, http.StatusOK, resp)
 }
 
@@ -741,6 +769,8 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	}
 	var cases []any
 	var loadedForMatrix []loadedCaseForMatrix
+	var allSteeringNotes []app.CaseSteeringEntry
+	var allRecentOutputs []app.CaseAgentOutputEntry
 	visibleCaseIDs := make(map[string]bool, len(preloaded))
 	for _, pc := range preloaded {
 		c := pc.c
@@ -965,6 +995,8 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 				maxRetries = vt.Budget.MaxRetries
 			}
 		}
+		allSteeringNotes = append(allSteeringNotes, steeringNotes...)
+		allRecentOutputs = append(allRecentOutputs, recentOutputs...)
 		cases = append(cases, caseView{
 			Case:             &cCopy,
 			PactID:           latestPactID,
@@ -1001,8 +1033,10 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		vaultNames = append(vaultNames, map[string]any{"name": vc.Name, "zone": vc.Zone})
 	}
 	var seatList []map[string]any
+	var seatsMapForSessions map[string]archetype.Seat
 	if z == zone.Secure {
 		if seatsMap, sErr := s.svc.ListSeats(r.Context(), zone.Secure); sErr == nil {
+			seatsMapForSessions = seatsMap
 			sids := make([]string, 0, len(seatsMap))
 			for sid := range seatsMap {
 				sids = append(sids, sid)
@@ -1065,6 +1099,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		"issues":              issList,
 		"squad_matrix":        matrix,
 		"seats":               seatList,
+		"seat_sessions":       s.svc.BuildSeatSessionsMap(r.Context(), z, seatsMapForSessions, nil, activeRunsAll, allSteeringNotes, allRecentOutputs),
 		"vaults":              vaultNames,
 		"connectors":          zoneConns,
 	})
@@ -1226,6 +1261,7 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 		"deployment_tier": s.svc.DeploymentTier(),
 		"endpoints":       s.svc.ConfiguredEndpointNames(z),
 		"seats":           seats,
+		"seat_sessions":   s.svc.BuildSeatSessionsMap(r.Context(), z, seats, inquiries, nil, nil, nil),
 		"dossiers":        dossiers,
 		"inquiries":       inquiries,
 	})
@@ -1885,12 +1921,13 @@ func (s *Server) handleTelemetryUsage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		CaseID      string    `json:"case_id"`
-		Goal        string    `json:"goal"`
-		Zone        zone.Zone `json:"zone"`
-		ExternalRef string    `json:"external_ref,omitempty"`
-		MaxMinutes  int       `json:"max_minutes,omitempty"`
-		MaxCostUSD  float64   `json:"max_cost_usd,omitempty"`
+		CaseID          string    `json:"case_id"`
+		Goal            string    `json:"goal"`
+		Zone            zone.Zone `json:"zone"`
+		ExternalRef     string    `json:"external_ref,omitempty"`
+		MaxMinutes      int       `json:"max_minutes,omitempty"`
+		MaxCostUSD      float64   `json:"max_cost_usd,omitempty"`
+		AutoInvestigate bool      `json:"auto_investigate,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -1920,11 +1957,69 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
+	if req.AutoInvestigate {
+		s.startAutoInvestigationIfIdle(c.ID)
+	}
 	s.broadcastSSE(zone.Secure)
 	if c.Zone == zone.Open {
 		s.broadcastSSE(zone.Open)
 	}
 	writeNoStoreJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) startAutoInvestigationIfIdle(caseID string) (string, bool) {
+	if s.svc == nil || !s.svc.HasInvestigationEngine() || s.bgCtx == nil || s.bgCtx.Err() != nil {
+		return "", false
+	}
+	c, err := s.svc.LoadCase(s.bgCtx, caseID)
+	if err != nil || c == nil || c.AssignedSeat == "" || c.State != caseflow.Investigating {
+		return "", false
+	}
+	seatID := strings.TrimSpace(c.AssignedSeat)
+	sessID := strings.TrimSpace(c.AssignedSession)
+	if sessID == "" {
+		sessID = "default"
+	}
+	if !s.acquireCaseExecutionSlot(caseID) {
+		return seatID, false
+	}
+	var issueLines []string
+	if issues, iErr := s.svc.ListIssues(s.bgCtx, c.Zone); iErr == nil {
+		for _, iss := range issues {
+			if iss.ActiveCaseID == c.ID && zone.CanFlowDirect(iss.Zone, c.Zone) {
+				line := fmt.Sprintf("- %s (%s/%s): %s", iss.IssueID, iss.Severity, iss.Kind, iss.Title)
+				if strings.TrimSpace(iss.ExternalRef) != "" {
+					line += " [" + strings.TrimSpace(iss.ExternalRef) + "]"
+				}
+				issueLines = append(issueLines, line)
+			}
+		}
+		slices.Sort(issueLines)
+	}
+	autoQuestion := fmt.Sprintf("케이스 %s (%s)에 배속되었습니다. 원인 및 영향 범위를 읽기 전용으로 분석하고, 최소 변경 해결 방안과 검증 계획을 요약해 주세요.", c.ID, c.Goal)
+	if len(issueLines) > 0 {
+		autoQuestion += "\n\n연결된 이슈:\n" + strings.Join(issueLines, "\n")
+	}
+
+	s.bgWG.Add(1)
+	go func(cid, sid, sess, q string, cz zone.Zone) {
+		defer s.bgWG.Done()
+		defer s.releaseCaseExecutionSlot(cid)
+		if s.bgCtx.Err() != nil {
+			return
+		}
+		_, _ = s.svc.InvestigateCase(s.bgCtx, app.InvestigateRequest{
+			CaseID:    cid,
+			SeatID:    sid,
+			SessionID: sess,
+			Question:  q,
+		})
+		s.broadcastSSE(zone.Secure)
+		if cz == zone.Open {
+			s.broadcastSSE(zone.Open)
+		}
+	}(c.ID, seatID, sessID, autoQuestion, c.Zone)
+	return seatID, true
 }
 
 func (s *Server) acquireCaseExecutionSlot(caseID string) bool {
@@ -1961,6 +2056,7 @@ func (s *Server) handleInvestigateCase(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		SeatID      string   `json:"seat_id"`
+		SessionID   string   `json:"session_id,omitempty"`
 		Question    string   `json:"question"`
 		HubInputs   []string `json:"hub_inputs,omitempty"`
 		BaseRef     string   `json:"base_ref,omitempty"`
@@ -1987,6 +2083,7 @@ func (s *Server) handleInvestigateCase(w http.ResponseWriter, r *http.Request) {
 	res, err := s.svc.InvestigateCase(r.Context(), app.InvestigateRequest{
 		CaseID:      caseID,
 		SeatID:      strings.TrimSpace(req.SeatID),
+		SessionID:   strings.TrimSpace(req.SessionID),
 		Question:    strings.TrimSpace(req.Question),
 		HubInputs:   req.HubInputs,
 		BaseRef:     strings.TrimSpace(req.BaseRef),
@@ -2085,6 +2182,7 @@ func (s *Server) handleRunCase(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		TargetBranch         string `json:"target_branch,omitempty"`
+		SessionID            string `json:"session_id,omitempty"`
 		DefaultVerifier      string `json:"default_verifier,omitempty"`
 		MaxParallelCells     int    `json:"max_parallel_cells,omitempty"`
 		AllowSameModelVerify bool   `json:"allow_same_model_verify,omitempty"`
@@ -2120,6 +2218,7 @@ func (s *Server) handleRunCase(w http.ResponseWriter, r *http.Request) {
 	}
 	sum, err := s.svc.ExecutePact(r.Context(), p, expectedSHA, app.ExecuteOptions{
 		TargetBranch:         branch,
+		DefaultSessionID:     strings.TrimSpace(req.SessionID),
 		DefaultVerifier:      defVer,
 		AutoRotateVerifier:   autoRotate,
 		AllowSameModelVerify: req.AllowSameModelVerify,
@@ -2235,13 +2334,14 @@ func (s *Server) handleRequestDeclassify(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleTriageIssues(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Mode       string    `json:"mode"` // "bundle_new_case" | "assign_existing_case"
-		IssueIDs   []string  `json:"issue_ids"`
-		CaseID     string    `json:"case_id"`
-		Goal       string    `json:"goal,omitempty"`
-		Zone       zone.Zone `json:"zone,omitempty"`
-		MaxMinutes int       `json:"max_minutes,omitempty"`
-		MaxCostUSD float64   `json:"max_cost_usd,omitempty"`
+		Mode            string    `json:"mode"` // "bundle_new_case" | "assign_existing_case"
+		IssueIDs        []string  `json:"issue_ids"`
+		CaseID          string    `json:"case_id"`
+		Goal            string    `json:"goal,omitempty"`
+		Zone            zone.Zone `json:"zone,omitempty"`
+		MaxMinutes      int       `json:"max_minutes,omitempty"`
+		MaxCostUSD      float64   `json:"max_cost_usd,omitempty"`
+		AutoInvestigate bool      `json:"auto_investigate,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -2263,6 +2363,9 @@ func (s *Server) handleTriageIssues(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSONError(w, status, err.Error())
 			return
+		}
+		if req.AutoInvestigate {
+			s.startAutoInvestigationIfIdle(c.ID)
 		}
 		s.broadcastSSE(zone.Secure)
 		s.broadcastSSE(zone.Open)

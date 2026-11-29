@@ -74,7 +74,8 @@ async function run() {
     const favResp = await manager.request.get(url + '/favicon.svg');
     assert.equal(favResp.status(), 200, 'favicon.svg must be served');
     assert((favResp.headers()['content-type'] || '').includes('svg'), 'favicon must serve image/svg+xml');
-    await manager.locator('.inquiry-input input').fill('원가율이나 내부 경로가 남았나요?');
+    assert.equal(await manager.locator('.inquiry-input').first().getAttribute('type'), 'textarea', 'inquiry input must be multi-line textarea');
+    await manager.locator('.inquiry-input textarea').fill('원가율이나 내부 경로가 남았나요?\n추가 검토 조건도 함께 알려주세요.');
     await manager.locator('.inquiry-send').click();
     await manager.locator('details.inquiry-collapse summary').click();
     await manager.getByText('코디네이터 요약 - 에이전트 런타임 미호출',{exact:true}).waitFor();
@@ -268,7 +269,7 @@ async function run() {
     await manager.locator('#railNav .dest[href="/inbox"]').click();
     await manager.getByText('케이스 제안: 웹훅 재시도 대기열 정체 조사 (ISS-PROP-1)', {exact: false}).first().waitFor();
     await manager.getByText('(권장) 제안된 케이스 생성 확인', {exact: true}).first().click();
-    await manager.getByText('제안된 케이스(CASE-ORDERS-SERVI-77)를 확인했습니다.', {exact: false}).first().waitFor();
+    await manager.getByText('제안된 케이스(CASE-ORDERS-SERVI-77)를 확인하고 담당 에이전트(orders-api)에게 배속했습니다.', {exact: false}).first().waitFor();
 
     // Verify FlowGraph resize listeners are cleaned up on screen navigation without resizing!
     const resizeAdds = await manager.evaluate(async () => {

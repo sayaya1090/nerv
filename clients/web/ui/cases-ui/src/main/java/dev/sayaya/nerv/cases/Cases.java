@@ -381,6 +381,7 @@ public class Cases implements EntryPoint {
             body.put("goal", new JSONString(goal));
             String zVal = fieldValue(bZone).trim();
             body.put("zone", new JSONString(zVal.isEmpty() ? "secure" : zVal));
+            body.put("auto_investigate", JSONBoolean.getInstance(true));
             selectedIssueIds.clear();
             triageOpen = true;
             Host.triageIssues(body.toString());
@@ -475,9 +476,16 @@ public class Cases implements EntryPoint {
             List<JSONValue> activeRuns = values(row, "active_runs");
             List<JSONValue> steerNotes = values(row, "steering_notes");
             List<JSONValue> recentOutputs = values(row, "recent_outputs");
-            if (!activeRuns.isEmpty() || !steerNotes.isEmpty()) {
+            String cardAssignedSeat = str(row, "assigned_seat");
+            String cardAssignedSess = str(row, "assigned_session");
+            if (!activeRuns.isEmpty() || !steerNotes.isEmpty() || !cardAssignedSeat.isEmpty()) {
                 HTMLElement pills = add(c, "div", "");
                 pills.className = "case-steer-pills";
+                if (!cardAssignedSeat.isEmpty()) {
+                    String badgeTxt = Labels.t("cases.s189", "배속 담당 에이전트") + ": " + cardAssignedSeat
+                            + (cardAssignedSess.isEmpty() ? "" : " (" + cardAssignedSess + ")");
+                    add(pills, "small", badgeTxt).setAttribute("data-tone", "neutral");
+                }
                 if (!activeRuns.isEmpty()) {
                     add(pills, "small", Labels.t("cases.s151", "실시간 실행 중")).setAttribute("data-tone", "active");
                 }
@@ -541,6 +549,12 @@ public class Cases implements EntryPoint {
         HTMLElement secOverview = add(c, "div", "");
         secOverview.className = "case-detail-section";
         secOverview.setAttribute("data-case-section", "overview");
+        String detailAssignedSeat = str(row, "assigned_seat");
+        String detailAssignedSess = str(row, "assigned_session");
+        if (!detailAssignedSeat.isEmpty()) {
+            String assignVal = detailAssignedSeat + (detailAssignedSess.isEmpty() ? "" : " (" + Labels.t("cases.s188", "세션: ") + detailAssignedSess + ")");
+            fieldWithIcon(secOverview, Labels.t("cases.s189", "배속 담당 에이전트"), assignVal, Icons.USERS);
+        }
         populateCaseMetrics(secOverview, row, true);
         fieldWithIcon(secOverview, Labels.t("cases.s014", "증거 확보"), bool(row, "evidence_secured") ? Labels.t("cases.s015", "확보") : Labels.t("cases.s016", "대기"), Icons.FILE_LINES);
         String pactId = str(row, "pact_id");
@@ -751,6 +765,9 @@ public class Cases implements EntryPoint {
             }
         }
         if (preferredSeat.isEmpty()) {
+            preferredSeat = str(row, "assigned_seat");
+        }
+        if (preferredSeat.isEmpty()) {
             for (JSONValue dn : values(row, "dag_nodes")) {
                 JSONObject n = dn.isObject();
                 if (n != null && "task".equals(str(n, "kind")) && !str(n, "sub").isEmpty()) {
@@ -798,13 +815,24 @@ public class Cases implements EntryPoint {
         }
         grid.appendChild(seatSelect);
 
-        String defaultSess = "case-" + caseId;
-        HTMLElement sessInput = textField(grid, Labels.t("cases.s138", "스티어링 세션 ID"), defaultSess, Icons.CODE_BRANCH);
-        sessInput.id = "steer-session-input";
-        setFieldValue(sessInput, defaultSess);
+        String defaultSess = str(row, "assigned_session").isEmpty() ? ("case-" + caseId) : str(row, "assigned_session");
+        String initSteerSeat = fieldValue(seatSelect).trim();
+        SessionPicker steerSessPicker = buildSessionPicker(
+                grid,
+                "steer-session-select",
+                "steer-session-input",
+                Labels.t("cases.s138", "지시 세션 ID"),
+                collectSessionsForCaseAndSeat(row, payload, initSteerSeat, defaultSess),
+                defaultSess,
+                null
+        );
+        seatSelect.addEventListener("change", evt -> {
+            String curSeat = fieldValue(seatSelect).trim();
+            steerSessPicker.refreshOptions(collectSessionsForCaseAndSeat(row, payload, curSeat, defaultSess), steerSessPicker.currentSession());
+        });
 
-        HTMLElement dirInput = textField(grid, Labels.t("cases.s139", "방향 교정 지시 내용"),
-                Labels.t("cases.s140", "예: 스키마 변경은 멈추고 기존 캐시 키 prefix 조정으로 우회해"), Icons.COMMENT_QUESTION);
+        HTMLElement dirInput = textareaField(grid, Labels.t("cases.s139", "추가 지시 내용"),
+                Labels.t("cases.s140", "예: 스키마 변경은 멈추고 기존 캐시 키 prefix 조정으로 우회해"), 4);
         dirInput.id = "steer-directive-input";
         dirInput.classList.add("form-span-full");
 
@@ -838,7 +866,7 @@ public class Cases implements EntryPoint {
             req.put("action", new JSONString(actionKind));
             String sid = fieldValue(seatSelect).trim();
             if (!sid.isEmpty()) req.put("seat_id", new JSONString(sid));
-            String sess = fieldValue(sessInput).trim();
+            String sess = steerSessPicker.currentSession();
             if (!sess.isEmpty()) req.put("session_id", new JSONString(sess));
             if (!msg.isEmpty()) req.put("directive", new JSONString(msg));
             req.put("pin_to_dossier", JSONBoolean.getInstance(pinCb.checked && !sid.isEmpty() && !msg.isEmpty()));
@@ -849,7 +877,7 @@ public class Cases implements EntryPoint {
 
         dirInput.addEventListener("keydown", evt -> {
             KeyboardEvent ke = Js.uncheckedCast(evt);
-            if ("Enter".equals(ke.key)) {
+            if ("Enter".equals(ke.key) && (ke.ctrlKey || ke.metaKey)) {
                 evt.preventDefault();
                 submitSteer.accept("nudge");
             }
@@ -873,6 +901,7 @@ public class Cases implements EntryPoint {
                 if (note == null) continue;
                 String act = str(note, "action");
                 String seat = str(note, "seat_id");
+                String noteSess = str(note, "session_id");
                 String dir = str(note, "directive");
                 String ack = str(note, "agent_ack");
                 boolean pinned = bool(note, "pinned_to_dossier");
@@ -886,6 +915,10 @@ public class Cases implements EntryPoint {
                 String targetPrefix = seat.isEmpty() ? "" : ("[" + seat + "] ");
                 add(meta, "div", targetPrefix + (dir.isEmpty() ? Labels.t("cases.s153", "실행 중단") : dir)).className = "inquiry-q";
 
+                if (!noteSess.isEmpty()) {
+                    add(meta, "small", Labels.t("cases.s188", "세션: ") + noteSess).setAttribute("data-tone", "neutral");
+                }
+
                 String actLabel = "interrupt_and_steer".equals(act) ? Labels.t("cases.s152", "실행 중단 후 새 지시 적용")
                         : ("interrupt".equals(act) ? Labels.t("cases.s153", "실행 중단") : Labels.t("cases.s154", "추가 지시"));
                 String actTone = "nudge".equals(act) ? "active" : "warn";
@@ -894,7 +927,9 @@ public class Cases implements EntryPoint {
                     add(meta, "small", Labels.t("cases.s155", "에이전트 지식 고정됨")).setAttribute("data-tone", "done");
                 }
                 if (!ack.isEmpty()) {
-                    add(turn, "div", ack).className = "inquiry-a";
+                    HTMLElement ackEl = add(turn, "div", "");
+                    ackEl.className = "inquiry-a";
+                    renderMarkdown(ackEl, ack);
                 }
             }
         }
@@ -1020,6 +1055,9 @@ public class Cases implements EntryPoint {
             String who = str(ar, "seat_id") + " / " + str(ar, "delegate");
             if (!str(ar, "task_id").isEmpty()) who += " [" + str(ar, "task_id") + "]";
             add(meta, "strong", who);
+            if (!str(ar, "session_id").isEmpty()) {
+                add(meta, "small", Labels.t("cases.s188", "세션: ") + str(ar, "session_id")).setAttribute("data-tone", "neutral");
+            }
             add(meta, "small", Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
 
             renderRequestBlock(item, reqSum, reqFull);
@@ -1060,6 +1098,9 @@ public class Cases implements EntryPoint {
             String who = str(ro, "seat_id") + " / " + str(ro, "delegate");
             if (!str(ro, "task_id").isEmpty()) who += " [" + str(ro, "task_id") + "]";
             add(meta, "strong", who);
+            if (!str(ro, "session_id").isEmpty()) {
+                add(meta, "small", Labels.t("cases.s188", "세션: ") + str(ro, "session_id")).setAttribute("data-tone", "neutral");
+            }
 
             String badgeText = "interrupted".equals(status) ? Labels.t("cases.s161", "실행 중단됨")
                     : ("failed".equals(status) ? Labels.t("cases.s162", "실행 실패") : Labels.t("cases.s160", "실행 완료"));
@@ -1076,7 +1117,7 @@ public class Cases implements EntryPoint {
                     HTMLDetailsElement exp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
                     exp.className = "agent-output-expand";
                     add(exp, "summary", Labels.t("cases.s163", "최근 출력 전문 펼치기"));
-                    add(exp, "pre", excerpt).className = "agent-output-full";
+                    renderMarkdown(exp, excerpt);
                     item.appendChild(exp);
                 }
             }
@@ -1223,9 +1264,21 @@ public class Cases implements EntryPoint {
             if (!caseZone.equals(sz)) continue;
             compatibleSeats.add(so);
         }
-        String defaultSeat = compatibleSeats.isEmpty() ? "orders-api" : str(compatibleSeats.get(0), "seat_id");
-        String defaultDel = compatibleSeats.isEmpty() ? "codex" : str(compatibleSeats.get(0), "delegate");
-        if (defaultDel.isEmpty()) defaultDel = "codex";
+        String assignedSeat = str(row, "assigned_seat");
+        String assignedSess = str(row, "assigned_session");
+        String pickedDefaultSeat = compatibleSeats.isEmpty() ? (assignedSeat.isEmpty() ? "orders-api" : assignedSeat) : str(compatibleSeats.get(0), "seat_id");
+        String rawDefaultDel = compatibleSeats.isEmpty() ? "codex" : str(compatibleSeats.get(0), "delegate");
+        if (!assignedSeat.isEmpty()) {
+            for (JSONObject st : compatibleSeats) {
+                if (assignedSeat.equals(str(st, "seat_id"))) {
+                    pickedDefaultSeat = assignedSeat;
+                    rawDefaultDel = str(st, "delegate");
+                    break;
+                }
+            }
+        }
+        final String defaultSeat = pickedDefaultSeat;
+        final String defaultDel = rawDefaultDel.isEmpty() ? "codex" : rawDefaultDel;
 
         HTMLDetailsElement box = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         box.className = "inquiry-box case-ops-panel";
@@ -1256,7 +1309,7 @@ public class Cases implements EntryPoint {
             for (int i = 0; i < compatibleSeats.size(); i++) {
                 JSONObject st = compatibleSeats.get(i);
                 String sid = str(st, "seat_id");
-                appendSelectOption(seatField, sid, sid + " (" + str(st, "delegate") + ")", i == 0);
+                appendSelectOption(seatField, sid, sid + " (" + str(st, "delegate") + ")", sid.equals(defaultSeat));
             }
             invGrid.appendChild(seatField);
         } else {
@@ -1265,11 +1318,50 @@ public class Cases implements EntryPoint {
             setFieldValue(seatField, defaultSeat);
         }
 
+        String defaultCaseSess = assignedSess.isEmpty() ? "default" : assignedSess;
+        final String[] lastStarterPactRef = new String[]{""};
+        final HTMLElement[] pactAreaHolder = new HTMLElement[]{null};
+        java.util.function.BiConsumer<String, String> maybeSyncStarterPact = (seatIdForPact, sessForPact) -> {
+            HTMLElement pa = pactAreaHolder[0];
+            if (pa == null) return;
+            String curVal = fieldValue(pa);
+            if (curVal.equals(lastStarterPactRef[0])) {
+                String delForPact = defaultDel;
+                for (JSONObject st : compatibleSeats) {
+                    if (seatIdForPact.equals(str(st, "seat_id")) && !str(st, "delegate").isEmpty()) {
+                        delForPact = str(st, "delegate");
+                        break;
+                    }
+                }
+                String suggestedPactId0 = pactId.isEmpty() ? ("pact_" + caseId.toLowerCase().replace('-', '_')) : pactId;
+                String nextStarter = buildStarterPactJson(caseId, caseZone, suggestedPactId0, seatIdForPact, delForPact, sessForPact);
+                lastStarterPactRef[0] = nextStarter;
+                setFieldValue(pa, nextStarter);
+            }
+        };
+
+        SessionPicker invSessPicker = buildSessionPicker(
+                invGrid,
+                "inv-session-select",
+                "inv-session-input",
+                Labels.t("cases.s184", "담당 세션 선택"),
+                collectSessionsForCaseAndSeat(row, payload, defaultSeat, defaultCaseSess),
+                defaultCaseSess,
+                newSess -> maybeSyncStarterPact.accept(fieldValue(seatField).trim().isEmpty() ? defaultSeat : fieldValue(seatField).trim(), newSess)
+        );
+        seatField.addEventListener("change", evt -> {
+            String curSeat = fieldValue(seatField).trim();
+            if (!curSeat.isEmpty()) {
+                invSessPicker.refreshOptions(collectSessionsForCaseAndSeat(row, payload, curSeat, defaultCaseSess), invSessPicker.currentSession());
+                maybeSyncStarterPact.accept(curSeat, invSessPicker.currentSession());
+            }
+        });
+
         HTMLElement evRefInput = textField(invGrid, Labels.t("cases.s092", "판단 근거 참조 ID (선택)"), "repro-trace", Icons.FILE_LINES);
         evRefInput.id = "inv-evidence";
 
-        HTMLElement qInput = textField(invGrid, Labels.t("cases.s090", "조사 가설 및 질문"),
-                Labels.t("cases.s091", "예: 주문 목록 API에서 N+1 쿼리가 발생하는 호출 지점과 재현 조건을 확인해 줘"), Icons.MAGNIFYING_GLASS);
+        HTMLElement qInput = textareaField(invGrid, Labels.t("cases.s090", "조사 가설 및 질문"),
+                Labels.t("cases.s091", "예: 주문 목록 API에서 N+1 쿼리가 발생하는 호출 지점과 재현 조건을 확인해 줘"), 4);
         qInput.id = "inv-question";
         qInput.classList.add("form-span-full");
 
@@ -1280,20 +1372,19 @@ public class Cases implements EntryPoint {
             String f = lastFindingsByCase.get(caseId);
             if (f != null && !f.isEmpty()) {
                 fieldWithIcon(findingsBox, Labels.t("cases.s095", "최근 원인 조사 결과"), caseId, Icons.LIGHTBULB);
-                add(findingsBox, "pre", f);
+                renderMarkdown(findingsBox, f);
             }
         };
         renderFindings.run();
 
-        HTMLElement invActions = add(box, "div", "");
-        invActions.className = "form-actions";
-        actionWithIcon(invActions, Labels.t("cases.s093", "원인 조사 실행"), () -> {
+        Runnable runInvestigation = () -> {
             String sid = fieldValue(seatField).trim();
+            String sess = invSessPicker.currentSession();
             String q = fieldValue(qInput).trim();
             if (sid.isEmpty()) { seatField.focus(); return; }
             if (q.isEmpty()) { qInput.focus(); return; }
             opsOpen = true;
-            Host.investigateCase(caseId, sid, q, fieldValue(evRefInput), jsonStr -> {
+            Host.investigateCase(caseId, sid, sess, q, fieldValue(evRefInput), jsonStr -> {
                 JSONObject res = parse(jsonStr);
                 String txt = str(res, "findings");
                 if (!txt.isEmpty()) {
@@ -1301,7 +1392,18 @@ public class Cases implements EntryPoint {
                     renderFindings.run();
                 }
             });
-        }, false, Icons.MAGNIFYING_GLASS, false).id = "run-investigate-btn";
+        };
+        qInput.addEventListener("keydown", evt -> {
+            KeyboardEvent ke = Js.uncheckedCast(evt);
+            if ("Enter".equals(ke.key) && (ke.ctrlKey || ke.metaKey)) {
+                evt.preventDefault();
+                runInvestigation.run();
+            }
+        });
+
+        HTMLElement invActions = add(box, "div", "");
+        invActions.className = "form-actions";
+        actionWithIcon(invActions, Labels.t("cases.s093", "원인 조사 실행"), runInvestigation, false, Icons.MAGNIFYING_GLASS, false).id = "run-investigate-btn";
 
         divider(box);
 
@@ -1318,7 +1420,10 @@ public class Cases implements EntryPoint {
         pactArea.setAttribute("rows", "6");
         pactArea.setAttribute("label", Labels.t("cases.s097", "실행 계획 (Pact JSON)"));
         pactArea.setAttribute("aria-label", Labels.t("cases.s097", "실행 계획 (Pact JSON)"));
-        setFieldValue(pactArea, buildStarterPactJson(caseId, caseZone, suggestedPactId, defaultSeat, defaultDel));
+        String starterJson = buildStarterPactJson(caseId, caseZone, suggestedPactId, defaultSeat, defaultDel, invSessPicker.currentSession());
+        lastStarterPactRef[0] = starterJson;
+        pactAreaHolder[0] = pactArea;
+        setFieldValue(pactArea, starterJson);
         pactGrid.appendChild(pactArea);
 
         HTMLElement pactDecInput = textField(pactGrid, Labels.t("cases.s098", "승인 결정 ID (선택)"), "dec_ratify_" + suggestedPactId, Icons.SHIELD_CHECK);
@@ -1348,6 +1453,15 @@ public class Cases implements EntryPoint {
         HTMLElement branchInput = textField(runGrid, Labels.t("cases.s107", "통합 대상 브랜치"), "main", Icons.CODE_BRANCH);
         branchInput.id = "run-target-branch";
         setFieldValue(branchInput, "main");
+        SessionPicker runSessPicker = buildSessionPicker(
+                runGrid,
+                "run-session-select",
+                "run-session-input",
+                Labels.t("cases.s187", "작업 담당 세션"),
+                collectSessionsForCaseAndSeat(row, payload, defaultSeat, defaultCaseSess),
+                defaultCaseSess,
+                null
+        );
 
         HTMLElement runActions = add(box, "div", "");
         runActions.className = "form-actions";
@@ -1363,7 +1477,7 @@ public class Cases implements EntryPoint {
         if (pactRatified) {
             HTMLElement runBtn = actionWithIcon(runActions, Labels.t("cases.s108", "격리 작업공간 실행 및 검증"), () -> {
                 opsOpen = true;
-                Host.runCase(caseId, fieldValue(branchInput), jsonStr -> {});
+                Host.runCase(caseId, fieldValue(branchInput), runSessPicker.currentSession(), jsonStr -> {});
             }, true, Icons.ROCKET_SOLID, false);
             runBtn.id = "run-case-btn";
             if (!execEnabled) {
@@ -1376,7 +1490,11 @@ public class Cases implements EntryPoint {
         cardEl.appendChild(box);
     }
 
-    private static String buildStarterPactJson(String caseId, String caseZone, String pactId, String seatId, String delegate) {
+    private static String buildStarterPactJson(String caseId, String caseZone, String pactId, String seatId, String delegate, String sessionId) {
+        String cleanSess = sessionId == null ? "" : sessionId.trim();
+        String sessLine = (!cleanSess.isEmpty() && !"default".equals(cleanSess))
+                ? "      \"session_id\": \"" + escapeJsonStr(cleanSess) + "\",\n"
+                : "";
         return "{\n"
                 + "  \"schema_version\": 1,\n"
                 + "  \"pact_id\": \"" + escapeJsonStr(pactId) + "\",\n"
@@ -1395,6 +1513,7 @@ public class Cases implements EntryPoint {
                 + "      \"task_id\": \"t1_impl\",\n"
                 + "      \"task_class\": \"patch_small\",\n"
                 + "      \"seat\": \"" + escapeJsonStr(seatId) + "\",\n"
+                + sessLine
                 + "      \"zone\": \"" + escapeJsonStr(caseZone) + "\",\n"
                 + "      \"mode\": \"cell_execute\",\n"
                 + "      \"delegate\": \"" + escapeJsonStr(delegate) + "\",\n"
@@ -1428,6 +1547,150 @@ public class Cases implements EntryPoint {
         if (icon != null) Icons.slot(tf, "leading-icon", icon);
         parent.appendChild(tf);
         return tf;
+    }
+
+    private static HTMLElement textareaField(HTMLElement parent, String label, String placeholder, int rows) {
+        HTMLElement tf = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        tf.className = "agent-prompt-textarea";
+        tf.setAttribute("type", "textarea");
+        tf.setAttribute("rows", String.valueOf(Math.max(3, rows)));
+        tf.setAttribute("label", label);
+        tf.setAttribute("aria-label", label);
+        tf.setAttribute("placeholder", placeholder);
+        parent.appendChild(tf);
+        return tf;
+    }
+
+    private static final class SessionPicker {
+        final HTMLElement selectEl;
+        final HTMLElement newInputEl;
+        boolean creatingNew = false;
+
+        SessionPicker(HTMLElement selectEl, HTMLElement newInputEl) {
+            this.selectEl = selectEl;
+            this.newInputEl = newInputEl;
+        }
+
+        String currentSession() {
+            String sel = fieldValue(selectEl).trim();
+            if (creatingNew || "__new__".equals(sel)) {
+                String typed = fieldValue(newInputEl).trim();
+                return typed.isEmpty() ? "default" : typed;
+            }
+            if (!sel.isEmpty()) return sel;
+            String fallback = fieldValue(newInputEl).trim();
+            return fallback.isEmpty() ? "default" : fallback;
+        }
+
+        void refreshOptions(List<String> sessions, String preferred) {
+            Set<String> uniq = new LinkedHashSet<>();
+            uniq.add("default");
+            for (String s : sessions) {
+                if (s != null && !s.trim().isEmpty()) uniq.add(s.trim());
+            }
+            String active = (preferred == null || preferred.trim().isEmpty()) ? "default" : preferred.trim();
+            if (!creatingNew && !uniq.contains(active)) {
+                uniq.add(active);
+            }
+            while (selectEl.firstChild != null) selectEl.removeChild(selectEl.firstChild);
+            Icons.slot(selectEl, "leading-icon", Icons.CODE_BRANCH);
+            for (String s : uniq) {
+                boolean selected = !creatingNew && s.equals(active);
+                appendSelectOption(selectEl, s, Labels.t("cases.s188", "세션: ") + s, selected);
+            }
+            appendSelectOption(selectEl, "__new__", Labels.t("cases.s185", "+ 새 세션 열기"), creatingNew);
+            setFieldValue(selectEl, creatingNew ? "__new__" : active);
+            if (creatingNew) newInputEl.removeAttribute("hidden");
+            else newInputEl.setAttribute("hidden", "");
+            setFieldValue(newInputEl, active);
+        }
+    }
+
+    private SessionPicker buildSessionPicker(
+            HTMLElement grid,
+            String selectId,
+            String newInputId,
+            String label,
+            List<String> existingSessions,
+            String initialSession,
+            java.util.function.Consumer<String> onSessionChange
+    ) {
+        HTMLElement sel = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        sel.id = selectId;
+        sel.setAttribute("label", label);
+        Icons.slot(sel, "leading-icon", Icons.CODE_BRANCH);
+        grid.appendChild(sel);
+
+        HTMLElement newInput = textField(grid, Labels.t("cases.s186", "새 세션 ID"), "s-2", Icons.CODE_BRANCH);
+        newInput.id = newInputId;
+        newInput.setAttribute("hidden", "");
+
+        SessionPicker picker = new SessionPicker(sel, newInput);
+        picker.refreshOptions(existingSessions, initialSession);
+
+        sel.addEventListener("change", evt -> {
+            String picked = fieldValue(sel).trim();
+            if ("__new__".equals(picked)) {
+                Set<String> cur = new LinkedHashSet<>(existingSessions);
+                cur.add("default");
+                int idx = Math.max(2, cur.size() + 1);
+                while (cur.contains("s-" + idx)) idx++;
+                String suggested = "s-" + idx;
+                picker.creatingNew = true;
+                newInput.removeAttribute("hidden");
+                setFieldValue(newInput, suggested);
+                newInput.focus();
+                if (onSessionChange != null) onSessionChange.accept(suggested);
+            } else if (!picked.isEmpty()) {
+                picker.creatingNew = false;
+                newInput.setAttribute("hidden", "");
+                setFieldValue(newInput, picked);
+                if (onSessionChange != null) onSessionChange.accept(picked);
+            }
+        });
+        newInput.addEventListener("input", evt -> {
+            if (onSessionChange != null) onSessionChange.accept(picker.currentSession());
+        });
+        return picker;
+    }
+
+    private List<String> collectSessionsForCaseAndSeat(JSONObject row, JSONObject payload, String seatId, String extraDefault) {
+        Set<String> out = new LinkedHashSet<>();
+        out.add("default");
+        if (extraDefault != null && !extraDefault.trim().isEmpty()) {
+            out.add(extraDefault.trim());
+        }
+        JSONObject seatSessions = obj(payload, "seat_sessions");
+        if (seatSessions != null) {
+            if (seatId != null && !seatId.trim().isEmpty()) {
+                for (JSONValue v : values(seatSessions, seatId.trim())) {
+                    if (v.isString() != null && !v.isString().stringValue().trim().isEmpty()) {
+                        out.add(v.isString().stringValue().trim());
+                    }
+                }
+            } else {
+                for (String k : seatSessions.keySet()) {
+                    for (JSONValue v : values(seatSessions, k)) {
+                        if (v.isString() != null && !v.isString().stringValue().trim().isEmpty()) {
+                            out.add(v.isString().stringValue().trim());
+                        }
+                    }
+                }
+            }
+        }
+        for (JSONValue v : values(row, "active_runs")) {
+            JSONObject o = v.isObject();
+            if (o != null && !str(o, "session_id").isEmpty()) out.add(str(o, "session_id"));
+        }
+        for (JSONValue v : values(row, "recent_outputs")) {
+            JSONObject o = v.isObject();
+            if (o != null && !str(o, "session_id").isEmpty()) out.add(str(o, "session_id"));
+        }
+        for (JSONValue v : values(row, "steering_notes")) {
+            JSONObject o = v.isObject();
+            if (o != null && !str(o, "session_id").isEmpty()) out.add(str(o, "session_id"));
+        }
+        return new ArrayList<>(out);
     }
 
     private static void appendSelectOption(HTMLElement select, String val, String headline, boolean selected) {

@@ -556,6 +556,119 @@ func normalizeSeatSessionID(raw string) (string, error) {
 	return clean, nil
 }
 
+func normalizeOptionalSessionID(raw string) (string, error) {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return "", nil
+	}
+	if !validSessionIDPattern.MatchString(clean) {
+		return "", fmt.Errorf("invalid session_id %q (allowed: A-Z, a-z, 0-9, '.', '_', '-', max 64 chars)", raw)
+	}
+	return clean, nil
+}
+
+// BuildSeatSessionContext formats recent conversation turns for `(seatZone, seatID, sessionID)` so Uphill investigations
+// and Downhill Pact tasks assigned to a specific session inherit that session's prior Q&A context within the same Zone.
+func (s *Service) BuildSeatSessionContext(seatZone zone.Zone, seatID, sessionID string) string {
+	cleanSeat := strings.TrimSpace(seatID)
+	cleanSess := strings.TrimSpace(sessionID)
+	if !seatZone.Valid() || cleanSeat == "" || cleanSess == "" {
+		return ""
+	}
+	priorTurns := s.readSeatInquiriesForSeat(seatZone, cleanSeat)
+	var sessionTurns []SeatInquiry
+	for _, turn := range priorTurns {
+		if turn.SessionID == cleanSess {
+			sessionTurns = append(sessionTurns, turn)
+		}
+	}
+	if len(sessionTurns) == 0 {
+		return ""
+	}
+	if len(sessionTurns) > 6 {
+		sessionTurns = sessionTurns[len(sessionTurns)-6:]
+	}
+	var lines []string
+	for _, pt := range sessionTurns {
+		lines = append(lines, "Q: "+strings.TrimSpace(pt.Question))
+		lines = append(lines, "A: "+strings.TrimSpace(pt.Answer))
+	}
+	joined := trimUTF8Tail(strings.Join(lines, "\n"), 2048)
+	return fmt.Sprintf("[좌석 세션 대화 맥락 - 세션: %s]\n%s", cleanSess, joined)
+}
+
+// BuildSeatSessionsMap aggregates known session IDs per visible Seat in `readerZone` (`"default"` always first, followed
+// by sorted session IDs from direct inquiries and preloaded Case runs/steering/outputs) with ZERO extra Case ledger reads.
+func (s *Service) BuildSeatSessionsMap(
+	ctx context.Context,
+	readerZone zone.Zone,
+	seats map[string]archetype.Seat,
+	inquiries map[string][]SeatInquiry,
+	activeRuns []ActiveRunInfo,
+	steeringNotes []CaseSteeringEntry,
+	recentOutputs []CaseAgentOutputEntry,
+) map[string][]string {
+	out := make(map[string][]string)
+	if !readerZone.Valid() {
+		return out
+	}
+	if seats == nil {
+		seats, _ = s.ListSeats(ctx, readerZone)
+	}
+	if inquiries == nil {
+		inquiries, _ = s.ListSeatInquiries(ctx, readerZone)
+	}
+	seenBySeat := make(map[string]map[string]bool, len(seats))
+	addSess := func(seatID, sessID string) {
+		sid := strings.TrimSpace(seatID)
+		st, ok := seats[sid]
+		if !ok || (readerZone == zone.Open && st.Zone != zone.Open) {
+			return
+		}
+		if seenBySeat[sid] == nil {
+			seenBySeat[sid] = map[string]bool{"default": true}
+		}
+		clean := strings.TrimSpace(sessID)
+		if clean != "" && validSessionIDPattern.MatchString(clean) {
+			seenBySeat[sid][clean] = true
+		}
+	}
+	for sid, st := range seats {
+		if readerZone == zone.Open && st.Zone != zone.Open {
+			continue
+		}
+		seenBySeat[sid] = map[string]bool{"default": true}
+	}
+	for sid, list := range inquiries {
+		for _, inq := range list {
+			addSess(sid, inq.SessionID)
+		}
+	}
+	for _, ar := range activeRuns {
+		addSess(ar.SeatID, ar.SessionID)
+	}
+	for _, stNote := range steeringNotes {
+		addSess(stNote.SeatID, stNote.SessionID)
+	}
+	for _, ro := range recentOutputs {
+		addSess(ro.SeatID, ro.SessionID)
+	}
+	for sid, set := range seenBySeat {
+		var extras []string
+		for k := range set {
+			if k != "default" {
+				extras = append(extras, k)
+			}
+		}
+		slices.Sort(extras)
+		list := make([]string, 0, 1+len(extras))
+		list = append(list, "default")
+		list = append(list, extras...)
+		out[sid] = list
+	}
+	return out
+}
+
 // AskSeatDirectly sends a free-form operator question directly to any provisioned Agent Seat (`seatID`),
 // supporting independent multi-session threads (`sessionID`) on the same Seat without requiring an active Case
 // or Decision card. Transcripts are isolated by `(seat.Zone, seat.SeatID)`.

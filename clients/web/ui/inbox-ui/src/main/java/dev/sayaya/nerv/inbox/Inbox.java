@@ -403,8 +403,10 @@ public class Inbox implements EntryPoint {
                 String speaker = isAgentConsult
                         ? (seat + (del.isEmpty() ? "" : " / " + del) + Labels.t("inbox.s032", " (미검증 의견)"))
                         : Labels.t("inbox.s033", "코디네이터 (원장 사실 요약)");
-                HTMLElement aEl = add(turn, "div", speaker + ": " + str(inq, "answer"));
+                HTMLElement aEl = add(turn, "div", "");
                 aEl.className = "inquiry-a";
+                add(aEl, "div", speaker).className = "inquiry-speaker";
+                renderMarkdown(aEl, str(inq, "answer"));
 
                 if (isAgentConsult) {
                     HTMLElement warnEl = add(turn, "p", Labels.t("inbox.s034", "주의: 검증되지 않은 에이전트 자유 산문입니다. 승인 여부는 상단 해시와 러너 영수증만으로 결정하세요."));
@@ -430,11 +432,12 @@ public class Inbox implements EntryPoint {
         seatSelect.addEventListener("change", evt -> draftSeats.put(cardKey, fieldValue(seatSelect)));
 
         HTMLElement input = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
-        input.className = "inquiry-input";
+        input.className = "inquiry-input agent-prompt-textarea";
+        input.setAttribute("type", "textarea");
+        input.setAttribute("rows", "4");
         input.setAttribute("label", Labels.t("inbox.s038", "담당자에게 보낼 질문"));
         input.setAttribute("placeholder", Labels.t("inbox.s037", "담당자에게 근거, 영향, 롤백, 대안을 질문하세요…"));
         input.setAttribute("aria-label", Labels.t("inbox.s038", "담당자에게 보낼 질문"));
-        Icons.slot(input, "leading-icon", Icons.COMMENT_QUESTION);
         String savedDraft = draftQuestions.get(cardKey);
         if (savedDraft != null) {
             setFieldValue(input, savedDraft);
@@ -476,7 +479,7 @@ public class Inbox implements EntryPoint {
         };
         input.addEventListener("keydown", evt -> {
             KeyboardEvent ke = Js.uncheckedCast(evt);
-            if ("Enter".equals(ke.key)) {
+            if ("Enter".equals(ke.key) && (ke.ctrlKey || ke.metaKey)) {
                 evt.preventDefault();
                 send.run();
             }

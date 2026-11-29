@@ -2,7 +2,9 @@ package delegate_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -338,5 +340,187 @@ func TestOpenCodeInlineConfigAuthEnvAndProxySeparation(t *testing.T) {
 	)
 	if !strings.Contains(cfgLocal, `"nerv-local"`) {
 		t.Fatalf("expected unauthenticated local config to use nerv-local, got %s", cfgLocal)
+	}
+}
+
+func TestSecureProxyDestinationConfinementAndZeroHostOAuthStaging(t *testing.T) {
+	// P1-1 & P1-2 regression:
+	//   1) Reusable host OAuth files (~/.gemini/oauth_creds.json, ~/.codex/auth.json) MUST NEVER be copied
+	//      into sandboxHome by PrepareAgyRuntime, PrepareMagiRuntime, or PrepareCodexRuntime.
+	//   2) Coordinator-only injectCoordinatorHostOAuth injects only the access_token upstream without leaking
+	//      refresh_token or files into sandboxHome.
+	//   3) StartEndpointEgressProxy strictly blocks HTTP CONNECT and forward-proxy requests to unapproved
+	//      domains AND to unapproved loopback ports (preventing BFF/DB port pivoting)!
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	if err := os.MkdirAll(filepath.Join(fakeHome, ".gemini"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(fakeHome, ".gemini", "oauth_creds.json"),
+		[]byte(`{"access_token":"gem-coord-tok","refresh_token":"REFRESH_MUST_STAY_ON_HOST_1"}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(fakeHome, ".codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(fakeHome, ".codex", "auth.json"),
+		[]byte(`{"tokens":{"access_token":"cdx-coord-tok","refresh_token":"REFRESH_MUST_STAY_ON_HOST_2","account_id":"acc-77"}}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotAuth, gotAccount string
+	approvedUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotAccount = r.Header.Get("ChatGPT-Account-Id")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer approvedUpstream.Close()
+
+	forbiddenBFF := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("FORBIDDEN_HOST_BFF"))
+	}))
+	defer forbiddenBFF.Close()
+
+	ep := zone.EndpointProfile{
+		Name:              "openai-codex",
+		Zone:              zone.Secure,
+		BaseURL:           approvedUpstream.URL + "/backend-api/codex",
+		ApprovedForSecure: true,
+	}
+	pxy, err := delegate.StartEndpointEgressProxy(ep)
+	if err != nil {
+		t.Fatalf("StartEndpointEgressProxy: %v", err)
+	}
+	defer pxy.Close()
+
+	// Verify zero host OAuth staging across all native harnesses!
+	sbHomeCodex := t.TempDir()
+	_, cdxEnv, err := delegate.PrepareCodexRuntime(sbHomeCodex, t.TempDir(), zone.Secure, true, pxy.LocalTCPURL, pxy.ProxyToken, "", []string{"exec", "--json"}, nil)
+	if err != nil {
+		t.Fatalf("PrepareCodexRuntime: %v", err)
+	}
+	if _, stErr := os.Stat(filepath.Join(sbHomeCodex, ".codex", "auth.json")); !os.IsNotExist(stErr) {
+		t.Fatalf("P1-2 regression: PrepareCodexRuntime copied host auth.json into sandboxHome!")
+	}
+	for _, kv := range cdxEnv {
+		if strings.Contains(kv, "REFRESH_MUST_STAY_ON_HOST") || strings.Contains(kv, "cdx-coord-tok") {
+			t.Fatalf("P1-2 regression: PrepareCodexRuntime leaked host token into child env: %s", kv)
+		}
+	}
+
+	sbHomeAgy := t.TempDir()
+	_, _, agySubs := delegate.PrepareAgyRuntime(sbHomeAgy, zone.Secure, true, "ping", []string{"--mode", "agent"})
+	if len(agySubs) != 0 {
+		t.Fatalf("P1-2 regression: PrepareAgyRuntime granted extra host read subpaths: %v", agySubs)
+	}
+	if _, stErr := os.Stat(filepath.Join(sbHomeAgy, ".gemini", "oauth_creds.json")); !os.IsNotExist(stErr) {
+		t.Fatalf("P1-2 regression: PrepareAgyRuntime copied host oauth_creds.json into sandboxHome!")
+	}
+
+	sbHomeMagi := t.TempDir()
+	magiArgv, _, magiSubs := delegate.PrepareMagiRuntime(sbHomeMagi, zone.Secure, ep, pxy.LocalTCPURL, pxy.ProxyToken, []string{"-p", "hi"}, nil)
+	if len(magiSubs) != 0 || !slices.Contains(magiArgv, "-base-url") {
+		t.Fatalf("expected PrepareMagiRuntime to pass -base-url with zero host read subpaths, got argv=%v subs=%v", magiArgv, magiSubs)
+	}
+	if _, stErr := os.Stat(filepath.Join(sbHomeMagi, ".gemini", "oauth_creds.json")); !os.IsNotExist(stErr) {
+		t.Fatalf("P1-2 regression: PrepareMagiRuntime copied host oauth_creds.json into sandboxHome!")
+	}
+
+	// Approved upstream request succeeds and Coordinator injects access_token + account_id outside sandbox:
+	reqOK, _ := http.NewRequest(http.MethodGet, pxy.LocalTCPURL+"/responses", nil)
+	reqOK.Header.Set("Authorization", "Bearer "+pxy.ProxyToken)
+	respOK, err := http.DefaultClient.Do(reqOK)
+	if err != nil {
+		t.Fatalf("approved proxy request failed: %v", err)
+	}
+	_ = respOK.Body.Close()
+	if respOK.StatusCode != http.StatusOK || gotAuth != "Bearer cdx-coord-tok" || gotAccount != "acc-77" {
+		t.Fatalf("expected coordinator OAuth injection (200 OK), got status=%d auth=%q account=%q", respOK.StatusCode, gotAuth, gotAccount)
+	}
+
+	// Unapproved destination host AND unapproved loopback port MUST be blocked with 403 Forbidden even WITH valid ProxyToken!
+	rawPxyBase := strings.Split(pxy.LocalTCPURL, "/_nerv_pxy/")[0]
+	pxyParsed, _ := url.Parse(rawPxyBase)
+	basicCred := "Basic " + base64.StdEncoding.EncodeToString([]byte("nerv:"+pxy.ProxyToken))
+
+	// Case A: Forward GET to forbidden host loopback service (different port on 127.0.0.1!)
+	fwdBFFReq, _ := http.NewRequest(http.MethodGet, forbiddenBFF.URL+"/secret", nil)
+	fwdBFFReq.Header.Set("Proxy-Authorization", basicCred)
+	fwdClient := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pxyParsed)}}
+	fwdBFFResp, err := fwdClient.Do(fwdBFFReq)
+	if err != nil {
+		t.Fatalf("forward proxy request transport err: %v", err)
+	}
+	bodyBytes, _ := io.ReadAll(fwdBFFResp.Body)
+	_ = fwdBFFResp.Body.Close()
+	if fwdBFFResp.StatusCode != http.StatusForbidden || strings.Contains(string(bodyBytes), "FORBIDDEN_HOST_BFF") {
+		t.Fatalf("P1-1 regression: secure proxy allowed pivoting to another loopback port! status=%d body=%q", fwdBFFResp.StatusCode, string(bodyBytes))
+	}
+
+	// Case B: HTTP CONNECT to unapproved external domain (`evil.attacker.example:443`) MUST fail with 403!
+	rawConn, err := net.Dial("tcp", pxyParsed.Host)
+	if err != nil {
+		t.Fatalf("dial proxy: %v", err)
+	}
+	defer rawConn.Close()
+	connectReq := "CONNECT evil.attacker.example:443 HTTP/1.1\r\nHost: evil.attacker.example:443\r\nProxy-Authorization: " + basicCred + "\r\n\r\n"
+	if _, err := rawConn.Write([]byte(connectReq)); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 256)
+	n, _ := rawConn.Read(buf)
+	if !strings.Contains(string(buf[:n]), "403") {
+		t.Fatalf("P1-1 regression: expected HTTP 403 on CONNECT to unapproved domain, got %q", string(buf[:n]))
+	}
+}
+
+func TestOpenCodexAllowedDomainsOnlyOmitsProviderBaseURLOverride(t *testing.T) {
+	// P2-1 regression: open-zone Codex with allowed_domains only and empty base_url uses a forward proxy
+	// (HTTP_PROXY/HTTPS_PROXY). PrepareCodexRuntime via CLIDelegate MUST NOT write the local forward proxy
+	// address as `[model_providers.nerv].base_url` (which caused Codex to hit the proxy itself and get HTTP 400)!
+	binDir := t.TempDir()
+	fakeCodexBin := filepath.Join(binDir, "codex")
+	script := "#!/bin/sh\n" +
+		"cat >/dev/null\n" +
+		"if [ -f \"$HOME/.codex/config.toml\" ] && grep -q 'base_url' \"$HOME/.codex/config.toml\"; then\n" +
+		"  echo \"BAD_BASE_URL_IN_CONFIG:$(cat \"$HOME/.codex/config.toml\")\"\n" +
+		"  exit 1\n" +
+		"fi\n" +
+		"if [ -z \"$HTTPS_PROXY\" ]; then\n" +
+		"  echo \"MISSING_HTTPS_PROXY\"\n" +
+		"  exit 1\n" +
+		"fi\n" +
+		"echo '{\"passed\":true,\"summary\":\"OPEN_CODEX_FWD_PROXY_OK\",\"citations\":[\"https://api.openai.com/v1\"]}'\n"
+	if err := os.WriteFile(fakeCodexBin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	ep := zone.EndpointProfile{
+		Name:           "open-codex-allowlist",
+		Zone:           zone.Open,
+		BaseURL:        "",
+		AllowedDomains: []string{"api.openai.com"},
+	}
+	del := delegate.NewCLIDelegate(delegate.Config{
+		Harness:          "codex",
+		BinaryOverride:   fakeCodexBin,
+		Zone:             zone.Open,
+		Endpoint:         ep,
+		DisableOSSandbox: true,
+	})
+	out, err := del.Consult(context.Background(), port.ConsultRequest{
+		RunID:   "open-codex-p2",
+		Workdir: t.TempDir(),
+		Zone:    zone.Open,
+		Prompt:  "ping",
+	})
+	if err != nil || !strings.Contains(out.Text, "OPEN_CODEX_FWD_PROXY_OK") {
+		t.Fatalf("P2-1 regression: open codex with allowed_domains-only failed: out=%+v err=%v", out, err)
 	}
 }

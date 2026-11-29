@@ -64,15 +64,19 @@ validate_domain() {
 
 atomic_install_pair() {
   local src_cert="$1" src_key="$2" dest_dir="$3"
-  mkdir -p -m 0700 "$dest_dir"
+  if [[ ! -s "$src_cert" || ! -s "$src_key" ]]; then
+    echo "nerv-https-renew: staged certificate or key missing/empty (${src_cert}, ${src_key})" >&2
+    return 1
+  fi
+  mkdir -p -m 0700 "$dest_dir" || return 1
   local tmp_cert="${dest_dir}/.fullchain.pem.tmp.$$"
   local tmp_key="${dest_dir}/.privkey.pem.tmp.$$"
-  cp "$src_cert" "$tmp_cert"
-  cp "$src_key" "$tmp_key"
-  chmod 0644 "$tmp_cert"
-  chmod 0600 "$tmp_key"
-  mv -f "$tmp_key" "${dest_dir}/privkey.pem"
-  mv -f "$tmp_cert" "${dest_dir}/fullchain.pem"
+  cp "$src_cert" "$tmp_cert" || { rm -f "$tmp_cert" "$tmp_key"; return 1; }
+  cp "$src_key" "$tmp_key" || { rm -f "$tmp_cert" "$tmp_key"; return 1; }
+  chmod 0644 "$tmp_cert" || { rm -f "$tmp_cert" "$tmp_key"; return 1; }
+  chmod 0600 "$tmp_key" || { rm -f "$tmp_cert" "$tmp_key"; return 1; }
+  mv -f "$tmp_key" "${dest_dir}/privkey.pem" || { rm -f "$tmp_cert" "$tmp_key"; return 1; }
+  mv -f "$tmp_cert" "${dest_dir}/fullchain.pem" || { rm -f "$tmp_cert" "$tmp_key"; return 1; }
 }
 
 issue_or_renew_domain() {
@@ -84,15 +88,15 @@ issue_or_renew_domain() {
     return 1
   fi
 
-  local MODE="" TOOL="acme" EMAIL="" DNS_PROVIDER="" WEBROOT=""
+  local MODE="" TOOL="acme" EMAIL="" DNS_PROVIDER="" WEBROOT="" POST_RENEW_CMD=""
   if [[ -f "${TLS_ROOT}/dns-credentials.env" ]]; then
     set -a
     # shellcheck disable=SC1090
-    source "${TLS_ROOT}/dns-credentials.env"
+    source "${TLS_ROOT}/dns-credentials.env" || { set +a; return 1; }
     set +a
   fi
   # shellcheck disable=SC1090
-  source "$meta_file"
+  source "$meta_file" || return 1
 
   local cert_file="${dom_dir}/fullchain.pem"
   local key_file="${dom_dir}/privkey.pem"
@@ -106,7 +110,7 @@ issue_or_renew_domain() {
     fi
   fi
 
-  mkdir -p -m 0700 "$dom_dir"
+  mkdir -p -m 0700 "$dom_dir" || return 1
   local stage_cert="${dom_dir}/.stage-fullchain.pem"
   local stage_key="${dom_dir}/.stage-privkey.pem"
   rm -f "$stage_cert" "$stage_key"
@@ -117,8 +121,8 @@ issue_or_renew_domain() {
         echo "nerv-https-renew: 'tailscale' CLI not found" >&2
         return 1
       fi
-      tailscale cert --cert-file "$stage_cert" --key-file "$stage_key" "$domain"
-      atomic_install_pair "$stage_cert" "$stage_key" "$dom_dir"
+      tailscale cert --cert-file "$stage_cert" --key-file "$stage_key" "$domain" || { rm -f "$stage_cert" "$stage_key"; return 1; }
+      atomic_install_pair "$stage_cert" "$stage_key" "$dom_dir" || { rm -f "$stage_cert" "$stage_key"; return 1; }
       rm -f "$stage_cert" "$stage_key"
       ;;
 
@@ -129,7 +133,7 @@ issue_or_renew_domain() {
           return 1
         fi
         local cb_dir="${dom_dir}/certbot"
-        mkdir -p -m 0700 "${cb_dir}/config" "${cb_dir}/work" "${cb_dir}/logs"
+        mkdir -p -m 0700 "${cb_dir}/config" "${cb_dir}/work" "${cb_dir}/logs" || return 1
         local cb_args=(certonly --non-interactive --agree-tos --config-dir "${cb_dir}/config" --work-dir "${cb_dir}/work" --logs-dir "${cb_dir}/logs" -d "$domain")
         if [[ -n "$EMAIL" ]]; then
           cb_args+=(--email "$EMAIL")
@@ -145,8 +149,8 @@ issue_or_renew_domain() {
           echo "nerv-https-renew: DNS-01 mode requires --tool acme (acme.sh)" >&2
           return 1
         fi
-        certbot "${cb_args[@]}"
-        atomic_install_pair "${cb_dir}/config/live/${domain}/fullchain.pem" "${cb_dir}/config/live/${domain}/privkey.pem" "$dom_dir"
+        certbot "${cb_args[@]}" || return $?
+        atomic_install_pair "${cb_dir}/config/live/${domain}/fullchain.pem" "${cb_dir}/config/live/${domain}/privkey.pem" "$dom_dir" || return $?
       else
         local acme_bin
         if ! acme_bin="$(find_acme)"; then
@@ -177,8 +181,8 @@ issue_or_renew_domain() {
         fi
         "$acme_bin" --install-cert -d "$domain" --ecc \
           --fullchain-file "$stage_cert" \
-          --key-file "$stage_key"
-        atomic_install_pair "$stage_cert" "$stage_key" "$dom_dir"
+          --key-file "$stage_key" || { rm -f "$stage_cert" "$stage_key"; return 1; }
+        atomic_install_pair "$stage_cert" "$stage_key" "$dom_dir" || { rm -f "$stage_cert" "$stage_key"; return 1; }
         rm -f "$stage_cert" "$stage_key"
       fi
       ;;
@@ -189,8 +193,12 @@ issue_or_renew_domain() {
       ;;
   esac
 
+  if [[ ! -s "$cert_file" || ! -s "$key_file" ]]; then
+    echo "nerv-https-renew: ${domain}: installed certificate/key missing after renewal" >&2
+    return 1
+  fi
   if [[ -n "${POST_RENEW_CMD:-}" ]]; then
-    bash -c "$POST_RENEW_CMD"
+    bash -c "$POST_RENEW_CMD" || return $?
   fi
   echo "[ok] ${domain}: installed ${cert_file} and ${key_file} (nerv-web auto-reloads on next handshake)"
 }
@@ -279,9 +287,17 @@ EOF
       rc=0
       for mf in "${metas[@]}"; do
         d="$(basename "$(dirname "$mf")")"
-        issue_or_renew_domain "$d" "renew" "$force" || rc=$?
+        sub_args=(renew --domain "$d")
+        [[ "$force" == "1" ]] && sub_args+=(--force)
+        set +e
+        "$BASH" "$0" "${sub_args[@]}"
+        dom_rc=$?
+        set -e
+        if [[ $dom_rc -ne 0 ]]; then
+          rc=$dom_rc
+        fi
       done
-      exit $rc
+      exit "$rc"
     fi
     ;;
 

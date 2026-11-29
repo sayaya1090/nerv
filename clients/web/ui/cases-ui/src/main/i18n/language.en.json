@@ -181,5 +181,11 @@
   "cases.s180": "No issues linked to this case.",
   "cases.s181": "Request case proposal",
   "cases.s182": "Proposes one bundled case if issues are checked, or proposes cases for all unlinked issues into the Decision inbox.",
-  "cases.s183": "Send case proposal to Decision inbox"
+  "cases.s183": "Send case proposal to Decision inbox",
+  "cases.s184": "Select session",
+  "cases.s185": "+ Open new session",
+  "cases.s186": "New session ID",
+  "cases.s187": "Task session",
+  "cases.s188": "Session: ",
+  "cases.s189": "Assigned agent"
 }

@@ -868,4 +868,217 @@ public class View {
         if ("ambiguous".equals(st)) return Labels.t("view.s034", "CI 커넥터 선택 필요");
         return Labels.t("view.s033", "해당 SHA 실행 없음");
     }
+
+    /**
+     * Renders GitHub-flavored Markdown prose (`**bold**`, `` `code` ``, fenced code blocks, headings,
+     * bullet/numbered lists, blockquotes, and `http(s)` links) strictly via safe DOM element construction
+     * (NEVER `innerHTML`), preventing XSS on untrusted/unverified agent output.
+     */
+    public static HTMLElement renderMarkdown(Element parent, String markdown) {
+        HTMLElement rootEl = add(parent, "div", "");
+        rootEl.className = "md-prose";
+        if (markdown == null || markdown.trim().isEmpty()) return rootEl;
+
+        String[] lines = markdown.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+        int i = 0;
+        while (i < lines.length) {
+            String line = lines[i];
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) {
+                i++;
+                continue;
+            }
+            // 1. Fenced code block (```lang ... ```)
+            if (trimmed.startsWith("```")) {
+                String lang = trimmed.substring(3).trim();
+                i++;
+                StringBuilder codeBuf = new StringBuilder();
+                while (i < lines.length && !lines[i].trim().startsWith("```")) {
+                    if (codeBuf.length() > 0) codeBuf.append('\n');
+                    codeBuf.append(lines[i]);
+                    i++;
+                }
+                if (i < lines.length && lines[i].trim().startsWith("```")) i++;
+                HTMLElement pre = add(rootEl, "pre", "");
+                pre.className = "md-code-block";
+                if (!lang.isEmpty()) pre.setAttribute("data-lang", lang);
+                add(pre, "code", codeBuf.toString());
+                continue;
+            }
+            // 2. Horizontal rule
+            if ("---".equals(trimmed) || "***".equals(trimmed) || "___".equals(trimmed)) {
+                add(rootEl, "hr", "").className = "md-hr";
+                i++;
+                continue;
+            }
+            // 3. Heading (# .. ####)
+            if (trimmed.startsWith("#")) {
+                int level = 0;
+                while (level < trimmed.length() && level < 6 && trimmed.charAt(level) == '#') level++;
+                if (level < trimmed.length() && trimmed.charAt(level) == ' ') {
+                    String tag = level <= 2 ? "h4" : "h5";
+                    HTMLElement h = add(rootEl, tag, "");
+                    h.className = "md-heading";
+                    appendInlineMarkdown(h, trimmed.substring(level + 1).trim());
+                    i++;
+                    continue;
+                }
+            }
+            // 4. Blockquote (> ...)
+            if (trimmed.startsWith(">")) {
+                HTMLElement bq = add(rootEl, "blockquote", "");
+                bq.className = "md-quote";
+                boolean first = true;
+                while (i < lines.length && lines[i].trim().startsWith(">")) {
+                    String qLine = lines[i].trim().substring(1);
+                    if (qLine.startsWith(" ")) qLine = qLine.substring(1);
+                    if (!first) bq.appendChild(DomGlobal.document.createElement("br"));
+                    appendInlineMarkdown(bq, qLine);
+                    first = false;
+                    i++;
+                }
+                continue;
+            }
+            // 5. Unordered list (- ... or * ...)
+            if (isBulletItem(trimmed)) {
+                HTMLElement ul = add(rootEl, "ul", "");
+                ul.className = "md-list";
+                while (i < lines.length && isBulletItem(lines[i].trim())) {
+                    String itemTxt = lines[i].trim().substring(2).trim();
+                    HTMLElement li = add(ul, "li", "");
+                    appendInlineMarkdown(li, itemTxt);
+                    i++;
+                }
+                continue;
+            }
+            // 6. Ordered list (1. ...)
+            if (orderedPrefixLen(trimmed) > 0) {
+                HTMLElement ol = add(rootEl, "ol", "");
+                ol.className = "md-list";
+                while (i < lines.length) {
+                    String cur = lines[i].trim();
+                    int pLen = orderedPrefixLen(cur);
+                    if (pLen <= 0) break;
+                    HTMLElement li = add(ol, "li", "");
+                    appendInlineMarkdown(li, cur.substring(pLen).trim());
+                    i++;
+                }
+                continue;
+            }
+            // 7. Paragraph (consecutive plain lines)
+            HTMLElement p = add(rootEl, "p", "");
+            p.className = "md-p";
+            boolean firstLine = true;
+            while (i < lines.length) {
+                String cur = lines[i];
+                String curTrim = cur.trim();
+                if (curTrim.isEmpty() || curTrim.startsWith("```") || curTrim.startsWith(">")
+                        || "---".equals(curTrim) || "***".equals(curTrim)
+                        || isBulletItem(curTrim) || orderedPrefixLen(curTrim) > 0
+                        || isHeadingLine(curTrim)) {
+                    break;
+                }
+                if (!firstLine) p.appendChild(DomGlobal.document.createElement("br"));
+                appendInlineMarkdown(p, cur);
+                firstLine = false;
+                i++;
+            }
+        }
+        return rootEl;
+    }
+
+    private static boolean isBulletItem(String t) {
+        return (t.startsWith("- ") || t.startsWith("* ") || t.startsWith("+ ")) && t.length() > 2;
+    }
+
+    private static boolean isHeadingLine(String t) {
+        if (!t.startsWith("#")) return false;
+        int lvl = 0;
+        while (lvl < t.length() && lvl < 6 && t.charAt(lvl) == '#') lvl++;
+        return lvl < t.length() && t.charAt(lvl) == ' ';
+    }
+
+    private static int orderedPrefixLen(String t) {
+        int idx = 0;
+        while (idx < t.length() && idx < 4 && t.charAt(idx) >= '0' && t.charAt(idx) <= '9') idx++;
+        if (idx > 0 && idx + 1 < t.length() && t.charAt(idx) == '.' && t.charAt(idx + 1) == ' ') {
+            return idx + 2;
+        }
+        return 0;
+    }
+
+    private static void appendInlineMarkdown(Element parent, String text) {
+        if (text == null || text.isEmpty()) return;
+        int i = 0;
+        int n = text.length();
+        StringBuilder plain = new StringBuilder();
+        while (i < n) {
+            char c = text.charAt(i);
+            // Inline code: `...`
+            if (c == '`') {
+                int end = text.indexOf('`', i + 1);
+                if (end > i) {
+                    flushPlain(parent, plain);
+                    HTMLElement code = add(parent, "code", text.substring(i + 1, end));
+                    code.className = "md-inline-code";
+                    i = end + 1;
+                    continue;
+                }
+            }
+            // Bold: **...** (supports nested `code` inside bold!)
+            if (c == '*' && i + 1 < n && text.charAt(i + 1) == '*') {
+                int end = text.indexOf("**", i + 2);
+                if (end > i + 2) {
+                    flushPlain(parent, plain);
+                    HTMLElement strong = add(parent, "strong", "");
+                    appendInlineMarkdown(strong, text.substring(i + 2, end));
+                    i = end + 2;
+                    continue;
+                }
+            }
+            // Link: [label](https://...)
+            if (c == '[') {
+                int closeBracket = text.indexOf(']', i + 1);
+                if (closeBracket > i + 1 && closeBracket + 1 < n && text.charAt(closeBracket + 1) == '(') {
+                    int closeParen = text.indexOf(')', closeBracket + 2);
+                    if (closeParen > closeBracket + 2) {
+                        String label = text.substring(i + 1, closeBracket);
+                        String href = text.substring(closeBracket + 2, closeParen).trim();
+                        if (href.startsWith("https://") || href.startsWith("http://")) {
+                            flushPlain(parent, plain);
+                            HTMLElement a = add(parent, "a", "");
+                            a.className = "md-link";
+                            a.setAttribute("href", href);
+                            a.setAttribute("target", "_blank");
+                            a.setAttribute("rel", "noopener noreferrer");
+                            appendInlineMarkdown(a, label);
+                            i = closeParen + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            // Italic: *...*
+            if (c == '*' && (i + 1 < n && text.charAt(i + 1) != ' ')) {
+                int end = text.indexOf('*', i + 1);
+                if (end > i + 1) {
+                    flushPlain(parent, plain);
+                    HTMLElement em = add(parent, "em", "");
+                    appendInlineMarkdown(em, text.substring(i + 1, end));
+                    i = end + 1;
+                    continue;
+                }
+            }
+            plain.append(c);
+            i++;
+        }
+        flushPlain(parent, plain);
+    }
+
+    private static void flushPlain(Element parent, StringBuilder plain) {
+        if (plain.length() > 0) {
+            parent.appendChild(DomGlobal.document.createTextNode(plain.toString()));
+            plain.setLength(0);
+        }
+    }
 }

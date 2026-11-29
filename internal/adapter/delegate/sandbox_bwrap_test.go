@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/webcred"
@@ -125,5 +126,78 @@ func TestLinuxBwrapOpenZoneMasksEntireHostHomeEvenWhenWorkdirIsUnderHome(t *test
 	}
 	if homeTmpfsIdx < 0 || workBindIdx <= homeTmpfsIdx {
 		t.Fatalf("expected entire host HOME %s to be masked with --tmpfs BEFORE re-binding nested Workdir (preventing sibling ~/IdeaProjects leak), got %v", realFakeHome, wrapped)
+	}
+}
+
+func TestSecureCloudHarnessesConstrainedToEgressProxyOnDarwinAndLinux(t *testing.T) {
+	// P1-1 & P1-3 regression: approved remote HTTPS endpoints on agy / claude / magi / codex MUST always
+	// launch StartEndpointEgressProxy so:
+	//   - macOS Seatbelt permits ONLY localhost:<proxyPort> (NEVER *:443 or localhost:*)
+	//   - Linux bwrap --unshare-net bind-mounts ProxyUnixSocket AND starts the in-namespace relay!
+	ep := zone.EndpointProfile{
+		Name:              "gemini-cloud",
+		Zone:              zone.Secure,
+		BaseURL:           "https://generativelanguage.googleapis.com",
+		ApprovedForSecure: true,
+		AuthEnv:           "GEMINI_CORP_KEY",
+	}
+	pxy, err := StartEndpointEgressProxy(ep)
+	if err != nil {
+		t.Fatalf("StartEndpointEgressProxy: %v", err)
+	}
+	defer pxy.Close()
+
+	work := t.TempDir()
+	home := t.TempDir()
+	runTmp := t.TempDir()
+	spec := SandboxSpec{
+		Workdir:         work,
+		SandboxHome:     home,
+		SandboxTmp:      runTmp,
+		Zone:            zone.Secure,
+		AllowedLocalURL: pxy.LocalTCPURL,
+		ProxyUnixSocket: pxy.UnixSocket,
+	}
+
+	profile := buildDarwinSeatbeltProfile(evalOrAbs(work), evalOrAbs(home), evalOrAbs(runTmp), "", nil, nil, spec)
+	if strings.Contains(profile, `*:443`) || strings.Contains(profile, `localhost:*`) || strings.Contains(profile, `mDNSResponder`) {
+		t.Fatalf("P1-1 regression: Darwin Seatbelt profile leaked broad network egress rules:\n%s", profile)
+	}
+	port := extractLoopbackPort(pxy.LocalTCPURL)
+	if port == "" || !strings.Contains(profile, `(deny network-outbound)`) || !strings.Contains(profile, `localhost:`+port) {
+		t.Fatalf("expected Darwin Seatbelt profile to restrict outbound strictly to localhost:%s, got:\n%s", port, profile)
+	}
+
+	for _, harnessBin := range []string{"/usr/local/bin/agy", "/usr/local/bin/claude", "/usr/local/bin/magi"} {
+		_, wrapped, bErr := buildLinuxBwrapCommand(
+			"/usr/bin/bwrap",
+			harnessBin,
+			[]string{"--version"},
+			evalOrAbs(work), evalOrAbs(home), evalOrAbs(runTmp),
+			nil, nil,
+			spec,
+		)
+		if bErr != nil {
+			t.Fatalf("buildLinuxBwrapCommand(%s): %v", harnessBin, bErr)
+		}
+		if !slices.Contains(wrapped, "--unshare-net") {
+			t.Fatalf("P1-3 regression: Linux bwrap omitted --unshare-net for %s: %v", harnessBin, wrapped)
+		}
+		if !slices.Contains(wrapped, evalOrAbs(filepath.Dir(pxy.UnixSocket))) {
+			t.Fatalf("P1-3 regression: Linux bwrap did not mount Unix socket dir for %s: %v", harnessBin, wrapped)
+		}
+		if !slices.Contains(wrapped, pxy.UnixSocket) && !slices.Contains(wrapped, "__internal-unix-relay") {
+			// Either python3/socat passes pxy.UnixSocket directly in argv or nerv __internal-unix-relay passes it!
+			foundSockArg := false
+			for _, a := range wrapped {
+				if strings.Contains(a, pxy.UnixSocket) {
+					foundSockArg = true
+					break
+				}
+			}
+			if !foundSockArg {
+				t.Fatalf("P1-3 regression: Linux bwrap did not wire in-namespace Unix relay for %s: %v", harnessBin, wrapped)
+			}
+		}
 	}
 }

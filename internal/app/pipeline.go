@@ -58,6 +58,7 @@ const defaultConsultExtractSchema = `{
 // ExecuteOptions parameterizes a Downhill Pact execution & Integration Cell run.
 type ExecuteOptions struct {
 	TargetBranch         string            // target git branch for Integration Cell (default "main")
+	DefaultSessionID     string            // optional session_id fallback for tasks without explicit task.SessionID
 	VerifierByTask       map[string]string // task_id -> verifier delegate name (e.g. "claude")
 	DefaultVerifier      string            // fallback verifier delegate name
 	AllowSameModelVerify bool              // operator override for air-gapped single-model environments
@@ -1231,6 +1232,18 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 		}
 	}
 
+	effectiveSessionID := strings.TrimSpace(task.SessionID)
+	if effectiveSessionID == "" {
+		effectiveSessionID = strings.TrimSpace(opts.DefaultSessionID)
+	}
+	if effectiveSessionID != "" {
+		normSess, sErr := normalizeOptionalSessionID(effectiveSessionID)
+		if sErr != nil {
+			return waveTaskOutcome{}, sErr
+		}
+		effectiveSessionID = normSess
+	}
+
 	// Load Seat's RoleDossier recall prompt (bounded <= 4,096 tokens within seat.Zone).
 	var recallPrompt string
 	var citedIDs []string
@@ -1241,7 +1254,14 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			citedIDs = rb.CitedPrincipleIDs
 		}
 	}
-	if steerPrompt := s.FormatCaseSteeringPrompt(p.CaseID, seat.Zone); steerPrompt != "" {
+	if sessCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, effectiveSessionID); sessCtx != "" {
+		if recallPrompt != "" {
+			recallPrompt = sessCtx + "\n\n" + recallPrompt
+		} else {
+			recallPrompt = sessCtx
+		}
+	}
+	if steerPrompt := s.FormatCaseSteeringPromptForSession(p.CaseID, seat.Zone, seat.SeatID, effectiveSessionID); steerPrompt != "" {
 		if recallPrompt != "" {
 			recallPrompt = steerPrompt + "\n\n" + recallPrompt
 		} else {
@@ -1373,6 +1393,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			CaseID:         p.CaseID,
 			TaskID:         task.TaskID,
 			SeatID:         seat.SeatID,
+			SessionID:      effectiveSessionID,
 			Delegate:       activeDelegateName,
 			Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
 			Mode:           modeLabel,
@@ -1470,6 +1491,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			CaseID:         p.CaseID,
 			TaskID:         task.TaskID,
 			SeatID:         seat.SeatID,
+			SessionID:      effectiveSessionID,
 			Delegate:       activeDelegateName,
 			Zone:           task.Zone,
 			Mode:           modeLabel,

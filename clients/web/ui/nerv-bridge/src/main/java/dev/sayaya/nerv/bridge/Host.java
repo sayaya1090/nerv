@@ -35,10 +35,10 @@ public final class Host {
     public static native void publishCaseReport(String caseId, String provider, String target);
     public static native void publishReleaseDoc(String releaseId, String provider, String target);
     public static native void createCase(String caseId, String goal, String zone, String extRef, int maxMinutes, double maxCostUsd);
-    public static native void investigateCase(String caseId, String seatId, String question, String evidenceRef, JsonCallback onResult);
+    public static native void investigateCase(String caseId, String seatId, String sessionId, String question, String evidenceRef, JsonCallback onResult);
     public static native void submitCasePact(String caseId, String pactJson, String decisionId);
     public static native void ratifyCasePact(String caseId, String decisionId);
-    public static native void runCase(String caseId, String targetBranch, JsonCallback onResult);
+    public static native void runCase(String caseId, String targetBranch, String sessionId, JsonCallback onResult);
     public static native void attachCaseDoc(String caseId, String provider, String decisionId, String source, String docPathOrPage);
     public static native void requestDeclassify(String caseId, String decisionId, String sourceUri, String summary);
     public static native void planRelease(String releaseJson);

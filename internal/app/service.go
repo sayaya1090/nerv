@@ -114,6 +114,7 @@ type Service struct {
 	memCaseSteering     map[string][]CaseSteeringEntry
 	memCaseOutputs      map[string][]CaseAgentOutputEntry
 	memSecureIssueCases map[string]string
+	activeRunDiskMu     sync.Mutex
 	activeRunsMu        sync.Mutex
 	activeRuns          map[string]activeRunEntry
 	runtimeNotifyMu     sync.Mutex
@@ -549,23 +550,27 @@ func (s *Service) ConfiguredEndpointNames(readerZone zone.Zone) []string {
 }
 
 type caseOpenedPayload struct {
-	Goal           string            `json:"goal"`
-	ExternalRef    string            `json:"external_ref,omitempty"`
-	ExternalURL    string            `json:"external_url,omitempty"`
-	ExternalPRRefs []string          `json:"external_pr_refs,omitempty"`
-	ExternalPRURLs map[string]string `json:"external_pr_urls,omitempty"`
-	Zone           zone.Zone         `json:"zone"`
-	MaxMinutes     int               `json:"max_minutes"`
-	MaxCostUSD     float64           `json:"max_cost_usd"`
+	Goal            string            `json:"goal"`
+	AssignedSeat    string            `json:"assigned_seat,omitempty"`
+	AssignedSession string            `json:"assigned_session,omitempty"`
+	ExternalRef     string            `json:"external_ref,omitempty"`
+	ExternalURL     string            `json:"external_url,omitempty"`
+	ExternalPRRefs  []string          `json:"external_pr_refs,omitempty"`
+	ExternalPRURLs  map[string]string `json:"external_pr_urls,omitempty"`
+	Zone            zone.Zone         `json:"zone"`
+	MaxMinutes      int               `json:"max_minutes"`
+	MaxCostUSD      float64           `json:"max_cost_usd"`
 }
 
 type hillMovedPayload struct {
-	From         caseflow.HillState `json:"from"`
-	To           caseflow.HillState `json:"to"`
-	ResumeTarget caseflow.HillState `json:"resume_target,omitempty"`
-	SpentMinutes int                `json:"spent_minutes,omitempty"`
-	SpentCostUSD float64            `json:"spent_cost_usd,omitempty"`
-	Reason       string             `json:"reason,omitempty"`
+	From            caseflow.HillState `json:"from"`
+	To              caseflow.HillState `json:"to"`
+	AssignedSeat    string             `json:"assigned_seat,omitempty"`
+	AssignedSession string             `json:"assigned_session,omitempty"`
+	ResumeTarget    caseflow.HillState `json:"resume_target,omitempty"`
+	SpentMinutes    int                `json:"spent_minutes,omitempty"`
+	SpentCostUSD    float64            `json:"spent_cost_usd,omitempty"`
+	Reason          string             `json:"reason,omitempty"`
 }
 
 type decisionResolvedPayload struct {
@@ -594,8 +599,18 @@ func (s *Service) OpenCaseWithExternalRef(ctx context.Context, id, goal, externa
 		return nil, err
 	}
 	c.ExternalRef = strings.TrimSpace(externalRef)
+	if autoSeat := s.pickDefaultSeatForCase(ctx, z, c.ExternalRef, goal); autoSeat != "" {
+		c.AssignedSeat = autoSeat
+		c.AssignedSession = defaultCaseSessionID(id)
+	}
 	openData, err := json.Marshal(caseOpenedPayload{
-		Goal: goal, ExternalRef: c.ExternalRef, Zone: z, MaxMinutes: maxMinutes, MaxCostUSD: maxCostUSD,
+		Goal:            goal,
+		AssignedSeat:    c.AssignedSeat,
+		AssignedSession: c.AssignedSession,
+		ExternalRef:     c.ExternalRef,
+		Zone:            z,
+		MaxMinutes:      maxMinutes,
+		MaxCostUSD:      maxCostUSD,
 	})
 	if err != nil {
 		return nil, err
@@ -1048,7 +1063,30 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 		Actor: ledger.Actor{Kind: "manager", ID: "local"}, Data: resData,
 	}}
 	if c.State != prev {
-		mvData, _ := json.Marshal(hillMovedPayload{From: prev, To: c.State, Reason: "decision resolved"})
+		var moveSeat, moveSess string
+		if postAppendProposalAdmit && option == "admit_case" {
+			moveSeat = c.AssignedSeat
+			if moveSeat == "" && decItem.CaseProposal != nil {
+				moveSeat = strings.TrimSpace(decItem.CaseProposal.SuggestedSeat)
+			}
+			if moveSeat == "" {
+				moveSeat = s.pickDefaultSeatForCase(ctx, c.Zone, c.ExternalRef, c.Goal)
+			}
+			if moveSeat != "" {
+				c.AssignedSeat = moveSeat
+				if c.AssignedSession == "" {
+					c.AssignedSession = defaultCaseSessionID(caseID)
+				}
+				moveSess = c.AssignedSession
+			}
+		}
+		mvData, _ := json.Marshal(hillMovedPayload{
+			From:            prev,
+			To:              c.State,
+			AssignedSeat:    moveSeat,
+			AssignedSession: moveSess,
+			Reason:          "decision resolved",
+		})
 		evs = append(evs, ledger.Event{
 			Type: ledger.HillMoved, CaseID: caseID, Zone: c.Zone,
 			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvData,
@@ -1092,6 +1130,8 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			if err != nil {
 				return nil, nil, err
 			}
+			c.AssignedSeat = p.AssignedSeat
+			c.AssignedSession = p.AssignedSession
 			c.ExternalRef = p.ExternalRef
 			c.ExternalURL = p.ExternalURL
 			c.ExternalPRRefs = slices.Clone(p.ExternalPRRefs)
@@ -1110,6 +1150,12 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 				return nil, nil, err
 			}
 			c.State = p.To
+			if p.AssignedSeat != "" {
+				c.AssignedSeat = p.AssignedSeat
+			}
+			if p.AssignedSession != "" {
+				c.AssignedSession = p.AssignedSession
+			}
 			if p.ResumeTarget != "" {
 				c.ResumeTarget = p.ResumeTarget
 			}
@@ -1185,6 +1231,14 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			}
 			if d.Zone == "" {
 				d.Zone = ev.Zone
+			}
+			if d.Kind == caseflow.KindCasePropose && d.CaseProposal != nil && strings.TrimSpace(d.CaseProposal.SuggestedSeat) != "" {
+				if c.AssignedSeat == "" {
+					c.AssignedSeat = strings.TrimSpace(d.CaseProposal.SuggestedSeat)
+				}
+				if c.AssignedSession == "" {
+					c.AssignedSession = defaultCaseSessionID(caseID)
+				}
 			}
 			_ = c.RequestDecision(d)
 		case ledger.DecisionResolved:

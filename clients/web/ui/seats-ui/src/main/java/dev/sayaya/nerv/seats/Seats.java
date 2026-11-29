@@ -247,6 +247,8 @@ public class Seats implements EntryPoint {
         }
 
         JSONObject inquiriesMap = obj(payload, "inquiries");
+        JSONObject seatSessionsMap = obj(payload, "seat_sessions");
+        final boolean[] creatingNewSession = new boolean[]{false};
 
         HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         panel.className = "flow-panel form-panel seat-console-panel";
@@ -272,38 +274,53 @@ public class Seats implements EntryPoint {
         }
         grid.appendChild(seatSelect);
 
+        HTMLElement sessionSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        sessionSelect.id = "ask-seat-session-select";
+        sessionSelect.setAttribute("label", Labels.t("seats.s045", "대화 세션 선택"));
+        Icons.slot(sessionSelect, "leading-icon", Icons.CODE_BRANCH);
+        grid.appendChild(sessionSelect);
+
         HTMLElement sessionInput = seatTextField(grid, "ask-seat-session",
-                Labels.t("seats.s033", "세션 스레드 ID"), "default", Icons.CODE_BRANCH);
+                Labels.t("seats.s047", "새 세션 ID"), "s-2", Icons.CODE_BRANCH);
         setFieldValue(sessionInput, activeAskSession);
+        sessionInput.setAttribute("hidden", "");
 
         HTMLElement chipRow = add(panel, "div", "");
         chipRow.className = "session-chips";
 
-        HTMLElement qInput = seatTextField(panel, "ask-seat-question",
-                Labels.t("seats.s034", "에이전트에게 전달할 메시지 또는 질문"),
-                Labels.t("seats.s035", "예: 현재 담당 서비스의 핵심 제약사항과 주의할 부작용을 알려줘"),
-                Icons.COMMENT_QUESTION);
-        qInput.classList.add("form-span-full");
+        HTMLElement qInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        qInput.id = "ask-seat-question";
+        qInput.className = "form-span-full agent-prompt-textarea";
+        qInput.setAttribute("type", "textarea");
+        qInput.setAttribute("rows", "4");
+        qInput.setAttribute("label", Labels.t("seats.s034", "에이전트에게 보낼 메시지 또는 질문"));
+        qInput.setAttribute("aria-label", Labels.t("seats.s034", "에이전트에게 보낼 메시지 또는 질문"));
+        qInput.setAttribute("placeholder", Labels.t("seats.s035", "예: 현재 담당 서비스의 핵심 제약사항과 주의할 부작용을 알려줘"));
+        panel.appendChild(qInput);
 
         HTMLElement actions = add(panel, "div", "");
         actions.className = "form-actions";
 
         Runnable sendMessage = () -> {
             String sid = fieldValue(seatSelect).trim();
-            String sess = fieldValue(sessionInput).trim();
+            String selSess = fieldValue(sessionSelect).trim();
+            String sess = "__new__".equals(selSess) || creatingNewSession[0]
+                    ? fieldValue(sessionInput).trim()
+                    : (selSess.isEmpty() ? fieldValue(sessionInput).trim() : selSess);
             String q = fieldValue(qInput).trim();
             if (sid.isEmpty()) sid = activeAskSeat;
             if (sess.isEmpty()) sess = "default";
             if (q.isEmpty()) { qInput.focus(); return; }
             activeAskSeat = sid;
             activeAskSession = sess;
+            creatingNewSession[0] = false;
             askOpen = true;
             setFieldValue(qInput, "");
             Host.askSeat(sid, sess, q, resJson -> {});
         };
         qInput.addEventListener("keydown", evt -> {
             KeyboardEvent ke = Js.uncheckedCast(evt);
-            if ("Enter".equals(ke.key)) {
+            if ("Enter".equals(ke.key) && (ke.ctrlKey || ke.metaKey)) {
                 evt.preventDefault();
                 sendMessage.run();
             }
@@ -318,24 +335,46 @@ public class Seats implements EntryPoint {
         redrawTranscript[0] = () -> {
             while (chipRow.firstChild != null) chipRow.removeChild(chipRow.firstChild);
             while (thread.firstChild != null) thread.removeChild(thread.firstChild);
+            while (sessionSelect.firstChild != null) sessionSelect.removeChild(sessionSelect.firstChild);
+            Icons.slot(sessionSelect, "leading-icon", Icons.CODE_BRANCH);
 
             List<JSONValue> seatTurns = inquiriesMap == null ? new ArrayList<>() : values(inquiriesMap, activeAskSeat);
             Set<String> knownSessions = new LinkedHashSet<>();
             knownSessions.add("default");
+            if (seatSessionsMap != null) {
+                for (JSONValue sv : values(seatSessionsMap, activeAskSeat)) {
+                    if (sv.isString() != null && !sv.isString().stringValue().trim().isEmpty()) {
+                        knownSessions.add(sv.isString().stringValue().trim());
+                    }
+                }
+            }
             for (JSONValue tv : seatTurns) {
                 JSONObject to = tv.isObject();
                 if (to != null && !str(to, "session_id").isEmpty()) {
                     knownSessions.add(str(to, "session_id"));
                 }
             }
-            if (!activeAskSession.isEmpty()) knownSessions.add(activeAskSession);
+            if (!creatingNewSession[0] && !activeAskSession.isEmpty()) {
+                knownSessions.add(activeAskSession);
+            }
+
+            for (String sName : knownSessions) {
+                boolean selected = !creatingNewSession[0] && sName.equals(activeAskSession);
+                appendSeatOption(sessionSelect, sName, Labels.t("seats.s038", "세션: ") + sName, selected);
+            }
+            appendSeatOption(sessionSelect, "__new__", Labels.t("seats.s046", "+ 새 세션 열기"), creatingNewSession[0]);
+            setFieldValue(sessionSelect, creatingNewSession[0] ? "__new__" : activeAskSession);
+            if (creatingNewSession[0]) sessionInput.removeAttribute("hidden");
+            else sessionInput.setAttribute("hidden", "");
+            setFieldValue(sessionInput, activeAskSession);
 
             for (String sName : knownSessions) {
                 HTMLElement chip = add(chipRow, "md-suggestion-chip", "");
                 chip.setAttribute("label", Labels.t("seats.s038", "세션: ") + sName);
                 chip.setAttribute("data-session-chip", sName);
-                Icons.slot(chip, "icon", sName.equals(activeAskSession) ? Icons.CIRCLE_CHECK_SOLID : Icons.CODE_BRANCH);
+                Icons.slot(chip, "icon", (!creatingNewSession[0] && sName.equals(activeAskSession)) ? Icons.CIRCLE_CHECK_SOLID : Icons.CODE_BRANCH);
                 chip.addEventListener("click", evt -> {
+                    creatingNewSession[0] = false;
                     activeAskSession = sName;
                     setFieldValue(sessionInput, sName);
                     redrawTranscript[0].run();
@@ -346,7 +385,8 @@ public class Seats implements EntryPoint {
             newSessChip.setAttribute("label", Labels.t("seats.s037", "새 세션 시작"));
             Icons.slot(newSessChip, "icon", Icons.PLUS);
             newSessChip.addEventListener("click", evt -> {
-                String nextSess = "s-" + (knownSessions.size() + 1);
+                String nextSess = suggestNextSessionName(knownSessions);
+                creatingNewSession[0] = true;
                 activeAskSession = nextSess;
                 setFieldValue(sessionInput, nextSess);
                 redrawTranscript[0].run();
@@ -382,7 +422,10 @@ public class Seats implements EntryPoint {
                 if (!errMsg.isEmpty()) {
                     add(turn, "div", errMsg).className = "inquiry-err";
                 }
-                add(turn, "div", activeAskSeat + " (" + str(inq, "delegate") + "): " + str(inq, "answer")).className = "inquiry-a";
+                HTMLElement aEl = add(turn, "div", "");
+                aEl.className = "inquiry-a";
+                add(aEl, "div", activeAskSeat + " (" + str(inq, "delegate") + ")").className = "inquiry-speaker";
+                renderMarkdown(aEl, str(inq, "answer"));
             }
             if (rendered == 0) {
                 add(thread, "p", Labels.t("seats.s044", "선택한 세션에 아직 주고받은 대화가 없습니다. 위 입력창에서 질문을 보내 세션을 시작하세요.")).className = "inquiry-caution";
@@ -393,13 +436,38 @@ public class Seats implements EntryPoint {
             String picked = fieldValue(seatSelect).trim();
             if (!picked.isEmpty()) {
                 activeAskSeat = picked;
+                creatingNewSession[0] = false;
+                activeAskSession = "default";
+                redrawTranscript[0].run();
+            }
+        });
+        sessionSelect.addEventListener("change", evt -> {
+            String pickedSess = fieldValue(sessionSelect).trim();
+            if ("__new__".equals(pickedSess)) {
+                Set<String> existing = new LinkedHashSet<>();
+                existing.add("default");
+                if (seatSessionsMap != null) {
+                    for (JSONValue sv : values(seatSessionsMap, activeAskSeat)) {
+                        if (sv.isString() != null && !sv.isString().stringValue().trim().isEmpty()) {
+                            existing.add(sv.isString().stringValue().trim());
+                        }
+                    }
+                }
+                creatingNewSession[0] = true;
+                activeAskSession = suggestNextSessionName(existing);
+                setFieldValue(sessionInput, activeAskSession);
+                redrawTranscript[0].run();
+                sessionInput.focus();
+            } else if (!pickedSess.isEmpty()) {
+                creatingNewSession[0] = false;
+                activeAskSession = pickedSess;
+                setFieldValue(sessionInput, pickedSess);
                 redrawTranscript[0].run();
             }
         });
         sessionInput.addEventListener("input", evt -> {
             String sVal = fieldValue(sessionInput).trim();
             activeAskSession = sVal.isEmpty() ? "default" : sVal;
-            redrawTranscript[0].run();
         });
 
         focusSeatOut[0] = () -> {
@@ -469,5 +537,11 @@ public class Seats implements EntryPoint {
         if (selected) opt.setAttribute("selected", "");
         add(opt, "div", headline).setAttribute("slot", "headline");
         select.appendChild(opt);
+    }
+
+    private static String suggestNextSessionName(Set<String> existing) {
+        int idx = Math.max(2, existing.size() + 1);
+        while (existing.contains("s-" + idx)) idx++;
+        return "s-" + idx;
     }
 }

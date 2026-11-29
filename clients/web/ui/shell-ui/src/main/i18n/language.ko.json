@@ -113,5 +113,6 @@
   "shell.zone.open": "개방 구역",
   "shell.zone.secure": "보안 구역",
   "theme.switch_to_dark": "다크 테마로 전환",
-  "theme.switch_to_light": "라이트 테마로 전환"
+  "theme.switch_to_light": "라이트 테마로 전환",
+  "shell.done.case_proposal_assigned": "제안된 케이스({id})를 확인하고 담당 에이전트({seat})에게 배속했습니다."
 }
