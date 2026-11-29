@@ -136,3 +136,76 @@ func TestFeedbackTaintIssueLifecycleAndReleaseReadiness(t *testing.T) {
 		t.Fatalf("unexpected rendered markdown:\n%s", md)
 	}
 }
+
+func TestProjectIssuesForZoneUnifiesListAndReleaseVisibility(t *testing.T) {
+	raw := map[string]delivery.Issue{
+		// 1) open -> open Case & open Release: visible in both open and secure
+		"ISS-OPEN-OPEN": {
+			IssueID: "ISS-OPEN-OPEN", Title: "공개 케이스 연결 이슈", Kind: "bug",
+			Severity: delivery.SeverityLow, Status: delivery.IssueInCase, Zone: zone.Open,
+			ActiveCaseID: "CASE-OPEN-1", TargetReleaseID: "REL-OPEN-1",
+		},
+		// 2) open -> secure Case via secureCrossZoneCases (ActiveCaseID empty in open ledger) + secure TargetReleaseID
+		"ISS-OPEN-SEC": {
+			IssueID: "ISS-OPEN-SEC", Title: "비공개 케이스 연결 공개 이슈", Kind: "bug",
+			Severity: delivery.SeverityMedium, Status: delivery.IssueTriaged, Zone: zone.Open,
+			TargetReleaseID: "REL-SEC-1",
+		},
+		// 3) Legacy open ledger record that directly carried a secure Case ID + in_case status
+		"ISS-LEGACY-DIRECT": {
+			IssueID: "ISS-LEGACY-DIRECT", Title: "구버전 원장 직접 기록 이슈", Kind: "perf",
+			Severity: delivery.SeverityHigh, Status: delivery.IssueInCase, Zone: zone.Open,
+			ActiveCaseID: "CASE-SEC-LEGACY",
+		},
+		// 4) Pure secure issue: hidden from open viewers
+		"ISS-SEC-ONLY": {
+			IssueID: "ISS-SEC-ONLY", Title: "내부 전용 보안 이슈", Kind: "security",
+			Severity: delivery.SeverityCritical, Status: delivery.IssueInCase, Zone: zone.Secure,
+			ActiveCaseID: "CASE-SEC-9",
+		},
+	}
+	openCases := map[string]bool{"CASE-OPEN-1": true}
+	openRels := map[string]bool{"REL-OPEN-1": true}
+	secBindings := map[string]string{"ISS-OPEN-SEC": "CASE-SEC-9"}
+
+	openView := delivery.ProjectIssuesForZone(raw, zone.Open, openCases, openRels, secBindings)
+	if _, leaked := openView["ISS-SEC-ONLY"]; leaked {
+		t.Fatal("open projection leaked secure issue ISS-SEC-ONLY")
+	}
+	if got := openView["ISS-OPEN-OPEN"]; got.ActiveCaseID != "CASE-OPEN-1" || got.Status != delivery.IssueInCase || got.TargetReleaseID != "REL-OPEN-1" {
+		t.Fatalf("expected open->open issue links preserved, got %+v", got)
+	}
+	if got := openView["ISS-OPEN-SEC"]; got.ActiveCaseID != "" || got.Status != delivery.IssueTriaged || got.TargetReleaseID != "" {
+		t.Fatalf("expected open->secure binding and secure target release hidden in open view, got %+v", got)
+	}
+	if got := openView["ISS-LEGACY-DIRECT"]; got.ActiveCaseID != "" || got.Status != delivery.IssueTriaged {
+		t.Fatalf("expected legacy secure ActiveCaseID stripped and status downgraded to triaged in open view, got %+v", got)
+	}
+
+	// Render an open Release Markdown from `openView` and verify zero secure Case IDs appear!
+	openRel := delivery.Release{
+		ReleaseID:     "REL-OPEN-1",
+		Version:       "v1.0.0",
+		Title:         "공개 릴리스",
+		Zone:          zone.Open,
+		IncludedIssue: []string{"ISS-OPEN-OPEN", "ISS-OPEN-SEC", "ISS-LEGACY-DIRECT"},
+		TestSchedule:  []delivery.TestMilestone{{MilestoneID: "m1", Title: "m1", Status: delivery.MilestonePassed}},
+		Deployment:    delivery.DeploymentPlan{Environment: delivery.EnvStaging, Strategy: delivery.StrategyRolling, RollbackRef: "v0.9.0"},
+	}
+	openMD := delivery.RenderReleaseMarkdown(openRel, openView, nil)
+	if strings.Contains(openMD, "CASE-SEC-9") || strings.Contains(openMD, "CASE-SEC-LEGACY") {
+		t.Fatalf("open release markdown leaked secure Case ID:\n%s", openMD)
+	}
+	if !strings.Contains(openMD, "CASE-OPEN-1") {
+		t.Fatalf("open release markdown lost valid open Case ID:\n%s", openMD)
+	}
+
+	// Secure projection restores cross-zone binding and upgrades status to `in_case`!
+	secView := delivery.ProjectIssuesForZone(raw, zone.Secure, openCases, openRels, secBindings)
+	if got := secView["ISS-OPEN-SEC"]; got.ActiveCaseID != "CASE-SEC-9" || got.Status != delivery.IssueInCase {
+		t.Fatalf("expected secure projection to restore CASE-SEC-9 and in_case on ISS-OPEN-SEC, got %+v", got)
+	}
+	if _, ok := secView["ISS-SEC-ONLY"]; !ok {
+		t.Fatal("expected secure projection to retain ISS-SEC-ONLY")
+	}
+}

@@ -145,13 +145,17 @@ async function run() {
     await manager.locator('[data-issue-row="ISS-60"] .issue-resolution-note').waitFor();
     await manager.waitForTimeout(350);
 
-    // Pre-decision mid-flight steering & interrupt from Case Board card -> Steering Cockpit:
+    // Pre-decision mid-flight steering & interrupt from Case Board card -> Steering Cockpit (with recent agent output feed):
+    await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"] .case-output-preview').waitFor();
     await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"] .case-steer-shortcut-btn').click();
     await manager.locator('#case-steering-cockpit[open]').waitFor();
+    await manager.locator('#case-agent-output-feed .agent-request-block').getByText('유사 주문 타임아웃 및 풀 대기 이슈 통합 해결', {exact: false}).first().waitFor();
+    await manager.locator('#case-agent-output-feed').getByText('ALTER TABLE', {exact: false}).first().waitFor();
     await manager.locator('.steering-presets md-suggestion-chip').nth(1).click();
     await manager.locator('#steer-pin-dossier').check();
     await manager.locator('#submit-steer-interrupt-steer').click();
     await manager.getByText('진행 작업을 중단하고 새 스티어링 지시를 적용했습니다 (CASE-BUNDLE-58).').first().waitFor();
+    await manager.locator('#case-agent-output-feed').getByText('방향 재정렬 응답', {exact: false}).first().waitFor();
     await manager.locator('#case-steering-thread').getByText('중단 후 재설정', {exact: true}).waitFor();
     await manager.locator('#case-steering-thread').getByText('보관함 고정됨', {exact: true}).waitFor();
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
@@ -216,6 +220,9 @@ async function run() {
     await manager.locator(`#railNav .dest[href="${base}/agents"]`).click();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
     await manager.locator('.scheduler-panel').waitFor();
+    await manager.locator('[data-agent-delegate="codex"] .agent-recent-output').waitFor();
+    await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output .agent-request-block').getByText('최소 재현 테스트 확보', {exact: false}).first().waitFor();
+    await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output').getByText('GOGC=50', {exact: false}).first().waitFor();
     await manager.locator('[data-agent-delegate="codex"] .agent-interrupt-btn').click();
     await manager.getByText('진행 작업을 즉시 중단하고 조율 대기 상태로 전환했습니다 (CASE-09).').first().waitFor();
     await manager.getByText('즉시 실행', {exact: true}).first().click();
@@ -270,6 +277,7 @@ async function run() {
     assert.equal(await viewer.locator(`#railNav .dest[href="${base}/inbox"]`).count(), 0);
     await viewer.locator('#nerv-view md-outlined-card').first().waitFor();
     assert.equal(await viewer.locator('#nerv-view md-outlined-card', {hasText: 'CASE-18'}).count(), 0, 'viewer must not see secure cases');
+    assert.equal(await viewer.locator('#nerv-view', {hasText: 'ALTER TABLE'}).count(), 0, 'viewer must not see secure agent outputs');
     await viewer.setViewportSize({width: 375, height: 760});
     assert(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await viewer.locator('.case-board .carousel-chrome').waitFor();

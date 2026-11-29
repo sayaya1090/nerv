@@ -85,6 +85,28 @@ func CanFlowDirect(src, dst Zone) bool {
 	return true
 }
 
+// EffectiveItemVisibility computes the reader zone required to view a Case-scoped item
+// (task, active run, agent output, or inquiry). Any item attached to a `secure` parent Case
+// inherits `secure` visibility even when the individual task executes in `open`.
+func EffectiveItemVisibility(parentCaseZone, itemZone Zone) Zone {
+	if parentCaseZone == Secure || itemZone == Secure || itemZone == "" {
+		return Secure
+	}
+	return Open
+}
+
+// CanReaderSeeCaseItem reports whether readerZone is permitted to observe an item belonging
+// to parentCaseZone and itemZone.
+func CanReaderSeeCaseItem(readerZone, parentCaseZone, itemZone Zone) bool {
+	if !readerZone.Valid() {
+		return false
+	}
+	if readerZone == Secure {
+		return true
+	}
+	return EffectiveItemVisibility(parentCaseZone, itemZone) == Open
+}
+
 // FilterNoteForTarget enforces No-Write-Down on free-text notes (such as handoff.rated.note
 // and decision.resolved.correction_note) entering a target Seat's RoleDossier.
 func FilterNoteForTarget(sourceZone, targetZone Zone, declassified bool, note string) (string, bool) {

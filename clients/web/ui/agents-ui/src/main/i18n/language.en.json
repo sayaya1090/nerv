@@ -26,5 +26,11 @@
   "agents.s025": "Idle seat Dream consolidation",
   "agents.s026": "Stale artifact triage",
   "agents.s027": "Steer case",
-  "agents.s028": "Interrupt"
+  "agents.s028": "Interrupt",
+  "agents.s029": "Assigned request & recent output",
+  "agents.s030": "Expand full recent output",
+  "agents.s031": "Streaming live",
+  "agents.s032": "Assigned request",
+  "agents.s033": "Expand full request prompt",
+  "agents.s034": "Latest output"
 }

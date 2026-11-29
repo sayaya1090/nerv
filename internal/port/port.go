@@ -37,6 +37,7 @@ type ConsultRequest struct {
 	JSONSchema string                `json:"json_schema,omitempty"`
 	Endpoint   *zone.EndpointProfile `json:"endpoint,omitempty"`
 	Model      string                `json:"model,omitempty"`
+	OnOutput   func(chunk string)    `json:"-"`
 }
 
 // ExecuteRequest runs a scoped task inside an isolated Cell directory.
@@ -50,6 +51,7 @@ type ExecuteRequest struct {
 	MaxCostUSD    float64                 `json:"max_cost_usd,omitempty"`
 	Endpoint      *zone.EndpointProfile   `json:"endpoint,omitempty"`
 	Model         string                  `json:"model,omitempty"`
+	OnOutput      func(chunk string)      `json:"-"`
 }
 
 // VerifyRequest audits a candidate diff and runner output inside a disposable Verify Cell.
@@ -61,6 +63,7 @@ type VerifyRequest struct {
 	Prompt         string                `json:"prompt"`
 	Endpoint       *zone.EndpointProfile `json:"endpoint,omitempty"`
 	Model          string                `json:"model,omitempty"`
+	OnOutput       func(chunk string)    `json:"-"`
 }
 
 // VerifyVerdict captures the structured audit judgement returned by an independent Verifier delegate.

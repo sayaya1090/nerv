@@ -2,7 +2,7 @@
 
 [요구사항 정의서](docs/REQUIREMENTS.md) | [아키텍처 명세](docs/ARCHITECTURE.md) | [인간 중심 UX 설계](docs/UX_DESIGN.md) | [사용자 시나리오](docs/SCENARIOS.md) | [핵심 유스케이스](docs/USECASES.md) | [계약 스키마](docs/CONTRACTS.md) | [클래스 설계](docs/CLASS_DIAGRAM.md) | [운영 가이드](docs/OPERATIONS.md) | [웹 콘솔 설계](docs/WEB_UI.md)
 
-> **상태: 코어 런타임, 웹 운영 콘솔, 외부 거버넌스 및 양방향 문서 발행 구현 완료 (2026-11-29).** 헥사고날 도메인 코어(`internal/core`), 구역 분리형 2계층 원장, 실물 마크다운/JSON 공유 산출물 허브, 피드백/이슈/릴리즈 거버넌스(`core/delivery`), 3종 `git worktree` 격리실과 정량 지표 경쟁 실행(`fan_out`), 허용목록 러너, 5대 네이티브 대의원 실행기(`CLIDelegate`: `magi`, `agy`, `claude`, `codex`, `opencode`), 11종 외부 트래커/CI/GitOps/카나리/문서/인시던트 커넥터(`adapter/connector`: GitHub, GitLab, Confluence, Argo CD, Prometheus, Jira, Linear, Sentry, Alertmanager, Slack, Webhook)와 옵시디언 호환 마크다운 Vault(양방향 완료 보고서 및 릴리즈 노트 발행 포함), 상시 백그라운드 스케줄러(`[scheduler]`), 비용 및 승인 품질 집계(`cost-ui` / `UsageProjection`), 시스템 환경 진단 및 설정 편집기(`settings-ui`), 단축 CLI(`cmd/nerv`) 및 GWT 멀티모듈 웹 콘솔(`cmd/nerv-web` + `clients/web/ui`)이 구현 및 검증되어 있습니다.
+> **상태: 코어 런타임, 단일 바이너리 내장 웹 콘솔, 실시간 스티어링/중단, 다중 이슈 거버넌스 및 양방향 문서 발행 구현 완료 (2026-11-29).** 헥사고날 도메인 코어(`internal/core`), 구역 분리형 2계층 원장, 실물 마크다운/JSON 공유 산출물 허브, 피드백/다중 이슈 묶음 배정 및 에이전트 댓글 종결/릴리즈 거버넌스(`core/delivery`, `app`), 결정 전 실시간 에이전트 스티어링 및 하위 프로세스 즉시 중단(`app/steering.go`), 좌석 멀티세션 직통 질의, 3종 `git worktree` 격리실과 정량 지표 경쟁 실행(`fan_out`), 허용목록 러너, 5대 네이티브 대의원 실행기(`CLIDelegate`: `magi`, `agy`, `claude`, `codex`, `opencode`), 11종 외부 트래커/CI/GitOps/카나리/문서/인시던트 커넥터(`adapter/connector`: GitHub, GitLab, Confluence, Argo CD, Prometheus, Jira, Linear, Sentry, Alertmanager, Slack, Webhook)와 옵시디언 호환 마크다운 Vault(양방향 완료 보고서 및 릴리즈 노트 발행 포함), 상시 백그라운드 스케줄러(`[scheduler]`), 비용 및 승인 품질 집계(`cost-ui` / `UsageProjection`), 시스템 환경 진단 및 설정 편집기(`settings-ui`), 단축 CLI(`cmd/nerv`) 및 단일 바이너리 내장(`make install`) GWT 멀티모듈 웹 콘솔(`cmd/nerv-web` + `clients/web/ui`)이 구현 및 검증되어 있습니다.
 
 **NERV**(`nerv`)는 여러 네이티브 AI 에이전트(**Magi** `magi`, **Google Antigravity** `agy`, **Claude Code** `claude`, **OpenAI Codex** `codex`, **OpenCode** `opencode` 및 도메인 MCP 에이전트)를 지휘해 소프트웨어와 MSA의 문제를 실제로 해결하고 지속 개선하는 **관리자용 문제 해결/작전 통제 런타임**입니다.
 
@@ -34,7 +34,7 @@
 flowchart LR
     S["관측 신호 / 목표"] --> T["1. Case 생성 & 오르막 조사<br/>역할 부족 시 표준 직군 배치 요청"]
     T --> D{"2. 관리자 결정 수신함<br/>헌장 비준, 직군 배치, 반출 승인"}
-    D -->|승인| E["3. 내리막: Cell 격리 실행<br/>Magi, Antigravity, Claude, Codex"]
+    D -->|승인| E["3. 내리막: Cell 격리 실행<br/>Magi, Antigravity, Claude, Codex, OpenCode"]
     E --> G["4. Verify Cell & 통합 재검증<br/>허용목록 러너 + 이종 모델 감사"]
     G --> H[("5. 공유 산출물 허브 등재<br/>정본 자산만 Zone 분리 게시")]
     G --> M[("6. 리플렉션 → 유휴 시 드림<br/>Zone 규칙 준수 하에 Dossier 공고화")]
@@ -70,7 +70,7 @@ flowchart LR
 - [상세 아키텍처 명세](docs/ARCHITECTURE.md) — 계층/원장 분리, 언덕 상태머신, 몬테카를로 예측, 모델 엔드포인트 기반 Zone 통제, 통합 병합 절차, 외부 커넥터 경계, 9대 직군 및 리플렉션/드림 설계
 - [인간 중심 인터페이스 & UX 디자인 명세](docs/UX_DESIGN.md) — 7초 판단 4단 카드, 생명주기 추적 리본, 암기 제로 키보드/CLI 단축 조작, 반출 심사 및 배포 잠금 UI, MD3 토큰/테마 체계
 - [종단간 사용자 시나리오](docs/SCENARIOS.md) — 제로베이스 도입(`S-00`)부터 온콜 장애 해결/혼합 구역 반출 협업/쿼터 페일오버/인젝션/재오픈 차단/폐쇄망 오프라인 운용(`S-05`)까지의 시간순 실무 흐름
-- [핵심 유스케이스 및 검증 추적표](docs/USECASES.md) — `UC-01`~`UC-09` 시퀀스 다이어그램, 실패/복구 흐름 및 자동화 테스트(`Test*`) 1:1 매핑
+- [핵심 유스케이스 및 검증 추적표](docs/USECASES.md) — `UC-01`~`UC-10` 시퀀스 다이어그램, 실패/복구 흐름 및 자동화 테스트(`Test*`) 1:1 매핑
 - [데이터/산출물/직군 계약](docs/CONTRACTS.md) — 전역/케이스 원장 어휘, 오염 해제(`untainted_via`), 결정 카드, 공유 산출물, 피드백/이슈/릴리즈/외부 링크, `Pact`, `UsageProjection` 및 REST/WebSocket 정본 스키마
 - [도메인/포트/어댑터 클래스 다이어그램](docs/CLASS_DIAGRAM.md) — 코어 엔티티 및 헥사고날 포트/어댑터 구조도
 - [런타임/CLI 운영 및 검증 가이드](docs/OPERATIONS.md) — `.nerv` 물리 레이아웃, `nerv.toml` 설정, `nerv` CLI 전 명령어 레퍼런스, 내장 러너 및 즉시 롤백 절차

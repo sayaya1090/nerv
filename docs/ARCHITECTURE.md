@@ -2,7 +2,7 @@
 
 [↑ 프로젝트 README](../README.md) | [요구사항 정의서 →](REQUIREMENTS.md) | [인간 중심 UX 설계 →](UX_DESIGN.md) | [핵심 유스케이스 →](USECASES.md) | [데이터/산출물/직군 계약 →](CONTRACTS.md) | [클래스 설계 →](CLASS_DIAGRAM.md) | [런타임/CLI 운영 가이드 →](OPERATIONS.md) | [웹 콘솔 설계 →](WEB_UI.md)
 
-> **아키텍처 정본 명세 (2026-11-28).** 본 문서는 NERV(`nerv`)의 헥사고날 계층 구조, 전역/케이스 원장 분리, 언덕 상태머신, 예측 모델, 모델 엔드포인트 기반 보안 구역(`Zone`) 통제, 3종 `Cell` 병합 절차, 외부 커넥터 통제 봉투, 표준 직군 기반 리플렉션/드림 숙성 모델을 정의합니다. 세부 JSON 스키마는 [CONTRACTS.md](CONTRACTS.md)에 있습니다.
+> **아키텍처 정본 명세 (2026-11-29).** 본 문서는 NERV(`nerv`)의 헥사고날 계층 구조, 전역/케이스 원장 분리, 언덕 상태머신, 예측 모델, 모델 엔드포인트 기반 보안 구역(`Zone`) 통제, 3종 `Cell` 병합 절차, 결정 전 실시간 스티어링 및 다중 이슈 거버넌스, 외부 커넥터 통제 봉투, 표준 직군 기반 리플렉션/드림 숙성 모델을 정의합니다. 세부 JSON 스키마는 [CONTRACTS.md](CONTRACTS.md)에 있습니다.
 
 ---
 
@@ -32,8 +32,8 @@
 
 ```mermaid
 flowchart TB
-    subgraph manager ["관리자 화면 (감독, 결정, 예측)"]
-        WEB["nerv CLI & handbook 기반 GWT 멀티모듈 웹 콘솔 (cmd/nerv-web + clients/web/ui)<br/>shell-ui, inbox-ui, cases-ui, hub-ui, seats-ui, releases-ui, agents-ui"]
+    subgraph manager ["관리자 화면 (감독, 결정, 실시간 스티어링, 예측)"]
+        WEB["nerv CLI & handbook 기반 GWT 멀티모듈 웹 콘솔 (cmd/nerv-web + clients/web/ui)<br/>shell-ui, inbox-ui, cases-ui, hub-ui, seats-ui, releases-ui, agents-ui, cost-ui, settings-ui"]
     end
 
     subgraph nerv ["nerv 작전 통제 코디네이터"]
@@ -75,9 +75,9 @@ flowchart TB
 ### 1.2 관리자 웹 콘솔 프레임워크 (`handbook` 기반 GWT 멀티모듈 + Go BFF)
 
 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`)은 `handbook` 프로젝트의 마이크로 프론트엔드 아키텍처를 채택합니다(상세 규약은 [WEB_UI.md](WEB_UI.md) 참조):
-- **화면 단위 GWT 모듈 분리**: 공용 라이브러리(`nerv-bridge`, `ui-components`) 위에 `shell-ui`, `inbox-ui`(결정 수신함), `cases-ui`(진행 단계 파이프라인/케이스 보드/상세), `hub-ui`(공유 산출물 허브/계보), `seats-ui`(9대 직군/`Role Dossier` 열람/가지치기), `releases-ui`(추적 그래프/릴리즈 관문/배포/롤백), `agents-ui`(에이전트 쿼터/스쿼드×팀 배정 격자) 7개 모듈을 독립 `<module>.nocache.js`로 컴파일합니다. 화면 모듈끼리는 직접 의존하지 않으며 `window` 전역 브리지(`WindowRenderBridge` 등)로만 협력합니다.
+- **화면 단위 GWT 모듈 분리**: 공용 라이브러리(`nerv-bridge`, `ui-components`) 위에 `shell-ui`, `inbox-ui`(결정 수신함), `cases-ui`(다중 이슈 트리아지/종결, 진행 단계 파이프라인, 케이스 보드, 결정 전 실시간 스티어링/중단 콕핏, 상세 DAG), `hub-ui`(공유 산출물 허브/계보), `seats-ui`(9대 직군, 유휴 좌석 멀티세션 직통 상담, `Role Dossier` 열람/가지치기), `releases-ui`(추적 그래프/릴리즈 관문/배포/롤백), `agents-ui`(에이전트 쿼터/런타임 직통 개입/스쿼드×팀 배정 격자), `cost-ui`(구역별 토큰/재시도 낭비/고무도장 승인 품질), `settings-ui`(언어/테마/실시간 `Doctor` 진단/`nerv.toml` 편집) 9개 진입 모듈을 독립 `<module>.nocache.js`로 컴파일합니다. 화면 모듈끼리는 직접 의존하지 않으며 `window` 전역 브리지(`WindowRenderBridge` 등)로만 협력합니다.
 - **기술 스택**: Java 21, `dev.sayaya.gwt`(`2.4.0` / GWT `2.13.1`), `Elemento`(`2.5.14`), `sayaya-ui`(`2.5.0.9`, Material Design 3 Web Components), `sayaya-rx`(`3.0.0`, `BehaviorSubject` 슬라이스 스토어), Playwright E2E 브라우저 검증(`clients/web/ui/test/console.cjs`, `demo/demo-smoke.cjs`).
-- **무외부망 Go BFF 호스팅**: `cmd/nerv-web`이 로컬 벤더링된 `sayaya-ui.js`, `rxjs.umd.min.js`(SRI 고정)와 컴파일된 콘솔 자산/파비콘(`favicon.svg`)을 외부 CDN 호출 없이 직접 서빙하며, `shell-ui`가 탭당 단일 실시간 연결을 독점 소유합니다(`/api/stream` WebSocket 통합 이벤트 스트림 + `sayaya-rx` 슬라이스 스토어 — [WEB_UI.md](WEB_UI.md) §3.3).
+- **무외부망 단일 바이너리 Go BFF 호스팅**: `cmd/nerv-web`(`make install` 시 `go:embed`로 정적 자산 단일 바이너리 내장, 임의 `cwd` 자산 무신뢰)이 로컬 벤더링된 `sayaya-ui.js`, `rxjs.umd.min.js`(SRI 고정)와 컴파일된 콘솔 자산/파비콘(`favicon.svg`)을 외부 CDN 호출 없이 직접 서빙하며, `shell-ui`가 탭당 단일 실시간 연결을 독점 소유합니다(`/api/stream` WebSocket 통합 이벤트 스트림 + `sayaya-rx` 슬라이스 스토어 — [WEB_UI.md](WEB_UI.md) §3.3).
 
 ---
 
@@ -197,7 +197,7 @@ CASE-15  레거시 정산 배치 메모리 누수     ⚠ 오르막 정체 (At R
 7. **생산 에이전트의 설정/훅 변조를 통한 검증 단계 오염 (`Verify Poisoning`)**: 작업 `Cell` 쓰기 권한을 가진 생산 에이전트가 `.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.vscode/`, `AGENTS.md`, `CLAUDE.md`, `.git/hooks/`, `nerv.toml` 등을 고쳐 직후 실행되는 검증 에이전트의 시스템 지침이나 훅 명령을 가로채는 공격입니다. 커널 샌드박스 쓰기 차단과 `Verify Cell` 진입 전 스냅샷 대조(`ErrProtectedPathTampered`) 두 겹으로 방어합니다.
 8. **결정 전 질의(`Ask Before Decide`)를 통한 관리자 판단 유도**: 오염된 입력을 접한 대의원이 자유 산문 질의응답(`/api/decisions/ask`)에서 사실과 다른 안심 문구를 생성해 고위험 승인을 유도하는 경로입니다. 질의는 빈 일회용 스크래치 셀에서만 실행하고, 화면에는 `에이전트 답변, 검증 안 됨` 배지와 경고문을 붙여 고위험 카드에서 기본 접힘 처리하며, 승인 자체는 서버 발급 일회용 근거 열람 토큰(`evidence_token`)으로만 열리게 분리합니다.
 
-따라서 `Zone`은 에이전트 바이너리 이름(`claude`, `codex`, `agy`, `magi`)으로 정하지 않고 **`EndpointProfile` × `선언형 마운트/이그레스 샌드박스`**로 판정합니다:
+따라서 `Zone`은 에이전트 바이너리 이름(`claude`, `codex`, `agy`, `magi`, `opencode`)으로 정하지 않고 **`EndpointProfile` × `선언형 마운트/이그레스 샌드박스`**로 판정합니다:
 - **`secure` 구역 기동 조건**: 인가된 사내 로컬 서버/전용 VPC/무보존 게이트웨이에만 연결됩니다. 기본 활성화된 OS 샌드박스(`sandbox-exec` / `bwrap --unshare-net`)가 실행별 격리 `HOME`, `TMPDIR`(`/tmp/nerv-runtime-<uid>`)만 쓰기 허용하고, **호스트 유닉스 소켓 전체를 차단**한 채 코디네이터가 기동한 **256비트 토큰 인증 역프록시** 단일 포트(Linux는 `--unshare-net` 내부 유닉스 소켓 브리지)만 허용합니다.
 - **`open` 구역 기동 조건 및 작업 디렉터리 fail-closed 불변식**: 사내 저장소 미마운트에 더해 `CLIDelegate`는 `open` 실행의 `Workdir`이 현재 프로세스 디렉터리(`cwd`), 임의의 `.git` 상위 디렉터리, 또는 `RepoRoot`/`ExtraRepoRoots` 내부에 위치하면 즉시 `ErrOpenWorkdirInsideRepo`로 실행을 거부합니다(`GitWorktreeProvider`도 저장소 내부 `.nerv/cells`가 전달되면 `open` 셀 루트를 자동으로 저장소 외부 런타임 경로로 격리 배치). 또한 **호스트 사용자 홈 디렉터리(`~`)와 `cwd`의 git 최상위 경로를 기본 읽기 거부**하고, 루프백(`localhost:*`), 사설망(`10/8`, `172.16/12`, `192.168/16`), 클라우드 메타데이터(`169.254.0.0/16`) 및 `allowed_domains` 밖의 외부 도메인 이그레스를 차단합니다(`ValidateOpenEgressTarget`). 웹 콘솔(`cmd/nerv-web -unix`)도 `0600` 유닉스 소켓과 구역별 토큰(`secure_token` / `open_token`)으로 격리됩니다.
 
@@ -246,7 +246,7 @@ LLM이 작성한 `Pact` 초안에 `sh -c "..."`나 임의 실행 파일 경로�
 ### 4.2 보호 경로 불변 검증, 일회용 `Verify Cell`(고위험 2인 검증 포함) 및 `Integration Cell` 병합 순서
 
 1. **에이전트 설정/훅 보호 경로(`Protected Harness & Hook Paths`) 불변 강제**:
-   - 작업 `Cell`(`Execute`)에서도 에이전트 설정/확장/훅 경로(`.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.cursor/`, `.vscode/`, `.github/`, `.git` 워크트리 포인터 파일 및 `.git/hooks/`, `.git/config`, `.gitattributes`, `.gitconfig`, `.gitmodules`, 루트 및 하위 디렉터리 내 대소문자 무관 `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `nerv.toml`, `.nerv/`)는 수정하거나 `local_inputs`/`local_outputs` 슬롯으로 선언할 수 없습니다. `allow_protected_paths: true`가 선언된 `Pact`는 Loop 1 무인 자동 비준에서 제외되어 반드시 관리자 명시 비준을 거쳐야 합니다.
+   - 작업 `Cell`(`Execute`)에서도 에이전트 설정/확장/훅 경로(`.claude/`, `.codex/`, `.gemini/`, `.opencode/`, `.agents/`, `.cursor/`, `.vscode/`, `.github/`, `.git` 워크트리 포인터 파일 및 `.git/hooks/`, `.git/config`, `.gitattributes`, `.gitconfig`, `.gitmodules`, 루트 및 하위 디렉터리 내 대소문자 무관 `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `opencode.json`, `opencode.jsonc`, `nerv.toml`, `.nerv/`)는 수정하거나 `local_inputs`/`local_outputs` 슬롯으로 선언할 수 없습니다. `allow_protected_paths: true`가 선언된 `Pact`는 Loop 1 무인 자동 비준에서 제외되어 반드시 관리자 명시 비준을 거쳐야 합니다.
    - 1차로 OS 샌드박스(`bwrap --ro-bind` / Seatbelt `deny file-write*`)가 존재하는 보호 경로의 쓰기를 커널에서 차단하고, 2차로 실행 전후 재귀 스냅샷(`snapshotProtectedCellPaths`, 읽기 오류 시 fail-closed)과 `git diff --name-status <BaseSHA>..<HeadSHA>`를 대조합니다. 명시적 관리자 예외 승인 없이 보호 경로가 추가/수정/삭제/심볼릭링크된 경우 러너를 실행하지 않고 즉시 `ErrProtectedPathTampered`로 관문을 실패 처리하며, `fan_out > 1` 경쟁 실행 중에는 다른 후보가 통과했더라도 단 하나의 후보에서 변조가 감지되는 즉시 전체 경쟁을 중단하고 감사 이벤트를 기록합니다.
 2. **태스크별 `Verify Cell` 검사 및 고위험 2인 이종 검증(`verify_quorum: 2`)**:
    - 에이전트가 자기 작업 `Cell`(파동 단위 병렬 상한 `MaxParallelCells` 지원)에서 실행을 마치면, 테스트 캐시/임시 파일이 산출물을 오염시키지 않도록 해당 커밋의 **일회용 복제본(`Verify Cell`)**에서 허용목록 러너를 돌립니다.
@@ -305,17 +305,17 @@ flowchart LR
 
 ---
 
-## 6. 실측 검증된 4대 네이티브 대의원 어댑터 계약 (`DelegateAdapter`)
+## 6. 실측 검증된 5대 네이티브 대의원 어댑터 계약 (`DelegateAdapter`)
 
-설치된 4개 CLI의 실제 플래그 대조 결과를 바탕으로 다섯 메서드(`Probe`, `Consult`, `Execute`, `Verify`, `Interrupt`)와 금지 플래그를 고정합니다.
+설치된 5개 CLI(`magi`, `agy`, `claude`, `codex`, `opencode`)의 실제 플래그 대조 결과를 바탕으로 다섯 메서드(`Probe`, `Consult`, `Execute`, `Verify`, `Interrupt`)와 금지 플래그를 고정합니다.
 
-| 메서드 | 허용 변이 | 목적 | 4대 하네스별 구체적 실행 규격 (금지 플래그 포함) |
+| 메서드 | 허용 변이 | 목적 | 5대 하네스별 구체적 실행 규격 (금지 플래그 포함) |
 |---|---|---|---|
-| `Probe(ctx)` | 없음 | 실행 파일/버전/모델/인증/엔드포인트 `Zone` 적합성 확인 | `ValidateSeatBinding` 선검증 후 격리된 일회용 `HOME`/`TMPDIR` 환경에서 버전 응답 확인 (`magi -version` / `--version`, `agy --version`, `claude --version`, `codex --version`) |
-| `Consult(ctx, req)` | **읽기 전용** | 오르막 조사 및 조율 회기 발언 (`.git` 포함 실행 전후 트리 해시 대조 강제) | **Magi**: `magi -p - -output json -profile safe -permission deny`<br/>**Antigravity**: `cwd` 고정 + `agy --print --mode plan --sandbox` *(`--sandbox`는 터미널 제한이므로 쓰기 차단은 `--mode plan` + OS 읽기 전용 샌드박스가 담당)*<br/>**Claude**: `claude -p --restricted --permission-mode plan --permission-prompts none --strict-mcp-config`<br/>**Codex**: `codex exec --json -C <dir> --sandbox read-only --ephemeral` |
-| `Execute(ctx, cell, task)` | **`cell.Path` 한정** | 내리막 격리 `Cell` 구현 및 정형 산출물 생성 | **Magi**: `cell.Path` 내 `magi -daemon -client-owned -profile standard -time-budget <Nm>`<br/>**Antigravity**: `cwd=cell.Path` + `agy --print --mode auto --sandbox --input-format stream-json --output-format stream-json`<br/>**Claude**: `cwd=cell.Path` + `claude -p --permission-mode acceptEdits --permission-prompts none --max-budget-usd <B> --output-format stream-json`<br/>**Codex**: `codex exec --json -C <cell.Path> --sandbox workspace-write --approve-for-me` |
-| `Verify(ctx, vcell, req)` | **`Verify Cell` 내 러너만** | 허용목록 러너 실행 후 작성자와 **다른 모델 계열**로 독립 감사 | 코디네이터가 `Verify Cell`에서 러너를 먼저 돌린 뒤, 대의원을 읽기 전용 + 스키마 강제 모드(`agy --json-schema`, `claude --json-schema`, `codex --output-schema`, `magi` JSON 스키마 프롬프트)로 호출해 `SATISFIED`/`UNSATISFIED` 인용 근거 수집 |
-| `Interrupt(ctx, runID)` | 프로세스 종료 | 예산 서킷 브레이커, 타임아웃, 관리자 중단 시 즉시 정지 | **전 하네스 공통 (`Setpgid: true`)**: 독립 프로세스 그룹(`-pgid`) 전체에 `SIGTERM` 전송 → 유예 시간(기본 `5초`) 후 미종료 시 `-pgid` 전체에 `SIGKILL` |
+| `Probe(ctx)` | 없음 | 실행 파일/버전/모델/인증/엔드포인트 `Zone` 적합성 확인 | `ValidateSeatBinding` 선검증 후 격리된 일회용 `HOME`/`TMPDIR` 환경에서 버전 응답 확인 (`magi -version` / `--version`, `agy --version`, `claude --version`, `codex --version`, `opencode --version`) |
+| `Consult(ctx, req)` | **읽기 전용** | 오르막 조사 및 조율 회기 발언 (`.git` 포함 실행 전후 트리 해시 대조 강제) | **Magi**: `magi -p - -output json -profile safe -permission deny`<br/>**Antigravity**: `cwd` 고정 + `agy --print --mode plan --sandbox` *(`--sandbox`는 터미널 제한이므로 쓰기 차단은 `--mode plan` + OS 읽기 전용 샌드박스가 담당)*<br/>**Claude**: `claude -p --restricted --permission-mode plan --permission-prompts none --strict-mcp-config`<br/>**Codex**: `codex exec --json -C <dir> --sandbox read-only --ephemeral`<br/>**OpenCode**: 동일 샌드박스 내부 단일 예약 포트 `opencode serve` 사이드카 + `opencode run --standalone --archived --agent plan --format json` (`OPENCODE_CONFIG_CONTENT`로 프록시 `proxyToken` / 직접 `open` `"{env:<auth_env>}"` / 무인증 `"nerv-local"` 인증 분리) |
+| `Execute(ctx, cell, task)` | **`cell.Path` 한정** | 내리막 격리 `Cell` 구현 및 정형 산출물 생성 | **Magi**: `cell.Path` 내 `magi -daemon -client-owned -profile standard -time-budget <Nm>`<br/>**Antigravity**: `cwd=cell.Path` + `agy --print --mode auto --sandbox --input-format stream-json --output-format stream-json`<br/>**Claude**: `cwd=cell.Path` + `claude -p --permission-mode acceptEdits --permission-prompts none --max-budget-usd <B> --output-format stream-json`<br/>**Codex**: `codex exec --json -C <cell.Path> --sandbox workspace-write --approve-for-me`<br/>**OpenCode**: `cwd=cell.Path` + `opencode run --standalone --archived --agent build --auto --format json` |
+| `Verify(ctx, vcell, req)` | **`Verify Cell` 내 러너만** | 허용목록 러너 실행 후 작성자와 **다른 모델 계열**로 독립 감사 | 코디네이터가 `Verify Cell`에서 러너를 먼저 돌린 뒤, 대의원을 읽기 전용 + 스키마 강제 모드(`agy --json-schema`, `claude --json-schema`, `codex --output-schema`, `magi`/`opencode` JSON 스키마 프롬프트 및 `plan` 모드)로 호출해 `SATISFIED`/`UNSATISFIED` 인용 근거 수집 |
+| `Interrupt(ctx, runID)` | 프로세스 종료 | 예산 서킷 브레이커, 타임아웃, 관리자 실시간 중단(`SteerCase`) 시 즉시 정지 | **전 하네스 공통 (`Setpgid: true`)**: 독립 프로세스 그룹(`-pgid`) 전체에 `SIGTERM` 전송 → 유예 시간(기본 `5초`) 후 미종료 시 `-pgid` 전체에 `SIGKILL` |
 
 - **전 하네스 공통 금지 플래그**: 영역 탈출 및 무단 원격 실행을 부르는 `--add-dir`, `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `agy --remote-agent`/`--remote-control`, `claude --cloud`/`--remote-control`, `codex --remote`는 어댑터 인자 빌더에서 하드코딩으로 차단합니다.
 
@@ -352,6 +352,8 @@ NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편�
   4. **인바운드 전 구역 오염 강제**: `zone = "open"`뿐 아니라 `zone = "secure"` 커넥터로 수렴된 외부 이슈/웹훅 텍스트도 항상 `external_sourced: true`(`is_tainted == true`)로 기록해, 외부 입력이 `Extractor Quarantine` 없이 `secure` 쓰기 태스크로 유입되는 경로를 차단합니다.
   5. **아웃바운드 반출 통제 및 전 구역 SSRF 차단**: `secure` 커넥터의 외부 공개 호스트 상태 전송(`PushGovernanceStatus`)은 기본 차단되며(`ErrSecurePublicPushBlocked`), `hybrid-zones`에서 운영자가 `allow_outbound_push = true`를 명시한 경우에만 허용됩니다(`vpc-private`, `airgapped`에서는 퍼블릭 호스트 전송 원천 금지). 루프백/링크로컬(`169.254.0.0/16`)/미지정 주소(`0.0.0.0`) SSRF 차단과 HTTPS→HTTP 다운그레이드 리다이렉트 거부는 `open`, `secure` 전 구역 커넥터에 동일 적용됩니다.
   6. **웹훅 2단계 재전송 차단/이슈 재개 동기화/비밀 URL 마스킹**: 서명 검증(`X-Hub-Signature-256`, `X-Slack-Signature` + `X-Slack-Request-Timestamp`, 상수 시간 SHA-256 `X-Gitlab-Token`, `X-Nerv-Signature-256` + `X-Nerv-Timestamp` `±300s`) 후 `<stateRoot>/webhook-deliveries.json`(`flock` 보호)에 `in_flight` 임대를 먼저 잡아 동시 중복 요청을 차단하고, 원장 반영이 성공했을 때만 `committed`로 확정하며 실패 시 임대를 해제해 공급자 재시도가 누락 없이 재개되게 합니다. 또한 외부 종료로 `verified` 처리된 이슈(`externally_verified`)가 다시 열리면 즉시 미해결 상태로 되돌려 릴리즈 준비 관문을 차단합니다. Slack/일반 웹훅의 비밀 토큰이 포함된 URL 경로/쿼리는 `Target()`, HTTP 클라이언트 오류, 웹 응답에서 모두 `RedactedOrigin`으로 마스킹됩니다.
+  7. **N:1 다중 이슈 묶음 배정, 교차 구역 비노출 매핑 및 에이전트 댓글 종결 (`internal/app/issue_seat_ops.go`)**: 인입된 여러 유사 이슈를 하나의 신규 케이스로 묶어 발행하거나(`BundleIssuesIntoNewCase`, 구역별 배치 기록 및 부분 실패 시 멱등 재개) 진행 중인 케이스에 배정(`AssignIssuesToCase`)합니다. 이때 `open` 이슈를 `secure` 케이스에 배정하는 교차 구역 연결은 `ledger/open/global.jsonl`에 쓰지 않고 `ledger/secure/cross-zone-issue-cases.json`에만 기록해 `open` 릴리스 산출물에 비공개 케이스 ID가 새지 않게 합니다. 케이스 없이 처리 가능한 중복/불필요 이슈나 검증이 완료된 이슈는 에이전트가 종결 댓글을 작성해 GitHub 이슈, GitLab 이슈/MR(`state_event=close`)까지 닫을 수 있되, 미지원 커넥터는 댓글 게시 전에 `SupportsIssueClose`로 거절하고 조사 중인 미검증 이슈의 `completed` 종결은 `ErrIssueVerificationRequired`로 차단합니다.
+  8. **실시간 에이전트 요청-출력 대조 테일링과 결정 전 스티어링/선점 중단 (`internal/app/steering.go`, `internal/adapter/delegate/cli.go`)**: 코디네이터는 에이전트 실행 등록 시 전달된 요청 요약과 프롬프트(`RequestSummary`, `RequestPrompt` — 주입된 스티어링 지시 및 회상된 보관함 수칙 포함)를 기록하고, `CLIDelegate`는 하위 프로세스 실행 중 표준출력을 실시간 탭(`streamTapWriter`, `stream-json`/`opencode` JSON 이벤트 정규화 및 프록시 토큰 마스킹 포함)해 `ActiveRunInfo.LatestOutput`(`3KB` UTF-8 테일 상한)을 갱신하며, 완료/중단/실패 시 `case-outputs/<zone>/<caseID>.jsonl`에 요청과 최근 출력 쌍(`CaseAgentOutputEntry`, `secure` 케이스 또는 `secure` 좌석/태스크 항목은 `secure`에만 보관)을 남깁니다. 관리자는 `/cases`, `/cases/<id>`, `/agents`(또는 `nerv case outputs`)에서 에이전트가 받은 요청과 실제 출력을 나란히 읽고 `SteerCase`를 호출해 무중단 방향 교정(`nudge`) 또는 즉시 선점 중단(`interrupt` / `interrupt_and_steer`, `ErrManagerInterrupted` 단락으로 오탐 페일오버 카드 없이 `coordinating` 전환)을 수행합니다.
 
 ---
 
@@ -365,3 +367,4 @@ NERV가 Jira/GitHub Issues/Confluence 같은 범용 트래커나 위키의 편�
 | **v0.2 — 9대 표준 직군 & 리플렉션/드림(`Role Dossier`)** |, 4대 네이티브 어댑터(`magi`, `agy`, `claude`, `codex`) 및 모델/프로바이더/하네스 3축 페일오버<br/>/ 9종 표준 직군 배치(`SeatProvisioner`, 네임스페이스 게시 권한 적용)<br/>/ 구역 규칙이 적용된 `Reflection` + `Dream`(4,096 토큰 예산/미인용/무효 원칙 강등) | **구현 완료** (다중 Seat 독립 숙성, 오염 요약 배제, 고무도장 승인 품질 측정 포함) |
 | **v0.3 — `handbook` 기반 GWT 멀티모듈 웹 콘솔 & Stage 2 몬테카를로 ETA** | - `clients/web/ui`(`nerv-bridge`, `ui-components`, `shell-ui` 외 화면 모듈 8종: `inbox`, `cases`, `hub`, `seats`, `releases`, `agents`, `cost`, `settings`) + `cmd/nerv-web` Go BFF 단일 WebSocket(`/api/stream`) 서빙 (레거시 `/api/events` SSE 제거)<br/>- 다크/라이트 테마, 한/영 언어팩, 실시간 `Doctor` 진단 및 `nerv.toml` 설정 편집, Playwright E2E(`console.cjs`, `demo-smoke.cjs`) 및 몬테카를로 `P50/P85` ETA | **구현 완료** |
 | **v0.4 — MSA 2-루프 자가개선, 경쟁 실행, 11종 외부 거버넌스 및 상시 스케줄러** | - `Stale` 산출물 점검(`nerv hub triage-stale`), Loop 1 자동 채택/폐기 루프, Loop 2 `Expand → Migrate → Contract`(`contract_retire`) 집행기, 상시 백그라운드 스케줄러(`[scheduler]`: `connector_sync`, `idle_dream`, `stale_triage`)<br/>- 정량 지표 경쟁 실행(`fan_out` + `winner_metric`) 및 11종 외부 트래커/CI/GitOps(Argo CD)/카나리(Prometheus)/문서(Confluence/Obsidian 양방향 발행) 연동 | **구현 완료** |
+| **v0.5 — OpenCode 5대 하네스, 단일 바이너리 내장 콘솔, 다중 이슈 종결 및 결정 전 실시간 스티어링** | - `opencode` 5번째 네이티브 대의원 통합(`opencode serve` 샌드박스 사이드카 및 프록시/`auth_env` 인증 분리) 및 `make install` 단일 바이너리(`go:embed`) 웹 콘솔 내장 서빙<br/>- 다중 이슈 일괄 케이스 발행/배정(`open → secure` 교차 케이스 ID 비노출 분리 저장), 에이전트 댓글 기반 이슈/GitLab MR 종결, 좌석 멀티세션 직통 질의 및 결정 전 실시간 스티어링/중단(`SteerCase`) | **구현 완료** |

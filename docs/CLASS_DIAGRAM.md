@@ -114,6 +114,9 @@ classDiagram
         +String[] FeedbackIDs
         +String ActiveCaseID
         +String TargetReleaseID
+        +String ResolutionKind
+        +bool ExternallyVerified
+        +bool ExternallyClosed
     }
 
     class Release {
@@ -147,10 +150,16 @@ classDiagram
     class Service {
         +OpenCase(ctx, id, goal, zone, min, cost) Case
         +InvestigateCase(ctx, req) InvestigateResult
+        +SteerCase(ctx, req) SteerCaseResult
+        +ListActiveRuns(caseID) ActiveRunInfo[]
         +ProvisionSeat(ctx, seat, profile) error
         +SwitchSeatRouting(ctx, seatID, zone, update) error
+        +AskSeatDirectly(ctx, readerZone, seatID, sessionID, q) SeatInquiry
         +RecordFeedback(ctx, fb) error
         +OpenIssue(ctx, issue) error
+        +AssignIssuesToCase(ctx, issueIDs, caseID) Issue[]
+        +BundleIssuesIntoNewCase(ctx, issueIDs, caseID, goal, zone, min, cost) Case
+        +CloseIssueWithAgentComment(ctx, req) CloseIssueResult
         +PlanRelease(ctx, rel) String
         +UpdateReleaseMilestone(ctx, relID, msID, status, art, waiveDec, actor) Release
         +DeployRelease(ctx, relID, actor) Release

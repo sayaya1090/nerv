@@ -454,6 +454,7 @@ public class Cases implements EntryPoint {
             externalLinks(c, values(row, "external_links"));
             List<JSONValue> activeRuns = values(row, "active_runs");
             List<JSONValue> steerNotes = values(row, "steering_notes");
+            List<JSONValue> recentOutputs = values(row, "recent_outputs");
             if (!activeRuns.isEmpty() || !steerNotes.isEmpty()) {
                 HTMLElement pills = add(c, "div", "");
                 pills.className = "case-steer-pills";
@@ -465,6 +466,7 @@ public class Cases implements EntryPoint {
                             .setAttribute("data-tone", "warn");
                 }
             }
+            renderCaseCardOutputSnippet(c, activeRuns, recentOutputs);
             stageStepper(c, state);
             populateCaseMetrics(c, row);
             HTMLElement cardFoot = add(c, "footer", "");
@@ -521,13 +523,17 @@ public class Cases implements EntryPoint {
         renderPublishedDocs(c, values(row, "published_docs"));
         String focusTarget = Host.consumeSteerFocusCase();
         boolean focusSteer = id.equals(focusTarget);
+        boolean isFinalized = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
         if (Host.canManage()) {
-            boolean isFinalized = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
             if (!isFinalized) {
                 renderMidFlightSteeringCockpit(c, id, state, row, payload, focusSteer);
                 renderCaseExecutionPanel(c, id, row, payload);
+            } else {
+                renderReadOnlyOutputHistory(c, values(row, "recent_outputs"));
             }
             renderAttachDocBox(c, id, openDecisionIds, payload);
+        } else {
+            renderReadOnlyOutputHistory(c, values(row, "recent_outputs"));
         }
 
         HTMLElement detailActions = add(c, "footer", "");
@@ -554,6 +560,7 @@ public class Cases implements EntryPoint {
         if (caseZone.isEmpty()) caseZone = "secure";
         List<JSONValue> activeRuns = values(row, "active_runs");
         List<JSONValue> steeringNotes = values(row, "steering_notes");
+        List<JSONValue> recentOutputs = values(row, "recent_outputs");
 
         HTMLDetailsElement box = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         box.id = "case-steering-cockpit";
@@ -592,6 +599,16 @@ public class Cases implements EntryPoint {
                 if (!str(ar, "task_id").isEmpty()) sb.append(" (").append(str(ar, "task_id")).append(")");
             }
             add(liveBar, "strong", sb.toString());
+        }
+        renderAgentOutputFeed(box, activeRuns, recentOutputs);
+        if (preferredSeat.isEmpty()) {
+            for (int i = recentOutputs.size() - 1; i >= 0; i--) {
+                JSONObject ro = recentOutputs.get(i).isObject();
+                if (ro != null && !str(ro, "seat_id").isEmpty()) {
+                    preferredSeat = str(ro, "seat_id");
+                    break;
+                }
+            }
         }
         if (preferredSeat.isEmpty()) {
             for (JSONValue dn : values(row, "dag_nodes")) {
@@ -747,6 +764,215 @@ public class Cases implements EntryPoint {
             box.scrollIntoView();
             dirInput.focus();
         }
+    }
+
+    private void renderCaseCardOutputSnippet(HTMLElement cardEl, List<JSONValue> activeRuns, List<JSONValue> recentOutputs) {
+        String actor = "";
+        String reqLine = "";
+        String line = "";
+        boolean isLive = false;
+        for (int i = 0; i < activeRuns.size(); i++) {
+            JSONObject ar = activeRuns.get(i).isObject();
+            if (ar == null) continue;
+            String hl = str(ar, "output_headline");
+            if (hl.isEmpty()) hl = lastLines(str(ar, "latest_output"), 1);
+            String rl = str(ar, "request_summary");
+            if (!hl.isEmpty() || !rl.isEmpty()) {
+                actor = str(ar, "seat_id") + " / " + str(ar, "delegate");
+                reqLine = rl;
+                line = hl;
+                isLive = true;
+                break;
+            }
+        }
+        if (line.isEmpty() && reqLine.isEmpty() && !recentOutputs.isEmpty()) {
+            JSONObject last = recentOutputs.get(recentOutputs.size() - 1).isObject();
+            if (last != null) {
+                actor = str(last, "seat_id") + " / " + str(last, "delegate");
+                reqLine = str(last, "request_summary");
+                line = str(last, "headline");
+                if (line.isEmpty()) line = lastLines(str(last, "excerpt"), 1);
+            }
+        }
+        if (line.isEmpty() && reqLine.isEmpty()) return;
+
+        HTMLElement wrap = add(cardEl, "div", "");
+        wrap.className = "case-output-preview";
+        HTMLElement head = add(wrap, "div", "");
+        head.className = "case-output-preview-head";
+        add(head, "strong", Labels.t("cases.s165", "최근 출력") + (actor.isEmpty() ? "" : " (" + actor + ")"));
+        if (isLive) {
+            add(head, "small", Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
+        }
+        if (!reqLine.isEmpty()) {
+            add(wrap, "p", Labels.t("cases.s167", "받은 요청") + ": " + reqLine).className = "case-request-preview-line";
+        }
+        if (!line.isEmpty()) {
+            add(wrap, "p", line).className = "case-output-preview-line";
+        }
+    }
+
+    private void renderRequestBlock(HTMLElement itemEl, String reqSummary, String reqPrompt) {
+        String cleanSum = reqSummary == null ? "" : reqSummary.trim();
+        String cleanPrompt = reqPrompt == null ? "" : reqPrompt.trim();
+        if (cleanSum.isEmpty() && !cleanPrompt.isEmpty()) {
+            cleanSum = lastLines(cleanPrompt, 1);
+        }
+        if (cleanSum.isEmpty()) return;
+
+        HTMLElement reqBox = add(itemEl, "div", "");
+        reqBox.className = "agent-request-block";
+        add(reqBox, "span", Labels.t("cases.s167", "받은 요청") + ":").className = "agent-io-kicker";
+        add(reqBox, "span", cleanSum).className = "agent-request-summary";
+        if (!cleanPrompt.isEmpty() && (lineCount(cleanPrompt) > 1 || cleanPrompt.length() > cleanSum.length() + 12)) {
+            HTMLDetailsElement reqExp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+            reqExp.className = "agent-output-expand agent-request-expand";
+            add(reqExp, "summary", Labels.t("cases.s168", "전달된 요청 전문 펼치기"));
+            add(reqExp, "pre", cleanPrompt).className = "agent-output-full";
+            reqBox.appendChild(reqExp);
+        }
+    }
+
+    private void renderAgentOutputFeed(HTMLElement parent, List<JSONValue> activeRuns, List<JSONValue> recentOutputs) {
+        HTMLElement feed = add(parent, "div", "");
+        feed.id = "case-agent-output-feed";
+        feed.className = "agent-output-feed";
+
+        HTMLElement head = add(feed, "div", "");
+        head.className = "agent-output-feed-head";
+        HTMLElement title = add(head, "div", "");
+        title.className = "agent-output-feed-title";
+        Icons.inline(title, Icons.FILE_LINES);
+        add(title, "span", Labels.t("cases.s157", "에이전트 수신 요청 및 최근 출력 (개입 판단 참고용)"));
+        add(head, "small", Labels.t("cases.s158", "에이전트 출력 원문, 미검증")).setAttribute("data-tone", "warn");
+
+        boolean renderedAny = false;
+        HTMLElement list = add(feed, "div", "");
+        list.className = "agent-output-list";
+
+        for (int i = 0; i < activeRuns.size(); i++) {
+            JSONObject ar = activeRuns.get(i).isObject();
+            if (ar == null) continue;
+            String rawOut = str(ar, "latest_output");
+            if (rawOut.isEmpty()) rawOut = str(ar, "output_headline");
+            String reqSum = str(ar, "request_summary");
+            String reqFull = str(ar, "request_prompt");
+            if (rawOut.isEmpty() && reqSum.isEmpty() && reqFull.isEmpty()) continue;
+            renderedAny = true;
+
+            HTMLElement item = add(list, "div", "");
+            item.className = "agent-output-item";
+            item.setAttribute("data-live-run", "true");
+            HTMLElement meta = add(item, "div", "");
+            meta.className = "agent-output-meta";
+            String who = str(ar, "seat_id") + " / " + str(ar, "delegate");
+            if (!str(ar, "task_id").isEmpty()) who += " [" + str(ar, "task_id") + "]";
+            add(meta, "strong", who);
+            add(meta, "small", Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
+
+            renderRequestBlock(item, reqSum, reqFull);
+            if (!rawOut.isEmpty()) {
+                add(item, "span", Labels.t("cases.s165", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
+                String tail = lastLines(rawOut, 4);
+                add(item, "pre", tail).className = "agent-output-tail";
+                if (lineCount(rawOut) > 4 || rawOut.length() > tail.length() + 12) {
+                    HTMLDetailsElement exp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+                    exp.className = "agent-output-expand";
+                    add(exp, "summary", Labels.t("cases.s163", "최근 출력 전문 펼치기"));
+                    add(exp, "pre", rawOut).className = "agent-output-full";
+                    item.appendChild(exp);
+                }
+            }
+        }
+
+        int shown = 0;
+        for (int i = recentOutputs.size() - 1; i >= 0 && shown < 4; i--) {
+            JSONObject ro = recentOutputs.get(i).isObject();
+            if (ro == null) continue;
+            String excerpt = str(ro, "excerpt");
+            if (excerpt.isEmpty()) excerpt = str(ro, "headline");
+            String reqSum = str(ro, "request_summary");
+            String reqFull = str(ro, "request_prompt");
+            if (excerpt.isEmpty() && reqSum.isEmpty() && reqFull.isEmpty()) continue;
+            renderedAny = true;
+            shown++;
+
+            HTMLElement item = add(list, "div", "");
+            item.className = "agent-output-item";
+            String status = str(ro, "status");
+            item.setAttribute("data-output-status", status);
+
+            HTMLElement meta = add(item, "div", "");
+            meta.className = "agent-output-meta";
+            String who = str(ro, "seat_id") + " / " + str(ro, "delegate");
+            if (!str(ro, "task_id").isEmpty()) who += " [" + str(ro, "task_id") + "]";
+            add(meta, "strong", who);
+
+            String badgeText = "interrupted".equals(status) ? Labels.t("cases.s161", "관리자 중단됨")
+                    : ("failed".equals(status) ? Labels.t("cases.s162", "실행 실패") : Labels.t("cases.s160", "출력 완료"));
+            String badgeTone = "interrupted".equals(status) ? "warn" : ("failed".equals(status) ? "error" : "done");
+            add(meta, "small", badgeText).setAttribute("data-tone", badgeTone);
+
+            renderRequestBlock(item, reqSum, reqFull);
+            if (!excerpt.isEmpty()) {
+                add(item, "span", Labels.t("cases.s165", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
+                String tail = lastLines(excerpt, 3);
+                add(item, "pre", tail).className = "agent-output-tail";
+                if (lineCount(excerpt) > 3 || excerpt.length() > tail.length() + 12) {
+                    HTMLDetailsElement exp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+                    exp.className = "agent-output-expand";
+                    add(exp, "summary", Labels.t("cases.s163", "최근 출력 전문 펼치기"));
+                    add(exp, "pre", excerpt).className = "agent-output-full";
+                    item.appendChild(exp);
+                }
+            }
+        }
+
+        if (!renderedAny) {
+            feed.removeChild(list);
+            add(feed, "p", Labels.t("cases.s164", "아직 기록된 에이전트 요청 및 출력이 없습니다. 원인 조사 또는 셀 실행이 시작되면 전달된 요청과 최근 출력이 여기에 실시간 표시됩니다."))
+                    .className = "agent-output-empty";
+        }
+    }
+
+    private void renderReadOnlyOutputHistory(HTMLElement cardEl, List<JSONValue> recentOutputs) {
+        if (recentOutputs.isEmpty()) return;
+        HTMLDetailsElement box = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        box.className = "inquiry-box";
+        HTMLElement sum = add(box, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.FILE_LINES);
+        add(sum, "span", Labels.t("cases.s166", "에이전트 수신 요청 및 수행 출력 이력"));
+        renderAgentOutputFeed(box, new ArrayList<>(), recentOutputs);
+        cardEl.appendChild(box);
+    }
+
+    private static int lineCount(String text) {
+        if (text == null || text.isEmpty()) return 0;
+        int n = 1;
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) == '\n') n++;
+        }
+        return n;
+    }
+
+    private static String lastLines(String text, int maxLines) {
+        if (text == null) return "";
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) return "";
+        String[] parts = trimmed.split("\\r?\\n");
+        List<String> nonEmpty = new ArrayList<>();
+        for (String p : parts) {
+            if (!p.trim().isEmpty()) nonEmpty.add(p);
+        }
+        if (nonEmpty.isEmpty()) return trimmed;
+        int start = Math.max(0, nonEmpty.size() - maxLines);
+        StringBuilder sb = new StringBuilder();
+        for (int i = start; i < nonEmpty.size(); i++) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(nonEmpty.get(i));
+        }
+        return sb.toString();
     }
 
     private void renderAttachDocBox(HTMLElement cardEl, String caseId, List<String> openDecisionIds, JSONObject payload) {

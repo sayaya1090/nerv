@@ -12,13 +12,14 @@
 |---|---|---|---|---|
 | **UC-01** | 표준 직군 기반 `Seat` 프로비저닝 및 구역/도구 권한 차단 | `core/archetype`, `core/zone`, `app.ProvisionSeat` | 구현됨 | `TestZoneAndDossierInvariants`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
 | **UC-02** | 오르막 50% `AtRisk` 경보, 100% 서킷 브레이커 및 얕은 히스토리 복귀 | `core/caseflow`, `core/forecast` | 구현됨 | `TestCaseHistoryResumeAndNonBlockingDecision`, `TestForecastPriorityAndMonteCarlo` |
-| **UC-03** | 외부 오염(`open`) 산출물의 `Extractor Quarantine` 정형 추출, OS 샌드박스 이그레스/읽기 격리 | `core/pact`, `adapter/runner`, `adapter/delegate` | 구현됨 | `TestValidatePactAndSecurityGuards`, `TestAllowlistRunnersAndSlotBinding`, `TestCLIDelegateProcessGroupInterruptAndReadOnlyGuard`, `TestModelFlagsDefaultSandboxReadDenyAndEgressProxy`, `TestLinuxBwrapAlwaysUnsharesNetworkInSecureZone` |
+| **UC-03** | 외부 오염(`open`) 산출물의 `Extractor Quarantine` 정형 추출, OS 샌드박스 이그레스/읽기 격리 및 OpenCode 인증 분리 | `core/pact`, `adapter/runner`, `adapter/delegate` | 구현됨 | `TestValidatePactAndSecurityGuards`, `TestAllowlistRunnersAndSlotBinding`, `TestCLIDelegateProcessGroupInterruptAndReadOnlyGuard`, `TestModelFlagsDefaultSandboxReadDenyAndEgressProxy`, `TestLinuxBwrapAlwaysUnsharesNetworkInSecureZone`, `TestOpenCodeInlineConfigAuthEnvAndProxySeparation` |
 | **UC-04** | 해시 고정형(`SHA-256`) 비식별 공개 파생본(`@vN.public`) 반출 심사 및 TOCTOU 방어 | `adapter/declass`, `app.ApproveDeclassification` | 구현됨 | `TestDeclassificationScannerAndDelegateGuards`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
 | **UC-05** | 3종 격리실 위상 병합/체크포인트 복구/검증기 교차 재배정 및 다중 저장소(`Polyrepo`) 롤백 | `adapter/cell`, `app.ExecutePact` | 구현됨 | `TestGitWorktreeCellsAndOpenZoneIsolation`, `TestEndToEndMixedZonePipelineAndIntegrationRollback`, `TestCheckpointResumeParallelWavesAndVerifierAutoRotation` |
 | **UC-06** | 오르막 기억 회상(`Recall`), 구역 격리형 리플렉션(`Reflection`), 자동 드림(`Dream`) 숙성 및 `flock` 원장 | `core/dossier`, `app.InvestigateCase`, `adapter/store/jsonl` | 구현됨 | `TestZoneAndDossierInvariants`, `TestMultiInstanceFlockAppendAndSparseIndexSeek`, `TestUphillRecallAndPostCaseReflectionAutoDreamLoop` |
 | **UC-07** | 피드백 수렴(오염 격리) → 이슈 추적 → 릴리즈/대상 구속형 배포 승인(단일 사용) 및 산출물 발행 | `core/delivery`, `app.PlanRelease`, `app.DeployRelease` | 구현됨 | `TestFeedbackTaintIssueLifecycleAndReleaseReadiness`, `TestStrictRatifyAllowlistReleaseSingleUseAndFailoverErrorAtomicity` |
 | **UC-08** | 에이전트 쿼터/인증/게이트웨이 장애 감지, 재시도 단락, 3축(모델/프로바이더/하네스) 무손실 페일오버 | `core/telemetry`, `app.SwitchSeatRouting` | 구현됨 | `TestClassifyDelegateErrorsAndFailoverCandidates`, `TestQuotaExhaustionShortCircuitAndSeamlessFailover` |
-| **UC-09** | 웹 콘솔 BFF(`cmd/nerv-web`) 구역 분리 API, `Origin`/세션 토큰, `/api/stream` WebSocket 통합 이벤트, 외부 커넥터 경계 | `adapter/web`, `adapter/connector`, `cmd/nerv-web` | 구현됨 | `TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE`, `TestSecurityReviewRound2_ConnectorTaintOutboundReplaySSRFAndRedaction` |
+| **UC-09** | 웹 콘솔 BFF(`cmd/nerv-web`) 구역 분리 API, `Origin`/세션 토큰, `/api/stream` WebSocket 통합 이벤트, 외부 커넥터 경계 | `adapter/web`, `adapter/connector`, `cmd/nerv-web` | 구현됨 | `TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE`, `TestStreamOpenViewerNeverReceivesSecureOrDecisionEvents`, `TestSecurityReviewRound2_ConnectorTaintOutboundReplaySSRFAndRedaction` |
+| **UC-10** | 결정 전 실시간 스티어링/중단(`SteerCase`), 다중 이슈 묶음 배정/종결 및 `open → secure` 케이스 ID 비노출 | `app.SteerCase`, `app.BundleIssuesIntoNewCase`, `app.CloseIssueWithAgentComment`, `adapter/web` | 구현됨 | `TestMidFlightSteerInterruptsLiveRunPinsDossierAndInjectsPrompt`, `TestReviewRound9_AllFiveBackendFindings` |
 
 ---
 
@@ -309,3 +310,72 @@ sequenceDiagram
 ### 검증 테스트
 - `TestClassifyDelegateErrorsAndFailoverCandidates` ([health_test.go](../internal/core/telemetry/health_test.go))
 - `TestQuotaExhaustionShortCircuitAndSeamlessFailover` ([pipeline_test.go](../internal/app/pipeline_test.go))
+
+---
+
+## UC-09: 웹 콘솔 BFF 구역 분리 API, 단일 WebSocket 스트림 및 외부 커넥터 경계
+
+### 목적과 사전 조건
+- **목적**: 로컬 Go BFF(`cmd/nerv-web`)가 관리자(`web-session.token`)와 열람자(`web-open.token`) 세션을 물리적으로 분리하고, 동일 출처 `Origin` 및 일회용 티켓 검증을 거친 `/api/stream` WebSocket 스트림에서도 `open` 구독자에게 `secure` 케이스/태스크/결정 이벤트를 일절 노출하지 않습니다.
+
+### 실행 시퀀스
+
+```mermaid
+sequenceDiagram
+    actor Viewer as open 열람자 (브라우저)
+    participant Web as web.Server (BFF)
+    participant Stream as streamHub (/api/stream)
+    participant Store as jsonl.Store
+
+    Viewer->>Web: POST /api/stream/ticket?zone=secure (X-Nerv-Token: open_token)
+    Web-->>Viewer: 403 Forbidden (열람자의 secure 티켓 요청 거부)
+    Viewer->>Web: POST /api/stream/ticket?zone=open
+    Web-->>Viewer: 200 OK {ticket} (30초 수명, 1회용)
+    Viewer->>Stream: GET /api/stream?ticket=... (Origin 동일 출처 검증)
+    Stream->>Store: ReadGlobal(open) + open 케이스 가시 태스크 투영
+    Stream-->>Viewer: stream.ready + 구역 투영된 이벤트 봉투만 전송 (decision.*, secure 케이스 0건)
+```
+
+### 검증 테스트
+- `TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE` ([server_test.go](../internal/adapter/web/server_test.go))
+- `TestStreamOpenViewerNeverReceivesSecureOrDecisionEvents` ([stream_test.go](../internal/adapter/web/stream_test.go))
+- `TestSecurityReviewRound2_ConnectorTaintOutboundReplaySSRFAndRedaction` ([review_round2_regressions_test.go](../internal/app/review_round2_regressions_test.go))
+- `TestProjectIssuesForZoneUnifiesListAndReleaseVisibility` ([delivery_test.go](../internal/core/delivery/delivery_test.go))
+- `TestCaseAndAgentViewsSingleReadPerCaseAndAtomicRunIDHandoff` ([server_test.go](../internal/adapter/web/server_test.go))
+
+---
+
+## UC-10: 결정 전 실시간 스티어링/중단, 다중 이슈 묶음 배정 및 에이전트 댓글 종결
+
+### 목적과 사전 조건
+- **목적**: ① 결정 카드가 올라오기 전이라도 조사나 셀 실행이 엉뚱한 방향으로 흐르면 관리자가 실시간으로 하위 프로세스를 중단하거나 방향 교정 지시를 주입하고, ② 여러 유사 이슈를 케이스에 일괄 배정할 때 `open → secure` 교차 연결 ID가 공개 산출물에 유출되지 않게 분리하며, ③ 검증되지 않은 이슈가 수동 종결 한 번으로 릴리즈 준비 관문을 우회하지 못하게 차단합니다.
+
+### 실행 시퀀스
+
+```mermaid
+sequenceDiagram
+    actor Manager as 관리자 (/cases, /agents, CLI)
+    participant Svc as app.Service
+    participant Del as CLIDelegate (실행 중 프로세스)
+    participant Dossier as RoleDossier
+    participant Tracker as GitHub / GitLab API
+
+    Note over Svc,Del: 1) 결정 전 실시간 선점 중단 및 방향 재설정
+    Manager->>Svc: SteerCase(CASE-18, action="interrupt_and_steer", pin=true, directive="...")
+    Svc->>Del: attemptCtx Cancel + Interrupt(runID) (-pgid SIGTERM)
+    Svc->>Svc: ErrManagerInterrupted 단락 (오탐 delegate_failover 미생성, coordinating 전환)
+    Svc->>Dossier: AddCorrection(pinned=true) + 후속 프롬프트 최상단 자동 주입
+
+    Note over Manager,Tracker: 2) 다중 이슈 배정(교차 구역 격리) 및 종결 자격 검증
+    Manager->>Svc: AssignIssuesToCase([ISS-OPEN-1], secure CASE-18)
+    Svc->>Svc: open 원장에는 ActiveCaseID 비움, secure/cross-zone-issue-cases.json에만 기록
+    Manager->>Svc: CloseIssueWithAgentComment(ISS-OPEN-1, resolution="completed") (케이스 investigating 중)
+    Svc-->>Manager: 409 ErrIssueVerificationRequired (미검증 이슈 completed 종결 차단)
+    Manager->>Svc: CloseIssueWithAgentComment(ISS-GL-MR, resolution="not_needed", push_external=true)
+    Svc->>Tracker: SupportsIssueClose 선검증 -> 댓글 게시 -> PUT merge_requests/{iid} state_event=close
+```
+
+### 검증 테스트
+- `TestMidFlightSteerInterruptsLiveRunPinsDossierAndInjectsPrompt` ([server_test.go](../internal/adapter/web/server_test.go)): 가동 중인 실행에 대한 즉시 프로세스 중단, `coordinating` 전환, `RoleDossier` 상시 고정 및 후속 프롬프트 주입 검증.
+- `TestReviewRound9_AllFiveBackendFindings` ([server_test.go](../internal/adapter/web/server_test.go)): `open` 이슈의 `secure` 케이스 배정 시 `open` 릴리즈 문서 비노출, 조사 중 이슈 `completed` 종결 `409` 차단, GitLab MR 닫기 및 미지원 커넥터 사전 거절, 묶음 발행 및 릴리즈 산출물 게시 재시도 복구 일괄 검증.
+- `TestReviewRound10_CrossProcessInterruptFullPipelineCancelBlockingDecisionAndFlock` ([server_test.go](../internal/adapter/web/server_test.go)): 교차 프로세스(`CLI -> 실행 소유 Service`) 중단 신호 및 종료 확인 대기, 검증 관문 및 `fan_out` 병렬 후보 실행 단계 전체 취소, 미해결 차단 결정(`blocked_on_decision`) 보존, `secure` 케이스 내 `open` 태스크 실행 시 `open` 열람자 비노출, `cross-zone-issue-cases.json` 교차 프로세스 `flock` 동시성 보호 및 손상 감지 검증.

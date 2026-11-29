@@ -385,9 +385,9 @@ public class Settings implements EntryPoint {
         redrawInts[0].run();
         panel.insertBefore(intListEl, addIntGrid);
 
-        actionWithIcon(addIntGrid, Labels.t("settings.s046", "커넥터 추가"), () -> {
+        Runnable commitPendingInt = () -> {
             String nm = fieldValue(iName).trim();
-            if (nm.isEmpty()) { iName.focus(); return; }
+            if (nm.isEmpty()) return;
             JSONObject prev = findByName(integrations, nm);
             boolean wasLoaded = prev != null && nm.equals(loadedIntName[0]);
 
@@ -439,6 +439,11 @@ public class Settings implements EntryPoint {
             iProvTouched[0] = false;
             iZoneTouched[0] = false;
             redrawInts[0].run();
+        };
+
+        actionWithIcon(addIntGrid, Labels.t("settings.s046", "커넥터 추가"), () -> {
+            if (fieldValue(iName).trim().isEmpty()) { iName.focus(); return; }
+            commitPendingInt.run();
         }, false, Icons.PLUS, false).id = "add-int-btn";
 
         divider(panel);
@@ -472,6 +477,7 @@ public class Settings implements EntryPoint {
         HTMLElement saveActions = add(panel, "div", "");
         saveActions.className = "form-actions";
         HTMLElement saveBtn = actionWithIcon(saveActions, Labels.t("settings.s049", "설정 저장 및 즉시 반영"), () -> {
+            commitPendingInt.run();
             JSONObject out = new JSONObject();
             out.put("deployment_tier", new JSONString(fieldValue(tierSelect)));
             JSONObject schedOut = sched != null ? cloneObj(sched) : new JSONObject();

@@ -19,9 +19,9 @@
 | ID | 시나리오 명 | 시작 상태 / 배포 등급 | 핵심 검증 포인트 | 주 사용 경로 |
 |---|---|---|---|---|
 | **S-00** | **제로베이스 도입과 첫 케이스 완주** | 빈 Git 저장소 (`hybrid-zones`) | `nerv init` → 웹/CLI `doctor` 및 `nerv.toml` 설정 → 첫 좌석과 허브 부트스트랩 → 콜드 스타트(`Stage 0`) 첫 케이스 병합 및 완료 보고서 발행 | `nerv` CLI + 웹 콘솔 |
-| **S-01** | **온콜 성능 장애 수렴부터 경쟁 실행, GitOps/카나리 검증, 릴리즈 노트 발행까지** | 운영 중 서비스 (`hybrid-zones`) | 외부 오염 유입 → Vault/Confluence 버전 고정 → `fan_out` 러너 실측 채택 → 후보 SHA CI, Argo CD 동기화, Prometheus 카나리 대조 → Confluence/Obsidian 릴리즈 노트 발행 | 웹훅 + 웹 콘솔 + `nerv` CLI |
-| **S-02** | **보안(`secure`) 과금 개발과 비보안(`open`) 마케팅 협업** | 혼합 구역 케이스 (`hybrid-zones`) | 스캐너 사전 차단 → 해시 고정 `.public` 반출 승인 → `web-open.token` 열람자의 `secure` 원장과 수신함 물리 비가시성 | 웹 콘솔 (`Manager` / `Viewer`) |
-| **S-03** | **다중 케이스 쿼터 소진 페일오버와 정체(`AtRisk`) 통제** | 병렬 실행 중 (`vpc-private`) | 쿼터 소진 즉시 재시도 단락 → `RoleDossier` 무손실 3축 전환 → 50% `at_risk` 경보 및 100% 프로세스 그룹(`-pgid`) 회수 → `/cost` 및 `nerv usage` 감사 | 웹 콘솔 + `nerv seat` / `usage` |
+| **S-01** | **온콜 성능 장애 다중 이슈 묶음부터 경쟁 실행, GitOps/카나리 검증, 릴리즈 노트 발행까지** | 운영 중 서비스 (`hybrid-zones`) | 외부 오염 유입 및 유사 이슈 묶음 발행/중복 이슈 자동 종결 → Vault/Confluence 버전 고정 → `fan_out` 러너 실측 채택 → 후보 SHA CI, Argo CD 동기화, Prometheus 카나리 대조 → 릴리즈 노트 발행 | 웹훅 + 웹 콘솔 + `nerv` CLI |
+| **S-02** | **보안(`secure`) 과금 개발과 비보안(`open`) 마케팅 협업** | 혼합 구역 케이스 (`hybrid-zones`) | 스캐너 사전 차단 → 해시 고정 `.public` 반출 승인 → `open` 이슈의 `secure` 케이스 배정 시 공개 문서 ID 비노출 → `web-open.token` 열람자 격리 | 웹 콘솔 (`Manager` / `Viewer`) |
+| **S-03** | **결정 전 실시간 스티어링/중단, 쿼터 소진 페일오버와 정체(`AtRisk`) 통제** | 병렬 실행 중 (`vpc-private`) | 이상 진행 감지 시 결정 전 즉시 중단 및 방향 재설정(`SteerCase`) → 쿼터 소진 즉시 재시도 단락 및 `RoleDossier` 무손실 3축 전환 → 50% `at_risk` 경보 → `/cost` 감사 | 웹 콘솔 + `nerv case steer` / `seat` |
 | **S-04** | **프롬프트 인젝션 격리와 출시 직전 외부 이슈 재오픈 차단** | 출시 대기 릴리즈 (`hybrid-zones`) | `nerv-check-strict-extract` 오염 격리, 웹훅 2단계(`in_flight`/`committed`) 재전송 복구, 외부 재오픈 이슈의 배포 관문 자동 잠금 | 웹훅 + `nerv sync` + 웹 콘솔 |
 | **S-05** | **폐쇄망(`airgapped`) 단일 바이너리 오프라인 운용** | 외부망 단절 (`airgapped`) | 외부 커넥터와 샌드박스 해제 기동 거부(Fail-Closed), 사내 로컬 LLM + 로컬 마크다운 Vault + 단일 모델 계열 명시 검증(`-allow-same-model`) | `nerv` CLI + 로컬 웹 콘솔 |
 
@@ -44,13 +44,13 @@ flowchart TD
 플랫폼 운영자가 NERV 실행 파일과 정적 웹 콘솔 자산을 빌드한 뒤, 대상 서비스 저장소 루트에서 원장을 초기화합니다.
 
 ```bash
-# NERV 저장소에서 CLI 바이너리(./nerv), 웹 서버(./nerv-web), GWT 웹 콘솔 정적 번들 빌드
-make build && make console-build
-# (직접 빌드할 경우: go build -o nerv ./cmd/nerv && go build -o nerv-web ./cmd/nerv-web)
+# NERV 저장소에서 웹 콘솔 정적 자산을 단일 바이너리에 내장해 ~/.local/bin/{nerv,nerv-web}에 일괄 설치
+make install
+# (현재 디렉터리에만 빌드할 경우: make build && make console-build)
 
 # 대상 서비스 저장소(예: ../orders-service)로 이동해 원장 초기화
 cd ../orders-service
-/path/to/nerv/nerv init
+nerv init
 ```
 
 - **실제 생성 결과**: `.nerv/state` 디렉터리(`0700` 권한) 아래 `ledger/secure/global.jsonl`, `ledger/open/global.jsonl` 빈 원장 구조가 잡히고, 작업 루트에 `0600` 권한의 기본 `nerv.toml`이 생성됩니다([OPERATIONS.md](OPERATIONS.md) §2.1).
@@ -107,7 +107,7 @@ zone = "secure"
 ./nerv doctor
 ```
 
-- **동작과 안전장치**: `nerv doctor`(및 웹 콘솔 `/settings`의 `시스템 환경 진단`)는 4대 에이전트 하네스(`magi`, `agy`, `claude`, `codex`) 설치 여부와 버전, OS 커널 샌드박스(`sandbox-exec` 또는 `bwrap`) 가용성, Vault 디렉터리 접근성, `deployment_tier` 규칙 위반 여부를 실측합니다. 최초 서비스 기동 시 `.nerv/state/deployment-tier.json`에 등급이 기록되며, 이후 실수로 `nerv.toml`을 삭제하거나 더 낮은 보안 등급으로 내리면 기동이 거부됩니다.
+- **동작과 안전장치**: `nerv doctor`(및 웹 콘솔 `/settings`의 `시스템 환경 진단`)는 5대 에이전트 하네스(`magi`, `agy`, `claude`, `codex`, `opencode`) 설치 여부와 버전, OS 커널 샌드박스(`sandbox-exec` 또는 `bwrap`) 가용성, Vault 디렉터리 접근성, `deployment_tier` 규칙 위반 여부를 실측합니다. 최초 서비스 기동 시 `.nerv/state/deployment-tier.json`에 등급이 기록되며, 이후 실수로 `nerv.toml`을 삭제하거나 더 낮은 보안 등급으로 내리면 기동이 거부됩니다.
 
 ### 단계 3. 표준 직군 확인과 첫 도메인 좌석(`Seat`) 배치 (`09:20`)
 에이전트를 곧바로 케이스에 투입하지 않고, 먼저 내장 9대 직군 프리셋을 확인한 뒤 서비스 도메인에 맞는 좌석을 프로비저닝합니다.
@@ -143,7 +143,8 @@ zone = "secure"
 별도 터미널에서 로컬 웹 콘솔 BFF를 띄웁니다.
 
 ```bash
-/path/to/nerv/nerv-web -addr 127.0.0.1:18180 -config nerv.toml -static /path/to/nerv/clients/web/ui/build/console
+# 내장된 웹 콘솔을 바로 서빙 (웹에서 격리 셀 실행까지 허용하려면 -enable-execution -repo . 추가)
+nerv-web -addr 127.0.0.1:18180 -config nerv.toml
 ```
 
 1. 서버가 루프백 리스너를 확보한 뒤 `.nerv/state/web-session.token`(관리자용 JSON `{"secure_token":"..."}`)과 `.nerv/state/web-open.token`(`open` 전용 열람자용 JSON `{"open_token":"..."}`) 두 심볼릭 링크를 생성합니다.
@@ -218,7 +219,7 @@ sequenceDiagram
     Lead->>NERV: 릴리즈 카드에서 Obsidian / Confluence 릴리즈 노트 발행
 ```
 
-1. **오염 격리 수렴**: GitHub 웹훅(`POST /webhooks/github`) 또는 상시 스케줄러(`connector_sync`)로 들어온 이슈 `#142`는 구역 설정과 무관하게 `external_sourced: true`가 부여되어 `ISS-EXT-<8자리해시>`로 등록됩니다. 콘솔 카드 제목 옆에 `GitHub #142` 외부 링크 칩이 함께 표시됩니다.
+1. **오염 격리 수렴, 다중 유사 이슈 묶음 발행 및 중복 티켓 자동 종결**: GitHub 웹훅(`POST /webhooks/github`) 또는 상시 스케줄러(`connector_sync`)로 들어온 이슈 `#142`, `#143`은 구역 설정과 무관하게 `external_sourced: true`가 부여되어 `ISS-EXT-<8자리해시>`로 등록됩니다. 개발팀 리드는 `/cases` 상단 트리아지 패널(또는 `./nerv issue bundle -issues ISS-EXT-...,ISS-EXT-... -case CASE-11 -goal "..."`)에서 유사 이슈들을 하나의 `CASE-11`로 묶어 발행하고, 케이스 없이 처리 가능한 중복 이슈나 오탐 티켓은 담당 좌석이 종결 댓글을 작성해 원본 GitHub 이슈/GitLab MR까지 바로 닫습니다(`nerv issue close ... -push-external`). 아직 조사 중인 미검증 이슈는 `completed` 종결이 차단되어 릴리스 관문을 우회할 수 없습니다.
 2. **런북 버전 고정 및 승인 후 불변성**: `./nerv doc attach -case CASE-11 -decision dec_deploy_REL-01 -confluence ops-wiki -page 983041`(또는 웹 케이스 상세 첨부 폼)로 장애 런북을 연결하면 검토 시점 버전(`12`), `SHA-256`, 본문 발췌문이 고정됩니다. 이미 승인된 결정(`resolved == true`)에는 문서를 다시 덮어씌울 수 없으며(`ErrDecisionAlreadyResolved`), 이후 케이스에 추가 첨부한 최신 버전(`13`)은 별도 `승인 이후 후속 첨부` 항목으로 분리 보존됩니다.
 3. **러너 실측 기반 경쟁 실행 (`fan_out`)**: 성능 개선 태스크에 `fan_out: 2`와 `winner_metric: "runner:go-test@p99_ms:min"`을 지정하면 두 대의원이 각자 격리 워크트리에서 경쟁합니다. 에이전트가 응답 본문에 적은 수치는 무시하고 오직 허용목록 러너가 측정한 `p99_ms`(`95ms` 대 `132ms`)만으로 승자를 자동 채택합니다.
 4. **릴리스 CI 커넥터 고정, Argo CD 동기화, Prometheus 카나리 관측**:
@@ -234,17 +235,18 @@ sequenceDiagram
 
 1. **사내 원본 작업과 스캐너 1차 검문**: `secure` 좌석 `payments-api`가 내부 과금 사양서(`specs/team-plan-features@v1`)를 발행합니다. 이를 외부 마케터에게 공유하기 위해 `./nerv declass`를 실행할 때 요약문에 AWS 키, 사내 내부 도메인(`.internal`, `.corp`), 절대 파일 경로, 또는 5줄 초과 코드 블록이 남아 있으면 수신함에 올라가기도 전에 스캐너가 종료 코드 `1`(`artifact.declass_rejected`)로 차단합니다.
 2. **해시 고정 반출 승인 (`TOCTOU` 차단)**: 스캐너를 통과한 요약문은 수신함에 `declassify` 고위험 안건으로 올라옵니다. 관리자가 담당 좌석 질의창(`미검증 의견`)으로 비정형 기밀 포함 여부를 확인한 뒤 승인하면, 서버가 원본과 공개본 양쪽의 `SHA-256` 해시를 재검증하고 `open` 허브에 `specs/team-plan-features.public@v1`을 게시합니다.
-3. **열람자(`Viewer`) 세션과 공개 Vault 반출 격리**: 마케터가 `web-open.token`으로 콘솔에 로그인하면 상단 구역 선택기가 `open`으로 잠기고 좌측 레일에서 `수신함`이 제거되며, `/cost`와 `/settings`에서도 `secure` 지표와 `nerv.toml` 상세 설정이 물리적으로 차단됩니다. 또한 `open` 구역 케이스를 `open` Vault나 Confluence로 내보낼 때도 내부 `secure` 결정(`deploy_approve`, `milestone_waive` 등)은 회고 본문에서 자동 제외됩니다.
+3. **열람자(`Viewer`) 세션, 교차 구역 이슈 매핑 비노출 및 공개 Vault 반출 격리**: 마케터가 `web-open.token`으로 콘솔에 로그인하면 상단 구역 선택기가 `open`으로 잠기고 좌측 레일에서 `수신함`이 제거되며, `/cost`와 `/settings`에서도 `secure` 지표와 `nerv.toml` 상세 설정이 물리적으로 차단됩니다. 또한 외부 `open` 이슈가 내부 `secure` 케이스(`CASE-18`)에 배정되더라도 연결 정보는 `ledger/secure/cross-zone-issue-cases.json`에만 저장되므로 `open` 화면과 `open` 릴리스 마크다운 산출물에는 `CASE-18` ID가 노출되지 않습니다. `open` 구역 케이스를 `open` Vault나 Confluence로 내보낼 때도 내부 `secure` 결정(`deploy_approve`, `milestone_waive` 등)은 회고 본문에서 자동 제외됩니다.
 
 ---
 
-## 4. 시나리오 3 (`S-03`): 다중 케이스 쿼터 소진 페일오버와 오르막 정체(`AtRisk`) 통제
+## 4. 시나리오 3 (`S-03`): 결정 전 실시간 스티어링/중단, 쿼터 소진 페일오버와 오르막 정체(`AtRisk`) 통제
 
-여러 케이스를 병렬로 돌리는 도중 특정 프로바이더의 쿼터가 바닥나거나 에이전트가 원인을 못 찾고 헤매는 운영 상황입니다.
+여러 케이스를 병렬로 돌리는 도중 에이전트가 엉뚱한 방향으로 흘러가거나, 특정 프로바이더의 쿼터가 바닥나거나, 원인을 못 찾고 헤매는 운영 상황입니다.
 
-1. **쿼터 소진 즉시 단락과 3축 전환**: `codex` 실행 중 사용량 한도 초과 응답이 감지되면 코디네이터는 남은 재시도를 즉시 생략하고 `quota_exhausted` 상태와 리셋 시각을 기록합니다. 관리자는 수신함 `delegate_failover` 카드에서 원클릭으로 승인하거나 `./nerv seat switch -id orders-qa -delegate magi`를 실행해 직무 기억(`RoleDossier`) 손실 없이 실행 하네스, 엔드포인트, 모델 중 필요한 축만 교체합니다.
-2. **50% 정체 경보(`at_risk`)와 100% 서킷 브레이커**: 메모리 누수 조사 케이스(`CASE-15`, 예산 40분)가 20분을 넘기도록 재현 증거(`evidence_secured`)를 확보하지 못하면 케이스 상태가 자동으로 `at_risk`로 전환되어 케이스 상황판 상단에 경보가 뜹니다. 40분을 모두 소진하면 코디네이터가 프로세스 그룹 전체(`-pgid`)에 `SIGTERM` → 5초 후 `SIGKILL`을 보내 백그라운드 자식 프로세스까지 회수하고, 관리자가 `+15분 연장`(`extend_15m`)을 선택하면 멈추기 직전 단계(`investigating` 또는 `coordinating`)로 예산이 증액되어 복귀합니다.
-3. **상시 스케줄러 드림 숙성과 `/cost` 승인 피로도 점검**: 상시 백그라운드 스케줄러(`idle_dream`)가 후보가 쌓인 유휴 좌석만 골라 직무 보관함을 공고화하며(`/agents` 화면에서 `즉시 실행`도 가능), 관리자는 웹 콘솔 `비용`(`/cost`) 화면 또는 `./nerv usage`로 좌석별 재시도 낭비 토큰과 초단기(`3초 미만`) 고무도장 승인 경보(`RubberStampWarning`) 여부를 점검합니다.
+1. **결정 전 실시간 방향 개입 및 즉시 중단 (`SteerCase`)**: 결정 카드가 올라오기도 전에 `orders-api` 에이전트가 불필요한 DB 스키마 변경 쪽으로 파고드는 징후가 보이면, 관리자는 `/cases` 카드의 **`개입 / 스티어링`** 버튼(또는 `/agents` 런타임 카드의 **`방향 개입`** / **`즉시 중단`**, CLI `./nerv case steer -id CASE-11 -action interrupt_and_steer -pin -msg "스키마 변경 없이 배치 쿼리 안에서만 해결하라"`)을 실행합니다. 코디네이터는 가동 중인 하위 프로세스 그룹을 즉시 정지시키고 오탐 `delegate_failover` 카드 없이 케이스를 `coordinating` 단계로 세운 뒤, 지시사항을 `RoleDossier` 상시 수칙에 고정하고 후속 조사/실행 프롬프트 최상단에 자동 주입합니다. (케이스 개설 전 사전 브리핑이 필요할 때는 `/seats` 화면 또는 `nerv seat ask -id orders-api -session arch-check -q "..."`로 유휴 좌석에 멀티세션 질의를 보냅니다.)
+2. **쿼터 소진 즉시 단락과 3축 전환**: `codex` 실행 중 사용량 한도 초과 응답이 감지되면 코디네이터는 남은 재시도를 즉시 생략하고 `quota_exhausted` 상태와 리셋 시각을 기록합니다. 관리자는 수신함 `delegate_failover` 카드에서 원클릭으로 승인하거나 `./nerv seat switch -id orders-qa -delegate magi`를 실행해 직무 기억(`RoleDossier`) 손실 없이 실행 하네스, 엔드포인트, 모델 중 필요한 축만 교체합니다.
+3. **50% 정체 경보(`at_risk`)와 100% 서킷 브레이커**: 메모리 누수 조사 케이스(`CASE-15`, 예산 40분)가 20분을 넘기도록 재현 증거(`evidence_secured`)를 확보하지 못하면 케이스 상태가 자동으로 `at_risk`로 전환되어 케이스 상황판 상단에 경보가 뜹니다(케이스 상세 진입 시 스티어링 콕핏도 자동 펼침). 40분을 모두 소진하면 코디네이터가 프로세스 그룹 전체(`-pgid`)에 `SIGTERM` → 5초 후 `SIGKILL`을 보내 백그라운드 자식 프로세스까지 회수하고, 관리자가 `+15분 연장`(`extend_15m`)을 선택하면 멈추기 직전 단계(`investigating` 또는 `coordinating`)로 예산이 증액되어 복귀합니다.
+4. **상시 스케줄러 드림 숙성과 `/cost` 승인 피로도 점검**: 상시 백그라운드 스케줄러(`idle_dream`)가 후보가 쌓인 유휴 좌석만 골라 직무 보관함을 공고화하며(`/agents` 화면에서 `즉시 실행`도 가능), 관리자는 웹 콘솔 `비용`(`/cost`) 화면 또는 `./nerv usage`로 좌석별 재시도 낭비 토큰과 초단기(`3초 미만`) 고무도장 승인 경보(`RubberStampWarning`) 여부를 점검합니다.
 
 ---
 
@@ -270,14 +272,15 @@ sequenceDiagram
 
 ## 7. CLI와 웹 콘솔의 조작 분담 기준
 
-NERV는 일상적인 관제, 심사, 설정 점검, 보고서 발행을 모두 웹 콘솔에서 수행할 수 있도록 지원하면서, 코드 저장소 워크트리 조작이 수반되는 실행 명령은 CLI로 명확히 구분합니다.
+NERV는 일상적인 관제, 실시간 스티어링/중단, 이슈 묶음 처리, 심사, 좌석 관리, 설정 점검, 보고서 발행을 모두 웹 콘솔과 CLI 양쪽에서 대칭으로 수행할 수 있도록 지원하며, 격리 코드 워크트리 구동(`POST /api/cases/{id}/run`)만 운영자의 명시적 `-enable-execution` 기동 시 웹에서 열리도록 구분합니다.
 
 1. **웹 운영 콘솔에서 직접 수행하는 작업**:
    - 실시간 수신함 심사(일회용 근거 토큰 발급, 담당 에이전트 참고 질의, 승인/거절/보류/중단) 및 구역(`secure`/`open`) 전환
-   - 새 케이스 개설(`/cases`), 참고 문서 스냅샷 연결(`/cases/<id>`), 종료 케이스 완료 보고서 발행(`Obsidian` / `Confluence`)
-   - 릴리즈 후보 SHA CI 검증, Argo CD 동기화/헬스 대조, Prometheus 카나리 구간 지표 대조, 운영 배포/긴급 롤백, 릴리즈 노트 발행(`/releases`)
-   - 상시 백그라운드 스케줄러(`connector_sync`, `idle_dream`, `stale_triage`) 상태 확인 및 즉시 실행(`/agents`), 좌석 보관함 원칙 가지치기(`/seats`), 구역별 토큰/낭비/고무도장 심사 품질 감사(`/cost`)
+   - 새 케이스 개설, 다중 이슈 묶음 케이스 발행/배정 및 에이전트 댓글 종결(`/cases`), 결정 전 실시간 스티어링 및 실행 즉시 중단(`/cases`, `/cases/<id>`, `/agents`), 읽기 전용 격리 조사/헌장 상정/비준 및 참고 문서 연결/완료 보고서 발행(`/cases/<id>`, `-enable-execution` 시 셀 실행 포함)
+   - 신규 좌석 배치, 3축 라우팅 전환, 수면 공고화, 유휴 좌석 멀티세션 직통 상담, 직무 보관함 원칙 가지치기(`/seats`) 및 산출물 반출 심사 상정(`/hub`)
+   - 신규 릴리즈 계획 등록, 마일스톤 갱신/면제 요청, 후보 SHA CI 검증, Argo CD 동기화/헬스 대조, Prometheus 카나리 구간 지표 대조, 운영 배포 승인 상정 및 실행/긴급 롤백, 릴리즈 노트 발행(`/releases`)
+   - 상시 백그라운드 스케줄러(`connector_sync`, `idle_dream`, `stale_triage`) 상태 확인 및 즉시 실행(`/agents`), 구역별 토큰/낭비/고무도장 심사 품질 감사(`/cost`)
    - 표시 언어 및 테마 변경, 실시간 `nerv doctor` 환경 진단, `nerv.toml` 런타임 설정 편집 및 무중단 반영(`/settings`)
-2. **CLI로 수행하는 초기 부트스트랩 및 격리 코드 실행 작업**:
-   - 최초 원장 초기화(`nerv init`), 도메인 좌석 최초 프로비저닝 및 3축 라우팅 전환(`nerv seat add`, `nerv seat switch`), 초기 정본 부트스트랩(`nerv hub publish -bootstrap`)
-   - 로컬 Git 저장소 워크트리를 생성해 에이전트 하네스와 허용목록 러너를 구동하는 격리 조사 및 3종 Cell 실행(`nerv case investigate`, `nerv pact check/submit/ratify`, `nerv case run`)
+2. **CLI 전용 또는 자동화 스크립트 친화 작업**:
+   - 최초 원장 및 설정 파일 초기화(`nerv init`), 초기 운영자 기준 문서 부트스트랩 등재(`nerv hub publish -bootstrap`)
+   - CI/온콜 셸 파이프라인에서의 무헤드리스 실행(`nerv case investigate/steer/run`, `nerv issue bundle/assign/close`, `nerv seat ask/switch`, `nerv sync pull/push`)

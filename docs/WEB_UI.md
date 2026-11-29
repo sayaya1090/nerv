@@ -2,7 +2,7 @@
 
 [↑ 프로젝트 README](../README.md) | [← 요구사항 정의서](REQUIREMENTS.md) | [← 아키텍처 명세](ARCHITECTURE.md) | [← 인간 중심 UX 설계](UX_DESIGN.md) | [핵심 유스케이스 →](USECASES.md) | [데이터/산출물/직군 계약 →](CONTRACTS.md) | [운영 가이드 →](OPERATIONS.md)
 
-> **웹 콘솔 아키텍처 명세 (2026-11-28).** 본 문서는 `handbook` 프로젝트에서 정립하고 `magi/clients/web/ui`에서 단일 바이너리 Go BFF와 결합해 검증한 **Java/GWT 멀티모듈 마이크로 프론트엔드 프레임워크**를 NERV 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`)에 구현한 구조와 불변식을 정의합니다.
+> **웹 콘솔 아키텍처 명세 (2026-11-29).** 본 문서는 `handbook` 프로젝트에서 정립하고 `magi/clients/web/ui`에서 단일 바이너리 Go BFF와 결합해 검증한 **Java/GWT 멀티모듈 마이크로 프론트엔드 프레임워크**를 NERV 관리자 웹 콘솔(`clients/web/ui` + `cmd/nerv-web`, `go:embed` 단일 바이너리 내장 지원)에 구현한 구조와 불변식을 정의합니다.
 
 ---
 
@@ -42,7 +42,8 @@ NERV의 웹 콘솔은 채팅창이 아니라 **결정 수신함, 케이스 언�
 nerv/
 ├── cmd/
 │   ├── nerv/                    # CLI 엔트리포인트
-│   └── nerv-web/                # 로컬 웹 콘솔 BFF 데몬 (정적 서빙 + REST + 실시간 이벤트 스트림)
+│   └── nerv-web/                # 로컬 웹 콘솔 BFF 데몬 (go:embed 내장 정적 서빙 + REST + 실시간 이벤트 스트림)
+│       └── console/             # make build-embedded / make install 시 컴파일된 콘솔 자산 내장 스테이징
 ├── internal/adapter/web/        # Go BFF HTTP 핸들러, 캐시/인증/CSRF 정책, /api/stream WebSocket 허브
 └── clients/web/ui/              # Gradle 멀티모듈 (루트 build.gradle.kts + settings.gradle.kts)
     ├── gradle/libs.versions.toml
@@ -52,11 +53,11 @@ nerv/
     ├── ui-components/           # [라이브러리] 공용 MD3 빌더(View), Font Awesome Pro+ SVG 아이콘(Icons), 파이프라인/격자/외부 링크 칩
     ├── shell-ui/                # [화면/셸] index.html, favicon.svg, vendor/fontawesome/, console.css, console.js(단일 WebSocket, rxjs 허브, 라우터)
     ├── inbox-ui/                # [화면] 결정 수신함 (가로 스택 카드, 근거 게이트, 담당자 질의, CI/GitOps/카나리/문서 스냅샷)
-    ├── cases-ui/                # [화면] 새 케이스 개설 + 단계 파이프라인 + 칸반 + 상세 DAG/참고 문서 연결/완료 보고서 발행
+    ├── cases-ui/                # [화면] 새 케이스 + 다중 이슈 묶음/종결 + 단계 칸반 + 결정 전 실시간 스티어링/중단 콕핏 + 상세 DAG/보고서 발행
     ├── hub-ui/                  # [화면] 공유 산출물 허브 파생 및 반출 계보 그래프 + 상태 칸반 + 문서 리더
-    ├── seats-ui/                # [화면] 활성 에이전트 좌석 목록 + Role Dossier 숙성 열람 및 수동 가지치기
+    ├── seats-ui/                # [화면] 활성 좌석 목록 + 유휴 좌석 멀티세션 직통 상담 + Role Dossier 숙성 열람 및 가지치기
     ├── releases-ui/             # [화면] 추적 그래프, CI/Argo CD/Prometheus 검증 패널, 배포/롤백, 릴리즈 노트 발행
-    ├── agents-ui/               # [화면] 에이전트 가용성 관제 + 상시 백그라운드 스케줄러 + 스쿼드×팀 2차원 배정 격자
+    ├── agents-ui/               # [화면] 에이전트 가용성 관제 + 런타임 직통 개입/중단 + 상시 백그라운드 스케줄러 + 스쿼드×팀 2차원 격자
     ├── cost-ui/                 # [화면] 구역별 토큰 소비, 재시도 낭비, 1차 관문 통과율, 고무도장 승인 품질 관제
     ├── settings-ui/             # [화면] 표시 언어/테마 설정 + 실시간 시스템 환경 진단(Doctor) + nerv.toml 무중단 편집기
     ├── demo/                    # [정적 데모] 빌드 산출물 복사본에 가짜 API와 시뮬레이터를 주입하는 스크립트(build-demo.mjs)
@@ -73,7 +74,9 @@ flowchart TB
     HUB["hub-ui<br/>(산출물 허브, 계보)"]
     SEATS["seats-ui<br/>(에이전트 좌석, Role Dossier)"]
     RELEASES["releases-ui<br/>(추적 그래프, 배포 관문)"]
-    AGENTS["agents-ui<br/>(쿼터 관제, 스쿼드×팀 격자)"]
+    AGENTS["agents-ui<br/>(쿼터 관제, 직통 개입, 스쿼드×팀 격자)"]
+    COST["cost-ui<br/>(토큰, 재시도 낭비, 승인 품질)"]
+    SETTINGS["settings-ui<br/>(언어/테마, Doctor 진단, nerv.toml)"]
 
     COMP["ui-components<br/>(View, StagePipeline, SquadMatrix, Live, Labels)"]
     BRIDGE["nerv-bridge<br/>(window 전역 계약, WindowRenderBridge)"]
@@ -85,10 +88,12 @@ flowchart TB
     SEATS --> COMP & BRIDGE
     RELEASES --> COMP & BRIDGE
     AGENTS --> COMP & BRIDGE
+    COST --> COMP & BRIDGE
+    SETTINGS --> COMP & BRIDGE
     COMP --> BRIDGE
 ```
 
-- **화면 간 직접 참조 금지**: `inbox-ui`, `cases-ui`, `hub-ui`, `seats-ui`, `releases-ui`, `agents-ui`는 서로를 Gradle 의존성으로 추가할 수 없습니다. 예컨대 결정 수신함(`inbox-ui`)에서 케이스 이름을 눌러 상세 화면(`cases-ui`)으로 이동할 때는 `window.NervConsole` 라우팅 계약만 호출합니다.
+- **화면 간 직접 참조 금지**: `inbox-ui`, `cases-ui`, `hub-ui`, `seats-ui`, `releases-ui`, `agents-ui`, `cost-ui`, `settings-ui`는 서로를 Gradle 의존성으로 추가할 수 없습니다. 예컨대 결정 수신함(`inbox-ui`)이나 에이전트 모니터(`agents-ui`)에서 특정 케이스의 상세/스티어링 콕핏(`cases-ui`)으로 이동할 때는 `window.NervConsole` 라우팅 계약(`go`, `openCaseSteer`)만 호출합니다.
 - **라이브러리 JAR 소스 포함 규약 (`handbook` #161 회귀 방지)**:
   - `nerv-bridge`와 `ui-components`는 소비 모듈의 `gwtCompile`이 `.gwt.xml`과 `.java` 원본을 클래스패스에서 읽어야 하므로 `jar` 태스크에 `from(sourceSets.main.allSource)`를 포함합니다.
   - 반대로 말단 화면 모듈(`*-ui`)에는 `allSource` JAR 패키징을 넣지 않습니다.
@@ -192,7 +197,7 @@ flowchart LR
 - **정적 데모**(`demo-mock.js`): 가짜 티켓 발급과 가짜 `WebSocket`(같은 구역 규칙)을 제공하고, 7초마다 CASE-21/CASE-09 진행과 대의원 회복을 발행하는 **시뮬레이터**(`window.__nervDemoTick`)로 실시간 관제를 보여 줍니다. 사용자 결정/질의/보관함 정리도 실제 원장 이벤트 이름으로 발행합니다.
 - **서버 테스트**(`stream_test.go`): 다른 작성자의 케이스 원장 변경 실시간 수신과 자유 텍스트 제외, 연결 후 생긴 케이스 감지, open 구독자의 secure/`decision.*` 차단, `Origin` 누락/타 출처/재사용/만료/누락 티켓 거부, `resume` 재전송과 `stream.resync`, open 케이스 안 secure 태스크 이벤트 차단, 4KB를 넘는 `resume` 거부와 빈 `resume` 복구.
 - **브라우저 회귀**(`console.cjs`): CLI가 다른 프로세스에서 케이스 원장에 결정을 기록하면 새로고침 없이 화면에 나타난다, 콘솔이 `/api/events` 요청을 하지 않는다, open 열람자 프레임에 secure 케이스/`decision.*`가 없다, 같은 탭에서 로그아웃 후 열람자로 다시 로그인하면 슬라이스에 이전 secure ID가 없다, 탐색 전환 모션이 라이브 재조회에 묻히지 않는다. `routeWebSocket`으로 실제 스트림을 중계해 확인하는 항목도 있다. 첫 `stream.ready` 직후 현재 화면 REST 재조회가 일어나는지, 커서 300여 개를 주입한 재연결에서 빈 `resume` → `stream.ready` → REST 재동기화로 이어지는지, `ready` 전에 거부된 resume 다음 시도가 빈 `resume`으로 복구되는지, 4KB 이상 resume이 한 번도 나가지 않는지를 본다.
-- **남은 목표**: `resync` 시 해당 슬라이스만 재스냅샷, 재조회 없이 슬라이스만으로 화면 렌더, 에이전트/좌석 화면의 제자리 갱신, 브라우저 수준 서버 재시작 `resume` 회귀, `/api/events` 제거.
+- **남은 목표**: `resync` 시 해당 슬라이스만 재스냅샷, 재조회 없이 슬라이스만으로 화면 렌더, 에이전트/좌석 화면의 제자리 갱신, 브라우저 수준 서버 재시작 `resume` 회귀.
 
 #### 3.3.7 서버 주도 메뉴 (`/api/menus`)
 
@@ -255,7 +260,10 @@ flowchart LR
 - **전체 케이스 진행 단계 파이프라인 (`stagePipeline`)**: 5개 실무 단계별로 현재 머물러 있는 케이스 건수와 클릭 가능한 케이스 칩(지연/차단 경보 강조)을 가로 흐름으로 보여주며, 개별 카드에는 5단계 진행 스텝 바(`stageStepper`)와 연결된 외부 트래커/PR 링크(`.ext-link`)를 표시합니다.
 - **무깜빡임 실시간 반영 및 깊이/관계 전환 애니메이션**: `/api/stream` 통합 이벤트 수신 시 화면을 지우지 않고 관련 이벤트를 묶어 백그라운드 조회 후 단일 프레임에 교체(`silent refresh`)하며, 수신함 카드 제거와 케이스 카드 표식은 즉시 제자리에서 반영합니다(§3.3.5). 반면 사용자 탐색 시에는 좌측 레일 동위 이동(`lateral-next`/`lateral-prev`)과 상위 목록 ↔ 상세 드릴다운(`depth-down`/`depth-up`, View Transitions API 및 계층 브레드크럼 연동)을 구분해 무엇이 어떤 깊이로 전환되는지 시각적으로 전달합니다.
 - **스쿼드(케이스 레일) × 팀(에이전트 좌석/하네스) 2차원 배정 격자 (`SquadMatrix`)**: `/agents` 주 관제 화면과 `/cases` 상황판에 공통 제공됩니다. 행은 스쿼드(`Case` 레일), 열은 팀(`Seat` 에이전트/배정 하네스/가동 상태)이며 교차 셀에 담당 태스크(`t1_...`), 상태(`실행 중`, `통과`, `승인 잠금`, `대기`), 교차 검증 영수증을 표시해 특정 에이전트의 다중 케이스 부하와 병목 지점을 동시에 파악합니다 (`open` 열람 시 `secure` 좌석/케이스/태스크 비노출).
-- **단계별 칸반 보드, 모바일 스냅 캐러셀, 제목 클릭 탐색, 케이스 상세 세로형 `FlowGraph` DAG 및 실행 제어 패널**: 케이스 목록을 4단계 칸반 레인으로 정렬하며(760px 이하 모바일에서는 단계 바로가기 알약, 이전/다음 탐색, 세로 전체 펼치기 토글을 갖춘 스냅 캐러셀로 전환되고, `SquadMatrix` 역시 2차원 표 대신 케이스별 배정 카드 캐러셀로 전환됨), 카드 제목(`h2.card-link-title`)과 케이스 코드(`code.card-link-code`, 키보드 `Enter`/`Space` 지원) 또는 `상세 보기` 버튼을 누르면 즉시 케이스 상세(`/cases/<id>`)로 진입합니다. 상세 화면에서는 연결된 외부 이슈/PR 바로가기 링크, `secure` 관리자 전용 케이스 실행 제어 패널(읽기 전용 격리 원인 조사 `POST /api/cases/{id}/investigate`, `Pact` JSON 검증 및 비준 상정 `POST /api/cases/{id}/pact/submit`, 비준 확정 `POST /api/cases/{id}/pact/ratify`, `-enable-execution` 기동 시 격리 셀 실행 `POST /api/cases/{id}/run`), 위에서 아래로 진행되는 `Pact` 태스크/결정 세로 의존성 방향 그래프(`FlowGraph`), 태스크 실행 칸반 보드를 함께 렌더링합니다.
+- **단계별 칸반 보드, 모바일 스냅 캐러셀, 다중 이슈 트리아지/종결, 결정 전 실시간 스티어링 콕핏, 케이스 상세 세로형 `FlowGraph` DAG**: 케이스 목록을 4단계 칸반 레인으로 정렬하며(760px 이하 모바일에서는 단계 바로가기 알약, 이전/다음 탐색, 세로 전체 펼치기 토글을 갖춘 스냅 캐러셀로 전환되고, `SquadMatrix` 역시 2차원 표 대신 케이스별 배정 카드 캐러셀로 전환됨), 카드 제목(`h2.card-link-title`)과 케이스 코드(`code.card-link-code`, 키보드 `Enter`/`Space` 지원) 또는 `상세 보기` 버튼을 누르면 즉시 케이스 상세(`/cases/<id>`)로 진입합니다.
+  - **다중 이슈 묶음 배정 및 에이전트 댓글 종결 (`details.issue-triage-panel`)**: `/cases` 상단 트리아지 패널에서 인입된 여러 이슈를 다중 선택해 새 케이스로 묶어 발행하거나 진행 중인 케이스에 일괄 배정(`POST /api/issues/triage`)할 수 있습니다. 케이스 없이 종결할 수 있는 중복/불필요 이슈나 검증이 완료된 이슈는 담당 좌석이 종결 댓글을 작성해 닫을 수 있으며(`POST /api/issues/{id}/close`, 외부 트래커 이슈 및 GitLab MR 닫기 연동 지원), 아직 조사 중인 미검증 이슈는 `completed` 종결이 차단되어 릴리스 검증 조건 우회를 막습니다.
+  - **결정 전 에이전트 수신 요청 및 최근 출력 열람과 개입/스티어링 동선 (`#case-steering-cockpit`, `#case-agent-output-feed`, `.case-output-preview`, `.agent-recent-output`)**: 관리자가 에이전트가 **무엇을 요청받았고(`받은 요청`: `request_summary`, `request_prompt`) 그에 대해 지금 무엇을 출력하고 있는지(`최근 출력`: `latest_output`, `excerpt`)** 함께 읽어야 이탈 여부를 판단해 간섭할 수 있으므로, 세 화면 모두에 요청-출력 쌍 뷰어와 직통 제어기를 배치했습니다. ① `/cases` 칸반 카드에는 `받은 요청` 한 줄과 `최근 출력` 핵심 줄 미리보기(`.case-output-preview`), **`개입 / 스티어링`** 바로가기 버튼(`.case-steer-shortcut-btn`)을 표시하고, ② `/cases/<id>` 최상단 **결정 전 실시간 개입 및 스티어링 콕핏** 상단에는 가동 프로세스 및 최근 조사/실행/중단 턴의 `받은 요청`(`전달된 요청 전문 펼치기` 포함)과 `최근 출력`(3~4줄 요약 + `최근 출력 전문 펼치기` `details.agent-output-expand`, `에이전트 출력 원문, 미검증` 배지)을 나란히 제시한 뒤 그 아래 이탈 교정 프리셋 칩 3종, 좌석/세션 선택, `Role Dossier` 상시 고정 체크박스(`#steer-pin-dossier`), 3가지 실행 모드(`방향 교정 지시 전달` `nudge`, `중단 후 방향 재설정` `interrupt_and_steer`, `즉시 일시중단` `interrupt` — `POST /api/cases/{id}/steer`, 독립 `steering` 락 사용)를 배치했으며, ③ `/agents` 런타임 카드에도 대의원별 `받은 요청`과 `최근 출력`(`.agent-recent-output`), **`방향 개입`**, **`즉시 중단`** 버튼을 함께 제공합니다. `secure` 케이스 또는 `secure` 좌석/태스크의 요청과 출력은 `open` 구역 열람자에게 절대 노출되지 않습니다.
+  - **실행 제어 및 세로 의존성 그래프**: 상세 화면에서는 연결된 외부 이슈/PR 바로가기 링크, `secure` 관리자 전용 케이스 실행 제어 패널(읽기 전용 격리 원인 조사 `POST /api/cases/{id}/investigate`, `Pact` JSON 검증 및 비준 상정 `POST /api/cases/{id}/pact/submit`, 비준 확정 `POST /api/cases/{id}/pact/ratify`, `-enable-execution` 기동 시 격리 셀 실행 `POST /api/cases/{id}/run`), 위에서 아래로 진행되는 `Pact` 태스크/결정 세로 의존성 방향 그래프(`FlowGraph`), 태스크 실행 칸반 보드를 함께 렌더링합니다.
 
 ### 4.3 `hub-ui`, `releases-ui` — 세로 계보 방향 그래프, 반출 기안, 릴리즈 계획 및 관문 제어
 
@@ -265,11 +273,12 @@ flowchart LR
 ### 4.5 `cost-ui` 및 `settings-ui` — 비용/승인 품질 관제와 시스템 진단 및 런타임 설정
 
 - **`cost-ui` (`/cost`)**: 원장 스키마 추가 없이 `cell.completed`, `gate.evaluated`, `decision.*`를 구역 범위 내에서 집계하는 `GET /api/telemetry/usage`(`UsageProjection`)를 시각화합니다. 총 소비 토큰, 재시도 낭비 토큰(`retry_waste_tokens`), 1차 관문 통과율(`first_pass_gate_rate`), 좌석/하네스/케이스별 예산 소진 현황과 고무도장 승인 품질 경보(`approval_quality.rubber_stamp_warning`)를 한 화면에서 점검합니다.
-- **`settings-ui` (`/settings`)**: 상단 툴바에서 개인 표시 환경 컨트롤을 분리해, 상단 툴바에는 실시간 연결 상태와 보안 구역(`Secure` / `Open`) 선택기만 남기고 좌측 하단 레일(`#open-settings`, 모바일은 상단 아이콘 버튼 `#mobile-settings`)을 통해 전용 설정 화면으로 진입합니다. 모든 세션에서 표시 언어(`#lang`)와 다크/라이트 테마(`#theme`)를 즉시 전환할 수 있으며, `secure` 관리자 세션에서는 실시간 시스템 환경 진단(`GET /api/doctor`: `deployment_tier`, OS 커널 샌드박스 `sandbox-exec`/`bwrap`, 4대 CLI 하네스, Vault, 커넥터)과 `nerv.toml` 런타임 설정 편집 및 무중단 반영(`GET/POST /api/settings`)을 지원합니다.
+- **`settings-ui` (`/settings`)**: 상단 툴바에서 개인 표시 환경 컨트롤을 분리해, 상단 툴바에는 실시간 연결 상태와 보안 구역(`Secure` / `Open`) 선택기만 남기고 좌측 하단 레일(`#open-settings`, 모바일은 상단 아이콘 버튼 `#mobile-settings`)을 통해 전용 설정 화면으로 진입합니다. 모든 세션에서 표시 언어(`#lang`)와 다크/라이트 테마(`#theme`)를 즉시 전환할 수 있으며, `secure` 관리자 세션에서는 실시간 시스템 환경 진단(`GET /api/doctor`: `deployment_tier`, OS 커널 샌드박스 `sandbox-exec`/`bwrap`, 5대 CLI 하네스, Vault, 커넥터)과 `nerv.toml` 런타임 설정 편집 및 무중단 반영(`GET/POST /api/settings`)을 지원합니다.
 
-### 4.4 `seats-ui` — 에이전트 좌석 현황 및 `Role Dossier` 숙성/가지치기
+### 4.4 `seats-ui` — 에이전트 좌석 현황, 유휴 좌석 멀티세션 상담 및 `Role Dossier` 숙성/가지치기
 
 - **활성 에이전트 좌석 열람, 신규 배치, 3축 전환, 수면 공고화**: `seats-ui`는 열람 구역에서 접근 가능한 활성 에이전트 좌석의 직군(`Archetype`), 배정 하네스/엔드포인트, 허용 네임스페이스 현황을 카드 형태로 표시하며, `secure` 관리자 세션에서는 신규 좌석 배치(`POST /api/seats`), 좌석별 3축 라우팅 전환(`POST /api/seats/{seatId}/switch`), 수동 수면 공고화(`POST /api/seats/{seatId}/dream`)를 웹 화면에서 바로 실행합니다.
+- **유휴 좌석 멀티세션 직통 상담 창구 (`POST /api/seats/{seatId}/ask`)**: 진행 중인 케이스의 실시간 방향 교정/중단이 `/cases`와 `/agents`에 배치된 것과 역할을 나누어, `/seats`에는 케이스 개설 전 사전 브리핑이나 유휴 상태 좌석과의 주제별 대화를 위한 **멀티세션 직통 질의 패널**을 둡니다. 세션 ID별로 독립된 대화 스레드를 전환하거나 새 세션을 열어 읽기 전용 격리 환경에서 자유롭게 질의할 수 있습니다.
 - **`Role Dossier` 숙성/감사 뷰**:
   - 토큰 예산 게이지(`활성 토큰 / 4,096 토큰`), 항목당 상한(`256 토큰`), 에피소드 버퍼(`최대 16건`, 드림 트리거 `5건`) 표시
   - `standing_corrections`(관리자 고정 원칙 및 `declassified_from` 출처 배지), `semantic_principles`(`applies_when` 조건 및 근거 케이스 포함), 단기 리플렉션 에피소드 버퍼 열람
@@ -284,6 +293,7 @@ flowchart LR
    - `index.html`, `*/<module>.nocache.js`, `/api/*`: `Cache-Control: no-store` (코드 재컴파일 시 브라우저가 구버전 부트스트랩 스크립트를 잡는 현상 차단)
    - `*/<md5>.cache.js`, `/vendor/*`, `/fonts/*`: `Cache-Control: public, max-age=31536000, immutable`
 3. **Clean URL 분리 (`handbook` #166 규약)**: `/cases/CASE-18` 같은 브라우저 직접 진입 경로는 `Accept` 헤더가 `text/html`을 포함하고 `application/json`이 아닐 때만 `shell-ui`의 `index.html`로 폴백하며, API 경로(`/api/*`)와 절대 섞이지 않게 분리합니다.
+4. **단일 바이너리 내장 콘솔 기본 서빙 및 작업 디렉터리 무신뢰 원칙 (`go:embed`)**: `make build-embedded` / `make install`로 컴파일된 `nerv-web`은 검증된 콘솔 정적 자산을 바이너리 내부에 내장해 서빙합니다. 실행 당시 현재 작업 디렉터리(`cwd`) 아래의 임의 정적 파일은 절대 자동 로드하지 않으며, 개발자가 `-static <dir>` 플래그를 명시했을 때만 외부 디렉터리 자산을 사용합니다.
 
 ---
 

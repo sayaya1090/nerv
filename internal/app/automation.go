@@ -505,6 +505,7 @@ func (s *Service) selectFanOutProducers(ctx context.Context, z zone.Zone, primar
 // best quantitative `task.WinnerMetric` (`:min` default or `:max`), and discards losing cells without human diff toil!
 func (s *Service) runCompetitiveFanOutTask(
 	runCtx context.Context,
+	isInterrupted func(stepCtx, parentRunCtx context.Context) bool,
 	p pact.Pact,
 	pactDigest string,
 	task pact.Task,
@@ -522,6 +523,11 @@ func (s *Service) runCompetitiveFanOutTask(
 	untaintedOutputs map[string]string,
 	taskSawExternalInput bool,
 ) (waveTaskOutcome, error) {
+	if isInterrupted == nil {
+		isInterrupted = func(stepCtx, parentRunCtx context.Context) bool {
+			return (stepCtx != nil && errors.Is(stepCtx.Err(), context.Canceled)) || errors.Is(parentRunCtx.Err(), context.Canceled)
+		}
+	}
 	producers, err := s.selectFanOutProducers(runCtx, task.Zone, primaryProd, task.FanOut)
 	if err != nil {
 		return waveTaskOutcome{}, err
@@ -655,6 +661,32 @@ func (s *Service) runCompetitiveFanOutTask(
 			}
 
 			runID := fmt.Sprintf("%s-%s-fan%d", p.CaseID, task.TaskID, slot+1)
+			modeLabel := "execute"
+			if task.Mode == pact.ModeConsultExtractOnly {
+				modeLabel = "consult_extract"
+			}
+			reqSummary := strings.TrimSpace(task.Handoff.AnswerAs)
+			if reqSummary == "" {
+				reqSummary = task.TaskID
+			}
+			reqSummary = fmt.Sprintf("[후보 %d/%d %s] %s", slot+1, len(producers), prodDel.Name(), reqSummary)
+			reqPromptText := fmt.Sprintf("Task: %s [fan_out %d/%d, delegate=%s, metric=%s]\nAnswerAs: %s\nSoThat: %s",
+				task.TaskID, slot+1, len(producers), prodDel.Name(), task.WinnerMetric, task.Handoff.AnswerAs, task.Handoff.SoThat)
+			if strings.TrimSpace(recallPrompt) != "" {
+				reqPromptText += "\n" + strings.TrimSpace(recallPrompt)
+			}
+
+			candCtx, finishCandRun := s.registerActiveRun(runCtx, ActiveRunInfo{
+				RunID:          runID,
+				CaseID:         p.CaseID,
+				TaskID:         task.TaskID,
+				SeatID:         seat.SeatID,
+				Delegate:       prodDel.Name(),
+				Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
+				Mode:           modeLabel,
+				RequestSummary: reqSummary,
+				RequestPrompt:  reqPromptText,
+			})
 			var runOut port.RunOutput
 			var rErr error
 			if task.Mode == pact.ModeConsultExtractOnly {
@@ -674,9 +706,10 @@ func (s *Service) runCompetitiveFanOutTask(
 				if recallPrompt != "" {
 					prompt += "\n\n" + recallPrompt
 				}
-				runOut, rErr = prodDel.Consult(runCtx, port.ConsultRequest{
+				runOut, rErr = prodDel.Consult(candCtx, port.ConsultRequest{
 					RunID: runID, Workdir: wc.Path, Zone: task.Zone, Prompt: prompt,
 					JSONSchema: consultSchema, Endpoint: seatEP, Model: seat.Model,
+					OnOutput: func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
 				})
 				if rErr == nil && len(task.LocalOutputs) > 0 {
 					outFile := filepath.Join(wc.Path, filepath.FromSlash(task.LocalOutputs[0]))
@@ -691,18 +724,58 @@ func (s *Service) runCompetitiveFanOutTask(
 				if task.Zone == zone.Open {
 					pr, prErr := pact.ProjectForOpenTask(p, task.TaskID)
 					if prErr != nil {
+						finishCandRun()
 						cr.err = prErr
 						results[slot] = cr
 						return
 					}
 					proj = &pr
 				}
-				runOut, rErr = prodDel.Execute(runCtx, port.ExecuteRequest{
+				runOut, rErr = prodDel.Execute(candCtx, port.ExecuteRequest{
 					RunID: runID, CellPath: wc.Path, Zone: task.Zone, Task: task,
 					ProjectedSpec: proj, RecallContext: recallPrompt, Endpoint: seatEP, Model: seat.Model,
+					OnOutput: func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
 				})
 			}
+			candInterrupted := isInterrupted(candCtx, runCtx)
+			liveCandTail := s.ActiveRunOutputSnapshot(runID)
+
+			turnStatus := "completed"
+			turnExcerpt := strings.TrimSpace(runOut.Text)
+			if turnExcerpt == "" {
+				turnExcerpt = strings.TrimSpace(liveCandTail)
+			}
+			if candInterrupted || errors.Is(rErr, ErrManagerInterrupted) {
+				turnStatus = "interrupted"
+			} else if rErr != nil {
+				turnStatus = "failed"
+				if turnExcerpt == "" {
+					turnExcerpt = rErr.Error()
+				}
+			}
+			_ = s.RecordCaseAgentOutput(p.Zone, CaseAgentOutputEntry{
+				RunID:          runID,
+				CaseID:         p.CaseID,
+				TaskID:         task.TaskID,
+				SeatID:         seat.SeatID,
+				Delegate:       prodDel.Name(),
+				Zone:           task.Zone,
+				Mode:           modeLabel,
+				Status:         turnStatus,
+				RequestSummary: reqSummary,
+				RequestPrompt:  reqPromptText,
+				Excerpt:        turnExcerpt,
+				TokensUsed:     runOut.TokensUsed,
+				DurationMS:     runOut.DurationMS,
+			})
+			finishCandRun()
+
 			cr.runOut = runOut
+			if candInterrupted || errors.Is(rErr, ErrManagerInterrupted) {
+				cr.err = ErrManagerInterrupted
+				results[slot] = cr
+				return
+			}
 			if rErr != nil {
 				cr.err = rErr
 				results[slot] = cr
@@ -752,6 +825,12 @@ func (s *Service) runCompetitiveFanOutTask(
 				return
 			}
 			runnerRes, rcErr := s.runners.RunTaskChecks(runCtx, vcCell.Path, task)
+			if isInterrupted(nil, runCtx) {
+				_ = s.cells.Cleanup(context.Background(), vcCell)
+				cr.err = ErrManagerInterrupted
+				results[slot] = cr
+				return
+			}
 			cr.runnerRes = runnerRes
 			allPassed := rcErr == nil && len(runnerRes) == len(task.VerifyCmds)
 			for _, rr := range runnerRes {
@@ -763,11 +842,33 @@ func (s *Service) runCompetitiveFanOutTask(
 			}
 			if allPassed {
 				verEP := s.defaultZoneEndpoint(task.Zone)
-				verOut, vfErr := verDel.Verify(runCtx, port.VerifyRequest{
-					RunID: runID + "-verify", VerifyCellPath: vcCell.Path, Zone: task.Zone,
-					SchemaPath: verdictSchemaPath, Prompt: fmt.Sprintf("Verify task %s fan_out candidate %d", task.TaskID, slot+1),
-					Endpoint: verEP,
+				verRunID := runID + "-verify"
+				verPrompt := fmt.Sprintf("Verify task %s fan_out candidate %d", task.TaskID, slot+1)
+				verCtx, finishVerRun := s.registerActiveRun(runCtx, ActiveRunInfo{
+					RunID:          verRunID,
+					CaseID:         p.CaseID,
+					TaskID:         task.TaskID,
+					SeatID:         seat.SeatID,
+					Delegate:       verDel.Name(),
+					Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
+					Mode:           "verify",
+					RequestSummary: fmt.Sprintf("검증 관문 심사 (%s fan%d)", task.TaskID, slot+1),
+					RequestPrompt:  verPrompt,
 				})
+				verOut, vfErr := verDel.Verify(verCtx, port.VerifyRequest{
+					RunID: verRunID, VerifyCellPath: vcCell.Path, Zone: task.Zone,
+					SchemaPath: verdictSchemaPath, Prompt: verPrompt,
+					Endpoint: verEP,
+					OnOutput: func(chunk string) { s.UpdateActiveRunOutput(verRunID, chunk) },
+				})
+				verInterrupted := isInterrupted(verCtx, runCtx)
+				finishVerRun()
+				if verInterrupted || errors.Is(vfErr, ErrManagerInterrupted) {
+					_ = s.cells.Cleanup(context.Background(), vcCell)
+					cr.err = ErrManagerInterrupted
+					results[slot] = cr
+					return
+				}
 				cr.verOut = verOut
 				valid1 := vfErr == nil && verOut.Verdict != nil
 				pass1 := valid1 && verOut.Verdict.Passed
@@ -782,12 +883,34 @@ func (s *Service) runCompetitiveFanOutTask(
 						if vc2Err != nil {
 							cr.err = vc2Err
 						} else {
-							verOut2, vfErr2 := verDel2.Verify(runCtx, port.VerifyRequest{
-								RunID: runID + "-verify2", VerifyCellPath: vcCell2.Path, Zone: task.Zone,
-								SchemaPath: verdictSchemaPath, Prompt: fmt.Sprintf("Independent quorum verify #2 for task %s fan_out candidate %d", task.TaskID, slot+1),
-								Endpoint: verEP,
+							ver2RunID := runID + "-verify2"
+							ver2Prompt := fmt.Sprintf("Independent quorum verify #2 for task %s fan_out candidate %d", task.TaskID, slot+1)
+							ver2Ctx, finishVer2Run := s.registerActiveRun(runCtx, ActiveRunInfo{
+								RunID:          ver2RunID,
+								CaseID:         p.CaseID,
+								TaskID:         task.TaskID,
+								SeatID:         seat.SeatID,
+								Delegate:       verDel2.Name(),
+								Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
+								Mode:           "verify",
+								RequestSummary: fmt.Sprintf("검증 관문 2차 심사 (%s fan%d)", task.TaskID, slot+1),
+								RequestPrompt:  ver2Prompt,
 							})
-							_ = s.cells.Cleanup(runCtx, vcCell2)
+							verOut2, vfErr2 := verDel2.Verify(ver2Ctx, port.VerifyRequest{
+								RunID: ver2RunID, VerifyCellPath: vcCell2.Path, Zone: task.Zone,
+								SchemaPath: verdictSchemaPath, Prompt: ver2Prompt,
+								Endpoint: verEP,
+								OnOutput: func(chunk string) { s.UpdateActiveRunOutput(ver2RunID, chunk) },
+							})
+							ver2Interrupted := isInterrupted(ver2Ctx, runCtx)
+							finishVer2Run()
+							_ = s.cells.Cleanup(context.Background(), vcCell2)
+							if ver2Interrupted || errors.Is(vfErr2, ErrManagerInterrupted) {
+								_ = s.cells.Cleanup(context.Background(), vcCell)
+								cr.err = ErrManagerInterrupted
+								results[slot] = cr
+								return
+							}
 							cr.verOut2 = verOut2
 							valid2 := vfErr2 == nil && verOut2.Verdict != nil
 							pass2 := valid2 && verOut2.Verdict.Passed
@@ -809,7 +932,7 @@ func (s *Service) runCompetitiveFanOutTask(
 					cr.verified = true
 				}
 			}
-			_ = s.cells.Cleanup(runCtx, vcCell)
+			_ = s.cells.Cleanup(context.Background(), vcCell)
 
 			if cr.verified || cr.quorumSplit {
 				for _, pubURI := range task.PublishArtifacts {
@@ -835,6 +958,32 @@ func (s *Service) runCompetitiveFanOutTask(
 		}(idx, candProd)
 	}
 	wg.Wait()
+
+	fanInterrupted := isInterrupted(nil, runCtx)
+	if !fanInterrupted {
+		for _, cr := range results {
+			if errors.Is(cr.err, ErrManagerInterrupted) {
+				fanInterrupted = true
+				break
+			}
+		}
+	}
+	if fanInterrupted {
+		for _, cr := range results {
+			if cr.hasWorkCell {
+				_ = s.cells.Cleanup(context.Background(), cr.workCell)
+			}
+		}
+		return waveTaskOutcome{}, ErrManagerInterrupted
+	}
+	if runCtx.Err() != nil {
+		for _, cr := range results {
+			if cr.hasWorkCell {
+				_ = s.cells.Cleanup(context.Background(), cr.workCell)
+			}
+		}
+		return waveTaskOutcome{}, runCtx.Err()
+	}
 
 	// Resolve ONE authoritative metric source across ALL candidates so producer outputs NEVER override runner measurements
 	// and candidates are NEVER compared across different sources!

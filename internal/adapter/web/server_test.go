@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -27,6 +28,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
+	"github.com/sayaya1090/nerv/internal/core/telemetry"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -1387,6 +1389,9 @@ func (d *blockingSteerDelegate) Consult(ctx context.Context, req port.ConsultReq
 	}
 	d.mu.Unlock()
 	if shouldBlock {
+		if req.OnOutput != nil {
+			req.OnOutput("ALTER TABLE orders ADD COLUMN legacy_migration_flag INT 검토 중...\n")
+		}
 		select {
 		case d.startedCh <- req.RunID:
 		default:
@@ -1461,8 +1466,26 @@ func TestMidFlightSteerInterruptsLiveRunPinsDossierAndInjectsPrompt(t *testing.T
 	}()
 
 	activeRunID := <-del.startedCh
-	if len(svc.ListActiveRuns(zone.Secure)) != 1 {
-		t.Fatalf("expected 1 active run registered on CASE-LIVE-STEER, got %+v", svc.ListActiveRuns(zone.Secure))
+	runsLive := svc.ListActiveRuns(zone.Secure)
+	if len(runsLive) != 1 || !strings.Contains(runsLive[0].LatestOutput, "ALTER TABLE orders") {
+		t.Fatalf("expected 1 active run with live streaming output on CASE-LIVE-STEER, got %+v", runsLive)
+	}
+	if len(svc.ListActiveRuns(zone.Open)) != 0 {
+		t.Fatalf("expected open reader to see 0 secure active runs, got %+v", svc.ListActiveRuns(zone.Open))
+	}
+	doGET := func(path, tok string) string {
+		req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570"+path, nil)
+		req.Header.Set("X-Nerv-Token", tok)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		b, _ := io.ReadAll(rec.Result().Body)
+		return string(b)
+	}
+	if casesBody := doGET("/api/cases?zone=secure", "mgr-tok"); !strings.Contains(casesBody, "ALTER TABLE orders") || !strings.Contains(casesBody, "전체 테이블 마이그레이션 검토") {
+		t.Fatalf("expected GET /api/cases?zone=secure to expose both request_summary/prompt and live latest_output for steering review, got:\n%s", casesBody)
+	}
+	if openCasesBody := doGET("/api/cases?zone=open", "open-tok"); strings.Contains(openCasesBody, "ALTER TABLE orders") || strings.Contains(openCasesBody, "전체 테이블 마이그레이션 검토") {
+		t.Fatalf("expected GET /api/cases?zone=open to hide secure request & live output, got:\n%s", openCasesBody)
 	}
 
 	// 2. Manager sends mid-flight `interrupt_and_steer` with `pin_to_dossier = true` while investigation is running!
@@ -1511,6 +1534,17 @@ func TestMidFlightSteerInterruptsLiveRunPinsDossierAndInjectsPrompt(t *testing.T
 	if !strings.Contains(lastPrompt, "[관리자 실시간 방향 교정 지시 - 최우선 준수]") ||
 		!strings.Contains(lastPrompt, "스키마 마이그레이션 절대 금지") {
 		t.Fatalf("expected resumed investigation prompt to include injected steering directive, got:\n%s", lastPrompt)
+	}
+	afterCasesBody := doGET("/api/cases?zone=secure", "mgr-tok")
+	if !strings.Contains(afterCasesBody, `"status":"interrupted"`) ||
+		!strings.Contains(afterCasesBody, "전체 테이블 마이그레이션 검토") ||
+		!strings.Contains(afterCasesBody, "캐시 키 구조 재점검") ||
+		!strings.Contains(afterCasesBody, "ALTER TABLE orders") ||
+		!strings.Contains(afterCasesBody, "조정된 방향으로 조사 완료") {
+		t.Fatalf("expected recent_outputs to preserve request_summary/prompt, interrupted partial output, and resumed output, got:\n%s", afterCasesBody)
+	}
+	if openAgentsBody := doGET("/api/agents?zone=open", "open-tok"); strings.Contains(openAgentsBody, "조정된 방향으로 조사 완료") || strings.Contains(openAgentsBody, "ALTER TABLE orders") {
+		t.Fatalf("expected GET /api/agents?zone=open to hide secure recent_outputs, got:\n%s", openAgentsBody)
 	}
 }
 
@@ -1764,5 +1798,747 @@ func TestReviewRound9_AllFiveBackendFindings(t *testing.T) {
 	}
 	if _, err := svcFlaky.PlanRelease(ctx, relPlan); !errors.Is(err, app.ErrReleaseAlreadyExists) {
 		t.Fatalf("expected subsequent PlanRelease after Hub deliverable exists to return ErrReleaseAlreadyExists, got %v", err)
+	}
+}
+
+type r10MockCellProvider struct {
+	root             string
+	mu               sync.Mutex
+	advancedBranches []string
+}
+
+func (p *r10MockCellProvider) CreateWorkCell(_ context.Context, caseID, taskID string, z zone.Zone, _ string) (port.Cell, error) {
+	dir := filepath.Join(p.root, fmt.Sprintf("%s-%s", caseID, taskID))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return port.Cell{}, err
+	}
+	return port.Cell{
+		ID: caseID + "-" + taskID, Kind: port.CellWork, Zone: z, Path: dir,
+		BaseSHA: "1111111", HeadSHA: "1111111", RepoBacked: z == zone.Secure,
+	}, nil
+}
+
+func (p *r10MockCellProvider) CommitWorkCell(_ context.Context, c port.Cell, _ string) (port.Cell, bool, error) {
+	c.HeadSHA = "2222222"
+	return c, true, nil
+}
+
+func (p *r10MockCellProvider) CreateVerifyCell(_ context.Context, c port.Cell) (port.Cell, error) {
+	return port.Cell{
+		ID: c.ID + "-verify", Kind: port.CellVerify, Zone: c.Zone, Path: c.Path,
+		BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA, RepoBacked: c.RepoBacked,
+	}, nil
+}
+
+func (p *r10MockCellProvider) CreateIntegrationCell(_ context.Context, caseID, targetBranch string) (port.Cell, error) {
+	dir := filepath.Join(p.root, "integ-"+caseID)
+	_ = os.MkdirAll(dir, 0o700)
+	return port.Cell{
+		ID: "integ-" + caseID, Kind: port.CellIntegration, Zone: zone.Secure, Path: dir,
+		Branch: targetBranch, BaseSHA: "1111111", HeadSHA: "1111111", RepoBacked: true,
+	}, nil
+}
+
+func (p *r10MockCellProvider) MergeIntoIntegration(_ context.Context, _ port.Cell, commitSHA, _ string) (string, error) {
+	return commitSHA, nil
+}
+
+func (p *r10MockCellProvider) AdvanceBranch(_ context.Context, targetBranch, commitSHA string) error {
+	p.mu.Lock()
+	p.advancedBranches = append(p.advancedBranches, targetBranch+":"+commitSHA)
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *r10MockCellProvider) TreeHash(_ context.Context, _ string) (string, error) {
+	return "clean", nil
+}
+
+func (p *r10MockCellProvider) Cleanup(_ context.Context, c port.Cell) error {
+	return os.RemoveAll(c.Path)
+}
+
+type r10PassRunner struct{}
+
+func (r *r10PassRunner) RunTaskChecks(ctx context.Context, cellPath string, task pact.Task) ([]port.RunnerResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	res := make([]port.RunnerResult, 0, len(task.VerifyCmds))
+	for _, vc := range task.VerifyCmds {
+		res = append(res, port.RunnerResult{
+			RunnerID: vc.RunnerID, Cwd: cellPath, Passed: true, ExitCode: 0, Output: "latency_ms=12\n",
+		})
+	}
+	return res, nil
+}
+
+type r10StageBlockingDelegate struct {
+	name           string
+	family         string
+	mu             sync.Mutex
+	blockExecute   bool
+	blockVerify    bool
+	execStarted    chan string
+	verifyStarted  chan string
+	interruptedIDs []string
+}
+
+func (d *r10StageBlockingDelegate) Name() string        { return d.name }
+func (d *r10StageBlockingDelegate) ModelFamily() string { return d.family }
+func (d *r10StageBlockingDelegate) Probe(_ context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{Delegate: d.name, ModelFamily: d.family, Healthy: true}, nil
+}
+func (d *r10StageBlockingDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	if req.OnOutput != nil {
+		req.OnOutput("교차 프로세스 조사 출력 중...\n")
+	}
+	select {
+	case d.execStarted <- req.RunID:
+	default:
+	}
+	<-ctx.Done()
+	return port.RunOutput{}, ctx.Err()
+}
+func (d *r10StageBlockingDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	d.mu.Lock()
+	shouldBlock := d.blockExecute
+	d.mu.Unlock()
+	if req.OnOutput != nil {
+		req.OnOutput("태스크 구현 진행 중: " + req.Task.TaskID + "\n")
+	}
+	if req.Task.Mode == pact.ModeCellExecute && len(req.Task.LocalOutputs) > 0 {
+		outFile := filepath.Join(req.CellPath, filepath.FromSlash(req.Task.LocalOutputs[0]))
+		_ = os.MkdirAll(filepath.Dir(outFile), 0o700)
+		_ = os.WriteFile(outFile, []byte(`{"latency_ms":12}`), 0o600)
+	}
+	if shouldBlock {
+		select {
+		case d.execStarted <- req.RunID:
+		default:
+		}
+		<-ctx.Done()
+		return port.RunOutput{}, ctx.Err()
+	}
+	return port.RunOutput{Text: "done", ModelFamily: d.family, TokensUsed: 50, DurationMS: 50}, nil
+}
+func (d *r10StageBlockingDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.RunOutput, error) {
+	d.mu.Lock()
+	shouldBlock := d.blockVerify
+	d.mu.Unlock()
+	if shouldBlock {
+		select {
+		case d.verifyStarted <- req.RunID:
+		default:
+		}
+		<-ctx.Done()
+		return port.RunOutput{}, ctx.Err()
+	}
+	return port.RunOutput{
+		Text:        "verified",
+		ModelFamily: d.family,
+		TokensUsed:  20,
+		DurationMS:  20,
+		Verdict:     &port.VerifyVerdict{Passed: true, Summary: "ok"},
+	}, nil
+}
+func (d *r10StageBlockingDelegate) Interrupt(_ context.Context, runID string) error {
+	d.mu.Lock()
+	d.interruptedIDs = append(d.interruptedIDs, runID)
+	d.mu.Unlock()
+	return nil
+}
+
+func TestReviewRound10_CrossProcessInterruptFullPipelineCancelBlockingDecisionAndFlock(t *testing.T) {
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	secEP := zone.EndpointProfile{Name: "local-ollama", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	openEP := zone.EndpointProfile{Name: "public-cloud", Zone: zone.Open, BaseURL: "https://api.openai.example/v1"}
+
+	delCodex := &r10StageBlockingDelegate{
+		name:          "codex",
+		family:        "openai-gpt",
+		execStarted:   make(chan string, 8),
+		verifyStarted: make(chan string, 8),
+	}
+	delClaude := &r10StageBlockingDelegate{
+		name:          "claude",
+		family:        "anthropic-claude",
+		execStarted:   make(chan string, 8),
+		verifyStarted: make(chan string, 8),
+	}
+	delGemini := &r10StageBlockingDelegate{
+		name:          "magi",
+		family:        "google-gemini",
+		execStarted:   make(chan string, 8),
+		verifyStarted: make(chan string, 8),
+	}
+	cells := &r10MockCellProvider{root: t.TempDir()}
+	runners := &r10PassRunner{}
+	dels := map[string]port.DelegateAdapter{
+		"codex":  delCodex,
+		"claude": delClaude,
+		"magi":   delGemini,
+	}
+
+	// svcOwner represents the long-running execution owner (e.g. nerv-web or nerv case run);
+	// svcCLI represents a separate CLI invocation (`nerv case steer`) sharing only the stateDir ledger!
+	svcOwner := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{secEP, openEP}).
+		WithExecutionEngine(cells, runners, dels)
+	svcCLI := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{secEP, openEP})
+
+	if err := svcOwner.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "sec-dev", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: "local-ollama", Delegate: "codex", AllowedNamespaces: []string{"services/**"},
+	}, secEP); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcOwner.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "open-scout", ArchetypeID: archetype.MarketResearcher, Zone: zone.Open,
+		EndpointProfile: "public-cloud", Delegate: "codex", AllowedNamespaces: []string{"market/**"},
+	}, openEP); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := web.NewServer(svcOwner, st, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// -------------------------------------------------------------------------
+	// 1. P1 #1: Cross-Service / CLI interrupt signals owning Service AND waits for confirmed stop!
+	// -------------------------------------------------------------------------
+	if _, err := svcOwner.OpenCase(ctx, "CASE-R10-XPROC", "교차 프로세스 중단 검증", zone.Secure, 45, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	invErrCh := make(chan error, 1)
+	go func() {
+		_, iErr := svcOwner.InvestigateCase(ctx, app.InvestigateRequest{
+			CaseID: "CASE-R10-XPROC", SeatID: "sec-dev", Question: "교차 서비스 중단 대상 조사",
+		})
+		invErrCh <- iErr
+	}()
+	xprocRunID := <-delCodex.execStarted
+
+	// Sibling svcCLI sees the live active run + request + streaming output persisted by svcOwner:
+	cliVisibleRuns := svcCLI.ListActiveRuns(zone.Secure)
+	if len(cliVisibleRuns) != 1 || cliVisibleRuns[0].RunID != xprocRunID || !strings.Contains(cliVisibleRuns[0].LatestOutput, "교차 프로세스 조사 출력 중") {
+		t.Fatalf("expected sibling Service to observe active run %s with live output, got %+v", xprocRunID, cliVisibleRuns)
+	}
+
+	steerRes, err := svcCLI.SteerCase(ctx, app.SteerCaseRequest{
+		CaseID: "CASE-R10-XPROC", Action: "interrupt",
+	})
+	if err != nil {
+		t.Fatalf("svcCLI.SteerCase failed: %v", err)
+	}
+	if steerRes.InterruptedCount != 1 || steerRes.ResultingState != caseflow.Coordinating {
+		t.Fatalf("expected cross-service SteerCase to interrupt 1 run and move to coordinating, got %+v", steerRes)
+	}
+	// Immediately upon svcCLI.SteerCase returning, svcOwner MUST have 0 remaining active runs!
+	if rem := svcOwner.ListActiveRuns(zone.Secure); len(rem) != 0 {
+		t.Fatalf("expected 0 active runs on svcOwner immediately after confirmed SteerCase return, got %+v", rem)
+	}
+	if invErr := <-invErrCh; !errors.Is(invErr, app.ErrManagerInterrupted) {
+		t.Fatalf("expected svcOwner.InvestigateCase to exit with ErrManagerInterrupted, got %v", invErr)
+	}
+
+	// -------------------------------------------------------------------------
+	// 2. P1 #2 & P1 #4: Whole-ExecutePact cancellation during Verifier AND during fan_out=2,
+	//    plus zero secure CaseID/run_id leakage on /api/agents?zone=open for an open task inside a secure Case!
+	// -------------------------------------------------------------------------
+	if _, err := svcOwner.OpenCase(ctx, "CASE-R10-PIPE", "전체 파이프라인 중단 및 가시성 검증", zone.Secure, 60, 5.0); err != nil {
+		t.Fatal(err)
+	}
+
+	// (2a) First verify P1 #4: running an `open` task inside `secure` CASE-R10-PIPE never leaks CASE-R10-PIPE to `open` viewers!
+	pOpenTaskInSecure := pact.Pact{
+		SchemaVersion: 1, PactID: "PACT-R10-VIS", Revision: 1, CaseID: "CASE-R10-PIPE", Zone: zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{
+			Baseline: map[string]any{"ok": 0}, Target: map[string]any{"ok": 1},
+			BlastRadius: []string{"docs/scout.md"}, Compatibility: "backward_compatible", Rollback: "instant_git_revert",
+		},
+		Tasks: []pact.Task{{
+			TaskID: "t_open_scout", Seat: "open-scout", TaskClass: pact.TaskResearch,
+			Mode: pact.ModeCellExecute, Zone: zone.Open, Delegate: "codex",
+			NonGoals:   []string{"비공개 코드 접근 금지"},
+			Handoff:    pact.HandoffSpec{AnswerAs: "공개 문서 요약", SoThat: "비공개 케이스 참고"},
+			Budget:     pact.Budget{MaxMinutes: 10, MaxTokens: 2000},
+			VerifyCmds: []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "."}},
+		}},
+	}
+	if _, _, err := svcOwner.SubmitCasePact(ctx, "CASE-R10-PIPE", pOpenTaskInSecure, "dec_ratify_vis"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcOwner.ResolveDecision(ctx, "CASE-R10-PIPE", "dec_ratify_vis", "approve_pact"); err != nil {
+		t.Fatal(err)
+	}
+	visDigest, err := svcOwner.RatifyCasePact(ctx, "CASE-R10-PIPE", "mgr", "dec_ratify_vis", &pOpenTaskInSecure)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	delCodex.mu.Lock()
+	delCodex.blockExecute = true
+	delCodex.mu.Unlock()
+
+	pipeVisDone := make(chan error, 1)
+	go func() {
+		_, pErr := svcOwner.ExecutePact(ctx, pOpenTaskInSecure, visDigest, app.ExecuteOptions{
+			TargetBranch: "main", DefaultVerifier: "claude",
+		})
+		pipeVisDone <- pErr
+	}()
+	<-delCodex.execStarted
+
+	// Query GET /api/agents?zone=open as open viewer while secure CASE-R10-PIPE is running open task `t_open_scout`:
+	rOpenAgents, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570/api/agents?zone=open", nil)
+	rOpenAgents.Header.Set("X-Nerv-Token", "open-tok")
+	wOpenAgents := httptest.NewRecorder()
+	srv.ServeHTTP(wOpenAgents, rOpenAgents)
+	if strings.Contains(wOpenAgents.Body.String(), "CASE-R10-PIPE") {
+		t.Fatalf("GET /api/agents?zone=open leaked secure CaseID CASE-R10-PIPE:\n%s", wOpenAgents.Body.String())
+	}
+	if openRuns := svcOwner.ListActiveRuns(zone.Open); len(openRuns) != 0 {
+		t.Fatalf("ListActiveRuns(zone.Open) leaked secure-case active run: %+v", openRuns)
+	}
+	// Also record delegate status with ActiveCaseID="CASE-R10-PIPE" in zone.Open and confirm open viewer never sees it:
+	_ = svcOwner.RecordDelegateStatus(ctx, telemetry.DelegateStatus{
+		Delegate: "codex", Zone: zone.Open, State: telemetry.StateHealthy, ActiveCaseID: "CASE-R10-PIPE", ActiveTaskID: "t_open_scout",
+	})
+	wOpenAgents2 := httptest.NewRecorder()
+	rOpenAgents2, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570/api/agents?zone=open", nil)
+	rOpenAgents2.Header.Set("X-Nerv-Token", "open-tok")
+	srv.ServeHTTP(wOpenAgents2, rOpenAgents2)
+	if strings.Contains(wOpenAgents2.Body.String(), "CASE-R10-PIPE") || strings.Contains(wOpenAgents2.Body.String(), "t_open_scout") {
+		t.Fatalf("GET /api/agents?zone=open leaked secure ActiveCaseID/ActiveTaskID on DelegateStatus:\n%s", wOpenAgents2.Body.String())
+	}
+
+	if _, err := svcOwner.SteerCase(ctx, app.SteerCaseRequest{CaseID: "CASE-R10-PIPE", Action: "interrupt"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-pipeVisDone; !errors.Is(err, app.ErrManagerInterrupted) {
+		t.Fatalf("expected ErrManagerInterrupted interrupting open task in secure case, got %v", err)
+	}
+	delCodex.mu.Lock()
+	delCodex.blockExecute = false
+	delCodex.mu.Unlock()
+
+	// (2b) P1 #2: Interrupt mid-Verify (`delClaude.Verify` blocks) cancels ExecutePact, leaves `main` unadvanced, and creates zero failover decisions!
+	pVerifyBlock := pact.Pact{
+		SchemaVersion: 1, PactID: "PACT-R10-VER", Revision: 2, CaseID: "CASE-R10-PIPE", Zone: zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{
+			Baseline: map[string]any{"ok": 0}, Target: map[string]any{"ok": 1},
+			BlastRadius: []string{"services/orders/api.go"}, Compatibility: "backward_compatible", Rollback: "instant_git_revert",
+		},
+		Tasks: []pact.Task{{
+			TaskID: "t_sec_ver", Seat: "sec-dev", TaskClass: pact.TaskPatchSmall,
+			Mode: pact.ModeCellExecute, Zone: zone.Secure, Delegate: "codex",
+			NonGoals:   []string{"DB 스키마 변경 금지"},
+			Handoff:    pact.HandoffSpec{AnswerAs: "구현 완료", SoThat: "검증 단계 중단 확인"},
+			Budget:     pact.Budget{MaxMinutes: 10, MaxTokens: 2000},
+			VerifyCmds: []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "."}},
+		}},
+	}
+	if _, _, err := svcOwner.SubmitCasePact(ctx, "CASE-R10-PIPE", pVerifyBlock, "dec_ratify_ver"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcOwner.ResolveDecision(ctx, "CASE-R10-PIPE", "dec_ratify_ver", "approve_pact"); err != nil {
+		t.Fatal(err)
+	}
+	verDigest, err := svcOwner.RatifyCasePact(ctx, "CASE-R10-PIPE", "mgr", "dec_ratify_ver", &pVerifyBlock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	delClaude.mu.Lock()
+	delClaude.blockVerify = true
+	delClaude.mu.Unlock()
+
+	pipeVerDone := make(chan error, 1)
+	go func() {
+		_, pErr := svcOwner.ExecutePact(ctx, pVerifyBlock, verDigest, app.ExecuteOptions{
+			TargetBranch: "main", DefaultVerifier: "claude",
+		})
+		pipeVerDone <- pErr
+	}()
+	verRunID := <-delClaude.verifyStarted
+
+	// Cross-process svcCLI interrupts while ExecutePact is inside Verifier!
+	verSteerRes, err := svcCLI.SteerCase(ctx, app.SteerCaseRequest{CaseID: "CASE-R10-PIPE", Action: "interrupt"})
+	if err != nil {
+		t.Fatalf("SteerCase during Verify failed: %v", err)
+	}
+	if verSteerRes.InterruptedCount != 1 {
+		t.Fatalf("expected InterruptedCount=1 during Verify (%s), got %+v", verRunID, verSteerRes)
+	}
+	if err := <-pipeVerDone; !errors.Is(err, app.ErrManagerInterrupted) {
+		t.Fatalf("expected ExecutePact interrupted during Verify to return ErrManagerInterrupted, got %v", err)
+	}
+	cells.mu.Lock()
+	advCount := len(cells.advancedBranches)
+	cells.mu.Unlock()
+	if advCount != 0 {
+		t.Fatalf("expected 0 branch advances after Verify interrupt, got %v", cells.advancedBranches)
+	}
+	delClaude.mu.Lock()
+	delClaude.blockVerify = false
+	delClaude.mu.Unlock()
+
+	// (2c) P1 #2: Interrupt mid-`fan_out=2` cancels all candidates immediately without escalating failover!
+	pFanOut := pact.Pact{
+		SchemaVersion: 1, PactID: "PACT-R10-FAN", Revision: 3, CaseID: "CASE-R10-PIPE", Zone: zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{
+			Baseline: map[string]any{"latency_ms": 50}, Target: map[string]any{"latency_ms": 12},
+			BlastRadius: []string{"services/orders/cache.go"}, Compatibility: "backward_compatible", Rollback: "instant_git_revert",
+		},
+		Tasks: []pact.Task{{
+			TaskID: "t_fan", Seat: "sec-dev", TaskClass: pact.TaskPatchSmall,
+			Mode: pact.ModeCellExecute, Zone: zone.Secure, Delegate: "codex",
+			FanOut: 2, WinnerMetric: "runner@latency_ms:min",
+			NonGoals:   []string{"외부 의존성 추가 금지"},
+			Handoff:    pact.HandoffSpec{AnswerAs: "병렬 후보 최적화", SoThat: "fan_out 중단 검증"},
+			Budget:     pact.Budget{MaxMinutes: 10, MaxTokens: 2000},
+			VerifyCmds: []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "."}},
+		}},
+	}
+	if _, _, err := svcOwner.SubmitCasePact(ctx, "CASE-R10-PIPE", pFanOut, "dec_ratify_fan"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svcOwner.ResolveDecision(ctx, "CASE-R10-PIPE", "dec_ratify_fan", "approve_pact"); err != nil {
+		t.Fatal(err)
+	}
+	fanDigest, err := svcOwner.RatifyCasePact(ctx, "CASE-R10-PIPE", "mgr", "dec_ratify_fan", &pFanOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	delCodex.mu.Lock()
+	delCodex.blockExecute = true
+	delCodex.mu.Unlock()
+	delClaude.mu.Lock()
+	delClaude.blockExecute = true
+	delClaude.mu.Unlock()
+
+	pipeFanDone := make(chan error, 1)
+	go func() {
+		_, pErr := svcOwner.ExecutePact(ctx, pFanOut, fanDigest, app.ExecuteOptions{
+			TargetBranch: "main", DefaultVerifier: "magi", AutoRotateVerifier: true,
+		})
+		pipeFanDone <- pErr
+	}()
+	<-delCodex.execStarted
+	<-delClaude.execStarted
+
+	fanSteerRes, err := svcCLI.SteerCase(ctx, app.SteerCaseRequest{CaseID: "CASE-R10-PIPE", Action: "interrupt"})
+	if err != nil {
+		t.Fatalf("SteerCase during fan_out=2 failed: %v", err)
+	}
+	if fanSteerRes.InterruptedCount < 2 {
+		t.Fatalf("expected InterruptedCount >= 2 during fan_out=2, got %+v", fanSteerRes)
+	}
+	if err := <-pipeFanDone; !errors.Is(err, app.ErrManagerInterrupted) {
+		t.Fatalf("expected ExecutePact interrupted during fan_out=2 to return ErrManagerInterrupted, got %v", err)
+	}
+	cPipeAfter, err := svcOwner.LoadCase(ctx, "CASE-R10-PIPE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, dec := range cPipeAfter.Decisions {
+		if !dec.Resolved {
+			t.Fatalf("expected zero unresolved failover/retry decisions after interrupts, found %s (%s)", id, dec.Kind)
+		}
+	}
+	delCodex.mu.Lock()
+	delCodex.blockExecute = false
+	delCodex.mu.Unlock()
+	delClaude.mu.Lock()
+	delClaude.blockExecute = false
+	delClaude.mu.Unlock()
+
+	// -------------------------------------------------------------------------
+	// 3. P1 #3: `SteerCase` MUST NOT overwrite `blocked_on_decision` (`budget_tripped` / `pact_ratify`)
+	//    with `coordinating`, and `InvestigateCase` MUST stay blocked until resolved!
+	// -------------------------------------------------------------------------
+	if _, err := svcOwner.OpenCase(ctx, "CASE-R10-BLOCKED", "예산 초과 승인 대기 보존", zone.Secure, 30, 1.0); err != nil {
+		t.Fatal(err)
+	}
+	decBytes, _ := json.Marshal(caseflow.DecisionItem{
+		DecisionID:   "dec_budget_r10",
+		CaseID:       "CASE-R10-BLOCKED",
+		Kind:         caseflow.KindBudgetTripped,
+		BlockingCase: true,
+		Headline:     "예산 한도 도달",
+		Options:      []caseflow.DecisionOption{{OptionID: "extend_budget", Label: "증액"}},
+	})
+	mvBlockBytes, _ := json.Marshal(map[string]any{"from": "investigating", "to": "blocked_on_decision", "reason": "budget tripped"})
+	if _, err := st.AppendCase(ctx, "CASE-R10-BLOCKED",
+		ledger.Event{Type: ledger.DecisionRequested, CaseID: "CASE-R10-BLOCKED", Zone: zone.Secure, Data: decBytes},
+		ledger.Event{Type: ledger.HillMoved, CaseID: "CASE-R10-BLOCKED", Zone: zone.Secure, Data: mvBlockBytes},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	blockedSteerRes, err := svcOwner.SteerCase(ctx, app.SteerCaseRequest{
+		CaseID: "CASE-R10-BLOCKED", Action: "interrupt_and_steer", Directive: "증액 승인 전까지 조사 금지",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blockedSteerRes.ResultingState != caseflow.BlockedOnDecision {
+		t.Fatalf("expected SteerCase on blocked_on_decision case to preserve blocked_on_decision, got %s", blockedSteerRes.ResultingState)
+	}
+	cStillBlocked, _ := svcOwner.LoadCase(ctx, "CASE-R10-BLOCKED")
+	if cStillBlocked.State != caseflow.BlockedOnDecision {
+		t.Fatalf("expected CASE-R10-BLOCKED state to remain blocked_on_decision, got %s", cStillBlocked.State)
+	}
+	if _, err := svcOwner.InvestigateCase(ctx, app.InvestigateRequest{
+		CaseID: "CASE-R10-BLOCKED", SeatID: "sec-dev", Question: "승인 전 우회 조사 시도",
+	}); err == nil {
+		t.Fatal("expected InvestigateCase to reject case with unresolved blocking decision")
+	}
+
+	// Bonus A: pre-upgrade open Hub release markdown containing secure Case ID is scrubbed on GET /api/hub?zone=open!
+	if err := st.Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "releases/REL-LEGACY-OPEN", Version: 1, OriginZone: zone.Open,
+		Title: "구버전 릴리스 노트", SHA256: strings.Repeat("a", 64), SourceCaseID: "CASE-R10-PIPE",
+		Content: "| ISS-1 | 공개 이슈 | CASE-R10-PIPE |\n",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rOpenHub, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570/api/hub?zone=open", nil)
+	rOpenHub.Header.Set("X-Nerv-Token", "open-tok")
+	wOpenHub := httptest.NewRecorder()
+	srv.ServeHTTP(wOpenHub, rOpenHub)
+	if strings.Contains(wOpenHub.Body.String(), "CASE-R10-PIPE") {
+		t.Fatalf("GET /api/hub?zone=open leaked pre-upgrade secure CaseID in release markdown:\n%s", wOpenHub.Body.String())
+	}
+
+	// -------------------------------------------------------------------------
+	// 4. P2 #5: Cross-Service concurrent `AssignIssuesToCase` preserves 100% of `cross-zone-issue-cases.json`
+	//    via OS flock without clobbering, and corrupt file returns an error instead of silently resetting!
+	// -------------------------------------------------------------------------
+	const totalConcurrentIssues = 16
+	for i := 0; i < totalConcurrentIssues; i++ {
+		id := fmt.Sprintf("ISS-FLOCK-%02d", i)
+		if err := svcOwner.OpenIssue(ctx, delivery.Issue{
+			IssueID: id, Title: id, Kind: "bug", Severity: delivery.SeverityMedium, Status: delivery.IssueOpen, Zone: zone.Open,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var flockWG sync.WaitGroup
+	flockErrs := make(chan error, totalConcurrentIssues)
+	for i := 0; i < totalConcurrentIssues; i++ {
+		flockWG.Add(1)
+		go func(idx int) {
+			defer flockWG.Done()
+			id := fmt.Sprintf("ISS-FLOCK-%02d", idx)
+			targetSvc := svcOwner
+			if idx%2 == 1 {
+				targetSvc = svcCLI
+			}
+			if _, aErr := targetSvc.AssignIssuesToCase(ctx, []string{id}, "CASE-R10-PIPE"); aErr != nil {
+				flockErrs <- aErr
+			}
+		}(i)
+	}
+	flockWG.Wait()
+	close(flockErrs)
+	for fErr := range flockErrs {
+		t.Fatalf("concurrent cross-service AssignIssuesToCase failed: %v", fErr)
+	}
+	secIssuesAfter, err := svcOwner.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < totalConcurrentIssues; i++ {
+		id := fmt.Sprintf("ISS-FLOCK-%02d", i)
+		if secIssuesAfter[id].ActiveCaseID != "CASE-R10-PIPE" {
+			t.Fatalf("expected %s to retain secure cross-zone binding to CASE-R10-PIPE, got %q", id, secIssuesAfter[id].ActiveCaseID)
+		}
+	}
+
+	// Corrupt `cross-zone-issue-cases.json` MUST return an error on both read and write instead of silently wiping bindings!
+	if err := svcOwner.OpenIssue(ctx, delivery.Issue{
+		IssueID: "ISS-FLOCK-CORRUPT", Title: "파손 감지", Kind: "bug", Severity: delivery.SeverityLow, Status: delivery.IssueOpen, Zone: zone.Open,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bindingPath := filepath.Join(stateDir, "ledger", "secure", "cross-zone-issue-cases.json")
+	if err := os.WriteFile(bindingPath, []byte("{corrupt-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svcOwner.ListIssues(ctx, zone.Secure); err == nil {
+		t.Fatal("expected ListIssues(zone.Secure) to return error on corrupt cross-zone-issue-cases.json")
+	}
+	if _, err := svcCLI.AssignIssuesToCase(ctx, []string{"ISS-FLOCK-CORRUPT"}, "CASE-R10-PIPE"); err == nil {
+		t.Fatal("expected AssignIssuesToCase to fail closed instead of overwriting corrupt cross-zone-issue-cases.json")
+	}
+}
+
+type countingLedgerStore struct {
+	*jsonl.Store
+	mu            sync.Mutex
+	readCaseCalls int
+}
+
+func (c *countingLedgerStore) ReadCase(ctx context.Context, caseID string, afterSeq int64) ([]ledger.Event, error) {
+	c.mu.Lock()
+	c.readCaseCalls++
+	c.mu.Unlock()
+	return c.Store.ReadCase(ctx, caseID, afterSeq)
+}
+
+func (c *countingLedgerStore) resetReadCaseCount() {
+	c.mu.Lock()
+	c.readCaseCalls = 0
+	c.mu.Unlock()
+}
+
+func (c *countingLedgerStore) getReadCaseCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.readCaseCalls
+}
+
+func TestCaseAndAgentViewsSingleReadPerCaseAndAtomicRunIDHandoff(t *testing.T) {
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	rawStore, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := &countingLedgerStore{Store: rawStore}
+
+	secEP := zone.EndpointProfile{Name: "local-ollama", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	openEP := zone.EndpointProfile{Name: "public-cloud", Zone: zone.Open, BaseURL: "https://api.openai.example/v1"}
+	del := &r10StageBlockingDelegate{
+		name:          "codex",
+		family:        "openai-gpt",
+		execStarted:   make(chan string, 4),
+		verifyStarted: make(chan string, 4),
+	}
+	svc := app.NewService(counted, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{secEP, openEP}).
+		WithExecutionEngine(&r10MockCellProvider{root: t.TempDir()}, &r10PassRunner{}, map[string]port.DelegateAdapter{"codex": del})
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "sec-dev", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: "local-ollama", Delegate: "codex", AllowedNamespaces: []string{"services/**"},
+	}, secEP); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "open-scout", ArchetypeID: archetype.MarketResearcher, Zone: zone.Open,
+		EndpointProfile: "public-cloud", Delegate: "codex", AllowedNamespaces: []string{"market/**"},
+	}, openEP); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed 2 secure cases + 2 open cases = 4 cases total:
+	for _, cid := range []string{"CASE-CNT-SEC-1", "CASE-CNT-SEC-2"} {
+		if _, err := svc.OpenCase(ctx, cid, cid+" 목표", zone.Secure, 45, 2.0); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = svc.SteerCase(ctx, app.SteerCaseRequest{CaseID: cid, Action: "nudge", Directive: "중복 조회 제거 검증"})
+	}
+	for _, cid := range []string{"CASE-CNT-OPEN-1", "CASE-CNT-OPEN-2"} {
+		if _, err := svc.OpenCase(ctx, cid, cid+" 공개 목표", zone.Open, 30, 1.0); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	srv, err := web.NewServer(svc, counted, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doGET := func(path, tok string) string {
+		req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570"+path, nil)
+		req.Header.Set("X-Nerv-Token", tok)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s returned %d: %s", path, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+
+	// 1. Verify EVERY `/api/cases` and `/api/agents` query (both secure and open) reads each Case ledger AT MOST ONCE (4 cases -> 4 ReadCase calls)!
+	for _, tc := range []struct {
+		path string
+		tok  string
+	}{
+		{"/api/cases?zone=secure", "mgr-tok"},
+		{"/api/cases?zone=open", "open-tok"},
+		{"/api/agents?zone=secure", "mgr-tok"},
+		{"/api/agents?zone=open", "open-tok"},
+	} {
+		counted.resetReadCaseCount()
+		_ = doGET(tc.path, tc.tok)
+		if got := counted.getReadCaseCount(); got != 4 {
+			t.Fatalf("%s made %d ReadCase calls for 4 cases (want exact single-pass 4)", tc.path, got)
+		}
+	}
+
+	// 2. Verify atomic `run_id` handoff across `active_runs -> recent_outputs`:
+	//    - Start a live run on CASE-CNT-SEC-1,
+	//    - Simulate the overlap window where `RecordCaseAgentOutput` has already persisted the same `run_id` BEFORE `finishRun` removes it,
+	//    - Assert `run_id` appears in `active_runs` and is NOT duplicated in `recent_outputs` on either `/api/cases` or `/api/agents`,
+	//    - Then finish the active run and assert `run_id` immediately appears in `recent_outputs` with zero disappearance gap!
+	invDone := make(chan error, 1)
+	go func() {
+		_, iErr := svc.InvestigateCase(ctx, app.InvestigateRequest{
+			CaseID: "CASE-CNT-SEC-1", SeatID: "sec-dev", Question: "전환 경계 무결성 점검",
+		})
+		invDone <- iErr
+	}()
+	liveRunID := <-del.execStarted
+
+	// Persist a completed output record with the EXACT SAME `liveRunID` while `liveRunID` is STILL active!
+	if err := svc.RecordCaseAgentOutput(zone.Secure, app.CaseAgentOutputEntry{
+		RunID:          liveRunID,
+		CaseID:         "CASE-CNT-SEC-1",
+		TaskID:         "uphill_consult",
+		SeatID:         "sec-dev",
+		Delegate:       "codex",
+		Zone:           zone.Secure,
+		Mode:           "investigate",
+		Status:         "completed",
+		RequestSummary: "전환 경계 무결성 점검",
+		Excerpt:        "오버랩 구간 완료 기록",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	casesOverlap := doGET("/api/cases?zone=secure", "mgr-tok")
+	if occ := strings.Count(casesOverlap, liveRunID); occ != 1 {
+		t.Fatalf("expected liveRunID %q to appear exactly once on /api/cases during overlap (in active_runs, deduplicated from recent_outputs), got %d occurrences:\n%s", liveRunID, occ, casesOverlap)
+	}
+	agentsOverlap := doGET("/api/agents?zone=secure", "mgr-tok")
+	if occ := strings.Count(agentsOverlap, liveRunID); occ != 1 {
+		t.Fatalf("expected liveRunID %q to appear exactly once on /api/agents during overlap, got %d occurrences:\n%s", liveRunID, occ, agentsOverlap)
+	}
+
+	// Interrupt to finish the live run cleanly; immediately upon return, `liveRunID` must appear in `recent_outputs` (0 active, >=1 recent)!
+	if _, err := svc.SteerCase(ctx, app.SteerCaseRequest{CaseID: "CASE-CNT-SEC-1", Action: "interrupt"}); err != nil {
+		t.Fatal(err)
+	}
+	<-invDone
+
+	casesAfter := doGET("/api/cases?zone=secure", "mgr-tok")
+	if !strings.Contains(casesAfter, liveRunID) {
+		t.Fatalf("expected liveRunID %q to remain visible in recent_outputs immediately after completion, got:\n%s", liveRunID, casesAfter)
+	}
+	agentsAfter := doGET("/api/agents?zone=secure", "mgr-tok")
+	if !strings.Contains(agentsAfter, liveRunID) {
+		t.Fatalf("expected liveRunID %q to remain visible in /api/agents recent_outputs immediately after completion, got:\n%s", liveRunID, agentsAfter)
 	}
 }

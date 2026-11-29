@@ -1126,8 +1126,40 @@ func cmdCase(dataDir string, args []string) int {
 			res.Entry.CaseID, res.Entry.Action, res.ResultingState, res.InterruptedCount, res.Entry.PinnedToDossier, res.Entry.AgentAck)
 		return 0
 
+	case "outputs":
+		fs := flag.NewFlagSet("case outputs", flag.ContinueOnError)
+		id := fs.String("id", "", "case ID to inspect recent agent outputs")
+		z := fs.String("zone", "secure", "reader zone (secure|open)")
+		if err := fs.Parse(args[1:]); err != nil || strings.TrimSpace(*id) == "" {
+			fmt.Fprintln(os.Stderr, "usage: nerv case outputs -id CASE-11 [-zone secure|open]")
+			return 2
+		}
+		svc, err := openService(dataDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv case outputs: %v\n", err)
+			return 1
+		}
+		outs, err := svc.ListCaseAgentOutputs(context.Background(), *id, zone.Zone(strings.TrimSpace(*z)))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nerv case outputs: %v\n", err)
+			return 1
+		}
+		if len(outs) == 0 {
+			fmt.Printf("케이스 %s의 기록된 에이전트 출력이 없습니다.\n", strings.TrimSpace(*id))
+			return 0
+		}
+		for _, o := range outs {
+			fmt.Printf("[%s | seat=%s | delegate=%s | mode=%s | status=%s | %s]\n",
+				o.CaseID, o.SeatID, o.Delegate, o.Mode, o.Status, o.CreatedAt)
+			if o.RequestSummary != "" {
+				fmt.Printf("  받은 요청: %s\n", o.RequestSummary)
+			}
+			fmt.Printf("  최근 출력:\n%s\n\n", o.Excerpt)
+		}
+		return 0
+
 	default:
-		fmt.Fprintln(os.Stderr, "usage: nerv case [new | investigate | run | steer | retry-learning] ...")
+		fmt.Fprintln(os.Stderr, "usage: nerv case [new | investigate | run | steer | outputs | retry-learning] ...")
 		return 2
 	}
 }
@@ -2245,7 +2277,7 @@ func printUsage() {
 
 구성 및 거버넌스:
   nerv init                                      현재 작업공간에 .nerv 원장 및 기본 nerv.toml 생성
-  nerv doctor                                    배포 등급, OS 샌드박스 및 4대 네이티브 대의원 점검
+  nerv doctor                                    배포 등급, OS 샌드박스 및 5대 네이티브 대의원 점검
   nerv archetypes                                내장 9대 표준 직군 프리셋 조회
 	nerv seat add -id ID -archetype ARCH -ns NS    도메인 담당 Seat 프로비저닝
 	nerv seat dream [-id SEAT | -all]              직무 보관함(Role Dossier) 즉시 수면 공고화

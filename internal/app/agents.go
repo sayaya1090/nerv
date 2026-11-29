@@ -39,6 +39,13 @@ func (s *Service) RecordDelegateStatus(ctx context.Context, st telemetry.Delegat
 	if !st.State.Valid() {
 		return fmt.Errorf("invalid delegate health state %q", st.State)
 	}
+	if st.Zone == zone.Open && strings.TrimSpace(st.ActiveCaseID) != "" {
+		openCases := s.openZoneCaseIDSet(ctx)
+		if !openCases[strings.TrimSpace(st.ActiveCaseID)] {
+			st.ActiveCaseID = ""
+			st.ActiveTaskID = ""
+		}
+	}
 	st.ApplyQuotaHeadroom()
 	if st.UpdatedAt == "" {
 		st.UpdatedAt = time.Now().Format(time.RFC3339)
@@ -58,6 +65,12 @@ func (s *Service) RecordDelegateStatus(ctx context.Context, st telemetry.Delegat
 
 // ListDelegateStatuses reconstructs the latest operational health & quota state of each runtime binding.
 func (s *Service) ListDelegateStatuses(ctx context.Context, readerZone zone.Zone) ([]telemetry.DelegateStatus, error) {
+	return s.ListDelegateStatusesWithOpenCases(ctx, readerZone, nil)
+}
+
+// ListDelegateStatusesWithOpenCases reconstructs DelegateStatuses while reusing a precomputed `openCases` set
+// when non-nil so Web BFF queries never re-read every Case ledger twice.
+func (s *Service) ListDelegateStatusesWithOpenCases(ctx context.Context, readerZone zone.Zone, openCases map[string]bool) ([]telemetry.DelegateStatus, error) {
 	if !readerZone.Valid() {
 		return nil, zone.ErrInvalidZone
 	}
@@ -81,6 +94,9 @@ func (s *Service) ListDelegateStatuses(ctx context.Context, readerZone zone.Zone
 			}
 		}
 	}
+	if readerZone == zone.Open && openCases == nil {
+		openCases = s.openZoneCaseIDSet(ctx)
+	}
 	keys := make([]string, 0, len(byKey))
 	for k := range byKey {
 		keys = append(keys, k)
@@ -88,7 +104,12 @@ func (s *Service) ListDelegateStatuses(ctx context.Context, readerZone zone.Zone
 	slices.Sort(keys)
 	out := make([]telemetry.DelegateStatus, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, byKey[k])
+		item := byKey[k]
+		if readerZone == zone.Open && item.ActiveCaseID != "" && !openCases[item.ActiveCaseID] {
+			item.ActiveCaseID = ""
+			item.ActiveTaskID = ""
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }

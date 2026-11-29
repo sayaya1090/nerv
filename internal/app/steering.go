@@ -11,7 +11,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -21,27 +23,88 @@ import (
 )
 
 var (
-	ErrManagerInterrupted = errors.New("execution interrupted by manager mid-flight steering")
-	ErrCaseFinalized      = errors.New("cannot steer or interrupt an already verified or closed case")
+	ErrManagerInterrupted   = errors.New("execution interrupted by manager mid-flight steering")
+	ErrCaseFinalized        = errors.New("cannot steer or interrupt an already verified or closed case")
+	ErrInterruptUnconfirmed = errors.New("active run owner did not confirm interruption before timeout")
 )
 
 var nonSessionChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-// ActiveRunInfo describes a live in-flight Delegate subprocess currently executing inside NERV.
+// ActiveRunInfo describes a live in-flight Delegate subprocess currently executing inside NERV,
+// including a bounded UTF-8 tail of its live normalized output so managers can read progress before steering.
 type ActiveRunInfo struct {
-	RunID     string    `json:"run_id"`
-	CaseID    string    `json:"case_id"`
-	TaskID    string    `json:"task_id,omitempty"`
-	SeatID    string    `json:"seat_id"`
-	Delegate  string    `json:"delegate"`
-	Zone      zone.Zone `json:"zone"`
-	Mode      string    `json:"mode"` // "investigate" | "execute" | "consult_extract"
-	StartedAt string    `json:"started_at"`
+	RunID          string    `json:"run_id"`
+	CaseID         string    `json:"case_id"`
+	TaskID         string    `json:"task_id,omitempty"`
+	SeatID         string    `json:"seat_id"`
+	Delegate       string    `json:"delegate"`
+	Zone           zone.Zone `json:"zone"`
+	Mode           string    `json:"mode"` // "investigate" | "execute" | "consult_extract"
+	StartedAt      string    `json:"started_at"`
+	UpdatedAt      string    `json:"updated_at,omitempty"`
+	RequestSummary string    `json:"request_summary,omitempty"`
+	RequestPrompt  string    `json:"request_prompt,omitempty"`
+	OutputHeadline string    `json:"output_headline,omitempty"`
+	LatestOutput   string    `json:"latest_output,omitempty"`
+}
+
+const (
+	maxAgentOutputExcerptBytes  = 3072
+	maxAgentOutputHeadlineRunes = 160
+	maxRecentCaseOutputs        = 10
+)
+
+// CaseAgentOutputEntry records bounded recent output (and the request sent to the agent) from an investigation,
+// execution, or verification turn on a Case so operators can inspect both request and output before steering.
+type CaseAgentOutputEntry struct {
+	OutputID       string    `json:"output_id"`
+	RunID          string    `json:"run_id,omitempty"`
+	CaseID         string    `json:"case_id"`
+	TaskID         string    `json:"task_id,omitempty"`
+	SeatID         string    `json:"seat_id"`
+	Delegate       string    `json:"delegate"`
+	Zone           zone.Zone `json:"zone"`
+	Mode           string    `json:"mode"`   // "investigate" | "execute" | "consult_extract" | "verify"
+	Status         string    `json:"status"` // "completed" | "interrupted" | "failed"
+	RequestSummary string    `json:"request_summary,omitempty"`
+	RequestPrompt  string    `json:"request_prompt,omitempty"`
+	Headline       string    `json:"headline"`
+	Excerpt        string    `json:"excerpt"`
+	TokensUsed     int       `json:"tokens_used,omitempty"`
+	DurationMS     int64     `json:"duration_ms,omitempty"`
+	CreatedAt      string    `json:"created_at"`
+}
+
+func effectiveVisibilityZone(caseZone, itemZone zone.Zone) zone.Zone {
+	return zone.EffectiveItemVisibility(caseZone, itemZone)
 }
 
 type activeRunEntry struct {
-	info   ActiveRunInfo
-	cancel context.CancelFunc
+	info       ActiveRunInfo
+	cancel     context.CancelFunc
+	runFile    string
+	cancelFile string
+}
+
+type persistedActiveRun struct {
+	ActiveRunInfo
+	OwnerID  string `json:"owner_id"`
+	OwnerPID int    `json:"owner_pid"`
+}
+
+func hasUnresolvedBlockingDecision(c *caseflow.Case) bool {
+	if c == nil {
+		return false
+	}
+	if c.State == caseflow.BlockedOnDecision {
+		return true
+	}
+	for _, dec := range c.Decisions {
+		if !dec.Resolved && dec.BlockingCase {
+			return true
+		}
+	}
+	return false
 }
 
 // CaseSteeringEntry records a pre-decision mid-flight manager intervention (nudge or interrupt+steer) on a Case.
@@ -79,35 +142,210 @@ type SteerCaseResult struct {
 	ResultingState   caseflow.HillState `json:"resulting_state"`
 }
 
+func (s *Service) activeRunPaths(runID string) (dir, runFile, cancelFile string) {
+	if s.stateRoot == "" || strings.TrimSpace(runID) == "" {
+		return "", "", ""
+	}
+	dir = filepath.Join(s.stateRoot, "active-runs")
+	base := sha256Hex([]byte(runID))[:24]
+	return dir, filepath.Join(dir, base+".json"), filepath.Join(dir, base+".cancel")
+}
+
+func (s *Service) writePersistedActiveRun(runFile string, info ActiveRunInfo) {
+	if runFile == "" {
+		return
+	}
+	dir := filepath.Dir(runFile)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	}
+	b, err := json.Marshal(persistedActiveRun{
+		ActiveRunInfo: info,
+		OwnerID:       s.instanceID,
+		OwnerPID:      os.Getpid(),
+	})
+	if err != nil {
+		return
+	}
+	tf, err := os.CreateTemp(dir, "run-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpPath := tf.Name()
+	_ = tf.Chmod(0o600)
+	_, wErr := tf.Write(b)
+	cErr := tf.Close()
+	if wErr != nil || cErr != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := os.Rename(tmpPath, runFile); err != nil {
+		_ = os.Remove(tmpPath)
+	}
+}
+
 func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) (context.Context, func()) {
 	if info.StartedAt == "" {
 		info.StartedAt = time.Now().UTC().Format(time.RFC3339)
 	}
+	info.RequestPrompt = trimUTF8Head(strings.TrimSpace(info.RequestPrompt), maxAgentOutputExcerptBytes)
+	info.RequestSummary = extractFirstMeaningfulLine(info.RequestSummary, maxAgentOutputHeadlineRunes)
+	if info.RequestSummary == "" && info.RequestPrompt != "" {
+		info.RequestSummary = extractFirstMeaningfulLine(info.RequestPrompt, maxAgentOutputHeadlineRunes)
+	}
+	_, runFile, cancelFile := s.activeRunPaths(info.RunID)
+	if cancelFile != "" {
+		_ = os.Remove(cancelFile)
+	}
 	runCtx, cancel := context.WithCancel(parent)
 	s.activeRunsMu.Lock()
-	s.activeRuns[info.RunID] = activeRunEntry{info: info, cancel: cancel}
+	s.activeRuns[info.RunID] = activeRunEntry{
+		info:       info,
+		cancel:     cancel,
+		runFile:    runFile,
+		cancelFile: cancelFile,
+	}
 	s.activeRunsMu.Unlock()
+	s.writePersistedActiveRun(runFile, info)
 
+	doneCh := make(chan struct{})
+	if cancelFile != "" {
+		go func(cPath, runID, delName, caseID, mode string) {
+			ticker := time.NewTicker(25 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-doneCh:
+					return
+				case <-ticker.C:
+					if _, statErr := os.Stat(cPath); statErr == nil {
+						cancel()
+						if len(s.delegates) > 0 && delName != "" && delName != "coordinator" {
+							if del, ok := s.delegates[delName]; ok && del != nil {
+								_ = del.Interrupt(context.Background(), runID)
+							}
+						}
+						if mode == "pipeline" && caseID != "" {
+							var siblings []activeRunEntry
+							s.activeRunsMu.Lock()
+							for _, sib := range s.activeRuns {
+								if sib.info.CaseID == caseID && sib.info.RunID != runID {
+									siblings = append(siblings, sib)
+								}
+							}
+							s.activeRunsMu.Unlock()
+							for _, sib := range siblings {
+								sib.cancel()
+								if len(s.delegates) > 0 && sib.info.Delegate != "" && sib.info.Delegate != "coordinator" {
+									if del, ok := s.delegates[sib.info.Delegate]; ok && del != nil {
+										_ = del.Interrupt(context.Background(), sib.info.RunID)
+									}
+								}
+							}
+						}
+						return
+					}
+				}
+			}
+		}(cancelFile, info.RunID, info.Delegate, info.CaseID, info.Mode)
+	}
+
+	var once sync.Once
 	cleanup := func() {
-		cancel()
-		s.activeRunsMu.Lock()
-		delete(s.activeRuns, info.RunID)
-		s.activeRunsMu.Unlock()
+		once.Do(func() {
+			close(doneCh)
+			cancel()
+			s.activeRunsMu.Lock()
+			delete(s.activeRuns, info.RunID)
+			s.activeRunsMu.Unlock()
+			if runFile != "" {
+				_ = os.Remove(runFile)
+			}
+			if cancelFile != "" {
+				_ = os.Remove(cancelFile)
+			}
+		})
 	}
 	return runCtx, cleanup
 }
 
-// ListActiveRuns returns live in-flight runs visible to readerZone.
-func (s *Service) ListActiveRuns(readerZone zone.Zone) []ActiveRunInfo {
-	s.activeRunsMu.Lock()
-	defer s.activeRunsMu.Unlock()
-
-	out := make([]ActiveRunInfo, 0, len(s.activeRuns))
-	for _, ent := range s.activeRuns {
-		if readerZone == zone.Open && ent.info.Zone != zone.Open {
+func (s *Service) readCrossProcessActiveRuns() []persistedActiveRun {
+	if s.stateRoot == "" {
+		return nil
+	}
+	dir := filepath.Join(s.stateRoot, "active-runs")
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []persistedActiveRun
+	for _, de := range ents {
+		if de.IsDir() || !strings.HasSuffix(de.Name(), ".json") {
 			continue
 		}
-		out = append(out, ent.info)
+		full := filepath.Join(dir, de.Name())
+		raw, rErr := os.ReadFile(full)
+		if rErr != nil {
+			continue
+		}
+		var rec persistedActiveRun
+		if json.Unmarshal(raw, &rec) != nil || rec.RunID == "" {
+			continue
+		}
+		if rec.OwnerPID > 0 && !isProcessAlive(rec.OwnerPID) {
+			_ = os.Remove(full)
+			_ = os.Remove(strings.TrimSuffix(full, ".json") + ".cancel")
+			continue
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
+// ListActiveRuns returns live in-flight runs (both in-process and cross-process) visible to readerZone,
+// enforcing parent-Case zone visibility so secure Case IDs or run IDs never leak to open viewers.
+func (s *Service) ListActiveRuns(readerZone zone.Zone) []ActiveRunInfo {
+	return s.ListActiveRunsWithOpenCases(readerZone, nil)
+}
+
+// ListActiveRunsWithOpenCases returns live in-flight runs visible to readerZone, reusing a precomputed
+// `openCases` set when non-nil so BFF queries never re-read every Case ledger repeatedly.
+func (s *Service) ListActiveRunsWithOpenCases(readerZone zone.Zone, openCases map[string]bool) []ActiveRunInfo {
+	byID := make(map[string]ActiveRunInfo)
+	s.activeRunsMu.Lock()
+	for id, ent := range s.activeRuns {
+		byID[id] = ent.info
+	}
+	s.activeRunsMu.Unlock()
+
+	for _, rec := range s.readCrossProcessActiveRuns() {
+		if _, exists := byID[rec.RunID]; !exists {
+			byID[rec.RunID] = rec.ActiveRunInfo
+		}
+	}
+
+	if readerZone == zone.Open && openCases == nil {
+		openCases = s.openZoneCaseIDSet(context.Background())
+	}
+
+	hasConcreteByCase := make(map[string]bool)
+	for _, info := range byID {
+		if info.Mode != "pipeline" {
+			hasConcreteByCase[info.CaseID] = true
+		}
+	}
+
+	out := make([]ActiveRunInfo, 0, len(byID))
+	for _, info := range byID {
+		if info.Mode == "pipeline" && hasConcreteByCase[info.CaseID] {
+			continue
+		}
+		if readerZone == zone.Open {
+			if info.Zone != zone.Open || !openCases[info.CaseID] {
+				continue
+			}
+		}
+		out = append(out, info)
 	}
 	slices.SortFunc(out, func(a, b ActiveRunInfo) int {
 		if a.CaseID != b.CaseID {
@@ -116,6 +354,105 @@ func (s *Service) ListActiveRuns(readerZone zone.Zone) []ActiveRunInfo {
 		return strings.Compare(a.RunID, b.RunID)
 	})
 	return out
+}
+
+// UpdateActiveRunOutput appends a normalized live output chunk onto a running Delegate's tail buffer.
+func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
+	if strings.TrimSpace(runID) == "" || chunk == "" {
+		return
+	}
+	var updatedInfo ActiveRunInfo
+	var runFile string
+	s.activeRunsMu.Lock()
+	ent, ok := s.activeRuns[runID]
+	if ok {
+		combined := ent.info.LatestOutput + chunk
+		ent.info.LatestOutput = trimUTF8Tail(combined, maxAgentOutputExcerptBytes)
+		if hl := extractLastNonEmptyLine(ent.info.LatestOutput, maxAgentOutputHeadlineRunes); hl != "" {
+			ent.info.OutputHeadline = hl
+		}
+		ent.info.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		s.activeRuns[runID] = ent
+		updatedInfo = ent.info
+		runFile = ent.runFile
+	}
+	s.activeRunsMu.Unlock()
+	if ok && runFile != "" {
+		s.writePersistedActiveRun(runFile, updatedInfo)
+	}
+}
+
+// ActiveRunOutputSnapshot returns the current live output tail captured for runID before cleanup.
+func (s *Service) ActiveRunOutputSnapshot(runID string) string {
+	if strings.TrimSpace(runID) == "" {
+		return ""
+	}
+	s.activeRunsMu.Lock()
+	defer s.activeRunsMu.Unlock()
+	if ent, ok := s.activeRuns[runID]; ok {
+		return ent.info.LatestOutput
+	}
+	return ""
+}
+
+func trimUTF8Tail(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := len(s) - maxBytes
+	for cut < len(s) && !utf8.RuneStart(s[cut]) {
+		cut++
+	}
+	trimmed := s[cut:]
+	if nl := strings.IndexByte(trimmed, '\n'); nl >= 0 && nl < len(trimmed)/3 {
+		trimmed = trimmed[nl+1:]
+	}
+	return trimmed
+}
+
+func trimUTF8Head(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	if end <= 0 {
+		return ""
+	}
+	return strings.TrimSpace(s[:end]) + "\n…"
+}
+
+func extractLastNonEmptyLine(s string, maxRunes int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		t := strings.TrimSpace(lines[i])
+		if t == "" {
+			continue
+		}
+		runes := []rune(t)
+		if len(runes) > maxRunes {
+			return string(runes[:maxRunes]) + "…"
+		}
+		return t
+	}
+	return ""
+}
+
+func extractFirstMeaningfulLine(s string, maxRunes int) string {
+	for _, raw := range strings.Split(strings.TrimSpace(s), "\n") {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		runes := []rune(t)
+		if len(runes) > maxRunes {
+			return string(runes[:maxRunes]) + "…"
+		}
+		return t
+	}
+	return ""
 }
 
 func defaultCaseSessionID(caseID string) string {
@@ -204,27 +541,122 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 	var interruptedIDs []string
 
 	if action == "interrupt" || action == "interrupt_and_steer" {
+		type stopTarget struct {
+			runID   string
+			mode    string
+			runFile string
+		}
+		targetsByID := make(map[string]stopTarget)
+
 		s.activeRunsMu.Lock()
-		toStop := make([]activeRunEntry, 0)
+		toStopLocal := make([]activeRunEntry, 0)
 		for _, ent := range s.activeRuns {
 			if ent.info.CaseID == c.ID {
-				toStop = append(toStop, ent)
+				toStopLocal = append(toStopLocal, ent)
+				targetsByID[ent.info.RunID] = stopTarget{
+					runID:   ent.info.RunID,
+					mode:    ent.info.Mode,
+					runFile: ent.runFile,
+				}
 			}
 		}
 		s.activeRunsMu.Unlock()
 
-		for _, ent := range toStop {
-			interruptedIDs = append(interruptedIDs, ent.info.RunID)
+		for _, ent := range toStopLocal {
 			ent.cancel()
-			if len(s.delegates) > 0 {
+			if len(s.delegates) > 0 && ent.info.Delegate != "" && ent.info.Delegate != "coordinator" {
 				if del, ok := s.delegates[ent.info.Delegate]; ok && del != nil {
 					_ = del.Interrupt(ctx, ent.info.RunID)
 				}
 			}
 		}
+
+		// Signal any cross-process / sibling-Service active runs on this Case and wait for confirmation!
+		var confirmFiles []string
+		var confirmLocalIDs []string
+		for _, ent := range toStopLocal {
+			confirmLocalIDs = append(confirmLocalIDs, ent.info.RunID)
+		}
+		for _, rec := range s.readCrossProcessActiveRuns() {
+			if rec.CaseID != c.ID || rec.OwnerID == s.instanceID {
+				continue
+			}
+			_, runFile, cancelFile := s.activeRunPaths(rec.RunID)
+			if cancelFile == "" {
+				continue
+			}
+			if err := os.WriteFile(cancelFile, []byte("interrupt\n"), 0o600); err != nil {
+				return SteerCaseResult{}, fmt.Errorf("signal active run %s: %w", rec.RunID, err)
+			}
+			targetsByID[rec.RunID] = stopTarget{
+				runID:   rec.RunID,
+				mode:    rec.Mode,
+				runFile: runFile,
+			}
+			if runFile != "" {
+				confirmFiles = append(confirmFiles, runFile)
+			}
+		}
+
+		if len(confirmLocalIDs) > 0 || len(confirmFiles) > 0 {
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				allCleared := true
+				if len(confirmLocalIDs) > 0 {
+					s.activeRunsMu.Lock()
+					for _, lid := range confirmLocalIDs {
+						if _, still := s.activeRuns[lid]; still {
+							allCleared = false
+							break
+						}
+					}
+					s.activeRunsMu.Unlock()
+				}
+				if allCleared {
+					for _, rf := range confirmFiles {
+						if _, statErr := os.Stat(rf); !errors.Is(statErr, os.ErrNotExist) {
+							allCleared = false
+							break
+						}
+					}
+				}
+				if allCleared {
+					break
+				}
+				if time.Now().After(deadline) {
+					return SteerCaseResult{}, fmt.Errorf("%w: case %s still has running work", ErrInterruptUnconfirmed, c.ID)
+				}
+				select {
+				case <-ctx.Done():
+					return SteerCaseResult{}, ctx.Err()
+				case <-time.After(20 * time.Millisecond):
+				}
+			}
+		}
+
+		hasNonPipeline := false
+		for _, tgt := range targetsByID {
+			if tgt.mode != "pipeline" {
+				hasNonPipeline = true
+				break
+			}
+		}
+		for _, tgt := range targetsByID {
+			if tgt.mode == "pipeline" && hasNonPipeline {
+				continue
+			}
+			interruptedIDs = append(interruptedIDs, tgt.runID)
+		}
 		slices.Sort(interruptedIDs)
 
-		if c.State != caseflow.Coordinating {
+		// Reload latest Case state in case the interrupted run appended a decision right before halting,
+		// and NEVER overwrite an unresolved blocking decision (`blocked_on_decision`) with `coordinating`!
+		if latestCase, lErr := s.LoadCase(ctx, c.ID); lErr == nil && latestCase != nil {
+			c = latestCase
+			prevState = c.State
+			nextState = c.State
+		}
+		if !hasUnresolvedBlockingDecision(c) && c.State != caseflow.Coordinating {
 			nextState = caseflow.Coordinating
 			reason := "manager mid-flight steering interrupt"
 			if directive != "" {
@@ -340,10 +772,15 @@ func (s *Service) ListCaseSteering(ctx context.Context, caseID string, readerZon
 	if err != nil {
 		return nil, err
 	}
-	if readerZone == zone.Open && c.Zone != zone.Open {
-		return nil, nil
+	return s.CaseSteeringForLoaded(c, readerZone), nil
+}
+
+// CaseSteeringForLoaded returns recorded steering entries for an already-loaded Case without re-reading its ledger.
+func (s *Service) CaseSteeringForLoaded(c *caseflow.Case, readerZone zone.Zone) []CaseSteeringEntry {
+	if c == nil || !readerZone.Valid() || (readerZone == zone.Open && c.Zone != zone.Open) {
+		return nil
 	}
-	return s.readCaseSteeringEntries(c.Zone, c.ID), nil
+	return s.readCaseSteeringEntries(c.Zone, c.ID)
 }
 
 // FormatCaseSteeringPrompt formats active manager steering directives for caseID so InvestigateCase
@@ -433,6 +870,215 @@ func (s *Service) readCaseSteeringEntries(z zone.Zone, caseID string) []CaseStee
 			continue
 		}
 		var item CaseSteeringEntry
+		if json.Unmarshal([]byte(line), &item) == nil && item.CaseID != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func (s *Service) caseOutputFilePath(z zone.Zone, caseID string) string {
+	return filepath.Join(s.stateRoot, "case-outputs", string(z), sanitizeSeatFilename(caseID)+".jsonl")
+}
+
+// RecordCaseAgentOutput persists a bounded excerpt of a completed, interrupted, or failed agent turn,
+// enforcing strict No-Write-Down zone storage (any secure Case or secure Seat/Task output stays in secure).
+func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutputEntry) error {
+	if strings.TrimSpace(entry.CaseID) == "" {
+		return nil
+	}
+	rawExcerpt := strings.TrimSpace(entry.Excerpt)
+	if rawExcerpt == "" && entry.Status != "interrupted" {
+		return nil
+	}
+	if rawExcerpt == "" && entry.Status == "interrupted" {
+		rawExcerpt = "(출력 생성 전 관리자 즉시 중단됨)"
+	}
+	entry.Zone = effectiveVisibilityZone(caseZone, entry.Zone)
+	entry.RequestPrompt = trimUTF8Head(strings.TrimSpace(entry.RequestPrompt), maxAgentOutputExcerptBytes)
+	entry.RequestSummary = extractFirstMeaningfulLine(entry.RequestSummary, maxAgentOutputHeadlineRunes)
+	if entry.RequestSummary == "" && entry.RequestPrompt != "" {
+		entry.RequestSummary = extractFirstMeaningfulLine(entry.RequestPrompt, maxAgentOutputHeadlineRunes)
+	}
+	entry.Excerpt = trimUTF8Tail(rawExcerpt, maxAgentOutputExcerptBytes)
+	if strings.TrimSpace(entry.Headline) == "" {
+		if entry.Status == "interrupted" {
+			entry.Headline = extractLastNonEmptyLine(entry.Excerpt, maxAgentOutputHeadlineRunes)
+		} else {
+			entry.Headline = extractFirstMeaningfulLine(entry.Excerpt, maxAgentOutputHeadlineRunes)
+		}
+	}
+	if entry.OutputID == "" {
+		entry.OutputID = fmt.Sprintf("out_%s_%x", sanitizeSeatFilename(entry.CaseID), time.Now().UTC().UnixNano())
+	}
+	if entry.CreatedAt == "" {
+		entry.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+
+	memKey := string(entry.Zone) + "/" + entry.CaseID
+	if s.stateRoot == "" {
+		list := append(s.memCaseOutputs[memKey], entry)
+		if len(list) > maxRecentCaseOutputs*2 {
+			list = list[len(list)-maxRecentCaseOutputs*2:]
+		}
+		s.memCaseOutputs[memKey] = list
+		return nil
+	}
+	p := s.caseOutputFilePath(entry.Zone, entry.CaseID)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	line, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		return err
+	}
+	return f.Sync()
+}
+
+// ListCaseAgentOutputs returns up to maxRecentCaseOutputs recent agent turn outputs for caseID
+// strictly filtered to readerZone (open viewers never read secure Case or secure Task outputs),
+// excluding any `run_id` that is still live in `active_runs` so completion handoffs never double-render.
+func (s *Service) ListCaseAgentOutputs(ctx context.Context, caseID string, readerZone zone.Zone) ([]CaseAgentOutputEntry, error) {
+	cleanID := strings.TrimSpace(caseID)
+	if cleanID == "" {
+		return nil, nil
+	}
+	c, err := s.LoadCase(ctx, cleanID)
+	if err != nil {
+		return nil, err
+	}
+	return s.CaseAgentOutputsForLoaded(c, readerZone, s.ListActiveRuns(readerZone)), nil
+}
+
+// CaseAgentOutputsForLoaded returns recent completed/interrupted agent turn outputs for an already-loaded Case
+// without re-reading the case ledger, deduplicating any `run_id` still present in `activeRuns`.
+func (s *Service) CaseAgentOutputsForLoaded(c *caseflow.Case, readerZone zone.Zone, activeRuns []ActiveRunInfo) []CaseAgentOutputEntry {
+	if c == nil || !readerZone.Valid() || (readerZone == zone.Open && c.Zone != zone.Open) {
+		return nil
+	}
+	activeRunIDs := make(map[string]bool, len(activeRuns))
+	for _, ar := range activeRuns {
+		if ar.RunID != "" {
+			activeRunIDs[ar.RunID] = true
+		}
+	}
+
+	var raw []CaseAgentOutputEntry
+	if readerZone == zone.Secure {
+		raw = append(raw, s.readCaseOutputEntries(zone.Secure, c.ID)...)
+		if c.Zone == zone.Open {
+			raw = append(raw, s.readCaseOutputEntries(zone.Open, c.ID)...)
+		}
+	} else {
+		raw = s.readCaseOutputEntries(zone.Open, c.ID)
+	}
+	combined := make([]CaseAgentOutputEntry, 0, len(raw))
+	for _, item := range raw {
+		if item.RunID != "" && activeRunIDs[item.RunID] {
+			continue
+		}
+		if !zone.CanReaderSeeCaseItem(readerZone, c.Zone, item.Zone) {
+			continue
+		}
+		combined = append(combined, item)
+	}
+	slices.SortFunc(combined, func(a, b CaseAgentOutputEntry) int {
+		return strings.Compare(a.CreatedAt, b.CreatedAt)
+	})
+	if len(combined) > maxRecentCaseOutputs {
+		combined = combined[len(combined)-maxRecentCaseOutputs:]
+	}
+	return combined
+}
+
+// LatestDelegateOutputs returns the most recent completed/interrupted output entry per "<zone>:<delegate>"
+// visible to readerZone, loading each Case ledger at most once.
+func (s *Service) LatestDelegateOutputs(ctx context.Context, readerZone zone.Zone) map[string]CaseAgentOutputEntry {
+	if s.store == nil {
+		return make(map[string]CaseAgentOutputEntry)
+	}
+	ids, err := s.store.ListCases(ctx)
+	if err != nil {
+		return make(map[string]CaseAgentOutputEntry)
+	}
+	loaded := make([]*caseflow.Case, 0, len(ids))
+	openCases := make(map[string]bool)
+	for _, cid := range ids {
+		c, lErr := s.LoadCase(ctx, cid)
+		if lErr != nil || c == nil {
+			continue
+		}
+		if c.Zone == zone.Open {
+			openCases[c.ID] = true
+		}
+		if readerZone == zone.Open && c.Zone != zone.Open {
+			continue
+		}
+		loaded = append(loaded, c)
+	}
+	active := s.ListActiveRunsWithOpenCases(readerZone, openCases)
+	return s.LatestDelegateOutputsForCases(loaded, readerZone, active)
+}
+
+// LatestDelegateOutputsForCases aggregates the latest completed/interrupted output per "<zone>:<delegate>"
+// across already-loaded Cases without touching the Case ledger store, skipping any `run_id` still in `activeRuns`.
+func (s *Service) LatestDelegateOutputsForCases(loaded []*caseflow.Case, readerZone zone.Zone, activeRuns []ActiveRunInfo) map[string]CaseAgentOutputEntry {
+	res := make(map[string]CaseAgentOutputEntry)
+	for _, c := range loaded {
+		outs := s.CaseAgentOutputsForLoaded(c, readerZone, activeRuns)
+		for _, item := range outs {
+			if item.Delegate == "" {
+				continue
+			}
+			key := string(item.Zone) + ":" + item.Delegate
+			if prev, exists := res[key]; !exists || item.CreatedAt >= prev.CreatedAt {
+				res[key] = item
+			}
+			if readerZone == zone.Secure {
+				if prevAny, existsAny := res[item.Delegate]; !existsAny || item.CreatedAt >= prevAny.CreatedAt {
+					res[item.Delegate] = item
+				}
+			}
+		}
+	}
+	return res
+}
+
+func (s *Service) readCaseOutputEntries(z zone.Zone, caseID string) []CaseAgentOutputEntry {
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+
+	memKey := string(z) + "/" + caseID
+	if s.stateRoot == "" {
+		return slices.Clone(s.memCaseOutputs[memKey])
+	}
+	p := s.caseOutputFilePath(z, caseID)
+	f, err := os.Open(p)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	var out []CaseAgentOutputEntry
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var item CaseAgentOutputEntry
 		if json.Unmarshal([]byte(line), &item) == nil && item.CaseID != "" {
 			out = append(out, item)
 		}

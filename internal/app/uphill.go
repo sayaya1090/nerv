@@ -75,6 +75,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if c.State != caseflow.Investigating && c.State != caseflow.AtRisk && c.State != caseflow.Coordinating {
 		return InvestigateResult{}, fmt.Errorf("%w: current state is %s", ErrNotInUphillState, c.State)
 	}
+	if hasUnresolvedBlockingDecision(c) {
+		return InvestigateResult{}, fmt.Errorf("%w: case %s has an unresolved blocking decision awaiting approval", ErrNotInUphillState, c.ID)
+	}
 	if s.cells == nil || len(s.delegates) == 0 {
 		return InvestigateResult{}, ErrEngineNotConfigured
 	}
@@ -129,13 +132,15 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	}
 	runID := fmt.Sprintf("%s-uphill-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano())
 	invCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
-		RunID:    runID,
-		CaseID:   c.ID,
-		TaskID:   "uphill_consult",
-		SeatID:   seat.SeatID,
-		Delegate: seat.Delegate,
-		Zone:     seat.Zone,
-		Mode:     "investigate",
+		RunID:          runID,
+		CaseID:         c.ID,
+		TaskID:         "uphill_consult",
+		SeatID:         seat.SeatID,
+		Delegate:       seat.Delegate,
+		Zone:           effectiveVisibilityZone(c.Zone, seat.Zone),
+		Mode:           "investigate",
+		RequestSummary: req.Question,
+		RequestPrompt:  prompt,
 	})
 	out, err := del.Consult(invCtx, port.ConsultRequest{
 		RunID:    runID,
@@ -144,9 +149,43 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		Prompt:   prompt,
 		Endpoint: seatEP,
 		Model:    seat.Model,
+		OnOutput: func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
 	})
 	interrupted := errors.Is(invCtx.Err(), context.Canceled) && ctx.Err() == nil
+	liveTail := s.ActiveRunOutputSnapshot(runID)
+
+	outStatus := "completed"
+	outText := strings.TrimSpace(out.Text)
+	if outText == "" {
+		outText = strings.TrimSpace(liveTail)
+	}
+	if interrupted {
+		outStatus = "interrupted"
+	} else if err != nil {
+		outStatus = "failed"
+		if outText == "" {
+			outText = err.Error()
+		}
+	}
+	// Persist completed/interrupted output BEFORE removing active run so `/cases` and `/agents`
+	// never observe a transient disappearance gap; `CaseAgentOutputsForLoaded` deduplicates `run_id` while active!
+	_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+		RunID:          runID,
+		CaseID:         c.ID,
+		TaskID:         "uphill_consult",
+		SeatID:         seat.SeatID,
+		Delegate:       seat.Delegate,
+		Zone:           seat.Zone,
+		Mode:           "investigate",
+		Status:         outStatus,
+		RequestSummary: req.Question,
+		RequestPrompt:  prompt,
+		Excerpt:        outText,
+		TokensUsed:     out.TokensUsed,
+		DurationMS:     out.DurationMS,
+	})
 	finishRun()
+
 	if err != nil {
 		if interrupted {
 			return InvestigateResult{}, ErrManagerInterrupted

@@ -91,6 +91,7 @@ type RuntimeConfigBundle struct {
 type Service struct {
 	store               port.LedgerStore
 	stateRoot           string
+	instanceID          string
 	cfgMu               sync.RWMutex
 	deploymentTier      string
 	declass             port.Declassifier
@@ -109,6 +110,7 @@ type Service struct {
 	inflightInquiries   map[string]int
 	memSeatInquiries    map[string][]SeatInquiry
 	memCaseSteering     map[string][]CaseSteeringEntry
+	memCaseOutputs      map[string][]CaseAgentOutputEntry
 	memSecureIssueCases map[string]string
 	activeRunsMu        sync.Mutex
 	activeRuns          map[string]activeRunEntry
@@ -125,13 +127,17 @@ var (
 
 // NewService constructs the core NERV application coordinator.
 func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
+	var idBuf [8]byte
+	_, _ = rand.Read(idBuf[:])
 	svc := &Service{
 		store:               store,
+		instanceID:          "svc_" + hex.EncodeToString(idBuf[:]),
 		declass:             declass,
 		runnerAllow:         DefaultRunnerAllowlist(),
 		inflightInquiries:   make(map[string]int),
 		memSeatInquiries:    make(map[string][]SeatInquiry),
 		memCaseSteering:     make(map[string][]CaseSteeringEntry),
+		memCaseOutputs:      make(map[string][]CaseAgentOutputEntry),
 		memSecureIssueCases: make(map[string]string),
 		activeRuns:          make(map[string]activeRunEntry),
 		memEvidenceTokens:   make(map[string]storedEvidenceToken),
@@ -1008,12 +1014,19 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 
 // LoadCase reconstructs a Case deterministically by replaying its JSONL event stream.
 func (s *Service) LoadCase(ctx context.Context, caseID string) (*caseflow.Case, error) {
+	c, _, err := s.LoadCaseWithEvents(ctx, caseID)
+	return c, err
+}
+
+// LoadCaseWithEvents reads `caseID`'s JSONL stream ONCE and returns both the replayed `*caseflow.Case`
+// and the raw event slice so BFF/service callers never re-read the same ledger file multiple times per request.
+func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*caseflow.Case, []ledger.Event, error) {
 	evs, err := s.store.ReadCase(ctx, caseID, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(evs) == 0 {
-		return nil, fmt.Errorf("case %q not found", caseID)
+		return nil, nil, fmt.Errorf("case %q not found", caseID)
 	}
 	var c *caseflow.Case
 	passedTasks := make(map[string]bool)
@@ -1022,11 +1035,11 @@ func (s *Service) LoadCase(ctx context.Context, caseID string) (*caseflow.Case, 
 		case ledger.CaseOpened:
 			var p caseOpenedPayload
 			if err := json.Unmarshal(ev.Data, &p); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			c, err = caseflow.New(caseID, p.Goal, p.Zone, p.MaxMinutes, p.MaxCostUSD)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			c.ExternalRef = p.ExternalRef
 			c.ExternalURL = p.ExternalURL
@@ -1043,7 +1056,7 @@ func (s *Service) LoadCase(ctx context.Context, caseID string) (*caseflow.Case, 
 			}
 			var p hillMovedPayload
 			if err := json.Unmarshal(ev.Data, &p); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			c.State = p.To
 			if p.ResumeTarget != "" {
@@ -1117,7 +1130,7 @@ func (s *Service) LoadCase(ctx context.Context, caseID string) (*caseflow.Case, 
 			}
 			var d caseflow.DecisionItem
 			if err := json.Unmarshal(ev.Data, &d); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if d.Zone == "" {
 				d.Zone = ev.Zone
@@ -1129,15 +1142,15 @@ func (s *Service) LoadCase(ctx context.Context, caseID string) (*caseflow.Case, 
 			}
 			var p decisionResolvedPayload
 			if err := json.Unmarshal(ev.Data, &p); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			_ = c.ResolveDecision(p.DecisionID, p.Action, p.ExtendMinutes, p.ExtendCostUSD)
 		}
 	}
 	if c == nil {
-		return nil, fmt.Errorf("case %q not found or missing case.opened event", caseID)
+		return nil, nil, fmt.Errorf("case %q not found or missing case.opened event", caseID)
 	}
-	return c, nil
+	return c, evs, nil
 }
 
 // DashboardRow pairs a reconstructed Case with its computed ForecastView.

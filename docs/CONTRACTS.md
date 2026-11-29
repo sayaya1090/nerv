@@ -2,7 +2,7 @@
 
 [↑ 프로젝트 README](../README.md) | [← 요구사항 정의서](REQUIREMENTS.md) | [← 아키텍처 명세](ARCHITECTURE.md) | [인간 중심 UX 설계 →](UX_DESIGN.md) | [핵심 유스케이스 →](USECASES.md) | [클래스 설계 →](CLASS_DIAGRAM.md) | [운영 가이드 →](OPERATIONS.md) | [웹 콘솔 설계 →](WEB_UI.md)
 
-> **정본 스키마 명세 (2026-11-28).** 구역 분리형 2계층 원장, 오염 해제 영수증(`untainted_via`), 결정 노드 선언형 `Pact` 및 `ProjectedTaskSpec`, 직무 보관함(`Role Dossier`), 외부 커넥터 링크(`ExternalLink`), 비용/승인 품질 투영(`UsageProjection`) 및 웹 BFF REST/WebSocket 와이어 계약의 정본 JSON 스키마입니다. [ARCHITECTURE.md](ARCHITECTURE.md)의 모든 상태명/제약과 1:1 대응합니다.
+> **정본 스키마 명세 (2026-11-29).** 구역 분리형 2계층 원장, 오염 해제 영수증(`untainted_via`), 결정 노드 선언형 `Pact` 및 `ProjectedTaskSpec`, 직무 보관함(`Role Dossier`), 외부 커넥터 링크(`ExternalLink`), 비용/승인 품질 투영(`UsageProjection`) 및 웹 BFF REST/WebSocket 와이어 계약의 정본 JSON 스키마입니다. [ARCHITECTURE.md](ARCHITECTURE.md)의 모든 상태명/제약과 1:1 대응합니다.
 
 ---
 
@@ -655,11 +655,18 @@
   "target_release_id": "REL-2026.12.01",
   "external_pr_refs": ["github:acme/orders-service#889"],
   "external_pr_urls": ["https://github.com/acme/orders-service/pull/889"],
+  "resolution_kind": "completed",
+  "closing_comment": "배치 조회 패치(PR #889) 검증 완료되어 이슈를 종결합니다.",
+  "closed_by_seat": "orders-api",
+  "externally_verified": true,
+  "externally_closed": true,
   "created_at": "2026-11-28T09:15:00+09:00"
 }
 ```
 
-> `Issue`와 `Release`는 범용 이슈 트래커를 대체하는 무거운 문서 저장소가 아니라 **오염(`tainted`) 전파, 케이스 연결, 일회성 배포 승인 CAS를 강제하는 얇은 통제 봉투(`Thin Governance Envelope`)**입니다. GitHub Issues/PR(`#N`), GitLab Issues/MR(`!N`), Jira, Linear, Sentry 등을 사용하는 환경에서는 `external_ref`, `external_url`과 `external_pr_refs[]`, `external_pr_urls[]`를 매핑하며, 서버(`ResolveExternalLinks`)가 `http://`/`https://` 스킴/호스트 검증 및 자격 증명 제거(`SanitizeExternalHTTPURL`)를 거친 클릭 가능한 링크 배열(`external_links: [{label, url, kind, provider}]`)만 웹 UI로 내려보냅니다. 폐쇄망(`airgapped`)에서는 외부 API 없이 동일 스키마로 완결 동작합니다.
+> `Issue`와 `Release`는 범용 이슈 트래커를 대체하는 무거운 문서 저장소가 아니라 **오염(`tainted`) 전파, 케이스 연결, 일회성 배포 승인 CAS를 강제하는 얇은 통제 봉투(`Thin Governance Envelope`)**입니다. GitHub Issues/PR(`#N`), GitLab Issues/MR(`!N`), Jira, Linear, Sentry 등을 사용하는 환경에서는 `external_ref`, `external_url`과 `external_pr_refs[]`, `external_pr_urls[]`를 매핑하며, 서버(`ResolveExternalLinks`)가 `http://`/`https://` 스킴/호스트 검증 및 자격 증명 제거(`SanitizeExternalHTTPURL`)를 거친 클릭 가능한 링크 배열(`external_links: [{label, url, kind, provider}]`)만 웹 UI로 내려보냅니다.
+> - **교차 구역(`open → secure`) 케이스 연결 비노출 불변식**: `open` 이슈를 `secure` 케이스에 배정할 때 `ledger/open/global.jsonl`에는 `active_case_id`를 비워 두고 `ledger/secure/cross-zone-issue-cases.json`에만 연결을 보관합니다. 따라서 `open` 열람자 화면뿐 아니라 `open` 릴리스 마크다운 산출물(`RenderReleaseMarkdown`)에도 비공개 `secure` 케이스 ID가 노출되지 않습니다.
+> - **종결 자격 검증 불변식 (`ErrIssueVerificationRequired`)**: `not_needed` / `duplicate` 종결은 `wontfix`로 기록되며, 릴리스 준비도를 통과하는 `completed` 종결(`status: "verified"`)은 연결된 케이스가 `verified`/`closed`(중단 제외)이거나 외부 PR 병합 검증(`externally_verified == true`)이 확인된 경우에만 허용됩니다. 폐쇄망(`airgapped`)에서는 외부 API 없이 동일 스키마로 완결 동작합니다.
 
 ### 7.2 릴리즈, 테스트 일정, 배포 게이트 (`Release`)
 
@@ -718,7 +725,7 @@
 
 ## 8. 에이전트 가용성/쿼터 상태 및 3축 페일오버 스키마 (`telemetry`)
 
-하네스(`magi`, `agy`, `claude`, `codex`)/프로바이더(`endpoint`)/모델(`model`) 조합별 실시간 가용 상태(`healthy`, `degraded`, `quota_exhausted`, `rate_limited`, `auth_expired`, `unreachable`, `offline`), 잔여 쿼터 비율(`remaining_pct`), 리셋 예정 시각(`reset_at`)을 정본 스키마로 관리합니다. 잔여 쿼터가 `15%` 이하이면 `degraded` 사전 경보로 전환되고, `0%` 또는 하드 쿼터/인증/게이트웨이 오류 감지 시 무의미한 동일 조합 재시도를 즉시 단락한 뒤 충격이 가장 작은 순서(**① 모델 교체 `switch_model` → ② 프로바이더/엔드포인트 교체 `switch_endpoint` → ③ 하네스 교체 `switch_delegate`**)로 `delegate_failover` 결정 카드를 상정합니다.
+하네스(`magi`, `agy`, `claude`, `codex`, `opencode`)/프로바이더(`endpoint`)/모델(`model`) 조합별 실시간 가용 상태(`healthy`, `degraded`, `quota_exhausted`, `rate_limited`, `auth_expired`, `unreachable`, `offline`), 잔여 쿼터 비율(`remaining_pct`), 리셋 예정 시각(`reset_at`)을 정본 스키마로 관리합니다. 잔여 쿼터가 `15%` 이하이면 `degraded` 사전 경보로 전환되고, `0%` 또는 하드 쿼터/인증/게이트웨이 오류 감지 시 무의미한 동일 조합 재시도를 즉시 단락한 뒤 충격이 가장 작은 순서(**① 모델 교체 `switch_model` → ② 프로바이더/엔드포인트 교체 `switch_endpoint` → ③ 하네스 교체 `switch_delegate`**)로 `delegate_failover` 결정 카드를 상정합니다.
 
 ```json
 {
@@ -815,7 +822,7 @@
 
 ## 9. 웹 콘솔 BFF (`cmd/nerv-web`) REST, 실시간 스트림 와이어 계약
 
-루프백 바인딩 강제(`127.0.0.1:18180`, 비루프백 바인딩 기본 거부) 또는 `0600` 유닉스 도메인 소켓(`-unix <sock>`) 및 `Host` 헤더 허용목록(DNS 리바인딩 차단) 기반 Go BFF(`internal/adapter/web`)와 GWT 멀티모듈(`nerv-bridge`) 사이의 HTTP/WebSocket 계약입니다. 기동 시 자격 증명은 평문 stdout이나 OS 임시정리기 대상인 `/tmp` 대신 사용자 소유 `0700` 전용 볼트(`$XDG_RUNTIME_DIR/nerv-web-credentials` 또는 `~/.nerv/run/web-credentials`, `internal/adapter/webcred`)에 관리자용(`web-session.token`)과 `open` 열람 전용(`web-open.token`) 별도 `0600` 파일로 분리 기록되며, **모든 `/api/*` 요청(`GET` 조회 및 `/api/events` SSE 포함)**은 `X-Nerv-Token`, `Authorization: Bearer <token>`, 또는 `__nerv_session` 쿠키(쿠키 인증 상태 변경 시 `Origin`/`Sec-Fetch-Site` CSRF 검사 강제) 인증을 필수로 요구합니다.
+루프백 바인딩 강제(`127.0.0.1:18180`, 비루프백 바인딩 기본 거부) 또는 `0600` 유닉스 도메인 소켓(`-unix <sock>`) 및 `Host` 헤더 허용목록(DNS 리바인딩 차단) 기반 Go BFF(`internal/adapter/web`)와 GWT 멀티모듈(`nerv-bridge`) 사이의 HTTP/WebSocket 계약입니다. 기동 시 자격 증명은 평문 stdout이나 OS 임시정리기 대상인 `/tmp` 대신 사용자 소유 `0700` 전용 볼트(`$XDG_RUNTIME_DIR/nerv-web-credentials` 또는 `~/.nerv/run/web-credentials`, `internal/adapter/webcred`)에 관리자용(`web-session.token`)과 `open` 열람 전용(`web-open.token`) 별도 `0600` 파일로 분리 기록되며, **모든 `/api/*` 요청(`GET` 조회 및 `/api/stream` 티켓 발급 포함)**은 `X-Nerv-Token`, `Authorization: Bearer <token>`, 또는 `__nerv_session` 쿠키(쿠키 인증 상태 변경 시 `Origin`/`Sec-Fetch-Site` CSRF 검사 강제) 인증을 필수로 요구합니다.
 
 | HTTP 엔드포인트 | 구역 경계 및 응답 규약 |
 |---|---|
@@ -824,26 +831,45 @@
 | `POST /api/decisions/ask` | 결정 승인 전 담당 좌석(`target_seat`)에 읽기 전용 질의(`question`)를 보내 케이스 원장에 기록하고 응답(`inquiry`)을 반환합니다 (`snapshot_token` 불변 유지, `secure` 문맥의 `open` 모델 전달 금지). |
 | `POST /api/decisions/evidence` | 결정 카드(`{case_id, decision_id}`)의 검증 근거와 해시를 반환하고, 해당 카드의 `evidence_digest`에 구속된 서버 발급 일회용 열람 토큰(`evidence_token: "evtok_..."`)을 발급합니다. |
 | `POST /api/decisions/resolve` | `{case_id, decision_id, option, snapshot_token, evidence_token}`을 검증해 결정을 해소합니다. 고위험(`risk_tier=high`) 승인 선택지(`approve_options`)에는 미사용 `evidence_token`이 필수이며, 큐 변동으로 `snapshot_token`이 어긋나면 `409 Conflict`를 반환합니다. |
-| `GET /api/cases?zone=secure\|open` | 열람 구역에서 접근 가능한 케이스 상태 목록(검증된 `external_links` 포함), 구역 투영된 `dag_nodes`, 스쿼드×팀 2차원 격자(`squad_matrix`)를 반환합니다 (`open` 구역에서는 `secure` 케이스/좌석/태스크 및 비가시 관문 제외). |
+| `GET /api/cases?zone=secure\|open` | 열람 구역에서 접근 가능한 케이스 상태 목록(검증된 `external_links` 포함), 구역 투영된 `dag_nodes`, 스쿼드×팀 2차원 격자(`squad_matrix`), 구역 격리된 실시간 가동 실행의 전달 요청 및 스트림 출력 테일(`active_runs[].{request_summary,request_prompt,latest_output}`), 최근 수행/중단 요청-출력 발췌(`recent_outputs`), `secure` 전용 스티어링 이력(`steering_notes`)을 반환합니다 (`open` 구역에서는 `secure` 케이스/좌석/태스크/요청/출력/스티어링 제외). |
 | `POST /api/cases` | `secure` 관리자 전용 신규 케이스 개설 엔드포인트입니다 (`{case_id, goal, zone, max_minutes, max_cost_usd, external_ref}`). |
+| `POST /api/cases/{caseID}/investigate` | `secure` 관리자 전용 읽기 전용 격리 원인 조사 실행 엔드포인트입니다 (`secure` 케이스에서 `open` 좌석 호출 차단). |
+| `POST /api/cases/{caseID}/pact/submit` | `secure` 관리자 전용 `Pact` 정합성 검증 및 결정 수신함 비준 상정 엔드포인트입니다. |
+| `POST /api/cases/{caseID}/pact/ratify` | `secure` 관리자 전용 승인된 결정 기반(또는 Loop 1) `Pact` 비준 확정 엔드포인트입니다. |
+| `POST /api/cases/{caseID}/run` | `secure` 관리자 전용 격리 셀 실행 엔드포인트입니다 (`nerv-web -enable-execution` 기동 시 활성화). |
+| `POST /api/cases/{caseID}/steer` | `secure` 관리자 전용 결정 전 실시간 스티어링 및 실행 중단 엔드포인트입니다 (`action`: `nudge`\|`interrupt`\|`interrupt_and_steer`, 선택적 `pin_to_dossier`). |
+| `POST /api/cases/{caseID}/docs` | `secure` 관리자 전용 케이스/결정 참고 문서(등록된 Vault 또는 Confluence 버전 고정 스냅샷) 첨부 엔드포인트입니다. |
+| `POST /api/cases/{caseID}/retro` | `secure` 관리자 전용 종료 케이스 완료 보고서 양방향 발행(Obsidian Vault / Confluence) 엔드포인트입니다. |
+| `POST /api/issues/triage` | `secure` 관리자 전용 다중 이슈 묶음 신규 케이스 발행(`bundle`) 또는 기존 케이스 일괄 배정(`assign`) 엔드포인트입니다. |
+| `POST /api/issues/{issueID}/close` | `secure` 관리자 전용 에이전트 댓글 작성 및 외부 트래커 이슈/GitLab MR 종결 엔드포인트입니다 (`completed` 종결 자격 및 커넥터 지원 여부 선검증). |
 | `GET /api/secure/hub` | `secure` 및 `open` 정본 산출물 전체, 전이 오염(`tainted`), 반출 원본 계보(`declassified_from_uri`)를 반환합니다. |
 | `GET /api/open/hub` | 물리 분리된 `ledger/open/global.jsonl`만 읽어 공개/외부 산출물만 반환합니다 (`secure` 메타데이터 및 `declassified_from_uri` 비노출). |
-| `GET /api/seats?zone=secure\|open` | 열람 구역에서 조회 가능한 활성 `Seat` 맵과 직무 보관함(`dossiers`, `active_tokens`)을 반환합니다. |
+| `POST /api/declassify` | `secure` 관리자 전용 공개 요약본 결정론적 스캐너 검증 및 `declassify` 결정 카드 상정 엔드포인트입니다. |
+| `GET /api/seats?zone=secure\|open` | 열람 구역에서 조회 가능한 활성 `Seat` 맵, 직무 보관함(`dossiers`, `active_tokens`) 및 좌석별 멀티세션 직통 질의 스레드를 반환합니다. |
 | `POST /api/seats` | `secure` 관리자 전용 신규 `Seat` 프로비저닝 엔드포인트입니다. |
+| `POST /api/seats/{seatID}/ask` | `secure` 관리자 전용 유휴/대기 좌석 대상 멀티세션(`session_id`) 직통 읽기 전용 질의 엔드포인트입니다. |
 | `POST /api/seats/{seatID}/switch` | `secure` 관리자 전용 좌석 3축 라우팅(모델/엔드포인트/하네스) 무손실 교체 엔드포인트입니다. |
 | `POST /api/seats/{seatID}/dream` | `secure` 관리자 전용 지정 좌석 직무 보관함 즉시 수면 공고화(`Dream`) 실행 엔드포인트입니다. |
 | `DELETE /api/seats/{seatID}/dossier/{entryID}` | 지정 `Role Dossier`에서 오학습된 원칙/교정을 즉시 제거하고 전역 원장에 수동 삭제 이벤트를 기록합니다. |
 | `GET /api/releases?zone=secure\|open` | 릴리즈 일정, 실시간 배포 준비도(`CheckReadiness`), 구역 필터링된 피드백→이슈→케이스→릴리즈 추적 그래프(`external_links`, `case_links` 포함) 데이터를 반환합니다. |
+| `POST /api/releases` | `secure` 관리자 전용 신규 릴리즈 계획 등록 엔드포인트입니다 (중복 ID 재덮어쓰기 `409 Conflict` 방어). |
+| `POST /api/releases/{releaseID}/milestones/{milestoneID}` | `secure` 관리자 전용 릴리즈 테스트 마일스톤 상태/증적 갱신 엔드포인트입니다. |
+| `POST /api/releases/{releaseID}/request-deploy` | `secure` 관리자 전용 후보 커밋 SHA 고정 운영 배포 승인 카드 상정 엔드포인트입니다 (존재 케이스 선검증). |
+| `POST /api/releases/{releaseID}/request-waive` | `secure` 관리자 전용 테스트 마일스톤 면제 승인 카드 상정 엔드포인트입니다 (존재 케이스 선검증). |
 | `POST /api/releases/{releaseID}/deploy` | `secure` 관리자 전용 원자적 운영 배포 실행 엔드포인트입니다 (승인된 후보 커밋 SHA 고정 대조). |
 | `POST /api/releases/{releaseID}/rollback` | `secure` 관리자 전용 배포 완료 릴리즈 긴급 롤백 엔드포인트입니다 (`reason` 및 인증 주체 기록). |
+| `POST /api/releases/{releaseID}/docs` | `secure` 관리자 전용 릴리즈 노트 양방향 발행(Obsidian Vault / Confluence) 엔드포인트입니다. |
 | `GET /api/connectors?zone=secure\|open` | 열람 구역 범위의 외부 커넥터 목록(비밀 웹훅 URL 경로 마스킹된 `target`)을 반환합니다. |
 | `POST /api/connectors/{name}/sync` | `secure` 관리자 전용 외부 커넥터 수동 인바운드 수집(`pull`) 또는 거버넌스 상태 반출(`push`) 엔드포인트입니다. |
 | `POST /webhooks/{name}` | 프로바이더별 HMAC/토큰 서명 검증 및 영속 리플레이 차단(`webhook-deliveries.json`, `±300s`)을 수행하는 외부 웹훅 수신 엔드포인트입니다. |
-| `GET /api/agents?zone=secure\|open` | 에이전트 가용성/잔여 쿼터 목록과 스쿼드×팀 배정 격자(`squad_matrix`)를 반환합니다. |
+| `GET /api/agents?zone=secure\|open` | 에이전트 가용성/잔여 쿼터 목록, 구역 필터링된 활성 실행(`active_runs`) 및 대의원별 최근 출력 발췌(`recent_outputs`), 스쿼드×팀 배정 격자(`squad_matrix`)를 반환합니다. |
+| `POST /api/scheduler/run` | `secure` 관리자 전용 상시 백그라운드 스케줄러 잡(`connector_sync`, `idle_dream`, `stale_triage`) 즉시 구동 엔드포인트입니다. |
 | `GET /api/telemetry/usage?zone=secure\|open` | 구역 범위 내 좌석/하네스/케이스별 누적 토큰, 재시도 낭비 토큰, 첫 시도 관문 통과율 및 승인 품질 지표(`UsageProjection`)를 반환합니다. |
-| `GET /api/events?zone=secure\|open&from_seq=N` | **하위 호환(콘솔 미사용, 제거 예정)**. SSE 스트림(`text/event-stream`, `Cache-Control: no-store`)으로 해당 구역 **전역 원장** 증분과 수신함/상태 변경 신호를 중계합니다. 케이스 원장은 감시하지 않습니다. |
+| `GET /api/settings?zone=secure\|open` | 현재 표시/배포 등급 요약(관리자 세션에서는 `nerv.toml` 설정 구조체 포함)을 반환합니다. |
+| `POST /api/settings` | `secure` 관리자 전용 `nerv.toml` 원자적 검증/저장 및 무중단 런타임 재적용 엔드포인트입니다 (목적지별 인가 `auth_env` 및 원장 조회 실패 시 등급 하향 차단 강제). |
+| `GET /api/doctor` | `secure` 관리자 전용 실시간 시스템 환경 진단(`deployment_tier`, OS 커널 샌드박스, 5대 하네스, Vault, 커넥터) 실행 엔드포인트입니다. |
 | `POST /api/stream/ticket` | 세션 토큰(관리자/열람자)으로 인증해 수명 30초/일회용 스트림 티켓(`{ticket, zone, expires_at}`)을 발급합니다. 열람자의 `zone=secure` 요청은 403입니다. |
-| `GET /api/stream?ticket=…` | WebSocket 업그레이드(콘솔의 실시간 경로). `Host` 허용목록과 **필수** 동일 출처 `Origin`(누락/타 출처 403)을 검사하고 티켓을 소진합니다(누락/재사용/만료 401). 전역/케이스 원장 이벤트를 구역 투영한 통합 이벤트 봉투로 보내며, open 구독자에게는 `GET /api/cases`와 같은 태스크 가시성 규칙(`openVisibleTaskIDs`)을 적용하고, 클라이언트 `resume` 프레임(4KB 이하)으로 누락분을 재전송합니다(봉투/재연결 규칙은 [WEB_UI.md](WEB_UI.md) §3.3). |
+| `GET /api/stream?ticket=…` | WebSocket 업그레이드(콘솔의 단일 실시간 경로). `Host` 허용목록과 **필수** 동일 출처 `Origin`(누락/타 출처 403)을 검사하고 티켓을 소진합니다(누락/재사용/만료 401). 전역/케이스 원장 이벤트를 구역 투영한 통합 이벤트 봉투로 보내며, open 구독자에게는 `GET /api/cases`와 같은 태스크 가시성 규칙(`openVisibleTaskIDs`)을 적용하고, 클라이언트 `resume` 프레임(4KB 이하)으로 누락분을 재전송합니다(봉투/재연결 규칙은 [WEB_UI.md](WEB_UI.md) §3.3). |
 
 ```json
 {
@@ -879,7 +905,8 @@
 3. **중단 후 복구 계약 (`Crash & Partial-Write Recovery`)**:
    - 케이스가 `crest_review`, `cell_running`, `gate_checking`, `integrating` 어느 상태에서 중단되더라도 동일 비준 `Pact`로 `ExecutePact`를 재호출하면 현재 `deployment_tier` 허용 여부를 대조한 뒤 체크포인트(`refs/nerv/checkpoints/*`)부터 이어서 완주합니다.
    - 케이스 종료(`case.closed`) 시 학습 계획(`learning`)을 함께 기록해 프로세스 중단 시에도 다음 Dossier 조회 시점에 누락 없이 복구 반영(`ApplyCaseLearning`)합니다.
-   - `DeployRelease` / `RollbackRelease`에서 원장 기록 후 허브 성적표 게시만 실패한 경우 동일 명령 재실행으로 원장 중복 기록 없이 허브 산출물을 복구합니다.
+   - `PlanRelease`, `DeployRelease`, `RollbackRelease`에서 원장 기록 후 허브 성적표(`releases/<id>`) 게시만 실패한 경우 동일 명령 재실행으로 기존 릴리스 상태를 덮어쓰지 않고 허브 산출물만 멱등 복구하며, `BundleIssuesIntoNewCase`도 케이스 개설 후 일부 이슈 바인딩이 실패하면 동일 `(case_id, goal, zone)` 재시도로 남은 이슈 연결을 완료합니다.
+   - 에이전트 설정/훅 보호 경로 불변식(아래 AC-08)은 `.opencode/`, `opencode.json`, `opencode.jsonc`, `GEMINI.md`까지 동일하게 적용됩니다.
 4. **장애/경합 수용 기준 9항목 (`Acceptance Invariants`)**:
    - **AC-01 (개정 헌장 재비준 차단)**: 승인 후 1필드라도 바뀐 `Pact`를 기존 결정 ID로 비준 시도 시 `ErrPactIntegrityMismatch` 반환.
    - **AC-02 (동시 배포 단일 기록)**: 동일 `release_id`에 20개 고루틴이 동시 `DeployRelease` 호출 시 성공은 정확히 1건이며 원장 배포 이벤트도 1건만 존재.

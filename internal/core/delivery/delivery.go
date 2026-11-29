@@ -131,6 +131,72 @@ func ValidateIssue(iss Issue) error {
 	return nil
 }
 
+// StripHiddenCaseLink removes a non-visible `ActiveCaseID` from an Issue copy and downgrades
+// `in_case` back to `triaged` while preserving terminal states (`verified`, `closed`, `released`, `wontfix`).
+func StripHiddenCaseLink(iss Issue) Issue {
+	iss.ActiveCaseID = ""
+	if iss.Status == IssueInCase {
+		iss.Status = IssueTriaged
+	}
+	return iss
+}
+
+// ProjectIssueForZone returns a zone-projected copy of `iss` for `readerZone`, enforcing a single
+// canonical visibility rule across `ListIssues`, `loadConsistentDeliverySnapshot`, Release Markdowns,
+// and Web BFF responses:
+//   - `open` readers cannot see `secure` issues, have any non-open `ActiveCaseID` stripped (converting
+//     `in_case` -> `triaged`), and have any non-open `TargetReleaseID` cleared when `openReleaseIDs != nil`.
+//   - `secure` readers see `open -> secure` cross-zone Case bindings restored from `secureCrossZoneCases`.
+func ProjectIssueForZone(
+	iss Issue,
+	readerZone zone.Zone,
+	openCaseIDs map[string]bool,
+	openReleaseIDs map[string]bool,
+	secureCrossZoneCases map[string]string,
+) (Issue, bool) {
+	if !readerZone.Valid() {
+		return Issue{}, false
+	}
+	if readerZone == zone.Open {
+		if iss.Zone != zone.Open {
+			return Issue{}, false
+		}
+		if iss.ActiveCaseID != "" && !openCaseIDs[iss.ActiveCaseID] {
+			iss = StripHiddenCaseLink(iss)
+		}
+		if openReleaseIDs != nil && iss.TargetReleaseID != "" && !openReleaseIDs[iss.TargetReleaseID] {
+			iss.TargetReleaseID = ""
+		}
+		return iss, true
+	}
+	if iss.Zone == zone.Open && iss.ActiveCaseID == "" && len(secureCrossZoneCases) > 0 {
+		if secCaseID := strings.TrimSpace(secureCrossZoneCases[iss.IssueID]); secCaseID != "" {
+			iss.ActiveCaseID = secCaseID
+			if iss.Status == IssueOpen || iss.Status == IssueTriaged {
+				iss.Status = IssueInCase
+			}
+		}
+	}
+	return iss, true
+}
+
+// ProjectIssuesForZone projects an entire Issue map for `readerZone` via `ProjectIssueForZone`.
+func ProjectIssuesForZone(
+	raw map[string]Issue,
+	readerZone zone.Zone,
+	openCaseIDs map[string]bool,
+	openReleaseIDs map[string]bool,
+	secureCrossZoneCases map[string]string,
+) map[string]Issue {
+	out := make(map[string]Issue, len(raw))
+	for id, iss := range raw {
+		if projected, ok := ProjectIssueForZone(iss, readerZone, openCaseIDs, openReleaseIDs, secureCrossZoneCases); ok {
+			out[id] = projected
+		}
+	}
+	return out
+}
+
 // MilestoneStatus tracks each scheduled test phase of a Release.
 type MilestoneStatus string
 

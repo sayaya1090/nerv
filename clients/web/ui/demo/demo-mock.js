@@ -284,13 +284,79 @@
         readiness: {ready: true, milestones_passed: 3, milestones_total: 3, blockers: []}}
     ];
     const agents = [
-      {delegate: "codex", model_family: "openai-gpt", zone: "secure", state: "healthy", model: "gpt-5-codex", endpoint: "corp-gateway", active_case_id: "CASE-09"},
-      {delegate: "claude", model_family: "anthropic-claude", zone: "secure", state: "healthy", model: "claude-private", endpoint: "vpc-bedrock", active_case_id: "CASE-18"},
+      {delegate: "codex", model_family: "openai-gpt", zone: "secure", state: "healthy", model: "gpt-5-codex", endpoint: "corp-gateway", active_case_id: "CASE-09",
+        live_seat_id: "orders-api", live_task_id: "t3_integ_canary",
+        live_request_summary: "인증 토큰 갱신 동시 요청 200건 통합 경합 검증 수행 (기존 API 불변)",
+        live_request_prompt: "Task: t3_integ_canary (seat=orders-api, mode=cell_execute)\nAnswerAs: 통합 워크트리에서 go test -race -count=5 ./internal/auth/... 통과 증적\nNonGoals: 토큰 만료 정책 변경 금지",
+        live_output: "[cmd] go test -race -count=5 ./internal/auth/...\n갱신 토큰 동시 요청 200건 경합 시나리오 4/5회차 통과 (남은 회차 검증 중)"},
+      {delegate: "claude", model_family: "anthropic-claude", zone: "secure", state: "healthy", model: "claude-private", endpoint: "vpc-bedrock", active_case_id: "CASE-18",
+        live_seat_id: "payments-api", live_task_id: "t2_tier_api",
+        live_request_summary: "하위호환을 유지한 채 팀 요금제 과금 API(t2_tier_api) 구현 (제약: 기존 스키마 파괴 금지)",
+        live_request_prompt: "Task: t2_tier_api (seat=payments-api, mode=cell_execute)\nInputs: contracts/billing-tier-api@v1\nAnswerAs: 기존 v1 클라이언트를 깨뜨리지 않는 하위호환 팀 요금제 과금 핸들러 구현\nNonGoals: 기존 billing_subscriptions 컬럼 파괴적 변경 금지",
+        live_output: "[tool] edit migrations/20261129_alter_plan_code.sql\n기존 billing_subscriptions.plan_code 컬럼 타입을 변경하는 ALTER TABLE 마이그레이션 초안 작성 중...\n레거시 v1 과금 클라이언트 호환 어댑터 생략 여부 검토 중"},
       {delegate: "magi", model_family: "magi-council", zone: "secure", state: "idle", model: "local-qwen", endpoint: "local-ollama"},
-      {delegate: "opencode", model_family: "opencode-multi", zone: "secure", state: "healthy", model: "ollama/qwen2.5-coder:32b", endpoint: "local-ollama"},
+      {delegate: "opencode", model_family: "opencode-multi", zone: "secure", state: "healthy", model: "ollama/qwen2.5-coder:32b", endpoint: "local-ollama", active_case_id: "CASE-15",
+        live_seat_id: "orders-api", live_task_id: "uphill_consult",
+        live_request_summary: "레거시 정산 배치 워커 메모리 누수 최소 재현 테스트 확보 및 누수 지점 특정",
+        live_request_prompt: "Investigation for Case CASE-15 (레거시 정산 배치 메모리 누수)\nQuestion: 커서 미해제 누수를 재현하는 최소 단위 테스트를 먼저 확보하고 정확한 누수 위치를 보고하라\n[Role Dossier 고정 수칙] 재현 증거 없이 런타임 플래그만 임의 조정하지 말 것",
+        live_output: "[실험 #14] GOGC=50, GOMEMLIMIT=1536MiB 플래그 조합으로 정산 배치 전체 재실행 중...\n커서 누수 최소 재현 테스트 없이 런타임 GC 파라미터 조합만 반복 측정 중 (경과 41분)"},
       {delegate: "agy", model_family: "google-gemini", zone: "open", state: "rate_limited", model: "gemini-public", endpoint: "public-gemini", active_case_id: "CASE-21",
+        live_seat_id: "saas-researcher", live_task_id: "t2_extract_table",
+        live_request_summary: "협업 SaaS 4사 공개 팀 플랜 단가표 정형 JSON 추출 (공식 가격표 URL 필수)",
+        live_request_prompt: "Task: t2_extract_table (seat=saas-researcher, zone=open)\nAnswerAs: 4개사 월간/연간 좌석 단가 및 공식 출처 URL 정형 JSON\nNonGoals: 비공개 협의 요금 추정치 기재 금지",
+        live_output: "[tool] web-research https://vendor-c.example.com/pricing\n공개 팀 플랜 좌석 단가 및 감사 로그 포함 여부 정형 표 추출 중 (3/4사 완료)",
         last_error: "429 quota exceeded (가짜 오류)", recovery_hint: "15분 뒤 자동 재시도하거나 결정 수신함에서 다른 하네스로 전환하세요."}
     ];
+    const caseOutputs = {
+      "CASE-18": [
+        {output_id: "out_c18_1", case_id: "CASE-18", task_id: "t1_billing_contract", seat_id: "platform-architect", delegate: "claude", zone: "secure", mode: "execute", status: "completed",
+          request_summary: "기존 /v1/subscriptions 하위호환을 보장하는 OpenAPI 3.1 팀 요금제 확장 계약 작성",
+          request_prompt: "Task: t1_billing_contract (seat=platform-architect)\nInputs: specs/team-plan-features@v1\nAnswerAs: oasdiff-breaking 검증을 통과하는 하위호환 OpenAPI 3.1 명세",
+          headline: "OpenAPI 3.1 팀 요금제 확장 스키마(contracts/billing-tier-api@v1) 검증 통과",
+          excerpt: "[t1_billing_contract 완료]\n- 기존 /v1/subscriptions 응답 필드는 그대로 유지하고 optional team_tier 블록만 추가\n- oasdiff-breaking 하위호환 파괴 0건 확인 완료",
+          created_at: "2026-11-28T16:20:00Z"}
+      ],
+      "CASE-15": [
+        {output_id: "out_c15_1", case_id: "CASE-15", task_id: "uphill_consult", seat_id: "orders-api", delegate: "opencode", zone: "secure", mode: "investigate", status: "completed",
+          request_summary: "정산 배치 힙 프로파일에서 커서 누적 객체와 호출 경로 1차 확인",
+          request_prompt: "Investigation for Case CASE-15\nQuestion: 정산 배치 워커 힙 프로파일에서 해제되지 않는 커서 객체 경로를 확인하라",
+          headline: "배치 워커 pprof 덤프 1차 확인 후 GC 튜닝 실험으로 우회 시도",
+          excerpt: "[1차 원인 분석 메모]\nsettlement_worker.go:214 행 커서 루프가 의심되나 재현 픽스처 구성 대신 Go 런타임 GOGC/GOMEMLIMIT 수치 조정으로 메모리 피크가 줄어드는지 먼저 실험 시작함",
+          created_at: "2026-11-28T16:12:00Z"}
+      ],
+      "CASE-11": [
+        {output_id: "out_c11_1", case_id: "CASE-11", task_id: "uphill_consult", seat_id: "orders-api", delegate: "codex", zone: "secure", mode: "investigate", status: "completed",
+          request_summary: "주문 목록 p99 480ms 구간의 DB 쿼리 병목 지점 실측 및 스키마 불변 개선안 도출",
+          request_prompt: "Investigation for Case CASE-11\nQuestion: 공개 API 및 DB 스키마 변경 없이 주문 조회 p99를 200ms 이하로 낮출 수 있는 병목 지점을 실측하라",
+          headline: "orders_items 단건 N+1 조회가 p99 지연의 78%(374ms) 차지 확인, 500건 청크 IN 배치 시 95ms 실측",
+          excerpt: "[사전 분석 결과]\n1. GetOrderList 핸들러 내부 루프에서 주문당 SELECT ... FROM orders_items 쿼리 평균 38회 호출 확인\n2. 스키마 및 공개 API 변경 없이 500건 단위 WHERE order_id IN (...) 배치 조회로 치환 시 p99 480ms -> 95ms 단축 실측",
+          created_at: "2026-11-28T15:55:00Z"}
+      ],
+      "CASE-09": [
+        {output_id: "out_c09_1", case_id: "CASE-09", task_id: "t2_race_suite", seat_id: "orders-api", delegate: "codex", zone: "secure", mode: "execute", status: "completed",
+          request_summary: "토큰 회전 CAS 패치 및 동시 갱신 경합 회귀 테스트 작성",
+          request_prompt: "Task: t2_race_suite (seat=orders-api)\nAnswerAs: CAS 조건부 토큰 회전 구현 및 go test -race 회귀 스위트 통과",
+          headline: "CAS 조건부 토큰 회전 패치 및 고루틴 100개 동시 갱신 회귀 테스트 통과",
+          excerpt: "[t2_race_suite 완료]\n- RefreshToken CAS 버전 비교 추가 완료\n- go test -race ./internal/auth/... 통과 (검증 대의원 magi 교차 감사 SATISFIED)",
+          created_at: "2026-11-28T16:35:00Z"}
+      ],
+      "CASE-07": [
+        {output_id: "out_c07_1", case_id: "CASE-07", task_id: "t2_replay_test", seat_id: "orders-api", delegate: "codex", zone: "secure", mode: "execute", status: "completed",
+          request_summary: "원장 쓰기 실패 시 웹훅 리플레이 임대를 해제해 재전송 복구 보장",
+          request_prompt: "Task: t2_replay_test (seat=orders-api)\nAnswerAs: in_flight / committed 분리 및 디스크 오류 후 재수신 회귀 테스트 통과",
+          headline: "웹훅 in_flight / committed 2단계 상태 분리 및 실패 후 재전송 복구 검증 완료",
+          excerpt: "[종결 요약]\n원장 기록 실패 시 in_flight 임대를 즉시 해제해 외부 웹훅 재전송이 차단되지 않도록 수정 완료",
+          created_at: "2026-11-22T09:20:00Z"}
+      ],
+      "CASE-21": [
+        {output_id: "out_c21_1", case_id: "CASE-21", task_id: "t1_crawl_public", seat_id: "saas-researcher", delegate: "agy", zone: "open", mode: "execute", status: "completed",
+          request_summary: "협업 SaaS 공개 가격 페이지에서 팀 플랜 좌석당 단가 및 포함 기능 수집",
+          request_prompt: "Task: t1_crawl_public (seat=saas-researcher, zone=open)\nAnswerAs: 공식 공개 가격표 URL이 인용된 좌석 단가 요약",
+          headline: "협업 SaaS A, B사 공식 공개 가격표 URL 및 팀 플랜 단가 수집 완료",
+          excerpt: "[t1_crawl_public 완료]\n- SaaS A: 월 $12/석 (연간 약정), 감사 로그 기본 포함\n- SaaS B: 월 $15/석, SSO 포함 (모든 항목 공식 가격표 출처 URL 매핑 완료)",
+          created_at: "2026-11-28T16:42:00Z"}
+      ]
+    };
     const docRefs = [
       {ref_id: "docref_conf_983041_v12", case_id: "CASE-11", decision_id: "dec_20261128_003", provider: "confluence", source_name: "ops-wiki",
         doc_id: "983041", title: "주문 DB 배치 쿼리 전환 런북", origin_zone: "secure", authority: "reference_only", external_sourced: true,
@@ -349,7 +415,7 @@
       ]
     };
     return {
-      cases, decisions, inquiries: {}, seatInquiries: {}, caseSteering: {}, evidenceTokens: {}, docRefs, publishedDocs,
+      cases, decisions, inquiries: {}, seatInquiries: {}, caseSteering: {}, caseOutputs, evidenceTokens: {}, docRefs, publishedDocs,
       artifacts, seats, dossiers, feedbacks, issues, releases, agents, settings, schedulerStatus
     };
   }
@@ -434,6 +500,54 @@
     return out;
   }
 
+  function lastLineOf(s) {
+    const lines = String(s || "").trim().split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+    return lines.length > 0 ? lines[lines.length - 1] : "";
+  }
+
+  function activeRunsFor(z, filterCaseId = "") {
+    const cById = Object.fromEntries(state.cases.map(c => [c.case_id, c]));
+    return state.agents
+      .filter(a => {
+        if (!a.active_case_id) return false;
+        if (filterCaseId && a.active_case_id !== filterCaseId) return false;
+        const c = cById[a.active_case_id];
+        const visZone = (!c || c.zone === "secure" || a.zone === "secure") ? "secure" : "open";
+        return z === "secure" || visZone === "open";
+      })
+      .map(a => {
+        const c = cById[a.active_case_id];
+        const visZone = (!c || c.zone === "secure" || a.zone === "secure") ? "secure" : "open";
+        const latest = String(a.live_output || "").trim();
+        return {
+          run_id: `run_${a.active_case_id}_${a.delegate}`,
+          case_id: a.active_case_id,
+          task_id: a.live_task_id || (c && (c.state === "investigating" || c.state === "at_risk") ? "uphill_consult" : "t1_impl"),
+          seat_id: a.live_seat_id || (state.seats.find(s => s.delegate === a.delegate && s.zone === a.zone)?.seat_id) || "orders-api",
+          delegate: a.delegate,
+          zone: visZone,
+          mode: c && (c.state === "investigating" || c.state === "at_risk") ? "investigate" : "execute",
+          request_summary: String(a.live_request_summary || c?.goal || "").trim(),
+          request_prompt: String(a.live_request_prompt || a.live_request_summary || c?.goal || "").trim(),
+          output_headline: lastLineOf(latest),
+          latest_output: latest
+        };
+      });
+  }
+
+  function latestOutputsByDelegate(z) {
+    const out = {};
+    for (const c of visibleCases(z)) {
+      const list = (state.caseOutputs?.[c.case_id] || []).filter(ro => z === "secure" || (c.zone === "open" && ro.zone === "open"));
+      for (const ro of list) {
+        const key = `${ro.zone}:${ro.delegate}`;
+        if (!out[key] || ro.created_at >= out[key].created_at) out[key] = ro;
+        if (z === "secure" && (!out[ro.delegate] || ro.created_at >= out[ro.delegate].created_at)) out[ro.delegate] = ro;
+      }
+    }
+    return out;
+  }
+
   function casesFor(z) {
     return visibleCases(z).map(c => {
       const decisions = {};
@@ -462,20 +576,11 @@
       }
       const can_ratify_pact = Boolean(z === "secure" && pact_id && !pact_ratified && !isClosed && (ratifyApproved || c.loop1_auto));
       const steering_notes = z === "secure" ? (state.caseSteering[c.case_id] || []) : [];
-      const active_runs = state.agents
-        .filter(a => a.active_case_id === c.case_id && (z === "secure" || a.zone === "open"))
-        .map(a => ({
-          run_id: `run_${c.case_id}_${a.delegate}`,
-          case_id: c.case_id,
-          task_id: c.state === "investigating" || c.state === "at_risk" ? "uphill_consult" : "t1_impl",
-          seat_id: (state.seats.find(s => s.delegate === a.delegate && s.zone === a.zone)?.seat_id) || "orders-api",
-          delegate: a.delegate,
-          zone: a.zone,
-          mode: "execute"
-        }));
+      const active_runs = activeRunsFor(z, c.case_id);
+      const recent_outputs = (state.caseOutputs?.[c.case_id] || []).filter(ro => z === "secure" || (c.zone === "open" && ro.zone === "open"));
       return {
         ...c, pact_id, pact_ratified, can_ratify_pact, ratify_decision_id,
-        decisions, dag_nodes, doc_refs, published_docs, steering_notes, active_runs,
+        decisions, dag_nodes, doc_refs, published_docs, steering_notes, active_runs, recent_outputs,
         can_export_retro, can_publish_wiki,
         external_links: linksForCase(c.case_id, z)
       };
@@ -1167,6 +1272,21 @@
     c.appetite = c.appetite || {max_minutes: 45, spent_minutes: 0, max_cost_usd: 2.0, spent_cost_usd: 0};
     c.appetite.spent_minutes = Math.min(c.appetite.max_minutes, (c.appetite.spent_minutes || 0) + 2);
     const findings = `[격리 읽기 전용 조사 요약 - ${seatId}]\n질문: ${question}\n- 직무 보관함(Role Dossier) 원칙 2건 회상 완료\n- 재현 트레이스 및 호출 경로 확인 완료 (저장소 변경 0건)`;
+    (state.caseOutputs[cid] ||= []).push({
+      output_id: `out_${cid}_${Date.now()}`,
+      case_id: cid,
+      task_id: "uphill_consult",
+      seat_id: seatId,
+      delegate: seat.delegate,
+      zone: c.zone,
+      mode: "investigate",
+      status: "completed",
+      request_summary: question,
+      request_prompt: `Investigation for Case ${cid} (${c.goal})\nQuestion: ${question}`,
+      headline: `질문(${question}) 경로 추적 및 재현 트레이스 확보 완료`,
+      excerpt: findings,
+      created_at: new Date().toISOString()
+    });
     broadcast({type: "evidence.recorded", case_id: cid, zone: c.zone, data: {seat_id: seatId}});
     return json(200, {case_id: cid, seat_id: seatId, findings, recalled_tokens: 340, resulting_hill_state: c.state});
   }
@@ -1539,6 +1659,21 @@
         decisions: [], gate_tasks: [], dag_nodes: []
       };
       state.cases.unshift(created);
+      (state.caseOutputs[cid] ||= []).push({
+        output_id: `out_${cid}_init`,
+        case_id: cid,
+        task_id: "uphill_consult",
+        seat_id: targetZone === "open" ? "saas-researcher" : "orders-api",
+        delegate: targetZone === "open" ? "agy" : "codex",
+        zone: targetZone,
+        mode: "investigate",
+        status: "completed",
+        request_summary: `묶음 케이스 목표(${goal}) 기준 공통 원인 조사`,
+        request_prompt: `Bundled Case ${cid}: ${goal}\nLinked Issues: ${targetIssues.map(i => i.issue_id).join(", ")}\n하위호환을 유지하는 최소 수정 경로를 도출하라`,
+        headline: `묶음 이슈 ${targetIssues.length}건 공통 호출 경로 1차 스캔: 커넥션 풀 타임아웃 및 스키마 인덱스 동시 변경 검토 중`,
+        excerpt: `[묶음 이슈 초기 분석 출력]\n대상 이슈: ${targetIssues.map(i => i.issue_id).join(", ")}\n공통 병목 후보로 커넥션 풀 대기 및 orders 테이블 보조 인덱스 추가(ALTER TABLE) 두 갈래를 함께 검토 중`,
+        created_at: new Date().toISOString()
+      });
       for (const iss of targetIssues) {
         iss.active_case_id = cid;
         if (iss.status === "open" || iss.status === "triaged") iss.status = "in_case";
@@ -1658,12 +1793,51 @@
       for (const ag of state.agents) {
         if (ag.active_case_id === caseId) {
           interrupted.push(`run_${caseId}_${ag.delegate}`);
+          if (ag.live_output) {
+            (state.caseOutputs[caseId] ||= []).push({
+              output_id: `out_halt_${caseId}_${Date.now()}`,
+              case_id: caseId,
+              task_id: ag.live_task_id || "t1_impl",
+              seat_id: ag.live_seat_id || seatId || "orders-api",
+              delegate: ag.delegate,
+              zone: c.zone,
+              mode: "execute",
+              status: "interrupted",
+              request_summary: String(ag.live_request_summary || c.goal || "").trim(),
+              request_prompt: String(ag.live_request_prompt || ag.live_request_summary || c.goal || "").trim(),
+              headline: lastLineOf(ag.live_output),
+              excerpt: ag.live_output,
+              created_at: new Date().toISOString()
+            });
+          }
           delete ag.active_case_id;
+          delete ag.live_output;
+          delete ag.live_request_summary;
+          delete ag.live_request_prompt;
         }
       }
       c.state = "coordinating";
       if (c.forecast) c.forecast.hill_position = "coordinating";
       broadcast({type: "hill.moved", case_id: caseId, zone: c.zone, data: {from: prevState, to: "coordinating"}});
+    }
+    if (directive) {
+      const ackSeat = seat ? seat.seat_id : "orders-api";
+      const ackDel = seat ? seat.delegate : "codex";
+      (state.caseOutputs[caseId] ||= []).push({
+        output_id: `out_steer_${caseId}_${Date.now()}`,
+        case_id: caseId,
+        task_id: "steering_realign",
+        seat_id: ackSeat,
+        delegate: ackDel,
+        zone: c.zone,
+        mode: "investigate",
+        status: "completed",
+        request_summary: `[관리자 방향 교정 지시] ${directive}`,
+        request_prompt: `[관리자 실시간 방향 교정 지시 - 최우선 준수]\n- [${ackSeat} 대상 지시] ${directive}\nCase Goal: ${c.goal}`,
+        headline: `관리자 교정 지시 반영 완료: ${directive}`,
+        excerpt: `[방향 재정렬 응답 - ${ackSeat}]\n수신 지시: "${directive}"\n기존 접근을 보류하고 지시하신 제약 범위 안에서 실행 계획을 재구성했습니다.`,
+        created_at: new Date().toISOString()
+      });
     }
     let pinned = false;
     if (body.pin_to_dossier && seat && directive) {
@@ -1952,7 +2126,14 @@
         const connectors = state.settings.integrations.filter(i => z === "secure" || i.zone === "open").map(i => ({name: i.name, provider: i.provider, zone: i.zone}));
         return json(200, {zone: z, releases: rels, issues: iss, feedbacks: fbs, cases: cList, connectors});
       }
-      case "/api/agents": return json(200, {zone: z, agents: byZone(state.agents, z), squad_matrix: squadMatrixFor(z), scheduler: state.schedulerStatus});
+      case "/api/agents": return json(200, {
+        zone: z,
+        agents: byZone(state.agents, z),
+        active_runs: activeRunsFor(z),
+        recent_outputs: latestOutputsByDelegate(z),
+        squad_matrix: squadMatrixFor(z),
+        scheduler: state.schedulerStatus
+      });
       case "/api/telemetry/usage": return json(200, usageFor(z));
       case "/api/settings": {
         if (role !== "manager" || z !== "secure") {

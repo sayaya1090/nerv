@@ -14,11 +14,15 @@
 # 전체 정적 분석 + 레이스 디텍터 통합 테스트 (아키텍처 계층/어휘/문서 링크/진입점 레지스트리 검사 포함)
 make vet && make test-race
 
-# 정적 CLI 바이너리(./nerv) 및 GWT 멀티모듈 웹 콘솔(clients/web/ui/build/console) 빌드
+# 정적 CLI 바이너리(./nerv), 웹 BFF(./nerv-web) 및 GWT 멀티모듈 웹 콘솔(clients/web/ui/build/console) 빌드
 make build && make console-build
 
-# Playwright E2E 브라우저 회귀 검증 (라이브 WebSocket/다크/라이트 테마/구역 격리/외부 링크 검사)
+# 웹 콘솔 정적 자산을 go:embed로 단일 바이너리(nerv-web)에 내장해 ~/.local/bin/{nerv,nerv-web}에 설치
+make install
+
+# Playwright E2E 브라우저 회귀 검증 (라이브 WebSocket/다크/라이트 테마/구역 격리/스티어링/외부 링크 검사)
 node clients/web/ui/test/console.cjs
+node clients/web/ui/demo/demo-smoke.cjs
 ```
 
 자동화 아키텍처 가드([arch_test.go](../internal/arch/arch_test.go))가 매 `go test` 실행 시 다음 세 가지를 강제합니다:
@@ -42,6 +46,7 @@ node clients/web/ui/test/console.cjs
     │   ├── webhook-deliveries.json           # 서명된 외부 웹훅 리플레이 차단 영속 원장 (flock 보호)
     │   ├── ledger/
     │   │   ├── secure/global.jsonl           # secure Seat, 산출물, 반출 영수증, 열람 감사 (.lock/.idx.json 동반)
+    │   │   ├── secure/cross-zone-issue-cases.json # open 이슈 -> secure 케이스 연결 매핑 (open 원장/문서 비노출)
     │   │   └── open/global.jsonl             # open Seat, 외부 산출물, 반출 승인된 .public 본 (.lock/.idx.json 동반)
     │   ├── hub/
     │   │   ├── secure/<uri>/v<N>/            # secure 정본 산출물 실물 파일 (deliverable.md / output.json)
@@ -49,6 +54,14 @@ node clients/web/ui/test/console.cjs
     │   ├── dossiers/
     │   │   ├── secure/<seatId>.json          # secure Seat 직무 보관함 스냅샷
     │   │   └── open/<seatId>.json            # open Seat 직무 보관함 스냅샷
+    │   ├── active-runs/
+    │   │   └── <runHash>.json                # CLI/웹 프로세스 간 실시간 활성 실행 공유 및 중단(.cancel) 제어
+    │   ├── case-steering/
+    │   │   └── <zone>/<caseId>.jsonl         # 결정 전 실시간 방향 교정, 중단 후 재설정, 일시중단 이력
+    │   ├── case-outputs/
+    │   │   └── <zone>/<caseId>.jsonl         # 개입 판단용 케이스별 전달 요청 및 최근 에이전트 수행/중단 출력 이력
+    │   ├── seat-inquiries/
+    │   │   └── <zone>/<seatId>/<sessionId>.jsonl # 좌석별 멀티세션 직통 질의응답 스레드 기록
     │   └── cases/
     │       └── <caseId>/events.jsonl         # 개별 케이스 생명주기/결정/관문 영수증 원장 (.lock/.idx.json 동반)
     └── cells/                                # 일회용 격리 실행 디렉터리 (실행 후 자동 정리)
@@ -146,19 +159,20 @@ path = "../payments-service"
 | 명령어 | 예시 | 동작 요약 |
 |---|---|---|
 | `nerv init` | `./nerv init` | `.nerv/state` 구역 분리 원장 디렉터리(`0700`)와 기본 `nerv.toml`(`0600`)을 초기화합니다. |
-| `nerv doctor` | `./nerv doctor` | 설치된 4대 하네스(`magi`, `agy`, `claude`, `codex`), OS 커널 샌드박스(`sandbox-exec`/`bwrap`), 이그레스 역프록시, 영속 고정된 `deployment_tier`(`airgapped` / `vpc-private` / `hybrid-zones`) 및 기존 원장 내 `open` 좌석/케이스/이슈 잔존 여부를 실측 판정합니다 (미충족 시 종료 코드 `1`). |
+| `nerv doctor` | `./nerv doctor` | 설치된 5대 하네스(`magi`, `agy`, `claude`, `codex`, `opencode`), OS 커널 샌드박스(`sandbox-exec`/`bwrap`), 이그레스 역프록시, 영속 고정된 `deployment_tier`(`airgapped` / `vpc-private` / `hybrid-zones`) 및 기존 원장 내 `open` 좌석/케이스/이슈 잔존 여부를 실측 판정합니다 (미충족 시 종료 코드 `1`). |
 | `nerv agents` | `./nerv agents` / `./nerv agents report -delegate codex -state quota_exhausted -remaining 0 -reset 15:00` | 에이전트별 실시간 가용 상태(`healthy`, `degraded`, `quota_exhausted`, `auth_expired` 등), 잔여 쿼터(`%`), 리셋 예정 시각을 조회/갱신합니다 (`nerv agent` 단축 별칭 지원). |
 | `nerv seat switch` | `./nerv seat switch -id billing-api [-model gpt-5-mini] [-endpoint vpc-vertex] [-delegate magi]` | 쿼터 소진/프로바이더 장애 시 담당 `Seat`의 `Role Dossier`를 유지한 채 모델(`--model`/`-model`), 엔드포인트(`nerv.toml`), 실행 하네스 3축 중 원하는 축을 즉시 교체합니다. |
+| `nerv seat ask` | `./nerv seat ask -id billing-api [-session prebrief] -q "..."` | 케이스 개설 전이나 대기 중인 전담 좌석(`Seat`)에 세션 ID(`-session`)별로 분리된 읽기 전용 직통 질의를 보내고 응답을 보존합니다. |
 | `nerv seat dream` | `./nerv seat dream -id billing-api` / `./nerv seat dream -all` | 에피소드 5건 누적 전에도 지정 좌석(또는 전체 좌석)의 직무 보관함을 즉시 수면 공고화(`Dream`)합니다. |
 | `nerv archetypes` | `./nerv archetypes` | 내장 9대 표준 직군 프리셋의 기본 구역, 플레이북 ID, 허용 도구(`tool_presets`), 허브 네임스페이스를 출력합니다. |
 | `nerv seat add` | `./nerv seat add -id billing-api -archetype backend-dev -delegate codex -ns "services/billing/**"` | N:1 명명 규칙/구역/네임스페이스 경계를 검증한 뒤 해당 구역 전역 원장에 `seat.provisioned`를 기록하고 초급 `RoleDossier`를 생성합니다. |
 | `nerv seats` | `./nerv seats -zone open` | 지정한 열람 구역(`secure` 또는 `open`)에서 볼 수 있는 활성 `Seat` 목록을 조회합니다(`open` 지정 시 `secure` Seat는 물리적으로 읽지 않음). |
-| `nerv case` | `./nerv case new ...` / `investigate -id CASE-18 -seat billing-api -question "..."` / `run -id CASE-18` / `retry-learning CASE-18` | 새 케이스 생성, 읽기 전용 격리 셀 원인 조사, 비준된 `Pact`의 격리 셀 실행/이종 검증/통합 병합, 종료 케이스 직무 학습 재적용을 수행합니다 (`nerv cases` 목록 별칭 지원). |
+| `nerv case` | `./nerv case new ...` / `investigate -id CASE-18 -seat billing-api -question "..."` / `outputs -id CASE-18` / `steer -id CASE-18 [-action nudge\|interrupt\|interrupt_and_steer] [-pin] -msg "..."` / `run -id CASE-18` / `retry-learning CASE-18` | 새 케이스 생성, 읽기 전용 격리 셀 원인 조사, 에이전트 최근 수행 출력 열람(`outputs`), 결정 전 실시간 방향 교정 및 실행 중인 하위 프로세스 즉시 중단(`steer`, 선택적 `Role Dossier` 영구 고정 `-pin` 및 후속 조사/실행 프롬프트 최우선 주입), 비준된 `Pact`의 격리 셀 실행/이종 검증/통합 병합, 종료 케이스 직무 학습 재적용을 수행합니다 (`nerv cases` 목록 별칭 지원). |
 | `nerv pact` | `./nerv pact check -file pact.json` / `submit -file pact.json` / `ratify -file pact.json [-decision dec_...]` | `Pact` 오프라인 정합성 검증, Loop 2 결정 수신함 비준 상정(`pact.drafted`), Loop 1 자동 비준(`allow_protected_paths` 미사용 시 한정) 또는 승인된 결정 기반 비준(`pact.ratified`)을 수행합니다. |
 | `nerv declass` | `./nerv declass -case CASE-18 -id dec_20261128_002 -src specs/team@v1 -summary "..."` | 공개 요약본을 결정론적 스캐너로 먼저 검사합니다. 시크릿/내부 호스트/절대경로/5줄 초과 코드가 발견되면 즉시 종료 코드 `1`로 거절하고 `artifact.declass_rejected`를 남기며, 통과 시 결정 수신함에 상정합니다. |
 | `nerv decide` | `./nerv decide inspect 1` → `./nerv decide 1 1 <스냅샷토큰> [evtok_...]` | `nerv status` 스냅샷 토큰으로 큐 변동(TOCTOU)을 방어하며, 고위험(`risk_tier=high`) 승인 시에는 `nerv decide inspect`가 발급한 일회용 열람 토큰(`evtok_*`)을 필수로 검증/소진합니다. |
 | `nerv feedback` | `./nerv feedback add -id fb_01 -channel customer_portal -summary "..." -issue ISS-42` | 외부 고객(`open` 오염 격리) 및 내부 QA/관측(`secure`) 피드백을 수렴/조회합니다. |
-| `nerv issue` | `./nerv issue new -id ISS-42 -title "..." -severity high -case CASE-11 -release REL-01` | 피드백이 연결된 이슈를 등록하고 해결 케이스/목표 릴리즈를 추적합니다 (`nerv issues` 목록 별칭 지원). |
+| `nerv issue` | `./nerv issue new ...` / `assign -issues ISS-42,ISS-43 -case CASE-11` / `bundle -issues ISS-42,ISS-43 -case CASE-12 -goal "..."` / `close -id ISS-42 [-seat orders-api] [-resolution not_needed\|duplicate\|completed] [-push-external]` | 이슈 등록, 복수 유사 이슈의 기존 케이스 배정(`assign`) 또는 신규 케이스 일괄 묶음 발행(`bundle`, 교차 구역 `open -> secure` 연결 시 비공개 케이스 ID는 `secure` 저장소에만 분리 보관), 에이전트 댓글 작성 및 외부 트래커 이슈/GitLab MR 닫기(`close`, `completed` 종결은 연결 케이스 검증 완료 또는 외부 PR 병합 확인 시에만 허용)를 수행합니다 (`nerv issues` 목록 별칭 지원). |
 | `nerv release` | `./nerv release plan ... [-connector github] [-gitops-connector argocd -gitops-app orders-prod] [-canary-connector prometheus]` / `ci -id REL-01` / `gitops -id REL-01` / `canary -id REL-01` / `publish-doc -id REL-01 [-vault team-notes \| -confluence wiki -space OPS]` / `request-waive ...` / `request-deploy ...` / `deploy -id REL-01` / `rollback -id REL-01 -reason "..."` / `render ...` | 릴리즈 및 테스트 일정 등록, 후보 SHA 고정 CI 점검(`ci`), Argo CD 동기화 점검(`gitops`), Prometheus 카나리 실측 점검(`canary`), 릴리즈 노트 발행(`publish-doc`), 마일스톤 면제 및 배포 승인, 원자적 CAS 운영 배포(`release.deployed`), 긴급 롤백(`release.rolled_back`), 성적표 발행을 수행합니다 (`nerv releases` 목록 별칭 지원). |
 | `nerv sync` | `./nerv sync list` / `./nerv sync pull -connector github` / `./nerv sync push -connector github -case CASE-18` | 11종 외부 프로바이더(`github`, `gitlab`, `argocd`, `prometheus`, `confluence`, `jira`, `linear`, `sentry`, `alertmanager`, `slack`, `webhook`)와 얇은 통제 봉투(`external_ref`, `external_url`, `external_pr_refs[]`)를 동기화합니다 (`nerv connector` 별칭 지원; 페이지네이션 순회, 인바운드 전 구역 오염 태깅 및 `secure` 퍼블릭 반출 차단 적용). |
 | `nerv doc` | `./nerv doc attach -case CASE-11 [-decision dec_01] [-vault team-notes -file adr/04.md \| -confluence wiki -page 983041]` / `list -case CASE-11` / `export-retro -case CASE-09 [-vault team-notes \| -confluence wiki -space ENG]` | 옵시디언 마크다운 문서 또는 컨플루언스 런북의 버전 및 해시 고정 참고 스냅샷(`reference_only`)을 케이스/결정에 첨부하고(승인된 결정의 검토 버전은 불변 동결), 종료 케이스 결과 보고서를 옵시디언(`retrospectives/<CASE-ID>.md`) 또는 컨플루언스 페이지로 내보냅니다(구역 공개 범위 필터 및 수동 편집본 보존 적용). |
@@ -173,7 +187,7 @@ path = "../payments-service"
 ### 4.1 기본 활성화 OS 샌드박스, 로컬 역프록시 이그레스 격리, 프로세스 그룹 중단
 - **커널 수준 기본 샌드박스 (`DisableOSSandbox == false`)**: `CLIDelegate`([cli.go](../internal/adapter/delegate/cli.go), [sandbox.go](../internal/adapter/delegate/sandbox.go))는 macOS `sandbox-exec` 또는 Linux `bwrap`을 기본 강제합니다. 호스트 민감 경로(`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.config/gcloud`)와 교차 구역 디렉터리(`DeniedReadPaths`) 읽기를 커널에서 차단하고, 실행마다 격리된 일회용 `HOME`을 생성합니다. `secure` 구역에서 원격 사내 VPC 엔드포인트를 호출할 때는 코디네이터가 기동한 루프백 역프록시(`127.0.0.1:<port>`)만 허용해 인가된 `base_url` 외 외부 통신을 원천 봉쇄합니다.
 - **고아 서브셸 방지 (`Setpgid: true`)**: 모든 하네스 프로세스를 독립 프로세스 그룹으로 띄우며, 타임아웃/예산 초과/관리자 중단 시 단일 PID가 아니라 프로세스 그룹 전체(`-pgid`)에 `SIGTERM`을 보내고 유예 시간(기본 `5초`) 내 종료하지 않으면 `-pgid` 전체에 `SIGKILL`을 전송합니다.
-- **읽기 전용 무결성 해시 (`TreeHash`) 및 에이전트 설정/훅 쓰기 차단**: `Consult` 및 `Verify` 호출 전후 작업 디렉터리 전체의 결정론적 SHA-256 해시를 대조해 1바이트라도 바뀌면 즉시 폐기합니다. 또한 쓰기가 허용되는 작업 `Cell`(`Execute`)에서도 하네스 설정/확장/훅 경로(`.claude/`, `.codex/`, `.gemini/`, `.agents/`, `.vscode/`, `AGENTS.md`, `CLAUDE.md`, `.git/hooks/`, `nerv.toml`, `.nerv/`)는 읽기 전용으로 고정하며, Gate 사전 diff 검사에서 변경이 감지되면 검증기를 띄우기 전에 `ErrProtectedPathTampered`로 차단합니다.
+- **읽기 전용 무결성 해시 (`TreeHash`) 및 에이전트 설정/훅 쓰기 차단**: `Consult` 및 `Verify` 호출 전후 작업 디렉터리 전체의 결정론적 SHA-256 해시를 대조해 1바이트라도 바뀌면 즉시 폐기합니다. 또한 쓰기가 허용되는 작업 `Cell`(`Execute`)에서도 하네스 설정/확장/훅 경로(`.claude/`, `.codex/`, `.gemini/`, `.opencode/`, `.agents/`, `.vscode/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `opencode.json`, `opencode.jsonc`, `.git/hooks/`, `nerv.toml`, `.nerv/`)는 읽기 전용으로 고정하며, Gate 사전 diff 검사에서 변경이 감지되면 검증기를 띄우기 전에 `ErrProtectedPathTampered`로 차단합니다.
 
 ### 4.2 내장 검증 러너(`nerv-check-*`) 판정 기준
 외부 바이너리 없이 코디네이터 프로세스 내부에서 즉시 실행되는 3종 정본 검사기입니다([executor.go](../internal/adapter/runner/executor.go)):
@@ -189,11 +203,13 @@ path = "../payments-service"
 git revert -m 1 <merge_commit_sha>
 ```
 
-### 웹 세션과 실행 후 복구
+### 웹 세션, 단일 바이너리 내장 서빙 및 실행 후 복구
 
+- `make install`(또는 `make build-embedded`)로 빌드된 `nerv-web`은 컴파일된 GWT 웹 콘솔 자산을 `go:embed`로 바이너리 내부에 내장하므로, 임의 작업 디렉터리의 로컬 파일시스템 자산을 암묵적으로 신뢰하지 않고 단일 실행 파일만으로 콘솔을 서빙합니다(개발 중 디스크 자산을 직접 지정할 때만 `-static <dir>`를 명시).
 - `<state>/web-session.token`은 코디네이터 전용 자격 증명 디렉터리의 파일을 가리킵니다. 서버는 리스너를 확보한 뒤 토큰을 게시합니다.
 - Linux에서 `open` 샌드박스는 `rootlesskit`, `slirp4netns`, `bwrap`과 비특권 사용자 네임스페이스를 사용합니다. 호스트 루프백 전달은 차단하며, 명시적으로 설정한 로컬 모델 엔드포인트는 인증 프록시를 통해 연결합니다.
 - 콘솔은 `/api/stream` WebSocket으로 전역 및 케이스 원장 이벤트를 받아 현재 화면을 갱신합니다([WEB_UI.md](WEB_UI.md) §3.3). CLI나 실행 엔진이 원장을 바꿔도 폴링 주기(기본 1초) 안에 새로고침 없이 반영됩니다. 재연결 시 놓친 이벤트는 `resume`으로 다시 받고, 재전송 한도를 넘으면 화면을 다시 조회합니다. 웹 콘솔의 `/settings` 화면에서는 관리자 세션이 실시간 `nerv doctor` 진단을 실행(`GET /api/doctor`)하고 `nerv.toml` 설정을 원자적으로 저장 및 즉시 반영(`POST /api/settings`)할 수 있습니다.
+- 결정 카드가 올라오기 전이라도 조사나 셀 실행이 엉뚱한 방향으로 흐르면 케이스 상세 최상단 스티어링 콕핏, 케이스 보드 카드 바로가기, `/agents` 런타임 카드, 또는 `nerv case steer`(`POST /api/cases/{caseID}/steer`)를 통해 실행 중인 프로세스를 즉시 중단(`interrupt` / `interrupt_and_steer`)하거나 무중단 방향 교정 지시(`nudge`)를 주입할 수 있습니다. 의도적 관리자 중단은 `ErrManagerInterrupted`로 구분되어 불필요한 `delegate_failover` 결정 카드를 생성하지 않습니다.
 - 실행 요약의 `learning_error`는 종료된 케이스의 직무 학습 저장 오류입니다. 원인을 해소한 뒤 `nerv case retry-learning CASE-ID`를 실행하면 완료된 좌석의 집계와 영수증을 재사용합니다.
 - 5건 누적 전에도 유휴 시간에 직무 기억을 즉시 공고화하려면 `nerv seat dream -id <seat_id>`(또는 전체 `-all`, 웹 `POST /api/seats/{seatID}/dream`)를 실행하며, 상위 정본 갱신으로 발생한 `stale` 산출물 일괄 점검은 `nerv hub triage-stale [-open-cases]`로 수행합니다. `nerv.toml`의 `[scheduler]`에 주기를 설정하면 `nerv-web`이 커넥터 동기화, 유휴 수면 공고화, `stale` 점검을 배경에서 자동 실행합니다.
 - 토큰, 재시도 낭비, 첫 시도 관문 통과율 및 고무도장 승인 품질(`RubberStampWarning`)은 `nerv usage [-zone secure|open] [-json]`, 웹 `/cost` 화면 또는 `GET /api/telemetry/usage`로 조회하며, 외부 커넥터는 `github`, `gitlab`(MR `!N` 포함), `argocd`, `prometheus`, `confluence`, `jira`, `linear`, `sentry`, `alertmanager`, `slack`, `webhook` 11종 프로바이더와 로컬 옵시디언 호환 마크다운 Vault(`[vaults.<name>]`)를 지원합니다.

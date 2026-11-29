@@ -35,6 +35,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/forecast"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
+	"github.com/sayaya1090/nerv/internal/core/telemetry"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -536,15 +537,36 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		PublishedDocs    []delivery.PublishedDocReceipt `json:"published_docs,omitempty"`
 		SteeringNotes    []app.CaseSteeringEntry        `json:"steering_notes,omitempty"`
 		ActiveRuns       []app.ActiveRunInfo            `json:"active_runs,omitempty"`
+		RecentOutputs    []app.CaseAgentOutputEntry     `json:"recent_outputs,omitempty"`
 		CanExportRetro   bool                           `json:"can_export_retro,omitempty"`
 		CanPublishWiki   bool                           `json:"can_publish_wiki,omitempty"`
 	}
-	activeRunsAll := s.svc.ListActiveRuns(z)
+	type preloadedCase struct {
+		c   *caseflow.Case
+		evs []ledger.Event
+	}
+	preloaded := make([]preloadedCase, 0, len(ids))
+	openCaseIDs := make(map[string]bool)
+	for _, id := range ids {
+		c, evs, lErr := s.svc.LoadCaseWithEvents(r.Context(), id)
+		if lErr != nil || c == nil {
+			continue
+		}
+		if c.Zone == zone.Open {
+			openCaseIDs[c.ID] = true
+		}
+		if z == zone.Open && c.Zone != zone.Open {
+			continue
+		}
+		preloaded = append(preloaded, preloadedCase{c: c, evs: evs})
+	}
+
+	activeRunsAll := s.svc.ListActiveRunsWithOpenCases(z, openCaseIDs)
 	activeRunsByCase := make(map[string][]app.ActiveRunInfo)
 	for _, ar := range activeRunsAll {
 		activeRunsByCase[ar.CaseID] = append(activeRunsByCase[ar.CaseID], ar)
 	}
-	zoneIssues, _ := s.svc.ListIssues(r.Context(), z)
+	zoneIssues, _ := s.svc.ListIssuesWithOpenCases(r.Context(), z, openCaseIDs)
 	origins := s.svc.ConnectorProviderOrigins(z)
 	zoneVaults := s.svc.ListVaults(z)
 	zoneConns, _ := s.svc.ListConnectors(z)
@@ -562,15 +584,10 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	}
 	var cases []any
 	var loadedForMatrix []loadedCaseForMatrix
-	visibleCaseIDs := make(map[string]bool)
-	for _, id := range ids {
-		c, err := s.svc.LoadCase(r.Context(), id)
-		if err != nil {
-			continue
-		}
-		if z == zone.Open && c.Zone != zone.Open {
-			continue
-		}
+	visibleCaseIDs := make(map[string]bool, len(preloaded))
+	for _, pc := range preloaded {
+		c := pc.c
+		evs := pc.evs
 		visibleCaseIDs[c.ID] = true
 		cCopy := *c
 		cCopy.Decisions = make(map[string]caseflow.DecisionItem, len(c.Decisions))
@@ -585,7 +602,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		var rawPact *pact.Pact
 		var latestPactID string
 		ratifiedDigests := make(map[string]string)
-		if evs, rErr := s.store.ReadCase(r.Context(), id, 0); rErr == nil {
+		{
 			var taskOrder []string
 			for _, ev := range evs {
 				switch ev.Type {
@@ -740,8 +757,8 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			projectedPact = &pact.Pact{Tasks: visibleTasks}
 		}
 		fv := forecast.Compute(&cCopy, projectedPact, nil, nil, nil, 1)
-		docRefs, _ := s.svc.ListCaseDocReferences(r.Context(), cCopy.ID, z, true)
-		pubDocs, _ := s.svc.ListCasePublishedDocs(r.Context(), cCopy.ID, z)
+		docRefs, _ := s.svc.CaseDocReferencesFromLoaded(r.Context(), &cCopy, evs, z, true)
+		pubDocs, _ := s.svc.CasePublishedDocsFromLoaded(&cCopy, evs, z)
 		caseLinks := s.svc.ResolveCaseExternalLinks(&cCopy, zoneIssues, origins, z)
 		for _, pd := range pubDocs {
 			if pd.URL != "" {
@@ -771,7 +788,19 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		}
 		var steeringNotes []app.CaseSteeringEntry
 		if z == zone.Secure {
-			steeringNotes, _ = s.svc.ListCaseSteering(r.Context(), cCopy.ID, z)
+			steeringNotes = s.svc.CaseSteeringForLoaded(&cCopy, z)
+		}
+		caseActiveRuns := activeRunsByCase[cCopy.ID]
+		recentOutputs := s.svc.CaseAgentOutputsForLoaded(&cCopy, z, caseActiveRuns)
+		if z == zone.Open && len(recentOutputs) > 0 && rawPact != nil {
+			openTasks := openVisibleTaskIDs(rawPact)
+			var filteredOuts []app.CaseAgentOutputEntry
+			for _, ro := range recentOutputs {
+				if ro.Zone == zone.Open && (ro.TaskID == "" || openTasks[ro.TaskID]) {
+					filteredOuts = append(filteredOuts, ro)
+				}
+			}
+			recentOutputs = filteredOuts
 		}
 		cases = append(cases, caseView{
 			Case:             &cCopy,
@@ -786,7 +815,8 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			DocRefs:          docRefs,
 			PublishedDocs:    pubDocs,
 			SteeringNotes:    steeringNotes,
-			ActiveRuns:       activeRunsByCase[cCopy.ID],
+			ActiveRuns:       caseActiveRuns,
+			RecentOutputs:    recentOutputs,
 			CanExportRetro:   canRetro,
 			CanPublishWiki:   canWiki,
 		})
@@ -800,7 +830,8 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			ByGate:  byTaskGate,
 		})
 	}
-	matrix := s.buildSquadMatrixFromLoaded(r.Context(), z, loadedForMatrix)
+	fleetForMatrix, _ := s.svc.ListDelegateStatusesWithOpenCases(r.Context(), z, openCaseIDs)
+	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleetForMatrix)
 	vaultNames := make([]map[string]any, 0, len(zoneVaults))
 	for _, vc := range zoneVaults {
 		vaultNames = append(vaultNames, map[string]any{"name": vc.Name, "zone": vc.Zone})
@@ -851,14 +882,9 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	slices.Sort(issIDs)
 	issList := make([]caseIssueView, 0, len(issIDs))
 	for _, iid := range issIDs {
-		iss := zoneIssues[iid]
-		if z == zone.Open {
-			if iss.ActiveCaseID != "" && !visibleCaseIDs[iss.ActiveCaseID] {
-				iss.ActiveCaseID = ""
-			}
-			if iss.TargetReleaseID != "" && !openRelIDs[iss.TargetReleaseID] {
-				iss.TargetReleaseID = ""
-			}
+		iss, ok := delivery.ProjectIssueForZone(zoneIssues[iid], z, visibleCaseIDs, openRelIDs, nil)
+		if !ok {
+			continue
 		}
 		issList = append(issList, caseIssueView{
 			Issue:         iss,
@@ -926,6 +952,24 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 		Tainted             bool   `json:"tainted"`
 		DeclassifiedFromURI string `json:"declassified_from_uri,omitempty"`
 	}
+	var openHiddenCaseIDs []string
+	openHiddenCaseSet := make(map[string]bool)
+	if readerZone == zone.Open {
+		if cids, cErr := s.store.ListCases(r.Context()); cErr == nil {
+			for _, cid := range cids {
+				if cObj, lErr := s.svc.LoadCase(r.Context(), cid); lErr != nil || cObj.Zone != zone.Open {
+					openHiddenCaseIDs = append(openHiddenCaseIDs, cid)
+					openHiddenCaseSet[cid] = true
+				}
+			}
+			slices.SortFunc(openHiddenCaseIDs, func(a, b string) int {
+				if len(a) != len(b) {
+					return len(b) - len(a)
+				}
+				return strings.Compare(a, b)
+			})
+		}
+	}
 	previewReader, hasFastPreview := s.svc.Artifacts().(interface {
 		ReadRecordPreview(rec port.ArtifactRecord, maxBytes int) (string, error)
 	})
@@ -943,6 +987,16 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 					rec.Content = string(bodyBytes[:maxPreviewBytes]) + "\n… (생략)"
 				} else {
 					rec.Content = string(bodyBytes)
+				}
+			}
+		}
+		if readerZone == zone.Open {
+			if rec.SourceCaseID != "" && openHiddenCaseSet[rec.SourceCaseID] {
+				rec.SourceCaseID = ""
+			}
+			if strings.HasPrefix(rec.ArtifactURI, "releases/") && rec.Content != "" && len(openHiddenCaseIDs) > 0 {
+				for _, hiddenCID := range openHiddenCaseIDs {
+					rec.Content = strings.ReplaceAll(rec.Content, hiddenCID, "—")
 				}
 			}
 		}
@@ -1273,14 +1327,9 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	slices.Sort(issIDs)
 	issViews := make([]issueView, 0, len(issIDs))
 	for _, id := range issIDs {
-		iss := issues[id]
-		if z == zone.Open {
-			if iss.ActiveCaseID != "" && !visibleCases[iss.ActiveCaseID] {
-				iss.ActiveCaseID = ""
-			}
-			if iss.TargetReleaseID != "" && !visibleRels[iss.TargetReleaseID] {
-				iss.TargetReleaseID = ""
-			}
+		iss, ok := delivery.ProjectIssueForZone(issues[id], z, visibleCases, visibleRels, nil)
+		if !ok {
+			continue
 		}
 		issViews = append(issViews, issueView{
 			Issue:         iss,
@@ -1946,6 +1995,8 @@ func (s *Server) handleSteerCase(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusForbidden
 		case errors.Is(err, app.ErrCaseFinalized):
 			status = http.StatusConflict
+		case errors.Is(err, app.ErrInterruptUnconfirmed):
+			status = http.StatusGatewayTimeout
 		case strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "not provisioned"):
 			status = http.StatusNotFound
 		}
@@ -2570,18 +2621,61 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fleet, err := s.svc.ListDelegateStatuses(r.Context(), z)
+	caseIDs, _ := s.store.ListCases(r.Context())
+	openCaseIDs := make(map[string]bool)
+	loadedCases := make([]*caseflow.Case, 0, len(caseIDs))
+	loadedForMatrix := make([]loadedCaseForMatrix, 0, len(caseIDs))
+	for _, cid := range caseIDs {
+		c, evs, lErr := s.svc.LoadCaseWithEvents(r.Context(), cid)
+		if lErr != nil || c == nil {
+			continue
+		}
+		if c.Zone == zone.Open {
+			openCaseIDs[c.ID] = true
+		}
+		if z == zone.Open && c.Zone != zone.Open {
+			continue
+		}
+		loadedCases = append(loadedCases, c)
+		var rawPact *pact.Pact
+		byTaskGate := make(map[string]matrixGateStatus)
+		for _, ev := range evs {
+			switch ev.Type {
+			case ledger.PactDrafted, ledger.PactRevised:
+				var pw struct {
+					Pact *pact.Pact `json:"pact"`
+				}
+				if json.Unmarshal(ev.Data, &pw) == nil && pw.Pact != nil && len(pw.Pact.Tasks) > 0 {
+					rawPact = pw.Pact
+				}
+			case ledger.GateEvaluated:
+				var gp struct {
+					Scope            string `json:"scope"`
+					TaskID           string `json:"task_id"`
+					Passed           bool   `json:"passed"`
+					VerifierDelegate string `json:"verifier_delegate"`
+				}
+				if json.Unmarshal(ev.Data, &gp) == nil && gp.Scope == "task" && gp.TaskID != "" {
+					byTaskGate[gp.TaskID] = matrixGateStatus{Passed: gp.Passed, Verifier: gp.VerifierDelegate}
+				}
+			}
+		}
+		loadedForMatrix = append(loadedForMatrix, loadedCaseForMatrix{Case: c, RawPact: rawPact, ByGate: byTaskGate})
+	}
+	fleet, err := s.svc.ListDelegateStatusesWithOpenCases(r.Context(), z, openCaseIDs)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	matrix := s.buildSquadMatrix(r.Context(), z)
+	activeRuns := s.svc.ListActiveRunsWithOpenCases(z, openCaseIDs)
+	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleet)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"zone":         z,
-		"agents":       fleet,
-		"active_runs":  s.svc.ListActiveRuns(z),
-		"squad_matrix": matrix,
-		"scheduler":    s.svc.SchedulerStatus(z),
+		"zone":           z,
+		"agents":         fleet,
+		"active_runs":    activeRuns,
+		"recent_outputs": s.svc.LatestDelegateOutputsForCases(loadedCases, z, activeRuns),
+		"squad_matrix":   matrix,
+		"scheduler":      s.svc.SchedulerStatus(z),
 	})
 }
 
@@ -3187,45 +3281,55 @@ func projectPactForZone(p *pact.Pact, z zone.Zone) *pact.Pact {
 // buildSquadMatrix constructs a zone-isolated Squad(Case rail) x Team(Seat/Delegate) 2D assignment grid.
 func (s *Server) buildSquadMatrix(ctx context.Context, z zone.Zone) squadMatrixView {
 	var loaded []loadedCaseForMatrix
+	openCaseIDs := make(map[string]bool)
 	caseIDs, _ := s.store.ListCases(ctx)
 	for _, cid := range caseIDs {
-		c, err := s.svc.LoadCase(ctx, cid)
-		if err != nil || (z == zone.Open && c.Zone != zone.Open) {
+		c, evs, err := s.svc.LoadCaseWithEvents(ctx, cid)
+		if err != nil || c == nil {
+			continue
+		}
+		if c.Zone == zone.Open {
+			openCaseIDs[c.ID] = true
+		}
+		if z == zone.Open && c.Zone != zone.Open {
 			continue
 		}
 		var rawPact *pact.Pact
 		byTaskGate := make(map[string]matrixGateStatus)
-		if evs, rErr := s.store.ReadCase(ctx, cid, 0); rErr == nil {
-			for _, ev := range evs {
-				switch ev.Type {
-				case ledger.PactDrafted, ledger.PactRevised:
-					var pw struct {
-						Pact *pact.Pact `json:"pact"`
-					}
-					if json.Unmarshal(ev.Data, &pw) == nil && pw.Pact != nil && len(pw.Pact.Tasks) > 0 {
-						rawPact = pw.Pact
-					}
-				case ledger.GateEvaluated:
-					var gp struct {
-						Scope            string `json:"scope"`
-						TaskID           string `json:"task_id"`
-						Passed           bool   `json:"passed"`
-						VerifierDelegate string `json:"verifier_delegate"`
-					}
-					if json.Unmarshal(ev.Data, &gp) == nil && gp.Scope == "task" && gp.TaskID != "" {
-						byTaskGate[gp.TaskID] = matrixGateStatus{Passed: gp.Passed, Verifier: gp.VerifierDelegate}
-					}
+		for _, ev := range evs {
+			switch ev.Type {
+			case ledger.PactDrafted, ledger.PactRevised:
+				var pw struct {
+					Pact *pact.Pact `json:"pact"`
+				}
+				if json.Unmarshal(ev.Data, &pw) == nil && pw.Pact != nil && len(pw.Pact.Tasks) > 0 {
+					rawPact = pw.Pact
+				}
+			case ledger.GateEvaluated:
+				var gp struct {
+					Scope            string `json:"scope"`
+					TaskID           string `json:"task_id"`
+					Passed           bool   `json:"passed"`
+					VerifierDelegate string `json:"verifier_delegate"`
+				}
+				if json.Unmarshal(ev.Data, &gp) == nil && gp.Scope == "task" && gp.TaskID != "" {
+					byTaskGate[gp.TaskID] = matrixGateStatus{Passed: gp.Passed, Verifier: gp.VerifierDelegate}
 				}
 			}
 		}
 		loaded = append(loaded, loadedCaseForMatrix{Case: c, RawPact: rawPact, ByGate: byTaskGate})
 	}
-	return s.buildSquadMatrixFromLoaded(ctx, z, loaded)
+	fleet, _ := s.svc.ListDelegateStatusesWithOpenCases(ctx, z, openCaseIDs)
+	return s.buildSquadMatrixFromLoadedWithFleet(ctx, z, loaded, fleet)
 }
 
 func (s *Server) buildSquadMatrixFromLoaded(ctx context.Context, z zone.Zone, loaded []loadedCaseForMatrix) squadMatrixView {
-	seatsMap, _ := s.svc.ListSeats(ctx, z)
 	fleet, _ := s.svc.ListDelegateStatuses(ctx, z)
+	return s.buildSquadMatrixFromLoadedWithFleet(ctx, z, loaded, fleet)
+}
+
+func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone.Zone, loaded []loadedCaseForMatrix, fleet []telemetry.DelegateStatus) squadMatrixView {
+	seatsMap, _ := s.svc.ListSeats(ctx, z)
 	agentStateByDel := make(map[string]string, len(fleet))
 	activeCaseByDel := make(map[string]string, len(fleet))
 	for _, ag := range fleet {

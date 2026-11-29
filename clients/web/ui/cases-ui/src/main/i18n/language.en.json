@@ -154,5 +154,17 @@
   "cases.s153": "Halted",
   "cases.s154": "Course nudge",
   "cases.s155": "Pinned to dossier",
-  "cases.s156": "Active run: "
+  "cases.s156": "Active run: ",
+  "cases.s157": "Agent request & recent output (for steering review)",
+  "cases.s158": "Agent raw output, unverified",
+  "cases.s159": "Streaming live",
+  "cases.s160": "Completed",
+  "cases.s161": "Halted by manager",
+  "cases.s162": "Failed",
+  "cases.s163": "Expand full recent output",
+  "cases.s164": "No agent request or output recorded yet. Assigned requests and live/recent outputs appear here once investigation or execution starts.",
+  "cases.s165": "Latest output",
+  "cases.s166": "Agent request & turn output history",
+  "cases.s167": "Assigned request",
+  "cases.s168": "Expand full request prompt"
 }

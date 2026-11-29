@@ -569,7 +569,10 @@
     try {
       const data=await request("/api/menus?zone="+reqZone);
       if (current!==epoch || zone!==reqZone) return;
-      applyMenu(data); await render({silent: opts.silent !== false});
+      applyMenu(data);
+      if (!(opts.livePulse && lastMenuId === "settings")) {
+        await render({silent: opts.silent !== false});
+      }
       if (opts.livePulse && $("stream").classList.contains("live")) {
         $("stream").textContent = t("shell.stream.updated","실시간 연결 - 방금 갱신");
         clearTimeout(syncPulseTimer);
@@ -721,511 +724,240 @@
     $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.rollback","배포된 릴리즈를 롤백합니다: ")+label;
     openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
   }
-  async function publishCaseReport(caseId, provider, target) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    const prov = String(provider || "obsidian").toLowerCase();
-    const payload = prov === "confluence" ? {provider:"confluence", connector:String(target||"")} : {provider:"obsidian", vault:String(target||"")};
+  async function postManagerAction(path, body, opts = {}) {
+    if (submitting || !manager || zone !== "secure") return;
+    const current = epoch;
+    submitting = true;
+    if (opts.pendingNotice) showNotice(opts.pendingNotice, false, false);
     try {
-      const res=await request("/api/cases/"+encodeURIComponent(caseId)+"/retro",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          const dest = res?.retro?.url || res?.retro?.rel_path || caseId;
-          showNotice(prov === "confluence"
-            ? t("shell.done.case_wiki","컨플루언스 완료 보고서를 발행했습니다 ({dest}).",{dest})
-            : t("shell.done.retro","옵시디언 회고 노트를 내보냈습니다 ({path}).",{path:dest}), false, true);
+      const rawBody = typeof body === "string" ? body : JSON.stringify(body ?? {});
+      const res = await request(path, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: rawBody
+      });
+      if (current === epoch) {
+        if (typeof opts.onResult === "function") opts.onResult(res);
+        await refresh(opts.loudRefresh ? {} : {silent: true});
+        if (current === epoch) {
+          if (typeof opts.afterRefresh === "function") opts.afterRefresh(res);
+          const msg = typeof opts.doneNotice === "function" ? opts.doneNotice(res) : opts.doneNotice;
+          if (msg) showNotice(msg, false, true);
         }
       }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
+    } catch (err) {
+      if (current === epoch) {
+        if (opts.refreshOnError) {
+          await refresh({silent: true});
+          if (current === epoch) fail(err);
+        } else if (opts.interruptible && err.status === 409 && /interrupt/i.test(String(err.message || ""))) {
+          await refresh({silent: true});
+        } else {
+          fail(err);
+        }
       }
     } finally {
-      submitting=false;
+      submitting = false;
     }
+  }
+  function publishCaseReport(caseId, provider, target) {
+    const prov = String(provider || "obsidian").toLowerCase();
+    const payload = prov === "confluence"
+      ? {provider: "confluence", connector: String(target || "")}
+      : {provider: "obsidian", vault: String(target || "")};
+    return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/retro", payload, {
+      doneNotice: res => {
+        const dest = res?.retro?.url || res?.retro?.rel_path || caseId;
+        return prov === "confluence"
+          ? t("shell.done.case_wiki", "컨플루언스 완료 보고서를 발행했습니다 ({dest}).", {dest})
+          : t("shell.done.retro", "옵시디언 회고 노트를 내보냈습니다 ({path}).", {path: dest});
+      }
+    });
   }
   function exportRetro(caseId) {
     return publishCaseReport(caseId, "obsidian", "");
   }
-  async function publishReleaseDoc(releaseId, provider, target) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    const prov = String(provider || "obsidian").toLowerCase();
-    const payload = prov === "confluence" ? {provider:"confluence", connector:String(target||"")} : {provider:"obsidian", vault:String(target||"")};
-    try {
-      const res=await request("/api/releases/"+encodeURIComponent(releaseId)+"/docs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          const dest = res?.published_doc?.url || res?.published_doc?.rel_path || releaseId;
-          showNotice(t("shell.done.release_doc","릴리즈 노트를 발행했습니다 ({dest}).",{dest}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
-  }
-  async function createCase(caseId, goal, caseZone, extRef, maxMinutes, maxCostUsd) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    try {
-      const created = await request("/api/cases",{
-        method:"POST",
-        headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({
-          case_id:String(caseId||"").trim(),
-          goal:String(goal||"").trim(),
-          zone:String(caseZone||"secure").trim(),
-          external_ref:String(extRef||"").trim(),
-          max_minutes:Number(maxMinutes)||45,
-          max_cost_usd:Number(maxCostUsd)||2.0
-        })
-      });
-      if (current===epoch) {
-        const cid = created?.case_id || String(caseId||"").trim();
-        await refresh({silent:true});
-        if (current===epoch) {
-          go("/cases/" + encodeURIComponent(cid));
-          showNotice(t("shell.done.case_created","새 케이스를 개설했습니다 ({id}).",{id:cid}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
-  }
-  async function attachCaseDoc(caseId, provider, decisionId, source, docPathOrPage) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
+  function publishReleaseDoc(releaseId, provider, target) {
     const prov = String(provider || "obsidian").toLowerCase();
     const payload = prov === "confluence"
-      ? {provider:"confluence", decision_id:String(decisionId||"").trim(), connector:String(source||"").trim(), page:String(docPathOrPage||"").trim()}
-      : {provider:"obsidian", decision_id:String(decisionId||"").trim(), vault:String(source||"").trim(), file:String(docPathOrPage||"").trim()};
-    try {
-      const res = await request("/api/cases/"+encodeURIComponent(caseId)+"/docs",{
-        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)
-      });
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.doc_attached","참고 문서 스냅샷을 연결했습니다 ({title}).",{title:res?.doc_ref?.title || docPathOrPage}), false, true);
-        }
+      ? {provider: "confluence", connector: String(target || "")}
+      : {provider: "obsidian", vault: String(target || "")};
+    return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/docs", payload, {
+      doneNotice: res => {
+        const dest = res?.published_doc?.url || res?.published_doc?.rel_path || releaseId;
+        return t("shell.done.release_doc", "릴리즈 노트를 발행했습니다 ({dest}).", {dest});
       }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+    });
   }
-  async function investigateCase(caseId, seatId, question, evidenceRef, onResult) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    showNotice(t("shell.ops.investigating","격리 셀에서 원인 조사를 실행하는 중…"), false, false);
-    try {
-      const res = await request("/api/cases/"+encodeURIComponent(caseId)+"/investigate",{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({
-          seat_id:String(seatId||"").trim(),
-          question:String(question||"").trim(),
-          evidence_ref:String(evidenceRef||"").trim()
-        })
-      });
-      if (current===epoch) {
-        if (typeof onResult === "function") onResult(JSON.stringify(res || {}));
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.investigate","원인 조사를 완료했습니다 ({state}).",{state:res?.resulting_hill_state || "investigating"}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function createCase(caseId, goal, caseZone, extRef, maxMinutes, maxCostUsd) {
+    const cleanId = String(caseId || "").trim();
+    return postManagerAction("/api/cases", {
+      case_id: cleanId,
+      goal: String(goal || "").trim(),
+      zone: String(caseZone || "secure").trim(),
+      external_ref: String(extRef || "").trim(),
+      max_minutes: Number(maxMinutes) || 45,
+      max_cost_usd: Number(maxCostUsd) || 2.0
+    }, {
+      afterRefresh: res => go("/cases/" + encodeURIComponent(res?.case_id || cleanId)),
+      doneNotice: res => t("shell.done.case_created", "새 케이스를 개설했습니다 ({id}).", {id: res?.case_id || cleanId})
+    });
   }
-  async function submitCasePact(caseId, pactJson, decisionId) {
-    if (submitting || !manager || zone!=="secure") return;
+  function attachCaseDoc(caseId, provider, decisionId, source, docPathOrPage) {
+    const prov = String(provider || "obsidian").toLowerCase();
+    const payload = prov === "confluence"
+      ? {provider: "confluence", decision_id: String(decisionId || "").trim(), connector: String(source || "").trim(), page: String(docPathOrPage || "").trim()}
+      : {provider: "obsidian", decision_id: String(decisionId || "").trim(), vault: String(source || "").trim(), file: String(docPathOrPage || "").trim()};
+    return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/docs", payload, {
+      doneNotice: res => t("shell.done.doc_attached", "참고 문서 스냅샷을 연결했습니다 ({title}).", {title: res?.doc_ref?.title || docPathOrPage})
+    });
+  }
+  function investigateCase(caseId, seatId, question, evidenceRef, onResult) {
+    return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/investigate", {
+      seat_id: String(seatId || "").trim(),
+      question: String(question || "").trim(),
+      evidence_ref: String(evidenceRef || "").trim()
+    }, {
+      interruptible: true,
+      pendingNotice: t("shell.ops.investigating", "격리 셀에서 원인 조사를 실행하는 중…"),
+      onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
+      doneNotice: res => t("shell.done.investigate", "원인 조사를 완료했습니다 ({state}).", {state: res?.resulting_hill_state || "investigating"})
+    });
+  }
+  function submitCasePact(caseId, pactJson, decisionId) {
+    if (submitting || !manager || zone !== "secure") return;
     let parsed;
     try {
       parsed = JSON.parse(String(pactJson || "{}"));
     } catch {
-      showNotice(t("shell.error.pact_json","헌장(Pact) JSON 형식이 올바르지 않습니다."), true, true);
+      showNotice(t("shell.error.pact_json", "헌장(Pact) JSON 형식이 올바르지 않습니다."), true, true);
       return;
     }
-    const current=epoch;
-    submitting=true;
-    try {
-      const res = await request("/api/cases/"+encodeURIComponent(caseId)+"/pact/submit",{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({pact:parsed, decision_id:String(decisionId||"").trim()})
-      });
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.pact_submitted","실행 헌장을 검증하고 결정 수신함에 상정했습니다 ({id}).",{id:res?.decision_id || ""}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+    return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/pact/submit", {
+      pact: parsed,
+      decision_id: String(decisionId || "").trim()
+    }, {
+      doneNotice: res => t("shell.done.pact_submitted", "실행 헌장을 검증하고 결정 수신함에 상정했습니다 ({id}).", {id: res?.decision_id || ""})
+    });
   }
-  async function ratifyCasePact(caseId, decisionId) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    try {
-      const res = await request("/api/cases/"+encodeURIComponent(caseId)+"/pact/ratify",{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({decision_id:String(decisionId||"").trim()})
-      });
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.pact_ratified","실행 헌장을 비준 확정했습니다 ({id}).",{id:res?.case_id || caseId}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function ratifyCasePact(caseId, decisionId) {
+    return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/pact/ratify", {
+      decision_id: String(decisionId || "").trim()
+    }, {
+      doneNotice: res => t("shell.done.pact_ratified", "실행 헌장을 비준 확정했습니다 ({id}).", {id: res?.case_id || caseId})
+    });
   }
-  async function runCase(caseId, targetBranch, onResult) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    showNotice(t("shell.ops.running_case","격리 셀 실행 및 교차 검증 관문을 수행하는 중…"), false, false);
-    try {
-      const res = await request("/api/cases/"+encodeURIComponent(caseId)+"/run",{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({target_branch:String(targetBranch||"main").trim()})
-      });
-      if (current===epoch) {
-        if (typeof onResult === "function") onResult(JSON.stringify(res || {}));
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.case_ran","케이스 격리 실행 및 검증을 완료했습니다 ({id}).",{id:caseId}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function runCase(caseId, targetBranch, onResult) {
+    return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/run", {
+      target_branch: String(targetBranch || "main").trim()
+    }, {
+      interruptible: true,
+      pendingNotice: t("shell.ops.running_case", "격리 셀 실행 및 교차 검증 관문을 수행하는 중…"),
+      onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
+      doneNotice: t("shell.done.case_ran", "케이스 격리 실행 및 검증을 완료했습니다 ({id}).", {id: caseId})
+    });
   }
-  async function requestDeclassify(caseId, decisionId, sourceUri, summary) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    try {
-      const res = await request("/api/declassify",{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({
-          case_id:String(caseId||"").trim(),
-          decision_id:String(decisionId||"").trim(),
-          source_uri:String(sourceUri||"").trim(),
-          summary:String(summary||"").trim()
-        })
-      });
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.declass_requested","반출 스캐너 통과 후 결정 수신함에 상정했습니다 ({id}).",{id:res?.decision_id || sourceUri}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function requestDeclassify(caseId, decisionId, sourceUri, summary) {
+    return postManagerAction("/api/declassify", {
+      case_id: String(caseId || "").trim(),
+      decision_id: String(decisionId || "").trim(),
+      source_uri: String(sourceUri || "").trim(),
+      summary: String(summary || "").trim()
+    }, {
+      refreshOnError: true,
+      doneNotice: res => t("shell.done.declass_requested", "반출 스캐너 통과 후 결정 수신함에 상정했습니다 ({id}).", {id: res?.decision_id || sourceUri})
+    });
   }
-  async function planRelease(releaseJson) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    try {
-      const res = await request("/api/releases",{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:String(releaseJson || "{}")
-      });
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.release_planned","새 릴리즈 계획을 등록했습니다 ({id}).",{id:res?.release?.release_id || ""}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function planRelease(releaseJson) {
+    return postManagerAction("/api/releases", String(releaseJson || "{}"), {
+      doneNotice: res => t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
+    });
   }
-  async function updateReleaseMilestone(releaseId, milestoneId, status, artifactUri, waiveDecisionId) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    try {
-      await request("/api/releases/"+encodeURIComponent(releaseId)+"/milestones/"+encodeURIComponent(milestoneId),{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({
-          status:String(status||"").trim(),
-          artifact_uri:String(artifactUri||"").trim(),
-          waive_decision_id:String(waiveDecisionId||"").trim()
-        })
-      });
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.milestone_updated","마일스톤 상태를 갱신했습니다 ({ms}: {st}).",{ms:milestoneId, st:status}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function updateReleaseMilestone(releaseId, milestoneId, status, artifactUri, waiveDecisionId) {
+    return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), {
+      status: String(status || "").trim(),
+      artifact_uri: String(artifactUri || "").trim(),
+      waive_decision_id: String(waiveDecisionId || "").trim()
+    }, {
+      doneNotice: t("shell.done.milestone_updated", "마일스톤 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
+    });
   }
-  async function requestReleaseDeploy(releaseId, caseId, candidateSha) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    try {
-      const res = await request("/api/releases/"+encodeURIComponent(releaseId)+"/request-deploy",{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({
-          case_id:String(caseId||"").trim(),
-          candidate_sha:String(candidateSha||"").trim()
-        })
-      });
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.deploy_requested","운영 배포 승인 카드를 결정 수신함에 상정했습니다 ({id}).",{id:res?.decision_id || releaseId}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function requestReleaseDeploy(releaseId, caseId, candidateSha) {
+    return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/request-deploy", {
+      case_id: String(caseId || "").trim(),
+      candidate_sha: String(candidateSha || "").trim()
+    }, {
+      doneNotice: res => t("shell.done.deploy_requested", "운영 배포 승인 카드를 결정 수신함에 상정했습니다 ({id}).", {id: res?.decision_id || releaseId})
+    });
   }
-  async function requestMilestoneWaive(releaseId, milestoneId, caseId, reason) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    try {
-      const res = await request("/api/releases/"+encodeURIComponent(releaseId)+"/request-waive",{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({
-          milestone_id:String(milestoneId||"").trim(),
-          case_id:String(caseId||"").trim(),
-          reason:String(reason||"").trim()
-        })
-      });
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.waive_requested","마일스톤 면제 승인 카드를 결정 수신함에 상정했습니다 ({id}).",{id:res?.decision_id || milestoneId}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function requestMilestoneWaive(releaseId, milestoneId, caseId, reason) {
+    return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/request-waive", {
+      milestone_id: String(milestoneId || "").trim(),
+      case_id: String(caseId || "").trim(),
+      reason: String(reason || "").trim()
+    }, {
+      doneNotice: res => t("shell.done.waive_requested", "마일스톤 면제 승인 카드를 결정 수신함에 상정했습니다 ({id}).", {id: res?.decision_id || milestoneId})
+    });
   }
-  async function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    const ns = String(namespacesCsv||"").split(",").map(s=>s.trim()).filter(Boolean);
-    try {
-      const res = await request("/api/seats",{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({
-          seat_id:String(seatId||"").trim(),
-          archetype_id:String(archetypeId||"").trim(),
-          zone:String(seatZone||"").trim(),
-          delegate:String(delegate||"").trim(),
-          endpoint_profile:String(endpointProfile||"").trim(),
-          model:String(model||"").trim(),
-          allowed_namespaces:ns
-        })
-      });
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.seat_provisioned","전담 에이전트 좌석을 배치했습니다 ({id}).",{id:res?.seat_id || seatId}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv) {
+    const ns = String(namespacesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
+    return postManagerAction("/api/seats", {
+      seat_id: String(seatId || "").trim(),
+      archetype_id: String(archetypeId || "").trim(),
+      zone: String(seatZone || "").trim(),
+      delegate: String(delegate || "").trim(),
+      endpoint_profile: String(endpointProfile || "").trim(),
+      model: String(model || "").trim(),
+      allowed_namespaces: ns
+    }, {
+      doneNotice: res => t("shell.done.seat_provisioned", "전담 에이전트 좌석을 배치했습니다 ({id}).", {id: res?.seat_id || seatId})
+    });
   }
-  async function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    try {
-      await request("/api/seats/"+encodeURIComponent(seatId)+"/switch",{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({
-          zone:String(seatZone||"").trim(),
-          new_delegate:String(newDelegate||"").trim(),
-          new_endpoint:String(newEndpoint||"").trim(),
-          new_model:String(newModel||"").trim(),
-          reason:String(reason||"").trim()
-        })
-      });
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.seat_switched","좌석 라우팅을 전환했습니다 ({id}).",{id:seatId}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason) {
+    return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", {
+      zone: String(seatZone || "").trim(),
+      new_delegate: String(newDelegate || "").trim(),
+      new_endpoint: String(newEndpoint || "").trim(),
+      new_model: String(newModel || "").trim(),
+      reason: String(reason || "").trim()
+    }, {
+      doneNotice: t("shell.done.seat_switched", "좌석 라우팅을 전환했습니다 ({id}).", {id: seatId})
+    });
   }
-  async function dreamSeat(seatId, seatZone) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    try {
-      await request("/api/seats/"+encodeURIComponent(seatId)+"/dream",{
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({zone:String(seatZone||"").trim()})
-      });
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.seat_dream","직무 보관함 수면 공고화를 완료했습니다 ({id}).",{id:seatId}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function dreamSeat(seatId, seatZone) {
+    return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/dream", {
+      zone: String(seatZone || "").trim()
+    }, {
+      doneNotice: t("shell.done.seat_dream", "직무 보관함 수면 공고화를 완료했습니다 ({id}).", {id: seatId})
+    });
   }
-  async function runSchedulerJob(job) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    try {
-      const res = await request("/api/scheduler/run",{
-        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({job:String(job||"").trim()})
-      });
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(res?.job_status?.last_summary || t("shell.done.scheduler","스케줄러 작업을 실행했습니다 ({job}).",{job}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function runSchedulerJob(job) {
+    return postManagerAction("/api/scheduler/run", {
+      job: String(job || "").trim()
+    }, {
+      doneNotice: res => res?.job_status?.last_summary || t("shell.done.scheduler", "스케줄러 작업을 실행했습니다 ({job}).", {job})
+    });
   }
-  async function saveSettings(settingsJson) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    try {
-      await request("/api/settings",{method:"POST", headers:{"Content-Type":"application/json"}, body:String(settingsJson||"{}")});
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.settings_saved","런타임 설정(nerv.toml)을 저장하고 즉시 반영했습니다."), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function saveSettings(settingsJson) {
+    return postManagerAction("/api/settings", String(settingsJson || "{}"), {
+      doneNotice: t("shell.done.settings_saved", "런타임 설정(nerv.toml)을 저장하고 즉시 반영했습니다.")
+    });
   }
   async function runDoctor(onResult) {
-    if (!manager || zone!=="secure") {
+    if (!manager || zone !== "secure") {
       if (typeof onResult === "function") onResult("{}");
       return;
     }
-    const current=epoch;
+    const current = epoch;
     try {
       const rep = await request("/api/doctor");
-      if (current===epoch && typeof onResult === "function") onResult(JSON.stringify(rep));
-    } catch(err) {
-      if (current===epoch) fail(err);
+      if (current === epoch && typeof onResult === "function") onResult(JSON.stringify(rep));
+    } catch (err) {
+      if (current === epoch) fail(err);
     }
   }
+  // `steering` uses its own independent lock (NOT `submitting`) so Interrupt / Steer buttons
+  // remain responsive while a long-running `investigateCase` or `runCase` holds `submitting`.
   let steering = false;
   let pendingSteerCase = "";
   function openCaseSteer(caseId) {
@@ -1277,104 +1009,48 @@
       steering = false;
     }
   }
-  async function triageIssues(bodyJson) {
-    if (submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    try {
-      const res = await request("/api/issues/triage",{method:"POST",headers:{"Content-Type":"application/json"},body:String(bodyJson||"{}")});
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          const msg = res.mode === "bundle_new_case"
-            ? t("shell.done.issues_bundled","선택한 이슈 {n}건을 묶어 새 케이스({id})를 개설했습니다.",{n:res.count||0, id:res.case_id||""})
-            : t("shell.done.issues_assigned","선택한 이슈 {n}건을 케이스({id})에 배정했습니다.",{n:res.count||0, id:res.case_id||""});
-          showNotice(msg, false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function triageIssues(bodyJson) {
+    return postManagerAction("/api/issues/triage", String(bodyJson || "{}"), {
+      doneNotice: res => res.mode === "bundle_new_case"
+        ? t("shell.done.issues_bundled", "선택한 이슈 {n}건을 묶어 새 케이스({id})를 개설했습니다.", {n: res.count || 0, id: res.case_id || ""})
+        : t("shell.done.issues_assigned", "선택한 이슈 {n}건을 케이스({id})에 배정했습니다.", {n: res.count || 0, id: res.case_id || ""})
+    });
   }
-  async function closeIssue(issueId, bodyJson) {
-    const iid=String(issueId||"").trim();
-    if (!iid || submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    showNotice(t("shell.ops.closing_issue","에이전트 종결 댓글 작성 및 이슈 닫기를 처리하는 중…"), false, false);
-    try {
-      const res = await request("/api/issues/"+encodeURIComponent(iid)+"/close",{method:"POST",headers:{"Content-Type":"application/json"},body:String(bodyJson||"{}")});
-      if (current===epoch) {
-        await refresh({silent:true});
-        if (current===epoch) {
-          const msg = res.pushed_external
-            ? t("shell.done.issue_closed_ext","이슈({id})에 종결 댓글을 남기고 외부 트래커까지 닫았습니다.",{id:iid})
-            : t("shell.done.issue_closed","이슈({id})를 종결 댓글과 함께 닫았습니다.",{id:iid});
-          showNotice(msg, false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function closeIssue(issueId, bodyJson) {
+    const iid = String(issueId || "").trim();
+    if (!iid) return;
+    return postManagerAction("/api/issues/" + encodeURIComponent(iid) + "/close", String(bodyJson || "{}"), {
+      pendingNotice: t("shell.ops.closing_issue", "에이전트 종결 댓글 작성 및 이슈 닫기를 처리하는 중…"),
+      doneNotice: res => res.pushed_external
+        ? t("shell.done.issue_closed_ext", "이슈({id})에 종결 댓글을 남기고 외부 트래커까지 닫았습니다.", {id: iid})
+        : t("shell.done.issue_closed", "이슈({id})를 종결 댓글과 함께 닫았습니다.", {id: iid})
+    });
   }
-  async function askSeat(seatId, sessionId, question, onDone) {
-    const sid=String(seatId||"").trim(), q=String(question||"").trim();
-    if (!sid || !q || submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    showNotice(t("shell.ask.sending","담당 에이전트에 질문을 전달하는 중…"), false, false);
-    try {
-      const inq = await request("/api/seats/"+encodeURIComponent(sid)+"/ask",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({session_id:String(sessionId||"default").trim()||"default", question:q})});
-      if (current===epoch) {
-        if (typeof onDone === "function") onDone(JSON.stringify(inq));
-        await refresh({silent:true});
-        if (current===epoch) {
-          showNotice(t("shell.done.seat_asked","전담 에이전트({id}) 직통 응답을 기록했습니다.",{id:sid}), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function askSeat(seatId, sessionId, question, onDone) {
+    const sid = String(seatId || "").trim(), q = String(question || "").trim();
+    if (!sid || !q) return;
+    return postManagerAction("/api/seats/" + encodeURIComponent(sid) + "/ask", {
+      session_id: String(sessionId || "default").trim() || "default",
+      question: q
+    }, {
+      pendingNotice: t("shell.ask.sending", "담당 에이전트에 질문을 전달하는 중…"),
+      onResult: inq => { if (typeof onDone === "function") onDone(JSON.stringify(inq)); },
+      doneNotice: t("shell.done.seat_asked", "전담 에이전트({id}) 직통 응답을 기록했습니다.", {id: sid})
+    });
   }
-  async function ask(caseId,decisionId,targetSeat,question) {
-    const q=String(question||"").trim();
-    if (!q || submitting || !manager || zone!=="secure") return;
-    const current=epoch;
-    submitting=true;
-    showNotice(t("shell.ask.sending","담당 에이전트에 질문을 전달하는 중…"), false, false);
-    try {
-      await request("/api/decisions/ask",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({case_id:caseId,decision_id:decisionId,target_seat:targetSeat,question:q})});
-      if (current===epoch) {
-        await refresh();
-        if (current===epoch) {
-          showNotice(t("shell.ask.recorded","담당 에이전트 답변을 기록했습니다."), false, true);
-        }
-      }
-    } catch(err) {
-      if (current===epoch) {
-        if (err.status===409 && /interrupt/i.test(String(err.message||""))) await refresh({silent:true});
-        else fail(err);
-      }
-    } finally {
-      submitting=false;
-    }
+  function ask(caseId, decisionId, targetSeat, question) {
+    const q = String(question || "").trim();
+    if (!q) return;
+    return postManagerAction("/api/decisions/ask", {
+      case_id: caseId,
+      decision_id: decisionId,
+      target_seat: targetSeat,
+      question: q
+    }, {
+      loudRefresh: true,
+      pendingNotice: t("shell.ask.sending", "담당 에이전트에 질문을 전달하는 중…"),
+      doneNotice: t("shell.ask.recorded", "담당 에이전트 답변을 기록했습니다.")
+    });
   }
   async function submitDecision() {
     if (!pending || submitting) return;

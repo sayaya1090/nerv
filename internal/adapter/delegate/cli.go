@@ -182,7 +182,7 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 	if err != nil {
 		return port.RunOutput{}, fmt.Errorf("pre-consult tree hash: %w", err)
 	}
-	out, runErr := d.runProcess(ctx, req.RunID, req.Workdir, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, req.Prompt)
+	out, runErr := d.runProcess(ctx, req.RunID, req.Workdir, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, req.Prompt, req.OnOutput)
 	afterHash, hashErr := hashDirectoryIncludingGit(req.Workdir)
 	if hashErr != nil {
 		return out, fmt.Errorf("post-consult tree hash: %w", hashErr)
@@ -223,7 +223,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, req.Endpoint, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload))
+	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, req.Endpoint, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload), req.OnOutput)
 }
 
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.
@@ -237,7 +237,7 @@ func (d *CLIDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.
 	if err != nil {
 		return port.RunOutput{}, fmt.Errorf("pre-verify tree hash: %w", err)
 	}
-	out, runErr := d.runProcess(ctx, req.RunID, req.VerifyCellPath, req.Zone, req.Endpoint, true, false, req.SchemaPath, argv, req.Prompt)
+	out, runErr := d.runProcess(ctx, req.RunID, req.VerifyCellPath, req.Zone, req.Endpoint, true, false, req.SchemaPath, argv, req.Prompt, req.OnOutput)
 	afterHash, hashErr := hashDirectoryIncludingGit(req.VerifyCellPath)
 	if hashErr != nil {
 		return out, fmt.Errorf("post-verify tree hash: %w", hashErr)
@@ -342,6 +342,7 @@ func (d *CLIDelegate) runProcess(
 	schemaFile string,
 	argv []string,
 	stdinText string,
+	onOutput func(string),
 ) (port.RunOutput, error) {
 	if err := AssertSafeArgs(argv); err != nil {
 		return port.RunOutput{}, err
@@ -479,7 +480,8 @@ func (d *CLIDelegate) runProcess(
 		cmd.Stdin = strings.NewReader(stdinText)
 	}
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+	tap := newStreamTapWriter(&stdout, proxy.ProxyToken, onOutput)
+	cmd.Stdout = tap
 	cmd.Stderr = &stderr
 
 	if err := cmd.Start(); err != nil {
@@ -511,6 +513,7 @@ func (d *CLIDelegate) runProcess(
 	}()
 
 	waitErr := cmd.Wait()
+	tap.flush()
 	close(stopWatch)
 	close(ap.done)
 	if runID != "" {
@@ -551,6 +554,130 @@ func firstNonEmptyLine(s string) string {
 		}
 	}
 	return ""
+}
+
+type streamTapWriter struct {
+	buf          *bytes.Buffer
+	redactSecret string
+	onOutput     func(string)
+	lineBuf      string
+}
+
+func newStreamTapWriter(buf *bytes.Buffer, redactSecret string, onOutput func(string)) *streamTapWriter {
+	return &streamTapWriter{
+		buf:          buf,
+		redactSecret: strings.TrimSpace(redactSecret),
+		onOutput:     onOutput,
+	}
+}
+
+func (w *streamTapWriter) Write(p []byte) (int, error) {
+	n, err := w.buf.Write(p)
+	if w.onOutput == nil || len(p) == 0 {
+		return n, err
+	}
+	w.lineBuf += string(p)
+	for {
+		idx := strings.IndexByte(w.lineBuf, '\n')
+		if idx < 0 {
+			break
+		}
+		rawLine := w.lineBuf[:idx]
+		w.lineBuf = w.lineBuf[idx+1:]
+		w.emitLine(rawLine)
+	}
+	if len(w.lineBuf) > 512 && !strings.HasPrefix(strings.TrimSpace(w.lineBuf), "{") {
+		w.emitLine(w.lineBuf)
+		w.lineBuf = ""
+	}
+	return n, err
+}
+
+func (w *streamTapWriter) flush() {
+	if w.onOutput == nil || strings.TrimSpace(w.lineBuf) == "" {
+		w.lineBuf = ""
+		return
+	}
+	w.emitLine(w.lineBuf)
+	w.lineBuf = ""
+}
+
+func (w *streamTapWriter) emitLine(rawLine string) {
+	norm := normalizeAgentStreamLine(rawLine)
+	if norm == "" {
+		return
+	}
+	if w.redactSecret != "" {
+		norm = strings.ReplaceAll(norm, w.redactSecret, "[REDACTED]")
+	}
+	w.onOutput(norm + "\n")
+}
+
+// normalizeAgentStreamLine extracts human-readable agent output from stream-json / opencode JSONL events
+// while preserving plain text output lines as-is.
+func normalizeAgentStreamLine(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if !strings.HasPrefix(trimmed, "{") || !strings.HasSuffix(trimmed, "}") {
+		return strings.TrimRight(raw, "\r\n")
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &obj); err != nil {
+		return strings.TrimRight(raw, "\r\n")
+	}
+	tp, _ := obj["type"].(string)
+	if tp == "step_start" || tp == "step_finish" || tp == "system" || tp == "ping" {
+		return ""
+	}
+	if part, ok := obj["part"].(map[string]any); ok {
+		if txt, _ := part["text"].(string); strings.TrimSpace(txt) != "" {
+			return strings.TrimSpace(txt)
+		}
+		if toolName, _ := part["tool"].(string); strings.TrimSpace(toolName) != "" {
+			return "[tool] " + strings.TrimSpace(toolName)
+		}
+	}
+	if delta, ok := obj["delta"].(map[string]any); ok {
+		if txt, _ := delta["text"].(string); strings.TrimSpace(txt) != "" {
+			return strings.TrimSpace(txt)
+		}
+	}
+	if msg, ok := obj["message"].(map[string]any); ok {
+		if content, ok := msg["content"].([]any); ok {
+			var parts []string
+			for _, c := range content {
+				if cm, ok := c.(map[string]any); ok {
+					if txt, _ := cm["text"].(string); strings.TrimSpace(txt) != "" {
+						parts = append(parts, strings.TrimSpace(txt))
+					} else if name, _ := cm["name"].(string); strings.TrimSpace(name) != "" {
+						parts = append(parts, "[tool] "+strings.TrimSpace(name))
+					}
+				}
+			}
+			if len(parts) > 0 {
+				return strings.Join(parts, "\n")
+			}
+		}
+	}
+	if item, ok := obj["item"].(map[string]any); ok {
+		if txt, _ := item["text"].(string); strings.TrimSpace(txt) != "" {
+			return strings.TrimSpace(txt)
+		}
+		if cmdStr, _ := item["command"].(string); strings.TrimSpace(cmdStr) != "" {
+			return "[cmd] " + strings.TrimSpace(cmdStr)
+		}
+	}
+	for _, k := range []string{"text", "result", "answer", "output", "summary", "message"} {
+		if s, ok := obj[k].(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	if tp != "" {
+		return ""
+	}
+	return trimmed
 }
 
 func hashDirectoryIncludingGit(dir string) (string, error) {

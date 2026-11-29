@@ -644,16 +644,24 @@ func (s *Service) ListCaseDocReferences(ctx context.Context, caseID string, read
 	if !readerZone.Valid() {
 		return nil, zone.ErrInvalidZone
 	}
-	c, err := s.LoadCase(ctx, strings.TrimSpace(caseID))
+	c, evs, err := s.LoadCaseWithEvents(ctx, strings.TrimSpace(caseID))
 	if err != nil {
 		return nil, err
+	}
+	return s.CaseDocReferencesFromLoaded(ctx, c, evs, readerZone, checkLiveDrift)
+}
+
+// CaseDocReferencesFromLoaded reconstructs pinned DocReferences from an already-loaded Case and event slice
+// without re-reading the case ledger.
+func (s *Service) CaseDocReferencesFromLoaded(ctx context.Context, c *caseflow.Case, evs []ledger.Event, readerZone zone.Zone, checkLiveDrift bool) ([]delivery.DocReference, error) {
+	if !readerZone.Valid() {
+		return nil, zone.ErrInvalidZone
+	}
+	if c == nil {
+		return nil, errors.New("case is required")
 	}
 	if readerZone == zone.Open && c.Zone != zone.Open {
 		return nil, zone.ErrZoneReadDenied
-	}
-	evs, err := s.store.ReadCase(ctx, c.ID, 0)
-	if err != nil {
-		return nil, err
 	}
 	var order []string
 	byRef := make(map[string]delivery.DocReference)
@@ -949,16 +957,24 @@ func (s *Service) ListCasePublishedDocs(ctx context.Context, caseID string, read
 	if !readerZone.Valid() {
 		return nil, zone.ErrInvalidZone
 	}
-	c, err := s.LoadCase(ctx, strings.TrimSpace(caseID))
+	c, evs, err := s.LoadCaseWithEvents(ctx, strings.TrimSpace(caseID))
 	if err != nil {
 		return nil, err
+	}
+	return s.CasePublishedDocsFromLoaded(c, evs, readerZone)
+}
+
+// CasePublishedDocsFromLoaded extracts published report receipts from an already-loaded Case and event slice
+// without re-reading the case ledger.
+func (s *Service) CasePublishedDocsFromLoaded(c *caseflow.Case, evs []ledger.Event, readerZone zone.Zone) ([]delivery.PublishedDocReceipt, error) {
+	if !readerZone.Valid() {
+		return nil, zone.ErrInvalidZone
+	}
+	if c == nil {
+		return nil, errors.New("case is required")
 	}
 	if readerZone == zone.Open && c.Zone != zone.Open {
 		return nil, zone.ErrZoneReadDenied
-	}
-	evs, err := s.store.ReadCase(ctx, c.ID, 0)
-	if err != nil {
-		return nil, err
 	}
 	var out []delivery.PublishedDocReceipt
 	for _, ev := range evs {
