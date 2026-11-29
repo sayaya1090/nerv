@@ -473,6 +473,47 @@ type ghWorkflowRun struct {
 	} `json:"repository"`
 }
 
+// FetchLatestWorkflowStatus inspects the most recent GitHub Actions workflow runs on `g.prof.Repo`
+// for standalone repository workflow monitoring (`nerv sync ci` and `/releases` repository workflow cards).
+// Release readiness gates continue to use `FetchCommitCIStatus` bound strictly to an explicit `candidate_sha`.
+func (g *GitHubConnector) FetchLatestWorkflowStatus(ctx context.Context) (string, []delivery.CIWorkflowCheck, error) {
+	if authEnv := strings.TrimSpace(g.prof.AuthEnv); authEnv != "" && strings.TrimSpace(os.Getenv(authEnv)) == "" {
+		return "", nil, fmt.Errorf("missing credential env %s for connector %q", authEnv, g.prof.Name)
+	}
+	runsURL := fmt.Sprintf("%s/repos/%s/actions/runs?per_page=25", g.prof.APIBaseURL, g.prof.Repo)
+	var resp struct {
+		WorkflowRuns []ghWorkflowRun `json:"workflow_runs"`
+	}
+	if _, err := g.doGETPage(ctx, runsURL, &resp); err != nil {
+		return "", nil, err
+	}
+	var latestSHA string
+	for _, r := range resp.WorkflowRuns {
+		if r.Repository.FullName != "" && !strings.EqualFold(strings.TrimSpace(r.Repository.FullName), g.prof.Repo) {
+			continue
+		}
+		if sha := strings.TrimSpace(r.HeadSHA); commitSHARe.MatchString(sha) {
+			latestSHA = sha
+			break
+		}
+	}
+	if latestSHA == "" {
+		wfs := slices.Clone(g.prof.RequiredWorkflows)
+		checks := make([]delivery.CIWorkflowCheck, 0, len(wfs))
+		for _, wf := range wfs {
+			checks = append(checks, delivery.CIWorkflowCheck{
+				Provider: "github",
+				Repo:     g.prof.Repo,
+				Workflow: wf,
+				Status:   delivery.CIStatusMissing,
+			})
+		}
+		return "", checks, nil
+	}
+	checks, err := g.FetchCommitCIStatus(ctx, latestSHA, g.prof.RequiredWorkflows)
+	return latestSHA, checks, err
+}
+
 // FetchCommitCIStatus queries GitHub Actions workflow runs strictly bound to `(g.prof.Repo, workflow, commitSHA)`.
 // INVARIANTS:
 //  1. Never accepts branch-latest runs: every returned run must match `g.prof.Repo` AND exact `head_sha == commitSHA`.

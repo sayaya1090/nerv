@@ -32,13 +32,20 @@ public class Releases implements EntryPoint {
         List<JSONObject> issues = objects(payload, "issues");
         List<JSONObject> feedbacks = objects(payload, "feedbacks");
         List<JSONObject> cases = objects(payload, "cases");
+        List<JSONObject> connectorCI = objects(payload, "connector_ci");
 
         if (Host.canManage()) {
             renderPlanReleasePanel(payload, cases, issues);
         }
 
+        if (!connectorCI.isEmpty()) {
+            renderConnectorWorkflowsPanel(connectorCI);
+        }
+
         if (releases.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()) {
-            empty(detail.isEmpty() ? Labels.t("releases.s001", "등록된 릴리즈가 없습니다.") : Labels.t("releases.s002", "이 구역에서 해당 항목을 찾을 수 없습니다."));
+            if (connectorCI.isEmpty()) {
+                empty(detail.isEmpty() ? Labels.t("releases.s001", "등록된 릴리즈가 없습니다.") : Labels.t("releases.s002", "이 구역에서 해당 항목을 찾을 수 없습니다."));
+            }
             return;
         }
 
@@ -549,6 +556,29 @@ public class Releases implements EntryPoint {
             }
         }
         finishKanban(lanes);
+    }
+
+    private void renderConnectorWorkflowsPanel(List<JSONObject> connectorCI) {
+        HTMLElement section = add(root(), "section", "");
+        section.className = "flow-panel connector-workflows-panel";
+        HTMLElement head = add(section, "div", "");
+        head.className = "panel-head";
+        add(head, "p", "REPOSITORY WORKFLOWS").className = "panel-kicker";
+        add(head, "h2", Labels.t("releases.s080", "연결 저장소 GitHub 워크플로 현황")).className = "panel-title";
+
+        HTMLElement grid = add(section, "div", "");
+        grid.className = "form-grid";
+        for (JSONObject rep : connectorCI) {
+            String overall = str(rep, "overall_status");
+            String tone = "passed".equals(overall) ? "done"
+                    : ("running".equals(overall) ? "active"
+                    : ("failed".equals(overall) ? "error" : "warn"));
+            String sha = str(rep, "candidate_sha");
+            if (sha.length() > 7) sha = sha.substring(0, 7);
+            String sub = str(rep, "repo") + (sha.isEmpty() ? "" : (" @ " + sha));
+            HTMLElement card = cardIn(grid, str(rep, "connector"), sub, overall.isEmpty() ? "missing" : overall, tone);
+            renderCIReport(card, rep);
+        }
     }
 
     private static List<JSONObject> objects(JSONObject parent, String key) {

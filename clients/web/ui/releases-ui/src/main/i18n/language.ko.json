@@ -77,5 +77,6 @@
   "releases.s076": "면제 사유",
   "releases.s077": "면제 결정 상정",
   "releases.s078": "운영 배포 승인 요청",
-  "releases.s079": "배포 승인 카드 상정"
+  "releases.s079": "배포 승인 카드 상정",
+  "releases.s080": "연결 저장소 GitHub 워크플로 현황"
 }

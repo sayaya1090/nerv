@@ -1812,8 +1812,68 @@ func cmdSync(dataDir string, args []string) int {
 		fmt.Printf("pushed governance status for %s via connector %s\n", target, *name)
 		return 0
 
+	case "ci", "workflows":
+		fs := flag.NewFlagSet("sync ci", flag.ContinueOnError)
+		name := fs.String("connector", "", "optional connector name (inspects all CI connectors when omitted)")
+		sha := fs.String("sha", "", "optional commit SHA (inspects latest workflow commit when omitted)")
+		z := fs.String("zone", "secure", "reader zone (secure|open)")
+		if err := fs.Parse(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "usage: nerv sync ci [-connector github-magi] [-sha <commit_sha>] [-zone secure|open]")
+			return 2
+		}
+		rz := zone.Zone(strings.TrimSpace(*z))
+		var reps []delivery.ReleaseCIReport
+		if strings.TrimSpace(*name) != "" {
+			rep, cErr := svc.InspectConnectorCI(ctx, *name, *sha, rz)
+			if cErr != nil {
+				fmt.Fprintf(os.Stderr, "nerv sync ci: %v\n", cErr)
+				return 1
+			}
+			if rep != nil {
+				reps = append(reps, *rep)
+			}
+		} else {
+			conns, cErr := svc.ListConnectors(rz)
+			if cErr != nil {
+				fmt.Fprintf(os.Stderr, "nerv sync ci: %v\n", cErr)
+				return 1
+			}
+			for _, cn := range conns {
+				if rep, iErr := svc.InspectConnectorCI(ctx, cn.Name, *sha, rz); iErr == nil && rep != nil {
+					reps = append(reps, *rep)
+				}
+			}
+		}
+		if len(reps) == 0 {
+			fmt.Println("조회 가능한 GitHub/GitLab CI 커넥터가 없습니다.")
+			return 0
+		}
+		for _, rep := range reps {
+			shortSHA := rep.CandidateSHA
+			if len(shortSHA) > 7 {
+				shortSHA = shortSHA[:7]
+			}
+			if shortSHA == "" {
+				shortSHA = "—"
+			}
+			fmt.Printf("[GITHUB WORKFLOWS | %s (%s) | sha=%s | overall=%s]\n",
+				rep.Connector, rep.Repo, shortSHA, rep.OverallStatus)
+			if rep.Error != "" {
+				fmt.Printf("  ! %s\n", rep.Error)
+			}
+			for _, chk := range rep.Checks {
+				urlPart := ""
+				if chk.RunURL != "" {
+					urlPart = " -> " + chk.RunURL
+				}
+				fmt.Printf("  - %-26s status=%-10s conclusion=%-10s%s\n",
+					chk.Workflow, chk.Status, chk.Conclusion, urlPart)
+			}
+		}
+		return 0
+
 	default:
-		fmt.Fprintln(os.Stderr, "usage: nerv sync [list | pull | push] ...")
+		fmt.Fprintln(os.Stderr, "usage: nerv sync [list | pull | push | ci] ...")
 		return 2
 	}
 }

@@ -77,5 +77,6 @@
   "releases.s076": "Waiver justification",
   "releases.s077": "Queue waiver decision",
   "releases.s078": "Request production deploy approval",
-  "releases.s079": "Queue deploy approval card"
+  "releases.s079": "Queue deploy approval card",
+  "releases.s080": "Connected Repository GitHub Workflows"
 }

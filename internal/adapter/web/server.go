@@ -1339,12 +1339,13 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"zone":       z,
-		"releases":   out,
-		"issues":     issViews,
-		"feedbacks":  fbViews,
-		"cases":      caseList,
-		"connectors": zoneConns,
+		"zone":         z,
+		"releases":     out,
+		"issues":       issViews,
+		"feedbacks":    fbViews,
+		"cases":        caseList,
+		"connectors":   zoneConns,
+		"connector_ci": s.svc.ListConnectorCIReports(r.Context(), z),
 	})
 }
 

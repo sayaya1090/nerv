@@ -167,6 +167,94 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 	return rep, nil
 }
 
+type latestWorkflowStatusProvider interface {
+	FetchLatestWorkflowStatus(ctx context.Context) (string, []delivery.CIWorkflowCheck, error)
+}
+
+// InspectConnectorCI inspects workflow runs directly on a configured CI connector (`github` / `gitlab`),
+// either for an explicit `commitSHA` or for the repository's latest workflow commit when `commitSHA == ""`.
+func (s *Service) InspectConnectorCI(ctx context.Context, connectorName, commitSHA string, readerZone zone.Zone) (*delivery.ReleaseCIReport, error) {
+	if !readerZone.Valid() {
+		return nil, zone.ErrInvalidZone
+	}
+	if s.DeploymentTier() == "airgapped" {
+		return nil, ErrTierForbidsExternalConnect
+	}
+	conn, err := s.resolveConnector(strings.TrimSpace(connectorName))
+	if err != nil {
+		return nil, err
+	}
+	if readerZone == zone.Open && conn.Zone() != zone.Open {
+		return nil, zone.ErrZoneReadDenied
+	}
+	ciProv, ok := conn.(port.CIStatusProvider)
+	if !ok {
+		return nil, fmt.Errorf("connector %q (%s) does not support CI workflow inspection", conn.Name(), conn.Provider())
+	}
+	if pErr := s.enforceConnectorOutboundReadPolicy(conn, conn.Zone()); pErr != nil {
+		return nil, pErr
+	}
+	reqWFs := slices.Clone(ciProv.RequiredWorkflows())
+	cleanSHA := strings.TrimSpace(commitSHA)
+	var checks []delivery.CIWorkflowCheck
+	var fetchErr error
+	if cleanSHA != "" {
+		checks, fetchErr = ciProv.FetchCommitCIStatus(ctx, cleanSHA, reqWFs)
+	} else if latestProv, okLatest := conn.(latestWorkflowStatusProvider); okLatest {
+		cleanSHA, checks, fetchErr = latestProv.FetchLatestWorkflowStatus(ctx)
+	} else {
+		return nil, fmt.Errorf("connector %q requires an explicit -sha commit hash", conn.Name())
+	}
+	rep := &delivery.ReleaseCIReport{
+		Connector:         conn.Name(),
+		Provider:          conn.Provider(),
+		Repo:              conn.Target(),
+		CandidateSHA:      cleanSHA,
+		RequiredWorkflows: reqWFs,
+		Checks:            checks,
+		CheckedAt:         time.Now().UTC().Format(time.RFC3339),
+	}
+	if fetchErr != nil {
+		rep.OverallStatus = delivery.CIStatusMissing
+		rep.Error = fetchErr.Error()
+		return rep, nil
+	}
+	rep.OverallStatus = aggregateCIStatus(checks)
+	return rep, nil
+}
+
+// ListConnectorCIReports collects latest workflow status summaries across all CI connectors visible to `readerZone`
+// using a bounded per-connector timeout so offline environments never block `/api/releases`.
+func (s *Service) ListConnectorCIReports(ctx context.Context, readerZone zone.Zone) []delivery.ReleaseCIReport {
+	if !readerZone.Valid() || s.DeploymentTier() == "airgapped" {
+		return nil
+	}
+	snap := s.connectorsSnapshot()
+	if len(snap) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(snap))
+	for name, c := range snap {
+		if readerZone == zone.Open && c.Zone() != zone.Open {
+			continue
+		}
+		if _, ok := c.(latestWorkflowStatusProvider); ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	out := make([]delivery.ReleaseCIReport, 0, len(names))
+	for _, name := range names {
+		qCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+		rep, err := s.InspectConnectorCI(qCtx, name, "", readerZone)
+		cancel()
+		if err == nil && rep != nil {
+			out = append(out, *rep)
+		}
+	}
+	return out
+}
+
 func (s *Service) selectCIConnectorForRelease(ctx context.Context, rel delivery.Release, readerZone zone.Zone) (port.ExternalConnector, port.CIStatusProvider, bool) {
 	snap := s.connectorsSnapshot()
 	wantName := strings.TrimSpace(rel.Deployment.Connector)
