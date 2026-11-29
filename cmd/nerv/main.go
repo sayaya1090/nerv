@@ -357,12 +357,14 @@ func cmdSeat(dataDir string, args []string) int {
 	id := fs.String("id", "", "domain seat ID (e.g. orders-api)")
 	arch := fs.String("archetype", "", "archetype ID (e.g. backend-dev)")
 	z := fs.String("zone", "", "security zone (defaults to archetype default_zone)")
+	repoID := fs.String("repo", "", "optional repository ID from [repos.<id>] in nerv.toml")
 	del := fs.String("delegate", "codex", "preferred delegate harness")
+	mod := fs.String("model", "", "optional preferred model identifier")
 	epName := fs.String("endpoint", "", "endpoint profile name defined in nerv.toml")
 	cfgFile := fs.String("config", "", "path to nerv.toml (default $NERV_CONFIG or ./nerv.toml)")
 	ns := fs.String("ns", "", "comma-separated allowed artifact namespaces")
 	if err := fs.Parse(args[1:]); err != nil || *id == "" || *arch == "" || *ns == "" {
-		fmt.Fprintln(os.Stderr, "usage: nerv seat add -id orders-api -archetype backend-dev [-endpoint local-ollama] [-delegate codex] -ns \"services/orders/**\"")
+		fmt.Fprintln(os.Stderr, "usage: nerv seat add -id orders-api -archetype backend-dev [-repo orders] [-endpoint local-ollama] [-delegate codex] [-model qwen3-coder:30b] -ns \"services/orders/**\"")
 		return 2
 	}
 	spec, ok := archetype.Lookup(archetype.ID(*arch))
@@ -396,12 +398,21 @@ func cmdSeat(dataDir string, args []string) int {
 		fmt.Fprintf(os.Stderr, "nerv seat add: %v\n", err)
 		return 1
 	}
+	cleanRepo := strings.TrimSpace(*repoID)
+	if cleanRepo != "" && len(cfg.Repos) > 0 {
+		if _, ok := cfg.Repos[cleanRepo]; !ok {
+			fmt.Fprintf(os.Stderr, "nerv seat add: repo %q is not defined in %s\n", cleanRepo, cfgPath)
+			return 1
+		}
+	}
 	seat := archetype.Seat{
 		SeatID:            *id,
 		ArchetypeID:       spec.ID,
 		Zone:              seatZone,
+		RepoID:            cleanRepo,
 		EndpointProfile:   ep.Name,
 		Delegate:          *del,
+		Model:             strings.TrimSpace(*mod),
 		ToolPresets:       spec.DefaultToolPresets,
 		AllowedNamespaces: splitCSV(*ns),
 	}
@@ -415,7 +426,7 @@ func cmdSeat(dataDir string, args []string) int {
 		fmt.Fprintf(os.Stderr, "nerv seat add: %v\n", err)
 		return 1
 	}
-	fmt.Printf("provisioned seat %s (archetype=%s zone=%s delegate=%s)\n", seat.SeatID, seat.ArchetypeID, seat.Zone, seat.Delegate)
+	fmt.Printf("provisioned seat %s (archetype=%s zone=%s repo=%s delegate=%s)\n", seat.SeatID, seat.ArchetypeID, seat.Zone, seat.RepoID, seat.Delegate)
 	return 0
 }
 
@@ -622,11 +633,15 @@ func cmdSeats(dataDir string, args []string) int {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	fmt.Printf("%-20s %-18s %-8s %-10s %s\n", "SEAT", "ARCHETYPE", "ZONE", "DELEGATE", "ALLOWED NAMESPACES")
-	fmt.Println(strings.Repeat("─", 86))
+	fmt.Printf("%-18s %-18s %-8s %-10s %-10s %s\n", "SEAT", "ARCHETYPE", "ZONE", "REPO", "DELEGATE", "ALLOWED NAMESPACES")
+	fmt.Println(strings.Repeat("─", 96))
 	for _, k := range keys {
 		st := seats[k]
-		fmt.Printf("%-20s %-18s %-8s %-10s %s\n", st.SeatID, st.ArchetypeID, st.Zone, st.Delegate, strings.Join(st.AllowedNamespaces, ", "))
+		rp := st.RepoID
+		if rp == "" {
+			rp = "—"
+		}
+		fmt.Printf("%-18s %-18s %-8s %-10s %-10s %s\n", st.SeatID, st.ArchetypeID, st.Zone, rp, st.Delegate, strings.Join(st.AllowedNamespaces, ", "))
 	}
 	return 0
 }
