@@ -37,7 +37,7 @@ func (m *magiConversation) close() {
 		m.conn.Close()
 	}
 }
-func (m *magiConversation) call(ctx context.Context, method, text string) error {
+func (m *magiConversation) rpc(ctx context.Context, payload map[string]string) error {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", m.socket)
 	if err != nil {
 		return err
@@ -45,7 +45,7 @@ func (m *magiConversation) call(ctx context.Context, method, text string) error 
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	if err = json.NewEncoder(conn).Encode(map[string]string{"method": method, "session": m.id, "text": text}); err != nil {
+	if err = json.NewEncoder(conn).Encode(payload); err != nil {
 		return err
 	}
 	var resp magiFrame
@@ -53,9 +53,12 @@ func (m *magiConversation) call(ctx context.Context, method, text string) error 
 		return err
 	}
 	if !resp.OK {
-		return fmt.Errorf("magi %s: %s", method, resp.Err)
+		return fmt.Errorf("magi %s: %s", payload["method"], resp.Err)
 	}
 	return nil
+}
+func (m *magiConversation) call(ctx context.Context, method, text string) error {
+	return m.rpc(ctx, map[string]string{"method": method, "session": m.id, "text": text})
 }
 func openMagiConversation(ctx context.Context, dir, resume string, exit <-chan struct{}) (m magiConversation, err error) {
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -157,6 +160,8 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, emit func(st
 			Data      struct {
 				Recovered bool
 				Message   string
+				CallID    string `json:"callId"`
+				Name      string `json:"name"`
 			}
 		}
 		if err = json.Unmarshal(f.Event, &ev); err != nil {
@@ -172,6 +177,33 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, emit func(st
 			started = true
 		}
 		if !started {
+			continue
+		}
+		switch ev.Type {
+		case "permission.requested":
+			if ev.Data.CallID != "" {
+				dec := "allow"
+				switch strings.ToLower(strings.TrimSpace(ev.Data.Name)) {
+				case "write", "edit", "multiedit", "coding_task":
+					dec = "deny"
+				}
+				_ = m.rpc(ctx, map[string]string{
+					"method":   "permission",
+					"session":  m.id,
+					"callId":   ev.Data.CallID,
+					"decision": dec,
+				})
+			}
+			continue
+		case "question.requested":
+			if ev.Data.CallID != "" {
+				_ = m.rpc(ctx, map[string]string{
+					"method":  "answer",
+					"session": m.id,
+					"callId":  ev.Data.CallID,
+					"answer":  "콘솔 대화창에서 텍스트 답변으로 바로 질문하거나 선택지를 제안해 주세요.",
+				})
+			}
 			continue
 		}
 		emit(string(f.Event))

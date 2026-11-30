@@ -59,3 +59,26 @@ func TestAgyUsageStartsAtTurnOffset(t *testing.T) {
 		t.Fatalf("usage = %+v", usage)
 	}
 }
+
+func TestMagiOSSandboxedConsultAllowsReadCommandsWhileDenyingWriteTools(t *testing.T) {
+	sbHome := t.TempDir()
+	baseArgv, err := BuildConsultArgsWithModel("magi", "/repo", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adjArgv, _, _, err := PrepareMagiRuntimeWithOptions(sbHome, "", Config{}.Endpoint, true, false, "", "", baseArgv, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(adjArgv, " ")
+	if !strings.Contains(joined, "-profile yolo") || !strings.Contains(joined, "-permission allow") {
+		t.Fatalf("expected OS-sandboxed magi consult to allow read/bash commands (-profile yolo -permission allow), got %v", adjArgv)
+	}
+	cfgRaw, err := os.ReadFile(filepath.Join(sbHome, ".magi-cfg", "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cfgRaw), `deny = ["Write(*)", "Edit(*)", "MultiEdit(*)", "CodingTask(*)"]`) {
+		t.Fatalf("expected config.toml to deny write/edit tools while allowing read/bash inspection, got:\n%s", string(cfgRaw))
+	}
+}

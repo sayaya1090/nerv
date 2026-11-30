@@ -195,7 +195,20 @@ func PrepareMagiRuntimeWithOptions(
 	for i := 0; i+1 < len(adjustedArgv); i++ {
 		if adjustedArgv[i] == "-permission" && adjustedArgv[i+1] == "deny" {
 			isReadOnlyConsult = true
+			if outerOSSandboxActive {
+				// Outer OS Seatbelt / bwrap already enforces read-only confinement on Workdir at the kernel level,
+				// while config.toml `deny` blocks file-edit tools cleanly. Allow read/inspect tools (`bash`, `explore`, etc.)!
+				adjustedArgv[i+1] = "allow"
+			}
 			break
+		}
+	}
+	if isReadOnlyConsult && outerOSSandboxActive {
+		for i := 0; i+1 < len(adjustedArgv); i++ {
+			if adjustedArgv[i] == "-profile" && adjustedArgv[i+1] == "safe" {
+				adjustedArgv[i+1] = "yolo"
+				break
+			}
 		}
 	}
 	if slices.Contains(adjustedArgv, "-daemon") && slices.Contains(adjustedArgv, "-client-owned") {
@@ -232,7 +245,7 @@ func PrepareMagiRuntimeWithOptions(
 			baseCfg = readHostMagiConfigTOML()
 			stageHostMagiPluginsAndData(cfgDir, dataDir, &adjustedEnv, &allowedReadSubpaths)
 		}
-		cfgContent := buildMagiSandboxConfigTOMLWithProvider(baseCfg, outerOSSandboxActive && runtime.GOOS == "darwin", isReadOnlyConsult, providerPlugin, backendModel)
+		cfgContent := buildMagiSandboxConfigTOMLWithOptions(baseCfg, outerOSSandboxActive && runtime.GOOS == "darwin", isReadOnlyConsult, isReadOnlyConsult && outerOSSandboxActive, providerPlugin, backendModel)
 		if cfgContent != "" {
 			if wErr := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(cfgContent), 0o600); wErr != nil {
 				return nil, nil, nil, fmt.Errorf("write magi config.toml: %w", wErr)
@@ -395,9 +408,16 @@ func buildMagiSandboxConfigTOML(baseTOML string, disableNestedSandbox, disableCo
 }
 
 func buildMagiSandboxConfigTOMLWithProvider(baseTOML string, disableNestedSandbox, disableCouncil bool, providerPlugin, backendModel string) string {
+	return buildMagiSandboxConfigTOMLWithOptions(baseTOML, disableNestedSandbox, disableCouncil, false, providerPlugin, backendModel)
+}
+
+func buildMagiSandboxConfigTOMLWithOptions(baseTOML string, disableNestedSandbox, disableCouncil, denyWriteTools bool, providerPlugin, backendModel string) string {
 	var topLines []string
 	if disableNestedSandbox {
 		topLines = append(topLines, `sandbox = "full"`)
+	}
+	if denyWriteTools {
+		topLines = append(topLines, `deny = ["Write(*)", "Edit(*)", "MultiEdit(*)", "CodingTask(*)"]`)
 	}
 	if providerPlugin != "" && backendModel != "" {
 		topLines = append(topLines, fmt.Sprintf("model = %q", backendModel))
@@ -447,6 +467,9 @@ func buildMagiSandboxConfigTOMLWithProvider(baseTOML string, disableNestedSandbo
 			if hasEq {
 				cleanKey := strings.TrimSpace(key)
 				if disableNestedSandbox && cleanKey == "sandbox" {
+					continue
+				}
+				if denyWriteTools && cleanKey == "deny" {
 					continue
 				}
 				if providerPlugin != "" && cleanKey == "model" {

@@ -315,9 +315,6 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 			return port.RunOutput{}, fmt.Errorf("pre-consult tree hash: %w", err)
 		}
 	}
-	if d.cfg.Harness == "magi" && req.JSONSchema == "" {
-		req.Prompt += headlessConsultGuidance
-	}
 	run := func(prompt string) (port.RunOutput, error) {
 		return d.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, prompt, req.OnOutput)
 	}
