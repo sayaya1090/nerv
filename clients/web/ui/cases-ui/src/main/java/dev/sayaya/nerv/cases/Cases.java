@@ -787,7 +787,7 @@ public class Cases implements EntryPoint {
 
     }
 
-    private HTMLElement detailCard, overview, issues, artifacts, runs, plan, feedParent;
+    private HTMLElement detailCard, overview, issues, artifacts, runs, runsControls, plan, feedParent;
     private String visibleDetailTab;
 
     private HTMLElement section(HTMLElement parent, String name) {
@@ -836,12 +836,22 @@ public class Cases implements EntryPoint {
                 HTMLElement btn = add(tabBar, "md-primary-tab", tab[1]);
                 btn.setAttribute("data-case-tab", key);
                 btn.className = "case-tab-btn";
-                btn.addEventListener("click", evt -> selectTab(id, key));
             }
+            tabBar.addEventListener("change", evt -> {
+                Object activeTabObj = Js.asPropertyMap(tabBar).get("activeTab");
+                if (activeTabObj instanceof elemental2.dom.Element) {
+                    String key = ((elemental2.dom.Element) activeTabObj).getAttribute("data-case-tab");
+                    if (key != null && !key.isEmpty()) {
+                        selectTab(id, key, false);
+                    }
+                }
+            });
             overview = section(c, "overview");
             runs = section(c, "runs");
             feedParent = add(runs, "div", "");
             feedParent.className = "case-runs-feed-slot";
+            runsControls = add(runs, "div", "");
+            runsControls.className = "case-runs-controls-slot";
             issues = section(c, "issues");
             artifacts = section(c, "artifacts");
             plan = section(c, "plan");
@@ -888,7 +898,7 @@ public class Cases implements EntryPoint {
                     routing, runTargets, recentTargets,
                     fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal"));
             if (!finalized) {
-                panelAt(runs, "controls", () -> renderMidFlightSteeringCockpit(root(), id, state, row, payload, focusSteer),
+                panelAt(runsControls, "controls", () -> renderMidFlightSteeringCockpit(root(), id, state, row, payload, focusSteer),
                         routing, runTargets, recentTargets, fields(row, "state", "zone", "assigned_seat", "assigned_session", "dag_nodes", "steering_notes"));
             }
             panelAt(plan, "execution", () -> renderAdvancedCaseOpsPanel(root(), id, row, payload),
@@ -912,7 +922,7 @@ public class Cases implements EntryPoint {
             List<JSONValue> nodes = values(row, "dag_nodes");
             if (!nodes.isEmpty()) renderPactDagAndKanban(id, str(row, "pact_id"), nodes);
         }, fields(row, "dag_nodes", "pact_id"));
-        selectTab(id, activeTabByCase.getOrDefault(id, "overview"));
+        selectTab(id, activeTabByCase.getOrDefault(id, "overview"), true);
     }
 
     private void updateDetailTabLabel(String key, String baseLabel, int count) {
@@ -933,25 +943,27 @@ public class Cases implements EntryPoint {
         return result;
     }
 
-    private void selectTab(String id, String selected) {
+    private void selectTab(String id, String selected, boolean syncTabBar) {
         if (!"overview".equals(selected) && !"runs".equals(selected) && !"resources".equals(selected)) {
             selected = "overview";
         }
         activeTabByCase.put(id, selected);
+        elemental2.dom.Element tabBar = detailCard.querySelector("md-tabs.case-detail-tabs");
         elemental2.dom.NodeList<elemental2.dom.Element> buttons = detailCard.querySelectorAll("[data-case-tab]");
         if (!selected.equals(visibleDetailTab)) {
+            int activeIdx = 0;
             for (int i = 0; i < buttons.getLength(); i++) {
                 elemental2.dom.Element button = buttons.getAt(i);
                 boolean active = selected.equals(button.getAttribute("data-case-tab"));
-                button.setAttribute("aria-selected", String.valueOf(active));
-                Js.asPropertyMap(button).set("active", active);
                 if (active) {
-                    button.setAttribute("active", "");
+                    activeIdx = i;
                     button.setAttribute("data-active", "true");
                 } else {
-                    button.removeAttribute("active");
                     button.removeAttribute("data-active");
                 }
+            }
+            if (syncTabBar && tabBar != null) {
+                Js.asPropertyMap(tabBar).set("activeTabIndex", activeIdx);
             }
             visibleDetailTab = selected;
         }

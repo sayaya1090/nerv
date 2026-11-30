@@ -529,10 +529,14 @@ public class Seats implements EntryPoint {
             panel.open = true;
         }
 
+        boolean lockedToSeat = detailSeatId != null && !detailSeatId.isEmpty();
         HTMLElement sum = add(panel, "summary", "");
         sum.className = "form-summary";
         Icons.inline(sum, Icons.COMMENT_QUESTION);
-        add(sum, "span", Labels.t("seats.s031", "담당 에이전트에게 질문 및 사전 브리핑 (멀티세션 지원)"));
+        String titleText = lockedToSeat
+                ? (detailSeatId + " / " + Labels.t("seats.s031", "담당 에이전트에게 질문 및 사전 브리핑 (멀티세션 지원)"))
+                : Labels.t("seats.s031", "담당 에이전트에게 질문 및 사전 브리핑 (멀티세션 지원)");
+        add(sum, "span", titleText);
 
         HTMLElement grid = add(panel, "div", "");
         grid.className = "form-grid";
@@ -545,6 +549,9 @@ public class Seats implements EntryPoint {
             String sid = str(r, "seat_id");
             String label = sid + " (" + str(r, "archetype_id") + " / " + str(r, "delegate") + " / " + str(r, "zone") + ")";
             appendSeatOption(seatSelect, sid, label, sid.equals(activeAskSeat));
+        }
+        if (lockedToSeat) {
+            seatSelect.setAttribute("hidden", "");
         }
         grid.appendChild(seatSelect);
 
