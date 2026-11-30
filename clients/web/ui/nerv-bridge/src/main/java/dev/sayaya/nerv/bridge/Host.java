@@ -37,6 +37,8 @@ public final class Host {
     public static native void publishCaseReport(String caseId, String provider, String target);
     public static native void publishReleaseDoc(String releaseId, String provider, String target);
     public static native void createCase(String caseId, String goal, String details, String assignedSeat, String zone, String extRef, int maxMinutes, double maxCostUsd);
+    public static native void archiveCase(String caseId, boolean archived);
+    public static native void archiveCompletedCases();
     public static native void solveCase(String caseId, String seatId, String sessionId, String targetBranch, String prompt, boolean resetFresh, JsonCallback onResult);
     public static native void updateCaseSteps(String caseId, String stepsJson, JsonCallback onResult);
     public static native void investigateCase(String caseId, String seatId, String sessionId, String question, String evidenceRef, JsonCallback onResult);
@@ -66,5 +68,5 @@ public final class Host {
     public static native void steerCase(String caseId, String bodyJson, JsonCallback onDone);
     public static native void openCaseSteer(String caseId);
     public static native String consumeSteerFocusCase();
-    public static native void ask(String caseId, String decisionId, String targetSeat, String sessionId, String question);
+    public static native void ask(String caseId, String decisionId, String targetSeat, String sessionId, String question, JsonCallback onDone);
 }

@@ -398,6 +398,153 @@ func (s *Service) SaveCaseSteps(caseID string, caseZone zone.Zone, steps []CaseS
 	return normalized, nil
 }
 
+// CaseArchiveMeta records whether a finalized (`verified` / `closed` / `aborted`) Case has been archived
+// out of the active Kanban board while remaining searchable and inspectable.
+type CaseArchiveMeta struct {
+	CaseID     string `json:"case_id"`
+	Archived   bool   `json:"archived"`
+	ArchivedAt string `json:"archived_at,omitempty"`
+}
+
+func (s *Service) caseArchiveFilePath(z zone.Zone, caseID string) string {
+	return filepath.Join(s.stateRoot, "case-archives", string(z), sanitizeSeatFilename(caseID)+".json")
+}
+
+// GetCaseArchive returns the persisted archive metadata for `caseID`, enforcing strict Zone isolation.
+func (s *Service) GetCaseArchive(caseID string, readerZone, caseZone zone.Zone) CaseArchiveMeta {
+	cleanID := strings.TrimSpace(caseID)
+	if cleanID == "" || !readerZone.Valid() || !caseZone.Valid() {
+		return CaseArchiveMeta{}
+	}
+	if readerZone == zone.Open && caseZone != zone.Open {
+		return CaseArchiveMeta{}
+	}
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+
+	memKey := string(caseZone) + "/" + cleanID
+	if s.stateRoot == "" {
+		return s.memCaseArchives[memKey]
+	}
+	raw, err := os.ReadFile(s.caseArchiveFilePath(caseZone, cleanID))
+	if err != nil {
+		return CaseArchiveMeta{}
+	}
+	var meta CaseArchiveMeta
+	if json.Unmarshal(raw, &meta) != nil {
+		return CaseArchiveMeta{}
+	}
+	return meta
+}
+
+// SetCaseArchived archives or unarchives a finalized (`verified` / `closed` / `aborted`) Case.
+func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived bool) (CaseArchiveMeta, error) {
+	cleanID := strings.TrimSpace(caseID)
+	if cleanID == "" {
+		return CaseArchiveMeta{}, errors.New("case_id is required")
+	}
+	c, err := s.LoadCase(ctx, cleanID)
+	if err != nil || c == nil {
+		return CaseArchiveMeta{}, errors.New("case not found")
+	}
+	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
+		return CaseArchiveMeta{}, err
+	}
+	finalized := c.State == caseflow.Verified || c.State == caseflow.Closed || c.Aborted
+	if archived && !finalized {
+		return CaseArchiveMeta{}, errors.New("only completed, closed, or aborted cases can be archived")
+	}
+	meta := CaseArchiveMeta{
+		CaseID:   c.ID,
+		Archived: archived,
+	}
+	if archived {
+		meta.ArchivedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+
+	s.inquiryMu.Lock()
+	memKey := string(c.Zone) + "/" + c.ID
+	if s.stateRoot == "" {
+		if archived {
+			s.memCaseArchives[memKey] = meta
+		} else {
+			delete(s.memCaseArchives, memKey)
+		}
+		s.inquiryMu.Unlock()
+		s.notifyRuntimeChange(c.Zone)
+		return meta, nil
+	}
+
+	p := s.caseArchiveFilePath(c.Zone, c.ID)
+	if !archived {
+		_ = os.Remove(p)
+		s.inquiryMu.Unlock()
+		s.notifyRuntimeChange(c.Zone)
+		return meta, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		s.inquiryMu.Unlock()
+		return CaseArchiveMeta{}, err
+	}
+	encoded, err := json.Marshal(meta)
+	if err != nil {
+		s.inquiryMu.Unlock()
+		return CaseArchiveMeta{}, err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, encoded, 0o600); err != nil {
+		s.inquiryMu.Unlock()
+		return CaseArchiveMeta{}, err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		_ = os.Remove(tmp)
+		s.inquiryMu.Unlock()
+		return CaseArchiveMeta{}, err
+	}
+	s.inquiryMu.Unlock()
+	s.notifyRuntimeChange(c.Zone)
+	return meta, nil
+}
+
+// ArchiveCompletedCases archives all unarchived finalized (`verified` / `closed` / `aborted`) Cases in `targetZone`.
+func (s *Service) ArchiveCompletedCases(ctx context.Context, targetZone zone.Zone) (int, error) {
+	if targetZone == "" {
+		targetZone = zone.Secure
+	}
+	if !targetZone.Valid() {
+		return 0, zone.ErrInvalidZone
+	}
+	if err := s.checkZoneAllowedByTier(targetZone); err != nil {
+		return 0, err
+	}
+	ids, err := s.store.ListCases(ctx)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, id := range ids {
+		c, lErr := s.LoadCase(ctx, id)
+		if lErr != nil || c == nil || c.IsDismissedProposal() {
+			continue
+		}
+		if targetZone == zone.Open && c.Zone != zone.Open {
+			continue
+		}
+		finalized := c.State == caseflow.Verified || c.State == caseflow.Closed || c.Aborted
+		if !finalized {
+			continue
+		}
+		cur := s.GetCaseArchive(c.ID, targetZone, c.Zone)
+		if cur.Archived {
+			continue
+		}
+		if _, aErr := s.SetCaseArchived(ctx, c.ID, true); aErr == nil {
+			count++
+		}
+	}
+	return count, nil
+}
+
 func (s *Service) maybeExtractAndSaveCaseSteps(caseID string, caseZone zone.Zone, rawText string) {
 	if strings.TrimSpace(caseID) == "" || !caseZone.Valid() || strings.TrimSpace(rawText) == "" {
 		return

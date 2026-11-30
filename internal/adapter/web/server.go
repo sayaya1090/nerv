@@ -393,6 +393,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/decisions/resolve", s.handleResolveDecision)
 	s.mux.HandleFunc("GET /api/cases", s.handleCases)
 	s.mux.HandleFunc("POST /api/cases", s.handleCreateCase)
+	s.mux.HandleFunc("POST /api/cases/archive-completed", s.handleArchiveCompletedCases)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/archive", s.handleArchiveCase)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/solve", s.handleSolveCase)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/steps", s.handleUpdateCaseSteps)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/investigate", s.handleInvestigateCase)
@@ -736,6 +738,8 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		ActiveRuns       []app.ActiveRunInfo            `json:"active_runs,omitempty"`
 		RecentOutputs    []app.CaseAgentOutputEntry     `json:"recent_outputs,omitempty"`
 		Steps            []app.CaseStep                 `json:"steps,omitempty"`
+		Archived         bool                           `json:"archived,omitempty"`
+		ArchivedAt       string                         `json:"archived_at,omitempty"`
 		CanExportRetro   bool                           `json:"can_export_retro,omitempty"`
 		CanPublishWiki   bool                           `json:"can_publish_wiki,omitempty"`
 	}
@@ -1027,6 +1031,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		}
 		allSteeringNotes = append(allSteeringNotes, steeringNotes...)
 		allRecentOutputs = append(allRecentOutputs, recentOutputs...)
+		archMeta := s.svc.GetCaseArchive(c.ID, z, c.Zone)
 		cases = append(cases, caseView{
 			Case:             &cCopy,
 			PactID:           latestPactID,
@@ -1044,6 +1049,8 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			ActiveRuns:       caseActiveRuns,
 			RecentOutputs:    recentOutputs,
 			Steps:            s.svc.ListCaseSteps(c.ID, z, c.Zone),
+			Archived:         archMeta.Archived,
+			ArchivedAt:       archMeta.ArchivedAt,
 			CanExportRetro:   canRetro,
 			CanPublishWiki:   canWiki,
 		})
@@ -2217,6 +2224,60 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
 	writeNoStoreJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleArchiveCase(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		Archived *bool `json:"archived"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	target := true
+	if req.Archived != nil {
+		target = *req.Archived
+	}
+	meta, err := s.svc.SetCaseArchived(r.Context(), caseID, target)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, meta)
+}
+
+func (s *Server) handleArchiveCompletedCases(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Zone string `json:"zone"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	targetZone := zone.Secure
+	if strings.TrimSpace(req.Zone) == "open" {
+		targetZone = zone.Open
+	}
+	count, err := s.svc.ArchiveCompletedCases(r.Context(), targetZone)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if targetZone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"zone":  targetZone,
+		"count": count,
+	})
 }
 
 func (s *Server) handleUpdateCaseSteps(w http.ResponseWriter, r *http.Request) {

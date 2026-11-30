@@ -63,5 +63,8 @@
   "inbox.s062": "Session",
   "inbox.s063": "+ New session",
   "inbox.s064": "New session ID",
-  "inbox.s065": "Agent input request"
+  "inbox.s065": "Agent input request",
+  "inbox.sendingStatus": "Sending...",
+  "inbox.sendFailed": "Failed to send",
+  "inbox.retrySend": "Resend message"
 }

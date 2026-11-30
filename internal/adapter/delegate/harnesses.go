@@ -1019,6 +1019,23 @@ func ExtractNativeSessionID(harness, rawStdout string) string {
 				}
 			}
 		}
+	case "claude":
+		sc := bufio.NewScanner(strings.NewReader(rawStdout))
+		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+		var found string
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if !strings.HasPrefix(line, "{") {
+				continue
+			}
+			var ev struct {
+				SessionID string `json:"session_id"`
+			}
+			if json.Unmarshal([]byte(line), &ev) == nil && strings.TrimSpace(ev.SessionID) != "" {
+				found = strings.TrimSpace(ev.SessionID)
+			}
+		}
+		return found
 	case "codex":
 		sc := bufio.NewScanner(strings.NewReader(rawStdout))
 		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
@@ -1171,6 +1188,14 @@ func InjectNativeResumeArg(harness string, argv []string, nativeSessionID string
 		}
 		out := make([]string, 0, len(argv)+2)
 		out = append(out, "-session", id)
+		out = append(out, argv...)
+		return out, true
+	case "claude":
+		if slices.Contains(argv, "--resume") || slices.Contains(argv, "-r") || slices.Contains(argv, "--continue") {
+			return argv, false
+		}
+		out := make([]string, 0, len(argv)+2)
+		out = append(out, "--resume", id)
 		out = append(out, argv...)
 		return out, true
 	default:

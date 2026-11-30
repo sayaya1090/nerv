@@ -200,5 +200,13 @@
   "cases.s199": "Additional details & constraints (optional, Markdown supported)",
   "cases.s200": "Case ID (optional - auto-numbered when empty)",
   "cases.s201": "Auto-generated (e.g. ",
-  "cases.solveResetFresh": "Start fresh (reset prior steps & context, open new session)"
+  "cases.solveResetFresh": "Start fresh (reset prior steps & context, open new session)",
+  "cases.archive": "Archive",
+  "cases.unarchive": "Unarchive",
+  "cases.archiveBulk": "Archive all completed & closed",
+  "cases.archivedPanelTitle": "Archived cases (",
+  "cases.archiveSearchLabel": "Search archived cases",
+  "cases.archiveSearchPlaceholder": "Search by case ID, goal, details, assigned agent, or issue ref...",
+  "cases.archiveNoMatch": "No archived cases match your search.",
+  "cases.archiveEmpty": "All cases in this zone are currently archived."
 }

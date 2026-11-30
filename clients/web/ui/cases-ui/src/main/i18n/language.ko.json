@@ -200,5 +200,13 @@
   "cases.s199": "추가 상세 배경 및 제약사항 (선택, Markdown 지원)",
   "cases.s200": "케이스 ID (선택 - 비워두면 자동 채번)",
   "cases.s201": "자동 생성 (예: ",
-  "cases.solveResetFresh": "처음부터 새로 풀기 (이전 진행 단계 및 문맥 초기화, 새 세션 시작)"
+  "cases.solveResetFresh": "처음부터 새로 풀기 (이전 진행 단계 및 문맥 초기화, 새 세션 시작)",
+  "cases.archive": "아카이브",
+  "cases.unarchive": "아카이브 해제",
+  "cases.archiveBulk": "완료 및 종결 일괄 아카이브",
+  "cases.archivedPanelTitle": "아카이브된 케이스 (",
+  "cases.archiveSearchLabel": "아카이브된 케이스 검색",
+  "cases.archiveSearchPlaceholder": "케이스 ID, 목표, 상세 내용, 담당 에이전트, 이슈 참조로 검색...",
+  "cases.archiveNoMatch": "검색어와 일치하는 아카이브된 케이스가 없습니다.",
+  "cases.archiveEmpty": "현재 활성 칸반 보드의 케이스가 모두 아카이브되었습니다."
 }

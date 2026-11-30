@@ -29,6 +29,13 @@ public class Seats implements EntryPoint {
     private String lastInitializedSeat = "";
     private final Map<String, List<JSONObject>> loadedResumeTurns = new HashMap<>();
     private final Set<String> fetchedResumeKeys = new LinkedHashSet<>();
+    private final Map<String, String> pendingQuestions = new HashMap<>();
+    private final Map<String, Integer> pendingBaseTurnCounts = new HashMap<>();
+    private final Map<String, String> failedQuestions = new HashMap<>();
+    private final Map<String, String> failedErrors = new HashMap<>();
+    private Runnable activeRedrawTranscript = null;
+    private HTMLElement activeAskInput = null;
+    private HTMLElement activeSubmitAskBtn = null;
 
     private final Runnable[] focusSeatInConsole = new Runnable[]{null};
     private final String[] targetSeatBucket = new String[]{""};
@@ -531,9 +538,46 @@ public class Seats implements EntryPoint {
         qInput.setAttribute("aria-label", Labels.t("seats.s034", "에이전트에게 보낼 메시지 또는 질문"));
         qInput.setAttribute("placeholder", Labels.t("seats.s035", "예: 현재 담당 서비스의 핵심 제약사항과 주의할 부작용을 알려줘"));
         composer.appendChild(qInput);
+        activeAskInput = qInput;
 
         HTMLElement actions = add(composer, "div", "");
         actions.className = "form-actions chat-composer-actions";
+
+        java.util.function.Consumer<String[]> dispatchSeatQuestion = args -> {
+            final String reqSeat = args[0];
+            final String reqSess = args[1];
+            final String q = args[2];
+            final String pKey = reqSeat + "\n" + reqSess;
+            if (pendingQuestions.containsKey(pKey)) return;
+            failedQuestions.remove(pKey);
+            failedErrors.remove(pKey);
+            activeAskSeat = reqSeat;
+            lastInitializedSeat = reqSeat;
+            activeAskSession = reqSess;
+            sessionBox.selectExisting(reqSess);
+            askOpen = true;
+            panel.open = true;
+            pendingBaseTurnCounts.put(pKey, countNonResumeTurns(inquiriesMap, reqSeat, reqSess));
+            pendingQuestions.put(pKey, q);
+            redrawTranscript[0].run();
+            Host.askSeat(reqSeat, reqSess, q, resJson -> {
+                pendingQuestions.remove(pKey);
+                pendingBaseTurnCounts.remove(pKey);
+                JSONObject parsed = parse(resJson);
+                String errMsg = str(parsed, "__nerv_error");
+                boolean failed = resJson == null || resJson.trim().isEmpty() || !errMsg.isEmpty();
+                if (failed) {
+                    failedQuestions.put(pKey, q);
+                    failedErrors.put(pKey, errMsg);
+                } else {
+                    failedQuestions.remove(pKey);
+                    failedErrors.remove(pKey);
+                }
+                if (activeRedrawTranscript != null) {
+                    activeRedrawTranscript.run();
+                }
+            });
+        };
 
         Runnable sendMessage = () -> {
             String sid = fieldValue(seatSelect).trim();
@@ -542,13 +586,8 @@ public class Seats implements EntryPoint {
             if (sid.isEmpty()) sid = activeAskSeat;
             if (sess.isEmpty()) sess = "default";
             if (q.isEmpty()) { qInput.focus(); return; }
-            activeAskSeat = sid;
-            lastInitializedSeat = sid;
-            activeAskSession = sess;
-            sessionBox.selectExisting(sess);
-            askOpen = true;
             setFieldValue(qInput, "");
-            Host.askSeat(sid, sess, q, resJson -> {});
+            dispatchSeatQuestion.accept(new String[]{sid, sess, q});
         };
         qInput.addEventListener("keydown", evt -> {
             KeyboardEvent ke = Js.uncheckedCast(evt);
@@ -557,7 +596,9 @@ public class Seats implements EntryPoint {
                 sendMessage.run();
             }
         });
-        actionWithIcon(actions, Labels.t("seats.s036", "질문 보내기"), sendMessage, true, Icons.PAPER_PLANE, false).id = "submit-seat-ask";
+        HTMLElement submitAskBtn = actionWithIcon(actions, Labels.t("seats.s036", "질문 보내기"), sendMessage, true, Icons.PAPER_PLANE, false);
+        submitAskBtn.id = "submit-seat-ask";
+        activeSubmitAskBtn = submitAskBtn;
 
         panel.addEventListener("toggle", evt -> {
             askOpen = panel.open;
@@ -625,6 +666,7 @@ public class Seats implements EntryPoint {
             if (cachedResume != null && !cachedResume.isEmpty()) {
                 turnsToRender.addAll(cachedResume);
             }
+            int nonResumeCount = 0;
             for (JSONValue tv : seatTurns) {
                 JSONObject inq = tv.isObject();
                 if (inq == null) continue;
@@ -633,7 +675,18 @@ public class Seats implements EntryPoint {
                 if (sessId.isEmpty()) sessId = "default";
                 if (sessId.equals(activeAskSession)) {
                     turnsToRender.add(inq);
+                    nonResumeCount++;
                 }
+            }
+            String pendingQ = pendingQuestions.get(resumeKey);
+            if (pendingQ != null && nonResumeCount > pendingBaseTurnCounts.getOrDefault(resumeKey, Integer.MAX_VALUE)) {
+                pendingQuestions.remove(resumeKey);
+                pendingBaseTurnCounts.remove(resumeKey);
+                pendingQ = null;
+            }
+            if (activeSubmitAskBtn != null) {
+                if (pendingQ != null) activeSubmitAskBtn.setAttribute("disabled", "");
+                else activeSubmitAskBtn.removeAttribute("disabled");
             }
             if (!sessionBox.isCreatingNew() && !"default".equals(activeAskSession) && !fetchedResumeKeys.contains(resumeKey)) {
                 fetchedResumeKeys.add(resumeKey);
@@ -701,12 +754,91 @@ public class Seats implements EntryPoint {
                 aEl.className = "inquiry-a";
                 renderMarkdown(aEl, str(inq, "answer"));
             }
+            if (pendingQ != null) {
+                String displaySess = activeAskSession.length() > 18 ? (activeAskSession.substring(0, 8) + "...") : activeAskSession;
+                rendered++;
+
+                HTMLElement pendingTurn = add(thread, "div", "");
+                pendingTurn.className = "chat-exchange chat-exchange-pending";
+                pendingTurn.setAttribute("data-pending", "true");
+
+                HTMLElement userBubble = add(pendingTurn, "div", "");
+                userBubble.className = "chat-bubble chat-bubble-user";
+                HTMLElement userMeta = add(userBubble, "div", "");
+                userMeta.className = "chat-bubble-meta";
+                HTMLElement sessTag = add(userMeta, "span", "[" + displaySess + "]");
+                sessTag.className = "chat-session-tag";
+                sessTag.title = activeAskSession;
+                HTMLElement userBody = add(userBubble, "div", "");
+                userBody.className = "chat-user-body";
+                renderMarkdown(userBody, pendingQ);
+
+                HTMLElement agentBubble = add(pendingTurn, "div", "");
+                agentBubble.className = "chat-bubble chat-bubble-agent chat-bubble-pending";
+                agentBubble.setAttribute("role", "status");
+                agentBubble.setAttribute("aria-live", "polite");
+                agentBubble.setAttribute("aria-busy", "true");
+                HTMLElement agentHead = add(agentBubble, "div", "");
+                agentHead.className = "inquiry-meta chat-agent-head";
+                add(agentHead, "span", activeAskSeat).className = "inquiry-speaker";
+
+                HTMLElement pendingStatus = add(agentBubble, "div", "");
+                pendingStatus.className = "chat-pending-status";
+                HTMLElement spinner = (HTMLElement) DomGlobal.document.createElement("md-circular-progress");
+                spinner.className = "chat-pending-spinner";
+                spinner.setAttribute("indeterminate", "");
+                spinner.setAttribute("aria-hidden", "true");
+                pendingStatus.appendChild(spinner);
+                add(pendingStatus, "span", Labels.t("seats.sendingStatus", "보내는 중..."));
+            }
+            String failedQ = pendingQ == null ? failedQuestions.get(resumeKey) : null;
+            if (failedQ != null) {
+                String displaySess = activeAskSession.length() > 18 ? (activeAskSession.substring(0, 8) + "...") : activeAskSession;
+                final String retrySeat = activeAskSeat;
+                final String retrySess = activeAskSession;
+                rendered++;
+
+                HTMLElement failedTurn = add(thread, "div", "");
+                failedTurn.className = "chat-exchange chat-exchange-failed";
+                failedTurn.setAttribute("data-failed", "true");
+
+                HTMLElement failedWrap = add(failedTurn, "div", "");
+                failedWrap.className = "chat-user-failed-wrap";
+
+                HTMLElement retryBtn = (HTMLElement) DomGlobal.document.createElement("md-icon-button");
+                retryBtn.className = "chat-retry-btn";
+                retryBtn.setAttribute("type", "button");
+                String retryLabel = Labels.t("seats.retrySend", "다시 보내기");
+                retryBtn.setAttribute("aria-label", retryLabel);
+                retryBtn.title = retryLabel;
+                Icons.inline(retryBtn, Icons.ARROWS_ROTATE);
+                retryBtn.addEventListener("click", evt -> dispatchSeatQuestion.accept(new String[]{retrySeat, retrySess, failedQ}));
+                failedWrap.appendChild(retryBtn);
+
+                HTMLElement userBubble = add(failedWrap, "div", "");
+                userBubble.className = "chat-bubble chat-bubble-user";
+                HTMLElement userMeta = add(userBubble, "div", "");
+                userMeta.className = "chat-bubble-meta";
+                HTMLElement sessTag = add(userMeta, "span", "[" + displaySess + "]");
+                sessTag.className = "chat-session-tag";
+                sessTag.title = activeAskSession;
+                add(userMeta, "span", Labels.t("seats.sendFailed", "전송 실패")).className = "chat-failed-badge";
+                HTMLElement userBody = add(userBubble, "div", "");
+                userBody.className = "chat-user-body";
+                renderMarkdown(userBody, failedQ);
+
+                String fErr = failedErrors.get(resumeKey);
+                if (fErr != null && !fErr.trim().isEmpty()) {
+                    add(failedTurn, "div", fErr).className = "chat-failed-error";
+                }
+            }
             if (rendered == 0) {
                 add(thread, "p", Labels.t("seats.s044", "선택한 세션에 아직 주고받은 대화가 없습니다. 아래 입력창에서 질문을 보내 세션을 시작하세요.")).className = "inquiry-caution chat-empty-hint";
             }
             thread.scrollTop = thread.scrollHeight;
             DomGlobal.requestAnimationFrame(ts -> thread.scrollTop = thread.scrollHeight);
         };
+        activeRedrawTranscript = redrawTranscript[0];
 
         seatSelect.addEventListener("change", evt -> {
             String picked = fieldValue(seatSelect).trim();
@@ -1125,6 +1257,20 @@ public class Seats implements EntryPoint {
         if (icon != null) Icons.slot(tf, "leading-icon", icon);
         parent.appendChild(tf);
         return tf;
+    }
+
+    private static int countNonResumeTurns(JSONObject inquiriesMap, String seatId, String sessionId) {
+        if (inquiriesMap == null) return 0;
+        int count = 0;
+        for (JSONValue tv : values(inquiriesMap, seatId)) {
+            JSONObject inq = tv.isObject();
+            if (inq == null) continue;
+            if (str(inq, "inquiry_id").startsWith("resume_")) continue;
+            String sId = str(inq, "session_id");
+            if (sId.isEmpty()) sId = "default";
+            if (sId.equals(sessionId)) count++;
+        }
+        return count;
     }
 
     private static void appendSeatOption(HTMLElement select, String val, String headline, boolean selected) {

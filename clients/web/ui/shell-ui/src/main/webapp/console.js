@@ -140,11 +140,56 @@
     if (saved === "light" || saved === "dark") document.documentElement.setAttribute("color-theme", saved);
     else document.documentElement.removeAttribute("color-theme");
   }
+  let themeTransitionTimer;
+  let shadowThemeSheet = null;
+  function getShadowThemeSheet() {
+    if (shadowThemeSheet || typeof CSSStyleSheet === "undefined") return shadowThemeSheet;
+    shadowThemeSheet = new CSSStyleSheet();
+    shadowThemeSheet.replaceSync(`
+      :host, *, *::before, *::after {
+        transition:
+          background-color 520ms cubic-bezier(0.22, 1, 0.36, 1),
+          color 520ms cubic-bezier(0.22, 1, 0.36, 1),
+          border-color 520ms cubic-bezier(0.22, 1, 0.36, 1),
+          box-shadow 520ms cubic-bezier(0.22, 1, 0.36, 1),
+          fill 520ms cubic-bezier(0.22, 1, 0.36, 1),
+          stroke 520ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+      }
+    `);
+    return shadowThemeSheet;
+  }
   function toggleTheme() {
     const next = effectiveTheme() === "dark" ? "light" : "dark";
+    const reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    const touchedRoots = [];
+    const sheet = !reducedMotion ? getShadowThemeSheet() : null;
+    if (!reducedMotion) {
+      clearTimeout(themeTransitionTimer);
+      document.documentElement.classList.add("theme-transitioning");
+      if (sheet) {
+        for (const el of document.querySelectorAll("*")) {
+          const sr = el.shadowRoot;
+          if (sr && Array.isArray(sr.adoptedStyleSheets) && !sr.adoptedStyleSheets.includes(sheet)) {
+            sr.adoptedStyleSheets = [...sr.adoptedStyleSheets, sheet];
+            touchedRoots.push(sr);
+          }
+        }
+      }
+      void document.documentElement.offsetWidth;
+    }
     document.documentElement.setAttribute("color-theme", next);
     try { localStorage.setItem("nerv.theme", next); } catch { /* storage blocked */ }
     renderThemeToggles();
+    if (!reducedMotion) {
+      themeTransitionTimer = setTimeout(() => {
+        document.documentElement.classList.remove("theme-transitioning");
+        if (sheet) {
+          for (const sr of touchedRoots) {
+            sr.adoptedStyleSheets = sr.adoptedStyleSheets.filter(s => s !== sheet);
+          }
+        }
+      }, 560);
+    }
   }
   applySavedTheme();
 
@@ -231,15 +276,38 @@
       if (bar && zone) bar.hidden = false;
     }, 200);
   }
-  function showNotice(message, isError = false, toast = false) {
-    const n = $("notice");
+  function showToast(message, opts = {}) {
+    if (!message) return null;
+    if (customElements.get("md-toast")) {
+      const toast = document.createElement("md-toast");
+      toast.level = opts.level || "info";
+      toast.closeable = true;
+      toast.closeLabel = t("shell.close", "닫기");
+      if (typeof opts.timeout === "number") toast.timeout = opts.timeout;
+      if (opts.action && typeof opts.onAction === "function") {
+        toast.action = opts.action;
+        toast.addEventListener("action", () => opts.onAction());
+      }
+      toast.textContent = message;
+      toast.show();
+      return toast;
+    }
     const sb = $("snackbar");
-    if (toast && !isError && message && sb && typeof sb.show === "function") {
-      n.removeAttribute("data-error");
-      n.setAttribute("role", "status");
-      n.textContent = "";
+    if (sb && typeof sb.show === "function") {
       sb.textContent = message;
       sb.show();
+    }
+    return sb;
+  }
+  function showNotice(message, isError = false, toast = false) {
+    const n = $("notice");
+    if (toast && message) {
+      if (!isError) {
+        n.removeAttribute("data-error");
+        n.setAttribute("role", "status");
+        n.textContent = "";
+      }
+      showToast(message, {level: isError ? "error" : "info"});
       return;
     }
     if (isError) {
@@ -370,6 +438,7 @@
     pending = null;
     closeConfirm();
     $("snackbar")?.close?.();
+    for (const tst of document.querySelectorAll("md-toast[open]")) tst.close?.();
     clearNav();
     $("workspace").hidden = true; $("login").hidden = false;
     $("token").value = ""; $("login-error").textContent = message;
@@ -963,10 +1032,13 @@
     openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
   }
   async function postManagerAction(path, body, opts = {}) {
-    if (submitting || !manager || zone !== "secure") return;
+    if (submitting || !manager || zone !== "secure") {
+      if (typeof opts.onError === "function") opts.onError(new Error("busy"));
+      return;
+    }
     const current = epoch;
     submitting = true;
-    if (opts.pendingNotice) showNotice(opts.pendingNotice, false, false);
+    if (opts.pendingNotice) showNotice(opts.pendingNotice, false, Boolean(opts.pendingToast));
     try {
       const rawBody = typeof body === "string" ? body : JSON.stringify(body ?? {});
       const res = await request(path, {
@@ -984,6 +1056,7 @@
         }
       }
     } catch (err) {
+      if (typeof opts.onError === "function") opts.onError(err);
       if (current === epoch) {
         if (opts.refreshOnError) {
           await refresh({silent: true});
@@ -1371,33 +1444,123 @@
         : t("shell.done.issue_closed", "이슈({id})를 종결 댓글과 함께 닫았습니다.", {id: iid})
     });
   }
-  function askSeat(seatId, sessionId, question, onDone) {
-    const sid = String(seatId || "").trim(), q = String(question || "").trim();
-    if (!sid || !q) return;
-    return postManagerAction("/api/seats/" + encodeURIComponent(sid) + "/ask", {
-      session_id: String(sessionId || "default").trim() || "default",
-      question: q
-    }, {
-      pendingNotice: t("shell.ask.sending", "담당 에이전트에 질문을 보내는 중…"),
-      onResult: inq => { if (typeof onDone === "function") onDone(JSON.stringify(inq)); },
-      doneNotice: t("shell.done.seat_asked", "담당 에이전트({id})의 답변을 기록했습니다.", {id: sid})
+  function archiveCase(caseId, archived = true) {
+    const cid = String(caseId || "").trim();
+    if (!cid) return;
+    const arch = Boolean(archived);
+    return postManagerAction("/api/cases/" + encodeURIComponent(cid) + "/archive", {archived: arch}, {
+      doneNotice: arch
+        ? t("shell.done.case_archived", "케이스({id})를 아카이브했습니다.", {id: cid})
+        : t("shell.done.case_unarchived", "케이스({id}) 아카이브를 해제했습니다.", {id: cid})
     });
   }
-  function ask(caseId, decisionId, targetSeat, sessionIdOrQuestion, maybeQuestion) {
-    const hasExplicitSession = maybeQuestion !== undefined;
+  function archiveCompletedCases() {
+    return postManagerAction("/api/cases/archive-completed", {zone: String(zone || "secure")}, {
+      doneNotice: res => t("shell.done.cases_archived_bulk", "완료 및 종결된 케이스 {n}건을 아카이브했습니다.", {n: res?.count ?? 0})
+    });
+  }
+  async function runAsyncInquiry(spec) {
+    if (!manager || zone !== "secure") {
+      if (typeof spec.onError === "function") spec.onError(new Error(t("shell.session.check_token", "권한을 확인하세요.")));
+      return;
+    }
+    const sentEpoch = epoch;
+    if (spec.sentMsg) showToast(spec.sentMsg, {level: "info"});
+    try {
+      const res = await request(spec.path, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(spec.body ?? {})
+      });
+      if (sentEpoch !== epoch) return;
+      if (typeof spec.onResult === "function") spec.onResult(res);
+      const onTargetScreen = lastMenuId === spec.targetMenu;
+      if (onTargetScreen) {
+        await refresh(spec.loudRefresh ? {} : {silent: true});
+      } else {
+        lastBody = "";
+      }
+      if (sentEpoch !== epoch) return;
+      if (typeof spec.onAfterRefresh === "function") spec.onAfterRefresh(res);
+      if (spec.replyMsg) {
+        showToast(spec.replyMsg, !onTargetScreen && spec.targetPath ? {
+          level: "success",
+          timeout: 5500,
+          action: t("shell.toast.view_reply", "보러 가기"),
+          onAction: () => go(spec.targetPath)
+        } : {level: "success", timeout: 4200});
+      }
+    } catch (err) {
+      if (typeof spec.onError === "function") spec.onError(err);
+      if (sentEpoch === epoch) {
+        if (err && err.status === 401) {
+          fail(err);
+        } else {
+          const errText = String(err?.message || err || "error");
+          showToast(t("shell.error.ask_failed", "담당 에이전트({id}) 질문 전송 실패: {err}", {
+            id: spec.agentLabel || "agent",
+            err: errText
+          }), {level: "error", timeout: 6000});
+        }
+      }
+    }
+  }
+  function askSeat(seatId, sessionId, question, onDone) {
+    const sid = String(seatId || "").trim(), q = String(question || "").trim();
+    if (!sid || !q) {
+      if (typeof onDone === "function") onDone(JSON.stringify({__nerv_error: "empty"}));
+      return;
+    }
+    return runAsyncInquiry({
+      path: "/api/seats/" + encodeURIComponent(sid) + "/ask",
+      body: {
+        session_id: String(sessionId || "default").trim() || "default",
+        question: q
+      },
+      agentLabel: sid,
+      targetMenu: "seats",
+      targetPath: "/seats",
+      sentMsg: t("shell.ask.sent", "담당 에이전트({id})에게 질문을 보냈습니다.", {id: sid}),
+      replyMsg: t("shell.done.seat_asked", "담당 에이전트({id})의 응답이 도착했습니다.", {id: sid}),
+      onAfterRefresh: inq => { if (typeof onDone === "function") onDone(JSON.stringify(inq)); },
+      onError: err => {
+        if (typeof onDone === "function") {
+          onDone(JSON.stringify({__nerv_error: String(err?.message || err || "error")}));
+        }
+      }
+    });
+  }
+  function ask(caseId, decisionId, targetSeat, sessionIdOrQuestion, maybeQuestion, maybeOnDone) {
+    const hasExplicitSession = maybeQuestion !== undefined && typeof maybeQuestion !== "function";
     const sess = hasExplicitSession ? (String(sessionIdOrQuestion || "default").trim() || "default") : "default";
     const q = String(hasExplicitSession ? maybeQuestion : sessionIdOrQuestion || "").trim();
-    if (!q) return;
-    return postManagerAction("/api/decisions/ask", {
-      case_id: caseId,
-      decision_id: decisionId,
-      target_seat: targetSeat,
-      session_id: sess,
-      question: q
-    }, {
+    const onDone = typeof maybeQuestion === "function" ? maybeQuestion : maybeOnDone;
+    if (!q) {
+      if (typeof onDone === "function") onDone(JSON.stringify({__nerv_error: "empty"}));
+      return;
+    }
+    const seatLabel = String(targetSeat || "").trim() || "coordinator";
+    return runAsyncInquiry({
+      path: "/api/decisions/ask",
+      body: {
+        case_id: caseId,
+        decision_id: decisionId,
+        target_seat: targetSeat,
+        session_id: sess,
+        question: q
+      },
       loudRefresh: true,
-      pendingNotice: t("shell.ask.sending", "담당 에이전트에 질문을 보내는 중…"),
-      doneNotice: t("shell.ask.recorded", "담당 에이전트 답변을 기록했습니다.")
+      agentLabel: seatLabel,
+      targetMenu: "inbox",
+      targetPath: "/inbox",
+      sentMsg: t("shell.ask.sent_inbox", "수신함 결정 건에 대해 담당 에이전트({id})에게 질문을 보냈습니다.", {id: seatLabel}),
+      replyMsg: t("shell.ask.recorded", "수신함 질문에 대한 담당 에이전트({id})의 응답이 도착했습니다.", {id: seatLabel}),
+      onResult: inq => { if (typeof onDone === "function") onDone(JSON.stringify(inq)); },
+      onError: err => {
+        if (typeof onDone === "function") {
+          onDone(JSON.stringify({__nerv_error: String(err?.message || err || "error")}));
+        }
+      }
     });
   }
   async function submitDecision() {
@@ -1556,7 +1719,7 @@
     syncPreferenceControls: applyStaticLabels,
     resolve, resolveQuick, prune, deployRelease, rollbackRelease,
     exportRetro, publishCaseReport, publishReleaseDoc,
-    createCase, solveCase, updateCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
+    createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     planRelease, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
     provisionSeat, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,

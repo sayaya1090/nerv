@@ -65,5 +65,8 @@
   "seats.customModel": "Custom model...",
   "seats.customModelLabel": "Custom model identifier",
   "seats.magiModelPlaceholder": "e.g. claudecode/opus, codex",
-  "seats.magiModelHint": "magi provider syntax: claudecode, claudecode/sonnet, codex, codex/<model>"
+  "seats.magiModelHint": "magi provider syntax: claudecode, claudecode/sonnet, codex, codex/<model>",
+  "seats.sendingStatus": "Sending...",
+  "seats.sendFailed": "Failed to send",
+  "seats.retrySend": "Resend message"
 }

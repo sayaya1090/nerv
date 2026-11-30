@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -621,6 +623,108 @@ func resolveEffectiveCaseRunSession(explicitSession string, c *caseflow.Case, se
 		}
 	}
 	return normalizeOptionalSessionID(raw)
+}
+
+func (s *Service) consultSessionLock(key string) *sync.Mutex {
+	s.consultLocksMu.Lock()
+	defer s.consultLocksMu.Unlock()
+	if s.consultLocks == nil {
+		s.consultLocks = make(map[string]*sync.Mutex)
+	}
+	mu, ok := s.consultLocks[key]
+	if !ok {
+		mu = &sync.Mutex{}
+		s.consultLocks[key] = mu
+	}
+	return mu
+}
+
+func (s *Service) hasPersistedNativeConsultSession(st archetype.Seat, sessionID string) bool {
+	if s.stateRoot == "" {
+		return false
+	}
+	del := strings.ToLower(strings.TrimSpace(st.Delegate))
+	switch del {
+	case "agy", "magi", "claude":
+	default:
+		return false
+	}
+	p := filepath.Join(
+		s.stateRoot,
+		"session-homes",
+		string(st.Zone),
+		sanitizeSeatFilename(del)+"-"+sanitizeSeatFilename(st.SeatID),
+		sanitizeSeatFilename(sessionID),
+		".nerv-session-binding.json",
+	)
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return false
+	}
+	var b struct {
+		Harness         string `json:"harness"`
+		NativeSessionID string `json:"native_session_id"`
+	}
+	return json.Unmarshal(raw, &b) == nil && b.Harness == del && strings.TrimSpace(b.NativeSessionID) != ""
+}
+
+// preparePersistentSeatSessionWorkspace reuses a stable git worktree path per `(zone, seat, session)` under
+// `<nervInstanceDir>/consult-cells/secure/<seat>/<session>` when backed by a real repository and disk stateRoot.
+// Keeping `workdir` constant across turns preserves CLI harness session paths (`.magi-data/projects/<workdir>`,
+// `.claude/projects/<workdir>`) AND keeps the system-prompt `Working directory:` prefix identical for LLM KV cache hits!
+func (s *Service) preparePersistentSeatSessionWorkspace(ctx context.Context, st archetype.Seat, sessionID, runID string) (string, string, func(), error) {
+	if st.Zone == zone.Secure && s.stateRoot != "" {
+		if repoRoot := s.seatRepoRootPath(st); repoRoot != "" {
+			if stInfo, sErr := os.Stat(filepath.Join(repoRoot, ".git")); sErr == nil && stInfo != nil {
+				safeSeat := sanitizeSeatFilename(st.SeatID)
+				safeSess := sanitizeSeatFilename(sessionID)
+				lockKey := string(st.Zone) + "\x00" + safeSeat + "\x00" + safeSess
+				mu := s.consultSessionLock(lockKey)
+				mu.Lock()
+				unlocked := false
+				unlockOnce := func() {
+					if !unlocked {
+						unlocked = true
+						mu.Unlock()
+					}
+				}
+				baseRoot := filepath.Join(filepath.Dir(s.stateRoot), "consult-cells", "secure", safeSeat)
+				workDir := filepath.Join(baseRoot, safeSess)
+				if mkErr := os.MkdirAll(baseRoot, 0o700); mkErr == nil {
+					headOut, hErr := exec.CommandContext(ctx, "git", "-C", repoRoot, "rev-parse", "HEAD").Output()
+					targetSHA := strings.TrimSpace(string(headOut))
+					if hErr == nil && targetSHA != "" {
+						ready := false
+						if _, gErr := os.Stat(filepath.Join(workDir, ".git")); gErr == nil {
+							curOut, cErr := exec.CommandContext(ctx, "git", "-C", workDir, "rev-parse", "HEAD").Output()
+							if cErr == nil && strings.TrimSpace(string(curOut)) == targetSHA {
+								ready = true
+							} else if exec.CommandContext(ctx, "git", "-C", workDir, "checkout", "--force", "--detach", targetSHA).Run() == nil {
+								_ = exec.CommandContext(ctx, "git", "-C", workDir, "clean", "-fd").Run()
+								ready = true
+							}
+						}
+						if !ready {
+							_ = exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "prune").Run()
+							_ = os.RemoveAll(workDir)
+							if exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "add", "--force", "--detach", workDir, targetSHA).Run() == nil {
+								ready = true
+							}
+						}
+						if ready {
+							repoLabel := strings.TrimSpace(st.RepoID)
+							if repoLabel == "" {
+								repoLabel = "default"
+							}
+							return workDir, repoLabel, unlockOnce, nil
+						}
+					}
+				}
+				unlockOnce()
+			}
+		}
+	}
+	return s.prepareSeatConsultWorkspace(ctx, st, "seat-ask", runID)
 }
 
 // prepareSeatConsultWorkspace provisions an isolated read-only workspace for `st`:
@@ -1266,7 +1370,8 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 			}
 		}
 	}
-	if len(sessionTurns) > 0 {
+	hasNativeBinding := s.hasPersistedNativeConsultSession(st, sessID)
+	if !hasNativeBinding && len(sessionTurns) > 0 {
 		var turnLines []string
 		for _, pt := range sessionTurns {
 			turnLines = append(turnLines, "Q: "+pt.Question)
@@ -1284,7 +1389,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 
 	if len(s.delegates) > 0 {
 		if del, hasDel := s.delegates[st.Delegate]; hasDel {
-			askDir, _, cleanupDir, dErr := s.prepareSeatConsultWorkspace(ctx, st, "seat-ask", inqID)
+			askDir, _, cleanupDir, dErr := s.preparePersistentSeatSessionWorkspace(ctx, st, sessID, inqID)
 			if dErr != nil {
 				consultErrStr = dErr.Error()
 			} else {

@@ -39,6 +39,8 @@ public class Inbox implements EntryPoint {
     private final Map<String, String> draftQuestions = new HashMap<>();
     private final Map<String, String> draftSeats = new HashMap<>();
     private final Map<String, String> draftSessions = new HashMap<>();
+    private final Map<String, String[]> pendingQuestions = new HashMap<>();
+    private final Map<String, String[]> failedQuestions = new HashMap<>();
 
     public void onModuleLoad() {
         Host.onEvidenceInvalidated(this::clearToken);
@@ -327,7 +329,7 @@ public class Inbox implements EntryPoint {
                         ? ("case_propose".equals(kind) ? Labels.t("inbox.s061", "제안 기각") : Labels.t("inbox.s020", "케이스 중단"))
                         : key);
                 if ("defer".equals(key)) {
-                    textActionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), Icons.CLOCK);
+                    actionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), false, Icons.CLOCK, false);
                 } else {
                     actionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), false, "abort_case".equals(key) ? Icons.BAN : null, false);
                 }
@@ -472,6 +474,9 @@ public class Inbox implements EntryPoint {
         }
         input.addEventListener("input", evt -> draftQuestions.put(cardKey, fieldValue(input)));
 
+        HTMLElement pendingSlot = add(box, "div", "");
+        pendingSlot.className = "inquiry-pending-slot";
+
         HTMLElement presets = add(box, "md-chip-set", "");
         presets.className = "inquiry-presets";
         String[] quickQuestions = new String[]{
@@ -553,18 +558,151 @@ public class Inbox implements EntryPoint {
             rebuildSessionOptions.run();
         });
 
+        HTMLElement sendBtn = add(formRow, "md-filled-tonal-button", Labels.t("inbox.s042", "질문 보내기"));
+        sendBtn.className = "inquiry-send";
+        Icons.slot(sendBtn, "icon", Icons.PAPER_PLANE);
+
+        final java.util.function.Consumer<String[]>[] dispatchInquiryRef = new java.util.function.Consumer[]{null};
+
+        Runnable renderPendingSlot = () -> {
+            while (pendingSlot.firstChild != null) pendingSlot.removeChild(pendingSlot.firstChild);
+            String[] pendingInfo = pendingQuestions.get(cardKey);
+            String[] failedInfo = pendingInfo == null ? failedQuestions.get(cardKey) : null;
+            if (pendingInfo == null && failedInfo == null) {
+                pendingSlot.setAttribute("hidden", "");
+                sendBtn.removeAttribute("disabled");
+                return;
+            }
+            pendingSlot.removeAttribute("hidden");
+            if (pendingInfo != null) {
+                sendBtn.setAttribute("disabled", "");
+                String pSeat = pendingInfo[0];
+                String pSess = pendingInfo[1];
+                String pQuestion = pendingInfo[2];
+                String displaySess = pSess.length() > 18 ? (pSess.substring(0, 8) + "...") : pSess;
+
+                HTMLElement pendingThread = add(pendingSlot, "div", "");
+                pendingThread.className = "inquiry-pending-thread";
+                HTMLElement pendingTurn = add(pendingThread, "div", "");
+                pendingTurn.className = "chat-exchange chat-exchange-pending";
+                pendingTurn.setAttribute("data-pending", "true");
+
+                HTMLElement userBubble = add(pendingTurn, "div", "");
+                userBubble.className = "chat-bubble chat-bubble-user";
+                HTMLElement userMeta = add(userBubble, "div", "");
+                userMeta.className = "chat-bubble-meta";
+                HTMLElement sessTag = add(userMeta, "span", "[" + displaySess + "]");
+                sessTag.className = "chat-session-tag";
+                sessTag.title = pSess;
+                HTMLElement userBody = add(userBubble, "div", "");
+                userBody.className = "chat-user-body";
+                renderMarkdown(userBody, pQuestion);
+
+                HTMLElement agentBubble = add(pendingTurn, "div", "");
+                agentBubble.className = "chat-bubble chat-bubble-agent chat-bubble-pending";
+                agentBubble.setAttribute("role", "status");
+                agentBubble.setAttribute("aria-live", "polite");
+                agentBubble.setAttribute("aria-busy", "true");
+                HTMLElement agentHead = add(agentBubble, "div", "");
+                agentHead.className = "inquiry-meta chat-agent-head";
+                add(agentHead, "span", pSeat).className = "inquiry-speaker";
+
+                HTMLElement pendingStatus = add(agentBubble, "div", "");
+                pendingStatus.className = "chat-pending-status";
+                HTMLElement spinner = (HTMLElement) DomGlobal.document.createElement("md-circular-progress");
+                spinner.className = "chat-pending-spinner";
+                spinner.setAttribute("indeterminate", "");
+                spinner.setAttribute("aria-hidden", "true");
+                pendingStatus.appendChild(spinner);
+                add(pendingStatus, "span", Labels.t("inbox.sendingStatus", "보내는 중..."));
+                return;
+            }
+            sendBtn.removeAttribute("disabled");
+            final String fSeat = failedInfo[0];
+            final String fSess = failedInfo[1];
+            final String fQuestion = failedInfo[2];
+            final String fErr = failedInfo.length > 3 ? failedInfo[3] : "";
+            String displaySess = fSess.length() > 18 ? (fSess.substring(0, 8) + "...") : fSess;
+
+            HTMLElement failedThread = add(pendingSlot, "div", "");
+            failedThread.className = "inquiry-pending-thread";
+            HTMLElement failedTurn = add(failedThread, "div", "");
+            failedTurn.className = "chat-exchange chat-exchange-failed";
+            failedTurn.setAttribute("data-failed", "true");
+
+            HTMLElement failedWrap = add(failedTurn, "div", "");
+            failedWrap.className = "chat-user-failed-wrap";
+
+            HTMLElement retryBtn = (HTMLElement) DomGlobal.document.createElement("md-icon-button");
+            retryBtn.className = "chat-retry-btn";
+            retryBtn.setAttribute("type", "button");
+            String retryLabel = Labels.t("inbox.retrySend", "다시 보내기");
+            retryBtn.setAttribute("aria-label", retryLabel);
+            retryBtn.title = retryLabel;
+            Icons.inline(retryBtn, Icons.ARROWS_ROTATE);
+            retryBtn.addEventListener("click", evt -> {
+                if (dispatchInquiryRef[0] != null) {
+                    dispatchInquiryRef[0].accept(new String[]{fSeat, fSess, fQuestion});
+                }
+            });
+            failedWrap.appendChild(retryBtn);
+
+            HTMLElement userBubble = add(failedWrap, "div", "");
+            userBubble.className = "chat-bubble chat-bubble-user";
+            HTMLElement userMeta = add(userBubble, "div", "");
+            userMeta.className = "chat-bubble-meta";
+            HTMLElement sessTag = add(userMeta, "span", "[" + displaySess + "]");
+            sessTag.className = "chat-session-tag";
+            sessTag.title = fSess;
+            add(userMeta, "span", Labels.t("inbox.sendFailed", "전송 실패")).className = "chat-failed-badge";
+            HTMLElement userBody = add(userBubble, "div", "");
+            userBody.className = "chat-user-body";
+            renderMarkdown(userBody, fQuestion);
+
+            if (!fErr.trim().isEmpty()) {
+                add(failedTurn, "div", fErr).className = "chat-failed-error";
+            }
+        };
+
+        dispatchInquiryRef[0] = args -> {
+            if (pendingQuestions.containsKey(cardKey)) return;
+            final String resolvedSeat = args[0];
+            final String resolvedSess = args[1];
+            final String q = args[2];
+            failedQuestions.remove(cardKey);
+            sessionBox.selectExisting(resolvedSess);
+            draftSessions.put(cardKey, resolvedSess);
+            draftQuestions.remove(cardKey);
+            pendingQuestions.put(cardKey, new String[]{resolvedSeat, resolvedSess, q});
+            renderPendingSlot.run();
+            Host.ask(caseId, decisionId, resolvedSeat, resolvedSess, q, resJson -> {
+                pendingQuestions.remove(cardKey);
+                JSONObject parsed = parse(resJson);
+                String errMsg = str(parsed, "__nerv_error");
+                boolean failed = resJson == null || resJson.trim().isEmpty() || !errMsg.isEmpty();
+                if (failed) {
+                    failedQuestions.put(cardKey, new String[]{resolvedSeat, resolvedSess, q, errMsg});
+                    renderPendingSlot.run();
+                } else {
+                    failedQuestions.remove(cardKey);
+                }
+            });
+        };
+        renderPendingSlot.run();
+
         Runnable send = () -> {
+            if (pendingQuestions.containsKey(cardKey)) return;
             String q = fieldValue(input).trim();
             if (q.isEmpty()) {
                 input.focus();
                 return;
             }
+            String resolvedSeat = fieldValue(seatSelect).trim();
+            if (resolvedSeat.isEmpty()) resolvedSeat = initialSeat;
             String resolvedSess = sessionBox.currentSession();
             if (resolvedSess.isEmpty()) resolvedSess = "default";
-            sessionBox.selectExisting(resolvedSess);
-            draftSessions.put(cardKey, resolvedSess);
-            draftQuestions.remove(cardKey);
-            Host.ask(caseId, decisionId, fieldValue(seatSelect), resolvedSess, q);
+            setFieldValue(input, "");
+            dispatchInquiryRef[0].accept(new String[]{resolvedSeat, resolvedSess, q});
         };
         input.addEventListener("keydown", evt -> {
             KeyboardEvent ke = Js.uncheckedCast(evt);
@@ -573,9 +711,6 @@ public class Inbox implements EntryPoint {
                 send.run();
             }
         });
-        HTMLElement sendBtn = add(formRow, "md-filled-tonal-button", Labels.t("inbox.s042", "질문하기"));
-        sendBtn.className = "inquiry-send";
-        Icons.slot(sendBtn, "icon", Icons.PAPER_PLANE);
         sendBtn.addEventListener("click", evt -> send.run());
     }
 

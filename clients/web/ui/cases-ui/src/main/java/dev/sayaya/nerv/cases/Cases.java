@@ -38,6 +38,8 @@ public class Cases implements EntryPoint {
     private boolean attachOpen = false;
     private boolean opsOpen = false;
     private boolean steerOpen = false;
+    private boolean archiveOpen = false;
+    private String archiveQuery = "";
     private final Set<String> selectedIssueIds = new LinkedHashSet<>();
     private final Map<String, String> lastFindingsByCase = new HashMap<>();
     private final Map<String, String> activeTabByCase = new HashMap<>();
@@ -521,68 +523,199 @@ public class Cases implements EntryPoint {
     private final HTMLElement[] caseLanes = new HTMLElement[4];
 
     private void renderOverview(List<JSONObject> rows, JSONObject squadMatrix) {
-        List<CasePipelineRow> pipeRows = new ArrayList<>(rows.size());
+        List<JSONObject> activeRows = new ArrayList<>();
+        List<JSONObject> archivedRows = new ArrayList<>();
+        int finalizedUnarchived = 0;
         for (JSONObject row : rows) {
-            String id = str(row, "case_id");
-            String state = str(row, "state");
-            List<JSONValue> activeRuns = values(row, "active_runs");
-            pipeRows.add(new CasePipelineRow(
-                    id,
-                    str(row, "goal"),
-                    state,
-                    stateLabel(state),
-                    str(row, "assigned_seat"),
-                    !activeRuns.isEmpty() || "cell_running".equals(state),
-                    parseCaseSteps(row),
-                    () -> Host.go("/cases/" + URL.encodePathSegment(id))
-            ));
+            if (bool(row, "archived")) {
+                archivedRows.add(row);
+            } else {
+                activeRows.add(row);
+                String st = str(row, "state");
+                if ("verified".equals(st) || "closed".equals(st) || bool(row, "aborted")) {
+                    finalizedUnarchived++;
+                }
+            }
         }
-        JSONArray pipeline = new JSONArray();
-        for (JSONObject row : rows) {
-            JSONObject item = fields(row, "case_id", "goal", "state", "assigned_seat", "steps");
-            item.put("running", JSONBoolean.getInstance(!values(row, "active_runs").isEmpty()));
-            pipeline.set(pipeline.size(), item);
-        }
-        panel("pipeline", () -> dynamicCasePipeline(root(), pipeRows), pipeline);
-        panel("squads", () -> SquadMatrix.render(root(), squadMatrix), squadMatrix);
-        int[] counts = new int[4];
-        for (JSONObject row : rows) counts[operationalLane(str(row, "state"), !values(row, "active_runs").isEmpty(), !values(row, "recent_outputs").isEmpty())]++;
-        String subtitle = Labels.t("cases.s004", "총 ") + rows.size() + Labels.t("cases.s005", "건");
-        HTMLElement board = panel("board", () -> {
-            HTMLElement lanes = kanbanBoard(
-                    root(),
-                    "CASE KANBAN BOARD",
-                    Labels.t("cases.s003", "진행 단계별 케이스 칸반"),
-                    subtitle,
-                    "case-board"
-            );
-            HTMLElement laneQueue = kanbanLaneWithIcon(lanes, Labels.t("cases.laneQueue", "대기 및 준비"), "neutral", Icons.CLOCK);
-            HTMLElement laneRunning = kanbanLaneWithIcon(lanes, Labels.t("cases.laneRunning", "에이전트 자율 수행 중"), "active", Icons.GEARS);
-            HTMLElement laneAttention = kanbanLaneWithIcon(lanes, Labels.t("cases.laneAttention", "관리자 확인 및 조율"), "warn", Icons.SHIELD_CHECK);
-            HTMLElement laneDone = kanbanLaneWithIcon(lanes, Labels.t("cases.laneDone", "완료 및 종결"), "done", Icons.CIRCLE_CHECK_SOLID);
+        final int finalizedCount = finalizedUnarchived;
 
-            caseLanes[0] = laneQueue;
-            caseLanes[1] = laneRunning;
-            caseLanes[2] = laneAttention;
-            caseLanes[3] = laneDone;
-            finishKanban(lanes, counts);
+        if (!activeRows.isEmpty()) {
+            List<CasePipelineRow> pipeRows = new ArrayList<>(activeRows.size());
+            for (JSONObject row : activeRows) {
+                String id = str(row, "case_id");
+                String state = str(row, "state");
+                List<JSONValue> activeRuns = values(row, "active_runs");
+                pipeRows.add(new CasePipelineRow(
+                        id,
+                        str(row, "goal"),
+                        state,
+                        stateLabel(state),
+                        str(row, "assigned_seat"),
+                        !activeRuns.isEmpty() || "cell_running".equals(state),
+                        parseCaseSteps(row),
+                        () -> Host.go("/cases/" + URL.encodePathSegment(id))
+                ));
+            }
+            JSONArray pipeline = new JSONArray();
+            for (JSONObject row : activeRows) {
+                JSONObject item = fields(row, "case_id", "goal", "state", "assigned_seat", "steps");
+                item.put("running", JSONBoolean.getInstance(!values(row, "active_runs").isEmpty()));
+                pipeline.set(pipeline.size(), item);
+            }
+            panel("pipeline", () -> dynamicCasePipeline(root(), pipeRows), pipeline);
+            panel("squads", () -> SquadMatrix.render(root(), squadMatrix), squadMatrix);
+            int[] counts = new int[4];
+            for (JSONObject row : activeRows) counts[operationalLane(str(row, "state"), !values(row, "active_runs").isEmpty(), !values(row, "recent_outputs").isEmpty())]++;
+            String subtitle = Labels.t("cases.s004", "총 ") + activeRows.size() + Labels.t("cases.s005", "건");
+            HTMLElement board = panel("board", () -> {
+                HTMLElement lanes = kanbanBoard(
+                        root(),
+                        "CASE KANBAN BOARD",
+                        Labels.t("cases.s003", "진행 단계별 케이스 칸반"),
+                        subtitle,
+                        "case-board"
+                );
+                HTMLElement laneQueue = kanbanLaneWithIcon(lanes, Labels.t("cases.laneQueue", "대기 및 준비"), "neutral", Icons.CLOCK);
+                HTMLElement laneRunning = kanbanLaneWithIcon(lanes, Labels.t("cases.laneRunning", "에이전트 자율 수행 중"), "active", Icons.GEARS);
+                HTMLElement laneAttention = kanbanLaneWithIcon(lanes, Labels.t("cases.laneAttention", "관리자 확인 및 조율"), "warn", Icons.SHIELD_CHECK);
+                HTMLElement laneDone = kanbanLaneWithIcon(lanes, Labels.t("cases.laneDone", "완료 및 종결"), "done", Icons.CIRCLE_CHECK_SOLID);
+
+                caseLanes[0] = laneQueue;
+                caseLanes[1] = laneRunning;
+                caseLanes[2] = laneAttention;
+                caseLanes[3] = laneDone;
+                finishKanban(lanes, counts);
+            });
+            updateBoardCounts(board, caseLanes, counts, subtitle);
+
+            for (JSONObject row : activeRows) {
+                String id = str(row, "case_id");
+                String state = str(row, "state");
+                List<JSONValue> activeRuns = values(row, "active_runs");
+                List<JSONValue> recentOutputs = values(row, "recent_outputs");
+
+                HTMLElement targetLane = caseLanes[operationalLane(state, !activeRuns.isEmpty(), !recentOutputs.isEmpty())];
+                JSONObject cardInputs = fields(row, "case_id", "goal", "state", "assigned_seat", "assigned_session", "steps", "external_links",
+                        "aborted", "archived", "gates_passed", "gates_total", "appetite", "forecast");
+                HTMLElement card = panelAt(targetLane, "card/" + id, () -> renderOverviewCard(row),
+                        cardInputs, !activeRuns.isEmpty(), values(row, "steering_notes").size());
+                HTMLElement preview = (HTMLElement) card.querySelector(".case-output-slot");
+                panelAt(preview, "preview/" + id, () -> renderCaseCardOutputSnippet(root(), activeRuns, recentOutputs), activeRuns, recentOutputs);
+            }
+        } else {
+            panel("empty-active", () -> empty(Labels.t("cases.archiveEmpty", "현재 활성 칸반 보드의 케이스가 모두 아카이브되었습니다.")));
+        }
+
+        if (!archivedRows.isEmpty() || (Host.canManage() && finalizedCount > 0)) {
+            JSONArray archInputs = new JSONArray();
+            for (JSONObject r : archivedRows) {
+                archInputs.set(archInputs.size(), fields(r, "case_id", "goal", "details", "state", "aborted", "assigned_seat", "external_ref", "archived_at"));
+            }
+            panel("archived", () -> renderArchivedCasesPanel(archivedRows, finalizedCount), archInputs, finalizedCount);
+        }
+    }
+
+    private void renderArchivedCasesPanel(List<JSONObject> archivedRows, int finalizedUnarchivedCount) {
+        HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        panel.id = "archived-cases-panel";
+        panel.className = "flow-panel form-panel archived-cases-panel";
+        if (archiveOpen || !archiveQuery.trim().isEmpty()) {
+            panel.open = true;
+        }
+        panel.addEventListener("toggle", evt -> archiveOpen = panel.open);
+
+        HTMLElement sum = add(panel, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.BOX_ARCHIVE);
+        add(sum, "span", Labels.t("cases.archivedPanelTitle", "아카이브된 케이스 (")
+                + archivedRows.size() + Labels.t("cases.s005", "건") + ")");
+
+        HTMLElement bar = add(panel, "div", "");
+        bar.className = "archive-toolbar-row";
+
+        HTMLElement searchField = textField(bar,
+                Labels.t("cases.archiveSearchLabel", "아카이브된 케이스 검색"),
+                Labels.t("cases.archiveSearchPlaceholder", "케이스 ID, 목표, 상세 내용, 담당 에이전트, 이슈 참조로 검색..."),
+                Icons.MAGNIFYING_GLASS);
+        searchField.id = "archive-case-search";
+        if (!archiveQuery.isEmpty()) {
+            setFieldValue(searchField, archiveQuery);
+        }
+
+        if (Host.canManage() && finalizedUnarchivedCount > 0) {
+            HTMLElement bulkBtn = actionWithIcon(bar,
+                    Labels.t("cases.archiveBulk", "완료 및 종결 일괄 아카이브") + " (" + finalizedUnarchivedCount + ")",
+                    Host::archiveCompletedCases, false, Icons.BOX_ARCHIVE, false);
+            bulkBtn.id = "archive-completed-cases-btn";
+        }
+
+        HTMLElement list = add(panel, "div", "");
+        list.className = "archived-case-list";
+
+        Runnable redrawList = () -> {
+            while (list.firstChild != null) list.removeChild(list.firstChild);
+            String q = archiveQuery == null ? "" : archiveQuery.trim().toLowerCase();
+            String[] tokens = q.isEmpty() ? new String[0] : q.split("\\s+");
+            int shown = 0;
+            for (JSONObject row : archivedRows) {
+                String id = str(row, "case_id");
+                String goal = str(row, "goal");
+                String details = str(row, "details");
+                String seat = str(row, "assigned_seat");
+                String state = str(row, "state");
+                String extRef = str(row, "external_ref");
+                String blob = (id + " " + goal + " " + details + " " + seat + " " + state + " " + stateLabel(state) + " " + extRef).toLowerCase();
+                boolean match = true;
+                for (String tok : tokens) {
+                    if (!tok.isEmpty() && !blob.contains(tok)) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (!match) continue;
+                shown++;
+
+                HTMLElement item = add(list, "div", "");
+                item.className = "archived-case-item";
+                item.setAttribute("data-archived-case", id);
+
+                HTMLElement main = add(item, "div", "");
+                main.className = "archived-case-main";
+                HTMLElement head = add(main, "div", "");
+                head.className = "archived-case-head";
+                add(head, "code", id);
+                String badgeLbl = bool(row, "aborted") ? Labels.t("cases.s068", "중단됨") : stateLabel(state);
+                add(head, "small", badgeLbl).setAttribute("data-tone", bool(row, "aborted") ? "warn" : stateTone(state));
+                if (!seat.isEmpty()) {
+                    add(head, "small", seat).setAttribute("data-tone", "neutral");
+                }
+                add(main, "strong", goal).className = "issue-triage-title";
+                externalLinks(main, values(row, "external_links"));
+
+                HTMLElement acts = add(item, "div", "");
+                acts.className = "archived-case-actions";
+                if (Host.canManage()) {
+                    HTMLElement unarchBtn = actionWithIcon(acts, Labels.t("cases.unarchive", "아카이브 해제"),
+                            () -> Host.archiveCase(id, false), false, Icons.ROTATE_LEFT, false);
+                    unarchBtn.classList.add("unarchive-case-btn");
+                }
+                actionWithIcon(acts, Labels.t("cases.s010", "상세 보기"),
+                        () -> Host.go("/cases/" + URL.encodePathSegment(id)), false, Icons.ARROW_RIGHT, true);
+            }
+            if (shown == 0) {
+                String emptyMsg = archivedRows.isEmpty()
+                        ? Labels.t("cases.archiveNoMatch", "검색어와 일치하는 아카이브된 케이스가 없습니다.")
+                        : Labels.t("cases.archiveNoMatch", "검색어와 일치하는 아카이브된 케이스가 없습니다.");
+                add(list, "p", emptyMsg).className = "agent-output-empty";
+            }
+        };
+
+        searchField.addEventListener("input", evt -> {
+            archiveQuery = fieldValue(searchField);
+            redrawList.run();
         });
-        updateBoardCounts(board, caseLanes, counts, subtitle);
-
-        for (JSONObject row : rows) {
-            String id = str(row, "case_id");
-            String state = str(row, "state");
-            List<JSONValue> activeRuns = values(row, "active_runs");
-            List<JSONValue> recentOutputs = values(row, "recent_outputs");
-
-            HTMLElement targetLane = caseLanes[operationalLane(state, !activeRuns.isEmpty(), !recentOutputs.isEmpty())];
-            JSONObject cardInputs = fields(row, "case_id", "goal", "state", "assigned_seat", "assigned_session", "steps", "external_links",
-                    "aborted", "gates_passed", "gates_total", "appetite", "forecast");
-            HTMLElement card = panelAt(targetLane, "card/" + id, () -> renderOverviewCard(row),
-                    cardInputs, !activeRuns.isEmpty(), values(row, "steering_notes").size());
-            HTMLElement preview = (HTMLElement) card.querySelector(".case-output-slot");
-            panelAt(preview, "preview/" + id, () -> renderCaseCardOutputSnippet(root(), activeRuns, recentOutputs), activeRuns, recentOutputs);
-        }
+        redrawList.run();
+        root().appendChild(panel);
     }
 
     private void renderOverviewCard(JSONObject row) {
@@ -624,6 +757,10 @@ public class Cases implements EntryPoint {
             HTMLElement steerBtn = actionWithIcon(cardFoot, Labels.t("cases.s148", "추가 지시 보내기"),
                     () -> Host.openCaseSteer(id), "at_risk".equals(state), Icons.COMPASS_DRAFTING, false);
             steerBtn.classList.add("case-steer-shortcut-btn");
+        } else if (Host.canManage() && isFinal) {
+            HTMLElement archBtn = actionWithIcon(cardFoot, Labels.t("cases.archive", "아카이브"),
+                    () -> Host.archiveCase(id, true), false, Icons.BOX_ARCHIVE, false);
+            archBtn.classList.add("archive-case-btn");
         }
         actionWithIcon(cardFoot, Labels.t("cases.s010", "상세 보기"), openDetail, false, Icons.ARROW_RIGHT, true);
 
@@ -751,7 +888,7 @@ public class Cases implements EntryPoint {
         if (feedParent != null) {
             renderAgentOutputFeed(feedParent, Host.canManage() && !finalized ? active : new ArrayList<>(), recent);
         }
-        panelAt(detailFooter, "actions", () -> renderDetailActions(id, row), fields(row, "can_export_retro", "can_publish_wiki"));
+        panelAt(detailFooter, "actions", () -> renderDetailActions(id, row), fields(row, "can_export_retro", "can_publish_wiki", "archived", "state", "aborted"));
         panel("graph", () -> {
             HTMLElement graph = renderDynamicCaseStageGraph(id, state, parseCaseSteps(row), !finalized && Host.canManage());
             graph.classList.add("case-stage-panel");
@@ -838,9 +975,22 @@ public class Cases implements EntryPoint {
     private void renderDetailActions(String id, JSONObject row) {
         HTMLElement detailActions = add(root(), "footer", "");
         actionWithIcon(detailActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
-        if (!bool(row, "can_export_retro") && !bool(row, "can_publish_wiki")) return;
+        String st = str(row, "state");
+        boolean isFinal = "verified".equals(st) || "closed".equals(st) || bool(row, "aborted");
+        boolean isArchived = bool(row, "archived");
+        boolean hasReports = bool(row, "can_export_retro") || bool(row, "can_publish_wiki");
+        if (!hasReports && !(Host.canManage() && isFinal)) return;
         HTMLElement reports = add(detailActions, "div", "");
         reports.className = "case-report-actions";
+        if (Host.canManage() && isFinal) {
+            HTMLElement archBtn = actionWithIcon(reports,
+                    isArchived ? Labels.t("cases.unarchive", "아카이브 해제") : Labels.t("cases.archive", "아카이브"),
+                    () -> Host.archiveCase(id, !isArchived),
+                    false,
+                    isArchived ? Icons.ROTATE_LEFT : Icons.BOX_ARCHIVE,
+                    false);
+            archBtn.classList.add(isArchived ? "unarchive-case-btn" : "archive-case-btn");
+        }
         if (bool(row, "can_export_retro")) {
             actionWithIcon(reports, Labels.t("cases.s069", "보고서 발행 (Obsidian)"),
                     () -> Host.publishCaseReport(id, "obsidian", ""), false, Icons.FILE_LINES, false);

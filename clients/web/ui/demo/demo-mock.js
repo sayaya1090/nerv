@@ -2199,6 +2199,33 @@
       if (method === "POST" && path === "/api/issues/propose") return proposeDemoIssues(body);
       const closeIssMatch = /^\/api\/issues\/([^/]+)\/close$/.exec(path);
       if (method === "POST" && closeIssMatch) return closeDemoIssue(decodeURIComponent(closeIssMatch[1]), body);
+      if (method === "POST" && path === "/api/cases/archive-completed") {
+        const targetZone = String(body.zone || "secure") === "open" ? "open" : "secure";
+        let count = 0;
+        const nowIso = new Date().toISOString();
+        for (const c of state.cases) {
+          if (targetZone === "open" && c.zone !== "open") continue;
+          const isFin = c.state === "verified" || c.state === "closed" || Boolean(c.aborted);
+          if (isFin && !c.archived) {
+            c.archived = true;
+            c.archived_at = nowIso;
+            count++;
+          }
+        }
+        return json(200, {zone: targetZone, count});
+      }
+      const archCaseMatch = /^\/api\/cases\/([^/]+)\/archive$/.exec(path);
+      if (method === "POST" && archCaseMatch) {
+        const cid = decodeURIComponent(archCaseMatch[1]);
+        const c = state.cases.find(x => x.case_id === cid);
+        if (!c) return json(404, {error: "case not found"});
+        const wantArch = body.archived === undefined ? true : Boolean(body.archived);
+        const isFin = c.state === "verified" || c.state === "closed" || Boolean(c.aborted);
+        if (wantArch && !isFin) return json(400, {error: "only completed, closed, or aborted cases can be archived"});
+        c.archived = wantArch;
+        c.archived_at = wantArch ? new Date().toISOString() : "";
+        return json(200, {case_id: cid, archived: c.archived, archived_at: c.archived_at});
+      }
       if (method === "POST" && path === "/api/cases") return createDemoCase(body);
       if (method === "POST" && path === "/api/seats") return provisionDemoSeat(body);
       const askSeatMatch = /^\/api\/seats\/([^/]+)\/ask$/.exec(path);

@@ -88,12 +88,24 @@ async function run() {
     assert.equal(await manager.locator('.task-board .lane').count(), 4);
     assert.match(new URL(manager.url()).pathname, at('/cases/CASE-11'));
 
-    // Closed case CASE-07: verify Confluence & Obsidian completion report publishing!
+    // Closed case CASE-07: verify Confluence & Obsidian completion report publishing, plus Case Archiving & Archive Search!
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-07'}).locator('h2.card-link-title').click();
     await manager.locator('.published-docs-panel').waitFor();
     await manager.getByText('보고서 발행 (Confluence)', {exact: true}).click();
     await manager.getByText('컨플루언스 완료 보고서를 발행했습니다', {exact: false}).waitFor();
+    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await manager.locator('md-outlined-card[data-case-id="CASE-07"] .archive-case-btn').click();
+    await manager.getByText('케이스(CASE-07)를 아카이브했습니다.', {exact: false}).first().waitFor();
+    assert.equal(await manager.locator('.case-board md-outlined-card[data-case-id="CASE-07"]').count(), 0, 'archived case must disappear from active Kanban board');
+    await manager.locator('#archived-cases-panel > summary').click();
+    await manager.locator('#archive-case-search input').fill('웹훅');
+    await manager.locator('[data-archived-case="CASE-07"]').waitFor();
+    await manager.locator('#archive-case-search input').fill('존재하지않는검색어999');
+    assert.equal(await manager.locator('[data-archived-case="CASE-07"]').count(), 0, 'non-matching archive search must hide non-matching archived cases');
+    await manager.locator('#archive-case-search input').fill('');
+    await manager.locator('[data-archived-case="CASE-07"] .unarchive-case-btn').click();
+    await manager.locator('.case-board md-outlined-card[data-case-id="CASE-07"]').waitFor();
 
     await manager.locator(`#railNav .dest[href="${base}/hub"]`).click();
     await manager.locator('svg.flow-svg.lineage-graph .flow-edge').first().waitFor();
@@ -170,7 +182,7 @@ async function run() {
     await manager.locator('#ask-seat-session-select [data-session-value="default"]').click();
     await manager.locator('#ask-seat-question textarea').fill('과금 이벤트 멱등성 키 규칙 알려줘\n중복 결제 방지 조건도 정리해 줘');
     await manager.locator('#submit-seat-ask').click();
-    await manager.getByText('담당 에이전트(billing-api)의 답변을 기록했습니다.', {exact: false}).first().waitFor();
+    await manager.getByText('담당 에이전트(billing-api)의 응답이 도착했습니다.', {exact: false}).first().waitFor();
     await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '[default]'}).first().waitFor();
     await manager.locator('#new-seat-session-chip').click();
     await manager.locator('#ask-seat-question textarea').fill('두 번째 독립 세션 질문입니다');

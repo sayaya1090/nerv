@@ -87,7 +87,7 @@ async function run() {
     await manager.getByText('코디네이터 요약 - 에이전트 런타임 미호출',{exact:true}).waitFor();
     await manager.getByText('[review-s2] 질문 (orders-api 앞):', {exact: false}).first().waitFor();
     await manager.locator('.inquiry-turn .inquiry-a').first().waitFor();
-    assert.equal(await manager.locator('#snackbar').evaluate(el => el.open), true, 'snackbar must open upon recording inquiry answer');
+    assert((await manager.locator('.md-toast-stack md-toast[open]').count()) >= 1, 'sayaya-ui md-toast must open upon sending/recording inquiry answer');
     const inboxText = await manager.locator('#nerv-view').innerText();
     assert(!inboxText.includes('원본 SHA-256') && !inboxText.includes('검토 해시') && !inboxText.includes('담당석'), 'raw SHA-256 labels or deprecated 담당석 must not appear on inbox cards');
     const isSingleColInbox = await manager.evaluate(() => {
@@ -360,10 +360,32 @@ async function run() {
     assert(ordersFooterBox.count === 2 && ordersFooterBox.sameRow && ordersFooterBox.fillsCardWidth,
       'seat card footer buttons must sit side-by-side filling card width: ' + JSON.stringify(ordersFooterBox));
     await manager.getByText('원칙 삭제',{exact:true}).click();
+    const confirmHeights = await manager.evaluate(async () => {
+      await new Promise(r => setTimeout(r, 240));
+      const c = document.getElementById('cancel').getBoundingClientRect();
+      const a = document.getElementById('apply').getBoundingClientRect();
+      return {ch: Math.round(c.height * 10) / 10, ah: Math.round(a.height * 10) / 10, cTop: Math.round(c.top), aTop: Math.round(a.top)};
+    });
+    assert(Math.abs(confirmHeights.ch - confirmHeights.ah) <= 0.5 && Math.abs(confirmHeights.cTop - confirmHeights.aTop) <= 1,
+      'confirm dialog buttons (#cancel and #apply) must share identical height and vertical alignment: ' + JSON.stringify(confirmHeights));
     await manager.locator('#apply').click();
     await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor({state:'detached'});
 
-    // Verify chat window layout, session auto-reuse, horizontal title-only session tabs, content search in SessionSuggestBox, bounded scroll, GFM pipe table + <br> rendering, and bottom spacing beneath #submit-seat-ask!
+    // Verify sticky top toolbar (#stream and #zone stay pinned at top when scrolling down):
+    const stickyCheck = await manager.evaluate(async () => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      await new Promise(r => setTimeout(r, 60));
+      const tb = document.querySelector('header.toolbar').getBoundingClientRect();
+      const st = document.getElementById('stream').getBoundingClientRect();
+      const zn = document.getElementById('zone').getBoundingClientRect();
+      const scrolledY = window.scrollY;
+      window.scrollTo(0, 0);
+      return {scrolledY, tbTop: Math.round(tb.top), stVisible: st.bottom > 0 && st.top >= -1, znVisible: zn.bottom > 0 && zn.top >= -1};
+    });
+    assert(stickyCheck.tbTop === 0 && stickyCheck.stVisible && stickyCheck.znVisible,
+      'top toolbar (#stream and #zone) must remain sticky at top=0 on scroll: ' + JSON.stringify(stickyCheck));
+
+    // Verify chat window layout, session auto-reuse, horizontal title-only session tabs, content search in SessionSuggestBox, bounded scroll, GFM pipe table + <br> rendering, failed-send retry icon button, and cross-screen reply md-toast!
     await manager.locator('details.seat-console-panel > summary').click();
     await manager.locator('#submit-seat-ask').waitFor();
     // orders-api must automatically default to its active session (review-s2) from the earlier Inbox inquiry, displaying human-readable title only!
@@ -381,10 +403,65 @@ async function run() {
     await manager.locator('#ask-seat-session-select [data-session-value="review-s2"] .session-opt-sub').filter({hasText: '추가 검토 조건'}).first().waitFor();
     await manager.locator('#ask-seat-session-select [data-session-value="review-s2"]').click();
     await manager.locator('#ask-seat-question textarea').fill('검토 요약:\n| 항목 | 값 |\n|:---|---:|\n| 상태 | 정상<br>검증완료 |');
+    let releaseSeatAsk, markSeatAskInFlight;
+    const holdSeatAsk = new Promise(r => releaseSeatAsk = r);
+    const seatAskInFlight = new Promise(r => markSeatAskInFlight = r);
+    let askAttempt = 0;
+    await manager.route('**/api/seats/orders-api/ask', async route => {
+      askAttempt++;
+      if (askAttempt === 1) {
+        await route.fulfill({status: 500, contentType: 'application/json', body: JSON.stringify({error: '일시적 통신 장애'})});
+        return;
+      }
+      if (askAttempt === 2) {
+        markSeatAskInFlight();
+        await holdSeatAsk;
+      }
+      await route.continue();
+    });
+    // 1st attempt fails -> renders failed bubble with md-icon-button.chat-retry-btn + error md-toast!
     await manager.locator('#submit-seat-ask').click();
-    await manager.locator('#seat-console-thread .chat-bubble-user table.md-table').first().waitFor();
-    await manager.locator('#seat-console-thread .chat-bubble-user table.md-table td br').first().waitFor({state: 'attached'});
-    await manager.locator('#seat-console-thread .chat-bubble-agent').first().waitFor();
+    await manager.locator('#seat-console-thread .chat-exchange-failed md-icon-button.chat-retry-btn').waitFor();
+    await manager.locator('.md-toast-stack md-toast[open][level="error"]').filter({hasText: '질문 전송 실패'}).first().waitFor();
+
+    // Click retry icon button -> transitions immediately to pending spinner + sent md-toast!
+    await manager.locator('#seat-console-thread .chat-exchange-failed md-icon-button.chat-retry-btn').click();
+    await seatAskInFlight;
+    const pendingFeedback = await manager.evaluate(() => {
+      const toasts = [...document.querySelectorAll('.md-toast-stack md-toast[open]')].map(t => (t.textContent || '').trim());
+      const notice = document.getElementById('notice');
+      const pendingTurn = document.querySelector('#seat-console-thread .chat-exchange-pending');
+      const userTable = pendingTurn?.querySelector('.chat-bubble-user table.md-table');
+      const pendingAgent = pendingTurn?.querySelector('.chat-bubble-agent.chat-bubble-pending');
+      const spinner = pendingAgent?.querySelector('md-circular-progress.chat-pending-spinner[indeterminate]');
+      const inputVal = document.getElementById('ask-seat-question')?.value ?? 'missing';
+      return {
+        toasts,
+        topNoticeText: (notice?.textContent || '').trim(),
+        hasOptimisticUserTable: Boolean(userTable),
+        hasSpinner: Boolean(spinner),
+        pendingText: (pendingAgent?.textContent || '').trim(),
+        inputVal
+      };
+    });
+    assert(pendingFeedback.toasts.some(t => t.includes('질문을 보냈습니다')), 'sending seat question must open sayaya-ui md-toast immediately: ' + JSON.stringify(pendingFeedback));
+    assert.equal(pendingFeedback.topNoticeText, '', 'top-of-page #notice must stay empty on non-error send: ' + JSON.stringify(pendingFeedback));
+    assert.equal(pendingFeedback.hasOptimisticUserTable, true, 'sent user message must render immediately in #seat-console-thread: ' + JSON.stringify(pendingFeedback));
+    assert.equal(pendingFeedback.hasSpinner, true, 'pending agent bubble must render indeterminate md-circular-progress spinner: ' + JSON.stringify(pendingFeedback));
+    assert(pendingFeedback.pendingText.includes('보내는 중...'), 'pending agent bubble must show 보내는 중...: ' + JSON.stringify(pendingFeedback));
+    assert.equal(pendingFeedback.inputVal, '', 'question textarea must clear immediately upon send');
+
+    // Navigate to /hub BEFORE releasing seat ask, and verify reply md-toast pops up even on another screen!
+    await manager.locator('#railNav .dest[href="/hub"]').click();
+    await manager.locator('#nerv-view md-outlined-card, #nerv-view .flow-panel').first().waitFor();
+    releaseSeatAsk();
+    await manager.locator('.md-toast-stack md-toast[open][level="success"]').filter({hasText: '응답이 도착했습니다'}).first().waitFor();
+    await manager.locator('#railNav .dest[href="/seats"]').click();
+    await manager.locator('#seat-console-thread').waitFor();
+    await manager.unroute('**/api/seats/orders-api/ask');
+    await manager.locator('#seat-console-thread .inquiry-turn .chat-bubble-user table.md-table').first().waitFor();
+    await manager.locator('#seat-console-thread .inquiry-turn .chat-bubble-user table.md-table td br').first().waitFor({state: 'attached'});
+    await manager.locator('#seat-console-thread .inquiry-turn .chat-bubble-agent').first().waitFor();
     const seatChatLayout = await manager.evaluate(() => {
       const btn = document.getElementById('submit-seat-ask');
       const thread = document.getElementById('seat-console-thread');
