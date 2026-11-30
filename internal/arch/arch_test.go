@@ -269,7 +269,7 @@ func TestSurfaceRegistryCompletenessAndAuthInvariants(t *testing.T) {
 		}
 	}
 	mutatingSelectors := map[string]bool{
-		"Publish": true, "AppendGlobal": true, "AppendCase": true, "OpenCase": true, "OpenCaseWithExternalRef": true,
+		"Publish": true, "AppendGlobal": true, "AppendCase": true, "OpenCase": true, "OpenCaseWithExternalRef": true, "OpenCaseWithOptions": true,
 		"ProvisionSeat": true, "SwitchSeatRouting": true, "RecordDelegateStatus": true,
 		"RecordFeedback": true, "OpenIssue": true, "PlanRelease": true, "UpdateReleaseMilestone": true,
 		"RequestDeployApproval": true, "RequestDeployApprovalWithCandidate": true, "RequestMilestoneWaive": true, "DeployRelease": true, "RollbackRelease": true,

@@ -158,14 +158,31 @@ func (s *Service) BundleIssuesIntoNewCase(
 	maxMinutes int,
 	maxCostUSD float64,
 ) (*caseflow.Case, []delivery.Issue, error) {
+	return s.BundleIssuesIntoNewCaseWithDetails(ctx, issueIDs, caseID, goal, "", "", targetZone, maxMinutes, maxCostUSD)
+}
+
+// BundleIssuesIntoNewCaseWithDetails opens a new Case with optional multi-line `details` and explicit `assignedSeat`
+// and atomically binds multiple selected Issues onto it (`N:1`).
+func (s *Service) BundleIssuesIntoNewCaseWithDetails(
+	ctx context.Context,
+	issueIDs []string,
+	caseID string,
+	goal string,
+	details string,
+	assignedSeat string,
+	targetZone zone.Zone,
+	maxMinutes int,
+	maxCostUSD float64,
+) (*caseflow.Case, []delivery.Issue, error) {
 	cleanIDs, err := normalizeIssueIDList(issueIDs)
 	if err != nil {
 		return nil, nil, err
 	}
 	cleanCaseID := strings.TrimSpace(caseID)
-	cleanGoal := strings.TrimSpace(goal)
-	if cleanCaseID == "" || cleanGoal == "" {
-		return nil, nil, errors.New("case_id and goal are required to bundle issues")
+	cleanDetails := strings.TrimSpace(details)
+	cleanGoal := DeriveCaseGoalFromDetails(goal, cleanDetails)
+	if cleanGoal == "" {
+		return nil, nil, errors.New("goal (or details) is required to bundle issues")
 	}
 	if targetZone == "" {
 		targetZone = zone.Secure
@@ -183,20 +200,20 @@ func (s *Service) BundleIssuesIntoNewCase(
 		maxCostUSD = 2.0
 	}
 	var existingCase *caseflow.Case
-	if evs, rErr := s.store.ReadCase(ctx, cleanCaseID, 0); rErr == nil && len(evs) > 0 {
-		loaded, lErr := s.LoadCase(ctx, cleanCaseID)
-		if lErr != nil || loaded == nil || loaded.Zone != targetZone || loaded.Goal != cleanGoal || loaded.Aborted || loaded.State == caseflow.Closed {
-			return nil, nil, fmt.Errorf("%w: %s", ErrCaseAlreadyExists, cleanCaseID)
+	if cleanCaseID != "" {
+		if evs, rErr := s.store.ReadCase(ctx, cleanCaseID, 0); rErr == nil && len(evs) > 0 {
+			loaded, lErr := s.LoadCase(ctx, cleanCaseID)
+			if lErr != nil || loaded == nil || loaded.Zone != targetZone || loaded.Goal != cleanGoal || loaded.Aborted || loaded.State == caseflow.Closed {
+				return nil, nil, fmt.Errorf("%w: %s", ErrCaseAlreadyExists, cleanCaseID)
+			}
+			existingCase = loaded
 		}
-		existingCase = loaded
 	}
 
 	allIssues, err := s.ListIssues(ctx, zone.Secure)
 	if err != nil {
 		return nil, nil, err
 	}
-	allOut := make([]delivery.Issue, 0, len(cleanIDs))
-	pendingUpdates := make([]delivery.Issue, 0, len(cleanIDs))
 	var primaryExtRef string
 	for _, id := range cleanIDs {
 		iss, exists := allIssues[id]
@@ -213,26 +230,43 @@ func (s *Service) BundleIssuesIntoNewCase(
 		if primaryExtRef == "" && strings.TrimSpace(iss.ExternalRef) != "" && iss.Zone == targetZone {
 			primaryExtRef = strings.TrimSpace(iss.ExternalRef)
 		}
-		updated := iss
-		updated.ActiveCaseID = cleanCaseID
-		if updated.Status == delivery.IssueOpen || updated.Status == delivery.IssueTriaged {
-			updated.Status = delivery.IssueInCase
-		}
-		allOut = append(allOut, updated)
-		if iss.ActiveCaseID != cleanCaseID || iss.Status != updated.Status {
-			pendingUpdates = append(pendingUpdates, updated)
-		}
 	}
 
 	c := existingCase
 	if c == nil {
-		c, err = s.OpenCaseWithExternalRef(ctx, cleanCaseID, cleanGoal, primaryExtRef, targetZone, maxMinutes, maxCostUSD)
+		c, err = s.OpenCaseWithOptions(ctx, OpenCaseOptions{
+			ID:             cleanCaseID,
+			AutoGenerateID: cleanCaseID == "",
+			Goal:           cleanGoal,
+			Details:        cleanDetails,
+			AssignedSeat:   strings.TrimSpace(assignedSeat),
+			ExternalRef:    primaryExtRef,
+			Zone:           targetZone,
+			MaxMinutes:     maxMinutes,
+			MaxCostUSD:     maxCostUSD,
+		})
 		if err != nil {
 			return nil, nil, err
 		}
-	} else if len(pendingUpdates) == 0 {
+	}
+
+	allOut := make([]delivery.Issue, 0, len(cleanIDs))
+	pendingUpdates := make([]delivery.Issue, 0, len(cleanIDs))
+	for _, id := range cleanIDs {
+		iss := allIssues[id]
+		updated := iss
+		updated.ActiveCaseID = c.ID
+		if updated.Status == delivery.IssueOpen || updated.Status == delivery.IssueTriaged {
+			updated.Status = delivery.IssueInCase
+		}
+		allOut = append(allOut, updated)
+		if iss.ActiveCaseID != c.ID || iss.Status != updated.Status {
+			pendingUpdates = append(pendingUpdates, updated)
+		}
+	}
+	if existingCase != nil && len(pendingUpdates) == 0 {
 		// Case already exists AND all requested issues were already bound on a completed prior call:
-		return nil, nil, fmt.Errorf("%w: %s", ErrCaseAlreadyExists, cleanCaseID)
+		return nil, nil, fmt.Errorf("%w: %s", ErrCaseAlreadyExists, c.ID)
 	}
 	if err := s.UpdateIssuesBatch(ctx, pendingUpdates); err != nil {
 		return c, nil, err

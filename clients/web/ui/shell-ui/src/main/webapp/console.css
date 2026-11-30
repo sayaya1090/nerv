@@ -3905,6 +3905,22 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
 .autonomous-solve-box {
   margin-bottom: 14px;
 }
+.case-details-box {
+  margin: 4px 0 14px;
+  padding: 12px 16px;
+  background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-left: 3px solid var(--md-sys-color-primary);
+  border-radius: var(--md-sys-shape-corner-small);
+}
+.case-details-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: var(--md-sys-typescale-label-medium-size);
+  color: var(--md-sys-color-primary);
+}
 .case-steps-editor {
   margin-top: 12px;
   padding-top: 10px;

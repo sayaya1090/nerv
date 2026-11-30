@@ -276,13 +276,15 @@ async function run() {
     await manager.locator('#run-case-btn').click();
     await manager.getByText('케이스 격리 작업공간 실행 및 검증을 완료했습니다', {exact: false}).first().waitFor();
 
-    // Direct end-to-end autonomous agent solve without manual Pact authoring:
+    // Direct end-to-end autonomous agent solve with multi-line Markdown details AND auto-generated Case ID (omitting BOTH #new-case-id and #new-case-goal!):
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
     await manager.locator('details.new-case-panel summary').click();
-    await manager.locator('#new-case-id input').fill('CASE-AUTO-01');
-    await manager.locator('#new-case-goal input').fill('담당 에이전트 자율 수행 직결 검증');
+    assert.equal(await manager.locator('#new-case-details').getAttribute('type'), 'textarea', 'new case details must be multi-line textarea');
+    await manager.locator('#new-case-details textarea').fill('# 담당 에이전트 자율 수행 직결 검증\n- 재현 조건: 배치 웹훅 3회 연속 재시도\n- [ ] 멱등성 키 검증 추가\n- [ ] 통합 테스트 통과');
     await manager.locator('#submit-new-case').click();
-    await manager.locator('[data-case-detail="CASE-AUTO-01"]').waitFor();
+    await manager.locator('[data-case-detail="CASE-22"]').waitFor();
+    await manager.locator('[data-case-detail="CASE-22"] .case-details-box').getByText('재현 조건: 배치 웹훅 3회 연속 재시도', {exact: false}).first().waitFor();
+    await manager.locator('.case-stage-panel text').filter({hasText: '멱등성 키 검증 추가'}).first().waitFor();
     await manager.locator('#solve-case-btn').click();
     await manager.getByText('담당 에이전트 자율 수행을 완료했습니다', {exact: false}).first().waitFor();
 

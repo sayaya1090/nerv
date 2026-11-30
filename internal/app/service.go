@@ -688,6 +688,7 @@ func (s *Service) ConfiguredRepoIDs(readerZone zone.Zone) []string {
 
 type caseOpenedPayload struct {
 	Goal            string            `json:"goal"`
+	Details         string            `json:"details,omitempty"`
 	AssignedSeat    string            `json:"assigned_seat,omitempty"`
 	AssignedSession string            `json:"assigned_session,omitempty"`
 	ExternalRef     string            `json:"external_ref,omitempty"`
@@ -721,39 +722,171 @@ type decisionResolvedPayload struct {
 	EvidenceTokenSHA256  string    `json:"evidence_token_sha256,omitempty"`
 }
 
+// OpenCaseOptions configures direct Case creation with optional multi-line Markdown details and explicit Seat/Session binding.
+type OpenCaseOptions struct {
+	ID              string
+	AutoGenerateID  bool
+	Goal            string
+	Details         string
+	AssignedSeat    string
+	AssignedSession string
+	ExternalRef     string
+	Zone            zone.Zone
+	MaxMinutes      int
+	MaxCostUSD      float64
+}
+
+func (s *Service) nextSequentialCaseID(ctx context.Context) (string, error) {
+	existing, err := s.store.ListCases(ctx)
+	if err != nil {
+		return "", err
+	}
+	upperSet := make(map[string]bool, len(existing))
+	maxNum := 0
+	for _, cid := range existing {
+		up := strings.ToUpper(strings.TrimSpace(cid))
+		upperSet[up] = true
+		if rest, ok := strings.CutPrefix(up, "CASE-"); ok && len(rest) > 0 && len(rest) <= 6 {
+			n := 0
+			allDigits := true
+			for _, ch := range rest {
+				if ch < '0' || ch > '9' {
+					allDigits = false
+					break
+				}
+				n = n*10 + int(ch-'0')
+			}
+			if allDigits && n > maxNum {
+				maxNum = n
+			}
+		}
+	}
+	for next := maxNum + 1; ; next++ {
+		cand := fmt.Sprintf("CASE-%02d", next)
+		if next >= 100 {
+			cand = fmt.Sprintf("CASE-%d", next)
+		}
+		if !upperSet[strings.ToUpper(cand)] {
+			return cand, nil
+		}
+	}
+}
+
+// DeriveCaseGoalFromDetails extracts a crisp single-line Case title from multi-line Markdown `details` when `goal` is omitted.
+func DeriveCaseGoalFromDetails(goal, details string) string {
+	if cleanGoal := compactOneLineTitle(goal, 200); cleanGoal != "" {
+		return cleanGoal
+	}
+	for _, rawLine := range strings.Split(strings.ReplaceAll(details, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(rawLine)
+		line = strings.TrimLeft(line, "#*-+> ")
+		line = strings.TrimSpace(line)
+		if line != "" {
+			return compactOneLineTitle(line, 120)
+		}
+	}
+	return ""
+}
+
 // OpenCase creates a new Case, admits it to Uphill Investigating, and records facts to the case ledger.
 func (s *Service) OpenCase(ctx context.Context, id, goal string, z zone.Zone, maxMinutes int, maxCostUSD float64) (*caseflow.Case, error) {
-	return s.OpenCaseWithExternalRef(ctx, id, goal, "", z, maxMinutes, maxCostUSD)
+	return s.OpenCaseWithOptions(ctx, OpenCaseOptions{
+		ID: id, Goal: goal, Zone: z, MaxMinutes: maxMinutes, MaxCostUSD: maxCostUSD,
+	})
 }
 
 // OpenCaseWithExternalRef creates a new Case with an optional external tracker reference (e.g. "github:org/repo#42").
 func (s *Service) OpenCaseWithExternalRef(ctx context.Context, id, goal, externalRef string, z zone.Zone, maxMinutes int, maxCostUSD float64) (*caseflow.Case, error) {
+	return s.OpenCaseWithOptions(ctx, OpenCaseOptions{
+		ID: id, Goal: goal, ExternalRef: externalRef, Zone: z, MaxMinutes: maxMinutes, MaxCostUSD: maxCostUSD,
+	})
+}
+
+// OpenCaseWithOptions creates a new Case with optional multi-line Markdown `Details` and explicit `AssignedSeat` / `AssignedSession`.
+func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions) (*caseflow.Case, error) {
+	z := opts.Zone
 	if err := s.checkZoneAllowedByTier(z); err != nil {
 		return nil, err
 	}
-	c, err := caseflow.New(id, goal, z, maxMinutes, maxCostUSD)
+	cleanDetails := strings.TrimSpace(strings.ReplaceAll(opts.Details, "\r\n", "\n"))
+	if len(cleanDetails) > 65536 {
+		var db strings.Builder
+		appendBoundedUTF8Chunk(&db, cleanDetails, "", 65536)
+		cleanDetails = strings.TrimSpace(db.String())
+	}
+	cleanGoal := DeriveCaseGoalFromDetails(opts.Goal, cleanDetails)
+	s.proposalMu.Lock()
+	defer s.proposalMu.Unlock()
+
+	id := strings.TrimSpace(opts.ID)
+	if id == "" && opts.AutoGenerateID {
+		genID, gErr := s.nextSequentialCaseID(ctx)
+		if gErr != nil {
+			return nil, gErr
+		}
+		id = genID
+	}
+	c, err := caseflow.New(id, cleanGoal, z, opts.MaxMinutes, opts.MaxCostUSD)
 	if err != nil {
 		return nil, err
 	}
-	c.ExternalRef = strings.TrimSpace(externalRef)
-	if autoSeat := s.pickDefaultSeatForCase(ctx, z, c.ExternalRef, goal); autoSeat != "" {
-		c.AssignedSeat = autoSeat
-		c.AssignedSession = defaultCaseSessionID(id)
+	c.Details = cleanDetails
+	c.ExternalRef = strings.TrimSpace(opts.ExternalRef)
+
+	explicitSeat := strings.TrimSpace(opts.AssignedSeat)
+	explicitSess, sessErr := normalizeOptionalSessionID(opts.AssignedSession)
+	if sessErr != nil {
+		return nil, sessErr
 	}
+	if explicitSeat != "" {
+		seats, lErr := s.ListSeats(ctx, zone.Secure)
+		if lErr != nil {
+			return nil, lErr
+		}
+		st, exists := seats[explicitSeat]
+		if !exists {
+			return nil, fmt.Errorf("seat %q is not provisioned", explicitSeat)
+		}
+		if st.Zone != z {
+			return nil, fmt.Errorf("cannot assign %s seat %q onto %s case %q", st.Zone, st.SeatID, z, id)
+		}
+		c.AssignedSeat = st.SeatID
+		if explicitSess != "" {
+			c.AssignedSession = explicitSess
+		} else {
+			pref := s.PreferredSeatSessionForSeat(ctx, st)
+			if pref != "" && pref != "default" {
+				c.AssignedSession = pref
+			} else {
+				c.AssignedSession = defaultCaseSessionID(id)
+			}
+		}
+	} else if autoSeat := s.pickDefaultSeatForCase(ctx, z, c.ExternalRef, cleanGoal+" "+cleanDetails); autoSeat != "" {
+		c.AssignedSeat = autoSeat
+		if explicitSess != "" {
+			c.AssignedSession = explicitSess
+		} else {
+			c.AssignedSession = defaultCaseSessionID(id)
+		}
+	}
+
 	openData, err := json.Marshal(caseOpenedPayload{
-		Goal:            goal,
+		Goal:            cleanGoal,
+		Details:         c.Details,
 		AssignedSeat:    c.AssignedSeat,
 		AssignedSession: c.AssignedSession,
 		ExternalRef:     c.ExternalRef,
 		Zone:            z,
-		MaxMinutes:      maxMinutes,
-		MaxCostUSD:      maxCostUSD,
+		MaxMinutes:      opts.MaxMinutes,
+		MaxCostUSD:      opts.MaxCostUSD,
 	})
 	if err != nil {
 		return nil, err
 	}
 	moveData, err := json.Marshal(hillMovedPayload{
-		From: caseflow.Triage, To: caseflow.Investigating, Reason: "admitted from CLI",
+		From: caseflow.Triage, To: caseflow.Investigating,
+		AssignedSeat: c.AssignedSeat, AssignedSession: c.AssignedSession,
+		Reason: "admitted from CLI",
 	})
 	if err != nil {
 		return nil, err
@@ -765,6 +898,9 @@ func (s *Service) OpenCaseWithExternalRef(ctx context.Context, id, goal, externa
 		return nil, err
 	}
 	_ = c.Admit()
+	if initSteps := ExtractAgentTodoSteps(c.Details); len(initSteps) > 0 {
+		_, _ = s.SaveCaseSteps(c.ID, c.Zone, initSteps)
+	}
 	return c, nil
 }
 
@@ -1281,6 +1417,7 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			if err != nil {
 				return nil, nil, err
 			}
+			c.Details = p.Details
 			c.AssignedSeat = p.AssignedSeat
 			c.AssignedSession = p.AssignedSession
 			c.ExternalRef = p.ExternalRef

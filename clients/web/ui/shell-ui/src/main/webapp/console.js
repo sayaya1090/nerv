@@ -891,11 +891,15 @@
       }
     }
   }
-  function createCase(caseId, goal, caseZone, extRef, maxMinutes, maxCostUsd) {
+  function createCase(caseId, goal, details, assignedSeat, caseZone, extRef, maxMinutes, maxCostUsd) {
     const cleanId = String(caseId || "").trim();
+    const cleanDetails = String(details || "").trim();
+    const cleanSeat = String(assignedSeat || "").trim();
     return postManagerAction("/api/cases", {
       case_id: cleanId,
       goal: String(goal || "").trim(),
+      ...(cleanDetails ? {details: cleanDetails} : {}),
+      ...(cleanSeat ? {assigned_seat: cleanSeat} : {}),
       zone: String(caseZone || "secure").trim(),
       external_ref: String(extRef || "").trim(),
       max_minutes: Number(maxMinutes) || 45,
@@ -955,7 +959,7 @@
   function solveCase(caseId, seatId, sessionId, targetBranch, prompt, onResult) {
     const cleanSeat = String(seatId || "").trim();
     const cleanSess = String(sessionId || "").trim();
-    const cleanBranch = String(targetBranch || "main").trim();
+    const cleanBranch = String(targetBranch || "").trim();
     const cleanPrompt = String(prompt || "").trim();
     return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/solve", {
       ...(cleanSeat ? {seat_id: cleanSeat} : {}),
@@ -983,8 +987,9 @@
   }
   function runCase(caseId, targetBranch, sessionId, onResult) {
     const cleanSess = String(sessionId || "").trim();
+    const cleanBranch = String(targetBranch || "").trim();
     return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/run", {
-      target_branch: String(targetBranch || "main").trim(),
+      ...(cleanBranch ? {target_branch: cleanBranch} : {}),
       ...(cleanSess ? {session_id: cleanSess} : {})
     }, {
       interruptible: true,

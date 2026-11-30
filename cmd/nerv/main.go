@@ -1076,6 +1076,8 @@ func cmdCase(dataDir string, args []string) int {
 		id := fs.String("id", "", "case identifier (e.g. CASE-01)")
 		goal := fs.String("goal", "", "problem statement and target metric")
 		extRef := fs.String("ext-ref", "", "optional external tracker reference (e.g. github:org/repo#42)")
+		details := fs.String("details", "", "optional multi-line Markdown details, background, and acceptance criteria")
+		seat := fs.String("seat", "", "optional provisioned Seat ID to assign immediately")
 		z := fs.String("zone", "secure", "security zone (secure|open)")
 		mins := fs.Int("minutes", 45, "appetite max minutes")
 		cost := fs.Float64("cost", 2.0, "appetite max cost USD")
@@ -1087,7 +1089,17 @@ func cmdCase(dataDir string, args []string) int {
 			fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
 			return 1
 		}
-		c, err := svc.OpenCaseWithExternalRef(context.Background(), *id, *goal, *extRef, zone.Zone(*z), *mins, *cost)
+		c, err := svc.OpenCaseWithOptions(context.Background(), app.OpenCaseOptions{
+			ID:             *id,
+			AutoGenerateID: strings.TrimSpace(*id) == "",
+			Goal:           *goal,
+			Details:        *details,
+			AssignedSeat:   *seat,
+			ExternalRef:    *extRef,
+			Zone:           zone.Zone(*z),
+			MaxMinutes:     *mins,
+			MaxCostUSD:     *cost,
+		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "nerv case new: %v\n", err)
 			return 1

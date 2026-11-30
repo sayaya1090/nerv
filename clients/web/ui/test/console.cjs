@@ -243,6 +243,17 @@ async function run() {
     await manager.locator('.case-stage-panel text').filter({hasText: '핵심 수정 적용'}).first().waitFor();
     await manager.locator('[data-case-detail="CASE-UI"] .stage-stepper').getByText('2. 핵심 수정 적용', {exact: false}).first().waitFor();
 
+    // Verify direct Case creation with multi-line Markdown details + auto-generated Case ID (omitting BOTH #new-case-id and #new-case-goal) + explicit seat selection!
+    await manager.locator('#railNav .dest[href="/cases"]').click();
+    await manager.locator('details.new-case-panel > summary').click();
+    assert.equal(await manager.locator('#new-case-details').getAttribute('type'), 'textarea', 'new-case-details must be multi-line textarea');
+    await manager.locator('#new-case-seat').click().then(() => manager.locator('#new-case-seat md-select-option[value="orders-api"]').click());
+    await manager.locator('#new-case-details textarea').fill('## 주문 결제 재시도 멱등성 보강\n- 배경: 중복 웹훅 유입 시 이중 승인 방지\n- [ ] 유니크 키 검증 추가\n- [ ] 회귀 테스트 확인');
+    await manager.locator('#submit-new-case').click();
+    await manager.locator('[data-case-detail="CASE-01"] .case-details-box').getByText('중복 웹훅 유입 시 이중 승인 방지', {exact: false}).first().waitFor();
+    await manager.locator('[data-case-detail="CASE-01"]').getByText('orders-api', {exact: false}).first().waitFor();
+    await manager.locator('.case-stage-panel text').filter({hasText: '유니크 키 검증 추가'}).first().waitFor();
+
     // Verify M3 tokens, shape scale (zero off-scale 5px/7px/14px radii), and dark mode support!
     const m3Audit = await manager.evaluate(() => {
       const rootStyle = getComputedStyle(document.documentElement);

@@ -235,6 +235,7 @@ func ValidateDecision(d DecisionItem) error {
 type Case struct {
 	ID              string                  `json:"case_id"`
 	Goal            string                  `json:"goal"`
+	Details         string                  `json:"details,omitempty"`
 	AssignedSeat    string                  `json:"assigned_seat,omitempty"`
 	AssignedSession string                  `json:"assigned_session,omitempty"`
 	ExternalRef     string                  `json:"external_ref,omitempty"`

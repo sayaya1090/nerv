@@ -1132,19 +1132,20 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	}
 	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seatsMapForSessions, nil, activeRunsAll, allSteeringNotes, allRecentOutputs)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"zone":                z,
-		"deployment_tier":     s.svc.DeploymentTier(),
-		"investigate_enabled": z == zone.Secure && s.svc.HasInvestigationEngine(),
-		"execution_enabled":   z == zone.Secure && s.svc.HasExecutionEngine(),
-		"cases":               cases,
-		"issues":              issList,
-		"squad_matrix":        matrix,
-		"seats":               seatList,
-		"seat_sessions":       seatSessions,
-		"seat_session_meta":   seatSessionMeta,
-		"preferred_sessions":  app.PreferredSeatSessions(seatSessionMeta),
-		"vaults":              vaultNames,
-		"connectors":          zoneConns,
+		"zone":                  z,
+		"deployment_tier":       s.svc.DeploymentTier(),
+		"investigate_enabled":   z == zone.Secure && s.svc.HasInvestigationEngine(),
+		"execution_enabled":     z == zone.Secure && s.svc.HasExecutionEngine(),
+		"cases":                 cases,
+		"issues":                issList,
+		"squad_matrix":          matrix,
+		"seats":                 seatList,
+		"seat_sessions":         seatSessions,
+		"seat_session_meta":     seatSessionMeta,
+		"preferred_sessions":    app.PreferredSeatSessions(seatSessionMeta),
+		"repo_default_branches": s.svc.RepoDefaultBranches(z),
+		"vaults":                vaultNames,
+		"connectors":            zoneConns,
 	})
 }
 
@@ -2027,6 +2028,9 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		CaseID          string    `json:"case_id"`
 		Goal            string    `json:"goal"`
+		Details         string    `json:"details,omitempty"`
+		AssignedSeat    string    `json:"assigned_seat,omitempty"`
+		SessionID       string    `json:"session_id,omitempty"`
 		Zone            zone.Zone `json:"zone"`
 		ExternalRef     string    `json:"external_ref,omitempty"`
 		MaxMinutes      int       `json:"max_minutes,omitempty"`
@@ -2036,8 +2040,8 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
-	if strings.TrimSpace(req.CaseID) == "" || strings.TrimSpace(req.Goal) == "" {
-		writeJSONError(w, http.StatusBadRequest, "case_id and goal are required")
+	if strings.TrimSpace(req.Goal) == "" && strings.TrimSpace(req.Details) == "" {
+		writeJSONError(w, http.StatusBadRequest, "goal or details is required")
 		return
 	}
 	z := req.Zone
@@ -2052,7 +2056,18 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 	if maxCost <= 0 {
 		maxCost = 2.0
 	}
-	c, err := s.svc.OpenCaseWithExternalRef(r.Context(), strings.TrimSpace(req.CaseID), strings.TrimSpace(req.Goal), strings.TrimSpace(req.ExternalRef), z, maxMin, maxCost)
+	c, err := s.svc.OpenCaseWithOptions(r.Context(), app.OpenCaseOptions{
+		ID:              strings.TrimSpace(req.CaseID),
+		AutoGenerateID:  strings.TrimSpace(req.CaseID) == "",
+		Goal:            strings.TrimSpace(req.Goal),
+		Details:         req.Details,
+		AssignedSeat:    strings.TrimSpace(req.AssignedSeat),
+		AssignedSession: strings.TrimSpace(req.SessionID),
+		ExternalRef:     strings.TrimSpace(req.ExternalRef),
+		Zone:            z,
+		MaxMinutes:      maxMin,
+		MaxCostUSD:      maxCost,
+	})
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, app.ErrTierForbidsOpenZone) {
@@ -2401,7 +2416,15 @@ func (s *Server) handleRunCase(w http.ResponseWriter, r *http.Request) {
 	}
 	branch := strings.TrimSpace(req.TargetBranch)
 	if branch == "" {
-		branch = "main"
+		repoHint := ""
+		if len(p.Tasks) > 0 {
+			if seatsMap, sErr := s.svc.ListSeats(r.Context(), zone.Secure); sErr == nil {
+				if st, ok := seatsMap[p.Tasks[0].Seat]; ok {
+					repoHint = st.RepoID
+				}
+			}
+		}
+		branch = s.svc.ResolveDefaultBranchForRepo(repoHint)
 	}
 	defVer := strings.TrimSpace(req.DefaultVerifier)
 	autoRotate := false
@@ -2531,6 +2554,8 @@ func (s *Server) handleTriageIssues(w http.ResponseWriter, r *http.Request) {
 		IssueIDs        []string  `json:"issue_ids"`
 		CaseID          string    `json:"case_id"`
 		Goal            string    `json:"goal,omitempty"`
+		Details         string    `json:"details,omitempty"`
+		AssignedSeat    string    `json:"assigned_seat,omitempty"`
 		Zone            zone.Zone `json:"zone,omitempty"`
 		MaxMinutes      int       `json:"max_minutes,omitempty"`
 		MaxCostUSD      float64   `json:"max_cost_usd,omitempty"`
@@ -2542,8 +2567,8 @@ func (s *Server) handleTriageIssues(w http.ResponseWriter, r *http.Request) {
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	switch mode {
 	case "bundle_new_case", "bundle":
-		c, updated, err := s.svc.BundleIssuesIntoNewCase(
-			r.Context(), req.IssueIDs, req.CaseID, req.Goal, req.Zone, req.MaxMinutes, req.MaxCostUSD,
+		c, updated, err := s.svc.BundleIssuesIntoNewCaseWithDetails(
+			r.Context(), req.IssueIDs, req.CaseID, req.Goal, req.Details, req.AssignedSeat, req.Zone, req.MaxMinutes, req.MaxCostUSD,
 		)
 		if err != nil {
 			status := http.StatusBadRequest

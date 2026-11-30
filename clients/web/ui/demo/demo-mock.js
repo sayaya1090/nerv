@@ -1075,19 +1075,56 @@
     return json(200, {rolled_back: true, release: row.release});
   }
 
+  function nextDemoCaseId() {
+    let maxNum = 0;
+    const upperSet = new Set();
+    for (const c of state.cases) {
+      const up = String(c.case_id || "").trim().toUpperCase();
+      upperSet.add(up);
+      const m = up.match(/^CASE-(\d{1,6})$/);
+      if (m) {
+        const n = Number(m[1]);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+    for (let next = maxNum + 1; ; next++) {
+      const cand = next >= 100 ? ("CASE-" + next) : ("CASE-" + String(next).padStart(2, "0"));
+      if (!upperSet.has(cand)) return cand;
+    }
+  }
+
   function createDemoCase(body) {
-    const cid = String(body.case_id || "").trim();
-    const goal = String(body.goal || "").trim();
+    let cid = String(body.case_id || "").trim();
+    if (!cid) cid = nextDemoCaseId();
+    const details = String(body.details || "").trim();
+    let goal = String(body.goal || "").trim();
+    if (!goal && details) {
+      const firstLine = details.split(/\r?\n/).map(l => l.replace(/^[#*\-+>\s]+/, "").trim()).find(Boolean) || "";
+      goal = firstLine.slice(0, 120);
+    }
     const cz = String(body.zone || "secure").trim();
-    if (!cid || !goal) return json(400, {error: "case_id and goal are required"});
+    const assignedSeat = String(body.assigned_seat || "").trim() || (cz === "secure" ? "orders-api" : "");
+    if (!cid || !goal) return json(400, {error: "case_id and goal (or details) are required"});
     if (state.cases.some(c => c.case_id === cid)) return json(400, {error: "case_id already exists"});
     const tier = state.settings.deployment_tier || "hybrid-zones";
     if (cz === "open" && (tier === "airgapped" || tier === "vpc-private"))
       return json(403, {error: "open zone forbidden by deployment_tier"});
+    const initSteps = [];
+    for (const rawLine of details.split(/\r?\n/)) {
+      const m = rawLine.match(/^\s*(?:[-*+]|\d+[.)])\s+\[([ xX\-~>!])\]\s+(.+?)\s*$/);
+      if (m) {
+        const ch = m[1];
+        const st = (ch === "x" || ch === "X") ? "done" : ((ch === "-" || ch === "~" || ch === ">") ? "in_progress" : (ch === "!" ? "failed" : "pending"));
+        initSteps.push({step_id: "step_" + (initSteps.length + 1), title: m[2].trim(), status: st});
+      }
+    }
     const nc = {
       case_id: cid,
       zone: cz,
       goal,
+      ...(details ? {details} : {}),
+      ...(assignedSeat ? {assigned_seat: assignedSeat, assigned_session: "case-" + cid} : {}),
+      ...(initSteps.length >= 2 ? {steps: initSteps} : {}),
       state: "investigating",
       gates_passed: 0,
       gates_total: 0,
@@ -1693,11 +1730,16 @@
   function triageDemoIssues(body) {
     const mode = String(body.mode || "").trim();
     const ids = Array.isArray(body.issue_ids) ? body.issue_ids.map(x => String(x || "").trim()).filter(Boolean) : [];
-    const cid = String(body.case_id || "").trim();
-    if (ids.length === 0 || !cid) return json(400, {error: "issue_ids and case_id are required"});
+    let cid = String(body.case_id || "").trim();
+    if (ids.length === 0) return json(400, {error: "issue_ids are required"});
     if (mode === "bundle_new_case" || mode === "bundle") {
-      const goal = String(body.goal || "").trim();
-      if (!goal) return json(400, {error: "goal is required"});
+      if (!cid) cid = nextDemoCaseId();
+      const details = String(body.details || "").trim();
+      let goal = String(body.goal || "").trim();
+      if (!goal && details) {
+        goal = (details.split(/\r?\n/).map(l => l.replace(/^[#*\-+>\s]+/, "").trim()).find(Boolean) || "").slice(0, 120);
+      }
+      if (!goal) return json(400, {error: "goal or details is required"});
       const targetZone = String(body.zone || "secure").trim() || "secure";
       if (state.cases.some(c => c.case_id === cid)) return json(409, {error: "case already exists"});
       const targetIssues = [];
@@ -1710,7 +1752,7 @@
       }
       const primaryExt = targetIssues.find(i => i.external_ref && i.zone === targetZone)?.external_ref || "";
       const created = {
-        case_id: cid, goal, zone: targetZone, state: "investigating",
+        case_id: cid, goal, ...(details ? {details} : {}), zone: targetZone, state: "investigating",
         evidence_secured: false, pact_id: "", gates_passed: 0, gates_total: 0,
         external_ref: primaryExt,
         appetite: {max_minutes: 45, spent_minutes: 0, max_cost_usd: 2.0, spent_cost_usd: 0},

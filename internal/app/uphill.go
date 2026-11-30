@@ -128,6 +128,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	}
 
 	prompt := strings.TrimSpace(req.Question)
+	if det := strings.TrimSpace(c.Details); det != "" && !strings.Contains(prompt, det) {
+		prompt += "\n\n케이스 상세 설명 및 요구사항:\n" + det
+	}
 	if inst := strings.TrimSpace(seat.Instructions); inst != "" {
 		prompt = inst + "\n\n" + prompt
 	}

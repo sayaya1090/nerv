@@ -656,4 +656,142 @@ func TestExtractAgentTodoStepsAndAutonomousCaseSolve(t *testing.T) {
 	if !strings.Contains(capturedExecReq.DirectPrompt, "헤드리스 4건을 코드 수정으로 바로 반영해 줘") {
 		t.Fatalf("expected resumed autonomous solve to include operator's Inbox answer on sticky session, got:\n%s", capturedExecReq.DirectPrompt)
 	}
+
+	// 5. Direct Case creation (`OpenCaseWithOptions`) with auto-generated Case ID (`AutoGenerateID: true`, `ID: ""`)
+	//    and multi-line Markdown `Details` (omitting `Goal`): auto-derives 1-line `Goal`, seeds initial Todo steps from checklist,
+	//    binds explicit Seat, and passes `Details` into `DirectPrompt`!
+	richCase, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		AutoGenerateID: true,
+		Details:        "## 결제 웹훅 중복 적재 수정\n재현 순서:\n1. 동일 이벤트 ID 2회 전송\n2. 멱등성 테이블 누락 확인\n\n- [ ] 유니크 제약 추가\n- [ ] 회귀 테스트 작성",
+		AssignedSeat:   "magi",
+		Zone:           zone.Secure,
+		MaxMinutes:     45,
+		MaxCostUSD:     2.0,
+	})
+	if err != nil {
+		t.Fatalf("OpenCaseWithOptions failed: %v", err)
+	}
+	if richCase.ID != "CASE-01" || richCase.Goal != "결제 웹훅 중복 적재 수정" || richCase.AssignedSeat != "magi" {
+		t.Fatalf("expected auto-generated ID=CASE-01, auto-derived Goal, and AssignedSeat=magi, got %+v", richCase)
+	}
+	seededSteps := svc.ListCaseSteps("CASE-01", zone.Secure, zone.Secure)
+	if len(seededSteps) != 2 || seededSteps[0].Title != "유니크 제약 추가" {
+		t.Fatalf("expected checklist inside Details to seed initial dynamic steps, got %+v", seededSteps)
+	}
+	if _, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: "CASE-01", TargetBranch: "main"}); err != nil {
+		t.Fatalf("SolveCaseAutonomously on CASE-01 failed: %v", err)
+	}
+	if !strings.Contains(capturedExecReq.DirectPrompt, "동일 이벤트 ID 2회 전송") {
+		t.Fatalf("expected DirectPrompt to include multi-line Case.Details, got:\n%s", capturedExecReq.DirectPrompt)
+	}
+}
+
+func TestNonMainDefaultBranchAndPreflightEscalation(t *testing.T) {
+	ctx := context.Background()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("MAGI_DATA_DIR", filepath.Join(fakeHome, "magi-empty"))
+
+	// Create a repository whose ONLY local branch is `dev` (NO `main` branch!), plus `refs/remotes/origin/HEAD -> refs/remotes/origin/dev`:
+	devRepo := t.TempDir()
+	gitRun := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = devRepo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, string(out))
+		}
+	}
+	gitRun("init", "-b", "dev")
+	gitRun("config", "user.name", "Test")
+	gitRun("config", "user.email", "test@local.invalid")
+	if err := os.MkdirAll(filepath.Join(devRepo, "pkg", "clip"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(devRepo, "pkg", "clip", "wsl.go"), []byte("package clip\n\nfunc Fallback() bool { return false }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun("add", ".")
+	gitRun("commit", "-m", "initial on dev")
+	gitRun("update-ref", "refs/remotes/origin/dev", "HEAD")
+	gitRun("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/dev")
+	// Check out a release branch while `origin/HEAD -> origin/dev` so we mirror `opencode` (`release-v2.3.2` + `dev`):
+	gitRun("checkout", "-b", "release-v2.3.2")
+
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewMultiRepoProvider(map[string]string{"opencode": devRepo}, "opencode", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+	rt := &templateTestRuntime{
+		scriptedDelegate: scriptedDelegate{
+			name:   "magi",
+			family: "anthropic-claude",
+			onExecute: func(req port.ExecuteRequest) error {
+				return os.WriteFile(
+					filepath.Join(req.CellPath, "pkg", "clip", "wsl.go"),
+					[]byte("package clip\n\nfunc Fallback() bool { return true }\n"),
+					0o600,
+				)
+			},
+		},
+		caps: []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite},
+	}
+
+	svc := app.NewService(st, declass.New()).
+		WithRepos(map[string]string{"opencode": devRepo}).
+		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+	svc.WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{"magi": rt})
+	ep := zone.EndpointProfile{Name: "sec-magi", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:8080/v1", FallbackModel: "claude-sonnet-4-6", ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{ep})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "opencode-magi", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure,
+		RepoID: "opencode", EndpointProfile: "sec-magi", Delegate: "magi", AllowedNamespaces: []string{"pkg/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+
+	if gotBr := svc.ResolveDefaultBranchForRepo("opencode"); gotBr != "dev" {
+		t.Fatalf("expected ResolveDefaultBranchForRepo(opencode) = dev, got %q", gotBr)
+	}
+
+	// 1. Omitted TargetBranch ("") MUST automatically use `dev` (NOT `main`!) and merge onto `dev` cleanly:
+	if _, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID: "CASE-OPENCODE-DEV", Goal: "WSL 이미지 붙여넣기 폴백 추가", AssignedSeat: "opencode-magi",
+		Zone: zone.Secure, MaxMinutes: 45, MaxCostUSD: 2.0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: "CASE-OPENCODE-DEV"})
+	if err != nil || res.ResultingHillState != caseflow.Verified || res.MergeCommitSHA == "" {
+		t.Fatalf("expected autonomous solve on non-main repo to resolve `dev` and finish Verified, got %+v (err=%v)", res, err)
+	}
+	showCmd := exec.Command("git", "-C", devRepo, "show", "dev:pkg/clip/wsl.go")
+	devContent, err := showCmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(devContent), "return true") {
+		t.Fatalf("expected `dev` branch to receive integrated fix while `release-v2.3.2` stays checked out, got %q (err=%v)", string(devContent), err)
+	}
+
+	// 2. Invalid explicit TargetBranch MUST record a failed output entry AND escalate to BlockedOnDecision (never leave Case stuck in Investigating!):
+	if _, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID: "CASE-BAD-BRANCH", Goal: "존재하지 않는 브랜치 오류 기록 검증", AssignedSeat: "opencode-magi",
+		Zone: zone.Secure, MaxMinutes: 45, MaxCostUSD: 2.0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	badRes, badErr := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{
+		CaseID: "CASE-BAD-BRANCH", TargetBranch: "nonexistent-branch",
+	})
+	if badErr == nil || badRes.ResultingHillState != caseflow.BlockedOnDecision {
+		t.Fatalf("expected nonexistent branch preflight failure to move Case to BlockedOnDecision, got %+v (err=%v)", badRes, badErr)
+	}
+	badCase, _ := svc.LoadCase(ctx, "CASE-BAD-BRANCH")
+	outs := svc.CaseAgentOutputsForLoaded(badCase, zone.Secure, nil)
+	if len(outs) == 0 || outs[len(outs)-1].Status != "failed" {
+		t.Fatalf("expected preflight worktree failure to persist failed CaseAgentOutputEntry, got %+v", outs)
+	}
 }

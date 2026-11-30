@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -522,6 +523,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		sections = append(sections, inst)
 	}
 	sections = append(sections, coreGoal)
+	if det := strings.TrimSpace(c.Details); det != "" && !strings.Contains(coreGoal, det) {
+		sections = append(sections, "케이스 상세 설명 및 요구사항:\n"+det)
+	}
 	if issueCtx := s.formatLinkedCaseIssueContext(ctx, c, seat.Zone); issueCtx != "" {
 		sections = append(sections, issueCtx)
 	}
@@ -544,6 +548,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 	if !s.CanSeatExecuteCaseAutonomously(seat) {
 		qWithIssues := coreGoal
+		if det := strings.TrimSpace(c.Details); det != "" && !strings.Contains(qWithIssues, det) {
+			qWithIssues += "\n\n케이스 상세 설명 및 요구사항:\n" + det
+		}
 		if issueCtx := s.formatLinkedCaseIssueContext(ctx, c, seat.Zone); issueCtx != "" {
 			qWithIssues += "\n\n" + issueCtx
 		}
@@ -570,16 +577,44 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 	targetBranch := strings.TrimSpace(req.TargetBranch)
 	if targetBranch == "" {
-		targetBranch = "main"
+		targetBranch = s.ResolveDefaultBranchForRepo(seat.RepoID)
 	}
 	seatEP, err := s.resolveSeatEndpoint(seat.Zone, seat.EndpointProfile)
 	if err != nil {
-		return AutonomousSolveResult{}, err
+		_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+			RunID:          fmt.Sprintf("%s-preflight-%x", c.ID, time.Now().UTC().UnixNano()),
+			CaseID:         c.ID,
+			TaskID:         "case_solve",
+			SeatID:         seat.SeatID,
+			SessionID:      sessID,
+			Delegate:       seat.Delegate,
+			Zone:           seat.Zone,
+			Mode:           "execute",
+			Status:         "failed",
+			RequestSummary: coreGoal,
+			Headline:       "자율 수행 엔드포인트 준비 실패",
+			Excerpt:        err.Error(),
+		})
+		return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 0, fmt.Sprintf("엔드포인트 준비 실패: %v", err))
 	}
 
 	workCell, err := s.createWorkCellForSeat(ctx, seat, c.ID, "solve", seat.Zone, targetBranch)
 	if err != nil {
-		return AutonomousSolveResult{}, err
+		_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+			RunID:          fmt.Sprintf("%s-preflight-%x", c.ID, time.Now().UTC().UnixNano()),
+			CaseID:         c.ID,
+			TaskID:         "case_solve",
+			SeatID:         seat.SeatID,
+			SessionID:      sessID,
+			Delegate:       seat.Delegate,
+			Zone:           seat.Zone,
+			Mode:           "execute",
+			Status:         "failed",
+			RequestSummary: coreGoal,
+			Headline:       fmt.Sprintf("자율 수행 작업공간 생성 실패 (대상 브랜치: %s)", targetBranch),
+			Excerpt:        err.Error(),
+		})
+		return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 0, fmt.Sprintf("작업공간 생성 실패 (대상 브랜치 %q): %v", targetBranch, err))
 	}
 	defer func() { _ = s.cells.Cleanup(ctx, workCell) }()
 
@@ -998,10 +1033,76 @@ func (s *Service) EscalateCaseForAgentClarify(
 	return appendErr
 }
 
-// ReconcileStalledAgentClarifyCases surfaces any previously stalled pre-Pact Case that already completed an agent
-// consultation/investigation turn and is sitting idle without an open Decision Inbox card (e.g. from before
-// `KindAgentClarify` escalation was introduced). Idempotent: once a `KindAgentClarify` decision exists on the Case,
-// it is never re-created automatically on restart.
+// ResolveDefaultBranchForRepo inspects the configured Git repository for `repoID` (or `"default"`) to determine
+// its real local integration branch (`origin/HEAD` -> `main` / `master` / `dev` / `develop` -> checked-out branch),
+// avoiding hardcoded `"main"` failures on repositories whose primary branch is `dev` or a release branch.
+func (s *Service) ResolveDefaultBranchForRepo(repoID string) string {
+	repoPath := ""
+	cleanID := strings.TrimSpace(repoID)
+	if cleanID != "" && s.repos != nil {
+		repoPath = strings.TrimSpace(s.repos[cleanID])
+	}
+	if repoPath == "" && s.repos != nil {
+		repoPath = strings.TrimSpace(s.repos["default"])
+	}
+	if repoPath == "" && s.repos != nil && len(s.repos) == 1 {
+		for _, p := range s.repos {
+			repoPath = strings.TrimSpace(p)
+		}
+	}
+	if repoPath == "" {
+		return "main"
+	}
+	hasLocalBranch := func(branch string) bool {
+		if strings.TrimSpace(branch) == "" {
+			return false
+		}
+		cmd := exec.Command("git", "-C", repoPath, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+		return cmd.Run() == nil
+	}
+	if symOut, err := exec.Command("git", "-C", repoPath, "symbolic-ref", "-q", "refs/remotes/origin/HEAD").Output(); err == nil {
+		sym := strings.TrimSpace(string(symOut))
+		if br, ok := strings.CutPrefix(sym, "refs/remotes/origin/"); ok && hasLocalBranch(br) {
+			return br
+		}
+	}
+	for _, cand := range []string{"main", "master", "dev", "develop"} {
+		if hasLocalBranch(cand) {
+			return cand
+		}
+	}
+	if curOut, err := exec.Command("git", "-C", repoPath, "symbolic-ref", "--short", "-q", "HEAD").Output(); err == nil {
+		if cur := strings.TrimSpace(string(curOut)); cur != "" && hasLocalBranch(cur) {
+			return cur
+		}
+	}
+	return "main"
+}
+
+// RepoDefaultBranches returns a map of configured repo_id -> resolved default local branch for UI prefill.
+func (s *Service) RepoDefaultBranches(readerZone zone.Zone) map[string]string {
+	out := make(map[string]string)
+	if readerZone != zone.Secure || s.repos == nil {
+		return out
+	}
+	for id := range s.repos {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		out[id] = s.ResolveDefaultBranchForRepo(id)
+	}
+	if _, hasDefault := out["default"]; !hasDefault {
+		out["default"] = s.ResolveDefaultBranchForRepo("")
+	}
+	return out
+}
+
+// ReconcileStalledAgentClarifyCases surfaces any previously stalled pre-Pact Case that either:
+//  1. Completed an agent consultation/investigation turn and is sitting idle without an open Decision Inbox card, OR
+//  2. Was admitted via `case_propose -> admit_case` and stalled in `investigating` with zero outputs (e.g. when a prior
+//     server build failed worktree setup on a non-`main` repository).
+//
+// Idempotent: once a `KindAgentClarify` decision exists on the Case, it is never re-created automatically on restart.
 func (s *Service) ReconcileStalledAgentClarifyCases(ctx context.Context) error {
 	if s.store == nil {
 		return nil
@@ -1010,6 +1111,7 @@ func (s *Service) ReconcileStalledAgentClarifyCases(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	seats, _ := s.ListSeats(ctx, zone.Secure)
 	for _, cid := range ids {
 		c, lErr := s.LoadCase(ctx, cid)
 		if lErr != nil || c == nil || c.Aborted || c.AssignedSeat == "" || c.GatesTotal > 0 {
@@ -1022,29 +1124,43 @@ func (s *Service) ReconcileStalledAgentClarifyCases(ctx context.Context) error {
 			continue
 		}
 		alreadyClarified := false
+		wasProposalAdmitted := false
 		for _, d := range c.Decisions {
-			if d.Kind == caseflow.KindAgentClarify {
+			if d.Kind == caseflow.KindAgentClarify || d.Kind == caseflow.KindRetriesExhausted {
 				alreadyClarified = true
 				break
+			}
+			if d.Kind == caseflow.KindCasePropose && d.Resolved && d.SelectedOption == "admit_case" {
+				wasProposalAdmitted = true
 			}
 		}
 		if alreadyClarified {
 			continue
 		}
 		outs := s.CaseAgentOutputsForLoaded(c, c.Zone, nil)
+		sess := strings.TrimSpace(c.AssignedSession)
+		if sess == "" {
+			sess = defaultCaseSessionID(c.ID)
+		}
 		if len(outs) == 0 {
+			if wasProposalAdmitted && c.State == caseflow.Investigating {
+				defBr := "main"
+				if st, ok := seats[c.AssignedSeat]; ok {
+					defBr = s.ResolveDefaultBranchForRepo(st.RepoID)
+				} else {
+					defBr = s.ResolveDefaultBranchForRepo("")
+				}
+				msg := fmt.Sprintf("이전 자동 실행이 작업공간 기준 브랜치 준비 단계에서 중단되어 진행 기록이 없습니다. 감지된 기본 브랜치(%s)로 자율 수행을 재개하거나 케이스 상세 화면에서 대상 브랜치를 지정해 실행할 수 있습니다.", defBr)
+				_ = s.EscalateCaseForAgentClarify(ctx, c.ID, c.AssignedSeat, sess, 0, msg)
+			}
 			continue
 		}
 		last := outs[len(outs)-1]
 		if last.Status != "completed" || strings.TrimSpace(last.Excerpt) == "" {
 			continue
 		}
-		sess := strings.TrimSpace(c.AssignedSession)
-		if sess == "" {
+		if strings.TrimSpace(c.AssignedSession) == "" && strings.TrimSpace(last.SessionID) != "" {
 			sess = strings.TrimSpace(last.SessionID)
-		}
-		if sess == "" {
-			sess = defaultCaseSessionID(c.ID)
 		}
 		_ = s.EscalateCaseForAgentClarify(ctx, c.ID, c.AssignedSeat, sess, 0, last.Excerpt)
 	}

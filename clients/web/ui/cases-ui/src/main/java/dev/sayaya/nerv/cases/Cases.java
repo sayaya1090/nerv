@@ -66,7 +66,7 @@ public class Cases implements EntryPoint {
         }
 
         if (detail.isEmpty() && Host.canManage()) {
-            renderCreateCasePanel(str(payload, "deployment_tier"));
+            renderCreateCasePanel(payload);
             renderIssueTriagePanel(payload, rows);
         }
 
@@ -82,7 +82,37 @@ public class Cases implements EntryPoint {
         }
     }
 
-    private void renderCreateCasePanel(String deploymentTier) {
+    private static String suggestNextCaseId(JSONObject payload) {
+        int maxNum = 0;
+        Set<String> existing = new LinkedHashSet<>();
+        for (JSONValue v : values(payload, "cases")) {
+            JSONObject r = v.isObject();
+            if (r == null) continue;
+            String up = str(r, "case_id").trim().toUpperCase();
+            existing.add(up);
+            if (up.startsWith("CASE-") && up.length() > 5 && up.length() <= 11) {
+                String digits = up.substring(5);
+                boolean ok = true;
+                int n = 0;
+                for (int i = 0; i < digits.length(); i++) {
+                    char ch = digits.charAt(i);
+                    if (ch < '0' || ch > '9') { ok = false; break; }
+                    n = n * 10 + (ch - '0');
+                }
+                if (ok && n > maxNum) maxNum = n;
+            }
+        }
+        int next = maxNum + 1;
+        while (true) {
+            String cand = next >= 100 ? ("CASE-" + next) : ("CASE-" + (next < 10 ? "0" + next : String.valueOf(next)));
+            if (!existing.contains(cand)) return cand;
+            next++;
+        }
+    }
+
+    private void renderCreateCasePanel(JSONObject payload) {
+        String deploymentTier = str(payload, "deployment_tier");
+        String suggestedId = suggestNextCaseId(payload);
         HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         panel.className = "flow-panel form-panel new-case-panel";
         if (createOpen) panel.open = true;
@@ -96,8 +126,10 @@ public class Cases implements EntryPoint {
         HTMLElement grid = add(panel, "div", "");
         grid.className = "form-grid";
 
-        HTMLElement idInput = textField(grid, Labels.t("cases.s071", "케이스 ID"), "CASE-25", Icons.FOLDER_OPEN);
-        idInput.id = "new-case-id";
+        HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        seatSelect.id = "new-case-seat";
+        seatSelect.setAttribute("label", Labels.t("cases.s196", "담당 에이전트 배속"));
+        Icons.slot(seatSelect, "leading-icon", Icons.USERS);
 
         HTMLElement zoneSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         zoneSelect.id = "new-case-zone";
@@ -107,11 +139,41 @@ public class Cases implements EntryPoint {
         if (!"airgapped".equals(deploymentTier) && !"vpc-private".equals(deploymentTier)) {
             appendSelectOption(zoneSelect, "open", "open", false);
         }
+
+        Runnable populateSeatsForZone = () -> {
+            String curZone = fieldValue(zoneSelect).trim();
+            if (curZone.isEmpty()) curZone = "secure";
+            seatSelect.textContent = "";
+            Icons.slot(seatSelect, "leading-icon", Icons.USERS);
+            appendSelectOption(seatSelect, "", Labels.t("cases.s197", "자동 추천 좌석 배속"), true);
+            for (JSONValue sv : values(payload, "seats")) {
+                JSONObject st = sv.isObject();
+                if (st != null && curZone.equals(str(st, "zone"))) {
+                    String sid = str(st, "seat_id");
+                    appendSelectOption(seatSelect, sid, sid + " (" + str(st, "delegate") + ")", false);
+                }
+            }
+        };
+        populateSeatsForZone.run();
+        zoneSelect.addEventListener("change", evt -> populateSeatsForZone.run());
+        grid.appendChild(seatSelect);
         grid.appendChild(zoneSelect);
 
-        HTMLElement goalInput = textField(grid, Labels.t("cases.s073", "해결 목표"), Labels.t("cases.s074", "예: 결제 웹훅 지연 원인 조사 및 수정"), Icons.COMPASS_DRAFTING);
+        HTMLElement goalInput = textField(grid, Labels.t("cases.s193", "제목 / 핵심 요약 (선택 - 비워두면 상세 설명 첫 줄 사용)"),
+                Labels.t("cases.s074", "예: 결제 웹훅 지연 원인 조사 및 수정"), Icons.COMPASS_DRAFTING);
         goalInput.id = "new-case-goal";
         goalInput.classList.add("form-span-full");
+
+        HTMLElement detailsInput = textareaField(grid,
+                Labels.t("cases.s194", "상세 배경, 재현 조건 및 요구사항 (Markdown 지원)"),
+                Labels.t("cases.s195", "배경 맥락, 수정 대상 파일, 제약 조건, 검증 방법 또는 `- [ ] 작업 단계` 체크리스트를 여러 줄로 자유롭게 적어 주세요."),
+                6);
+        detailsInput.id = "new-case-details";
+        detailsInput.classList.add("form-span-full");
+
+        HTMLElement idInput = textField(grid, Labels.t("cases.s200", "케이스 ID (선택 - 비워두면 자동 채번)"),
+                Labels.t("cases.s201", "자동 생성 (예: ") + suggestedId + ")", Icons.FOLDER_OPEN);
+        idInput.id = "new-case-id";
 
         HTMLElement extInput = textField(grid, Labels.t("cases.s075", "연결된 이슈 참조 (선택)"), "github:acme/orders-service#155", Icons.CODE_BRANCH);
         extInput.id = "new-case-ext";
@@ -129,14 +191,14 @@ public class Cases implements EntryPoint {
         actionWithIcon(actions, Labels.t("cases.s078", "새 케이스 만들기"), () -> {
             String cid = fieldValue(idInput).trim();
             String goal = fieldValue(goalInput).trim();
-            if (cid.isEmpty()) { idInput.focus(); return; }
-            if (goal.isEmpty()) { goalInput.focus(); return; }
+            String details = fieldValue(detailsInput).trim();
+            if (goal.isEmpty() && details.isEmpty()) { detailsInput.focus(); return; }
             int mins = 45;
             try { mins = Integer.parseInt(fieldValue(minInput).trim()); } catch (Exception ignored) {}
             double cost = 2.0;
             try { cost = Double.parseDouble(fieldValue(costInput).trim()); } catch (Exception ignored) {}
             createOpen = false;
-            Host.createCase(cid, goal, fieldValue(zoneSelect), fieldValue(extInput), mins, cost);
+            Host.createCase(cid, goal, details, fieldValue(seatSelect), fieldValue(zoneSelect), fieldValue(extInput), mins, cost);
         }, true, Icons.PLUS, false).id = "submit-new-case";
 
         root().appendChild(panel);
@@ -349,7 +411,8 @@ public class Cases implements EntryPoint {
 
         HTMLElement bForm = add(bundleBox, "div", "");
         bForm.className = "form-grid";
-        HTMLElement bCaseId = textField(bForm, Labels.t("cases.s123", "새 케이스 ID"), "CASE-30", Icons.FOLDER_OPEN);
+        HTMLElement bCaseId = textField(bForm, Labels.t("cases.s200", "케이스 ID (선택 - 비워두면 자동 채번)"),
+                Labels.t("cases.s201", "자동 생성 (예: ") + suggestNextCaseId(payload) + ")", Icons.FOLDER_OPEN);
         bCaseId.id = "bundle-case-id";
 
         HTMLElement bZone = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
@@ -367,22 +430,30 @@ public class Cases implements EntryPoint {
         bGoal.id = "bundle-case-goal";
         bGoal.classList.add("form-span-full");
 
+        HTMLElement bDetails = textareaField(bForm,
+                Labels.t("cases.s199", "추가 상세 배경 및 제약사항 (선택, Markdown 지원)"),
+                Labels.t("cases.s195", "배경 맥락, 수정 대상 파일, 제약 조건, 검증 방법 또는 `- [ ] 작업 단계` 체크리스트를 여러 줄로 자유롭게 적어 주세요."),
+                4);
+        bDetails.id = "bundle-case-details";
+        bDetails.classList.add("form-span-full");
+
         HTMLElement bActions = add(bundleBox, "div", "");
         bActions.className = "form-actions";
         actionWithIcon(bActions, Labels.t("cases.s126", "선택한 이슈로 케이스 만들기"), () -> {
             if (selectedIssueIds.isEmpty()) return;
             String cid = fieldValue(bCaseId).trim();
             String goal = fieldValue(bGoal).trim();
-            if (cid.isEmpty()) { bCaseId.focus(); return; }
-            if (goal.isEmpty()) { bGoal.focus(); return; }
+            String details = fieldValue(bDetails).trim();
+            if (goal.isEmpty() && details.isEmpty()) { bGoal.focus(); return; }
             JSONObject body = new JSONObject();
             body.put("mode", new JSONString("bundle_new_case"));
             JSONArray idsArr = new JSONArray();
             int idx = 0;
             for (String selId : selectedIssueIds) idsArr.set(idx++, new JSONString(selId));
             body.put("issue_ids", idsArr);
-            body.put("case_id", new JSONString(cid));
+            if (!cid.isEmpty()) body.put("case_id", new JSONString(cid));
             body.put("goal", new JSONString(goal));
+            if (!details.isEmpty()) body.put("details", new JSONString(details));
             String zVal = fieldValue(bZone).trim();
             body.put("zone", new JSONString(zVal.isEmpty() ? "secure" : zVal));
             body.put("auto_investigate", JSONBoolean.getInstance(true));
@@ -580,6 +651,18 @@ public class Cases implements EntryPoint {
         HTMLElement secOverview = add(c, "div", "");
         secOverview.className = "case-detail-section";
         secOverview.setAttribute("data-case-section", "overview");
+        String caseDetails = str(row, "details").trim();
+        if (!caseDetails.isEmpty()) {
+            HTMLElement detailsBox = add(secOverview, "div", "");
+            detailsBox.className = "case-details-box";
+            HTMLElement detailsHead = add(detailsBox, "div", "");
+            detailsHead.className = "case-details-head";
+            Icons.inline(detailsHead, Icons.FILE_LINES);
+            add(detailsHead, "strong", Labels.t("cases.s198", "케이스 상세 요구사항"));
+            HTMLElement detailsBody = add(detailsBox, "div", "");
+            detailsBody.className = "case-details-body";
+            renderMarkdown(detailsBody, caseDetails);
+        }
         HTMLElement metricsGrid = add(secOverview, "div", "");
         metricsGrid.className = "case-metrics-grid";
         String detailAssignedSeat = str(row, "assigned_seat");
@@ -1371,6 +1454,12 @@ public class Cases implements EntryPoint {
                 defaultSolveSess,
                 null
         );
+        String initDefaultBranch = resolveDefaultBranchForSeat(payload, defaultSeat);
+        final String[] lastAutoBranchRef = new String[]{initDefaultBranch};
+        HTMLElement solveBranchInput = textField(solveGrid, Labels.t("cases.s107", "통합 대상 브랜치"), initDefaultBranch, Icons.CODE_BRANCH);
+        solveBranchInput.id = "solve-target-branch";
+        setFieldValue(solveBranchInput, initDefaultBranch);
+
         solveSeatField.addEventListener("change", evt -> {
             String curSeat = fieldValue(solveSeatField).trim();
             if (!curSeat.isEmpty()) {
@@ -1380,11 +1469,15 @@ public class Cases implements EntryPoint {
                     nextSess = SessionSuggestBox.resolvePreferredSession(payload, curSeat, nextItems);
                 }
                 solveSessPicker.refreshOptions(curSeat, collectSessionsForCaseAndSeat(row, payload, curSeat, nextSess), nextSess);
+                String curBr = fieldValue(solveBranchInput).trim();
+                String nextDefBr = resolveDefaultBranchForSeat(payload, curSeat);
+                if (curBr.isEmpty() || curBr.equals(lastAutoBranchRef[0])) {
+                    lastAutoBranchRef[0] = nextDefBr;
+                    solveBranchInput.setAttribute("placeholder", nextDefBr);
+                    setFieldValue(solveBranchInput, nextDefBr);
+                }
             }
         });
-        HTMLElement solveBranchInput = textField(solveGrid, Labels.t("cases.s107", "통합 대상 브랜치"), "main", Icons.CODE_BRANCH);
-        solveBranchInput.id = "solve-target-branch";
-        setFieldValue(solveBranchInput, "main");
 
         HTMLElement solveMemo = textareaField(solveGrid, Labels.t("cases.solveMemo", "추가 전달 메모 (선택 — 비워두면 케이스 목표 원문 그대로 전달)"),
                 str(row, "goal"), 3);
@@ -1580,9 +1673,9 @@ public class Cases implements EntryPoint {
 
         HTMLElement runGrid = add(box, "div", "");
         runGrid.className = "form-grid";
-        HTMLElement branchInput = textField(runGrid, Labels.t("cases.s107", "통합 대상 브랜치"), "main", Icons.CODE_BRANCH);
+        HTMLElement branchInput = textField(runGrid, Labels.t("cases.s107", "통합 대상 브랜치"), initDefaultBranch, Icons.CODE_BRANCH);
         branchInput.id = "run-target-branch";
-        setFieldValue(branchInput, "main");
+        setFieldValue(branchInput, initDefaultBranch);
         SessionPicker runSessPicker = buildSessionPicker(
                 runGrid,
                 "run-session-select",
@@ -1621,6 +1714,29 @@ public class Cases implements EntryPoint {
         }
 
         cardEl.appendChild(box);
+    }
+
+    private static String resolveDefaultBranchForSeat(JSONObject payload, String seatId) {
+        JSONObject repoBranches = obj(payload, "repo_default_branches");
+        if (repoBranches != null) {
+            String repoId = "";
+            if (seatId != null && !seatId.trim().isEmpty()) {
+                for (JSONValue sv : values(payload, "seats")) {
+                    JSONObject st = sv.isObject();
+                    if (st != null && seatId.trim().equals(str(st, "seat_id"))) {
+                        repoId = str(st, "repo_id").trim();
+                        break;
+                    }
+                }
+            }
+            if (!repoId.isEmpty() && !str(repoBranches, repoId).trim().isEmpty()) {
+                return str(repoBranches, repoId).trim();
+            }
+            if (!str(repoBranches, "default").trim().isEmpty()) {
+                return str(repoBranches, "default").trim();
+            }
+        }
+        return "main";
     }
 
     private static String buildStarterPactJson(String caseId, String caseZone, String pactId, String seatId, String delegate, String sessionId) {

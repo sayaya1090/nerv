@@ -190,5 +190,14 @@
   "cases.s189": "Assigned agent",
   "cases.s190": "Exploring root cause (pre-ETA)",
   "cases.s191": "Collecting baseline samples",
-  "cases.s192": "Empirical ETA"
+  "cases.s192": "Empirical ETA",
+  "cases.s193": "Title / one-line summary (optional - defaults to first line of details)",
+  "cases.s194": "Detailed background, reproduction & requirements (Markdown supported)",
+  "cases.s195": "Describe context, target files, constraints, verification criteria, or `- [ ] step` checklists across multiple lines.",
+  "cases.s196": "Assigned agent",
+  "cases.s197": "Auto-assign best matching seat",
+  "cases.s198": "Case specification & details",
+  "cases.s199": "Additional details & constraints (optional, Markdown supported)",
+  "cases.s200": "Case ID (optional - auto-numbered when empty)",
+  "cases.s201": "Auto-generated (e.g. "
 }
