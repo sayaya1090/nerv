@@ -2,6 +2,7 @@ package delegate
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -68,6 +69,38 @@ func isAntigravityOAuthEndpoint(ep zone.EndpointProfile) bool {
 		return false
 	}
 	return strings.EqualFold(strings.TrimSpace(u.Hostname()), "daily-cloudcode-pa.googleapis.com")
+}
+
+// IsAntigravityOAuthEndpoint reports whether ep is a secure Antigravity gemini_oauth endpoint.
+func IsAntigravityOAuthEndpoint(ep zone.EndpointProfile) bool {
+	return isAntigravityOAuthEndpoint(ep)
+}
+
+// CompleteViaAntigravityOAuth executes a single sandboxed chat completion against an Antigravity
+// gemini_oauth endpoint using the same ephemeral OAuth staging and CONNECT proxy as the OpenAI shim.
+func CompleteViaAntigravityOAuth(ctx context.Context, ep zone.EndpointProfile, model, systemPrompt, userPrompt string, policy ProxySandboxPolicy) (string, error) {
+	resolvedModel, err := resolveAntigravityShimModel(ep, model, "")
+	if err != nil {
+		return "", err
+	}
+	sysJSON, _ := json.Marshal(systemPrompt)
+	usrJSON, _ := json.Marshal(userPrompt)
+	prompt, _, _, _, _, err := renderAntigravityShimPrompt(openAIChatRequest{
+		Model: resolvedModel,
+		Messages: []openAIChatMessage{
+			{Role: "system", Content: sysJSON},
+			{Role: "user", Content: usrJSON},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ep.BaseURL, nil)
+	if err != nil {
+		return "", err
+	}
+	replyText, _, _, err := runSandboxedAgyModelCompletion(req, ep, resolvedModel, prompt, policy)
+	return replyText, err
 }
 
 func antigravityImplicitConnectDomains(ep zone.EndpointProfile) []string {

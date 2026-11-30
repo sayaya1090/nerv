@@ -201,6 +201,7 @@ func PrepareRuntimeConfig(ctx context.Context, svc *app.Service, cfg *config.Con
 	if err != nil {
 		return app.RuntimeConfigBundle{}, err
 	}
+	attachAntigravityJudges(cfg, conns, opts)
 	vaults := make(map[string]app.VaultConfig, len(cfg.Vaults))
 	for _, vp := range cfg.AllVaults() {
 		vaults[vp.Name] = app.VaultConfig{Name: vp.Name, Path: vp.Path, Zone: vp.Zone}
@@ -224,6 +225,7 @@ func WireConnectors(svc *app.Service, cfg *config.Config, allowLoopbackForTest b
 	if err != nil {
 		return err
 	}
+	attachAntigravityJudges(cfg, conns, Options{AllowLoopbackTargets: allowLoopbackForTest})
 	vaults := make(map[string]app.VaultConfig, len(cfg.Vaults))
 	for _, vp := range cfg.AllVaults() {
 		vaults[vp.Name] = app.VaultConfig{Name: vp.Name, Path: vp.Path, Zone: vp.Zone}
@@ -236,6 +238,47 @@ func WireConnectors(svc *app.Service, cfg *config.Config, allowLoopbackForTest b
 		Vaults:         vaults,
 		Scheduler:      BuildSchedulerConfig(cfg),
 	})
+}
+
+func attachAntigravityJudges(cfg *config.Config, conns map[string]port.ExternalConnector, opts Options) {
+	if cfg == nil || len(conns) == 0 {
+		return
+	}
+	agyBin := strings.TrimSpace(cfg.Delegates["agy"].Binary)
+	for _, prof := range cfg.AllIntegrations() {
+		if prof.Provider != "llm_judge" || strings.TrimSpace(prof.AuthEnv) != "" {
+			continue
+		}
+		conn, ok := conns[prof.Name]
+		if !ok {
+			continue
+		}
+		var matchedEP *zone.EndpointProfile
+		targetBase := strings.TrimRight(strings.TrimSpace(prof.APIBaseURL), "/")
+		for _, ep := range cfg.AllEndpoints() {
+			if ep.Zone == prof.Zone && delegate.IsAntigravityOAuthEndpoint(ep) &&
+				strings.EqualFold(strings.TrimRight(strings.TrimSpace(ep.BaseURL), "/"), targetBase) {
+				epCopy := ep
+				matchedEP = &epCopy
+				break
+			}
+		}
+		if matchedEP == nil {
+			continue
+		}
+		epVal := *matchedEP
+		model := strings.TrimSpace(prof.Model)
+		policy := delegate.ProxySandboxPolicy{
+			EnforceOSSandbox: !opts.DisableOSSandbox,
+			Zone:             epVal.Zone,
+			StateRoot:        opts.StateDir,
+			RepoRoot:         opts.RepoRoot,
+			AgyBinOverride:   agyBin,
+		}
+		connector.AttachJudgeCompleter(conn, func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
+			return delegate.CompleteViaAntigravityOAuth(ctx, epVal, model, systemPrompt, userPrompt, policy)
+		})
+	}
 }
 
 // BuildSchedulerConfig parses duration strings in `[scheduler]` into an `app.SchedulerConfig`.
