@@ -80,7 +80,9 @@ async function run() {
     await manager.locator('.depth-crumb').waitFor();
     assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');
     await manager.getByText('증거 확보', {exact: true}).waitFor();
+    await manager.locator('[data-case-tab="resources"]').click();
     await manager.locator('details.attach-doc-panel summary').waitFor();
+    await manager.locator('[data-case-tab="overview"]').click();
     await manager.locator('svg.flow-svg.dag-graph .flow-node').first().waitFor();
     { const gs=await manager.evaluate(()=>(()=>{const gs=[...document.querySelectorAll('svg.flow-svg')].map(svg=>({cls:svg.getAttribute('class'),vb:svg.viewBox.baseVal.width,w:Math.round(svg.getBoundingClientRect().width),box:Math.round(svg.parentElement.clientWidth)}));return gs;})());
       assert(gs.some(g=>g.vb<g.box-40),'case dag: need a graph narrower than its panel to test upscaling: '+JSON.stringify(gs));
@@ -91,6 +93,7 @@ async function run() {
     // Closed case CASE-07: verify Confluence & Obsidian completion report publishing, plus Case Archiving & Archive Search!
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-07'}).locator('h2.card-link-title').click();
+    await manager.locator('[data-case-tab="resources"]').click();
     await manager.locator('.published-docs-panel').waitFor();
     await manager.getByText('보고서 발행 (Confluence)', {exact: true}).click();
     await manager.getByText('컨플루언스 완료 보고서를 발행했습니다', {exact: false}).waitFor();
@@ -271,12 +274,17 @@ async function run() {
     await manager.locator('#submit-new-case').click();
     await manager.locator('[data-case-detail="CASE-WEB-01"]').waitFor();
     await manager.waitForTimeout(350);
-    await manager.locator('details.case-ops-panel summary').click();
-    assert.equal(await manager.locator('#inv-question').getAttribute('type'), 'textarea', 'case investigate question must be multi-line textarea');
+    await manager.locator('[data-case-tab="runs"]').click();
+    if (await manager.locator('#case-steering-cockpit:not([open])').count()) {
+      await manager.locator('#case-steering-cockpit > summary').click();
+    }
     assert.equal(await manager.locator('#steer-directive-input').getAttribute('type'), 'textarea', 'case steer directive must be multi-line textarea');
     await manager.locator('#steer-session-select .session-suggest-field').click();
     assert.equal(await manager.locator('#steer-session-select [data-session-value="__new__"]').count(), 1, 'steer session picker must offer + Open new session');
     await manager.keyboard.press('Escape');
+    await manager.locator('[data-case-tab="resources"]').click();
+    await manager.locator('details.case-ops-panel summary').click();
+    assert.equal(await manager.locator('#inv-question').getAttribute('type'), 'textarea', 'case investigate question must be multi-line textarea');
     await manager.locator('#inv-session-select .session-suggest-field').click();
     assert.equal(await manager.locator('#inv-session-select [data-session-value="__new__"]').count(), 1, 'investigate session picker must offer + Open new session');
     await manager.locator('#inv-session-select [data-session-value="__new__"]').click();
@@ -284,8 +292,11 @@ async function run() {
     await manager.locator('#inv-question textarea').fill('배치 쿼리 경합 지점 확인\n락 대기 여부도 함께 조사');
     await manager.locator('#run-investigate-btn').click();
     await manager.getByText('원인 조사를 완료했습니다', {exact: false}).first().waitFor();
+    await manager.locator('[data-case-tab="runs"]').click();
     await manager.locator('#case-agent-output-feed [data-session-id="repro-sess-1"]').filter({hasText: '세션: 배치 쿼리 경합 지점 확인'}).first().waitFor();
+    await manager.locator('[data-case-tab="overview"]').click();
     await manager.locator('[data-case-detail="CASE-WEB-01"] .field[data-session-id="repro-sess-1"]').filter({hasText: '세션: 배치 쿼리 경합 지점 확인'}).waitFor();
+    await manager.locator('[data-case-tab="resources"]').click();
     await manager.locator('#submit-pact-btn').click();
     await manager.getByText('실행 계획 승인을 요청했습니다', {exact: false}).first().waitFor();
     await manager.locator(`#railNav .dest[href="${base}/inbox"]`).click();
@@ -295,6 +306,7 @@ async function run() {
     await manager.getByText('결정을 기록했습니다.').first().waitFor();
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-WEB-01'}).locator('h2.card-link-title').click();
+    await manager.locator('[data-case-tab="resources"]').click();
     await manager.locator('#ratify-pact-btn').waitFor();
     await manager.locator('#ratify-pact-btn').click();
     await manager.getByText('실행 계획을 승인했습니다', {exact: false}).first().waitFor();

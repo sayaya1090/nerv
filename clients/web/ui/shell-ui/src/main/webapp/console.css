@@ -2068,7 +2068,7 @@ md-outlined-card .inquiry-send {
   color-scheme: dark;
   --nerv-black: #07090b;
   --nerv-orange: #ff7a1a;
-  --nerv-red: #ff3b3b;
+  --nerv-red: #ff4d4d;
   --nerv-green: #5ee08c;
   --nerv-amber: #ffc240;
   --nerv-font-display: "Hiragino Mincho ProN", "Yu Mincho", "AppleMyungjo", "Noto Serif CJK KR", "Noto Serif KR", "Batang", "Times New Roman", serif;
@@ -2087,7 +2087,7 @@ md-outlined-card .inquiry-send {
   --md-sys-color-on-tertiary: #241a00;
   --md-sys-color-tertiary-container: #4d3a00;
   --md-sys-color-on-tertiary-container: #ffe6a8;
-  --md-sys-color-error: #ff3b3b;
+  --md-sys-color-error: #ff4d4d;
   --md-sys-color-on-error: #2a0000;
   --md-sys-color-error-container: #5c0a0a;
   --md-sys-color-on-error-container: #ffd9d6;
@@ -2095,17 +2095,17 @@ md-outlined-card .inquiry-send {
   --md-sys-color-on-background: #f0ece4;
   --md-sys-color-surface: #07090b;
   --md-sys-color-surface-dim: #07090b;
-  --md-sys-color-surface-bright: #262d32;
-  --md-sys-color-surface-container-lowest: #040506;
-  --md-sys-color-surface-container-low: #0d1114;
-  --md-sys-color-surface-container: #11161a;
-  --md-sys-color-surface-container-high: #172025;
-  --md-sys-color-surface-container-highest: #1e282e;
+  --md-sys-color-surface-bright: #2c3a48;
+  --md-sys-color-surface-container-lowest: #050709;
+  --md-sys-color-surface-container-low: #0f1419;
+  --md-sys-color-surface-container: #182028;
+  --md-sys-color-surface-container-high: #222d38;
+  --md-sys-color-surface-container-highest: #2c3a48;
   --md-sys-color-on-surface: #f0ece4;
-  --md-sys-color-surface-variant: #1e282e;
-  --md-sys-color-on-surface-variant: #aeaaa1;
-  --md-sys-color-outline: #6f6a62;
-  --md-sys-color-outline-variant: #2b3439;
+  --md-sys-color-surface-variant: #222d38;
+  --md-sys-color-on-surface-variant: #b8b4ab;
+  --md-sys-color-outline: #79756d;
+  --md-sys-color-outline-variant: #35424d;
   --md-sys-color-inverse-surface: #f0ece4;
   --md-sys-color-inverse-on-surface: #11161a;
   --md-sys-color-inverse-primary: #9c4300;
@@ -2772,9 +2772,9 @@ md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner
   --md-sys-color-surface-bright: #ffffff;
   --md-sys-color-surface-container-lowest: #ffffff;
   --md-sys-color-surface-container-low: #ffffff;
-  --md-sys-color-surface-container: #eef2f6;
-  --md-sys-color-surface-container-high: #e4eaf1;
-  --md-sys-color-surface-container-highest: #d8e0ea;
+  --md-sys-color-surface-container: #eef2f7;
+  --md-sys-color-surface-container-high: #e2e8f0;
+  --md-sys-color-surface-container-highest: #d1dbe8;
   --md-sys-color-on-surface: #111827;
   --md-sys-color-surface-variant: #e4eaf1;
   --md-sys-color-on-surface-variant: #475569;
@@ -2817,9 +2817,9 @@ md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner
     --md-sys-color-surface-bright: #ffffff;
     --md-sys-color-surface-container-lowest: #ffffff;
     --md-sys-color-surface-container-low: #ffffff;
-    --md-sys-color-surface-container: #eef2f6;
-    --md-sys-color-surface-container-high: #e4eaf1;
-    --md-sys-color-surface-container-highest: #d8e0ea;
+    --md-sys-color-surface-container: #eef2f7;
+    --md-sys-color-surface-container-high: #e2e8f0;
+    --md-sys-color-surface-container-highest: #d1dbe8;
     --md-sys-color-on-surface: #111827;
     --md-sys-color-surface-variant: #e4eaf1;
     --md-sys-color-on-surface-variant: #475569;
@@ -3846,6 +3846,38 @@ details > summary {
 .flow-panel[hidden],
 .kanban-board[hidden] {
   display: none !important;
+}
+[data-case-detail] .autonomous-solve-box,
+[data-case-detail] .steering-cockpit,
+[data-case-detail] .case-ops-panel,
+[data-case-detail] .attach-doc-panel {
+  background: transparent;
+  padding: 18px 0 0;
+  margin-top: 18px;
+  border-radius: 0;
+  border-left: none;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+[data-case-detail] .agent-output-feed {
+  background: transparent;
+  padding: 0;
+  margin: 0 0 16px;
+  border-radius: 0;
+}
+[data-case-detail] .agent-output-item,
+[data-case-detail] .inquiry-turn {
+  background: var(--md-sys-color-surface-container);
+  padding: 12px 14px;
+}
+[data-case-detail] .agent-request-block {
+  background: var(--md-sys-color-surface-container-high);
+}
+[data-case-detail] .agent-output-tail,
+[data-case-detail] .agent-output-full {
+  background: var(--md-sys-color-surface-container-lowest);
+}
+.case-runs-feed-slot {
+  display: block;
 }
 .case-linked-issues-list {
   margin: 8px 0 12px;

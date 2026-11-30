@@ -793,7 +793,7 @@ public class Cases implements EntryPoint {
         String focusTarget = Host.consumeSteerFocusCase();
         boolean focusSteer = id.equals(focusTarget);
         if (focusSteer) {
-            activeTabByCase.put(id, "all");
+            activeTabByCase.put(id, "runs");
         }
 
         panel("detail-layout", () -> {
@@ -817,12 +817,9 @@ public class Cases implements EntryPoint {
             tabBar.className = "case-detail-tabs";
             tabBar.setAttribute("role", "tablist");
             String[][] tabs = new String[][]{
-                    {"all", Labels.t("cases.s169", "전체")},
-                    {"overview", Labels.t("cases.s170", "개요")},
-                    {"issues", Labels.t("cases.s171", "연결된 이슈")},
-                    {"plan", Labels.t("cases.s172", "실행 계획")},
-                    {"runs", Labels.t("cases.s173", "실행 이력")},
-                    {"artifacts", Labels.t("cases.s174", "산출물")}
+                    {"overview", Labels.t("cases.s170", "진행 현황")},
+                    {"runs", Labels.t("cases.s173", "수행 기록")},
+                    {"resources", Labels.t("cases.s174", "자료 및 고급 제어")}
             };
 
             for (String[] tab : tabs) {
@@ -835,13 +832,14 @@ public class Cases implements EntryPoint {
                 btn.addEventListener("click", evt -> selectTab(id, key));
             }
             overview = section(c, "overview");
+            runs = section(c, "runs");
+            feedParent = add(runs, "div", "");
+            feedParent.className = "case-runs-feed-slot";
             issues = section(c, "issues");
             artifacts = section(c, "artifacts");
-            runs = section(c, "runs");
             plan = section(c, "plan");
             detailFooter = add(c, "div", "");
             detailFooter.className = "case-detail-actions";
-            feedParent = null;
             visibleDetailTab = null;
         }, id);
         elemental2.dom.Element title = detailCard.querySelector("h2");
@@ -879,27 +877,24 @@ public class Cases implements EntryPoint {
         JSONObject routing = fields(payload, "seats", "seat_sessions", "seat_session_meta", "preferred_sessions", "repo_default_branches");
         JSONArray runTargets = targets(active), recentTargets = targets(recent);
         if (Host.canManage()) {
+            panelAt(overview, "solve", () -> renderAutonomousSolvePanel(root(), id, row, payload),
+                    routing, runTargets, recentTargets,
+                    fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal"));
             if (!finalized) {
                 panelAt(runs, "controls", () -> renderMidFlightSteeringCockpit(root(), id, state, row, payload, focusSteer),
                         routing, runTargets, recentTargets, fields(row, "state", "zone", "assigned_seat", "assigned_session", "dag_nodes", "steering_notes"));
-            } else {
-                panelAt(runs, "history", () -> {
-                    feedParent = null;
-                    renderReadOnlyOutputHistory(root(), recent);
-                }, !recent.isEmpty());
             }
-            panelAt(plan, "execution", () -> renderCaseExecutionPanel(root(), id, row, payload),
+            panelAt(plan, "execution", () -> renderAdvancedCaseOpsPanel(root(), id, row, payload),
                     routing, runTargets, recentTargets, fields(payload, "execution_enabled", "investigate_enabled"),
                     fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "steering_notes", "pact_id", "pact_ratified", "can_ratify_pact", "ratify_decision_id"));
-        } else {
-            panelAt(runs, "history", () -> {
-                feedParent = null;
-                renderReadOnlyOutputHistory(root(), recent);
-            }, !recent.isEmpty());
         }
         if (feedParent != null) {
             renderAgentOutputFeed(feedParent, Host.canManage() && !finalized ? active : new ArrayList<>(), recent);
         }
+        int runsCount = active.size() + recent.size() + values(row, "steering_notes").size();
+        int resourcesCount = linked.size() + values(row, "doc_refs").size() + values(row, "published_docs").size();
+        updateDetailTabLabel("runs", Labels.t("cases.s173", "수행 기록"), runsCount);
+        updateDetailTabLabel("resources", Labels.t("cases.s174", "자료 및 고급 제어"), resourcesCount);
         panelAt(detailFooter, "actions", () -> renderDetailActions(id, row), fields(row, "can_export_retro", "can_publish_wiki", "archived", "state", "aborted"));
         panel("graph", () -> {
             HTMLElement graph = renderDynamicCaseStageGraph(id, state, parseCaseSteps(row), !finalized && Host.canManage());
@@ -910,7 +905,15 @@ public class Cases implements EntryPoint {
             List<JSONValue> nodes = values(row, "dag_nodes");
             if (!nodes.isEmpty()) renderPactDagAndKanban(id, str(row, "pact_id"), nodes);
         }, fields(row, "dag_nodes", "pact_id"));
-        selectTab(id, activeTabByCase.getOrDefault(id, "all"));
+        selectTab(id, activeTabByCase.getOrDefault(id, "overview"));
+    }
+
+    private void updateDetailTabLabel(String key, String baseLabel, int count) {
+        if (detailCard == null) return;
+        elemental2.dom.Element btn = detailCard.querySelector("[data-case-tab=\"" + key + "\"]");
+        if (btn == null) return;
+        String text = count > 0 ? (baseLabel + " (" + count + ")") : baseLabel;
+        if (!text.equals(btn.textContent)) btn.textContent = text;
     }
 
     private HTMLElement detailFooter;
@@ -924,8 +927,10 @@ public class Cases implements EntryPoint {
     }
 
     private void selectTab(String id, String selected) {
+        if (!"overview".equals(selected) && !"runs".equals(selected) && !"resources".equals(selected)) {
+            selected = "overview";
+        }
         activeTabByCase.put(id, selected);
-        boolean all = "all".equals(selected);
         elemental2.dom.NodeList<elemental2.dom.Element> buttons = detailCard.querySelectorAll("[data-case-tab]");
         if (!selected.equals(visibleDetailTab)) {
             for (int i = 0; i < buttons.getLength(); i++) {
@@ -936,15 +941,20 @@ public class Cases implements EntryPoint {
             }
             visibleDetailTab = selected;
         }
-        setElementVisible(overview, all || "overview".equals(selected));
+        boolean isOverview = "overview".equals(selected);
+        boolean isRuns = "runs".equals(selected);
+        boolean isResources = "resources".equals(selected);
+        setElementVisible(overview, isOverview);
+        setElementVisible(runs, isRuns);
+        setElementVisible(issues, isResources);
         HTMLElement emptyIssues = (HTMLElement) issues.querySelector(".case-linked-issues-empty");
-        setElementVisible(issues, (all && emptyIssues == null) || "issues".equals(selected));
-        setElementVisible(emptyIssues, "issues".equals(selected));
-        setElementVisible(plan, all || "plan".equals(selected));
-        setElementVisible(runs, all || "runs".equals(selected));
-        setElementVisible(artifacts, all || "artifacts".equals(selected));
+        setElementVisible(emptyIssues, isResources);
+        setElementVisible(artifacts, isResources);
+        setElementVisible(plan, isResources);
         elemental2.dom.NodeList<elemental2.dom.Element> graphs = root().querySelectorAll(".flow-panel, .kanban-board");
-        for (int i = 0; i < graphs.getLength(); i++) setElementVisible((HTMLElement) graphs.getAt(i), all || "overview".equals(selected) || "plan".equals(selected));
+        for (int i = 0; i < graphs.getLength(); i++) {
+            setElementVisible((HTMLElement) graphs.getAt(i), isOverview || isResources);
+        }
     }
 
     private void renderOverviewMetrics(JSONObject row) {
@@ -1081,7 +1091,7 @@ public class Cases implements EntryPoint {
         HTMLElement sum = add(box, "summary", "");
         sum.className = "form-summary";
         Icons.inline(sum, Icons.COMPASS_DRAFTING);
-        add(sum, "span", Labels.t("cases.s133", "실행 이력 및 실행 제어 (추가 지시 보내기 / 실행 중단)"));
+        add(sum, "span", Labels.t("cases.s133", "실행 중 방향 수정 (추가 지시 보내기 / 실행 중단)"));
         if (!activeRuns.isEmpty()) {
             add(sum, "small", Labels.t("cases.s135", "실행 중 작업 ") + activeRuns.size() + Labels.t("cases.s005", "건"))
                     .setAttribute("data-tone", "active");
@@ -1106,7 +1116,6 @@ public class Cases implements EntryPoint {
             }
             add(liveBar, "strong", sb.toString());
         }
-        feedParent = add(box, "div", "");
         if (preferredSeat.isEmpty()) {
             for (int i = recentOutputs.size() - 1; i >= 0; i--) {
                 JSONObject ro = recentOutputs.get(i).isObject();
@@ -1644,25 +1653,17 @@ public class Cases implements EntryPoint {
         cardEl.appendChild(box);
     }
 
-    private void renderCaseExecutionPanel(HTMLElement cardEl, String caseId, JSONObject row, JSONObject payload) {
-        String caseZone = str(row, "zone").isEmpty() ? "secure" : str(row, "zone");
-        boolean invEnabled = bool(payload, "investigate_enabled");
-        boolean execEnabled = bool(payload, "execution_enabled");
-        boolean pactRatified = bool(row, "pact_ratified");
-        boolean canRatify = bool(row, "can_ratify_pact");
-        String pactId = str(row, "pact_id");
-        String ratifyDecId = str(row, "ratify_decision_id");
-
+    private static List<JSONObject> compatibleSeatsForCase(JSONObject payload, String caseZone) {
         List<JSONObject> compatibleSeats = new ArrayList<>();
         for (JSONValue sv : values(payload, "seats")) {
             JSONObject so = sv.isObject();
             if (so == null) continue;
-            String sz = str(so, "zone");
-            if (!caseZone.equals(sz)) continue;
-            compatibleSeats.add(so);
+            if (caseZone.equals(str(so, "zone"))) compatibleSeats.add(so);
         }
-        String assignedSeat = str(row, "assigned_seat");
-        String assignedSess = str(row, "assigned_session");
+        return compatibleSeats;
+    }
+
+    private static String[] resolveDefaultSeatAndDelegate(List<JSONObject> compatibleSeats, String assignedSeat) {
         String pickedDefaultSeat = compatibleSeats.isEmpty() ? (assignedSeat.isEmpty() ? "orders-api" : assignedSeat) : str(compatibleSeats.get(0), "seat_id");
         String rawDefaultDel = compatibleSeats.isEmpty() ? "codex" : str(compatibleSeats.get(0), "delegate");
         if (!assignedSeat.isEmpty()) {
@@ -1674,8 +1675,16 @@ public class Cases implements EntryPoint {
                 }
             }
         }
-        final String defaultSeat = pickedDefaultSeat;
-        final String defaultDel = rawDefaultDel.isEmpty() ? "codex" : rawDefaultDel;
+        return new String[]{pickedDefaultSeat, rawDefaultDel.isEmpty() ? "codex" : rawDefaultDel};
+    }
+
+    private void renderAutonomousSolvePanel(HTMLElement cardEl, String caseId, JSONObject row, JSONObject payload) {
+        String caseZone = str(row, "zone").isEmpty() ? "secure" : str(row, "zone");
+        List<JSONObject> compatibleSeats = compatibleSeatsForCase(payload, caseZone);
+        String assignedSeat = str(row, "assigned_seat");
+        String assignedSess = str(row, "assigned_session");
+        String[] seatAndDel = resolveDefaultSeatAndDelegate(compatibleSeats, assignedSeat);
+        final String defaultSeat = seatAndDel[0];
 
         // Primary Autonomous Agent Solve Box (direct end-to-end execution without prompt doctoring or manual Pact JSON)
         HTMLElement solveBox = add(cardEl, "div", "");
@@ -1784,6 +1793,23 @@ public class Cases implements EntryPoint {
             }
             Host.solveCase(caseId, sid, sess, fieldValue(solveBranchInput), fieldValue(solveMemo), resetFresh, jsonStr -> {});
         }, true, Icons.ROCKET_SOLID, false).id = "solve-case-btn";
+    }
+
+    private void renderAdvancedCaseOpsPanel(HTMLElement cardEl, String caseId, JSONObject row, JSONObject payload) {
+        String caseZone = str(row, "zone").isEmpty() ? "secure" : str(row, "zone");
+        boolean invEnabled = bool(payload, "investigate_enabled");
+        boolean execEnabled = bool(payload, "execution_enabled");
+        boolean pactRatified = bool(row, "pact_ratified");
+        boolean canRatify = bool(row, "can_ratify_pact");
+        String pactId = str(row, "pact_id");
+        String ratifyDecId = str(row, "ratify_decision_id");
+        List<JSONObject> compatibleSeats = compatibleSeatsForCase(payload, caseZone);
+        String assignedSeat = str(row, "assigned_seat");
+        String assignedSess = str(row, "assigned_session");
+        String[] seatAndDel = resolveDefaultSeatAndDelegate(compatibleSeats, assignedSeat);
+        final String defaultSeat = seatAndDel[0];
+        final String defaultDel = seatAndDel[1];
+        String initDefaultBranch = resolveDefaultBranchForSeat(payload, defaultSeat);
 
         HTMLDetailsElement box = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         box.className = "inquiry-box case-ops-panel";
@@ -1793,7 +1819,7 @@ public class Cases implements EntryPoint {
         HTMLElement sum = add(box, "summary", "");
         sum.className = "form-summary";
         Icons.inline(sum, Icons.GEARS);
-        add(sum, "span", Labels.t("cases.s087", "실행 계획 및 작업공간 제어 (원인 조사 / 실행 계획 승인 요청 / 실행)"));
+        add(sum, "span", Labels.t("cases.s087", "고급 수동 제어 (원인 조사 / 실행 계획 JSON / 셀 실행)"));
 
         // 1. Uphill Investigate
         add(box, "h4", Labels.t("cases.s088", "1. 원인 및 해법 조사 (격리 작업공간 읽기 전용)")).className = "settings-subhead";
