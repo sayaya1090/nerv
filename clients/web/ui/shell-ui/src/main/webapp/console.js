@@ -1226,6 +1226,18 @@
       doneNotice: t("shell.done.steps_updated", "케이스 진행 단계(Todo)를 갱신했습니다 ({id}).", {id: caseId})
     });
   }
+  function planCaseSteps(caseId, seatId, sessionId, onResult) {
+    const cleanSeat = String(seatId || "").trim();
+    const cleanSess = String(sessionId || "").trim();
+    return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/plan-steps", {
+      ...(cleanSeat ? {seat_id: cleanSeat} : {}),
+      ...(cleanSess ? {session_id: cleanSess} : {})
+    }, {
+      pendingNotice: t("shell.ops.planning_steps", "리드 에이전트가 투두(Todo) 초안을 작성 중입니다…"),
+      onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
+      doneNotice: t("shell.done.steps_planned", "리드 에이전트가 투두(Todo) 초안을 생성했습니다 ({id}).", {id: caseId})
+    });
+  }
   function runCase(caseId, targetBranch, sessionId, onResult) {
     const cleanSess = String(sessionId || "").trim();
     const cleanBranch = String(targetBranch || "").trim();
@@ -1760,7 +1772,7 @@ Use available project context. Return only JSON with title (string) and mileston
     syncPreferenceControls: applyStaticLabels,
     resolve, resolveQuick, prune, deployRelease, rollbackRelease,
     exportRetro, publishCaseReport, publishReleaseDoc,
-    createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
+    createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     proposeRelease, planRelease, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
     provisionSeat, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,

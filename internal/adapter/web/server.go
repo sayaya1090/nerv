@@ -397,6 +397,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/cases/{caseID}/archive", s.handleArchiveCase)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/solve", s.handleSolveCase)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/steps", s.handleUpdateCaseSteps)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/plan-steps", s.handlePlanCaseSteps)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/investigate", s.handleInvestigateCase)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/pact/submit", s.handleSubmitCasePact)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/pact/ratify", s.handleRatifyCasePact)
@@ -2328,6 +2329,30 @@ func (s *Server) handleUpdateCaseSteps(w http.ResponseWriter, r *http.Request) {
 		"case_id": c.ID,
 		"steps":   saved,
 	})
+}
+
+func (s *Server) handlePlanCaseSteps(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		SeatID    string `json:"seat_id,omitempty"`
+		SessionID string `json:"session_id,omitempty"`
+	}
+	_ = decodeOptionalJSONBody(w, r, &req)
+	res, err := s.svc.PlanCaseSteps(r.Context(), app.PlanCaseStepsRequest{
+		CaseID:    caseID,
+		SeatID:    req.SeatID,
+		SessionID: req.SessionID,
+	})
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	writeNoStoreJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleInvestigateCase(w http.ResponseWriter, r *http.Request) {

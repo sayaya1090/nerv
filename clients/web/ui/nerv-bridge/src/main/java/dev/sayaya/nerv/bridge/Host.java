@@ -41,6 +41,7 @@ public final class Host {
     public static native void archiveCompletedCases();
     public static native void solveCase(String caseId, String seatId, String sessionId, String targetBranch, String prompt, boolean resetFresh, JsonCallback onResult);
     public static native void updateCaseSteps(String caseId, String stepsJson, JsonCallback onResult);
+    public static native void planCaseSteps(String caseId, String seatId, String sessionId, JsonCallback onResult);
     public static native void investigateCase(String caseId, String seatId, String sessionId, String question, String evidenceRef, JsonCallback onResult);
     public static native void submitCasePact(String caseId, String pactJson, String decisionId);
     public static native void ratifyCasePact(String caseId, String decisionId);

@@ -27,11 +27,12 @@ import (
 // agent's Todo tool calls / checklist output (`magi` todos.changed/todowrite, `agy` update_steps, `claude` TodoWrite,
 // `codex` update_plan/todo_list, `opencode` todowrite, or Markdown task lists) or updated directly via API.
 type CaseStep struct {
-	StepID    string `json:"step_id"`
-	Title     string `json:"title"`
-	Status    string `json:"status"` // "pending" | "in_progress" | "done" | "skipped" | "failed"
-	Detail    string `json:"detail,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
+	StepID       string `json:"step_id"`
+	Title        string `json:"title"`
+	Status       string `json:"status"` // "pending" | "in_progress" | "done" | "skipped" | "failed"
+	AssignedSeat string `json:"assigned_seat,omitempty"`
+	Detail       string `json:"detail,omitempty"`
+	UpdatedAt    string `json:"updated_at,omitempty"`
 }
 
 // AutonomousSolveRequest asks the assigned Seat to solve a Case end-to-end without NERV wrapper prompts or manual Pact authoring.
@@ -56,7 +57,22 @@ type AutonomousSolveResult struct {
 	Steps              []CaseStep         `json:"steps,omitempty"`
 }
 
-var mdChecklistLineRe = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])\s+\[([ xX\-~>!])\]\s+(.+?)\s*$`)
+var (
+	mdChecklistLineRe = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])\s+\[([ xX\-~>!])\]\s+(.+?)\s*$`)
+	stepSeatAtRe      = regexp.MustCompile(`^@([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?:\s*[:\-]\s*|\s+)(.+)$`)
+	stepSeatBracketRe = regexp.MustCompile(`^\[([A-Za-z0-9][A-Za-z0-9._-]{0,63})\]\s+(.+)$`)
+)
+
+func extractSeatTagFromStepTitle(raw string) (string, string) {
+	trimmed := strings.TrimSpace(raw)
+	if m := stepSeatAtRe.FindStringSubmatch(trimmed); len(m) == 3 {
+		return strings.TrimSpace(m[1]), strings.TrimSpace(m[2])
+	}
+	if m := stepSeatBracketRe.FindStringSubmatch(trimmed); len(m) == 3 {
+		return strings.TrimSpace(m[1]), strings.TrimSpace(m[2])
+	}
+	return "", trimmed
+}
 
 // NormalizeCaseStepStatus maps harness-specific Todo status strings onto NERV's 5 canonical step states.
 func NormalizeCaseStepStatus(raw string) string {
@@ -86,7 +102,18 @@ func normalizeCaseStepsSlice(in []CaseStep, nowISO string) []CaseStep {
 		if len(out) >= 24 {
 			break
 		}
-		title := compactOneLineTitle(st.Title, 120)
+		rawTitle := st.Title
+		assignedSeat := strings.TrimSpace(st.AssignedSeat)
+		if parsedSeat, cleaned := extractSeatTagFromStepTitle(rawTitle); parsedSeat != "" {
+			if assignedSeat == "" {
+				assignedSeat = parsedSeat
+			}
+			rawTitle = cleaned
+		}
+		if assignedSeat != "" && !validSessionIDPattern.MatchString(assignedSeat) {
+			assignedSeat = ""
+		}
+		title := compactOneLineTitle(rawTitle, 120)
 		if title == "" {
 			continue
 		}
@@ -99,11 +126,12 @@ func normalizeCaseStepsSlice(in []CaseStep, nowISO string) []CaseStep {
 			upd = nowISO
 		}
 		out = append(out, CaseStep{
-			StepID:    id,
-			Title:     title,
-			Status:    NormalizeCaseStepStatus(st.Status),
-			Detail:    compactOneLineTitle(st.Detail, 160),
-			UpdatedAt: upd,
+			StepID:       id,
+			Title:        title,
+			Status:       NormalizeCaseStepStatus(st.Status),
+			AssignedSeat: assignedSeat,
+			Detail:       compactOneLineTitle(st.Detail, 160),
+			UpdatedAt:    upd,
 		})
 	}
 	return out
@@ -154,10 +182,24 @@ func parseStepListFromAnySlice(arr []any) []CaseStep {
 		if rawID, isStr := m["id"].(string); isStr && validSessionIDPattern.MatchString(strings.TrimSpace(rawID)) {
 			stepID = strings.TrimSpace(rawID)
 		}
+		assignedSeat := ""
+		for _, k := range []string{"assigned_seat", "seat", "owner", "agent"} {
+			if s, isStr := m[k].(string); isStr && validSessionIDPattern.MatchString(strings.TrimSpace(s)) {
+				assignedSeat = strings.TrimSpace(s)
+				break
+			}
+		}
+		if parsedSeat, cleaned := extractSeatTagFromStepTitle(title); parsedSeat != "" {
+			if assignedSeat == "" {
+				assignedSeat = parsedSeat
+			}
+			title = cleaned
+		}
 		out = append(out, CaseStep{
-			StepID: stepID,
-			Title:  compactOneLineTitle(title, 120),
-			Status: status,
+			StepID:       stepID,
+			Title:        compactOneLineTitle(title, 120),
+			Status:       status,
+			AssignedSeat: assignedSeat,
 		})
 	}
 	if len(out) == 0 {
@@ -292,7 +334,7 @@ func caseStepsEqual(a, b []CaseStep) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].Title != b[i].Title || a[i].Status != b[i].Status || a[i].Detail != b[i].Detail {
+		if a[i].Title != b[i].Title || a[i].Status != b[i].Status || a[i].AssignedSeat != b[i].AssignedSeat || a[i].Detail != b[i].Detail {
 			return false
 		}
 	}
@@ -553,6 +595,23 @@ func (s *Service) maybeExtractAndSaveCaseSteps(caseID string, caseZone zone.Zone
 	if len(extracted) == 0 {
 		return
 	}
+	// Preserve any explicit per-step assigned_seat values already saved on this Case.
+	existing := s.ListCaseSteps(caseID, caseZone, caseZone)
+	if len(existing) > 0 {
+		byTitle := make(map[string]string, len(existing))
+		for _, prev := range existing {
+			if prev.AssignedSeat != "" {
+				byTitle[prev.Title] = prev.AssignedSeat
+			}
+		}
+		for i := range extracted {
+			if extracted[i].AssignedSeat == "" {
+				if seatID, ok := byTitle[extracted[i].Title]; ok {
+					extracted[i].AssignedSeat = seatID
+				}
+			}
+		}
+	}
 	_, _ = s.SaveCaseSteps(caseID, caseZone, extracted)
 }
 
@@ -704,6 +763,14 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			reseeded = []CaseStep{}
 		}
 		_, _ = s.SaveCaseSteps(c.ID, c.Zone, reseeded)
+	}
+
+	if existingSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone); hasMultiSeatSteps(existingSteps, seat.SeatID) {
+		targetBranch := strings.TrimSpace(req.TargetBranch)
+		if targetBranch == "" {
+			targetBranch = s.ResolveDefaultBranchForRepo(seat.RepoID)
+		}
+		return s.solveCaseBySteps(ctx, c, seats, seat, sessID, targetBranch, req, existingSteps)
 	}
 
 	// Build un-doctored direct prompt from the Case goal itself (plus explicit operator prompt/steering if given).
@@ -1048,6 +1115,456 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		Mode:               "execute",
 		Output:             out.Text,
 		MergeCommitSHA:     mergeSHA,
+		ResultingHillState: caseflow.Verified,
+		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
+	}, nil
+}
+
+// PlanCaseStepsRequest asks a lead Seat to draft a multi-agent Todo step plan (`@seat_id`) for a Case.
+type PlanCaseStepsRequest struct {
+	CaseID    string `json:"case_id"`
+	SeatID    string `json:"seat_id,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+}
+
+// PlanCaseStepsResult returns the saved per-step Todo plan drafted by the lead Seat.
+type PlanCaseStepsResult struct {
+	CaseID    string     `json:"case_id"`
+	SeatID    string     `json:"seat_id"`
+	SessionID string     `json:"session_id"`
+	Steps     []CaseStep `json:"steps"`
+	Output    string     `json:"output"`
+}
+
+// PlanCaseSteps asks the lead Seat to draft a concise Todo checklist assigning each step (`@seat_id`)
+// to the most suitable provisioned Seat in the Case's zone.
+func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (PlanCaseStepsResult, error) {
+	cleanCaseID := strings.TrimSpace(req.CaseID)
+	if cleanCaseID == "" {
+		return PlanCaseStepsResult{}, errors.New("case_id is required")
+	}
+	c, err := s.LoadCase(ctx, cleanCaseID)
+	if err != nil {
+		return PlanCaseStepsResult{}, err
+	}
+	seats, err := s.ListSeats(ctx, zone.Secure)
+	if err != nil || len(seats) == 0 {
+		return PlanCaseStepsResult{}, errors.New("no provisioned seats available for planning")
+	}
+	seatID := strings.TrimSpace(req.SeatID)
+	if seatID == "" {
+		seatID = strings.TrimSpace(c.AssignedSeat)
+	}
+	var leadSeat archetype.Seat
+	var found bool
+	if seatID != "" {
+		leadSeat, found = seats[seatID]
+	}
+	if !found {
+		ids := make([]string, 0, len(seats))
+		for id, st := range seats {
+			if st.Zone == c.Zone {
+				ids = append(ids, id)
+			}
+		}
+		slices.Sort(ids)
+		if len(ids) == 0 {
+			return PlanCaseStepsResult{}, fmt.Errorf("no provisioned seat in zone %q", c.Zone)
+		}
+		leadSeat = seats[ids[0]]
+	}
+	sessID := strings.TrimSpace(req.SessionID)
+	if sessID == "" {
+		if leadSeat.SeatID == strings.TrimSpace(c.AssignedSeat) && strings.TrimSpace(c.AssignedSession) != "" {
+			sessID = strings.TrimSpace(c.AssignedSession)
+		} else if pref := s.PreferredSeatSessionForSeat(ctx, leadSeat); pref != "" && pref != "default" {
+			sessID = pref
+		} else {
+			sessID = defaultCaseSessionID(c.ID)
+		}
+	}
+
+	seatIDs := make([]string, 0, len(seats))
+	for id, st := range seats {
+		if st.Zone == c.Zone {
+			seatIDs = append(seatIDs, id)
+		}
+	}
+	slices.Sort(seatIDs)
+	var rosterLines []string
+	for _, id := range seatIDs {
+		st := seats[id]
+		line := fmt.Sprintf("- @%s (%s / %s", st.SeatID, st.ArchetypeID, st.Delegate)
+		if len(st.AllowedNamespaces) > 0 {
+			line += " / scope: " + strings.Join(st.AllowedNamespaces, ", ")
+		}
+		line += ")"
+		if inst := compactOneLineTitle(st.Instructions, 80); inst != "" {
+			line += ": " + inst
+		}
+		rosterLines = append(rosterLines, line)
+	}
+
+	var promptParts []string
+	promptParts = append(promptParts, fmt.Sprintf("케이스(%s)의 실행 단계(Todo) 초안을 작성해 주세요.\n목표: %s", c.ID, strings.TrimSpace(c.Goal)))
+	if det := strings.TrimSpace(c.Details); det != "" {
+		promptParts = append(promptParts, "상세 요구사항:\n"+det)
+	}
+	promptParts = append(promptParts, "사용 가능한 담당 에이전트 목록:\n"+strings.Join(rosterLines, "\n"))
+	promptParts = append(promptParts, "각 단계는 한 줄에 하나씩 `- [ ] @에이전트ID 할 일 내용` 형식의 마크다운 체크리스트로 2~6개 작성해 주세요. 파일 수정은 하지 말고 계획 초안만 답해 주세요.")
+
+	inq, err := s.AskSeatDirectly(ctx, c.Zone, leadSeat.SeatID, sessID, strings.Join(promptParts, "\n\n"))
+	if err != nil {
+		return PlanCaseStepsResult{}, err
+	}
+	if strings.TrimSpace(inq.Error) != "" && strings.TrimSpace(inq.Answer) == "" {
+		return PlanCaseStepsResult{}, errors.New(inq.Error)
+	}
+	steps := ExtractAgentTodoSteps(inq.Answer)
+	for i := range steps {
+		if steps[i].AssignedSeat != "" {
+			if st, ok := seats[steps[i].AssignedSeat]; !ok || st.Zone != c.Zone {
+				steps[i].AssignedSeat = leadSeat.SeatID
+			}
+		} else {
+			steps[i].AssignedSeat = leadSeat.SeatID
+		}
+	}
+	if len(steps) == 0 {
+		steps = []CaseStep{{
+			StepID:       "step_1",
+			Title:        compactOneLineTitle(c.Goal, 120),
+			Status:       "pending",
+			AssignedSeat: leadSeat.SeatID,
+		}}
+	}
+	saved, err := s.SaveCaseSteps(c.ID, c.Zone, steps)
+	if err != nil {
+		return PlanCaseStepsResult{}, err
+	}
+	return PlanCaseStepsResult{
+		CaseID:    c.ID,
+		SeatID:    leadSeat.SeatID,
+		SessionID: sessID,
+		Steps:     saved,
+		Output:    inq.Answer,
+	}, nil
+}
+
+func hasMultiSeatSteps(steps []CaseStep, defaultSeatID string) bool {
+	if len(steps) == 0 {
+		return false
+	}
+	distinct := make(map[string]bool)
+	hasNonDefault := false
+	for _, st := range steps {
+		if st.Status == "done" || st.Status == "skipped" {
+			continue
+		}
+		owner := strings.TrimSpace(st.AssignedSeat)
+		if owner == "" {
+			owner = strings.TrimSpace(defaultSeatID)
+		}
+		if owner != "" {
+			distinct[owner] = true
+			if defaultSeatID != "" && owner != defaultSeatID {
+				hasNonDefault = true
+			}
+		}
+	}
+	return len(distinct) >= 2 || hasNonDefault
+}
+
+func (s *Service) solveCaseBySteps(
+	ctx context.Context,
+	c *caseflow.Case,
+	seats map[string]archetype.Seat,
+	leadSeat archetype.Seat,
+	leadSessID string,
+	targetBranch string,
+	req AutonomousSolveRequest,
+	steps []CaseStep,
+) (AutonomousSolveResult, error) {
+	workingSteps := slices.Clone(steps)
+	var lastSeatID = leadSeat.SeatID
+	var lastSessID = leadSessID
+	var lastMergeSHA string
+	var outputs []string
+	var prevSummary string
+	totalMinutes := 0
+
+	for i := range workingSteps {
+		if workingSteps[i].Status == "done" || workingSteps[i].Status == "skipped" {
+			continue
+		}
+		stepSeatID := strings.TrimSpace(workingSteps[i].AssignedSeat)
+		if stepSeatID == "" {
+			stepSeatID = leadSeat.SeatID
+		}
+		stepSeat, ok := seats[stepSeatID]
+		if !ok {
+			return s.escalateAutonomousSolveFailure(ctx, c, leadSeat, leadSessID, totalMinutes, fmt.Sprintf("단계 %d 담당 에이전트(%s)가 등록되어 있지 않습니다", i+1, stepSeatID))
+		}
+		if stepSeat.Zone != c.Zone {
+			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, leadSessID, totalMinutes, fmt.Sprintf("단계 %d 담당 에이전트(%s)의 구역(%s)이 케이스 구역(%s)과 다릅니다", i+1, stepSeat.SeatID, stepSeat.Zone, c.Zone))
+		}
+		del, ok := s.delegates[stepSeat.Delegate]
+		if !ok {
+			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, leadSessID, totalMinutes, fmt.Sprintf("단계 %d 런타임(%s)이 등록되어 있지 않습니다", i+1, stepSeat.Delegate))
+		}
+		stepSessID := leadSessID
+		if stepSeat.SeatID != leadSeat.SeatID {
+			if pref := s.PreferredSeatSessionForSeat(ctx, stepSeat); pref != "" && pref != "default" {
+				stepSessID = pref
+			} else {
+				stepSessID = defaultCaseSessionID(c.ID)
+			}
+		}
+		lastSeatID = stepSeat.SeatID
+		lastSessID = stepSessID
+
+		workingSteps[i].Status = "in_progress"
+		workingSteps[i].AssignedSeat = stepSeat.SeatID
+		_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+
+		seatEP, epErr := s.resolveSeatEndpoint(stepSeat.Zone, stepSeat.EndpointProfile)
+		if epErr != nil {
+			workingSteps[i].Status = "failed"
+			_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("엔드포인트 준비 실패: %v", epErr))
+		}
+
+		stepTargetBranch := targetBranch
+		if stepTargetBranch == "" {
+			stepTargetBranch = s.ResolveDefaultBranchForRepo(stepSeat.RepoID)
+		}
+
+		provider := s.writableSessionProvider(stepSeat)
+		var workCell port.Cell
+		var release func()
+		var cellErr error
+		if provider != nil {
+			workCell, release, cellErr = provider.AcquireSessionCell(ctx, stepSeat.RepoID, stepSeat.SeatID, stepSessID, stepTargetBranch, true)
+		} else {
+			workCell, cellErr = s.createWorkCellForSeat(ctx, stepSeat, c.ID, workingSteps[i].StepID, stepSeat.Zone, stepTargetBranch)
+			release = func() { _ = s.cells.Cleanup(ctx, workCell) }
+		}
+		if cellErr != nil {
+			workingSteps[i].Status = "failed"
+			_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("작업공간 생성 실패 (%s): %v", stepSeat.SeatID, cellErr))
+		}
+		if provider != nil && !s.hasPersistedNativeConsultSession(stepSeat, stepSessID) {
+			s.StageExistingHarnessSession(ctx, stepSeat, stepSessID, workCell.Path)
+		}
+
+		moveBytes, _ := json.Marshal(hillMovedPayload{
+			From:            c.State,
+			To:              caseflow.CellRunning,
+			AssignedSeat:    stepSeat.SeatID,
+			AssignedSession: stepSessID,
+			Reason:          fmt.Sprintf("step %d/%d (%s) assigned to %s", i+1, len(workingSteps), workingSteps[i].Title, stepSeat.SeatID),
+		})
+		_, _ = s.store.AppendCase(ctx, c.ID, ledger.Event{
+			Type:   ledger.HillMoved,
+			CaseID: c.ID,
+			Zone:   c.Zone,
+			Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
+			Data:   moveBytes,
+		})
+		c.State = caseflow.CellRunning
+
+		var sections []string
+		if inst := strings.TrimSpace(stepSeat.Instructions); inst != "" {
+			sections = append(sections, inst)
+		}
+		sections = append(sections, fmt.Sprintf("케이스(%s) 목표: %s", c.ID, strings.TrimSpace(c.Goal)))
+		if det := strings.TrimSpace(c.Details); det != "" {
+			sections = append(sections, "케이스 상세 요구사항:\n"+det)
+		}
+		if prevSummary != "" {
+			sections = append(sections, "이전 단계 완료 요약:\n"+prevSummary)
+		}
+		sections = append(sections, fmt.Sprintf("현재 담당 단계 (%d/%d): %s", i+1, len(workingSteps), workingSteps[i].Title))
+		if extra := strings.TrimSpace(req.Prompt); extra != "" {
+			sections = append(sections, "추가 메모:\n"+extra)
+		}
+		stepPrompt := strings.Join(sections, "\n\n")
+
+		runID := fmt.Sprintf("%s-%s-%x", c.ID, workingSteps[i].StepID, time.Now().UTC().UnixNano()&0xffff)
+		execCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+			RunID:          runID,
+			CaseID:         c.ID,
+			TaskID:         workingSteps[i].StepID,
+			SeatID:         stepSeat.SeatID,
+			SessionID:      stepSessID,
+			Delegate:       stepSeat.Delegate,
+			Zone:           effectiveVisibilityZone(c.Zone, stepSeat.Zone),
+			Mode:           "execute",
+			RequestSummary: workingSteps[i].Title,
+			RequestPrompt:  stepPrompt,
+		})
+
+		protectedBefore := snapshotProtectedCellPaths(workCell.Path)
+		out, execErr := del.Execute(execCtx, port.ExecuteRequest{
+			ResidentSession: provider != nil,
+			RunID:           runID,
+			CellPath:        workCell.Path,
+			Zone:            stepSeat.Zone,
+			DirectPrompt:    stepPrompt,
+			Task: pact.Task{
+				TaskID:    workingSteps[i].StepID,
+				TaskClass: pact.TaskPatchSmall,
+				Seat:      stepSeat.SeatID,
+				SessionID: stepSessID,
+				Zone:      stepSeat.Zone,
+				Delegate:  stepSeat.Delegate,
+				Budget:    pact.Budget{MaxMinutes: max(c.Appetite.MaxMinutes, 15), MaxTokens: 32000, MaxRetries: 1},
+			},
+			MaxCostUSD: c.Appetite.MaxCostUSD,
+			Endpoint:   seatEP,
+			Model:      stepSeat.Model,
+			OnOutput: func(chunk string) {
+				s.UpdateActiveRunOutput(runID, chunk)
+			},
+		})
+		liveSnap := s.ActiveRunOutputSnapshot(runID)
+		elapsedMin := int(out.DurationMS / 60000)
+		if elapsedMin == 0 && out.DurationMS > 0 {
+			elapsedMin = 1
+		}
+		totalMinutes += elapsedMin
+
+		tampered := diffProtectedCellPaths(workCell.Path, protectedBefore)
+		excerptText := strings.TrimSpace(out.Text)
+		if excerptText == "" {
+			excerptText = liveSnap
+		}
+		statusStr := "completed"
+		if len(tampered) > 0 || execErr != nil {
+			statusStr = "failed"
+		}
+		_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+			RunID:          runID,
+			CaseID:         c.ID,
+			TaskID:         workingSteps[i].StepID,
+			SeatID:         stepSeat.SeatID,
+			SessionID:      stepSessID,
+			Delegate:       stepSeat.Delegate,
+			Zone:           stepSeat.Zone,
+			Mode:           "execute",
+			Status:         statusStr,
+			RequestSummary: workingSteps[i].Title,
+			RequestPrompt:  stepPrompt,
+			Excerpt:        excerptText,
+			TokensUsed:     out.TokensUsed,
+			DurationMS:     out.DurationMS,
+		})
+		finishRun()
+
+		if len(tampered) > 0 {
+			release()
+			workingSteps[i].Status = "failed"
+			_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+			escRes, _ := s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, "보호 경로 변조 감지: "+strings.Join(tampered, ", "))
+			return escRes, fmt.Errorf("protected cell paths tampered during step %s: %v", workingSteps[i].StepID, tampered)
+		}
+		if execErr != nil {
+			release()
+			if execCtx.Err() != nil && ctx.Err() == nil {
+				return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, execErr)
+			}
+			workingSteps[i].Status = "failed"
+			_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("단계 %d(%s) 실행 오류: %v", i+1, stepSeat.SeatID, execErr))
+		}
+
+		var stepMergeSHA string
+		if workCell.RepoBacked {
+			cleanEphemeralHarnessBookkeeping(workCell.Path)
+			committedCell, changed, cErr := s.cells.CommitWorkCell(ctx, workCell, fmt.Sprintf("nerv(%s/%s): %s", c.ID, workingSteps[i].StepID, compactOneLineTitle(workingSteps[i].Title, 56)))
+			if cErr != nil {
+				release()
+				workingSteps[i].Status = "failed"
+				_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+				return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
+			}
+			if changed && strings.TrimSpace(committedCell.HeadSHA) != "" {
+				integCell, iErr := s.createRepoIntegrationCell(ctx, stepSeat.RepoID, c.ID, stepTargetBranch)
+				if iErr != nil {
+					release()
+					workingSteps[i].Status = "failed"
+					_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("통합 작업공간 생성 오류: %v", iErr))
+				}
+				mergedHead, mErr := s.cells.MergeIntoIntegration(ctx, integCell, committedCell.HeadSHA, fmt.Sprintf("nerv(%s/%s): integrate %s", c.ID, workingSteps[i].StepID, stepSeat.SeatID))
+				_ = s.cells.Cleanup(ctx, integCell)
+				if mErr != nil {
+					release()
+					workingSteps[i].Status = "failed"
+					_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("브랜치 병합 충돌 또는 오류: %v", mErr))
+				}
+				if aErr := s.advanceRepoBranch(ctx, stepSeat.RepoID, stepTargetBranch, mergedHead); aErr != nil {
+					release()
+					workingSteps[i].Status = "failed"
+					_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", stepTargetBranch, aErr))
+				}
+				stepMergeSHA = mergedHead
+				lastMergeSHA = mergedHead
+			}
+		}
+		release()
+
+		if out.NeedsUserInput || agentExplicitlyRequestsUserInput(excerptText) || agentExplicitlyRequestsUserInput(liveSnap) || (workCell.RepoBacked && stepMergeSHA == "" && strings.TrimSpace(excerptText) == "") {
+			clarifyText := excerptText
+			if !agentExplicitlyRequestsUserInput(clarifyText) && agentExplicitlyRequestsUserInput(liveSnap) {
+				clarifyText = liveSnap
+			}
+			_ = s.EscalateCaseForAgentClarify(ctx, c.ID, stepSeat.SeatID, stepSessID, totalMinutes, clarifyText)
+			return AutonomousSolveResult{
+				CaseID:             c.ID,
+				SeatID:             stepSeat.SeatID,
+				SessionID:          stepSessID,
+				Mode:               "execute",
+				Output:             out.Text,
+				MergeCommitSHA:     lastMergeSHA,
+				ResultingHillState: caseflow.BlockedOnDecision,
+				Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
+			}, nil
+		}
+
+		workingSteps[i].Status = "done"
+		_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+		if excerptText != "" {
+			outputs = append(outputs, fmt.Sprintf("[%s / %s] %s", stepSeat.SeatID, workingSteps[i].Title, excerptText))
+			prevSummary = fmt.Sprintf("[%s] %s: %s", stepSeat.SeatID, workingSteps[i].Title, compactOneLineTitle(excerptText, 400))
+		}
+	}
+
+	doneBytes, _ := json.Marshal(hillMovedPayload{
+		From:            caseflow.CellRunning,
+		To:              caseflow.Verified,
+		SpentMinutes:    totalMinutes,
+		AssignedSeat:    lastSeatID,
+		AssignedSession: lastSessID,
+		Reason:          "multi-seat step execution completed",
+	})
+	_, _ = s.store.AppendCase(ctx, c.ID, ledger.Event{
+		Type:   ledger.HillMoved,
+		CaseID: c.ID,
+		Zone:   c.Zone,
+		Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
+		Data:   doneBytes,
+	})
+	return AutonomousSolveResult{
+		CaseID:             c.ID,
+		SeatID:             lastSeatID,
+		SessionID:          lastSessID,
+		Mode:               "execute",
+		Output:             strings.Join(outputs, "\n\n"),
+		MergeCommitSHA:     lastMergeSHA,
 		ResultingHillState: caseflow.Verified,
 		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
 	}, nil

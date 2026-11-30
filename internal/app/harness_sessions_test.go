@@ -1189,3 +1189,168 @@ func TestAutonomousSolveNoDiffCompletionAndNeedsUserInput(t *testing.T) {
 		t.Fatalf("expected NeedsUserInput=true to pause in BlockedOnDecision, got %+v (err=%v)", res2, err)
 	}
 }
+
+type multiSeatStepFakeDelegate struct {
+	delegate string
+	fn       func(req port.ExecuteRequest) (port.RunOutput, error)
+}
+
+func (f *multiSeatStepFakeDelegate) Probe(context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{Delegate: f.delegate, Healthy: true}, nil
+}
+func (f *multiSeatStepFakeDelegate) Consult(context.Context, port.ConsultRequest) (port.RunOutput, error) {
+	return port.RunOutput{Text: "ok"}, nil
+}
+func (f *multiSeatStepFakeDelegate) Execute(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	return f.fn(req)
+}
+func (f *multiSeatStepFakeDelegate) Verify(context.Context, port.VerifyRequest) (port.RunOutput, error) {
+	return port.RunOutput{Verdict: &port.VerifyVerdict{Passed: true}}, nil
+}
+func (f *multiSeatStepFakeDelegate) Name() string                            { return f.delegate }
+func (f *multiSeatStepFakeDelegate) Interrupt(context.Context, string) error { return nil }
+func (f *multiSeatStepFakeDelegate) ModelFamily() string                     { return "test-family" }
+func (f *multiSeatStepFakeDelegate) TemplateCapabilities() []archetype.Capability {
+	return []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite}
+}
+func (f *multiSeatStepFakeDelegate) SupportsResidentExecution() bool { return true }
+
+func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	repoDir, _ := initBillingRepo(t)
+
+	st, err := jsonl.New(filepath.Join(tmp, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewGitWorktreeProvider(repoDir, filepath.Join(tmp, "cells"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+	svc := app.NewService(st, declass.New()).
+		WithRepos(map[string]string{"default": repoDir}).
+		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+	ep := zone.EndpointProfile{
+		Name: "corp-gw", Zone: zone.Secure, Harnesses: []string{"codex", "magi"},
+		BaseURL: "https://gw.local/v1", FallbackModel: "m1", ApprovedForSecure: true,
+	}
+	svc.WithEndpoints([]zone.EndpointProfile{ep})
+
+	var backendRuns int
+	var qaRuns int
+	var qaSawStep1File bool
+	var qaSawHandoff bool
+	qaPauseOnce := true
+
+	codexDel := &multiSeatStepFakeDelegate{
+		delegate: "codex",
+		fn: func(req port.ExecuteRequest) (port.RunOutput, error) {
+			if strings.Contains(req.DirectPrompt, "실행 단계(Todo) 초안") {
+				return port.RunOutput{
+					Text: "투두 초안:\n- [ ] @seat-backend 백엔드 핸들러 구현\n- [ ] @seat-qa 통합 테스트 작성",
+				}, nil
+			}
+			backendRuns++
+			if err := os.WriteFile(filepath.Join(req.CellPath, "services", "billing", "step1.txt"), []byte("from-backend\n"), 0o600); err != nil {
+				return port.RunOutput{}, err
+			}
+			return port.RunOutput{Text: "백엔드 핸들러 구현 완료 (step1.txt 생성)"}, nil
+		},
+	}
+	magiDel := &multiSeatStepFakeDelegate{
+		delegate: "magi",
+		fn: func(req port.ExecuteRequest) (port.RunOutput, error) {
+			qaRuns++
+			if raw, err := os.ReadFile(filepath.Join(req.CellPath, "services", "billing", "step1.txt")); err == nil && strings.Contains(string(raw), "from-backend") {
+				qaSawStep1File = true
+			}
+			if strings.Contains(req.DirectPrompt, "백엔드 핸들러 구현 완료") {
+				qaSawHandoff = true
+			}
+			if qaPauseOnce {
+				qaPauseOnce = false
+				return port.RunOutput{Text: "테스트 범위를 스모크만 돌릴지 전체로 돌릴지 확인 부탁합니다.", NeedsUserInput: true}, nil
+			}
+			if err := os.WriteFile(filepath.Join(req.CellPath, "services", "billing", "step2.txt"), []byte("from-qa\n"), 0o600); err != nil {
+				return port.RunOutput{}, err
+			}
+			return port.RunOutput{Text: "통합 테스트 작성 완료 (step2.txt 생성)"}, nil
+		},
+	}
+
+	svc.WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{
+		"codex": codexDel,
+		"magi":  magiDel,
+	})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "seat-backend", ArchetypeID: archetype.BackendDev, Zone: zone.Secure, Delegate: "codex",
+		EndpointProfile: "corp-gw", Model: "m1", AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "seat-qa", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, Delegate: "magi",
+		EndpointProfile: "corp-gw", Model: "m1", AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID: "CASE-MULTI-1", Goal: "결제 핸들러 구현 및 통합 테스트", AssignedSeat: "seat-backend",
+		Zone: zone.Secure, MaxMinutes: 30, MaxCostUSD: 2.0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Lead seat drafts multi-seat Todo steps.
+	planRes, err := svc.PlanCaseSteps(ctx, app.PlanCaseStepsRequest{
+		CaseID: "CASE-MULTI-1", SeatID: "seat-backend",
+	})
+	if err != nil {
+		t.Fatalf("PlanCaseSteps failed: %v", err)
+	}
+	if len(planRes.Steps) != 2 || planRes.Steps[0].AssignedSeat != "seat-backend" || planRes.Steps[1].AssignedSeat != "seat-qa" {
+		t.Fatalf("expected 2 multi-seat steps (@seat-backend, @seat-qa), got %+v", planRes.Steps)
+	}
+
+	// 2. First autonomous run executes step 1 on seat-backend, merges step1.txt to main,
+	//    then hands off to seat-qa which sees step1.txt + handoff summary and pauses via NeedsUserInput.
+	res1, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{
+		CaseID: "CASE-MULTI-1", TargetBranch: "main",
+	})
+	if err != nil || res1.ResultingHillState != caseflow.BlockedOnDecision {
+		t.Fatalf("expected mid-way pause in BlockedOnDecision, got %+v (err=%v)", res1, err)
+	}
+	if backendRuns != 1 || qaRuns != 1 {
+		t.Fatalf("expected backendRuns=1, qaRuns=1, got %d, %d", backendRuns, qaRuns)
+	}
+	if !qaSawStep1File || !qaSawHandoff {
+		t.Fatalf("expected seat-qa to inherit step1.txt (%v) and handoff summary (%v)", qaSawStep1File, qaSawHandoff)
+	}
+	midSteps := svc.ListCaseSteps("CASE-MULTI-1", zone.Secure, zone.Secure)
+	if len(midSteps) != 2 || midSteps[0].Status != "done" || midSteps[1].Status != "in_progress" {
+		t.Fatalf("expected step 1 done and step 2 in_progress, got %+v", midSteps)
+	}
+
+	// 3. Resume autonomous solve: skips already-done step 1 (backendRuns stays 1) and completes step 2 on seat-qa.
+	res2, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{
+		CaseID: "CASE-MULTI-1", TargetBranch: "main", Prompt: "전체 통합 테스트 작성으로 진행해 줘",
+	})
+	if err != nil || res2.ResultingHillState != caseflow.Verified || res2.MergeCommitSHA == "" {
+		t.Fatalf("expected resumed multi-seat solve to finish Verified with MergeCommitSHA, got %+v (err=%v)", res2, err)
+	}
+	if backendRuns != 1 || qaRuns != 2 {
+		t.Fatalf("expected step 1 skipped (backendRuns=1) and step 2 re-run (qaRuns=2), got %d, %d", backendRuns, qaRuns)
+	}
+	finalSteps := svc.ListCaseSteps("CASE-MULTI-1", zone.Secure, zone.Secure)
+	if len(finalSteps) != 2 || finalSteps[0].Status != "done" || finalSteps[1].Status != "done" {
+		t.Fatalf("expected all steps done, got %+v", finalSteps)
+	}
+	for _, rel := range []string{"services/billing/step1.txt", "services/billing/step2.txt"} {
+		if out, err := exec.Command("git", "-C", repoDir, "show", "main:"+rel).CombinedOutput(); err != nil {
+			t.Fatalf("expected %s on main branch, err=%v (%s)", rel, err, string(out))
+		}
+	}
+}

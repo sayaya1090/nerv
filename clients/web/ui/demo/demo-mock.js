@@ -2180,10 +2180,26 @@
         c.steps = (Array.isArray(body.steps) ? body.steps : []).map((st, idx) => ({
           step_id: st.step_id || ("step_" + (idx + 1)),
           title: String(st.title || "").trim(),
-          status: String(st.status || "pending").trim()
+          status: String(st.status || "pending").trim(),
+          ...(st.assigned_seat ? {assigned_seat: String(st.assigned_seat).trim()} : {})
         })).filter(st => st.title);
         broadcast({type: "stream.output", zone: c.zone});
         return json(200, {case_id: cid, steps: c.steps});
+      }
+      const planStepsMatch = /^\/api\/cases\/([^/]+)\/plan-steps$/.exec(path);
+      if (method === "POST" && planStepsMatch) {
+        const cid = decodeURIComponent(planStepsMatch[1]);
+        const c = state.cases.find(x => x.case_id === cid);
+        if (!c) return json(404, {error: "case not found"});
+        const zSeats = state.seats.filter(s => s.zone === c.zone);
+        const s1 = String(body.seat_id || c.assigned_seat || zSeats[0]?.seat_id || "sec-dev").trim();
+        const s2 = zSeats.find(s => s.seat_id !== s1)?.seat_id || s1;
+        c.steps = [
+          {step_id: "step_1", title: "원인 분석 및 핵심 수정", status: "pending", assigned_seat: s1},
+          {step_id: "step_2", title: "연관 모듈 반영 및 회귀 검증", status: "pending", assigned_seat: s2}
+        ];
+        broadcast({type: "stream.output", zone: c.zone});
+        return json(200, {case_id: cid, seat_id: s1, session_id: c.assigned_session || ("case-" + cid), steps: c.steps});
       }
       const invMatch = /^\/api\/cases\/([^/]+)\/investigate$/.exec(path);
       if (method === "POST" && invMatch) return investigateDemoCase(decodeURIComponent(invMatch[1]), body);

@@ -28,12 +28,18 @@ public class View {
         public final String title;
         public final String status;
         public final String detail;
+        public final String assignedSeat;
 
         public CaseStepItem(String stepId, String title, String status, String detail) {
+            this(stepId, title, status, detail, "");
+        }
+
+        public CaseStepItem(String stepId, String title, String status, String detail, String assignedSeat) {
             this.stepId = stepId == null ? "" : stepId;
             this.title = title == null ? "" : title;
             this.status = status == null ? "pending" : status;
             this.detail = detail == null ? "" : detail;
+            this.assignedSeat = assignedSeat == null ? "" : assignedSeat.trim();
         }
     }
 

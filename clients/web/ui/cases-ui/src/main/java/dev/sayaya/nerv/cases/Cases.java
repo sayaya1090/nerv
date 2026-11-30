@@ -528,7 +528,8 @@ public class Cases implements EntryPoint {
                     str(o, "step_id"),
                     str(o, "title").trim(),
                     str(o, "status").trim(),
-                    str(o, "detail").trim()
+                    str(o, "detail").trim(),
+                    str(o, "assigned_seat").trim()
             ));
         }
         return out;
@@ -1168,6 +1169,52 @@ public class Cases implements EntryPoint {
             }
         }
 
+        if (!steeringNotes.isEmpty()) {
+            HTMLElement thread = add(box, "div", "");
+            thread.id = "case-steering-thread";
+            thread.className = "inquiry-thread";
+            for (JSONValue nv : steeringNotes) {
+                JSONObject note = nv.isObject();
+                if (note == null) continue;
+                String act = str(note, "action");
+                String seat = str(note, "seat_id");
+                String noteSess = str(note, "session_id");
+                String dir = str(note, "directive");
+                String ack = str(note, "agent_ack");
+                boolean pinned = bool(note, "pinned_to_dossier");
+
+                HTMLElement turn = add(thread, "div", "");
+                turn.className = "inquiry-turn";
+                turn.setAttribute("data-steer-action", act);
+
+                HTMLElement meta = add(turn, "div", "");
+                meta.className = "inquiry-meta";
+                String targetPrefix = seat.isEmpty() ? "" : ("[" + seat + "] ");
+                add(meta, "div", targetPrefix + (dir.isEmpty() ? Labels.t("cases.s153", "실행 중단") : dir)).className = "inquiry-q";
+
+                if (!noteSess.isEmpty()) {
+                    String sessTitle = resolveCaseSessionTitle(seat, noteSess, str(row, "goal"));
+                    HTMLElement sBadge = add(meta, "small", Labels.t("cases.s188", "세션: ") + sessTitle);
+                    sBadge.setAttribute("data-tone", "neutral");
+                    sBadge.title = noteSess;
+                    sBadge.setAttribute("data-session-id", noteSess);
+                }
+
+                String actLabel = "interrupt_and_steer".equals(act) ? Labels.t("cases.s152", "실행 중단 후 새 지시 적용")
+                        : ("interrupt".equals(act) ? Labels.t("cases.s153", "실행 중단") : Labels.t("cases.s154", "추가 지시"));
+                String actTone = "nudge".equals(act) ? "active" : "warn";
+                add(meta, "small", actLabel).setAttribute("data-tone", actTone);
+                if (pinned) {
+                    add(meta, "small", Labels.t("cases.s155", "에이전트 지식 고정됨")).setAttribute("data-tone", "done");
+                }
+                if (!ack.isEmpty()) {
+                    HTMLElement ackEl = add(turn, "div", "");
+                    ackEl.className = "inquiry-a";
+                    renderMarkdown(ackEl, ack);
+                }
+            }
+        }
+
         HTMLElement presets = add(box, "md-chip-set", "");
         presets.className = "inquiry-presets steering-presets";
         String[] presetTexts = new String[]{
@@ -1292,52 +1339,6 @@ public class Cases implements EntryPoint {
                 () -> submitSteer.accept("interrupt_and_steer"), true, Icons.COMPASS_DRAFTING, false).id = "submit-steer-interrupt-steer";
         actionWithIcon(actions, Labels.t("cases.s144", "실행 중단"),
                 () -> submitSteer.accept("interrupt"), false, Icons.BAN, false).id = "submit-steer-halt";
-
-        if (!steeringNotes.isEmpty()) {
-            HTMLElement thread = add(box, "div", "");
-            thread.id = "case-steering-thread";
-            thread.className = "inquiry-thread";
-            for (JSONValue nv : steeringNotes) {
-                JSONObject note = nv.isObject();
-                if (note == null) continue;
-                String act = str(note, "action");
-                String seat = str(note, "seat_id");
-                String noteSess = str(note, "session_id");
-                String dir = str(note, "directive");
-                String ack = str(note, "agent_ack");
-                boolean pinned = bool(note, "pinned_to_dossier");
-
-                HTMLElement turn = add(thread, "div", "");
-                turn.className = "inquiry-turn";
-                turn.setAttribute("data-steer-action", act);
-
-                HTMLElement meta = add(turn, "div", "");
-                meta.className = "inquiry-meta";
-                String targetPrefix = seat.isEmpty() ? "" : ("[" + seat + "] ");
-                add(meta, "div", targetPrefix + (dir.isEmpty() ? Labels.t("cases.s153", "실행 중단") : dir)).className = "inquiry-q";
-
-                if (!noteSess.isEmpty()) {
-                    String sessTitle = resolveCaseSessionTitle(seat, noteSess, str(row, "goal"));
-                    HTMLElement sBadge = add(meta, "small", Labels.t("cases.s188", "세션: ") + sessTitle);
-                    sBadge.setAttribute("data-tone", "neutral");
-                    sBadge.title = noteSess;
-                    sBadge.setAttribute("data-session-id", noteSess);
-                }
-
-                String actLabel = "interrupt_and_steer".equals(act) ? Labels.t("cases.s152", "실행 중단 후 새 지시 적용")
-                        : ("interrupt".equals(act) ? Labels.t("cases.s153", "실행 중단") : Labels.t("cases.s154", "추가 지시"));
-                String actTone = "nudge".equals(act) ? "active" : "warn";
-                add(meta, "small", actLabel).setAttribute("data-tone", actTone);
-                if (pinned) {
-                    add(meta, "small", Labels.t("cases.s155", "에이전트 지식 고정됨")).setAttribute("data-tone", "done");
-                }
-                if (!ack.isEmpty()) {
-                    HTMLElement ackEl = add(turn, "div", "");
-                    ackEl.className = "inquiry-a";
-                    renderMarkdown(ackEl, ack);
-                }
-            }
-        }
 
         cardEl.appendChild(box);
         if (focusSteer) {
@@ -2383,7 +2384,9 @@ public class Cases implements EntryPoint {
                     tone = "neutral";
                     badge = Labels.t("cases.s049", "예정");
                 }
-                nodes.add(new FlowGraph.Node(nid, code, st.title, st.detail, badge, tone, i, null));
+                String subMeta = st.assignedSeat.isEmpty() ? st.detail
+                        : (st.detail.isEmpty() ? ("@" + st.assignedSeat) : ("@" + st.assignedSeat + " / " + st.detail));
+                nodes.add(new FlowGraph.Node(nid, code, st.title, subMeta, badge, tone, i, null));
                 if (i > 0) {
                     boolean activeEdge = "done".equals(steps.get(i - 1).status) || "in_progress".equals(st.status) || "done".equals(st.status);
                     edges.add(new FlowGraph.Edge("step_" + (i - 1), nid, activeEdge ? "active" : "normal", ""));
@@ -2419,16 +2422,18 @@ public class Cases implements EntryPoint {
             add(edSum, "span", Labels.t("cases.stepsEditSummary", "진행 단계(Todo) 직접 편집 / 변경"));
 
             add(editor, "p", Labels.t("cases.stepsEditHint",
-                    "한 줄에 하나씩 `- [ ] 할 일`, `- [-] 진행 중`, `- [x] 완료`, `- [!] 실패` 형식으로 입력하면 실행 중에도 즉시 반영됩니다."))
+                    "한 줄에 하나씩 `- [ ] @에이전트ID 할 일`, `- [-] 진행 중`, `- [x] 완료`, `- [!] 실패` 형식으로 입력하면 단계별로 담당 에이전트를 배정해 실행할 수 있습니다."))
                     .className = "panel-sub";
 
-            HTMLElement ta = textareaField(editor, Labels.t("view.s021", "진행 단계"), "- [ ] 원인 파악\n- [-] 코드 수정 및 검증\n- [ ] 통합 확인", 4);
+            HTMLElement ta = textareaField(editor, Labels.t("view.s021", "진행 단계"), "- [ ] @backend 원인 파악 및 수정\n- [ ] @frontend UI 반영\n- [ ] 통합 검증", 4);
             ta.id = "case-steps-textarea";
             StringBuilder initLines = new StringBuilder();
             for (CaseStepItem st : steps) {
                 String mark = "done".equals(st.status) ? "x" : ("in_progress".equals(st.status) ? "-" : ("failed".equals(st.status) ? "!" : " "));
                 if (initLines.length() > 0) initLines.append("\n");
-                initLines.append("- [").append(mark).append("] ").append(st.title);
+                initLines.append("- [").append(mark).append("] ");
+                if (!st.assignedSeat.isEmpty()) initLines.append("@").append(st.assignedSeat).append(" ");
+                initLines.append(st.title);
             }
             if (initLines.length() > 0) {
                 setFieldValue(ta, initLines.toString());
@@ -2436,6 +2441,9 @@ public class Cases implements EntryPoint {
 
             HTMLElement edActions = add(editor, "div", "");
             edActions.className = "form-actions";
+            actionWithIcon(edActions, Labels.t("cases.stepsPlanBtn", "리드 에이전트로 투두 초안 생성"), () -> {
+                Host.planCaseSteps(caseId, "", "", r -> {});
+            }, false, Icons.LIGHTBULB, false).id = "plan-case-steps-btn";
             actionWithIcon(edActions, Labels.t("cases.stepsSaveBtn", "진행 단계 반영"), () -> {
                 JSONArray arr = new JSONArray();
                 int idx = 0;
@@ -2459,11 +2467,21 @@ public class Cases implements EntryPoint {
                     } else if (line.startsWith("- ")) {
                         title = line.substring(2).trim();
                     }
+                    String stepSeat = "";
+                    if (title.startsWith("@")) {
+                        int sp = title.indexOf(' ');
+                        if (sp > 1 && sp < title.length() - 1) {
+                            stepSeat = title.substring(1, sp).trim();
+                            if (stepSeat.endsWith(":")) stepSeat = stepSeat.substring(0, stepSeat.length() - 1);
+                            title = title.substring(sp + 1).trim();
+                        }
+                    }
                     if (title.isEmpty()) continue;
                     JSONObject item = new JSONObject();
                     item.put("step_id", new JSONString("step_" + (idx + 1)));
                     item.put("title", new JSONString(title));
                     item.put("status", new JSONString(status));
+                    if (!stepSeat.isEmpty()) item.put("assigned_seat", new JSONString(stepSeat));
                     arr.set(idx++, item);
                 }
                 Host.updateCaseSteps(caseId, arr.toString(), r -> {});
