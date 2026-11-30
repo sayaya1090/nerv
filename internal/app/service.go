@@ -1859,15 +1859,21 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 	//      while open seats execute inside an empty non-repository scratch directory under nerv-runtime-<uid>.
 	if seatExists && st.Zone == c.Zone && len(s.delegates) > 0 {
 		if del, hasDel := s.delegates[st.Delegate]; hasDel {
-			inqCellDir, repoLabel, cleanupCell, cellErr := s.prepareSeatConsultWorkspace(ctx, st, "decision-ask", inqID)
+			inqCellDir, repoLabel, cleanupCell, cellErr := s.preparePersistentSeatSessionWorkspace(ctx, st, sessID, inqID)
 			if cellErr == nil {
 				defer cleanupCell()
+				stagedHostSess, syncBackHostSess := s.StageExistingHarnessSession(ctx, st, sessID, inqCellDir)
+				appendingExistingSession := stagedHostSess || s.hasPersistedNativeConsultSession(st, sessID)
 				briefText := strings.Join(contextLines, "\n")
 				if repoLabel == "" {
 					_ = os.WriteFile(filepath.Join(inqCellDir, "brief.txt"), []byte(briefText), 0o600)
 				}
 				prompt := q
-				if strings.TrimSpace(briefText) != "" {
+				if appendingExistingSession {
+					if !(c.Zone == zone.Open && dec.Kind == caseflow.KindDeclassify) && strings.TrimSpace(dec.Headline) != "" {
+						prompt = fmt.Sprintf("[안건: %s]\n%s", dec.Headline, q)
+					}
+				} else if strings.TrimSpace(briefText) != "" {
 					prompt = briefText + "\n\n" + q
 				}
 				seatEP, epErr := s.resolveSeatEndpoint(st.Zone, st.EndpointProfile)
@@ -1877,14 +1883,15 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 					cErr = epErr
 				} else {
 					out, cErr = del.Consult(ctx, port.ConsultRequest{
-						RunID:     inqID,
-						SeatID:    st.SeatID,
-						SessionID: sessID,
-						Workdir:   inqCellDir,
-						Zone:      st.Zone,
-						Prompt:    prompt,
-						Endpoint:  seatEP,
-						Model:     st.Model,
+						RunID:                       inqID,
+						SeatID:                      st.SeatID,
+						SessionID:                   sessID,
+						Workdir:                     inqCellDir,
+						Zone:                        st.Zone,
+						Prompt:                      prompt,
+						Endpoint:                    seatEP,
+						Model:                       st.Model,
+						SkipTreeHashWhenOSSandboxed: repoLabel != "",
 					})
 				}
 				if cErr != nil {
@@ -1915,6 +1922,9 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 						return DecisionInquiry{}, fmt.Errorf("%w: %v", port.ErrConsultMutatedTree, cErr)
 					}
 				} else if strings.TrimSpace(out.Text) != "" {
+					if syncBackHostSess != nil {
+						syncBackHostSess()
+					}
 					answer = strings.TrimSpace(out.Text)
 					source = "delegate_consult"
 					recordedDelegate = st.Delegate

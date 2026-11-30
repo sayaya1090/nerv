@@ -179,22 +179,16 @@ func writeAgySandboxSettings(sandboxHome string, denyAllInnerTools bool, readOnl
 	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
 		return "", err
 	}
-	denyRules := []string{
-		"execute_url(*)",
-		"download_url(*)",
-		"mcp(*)",
-	}
+	denyRules := []string{}
 	if denyAllInnerTools {
 		denyRules = append(denyRules,
+			"execute_url(*)",
+			"download_url(*)",
+			"mcp(*)",
 			"read_file(*)",
 			"write_file(*)",
 			"command(*)",
 			"read_url(*)",
-		)
-	} else if readOnlyConsult {
-		denyRules = append(denyRules,
-			"write_file(*)",
-			"command(*)",
 		)
 	}
 	payload := map[string]any{

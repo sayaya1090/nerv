@@ -31,17 +31,18 @@ type ProbeResult struct {
 
 // ConsultRequest runs a strictly read-only investigation or strict-extract turn.
 type ConsultRequest struct {
-	RunID      string                `json:"run_id"`
-	SeatID     string                `json:"seat_id,omitempty"`
-	SessionID  string                `json:"session_id,omitempty"`
-	Workdir    string                `json:"workdir"`
-	Zone       zone.Zone             `json:"zone"`
-	Prompt     string                `json:"prompt"`
-	ImagePaths []string              `json:"image_paths,omitempty"`
-	JSONSchema string                `json:"json_schema,omitempty"`
-	Endpoint   *zone.EndpointProfile `json:"endpoint,omitempty"`
-	Model      string                `json:"model,omitempty"`
-	OnOutput   func(chunk string)    `json:"-"`
+	RunID                       string                `json:"run_id"`
+	SeatID                      string                `json:"seat_id,omitempty"`
+	SessionID                   string                `json:"session_id,omitempty"`
+	Workdir                     string                `json:"workdir"`
+	Zone                        zone.Zone             `json:"zone"`
+	Prompt                      string                `json:"prompt"`
+	ImagePaths                  []string              `json:"image_paths,omitempty"`
+	JSONSchema                  string                `json:"json_schema,omitempty"`
+	Endpoint                    *zone.EndpointProfile `json:"endpoint,omitempty"`
+	Model                       string                `json:"model,omitempty"`
+	SkipTreeHashWhenOSSandboxed bool                  `json:"skip_tree_hash_when_os_sandboxed,omitempty"`
+	OnOutput                    func(chunk string)    `json:"-"`
 }
 
 // ExecuteRequest runs a scoped task inside an isolated Cell directory.

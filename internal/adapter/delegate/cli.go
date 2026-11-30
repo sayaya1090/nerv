@@ -277,8 +277,15 @@ func resolveWorkdirImageInputs(workdir string, imagePaths []string) ([]string, e
 	return resolved, nil
 }
 
+// OSSandboxEnforced reports whether OS-level read-only kernel confinement (Seatbelt on macOS,
+// bwrap on Linux) is active for this delegate instance.
+func (d *CLIDelegate) OSSandboxEnforced() bool {
+	return !d.cfg.DisableOSSandbox && OSSandboxSupported()
+}
+
 // Consult runs a strictly read-only turn and verifies via SHA-256 tree hashing (including .git)
-// that zero bytes changed in Workdir.
+// that zero bytes changed in Workdir unless OS kernel read-only sandboxing is already active and
+// SkipTreeHashWhenOSSandboxed is requested.
 func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
 	model := d.effectiveModel(req.Model)
 	argv, err := BuildConsultArgsWithModel(d.cfg.Harness, req.Workdir, req.JSONSchema, model)
@@ -295,17 +302,23 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 			return port.RunOutput{}, err
 		}
 	}
-	beforeHash, err := hashDirectoryIncludingGit(req.Workdir)
-	if err != nil {
-		return port.RunOutput{}, fmt.Errorf("pre-consult tree hash: %w", err)
+	needTreeHash := !req.SkipTreeHashWhenOSSandboxed || !d.OSSandboxEnforced()
+	var beforeHash string
+	if needTreeHash {
+		beforeHash, err = hashDirectoryIncludingGit(req.Workdir)
+		if err != nil {
+			return port.RunOutput{}, fmt.Errorf("pre-consult tree hash: %w", err)
+		}
 	}
 	out, runErr := d.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, req.Prompt, req.OnOutput)
-	afterHash, hashErr := hashDirectoryIncludingGit(req.Workdir)
-	if hashErr != nil {
-		return out, fmt.Errorf("post-consult tree hash: %w", hashErr)
-	}
-	if beforeHash != afterHash {
-		return out, fmt.Errorf("%w: delegate %s modified %s", ErrConsultMutatedTree, d.cfg.Harness, req.Workdir)
+	if needTreeHash {
+		afterHash, hashErr := hashDirectoryIncludingGit(req.Workdir)
+		if hashErr != nil {
+			return out, fmt.Errorf("post-consult tree hash: %w", hashErr)
+		}
+		if beforeHash != afterHash {
+			return out, fmt.Errorf("%w: delegate %s modified %s", ErrConsultMutatedTree, d.cfg.Harness, req.Workdir)
+		}
 	}
 	return out, runErr
 }
@@ -595,6 +608,58 @@ func scrubEphemeralSessionSecrets(sessionHome string) {
 	_ = os.Remove(filepath.Join(sessionHome, ".magi-cfg", "config.toml"))
 }
 
+func isMissingNativeSessionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"session not found",
+		"conversation not found",
+		"no conversation found",
+		"no session found",
+		"unknown session",
+		"could not find session",
+		"failed to load session",
+		"invalid session",
+		"no such file or directory",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func stripPersistentSessionInhibitors(harness string, argv []string) []string {
+	switch harness {
+	case "codex":
+		if !slices.Contains(argv, "--ephemeral") {
+			return argv
+		}
+		out := make([]string, 0, len(argv))
+		for _, a := range argv {
+			if a != "--ephemeral" {
+				out = append(out, a)
+			}
+		}
+		return out
+	case "opencode":
+		if !slices.Contains(argv, "--archived") {
+			return argv
+		}
+		out := make([]string, 0, len(argv))
+		for _, a := range argv {
+			if a != "--archived" {
+				out = append(out, a)
+			}
+		}
+		return out
+	default:
+		return argv
+	}
+}
+
 func (d *CLIDelegate) runProcessWithSession(
 	ctx context.Context,
 	runID, seatID, sessionID, workdir string,
@@ -618,18 +683,19 @@ func (d *CLIDelegate) runProcessWithSession(
 	if sessionHome == "" {
 		return d.runProcessInternal(ctx, runID, "", workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, argv, stdinText, onOutput)
 	}
+	baseArgv := stripPersistentSessionInhibitors(d.cfg.Harness, argv)
 	resumed := false
-	tryArgv := argv
+	tryArgv := baseArgv
 	if prevNative := readPersistedNativeSessionID(sessionHome, d.cfg.Harness); prevNative != "" {
-		if withResume, ok := InjectNativeResumeArg(d.cfg.Harness, argv, prevNative); ok {
+		if withResume, ok := InjectNativeResumeArg(d.cfg.Harness, baseArgv, prevNative); ok {
 			tryArgv = withResume
 			resumed = true
 		}
 	}
 	out, err := d.runProcessInternal(ctx, runID, sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, tryArgv, stdinText, onOutput)
-	if err != nil && resumed && ctx.Err() == nil {
+	if err != nil && resumed && ctx.Err() == nil && isMissingNativeSessionError(err) {
 		clearPersistedNativeSessionID(sessionHome)
-		return d.runProcessInternal(ctx, runID, sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, argv, stdinText, onOutput)
+		return d.runProcessInternal(ctx, runID, sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, baseArgv, stdinText, onOutput)
 	}
 	return out, err
 }

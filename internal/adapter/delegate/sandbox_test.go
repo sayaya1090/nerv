@@ -1117,3 +1117,38 @@ func TestPersistentSessionHomeNativeResumeSecretScrubAndSiblingIsolation(t *test
 		t.Fatalf("expected second turn on same session to auto-inject --conversation native-conv-42, got:\n%s", out2.Text)
 	}
 }
+
+func TestInjectNativeResumeArgCodexAndOpenCodeFlagOrdering(t *testing.T) {
+	cdxBase, err := delegate.BuildConsultArgsWithModel("codex", "/repo/path", "", "gpt-5.4")
+	if err != nil {
+		t.Fatalf("BuildConsultArgsWithModel codex: %v", err)
+	}
+	cdxResumed, ok := delegate.InjectNativeResumeArg("codex", cdxBase, "019a0000-1111-2222-3333-444455556666")
+	if !ok {
+		t.Fatalf("expected InjectNativeResumeArg(codex) to succeed")
+	}
+	if slices.Contains(cdxResumed, "--ephemeral") {
+		t.Fatalf("expected --ephemeral stripped when resuming codex session, got %v", cdxResumed)
+	}
+	adjCdx, _, err := delegate.PrepareCodexRuntime(t.TempDir(), "/repo/path", zone.Secure, false, "", "", "", cdxResumed, nil)
+	if err != nil {
+		t.Fatalf("PrepareCodexRuntime: %v", err)
+	}
+	resumeIdx := slices.Index(adjCdx, "resume")
+	skipIdx := slices.Index(adjCdx, "--skip-git-repo-check")
+	if resumeIdx < 0 || skipIdx < 0 || skipIdx > resumeIdx {
+		t.Fatalf("expected --skip-git-repo-check BEFORE resume <id> -, got %v", adjCdx)
+	}
+	if len(adjCdx) < 3 || adjCdx[len(adjCdx)-3] != "resume" || adjCdx[len(adjCdx)-2] != "019a0000-1111-2222-3333-444455556666" || adjCdx[len(adjCdx)-1] != "-" {
+		t.Fatalf("expected trailing [resume <id> -], got %v", adjCdx)
+	}
+
+	ocBase, err := delegate.BuildConsultArgsWithModel("opencode", "/repo/path", "", "anthropic/claude-sonnet-4-6")
+	if err != nil {
+		t.Fatalf("BuildConsultArgsWithModel opencode: %v", err)
+	}
+	ocResumed, ok := delegate.InjectNativeResumeArg("opencode", ocBase, "ses_abc123")
+	if !ok || slices.Contains(ocResumed, "--archived") || !slices.Contains(ocResumed, "--session") {
+		t.Fatalf("expected opencode resume to strip --archived and inject --session ses_abc123, got %v", ocResumed)
+	}
+}

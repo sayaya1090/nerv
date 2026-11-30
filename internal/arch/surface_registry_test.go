@@ -19,6 +19,8 @@ var RegisteredHTTPsurfaces = map[string]SurfaceSpec{
 	"POST /api/decisions/resolve":                             {Surface: "http", ID: "POST /api/decisions/resolve", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"GET /api/cases":                                          {Surface: "http", ID: "GET /api/cases", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
 	"POST /api/cases":                                         {Surface: "http", ID: "POST /api/cases", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
+	"POST /api/cases/archive-completed":                       {Surface: "http", ID: "POST /api/cases/archive-completed", ZoneScope: "zone_param", AuthRequired: true, Mutates: true},
+	"POST /api/cases/{caseID}/archive":                        {Surface: "http", ID: "POST /api/cases/{caseID}/archive", ZoneScope: "zone_param", AuthRequired: true, Mutates: true},
 	"POST /api/cases/{caseID}/solve":                          {Surface: "http", ID: "POST /api/cases/{caseID}/solve", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"POST /api/cases/{caseID}/steps":                          {Surface: "http", ID: "POST /api/cases/{caseID}/steps", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"POST /api/cases/{caseID}/investigate":                    {Surface: "http", ID: "POST /api/cases/{caseID}/investigate", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},

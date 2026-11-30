@@ -77,6 +77,7 @@ func BuildSanitizedEnv(
 	var explicitAuthKV string
 	hasUser := false
 	hasLogname := false
+	hasShell := false
 	for _, kv := range parentEnv {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok {
@@ -96,6 +97,9 @@ func BuildSanitizedEnv(
 			if k == "LOGNAME" && strings.TrimSpace(v) != "" {
 				hasLogname = true
 			}
+			if k == "SHELL" && strings.TrimSpace(v) != "" {
+				hasShell = true
+			}
 			out = append(out, kv)
 		}
 	}
@@ -107,6 +111,15 @@ func BuildSanitizedEnv(
 			if !hasLogname {
 				out = append(out, "LOGNAME="+cur.Username)
 			}
+		}
+	}
+	if !hasShell {
+		if runtime.GOOS == "darwin" {
+			if _, err := os.Stat("/bin/zsh"); err == nil {
+				out = append(out, "SHELL=/bin/zsh")
+			}
+		} else if _, err := os.Stat("/bin/bash"); err == nil {
+			out = append(out, "SHELL=/bin/bash")
 		}
 	}
 	if sandboxHome != "" {
@@ -717,6 +730,21 @@ func WrapWithOSSandbox(binPath string, argv []string, spec SandboxSpec) (string,
 
 	default:
 		return "", nil, fmt.Errorf("OS sandbox unsupported on GOOS=%s", runtime.GOOS)
+	}
+}
+
+// OSSandboxSupported reports whether the current OS kernel sandbox wrapper (`sandbox-exec` on macOS,
+// `bwrap` on Linux) is available on PATH.
+func OSSandboxSupported() bool {
+	switch runtime.GOOS {
+	case "darwin":
+		_, err := exec.LookPath("sandbox-exec")
+		return err == nil
+	case "linux":
+		_, err := exec.LookPath("bwrap")
+		return err == nil
+	default:
+		return false
 	}
 }
 

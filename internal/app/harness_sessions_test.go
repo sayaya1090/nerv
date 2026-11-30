@@ -12,6 +12,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/adapter/runner"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
@@ -814,5 +815,265 @@ func TestNonMainDefaultBranchAndPreflightEscalation(t *testing.T) {
 	})
 	if reErr != nil || reRes.SeatID != "opencode-codex" || reRes.SessionID == res.SessionID {
 		t.Fatalf("expected reassigned ResetFresh solve on Verified Case to succeed with new Seat & fresh SessionID, got %+v (prevSess=%s, err=%v)", reRes, res.SessionID, reErr)
+	}
+}
+
+func TestExistingHarnessSessionAppendSyncBackAndPurePrompt(t *testing.T) {
+	ctx := context.Background()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+
+	magiData := filepath.Join(fakeHome, "magi-host-data")
+	claudeCfg := filepath.Join(fakeHome, "claude-host-cfg")
+	codexHome := filepath.Join(fakeHome, "codex-host-home")
+	t.Setenv("MAGI_DATA_DIR", magiData)
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeCfg)
+	t.Setenv("CODEX_HOME", codexHome)
+
+	repoA := filepath.Join(fakeHome, "repos", "alpha")
+	repoB := filepath.Join(fakeHome, "repos", "beta")
+	if err := os.MkdirAll(repoA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(repoB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realRepoA, _ := filepath.EvalSymlinks(repoA)
+	realRepoB, _ := filepath.EvalSymlinks(repoB)
+	encA := encodeHyphenPathForTest(realRepoA)
+	encB := encodeHyphenPathForTest(realRepoB)
+
+	// 1. Seed existing host CLI sessions for magi, claude, codex on repoA + foreign session on repoB:
+	magiHostFile := filepath.Join(magiData, "projects", encA, "s_existing_magi_1.jsonl")
+	_ = os.MkdirAll(filepath.Dir(magiHostFile), 0o700)
+	_ = os.WriteFile(magiHostFile, []byte(
+		`{"seq":1,"sessionId":"s_existing_magi_1","type":"session.created","ts":"2026-11-30T08:00:00Z","data":{"workdir":"`+realRepoA+`"}}`+"\n"+
+			`{"seq":2,"sessionId":"s_existing_magi_1","type":"prompt.submitted","ts":"2026-11-30T08:00:01Z","data":{"messageId":"m1","parts":[{"kind":"text","text":"기존 터미널 질문 1"}]}}`+"\n"+
+			`{"seq":3,"sessionId":"s_existing_magi_1","type":"part.appended","ts":"2026-11-30T08:00:02Z","data":{"messageId":"m2","role":"assistant","part":{"kind":"text","text":"기존 터미널 답변 1"}}}`+"\n",
+	), 0o600)
+
+	magiForeignFile := filepath.Join(magiData, "projects", encB, "s_foreign_beta_1.jsonl")
+	_ = os.MkdirAll(filepath.Dir(magiForeignFile), 0o700)
+	_ = os.WriteFile(magiForeignFile, []byte(
+		`{"seq":1,"sessionId":"s_foreign_beta_1","type":"session.created","ts":"2026-11-30T08:00:00Z","data":{"workdir":"`+realRepoB+`"}}`+"\n"+
+			`{"seq":2,"sessionId":"s_foreign_beta_1","type":"prompt.submitted","ts":"2026-11-30T08:00:01Z","data":{"messageId":"m1","parts":[{"kind":"text","text":"타 저장소 대화"}]}}`+"\n"+
+			`{"seq":3,"sessionId":"s_foreign_beta_1","type":"part.appended","ts":"2026-11-30T08:00:02Z","data":{"messageId":"m2","role":"assistant","part":{"kind":"text","text":"타 저장소 답변"}}}`+"\n",
+	), 0o600)
+
+	claudeHostFile := filepath.Join(claudeCfg, "projects", encA, "cl_existing_1.jsonl")
+	_ = os.MkdirAll(filepath.Dir(claudeHostFile), 0o700)
+	_ = os.WriteFile(claudeHostFile, []byte(
+		`{"sessionId":"cl_existing_1","type":"user","message":{"content":"클로드 기존 질문"}}`+"\n"+
+			`{"sessionId":"cl_existing_1","type":"assistant","message":{"content":[{"type":"text","text":"클로드 기존 답변"}]}}`+"\n",
+	), 0o600)
+
+	codexHostFile := filepath.Join(codexHome, "sessions", "2026", "11", "30", "rollout-019a0000-1111-2222-3333-444455556666.jsonl")
+	_ = os.MkdirAll(filepath.Dir(codexHostFile), 0o700)
+	_ = os.WriteFile(codexHostFile, []byte(
+		`{"type":"session_meta","payload":{"id":"019a0000-1111-2222-3333-444455556666","cwd":"`+realRepoA+`"}}`+"\n"+
+			`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"코덱스 기존 질문"}]}}`+"\n"+
+			`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"코덱스 기존 답변"}]}}`+"\n",
+	), 0o600)
+
+	// 2. Write mock CLI harness scripts (`magi`, `claude`, `codex`) verifying Question #1 resume flags,
+	//    exact repoRoot cwd, pure stdin prompt, pre-staged session file, and appending a new JSONL turn:
+	binDir := filepath.Join(fakeHome, "fake-bin")
+	_ = os.MkdirAll(binDir, 0o755)
+
+	writeExec := func(name, body string) string {
+		p := filepath.Join(binDir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nset -eu\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	magiBin := writeExec("magi", `
+PROMPT="$(cat)"
+CWD="$(pwd -P)"
+SESS=""
+PREV=""
+for arg in "$@"; do
+  if [ "$PREV" = "-session" ]; then SESS="$arg"; fi
+  PREV="$arg"
+done
+if [ -n "$SESS" ]; then
+  SFILE="$HOME/.magi-data/projects/`+encA+`/${SESS}.jsonl"
+  if [ ! -f "$SFILE" ]; then
+    echo "missing staged magi file: $SFILE" >&2
+    exit 2
+  fi
+  printf '{"seq":4,"sessionId":"%s","type":"prompt.submitted","ts":"2026-11-30T08:05:00Z","data":{"messageId":"m3","parts":[{"kind":"text","text":"%s"}]}}\n' "$SESS" "$PROMPT" >> "$SFILE"
+  printf '{"seq":5,"sessionId":"%s","type":"part.appended","ts":"2026-11-30T08:05:01Z","data":{"messageId":"m4","role":"assistant","part":{"kind":"text","text":"MAGI_APPENDED cwd=%s prompt=%s"}}}\n' "$SESS" "$CWD" "$PROMPT" >> "$SFILE"
+  printf '{"sessionId":"%s","type":"part.appended","data":{"role":"assistant","part":{"kind":"text","text":"MAGI_APPENDED cwd=%s prompt=%s"}}}\n' "$SESS" "$CWD" "$PROMPT"
+  printf '{"sessionId":"%s","type":"turn.finished","data":{}}\n' "$SESS"
+else
+  ONE_LINE="$(printf '%s' "$PROMPT" | tr '\n' '|')"
+  printf '{"sessionId":"s_brand_new","type":"part.appended","data":{"role":"assistant","part":{"kind":"text","text":"MAGI_FRESH prompt=%s"}}}\n' "$ONE_LINE"
+  printf '{"sessionId":"s_brand_new","type":"turn.finished","data":{}}\n'
+fi
+`)
+
+	claudeBin := writeExec("claude", `
+PROMPT="$(cat)"
+CWD="$(pwd -P)"
+SESS=""
+PREV=""
+for arg in "$@"; do
+  if [ "$PREV" = "--resume" ]; then SESS="$arg"; fi
+  PREV="$arg"
+done
+if [ -z "$SESS" ]; then
+  echo "expected --resume on Question #1" >&2
+  exit 2
+fi
+SFILE="$HOME/.claude/projects/`+encA+`/${SESS}.jsonl"
+if [ ! -f "$SFILE" ]; then
+  echo "missing staged claude file: $SFILE" >&2
+  exit 2
+fi
+printf '{"sessionId":"%s","type":"user","message":{"content":"%s"}}\n' "$SESS" "$PROMPT" >> "$SFILE"
+printf '{"sessionId":"%s","type":"assistant","message":{"content":[{"type":"text","text":"CLAUDE_APPENDED cwd=%s prompt=%s"}]}}\n' "$SESS" "$CWD" "$PROMPT" >> "$SFILE"
+printf 'CLAUDE_APPENDED cwd=%s prompt=%s\n' "$CWD" "$PROMPT"
+`)
+
+	codexBin := writeExec("codex", `
+PROMPT="$(cat)"
+CWD="$(pwd -P)"
+SESS=""
+PREV=""
+for arg in "$@"; do
+  if [ "$PREV" = "resume" ]; then SESS="$arg"; fi
+  PREV="$arg"
+done
+if [ -z "$SESS" ]; then
+  echo "expected exec ... resume <id> on Question #1, got: $*" >&2
+  exit 2
+fi
+SFILE="$HOME/.codex/sessions/2026/11/30/rollout-${SESS}.jsonl"
+if [ ! -f "$SFILE" ]; then
+  echo "missing staged codex file: $SFILE" >&2
+  exit 2
+fi
+printf '{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"%s"}]}}\n' "$PROMPT" >> "$SFILE"
+printf '{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"CODEX_APPENDED cwd=%s prompt=%s"}]}}\n' "$CWD" "$PROMPT" >> "$SFILE"
+printf '{"type":"thread.started","thread_id":"%s"}\n' "$SESS"
+printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_APPENDED cwd=%s prompt=%s"}}\n' "$CWD" "$PROMPT"
+`)
+
+	stateDir := filepath.Join(fakeHome, "nerv-state")
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	mkDel := func(harness, bin string) port.DelegateAdapter {
+		return delegate.NewCLIDelegate(delegate.Config{
+			Harness:          harness,
+			BinaryOverride:   bin,
+			Zone:             zone.Secure,
+			RepoRoot:         realRepoA,
+			ExtraRepoRoots:   []string{realRepoB},
+			StateRoot:        stateDir,
+			DisableOSSandbox: true,
+		})
+	}
+
+	// For magi, omit BinaryOverride so PrepareMagiRuntimeWithOptions sets MAGI_DATA_DIR=$HOME/.magi-data:
+	magiDel := delegate.NewCLIDelegate(delegate.Config{
+		Harness:          "magi",
+		Zone:             zone.Secure,
+		RepoRoot:         realRepoA,
+		ExtraRepoRoots:   []string{realRepoB},
+		StateRoot:        stateDir,
+		DisableOSSandbox: true,
+	})
+	_ = magiBin
+
+	svc := app.NewService(st, declass.New()).
+		WithRepos(map[string]string{"alpha": realRepoA, "beta": realRepoB}).
+		WithExecutionEngine(nil, runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist()), map[string]port.DelegateAdapter{
+			"magi":   magiDel,
+			"claude": mkDel("claude", claudeBin),
+			"codex":  mkDel("codex", codexBin),
+		})
+	localEP := zone.EndpointProfile{Name: "local-test", Zone: zone.Secure, ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{localEP})
+
+	for _, spec := range []struct {
+		seatID   string
+		delegate string
+	}{
+		{"alpha-magi", "magi"},
+		{"alpha-claude", "claude"},
+		{"alpha-codex", "codex"},
+	} {
+		if err := svc.ProvisionSeat(ctx, archetype.Seat{
+			SeatID:            spec.seatID,
+			ArchetypeID:       archetype.BackendDev,
+			Zone:              zone.Secure,
+			RepoID:            "alpha",
+			EndpointProfile:   "local-test",
+			Delegate:          spec.delegate,
+			Instructions:      "좌석 전용 기본 지침 - 기존 세션 어펜드 시 프리픽스 오염 방지를 위해 생략되어야 함",
+			AllowedNamespaces: []string{"services/**"},
+		}, localEP); err != nil {
+			t.Fatalf("ProvisionSeat %s: %v", spec.seatID, err)
+		}
+	}
+
+	// 3. Question #1 on existing magi session MUST append directly, pass pure prompt, run in realRepoA, sync back to host, and deduplicate transcript:
+	qText := "첫 질문부터 캐시 적중 확인"
+	magiReply, err := svc.AskSeatDirectly(ctx, zone.Secure, "alpha-magi", "s_existing_magi_1", qText)
+	if err != nil {
+		t.Fatalf("AskSeatDirectly existing magi session failed: %v", err)
+	}
+	wantMagiAns := "MAGI_APPENDED cwd=" + realRepoA + " prompt=" + qText
+	if magiReply.Answer != wantMagiAns {
+		t.Fatalf("expected magi Question #1 to resume in realRepoA with pure prompt:\ngot:  %q\nwant: %q", magiReply.Answer, wantMagiAns)
+	}
+	syncedMagiRaw, err := os.ReadFile(magiHostFile)
+	if err != nil || !strings.Contains(string(syncedMagiRaw), qText) || !strings.Contains(string(syncedMagiRaw), wantMagiAns) {
+		t.Fatalf("expected host magi .jsonl to receive synced appended turn, got:\n%s", string(syncedMagiRaw))
+	}
+	magiTranscript, err := svc.LoadSeatSessionTranscript(ctx, zone.Secure, "alpha-magi", "s_existing_magi_1")
+	if err != nil || len(magiTranscript) != 2 {
+		t.Fatalf("expected deduplicated 2-turn transcript [CLI turn 1, NERV turn 2], got %d: %+v (err=%v)", len(magiTranscript), magiTranscript, err)
+	}
+	if magiTranscript[0].Question != "기존 터미널 질문 1" || magiTranscript[1].Question != qText {
+		t.Fatalf("unexpected transcript order: %+v", magiTranscript)
+	}
+
+	// 4. Question #1 on existing claude & codex sessions MUST ALSO resume, append, and sync back to host:
+	clReply, err := svc.AskSeatDirectly(ctx, zone.Secure, "alpha-claude", "cl_existing_1", qText)
+	if err != nil || clReply.Answer != "CLAUDE_APPENDED cwd="+realRepoA+" prompt="+qText {
+		t.Fatalf("expected claude Question #1 resume+append, got %+v (err=%v)", clReply, err)
+	}
+	syncedClaudeRaw, _ := os.ReadFile(claudeHostFile)
+	if !strings.Contains(string(syncedClaudeRaw), qText) {
+		t.Fatalf("expected host claude .jsonl to receive synced appended turn, got:\n%s", string(syncedClaudeRaw))
+	}
+
+	cdxReply, err := svc.AskSeatDirectly(ctx, zone.Secure, "alpha-codex", "019a0000-1111-2222-3333-444455556666", qText)
+	if err != nil || cdxReply.Answer != "CODEX_APPENDED cwd="+realRepoA+" prompt="+qText {
+		t.Fatalf("expected codex Question #1 resume+append, got %+v (err=%v)", cdxReply, err)
+	}
+	syncedCodexRaw, _ := os.ReadFile(codexHostFile)
+	if !strings.Contains(string(syncedCodexRaw), qText) {
+		t.Fatalf("expected host codex rollout .jsonl to receive synced appended turn, got:\n%s", string(syncedCodexRaw))
+	}
+
+	// 5. Cross-repo isolation: attempting to use repoB's session ID on repoA's seat MUST NOT stage repoB's session!
+	foreignReply, err := svc.AskSeatDirectly(ctx, zone.Secure, "alpha-magi", "s_foreign_beta_1", "타 저장소 세션 접근 시도")
+	if err != nil {
+		t.Fatalf("AskSeatDirectly foreign session ID failed: %v", err)
+	}
+	if !strings.HasPrefix(foreignReply.Answer, "MAGI_FRESH ") {
+		t.Fatalf("SECURITY regression: foreign repo session was staged onto alpha-magi: %q", foreignReply.Answer)
+	}
+	foreignRawAfter, _ := os.ReadFile(magiForeignFile)
+	if strings.Contains(string(foreignRawAfter), "타 저장소 세션 접근 시도") {
+		t.Fatalf("SECURITY regression: foreign repo session file was modified!")
 	}
 }

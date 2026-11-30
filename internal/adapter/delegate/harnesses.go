@@ -32,7 +32,15 @@ func PrepareCodexRuntime(
 	// Always pass --skip-git-repo-check because isolated scratch dirs and ephemeral worktrees (.nerv/cells/*)
 	// are not listed in a fresh disposable $HOME/.codex/config.toml [projects] trust table.
 	if !slices.Contains(adjustedArgv, "--skip-git-repo-check") {
-		adjustedArgv = append(adjustedArgv, "--skip-git-repo-check")
+		if resumeIdx := slices.Index(adjustedArgv, "resume"); resumeIdx > 0 {
+			withFlag := make([]string, 0, len(adjustedArgv)+1)
+			withFlag = append(withFlag, adjustedArgv[:resumeIdx]...)
+			withFlag = append(withFlag, "--skip-git-repo-check")
+			withFlag = append(withFlag, adjustedArgv[resumeIdx:]...)
+			adjustedArgv = withFlag
+		} else {
+			adjustedArgv = append(adjustedArgv, "--skip-git-repo-check")
+		}
 	}
 	// macOS Seatbelt (`sandbox-exec`) forbids nested `sandbox_init` calls inside an already-sandboxed process.
 	// When NERV's outer OS kernel sandbox is active, disable Codex's inner nested sandbox wrapper while keeping
@@ -126,7 +134,7 @@ func PrepareAgyRuntimeForEndpoint(
 		}
 	}
 	effectiveStdin := stdinText
-	if isPlanMode && isAntigravityOAuthEndpoint(effectiveEP) && strings.TrimSpace(effectiveStdin) != "" {
+	if isPlanMode && isAntigravityOAuthEndpoint(effectiveEP) && !slices.Contains(argv, "--conversation") && strings.TrimSpace(effectiveStdin) != "" {
 		effectiveStdin = effectiveStdin + "\n\n(Non-interactive headless consult: do not call ask_question, invoke_subagent, or run_command; answer directly from the context above.)"
 	}
 	baseArgv, remStdin, _ := PrepareAgyRuntime(sandboxHome, effectiveZone, outerOSSandboxActive, effectiveStdin, argv)
@@ -1045,13 +1053,36 @@ func ExtractNativeSessionID(harness, rawStdout string) string {
 				continue
 			}
 			var ev struct {
-				Type     string `json:"type"`
-				ThreadID string `json:"thread_id"`
+				Type      string `json:"type"`
+				ThreadID  string `json:"thread_id"`
+				SessionID string `json:"session_id"`
 			}
-			if json.Unmarshal([]byte(line), &ev) == nil && ev.Type == "thread.started" && strings.TrimSpace(ev.ThreadID) != "" {
-				return strings.TrimSpace(ev.ThreadID)
+			if json.Unmarshal([]byte(line), &ev) == nil {
+				if ev.Type == "thread.started" && strings.TrimSpace(ev.ThreadID) != "" {
+					return strings.TrimSpace(ev.ThreadID)
+				}
+				if strings.TrimSpace(ev.SessionID) != "" {
+					return strings.TrimSpace(ev.SessionID)
+				}
 			}
 		}
+	case "opencode":
+		sc := bufio.NewScanner(strings.NewReader(rawStdout))
+		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+		var found string
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if !strings.HasPrefix(line, "{") {
+				continue
+			}
+			var ev struct {
+				SessionID string `json:"sessionID"`
+			}
+			if json.Unmarshal([]byte(line), &ev) == nil && strings.TrimSpace(ev.SessionID) != "" {
+				found = strings.TrimSpace(ev.SessionID)
+			}
+		}
+		return found
 	}
 	return ""
 }
@@ -1196,7 +1227,48 @@ func InjectNativeResumeArg(harness string, argv []string, nativeSessionID string
 		}
 		out := make([]string, 0, len(argv)+2)
 		out = append(out, "--resume", id)
-		out = append(out, argv...)
+		for _, a := range argv {
+			if a == "--restricted" {
+				// Keep built-in tool schemas identical to interactive terminal sessions so Anthropic's
+				// prefix KV cache hits on Question #1; `--permission-mode plan` + outer OS Seatbelt
+				// `(deny file-write*)` already block all mutations at the kernel level.
+				continue
+			}
+			out = append(out, a)
+		}
+		return out, true
+	case "codex":
+		if len(argv) == 0 || argv[0] != "exec" || slices.Contains(argv, "resume") {
+			return argv, false
+		}
+		out := make([]string, 0, len(argv)+3)
+		for _, a := range argv {
+			if a == "--ephemeral" || a == "-" {
+				continue
+			}
+			out = append(out, a)
+		}
+		out = append(out, "resume", id, "-")
+		return out, true
+	case "opencode":
+		if slices.Contains(argv, "--session") || slices.Contains(argv, "-s") || slices.Contains(argv, "--continue") {
+			return argv, false
+		}
+		out := make([]string, 0, len(argv)+2)
+		inserted := false
+		for i, a := range argv {
+			if a == "--archived" {
+				continue
+			}
+			out = append(out, a)
+			if i == 0 && a == "run" {
+				out = append(out, "--session", id)
+				inserted = true
+			}
+		}
+		if !inserted {
+			out = append([]string{"--session", id}, out...)
+		}
 		return out, true
 	default:
 		return argv, false
