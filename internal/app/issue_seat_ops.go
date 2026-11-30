@@ -1336,6 +1336,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 		}
 	}
 	hasNativeBinding := s.hasPersistedNativeConsultSession(st, sessID)
+	var fallbackTurnBlock string
 	if !hasNativeBinding && len(sessionTurns) > 0 {
 		var turnLines []string
 		for _, pt := range sessionTurns {
@@ -1343,7 +1344,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 			turnLines = append(turnLines, "A: "+pt.Answer)
 		}
 		if len(turnLines) > 0 {
-			contextSections = append(contextSections, trimUTF8Tail(strings.Join(turnLines, "\n"), 12*1024))
+			fallbackTurnBlock = trimUTF8Tail(strings.Join(turnLines, "\n"), 12*1024)
 		}
 	}
 
@@ -1361,9 +1362,13 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 				defer cleanupDir()
 				stagedHostSess, syncBackHostSess := s.StageExistingHarnessSession(ctx, st, sessID, askDir)
 				appendingExistingSession := stagedHostSess || hasNativeBinding || s.hasPersistedNativeConsultSession(st, sessID)
+				turnSections := slices.Clone(contextSections)
+				if !appendingExistingSession && fallbackTurnBlock != "" {
+					turnSections = append(turnSections, fallbackTurnBlock)
+				}
 				prompt := q
-				if !appendingExistingSession && len(contextSections) > 0 {
-					prompt = strings.Join(contextSections, "\n\n") + "\n\n" + q
+				if len(turnSections) > 0 {
+					prompt = strings.Join(turnSections, "\n\n") + "\n\n" + q
 				}
 				seatEP, epErr := s.resolveSeatEndpoint(st.Zone, st.EndpointProfile)
 				var out port.RunOutput
@@ -1371,7 +1376,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 				if epErr != nil {
 					cErr = epErr
 				} else {
-					out, cErr = del.Consult(ctx, port.ConsultRequest{
+					req := port.ConsultRequest{
 						RunID:                       inqID,
 						SeatID:                      st.SeatID,
 						SessionID:                   sessID,
@@ -1381,7 +1386,18 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 						Endpoint:                    seatEP,
 						Model:                       st.Model,
 						SkipTreeHashWhenOSSandboxed: repoLabel != "",
-					})
+					}
+					out, cErr = del.Consult(ctx, req)
+					if errors.Is(cErr, port.ErrNativeResumeUnsupported) && ctx.Err() == nil {
+						// Older Magi versions start a new conversation for every headless call.
+						// Keep the logical thread in NERV and leave the original host log intact.
+						req.SessionID = ""
+						if history := s.BuildSeatSessionContext(st.Zone, st.SeatID, sessID); history != "" {
+							req.Prompt = history + "\n\n" + req.Prompt
+						}
+						syncBackHostSess = nil
+						out, cErr = del.Consult(ctx, req)
+					}
 				}
 				if cErr != nil {
 					consultErrStr = cErr.Error()

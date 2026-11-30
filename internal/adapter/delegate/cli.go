@@ -33,6 +33,7 @@ var (
 	ErrConsultMutatedTree       = port.ErrConsultMutatedTree
 	ErrOpenWorkdirInsideRepo    = port.ErrOpenWorkdirInsideRepo
 	ErrMissingOpenProjection    = errors.New("open-zone Execute requires a redacted ProjectedTaskSpec (fail-closed)")
+	errHeadlessCommandDenied    = errors.New("headless permission denied for action command")
 	ErrConsultOnlySurface       = errors.New("delegate is bound in read-only consult mode; Execute and Verify are forbidden on this surface")
 	ErrRunNotFound              = errors.New("active run_id not found")
 	ErrDelegateInterruptTimeout = errors.New("delegate process did not exit within post-SIGKILL timeout")
@@ -310,7 +311,16 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 			return port.RunOutput{}, fmt.Errorf("pre-consult tree hash: %w", err)
 		}
 	}
-	out, runErr := d.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, req.Prompt, req.OnOutput)
+	if d.cfg.Harness == "magi" && req.JSONSchema == "" {
+		req.Prompt += headlessConsultGuidance
+	}
+	run := func(prompt string) (port.RunOutput, error) {
+		return d.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, prompt, req.OnOutput)
+	}
+	out, runErr := run(req.Prompt)
+	if errors.Is(runErr, errHeadlessCommandDenied) && req.JSONSchema == "" && ctx.Err() == nil {
+		out, runErr = run(req.Prompt + "\nThe command was denied and produced no evidence. Respond in text with the last known status or explain what you cannot verify.")
+	}
 	if needTreeHash {
 		afterHash, hashErr := hashDirectoryIncludingGit(req.Workdir)
 		if hashErr != nil {
@@ -1018,6 +1028,10 @@ func (d *CLIDelegate) runProcessInternal(
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
+		if d.cfg.Harness == "magi" && slices.Contains(execArgv, "-session") &&
+			strings.HasPrefix(strings.TrimSpace(stderr.String()), "flag provided but not defined: -session\n") {
+			return out, port.ErrNativeResumeUnsupported
+		}
 		errMsg := zone.RedactSecrets(strings.TrimSpace(stderr.String()), redactSecrets...)
 		stdoutErr := zone.RedactSecrets(strings.TrimSpace(ExtractHarnessErrorMessage(d.cfg.Harness, stdout.String())), redactSecrets...)
 		if errMsg == "" || errMsg == "Reading prompt from stdin..." {
@@ -1034,6 +1048,9 @@ func (d *CLIDelegate) runProcessInternal(
 	}
 	if strings.TrimSpace(out.Text) == "" {
 		if errMsg := zone.RedactSecrets(strings.TrimSpace(ExtractHarnessErrorMessage(d.cfg.Harness, stdout.String())), redactSecrets...); errMsg != "" {
+			if d.cfg.Harness == "agy" && errMsg == errHeadlessCommandDenied.Error() {
+				return out, fmt.Errorf("%s reported error: %w", d.cfg.Harness, errHeadlessCommandDenied)
+			}
 			return out, fmt.Errorf("%s reported error: %s", d.cfg.Harness, errMsg)
 		}
 	}

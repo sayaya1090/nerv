@@ -3327,3 +3327,80 @@ func TestMagiReview_SecretRedactionBoundedInterruptFailClosedVisibilityFanOutAnd
 		t.Fatalf("expected nerv.toml to roll back when settings audit write fails, got:\n%s", string(restoredCfg))
 	}
 }
+
+func TestMenusCaseBadgeExcludesArchivedCases(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New())
+	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "mgr-tok", OpenToken: "open-tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.OpenCase(ctx, "CASE-ACTIVE-1", "진행 중 케이스", zone.Secure, 30, 1.0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.OpenCase(ctx, "CASE-DONE-1", "종결 완료 케이스", zone.Secure, 30, 1.0); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.AppendCase(ctx, "CASE-DONE-1", ledger.Event{
+		Type: ledger.HillMoved, CaseID: "CASE-DONE-1", Zone: zone.Secure,
+		Data: json.RawMessage(`{"from":"investigating","to":"closed"}`),
+	})
+
+	readCasesBadge := func() int {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570/api/menus?zone=secure", nil)
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /api/menus status=%d body=%s", w.Code, w.Body.String())
+		}
+		var resp struct {
+			Menus []web.MenuEntry `json:"menus"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range resp.Menus {
+			if m.ID == "cases" {
+				return m.Badge
+			}
+		}
+		t.Fatal("cases menu missing")
+		return -1
+	}
+
+	if got := readCasesBadge(); got != 2 {
+		t.Fatalf("expected initial cases badge = 2, got %d", got)
+	}
+
+	archReq, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:8570/api/cases/CASE-DONE-1/archive", bytes.NewBufferString(`{"archived":true}`))
+	archReq.Header.Set("X-Nerv-Token", "mgr-tok")
+	archReq.Header.Set("Origin", "http://127.0.0.1:8570")
+	archReq.Header.Set("Content-Type", "application/json")
+	archW := httptest.NewRecorder()
+	srv.ServeHTTP(archW, archReq)
+	if archW.Code != http.StatusOK {
+		t.Fatalf("archive status=%d body=%s", archW.Code, archW.Body.String())
+	}
+	if got := readCasesBadge(); got != 1 {
+		t.Fatalf("expected cases badge = 1 after archiving CASE-DONE-1, got %d", got)
+	}
+
+	unarchReq, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:8570/api/cases/CASE-DONE-1/archive", bytes.NewBufferString(`{"archived":false}`))
+	unarchReq.Header.Set("X-Nerv-Token", "mgr-tok")
+	unarchReq.Header.Set("Origin", "http://127.0.0.1:8570")
+	unarchReq.Header.Set("Content-Type", "application/json")
+	unarchW := httptest.NewRecorder()
+	srv.ServeHTTP(unarchW, unarchReq)
+	if unarchW.Code != http.StatusOK {
+		t.Fatalf("unarchive status=%d body=%s", unarchW.Code, unarchW.Body.String())
+	}
+	if got := readCasesBadge(); got != 2 {
+		t.Fatalf("expected cases badge = 2 after unarchiving CASE-DONE-1, got %d", got)
+	}
+}

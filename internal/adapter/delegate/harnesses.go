@@ -77,6 +77,18 @@ func PrepareCodexRuntime(
 	return adjustedArgv, adjustedEnv, nil
 }
 
+// Headless consultation has no operator available to approve a shell command.
+const headlessConsultGuidance = "\n\n[Read-only consultation] Answer the question directly from the conversation and available context. Do not run commands, delegate tasks, or request interactive approval. If progress cannot be verified, state what is known and what information is missing."
+
+func agyPlanMode(argv []string) bool {
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == "--mode" && argv[i+1] == "plan" {
+			return true
+		}
+	}
+	return false
+}
+
 // PrepareAgyRuntime attaches the prompt cleanly to `--print=<prompt>` (avoiding `--print` consuming `--mode`)
 // without copying any reusable host OAuth files or Keychain symlinks into `sandboxHome`.
 func PrepareAgyRuntime(
@@ -96,6 +108,9 @@ func PrepareAgyRuntime(
 		adjustedArgv = append(adjustedArgv, a)
 	}
 	prompt := stdinText
+	if agyPlanMode(argv) && strings.TrimSpace(prompt) != "" {
+		prompt += headlessConsultGuidance
+	}
 	if strings.TrimSpace(prompt) == "" {
 		prompt = " "
 	} else if strings.HasPrefix(strings.TrimLeft(prompt, " \t"), "/") {
@@ -126,18 +141,8 @@ func PrepareAgyRuntimeForEndpoint(
 	stdinText string,
 	argv, childEnv []string,
 ) (adjustedArgv []string, adjustedEnv []string, remainingStdin string, extraRedactSecret string, err error) {
-	isPlanMode := false
-	for i := 0; i+1 < len(argv); i++ {
-		if argv[i] == "--mode" && argv[i+1] == "plan" {
-			isPlanMode = true
-			break
-		}
-	}
-	effectiveStdin := stdinText
-	if isPlanMode && isAntigravityOAuthEndpoint(effectiveEP) && !slices.Contains(argv, "--conversation") && strings.TrimSpace(effectiveStdin) != "" {
-		effectiveStdin = effectiveStdin + "\n\n(Non-interactive headless consult: do not call ask_question, invoke_subagent, or run_command; answer directly from the context above.)"
-	}
-	baseArgv, remStdin, _ := PrepareAgyRuntime(sandboxHome, effectiveZone, outerOSSandboxActive, effectiveStdin, argv)
+	isPlanMode := agyPlanMode(argv)
+	baseArgv, remStdin, _ := PrepareAgyRuntime(sandboxHome, effectiveZone, outerOSSandboxActive, stdinText, argv)
 	adjustedEnv = slices.Clone(childEnv)
 	if !isAntigravityOAuthEndpoint(effectiveEP) {
 		return baseArgv, adjustedEnv, remStdin, "", nil

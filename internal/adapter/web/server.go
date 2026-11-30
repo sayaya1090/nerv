@@ -456,7 +456,7 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 	visibleCases := 0
 	for _, cid := range caseIDs {
 		if c, err := s.svc.LoadCase(r.Context(), cid); err == nil && c != nil && !c.IsDismissedProposal() {
-			if z == zone.Secure || c.Zone == zone.Open {
+			if (z == zone.Secure || c.Zone == zone.Open) && !s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived {
 				visibleCases++
 			}
 		}

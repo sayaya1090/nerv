@@ -890,6 +890,8 @@ func TestExistingHarnessSessionAppendSyncBackAndPurePrompt(t *testing.T) {
 
 	magiBin := writeExec("magi", `
 PROMPT="$(cat)"
+ONE_LINE="$(printf '%s' "$PROMPT" | tr '\n' '|')"
+JSON_PROMPT="$(printf '%s' "$PROMPT" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read())[1:-1], end="")')"
 CWD="$(pwd -P)"
 SESS=""
 PREV=""
@@ -903,12 +905,11 @@ if [ -n "$SESS" ]; then
     echo "missing staged magi file: $SFILE" >&2
     exit 2
   fi
-  printf '{"seq":4,"sessionId":"%s","type":"prompt.submitted","ts":"2026-11-30T08:05:00Z","data":{"messageId":"m3","parts":[{"kind":"text","text":"%s"}]}}\n' "$SESS" "$PROMPT" >> "$SFILE"
-  printf '{"seq":5,"sessionId":"%s","type":"part.appended","ts":"2026-11-30T08:05:01Z","data":{"messageId":"m4","role":"assistant","part":{"kind":"text","text":"MAGI_APPENDED cwd=%s prompt=%s"}}}\n' "$SESS" "$CWD" "$PROMPT" >> "$SFILE"
-  printf '{"sessionId":"%s","type":"part.appended","data":{"role":"assistant","part":{"kind":"text","text":"MAGI_APPENDED cwd=%s prompt=%s"}}}\n' "$SESS" "$CWD" "$PROMPT"
+  printf '{"seq":4,"sessionId":"%s","type":"prompt.submitted","ts":"2026-11-30T08:05:00Z","data":{"messageId":"m3","parts":[{"kind":"text","text":"%s"}]}}\n' "$SESS" "$JSON_PROMPT" >> "$SFILE"
+  printf '{"seq":5,"sessionId":"%s","type":"part.appended","ts":"2026-11-30T08:05:01Z","data":{"messageId":"m4","role":"assistant","part":{"kind":"text","text":"MAGI_APPENDED cwd=%s prompt=%s"}}}\n' "$SESS" "$CWD" "$ONE_LINE" >> "$SFILE"
+  printf '{"sessionId":"%s","type":"part.appended","data":{"role":"assistant","part":{"kind":"text","text":"MAGI_APPENDED cwd=%s prompt=%s"}}}\n' "$SESS" "$CWD" "$ONE_LINE"
   printf '{"sessionId":"%s","type":"turn.finished","data":{}}\n' "$SESS"
 else
-  ONE_LINE="$(printf '%s' "$PROMPT" | tr '\n' '|')"
   printf '{"sessionId":"s_brand_new","type":"part.appended","data":{"role":"assistant","part":{"kind":"text","text":"MAGI_FRESH prompt=%s"}}}\n' "$ONE_LINE"
   printf '{"sessionId":"s_brand_new","type":"turn.finished","data":{}}\n'
 fi
@@ -916,6 +917,8 @@ fi
 
 	claudeBin := writeExec("claude", `
 PROMPT="$(cat)"
+ONE_LINE="$(printf '%s' "$PROMPT" | tr '\n' '|')"
+JSON_PROMPT="$(printf '%s' "$PROMPT" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read())[1:-1], end="")')"
 CWD="$(pwd -P)"
 SESS=""
 PREV=""
@@ -932,13 +935,15 @@ if [ ! -f "$SFILE" ]; then
   echo "missing staged claude file: $SFILE" >&2
   exit 2
 fi
-printf '{"sessionId":"%s","type":"user","message":{"content":"%s"}}\n' "$SESS" "$PROMPT" >> "$SFILE"
-printf '{"sessionId":"%s","type":"assistant","message":{"content":[{"type":"text","text":"CLAUDE_APPENDED cwd=%s prompt=%s"}]}}\n' "$SESS" "$CWD" "$PROMPT" >> "$SFILE"
-printf 'CLAUDE_APPENDED cwd=%s prompt=%s\n' "$CWD" "$PROMPT"
+printf '{"sessionId":"%s","type":"user","message":{"content":"%s"}}\n' "$SESS" "$JSON_PROMPT" >> "$SFILE"
+printf '{"sessionId":"%s","type":"assistant","message":{"content":[{"type":"text","text":"CLAUDE_APPENDED cwd=%s prompt=%s"}]}}\n' "$SESS" "$CWD" "$ONE_LINE" >> "$SFILE"
+printf 'CLAUDE_APPENDED cwd=%s prompt=%s\n' "$CWD" "$ONE_LINE"
 `)
 
 	codexBin := writeExec("codex", `
 PROMPT="$(cat)"
+ONE_LINE="$(printf '%s' "$PROMPT" | tr '\n' '|')"
+JSON_PROMPT="$(printf '%s' "$PROMPT" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read())[1:-1], end="")')"
 CWD="$(pwd -P)"
 SESS=""
 PREV=""
@@ -955,10 +960,10 @@ if [ ! -f "$SFILE" ]; then
   echo "missing staged codex file: $SFILE" >&2
   exit 2
 fi
-printf '{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"%s"}]}}\n' "$PROMPT" >> "$SFILE"
-printf '{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"CODEX_APPENDED cwd=%s prompt=%s"}]}}\n' "$CWD" "$PROMPT" >> "$SFILE"
+printf '{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"%s"}]}}\n' "$JSON_PROMPT" >> "$SFILE"
+printf '{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"CODEX_APPENDED cwd=%s prompt=%s"}]}}\n' "$CWD" "$ONE_LINE" >> "$SFILE"
 printf '{"type":"thread.started","thread_id":"%s"}\n' "$SESS"
-printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_APPENDED cwd=%s prompt=%s"}}\n' "$CWD" "$PROMPT"
+printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_APPENDED cwd=%s prompt=%s"}}\n' "$CWD" "$ONE_LINE"
 `)
 
 	stateDir := filepath.Join(fakeHome, "nerv-state")
@@ -1016,26 +1021,28 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_AP
 			RepoID:            "alpha",
 			EndpointProfile:   "local-test",
 			Delegate:          spec.delegate,
-			Instructions:      "좌석 전용 기본 지침 - 기존 세션 어펜드 시 프리픽스 오염 방지를 위해 생략되어야 함",
+			Instructions:      "좌석 전용 기본 지침",
 			AllowedNamespaces: []string{"services/**"},
 		}, localEP); err != nil {
 			t.Fatalf("ProvisionSeat %s: %v", spec.seatID, err)
 		}
 	}
 
-	// 3. Question #1 on existing magi session MUST append directly, pass pure prompt, run in realRepoA, sync back to host, and deduplicate transcript:
+	// 3. Question #1 on existing magi session MUST append directly without touching prior turns, attach seat instructions
+	//    only onto the new user message (never duplicating Q:/A: history), run in realRepoA, sync back to host, and deduplicate transcript:
 	qText := "첫 질문부터 캐시 적중 확인"
+	wantWrappedOneLine := "좌석 전용 기본 지침||" + qText
 	magiReply, err := svc.AskSeatDirectly(ctx, zone.Secure, "alpha-magi", "s_existing_magi_1", qText)
 	if err != nil {
 		t.Fatalf("AskSeatDirectly existing magi session failed: %v", err)
 	}
-	wantMagiAns := "MAGI_APPENDED cwd=" + realRepoA + " prompt=" + qText
-	if magiReply.Answer != wantMagiAns {
-		t.Fatalf("expected magi Question #1 to resume in realRepoA with pure prompt:\ngot:  %q\nwant: %q", magiReply.Answer, wantMagiAns)
+	wantMagiPrefix := "MAGI_APPENDED cwd=" + realRepoA + " prompt=" + wantWrappedOneLine
+	if !strings.HasPrefix(magiReply.Answer, wantMagiPrefix) || strings.Contains(magiReply.Answer, "기존 터미널 질문 1") {
+		t.Fatalf("expected magi Question #1 to resume in realRepoA with new-message-only wrapper:\ngot:  %q\nwant prefix: %q", magiReply.Answer, wantMagiPrefix)
 	}
 	syncedMagiRaw, err := os.ReadFile(magiHostFile)
-	if err != nil || !strings.Contains(string(syncedMagiRaw), qText) || !strings.Contains(string(syncedMagiRaw), wantMagiAns) {
-		t.Fatalf("expected host magi .jsonl to receive synced appended turn, got:\n%s", string(syncedMagiRaw))
+	if err != nil || !strings.Contains(string(syncedMagiRaw), qText) || !strings.Contains(string(syncedMagiRaw), "기존 터미널 질문 1") {
+		t.Fatalf("expected host magi .jsonl to preserve prior turn and append new turn, got:\n%s", string(syncedMagiRaw))
 	}
 	magiTranscript, err := svc.LoadSeatSessionTranscript(ctx, zone.Secure, "alpha-magi", "s_existing_magi_1")
 	if err != nil || len(magiTranscript) != 2 {
@@ -1047,21 +1054,21 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_AP
 
 	// 4. Question #1 on existing claude & codex sessions MUST ALSO resume, append, and sync back to host:
 	clReply, err := svc.AskSeatDirectly(ctx, zone.Secure, "alpha-claude", "cl_existing_1", qText)
-	if err != nil || clReply.Answer != "CLAUDE_APPENDED cwd="+realRepoA+" prompt="+qText {
+	if err != nil || clReply.Answer != "CLAUDE_APPENDED cwd="+realRepoA+" prompt="+wantWrappedOneLine {
 		t.Fatalf("expected claude Question #1 resume+append, got %+v (err=%v)", clReply, err)
 	}
 	syncedClaudeRaw, _ := os.ReadFile(claudeHostFile)
-	if !strings.Contains(string(syncedClaudeRaw), qText) {
-		t.Fatalf("expected host claude .jsonl to receive synced appended turn, got:\n%s", string(syncedClaudeRaw))
+	if !strings.Contains(string(syncedClaudeRaw), qText) || !strings.Contains(string(syncedClaudeRaw), "클로드 기존 질문") {
+		t.Fatalf("expected host claude .jsonl to preserve prior turn and append new turn, got:\n%s", string(syncedClaudeRaw))
 	}
 
 	cdxReply, err := svc.AskSeatDirectly(ctx, zone.Secure, "alpha-codex", "019a0000-1111-2222-3333-444455556666", qText)
-	if err != nil || cdxReply.Answer != "CODEX_APPENDED cwd="+realRepoA+" prompt="+qText {
+	if err != nil || cdxReply.Answer != "CODEX_APPENDED cwd="+realRepoA+" prompt="+wantWrappedOneLine {
 		t.Fatalf("expected codex Question #1 resume+append, got %+v (err=%v)", cdxReply, err)
 	}
 	syncedCodexRaw, _ := os.ReadFile(codexHostFile)
-	if !strings.Contains(string(syncedCodexRaw), qText) {
-		t.Fatalf("expected host codex rollout .jsonl to receive synced appended turn, got:\n%s", string(syncedCodexRaw))
+	if !strings.Contains(string(syncedCodexRaw), qText) || !strings.Contains(string(syncedCodexRaw), "코덱스 기존 질문") {
+		t.Fatalf("expected host codex rollout .jsonl to preserve prior turn and append new turn, got:\n%s", string(syncedCodexRaw))
 	}
 
 	// 5. Cross-repo isolation: attempting to use repoB's session ID on repoA's seat MUST NOT stage repoB's session!

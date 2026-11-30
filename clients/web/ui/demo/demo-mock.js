@@ -439,7 +439,7 @@
     const list = [];
     if (z === "secure") list.push({id: "inbox", title: "결정 수신함", path: "/inbox", badge: pending().length});
     list.push(
-      {id: "cases", title: "케이스", path: "/cases", badge: visibleCases(z).length},
+      {id: "cases", title: "케이스", path: "/cases", badge: visibleCases(z).filter(c => !c.archived).length},
       {id: "hub", title: "산출물 저장소", path: "/hub"},
       {id: "seats", title: "담당 에이전트", path: "/seats"},
       {id: "releases", title: "릴리스 및 배포", path: "/releases"},

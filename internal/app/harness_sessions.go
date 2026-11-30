@@ -1795,12 +1795,16 @@ func (s *Service) LoadSeatSessionTranscript(ctx context.Context, readerZone zone
 		return nil, fmt.Errorf("seat %q is not provisioned", cleanSeat)
 	}
 	var nervInquiries []SeatInquiry
-	nervQCounts := make(map[string]int)
+	type pendingMatch struct {
+		question string
+		used     bool
+	}
+	var nervQs []pendingMatch
 	for _, inq := range s.readSeatInquiriesForSeat(st.Zone, st.SeatID) {
 		if inq.SessionID == sessID {
 			nervInquiries = append(nervInquiries, inq)
 			if qKey := strings.TrimSpace(inq.Question); qKey != "" && inq.Source == "delegate_consult" {
-				nervQCounts[qKey]++
+				nervQs = append(nervQs, pendingMatch{question: qKey})
 			}
 		}
 	}
@@ -1812,10 +1816,19 @@ func (s *Service) LoadSeatSessionTranscript(ctx context.Context, readerZone zone
 			keep[i] = true
 		}
 		for i := len(harnessTurns) - 1; i >= 0; i-- {
-			qKey := strings.TrimSpace(harnessTurns[i].Question)
-			if qKey != "" && nervQCounts[qKey] > 0 {
-				nervQCounts[qKey]--
-				keep[i] = false
+			qFromLog := strings.TrimSpace(harnessTurns[i].Question)
+			if idx := strings.Index(qFromLog, "[Read-only consultation]"); idx >= 0 {
+				qFromLog = strings.TrimSpace(qFromLog[:idx])
+			}
+			if qFromLog == "" {
+				continue
+			}
+			for j := len(nervQs) - 1; j >= 0; j-- {
+				if !nervQs[j].used && (qFromLog == nervQs[j].question || strings.HasSuffix(qFromLog, "\n\n"+nervQs[j].question)) {
+					nervQs[j].used = true
+					keep[i] = false
+					break
+				}
 			}
 		}
 		for i, ht := range harnessTurns {

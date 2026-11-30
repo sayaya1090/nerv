@@ -95,9 +95,12 @@ async function run() {
     await manager.getByText('보고서 발행 (Confluence)', {exact: true}).click();
     await manager.getByText('컨플루언스 완료 보고서를 발행했습니다', {exact: false}).waitFor();
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    const casesBadgeBeforeArch = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/cases`);
     await manager.locator('md-outlined-card[data-case-id="CASE-07"] .archive-case-btn').click();
     await manager.getByText('케이스(CASE-07)를 아카이브했습니다.', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.case-board md-outlined-card[data-case-id="CASE-07"]').count(), 0, 'archived case must disappear from active Kanban board');
+    const casesBadgeAfterArch = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/cases`);
+    assert.equal(casesBadgeAfterArch, casesBadgeBeforeArch - 1, 'archiving a case must decrement the Cases menu badge count');
     await manager.locator('#archived-cases-panel > summary').click();
     await manager.locator('#archive-case-search input').fill('웹훅');
     await manager.locator('[data-archived-case="CASE-07"]').waitFor();
@@ -106,6 +109,8 @@ async function run() {
     await manager.locator('#archive-case-search input').fill('');
     await manager.locator('[data-archived-case="CASE-07"] .unarchive-case-btn').click();
     await manager.locator('.case-board md-outlined-card[data-case-id="CASE-07"]').waitFor();
+    const casesBadgeRestored = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/cases`);
+    assert.equal(casesBadgeRestored, casesBadgeBeforeArch, 'unarchiving a case must restore the Cases menu badge count');
 
     await manager.locator(`#railNav .dest[href="${base}/hub"]`).click();
     await manager.locator('svg.flow-svg.lineage-graph .flow-edge').first().waitFor();
