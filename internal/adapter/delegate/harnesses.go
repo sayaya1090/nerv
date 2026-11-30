@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -528,7 +531,10 @@ func StageNativeHarnessCredentials(harness, sandboxHome string) (allowHostKeycha
 		copyFile0600(filepath.Join(home, ".claude.json"), filepath.Join(sandboxHome, ".claude.json"))
 		copyFile0600(filepath.Join(home, ".claude", "settings.json"), filepath.Join(sandboxHome, ".claude", "settings.json"))
 		copyFile0600(filepath.Join(home, ".claude", ".credentials.json"), filepath.Join(sandboxHome, ".claude", ".credentials.json"))
-		return runtime.GOOS == "darwin"
+		if runtime.GOOS == "darwin" {
+			stageEphemeralClaudeKeychainCredentials(home, sandboxHome)
+		}
+		return false
 	}
 	switch harness {
 	case "codex":
@@ -546,6 +552,76 @@ func StageNativeHarnessCredentials(harness, sandboxHome string) (allowHostKeycha
 		copyFile0600(filepath.Join(home, ".config", "opencode", "opencode.jsonc"), filepath.Join(sandboxHome, ".config", "opencode", "opencode.jsonc"))
 	}
 	return false
+}
+
+// stageEphemeralClaudeKeychainCredentials copies ONLY the `"Claude Code-credentials"` entry from the host macOS Keychain
+// into a disposable `<sandboxHome>/Library/Keychains/login.keychain-db` via `/usr/bin/security -i` stdin batching (scrubbed on exit),
+// so `claude` (directly or via `magi`'s `claudecode` plugin) resolves `$HOME/Library/Keychains/login.keychain-db` while keeping
+// the host's `/Users/<user>/Library/Keychains` directory kernel-blocked inside Seatbelt.
+func stageEphemeralClaudeKeychainCredentials(hostHome, sandboxHome string) {
+	secBin, err := exec.LookPath("/usr/bin/security")
+	if err != nil {
+		return
+	}
+	acct := strings.TrimSpace(os.Getenv("USER"))
+	if cur, uErr := user.Current(); uErr == nil && strings.TrimSpace(cur.Username) != "" {
+		acct = strings.TrimSpace(cur.Username)
+	}
+	if acct == "" {
+		acct = strings.TrimSpace(os.Getenv("LOGNAME"))
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	readCmd := exec.CommandContext(ctx, secBin, "find-generic-password", "-s", "Claude Code-credentials", "-w")
+	readCmd.Env = buildMinimalCoordinatorAuthEnv(hostHome, sandboxHome, "")
+	rawSecret, err := readCmd.Output()
+	if err != nil {
+		return
+	}
+	secret := strings.TrimRight(string(rawSecret), "\r\n")
+	if strings.TrimSpace(secret) == "" {
+		return
+	}
+
+	realHome := evalOrAbs(sandboxHome)
+	kcDir := filepath.Join(realHome, "Library", "Keychains")
+	if os.MkdirAll(kcDir, 0o700) != nil {
+		return
+	}
+	kcPath := filepath.Join(kcDir, "login.keychain-db")
+	var batch strings.Builder
+	if _, stErr := os.Stat(kcPath); os.IsNotExist(stErr) {
+		fmt.Fprintf(&batch, "create-keychain -p %s %s\n",
+			quoteSecurityBatchArg("nerv-ephemeral"),
+			quoteSecurityBatchArg(kcPath),
+		)
+	}
+	if acct != "" {
+		fmt.Fprintf(&batch, "add-generic-password -U -s %s -a %s -w %s %s\n",
+			quoteSecurityBatchArg("Claude Code-credentials"),
+			quoteSecurityBatchArg(acct),
+			quoteSecurityBatchArg(secret),
+			quoteSecurityBatchArg(kcPath),
+		)
+	} else {
+		fmt.Fprintf(&batch, "add-generic-password -U -s %s -w %s %s\n",
+			quoteSecurityBatchArg("Claude Code-credentials"),
+			quoteSecurityBatchArg(secret),
+			quoteSecurityBatchArg(kcPath),
+		)
+	}
+	stageCmd := exec.CommandContext(ctx, secBin, "-i")
+	stageCmd.Env = []string{
+		"HOME=" + realHome,
+		"TMPDIR=" + realHome,
+		"PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+		"USER=" + acct,
+		"LOGNAME=" + acct,
+	}
+	stageCmd.Stdin = strings.NewReader(batch.String())
+	_ = stageCmd.Run()
 }
 
 // NormalizeHarnessOutput extracts clean assistant text and token counts from each native CLI's

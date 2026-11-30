@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -141,9 +142,27 @@ func buildMinimalCoordinatorAuthEnv(hostHome, tmpDir, agyDir string) []string {
 		"HOME=" + hostHome,
 		"TMPDIR=" + tmpDir,
 	}
+	hasUser := false
+	hasLogname := false
 	for _, k := range []string{"USER", "LOGNAME", "LANG", "LC_ALL"} {
 		if v := os.Getenv(k); v != "" {
+			if k == "USER" {
+				hasUser = true
+			}
+			if k == "LOGNAME" {
+				hasLogname = true
+			}
 			env = append(env, k+"="+v)
+		}
+	}
+	if !hasUser || !hasLogname {
+		if cur, err := user.Current(); err == nil && strings.TrimSpace(cur.Username) != "" {
+			if !hasUser {
+				env = append(env, "USER="+cur.Username)
+			}
+			if !hasLogname {
+				env = append(env, "LOGNAME="+cur.Username)
+			}
 		}
 	}
 	return env
@@ -276,17 +295,21 @@ func stageEphemeralAntigravityOAuthWithMode(
 		"TMPDIR=" + realHome,
 		"PATH=/usr/bin:/bin:/usr/sbin:/sbin",
 	}
-	batch := fmt.Sprintf(
-		"create-keychain -p %s %s\nadd-generic-password -U -s gemini -a antigravity -w %s %s\n",
-		quoteSecurityBatchArg("nerv-ephemeral"),
-		quoteSecurityBatchArg(kcPath),
+	var batch strings.Builder
+	if _, stErr := os.Stat(kcPath); os.IsNotExist(stErr) {
+		fmt.Fprintf(&batch, "create-keychain -p %s %s\n",
+			quoteSecurityBatchArg("nerv-ephemeral"),
+			quoteSecurityBatchArg(kcPath),
+		)
+	}
+	fmt.Fprintf(&batch, "add-generic-password -U -s gemini -a antigravity -w %s %s\n",
 		quoteSecurityBatchArg(sanitizedSecret),
 		quoteSecurityBatchArg(kcPath),
 	)
 	var stderr bytes.Buffer
 	secCmd := exec.CommandContext(ctx, secBin, "-i")
 	secCmd.Env = sbEnv
-	secCmd.Stdin = strings.NewReader(batch)
+	secCmd.Stdin = strings.NewReader(batch.String())
 	secCmd.Stderr = &stderr
 	if sErr := secCmd.Run(); sErr != nil {
 		redactedErr := zone.RedactSecrets(strings.TrimSpace(stderr.String()), sanitizedSecret, accessTok)

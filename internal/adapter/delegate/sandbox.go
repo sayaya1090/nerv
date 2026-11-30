@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -72,10 +73,12 @@ func BuildSanitizedEnv(
 	proxyToken string,
 	extraPassPrefixes []string,
 ) []string {
-	out := make([]string, 0, 20)
+	out := make([]string, 0, 22)
 	var explicitAuthKV string
+	hasUser := false
+	hasLogname := false
 	for _, kv := range parentEnv {
-		k, _, ok := strings.Cut(kv, "=")
+		k, v, ok := strings.Cut(kv, "=")
 		if !ok {
 			continue
 		}
@@ -87,7 +90,23 @@ func BuildSanitizedEnv(
 			continue
 		}
 		if baseSafeEnvKeys[k] || hasAnyPrefix(k, extraPassPrefixes) {
+			if k == "USER" && strings.TrimSpace(v) != "" {
+				hasUser = true
+			}
+			if k == "LOGNAME" && strings.TrimSpace(v) != "" {
+				hasLogname = true
+			}
 			out = append(out, kv)
+		}
+	}
+	if !hasUser || !hasLogname {
+		if cur, err := user.Current(); err == nil && strings.TrimSpace(cur.Username) != "" {
+			if !hasUser {
+				out = append(out, "USER="+cur.Username)
+			}
+			if !hasLogname {
+				out = append(out, "LOGNAME="+cur.Username)
+			}
 		}
 	}
 	if sandboxHome != "" {

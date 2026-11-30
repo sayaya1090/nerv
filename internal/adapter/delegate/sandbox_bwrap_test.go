@@ -3,7 +3,6 @@ package delegate
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -277,8 +276,15 @@ func TestMagiProviderSelectionAndSubCLICredentialStaging(t *testing.T) {
 
 	sandboxHome := t.TempDir()
 	allowKeychain := StageNativeHarnessCredentials("magi", sandboxHome)
-	if runtime.GOOS == "darwin" && !allowKeychain {
-		t.Fatalf("expected StageNativeHarnessCredentials(magi) to enable host Keychain read on darwin")
+	if allowKeychain {
+		t.Fatalf("expected StageNativeHarnessCredentials(magi) to keep host Keychain blocked (staging ephemeral sandbox keychain instead)")
+	}
+	// Verify BuildSanitizedEnv injects USER and LOGNAME even when launchd omits them from parentEnv!
+	launchdEnv := BuildSanitizedEnv([]string{"PATH=/usr/bin:/bin"}, sandboxHome, sandboxHome, zone.Secure, zone.EndpointProfile{}, "", "", nil)
+	hasUserEnv := slices.ContainsFunc(launchdEnv, func(kv string) bool { return strings.HasPrefix(kv, "USER=") && len(kv) > len("USER=") })
+	hasLognameEnv := slices.ContainsFunc(launchdEnv, func(kv string) bool { return strings.HasPrefix(kv, "LOGNAME=") && len(kv) > len("LOGNAME=") })
+	if !hasUserEnv || !hasLognameEnv {
+		t.Fatalf("expected USER and LOGNAME populated under launchd-like empty env, got %v", launchdEnv)
 	}
 	for _, rel := range []string{
 		".codex/config.toml",
