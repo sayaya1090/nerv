@@ -1233,6 +1233,30 @@
       doneNotice: res => t("shell.done.declass_requested", "반출 승인을 요청했습니다 ({id}).", {id: res?.decision_id || sourceUri})
     });
   }
+  async function proposeRelease(seat, repo, session, version, date, onDone) {
+    if (!manager || zone !== "secure") return;
+    const sentEpoch = epoch;
+    let draft;
+    try {
+      const language = document.documentElement.lang || "ko";
+      const question = `Propose a release plan for repository ${repo} in ${language}. Version: ${version || "undecided"}. Target date: ${date || "undecided"}.
+Use available project context. Return only JSON with title (string) and milestones (array of 2-8 short, concrete verification or rollout steps before deployment). Mark unknowns explicitly. Do not execute the plan.`;
+      const response = await request("/api/seats/" + encodeURIComponent(seat) + "/ask", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({session_id: session, question})
+      });
+      if (response.source !== "delegate_consult") throw Error(response.error || t("shell.release.unavailable", "에이전트 응답을 받지 못했습니다."));
+      const parsed = JSON.parse(String(response.answer || "").trim().replace(/^```(?:json)?\s*|\s*```$/gi, ""));
+      if (typeof parsed.title !== "string" || !parsed.title.trim() || !Array.isArray(parsed.milestones) ||
+          parsed.milestones.length < 2 || parsed.milestones.length > 8 ||
+          !parsed.milestones.every(step => typeof step === "string" && step.trim()))
+        throw Error(t("shell.release.invalid", "에이전트가 유효한 계획 초안을 반환하지 않았습니다."));
+      draft = {title: parsed.title.trim(), steps: parsed.milestones.map(step => step.trim().replace(/\s+/g, " ")).join("\n")};
+    } catch (err) {
+      draft = {error: String(err.message || err)};
+    }
+    if (sentEpoch === epoch) onDone(JSON.stringify(draft));
+  }
   function planRelease(releaseJson) {
     return postManagerAction("/api/releases", String(releaseJson || "{}"), {
       doneNotice: res => t("shell.done.release_planned", "새 릴리스 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
@@ -1721,7 +1745,7 @@
     exportRetro, publishCaseReport, publishReleaseDoc,
     createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
-    planRelease, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
+    proposeRelease, planRelease, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
     provisionSeat, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,

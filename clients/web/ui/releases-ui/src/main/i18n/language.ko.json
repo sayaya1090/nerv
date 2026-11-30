@@ -79,5 +79,12 @@
   "releases.s078": "배포 승인 요청",
   "releases.s079": "배포 승인 요청",
   "releases.s080": "연결 저장소 GitHub 워크플로 현황",
-  "releases.s081": "연결된 저장소의 최신 워크플로 상태를 불러오는 중…"
+  "releases.s081": "연결된 저장소의 최신 워크플로 상태를 불러오는 중…",
+  "releases.target": "대상 시스템",
+  "releases.steps": "릴리스 검증 단계 (한 줄에 하나)",
+  "releases.propose": "에이전트에게 계획 제안받기",
+  "releases.proposing": "담당 에이전트가 초안을 작성하고 있습니다.",
+  "releases.reviewDraft": "제안된 단계를 검토하고 수정한 뒤 릴리스 계획을 등록하세요.",
+  "releases.noTarget": "대상 미지정",
+  "releases.noPlanner": "계획을 제안받으려면 이 저장소에 내부 에이전트를 배정하세요."
 }

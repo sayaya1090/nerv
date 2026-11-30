@@ -1643,6 +1643,20 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	// Offer a deterministic, repository-bound internal agent for each release target.
+	planners := map[string]string{}
+	if z == zone.Secure {
+		for _, repo := range s.svc.ConfiguredRepoIDs(z) {
+			planners[repo] = ""
+		}
+		seats, _ := s.svc.ListSeats(r.Context(), z)
+		for id, seat := range seats {
+			current, configured := planners[seat.RepoID]
+			if configured && seat.Zone == zone.Secure && (current == "" || id < current) {
+				planners[seat.RepoID] = id
+			}
+		}
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":             z,
 		"releases":         out,
@@ -1650,6 +1664,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		"feedbacks":        fbViews,
 		"cases":            caseList,
 		"connectors":       zoneConns,
+		"release_planners": planners,
 		"has_connector_ci": s.svc.HasLatestWorkflowConnectors(z),
 	})
 }
@@ -2818,6 +2833,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		TargetRepoID      string                   `json:"target_repo_id,omitempty"`
 		ReleaseID         string                   `json:"release_id"`
 		Version           string                   `json:"version"`
 		Title             string                   `json:"title"`
@@ -2857,6 +2873,11 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	if relZone == "" {
 		relZone = zone.Secure
 	}
+	targetRepo := strings.TrimSpace(req.TargetRepoID)
+	if targetRepo != "" && !slices.Contains(s.svc.ConfiguredRepoIDs(relZone), targetRepo) {
+		writeJSONError(w, http.StatusBadRequest, "unknown release target repository")
+		return
+	}
 	relDate := strings.TrimSpace(req.ReleaseDate)
 	if relDate == "" {
 		relDate = time.Now().UTC().Add(48 * time.Hour).Format("2006-01-02")
@@ -2895,6 +2916,11 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		depDec = "dec_deploy_" + relID
 	}
 	schedule := req.TestSchedule
+	for i := range schedule {
+		if schedule[i].PlannedDate == "" {
+			schedule[i].PlannedDate = relDate
+		}
+	}
 	if len(schedule) == 0 {
 		schedule = []delivery.TestMilestone{
 			{MilestoneID: "unit_regression", Title: "단위 및 경합 회귀 테스트", OwnerSeat: "backend-dev", PlannedDate: freezeDate, Status: delivery.MilestonePending},
@@ -2904,6 +2930,7 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	rel := delivery.Release{
 		ReleaseID:     relID,
+		TargetRepoID:  targetRepo,
 		Version:       ver,
 		Title:         title,
 		Zone:          relZone,

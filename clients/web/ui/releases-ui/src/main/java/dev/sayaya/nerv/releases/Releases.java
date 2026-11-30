@@ -36,7 +36,7 @@ public class Releases implements EntryPoint {
         boolean hasConnectorCI = bool(payload, "has_connector_ci");
 
         if (Host.canManage()) {
-            panel("plan", () -> renderPlanReleasePanel(payload, cases, issues), cases, issues, payload.get("connectors"));
+            panel("plan", () -> renderPlanReleasePanel(payload, cases, issues), cases, issues, payload.get("connectors"), payload.get("release_planners"));
         }
 
         if (!connectorCI.isEmpty()) {
@@ -101,7 +101,6 @@ public class Releases implements EntryPoint {
         HTMLElement titleInput = relTextField(grid, "new-rel-title", Labels.t("releases.s060", "릴리즈 제목"), "정기 기능 출시 트레인", Icons.COMPASS_DRAFTING);
         titleInput.classList.add("form-span-full");
         HTMLElement dateInput = relTextField(grid, "new-rel-date", Labels.t("releases.s061", "출시 목표일 (YYYY-MM-DD)"), "2026-12-15", Icons.CLOCK);
-        setFieldValue(dateInput, "2026-12-15");
         HTMLElement shaInput = relTextField(grid, "new-rel-sha", Labels.t("releases.s062", "배포 후보 커밋 SHA"), "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", Icons.SHIELD_CHECK);
         HTMLElement ciInput = relTextField(grid, "new-rel-connector", Labels.t("releases.s063", "CI 커넥터 이름 (선택)"), defaultCI.isEmpty() ? "github" : defaultCI, Icons.EXTERNAL_LINK);
         if (!defaultCI.isEmpty()) setFieldValue(ciInput, defaultCI);
@@ -116,6 +115,7 @@ public class Releases implements EntryPoint {
         HTMLElement depCaseInput = relTextField(grid, "new-rel-deploy-case", Labels.t("releases.s069", "배포 주관 케이스 ID"), firstCaseId.isEmpty() ? "CASE-18" : firstCaseId, Icons.LOCK);
         if (!firstCaseId.isEmpty()) setFieldValue(depCaseInput, firstCaseId);
 
+        ReleaseProposal proposal = new ReleaseProposal(panel, obj(payload, "release_planners"), titleInput, verInput, dateInput);
         final String autoGitOps = defaultGitOps;
         final String autoCanary = defaultCanary;
         HTMLElement actions = add(panel, "div", "");
@@ -146,6 +146,7 @@ public class Releases implements EntryPoint {
             body.put("cases_csv", new JSONString(fieldValue(casesInput).trim()));
             body.put("issues_csv", new JSONString(fieldValue(issuesInput).trim()));
             body.put("deploy_case_id", new JSONString(fieldValue(depCaseInput).trim()));
+            proposal.addTo(body);
             planOpen = false;
             Host.planRelease(body.toString());
         }, true, Icons.PLUS, false).id = "submit-new-release";
@@ -494,6 +495,9 @@ public class Releases implements EntryPoint {
             String relLabel = relId + " (" + str(r, "version") + ")";
             HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
                     str(r, "title"), releaseStateLabel(state), tone);
+            if (!str(r, "target_repo_id").isEmpty()) {
+                field(c, Labels.t("releases.target", "대상 시스템"), str(r, "target_repo_id"));
+            }
             externalLinks(c, values(row, "external_links"));
             renderCIReport(c, obj(row, "ci_report"));
             renderGitOpsReport(c, obj(row, "gitops_report"));

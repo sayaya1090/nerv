@@ -1563,6 +1563,7 @@
     const newRow = {
       release: {
         release_id: rid, version: ver, title, zone: "secure", state: "planning", release_date: relDate,
+        target_repo_id: body.target_repo_id || "",
         included_cases: incCases, included_issues: incIssues,
         deployment: {
           environment: "production", strategy: "canary",
@@ -1575,7 +1576,7 @@
           deploy_case_id: depCase,
           deploy_decision_id: "dec_deploy_" + rid
         },
-        test_schedule: [
+        test_schedule: body.test_schedule?.length ? body.test_schedule : [
           {milestone_id: "unit_regression", title: "단위 및 경합 회귀 테스트", owner_seat: "orders-api", planned_date: relDate, status: "pending"},
           {milestone_id: "staging_e2e", title: "스테이징 통합 시나리오 검증", owner_seat: "release-coordinator", planned_date: relDate, status: "pending"},
           {milestone_id: "security_audit", title: "보안 및 반출 감사", owner_seat: "platform-architect", planned_date: relDate, status: "pending"}
@@ -1947,6 +1948,9 @@
       source: "delegate_consult",
       asked_at: new Date().toISOString()
     };
+    if (session.startsWith("release-")) {
+      inq.answer = JSON.stringify({title: seat.repo_id + " 릴리스", milestones: ["저장소 회귀 테스트 실행", "스테이징 배포 검증"]});
+    }
     list.push(inq);
     broadcast({type: "seat.inquired", zone: seat.zone, data: {seat_id: seatId, session_id: session}});
     return json(200, inq);
@@ -2573,7 +2577,13 @@
         }));
         const connectors = state.settings.integrations.filter(i => z === "secure" || i.zone === "open").map(i => ({name: i.name, provider: i.provider, zone: i.zone}));
         const has_connector_ci = connectors.some(c => c.provider === "github");
-        return json(200, {zone: z, releases: rels, issues: iss, feedbacks: fbs, cases: cList, connectors, has_connector_ci});
+        const release_planners = {};
+        if (z === "secure") {
+          for (const seat of state.seats.filter(s => s.zone === "secure" && s.repo_id).sort((a, b) => a.seat_id.localeCompare(b.seat_id))) {
+            release_planners[seat.repo_id] ??= seat.seat_id;
+          }
+        }
+        return json(200, {zone: z, releases: rels, issues: iss, feedbacks: fbs, cases: cList, connectors, has_connector_ci, release_planners});
       }
       case "/api/releases/ci": {
         const ghConns = state.settings.integrations.filter(i => i.provider === "github" && (z === "secure" || i.zone === "open"));
