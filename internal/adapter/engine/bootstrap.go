@@ -275,9 +275,8 @@ func attachAntigravityJudges(cfg *config.Config, conns map[string]port.ExternalC
 			RepoRoot:         opts.RepoRoot,
 			AgyBinOverride:   agyBin,
 		}
-		connector.AttachJudgeCompleter(conn, func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
-			return delegate.CompleteViaAntigravityOAuth(ctx, epVal, model, systemPrompt, userPrompt, policy)
-		})
+		runner := delegate.NewAntigravityJudgeRunner(epVal, model, policy)
+		connector.AttachJudgeCompleter(conn, runner.Complete)
 	}
 }
 

@@ -1,6 +1,7 @@
 package delegate
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -17,6 +18,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -76,31 +78,370 @@ func IsAntigravityOAuthEndpoint(ep zone.EndpointProfile) bool {
 	return isAntigravityOAuthEndpoint(ep)
 }
 
+// AntigravityJudgeUsage records token and KV cache usage from the latest judge turn.
+type AntigravityJudgeUsage struct {
+	ConversationID  string
+	InputTokens     int
+	OutputTokens    int
+	CacheReadTokens int
+	Turn            int
+}
+
+// AntigravityJudgeRunner keeps a resident sandboxed Antigravity (`agy --input-format stream-json`)
+// worker alive across judge turns so the in-memory conversation hits Gemini's prefix KV cache
+// (~70-90%+) and avoids ~5s process startup per turn. It rotates cleanly after maxTurns or OAuth TTL.
+type AntigravityJudgeRunner struct {
+	mu               sync.Mutex
+	ep               zone.EndpointProfile
+	model            string
+	policy           ProxySandboxPolicy
+	lastSystemPrompt string
+	turns            int
+	maxTurns         int
+	startedAt        time.Time
+	lastUsage        AntigravityJudgeUsage
+
+	// Resident worker state (protected by mu).
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	scanner     *bufio.Scanner
+	closeProxy  func()
+	cleanupDirs []string
+	redact      []string
+}
+
+// NewAntigravityJudgeRunner creates a resident Antigravity OAuth judge runner with KV cache reuse.
+func NewAntigravityJudgeRunner(ep zone.EndpointProfile, model string, policy ProxySandboxPolicy) *AntigravityJudgeRunner {
+	return &AntigravityJudgeRunner{
+		ep:       ep,
+		model:    model,
+		policy:   policy,
+		maxTurns: 24,
+	}
+}
+
+// LastUsage returns the token and KV cache read counts of the most recent Completed turn.
+func (r *AntigravityJudgeRunner) LastUsage() AntigravityJudgeUsage {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastUsage
+}
+
+// Close terminates any resident Antigravity judge worker and cleans up its temporary directories.
+func (r *AntigravityJudgeRunner) Close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stopLocked()
+}
+
+func (r *AntigravityJudgeRunner) stopLocked() {
+	if r.stdin != nil {
+		_ = r.stdin.Close()
+		r.stdin = nil
+	}
+	if r.cmd != nil && r.cmd.Process != nil {
+		_ = syscall.Kill(-r.cmd.Process.Pid, syscall.SIGTERM)
+		done := make(chan struct{})
+		go func(c *exec.Cmd) {
+			_ = c.Wait()
+			close(done)
+		}(r.cmd)
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			_ = syscall.Kill(-r.cmd.Process.Pid, syscall.SIGKILL)
+			<-done
+		}
+	}
+	r.cmd = nil
+	r.scanner = nil
+	if r.closeProxy != nil {
+		r.closeProxy()
+		r.closeProxy = nil
+	}
+	for _, d := range r.cleanupDirs {
+		_ = os.RemoveAll(d)
+	}
+	r.cleanupDirs = nil
+	r.redact = nil
+	r.lastSystemPrompt = ""
+	r.turns = 0
+	r.startedAt = time.Time{}
+}
+
+func (r *AntigravityJudgeRunner) startLocked(ctx context.Context, resolvedModel string) error {
+	agyBin, err := resolveHostAgyBinary(r.policy.AgyBinOverride)
+	if err != nil {
+		return err
+	}
+	rtRoot, err := NervRuntimeTempRoot()
+	if err != nil {
+		return err
+	}
+	modelHome, err := os.MkdirTemp(rtRoot, "agy-jhome-*")
+	if err != nil {
+		return err
+	}
+	modelTmp, err := os.MkdirTemp(rtRoot, "agy-jtmp-*")
+	if err != nil {
+		_ = os.RemoveAll(modelHome)
+		return err
+	}
+	modelWorkdir, err := os.MkdirTemp(rtRoot, "agy-jwork-*")
+	if err != nil {
+		_ = os.RemoveAll(modelHome)
+		_ = os.RemoveAll(modelTmp)
+		return err
+	}
+	cleanup := []string{modelHome, modelTmp, modelWorkdir}
+	cleanOnErr := func() {
+		for _, d := range cleanup {
+			_ = os.RemoveAll(d)
+		}
+	}
+
+	accessTok, settingsPath, err := StageEphemeralAntigravityOAuth(ctx, modelHome, r.ep, true, r.policy.OAuthFetcher)
+	if err != nil {
+		cleanOnErr()
+		return fmt.Errorf("stage ephemeral antigravity OAuth token: %w", err)
+	}
+	connectEP := r.ep
+	connectEP.AllowedDomains = antigravityImplicitConnectDomains(r.ep)
+	connectEP.AuthMode = zone.AuthModeNone
+	connectProxy, err := startEndpointEgressProxy(connectEP, nil, ProxySandboxPolicy{EnforceOSSandbox: false})
+	if err != nil {
+		cleanOnErr()
+		return fmt.Errorf("start model egress proxy: %w", err)
+	}
+
+	effectiveZone := r.policy.Zone
+	if effectiveZone == "" {
+		effectiveZone = zone.Secure
+	}
+	rawEnv := BuildSanitizedEnv(os.Environ(), modelHome, modelTmp, effectiveZone, connectEP, connectProxy.LocalTCPURL, connectProxy.ProxyToken, nil)
+	childEnv := stripAgyGatewayEnvVars(rawEnv)
+
+	args := []string{
+		"--disable-slash-commands",
+		"--model", resolvedModel,
+		"--input-format", "stream-json",
+		"--output-format", "stream-json",
+		"--print=",
+	}
+	if strings.TrimSpace(settingsPath) != "" {
+		args = append(args, "--settings", settingsPath)
+	}
+	if !r.policy.EnforceOSSandbox || runtime.GOOS != "darwin" {
+		args = append(args, "--sandbox")
+	}
+
+	denied := EffectiveDeniedReadPaths(
+		modelWorkdir,
+		effectiveZone,
+		r.policy.StateRoot,
+		r.policy.RepoRoot,
+		r.policy.ExtraRepoRoots,
+		r.policy.DeniedReadPaths,
+	)
+	if strings.TrimSpace(r.policy.RepoRoot) != "" {
+		denied = append(denied, r.policy.RepoRoot)
+	}
+	denied = append(denied, r.policy.ExtraRepoRoots...)
+
+	var allowedReadFiles []string
+	if strings.TrimSpace(r.policy.AgyBinOverride) != "" {
+		allowedReadFiles = append(allowedReadFiles, agyBin)
+	}
+	execBin := agyBin
+	execArgs := args
+	if r.policy.EnforceOSSandbox {
+		sbSpec := SandboxSpec{
+			Workdir:          modelWorkdir,
+			SandboxHome:      modelHome,
+			SandboxTmp:       modelTmp,
+			AllowedReadFiles: allowedReadFiles,
+			ReadOnlyWorkdir:  true,
+			Zone:             effectiveZone,
+			AllowedLocalURL:  connectProxy.LocalTCPURL,
+			ProxyUnixSocket:  connectProxy.UnixSocket,
+			DeniedReadPaths:  denied,
+		}
+		execBin, execArgs, err = WrapWithOSSandbox(agyBin, args, sbSpec)
+		if err != nil {
+			connectProxy.Close()
+			cleanOnErr()
+			return err
+		}
+	}
+
+	cmd := exec.Command(execBin, execArgs...)
+	cmd.Dir = modelWorkdir
+	cmd.Env = childEnv
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		connectProxy.Close()
+		cleanOnErr()
+		return err
+	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdinPipe.Close()
+		connectProxy.Close()
+		cleanOnErr()
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		_ = stdinPipe.Close()
+		connectProxy.Close()
+		cleanOnErr()
+		return fmt.Errorf("start resident agy judge process: %w", err)
+	}
+
+	sc := bufio.NewScanner(stdoutPipe)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	redact := []string{connectProxy.ProxyToken}
+	if strings.TrimSpace(accessTok) != "" {
+		redact = append(redact, accessTok)
+	}
+	r.cmd = cmd
+	r.stdin = stdinPipe
+	r.scanner = sc
+	r.closeProxy = connectProxy.Close
+	r.cleanupDirs = cleanup
+	r.redact = redact
+	r.startedAt = time.Now()
+	r.turns = 0
+	r.lastSystemPrompt = ""
+	return nil
+}
+
+func (r *AntigravityJudgeRunner) sendTurnLocked(ctx context.Context, prompt string) (string, AntigravityJudgeUsage, error) {
+	if err := json.NewEncoder(r.stdin).Encode(map[string]any{
+		"event":   "user",
+		"message": map[string]string{"role": "user", "content": prompt},
+	}); err != nil {
+		return "", AntigravityJudgeUsage{}, err
+	}
+
+	type scanResult struct {
+		raw string
+		err error
+	}
+	ch := make(chan scanResult, 1)
+	go func(sc *bufio.Scanner) {
+		for sc.Scan() {
+			var frame struct {
+				Event  string          `json:"event"`
+				Result json.RawMessage `json:"result"`
+			}
+			if json.Unmarshal(sc.Bytes(), &frame) == nil && frame.Event == "result" {
+				ch <- scanResult{raw: string(frame.Result)}
+				return
+			}
+		}
+		if err := sc.Err(); err != nil {
+			ch <- scanResult{err: err}
+			return
+		}
+		ch <- scanResult{err: io.ErrUnexpectedEOF}
+	}(r.scanner)
+
+	var res scanResult
+	select {
+	case res = <-ch:
+	case <-ctx.Done():
+		return "", AntigravityJudgeUsage{}, ctx.Err()
+	}
+	if res.err != nil {
+		return "", AntigravityJudgeUsage{}, res.err
+	}
+
+	raw := zone.RedactSecrets(strings.TrimSpace(res.raw), r.redact...)
+	var envDoc struct {
+		ConversationID string `json:"conversation_id"`
+		Status         string `json:"status"`
+		Response       string `json:"response"`
+		Error          string `json:"error"`
+		Usage          struct {
+			InputTokens     int `json:"input_tokens"`
+			OutputTokens    int `json:"output_tokens"`
+			CacheReadTokens int `json:"cache_read_tokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal([]byte(raw), &envDoc) != nil || (envDoc.Status == "" && envDoc.Response == "") {
+		return "", AntigravityJudgeUsage{}, errors.New("invalid resident agy judge response")
+	}
+	if envDoc.Status != "" && envDoc.Status != "SUCCESS" && strings.TrimSpace(envDoc.Response) == "" {
+		return "", AntigravityJudgeUsage{}, fmt.Errorf("agy status %s: %s", envDoc.Status, envDoc.Error)
+	}
+	usage := AntigravityJudgeUsage{
+		ConversationID:  strings.TrimSpace(envDoc.ConversationID),
+		InputTokens:     envDoc.Usage.InputTokens,
+		OutputTokens:    envDoc.Usage.OutputTokens,
+		CacheReadTokens: envDoc.Usage.CacheReadTokens,
+	}
+	return envDoc.Response, usage, nil
+}
+
+// Complete executes a single judgment turn on the resident Antigravity worker for high KV cache hits.
+func (r *AntigravityJudgeRunner) Complete(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
+	resolvedModel, err := resolveAntigravityShimModel(r.ep, r.model, "")
+	if err != nil {
+		return "", err
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Rotate before OAuth access token (~60m) expires or context exceeds maxTurns.
+	if r.cmd != nil && (r.turns >= r.maxTurns || time.Since(r.startedAt) > 30*time.Minute) {
+		r.stopLocked()
+	}
+
+	buildPrompt := func(reused bool) string {
+		if !reused {
+			return systemPrompt + "\n\n" + userPrompt
+		}
+		if systemPrompt == r.lastSystemPrompt {
+			return "[New independent judgment request — evaluate ONLY the JSON payload below with the same instructions and JSON schema.]\n\n" + userPrompt
+		}
+		return "[New independent judgment request — evaluate ONLY the payload below.]\n" + systemPrompt + "\n\n" + userPrompt
+	}
+
+	reused := r.cmd != nil
+	if !reused {
+		if err := r.startLocked(ctx, resolvedModel); err != nil {
+			return "", err
+		}
+	}
+
+	reply, usage, err := r.sendTurnLocked(ctx, buildPrompt(reused))
+	if err != nil && reused {
+		r.stopLocked()
+		if sErr := r.startLocked(ctx, resolvedModel); sErr != nil {
+			return "", sErr
+		}
+		reply, usage, err = r.sendTurnLocked(ctx, buildPrompt(false))
+	}
+	if err != nil {
+		r.stopLocked()
+		return "", err
+	}
+
+	r.lastSystemPrompt = systemPrompt
+	r.turns++
+	usage.Turn = r.turns
+	r.lastUsage = usage
+	return reply, nil
+}
+
 // CompleteViaAntigravityOAuth executes a single sandboxed chat completion against an Antigravity
 // gemini_oauth endpoint using the same ephemeral OAuth staging and CONNECT proxy as the OpenAI shim.
 func CompleteViaAntigravityOAuth(ctx context.Context, ep zone.EndpointProfile, model, systemPrompt, userPrompt string, policy ProxySandboxPolicy) (string, error) {
-	resolvedModel, err := resolveAntigravityShimModel(ep, model, "")
-	if err != nil {
-		return "", err
-	}
-	sysJSON, _ := json.Marshal(systemPrompt)
-	usrJSON, _ := json.Marshal(userPrompt)
-	prompt, _, _, _, _, err := renderAntigravityShimPrompt(openAIChatRequest{
-		Model: resolvedModel,
-		Messages: []openAIChatMessage{
-			{Role: "system", Content: sysJSON},
-			{Role: "user", Content: usrJSON},
-		},
-	})
-	if err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ep.BaseURL, nil)
-	if err != nil {
-		return "", err
-	}
-	replyText, _, _, err := runSandboxedAgyModelCompletion(req, ep, resolvedModel, prompt, policy)
-	return replyText, err
+	runner := NewAntigravityJudgeRunner(ep, model, policy)
+	defer runner.Close()
+	return runner.Complete(ctx, systemPrompt, userPrompt)
 }
 
 func antigravityImplicitConnectDomains(ep zone.EndpointProfile) []string {
@@ -587,37 +928,54 @@ func runSandboxedAgyModelCompletion(
 	model, prompt string,
 	policy ProxySandboxPolicy,
 ) (string, int, int, error) {
+	reply, _, inTok, outTok, _, err := runSandboxedAgyModelCompletionWithSession(r.Context(), ep, model, prompt, policy, "", "", "")
+	return reply, inTok, outTok, err
+}
+
+func runSandboxedAgyModelCompletionWithSession(
+	ctx context.Context,
+	ep zone.EndpointProfile,
+	model, prompt string,
+	policy ProxySandboxPolicy,
+	fixedHome, fixedWorkdir, resumeConvID string,
+) (string, string, int, int, int, error) {
 	agyBin, err := resolveHostAgyBinary(policy.AgyBinOverride)
 	if err != nil {
-		return "", 0, 0, err
+		return "", "", 0, 0, 0, err
 	}
 	rtRoot, err := NervRuntimeTempRoot()
 	if err != nil {
-		return "", 0, 0, err
+		return "", "", 0, 0, 0, err
 	}
-	modelHome, err := os.MkdirTemp(rtRoot, "agy-mhome-*")
-	if err != nil {
-		return "", 0, 0, err
+	modelHome := fixedHome
+	if modelHome == "" {
+		modelHome, err = os.MkdirTemp(rtRoot, "agy-mhome-*")
+		if err != nil {
+			return "", "", 0, 0, 0, err
+		}
+		defer os.RemoveAll(modelHome)
 	}
-	defer os.RemoveAll(modelHome)
 
 	modelTmp, err := os.MkdirTemp(rtRoot, "agy-mtmp-*")
 	if err != nil {
-		return "", 0, 0, err
+		return "", "", 0, 0, 0, err
 	}
 	defer os.RemoveAll(modelTmp)
 
-	modelWorkdir, err := os.MkdirTemp(rtRoot, "agy-mwork-*")
-	if err != nil {
-		return "", 0, 0, err
+	modelWorkdir := fixedWorkdir
+	if modelWorkdir == "" {
+		modelWorkdir, err = os.MkdirTemp(rtRoot, "agy-mwork-*")
+		if err != nil {
+			return "", "", 0, 0, 0, err
+		}
+		defer os.RemoveAll(modelWorkdir)
 	}
-	defer os.RemoveAll(modelWorkdir)
 
 	// Step 1 (Host OAuth separation): Coordinator extracts short-lived access_token and strips refresh_token
 	// before staging into `modelHome` — the model process NEVER receives host `HOME` or `refresh_token`.
-	accessTok, settingsPath, err := StageEphemeralAntigravityOAuth(r.Context(), modelHome, ep, true, policy.OAuthFetcher)
+	accessTok, settingsPath, err := StageEphemeralAntigravityOAuth(ctx, modelHome, ep, true, policy.OAuthFetcher)
 	if err != nil {
-		return "", 0, 0, fmt.Errorf("stage ephemeral antigravity OAuth token: %w", err)
+		return "", "", 0, 0, 0, fmt.Errorf("stage ephemeral antigravity OAuth token: %w", err)
 	}
 
 	// Step 2 (Network confinement): dedicated CONNECT-only egress proxy restricted to `daily-cloudcode-pa.googleapis.com:443`
@@ -627,7 +985,7 @@ func runSandboxedAgyModelCompletion(
 	connectEP.AuthMode = zone.AuthModeNone
 	connectProxy, err := startEndpointEgressProxy(connectEP, nil, ProxySandboxPolicy{EnforceOSSandbox: false})
 	if err != nil {
-		return "", 0, 0, fmt.Errorf("start model egress proxy: %w", err)
+		return "", "", 0, 0, 0, fmt.Errorf("start model egress proxy: %w", err)
 	}
 	defer connectProxy.Close()
 
@@ -642,6 +1000,9 @@ func runSandboxedAgyModelCompletion(
 		"--disable-slash-commands",
 		"--output-format", "json",
 		"--model", model,
+	}
+	if strings.TrimSpace(resumeConvID) != "" {
+		args = append(args, "--resume", strings.TrimSpace(resumeConvID))
 	}
 	if strings.TrimSpace(settingsPath) != "" {
 		args = append(args, "--settings", settingsPath)
@@ -685,7 +1046,7 @@ func runSandboxedAgyModelCompletion(
 		}
 		execBin, execArgs, err = WrapWithOSSandbox(agyBin, args, sbSpec)
 		if err != nil {
-			return "", 0, 0, err
+			return "", "", 0, 0, 0, err
 		}
 	}
 
@@ -698,12 +1059,12 @@ func runSandboxedAgyModelCompletion(
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return "", 0, 0, fmt.Errorf("start sandboxed agy model process: %w", err)
+		return "", "", 0, 0, 0, fmt.Errorf("start sandboxed agy model process: %w", err)
 	}
 	done := make(chan struct{})
 	go func() {
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 			select {
 			case <-done:
@@ -723,29 +1084,31 @@ func runSandboxedAgyModelCompletion(
 	if waitErr != nil {
 		errMsg := zone.RedactSecrets(strings.TrimSpace(stderr.String()), redact...)
 		if errMsg != "" {
-			return "", 0, 0, fmt.Errorf("sandboxed agy model process failed: %w (%s)", waitErr, errMsg)
+			return "", "", 0, 0, 0, fmt.Errorf("sandboxed agy model process failed: %w (%s)", waitErr, errMsg)
 		}
-		return "", 0, 0, fmt.Errorf("sandboxed agy model process failed: %w", waitErr)
+		return "", "", 0, 0, 0, fmt.Errorf("sandboxed agy model process failed: %w", waitErr)
 	}
 
 	raw := zone.RedactSecrets(strings.TrimSpace(stdout.String()), redact...)
 	var envDoc struct {
-		Status   string `json:"status"`
-		Response string `json:"response"`
-		Error    string `json:"error"`
-		Usage    struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
+		ConversationID string `json:"conversation_id"`
+		Status         string `json:"status"`
+		Response       string `json:"response"`
+		Error          string `json:"error"`
+		Usage          struct {
+			InputTokens     int `json:"input_tokens"`
+			OutputTokens    int `json:"output_tokens"`
+			CacheReadTokens int `json:"cache_read_tokens"`
 		} `json:"usage"`
 	}
 	if json.Unmarshal([]byte(raw), &envDoc) == nil && (envDoc.Status != "" || envDoc.Response != "") {
 		if envDoc.Status != "" && envDoc.Status != "SUCCESS" && strings.TrimSpace(envDoc.Response) == "" {
-			return "", 0, 0, fmt.Errorf("agy status %s: %s", envDoc.Status, envDoc.Error)
+			return "", "", 0, 0, 0, fmt.Errorf("agy status %s: %s", envDoc.Status, envDoc.Error)
 		}
-		return envDoc.Response, envDoc.Usage.InputTokens, envDoc.Usage.OutputTokens, nil
+		return envDoc.Response, strings.TrimSpace(envDoc.ConversationID), envDoc.Usage.InputTokens, envDoc.Usage.OutputTokens, envDoc.Usage.CacheReadTokens, nil
 	}
 	text, total := NormalizeAgyOutput(raw, false)
-	return text, total, 0, nil
+	return text, "", total, 0, 0, nil
 }
 
 func stripAgyGatewayEnvVars(env []string) []string {
