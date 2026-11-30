@@ -12,6 +12,8 @@ public final class Host {
     @JsFunction public interface InvalidationCallback { void onInvalidated(String cardKey); }
     @JsFunction public interface CleanupCallback { void run(); }
     public static native void register(String screen, Renderer renderer);
+    @JsFunction public interface PanelMount { void mount(elemental2.dom.HTMLElement parent); }
+    public static native elemental2.dom.HTMLElement renderPanel(elemental2.dom.HTMLElement parent, String key, String inputs, PanelMount mount);
     public static native void onPageCleanup(CleanupCallback fn);
     public static native void start();
     public static native void go(String path);

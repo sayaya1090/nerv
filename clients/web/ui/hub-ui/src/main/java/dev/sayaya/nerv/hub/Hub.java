@@ -35,12 +35,12 @@ public class Hub implements EntryPoint {
             if (row != null) rows.add(row);
         }
         if (rows.isEmpty()) {
-            empty(detail.isEmpty() ? Labels.t("hub.s001", "게시된 산출물이 없습니다.") : Labels.t("hub.s002", "이 구역에서 해당 항목을 찾을 수 없습니다."));
+            panel("empty", () -> empty(detail.isEmpty() ? Labels.t("hub.s001", "게시된 산출물이 없습니다.") : Labels.t("hub.s002", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
             return;
         }
 
-        renderLineageGraph(rows);
-        renderHubKanban(rows, payload);
+        panel("lineage", () -> renderLineageGraph(rows), payload.get("artifacts"));
+        panel("board", () -> renderHubKanban(rows, payload), fields(payload, "artifacts", "cases", "deployment_tier"));
     }
 
     private void renderLineageGraph(List<JSONObject> rows) {

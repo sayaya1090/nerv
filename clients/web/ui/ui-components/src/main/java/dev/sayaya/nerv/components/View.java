@@ -68,7 +68,32 @@ public class View {
         }
     }
 
-    public static HTMLElement root() { return (HTMLElement) DomGlobal.document.getElementById("nerv-view"); }
+    private static HTMLElement panelRoot;
+
+    public static HTMLElement root() {
+        return panelRoot == null ? (HTMLElement) DomGlobal.document.getElementById("nerv-view") : panelRoot;
+    }
+
+    public static HTMLElement panel(String key, Runnable draw, Object... inputs) {
+        return panelAt(root(), key, draw, inputs);
+    }
+
+    public static HTMLElement panelAt(HTMLElement parent, String key, Runnable draw, Object... inputs) {
+        JSONArray signature = new JSONArray();
+        for (int i = 0; i < inputs.length; i++) {
+            signature.set(i, inputs[i] == null ? JSONNull.getInstance() : new JSONString(inputs[i].toString()));
+        }
+        return dev.sayaya.nerv.bridge.Host.renderPanel(parent, key, signature.toString(), staging -> {
+            panelRoot = staging;
+            try { draw.run(); } finally { panelRoot = null; }
+        });
+    }
+
+    public static JSONObject fields(JSONObject source, String... keys) {
+        JSONObject result = new JSONObject();
+        for (String key : keys) if (source.get(key) != null) result.put(key, source.get(key));
+        return result;
+    }
 
     public static HTMLElement add(Element parent, String tag, String text) {
         HTMLElement e = (HTMLElement) DomGlobal.document.createElement(tag);
@@ -194,6 +219,10 @@ public class View {
     }
 
     public static void finishKanban(HTMLElement lanesContainer) {
+        finishKanban(lanesContainer, null);
+    }
+
+    public static void finishKanban(HTMLElement lanesContainer, int[] counts) {
         NodeList<Element> laneEls = lanesContainer.querySelectorAll(".lane");
         List<Carousel.SlideSpec> specs = new ArrayList<>();
         for (int i = 0; i < laneEls.getLength(); i++) {
@@ -202,7 +231,7 @@ public class View {
             Element count = lane.querySelector(".lane-count");
             Element titleEl = lane.querySelector(".lane-title span:last-child");
             if (body == null) continue;
-            int n = body.childElementCount;
+            int n = counts == null ? body.childElementCount : counts[i];
             if (count != null) count.textContent = String.valueOf(n);
             if (n == 0) {
                 HTMLElement empty = add(body, "p", Labels.t("view.s001", "해당 단계 항목 없음"));
@@ -215,6 +244,23 @@ public class View {
         if (lanesContainer.parentElement instanceof HTMLElement) {
             Carousel.enhance((HTMLElement) lanesContainer.parentElement, lanesContainer, ".lane", specs);
         }
+    }
+
+    public static void updateBoardCounts(HTMLElement board, HTMLElement[] lanes, int[] counts, String subtitle) {
+        setTextIfChanged(board.querySelector(".panel-sub"), subtitle);
+        NodeList<Element> badges = board.querySelectorAll(".carousel-pill-count");
+        for (int i = 0; i < counts.length; i++) {
+            String count = String.valueOf(counts[i]);
+            setTextIfChanged(lanes[i].parentElement.querySelector(".lane-count"), count);
+            if (i < badges.getLength()) setTextIfChanged(badges.getAt(i), count);
+            Element empty = lanes[i].querySelector(".lane-empty");
+            if (counts[i] == 0 && empty == null) add(lanes[i], "p", Labels.t("view.s001", "해당 단계 항목 없음")).className = "lane-empty";
+            if (counts[i] > 0 && empty != null) lanes[i].removeChild(empty);
+        }
+    }
+
+    public static void setTextIfChanged(Element element, String text) {
+        if (element != null && !text.equals(element.textContent)) element.textContent = text;
     }
 
     public static void syncKanbanCarousel(HTMLElement lanesContainer) {

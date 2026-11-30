@@ -32,14 +32,14 @@ public class Cost implements EntryPoint {
         List<JSONValue> byDelegate = values(payload, "by_delegate");
         List<JSONValue> byCase = values(payload, "by_case");
 
-        renderSummaryPanel(totalTokens, retryWaste, totalCost, firstPassRate, aq);
+        panel("summary", () -> renderSummaryPanel(totalTokens, retryWaste, totalCost, firstPassRate, aq), totalTokens, retryWaste, totalCost, firstPassRate, aq);
 
         if (bySeat.isEmpty() && byDelegate.isEmpty() && byCase.isEmpty()) {
-            empty(Labels.t("cost.s001", "집계된 실행 비용 및 토큰 기록이 없습니다."));
+            panel("empty", () -> empty(Labels.t("cost.s001", "집계된 실행 비용 및 토큰 기록이 없습니다.")));
             return;
         }
 
-        if (!bySeat.isEmpty()) {
+        if (!bySeat.isEmpty()) panel("bySeat", () -> {
             HTMLElement panel = add(root(), "section", "");
             panel.className = "flow-panel cost-section";
             HTMLElement head = add(panel, "header", "");
@@ -65,9 +65,9 @@ public class Cost implements EntryPoint {
                 field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(s, "first_pass_gates")) + " / " + Math.round(num(s, "gates_total")));
                 progress(c, rate, 1.0);
             }
-        }
+        }, bySeat);
 
-        if (!byDelegate.isEmpty()) {
+        if (!byDelegate.isEmpty()) panel("byDelegate", () -> {
             HTMLElement panel = add(root(), "section", "");
             panel.className = "flow-panel cost-section";
             HTMLElement head = add(panel, "header", "");
@@ -89,9 +89,9 @@ public class Cost implements EntryPoint {
                 field(c, Labels.t("cost.s019", "재시도 낭비 토큰"), fmtInt(num(d, "retry_waste_tokens")));
                 field(c, Labels.t("cost.s020", "1차 관문 통과"), Math.round(num(d, "first_pass_gates")) + " / " + Math.round(num(d, "gates_total")));
             }
-        }
+        }, byDelegate);
 
-        if (!byCase.isEmpty()) {
+        if (!byCase.isEmpty()) panel("byCase", () -> {
             HTMLElement panel = add(root(), "section", "");
             panel.className = "flow-panel cost-section";
             HTMLElement head = add(panel, "header", "");
@@ -122,7 +122,7 @@ public class Cost implements EntryPoint {
                 field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(cr, "gates_passed")) + " / " + Math.round(num(cr, "gates_total"))
                         + " (" + pct(num(cr, "first_pass_gate_rate")) + ")");
             }
-        }
+        }, byCase);
     }
 
     private void renderSummaryPanel(double totalTokens, double retryWaste, double totalCost, double firstPassRate, JSONObject aq) {

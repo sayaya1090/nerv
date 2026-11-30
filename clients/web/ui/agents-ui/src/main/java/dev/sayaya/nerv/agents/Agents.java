@@ -26,24 +26,38 @@ public class Agents implements EntryPoint {
     private void render(String source, String detail) {
         JSONObject payload = parse(source);
         JSONObject matrix = obj(payload, "squad_matrix");
-        SquadMatrix.render(root(), matrix);
+        HTMLElement squads = panel("squads", () -> SquadMatrix.render(root(), matrix), matrix);
 
-        renderSchedulerPanel(obj(payload, "scheduler"));
+        HTMLElement scheduler = panel("scheduler", () -> renderSchedulerPanel(obj(payload, "scheduler")), payload.get("scheduler"));
 
         List<JSONValue> agents = values(payload, "agents");
         if (!agents.isEmpty()) {
-            HTMLElement lanes = kanbanBoard(
-                    root(),
-                    "RUNTIME FLEET BOARD",
-                    Labels.t("agents.s001", "런타임 상태별 가동 보드"),
-                    Labels.t("agents.s002", "총 ") + agents.size() + Labels.t("agents.s003", "개 런타임"),
-                    "agent-board"
-            );
-            HTMLElement laneHealthy = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s004", "● 정상 가동")), "active", Icons.CIRCLE_CHECK_SOLID);
-            HTMLElement laneIdle = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s005", "- 유휴 대기")), "neutral", Icons.CLOCK);
-            HTMLElement laneWarn = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s006", "⚠ 속도 제한 및 지연")), "warn", Icons.TRIANGLE_EXCLAMATION_SOLID);
-            HTMLElement laneDown = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s007", "✕ 쿼터 소진 및 장애")), "error", Icons.BAN);
+            List<JSONValue> activeRuns = values(payload, "active_runs");
+            int[] counts = new int[4];
+            for (JSONValue value : agents) {
+                if (value.isObject() != null) counts[laneIndex(str(value.isObject(), "state"))]++;
+            }
+            String subtitle = Labels.t("agents.s002", "총 ") + agents.size() + Labels.t("agents.s003", "개 런타임");
+            HTMLElement board = panel("board", () -> {
+                HTMLElement lanes = kanbanBoard(
+                        root(),
+                        "RUNTIME FLEET BOARD",
+                        Labels.t("agents.s001", "런타임 상태별 가동 보드"),
+                        subtitle,
+                        "agent-board"
+                );
+                HTMLElement laneHealthy = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s004", "● 정상 가동")), "active", Icons.CIRCLE_CHECK_SOLID);
+                HTMLElement laneIdle = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s005", "- 유휴 대기")), "neutral", Icons.CLOCK);
+                HTMLElement laneWarn = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s006", "⚠ 속도 제한 및 지연")), "warn", Icons.TRIANGLE_EXCLAMATION_SOLID);
+                HTMLElement laneDown = kanbanLaneWithIcon(lanes, stripLeadGlyph(Labels.t("agents.s007", "✕ 쿼터 소진 및 장애")), "error", Icons.BAN);
 
+                lanesByState[0] = laneHealthy;
+                lanesByState[1] = laneIdle;
+                lanesByState[2] = laneWarn;
+                lanesByState[3] = laneDown;
+                finishKanban(lanes, counts);
+            });
+            updateBoardCounts(board, lanesByState, counts, subtitle);
             Set<String> delegateZonePairs = new HashSet<>();
             for (JSONValue value : agents) {
                 JSONObject row = value.isObject();
@@ -51,31 +65,11 @@ public class Agents implements EntryPoint {
                 delegateZonePairs.add(str(row, "zone") + ":" + str(row, "delegate"));
             }
 
-            List<JSONValue> activeRuns = values(payload, "active_runs");
             for (JSONValue value : agents) {
                 JSONObject row = value.isObject();
                 if (row == null) continue;
-                String st = str(row, "state");
-                HTMLElement target;
-                String tone;
-                switch (st) {
-                    case "healthy":
-                        target = laneHealthy; tone = "active"; break;
-                    case "rate_limited":
-                    case "degraded":
-                        target = laneWarn; tone = "warn"; break;
-                    case "quota_exhausted":
-                    case "auth_expired":
-                    case "unreachable":
-                        target = laneDown; tone = "error"; break;
-                    default:
-                        target = laneIdle; tone = "neutral"; break;
-                }
-                HTMLElement c = cardIn(target, str(row, "model_family"), str(row, "delegate"), st, tone);
                 String delegateName = str(row, "delegate");
                 String agentZone = str(row, "zone");
-                c.setAttribute("data-agent-delegate", delegateName);
-
                 List<JSONObject> matchedRuns = new ArrayList<>();
                 Set<String> liveCaseIds = new LinkedHashSet<>();
                 for (JSONValue arv : activeRuns) {
@@ -90,39 +84,63 @@ public class Agents implements EntryPoint {
                     if (!cid.isEmpty()) liveCaseIds.add(cid);
                 }
 
-                String activeCaseDisplay = liveCaseIds.isEmpty()
-                        ? str(row, "active_case_id")
-                        : String.join(", ", liveCaseIds);
-                field(c, Labels.t("agents.s008", "모델"), str(row, "model"));
-                field(c, Labels.t("agents.s009", "엔드포인트"), str(row, "endpoint"));
-                field(c, Labels.t("agents.s010", "작업 중인 케이스"), activeCaseDisplay);
-                field(c, Labels.t("agents.s011", "최근 오류"), str(row, "last_error"));
-                field(c, Labels.t("agents.s012", "복구 안내"), str(row, "recovery_hint"));
-
-                boolean canManage = Host.canManage();
-                if (matchedRuns.isEmpty()) {
-                    renderAgentRecentOutput(c, delegateName, agentZone, null, obj(payload, "recent_outputs"), false);
-                    String fallbackCase = str(row, "active_case_id");
-                    if (canManage && !fallbackCase.isEmpty()) {
-                        appendCaseActionFooter(c, fallbackCase, false);
-                    }
-                } else if (matchedRuns.size() == 1) {
-                    JSONObject singleRun = matchedRuns.get(0);
-                    renderAgentRecentOutput(c, delegateName, agentZone, singleRun, obj(payload, "recent_outputs"), false);
-                    String singleCase = str(singleRun, "case_id");
-                    if (singleCase.isEmpty()) singleCase = str(row, "active_case_id");
-                    if (canManage && !singleCase.isEmpty()) {
-                        appendCaseActionFooter(c, singleCase, false);
-                    }
-                } else {
-                    for (JSONObject liveRun : matchedRuns) {
-                        renderAgentRecentOutput(c, delegateName, agentZone, liveRun, null, canManage);
-                    }
-                }
+                String key = "agent/" + agentZone + "/" + delegateName;
+                HTMLElement card = panelAt(lanesByState[laneIndex(str(row, "state"))], key,
+                        () -> renderAgent(row, delegateName, liveCaseIds), row, liveCaseIds);
+                HTMLElement outputs = (HTMLElement) card.querySelector(".runtime-outputs");
+                renderRunPanels(outputs, key, payload, row, delegateName, agentZone, matchedRuns);
             }
-            finishKanban(lanes);
-        } else if (root().childElementCount == 0) {
-            empty(detail.isEmpty() ? Labels.t("agents.s013", "보고된 런타임 상태가 없습니다.") : Labels.t("agents.s014", "이 구역에서 해당 항목을 찾을 수 없습니다."));
+        } else if (squads == null && scheduler == null) {
+            panel("empty", () -> empty(detail.isEmpty() ? Labels.t("agents.s013", "보고된 런타임 상태가 없습니다.") : Labels.t("agents.s014", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
+        }
+    }
+
+    private final HTMLElement[] lanesByState = new HTMLElement[4];
+    private int laneIndex(String state) {
+        switch (state) {
+            case "healthy": return 0;
+            case "rate_limited": case "degraded": return 2;
+            case "quota_exhausted": case "auth_expired": case "unreachable": return 3;
+            default: return 1;
+        }
+    }
+
+    private void renderAgent(JSONObject row, String delegateName, Set<String> liveCaseIds) {
+        String st = str(row, "state");
+        String tone = new String[]{"active", "neutral", "warn", "error"}[laneIndex(st)];
+        HTMLElement c = cardIn(root(), str(row, "model_family"), delegateName, st, tone);
+        c.classList.add("kcard");
+        c.setAttribute("data-agent-delegate", delegateName);
+        String activeCaseDisplay = liveCaseIds.isEmpty()
+                ? str(row, "active_case_id")
+                : String.join(", ", liveCaseIds);
+        field(c, Labels.t("agents.s008", "모델"), str(row, "model"));
+        field(c, Labels.t("agents.s009", "엔드포인트"), str(row, "endpoint"));
+        field(c, Labels.t("agents.s010", "작업 중인 케이스"), activeCaseDisplay);
+        field(c, Labels.t("agents.s011", "최근 오류"), str(row, "last_error"));
+        field(c, Labels.t("agents.s012", "복구 안내"), str(row, "recovery_hint"));
+
+        add(c, "div", "").className = "runtime-outputs";
+    }
+
+    private void renderRunPanels(HTMLElement parent, String key, JSONObject payload, JSONObject row,
+                                 String delegate, String zone, List<JSONObject> runs) {
+        JSONObject recent = obj(payload, "recent_outputs");
+        if (runs.size() <= 1) {
+            JSONObject run = runs.isEmpty() ? null : runs.get(0);
+            panelAt(parent, key + "/output", () -> renderAgentRecentOutput(root(), delegate, zone, run, recent, false),
+                    run, obj(recent, zone + ":" + delegate), obj(recent, delegate));
+            String runCase = str(run, "case_id");
+            String caseId = runCase.isEmpty() ? str(row, "active_case_id") : runCase;
+            if (Host.canManage() && !caseId.isEmpty()) panelAt(parent, key + "/actions",
+                    () -> appendCaseActionFooter(root(), caseId, false), caseId);
+        } else {
+            for (int i = 0; i < runs.size(); i++) {
+                JSONObject run = runs.get(i);
+                String runId = str(run, "run_id");
+                panelAt(parent, key + "/run/" + (runId.isEmpty() ? i : runId),
+                        () -> renderAgentRecentOutput(root(), delegate, zone, run, null, Host.canManage()), run);
+            }
         }
     }
 

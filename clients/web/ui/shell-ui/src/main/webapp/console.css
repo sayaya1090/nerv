@@ -3727,6 +3727,9 @@ details > summary {
     top: 16px;
     padding: 16px 18px;
   }
+  #nerv-view:has([data-case-detail]) > .case-stage-panel[data-has-dag="true"] {
+    position: static;
+  }
   #nerv-view:has([data-case-detail]) > .case-stage-panel .panel-head {
     margin-bottom: 12px;
   }
@@ -3942,3 +3945,5 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
     transition: none !important;
   }
 }
+
+.runtime-outputs, .case-detail-actions, .case-stage-summary, .case-output-slot { display: contents; }

@@ -83,16 +83,11 @@ public class Inbox implements EntryPoint {
     }
 
     private void render(String source, String detail) {
-        Live.stop(live);
-        live = Live.on(this::onResolved, "decision.resolved");
+        if (live == null) {
+            live = Live.on(this::onResolved, "decision.resolved");
+            Host.onPageCleanup(() -> { Live.stop(live); live = null; });
+        }
         JSONObject payload = parse(source);
-        JSONObject inquiriesMap = obj(payload, "inquiries");
-        JSONObject assigneesMap = obj(payload, "assignees");
-        JSONObject caseLinksMap = obj(payload, "case_links");
-        JSONObject ciReportsMap = obj(payload, "ci_reports");
-        JSONObject gitopsReportsMap = obj(payload, "gitops_reports");
-        JSONObject canaryReportsMap = obj(payload, "canary_reports");
-        JSONObject docRefsMap = obj(payload, "doc_refs");
         Set<String> activeKeys = new HashSet<>();
 
         for (JSONValue value : values(payload, "items")) {
@@ -100,234 +95,13 @@ public class Inbox implements EntryPoint {
             String id = str(row, "decision_id"), caseId = str(row, "case_id");
             String cardKey = caseId + "/" + id;
             activeKeys.add(cardKey);
-            String riskTier = str(row, "risk_tier");
-            boolean highRisk = "high".equals(riskTier);
-            boolean alreadyResolved = row != null && row.get("resolved") != null
-                    && row.get("resolved").isBoolean() != null && row.get("resolved").isBoolean().booleanValue();
-
-            String kind = str(row, "kind");
-            HTMLElement c = card(caseId + " / " + id, str(row, "headline"), decisionKindLabel(kind));
-            c.setAttribute("data-decision-id", id);
-            c.className = "inbox-card";
-            decorateCardBadge(c, decisionKindIcon(kind));
-            if (!caseId.isEmpty()) {
-                Element hdrCode = c.querySelector("header > code");
-                if (hdrCode != null) {
-                    String origCode = hdrCode.textContent;
-                    hdrCode.textContent = "";
-                    hdrCode.className = "card-link-code";
-                    hdrCode.setAttribute("role", "link");
-                    hdrCode.setAttribute("tabindex", "0");
-                    Icons.inline(hdrCode, Icons.FOLDER_OPEN);
-                    hdrCode.appendChild(DomGlobal.document.createTextNode(origCode));
-                    hdrCode.addEventListener("click", evt -> Host.go("/cases/" + URL.encodePathSegment(caseId)));
-                }
+            JSONObject inputs = fields(payload, "seat_sessions", "seat_session_meta", "preferred_sessions", "snapshot_token");
+            for (String name : new String[]{"inquiries", "assignees", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "case_links", "case_sessions"}) {
+                JSONObject map = obj(payload, name);
+                String key = name.equals("case_links") || name.equals("case_sessions") ? caseId : id;
+                if (map != null && map.get(key) != null) inputs.put(name, map.get(key));
             }
-            if (caseLinksMap != null) {
-                externalLinks(c, values(caseLinksMap, caseId));
-            }
-
-            HTMLElement summaryStrip = add(c, "div", "");
-            summaryStrip.className = "inbox-summary-grid";
-            summaryCell(summaryStrip, Labels.t("inbox.s001", "결정 유형"), decisionKindLabel(kind), Icons.COMPASS_DRAFTING);
-            summaryCell(summaryStrip, Labels.t("inbox.s002", "위험 등급"), riskTierLabel(riskTier), highRisk ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.SHIELD_CHECK);
-            summaryCell(summaryStrip, Labels.t("inbox.s003", "보류 시 영향"), str(row, "blocking_impact"), Icons.CLOCK);
-            if (!str(row, "ref_id").isEmpty()) {
-                summaryCell(summaryStrip, Labels.t("inbox.s004", "검토 대상"), str(row, "ref_id"), Icons.CODE_BRANCH);
-            }
-
-            JSONObject review = obj(row, "declassify");
-            boolean declass = "declassify".equals(kind);
-            boolean reviewable = review != null && !str(review, "source_sha256").isEmpty() && !str(review, "public_payload_sha256").isEmpty();
-            if (reviewable) {
-                HTMLElement declassMeta = add(c, "div", "");
-                declassMeta.className = "inbox-summary-grid";
-                summaryCell(declassMeta, Labels.t("inbox.s005", "사내 원본"), str(review, "source_uri"), Icons.LOCK);
-                summaryCell(declassMeta, Labels.t("inbox.s006", "외부 게시 경로"), str(review, "target_public_uri"), Icons.GLOBE);
-                summaryCell(declassMeta, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s008", "원본 및 공개본 위변조 방지 고정됨"), Icons.SHIELD_CHECK_SOLID);
-                add(c, "pre", str(review, "public_payload"));
-            } else if (declass) {
-                add(c, "p", Labels.t("inbox.s009", "검토할 공개본이 없습니다. 원본을 확인하고 반출을 다시 요청하세요."));
-            } else if (!str(row, "target_sha256").isEmpty()) {
-                fieldWithIcon(c, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s010", "승인 대상 스냅샷 고정됨"), Icons.SHIELD_CHECK_SOLID);
-            }
-
-            if (ciReportsMap != null) {
-                renderCIReport(c, obj(ciReportsMap, id));
-            }
-            if (gitopsReportsMap != null) {
-                renderGitOpsReport(c, obj(gitopsReportsMap, id));
-            }
-            if (canaryReportsMap != null) {
-                renderCanaryReport(c, obj(canaryReportsMap, id));
-            }
-            if (docRefsMap != null) {
-                renderDocReferences(c, values(docRefsMap, id));
-            }
-
-            // High-risk unresolved approvals require a server-issued one-time `evidence_token` minted by
-            // `POST /api/decisions/evidence` when the manager opens `<details class="evidence-gate">`.
-            boolean freshTok = hasFreshToken(cardKey);
-            if (!freshTok) {
-                evidenceTokens.remove(cardKey);
-                evidenceTokenMintedAtMs.remove(cardKey);
-            }
-            boolean[] tokenReady = new boolean[]{!highRisk || alreadyResolved || freshTok};
-            boolean[] requesting = new boolean[]{false};
-            List<HTMLElement> gatedApprovalButtons = new ArrayList<>();
-            HTMLDetailsElement[] evGateHolder = new HTMLDetailsElement[]{null};
-            Runnable[] mintRunner = new Runnable[]{null};
-
-            List<JSONValue> evItems = values(row, "tried_and_evidence");
-            if (highRisk && !alreadyResolved && !evItems.isEmpty()) {
-                HTMLDetailsElement evGate = (HTMLDetailsElement) DomGlobal.document.createElement("details");
-                evGateHolder[0] = evGate;
-                evGate.className = "doc-reader evidence-gate";
-                boolean wasExpanded = expandedEvidenceGates.contains(cardKey);
-                boolean hadFailedMint = failedEvidenceGates.contains(cardKey) && !tokenReady[0];
-                if (wasExpanded) evGate.open = true;
-                HTMLElement gateSummary = add(evGate, "summary", "");
-                Element gateIcon = Icons.inline(gateSummary,
-                        tokenReady[0] ? Icons.SHIELD_CHECK_SOLID : (hadFailedMint ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.LOCK));
-                HTMLElement gateText = add(gateSummary, "span",
-                        tokenReady[0]
-                                ? Labels.t("inbox.s011", "검증 근거 열람 완료 - 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)")
-                                : (hadFailedMint
-                                        ? Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)")
-                                        : Labels.t("inbox.s013", "고위험 결정 — 승인 전 검증 근거 열람 필수 (") + evItems.size() + Labels.t("inbox.s012", "건)")));
-                for (JSONValue item : evItems) {
-                    String line = humanizeEvidenceLine(item.isString().stringValue());
-                    if (!line.isEmpty()) add(evGate, "blockquote", line);
-                }
-                Runnable requestNewToken = () -> {
-                    if (requesting[0]) return;
-                    requesting[0] = true;
-                    tokenReady[0] = false;
-                    failedEvidenceGates.remove(cardKey);
-                    for (HTMLElement b : gatedApprovalButtons) b.setAttribute("disabled", "");
-                    Icons.update(gateIcon, Icons.ARROWS_ROTATE);
-                    gateText.textContent = Labels.t("inbox.s014", "검증 근거 확인 중 - 일회용 승인 토큰 발급 요청…");
-                    Host.inspectEvidence(caseId, id, tok -> {
-                        requesting[0] = false;
-                        if (tok == null || tok.isEmpty()) {
-                            tokenReady[0] = false;
-                            failedEvidenceGates.add(cardKey);
-                            Icons.update(gateIcon, Icons.TRIANGLE_EXCLAMATION_SOLID);
-                            gateText.textContent = Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)");
-                            return;
-                        }
-                        failedEvidenceGates.remove(cardKey);
-                        evidenceTokens.put(cardKey, tok);
-                        evidenceTokenMintedAtMs.put(cardKey, JsDate.now());
-                        tokenReady[0] = true;
-                        Icons.update(gateIcon, Icons.SHIELD_CHECK_SOLID);
-                        gateText.textContent = Labels.t("inbox.s011", "검증 근거 열람 완료 - 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)");
-                        for (HTMLElement b : gatedApprovalButtons) b.removeAttribute("disabled");
-                    });
-                };
-                mintRunner[0] = requestNewToken;
-
-                HTMLElement reissueBtn = add(evGate, "md-outlined-button", Labels.t("inbox.s016", "일회용 승인 토큰 재발급"));
-                reissueBtn.className = "reissue-token";
-                Icons.slot(reissueBtn, "icon", Icons.KEY);
-                reissueBtn.addEventListener("click", evt -> {
-                    evidenceTokens.remove(cardKey);
-                    evidenceTokenMintedAtMs.remove(cardKey);
-                    failedEvidenceGates.remove(cardKey);
-                    requestNewToken.run();
-                });
-
-                boolean[] ignoreInitialToggle = new boolean[]{wasExpanded};
-                evGate.addEventListener("toggle", evt -> {
-                    if (ignoreInitialToggle[0]) {
-                        ignoreInitialToggle[0] = false;
-                        if (evGate.open) return;
-                    }
-                    if (evGate.open) {
-                        expandedEvidenceGates.add(cardKey);
-                        if (!hasFreshToken(cardKey)) {
-                            requestNewToken.run();
-                        }
-                    } else {
-                        expandedEvidenceGates.remove(cardKey);
-                        failedEvidenceGates.remove(cardKey);
-                    }
-                });
-                if (wasExpanded && !tokenReady[0] && !hadFailedMint) {
-                    requestNewToken.run();
-                }
-                c.appendChild(evGate);
-            } else {
-                for (JSONValue item : evItems) {
-                    String line = humanizeEvidenceLine(item.isString().stringValue());
-                    if (!line.isEmpty()) add(c, "blockquote", line);
-                }
-            }
-
-            renderInquiryBox(c, caseId, id, cardKey, row, highRisk, payload, inquiriesMap, assigneesMap);
-
-            String snapshot = str(payload, "snapshot_token");
-            HTMLElement optionsStack = add(c, "div", "");
-            optionsStack.className = "inbox-options-list";
-            for (JSONValue item : values(row, "options")) {
-                JSONObject option = item.isObject();
-                String key = str(option, "option_id"), label = str(option, "label");
-                if (declass && !reviewable && isApprovalChoice(row, key)) continue;
-                boolean isApproval = isApprovalChoice(row, key);
-                HTMLElement choice = add(optionsStack, "section", "");
-                choice.className = "inbox-option-row";
-                HTMLElement detailCol = add(choice, "div", "");
-                detailCol.className = "inbox-option-detail";
-                fieldWithIcon(detailCol, Labels.t("inbox.s017", "예상 결과"), str(option, "expected_outcome"), Icons.ARROW_RIGHT);
-                fieldWithIcon(detailCol, Labels.t("inbox.s018", "검토 위험"), str(option, "risk"), Icons.SHIELD_CHECK);
-                HTMLElement actionCol = add(choice, "div", "");
-                actionCol.className = "inbox-option-action";
-                boolean primary = key.equals(str(row, "recommendation"));
-                HTMLElement btn = add(actionCol, primary ? "md-filled-button" : "md-filled-tonal-button", label);
-                if (primary) {
-                    Icons.slot(btn, "icon", Icons.CHECK);
-                } else {
-                    Icons.slot(btn, "icon", (isApproval || key.startsWith("merge_case:")) ? Icons.CODE_BRANCH : Icons.BAN);
-                }
-                if (highRisk && isApproval && !alreadyResolved) {
-                    gatedApprovalButtons.add(btn);
-                    if (!tokenReady[0]) {
-                        btn.setAttribute("disabled", "");
-                    }
-                }
-                boolean quickConfirm = ("case_propose".equals(kind) && ("admit_case".equals(key) || key.startsWith("merge_case:")))
-                        || ("agent_clarify".equals(kind) && ("resume_autonomous".equals(key) || "complete_without_changes".equals(key)));
-                btn.addEventListener("click", evt -> {
-                    if (highRisk && isApproval && !alreadyResolved && !hasFreshToken(cardKey)) {
-                        if (evGateHolder[0] != null) evGateHolder[0].open = true;
-                        if (mintRunner[0] != null) mintRunner[0].run();
-                        return;
-                    }
-                    if (quickConfirm) {
-                        Host.resolveQuick(caseId, id, key, snapshot);
-                        return;
-                    }
-                    Host.resolve(caseId, id, key, label, snapshot, evidenceTokens.getOrDefault(cardKey, ""));
-                });
-            }
-            List<JSONValue> sysActions = values(row, "system_actions");
-            if (!sysActions.isEmpty()) {
-                divider(c);
-                HTMLElement controls = add(c, "footer", "");
-                for (JSONValue item : sysActions) {
-                    String key = item.isString().stringValue();
-                    String label = key.equals("defer")
-                            ? Labels.t("inbox.s019", "결정 보류")
-                            : (key.equals("abort_case")
-                            ? ("case_propose".equals(kind) ? Labels.t("inbox.s061", "제안 기각") : Labels.t("inbox.s020", "케이스 중단"))
-                            : key);
-                    if ("defer".equals(key)) {
-                        textActionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), Icons.CLOCK);
-                    } else {
-                        actionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), false, "abort_case".equals(key) ? Icons.BAN : null, false);
-                    }
-                }
-            }
+            panel("decision/" + cardKey, () -> renderDecision(payload, row, id, caseId, cardKey), row, inputs);
         }
         evidenceTokens.keySet().retainAll(activeKeys);
         evidenceTokenMintedAtMs.keySet().retainAll(activeKeys);
@@ -337,8 +111,246 @@ public class Inbox implements EntryPoint {
         draftQuestions.keySet().retainAll(activeKeys);
         draftSeats.keySet().retainAll(activeKeys);
         draftSessions.keySet().retainAll(activeKeys);
-        if (root().childElementCount == 0) {
-            empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다."));
+        if (activeKeys.isEmpty()) {
+            panel("empty", () -> empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
+        }
+    }
+
+    private void renderDecision(JSONObject payload, JSONObject row, String id, String caseId, String cardKey) {
+        JSONObject inquiriesMap = obj(payload, "inquiries");
+        JSONObject assigneesMap = obj(payload, "assignees");
+        JSONObject caseLinksMap = obj(payload, "case_links");
+        JSONObject ciReportsMap = obj(payload, "ci_reports");
+        JSONObject gitopsReportsMap = obj(payload, "gitops_reports");
+        JSONObject canaryReportsMap = obj(payload, "canary_reports");
+        JSONObject docRefsMap = obj(payload, "doc_refs");
+        String riskTier = str(row, "risk_tier");
+        boolean highRisk = "high".equals(riskTier);
+        boolean alreadyResolved = row != null && row.get("resolved") != null
+                && row.get("resolved").isBoolean() != null && row.get("resolved").isBoolean().booleanValue();
+
+        String kind = str(row, "kind");
+        HTMLElement c = card(caseId + " / " + id, str(row, "headline"), decisionKindLabel(kind));
+        c.setAttribute("data-decision-id", id);
+        c.className = "inbox-card";
+        decorateCardBadge(c, decisionKindIcon(kind));
+        if (!caseId.isEmpty()) {
+            Element hdrCode = c.querySelector("header > code");
+            if (hdrCode != null) {
+                String origCode = hdrCode.textContent;
+                hdrCode.textContent = "";
+                hdrCode.className = "card-link-code";
+                hdrCode.setAttribute("role", "link");
+                hdrCode.setAttribute("tabindex", "0");
+                Icons.inline(hdrCode, Icons.FOLDER_OPEN);
+                hdrCode.appendChild(DomGlobal.document.createTextNode(origCode));
+                hdrCode.addEventListener("click", evt -> Host.go("/cases/" + URL.encodePathSegment(caseId)));
+            }
+        }
+        if (caseLinksMap != null) {
+            externalLinks(c, values(caseLinksMap, caseId));
+        }
+
+        HTMLElement summaryStrip = add(c, "div", "");
+        summaryStrip.className = "inbox-summary-grid";
+        summaryCell(summaryStrip, Labels.t("inbox.s001", "결정 유형"), decisionKindLabel(kind), Icons.COMPASS_DRAFTING);
+        summaryCell(summaryStrip, Labels.t("inbox.s002", "위험 등급"), riskTierLabel(riskTier), highRisk ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.SHIELD_CHECK);
+        summaryCell(summaryStrip, Labels.t("inbox.s003", "보류 시 영향"), str(row, "blocking_impact"), Icons.CLOCK);
+        if (!str(row, "ref_id").isEmpty()) {
+            summaryCell(summaryStrip, Labels.t("inbox.s004", "검토 대상"), str(row, "ref_id"), Icons.CODE_BRANCH);
+        }
+
+        JSONObject review = obj(row, "declassify");
+        boolean declass = "declassify".equals(kind);
+        boolean reviewable = review != null && !str(review, "source_sha256").isEmpty() && !str(review, "public_payload_sha256").isEmpty();
+        if (reviewable) {
+            HTMLElement declassMeta = add(c, "div", "");
+            declassMeta.className = "inbox-summary-grid";
+            summaryCell(declassMeta, Labels.t("inbox.s005", "사내 원본"), str(review, "source_uri"), Icons.LOCK);
+            summaryCell(declassMeta, Labels.t("inbox.s006", "외부 게시 경로"), str(review, "target_public_uri"), Icons.GLOBE);
+            summaryCell(declassMeta, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s008", "원본 및 공개본 위변조 방지 고정됨"), Icons.SHIELD_CHECK_SOLID);
+            add(c, "pre", str(review, "public_payload"));
+        } else if (declass) {
+            add(c, "p", Labels.t("inbox.s009", "검토할 공개본이 없습니다. 원본을 확인하고 반출을 다시 요청하세요."));
+        } else if (!str(row, "target_sha256").isEmpty()) {
+            fieldWithIcon(c, Labels.t("inbox.s007", "무결성 대조"), Labels.t("inbox.s010", "승인 대상 스냅샷 고정됨"), Icons.SHIELD_CHECK_SOLID);
+        }
+
+        if (ciReportsMap != null) {
+            renderCIReport(c, obj(ciReportsMap, id));
+        }
+        if (gitopsReportsMap != null) {
+            renderGitOpsReport(c, obj(gitopsReportsMap, id));
+        }
+        if (canaryReportsMap != null) {
+            renderCanaryReport(c, obj(canaryReportsMap, id));
+        }
+        if (docRefsMap != null) {
+            renderDocReferences(c, values(docRefsMap, id));
+        }
+
+        // High-risk unresolved approvals require a server-issued one-time `evidence_token` minted by
+        // `POST /api/decisions/evidence` when the manager opens `<details class="evidence-gate">`.
+        boolean freshTok = hasFreshToken(cardKey);
+        if (!freshTok) {
+            evidenceTokens.remove(cardKey);
+            evidenceTokenMintedAtMs.remove(cardKey);
+        }
+        boolean[] tokenReady = new boolean[]{!highRisk || alreadyResolved || freshTok};
+        boolean[] requesting = new boolean[]{false};
+        List<HTMLElement> gatedApprovalButtons = new ArrayList<>();
+        HTMLDetailsElement[] evGateHolder = new HTMLDetailsElement[]{null};
+        Runnable[] mintRunner = new Runnable[]{null};
+
+        List<JSONValue> evItems = values(row, "tried_and_evidence");
+        if (highRisk && !alreadyResolved && !evItems.isEmpty()) {
+            HTMLDetailsElement evGate = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+            evGateHolder[0] = evGate;
+            evGate.className = "doc-reader evidence-gate";
+            boolean wasExpanded = expandedEvidenceGates.contains(cardKey);
+            boolean hadFailedMint = failedEvidenceGates.contains(cardKey) && !tokenReady[0];
+            if (wasExpanded) evGate.open = true;
+            HTMLElement gateSummary = add(evGate, "summary", "");
+            Element gateIcon = Icons.inline(gateSummary,
+                    tokenReady[0] ? Icons.SHIELD_CHECK_SOLID : (hadFailedMint ? Icons.TRIANGLE_EXCLAMATION_SOLID : Icons.LOCK));
+            HTMLElement gateText = add(gateSummary, "span",
+                    tokenReady[0]
+                            ? Labels.t("inbox.s011", "검증 근거 열람 완료 - 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)")
+                            : (hadFailedMint
+                                    ? Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)")
+                                    : Labels.t("inbox.s013", "고위험 결정 — 승인 전 검증 근거 열람 필수 (") + evItems.size() + Labels.t("inbox.s012", "건)")));
+            for (JSONValue item : evItems) {
+                String line = humanizeEvidenceLine(item.isString().stringValue());
+                if (!line.isEmpty()) add(evGate, "blockquote", line);
+            }
+            Runnable requestNewToken = () -> {
+                if (requesting[0]) return;
+                requesting[0] = true;
+                tokenReady[0] = false;
+                failedEvidenceGates.remove(cardKey);
+                for (HTMLElement b : gatedApprovalButtons) b.setAttribute("disabled", "");
+                Icons.update(gateIcon, Icons.ARROWS_ROTATE);
+                gateText.textContent = Labels.t("inbox.s014", "검증 근거 확인 중 - 일회용 승인 토큰 발급 요청…");
+                Host.inspectEvidence(caseId, id, tok -> {
+                    requesting[0] = false;
+                    if (tok == null || tok.isEmpty()) {
+                        tokenReady[0] = false;
+                        failedEvidenceGates.add(cardKey);
+                        Icons.update(gateIcon, Icons.TRIANGLE_EXCLAMATION_SOLID);
+                        gateText.textContent = Labels.t("inbox.s015", "승인 토큰 발급 실패 — 다시 눌러 재시도 (") + evItems.size() + Labels.t("inbox.s012", "건)");
+                        return;
+                    }
+                    failedEvidenceGates.remove(cardKey);
+                    evidenceTokens.put(cardKey, tok);
+                    evidenceTokenMintedAtMs.put(cardKey, JsDate.now());
+                    tokenReady[0] = true;
+                    Icons.update(gateIcon, Icons.SHIELD_CHECK_SOLID);
+                    gateText.textContent = Labels.t("inbox.s011", "검증 근거 열람 완료 - 일회용 승인 토큰 발급됨 (") + evItems.size() + Labels.t("inbox.s012", "건)");
+                    for (HTMLElement b : gatedApprovalButtons) b.removeAttribute("disabled");
+                });
+            };
+            mintRunner[0] = requestNewToken;
+
+            HTMLElement reissueBtn = add(evGate, "md-outlined-button", Labels.t("inbox.s016", "일회용 승인 토큰 재발급"));
+            reissueBtn.className = "reissue-token";
+            Icons.slot(reissueBtn, "icon", Icons.KEY);
+            reissueBtn.addEventListener("click", evt -> {
+                evidenceTokens.remove(cardKey);
+                evidenceTokenMintedAtMs.remove(cardKey);
+                failedEvidenceGates.remove(cardKey);
+                requestNewToken.run();
+            });
+
+            boolean[] ignoreInitialToggle = new boolean[]{wasExpanded};
+            evGate.addEventListener("toggle", evt -> {
+                if (ignoreInitialToggle[0]) {
+                    ignoreInitialToggle[0] = false;
+                    if (evGate.open) return;
+                }
+                if (evGate.open) {
+                    expandedEvidenceGates.add(cardKey);
+                    if (!hasFreshToken(cardKey)) {
+                        requestNewToken.run();
+                    }
+                } else {
+                    expandedEvidenceGates.remove(cardKey);
+                    failedEvidenceGates.remove(cardKey);
+                }
+            });
+            if (wasExpanded && !tokenReady[0] && !hadFailedMint) {
+                requestNewToken.run();
+            }
+            c.appendChild(evGate);
+        } else {
+            for (JSONValue item : evItems) {
+                String line = humanizeEvidenceLine(item.isString().stringValue());
+                if (!line.isEmpty()) add(c, "blockquote", line);
+            }
+        }
+
+        renderInquiryBox(c, caseId, id, cardKey, row, highRisk, payload, inquiriesMap, assigneesMap);
+
+        String snapshot = str(payload, "snapshot_token");
+        HTMLElement optionsStack = add(c, "div", "");
+        optionsStack.className = "inbox-options-list";
+        for (JSONValue item : values(row, "options")) {
+            JSONObject option = item.isObject();
+            String key = str(option, "option_id"), label = str(option, "label");
+            if (declass && !reviewable && isApprovalChoice(row, key)) continue;
+            boolean isApproval = isApprovalChoice(row, key);
+            HTMLElement choice = add(optionsStack, "section", "");
+            choice.className = "inbox-option-row";
+            HTMLElement detailCol = add(choice, "div", "");
+            detailCol.className = "inbox-option-detail";
+            fieldWithIcon(detailCol, Labels.t("inbox.s017", "예상 결과"), str(option, "expected_outcome"), Icons.ARROW_RIGHT);
+            fieldWithIcon(detailCol, Labels.t("inbox.s018", "검토 위험"), str(option, "risk"), Icons.SHIELD_CHECK);
+            HTMLElement actionCol = add(choice, "div", "");
+            actionCol.className = "inbox-option-action";
+            boolean primary = key.equals(str(row, "recommendation"));
+            HTMLElement btn = add(actionCol, primary ? "md-filled-button" : "md-filled-tonal-button", label);
+            if (primary) {
+                Icons.slot(btn, "icon", Icons.CHECK);
+            } else {
+                Icons.slot(btn, "icon", (isApproval || key.startsWith("merge_case:")) ? Icons.CODE_BRANCH : Icons.BAN);
+            }
+            if (highRisk && isApproval && !alreadyResolved) {
+                gatedApprovalButtons.add(btn);
+                if (!tokenReady[0]) {
+                    btn.setAttribute("disabled", "");
+                }
+            }
+            boolean quickConfirm = ("case_propose".equals(kind) && ("admit_case".equals(key) || key.startsWith("merge_case:")))
+                    || ("agent_clarify".equals(kind) && ("resume_autonomous".equals(key) || "complete_without_changes".equals(key)));
+            btn.addEventListener("click", evt -> {
+                if (highRisk && isApproval && !alreadyResolved && !hasFreshToken(cardKey)) {
+                    if (evGateHolder[0] != null) evGateHolder[0].open = true;
+                    if (mintRunner[0] != null) mintRunner[0].run();
+                    return;
+                }
+                if (quickConfirm) {
+                    Host.resolveQuick(caseId, id, key, snapshot);
+                    return;
+                }
+                Host.resolve(caseId, id, key, label, snapshot, evidenceTokens.getOrDefault(cardKey, ""));
+            });
+        }
+        List<JSONValue> sysActions = values(row, "system_actions");
+        if (!sysActions.isEmpty()) {
+            divider(c);
+            HTMLElement controls = add(c, "footer", "");
+            for (JSONValue item : sysActions) {
+                String key = item.isString().stringValue();
+                String label = key.equals("defer")
+                        ? Labels.t("inbox.s019", "결정 보류")
+                        : (key.equals("abort_case")
+                        ? ("case_propose".equals(kind) ? Labels.t("inbox.s061", "제안 기각") : Labels.t("inbox.s020", "케이스 중단"))
+                        : key);
+                if ("defer".equals(key)) {
+                    textActionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), Icons.CLOCK);
+                } else {
+                    actionWithIcon(controls, label, () -> Host.resolve(caseId, id, key, label, snapshot, ""), false, "abort_case".equals(key) ? Icons.BAN : null, false);
+                }
+            }
         }
     }
 

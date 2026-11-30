@@ -36,32 +36,34 @@ public class Releases implements EntryPoint {
         boolean hasConnectorCI = bool(payload, "has_connector_ci");
 
         if (Host.canManage()) {
-            renderPlanReleasePanel(payload, cases, issues);
+            panel("plan", () -> renderPlanReleasePanel(payload, cases, issues), cases, issues, payload.get("connectors"));
         }
 
         if (!connectorCI.isEmpty()) {
-            renderConnectorWorkflowsPanel(connectorCI, false);
+            panel("ci", () -> renderConnectorWorkflowsPanel(connectorCI, false), connectorCI);
         } else if (hasConnectorCI) {
-            HTMLElement asyncSection = renderConnectorWorkflowsPanel(new ArrayList<>(), true);
-            Host.loadConnectorCI(json -> {
-                if (!asyncSection.isConnected) return;
-                JSONObject ciPayload = parse(json);
-                List<JSONObject> loaded = objects(ciPayload, "connector_ci");
-                populateConnectorWorkflowsBody(asyncSection, loaded, false);
+            panel("ci", () -> {
+                HTMLElement asyncSection = renderConnectorWorkflowsPanel(new ArrayList<>(), true);
+                Host.loadConnectorCI(json -> {
+                    if (!asyncSection.isConnected) return;
+                    JSONObject ciPayload = parse(json);
+                    List<JSONObject> loaded = objects(ciPayload, "connector_ci");
+                    populateConnectorWorkflowsBody(asyncSection, loaded, false);
+                });
             });
         }
 
         if (releases.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()) {
             if (connectorCI.isEmpty() && !hasConnectorCI) {
-                empty(detail.isEmpty() ? Labels.t("releases.s001", "등록된 릴리스가 없습니다.") : Labels.t("releases.s002", "이 보안 구역에서 해당 항목을 찾을 수 없습니다."));
+                panel("empty", () -> empty(detail.isEmpty() ? Labels.t("releases.s001", "등록된 릴리스가 없습니다.") : Labels.t("releases.s002", "이 보안 구역에서 해당 항목을 찾을 수 없습니다.")));
             }
             return;
         }
 
-        renderTraceabilityGraph(feedbacks, issues, cases, releases);
-        renderMilestoneKanban(releases, cases);
+        panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases);
+        panel("milestones", () -> renderMilestoneKanban(releases, cases), releases, cases);
         if (!releases.isEmpty()) {
-            renderReleaseKanban(releases, cases, Host.canManage());
+            panel("releases", () -> renderReleaseKanban(releases, cases, Host.canManage()), releases, cases);
         }
     }
 

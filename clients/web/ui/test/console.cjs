@@ -235,8 +235,39 @@ async function run() {
     });
     assert(caseDetailLayout.crumbSpansFull && caseDetailLayout.sideBySide && caseDetailLayout.widthFillRatio >= 0.98,
       'desktop case detail must pair primary card and stage graph without empty side columns: ' + JSON.stringify(caseDetailLayout));
-    // Verify per-case dynamic Todo step editing live against Go server!
+    // A live output update must land even while an unrelated editor has focus.
+    let outputVersion = 1;
+    const casesApi = '**/api/cases?zone=secure';
+    await manager.route(casesApi, async route => {
+      const response = await route.fetch();
+      const snapshot = await response.json();
+      const row = snapshot.cases.find(item => item.case_id === 'CASE-UI');
+      row.active_runs = [{run_id:'run-a', seat_id:'orders-api', latest_output:'unchanged output'},
+        {run_id:'run-b', seat_id:'orders-api', latest_output:'stream tick ' + outputVersion}];
+      await route.fulfill({response, json:snapshot});
+    });
+    const pulseCase = () => manager.evaluate(() => window.__nerv_events.next({type:'stream.output', case_id:'CASE-UI'}));
+    await pulseCase();
+    await manager.locator('.agent-output-tail').filter({hasText:'stream tick 1'}).waitFor({state:'attached'});
     await manager.locator('details.case-steps-editor > summary').click();
+    const editor = manager.locator('#case-steps-textarea textarea');
+    await editor.fill('draft at cursor');
+    await editor.evaluate(el => el.setSelectionRange(4, 7));
+    const retained = await manager.evaluateHandle(() => [
+      document.querySelector('#railNav .dest'), document.querySelector('[data-case-detail="CASE-UI"]'),
+      document.querySelector('.case-stage-panel'), ...document.querySelectorAll('.agent-output-item, .agent-output-tail'),
+      document.querySelector('#case-steps-textarea')
+    ]);
+    outputVersion = 2;
+    await pulseCase();
+    await manager.locator('.agent-output-tail').filter({hasText:'stream tick 2'}).waitFor({state:'attached'});
+    assert.deepEqual(await retained.evaluate(nodes => nodes.filter(n => !n?.isConnected).map(n => n?.outerHTML.slice(0, 160))), [], 'live update detached unchanged UI');
+    assert.deepEqual(await editor.evaluate(el => [el.matches(':focus'), el.value, el.selectionStart, el.selectionEnd]),
+      [true, 'draft at cursor', 4, 7], 'live output changed the active editor');
+    await retained.dispose();
+    await manager.unroute(casesApi);
+
+    // Verify per-case dynamic Todo step editing live against Go server!
     await manager.locator('#case-steps-textarea textarea').fill('[x] 현상 파악 및 재현\n[-] 핵심 수정 적용\n[ ] 회귀 테스트 확인');
     await manager.locator('#save-case-steps-btn').click();
     await manager.getByText('진행 단계(Todo)를 갱신했습니다', {exact: false}).first().waitFor();
@@ -618,7 +649,7 @@ async function run() {
               {
                 run_id: 'CASE-MULTI-B-t2-try1', case_id: 'CASE-MULTI-B', task_id: 't2', seat_id: 'sec-dev',
                 delegate: 'codex', zone: 'secure', mode: 'execute',
-                request_summary: '요청 B 요약', latest_output: '출력 B 실시간 #' + agentsPolls
+                request_summary: '요청 B 요약', latest_output: '출력 B 실시간'
               }
             ],
             recent_outputs: {},
@@ -649,10 +680,17 @@ async function run() {
     await multiAgents.locator('[data-agent-delegate="codex"] .agent-recent-output[data-case-id="CASE-MULTI-B"]').getByText('요청 B 요약').waitFor();
     await multiAgents.locator('[data-agent-delegate="codex"] .agent-recent-output[data-case-id="CASE-MULTI-A"] .agent-interrupt-btn').click();
     await until(() => steeredCaseId === 'CASE-MULTI-A', 'per-run interrupt must target CASE-MULTI-A instead of row.active_case_id CASE-MULTI-B');
+    await until(() => agentsPolls >= 2, 'interrupt should refresh the affected run');
+    await multiAgents.locator('.agent-output-tail').filter({hasText:'출력 A 실시간 #' + agentsPolls}).waitFor();
+    const otherRun = await multiAgents.locator('.agent-recent-output[data-case-id="CASE-MULTI-B"]').elementHandle();
     const pollsBeforeOutput = agentsPolls;
     assert(liveWs, 'expected intercepted live /api/stream WebSocket');
     liveWs.send(JSON.stringify({type: 'stream.output', zone: 'secure'}));
     await until(() => agentsPolls > pollsBeforeOutput, 'stream.output WebSocket frame must trigger REST refresh on /agents');
+
+    await multiAgents.locator('.agent-output-tail').filter({hasText:'출력 A 실시간 #' + agentsPolls}).waitFor();
+    assert(await otherRun.evaluate(el => el.isConnected), 'output on run A remounted run B');
+    await otherRun.dispose();
 
     console.log('PASS - dark/light theme toggle + persistence + AA contrast, i18n ko/en + language switch on /settings, Doctor + nerv.toml hot-reload, Cost screen, sayaya-ui controls, decision, realtime websocket + stream.output + multi-run agents, seven menus, deep link, zone isolation, mobile, logout');
   } finally {

@@ -251,19 +251,80 @@
     }
     n.textContent = message || "";
   }
+  let menuLayout = "";
   function clearNav() {
+    menuLayout = "";
     window.__nervRail?.close?.();
     $("railNav")?.replaceChildren();
     $("railBar")?.replaceChildren();
   }
   const pageCleanups = [];
+  let cleanupScope = pageCleanups;
+  let mountedRoute = "", lastBody = "";
+  const panels = new Map();
+  let visitedPanels, deferEditingPanel, panelDeferred;
+  let editRetry = new AbortController();
+
+  // Each renderer owns complete nodes and their event handlers. Preserve them while
+  // its inputs match, including when another panel in the same view changes.
+  function renderPanel(parent, key, inputs, mount) {
+    visitedPanels.add(key);
+    const panel = panels.get(key);
+    if (panel && panel.parent === parent && panel.inputs === inputs) return panel.nodes[0] || null;
+    if (panel && deferEditingPanel && panel.nodes.some(node => node.contains(document.activeElement) && hasActiveFormInteractionInView())) {
+      panelDeferred = true;
+      return panel.nodes[0] || null;
+    }
+    const staging = document.createElement("div");
+    const cleanups = [];
+    cleanupScope = cleanups;
+    try { mount(staging); }
+    catch (err) { dispose(cleanups); throw err; }
+    finally { cleanupScope = pageCleanups; }
+    const nodes = Array.from(staging.childNodes);
+    const before = panel?.parent === parent ? panel.nodes.find(n => n.parentNode === parent) : null;
+    for (const node of nodes) parent.insertBefore(node, before || null);
+    if (panel) {
+      dispose(panel.cleanups);
+      for (const node of panel.nodes) node.remove();
+    }
+    panels.set(key, {parent, inputs, nodes, cleanups});
+    return nodes[0] || null;
+  }
+  function dispose(cleanups) {
+    while (cleanups.length) {
+      try { cleanups.pop()(); } catch { /* continue disposing other listeners */ }
+    }
+  }
+  function commitPanels() {
+    for (const [key, panel] of panels) {
+      if (visitedPanels.has(key)) continue;
+      dispose(panel.cleanups);
+      for (const node of panel.nodes) node.remove();
+      panels.delete(key);
+    }
+    const cursors = new Map();
+    for (const key of visitedPanels) {
+      const {parent, nodes} = panels.get(key);
+      let cursor = cursors.has(parent) ? cursors.get(parent) : parent.firstChild;
+      for (const node of nodes) {
+        if (node !== cursor) parent.insertBefore(node, cursor);
+        cursor = node.nextSibling;
+      }
+      cursors.set(parent, cursor);
+    }
+  }
   function onPageCleanup(fn) {
-    if (typeof fn === "function") pageCleanups.push(fn);
+    if (typeof fn === "function") cleanupScope.push(fn);
   }
   function runPageCleanups() {
-    while (pageCleanups.length > 0) {
-      try { pageCleanups.pop()(); } catch { /* ignore */ }
-    }
+    for (const panel of panels.values()) dispose(panel.cleanups);
+    panels.clear();
+    editRetry.abort();
+    visitedPanels = undefined;
+    mountedRoute = "";
+    lastBody = "";
+    dispose(pageCleanups);
   }
   function clearPage() {
     page++;
@@ -341,13 +402,25 @@
   function drawMenu() {
     const railNav = $("railNav"), railBar = $("railBar");
     if (!railNav) return;
+    const currentId = menuPath()?.id;
+    const layout = JSON.stringify([lang, zone, currentId, menus.map(m => [m.id, m.path, m.title])]);
+    if (layout === menuLayout) {
+      menus.forEach((menu, idx) => {
+        const badge = menu.badge > 99 ? "99+" : String(menu.badge || "");
+        for (const item of [railNav.children[idx], railBar?.children[idx]]) {
+          if (item && item.badgeValue !== badge) item.badgeValue = badge;
+          if (item && Boolean(item.showBadge) !== (menu.badge > 0)) item.showBadge = menu.badge > 0;
+        }
+      });
+      return;
+    }
+    menuLayout = layout;
     railNav.replaceChildren();
     railBar?.replaceChildren();
     railNav.fullWidthIndicator = true;
     const logoutEl = $("logout");
     if (logoutEl) logoutEl.fullWidthIndicator = true;
     const settingsEl = $("open-settings");
-    const currentId = menuPath()?.id;
     if (settingsEl) {
       settingsEl.fullWidthIndicator = true;
       const isSettings = currentId === "settings";
@@ -508,23 +581,25 @@
       $("section-code").textContent="";
       return;
     }
-    $("heading").textContent=t("menu."+menu.id, menu.title);
-    const secEl = $("section-code");
-    secEl.replaceChildren();
-    const secIcons = MENU_ICONS[menu.id];
-    if (secIcons) {
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("viewBox", secIcons[0]);
-      svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
-      svg.setAttribute("aria-hidden", "true");
-      svg.setAttribute("class", "fa-icon eyebrow-icon");
-      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      p.setAttribute("fill", "currentColor");
-      p.setAttribute("d", secIcons[2]);
-      svg.append(p);
-      secEl.append(svg);
+    if (!opts.refreshing || menu.id !== lastMenuId) {
+      $("heading").textContent=t("menu."+menu.id, menu.title);
+      const secEl = $("section-code");
+      secEl.replaceChildren();
+      const secIcons = MENU_ICONS[menu.id];
+      if (secIcons) {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", secIcons[0]);
+        svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+        svg.setAttribute("aria-hidden", "true");
+        svg.setAttribute("class", "fa-icon eyebrow-icon");
+        const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        p.setAttribute("fill", "currentColor");
+        p.setAttribute("d", secIcons[2]);
+        svg.append(p);
+        secEl.append(svg);
+      }
+      secEl.append(document.createTextNode(sections[menu.id]));
     }
-    secEl.append(document.createTextNode(sections[menu.id]));
     if (!silent) {
       showNotice("");
       scheduleProgress();
@@ -537,11 +612,13 @@
       const curAppPath = appPath();
       const detail = menu.id === "cases" && curAppPath.startsWith("/cases/") ? decodeURIComponent(curAppPath.slice(7)) : "";
       const nextIdx = menus.findIndex(m => m.id === menu.id);
-      const motion = computeMotion(menu.id, nextIdx, detail, silent);
+      const routeKey = JSON.stringify([zone, lang, menu.id, detail]);
+      const sameRoute = mountedRoute === routeKey;
+      const motion = computeMotion(menu.id, nextIdx, detail, silent || (opts.refreshing && sameRoute));
       const focusCase = motion === "depth-down" ? detail : (motion === "depth-up" ? lastDetail : "");
       const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
-      if (opts.livePulse && hasActiveFormInteractionInView()) {
+      if (opts.livePulse && !panels.size && hasActiveFormInteractionInView()) {
         if (version === page) { navInFlight = false; hideProgress(); }
         queueRefresh(300);
         return;
@@ -549,15 +626,35 @@
 
       let swapped = false;
       const commitSwap = () => {
-        if (opts.livePulse && hasActiveFormInteractionInView()) {
+        if (page !== version) return;
+        if (opts.livePulse && !panels.size && hasActiveFormInteractionInView()) {
           queueRefresh(300);
           return;
         }
         swapped = true;
-        runPageCleanups();
-        $("nerv-view").replaceChildren();
+        const source = JSON.stringify(body);
+        const update = opts.refreshing && sameRoute && panels.size > 0;
+        if (update && lastBody === source) return;
+        if (!update) {
+          runPageCleanups();
+          $("nerv-view").replaceChildren();
+        }
         $("nerv-view").dataset.screen = menu.id;
-        draw(JSON.stringify(body), detail);
+        editRetry.abort();
+        editRetry = new AbortController();
+        visitedPanels = new Set();
+        deferEditingPanel = update && opts.livePulse;
+        panelDeferred = false;
+        draw(source, detail);
+        commitPanels();
+        mountedRoute = routeKey;
+        lastBody = panelDeferred ? "" : source;
+        if (panelDeferred) {
+          // Retry once the edit finishes. Other panels continue to receive live updates.
+          const retry = () => queueRefresh(0);
+          document.addEventListener("focusout", retry, {once:true, signal: editRetry.signal});
+          document.addEventListener("closed", retry, {once:true, capture:true, signal: editRetry.signal});
+        }
         if (!silent && (menu.id !== lastMenuId || detail !== lastDetail)) {
           window.scrollTo(0, 0);
         }
@@ -589,7 +686,8 @@
   function applyMenu(data) {
     zone=data.zone;
     menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && m.path === "/"+m.id);
-    $("zone").value=zone; $("zone").disabled=!manager;
+    if ($("zone").value !== zone) $("zone").value=zone;
+    $("zone").disabled=!manager;
   }
   function hasActiveFormInteractionInView() {
     const view = $("nerv-view");
@@ -608,7 +706,7 @@
   async function refresh(opts = {}) {
     if (!zone) return;
     clearTimeout(refreshTimer); refreshTimer=undefined;
-    if (opts.livePulse && hasActiveFormInteractionInView()) {
+    if (opts.livePulse && !panels.size && hasActiveFormInteractionInView()) {
       queueRefresh(300);
       return;
     }
@@ -617,12 +715,13 @@
       const data=await request("/api/menus?zone="+reqZone);
       if (current!==epoch || zone!==reqZone) return;
       applyMenu(data);
-      if (opts.livePulse && hasActiveFormInteractionInView()) {
+      if (opts.livePulse && !panels.size && hasActiveFormInteractionInView()) {
         queueRefresh(300);
         return;
       }
-      if (!(opts.livePulse && lastMenuId === "settings")) {
-        await render({silent: opts.silent !== false, livePulse: Boolean(opts.livePulse)});
+      if (opts.livePulse && lastMenuId === "settings") drawMenu();
+      else {
+        await render({silent: opts.silent !== false, livePulse: Boolean(opts.livePulse), refreshing:true});
       }
       if (opts.livePulse && $("stream").classList.contains("live")) {
         $("stream").textContent = t("shell.stream.updated","실시간 연결 - 방금 갱신");
@@ -1270,7 +1369,11 @@
     } catch(err) {
       if (current===epoch && err.status===409) {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
       else if (current===epoch && err.status===400 && action.kind==="decision") {
-        evidenceInvalidated?.(action.body.case_id+"/"+action.body.decision_id);
+        const key = action.body.case_id+"/"+action.body.decision_id;
+        evidenceInvalidated?.(key);
+        const card = panels.get("decision/" + key);
+        if (card) card.inputs = null;
+        lastBody = "";
         await refresh({silent:true});
         if(current===epoch) fail(err);
       }
@@ -1376,7 +1479,7 @@
     window.addEventListener("popstate",()=>{if(token)render();});
   }
   window.NervConsole=Object.freeze({
-    register, onPageCleanup, start, go,
+    register, renderPanel, onPageCleanup, start, go,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
     switchZone: z => { if (token && manager) enter(String(z || "secure")); },
     canManage: () => Boolean(manager && zone === "secure"),
