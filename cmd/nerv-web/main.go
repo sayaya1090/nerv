@@ -116,6 +116,8 @@ func main() {
 		statePath = filepath.Join(".nerv", "state")
 	}
 
+	schedCtx, stopSched := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSched()
 	st, err := jsonl.New(statePath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nerv-web: open state store: %v\n", err)
@@ -157,6 +159,7 @@ func main() {
 			}
 		} else if *enableExecution {
 			if wErr := engine.WireExecution(svc, engine.Options{
+				WorkerContext:        schedCtx,
 				StateDir:             statePath,
 				ConfigPath:           cfgPath,
 				RepoRoot:             *repoRoot,
@@ -168,6 +171,7 @@ func main() {
 			}
 		} else {
 			if wErr := engine.WireWebConsult(svc, engine.Options{
+				WorkerContext:        schedCtx,
 				StateDir:             statePath,
 				ConfigPath:           cfgPath,
 				RepoRoot:             *repoRoot,
@@ -186,6 +190,7 @@ func main() {
 		}
 		if *enableExecution && !*disableDelegates {
 			if wErr := engine.WireExecution(svc, engine.Options{
+				WorkerContext:        schedCtx,
 				StateDir:             statePath,
 				ConfigPath:           cfgPath,
 				RepoRoot:             *repoRoot,
@@ -215,10 +220,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "nerv-web: init server: %v\n", err)
 		os.Exit(1)
 	}
-	schedCtx, stopSched := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSched()
 	svc.Scheduler().Start(schedCtx, srv.NotifyZone)
 	defer svc.Scheduler().Stop()
+	defer svc.CloseWorkers()
 
 	tokFile := filepath.Join(statePath, "web-session.token")
 	openTokFile := filepath.Join(statePath, "web-open.token")

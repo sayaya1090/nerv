@@ -229,6 +229,14 @@ func (s *Service) WithExecutionEngine(
 	return s
 }
 
+func (s *Service) CloseWorkers() {
+	for _, d := range s.delegates {
+		if closer, ok := d.(interface{ CloseWorkers() }); ok {
+			closer.CloseWorkers()
+		}
+	}
+}
+
 // WithConsultCells attaches a read-only CellProvider used by AskSeatDirectly and AnswerDecisionInquiry
 // when full Downhill execution (`WithExecutionEngine`) is not enabled.
 func (s *Service) WithConsultCells(cells port.CellProvider) *Service {

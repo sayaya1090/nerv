@@ -32,7 +32,8 @@ public class Cost implements EntryPoint {
         List<JSONValue> byDelegate = values(payload, "by_delegate");
         List<JSONValue> byCase = values(payload, "by_case");
 
-        panel("summary", () -> renderSummaryPanel(totalTokens, retryWaste, totalCost, firstPassRate, aq), totalTokens, retryWaste, totalCost, firstPassRate, aq);
+        JSONObject cache = obj(payload, "cache_usage");
+        panel("summary", () -> renderSummaryPanel(totalTokens, retryWaste, totalCost, firstPassRate, aq, cache), totalTokens, retryWaste, totalCost, firstPassRate, aq, cache);
 
         if (bySeat.isEmpty() && byDelegate.isEmpty() && byCase.isEmpty()) {
             panel("empty", () -> empty(Labels.t("cost.s001", "집계된 실행 비용 및 토큰 기록이 없습니다.")));
@@ -125,7 +126,7 @@ public class Cost implements EntryPoint {
         }, byCase);
     }
 
-    private void renderSummaryPanel(double totalTokens, double retryWaste, double totalCost, double firstPassRate, JSONObject aq) {
+    private void renderSummaryPanel(double totalTokens, double retryWaste, double totalCost, double firstPassRate, JSONObject aq, JSONObject cache) {
         HTMLElement panel = add(root(), "section", "");
         panel.className = "flow-panel cost-kpi-panel";
         HTMLElement head = add(panel, "header", "");
@@ -143,6 +144,11 @@ public class Cost implements EntryPoint {
         HTMLElement strip = add(panel, "div", "");
         strip.className = "inbox-summary-grid kpi-strip";
         kpiCell(strip, Labels.t("cost.s005", "총 소비 토큰"), fmtInt(totalTokens), Icons.CHART_COLUMN);
+        if (cache != null && num(cache, "input_tokens") > 0) {
+            double input = num(cache, "input_tokens"), read = num(cache, "read_tokens");
+            kpiCell(strip, Labels.t("cost.cacheHit", "측정된 입력 캐시 적중률"),
+                    pct(read / input) + " (" + fmtInt(read) + " / " + fmtInt(input) + ")", Icons.CHART_COLUMN);
+        }
         double wasteRatio = totalTokens > 0 ? (retryWaste / totalTokens) : 0;
         kpiCell(strip, Labels.t("cost.s006", "재시도 낭비 토큰"), fmtInt(retryWaste) + " (" + pct(wasteRatio) + ")", Icons.ARROWS_ROTATE);
         kpiCell(strip, Labels.t("cost.s007", "누적 지출 비용"), "$" + fmtUsd(totalCost), Icons.BOLT);

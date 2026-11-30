@@ -39,16 +39,17 @@ var validSessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // SeatInquiry records a direct free-form consultation turn between an operator and a provisioned Seat.
 type SeatInquiry struct {
-	InquiryID string    `json:"inquiry_id"`
-	SeatID    string    `json:"seat_id"`
-	SessionID string    `json:"session_id"`
-	Zone      zone.Zone `json:"zone"`
-	Delegate  string    `json:"delegate"`
-	Question  string    `json:"question"`
-	Answer    string    `json:"answer"`
-	Source    string    `json:"source"` // "delegate_consult" | "dossier_brief" | "security_alert"
-	Error     string    `json:"error,omitempty"`
-	AskedAt   string    `json:"asked_at"`
+	CacheUsage *port.CacheUsage `json:"cache_usage,omitempty"`
+	InquiryID  string           `json:"inquiry_id"`
+	SeatID     string           `json:"seat_id"`
+	SessionID  string           `json:"session_id"`
+	Zone       zone.Zone        `json:"zone"`
+	Delegate   string           `json:"delegate"`
+	Question   string           `json:"question"`
+	Answer     string           `json:"answer"`
+	Source     string           `json:"source"` // "delegate_consult" | "dossier_brief" | "security_alert"
+	Error      string           `json:"error,omitempty"`
+	AskedAt    string           `json:"asked_at"`
 }
 
 // CloseIssueRequest specifies how an Issue should be resolved/closed (with an optional Agent-drafted or
@@ -1304,20 +1305,23 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 		}
 	}
 
-	var sessionTurns []SeatInquiry
-	if st.Zone == zone.Secure && sessID != "default" {
-		sessionTurns = append(sessionTurns, s.LoadHarnessSessionTurns(st, sessID, 6)...)
-	}
-	priorTurns := s.readSeatInquiriesForSeat(st.Zone, st.SeatID)
-	for _, turn := range priorTurns {
-		if turn.SessionID == sessID && isSubstantiveSessionTurn(turn) {
-			sessionTurns = append(sessionTurns, turn)
+	loadTurns := sync.OnceValue(func() []SeatInquiry {
+		var sessionTurns []SeatInquiry
+		if st.Zone == zone.Secure && sessID != "default" {
+			sessionTurns = append(sessionTurns, s.LoadHarnessSessionTurns(st, sessID, 6)...)
 		}
-	}
-	if len(sessionTurns) > 6 {
-		sessionTurns = sessionTurns[len(sessionTurns)-6:]
-	}
+		priorTurns := s.readSeatInquiriesForSeat(st.Zone, st.SeatID)
+		for _, turn := range priorTurns {
+			if turn.SessionID == sessID && isSubstantiveSessionTurn(turn) {
+				sessionTurns = append(sessionTurns, turn)
+			}
+		}
+		if len(sessionTurns) > 6 {
+			sessionTurns = sessionTurns[len(sessionTurns)-6:]
+		}
 
+		return sessionTurns
+	})
 	var contextSections []string
 	if inst := strings.TrimSpace(st.Instructions); inst != "" {
 		contextSections = append(contextSections, inst)
@@ -1337,9 +1341,9 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	}
 	hasNativeBinding := s.hasPersistedNativeConsultSession(st, sessID)
 	var fallbackTurnBlock string
-	if !hasNativeBinding && len(sessionTurns) > 0 {
+	if !hasNativeBinding {
 		var turnLines []string
-		for _, pt := range sessionTurns {
+		for _, pt := range loadTurns() {
 			turnLines = append(turnLines, "Q: "+pt.Question)
 			turnLines = append(turnLines, "A: "+pt.Answer)
 		}
@@ -1349,6 +1353,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	}
 
 	inqID := newRandomInquiryID("seat_" + st.SeatID)
+	var cacheUsage *port.CacheUsage
 	var answer, consultErrStr string
 	source := "dossier_brief"
 	recordedDelegate := "coordinator"
@@ -1421,6 +1426,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 					if syncBackHostSess != nil {
 						syncBackHostSess()
 					}
+					cacheUsage = out.CacheUsage
 					answer = strings.TrimSpace(out.Text)
 					source = "delegate_consult"
 					recordedDelegate = st.Delegate
@@ -1443,7 +1449,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 		if len(st.AllowedNamespaces) > 0 {
 			fmt.Fprintf(&b, "- 담당 범위: %s\n", strings.Join(st.AllowedNamespaces, ", "))
 		}
-		fmt.Fprintf(&b, "- 참조된 에이전트 지식 항목: %d개 / 현재 세션 누적 대화: %d턴\n", recalledCount, len(sessionTurns))
+		fmt.Fprintf(&b, "- 참조된 에이전트 지식 항목: %d개 / 현재 세션 누적 대화: %d턴\n", recalledCount, len(loadTurns()))
 		if consultErrStr != "" {
 			fmt.Fprintf(&b, "- 에이전트 런타임(%s) 호출 중 오류가 발생해 저장된 에이전트 지식 요약만 표시합니다.", st.Delegate)
 		} else {
@@ -1453,16 +1459,17 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	}
 
 	inq := SeatInquiry{
-		InquiryID: inqID,
-		SeatID:    st.SeatID,
-		SessionID: sessID,
-		Zone:      st.Zone,
-		Delegate:  recordedDelegate,
-		Question:  q,
-		Answer:    answer,
-		Source:    source,
-		Error:     consultErrStr,
-		AskedAt:   time.Now().Format(time.RFC3339),
+		CacheUsage: cacheUsage,
+		InquiryID:  inqID,
+		SeatID:     st.SeatID,
+		SessionID:  sessID,
+		Zone:       st.Zone,
+		Delegate:   recordedDelegate,
+		Question:   q,
+		Answer:     answer,
+		Source:     source,
+		Error:      consultErrStr,
+		AskedAt:    time.Now().Format(time.RFC3339),
 	}
 	if err := s.appendSeatInquiryRecord(inq); err != nil {
 		return SeatInquiry{}, err

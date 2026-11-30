@@ -1942,6 +1942,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 				"model_family":  prodDel.ModelFamily(),
 				"duration_ms":   runOut.DurationMS,
 				"tokens_used":   runOut.TokensUsed,
+				"cache_usage":   runOut.CacheUsage,
 				"untainted_via": untaintedVia,
 				"interrupted":   false,
 			})
@@ -1991,6 +1992,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			"model_family":  prodDel.ModelFamily(),
 			"duration_ms":   runOut.DurationMS,
 			"tokens_used":   runOut.TokensUsed,
+			"cache_usage":   runOut.CacheUsage,
 			"untainted_via": untaintedVia,
 			"interrupted":   false,
 		})

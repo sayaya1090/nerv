@@ -12,6 +12,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/telemetry"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 // SeatUsageRow summarizes token consumption, retry waste, and first-pass verification efficiency per Seat.
@@ -61,6 +62,7 @@ type CaseUsageRow struct {
 // UsageProjection aggregates token consumption, retry waste, first-pass gate rates, and rubber-stamp
 // approval quality strictly within readerZone's visibility boundary (docs/WEB_UI.md §4.5).
 type UsageProjection struct {
+	CacheUsage            *port.CacheUsage                 `json:"cache_usage,omitempty"`
 	Zone                  zone.Zone                        `json:"zone"`
 	TotalTokens           int                              `json:"total_tokens"`
 	TotalRetryWasteTokens int                              `json:"total_retry_waste_tokens"`
@@ -85,6 +87,16 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 		ByCase:     []CaseUsageRow{},
 	}
 
+	addCacheUsage := func(u *port.CacheUsage) {
+		if u == nil {
+			return
+		}
+		if proj.CacheUsage == nil {
+			proj.CacheUsage = &port.CacheUsage{}
+		}
+		proj.CacheUsage.InputTokens += u.InputTokens
+		proj.CacheUsage.ReadTokens += u.ReadTokens
+	}
 	seats, err := s.ListSeats(ctx, readerZone)
 	if err != nil {
 		return proj, err
@@ -108,6 +120,9 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 	for id, st := range seats {
 		if readerZone == zone.Open && st.Zone != zone.Open {
 			continue
+		}
+		for _, turn := range s.readSeatInquiriesForSeat(st.Zone, id) {
+			addCacheUsage(turn.CacheUsage)
 		}
 		seatAgg[id] = &SeatUsageRow{SeatID: id, Zone: st.Zone}
 	}
@@ -204,13 +219,14 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 			switch ev.Type {
 			case ledger.CellCompleted:
 				var cp struct {
-					TaskID      string `json:"task_id"`
-					Seat        string `json:"seat"`
-					Delegate    string `json:"delegate"`
-					ModelFamily string `json:"model_family"`
-					DurationMS  int64  `json:"duration_ms"`
-					TokensUsed  int    `json:"tokens_used"`
-					FanOutSlot  int    `json:"fan_out_slot"`
+					CacheUsage  *port.CacheUsage `json:"cache_usage"`
+					TaskID      string           `json:"task_id"`
+					Seat        string           `json:"seat"`
+					Delegate    string           `json:"delegate"`
+					ModelFamily string           `json:"model_family"`
+					DurationMS  int64            `json:"duration_ms"`
+					TokensUsed  int              `json:"tokens_used"`
+					FanOutSlot  int              `json:"fan_out_slot"`
 				}
 				if json.Unmarshal(ev.Data, &cp) != nil {
 					continue
@@ -226,6 +242,7 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 				if readerZone == zone.Open && tz != zone.Open {
 					continue
 				}
+				addCacheUsage(cp.CacheUsage)
 				curRun := pendingCellRun{
 					seat: cp.Seat, delegate: cp.Delegate, family: cp.ModelFamily,
 					tokens: cp.TokensUsed, durMS: cp.DurationMS,

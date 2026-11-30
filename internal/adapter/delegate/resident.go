@@ -1,0 +1,323 @@
+package delegate
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+const workerIdle = 10 * time.Minute
+
+type residentTurn struct {
+	ctx        context.Context
+	id, prompt string
+	output     func(string)
+	reply      chan turnResult
+}
+type turnResult struct {
+	out port.RunOutput
+	err error
+}
+type consultWorker struct {
+	ctx       context.Context
+	stop      context.CancelFunc
+	signature [32]byte
+	turns     chan residentTurn
+	done      chan struct{}
+	err       error // published by closing done after process cleanup
+}
+
+func (d *CLIDelegate) consultResident(ctx context.Context, home string, signature [32]byte, id, prompt string, output func(string), start func(*consultWorker) error) (port.RunOutput, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return port.RunOutput{}, err
+		}
+		if err := d.cfg.WorkerContext.Err(); err != nil {
+			return port.RunOutput{}, err
+		}
+		d.mu.Lock()
+		w := d.workers[home]
+		if w == nil {
+			lifetime, stop := context.WithCancel(d.cfg.WorkerContext)
+			w = &consultWorker{ctx: lifetime, stop: stop, signature: signature, turns: make(chan residentTurn), done: make(chan struct{})}
+			d.workers[home] = w
+			go func() {
+				w.err = start(w)
+				w.stop()
+				d.mu.Lock()
+				delete(d.workers, home)
+				close(w.done)
+				d.mu.Unlock()
+			}()
+		}
+		d.mu.Unlock()
+		if w.signature != signature {
+			w.stop()
+			select {
+			case <-w.done:
+				continue
+			case <-ctx.Done():
+				return port.RunOutput{}, ctx.Err()
+			}
+		}
+		turn := residentTurn{ctx: ctx, id: id, prompt: prompt, output: output, reply: make(chan turnResult, 1)}
+		select {
+		case w.turns <- turn:
+			// The worker owns cancellation and will never replay a submitted turn.
+			r := <-turn.reply
+			return r.out, r.err
+		case <-ctx.Done():
+			return port.RunOutput{}, ctx.Err()
+		case <-w.done:
+			if w.err != nil {
+				return port.RunOutput{}, w.err
+			}
+		}
+	}
+}
+
+func (d *CLIDelegate) CloseWorkers() {
+	d.mu.Lock()
+	pending := make([]*consultWorker, 0, len(d.workers))
+	for _, w := range d.workers {
+		w.stop()
+		pending = append(pending, w)
+	}
+	d.mu.Unlock()
+	for _, w := range pending {
+		<-w.done
+	}
+}
+
+func (c *consultOnlyDelegate) CloseWorkers() {
+	if closer, ok := c.inner.(interface{ CloseWorkers() }); ok {
+		closer.CloseWorkers()
+	}
+}
+
+func residentArgs(harness string, argv []string) []string {
+	out := make([]string, 0, len(argv)+5)
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		if harness == "magi" && (a == "-p" || a == "-output" || a == "-session") {
+			i++
+			continue
+		}
+		if harness == "agy" && strings.HasPrefix(a, "--print=") {
+			continue
+		}
+		if a == "--output-format" {
+			i++
+			continue
+		}
+		out = append(out, a)
+	}
+	switch harness {
+	case "magi":
+		return append(out, "-daemon", "-client-owned", "-no-update-check")
+	case "agy":
+		return append(out, "--input-format", "stream-json", "--output-format", "stream-json", "--print=")
+	default:
+		return append(out, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose")
+	}
+}
+
+func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, home string, secrets []string) error {
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	cmd.Stdout = writer
+	stderr := &cappedBuffer{limit: 8192}
+	cmd.Stderr = stderr
+	if d.cfg.Harness == "magi" {
+		cmd.Stdout = io.Discard
+	}
+	err = cmd.Start()
+	writer.Close()
+	if err != nil {
+		return err
+	}
+	exited := make(chan struct{})
+	var waitErr error
+	go func() { waitErr = cmd.Wait(); close(exited) }()
+	kill := func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	stopWatch := context.AfterFunc(w.ctx, kill)
+	// Close the owner pipe as well as reaping the process group, including provider plugins.
+	defer func() {
+		stopWatch()
+		in.Close()
+		select {
+		case <-exited:
+		case <-time.After(500 * time.Millisecond):
+			kill()
+			<-exited
+		}
+	}()
+	stream := bufio.NewScanner(reader)
+	stream.Buffer(make([]byte, 65536), maxDelegateCaptureBytes)
+	var daemon magiConversation
+	if d.cfg.Harness == "magi" {
+		daemon, err = openMagiConversation(w.ctx, socketDir, readPersistedNativeSessionID(home, "magi"), exited)
+		if err != nil {
+			select {
+			case <-exited:
+				return fmt.Errorf("magi daemon startup: %w (%s)", err, zone.RedactSecrets(stderr.String(), secrets...))
+			default:
+				return err
+			}
+		}
+		defer daemon.close()
+		stopRead := context.AfterFunc(w.ctx, daemon.close)
+		defer stopRead()
+	}
+	idle := time.NewTimer(workerIdle)
+	defer idle.Stop()
+	for {
+		select {
+		case <-w.ctx.Done():
+			return w.ctx.Err()
+		case <-idle.C:
+			return nil
+		case <-exited:
+			if waitErr != nil {
+				return fmt.Errorf("%s worker exited: %w", d.cfg.Harness, waitErr)
+			}
+			return io.EOF
+		case t := <-w.turns:
+			now := time.Now()
+			var transcript string
+			var offset int64
+			if d.cfg.Harness == "agy" {
+				transcript = agyTranscript(home, readPersistedNativeSessionID(home, "agy"))
+				if fi, e := os.Stat(transcript); e == nil {
+					offset = fi.Size()
+				}
+			}
+			ap := &activeProc{pgid: cmd.Process.Pid, done: exited}
+			d.mu.Lock()
+			if t.id != "" {
+				d.procs[t.id] = ap
+			}
+			d.mu.Unlock()
+			stopTurn := context.AfterFunc(t.ctx, w.stop)
+			emitted := false
+			emit := func(line string) {
+				if t.output != nil {
+					if normalized := normalizeAgentStreamLine(line); normalized != "" {
+						t.output(zone.RedactSecrets(normalized, secrets...) + "\n")
+						emitted = true
+					}
+				}
+			}
+			var raw, native string
+			if d.cfg.Harness == "magi" {
+				raw, native, err = daemon.turn(w.ctx, t.prompt, emit)
+			} else {
+				raw, native, err = streamTurn(d.cfg.Harness, in, stream, t.prompt, emit)
+			}
+			stopTurn()
+			d.mu.Lock()
+			delete(d.procs, t.id)
+			d.mu.Unlock()
+			var out port.RunOutput
+			if err == nil {
+				if native != "" {
+					writePersistedNativeSessionID(home, d.cfg.Harness, native)
+				}
+				out.Text, out.TokensUsed = NormalizeHarnessOutput(d.cfg.Harness, raw, false)
+				out.CacheUsage = readCacheUsage(d.cfg.Harness, raw)
+				if d.cfg.Harness == "agy" {
+					path := agyTranscript(home, native)
+					if path != transcript {
+						offset = 0
+					}
+					out.CacheUsage = agyTranscriptUsage(path, offset)
+				}
+				out.Text = zone.RedactSecrets(out.Text, secrets...)
+				if msg := ExtractHarnessErrorMessage(d.cfg.Harness, raw); msg != "" && out.Text == "" {
+					if msg == errHeadlessCommandDenied.Error() {
+						err = errHeadlessCommandDenied
+					} else {
+						err = errors.New(msg)
+					}
+				}
+				if out.Text == "" && err == nil {
+					err = errors.New("worker returned an empty response")
+				}
+				if !emitted && t.output != nil && out.Text != "" {
+					t.output(out.Text)
+				}
+			}
+			if t.ctx.Err() != nil {
+				err = t.ctx.Err()
+			} else if err != nil && !errors.Is(err, errHeadlessCommandDenied) {
+				err = errors.New(zone.RedactSecrets(err.Error(), secrets...))
+			}
+			out.ModelFamily = d.ModelFamily()
+			out.DurationMS = time.Since(now).Milliseconds()
+			t.reply <- turnResult{out, err}
+			if err != nil && !errors.Is(err, errHeadlessCommandDenied) {
+				return err
+			}
+			idle.Reset(workerIdle)
+		}
+	}
+}
+
+func streamTurn(harness string, in io.Writer, stream *bufio.Scanner, prompt string, emit func(string)) (string, string, error) {
+	kind := "type"
+	if harness == "agy" {
+		kind = "event"
+		prompt += headlessConsultGuidance
+	}
+	if err := json.NewEncoder(in).Encode(map[string]any{kind: "user", "message": map[string]string{"role": "user", "content": prompt}}); err != nil {
+		return "", "", err
+	}
+	for stream.Scan() {
+		var frame struct {
+			Event     string
+			Type      string
+			Result    json.RawMessage
+			SessionID string `json:"session_id"`
+			IsError   bool   `json:"is_error"`
+		}
+		if err := json.Unmarshal(stream.Bytes(), &frame); err != nil {
+			return "", "", err
+		}
+		if harness == "agy" && frame.Event == "result" {
+			raw := string(frame.Result)
+			return raw, ExtractNativeSessionID("agy", raw), nil
+		}
+		if harness == "claude" && frame.Type == "assistant" {
+			emit(stream.Text())
+		}
+		if harness == "claude" && frame.Type == "result" {
+			if frame.IsError {
+				return "", "", fmt.Errorf("claude: %s", frame.Result)
+			}
+			return stream.Text(), frame.SessionID, nil
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return "", "", err
+	}
+	return "", "", io.ErrUnexpectedEOF
+}

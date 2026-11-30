@@ -1232,15 +1232,7 @@ func InjectNativeResumeArg(harness string, argv []string, nativeSessionID string
 		}
 		out := make([]string, 0, len(argv)+2)
 		out = append(out, "--resume", id)
-		for _, a := range argv {
-			if a == "--restricted" {
-				// Keep built-in tool schemas identical to interactive terminal sessions so Anthropic's
-				// prefix KV cache hits on Question #1; `--permission-mode plan` + outer OS Seatbelt
-				// `(deny file-write*)` already block all mutations at the kernel level.
-				continue
-			}
-			out = append(out, a)
-		}
+		out = append(out, argv...)
 		return out, true
 	case "codex":
 		if len(argv) == 0 || argv[0] != "exec" || slices.Contains(argv, "resume") {

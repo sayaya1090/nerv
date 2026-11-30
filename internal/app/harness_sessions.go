@@ -9,12 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -1415,25 +1417,58 @@ func writeAtomicFileCopy(srcPath, dstPath string, perm os.FileMode) error {
 	return nil
 }
 
-func stageHostFileIntoSandbox(hostPath, sandboxPath string) (preSize int64, preModNano int64, hostPerm os.FileMode, hostOrigSize int64, ok bool) {
-	hInfo, err := os.Stat(hostPath)
-	if err != nil || !hInfo.Mode().IsRegular() {
-		return 0, 0, 0, 0, false
+// Import a host file once. After import the local harness owns its continuation.
+func importSessionFile(host, local string) bool {
+	if info, err := os.Stat(local); err == nil {
+		return info.Mode().IsRegular()
 	}
-	hostPerm = hInfo.Mode().Perm()
-	hostOrigSize = hInfo.Size()
-	sbInfo, sbErr := os.Stat(sandboxPath)
-	needCopy := sbErr != nil || !sbInfo.Mode().IsRegular() || hInfo.Size() > sbInfo.Size() || hInfo.ModTime().After(sbInfo.ModTime())
-	if needCopy {
-		if writeAtomicFileCopy(hostPath, sandboxPath, 0o600) != nil {
-			return 0, 0, 0, 0, false
-		}
-		sbInfo, sbErr = os.Stat(sandboxPath)
+	return writeAtomicFileCopy(host, local, 0600) == nil
+}
+
+// Append only when the current host file is an exact prefix of the local log.
+// O_APPEND also preserves external writes made after the prefix check.
+func appendSessionSuffix(host, local string, before os.FileInfo) bool {
+	dst, err := os.OpenFile(host, os.O_RDWR|os.O_APPEND|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return false
 	}
-	if sbErr != nil {
-		return 0, 0, 0, 0, false
+	defer dst.Close()
+	if syscall.Flock(int(dst.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return false
 	}
-	return sbInfo.Size(), sbInfo.ModTime().UnixNano(), hostPerm, hostOrigSize, true
+	src, err := os.OpenFile(local, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return false
+	}
+	defer src.Close()
+	a, err := dst.Stat()
+	if err != nil || before == nil || !os.SameFile(before, a) || before.Size() != a.Size() || !before.ModTime().Equal(a.ModTime()) || !a.Mode().IsRegular() {
+		return false
+	}
+	b, err := src.Stat()
+	if err != nil || !b.Mode().IsRegular() || b.Size() <= a.Size() {
+		return false
+	}
+	n := b.Size() - a.Size()
+	if n > 64<<20 {
+		return false
+	}
+	h1, h2 := sha256.New(), sha256.New()
+	if _, err = io.CopyN(h1, dst, a.Size()); err != nil {
+		return false
+	}
+	if _, err = io.CopyN(h2, src, a.Size()); err != nil || !bytes.Equal(h1.Sum(nil), h2.Sum(nil)) {
+		return false
+	}
+	tail := make([]byte, n)
+	if _, err = io.ReadFull(src, tail); err != nil || tail[len(tail)-1] != '\n' {
+		return false
+	}
+	if current, err := dst.Stat(); err != nil || current.Size() != a.Size() {
+		return false
+	}
+	written, err := dst.Write(tail)
+	return err == nil && written == len(tail)
 }
 
 func writeSessionHomeBinding(sessionHome, harness, nativeID string) bool {
@@ -1454,11 +1489,19 @@ func writeSessionHomeBinding(sessionHome, harness, nativeID string) bool {
 		return false
 	}
 	dst := filepath.Join(sessionHome, ".nerv-session-binding.json")
-	tmp := dst + ".tmp"
-	if os.WriteFile(tmp, raw, 0o600) != nil {
+	if current, e := os.ReadFile(dst); e == nil && bytes.Equal(raw, current) {
+		return true
+	}
+	tmp, err := os.CreateTemp(sessionHome, ".nerv-binding-*")
+	if err != nil {
 		return false
 	}
-	return os.Rename(tmp, dst) == nil
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(raw)
+	if closeErr := tmp.Close(); err != nil || closeErr != nil {
+		return false
+	}
+	return os.Rename(tmp.Name(), dst) == nil
 }
 
 func (s *Service) invalidateHarnessSessionCaches(delegateName, repoPath string, hostPaths ...string) {
@@ -1472,10 +1515,8 @@ func (s *Service) invalidateHarnessSessionCaches(delegateName, repoPath string, 
 	}
 }
 
-// StageExistingHarnessSession stages an existing repository-scoped host CLI session (`magi`, `claude`, `codex`, `agy`)
-// into the Seat's isolated `sessionHome` BEFORE `Consult` so even Question #1 resumes and appends to that exact
-// native session (hitting the LLM provider's Prefix KV Cache immediately), and returns `syncBack` to atomically
-// persist the newly appended turn back to the host CLI session store once `Consult` succeeds.
+// StageExistingHarnessSession imports repository-scoped native sessions into the
+// seat home. JSONL sessions can publish a compatible suffix after a successful turn.
 func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.Seat, sessionID, workdir string) (bool, func()) {
 	if st.Zone != zone.Secure {
 		return false, nil
@@ -1498,6 +1539,25 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 	}
 	del := strings.ToLower(strings.TrimSpace(st.Delegate))
 
+	stageLog := func(host, local string) (bool, func()) {
+		before, err := os.Stat(host)
+		if err != nil || !importSessionFile(host, local) || !writeSessionHomeBinding(sessionHome, del, cleanSess) {
+			return false, nil
+		}
+		return true, func() {
+			candidates := []string{local}
+			if del == "codex" {
+				others, _ := filepath.Glob(filepath.Join(sessionHome, ".codex", "sessions", "*", "*", "*", "*"+cleanSess+".jsonl"))
+				candidates = append(candidates, others...)
+			}
+			for _, path := range candidates {
+				if appendSessionSuffix(host, path, before) {
+					s.invalidateHarnessSessionCaches(del, repoPath, host)
+					break
+				}
+			}
+		}
+	}
 	switch del {
 	case "magi":
 		encRepo := encodeWorkdirHyphen(repoPath)
@@ -1524,21 +1584,7 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 			return false, nil
 		}
 		sandboxPath := filepath.Join(sessionHome, ".magi-data", "projects", encodeWorkdirHyphen(effWorkdir), cleanSess+".jsonl")
-		preSize, preMod, hostPerm, hostOrigSize, ok := stageHostFileIntoSandbox(hostPath, sandboxPath)
-		if !ok || !writeSessionHomeBinding(sessionHome, "magi", cleanSess) {
-			return false, nil
-		}
-		return true, func() {
-			sbInfo, err := os.Stat(sandboxPath)
-			if err != nil || !sbInfo.Mode().IsRegular() {
-				return
-			}
-			if (sbInfo.Size() > preSize || sbInfo.ModTime().UnixNano() > preMod) && sbInfo.Size() >= hostOrigSize {
-				if writeAtomicFileCopy(sandboxPath, hostPath, hostPerm) == nil {
-					s.invalidateHarnessSessionCaches("magi", repoPath, hostPath)
-				}
-			}
-		}
+		return stageLog(hostPath, sandboxPath)
 
 	case "claude":
 		root := claudeConfigDir()
@@ -1551,21 +1597,7 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 			return false, nil
 		}
 		sandboxPath := filepath.Join(sessionHome, ".claude", "projects", encodeWorkdirHyphen(effWorkdir), cleanSess+".jsonl")
-		preSize, preMod, hostPerm, hostOrigSize, ok := stageHostFileIntoSandbox(hostPath, sandboxPath)
-		if !ok || !writeSessionHomeBinding(sessionHome, "claude", cleanSess) {
-			return false, nil
-		}
-		return true, func() {
-			sbInfo, err := os.Stat(sandboxPath)
-			if err != nil || !sbInfo.Mode().IsRegular() {
-				return
-			}
-			if (sbInfo.Size() > preSize || sbInfo.ModTime().UnixNano() > preMod) && sbInfo.Size() >= hostOrigSize {
-				if writeAtomicFileCopy(sandboxPath, hostPath, hostPerm) == nil {
-					s.invalidateHarnessSessionCaches("claude", repoPath, hostPath)
-				}
-			}
-		}
+		return stageLog(hostPath, sandboxPath)
 
 	case "codex":
 		cdxHome := codexHomeDir()
@@ -1589,34 +1621,12 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 			rel = filepath.Join("2026", "01", "01", filepath.Base(hostPath))
 		}
 		sandboxPath := filepath.Join(sessionHome, ".codex", "sessions", rel)
-		preSize, preMod, hostPerm, hostOrigSize, ok := stageHostFileIntoSandbox(hostPath, sandboxPath)
-		if !ok || !writeSessionHomeBinding(sessionHome, "codex", cleanSess) {
-			return false, nil
-		}
-		return true, func() {
-			bestSB := sandboxPath
-			bestInfo, bErr := os.Stat(bestSB)
-			sbMatches, _ := filepath.Glob(filepath.Join(sessionHome, ".codex", "sessions", "*", "*", "*", "*"+cleanSess+".jsonl"))
-			for _, cand := range sbMatches {
-				if ci, cErr := os.Stat(cand); cErr == nil && ci.Mode().IsRegular() {
-					if bErr != nil || ci.Size() > bestInfo.Size() || ci.ModTime().After(bestInfo.ModTime()) {
-						bestSB = cand
-						bestInfo = ci
-						bErr = nil
-					}
-				}
-			}
-			if bErr != nil || !bestInfo.Mode().IsRegular() {
-				return
-			}
-			if (bestInfo.Size() > preSize || bestInfo.ModTime().UnixNano() > preMod) && bestInfo.Size() >= hostOrigSize {
-				if writeAtomicFileCopy(bestSB, hostPath, hostPerm) == nil {
-					s.invalidateHarnessSessionCaches("codex", repoPath, hostPath)
-				}
-			}
-		}
+		return stageLog(hostPath, sandboxPath)
 
 	case "agy":
+		if s.hasPersistedNativeConsultSession(st, cleanSess) {
+			return true, nil
+		}
 		root := agyDataDir()
 		if root == "" {
 			return false, nil
@@ -1654,82 +1664,28 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 		if hErr != nil || !hConvInfo.Mode().IsRegular() {
 			return false, nil
 		}
-		hostPerm := hConvInfo.Mode().Perm()
-		hostOrigSize := hConvInfo.Size()
-		var preSize, preMod int64
-		if isSQLiteConv {
-			sbInfo, sbErr := os.Stat(sbConvDB)
-			if sbErr != nil || hConvInfo.ModTime().After(sbInfo.ModTime()) || hConvInfo.Size() > sbInfo.Size() {
-				if backupSQLiteConvDB(ctx, hostConvDB, sbConvDB, 0o600) != nil {
+		// Native AGY databases can be edited concurrently by a terminal process.
+		// Keep the imported continuation in the seat home and never replace that live database.
+		if _, err := os.Stat(sbConvDB); os.IsNotExist(err) {
+			if isSQLiteConv {
+				if backupSQLiteConvDB(ctx, hostConvDB, sbConvDB, 0600) != nil {
 					return false, nil
 				}
-				sbInfo, sbErr = os.Stat(sbConvDB)
-			}
-			if sbErr != nil {
-				return false, nil
-			}
-			preSize, preMod = sbInfo.Size(), sbInfo.ModTime().UnixNano()
-			sbSummariesDB := filepath.Join(sbAgyRoot, "conversation_summaries.db")
-			_ = syncAgySummarySingleRow(ctx, dbPath, sbSummariesDB, cleanSess, true)
-		} else {
-			var ok bool
-			preSize, preMod, hostPerm, hostOrigSize, ok = stageHostFileIntoSandbox(hostConvDB, sbConvDB)
-			if !ok {
+			} else if !importSessionFile(hostConvDB, sbConvDB) {
 				return false, nil
 			}
 		}
-		if !writeSessionHomeBinding(sessionHome, "agy", cleanSess) {
-			return false, nil
-		}
-		hostLogsDir := filepath.Join(root, "brain", cleanSess, ".system_generated", "logs")
-		sbLogsDir := filepath.Join(sbAgyRoot, "brain", cleanSess, ".system_generated", "logs")
-		type logSyncPair struct {
-			hostFile string
-			sbFile   string
-			preSize  int64
-			origSize int64
-			perm     os.FileMode
-		}
-		var logPairs []logSyncPair
-		for _, logName := range []string{"transcript.jsonl", "transcript_full.jsonl"} {
-			hp := filepath.Join(hostLogsDir, logName)
-			sp := filepath.Join(sbLogsDir, logName)
-			if lPreSize, _, lPerm, lOrig, lOK := stageHostFileIntoSandbox(hp, sp); lOK {
-				logPairs = append(logPairs, logSyncPair{hostFile: hp, sbFile: sp, preSize: lPreSize, origSize: lOrig, perm: lPerm})
-			} else {
-				logPairs = append(logPairs, logSyncPair{hostFile: hp, sbFile: sp, perm: 0o600})
+		if isSQLiteConv {
+			summaries := filepath.Join(sbAgyRoot, "conversation_summaries.db")
+			if syncAgySummarySingleRow(ctx, dbPath, summaries, cleanSess, true) != nil {
+				return false, nil
 			}
 		}
-		return true, func() {
-			synced := false
-			if sbInfo, err := os.Stat(sbConvDB); err == nil && sbInfo.Mode().IsRegular() {
-				sbChanged := sbInfo.Size() > preSize || sbInfo.ModTime().UnixNano() > preMod
-				if wlInfo, wlErr := os.Stat(sbConvDB + "-wal"); wlErr == nil && wlInfo.Size() > 0 {
-					sbChanged = true
-				}
-				if sbChanged && sbInfo.Size() >= hostOrigSize {
-					if isSQLiteConv {
-						if backupSQLiteConvDB(context.Background(), sbConvDB, hostConvDB, hostPerm) == nil {
-							synced = true
-							sbSummariesDB := filepath.Join(sbAgyRoot, "conversation_summaries.db")
-							_ = syncAgySummarySingleRow(context.Background(), sbSummariesDB, dbPath, cleanSess, false)
-						}
-					} else if writeAtomicFileCopy(sbConvDB, hostConvDB, hostPerm) == nil {
-						synced = true
-					}
-				}
-			}
-			for _, lp := range logPairs {
-				if li, lErr := os.Stat(lp.sbFile); lErr == nil && li.Mode().IsRegular() && li.Size() > lp.preSize && li.Size() >= lp.origSize {
-					if writeAtomicFileCopy(lp.sbFile, lp.hostFile, lp.perm) == nil {
-						synced = true
-					}
-				}
-			}
-			if synced {
-				s.invalidateHarnessSessionCaches("agy", repoPath, hostConvDB)
-			}
+		for _, name := range []string{"transcript.jsonl", "transcript_full.jsonl"} {
+			rel := filepath.Join("brain", cleanSess, ".system_generated", "logs", name)
+			importSessionFile(filepath.Join(root, rel), filepath.Join(sbAgyRoot, rel))
 		}
+		return writeSessionHomeBinding(sessionHome, del, cleanSess), nil
 	}
 	return false, nil
 }

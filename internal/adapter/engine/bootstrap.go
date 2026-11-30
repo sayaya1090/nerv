@@ -25,6 +25,7 @@ var DefaultHarnesses = []string{"magi", "agy", "claude", "codex", "opencode"}
 
 // Options configures execution-engine or read-only consult assembly for `cmd/nerv` and `cmd/nerv-web`.
 type Options struct {
+	WorkerContext        context.Context // lifetime of the web server; nil for standalone CLI calls
 	StateDir             string
 	ConfigPath           string
 	RepoRoot             string
@@ -136,6 +137,7 @@ func BuildDelegates(opts Options, cfg *config.Config, primaryRepo string, extraR
 		}
 		var adapter port.DelegateAdapter = delegate.NewCLIDelegate(delegate.Config{
 			Harness:              name,
+			WorkerContext:        opts.WorkerContext,
 			BinaryOverride:       binOverride,
 			Model:                modelOverride,
 			ModelFamilyOverride:  familyOverride,

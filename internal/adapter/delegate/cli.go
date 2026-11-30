@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"io"
 	"io/fs"
 	"os"
@@ -22,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -50,6 +50,7 @@ const (
 // Config configures a native CLI harness adapter (magi, agy, claude, codex, opencode).
 // OS sandboxing is ENABLED BY DEFAULT (`DisableOSSandbox == false`, fail-closed).
 type Config struct {
+	WorkerContext        context.Context                 // nil leaves this adapter in one-shot mode
 	Harness              string                          // "magi" | "agy" | "claude" | "codex" | "opencode"
 	BinaryOverride       string                          // optional explicit executable path (used in tests or custom installs)
 	Model                string                          // optional model identifier passed via --model / -model
@@ -137,9 +138,10 @@ type activeProc struct {
 // CLIDelegate implements port.DelegateAdapter with default-on OS sandboxing, loopback egress proxying
 // for remote secure endpoints, isolated per-run HOME, environment scrubbing, and full tree-hash checks.
 type CLIDelegate struct {
-	cfg   Config
-	mu    sync.Mutex
-	procs map[string]*activeProc
+	cfg     Config
+	mu      sync.Mutex
+	procs   map[string]*activeProc
+	workers map[string]*consultWorker
 }
 
 // NewCLIDelegate constructs a DelegateAdapter with OS sandboxing enabled by default.
@@ -148,8 +150,9 @@ func NewCLIDelegate(cfg Config) *CLIDelegate {
 		cfg.InterruptGrace = 5 * time.Second
 	}
 	return &CLIDelegate{
-		cfg:   cfg,
-		procs: make(map[string]*activeProc),
+		cfg:     cfg,
+		procs:   make(map[string]*activeProc),
+		workers: make(map[string]*consultWorker),
 	}
 }
 
@@ -589,9 +592,18 @@ func writePersistedNativeSessionID(sessionHome, harness, nativeID string) {
 		return
 	}
 	p := filepath.Join(sessionHome, ".nerv-session-binding.json")
-	tmp := p + ".tmp"
-	if os.WriteFile(tmp, raw, 0o600) == nil {
-		_ = os.Rename(tmp, p)
+	writeSessionMetadata(p, raw)
+}
+
+func writeSessionMetadata(path string, data []byte) {
+	f, err := os.CreateTemp(filepath.Dir(path), ".nerv-meta-*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil && closeErr == nil {
+		_ = os.Rename(f.Name(), path)
 	}
 }
 
@@ -702,7 +714,51 @@ func (d *CLIDelegate) runProcessWithSession(
 			resumed = true
 		}
 	}
+	if d.cfg.WorkerContext != nil && readOnly && schemaFile == "" && !d.cfg.DisableOSSandbox && effectiveZone == zone.Secure &&
+		(d.cfg.Harness == "agy" || d.cfg.Harness == "magi" || d.cfg.Harness == "claude") {
+		if binary, e := exec.LookPath(d.binaryName()); e == nil && d.isNativeHarnessBinary(binary) {
+			ep, e := d.resolveEffectiveEndpoint(effectiveZone, reqEP)
+			if e != nil {
+				return port.RunOutput{}, e
+			}
+			signature, e := json.Marshal([]any{workdir, ep, baseArgv, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone)})
+			if e != nil {
+				return port.RunOutput{}, e
+			}
+			return d.consultResident(ctx, sessionHome, sha256.Sum256(signature), runID, stdinText, onOutput, func(w *consultWorker) error {
+				_, err := d.runProcessInternal(w.ctx, "", sessionHome, workdir, reqZone, reqEP, true, false, "", tryArgv, "", nil, w)
+				return err
+			})
+		}
+	}
+	d.mu.Lock()
+	w := d.workers[sessionHome]
+	d.mu.Unlock()
+	if w != nil {
+		w.stop()
+		select {
+		case <-w.done:
+		case <-ctx.Done():
+			return port.RunOutput{}, ctx.Err()
+		}
+	}
+	// Cache this exact binary's rejected option across short-lived CLI invocations.
+	var fingerprint string
+	marker := filepath.Join(sessionHome, ".nerv-magi-resume-unsupported")
+	if resumed && d.cfg.Harness == "magi" {
+		if path, e := exec.LookPath(d.binaryName()); e == nil {
+			if info, e := os.Stat(path); e == nil {
+				fingerprint = fmt.Sprintf("%s/%d/%d", path, info.Size(), info.ModTime().UnixNano())
+			}
+		}
+		if saved, e := os.ReadFile(marker); e == nil && fingerprint != "" && string(saved) == fingerprint {
+			return port.RunOutput{}, port.ErrNativeResumeUnsupported
+		}
+	}
 	out, err := d.runProcessInternal(ctx, runID, sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, tryArgv, stdinText, onOutput)
+	if errors.Is(err, port.ErrNativeResumeUnsupported) && fingerprint != "" {
+		writeSessionMetadata(marker, []byte(fingerprint))
+	}
 	if err != nil && resumed && ctx.Err() == nil && isMissingNativeSessionError(err) {
 		clearPersistedNativeSessionID(sessionHome)
 		return d.runProcessInternal(ctx, runID, sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, baseArgv, stdinText, onOutput)
@@ -736,6 +792,7 @@ func (d *CLIDelegate) runProcessInternal(
 	argv []string,
 	stdinText string,
 	onOutput func(string),
+	resident ...*consultWorker,
 ) (port.RunOutput, error) {
 	if err := AssertSafeArgs(argv); err != nil {
 		return port.RunOutput{}, err
@@ -771,6 +828,14 @@ func (d *CLIDelegate) runProcessInternal(
 	var sandboxHome string
 	if strings.TrimSpace(persistentHome) != "" {
 		sandboxHome = persistentHome
+		lock, lockErr := os.OpenFile(filepath.Join(sandboxHome, ".nerv-worker.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+		if lockErr != nil {
+			return port.RunOutput{}, lockErr
+		}
+		defer lock.Close()
+		if lockErr = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); lockErr != nil {
+			return port.RunOutput{}, fmt.Errorf("session is in use: %w", lockErr)
+		}
 		defer scrubEphemeralSessionSecrets(sandboxHome)
 	} else {
 		sandboxHome, err = os.MkdirTemp(rtRoot, "home-*")
@@ -780,7 +845,12 @@ func (d *CLIDelegate) runProcessInternal(
 		defer os.RemoveAll(sandboxHome)
 	}
 
-	sandboxTmp, err := os.MkdirTemp(rtRoot, "tmp-*")
+	tmpParent := rtRoot
+	if len(resident) > 0 && d.cfg.Harness == "magi" {
+		// The daemon appends its workspace key to the socket path (104 bytes on Darwin).
+		tmpParent = "/tmp"
+	}
+	sandboxTmp, err := os.MkdirTemp(tmpParent, "nw-*")
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -928,6 +998,31 @@ func (d *CLIDelegate) runProcessInternal(
 		DeniedReadPaths:       effectiveDenied,
 	}
 	var openCodePW string
+	var socketDir string
+	if len(resident) > 0 {
+		execArgv = residentArgs(d.cfg.Harness, execArgv)
+		if d.cfg.Harness == "magi" {
+			// Magi locks the directory containing its executable even with automatic
+			// updates disabled. Give the daemon a private install, never write access to the host install.
+			original, openErr := os.Open(binPath)
+			if openErr != nil {
+				return port.RunOutput{}, openErr
+			}
+			privateBin := filepath.Join(sandboxTmp, "magi")
+			dst, copyErr := os.OpenFile(privateBin, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
+			if copyErr == nil {
+				_, copyErr = io.Copy(dst, original)
+				copyErr = errors.Join(copyErr, dst.Close())
+			}
+			original.Close()
+			if copyErr != nil {
+				return port.RunOutput{}, copyErr
+			}
+			binPath = privateBin
+			socketDir = sandboxTmp
+			childEnv = append(childEnv, "MAGI_SOCKET_DIR="+socketDir)
+		}
+	}
 	if !d.cfg.DisableOSSandbox {
 		if d.cfg.Harness == "opencode" && nativeHarnessBin && runtime.GOOS == "darwin" {
 			srvURL, extraPort, pw, stopSrv, sErr := startSandboxedOpenCodeServer(ctx, binPath, workdir, childEnv, sbSpec, d.cfg.InterruptGrace)
@@ -968,6 +1063,9 @@ func (d *CLIDelegate) runProcessInternal(
 	cmd.Env = childEnv
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = defaultProcessWaitDelay
+	if len(resident) > 0 {
+		return port.RunOutput{}, d.serveResident(resident[0], cmd, socketDir, persistentHome, redactSecrets)
+	}
 	if stdinText != "" {
 		cmd.Stdin = strings.NewReader(stdinText)
 	}
@@ -1022,6 +1120,7 @@ func (d *CLIDelegate) runProcessInternal(
 		Text:        outText,
 		ModelFamily: d.ModelFamily(),
 		TokensUsed:  outTokens,
+		CacheUsage:  readCacheUsage(d.cfg.Harness, stdout.String()),
 		DurationMS:  dur,
 	}
 	if waitErr != nil {

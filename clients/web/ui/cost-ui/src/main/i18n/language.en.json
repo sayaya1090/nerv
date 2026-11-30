@@ -1,4 +1,5 @@
 {
+  "cost.cacheHit": "Measured input cache hit rate",
   "cost.s001": "No execution cost or token records collected yet.",
   "cost.s002": "Security zone token spend & approval audit summary",
   "cost.s003": "Rubber-stamp warning",

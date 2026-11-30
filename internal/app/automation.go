@@ -1096,6 +1096,7 @@ func (s *Service) runCompetitiveFanOutTask(
 				"model_family":  cr.prodDel.ModelFamily(),
 				"duration_ms":   cr.runOut.DurationMS,
 				"tokens_used":   cr.runOut.TokensUsed,
+				"cache_usage":   cr.runOut.CacheUsage,
 				"untainted_via": cr.untaintedVia,
 				"fan_out_slot":  i + 1,
 				"interrupted":   false,
