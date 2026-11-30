@@ -1427,6 +1427,117 @@ func importSessionFile(host, local string) bool {
 
 // Append only when the current host file is an exact prefix of the local log.
 // O_APPEND also preserves external writes made after the prefix check.
+// stageMagiSessionForWorkdir copies a host Magi JSONL session into a session worktree's
+// projects directory and rewrites line 1's session.created workdir to effWorkdir so Magi's
+// daemon workspace check accepts resume inside the isolated worktree.
+func stageMagiSessionForWorkdir(host, local, effWorkdir string) bool {
+	if _, err := os.Stat(local); err == nil {
+		// Already staged: check if line 1 already has effWorkdir; if so, preserve local continuation!
+		if f, oErr := os.Open(local); oErr == nil {
+			r := bufio.NewReader(f)
+			first, _ := r.ReadBytes('\n')
+			_ = f.Close()
+			if rewritten, changed := rewriteMagiCreatedWorkdir(first, effWorkdir); !changed {
+				return true
+			} else if len(rewritten) > 0 {
+				return rewriteFirstLineInPlace(local, rewritten)
+			}
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(local), 0o700); err != nil {
+		return false
+	}
+	src, err := os.Open(host)
+	if err != nil {
+		return false
+	}
+	defer src.Close()
+	r := bufio.NewReader(src)
+	first, rErr := r.ReadBytes('\n')
+	if rErr != nil && rErr != io.EOF {
+		return false
+	}
+	rewritten, _ := rewriteMagiCreatedWorkdir(first, effWorkdir)
+	tmp, err := os.CreateTemp(filepath.Dir(local), ".magi-stage-*")
+	if err != nil {
+		return false
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(rewritten); err != nil {
+		_ = tmp.Close()
+		return false
+	}
+	if rErr != io.EOF {
+		if _, err := io.Copy(tmp, r); err != nil {
+			_ = tmp.Close()
+			return false
+		}
+	}
+	if err := tmp.Close(); err != nil {
+		return false
+	}
+	return os.Rename(tmp.Name(), local) == nil
+}
+
+func rewriteFirstLineInPlace(path string, newFirstLine []byte) bool {
+	src, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer src.Close()
+	r := bufio.NewReader(src)
+	if _, err := r.ReadBytes('\n'); err != nil && err != io.EOF {
+		return false
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".magi-rewrite-*")
+	if err != nil {
+		return false
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(newFirstLine); err != nil {
+		_ = tmp.Close()
+		return false
+	}
+	if _, err := io.Copy(tmp, r); err != nil {
+		_ = tmp.Close()
+		return false
+	}
+	if err := tmp.Close(); err != nil {
+		return false
+	}
+	return os.Rename(tmp.Name(), path) == nil
+}
+
+func rewriteMagiCreatedWorkdir(line []byte, effWorkdir string) ([]byte, bool) {
+	trimmed := bytes.TrimSpace(line)
+	if len(trimmed) == 0 {
+		return line, false
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(trimmed, &doc); err != nil {
+		return line, false
+	}
+	if t, _ := doc["type"].(string); t != "session.created" {
+		return line, false
+	}
+	data, ok := doc["data"].(map[string]any)
+	if !ok {
+		return line, false
+	}
+	cur, _ := data["workdir"].(string)
+	if cur == effWorkdir {
+		return line, false
+	}
+	data["workdir"] = effWorkdir
+	delete(data, "project")
+	doc["data"] = data
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return line, false
+	}
+	return append(out, '\n'), true
+}
+
 func appendSessionSuffix(host, local string, before os.FileInfo) bool {
 	dst, err := os.OpenFile(host, os.O_RDWR|os.O_APPEND|syscall.O_NOFOLLOW, 0)
 	if err != nil {
@@ -1584,6 +1695,12 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 			return false, nil
 		}
 		sandboxPath := filepath.Join(sessionHome, ".magi-data", "projects", encodeWorkdirHyphen(effWorkdir), cleanSess+".jsonl")
+		if effWorkdir != repoPath {
+			if !stageMagiSessionForWorkdir(hostPath, sandboxPath, effWorkdir) || !writeSessionHomeBinding(sessionHome, del, cleanSess) {
+				return false, nil
+			}
+			return true, nil
+		}
 		return stageLog(hostPath, sandboxPath)
 
 	case "claude":

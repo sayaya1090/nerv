@@ -944,7 +944,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 0, fmt.Sprintf("작업공간 생성 실패 (대상 브랜치 %q): %v", targetBranch, err))
 	}
 	defer release()
-	if provider != nil && !s.hasPersistedNativeConsultSession(seat, sessID) {
+	if provider != nil {
 		s.StageExistingHarnessSession(ctx, seat, sessID, workCell.Path)
 	}
 
@@ -1454,7 +1454,7 @@ func (s *Service) solveCaseBySteps(
 			_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
 			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("작업공간 생성 실패 (%s): %v", stepSeat.SeatID, cellErr))
 		}
-		if provider != nil && !s.hasPersistedNativeConsultSession(stepSeat, stepSessID) {
+		if provider != nil {
 			s.StageExistingHarnessSession(ctx, stepSeat, stepSessID, workCell.Path)
 		}
 

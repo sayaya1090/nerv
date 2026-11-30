@@ -110,7 +110,7 @@ func fetchHostAntigravityKeyringSecret(ctx context.Context) (string, error) {
 	raw, err := readOnce()
 	if err == nil {
 		_, _, exp, sErr := SanitizeAntigravityKeyringSecret(raw)
-		if sErr == nil && (exp.IsZero() || time.Until(exp) > 2*time.Minute) {
+		if sErr == nil && (exp.IsZero() || time.Until(exp) > 20*time.Minute) {
 			return raw, nil
 		}
 	}

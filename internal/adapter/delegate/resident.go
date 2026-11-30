@@ -36,6 +36,7 @@ type consultWorker struct {
 	ctx          context.Context
 	stop         context.CancelFunc
 	signature    [32]byte
+	startedAt    time.Time
 	turns        chan residentTurn
 	done         chan struct{}
 	err          error // published by closing done after process cleanup
@@ -53,7 +54,7 @@ func (d *CLIDelegate) consultResident(ctx context.Context, home string, signatur
 		w := d.workers[home]
 		if w == nil {
 			lifetime, stop := context.WithCancel(d.cfg.WorkerContext)
-			w = &consultWorker{ctx: lifetime, stop: stop, signature: signature, turns: make(chan residentTurn), done: make(chan struct{})}
+			w = &consultWorker{ctx: lifetime, stop: stop, signature: signature, startedAt: time.Now(), turns: make(chan residentTurn), done: make(chan struct{})}
 			d.workers[home] = w
 			go func() {
 				w.err = start(w)
@@ -65,7 +66,8 @@ func (d *CLIDelegate) consultResident(ctx context.Context, home string, signatur
 			}()
 		}
 		d.mu.Unlock()
-		if w.signature != signature {
+		oauthStale := d.cfg.Harness == "agy" && !w.startedAt.IsZero() && time.Since(w.startedAt) > 30*time.Minute
+		if w.signature != signature || oauthStale {
 			w.stop()
 			select {
 			case <-w.done:
@@ -79,6 +81,9 @@ func (d *CLIDelegate) consultResident(ctx context.Context, home string, signatur
 		case w.turns <- turn:
 			// The worker owns cancellation and will never replay a submitted turn.
 			r := <-turn.reply
+			if d.cfg.Harness == "agy" && ((r.err != nil && strings.Contains(r.err.Error(), "oauth2: token expired")) || strings.Contains(r.out.Text, "oauth2: token expired")) {
+				w.stop()
+			}
 			return r.out, r.err
 		case <-ctx.Done():
 			return port.RunOutput{}, ctx.Err()
