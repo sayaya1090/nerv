@@ -2991,6 +2991,19 @@ func isProtectedPathComponent(name string) bool {
 	}
 }
 
+// isThirdPartyDependencyOrCacheDir identifies package-manager install trees and build caches whose upstream
+// tarballs routinely ship `.github`, `.vscode`, `.claude`, or `.gitattributes` metadata unrelated to repo control files.
+func isThirdPartyDependencyOrCacheDir(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "node_modules", ".bun", ".pnpm-store", "bower_components",
+		".venv", "venv", "__pycache__", ".pytest_cache", ".tox",
+		".gradle", ".cargo", ".next", ".nuxt", ".turbo", ".magi":
+		return true
+	default:
+		return false
+	}
+}
+
 func snapshotProtectedCellPaths(cellPath string) map[string]string {
 	out := make(map[string]string, len(protectedCellRelPaths)+4)
 	for _, rel := range protectedCellRelPaths {
@@ -3024,6 +3037,9 @@ func snapshotProtectedCellPaths(cellPath string) map[string]string {
 			return nil
 		}
 		base := filepath.Base(p)
+		if d.IsDir() && isThirdPartyDependencyOrCacheDir(base) {
+			return filepath.SkipDir
+		}
 		if strings.EqualFold(base, ".git") {
 			rel, rErr := filepath.Rel(cellPath, p)
 			if rErr == nil && rel != ".git" {

@@ -716,6 +716,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 	if tampered := diffProtectedCellPaths(workCell.Path, protectedBefore); len(tampered) > 0 {
 		finishRun()
+		reasonMsg := "변조된 보호 경로: " + strings.Join(tampered, ", ")
 		_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
 			RunID:          runID,
 			CaseID:         c.ID,
@@ -729,9 +730,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			RequestSummary: coreGoal,
 			RequestPrompt:  directPrompt,
 			Headline:       "보안 경보: 보호 경로 변조 감지 — 작업공간 변경 폐기",
-			Excerpt:        "변조된 보호 경로: " + strings.Join(tampered, ", "),
+			Excerpt:        reasonMsg,
 		})
-		return AutonomousSolveResult{}, fmt.Errorf("protected cell paths tampered during autonomous solve: %v", tampered)
+		escRes, _ := s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 1, "보호 경로 변조 감지 — "+reasonMsg)
+		return escRes, fmt.Errorf("protected cell paths tampered during autonomous solve: %v", tampered)
 	}
 
 	if execErr != nil && execCtx.Err() != nil && ctx.Err() == nil {

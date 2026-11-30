@@ -1110,6 +1110,57 @@ func normalizeAgentStreamLine(raw string) string {
 	if tp == "step_start" || tp == "step_finish" || tp == "system" || tp == "ping" {
 		return ""
 	}
+	// Magi `-output json` wraps event payloads inside `data` (`part.appended`, `tool.started`, `council.*`).
+	if dataMap, ok := obj["data"].(map[string]any); ok {
+		switch tp {
+		case "part.appended":
+			role, _ := dataMap["role"].(string)
+			if part, ok := dataMap["part"].(map[string]any); ok {
+				kind, _ := part["kind"].(string)
+				if role == "assistant" && (kind == "" || kind == "text") {
+					if txt, _ := part["text"].(string); strings.TrimSpace(txt) != "" {
+						return strings.TrimSpace(txt)
+					}
+				}
+				if kind == "tool-call" {
+					if tc, ok := part["toolCall"].(map[string]any); ok {
+						if name, _ := tc["name"].(string); strings.TrimSpace(name) != "" {
+							return "[tool] " + strings.TrimSpace(name)
+						}
+					}
+				}
+			}
+			return ""
+		case "tool.started":
+			if toolName, _ := dataMap["tool"].(string); strings.TrimSpace(toolName) != "" {
+				return "[tool] " + strings.TrimSpace(toolName)
+			}
+			return ""
+		case "council.convened":
+			return "[council] consensus review started"
+		case "council.verdict":
+			member, _ := dataMap["member"].(string)
+			decision, _ := dataMap["decision"].(string)
+			if member != "" && decision != "" {
+				return "[council/" + member + "] " + decision
+			}
+			return ""
+		case "council.decided":
+			if dec, _ := dataMap["closingDecision"].(string); strings.TrimSpace(dec) != "" {
+				return "[council] " + strings.TrimSpace(dec)
+			}
+			return ""
+		case "error", "turn.failed":
+			if msg, _ := dataMap["message"].(string); strings.TrimSpace(msg) != "" {
+				return strings.TrimSpace(msg)
+			}
+			if errStr, _ := dataMap["error"].(string); strings.TrimSpace(errStr) != "" {
+				return strings.TrimSpace(errStr)
+			}
+		default:
+			return ""
+		}
+	}
 	if part, ok := obj["part"].(map[string]any); ok {
 		if txt, _ := part["text"].(string); strings.TrimSpace(txt) != "" {
 			return strings.TrimSpace(txt)
