@@ -3807,6 +3807,14 @@ details > summary {
     width: 100%;
   }
 }
+md-outlined-card[data-decision-id] > footer {
+  justify-content: flex-end;
+}
+md-outlined-card[data-decision-id] > footer > * {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+}
 md-outlined-card[data-seat-card] > footer,
 md-outlined-card[data-case-id] > footer,
 md-outlined-card.kcard > footer {

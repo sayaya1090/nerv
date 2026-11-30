@@ -95,7 +95,18 @@ async function run() {
       return view.dataset.screen === 'inbox' && !getComputedStyle(view).gridTemplateColumns.includes(' ');
     });
     assert.equal(isSingleColInbox, true, 'decision inbox must render as full-width stacked single-column cards');
+    const assertDecisionActionsAligned = async () => {
+      const footer = manager.locator('md-outlined-card[data-decision-id] > footer').first();
+      const aligned = await footer.evaluate(el => {
+        const last = el.lastElementChild.getBoundingClientRect();
+        const row = el.getBoundingClientRect();
+        return Math.abs(last.right - row.right) < 2 && last.width < row.width;
+      });
+      assert(aligned, 'decision controls should sit at the right edge at their natural width');
+    };
+    await assertDecisionActionsAligned();
     await manager.setViewportSize({width: 375, height: 800});
+    await assertDecisionActionsAligned();
     const mobileProtrusions = await manager.evaluate(() => {
       const bad = [];
       for (const row of document.querySelectorAll('.inbox-option-row, .inquiry-form, md-outlined-card')) {
