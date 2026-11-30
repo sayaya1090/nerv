@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/port"
 	"io"
 	"net"
 	"os"
@@ -32,6 +33,20 @@ type magiFrame struct {
 	Event json.RawMessage
 }
 
+// A session worktree's daemon filename occupies 93 of Magi's 100 socket-path bytes.
+func makeMagiRuntimeDir() (string, error) {
+	for _, name := range "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" {
+		dir := filepath.Join("/tmp", string(name))
+		err := os.Mkdir(dir, 0700)
+		if err == nil {
+			return dir, nil
+		}
+		if !os.IsExist(err) {
+			return "", err
+		}
+	}
+	return "", errors.New("all short Magi socket directories are in use")
+}
 func (m *magiConversation) close() {
 	if m.conn != nil {
 		m.conn.Close()
@@ -139,10 +154,17 @@ func (m *magiConversation) next() (f magiFrame, err error) {
 	}
 	return
 }
-func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession bool, emit func(string)) (string, string, bool, error) {
+func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession bool, emit func(string), question port.NativeQuestionHandler) (string, string, bool, error) {
 	if err := m.call(ctx, "submit", prompt); err != nil {
 		return "", "", false, err
 	}
+	var withdraw func()
+	var currentCall string
+	defer func() {
+		if withdraw != nil {
+			withdraw()
+		}
+	}()
 	var wire bytes.Buffer
 	started := false
 	needsUserInput := false
@@ -159,6 +181,8 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 			Type      string
 			SessionID string `json:"sessionId"`
 			Data      struct {
+				Question  string
+				Options   []string
 				Recovered bool
 				Message   string
 				CallID    string `json:"callId"`
@@ -198,7 +222,27 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 				})
 			}
 			continue
+		case "question.answered":
+			if ev.Data.CallID == currentCall && withdraw != nil {
+				withdraw()
+				withdraw = nil
+			}
+			continue
 		case "question.requested":
+			if question != nil && ev.Data.CallID != "" {
+				if withdraw != nil {
+					withdraw()
+				}
+				callID := ev.Data.CallID
+				currentCall = callID
+				withdraw, err = question(callID, ev.Data.Question, ev.Data.Options, func(ctx context.Context, answer string) error {
+					return m.rpc(ctx, map[string]string{"method": "answer", "session": m.id, "callId": callID, "answer": answer})
+				})
+				if err != nil {
+					return "", "", false, err
+				}
+				continue
+			}
 			needsUserInput = true
 			if ev.Data.CallID != "" {
 				_ = m.rpc(ctx, map[string]string{

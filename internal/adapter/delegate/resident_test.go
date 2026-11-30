@@ -1,7 +1,10 @@
 package delegate
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,7 +31,7 @@ done`)
 	}
 	var pid string
 	for _, n := range []string{"1", "2"} {
-		out, err := d.consultResident(ctx, home, [32]byte{}, "run", "hello", nil, start)
+		out, err := d.consultResident(ctx, home, [32]byte{}, "run", "hello", nil, nil, start)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,5 +146,61 @@ func TestSupportsResidentExecutionIncludesCodexAndOpenCode(t *testing.T) {
 	dNoState := NewCLIDelegate(Config{Harness: "codex"})
 	if dNoState.SupportsResidentExecution() {
 		t.Errorf("expected codex without StateRoot to return false")
+	}
+}
+
+func TestMagiQuestionAnswersOriginalCall(t *testing.T) {
+	dir, err := makeMagiRuntimeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "daemon-session-"+strings.Repeat("a", 64)+"-12345678.sock")
+	if len(socket) > 100 {
+		t.Fatal("socket exceeds Magi limit")
+	}
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	calls := make(chan map[string]string, 2)
+	go func() {
+		for range 2 {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			var payload map[string]string
+			if err := json.NewDecoder(conn).Decode(&payload); err == nil {
+				calls <- payload
+				_ = json.NewEncoder(conn).Encode(map[string]bool{"ok": true})
+			}
+			conn.Close()
+		}
+	}()
+	frames := strings.NewReader(`{"ok":true,"event":{"seq":1,"type":"prompt.submitted","sessionId":"agent"}}
+{"ok":true,"event":{"seq":2,"type":"question.requested","sessionId":"agent","data":{"callId":"c#1","question":"범위","options":["부분","전체"]}}}
+{"ok":true,"event":{"seq":3,"type":"question.answered","sessionId":"agent","data":{"callId":"c#1"}}}
+{"ok":true,"event":{"seq":4,"type":"turn.finished","sessionId":"agent"}}
+`)
+	m := magiConversation{socket: socket, id: "agent", events: bufio.NewScanner(frames)}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	withdrawn := 0
+	_, _, needs, err := m.turn(ctx, "작업", true, func(string) {}, func(id, question string, options []string, reply func(context.Context, string) error) (func(), error) {
+		if id != "c#1" || question != "범위" || len(options) != 2 {
+			t.Fatalf("question %q %q %v", id, question, options)
+		}
+		return func() { withdrawn++ }, reply(ctx, options[1])
+	})
+	if err != nil || needs || withdrawn != 1 {
+		t.Fatalf("turn: %v, awaiting: %v, withdrawn: %d", err, needs, withdrawn)
+	}
+	if first := <-calls; first["method"] != "submit" {
+		t.Fatal(first)
+	}
+	if answer := <-calls; answer["answer"] != "전체" || answer["callId"] != "c#1" || answer["session"] != "agent" || answer["method"] != "answer" {
+		t.Fatal(answer)
 	}
 }

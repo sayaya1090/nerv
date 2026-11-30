@@ -529,7 +529,7 @@ public class Cases implements EntryPoint {
                     str(o, "title").trim(),
                     str(o, "status").trim(),
                     str(o, "detail").trim(),
-                    str(o, "assigned_seat").trim()
+                    str(o, "assigned_seat").trim(), str(o,"completion"), str(o,"assigned_session")
             ));
         }
         return out;
@@ -2425,6 +2425,7 @@ public class Cases implements EntryPoint {
                     "한 줄에 하나씩 `- [ ] @에이전트ID 할 일`, `- [-] 진행 중`, `- [x] 완료`, `- [!] 실패` 형식으로 입력하면 단계별로 담당 에이전트를 배정해 실행할 수 있습니다."))
                     .className = "panel-sub";
 
+            add(editor, "p", "완료 조건은 담당자 뒤에 [report], [change], [go-test], [change+go-test]로 지정합니다.").className = "panel-sub";
             HTMLElement ta = textareaField(editor, Labels.t("view.s021", "진행 단계"), "- [ ] @backend 원인 파악 및 수정\n- [ ] @frontend UI 반영\n- [ ] 통합 검증", 4);
             ta.id = "case-steps-textarea";
             StringBuilder initLines = new StringBuilder();
@@ -2433,6 +2434,7 @@ public class Cases implements EntryPoint {
                 if (initLines.length() > 0) initLines.append("\n");
                 initLines.append("- [").append(mark).append("] ");
                 if (!st.assignedSeat.isEmpty()) initLines.append("@").append(st.assignedSeat).append(" ");
+                if (!st.completion.isEmpty()) initLines.append("[").append(st.completion).append("] ");
                 initLines.append(st.title);
             }
             if (initLines.length() > 0) {
@@ -2482,6 +2484,13 @@ public class Cases implements EntryPoint {
                     item.put("title", new JSONString(title));
                     item.put("status", new JSONString(status));
                     if (!stepSeat.isEmpty()) item.put("assigned_seat", new JSONString(stepSeat));
+                    for (CaseStepItem prev : steps) {
+                        String oldTitle = prev.completion.isEmpty() ? prev.title : "[" + prev.completion + "] " + prev.title;
+                        if (oldTitle.equals(title) && prev.assignedSeat.equals(stepSeat) && !prev.session.isEmpty()) {
+                            item.put("assigned_session", new JSONString(prev.session));
+                            break;
+                        }
+                    }
                     arr.set(idx++, item);
                 }
                 Host.updateCaseSteps(caseId, arr.toString(), r -> {});

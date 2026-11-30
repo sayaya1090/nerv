@@ -25,11 +25,12 @@ import (
 
 // scriptedDelegate simulates deterministic multi-family agent behavior over real filesystem Cells.
 type scriptedDelegate struct {
-	name      string
-	family    string
-	onConsult func(req port.ConsultRequest) (string, error)
-	onExecute func(req port.ExecuteRequest) error
-	onVerify  func(req port.VerifyRequest) (port.VerifyVerdict, error)
+	name         string
+	family       string
+	onConsult    func(req port.ConsultRequest) (string, error)
+	onExecute    func(req port.ExecuteRequest) error
+	executeReply func() port.RunOutput
+	onVerify     func(req port.VerifyRequest) (port.VerifyVerdict, error)
 }
 
 func (s *scriptedDelegate) Name() string        { return s.name }
@@ -45,6 +46,9 @@ func (s *scriptedDelegate) Execute(_ context.Context, req port.ExecuteRequest) (
 	var err error
 	if s.onExecute != nil {
 		err = s.onExecute(req)
+	}
+	if s.executeReply != nil {
+		return s.executeReply(), err
 	}
 	return port.RunOutput{Text: "done", ModelFamily: s.family, TokensUsed: 450, DurationMS: 40}, err
 }

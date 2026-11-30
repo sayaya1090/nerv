@@ -28,13 +28,17 @@ public class View {
         public final String title;
         public final String status;
         public final String detail;
+        public final String completion;
+        public final String session;
         public final String assignedSeat;
 
         public CaseStepItem(String stepId, String title, String status, String detail) {
-            this(stepId, title, status, detail, "");
+            this(stepId, title, status, detail, "", "", "");
         }
 
-        public CaseStepItem(String stepId, String title, String status, String detail, String assignedSeat) {
+        public CaseStepItem(String stepId, String title, String status, String detail, String assignedSeat, String completion, String session) {
+            this.completion = completion;
+            this.session = session;
             this.stepId = stepId == null ? "" : stepId;
             this.title = title == null ? "" : title;
             this.status = status == null ? "pending" : status;

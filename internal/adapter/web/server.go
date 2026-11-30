@@ -622,6 +622,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		Option         string `json:"option"`
 		SnapshotToken  string `json:"snapshot_token"`
 		EvidenceToken  string `json:"evidence_token,omitempty"`
+		Answer         string `json:"answer,omitempty"`
 		EvidenceViewed *bool  `json:"evidence_viewed,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
@@ -663,7 +664,12 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "원본과 개방 구역 게시본의 검토 해시가 필요합니다. 반출 승인을 다시 요청하세요.")
 		return
 	}
-	if err := s.svc.ResolveDecisionVerified(r.Context(), req.CaseID, req.DecisionID, req.Option, req.EvidenceToken, "web"); err != nil {
+	if req.Option == "answer_text" && card.NativeQuestion != nil {
+		err = s.svc.AnswerNativeQuestion(r.Context(), req.CaseID, req.DecisionID, req.Answer)
+	} else {
+		err = s.svc.ResolveDecisionVerified(r.Context(), req.CaseID, req.DecisionID, req.Option, req.EvidenceToken, "web")
+	}
+	if err != nil {
 		if errors.Is(err, app.ErrIssueAlreadyAssigned) {
 			writeJSONError(w, http.StatusConflict, err.Error())
 			return
@@ -679,7 +685,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	if (card.Kind == caseflow.KindCasePropose && req.Option == "admit_case") ||
 		(card.Kind == caseflow.KindRetriesExhausted && req.Option == "retry_autonomous") ||
-		(card.Kind == caseflow.KindAgentClarify && req.Option == "resume_autonomous") {
+		(card.Kind == caseflow.KindAgentClarify && (req.Option == "resume_autonomous" || (req.Option == "answer_text" && card.NativeQuestion != nil && card.NativeQuestion.NextTurn))) {
 		if cLoaded, lErr := s.svc.LoadCase(r.Context(), req.CaseID); lErr == nil && cLoaded != nil {
 			if cLoaded.AssignedSeat != "" {
 				resp["assigned_seat"] = cLoaded.AssignedSeat
@@ -2121,46 +2127,19 @@ func (s *Server) startAutoInvestigationIfIdle(caseID string) (string, bool) {
 	if !s.acquireCaseExecutionSlot(caseID) {
 		return seatID, false
 	}
-	canAutoExecute := false
-	if seatsMap, sErr := s.svc.ListSeats(s.bgCtx, zone.Secure); sErr == nil {
-		if st, ok := seatsMap[seatID]; ok {
-			canAutoExecute = s.svc.CanSeatExecuteCaseAutonomously(st)
-		}
-	}
-	rawGoal := strings.TrimSpace(c.Goal)
-	if ext := strings.TrimSpace(c.ExternalRef); ext != "" && !strings.Contains(rawGoal, ext) {
-		rawGoal += "\n(" + ext + ")"
-	}
-
 	s.bgWG.Add(1)
-	go func(cid, sid, sess, q string, cz zone.Zone, doExec bool) {
+	go func(cid, sid, sess string, cz zone.Zone) {
 		defer s.bgWG.Done()
 		defer s.releaseCaseExecutionSlot(cid)
 		if s.bgCtx.Err() != nil {
 			return
 		}
-		if doExec {
-			_, _ = s.svc.SolveCaseAutonomously(s.bgCtx, app.AutonomousSolveRequest{
-				CaseID:    cid,
-				SeatID:    sid,
-				SessionID: sess,
-			})
-		} else {
-			invRes, invErr := s.svc.InvestigateCase(s.bgCtx, app.InvestigateRequest{
-				CaseID:    cid,
-				SeatID:    sid,
-				SessionID: sess,
-				Question:  q,
-			})
-			if invErr == nil {
-				_ = s.svc.EscalateCaseForAgentClarify(s.bgCtx, cid, sid, sess, 0, invRes.Findings)
-			}
-		}
+		_, _ = s.svc.SolveCaseAutonomously(s.bgCtx, app.AutonomousSolveRequest{CaseID: cid, SeatID: sid, SessionID: sess})
 		s.broadcastSSE(zone.Secure)
 		if cz == zone.Open {
 			s.broadcastSSE(zone.Open)
 		}
-	}(c.ID, seatID, sessID, rawGoal, c.Zone, canAutoExecute)
+	}(c.ID, seatID, sessID, c.Zone)
 	return seatID, true
 }
 

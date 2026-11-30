@@ -50,6 +50,7 @@ const (
 	PactDrafted       Type = "pact.drafted"
 	PactRevised       Type = "pact.revised"
 	PactRatified      Type = "pact.ratified"
+	CellCheckpoint    Type = "cell.checkpoint"
 	CellCompleted     Type = "cell.completed"
 	GateEvaluated     Type = "gate.evaluated"
 	HandoffRated      Type = "handoff.rated"
@@ -77,7 +78,7 @@ func CaseFactTypes() []Type {
 		CaseOpened, EvidenceRecorded, HillMoved, CaseClosed,
 		DecisionRequested, DecisionInquired, DecisionResolved,
 		PactDrafted, PactRevised, PactRatified,
-		CellCompleted, GateEvaluated, HandoffRated,
+		CellCheckpoint, CellCompleted, GateEvaluated, HandoffRated,
 		DocReferenced, RetroExported,
 	}
 }

@@ -32,6 +32,7 @@ type ProbeResult struct {
 
 // ConsultRequest runs a strictly read-only investigation or strict-extract turn.
 type ConsultRequest struct {
+	OnQuestion                  NativeQuestionHandler `json:"-"`
 	RunID                       string                `json:"run_id"`
 	SeatID                      string                `json:"seat_id,omitempty"`
 	SessionID                   string                `json:"session_id,omitempty"`
@@ -46,8 +47,12 @@ type ConsultRequest struct {
 	OnOutput                    func(chunk string)    `json:"-"`
 }
 
+// NativeQuestionHandler publishes a live question. The adapter withdraws it when its native call ends.
+type NativeQuestionHandler func(callID, question string, options []string, answer func(context.Context, string) error) (withdraw func(), err error)
+
 // ExecuteRequest runs a scoped task inside an isolated Cell directory.
 type ExecuteRequest struct {
+	OnQuestion      NativeQuestionHandler   `json:"-"`
 	ResidentSession bool                    `json:"-"` // service owns a leased, isolated session Cell
 	RunID           string                  `json:"run_id"`
 	CellPath        string                  `json:"cell_path"`
@@ -90,6 +95,7 @@ type CacheUsage struct {
 
 // RunOutput captures normalized output and resource consumption from a Delegate turn.
 type RunOutput struct {
+	QuestionText   string         `json:"question_text,omitempty"`
 	CacheUsage     *CacheUsage    `json:"cache_usage,omitempty"`
 	Text           string         `json:"text"`
 	ModelFamily    string         `json:"model_family"`

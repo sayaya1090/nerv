@@ -20,6 +20,7 @@ import (
 const workerIdle = 10 * time.Minute
 
 type residentTurn struct {
+	question   port.NativeQuestionHandler
 	ctx        context.Context
 	id, prompt string
 	output     func(string)
@@ -40,7 +41,7 @@ type consultWorker struct {
 	err          error // published by closing done after process cleanup
 }
 
-func (d *CLIDelegate) consultResident(ctx context.Context, home string, signature [32]byte, id, prompt string, output func(string), start func(*consultWorker) error) (port.RunOutput, error) {
+func (d *CLIDelegate) consultResident(ctx context.Context, home string, signature [32]byte, id, prompt string, output func(string), question port.NativeQuestionHandler, start func(*consultWorker) error) (port.RunOutput, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return port.RunOutput{}, err
@@ -73,7 +74,7 @@ func (d *CLIDelegate) consultResident(ctx context.Context, home string, signatur
 				return port.RunOutput{}, ctx.Err()
 			}
 		}
-		turn := residentTurn{ctx: ctx, id: id, prompt: prompt, output: output, reply: make(chan turnResult, 1)}
+		turn := residentTurn{ctx: ctx, id: id, prompt: prompt, output: output, question: question, reply: make(chan turnResult, 1)}
 		select {
 		case w.turns <- turn:
 			// The worker owns cancellation and will never replay a submitted turn.
@@ -238,10 +239,11 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 			}
 			var raw, native string
 			var needsInput bool
+			var questionText string
 			if d.cfg.Harness == "magi" {
-				raw, native, needsInput, err = daemon.turn(w.ctx, t.prompt, w.writeSession, emit)
+				raw, native, needsInput, err = daemon.turn(w.ctx, t.prompt, w.writeSession, emit, t.question)
 			} else {
-				raw, native, needsInput, err = streamTurn(d.cfg.Harness, in, stream, t.prompt, emit, w.writeSession)
+				raw, native, needsInput, err = streamTurn(d.cfg.Harness, in, stream, t.prompt, emit, w.writeSession, &questionText)
 			}
 			stopTurn()
 			d.mu.Lock()
@@ -254,7 +256,8 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 				}
 				out.Text, out.TokensUsed = NormalizeHarnessOutput(d.cfg.Harness, raw, false)
 				out.CacheUsage = readCacheUsage(d.cfg.Harness, raw)
-				out.NeedsUserInput = needsInput || DetectHarnessUserInputRequest(raw)
+				out.QuestionText = zone.RedactSecrets(questionText, secrets...)
+				out.NeedsUserInput = needsInput || ((t.question == nil || d.cfg.Harness != "magi") && DetectHarnessUserInputRequest(raw))
 				if d.cfg.Harness == "agy" {
 					path := agyTranscript(home, native)
 					if path != transcript {
@@ -270,7 +273,7 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 						err = errors.New(msg)
 					}
 				}
-				if out.Text == "" && err == nil {
+				if out.Text == "" && err == nil && !out.NeedsUserInput {
 					err = errors.New("worker returned an empty response")
 				}
 				if !emitted && t.output != nil && out.Text != "" {
@@ -293,7 +296,7 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 	}
 }
 
-func streamTurn(harness string, in io.Writer, stream *bufio.Scanner, prompt string, emit func(string), writeSession bool) (string, string, bool, error) {
+func streamTurn(harness string, in io.Writer, stream *bufio.Scanner, prompt string, emit func(string), writeSession bool, questionText *string) (string, string, bool, error) {
 	kind := "type"
 	if harness == "agy" {
 		kind = "event"
@@ -308,6 +311,9 @@ func streamTurn(harness string, in io.Writer, stream *bufio.Scanner, prompt stri
 	for stream.Scan() {
 		rawLine := stream.Bytes()
 		if frameRequestsUserInput(rawLine) {
+			if q := harnessQuestionText(string(rawLine)); q != "" {
+				*questionText = q
+			}
 			needsInput = true
 		}
 		var frame struct {

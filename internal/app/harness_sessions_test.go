@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -598,6 +599,12 @@ func TestExtractAgentTodoStepsAndAutonomousCaseSolve(t *testing.T) {
 			family: "anthropic-claude",
 			onConsult: func(req port.ConsultRequest) (string, error) {
 				return "헤드리스 4건부터 먼저 진행하겠습니다.", nil
+			},
+			executeReply: func() port.RunOutput {
+				if turnNo == 1 {
+					return port.RunOutput{Text: "어느 쪽을 먼저 수정할지 알려 주세요.", NeedsUserInput: true}
+				}
+				return port.RunOutput{Text: "수정 완료"}
 			},
 			onExecute: func(req port.ExecuteRequest) error {
 				turnNo++
@@ -1215,6 +1222,22 @@ func (f *multiSeatStepFakeDelegate) TemplateCapabilities() []archetype.Capabilit
 }
 func (f *multiSeatStepFakeDelegate) SupportsResidentExecution() bool { return true }
 
+type stepTestRunner struct {
+	pass  bool
+	calls int
+}
+
+func (r *stepTestRunner) RunTaskChecks(_ context.Context, dir string, task pact.Task) ([]port.RunnerResult, error) {
+	if task.VerifyCmds[0].RunnerID != "go-test" {
+		return nil, fmt.Errorf("unexpected runner")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "partial.txt")); err != nil {
+		return nil, err
+	}
+	r.calls++
+	return []port.RunnerResult{{RunnerID: "go-test", Passed: r.pass}}, nil
+}
+
 func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
@@ -1228,7 +1251,7 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+	runners := &stepTestRunner{}
 	svc := app.NewService(st, declass.New()).
 		WithRepos(map[string]string{"default": repoDir}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
@@ -1243,13 +1266,19 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 	var qaSawStep1File bool
 	var qaSawHandoff bool
 	qaPauseOnce := true
+	invalidDraft := false
+	deliverChange := false
+	qaSession := ""
 
 	codexDel := &multiSeatStepFakeDelegate{
 		delegate: "codex",
 		fn: func(req port.ExecuteRequest) (port.RunOutput, error) {
 			if strings.Contains(req.DirectPrompt, "실행 단계(Todo) 초안") {
+				if invalidDraft {
+					return port.RunOutput{Text: "계획을 세우겠습니다."}, nil
+				}
 				return port.RunOutput{
-					Text: "투두 초안:\n- [ ] @seat-backend 백엔드 핸들러 구현\n- [ ] @seat-qa 통합 테스트 작성",
+					Text: "투두 초안:\n- [ ] @seat-backend [change] 백엔드 핸들러 구현\n- [ ] @seat-qa [change+go-test] 통합 테스트 작성",
 				}, nil
 			}
 			backendRuns++
@@ -1263,15 +1292,59 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 		delegate: "magi",
 		fn: func(req port.ExecuteRequest) (port.RunOutput, error) {
 			qaRuns++
+			if qaSession == "" {
+				qaSession = req.Task.SessionID
+			}
+			if req.Task.SessionID != qaSession || req.Task.TaskID != "step_2" {
+				t.Fatalf("wrong resumed assignment %+v", req.Task)
+			}
 			if raw, err := os.ReadFile(filepath.Join(req.CellPath, "services", "billing", "step1.txt")); err == nil && strings.Contains(string(raw), "from-backend") {
 				qaSawStep1File = true
 			}
 			if strings.Contains(req.DirectPrompt, "백엔드 핸들러 구현 완료") {
 				qaSawHandoff = true
 			}
+			if qaRuns == 1 {
+				return port.RunOutput{Text: "원인을 찾았습니다. 이제 수정하겠습니다."}, nil
+			}
 			if qaPauseOnce {
 				qaPauseOnce = false
+				if err := os.WriteFile(filepath.Join(req.CellPath, "partial.txt"), []byte("draft"), 0600); err != nil {
+					return port.RunOutput{}, err
+				}
 				return port.RunOutput{Text: "테스트 범위를 스모크만 돌릴지 전체로 돌릴지 확인 부탁합니다.", NeedsUserInput: true}, nil
+			}
+			deliverChange = deliverChange || strings.Contains(req.DirectPrompt, "전체 통합 테스트 작성으로 진행해 줘")
+			if _, err := os.Stat(filepath.Join(req.CellPath, "partial.txt")); err != nil {
+				return port.RunOutput{}, err
+			}
+			if runners.calls == 0 {
+				var nativeAnswer string
+				withdraw, err := req.OnQuestion("call-1", "어느 범위를 검토할까요?", []string{"전체", "일부"}, func(_ context.Context, reply string) error { nativeAnswer = reply; return nil })
+				if err != nil {
+					return port.RunOutput{}, err
+				}
+				defer withdraw()
+				pending, err := svc.LoadCase(ctx, "CASE-MULTI-1")
+				if err != nil {
+					return port.RunOutput{}, err
+				}
+				if pending.State != caseflow.BlockedOnDecision {
+					t.Fatalf("question not visible before turn end: %s", pending.State)
+				}
+				for _, card := range pending.Decisions {
+					if card.NativeQuestion != nil && card.NativeQuestion.CallID == "call-1" {
+						if err := svc.ResolveDecision(ctx, pending.ID, card.DecisionID, "answer_1"); err != nil {
+							t.Fatal(err)
+						}
+						if err := svc.ResolveDecision(ctx, pending.ID, card.DecisionID, "answer_2"); err == nil {
+							t.Fatal("accepted duplicate answer")
+						}
+					}
+				}
+				if nativeAnswer != "전체" {
+					t.Fatalf("native answer = %q", nativeAnswer)
+				}
 			}
 			if err := os.WriteFile(filepath.Join(req.CellPath, "services", "billing", "step2.txt"), []byte("from-qa\n"), 0o600); err != nil {
 				return port.RunOutput{}, err
@@ -1315,6 +1388,18 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 		t.Fatalf("expected 2 multi-seat steps (@seat-backend, @seat-qa), got %+v", planRes.Steps)
 	}
 
+	invalidDraft = true
+	if _, err := svc.PlanCaseSteps(ctx, app.PlanCaseStepsRequest{CaseID: "CASE-MULTI-1", SeatID: "seat-backend"}); err == nil {
+		t.Fatal("malformed draft replaced existing plan")
+	}
+	held := svc.ListCaseSteps("CASE-MULTI-1", zone.Secure, zone.Secure)
+	if len(held) != 2 || held[1].Completion != "change+go-test" || held[1].AssignedSession == "" {
+		t.Fatalf("lost execution plan: %+v", held)
+	}
+	unfinished, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: "CASE-MULTI-1", TargetBranch: "main"})
+	if err != nil || unfinished.ResultingHillState != caseflow.Coordinating || unfinished.Steps[1].Status == "done" {
+		t.Fatalf("unfinished change accepted: %+v, %v", unfinished, err)
+	}
 	// 2. First autonomous run executes step 1 on seat-backend, merges step1.txt to main,
 	//    then hands off to seat-qa which sees step1.txt + handoff summary and pauses via NeedsUserInput.
 	res1, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{
@@ -1323,8 +1408,8 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 	if err != nil || res1.ResultingHillState != caseflow.BlockedOnDecision {
 		t.Fatalf("expected mid-way pause in BlockedOnDecision, got %+v (err=%v)", res1, err)
 	}
-	if backendRuns != 1 || qaRuns != 1 {
-		t.Fatalf("expected backendRuns=1, qaRuns=1, got %d, %d", backendRuns, qaRuns)
+	if backendRuns != 1 || qaRuns != 2 {
+		t.Fatalf("expected backendRuns=1, qaRuns=2, got %d, %d", backendRuns, qaRuns)
 	}
 	if !qaSawStep1File || !qaSawHandoff {
 		t.Fatalf("expected seat-qa to inherit step1.txt (%v) and handoff summary (%v)", qaSawStep1File, qaSawHandoff)
@@ -1334,15 +1419,37 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 		t.Fatalf("expected step 1 done and step 2 in_progress, got %+v", midSteps)
 	}
 
+	if err := exec.Command("git", "-C", repoDir, "cat-file", "-e", "main:partial.txt").Run(); err == nil {
+		t.Fatal("unanswered turn was merged")
+	}
+	paused, err := svc.LoadCase(ctx, "CASE-MULTI-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range paused.Decisions {
+		if d.NativeQuestion != nil && !d.Resolved {
+			if err := svc.AnswerNativeQuestion(ctx, paused.ID, d.DecisionID, "전체 통합 테스트 작성으로 진행해 줘"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	// 3. Resume autonomous solve: skips already-done step 1 (backendRuns stays 1) and completes step 2 on seat-qa.
 	res2, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{
-		CaseID: "CASE-MULTI-1", TargetBranch: "main", Prompt: "전체 통합 테스트 작성으로 진행해 줘",
+		CaseID: "CASE-MULTI-1", TargetBranch: "main",
 	})
+	if err != nil || res2.ResultingHillState != caseflow.Coordinating || runners.calls != 1 {
+		t.Fatalf("failed check did not keep step pending: %+v, %v", res2, err)
+	}
+	if err := exec.Command("git", "-C", repoDir, "cat-file", "-e", "main:partial.txt").Run(); err == nil {
+		t.Fatal("failed check advanced main")
+	}
+	runners.pass = true
+	res2, err = svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: "CASE-MULTI-1", TargetBranch: "main"})
 	if err != nil || res2.ResultingHillState != caseflow.Verified || res2.MergeCommitSHA == "" {
 		t.Fatalf("expected resumed multi-seat solve to finish Verified with MergeCommitSHA, got %+v (err=%v)", res2, err)
 	}
-	if backendRuns != 1 || qaRuns != 2 {
-		t.Fatalf("expected step 1 skipped (backendRuns=1) and step 2 re-run (qaRuns=2), got %d, %d", backendRuns, qaRuns)
+	if !deliverChange || backendRuns != 1 || qaRuns != 4 || runners.calls != 2 {
+		t.Fatalf("unexpected final dispatch counts or answer: backend=%d qa=%d checks=%d received=%v", backendRuns, qaRuns, runners.calls, deliverChange)
 	}
 	finalSteps := svc.ListCaseSteps("CASE-MULTI-1", zone.Secure, zone.Secure)
 	if len(finalSteps) != 2 || finalSteps[0].Status != "done" || finalSteps[1].Status != "done" {

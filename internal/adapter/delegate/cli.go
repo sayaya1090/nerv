@@ -337,7 +337,7 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 		}
 	}
 	run := func(prompt string) (port.RunOutput, error) {
-		return d.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, prompt, req.OnOutput)
+		return d.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, prompt, req.OnOutput, false, req.OnQuestion)
 	}
 	out, runErr := run(req.Prompt)
 	if errors.Is(runErr, errHeadlessCommandDenied) && req.JSONSchema == "" && ctx.Err() == nil {
@@ -410,7 +410,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	return d.runProcessWithSession(ctx, req.RunID, req.Task.Seat, req.Task.SessionID, req.CellPath, req.Zone, req.Endpoint, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload), req.OnOutput, req.ResidentSession)
+	return d.runProcessWithSession(ctx, req.RunID, req.Task.Seat, req.Task.SessionID, req.CellPath, req.Zone, req.Endpoint, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload), req.OnOutput, req.ResidentSession, req.OnQuestion)
 }
 
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.
@@ -719,7 +719,7 @@ func (d *CLIDelegate) runProcessWithSession(
 	argv []string,
 	stdinText string,
 	onOutput func(string),
-	residentWrite ...bool,
+	residentWrite bool, onQuestion port.NativeQuestionHandler,
 ) (port.RunOutput, error) {
 	effectiveZone := d.cfg.Zone
 	if effectiveZone == "" {
@@ -741,7 +741,7 @@ func (d *CLIDelegate) runProcessWithSession(
 			resumed = true
 		}
 	}
-	writeSession := !readOnly && len(residentWrite) > 0 && residentWrite[0]
+	writeSession := !readOnly && residentWrite
 	if d.cfg.WorkerContext != nil && (readOnly || writeSession) && schemaFile == "" && !d.cfg.DisableOSSandbox && effectiveZone == zone.Secure &&
 		(d.cfg.Harness == "agy" || d.cfg.Harness == "magi" || d.cfg.Harness == "claude") {
 		if binary, e := exec.LookPath(d.binaryName()); e == nil && d.isNativeHarnessBinary(binary) {
@@ -753,7 +753,7 @@ func (d *CLIDelegate) runProcessWithSession(
 			if e != nil {
 				return port.RunOutput{}, e
 			}
-			return d.consultResident(ctx, sessionHome, sha256.Sum256(signature), runID, stdinText, onOutput, func(w *consultWorker) error {
+			return d.consultResident(ctx, sessionHome, sha256.Sum256(signature), runID, stdinText, onOutput, onQuestion, func(w *consultWorker) error {
 				w.writeSession = writeSession
 				if d.cfg.WorkerChanged != nil {
 					w.setRunning = func(running bool) { d.cfg.WorkerChanged(effectiveZone, seatID, sessionID, running) }
@@ -877,12 +877,12 @@ func (d *CLIDelegate) runProcessInternal(
 		defer os.RemoveAll(sandboxHome)
 	}
 
-	tmpParent := rtRoot
+	var sandboxTmp string
 	if len(resident) > 0 && d.cfg.Harness == "magi" {
-		// The daemon appends its workspace key to the socket path (104 bytes on Darwin).
-		tmpParent = "/tmp"
+		sandboxTmp, err = makeMagiRuntimeDir()
+	} else {
+		sandboxTmp, err = os.MkdirTemp(rtRoot, "nw-*")
 	}
-	sandboxTmp, err := os.MkdirTemp(tmpParent, "nw-*")
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -1155,6 +1155,7 @@ func (d *CLIDelegate) runProcessInternal(
 		CacheUsage:     readCacheUsage(d.cfg.Harness, stdout.String()),
 		DurationMS:     dur,
 		NeedsUserInput: DetectHarnessUserInputRequest(stdout.String()),
+		QuestionText:   zone.RedactSecrets(harnessQuestionText(stdout.String()), redactSecrets...),
 	}
 	if waitErr != nil {
 		if ctx.Err() != nil {
@@ -1696,4 +1697,64 @@ func detectGitToplevelOrDir(dir string) string {
 		return top
 	}
 	return evalOrAbs(dir)
+}
+
+// harnessQuestionText retains the question and choices from headless tool frames
+// even when the final assistant message contains only a status summary.
+func harnessQuestionText(raw string) string {
+	var latest string
+	for line := range strings.SplitSeq(raw, "\n") {
+		if !frameRequestsUserInput([]byte(line)) {
+			continue
+		}
+		var obj map[string]any
+		if json.Unmarshal([]byte(line), &obj) != nil {
+			continue
+		}
+		var lines []string
+		var walk func(any, int)
+		walk = func(node any, depth int) {
+			if depth > 10 {
+				return
+			}
+			switch n := node.(type) {
+			case []any:
+				for _, v := range n {
+					walk(v, depth+1)
+				}
+			case map[string]any:
+				if q, ok := n["question"].(string); ok && q != "" {
+					lines = append(lines, q)
+					if opts, ok := n["options"].([]any); ok {
+						for _, v := range opts {
+							label, _ := v.(string)
+							if m, ok := v.(map[string]any); ok {
+								label, _ = m["label"].(string)
+							}
+							if label != "" {
+								lines = append(lines, "- "+label)
+							}
+						}
+					}
+				}
+				for _, key := range []string{"data", "message", "content", "part", "state", "item", "toolCall", "input", "arguments", "questions"} {
+					if v, ok := n[key]; ok {
+						walk(v, depth+1)
+					}
+				}
+			case string:
+				if strings.HasPrefix(n, "{") {
+					var m map[string]any
+					if json.Unmarshal([]byte(n), &m) == nil {
+						walk(m, depth+1)
+					}
+				}
+			}
+		}
+		walk(obj, 0)
+		if len(lines) > 0 {
+			latest = strings.Join(lines, "\n")
+		}
+	}
+	return latest
 }

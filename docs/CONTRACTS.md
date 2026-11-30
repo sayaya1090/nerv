@@ -73,6 +73,7 @@
 | **헌장/실행/통합** | `pact.drafted` | `pact_id`, `schema_version`, `revision`, `pact_sha256` |
 | | `pact.revised` | `pact_id`, `prev_revision`, `revision`, `prev_pact_sha256`, `pact_sha256`, `reason` |
 | | `pact.ratified` | `pact_id`, `decision_id`(`dec_*` 또는 무인 통과 시 `auto_loop1`), `schema_version`, `revision`, `pact_sha256`, `approved_by` (비준 시점 본문 해시 고정) |
+| | `cell.checkpoint` | 입력 대기 또는 검증 실패 시 보관한 변경. `step`, `seat`, `session`, `repo`, `branch`, `base`, `head`로 재개 대상을 식별하고 통합 후 SHA를 비웁니다. |
 | | `cell.completed` | `task_id`, `seat`, `task_class`, `mode`, `delegate`, `model_family`, `duration_ms`, `tokens_used`, `untainted_via`, `interrupted`(`bool`) |
 | | `gate.evaluated` | `receipt_id`, `scope`(`task`\|`integration`), `task_id`, `passed`, `runner_results[]`, `producer_delegate`, `producer_model_family`, `verifier_delegate`, `verifier_model_family`, `same_model_verified`(`bool`), `citations[]` |
 | | `handoff.rated` | `from_seat`, `from_zone`, `to_seat`, `to_zone`, `score`(`useful`\|`incomplete`\|`contradictory`), `note` |

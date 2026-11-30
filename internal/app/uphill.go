@@ -23,6 +23,7 @@ var ErrNotInUphillState = errors.New("case must be in an uphill state (investiga
 
 // InvestigateRequest drives a read-only Uphill investigation turn with automatic RoleDossier recall.
 type InvestigateRequest struct {
+	autonomous  bool
 	CaseID      string
 	SeatID      string
 	SessionID   string
@@ -35,9 +36,12 @@ type InvestigateRequest struct {
 
 // InvestigateResult reports the outcome, recalled memory tokens, and resulting HillState of an Uphill turn.
 type InvestigateResult struct {
+	NeedsUserInput     bool               `json:"needs_user_input,omitempty"`
 	CaseID             string             `json:"case_id"`
 	SeatID             string             `json:"seat_id"`
 	SessionID          string             `json:"session_id,omitempty"`
+	RunID              string             `json:"run_id,omitempty"`
+	QuestionText       string             `json:"question_text,omitempty"`
 	Findings           string             `json:"findings"`
 	RecalledTokens     int                `json:"recalled_tokens"`
 	CitedPrinciples    []string           `json:"cited_principles,omitempty"`
@@ -161,7 +165,11 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		RequestSummary: req.Question,
 		RequestPrompt:  prompt,
 	})
-	out, err := del.Consult(invCtx, port.ConsultRequest{
+	var handleQuestion port.NativeQuestionHandler
+	if req.autonomous {
+		handleQuestion = s.nativeCaseQuestion(c, seat.SeatID, sessID, "uphill_consult", runID)
+	}
+	out, err := del.Consult(invCtx, port.ConsultRequest{OnQuestion: handleQuestion,
 		RunID:     runID,
 		SeatID:    seat.SeatID,
 		SessionID: sessID,
@@ -218,6 +226,15 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		return InvestigateResult{}, ErrManagerInterrupted
 	}
 
+	if req.autonomous {
+		fresh, err := s.LoadCase(ctx, c.ID)
+		if err != nil {
+			return InvestigateResult{}, err
+		}
+		if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
+			return InvestigateResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, RunID: runID, Findings: out.Text, ResultingHillState: fresh.State}, nil
+		}
+	}
 	prevState := c.State
 	if strings.TrimSpace(req.EvidenceRef) != "" {
 		evBytes, _ := json.Marshal(map[string]any{"kind": "reproduction", "artifact_ref": req.EvidenceRef})
@@ -275,11 +292,11 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		return InvestigateResult{}, err
 	}
 
-	return InvestigateResult{
-		CaseID:             c.ID,
-		SeatID:             seat.SeatID,
-		SessionID:          sessID,
-		Findings:           out.Text,
+	return InvestigateResult{RunID: runID, QuestionText: out.QuestionText,
+		CaseID:    c.ID,
+		SeatID:    seat.SeatID,
+		SessionID: sessID,
+		Findings:  out.Text, NeedsUserInput: out.NeedsUserInput,
 		RecalledTokens:     recall.TokensUsed,
 		CitedPrinciples:    recall.CitedPrincipleIDs,
 		ResultingHillState: nextState,

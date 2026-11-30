@@ -984,7 +984,9 @@
   }
   function resolve(caseId,decisionId,option,label,snapshot,evidenceToken) {
     if (submitting || pending || !manager || zone!=="secure") return;
-    pending={kind:"decision", body:{case_id:caseId, decision_id:decisionId, option, snapshot_token:snapshot, evidence_token:String(evidenceToken||"")}};
+    const answer=option==="answer_text" ? window.prompt("에이전트에게 전달할 답변") : undefined;
+    if (option==="answer_text" && !answer?.trim()) return;
+    pending={kind:"decision", body:{case_id:caseId, decision_id:decisionId, option, answer, snapshot_token:snapshot, evidence_token:String(evidenceToken||"")}};
     $("confirm-body").textContent=caseId+" / "+decisionId+"\n"+label;
     openConfirm("shell.confirm.title", "결정 확인", "shell.apply.decision", "결정 적용");
   }

@@ -93,6 +93,7 @@ type RuntimeConfigBundle struct {
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
+	liveQuestions         sync.Map // decision ID -> *liveQuestion
 	store                 port.LedgerStore
 	stateRoot             string
 	instanceID            string
@@ -1309,10 +1310,60 @@ func (s *Service) mutateEvidenceTokens(nowUnix int64, fn func(tokens map[string]
 	})
 }
 
-func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string) error {
+// AnswerNativeQuestion submits a free-form operator reply to the call bound to this card.
+func (s *Service) AnswerNativeQuestion(ctx context.Context, caseID, decisionID, answer string) error {
+	c, err := s.LoadCase(ctx, caseID)
+	if err != nil {
+		return err
+	}
+	d := c.Decisions[decisionID]
+	if d.NativeQuestion == nil || d.Resolved || strings.TrimSpace(answer) == "" {
+		return errors.New("응답 가능한 질문과 답변이 필요합니다")
+	}
+	if c.Zone == zone.Open && s.declass != nil && !s.declass.Scan(answer).Passed {
+		return zone.ErrZoneWriteDownDenied
+	}
+	return s.resolveDecisionRecordOnly(ctx, c, caseID, decisionID, "answer_text", "native_question", "", answer)
+}
+
+func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string, nativeText ...string) error {
 	decItem := c.Decisions[decisionID]
 	if decItem.Resolved && decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil && decItem.SelectedOption == option {
 		return s.applyCaseProposalResolution(ctx, c, decItem, option)
+	}
+	if decItem.NativeQuestion != nil && option == "answer_text" && len(nativeText) != 1 {
+		return errors.New("답변을 입력하세요")
+	}
+	if decItem.NativeQuestion != nil && !decItem.NativeQuestion.NextTurn && option != "defer" && option != "abort_case" {
+		if option == "resume_autonomous" {
+			for _, run := range s.ListActiveRuns(c.Zone) {
+				if run.RunID == decItem.NativeQuestion.RunID {
+					return errors.New("질문을 발행한 실행이 아직 진행 중입니다")
+				}
+			}
+			if _, live := s.liveQuestions.Load(decisionID); live {
+				return errors.New("질문이 열려 있습니다. 답변을 선택하세요")
+			}
+		} else if strings.HasPrefix(option, "answer_") {
+			value, live := s.liveQuestions.Load(decisionID)
+			if !live {
+				return errors.New("원래 질문이 종료되었습니다. 같은 세션에서 수행을 재개하세요")
+			}
+			q := value.(*liveQuestion)
+			q.mu.Lock()
+			defer q.mu.Unlock()
+			idx, ok := q.choices[option]
+			if option == "answer_text" && len(nativeText) == 1 {
+				idx, ok = nativeText[0], true
+			}
+			if decItem.Resolved || !ok || q.closed || q.sent {
+				return errors.New("이 질문은 이미 종료되었거나 응답했습니다")
+			}
+			if err := q.answer(ctx, idx); err != nil {
+				return err
+			}
+			q.sent = true
+		}
 	}
 	prev := c.State
 	extendMinutes := 0
@@ -1408,7 +1459,11 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			_, _ = s.SaveCaseSteps(caseID, c.Zone, curSteps)
 		}
 	}
-	resData, _ := json.Marshal(decisionResolvedPayload{
+	var replyNote string
+	if len(nativeText) == 1 {
+		replyNote = s.redactObservabilityText(nativeText[0])
+	}
+	resData, _ := json.Marshal(decisionResolvedPayload{CorrectionNote: replyNote,
 		DecisionID:           decisionID,
 		Action:               option,
 		ExtendMinutes:        extendMinutes,
@@ -1420,6 +1475,9 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 		Type: ledger.DecisionResolved, CaseID: caseID, Zone: c.Zone,
 		Actor: ledger.Actor{Kind: "manager", ID: "local"}, Data: resData,
 	}}
+	if decItem.NativeQuestion != nil && !decItem.NativeQuestion.NextTurn && strings.HasPrefix(option, "answer_") && c.State == caseflow.Coordinating {
+		c.State = caseflow.CellRunning
+	}
 	if c.State != prev {
 		var moveSeat, moveSess string
 		if postAppendProposalAdmit && option == "admit_case" {
