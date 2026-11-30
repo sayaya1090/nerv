@@ -59,7 +59,7 @@ async function run() {
       if (setup) await setup(page);
       await page.goto(url+path);
       await page.locator('#token input').fill(value);
-      await page.locator('#connect').click();
+      await page.locator('#token input').press('Enter');
       await page.locator('#workspace').waitFor();
       return page;
     }

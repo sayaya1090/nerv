@@ -1508,13 +1508,23 @@
     for (const sel of document.querySelectorAll(".lang-select")) sel.addEventListener("change",()=>setLang(sel.value));
     for (const btn of document.querySelectorAll(".theme-toggle")) btn.addEventListener("click",toggleTheme);
     window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change",renderThemeToggles);
-    $("connect").disabled=false;
-    $("login-form").addEventListener("submit",async e=>{
-      e.preventDefault();
+    const submitLogin = async () => {
+      if ($("connect").disabled) return;
       token=unwrapTokenInput($("token").value);
       if (!token) return;
       $("token").value=""; $("login-error").textContent=""; $("connect").disabled=true;
       try {await enter("");} finally {$("connect").disabled=false;}
+    };
+    $("connect").disabled=false;
+    $("login-form").addEventListener("submit",e=>{
+      e.preventDefault();
+      submitLogin();
+    });
+    $("token").addEventListener("keydown",e=>{
+      if (e.key==="Enter" && !e.isComposing) {
+        e.preventDefault();
+        submitLogin();
+      }
     });
     $("zone").onchange=()=>enter($("zone").value);
     $("logout").onclick=()=>endSession();
