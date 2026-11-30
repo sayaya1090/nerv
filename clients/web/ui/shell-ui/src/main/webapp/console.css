@@ -2865,6 +2865,9 @@ md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner
   margin-top: 14px;
   align-items: center;
 }
+.connector-workflows-body > .form-grid {
+  align-items: start;
+}
 .form-grid md-outlined-text-field,
 .form-grid md-outlined-select {
   width: 100%;
@@ -3980,6 +3983,15 @@ md-outlined-card[data-decision-id] > footer > * {
   flex: 0 1 auto;
   width: auto;
   max-width: 100%;
+}
+md-outlined-card[data-seat-card] {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+}
+md-outlined-card[data-seat-card] > footer {
+  margin-top: auto;
+  padding-top: 16px;
 }
 md-outlined-card[data-seat-card] > footer,
 md-outlined-card[data-case-id] > footer,
