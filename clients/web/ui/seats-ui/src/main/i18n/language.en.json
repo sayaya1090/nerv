@@ -59,5 +59,11 @@
   "seats.noPublish": "Requires an adapter that can publish externally on a publish-enabled open endpoint.",
   "seats.defaultModel": "Default model",
   "seats.defaultRepo": "Default repository",
-  "seats.delete": "Delete agent"
+  "seats.delete": "Delete agent",
+  "seats.provider": "Provider",
+  "seats.autoProvider": "Auto (runtime default)",
+  "seats.customModel": "Custom model...",
+  "seats.customModelLabel": "Custom model identifier",
+  "seats.magiModelPlaceholder": "e.g. claudecode/opus, codex",
+  "seats.magiModelHint": "magi provider syntax: claudecode, claudecode/sonnet, codex, codex/<model>"
 }

@@ -198,6 +198,10 @@ func PrepareMagiRuntimeWithOptions(
 		rewritten = append([]string{"-p", "-", "-output", "json", "-permission", "allow"}, rewritten...)
 		adjustedArgv = rewritten
 	}
+	var providerPlugin, backendModel string
+	if nativeHarnessAuth {
+		adjustedArgv, providerPlugin, backendModel = extractAndRewriteMagiModelArg(adjustedArgv)
+	}
 	if strings.TrimSpace(sandboxHome) != "" {
 		cfgDir := filepath.Join(sandboxHome, ".magi-cfg")
 		dataDir := filepath.Join(sandboxHome, ".magi-data")
@@ -212,7 +216,7 @@ func PrepareMagiRuntimeWithOptions(
 			baseCfg = readHostMagiConfigTOML()
 			stageHostMagiPluginsAndData(cfgDir, dataDir, &adjustedEnv, &allowedReadSubpaths)
 		}
-		cfgContent := buildMagiSandboxConfigTOML(baseCfg, outerOSSandboxActive && runtime.GOOS == "darwin", isReadOnlyConsult)
+		cfgContent := buildMagiSandboxConfigTOMLWithProvider(baseCfg, outerOSSandboxActive && runtime.GOOS == "darwin", isReadOnlyConsult, providerPlugin, backendModel)
 		if cfgContent != "" {
 			if wErr := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(cfgContent), 0o600); wErr != nil {
 				return nil, nil, nil, fmt.Errorf("write magi config.toml: %w", wErr)
@@ -275,6 +279,7 @@ func stageHostMagiPluginsAndData(cfgDir, dataDir string, adjustedEnv, allowedRea
 						continue
 					}
 					if b, rErr := os.ReadFile(filepath.Join(pd, ent.Name())); rErr == nil {
+						b = sanitizeMagiShimPluginStore(ent.Name(), b)
 						_ = os.WriteFile(filepath.Join(dst, ent.Name()), b, 0o600)
 					}
 				}
@@ -288,19 +293,122 @@ func stageHostMagiPluginsAndData(cfgDir, dataDir string, adjustedEnv, allowedRea
 	}
 }
 
+func sanitizeMagiShimPluginStore(fileName string, raw []byte) []byte {
+	switch fileName {
+	case "claudecode.json", "codex.json", "antigravity.json":
+	default:
+		return raw
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return raw
+	}
+	// Strip persisted shim ports and backend overrides so each isolated one-shot run binds its own
+	// ephemeral loopback port and obeys the sandbox config.toml [plugins.<name>] directives.
+	delete(m, "shim_port")
+	delete(m, "port")
+	delete(m, "enabled")
+	delete(m, "defer_to_claude")
+	delete(m, "model")
+	cleaned, err := json.Marshal(m)
+	if err != nil {
+		return raw
+	}
+	return cleaned
+}
+
+func parseMagiModelSelection(rawModel string) (providerPlugin string, backendModel string) {
+	trimmed := strings.TrimSpace(rawModel)
+	if trimmed == "" {
+		return "", ""
+	}
+	if prefix, rest, ok := strings.Cut(trimmed, "/"); ok {
+		cleanRest := strings.TrimSpace(rest)
+		switch strings.ToLower(strings.TrimSpace(prefix)) {
+		case "claudecode", "claude":
+			return "claudecode", cleanRest
+		case "codex":
+			return "codex", cleanRest
+		case "antigravity", "agy":
+			return "antigravity", cleanRest
+		case "default", "ollama":
+			return "default", cleanRest
+		}
+	}
+	lower := strings.ToLower(trimmed)
+	switch lower {
+	case "claudecode", "claude":
+		return "claudecode", ""
+	case "codex", "codex-default":
+		return "codex", ""
+	case "antigravity", "agy":
+		return "antigravity", ""
+	case "default", "ollama":
+		return "default", ""
+	case "opus", "sonnet", "haiku":
+		return "claudecode", trimmed
+	}
+	if strings.HasPrefix(lower, "claude-") {
+		return "claudecode", trimmed
+	}
+	return "", trimmed
+}
+
+func extractAndRewriteMagiModelArg(argv []string) (rewritten []string, providerPlugin string, backendModel string) {
+	rewritten = make([]string, 0, len(argv))
+	for i := 0; i < len(argv); i++ {
+		if (argv[i] == "-model" || argv[i] == "--model") && i+1 < len(argv) {
+			prov, mod := parseMagiModelSelection(argv[i+1])
+			if prov != "" {
+				providerPlugin = prov
+				backendModel = mod
+				if mod != "" {
+					rewritten = append(rewritten, argv[i], mod)
+				}
+				i++
+				continue
+			}
+		}
+		rewritten = append(rewritten, argv[i])
+	}
+	return rewritten, providerPlugin, backendModel
+}
+
 func buildMagiSandboxConfigTOML(baseTOML string, disableNestedSandbox, disableCouncil bool) string {
+	return buildMagiSandboxConfigTOMLWithProvider(baseTOML, disableNestedSandbox, disableCouncil, "", "")
+}
+
+func buildMagiSandboxConfigTOMLWithProvider(baseTOML string, disableNestedSandbox, disableCouncil bool, providerPlugin, backendModel string) string {
 	var topLines []string
 	if disableNestedSandbox {
 		topLines = append(topLines, `sandbox = "full"`)
 	}
+	if providerPlugin != "" && backendModel != "" {
+		topLines = append(topLines, fmt.Sprintf("model = %q", backendModel))
+	}
 	var filtered []string
-	inCouncil := false
+	currentSection := ""
 	hasCouncil := false
+	shouldSkipSection := func(sec string) bool {
+		if providerPlugin != "" {
+			switch sec {
+			case "[plugins.claudecode]", "[plugins.codex]", "[plugins.antigravity]":
+				return true
+			}
+		} else if disableNestedSandbox && sec == "[plugins.antigravity]" {
+			// `antigravity` shim invokes `agy --sandbox` which fails nested inside macOS Seatbelt.
+			return true
+		}
+		return false
+	}
 	for _, line := range strings.Split(baseTOML, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
-			inCouncil = trimmed == "[council]"
-			if inCouncil {
+			currentSection = trimmed
+			if shouldSkipSection(currentSection) {
+				continue
+			}
+			if currentSection == "[council]" {
 				hasCouncil = true
 				filtered = append(filtered, line)
 				if disableCouncil {
@@ -309,16 +417,25 @@ func buildMagiSandboxConfigTOML(baseTOML string, disableNestedSandbox, disableCo
 				continue
 			}
 		}
-		if inCouncil && disableCouncil {
+		if shouldSkipSection(currentSection) {
+			continue
+		}
+		if currentSection == "[council]" && disableCouncil {
 			key, _, hasEq := strings.Cut(trimmed, "=")
 			if hasEq && strings.TrimSpace(key) == "enabled" {
 				continue
 			}
 		}
-		if disableNestedSandbox && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, "[") {
+		if currentSection == "" && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, "[") {
 			key, _, hasEq := strings.Cut(trimmed, "=")
-			if hasEq && strings.TrimSpace(key) == "sandbox" {
-				continue
+			if hasEq {
+				cleanKey := strings.TrimSpace(key)
+				if disableNestedSandbox && cleanKey == "sandbox" {
+					continue
+				}
+				if providerPlugin != "" && cleanKey == "model" {
+					continue
+				}
 			}
 		}
 		filtered = append(filtered, line)
@@ -341,6 +458,44 @@ func buildMagiSandboxConfigTOML(baseTOML string, disableNestedSandbox, disableCo
 			out.WriteByte('\n')
 		}
 		out.WriteString("[council]\nenabled = false\n")
+	}
+	appendSection := func(block string) {
+		if out.Len() > 0 {
+			out.WriteByte('\n')
+		}
+		out.WriteString(block)
+	}
+	switch providerPlugin {
+	case "claudecode":
+		var cb strings.Builder
+		cb.WriteString("[plugins.claudecode]\nenabled = true\n")
+		if backendModel != "" {
+			fmt.Fprintf(&cb, "model = %q\n", backendModel)
+		}
+		cb.WriteString("\n[plugins.codex]\nenabled = false\ndefer_to_claude = true\n\n[plugins.antigravity]\nenabled = false\ndefer_to_claude = true\n")
+		appendSection(cb.String())
+	case "codex":
+		var cb strings.Builder
+		cb.WriteString("[plugins.codex]\nenabled = true\ndefer_to_claude = false\n")
+		if backendModel != "" {
+			fmt.Fprintf(&cb, "model = %q\n", backendModel)
+		}
+		cb.WriteString("\n[plugins.claudecode]\nenabled = false\n\n[plugins.antigravity]\nenabled = false\n")
+		appendSection(cb.String())
+	case "antigravity":
+		var cb strings.Builder
+		cb.WriteString("[plugins.antigravity]\nenabled = true\ndefer_to_claude = false\n")
+		if backendModel != "" {
+			fmt.Fprintf(&cb, "model = %q\n", backendModel)
+		}
+		cb.WriteString("\n[plugins.claudecode]\nenabled = false\n\n[plugins.codex]\nenabled = false\n")
+		appendSection(cb.String())
+	case "default":
+		appendSection("[plugins.claudecode]\nenabled = false\n\n[plugins.codex]\nenabled = false\n\n[plugins.antigravity]\nenabled = false\n")
+	default:
+		if disableNestedSandbox {
+			appendSection("[plugins.antigravity]\nenabled = false\n")
+		}
 	}
 	return out.String()
 }
@@ -365,17 +520,26 @@ func StageNativeHarnessCredentials(harness, sandboxHome string) (allowHostKeycha
 			_ = os.WriteFile(dst, raw, 0o600)
 		}
 	}
-	switch harness {
-	case "codex":
+	stageCodex := func() {
 		copyFile0600(filepath.Join(home, ".codex", "config.toml"), filepath.Join(sandboxHome, ".codex", "config.toml"))
 		copyFile0600(filepath.Join(home, ".codex", "auth.json"), filepath.Join(sandboxHome, ".codex", "auth.json"))
-	case "claude":
+	}
+	stageClaude := func() bool {
 		copyFile0600(filepath.Join(home, ".claude.json"), filepath.Join(sandboxHome, ".claude.json"))
 		copyFile0600(filepath.Join(home, ".claude", "settings.json"), filepath.Join(sandboxHome, ".claude", "settings.json"))
 		copyFile0600(filepath.Join(home, ".claude", ".credentials.json"), filepath.Join(sandboxHome, ".claude", ".credentials.json"))
-		if runtime.GOOS == "darwin" {
-			return true
-		}
+		return runtime.GOOS == "darwin"
+	}
+	switch harness {
+	case "codex":
+		stageCodex()
+	case "claude":
+		return stageClaude()
+	case "magi":
+		// `magi`'s native CLI shim plugins (`claudecode`, `codex`) spawn `claude` / `codex` subprocesses
+		// under `sandboxHome`, so both sub-CLIs require their local config/auth inside `sandboxHome`.
+		stageCodex()
+		return stageClaude()
 	case "opencode":
 		copyFile0600(filepath.Join(home, ".local", "share", "opencode", "auth.json"), filepath.Join(sandboxHome, ".local", "share", "opencode", "auth.json"))
 		copyFile0600(filepath.Join(home, ".config", "opencode", "opencode.json"), filepath.Join(sandboxHome, ".config", "opencode", "opencode.json"))
@@ -687,11 +851,116 @@ func ExtractNativeSessionID(harness, rawStdout string) string {
 	return ""
 }
 
+// MagiUsesAntigravityProvider reports whether `argv` selects the `antigravity` shim plugin inside `magi`.
+func MagiUsesAntigravityProvider(argv []string) bool {
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == "-model" || argv[i] == "--model" {
+			prov, _ := parseMagiModelSelection(argv[i+1])
+			return prov == "antigravity"
+		}
+	}
+	return false
+}
+
+// StageMagiAntigravityWrapper stages a short-lived CloudCode OAuth token and a sandbox-friendly `agy` wrapper
+// script on `PATH` inside `sandboxHome` when a `magi` Seat explicitly selects the `antigravity` provider plugin.
+func StageMagiAntigravityWrapper(
+	ctx context.Context,
+	sandboxHome string,
+	readOnly, outerOSSandboxActive bool,
+	childEnv []string,
+) (adjustedEnv []string, extraRedactSecret string) {
+	adjustedEnv = slices.Clone(childEnv)
+	if strings.TrimSpace(sandboxHome) == "" {
+		return adjustedEnv, ""
+	}
+	agyEP := zone.EndpointProfile{
+		Name:              "native-gemini-oauth",
+		Zone:              zone.Secure,
+		BaseURL:           "https://daily-cloudcode-pa.googleapis.com",
+		AuthMode:          zone.AuthModeGeminiOAuth,
+		ApprovedForSecure: true,
+	}
+	accessTok, settingsPath, err := stageEphemeralAntigravityOAuthWithMode(ctx, sandboxHome, agyEP, false, readOnly, nil)
+	if err != nil {
+		return adjustedEnv, ""
+	}
+	adjustedEnv = stripAgyGatewayEnvVars(adjustedEnv)
+	realAgy := ""
+	for _, kv := range adjustedEnv {
+		if pathVal, ok := strings.CutPrefix(kv, "PATH="); ok {
+			for _, dir := range filepath.SplitList(pathVal) {
+				cand := filepath.Join(dir, "agy")
+				if st, sErr := os.Stat(cand); sErr == nil && !st.IsDir() {
+					realAgy = cand
+					break
+				}
+			}
+		}
+	}
+	if realAgy == "" {
+		return adjustedEnv, accessTok
+	}
+	binDir := filepath.Join(sandboxHome, ".magi-bin")
+	if os.MkdirAll(binDir, 0o700) != nil {
+		return adjustedEnv, accessTok
+	}
+	stripSandbox := "0"
+	if outerOSSandboxActive && runtime.GOOS == "darwin" {
+		stripSandbox = "1"
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+REAL_AGY=%q
+SETTINGS=%q
+STRIP_SB=%s
+NEEDS_SETTINGS=0
+set -- "$@"
+OUT=""
+FIRST=1
+for arg in "$@"; do
+  if [ "$STRIP_SB" = "1" ] && [ "$arg" = "--sandbox" ]; then
+    continue
+  fi
+  case "$arg" in
+    --print*|--input-format) NEEDS_SETTINGS=1 ;;
+  esac
+  if [ "$FIRST" = "1" ]; then
+    set -- "$arg"
+    FIRST=0
+  else
+    set -- "$@" "$arg"
+  fi
+done
+if [ "$FIRST" = "1" ]; then
+  set --
+fi
+if [ "$NEEDS_SETTINGS" = "1" ] && [ -n "$SETTINGS" ]; then
+  exec "$REAL_AGY" --settings "$SETTINGS" "$@"
+fi
+exec "$REAL_AGY" "$@"
+`, realAgy, settingsPath, stripSandbox)
+	if os.WriteFile(filepath.Join(binDir, "agy"), []byte(script), 0o700) != nil {
+		return adjustedEnv, accessTok
+	}
+	replacedPath := false
+	for i, kv := range adjustedEnv {
+		if pathVal, ok := strings.CutPrefix(kv, "PATH="); ok {
+			adjustedEnv[i] = "PATH=" + binDir + string(os.PathListSeparator) + pathVal
+			replacedPath = true
+			break
+		}
+	}
+	if !replacedPath {
+		adjustedEnv = append(adjustedEnv, "PATH="+binDir)
+	}
+	return adjustedEnv, accessTok
+}
+
 // InjectNativeResumeArg attaches the native resume flag (`--conversation` for `agy`, `-session` for `magi`)
 // when resuming a previously persisted NERV session inside its dedicated sessionHome directory.
 func InjectNativeResumeArg(harness string, argv []string, nativeSessionID string) ([]string, bool) {
 	id := strings.TrimSpace(nativeSessionID)
-	if id == "" || ValidateModelName(id) != nil {
+	if id == "" || strings.HasPrefix(id, "-") || strings.ContainsAny(id, " \t\r\n()\"';|&$`") || ValidateModelName(id) != nil {
 		return argv, false
 	}
 	switch harness {

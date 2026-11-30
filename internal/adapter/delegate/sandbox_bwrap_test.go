@@ -3,6 +3,7 @@ package delegate
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -246,5 +247,125 @@ func TestSecureHybridDefaultAllowsPublicInternetWhileIsolatingSecrets(t *testing
 	cfgTOML := buildMagiSandboxConfigTOML("model = \"codex-default\"\nbase_url = \"http://localhost:11434/v1\"\n", true, false)
 	if !strings.Contains(cfgTOML, `sandbox = "full"`) || !strings.Contains(cfgTOML, `model = "codex-default"`) {
 		t.Fatalf("expected buildMagiSandboxConfigTOML to set sandbox=full while preserving host config, got:\n%s", cfgTOML)
+	}
+}
+
+func TestMagiProviderSelectionAndSubCLICredentialStaging(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	if err := os.MkdirAll(filepath.Join(fakeHome, ".codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(fakeHome, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeHome, ".codex", "config.toml"), []byte("model_provider = \"codex_lb\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeHome, ".codex", "auth.json"), []byte(`{"token":"t"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeHome, ".claude.json"), []byte(`{"oauthAccount":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeHome, ".claude", "settings.json"), []byte(`{"theme":"dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeHome, ".claude", ".credentials.json"), []byte(`{"claudeAiOauth":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sandboxHome := t.TempDir()
+	allowKeychain := StageNativeHarnessCredentials("magi", sandboxHome)
+	if runtime.GOOS == "darwin" && !allowKeychain {
+		t.Fatalf("expected StageNativeHarnessCredentials(magi) to enable host Keychain read on darwin")
+	}
+	for _, rel := range []string{
+		".codex/config.toml",
+		".codex/auth.json",
+		".claude.json",
+		".claude/settings.json",
+		".claude/.credentials.json",
+	} {
+		if _, err := os.Stat(filepath.Join(sandboxHome, rel)); err != nil {
+			t.Fatalf("expected %s staged in sandboxHome for magi: %v", rel, err)
+		}
+	}
+	scrubEphemeralSessionSecrets(sandboxHome)
+	for _, rel := range []string{
+		".codex/config.toml",
+		".codex/auth.json",
+		".claude.json",
+		".claude/settings.json",
+		".claude/.credentials.json",
+	} {
+		if _, err := os.Stat(filepath.Join(sandboxHome, rel)); !os.IsNotExist(err) {
+			t.Fatalf("expected %s scrubbed from sandboxHome, got err=%v", rel, err)
+		}
+	}
+
+	baseHostTOML := strings.Join([]string{
+		`base_url = "http://localhost:11434/v1"`,
+		`model = "codex-default"`,
+		``,
+		`[plugins.claudecode]`,
+		`enabled = true`,
+		``,
+		`[plugins.codex]`,
+		`defer_to_claude = false`,
+		`enabled = true`,
+		``,
+		`[plugins.antigravity]`,
+		`defer_to_claude = false`,
+		`enabled = true`,
+		``,
+		`[llm.profiles.Test]`,
+		`model = "gpt-oss:20b"`,
+		`base_url = "http://localhost:11434/v1"`,
+	}, "\n")
+
+	// 1. Bare "claudecode" strips `-model claudecode`, drops root `model = "codex-default"`, keeps `[llm.profiles.Test]` model,
+	//    and enables only `[plugins.claudecode]`!
+	argv1, prov1, mod1 := extractAndRewriteMagiModelArg([]string{"-p", "-", "-output", "json", "-model", "claudecode"})
+	if prov1 != "claudecode" || mod1 != "" || slices.Contains(argv1, "-model") {
+		t.Fatalf("unexpected rewrite for bare claudecode: argv=%v prov=%q mod=%q", argv1, prov1, mod1)
+	}
+	toml1 := buildMagiSandboxConfigTOMLWithProvider(baseHostTOML, true, true, prov1, mod1)
+	if strings.Contains(toml1, `model = "codex-default"`) {
+		t.Fatalf("expected root codex-default removed when claudecode selected:\n%s", toml1)
+	}
+	if !strings.Contains(toml1, `model = "gpt-oss:20b"`) {
+		t.Fatalf("expected [llm.profiles.Test] model preserved:\n%s", toml1)
+	}
+	if !strings.Contains(toml1, "[plugins.claudecode]\nenabled = true") || !strings.Contains(toml1, "[plugins.codex]\nenabled = false") {
+		t.Fatalf("expected claudecode enabled and codex disabled:\n%s", toml1)
+	}
+
+	// 2. "claudecode/sonnet" rewrites `-model claudecode/sonnet` -> `-model sonnet` and sets `model = "sonnet"` on claudecode!
+	argv2, prov2, mod2 := extractAndRewriteMagiModelArg([]string{"-p", "-", "-model", "claudecode/sonnet"})
+	if prov2 != "claudecode" || mod2 != "sonnet" || !slices.Equal(argv2, []string{"-p", "-", "-model", "sonnet"}) {
+		t.Fatalf("unexpected rewrite for claudecode/sonnet: argv=%v prov=%q mod=%q", argv2, prov2, mod2)
+	}
+	toml2 := buildMagiSandboxConfigTOMLWithProvider(baseHostTOML, false, false, prov2, mod2)
+	if !strings.Contains(toml2, "[plugins.claudecode]\nenabled = true\nmodel = \"sonnet\"") {
+		t.Fatalf("expected claudecode model=sonnet:\n%s", toml2)
+	}
+
+	// 3. Sanitize plugin-data store strips shim_port and persisted overrides while keeping spend/window metadata!
+	sanitizedStore := string(sanitizeMagiShimPluginStore("claudecode.json", []byte(`{"shim_port":53345,"enabled":false,"defer_to_claude":false,"learned_windows":{"opus":1000000}}`)))
+	if strings.Contains(sanitizedStore, "shim_port") || strings.Contains(sanitizedStore, "enabled") || !strings.Contains(sanitizedStore, "learned_windows") {
+		t.Fatalf("unexpected sanitized plugin store: %s", sanitizedStore)
+	}
+
+	// 4. Display-style provider/model identifiers (spaces and parentheses) pass validation while leading dashes are rejected!
+	if err := ValidateModelName("antigravity/Gemini 4 Neon (High)"); err != nil {
+		t.Fatalf("expected display-style provider/model to pass ValidateModelName, got %v", err)
+	}
+	if err := ValidateModelName("--dangerously-skip-permissions"); err == nil {
+		t.Fatalf("expected flag-like model identifier to be rejected")
+	}
+	argv3, prov3, mod3 := extractAndRewriteMagiModelArg([]string{"-p", "-", "-model", "antigravity/Gemini 4 Neon (High)"})
+	if prov3 != "antigravity" || mod3 != "Gemini 4 Neon (High)" || !slices.Equal(argv3, []string{"-p", "-", "-model", "Gemini 4 Neon (High)"}) {
+		t.Fatalf("unexpected rewrite for antigravity display model: argv=%v prov=%q mod=%q", argv3, prov3, mod3)
 	}
 }

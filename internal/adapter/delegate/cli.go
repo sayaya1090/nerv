@@ -587,6 +587,7 @@ func scrubEphemeralSessionSecrets(sessionHome string) {
 	_ = os.Remove(filepath.Join(sessionHome, ".codex", "config.toml"))
 	_ = os.Remove(filepath.Join(sessionHome, ".codex", "auth.json"))
 	_ = os.Remove(filepath.Join(sessionHome, ".claude.json"))
+	_ = os.Remove(filepath.Join(sessionHome, ".claude", "settings.json"))
 	_ = os.Remove(filepath.Join(sessionHome, ".claude", ".credentials.json"))
 	_ = os.Remove(filepath.Join(sessionHome, ".local", "share", "opencode", "auth.json"))
 	_ = os.RemoveAll(filepath.Join(sessionHome, ".magi-cfg", "plugin-data"))
@@ -810,9 +811,13 @@ func (d *CLIDelegate) runProcessInternal(
 			if proxy.ProxyToken == "" && strings.TrimSpace(effectiveEP.BaseURL) == "" {
 				magiEndpointURL = ""
 			}
+			usesAgyPlugin := nativeHarnessAuth && MagiUsesAntigravityProvider(execArgv)
 			execArgv, childEnv, allowedReadSubpaths, err = PrepareMagiRuntimeWithOptions(sandboxHome, effectiveZone, effectiveEP, !d.cfg.DisableOSSandbox, nativeHarnessAuth, magiEndpointURL, proxy.ProxyToken, execArgv, childEnv)
 			if err != nil {
 				return port.RunOutput{}, err
+			}
+			if usesAgyPlugin {
+				childEnv, extraRedactSecret = StageMagiAntigravityWrapper(ctx, sandboxHome, readOnly, !d.cfg.DisableOSSandbox, childEnv)
 			}
 		}
 	}

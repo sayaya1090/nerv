@@ -1298,6 +1298,7 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 		"templates":          archetype.All(),
 		"template_routes":    s.svc.TemplateRoutes(z),
 		"native_routes":      s.svc.NativeTemplateRoutes(z),
+		"runtime_providers":  delegate.DiscoverRuntimeProviders(r.Context()),
 		"endpoints":          s.svc.ConfiguredEndpointNames(z),
 		"endpoint_profiles":  s.svc.VisibleEndpointProfiles(z),
 		"repos":              s.svc.ConfiguredRepoIDs(z),

@@ -362,7 +362,7 @@ var (
 )
 
 var (
-	safeModelNameRe = regexp.MustCompile(`^[A-Za-z0-9_.:/#-]{1,96}$`)
+	safeModelNameRe = regexp.MustCompile(`^[A-Za-z0-9_.:/#()][A-Za-z0-9 _.:/#()-]{0,95}$`)
 	safeRepoIDRe    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 )
 

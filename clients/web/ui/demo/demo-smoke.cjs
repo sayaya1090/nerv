@@ -130,12 +130,16 @@ async function run() {
     await manager.locator('#new-seat-capabilities md-filter-chip[data-capability="vision_input"]').click();
     assert.equal(await manager.locator('#new-seat-route md-select-option').count(), 2, 'only codex and opencode should remain when vision_input is required');
     await manager.locator('#new-seat-route').click().then(() => manager.locator('#new-seat-route md-select-option').filter({hasText: 'opencode'}).first().click());
+    await manager.locator('#new-seat-provider').click().then(() => manager.locator('#new-seat-provider md-select-option[value="anthropic"]').click());
+    await manager.locator('#new-seat-model-select').click().then(() => manager.locator('#new-seat-model-select md-select-option[value="claude-sonnet-4-6"]').click());
     assert.equal(await manager.locator('#new-seat-id').evaluate(() => document.body.innerText.includes('모델 연결 프로필')), false, 'endpoint profile must not be required on Seats screen');
     assert.equal(await manager.locator('#new-seat-id').evaluate(() => document.body.innerText.includes('실행 구성')), false, 'cartesian route selector must not be shown on Seats screen');
     await manager.locator('#new-seat-instructions textarea').fill('검증 근거를 함께 기록');
     await manager.locator('#submit-new-seat').click();
     await manager.getByText('담당 에이전트를 등록했습니다', {exact: false}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '검증 근거를 함께 기록'}).first().waitFor();
+    await manager.locator('[data-seat-card="billing-api"]').filter({hasText: 'anthropic'}).first().waitFor();
+    await manager.locator('[data-seat-card="billing-api"]').filter({hasText: 'claude-sonnet-4-6'}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '이미지 입력 필수'}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
     await manager.getByText('에이전트 지식을 정리했습니다', {exact: false}).first().waitFor();

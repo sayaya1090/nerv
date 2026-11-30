@@ -2432,6 +2432,27 @@
             {template: "external-research", delegate: "opencode", zone: "open", endpoint: "", model: "", capabilities: ["web_egress", "vision_input", "external_publish"]},
             {template: "external-research", delegate: "agy", zone: "open", endpoint: "", model: "", capabilities: ["web_egress", "external_publish"]}
           ],
+          runtime_providers: {
+            magi: [
+              {id: "claudecode", label: "claudecode (Claude Code)", prefix_model: true, models: ["opus", "sonnet", "haiku"]},
+              {id: "codex", label: "codex (OpenAI Codex)", prefix_model: true, models: ["codex-default", "gpt-5.4", "o3"]},
+              {id: "antigravity", label: "antigravity (Antigravity)", prefix_model: true, models: ["Gemini 3.1 Pro (High)", "Gemini 3.1 Flash (Medium)"]},
+              {id: "default", label: "default (http://localhost:11434/v1)", prefix_model: true, models: ["qwen3-coder:30b", "gpt-oss:20b"]}
+            ],
+            claude: [
+              {id: "claude", label: "Claude Code", prefix_model: false, models: ["opus", "sonnet", "haiku"]}
+            ],
+            codex: [
+              {id: "codex", label: "OpenAI Codex", prefix_model: false, models: ["gpt-5.4", "o3", "o4-mini"]}
+            ],
+            agy: [
+              {id: "agy", label: "Antigravity", prefix_model: false, models: ["Gemini 3.1 Pro (High)", "Gemini 3.1 Flash (Medium)"]}
+            ],
+            opencode: [
+              {id: "anthropic", label: "anthropic", prefix_model: true, models: ["claude-opus-4-6", "claude-sonnet-4-6"]},
+              {id: "ollama", label: "ollama", prefix_model: true, models: ["qwen3-coder:30b", "gpt-oss:20b"]}
+            ]
+          },
           template_routes: z === "secure" ? [
             {template: "code-readwrite", delegate: "codex", zone: "secure", endpoint: "corp-gateway", model: "gpt-5-codex", capabilities: ["repo_read", "cell_write", "vision_input"]},
             {template: "code-readwrite", delegate: "opencode", zone: "secure", endpoint: "corp-gateway", model: "gpt-5-codex", capabilities: ["repo_read", "cell_write", "vision_input"]},

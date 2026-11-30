@@ -59,5 +59,11 @@
   "seats.noPublish": "대상 채널에 게시할 수 있는 어댑터와 게시 권한이 선언된 개방 엔드포인트가 필요합니다.",
   "seats.defaultModel": "기본 모델",
   "seats.defaultRepo": "기본 저장소",
-  "seats.delete": "에이전트 삭제"
+  "seats.delete": "에이전트 삭제",
+  "seats.provider": "프로바이더",
+  "seats.autoProvider": "자동 (런타임 기본값)",
+  "seats.customModel": "직접 입력...",
+  "seats.customModelLabel": "모델 식별자 직접 입력",
+  "seats.magiModelPlaceholder": "예: claudecode/opus, codex",
+  "seats.magiModelHint": "magi 프로바이더 지정 가능: claudecode, claudecode/sonnet, codex, codex/<모델>"
 }

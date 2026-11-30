@@ -40,7 +40,7 @@ public class Seats implements EntryPoint {
         JSONObject dossiers = obj(payload, "dossiers");
         boolean canManage = Host.canManage();
         if (canManage) {
-            panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes"));
+            panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
             panel("console", () -> renderDirectSeatConsolePanel(payload, targetSeatBucket, focusSeatOutWrapper()),
                     fields(payload, "seats", "inquiries", "seat_sessions", "seat_session_meta", "preferred_sessions"));
         }
@@ -51,7 +51,7 @@ public class Seats implements EntryPoint {
             seatCards++;
             String seatId = str(row, "seat_id"), seatZone = str(row, "zone");
             panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManage),
-                    row, obj(dossiers, seatId), payload.get("native_routes"));
+                    row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"));
         }
         if (seatCards == 0) {
             panel("empty", () -> empty(detail.isEmpty() ? Labels.t("seats.s016", "등록된 담당 에이전트가 없습니다.") : Labels.t("seats.s017", "이 보안 구역에서 해당 항목을 찾을 수 없습니다.")));
@@ -75,9 +75,10 @@ public class Seats implements EntryPoint {
                 delSeatBtn.addEventListener("click", evt -> Host.deleteSeat(seatId, seatZone));
             }
         }
-        field(c, Labels.t("seats.s001", "에이전트 런타임"), str(row, "delegate"));
+        String curDel = str(row, "delegate");
+        field(c, Labels.t("seats.s001", "에이전트 런타임"), curDel);
         String curModel = str(row, "model");
-        field(c, Labels.t("seats.s002", "모델"), curModel.isEmpty() ? Labels.t("seats.defaultModel", "기본 모델") : curModel);
+        renderSeatProviderAndModelFields(c, curDel, curModel);
         field(c, Labels.t("seats.s004", "저장소"), str(row, "repo_id"));
         List<String> seatReqCaps = new ArrayList<>();
         List<String> seatReqCapLabels = new ArrayList<>();
@@ -245,7 +246,7 @@ public class Seats implements EntryPoint {
         Icons.slot(routeSelect, "leading-icon", Icons.GEARS);
         grid.appendChild(routeSelect);
 
-        HTMLElement modelInput = seatTextField(grid, "new-seat-model", Labels.t("seats.s024", "모델 식별자 (선택)"), Labels.t("seats.defaultModel", "기본 모델"), Icons.BOLT);
+        ModelPicker modelPicker = new ModelPicker(grid, payload, "new-seat");
 
         List<String> repoIds = new ArrayList<>();
         for (JSONValue rv : values(payload, "repos")) {
@@ -311,7 +312,7 @@ public class Seats implements EntryPoint {
                     chosenZone,
                     str(choice, "delegate"),
                     "",
-                    fieldValue(modelInput).trim(),
+                    modelPicker.selectedModelValue(),
                     ns,
                     fieldValue(instructions),
                     chosenRepo,
@@ -398,12 +399,14 @@ public class Seats implements EntryPoint {
             if (!matches.isEmpty()) {
                 setFieldValue(routeSelect, "0");
                 String firstZone = str(matches.get(0), "zone");
+                modelPicker.bindDelegate(str(matches.get(0), "delegate"), "");
                 if (!repoIds.isEmpty() && "secure".equals(firstZone)) repoSelect.removeAttribute("hidden");
                 else repoSelect.setAttribute("hidden", "");
                 capHint.removeAttribute("data-tone");
                 capHint.textContent = summaryText;
                 submit.removeAttribute("disabled");
             } else {
+                modelPicker.bindDelegate("", "");
                 repoSelect.setAttribute("hidden", "");
                 capHint.setAttribute("data-tone", "warn");
                 String missingReason = diagnoseMissingRouteReason(payload, targetDefaultZone, selectedCaps);
@@ -420,9 +423,15 @@ public class Seats implements EntryPoint {
         routeSelect.addEventListener("change", e -> {
             int idx = 0;
             try { idx = Integer.parseInt(fieldValue(routeSelect).trim()); } catch (NumberFormatException ignored) {}
-            if (idx >= 0 && idx < matches.size() && !repoIds.isEmpty() && "secure".equals(str(matches.get(idx), "zone"))) {
-                repoSelect.removeAttribute("hidden");
+            if (idx >= 0 && idx < matches.size()) {
+                modelPicker.bindDelegate(str(matches.get(idx), "delegate"), "");
+                if (!repoIds.isEmpty() && "secure".equals(str(matches.get(idx), "zone"))) {
+                    repoSelect.removeAttribute("hidden");
+                } else {
+                    repoSelect.setAttribute("hidden", "");
+                }
             } else {
+                modelPicker.bindDelegate("", "");
                 repoSelect.setAttribute("hidden", "");
             }
         });
@@ -773,8 +782,12 @@ public class Seats implements EntryPoint {
         }
         grid.appendChild(delSelect);
 
-        HTMLElement modInput = seatTextField(grid, "", Labels.t("seats.s024", "모델 식별자 (선택)"), Labels.t("seats.defaultModel", "기본 모델"), Icons.BOLT);
-        if (!curModel.isEmpty()) setFieldValue(modInput, curModel);
+        ModelPicker modPicker = new ModelPicker(grid, payload, "");
+        modPicker.bindDelegate(curDel, curModel);
+        delSelect.addEventListener("change", evt -> {
+            String nextDel = fieldValue(delSelect).trim();
+            modPicker.bindDelegate(nextDel, nextDel.equals(curDel) ? curModel : "");
+        });
 
         HTMLElement rsnInput = seatTextField(grid, "", Labels.t("seats.s028", "변경 사유"), "런타임 또는 모델 전환", Icons.FILE_LINES);
         rsnInput.classList.add("form-span-full");
@@ -789,7 +802,7 @@ public class Seats implements EntryPoint {
         HTMLElement act = add(box, "div", "");
         act.className = "form-actions";
         HTMLElement swBtn = actionWithIcon(act, Labels.t("seats.s029", "연결 구성 변경 적용"), () -> {
-            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", fieldValue(modInput), fieldValue(rsnInput), fieldValue(instInput));
+            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput));
         }, false, Icons.ARROWS_ROTATE, false);
         swBtn.classList.add("switch-seat-btn");
     }
@@ -837,6 +850,272 @@ public class Seats implements EntryPoint {
         return Labels.t("seats.noRoute", "구성된 엔드포인트의 harnesses, models, 설치된 런타임과 보안 구역을 확인하세요.");
     }
 
+    private static void renderSeatProviderAndModelFields(HTMLElement cardEl, String curDel, String curModel) {
+        String trimmed = curModel == null ? "" : curModel.trim();
+        if (("magi".equals(curDel) || "opencode".equals(curDel)) && !trimmed.isEmpty()) {
+            int slash = trimmed.indexOf('/');
+            if (slash > 0) {
+                String prov = trimmed.substring(0, slash).trim();
+                String mod = trimmed.substring(slash + 1).trim();
+                field(cardEl, Labels.t("seats.provider", "프로바이더"), prov);
+                field(cardEl, Labels.t("seats.s002", "모델"), mod.isEmpty() ? Labels.t("seats.defaultModel", "기본 모델") : mod);
+                return;
+            }
+            if ("magi".equals(curDel) && ("claudecode".equalsIgnoreCase(trimmed) || "claude".equalsIgnoreCase(trimmed)
+                    || "codex".equalsIgnoreCase(trimmed) || "antigravity".equalsIgnoreCase(trimmed)
+                    || "agy".equalsIgnoreCase(trimmed) || "default".equalsIgnoreCase(trimmed))) {
+                field(cardEl, Labels.t("seats.provider", "프로바이더"), trimmed);
+                field(cardEl, Labels.t("seats.s002", "모델"), Labels.t("seats.defaultModel", "기본 모델"));
+                return;
+            }
+        }
+        field(cardEl, Labels.t("seats.s002", "모델"), trimmed.isEmpty() ? Labels.t("seats.defaultModel", "기본 모델") : trimmed);
+    }
+
+    private static final class ProviderCatalogEntry {
+        final String id;
+        final String label;
+        final boolean prefixModel;
+        final List<String> models;
+
+        ProviderCatalogEntry(String id, String label, boolean prefixModel, List<String> models) {
+            this.id = id;
+            this.label = label;
+            this.prefixModel = prefixModel;
+            this.models = models;
+        }
+    }
+
+    private static final class ModelPicker {
+        private static final String CUSTOM_SENTINEL = "__custom__";
+
+        private final JSONObject payload;
+        private final HTMLElement providerSelect;
+        private final HTMLElement modelSelect;
+        private final HTMLElement customInput;
+        private final List<ProviderCatalogEntry> catalogs = new ArrayList<>();
+        private boolean multiOrPrefixed = false;
+        private String currentProvId = "";
+        private String currentModVal = "";
+
+        ModelPicker(HTMLElement grid, JSONObject payload, String idPrefix) {
+            this.payload = payload;
+
+            providerSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+            if (idPrefix != null && !idPrefix.isEmpty()) providerSelect.id = idPrefix + "-provider";
+            providerSelect.className = "seat-provider-select";
+            providerSelect.setAttribute("label", Labels.t("seats.provider", "프로바이더"));
+            providerSelect.setAttribute("aria-label", Labels.t("seats.provider", "프로바이더"));
+            Icons.slot(providerSelect, "leading-icon", Icons.DIAGRAM_PROJECT);
+            grid.appendChild(providerSelect);
+
+            modelSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+            if (idPrefix != null && !idPrefix.isEmpty()) modelSelect.id = idPrefix + "-model-select";
+            modelSelect.className = "seat-model-select";
+            modelSelect.setAttribute("label", Labels.t("seats.s002", "모델"));
+            modelSelect.setAttribute("aria-label", Labels.t("seats.s002", "모델"));
+            Icons.slot(modelSelect, "leading-icon", Icons.BOLT);
+            grid.appendChild(modelSelect);
+
+            String customId = (idPrefix != null && !idPrefix.isEmpty()) ? (idPrefix + "-model") : "";
+            customInput = seatTextField(grid, customId, Labels.t("seats.customModelLabel", "모델 식별자 직접 입력"), Labels.t("seats.defaultModel", "기본 모델"), Icons.BOLT);
+            customInput.classList.add("seat-custom-model-input");
+
+            providerSelect.addEventListener("change", evt -> {
+                currentProvId = fieldValue(providerSelect).trim();
+                ProviderCatalogEntry picked = findCatalog(currentProvId);
+                String firstMod = (picked != null && !picked.models.isEmpty()) ? picked.models.get(0) : "";
+                rebuildModels(currentProvId, firstMod, false);
+            });
+            modelSelect.addEventListener("change", evt -> {
+                currentModVal = fieldValue(modelSelect).trim();
+                syncCustomVisibility();
+                if (CUSTOM_SENTINEL.equals(currentModVal)) {
+                    customInput.focus();
+                }
+            });
+        }
+
+        void bindDelegate(String delegate, String initialModel) {
+            catalogs.clear();
+            String cleanDel = delegate == null ? "" : delegate.trim();
+            JSONObject rtMap = obj(payload, "runtime_providers");
+            if (rtMap != null && !cleanDel.isEmpty()) {
+                for (JSONValue v : values(rtMap, cleanDel)) {
+                    JSONObject row = v.isObject();
+                    if (row == null) continue;
+                    String pid = str(row, "id").trim();
+                    if (pid.isEmpty()) continue;
+                    String lbl = str(row, "label").trim();
+                    boolean pfx = "true".equals(str(row, "prefix_model"));
+                    List<String> mods = new ArrayList<>();
+                    for (JSONValue mv : values(row, "models")) {
+                        if (mv.isString() != null && !mv.isString().stringValue().trim().isEmpty()) {
+                            mods.add(mv.isString().stringValue().trim());
+                        }
+                    }
+                    catalogs.add(new ProviderCatalogEntry(pid, lbl.isEmpty() ? pid : lbl, pfx, mods));
+                }
+            }
+
+            String initTrimmed = initialModel == null ? "" : initialModel.trim();
+            if (catalogs.isEmpty()) {
+                multiOrPrefixed = false;
+                providerSelect.setAttribute("hidden", "");
+                modelSelect.setAttribute("hidden", "");
+                customInput.removeAttribute("hidden");
+                setFieldValue(customInput, initTrimmed);
+                if ("magi".equals(cleanDel)) {
+                    customInput.setAttribute("placeholder", Labels.t("seats.magiModelPlaceholder", "예: claudecode/opus, codex"));
+                } else {
+                    customInput.setAttribute("placeholder", Labels.t("seats.defaultModel", "기본 모델"));
+                }
+                return;
+            }
+
+            modelSelect.removeAttribute("hidden");
+            multiOrPrefixed = catalogs.size() > 1 || catalogs.get(0).prefixModel;
+            if (!multiOrPrefixed) {
+                providerSelect.setAttribute("hidden", "");
+                currentProvId = catalogs.get(0).id;
+                boolean inList = initTrimmed.isEmpty() || catalogs.get(0).models.contains(initTrimmed);
+                if (!inList) {
+                    setFieldValue(customInput, initTrimmed);
+                    rebuildModels(currentProvId, "", true);
+                } else {
+                    setFieldValue(customInput, "");
+                    rebuildModels(currentProvId, initTrimmed, false);
+                }
+                return;
+            }
+
+            providerSelect.removeAttribute("hidden");
+            String parsedProv = "";
+            String parsedMod = "";
+            boolean forceCustom = false;
+            if (!initTrimmed.isEmpty()) {
+                String normalizedDirect = normalizeMagiProviderAlias(cleanDel, initTrimmed);
+                if (findCatalog(normalizedDirect) != null) {
+                    parsedProv = normalizedDirect;
+                    parsedMod = "";
+                } else if (initTrimmed.indexOf('/') > 0) {
+                    int slash = initTrimmed.indexOf('/');
+                    String rawP = normalizeMagiProviderAlias(cleanDel, initTrimmed.substring(0, slash).trim());
+                    String rawM = initTrimmed.substring(slash + 1).trim();
+                    if (findCatalog(rawP) != null) {
+                        parsedProv = rawP;
+                        parsedMod = rawM;
+                    } else {
+                        forceCustom = true;
+                    }
+                } else if ("magi".equals(cleanDel) && isImplicitClaudeAlias(initTrimmed) && findCatalog("claudecode") != null) {
+                    parsedProv = "claudecode";
+                    parsedMod = initTrimmed;
+                } else {
+                    forceCustom = true;
+                }
+            }
+
+            while (providerSelect.firstChild != null) providerSelect.removeChild(providerSelect.firstChild);
+            Icons.slot(providerSelect, "leading-icon", Icons.DIAGRAM_PROJECT);
+            currentProvId = forceCustom ? "" : parsedProv;
+            appendSeatOption(providerSelect, "", Labels.t("seats.autoProvider", "자동 (런타임 기본값)"), currentProvId.isEmpty());
+            for (ProviderCatalogEntry cat : catalogs) {
+                appendSeatOption(providerSelect, cat.id, cat.label, cat.id.equals(currentProvId));
+            }
+            setFieldValue(providerSelect, currentProvId);
+
+            if (forceCustom) {
+                setFieldValue(customInput, initTrimmed);
+                rebuildModels("", "", true);
+            } else {
+                setFieldValue(customInput, "");
+                rebuildModels(currentProvId, parsedMod, false);
+            }
+        }
+
+        private void rebuildModels(String provId, String preferredMod, boolean forceCustom) {
+            while (modelSelect.firstChild != null) modelSelect.removeChild(modelSelect.firstChild);
+            Icons.slot(modelSelect, "leading-icon", Icons.BOLT);
+            ProviderCatalogEntry cat = findCatalog(provId);
+            String targetVal = forceCustom ? CUSTOM_SENTINEL : (preferredMod == null ? "" : preferredMod.trim());
+            appendSeatOption(modelSelect, "", Labels.t("seats.defaultModel", "기본 모델"), targetVal.isEmpty());
+            boolean matchedTarget = targetVal.isEmpty() || CUSTOM_SENTINEL.equals(targetVal);
+            if (cat != null) {
+                for (String m : cat.models) {
+                    boolean sel = !forceCustom && m.equals(targetVal);
+                    if (sel) matchedTarget = true;
+                    appendSeatOption(modelSelect, m, m, sel);
+                }
+                if (!matchedTarget && !targetVal.isEmpty()) {
+                    appendSeatOption(modelSelect, targetVal, targetVal, true);
+                    matchedTarget = true;
+                }
+            } else if (!matchedTarget && !targetVal.isEmpty()) {
+                targetVal = CUSTOM_SENTINEL;
+                matchedTarget = true;
+            }
+            appendSeatOption(modelSelect, CUSTOM_SENTINEL, Labels.t("seats.customModel", "직접 입력..."), CUSTOM_SENTINEL.equals(targetVal));
+            currentModVal = targetVal;
+            setFieldValue(modelSelect, currentModVal);
+            final String syncVal = currentModVal;
+            DomGlobal.requestAnimationFrame(ts -> setFieldValue(modelSelect, syncVal));
+            syncCustomVisibility();
+        }
+
+        private void syncCustomVisibility() {
+            if (modelSelect.hasAttribute("hidden") || CUSTOM_SENTINEL.equals(currentModVal)) {
+                customInput.removeAttribute("hidden");
+            } else {
+                customInput.setAttribute("hidden", "");
+            }
+        }
+
+        String selectedModelValue() {
+            if (modelSelect.hasAttribute("hidden") || CUSTOM_SENTINEL.equals(currentModVal)) {
+                return fieldValue(customInput).trim();
+            }
+            String mod = currentModVal == null ? "" : currentModVal.trim();
+            if (!multiOrPrefixed) {
+                return mod;
+            }
+            String prov = currentProvId == null ? "" : currentProvId.trim();
+            if (prov.isEmpty()) {
+                return mod;
+            }
+            ProviderCatalogEntry cat = findCatalog(prov);
+            if (mod.isEmpty()) {
+                return prov;
+            }
+            if (cat != null && cat.prefixModel) {
+                return prov + "/" + mod;
+            }
+            return mod;
+        }
+
+        private ProviderCatalogEntry findCatalog(String id) {
+            if (id == null || id.isEmpty()) return null;
+            for (ProviderCatalogEntry c : catalogs) {
+                if (c.id.equals(id)) return c;
+            }
+            return null;
+        }
+
+        private static String normalizeMagiProviderAlias(String delegate, String raw) {
+            if (!"magi".equals(delegate) || raw == null) return raw == null ? "" : raw;
+            String lower = raw.trim().toLowerCase();
+            if ("claude".equals(lower)) return "claudecode";
+            if ("agy".equals(lower)) return "antigravity";
+            if ("ollama".equals(lower)) return "default";
+            return lower;
+        }
+
+        private static boolean isImplicitClaudeAlias(String raw) {
+            String lower = raw.toLowerCase();
+            return "opus".equals(lower) || "sonnet".equals(lower) || "haiku".equals(lower) || lower.startsWith("claude-");
+        }
+    }
+
     private static HTMLElement seatTextField(HTMLElement parent, String id, String label, String placeholder, Icons.Icon icon) {
         HTMLElement tf = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
         if (id != null && !id.isEmpty()) tf.id = id;
@@ -851,7 +1130,10 @@ public class Seats implements EntryPoint {
     private static void appendSeatOption(HTMLElement select, String val, String headline, boolean selected) {
         HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
         opt.setAttribute("value", val);
-        if (selected) opt.setAttribute("selected", "");
+        if (selected) {
+            opt.setAttribute("selected", "");
+            Js.asPropertyMap(opt).set("selected", true);
+        }
         add(opt, "div", headline).setAttribute("slot", "headline");
         select.appendChild(opt);
     }
