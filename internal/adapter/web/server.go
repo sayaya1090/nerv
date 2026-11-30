@@ -412,6 +412,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions", s.handleSearchSeatSessions)
 	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions/{sessionID}", s.handleSeatSessionTranscript)
 	s.mux.HandleFunc("POST /api/seats", s.handleProvisionSeat)
+	s.mux.HandleFunc("DELETE /api/seats/{seatID}", s.handleDeleteSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/ask", s.handleAskSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/switch", s.handleSwitchSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/dream", s.handleDreamSeat)
@@ -1296,6 +1297,7 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 		"deployment_tier":    s.svc.DeploymentTier(),
 		"templates":          archetype.All(),
 		"template_routes":    s.svc.TemplateRoutes(z),
+		"native_routes":      s.svc.NativeTemplateRoutes(z),
 		"endpoints":          s.svc.ConfiguredEndpointNames(z),
 		"endpoint_profiles":  s.svc.VisibleEndpointProfiles(z),
 		"repos":              s.svc.ConfiguredRepoIDs(z),
@@ -3043,22 +3045,41 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 	if req.Zone != "" {
 		seatZone = req.Zone
 	}
+	cleanEP := strings.TrimSpace(req.EndpointProfile)
+	var ep zone.EndpointProfile
 	if !spec.Legacy {
-		route, err := s.svc.SelectTemplateRouteWithCapabilities(spec.ID, seatZone, req.EndpointProfile, req.Delegate, req.Model, req.RequiredCapabilities)
+		if cleanEP == "" {
+			route, err := s.svc.SelectNativeTemplateRouteWithCapabilities(spec.ID, seatZone, req.Delegate, req.Model, req.RequiredCapabilities)
+			if err != nil {
+				writeJSONError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			req.Delegate, req.EndpointProfile, req.Model = route.Delegate, "", route.Model
+		} else {
+			route, err := s.svc.SelectTemplateRouteWithCapabilities(spec.ID, seatZone, cleanEP, req.Delegate, req.Model, req.RequiredCapabilities)
+			if err != nil {
+				writeJSONError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			req.Delegate, req.EndpointProfile, req.Model = route.Delegate, route.Endpoint, route.Model
+			resolved, rErr := s.svc.ResolveConfiguredEndpoint(req.EndpointProfile, seatZone)
+			if rErr != nil {
+				writeJSONError(w, http.StatusBadRequest, rErr.Error())
+				return
+			}
+			ep = resolved
+		}
+	} else if cleanEP != "" {
+		resolved, err := s.svc.ResolveConfiguredEndpoint(cleanEP, seatZone)
 		if err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		req.Delegate, req.EndpointProfile, req.Model = route.Delegate, route.Endpoint, route.Model
+		ep = resolved
 	}
 	delName := strings.TrimSpace(req.Delegate)
 	if delName == "" {
 		delName = "codex"
-	}
-	ep, err := s.svc.ResolveConfiguredEndpoint(req.EndpointProfile, seatZone)
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
 	}
 	seat := archetype.Seat{
 		SeatID:               strings.TrimSpace(req.SeatID),
@@ -3066,7 +3087,7 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 		Zone:                 seatZone,
 		EndpointProfile:      ep.Name,
 		Delegate:             delName,
-		Model:                req.Model,
+		Model:                strings.TrimSpace(req.Model),
 		RepoID:               strings.TrimSpace(req.RepoID),
 		RequiredCapabilities: req.RequiredCapabilities,
 		Instructions:         req.Instructions,
@@ -3099,8 +3120,8 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		NewArchetypeID          archetype.ID            `json:"new_archetype_id,omitempty"`
 		NewRequiredCapabilities *[]archetype.Capability `json:"new_required_capabilities,omitempty"`
 		NewDelegate             string                  `json:"new_delegate,omitempty"`
-		NewEndpoint             string                  `json:"new_endpoint,omitempty"`
-		NewModel                string                  `json:"new_model,omitempty"`
+		NewEndpoint             *string                 `json:"new_endpoint,omitempty"`
+		NewModel                *string                 `json:"new_model,omitempty"`
 		NewInstructions         *string                 `json:"new_instructions,omitempty"`
 		Reason                  string                  `json:"reason,omitempty"`
 	}
@@ -3112,13 +3133,27 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		seatZone = zone.Secure
 	}
 	var resolvedEP *zone.EndpointProfile
-	if strings.TrimSpace(req.NewEndpoint) != "" {
-		ep, err := s.svc.ResolveConfiguredEndpoint(req.NewEndpoint, seatZone)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return
+	clearEndpoint := false
+	if req.NewEndpoint != nil {
+		cleanNewEP := strings.TrimSpace(*req.NewEndpoint)
+		if cleanNewEP == "" {
+			clearEndpoint = true
+		} else {
+			ep, err := s.svc.ResolveConfiguredEndpoint(cleanNewEP, seatZone)
+			if err != nil {
+				writeJSONError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			resolvedEP = &ep
 		}
-		resolvedEP = &ep
+	}
+	newModelStr := ""
+	clearModel := false
+	if req.NewModel != nil {
+		newModelStr = strings.TrimSpace(*req.NewModel)
+		if newModelStr == "" {
+			clearModel = true
+		}
 	}
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" {
@@ -3129,7 +3164,9 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		NewRequiredCapabilities: req.NewRequiredCapabilities,
 		NewDelegate:             strings.TrimSpace(req.NewDelegate),
 		NewEndpoint:             resolvedEP,
-		NewModel:                req.NewModel,
+		ClearEndpoint:           clearEndpoint,
+		NewModel:                newModelStr,
+		ClearModel:              clearModel,
 		NewInstructions:         req.NewInstructions,
 		Reason:                  reason,
 	}); err != nil {
@@ -3147,6 +3184,38 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		s.broadcastSSE(zone.Open)
 	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"switched": true, "seat_id": seatID})
+}
+
+func (s *Server) handleDeleteSeat(w http.ResponseWriter, r *http.Request) {
+	seatID := strings.TrimSpace(r.PathValue("seatID"))
+	if seatID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing seatID")
+		return
+	}
+	rawZone := strings.TrimSpace(r.URL.Query().Get("zone"))
+	var seatZone zone.Zone
+	if rawZone != "" {
+		seatZone = zone.Zone(rawZone)
+		if !seatZone.Valid() {
+			writeJSONError(w, http.StatusBadRequest, "invalid zone parameter")
+			return
+		}
+	}
+	if err := s.svc.RetireSeat(r.Context(), seatID, seatZone, "operator deleted seat via web console"); err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		} else if errors.Is(err, app.ErrTierForbidsOpenZone) {
+			status = http.StatusForbidden
+		} else if strings.Contains(err.Error(), "실행 중인 작업") {
+			status = http.StatusConflict
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"deleted": true, "seat_id": seatID})
 }
 
 func (s *Server) handleDreamSeat(w http.ResponseWriter, r *http.Request) {

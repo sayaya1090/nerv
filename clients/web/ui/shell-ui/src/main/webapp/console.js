@@ -944,6 +944,12 @@
     $("confirm-body").textContent=seatId+" / "+entryId+"\n"+t("shell.confirm.prune","에이전트 지식 항목을 삭제합니다: ")+label;
     openConfirm("shell.confirm.prune_title", "에이전트 지식 원칙 삭제", "shell.apply.prune", "원칙 삭제");
   }
+  function deleteSeat(seatId,seatZone) {
+    if (submitting || pending || !manager || zone!=="secure") return;
+    pending={kind:"delete_seat", seatId, seatZone:seatZone||zone};
+    $("confirm-body").textContent=t("shell.confirm.delete_seat","등록된 담당 에이전트를 삭제합니다: ")+seatId;
+    openConfirm("shell.confirm.delete_seat_title", "담당 에이전트 삭제", "shell.apply.delete_seat", "에이전트 삭제");
+  }
   function deployRelease(releaseId,label) {
     if (submitting || pending || !manager || zone!=="secure") return;
     pending={kind:"deploy", releaseId};
@@ -1401,6 +1407,9 @@
       if (action.kind==="prune") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","에이전트 지식 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true);}
+      } else if (action.kind==="delete_seat") {
+        await request("/api/seats/"+encodeURIComponent(action.seatId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true);}
       } else if (action.kind==="deploy") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.deploy","릴리스 배포를 기록했습니다 ({id}).",{id:action.releaseId}), false, true);}
@@ -1539,7 +1548,7 @@
     createCase, solveCase, updateCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     planRelease, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
-    provisionSeat, switchSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
+    provisionSeat, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, closeIssue, askSeat,

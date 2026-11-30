@@ -52,6 +52,7 @@ public final class Host {
     public static native void requestMilestoneWaive(String releaseId, String milestoneId, String caseId, String reason);
     public static native void provisionSeat(String seatId, String archetypeId, String zone, String delegate, String endpointProfile, String model, String namespacesCsv, String instructions, String repoId, String requiredCapabilitiesCsv);
     public static native void switchSeat(String seatId, String zone, String newDelegate, String newEndpoint, String newModel, String reason, String instructions);
+    public static native void deleteSeat(String seatId, String zone);
     public static native void loadSeatSessionTranscript(String seatId, String sessionId, JsonCallback onDone);
     public static native void searchSeatSessions(String seatId, String query, JsonCallback onDone);
     public static native void dreamSeat(String seatId, String zone);

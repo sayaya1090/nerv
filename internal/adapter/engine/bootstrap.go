@@ -118,6 +118,12 @@ func BuildDelegates(opts Options, cfg *config.Config, primaryRepo string, extraR
 	}
 	slices.Sort(names)
 
+	isolateSecNet := false
+	if cfg != nil {
+		tier := strings.TrimSpace(cfg.DeploymentTier)
+		isolateSecNet = tier == config.TierAirgapped || tier == config.TierVPCPrivate
+	}
+
 	out := make(map[string]port.DelegateAdapter, len(names))
 	for _, name := range names {
 		var binOverride, modelOverride, familyOverride string
@@ -129,15 +135,16 @@ func BuildDelegates(opts Options, cfg *config.Config, primaryRepo string, extraR
 			}
 		}
 		var adapter port.DelegateAdapter = delegate.NewCLIDelegate(delegate.Config{
-			Harness:             name,
-			BinaryOverride:      binOverride,
-			Model:               modelOverride,
-			ModelFamilyOverride: familyOverride,
-			Endpoints:           epMap,
-			RepoRoot:            primaryRepo,
-			ExtraRepoRoots:      slices.Clone(extraRepos),
-			StateRoot:           opts.StateDir,
-			DisableOSSandbox:    opts.DisableOSSandbox,
+			Harness:              name,
+			BinaryOverride:       binOverride,
+			Model:                modelOverride,
+			ModelFamilyOverride:  familyOverride,
+			Endpoints:            epMap,
+			RepoRoot:             primaryRepo,
+			ExtraRepoRoots:       slices.Clone(extraRepos),
+			StateRoot:            opts.StateDir,
+			DisableOSSandbox:     opts.DisableOSSandbox,
+			IsolateSecureNetwork: isolateSecNet,
 		})
 		if opts.ConsultOnly {
 			adapter = delegate.NewConsultOnlyDelegate(adapter)

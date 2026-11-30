@@ -26,7 +26,9 @@ type SeatRoutingUpdate struct {
 	NewRequiredCapabilities *[]archetype.Capability
 	NewDelegate             string
 	NewEndpoint             *zone.EndpointProfile
+	ClearEndpoint           bool
 	NewModel                string
+	ClearModel              bool
 	NewInstructions         *string
 	Reason                  string
 	DecisionID              string
@@ -217,7 +219,9 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 		capsChanged = !slices.Equal(seat.RequiredCapabilities, normCaps)
 		seat.RequiredCapabilities = normCaps
 	}
-	if upd.NewEndpoint != nil {
+	if upd.ClearEndpoint {
+		seat.EndpointProfile = ""
+	} else if upd.NewEndpoint != nil {
 		if err := s.checkZoneAllowedByTier(upd.NewEndpoint.Zone); err != nil {
 			return err
 		}
@@ -229,7 +233,9 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 	if strings.TrimSpace(upd.NewDelegate) != "" {
 		seat.Delegate = strings.TrimSpace(upd.NewDelegate)
 	}
-	if upd.NewModel != "" {
+	if upd.ClearModel {
+		seat.Model = ""
+	} else if upd.NewModel != "" {
 		if err := archetype.ValidateModelIdentifier(upd.NewModel); err != nil {
 			return err
 		}
@@ -250,21 +256,27 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 	}
 	var checkEP zone.EndpointProfile
 	var hasCheckEP bool
-	if upd.NewEndpoint != nil {
-		checkEP = *upd.NewEndpoint
-		hasCheckEP = true
-	} else if epPtr, epErr := s.resolveSeatEndpoint(seat.Zone, seat.EndpointProfile); epErr == nil && epPtr != nil {
-		checkEP = *epPtr
-		hasCheckEP = true
+	if !upd.ClearEndpoint {
+		if upd.NewEndpoint != nil {
+			checkEP = *upd.NewEndpoint
+			hasCheckEP = true
+		} else if epPtr, epErr := s.resolveSeatEndpoint(seat.Zone, seat.EndpointProfile); epErr == nil && epPtr != nil {
+			checkEP = *epPtr
+			hasCheckEP = true
+		}
 	}
 	routeChanged := prevDel != seat.Delegate || prevEP != seat.EndpointProfile || prevMod != seat.Model || upd.NewArchetypeID != "" || capsChanged
 	if spec, ok := archetype.Lookup(seat.ArchetypeID); ok && routeChanged {
 		if !spec.Legacy {
-			if !hasCheckEP || !slices.Contains(checkEP.Harnesses, seat.Delegate) {
-				return fmt.Errorf("%w: endpoint %q must declare harness %q", archetype.ErrTemplateDelegateIncompatible, seat.EndpointProfile, seat.Delegate)
+			if strings.TrimSpace(seat.EndpointProfile) != "" {
+				if !hasCheckEP || !slices.Contains(checkEP.Harnesses, seat.Delegate) {
+					return fmt.Errorf("%w: endpoint %q must declare harness %q", archetype.ErrTemplateDelegateIncompatible, seat.EndpointProfile, seat.Delegate)
+				}
 			}
-			if _, err := matchRequiredCapabilities(seat.EffectiveRequiredCapabilities(), s.delegates[seat.Delegate]); err != nil {
-				return err
+			if hasCheckEP || (s.delegates != nil && s.delegates[seat.Delegate] != nil) {
+				if _, err := matchRequiredCapabilities(seat.EffectiveRequiredCapabilities(), s.delegates[seat.Delegate]); err != nil {
+					return err
+				}
 			}
 		} else if len(seat.RequiredCapabilities) > 0 && s.delegates != nil && s.delegates[seat.Delegate] != nil {
 			if _, err := matchRequiredCapabilities(seat.RequiredCapabilities, s.delegates[seat.Delegate]); err != nil {
@@ -277,6 +289,10 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 			return fmt.Errorf("%w: endpoint %q (auth_mode=%s)", ErrEndpointAuthUnavailable, checkEP.Name, checkEP.AuthMode)
 		}
 		if err := archetype.ValidateSeat(seat, checkEP); err != nil {
+			return err
+		}
+	} else if strings.TrimSpace(seat.EndpointProfile) == "" {
+		if err := archetype.ValidateSeat(seat, zone.EndpointProfile{}); err != nil {
 			return err
 		}
 	}

@@ -760,6 +760,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	// Commit & integrate any repository changes produced inside the isolated Work Cell.
 	var mergeSHA string
 	if workCell.RepoBacked {
+		cleanEphemeralHarnessBookkeeping(workCell.Path)
 		committedCell, changed, cErr := s.cells.CommitWorkCell(ctx, workCell, fmt.Sprintf("nerv(%s): %s", c.ID, compactOneLineTitle(c.Goal, 64)))
 		if cErr != nil {
 			return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
@@ -1165,4 +1166,19 @@ func (s *Service) ReconcileStalledAgentClarifyCases(ctx context.Context) error {
 		_ = s.EscalateCaseForAgentClarify(ctx, c.ID, c.AssignedSeat, sess, 0, last.Excerpt)
 	}
 	return nil
+}
+
+// cleanEphemeralHarnessBookkeeping removes untracked harness-internal bookkeeping files (such as `.magi/experience/*`
+// and untracked `SESSION_SUMMARY.md` emitted automatically at Magi turn teardown) before `CommitWorkCell` so a pure
+// investigation/clarification turn never produces a phantom commit on the target branch or bypasses Inbox escalation.
+func cleanEphemeralHarnessBookkeeping(cellPath string) {
+	if strings.TrimSpace(cellPath) == "" {
+		return
+	}
+	if exec.Command("git", "-C", cellPath, "ls-files", "--error-unmatch", ".magi").Run() != nil {
+		_ = os.RemoveAll(filepath.Join(cellPath, ".magi"))
+	}
+	if exec.Command("git", "-C", cellPath, "ls-files", "--error-unmatch", "SESSION_SUMMARY.md").Run() != nil {
+		_ = os.Remove(filepath.Join(cellPath, "SESSION_SUMMARY.md"))
+	}
 }

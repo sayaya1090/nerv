@@ -155,6 +155,23 @@ func PrepareMagiRuntime(
 	allowedLocalURL, proxyToken string,
 	argv, childEnv []string,
 ) (adjustedArgv []string, adjustedEnv []string, allowedReadSubpaths []string, err error) {
+	return PrepareMagiRuntimeWithOptions(sandboxHome, effectiveZone, effectiveEP, false, false, allowedLocalURL, proxyToken, argv, childEnv)
+}
+
+// PrepareMagiRuntimeWithOptions configures `magi` inside `sandboxHome`:
+//   - Disables nested `sandbox-exec` (`sandbox = "full"`) on macOS when NERV's outer OS Seatbelt sandbox is active,
+//     preventing `sandbox_apply: Operation not permitted` inside `magi`'s bash tool while keeping NERV's outer Seatbelt active.
+//   - When `nativeHarnessAuth` is true (`endpoint_profile == ""`), stages the operator's host `magi/config.toml` and
+//     `plugin-data` into `sandboxHome` (scrubbed on exit) and grants read-only access to host `magi/plugins`.
+func PrepareMagiRuntimeWithOptions(
+	sandboxHome string,
+	effectiveZone zone.Zone,
+	effectiveEP zone.EndpointProfile,
+	outerOSSandboxActive bool,
+	nativeHarnessAuth bool,
+	allowedLocalURL, proxyToken string,
+	argv, childEnv []string,
+) (adjustedArgv []string, adjustedEnv []string, allowedReadSubpaths []string, err error) {
 	_ = effectiveZone
 	adjustedArgv = slices.Clone(argv)
 	adjustedEnv = slices.Clone(childEnv)
@@ -171,6 +188,11 @@ func PrepareMagiRuntime(
 			if a == "-daemon" || a == "-client-owned" {
 				continue
 			}
+			if outerOSSandboxActive && runtime.GOOS == "darwin" && a == "standard" {
+				// Avoid `-profile standard` forcing workspace sandbox when outer macOS Seatbelt is already active.
+				rewritten = append(rewritten, "yolo")
+				continue
+			}
 			rewritten = append(rewritten, a)
 		}
 		rewritten = append([]string{"-p", "-", "-output", "json", "-permission", "allow"}, rewritten...)
@@ -185,13 +207,18 @@ func PrepareMagiRuntime(
 		if mkErr := os.MkdirAll(dataDir, 0o700); mkErr != nil {
 			return nil, nil, nil, fmt.Errorf("create magi sandbox data dir: %w", mkErr)
 		}
-		if isReadOnlyConsult {
-			// In read-only Consult/Verify (`-permission deny`), tools are disabled and NERV owns verification;
-			// disable the multi-round council gate and workflow pipeline so single-turn consults complete cleanly.
-			const consultCfg = "[council]\nenabled = false\n"
-			if wErr := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(consultCfg), 0o600); wErr != nil {
-				return nil, nil, nil, fmt.Errorf("write magi consult config.toml: %w", wErr)
+		var baseCfg string
+		if nativeHarnessAuth {
+			baseCfg = readHostMagiConfigTOML()
+			stageHostMagiPluginsAndData(cfgDir, dataDir, &adjustedEnv, &allowedReadSubpaths)
+		}
+		cfgContent := buildMagiSandboxConfigTOML(baseCfg, outerOSSandboxActive && runtime.GOOS == "darwin", isReadOnlyConsult)
+		if cfgContent != "" {
+			if wErr := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(cfgContent), 0o600); wErr != nil {
+				return nil, nil, nil, fmt.Errorf("write magi config.toml: %w", wErr)
 			}
+		}
+		if isReadOnlyConsult {
 			adjustedEnv = append(adjustedEnv, "MAGI_WORKFLOW=false")
 		}
 		adjustedEnv = append(adjustedEnv,
@@ -208,7 +235,153 @@ func PrepareMagiRuntime(
 		}
 		adjustedEnv = append(adjustedEnv, "MAGI_API_KEY="+apiKey)
 	}
-	return adjustedArgv, adjustedEnv, nil, nil
+	return adjustedArgv, adjustedEnv, allowedReadSubpaths, nil
+}
+
+func readHostMagiConfigTOML() string {
+	var candidates []string
+	if ucd, err := os.UserConfigDir(); err == nil && ucd != "" {
+		candidates = append(candidates, filepath.Join(ucd, "magi", "config.toml"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".config", "magi", "config.toml"))
+	}
+	for _, p := range candidates {
+		if raw, err := os.ReadFile(p); err == nil && len(raw) > 0 {
+			return string(raw)
+		}
+	}
+	return ""
+}
+
+func stageHostMagiPluginsAndData(cfgDir, dataDir string, adjustedEnv, allowedReadSubpaths *[]string) {
+	var roots []string
+	if ucd, err := os.UserConfigDir(); err == nil && ucd != "" {
+		roots = append(roots, filepath.Join(ucd, "magi"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		roots = append(roots,
+			filepath.Join(home, ".config", "magi"),
+			filepath.Join(home, ".local", "share", "magi"),
+		)
+	}
+	for _, root := range roots {
+		pd := filepath.Join(root, "plugin-data")
+		if entries, err := os.ReadDir(pd); err == nil {
+			for _, dst := range []string{filepath.Join(cfgDir, "plugin-data"), filepath.Join(dataDir, "plugin-data")} {
+				_ = os.MkdirAll(dst, 0o700)
+				for _, ent := range entries {
+					if ent.IsDir() {
+						continue
+					}
+					if b, rErr := os.ReadFile(filepath.Join(pd, ent.Name())); rErr == nil {
+						_ = os.WriteFile(filepath.Join(dst, ent.Name()), b, 0o600)
+					}
+				}
+			}
+		}
+		plugDir := filepath.Join(root, "plugins")
+		if st, err := os.Stat(plugDir); err == nil && st.IsDir() {
+			*allowedReadSubpaths = append(*allowedReadSubpaths, plugDir)
+			*adjustedEnv = append(*adjustedEnv, "MAGI_PLUGINS="+plugDir)
+		}
+	}
+}
+
+func buildMagiSandboxConfigTOML(baseTOML string, disableNestedSandbox, disableCouncil bool) string {
+	var topLines []string
+	if disableNestedSandbox {
+		topLines = append(topLines, `sandbox = "full"`)
+	}
+	var filtered []string
+	inCouncil := false
+	hasCouncil := false
+	for _, line := range strings.Split(baseTOML, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			inCouncil = trimmed == "[council]"
+			if inCouncil {
+				hasCouncil = true
+				filtered = append(filtered, line)
+				if disableCouncil {
+					filtered = append(filtered, "enabled = false")
+				}
+				continue
+			}
+		}
+		if inCouncil && disableCouncil {
+			key, _, hasEq := strings.Cut(trimmed, "=")
+			if hasEq && strings.TrimSpace(key) == "enabled" {
+				continue
+			}
+		}
+		if disableNestedSandbox && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, "[") {
+			key, _, hasEq := strings.Cut(trimmed, "=")
+			if hasEq && strings.TrimSpace(key) == "sandbox" {
+				continue
+			}
+		}
+		filtered = append(filtered, line)
+	}
+	body := strings.TrimSpace(strings.Join(filtered, "\n"))
+	var out strings.Builder
+	for _, tl := range topLines {
+		out.WriteString(tl)
+		out.WriteByte('\n')
+	}
+	if body != "" {
+		if out.Len() > 0 {
+			out.WriteByte('\n')
+		}
+		out.WriteString(body)
+		out.WriteByte('\n')
+	}
+	if disableCouncil && !hasCouncil {
+		if out.Len() > 0 {
+			out.WriteByte('\n')
+		}
+		out.WriteString("[council]\nenabled = false\n")
+	}
+	return out.String()
+}
+
+// StageNativeHarnessCredentials copies only the active harness's own local config/auth files into `sandboxHome`
+// (`0600`, scrubbed on exit) when a `secure`-zone Seat runs without a NERV `endpoint_profile`, allowing the CLI
+// to use its native host login/config without exposing other harnesses' or cloud/SSH secrets.
+func StageNativeHarnessCredentials(harness, sandboxHome string) (allowHostKeychain bool) {
+	if strings.TrimSpace(sandboxHome) == "" {
+		return false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	copyFile0600 := func(src, dst string) {
+		raw, rErr := os.ReadFile(src)
+		if rErr != nil {
+			return
+		}
+		if os.MkdirAll(filepath.Dir(dst), 0o700) == nil {
+			_ = os.WriteFile(dst, raw, 0o600)
+		}
+	}
+	switch harness {
+	case "codex":
+		copyFile0600(filepath.Join(home, ".codex", "config.toml"), filepath.Join(sandboxHome, ".codex", "config.toml"))
+		copyFile0600(filepath.Join(home, ".codex", "auth.json"), filepath.Join(sandboxHome, ".codex", "auth.json"))
+	case "claude":
+		copyFile0600(filepath.Join(home, ".claude.json"), filepath.Join(sandboxHome, ".claude.json"))
+		copyFile0600(filepath.Join(home, ".claude", "settings.json"), filepath.Join(sandboxHome, ".claude", "settings.json"))
+		copyFile0600(filepath.Join(home, ".claude", ".credentials.json"), filepath.Join(sandboxHome, ".claude", ".credentials.json"))
+		if runtime.GOOS == "darwin" {
+			return true
+		}
+	case "opencode":
+		copyFile0600(filepath.Join(home, ".local", "share", "opencode", "auth.json"), filepath.Join(sandboxHome, ".local", "share", "opencode", "auth.json"))
+		copyFile0600(filepath.Join(home, ".config", "opencode", "opencode.json"), filepath.Join(sandboxHome, ".config", "opencode", "opencode.json"))
+		copyFile0600(filepath.Join(home, ".config", "opencode", "opencode.jsonc"), filepath.Join(sandboxHome, ".config", "opencode", "opencode.jsonc"))
+	}
+	return false
 }
 
 // NormalizeHarnessOutput extracts clean assistant text and token counts from each native CLI's

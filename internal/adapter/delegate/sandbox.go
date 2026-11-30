@@ -626,12 +626,15 @@ type SandboxSpec struct {
 	ExtraAllowedLocalPort string   // optional single ephemeral loopback port for password-protected sidecar IPC inside the same sandbox
 	ProxyUnixSocket       string   // Unix socket path bridged inside Linux bwrap --unshare-net
 	EnforceOpenProxy      bool     // when true (open zone with allowed_domains), kernel blocks ALL direct egress except AllowedLocalURL!
+	IsolateSecureNetwork  bool     // when true (airgapped / vpc-private tiers), kernel blocks ALL internet egress in secure zone!
+	AllowHostLoopback     bool     // when true (secure native CLI mode), allows loopback to local model servers (e.g. 127.0.0.1:11434/2455)
+	AllowHostKeychainRead bool     // when true (secure native Claude CLI mode on macOS), allows read-only Keychain access
 	DeniedReadPaths       []string // sensitive directories blocked at OS kernel level
 }
 
 // WrapWithOSSandbox wraps binPath and argv in an OS-level process sandbox (`sandbox-exec` on macOS,
-// `bwrap` on Linux) enforcing read/write path confinement, per-run TMPDIR isolation, and unconditional
-// secure-zone network egress isolation on both macOS and Linux.
+// `bwrap` on Linux) enforcing read/write path confinement, per-run TMPDIR isolation, and zone/tier
+// network egress rules on both macOS and Linux.
 func WrapWithOSSandbox(binPath string, argv []string, spec SandboxSpec) (string, []string, error) {
 	realWork := evalOrAbs(spec.Workdir)
 	realHome := evalOrAbs(spec.SandboxHome)
@@ -655,6 +658,9 @@ func WrapWithOSSandbox(binPath string, argv []string, spec SandboxSpec) (string,
 			"Library/Application Support/Antigravity",
 			"Library/Application Support/magi/plugin-data",
 		} {
+			if sub == "Library/Keychains" && spec.Zone == zone.Secure && spec.AllowHostKeychainRead {
+				continue
+			}
 			p := filepath.Join(hostHome, sub)
 			if _, stErr := os.Stat(p); stErr == nil {
 				realDenied = append(realDenied, evalOrAbs(p))
@@ -823,12 +829,12 @@ func buildLinuxBwrapCommand(
 	// Keep the credential vault hidden even when a workdir bind exposes part of /tmp or ~.
 	wrapped = append(wrapped, "--tmpfs", webcred.Directory())
 
-	// SECURITY INVARIANT (Critical #1): Linux secure-zone (and open-zone when allowed_domains proxy is active)
-	// ALWAYS isolates network namespace (--unshare-net) and bridges ONLY the authorized proxy Unix socket!
-	if spec.Zone == zone.Secure || spec.EnforceOpenProxy {
+	// Linux network namespace isolation (`--unshare-net`) applies when `IsolateSecureNetwork` (airgapped / vpc-private)
+	// or `EnforceOpenProxy` (open zone with `allowed_domains`) is active; in hybrid-zones default mode, public outbound
+	// research/package/GitHub queries work directly while host credentials and vaults remain hidden.
+	isolateNet := (spec.Zone == zone.Secure && spec.IsolateSecureNetwork) || spec.EnforceOpenProxy
+	if isolateNet {
 		wrapped = append(wrapped, "--unshare-net")
-	}
-	if spec.Zone == zone.Secure || spec.Zone == zone.Open {
 		port := extractLoopbackPort(spec.AllowedLocalURL)
 		if port != "" && spec.ProxyUnixSocket != "" {
 			realSock := evalOrAbs(spec.ProxyUnixSocket)
@@ -999,11 +1005,11 @@ func buildDarwinSeatbeltProfile(
 	}
 
 	// 4. Kernel-enforced Network Egress Confinement:
-	//    - secure zone: block ALL internet AND host Unix-socket outbound (blocking /var/run/docker.sock,
-	//      SSH_AUTH_SOCK, etc.) except the single authorized local TCP proxy port (localhost:<port>).
-	//    - open zone: allow public internet research, but BLOCK connecting to host loopback services
-	//      (such as `127.0.0.1:18180` nerv-web BFF, local databases, or internal daemons)!
-	if spec.Zone == zone.Secure || spec.EnforceOpenProxy {
+	//    - airgapped / vpc-private (`IsolateSecureNetwork`) or open `EnforceOpenProxy`: block ALL internet AND host Unix-socket
+	//      outbound except the single authorized local TCP proxy port (`localhost:<port>`).
+	//    - hybrid-zones default (`!IsolateSecureNetwork`): allow public internet research/package/GitHub queries while
+	//      blocking unauthorized host loopback ports (unless `AllowHostLoopback` is set for native local CLI model servers).
+	if (spec.Zone == zone.Secure && spec.IsolateSecureNetwork) || spec.EnforceOpenProxy {
 		b.WriteString("(deny network-outbound)\n")
 		if port := extractLoopbackPort(spec.AllowedLocalURL); port != "" {
 			fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", port)
@@ -1011,7 +1017,7 @@ func buildDarwinSeatbeltProfile(
 		if strings.TrimSpace(spec.ExtraAllowedLocalPort) != "" {
 			fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", strings.TrimSpace(spec.ExtraAllowedLocalPort))
 		}
-	} else if spec.Zone == zone.Open {
+	} else if spec.Zone == zone.Open || (spec.Zone == zone.Secure && !spec.AllowHostLoopback) {
 		b.WriteString("(deny network-outbound (remote ip \"localhost:*\"))\n")
 		if isLoopbackHost(spec.AllowedLocalURL) {
 			if port := extractLoopbackPort(spec.AllowedLocalURL); port != "" {

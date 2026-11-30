@@ -1688,8 +1688,8 @@
     const seat = {
       seat_id: sid, archetype_id: arch, zone: sz,
       delegate: String(body.delegate || "codex").trim(),
-      endpoint_profile: String(body.endpoint_profile || "corp-gateway").trim(),
-      model: String(body.model || "gpt-5-codex").trim(),
+      endpoint_profile: String(body.endpoint_profile || "").trim(),
+      model: String(body.model || "").trim(),
       required_capabilities: Array.isArray(body.required_capabilities) ? body.required_capabilities : [],
       instructions: String(body.instructions || ""),
       allowed_namespaces: ns
@@ -1708,8 +1708,9 @@
     const seat = state.seats.find(s => s.seat_id === sid);
     if (!seat) return json(404, {error: "seat not found"});
     if (body.new_delegate) seat.delegate = String(body.new_delegate).trim();
-    if (body.new_endpoint) seat.endpoint_profile = String(body.new_endpoint).trim();
-    if (body.new_model) seat.model = String(body.new_model).trim();
+    if ("new_endpoint" in body) seat.endpoint_profile = String(body.new_endpoint || "").trim();
+    if ("new_model" in body) seat.model = String(body.new_model || "").trim();
+    if ("new_instructions" in body) seat.instructions = String(body.new_instructions || "").trim();
     broadcast({type: "seat.delegate_switched", zone: seat.zone, data: {seat_id: sid, delegate: seat.delegate}});
     return json(200, {switched: true, seat_id: sid});
   }
@@ -2109,6 +2110,15 @@
         if (zr.error) return json(zr.status, {error: zr.error});
         return pruneDossier(decodeURIComponent(pruneMatch[1]), decodeURIComponent(pruneMatch[2]), zr.zone);
       }
+      const delSeatMatch = /^\/api\/seats\/([^/]+)$/.exec(path);
+      if (method === "DELETE" && delSeatMatch) {
+        const sid = decodeURIComponent(delSeatMatch[1]);
+        const idx = state.seats.findIndex(s => s.seat_id === sid);
+        if (idx < 0) return json(404, {error: "seat not found"});
+        const removed = state.seats.splice(idx, 1)[0];
+        broadcast({type: "seat.retired", zone: removed.zone, data: {seat_id: sid}});
+        return json(200, {deleted: true, seat_id: sid});
+      }
       const deployMatch = /^\/api\/releases\/([^/]+)\/deploy$/.exec(path);
       if (method === "POST" && deployMatch) return deployDemoRelease(decodeURIComponent(deployMatch[1]));
       const rollbackMatch = /^\/api\/releases\/([^/]+)\/rollback$/.exec(path);
@@ -2399,9 +2409,28 @@
             })),
           repos: z === "secure" ? ["orders-service", "payments-service"] : [],
           templates: [
-            {id: "code-readwrite", title_en: "Internal Workspace (Read & Write)", title_ko: "내부 수정 (읽기 및 쓰기)", summary_ko: "보안 구역 격리 워크트리에서 코드 탐색, 수정, 검증 러너 실행 가능 (외부 인터넷 차단)", summary_en: "Reads and modifies code inside an isolated secure worktree (no external egress)", default_zone: "secure", allowed_zones: ["secure"], modality: "text", required_capabilities: ["repo_read", "cell_write"], optional_capabilities: ["vision_input", "image_gen"], default_namespace: "services/**"},
+            {id: "code-readwrite", title_en: "Internal Workspace (Read & Write)", title_ko: "내부 수정 (읽기 및 쓰기)", summary_ko: "보안 구역 격리 워크트리에서 코드 탐색, 수정, 검증 러너 및 외부 자료 조회 가능 (호스트 비밀키 격리)", summary_en: "Reads and modifies code inside an isolated secure worktree (host credentials isolated)", default_zone: "secure", allowed_zones: ["secure"], modality: "text", required_capabilities: ["repo_read", "cell_write"], optional_capabilities: ["vision_input", "image_gen"], default_namespace: "services/**"},
             {id: "code-readonly", title_en: "Internal Read-Only (Inspect & Verify)", title_ko: "내부 읽기 전용 (분석 및 검증)", summary_ko: "보안 구역 저장소를 읽기 전용으로 조사 및 검증하며 파일 쓰기 권한 차단", summary_en: "Strictly read-only repository inspection and verification", default_zone: "secure", allowed_zones: ["secure"], modality: "text", required_capabilities: ["repo_read"], optional_capabilities: ["vision_input"], default_namespace: "reviews/**"},
             {id: "external-research", title_en: "External Work (Open Zone Only)", title_ko: "외부 작업 (개방 구역 전용)", summary_ko: "외부 허용 도메인 탐색, 시각/시장 분석, 대외 소통 초안 작성 (내부 저장소 마운트 차단)", summary_en: "Open-zone external endpoint for web research, visual analysis, and public comms (internal repos blocked)", default_zone: "open", allowed_zones: ["open"], modality: "text", required_capabilities: ["web_egress"], optional_capabilities: ["vision_input", "external_publish", "image_gen"], default_namespace: "research/**"}
+          ],
+          native_routes: z === "secure" ? [
+            {template: "code-readwrite", delegate: "magi", zone: "secure", endpoint: "", model: "", capabilities: ["repo_read", "cell_write"]},
+            {template: "code-readwrite", delegate: "codex", zone: "secure", endpoint: "", model: "", capabilities: ["repo_read", "cell_write", "vision_input"]},
+            {template: "code-readwrite", delegate: "opencode", zone: "secure", endpoint: "", model: "", capabilities: ["repo_read", "cell_write", "vision_input"]},
+            {template: "code-readwrite", delegate: "claude", zone: "secure", endpoint: "", model: "", capabilities: ["repo_read", "cell_write"]},
+            {template: "code-readwrite", delegate: "agy", zone: "secure", endpoint: "", model: "", capabilities: ["repo_read", "cell_write"]},
+            {template: "code-readonly", delegate: "magi", zone: "secure", endpoint: "", model: "", capabilities: ["repo_read"]},
+            {template: "code-readonly", delegate: "codex", zone: "secure", endpoint: "", model: "", capabilities: ["repo_read", "vision_input"]},
+            {template: "code-readonly", delegate: "opencode", zone: "secure", endpoint: "", model: "", capabilities: ["repo_read", "vision_input"]},
+            {template: "code-readonly", delegate: "claude", zone: "secure", endpoint: "", model: "", capabilities: ["repo_read"]},
+            {template: "code-readonly", delegate: "agy", zone: "secure", endpoint: "", model: "", capabilities: ["repo_read"]},
+            {template: "external-research", delegate: "codex", zone: "open", endpoint: "", model: "", capabilities: ["web_egress", "vision_input", "external_publish"]},
+            {template: "external-research", delegate: "opencode", zone: "open", endpoint: "", model: "", capabilities: ["web_egress", "vision_input", "external_publish"]},
+            {template: "external-research", delegate: "agy", zone: "open", endpoint: "", model: "", capabilities: ["web_egress", "external_publish"]}
+          ] : [
+            {template: "external-research", delegate: "codex", zone: "open", endpoint: "", model: "", capabilities: ["web_egress", "vision_input", "external_publish"]},
+            {template: "external-research", delegate: "opencode", zone: "open", endpoint: "", model: "", capabilities: ["web_egress", "vision_input", "external_publish"]},
+            {template: "external-research", delegate: "agy", zone: "open", endpoint: "", model: "", capabilities: ["web_egress", "external_publish"]}
           ],
           template_routes: z === "secure" ? [
             {template: "code-readwrite", delegate: "codex", zone: "secure", endpoint: "corp-gateway", model: "gpt-5-codex", capabilities: ["repo_read", "cell_write", "vision_input"]},

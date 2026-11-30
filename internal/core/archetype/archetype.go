@@ -212,8 +212,8 @@ var catalog = map[ID]Spec{
 		ID:                   CodeReadWrite,
 		TitleKO:              "내부 수정 (읽기 및 쓰기)",
 		TitleEN:              "Internal Workspace (Read & Write)",
-		SummaryKO:            "보안 구역 격리 워크트리에서 코드 탐색, 수정, 검증 러너 실행 가능 (외부 인터넷 차단)",
-		SummaryEN:            "Reads and modifies code and runs allowlisted verifiers inside an isolated secure worktree (no external egress)",
+		SummaryKO:            "보안 구역 격리 워크트리에서 코드 탐색, 수정, 검증 러너 및 외부 자료 조회 가능 (호스트 비밀키 격리)",
+		SummaryEN:            "Reads and modifies code and runs allowlisted verifiers inside an isolated secure worktree (host credentials isolated)",
 		DefaultZone:          zone.Secure,
 		AllowedZones:         []zone.Zone{zone.Secure},
 		Modality:             ModalityText,
@@ -456,8 +456,18 @@ func ValidateSeat(s Seat, ep zone.EndpointProfile) error {
 	if s.SeatID == string(s.ArchetypeID) {
 		return fmt.Errorf("%w: %q", ErrSeatMatchesArchetypeID, s.SeatID)
 	}
-	if err := zone.ValidateSeatBinding(s.Zone, ep); err != nil {
-		return err
+	if !s.Zone.Valid() {
+		return zone.ErrInvalidZone
+	}
+	hasExplicitEndpoint := strings.TrimSpace(s.EndpointProfile) != "" ||
+		strings.TrimSpace(ep.Name) != "" ||
+		strings.TrimSpace(ep.BaseURL) != "" ||
+		ep.Zone != "" ||
+		len(ep.AllowedDomains) > 0
+	if hasExplicitEndpoint {
+		if err := zone.ValidateSeatBinding(s.Zone, ep); err != nil {
+			return err
+		}
 	}
 	if len(spec.AllowedZones) > 0 && !slices.Contains(spec.AllowedZones, s.Zone) {
 		return fmt.Errorf("%w: template %q requires zone %v (got %q)", ErrTemplateZoneIncompatible, s.ArchetypeID, spec.AllowedZones, s.Zone)
@@ -487,35 +497,37 @@ func ValidateSeat(s Seat, ep zone.EndpointProfile) error {
 		}
 	}
 
-	if !spec.Legacy {
-		if !slices.Contains(ep.Harnesses, s.Delegate) {
-			return fmt.Errorf("%w: endpoint %q does not declare harness %q", ErrTemplateDelegateIncompatible, ep.Name, s.Delegate)
-		}
-		if !IsEndpointHarnessProtocolCompatible(ep, s.Delegate) {
-			return fmt.Errorf("%w: endpoint %q (auth_mode=%s) wire protocol is incompatible with harness %q", ErrTemplateDelegateIncompatible, ep.Name, ep.AuthMode, s.Delegate)
-		}
-		matchedModel, hasModel := ep.ResolveModel(s.Model)
-		if !hasModel {
-			return fmt.Errorf("%w: model %q is not declared on endpoint %q", ErrTemplateModalityIncompatible, s.Model, ep.Name)
-		}
-		modelCaps := EndpointHarnessModelCapabilities(ep, s.Delegate, matchedModel)
-		for _, reqCap := range s.EffectiveRequiredCapabilities() {
-			if !slices.Contains(modelCaps, reqCap) {
-				return fmt.Errorf("%w: endpoint %q (model %q, harness %q) lacks capability %s", ErrTemplateModalityIncompatible, ep.Name, matchedModel.Name, s.Delegate, reqCap)
+	if hasExplicitEndpoint {
+		if !spec.Legacy {
+			if !slices.Contains(ep.Harnesses, s.Delegate) {
+				return fmt.Errorf("%w: endpoint %q does not declare harness %q", ErrTemplateDelegateIncompatible, ep.Name, s.Delegate)
 			}
-		}
-	} else if len(normCaps) > 0 {
-		if !IsEndpointHarnessProtocolCompatible(ep, s.Delegate) {
-			return fmt.Errorf("%w: endpoint %q (auth_mode=%s) wire protocol is incompatible with harness %q", ErrTemplateDelegateIncompatible, ep.Name, ep.AuthMode, s.Delegate)
-		}
-		matchedModel, hasModel := ep.ResolveModel(s.Model)
-		if !hasModel {
-			return fmt.Errorf("%w: model %q is not declared on endpoint %q", ErrTemplateModalityIncompatible, s.Model, ep.Name)
-		}
-		modelCaps := EndpointHarnessModelCapabilities(ep, s.Delegate, matchedModel)
-		for _, reqCap := range normCaps {
-			if !slices.Contains(modelCaps, reqCap) {
-				return fmt.Errorf("%w: endpoint %q (model %q, harness %q) lacks capability %s", ErrTemplateModalityIncompatible, ep.Name, matchedModel.Name, s.Delegate, reqCap)
+			if !IsEndpointHarnessProtocolCompatible(ep, s.Delegate) {
+				return fmt.Errorf("%w: endpoint %q (auth_mode=%s) wire protocol is incompatible with harness %q", ErrTemplateDelegateIncompatible, ep.Name, ep.AuthMode, s.Delegate)
+			}
+			matchedModel, hasModel := ep.ResolveModel(s.Model)
+			if !hasModel {
+				return fmt.Errorf("%w: model %q is not declared on endpoint %q", ErrTemplateModalityIncompatible, s.Model, ep.Name)
+			}
+			modelCaps := EndpointHarnessModelCapabilities(ep, s.Delegate, matchedModel)
+			for _, reqCap := range s.EffectiveRequiredCapabilities() {
+				if !slices.Contains(modelCaps, reqCap) {
+					return fmt.Errorf("%w: endpoint %q (model %q, harness %q) lacks capability %s", ErrTemplateModalityIncompatible, ep.Name, matchedModel.Name, s.Delegate, reqCap)
+				}
+			}
+		} else if len(normCaps) > 0 {
+			if !IsEndpointHarnessProtocolCompatible(ep, s.Delegate) {
+				return fmt.Errorf("%w: endpoint %q (auth_mode=%s) wire protocol is incompatible with harness %q", ErrTemplateDelegateIncompatible, ep.Name, ep.AuthMode, s.Delegate)
+			}
+			matchedModel, hasModel := ep.ResolveModel(s.Model)
+			if !hasModel {
+				return fmt.Errorf("%w: model %q is not declared on endpoint %q", ErrTemplateModalityIncompatible, s.Model, ep.Name)
+			}
+			modelCaps := EndpointHarnessModelCapabilities(ep, s.Delegate, matchedModel)
+			for _, reqCap := range normCaps {
+				if !slices.Contains(modelCaps, reqCap) {
+					return fmt.Errorf("%w: endpoint %q (model %q, harness %q) lacks capability %s", ErrTemplateModalityIncompatible, ep.Name, matchedModel.Name, s.Delegate, reqCap)
+				}
 			}
 		}
 	}

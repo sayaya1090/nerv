@@ -124,11 +124,18 @@ func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zon
 	if err := s.checkZoneAllowedByTier(seat.Zone); err != nil {
 		return err
 	}
-	if err := s.checkZoneAllowedByTier(ep.Zone); err != nil {
-		return err
-	}
-	if !s.isEndpointAuthAvailable(ep) {
-		return fmt.Errorf("%w: endpoint %q (auth_mode=%s)", ErrEndpointAuthUnavailable, ep.Name, ep.AuthMode)
+	hasExplicitEndpoint := strings.TrimSpace(seat.EndpointProfile) != "" ||
+		strings.TrimSpace(ep.Name) != "" ||
+		strings.TrimSpace(ep.BaseURL) != "" ||
+		ep.Zone != "" ||
+		len(ep.AllowedDomains) > 0
+	if hasExplicitEndpoint {
+		if err := s.checkZoneAllowedByTier(ep.Zone); err != nil {
+			return err
+		}
+		if !s.isEndpointAuthAvailable(ep) {
+			return fmt.Errorf("%w: endpoint %q (auth_mode=%s)", ErrEndpointAuthUnavailable, ep.Name, ep.AuthMode)
+		}
 	}
 	if seat.Zone == zone.Open && seat.Instructions != "" && s.declass != nil {
 		if scan := s.declass.Scan(seat.Instructions); !scan.Passed {
@@ -145,7 +152,7 @@ func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zon
 		if seat.ToolPresets == nil {
 			seat.ToolPresets = spec.DefaultPresetsForZone(seat.Zone)
 		}
-		if seat.Model == "" {
+		if hasExplicitEndpoint && seat.Model == "" {
 			if defModel, hasModel := ep.ResolveModel(""); hasModel {
 				seat.Model = defModel.Name
 			}
@@ -155,8 +162,10 @@ func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zon
 		return err
 	}
 	if spec, ok := archetype.Lookup(seat.ArchetypeID); ok && !spec.Legacy {
-		if _, err := matchRequiredCapabilities(seat.EffectiveRequiredCapabilities(), s.delegates[seat.Delegate]); err != nil {
-			return err
+		if hasExplicitEndpoint || (s.delegates != nil && s.delegates[seat.Delegate] != nil) {
+			if _, err := matchRequiredCapabilities(seat.EffectiveRequiredCapabilities(), s.delegates[seat.Delegate]); err != nil {
+				return err
+			}
 		}
 	} else if len(seat.RequiredCapabilities) > 0 && s.delegates != nil && s.delegates[seat.Delegate] != nil {
 		if _, err := matchRequiredCapabilities(seat.RequiredCapabilities, s.delegates[seat.Delegate]); err != nil {
@@ -223,6 +232,50 @@ func (s *Service) ListSeats(ctx context.Context, readerZone zone.Zone) (map[stri
 		}
 	}
 	return seats, nil
+}
+
+// RetireSeat retires (deletes) an active Seat from its security zone's global ledger after verifying no live
+// delegate run is currently executing on that Seat.
+func (s *Service) RetireSeat(ctx context.Context, seatID string, seatZone zone.Zone, reason string) error {
+	cleanID := strings.TrimSpace(seatID)
+	if cleanID == "" {
+		return errors.New("seat_id is required")
+	}
+	seats, err := s.ListSeats(ctx, zone.Secure)
+	if err != nil {
+		return err
+	}
+	st, exists := seats[cleanID]
+	if !exists || (seatZone != "" && st.Zone != seatZone) {
+		return fmt.Errorf("seat %q not found", cleanID)
+	}
+	if err := s.checkZoneAllowedByTier(st.Zone); err != nil {
+		return err
+	}
+	for _, ar := range s.ListActiveRuns(zone.Secure) {
+		if ar.SeatID == cleanID {
+			return fmt.Errorf("현재 실행 중인 작업이 있는 담당 에이전트(%s)는 종료 후 삭제할 수 있습니다", cleanID)
+		}
+	}
+	cleanReason := strings.TrimSpace(reason)
+	if cleanReason == "" {
+		cleanReason = "operator removed seat"
+	}
+	evBytes, err := json.Marshal(map[string]any{
+		"seat_id": cleanID,
+		"zone":    st.Zone,
+		"reason":  cleanReason,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = s.store.AppendGlobal(ctx, st.Zone, ledger.Event{
+		Type:  ledger.SeatRetired,
+		Zone:  st.Zone,
+		Actor: ledger.Actor{Kind: "manager", ID: "local"},
+		Data:  evBytes,
+	})
+	return err
 }
 
 // ApproveDeclassification enforces review-time ledger hash pinning (CONTRACTS.md §5.2 & §10),

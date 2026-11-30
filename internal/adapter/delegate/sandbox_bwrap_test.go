@@ -22,8 +22,8 @@ func TestLinuxBwrapAlwaysUnsharesNetworkInSecureZone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Even when AllowedLocalURL is non-empty (local Ollama or remote VPC proxy), Linux secure-zone
-	// bwrap MUST unconditionally include --unshare-net and bridge ONLY the Unix socket!
+	// Under strict secure network isolation (`IsolateSecureNetwork: true`, used for airgapped / vpc-private tiers),
+	// Linux secure-zone bwrap MUST unconditionally include --unshare-net and bridge ONLY the Unix socket!
 	_, wrapped, err := buildLinuxBwrapCommand(
 		"/usr/bin/bwrap",
 		"/usr/local/bin/codex",
@@ -32,13 +32,14 @@ func TestLinuxBwrapAlwaysUnsharesNetworkInSecureZone(t *testing.T) {
 		nil,
 		[]string{deniedRepo},
 		SandboxSpec{
-			Workdir:         work,
-			SandboxHome:     home,
-			SandboxTmp:      runTmp,
-			Zone:            zone.Secure,
-			AllowedLocalURL: "http://127.0.0.1:54321",
-			ProxyUnixSocket: sockPath,
-			DeniedReadPaths: []string{deniedRepo},
+			Workdir:              work,
+			SandboxHome:          home,
+			SandboxTmp:           runTmp,
+			Zone:                 zone.Secure,
+			AllowedLocalURL:      "http://127.0.0.1:54321",
+			ProxyUnixSocket:      sockPath,
+			IsolateSecureNetwork: true,
+			DeniedReadPaths:      []string{deniedRepo},
 		},
 	)
 	if err != nil {
@@ -151,12 +152,13 @@ func TestSecureCloudHarnessesConstrainedToEgressProxyOnDarwinAndLinux(t *testing
 	home := t.TempDir()
 	runTmp := t.TempDir()
 	spec := SandboxSpec{
-		Workdir:         work,
-		SandboxHome:     home,
-		SandboxTmp:      runTmp,
-		Zone:            zone.Secure,
-		AllowedLocalURL: pxy.LocalTCPURL,
-		ProxyUnixSocket: pxy.UnixSocket,
+		Workdir:              work,
+		SandboxHome:          home,
+		SandboxTmp:           runTmp,
+		Zone:                 zone.Secure,
+		AllowedLocalURL:      pxy.LocalTCPURL,
+		ProxyUnixSocket:      pxy.UnixSocket,
+		IsolateSecureNetwork: true,
 	}
 
 	profile := buildDarwinSeatbeltProfile(evalOrAbs(work), evalOrAbs(home), evalOrAbs(runTmp), "", nil, nil, spec)
@@ -199,5 +201,50 @@ func TestSecureCloudHarnessesConstrainedToEgressProxyOnDarwinAndLinux(t *testing
 				t.Fatalf("P1-3 regression: Linux bwrap did not wire in-namespace Unix relay for %s: %v", harnessBin, wrapped)
 			}
 		}
+	}
+}
+
+func TestSecureHybridDefaultAllowsPublicInternetWhileIsolatingSecrets(t *testing.T) {
+	work := t.TempDir()
+	home := t.TempDir()
+	runTmp := t.TempDir()
+
+	// 1. Default hybrid-zones secure mode (`IsolateSecureNetwork: false`) permits public internet outbound
+	//    (no global `(deny network-outbound)` and no `--unshare-net`), while blocking arbitrary localhost ports
+	//    when a proxy URL is active!
+	spec := SandboxSpec{
+		Workdir:         work,
+		SandboxHome:     home,
+		SandboxTmp:      runTmp,
+		Zone:            zone.Secure,
+		AllowedLocalURL: "http://127.0.0.1:54321",
+	}
+	profile := buildDarwinSeatbeltProfile(evalOrAbs(work), evalOrAbs(home), evalOrAbs(runTmp), "", nil, nil, spec)
+	if strings.Contains(profile, "(deny network-outbound)\n") {
+		t.Fatalf("expected default hybrid secure Seatbelt profile to allow public internet outbound, got:\n%s", profile)
+	}
+	if !strings.Contains(profile, `(deny network-outbound (remote ip "localhost:*"))`) || !strings.Contains(profile, `localhost:54321`) {
+		t.Fatalf("expected hybrid secure Seatbelt profile with proxy to restrict localhost to proxy port, got:\n%s", profile)
+	}
+	_, wrapped, err := buildLinuxBwrapCommand("/usr/bin/bwrap", "/usr/local/bin/magi", []string{"--version"}, evalOrAbs(work), evalOrAbs(home), evalOrAbs(runTmp), nil, nil, spec)
+	if err != nil {
+		t.Fatalf("buildLinuxBwrapCommand: %v", err)
+	}
+	if slices.Contains(wrapped, "--unshare-net") {
+		t.Fatalf("expected default hybrid secure bwrap to allow public internet (no --unshare-net), got %v", wrapped)
+	}
+
+	// 2. Host GITHUB_TOKEN and AWS_SECRET_ACCESS_KEY remain stripped from child environment!
+	sanitized := BuildSanitizedEnv([]string{"PATH=/usr/bin", "GITHUB_TOKEN=ghp_secret", "AWS_SECRET_ACCESS_KEY=aws_secret"}, home, runTmp, zone.Secure, zone.EndpointProfile{}, "", "", nil)
+	for _, kv := range sanitized {
+		if strings.HasPrefix(kv, "GITHUB_TOKEN=") || strings.HasPrefix(kv, "AWS_SECRET_ACCESS_KEY=") {
+			t.Fatalf("host secret leaked into child env: %s", kv)
+		}
+	}
+
+	// 3. Magi config builder disables nested sandbox (`sandbox = "full"`) when outer macOS Seatbelt is active!
+	cfgTOML := buildMagiSandboxConfigTOML("model = \"codex-default\"\nbase_url = \"http://localhost:11434/v1\"\n", true, false)
+	if !strings.Contains(cfgTOML, `sandbox = "full"`) || !strings.Contains(cfgTOML, `model = "codex-default"`) {
+		t.Fatalf("expected buildMagiSandboxConfigTOML to set sandbox=full while preserving host config, got:\n%s", cfgTOML)
 	}
 }

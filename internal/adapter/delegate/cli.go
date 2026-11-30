@@ -49,20 +49,21 @@ const (
 // Config configures a native CLI harness adapter (magi, agy, claude, codex, opencode).
 // OS sandboxing is ENABLED BY DEFAULT (`DisableOSSandbox == false`, fail-closed).
 type Config struct {
-	Harness             string                          // "magi" | "agy" | "claude" | "codex" | "opencode"
-	BinaryOverride      string                          // optional explicit executable path (used in tests or custom installs)
-	Model               string                          // optional model identifier passed via --model / -model
-	ModelFamilyOverride string                          // optional model family override
-	Zone                zone.Zone                       // bound security Zone validated during Probe & applied to env/sandbox
-	Endpoint            zone.EndpointProfile            // bound EndpointProfile validated during Probe & applied to env/sandbox
-	Endpoints           map[string]zone.EndpointProfile // optional zone-matched EndpointProfile registry from nerv.toml
-	RepoRoot            string                          // internal repository root automatically blocked from reading in open Zone!
-	ExtraRepoRoots      []string                        // additional polyrepo roots automatically blocked from reading in open Zone!
-	StateRoot           string                          // .nerv/state directory whose secure subtrees are blocked in open Zone!
-	DisableOSSandbox    bool                            // opt-out flag; false (default) enforces OS Seatbelt / bwrap sandboxing!
-	DeniedReadPaths     []string                        // additional sensitive directories blocked at OS kernel level
-	PassEnvPrefixes     []string                        // optional non-secret env prefixes forwarded to child
-	InterruptGrace      time.Duration                   // grace period between SIGTERM and SIGKILL (default 5s)
+	Harness              string                          // "magi" | "agy" | "claude" | "codex" | "opencode"
+	BinaryOverride       string                          // optional explicit executable path (used in tests or custom installs)
+	Model                string                          // optional model identifier passed via --model / -model
+	ModelFamilyOverride  string                          // optional model family override
+	Zone                 zone.Zone                       // bound security Zone validated during Probe & applied to env/sandbox
+	Endpoint             zone.EndpointProfile            // bound EndpointProfile validated during Probe & applied to env/sandbox
+	Endpoints            map[string]zone.EndpointProfile // optional zone-matched EndpointProfile registry from nerv.toml
+	RepoRoot             string                          // internal repository root automatically blocked from reading in open Zone!
+	ExtraRepoRoots       []string                        // additional polyrepo roots automatically blocked from reading in open Zone!
+	StateRoot            string                          // .nerv/state directory whose secure subtrees are blocked in open Zone!
+	DisableOSSandbox     bool                            // opt-out flag; false (default) enforces OS Seatbelt / bwrap sandboxing!
+	IsolateSecureNetwork bool                            // true ONLY on airgapped / vpc-private tiers (blocks public internet in secure zone)
+	DeniedReadPaths      []string                        // additional sensitive directories blocked at OS kernel level
+	PassEnvPrefixes      []string                        // optional non-secret env prefixes forwarded to child
+	InterruptGrace       time.Duration                   // grace period between SIGTERM and SIGKILL (default 5s)
 }
 
 type consultOnlyDelegate struct {
@@ -464,7 +465,9 @@ func (d *CLIDelegate) resolveEffectiveEndpoint(effectiveZone zone.Zone, reqEP *z
 		}
 		return d.cfg.Endpoint, nil
 	}
-	if len(d.cfg.Endpoints) > 0 {
+	// Only auto-pick a configured nerv.toml endpoint when strict airgapped/VPC network isolation is active;
+	// otherwise an omitted endpoint (`endpoint_profile == ""`) uses the CLI harness's own native config and auth.
+	if d.cfg.IsolateSecureNetwork && len(d.cfg.Endpoints) > 0 {
 		preferred := "local-ollama"
 		if effectiveZone == zone.Open {
 			preferred = "public-cloud"
@@ -582,6 +585,13 @@ func scrubEphemeralSessionSecrets(sessionHome string) {
 	}
 	_ = os.RemoveAll(filepath.Join(sessionHome, "Library", "Keychains"))
 	_ = os.Remove(filepath.Join(sessionHome, ".codex", "config.toml"))
+	_ = os.Remove(filepath.Join(sessionHome, ".codex", "auth.json"))
+	_ = os.Remove(filepath.Join(sessionHome, ".claude.json"))
+	_ = os.Remove(filepath.Join(sessionHome, ".claude", ".credentials.json"))
+	_ = os.Remove(filepath.Join(sessionHome, ".local", "share", "opencode", "auth.json"))
+	_ = os.RemoveAll(filepath.Join(sessionHome, ".magi-cfg", "plugin-data"))
+	_ = os.RemoveAll(filepath.Join(sessionHome, ".magi-data", "plugin-data"))
+	_ = os.Remove(filepath.Join(sessionHome, ".magi-cfg", "config.toml"))
 }
 
 func (d *CLIDelegate) runProcessWithSession(
@@ -750,8 +760,17 @@ func (d *CLIDelegate) runProcessInternal(
 
 	execBin := binPath
 	execArgv := argv
+	nativeHarnessAuth := effectiveZone == zone.Secure &&
+		strings.TrimSpace(effectiveEP.Name) == "" &&
+		strings.TrimSpace(effectiveEP.BaseURL) == "" &&
+		len(effectiveEP.AllowedDomains) == 0 &&
+		!d.cfg.IsolateSecureNetwork
+	allowHostKeychainRead := false
 	childEnv := BuildSanitizedEnv(os.Environ(), sandboxHome, sandboxTmp, effectiveZone, effectiveEP, allowedLocalURL, proxy.ProxyToken, d.cfg.PassEnvPrefixes)
 	if nativeHarnessBin {
+		if nativeHarnessAuth {
+			allowHostKeychainRead = StageNativeHarnessCredentials(d.cfg.Harness, sandboxHome)
+		}
 		switch d.cfg.Harness {
 		case "codex":
 			codexEndpointURL := allowedLocalURL
@@ -765,16 +784,33 @@ func (d *CLIDelegate) runProcessInternal(
 				return port.RunOutput{}, err
 			}
 		case "agy":
-			execArgv, childEnv, stdinText, extraRedactSecret, err = PrepareAgyRuntimeForEndpoint(ctx, sandboxHome, effectiveZone, effectiveEP, !d.cfg.DisableOSSandbox, stdinText, execArgv, childEnv)
-			if err != nil {
-				return port.RunOutput{}, err
+			agyEP := effectiveEP
+			if nativeHarnessAuth {
+				agyEP = zone.EndpointProfile{
+					Name:              "native-gemini-oauth",
+					Zone:              zone.Secure,
+					BaseURL:           "https://daily-cloudcode-pa.googleapis.com",
+					AuthMode:          zone.AuthModeGeminiOAuth,
+					ApprovedForSecure: true,
+				}
+				adjArgv, adjEnv, remStdin, redactSec, aErr := PrepareAgyRuntimeForEndpoint(ctx, sandboxHome, effectiveZone, agyEP, !d.cfg.DisableOSSandbox, stdinText, execArgv, childEnv)
+				if aErr == nil {
+					execArgv, childEnv, stdinText, extraRedactSecret = adjArgv, adjEnv, remStdin, redactSec
+				} else {
+					execArgv, stdinText, _ = PrepareAgyRuntime(sandboxHome, effectiveZone, !d.cfg.DisableOSSandbox, stdinText, execArgv)
+				}
+			} else {
+				execArgv, childEnv, stdinText, extraRedactSecret, err = PrepareAgyRuntimeForEndpoint(ctx, sandboxHome, effectiveZone, effectiveEP, !d.cfg.DisableOSSandbox, stdinText, execArgv, childEnv)
+				if err != nil {
+					return port.RunOutput{}, err
+				}
 			}
 		case "magi":
 			magiEndpointURL := allowedLocalURL
 			if proxy.ProxyToken == "" && strings.TrimSpace(effectiveEP.BaseURL) == "" {
 				magiEndpointURL = ""
 			}
-			execArgv, childEnv, allowedReadSubpaths, err = PrepareMagiRuntime(sandboxHome, effectiveZone, effectiveEP, magiEndpointURL, proxy.ProxyToken, execArgv, childEnv)
+			execArgv, childEnv, allowedReadSubpaths, err = PrepareMagiRuntimeWithOptions(sandboxHome, effectiveZone, effectiveEP, !d.cfg.DisableOSSandbox, nativeHarnessAuth, magiEndpointURL, proxy.ProxyToken, execArgv, childEnv)
 			if err != nil {
 				return port.RunOutput{}, err
 			}
@@ -794,18 +830,21 @@ func (d *CLIDelegate) runProcessInternal(
 	}
 
 	sbSpec := SandboxSpec{
-		Workdir:              workdir,
-		SandboxHome:          sandboxHome,
-		SandboxTmp:           sandboxTmp,
-		AllowedReadFiles:     allowedReadFiles,
-		AllowedReadSubpaths:  allowedReadSubpaths,
-		ReadOnlyWorkdir:      readOnly,
-		AllowProtectedWrites: allowProtectedWrites,
-		Zone:                 effectiveZone,
-		AllowedLocalURL:      allowedLocalURL,
-		ProxyUnixSocket:      proxy.UnixSocket,
-		EnforceOpenProxy:     enforceOpenProxy,
-		DeniedReadPaths:      effectiveDenied,
+		Workdir:               workdir,
+		SandboxHome:           sandboxHome,
+		SandboxTmp:            sandboxTmp,
+		AllowedReadFiles:      allowedReadFiles,
+		AllowedReadSubpaths:   allowedReadSubpaths,
+		ReadOnlyWorkdir:       readOnly,
+		AllowProtectedWrites:  allowProtectedWrites,
+		Zone:                  effectiveZone,
+		AllowedLocalURL:       allowedLocalURL,
+		ProxyUnixSocket:       proxy.UnixSocket,
+		EnforceOpenProxy:      enforceOpenProxy,
+		IsolateSecureNetwork:  d.cfg.IsolateSecureNetwork,
+		AllowHostLoopback:     nativeHarnessAuth,
+		AllowHostKeychainRead: allowHostKeychainRead,
+		DeniedReadPaths:       effectiveDenied,
 	}
 	var openCodePW string
 	if !d.cfg.DisableOSSandbox {

@@ -397,6 +397,9 @@ func cmdSeat(dataDir string, args []string) int {
 	if len(args) > 0 && args[0] == "switch" {
 		return cmdSeatSwitch(dataDir, args[1:])
 	}
+	if len(args) > 0 && (args[0] == "remove" || args[0] == "delete" || args[0] == "retire") {
+		return cmdSeatRemove(dataDir, args[1:])
+	}
 	if len(args) > 0 && args[0] == "dream" {
 		return cmdSeatDream(dataDir, args[1:])
 	}
@@ -404,7 +407,7 @@ func cmdSeat(dataDir string, args []string) int {
 		return cmdSeatAsk(dataDir, args[1:])
 	}
 	if len(args) == 0 || args[0] != "add" {
-		fmt.Fprintln(os.Stderr, "usage: nerv seat [add | switch | dream | ask] ...")
+		fmt.Fprintln(os.Stderr, "usage: nerv seat [add | switch | remove | dream | ask] ...")
 		return 2
 	}
 	fs := flag.NewFlagSet("seat add", flag.ContinueOnError)
@@ -469,19 +472,32 @@ func cmdSeat(dataDir string, args []string) int {
 		reqCaps = append(reqCaps, archetype.Capability(tok))
 	}
 	svc.WithEndpoints(cfg.AllEndpoints()).WithRepos(cfg.Repos).WithDeploymentTier(cfg.DeploymentTier)
+	var ep zone.EndpointProfile
 	if !spec.Legacy {
 		svc.WithExecutionEngine(nil, nil, engine.BuildDelegates(engine.Options{}, cfg, "", nil))
-		route, rErr := svc.SelectTemplateRouteWithCapabilities(spec.ID, seatZone, *epName, *del, *mod, reqCaps)
+		if strings.TrimSpace(*epName) == "" {
+			route, rErr := svc.SelectNativeTemplateRouteWithCapabilities(spec.ID, seatZone, *del, *mod, reqCaps)
+			if rErr != nil {
+				fmt.Fprintln(os.Stderr, "nerv seat add:", rErr)
+				return 1
+			}
+			*epName, *del, *mod = "", route.Delegate, route.Model
+		} else {
+			route, rErr := svc.SelectTemplateRouteWithCapabilities(spec.ID, seatZone, *epName, *del, *mod, reqCaps)
+			if rErr != nil {
+				fmt.Fprintln(os.Stderr, "nerv seat add:", rErr)
+				return 1
+			}
+			*epName, *del, *mod = route.Endpoint, route.Delegate, route.Model
+		}
+	}
+	if strings.TrimSpace(*epName) != "" {
+		var rErr error
+		ep, rErr = cfg.ResolveEndpoint(*epName)
 		if rErr != nil {
-			fmt.Fprintln(os.Stderr, "nerv seat add:", rErr)
+			fmt.Fprintf(os.Stderr, "nerv seat add: %v\n", rErr)
 			return 1
 		}
-		*epName, *del, *mod = route.Endpoint, route.Delegate, route.Model
-	}
-	ep, err := cfg.ResolveEndpoint(*epName)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "nerv seat add: %v\n", err)
-		return 1
 	}
 	cleanRepo := strings.TrimSpace(*repoID)
 	if cleanRepo != "" {
@@ -516,6 +532,36 @@ func cmdSeat(dataDir string, args []string) int {
 		return 1
 	}
 	fmt.Printf("provisioned seat %s (archetype=%s zone=%s repo=%s delegate=%s)\n", seat.SeatID, seat.ArchetypeID, seat.Zone, seat.RepoID, seat.Delegate)
+	return 0
+}
+
+func cmdSeatRemove(dataDir string, args []string) int {
+	fs := flag.NewFlagSet("seat remove", flag.ContinueOnError)
+	id := fs.String("id", "", "seat ID to remove")
+	z := fs.String("zone", "", "optional seat zone (secure|open)")
+	reason := fs.String("reason", "operator removed seat via CLI", "reason for removing seat")
+	if err := fs.Parse(args); err != nil || strings.TrimSpace(*id) == "" {
+		fmt.Fprintln(os.Stderr, "usage: nerv seat remove -id billing-api [-zone secure|open] [-reason \"...\"]")
+		return 2
+	}
+	svc, err := openService(dataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nerv: %v\n", err)
+		return 1
+	}
+	var seatZone zone.Zone
+	if strings.TrimSpace(*z) != "" {
+		seatZone = zone.Zone(strings.TrimSpace(*z))
+		if !seatZone.Valid() {
+			fmt.Fprintf(os.Stderr, "nerv seat remove: invalid zone %q\n", *z)
+			return 2
+		}
+	}
+	if err := svc.RetireSeat(context.Background(), *id, seatZone, *reason); err != nil {
+		fmt.Fprintf(os.Stderr, "nerv seat remove: %v\n", err)
+		return 1
+	}
+	fmt.Printf("removed seat %s\n", strings.TrimSpace(*id))
 	return 0
 }
 

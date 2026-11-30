@@ -126,6 +126,139 @@ func (s *Service) TemplateRoutes(reader zone.Zone) []TemplateRoute {
 	})
 }
 
+// NativeTemplateRoutes computes profile-free (Template, Delegate, Zone, Capabilities) pairings
+// backed directly by each installed CLI harness's native configuration and authentication (`Endpoint == ""`).
+func (s *Service) NativeTemplateRoutes(reader zone.Zone) []TemplateRoute {
+	var routes []TemplateRoute
+	var delNames []string
+	for name, d := range s.delegates {
+		if d != nil && strings.TrimSpace(name) != "" {
+			delNames = append(delNames, name)
+		}
+	}
+	if len(delNames) == 0 {
+		delNames = []string{"magi", "codex", "claude", "agy", "opencode"}
+	}
+	slices.Sort(delNames)
+
+	candidateZones := []zone.Zone{zone.Secure, zone.Open}
+	if reader == zone.Open {
+		candidateZones = []zone.Zone{zone.Open}
+	}
+
+	for _, z := range candidateZones {
+		if s.checkZoneAllowedByTier(z) != nil {
+			continue
+		}
+		for _, spec := range archetype.All() {
+			if len(spec.AllowedZones) > 0 && !slices.Contains(spec.AllowedZones, z) {
+				continue
+			}
+			for _, name := range delNames {
+				var runtimeCaps []archetype.Capability
+				if d := s.delegates[name]; d != nil {
+					var err error
+					runtimeCaps, err = matchRequiredCapabilities(spec.RequiredCapabilities, d)
+					if err != nil {
+						continue
+					}
+				} else {
+					runtimeCaps = defaultNativeHarnessCapabilities(name)
+					missingReq := false
+					for _, reqCap := range spec.RequiredCapabilities {
+						if !slices.Contains(runtimeCaps, reqCap) {
+							missingReq = true
+							break
+						}
+					}
+					if missingReq {
+						continue
+					}
+				}
+				var allowedJoint []archetype.Capability
+				for _, c := range runtimeCaps {
+					if spec.AllowsCapability(c) && c.AllowedInZone(z) {
+						allowedJoint = append(allowedJoint, c)
+					}
+				}
+				routes = append(routes, TemplateRoute{
+					Template:     spec.ID,
+					Delegate:     name,
+					Endpoint:     "",
+					Zone:         z,
+					Model:        "",
+					Capabilities: allowedJoint,
+				})
+			}
+		}
+	}
+	return routes
+}
+
+func defaultNativeHarnessCapabilities(name string) []archetype.Capability {
+	caps := []archetype.Capability{
+		archetype.CapRepoRead,
+		archetype.CapCellWrite,
+		archetype.CapWebEgress,
+		archetype.CapPublish,
+	}
+	if name == "codex" || name == "opencode" {
+		caps = append(caps, archetype.CapVisionInput)
+	}
+	return caps
+}
+
+// SelectNativeTemplateRouteWithCapabilities resolves and validates a profile-free (Delegate, Zone, optional Model)
+// pairing using the installed CLI harness's native configuration and authentication (`Endpoint == ""`).
+func (s *Service) SelectNativeTemplateRouteWithCapabilities(
+	id archetype.ID,
+	z zone.Zone,
+	delegateName, model string,
+	requiredCaps []archetype.Capability,
+) (TemplateRoute, error) {
+	spec, ok := archetype.Lookup(id)
+	if !ok {
+		return TemplateRoute{}, fmt.Errorf("%w: %q", archetype.ErrUnknownArchetype, id)
+	}
+	normCaps, err := archetype.NormalizeCapabilities(requiredCaps)
+	if err != nil {
+		return TemplateRoute{}, err
+	}
+	for _, c := range normCaps {
+		if !c.AllowedInZone(z) {
+			return TemplateRoute{}, fmt.Errorf("%w: capability %q is forbidden in zone %s", archetype.ErrTemplateZoneIncompatible, c, z)
+		}
+		if !spec.Legacy && !spec.AllowsCapability(c) {
+			return TemplateRoute{}, fmt.Errorf("%w: capability %q is not permitted on template %q", archetype.ErrDisallowedCapability, c, id)
+		}
+	}
+	cleanMod := strings.TrimSpace(model)
+	if err := archetype.ValidateModelIdentifier(cleanMod); err != nil {
+		return TemplateRoute{}, err
+	}
+	cleanDel := strings.TrimSpace(delegateName)
+	for _, r := range s.NativeTemplateRoutes(z) {
+		if r.Template != id || r.Zone != z {
+			continue
+		}
+		if cleanDel != "" && r.Delegate != cleanDel {
+			continue
+		}
+		allPresent := true
+		for _, reqCap := range normCaps {
+			if !slices.Contains(r.Capabilities, reqCap) {
+				allPresent = false
+				break
+			}
+		}
+		if allPresent {
+			r.Model = cleanMod
+			return r, nil
+		}
+	}
+	return TemplateRoute{}, fmt.Errorf("no installed harness satisfies template %q (required_capabilities=%v) in zone %s", id, normCaps, z)
+}
+
 // SelectTemplateRoute resolves and validates a compatible (Delegate, Endpoint, Zone, Model) pairing for id.
 func (s *Service) SelectTemplateRoute(id archetype.ID, z zone.Zone, endpoint, delegate, model string) (TemplateRoute, error) {
 	return s.SelectTemplateRouteWithCapabilities(id, z, endpoint, delegate, model, nil)

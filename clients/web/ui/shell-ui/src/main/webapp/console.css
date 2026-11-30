@@ -959,10 +959,18 @@ md-outlined-card {
 }
 md-outlined-card header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   margin-bottom: 16px;
+}
+md-outlined-card header .delete-seat-btn {
+  --md-text-button-label-text-color: var(--md-sys-color-error);
+  --md-text-button-icon-color: var(--md-sys-color-error);
+  --md-text-button-container-height: 28px;
+  --md-text-button-leading-space: 8px;
+  --md-text-button-trailing-space: 8px;
+  flex: 0 0 auto;
 }
 md-outlined-card header code, .subcard header code {
   min-width: 0;

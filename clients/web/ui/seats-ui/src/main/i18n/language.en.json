@@ -25,7 +25,7 @@
   "seats.s024": "Model identifier (optional)",
   "seats.s025": "Assigned artifact namespaces (CSV)",
   "seats.s026": "Register assigned agent",
-  "seats.s027": "Switch runtime / model endpoint profile / model",
+  "seats.s027": "Switch runtime / model",
   "seats.s028": "Switch reason",
   "seats.s029": "Apply routing change",
   "seats.s030": "Consolidate agent knowledge",
@@ -58,5 +58,6 @@
   "seats.noImage": "Requires an adapter that saves generated image artifacts paired with an image model.",
   "seats.noPublish": "Requires an adapter that can publish externally on a publish-enabled open endpoint.",
   "seats.defaultModel": "Default model",
-  "seats.defaultRepo": "Default repository"
+  "seats.defaultRepo": "Default repository",
+  "seats.delete": "Delete agent"
 }

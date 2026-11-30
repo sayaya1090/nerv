@@ -128,8 +128,10 @@ async function run() {
     assert.ok(await manager.locator('#submit-new-seat').evaluate(e => e.hasAttribute('disabled')));
     await manager.locator('#new-seat-capabilities md-filter-chip[data-capability="image_gen"]').click();
     await manager.locator('#new-seat-capabilities md-filter-chip[data-capability="vision_input"]').click();
-    assert.equal(await manager.locator('#new-seat-route md-select-option').count(), 2, 'only codex and opencode on vision model should remain');
-    await manager.locator('#new-seat-route').click().then(() => manager.locator('#new-seat-route md-select-option').filter({hasText: 'opencode / gpt-5-codex / corp-gateway / secure'}).first().click());
+    assert.equal(await manager.locator('#new-seat-route md-select-option').count(), 2, 'only codex and opencode should remain when vision_input is required');
+    await manager.locator('#new-seat-route').click().then(() => manager.locator('#new-seat-route md-select-option').filter({hasText: 'opencode'}).first().click());
+    assert.equal(await manager.locator('#new-seat-id').evaluate(() => document.body.innerText.includes('모델 연결 프로필')), false, 'endpoint profile must not be required on Seats screen');
+    assert.equal(await manager.locator('#new-seat-id').evaluate(() => document.body.innerText.includes('실행 구성')), false, 'cartesian route selector must not be shown on Seats screen');
     await manager.locator('#new-seat-instructions textarea').fill('검증 근거를 함께 기록');
     await manager.locator('#submit-new-seat').click();
     await manager.getByText('담당 에이전트를 등록했습니다', {exact: false}).first().waitFor();
@@ -186,6 +188,10 @@ async function run() {
     await manager.locator('#submit-seat-ask').click();
     await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '기존 CLI 세션에서 기록된 /resume 답변 본문입니다.'}).first().waitFor();
     await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '이어가는 후속 질문입니다'}).first().waitFor();
+    await manager.locator('[data-seat-card="billing-api"] .delete-seat-btn').click();
+    await manager.locator('#apply').click();
+    await manager.getByText('담당 에이전트를 삭제했습니다 (billing-api).', {exact: false}).first().waitFor();
+    assert.equal(await manager.locator('[data-seat-card="billing-api"]').count(), 0, 'deleted seat card must disappear');
 
     // Multi-issue bundling, active-case assignment, and agent comment + external tracker issue closing:
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();

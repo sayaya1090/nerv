@@ -578,3 +578,72 @@ func TestExecutePactEnforcesResolvedDelegateFailoverAndFanOutVisionInputs(t *tes
 		t.Fatalf("P1-2 regression: expected ExecutePact to reject failover to unlisted/non-vision harness claude, got %v", execErr)
 	}
 }
+
+func TestProfileFreeNativeSeatProvisionAndSwitch(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New())
+	svc.WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{
+		"magi": &templateTestRuntime{
+			scriptedDelegate: scriptedDelegate{name: "magi", family: "magi-council"},
+			caps:             []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite, archetype.CapWebEgress},
+		},
+		"opencode": &templateTestRuntime{
+			scriptedDelegate: scriptedDelegate{name: "opencode", family: "opencode-multi"},
+			caps:             []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite, archetype.CapWebEgress, archetype.CapVisionInput},
+		},
+	})
+
+	route, err := svc.SelectNativeTemplateRouteWithCapabilities(
+		archetype.CodeReadWrite, zone.Secure, "opencode", "",
+		[]archetype.Capability{archetype.CapVisionInput},
+	)
+	if err != nil || route.Delegate != "opencode" || route.Endpoint != "" {
+		t.Fatalf("expected profile-free native route for opencode, got route=%+v err=%v", route, err)
+	}
+	if _, err := svc.SelectNativeTemplateRouteWithCapabilities(
+		archetype.CodeReadWrite, zone.Secure, "magi", "",
+		[]archetype.Capability{archetype.CapVisionInput},
+	); err == nil {
+		t.Fatal("expected magi without vision_input capability to be rejected when vision_input is required")
+	}
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID:            "native-magi",
+		ArchetypeID:       archetype.CodeReadWrite,
+		Zone:              zone.Secure,
+		Delegate:          "magi",
+		AllowedNamespaces: []string{"services/**"},
+	}, zone.EndpointProfile{}); err != nil {
+		t.Fatalf("ProvisionSeat without endpoint_profile failed: %v", err)
+	}
+	if err := svc.SwitchSeatRouting(ctx, "native-magi", zone.Secure, app.SeatRoutingUpdate{
+		NewDelegate:   "opencode",
+		ClearEndpoint: true,
+		ClearModel:    true,
+		Reason:        "switch without endpoint profile",
+	}); err != nil {
+		t.Fatalf("SwitchSeatRouting with ClearEndpoint failed: %v", err)
+	}
+	seats, err := svc.ListSeats(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := seats["native-magi"]
+	if got.Delegate != "opencode" || got.EndpointProfile != "" || got.Model != "" {
+		t.Fatalf("expected profile-free switched seat, got %+v", got)
+	}
+	if err := svc.RetireSeat(ctx, "native-magi", zone.Secure, "cleanup test seat"); err != nil {
+		t.Fatalf("RetireSeat failed: %v", err)
+	}
+	afterRetire, err := svc.ListSeats(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, stillExists := afterRetire["native-magi"]; stillExists {
+		t.Fatalf("expected native-magi to be removed after RetireSeat, got %+v", afterRetire)
+	}
+}
