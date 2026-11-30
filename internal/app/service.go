@@ -126,6 +126,8 @@ type Service struct {
 	activeRunDiskMu       sync.Mutex
 	activeRunsMu          sync.Mutex
 	activeRuns            map[string]activeRunEntry
+	residentSessions      map[residentSessionKey]int
+	residentRevision      map[zone.Zone]uint64
 	runtimeNotifyMu       sync.Mutex
 	runtimeNotifyHooks    []func(zone.Zone)
 	evidenceMu            sync.Mutex
@@ -227,6 +229,62 @@ func (s *Service) WithExecutionEngine(
 	s.runners = runners
 	s.delegates = delegates
 	return s
+}
+
+type residentSessionKey struct {
+	zone          zone.Zone
+	seat, session string
+}
+
+// SetResidentSession tracks ready workers until exit, including temporarily overlapping harnesses.
+func (s *Service) SetResidentSession(z zone.Zone, seat, session string, running bool) {
+	key := residentSessionKey{z, seat, session}
+	s.runtimeNotifyMu.Lock()
+	if s.residentSessions == nil {
+		s.residentSessions = make(map[residentSessionKey]int)
+		s.residentRevision = make(map[zone.Zone]uint64)
+	}
+	before := s.residentSessions[key]
+	if running {
+		s.residentSessions[key]++
+	} else if before <= 1 {
+		delete(s.residentSessions, key)
+	} else {
+		s.residentSessions[key]--
+	}
+	changed := (before == 0) != (s.residentSessions[key] == 0)
+	if changed {
+		s.residentRevision[z]++
+	}
+	s.runtimeNotifyMu.Unlock()
+	if changed {
+		s.notifyRuntimeChange(z)
+	}
+}
+
+func (s *Service) ResidentSessionRevision(reader zone.Zone) uint64 {
+	s.runtimeNotifyMu.Lock()
+	defer s.runtimeNotifyMu.Unlock()
+	revision := s.residentRevision[zone.Open]
+	if reader == zone.Secure {
+		revision += s.residentRevision[zone.Secure]
+	}
+	return revision
+}
+
+func (s *Service) ResidentSessions(reader zone.Zone) map[string][]string {
+	out := make(map[string][]string)
+	s.runtimeNotifyMu.Lock()
+	defer s.runtimeNotifyMu.Unlock()
+	for key := range s.residentSessions {
+		if reader == zone.Secure || reader == key.zone {
+			out[key.seat] = append(out[key.seat], key.session)
+		}
+	}
+	for _, ids := range out {
+		slices.Sort(ids)
+	}
+	return out
 }
 
 func (s *Service) CloseWorkers() {

@@ -50,6 +50,7 @@ const (
 // Config configures a native CLI harness adapter (magi, agy, claude, codex, opencode).
 // OS sandboxing is ENABLED BY DEFAULT (`DisableOSSandbox == false`, fail-closed).
 type Config struct {
+	WorkerChanged        func(zone.Zone, string, string, bool)
 	WorkerContext        context.Context                 // nil leaves this adapter in one-shot mode
 	Harness              string                          // "magi" | "agy" | "claude" | "codex" | "opencode"
 	BinaryOverride       string                          // optional explicit executable path (used in tests or custom installs)
@@ -726,6 +727,9 @@ func (d *CLIDelegate) runProcessWithSession(
 				return port.RunOutput{}, e
 			}
 			return d.consultResident(ctx, sessionHome, sha256.Sum256(signature), runID, stdinText, onOutput, func(w *consultWorker) error {
+				if d.cfg.WorkerChanged != nil {
+					w.setRunning = func(running bool) { d.cfg.WorkerChanged(effectiveZone, seatID, sessionID, running) }
+				}
 				_, err := d.runProcessInternal(w.ctx, "", sessionHome, workdir, reqZone, reqEP, true, false, "", tryArgv, "", nil, w)
 				return err
 			})

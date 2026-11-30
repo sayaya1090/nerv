@@ -394,9 +394,25 @@ async function run() {
     const selectedLabel = await manager.locator('#ask-seat-session-select .session-suggest-field input').inputValue();
     assert(selectedLabel.includes('원가율이나 내부 경로가 남았나요?') && !selectedLabel.startsWith('review-s2') && !selectedLabel.includes('세션:'),
       'SessionSuggestBox must display human-readable session title without session ID prefix: ' + selectedLabel);
-    const activeTabText = (await manager.locator('.session-tab-bar .session-tab[data-active="true"]').innerText()).trim();
-    assert(activeTabText.includes('원가율이나 내부 경로가 남았나요?') && !activeTabText.startsWith('review-s2') && !activeTabText.includes('세션:'),
-      'horizontal session tab must display human-readable session title only: ' + activeTabText);
+    assert.equal(await manager.locator('.session-tab-bar [data-session-chip]').count(), 0,
+      'saved sessions remain searchable without a resident worker tab');
+    const seatApi = '**/api/seats?zone=secure';
+    let running = ['review-s2', 'warm-only'];
+    await manager.route(seatApi, async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      await route.fulfill({response, json: {...data, resident_sessions: {'orders-api': running}}});
+    });
+    const notifySessions = () => manager.evaluate(() => window.__nerv_events.next({type:'seat.sessions.changed', zone:'secure'}));
+    await notifySessions();
+    const chips = manager.locator('.session-tab-bar [data-session-chip]');
+    await chips.nth(1).waitFor();
+    assert.equal(await chips.count(), 2);
+    assert.equal((await manager.locator('[data-session-chip="review-s2"]').innerText()).trim(), selectedLabel);
+    running = [];
+    await notifySessions();
+    await chips.first().waitFor({state:'detached'});
+    await manager.unroute(seatApi);
     // Verify server-backed full-transcript search by conversation message content inside SessionSuggestBox!
     await manager.locator('#ask-seat-session-select .session-suggest-field').click();
     await manager.locator('#ask-seat-session-select .session-suggest-field input').fill('추가 검토 조건');

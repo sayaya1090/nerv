@@ -21,6 +21,7 @@ import (
 )
 
 type streamFixture struct {
+	svc *app.Service
 	t   *testing.T
 	st  *jsonl.Store
 	srv *web.Server
@@ -41,7 +42,7 @@ func newStreamFixture(t *testing.T, ttl time.Duration) *streamFixture {
 	}
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	return &streamFixture{t: t, st: st, srv: srv, ts: ts, ctx: context.Background()}
+	return &streamFixture{svc: svc, t: t, st: st, srv: srv, ts: ts, ctx: context.Background()}
 }
 
 func (f *streamFixture) openCase(id string, z zone.Zone) {
@@ -405,6 +406,23 @@ func TestIdleConnectionsDoNotReadLedgers(t *testing.T) {
 	for _, ws := range []*websocket.Conn{left, right} {
 		if env := readEnv(t, ws, time.Second); env.Type != string(ledger.HillMoved) {
 			t.Fatalf("unexpected frame: %+v", env)
+		}
+	}
+}
+
+func TestResidentSessionChangesWakeSeatView(t *testing.T) {
+	f := newStreamFixture(t, time.Minute)
+	conn := f.connect(f.srv.Token(), "secure", nil)
+	for _, live := range []bool{true, false} {
+		f.svc.SetResidentSession(zone.Secure, "agent", "chat", live)
+		if _, ok := collect(conn, 2*time.Second, func(e web.StreamEnvelope) bool { return e.Type == "seat.sessions.changed" }); !ok {
+			t.Fatalf("missing worker transition to running=%v", live)
+		}
+		if got := f.svc.ResidentSessions(zone.Secure)["agent"]; (len(got) == 1 && got[0] == "chat") != live {
+			t.Fatalf("running=%v, got %v", live, got)
+		}
+		if got := f.svc.ResidentSessions(zone.Open); len(got) != 0 {
+			t.Fatalf("secure session visible in open zone: %v", got)
 		}
 	}
 }

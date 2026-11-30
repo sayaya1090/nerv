@@ -30,12 +30,13 @@ type turnResult struct {
 	err error
 }
 type consultWorker struct {
-	ctx       context.Context
-	stop      context.CancelFunc
-	signature [32]byte
-	turns     chan residentTurn
-	done      chan struct{}
-	err       error // published by closing done after process cleanup
+	setRunning func(bool)
+	ctx        context.Context
+	stop       context.CancelFunc
+	signature  [32]byte
+	turns      chan residentTurn
+	done       chan struct{}
+	err        error // published by closing done after process cleanup
 }
 
 func (d *CLIDelegate) consultResident(ctx context.Context, home string, signature [32]byte, id, prompt string, output func(string), start func(*consultWorker) error) (port.RunOutput, error) {
@@ -187,6 +188,10 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 		defer daemon.close()
 		stopRead := context.AfterFunc(w.ctx, daemon.close)
 		defer stopRead()
+	}
+	if w.setRunning != nil {
+		w.setRunning(true)
+		defer w.setRunning(false)
 	}
 	idle := time.NewTimer(workerIdle)
 	defer idle.Stop()

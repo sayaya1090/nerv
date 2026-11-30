@@ -1313,6 +1313,7 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 		"seat_sessions":      seatSessions,
 		"seat_session_meta":  seatSessionMeta,
 		"preferred_sessions": app.PreferredSeatSessions(seatSessionMeta),
+		"resident_sessions":  s.svc.ResidentSessions(z),
 		"dossiers":           dossiers,
 		"inquiries":          inquiries,
 	})

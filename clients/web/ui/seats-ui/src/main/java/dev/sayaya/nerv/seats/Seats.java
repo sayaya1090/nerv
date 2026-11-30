@@ -634,6 +634,14 @@ public class Seats implements EntryPoint {
                 extraSessions.add(activeAskSession);
             }
 
+            Set<String> residentIds = new LinkedHashSet<>();
+            JSONObject residentMap = obj(consolePayload, "resident_sessions");
+            if (residentMap != null) {
+                for (JSONValue id : values(residentMap, activeAskSeat)) {
+                    if (id.isString() != null) residentIds.add(id.isString().stringValue());
+                }
+            }
+            extraSessions.addAll(residentIds);
             List<SessionSuggestBox.SessionItem> items = SessionSuggestBox.parseSeatItems(consolePayload, activeAskSeat, extraSessions);
             String prefSess = SessionSuggestBox.resolvePreferredSession(consolePayload, activeAskSeat, items);
             sessionBox.updateItems(activeAskSeat, items, prefSess, activeAskSession);
@@ -642,7 +650,10 @@ public class Seats implements EntryPoint {
             tabState.add(activeAskSeat);
             tabState.add(activeAskSession);
             tabState.add(String.valueOf(sessionBox.isCreatingNew()));
+            List<SessionSuggestBox.SessionItem> residentItems = new ArrayList<>();
             for (SessionSuggestBox.SessionItem item : items) {
+                if (!residentIds.contains(item.sessionId)) continue;
+                residentItems.add(item);
                 tabState.add(item.sessionId);
                 tabState.add(SessionSuggestBox.displayLabel(item));
             }
@@ -650,11 +661,8 @@ public class Seats implements EntryPoint {
                 displayedTabs.clear();
                 displayedTabs.addAll(tabState);
                 tabBar.textContent = "";
-                int tabCount = 0;
-                for (SessionSuggestBox.SessionItem sItem : items) {
+                for (SessionSuggestBox.SessionItem sItem : residentItems) {
                     final String sName = sItem.sessionId;
-                    if (tabCount >= 14 && !sName.equals(activeAskSession)) continue;
-                    tabCount++;
                     boolean isActiveTab = !sessionBox.isCreatingNew() && sName.equals(activeAskSession);
                     HTMLElement tab = add(tabBar, "button", "");
                     tab.setAttribute("type", "button");

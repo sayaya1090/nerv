@@ -65,12 +65,14 @@ func (s *Server) subscribeStream(z zone.Zone) (<-chan any, func(), error) {
 		s.streamInit(ctx, z, nil, cursors, func(any) error { return nil })
 		var runs []app.ActiveRunInfo
 		var history string
+		var residentRevision uint64
 		if s.svc != nil {
 			runs = s.svc.ListActiveRuns(z)
+			residentRevision = s.svc.ResidentSessionRevision(z)
 			history = s.svc.RuntimeHistoryFingerprint(ctx, z)
 		}
 		s.stream.feeds[z] = feed
-		go s.runZoneFeed(ctx, z, feed, watcher, root, cursors, runs, history)
+		go s.runZoneFeed(ctx, z, feed, watcher, root, cursors, runs, history, residentRevision)
 	}
 	ch := make(chan any, 128)
 	feed.listeners[ch] = struct{}{}
@@ -97,7 +99,7 @@ func (s *Server) stopZoneFeed(z zone.Zone, feed *zoneFeed) {
 	}
 }
 
-func (s *Server) runZoneFeed(ctx context.Context, z zone.Zone, feed *zoneFeed, watcher *fsnotify.Watcher, root string, cursors map[string]int64, runs []app.ActiveRunInfo, history string) {
+func (s *Server) runZoneFeed(ctx context.Context, z zone.Zone, feed *zoneFeed, watcher *fsnotify.Watcher, root string, cursors map[string]int64, runs []app.ActiveRunInfo, history string, residentRevision uint64) {
 	defer func() {
 		if watcher != nil {
 			watcher.Close()
@@ -176,6 +178,12 @@ func (s *Server) runZoneFeed(ctx context.Context, z zone.Zone, feed *zoneFeed, w
 			}
 			if runtimeDirty && s.svc != nil {
 				runtimeDirty = false
+				if next := s.svc.ResidentSessionRevision(z); next != residentRevision {
+					residentRevision = next
+					if err := send(map[string]any{"type": "seat.sessions.changed", "zone": z}); err != nil {
+						return
+					}
+				}
 				next := s.svc.ListActiveRuns(z)
 				nextHistory := s.svc.RuntimeHistoryFingerprint(ctx, z)
 				frame := runtimeFrame(z, runs, next, nextHistory != history)

@@ -25,6 +25,7 @@ var DefaultHarnesses = []string{"magi", "agy", "claude", "codex", "opencode"}
 
 // Options configures execution-engine or read-only consult assembly for `cmd/nerv` and `cmd/nerv-web`.
 type Options struct {
+	workerChanged        func(zone.Zone, string, string, bool)
 	WorkerContext        context.Context // lifetime of the web server; nil for standalone CLI calls
 	StateDir             string
 	ConfigPath           string
@@ -138,6 +139,7 @@ func BuildDelegates(opts Options, cfg *config.Config, primaryRepo string, extraR
 		var adapter port.DelegateAdapter = delegate.NewCLIDelegate(delegate.Config{
 			Harness:              name,
 			WorkerContext:        opts.WorkerContext,
+			WorkerChanged:        opts.workerChanged,
 			BinaryOverride:       binOverride,
 			Model:                modelOverride,
 			ModelFamilyOverride:  familyOverride,
@@ -281,6 +283,7 @@ func WireExecution(svc *app.Service, opts Options, cfg *config.Config) error {
 		StateRoot:        opts.StateDir,
 		DisableOSSandbox: opts.DisableOSSandbox,
 	})
+	opts.workerChanged = svc.SetResidentSession
 	delegates := BuildDelegates(opts, cfg, primary, extra)
 	svc.WithExecutionEngine(cells, runners, delegates)
 	return nil
@@ -298,6 +301,7 @@ func WireWebConsult(svc *app.Service, opts Options, cfg *config.Config) error {
 		return err
 	}
 	primary, extra := ResolveRepoRoots(opts.RepoRoot, cfg)
+	opts.workerChanged = svc.SetResidentSession
 	delegates := BuildDelegates(opts, cfg, primary, extra)
 	svc.WithExecutionEngine(nil, nil, delegates)
 	if cells, _, _, cErr := BuildCellProvider(opts, cfg); cErr == nil && cells != nil {
