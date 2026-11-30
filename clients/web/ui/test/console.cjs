@@ -285,6 +285,17 @@ async function run() {
     await manager.locator('.case-stage-panel text').filter({hasText: '핵심 수정 적용'}).first().waitFor();
     await manager.locator('[data-case-detail="CASE-UI"] .stage-stepper').getByText('2. 핵심 수정 적용', {exact: false}).first().waitFor();
 
+    const stepsURL = url + '/api/cases/CASE-UI/steps';
+    const firstSteps = JSON.parse(readFileSync(join(state,'case-steps','secure','CASE-UI.json'),'utf8'));
+    const reopened = manager.locator('details.case-steps-editor');
+    if (!await reopened.evaluate(el => el.open)) await reopened.locator('summary').click();
+    await editor.fill('[/] 회귀 테스트 확인\n[x] 현상 파악 및 재현\n[-] 핵심 수정 적용');
+    const savedResponse = manager.waitForResponse(r => r.url() === stepsURL && r.request().method() === 'POST');
+    await manager.locator('#save-case-steps-btn').click();
+    const reordered = (await (await savedResponse).json()).steps;
+    assert.deepEqual(reordered.map(s => s.step_id), [firstSteps[2].step_id,firstSteps[0].step_id,firstSteps[1].step_id]);
+    assert.equal(reordered[0].status,'skipped');
+
     // Verify direct Case creation with multi-line Markdown details + auto-generated Case ID (omitting BOTH #new-case-id and #new-case-goal) + explicit seat selection!
     await manager.locator('#railNav .dest[href="/cases"]').click();
     await manager.locator('details.new-case-panel > summary').click();

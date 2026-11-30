@@ -1761,10 +1761,8 @@ public class Cases implements EntryPoint {
                 null
         );
         String initDefaultBranch = resolveDefaultBranchForSeat(payload, defaultSeat);
-        final String[] lastAutoBranchRef = new String[]{initDefaultBranch};
         HTMLElement solveBranchInput = textField(solveGrid, Labels.t("cases.s107", "통합 대상 브랜치"), initDefaultBranch, Icons.CODE_BRANCH);
         solveBranchInput.id = "solve-target-branch";
-        setFieldValue(solveBranchInput, initDefaultBranch);
 
         String curCaseState = str(row, "state");
         boolean caseAlreadyFinalized = "verified".equals(curCaseState) || "closed".equals(curCaseState) || bool(row, "aborted");
@@ -1793,13 +1791,7 @@ public class Cases implements EntryPoint {
                     Js.asPropertyMap(resetChip).set("selected", true);
                     solveSessPicker.box.startNewSession();
                 }
-                String curBr = fieldValue(solveBranchInput).trim();
-                String nextDefBr = resolveDefaultBranchForSeat(payload, curSeat);
-                if (curBr.isEmpty() || curBr.equals(lastAutoBranchRef[0])) {
-                    lastAutoBranchRef[0] = nextDefBr;
-                    solveBranchInput.setAttribute("placeholder", nextDefBr);
-                    setFieldValue(solveBranchInput, nextDefBr);
-                }
+                solveBranchInput.setAttribute("placeholder", resolveDefaultBranchForSeat(payload, curSeat));
             }
         });
 
@@ -2430,7 +2422,7 @@ public class Cases implements EntryPoint {
             ta.id = "case-steps-textarea";
             StringBuilder initLines = new StringBuilder();
             for (CaseStepItem st : steps) {
-                String mark = "done".equals(st.status) ? "x" : ("in_progress".equals(st.status) ? "-" : ("failed".equals(st.status) ? "!" : " "));
+                String mark = "done".equals(st.status) ? "x" : ("in_progress".equals(st.status) ? "-" : ("failed".equals(st.status) ? "!" : ("skipped".equals(st.status) ? "/" : " ")));
                 if (initLines.length() > 0) initLines.append("\n");
                 initLines.append("- [").append(mark).append("] ");
                 if (!st.assignedSeat.isEmpty()) initLines.append("@").append(st.assignedSeat).append(" ");
@@ -2448,7 +2440,8 @@ public class Cases implements EntryPoint {
             }, false, Icons.LIGHTBULB, false).id = "plan-case-steps-btn";
             actionWithIcon(edActions, Labels.t("cases.stepsSaveBtn", "진행 단계 반영"), () -> {
                 JSONArray arr = new JSONArray();
-                int idx = 0;
+                Set<String> reused = new LinkedHashSet<>();
+                String idPrefix = "step_" + System.currentTimeMillis() + "_";
                 for (String rawLine : fieldValue(ta).split("\n")) {
                     String line = rawLine.trim();
                     if (line.isEmpty()) continue;
@@ -2459,12 +2452,14 @@ public class Cases implements EntryPoint {
                         if (cMark == 'x' || cMark == 'X') status = "done";
                         else if (cMark == '-' || cMark == '~' || cMark == '>') status = "in_progress";
                         else if (cMark == '!') status = "failed";
+                        else if (cMark == '/') status = "skipped";
                         title = line.substring(5).trim();
                     } else if (line.startsWith("[") && line.length() > 3 && line.charAt(2) == ']') {
                         char cMark = line.charAt(1);
                         if (cMark == 'x' || cMark == 'X') status = "done";
                         else if (cMark == '-' || cMark == '~' || cMark == '>') status = "in_progress";
                         else if (cMark == '!') status = "failed";
+                        else if (cMark == '/') status = "skipped";
                         title = line.substring(3).trim();
                     } else if (line.startsWith("- ")) {
                         title = line.substring(2).trim();
@@ -2480,18 +2475,21 @@ public class Cases implements EntryPoint {
                     }
                     if (title.isEmpty()) continue;
                     JSONObject item = new JSONObject();
-                    item.put("step_id", new JSONString("step_" + (idx + 1)));
+                    String stepId = idPrefix + arr.size();
                     item.put("title", new JSONString(title));
                     item.put("status", new JSONString(status));
                     if (!stepSeat.isEmpty()) item.put("assigned_seat", new JSONString(stepSeat));
                     for (CaseStepItem prev : steps) {
                         String oldTitle = prev.completion.isEmpty() ? prev.title : "[" + prev.completion + "] " + prev.title;
-                        if (oldTitle.equals(title) && prev.assignedSeat.equals(stepSeat) && !prev.session.isEmpty()) {
-                            item.put("assigned_session", new JSONString(prev.session));
+                        if (oldTitle.equals(title) && prev.assignedSeat.equals(stepSeat) && reused.add(prev.stepId)) {
+                            stepId = prev.stepId;
+                            if (!prev.detail.isEmpty()) item.put("detail", new JSONString(prev.detail));
+                            if (!prev.session.isEmpty()) item.put("assigned_session", new JSONString(prev.session));
                             break;
                         }
                     }
-                    arr.set(idx++, item);
+                    item.put("step_id", new JSONString(stepId));
+                    arr.set(arr.size(), item);
                 }
                 Host.updateCaseSteps(caseId, arr.toString(), r -> {});
             }, false, Icons.CHECK, false).id = "save-case-steps-btn";

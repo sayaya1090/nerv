@@ -2320,7 +2320,10 @@ func (s *Server) handlePlanCaseSteps(w http.ResponseWriter, r *http.Request) {
 		SeatID    string `json:"seat_id,omitempty"`
 		SessionID string `json:"session_id,omitempty"`
 	}
-	_ = decodeOptionalJSONBody(w, r, &req)
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONDecodeError(w, err)
+		return
+	}
 	res, err := s.svc.PlanCaseSteps(r.Context(), app.PlanCaseStepsRequest{
 		CaseID:    caseID,
 		SeatID:    req.SeatID,

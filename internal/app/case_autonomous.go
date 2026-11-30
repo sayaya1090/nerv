@@ -787,12 +787,8 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		_, _ = s.SaveCaseSteps(c.ID, c.Zone, reseeded)
 	}
 
-	if existingSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone); hasMultiSeatSteps(existingSteps, seat.SeatID) {
-		targetBranch := strings.TrimSpace(req.TargetBranch)
-		if targetBranch == "" {
-			targetBranch = s.ResolveDefaultBranchForRepo(seat.RepoID)
-		}
-		return s.solveCaseBySteps(ctx, c, seats, seat, sessID, targetBranch, req, existingSteps)
+	if existingSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone); hasAssignedSteps(existingSteps) {
+		return s.solveCaseBySteps(ctx, c, seats, seat, sessID, req, existingSteps)
 	}
 
 	if req.Prompt == "" && !resetFresh {
@@ -1229,6 +1225,9 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 	if seatID != "" {
 		leadSeat, found = seats[seatID]
 	}
+	if !found && strings.TrimSpace(req.SeatID) != "" {
+		return PlanCaseStepsResult{}, fmt.Errorf("lead seat %q is not provisioned", seatID)
+	}
 	if !found {
 		ids := make([]string, 0, len(seats))
 		for id, st := range seats {
@@ -1330,31 +1329,13 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 	}, nil
 }
 
-func hasMultiSeatSteps(steps []CaseStep, defaultSeatID string) bool {
-	if len(steps) == 0 {
-		return false
-	}
-	distinct := make(map[string]bool)
-	hasNonDefault := false
-	for _, st := range steps {
-		if st.Status == "done" || st.Status == "skipped" {
-			continue
-		}
-		if st.AssignedSession != "" || st.Completion != "" {
+func hasAssignedSteps(steps []CaseStep) bool {
+	for _, step := range steps {
+		if step.AssignedSeat != "" || step.AssignedSession != "" || step.Completion != "" {
 			return true
 		}
-		owner := strings.TrimSpace(st.AssignedSeat)
-		if owner == "" {
-			owner = strings.TrimSpace(defaultSeatID)
-		}
-		if owner != "" {
-			distinct[owner] = true
-			if defaultSeatID != "" && owner != defaultSeatID {
-				hasNonDefault = true
-			}
-		}
 	}
-	return len(distinct) >= 2 || hasNonDefault
+	return false
 }
 
 func (s *Service) solveCaseBySteps(
@@ -1363,7 +1344,6 @@ func (s *Service) solveCaseBySteps(
 	seats map[string]archetype.Seat,
 	leadSeat archetype.Seat,
 	leadSessID string,
-	targetBranch string,
 	req AutonomousSolveRequest,
 	steps []CaseStep,
 ) (AutonomousSolveResult, error) {
@@ -1423,7 +1403,7 @@ func (s *Service) solveCaseBySteps(
 			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("엔드포인트 준비 실패: %v", epErr))
 		}
 
-		stepTargetBranch := targetBranch
+		stepTargetBranch := strings.TrimSpace(req.TargetBranch)
 		if stepTargetBranch == "" {
 			stepTargetBranch = s.ResolveDefaultBranchForRepo(stepSeat.RepoID)
 		}

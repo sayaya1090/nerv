@@ -1461,3 +1461,60 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 		}
 	}
 }
+
+func TestAssignedStepsUseEachRepositoryDefaultBranch(t *testing.T) {
+	ctx := context.Background()
+	leadRepo, _ := initBillingRepo(t)
+	workerRepo, _ := initBillingRepo(t)
+	if out, err := exec.Command("git", "-C", workerRepo, "branch", "-m", "develop").CombinedOutput(); err != nil {
+		t.Fatalf("rename branch: %v %s", err, out)
+	}
+	repos := map[string]string{"lead": leadRepo, "worker": workerRepo}
+	state, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewMultiRepoProvider(repos, "lead", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := zone.EndpointProfile{Name: "gateway", Zone: zone.Secure, Harnesses: []string{"codex"}, BaseURL: "https://gw.local/v1", FallbackModel: "m1", ApprovedForSecure: true}
+	var tasks []string
+	delegate := &multiSeatStepFakeDelegate{delegate: "codex", fn: func(req port.ExecuteRequest) (port.RunOutput, error) {
+		tasks = append(tasks, req.Task.TaskID)
+		return port.RunOutput{Text: "done"}, os.WriteFile(filepath.Join(req.CellPath, "result.txt"), []byte(req.Task.TaskID), 0600)
+	}}
+	svc := app.NewService(state, declass.New()).WithRepos(repos).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).WithEndpoints([]zone.EndpointProfile{ep}).WithExecutionEngine(cells, nil, map[string]port.DelegateAdapter{"codex": delegate})
+	for _, id := range []string{"lead", "worker"} {
+		seat := archetype.Seat{SeatID: id, RepoID: id, ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, Delegate: "codex", EndpointProfile: ep.Name, Model: "m1", AllowedNamespaces: []string{"services/**"}}
+		if err := svc.ProvisionSeat(ctx, seat, ep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		id       string
+		steps    []app.CaseStep
+		expected string
+	}{
+		{"MIXED", []app.CaseStep{{StepID: "lead-step", Title: "lead task", AssignedSeat: "lead"}, {StepID: "worker-step", Title: "worker task", AssignedSeat: "worker"}}, "lead-step,worker-step"},
+		{"SINGLE", []app.CaseStep{{StepID: "manual-step", Title: "manual task", AssignedSeat: "lead"}}, "manual-step"},
+	} {
+		tasks = nil
+		if _, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{ID: tc.id, Goal: "apply updates", AssignedSeat: "lead", Zone: zone.Secure, MaxMinutes: 30, MaxCostUSD: 2}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.SaveCaseSteps(tc.id, zone.Secure, tc.steps); err != nil {
+			t.Fatal(err)
+		}
+		result, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: tc.id})
+		if err != nil || result.ResultingHillState != caseflow.Verified || strings.Join(tasks, ",") != tc.expected {
+			t.Fatalf("%s: tasks=%v result=%+v err=%v", tc.id, tasks, result, err)
+		}
+	}
+	for _, r := range []struct{ repo, branch, task string }{{leadRepo, "main", "manual-step"}, {workerRepo, "develop", "worker-step"}} {
+		out, err := exec.Command("git", "-C", r.repo, "show", r.branch+":result.txt").CombinedOutput()
+		if err != nil || string(out) != r.task {
+			t.Fatalf("%s result: %q, %v", r.branch, out, err)
+		}
+	}
+}
