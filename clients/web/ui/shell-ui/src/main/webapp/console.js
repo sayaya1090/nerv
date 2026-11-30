@@ -261,6 +261,7 @@
   const pageCleanups = [];
   let cleanupScope = pageCleanups;
   let mountedRoute = "", lastBody = "";
+  let mountedOutput, fetchingOutput;
   const panels = new Map();
   let visitedPanels, deferEditingPanel, panelDeferred;
   let editRetry = new AbortController();
@@ -322,6 +323,8 @@
     panels.clear();
     editRetry.abort();
     visitedPanels = undefined;
+    mountedOutput = undefined;
+    fetchingOutput = undefined;
     mountedRoute = "";
     lastBody = "";
     dispose(pageCleanups);
@@ -568,6 +571,50 @@
       kids[i].style.setProperty("--layer-order", String(Math.min(i, 5)));
     }
   }
+  function drawSnapshot(draw, source, detail, preserveEdit) {
+    editRetry.abort();
+    editRetry = new AbortController();
+    visitedPanels = new Set();
+    deferEditingPanel = preserveEdit;
+    panelDeferred = false;
+    draw(source, detail);
+    commitPanels();
+    lastBody = panelDeferred ? "" : source;
+    if (panelDeferred) {
+      // Retry once the edit finishes. Other panels continue to receive live updates.
+      const retry = () => queueRefresh(0);
+      document.addEventListener("focusout", retry, {once:true, signal: editRetry.signal});
+      document.addEventListener("closed", retry, {once:true, capture:true, signal: editRetry.signal});
+    }
+  }
+
+  function mergeOutput(menu, body, tails) {
+    const groups = menu === "agents" ? [body.active_runs] : (body.cases || []).map(c => c.active_runs);
+    let changed = false;
+    for (const runs of groups) {
+      for (const run of runs || []) {
+        const tail = tails.get(run.run_id);
+        if (!tail || Date.parse(run.updated_at) > Date.parse(tail.updated_at)) continue;
+        if (run.latest_output === tail.latest_output && run.output_headline === tail.output_headline) continue;
+        Object.assign(run, {latest_output:tail.latest_output, output_headline:tail.output_headline, updated_at:tail.updated_at});
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function receiveOutput(frame) {
+    if (frame.zone !== zone) return;
+    const tails = new Map(frame.tails.map(t => [t.run_id, t]));
+    if (fetchingOutput?.zone === zone) {
+      for (const [id, tail] of tails) fetchingOutput.tails.set(id, tail);
+    }
+    const view = mountedOutput;
+    if (view?.zone === zone && mergeOutput(view.menu, view.body, tails)) {
+      drawSnapshot(view.draw, JSON.stringify(view.body), view.detail, true);
+    }
+  }
+
   async function render(opts = {}) {
     if (!zone) return;
     const silent = Boolean(opts.silent) && !navInFlight;
@@ -576,6 +623,7 @@
     drawMenu();
     if (!menu) {
       navInFlight = false;
+      runPageCleanups();
       $("nerv-view").replaceChildren();
       $("heading").textContent=t("shell.page.not_found","페이지를 찾을 수 없습니다");
       $("section-code").textContent="";
@@ -606,6 +654,9 @@
     }
     const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
     try {
+      const outputView = menu.id === "agents" || menu.id === "cases";
+      const pendingOutput = outputView ? {zone, tails:new Map()} : undefined;
+      fetchingOutput = pendingOutput;
       const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone),screen(menu.id)]);
       if (page !== version) return;
       hideProgress();
@@ -632,6 +683,8 @@
           return;
         }
         swapped = true;
+        if (pendingOutput) mergeOutput(menu.id, body, pendingOutput.tails);
+        if (fetchingOutput === pendingOutput) fetchingOutput = undefined;
         const source = JSON.stringify(body);
         const update = opts.refreshing && sameRoute && panels.size > 0;
         if (update && lastBody === source) return;
@@ -640,21 +693,9 @@
           $("nerv-view").replaceChildren();
         }
         $("nerv-view").dataset.screen = menu.id;
-        editRetry.abort();
-        editRetry = new AbortController();
-        visitedPanels = new Set();
-        deferEditingPanel = update && opts.livePulse;
-        panelDeferred = false;
-        draw(source, detail);
-        commitPanels();
+        drawSnapshot(draw, source, detail, update && opts.livePulse);
         mountedRoute = routeKey;
-        lastBody = panelDeferred ? "" : source;
-        if (panelDeferred) {
-          // Retry once the edit finishes. Other panels continue to receive live updates.
-          const retry = () => queueRefresh(0);
-          document.addEventListener("focusout", retry, {once:true, signal: editRetry.signal});
-          document.addEventListener("closed", retry, {once:true, capture:true, signal: editRetry.signal});
-        }
+        mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone} : undefined;
         if (!silent && (menu.id !== lastMenuId || detail !== lastDetail)) {
           window.scrollTo(0, 0);
         }
@@ -785,6 +826,10 @@
             if (m.stream && typeof m.seq === "number") {
               if (cursors[m.stream] >= m.seq) return;
               cursors[m.stream] = m.seq;
+            }
+            if (m.type === "stream.output" && Array.isArray(m.tails)) {
+              receiveOutput(m);
+              return;
             }
             publish(m);
           };

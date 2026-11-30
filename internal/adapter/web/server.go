@@ -56,7 +56,7 @@ type Config struct {
 	StaticFS                fs.FS             // optional embedded GWT console filesystem when StaticRoot is empty
 	ConfigPath              string            // optional path to nerv.toml for /api/settings & /api/doctor
 	AllowLoopbackConnectors bool              // test-only loopback connector override
-	SSEPollPeriod           time.Duration
+	SSEPollPeriod           time.Duration     // Deprecated: live streams are event driven.
 	MaxSSEClients           int
 	StreamTicketTTL         time.Duration // lifetime of one-time /api/stream tickets (default 30s)
 }
@@ -118,7 +118,6 @@ type Server struct {
 	configPath           string
 	allowLoopback        bool
 	settingsMu           sync.Mutex
-	pollPeriod           time.Duration
 	maxSSEClients        int32
 	activeSSE            atomic.Int32
 
@@ -129,7 +128,6 @@ type Server struct {
 	bgCancel    context.CancelFunc
 	bgWG        sync.WaitGroup
 	subMu       sync.Mutex
-	subscribers map[chan struct{}]zone.Zone
 	stream      *streamHub
 
 	mux *http.ServeMux
@@ -225,10 +223,6 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		}
 	}
 
-	poll := cfg.SSEPollPeriod
-	if poll <= 0 {
-		poll = 500 * time.Millisecond
-	}
 	maxSSE := cfg.MaxSSEClients
 	if maxSSE <= 0 {
 		maxSSE = 16
@@ -252,19 +246,15 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		staticFS:             cfg.StaticFS,
 		configPath:           strings.TrimSpace(cfg.ConfigPath),
 		allowLoopback:        cfg.AllowLoopbackConnectors,
-		pollPeriod:           poll,
 		maxSSEClients:        int32(maxSSE),
 		caseRunning:          make(map[string]bool),
 		bgCtx:                bgCtx,
 		bgCancel:             bgCancel,
-		subscribers:          make(map[chan struct{}]zone.Zone),
 		stream:               newStreamHub(cfg.StreamTicketTTL),
 		mux:                  http.NewServeMux(),
 	}
 	if svc != nil {
-		svc.AddRuntimeNotifyHook(func(visZone zone.Zone) {
-			s.NotifyZone(visZone)
-		})
+		svc.AddRuntimeNotifyHook(func(z zone.Zone) { s.wakeFeed(z, true) })
 	}
 	s.registerRoutes()
 	return s, nil
@@ -4127,23 +4117,13 @@ func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone
 	return squadMatrixView{Teams: teams, Squads: squads}
 }
 
-// NotifyZone wakes live `/api/stream` WebSocket pollers subscribed to zone z.
+// NotifyZone signals a change to the shared WebSocket feed for z.
 func (s *Server) NotifyZone(z zone.Zone) {
 	s.broadcastSSE(z)
 }
 
 func (s *Server) broadcastSSE(z zone.Zone) {
-	s.subMu.Lock()
-	defer s.subMu.Unlock()
-	for ch, subscribed := range s.subscribers {
-		if subscribed != z {
-			continue
-		}
-		select {
-		case ch <- struct{}{}:
-		default:
-		}
-	}
+	s.wakeFeed(z, false)
 }
 
 func (s *Server) rewriteIndexHTML(raw []byte) []byte {

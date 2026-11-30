@@ -176,26 +176,13 @@ func (s *Service) notifyRuntimeChange(visZone zone.Zone) {
 	}
 }
 
-// RuntimeOutputFingerprint computes a zone-isolated digest of all visible active runs (and their live output tails)
-// plus visible completed `case-outputs` records so `/api/stream` can emit coalesced `stream.output` wakeups for both
-// in-process and cross-process CLI executions without leaking any secure activity timing to open subscribers.
-func (s *Service) RuntimeOutputFingerprint(ctx context.Context, readerZone zone.Zone) string {
+// RuntimeHistoryFingerprint identifies changes to visible completed outputs and case steps.
+func (s *Service) RuntimeHistoryFingerprint(ctx context.Context, readerZone zone.Zone) string {
 	var openCases map[string]bool
 	if readerZone == zone.Open {
 		openCases = s.openZoneCaseIDSet(ctx)
 	}
-	runs := s.ListActiveRunsWithOpenCases(readerZone, openCases)
 	var b strings.Builder
-	for _, r := range runs {
-		b.WriteString(r.RunID)
-		b.WriteByte('|')
-		b.WriteString(r.Mode)
-		b.WriteByte('|')
-		b.WriteString(r.RequestSummary)
-		b.WriteByte('|')
-		b.WriteString(r.LatestOutput)
-		b.WriteByte('\n')
-	}
 	if s.stateRoot == "" {
 		s.inquiryMu.Lock()
 		keys := make([]string, 0, len(s.memCaseOutputs))

@@ -9,8 +9,6 @@ import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
-import dev.sayaya.nerv.components.Live;
-import dev.sayaya.rx.Subscription;
 import elemental2.core.JsDate;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
@@ -42,8 +40,6 @@ public class Inbox implements EntryPoint {
     private final Map<String, String> draftSeats = new HashMap<>();
     private final Map<String, String> draftSessions = new HashMap<>();
 
-    private Subscription live;
-
     public void onModuleLoad() {
         Host.onEvidenceInvalidated(this::clearToken);
         Host.register("inbox", this::render);
@@ -71,22 +67,7 @@ public class Inbox implements EntryPoint {
         failedEvidenceGates.remove(cardKey);
     }
 
-    /** Removes a resolved card in place the moment decision.resolved arrives (before the shell's silent refetch). */
-    private void onResolved(jsinterop.base.JsPropertyMap<Object> e) {
-        String decisionId = Live.data(e, "decision_id");
-        if (decisionId.isEmpty()) return;
-        elemental2.dom.Element card = root() == null ? null : root().querySelector("[data-decision-id='" + decisionId.replace("'", "") + "']");
-        if (card != null) {
-            card.setAttribute("data-live", "resolved");
-            DomGlobal.setTimeout(ignore -> { if (card.parentNode != null) card.parentNode.removeChild(card); }, 260);
-        }
-    }
-
     private void render(String source, String detail) {
-        if (live == null) {
-            live = Live.on(this::onResolved, "decision.resolved");
-            Host.onPageCleanup(() -> { Live.stop(live); live = null; });
-        }
         JSONObject payload = parse(source);
         Set<String> activeKeys = new HashSet<>();
 

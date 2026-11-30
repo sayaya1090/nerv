@@ -378,3 +378,33 @@ func TestStreamOversizedResumeIsRejectedButEmptyResumeRecovers(t *testing.T) {
 	again := f.connect(f.srv.Token(), "secure", map[string]int64{})
 	_ = again
 }
+
+func TestIdleConnectionsDoNotReadLedgers(t *testing.T) {
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := &countingLedgerStore{Store: st}
+	srv, err := web.NewServer(app.NewService(counted, declass.New()), counted, web.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	f := &streamFixture{t: t, st: st, srv: srv, ts: ts, ctx: context.Background()}
+	f.openCase("CASE-IDLE", zone.Secure)
+	left := f.connect(srv.Token(), "secure", nil)
+	right := f.connect(srv.Token(), "secure", nil)
+	counted.resetReadCaseCount()
+	time.Sleep(650 * time.Millisecond) // longer than the former 500ms idle scan
+	if n := counted.getReadCaseCount(); n != 0 {
+		t.Fatalf("idle case reads: %d", n)
+	}
+	f.move("CASE-IDLE", zone.Secure, "triage", "investigating")
+	for _, ws := range []*websocket.Conn{left, right} {
+		if env := readEnv(t, ws, time.Second); env.Type != string(ledger.HillMoved) {
+			t.Fatalf("unexpected frame: %+v", env)
+		}
+	}
+}

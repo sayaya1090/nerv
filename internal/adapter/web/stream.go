@@ -55,6 +55,7 @@ type streamTicket struct {
 }
 
 type streamHub struct {
+	feeds   map[zone.Zone]*zoneFeed // guarded by Server.subMu
 	ttl     time.Duration
 	mu      sync.Mutex
 	tickets map[string]streamTicket
@@ -68,7 +69,7 @@ func newStreamHub(ttl time.Duration) *streamHub {
 	if ttl <= 0 {
 		ttl = streamDefaultTicketTTL
 	}
-	return &streamHub{ttl: ttl, tickets: make(map[string]streamTicket), caseZones: make(map[string]zone.Zone)}
+	return &streamHub{feeds: make(map[zone.Zone]*zoneFeed), ttl: ttl, tickets: make(map[string]streamTicket), caseZones: make(map[string]zone.Zone)}
 }
 
 func (h *streamHub) issue(priv authPrivilege, z zone.Zone) (string, time.Time, error) {
@@ -159,7 +160,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(streamMaxClientFrame)
 
 	z := ticket.zone
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.bgCtx)
 	defer cancel()
 
 	// Initial resume frame (optional; absent within streamHelloWait means "start from now").
@@ -191,24 +192,16 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	wakeCh := make(chan struct{}, 1)
-	s.subMu.Lock()
-	s.subscribers[wakeCh] = z
-	s.subMu.Unlock()
-	defer func() {
-		s.subMu.Lock()
-		delete(s.subscribers, wakeCh)
-		s.subMu.Unlock()
-	}()
+	frames, unsubscribe, err := s.subscribeStream(z)
+	if err != nil {
+		return
+	}
+	defer unsubscribe()
 
 	cursors := map[string]int64{}
 	send := func(v any) error {
 		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		return conn.WriteJSON(v)
-	}
-	var lastOutFP string
-	if s.svc != nil {
-		lastOutFP = s.svc.RuntimeOutputFingerprint(ctx, z)
 	}
 	if err := s.streamInit(ctx, z, after, cursors, send); err != nil {
 		return
@@ -217,51 +210,6 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	const minOutputInterval = 120 * time.Millisecond
-	var lastOutputSentAt time.Time
-	var pendingOutputTimer *time.Timer
-	var pendingOutputC <-chan time.Time
-	defer func() {
-		if pendingOutputTimer != nil {
-			pendingOutputTimer.Stop()
-		}
-	}()
-	checkRuntimeOutput := func(now time.Time) error {
-		if s.svc == nil {
-			return nil
-		}
-		curFP := s.svc.RuntimeOutputFingerprint(ctx, z)
-		if curFP == lastOutFP {
-			return nil
-		}
-		if since := now.Sub(lastOutputSentAt); since < minOutputInterval {
-			if pendingOutputC == nil {
-				wait := minOutputInterval - since
-				if pendingOutputTimer == nil {
-					pendingOutputTimer = time.NewTimer(wait)
-				} else {
-					pendingOutputTimer.Reset(wait)
-				}
-				pendingOutputC = pendingOutputTimer.C
-			}
-			return nil
-		}
-		if pendingOutputTimer != nil {
-			if !pendingOutputTimer.Stop() {
-				select {
-				case <-pendingOutputTimer.C:
-				default:
-				}
-			}
-			pendingOutputC = nil
-		}
-		lastOutFP = curFP
-		lastOutputSentAt = now
-		return send(map[string]any{"type": "stream.output", "zone": z})
-	}
-
-	poll := time.NewTicker(s.pollPeriod)
-	defer poll.Stop()
 	ping := time.NewTicker(streamPingPeriod)
 	defer ping.Stop()
 	for {
@@ -272,23 +220,17 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(10*time.Second)); err != nil {
 				return
 			}
-		case <-wakeCh:
-			if err := s.streamPoll(ctx, z, cursors, send); err != nil {
+		case frame, ok := <-frames:
+			if !ok {
 				return
 			}
-			if err := checkRuntimeOutput(time.Now()); err != nil {
-				return
+			if env, ok := frame.(StreamEnvelope); ok {
+				if env.Seq <= cursors[env.Stream] {
+					continue
+				}
+				cursors[env.Stream] = env.Seq
 			}
-		case <-poll.C:
-			if err := s.streamPoll(ctx, z, cursors, send); err != nil {
-				return
-			}
-			if err := checkRuntimeOutput(time.Now()); err != nil {
-				return
-			}
-		case t := <-pendingOutputC:
-			pendingOutputC = nil
-			if err := checkRuntimeOutput(t); err != nil {
+			if err := send(frame); err != nil {
 				return
 			}
 		}

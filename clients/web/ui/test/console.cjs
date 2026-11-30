@@ -692,6 +692,14 @@ async function run() {
     assert(await otherRun.evaluate(el => el.isConnected), 'output on run A remounted run B');
     await otherRun.dispose();
 
+    const beforePush = agentsPolls;
+    liveWs.send(JSON.stringify({type:'stream.output', zone:'secure', tails:[{
+      run_id:'CASE-MULTI-A-t1-try1', latest_output:'direct websocket output',
+      output_headline:'direct websocket output', updated_at:new Date().toISOString()
+    }]}));
+    await multiAgents.locator('.agent-output-tail').filter({hasText:'direct websocket output'}).waitFor();
+    assert.equal(agentsPolls, beforePush, 'a pushed output tail must render without fetching the agents endpoint');
+
     console.log('PASS - dark/light theme toggle + persistence + AA contrast, i18n ko/en + language switch on /settings, Doctor + nerv.toml hot-reload, Cost screen, sayaya-ui controls, decision, realtime websocket + stream.output + multi-run agents, seven menus, deep link, zone isolation, mobile, logout');
   } finally {
     if (browser) await browser.close();

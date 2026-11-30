@@ -143,7 +143,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 | 항목 | 이전(SSE) | 현재 구현 |
 |---|---|---|
 | 전송 | `GET /api/events` SSE, `fetch` 스트림(`X-Nerv-Token` 헤더) | `GET /api/stream` WebSocket, 탭당 1개. 셸은 더 이상 `/api/events`를 열지 않음 |
-| 감시 범위 | 전역 원장만 1초 주기 조회 | 전역 원장 + **케이스 원장**(`ListCases`로 새 케이스도 감지). 웹 경유 변경은 `broadcastSSE` 신호로 즉시, 그 외(CLI/실행 엔진)는 폴링 주기(기본 1초) 안에 반영 |
+| 감시 범위 | 전역 원장만 1초 주기 조회 | 전역 원장 + **케이스 원장**(`ListCases`로 새 케이스도 감지). 같은 구역의 연결은 변경 감시를 공유한다. 서버 내부 알림과 파일시스템 이벤트로 CLI 및 실행 엔진의 변경을 감지한다 |
 | 메시지 | `ledger` 원문, `inbox.changed`, `state.changed` 신호 | 구역 투영/허용 키만 담은 통합 이벤트 봉투(§3.3.3) |
 | 화면 반영 | 신호마다 메뉴/현재 화면 재조회 | 현재 화면과 관련된 이벤트만 묶어 조용히 재조회 + 수신함 카드 제자리 제거/케이스 카드 표식(§3.3.5) |
 
@@ -162,7 +162,7 @@ GWT의 기본 링커(`std` / `IFrameLinker`)는 컴파일된 각 모듈을 **별
 {"stream": "case:CASE-18", "seq": 42, "type": "hill.moved", "zone": "secure", "case_id": "CASE-18", "ts": "2026-11-28T17:10:00+09:00", "data": {"from": "cell_running", "to": "gate_checking"}}
 ```
 
-- `type`은 **원장 이벤트 이름을 그대로** 씁니다([CONTRACTS.md](CONTRACTS.md) §1.1, §1.2). 제어 프레임은 `stream.ready`(재전송 완료, `cursors` 포함), `stream.resync`(재전송 한도 초과 또는 가시성 변경), `stream.output`(구역별로 병합된 에이전트 실시간 출력 갱신 알림, 본문 텍스트 미포함) 세 가지입니다.
+- `type`은 **원장 이벤트 이름을 그대로** 씁니다([CONTRACTS.md](CONTRACTS.md) §1.1, §1.2). 제어 프레임은 `stream.ready`(재전송 완료, `cursors` 포함), `stream.resync`(재전송 한도 초과 또는 가시성 변경), `stream.output`(구역별로 병합된 에이전트 실시간 출력 갱신 알림, 실행 중 출력만 바뀌면 권한 범위 안의 실행 ID와 정제된 최신 출력 꼬리 `tails`를 전송하고, 실행 시작·종료나 이력 변경 시에는 재조회를 요청) 세 가지입니다.
 - `stream`, `seq`는 원장 스트림(`global:secure`, `global:open`, `case:<id>`)과 그 안의 단조 증가 번호입니다.
 - `data`는 허용목록(`streamDataKeys`: `from`, `to`, `state`, `task_id`, `passed`, `decision_id`, `kind`, `risk_tier`, `selected_option`, `artifact_uri`, `seat_id`, `delegate` 등)에 든 **문자열/숫자/불리언 값만** 담습니다. 사유/헤드라인/답변/Pact 본문 같은 자유 텍스트는 보내지 않으며, 화면은 구역 투영된 REST로 해당 항목을 다시 받습니다.
 - **구역 규칙**: `secure` 구독자는 모든 스트림을, `open` 구독자는 `global:open`과 `case.opened`가 `open`인 케이스 스트림만 받습니다. `open` 구독자에게는 `decision.*`, `pact.*` 이벤트를 **케이스 구역과 무관하게 일절** 보내지 않습니다. open 케이스 안에서도 `task_id`가 있는 이벤트는 그 태스크가 최신 Pact의 open 투영(`projectPactForZone`)에 있을 때만 보냅니다. 이 판정은 `GET /api/cases`와 같은 함수(`openVisibleTaskIDs`)를 씁니다. `task_id` 없는 `cell.*`, `gate.*`, `evidence.*`는 통합 관문(`scope=integration`)을 빼고 막고, `receipt_id`는 open 구독자에게 보내지 않습니다.
@@ -189,7 +189,7 @@ flowchart LR
 - **슬라이스**: `filter(type)` → `scan`(키별 접기)으로 만든 `BehaviorSubject`라 늦게 로드된 모듈도 구독 즉시 누적 값을 받습니다. 로그아웃/세션 만료/로그인/구역 전환 때 셸이 `resetLive()`로 모든 슬라이스의 누적 상태와 연결 상태를 비웁니다. 같은 탭에서 열람자로 다시 로그인해도 이전 세션의 케이스/결정/좌석 ID가 남지 않습니다.
 - **탐색과 라이브 재조회의 경합**: 탐색 렌더가 진행 중일 때 라이브 재조회가 그 렌더를 대체하면, 대체한 렌더가 탐색의 전환 모션(`depth-down`, `lateral-*`)을 이어받습니다.
 - **조용한 재조회**: 화면별 관련 이벤트(예: 수신함은 `decision|pact|artifact`, 케이스는 `case|hill|cell|gate|evidence|decision|pact`; `decision.*`는 배지 때문에 모든 화면)만 `auditTime(250)`으로 묶어 한 번만 `silent refresh`합니다. 반출 승인은 결정 해소 뒤 공개본을 게시하므로 수신함은 `artifact.*`도 관련 이벤트로 봅니다.
-- **제자리 갱신**은 현재 경로·구역·언어가 같은 동안 적용됩니다. 화면 모듈은 카드와 패널의 키 및 렌더링에 사용한 값을 셸에 전달합니다. 입력이 동일하면 기존 DOM과 리스너를 유지하고, 목록에서 사라진 패널은 정리합니다. 케이스 상세에서는 실행 ID별로 출력 본문을 갱신하며 다른 폼을 편집하는 동안에도 새 출력을 표시합니다. 수신함은 `decision.resolved` 이벤트로 카드 제거를 먼저 표시합니다.
+- **제자리 갱신**은 현재 경로·구역·언어가 같은 동안 적용됩니다. 화면 모듈은 카드와 패널의 키 및 렌더링에 사용한 값을 셸에 전달합니다. 입력이 동일하면 기존 DOM과 리스너를 유지하고, 목록에서 사라진 패널은 정리합니다. 케이스 상세에서는 실행 ID별로 출력 본문을 갱신하며 다른 폼을 편집하는 동안에도 새 출력을 표시합니다. 수신함은 결정 해소 뒤 서버가 게시 재시도를 요청하는 경우 해당 카드를 계속 표시합니다.
 - **연결 상태**: `__nerv_stream_status`를 상태줄과 연동하고, `resyncing`, `offline` 동안 기존 화면을 지우지 않습니다.
 
 #### 3.3.6 데모와 검증
