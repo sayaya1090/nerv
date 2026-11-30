@@ -1,8 +1,10 @@
 package delegate
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -120,7 +122,13 @@ func BuildConsultArgsWithModel(harness, workdir, jsonSchemaPath, model string) (
 			args = append(args, "--model", model)
 		}
 		if jsonSchemaPath != "" {
-			args = append(args, "--output-format", "json", "--json-schema", jsonSchemaPath)
+			schemaArg := strings.TrimSpace(jsonSchemaPath)
+			if !strings.HasPrefix(schemaArg, "{") {
+				if raw, rErr := os.ReadFile(schemaArg); rErr == nil && len(bytes.TrimSpace(raw)) > 0 {
+					schemaArg = string(bytes.TrimSpace(raw))
+				}
+			}
+			args = append(args, "--output-format", "json", "--json-schema", schemaArg)
 		}
 	case "codex":
 		args = []string{"exec", "--json", "-C", workdir, "--sandbox", "read-only", "--ephemeral"}
@@ -181,7 +189,7 @@ func BuildExecuteArgsWithModel(harness, cellPath string, maxBudgetUSD float64, m
 			args = append(args, "--max-budget-usd", strconv.FormatFloat(maxBudgetUSD, 'f', 2, 64))
 		}
 	case "codex":
-		args = []string{"exec", "--json", "-C", cellPath, "--sandbox", "workspace-write", "--approve-for-me"}
+		args = []string{"exec", "--json", "-C", cellPath, "-c", "approval_policy=\"never\"", "--sandbox", "workspace-write"}
 		if model != "" {
 			args = append(args, "--model", model)
 		}

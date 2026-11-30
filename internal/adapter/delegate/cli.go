@@ -953,8 +953,13 @@ func (d *CLIDelegate) runProcessInternal(
 			return out, ctx.Err()
 		}
 		errMsg := zone.RedactSecrets(strings.TrimSpace(stderr.String()), redactSecrets...)
-		if errMsg == "" {
-			errMsg = zone.RedactSecrets(strings.TrimSpace(ExtractHarnessErrorMessage(d.cfg.Harness, stdout.String())), redactSecrets...)
+		stdoutErr := zone.RedactSecrets(strings.TrimSpace(ExtractHarnessErrorMessage(d.cfg.Harness, stdout.String())), redactSecrets...)
+		if errMsg == "" || errMsg == "Reading prompt from stdin..." {
+			if stdoutErr != "" {
+				errMsg = stdoutErr
+			}
+		} else if stdoutErr != "" && !strings.Contains(errMsg, stdoutErr) {
+			errMsg = errMsg + " | " + stdoutErr
 		}
 		if errMsg != "" {
 			return out, fmt.Errorf("%s exited with error: %w (%s)", d.cfg.Harness, waitErr, errMsg)

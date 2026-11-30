@@ -632,6 +632,8 @@ func NormalizeHarnessOutput(harness, raw string, stripCodeFence bool) (string, i
 		return NormalizeOpenCodeOutput(raw, stripCodeFence)
 	case "codex":
 		return NormalizeCodexOutput(raw, stripCodeFence)
+	case "claude":
+		return NormalizeClaudeOutput(raw, stripCodeFence)
 	case "agy":
 		return NormalizeAgyOutput(raw, stripCodeFence)
 	case "magi":
@@ -643,6 +645,86 @@ func NormalizeHarnessOutput(harness, raw string, stripCodeFence bool) (string, i
 		}
 		return text, 0
 	}
+}
+
+// NormalizeClaudeOutput extracts clean assistant text (or `structured_output` JSON when `--json-schema` is active)
+// and token usage from `claude -p` plain text, `--output-format json`, and `--output-format stream-json`.
+func NormalizeClaudeOutput(raw string, stripCodeFence bool) (string, int) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", 0
+	}
+	var assistantParts []string
+	var finalResult string
+	var structuredJSON string
+	var totalTokens int
+	sawClaudeEnvelope := false
+
+	sc := bufio.NewScanner(strings.NewReader(trimmed))
+	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var ev struct {
+			Type             string          `json:"type"`
+			Subtype          string          `json:"subtype"`
+			SessionID        string          `json:"session_id"`
+			Result           string          `json:"result"`
+			StructuredOutput json.RawMessage `json:"structured_output"`
+			Message          struct {
+				Content []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"message"`
+			Usage struct {
+				InputTokens              int `json:"input_tokens"`
+				CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+				CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+				OutputTokens             int `json:"output_tokens"`
+			} `json:"usage"`
+		}
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			continue
+		}
+		if ev.Type != "system" && ev.Type != "assistant" && ev.Type != "user" && ev.Type != "result" {
+			continue
+		}
+		sawClaudeEnvelope = true
+		switch ev.Type {
+		case "assistant":
+			for _, c := range ev.Message.Content {
+				if (c.Type == "" || c.Type == "text") && strings.TrimSpace(c.Text) != "" {
+					assistantParts = append(assistantParts, strings.TrimSpace(c.Text))
+				}
+			}
+		case "result":
+			totalTokens = ev.Usage.InputTokens + ev.Usage.CacheCreationInputTokens + ev.Usage.CacheReadInputTokens + ev.Usage.OutputTokens
+			if len(ev.StructuredOutput) > 0 && string(ev.StructuredOutput) != "null" {
+				structuredJSON = strings.TrimSpace(string(ev.StructuredOutput))
+			}
+			if strings.TrimSpace(ev.Result) != "" {
+				finalResult = strings.TrimSpace(ev.Result)
+			}
+		}
+	}
+	var text string
+	switch {
+	case structuredJSON != "":
+		text = structuredJSON
+	case finalResult != "":
+		text = finalResult
+	case len(assistantParts) > 0:
+		text = strings.Join(assistantParts, "\n")
+	case !sawClaudeEnvelope:
+		text = trimmed
+	}
+	if stripCodeFence {
+		text = unwrapMarkdownFence(text)
+	}
+	return text, totalTokens
 }
 
 // NormalizeCodexOutput extracts `agent_message` text and `turn.completed` token usage from `codex exec --json`.
@@ -838,6 +920,36 @@ func ExtractHarnessErrorMessage(harness, rawStdout string) string {
 				}
 			}
 		}
+	case "claude":
+		var lastErr string
+		sc := bufio.NewScanner(strings.NewReader(rawStdout))
+		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line == "" {
+				continue
+			}
+			if strings.HasPrefix(line, "{") {
+				var ev struct {
+					Type    string `json:"type"`
+					IsError bool   `json:"is_error"`
+					Result  string `json:"result"`
+					Error   string `json:"error"`
+				}
+				if json.Unmarshal([]byte(line), &ev) == nil && (ev.IsError || ev.Type == "error") {
+					if r := strings.TrimSpace(ev.Result); r != "" {
+						lastErr = r
+					} else if e := strings.TrimSpace(ev.Error); e != "" {
+						lastErr = e
+					}
+				}
+				continue
+			}
+			if lastErr == "" {
+				lastErr = line
+			}
+		}
+		return lastErr
 	case "codex":
 		var lastErr string
 		sc := bufio.NewScanner(strings.NewReader(rawStdout))

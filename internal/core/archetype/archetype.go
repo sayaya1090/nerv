@@ -362,8 +362,9 @@ var (
 )
 
 var (
-	safeModelNameRe = regexp.MustCompile(`^[A-Za-z0-9_.:/#()][A-Za-z0-9 _.:/#()-]{0,95}$`)
-	safeRepoIDRe    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+	safeModelNameRe        = regexp.MustCompile(`^[A-Za-z0-9_.:/#][A-Za-z0-9_.:/#-]{0,95}$`)
+	safeDisplayModelNameRe = regexp.MustCompile(`^(?:[A-Za-z0-9_-]+/)?[A-Za-z0-9][A-Za-z0-9 ._-]{0,64}\([A-Za-z0-9_-]{1,24}\)$`)
+	safeRepoIDRe           = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 )
 
 // ValidateModelIdentifier enforces the exact CLI model-flag grammar accepted by DelegateAdapters.
@@ -371,7 +372,7 @@ func ValidateModelIdentifier(model string) error {
 	if model == "" {
 		return nil
 	}
-	if !safeModelNameRe.MatchString(model) {
+	if !safeModelNameRe.MatchString(model) && !safeDisplayModelNameRe.MatchString(model) {
 		return fmt.Errorf("%w: %q", ErrInvalidModelName, model)
 	}
 	return nil
