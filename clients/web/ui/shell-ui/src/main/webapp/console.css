@@ -3807,6 +3807,23 @@ details > summary {
     width: 100%;
   }
 }
+.case-report-actions,
+.scheduler-panel .subcard > footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.case-report-actions {
+  margin-inline-start: auto;
+  max-width: 100%;
+}
+.case-detail-actions > footer > :first-child,
+.case-report-actions > md-outlined-button {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+}
 md-outlined-card[data-decision-id] > footer {
   justify-content: flex-end;
 }

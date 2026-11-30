@@ -838,12 +838,15 @@ public class Cases implements EntryPoint {
     private void renderDetailActions(String id, JSONObject row) {
         HTMLElement detailActions = add(root(), "footer", "");
         actionWithIcon(detailActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
+        if (!bool(row, "can_export_retro") && !bool(row, "can_publish_wiki")) return;
+        HTMLElement reports = add(detailActions, "div", "");
+        reports.className = "case-report-actions";
         if (bool(row, "can_export_retro")) {
-            actionWithIcon(detailActions, Labels.t("cases.s069", "보고서 발행 (Obsidian)"),
+            actionWithIcon(reports, Labels.t("cases.s069", "보고서 발행 (Obsidian)"),
                     () -> Host.publishCaseReport(id, "obsidian", ""), false, Icons.FILE_LINES, false);
         }
         if (bool(row, "can_publish_wiki")) {
-            actionWithIcon(detailActions, Labels.t("cases.s079", "보고서 발행 (Confluence)"),
+            actionWithIcon(reports, Labels.t("cases.s079", "보고서 발행 (Confluence)"),
                     () -> Host.publishCaseReport(id, "confluence", ""), false, Icons.EXTERNAL_LINK, false);
         }
 
