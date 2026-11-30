@@ -3812,35 +3812,20 @@ details > summary {
   gap: 8px;
 }
 .case-detail-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 8px 0 14px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--md-sys-color-outline-variant);
-}
-.case-tab-btn {
-  appearance: none;
-  cursor: pointer;
-  padding: 6px 14px;
-  border-radius: var(--md-sys-shape-corner-full);
-  border: none;
-  background: var(--md-sys-color-surface-container);
-  color: var(--md-sys-color-on-surface-variant);
-  font-family: var(--md-sys-typescale-label-medium-font);
-  font-size: var(--md-sys-typescale-label-medium-size);
-  line-height: var(--md-sys-typescale-label-medium-line-height);
-  font-weight: 500;
-  transition: background 150ms ease, color 150ms ease;
-}
-.case-tab-btn:hover {
-  background: var(--md-sys-color-surface-container-high);
-  color: var(--md-sys-color-on-surface);
-}
-.case-tab-btn[data-active="true"] {
-  background: var(--md-sys-color-primary-container);
-  color: var(--md-sys-color-on-primary-container);
-  font-weight: 600;
+  display: block;
+  margin: 4px 0 16px;
+  --md-primary-tab-container-color: transparent;
+  --md-primary-tab-container-height: 44px;
+  --md-primary-tab-active-indicator-color: var(--md-sys-color-primary);
+  --md-primary-tab-active-indicator-height: 2px;
+  --md-primary-tab-active-label-text-color: var(--md-sys-color-primary);
+  --md-primary-tab-active-hover-label-text-color: var(--md-sys-color-primary);
+  --md-primary-tab-active-focus-label-text-color: var(--md-sys-color-primary);
+  --md-primary-tab-label-text-color: var(--md-sys-color-on-surface-variant);
+  --md-primary-tab-hover-label-text-color: var(--md-sys-color-on-surface);
+  --md-primary-tab-label-text-font: var(--nerv-font-sans);
+  --md-primary-tab-label-text-size: var(--md-sys-typescale-title-small-size);
+  --md-divider-color: var(--md-sys-color-outline-variant);
 }
 .case-detail-section[hidden],
 .flow-panel[hidden],
@@ -3857,6 +3842,11 @@ details > summary {
   border-radius: 0;
   border-left: none;
   border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+[data-case-detail] .case-detail-section > :first-child {
+  border-top: none;
+  margin-top: 0;
+  padding-top: 0;
 }
 [data-case-detail] .agent-output-feed {
   background: transparent;
@@ -3882,6 +3872,9 @@ details > summary {
 .case-linked-issues-list {
   margin: 8px 0 12px;
 }
+.case-metrics-grid > .field:first-child {
+  border-top: none;
+}
 @media (min-width: 761px) {
   .case-metrics-grid {
     display: grid;
@@ -3896,6 +3889,9 @@ details > summary {
   .case-metrics-grid > .field {
     grid-template-columns: minmax(96px, 38%) 1fr;
   }
+  .case-metrics-grid > .field:nth-child(-n+2) {
+    border-top: none;
+  }
 }
 @media (min-width: 761px) and (max-width: 959px) {
   #nerv-view:has([data-case-detail]) {
@@ -3908,6 +3904,20 @@ details > summary {
   }
 }
 @media (min-width: 960px) {
+  #nerv-view:has([data-seat-detail]) {
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
+    gap: 14px 20px;
+    align-items: start;
+  }
+  #nerv-view:has([data-seat-detail]) > [data-seat-detail] {
+    grid-column: 1;
+    min-width: 0;
+  }
+  #nerv-view:has([data-seat-detail]) > .seat-detail-aside {
+    grid-column: 2;
+    position: sticky;
+    top: 16px;
+  }
   #nerv-view:has([data-case-detail]) {
     grid-template-columns: minmax(0, 1fr) minmax(320px, 380px);
     gap: 14px 20px;

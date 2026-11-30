@@ -89,6 +89,27 @@ func (c *consultOnlyDelegate) TemplateCapabilities() []archetype.Capability {
 
 func (c *consultOnlyDelegate) SurfaceCanExecuteWrite() bool { return false }
 
+func (d *CLIDelegate) SupportsResidentExecution() bool {
+	if d.cfg.StateRoot == "" {
+		return false
+	}
+	switch d.cfg.Harness {
+	case "claude", "agy", "magi":
+		if d.cfg.WorkerContext == nil || d.cfg.DisableOSSandbox {
+			return false
+		}
+		bin, err := exec.LookPath(d.binaryName())
+		return err == nil && d.isNativeHarnessBinary(bin)
+	case "codex", "opencode":
+		// Codex (`exec resume <id>`) and OpenCode (`run --session <id>`) persist native
+		// session state in sessionHome, so dialogue and case work transparently share the
+		// same AcquireSessionCell worktree and native session across turns.
+		return true
+	default:
+		return false
+	}
+}
+
 func (d *CLIDelegate) SurfaceCanExecuteWrite() bool { return true }
 
 func (d *CLIDelegate) TemplateCapabilities() []archetype.Capability {
@@ -340,7 +361,14 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 		return port.RunOutput{}, ErrMissingOpenProjection
 	}
 	model := d.effectiveModel(req.Model)
-	argv, err := BuildExecuteArgsWithModel(d.cfg.Harness, req.CellPath, req.MaxCostUSD, req.Task.Budget.MaxMinutes, model)
+	minutes := req.Task.Budget.MaxMinutes
+	if req.ResidentSession && minutes > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(minutes)*time.Minute)
+		defer cancel()
+		minutes = 0 // per-turn deadline, independent of the native process lifetime
+	}
+	argv, err := BuildExecuteArgsWithModel(d.cfg.Harness, req.CellPath, req.MaxCostUSD, minutes, model)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -382,7 +410,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	return d.runProcessWithSession(ctx, req.RunID, req.Task.Seat, req.Task.SessionID, req.CellPath, req.Zone, req.Endpoint, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload), req.OnOutput)
+	return d.runProcessWithSession(ctx, req.RunID, req.Task.Seat, req.Task.SessionID, req.CellPath, req.Zone, req.Endpoint, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload), req.OnOutput, req.ResidentSession)
 }
 
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.
@@ -691,6 +719,7 @@ func (d *CLIDelegate) runProcessWithSession(
 	argv []string,
 	stdinText string,
 	onOutput func(string),
+	residentWrite ...bool,
 ) (port.RunOutput, error) {
 	effectiveZone := d.cfg.Zone
 	if effectiveZone == "" {
@@ -712,22 +741,24 @@ func (d *CLIDelegate) runProcessWithSession(
 			resumed = true
 		}
 	}
-	if d.cfg.WorkerContext != nil && readOnly && schemaFile == "" && !d.cfg.DisableOSSandbox && effectiveZone == zone.Secure &&
+	writeSession := !readOnly && len(residentWrite) > 0 && residentWrite[0]
+	if d.cfg.WorkerContext != nil && (readOnly || writeSession) && schemaFile == "" && !d.cfg.DisableOSSandbox && effectiveZone == zone.Secure &&
 		(d.cfg.Harness == "agy" || d.cfg.Harness == "magi" || d.cfg.Harness == "claude") {
 		if binary, e := exec.LookPath(d.binaryName()); e == nil && d.isNativeHarnessBinary(binary) {
 			ep, e := d.resolveEffectiveEndpoint(effectiveZone, reqEP)
 			if e != nil {
 				return port.RunOutput{}, e
 			}
-			signature, e := json.Marshal([]any{workdir, ep, baseArgv, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone)})
+			signature, e := json.Marshal([]any{workdir, ep, readOnly, allowProtectedWrites, baseArgv, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone)})
 			if e != nil {
 				return port.RunOutput{}, e
 			}
 			return d.consultResident(ctx, sessionHome, sha256.Sum256(signature), runID, stdinText, onOutput, func(w *consultWorker) error {
+				w.writeSession = writeSession
 				if d.cfg.WorkerChanged != nil {
 					w.setRunning = func(running bool) { d.cfg.WorkerChanged(effectiveZone, seatID, sessionID, running) }
 				}
-				_, err := d.runProcessInternal(w.ctx, "", sessionHome, workdir, reqZone, reqEP, true, false, "", tryArgv, "", nil, w)
+				_, err := d.runProcessInternal(w.ctx, "", sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, "", tryArgv, "", nil, w)
 				return err
 			})
 		}
@@ -1118,11 +1149,12 @@ func (d *CLIDelegate) runProcessInternal(
 	outText, outTokens := NormalizeHarnessOutput(d.cfg.Harness, stdout.String(), strings.TrimSpace(schemaFile) != "")
 	outText = zone.RedactSecrets(outText, redactSecrets...)
 	out := port.RunOutput{
-		Text:        outText,
-		ModelFamily: d.ModelFamily(),
-		TokensUsed:  outTokens,
-		CacheUsage:  readCacheUsage(d.cfg.Harness, stdout.String()),
-		DurationMS:  dur,
+		Text:           outText,
+		ModelFamily:    d.ModelFamily(),
+		TokensUsed:     outTokens,
+		CacheUsage:     readCacheUsage(d.cfg.Harness, stdout.String()),
+		DurationMS:     dur,
+		NeedsUserInput: DetectHarnessUserInputRequest(stdout.String()),
 	}
 	if waitErr != nil {
 		if ctx.Err() != nil {
@@ -1273,6 +1305,89 @@ func (w *streamTapWriter) emitLine(rawLine string, withNewline bool) {
 	} else {
 		w.onOutput(norm)
 	}
+}
+
+// DetectHarnessUserInputRequest reports whether a JSONL harness event stream contained a native
+// user-input or question tool request across any supported harness (magi, claude, agy, codex, opencode).
+func DetectHarnessUserInputRequest(raw string) bool {
+	for _, line := range strings.Split(raw, "\n") {
+		if frameRequestsUserInput([]byte(line)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isUserQuestionToolName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "askuserquestion", "ask_user_question", "ask_question", "ask_user", "request_user_input", "question":
+		return true
+	default:
+		return false
+	}
+}
+
+func frameRequestsUserInput(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+		return false
+	}
+	var obj map[string]any
+	if json.Unmarshal(trimmed, &obj) != nil {
+		return false
+	}
+	tp, _ := obj["type"].(string)
+	ev, _ := obj["event"].(string)
+	switch strings.ToLower(strings.TrimSpace(tp)) {
+	case "question.requested", "request_user_input", "user_input.requested":
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(ev)) {
+	case "question.requested", "question_requested", "request_user_input":
+		return true
+	}
+	if dataMap, ok := obj["data"].(map[string]any); ok {
+		if part, ok := dataMap["part"].(map[string]any); ok {
+			if tc, ok := part["toolCall"].(map[string]any); ok {
+				if name, _ := tc["name"].(string); isUserQuestionToolName(name) {
+					return true
+				}
+			}
+		}
+		if toolName, _ := dataMap["tool"].(string); isUserQuestionToolName(toolName) {
+			return true
+		}
+	}
+	if part, ok := obj["part"].(map[string]any); ok {
+		if toolName, _ := part["tool"].(string); isUserQuestionToolName(toolName) {
+			return true
+		}
+	}
+	if item, ok := obj["item"].(map[string]any); ok {
+		if name, _ := item["name"].(string); isUserQuestionToolName(name) {
+			return true
+		}
+		if toolName, _ := item["tool"].(string); isUserQuestionToolName(toolName) {
+			return true
+		}
+	}
+	if msg, ok := obj["message"].(map[string]any); ok {
+		if content, ok := msg["content"].([]any); ok {
+			for _, c := range content {
+				cm, ok := c.(map[string]any)
+				if !ok {
+					continue
+				}
+				cType, _ := cm["type"].(string)
+				if cType == "tool_use" || cType == "tool-call" || cType == "function_call" {
+					if name, _ := cm["name"].(string); isUserQuestionToolName(name) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // normalizeAgentStreamLine extracts human-readable agent output from stream-json / opencode JSONL events

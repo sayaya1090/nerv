@@ -48,18 +48,19 @@ type ConsultRequest struct {
 
 // ExecuteRequest runs a scoped task inside an isolated Cell directory.
 type ExecuteRequest struct {
-	RunID         string                  `json:"run_id"`
-	CellPath      string                  `json:"cell_path"`
-	Zone          zone.Zone               `json:"zone"`
-	DirectPrompt  string                  `json:"direct_prompt,omitempty"`
-	Task          pact.Task               `json:"task"`
-	ImagePaths    []string                `json:"image_paths,omitempty"`
-	ProjectedSpec *pact.ProjectedTaskSpec `json:"projected_spec,omitempty"`
-	RecallContext string                  `json:"recall_context,omitempty"`
-	MaxCostUSD    float64                 `json:"max_cost_usd,omitempty"`
-	Endpoint      *zone.EndpointProfile   `json:"endpoint,omitempty"`
-	Model         string                  `json:"model,omitempty"`
-	OnOutput      func(chunk string)      `json:"-"`
+	ResidentSession bool                    `json:"-"` // service owns a leased, isolated session Cell
+	RunID           string                  `json:"run_id"`
+	CellPath        string                  `json:"cell_path"`
+	Zone            zone.Zone               `json:"zone"`
+	DirectPrompt    string                  `json:"direct_prompt,omitempty"`
+	Task            pact.Task               `json:"task"`
+	ImagePaths      []string                `json:"image_paths,omitempty"`
+	ProjectedSpec   *pact.ProjectedTaskSpec `json:"projected_spec,omitempty"`
+	RecallContext   string                  `json:"recall_context,omitempty"`
+	MaxCostUSD      float64                 `json:"max_cost_usd,omitempty"`
+	Endpoint        *zone.EndpointProfile   `json:"endpoint,omitempty"`
+	Model           string                  `json:"model,omitempty"`
+	OnOutput        func(chunk string)      `json:"-"`
 }
 
 // VerifyRequest audits a candidate diff and runner output inside a disposable Verify Cell.
@@ -89,12 +90,13 @@ type CacheUsage struct {
 
 // RunOutput captures normalized output and resource consumption from a Delegate turn.
 type RunOutput struct {
-	CacheUsage  *CacheUsage    `json:"cache_usage,omitempty"`
-	Text        string         `json:"text"`
-	ModelFamily string         `json:"model_family"`
-	TokensUsed  int            `json:"tokens_used"`
-	DurationMS  int64          `json:"duration_ms"`
-	Verdict     *VerifyVerdict `json:"verdict,omitempty"`
+	CacheUsage     *CacheUsage    `json:"cache_usage,omitempty"`
+	Text           string         `json:"text"`
+	ModelFamily    string         `json:"model_family"`
+	TokensUsed     int            `json:"tokens_used"`
+	DurationMS     int64          `json:"duration_ms"`
+	NeedsUserInput bool           `json:"needs_user_input,omitempty"`
+	Verdict        *VerifyVerdict `json:"verdict,omitempty"`
 }
 
 // TemplateRuntime reports the capabilities supported by the installed CLI harness for Seat provisioning and task routing.

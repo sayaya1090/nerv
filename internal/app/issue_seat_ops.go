@@ -17,6 +17,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -39,6 +40,9 @@ var validSessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // SeatInquiry records a direct free-form consultation turn between an operator and a provisioned Seat.
 type SeatInquiry struct {
+	CaseID     string           `json:"case_id,omitempty"`
+	RunID      string           `json:"run_id,omitempty"`
+	Status     string           `json:"status,omitempty"`
 	CacheUsage *port.CacheUsage `json:"cache_usage,omitempty"`
 	InquiryID  string           `json:"inquiry_id"`
 	SeatID     string           `json:"seat_id"`
@@ -1360,7 +1364,17 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 
 	if len(s.delegates) > 0 {
 		if del, hasDel := s.delegates[st.Delegate]; hasDel {
-			askDir, repoLabel, cleanupDir, dErr := s.preparePersistentSeatSessionWorkspace(ctx, st, sessID, inqID)
+			provider := s.writableSessionProvider(st)
+			var askDir, repoLabel string
+			var cleanupDir func()
+			var dErr error
+			if provider != nil {
+				var c port.Cell
+				c, cleanupDir, dErr = provider.AcquireSessionCell(ctx, st.RepoID, st.SeatID, sessID, "", false)
+				askDir = c.Path
+			} else {
+				askDir, repoLabel, cleanupDir, dErr = s.preparePersistentSeatSessionWorkspace(ctx, st, sessID, inqID)
+			}
 			if dErr != nil {
 				consultErrStr = dErr.Error()
 			} else {
@@ -1392,7 +1406,11 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 						Model:                       st.Model,
 						SkipTreeHashWhenOSSandboxed: repoLabel != "",
 					}
-					out, cErr = del.Consult(ctx, req)
+					if provider != nil {
+						out, cErr = del.Execute(ctx, port.ExecuteRequest{ResidentSession: true, RunID: inqID, CellPath: askDir, Zone: st.Zone, DirectPrompt: prompt, Task: pact.Task{Seat: st.SeatID, SessionID: sessID, Zone: st.Zone}, Endpoint: seatEP, Model: st.Model})
+					} else {
+						out, cErr = del.Consult(ctx, req)
+					}
 					if errors.Is(cErr, port.ErrNativeResumeUnsupported) && ctx.Err() == nil {
 						// Older Magi versions start a new conversation for every headless call.
 						// Keep the logical thread in NERV and leave the original host log intact.
@@ -1495,6 +1513,41 @@ func (s *Service) ListSeatInquiries(ctx context.Context, readerZone zone.Zone) (
 		if len(turns) > 0 {
 			out[seatID] = turns
 		}
+	}
+	// Case work is projected from the same run and output records used by the case view.
+	active := s.ListActiveRuns(readerZone)
+	ids, err := s.store.ListCases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	appendCaseTurn := func(t SeatInquiry) {
+		if _, ok := seats[t.SeatID]; !ok {
+			return
+		}
+		if t.SessionID == "" {
+			t.SessionID = "default"
+		}
+		t.Source = "case_work"
+		out[t.SeatID] = append(out[t.SeatID], t)
+	}
+	for _, id := range ids {
+		c, e := s.LoadCase(ctx, id)
+		if e != nil {
+			return nil, e
+		}
+		for _, r := range s.CaseAgentOutputsForLoaded(c, readerZone, active) {
+			appendCaseTurn(SeatInquiry{CaseID: c.ID, RunID: r.RunID, Status: r.Status, InquiryID: "case_" + firstNonEmptyStr(r.RunID, r.OutputID), Zone: r.Zone, SeatID: r.SeatID, SessionID: r.SessionID, Delegate: r.Delegate, AskedAt: r.CreatedAt, Question: firstNonEmptyStr(r.RequestSummary, r.RequestPrompt), Answer: firstNonEmptyStr(r.Excerpt, r.Headline)})
+		}
+	}
+	for _, r := range active {
+		appendCaseTurn(SeatInquiry{CaseID: r.CaseID, RunID: r.RunID, Status: "running", InquiryID: "case_" + r.RunID, Zone: r.Zone, SeatID: r.SeatID, SessionID: r.SessionID, Delegate: r.Delegate, AskedAt: r.StartedAt, Question: firstNonEmptyStr(r.RequestSummary, r.RequestPrompt), Answer: firstNonEmptyStr(r.LatestOutput, r.OutputHeadline)})
+	}
+	for _, turns := range out {
+		slices.SortStableFunc(turns, func(a, b SeatInquiry) int {
+			ta, _ := time.Parse(time.RFC3339Nano, a.AskedAt)
+			tb, _ := time.Parse(time.RFC3339Nano, b.AskedAt)
+			return ta.Compare(tb)
+		})
 	}
 	return out, nil
 }

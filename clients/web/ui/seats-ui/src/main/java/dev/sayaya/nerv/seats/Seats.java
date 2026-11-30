@@ -47,12 +47,47 @@ public class Seats implements EntryPoint {
         JSONObject payload = parse(source);
         JSONObject dossiers = obj(payload, "dossiers");
         boolean canManage = Host.canManage();
+        if (!detail.isEmpty()) {
+            JSONObject targetRow = null;
+            for (JSONValue value : values(payload, "seats")) {
+                JSONObject row = value.isObject();
+                if (row != null && detail.equals(str(row, "seat_id"))) {
+                    targetRow = row;
+                    break;
+                }
+            }
+            if (targetRow == null) {
+                panel("empty", () -> empty(Labels.t("seats.s017", "이 보안 구역에서 해당 항목을 찾을 수 없습니다.")));
+                return;
+            }
+            final JSONObject seatRow = targetRow;
+            final String seatId = str(seatRow, "seat_id");
+            final String seatZone = str(seatRow, "zone");
+            panel("crumb/" + seatId, () -> {
+                HTMLElement crumb = add(root(), "nav", "");
+                crumb.className = "depth-crumb";
+                crumb.setAttribute("aria-label", Labels.t("seats.crumb", "계층 경로"));
+                HTMLElement backBtn = add(crumb, "md-text-button", Labels.t("seats.backToList", "담당 에이전트"));
+                backBtn.className = "crumb-back";
+                Icons.slot(backBtn, "icon", Icons.ARROW_LEFT);
+                backBtn.addEventListener("click", evt -> Host.go("/seats"));
+                add(crumb, "span", "›").className = "crumb-sep";
+                add(crumb, "strong", seatId).className = "crumb-current";
+            }, seatId);
+            if (canManage) {
+                consolePayload = payload;
+                activeAskSeat = seatId;
+                askOpen = true;
+                HTMLElement console = panel("console/" + seatId, () -> renderDirectSeatConsolePanel(payload, seatId, targetSeatBucket, focusSeatOutWrapper()),
+                        seatId, payload.get("seats"));
+                if (console != null && activeRedrawTranscript != null) activeRedrawTranscript.run();
+            }
+            panel("seat-detail/" + seatId, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManage, true),
+                    seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"));
+            return;
+        }
         if (canManage) {
             panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
-            consolePayload = payload;
-            HTMLElement console = panel("console", () -> renderDirectSeatConsolePanel(payload, targetSeatBucket, focusSeatOutWrapper()),
-                    payload.get("seats"));
-            if (console != null && activeRedrawTranscript != null) activeRedrawTranscript.run();
         }
         int seatCards = 0;
         for (JSONValue value : values(payload, "seats")) {
@@ -60,11 +95,11 @@ public class Seats implements EntryPoint {
             if (row == null) continue;
             seatCards++;
             String seatId = str(row, "seat_id"), seatZone = str(row, "zone");
-            panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManage),
+            panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManage, false),
                     row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"));
         }
         if (seatCards == 0) {
-            panel("empty", () -> empty(detail.isEmpty() ? Labels.t("seats.s016", "등록된 담당 에이전트가 없습니다.") : Labels.t("seats.s017", "이 보안 구역에서 해당 항목을 찾을 수 없습니다.")));
+            panel("empty", () -> empty(Labels.t("seats.s016", "등록된 담당 에이전트가 없습니다.")));
         }
     }
 
@@ -72,10 +107,15 @@ public class Seats implements EntryPoint {
         return focusSeatInConsole;
     }
 
-    private void renderSeatCard(JSONObject payload, JSONObject row, JSONObject dossiers, String seatId, String seatZone, boolean canManage) {
+    private void renderSeatCard(JSONObject payload, JSONObject row, JSONObject dossiers, String seatId, String seatZone, boolean canManage, boolean inDetail) {
         String archId = str(row, "archetype_id");
         HTMLElement c = card(archId, seatId, seatZone);
         c.setAttribute("data-seat-card", seatId);
+        if (inDetail) {
+            c.classList.add("seat-detail-aside");
+        } else {
+            makeCardTitleClickable(c, () -> Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId)));
+        }
         if (canManage) {
             HTMLElement headEl = (HTMLElement) c.querySelector("header");
             if (headEl != null) {
@@ -125,7 +165,9 @@ public class Seats implements EntryPoint {
             double activeTok = num(dos, "active_tokens");
             double maxTok = budgets != null ? num(budgets, "max_active_tokens") : 4096;
             field(panel, Labels.t("seats.s007", "지식 토큰 한도"), Math.round(activeTok) + " / " + Math.round(maxTok > 0 ? maxTok : 4096) + Labels.t("seats.s008", " 토큰"));
-            progress(panel, activeTok, maxTok > 0 ? maxTok : 4096);
+            if (activeTok > 0) {
+                progress(panel, activeTok, maxTok > 0 ? maxTok : 4096);
+            }
             JSONObject mat = obj(dos, "maturity");
             if (mat != null) {
                 field(panel, Labels.t("seats.s009", "완료 케이스"), str(mat, "completed_cases") + Labels.t("seats.s010", "건 (정리 rev ") + str(dos, "dream_revision") + ")");
@@ -193,11 +235,12 @@ public class Seats implements EntryPoint {
         }
         if (canManage) {
             HTMLElement foot = add(c, "footer", "");
-            HTMLElement askBtn = actionWithIcon(foot, Labels.t("seats.s043", "에이전트에게 질문"), () -> {
-                targetSeatBucket[0] = seatId;
-                if (focusSeatInConsole[0] != null) focusSeatInConsole[0].run();
-            }, false, Icons.COMMENT_QUESTION, false);
-            askBtn.classList.add("ask-seat-shortcut-btn");
+            if (!inDetail) {
+                HTMLElement askBtn = actionWithIcon(foot, Labels.t("seats.s043", "에이전트에게 질문"), () -> {
+                    Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId));
+                }, false, Icons.COMMENT_QUESTION, false);
+                askBtn.classList.add("ask-seat-shortcut-btn");
+            }
             HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "에이전트 지식 정리"),
                     () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
             dreamBtn.classList.add("dream-seat-btn");
@@ -450,7 +493,7 @@ public class Seats implements EntryPoint {
         root().appendChild(panel);
     }
 
-    private void renderDirectSeatConsolePanel(JSONObject payload, String[] targetSeatBucket, Runnable[] focusSeatOut) {
+    private void renderDirectSeatConsolePanel(JSONObject payload, String detailSeatId, String[] targetSeatBucket, Runnable[] focusSeatOut) {
         List<JSONObject> seatRows = new ArrayList<>();
         List<String> seatIds = new ArrayList<>();
         for (JSONValue v : values(payload, "seats")) {
@@ -460,7 +503,9 @@ public class Seats implements EntryPoint {
             seatIds.add(str(r, "seat_id"));
         }
         if (seatRows.isEmpty()) return;
-        if (activeAskSeat.isEmpty() || !seatIds.contains(activeAskSeat)) {
+        if (detailSeatId != null && !detailSeatId.isEmpty() && seatIds.contains(detailSeatId)) {
+            activeAskSeat = detailSeatId;
+        } else if (activeAskSeat.isEmpty() || !seatIds.contains(activeAskSeat)) {
             activeAskSeat = seatIds.get(0);
         }
         if (!activeAskSeat.equals(lastInitializedSeat)) {
@@ -477,7 +522,12 @@ public class Seats implements EntryPoint {
 
         HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         panel.className = "flow-panel form-panel seat-console-panel";
-        if (askOpen) panel.open = true;
+        if (detailSeatId != null && !detailSeatId.isEmpty()) {
+            panel.setAttribute("data-seat-detail", detailSeatId);
+            panel.open = true;
+        } else if (askOpen) {
+            panel.open = true;
+        }
 
         HTMLElement sum = add(panel, "summary", "");
         sum.className = "form-summary";
@@ -710,8 +760,10 @@ public class Seats implements EntryPoint {
                 if (sessId.isEmpty()) sessId = "default";
                 if (sessId.equals(activeAskSession)) {
                     turnsToRender.add(inq);
-                    if (nonResumeCount >= base && pendingQ != null && pendingQ.equals(str(inq, "question"))) confirmed = inq;
-                    nonResumeCount++;
+                    if (!"case_work".equals(str(inq, "source"))) {
+                        if (nonResumeCount >= base && pendingQ != null && pendingQ.equals(str(inq, "question"))) confirmed = inq;
+                        nonResumeCount++;
+                    }
                 }
             }
             if (pendingQ == null) submitAskBtn.removeAttribute("disabled");
@@ -781,6 +833,7 @@ public class Seats implements EntryPoint {
 
                 String bText = isAlert ? Labels.t("seats.s042", "보안 경보 - 응답 폐기")
                         : (isLive ? Labels.t("seats.s040", "에이전트 답변") : Labels.t("seats.s041", "에이전트 지식 요약"));
+                if ("case_work".equals(src)) bText = str(inq, "case_id") + " / " + str(inq, "status");
                 String bTone = isAlert ? "error" : (isLive ? "active" : "neutral");
                 add(agentHead, "small", bText).setAttribute("data-tone", bTone);
 
@@ -1311,7 +1364,7 @@ public class Seats implements EntryPoint {
         for (JSONValue tv : values(inquiriesMap, seatId)) {
             JSONObject inq = tv.isObject();
             if (inq == null) continue;
-            if (str(inq, "inquiry_id").startsWith("resume_")) continue;
+            if (str(inq, "inquiry_id").startsWith("resume_") || "case_work".equals(str(inq,"source"))) continue;
             String sId = str(inq, "session_id");
             if (sId.isEmpty()) sId = "default";
             if (sId.equals(sessionId)) count++;

@@ -1084,3 +1084,108 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"CODEX_AP
 		t.Fatalf("SECURITY regression: foreign repo session file was modified!")
 	}
 }
+
+type needsInputFakeDelegate struct {
+	delegate string
+	out      port.RunOutput
+	lastCell string
+}
+
+func (f *needsInputFakeDelegate) Probe(context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{Delegate: f.delegate, Healthy: true}, nil
+}
+func (f *needsInputFakeDelegate) Consult(context.Context, port.ConsultRequest) (port.RunOutput, error) {
+	return f.out, nil
+}
+func (f *needsInputFakeDelegate) Execute(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	f.lastCell = req.CellPath
+	return f.out, nil
+}
+func (f *needsInputFakeDelegate) Verify(context.Context, port.VerifyRequest) (port.RunOutput, error) {
+	return port.RunOutput{Verdict: &port.VerifyVerdict{Passed: true}}, nil
+}
+func (f *needsInputFakeDelegate) Name() string                            { return f.delegate }
+func (f *needsInputFakeDelegate) Interrupt(context.Context, string) error { return nil }
+func (f *needsInputFakeDelegate) ModelFamily() string                     { return "test-family" }
+func (f *needsInputFakeDelegate) TemplateCapabilities() []archetype.Capability {
+	return []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite}
+}
+func (f *needsInputFakeDelegate) SupportsResidentExecution() bool { return true }
+
+func TestAutonomousSolveNoDiffCompletionAndNeedsUserInput(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	repoDir, _ := initBillingRepo(t)
+
+	st, err := jsonl.New(filepath.Join(tmp, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewGitWorktreeProvider(repoDir, filepath.Join(tmp, "cells"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+	svc := app.NewService(st, declass.New()).
+		WithRepos(map[string]string{"default": repoDir}).
+		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+	ep := zone.EndpointProfile{Name: "corp-gw", Zone: zone.Secure, Harnesses: []string{"codex"}, BaseURL: "https://gw.local/v1", FallbackModel: "m1", ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{ep})
+
+	del := &needsInputFakeDelegate{delegate: "codex", out: port.RunOutput{Text: "최근 커밋 검토 완료: 회귀 위험이나 누락 사항 없습니다."}}
+	svc.WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{"codex": del})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "sec-codex", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, Delegate: "codex",
+		EndpointProfile: "corp-gw", Model: "m1", AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. No-diff clean review MUST complete Verified (not falsely escalated to Decision Inbox),
+	//    and dialogue + case work MUST share the same AcquireSessionCell directory + appear in ListSeatInquiries!
+	if _, err := svc.AskSeatDirectly(ctx, zone.Secure, "sec-codex", "shared-sess-1", "현재 브랜치 상태 확인해 줘"); err != nil {
+		t.Fatal(err)
+	}
+	dialogueCell := del.lastCell
+	if dialogueCell == "" {
+		t.Fatal("expected dialogue to use AcquireSessionCell")
+	}
+	if _, err := svc.OpenCase(ctx, "CASE-REVIEW-1", "최근 커밋 검토", zone.Secure, 30, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	res1, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{
+		CaseID: "CASE-REVIEW-1", SeatID: "sec-codex", SessionID: "shared-sess-1", TargetBranch: "main",
+	})
+	if err != nil || res1.ResultingHillState != caseflow.Verified {
+		t.Fatalf("expected clean no-diff review to finish Verified, got %+v (err=%v)", res1, err)
+	}
+	if del.lastCell != dialogueCell {
+		t.Fatalf("expected case work to reuse dialogue session cell %q, got %q", dialogueCell, del.lastCell)
+	}
+	inqs, err := svc.ListSeatInquiries(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundCaseWork := false
+	for _, inq := range inqs["sec-codex"] {
+		if inq.Source == "case_work" && inq.CaseID == "CASE-REVIEW-1" && inq.SessionID == "shared-sess-1" {
+			foundCaseWork = true
+			break
+		}
+	}
+	if !foundCaseWork {
+		t.Fatalf("expected ListSeatInquiries to project case_work onto shared-sess-1, got %+v", inqs["sec-codex"])
+	}
+
+	// 2. Native NeedsUserInput=true MUST pause in BlockedOnDecision even without question markers in text.
+	del.out = port.RunOutput{Text: "옵션 A와 B를 정리했습니다.", NeedsUserInput: true}
+	if _, err := svc.OpenCase(ctx, "CASE-NEED-INPUT-1", "배포 전략 선택", zone.Secure, 30, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	res2, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{
+		CaseID: "CASE-NEED-INPUT-1", SeatID: "sec-codex", SessionID: "shared-sess-1", TargetBranch: "main",
+	})
+	if err != nil || res2.ResultingHillState != caseflow.BlockedOnDecision {
+		t.Fatalf("expected NeedsUserInput=true to pause in BlockedOnDecision, got %+v (err=%v)", res2, err)
+	}
+}

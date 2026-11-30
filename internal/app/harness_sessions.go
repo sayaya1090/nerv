@@ -1756,7 +1756,11 @@ func (s *Service) LoadSeatSessionTranscript(ctx context.Context, readerZone zone
 		used     bool
 	}
 	var nervQs []pendingMatch
-	for _, inq := range s.readSeatInquiriesForSeat(st.Zone, st.SeatID) {
+	transcripts, err := s.ListSeatInquiries(ctx, readerZone)
+	if err != nil {
+		return nil, err
+	}
+	for _, inq := range transcripts[st.SeatID] {
 		if inq.SessionID == sessID {
 			nervInquiries = append(nervInquiries, inq)
 			if qKey := strings.TrimSpace(inq.Question); qKey != "" && inq.Source == "delegate_consult" {

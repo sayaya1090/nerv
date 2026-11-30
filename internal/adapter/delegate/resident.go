@@ -30,13 +30,14 @@ type turnResult struct {
 	err error
 }
 type consultWorker struct {
-	setRunning func(bool)
-	ctx        context.Context
-	stop       context.CancelFunc
-	signature  [32]byte
-	turns      chan residentTurn
-	done       chan struct{}
-	err        error // published by closing done after process cleanup
+	writeSession bool
+	setRunning   func(bool)
+	ctx          context.Context
+	stop         context.CancelFunc
+	signature    [32]byte
+	turns        chan residentTurn
+	done         chan struct{}
+	err          error // published by closing done after process cleanup
 }
 
 func (d *CLIDelegate) consultResident(ctx context.Context, home string, signature [32]byte, id, prompt string, output func(string), start func(*consultWorker) error) (port.RunOutput, error) {
@@ -116,6 +117,9 @@ func residentArgs(harness string, argv []string) []string {
 			continue
 		}
 		if harness == "agy" && strings.HasPrefix(a, "--print=") {
+			continue
+		}
+		if a == "--verbose" && harness == "claude" {
 			continue
 		}
 		if a == "--output-format" {
@@ -233,10 +237,11 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 				}
 			}
 			var raw, native string
+			var needsInput bool
 			if d.cfg.Harness == "magi" {
-				raw, native, err = daemon.turn(w.ctx, t.prompt, emit)
+				raw, native, needsInput, err = daemon.turn(w.ctx, t.prompt, w.writeSession, emit)
 			} else {
-				raw, native, err = streamTurn(d.cfg.Harness, in, stream, t.prompt, emit)
+				raw, native, needsInput, err = streamTurn(d.cfg.Harness, in, stream, t.prompt, emit, w.writeSession)
 			}
 			stopTurn()
 			d.mu.Lock()
@@ -249,6 +254,7 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 				}
 				out.Text, out.TokensUsed = NormalizeHarnessOutput(d.cfg.Harness, raw, false)
 				out.CacheUsage = readCacheUsage(d.cfg.Harness, raw)
+				out.NeedsUserInput = needsInput || DetectHarnessUserInputRequest(raw)
 				if d.cfg.Harness == "agy" {
 					path := agyTranscript(home, native)
 					if path != transcript {
@@ -287,16 +293,23 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 	}
 }
 
-func streamTurn(harness string, in io.Writer, stream *bufio.Scanner, prompt string, emit func(string)) (string, string, error) {
+func streamTurn(harness string, in io.Writer, stream *bufio.Scanner, prompt string, emit func(string), writeSession bool) (string, string, bool, error) {
 	kind := "type"
 	if harness == "agy" {
 		kind = "event"
-		prompt += headlessConsultGuidance
+		if !writeSession {
+			prompt += headlessConsultGuidance
+		}
 	}
 	if err := json.NewEncoder(in).Encode(map[string]any{kind: "user", "message": map[string]string{"role": "user", "content": prompt}}); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
+	needsInput := false
 	for stream.Scan() {
+		rawLine := stream.Bytes()
+		if frameRequestsUserInput(rawLine) {
+			needsInput = true
+		}
 		var frame struct {
 			Event     string
 			Type      string
@@ -304,25 +317,25 @@ func streamTurn(harness string, in io.Writer, stream *bufio.Scanner, prompt stri
 			SessionID string `json:"session_id"`
 			IsError   bool   `json:"is_error"`
 		}
-		if err := json.Unmarshal(stream.Bytes(), &frame); err != nil {
-			return "", "", err
+		if err := json.Unmarshal(rawLine, &frame); err != nil {
+			return "", "", needsInput, err
 		}
 		if harness == "agy" && frame.Event == "result" {
 			raw := string(frame.Result)
-			return raw, ExtractNativeSessionID("agy", raw), nil
+			return raw, ExtractNativeSessionID("agy", raw), needsInput, nil
 		}
 		if harness == "claude" && frame.Type == "assistant" {
 			emit(stream.Text())
 		}
 		if harness == "claude" && frame.Type == "result" {
 			if frame.IsError {
-				return "", "", fmt.Errorf("claude: %s", frame.Result)
+				return "", "", needsInput, fmt.Errorf("claude: %s", frame.Result)
 			}
-			return stream.Text(), frame.SessionID, nil
+			return stream.Text(), frame.SessionID, needsInput, nil
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return "", "", err
+		return "", "", needsInput, err
 	}
-	return "", "", io.ErrUnexpectedEOF
+	return "", "", needsInput, io.ErrUnexpectedEOF
 }

@@ -139,16 +139,17 @@ func (m *magiConversation) next() (f magiFrame, err error) {
 	}
 	return
 }
-func (m *magiConversation) turn(ctx context.Context, prompt string, emit func(string)) (string, string, error) {
+func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession bool, emit func(string)) (string, string, bool, error) {
 	if err := m.call(ctx, "submit", prompt); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	var wire bytes.Buffer
 	started := false
+	needsUserInput := false
 	for {
 		f, err := m.next()
 		if err != nil {
-			return "", "", err
+			return "", "", needsUserInput, err
 		}
 		if len(f.Event) == 0 {
 			continue
@@ -165,7 +166,7 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, emit func(st
 			}
 		}
 		if err = json.Unmarshal(f.Event, &ev); err != nil {
-			return "", "", err
+			return "", "", needsUserInput, err
 		}
 		if ev.SessionID != m.id || (ev.Seq > 0 && ev.Seq <= m.lastSeq) {
 			continue
@@ -183,9 +184,11 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, emit func(st
 		case "permission.requested":
 			if ev.Data.CallID != "" {
 				dec := "allow"
-				switch strings.ToLower(strings.TrimSpace(ev.Data.Name)) {
-				case "write", "edit", "multiedit", "coding_task":
-					dec = "deny"
+				if !writeSession {
+					switch strings.ToLower(strings.TrimSpace(ev.Data.Name)) {
+					case "write", "edit", "multiedit", "coding_task":
+						dec = "deny"
+					}
 				}
 				_ = m.rpc(ctx, map[string]string{
 					"method":   "permission",
@@ -196,12 +199,13 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, emit func(st
 			}
 			continue
 		case "question.requested":
+			needsUserInput = true
 			if ev.Data.CallID != "" {
 				_ = m.rpc(ctx, map[string]string{
 					"method":  "answer",
 					"session": m.id,
 					"callId":  ev.Data.CallID,
-					"answer":  "콘솔 대화창에서 텍스트 답변으로 바로 질문하거나 선택지를 제안해 주세요.",
+					"answer":  "사용자 확인이 필요합니다. 질문과 선택지를 텍스트 응답으로 정리해 마무리해 주세요.",
 				})
 			}
 			continue
@@ -210,16 +214,16 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, emit func(st
 		switch ev.Type {
 		case "error", "turn.failed":
 			if !ev.Data.Recovered {
-				return "", "", fmt.Errorf("magi turn: %s", ev.Data.Message)
+				return "", "", needsUserInput, fmt.Errorf("magi turn: %s", ev.Data.Message)
 			}
 		case "part.appended", "turn.finished":
 			if wire.Len()+len(f.Event)+1 > maxDelegateCaptureBytes {
-				return "", "", errors.New("magi answer exceeds capture limit")
+				return "", "", needsUserInput, errors.New("magi answer exceeds capture limit")
 			}
 			wire.Write(f.Event)
 			wire.WriteByte('\n')
 			if ev.Type == "turn.finished" {
-				return wire.String(), m.id, nil
+				return wire.String(), m.id, needsUserInput, nil
 			}
 		}
 	}

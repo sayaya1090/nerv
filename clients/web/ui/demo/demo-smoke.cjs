@@ -236,10 +236,12 @@ async function run() {
     await manager.locator('#submit-bundle-issues').click();
     await manager.getByText('선택한 이슈 2건으로 케이스(CASE-BUNDLE-58)를 만들었습니다.').first().waitFor();
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-BUNDLE-58'}).first().waitFor();
-    await manager.waitForTimeout(350);
+    await manager.locator('#assign-target-case md-select-option[value="CASE-BUNDLE-58"]').waitFor({state: 'attached'});
 
     await manager.locator('.issue-triage-cb[data-issue-id="ISS-61"]').check();
-    await manager.locator('#assign-target-case').click().then(() => manager.locator('#assign-target-case md-select-option[value="CASE-11"]').click());
+    await manager.locator('#assign-target-case').click();
+    await manager.locator('#assign-target-case md-select-option[value="CASE-11"]').click();
+    await manager.waitForFunction(() => document.getElementById('assign-target-case')?.value === 'CASE-11');
     await manager.locator('#submit-assign-issues').click();
     await manager.getByText('선택한 이슈 1건을 기존 케이스(CASE-11)에 연결했습니다.').first().waitFor();
     await manager.waitForTimeout(350);

@@ -831,7 +831,7 @@
     return null;
   }
   window.__nervDemoTick = tick;
-  ready.then(() => setInterval(tick, 7000));
+  ready.then(() => setInterval(tick, 12000));
 
   function syncCaseDagAfterDecision(c, decisionId, approved) {
     if (!c?.dag_nodes) return;

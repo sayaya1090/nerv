@@ -385,8 +385,9 @@ async function run() {
     assert(stickyCheck.tbTop === 0 && stickyCheck.stVisible && stickyCheck.znVisible,
       'top toolbar (#stream and #zone) must remain sticky at top=0 on scroll: ' + JSON.stringify(stickyCheck));
 
-    // Verify chat window layout, session auto-reuse, horizontal title-only session tabs, content search in SessionSuggestBox, bounded scroll, GFM pipe table + <br> rendering, failed-send retry icon button, and cross-screen reply md-toast!
-    await manager.locator('details.seat-console-panel > summary').click();
+    // Verify 1-depth drill-down into /seats/{seatID}, chat window layout, session auto-reuse, horizontal title-only session tabs, content search in SessionSuggestBox, bounded scroll, GFM pipe table + <br> rendering, failed-send retry icon button, and cross-screen reply md-toast!
+    await manager.locator('[data-seat-card="orders-api"] .ask-seat-shortcut-btn').click();
+    await manager.locator('.depth-crumb').waitFor();
     await manager.locator('#submit-seat-ask').waitFor();
     // orders-api must automatically default to its active session (review-s2) from the earlier Inbox inquiry, displaying human-readable title only!
     assert.equal(await manager.locator('#ask-seat-session-select').getAttribute('data-selected-session'), 'review-s2',
@@ -475,6 +476,7 @@ async function run() {
     releaseSeatAsk();
     await manager.locator('.md-toast-stack md-toast[open][level="success"]').filter({hasText: '응답이 도착했습니다'}).first().waitFor();
     await manager.locator('#railNav .dest[href="/seats"]').click();
+    await manager.locator('[data-seat-card="orders-api"] .ask-seat-shortcut-btn').click();
     await manager.locator('#seat-console-thread').waitFor();
     await manager.unroute('**/api/seats/orders-api/ask');
     await manager.locator('#seat-console-thread .inquiry-turn .chat-bubble-user table.md-table').first().waitFor();
@@ -549,6 +551,10 @@ async function run() {
       await editor.fill('');
       await manager.unroute('**/api/seats/orders-api/ask');
     }
+
+    // Return from /seats/orders-api detail back to /seats overview via depth-up breadcrumb!
+    await manager.locator('.depth-crumb .crumb-back').click();
+    await manager.locator('details.new-seat-panel').waitFor();
 
     // [P2-3] Form input started AFTER a livePulse fetch is already in-flight MUST NOT be wiped when the response arrives!
     {

@@ -40,6 +40,7 @@ public class Cases implements EntryPoint {
     private boolean steerOpen = false;
     private boolean archiveOpen = false;
     private String archiveQuery = "";
+    private String selectedAssignTargetCase = "";
     private final Set<String> selectedIssueIds = new LinkedHashSet<>();
     private final Map<String, String> lastFindingsByCase = new HashMap<>();
     private final Map<String, String> activeTabByCase = new HashMap<>();
@@ -480,11 +481,20 @@ public class Cases implements EntryPoint {
             targetSelect.classList.add("form-span-full");
             targetSelect.setAttribute("label", Labels.t("cases.s128", "연결할 기존 케이스"));
             Icons.slot(targetSelect, "leading-icon", Icons.DIAGRAM_PROJECT);
+            boolean matchedTarget = false;
+            for (JSONObject cr : activeCases) {
+                if (!selectedAssignTargetCase.isEmpty() && selectedAssignTargetCase.equals(str(cr, "case_id"))) {
+                    matchedTarget = true;
+                    break;
+                }
+            }
             for (int ci = 0; ci < activeCases.size(); ci++) {
                 JSONObject cr = activeCases.get(ci);
                 String cid = str(cr, "case_id");
-                appendSelectOption(targetSelect, cid, cid + " [" + str(cr, "zone") + "] - " + str(cr, "goal"), ci == 0);
+                boolean isSel = matchedTarget ? cid.equals(selectedAssignTargetCase) : (ci == 0);
+                appendSelectOption(targetSelect, cid, cid + " [" + str(cr, "zone") + "] - " + str(cr, "goal"), isSel);
             }
+            targetSelect.addEventListener("change", evt -> selectedAssignTargetCase = fieldValue(targetSelect).trim());
             aForm.appendChild(targetSelect);
 
             HTMLElement aActions = add(assignBox, "div", "");
@@ -813,9 +823,8 @@ public class Cases implements EntryPoint {
             detailCard = c;
             HTMLElement stage = add(c, "div", "");
             stage.className = "case-stage-summary";
-            HTMLElement tabBar = add(c, "div", "");
+            HTMLElement tabBar = add(c, "md-tabs", "");
             tabBar.className = "case-detail-tabs";
-            tabBar.setAttribute("role", "tablist");
             String[][] tabs = new String[][]{
                     {"overview", Labels.t("cases.s170", "진행 현황")},
                     {"runs", Labels.t("cases.s173", "수행 기록")},
@@ -824,9 +833,7 @@ public class Cases implements EntryPoint {
 
             for (String[] tab : tabs) {
                 String key = tab[0];
-                HTMLElement btn = add(tabBar, "button", tab[1]);
-                btn.setAttribute("type", "button");
-                btn.setAttribute("role", "tab");
+                HTMLElement btn = add(tabBar, "md-primary-tab", tab[1]);
                 btn.setAttribute("data-case-tab", key);
                 btn.className = "case-tab-btn";
                 btn.addEventListener("click", evt -> selectTab(id, key));
@@ -937,7 +944,14 @@ public class Cases implements EntryPoint {
                 elemental2.dom.Element button = buttons.getAt(i);
                 boolean active = selected.equals(button.getAttribute("data-case-tab"));
                 button.setAttribute("aria-selected", String.valueOf(active));
-                if (active) button.setAttribute("data-active", "true"); else button.removeAttribute("data-active");
+                Js.asPropertyMap(button).set("active", active);
+                if (active) {
+                    button.setAttribute("active", "");
+                    button.setAttribute("data-active", "true");
+                } else {
+                    button.removeAttribute("active");
+                    button.removeAttribute("data-active");
+                }
             }
             visibleDetailTab = selected;
         }
@@ -953,7 +967,9 @@ public class Cases implements EntryPoint {
         setElementVisible(plan, isResources);
         elemental2.dom.NodeList<elemental2.dom.Element> graphs = root().querySelectorAll(".flow-panel, .kanban-board");
         for (int i = 0; i < graphs.getLength(); i++) {
-            setElementVisible((HTMLElement) graphs.getAt(i), isOverview || isResources);
+            HTMLElement g = (HTMLElement) graphs.getAt(i);
+            boolean keepAcrossTabs = g.classList.contains("case-stage-panel");
+            setElementVisible(g, keepAcrossTabs || isOverview || isResources);
         }
     }
 
@@ -2233,8 +2249,12 @@ public class Cases implements EntryPoint {
         fieldWithIcon(c, Labels.t("cases.s023", "검증 관문"), str(row, "gates_passed") + " / " + str(row, "gates_total"), Icons.SHIELD_CHECK);
         JSONObject budget = obj(row, "appetite");
         if (budget != null) {
+            double spentMin = num(budget, "spent_minutes");
+            double maxMin = num(budget, "max_minutes");
             fieldWithIcon(c, Labels.t("cases.s024", "시간 한도"), str(budget, "spent_minutes") + " / " + str(budget, "max_minutes") + Labels.t("cases.s025", "분"), Icons.CLOCK);
-            progress(c, num(budget, "spent_minutes"), num(budget, "max_minutes"));
+            if (spentMin > 0) {
+                progress(c, spentMin, maxMin);
+            }
             if (showFullLimits) {
                 String spentUsd = str(budget, "spent_cost_usd").isEmpty() ? "0" : str(budget, "spent_cost_usd");
                 String maxUsd = str(budget, "max_cost_usd").isEmpty() ? "0" : str(budget, "max_cost_usd");

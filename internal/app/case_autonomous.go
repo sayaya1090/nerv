@@ -576,6 +576,22 @@ func (s *Service) CanSeatExecuteCaseAutonomously(seat archetype.Seat) bool {
 	return true
 }
 
+type sessionCellProvider interface {
+	AcquireSessionCell(context.Context, string, string, string, string, bool) (port.Cell, func(), error)
+}
+
+func (s *Service) writableSessionProvider(st archetype.Seat) sessionCellProvider {
+	if !s.CanSeatExecuteCaseAutonomously(st) {
+		return nil
+	}
+	d, ok := s.delegates[st.Delegate].(interface{ SupportsResidentExecution() bool })
+	if !ok || !d.SupportsResidentExecution() {
+		return nil
+	}
+	p, _ := s.cells.(sessionCellProvider)
+	return p
+}
+
 // SolveCaseAutonomously hands a Case directly to its assigned Seat on its sticky session without NERV prompt
 // wrapper boilerplate or manual Pact JSON authoring, updating Case Todo steps dynamically as the agent works
 // and integrating verified changes cleanly (or raising a Decision Inbox card only if human attention is needed).
@@ -713,8 +729,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if steerPrompt := s.FormatCaseSteeringPromptForSession(c.ID, seat.Zone, seat.SeatID, sessID); steerPrompt != "" {
 			sections = append(sections, steerPrompt)
 		}
-		if sessCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, sessID); sessCtx != "" {
-			sections = append(sections, sessCtx)
+		if !s.hasPersistedNativeConsultSession(seat, sessID) {
+			if sessCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, sessID); sessCtx != "" {
+				sections = append(sections, sessCtx)
+			}
 		}
 	}
 	var recall dossier.RecallBundle
@@ -780,7 +798,15 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 0, fmt.Sprintf("엔드포인트 준비 실패: %v", err))
 	}
 
-	workCell, err := s.createWorkCellForSeat(ctx, seat, c.ID, "solve", seat.Zone, targetBranch)
+	provider := s.writableSessionProvider(seat)
+	var workCell port.Cell
+	var release func()
+	if provider != nil {
+		workCell, release, err = provider.AcquireSessionCell(ctx, seat.RepoID, seat.SeatID, sessID, targetBranch, true)
+	} else {
+		workCell, err = s.createWorkCellForSeat(ctx, seat, c.ID, "solve", seat.Zone, targetBranch)
+		release = func() { _ = s.cells.Cleanup(ctx, workCell) }
+	}
 	if err != nil {
 		_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
 			RunID:          fmt.Sprintf("%s-preflight-%x", c.ID, time.Now().UTC().UnixNano()),
@@ -798,7 +824,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		})
 		return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 0, fmt.Sprintf("작업공간 생성 실패 (대상 브랜치 %q): %v", targetBranch, err))
 	}
-	defer func() { _ = s.cells.Cleanup(ctx, workCell) }()
+	defer release()
+	if provider != nil && !s.hasPersistedNativeConsultSession(seat, sessID) {
+		s.StageExistingHarnessSession(ctx, seat, sessID, workCell.Path)
+	}
 
 	// Move Case into CellRunning with sticky seat + session assignment.
 	moveRunBytes, _ := json.Marshal(hillMovedPayload{
@@ -837,10 +866,11 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 	start := time.Now()
 	out, execErr := del.Execute(execCtx, port.ExecuteRequest{
-		RunID:        runID,
-		CellPath:     workCell.Path,
-		Zone:         seat.Zone,
-		DirectPrompt: directPrompt,
+		ResidentSession: provider != nil,
+		RunID:           runID,
+		CellPath:        workCell.Path,
+		Zone:            seat.Zone,
+		DirectPrompt:    directPrompt,
 		Task: pact.Task{
 			TaskID:    "case_solve",
 			TaskClass: pact.TaskPatchSmall,
@@ -966,8 +996,12 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		}
 	}
 
-	if (workCell.RepoBacked && mergeSHA == "") || agentExplicitlyRequestsUserInput(excerptText) {
-		_ = s.EscalateCaseForAgentClarify(ctx, c.ID, seat.SeatID, sessID, minutesElapsed, excerptText)
+	if out.NeedsUserInput || agentExplicitlyRequestsUserInput(excerptText) || agentExplicitlyRequestsUserInput(liveSnap) || (workCell.RepoBacked && mergeSHA == "" && strings.TrimSpace(excerptText) == "") {
+		clarifyText := excerptText
+		if !agentExplicitlyRequestsUserInput(clarifyText) && agentExplicitlyRequestsUserInput(liveSnap) {
+			clarifyText = liveSnap
+		}
+		_ = s.EscalateCaseForAgentClarify(ctx, c.ID, seat.SeatID, sessID, minutesElapsed, clarifyText)
 		return AutonomousSolveResult{
 			CaseID:             c.ID,
 			SeatID:             seat.SeatID,
@@ -1091,8 +1125,28 @@ func agentExplicitlyRequestsUserInput(raw string) bool {
 		"[decision_required]",
 		`"name":"ask_question"`,
 		`"name":"ask_user"`,
+		`"name":"askuserquestion"`,
+		`"name":"request_user_input"`,
 		`"tool":"ask_question"`,
 		`"tool":"ask_user"`,
+		`"tool":"question"`,
+		"알려 주시면",
+		"알려주시면",
+		"선택해 주세요",
+		"선택해주세요",
+		"확인해 주세요",
+		"확인해주세요",
+		"답변해 주세요",
+		"답변해주세요",
+		"어떻게 진행할까요",
+		"진행할까요?",
+		"어느 쪽을",
+		"please clarify",
+		"please confirm",
+		"which option",
+		"let me know which",
+		"awaiting your confirmation",
+		"need your input",
 	} {
 		if strings.Contains(lower, marker) {
 			return true

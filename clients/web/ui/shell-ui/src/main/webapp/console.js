@@ -240,7 +240,7 @@
   }
   const relevantTo = {
     inbox: /^(decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue)\.|^stream\.output$/,
-    agents: /^(delegate|seat|cell|gate|hill|case)\.|^stream\.output$/, seats: /^(seat|dossier|reflection|dream)\./,
+    agents: /^(delegate|seat|cell|gate|hill|case)\.|^stream\.output$/, seats: /^(seat|dossier|reflection|dream)\.|^stream\.output$/,
     hub: /^artifact\./, releases: /^(release|issue|feedback)\./,
     cost: /^(cell|gate|decision|case|release)\./, settings: /^(connector|seat)\./
   };
@@ -453,7 +453,8 @@
     const path = appPath();
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
     return menus.find(m => m.path === path ||
-      (m.id === "cases" && path.startsWith("/cases/")));
+      (m.id === "cases" && path.startsWith("/cases/")) ||
+      (m.id === "seats" && path.startsWith("/seats/")));
   }
   function makeRailIconSlot(slotName, viewBox, pathD) {
     const wrap = document.createElement("span");
@@ -608,7 +609,7 @@
   }
   function computeMotion(nextId, nextIdx, nextDetail, silent) {
     if (silent) return "none";
-    if (lastMenuId === "cases" && nextId === "cases") {
+    if ((lastMenuId === "cases" || lastMenuId === "seats") && nextId === lastMenuId) {
       if (!lastDetail && nextDetail) return "depth-down";
       if (lastDetail && !nextDetail) return "depth-up";
     }
@@ -658,6 +659,17 @@
   }
 
   function mergeOutput(menu, body, tails) {
+    if (menu === "seats") {
+      let changed = false;
+      for (const turns of Object.values(body.inquiries || {})) for (const turn of turns) {
+        const tail = tails.get(turn.run_id);
+        if (tail && turn.status === "running" && tail.latest_output && turn.answer !== tail.latest_output) {
+          turn.answer = tail.latest_output;
+          changed = true;
+        }
+      }
+      return changed;
+    }
     const groups = menu === "agents" ? [body.active_runs] : (body.cases || []).map(c => c.active_runs);
     let changed = false;
     for (const runs of groups) {
@@ -723,14 +735,15 @@
     }
     const route = menu.id === "hub" ? zone + "/hub" : endpoints[menu.id];
     try {
-      const outputView = menu.id === "agents" || menu.id === "cases";
+      const outputView = menu.id === "seats" || menu.id === "agents" || menu.id === "cases";
       const pendingOutput = outputView ? {zone, tails:new Map()} : undefined;
       fetchingOutput = pendingOutput;
       const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone),screen(menu.id)]);
       if (page !== version) return;
       hideProgress();
       const curAppPath = appPath();
-      const detail = menu.id === "cases" && curAppPath.startsWith("/cases/") ? decodeURIComponent(curAppPath.slice(7)) : "";
+      const detail = menu.id === "cases" && curAppPath.startsWith("/cases/") ? decodeURIComponent(curAppPath.slice(7))
+        : (menu.id === "seats" && curAppPath.startsWith("/seats/") ? decodeURIComponent(curAppPath.slice(7)) : "");
       const nextIdx = menus.findIndex(m => m.id === menu.id);
       const routeKey = JSON.stringify([zone, lang, menu.id, detail]);
       const sameRoute = mountedRoute === routeKey;
@@ -768,16 +781,20 @@
         if (!silent && (menu.id !== lastMenuId || detail !== lastDetail)) {
           window.scrollTo(0, 0);
         }
-        if (motion === "depth-down") tagSharedCaseFocus("data-case-detail", focusCase);
-        else if (motion === "depth-up") tagSharedCaseFocus("data-case-id", focusCase);
+        const detailAttr = menu.id === "seats" ? "data-seat-detail" : "data-case-detail";
+        const cardAttr = menu.id === "seats" ? "data-seat-card" : "data-case-id";
+        if (motion === "depth-down") tagSharedCaseFocus(detailAttr, focusCase);
+        else if (motion === "depth-up") tagSharedCaseFocus(cardAttr, focusCase);
         applyHierarchyLayers(reduced ? "none" : motion);
       };
 
       document.documentElement.dataset.transition = motion;
       if (!reduced && motion !== "none" && motion !== "initial" && typeof document.startViewTransition === "function") {
         clearSharedCaseFocus();
-        if (motion === "depth-down") tagSharedCaseFocus("data-case-id", focusCase);
-        else if (motion === "depth-up") tagSharedCaseFocus("data-case-detail", focusCase);
+        const detailAttr = menu.id === "seats" ? "data-seat-detail" : "data-case-detail";
+        const cardAttr = menu.id === "seats" ? "data-seat-card" : "data-case-id";
+        if (motion === "depth-down") tagSharedCaseFocus(cardAttr, focusCase);
+        else if (motion === "depth-up") tagSharedCaseFocus(detailAttr, focusCase);
         const vt = document.startViewTransition(commitSwap);
         vt.ready.catch(() => {});
         vt.finished.catch(() => {}).finally(() => clearSharedCaseFocus());
