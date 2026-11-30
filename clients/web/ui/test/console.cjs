@@ -432,23 +432,25 @@ async function run() {
       const notice = document.getElementById('notice');
       const pendingTurn = document.querySelector('#seat-console-thread .chat-exchange-pending');
       const userTable = pendingTurn?.querySelector('.chat-bubble-user table.md-table');
-      const pendingAgent = pendingTurn?.querySelector('.chat-bubble-agent.chat-bubble-pending');
-      const spinner = pendingAgent?.querySelector('md-circular-progress.chat-pending-spinner[indeterminate]');
+      const pendingStatus = pendingTurn?.querySelector('.chat-bubble-user .chat-pending-status');
+      const spinner = pendingStatus?.querySelector('md-circular-progress.chat-pending-spinner[indeterminate]');
       const inputVal = document.getElementById('ask-seat-question')?.value ?? 'missing';
       return {
         toasts,
         topNoticeText: (notice?.textContent || '').trim(),
         hasOptimisticUserTable: Boolean(userTable),
         hasSpinner: Boolean(spinner),
-        pendingText: (pendingAgent?.textContent || '').trim(),
+        hasAgent: !!pendingTurn?.querySelector('.chat-bubble-agent'),
+        pendingText: (pendingStatus?.textContent || '').trim(),
         inputVal
       };
     });
     assert(pendingFeedback.toasts.some(t => t.includes('질문을 보냈습니다')), 'sending seat question must open sayaya-ui md-toast immediately: ' + JSON.stringify(pendingFeedback));
     assert.equal(pendingFeedback.topNoticeText, '', 'top-of-page #notice must stay empty on non-error send: ' + JSON.stringify(pendingFeedback));
     assert.equal(pendingFeedback.hasOptimisticUserTable, true, 'sent user message must render immediately in #seat-console-thread: ' + JSON.stringify(pendingFeedback));
-    assert.equal(pendingFeedback.hasSpinner, true, 'pending agent bubble must render indeterminate md-circular-progress spinner: ' + JSON.stringify(pendingFeedback));
-    assert(pendingFeedback.pendingText.includes('보내는 중...'), 'pending agent bubble must show 보내는 중...: ' + JSON.stringify(pendingFeedback));
+    assert.equal(pendingFeedback.hasAgent, false, 'agent bubble appears only after a reply');
+    assert.equal(pendingFeedback.hasSpinner, true, 'outgoing user bubble must render indeterminate md-circular-progress spinner: ' + JSON.stringify(pendingFeedback));
+    assert(pendingFeedback.pendingText.includes('보내는 중...'), 'outgoing user bubble must show 보내는 중...: ' + JSON.stringify(pendingFeedback));
     assert.equal(pendingFeedback.inputVal, '', 'question textarea must clear immediately upon send');
 
     // Navigate to /hub BEFORE releasing seat ask, and verify reply md-toast pops up even on another screen!
@@ -497,6 +499,40 @@ async function run() {
       'user and agent chat bubbles must align to opposite sides: ' + JSON.stringify(seatChatLayout));
     assert.equal(seatChatLayout.thCount, 2, 'GFM pipe table must render <th> cells');
     assert.equal(seatChatLayout.rightAlignedCell, '정상검증완료', 'GFM table right-aligned cell with <br> must render cleanly');
+
+    // Hold the reply while checking the real composer's keys and DOM identity across the refresh.
+    {
+      const editor = manager.locator('#ask-seat-question textarea');
+      const thread = manager.locator('#seat-console-thread');
+      const previous = await thread.locator('.inquiry-turn').first().elementHandle();
+      await editor.fill('첫째바꿈둘째');
+      await editor.evaluate(el => el.setSelectionRange(2, 4));
+      await editor.press('Alt+Enter');
+      assert.equal(await editor.inputValue(), '첫째\n둘째');
+      await editor.dispatchEvent('keydown', {key: 'Enter', isComposing: true});
+      assert.equal(await editor.inputValue(), '첫째\n둘째');
+      let resume;
+      const held = new Promise(resolve => { resume = resolve; });
+      await manager.route('**/api/seats/orders-api/ask', async route => {
+        await held;
+        await route.continue();
+      });
+      await editor.press('Enter');
+      const sent = await thread.locator('.chat-exchange-pending .chat-bubble-user').elementHandle();
+      assert(await previous.evaluate(el => el.isConnected), 'sending must preserve existing turns');
+      await editor.fill('다음 질문 초안');
+      await editor.press('Enter');
+      assert.equal(await editor.inputValue(), '다음 질문 초안');
+      resume();
+      await thread.locator('.inquiry-turn').filter({has: manager.locator('.chat-user-body', {hasText: '둘째'})})
+        .locator('.chat-bubble-agent').waitFor();
+      assert(await previous.evaluate(el => el.isConnected), 'reply refresh must preserve existing turns');
+      assert(await sent.evaluate(el => el.isConnected && !el.querySelector('.chat-pending-status')),
+        'reply must retain the outgoing bubble and clear its sending status');
+      assert.equal(await editor.inputValue(), '다음 질문 초안');
+      await editor.fill('');
+      await manager.unroute('**/api/seats/orders-api/ask');
+    }
 
     // [P2-3] Form input started AFTER a livePulse fetch is already in-flight MUST NOT be wiped when the response arrives!
     {
