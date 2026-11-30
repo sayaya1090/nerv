@@ -111,6 +111,16 @@ async function run() {
     await manager.locator('.case-board md-outlined-card[data-case-id="CASE-07"]').waitFor();
     const casesBadgeRestored = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/cases`);
     assert.equal(casesBadgeRestored, casesBadgeBeforeArch, 'unarchiving a case must restore the Cases menu badge count');
+    const emptyBoxSpan = await manager.evaluate(() => {
+      const view = document.getElementById('nerv-view');
+      const probe = document.createElement('div');
+      probe.className = 'empty';
+      view.appendChild(probe);
+      const ok = Math.abs(probe.getBoundingClientRect().width - view.getBoundingClientRect().width) <= 2;
+      probe.remove();
+      return ok;
+    });
+    assert.equal(emptyBoxSpan, true, '.empty banner in #nerv-view must span full width across multi-column grid');
 
     await manager.locator(`#railNav .dest[href="${base}/hub"]`).click();
     await manager.locator('svg.flow-svg.lineage-graph .flow-edge').first().waitFor();

@@ -986,6 +986,9 @@ md-outlined-card {
   --md-outlined-card-container-shape: var(--md-sys-shape-corner-medium);
 }
 .empty {
+  grid-column: 1 / -1;
+  width: 100%;
+  box-sizing: border-box;
   position: relative;
   background: var(--md-sys-color-surface-container-lowest);
   color: var(--md-sys-color-on-surface);
