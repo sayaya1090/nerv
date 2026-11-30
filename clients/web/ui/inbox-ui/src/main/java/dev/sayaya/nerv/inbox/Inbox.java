@@ -36,6 +36,7 @@ public class Inbox implements EntryPoint {
     private final Map<String, String> evidenceTokens = new HashMap<>();
     private final Map<String, Double> evidenceTokenMintedAtMs = new HashMap<>();
     private final Set<String> expandedInquiries = new HashSet<>();
+    private final Map<String, String> draftInstructions = new HashMap<>();
     private final Map<String, String> draftQuestions = new HashMap<>();
     private final Map<String, String> draftSeats = new HashMap<>();
     private final Map<String, String> draftSessions = new HashMap<>();
@@ -92,6 +93,7 @@ public class Inbox implements EntryPoint {
         failedEvidenceGates.retainAll(activeKeys);
         expandedInquiries.retainAll(activeKeys);
         draftQuestions.keySet().retainAll(activeKeys);
+        draftInstructions.keySet().retainAll(activeKeys);
         draftSeats.keySet().retainAll(activeKeys);
         draftSessions.keySet().retainAll(activeKeys);
         if (activeKeys.isEmpty()) {
@@ -267,7 +269,8 @@ public class Inbox implements EntryPoint {
         } else {
             for (JSONValue item : evItems) {
                 String line = humanizeEvidenceLine(item.isString().stringValue());
-                if (!line.isEmpty()) add(c, "blockquote", line);
+                if ("agent_clarify".equals(kind)) renderMarkdown(c, item.isString().stringValue());
+                else if (!line.isEmpty()) add(c, "blockquote", line);
             }
         }
 
@@ -280,6 +283,28 @@ public class Inbox implements EntryPoint {
             JSONObject option = item.isObject();
             String key = str(option, "option_id"), label = str(option, "label");
             if (declass && !reviewable && isApprovalChoice(row, key)) continue;
+            if ("answer_text".equals(key) && "agent_clarify".equals(kind)) {
+                HTMLElement form = add(optionsStack, "div", "");
+                HTMLElement input = add(form, "md-outlined-text-field", "");
+                input.className = "inquiry-input agent-prompt-textarea";
+                input.setAttribute("type","textarea");
+                input.setAttribute("rows","3");
+                input.setAttribute("label",Labels.t("inbox.instructionLabel", "에이전트에게 전달할 지시사항"));
+                setFieldValue(input,draftInstructions.getOrDefault(cardKey,""));
+                HTMLElement send = add(form,"md-filled-button",Labels.t("inbox.sendInstruction", "지시사항 보내기"));
+                if (fieldValue(input).trim().isEmpty()) send.setAttribute("disabled","");
+                input.addEventListener("input", evt -> {
+                    String draft=fieldValue(input);
+                    draftInstructions.put(cardKey,draft);
+                    if (draft.trim().isEmpty()) send.setAttribute("disabled","");
+                    else send.removeAttribute("disabled");
+                });
+                send.addEventListener("click",evt -> {
+                    String answer=fieldValue(input).trim();
+                    if (!answer.isEmpty()) Host.resolveQuick(caseId,id,key,snapshot,answer);
+                });
+                continue;
+            }
             boolean isApproval = isApprovalChoice(row, key);
             HTMLElement choice = add(optionsStack, "section", "");
             choice.className = "inbox-option-row";
@@ -311,7 +336,7 @@ public class Inbox implements EntryPoint {
                     return;
                 }
                 if (quickConfirm) {
-                    Host.resolveQuick(caseId, id, key, snapshot);
+                    Host.resolveQuick(caseId, id, key, snapshot, "");
                     return;
                 }
                 Host.resolve(caseId, id, key, label, snapshot, evidenceTokens.getOrDefault(cardKey, ""));

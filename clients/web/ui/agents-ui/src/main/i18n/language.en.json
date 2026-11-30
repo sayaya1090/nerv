@@ -33,5 +33,14 @@
   "agents.s032": "Request received",
   "agents.s033": "Expand full request prompt",
   "agents.s034": "Recent output",
-  "agents.s035": "Current task"
+  "agents.s035": "Current task",
+  "agents.quotaUnknown": "Unreported",
+  "agents.quota": "Reported quota remaining",
+  "agents.costLimit": "Runtime spending limit",
+  "agents.spent": "Reported spend",
+  "agents.tokenLimit": "Token limit",
+  "agents.tokenUsage": "Tokens used",
+  "agents.reset": "Quota reset",
+  "agents.asOf": "Last status report",
+  "agents.caseBudget": "Case spend / budget"
 }

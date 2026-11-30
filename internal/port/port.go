@@ -385,3 +385,13 @@ type CanaryMetricsProvider interface {
 	DefaultWindow() string
 	FetchCanaryMetrics(ctx context.Context, releaseID, deployedAt, windowOverride string) (delivery.ReleaseCanaryReport, error)
 }
+
+// Judgment contains the verdict or ranked IDs for the requested evaluation.
+type Judgment struct {
+	Verdict string   `json:"verdict"`
+	Reason  string   `json:"reason"`
+	IDs     []string `json:"ids,omitempty"`
+}
+type JudgmentProvider interface {
+	Judge(context.Context, string, any) (Judgment, error)
+}

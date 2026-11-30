@@ -248,7 +248,7 @@ async function run() {
       'desktop case detail must pair primary card and stage graph without empty side columns: ' + JSON.stringify(caseDetailLayout));
     // A live output update must land even while an unrelated editor has focus.
     let outputVersion = 1;
-    const casesApi = '**/api/cases?zone=secure';
+    const casesApi = '**/api/cases?zone=secure*';
     await manager.route(casesApi, async route => {
       const response = await route.fetch();
       const snapshot = await response.json();
@@ -795,7 +795,7 @@ async function run() {
             zone: 'secure',
             agents: [{
               delegate: 'codex', model_family: 'openai-gpt', model: 'gpt-5',
-              endpoint: 'local-ollama', zone: 'secure', state: 'healthy', active_case_id: 'CASE-MULTI-B'
+              endpoint: 'local-ollama', zone: 'secure', state: 'healthy', active_case_id: 'CASE-MULTI-B', quota: {remaining_pct: 37, limit_usd: 80, reset_at: '15:00'}
             }],
             active_runs: [
               {
@@ -831,6 +831,8 @@ async function run() {
         srv.onMessage(m => ws.send(m));
       });
     });
+    await multiAgents.getByText('37%', {exact:true}).waitFor();
+    await multiAgents.getByText('$80', {exact:true}).waitFor();
     await multiAgents.locator('[data-agent-delegate="codex"] .agent-recent-output[data-case-id="CASE-MULTI-A"]').waitFor();
     await multiAgents.locator('[data-agent-delegate="codex"] .agent-recent-output[data-case-id="CASE-MULTI-B"]').waitFor();
     await multiAgents.locator('[data-agent-delegate="codex"] .agent-recent-output[data-case-id="CASE-MULTI-A"]').getByText('요청 A 요약').waitFor();

@@ -1463,7 +1463,8 @@ public class Cases implements EntryPoint {
         for (int i = recentOutputs.size() - 1; i >= 0 && shown < 4; i--) {
             JSONObject ro = recentOutputs.get(i).isObject();
             if (ro == null) continue;
-            String excerpt = str(ro, "excerpt");
+            String excerpt = str(ro, "report");
+            if (excerpt.isEmpty()) excerpt = str(ro, "excerpt");
             if (excerpt.isEmpty()) excerpt = str(ro, "headline");
             String reqSum = str(ro, "request_summary");
             String reqFull = str(ro, "request_prompt");
@@ -1554,14 +1555,14 @@ public class Cases implements EntryPoint {
         if (!text.isEmpty()) {
             add(item, "span", Labels.t("cases.s165", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
             String tail = lastLines(text, 3);
-            add(item, "pre", tail).className = "agent-output-tail";
             if (lineCount(text) > 3 || text.length() > tail.length() + 12) {
+                add(item, "pre", tail).className = "agent-output-tail";
                 HTMLDetailsElement exp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
                 exp.className = "agent-output-expand";
                 add(exp, "summary", Labels.t("cases.s163", "최근 출력 전문 펼치기"));
                 renderMarkdown(exp, text);
                 item.appendChild(exp);
-            }
+            } else {renderMarkdown(item,text);}
         }
     }
 
@@ -2417,7 +2418,7 @@ public class Cases implements EntryPoint {
                     "한 줄에 하나씩 `- [ ] @에이전트ID 할 일`, `- [-] 진행 중`, `- [x] 완료`, `- [!] 실패` 형식으로 입력하면 단계별로 담당 에이전트를 배정해 실행할 수 있습니다."))
                     .className = "panel-sub";
 
-            add(editor, "p", "완료 조건은 담당자 뒤에 [report], [change], [go-test], [change+go-test]로 지정합니다.").className = "panel-sub";
+            add(editor, "p", Labels.t("cases.completionHint", "완료 조건은 담당자 뒤에 [report], [change], [go-test], [change+go-test]로 지정합니다.")).className = "panel-sub";
             HTMLElement ta = textareaField(editor, Labels.t("view.s021", "진행 단계"), "- [ ] @backend 원인 파악 및 수정\n- [ ] @frontend UI 반영\n- [ ] 통합 검증", 4);
             ta.id = "case-steps-textarea";
             StringBuilder initLines = new StringBuilder();

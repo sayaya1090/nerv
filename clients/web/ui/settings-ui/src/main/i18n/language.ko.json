@@ -60,5 +60,6 @@
   "settings.s059": "보안 정책상 모델 연결 프로필 주소, 보안 구역, 인증 환경변수 추가와 변경은 서버의 nerv.toml에서만 허용됩니다 (열람 전용).",
   "settings.s060": "신규 이슈 케이스 자동 제안 (auto_propose_cases)",
   "settings.s061": "활성 (결정 수신함에 확인 카드 자동 생성)",
-  "settings.s062": "비활성 (수동으로만 케이스 생성)"
+  "settings.s062": "비활성 (수동으로만 케이스 생성)",
+  "settings.judgeModel": "판정 모델 ID"
 }

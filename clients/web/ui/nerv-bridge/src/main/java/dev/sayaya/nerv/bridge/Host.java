@@ -29,7 +29,7 @@ public final class Host {
     public static native void inspectEvidence(String caseId, String decisionId, TokenCallback onToken);
     public static native void onEvidenceInvalidated(InvalidationCallback onInvalidated);
     public static native void resolve(String caseId, String decisionId, String option, String label, String snapshot, String evidenceToken);
-    public static native void resolveQuick(String caseId, String decisionId, String option, String snapshot);
+    public static native void resolveQuick(String caseId, String decisionId, String option, String snapshot, String answer);
     public static native void prune(String seatId, String seatZone, String entryId, String label);
     public static native void deployRelease(String releaseId, String label);
     public static native void rollbackRelease(String releaseId, String label);

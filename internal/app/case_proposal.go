@@ -111,6 +111,15 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 			headline = fmt.Sprintf("케이스 제안: %s 외 %d건 (%s)", primary.Title, len(selected)-1, strings.Join(cleanIDs, ", "))
 		}
 
+		var issueTexts []string
+		for _, iss := range selected {
+			issueTexts = append(issueTexts, iss.Title+"\n"+iss.Body)
+		}
+		issueContext := strings.Join(issueTexts, "\n\n")
+		suggestedSeat, err = s.recommendedSeat(ctx, targetZone, issueContext, seats, suggestedSeat)
+		if err != nil {
+			return nil, nil, err
+		}
 		maxMinutes, maxCostUSD := defaultAppetiteForSeverity(selected)
 		c, err := caseflow.New(caseID, goal, targetZone, maxMinutes, maxCostUSD)
 		if err != nil {
@@ -164,6 +173,23 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 		slices.SortFunc(activeMergeCandidates, func(a, b *caseflow.Case) int {
 			return strings.Compare(a.ID, b.ID)
 		})
+		if j := s.judgeFor(targetZone); j != nil && len(activeMergeCandidates) > 0 {
+			candidates := map[string]string{}
+			byID := map[string]*caseflow.Case{}
+			for _, candidate := range activeMergeCandidates {
+				candidates[candidate.ID] = candidate.Goal + "\n" + candidate.Details
+				byID[candidate.ID] = candidate
+			}
+			ranking, err := judgeRanking(ctx, j, "Identify up to two existing cases that address the same issue. Return an empty ids array if none match.", issueContext, candidates, 2)
+			if err != nil {
+				return nil, nil, err
+			}
+			activeMergeCandidates = nil
+			for _, id := range ranking.IDs {
+				activeMergeCandidates = append(activeMergeCandidates, byID[id])
+			}
+			evidence = append(evidence, ranking.Reason)
+		}
 		if len(activeMergeCandidates) > 2 {
 			activeMergeCandidates = activeMergeCandidates[:2]
 		}
@@ -337,10 +363,10 @@ func (s *Service) proposedIssueIDSet(ctx context.Context) (map[string]bool, erro
 	return seen, nil
 }
 
-func (s *Service) pickDefaultSeatForCase(ctx context.Context, z zone.Zone, externalRef, goal string) string {
+func (s *Service) pickDefaultSeatForCase(ctx context.Context, z zone.Zone, externalRef, goal string) (string, error) {
 	seats, err := s.ListSeats(ctx, zone.Secure)
 	if err != nil || len(seats) == 0 {
-		return ""
+		return "", err
 	}
 	var synth []delivery.Issue
 	if strings.TrimSpace(externalRef) != "" {
@@ -381,7 +407,7 @@ func (s *Service) pickDefaultSeatForCase(ctx context.Context, z zone.Zone, exter
 			bestID = st.SeatID
 		}
 	}
-	return bestID
+	return s.recommendedSeat(ctx, z, goal, seats, bestID)
 }
 
 func chooseProposalZoneAndSeat(issues []delivery.Issue, hasSecureIssue bool, seats map[string]archetype.Seat, openAllowed bool) (zone.Zone, string) {

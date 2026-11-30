@@ -1038,6 +1038,11 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		}
 		allSteeringNotes = append(allSteeringNotes, steeringNotes...)
 		allRecentOutputs = append(allRecentOutputs, recentOutputs...)
+		if r.URL.Query().Get("report_case") == cCopy.ID {
+			for i := range recentOutputs {
+				recentOutputs[i].Report = s.svc.LoadOutputReport(recentOutputs[i], z)
+			}
+		}
 		archMeta := s.svc.GetCaseArchive(c.ID, z, c.Zone)
 		cases = append(cases, caseView{
 			Case:             &cCopy,
@@ -3406,9 +3411,14 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	activeRuns := s.svc.ListActiveRunsWithOpenCases(z, openCaseIDs)
 	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleet)
+	caseBudgets := map[string]map[string]float64{}
+	for _, c := range loadedCases {
+		caseBudgets[c.ID] = map[string]float64{"limit": c.Appetite.MaxCostUSD, "spent": c.Appetite.SpentCostUSD}
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":           z,
 		"agents":         fleet,
+		"case_budgets":   caseBudgets,
 		"active_runs":    activeRuns,
 		"recent_outputs": s.svc.LatestDelegateOutputsForCases(loadedCases, z, activeRuns),
 		"squad_matrix":   matrix,

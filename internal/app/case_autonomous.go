@@ -860,7 +860,20 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		}
 		state := invRes.ResultingHillState
 		if state != caseflow.BlockedOnDecision && state != caseflow.Closed {
-			if invRes.NeedsUserInput || agentExplicitlyRequestsUserInput(invRes.Findings) {
+			if !invRes.NeedsUserInput {
+				verdict, err := evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, qWithIssues, invRes.Findings, nil, false)
+				if err != nil {
+					return AutonomousSolveResult{}, err
+				}
+				if verdict.Verdict == "incomplete" {
+					return AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, Mode: "consult", Output: invRes.Findings + "\n\n" + verdict.Reason, ResultingHillState: state}, nil
+				}
+				if verdict.Verdict == "needs_input" {
+					invRes.NeedsUserInput = true
+					invRes.QuestionText = verdict.Reason
+				}
+			}
+			if invRes.NeedsUserInput {
 				question := invRes.QuestionText
 				if question == "" {
 					question = invRes.Findings
@@ -1045,7 +1058,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		excerptText = liveSnap
 	}
 	statusStr := "completed"
-	if out.NeedsUserInput || agentExplicitlyRequestsUserInput(out.Text) {
+	if out.NeedsUserInput {
 		statusStr = "awaiting_input"
 	}
 	if execErr != nil {
@@ -1087,7 +1100,16 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	}
 
 	// Commit & integrate any repository changes produced inside the isolated Work Cell.
-	waiting := out.NeedsUserInput || agentExplicitlyRequestsUserInput(out.Text)
+	waiting := out.NeedsUserInput
+	var incompleteReason string
+	assessTurn := func(changed bool) {
+		if !waiting {
+			waiting, incompleteReason = s.assessCaseTurn(ctx, c, directPrompt, excerptText, s.ListCaseSteps(c.ID, c.Zone, c.Zone), changed, &out)
+		}
+	}
+	if !workCell.RepoBacked {
+		assessTurn(false)
+	}
 	var mergeSHA string
 	if workCell.RepoBacked {
 		cleanEphemeralHarnessBookkeeping(workCell.Path)
@@ -1095,12 +1117,13 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if cErr != nil {
 			return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
 		}
-		if waiting && changed {
+		assessTurn(changed)
+		if (waiting || incompleteReason != "") && changed {
 			if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 				return AutonomousSolveResult{}, err
 			}
 		}
-		if !waiting && changed && strings.TrimSpace(committedCell.HeadSHA) != "" {
+		if incompleteReason == "" && !waiting && changed && strings.TrimSpace(committedCell.HeadSHA) != "" {
 			integCell, iErr := s.createRepoIntegrationCell(ctx, seat.RepoID, c.ID, targetBranch)
 			if iErr != nil {
 				return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("통합 작업공간 생성 오류: %v", iErr))
@@ -1122,6 +1145,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		}
 	}
 
+	if incompleteReason != "" {
+		return s.incompleteCaseTurn(ctx, c, seat.SeatID, sessID, minutesElapsed, incompleteReason, excerptText)
+	}
 	if waiting {
 		clarifyText := excerptText
 		if out.QuestionText != "" {
@@ -1141,7 +1167,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
 		}, nil
 	}
-	if mergeSHA == "" && strings.TrimSpace(out.Text) == "" {
+	if mergeSHA == "" && strings.TrimSpace(excerptText) == "" {
 		return s.incompleteCaseTurn(ctx, c, seat.SeatID, sessID, minutesElapsed, "최종 답변 또는 브랜치 변경이 필요합니다", out.Text)
 	}
 	// Finalize dynamic Todo steps: mark any remaining in_progress/pending steps as done upon clean completion.
@@ -1314,6 +1340,15 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 			if step.AssignedSession == "" || step.AssignedSession == "default" {
 				step.AssignedSession = defaultCaseSessionID(c.ID)
 			}
+		}
+	}
+	if j := s.judgeFor(c.Zone); j != nil {
+		review, err := j.Judge(ctx, "Review this proposed Todo plan against the case requirements, seat capabilities, ordering and completion criteria. Return verdict accept or revise, explaining any required corrections.", map[string]any{"goal": c.Goal, "requirements": c.Details, "plan": steps, "seats": rosterLines})
+		if err != nil {
+			return PlanCaseStepsResult{}, err
+		}
+		if review.Verdict != "accept" {
+			return PlanCaseStepsResult{}, fmt.Errorf("Todo review (%s): %s", review.Verdict, review.Reason)
 		}
 	}
 	saved, err := s.SaveCaseSteps(c.ID, c.Zone, steps)
@@ -1526,7 +1561,7 @@ func (s *Service) solveCaseBySteps(
 			excerptText = liveSnap
 		}
 		statusStr := "completed"
-		if out.NeedsUserInput || agentExplicitlyRequestsUserInput(out.Text) {
+		if out.NeedsUserInput {
 			statusStr = "awaiting_input"
 		}
 		if len(tampered) > 0 || execErr != nil {
@@ -1575,7 +1610,16 @@ func (s *Service) solveCaseBySteps(
 		}
 
 		condition := workingSteps[i].Completion
-		waiting := out.NeedsUserInput || agentExplicitlyRequestsUserInput(out.Text)
+		waiting := out.NeedsUserInput
+		var incompleteReason string
+		assessTurn := func(changed bool) {
+			if !waiting {
+				waiting, incompleteReason = s.assessCaseTurn(ctx, c, stepPrompt, excerptText, workingSteps[i:i+1], changed, &out)
+			}
+		}
+		if !(canWrite && workCell.RepoBacked) {
+			assessTurn(false)
+		}
 		var stepMergeSHA string
 		if canWrite && workCell.RepoBacked {
 			cleanEphemeralHarnessBookkeeping(workCell.Path)
@@ -1586,7 +1630,8 @@ func (s *Service) solveCaseBySteps(
 				_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
 				return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
 			}
-			if waiting && changed {
+			assessTurn(changed)
+			if (waiting || incompleteReason != "") && changed {
 				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 					release()
 					return AutonomousSolveResult{}, err
@@ -1599,7 +1644,7 @@ func (s *Service) solveCaseBySteps(
 					return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, verifyErr.Error(), out.Text)
 				}
 			}
-			if !waiting && changed && strings.TrimSpace(committedCell.HeadSHA) != "" {
+			if incompleteReason == "" && !waiting && changed && strings.TrimSpace(committedCell.HeadSHA) != "" {
 				integCell, iErr := s.createRepoIntegrationCell(ctx, stepSeat.RepoID, c.ID, stepTargetBranch)
 				if iErr != nil {
 					release()
@@ -1645,6 +1690,9 @@ func (s *Service) solveCaseBySteps(
 		}
 		release()
 
+		if incompleteReason != "" {
+			return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, incompleteReason, excerptText)
+		}
 		if waiting {
 			clarifyText := excerptText
 			if out.QuestionText != "" {
@@ -1665,7 +1713,7 @@ func (s *Service) solveCaseBySteps(
 			}, nil
 		}
 		needsChange := condition == "change" || condition == "change+go-test"
-		if (needsChange && stepMergeSHA == "") || (condition == "report" && strings.TrimSpace(out.Text) == "") || (condition == "" && strings.TrimSpace(out.Text) == "" && stepMergeSHA == "") {
+		if (condition == "go-test" && !(canWrite && workCell.RepoBacked)) || (needsChange && stepMergeSHA == "") || (condition == "report" && strings.TrimSpace(excerptText) == "") || (condition == "" && strings.TrimSpace(excerptText) == "" && stepMergeSHA == "") {
 			return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, "단계 완료 조건을 충족하는 결과가 없습니다: "+workingSteps[i].Title, out.Text)
 		}
 		workingSteps[i].Status = "done"
@@ -1808,47 +1856,6 @@ func (s *Service) escalateAutonomousSolveFailure(
 	}, errors.New(reason)
 }
 
-func agentExplicitlyRequestsUserInput(raw string) bool {
-	if strings.TrimSpace(raw) == "" {
-		return false
-	}
-	lower := strings.ToLower(raw)
-	for _, marker := range []string{
-		"[needs_user_input]",
-		"[needs_input]",
-		"[decision_required]",
-		`"name":"ask_question"`,
-		`"name":"ask_user"`,
-		`"name":"askuserquestion"`,
-		`"name":"request_user_input"`,
-		`"tool":"ask_question"`,
-		`"tool":"ask_user"`,
-		`"tool":"question"`,
-		"알려 주시면",
-		"알려주시면",
-		"선택해 주세요",
-		"선택해주세요",
-		"확인해 주세요",
-		"확인해주세요",
-		"답변해 주세요",
-		"답변해주세요",
-		"어떻게 진행할까요",
-		"진행할까요?",
-		"어느 쪽을",
-		"please clarify",
-		"please confirm",
-		"which option",
-		"let me know which",
-		"awaiting your confirmation",
-		"need your input",
-	} {
-		if strings.Contains(lower, marker) {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Service) formatLinkedCaseIssueContext(ctx context.Context, c *caseflow.Case, seatZone zone.Zone) string {
 	if c == nil {
 		return ""
@@ -1914,12 +1921,6 @@ func (s *Service) EscalateCaseForAgentClarify(
 	if excerpt == "" {
 		excerpt = "담당 에이전트가 추가 확인 또는 지시를 요청하며 대기 중입니다."
 	}
-	if len(excerpt) > 1200 {
-		var eb strings.Builder
-		appendBoundedUTF8Chunk(&eb, excerpt, "", 1200)
-		excerpt = eb.String() + "\n… (이하 생략)"
-	}
-
 	decID := fmt.Sprintf("dec_clarify_%s_%x", strings.ToLower(sanitizeSeatFilename(c.ID)), time.Now().UTC().UnixNano()&0xffffff)
 	dec := caseflow.DecisionItem{
 		DecisionID:       decID,
@@ -2037,7 +2038,7 @@ func (s *Service) RepoDefaultBranches(readerZone zone.Zone) map[string]string {
 }
 
 // ReconcileStalledAgentClarifyCases surfaces any previously stalled pre-Pact Case that either:
-//  1. Completed an agent consultation/investigation turn and is sitting idle without an open Decision Inbox card, OR
+//  1. Recorded an investigation awaiting native user input without an open decision, OR
 //  2. Was admitted via `case_propose -> admit_case` and stalled in `investigating` with zero outputs (e.g. when a prior
 //     server build failed worktree setup on a non-`main` repository).
 //
@@ -2095,16 +2096,16 @@ func (s *Service) ReconcileStalledAgentClarifyCases(ctx context.Context) error {
 			continue
 		}
 		last := outs[len(outs)-1]
-		if last.Mode == "execute" {
+		if last.Mode != "investigate" || last.Status != "awaiting_input" {
 			continue
-		} // Execution already classified its terminal event.
-		if last.Status != "completed" || strings.TrimSpace(last.Excerpt) == "" {
+		}
+		if last.SeatID != c.AssignedSeat || (c.AssignedSession != "" && c.AssignedSession != last.SessionID) {
 			continue
 		}
 		if strings.TrimSpace(c.AssignedSession) == "" && strings.TrimSpace(last.SessionID) != "" {
 			sess = strings.TrimSpace(last.SessionID)
 		}
-		_ = s.EscalateCaseForAgentClarify(ctx, c.ID, c.AssignedSeat, sess, 0, last.Excerpt)
+		_ = s.EscalateCaseForAgentClarify(ctx, c.ID, c.AssignedSeat, sess, 0, last.Excerpt, caseflow.NativeQuestionRef{NextTurn: true, RunID: last.RunID, StepID: last.TaskID, SessionID: sess})
 	}
 	return nil
 }

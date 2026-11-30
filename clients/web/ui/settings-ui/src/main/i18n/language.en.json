@@ -60,5 +60,6 @@
   "settings.s059": "Model endpoint profile URLs, security zones, and auth_env bindings are read-only in the browser; edit [endpoints.*] directly in nerv.toml on the host.",
   "settings.s060": "Auto-propose cases for inbound issues (auto_propose_cases)",
   "settings.s061": "Enabled (create confirmation cards in Decision inbox)",
-  "settings.s062": "Disabled (manual case creation only)"
+  "settings.s062": "Disabled (manual case creation only)",
+  "settings.judgeModel": "Judge model ID"
 }

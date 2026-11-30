@@ -208,5 +208,6 @@
   "cases.archiveSearchLabel": "Search archived cases",
   "cases.archiveSearchPlaceholder": "Search by case ID, goal, details, assigned agent, or issue ref...",
   "cases.archiveNoMatch": "No archived cases match your search.",
-  "cases.archiveEmpty": "All cases in this zone are currently archived."
+  "cases.archiveEmpty": "All cases in this zone are currently archived.",
+  "cases.completionHint": "Specify [report], [change], [go-test], or [change+go-test] after the assignee."
 }

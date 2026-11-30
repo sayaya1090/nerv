@@ -361,7 +361,7 @@ func (sc *Scheduler) execConnectorSync(ctx context.Context) (string, bool, error
 	var firstErr error
 	for _, c := range conns {
 		switch c.Provider {
-		case "confluence", "argocd", "prometheus", "slack", "webhook":
+		case "llm_judge", "confluence", "argocd", "prometheus", "slack", "webhook":
 			continue
 		}
 		sum, pErr := sc.svc.PullExternalConnector(ctx, c.Name)

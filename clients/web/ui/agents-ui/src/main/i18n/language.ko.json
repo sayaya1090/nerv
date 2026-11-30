@@ -33,5 +33,14 @@
   "agents.s032": "받은 요청",
   "agents.s033": "전달된 요청 전문 펼치기",
   "agents.s034": "최근 출력",
-  "agents.s035": "현재 작업"
+  "agents.s035": "현재 작업",
+  "agents.quotaUnknown": "미보고",
+  "agents.quota": "보고된 잔여 쿼터",
+  "agents.costLimit": "런타임 비용 한도",
+  "agents.spent": "보고된 사용 금액",
+  "agents.tokenLimit": "토큰 한도",
+  "agents.tokenUsage": "사용 토큰",
+  "agents.reset": "쿼터 갱신 시각",
+  "agents.asOf": "최근 상태 보고",
+  "agents.caseBudget": "케이스 지출 / 예산"
 }

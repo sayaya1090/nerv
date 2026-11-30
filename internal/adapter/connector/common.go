@@ -104,10 +104,17 @@ func BuildFromConfig(cfg *config.Config, allowLoopbackForTest bool) (map[string]
 	if cfg == nil {
 		return out, nil
 	}
+	judges := map[zone.Zone]bool{}
 	for _, prof := range cfg.AllIntegrations() {
 		var conn port.ExternalConnector
 		var err error
 		switch prof.Provider {
+		case "llm_judge":
+			if judges[prof.Zone] {
+				return nil, fmt.Errorf("duplicate llm_judge for zone %s", prof.Zone)
+			}
+			judges[prof.Zone] = true
+			conn, err = newJudge(prof, allowLoopbackForTest)
 		case "github":
 			conn, err = NewGitHubConnector(prof, allowLoopbackForTest)
 		case "gitlab":
@@ -200,6 +207,10 @@ func isBlockedConnectorIP(ip net.IP, z zone.Zone) bool {
 }
 
 func newSafeHTTPClient(z zone.Zone, allowLoopbackForTest bool) *http.Client {
+	return connectorHTTPClient(z, allowLoopbackForTest, false)
+}
+
+func connectorHTTPClient(z zone.Zone, allowLoopbackForTest, privateOnly bool) *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -215,7 +226,7 @@ func newSafeHTTPClient(z zone.Zone, allowLoopbackForTest bool) *http.Client {
 				return nil, fmt.Errorf("no IP addresses resolved for %q", host)
 			}
 			for _, ipAddr := range ips {
-				if !allowLoopbackForTest && isBlockedConnectorIP(ipAddr.IP, z) {
+				if (!allowLoopbackForTest && isBlockedConnectorIP(ipAddr.IP, z)) || (privateOnly && !ipAddr.IP.IsPrivate() && !(allowLoopbackForTest && ipAddr.IP.IsLoopback())) {
 					return nil, fmt.Errorf("%w: resolved host %q to disallowed IP", ErrConnectorTargetBlocked, host)
 				}
 			}

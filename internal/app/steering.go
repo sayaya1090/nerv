@@ -3,6 +3,7 @@ package app
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,6 +66,8 @@ const (
 // CaseAgentOutputEntry records bounded recent output (and the request sent to the agent) from an investigation,
 // execution, or verification turn on a Case so operators can inspect both request and output before steering.
 type CaseAgentOutputEntry struct {
+	Report         string `json:"report,omitempty"`
+	fullReport     string
 	OutputID       string    `json:"output_id"`
 	RunID          string    `json:"run_id,omitempty"`
 	CaseID         string    `json:"case_id"`
@@ -1199,6 +1202,26 @@ func (s *Service) caseOutputFilePath(z zone.Zone, caseID string) string {
 	return filepath.Join(s.stateRoot, "case-outputs", string(z), sanitizeSeatFilename(caseID)+".jsonl")
 }
 
+func (s *Service) reportPath(entry CaseAgentOutputEntry) string {
+	key := sha256.Sum256([]byte(entry.CaseID + "\x00" + entry.OutputID))
+	return filepath.Join(s.stateRoot, "case-reports", string(entry.Zone), fmt.Sprintf("%x.md", key))
+}
+
+// LoadOutputReport expands the preview only after the caller has selected a visible entry.
+func (s *Service) LoadOutputReport(entry CaseAgentOutputEntry, reader zone.Zone) string {
+	if !zone.CanFlowDirect(entry.Zone, reader) {
+		return ""
+	}
+	if s.stateRoot == "" {
+		return entry.fullReport
+	}
+	raw, err := os.ReadFile(s.reportPath(entry))
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
 // RecordCaseAgentOutput persists a bounded excerpt of a completed, interrupted, or failed agent turn,
 // enforcing strict No-Write-Down zone storage (any secure Case or secure Seat/Task output stays in secure).
 func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutputEntry) error {
@@ -1238,6 +1261,32 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 		entry.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
 
+	if len(rawExcerpt) > maxAgentOutputExcerptBytes {
+		if s.stateRoot == "" {
+			entry.fullReport = rawExcerpt
+		} else {
+			path := s.reportPath(entry)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				return err
+			}
+			f, err := os.CreateTemp(filepath.Dir(path), ".report-*")
+			if err != nil {
+				return err
+			}
+			defer os.Remove(f.Name())
+			_, err = io.WriteString(f, rawExcerpt)
+			closeErr := f.Close()
+			if err != nil {
+				return err
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+			if err = os.Rename(f.Name(), path); err != nil {
+				return err
+			}
+		}
+	}
 	s.inquiryMu.Lock()
 	memKey := string(entry.Zone) + "/" + entry.CaseID
 	if s.stateRoot == "" {

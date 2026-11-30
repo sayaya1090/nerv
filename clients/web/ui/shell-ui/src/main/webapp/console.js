@@ -738,12 +738,13 @@
       const outputView = menu.id === "seats" || menu.id === "agents" || menu.id === "cases";
       const pendingOutput = outputView ? {zone, tails:new Map()} : undefined;
       fetchingOutput = pendingOutput;
-      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone),screen(menu.id)]);
-      if (page !== version) return;
-      hideProgress();
       const curAppPath = appPath();
       const detail = menu.id === "cases" && curAppPath.startsWith("/cases/") ? decodeURIComponent(curAppPath.slice(7))
         : (menu.id === "seats" && curAppPath.startsWith("/seats/") ? decodeURIComponent(curAppPath.slice(7)) : "");
+      const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
+      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+reportQuery),screen(menu.id)]);
+      if (page !== version) return;
+      hideProgress();
       const nextIdx = menus.findIndex(m => m.id === menu.id);
       const routeKey = JSON.stringify([zone, lang, menu.id, detail]);
       const sameRoute = mountedRoute === routeKey;
@@ -984,19 +985,17 @@
   }
   function resolve(caseId,decisionId,option,label,snapshot,evidenceToken) {
     if (submitting || pending || !manager || zone!=="secure") return;
-    const answer=option==="answer_text" ? window.prompt("에이전트에게 전달할 답변") : undefined;
-    if (option==="answer_text" && !answer?.trim()) return;
-    pending={kind:"decision", body:{case_id:caseId, decision_id:decisionId, option, answer, snapshot_token:snapshot, evidence_token:String(evidenceToken||"")}};
+    pending={kind:"decision", body:{case_id:caseId, decision_id:decisionId, option, snapshot_token:snapshot, evidence_token:String(evidenceToken||"")}};
     $("confirm-body").textContent=caseId+" / "+decisionId+"\n"+label;
     openConfirm("shell.confirm.title", "결정 확인", "shell.apply.decision", "결정 적용");
   }
-  async function resolveQuick(caseId,decisionId,option,snapshot) {
+  async function resolveQuick(caseId,decisionId,option,snapshot,answer) {
     if (submitting || pending || !manager || zone!=="secure") return;
     const current=epoch, opt=String(option||"");
     submitting=true;
     try {
       const res = await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({case_id:caseId,decision_id:decisionId,option:opt,snapshot_token:snapshot})});
+        body:JSON.stringify({case_id:caseId,decision_id:decisionId,option:opt,answer:answer||undefined,snapshot_token:snapshot})});
       if (current===epoch) {
         await refresh();
         if (current===epoch) {

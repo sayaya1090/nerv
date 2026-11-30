@@ -1139,7 +1139,7 @@ func TestAutonomousSolveNoDiffCompletionAndNeedsUserInput(t *testing.T) {
 	ep := zone.EndpointProfile{Name: "corp-gw", Zone: zone.Secure, Harnesses: []string{"codex"}, BaseURL: "https://gw.local/v1", FallbackModel: "m1", ApprovedForSecure: true}
 	svc.WithEndpoints([]zone.EndpointProfile{ep})
 
-	del := &needsInputFakeDelegate{delegate: "codex", out: port.RunOutput{Text: "최근 커밋 검토 완료: 회귀 위험이나 누락 사항 없습니다."}}
+	del := &needsInputFakeDelegate{delegate: "codex", out: port.RunOutput{Text: "최근 커밋 검토 완료: 회귀 위험이나 누락 사항 없습니다.\n위 검토 항목 중 코드 수정을 원하시는 항목을 알려주시면 별도 케이스로 반영하겠습니다."}}
 	svc.WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{"codex": del})
 	if err := svc.ProvisionSeat(ctx, archetype.Seat{
 		SeatID: "sec-codex", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, Delegate: "codex",

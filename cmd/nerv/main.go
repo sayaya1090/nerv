@@ -711,6 +711,10 @@ func cmdAgents(dataDir string, args []string) int {
 		state := fs.String("state", "healthy", "state (healthy|degraded|quota_exhausted|rate_limited|auth_expired|unreachable)")
 		ep := fs.String("endpoint", "", "optional endpoint profile name")
 		mod := fs.String("model", "", "optional model identifier")
+		usedUSD := fs.Float64("used-usd", 0, "reported spend in the current quota window")
+		limitUSD := fs.Float64("limit-usd", 0, "reported USD limit for the current window")
+		usedTokens := fs.Int64("used-tokens", 0, "reported token usage for the current window")
+		limitTokens := fs.Int64("limit-tokens", 0, "reported token limit for the current window")
 		rem := fs.Float64("remaining", -1, "remaining quota percentage (0..100)")
 		resetAt := fs.String("reset", "", "quota reset time (e.g. 15:00 or RFC3339)")
 		note := fs.String("note", "", "status/error note")
@@ -729,7 +733,7 @@ func cmdAgents(dataDir string, args []string) int {
 			Endpoint:    strings.TrimSpace(*ep),
 			Zone:        zone.Zone(*z),
 			State:       telemetry.HealthState(*state),
-			Quota:       telemetry.QuotaWindow{RemainingPct: *rem, ResetAt: *resetAt},
+			Quota:       telemetry.QuotaWindow{UsedUSD: *usedUSD, LimitUSD: *limitUSD, UsedTokens: *usedTokens, LimitTokens: *limitTokens, RemainingPct: *rem, ResetAt: *resetAt},
 			LastError:   *note,
 		}
 		if err := svc.RecordDelegateStatus(ctx, st); err != nil {

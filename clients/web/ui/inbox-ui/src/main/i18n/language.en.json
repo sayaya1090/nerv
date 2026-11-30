@@ -66,5 +66,7 @@
   "inbox.s065": "Agent input request",
   "inbox.sendingStatus": "Sending...",
   "inbox.sendFailed": "Failed to send",
-  "inbox.retrySend": "Resend message"
+  "inbox.retrySend": "Resend message",
+  "inbox.instructionLabel": "Instructions for the agent",
+  "inbox.sendInstruction": "Send instructions"
 }

@@ -75,3 +75,18 @@ flowchart LR
 - [도메인/포트/어댑터 클래스 다이어그램](docs/CLASS_DIAGRAM.md) — 코어 엔티티 및 헥사고날 포트/어댑터 구조도
 - [런타임/CLI 운영 및 검증 가이드](docs/OPERATIONS.md) — `.nerv` 물리 레이아웃, `nerv.toml` 설정, `nerv` CLI 전 명령어 레퍼런스, 내장 러너 및 즉시 롤백 절차
 - [웹 콘솔 아키텍처 명세](docs/WEB_UI.md) — `handbook` 기반 GWT 멀티모듈(`nerv-bridge`, `ui-components`, `shell-ui` 외 화면 모듈 8종: `inbox`, `cases`, `hub`, `seats`, `releases`, `agents`, `cost`, `settings`), Go BFF 단일 WebSocket 통합 이벤트 스트림 + `sayaya-rx`, 다크/라이트 테마, 다국어 및 Playwright 검증 규약
+
+### Optional judgment connector
+
+An integration with provider `llm_judge` selects an OpenAI-compatible Chat Completions API and model for its zone. It evaluates case and step completion, related-case suggestions, Todo plans, and seat recommendations. Configure at most one judge per zone. Omitting it uses native harness events and existing workflow checks without model calls.
+
+```toml
+[integrations.review]
+provider = "llm_judge"
+zone = "secure"
+api_base_url = "https://models.corp.internal/v1"
+model = "review-model"
+auth_env = "NERV_JUDGE_TOKEN"
+```
+
+The secure judge connects to a private IP. Agent runtime cards show the latest reported quota window. To supply a measurement, run e.g. `nerv agents report -delegate codex -zone secure -remaining 37 -limit-usd 80 -used-usd 50.4 -reset 15:00`. Case budgets are tracked separately from provider limits.

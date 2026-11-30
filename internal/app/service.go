@@ -933,7 +933,9 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 				c.AssignedSession = defaultCaseSessionID(id)
 			}
 		}
-	} else if autoSeat := s.pickDefaultSeatForCase(ctx, z, c.ExternalRef, cleanGoal+" "+cleanDetails); autoSeat != "" {
+	} else if autoSeat, judgeErr := s.pickDefaultSeatForCase(ctx, z, c.ExternalRef, cleanGoal+" "+cleanDetails); judgeErr != nil {
+		return nil, judgeErr
+	} else if autoSeat != "" {
 		c.AssignedSeat = autoSeat
 		if explicitSess != "" {
 			c.AssignedSession = explicitSess
@@ -1486,7 +1488,11 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 				moveSeat = strings.TrimSpace(decItem.CaseProposal.SuggestedSeat)
 			}
 			if moveSeat == "" {
-				moveSeat = s.pickDefaultSeatForCase(ctx, c.Zone, c.ExternalRef, c.Goal)
+				var err error
+				moveSeat, err = s.pickDefaultSeatForCase(ctx, c.Zone, c.ExternalRef, c.Goal)
+				if err != nil {
+					return err
+				}
 			}
 			if moveSeat != "" {
 				c.AssignedSeat = moveSeat

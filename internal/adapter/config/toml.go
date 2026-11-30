@@ -50,6 +50,7 @@ type CanaryMetricSpec struct {
 // IntegrationProfile configures a Thin Governance Envelope external connector (`[integrations.<name>]` in nerv.toml).
 // Credentials are referenced strictly via environment variable names (`auth_env`, `webhook_secret_env`), never inline secrets.
 type IntegrationProfile struct {
+	Model             string                      `json:"model,omitempty"`
 	Name              string                      `json:"name"`
 	Provider          string                      `json:"provider"`                     // "github" | "gitlab" | "confluence" | "argocd" | "prometheus" | "jira" | "linear" | "sentry" | "alertmanager" | "slack" | "webhook"
 	Repo              string                      `json:"repo,omitempty"`               // "owner/repo" for github, "group/project" for gitlab
@@ -229,7 +230,7 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 					ip.SyncMode = "envelope_only"
 				}
 				switch strings.ToLower(currentSection) {
-				case "github", "gitlab", "confluence", "argocd", "prometheus", "jira", "linear", "sentry", "alertmanager", "slack", "webhook":
+				case "llm_judge", "github", "gitlab", "confluence", "argocd", "prometheus", "jira", "linear", "sentry", "alertmanager", "slack", "webhook":
 					if ip.Provider == "" {
 						ip.Provider = strings.ToLower(currentSection)
 					}
@@ -470,6 +471,8 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 					ip.ParentPageID = s
 				case "app":
 					ip.App = s
+				case "model":
+					ip.Model = s
 				case "canary_window":
 					ip.CanaryWindow = s
 				case "zone":
@@ -1058,6 +1061,9 @@ func FormatTOML(c *Config) string {
 		}
 		if strings.TrimSpace(ip.App) != "" {
 			fmt.Fprintf(&b, "app = %s\n", strconv.Quote(strings.TrimSpace(ip.App)))
+		}
+		if ip.Model != "" {
+			fmt.Fprintf(&b, "model = %s\n", strconv.Quote(ip.Model))
 		}
 		if strings.TrimSpace(ip.CanaryWindow) != "" {
 			fmt.Fprintf(&b, "canary_window = %s\n", strconv.Quote(strings.TrimSpace(ip.CanaryWindow)))

@@ -85,8 +85,15 @@ public class Agents implements EntryPoint {
                 }
 
                 String key = "agent/" + agentZone + "/" + delegateName;
+                JSONObject budgets = obj(payload, "case_budgets");
+                JSONObject shownBudgets = new JSONObject();
+                if (liveCaseIds.isEmpty() && !str(row,"active_case_id").isEmpty()) liveCaseIds.add(str(row,"active_case_id"));
+                for (String cid : liveCaseIds) {
+                    JSONObject budget = obj(budgets, cid);
+                    if (budget != null) shownBudgets.put(cid, budget);
+                }
                 HTMLElement card = panelAt(lanesByState[laneIndex(str(row, "state"))], key,
-                        () -> renderAgent(row, delegateName, liveCaseIds), row, liveCaseIds);
+                        () -> renderAgent(row, delegateName, liveCaseIds, shownBudgets), row, liveCaseIds, shownBudgets);
                 HTMLElement outputs = (HTMLElement) card.querySelector(".runtime-outputs");
                 renderRunPanels(outputs, key, payload, row, delegateName, agentZone, matchedRuns);
             }
@@ -105,7 +112,7 @@ public class Agents implements EntryPoint {
         }
     }
 
-    private void renderAgent(JSONObject row, String delegateName, Set<String> liveCaseIds) {
+    private void renderAgent(JSONObject row, String delegateName, Set<String> liveCaseIds, JSONObject budgets) {
         String st = str(row, "state");
         String tone = new String[]{"active", "neutral", "warn", "error"}[laneIndex(st)];
         HTMLElement c = cardIn(root(), str(row, "model_family"), delegateName, st, tone);
@@ -117,6 +124,20 @@ public class Agents implements EntryPoint {
         field(c, Labels.t("agents.s008", "모델"), str(row, "model"));
         field(c, Labels.t("agents.s009", "엔드포인트"), str(row, "endpoint"));
         field(c, Labels.t("agents.s010", "작업 중인 케이스"), activeCaseDisplay);
+        JSONObject quota = obj(row, "quota");
+        String unknown = Labels.t("agents.quotaUnknown", "미보고");
+        String remaining = str(quota, "remaining_pct");
+        field(c, Labels.t("agents.quota", "보고된 잔여 쿼터"), remaining.isEmpty() || num(quota,"remaining_pct") < 0 ? unknown : remaining + "%");
+        field(c, Labels.t("agents.costLimit","런타임 비용 한도"), num(quota,"limit_usd") > 0 ? "$" + str(quota,"limit_usd") : unknown);
+        if (num(quota,"used_usd") > 0) field(c,Labels.t("agents.spent","보고된 사용 금액"), "$" + str(quota,"used_usd"));
+        if (num(quota,"limit_tokens") > 0) field(c,Labels.t("agents.tokenLimit","토큰 한도"), str(quota,"limit_tokens"));
+        if (num(quota,"used_tokens") > 0) field(c,Labels.t("agents.tokenUsage","사용 토큰"), str(quota,"used_tokens"));
+        if (!str(quota,"reset_at").isEmpty()) field(c, Labels.t("agents.reset","쿼터 갱신 시각"),str(quota,"reset_at"));
+        if (!str(row,"updated_at").isEmpty()) field(c,Labels.t("agents.asOf","최근 상태 보고"),str(row,"updated_at"));
+        for (String cid : liveCaseIds) {
+            JSONObject budget = obj(budgets, cid);
+            if (budget != null) field(c,cid+" "+Labels.t("agents.caseBudget","케이스 지출 / 예산"),"$"+str(budget,"spent")+" / $"+str(budget,"limit"));
+        }
         field(c, Labels.t("agents.s011", "최근 오류"), str(row, "last_error"));
         field(c, Labels.t("agents.s012", "복구 안내"), str(row, "recovery_hint"));
 

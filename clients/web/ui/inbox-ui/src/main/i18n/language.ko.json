@@ -66,5 +66,7 @@
   "inbox.s065": "에이전트 확인 요청",
   "inbox.sendingStatus": "보내는 중...",
   "inbox.sendFailed": "전송 실패",
-  "inbox.retrySend": "다시 보내기"
+  "inbox.retrySend": "다시 보내기",
+  "inbox.instructionLabel": "에이전트에게 전달할 지시사항",
+  "inbox.sendInstruction": "지시사항 보내기"
 }

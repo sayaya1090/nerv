@@ -188,6 +188,12 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if outText == "" {
 		outText = strings.TrimSpace(liveTail)
 	}
+	if out.NeedsUserInput {
+		outStatus = "awaiting_input"
+		if outText == "" {
+			outText = out.QuestionText
+		}
+	}
 	if interrupted {
 		outStatus = "interrupted"
 	} else if err != nil {

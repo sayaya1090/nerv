@@ -52,6 +52,10 @@ func (s *Service) RecordDelegateStatus(ctx context.Context, st telemetry.Delegat
 			st.ActiveTaskID = ""
 		}
 	}
+	q := st.Quota
+	if (q.RemainingPct < 0 && q.RemainingPct != -1) || q.RemainingPct > 100 || q.UsedUSD < 0 || q.LimitUSD < 0 || q.UsedTokens < 0 || q.LimitTokens < 0 {
+		return errors.New("invalid reported quota window")
+	}
 	st.ApplyQuotaHeadroom()
 	if st.UpdatedAt == "" {
 		st.UpdatedAt = time.Now().Format(time.RFC3339)
@@ -153,6 +157,9 @@ func (s *Service) ListDelegateStatusesWithOpenCases(ctx context.Context, readerZ
 	out := make([]telemetry.DelegateStatus, 0, len(keys))
 	for _, k := range keys {
 		item := byKey[k]
+		if switchedAfterStatus[k] {
+			item.Quota = telemetry.QuotaWindow{RemainingPct: -1}
+		}
 		if rt, ok := routeByDelegate[k]; ok {
 			if item.Endpoint == "" || switchedAfterStatus[k] {
 				if rt.endpoint != "" {
