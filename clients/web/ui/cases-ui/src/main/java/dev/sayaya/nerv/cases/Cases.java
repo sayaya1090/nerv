@@ -77,6 +77,10 @@ public class Cases implements EntryPoint {
         }
     }
 
+    private String resolveCaseSessionTitle(String seatId, String sessionId, String caseGoal) {
+        return SessionSuggestBox.resolveSessionTitle(payloadForSessionTitles, seatId, sessionId, caseGoal);
+    }
+
     private static String suggestNextCaseId(JSONObject payload) {
         int maxNum = 0;
         Set<String> existing = new LinkedHashSet<>();
@@ -595,10 +599,11 @@ public class Cases implements EntryPoint {
                 List<JSONValue> recentOutputs = values(row, "recent_outputs");
 
                 HTMLElement targetLane = caseLanes[operationalLane(state, !activeRuns.isEmpty(), !recentOutputs.isEmpty())];
+                String resolvedCardSess = resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
                 JSONObject cardInputs = fields(row, "case_id", "goal", "state", "assigned_seat", "assigned_session", "steps", "external_links",
                         "aborted", "archived", "gates_passed", "gates_total", "appetite", "forecast");
                 HTMLElement card = panelAt(targetLane, "card/" + id, () -> renderOverviewCard(row),
-                        cardInputs, !activeRuns.isEmpty(), values(row, "steering_notes").size());
+                        cardInputs, resolvedCardSess, !activeRuns.isEmpty(), values(row, "steering_notes").size());
                 HTMLElement preview = (HTMLElement) card.querySelector(".case-output-slot");
                 panelAt(preview, "preview/" + id, () -> renderCaseCardOutputSnippet(root(), activeRuns, recentOutputs), activeRuns, recentOutputs);
             }
@@ -736,9 +741,15 @@ public class Cases implements EntryPoint {
             HTMLElement pills = add(c, "div", "");
             pills.className = "case-steer-pills";
             if (!cardAssignedSeat.isEmpty()) {
+                String sessTitle = resolveCaseSessionTitle(cardAssignedSeat, cardAssignedSess, str(row, "goal"));
                 String badgeTxt = Labels.t("cases.s189", "배속 담당 에이전트") + ": " + cardAssignedSeat
-                        + (cardAssignedSess.isEmpty() ? "" : " (" + cardAssignedSess + ")");
-                add(pills, "small", badgeTxt).setAttribute("data-tone", "neutral");
+                        + (sessTitle.isEmpty() ? "" : " (" + sessTitle + ")");
+                HTMLElement assignPill = add(pills, "small", badgeTxt);
+                assignPill.setAttribute("data-tone", "neutral");
+                if (!cardAssignedSess.isEmpty()) {
+                    assignPill.title = cardAssignedSess;
+                    assignPill.setAttribute("data-session-id", cardAssignedSess);
+                }
             }
             if (!activeRuns.isEmpty()) {
                 add(pills, "small", Labels.t("cases.s151", "실시간 실행 중")).setAttribute("data-tone", "active");
@@ -842,7 +853,8 @@ public class Cases implements EntryPoint {
             dynamicStageStepper(root(), parseCaseSteps(row), state);
         }, fields(row, "external_links", "steps", "state"));
 
-        panelAt(overview, "overview", () -> renderOverviewMetrics(row), fields(row, "details", "assigned_seat", "assigned_session",
+        String resolvedDetailSess = resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
+        panelAt(overview, "overview", () -> renderOverviewMetrics(row), resolvedDetailSess, fields(row, "details", "assigned_seat", "assigned_session",
                 "gates_passed", "gates_total", "appetite", "forecast", "max_retries", "evidence_secured", "pact_id", "gate_tasks", "decisions"));
         List<String> openDecisionIds = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {
@@ -953,8 +965,14 @@ public class Cases implements EntryPoint {
         String detailAssignedSeat = str(row, "assigned_seat");
         String detailAssignedSess = str(row, "assigned_session");
         if (!detailAssignedSeat.isEmpty()) {
-            String assignVal = detailAssignedSeat + (detailAssignedSess.isEmpty() ? "" : " (" + Labels.t("cases.s188", "세션: ") + detailAssignedSess + ")");
+            String sessTitle = resolveCaseSessionTitle(detailAssignedSeat, detailAssignedSess, str(row, "goal"));
+            String assignVal = detailAssignedSeat + (sessTitle.isEmpty() ? "" : " (" + Labels.t("cases.s188", "세션: ") + sessTitle + ")");
             fieldWithIcon(metricsGrid, Labels.t("cases.s189", "배속 담당 에이전트"), assignVal, Icons.USERS);
+            if (!detailAssignedSess.isEmpty() && metricsGrid.lastElementChild != null) {
+                HTMLElement lastField = (HTMLElement) metricsGrid.lastElementChild;
+                lastField.title = detailAssignedSess;
+                lastField.setAttribute("data-session-id", detailAssignedSess);
+            }
         }
         populateCaseMetrics(metricsGrid, row, true);
         fieldWithIcon(metricsGrid, Labels.t("cases.s014", "증거 확보"), bool(row, "evidence_secured") ? Labels.t("cases.s015", "확보") : Labels.t("cases.s016", "대기"), Icons.FILE_LINES);
@@ -1262,7 +1280,11 @@ public class Cases implements EntryPoint {
                 add(meta, "div", targetPrefix + (dir.isEmpty() ? Labels.t("cases.s153", "실행 중단") : dir)).className = "inquiry-q";
 
                 if (!noteSess.isEmpty()) {
-                    add(meta, "small", Labels.t("cases.s188", "세션: ") + noteSess).setAttribute("data-tone", "neutral");
+                    String sessTitle = resolveCaseSessionTitle(seat, noteSess, str(row, "goal"));
+                    HTMLElement sBadge = add(meta, "small", Labels.t("cases.s188", "세션: ") + sessTitle);
+                    sBadge.setAttribute("data-tone", "neutral");
+                    sBadge.title = noteSess;
+                    sBadge.setAttribute("data-session-id", noteSess);
                 }
 
                 String actLabel = "interrupt_and_steer".equals(act) ? Labels.t("cases.s152", "실행 중단 후 새 지시 적용")
@@ -1393,8 +1415,9 @@ public class Cases implements EntryPoint {
             if (rawOut.isEmpty() && reqSum.isEmpty() && reqFull.isEmpty()) continue;
             displayed++;
             String key = str(ar, "run_id");
+            String arSessTitle = resolveCaseSessionTitle(str(ar, "seat_id"), str(ar, "session_id"), "");
             HTMLElement item = panelAt(outputList, "live/" + (key.isEmpty() ? i : key), () -> renderLiveOutput(ar, reqSum, reqFull),
-                    fields(ar, "seat_id", "delegate", "task_id", "session_id", "mode"), reqSum, reqFull);
+                    fields(ar, "seat_id", "delegate", "task_id", "session_id", "mode"), arSessTitle, reqSum, reqFull);
             updateLiveOutput(item, rawOut);
         }
 
@@ -1411,7 +1434,8 @@ public class Cases implements EntryPoint {
             shown++;
             final String text = excerpt;
             String key = str(ro, "output_id");
-            panelAt(outputList, "history/" + (key.isEmpty() ? i : key), () -> renderOutputHistory(ro, text, reqSum, reqFull), ro);
+            String roSessTitle = resolveCaseSessionTitle(str(ro, "seat_id"), str(ro, "session_id"), "");
+            panelAt(outputList, "history/" + (key.isEmpty() ? i : key), () -> renderOutputHistory(ro, text, reqSum, reqFull), ro, roSessTitle);
         }
 
         if (displayed == 0) panelAt(outputList, "empty-feed", () ->
@@ -1430,8 +1454,13 @@ public class Cases implements EntryPoint {
         String who = str(ar, "seat_id") + " / " + str(ar, "delegate");
         if (!str(ar, "task_id").isEmpty()) who += " [" + str(ar, "task_id") + "]";
         add(meta, "strong", who);
-        if (!str(ar, "session_id").isEmpty()) {
-            add(meta, "small", Labels.t("cases.s188", "세션: ") + str(ar, "session_id")).setAttribute("data-tone", "neutral");
+        String arSess = str(ar, "session_id");
+        if (!arSess.isEmpty()) {
+            String sessTitle = resolveCaseSessionTitle(str(ar, "seat_id"), arSess, "");
+            HTMLElement sBadge = add(meta, "small", Labels.t("cases.s188", "세션: ") + sessTitle);
+            sBadge.setAttribute("data-tone", "neutral");
+            sBadge.title = arSess;
+            sBadge.setAttribute("data-session-id", arSess);
         }
         add(meta, "small", Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
 
@@ -1468,8 +1497,13 @@ public class Cases implements EntryPoint {
         String who = str(ro, "seat_id") + " / " + str(ro, "delegate");
         if (!str(ro, "task_id").isEmpty()) who += " [" + str(ro, "task_id") + "]";
         add(meta, "strong", who);
-        if (!str(ro, "session_id").isEmpty()) {
-            add(meta, "small", Labels.t("cases.s188", "세션: ") + str(ro, "session_id")).setAttribute("data-tone", "neutral");
+        String roSess = str(ro, "session_id");
+        if (!roSess.isEmpty()) {
+            String sessTitle = resolveCaseSessionTitle(str(ro, "seat_id"), roSess, "");
+            HTMLElement sBadge = add(meta, "small", Labels.t("cases.s188", "세션: ") + sessTitle);
+            sBadge.setAttribute("data-tone", "neutral");
+            sBadge.title = roSess;
+            sBadge.setAttribute("data-session-id", roSess);
         }
 
         String badgeText = "interrupted".equals(status) ? Labels.t("cases.s161", "실행 중단됨")

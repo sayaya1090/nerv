@@ -607,7 +607,7 @@
         model: s.model || "", zone: s.zone, agent_state: ag?.state || "idle"
       });
     }
-    const squads = casesFor(z).map(c => {
+    const squads = casesFor(z).filter(c => !c.archived).map(c => {
       const cells = {};
       const taskNodes = (c.dag_nodes || []).filter(n => n.kind === "task");
       if (taskNodes.length > 0) {

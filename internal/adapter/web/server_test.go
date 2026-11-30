@@ -3374,8 +3374,40 @@ func TestMenusCaseBadgeExcludesArchivedCases(t *testing.T) {
 		return -1
 	}
 
+	readMatrixCaseIDs := func(endpoint string) []string {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570"+endpoint+"?zone=secure", nil)
+		req.Header.Set("X-Nerv-Token", "mgr-tok")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s status=%d body=%s", endpoint, w.Code, w.Body.String())
+		}
+		var resp struct {
+			SquadMatrix struct {
+				Squads []struct {
+					CaseID string `json:"case_id"`
+				} `json:"squads"`
+			} `json:"squad_matrix"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, 0, len(resp.SquadMatrix.Squads))
+		for _, sq := range resp.SquadMatrix.Squads {
+			out = append(out, sq.CaseID)
+		}
+		return out
+	}
+
 	if got := readCasesBadge(); got != 2 {
 		t.Fatalf("expected initial cases badge = 2, got %d", got)
+	}
+	if ids := readMatrixCaseIDs("/api/cases"); len(ids) != 2 {
+		t.Fatalf("expected 2 cases in /api/cases squad_matrix before archive, got %v", ids)
+	}
+	if ids := readMatrixCaseIDs("/api/agents"); len(ids) != 2 {
+		t.Fatalf("expected 2 cases in /api/agents squad_matrix before archive, got %v", ids)
 	}
 
 	archReq, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:8570/api/cases/CASE-DONE-1/archive", bytes.NewBufferString(`{"archived":true}`))
@@ -3390,6 +3422,12 @@ func TestMenusCaseBadgeExcludesArchivedCases(t *testing.T) {
 	if got := readCasesBadge(); got != 1 {
 		t.Fatalf("expected cases badge = 1 after archiving CASE-DONE-1, got %d", got)
 	}
+	if ids := readMatrixCaseIDs("/api/cases"); len(ids) != 1 || ids[0] != "CASE-ACTIVE-1" {
+		t.Fatalf("expected /api/cases squad_matrix to exclude archived CASE-DONE-1, got %v", ids)
+	}
+	if ids := readMatrixCaseIDs("/api/agents"); len(ids) != 1 || ids[0] != "CASE-ACTIVE-1" {
+		t.Fatalf("expected /api/agents squad_matrix to exclude archived CASE-DONE-1, got %v", ids)
+	}
 
 	unarchReq, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:8570/api/cases/CASE-DONE-1/archive", bytes.NewBufferString(`{"archived":false}`))
 	unarchReq.Header.Set("X-Nerv-Token", "mgr-tok")
@@ -3402,5 +3440,11 @@ func TestMenusCaseBadgeExcludesArchivedCases(t *testing.T) {
 	}
 	if got := readCasesBadge(); got != 2 {
 		t.Fatalf("expected cases badge = 2 after unarchiving CASE-DONE-1, got %d", got)
+	}
+	if ids := readMatrixCaseIDs("/api/cases"); len(ids) != 2 {
+		t.Fatalf("expected 2 cases in /api/cases squad_matrix after unarchive, got %v", ids)
+	}
+	if ids := readMatrixCaseIDs("/api/agents"); len(ids) != 2 {
+		t.Fatalf("expected 2 cases in /api/agents squad_matrix after unarchive, got %v", ids)
 	}
 }

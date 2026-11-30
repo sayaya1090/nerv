@@ -308,7 +308,7 @@ public final class SessionSuggestBox {
     public static String displayLabel(SessionItem item) {
         if (item == null) return Labels.t("session.defaultTab", "기본 대화");
         String sid = item.sessionId == null ? "" : item.sessionId.trim();
-        String t = item.title == null ? "" : item.title.trim();
+        String t = item.title == null ? "" : item.title.replaceAll("\\s+", " ").trim();
         String defPrefix = "기본 세션 (default) - ";
         if (t.startsWith(defPrefix)) {
             t = t.substring(defPrefix.length()).trim();
@@ -320,6 +320,47 @@ public final class SessionSuggestBox {
             return Labels.t("session.defaultTab", "기본 대화");
         }
         return sid;
+    }
+
+    public static String resolveSessionTitle(JSONObject payload, String seatId, String sessionId, String fallbackTitle) {
+        if (sessionId == null || sessionId.trim().isEmpty()) return "";
+        String cleanSid = sessionId.trim();
+        JSONObject metaMap = obj(payload, "seat_session_meta");
+        if (metaMap != null) {
+            List<String> keys = new ArrayList<>();
+            if (seatId != null && !seatId.trim().isEmpty()) {
+                keys.add(seatId.trim());
+            }
+            for (String k : metaMap.keySet()) {
+                if (!keys.contains(k)) keys.add(k);
+            }
+            for (String key : keys) {
+                for (JSONValue mv : values(metaMap, key)) {
+                    JSONObject mo = mv.isObject();
+                    if (mo == null || !cleanSid.equals(str(mo, "session_id"))) continue;
+                    SessionItem item = new SessionItem(
+                            cleanSid,
+                            str(mo, "title"),
+                            str(mo, "preview"),
+                            str(mo, "match_snippet"),
+                            str(mo, "updated_at"),
+                            str(mo, "source")
+                    );
+                    String label = displayLabel(item);
+                    if (!label.equals(cleanSid) || "default".equals(cleanSid)) {
+                        return label;
+                    }
+                }
+            }
+        }
+        if ("default".equals(cleanSid)) {
+            return Labels.t("session.defaultTab", "기본 대화");
+        }
+        String fb = fallbackTitle == null ? "" : fallbackTitle.replaceAll("\\s+", " ").trim();
+        if (!fb.isEmpty() && cleanSid.startsWith("case-")) {
+            return fb;
+        }
+        return cleanSid;
     }
 
     private void syncNewInputVisibility() {

@@ -99,6 +99,7 @@ async function run() {
     await manager.locator('md-outlined-card[data-case-id="CASE-07"] .archive-case-btn').click();
     await manager.getByText('케이스(CASE-07)를 아카이브했습니다.', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.case-board md-outlined-card[data-case-id="CASE-07"]').count(), 0, 'archived case must disappear from active Kanban board');
+    assert.equal(await manager.locator('.squad-matrix .squad-row-head', {hasText: 'CASE-07'}).count(), 0, 'archived case must disappear from squad matrix');
     const casesBadgeAfterArch = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/cases`);
     assert.equal(casesBadgeAfterArch, casesBadgeBeforeArch - 1, 'archiving a case must decrement the Cases menu badge count');
     await manager.locator('#archived-cases-panel > summary').click();
@@ -109,6 +110,7 @@ async function run() {
     await manager.locator('#archive-case-search input').fill('');
     await manager.locator('[data-archived-case="CASE-07"] .unarchive-case-btn').click();
     await manager.locator('.case-board md-outlined-card[data-case-id="CASE-07"]').waitFor();
+    await manager.locator('.squad-matrix .squad-row-head', {hasText: 'CASE-07'}).waitFor();
     const casesBadgeRestored = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/cases`);
     assert.equal(casesBadgeRestored, casesBadgeBeforeArch, 'unarchiving a case must restore the Cases menu badge count');
     const emptyBoxSpan = await manager.evaluate(() => {
@@ -282,7 +284,8 @@ async function run() {
     await manager.locator('#inv-question textarea').fill('배치 쿼리 경합 지점 확인\n락 대기 여부도 함께 조사');
     await manager.locator('#run-investigate-btn').click();
     await manager.getByText('원인 조사를 완료했습니다', {exact: false}).first().waitFor();
-    await manager.locator('#case-agent-output-feed').getByText('세션: repro-sess-1').first().waitFor();
+    await manager.locator('#case-agent-output-feed [data-session-id="repro-sess-1"]').filter({hasText: '세션: 배치 쿼리 경합 지점 확인'}).first().waitFor();
+    await manager.locator('[data-case-detail="CASE-WEB-01"] .field[data-session-id="repro-sess-1"]').filter({hasText: '세션: 배치 쿼리 경합 지점 확인'}).waitFor();
     await manager.locator('#submit-pact-btn').click();
     await manager.getByText('실행 계획 승인을 요청했습니다', {exact: false}).first().waitFor();
     await manager.locator(`#railNav .dest[href="${base}/inbox"]`).click();

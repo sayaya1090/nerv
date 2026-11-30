@@ -1054,15 +1054,17 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			CanExportRetro:   canRetro,
 			CanPublishWiki:   canWiki,
 		})
-		byTaskGate := make(map[string]matrixGateStatus, len(gateTasks))
-		for _, gt := range gateTasks {
-			byTaskGate[gt.TaskID] = matrixGateStatus{Passed: gt.Passed, Verifier: gt.VerifierDelegate}
+		if !archMeta.Archived {
+			byTaskGate := make(map[string]matrixGateStatus, len(gateTasks))
+			for _, gt := range gateTasks {
+				byTaskGate[gt.TaskID] = matrixGateStatus{Passed: gt.Passed, Verifier: gt.VerifierDelegate}
+			}
+			loadedForMatrix = append(loadedForMatrix, loadedCaseForMatrix{
+				Case:    &cCopy,
+				RawPact: rawPact,
+				ByGate:  byTaskGate,
+			})
 		}
-		loadedForMatrix = append(loadedForMatrix, loadedCaseForMatrix{
-			Case:    &cCopy,
-			RawPact: rawPact,
-			ByGate:  byTaskGate,
-		})
 	}
 	fleetForMatrix, _ := s.svc.ListDelegateStatusesWithOpenCases(r.Context(), z, openCaseIDs)
 	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleetForMatrix)
@@ -3386,7 +3388,9 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		loadedForMatrix = append(loadedForMatrix, loadedCaseForMatrix{Case: c, RawPact: rawPact, ByGate: byTaskGate})
+		if !s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived {
+			loadedForMatrix = append(loadedForMatrix, loadedCaseForMatrix{Case: c, RawPact: rawPact, ByGate: byTaskGate})
+		}
 	}
 	fleet, err := s.svc.ListDelegateStatusesWithOpenCases(r.Context(), z, openCaseIDs)
 	if err != nil {
@@ -4074,6 +4078,9 @@ func (s *Server) buildSquadMatrix(ctx context.Context, z zone.Zone) squadMatrixV
 			continue
 		}
 		if z == zone.Open && c.Zone != zone.Open {
+			continue
+		}
+		if s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived {
 			continue
 		}
 		var rawPact *pact.Pact
