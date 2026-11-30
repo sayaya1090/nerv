@@ -31,8 +31,8 @@ func TestModelFlagsDefaultSandboxReadDenyAndEgressProxy(t *testing.T) {
 		t.Fatalf("expected -model on magi, got %v err=%v", magiArgs, err)
 	}
 	claudeArgs, err := delegate.BuildExecuteArgsWithModel("claude", "/tmp", 1.0, 5, "claude-sonnet-4-6")
-	if err != nil || !slices.Contains(claudeArgs, "--model") {
-		t.Fatalf("expected --model on claude, got %v err=%v", claudeArgs, err)
+	if err != nil || !slices.Contains(claudeArgs, "--model") || !slices.Contains(claudeArgs, "--verbose") {
+		t.Fatalf("expected --model and --verbose on claude execute, got %v err=%v", claudeArgs, err)
 	}
 	ocConsult, err := delegate.BuildConsultArgsWithModel("opencode", "/tmp", "/tmp/schema.json", "ollama/qwen2.5-coder:32b#high")
 	if err != nil || !slices.Contains(ocConsult, "plan") || !slices.Contains(ocConsult, "--model") {

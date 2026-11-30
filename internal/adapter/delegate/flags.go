@@ -173,7 +173,7 @@ func BuildExecuteArgsWithModel(harness, cellPath string, maxBudgetUSD float64, m
 			args = append(args, "--print-timeout", fmt.Sprintf("%dm", maxMinutes))
 		}
 	case "claude":
-		args = []string{"-p", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--output-format", "stream-json"}
+		args = []string{"-p", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--output-format", "stream-json"}
 		if model != "" {
 			args = append(args, "--model", model)
 		}
