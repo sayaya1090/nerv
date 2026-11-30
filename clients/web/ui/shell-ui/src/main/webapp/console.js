@@ -1212,9 +1212,11 @@
       interruptible: true,
       pendingNotice: t("shell.ops.solving_case", "담당 에이전트가 케이스를 끝까지 자율 수행하는 중…"),
       onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
-      doneNotice: res => res?.resulting_hill_state === "blocked_on_decision"
-        ? t("shell.done.case_clarify_inbox", "담당 에이전트가 추가 확인을 요청해 결정 수신함에 등록했습니다 ({id}).", {id: caseId})
-        : t("shell.done.case_solved", "담당 에이전트 자율 수행을 완료했습니다 ({id}).", {id: caseId})
+      doneNotice: res => res?.async
+        ? t("shell.done.case_solve_started", "담당 에이전트 자율 수행을 백그라운드에서 시작했습니다 ({id}).", {id: caseId})
+        : (res?.resulting_hill_state === "blocked_on_decision"
+          ? t("shell.done.case_clarify_inbox", "담당 에이전트가 추가 확인을 요청해 결정 수신함에 등록했습니다 ({id}).", {id: caseId})
+          : t("shell.done.case_solved", "담당 에이전트 자율 수행을 완료했습니다 ({id}).", {id: caseId}))
     });
   }
   function updateCaseSteps(caseId, stepsJson, onResult) {

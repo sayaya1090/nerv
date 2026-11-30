@@ -2196,37 +2196,51 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "웹 실행 엔진이 비활성 상태입니다 (nerv-web -enable-execution 옵션으로 기동하세요)")
 		return
 	}
+	if s.bgCtx == nil || s.bgCtx.Err() != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "서버가 종료 중입니다")
+		return
+	}
+	cLoaded, lErr := s.svc.LoadCase(r.Context(), caseID)
+	if lErr != nil || cLoaded == nil {
+		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("케이스 %q를 찾을 수 없습니다", caseID))
+		return
+	}
 	if !s.acquireCaseExecutionSlot(caseID) {
 		writeJSONError(w, http.StatusConflict, "해당 케이스에서 이미 에이전트 작업이 실행 중입니다")
 		return
 	}
-	defer s.releaseCaseExecutionSlot(caseID)
 
-	res, err := s.svc.SolveCaseAutonomously(r.Context(), app.AutonomousSolveRequest{
+	solveReq := app.AutonomousSolveRequest{
 		CaseID:       caseID,
 		SeatID:       strings.TrimSpace(req.SeatID),
 		SessionID:    strings.TrimSpace(req.SessionID),
 		TargetBranch: strings.TrimSpace(req.TargetBranch),
 		Prompt:       strings.TrimSpace(req.Prompt),
 		ResetFresh:   req.ResetFresh,
-	})
-	if err != nil {
-		s.broadcastSSE(zone.Secure)
-		s.broadcastSSE(zone.Open)
-		status := http.StatusBadRequest
-		if errors.Is(err, app.ErrManagerInterrupted) {
-			status = http.StatusConflict
-		} else if errors.Is(err, app.ErrEngineNotConfigured) {
-			status = http.StatusServiceUnavailable
-		} else if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {
-			status = http.StatusForbidden
-		}
-		writeJSONError(w, status, err.Error())
-		return
 	}
+	s.bgWG.Add(1)
+	go func(cz zone.Zone, sreq app.AutonomousSolveRequest) {
+		defer s.bgWG.Done()
+		defer s.releaseCaseExecutionSlot(sreq.CaseID)
+		_, _ = s.svc.SolveCaseAutonomously(s.bgCtx, sreq)
+		s.broadcastSSE(zone.Secure)
+		if cz == zone.Open {
+			s.broadcastSSE(zone.Open)
+		}
+	}(cLoaded.Zone, solveReq)
+
 	s.broadcastSSE(zone.Secure)
-	s.broadcastSSE(zone.Open)
-	writeNoStoreJSON(w, http.StatusOK, res)
+	if cLoaded.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusAccepted, map[string]any{
+		"case_id":              caseID,
+		"seat_id":              solveReq.SeatID,
+		"session_id":           solveReq.SessionID,
+		"status":               "started",
+		"async":                true,
+		"resulting_hill_state": caseflow.CellRunning,
+	})
 }
 
 func (s *Server) handleArchiveCase(w http.ResponseWriter, r *http.Request) {

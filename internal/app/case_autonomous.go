@@ -969,180 +969,211 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if maxMin <= 0 {
 		maxMin = 30
 	}
-	runID := fmt.Sprintf("%s-solve-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano())
-	execCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
-		RunID:          runID,
-		CaseID:         c.ID,
-		TaskID:         "case_solve",
-		SeatID:         seat.SeatID,
-		SessionID:      sessID,
-		Delegate:       seat.Delegate,
-		Zone:           effectiveVisibilityZone(c.Zone, seat.Zone),
-		Mode:           "execute",
-		RequestSummary: coreGoal,
-		RequestPrompt:  directPrompt,
-	})
-
-	start := time.Now()
-	out, execErr := del.Execute(execCtx, port.ExecuteRequest{
-		OnQuestion:      s.nativeCaseQuestion(c, seat.SeatID, sessID, "case_solve", runID),
-		ResidentSession: provider != nil,
-		RunID:           runID,
-		CellPath:        workCell.Path,
-		Zone:            seat.Zone,
-		DirectPrompt:    directPrompt,
-		Task: pact.Task{
-			TaskID:    "case_solve",
-			TaskClass: pact.TaskPatchSmall,
-			Seat:      seat.SeatID,
-			SessionID: sessID,
-			Zone:      seat.Zone,
-			Mode:      pact.ModeCellExecute,
-			Delegate:  seat.Delegate,
-			Budget:    pact.Budget{MaxMinutes: maxMin, MaxTokens: 120000},
-		},
-		RecallContext: recall.FormattedPrompt,
-		MaxCostUSD:    max(0, c.Appetite.MaxCostUSD-c.Appetite.SpentCostUSD),
-		Endpoint:      seatEP,
-		Model:         seat.Model,
-		OnOutput: func(chunk string) {
-			s.UpdateActiveRunOutput(runID, chunk)
-		},
-	})
-	liveSnap := s.ActiveRunOutputSnapshot(runID)
-
-	if tampered := diffProtectedCellPaths(workCell.Path, protectedBefore); len(tampered) > 0 {
-		finishRun()
-		reasonMsg := "변조된 보호 경로: " + strings.Join(tampered, ", ")
-		_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
-			RunID:          runID,
-			CaseID:         c.ID,
-			TaskID:         "case_solve",
-			SeatID:         seat.SeatID,
-			SessionID:      sessID,
-			Delegate:       seat.Delegate,
-			Zone:           seat.Zone,
-			Mode:           "execute",
-			Status:         "failed",
-			RequestSummary: coreGoal,
-			RequestPrompt:  directPrompt,
-			Headline:       "보안 경보: 보호 경로 변조 감지 — 작업공간 변경 폐기",
-			Excerpt:        reasonMsg,
-		})
-		escRes, _ := s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 1, "보호 경로 변조 감지 — "+reasonMsg)
-		return escRes, fmt.Errorf("protected cell paths tampered during autonomous solve: %v", tampered)
-	}
-
-	if execErr != nil && execCtx.Err() != nil && ctx.Err() == nil {
-		_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
-			RunID:          runID,
-			CaseID:         c.ID,
-			TaskID:         "case_solve",
-			SeatID:         seat.SeatID,
-			SessionID:      sessID,
-			Delegate:       seat.Delegate,
-			Zone:           seat.Zone,
-			Mode:           "execute",
-			Status:         "interrupted",
-			RequestSummary: coreGoal,
-			RequestPrompt:  directPrompt,
-			Excerpt:        liveSnap,
-			DurationMS:     time.Since(start).Milliseconds(),
-		})
-		finishRun()
-		return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, execErr)
-	}
-
-	excerptText := strings.TrimSpace(out.Text)
-	if excerptText == "" {
-		excerptText = liveSnap
-	}
-	statusStr := "completed"
-	if out.NeedsUserInput {
-		statusStr = "awaiting_input"
-	}
-	if execErr != nil {
-		statusStr = "failed"
-		if excerptText == "" {
-			excerptText = execErr.Error()
-		}
-	}
-	_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
-		RunID:          runID,
-		CaseID:         c.ID,
-		TaskID:         "case_solve",
-		SeatID:         seat.SeatID,
-		SessionID:      sessID,
-		Delegate:       seat.Delegate,
-		Zone:           seat.Zone,
-		Mode:           "execute",
-		Status:         statusStr,
-		RequestSummary: coreGoal,
-		RequestPrompt:  directPrompt,
-		Excerpt:        excerptText,
-		TokensUsed:     out.TokensUsed,
-		DurationMS:     out.DurationMS,
-	})
-	finishRun()
-
-	minutesElapsed := int(out.DurationMS / 60000)
-	if minutesElapsed == 0 && out.DurationMS > 0 {
-		minutesElapsed = 1
-	}
-
-	if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
-		return AutonomousSolveResult{}, err
-	} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
-		return AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, Mode: "execute", Output: out.Text, ResultingHillState: fresh.State, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}, nil
-	}
-	if execErr != nil {
-		return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("에이전트 실행 오류: %v", execErr))
-	}
-
-	// Commit & integrate any repository changes produced inside the isolated Work Cell.
-	waiting := out.NeedsUserInput
+	turnPrompt := directPrompt
+	var runID string
+	var out port.RunOutput
+	var excerptText string
+	var minutesElapsed int
+	var waiting bool
 	var incompleteReason string
-	assessTurn := func(changed bool) {
-		if !waiting {
-			waiting, incompleteReason = s.assessCaseTurn(ctx, c, directPrompt, excerptText, s.ListCaseSteps(c.ID, c.Zone, c.Zone), changed, &out)
-		}
-	}
-	if !workCell.RepoBacked {
-		assessTurn(false)
-	}
 	var mergeSHA string
-	if workCell.RepoBacked {
-		cleanEphemeralHarnessBookkeeping(workCell.Path)
-		committedCell, changed, cErr := s.cells.CommitWorkCell(ctx, workCell, fmt.Sprintf("nerv(%s): %s", c.ID, compactOneLineTitle(c.Goal, 64)))
-		if cErr != nil {
-			return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
+
+	for attempt := 0; attempt < 2; attempt++ {
+		runID = fmt.Sprintf("%s-solve-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano())
+		execCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+			RunID:          runID,
+			CaseID:         c.ID,
+			TaskID:         "case_solve",
+			SeatID:         seat.SeatID,
+			SessionID:      sessID,
+			Delegate:       seat.Delegate,
+			Zone:           effectiveVisibilityZone(c.Zone, seat.Zone),
+			Mode:           "execute",
+			RequestSummary: coreGoal,
+			RequestPrompt:  turnPrompt,
+		})
+
+		start := time.Now()
+		var execErr error
+		out, execErr = del.Execute(execCtx, port.ExecuteRequest{
+			OnQuestion:      s.nativeCaseQuestion(c, seat.SeatID, sessID, "case_solve", runID),
+			ResidentSession: provider != nil,
+			RunID:           runID,
+			CellPath:        workCell.Path,
+			Zone:            seat.Zone,
+			DirectPrompt:    turnPrompt,
+			Task: pact.Task{
+				TaskID:    "case_solve",
+				TaskClass: pact.TaskPatchSmall,
+				Seat:      seat.SeatID,
+				SessionID: sessID,
+				Zone:      seat.Zone,
+				Mode:      pact.ModeCellExecute,
+				Delegate:  seat.Delegate,
+				Budget:    pact.Budget{MaxMinutes: maxMin, MaxTokens: 120000},
+			},
+			RecallContext: recall.FormattedPrompt,
+			MaxCostUSD:    max(0, c.Appetite.MaxCostUSD-c.Appetite.SpentCostUSD),
+			Endpoint:      seatEP,
+			Model:         seat.Model,
+			OnOutput: func(chunk string) {
+				s.UpdateActiveRunOutput(runID, chunk)
+			},
+		})
+		liveSnap := s.ActiveRunOutputSnapshot(runID)
+
+		if tampered := diffProtectedCellPaths(workCell.Path, protectedBefore); len(tampered) > 0 {
+			finishRun()
+			reasonMsg := "변조된 보호 경로: " + strings.Join(tampered, ", ")
+			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+				RunID:          runID,
+				CaseID:         c.ID,
+				TaskID:         "case_solve",
+				SeatID:         seat.SeatID,
+				SessionID:      sessID,
+				Delegate:       seat.Delegate,
+				Zone:           seat.Zone,
+				Mode:           "execute",
+				Status:         "failed",
+				RequestSummary: coreGoal,
+				RequestPrompt:  turnPrompt,
+				Headline:       "보안 경보: 보호 경로 변조 감지 — 작업공간 변경 폐기",
+				Excerpt:        reasonMsg,
+			})
+			escRes, _ := s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 1, "보호 경로 변조 감지 — "+reasonMsg)
+			return escRes, fmt.Errorf("protected cell paths tampered during autonomous solve: %v", tampered)
 		}
-		assessTurn(changed)
-		if (waiting || incompleteReason != "") && changed {
-			if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
-				return AutonomousSolveResult{}, err
+
+		if execErr != nil && execCtx.Err() != nil && ctx.Err() == nil {
+			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+				RunID:          runID,
+				CaseID:         c.ID,
+				TaskID:         "case_solve",
+				SeatID:         seat.SeatID,
+				SessionID:      sessID,
+				Delegate:       seat.Delegate,
+				Zone:           seat.Zone,
+				Mode:           "execute",
+				Status:         "interrupted",
+				RequestSummary: coreGoal,
+				RequestPrompt:  turnPrompt,
+				Excerpt:        liveSnap,
+				DurationMS:     time.Since(start).Milliseconds(),
+			})
+			finishRun()
+			return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, execErr)
+		}
+
+		// Graceful server shutdown / parent cancellation: return to Coordinating cleanly instead of polluting Decision Inbox.
+		if ctx.Err() != nil {
+			finishRun()
+			bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer bgCancel()
+			_, _ = s.incompleteCaseTurn(bgCtx, c, seat.SeatID, sessID, minutesElapsed, "서버 종료 또는 요청 취소로 중단됨 — 재개 가능", liveSnap)
+			return AutonomousSolveResult{}, ctx.Err()
+		}
+
+		excerptText = strings.TrimSpace(out.Text)
+		if excerptText == "" {
+			excerptText = liveSnap
+		}
+		statusStr := "completed"
+		if out.NeedsUserInput {
+			statusStr = "awaiting_input"
+		}
+		if execErr != nil {
+			statusStr = "failed"
+			if excerptText == "" {
+				excerptText = execErr.Error()
 			}
 		}
-		if incompleteReason == "" && !waiting && changed && strings.TrimSpace(committedCell.HeadSHA) != "" {
-			integCell, iErr := s.createRepoIntegrationCell(ctx, seat.RepoID, c.ID, targetBranch)
-			if iErr != nil {
-				return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("통합 작업공간 생성 오류: %v", iErr))
+		_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+			RunID:          runID,
+			CaseID:         c.ID,
+			TaskID:         "case_solve",
+			SeatID:         seat.SeatID,
+			SessionID:      sessID,
+			Delegate:       seat.Delegate,
+			Zone:           seat.Zone,
+			Mode:           "execute",
+			Status:         statusStr,
+			RequestSummary: coreGoal,
+			RequestPrompt:  turnPrompt,
+			Excerpt:        excerptText,
+			TokensUsed:     out.TokensUsed,
+			DurationMS:     out.DurationMS,
+		})
+		finishRun()
+
+		turnMin := int(out.DurationMS / 60000)
+		if turnMin == 0 && out.DurationMS > 0 {
+			turnMin = 1
+		}
+		minutesElapsed += turnMin
+
+		if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
+			return AutonomousSolveResult{}, err
+		} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
+			return AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, Mode: "execute", Output: out.Text, ResultingHillState: fresh.State, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}, nil
+		}
+		if execErr != nil {
+			if attempt == 0 && seat.Delegate == "agy" && strings.Contains(execErr.Error(), "oauth2: token expired") {
+				continue
 			}
-			defer func() { _ = s.cells.Cleanup(ctx, integCell) }()
-			mergedHead, mErr := s.cells.MergeIntoIntegration(ctx, integCell, committedCell.HeadSHA, fmt.Sprintf("nerv(%s): integrate %s", c.ID, seat.SeatID))
-			if mErr != nil {
-				return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("브랜치 병합 충돌 또는 오류: %v", mErr))
+			return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("에이전트 실행 오류: %v", execErr))
+		}
+
+		// Commit & integrate any repository changes produced inside the isolated Work Cell.
+		waiting = out.NeedsUserInput
+		incompleteReason = ""
+		assessTurn := func(changed bool) {
+			if !waiting {
+				waiting, incompleteReason = s.assessCaseTurn(ctx, c, turnPrompt, excerptText, s.ListCaseSteps(c.ID, c.Zone, c.Zone), changed, &out)
 			}
-			if aErr := s.advanceRepoBranch(ctx, seat.RepoID, targetBranch, mergedHead); aErr != nil {
-				return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", targetBranch, aErr))
+		}
+		if !workCell.RepoBacked {
+			assessTurn(false)
+		}
+		if workCell.RepoBacked {
+			cleanEphemeralHarnessBookkeeping(workCell.Path)
+			committedCell, changed, cErr := s.cells.CommitWorkCell(ctx, workCell, fmt.Sprintf("nerv(%s): %s", c.ID, compactOneLineTitle(c.Goal, 64)))
+			if cErr != nil {
+				return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
 			}
-			if checkpoint.Head != "" {
-				if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
+			assessTurn(changed)
+			if (waiting || incompleteReason != "") && changed {
+				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 					return AutonomousSolveResult{}, err
 				}
+				workCell = committedCell
 			}
-			mergeSHA = mergedHead
+			if incompleteReason == "" && !waiting && changed && strings.TrimSpace(committedCell.HeadSHA) != "" {
+				integCell, iErr := s.createRepoIntegrationCell(ctx, seat.RepoID, c.ID, targetBranch)
+				if iErr != nil {
+					return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("통합 작업공간 생성 오류: %v", iErr))
+				}
+				mergedHead, mErr := s.cells.MergeIntoIntegration(ctx, integCell, committedCell.HeadSHA, fmt.Sprintf("nerv(%s): integrate %s", c.ID, seat.SeatID))
+				_ = s.cells.Cleanup(ctx, integCell)
+				if mErr != nil {
+					return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("브랜치 병합 충돌 또는 오류: %v", mErr))
+				}
+				if aErr := s.advanceRepoBranch(ctx, seat.RepoID, targetBranch, mergedHead); aErr != nil {
+					return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", targetBranch, aErr))
+				}
+				if checkpoint.Head != "" {
+					if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
+						return AutonomousSolveResult{}, err
+					}
+				}
+				mergeSHA = mergedHead
+			}
 		}
+
+		if incompleteReason != "" && attempt == 0 && !strings.HasPrefix(incompleteReason, "판정 실패:") {
+			turnPrompt = "이전 실행 결과에 대한 검토 결과 아직 완료되지 않았습니다:\n" + incompleteReason + "\n\n부족한 부분을 마저 보완해 완료해 주세요."
+			continue
+		}
+		break
 	}
 
 	if incompleteReason != "" {
@@ -1310,57 +1341,68 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 	promptParts = append(promptParts, "사용 가능한 담당 에이전트 목록:\n"+strings.Join(rosterLines, "\n"))
 	promptParts = append(promptParts, "각 단계는 한 줄에 하나씩 `- [ ] @에이전트ID [완료조건] 할 일 내용` 형식의 마크다운 체크리스트로 2~6개 작성해 주세요. 완료조건은 report(검토 결과), change(브랜치 반영), go-test(저장소 루트 Go 테스트 통과), change+go-test(반영과 테스트) 중 하나입니다. 파일 수정은 하지 말고 계획 초안만 답해 주세요.")
 
-	inq, err := s.AskSeatDirectly(ctx, c.Zone, leadSeat.SeatID, sessID, strings.Join(promptParts, "\n\n"))
-	if err != nil {
-		return PlanCaseStepsResult{}, err
-	}
-	if strings.TrimSpace(inq.Error) != "" {
-		return PlanCaseStepsResult{}, errors.New(inq.Error)
-	}
-	steps := ExtractAgentTodoSteps(inq.Answer)
-	if inq.Source != "delegate_consult" || len(steps) < 2 || len(steps) > 6 {
-		return PlanCaseStepsResult{}, errors.New("리드 에이전트의 Todo 초안을 읽을 수 없습니다")
-	}
-	for i := range steps {
-		step := &steps[i]
-		st, ok := seats[step.AssignedSeat]
-		if !ok || st.Zone != c.Zone || step.Completion == "" {
-			return PlanCaseStepsResult{}, fmt.Errorf("단계 %d의 담당 에이전트 또는 완료 조건이 누락되었거나 잘못되었습니다", i+1)
-		}
-		if step.Completion != "report" {
-			spec, known := archetype.Lookup(st.ArchetypeID)
-			if !known || !slices.Contains(spec.DefaultToolPresets, archetype.PresetCellWrite) {
-				return PlanCaseStepsResult{}, fmt.Errorf("단계 %d의 완료 조건을 수행할 수 없는 좌석입니다", i+1)
-			}
-		}
-		step.Status = "pending"
-		step.AssignedSession = sessID
-		if st.SeatID != leadSeat.SeatID {
-			step.AssignedSession = s.PreferredSeatSessionForSeat(ctx, st)
-			if step.AssignedSession == "" || step.AssignedSession == "default" {
-				step.AssignedSession = defaultCaseSessionID(c.ID)
-			}
-		}
-	}
-	if j := s.judgeFor(c.Zone); j != nil {
-		review, err := j.Judge(ctx, "Review this proposed Todo plan against the case requirements, seat capabilities, ordering and completion criteria. Return verdict accept or revise, explaining any required corrections.", map[string]any{"goal": c.Goal, "requirements": c.Details, "plan": steps, "seats": rosterLines})
+	var saved []CaseStep
+	var lastAnswer string
+	planPrompt := strings.Join(promptParts, "\n\n")
+	for attempt := 0; attempt < 2; attempt++ {
+		inq, err := s.AskSeatDirectly(ctx, c.Zone, leadSeat.SeatID, sessID, planPrompt)
 		if err != nil {
 			return PlanCaseStepsResult{}, err
 		}
-		if review.Verdict != "accept" {
-			return PlanCaseStepsResult{}, fmt.Errorf("Todo review (%s): %s", review.Verdict, review.Reason)
+		if strings.TrimSpace(inq.Error) != "" {
+			return PlanCaseStepsResult{}, errors.New(inq.Error)
 		}
-	}
-	saved, err := s.SaveCaseSteps(c.ID, c.Zone, steps)
-	if err != nil {
-		return PlanCaseStepsResult{}, err
+		lastAnswer = inq.Answer
+		steps := ExtractAgentTodoSteps(inq.Answer)
+		if inq.Source != "delegate_consult" || len(steps) < 2 || len(steps) > 6 {
+			return PlanCaseStepsResult{}, errors.New("리드 에이전트의 Todo 초안을 읽을 수 없습니다")
+		}
+		for i := range steps {
+			step := &steps[i]
+			st, ok := seats[step.AssignedSeat]
+			if !ok || st.Zone != c.Zone || step.Completion == "" {
+				return PlanCaseStepsResult{}, fmt.Errorf("단계 %d의 담당 에이전트 또는 완료 조건이 누락되었거나 잘못되었습니다", i+1)
+			}
+			if step.Completion != "report" {
+				spec, known := archetype.Lookup(st.ArchetypeID)
+				if !known || !slices.Contains(spec.DefaultToolPresets, archetype.PresetCellWrite) {
+					return PlanCaseStepsResult{}, fmt.Errorf("단계 %d의 완료 조건을 수행할 수 없는 좌석입니다", i+1)
+				}
+			}
+			step.Status = "pending"
+			step.AssignedSession = sessID
+			if st.SeatID != leadSeat.SeatID {
+				step.AssignedSession = s.PreferredSeatSessionForSeat(ctx, st)
+				if step.AssignedSession == "" || step.AssignedSession == "default" {
+					step.AssignedSession = defaultCaseSessionID(c.ID)
+				}
+			}
+		}
+		if j := s.judgeFor(c.Zone); j != nil {
+			review, err := j.Judge(ctx, "Review this proposed Todo plan against the case requirements, seat capabilities, ordering and completion criteria. Return verdict accept or revise, explaining any required corrections.", map[string]any{"goal": c.Goal, "requirements": c.Details, "plan": steps, "seats": rosterLines})
+			if err != nil {
+				return PlanCaseStepsResult{}, err
+			}
+			if review.Verdict != "accept" {
+				if attempt == 0 && review.Verdict == "revise" && strings.TrimSpace(review.Reason) != "" {
+					planPrompt = "방금 작성한 Todo 초안에 대해 다음 수정 요청이 있습니다:\n" + review.Reason + "\n\n위 피드백을 반영해 `- [ ] @에이전트ID [완료조건] 할 일 내용` 형식(2~6개)으로 체크리스트를 다시 작성해 주세요."
+					continue
+				}
+				return PlanCaseStepsResult{}, fmt.Errorf("Todo review (%s): %s", review.Verdict, review.Reason)
+			}
+		}
+		saved, err = s.SaveCaseSteps(c.ID, c.Zone, steps)
+		if err != nil {
+			return PlanCaseStepsResult{}, err
+		}
+		break
 	}
 	return PlanCaseStepsResult{
 		CaseID:    c.ID,
 		SeatID:    leadSeat.SeatID,
 		SessionID: sessID,
 		Steps:     saved,
-		Output:    inq.Answer,
+		Output:    lastAnswer,
 	}, nil
 }
 
@@ -1591,6 +1633,13 @@ func (s *Service) solveCaseBySteps(
 			_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
 			escRes, _ := s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, "보호 경로 변조 감지: "+strings.Join(tampered, ", "))
 			return escRes, fmt.Errorf("protected cell paths tampered during step %s: %v", workingSteps[i].StepID, tampered)
+		}
+		if ctx.Err() != nil {
+			release()
+			bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer bgCancel()
+			_, _ = s.incompleteCaseTurn(bgCtx, c, stepSeatID, stepSessID, totalMinutes, "서버 종료 또는 요청 취소로 중단됨 — 재개 가능", liveSnap)
+			return AutonomousSolveResult{}, ctx.Err()
 		}
 		if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
 			release()
@@ -2055,6 +2104,44 @@ func (s *Service) ReconcileStalledAgentClarifyCases(ctx context.Context) error {
 	for _, cid := range ids {
 		c, lErr := s.LoadCase(ctx, cid)
 		if lErr != nil || c == nil || c.Aborted || c.AssignedSeat == "" || c.GatesTotal > 0 {
+			continue
+		}
+		if c.State == caseflow.CellRunning && !hasUnresolvedBlockingDecision(c) {
+			activeForCase := false
+			for _, ar := range s.ListActiveRuns(c.Zone) {
+				if ar.CaseID == c.ID {
+					activeForCase = true
+					break
+				}
+			}
+			if !activeForCase {
+				steps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
+				changedSteps := false
+				for i := range steps {
+					if steps[i].Status == "in_progress" {
+						steps[i].Status = "pending"
+						steps[i].Detail = "서버 재시작으로 중단됨 — 재개 가능"
+						changedSteps = true
+					}
+				}
+				if changedSteps {
+					_, _ = s.SaveCaseSteps(c.ID, c.Zone, steps)
+				}
+				mvBytes, _ := json.Marshal(hillMovedPayload{
+					From:            caseflow.CellRunning,
+					To:              caseflow.Coordinating,
+					AssignedSeat:    c.AssignedSeat,
+					AssignedSession: c.AssignedSession,
+					Reason:          "recovered stranded cell_running case after server restart",
+				})
+				_, _ = s.store.AppendCase(ctx, c.ID, ledger.Event{
+					Type:   ledger.HillMoved,
+					CaseID: c.ID,
+					Zone:   c.Zone,
+					Actor:  ledger.Actor{Kind: "coordinator", ID: "nerv"},
+					Data:   mvBytes,
+				})
+			}
 			continue
 		}
 		if c.State != caseflow.Investigating && c.State != caseflow.Coordinating {
