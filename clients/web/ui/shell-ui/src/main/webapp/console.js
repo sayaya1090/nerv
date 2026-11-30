@@ -1106,7 +1106,7 @@
       doneNotice: res => t("shell.done.pact_ratified", "실행 계획을 승인했습니다 ({id}).", {id: res?.case_id || caseId})
     });
   }
-  function solveCase(caseId, seatId, sessionId, targetBranch, prompt, onResult) {
+  function solveCase(caseId, seatId, sessionId, targetBranch, prompt, resetFresh, onResult) {
     const cleanSeat = String(seatId || "").trim();
     const cleanSess = String(sessionId || "").trim();
     const cleanBranch = String(targetBranch || "").trim();
@@ -1115,7 +1115,8 @@
       ...(cleanSeat ? {seat_id: cleanSeat} : {}),
       ...(cleanSess ? {session_id: cleanSess} : {}),
       ...(cleanBranch ? {target_branch: cleanBranch} : {}),
-      ...(cleanPrompt ? {prompt: cleanPrompt} : {})
+      ...(cleanPrompt ? {prompt: cleanPrompt} : {}),
+      ...(resetFresh ? {reset_fresh: true} : {})
     }, {
       interruptible: true,
       pendingNotice: t("shell.ops.solving_case", "담당 에이전트가 케이스를 끝까지 자율 수행하는 중…"),

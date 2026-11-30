@@ -729,12 +729,19 @@ public class Cases implements EntryPoint {
         List<JSONValue> active = values(row, "active_runs"), recent = values(row, "recent_outputs");
         JSONObject routing = fields(payload, "seats", "seat_sessions", "seat_session_meta", "preferred_sessions", "repo_default_branches");
         JSONArray runTargets = targets(active), recentTargets = targets(recent);
-        if (Host.canManage() && !finalized) {
-            panelAt(runs, "controls", () -> renderMidFlightSteeringCockpit(root(), id, state, row, payload, focusSteer),
-                    routing, runTargets, recentTargets, fields(row, "state", "zone", "assigned_seat", "assigned_session", "dag_nodes", "steering_notes"));
+        if (Host.canManage()) {
+            if (!finalized) {
+                panelAt(runs, "controls", () -> renderMidFlightSteeringCockpit(root(), id, state, row, payload, focusSteer),
+                        routing, runTargets, recentTargets, fields(row, "state", "zone", "assigned_seat", "assigned_session", "dag_nodes", "steering_notes"));
+            } else {
+                panelAt(runs, "history", () -> {
+                    feedParent = null;
+                    renderReadOnlyOutputHistory(root(), recent);
+                }, !recent.isEmpty());
+            }
             panelAt(plan, "execution", () -> renderCaseExecutionPanel(root(), id, row, payload),
                     routing, runTargets, recentTargets, fields(payload, "execution_enabled", "investigate_enabled"),
-                    fields(row, "zone", "assigned_seat", "assigned_session", "goal", "steering_notes", "pact_id", "pact_ratified", "can_ratify_pact", "ratify_decision_id"));
+                    fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "steering_notes", "pact_id", "pact_ratified", "can_ratify_pact", "ratify_decision_id"));
         } else {
             panelAt(runs, "history", () -> {
                 feedParent = null;
@@ -1534,15 +1541,33 @@ public class Cases implements EntryPoint {
         solveBranchInput.id = "solve-target-branch";
         setFieldValue(solveBranchInput, initDefaultBranch);
 
+        String curCaseState = str(row, "state");
+        boolean caseAlreadyFinalized = "verified".equals(curCaseState) || "closed".equals(curCaseState) || bool(row, "aborted");
+        HTMLElement resetWrap = add(solveGrid, "div", "");
+        resetWrap.className = "seat-capability-chips form-span-full";
+        HTMLElement resetChip = add(resetWrap, "md-filter-chip", "");
+        resetChip.id = "solve-reset-fresh";
+        resetChip.setAttribute("label", Labels.t("cases.solveResetFresh", "처음부터 새로 풀기 (이전 진행 단계 및 문맥 초기화, 새 세션 시작)"));
+        if (caseAlreadyFinalized) {
+            resetChip.setAttribute("selected", "");
+            Js.asPropertyMap(resetChip).set("selected", true);
+        }
+
         solveSeatField.addEventListener("change", evt -> {
             String curSeat = fieldValue(solveSeatField).trim();
             if (!curSeat.isEmpty()) {
+                boolean switchedSeat = !assignedSeat.isEmpty() && !curSeat.equals(assignedSeat);
                 String nextSess = solveSessPicker.currentSession();
-                if (assignedSess.isEmpty()) {
+                if (switchedSeat || assignedSess.isEmpty()) {
                     List<SessionSuggestBox.SessionItem> nextItems = SessionSuggestBox.parseSeatItems(payload, curSeat, null);
                     nextSess = SessionSuggestBox.resolvePreferredSession(payload, curSeat, nextItems);
                 }
                 solveSessPicker.refreshOptions(curSeat, collectSessionsForCaseAndSeat(row, payload, curSeat, nextSess), nextSess);
+                if (switchedSeat) {
+                    resetChip.setAttribute("selected", "");
+                    Js.asPropertyMap(resetChip).set("selected", true);
+                    solveSessPicker.box.startNewSession();
+                }
                 String curBr = fieldValue(solveBranchInput).trim();
                 String nextDefBr = resolveDefaultBranchForSeat(payload, curSeat);
                 if (curBr.isEmpty() || curBr.equals(lastAutoBranchRef[0])) {
@@ -1563,9 +1588,14 @@ public class Cases implements EntryPoint {
         actionWithIcon(solveActions, Labels.t("cases.solveBtn", "담당 에이전트에게 끝까지 수행 맡기기"), () -> {
             String sid = fieldValue(solveSeatField).trim();
             if (sid.isEmpty()) sid = defaultSeat;
+            boolean resetFresh = Boolean.TRUE.equals(Js.asPropertyMap(resetChip).get("selected"));
             String sess = solveSessPicker.currentSession();
-            solveSessPicker.box.selectExisting(sess);
-            Host.solveCase(caseId, sid, sess, fieldValue(solveBranchInput), fieldValue(solveMemo), jsonStr -> {});
+            if (resetFresh && !solveSessPicker.box.isCreatingNew() && sess.equals(assignedSess)) {
+                sess = "";
+            } else {
+                solveSessPicker.box.selectExisting(sess);
+            }
+            Host.solveCase(caseId, sid, sess, fieldValue(solveBranchInput), fieldValue(solveMemo), resetFresh, jsonStr -> {});
         }, true, Icons.ROCKET_SOLID, false).id = "solve-case-btn";
 
         HTMLDetailsElement box = (HTMLDetailsElement) DomGlobal.document.createElement("details");

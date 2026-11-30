@@ -2174,6 +2174,7 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		SessionID    string `json:"session_id,omitempty"`
 		TargetBranch string `json:"target_branch,omitempty"`
 		Prompt       string `json:"prompt,omitempty"`
+		ResetFresh   bool   `json:"reset_fresh,omitempty"`
 	}
 	if r.ContentLength != 0 {
 		if !decodeRequiredJSONBody(w, r, &req) {
@@ -2196,6 +2197,7 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		SessionID:    strings.TrimSpace(req.SessionID),
 		TargetBranch: strings.TrimSpace(req.TargetBranch),
 		Prompt:       strings.TrimSpace(req.Prompt),
+		ResetFresh:   req.ResetFresh,
 	})
 	if err != nil {
 		s.broadcastSSE(zone.Secure)

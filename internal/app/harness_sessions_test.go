@@ -794,4 +794,25 @@ func TestNonMainDefaultBranchAndPreflightEscalation(t *testing.T) {
 	if len(outs) == 0 || outs[len(outs)-1].Status != "failed" {
 		t.Fatalf("expected preflight worktree failure to persist failed CaseAgentOutputEntry, got %+v", outs)
 	}
+
+	// 3. Reassigning an already Verified (or BlockedOnDecision) Case onto a different Seat with ResetFresh: true
+	//    reopens the Case, resets old steps, opens a fresh session, and solves cleanly!
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "opencode-codex", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure,
+		RepoID: "opencode", Delegate: "magi", AllowedNamespaces: []string{"pkg/**"},
+	}, zone.EndpointProfile{}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = svc.SaveCaseSteps("CASE-OPENCODE-DEV", zone.Secure, []app.CaseStep{
+		{StepID: "old_1", Title: "이전 에이전트 단계", Status: "done"},
+	})
+	reRes, reErr := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{
+		CaseID:     "CASE-OPENCODE-DEV",
+		SeatID:     "opencode-codex",
+		ResetFresh: true,
+		Prompt:     "새 에이전트 관점에서 처음부터 재검증",
+	})
+	if reErr != nil || reRes.SeatID != "opencode-codex" || reRes.SessionID == res.SessionID {
+		t.Fatalf("expected reassigned ResetFresh solve on Verified Case to succeed with new Seat & fresh SessionID, got %+v (prevSess=%s, err=%v)", reRes, res.SessionID, reErr)
+	}
 }

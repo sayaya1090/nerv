@@ -41,6 +41,7 @@ type AutonomousSolveRequest struct {
 	SessionID    string `json:"session_id,omitempty"`
 	TargetBranch string `json:"target_branch,omitempty"`
 	Prompt       string `json:"prompt,omitempty"`
+	ResetFresh   bool   `json:"reset_fresh,omitempty"`
 }
 
 // AutonomousSolveResult reports the outcome of an autonomous Case execution by its assigned Seat.
@@ -446,8 +447,24 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
 		return AutonomousSolveResult{}, err
 	}
-	if c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed {
-		return AutonomousSolveResult{}, fmt.Errorf("%w: case %s is already %s", ErrCaseFinalized, c.ID, c.State)
+	// Auto-resolve pending agent-clarify / retries-exhausted decisions when the operator explicitly starts or reassigns
+	// an autonomous solve from the Case detail screen, while keeping governance decisions (declassify/deploy/pact) blocking.
+	for _, d := range c.Decisions {
+		if d.Resolved || !d.BlockingCase {
+			continue
+		}
+		switch d.Kind {
+		case caseflow.KindAgentClarify:
+			_ = s.ResolveDecision(ctx, c.ID, d.DecisionID, "resume_autonomous")
+		case caseflow.KindRetriesExhausted:
+			_ = s.ResolveDecision(ctx, c.ID, d.DecisionID, "retry_autonomous")
+		case caseflow.KindCasePropose:
+			_ = s.ResolveDecision(ctx, c.ID, d.DecisionID, "admit_case")
+		}
+	}
+	c, err = s.LoadCase(ctx, cleanCaseID)
+	if err != nil {
+		return AutonomousSolveResult{}, err
 	}
 	if hasUnresolvedBlockingDecision(c) {
 		return AutonomousSolveResult{}, fmt.Errorf("case %s has an unresolved blocking decision awaiting approval", c.ID)
@@ -460,9 +477,11 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if err != nil {
 		return AutonomousSolveResult{}, err
 	}
+	prevSeatID := strings.TrimSpace(c.AssignedSeat)
+	prevSessID := strings.TrimSpace(c.AssignedSession)
 	targetSeatID := strings.TrimSpace(req.SeatID)
 	if targetSeatID == "" {
-		targetSeatID = strings.TrimSpace(c.AssignedSeat)
+		targetSeatID = prevSeatID
 	}
 	var seat archetype.Seat
 	var hasSeat bool
@@ -498,16 +517,30 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		return AutonomousSolveResult{}, fmt.Errorf("delegate %q is not registered", seat.Delegate)
 	}
 
-	sessID, err := resolveEffectiveCaseRunSession(req.SessionID, c, seat.SeatID)
-	if err != nil {
-		return AutonomousSolveResult{}, err
-	}
-	if sessID == "" {
-		if pref := s.PreferredSeatSessionForSeat(ctx, seat); pref != "" && pref != "default" {
-			sessID = pref
-		} else {
-			sessID = defaultCaseSessionID(c.ID)
+	seatChanged := prevSeatID != "" && seat.SeatID != prevSeatID
+	resetFresh := req.ResetFresh || seatChanged || c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed
+	var sessID string
+	if resetFresh && (strings.TrimSpace(req.SessionID) == "" || strings.TrimSpace(req.SessionID) == prevSessID) {
+		sessID = fmt.Sprintf("case-%s-%s-%x", sanitizeSeatFilename(c.ID), sanitizeSeatFilename(seat.SeatID), time.Now().UTC().UnixNano()&0xffff)
+	} else {
+		sessID, err = resolveEffectiveCaseRunSession(req.SessionID, c, seat.SeatID)
+		if err != nil {
+			return AutonomousSolveResult{}, err
 		}
+		if sessID == "" {
+			if pref := s.PreferredSeatSessionForSeat(ctx, seat); pref != "" && pref != "default" {
+				sessID = pref
+			} else {
+				sessID = defaultCaseSessionID(c.ID)
+			}
+		}
+	}
+	if resetFresh {
+		reseeded := ExtractAgentTodoSteps(c.Details)
+		if reseeded == nil {
+			reseeded = []CaseStep{}
+		}
+		_, _ = s.SaveCaseSteps(c.ID, c.Zone, reseeded)
 	}
 
 	// Build un-doctored direct prompt from the Case goal itself (plus explicit operator prompt/steering if given).
@@ -529,11 +562,13 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if issueCtx := s.formatLinkedCaseIssueContext(ctx, c, seat.Zone); issueCtx != "" {
 		sections = append(sections, issueCtx)
 	}
-	if steerPrompt := s.FormatCaseSteeringPromptForSession(c.ID, seat.Zone, seat.SeatID, sessID); steerPrompt != "" {
-		sections = append(sections, steerPrompt)
-	}
-	if sessCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, sessID); sessCtx != "" {
-		sections = append(sections, sessCtx)
+	if !req.ResetFresh {
+		if steerPrompt := s.FormatCaseSteeringPromptForSession(c.ID, seat.Zone, seat.SeatID, sessID); steerPrompt != "" {
+			sections = append(sections, steerPrompt)
+		}
+		if sessCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, sessID); sessCtx != "" {
+			sections = append(sections, sessCtx)
+		}
 	}
 	var recall dossier.RecallBundle
 	if s.dossiers != nil {

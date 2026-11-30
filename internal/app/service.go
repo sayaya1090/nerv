@@ -1438,6 +1438,9 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 				return nil, nil, err
 			}
 			c.State = p.To
+			if p.To != caseflow.Closed {
+				c.Aborted = false
+			}
 			if p.AssignedSeat != "" {
 				c.AssignedSeat = p.AssignedSeat
 			}

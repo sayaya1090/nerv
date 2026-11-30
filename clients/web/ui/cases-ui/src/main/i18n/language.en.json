@@ -199,5 +199,6 @@
   "cases.s198": "Case specification & details",
   "cases.s199": "Additional details & constraints (optional, Markdown supported)",
   "cases.s200": "Case ID (optional - auto-numbered when empty)",
-  "cases.s201": "Auto-generated (e.g. "
+  "cases.s201": "Auto-generated (e.g. ",
+  "cases.solveResetFresh": "Start fresh (reset prior steps & context, open new session)"
 }
