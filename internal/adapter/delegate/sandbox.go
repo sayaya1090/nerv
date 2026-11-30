@@ -961,6 +961,15 @@ func buildDarwinSeatbeltProfile(
 		} else {
 			fmt.Fprintf(&b, "(deny file-read* (subpath %q))\n", dp)
 		}
+		if realHome != "" && strings.HasPrefix(realHome, dp+string(filepath.Separator)) {
+			for anc := filepath.Dir(realHome); len(anc) >= len(dp) && strings.HasPrefix(anc, dp); anc = filepath.Dir(anc) {
+				fmt.Fprintf(&b, "(allow file-read-metadata (literal %q))\n", anc)
+				if anc == dp {
+					break
+				}
+			}
+			fmt.Fprintf(&b, "(allow file-read* (subpath %q))\n", realHome)
+		}
 	}
 
 	// Resolve the /tmp parent even before the web credential directory exists.

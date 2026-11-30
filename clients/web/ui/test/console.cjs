@@ -74,10 +74,12 @@ async function run() {
     const favResp = await manager.request.get(url + '/favicon.svg');
     assert.equal(favResp.status(), 200, 'favicon.svg must be served');
     assert((favResp.headers()['content-type'] || '').includes('svg'), 'favicon must serve image/svg+xml');
+    const favSvgText = await favResp.text();
+    assert(!favSvgText.includes('<rect'), 'favicon.svg background must be transparent (no opaque <rect>)');
     assert.equal(await manager.locator('.inquiry-input').first().getAttribute('type'), 'textarea', 'inquiry input must be multi-line textarea');
-    await manager.locator('.inquiry-session').first().waitFor();
-    await manager.locator('.inquiry-session').first().click();
-    await manager.locator('.inquiry-session md-select-option[value="__new__"]').first().click();
+    await manager.locator('.inquiry-session .session-suggest-field').first().waitFor();
+    await manager.locator('.inquiry-session .session-suggest-field').first().click();
+    await manager.locator('.inquiry-session [data-session-value="__new__"]').first().click();
     await manager.locator('.inquiry-session-input input').first().fill('review-s2');
     await manager.locator('.inquiry-input textarea').fill('원가율이나 내부 경로가 남았나요?\n추가 검토 조건도 함께 알려주세요.');
     await manager.locator('.inquiry-send').click();
@@ -165,9 +167,18 @@ async function run() {
       window.__nervMotionObs.observe(v,{attributes:true,attributeFilter:['data-motion']});});
     const motions=()=>manager.evaluate(()=>window.__nervMotions);
     await watchMotion();
+    const collapsedWatermarkOpacity = await manager.evaluate(() => {
+      const w = document.querySelector('#rail .rail-emblem-watermark');
+      return w ? parseFloat(getComputedStyle(w).opacity) : -1;
+    });
+    assert.equal(collapsedWatermarkOpacity, 0, 'rail emblem watermark must be hidden while rail is collapsed');
     await manager.locator('#railMenu').click();
     assert.equal(await manager.evaluate(() => document.body.getAttribute('nav')), 'open');
     await manager.waitForFunction(() => document.body.hasAttribute('nav-wide') && document.getElementById('railNav')?.expanded === true);
+    await manager.waitForFunction(() => {
+      const w = document.querySelector('#rail .rail-emblem-watermark');
+      return w && parseFloat(getComputedStyle(w).opacity) >= 0.1 && w.getBoundingClientRect().width >= 150;
+    });
     await manager.locator('#scrim').click({position: {x: 600, y: 300}});
     await manager.waitForFunction(() => !document.body.hasAttribute('nav') && !document.body.hasAttribute('nav-wide'));
 
@@ -176,6 +187,19 @@ async function run() {
     assert((await motions()).includes('lateral-next'),'cases navigation motion: '+JSON.stringify(await motions()));
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
+    const caseCardFooterBox = await manager.evaluate(() => {
+      const foot = document.querySelector('md-outlined-card[data-case-id="CASE-UI"] > footer');
+      const btns = [...foot.querySelectorAll('md-outlined-button, md-filled-button')];
+      const fr = foot.getBoundingClientRect();
+      const b0 = btns[0].getBoundingClientRect(), b1 = btns[1].getBoundingClientRect();
+      const sameRow = Math.abs(b0.top - b1.top) <= 2;
+      const fillsCardWidth = sameRow
+        ? Math.abs((b0.width + b1.width + 8) - fr.width) <= 4
+        : (Math.abs(b0.width - fr.width) <= 4 && Math.abs(b1.width - fr.width) <= 4);
+      return {count: btns.length, footerW: Math.round(fr.width), sameRow, fillsCardWidth};
+    });
+    assert(caseCardFooterBox.count === 2 && caseCardFooterBox.fillsCardWidth,
+      'case card footer buttons (추가 지시 보내기 / 상세 보기) must fill 100% of card width: ' + JSON.stringify(caseCardFooterBox));
     const casesText = await manager.locator('#nerv-view').innerText();
     assert(!casesText.includes('오르막') && !casesText.includes('내리막') && !casesText.includes('CASE STAGE DISTRIBUTION'), 'metaphor or old curve label leaked into cases view');
     await watchMotion();
@@ -189,6 +213,11 @@ async function run() {
     assert.equal(await manager.locator('.case-detail-tabs .case-tab-btn').count(), 6, 'case detail must render 6 standardized tabs');
     await manager.locator('svg.flow-svg.stage-graph .flow-node').first().waitFor();
     assert.match(manager.url(),/\/cases\/CASE-UI$/);
+    await manager.waitForFunction(() => {
+      const c = document.querySelector('[data-case-detail="CASE-UI"]');
+      const s = document.querySelector('.case-stage-panel');
+      return c && s && Math.abs(c.getBoundingClientRect().top - s.getBoundingClientRect().top) <= 4;
+    });
     const caseDetailLayout = await manager.evaluate(() => {
       const viewEl = document.getElementById('nerv-view');
       const crumbEl = document.querySelector('.depth-crumb');
@@ -206,6 +235,13 @@ async function run() {
     });
     assert(caseDetailLayout.crumbSpansFull && caseDetailLayout.sideBySide && caseDetailLayout.widthFillRatio >= 0.98,
       'desktop case detail must pair primary card and stage graph without empty side columns: ' + JSON.stringify(caseDetailLayout));
+    // Verify per-case dynamic Todo step editing live against Go server!
+    await manager.locator('details.case-steps-editor > summary').click();
+    await manager.locator('#case-steps-textarea textarea').fill('[x] 현상 파악 및 재현\n[-] 핵심 수정 적용\n[ ] 회귀 테스트 확인');
+    await manager.locator('#save-case-steps-btn').click();
+    await manager.getByText('진행 단계(Todo)를 갱신했습니다', {exact: false}).first().waitFor();
+    await manager.locator('.case-stage-panel text').filter({hasText: '핵심 수정 적용'}).first().waitFor();
+    await manager.locator('[data-case-detail="CASE-UI"] .stage-stepper').getByText('2. 핵심 수정 적용', {exact: false}).first().waitFor();
 
     // Verify M3 tokens, shape scale (zero off-scale 5px/7px/14px radii), and dark mode support!
     const m3Audit = await manager.evaluate(() => {
@@ -257,13 +293,40 @@ async function run() {
     // Verify seats-ui Role Dossier display & interactive Prune deletion!
     await manager.locator('#railNav .dest[href="/seats"]').click();
     await manager.locator('md-list.dossier-list md-list-item.dossier-item').getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor();
+    const ordersFooterBox = await manager.evaluate(() => {
+      const foot = document.querySelector('[data-seat-card="orders-api"] > footer');
+      const btns = [...foot.querySelectorAll('md-outlined-button')];
+      const fr = foot.getBoundingClientRect();
+      const b0 = btns[0].getBoundingClientRect(), b1 = btns[1].getBoundingClientRect();
+      return {
+        count: btns.length,
+        sameRow: Math.abs(b0.top - b1.top) <= 2,
+        fillsCardWidth: Math.abs((b0.width + b1.width + 8) - fr.width) <= 4
+      };
+    });
+    assert(ordersFooterBox.count === 2 && ordersFooterBox.sameRow && ordersFooterBox.fillsCardWidth,
+      'seat card footer buttons must sit side-by-side filling card width: ' + JSON.stringify(ordersFooterBox));
     await manager.getByText('원칙 삭제',{exact:true}).click();
     await manager.locator('#apply').click();
     await manager.getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor({state:'detached'});
 
-    // Verify chat window layout, bounded scroll, GFM pipe table + <br> rendering, and bottom spacing beneath #submit-seat-ask!
+    // Verify chat window layout, session auto-reuse, horizontal title-only session tabs, content search in SessionSuggestBox, bounded scroll, GFM pipe table + <br> rendering, and bottom spacing beneath #submit-seat-ask!
     await manager.locator('details.seat-console-panel > summary').click();
     await manager.locator('#submit-seat-ask').waitFor();
+    // orders-api must automatically default to its active session (review-s2) from the earlier Inbox inquiry, displaying human-readable title only!
+    assert.equal(await manager.locator('#ask-seat-session-select').getAttribute('data-selected-session'), 'review-s2',
+      'seat console must default to most recently active session review-s2');
+    const selectedLabel = await manager.locator('#ask-seat-session-select .session-suggest-field input').inputValue();
+    assert(selectedLabel.includes('원가율이나 내부 경로가 남았나요?') && !selectedLabel.startsWith('review-s2') && !selectedLabel.includes('세션:'),
+      'SessionSuggestBox must display human-readable session title without session ID prefix: ' + selectedLabel);
+    const activeTabText = (await manager.locator('.session-tab-bar .session-tab[data-active="true"]').innerText()).trim();
+    assert(activeTabText.includes('원가율이나 내부 경로가 남았나요?') && !activeTabText.startsWith('review-s2') && !activeTabText.includes('세션:'),
+      'horizontal session tab must display human-readable session title only: ' + activeTabText);
+    // Verify server-backed full-transcript search by conversation message content inside SessionSuggestBox!
+    await manager.locator('#ask-seat-session-select .session-suggest-field').click();
+    await manager.locator('#ask-seat-session-select .session-suggest-field input').fill('추가 검토 조건');
+    await manager.locator('#ask-seat-session-select [data-session-value="review-s2"] .session-opt-sub').filter({hasText: '추가 검토 조건'}).first().waitFor();
+    await manager.locator('#ask-seat-session-select [data-session-value="review-s2"]').click();
     await manager.locator('#ask-seat-question textarea').fill('검토 요약:\n| 항목 | 값 |\n|:---|---:|\n| 상태 | 정상<br>검증완료 |');
     await manager.locator('#submit-seat-ask').click();
     await manager.locator('#seat-console-thread .chat-bubble-user table.md-table').first().waitFor();

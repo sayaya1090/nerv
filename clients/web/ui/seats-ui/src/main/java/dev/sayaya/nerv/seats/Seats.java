@@ -2,6 +2,7 @@ package dev.sayaya.nerv.seats;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.SessionSuggestBox;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.json.client.JSONObject;
@@ -25,6 +26,7 @@ public class Seats implements EntryPoint {
     private boolean askOpen = false;
     private String activeAskSeat = "";
     private String activeAskSession = "default";
+    private String lastInitializedSeat = "";
     private final Map<String, List<JSONObject>> loadedResumeTurns = new HashMap<>();
     private final Set<String> fetchedResumeKeys = new LinkedHashSet<>();
 
@@ -416,14 +418,16 @@ public class Seats implements EntryPoint {
         if (activeAskSeat.isEmpty() || !seatIds.contains(activeAskSeat)) {
             activeAskSeat = seatIds.get(0);
         }
+        if (!activeAskSeat.equals(lastInitializedSeat)) {
+            lastInitializedSeat = activeAskSeat;
+            List<SessionSuggestBox.SessionItem> initItems = SessionSuggestBox.parseSeatItems(payload, activeAskSeat, null);
+            activeAskSession = SessionSuggestBox.resolvePreferredSession(payload, activeAskSeat, initItems);
+        }
         if (activeAskSession == null || activeAskSession.trim().isEmpty()) {
             activeAskSession = "default";
         }
 
         JSONObject inquiriesMap = obj(payload, "inquiries");
-        JSONObject seatSessionsMap = obj(payload, "seat_sessions");
-        JSONObject seatSessionMetaMap = obj(payload, "seat_session_meta");
-        final boolean[] creatingNewSession = new boolean[]{false};
 
         HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         panel.className = "flow-panel form-panel seat-console-panel";
@@ -448,19 +452,33 @@ public class Seats implements EntryPoint {
         }
         grid.appendChild(seatSelect);
 
-        HTMLElement sessionSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
-        sessionSelect.id = "ask-seat-session-select";
-        sessionSelect.setAttribute("label", Labels.t("seats.s045", "대화 세션 선택"));
-        Icons.slot(sessionSelect, "leading-icon", Icons.CODE_BRANCH);
-        grid.appendChild(sessionSelect);
-
-        HTMLElement sessionInput = seatTextField(grid, "ask-seat-session",
-                Labels.t("seats.s047", "새 세션 ID"), "s-2", Icons.CODE_BRANCH);
+        HTMLElement sessionInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        sessionInput.id = "ask-seat-session";
+        sessionInput.setAttribute("label", Labels.t("seats.s047", "새 세션 ID"));
+        sessionInput.setAttribute("aria-label", Labels.t("seats.s047", "새 세션 ID"));
+        sessionInput.setAttribute("placeholder", "s-2");
+        Icons.slot(sessionInput, "leading-icon", Icons.CODE_BRANCH);
         setFieldValue(sessionInput, activeAskSession);
         sessionInput.setAttribute("hidden", "");
 
-        HTMLElement chipRow = add(panel, "div", "");
-        chipRow.className = "session-chips";
+        final Runnable[] redrawTranscript = new Runnable[]{null};
+        SessionSuggestBox sessionBox = new SessionSuggestBox(
+                grid,
+                "ask-seat-session-select",
+                "",
+                Labels.t("seats.s045", "대화 세션 선택"),
+                sessionInput,
+                picked -> {
+                    activeAskSession = picked;
+                    if (redrawTranscript[0] != null) redrawTranscript[0].run();
+                }
+        );
+        grid.appendChild(sessionInput);
+
+        HTMLElement tabBar = add(panel, "div", "");
+        tabBar.className = "session-tab-bar";
+        tabBar.setAttribute("role", "tablist");
+        tabBar.setAttribute("aria-label", Labels.t("seats.s045", "대화 세션 선택"));
 
         HTMLElement thread = add(panel, "div", "");
         thread.id = "seat-console-thread";
@@ -484,17 +502,15 @@ public class Seats implements EntryPoint {
 
         Runnable sendMessage = () -> {
             String sid = fieldValue(seatSelect).trim();
-            String selSess = fieldValue(sessionSelect).trim();
-            String sess = "__new__".equals(selSess) || creatingNewSession[0]
-                    ? fieldValue(sessionInput).trim()
-                    : (selSess.isEmpty() ? fieldValue(sessionInput).trim() : selSess);
+            String sess = sessionBox.currentSession();
             String q = fieldValue(qInput).trim();
             if (sid.isEmpty()) sid = activeAskSeat;
             if (sess.isEmpty()) sess = "default";
             if (q.isEmpty()) { qInput.focus(); return; }
             activeAskSeat = sid;
+            lastInitializedSeat = sid;
             activeAskSession = sess;
-            creatingNewSession[0] = false;
+            sessionBox.selectExisting(sess);
             askOpen = true;
             setFieldValue(qInput, "");
             Host.askSeat(sid, sess, q, resJson -> {});
@@ -515,89 +531,58 @@ public class Seats implements EntryPoint {
             }
         });
 
-        final Runnable[] redrawTranscript = new Runnable[]{null};
         redrawTranscript[0] = () -> {
-            while (chipRow.firstChild != null) chipRow.removeChild(chipRow.firstChild);
+            while (tabBar.firstChild != null) tabBar.removeChild(tabBar.firstChild);
             while (thread.firstChild != null) thread.removeChild(thread.firstChild);
-            while (sessionSelect.firstChild != null) sessionSelect.removeChild(sessionSelect.firstChild);
-            Icons.slot(sessionSelect, "leading-icon", Icons.CODE_BRANCH);
-
-            Map<String, String> titleBySession = new HashMap<>();
-            if (seatSessionMetaMap != null) {
-                for (JSONValue mv : values(seatSessionMetaMap, activeAskSeat)) {
-                    JSONObject mo = mv.isObject();
-                    if (mo != null && !str(mo, "session_id").isEmpty() && !str(mo, "title").isEmpty()) {
-                        titleBySession.put(str(mo, "session_id"), str(mo, "title"));
-                    }
-                }
-            }
 
             List<JSONValue> seatTurns = inquiriesMap == null ? new ArrayList<>() : values(inquiriesMap, activeAskSeat);
-            Set<String> knownSessions = new LinkedHashSet<>();
-            knownSessions.add("default");
-            if (seatSessionsMap != null) {
-                for (JSONValue sv : values(seatSessionsMap, activeAskSeat)) {
-                    if (sv.isString() != null && !sv.isString().stringValue().trim().isEmpty()) {
-                        knownSessions.add(sv.isString().stringValue().trim());
-                    }
-                }
-            }
+            Set<String> extraSessions = new LinkedHashSet<>();
             for (JSONValue tv : seatTurns) {
                 JSONObject to = tv.isObject();
                 if (to != null && !str(to, "session_id").isEmpty()) {
-                    knownSessions.add(str(to, "session_id"));
+                    extraSessions.add(str(to, "session_id"));
                 }
             }
-            if (!creatingNewSession[0] && !activeAskSession.isEmpty()) {
-                knownSessions.add(activeAskSession);
+            if (!sessionBox.isCreatingNew() && !activeAskSession.isEmpty()) {
+                extraSessions.add(activeAskSession);
             }
 
-            for (String sName : knownSessions) {
-                boolean selected = !creatingNewSession[0] && sName.equals(activeAskSession);
-                String t = titleBySession.get(sName);
-                String optLabel = (!"default".equals(sName) && t != null && !t.isEmpty())
-                        ? (sName + " - " + t)
-                        : sName;
-                appendSeatOption(sessionSelect, sName, optLabel, selected);
-            }
-            appendSeatOption(sessionSelect, "__new__", Labels.t("seats.s046", "+ 새 세션 열기"), creatingNewSession[0]);
-            setFieldValue(sessionSelect, creatingNewSession[0] ? "__new__" : activeAskSession);
-            if (creatingNewSession[0]) sessionInput.removeAttribute("hidden");
-            else sessionInput.setAttribute("hidden", "");
-            setFieldValue(sessionInput, activeAskSession);
+            List<SessionSuggestBox.SessionItem> items = SessionSuggestBox.parseSeatItems(payload, activeAskSeat, extraSessions);
+            String prefSess = SessionSuggestBox.resolvePreferredSession(payload, activeAskSeat, items);
+            sessionBox.updateItems(activeAskSeat, items, prefSess, activeAskSession);
 
-            int chipCount = 0;
-            for (String sName : knownSessions) {
-                if (chipCount >= 12 && !sName.equals(activeAskSession)) continue;
-                chipCount++;
-                HTMLElement chip = add(chipRow, "md-suggestion-chip", "");
-                String chipTitle = titleBySession.get(sName);
-                String shortId = sName.length() > 14 ? (sName.substring(0, 8) + "…") : sName;
-                String chipLabel = (!"default".equals(sName) && chipTitle != null && !chipTitle.isEmpty())
-                        ? (Labels.t("seats.s038", "세션: ") + shortId + " - " + chipTitle)
-                        : (Labels.t("seats.s038", "세션: ") + sName);
-                chip.setAttribute("label", chipLabel);
-                chip.setAttribute("data-session-chip", sName);
-                Icons.slot(chip, "icon", (!creatingNewSession[0] && sName.equals(activeAskSession)) ? Icons.CIRCLE_CHECK_SOLID : Icons.CODE_BRANCH);
-                chip.addEventListener("click", evt -> {
-                    creatingNewSession[0] = false;
+            int tabCount = 0;
+            for (SessionSuggestBox.SessionItem sItem : items) {
+                final String sName = sItem.sessionId;
+                if (tabCount >= 14 && !sName.equals(activeAskSession)) continue;
+                tabCount++;
+                boolean isActiveTab = !sessionBox.isCreatingNew() && sName.equals(activeAskSession);
+                HTMLElement tab = add(tabBar, "button", "");
+                tab.setAttribute("type", "button");
+                tab.setAttribute("role", "tab");
+                tab.className = "session-tab";
+                tab.setAttribute("data-session-chip", sName);
+                tab.setAttribute("aria-selected", isActiveTab ? "true" : "false");
+                if (isActiveTab) tab.setAttribute("data-active", "true");
+                tab.title = sName;
+                String tabLabel = SessionSuggestBox.displayLabel(sItem);
+                add(tab, "span", tabLabel).className = "session-tab-label";
+                tab.addEventListener("click", evt -> {
+                    sessionBox.selectExisting(sName);
                     activeAskSession = sName;
-                    setFieldValue(sessionInput, sName);
                     redrawTranscript[0].run();
                 });
             }
-            HTMLElement newSessChip = add(chipRow, "md-suggestion-chip", "");
-            newSessChip.id = "new-seat-session-chip";
-            newSessChip.setAttribute("label", Labels.t("seats.s037", "새 세션 시작"));
-            Icons.slot(newSessChip, "icon", Icons.PLUS);
-            newSessChip.addEventListener("click", evt -> {
-                String nextSess = suggestNextSessionName(knownSessions);
-                creatingNewSession[0] = true;
-                activeAskSession = nextSess;
-                setFieldValue(sessionInput, nextSess);
-                redrawTranscript[0].run();
-                qInput.focus();
-            });
+            HTMLElement newSessTab = add(tabBar, "button", "");
+            newSessTab.id = "new-seat-session-chip";
+            newSessTab.setAttribute("type", "button");
+            newSessTab.setAttribute("role", "tab");
+            newSessTab.className = "session-tab session-tab-new";
+            newSessTab.setAttribute("aria-selected", sessionBox.isCreatingNew() ? "true" : "false");
+            if (sessionBox.isCreatingNew()) newSessTab.setAttribute("data-active", "true");
+            Icons.inline(newSessTab, Icons.PLUS);
+            add(newSessTab, "span", Labels.t("session.newTab", "새 세션")).className = "session-tab-label";
+            newSessTab.addEventListener("click", evt -> sessionBox.startNewSession());
 
             List<JSONObject> turnsToRender = new ArrayList<>();
             String resumeKey = activeAskSeat + "\n" + activeAskSession;
@@ -615,7 +600,7 @@ public class Seats implements EntryPoint {
                     turnsToRender.add(inq);
                 }
             }
-            if (!creatingNewSession[0] && !"default".equals(activeAskSession) && !fetchedResumeKeys.contains(resumeKey)) {
+            if (!sessionBox.isCreatingNew() && !"default".equals(activeAskSession) && !fetchedResumeKeys.contains(resumeKey)) {
                 fetchedResumeKeys.add(resumeKey);
                 final String reqSeat = activeAskSeat;
                 final String reqSess = activeAskSession;
@@ -639,7 +624,7 @@ public class Seats implements EntryPoint {
             for (JSONObject inq : turnsToRender) {
                 String sessId = str(inq, "session_id");
                 if (sessId.isEmpty()) sessId = activeAskSession;
-                String displaySess = sessId.length() > 18 ? (sessId.substring(0, 8) + "…") : sessId;
+                String displaySess = sessId.length() > 18 ? (sessId.substring(0, 8) + "...") : sessId;
                 rendered++;
 
                 String src = str(inq, "source");
@@ -692,44 +677,24 @@ public class Seats implements EntryPoint {
             String picked = fieldValue(seatSelect).trim();
             if (!picked.isEmpty()) {
                 activeAskSeat = picked;
-                creatingNewSession[0] = false;
-                activeAskSession = "default";
+                lastInitializedSeat = picked;
+                List<SessionSuggestBox.SessionItem> nextItems = SessionSuggestBox.parseSeatItems(payload, activeAskSeat, null);
+                activeAskSession = SessionSuggestBox.resolvePreferredSession(payload, activeAskSeat, nextItems);
+                sessionBox.selectExisting(activeAskSession);
                 redrawTranscript[0].run();
             }
-        });
-        sessionSelect.addEventListener("change", evt -> {
-            String pickedSess = fieldValue(sessionSelect).trim();
-            if ("__new__".equals(pickedSess)) {
-                Set<String> existing = new LinkedHashSet<>();
-                existing.add("default");
-                if (seatSessionsMap != null) {
-                    for (JSONValue sv : values(seatSessionsMap, activeAskSeat)) {
-                        if (sv.isString() != null && !sv.isString().stringValue().trim().isEmpty()) {
-                            existing.add(sv.isString().stringValue().trim());
-                        }
-                    }
-                }
-                creatingNewSession[0] = true;
-                activeAskSession = suggestNextSessionName(existing);
-                setFieldValue(sessionInput, activeAskSession);
-                redrawTranscript[0].run();
-                sessionInput.focus();
-            } else if (!pickedSess.isEmpty()) {
-                creatingNewSession[0] = false;
-                activeAskSession = pickedSess;
-                setFieldValue(sessionInput, pickedSess);
-                redrawTranscript[0].run();
-            }
-        });
-        sessionInput.addEventListener("input", evt -> {
-            String sVal = fieldValue(sessionInput).trim();
-            activeAskSession = sVal.isEmpty() ? "default" : sVal;
         });
 
         focusSeatOut[0] = () -> {
             String picked = targetSeatBucket[0];
             if (picked != null && !picked.isEmpty()) {
-                activeAskSeat = picked;
+                if (!picked.equals(activeAskSeat)) {
+                    activeAskSeat = picked;
+                    lastInitializedSeat = picked;
+                    List<SessionSuggestBox.SessionItem> nextItems = SessionSuggestBox.parseSeatItems(payload, activeAskSeat, null);
+                    activeAskSession = SessionSuggestBox.resolvePreferredSession(payload, activeAskSeat, nextItems);
+                    sessionBox.selectExisting(activeAskSession);
+                }
                 setFieldValue(seatSelect, picked);
             }
             askOpen = true;
@@ -890,11 +855,5 @@ public class Seats implements EntryPoint {
         if (selected) opt.setAttribute("selected", "");
         add(opt, "div", headline).setAttribute("slot", "headline");
         select.appendChild(opt);
-    }
-
-    private static String suggestNextSessionName(Set<String> existing) {
-        int idx = Math.max(2, existing.size() + 1);
-        while (existing.contains("s-" + idx)) idx++;
-        return "s-" + idx;
     }
 }

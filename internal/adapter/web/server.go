@@ -235,6 +235,9 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 	}
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
+	if svc != nil && svc.HasInvestigationEngine() {
+		_ = svc.ReconcileStalledAgentClarifyCases(bgCtx)
+	}
 	s := &Server{
 		svc:                  svc,
 		store:                store,
@@ -400,6 +403,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/decisions/resolve", s.handleResolveDecision)
 	s.mux.HandleFunc("GET /api/cases", s.handleCases)
 	s.mux.HandleFunc("POST /api/cases", s.handleCreateCase)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/solve", s.handleSolveCase)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/steps", s.handleUpdateCaseSteps)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/investigate", s.handleInvestigateCase)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/pact/submit", s.handleSubmitCasePact)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/pact/ratify", s.handleRatifyCasePact)
@@ -414,6 +419,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/open/hub", s.handleOpenHub)
 	s.mux.HandleFunc("POST /api/declassify", s.handleRequestDeclassify)
 	s.mux.HandleFunc("GET /api/seats", s.handleSeats)
+	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions", s.handleSearchSeatSessions)
 	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions/{sessionID}", s.handleSeatSessionTranscript)
 	s.mux.HandleFunc("POST /api/seats", s.handleProvisionSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/ask", s.handleAskSeat)
@@ -502,6 +508,7 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	inquiriesByDec := make(map[string][]app.DecisionInquiry)
 	assigneesByDec := make(map[string][]string)
 	caseLinksByCase := make(map[string][]delivery.ExternalLink)
+	caseSessionsByCase := make(map[string]string)
 	ciByDec := make(map[string]*delivery.ReleaseCIReport)
 	gitopsByDec := make(map[string]*delivery.ReleaseGitOpsReport)
 	canaryByDec := make(map[string]*delivery.ReleaseCanaryReport)
@@ -517,6 +524,9 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 			inquiriesByCase[it.CaseID] = app.ExtractDecisionInquiries(evs)
 			docsByCase[it.CaseID], _ = s.svc.ListCaseDocReferences(r.Context(), it.CaseID, zone.Secure, true)
 			if cObj, lErr := s.svc.LoadCase(r.Context(), it.CaseID); lErr == nil {
+				if strings.TrimSpace(cObj.AssignedSession) != "" {
+					caseSessionsByCase[it.CaseID] = strings.TrimSpace(cObj.AssignedSession)
+				}
 				if links := s.svc.ResolveCaseExternalLinks(cObj, allIssues, origins, zone.Secure); len(links) > 0 {
 					caseLinksByCase[it.CaseID] = links
 				}
@@ -554,17 +564,19 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	seatInquiries, _ := s.svc.ListSeatInquiries(r.Context(), zone.Secure)
 	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), zone.Secure, seats, seatInquiries, nil, nil, nil)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"snapshot_token":    webInboxSnapshot(items),
-		"items":             items,
-		"inquiries":         inquiriesByDec,
-		"assignees":         assigneesByDec,
-		"seat_sessions":     seatSessions,
-		"seat_session_meta": seatSessionMeta,
-		"case_links":        caseLinksByCase,
-		"ci_reports":        ciByDec,
-		"gitops_reports":    gitopsByDec,
-		"canary_reports":    canaryByDec,
-		"doc_refs":          docRefsByDec,
+		"snapshot_token":     webInboxSnapshot(items),
+		"items":              items,
+		"inquiries":          inquiriesByDec,
+		"assignees":          assigneesByDec,
+		"seat_sessions":      seatSessions,
+		"seat_session_meta":  seatSessionMeta,
+		"preferred_sessions": app.PreferredSeatSessions(seatSessionMeta),
+		"case_sessions":      caseSessionsByCase,
+		"case_links":         caseLinksByCase,
+		"ci_reports":         ciByDec,
+		"gitops_reports":     gitopsByDec,
+		"canary_reports":     canaryByDec,
+		"doc_refs":           docRefsByDec,
 	})
 }
 
@@ -671,7 +683,9 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	if publish {
 		resp["published_uri"] = card.Declassify.TargetPublicURI
 	}
-	if card.Kind == caseflow.KindCasePropose && req.Option == "admit_case" {
+	if (card.Kind == caseflow.KindCasePropose && req.Option == "admit_case") ||
+		(card.Kind == caseflow.KindRetriesExhausted && req.Option == "retry_autonomous") ||
+		(card.Kind == caseflow.KindAgentClarify && req.Option == "resume_autonomous") {
 		if cLoaded, lErr := s.svc.LoadCase(r.Context(), req.CaseID); lErr == nil && cLoaded != nil {
 			if cLoaded.AssignedSeat != "" {
 				resp["assigned_seat"] = cLoaded.AssignedSeat
@@ -730,6 +744,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		SteeringNotes    []app.CaseSteeringEntry        `json:"steering_notes,omitempty"`
 		ActiveRuns       []app.ActiveRunInfo            `json:"active_runs,omitempty"`
 		RecentOutputs    []app.CaseAgentOutputEntry     `json:"recent_outputs,omitempty"`
+		Steps            []app.CaseStep                 `json:"steps,omitempty"`
 		CanExportRetro   bool                           `json:"can_export_retro,omitempty"`
 		CanPublishWiki   bool                           `json:"can_publish_wiki,omitempty"`
 	}
@@ -1037,6 +1052,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			SteeringNotes:    steeringNotes,
 			ActiveRuns:       caseActiveRuns,
 			RecentOutputs:    recentOutputs,
+			Steps:            s.svc.ListCaseSteps(c.ID, z, c.Zone),
 			CanExportRetro:   canRetro,
 			CanPublishWiki:   canWiki,
 		})
@@ -1126,6 +1142,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		"seats":               seatList,
 		"seat_sessions":       seatSessions,
 		"seat_session_meta":   seatSessionMeta,
+		"preferred_sessions":  app.PreferredSeatSessions(seatSessionMeta),
 		"vaults":              vaultNames,
 		"connectors":          zoneConns,
 	})
@@ -1284,18 +1301,46 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 	}
 	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, inquiries, nil, nil, nil)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"zone":              z,
-		"deployment_tier":   s.svc.DeploymentTier(),
-		"templates":         archetype.All(),
-		"template_routes":   s.svc.TemplateRoutes(z),
-		"endpoints":         s.svc.ConfiguredEndpointNames(z),
-		"endpoint_profiles": s.svc.VisibleEndpointProfiles(z),
-		"repos":             s.svc.ConfiguredRepoIDs(z),
-		"seats":             seats,
-		"seat_sessions":     seatSessions,
-		"seat_session_meta": seatSessionMeta,
-		"dossiers":          dossiers,
-		"inquiries":         inquiries,
+		"zone":               z,
+		"deployment_tier":    s.svc.DeploymentTier(),
+		"templates":          archetype.All(),
+		"template_routes":    s.svc.TemplateRoutes(z),
+		"endpoints":          s.svc.ConfiguredEndpointNames(z),
+		"endpoint_profiles":  s.svc.VisibleEndpointProfiles(z),
+		"repos":              s.svc.ConfiguredRepoIDs(z),
+		"seats":              seats,
+		"seat_sessions":      seatSessions,
+		"seat_session_meta":  seatSessionMeta,
+		"preferred_sessions": app.PreferredSeatSessions(seatSessionMeta),
+		"dossiers":           dossiers,
+		"inquiries":          inquiries,
+	})
+}
+
+func (s *Server) handleSearchSeatSessions(w http.ResponseWriter, r *http.Request) {
+	z, ok := s.authorizeZoneParam(w, r)
+	if !ok {
+		return
+	}
+	seatID := strings.TrimSpace(r.PathValue("seatID"))
+	if seatID == "" {
+		writeJSONError(w, http.StatusBadRequest, "seatID is required")
+		return
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	items, err := s.svc.SearchSeatSessions(r.Context(), z, seatID, q)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "not provisioned") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"seat_id":  seatID,
+		"query":    q,
+		"sessions": items,
 	})
 }
 
@@ -2031,7 +2076,7 @@ func (s *Server) startAutoInvestigationIfIdle(caseID string) (string, bool) {
 		return "", false
 	}
 	c, err := s.svc.LoadCase(s.bgCtx, caseID)
-	if err != nil || c == nil || c.AssignedSeat == "" || c.State != caseflow.Investigating {
+	if err != nil || c == nil || c.AssignedSeat == "" || (c.State != caseflow.Investigating && c.State != caseflow.Coordinating) {
 		return "", false
 	}
 	seatID := strings.TrimSpace(c.AssignedSeat)
@@ -2042,42 +2087,46 @@ func (s *Server) startAutoInvestigationIfIdle(caseID string) (string, bool) {
 	if !s.acquireCaseExecutionSlot(caseID) {
 		return seatID, false
 	}
-	var issueLines []string
-	if issues, iErr := s.svc.ListIssues(s.bgCtx, c.Zone); iErr == nil {
-		for _, iss := range issues {
-			if iss.ActiveCaseID == c.ID && zone.CanFlowDirect(iss.Zone, c.Zone) {
-				line := fmt.Sprintf("- %s (%s/%s): %s", iss.IssueID, iss.Severity, iss.Kind, iss.Title)
-				if strings.TrimSpace(iss.ExternalRef) != "" {
-					line += " [" + strings.TrimSpace(iss.ExternalRef) + "]"
-				}
-				issueLines = append(issueLines, line)
-			}
+	canAutoExecute := false
+	if seatsMap, sErr := s.svc.ListSeats(s.bgCtx, zone.Secure); sErr == nil {
+		if st, ok := seatsMap[seatID]; ok {
+			canAutoExecute = s.svc.CanSeatExecuteCaseAutonomously(st)
 		}
-		slices.Sort(issueLines)
 	}
-	autoQuestion := fmt.Sprintf("케이스 %s (%s)에 배속되었습니다. 원인 및 영향 범위를 읽기 전용으로 분석하고, 최소 변경 해결 방안과 검증 계획을 요약해 주세요.", c.ID, c.Goal)
-	if len(issueLines) > 0 {
-		autoQuestion += "\n\n연결된 이슈:\n" + strings.Join(issueLines, "\n")
+	rawGoal := strings.TrimSpace(c.Goal)
+	if ext := strings.TrimSpace(c.ExternalRef); ext != "" && !strings.Contains(rawGoal, ext) {
+		rawGoal += "\n(" + ext + ")"
 	}
 
 	s.bgWG.Add(1)
-	go func(cid, sid, sess, q string, cz zone.Zone) {
+	go func(cid, sid, sess, q string, cz zone.Zone, doExec bool) {
 		defer s.bgWG.Done()
 		defer s.releaseCaseExecutionSlot(cid)
 		if s.bgCtx.Err() != nil {
 			return
 		}
-		_, _ = s.svc.InvestigateCase(s.bgCtx, app.InvestigateRequest{
-			CaseID:    cid,
-			SeatID:    sid,
-			SessionID: sess,
-			Question:  q,
-		})
+		if doExec {
+			_, _ = s.svc.SolveCaseAutonomously(s.bgCtx, app.AutonomousSolveRequest{
+				CaseID:    cid,
+				SeatID:    sid,
+				SessionID: sess,
+			})
+		} else {
+			invRes, invErr := s.svc.InvestigateCase(s.bgCtx, app.InvestigateRequest{
+				CaseID:    cid,
+				SeatID:    sid,
+				SessionID: sess,
+				Question:  q,
+			})
+			if invErr == nil {
+				_ = s.svc.EscalateCaseForAgentClarify(s.bgCtx, cid, sid, sess, 0, invRes.Findings)
+			}
+		}
 		s.broadcastSSE(zone.Secure)
 		if cz == zone.Open {
 			s.broadcastSSE(zone.Open)
 		}
-	}(c.ID, seatID, sessID, autoQuestion, c.Zone)
+	}(c.ID, seatID, sessID, rawGoal, c.Zone, canAutoExecute)
 	return seatID, true
 }
 
@@ -2105,6 +2154,91 @@ func splitTrimCSV(raw string) []string {
 		}
 	}
 	return out
+}
+
+func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		SeatID       string `json:"seat_id,omitempty"`
+		SessionID    string `json:"session_id,omitempty"`
+		TargetBranch string `json:"target_branch,omitempty"`
+		Prompt       string `json:"prompt,omitempty"`
+	}
+	if r.ContentLength != 0 {
+		if !decodeRequiredJSONBody(w, r, &req) {
+			return
+		}
+	}
+	if !s.svc.HasInvestigationEngine() {
+		writeJSONError(w, http.StatusServiceUnavailable, "웹 실행 엔진이 비활성 상태입니다 (nerv-web -enable-execution 옵션으로 기동하세요)")
+		return
+	}
+	if !s.acquireCaseExecutionSlot(caseID) {
+		writeJSONError(w, http.StatusConflict, "해당 케이스에서 이미 에이전트 작업이 실행 중입니다")
+		return
+	}
+	defer s.releaseCaseExecutionSlot(caseID)
+
+	res, err := s.svc.SolveCaseAutonomously(r.Context(), app.AutonomousSolveRequest{
+		CaseID:       caseID,
+		SeatID:       strings.TrimSpace(req.SeatID),
+		SessionID:    strings.TrimSpace(req.SessionID),
+		TargetBranch: strings.TrimSpace(req.TargetBranch),
+		Prompt:       strings.TrimSpace(req.Prompt),
+	})
+	if err != nil {
+		s.broadcastSSE(zone.Secure)
+		s.broadcastSSE(zone.Open)
+		status := http.StatusBadRequest
+		if errors.Is(err, app.ErrManagerInterrupted) {
+			status = http.StatusConflict
+		} else if errors.Is(err, app.ErrEngineNotConfigured) {
+			status = http.StatusServiceUnavailable
+		} else if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleUpdateCaseSteps(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		Steps []app.CaseStep `json:"steps"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	c, err := s.svc.LoadCase(r.Context(), caseID)
+	if err != nil || c == nil {
+		writeJSONError(w, http.StatusNotFound, "case not found")
+		return
+	}
+	saved, err := s.svc.SaveCaseSteps(c.ID, c.Zone, req.Steps)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if c.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"case_id": c.ID,
+		"steps":   saved,
+	})
 }
 
 func (s *Server) handleInvestigateCase(w http.ResponseWriter, r *http.Request) {

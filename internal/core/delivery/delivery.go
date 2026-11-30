@@ -84,6 +84,7 @@ const (
 type Issue struct {
 	IssueID            string            `json:"issue_id"`
 	Title              string            `json:"title"`
+	Body               string            `json:"body,omitempty"`
 	Kind               string            `json:"kind"` // bug | regression | perf | security | feature | stale_artifact
 	Severity           Severity          `json:"severity"`
 	Status             IssueStatus       `json:"status"`

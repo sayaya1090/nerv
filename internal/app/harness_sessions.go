@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -22,10 +23,12 @@ import (
 // SeatSessionSummary describes one resumable conversation session belonging to a Seat (either recorded by NERV
 // or discovered from the underlying CLI harness's `/resume` store for the Seat's assigned project repository).
 type SeatSessionSummary struct {
-	SessionID string `json:"session_id"`
-	Title     string `json:"title,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
-	Source    string `json:"source"` // "nerv" | "harness"
+	SessionID    string `json:"session_id"`
+	Title        string `json:"title,omitempty"`
+	Preview      string `json:"preview,omitempty"`
+	MatchSnippet string `json:"match_snippet,omitempty"`
+	UpdatedAt    string `json:"updated_at,omitempty"`
+	Source       string `json:"source"` // "nerv" | "harness"
 }
 
 type cachedHarnessFileMeta struct {
@@ -633,6 +636,9 @@ func fileURIToCanonicalPath(rawURI string) (string, bool) {
 	if err != nil || !strings.EqualFold(u.Scheme, "file") || strings.TrimSpace(u.Path) == "" {
 		return "", false
 	}
+	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+		return "", false
+	}
 	p := filepath.FromSlash(u.Path)
 	canon := canonicalRepoPath(p)
 	if canon == "" {
@@ -837,11 +843,40 @@ func appendBoundedTurn(turns []SeatInquiry, turn SeatInquiry, maxTurns int) []Se
 	return append(turns, turn)
 }
 
+func appendBoundedUTF8Chunk(buf *strings.Builder, chunk, sep string, maxBytes int) {
+	if chunk == "" || maxBytes <= 0 {
+		return
+	}
+	sepLen := 0
+	if buf.Len() > 0 {
+		sepLen = len(sep)
+	}
+	rem := maxBytes - buf.Len() - sepLen
+	if rem <= 0 {
+		return
+	}
+	if len(chunk) > rem {
+		cut := rem
+		for cut > 0 && !utf8.RuneStart(chunk[cut]) {
+			cut--
+		}
+		if cut <= 0 {
+			return
+		}
+		chunk = chunk[:cut]
+	}
+	if sepLen > 0 {
+		buf.WriteString(sep)
+	}
+	buf.WriteString(chunk)
+}
+
 func readBoundedJSONLLine(br *bufio.Reader, maxBytes int) ([]byte, bool, error) {
 	frag, err := br.ReadSlice('\n')
+	head := bytes.Clone(frag[:min(len(frag), 512)])
 	if !errors.Is(err, bufio.ErrBufferFull) {
 		if len(frag) > maxBytes {
-			return nil, true, err
+			return head, true, err
 		}
 		return frag, false, err
 	}
@@ -863,7 +898,10 @@ func readBoundedJSONLLine(br *bufio.Reader, maxBytes int) ([]byte, bool, error) 
 			}
 		}
 	}
-	return acc, overflow, err
+	if overflow {
+		return head, true, err
+	}
+	return acc, false, err
 }
 
 func (s *Service) loadMagiSessionTurns(st archetype.Seat, repoPath, sessionID string, maxTurns int) []SeatInquiry {
@@ -934,50 +972,56 @@ func (s *Service) loadMagiSessionTurns(st archetype.Seat, repoPath, sessionID st
 		curAns.Reset()
 	}
 
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
-	for sc.Scan() {
-		var ev struct {
-			Type string          `json:"type"`
-			TS   string          `json:"ts"`
-			Data json.RawMessage `json:"data"`
-		}
-		if json.Unmarshal(sc.Bytes(), &ev) != nil {
-			continue
-		}
-		switch ev.Type {
-		case "prompt.submitted":
-			flushTurn()
-			curTS = ev.TS
-			var ps struct {
-				Parts []struct {
-					Kind string `json:"kind"`
-					Text string `json:"text"`
-				} `json:"parts"`
+	br := bufio.NewReaderSize(f, 64*1024)
+	for {
+		line, tooLong, readErr := readBoundedJSONLLine(br, maxHarnessJSONLLineBytes)
+		if tooLong {
+			if curAns.Len() > 0 || bytes.Contains(line, []byte(`"prompt.submitted"`)) {
+				flushTurn()
+				curTS = ""
 			}
-			if json.Unmarshal(ev.Data, &ps) == nil {
-				var qParts []string
-				for _, p := range ps.Parts {
-					if p.Kind == "text" && strings.TrimSpace(p.Text) != "" {
-						qParts = append(qParts, strings.TrimSpace(p.Text))
+		} else if len(line) > 0 {
+			var ev struct {
+				Type string          `json:"type"`
+				TS   string          `json:"ts"`
+				Data json.RawMessage `json:"data"`
+			}
+			if json.Unmarshal(line, &ev) == nil {
+				switch ev.Type {
+				case "prompt.submitted":
+					flushTurn()
+					curTS = ev.TS
+					var ps struct {
+						Parts []struct {
+							Kind string `json:"kind"`
+							Text string `json:"text"`
+						} `json:"parts"`
+					}
+					if json.Unmarshal(ev.Data, &ps) == nil {
+						var qParts []string
+						for _, p := range ps.Parts {
+							if p.Kind == "text" && strings.TrimSpace(p.Text) != "" {
+								qParts = append(qParts, strings.TrimSpace(p.Text))
+							}
+						}
+						curQ = strings.Join(qParts, "\n")
+					}
+				case "part.appended":
+					var pa struct {
+						Role string `json:"role"`
+						Part struct {
+							Kind string `json:"kind"`
+							Text string `json:"text"`
+						} `json:"part"`
+					}
+					if json.Unmarshal(ev.Data, &pa) == nil && pa.Role == "assistant" && pa.Part.Kind == "text" && curQ != "" {
+						appendBoundedUTF8Chunk(&curAns, strings.TrimSpace(pa.Part.Text), "\n\n", maxTurnAnswerAccBytes)
 					}
 				}
-				curQ = strings.Join(qParts, "\n")
 			}
-		case "part.appended":
-			var pa struct {
-				Role string `json:"role"`
-				Part struct {
-					Kind string `json:"kind"`
-					Text string `json:"text"`
-				} `json:"part"`
-			}
-			if json.Unmarshal(ev.Data, &pa) == nil && pa.Role == "assistant" && pa.Part.Kind == "text" && strings.TrimSpace(pa.Part.Text) != "" {
-				if curAns.Len() > 0 {
-					curAns.WriteString("\n\n")
-				}
-				curAns.WriteString(strings.TrimSpace(pa.Part.Text))
-			}
+		}
+		if readErr != nil {
+			break
 		}
 	}
 	flushTurn()
@@ -1027,47 +1071,50 @@ func (s *Service) loadCodexSessionTurns(st archetype.Seat, repoPath, sessionID s
 		curAns.Reset()
 	}
 
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
-	for sc.Scan() {
-		var ev struct {
-			Type    string          `json:"type"`
-			Payload json.RawMessage `json:"payload"`
-		}
-		if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Type != "response_item" {
-			continue
-		}
-		var ri struct {
-			Type    string `json:"type"`
-			Role    string `json:"role"`
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		}
-		if json.Unmarshal(ev.Payload, &ri) != nil || ri.Type != "message" {
-			continue
-		}
-		var parts []string
-		for _, c := range ri.Content {
-			t := strings.TrimSpace(c.Text)
-			if t == "" || strings.HasPrefix(t, "<environment_context>") || strings.HasPrefix(t, "<permissions") || strings.HasPrefix(t, "# AGENTS.md") {
-				continue
+	br := bufio.NewReaderSize(f, 64*1024)
+	for {
+		line, tooLong, readErr := readBoundedJSONLLine(br, maxHarnessJSONLLineBytes)
+		if tooLong {
+			if curAns.Len() > 0 || bytes.Contains(line, []byte(`"role":"user"`)) || bytes.Contains(line, []byte(`"role": "user"`)) {
+				flushTurn()
 			}
-			parts = append(parts, t)
-		}
-		txt := strings.Join(parts, "\n")
-		if txt == "" {
-			continue
-		}
-		if ri.Role == "user" {
-			flushTurn()
-			curQ = txt
-		} else if ri.Role == "assistant" && curQ != "" {
-			if curAns.Len() > 0 {
-				curAns.WriteString("\n\n")
+		} else if len(line) > 0 {
+			var ev struct {
+				Type    string          `json:"type"`
+				Payload json.RawMessage `json:"payload"`
 			}
-			curAns.WriteString(txt)
+			if json.Unmarshal(line, &ev) == nil && ev.Type == "response_item" {
+				var ri struct {
+					Type    string `json:"type"`
+					Role    string `json:"role"`
+					Content []struct {
+						Type string `json:"type"`
+						Text string `json:"text"`
+					} `json:"content"`
+				}
+				if json.Unmarshal(ev.Payload, &ri) == nil && ri.Type == "message" {
+					var parts []string
+					for _, c := range ri.Content {
+						t := strings.TrimSpace(c.Text)
+						if t == "" || strings.HasPrefix(t, "<environment_context>") || strings.HasPrefix(t, "<permissions") || strings.HasPrefix(t, "# AGENTS.md") {
+							continue
+						}
+						parts = append(parts, t)
+					}
+					txt := strings.Join(parts, "\n")
+					if txt != "" {
+						if ri.Role == "user" {
+							flushTurn()
+							curQ = txt
+						} else if ri.Role == "assistant" && curQ != "" {
+							appendBoundedUTF8Chunk(&curAns, txt, "\n\n", maxTurnAnswerAccBytes)
+						}
+					}
+				}
+			}
+		}
+		if readErr != nil {
+			break
 		}
 	}
 	flushTurn()
@@ -1113,50 +1160,51 @@ func (s *Service) loadClaudeSessionTurns(st archetype.Seat, repoPath, sessionID 
 		curAns.Reset()
 	}
 
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
-	for sc.Scan() {
-		var ev struct {
-			Type    string          `json:"type"`
-			Message json.RawMessage `json:"message"`
-		}
-		if json.Unmarshal(sc.Bytes(), &ev) != nil || (ev.Type != "user" && ev.Type != "assistant") {
-			continue
-		}
-		var msg struct {
-			Content any `json:"content"`
-		}
-		if json.Unmarshal(ev.Message, &msg) != nil {
-			continue
-		}
-		var txt string
-		switch v := msg.Content.(type) {
-		case string:
-			txt = strings.TrimSpace(v)
-		case []any:
-			var parts []string
-			for _, item := range v {
-				if m, ok := item.(map[string]any); ok {
-					if m["type"] == "text" {
-						if t, _ := m["text"].(string); strings.TrimSpace(t) != "" {
-							parts = append(parts, strings.TrimSpace(t))
+	br := bufio.NewReaderSize(f, 64*1024)
+	for {
+		line, tooLong, readErr := readBoundedJSONLLine(br, maxHarnessJSONLLineBytes)
+		if tooLong {
+			if curAns.Len() > 0 || bytes.Contains(line, []byte(`"type":"user"`)) || bytes.Contains(line, []byte(`"type": "user"`)) {
+				flushTurn()
+			}
+		} else if len(line) > 0 {
+			var ev struct {
+				Type    string          `json:"type"`
+				Message json.RawMessage `json:"message"`
+			}
+			if json.Unmarshal(line, &ev) == nil && (ev.Type == "user" || ev.Type == "assistant") {
+				var msg struct {
+					Content any `json:"content"`
+				}
+				if json.Unmarshal(ev.Message, &msg) == nil {
+					var txt string
+					switch v := msg.Content.(type) {
+					case string:
+						txt = strings.TrimSpace(v)
+					case []any:
+						var parts []string
+						for _, item := range v {
+							if m, ok := item.(map[string]any); ok && m["type"] == "text" {
+								if t, _ := m["text"].(string); strings.TrimSpace(t) != "" {
+									parts = append(parts, strings.TrimSpace(t))
+								}
+							}
+						}
+						txt = strings.Join(parts, "\n")
+					}
+					if txt != "" {
+						if ev.Type == "user" {
+							flushTurn()
+							curQ = txt
+						} else if ev.Type == "assistant" && curQ != "" {
+							appendBoundedUTF8Chunk(&curAns, txt, "\n\n", maxTurnAnswerAccBytes)
 						}
 					}
 				}
 			}
-			txt = strings.Join(parts, "\n")
 		}
-		if txt == "" {
-			continue
-		}
-		if ev.Type == "user" {
-			flushTurn()
-			curQ = txt
-		} else if ev.Type == "assistant" && curQ != "" {
-			if curAns.Len() > 0 {
-				curAns.WriteString("\n\n")
-			}
-			curAns.WriteString(txt)
+		if readErr != nil {
+			break
 		}
 	}
 	flushTurn()
@@ -1255,7 +1303,12 @@ func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID str
 	br := bufio.NewReaderSize(f, 64*1024)
 	for {
 		line, tooLong, readErr := readBoundedJSONLLine(br, maxHarnessJSONLLineBytes)
-		if !tooLong && len(line) > 0 && (bytes.Contains(line, []byte(`"USER_INPUT"`)) || bytes.Contains(line, []byte(`"PLANNER_RESPONSE"`))) {
+		if tooLong {
+			// Close any answered turn or skipped oversized USER_INPUT while allowing mid-turn oversized tool results (GENERIC).
+			if curAns.Len() > 0 || bytes.Contains(line, []byte(`"USER_INPUT"`)) {
+				flushTurn()
+			}
+		} else if len(line) > 0 && (bytes.Contains(line, []byte(`"USER_INPUT"`)) || bytes.Contains(line, []byte(`"PLANNER_RESPONSE"`))) {
 			var ev struct {
 				Type      string `json:"type"`
 				Source    string `json:"source"`
@@ -1271,15 +1324,8 @@ func (s *Service) loadAgySessionTurns(st archetype.Seat, repoPath, sessionID str
 						curTS = strings.TrimSpace(ev.CreatedAt)
 					}
 				case "PLANNER_RESPONSE":
-					if ans := strings.TrimSpace(ev.Content); ans != "" && curQ != "" && curAns.Len() < maxTurnAnswerAccBytes {
-						if curAns.Len() > 0 {
-							curAns.WriteString("\n\n")
-						}
-						rem := maxTurnAnswerAccBytes - curAns.Len()
-						if len(ans) > rem {
-							ans = ans[:rem]
-						}
-						curAns.WriteString(ans)
+					if ans := strings.TrimSpace(ev.Content); ans != "" && curQ != "" {
+						appendBoundedUTF8Chunk(&curAns, ans, "\n\n", maxTurnAnswerAccBytes)
 					}
 				}
 			}

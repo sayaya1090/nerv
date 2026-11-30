@@ -23,6 +23,51 @@ public class View {
         }
     }
 
+    public static final class CaseStepItem {
+        public final String stepId;
+        public final String title;
+        public final String status;
+        public final String detail;
+
+        public CaseStepItem(String stepId, String title, String status, String detail) {
+            this.stepId = stepId == null ? "" : stepId;
+            this.title = title == null ? "" : title;
+            this.status = status == null ? "pending" : status;
+            this.detail = detail == null ? "" : detail;
+        }
+    }
+
+    public static final class CasePipelineRow {
+        public final String caseId;
+        public final String goal;
+        public final String state;
+        public final String stateLabel;
+        public final String assignedSeat;
+        public final boolean activeRun;
+        public final List<CaseStepItem> steps;
+        public final Runnable onClick;
+
+        public CasePipelineRow(
+                String caseId,
+                String goal,
+                String state,
+                String stateLabel,
+                String assignedSeat,
+                boolean activeRun,
+                List<CaseStepItem> steps,
+                Runnable onClick
+        ) {
+            this.caseId = caseId == null ? "" : caseId;
+            this.goal = goal == null ? "" : goal;
+            this.state = state == null ? "" : state;
+            this.stateLabel = stateLabel == null ? "" : stateLabel;
+            this.assignedSeat = assignedSeat == null ? "" : assignedSeat;
+            this.activeRun = activeRun;
+            this.steps = steps == null ? new ArrayList<>() : steps;
+            this.onClick = onClick;
+        }
+    }
+
     public static HTMLElement root() { return (HTMLElement) DomGlobal.document.getElementById("nerv-view"); }
 
     public static HTMLElement add(Element parent, String tag, String text) {
@@ -332,6 +377,125 @@ public class View {
                 }
             }
         }
+    }
+
+    public static void dynamicCasePipeline(Element parent, List<CasePipelineRow> rows) {
+        HTMLElement panel = add(parent, "section", "");
+        panel.className = "flow-panel stage-pipeline dynamic-stage-pipeline";
+        HTMLElement head = add(panel, "header", "");
+        head.className = "panel-head";
+        HTMLElement titles = add(head, "div", "");
+        HTMLElement eb = add(titles, "p", "STAGE PIPELINE");
+        eb.className = "eyebrow";
+        add(titles, "h3", Labels.t("view.s002", "단계별 케이스 진행 파이프라인"));
+        HTMLElement sub = add(head, "span", Labels.t("cases.dynPipeSub", "케이스별 에이전트 투두(Todo) 진행 단계 — 항목을 누르면 상세 화면으로 진입합니다"));
+        sub.className = "panel-sub";
+
+        HTMLElement grid = add(panel, "div", "");
+        grid.className = "case-pipeline-rows";
+        for (CasePipelineRow r : rows) {
+            boolean isDone = "verified".equals(r.state) || "closed".equals(r.state);
+            boolean isAlert = "at_risk".equals(r.state) || "blocked_on_decision".equals(r.state);
+            HTMLElement rowEl = add(grid, "div", "");
+            rowEl.className = "case-pipeline-row";
+            rowEl.setAttribute("data-tone", isAlert ? "warn" : (isDone ? "done" : (r.activeRun ? "active" : "neutral")));
+
+            HTMLElement meta = add(rowEl, "button", "");
+            meta.setAttribute("type", "button");
+            meta.className = "case-pipe-meta pipeline-chip";
+            meta.setAttribute("data-case-id", r.caseId);
+            if (r.onClick != null) {
+                meta.addEventListener("click", evt -> r.onClick.run());
+            }
+            HTMLElement metaTop = add(meta, "div", "");
+            metaTop.className = "case-pipe-meta-top";
+            add(metaTop, "code", r.caseId).className = "case-pipe-id";
+
+            int doneCnt = 0;
+            for (CaseStepItem st : r.steps) {
+                if ("done".equals(st.status)) doneCnt++;
+            }
+            String summaryBadge = !r.steps.isEmpty()
+                    ? (doneCnt + " / " + r.steps.size())
+                    : r.stateLabel;
+            HTMLElement badge = add(metaTop, "small", summaryBadge);
+            badge.setAttribute("data-tone", isAlert ? "warn" : (isDone ? "done" : (r.activeRun ? "active" : "neutral")));
+
+            add(meta, "strong", r.goal).className = "case-pipe-goal";
+            if (!r.assignedSeat.isEmpty()) {
+                add(meta, "span", r.assignedSeat).className = "case-pipe-seat";
+            }
+
+            HTMLElement stepsTrack = add(rowEl, "div", "");
+            stepsTrack.className = "case-pipe-steps";
+            if (!r.steps.isEmpty()) {
+                for (int i = 0; i < r.steps.size(); i++) {
+                    CaseStepItem st = r.steps.get(i);
+                    String pillState = mapCaseStepTone(st.status);
+                    HTMLElement pill = add(stepsTrack, "span", "");
+                    pill.className = "stepper-pill";
+                    pill.setAttribute("data-step", pillState);
+                    if ("done".equals(pillState)) Icons.inline(pill, Icons.CHECK);
+                    else if ("alert".equals(pillState)) Icons.inline(pill, Icons.TRIANGLE_EXCLAMATION_SOLID);
+                    else if ("active".equals(pillState)) Icons.inline(pill, Icons.BOLT);
+                    pill.appendChild(DomGlobal.document.createTextNode((i + 1) + ". " + st.title));
+                }
+            } else {
+                HTMLElement waitPill = add(stepsTrack, "span", "");
+                waitPill.className = "stepper-pill";
+                String fallbackStep = isDone ? "done" : (isAlert ? "alert" : (r.activeRun ? "active" : "pending"));
+                waitPill.setAttribute("data-step", fallbackStep);
+                if ("done".equals(fallbackStep)) Icons.inline(waitPill, Icons.CHECK);
+                else if ("alert".equals(fallbackStep)) Icons.inline(waitPill, Icons.TRIANGLE_EXCLAMATION_SOLID);
+                else if ("active".equals(fallbackStep)) Icons.inline(waitPill, Icons.BOLT);
+                String msg = isDone ? r.stateLabel
+                        : (isAlert ? r.stateLabel : Labels.t("cases.planWait", "담당 에이전트 작업 단계(Todo) 수립 대기"));
+                waitPill.appendChild(DomGlobal.document.createTextNode(msg));
+            }
+        }
+    }
+
+    public static void dynamicStageStepper(Element parent, List<CaseStepItem> steps, String state) {
+        if (steps == null || steps.isEmpty()) {
+            boolean isDone = "verified".equals(state) || "closed".equals(state);
+            boolean isAlert = "at_risk".equals(state) || "blocked_on_decision".equals(state);
+            HTMLElement bar = add(parent, "div", "");
+            bar.className = "stage-stepper";
+            bar.setAttribute("role", "group");
+            bar.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
+            HTMLElement pill = add(bar, "span", "");
+            pill.className = "stepper-pill";
+            String st = isDone ? "done" : (isAlert ? "alert" : "pending");
+            pill.setAttribute("data-step", st);
+            if ("done".equals(st)) Icons.inline(pill, Icons.CHECK);
+            else if ("alert".equals(st)) Icons.inline(pill, Icons.TRIANGLE_EXCLAMATION_SOLID);
+            pill.appendChild(DomGlobal.document.createTextNode(isDone
+                    ? Labels.t("view.s020", "검증 통과")
+                    : Labels.t("cases.planWait", "담당 에이전트 작업 단계(Todo) 수립 대기")));
+            return;
+        }
+        HTMLElement bar = add(parent, "div", "");
+        bar.className = "stage-stepper";
+        bar.setAttribute("role", "group");
+        bar.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
+        for (int i = 0; i < steps.size(); i++) {
+            CaseStepItem item = steps.get(i);
+            String stepState = mapCaseStepTone(item.status);
+            HTMLElement pill = add(bar, "span", "");
+            pill.className = "stepper-pill";
+            pill.setAttribute("data-step", stepState);
+            if ("done".equals(stepState)) Icons.inline(pill, Icons.CHECK);
+            else if ("alert".equals(stepState)) Icons.inline(pill, Icons.TRIANGLE_EXCLAMATION_SOLID);
+            else if ("active".equals(stepState)) Icons.inline(pill, Icons.BOLT);
+            pill.appendChild(DomGlobal.document.createTextNode((i + 1) + ". " + item.title));
+        }
+    }
+
+    private static String mapCaseStepTone(String status) {
+        if ("done".equals(status)) return "done";
+        if ("in_progress".equals(status)) return "active";
+        if ("failed".equals(status)) return "alert";
+        return "pending";
     }
 
     public static void stageStepper(Element parent, String state) {

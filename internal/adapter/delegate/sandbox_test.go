@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1016,5 +1017,103 @@ func TestAgyGatewayEnvScrubbingAndCoordinatorAntigravityOAuthShim(t *testing.T) 
 	_ = respAPIResp.Body.Close()
 	if respAPIResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("P2-3 regression: expected 400 Bad Request on /v1/responses over gemini_oauth, got %d", respAPIResp.StatusCode)
+	}
+}
+
+func TestPersistentSessionHomeNativeResumeSecretScrubAndSiblingIsolation(t *testing.T) {
+	// 1. Unit assertions for native session ID extraction & resume flag injection:
+	if got := delegate.ExtractNativeSessionID("agy", `{"type":"init","conversation_id":"conv-uuid-777"}`); got != "conv-uuid-777" {
+		t.Fatalf("expected agy conversation_id extraction, got %q", got)
+	}
+	if got := delegate.ExtractNativeSessionID("magi", `[magi] session: s_deadbeef1234`+"\nanswer"); got != "s_deadbeef1234" {
+		t.Fatalf("expected magi session extraction, got %q", got)
+	}
+	agyResumed, ok := delegate.InjectNativeResumeArg("agy", []string{"chat", "-p", "--mode", "agent", "hello"}, "conv-uuid-777")
+	if !ok || strings.Join(agyResumed, " ") != "chat --conversation conv-uuid-777 -p --mode agent hello" {
+		t.Fatalf("unexpected agy resumed argv: %v (ok=%v)", agyResumed, ok)
+	}
+	magiResumed, ok := delegate.InjectNativeResumeArg("magi", []string{"-prompt", "hello"}, "s_deadbeef1234")
+	if !ok || strings.Join(magiResumed, " ") != "-session s_deadbeef1234 -prompt hello" {
+		t.Fatalf("unexpected magi resumed argv: %v (ok=%v)", magiResumed, ok)
+	}
+
+	// 2. End-to-end CLIDelegate persistent session-homes + resume binding + post-run secret scrubbing + sibling isolation:
+	stateRoot := t.TempDir()
+	repoDir := t.TempDir()
+	binDir := t.TempDir()
+	siblingSecretDir := filepath.Join(stateRoot, "session-homes", "secure", "agy-other-seat", "other-sess")
+	if err := os.MkdirAll(siblingSecretDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	siblingFile := filepath.Join(siblingSecretDir, "transcript.txt")
+	if err := os.WriteFile(siblingFile, []byte("TOP_SECRET_OTHER_SEAT"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeAgy := filepath.Join(binDir, "fake-agy.sh")
+	script := "#!/bin/sh\n" +
+		"mkdir -p \"$HOME/Library/Keychains\" \"$HOME/.codex\" \"$HOME/.gemini/antigravity\"\n" +
+		"echo 'ephemeral-token' > \"$HOME/Library/Keychains/nerv-agy.keychain-db\"\n" +
+		"echo 'bearer = \"secret\"' > \"$HOME/.codex/config.toml\"\n" +
+		"echo 'keep-conversation-state' > \"$HOME/.gemini/antigravity/state.txt\"\n" +
+		"if cat '" + siblingFile + "' >/dev/null 2>&1; then SIB='SIBLING_LEAKED'; else SIB='SIBLING_BLOCKED'; fi\n" +
+		"echo \"ARGS:$*|$SIB\"\n" +
+		"echo '{\"conversation_id\":\"native-conv-42\"}'\n"
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	del := delegate.NewCLIDelegate(delegate.Config{
+		Harness:        "agy",
+		BinaryOverride: fakeAgy,
+		Zone:           zone.Secure,
+		RepoRoot:       repoDir,
+		StateRoot:      stateRoot,
+	})
+
+	// First consult creates persistent session home and records native-conv-42:
+	out1, err := del.Consult(context.Background(), port.ConsultRequest{
+		RunID:     "run-s1",
+		Workdir:   repoDir,
+		Zone:      zone.Secure,
+		SeatID:    "orders-api",
+		SessionID: "sess-persist-1",
+		Prompt:    "first turn",
+	})
+	if err != nil {
+		t.Fatalf("first Consult failed: %v (out=%+v)", err, out1)
+	}
+	if strings.Contains(out1.Text, "--conversation") {
+		t.Fatalf("first turn must not inject --conversation before binding exists, got %s", out1.Text)
+	}
+	if _, sbErr := exec.LookPath("sandbox-exec"); runtime.GOOS == "darwin" && sbErr == nil && !strings.Contains(out1.Text, "SIBLING_BLOCKED") {
+		t.Fatalf("expected Seatbelt to block reading sibling session-homes directory, got %s", out1.Text)
+	}
+
+	sessHome := filepath.Join(stateRoot, "session-homes", "secure", "agy-orders-api", "sess-persist-1")
+	if _, err := os.Stat(filepath.Join(sessHome, ".gemini", "antigravity", "state.txt")); err != nil {
+		t.Fatalf("expected persistent conversation state to remain in session home: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sessHome, "Library", "Keychains")); !os.IsNotExist(err) {
+		t.Fatalf("expected ephemeral Keychains directory to be scrubbed after run, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sessHome, ".codex", "config.toml")); !os.IsNotExist(err) {
+		t.Fatalf("expected ephemeral .codex/config.toml to be scrubbed after run, stat err=%v", err)
+	}
+
+	// Second consult on the same (zone, seat, session) automatically injects `--conversation native-conv-42`!
+	out2, err := del.Consult(context.Background(), port.ConsultRequest{
+		RunID:     "run-s2",
+		Workdir:   repoDir,
+		Zone:      zone.Secure,
+		SeatID:    "orders-api",
+		SessionID: "sess-persist-1",
+		Prompt:    "second turn",
+	})
+	if err != nil {
+		t.Fatalf("second Consult failed: %v (out=%+v)", err, out2)
+	}
+	if !strings.Contains(out2.Text, "--conversation native-conv-42") {
+		t.Fatalf("expected second turn on same session to auto-inject --conversation native-conv-42, got:\n%s", out2.Text)
 	}
 }

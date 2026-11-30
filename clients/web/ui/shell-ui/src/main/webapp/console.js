@@ -558,6 +558,9 @@
         $("nerv-view").replaceChildren();
         $("nerv-view").dataset.screen = menu.id;
         draw(JSON.stringify(body), detail);
+        if (!silent && (menu.id !== lastMenuId || detail !== lastDetail)) {
+          window.scrollTo(0, 0);
+        }
         if (motion === "depth-down") tagSharedCaseFocus("data-case-detail", focusCase);
         else if (motion === "depth-up") tagSharedCaseFocus("data-case-id", focusCase);
         applyHierarchyLayers(reduced ? "none" : motion);
@@ -770,9 +773,13 @@
             ? (seat
               ? t("shell.done.case_proposal_assigned","제안된 케이스({id})를 확인하고 담당 에이전트({seat})에게 배속했습니다.",{id:caseId, seat})
               : t("shell.done.case_proposal_confirmed","제안된 케이스({id})를 확인했습니다.",{id:caseId}))
-            : (opt.startsWith("merge_case:")
-              ? t("shell.done.case_proposal_merged","제안된 이슈를 기존 케이스({id})에 연결했습니다.",{id:opt.slice(11)})
-              : t("shell.done.decision","결정을 기록했습니다."));
+            : (opt==="resume_autonomous"
+              ? t("shell.done.agent_clarify_resumed","답변 및 지시를 반영해 담당 에이전트 자율 수행을 재개했습니다 ({id}).",{id:caseId})
+              : (opt==="complete_without_changes"
+                ? t("shell.done.agent_clarify_completed","코드 변경 없이 케이스({id})를 완료 처리했습니다.",{id:caseId})
+                : (opt.startsWith("merge_case:")
+                  ? t("shell.done.case_proposal_merged","제안된 이슈를 기존 케이스({id})에 연결했습니다.",{id:opt.slice(11)})
+                  : t("shell.done.decision","결정을 기록했습니다."))));
           showNotice(msg, false, true);
         }
       }
@@ -945,6 +952,35 @@
       doneNotice: res => t("shell.done.pact_ratified", "실행 계획을 승인했습니다 ({id}).", {id: res?.case_id || caseId})
     });
   }
+  function solveCase(caseId, seatId, sessionId, targetBranch, prompt, onResult) {
+    const cleanSeat = String(seatId || "").trim();
+    const cleanSess = String(sessionId || "").trim();
+    const cleanBranch = String(targetBranch || "main").trim();
+    const cleanPrompt = String(prompt || "").trim();
+    return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/solve", {
+      ...(cleanSeat ? {seat_id: cleanSeat} : {}),
+      ...(cleanSess ? {session_id: cleanSess} : {}),
+      ...(cleanBranch ? {target_branch: cleanBranch} : {}),
+      ...(cleanPrompt ? {prompt: cleanPrompt} : {})
+    }, {
+      interruptible: true,
+      pendingNotice: t("shell.ops.solving_case", "담당 에이전트가 케이스를 끝까지 자율 수행하는 중…"),
+      onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
+      doneNotice: res => res?.resulting_hill_state === "blocked_on_decision"
+        ? t("shell.done.case_clarify_inbox", "담당 에이전트가 추가 확인을 요청해 결정 수신함에 등록했습니다 ({id}).", {id: caseId})
+        : t("shell.done.case_solved", "담당 에이전트 자율 수행을 완료했습니다 ({id}).", {id: caseId})
+    });
+  }
+  function updateCaseSteps(caseId, stepsJson, onResult) {
+    let parsed;
+    try { parsed = JSON.parse(String(stepsJson || "[]")); } catch { parsed = []; }
+    return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/steps", {
+      steps: Array.isArray(parsed) ? parsed : []
+    }, {
+      onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
+      doneNotice: t("shell.done.steps_updated", "케이스 진행 단계(Todo)를 갱신했습니다 ({id}).", {id: caseId})
+    });
+  }
   function runCase(caseId, targetBranch, sessionId, onResult) {
     const cleanSess = String(sessionId || "").trim();
     return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/run", {
@@ -1045,6 +1081,22 @@
       if (current === epoch && typeof onDone === "function") onDone(JSON.stringify(rep || {}));
     } catch {
       if (current === epoch && typeof onDone === "function") onDone("{}");
+    }
+  }
+  async function searchSeatSessions(seatId, query, onDone) {
+    const sid = String(seatId || "").trim();
+    if (!sid) {
+      if (typeof onDone === "function") onDone("{\"sessions\":[]}");
+      return;
+    }
+    const q = String(query || "").trim();
+    const current = epoch;
+    try {
+      const rep = await request("/api/seats/" + encodeURIComponent(sid) + "/sessions?zone=" + encodeURIComponent(zone)
+        + (q ? "&q=" + encodeURIComponent(q) : ""));
+      if (current === epoch && typeof onDone === "function") onDone(JSON.stringify(rep || {sessions: []}));
+    } catch {
+      if (current === epoch && typeof onDone === "function") onDone("{\"sessions\":[]}");
     }
   }
   function dreamSeat(seatId, seatZone) {
@@ -1331,10 +1383,10 @@
     syncPreferenceControls: applyStaticLabels,
     resolve, resolveQuick, prune, deployRelease, rollbackRelease,
     exportRetro, publishCaseReport, publishReleaseDoc,
-    createCase, investigateCase, submitCasePact, ratifyCasePact, runCase,
+    createCase, solveCase, updateCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     planRelease, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
-    provisionSeat, switchSeat, loadSeatSessionTranscript, dreamSeat,
+    provisionSeat, switchSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, closeIssue, askSeat,

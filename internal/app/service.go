@@ -118,6 +118,7 @@ type Service struct {
 	memSeatInquiries      map[string][]SeatInquiry
 	memCaseSteering       map[string][]CaseSteeringEntry
 	memCaseOutputs        map[string][]CaseAgentOutputEntry
+	memCaseSteps          map[string][]CaseStep
 	memSecureIssueCases   map[string]string
 	activeRunDiskMu       sync.Mutex
 	activeRunsMu          sync.Mutex
@@ -181,6 +182,7 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 		memSeatInquiries:    make(map[string][]SeatInquiry),
 		memCaseSteering:     make(map[string][]CaseSteeringEntry),
 		memCaseOutputs:      make(map[string][]CaseAgentOutputEntry),
+		memCaseSteps:        make(map[string][]CaseStep),
 		memSecureIssueCases: make(map[string]string),
 		activeRuns:          make(map[string]activeRunEntry),
 		memEvidenceTokens:   make(map[string]storedEvidenceToken),
@@ -1188,6 +1190,17 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			}
 		}
 	}
+	if decItem.Kind == caseflow.KindAgentClarify && option == "complete_without_changes" {
+		curSteps := s.ListCaseSteps(caseID, c.Zone, c.Zone)
+		if len(curSteps) > 0 {
+			for i := range curSteps {
+				if curSteps[i].Status == "in_progress" || curSteps[i].Status == "pending" {
+					curSteps[i].Status = "done"
+				}
+			}
+			_, _ = s.SaveCaseSteps(caseID, c.Zone, curSteps)
+		}
+	}
 	resData, _ := json.Marshal(decisionResolvedPayload{
 		DecisionID:           decisionID,
 		Action:               option,
@@ -1544,6 +1557,7 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 	if q == "" {
 		return DecisionInquiry{}, fmt.Errorf("질문 내용을 입력하세요")
 	}
+	explicitSessProvided := strings.TrimSpace(sessionID) != ""
 	sessID, err := normalizeSeatSessionID(sessionID)
 	if err != nil {
 		return DecisionInquiry{}, err
@@ -1603,6 +1617,27 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 		seatID = assignees[0]
 	}
 	st, seatExists := seats[seatID]
+	if !explicitSessProvided {
+		inherited := ""
+		for i := len(existing) - 1; i >= 0; i-- {
+			prev := existing[i]
+			if prev.DecisionID == decisionID && prev.TargetSeat == seatID && strings.TrimSpace(prev.SessionID) != "" {
+				inherited = strings.TrimSpace(prev.SessionID)
+				break
+			}
+		}
+		if inherited == "" && strings.TrimSpace(c.AssignedSession) != "" && (c.AssignedSeat == "" || c.AssignedSeat == seatID) {
+			inherited = strings.TrimSpace(c.AssignedSession)
+		}
+		if inherited == "" && seatExists && st.Zone == c.Zone {
+			inherited = s.PreferredSeatSessionForSeat(ctx, st)
+		}
+		if inherited != "" {
+			if norm, nErr := normalizeSeatSessionID(inherited); nErr == nil {
+				sessID = norm
+			}
+		}
+	}
 
 	// Build strictly zone-safe context lines and use RoleDossier.Recall() so tainted/cross-zone entries are excluded!
 	var contextLines []string
@@ -1697,12 +1732,14 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 					cErr = epErr
 				} else {
 					out, cErr = del.Consult(ctx, port.ConsultRequest{
-						RunID:    inqID,
-						Workdir:  inqCellDir,
-						Zone:     st.Zone,
-						Prompt:   prompt,
-						Endpoint: seatEP,
-						Model:    st.Model,
+						RunID:     inqID,
+						SeatID:    st.SeatID,
+						SessionID: sessID,
+						Workdir:   inqCellDir,
+						Zone:      st.Zone,
+						Prompt:    prompt,
+						Endpoint:  seatEP,
+						Model:     st.Model,
 					})
 				}
 				if cErr != nil {
@@ -1793,6 +1830,20 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 	s.inquiryMu.Unlock()
 	if appendErr != nil {
 		return DecisionInquiry{}, appendErr
+	}
+	if seatExists && st.Zone == c.Zone {
+		_ = s.appendSeatInquiryRecord(SeatInquiry{
+			InquiryID: inq.InquiryID,
+			SeatID:    st.SeatID,
+			SessionID: sessID,
+			Zone:      st.Zone,
+			Delegate:  recordedDelegate,
+			Question:  q,
+			Answer:    answer,
+			Source:    source,
+			Error:     consultErrStr,
+			AskedAt:   inq.AskedAt,
+		})
 	}
 	return inq, nil
 }

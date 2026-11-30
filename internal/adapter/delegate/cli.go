@@ -298,7 +298,7 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 	if err != nil {
 		return port.RunOutput{}, fmt.Errorf("pre-consult tree hash: %w", err)
 	}
-	out, runErr := d.runProcess(ctx, req.RunID, req.Workdir, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, req.Prompt, req.OnOutput)
+	out, runErr := d.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, req.Prompt, req.OnOutput)
 	afterHash, hashErr := hashDirectoryIncludingGit(req.Workdir)
 	if hashErr != nil {
 		return out, fmt.Errorf("post-consult tree hash: %w", hashErr)
@@ -342,6 +342,8 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 			projCopy.RecallContext = req.RecallContext
 		}
 		stdinPayload, err = json.Marshal(projCopy)
+	} else if strings.TrimSpace(req.DirectPrompt) != "" {
+		stdinPayload = []byte(req.DirectPrompt)
 	} else {
 		type secureExecuteEnvelope struct {
 			pact.Task
@@ -355,7 +357,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	return d.runProcess(ctx, req.RunID, req.CellPath, req.Zone, req.Endpoint, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload), req.OnOutput)
+	return d.runProcessWithSession(ctx, req.RunID, req.Task.Seat, req.Task.SessionID, req.CellPath, req.Zone, req.Endpoint, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload), req.OnOutput)
 }
 
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.
@@ -486,9 +488,159 @@ func (d *CLIDelegate) resolveEffectiveEndpoint(effectiveZone zone.Zone, reqEP *z
 	return d.cfg.Endpoint, nil
 }
 
+type persistedHarnessBinding struct {
+	Harness         string `json:"harness"`
+	NativeSessionID string `json:"native_session_id"`
+}
+
+func safeSessionPathSegment(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range trimmed {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	clean := strings.Trim(b.String(), ".")
+	if clean == "" || len(clean) > 96 {
+		sum := sha256.Sum256([]byte(trimmed))
+		return hex.EncodeToString(sum[:12])
+	}
+	return clean
+}
+
+func (d *CLIDelegate) resolvePersistentSessionHome(effectiveZone zone.Zone, seatID, sessionID string) string {
+	stateRoot := strings.TrimSpace(d.cfg.StateRoot)
+	if stateRoot == "" || !effectiveZone.Valid() {
+		return ""
+	}
+	sSeat := safeSessionPathSegment(seatID)
+	sSess := safeSessionPathSegment(sessionID)
+	sHarn := safeSessionPathSegment(d.cfg.Harness)
+	if sSeat == "" || sSess == "" || sHarn == "" {
+		return ""
+	}
+	absState := evalOrAbs(stateRoot)
+	if absState == "" {
+		return ""
+	}
+	dir := filepath.Join(absState, "session-homes", string(effectiveZone), sHarn+"-"+sSeat, sSess)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	return dir
+}
+
+func readPersistedNativeSessionID(sessionHome, harness string) string {
+	if sessionHome == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(sessionHome, ".nerv-session-binding.json"))
+	if err != nil {
+		return ""
+	}
+	var b persistedHarnessBinding
+	if json.Unmarshal(raw, &b) != nil || b.Harness != harness {
+		return ""
+	}
+	return strings.TrimSpace(b.NativeSessionID)
+}
+
+func writePersistedNativeSessionID(sessionHome, harness, nativeID string) {
+	if sessionHome == "" || strings.TrimSpace(nativeID) == "" {
+		return
+	}
+	raw, err := json.Marshal(persistedHarnessBinding{
+		Harness:         harness,
+		NativeSessionID: strings.TrimSpace(nativeID),
+	})
+	if err != nil {
+		return
+	}
+	p := filepath.Join(sessionHome, ".nerv-session-binding.json")
+	tmp := p + ".tmp"
+	if os.WriteFile(tmp, raw, 0o600) == nil {
+		_ = os.Rename(tmp, p)
+	}
+}
+
+func clearPersistedNativeSessionID(sessionHome string) {
+	if sessionHome == "" {
+		return
+	}
+	_ = os.Remove(filepath.Join(sessionHome, ".nerv-session-binding.json"))
+}
+
+func scrubEphemeralSessionSecrets(sessionHome string) {
+	if sessionHome == "" {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(sessionHome, "Library", "Keychains"))
+	_ = os.Remove(filepath.Join(sessionHome, ".codex", "config.toml"))
+}
+
+func (d *CLIDelegate) runProcessWithSession(
+	ctx context.Context,
+	runID, seatID, sessionID, workdir string,
+	reqZone zone.Zone,
+	reqEP *zone.EndpointProfile,
+	readOnly bool,
+	allowProtectedWrites bool,
+	schemaFile string,
+	argv []string,
+	stdinText string,
+	onOutput func(string),
+) (port.RunOutput, error) {
+	effectiveZone := d.cfg.Zone
+	if effectiveZone == "" {
+		effectiveZone = reqZone
+	}
+	var sessionHome string
+	if strings.TrimSpace(schemaFile) == "" && strings.TrimSpace(seatID) != "" && strings.TrimSpace(sessionID) != "" {
+		sessionHome = d.resolvePersistentSessionHome(effectiveZone, seatID, sessionID)
+	}
+	if sessionHome == "" {
+		return d.runProcessInternal(ctx, runID, "", workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, argv, stdinText, onOutput)
+	}
+	resumed := false
+	tryArgv := argv
+	if prevNative := readPersistedNativeSessionID(sessionHome, d.cfg.Harness); prevNative != "" {
+		if withResume, ok := InjectNativeResumeArg(d.cfg.Harness, argv, prevNative); ok {
+			tryArgv = withResume
+			resumed = true
+		}
+	}
+	out, err := d.runProcessInternal(ctx, runID, sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, tryArgv, stdinText, onOutput)
+	if err != nil && resumed && ctx.Err() == nil {
+		clearPersistedNativeSessionID(sessionHome)
+		return d.runProcessInternal(ctx, runID, sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, argv, stdinText, onOutput)
+	}
+	return out, err
+}
+
 func (d *CLIDelegate) runProcess(
 	ctx context.Context,
 	runID, workdir string,
+	reqZone zone.Zone,
+	reqEP *zone.EndpointProfile,
+	readOnly bool,
+	allowProtectedWrites bool,
+	schemaFile string,
+	argv []string,
+	stdinText string,
+	onOutput func(string),
+) (port.RunOutput, error) {
+	return d.runProcessInternal(ctx, runID, "", workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, argv, stdinText, onOutput)
+}
+
+func (d *CLIDelegate) runProcessInternal(
+	ctx context.Context,
+	runID, persistentHome, workdir string,
 	reqZone zone.Zone,
 	reqEP *zone.EndpointProfile,
 	readOnly bool,
@@ -529,11 +681,17 @@ func (d *CLIDelegate) runProcess(
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	sandboxHome, err := os.MkdirTemp(rtRoot, "home-*")
-	if err != nil {
-		return port.RunOutput{}, err
+	var sandboxHome string
+	if strings.TrimSpace(persistentHome) != "" {
+		sandboxHome = persistentHome
+		defer scrubEphemeralSessionSecrets(sandboxHome)
+	} else {
+		sandboxHome, err = os.MkdirTemp(rtRoot, "home-*")
+		if err != nil {
+			return port.RunOutput{}, err
+		}
+		defer os.RemoveAll(sandboxHome)
 	}
-	defer os.RemoveAll(sandboxHome)
 
 	sandboxTmp, err := os.MkdirTemp(rtRoot, "tmp-*")
 	if err != nil {
@@ -762,6 +920,11 @@ func (d *CLIDelegate) runProcess(
 	if strings.TrimSpace(out.Text) == "" {
 		if errMsg := zone.RedactSecrets(strings.TrimSpace(ExtractHarnessErrorMessage(d.cfg.Harness, stdout.String())), redactSecrets...); errMsg != "" {
 			return out, fmt.Errorf("%s reported error: %s", d.cfg.Harness, errMsg)
+		}
+	}
+	if strings.TrimSpace(persistentHome) != "" {
+		if nativeID := ExtractNativeSessionID(d.cfg.Harness, stdout.String()); nativeID != "" {
+			writePersistedNativeSessionID(persistentHome, d.cfg.Harness, nativeID)
 		}
 	}
 	return out, nil
@@ -1034,6 +1197,7 @@ func EffectiveDeniedReadPaths(
 				filepath.Join(absState, "case-outputs", "secure"),
 				filepath.Join(absState, "case-steering", "secure"),
 				filepath.Join(absState, "seat-inquiries", "secure"),
+				filepath.Join(absState, "session-homes"),
 				filepath.Join(absState, "evidence-tokens.json"),
 				filepath.Join(absState, "evidence-tokens.json.lock"),
 				filepath.Join(absState, "webhook-deliveries.json"),
@@ -1049,6 +1213,7 @@ func EffectiveDeniedReadPaths(
 				filepath.Join(absState, "case-outputs"),
 				filepath.Join(absState, "case-steering"),
 				filepath.Join(absState, "seat-inquiries"),
+				filepath.Join(absState, "session-homes"),
 				filepath.Join(absState, "evidence-tokens.json"),
 				filepath.Join(absState, "evidence-tokens.json.lock"),
 				filepath.Join(absState, "webhook-deliveries.json"),

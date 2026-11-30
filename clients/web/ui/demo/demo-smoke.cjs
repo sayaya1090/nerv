@@ -137,9 +137,31 @@ async function run() {
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '이미지 입력 필수'}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
     await manager.getByText('에이전트 지식을 정리했습니다', {exact: false}).first().waitFor();
+    const seatFooterBox = await manager.evaluate(() => {
+      const foot = document.querySelector('[data-seat-card="billing-api"] > footer');
+      const btns = [...foot.querySelectorAll('md-outlined-button')];
+      const fr = foot.getBoundingClientRect();
+      const b0 = btns[0].getBoundingClientRect(), b1 = btns[1].getBoundingClientRect();
+      return {
+        count: btns.length,
+        sameRow: Math.abs(b0.top - b1.top) <= 2,
+        fillsCardWidth: Math.abs((b0.width + b1.width + 8) - fr.width) <= 4
+      };
+    });
+    assert(seatFooterBox.count === 2 && seatFooterBox.sameRow && seatFooterBox.fillsCardWidth,
+      'seat card footer buttons must sit side-by-side filling card width: ' + JSON.stringify(seatFooterBox));
     await manager.locator('[data-seat-card="billing-api"] .ask-seat-shortcut-btn').click();
     assert.equal(await manager.locator('#ask-seat-question').getAttribute('type'), 'textarea', 'seat ask question must be multi-line textarea');
-    assert.equal(await manager.locator('#ask-seat-session-select md-select-option[value="__new__"]').count(), 1, 'seat session select must offer + Open new session');
+    // Session tabs must sit horizontally at top of chat thread and show title-only labels (no session ID prefix):
+    await manager.locator('.session-tab-bar .session-tab[data-active="true"]').waitFor();
+    const tabTexts = await manager.locator('.session-tab-bar .session-tab[data-session-chip]').allInnerTexts();
+    assert(tabTexts.length >= 2 && tabTexts.every(t => !t.includes('세션:') && !t.startsWith('resume-cli-01 -')),
+      'session tabs must display human-readable title only without session ID prefix: ' + JSON.stringify(tabTexts));
+    // Existing active session (resume-cli-01) must be automatically selected by default so agents keep reusing existing sessions!
+    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '기존 CLI 세션에서 기록된 /resume 답변 본문입니다.'}).first().waitFor();
+    await manager.locator('#ask-seat-session-select .session-suggest-field').click();
+    assert.equal(await manager.locator('#ask-seat-session-select [data-session-value="__new__"]').count(), 1, 'seat session suggest box must offer + Open new session');
+    await manager.locator('#ask-seat-session-select [data-session-value="default"]').click();
     await manager.locator('#ask-seat-question textarea').fill('과금 이벤트 멱등성 키 규칙 알려줘\n중복 결제 방지 조건도 정리해 줘');
     await manager.locator('#submit-seat-ask').click();
     await manager.getByText('담당 에이전트(billing-api)의 답변을 기록했습니다.', {exact: false}).first().waitFor();
@@ -148,9 +170,17 @@ async function run() {
     await manager.locator('#ask-seat-question textarea').fill('두 번째 독립 세션 질문입니다');
     await manager.locator('#submit-seat-ask').click();
     await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '[s-3]'}).first().waitFor();
-    await manager.locator('[data-session-chip="default"]').click();
+    // Search sessions by conversation message content inside SessionSuggestBox!
+    await manager.locator('#ask-seat-session-select .session-suggest-field').click();
+    await manager.locator('#ask-seat-session-select .session-suggest-field input').fill('중복 결제 방지');
+    await manager.locator('#ask-seat-session-select [data-session-value="default"]').waitFor();
+    await manager.locator('#ask-seat-session-select [data-session-value="default"]').click();
     await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '과금 이벤트 멱등성 키 규칙 알려줘'}).first().waitFor();
-    await manager.locator('[data-session-chip="resume-cli-01"]').click();
+    // Search deep /resume transcript content inside SessionSuggestBox!
+    await manager.locator('#ask-seat-session-select .session-suggest-field').click();
+    await manager.locator('#ask-seat-session-select .session-suggest-field input').fill('기록된 /resume 답변');
+    await manager.locator('#ask-seat-session-select [data-session-value="resume-cli-01"]').waitFor();
+    await manager.locator('#ask-seat-session-select [data-session-value="resume-cli-01"]').click();
     await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '기존 CLI 세션에서 기록된 /resume 답변 본문입니다.'}).first().waitFor();
     await manager.locator('#ask-seat-question textarea').fill('이어가는 후속 질문입니다');
     await manager.locator('#submit-seat-ask').click();
@@ -208,9 +238,12 @@ async function run() {
     await manager.locator('details.case-ops-panel summary').click();
     assert.equal(await manager.locator('#inv-question').getAttribute('type'), 'textarea', 'case investigate question must be multi-line textarea');
     assert.equal(await manager.locator('#steer-directive-input').getAttribute('type'), 'textarea', 'case steer directive must be multi-line textarea');
-    assert.equal(await manager.locator('#inv-session-select md-select-option[value="__new__"]').count(), 1, 'investigate session picker must offer + Open new session');
-    assert.equal(await manager.locator('#steer-session-select md-select-option[value="__new__"]').count(), 1, 'steer session picker must offer + Open new session');
-    await manager.locator('#inv-session-select').click().then(() => manager.locator('#inv-session-select md-select-option[value="__new__"]').click());
+    await manager.locator('#steer-session-select .session-suggest-field').click();
+    assert.equal(await manager.locator('#steer-session-select [data-session-value="__new__"]').count(), 1, 'steer session picker must offer + Open new session');
+    await manager.keyboard.press('Escape');
+    await manager.locator('#inv-session-select .session-suggest-field').click();
+    assert.equal(await manager.locator('#inv-session-select [data-session-value="__new__"]').count(), 1, 'investigate session picker must offer + Open new session');
+    await manager.locator('#inv-session-select [data-session-value="__new__"]').click();
     await manager.locator('#inv-session-input input').fill('repro-sess-1');
     await manager.locator('#inv-question textarea').fill('배치 쿼리 경합 지점 확인\n락 대기 여부도 함께 조사');
     await manager.locator('#run-investigate-btn').click();
@@ -229,10 +262,29 @@ async function run() {
     await manager.locator('#ratify-pact-btn').click();
     await manager.getByText('실행 계획을 승인했습니다', {exact: false}).first().waitFor();
     await manager.locator('#run-case-btn').waitFor();
-    assert.equal(await manager.locator('#run-session-select md-select-option[value="repro-sess-1"]').count(), 1, 'run session picker must include session from investigation');
-    await manager.locator('#run-session-select').click().then(() => manager.locator('#run-session-select md-select-option[value="repro-sess-1"]').click());
+    // Case execution picker must automatically inherit repro-sess-1 from investigation!
+    assert.equal(await manager.locator('#run-session-select').getAttribute('data-selected-session'), 'repro-sess-1',
+      'run session picker must auto-inherit investigation session repro-sess-1');
+    await manager.locator('details.case-steps-editor summary').click();
+    await manager.locator('#case-steps-textarea textarea').fill('[x] 원인 쿼리 경합 확인\n[-] 인덱스 힌트 적용\n[ ] 통합 회귀 검증');
+    await manager.locator('#save-case-steps-btn').click();
+    await manager.getByText('진행 단계(Todo)를 갱신했습니다', {exact: false}).first().waitFor();
+    await manager.locator('.case-stage-panel text').filter({hasText: '인덱스 힌트 적용'}).first().waitFor();
+    await manager.locator('#run-session-select .session-suggest-field').click();
+    assert.equal(await manager.locator('#run-session-select [data-session-value="repro-sess-1"][aria-selected="true"]').count(), 1, 'run session picker must mark repro-sess-1 selected');
+    await manager.locator('#run-session-select [data-session-value="repro-sess-1"]').click();
     await manager.locator('#run-case-btn').click();
     await manager.getByText('케이스 격리 작업공간 실행 및 검증을 완료했습니다', {exact: false}).first().waitFor();
+
+    // Direct end-to-end autonomous agent solve without manual Pact authoring:
+    await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
+    await manager.locator('details.new-case-panel summary').click();
+    await manager.locator('#new-case-id input').fill('CASE-AUTO-01');
+    await manager.locator('#new-case-goal input').fill('담당 에이전트 자율 수행 직결 검증');
+    await manager.locator('#submit-new-case').click();
+    await manager.locator('[data-case-detail="CASE-AUTO-01"]').waitFor();
+    await manager.locator('#solve-case-btn').click();
+    await manager.getByText('담당 에이전트 자율 수행을 완료했습니다', {exact: false}).first().waitFor();
 
     // Releases: verify Plan Release + Milestone update + Request Deploy + CI/GitOps/Canary + Release Notes publishing!
     await manager.locator(`#railNav .dest[href="${base}/releases"]`).click();

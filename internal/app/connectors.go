@@ -228,6 +228,9 @@ func (s *Service) IngestExternalItems(
 			}
 			updated := prev
 			updated.Title = ei.Title
+			if strings.TrimSpace(ei.Body) != "" {
+				updated.Body = strings.TrimSpace(ei.Body)
+			}
 			if safeIssueURL != "" {
 				updated.ExternalURL = safeIssueURL
 			}
@@ -312,6 +315,7 @@ func (s *Service) IngestExternalItems(
 		newIss := delivery.Issue{
 			IssueID:            issID,
 			Title:              ei.Title,
+			Body:               strings.TrimSpace(ei.Body),
 			Kind:               kind,
 			Severity:           sev,
 			Status:             status,
@@ -633,6 +637,7 @@ func mergeUniqueStrings(base, extra []string) []string {
 
 func equalIssueEnvelope(a, b delivery.Issue) bool {
 	return a.Title == b.Title &&
+		a.Body == b.Body &&
 		a.Status == b.Status &&
 		a.ExternallyVerified == b.ExternallyVerified &&
 		a.ExternalURL == b.ExternalURL &&

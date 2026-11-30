@@ -217,6 +217,22 @@ func (s *Service) RuntimeOutputFingerprint(ctx context.Context, readerZone zone.
 			}
 			fmt.Fprintf(&b, "mem:%s:%d:%s\n", k, len(list), lastID)
 		}
+		stepKeys := make([]string, 0, len(s.memCaseSteps))
+		for k := range s.memCaseSteps {
+			stepKeys = append(stepKeys, k)
+		}
+		slices.Sort(stepKeys)
+		for _, k := range stepKeys {
+			if readerZone == zone.Open {
+				caseID, ok := strings.CutPrefix(k, "open/")
+				if !ok || !openCases[caseID] {
+					continue
+				}
+			}
+			for _, stp := range s.memCaseSteps[k] {
+				fmt.Fprintf(&b, "step:%s:%s:%s:%s\n", k, stp.StepID, stp.Status, stp.Title)
+			}
+		}
 		s.inquiryMu.Unlock()
 	} else {
 		zonesToScan := []zone.Zone{zone.Open}
@@ -226,28 +242,51 @@ func (s *Service) RuntimeOutputFingerprint(ctx context.Context, readerZone zone.
 		for _, z := range zonesToScan {
 			dir := filepath.Join(s.stateRoot, "case-outputs", string(z))
 			ents, err := os.ReadDir(dir)
-			if err != nil {
-				continue
-			}
-			for _, de := range ents {
-				if de.IsDir() || !strings.HasSuffix(de.Name(), ".jsonl") {
-					continue
-				}
-				if readerZone == zone.Open {
-					stem := strings.TrimSuffix(de.Name(), ".jsonl")
-					matchedOpen := false
-					for cid := range openCases {
-						if sanitizeSeatFilename(cid) == stem {
-							matchedOpen = true
-							break
-						}
-					}
-					if !matchedOpen {
+			if err == nil {
+				for _, de := range ents {
+					if de.IsDir() || !strings.HasSuffix(de.Name(), ".jsonl") {
 						continue
 					}
+					if readerZone == zone.Open {
+						stem := strings.TrimSuffix(de.Name(), ".jsonl")
+						matchedOpen := false
+						for cid := range openCases {
+							if sanitizeSeatFilename(cid) == stem {
+								matchedOpen = true
+								break
+							}
+						}
+						if !matchedOpen {
+							continue
+						}
+					}
+					if fi, stErr := de.Info(); stErr == nil {
+						fmt.Fprintf(&b, "file:%s/%s:%d:%d\n", z, de.Name(), fi.Size(), fi.ModTime().UnixNano())
+					}
 				}
-				if fi, stErr := de.Info(); stErr == nil {
-					fmt.Fprintf(&b, "file:%s/%s:%d:%d\n", z, de.Name(), fi.Size(), fi.ModTime().UnixNano())
+			}
+			stepDir := filepath.Join(s.stateRoot, "case-steps", string(z))
+			if sEnts, sErr := os.ReadDir(stepDir); sErr == nil {
+				for _, de := range sEnts {
+					if de.IsDir() || !strings.HasSuffix(de.Name(), ".json") {
+						continue
+					}
+					if readerZone == zone.Open {
+						stem := strings.TrimSuffix(de.Name(), ".json")
+						matchedOpen := false
+						for cid := range openCases {
+							if sanitizeSeatFilename(cid) == stem {
+								matchedOpen = true
+								break
+							}
+						}
+						if !matchedOpen {
+							continue
+						}
+					}
+					if fi, stErr := de.Info(); stErr == nil {
+						fmt.Fprintf(&b, "stepfile:%s/%s:%d:%d\n", z, de.Name(), fi.Size(), fi.ModTime().UnixNano())
+					}
 				}
 			}
 		}
@@ -589,6 +628,9 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 	s.activeRunsMu.Unlock()
 	if ok && writeNow && runFile != "" {
 		s.persistActiveRunIfLive(runID, runFile)
+	}
+	if ok && updatedInfo.CaseID != "" {
+		s.maybeExtractAndSaveCaseSteps(updatedInfo.CaseID, updatedInfo.Zone, chunk+"\n"+updatedInfo.LatestOutput)
 	}
 	if ok {
 		s.notifyRuntimeChange(updatedInfo.Zone)
@@ -1185,6 +1227,9 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 		rawExcerpt = "(출력 생성 전 관리자 즉시 중단됨)"
 	}
 	entry.Zone = effectiveVisibilityZone(caseZone, entry.Zone)
+	if entry.Status != "interrupted" && rawExcerpt != "" {
+		s.maybeExtractAndSaveCaseSteps(entry.CaseID, entry.Zone, rawExcerpt)
+	}
 	entry.RequestPrompt = trimUTF8Head(strings.TrimSpace(zone.RedactSecrets(entry.RequestPrompt, secrets...)), maxAgentOutputExcerptBytes)
 	entry.RequestSummary = extractFirstMeaningfulLine(zone.RedactSecrets(entry.RequestSummary, secrets...), maxAgentOutputHeadlineRunes)
 	if entry.RequestSummary == "" && entry.RequestPrompt != "" {
@@ -1495,6 +1540,42 @@ func (s *Service) readCaseOutputEntries(z zone.Zone, caseID string) []CaseAgentO
 		return slices.Clone(s.memCaseOutputs[memKey])
 	}
 	return scanCaseOutputFileBounded(s.caseOutputFilePath(z, caseID), maxCaseOutputTailReadBytes)
+}
+
+func (s *Service) readAllZoneCaseOutputs(z zone.Zone) []CaseAgentOutputEntry {
+	if !z.Valid() {
+		return nil
+	}
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+
+	var out []CaseAgentOutputEntry
+	prefix := string(z) + "/"
+	if s.stateRoot == "" {
+		keys := make([]string, 0, len(s.memCaseOutputs))
+		for k := range s.memCaseOutputs {
+			if strings.HasPrefix(k, prefix) {
+				keys = append(keys, k)
+			}
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			out = append(out, s.memCaseOutputs[k]...)
+		}
+		return out
+	}
+	dir := filepath.Join(s.stateRoot, "case-outputs", string(z))
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+			continue
+		}
+		out = append(out, scanCaseOutputFileBounded(filepath.Join(dir, e.Name()), maxCaseOutputTailReadBytes)...)
+	}
+	return out
 }
 
 func scanCaseOutputFileBounded(path string, maxTailBytes int64) []CaseAgentOutputEntry {

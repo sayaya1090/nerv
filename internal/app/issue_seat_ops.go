@@ -682,6 +682,16 @@ func (s *Service) buildLinkedCaseContextForSession(ctx context.Context, st arche
 	return strings.Join(lines, "\n")
 }
 
+func isSubstantiveSessionTurn(turn SeatInquiry) bool {
+	if turn.Source == "security_alert" {
+		return false
+	}
+	if (turn.Source == "dossier_brief" || turn.Source == "context_brief") && turn.Delegate == "coordinator" {
+		return false
+	}
+	return strings.TrimSpace(turn.Question) != "" && strings.TrimSpace(turn.Answer) != ""
+}
+
 // BuildSeatSessionContext formats recent conversation turns for `(seatZone, seatID, sessionID)` so Uphill investigations
 // and Downhill Pact tasks assigned to a specific session inherit that session's prior Q&A context within the same Zone.
 func (s *Service) BuildSeatSessionContext(seatZone zone.Zone, seatID, sessionID string) string {
@@ -700,8 +710,21 @@ func (s *Service) BuildSeatSessionContext(seatZone zone.Zone, seatID, sessionID 
 	}
 	priorTurns := s.readSeatInquiriesForSeat(seatZone, cleanSeat)
 	for _, turn := range priorTurns {
-		if turn.SessionID == cleanSess {
+		if turn.SessionID == cleanSess && isSubstantiveSessionTurn(turn) {
 			sessionTurns = append(sessionTurns, turn)
+		}
+	}
+	for _, ro := range s.readAllZoneCaseOutputs(seatZone) {
+		if ro.SeatID == cleanSeat && ro.SessionID == cleanSess && ro.Status == "completed" && strings.TrimSpace(ro.Excerpt) != "" {
+			sessionTurns = append(sessionTurns, SeatInquiry{
+				SeatID:    cleanSeat,
+				SessionID: cleanSess,
+				Zone:      seatZone,
+				Question:  strings.TrimSpace(ro.RequestSummary),
+				Answer:    strings.TrimSpace(ro.Excerpt),
+				Source:    "case_output",
+				AskedAt:   ro.CreatedAt,
+			})
 		}
 	}
 	if len(sessionTurns) == 0 {
@@ -717,6 +740,235 @@ func (s *Service) BuildSeatSessionContext(seatZone zone.Zone, seatID, sessionID 
 	}
 	joined := trimUTF8Tail(strings.Join(lines, "\n"), 2048)
 	return fmt.Sprintf("[좌석 세션 대화 맥락 - 세션: %s]\n%s", cleanSess, joined)
+}
+
+func extractCenteredSnippet(haystack, needle string, maxRunes int) string {
+	collapsed := strings.Join(strings.Fields(strings.TrimSpace(haystack)), " ")
+	if collapsed == "" {
+		return ""
+	}
+	lowerHay := strings.ToLower(collapsed)
+	lowerNeedle := strings.ToLower(strings.TrimSpace(needle))
+	idx := -1
+	if lowerNeedle != "" {
+		for _, tok := range strings.Fields(lowerNeedle) {
+			if pos := strings.Index(lowerHay, tok); pos >= 0 {
+				idx = pos
+				break
+			}
+		}
+	}
+	runes := []rune(collapsed)
+	if len(runes) <= maxRunes {
+		return collapsed
+	}
+	if idx < 0 {
+		return string(runes[:maxRunes]) + "..."
+	}
+	runeIdx := len([]rune(collapsed[:min(idx, len(collapsed))]))
+	start := max(0, runeIdx-maxRunes/3)
+	if start+maxRunes > len(runes) {
+		start = max(0, len(runes)-maxRunes)
+	}
+	end := min(len(runes), start+maxRunes)
+	prefix := ""
+	suffix := ""
+	if start > 0 {
+		prefix = "..."
+	}
+	if end < len(runes) {
+		suffix = "..."
+	}
+	return prefix + string(runes[start:end]) + suffix
+}
+
+// PreferredSeatSessions chooses the most recently active session per Seat (`UpdatedAt` descending),
+// falling back to `"default"` only when no active session has been recorded yet.
+func PreferredSeatSessions(meta map[string][]SeatSessionSummary) map[string]string {
+	out := make(map[string]string, len(meta))
+	for sid, list := range meta {
+		bestID := "default"
+		bestTS := ""
+		for _, item := range list {
+			if strings.TrimSpace(item.SessionID) == "" {
+				continue
+			}
+			if item.UpdatedAt != "" && item.UpdatedAt > bestTS {
+				bestTS = item.UpdatedAt
+				bestID = item.SessionID
+			}
+		}
+		if bestTS == "" {
+			for _, item := range list {
+				if item.SessionID != "" && item.SessionID != "default" {
+					bestID = item.SessionID
+					break
+				}
+			}
+		}
+		out[sid] = bestID
+	}
+	return out
+}
+
+// PreferredSeatSessionForSeat resolves the single most recently active session for `st` within `st.Zone`.
+func (s *Service) PreferredSeatSessionForSeat(ctx context.Context, st archetype.Seat) string {
+	seatMap := map[string]archetype.Seat{st.SeatID: st}
+	_, meta := s.BuildSeatSessionsAndMeta(ctx, st.Zone, seatMap, nil, nil, nil, nil)
+	if pref := PreferredSeatSessions(meta)[st.SeatID]; pref != "" {
+		return pref
+	}
+	return "default"
+}
+
+// SearchSeatSessions searches across ALL sessions belonging to `seatID` within `readerZone`, matching `query`
+// against session IDs, titles, NERV inquiry turns, case outputs, AND native CLI `/resume` session transcripts.
+func (s *Service) SearchSeatSessions(ctx context.Context, readerZone zone.Zone, seatID, query string) ([]SeatSessionSummary, error) {
+	if !readerZone.Valid() {
+		return nil, zone.ErrInvalidZone
+	}
+	cleanSeat := strings.TrimSpace(seatID)
+	if cleanSeat == "" {
+		return nil, errors.New("seat_id is required")
+	}
+	seats, err := s.ListSeats(ctx, readerZone)
+	if err != nil {
+		return nil, err
+	}
+	st, ok := seats[cleanSeat]
+	if !ok || (readerZone == zone.Open && st.Zone != zone.Open) {
+		return nil, fmt.Errorf("seat %q is not provisioned", cleanSeat)
+	}
+	seatOnly := map[string]archetype.Seat{cleanSeat: st}
+	_, metaMap := s.BuildSeatSessionsAndMeta(ctx, readerZone, seatOnly, nil, s.ListActiveRuns(readerZone), nil, nil)
+	candidates := metaMap[cleanSeat]
+
+	qTrim := strings.TrimSpace(query)
+	if qTrim == "" {
+		sorted := slices.Clone(candidates)
+		slices.SortFunc(sorted, func(a, b SeatSessionSummary) int {
+			if a.UpdatedAt != b.UpdatedAt {
+				return strings.Compare(b.UpdatedAt, a.UpdatedAt)
+			}
+			if a.SessionID == "default" {
+				return 1
+			}
+			if b.SessionID == "default" {
+				return -1
+			}
+			return strings.Compare(a.SessionID, b.SessionID)
+		})
+		if len(sorted) > 50 {
+			sorted = sorted[:50]
+		}
+		return sorted, nil
+	}
+
+	tokens := strings.Fields(strings.ToLower(qTrim))
+	matchesAllTokens := func(blobLower string) bool {
+		for _, tok := range tokens {
+			if !strings.Contains(blobLower, tok) {
+				return false
+			}
+		}
+		return true
+	}
+
+	inquiries := s.readSeatInquiriesForSeat(st.Zone, st.SeatID)
+	inquiriesBySess := make(map[string][]SeatInquiry)
+	for _, inq := range inquiries {
+		sid := strings.TrimSpace(inq.SessionID)
+		if sid == "" {
+			sid = "default"
+		}
+		inquiriesBySess[sid] = append(inquiriesBySess[sid], inq)
+	}
+	outputsBySess := make(map[string][]CaseAgentOutputEntry)
+	for _, ro := range s.readAllZoneCaseOutputs(st.Zone) {
+		if ro.SeatID == st.SeatID && strings.TrimSpace(ro.SessionID) != "" {
+			outputsBySess[strings.TrimSpace(ro.SessionID)] = append(outputsBySess[strings.TrimSpace(ro.SessionID)], ro)
+		}
+	}
+
+	type scoredMatch struct {
+		rank int
+		item SeatSessionSummary
+	}
+	var matched []scoredMatch
+	harnessTranscriptScans := 0
+
+	for _, cand := range candidates {
+		idLower := strings.ToLower(cand.SessionID)
+		titleLower := strings.ToLower(cand.Title)
+		prevLower := strings.ToLower(cand.Preview)
+
+		if matchesAllTokens(idLower) {
+			cp := cand
+			if cp.MatchSnippet == "" && cp.Preview != "" {
+				cp.MatchSnippet = cp.Preview
+			}
+			rank := 1
+			if idLower == strings.ToLower(qTrim) || strings.HasPrefix(idLower, strings.ToLower(qTrim)) {
+				rank = 0
+			}
+			matched = append(matched, scoredMatch{rank: rank, item: cp})
+			continue
+		}
+		if matchesAllTokens(idLower + " " + titleLower + " " + prevLower) {
+			cp := cand
+			srcText := cand.Title
+			if !matchesAllTokens(titleLower) && cand.Preview != "" {
+				srcText = cand.Preview
+			}
+			cp.MatchSnippet = extractCenteredSnippet(srcText, qTrim, 96)
+			matched = append(matched, scoredMatch{rank: 2, item: cp})
+			continue
+		}
+
+		var turnTexts []string
+		for _, inq := range inquiriesBySess[cand.SessionID] {
+			turnTexts = append(turnTexts, inq.Question, inq.Answer)
+		}
+		for _, ro := range outputsBySess[cand.SessionID] {
+			turnTexts = append(turnTexts, ro.RequestSummary, ro.Excerpt)
+		}
+		if readerZone == zone.Secure && st.Zone == zone.Secure && cand.SessionID != "default" && harnessTranscriptScans < 40 {
+			harnessTranscriptScans++
+			for _, ht := range s.LoadHarnessSessionTurns(st, cand.SessionID, 40) {
+				turnTexts = append(turnTexts, ht.Question, ht.Answer)
+			}
+		}
+		if len(turnTexts) == 0 {
+			continue
+		}
+		fullBlob := strings.Join(turnTexts, "\n")
+		if matchesAllTokens(strings.ToLower(fullBlob)) {
+			cp := cand
+			bestLine := fullBlob
+			for _, piece := range turnTexts {
+				if strings.TrimSpace(piece) != "" && strings.Contains(strings.ToLower(piece), tokens[0]) {
+					bestLine = piece
+				}
+			}
+			cp.MatchSnippet = extractCenteredSnippet(bestLine, qTrim, 96)
+			matched = append(matched, scoredMatch{rank: 3, item: cp})
+		}
+	}
+
+	slices.SortFunc(matched, func(a, b scoredMatch) int {
+		if a.rank != b.rank {
+			return a.rank - b.rank
+		}
+		if a.item.UpdatedAt != b.item.UpdatedAt {
+			return strings.Compare(b.item.UpdatedAt, a.item.UpdatedAt)
+		}
+		return strings.Compare(a.item.SessionID, b.item.SessionID)
+	})
+	out := make([]SeatSessionSummary, 0, min(len(matched), 30))
+	for i := 0; i < len(matched) && i < 30; i++ {
+		out = append(out, matched[i].item)
+	}
+	return out, nil
 }
 
 // BuildSeatSessionsMap aggregates known session IDs per visible Seat in `readerZone` (`"default"` always first, followed
@@ -756,25 +1008,51 @@ func (s *Service) BuildSeatSessionsAndMeta(
 	if inquiries == nil {
 		inquiries = s.ListSeatInquiriesFast(readerZone, seats)
 	}
+	if recentOutputs == nil {
+		recentOutputs = append(recentOutputs, s.readAllZoneCaseOutputs(zone.Open)...)
+		if readerZone == zone.Secure {
+			recentOutputs = append(recentOutputs, s.readAllZoneCaseOutputs(zone.Secure)...)
+		}
+	}
 	nervSeenBySeat := make(map[string]map[string]SeatSessionSummary, len(seats))
-	addNervSess := func(seatID, sessID, title, ts string) {
+	defaultMetaBySeat := make(map[string]SeatSessionSummary, len(seats))
+	addNervSess := func(seatID, sessID, title, preview, ts string) {
 		sid := strings.TrimSpace(seatID)
 		st, ok := seats[sid]
 		if !ok || (readerZone == zone.Open && st.Zone != zone.Open) {
 			return
 		}
+		clean := strings.TrimSpace(sessID)
+		if clean == "" || clean == "default" {
+			defCur := defaultMetaBySeat[sid]
+			defCur.SessionID = "default"
+			defCur.Source = "nerv"
+			if strings.TrimSpace(title) != "" {
+				defCur.Title = compactOneLineTitle(title, 72)
+			}
+			if strings.TrimSpace(preview) != "" {
+				defCur.Preview = compactOneLineTitle(preview, 180)
+			}
+			if strings.TrimSpace(ts) > defCur.UpdatedAt {
+				defCur.UpdatedAt = strings.TrimSpace(ts)
+			}
+			defaultMetaBySeat[sid] = defCur
+			return
+		}
+		if !validSessionIDPattern.MatchString(clean) {
+			return
+		}
 		if nervSeenBySeat[sid] == nil {
 			nervSeenBySeat[sid] = make(map[string]SeatSessionSummary)
-		}
-		clean := strings.TrimSpace(sessID)
-		if clean == "" || clean == "default" || !validSessionIDPattern.MatchString(clean) {
-			return
 		}
 		cur := nervSeenBySeat[sid][clean]
 		cur.SessionID = clean
 		cur.Source = "nerv"
 		if cur.Title == "" && strings.TrimSpace(title) != "" {
 			cur.Title = compactOneLineTitle(title, 72)
+		}
+		if strings.TrimSpace(preview) != "" {
+			cur.Preview = compactOneLineTitle(preview, 180)
 		}
 		if strings.TrimSpace(ts) > cur.UpdatedAt {
 			cur.UpdatedAt = strings.TrimSpace(ts)
@@ -790,17 +1068,17 @@ func (s *Service) BuildSeatSessionsAndMeta(
 	}
 	for sid, list := range inquiries {
 		for _, inq := range list {
-			addNervSess(sid, inq.SessionID, inq.Question, inq.AskedAt)
+			addNervSess(sid, inq.SessionID, inq.Question, inq.Question+" "+inq.Answer, inq.AskedAt)
 		}
 	}
 	for _, ar := range activeRuns {
-		addNervSess(ar.SeatID, ar.SessionID, ar.RequestSummary, ar.StartedAt)
+		addNervSess(ar.SeatID, ar.SessionID, ar.RequestSummary, ar.RequestSummary+" "+ar.LatestOutput, ar.StartedAt)
 	}
 	for _, stNote := range steeringNotes {
-		addNervSess(stNote.SeatID, stNote.SessionID, stNote.Directive, stNote.CreatedAt)
+		addNervSess(stNote.SeatID, stNote.SessionID, stNote.Directive, stNote.Directive+" "+stNote.AgentAck, stNote.CreatedAt)
 	}
 	for _, ro := range recentOutputs {
-		addNervSess(ro.SeatID, ro.SessionID, ro.RequestSummary, ro.CreatedAt)
+		addNervSess(ro.SeatID, ro.SessionID, ro.RequestSummary, ro.RequestSummary+" "+ro.Excerpt, ro.CreatedAt)
 	}
 
 	for sid, nervMap := range nervSeenBySeat {
@@ -809,12 +1087,20 @@ func (s *Service) BuildSeatSessionsAndMeta(
 		if readerZone == zone.Secure && st.Zone == zone.Secure {
 			harnessList = s.DiscoverHarnessSessions(ctx, st)
 		}
-		combined := make([]SeatSessionSummary, 0, 1+len(harnessList)+len(nervMap))
-		combined = append(combined, SeatSessionSummary{
+		defSummary := SeatSessionSummary{
 			SessionID: "default",
 			Title:     "기본 세션 (default)",
 			Source:    "nerv",
-		})
+		}
+		if dm, hasDef := defaultMetaBySeat[sid]; hasDef {
+			if dm.Title != "" {
+				defSummary.Title = "기본 세션 (default) - " + dm.Title
+			}
+			defSummary.Preview = dm.Preview
+			defSummary.UpdatedAt = dm.UpdatedAt
+		}
+		combined := make([]SeatSessionSummary, 0, 1+len(harnessList)+len(nervMap))
+		combined = append(combined, defSummary)
 		seen := map[string]bool{"default": true}
 
 		var mergedRest []SeatSessionSummary
@@ -825,6 +1111,9 @@ func (s *Service) BuildSeatSessionsAndMeta(
 			if nm, hasNerv := nervMap[hs.SessionID]; hasNerv {
 				if hs.Title == "" && nm.Title != "" {
 					hs.Title = nm.Title
+				}
+				if nm.Preview != "" {
+					hs.Preview = nm.Preview
 				}
 				if nm.UpdatedAt > hs.UpdatedAt {
 					hs.UpdatedAt = nm.UpdatedAt
@@ -840,13 +1129,13 @@ func (s *Service) BuildSeatSessionsAndMeta(
 				nervOnly = append(nervOnly, nm)
 			}
 		}
-		slices.SortFunc(nervOnly, func(a, b SeatSessionSummary) int {
+		mergedRest = append(nervOnly, mergedRest...)
+		slices.SortFunc(mergedRest, func(a, b SeatSessionSummary) int {
 			if a.UpdatedAt != b.UpdatedAt {
 				return strings.Compare(b.UpdatedAt, a.UpdatedAt)
 			}
 			return strings.Compare(a.SessionID, b.SessionID)
 		})
-		mergedRest = append(nervOnly, mergedRest...)
 		combined = append(combined, mergedRest...)
 
 		ids := make([]string, 0, len(combined))
@@ -885,6 +1174,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	if cleanSeatID == "" || q == "" {
 		return SeatInquiry{}, errors.New("seat_id and question are required")
 	}
+	explicitSessProvided := strings.TrimSpace(sessionID) != ""
 	sessID, err := normalizeSeatSessionID(sessionID)
 	if err != nil {
 		return SeatInquiry{}, err
@@ -897,6 +1187,9 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	st, exists := seats[cleanSeatID]
 	if !exists || (readerZone == zone.Open && st.Zone != zone.Open) {
 		return SeatInquiry{}, fmt.Errorf("seat %q is not provisioned", cleanSeatID)
+	}
+	if !explicitSessProvided {
+		sessID = s.PreferredSeatSessionForSeat(ctx, st)
 	}
 	if err := s.checkZoneAllowedByTier(st.Zone); err != nil {
 		return SeatInquiry{}, err
@@ -914,7 +1207,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	}
 	priorTurns := s.readSeatInquiriesForSeat(st.Zone, st.SeatID)
 	for _, turn := range priorTurns {
-		if turn.SessionID == sessID {
+		if turn.SessionID == sessID && isSubstantiveSessionTurn(turn) {
 			sessionTurns = append(sessionTurns, turn)
 		}
 	}
@@ -942,9 +1235,6 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	if len(sessionTurns) > 0 {
 		var turnLines []string
 		for _, pt := range sessionTurns {
-			if pt.Source == "dossier_brief" && pt.Delegate == "coordinator" {
-				continue
-			}
 			turnLines = append(turnLines, "Q: "+pt.Question)
 			turnLines = append(turnLines, "A: "+pt.Answer)
 		}
@@ -976,12 +1266,14 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 					cErr = epErr
 				} else {
 					out, cErr = del.Consult(ctx, port.ConsultRequest{
-						RunID:    inqID,
-						Workdir:  askDir,
-						Zone:     st.Zone,
-						Prompt:   prompt,
-						Endpoint: seatEP,
-						Model:    st.Model,
+						RunID:     inqID,
+						SeatID:    st.SeatID,
+						SessionID: sessID,
+						Workdir:   askDir,
+						Zone:      st.Zone,
+						Prompt:    prompt,
+						Endpoint:  seatEP,
+						Model:     st.Model,
 					})
 				}
 				if cErr != nil {

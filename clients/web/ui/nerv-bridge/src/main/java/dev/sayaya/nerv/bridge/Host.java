@@ -35,6 +35,8 @@ public final class Host {
     public static native void publishCaseReport(String caseId, String provider, String target);
     public static native void publishReleaseDoc(String releaseId, String provider, String target);
     public static native void createCase(String caseId, String goal, String zone, String extRef, int maxMinutes, double maxCostUsd);
+    public static native void solveCase(String caseId, String seatId, String sessionId, String targetBranch, String prompt, JsonCallback onResult);
+    public static native void updateCaseSteps(String caseId, String stepsJson, JsonCallback onResult);
     public static native void investigateCase(String caseId, String seatId, String sessionId, String question, String evidenceRef, JsonCallback onResult);
     public static native void submitCasePact(String caseId, String pactJson, String decisionId);
     public static native void ratifyCasePact(String caseId, String decisionId);
@@ -49,6 +51,7 @@ public final class Host {
     public static native void provisionSeat(String seatId, String archetypeId, String zone, String delegate, String endpointProfile, String model, String namespacesCsv, String instructions, String repoId, String requiredCapabilitiesCsv);
     public static native void switchSeat(String seatId, String zone, String newDelegate, String newEndpoint, String newModel, String reason, String instructions);
     public static native void loadSeatSessionTranscript(String seatId, String sessionId, JsonCallback onDone);
+    public static native void searchSeatSessions(String seatId, String query, JsonCallback onDone);
     public static native void dreamSeat(String seatId, String zone);
     public static native void runSchedulerJob(String job);
     public static native void saveSettings(String settingsJson);

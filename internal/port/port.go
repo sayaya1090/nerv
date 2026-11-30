@@ -32,6 +32,8 @@ type ProbeResult struct {
 // ConsultRequest runs a strictly read-only investigation or strict-extract turn.
 type ConsultRequest struct {
 	RunID      string                `json:"run_id"`
+	SeatID     string                `json:"seat_id,omitempty"`
+	SessionID  string                `json:"session_id,omitempty"`
 	Workdir    string                `json:"workdir"`
 	Zone       zone.Zone             `json:"zone"`
 	Prompt     string                `json:"prompt"`
@@ -47,6 +49,7 @@ type ExecuteRequest struct {
 	RunID         string                  `json:"run_id"`
 	CellPath      string                  `json:"cell_path"`
 	Zone          zone.Zone               `json:"zone"`
+	DirectPrompt  string                  `json:"direct_prompt,omitempty"`
 	Task          pact.Task               `json:"task"`
 	ImagePaths    []string                `json:"image_paths,omitempty"`
 	ProjectedSpec *pact.ProjectedTaskSpec `json:"projected_spec,omitempty"`
@@ -259,6 +262,7 @@ type Declassifier interface {
 type ExternalIssueEnvelope struct {
 	ExternalRef  string   `json:"external_ref"` // e.g. "github:acme/orders#142" or "jira:ORD-42"
 	Title        string   `json:"title"`
+	Body         string   `json:"body,omitempty"`
 	Kind         string   `json:"kind,omitempty"`     // bug | regression | perf | security | feature
 	Severity     string   `json:"severity,omitempty"` // critical | high | medium | low
 	State        string   `json:"state"`              // open | closed

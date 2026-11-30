@@ -8,11 +8,17 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/sayaya1090/nerv/internal/adapter/cell"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/runner"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -139,6 +145,8 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 			"CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text, preview text, last_modified_time text, workspace_uris text, parent_conversation_id text, nesting_depth int, killed int);"+
 				"INSERT INTO conversation_summaries VALUES ('agy-conv-1','UI 스캔라인 레이어 조정','','2026-11-29T09:10:00Z','[\"file://"+filepath.ToSlash(realRepoA)+"\"]','',0,0);"+
 				"INSERT INTO conversation_summaries VALUES ('agy-multi-ab','다중 저장소 대화','','2026-11-29T09:10:15Z','[\"file://"+filepath.ToSlash(realRepoA)+"\",\"file://"+filepath.ToSlash(realRepoB)+"\"]','',0,0);"+
+				"INSERT INTO conversation_summaries VALUES ('agy-remote-host','원격 호스트 대화','','2026-11-29T09:10:18Z','[\"file://other-machine.local"+filepath.ToSlash(realRepoA)+"\"]','',0,0);"+
+				"INSERT INTO conversation_summaries VALUES ('agy-edge-1','경계 길이 및 초대형 입력 점검','','2026-11-29T09:10:19Z','[\"file://localhost"+filepath.ToSlash(realRepoA)+"\"]','',0,0);"+
 				"INSERT INTO conversation_summaries VALUES ('agy-space-1','공백 경로 포털 점검','','2026-11-29T09:10:20Z','[\""+encodedSpaceURI+"\"]','',0,0);"+
 				"INSERT INTO conversation_summaries VALUES ('agy-beta-1','베타 대화','','2026-11-29T09:10:30Z','[\"file://"+filepath.ToSlash(realRepoB)+"\"]','',0,0);"+
 				"INSERT INTO conversation_summaries VALUES ('agy-child-1','sub','','2026-11-29T09:11:00Z','[\"file://"+filepath.ToSlash(realRepoA)+"\"]','agy-conv-1',1,0);").Run()
@@ -155,6 +163,20 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 		_ = os.WriteFile(filepath.Join(agyLogsMulti, "transcript_full.jsonl"), []byte(
 			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-29T09:10:10Z","content":"<USER_REQUEST>\n베타 비밀 설계 포함 질문\n</USER_REQUEST>"}`+"\n"+
 				`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-29T09:10:15Z","content":"베타 저장소 기밀 내용입니다."}`+"\n",
+		), 0o600)
+		agyLogsEdge := filepath.Join(agyData, "brain", "agy-edge-1", ".system_generated", "logs")
+		_ = os.MkdirAll(agyLogsEdge, 0o700)
+		// 262143 bytes = maxTurnAnswerAccBytes(262144) - 1 byte! Next PLANNER_RESPONSE used to panic with slice [:-1]!
+		nearMaxAns := strings.Repeat("A", 256*1024-1)
+		oversizedUserInput := `{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-29T09:10:18Z","content":"<USER_REQUEST>\n` + strings.Repeat("Q", 2200*1024) + `\n</USER_REQUEST>"}`
+		_ = os.WriteFile(filepath.Join(agyLogsEdge, "transcript_full.jsonl"), []byte(
+			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-29T09:10:16Z","content":"<USER_REQUEST>\n첫 번째 정상 질문\n</USER_REQUEST>"}`+"\n"+
+				`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-29T09:10:17Z","content":"`+nearMaxAns+`"}`+"\n"+
+				`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-29T09:10:17Z","content":"한글꼬리조각"}`+"\n"+
+				oversizedUserInput+"\n"+
+				`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-29T09:10:19Z","content":"건너뛴 초대형 질문의 답변_절대첫질문에붙으면안됨"}`+"\n"+
+				`{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-29T09:10:19Z","content":"<USER_REQUEST>\n세 번째 정상 질문\n</USER_REQUEST>"}`+"\n"+
+				`{"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-29T09:10:19Z","content":"세 번째 정상 답변"}`+"\n",
 		), 0o600)
 		agyLogsSpace := filepath.Join(agyData, "brain", "agy-space-1", ".system_generated", "logs")
 		_ = os.MkdirAll(agyLogsSpace, 0o700)
@@ -282,9 +304,356 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 		if multiLeak, _ := svc.LoadSeatSessionTranscript(ctx, zone.Secure, "alpha-agy", "agy-multi-ab"); len(multiLeak) != 0 {
 			t.Fatalf("cad8ebc P1 regression: multi-repo agy session transcript leaked into single-repo alpha-agy: %+v", multiLeak)
 		}
+		if slices.Contains(sessIDs["alpha-agy"], "agy-remote-host") {
+			t.Fatalf("1f1ab26 P1 regression: remote file://other-machine.local URI matched local repo: %v", sessIDs["alpha-agy"])
+		}
+		edgeTurns, edgeErr := svc.LoadSeatSessionTranscript(ctx, zone.Secure, "alpha-agy", "agy-edge-1")
+		if edgeErr != nil || len(edgeTurns) != 2 {
+			t.Fatalf("1f1ab26 P2 regression: expected 2 clean turns on agy-edge-1 without panic or oversized turn poisoning, got len=%d err=%v", len(edgeTurns), edgeErr)
+		}
+		if !utf8.ValidString(edgeTurns[0].Answer) || strings.Contains(edgeTurns[0].Answer, "절대첫질문에붙으면안됨") || edgeTurns[1].Question != "세 번째 정상 질문" {
+			t.Fatalf("1f1ab26 P2 regression: UTF-8 boundary or skipped oversized USER_INPUT corrupted turn alignment: q1=%q ans1_tail=%q q2=%q",
+				edgeTurns[0].Question, edgeTurns[0].Answer[max(0, len(edgeTurns[0].Answer)-40):], edgeTurns[1].Question)
+		}
 		limited := svc.LoadHarnessSessionTurns(archetype.Seat{SeatID: "portal-agy", Zone: zone.Secure, RepoID: "portal", Delegate: "agy"}, "agy-space-1", 2)
 		if len(limited) != 2 || limited[0].Question != "질문 3" || limited[1].Question != "질문 4" {
 			t.Fatalf("cad8ebc P2 regression: expected sliding window maxTurns=2 on Client Portal session, got %+v", limited)
 		}
+	}
+
+	// Full-transcript session search (`SearchSeatSessions`) + PreferredSeatSessions:
+	pref := app.PreferredSeatSessions(sessMeta)
+	if pref["alpha-codex"] != "01a21ff7-1111-2222-3333-444455556666" {
+		t.Fatalf("expected PreferredSeatSessions to select active codex session, got %v", pref)
+	}
+	idHits, err := svc.SearchSeatSessions(ctx, zone.Secure, "alpha-codex", "01a21ff7-1111")
+	if err != nil || len(idHits) != 1 || idHits[0].SessionID != "01a21ff7-1111-2222-3333-444455556666" {
+		t.Fatalf("expected SearchSeatSessions by session ID prefix to match alpha-codex session, got %+v (err=%v)", idHits, err)
+	}
+	contentHits, err := svc.SearchSeatSessions(ctx, zone.Secure, "alpha-magi", "L2 캐시 무효화")
+	if err != nil || len(contentHits) != 1 || contentHits[0].SessionID != "s_top_alpha_1" || !strings.Contains(contentHits[0].MatchSnippet, "L2 캐시 무효화") {
+		t.Fatalf("expected SearchSeatSessions by deep message content to match s_top_alpha_1 with MatchSnippet, got %+v (err=%v)", contentHits, err)
+	}
+	if _, openErr := svc.SearchSeatSessions(ctx, zone.Open, "alpha-magi", "캐시"); openErr == nil {
+		t.Fatalf("expected open-zone reader to be blocked from searching secure seat sessions")
+	}
+}
+
+func TestSessionStickyReuseAcrossSeatCaseAndInbox(t *testing.T) {
+	ctx := context.Background()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("MAGI_DATA_DIR", filepath.Join(fakeHome, "magi-empty"))
+	t.Setenv("CODEX_HOME", filepath.Join(fakeHome, "codex-empty"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(fakeHome, "claude-empty"))
+	t.Setenv("AGY_DATA_DIR", filepath.Join(fakeHome, "agy-empty"))
+	t.Setenv("OPENCODE_DATA_DIR", filepath.Join(fakeHome, "oc-empty"))
+
+	repoDir, _ := initBillingRepo(t)
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewGitWorktreeProvider(repoDir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+	var seenConsults []port.ConsultRequest
+	rt := &templateTestRuntime{
+		scriptedDelegate: scriptedDelegate{
+			name:   "codex",
+			family: "openai-gpt",
+			onConsult: func(req port.ConsultRequest) (string, error) {
+				seenConsults = append(seenConsults, req)
+				return "조사 및 질의 응답 완료: 멱등성 키 검증 확인", nil
+			},
+		},
+		caps: []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite},
+	}
+	svc := app.NewService(st, declass.New()).WithRepos(map[string]string{"default": repoDir}).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+	svc.WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{"codex": rt})
+	ep := zone.EndpointProfile{Name: "sec-cdx", Zone: zone.Secure, Harnesses: []string{"codex"}, BaseURL: "http://127.0.0.1:2455/v1", AuthMode: zone.AuthModeCodexOAuth, FallbackModel: "gpt-5", ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{ep})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "orders-api", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure,
+		EndpointProfile: "sec-cdx", Delegate: "codex", AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Explicit session "sess-alpha" becomes preferred session; subsequent omitted session ("") reuses "sess-alpha":
+	if _, err := svc.AskSeatDirectly(ctx, zone.Secure, "orders-api", "sess-alpha", "결제 멱등성 키 설계 확인해줘"); err != nil {
+		t.Fatal(err)
+	}
+	reusedInq, err := svc.AskSeatDirectly(ctx, zone.Secure, "orders-api", "", "후속 질문: 재시도 시 만료시간은?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reusedInq.SessionID != "sess-alpha" {
+		t.Fatalf("expected omitted sessionID in AskSeatDirectly to reuse active session sess-alpha, got %q", reusedInq.SessionID)
+	}
+	if len(seenConsults) != 2 || seenConsults[1].SeatID != "orders-api" || seenConsults[1].SessionID != "sess-alpha" {
+		t.Fatalf("expected ConsultRequest to carry SeatID=orders-api and SessionID=sess-alpha, got %+v", seenConsults)
+	}
+
+	// 2. InvestigateCase with explicit session persists Case.AssignedSession, and Inbox inquiry with omitted session inherits it:
+	if _, err := svc.OpenCase(ctx, "CASE-STICKY-1", "멱등성 경합 수정", zone.Secure, 30, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.InvestigateCase(ctx, app.InvestigateRequest{
+		CaseID: "CASE-STICKY-1", SeatID: "orders-api", SessionID: "case-sess-99", Question: "경합 지점 조사",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	loadedCase, err := svc.LoadCase(ctx, "CASE-STICKY-1")
+	if err != nil || loadedCase.AssignedSession != "case-sess-99" || loadedCase.AssignedSeat != "orders-api" {
+		t.Fatalf("expected InvestigateCase to stick Case to (orders-api, case-sess-99), got %+v (err=%v)", loadedCase, err)
+	}
+	stickyPact := pact.Pact{
+		SchemaVersion:   1,
+		PactID:          "pact_sticky_1",
+		Revision:        1,
+		CaseID:          "CASE-STICKY-1",
+		Zone:            zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{BlastRadius: []string{"services/**"}, Compatibility: "backward_compatible", Rollback: "instant_git_revert"},
+		Tasks: []pact.Task{{
+			TaskID: "t1", TaskClass: pact.TaskPatchSmall, Seat: "orders-api", Zone: zone.Secure,
+			Mode: pact.ModeCellExecute, Delegate: "codex", NonGoals: []string{"스키마 변경 금지"},
+			Handoff:    pact.HandoffSpec{AnswerAs: "diff", SoThat: "검증"},
+			Budget:     pact.Budget{MaxMinutes: 10, MaxTokens: 20000},
+			VerifyCmds: []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "."}},
+		}},
+	}
+	if err := svc.RequestPactRatification(ctx, stickyPact, "dec_sticky_1"); err != nil {
+		t.Fatal(err)
+	}
+	decInq, err := svc.AskDecisionOwnerInSession(ctx, "CASE-STICKY-1", "dec_sticky_1", "orders-api", "", "롤백 영향도 알려줘")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decInq.SessionID != "case-sess-99" {
+		t.Fatalf("expected Inbox inquiry with empty sessionID to inherit Case.AssignedSession case-sess-99, got %q", decInq.SessionID)
+	}
+	lastConsult := seenConsults[len(seenConsults)-1]
+	if lastConsult.SessionID != "case-sess-99" || !strings.Contains(lastConsult.Prompt, "경합 지점 조사") {
+		t.Fatalf("expected Inbox consult on case-sess-99 to inherit InvestigateCase output in session context, got:\n%s", lastConsult.Prompt)
+	}
+
+	// 3. [1f1ab26 P2] 6 consecutive disconnected dossier_brief fallback turns MUST NOT evict earlier real conversation turns!
+	svc.WithExecutionEngine(cells, runners, nil)
+	for i := 0; i < 6; i++ {
+		if _, err := svc.AskSeatDirectly(ctx, zone.Secure, "orders-api", "sess-alpha", "연결 끊긴 상태 질문"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc.WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{"codex": rt})
+	if _, err := svc.AskSeatDirectly(ctx, zone.Secure, "orders-api", "sess-alpha", "재연결 후 첫 질문"); err != nil {
+		t.Fatal(err)
+	}
+	reconnectedPrompt := seenConsults[len(seenConsults)-1].Prompt
+	if !strings.Contains(reconnectedPrompt, "결제 멱등성 키 설계 확인해줘") {
+		t.Fatalf("1f1ab26 P2 regression: 6 dossier_brief fallback turns evicted prior real conversation from prompt:\n%s", reconnectedPrompt)
+	}
+}
+
+func TestExtractAgentTodoStepsAndAutonomousCaseSolve(t *testing.T) {
+	// 1. Multi-harness Todo step extractor:
+	magiStream := `{"type":"todos.changed","todos":[{"id":"1","content":"재현 테스트 작성","status":"completed"},{"id":"2","content":"핵심 로직 패치","status":"in_progress"},{"id":"3","content":"회귀 검증 실행","status":"pending"}]}`
+	steps := app.ExtractAgentTodoSteps(magiStream)
+	if len(steps) != 3 || steps[0].Status != "done" || steps[1].Status != "in_progress" || steps[2].Status != "pending" {
+		t.Fatalf("expected magi todos.changed extraction [done, in_progress, pending], got %+v", steps)
+	}
+
+	agyStream := `{"type":"tool_use","name":"update_steps","args":{"steps":[{"title":"원인 파일 탐색","status":"done"},{"title":"락 경합 수정","status":"in_progress"}]}}`
+	agySteps := app.ExtractAgentTodoSteps(agyStream)
+	if len(agySteps) != 2 || agySteps[0].Title != "원인 파일 탐색" || agySteps[1].Status != "in_progress" {
+		t.Fatalf("expected agy update_steps extraction, got %+v", agySteps)
+	}
+
+	claudeStream := `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"TodoWrite","input":{"todos":[{"content":"원인 파악","status":"completed"},{"content":"단위 테스트 통과","status":"in_progress"}]}}]}}`
+	claudeSteps := app.ExtractAgentTodoSteps(claudeStream)
+	if len(claudeSteps) != 2 || claudeSteps[0].Status != "done" || claudeSteps[1].Status != "in_progress" {
+		t.Fatalf("expected claude TodoWrite extraction, got %+v", claudeSteps)
+	}
+
+	codexStream := `{"type":"item.updated","item":{"type":"todo_list","items":[{"text":"코드베이스 조사","completed":true},{"text":"수정안 검증","completed":false}]}}`
+	codexSteps := app.ExtractAgentTodoSteps(codexStream)
+	if len(codexSteps) != 2 || codexSteps[0].Status != "done" || codexSteps[1].Status != "in_progress" {
+		t.Fatalf("expected codex todo_list extraction, got %+v", codexSteps)
+	}
+
+	mdChecklist := "진행 계획:\n- [x] 재현 조건 확보\n- [-] 패치 작성 중\n- [ ] 전체 테스트 검증\n"
+	mdSteps := app.ExtractAgentTodoSteps(mdChecklist)
+	if len(mdSteps) != 3 || mdSteps[0].Status != "done" || mdSteps[1].Status != "in_progress" || mdSteps[2].Status != "pending" {
+		t.Fatalf("expected Markdown checklist extraction, got %+v", mdSteps)
+	}
+
+	// 2. End-to-end SolveCaseAutonomously without NERV wrapper prompt doctoring + live Todo step sync + isolated Cell merge:
+	ctx := context.Background()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("MAGI_DATA_DIR", filepath.Join(fakeHome, "magi-empty"))
+	t.Setenv("CODEX_HOME", filepath.Join(fakeHome, "codex-empty"))
+
+	repoDir, _ := initBillingRepo(t)
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewGitWorktreeProvider(repoDir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+
+	var svc *app.Service
+	var capturedExecReq port.ExecuteRequest
+	var midRunSteps []app.CaseStep
+	rt := &templateTestRuntime{
+		scriptedDelegate: scriptedDelegate{
+			name:   "magi",
+			family: "anthropic-claude",
+			onExecute: func(req port.ExecuteRequest) error {
+				capturedExecReq = req
+				if req.OnOutput != nil {
+					req.OnOutput(`{"type":"todos.changed","todos":[{"id":"1","content":"원인 코드 확인","status":"completed"},{"id":"2","content":"한도 상향 반영","status":"in_progress"},{"id":"3","content":"검증 마무리","status":"pending"}]}`)
+					midRunSteps = svc.ListCaseSteps("CASE-SOLVE-1", zone.Secure, zone.Secure)
+				}
+				return os.WriteFile(
+					filepath.Join(req.CellPath, "services", "billing", "billing.go"),
+					[]byte("package billing\n\nfunc MaxTeamSeats() int { return 25 }\n"),
+					0o600,
+				)
+			},
+		},
+		caps: []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite},
+	}
+
+	svc = app.NewService(st, declass.New()).WithRepos(map[string]string{"default": repoDir}).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+	svc.WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{"magi": rt})
+	ep := zone.EndpointProfile{Name: "sec-magi", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:8080/v1", FallbackModel: "claude-sonnet-4-6", ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{ep})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "magi", ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure,
+		EndpointProfile: "sec-magi", Delegate: "magi", AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.OpenIssue(ctx, delivery.Issue{
+		IssueID: "ISS-SOLVE-1", Title: "팀 최대 좌석 상향", Body: "MaxTeamSeats를 25로 조정합니다.",
+		Kind: "feature", Severity: delivery.SeverityMedium, Status: delivery.IssueTriaged,
+		Zone: zone.Secure, ExternalRef: "github:acme/billing#101",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.BundleIssuesIntoNewCase(ctx, []string{"ISS-SOLVE-1"}, "CASE-SOLVE-1", "IDE 화면 인수 및 팀 최대 좌석 상향", zone.Secure, 30, 2.0); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{
+		CaseID: "CASE-SOLVE-1", SeatID: "magi", SessionID: "solve-sess-1", TargetBranch: "main",
+	})
+	if err != nil {
+		t.Fatalf("SolveCaseAutonomously failed: %v", err)
+	}
+	if strings.Contains(capturedExecReq.DirectPrompt, "원인 및 영향 범위를 읽기 전용으로") {
+		t.Fatalf("NERV must NOT inject read-only wrapper boilerplate into DirectPrompt:\n%s", capturedExecReq.DirectPrompt)
+	}
+	if !strings.Contains(capturedExecReq.DirectPrompt, "IDE 화면 인수 및 팀 최대 좌석 상향") || !strings.Contains(capturedExecReq.DirectPrompt, "MaxTeamSeats를 25로 조정합니다.") {
+		t.Fatalf("expected DirectPrompt to pass Case goal and full Issue Body directly, got:\n%s", capturedExecReq.DirectPrompt)
+	}
+	if len(midRunSteps) != 3 || midRunSteps[1].Status != "in_progress" {
+		t.Fatalf("expected live mid-run Todo extraction to populate ListCaseSteps while running, got %+v", midRunSteps)
+	}
+	if res.ResultingHillState != caseflow.Verified || res.MergeCommitSHA == "" {
+		t.Fatalf("expected AutonomousSolveResult resulting_hill_state=verified and non-empty MergeCommitSHA, got %+v", res)
+	}
+	finalSteps := svc.ListCaseSteps("CASE-SOLVE-1", zone.Secure, zone.Secure)
+	if len(finalSteps) != 3 || finalSteps[2].Status != "done" {
+		t.Fatalf("expected all extracted Todo steps to be marked done upon Verified completion, got %+v", finalSteps)
+	}
+	mergedGo, err := os.ReadFile(filepath.Join(repoDir, "services", "billing", "billing.go"))
+	if err != nil || !strings.Contains(string(mergedGo), "return 25") {
+		t.Fatalf("expected autonomous solve commit to integrate onto main branch, got %q (err=%v)", string(mergedGo), err)
+	}
+
+	// 3. Mid-flight dynamic step editing via SaveCaseSteps:
+	updatedSteps, err := svc.SaveCaseSteps("CASE-SOLVE-1", zone.Secure, []app.CaseStep{
+		{StepID: "s1", Title: "사후 카나리 지표 점검", Status: "in_progress"},
+		{StepID: "s2", Title: "릴리스 노트 반영", Status: "pending"},
+	})
+	if err != nil || len(updatedSteps) != 2 || updatedSteps[0].Title != "사후 카나리 지표 점검" {
+		t.Fatalf("expected SaveCaseSteps to persist dynamic per-case steps, got %+v (err=%v)", updatedSteps, err)
+	}
+
+	// 4. Agent pausing for user input (zero commits) MUST surface a KindAgentClarify DecisionItem in Decision Inbox,
+	//    and replying + resolving resume_autonomous unlocks the Case with the operator's answer in session context!
+	turnNo := 0
+	clarifyRT := &templateTestRuntime{
+		scriptedDelegate: scriptedDelegate{
+			name:   "magi",
+			family: "anthropic-claude",
+			onConsult: func(req port.ConsultRequest) (string, error) {
+				return "헤드리스 4건부터 먼저 진행하겠습니다.", nil
+			},
+			onExecute: func(req port.ExecuteRequest) error {
+				turnNo++
+				capturedExecReq = req
+				if turnNo == 1 {
+					if req.OnOutput != nil {
+						req.OnOutput("이 중 어느 쪽을 먼저 수정할지 알려 주시면 이어서 진행하겠습니다.")
+					}
+					return nil // Zero file changes -> agent paused awaiting user clarification!
+				}
+				return os.WriteFile(
+					filepath.Join(req.CellPath, "services", "billing", "billing.go"),
+					[]byte("package billing\n\nfunc MaxTeamSeats() int { return 50 }\n"),
+					0o600,
+				)
+			},
+		},
+		caps: []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite},
+	}
+	svc.WithExecutionEngine(cells, runners, map[string]port.DelegateAdapter{"magi": clarifyRT})
+	if _, err := svc.OpenCase(ctx, "CASE-CLARIFY-1", "IDE 화면 인수 — 헤드리스와 수동 검증 분리", zone.Secure, 30, 2.0); err != nil {
+		t.Fatal(err)
+	}
+	pausedRes, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{
+		CaseID: "CASE-CLARIFY-1", SeatID: "magi", SessionID: "clarify-sess-1", TargetBranch: "main",
+	})
+	if err != nil || pausedRes.ResultingHillState != caseflow.BlockedOnDecision {
+		t.Fatalf("expected zero-commit agent question to pause in BlockedOnDecision, got %+v (err=%v)", pausedRes, err)
+	}
+	pausedCase, err := svc.LoadCase(ctx, "CASE-CLARIFY-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var clarifyCard *caseflow.DecisionItem
+	for _, d := range pausedCase.Decisions {
+		if d.Kind == caseflow.KindAgentClarify && !d.Resolved {
+			dCopy := d
+			clarifyCard = &dCopy
+			break
+		}
+	}
+	if clarifyCard == nil {
+		t.Fatalf("expected unresolved KindAgentClarify card in Case decisions when agent awaits user input, got %+v", pausedCase.Decisions)
+	}
+	if _, err := svc.AskDecisionOwnerInSession(ctx, "CASE-CLARIFY-1", clarifyCard.DecisionID, "magi", "", "헤드리스 4건을 코드 수정으로 바로 반영해 줘"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ResolveDecision(ctx, "CASE-CLARIFY-1", clarifyCard.DecisionID, "resume_autonomous"); err != nil {
+		t.Fatal(err)
+	}
+	resumedRes, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{
+		CaseID: "CASE-CLARIFY-1", TargetBranch: "main",
+	})
+	if err != nil || resumedRes.ResultingHillState != caseflow.Verified {
+		t.Fatalf("expected resumed autonomous solve to complete Verified, got %+v (err=%v)", resumedRes, err)
+	}
+	if !strings.Contains(capturedExecReq.DirectPrompt, "헤드리스 4건을 코드 수정으로 바로 반영해 줘") {
+		t.Fatalf("expected resumed autonomous solve to include operator's Inbox answer on sticky session, got:\n%s", capturedExecReq.DirectPrompt)
 	}
 }

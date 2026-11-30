@@ -2,6 +2,7 @@ package dev.sayaya.nerv.cases;
 
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
+import dev.sayaya.nerv.components.SessionSuggestBox;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
@@ -15,7 +16,8 @@ import dev.sayaya.nerv.components.Live;
 import dev.sayaya.rx.Subscription;
 import dev.sayaya.nerv.components.FlowGraph;
 import dev.sayaya.nerv.components.SquadMatrix;
-import dev.sayaya.nerv.components.View.HillPin;
+import dev.sayaya.nerv.components.View.CasePipelineRow;
+import dev.sayaya.nerv.components.View.CaseStepItem;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
@@ -437,15 +439,39 @@ public class Cases implements EntryPoint {
         root().appendChild(panel);
     }
 
+    private static List<CaseStepItem> parseCaseSteps(JSONObject row) {
+        List<CaseStepItem> out = new ArrayList<>();
+        for (JSONValue v : values(row, "steps")) {
+            JSONObject o = v.isObject();
+            if (o == null || str(o, "title").trim().isEmpty()) continue;
+            out.add(new CaseStepItem(
+                    str(o, "step_id"),
+                    str(o, "title").trim(),
+                    str(o, "status").trim(),
+                    str(o, "detail").trim()
+            ));
+        }
+        return out;
+    }
+
     private void renderOverview(List<JSONObject> rows, JSONObject squadMatrix) {
-        List<HillPin> pins = new ArrayList<>(rows.size());
+        List<CasePipelineRow> pipeRows = new ArrayList<>(rows.size());
         for (JSONObject row : rows) {
             String id = str(row, "case_id");
             String state = str(row, "state");
-            pins.add(new HillPin(id, stateLabel(state), state,
-                    () -> Host.go("/cases/" + URL.encodePathSegment(id))));
+            List<JSONValue> activeRuns = values(row, "active_runs");
+            pipeRows.add(new CasePipelineRow(
+                    id,
+                    str(row, "goal"),
+                    state,
+                    stateLabel(state),
+                    str(row, "assigned_seat"),
+                    !activeRuns.isEmpty() || "cell_running".equals(state),
+                    parseCaseSteps(row),
+                    () -> Host.go("/cases/" + URL.encodePathSegment(id))
+            ));
         }
-        stagePipeline(root(), pins);
+        dynamicCasePipeline(root(), pipeRows);
         SquadMatrix.render(root(), squadMatrix);
 
         HTMLElement lanes = kanbanBoard(
@@ -455,29 +481,31 @@ public class Cases implements EntryPoint {
                 Labels.t("cases.s004", "총 ") + rows.size() + Labels.t("cases.s005", "건"),
                 "case-board"
         );
-        HTMLElement laneUphill = kanbanLaneWithIcon(lanes, Labels.t("cases.s006", "원인 및 해법 조사"), "active", Icons.MAGNIFYING_GLASS);
-        HTMLElement laneCrest = kanbanLaneWithIcon(lanes, Labels.t("cases.s007", "실행 계획 승인 대기"), "warn", Icons.SHIELD_CHECK);
-        HTMLElement laneDownhill = kanbanLaneWithIcon(lanes, Labels.t("cases.s008", "실행 및 검증"), "active", Icons.GEARS);
-        HTMLElement laneDone = kanbanLaneWithIcon(lanes, Labels.t("cases.s009", "검증 통과 및 종결"), "done", Icons.CIRCLE_CHECK_SOLID);
+        HTMLElement laneQueue = kanbanLaneWithIcon(lanes, Labels.t("cases.laneQueue", "대기 및 준비"), "neutral", Icons.CLOCK);
+        HTMLElement laneRunning = kanbanLaneWithIcon(lanes, Labels.t("cases.laneRunning", "에이전트 자율 수행 중"), "active", Icons.GEARS);
+        HTMLElement laneAttention = kanbanLaneWithIcon(lanes, Labels.t("cases.laneAttention", "관리자 확인 및 조율"), "warn", Icons.SHIELD_CHECK);
+        HTMLElement laneDone = kanbanLaneWithIcon(lanes, Labels.t("cases.laneDone", "완료 및 종결"), "done", Icons.CIRCLE_CHECK_SOLID);
 
         for (JSONObject row : rows) {
             String id = str(row, "case_id");
             String state = str(row, "state");
+            List<JSONValue> activeRuns = values(row, "active_runs");
+            List<JSONValue> steerNotes = values(row, "steering_notes");
+            List<JSONValue> recentOutputs = values(row, "recent_outputs");
+            List<CaseStepItem> caseSteps = parseCaseSteps(row);
+
             HTMLElement targetLane;
-            switch (caseLane(state)) {
-                case 1: targetLane = laneCrest; break;
-                case 2: targetLane = laneDownhill; break;
+            switch (operationalLane(state, !activeRuns.isEmpty(), !recentOutputs.isEmpty())) {
+                case 1: targetLane = laneRunning; break;
+                case 2: targetLane = laneAttention; break;
                 case 3: targetLane = laneDone; break;
-                default: targetLane = laneUphill; break;
+                default: targetLane = laneQueue; break;
             }
             Runnable openDetail = () -> Host.go("/cases/" + URL.encodePathSegment(id));
             HTMLElement c = cardIn(targetLane, id, str(row, "goal"), stateLabel(state), stateTone(state));
             c.setAttribute("data-case-id", id);
             makeCardTitleClickable(c, openDetail);
             externalLinks(c, values(row, "external_links"));
-            List<JSONValue> activeRuns = values(row, "active_runs");
-            List<JSONValue> steerNotes = values(row, "steering_notes");
-            List<JSONValue> recentOutputs = values(row, "recent_outputs");
             String cardAssignedSeat = str(row, "assigned_seat");
             String cardAssignedSess = str(row, "assigned_session");
             if (!activeRuns.isEmpty() || !steerNotes.isEmpty() || !cardAssignedSeat.isEmpty()) {
@@ -497,7 +525,7 @@ public class Cases implements EntryPoint {
                 }
             }
             renderCaseCardOutputSnippet(c, activeRuns, recentOutputs);
-            stageStepper(c, state);
+            dynamicStageStepper(c, caseSteps, state);
             populateCaseMetrics(c, row, false);
             HTMLElement cardFoot = add(c, "footer", "");
             boolean isFinal = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
@@ -534,7 +562,8 @@ public class Cases implements EntryPoint {
         HTMLElement c = card(id, str(row, "goal"), stateLabel(state));
         c.setAttribute("data-case-detail", id);
         externalLinks(c, values(row, "external_links"));
-        stageStepper(c, state);
+        List<CaseStepItem> detailSteps = parseCaseSteps(row);
+        dynamicStageStepper(c, detailSteps, state);
 
         HTMLElement tabBar = add(c, "div", "");
         tabBar.className = "case-detail-tabs";
@@ -622,7 +651,7 @@ public class Cases implements EntryPoint {
                     () -> Host.publishCaseReport(id, "confluence", ""), false, Icons.EXTERNAL_LINK, false);
         }
 
-        HTMLElement stagePanel = renderLifecycleStageGraph(state);
+        HTMLElement stagePanel = renderDynamicCaseStageGraph(id, state, detailSteps, !isFinalized && Host.canManage());
         stagePanel.classList.add("case-stage-panel");
         List<JSONValue> dagRaw = values(row, "dag_nodes");
         if (!dagRaw.isEmpty()) {
@@ -820,20 +849,31 @@ public class Cases implements EntryPoint {
         }
         grid.appendChild(seatSelect);
 
-        String defaultSess = str(row, "assigned_session").isEmpty() ? ("case-" + caseId) : str(row, "assigned_session");
         String initSteerSeat = fieldValue(seatSelect).trim();
+        String assignedSteerSess = str(row, "assigned_session");
+        List<SessionSuggestBox.SessionItem> initSteerItems = SessionSuggestBox.parseSeatItems(payload, initSteerSeat, null);
+        String steerSeatPref = SessionSuggestBox.resolvePreferredSession(payload, initSteerSeat, initSteerItems);
+        String defaultSess = !assignedSteerSess.isEmpty() ? assignedSteerSess
+                : (!"default".equals(steerSeatPref) ? steerSeatPref : ("case-" + caseId));
         SessionPicker steerSessPicker = buildSessionPicker(
                 grid,
                 "steer-session-select",
                 "steer-session-input",
                 Labels.t("cases.s138", "지시 세션 ID"),
+                initSteerSeat,
                 collectSessionsForCaseAndSeat(row, payload, initSteerSeat, defaultSess),
                 defaultSess,
                 null
         );
         seatSelect.addEventListener("change", evt -> {
             String curSeat = fieldValue(seatSelect).trim();
-            steerSessPicker.refreshOptions(collectSessionsForCaseAndSeat(row, payload, curSeat, defaultSess), steerSessPicker.currentSession());
+            String nextSess = steerSessPicker.currentSession();
+            if (assignedSteerSess.isEmpty() && !curSeat.isEmpty()) {
+                List<SessionSuggestBox.SessionItem> nextItems = SessionSuggestBox.parseSeatItems(payload, curSeat, null);
+                String nextPref = SessionSuggestBox.resolvePreferredSession(payload, curSeat, nextItems);
+                if (!"default".equals(nextPref)) nextSess = nextPref;
+            }
+            steerSessPicker.refreshOptions(curSeat, collectSessionsForCaseAndSeat(row, payload, curSeat, defaultSess), nextSess);
         });
 
         HTMLElement dirInput = textareaField(grid, Labels.t("cases.s139", "추가 지시 내용"),
@@ -873,6 +913,7 @@ public class Cases implements EntryPoint {
             if (!sid.isEmpty()) req.put("seat_id", new JSONString(sid));
             String sess = steerSessPicker.currentSession();
             if (!sess.isEmpty()) req.put("session_id", new JSONString(sess));
+            steerSessPicker.box.selectExisting(sess);
             if (!msg.isEmpty()) req.put("directive", new JSONString(msg));
             req.put("pin_to_dossier", JSONBoolean.getInstance(pinCb.checked && !sid.isEmpty() && !msg.isEmpty()));
             steerOpen = true;
@@ -1285,6 +1326,81 @@ public class Cases implements EntryPoint {
         final String defaultSeat = pickedDefaultSeat;
         final String defaultDel = rawDefaultDel.isEmpty() ? "codex" : rawDefaultDel;
 
+        // Primary Autonomous Agent Solve Box (direct end-to-end execution without prompt doctoring or manual Pact JSON)
+        HTMLElement solveBox = add(cardEl, "div", "");
+        solveBox.className = "inquiry-box autonomous-solve-box";
+        HTMLElement solveHead = add(solveBox, "div", "");
+        solveHead.className = "inquiry-head";
+        HTMLElement sh3 = add(solveHead, "h3", "");
+        Icons.inline(sh3, Icons.ROCKET_SOLID);
+        add(sh3, "span", Labels.t("cases.solveHead", "담당 에이전트 자율 수행 (끝까지 해결)"));
+        add(solveBox, "p", Labels.t("cases.solveLead",
+                "별도의 가공 프롬프트나 수동 실행 계획(Pact) 없이 케이스 목표 원문을 담당 에이전트에게 그대로 전달해 끝까지 수행하고, 에이전트가 작성하는 투두(Todo) 목록을 진행 단계로 실시간 반영합니다."))
+                .className = "steering-lead";
+
+        HTMLElement solveGrid = add(solveBox, "div", "");
+        solveGrid.className = "form-grid";
+        HTMLElement solveSeatField;
+        if (!compatibleSeats.isEmpty()) {
+            solveSeatField = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+            solveSeatField.id = "solve-seat";
+            solveSeatField.setAttribute("label", Labels.t("cases.s189", "배속 담당 에이전트"));
+            Icons.slot(solveSeatField, "leading-icon", Icons.USERS);
+            for (int i = 0; i < compatibleSeats.size(); i++) {
+                JSONObject st = compatibleSeats.get(i);
+                String sid = str(st, "seat_id");
+                appendSelectOption(solveSeatField, sid, sid + " (" + str(st, "delegate") + ")", sid.equals(defaultSeat));
+            }
+            solveGrid.appendChild(solveSeatField);
+        } else {
+            solveSeatField = textField(solveGrid, Labels.t("cases.s189", "배속 담당 에이전트"), defaultSeat, Icons.USERS);
+            solveSeatField.id = "solve-seat";
+            setFieldValue(solveSeatField, defaultSeat);
+        }
+
+        List<SessionSuggestBox.SessionItem> initSolveSeatItems = SessionSuggestBox.parseSeatItems(payload, defaultSeat, null);
+        String solveSeatPref = SessionSuggestBox.resolvePreferredSession(payload, defaultSeat, initSolveSeatItems);
+        String defaultSolveSess = !assignedSess.isEmpty() ? assignedSess : solveSeatPref;
+        SessionPicker solveSessPicker = buildSessionPicker(
+                solveGrid,
+                "solve-session-select",
+                "solve-session-input",
+                Labels.t("cases.s184", "담당 세션 선택"),
+                defaultSeat,
+                collectSessionsForCaseAndSeat(row, payload, defaultSeat, defaultSolveSess),
+                defaultSolveSess,
+                null
+        );
+        solveSeatField.addEventListener("change", evt -> {
+            String curSeat = fieldValue(solveSeatField).trim();
+            if (!curSeat.isEmpty()) {
+                String nextSess = solveSessPicker.currentSession();
+                if (assignedSess.isEmpty()) {
+                    List<SessionSuggestBox.SessionItem> nextItems = SessionSuggestBox.parseSeatItems(payload, curSeat, null);
+                    nextSess = SessionSuggestBox.resolvePreferredSession(payload, curSeat, nextItems);
+                }
+                solveSessPicker.refreshOptions(curSeat, collectSessionsForCaseAndSeat(row, payload, curSeat, nextSess), nextSess);
+            }
+        });
+        HTMLElement solveBranchInput = textField(solveGrid, Labels.t("cases.s107", "통합 대상 브랜치"), "main", Icons.CODE_BRANCH);
+        solveBranchInput.id = "solve-target-branch";
+        setFieldValue(solveBranchInput, "main");
+
+        HTMLElement solveMemo = textareaField(solveGrid, Labels.t("cases.solveMemo", "추가 전달 메모 (선택 — 비워두면 케이스 목표 원문 그대로 전달)"),
+                str(row, "goal"), 3);
+        solveMemo.id = "solve-memo-input";
+        solveMemo.classList.add("form-span-full");
+
+        HTMLElement solveActions = add(solveBox, "div", "");
+        solveActions.className = "form-actions";
+        actionWithIcon(solveActions, Labels.t("cases.solveBtn", "담당 에이전트에게 끝까지 수행 맡기기"), () -> {
+            String sid = fieldValue(solveSeatField).trim();
+            if (sid.isEmpty()) sid = defaultSeat;
+            String sess = solveSessPicker.currentSession();
+            solveSessPicker.box.selectExisting(sess);
+            Host.solveCase(caseId, sid, sess, fieldValue(solveBranchInput), fieldValue(solveMemo), jsonStr -> {});
+        }, true, Icons.ROCKET_SOLID, false).id = "solve-case-btn";
+
         HTMLDetailsElement box = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         box.className = "inquiry-box case-ops-panel";
         if (opsOpen || canRatify || pactRatified) box.open = true;
@@ -1323,7 +1439,9 @@ public class Cases implements EntryPoint {
             setFieldValue(seatField, defaultSeat);
         }
 
-        String defaultCaseSess = assignedSess.isEmpty() ? "default" : assignedSess;
+        List<SessionSuggestBox.SessionItem> initCaseSeatItems = SessionSuggestBox.parseSeatItems(payload, defaultSeat, null);
+        String seatPrefSess = SessionSuggestBox.resolvePreferredSession(payload, defaultSeat, initCaseSeatItems);
+        String defaultCaseSess = !assignedSess.isEmpty() ? assignedSess : seatPrefSess;
         final String[] lastStarterPactRef = new String[]{""};
         final HTMLElement[] pactAreaHolder = new HTMLElement[]{null};
         java.util.function.BiConsumer<String, String> maybeSyncStarterPact = (seatIdForPact, sessForPact) -> {
@@ -1350,6 +1468,7 @@ public class Cases implements EntryPoint {
                 "inv-session-select",
                 "inv-session-input",
                 Labels.t("cases.s184", "담당 세션 선택"),
+                defaultSeat,
                 collectSessionsForCaseAndSeat(row, payload, defaultSeat, defaultCaseSess),
                 defaultCaseSess,
                 newSess -> maybeSyncStarterPact.accept(fieldValue(seatField).trim().isEmpty() ? defaultSeat : fieldValue(seatField).trim(), newSess)
@@ -1357,7 +1476,12 @@ public class Cases implements EntryPoint {
         seatField.addEventListener("change", evt -> {
             String curSeat = fieldValue(seatField).trim();
             if (!curSeat.isEmpty()) {
-                invSessPicker.refreshOptions(collectSessionsForCaseAndSeat(row, payload, curSeat, defaultCaseSess), invSessPicker.currentSession());
+                String nextSess = invSessPicker.currentSession();
+                if (assignedSess.isEmpty()) {
+                    List<SessionSuggestBox.SessionItem> nextItems = SessionSuggestBox.parseSeatItems(payload, curSeat, null);
+                    nextSess = SessionSuggestBox.resolvePreferredSession(payload, curSeat, nextItems);
+                }
+                invSessPicker.refreshOptions(curSeat, collectSessionsForCaseAndSeat(row, payload, curSeat, nextSess), nextSess);
                 maybeSyncStarterPact.accept(curSeat, invSessPicker.currentSession());
             }
         });
@@ -1388,6 +1512,7 @@ public class Cases implements EntryPoint {
             String q = fieldValue(qInput).trim();
             if (sid.isEmpty()) { seatField.focus(); return; }
             if (q.isEmpty()) { qInput.focus(); return; }
+            invSessPicker.box.selectExisting(sess);
             opsOpen = true;
             Host.investigateCase(caseId, sid, sess, q, fieldValue(evRefInput), jsonStr -> {
                 JSONObject res = parse(jsonStr);
@@ -1463,6 +1588,7 @@ public class Cases implements EntryPoint {
                 "run-session-select",
                 "run-session-input",
                 Labels.t("cases.s187", "작업 담당 세션"),
+                defaultSeat,
                 collectSessionsForCaseAndSeat(row, payload, defaultSeat, defaultCaseSess),
                 defaultCaseSess,
                 null
@@ -1482,7 +1608,9 @@ public class Cases implements EntryPoint {
         if (pactRatified) {
             HTMLElement runBtn = actionWithIcon(runActions, Labels.t("cases.s108", "격리 작업공간 실행 및 검증"), () -> {
                 opsOpen = true;
-                Host.runCase(caseId, fieldValue(branchInput), runSessPicker.currentSession(), jsonStr -> {});
+                String chosenRunSess = runSessPicker.currentSession();
+                runSessPicker.box.selectExisting(chosenRunSess);
+                Host.runCase(caseId, fieldValue(branchInput), chosenRunSess, jsonStr -> {});
             }, true, Icons.ROCKET_SOLID, false);
             runBtn.id = "run-case-btn";
             if (!execEnabled) {
@@ -1567,50 +1695,24 @@ public class Cases implements EntryPoint {
     }
 
     private static final class SessionPicker {
-        final HTMLElement selectEl;
-        final HTMLElement newInputEl;
-        Map<String, String> titles = new HashMap<>();
-        boolean creatingNew = false;
+        final SessionSuggestBox box;
+        final JSONObject payloadRef;
 
-        SessionPicker(HTMLElement selectEl, HTMLElement newInputEl) {
-            this.selectEl = selectEl;
-            this.newInputEl = newInputEl;
+        SessionPicker(SessionSuggestBox box, JSONObject payloadRef) {
+            this.box = box;
+            this.payloadRef = payloadRef;
         }
 
         String currentSession() {
-            String sel = fieldValue(selectEl).trim();
-            if (creatingNew || "__new__".equals(sel)) {
-                String typed = fieldValue(newInputEl).trim();
-                return typed.isEmpty() ? "default" : typed;
-            }
-            if (!sel.isEmpty()) return sel;
-            String fallback = fieldValue(newInputEl).trim();
-            return fallback.isEmpty() ? "default" : fallback;
+            return box.currentSession();
         }
 
-        void refreshOptions(List<String> sessions, String preferred) {
-            Set<String> uniq = new LinkedHashSet<>();
-            uniq.add("default");
-            for (String s : sessions) {
-                if (s != null && !s.trim().isEmpty()) uniq.add(s.trim());
-            }
-            String active = (preferred == null || preferred.trim().isEmpty()) ? "default" : preferred.trim();
-            if (!creatingNew && !uniq.contains(active)) {
-                uniq.add(active);
-            }
-            while (selectEl.firstChild != null) selectEl.removeChild(selectEl.firstChild);
-            Icons.slot(selectEl, "leading-icon", Icons.CODE_BRANCH);
-            for (String s : uniq) {
-                boolean selected = !creatingNew && s.equals(active);
-                String t = titles.get(s);
-                String headline = (!"default".equals(s) && t != null && !t.isEmpty()) ? (s + " - " + t) : s;
-                appendSelectOption(selectEl, s, headline, selected);
-            }
-            appendSelectOption(selectEl, "__new__", Labels.t("cases.s185", "+ 새 세션 열기"), creatingNew);
-            setFieldValue(selectEl, creatingNew ? "__new__" : active);
-            if (creatingNew) newInputEl.removeAttribute("hidden");
-            else newInputEl.setAttribute("hidden", "");
-            setFieldValue(newInputEl, active);
+        void refreshOptions(String seatId, List<String> sessions, String preferred) {
+            List<SessionSuggestBox.SessionItem> items = SessionSuggestBox.parseSeatItems(payloadRef, seatId, sessions);
+            String seatPref = SessionSuggestBox.resolvePreferredSession(payloadRef, seatId, items);
+            String active = (preferred == null || preferred.trim().isEmpty()) ? seatPref : preferred.trim();
+            box.selectExisting(active);
+            box.updateItems(seatId, items, seatPref, active);
         }
     }
 
@@ -1619,57 +1721,31 @@ public class Cases implements EntryPoint {
             String selectId,
             String newInputId,
             String label,
+            String seatId,
             List<String> existingSessions,
             String initialSession,
             java.util.function.Consumer<String> onSessionChange
     ) {
-        HTMLElement sel = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
-        sel.id = selectId;
-        sel.setAttribute("label", label);
-        Icons.slot(sel, "leading-icon", Icons.CODE_BRANCH);
-        grid.appendChild(sel);
-
-        HTMLElement newInput = textField(grid, Labels.t("cases.s186", "새 세션 ID"), "s-2", Icons.CODE_BRANCH);
+        HTMLElement newInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
         newInput.id = newInputId;
+        newInput.setAttribute("label", Labels.t("cases.s186", "새 세션 ID"));
+        newInput.setAttribute("aria-label", Labels.t("cases.s186", "새 세션 ID"));
+        newInput.setAttribute("placeholder", "s-2");
+        Icons.slot(newInput, "leading-icon", Icons.CODE_BRANCH);
         newInput.setAttribute("hidden", "");
 
-        SessionPicker picker = new SessionPicker(sel, newInput);
-        JSONObject metaAll = obj(payloadForSessionTitles, "seat_session_meta");
-        if (metaAll != null) {
-            for (String sidKey : metaAll.keySet()) {
-                for (JSONValue mv : values(metaAll, sidKey)) {
-                    JSONObject mo = mv.isObject();
-                    if (mo != null && !str(mo, "session_id").isEmpty() && !str(mo, "title").isEmpty()) {
-                        picker.titles.put(str(mo, "session_id"), str(mo, "title"));
-                    }
-                }
-            }
-        }
-        picker.refreshOptions(existingSessions, initialSession);
+        SessionSuggestBox box = new SessionSuggestBox(
+                grid,
+                selectId,
+                "",
+                label,
+                newInput,
+                onSessionChange
+        );
+        grid.appendChild(newInput);
 
-        sel.addEventListener("change", evt -> {
-            String picked = fieldValue(sel).trim();
-            if ("__new__".equals(picked)) {
-                Set<String> cur = new LinkedHashSet<>(existingSessions);
-                cur.add("default");
-                int idx = Math.max(2, cur.size() + 1);
-                while (cur.contains("s-" + idx)) idx++;
-                String suggested = "s-" + idx;
-                picker.creatingNew = true;
-                newInput.removeAttribute("hidden");
-                setFieldValue(newInput, suggested);
-                newInput.focus();
-                if (onSessionChange != null) onSessionChange.accept(suggested);
-            } else if (!picked.isEmpty()) {
-                picker.creatingNew = false;
-                newInput.setAttribute("hidden", "");
-                setFieldValue(newInput, picked);
-                if (onSessionChange != null) onSessionChange.accept(picked);
-            }
-        });
-        newInput.addEventListener("input", evt -> {
-            if (onSessionChange != null) onSessionChange.accept(picker.currentSession());
-        });
+        SessionPicker picker = new SessionPicker(box, payloadForSessionTitles);
+        picker.refreshOptions(seatId, existingSessions, initialSession);
         return picker;
     }
 
@@ -1813,37 +1889,124 @@ public class Cases implements EntryPoint {
         );
     }
 
-    private HTMLElement renderLifecycleStageGraph(String currentState) {
-        String[][] stages = new String[][]{
-                {"s0", "STAGE 1", Labels.t("cases.s043", "접수 및 분류"), "triage"},
-                {"s1", "STAGE 2", Labels.t("cases.s044", "원인 분석 및 증거 확보"), "investigating"},
-                {"s2", "STAGE 3", Labels.t("cases.s045", "실행 계획 및 승인"), "crest_review"},
-                {"s3", "STAGE 4", Labels.t("cases.s046", "격리 구현 및 검증"), "cell_running"},
-                {"s4", "STAGE 5", Labels.t("cases.s047", "통합 병합 검증"), "integrating"},
-                {"s5", "STAGE 6", Labels.t("cases.s009", "검증 완료 및 종결"), "verified"}
-        };
-        int activeIdx = lifecycleIndex(currentState);
+    private HTMLElement renderDynamicCaseStageGraph(String caseId, String currentState, List<CaseStepItem> steps, boolean canEditSteps) {
+        boolean isDone = "verified".equals(currentState) || "closed".equals(currentState);
         boolean alert = "at_risk".equals(currentState) || "blocked_on_decision".equals(currentState);
         List<FlowGraph.Node> nodes = new ArrayList<>();
         List<FlowGraph.Edge> edges = new ArrayList<>();
-        for (int i = 0; i < stages.length; i++) {
-            String tone = i < activeIdx ? "done" : (i == activeIdx ? (alert ? "error" : "active") : "neutral");
-            String badge = i < activeIdx ? Labels.t("cases.s048", "완료") : (i == activeIdx ? stateLabel(currentState) : Labels.t("cases.s049", "예정"));
-            nodes.add(new FlowGraph.Node(stages[i][0], stages[i][1], stages[i][2], stages[i][3], badge, tone, i, null));
-            if (i > 0) {
-                edges.add(new FlowGraph.Edge(stages[i - 1][0], stages[i][0], i <= activeIdx ? "active" : "normal", ""));
+
+        if (!steps.isEmpty()) {
+            for (int i = 0; i < steps.size(); i++) {
+                CaseStepItem st = steps.get(i);
+                String nid = "step_" + i;
+                String code = "STEP " + (i + 1);
+                String tone;
+                String badge;
+                if ("done".equals(st.status)) {
+                    tone = "done";
+                    badge = Labels.t("cases.s048", "완료");
+                } else if ("in_progress".equals(st.status)) {
+                    tone = "active";
+                    badge = Labels.t("cases.s065", "실행 중");
+                } else if ("failed".equals(st.status)) {
+                    tone = "error";
+                    badge = Labels.t("cases.s019", "실패");
+                } else if ("skipped".equals(st.status)) {
+                    tone = "neutral";
+                    badge = Labels.t("cases.s068", "중단됨");
+                } else {
+                    tone = "neutral";
+                    badge = Labels.t("cases.s049", "예정");
+                }
+                nodes.add(new FlowGraph.Node(nid, code, st.title, st.detail, badge, tone, i, null));
+                if (i > 0) {
+                    boolean activeEdge = "done".equals(steps.get(i - 1).status) || "in_progress".equals(st.status) || "done".equals(st.status);
+                    edges.add(new FlowGraph.Edge("step_" + (i - 1), nid, activeEdge ? "active" : "normal", ""));
+                }
             }
+        } else {
+            nodes.add(new FlowGraph.Node("s0", "ASSIGN", Labels.t("cases.s043", "접수 및 분류"), caseId, Labels.t("cases.s048", "완료"), "done", 0, null));
+            String midTone = isDone ? "done" : (alert ? "error" : "active");
+            String midBadge = isDone ? Labels.t("cases.s048", "완료") : stateLabel(currentState);
+            nodes.add(new FlowGraph.Node("s1", "AGENT TODO", Labels.t("cases.planWait", "담당 에이전트 작업 단계(Todo) 수립 대기"), currentState, midBadge, midTone, 1, null));
+            nodes.add(new FlowGraph.Node("s2", "FINISH", Labels.t("cases.s009", "검증 완료 및 종결"), "verified", isDone ? Labels.t("cases.s048", "완료") : Labels.t("cases.s049", "예정"), isDone ? "done" : "neutral", 2, null));
+            edges.add(new FlowGraph.Edge("s0", "s1", "active", ""));
+            edges.add(new FlowGraph.Edge("s1", "s2", isDone ? "active" : "normal", ""));
         }
-        return FlowGraph.render(
+
+        HTMLElement panel = FlowGraph.render(
                 root(),
-                "CASE LIFECYCLE GRAPH",
-                Labels.t("cases.s050", "케이스 생명주기 진행 흐름 그래프"),
+                "CASE PROGRESS GRAPH",
+                Labels.t("cases.dynGraphTitle", "에이전트 투두(Todo) 진행 단계 그래프"),
                 Labels.t("cases.s051", "현재 상태: ") + stateLabel(currentState),
                 "stage-graph",
                 null,
                 nodes,
                 edges
         );
+
+        if (canEditSteps) {
+            HTMLDetailsElement editor = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+            editor.className = "case-steps-editor";
+            HTMLElement edSum = add(editor, "summary", "");
+            edSum.className = "form-summary";
+            Icons.inline(edSum, Icons.COMPASS_DRAFTING);
+            add(edSum, "span", Labels.t("cases.stepsEditSummary", "진행 단계(Todo) 직접 편집 / 변경"));
+
+            add(editor, "p", Labels.t("cases.stepsEditHint",
+                    "한 줄에 하나씩 `- [ ] 할 일`, `- [-] 진행 중`, `- [x] 완료`, `- [!] 실패` 형식으로 입력하면 실행 중에도 즉시 반영됩니다."))
+                    .className = "panel-sub";
+
+            HTMLElement ta = textareaField(editor, Labels.t("view.s021", "진행 단계"), "- [ ] 원인 파악\n- [-] 코드 수정 및 검증\n- [ ] 통합 확인", 4);
+            ta.id = "case-steps-textarea";
+            StringBuilder initLines = new StringBuilder();
+            for (CaseStepItem st : steps) {
+                String mark = "done".equals(st.status) ? "x" : ("in_progress".equals(st.status) ? "-" : ("failed".equals(st.status) ? "!" : " "));
+                if (initLines.length() > 0) initLines.append("\n");
+                initLines.append("- [").append(mark).append("] ").append(st.title);
+            }
+            if (initLines.length() > 0) {
+                setFieldValue(ta, initLines.toString());
+            }
+
+            HTMLElement edActions = add(editor, "div", "");
+            edActions.className = "form-actions";
+            actionWithIcon(edActions, Labels.t("cases.stepsSaveBtn", "진행 단계 반영"), () -> {
+                JSONArray arr = new JSONArray();
+                int idx = 0;
+                for (String rawLine : fieldValue(ta).split("\n")) {
+                    String line = rawLine.trim();
+                    if (line.isEmpty()) continue;
+                    String status = "pending";
+                    String title = line;
+                    if (line.startsWith("- [") && line.length() > 5 && line.charAt(4) == ']') {
+                        char cMark = line.charAt(3);
+                        if (cMark == 'x' || cMark == 'X') status = "done";
+                        else if (cMark == '-' || cMark == '~' || cMark == '>') status = "in_progress";
+                        else if (cMark == '!') status = "failed";
+                        title = line.substring(5).trim();
+                    } else if (line.startsWith("[") && line.length() > 3 && line.charAt(2) == ']') {
+                        char cMark = line.charAt(1);
+                        if (cMark == 'x' || cMark == 'X') status = "done";
+                        else if (cMark == '-' || cMark == '~' || cMark == '>') status = "in_progress";
+                        else if (cMark == '!') status = "failed";
+                        title = line.substring(3).trim();
+                    } else if (line.startsWith("- ")) {
+                        title = line.substring(2).trim();
+                    }
+                    if (title.isEmpty()) continue;
+                    JSONObject item = new JSONObject();
+                    item.put("step_id", new JSONString("step_" + (idx + 1)));
+                    item.put("title", new JSONString(title));
+                    item.put("status", new JSONString(status));
+                    arr.set(idx++, item);
+                }
+                Host.updateCaseSteps(caseId, arr.toString(), r -> {});
+            }, false, Icons.CHECK, false).id = "save-case-steps-btn";
+            panel.appendChild(editor);
+        }
+
+        return panel;
     }
 
     private static String forecastStageLabel(String stage) {
@@ -1862,42 +2025,18 @@ public class Cases implements EntryPoint {
         }
     }
 
-    private static int caseLane(String state) {
-        if (state == null) return 0;
-        switch (state) {
-            case "pact_drafted":
-            case "crest_review":
-            case "blocked_on_decision":
-                return 1;
-            case "cell_running":
-            case "gate_checking":
-            case "integrating":
-                return 2;
-            case "verified":
-            case "closed":
-                return 3;
-            default:
-                return 0;
+    private static int operationalLane(String state, boolean hasActiveRun, boolean hasOutputs) {
+        if ("verified".equals(state) || "closed".equals(state)) return 3;
+        if ("blocked_on_decision".equals(state) || "crest_review".equals(state) || "at_risk".equals(state) || "coordinating".equals(state)) {
+            return 2;
         }
-    }
-
-    private static int lifecycleIndex(String state) {
-        if (state == null) return 0;
-        switch (state) {
-            case "triage": return 0;
-            case "investigating":
-            case "at_risk":
-            case "coordinating": return 1;
-            case "pact_drafted":
-            case "crest_review":
-            case "blocked_on_decision": return 2;
-            case "cell_running":
-            case "gate_checking": return 3;
-            case "integrating": return 4;
-            case "verified":
-            case "closed": return 5;
-            default: return 1;
+        if (hasActiveRun || "cell_running".equals(state) || "gate_checking".equals(state) || "integrating".equals(state) || "pact_drafted".equals(state)) {
+            return 1;
         }
+        if ("investigating".equals(state) && hasOutputs) {
+            return 1;
+        }
+        return "triage".equals(state) ? 0 : 1;
     }
 
     private static String stateLabel(String state) {

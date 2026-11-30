@@ -579,9 +579,16 @@
       const steering_notes = z === "secure" ? (state.caseSteering[c.case_id] || []) : [];
       const active_runs = activeRunsFor(z, c.case_id);
       const recent_outputs = (state.caseOutputs?.[c.case_id] || []).filter(ro => z === "secure" || (c.zone === "open" && ro.zone === "open"));
+      const steps = Array.isArray(c.steps) ? c.steps : (
+        c.state === "verified" || c.state === "closed"
+          ? [{step_id: "step_1", title: "원인 파악 및 변경 범위 점검", status: "done"}, {step_id: "step_2", title: "코드 구현 및 테스트 통과", status: "done"}]
+          : (recent_outputs.length > 0 || active_runs.length > 0
+            ? [{step_id: "step_1", title: "연결 이슈 및 호출 경로 점검", status: "done"}, {step_id: "step_2", title: "최소 변경 패치 작성 및 검증", status: "in_progress"}, {step_id: "step_3", title: "통합 브랜치 반영", status: "pending"}]
+            : [])
+      );
       return {
         ...c, pact_id, pact_ratified, can_ratify_pact, ratify_decision_id,
-        decisions, dag_nodes, doc_refs, published_docs, steering_notes, active_runs, recent_outputs,
+        decisions, dag_nodes, doc_refs, published_docs, steering_notes, active_runs, recent_outputs, steps,
         can_export_retro, can_publish_wiki,
         external_links: linksForCase(c.case_id, z)
       };
@@ -1295,6 +1302,10 @@
     const seat = state.seats.find(s => s.seat_id === seatId);
     if (!seat) return json(400, {error: "seat is not provisioned"});
     if (seat.zone !== c.zone) return json(403, {error: `cannot run ${seat.zone} seat on ${c.zone} case`});
+    if (sessionId) {
+      c.assigned_seat = seatId;
+      c.assigned_session = sessionId;
+    }
     if (body.evidence_ref) c.evidence_secured = true;
     else c.evidence_secured = true;
     c.appetite = c.appetite || {max_minutes: 45, spent_minutes: 0, max_cost_usd: 2.0, spent_cost_usd: 0};
@@ -2070,6 +2081,54 @@
       if (method === "POST" && reqWaiveMatch) return requestDemoMilestoneWaive(decodeURIComponent(reqWaiveMatch[1]), body);
       if (method === "POST" && path === "/api/releases") return planDemoRelease(body);
       if (method === "POST" && path === "/api/declassify") return requestDemoDeclassify(body);
+      const solveMatch = /^\/api\/cases\/([^/]+)\/solve$/.exec(path);
+      if (method === "POST" && solveMatch) {
+        const cid = decodeURIComponent(solveMatch[1]);
+        const c = state.cases.find(x => x.case_id === cid);
+        if (!c) return json(404, {error: "case not found"});
+        const sid = String(body.seat_id || c.assigned_seat || "orders-api").trim();
+        const sess = String(body.session_id || c.assigned_session || ("case-" + cid)).trim();
+        c.assigned_seat = sid;
+        c.assigned_session = sess;
+        c.state = "verified";
+        c.evidence_secured = true;
+        c.steps = [
+          {step_id: "step_1", title: "케이스 목표 및 코드 영향 범위 확인", status: "done"},
+          {step_id: "step_2", title: "격리 작업공간 구현 및 회귀 테스트 통과", status: "done"},
+          {step_id: "step_3", title: "대상 브랜치 통합 완료", status: "done"}
+        ];
+        (state.caseOutputs[cid] ||= []).push({
+          output_id: `out_solve_${cid}_${Date.now()}`,
+          case_id: cid,
+          task_id: "case_solve",
+          seat_id: sid,
+          session_id: sess,
+          delegate: "codex",
+          zone: c.zone,
+          mode: "execute",
+          status: "completed",
+          request_summary: String(body.prompt || c.goal || "").trim(),
+          request_prompt: String(body.prompt || c.goal || "").trim(),
+          headline: "담당 에이전트 자율 수행 및 통합 완료",
+          excerpt: "- [x] 케이스 목표 및 코드 영향 범위 확인\n- [x] 격리 작업공간 구현 및 회귀 테스트 통과\n- [x] 대상 브랜치 통합 완료",
+          created_at: new Date().toISOString()
+        });
+        broadcast({type: "hill.moved", case_id: cid, zone: c.zone, data: {to: "verified"}});
+        return json(200, {case_id: cid, seat_id: sid, session_id: sess, mode: "execute", resulting_hill_state: "verified", steps: c.steps});
+      }
+      const stepsMatch = /^\/api\/cases\/([^/]+)\/steps$/.exec(path);
+      if (method === "POST" && stepsMatch) {
+        const cid = decodeURIComponent(stepsMatch[1]);
+        const c = state.cases.find(x => x.case_id === cid);
+        if (!c) return json(404, {error: "case not found"});
+        c.steps = (Array.isArray(body.steps) ? body.steps : []).map((st, idx) => ({
+          step_id: st.step_id || ("step_" + (idx + 1)),
+          title: String(st.title || "").trim(),
+          status: String(st.status || "pending").trim()
+        })).filter(st => st.title);
+        broadcast({type: "stream.output", zone: c.zone});
+        return json(200, {case_id: cid, steps: c.steps});
+      }
       const invMatch = /^\/api\/cases\/([^/]+)\/investigate$/.exec(path);
       if (method === "POST" && invMatch) return investigateDemoCase(decodeURIComponent(invMatch[1]), body);
       const pactSubMatch = /^\/api\/cases\/([^/]+)\/pact\/submit$/.exec(path);
@@ -2119,6 +2178,85 @@
       if (role !== "manager") return json(403, {error: "doctor diagnostics require secure manager privilege"});
       return json(200, doctorReport());
     }
+    function buildDemoSeatMetaList(seat) {
+      const sid = seat.seat_id;
+      const inqList = state.seatInquiries[sid] || [];
+      const outList = Object.values(state.caseOutputs || {}).flat().filter(o => o.seat_id === sid);
+      const map = new Map();
+      map.set("default", {session_id: "default", title: "기본 세션 (default)", preview: "", updated_at: "", source: "nerv"});
+      if (seat.zone === "secure") {
+        map.set("resume-cli-01", {
+          session_id: "resume-cli-01",
+          title: "기존 CLI 세션에서 나눴던 아키텍처 점검 질문",
+          preview: "기존 CLI 세션에서 나눴던 아키텍처 점검 질문 기존 CLI 세션에서 기록된 /resume 답변 본문입니다.",
+          updated_at: "2026-11-28T01:00:00Z",
+          source: "harness"
+        });
+      }
+      for (const inq of inqList) {
+        const sess = (inq.session_id || "default").trim();
+        const cur = map.get(sess) || {session_id: sess, title: "", preview: "", updated_at: "", source: "nerv"};
+        if ((!cur.title || sess === "default") && inq.question) {
+          cur.title = sess === "default" ? ("기본 세션 (default) - " + inq.question.slice(0, 48)) : inq.question.slice(0, 64);
+        }
+        cur.preview = `${inq.question || ""} ${inq.answer || ""}`.trim().slice(0, 180);
+        if ((inq.asked_at || "") >= (cur.updated_at || "")) cur.updated_at = inq.asked_at || new Date().toISOString();
+        map.set(sess, cur);
+      }
+      for (const ro of outList) {
+        const sess = (ro.session_id || "").trim();
+        if (!sess) continue;
+        const cur = map.get(sess) || {session_id: sess, title: "", preview: "", updated_at: "", source: "nerv"};
+        if (!cur.title && ro.request_summary) cur.title = ro.request_summary.slice(0, 64);
+        cur.preview = `${ro.request_summary || ""} ${ro.excerpt || ""}`.trim().slice(0, 180);
+        if ((ro.created_at || "") >= (cur.updated_at || "")) cur.updated_at = ro.created_at || new Date().toISOString();
+        map.set(sess, cur);
+      }
+      return Array.from(map.values());
+    }
+    function buildDemoPreferredMap(metaMap) {
+      const out = {};
+      for (const [sid, list] of Object.entries(metaMap)) {
+        let best = "default", bestTs = "";
+        for (const it of list) {
+          if (it.updated_at && it.updated_at > bestTs) {
+            bestTs = it.updated_at;
+            best = it.session_id;
+          }
+        }
+        out[sid] = best;
+      }
+      return out;
+    }
+    const sessSearchMatch = /^\/api\/seats\/([^/]+)\/sessions$/.exec(path);
+    if (sessSearchMatch) {
+      const zrSearch = zoneFor(role, params);
+      if (zrSearch.error) return json(zrSearch.status, {error: zrSearch.error});
+      const sid = decodeURIComponent(sessSearchMatch[1]);
+      const seatObj = byZone(state.seats, zrSearch.zone).find(s => s.seat_id === sid);
+      if (!seatObj) return json(404, {error: "seat not provisioned"});
+      const q = String(params.get("q") || "").trim().toLowerCase();
+      const tokens = q ? q.split(/\s+/) : [];
+      const allMeta = buildDemoSeatMetaList(seatObj);
+      const matched = [];
+      for (const item of allMeta) {
+        if (!tokens.length) {
+          matched.push(item);
+          continue;
+        }
+        const turns = [
+          ...(item.session_id === "resume-cli-01" ? ["기존 CLI 세션에서 나눴던 아키텍처 점검 질문", "기존 CLI 세션에서 기록된 /resume 답변 본문입니다."] : []),
+          ...((state.seatInquiries[sid] || []).filter(x => (x.session_id || "default") === item.session_id).flatMap(x => [x.question || "", x.answer || ""])),
+          ...(Object.values(state.caseOutputs || {}).flat().filter(o => o.seat_id === sid && o.session_id === item.session_id).flatMap(o => [o.request_summary || "", o.excerpt || ""]))
+        ];
+        const blob = `${item.session_id} ${item.title || ""} ${item.preview || ""} ${turns.join(" ")}`.toLowerCase();
+        if (tokens.every(t => blob.includes(t))) {
+          const hitTurn = turns.find(t => t.toLowerCase().includes(tokens[0])) || item.preview || item.title || "";
+          matched.push({...item, match_snippet: hitTurn.slice(0, 96)});
+        }
+      }
+      return json(200, {seat_id: sid, query: q, sessions: matched});
+    }
     const sessTransMatch = /^\/api\/seats\/([^/]+)\/sessions\/([^/]+)$/.exec(path);
     if (sessTransMatch) {
       if (role !== "manager") return json(403, {error: "forbidden"});
@@ -2159,15 +2297,12 @@
             if (relRow?.gitops_report) gitops_reports[it.decision_id] = relRow.gitops_report;
           }
         }
-        const seat_sessions = Object.fromEntries(byZone(state.seats, "secure").map(s => [
-          s.seat_id,
-          Array.from(new Set([
-            "default",
-            "resume-cli-01",
-            ...((state.seatInquiries[s.seat_id] || []).map(x => x.session_id).filter(Boolean))
-          ]))
-        ]));
-        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries, seat_sessions, case_links, doc_refs, ci_reports, gitops_reports});
+        const secSeats = byZone(state.seats, "secure");
+        const seat_session_meta = Object.fromEntries(secSeats.map(s => [s.seat_id, buildDemoSeatMetaList(s)]));
+        const seat_sessions = Object.fromEntries(secSeats.map(s => [s.seat_id, seat_session_meta[s.seat_id].map(m => m.session_id)]));
+        const preferred_sessions = buildDemoPreferredMap(seat_session_meta);
+        const case_sessions = Object.fromEntries(state.cases.filter(c => c.assigned_session).map(c => [c.case_id, c.assigned_session]));
+        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries, seat_sessions, seat_session_meta, preferred_sessions, case_sessions, case_links, doc_refs, ci_reports, gitops_reports});
       }
       case "/api/cases": {
         const vaults = state.settings.vaults.filter(v => z === "secure" || v.zone === "open").map(v => ({name: v.name, zone: v.zone}));
@@ -2188,10 +2323,13 @@
           issues: issList,
           squad_matrix: squadMatrixFor(z),
           seats: z === "secure" ? state.seats : [],
-          seat_sessions: Object.fromEntries(byZone(state.seats, z).map(s => [
-            s.seat_id,
-            Array.from(new Set(["default", ...((state.seatInquiries[s.seat_id] || []).map(x => x.session_id).filter(Boolean))]))
-          ])),
+          ...(() => {
+            const zsSeats = byZone(state.seats, z);
+            const seat_session_meta = Object.fromEntries(zsSeats.map(s => [s.seat_id, buildDemoSeatMetaList(s)]));
+            const seat_sessions = Object.fromEntries(zsSeats.map(s => [s.seat_id, seat_session_meta[s.seat_id].map(m => m.session_id)]));
+            const preferred_sessions = buildDemoPreferredMap(seat_session_meta);
+            return {seat_sessions, seat_session_meta, preferred_sessions};
+          })(),
           vaults,
           connectors
         });
@@ -2237,14 +2375,12 @@
             {template: "external-research", delegate: "agy", zone: "open", endpoint: "public-gemini", model: "gemini-public", capabilities: ["web_egress"]}
           ],
           seats: visibleSeats,
-          seat_sessions: Object.fromEntries(visibleSeats.map(s => [
-            s.seat_id,
-            Array.from(new Set([
-              "default",
-              ...(s.zone === "secure" ? ["resume-cli-01"] : []),
-              ...((state.seatInquiries[s.seat_id] || []).map(x => x.session_id).filter(Boolean))
-            ]))
-          ])),
+          ...(() => {
+            const seat_session_meta = Object.fromEntries(visibleSeats.map(s => [s.seat_id, buildDemoSeatMetaList(s)]));
+            const seat_sessions = Object.fromEntries(visibleSeats.map(s => [s.seat_id, seat_session_meta[s.seat_id].map(m => m.session_id)]));
+            const preferred_sessions = buildDemoPreferredMap(seat_session_meta);
+            return {seat_sessions, seat_session_meta, preferred_sessions};
+          })(),
           dossiers,
           inquiries
         });

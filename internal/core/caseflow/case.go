@@ -56,6 +56,7 @@ const (
 	KindDeployApprove       DecisionKind = "deploy_approve"
 	KindMilestoneWaive      DecisionKind = "milestone_waive"
 	KindDelegateFailover    DecisionKind = "delegate_failover"
+	KindAgentClarify        DecisionKind = "agent_clarify"
 )
 
 // Valid reports whether k is one of the canonical DecisionKind values.
@@ -64,7 +65,8 @@ func (k DecisionKind) Valid() bool {
 	case KindCasePropose, KindPactRatify, KindDeclassify, KindProvisionSeat,
 		KindBudgetTripped, KindRetriesExhausted, KindContest,
 		KindContractRetire, KindUntaintApprove, KindTaintedMergeApprove,
-		KindDeployApprove, KindMilestoneWaive, KindDelegateFailover:
+		KindDeployApprove, KindMilestoneWaive, KindDelegateFailover,
+		KindAgentClarify:
 		return true
 	default:
 		return false
@@ -394,6 +396,12 @@ func (c *Case) ResolveDecision(decisionID, actionOrOption string, extendMinutes 
 			c.State = Closed
 			c.ResumeTarget = ""
 		}
+		return nil
+	}
+
+	if d.Kind == KindAgentClarify && actionOrOption == "complete_without_changes" {
+		c.State = Verified
+		c.ResumeTarget = ""
 		return nil
 	}
 

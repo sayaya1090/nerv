@@ -454,6 +454,100 @@ func ExtractHarnessErrorMessage(harness, rawStdout string) string {
 	return ""
 }
 
+// ExtractNativeSessionID extracts the underlying CLI harness's native conversation/session identifier
+// from structured JSON / JSONL stdout so subsequent turns in the same NERV `(zone, seat, session)` can
+// pass `--conversation` (`agy`) or `-session` (`magi`) against the isolated session home directory.
+func ExtractNativeSessionID(harness, rawStdout string) string {
+	switch harness {
+	case "agy":
+		sc := bufio.NewScanner(strings.NewReader(rawStdout))
+		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+		var found string
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if !strings.HasPrefix(line, "{") {
+				continue
+			}
+			var env struct {
+				ConversationID string `json:"conversation_id"`
+			}
+			if json.Unmarshal([]byte(line), &env) == nil && strings.TrimSpace(env.ConversationID) != "" {
+				found = strings.TrimSpace(env.ConversationID)
+			}
+		}
+		return found
+	case "magi":
+		sc := bufio.NewScanner(strings.NewReader(rawStdout))
+		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if strings.HasPrefix(line, "{") {
+				var ev struct {
+					SessionID string `json:"sessionId"`
+				}
+				if json.Unmarshal([]byte(line), &ev) == nil && strings.TrimSpace(ev.SessionID) != "" {
+					return strings.TrimSpace(ev.SessionID)
+				}
+			} else if strings.HasPrefix(line, "[magi] session:") {
+				if cand := strings.TrimSpace(strings.TrimPrefix(line, "[magi] session:")); cand != "" {
+					return cand
+				}
+			}
+		}
+	case "codex":
+		sc := bufio.NewScanner(strings.NewReader(rawStdout))
+		sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if !strings.HasPrefix(line, "{") {
+				continue
+			}
+			var ev struct {
+				Type     string `json:"type"`
+				ThreadID string `json:"thread_id"`
+			}
+			if json.Unmarshal([]byte(line), &ev) == nil && ev.Type == "thread.started" && strings.TrimSpace(ev.ThreadID) != "" {
+				return strings.TrimSpace(ev.ThreadID)
+			}
+		}
+	}
+	return ""
+}
+
+// InjectNativeResumeArg attaches the native resume flag (`--conversation` for `agy`, `-session` for `magi`)
+// when resuming a previously persisted NERV session inside its dedicated sessionHome directory.
+func InjectNativeResumeArg(harness string, argv []string, nativeSessionID string) ([]string, bool) {
+	id := strings.TrimSpace(nativeSessionID)
+	if id == "" || ValidateModelName(id) != nil {
+		return argv, false
+	}
+	switch harness {
+	case "agy":
+		if slices.Contains(argv, "--conversation") || slices.Contains(argv, "--resume") || slices.Contains(argv, "-r") {
+			return argv, false
+		}
+		out := make([]string, 0, len(argv)+2)
+		if len(argv) > 0 && argv[0] == "chat" {
+			out = append(out, "chat", "--conversation", id)
+			out = append(out, argv[1:]...)
+		} else {
+			out = append(out, "--conversation", id)
+			out = append(out, argv...)
+		}
+		return out, true
+	case "magi":
+		if slices.Contains(argv, "-session") {
+			return argv, false
+		}
+		out := make([]string, 0, len(argv)+2)
+		out = append(out, "-session", id)
+		out = append(out, argv...)
+		return out, true
+	default:
+		return argv, false
+	}
+}
+
 func unwrapMarkdownFence(text string) string {
 	if strings.HasPrefix(text, "```") {
 		if nl := strings.IndexByte(text, '\n'); nl >= 0 {

@@ -1476,6 +1476,8 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			}
 			runOut, err = prodDel.Consult(attemptCtx, port.ConsultRequest{
 				RunID:      runID,
+				SeatID:     seat.SeatID,
+				SessionID:  effectiveSessionID,
 				Workdir:    workCell.Path,
 				Zone:       task.Zone,
 				Prompt:     prompt,

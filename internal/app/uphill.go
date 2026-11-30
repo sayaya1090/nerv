@@ -159,13 +159,15 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		RequestPrompt:  prompt,
 	})
 	out, err := del.Consult(invCtx, port.ConsultRequest{
-		RunID:    runID,
-		Workdir:  workCell.Path,
-		Zone:     seat.Zone,
-		Prompt:   prompt,
-		Endpoint: seatEP,
-		Model:    seat.Model,
-		OnOutput: func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
+		RunID:     runID,
+		SeatID:    seat.SeatID,
+		SessionID: sessID,
+		Workdir:   workCell.Path,
+		Zone:      seat.Zone,
+		Prompt:    prompt,
+		Endpoint:  seatEP,
+		Model:     seat.Model,
+		OnOutput:  func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
 	})
 	interrupted := errors.Is(invCtx.Err(), context.Canceled) && ctx.Err() == nil
 	liveTail := s.ActiveRunOutputSnapshot(runID)
@@ -253,11 +255,16 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decBytes,
 		})
 	}
-	mvBytes, _ := json.Marshal(hillMovedPayload{
+	hmPayload := hillMovedPayload{
 		From: prevState, To: nextState, ResumeTarget: c.ResumeTarget,
 		SpentMinutes: spentMin, SpentCostUSD: req.CostUSD,
 		Reason: "uphill investigation spend update",
-	})
+	}
+	if strings.TrimSpace(req.SessionID) != "" && sessID != "" {
+		hmPayload.AssignedSeat = seat.SeatID
+		hmPayload.AssignedSession = sessID
+	}
+	mvBytes, _ := json.Marshal(hmPayload)
 	if _, err := s.store.AppendCase(ctx, c.ID, ledger.Event{
 		Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone,
 		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes,

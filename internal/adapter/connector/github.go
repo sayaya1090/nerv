@@ -303,9 +303,18 @@ func (g *GitHubConnector) mapIssue(gi ghIssue) port.ExternalIssueEnvelope {
 	if strings.EqualFold(gi.State, "closed") {
 		st = "closed"
 	}
+	cleanBody := strings.TrimSpace(strings.ReplaceAll(gi.Body, "\r\n", "\n"))
+	if len(cleanBody) > 16384 {
+		cut := 16384
+		for cut > 0 && (cleanBody[cut]&0xC0) == 0x80 {
+			cut--
+		}
+		cleanBody = strings.TrimSpace(cleanBody[:cut])
+	}
 	return port.ExternalIssueEnvelope{
 		ExternalRef: fmt.Sprintf("github:%s#%d", g.prof.Repo, gi.Number),
 		Title:       sanitizeSingleLineTitle(gi.Title, 200),
+		Body:        cleanBody,
 		Kind:        kind,
 		Severity:    sev,
 		State:       st,
