@@ -3793,6 +3793,36 @@ details > summary {
   line-height: 1.5;
   color: var(--md-sys-color-on-surface);
 }
+div.agent-output-tail,
+div.agent-output-full {
+  white-space: normal;
+  font-family: var(--nerv-font-sans);
+  font-size: var(--md-sys-typescale-body-small-size);
+  line-height: 1.55;
+}
+div.agent-output-tail {
+  max-height: 148px;
+}
+div.agent-output-full {
+  max-height: 420px;
+}
+.agent-output-tail > .md-prose,
+.agent-output-full > .md-prose {
+  font-size: var(--md-sys-typescale-body-small-size);
+  line-height: 1.55;
+  gap: 6px;
+}
+.agent-response-label[hidden],
+.agent-output-tail[hidden],
+.agent-output-expand[hidden] {
+  display: none !important;
+}
+.agent-output-item:has(> details.agent-response-expand[open]) > .agent-output-tail {
+  display: none !important;
+}
+details.agent-response-expand[open] {
+  margin-top: 2px;
+}
 .agent-output-empty {
   margin: 0;
   font-size: var(--md-sys-typescale-body-small-size);

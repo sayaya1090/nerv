@@ -1506,23 +1506,30 @@ public class Cases implements EntryPoint {
         renderRequestBlock(item, reqSum, reqFull);
         renderCurrentTaskBlock(item, str(ar, "task_id"), str(ar, "mode"));
         add(item, "span", Labels.t("cases.s165", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
-        add(item, "pre", "").className = "agent-output-tail";
-        HTMLElement exp = add(item, "details", "");
-        exp.className = "agent-output-expand";
+        add(item, "div", "").className = "agent-output-tail";
+        HTMLDetailsElement exp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        exp.className = "agent-output-expand agent-response-expand";
         add(exp, "summary", Labels.t("cases.s163", "최근 출력 전문 펼치기"));
-        add(exp, "pre", "").className = "agent-output-full";
+        add(exp, "div", "").className = "agent-output-full";
+        item.appendChild(exp);
+        bindOutputExpandToggle(item, exp);
     }
 
     private void updateLiveOutput(HTMLElement item, String text) {
-        String tail = lastLines(text, 4);
-        HTMLElement tailEl = (HTMLElement) item.querySelector(".agent-output-tail");
-        HTMLElement exp = (HTMLElement) item.querySelector(":scope > details.agent-output-expand");
-        boolean expandedTextAvailable = lineCount(text) > 4 || text.length() > tail.length() + 12;
-        setTextIfChanged(tailEl, tail);
-        setTextIfChanged(exp.querySelector("pre"), expandedTextAvailable ? text : "");
-        setElementVisible((HTMLElement) item.querySelector(".agent-response-label"), !text.isEmpty());
-        setElementVisible(tailEl, !text.isEmpty());
+        String clean = text == null ? "" : text.trim();
+        String tail = markdownTail(clean, 4);
+        HTMLElement tailEl = (HTMLElement) item.querySelector(":scope > .agent-output-tail");
+        HTMLDetailsElement exp = (HTMLDetailsElement) item.querySelector(":scope > details.agent-response-expand");
+        HTMLElement fullEl = exp == null ? null : (HTMLElement) exp.querySelector(":scope > .agent-output-full");
+        boolean expandedTextAvailable = isExpandedOutputNeeded(clean, tail);
+        if (!expandedTextAvailable && exp != null && exp.open) {
+            exp.open = false;
+        }
+        renderMarkdownIfChanged(tailEl, tail);
+        renderMarkdownIfChanged(fullEl, expandedTextAvailable ? clean : "");
+        setElementVisible((HTMLElement) item.querySelector(":scope > .agent-response-label"), !clean.isEmpty());
         setElementVisible(exp, expandedTextAvailable);
+        syncOutputExpandState(item, exp);
     }
 
     private void renderOutputHistory(JSONObject ro, String text, String reqSum, String reqFull) {
@@ -1552,18 +1559,151 @@ public class Cases implements EntryPoint {
 
         renderRequestBlock(item, reqSum, reqFull);
         renderCurrentTaskBlock(item, str(ro, "task_id"), str(ro, "mode"));
-        if (!text.isEmpty()) {
+        String clean = text == null ? "" : text.trim();
+        if (!clean.isEmpty()) {
             add(item, "span", Labels.t("cases.s165", "최근 출력") + ":").className = "agent-io-kicker agent-response-label";
-            String tail = lastLines(text, 3);
-            if (lineCount(text) > 3 || text.length() > tail.length() + 12) {
-                add(item, "pre", tail).className = "agent-output-tail";
+            String tail = markdownTail(clean, 3);
+            HTMLElement tailEl = add(item, "div", "");
+            tailEl.className = "agent-output-tail";
+            renderMarkdownIfChanged(tailEl, tail);
+            if (isExpandedOutputNeeded(clean, tail)) {
                 HTMLDetailsElement exp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
-                exp.className = "agent-output-expand";
+                exp.className = "agent-output-expand agent-response-expand";
                 add(exp, "summary", Labels.t("cases.s163", "최근 출력 전문 펼치기"));
-                renderMarkdown(exp, text);
+                HTMLElement fullEl = add(exp, "div", "");
+                fullEl.className = "agent-output-full";
+                renderMarkdownIfChanged(fullEl, clean);
                 item.appendChild(exp);
-            } else {renderMarkdown(item,text);}
+                bindOutputExpandToggle(item, exp);
+            }
         }
+    }
+
+    private static void bindOutputExpandToggle(HTMLElement item, HTMLDetailsElement exp) {
+        if (item == null || exp == null) return;
+        exp.addEventListener("toggle", evt -> syncOutputExpandState(item, exp));
+        syncOutputExpandState(item, exp);
+    }
+
+    private static void syncOutputExpandState(HTMLElement item, HTMLDetailsElement exp) {
+        if (item == null) return;
+        HTMLElement tailEl = (HTMLElement) item.querySelector(":scope > .agent-output-tail");
+        String rawTail = tailEl == null ? null : tailEl.getAttribute("data-md-raw");
+        boolean hasText = rawTail != null && !rawTail.isEmpty();
+        boolean canExpand = exp != null && !exp.hasAttribute("hidden");
+        boolean isExpanded = canExpand && exp.open;
+        if (exp != null) {
+            HTMLElement summaryEl = (HTMLElement) exp.querySelector(":scope > summary");
+            setTextIfChanged(summaryEl, isExpanded
+                    ? Labels.t("cases.outputCollapse", "최근 출력 전문 접기")
+                    : Labels.t("cases.s163", "최근 출력 전문 펼치기"));
+        }
+        setElementVisible(tailEl, hasText && !isExpanded);
+    }
+
+    private static void renderMarkdownIfChanged(HTMLElement container, String markdown) {
+        if (container == null) return;
+        String next = markdown == null ? "" : markdown;
+        String prev = container.getAttribute("data-md-raw");
+        if (next.equals(prev) && (next.isEmpty() || container.firstElementChild != null)) return;
+        container.setAttribute("data-md-raw", next);
+        container.textContent = "";
+        if (!next.isEmpty()) {
+            renderMarkdown(container, next);
+        }
+    }
+
+    private static boolean isExpandedOutputNeeded(String fullText, String tailText) {
+        if (fullText == null || fullText.isEmpty()) return false;
+        String normFull = fullText.replace("\r\n", "\n").replace('\r', '\n').trim();
+        String normTail = tailText == null ? "" : tailText.replace("\r\n", "\n").replace('\r', '\n').trim();
+        if (normFull.isEmpty()) return false;
+        return !normFull.equals(normTail) || normFull.length() > 320;
+    }
+
+    private static String markdownTail(String text, int maxLines) {
+        if (text == null) return "";
+        String normalized = text.replace("\r\n", "\n").replace('\r', '\n').trim();
+        if (normalized.isEmpty()) return "";
+        String[] lines = normalized.split("\n", -1);
+        int contentCount = 0;
+        int startIdx = 0;
+        for (int i = lines.length - 1; i >= 0; i--) {
+            String trimmed = lines[i].trim();
+            if (!trimmed.isEmpty() && !trimmed.startsWith("```")) {
+                contentCount++;
+                if (contentCount >= maxLines) {
+                    startIdx = i;
+                    break;
+                }
+            }
+        }
+        if (contentCount < maxLines) {
+            return normalized;
+        }
+        boolean inFence = false;
+        String fenceHeader = "";
+        for (int i = 0; i < startIdx; i++) {
+            String trimmed = lines[i].trim();
+            if (trimmed.startsWith("```")) {
+                if (!inFence) {
+                    inFence = true;
+                    fenceHeader = trimmed;
+                } else {
+                    inFence = false;
+                    fenceHeader = "";
+                }
+            }
+        }
+        while (startIdx < lines.length && lines[startIdx].trim().isEmpty()) {
+            startIdx++;
+        }
+        StringBuilder sb = new StringBuilder();
+        if (inFence) {
+            if (startIdx < lines.length && lines[startIdx].trim().startsWith("```")) {
+                startIdx++;
+                while (startIdx < lines.length && lines[startIdx].trim().isEmpty()) {
+                    startIdx++;
+                }
+            } else {
+                sb.append(fenceHeader);
+            }
+        } else if (startIdx > 0 && startIdx < lines.length && lines[startIdx].trim().indexOf('|') >= 0) {
+            int tableTop = startIdx;
+            while (tableTop > 0) {
+                String above = lines[tableTop - 1].trim();
+                if (above.isEmpty() || above.indexOf('|') < 0 || above.startsWith("```")) break;
+                tableTop--;
+            }
+            if (tableTop + 1 < lines.length && startIdx > tableTop + 1 && isMarkdownTableSeparator(lines[tableTop + 1].trim())) {
+                sb.append(lines[tableTop]).append('\n').append(lines[tableTop + 1]);
+            }
+        }
+        for (int i = startIdx; i < lines.length; i++) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(lines[i]);
+        }
+        return sb.toString().trim();
+    }
+
+    private static boolean isMarkdownTableSeparator(String sep) {
+        if (sep.isEmpty() || sep.indexOf('|') < 0 || sep.indexOf('-') < 0) return false;
+        String s = sep;
+        if (s.startsWith("|")) s = s.substring(1);
+        if (s.endsWith("|")) s = s.substring(0, s.length() - 1);
+        String[] cells = s.split("\\|", -1);
+        if (cells.length == 0) return false;
+        for (String raw : cells) {
+            String c = raw.trim();
+            if (c.isEmpty()) return false;
+            int st = c.startsWith(":") ? 1 : 0;
+            int en = c.endsWith(":") ? c.length() - 1 : c.length();
+            if (en <= st) return false;
+            for (int k = st; k < en; k++) {
+                if (c.charAt(k) != '-') return false;
+            }
+        }
+        return true;
     }
 
     private void renderReadOnlyOutputHistory(HTMLElement cardEl, List<JSONValue> recentOutputs) {
