@@ -1069,7 +1069,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			finishRun()
 			bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer bgCancel()
-			_, _ = s.incompleteCaseTurn(bgCtx, c, seat.SeatID, sessID, minutesElapsed, "서버 종료 또는 요청 취소로 중단됨 — 재개 가능", liveSnap)
+			_, _ = s.pauseCaseForShutdown(bgCtx, c, seat.SeatID, sessID, minutesElapsed, "서버 종료 또는 요청 취소로 중단됨 — 재개 가능", liveSnap)
 			return AutonomousSolveResult{}, ctx.Err()
 		}
 
@@ -1638,7 +1638,7 @@ func (s *Service) solveCaseBySteps(
 			release()
 			bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer bgCancel()
-			_, _ = s.incompleteCaseTurn(bgCtx, c, stepSeatID, stepSessID, totalMinutes, "서버 종료 또는 요청 취소로 중단됨 — 재개 가능", liveSnap)
+			_, _ = s.pauseCaseForShutdown(bgCtx, c, stepSeatID, stepSessID, totalMinutes, "서버 종료 또는 요청 취소로 중단됨 — 재개 가능", liveSnap)
 			return AutonomousSolveResult{}, ctx.Err()
 		}
 		if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
@@ -1823,7 +1823,7 @@ func (s *Service) checkStepTests(ctx context.Context, source port.Cell, step str
 	return nil
 }
 
-func (s *Service) incompleteCaseTurn(ctx context.Context, c *caseflow.Case, seat, session string, minutes int, reason, output string) (AutonomousSolveResult, error) {
+func (s *Service) pauseCaseForShutdown(ctx context.Context, c *caseflow.Case, seat, session string, minutes int, reason, output string) (AutonomousSolveResult, error) {
 	reason = s.redactObservabilityText(reason)
 	steps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
 	for i := range steps {
@@ -1842,6 +1842,39 @@ func (s *Service) incompleteCaseTurn(ctx context.Context, c *caseflow.Case, seat
 	}
 	_, err = s.store.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: data})
 	return AutonomousSolveResult{CaseID: c.ID, SeatID: seat, SessionID: session, Mode: "execute", Output: output, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone), ResultingHillState: caseflow.Coordinating}, err
+}
+
+func (s *Service) incompleteCaseTurn(ctx context.Context, c *caseflow.Case, seat, session string, minutes int, reason, output string) (AutonomousSolveResult, error) {
+	reason = s.redactObservabilityText(reason)
+	stepID := "case_solve"
+	steps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
+	for i := range steps {
+		if steps[i].AssignedSeat == seat && steps[i].AssignedSession == session && steps[i].Status == "in_progress" {
+			stepID = steps[i].StepID
+			steps[i].Status = "pending"
+			steps[i].Detail = compactOneLineTitle(reason, 160)
+			if _, err := s.SaveCaseSteps(c.ID, c.Zone, steps); err != nil {
+				return AutonomousSolveResult{}, err
+			}
+			break
+		}
+	}
+	if err := s.EscalateCaseForAgentClarify(ctx, c.ID, seat, session, minutes, reason, caseflow.NativeQuestionRef{
+		NextTurn:  true,
+		SessionID: session,
+		StepID:    stepID,
+	}); err != nil {
+		return AutonomousSolveResult{}, err
+	}
+	return AutonomousSolveResult{
+		CaseID:             c.ID,
+		SeatID:             seat,
+		SessionID:          session,
+		Mode:               "execute",
+		Output:             output,
+		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
+		ResultingHillState: caseflow.BlockedOnDecision,
+	}, nil
 }
 
 func (s *Service) escalateAutonomousSolveFailure(

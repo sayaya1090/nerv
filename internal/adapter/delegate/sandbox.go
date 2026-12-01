@@ -1033,7 +1033,9 @@ func buildDarwinSeatbeltProfile(
 	//    Writes are restricted strictly to /dev/null, this run's isolated HOME, this run's isolated TMPDIR,
 	//    and (for Execute only) realWork!
 	b.WriteString("(deny file-write*)\n")
-	b.WriteString("(allow file-write* (literal \"/dev/null\"))\n")
+	b.WriteString("(allow file-write* (literal \"/dev/null\") (literal \"/dev/ptmx\") (literal \"/dev/tty\") (regex #\"^/dev/ttys[0-9]+$\"))\n")
+	b.WriteString("(allow file-ioctl (literal \"/dev/ptmx\") (literal \"/dev/tty\") (regex #\"^/dev/ttys[0-9]+$\"))\n")
+	b.WriteString("(allow pseudo-tty)\n")
 	if realHome != "" {
 		fmt.Fprintf(&b, "(allow file-write* (subpath %q))\n", realHome)
 	}

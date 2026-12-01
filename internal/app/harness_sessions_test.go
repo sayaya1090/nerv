@@ -1397,8 +1397,8 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 		t.Fatalf("lost execution plan: %+v", held)
 	}
 	unfinished, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: "CASE-MULTI-1", TargetBranch: "main"})
-	if err != nil || unfinished.ResultingHillState != caseflow.Coordinating || unfinished.Steps[1].Status == "done" {
-		t.Fatalf("unfinished change accepted: %+v, %v", unfinished, err)
+	if err != nil || unfinished.ResultingHillState != caseflow.BlockedOnDecision || unfinished.Steps[1].Status == "done" {
+		t.Fatalf("unfinished change accepted or not escalated to inbox: %+v, %v", unfinished, err)
 	}
 	// 2. First autonomous run executes step 1 on seat-backend, merges step1.txt to main,
 	//    then hands off to seat-qa which sees step1.txt + handoff summary and pauses via NeedsUserInput.
@@ -1437,8 +1437,8 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 	res2, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{
 		CaseID: "CASE-MULTI-1", TargetBranch: "main",
 	})
-	if err != nil || res2.ResultingHillState != caseflow.Coordinating || runners.calls != 1 {
-		t.Fatalf("failed check did not keep step pending: %+v, %v", res2, err)
+	if err != nil || res2.ResultingHillState != caseflow.BlockedOnDecision || runners.calls != 1 {
+		t.Fatalf("failed check did not keep step pending and escalate to inbox: %+v, %v", res2, err)
 	}
 	if err := exec.Command("git", "-C", repoDir, "cat-file", "-e", "main:partial.txt").Run(); err == nil {
 		t.Fatal("failed check advanced main")
