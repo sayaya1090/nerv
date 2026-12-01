@@ -211,5 +211,6 @@
   "cases.archiveSearchPlaceholder": "케이스 ID, 목표, 상세 내용, 담당 에이전트, 이슈 참조로 검색...",
   "cases.archiveNoMatch": "검색어와 일치하는 아카이브된 케이스가 없습니다.",
   "cases.archiveEmpty": "현재 활성 칸반 보드의 케이스가 모두 아카이브되었습니다.",
-  "cases.completionHint": "완료 조건은 담당자 뒤에 [report], [change], [go-test], [change+go-test]로 지정합니다."
+  "cases.completionHint": "완료 조건은 담당자 뒤에 [report], [change], [go-test], [change+go-test]로 지정합니다.",
+  "cases.reviewIncomplete": "보완 필요"
 }

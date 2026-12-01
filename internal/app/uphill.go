@@ -302,7 +302,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		CaseID:    c.ID,
 		SeatID:    seat.SeatID,
 		SessionID: sessID,
-		Findings:  out.Text, NeedsUserInput: out.NeedsUserInput,
+		Findings:  outText, NeedsUserInput: out.NeedsUserInput,
 		RecalledTokens:     recall.TokensUsed,
 		CitedPrinciples:    recall.CitedPrincipleIDs,
 		ResultingHillState: nextState,

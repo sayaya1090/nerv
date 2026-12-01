@@ -221,8 +221,9 @@ func main() {
 		os.Exit(1)
 	}
 	svc.Scheduler().Start(schedCtx, srv.NotifyZone)
-	defer svc.Scheduler().Stop()
 	defer svc.CloseWorkers()
+ defer svc.Scheduler().Stop()
+ defer srv.Close()
 
 	tokFile := filepath.Join(statePath, "web-session.token")
 	openTokFile := filepath.Join(statePath, "web-open.token")

@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 	"net"
 	"os"
 	"os/exec"
@@ -230,5 +232,60 @@ func TestMagiQuestionAnswersOriginalCall(t *testing.T) {
 	}
 	if answer := <-calls; answer["answer"] != "전체" || answer["callId"] != "c#1" || answer["session"] != "agent" || answer["method"] != "answer" {
 		t.Fatal(answer)
+	}
+}
+
+func TestJudgeQueueCancellationAndRetirement(t *testing.T) {
+	runner := NewAntigravityJudgeRunner(zone.EndpointProfile{}, "", ProxySandboxPolicy{})
+	runner.gate <- struct{}{}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := runner.Complete(ctx, "", ""); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("queued judgment: %v", err)
+	}
+	<-runner.gate
+	runner.Close()
+	if _, err := runner.Complete(context.Background(), "", ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("retired runner accepted work: %v", err)
+	}
+}
+
+func TestRetiringJudgeReapsUnresponsiveWorker(t *testing.T) {
+	runner := NewAntigravityJudgeRunner(zone.EndpointProfile{}, "", ProxySandboxPolicy{})
+	cmd := exec.Command("sh", "-c", `read -r turn; touch "$1"; exec sleep 30`, "sh", filepath.Join(t.TempDir(), "received"))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var err error
+	runner.stdin, err = cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	runner.cmd = cmd
+	runner.startedAt = time.Now()
+	runner.scanner = bufio.NewScanner(stdout)
+	t.Cleanup(runner.Close)
+	done := make(chan error, 1)
+	go func() { _, err := runner.Complete(context.Background(), "", ""); done <- err }()
+	for {
+		if _, err := os.Stat(cmd.Args[4]); err == nil {
+			break
+		}
+		if time.Since(runner.startedAt) > 2*time.Second {
+			t.Fatal("worker did not receive turn")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	runner.Close()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("in-flight judgment: %v", err)
+	}
+	if cmd.ProcessState == nil {
+		t.Fatal("worker was not reaped")
 	}
 }

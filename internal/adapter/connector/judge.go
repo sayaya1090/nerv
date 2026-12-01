@@ -18,20 +18,29 @@ import (
 )
 
 type judgeConnector struct {
-	prof     config.IntegrationProfile
-	client   *http.Client
-	complete func(ctx context.Context, systemPrompt, userPrompt string) (string, error)
+	prof        config.IntegrationProfile
+	client      *http.Client
+	closeWorker func()
+	complete    func(ctx context.Context, systemPrompt, userPrompt string) (string, error)
 }
 
 // AttachJudgeCompleter binds a custom completion transport (e.g., Antigravity OAuth gateway)
 // onto an llm_judge connector constructed by BuildFromConfig.
-func AttachJudgeCompleter(conn port.ExternalConnector, fn func(ctx context.Context, systemPrompt, userPrompt string) (string, error)) bool {
+func AttachJudgeCompleter(conn port.ExternalConnector, fn func(ctx context.Context, systemPrompt, userPrompt string) (string, error), closeWorker func()) bool {
 	j, ok := conn.(*judgeConnector)
 	if !ok || fn == nil {
 		return false
 	}
 	j.complete = fn
+	j.closeWorker = closeWorker
 	return true
+}
+
+func (j *judgeConnector) CloseWorkers() {
+	if j.closeWorker != nil {
+		j.closeWorker()
+	}
+	j.client.CloseIdleConnections()
 }
 
 func newJudge(p config.IntegrationProfile, test bool) (*judgeConnector, error) {

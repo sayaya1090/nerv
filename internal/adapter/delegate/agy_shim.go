@@ -91,7 +91,10 @@ type AntigravityJudgeUsage struct {
 // worker alive across judge turns so the in-memory conversation hits Gemini's prefix KV cache
 // (~70-90%+) and avoids ~5s process startup per turn. It rotates cleanly after maxTurns or OAuth TTL.
 type AntigravityJudgeRunner struct {
-	mu               sync.Mutex
+	gate             chan struct{}
+	lifetime         context.Context
+	cancel           context.CancelFunc
+	usageMu          sync.Mutex
 	ep               zone.EndpointProfile
 	model            string
 	policy           ProxySandboxPolicy
@@ -112,7 +115,8 @@ type AntigravityJudgeRunner struct {
 
 // NewAntigravityJudgeRunner creates a resident Antigravity OAuth judge runner with KV cache reuse.
 func NewAntigravityJudgeRunner(ep zone.EndpointProfile, model string, policy ProxySandboxPolicy) *AntigravityJudgeRunner {
-	return &AntigravityJudgeRunner{
+	lifetime, cancel := context.WithCancel(context.Background())
+	return &AntigravityJudgeRunner{gate: make(chan struct{}, 1), lifetime: lifetime, cancel: cancel,
 		ep:       ep,
 		model:    model,
 		policy:   policy,
@@ -122,15 +126,16 @@ func NewAntigravityJudgeRunner(ep zone.EndpointProfile, model string, policy Pro
 
 // LastUsage returns the token and KV cache read counts of the most recent Completed turn.
 func (r *AntigravityJudgeRunner) LastUsage() AntigravityJudgeUsage {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.usageMu.Lock()
+	defer r.usageMu.Unlock()
 	return r.lastUsage
 }
 
 // Close terminates any resident Antigravity judge worker and cleans up its temporary directories.
 func (r *AntigravityJudgeRunner) Close() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.cancel()
+	r.gate <- struct{}{}
+	defer func() { <-r.gate }()
 	r.stopLocked()
 }
 
@@ -317,7 +322,16 @@ func (r *AntigravityJudgeRunner) startLocked(ctx context.Context, resolvedModel 
 }
 
 func (r *AntigravityJudgeRunner) sendTurnLocked(ctx context.Context, prompt string) (string, AntigravityJudgeUsage, error) {
-	if err := json.NewEncoder(r.stdin).Encode(map[string]any{
+	// A worker that stops reading can block the pipe write before the result wait.
+	stdin := r.stdin
+	finished := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { defer close(finished); _ = stdin.Close() })
+	defer func() {
+		if !stop() {
+			<-finished
+		}
+	}()
+	if err := json.NewEncoder(stdin).Encode(map[string]any{
 		"event":   "user",
 		"message": map[string]string{"role": "user", "content": prompt},
 	}); err != nil {
@@ -391,8 +405,22 @@ func (r *AntigravityJudgeRunner) Complete(ctx context.Context, systemPrompt, use
 		return "", err
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(r.lifetime, cancel)
+	defer stop()
+	select {
+	case r.gate <- struct{}{}:
+		defer func() { <-r.gate }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	if err := r.lifetime.Err(); err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 
 	// Rotate before OAuth access token (~60m) expires or context exceeds maxTurns.
 	if r.cmd != nil && (r.turns >= r.maxTurns || time.Since(r.startedAt) > 30*time.Minute) {
@@ -417,7 +445,7 @@ func (r *AntigravityJudgeRunner) Complete(ctx context.Context, systemPrompt, use
 	}
 
 	reply, usage, err := r.sendTurnLocked(ctx, buildPrompt(reused))
-	if err != nil && reused {
+	if err != nil && reused && ctx.Err() == nil {
 		r.stopLocked()
 		if sErr := r.startLocked(ctx, resolvedModel); sErr != nil {
 			return "", sErr
@@ -432,7 +460,9 @@ func (r *AntigravityJudgeRunner) Complete(ctx context.Context, systemPrompt, use
 	r.lastSystemPrompt = systemPrompt
 	r.turns++
 	usage.Turn = r.turns
+	r.usageMu.Lock()
 	r.lastUsage = usage
+	r.usageMu.Unlock()
 	return reply, nil
 }
 

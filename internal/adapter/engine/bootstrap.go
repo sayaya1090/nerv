@@ -276,7 +276,7 @@ func attachAntigravityJudges(cfg *config.Config, conns map[string]port.ExternalC
 			AgyBinOverride:   agyBin,
 		}
 		runner := delegate.NewAntigravityJudgeRunner(epVal, model, policy)
-		connector.AttachJudgeCompleter(conn, runner.Complete)
+		connector.AttachJudgeCompleter(conn, runner.Complete, runner.Close)
 	}
 }
 

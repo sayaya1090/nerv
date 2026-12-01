@@ -1698,6 +1698,7 @@ public class Cases implements EntryPoint {
         String badgeText = "interrupted".equals(status) ? Labels.t("cases.s161", "실행 중단됨")
                 : ("failed".equals(status) ? Labels.t("cases.s162", "실행 실패") : Labels.t("cases.s160", "실행 완료"));
         String badgeTone = "interrupted".equals(status) ? "warn" : ("failed".equals(status) ? "error" : "done");
+        if ("incomplete".equals(status)) { badgeText = Labels.t("cases.reviewIncomplete", "보완 필요"); badgeTone = "warn"; }
         add(meta, "small", badgeText).setAttribute("data-tone", badgeTone);
 
         renderRequestBlock(item, reqSum, reqFull);

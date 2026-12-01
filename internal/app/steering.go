@@ -1237,7 +1237,7 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 		rawExcerpt = "(출력 생성 전 관리자 즉시 중단됨)"
 	}
 	entry.Zone = effectiveVisibilityZone(caseZone, entry.Zone)
-	if entry.Status != "interrupted" && rawExcerpt != "" {
+	if entry.Mode != "assessment" && entry.Mode != "dispatch" && entry.Status != "interrupted" && rawExcerpt != "" {
 		s.maybeExtractAndSaveCaseSteps(entry.CaseID, entry.Zone, rawExcerpt)
 	}
 	entry.RequestPrompt = trimUTF8Head(strings.TrimSpace(zone.RedactSecrets(entry.RequestPrompt, secrets...)), maxAgentOutputExcerptBytes)

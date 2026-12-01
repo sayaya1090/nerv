@@ -3448,3 +3448,39 @@ func TestMenusCaseBadgeExcludesArchivedCases(t *testing.T) {
 		t.Fatalf("expected 2 cases in /api/agents squad_matrix after unarchive, got %v", ids)
 	}
 }
+
+func TestAsyncSolveRecordsDispatchFailure(t *testing.T) {
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New()).WithExecutionEngine(&blockingSteerCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": &blockingSteerDelegate{}})
+	c, err := svc.OpenCase(context.Background(), "CASE-ASYNC", "Inspect report", zone.Secure, 15, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/cases/CASE-ASYNC/solve", strings.NewReader(`{"seat_id":"missing-seat"}`))
+	req.Header.Set("X-Nerv-Token", "test-token")
+	req.Header.Set("Origin", "http://127.0.0.1")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	var receipt map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &receipt); err != nil || w.Code != 202 || receipt["status"] != "accepted" || receipt["request_id"] == "" || receipt["resulting_hill_state"] != nil {
+		t.Fatalf("receipt %d: %s", w.Code, w.Body.String())
+	}
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		for _, out := range svc.CaseAgentOutputsForLoaded(c, zone.Secure, nil) {
+			if out.RunID == receipt["request_id"] && out.Status == "failed" && out.SeatID == "missing-seat" && strings.Contains(out.Excerpt, "no compatible seat") {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("missing failure record for accepted request")
+}

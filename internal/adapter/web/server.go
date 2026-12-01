@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"mime"
 	"net"
 	"net/http"
@@ -272,9 +273,11 @@ func (s *Server) OpenToken() string {
 
 // Close cancels background auto-investigation tasks and waits for clean shutdown.
 func (s *Server) Close() {
+	s.caseExecMu.Lock()
 	if s.bgCancel != nil {
 		s.bgCancel()
 	}
+	s.caseExecMu.Unlock()
 	s.bgWG.Wait()
 }
 
@@ -2129,30 +2132,50 @@ func (s *Server) startAutoInvestigationIfIdle(caseID string) (string, bool) {
 	if sessID == "" {
 		sessID = "default"
 	}
-	if !s.acquireCaseExecutionSlot(caseID) {
+	if !s.acquireCaseExecutionSlot(caseID, true) {
 		return seatID, false
 	}
-	s.bgWG.Add(1)
-	go func(cid, sid, sess string, cz zone.Zone) {
-		defer s.bgWG.Done()
-		defer s.releaseCaseExecutionSlot(cid)
-		if s.bgCtx.Err() != nil {
-			return
-		}
-		_, _ = s.svc.SolveCaseAutonomously(s.bgCtx, app.AutonomousSolveRequest{CaseID: cid, SeatID: sid, SessionID: sess})
-		s.broadcastSSE(zone.Secure)
-		if cz == zone.Open {
-			s.broadcastSSE(zone.Open)
-		}
-	}(c.ID, seatID, sessID, c.Zone)
+	s.dispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: seatID, SessionID: sessID})
 	return seatID, true
 }
 
-func (s *Server) acquireCaseExecutionSlot(caseID string) bool {
+// dispatchSolve owns the already-acquired case slot through completion.
+func (s *Server) dispatchSolve(c *caseflow.Case, req app.AutonomousSolveRequest) string {
+	id := rand.Text()
+	go func() {
+		defer s.bgWG.Done()
+		defer s.releaseCaseExecutionSlot(c.ID)
+		_, err := s.svc.SolveCaseAutonomously(s.bgCtx, req)
+		if err != nil && s.bgCtx.Err() == nil && !errors.Is(err, app.ErrManagerInterrupted) {
+			seat, session := req.SeatID, req.SessionID
+			if seat == "" {
+				seat = c.AssignedSeat
+			}
+			if session == "" && seat == c.AssignedSeat {
+				session = c.AssignedSession
+			}
+			// Manager-supplied parameters and validation errors may describe secure resources.
+			entry := app.CaseAgentOutputEntry{CaseID: c.ID, RunID: id, Zone: zone.Secure, TaskID: "case_solve", SeatID: seat, SessionID: session, Mode: "dispatch", Status: "failed", RequestSummary: c.Goal, Excerpt: err.Error()}
+			if writeErr := s.svc.RecordCaseAgentOutput(c.Zone, entry); writeErr != nil {
+				log.Printf("record solve error for %s (%s): %v", c.ID, id, writeErr)
+			}
+		}
+		s.broadcastSSE(zone.Secure)
+		if c.Zone == zone.Open {
+			s.broadcastSSE(zone.Open)
+		}
+	}()
+	return id
+}
+
+func (s *Server) acquireCaseExecutionSlot(caseID string, background bool) bool {
 	s.caseExecMu.Lock()
 	defer s.caseExecMu.Unlock()
-	if s.caseRunning[caseID] {
+	if s.caseRunning[caseID] || (s.bgCtx != nil && s.bgCtx.Err() != nil) {
 		return false
+	}
+	if background {
+		s.bgWG.Add(1)
 	}
 	s.caseRunning[caseID] = true
 	return true
@@ -2205,7 +2228,7 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("케이스 %q를 찾을 수 없습니다", caseID))
 		return
 	}
-	if !s.acquireCaseExecutionSlot(caseID) {
+	if !s.acquireCaseExecutionSlot(caseID, true) {
 		writeJSONError(w, http.StatusConflict, "해당 케이스에서 이미 에이전트 작업이 실행 중입니다")
 		return
 	}
@@ -2218,28 +2241,19 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		Prompt:       strings.TrimSpace(req.Prompt),
 		ResetFresh:   req.ResetFresh,
 	}
-	s.bgWG.Add(1)
-	go func(cz zone.Zone, sreq app.AutonomousSolveRequest) {
-		defer s.bgWG.Done()
-		defer s.releaseCaseExecutionSlot(sreq.CaseID)
-		_, _ = s.svc.SolveCaseAutonomously(s.bgCtx, sreq)
-		s.broadcastSSE(zone.Secure)
-		if cz == zone.Open {
-			s.broadcastSSE(zone.Open)
-		}
-	}(cLoaded.Zone, solveReq)
+	requestID := s.dispatchSolve(cLoaded, solveReq)
 
 	s.broadcastSSE(zone.Secure)
 	if cLoaded.Zone == zone.Open {
 		s.broadcastSSE(zone.Open)
 	}
 	writeNoStoreJSON(w, http.StatusAccepted, map[string]any{
-		"case_id":              caseID,
-		"seat_id":              solveReq.SeatID,
-		"session_id":           solveReq.SessionID,
-		"status":               "started",
-		"async":                true,
-		"resulting_hill_state": caseflow.CellRunning,
+		"case_id":    caseID,
+		"seat_id":    solveReq.SeatID,
+		"session_id": solveReq.SessionID,
+		"status":     "accepted",
+		"request_id": requestID,
+		"async":      true,
 	})
 }
 
@@ -2382,7 +2396,7 @@ func (s *Server) handleInvestigateCase(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "웹 실행 엔진이 비활성 상태입니다 (nerv-web -enable-execution 옵션으로 기동하거나 nerv case investigate를 사용하세요)")
 		return
 	}
-	if !s.acquireCaseExecutionSlot(caseID) {
+	if !s.acquireCaseExecutionSlot(caseID, false) {
 		writeJSONError(w, http.StatusConflict, "해당 케이스에서 다른 조사 또는 실행 작업이 이미 진행 중입니다")
 		return
 	}
@@ -2503,7 +2517,7 @@ func (s *Server) handleRunCase(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "웹 실행 엔진이 비활성 상태입니다 (nerv-web -enable-execution 옵션으로 기동하거나 nerv case run을 사용하세요)")
 		return
 	}
-	if !s.acquireCaseExecutionSlot(caseID) {
+	if !s.acquireCaseExecutionSlot(caseID, false) {
 		writeJSONError(w, http.StatusConflict, "해당 케이스에서 다른 조사 또는 실행 작업이 이미 진행 중입니다")
 		return
 	}

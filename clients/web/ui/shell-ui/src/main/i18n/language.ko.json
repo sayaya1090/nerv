@@ -127,5 +127,6 @@
   "theme.switch_to_light": "라이트 테마로 전환",
   "shell.done.case_proposal_assigned": "제안된 케이스({id})를 확인하고 담당 에이전트({seat})에게 배속했습니다.",
   "shell.release.unavailable": "에이전트 응답을 받지 못했습니다.",
-  "shell.release.invalid": "에이전트가 유효한 계획 초안을 반환하지 않았습니다."
+  "shell.release.invalid": "에이전트가 유효한 계획 초안을 반환하지 않았습니다.",
+  "shell.done.case_solve_accepted": "담당 에이전트의 자율 수행 요청을 접수했습니다 ({id})."
 }

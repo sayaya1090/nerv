@@ -1518,3 +1518,89 @@ func TestAssignedStepsUseEachRepositoryDefaultBranch(t *testing.T) {
 		}
 	}
 }
+
+type consultReviewJudge struct {
+	port.ExternalConnector
+	calls int
+}
+
+func (*consultReviewJudge) Zone() zone.Zone { return zone.Secure }
+func (j *consultReviewJudge) Judge(context.Context, string, any) (port.Judgment, error) {
+	j.calls++
+	return port.Judgment{Verdict: "incomplete", Reason: "Include the missing result."}, nil
+}
+func TestReadOnlyReviewKeepsIncompleteReason(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := initBillingRepo(t)
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewGitWorktreeProvider(repo, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New()).WithRepos(map[string]string{"default": repo}).WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, Harnesses: []string{"codex"}, BaseURL: "https://gw.local/v1", FallbackModel: "m1", ApprovedForSecure: true}
+	svc.WithEndpoints([]zone.EndpointProfile{ep})
+	svc.WithExecutionEngine(cells, runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist()), map[string]port.DelegateAdapter{"codex": &needsInputFakeDelegate{delegate: "codex", out: port.RunOutput{Text: "Partial analysis."}}})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{SeatID: "reader", AllowedNamespaces: []string{"services/**"}, ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure, Delegate: "codex", EndpointProfile: "local", Model: "m1"}, ep); err != nil {
+		t.Fatal(err)
+	}
+	c, err := svc.OpenCase(ctx, "CASE-R", "Review", zone.Secure, 30, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	judge := &consultReviewJudge{}
+	svc.WithConnectors(map[string]port.ExternalConnector{"judge": judge})
+	res, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: "reader", SessionID: "review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if judge.calls != 2 || res.ResultingHillState != caseflow.Coordinating {
+		t.Fatalf("calls %d, result %+v", judge.calls, res)
+	}
+	count := 0
+	for _, out := range svc.CaseAgentOutputsForLoaded(c, zone.Secure, nil) {
+		if out.Status == "incomplete" && out.SessionID == "review" && out.Excerpt == "Include the missing result." {
+			count++
+		}
+	}
+	if count != 2 {
+		t.Fatalf("expected two assessments, got %d", count)
+	}
+}
+
+type lifecycleReviewJudge struct {
+	consultReviewJudge
+	closed int
+}
+
+func (j *lifecycleReviewJudge) CloseWorkers() { j.closed++ }
+
+func TestJudgeReplacementAndShutdown(t *testing.T) {
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New())
+	old, next := &lifecycleReviewJudge{}, &lifecycleReviewJudge{}
+	active := map[string]port.ExternalConnector{"review": old}
+	svc.WithConnectors(active)
+	if err := svc.ApplyRuntimeConfig(app.RuntimeConfigBundle{Connectors: active}); err != nil {
+		t.Fatal(err)
+	}
+	if old.closed != 0 {
+		t.Fatal("still active judge was closed")
+	}
+	if err := svc.ApplyRuntimeConfig(app.RuntimeConfigBundle{Connectors: map[string]port.ExternalConnector{"review": next}}); err != nil {
+		t.Fatal(err)
+	}
+	if old.closed != 1 || next.closed != 0 {
+		t.Fatalf("reload old=%d new=%d", old.closed, next.closed)
+	}
+	svc.CloseWorkers()
+	if old.closed != 1 || next.closed != 1 {
+		t.Fatalf("shutdown old=%d new=%d", old.closed, next.closed)
+	}
+}

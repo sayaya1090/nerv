@@ -289,6 +289,7 @@ func (s *Service) ResidentSessions(reader zone.Zone) map[string][]string {
 }
 
 func (s *Service) CloseWorkers() {
+	closeRetiredConnectors(s.connectorsSnapshot(), nil)
 	for _, d := range s.delegates {
 		if closer, ok := d.(interface{ CloseWorkers() }); ok {
 			closer.CloseWorkers()
@@ -480,10 +481,12 @@ func (s *Service) ApplyRuntimeConfig(bundle RuntimeConfigBundle) error {
 	}
 	s.endpoints = newEps
 	s.repos = newRepos
+	oldConns := s.connectors
 	s.connectors = newConns
 	s.vaults = newVaults
 	s.cfgMu.Unlock()
 
+	closeRetiredConnectors(oldConns, newConns)
 	s.WithScheduler(bundle.Scheduler)
 	return nil
 }

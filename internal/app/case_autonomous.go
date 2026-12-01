@@ -849,56 +849,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if issueCtx := s.formatLinkedCaseIssueContext(ctx, c, seat.Zone); issueCtx != "" {
 			qWithIssues += "\n\n" + issueCtx
 		}
-		invRes, invErr := s.InvestigateCase(ctx, InvestigateRequest{autonomous: true,
-			CaseID:    c.ID,
-			SeatID:    seat.SeatID,
-			SessionID: sessID,
-			Question:  qWithIssues,
-		})
-		if invErr != nil {
-			return AutonomousSolveResult{}, invErr
-		}
-		state := invRes.ResultingHillState
-		if state != caseflow.BlockedOnDecision && state != caseflow.Closed {
-			if !invRes.NeedsUserInput {
-				verdict, err := evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, qWithIssues, invRes.Findings, nil, false)
-				if err != nil {
-					return AutonomousSolveResult{}, err
-				}
-				if verdict.Verdict == "incomplete" {
-					return AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, Mode: "consult", Output: invRes.Findings + "\n\n" + verdict.Reason, ResultingHillState: state}, nil
-				}
-				if verdict.Verdict == "needs_input" {
-					invRes.NeedsUserInput = true
-					invRes.QuestionText = verdict.Reason
-				}
-			}
-			if invRes.NeedsUserInput {
-				question := invRes.QuestionText
-				if question == "" {
-					question = invRes.Findings
-				}
-				if err := s.EscalateCaseForAgentClarify(ctx, c.ID, seat.SeatID, sessID, 0, question, caseflow.NativeQuestionRef{NextTurn: true, RunID: invRes.RunID, StepID: "uphill_consult", SessionID: sessID}); err != nil {
-					return AutonomousSolveResult{}, err
-				}
-				state = caseflow.BlockedOnDecision
-			} else if strings.TrimSpace(invRes.Findings) != "" {
-				data, _ := json.Marshal(hillMovedPayload{From: state, To: caseflow.Verified, AssignedSeat: seat.SeatID, AssignedSession: sessID, Reason: "consultation report delivered"})
-				if _, err := s.store.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: data}); err != nil {
-					return AutonomousSolveResult{}, err
-				}
-				state = caseflow.Verified
-			}
-		}
-		return AutonomousSolveResult{
-			CaseID:             c.ID,
-			SeatID:             seat.SeatID,
-			SessionID:          sessID,
-			Mode:               "consult",
-			Output:             invRes.Findings,
-			ResultingHillState: state,
-			Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
-		}, nil
+		return s.solveConsultation(ctx, c, seat, sessID, qWithIssues)
 	}
 
 	targetBranch := strings.TrimSpace(req.TargetBranch)
@@ -1240,6 +1191,73 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		ResultingHillState: caseflow.Verified,
 		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
 	}, nil
+}
+
+// solveConsultation gives a read-only seat one follow-up turn for an incomplete report.
+func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat archetype.Seat, session, request string) (AutonomousSolveResult, error) {
+	question := request
+	for attempt := 0; ; attempt++ {
+		turn, err := s.InvestigateCase(ctx, InvestigateRequest{autonomous: true, CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Question: question})
+		if err != nil {
+			return AutonomousSolveResult{}, err
+		}
+		result := AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Mode: "consult", Output: turn.Findings, ResultingHillState: turn.ResultingHillState, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}
+		if turn.ResultingHillState == caseflow.BlockedOnDecision || turn.ResultingHillState == caseflow.Closed {
+			return result, nil
+		}
+		var verdict port.Judgment
+		if !turn.NeedsUserInput {
+			verdict, err = evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, request, turn.Findings, nil, false)
+			if err != nil {
+				return AutonomousSolveResult{}, err
+			}
+		}
+		fresh, err := s.LoadCase(ctx, c.ID)
+		if err != nil {
+			return AutonomousSolveResult{}, err
+		}
+		result.ResultingHillState = fresh.State
+		if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || (fresh.State != caseflow.Coordinating && fresh.State != caseflow.Investigating && fresh.State != caseflow.AtRisk) {
+			return result, nil
+		}
+		if turn.NeedsUserInput || verdict.Verdict == "needs_input" {
+			question := turn.QuestionText
+			if !turn.NeedsUserInput {
+				question = verdict.Reason
+			}
+			if question == "" {
+				question = turn.Findings
+			}
+			ref := caseflow.NativeQuestionRef{NextTurn: true, RunID: turn.RunID, StepID: "uphill_consult", SessionID: session}
+			if err := s.EscalateCaseForAgentClarify(ctx, c.ID, seat.SeatID, session, 0, question, ref); err != nil {
+				return AutonomousSolveResult{}, err
+			}
+			result.ResultingHillState = caseflow.BlockedOnDecision
+			return result, nil
+		}
+		next, reason := caseflow.Verified, "consultation report delivered"
+		if verdict.Verdict == "incomplete" {
+			reason = s.redactObservabilityText(verdict.Reason)
+			assessment := CaseAgentOutputEntry{CaseID: c.ID, TaskID: "uphill_consult", SeatID: seat.SeatID, SessionID: session, Mode: "assessment", Status: "incomplete", Excerpt: reason}
+			if err := s.RecordCaseAgentOutput(c.Zone, assessment); err != nil {
+				return AutonomousSolveResult{}, err
+			}
+			if attempt == 0 {
+				question = reason
+				continue
+			}
+			next = caseflow.Coordinating
+			result.Output += "\n\n" + reason
+		} else if strings.TrimSpace(turn.Findings) == "" {
+			return result, nil
+		}
+		data, _ := json.Marshal(hillMovedPayload{From: fresh.State, To: next, AssignedSeat: seat.SeatID, AssignedSession: session, Reason: reason})
+		if _, err := s.store.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: data}); err != nil {
+			return AutonomousSolveResult{}, err
+		}
+		result.ResultingHillState = next
+		return result, nil
+	}
 }
 
 // PlanCaseStepsRequest asks a lead Seat to draft a multi-agent Todo step plan (`@seat_id`) for a Case.

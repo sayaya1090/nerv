@@ -35,7 +35,7 @@ func TestJudgeConnectorCustomCompleterAndFencedJSON(t *testing.T) {
 	if !connector.AttachJudgeCompleter(conn, func(_ context.Context, sys, usr string) (string, error) {
 		gotSys, gotUser = sys, usr
 		return "```json\n{\"verdict\":\"complete\",\"reason\":\"요구된 변경과 검증이 모두 완료되었습니다.\"}\n```", nil
-	}) {
+	}, nil) {
 		t.Fatal("expected AttachJudgeCompleter to bind onto judge connector")
 	}
 	jp, ok := conn.(port.JudgmentProvider)

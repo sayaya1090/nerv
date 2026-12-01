@@ -65,9 +65,19 @@ func (s *Service) WithConnectors(conns map[string]port.ExternalConnector) *Servi
 		}
 	}
 	s.cfgMu.Lock()
+	old := s.connectors
 	s.connectors = next
 	s.cfgMu.Unlock()
+	closeRetiredConnectors(old, next)
 	return s
+}
+
+func closeRetiredConnectors(old, next map[string]port.ExternalConnector) {
+	for name, conn := range old {
+		if worker, ok := conn.(interface{ CloseWorkers() }); ok && conn != next[name] {
+			worker.CloseWorkers()
+		}
+	}
 }
 
 // ListConnectors returns registered ExternalConnectors visible to readerZone
