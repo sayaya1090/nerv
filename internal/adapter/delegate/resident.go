@@ -185,11 +185,11 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 			<-exited
 		}
 	}()
+	if d.cfg.Harness == "codex" || d.cfg.Harness == "opencode" || d.cfg.Harness == "agy" {
+		return d.serveRPCTurns(w, cmd.Dir, home, in, reader, stderr, exited, secrets)
+	}
 	stream := bufio.NewScanner(reader)
 	stream.Buffer(make([]byte, 65536), maxDelegateCaptureBytes)
-	if d.cfg.Harness == "codex" || d.cfg.Harness == "opencode" || d.cfg.Harness == "agy" {
-		return d.serveRPCTurns(w, cmd.Dir, home, in, stream, exited, secrets)
-	}
 	var daemon magiConversation
 	if d.cfg.Harness == "magi" {
 		daemon, err = openMagiConversation(w.ctx, socketDir, readPersistedNativeSessionID(home, "magi"), exited)

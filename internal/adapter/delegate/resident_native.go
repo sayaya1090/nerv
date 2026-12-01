@@ -207,20 +207,26 @@ func firstArg(args []string, flag string) string {
 	return ""
 }
 
-func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Writer, sc *bufio.Scanner, exited <-chan struct{}, secrets []string) error {
+func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Writer, stdout io.Reader, stderr *cappedBuffer, exited <-chan struct{}, secrets []string) error {
 	frames := make(chan rpcMessage, 16)
 	pump, stop := context.WithCancel(w.ctx)
 	defer stop()
 	go func() {
 		defer close(frames)
-		for sc.Scan() {
-			var m rpcMessage
-			if json.Unmarshal(sc.Bytes(), &m) != nil {
-				continue
+		br := bufio.NewReaderSize(stdout, 64*1024)
+		for {
+			line, readErr := br.ReadBytes('\n')
+			if len(line) > 0 {
+				var m rpcMessage
+				if json.Unmarshal(line, &m) == nil {
+					select {
+					case frames <- m:
+					case <-pump.Done():
+						return
+					}
+				}
 			}
-			select {
-			case frames <- m:
-			case <-pump.Done():
+			if readErr != nil {
 				return
 			}
 		}
@@ -236,7 +242,13 @@ func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Wr
 		id, err = r.acpSession(setup, cwd, id, w.nativeArgs)
 	}
 	if err != nil {
-		return errors.New(zone.RedactSecrets(err.Error(), secrets...))
+		msg := err.Error()
+		if stderr != nil {
+			if se := strings.TrimSpace(stderr.String()); se != "" {
+				msg += " (" + se + ")"
+			}
+		}
+		return errors.New(zone.RedactSecrets(msg, secrets...))
 	}
 	if id == "" {
 		return errors.New("native server returned empty session id")
