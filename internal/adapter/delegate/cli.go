@@ -1006,6 +1006,9 @@ func (d *CLIDelegate) runProcessInternal(
 			// OpenCode talks to its native provider URL over HTTPS_PROXY using effectiveEP.AuthEnv!
 			openCodeEndpointURL = ""
 		}
+		if strings.TrimSpace(effectiveEP.FallbackModel) != "" && !hasFlagArg(execArgv, "--model", "-m") {
+			execArgv = append(execArgv, "--model", strings.TrimSpace(effectiveEP.FallbackModel))
+		}
 		if inlineCfg, adjusted := BuildOpenCodeInlineConfig(openCodeEndpointURL, proxy.ProxyToken, effectiveEP.AuthEnv, execArgv); inlineCfg != "" {
 			childEnv = append(childEnv, "OPENCODE_CONFIG_CONTENT="+inlineCfg)
 			execArgv = adjusted

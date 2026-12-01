@@ -161,6 +161,8 @@ func startSandboxedOpenCodeServer(
 	cmd.Dir = workdir
 	cmd.Env = srvEnv
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var srvStderr strings.Builder
+	cmd.Stderr = &srvStderr
 	if err := cmd.Start(); err != nil {
 		return "", "", "", nil, err
 	}
@@ -192,6 +194,9 @@ func startSandboxedOpenCodeServer(
 			return "", "", "", nil, ctx.Err()
 		case <-done:
 			cleanup()
+			if detail := strings.TrimSpace(srvStderr.String()); detail != "" {
+				return "", "", "", nil, fmt.Errorf("opencode sandboxed server exited prematurely: %s", detail)
+			}
 			return "", "", "", nil, fmt.Errorf("opencode sandboxed server exited prematurely")
 		default:
 		}
@@ -226,11 +231,23 @@ func rewriteOpenCodeServerArgs(argv []string, serverURL string) []string {
 	return out
 }
 
+func hasFlagArg(argv []string, names ...string) bool {
+	for _, a := range argv {
+		for _, n := range names {
+			if a == n || strings.HasPrefix(a, n+"=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // NormalizeOpenCodeOutput extracts accumulated assistant text and token usage from OpenCode's
 // `--format json` JSONL stream, falling back cleanly to raw trimmed stdout when non-JSONL.
 func NormalizeOpenCodeOutput(raw string, stripCodeFence bool) (string, int) {
 	seen := make(map[string]string)
 	var order []string
+	var errMsgs []string
 	var totalTokens int
 
 	sc := bufio.NewScanner(strings.NewReader(raw))
@@ -241,6 +258,10 @@ func NormalizeOpenCodeOutput(raw string, stripCodeFence bool) (string, int) {
 			continue
 		}
 		var ev struct {
+			Type  string `json:"type"`
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
 			Part struct {
 				ID     string `json:"id"`
 				Type   string `json:"type"`
@@ -253,6 +274,9 @@ func NormalizeOpenCodeOutput(raw string, stripCodeFence bool) (string, int) {
 		}
 		if json.Unmarshal([]byte(line), &ev) != nil {
 			continue
+		}
+		if ev.Type == "error" && ev.Error != nil && strings.TrimSpace(ev.Error.Message) != "" {
+			errMsgs = append(errMsgs, strings.TrimSpace(ev.Error.Message))
 		}
 		if ev.Part.Type == "text" && ev.Part.Text != "" {
 			id := ev.Part.ID
@@ -279,6 +303,8 @@ func NormalizeOpenCodeOutput(raw string, stripCodeFence bool) (string, int) {
 			sb.WriteString(seen[id])
 		}
 		text = strings.TrimSpace(sb.String())
+	} else if len(errMsgs) > 0 {
+		text = strings.Join(errMsgs, "\n")
 	} else {
 		text = strings.TrimSpace(raw)
 	}
