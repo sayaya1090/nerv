@@ -155,7 +155,7 @@
       {artifact_uri: "perf/orders-batch-query-bench", version: 1, title: "주문 조회 배치 전환 벤치마크", origin_zone: "secure",
         producer_seat: "orders-api", source_case_id: "CASE-11", tainted: false, stale: true, sha256: h.benchSha,
         derived_from: []},
-      {artifact_uri: "releases/REL-2026.12.01", version: 3, title: "v1.8.0 릴리스 및 테스트 배포 계획서", origin_zone: "secure",
+      {artifact_uri: "releases/REL-2026.12.01", version: 3, title: "v1.8.0 릴리즈 및 테스트 배포 계획서", origin_zone: "secure",
         producer_seat: "release-coordinator", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.releaseSha,
         derived_from: ["contracts/billing-tier-api@v1", "perf/orders-batch-query-bench@v1"]}
     ];
@@ -377,7 +377,7 @@
         title: "CASE-07 완료 회고 노트", version: "v1", rel_path: "retrospectives/CASE-07.md", zone: "secure",
         authority: "retrospective_draft", sha256: "77a1b2c3d4e5", published_at: "2026-11-22T09:28:00Z"},
       {entity_kind: "release", entity_id: "REL-2026.11.25", provider: "confluence", source_name: "ops-wiki", doc_id: "991204",
-        title: "[NERV 릴리스 노트] REL-2026.11.25 (v1.7.2)", version: "1",
+        title: "[NERV 릴리즈 노트] REL-2026.11.25 (v1.7.2)", version: "1",
         url: "https://confluence.example.com/spaces/OPS/pages/991204", zone: "secure",
         authority: "release_notes_draft", sha256: "66c1d2e3f4a5", published_at: "2026-11-25T11:30:00Z"}
     ];
@@ -442,7 +442,7 @@
       {id: "cases", title: "케이스", path: "/cases", badge: visibleCases(z).filter(c => !c.archived).length},
       {id: "hub", title: "산출물 저장소", path: "/hub"},
       {id: "seats", title: "담당 에이전트", path: "/seats"},
-      {id: "releases", title: "릴리스 및 배포", path: "/releases"},
+      {id: "releases", title: "릴리즈 및 배포", path: "/releases"},
       {id: "agents", title: "런타임 상태", path: "/agents"},
       {id: "cost", title: "비용 및 승인 품질", path: "/cost"}
     );
@@ -1275,14 +1275,14 @@
       const docId = String(993000 + state.publishedDocs.length);
       rec = {
         entity_kind: "release", entity_id: rid, provider: "confluence", source_name: body.connector || "ops-wiki",
-        doc_id: docId, title: `[NERV 릴리스 노트] ${rid} (${row.release.version})`, version: "1",
+        doc_id: docId, title: `[NERV 릴리즈 노트] ${rid} (${row.release.version})`, version: "1",
         url: "https://confluence.example.com/spaces/OPS/pages/" + docId,
         zone: row.release.zone, authority: "release_notes_draft", sha256: digest(rid + now), published_at: now
       };
     } else {
       rec = {
         entity_kind: "release", entity_id: rid, provider: "obsidian", source_name: body.vault || "team-vault",
-        title: `${rid} (${row.release.version}) 릴리스 노트`, version: "v1", rel_path: `releases/${rid}.md`,
+        title: `${rid} (${row.release.version}) 릴리즈 노트`, version: "v1", rel_path: `releases/${rid}.md`,
         zone: row.release.zone, authority: "release_notes_draft", sha256: digest(rid + now), published_at: now
       };
     }
@@ -1975,7 +1975,7 @@
       asked_at: new Date().toISOString()
     };
     if (session.startsWith("release-")) {
-      inq.answer = JSON.stringify({title: seat.repo_id + " 릴리스", milestones: ["저장소 회귀 테스트 실행", "스테이징 배포 검증"]});
+      inq.answer = JSON.stringify({title: seat.repo_id + " 릴리즈", milestones: ["저장소 회귀 테스트 실행", "스테이징 배포 검증"]});
     }
     list.push(inq);
     broadcast({type: "seat.inquired", zone: seat.zone, data: {seat_id: seatId, session_id: session}});
@@ -2591,7 +2591,7 @@
               const ref = `${pd.provider}:relnote:${r.release.release_id}:${pd.doc_id || pd.version}`;
               if (!seen.has(ref)) {
                 seen.add(ref);
-                external_links.push({provider: pd.provider, kind: "doc", ref, label: `Confluence 릴리스 노트 #${pd.doc_id || "1"}`, url: pd.url});
+                external_links.push({provider: pd.provider, kind: "doc", ref, label: `Confluence 릴리즈 노트 #${pd.doc_id || "1"}`, url: pd.url});
               }
             }
           }

@@ -219,13 +219,13 @@ sequenceDiagram
     Lead->>NERV: 릴리즈 카드에서 Obsidian / Confluence 릴리즈 노트 발행
 ```
 
-1. **오염 격리 수렴, 다중 유사 이슈 묶음 발행 및 중복 티켓 자동 종결**: GitHub 웹훅(`POST /webhooks/github`) 또는 상시 스케줄러(`connector_sync`)로 들어온 이슈 `#142`, `#143`은 구역 설정과 무관하게 `external_sourced: true`가 부여되어 `ISS-EXT-<8자리해시>`로 등록됩니다. 개발팀 리드는 `/cases` 상단 트리아지 패널(또는 `./nerv issue bundle -issues ISS-EXT-...,ISS-EXT-... -case CASE-11 -goal "..."`)에서 유사 이슈들을 하나의 `CASE-11`로 묶어 발행하고, 케이스 없이 처리 가능한 중복 이슈나 오탐 티켓은 담당 좌석이 종결 댓글을 작성해 원본 GitHub 이슈/GitLab MR까지 바로 닫습니다(`nerv issue close ... -push-external`). 아직 조사 중인 미검증 이슈는 `completed` 종결이 차단되어 릴리스 관문을 우회할 수 없습니다.
+1. **오염 격리 수렴, 다중 유사 이슈 묶음 발행 및 중복 티켓 자동 종결**: GitHub 웹훅(`POST /webhooks/github`) 또는 상시 스케줄러(`connector_sync`)로 들어온 이슈 `#142`, `#143`은 구역 설정과 무관하게 `external_sourced: true`가 부여되어 `ISS-EXT-<8자리해시>`로 등록됩니다. 개발팀 리드는 `/cases` 상단 트리아지 패널(또는 `./nerv issue bundle -issues ISS-EXT-...,ISS-EXT-... -case CASE-11 -goal "..."`)에서 유사 이슈들을 하나의 `CASE-11`로 묶어 발행하고, 케이스 없이 처리 가능한 중복 이슈나 오탐 티켓은 담당 좌석이 종결 댓글을 작성해 원본 GitHub 이슈/GitLab MR까지 바로 닫습니다(`nerv issue close ... -push-external`). 아직 조사 중인 미검증 이슈는 `completed` 종결이 차단되어 릴리즈 관문을 우회할 수 없습니다.
 2. **런북 버전 고정 및 승인 후 불변성**: `./nerv doc attach -case CASE-11 -decision dec_deploy_REL-01 -confluence ops-wiki -page 983041`(또는 웹 케이스 상세 첨부 폼)로 장애 런북을 연결하면 검토 시점 버전(`12`), `SHA-256`, 본문 발췌문이 고정됩니다. 이미 승인된 결정(`resolved == true`)에는 문서를 다시 덮어씌울 수 없으며(`ErrDecisionAlreadyResolved`), 이후 케이스에 추가 첨부한 최신 버전(`13`)은 별도 `승인 이후 후속 첨부` 항목으로 분리 보존됩니다.
 3. **러너 실측 기반 경쟁 실행 (`fan_out`)**: 성능 개선 태스크에 `fan_out: 2`와 `winner_metric: "runner:go-test@p99_ms:min"`을 지정하면 두 대의원이 각자 격리 워크트리에서 경쟁합니다. 에이전트가 응답 본문에 적은 수치는 무시하고 오직 허용목록 러너가 측정한 `p99_ms`(`95ms` 대 `132ms`)만으로 승자를 자동 채택합니다.
-4. **릴리스 CI 커넥터 고정, Argo CD 동기화, Prometheus 카나리 관측**:
+4. **릴리즈 CI 커넥터 고정, Argo CD 동기화, Prometheus 카나리 관측**:
    - 여러 저장소를 운영할 때는 `./nerv release plan -connector github-orders -gitops-connector argocd-prod -gitops-app orders-service-prod -canary-connector prom-canary -canary-window 15m ...`로 대상 커넥터를 명시합니다(미지정 상태에서 다중 CI 커넥터가 있으면 임의 선택 대신 `CI 커넥터 선택 필요` 경고를 표시).
-   - 배포 전에는 후보 SHA 일치 CI 통과 여부를, 배포 후에는 **Argo CD 반영 상태(`Synced` / `Healthy` 및 `RevisionMatch`)** 와 운영자가 `nerv.toml`에 사전 선언한 **Prometheus 허용목록 지표(`Before -> After` 대 기준선)** 를 릴리스 카드와 CLI(`nerv release gitops`, `nerv release canary`)에서 확인합니다.
-5. **양방향 릴리즈 노트 발행**: 관문 통과 또는 배포 완료 즉시 릴리스 카드 하단 `릴리즈 노트 (Obsidian)` / `릴리즈 노트 (Confluence)` 버튼(또는 `./nerv release publish-doc -id REL-2026.12.01 -confluence ops-wiki`)으로 공식 릴리즈 노트를 발행하고 카드에 바로가기 링크를 남깁니다.
+   - 배포 전에는 후보 SHA 일치 CI 통과 여부를, 배포 후에는 **Argo CD 반영 상태(`Synced` / `Healthy` 및 `RevisionMatch`)** 와 운영자가 `nerv.toml`에 사전 선언한 **Prometheus 허용목록 지표(`Before -> After` 대 기준선)** 를 릴리즈 카드와 CLI(`nerv release gitops`, `nerv release canary`)에서 확인합니다.
+5. **양방향 릴리즈 노트 발행**: 관문 통과 또는 배포 완료 즉시 릴리즈 카드 하단 `릴리즈 노트 (Obsidian)` / `릴리즈 노트 (Confluence)` 버튼(또는 `./nerv release publish-doc -id REL-2026.12.01 -confluence ops-wiki`)으로 공식 릴리즈 노트를 발행하고 카드에 바로가기 링크를 남깁니다.
 
 ---
 
@@ -235,7 +235,7 @@ sequenceDiagram
 
 1. **사내 원본 작업과 스캐너 1차 검문**: `secure` 좌석 `payments-api`가 내부 과금 사양서(`specs/team-plan-features@v1`)를 발행합니다. 이를 외부 마케터에게 공유하기 위해 `./nerv declass`를 실행할 때 요약문에 AWS 키, 사내 내부 도메인(`.internal`, `.corp`), 절대 파일 경로, 또는 5줄 초과 코드 블록이 남아 있으면 수신함에 올라가기도 전에 스캐너가 종료 코드 `1`(`artifact.declass_rejected`)로 차단합니다.
 2. **해시 고정 반출 승인 (`TOCTOU` 차단)**: 스캐너를 통과한 요약문은 수신함에 `declassify` 고위험 안건으로 올라옵니다. 관리자가 담당 좌석 질의창(`미검증 의견`)으로 비정형 기밀 포함 여부를 확인한 뒤 승인하면, 서버가 원본과 공개본 양쪽의 `SHA-256` 해시를 재검증하고 `open` 허브에 `specs/team-plan-features.public@v1`을 게시합니다.
-3. **열람자(`Viewer`) 세션, 교차 구역 이슈 매핑 비노출 및 공개 Vault 반출 격리**: 마케터가 `web-open.token`으로 콘솔에 로그인하면 상단 구역 선택기가 `open`으로 잠기고 좌측 레일에서 `수신함`이 제거되며, `/cost`와 `/settings`에서도 `secure` 지표와 `nerv.toml` 상세 설정이 물리적으로 차단됩니다. 또한 외부 `open` 이슈가 내부 `secure` 케이스(`CASE-18`)에 배정되더라도 연결 정보는 `ledger/secure/cross-zone-issue-cases.json`에만 저장되므로 `open` 화면과 `open` 릴리스 마크다운 산출물에는 `CASE-18` ID가 노출되지 않습니다. `open` 구역 케이스를 `open` Vault나 Confluence로 내보낼 때도 내부 `secure` 결정(`deploy_approve`, `milestone_waive` 등)은 회고 본문에서 자동 제외됩니다.
+3. **열람자(`Viewer`) 세션, 교차 구역 이슈 매핑 비노출 및 공개 Vault 반출 격리**: 마케터가 `web-open.token`으로 콘솔에 로그인하면 상단 구역 선택기가 `open`으로 잠기고 좌측 레일에서 `수신함`이 제거되며, `/cost`와 `/settings`에서도 `secure` 지표와 `nerv.toml` 상세 설정이 물리적으로 차단됩니다. 또한 외부 `open` 이슈가 내부 `secure` 케이스(`CASE-18`)에 배정되더라도 연결 정보는 `ledger/secure/cross-zone-issue-cases.json`에만 저장되므로 `open` 화면과 `open` 릴리즈 마크다운 산출물에는 `CASE-18` ID가 노출되지 않습니다. `open` 구역 케이스를 `open` Vault나 Confluence로 내보낼 때도 내부 `secure` 결정(`deploy_approve`, `milestone_waive` 등)은 회고 본문에서 자동 제외됩니다.
 
 ---
 
@@ -256,7 +256,7 @@ sequenceDiagram
 
 1. **오염 데이터의 정형 추출 격리 (`Extractor Quarantine`)**: 고객 포털 피드백(`nerv feedback add -channel customer_portal ...`)이나 외부 트래커 이슈 본문에 악성 지시문이 섞여 들어오면 `is_tainted == true`로 분류됩니다. 이 입력을 `consult_extract_only` 태스크와 내장 `nerv-check-strict-extract` 러너(소문자 산문, 공백, 개행, URL 전면 금지, 대문자 열거 토큰 `^[A-Z][A-Z0-9_]{0,31}$`만 통과)를 거치지 않고 `cell_execute` 쓰기 태스크에 직접 연결하면 `nerv pact check` / `submit` 단계에서 `ErrTaintedWriteTask`로 즉시 거절됩니다.
 2. **웹훅 처리 실패 후 무손실 재수신**: 외부 공급자가 웹훅을 보냈을 때 NERV는 먼저 `in_flight` 임대를 걸어 동시 중복 요청만 막고, 디스크 원장 기록이 끝났을 때만 `committed`로 확정합니다. 만약 디스크 일시 오류로 원장 쓰기가 실패하면 `in_flight` 임대가 즉시 해제되어 공급자의 다음 재전송에서 이슈가 정상 반영됩니다.
-3. **외부 재오픈 이슈의 릴리스 준비 차단**: GitHub에서 종료되어 `verified` 처리되었던 외부 이슈(업그레이드 이전 원장 기록 포함)를 출시 직전 QA가 GitHub에서 다시 열면(`reopened`), 웹훅 또는 스케줄러/수동 `sync pull` 실행 즉시 내부 케이스 완료 영수증이 없는 외부 검증 판정이 해제되어 `in_case`(`open`)로 되돌아갑니다. 동시에 `REL-2026.12.01`의 `CheckReadiness`가 미해결 포함 이슈를 감지해 배포 승인과 `nerv release deploy`를 자동 차단합니다.
+3. **외부 재오픈 이슈의 릴리즈 준비 차단**: GitHub에서 종료되어 `verified` 처리되었던 외부 이슈(업그레이드 이전 원장 기록 포함)를 출시 직전 QA가 GitHub에서 다시 열면(`reopened`), 웹훅 또는 스케줄러/수동 `sync pull` 실행 즉시 내부 케이스 완료 영수증이 없는 외부 검증 판정이 해제되어 `in_case`(`open`)로 되돌아갑니다. 동시에 `REL-2026.12.01`의 `CheckReadiness`가 미해결 포함 이슈를 감지해 배포 승인과 `nerv release deploy`를 자동 차단합니다.
 
 ---
 

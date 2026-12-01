@@ -934,7 +934,7 @@ public class View {
         HTMLElement titleWrap = add(head, "span", "");
         titleWrap.className = "ci-panel-title";
         Icons.inline(titleWrap, Icons.FILE_LINES);
-        titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("view.s046", "발행된 완료 보고서 및 릴리스 노트")));
+        titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("view.s046", "발행된 완료 보고서 및 릴리즈 노트")));
 
         for (JSONValue val : publishedDocs) {
             JSONObject doc = val == null ? null : val.isObject();

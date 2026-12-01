@@ -61,7 +61,7 @@ func TestCaseProposalAutoSyncAdmitMergeAndDismiss(t *testing.T) {
 	sum, err := svc.IngestExternalItems(ctx, "github-nerv", zone.Open, []port.ExternalIssueEnvelope{
 		{
 			ExternalRef: "github:sayaya1090/nerv#42",
-			Title:       "릴리스 화면 지연 개선",
+			Title:       "릴리즈 화면 지연 개선",
 			URL:         "https://github.com/sayaya1090/nerv/issues/42",
 			State:       "open",
 			Kind:        "bug",

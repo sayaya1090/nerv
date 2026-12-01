@@ -55,7 +55,7 @@ public class Releases implements EntryPoint {
 
         if (releases.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()) {
             if (connectorCI.isEmpty() && !hasConnectorCI) {
-                panel("empty", () -> empty(detail.isEmpty() ? Labels.t("releases.s001", "등록된 릴리스가 없습니다.") : Labels.t("releases.s002", "이 보안 구역에서 해당 항목을 찾을 수 없습니다.")));
+                panel("empty", () -> empty(detail.isEmpty() ? Labels.t("releases.s001", "등록된 릴리즈가 없습니다.") : Labels.t("releases.s002", "이 보안 구역에서 해당 항목을 찾을 수 없습니다.")));
             }
             return;
         }
@@ -560,11 +560,11 @@ public class Releases implements EntryPoint {
                         actionWithIcon(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
                     }
                     if (canVault) {
-                        actionWithIcon(controls, Labels.t("releases.s055", "릴리스 노트 (Obsidian)"),
+                        actionWithIcon(controls, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),
                                 () -> Host.publishReleaseDoc(relId, "obsidian", ""), false, Icons.FILE_LINES, false);
                     }
                     if (canWiki) {
-                        actionWithIcon(controls, Labels.t("releases.s056", "릴리스 노트 (Confluence)"),
+                        actionWithIcon(controls, Labels.t("releases.s056", "릴리즈 노트 (Confluence)"),
                                 () -> Host.publishReleaseDoc(relId, "confluence", ""), false, Icons.EXTERNAL_LINK, false);
                     }
                 }

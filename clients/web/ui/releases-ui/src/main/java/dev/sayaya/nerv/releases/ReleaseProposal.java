@@ -52,7 +52,7 @@ final class ReleaseProposal {
         steps.id = "release-proposal-steps";
         steps.setAttribute("type", "textarea");
         steps.setAttribute("rows", "5");
-        steps.setAttribute("label", Labels.t("releases.steps", "릴리스 검증 단계 (한 줄에 하나)"));
+        steps.setAttribute("label", Labels.t("releases.steps", "릴리즈 검증 단계 (한 줄에 하나)"));
         steps.setAttribute("hidden", "");
         HTMLElement button = actionWithIcon(grid, Labels.t("releases.propose", "에이전트에게 계획 제안받기"), () -> {
             String repo = fieldValue(target);
@@ -78,7 +78,7 @@ final class ReleaseProposal {
                 }
                 setFieldValue(steps, str(draft, "steps"));
                 steps.removeAttribute("hidden");
-                status.textContent = Labels.t("releases.reviewDraft", "제안된 단계를 검토하고 수정한 뒤 릴리스 계획을 등록하세요.");
+                status.textContent = Labels.t("releases.reviewDraft", "제안된 단계를 검토하고 수정한 뒤 릴리즈 계획을 등록하세요.");
             });
         }, false, Icons.COMPASS_DRAFTING, false);
         button.id = "propose-release";

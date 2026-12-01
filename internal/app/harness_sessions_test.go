@@ -591,7 +591,7 @@ func TestExtractAgentTodoStepsAndAutonomousCaseSolve(t *testing.T) {
 	// 3. Mid-flight dynamic step editing via SaveCaseSteps:
 	updatedSteps, err := svc.SaveCaseSteps("CASE-SOLVE-1", zone.Secure, []app.CaseStep{
 		{StepID: "s1", Title: "사후 카나리 지표 점검", Status: "in_progress"},
-		{StepID: "s2", Title: "릴리스 노트 반영", Status: "pending"},
+		{StepID: "s2", Title: "릴리즈 노트 반영", Status: "pending"},
 	})
 	if err != nil || len(updatedSteps) != 2 || updatedSteps[0].Title != "사후 카나리 지표 점검" {
 		t.Fatalf("expected SaveCaseSteps to persist dynamic per-case steps, got %+v (err=%v)", updatedSteps, err)

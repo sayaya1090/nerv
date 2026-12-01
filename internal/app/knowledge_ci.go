@@ -120,7 +120,7 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 			RequiredWorkflows: slices.Clone(rel.Deployment.RequiredWorkflows),
 			OverallStatus:     delivery.CIStatusAmbiguous,
 			CheckedAt:         time.Now().UTC().Format(time.RFC3339),
-			Error:             "복수 저장소 CI 커넥터가 등록되어 있습니다 - 릴리스에 CI 커넥터를 고정해 선택하십시오",
+			Error:             "복수 저장소 CI 커넥터가 등록되어 있습니다 - 릴리즈에 CI 커넥터를 고정해 선택하십시오",
 		}, nil
 	}
 	if conn == nil || ciProv == nil {

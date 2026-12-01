@@ -58,7 +58,7 @@ erDiagram
 | **FR-05** | **실물 공유 산출물 생성 (`Artifact Hub`)** | 모든 정본 산출물은 메타데이터뿐 아니라 `.nerv/state/hub/<zone>/<uri>/v<N>/` 아래 실제 열람 가능한 마크다운(`deliverable.md`) 또는 정형 JSON(`output.json`) 파일로 보존하며, `secure → open` 공유는 해시 고정 반출 심사(`@vN.public`)를 거친다. | `adapter/store/jsonl`, `app.ApproveDeclassification` |
 | **FR-06** | **3종 격리실 위상 병합 (`Cell`)** | `Work Cell` → 일회용 `Verify Cell`(허용목록 러너 + 교차 모델 계열 감사) → `Integration Cell`(`--no-ff` 위상 병합 후 전체 러너 재실행)을 통과해야만 대상 브랜치가 전진한다. | `adapter/cell`, `app.ExecutePact` |
 | **FR-07** | **릴리즈, 테스트 일정, 배포 게이트 (`Release`)** | 릴리즈별로 코드 프리즈일, 출시일, 담당 `Seat`가 배정된 테스트 마일스톤(`TestMilestone`), 배포 전략(`canary`/`rolling`/`blue_green`), 롤백 기준점(`rollback_ref`)을 관리한다. 미통과 테스트/미해결 포함 이슈/운영 배포 미승인 중 하나라도 있으면 `CheckReadiness`가 배포를 차단하고 사유서가 포함된 마크다운 산출물을 발행한다. | `core/delivery`, `app.PlanRelease` |
-| **FR-08** | **9종 역할 템플릿, 에이전트에게 질문 및 지식 정리 (`Dossier`)** | 백엔드/프론트엔드/아키텍트/SRE/**QA 및 릴리스(`qa-release`)**/디자이너/리서처/마케터/보안감사 9종 역할 템플릿과 대기 중인 담당 에이전트 대상 멀티세션 질문(`AskSeatDirectly`)을 제공하며, 작업 회고(단기 버퍼 16건)와 지식 정리(`≥2` 케이스 근거 승격, `4,096` 토큰 예산)로 에이전트 지식을 축적한다. | `core/archetype`, `core/dossier`, `app.AskSeatDirectly` |
+| **FR-08** | **9종 역할 템플릿, 에이전트에게 질문 및 지식 정리 (`Dossier`)** | 백엔드/프론트엔드/아키텍트/SRE/**QA 및 릴리즈(`qa-release`)**/디자이너/리서처/마케터/보안감사 9종 역할 템플릿과 대기 중인 담당 에이전트 대상 멀티세션 질문(`AskSeatDirectly`)을 제공하며, 작업 회고(단기 버퍼 16건)와 지식 정리(`≥2` 케이스 근거 승격, `4,096` 토큰 예산)로 에이전트 지식을 축적한다. | `core/archetype`, `core/dossier`, `app.AskSeatDirectly` |
 
 ---
 

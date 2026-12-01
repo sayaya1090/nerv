@@ -186,7 +186,7 @@ func TestProjectIssuesForZoneUnifiesListAndReleaseVisibility(t *testing.T) {
 	openRel := delivery.Release{
 		ReleaseID:     "REL-OPEN-1",
 		Version:       "v1.0.0",
-		Title:         "공개 릴리스",
+		Title:         "공개 릴리즈",
 		Zone:          zone.Open,
 		IncludedIssue: []string{"ISS-OPEN-OPEN", "ISS-OPEN-SEC", "ISS-LEGACY-DIRECT"},
 		TestSchedule:  []delivery.TestMilestone{{MilestoneID: "m1", Title: "m1", Status: delivery.MilestonePassed}},

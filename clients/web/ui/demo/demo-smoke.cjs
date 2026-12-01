@@ -347,8 +347,8 @@ async function run() {
     await manager.locator('.gitops-panel').first().waitFor();
     await manager.locator('.canary-panel').first().waitFor();
     await manager.locator('.published-docs-panel').first().waitFor();
-    await manager.getByText('릴리스 노트 (Obsidian)', {exact: true}).first().click();
-    await manager.getByText('릴리스 노트를 발행했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('릴리즈 노트 (Obsidian)', {exact: true}).first().click();
+    await manager.getByText('릴리즈 노트를 발행했습니다', {exact: false}).first().waitFor();
     await manager.waitForTimeout(350);
     await manager.locator('details.new-release-panel summary').click();
     await manager.locator('#new-rel-id input').fill('REL-2026.12.20');
@@ -357,12 +357,12 @@ async function run() {
     await manager.locator('#release-target md-select-option[value="orders-service"]').click();
     await manager.locator('#propose-release').click();
     await manager.locator('#release-proposal-steps textarea').waitFor();
-    assert.equal(await manager.locator('#new-rel-title input').inputValue(), 'orders-service 릴리스');
+    assert.equal(await manager.locator('#new-rel-title input').inputValue(), 'orders-service 릴리즈');
     await manager.locator('#release-proposal-steps textarea').fill('통합 테스트 실행\n롤백 리허설 검증');
     await manager.locator('#new-rel-title input').fill('웹 콘솔 계획 출시');
     await manager.locator('#new-rel-sha input').fill('11223344556677889900aabbccddeeff00112233');
     await manager.locator('#submit-new-release').click();
-    await manager.getByText('새 릴리스 계획을 등록했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('새 릴리즈 계획을 등록했습니다', {exact: false}).first().waitFor();
     await manager.getByText('롤백 리허설 검증', {exact: true}).first().waitFor();
     for (const msId of ['step-1', 'step-2']) {
       await manager.locator(`[data-milestone-key="REL-2026.12.20:${msId}"] .ms-pass-btn`).click();

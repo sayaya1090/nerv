@@ -2575,17 +2575,17 @@ func cmdInternalNetBridge(args []string) int {
 }
 
 func printUsage() {
-	fmt.Println(`NERV — 관리자 중심 문제 해결, 산출물 및 릴리스 거버넌스 런타임
+	fmt.Println(`NERV — 관리자 중심 문제 해결, 산출물 및 릴리즈 거버넌스 런타임
 
 빠른 조작 (일상 감독):
-  nerv status                                    결정 수신함, 에이전트 맥박, 케이스, 릴리스 통합 상황판
+  nerv status                                    결정 수신함, 에이전트 맥박, 케이스, 릴리즈 통합 상황판
   nerv decide 1 1                                수신함 #1번 안건을 1번 권장 선택지로 즉시 승인
   nerv agents [report ...]                       에이전트 런타임 가용성, 쿼터 소진 및 리셋 시각 조회/갱신
   nerv seat switch -id SEAT -delegate AGENT      쿼터 소진 시 에이전트 지식을 유지한 채 대체 런타임으로 전환
   nerv seat ask -id SEAT [-session S] -q "..."   대기 중인 담당 에이전트에 멀티세션 질문 보내기
   nerv feedback [list | add ...]                 외부 고객(open) 및 내부 QA/관측(secure) 피드백 수렴
   nerv issue [list | new | assign | bundle | close] 이슈 등록, 선택한 이슈로 케이스 만들기/연결 및 에이전트 댓글 종결
-  nerv release [list | plan | test | render ...] 릴리스, 배포, 테스트 일정 관리 및 문서 발행
+  nerv release [list | plan | test | render ...] 릴리즈, 배포, 테스트 일정 관리 및 문서 발행
 
 구성 및 거버넌스:
   nerv init                                      현재 작업공간에 .nerv 원장 및 기본 nerv.toml 생성
@@ -2597,7 +2597,7 @@ func printUsage() {
 	nerv hub [-zone secure|open | publish | triage-stale] 산출물 저장소 조회, 부트스트랩 및 Stale 점검
 	nerv pact [check | submit | ratify] -file PACT 실행 계획(Pact) 검증, 승인 요청 및 승인
 	nerv case [new | investigate | run | steer | retry-learning] 케이스 생성, 조사, 추가 지시 보내기/실행 중단 및 격리 작업공간 실행
-	nerv release [list | plan | test | request-waive | request-deploy | deploy | rollback | ci | gitops | canary | publish-doc | render] 릴리스 및 배포 관문, 관측 및 노트 발행
+	nerv release [list | plan | test | request-waive | request-deploy | deploy | rollback | ci | gitops | canary | publish-doc | render] 릴리즈 및 배포 관문, 관측 및 노트 발행
 	nerv doc [attach | list | export-retro]        옵시디언/컨플루언스 문서 버전 고정 첨부 및 결과 보고서 발행
 	nerv sync [list | ci | pull | push]            외부 트래커(GitHub, GitLab, Jira 업무 항목, Linear 등) 동기화 및 CI 조회
 	nerv usage [-zone secure|open] [-json]         담당 에이전트, 런타임, 케이스별 토큰, 재시도 낭비 및 승인 품질 집계

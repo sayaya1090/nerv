@@ -1065,7 +1065,7 @@
   function rollbackRelease(releaseId,label) {
     if (submitting || pending || !manager || zone!=="secure") return;
     pending={kind:"rollback", releaseId, reason:"운영 콘솔 긴급 롤백"};
-    $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.rollback","배포된 릴리스를 롤백합니다: ")+label;
+    $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.rollback","배포된 릴리즈를 롤백합니다: ")+label;
     openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
   }
   async function postManagerAction(path, body, opts = {}) {
@@ -1133,7 +1133,7 @@
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/docs", payload, {
       doneNotice: res => {
         const dest = res?.published_doc?.url || res?.published_doc?.rel_path || releaseId;
-        return t("shell.done.release_doc", "릴리스 노트를 발행했습니다 ({dest}).", {dest});
+        return t("shell.done.release_doc", "릴리즈 노트를 발행했습니다 ({dest}).", {dest});
       }
     });
   }
@@ -1312,7 +1312,7 @@ Use available project context. Return only JSON with title (string) and mileston
   }
   function planRelease(releaseJson) {
     return postManagerAction("/api/releases", String(releaseJson || "{}"), {
-      doneNotice: res => t("shell.done.release_planned", "새 릴리스 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
+      doneNotice: res => t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
     });
   }
   function updateReleaseMilestone(releaseId, milestoneId, status, artifactUri, waiveDecisionId) {
@@ -1653,10 +1653,10 @@ Use available project context. Return only JSON with title (string) and mileston
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true);}
       } else if (action.kind==="deploy") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.deploy","릴리스 배포를 기록했습니다 ({id}).",{id:action.releaseId}), false, true);}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId}), false, true);}
       } else if (action.kind==="rollback") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/rollback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:action.reason})});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.rollback","릴리스 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true);}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true);}
       } else {
         const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.published?t("shell.done.published","산출물을 개방 구역에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true);}

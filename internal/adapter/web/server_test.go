@@ -1673,7 +1673,7 @@ func TestReviewRound9_AllFiveBackendFindings(t *testing.T) {
 	if _, err := svc.PlanRelease(ctx, delivery.Release{
 		ReleaseID:     "REL-OPEN-R9",
 		Version:       "v2.0.0",
-		Title:         "공개 릴리스 계획",
+		Title:         "공개 릴리즈 계획",
 		Zone:          zone.Open,
 		FreezeDate:    "2026-12-01",
 		ReleaseDate:   "2026-12-05",
@@ -2329,7 +2329,7 @@ func TestReviewRound10_CrossProcessInterruptFullPipelineCancelBlockingDecisionAn
 	// Bonus A: pre-upgrade open Hub release markdown containing secure Case ID is scrubbed on GET /api/hub?zone=open!
 	if err := st.Publish(ctx, port.ArtifactRecord{
 		ArtifactURI: "releases/REL-LEGACY-OPEN", Version: 1, OriginZone: zone.Open,
-		Title: "구버전 릴리스 노트", SHA256: strings.Repeat("a", 64), SourceCaseID: "CASE-R10-PIPE",
+		Title: "구버전 릴리즈 노트", SHA256: strings.Repeat("a", 64), SourceCaseID: "CASE-R10-PIPE",
 		Content: "| ISS-1 | 공개 이슈 | CASE-R10-PIPE |\n",
 	}); err != nil {
 		t.Fatal(err)

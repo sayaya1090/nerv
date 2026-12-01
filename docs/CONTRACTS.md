@@ -667,8 +667,8 @@
 ```
 
 > `Issue`와 `Release`는 범용 이슈 트래커를 대체하는 무거운 문서 저장소가 아니라 **오염(`tainted`) 전파, 케이스 연결, 일회성 배포 승인 CAS를 강제하는 얇은 통제 봉투(`Thin Governance Envelope`)**입니다. GitHub Issues/PR(`#N`), GitLab Issues/MR(`!N`), Jira, Linear, Sentry 등을 사용하는 환경에서는 `external_ref`, `external_url`과 `external_pr_refs[]`, `external_pr_urls[]`를 매핑하며, 서버(`ResolveExternalLinks`)가 `http://`/`https://` 스킴/호스트 검증 및 자격 증명 제거(`SanitizeExternalHTTPURL`)를 거친 클릭 가능한 링크 배열(`external_links: [{label, url, kind, provider}]`)만 웹 UI로 내려보냅니다.
-> - **교차 구역(`open → secure`) 케이스 연결 비노출 불변식**: `open` 이슈를 `secure` 케이스에 배정할 때 `ledger/open/global.jsonl`에는 `active_case_id`를 비워 두고 `ledger/secure/cross-zone-issue-cases.json`에만 연결을 보관합니다. 따라서 `open` 열람자 화면뿐 아니라 `open` 릴리스 마크다운 산출물(`RenderReleaseMarkdown`)에도 비공개 `secure` 케이스 ID가 노출되지 않습니다.
-> - **종결 자격 검증 불변식 (`ErrIssueVerificationRequired`)**: `not_needed` / `duplicate` 종결은 `wontfix`로 기록되며, 릴리스 준비도를 통과하는 `completed` 종결(`status: "verified"`)은 연결된 케이스가 `verified`/`closed`(중단 제외)이거나 외부 PR 병합 검증(`externally_verified == true`)이 확인된 경우에만 허용됩니다. 폐쇄망(`airgapped`)에서는 외부 API 없이 동일 스키마로 완결 동작합니다.
+> - **교차 구역(`open → secure`) 케이스 연결 비노출 불변식**: `open` 이슈를 `secure` 케이스에 배정할 때 `ledger/open/global.jsonl`에는 `active_case_id`를 비워 두고 `ledger/secure/cross-zone-issue-cases.json`에만 연결을 보관합니다. 따라서 `open` 열람자 화면뿐 아니라 `open` 릴리즈 마크다운 산출물(`RenderReleaseMarkdown`)에도 비공개 `secure` 케이스 ID가 노출되지 않습니다.
+> - **종결 자격 검증 불변식 (`ErrIssueVerificationRequired`)**: `not_needed` / `duplicate` 종결은 `wontfix`로 기록되며, 릴리즈 준비도를 통과하는 `completed` 종결(`status: "verified"`)은 연결된 케이스가 `verified`/`closed`(중단 제외)이거나 외부 PR 병합 검증(`externally_verified == true`)이 확인된 경우에만 허용됩니다. 폐쇄망(`airgapped`)에서는 외부 API 없이 동일 스키마로 완결 동작합니다.
 
 ### 7.2 릴리즈, 테스트 일정, 배포 게이트 (`Release`)
 
@@ -854,7 +854,7 @@
 | `POST /api/seats/{seatID}/switch` | `secure` 관리자 전용 담당 에이전트 3축 라우팅(모델/모델 연결 프로필/에이전트 런타임) 무손실 전환 엔드포인트입니다. |
 | `POST /api/seats/{seatID}/dream` | `secure` 관리자 전용 지정 담당 에이전트 지식 정리(`Dream`) 실행 엔드포인트입니다. |
 | `DELETE /api/seats/{seatID}/dossier/{entryID}` | 지정 에이전트 지식(`Role Dossier`)에서 오학습된 원칙/교정을 즉시 제거하고 전역 원장에 수동 삭제 이벤트를 기록합니다. |
-| `GET /api/releases?zone=secure\|open` | 로컬 릴리스 일정, 실시간 배포 준비도(`CheckReadiness`), 구역 필터링된 피드백→이슈→케이스→릴리스 추적 그래프(`external_links`, `case_links`, `has_connector_ci` 포함) 데이터를 외부 커넥터 지연 없이 즉시 반환합니다. |
+| `GET /api/releases?zone=secure\|open` | 로컬 릴리즈 일정, 실시간 배포 준비도(`CheckReadiness`), 구역 필터링된 피드백→이슈→케이스→릴리즈 추적 그래프(`external_links`, `case_links`, `has_connector_ci` 포함) 데이터를 외부 커넥터 지연 없이 즉시 반환합니다. |
 | `GET /api/releases/ci?zone=secure\|open` | 가시 구역의 GitHub 워크플로 커넥터들을 병렬 조회해 최신 CI 워크플로 보고서(`connector_ci`, 조회 실패 시 `error` 포함)를 반환합니다. |
 | `POST /api/releases` | `secure` 관리자 전용 신규 릴리즈 계획 등록 엔드포인트입니다 (중복 ID 재덮어쓰기 `409 Conflict` 방어). |
 | `POST /api/releases/{releaseID}/milestones/{milestoneID}` | `secure` 관리자 전용 릴리즈 테스트 마일스톤 상태/증적 갱신 엔드포인트입니다. |
@@ -909,7 +909,7 @@
 3. **중단 후 복구 계약 (`Crash & Partial-Write Recovery`)**:
    - 케이스가 `crest_review`, `cell_running`, `gate_checking`, `integrating` 어느 상태에서 중단되더라도 동일 비준 `Pact`로 `ExecutePact`를 재호출하면 현재 `deployment_tier` 허용 여부를 대조한 뒤 체크포인트(`refs/nerv/checkpoints/*`)부터 이어서 완주합니다.
    - 케이스 종료(`case.closed`) 시 학습 계획(`learning`)을 함께 기록해 프로세스 중단 시에도 다음 Dossier 조회 시점에 누락 없이 복구 반영(`ApplyCaseLearning`)합니다.
-   - `PlanRelease`, `DeployRelease`, `RollbackRelease`에서 원장 기록 후 허브 성적표(`releases/<id>`) 게시만 실패한 경우 동일 명령 재실행으로 기존 릴리스 상태를 덮어쓰지 않고 허브 산출물만 멱등 복구하며, `BundleIssuesIntoNewCase`도 케이스 개설 후 일부 이슈 바인딩이 실패하면 동일 `(case_id, goal, zone)` 재시도로 남은 이슈 연결을 완료합니다.
+   - `PlanRelease`, `DeployRelease`, `RollbackRelease`에서 원장 기록 후 허브 성적표(`releases/<id>`) 게시만 실패한 경우 동일 명령 재실행으로 기존 릴리즈 상태를 덮어쓰지 않고 허브 산출물만 멱등 복구하며, `BundleIssuesIntoNewCase`도 케이스 개설 후 일부 이슈 바인딩이 실패하면 동일 `(case_id, goal, zone)` 재시도로 남은 이슈 연결을 완료합니다.
    - 에이전트 설정/훅 보호 경로 불변식(아래 AC-08)은 `.opencode/`, `opencode.json`, `opencode.jsonc`, `GEMINI.md`까지 동일하게 적용됩니다.
 4. **장애/경합 수용 기준 9항목 (`Acceptance Invariants`)**:
    - **AC-01 (개정 헌장 재비준 차단)**: 승인 후 1필드라도 바뀐 `Pact`를 기존 결정 ID로 비준 시도 시 `ErrPactIntegrityMismatch` 반환.
