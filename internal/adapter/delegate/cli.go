@@ -95,15 +95,13 @@ func (d *CLIDelegate) SupportsResidentExecution() bool {
 	}
 	switch d.cfg.Harness {
 	case "claude", "agy", "magi":
-		if d.cfg.WorkerContext == nil || d.cfg.DisableOSSandbox {
+		if d.cfg.WorkerContext == nil {
 			return false
 		}
 		bin, err := exec.LookPath(d.binaryName())
 		return err == nil && d.isNativeHarnessBinary(bin)
 	case "codex", "opencode":
-		// Codex (`exec resume <id>`) and OpenCode (`run --session <id>`) persist native
-		// session state in sessionHome, so dialogue and case work transparently share the
-		// same AcquireSessionCell worktree and native session across turns.
+		// These adapters also support session worktrees in short-lived CLI commands.
 		return true
 	default:
 		return false
@@ -153,8 +151,9 @@ func (c *consultOnlyDelegate) Interrupt(ctx context.Context, runID string) error
 }
 
 type activeProc struct {
-	pgid int
-	done chan struct{}
+	pgid   int
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // CLIDelegate implements port.DelegateAdapter with default-on OS sandboxing, loopback egress proxying
@@ -454,6 +453,17 @@ func (d *CLIDelegate) Interrupt(ctx context.Context, runID string) error {
 		return fmt.Errorf("%w: %q", ErrRunNotFound, runID)
 	}
 
+	if ap.cancel != nil {
+		ap.cancel()
+		select {
+		case <-ap.done:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(d.cfg.InterruptGrace + postSIGKILLWaitLimit):
+			return ErrDelegateInterruptTimeout
+		}
+	}
 	if err := syscall.Kill(-ap.pgid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return err
 	}
@@ -742,23 +752,39 @@ func (d *CLIDelegate) runProcessWithSession(
 		}
 	}
 	writeSession := !readOnly && residentWrite
-	if d.cfg.WorkerContext != nil && (readOnly || writeSession) && schemaFile == "" && !d.cfg.DisableOSSandbox && effectiveZone == zone.Secure &&
-		(d.cfg.Harness == "agy" || d.cfg.Harness == "magi" || d.cfg.Harness == "claude") {
+	if d.cfg.WorkerContext != nil && (readOnly || writeSession) && schemaFile == "" {
 		if binary, e := exec.LookPath(d.binaryName()); e == nil && d.isNativeHarnessBinary(binary) {
 			ep, e := d.resolveEffectiveEndpoint(effectiveZone, reqEP)
 			if e != nil {
 				return port.RunOutput{}, e
 			}
-			signature, e := json.Marshal([]any{workdir, ep, readOnly, allowProtectedWrites, baseArgv, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone)})
+			workerArgs := tryArgv
+			turn := residentTurn{id: runID, prompt: stdinText, output: onOutput, question: onQuestion}
+			sessionArgs := baseArgv
+			switch d.cfg.Harness {
+			case "codex", "opencode", "agy":
+				sessionArgs = nil
+				for i := 0; i < len(baseArgv); i++ {
+					if (baseArgv[i] == "--file" || baseArgv[i] == "--image") && i+1 < len(baseArgv) {
+						i++
+						turn.images = append(turn.images, baseArgv[i])
+						continue
+					}
+					sessionArgs = append(sessionArgs, baseArgv[i])
+				}
+				workerArgs = sessionArgs
+			}
+			rotateOAuth := d.cfg.Harness == "agy" && (ep.Name == "" && ep.BaseURL == "" || isAntigravityOAuthEndpoint(ep))
+			signature, e := json.Marshal([]any{workdir, ep, readOnly, allowProtectedWrites, sessionArgs, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone)})
 			if e != nil {
 				return port.RunOutput{}, e
 			}
-			return d.consultResident(ctx, sessionHome, sha256.Sum256(signature), runID, stdinText, onOutput, onQuestion, func(w *consultWorker) error {
+			return d.consultResident(ctx, sessionHome, sha256.Sum256(signature), turn, rotateOAuth, func(w *consultWorker) error {
 				w.writeSession = writeSession
 				if d.cfg.WorkerChanged != nil {
 					w.setRunning = func(running bool) { d.cfg.WorkerChanged(effectiveZone, seatID, sessionID, running) }
 				}
-				_, err := d.runProcessInternal(w.ctx, "", sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, "", tryArgv, "", nil, w)
+				_, err := d.runProcessInternal(w.ctx, "", sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, "", workerArgs, "", nil, w)
 				return err
 			})
 		}
@@ -1035,7 +1061,20 @@ func (d *CLIDelegate) runProcessInternal(
 	var openCodePW string
 	var socketDir string
 	if len(resident) > 0 {
-		execArgv = residentArgs(d.cfg.Harness, execArgv)
+		switch d.cfg.Harness {
+		case "agy", "codex", "opencode":
+			resident[0].nativeArgs = slices.Clone(execArgv)
+			if d.cfg.Harness == "codex" {
+				execArgv = []string{"app-server", "--listen", "stdio://"}
+			} else if d.cfg.Harness == "agy" || runtime.GOOS != "darwin" || d.cfg.DisableOSSandbox {
+				execArgv = []string{"acp"}
+				if d.cfg.Harness == "agy" && hasFlagArg(resident[0].nativeArgs, "--sandbox") {
+					execArgv = append(execArgv, "--sandbox")
+				}
+			}
+		default:
+			execArgv = residentArgs(d.cfg.Harness, execArgv)
+		}
 		if d.cfg.Harness == "magi" {
 			// Magi locks the directory containing its executable even with automatic
 			// updates disabled. Give the daemon a private install, never write access to the host install.
@@ -1058,16 +1097,21 @@ func (d *CLIDelegate) runProcessInternal(
 			childEnv = append(childEnv, "MAGI_SOCKET_DIR="+socketDir)
 		}
 	}
+	var clientArgs []string
 	if !d.cfg.DisableOSSandbox {
 		if d.cfg.Harness == "opencode" && nativeHarnessBin && runtime.GOOS == "darwin" {
-			srvURL, extraPort, pw, stopSrv, sErr := startSandboxedOpenCodeServer(ctx, binPath, workdir, childEnv, sbSpec, d.cfg.InterruptGrace)
+			srvURL, extraPort, pw, stopSrv, exited, sErr := startSandboxedOpenCodeServer(ctx, binPath, workdir, childEnv, sbSpec, d.cfg.InterruptGrace)
 			if sErr != nil {
 				return port.RunOutput{}, sErr
 			}
 			defer stopSrv()
+			if len(resident) > 0 {
+				resident[0].serverExited = exited
+			}
 			openCodePW = pw
 			sbSpec.ExtraAllowedLocalPort = extraPort
 			execArgv = rewriteOpenCodeServerArgs(execArgv, srvURL)
+			clientArgs = execArgv
 			childEnv = append(childEnv, "OPENCODE_SERVER_PASSWORD="+pw, "OPENCODE_PASSWORD="+pw)
 		}
 		execBin, execArgv, err = WrapWithOSSandbox(binPath, execArgv, sbSpec)
@@ -1099,6 +1143,10 @@ func (d *CLIDelegate) runProcessInternal(
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = defaultProcessWaitDelay
 	if len(resident) > 0 {
+		w := resident[0]
+		if w.serverExited != nil {
+			return port.RunOutput{}, d.serveOpenCodeTurns(w, persistentHome, binPath, sbSpec, clientArgs, childEnv, redactSecrets)
+		}
 		return port.RunOutput{}, d.serveResident(resident[0], cmd, socketDir, persistentHome, redactSecrets)
 	}
 	if stdinText != "" {

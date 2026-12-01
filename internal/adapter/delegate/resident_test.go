@@ -44,7 +44,7 @@ done`)
 	}
 	var pid string
 	for _, n := range []string{"1", "2"} {
-		out, err := d.consultResident(ctx, home, [32]byte{}, "run", "hello", nil, nil, start)
+		out, err := d.consultResident(ctx, home, [32]byte{}, residentTurn{id: "run", prompt: "hello"}, false, start)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -76,30 +76,16 @@ func TestAgyUsageStartsAtTurnOffset(t *testing.T) {
 	}
 }
 
-func TestStreamTurnEmitsAgyStepUpdates(t *testing.T) {
-	wire := strings.Join([]string{
-		`{"event":"init","conversation_id":"conv-1"}`,
-		`{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}`,
-		`{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"run_command","summary":"go test ./..."}}`,
-		`{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"완료했습니다."}}`,
-		`{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"완료했습니다."}}`,
-	}, "\n") + "\n"
-	var stdin bytes.Buffer
-	sc := bufio.NewScanner(strings.NewReader(wire))
-	var chunks []string
-	var qText string
-	raw, sid, needsInput, err := streamTurn("agy", &stdin, sc, "hello", func(s string) {
-		chunks = append(chunks, s)
-	}, true, &qText)
-	if err != nil {
-		t.Fatalf("streamTurn failed: %v", err)
-	}
-	if sid != "conv-1" || needsInput || !strings.Contains(raw, "완료했습니다.") {
-		t.Fatalf("unexpected result: sid=%q needsInput=%v raw=%q", sid, needsInput, raw)
-	}
-	joined := strings.Join(chunks, "")
-	if !strings.Contains(joined, "[run_command] go test ./...") || !strings.Contains(joined, "완료했습니다.") {
-		t.Fatalf("expected live step_update emissions for agy, got %q", joined)
+func TestACPStreamsToolAndText(t *testing.T) {
+	frames := make(chan rpcMessage, 3)
+	frames <- rpcMessage{Method: "session/update", Params: json.RawMessage(`{"sessionId":"s","update":{"sessionUpdate":"tool_call","title":"go test ./..."}}`)}
+	frames <- rpcMessage{Method: "session/update", Params: json.RawMessage(`{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"완료했습니다."}}}`)}
+	frames <- rpcMessage{ID: json.RawMessage("1"), Result: json.RawMessage(`{"stopReason":"end_turn"}`)}
+	var input, display bytes.Buffer
+	r := nativeRPC{input: json.NewEncoder(&input), frames: frames}
+	out, err := r.turn(t.Context(), t.Context(), "agy", "s", nil, residentTurn{prompt: "hello", output: func(s string) { display.WriteString(s) }}, nil)
+	if err != nil || out.Text != "완료했습니다." || !strings.Contains(display.String(), "go test ./...") {
+		t.Fatalf("turn=%+v err=%v display=%s", out, err, display.String())
 	}
 }
 
@@ -233,7 +219,7 @@ func TestMagiQuestionAnswersOriginalCall(t *testing.T) {
 			t.Fatalf("question %q %q %v", id, question, options)
 		}
 		return func() { withdrawn++ }, reply(ctx, options[1])
-	})
+	}, nil)
 	if err != nil || needs || withdrawn != 1 {
 		t.Fatalf("turn: %v, awaiting: %v, withdrawn: %d", err, needs, withdrawn)
 	}

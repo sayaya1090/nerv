@@ -130,10 +130,10 @@ func startSandboxedOpenCodeServer(
 	baseEnv []string,
 	spec SandboxSpec,
 	grace time.Duration,
-) (serverURL string, extraPort string, pw string, stop func(), err error) {
+) (serverURL string, extraPort string, pw string, stop func(), exited <-chan struct{}, err error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return "", "", "", nil, err
+		return "", "", "", nil, nil, err
 	}
 	portNum := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
@@ -141,15 +141,15 @@ func startSandboxedOpenCodeServer(
 
 	var pwBytes [24]byte
 	if _, err := rand.Read(pwBytes[:]); err != nil {
-		return "", "", "", nil, err
+		return "", "", "", nil, nil, err
 	}
 	secretPW := hex.EncodeToString(pwBytes[:])
 
 	spec.ExtraAllowedLocalPort = portStr
-	srvArgs := []string{"serve", "--hostname", "127.0.0.1", "--port", portStr}
+	srvArgs := []string{"serve", "--stdio", "--hostname", "127.0.0.1", "--port", portStr}
 	sbBin, sbArgv, err := WrapWithOSSandbox(binPath, srvArgs, spec)
 	if err != nil {
-		return "", "", "", nil, err
+		return "", "", "", nil, nil, err
 	}
 
 	srvEnv := append([]string(nil), baseEnv...)
@@ -161,10 +161,15 @@ func startSandboxedOpenCodeServer(
 	cmd.Dir = workdir
 	cmd.Env = srvEnv
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	var srvStderr strings.Builder
+	srvStderr := cappedBuffer{limit: 8192}
 	cmd.Stderr = &srvStderr
+	lease, err := cmd.StdinPipe()
+	if err != nil {
+		return "", "", "", nil, nil, err
+	}
 	if err := cmd.Start(); err != nil {
-		return "", "", "", nil, err
+		_ = lease.Close()
+		return "", "", "", nil, nil, err
 	}
 
 	pgid := cmd.Process.Pid
@@ -175,6 +180,12 @@ func startSandboxedOpenCodeServer(
 	}()
 
 	cleanup := func() {
+		_ = lease.Close()
+		select {
+		case <-done:
+			return
+		default:
+		}
 		_ = syscall.Kill(-pgid, syscall.SIGTERM)
 		select {
 		case <-done:
@@ -191,13 +202,13 @@ func startSandboxedOpenCodeServer(
 		select {
 		case <-ctx.Done():
 			cleanup()
-			return "", "", "", nil, ctx.Err()
+			return "", "", "", nil, nil, ctx.Err()
 		case <-done:
 			cleanup()
 			if detail := strings.TrimSpace(srvStderr.String()); detail != "" {
-				return "", "", "", nil, fmt.Errorf("opencode sandboxed server exited prematurely: %s", detail)
+				return "", "", "", nil, nil, fmt.Errorf("opencode sandboxed server exited prematurely: %s", detail)
 			}
-			return "", "", "", nil, fmt.Errorf("opencode sandboxed server exited prematurely")
+			return "", "", "", nil, nil, fmt.Errorf("opencode sandboxed server exited prematurely")
 		default:
 		}
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
@@ -205,13 +216,13 @@ func startSandboxedOpenCodeServer(
 		if resp, rErr := httpClient.Do(req); rErr == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				return "http://127.0.0.1:" + portStr, portStr, secretPW, cleanup, nil
+				return "http://127.0.0.1:" + portStr, portStr, secretPW, cleanup, done, nil
 			}
 		}
 		time.Sleep(80 * time.Millisecond)
 	}
 	cleanup()
-	return "", "", "", nil, fmt.Errorf("timed out waiting for sandboxed opencode server on port %s", portStr)
+	return "", "", "", nil, nil, fmt.Errorf("timed out waiting for sandboxed opencode server on port %s", portStr)
 }
 
 func rewriteOpenCodeServerArgs(argv []string, serverURL string) []string {

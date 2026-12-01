@@ -1,0 +1,550 @@
+package delegate
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+// A cancelled turn gets a chance to drain its native interrupt acknowledgement.
+// If it cannot, retire the worker before accepting another request on the stream.
+func (d *CLIDelegate) nativeTurns(w *consultWorker, exited <-chan struct{}, run func(context.Context, residentTurn) (port.RunOutput, error)) error {
+	if w.setRunning != nil {
+		w.setRunning(true)
+		defer w.setRunning(false)
+	}
+	for {
+		select {
+		case <-w.retire:
+			return nil
+		case <-exited:
+			return errors.New("native session server exited")
+		case <-w.ctx.Done():
+			return w.ctx.Err()
+		case t := <-w.turns:
+			start := time.Now()
+			ctx, cancel := context.WithCancel(t.ctx)
+			stopShutdown := context.AfterFunc(w.ctx, cancel)
+			done := make(chan struct{})
+			ap := &activeProc{cancel: cancel, done: done}
+			d.mu.Lock()
+			d.procs[t.id] = ap
+			d.mu.Unlock()
+			stopWatch := context.AfterFunc(ctx, func() {
+				select {
+				case <-done:
+				case <-time.After(d.cfg.InterruptGrace):
+					w.stop()
+				}
+			})
+			out, err := run(ctx, t)
+			if ctx.Err() != nil {
+				err = ctx.Err()
+			}
+			stopWatch()
+			stopShutdown()
+			d.mu.Lock()
+			delete(d.procs, t.id)
+			close(done)
+			d.mu.Unlock()
+			cancel()
+			out.ModelFamily = d.ModelFamily()
+			out.DurationMS = time.Since(start).Milliseconds()
+			t.reply <- turnResult{out, err}
+			if err != nil && !errors.Is(err, errHeadlessCommandDenied) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+		}
+	}
+}
+
+func (d *CLIDelegate) serveOpenCodeTurns(w *consultWorker, home, bin string, spec SandboxSpec, args, env, secrets []string) error {
+	return d.nativeTurns(w, w.serverExited, func(ctx context.Context, t residentTurn) (port.RunOutput, error) {
+		argv := args
+		if id := readPersistedNativeSessionID(home, "opencode"); id != "" {
+			var ok bool
+			argv, ok = InjectNativeResumeArg("opencode", args, id)
+			if !ok {
+				return port.RunOutput{}, errors.New("invalid OpenCode session binding")
+			}
+		}
+		argv, err := AppendImageInputArgs("opencode", argv, t.images)
+		if err != nil {
+			return port.RunOutput{}, err
+		}
+		exe, argv, err := WrapWithOSSandbox(bin, argv, spec)
+		if err != nil {
+			return port.RunOutput{}, err
+		}
+		cmd := exec.CommandContext(ctx, exe, argv...)
+		cmd.Dir, cmd.Env = spec.Workdir, env
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+		cmd.WaitDelay = d.cfg.InterruptGrace
+		cmd.Stdin = strings.NewReader(t.prompt)
+		raw := &cappedBuffer{limit: maxDelegateCaptureBytes}
+		log := &cappedBuffer{limit: 8192}
+		cmd.Stderr = log
+		output, err := cmd.StdoutPipe()
+		if err != nil {
+			return port.RunOutput{}, err
+		}
+		if err = cmd.Start(); err != nil {
+			return port.RunOutput{}, err
+		}
+		lines := bufio.NewScanner(io.TeeReader(output, raw))
+		lines.Buffer(make([]byte, 65536), maxDelegateCaptureBytes)
+		bound := readPersistedNativeSessionID(home, "opencode")
+		for lines.Scan() {
+			line := lines.Text()
+			if id := ExtractNativeSessionID("opencode", line); id != "" && id != bound {
+				writePersistedNativeSessionID(home, "opencode", id)
+				bound = id
+			}
+			if text := normalizeAgentStreamLine(line); t.output != nil && text != "" {
+				t.output(zone.RedactSecrets(text, secrets...) + "\n")
+			}
+		}
+		if lines.Err() != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		err = cmd.Wait()
+		if lines.Err() != nil {
+			return port.RunOutput{}, lines.Err()
+		}
+		if err != nil {
+			return port.RunOutput{}, fmt.Errorf("opencode run: %w: %s", err, zone.RedactSecrets(log.String(), secrets...))
+		}
+		result := raw.String()
+		if msg := ExtractHarnessErrorMessage("opencode", result); msg != "" {
+			return port.RunOutput{}, errors.New(zone.RedactSecrets(msg, secrets...))
+		}
+		text, tokens := NormalizeOpenCodeOutput(result, false)
+		return port.RunOutput{Text: zone.RedactSecrets(text, secrets...), TokensUsed: tokens, CacheUsage: readCacheUsage("opencode", result), NeedsUserInput: DetectHarnessUserInputRequest(result), QuestionText: zone.RedactSecrets(harnessQuestionText(result), secrets...)}, nil
+	})
+}
+
+type rpcMessage struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
+	Result json.RawMessage `json:"result"`
+	Error  *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+type nativeRPC struct {
+	input  *json.Encoder
+	frames <-chan rpcMessage
+	next   int
+}
+
+func (r *nativeRPC) send(method string, params any, request bool) (string, error) {
+	msg := map[string]any{"jsonrpc": "2.0", "method": method, "params": params}
+	id := ""
+	if request {
+		r.next++
+		msg["id"] = r.next
+		id = fmt.Sprint(r.next)
+	}
+	return id, r.input.Encode(msg)
+}
+func (r *nativeRPC) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	id, err := r.send(method, params, true)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case m, ok := <-r.frames:
+			if !ok {
+				return nil, io.ErrUnexpectedEOF
+			}
+			if m.Method != "" {
+				if len(m.ID) > 0 {
+					if err := r.unsupported(m); err != nil {
+						return nil, err
+					}
+				}
+				continue
+			}
+			if string(m.ID) == id {
+				if m.Error != nil {
+					return nil, fmt.Errorf("%s: %s", method, m.Error.Message)
+				}
+				return m.Result, nil
+			}
+		}
+	}
+}
+func (r *nativeRPC) unsupported(m rpcMessage) error {
+	return r.input.Encode(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32601, "message": "unsupported client request"}})
+}
+
+func firstArg(args []string, flag string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Writer, sc *bufio.Scanner, exited <-chan struct{}, secrets []string) error {
+	frames := make(chan rpcMessage, 16)
+	pump, stop := context.WithCancel(w.ctx)
+	defer stop()
+	go func() {
+		defer close(frames)
+		for sc.Scan() {
+			var m rpcMessage
+			if json.Unmarshal(sc.Bytes(), &m) != nil {
+				continue
+			}
+			select {
+			case frames <- m:
+			case <-pump.Done():
+				return
+			}
+		}
+	}()
+	r := &nativeRPC{input: json.NewEncoder(in), frames: frames}
+	setup, cancel := context.WithTimeout(w.ctx, 60*time.Second)
+	defer cancel()
+	id := readPersistedNativeSessionID(home, d.cfg.Harness)
+	var err error
+	if d.cfg.Harness == "codex" {
+		id, err = r.codexSession(setup, cwd, id, w.nativeArgs)
+	} else {
+		id, err = r.acpSession(setup, cwd, id, w.nativeArgs)
+	}
+	if err != nil {
+		return errors.New(zone.RedactSecrets(err.Error(), secrets...))
+	}
+	if id == "" {
+		return errors.New("native server returned empty session id")
+	}
+	writePersistedNativeSessionID(home, d.cfg.Harness, id)
+	cancel()
+	return d.nativeTurns(w, exited, func(ctx context.Context, t residentTurn) (port.RunOutput, error) {
+		var transcript string
+		var offset int64
+		if d.cfg.Harness == "agy" {
+			transcript = agyTranscript(home, id)
+			if info, e := os.Stat(transcript); e == nil {
+				offset = info.Size()
+			}
+		}
+		out, err := r.turn(ctx, w.ctx, d.cfg.Harness, id, w.nativeArgs, t, secrets)
+		if transcript != "" {
+			if usage := agyTranscriptUsage(transcript, offset); usage != nil {
+				out.CacheUsage = usage
+			}
+		}
+		if err != nil {
+			return out, errors.New(zone.RedactSecrets(err.Error(), secrets...))
+		}
+		return out, nil
+	})
+}
+func (r *nativeRPC) codexSession(ctx context.Context, cwd, id string, args []string) (string, error) {
+	if _, err := r.call(ctx, "initialize", map[string]any{"clientInfo": map[string]string{"name": "nerv", "version": "1"}, "capabilities": map[string]bool{"experimentalApi": true}}); err != nil {
+		return "", err
+	}
+	if _, err := r.send("initialized", map[string]any{}, false); err != nil {
+		return "", err
+	}
+	params := map[string]any{"cwd": cwd, "approvalPolicy": "never", "sandbox": firstArg(args, "--sandbox")}
+	if model := firstArg(args, "--model"); model != "" {
+		params["model"] = model
+	}
+	method := "thread/start"
+	if id != "" {
+		method = "thread/resume"
+		params["threadId"] = id
+	}
+	raw, err := r.call(ctx, method, params)
+	if err != nil {
+		return "", err
+	}
+	var result struct{ Thread struct{ ID string } }
+	err = json.Unmarshal(raw, &result)
+	return result.Thread.ID, err
+}
+func (r *nativeRPC) acpSession(ctx context.Context, cwd, id string, args []string) (string, error) {
+	if _, err := r.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}}); err != nil {
+		return "", err
+	}
+	params := map[string]any{"cwd": cwd, "mcpServers": []any{}}
+	method := "session/new"
+	if id != "" {
+		method = "session/load"
+		params["sessionId"] = id
+	}
+	raw, err := r.call(ctx, method, params)
+	if err != nil {
+		return "", err
+	}
+	if id == "" {
+		var result struct{ SessionID string }
+		if err = json.Unmarshal(raw, &result); err != nil {
+			return "", err
+		}
+		id = result.SessionID
+	}
+	for _, opt := range []struct{ key, flag string }{{"mode", "--agent"}, {"mode", "--mode"}, {"model", "--model"}} {
+		if value := firstArg(args, opt.flag); value != "" {
+			if opt.flag == "--mode" && value == "auto" {
+				value = "accept-edits"
+			}
+			if _, err = r.call(ctx, "session/set_config_option", map[string]string{"sessionId": id, "configId": opt.key, "value": value}); err != nil {
+				return "", err
+			}
+		}
+	}
+	return id, nil
+}
+
+type nativeUpdate struct {
+	ThreadID, TurnID, SessionID, Delta string
+	Turn                               struct {
+		ID, Status string
+		Error      *struct{ Message string }
+	}
+	Item       struct{ Type, Text, Phase, Command string }
+	TokenUsage struct {
+		Last struct{ TotalTokens, InputTokens, CachedInputTokens int }
+	}
+	Questions []struct{ ID, Question string }
+	Update    struct {
+		SessionUpdate, Title string
+		Content              struct{ Type, Text string }
+		Entries              []struct{ Content, Status string }
+	}
+	Plan []struct {
+		Step   string `json:"step"`
+		Status string `json:"status"`
+	}
+	Options []struct{ OptionID, Kind string }
+}
+
+func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args []string, t residentTurn, secrets []string) (port.RunOutput, error) {
+	var out port.RunOutput
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
+	codex := harness == "codex"
+	input := []map[string]string{{"type": "text", "text": t.prompt}}
+	method := "session/prompt"
+	params := map[string]any{"sessionId": id}
+	if codex {
+		method = "turn/start"
+		params = map[string]any{"threadId": id}
+		for _, path := range t.images {
+			input = append(input, map[string]string{"type": "localImage", "path": path})
+		}
+		params["input"] = input
+	} else {
+		for _, path := range t.images {
+			u := url.URL{Scheme: "file", Path: path}
+			input = append(input, map[string]string{"type": "resource_link", "uri": u.String(), "name": filepath.Base(path), "mimeType": mime.TypeByExtension(filepath.Ext(path))})
+		}
+		params["prompt"] = input
+	}
+	request, err := r.send(method, params, true)
+	if err != nil {
+		return out, err
+	}
+	var turnID string
+	cancelled := false
+	cancelCh := ctx.Done()
+	interrupt := func() error {
+		if !codex {
+			_, err := r.send("session/cancel", map[string]string{"sessionId": id}, false)
+			return err
+		}
+		if turnID != "" {
+			_, err := r.send("turn/interrupt", map[string]string{"threadId": id, "turnId": turnID}, true)
+			return err
+		}
+		return nil
+	}
+	text := &cappedBuffer{limit: maxDelegateCaptureBytes}
+	emit := func(s string) {
+		if t.output != nil && s != "" {
+			t.output(zone.RedactSecrets(s, secrets...))
+		}
+	}
+	for {
+		select {
+		case <-lifetime.Done():
+			return out, lifetime.Err()
+		case <-cancelCh:
+			cancelled = true
+			cancelCh = nil
+			if err := interrupt(); err != nil {
+				return out, err
+			}
+		case m, ok := <-r.frames:
+			if !ok {
+				return out, io.ErrUnexpectedEOF
+			}
+			if m.Method == "" {
+				if string(m.ID) != request {
+					continue
+				}
+				if m.Error != nil {
+					return out, errors.New(m.Error.Message)
+				}
+				if !codex {
+					var result struct {
+						StopReason string
+						Usage      *struct{ TotalTokens, InputTokens, CachedReadTokens, CachedWriteTokens int }
+					}
+					if err := json.Unmarshal(m.Result, &result); err != nil {
+						return out, err
+					}
+					if result.StopReason == "cancelled" {
+						return out, context.Canceled
+					}
+					if u := result.Usage; u != nil {
+						out.TokensUsed = u.TotalTokens
+						out.CacheUsage = &port.CacheUsage{InputTokens: u.InputTokens + u.CachedWriteTokens + u.CachedReadTokens, ReadTokens: u.CachedReadTokens}
+					}
+					out.Text = zone.RedactSecrets(text.String(), secrets...)
+					return out, nil
+				}
+				var started nativeUpdate
+				if err := json.Unmarshal(m.Result, &started); err != nil {
+					return out, err
+				}
+				turnID = started.Turn.ID
+				if turnID == "" {
+					return out, errors.New("turn/start returned no turn id")
+				}
+				if cancelled {
+					if err := interrupt(); err != nil {
+						return out, err
+					}
+				}
+				continue
+			}
+			var ev nativeUpdate
+			if err := json.Unmarshal(m.Params, &ev); err != nil {
+				return out, err
+			}
+			if (ev.ThreadID != "" && ev.ThreadID != id) || (ev.SessionID != "" && ev.SessionID != id) {
+				if len(m.ID) > 0 {
+					if err := r.unsupported(m); err != nil {
+						return out, err
+					}
+				}
+				continue
+			}
+			if turnID != "" && ev.TurnID != "" && ev.TurnID != turnID {
+				continue
+			}
+			switch m.Method {
+			case "item/agentMessage/delta":
+				emit(ev.Delta)
+			case "item/completed":
+				if ev.Item.Type == "agentMessage" && ev.Item.Text != "" {
+					out.Text = zone.RedactSecrets(ev.Item.Text, secrets...)
+				}
+			case "thread/tokenUsage/updated":
+				u := ev.TokenUsage.Last
+				out.TokensUsed += u.TotalTokens
+				if out.CacheUsage == nil {
+					out.CacheUsage = &port.CacheUsage{}
+				}
+				out.CacheUsage.InputTokens += u.InputTokens
+				out.CacheUsage.ReadTokens += u.CachedInputTokens
+			case "turn/plan/updated":
+				line, _ := json.Marshal(map[string]any{"plan": ev.Plan})
+				// Match the native CLI's lower-case Todo field names.
+				emit(string(line) + "\n")
+			case "turn/completed":
+				if ev.Turn.ID != turnID {
+					continue
+				}
+				switch ev.Turn.Status {
+				case "completed":
+					return out, nil
+				case "interrupted":
+					return out, context.Canceled
+				default:
+					if ev.Turn.Error != nil {
+						return out, errors.New(ev.Turn.Error.Message)
+					}
+					return out, fmt.Errorf("Codex turn %s", ev.Turn.Status)
+				}
+			case "item/tool/requestUserInput":
+				out.NeedsUserInput = true
+				for _, q := range ev.Questions {
+					out.QuestionText += zone.RedactSecrets(q.Question, secrets...) + "\n"
+				}
+				if err := r.input.Encode(map[string]any{"id": m.ID, "result": map[string]any{"answers": map[string]any{}}}); err != nil {
+					return out, err
+				}
+			case "session/request_permission":
+				kind := "reject_once"
+				if hasFlagArg(args, "--auto") || firstArg(args, "--mode") == "auto" {
+					kind = "allow_once"
+				}
+				outcome := map[string]string{"outcome": "cancelled"}
+				for _, opt := range ev.Options {
+					if opt.Kind == kind {
+						outcome = map[string]string{"outcome": "selected", "optionId": opt.OptionID}
+						break
+					}
+				}
+				if err := r.input.Encode(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"outcome": outcome}}); err != nil {
+					return out, err
+				}
+			case "session/update":
+				switch ev.Update.SessionUpdate {
+				case "agent_message_chunk":
+					chunk := ev.Update.Content.Text
+					text.Write([]byte(chunk))
+					emit(chunk)
+				case "tool_call":
+					emit("[tool] " + ev.Update.Title + "\n")
+				case "plan":
+					for _, e := range ev.Update.Entries {
+						mark := " "
+						switch e.Status {
+						case "completed":
+							mark = "x"
+						case "in_progress":
+							mark = "-"
+						}
+						emit("- [" + mark + "] " + e.Content + "\n")
+					}
+				}
+			default:
+				if len(m.ID) > 0 {
+					if err := r.unsupported(m); err != nil {
+						return out, err
+					}
+				}
+			}
+		}
+	}
+}

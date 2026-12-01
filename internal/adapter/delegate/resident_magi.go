@@ -154,9 +154,12 @@ func (m *magiConversation) next() (f magiFrame, err error) {
 	}
 	return
 }
-func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession bool, emit func(string), question port.NativeQuestionHandler) (string, string, bool, error) {
+func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession bool, emit func(string), question port.NativeQuestionHandler, onSubmitted func() func()) (string, string, bool, error) {
 	if err := m.call(ctx, "submit", prompt); err != nil {
 		return "", "", false, err
+	}
+	if onSubmitted != nil {
+		defer onSubmitted()()
 	}
 	var withdraw func()
 	var currentCall string
@@ -257,7 +260,7 @@ func (m *magiConversation) turn(ctx context.Context, prompt string, writeSession
 		emit(string(f.Event))
 		switch ev.Type {
 		case "error", "turn.failed":
-			if !ev.Data.Recovered {
+			if !ev.Data.Recovered && ctx.Err() == nil {
 				return "", "", needsUserInput, fmt.Errorf("magi turn: %s", ev.Data.Message)
 			}
 		case "part.appended", "turn.finished":

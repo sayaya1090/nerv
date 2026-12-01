@@ -17,9 +17,8 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-const workerIdle = 10 * time.Minute
-
 type residentTurn struct {
+	images     []string
 	question   port.NativeQuestionHandler
 	ctx        context.Context
 	id, prompt string
@@ -31,6 +30,9 @@ type turnResult struct {
 	err error
 }
 type consultWorker struct {
+	retire       chan struct{}
+	serverExited <-chan struct{}
+	nativeArgs   []string
 	writeSession bool
 	setRunning   func(bool)
 	ctx          context.Context
@@ -42,7 +44,9 @@ type consultWorker struct {
 	err          error // published by closing done after process cleanup
 }
 
-func (d *CLIDelegate) consultResident(ctx context.Context, home string, signature [32]byte, id, prompt string, output func(string), question port.NativeQuestionHandler, start func(*consultWorker) error) (port.RunOutput, error) {
+func (d *CLIDelegate) consultResident(ctx context.Context, home string, signature [32]byte, turn residentTurn, rotateOAuth bool, start func(*consultWorker) error) (port.RunOutput, error) {
+	turn.ctx = ctx
+	turn.reply = make(chan turnResult, 1)
 	for {
 		if err := ctx.Err(); err != nil {
 			return port.RunOutput{}, err
@@ -54,7 +58,7 @@ func (d *CLIDelegate) consultResident(ctx context.Context, home string, signatur
 		w := d.workers[home]
 		if w == nil {
 			lifetime, stop := context.WithCancel(d.cfg.WorkerContext)
-			w = &consultWorker{ctx: lifetime, stop: stop, signature: signature, startedAt: time.Now(), turns: make(chan residentTurn), done: make(chan struct{})}
+			w = &consultWorker{ctx: lifetime, stop: stop, signature: signature, startedAt: time.Now(), retire: make(chan struct{}), turns: make(chan residentTurn), done: make(chan struct{})}
 			d.workers[home] = w
 			go func() {
 				w.err = start(w)
@@ -66,9 +70,15 @@ func (d *CLIDelegate) consultResident(ctx context.Context, home string, signatur
 			}()
 		}
 		d.mu.Unlock()
-		oauthStale := d.cfg.Harness == "agy" && !w.startedAt.IsZero() && time.Since(w.startedAt) > 30*time.Minute
+		oauthStale := rotateOAuth && !w.startedAt.IsZero() && time.Since(w.startedAt) > 30*time.Minute
 		if w.signature != signature || oauthStale {
-			w.stop()
+			select {
+			case w.retire <- struct{}{}:
+			case <-w.done:
+				continue
+			case <-ctx.Done():
+				return port.RunOutput{}, ctx.Err()
+			}
 			select {
 			case <-w.done:
 				continue
@@ -76,7 +86,6 @@ func (d *CLIDelegate) consultResident(ctx context.Context, home string, signatur
 				return port.RunOutput{}, ctx.Err()
 			}
 		}
-		turn := residentTurn{ctx: ctx, id: id, prompt: prompt, output: output, question: question, reply: make(chan turnResult, 1)}
 		select {
 		case w.turns <- turn:
 			// The worker owns cancellation and will never replay a submitted turn.
@@ -122,9 +131,6 @@ func residentArgs(harness string, argv []string) []string {
 			i++
 			continue
 		}
-		if harness == "agy" && strings.HasPrefix(a, "--print=") {
-			continue
-		}
 		if a == "--verbose" && harness == "claude" {
 			continue
 		}
@@ -137,8 +143,6 @@ func residentArgs(harness string, argv []string) []string {
 	switch harness {
 	case "magi":
 		return append(out, "-daemon", "-client-owned", "-no-update-check")
-	case "agy":
-		return append(out, "--input-format", "stream-json", "--output-format", "stream-json", "--print=")
 	default:
 		return append(out, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose")
 	}
@@ -167,8 +171,7 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 		return err
 	}
 	exited := make(chan struct{})
-	var waitErr error
-	go func() { waitErr = cmd.Wait(); close(exited) }()
+	go func() { _ = cmd.Wait(); close(exited) }()
 	kill := func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	stopWatch := context.AfterFunc(w.ctx, kill)
 	// Close the owner pipe as well as reaping the process group, including provider plugins.
@@ -184,6 +187,9 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 	}()
 	stream := bufio.NewScanner(reader)
 	stream.Buffer(make([]byte, 65536), maxDelegateCaptureBytes)
+	if d.cfg.Harness == "codex" || d.cfg.Harness == "opencode" || d.cfg.Harness == "agy" {
+		return d.serveRPCTurns(w, cmd.Dir, home, in, stream, exited, secrets)
+	}
 	var daemon magiConversation
 	if d.cfg.Harness == "magi" {
 		daemon, err = openMagiConversation(w.ctx, socketDir, readPersistedNativeSessionID(home, "magi"), exited)
@@ -199,118 +205,82 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 		stopRead := context.AfterFunc(w.ctx, daemon.close)
 		defer stopRead()
 	}
-	if w.setRunning != nil {
-		w.setRunning(true)
-		defer w.setRunning(false)
-	}
-	idle := time.NewTimer(workerIdle)
-	defer idle.Stop()
-	for {
-		select {
-		case <-w.ctx.Done():
-			return w.ctx.Err()
-		case <-idle.C:
-			return nil
-		case <-exited:
-			if waitErr != nil {
-				return fmt.Errorf("%s worker exited: %w", d.cfg.Harness, waitErr)
-			}
-			return io.EOF
-		case t := <-w.turns:
-			now := time.Now()
-			var transcript string
-			var offset int64
-			if d.cfg.Harness == "agy" {
-				transcript = agyTranscript(home, readPersistedNativeSessionID(home, "agy"))
-				if fi, e := os.Stat(transcript); e == nil {
-					offset = fi.Size()
+	return d.nativeTurns(w, exited, func(ctx context.Context, t residentTurn) (port.RunOutput, error) {
+		var err error
+		onSubmitted := func() func() {
+			finished := make(chan struct{})
+			stop := context.AfterFunc(ctx, func() {
+				defer close(finished)
+				if d.cfg.Harness == "magi" {
+					request, cancel := context.WithTimeout(w.ctx, d.cfg.InterruptGrace)
+					defer cancel()
+					_ = daemon.call(request, "interrupt", "")
+				} else {
+					_ = json.NewEncoder(in).Encode(map[string]any{"type": "control_request", "request_id": t.id, "request": map[string]string{"subtype": "interrupt"}})
+				}
+			})
+			return func() {
+				if !stop() {
+					<-finished
 				}
 			}
-			ap := &activeProc{pgid: cmd.Process.Pid, done: exited}
-			d.mu.Lock()
-			if t.id != "" {
-				d.procs[t.id] = ap
-			}
-			d.mu.Unlock()
-			stopTurn := context.AfterFunc(t.ctx, w.stop)
-			emitted := false
-			emit := func(line string) {
-				if t.output != nil {
-					if normalized := normalizeAgentStreamLine(line); normalized != "" {
-						t.output(zone.RedactSecrets(normalized, secrets...) + "\n")
-						emitted = true
-					}
-				}
-			}
-			var raw, native string
-			var needsInput bool
-			var questionText string
-			if d.cfg.Harness == "magi" {
-				raw, native, needsInput, err = daemon.turn(w.ctx, t.prompt, w.writeSession, emit, t.question)
-			} else {
-				raw, native, needsInput, err = streamTurn(d.cfg.Harness, in, stream, t.prompt, emit, w.writeSession, &questionText)
-			}
-			stopTurn()
-			d.mu.Lock()
-			delete(d.procs, t.id)
-			d.mu.Unlock()
-			var out port.RunOutput
-			if err == nil {
-				if native != "" {
-					writePersistedNativeSessionID(home, d.cfg.Harness, native)
-				}
-				out.Text, out.TokensUsed = NormalizeHarnessOutput(d.cfg.Harness, raw, false)
-				out.CacheUsage = readCacheUsage(d.cfg.Harness, raw)
-				out.QuestionText = zone.RedactSecrets(questionText, secrets...)
-				out.NeedsUserInput = needsInput || ((t.question == nil || d.cfg.Harness != "magi") && DetectHarnessUserInputRequest(raw))
-				if d.cfg.Harness == "agy" {
-					path := agyTranscript(home, native)
-					if path != transcript {
-						offset = 0
-					}
-					out.CacheUsage = agyTranscriptUsage(path, offset)
-				}
-				out.Text = zone.RedactSecrets(out.Text, secrets...)
-				if msg := ExtractHarnessErrorMessage(d.cfg.Harness, raw); msg != "" && out.Text == "" {
-					if msg == errHeadlessCommandDenied.Error() {
-						err = errHeadlessCommandDenied
-					} else {
-						err = errors.New(msg)
-					}
-				}
-				if out.Text == "" && err == nil && !out.NeedsUserInput {
-					err = errors.New("worker returned an empty response")
-				}
-				if !emitted && t.output != nil && out.Text != "" {
-					t.output(out.Text)
-				}
-			}
-			if t.ctx.Err() != nil {
-				err = t.ctx.Err()
-			} else if err != nil && !errors.Is(err, errHeadlessCommandDenied) {
-				err = errors.New(zone.RedactSecrets(err.Error(), secrets...))
-			}
-			out.ModelFamily = d.ModelFamily()
-			out.DurationMS = time.Since(now).Milliseconds()
-			t.reply <- turnResult{out, err}
-			if err != nil && !errors.Is(err, errHeadlessCommandDenied) {
-				return err
-			}
-			idle.Reset(workerIdle)
 		}
-	}
+		emitted := false
+		emit := func(line string) {
+			if t.output != nil {
+				if normalized := normalizeAgentStreamLine(line); normalized != "" {
+					t.output(zone.RedactSecrets(normalized, secrets...) + "\n")
+					emitted = true
+				}
+			}
+		}
+		var raw, native string
+		var needsInput bool
+		var questionText string
+		if d.cfg.Harness == "magi" {
+			raw, native, needsInput, err = daemon.turn(ctx, t.prompt, w.writeSession, emit, t.question, onSubmitted)
+		} else {
+			raw, native, needsInput, err = claudeTurn(in, stream, t.prompt, emit, &questionText, onSubmitted)
+		}
+		var out port.RunOutput
+		if err == nil {
+			if native != "" {
+				writePersistedNativeSessionID(home, d.cfg.Harness, native)
+			}
+			out.Text, out.TokensUsed = NormalizeHarnessOutput(d.cfg.Harness, raw, false)
+			out.CacheUsage = readCacheUsage(d.cfg.Harness, raw)
+			out.QuestionText = zone.RedactSecrets(questionText, secrets...)
+			out.NeedsUserInput = needsInput || ((t.question == nil || d.cfg.Harness != "magi") && DetectHarnessUserInputRequest(raw))
+			out.Text = zone.RedactSecrets(out.Text, secrets...)
+			if msg := ExtractHarnessErrorMessage(d.cfg.Harness, raw); msg != "" && out.Text == "" {
+				if msg == errHeadlessCommandDenied.Error() {
+					err = errHeadlessCommandDenied
+				} else {
+					err = errors.New(msg)
+				}
+			}
+			if out.Text == "" && err == nil && !out.NeedsUserInput {
+				err = errors.New("worker returned an empty response")
+			}
+			if !emitted && t.output != nil && out.Text != "" {
+				t.output(out.Text)
+			}
+		}
+		if t.ctx.Err() != nil {
+			err = t.ctx.Err()
+		} else if err != nil && !errors.Is(err, errHeadlessCommandDenied) {
+			err = errors.New(zone.RedactSecrets(err.Error(), secrets...))
+		}
+		return out, err
+	})
 }
 
-func streamTurn(harness string, in io.Writer, stream *bufio.Scanner, prompt string, emit func(string), writeSession bool, questionText *string) (string, string, bool, error) {
-	kind := "type"
-	if harness == "agy" {
-		kind = "event"
-		if !writeSession {
-			prompt += headlessConsultGuidance
-		}
-	}
-	if err := json.NewEncoder(in).Encode(map[string]any{kind: "user", "message": map[string]string{"role": "user", "content": prompt}}); err != nil {
+func claudeTurn(in io.Writer, stream *bufio.Scanner, prompt string, emit func(string), questionText *string, onSubmitted func() func()) (string, string, bool, error) {
+	if err := json.NewEncoder(in).Encode(map[string]any{"type": "user", "message": map[string]string{"role": "user", "content": prompt}}); err != nil {
 		return "", "", false, err
+	}
+	if onSubmitted != nil {
+		defer onSubmitted()()
 	}
 	needsInput := false
 	for stream.Scan() {
@@ -322,51 +292,18 @@ func streamTurn(harness string, in io.Writer, stream *bufio.Scanner, prompt stri
 			needsInput = true
 		}
 		var frame struct {
-			Event      string          `json:"event"`
-			Type       string          `json:"type"`
-			Result     json.RawMessage `json:"result"`
-			StepUpdate *struct {
-				StepType  string `json:"step_type"`
-				State     string `json:"state"`
-				TextDelta string `json:"text_delta"`
-				ToolName  string `json:"tool_name"`
-				Summary   string `json:"summary"`
-				Message   string `json:"message"`
-			} `json:"step_update"`
-			SessionID string `json:"session_id"`
-			IsError   bool   `json:"is_error"`
+			Type      string          `json:"type"`
+			Result    json.RawMessage `json:"result"`
+			SessionID string          `json:"session_id"`
+			IsError   bool            `json:"is_error"`
 		}
 		if err := json.Unmarshal(rawLine, &frame); err != nil {
 			return "", "", needsInput, err
 		}
-		if harness == "agy" && frame.Event == "step_update" && frame.StepUpdate != nil {
-			su := frame.StepUpdate
-			if su.TextDelta != "" {
-				emit(su.TextDelta)
-			} else if su.State == "ACTIVE" && su.StepType != "" && su.StepType != "user_input" && su.StepType != "agent_response" {
-				label := strings.TrimSpace(su.ToolName)
-				if label == "" {
-					label = strings.TrimSpace(su.StepType)
-				}
-				detail := strings.TrimSpace(su.Summary)
-				if detail == "" {
-					detail = strings.TrimSpace(su.Message)
-				}
-				if detail != "" {
-					emit("[" + label + "] " + detail + "\n")
-				} else {
-					emit("[" + label + "] 실행 중…\n")
-				}
-			}
-		}
-		if harness == "agy" && frame.Event == "result" {
-			raw := string(frame.Result)
-			return raw, ExtractNativeSessionID("agy", raw), needsInput, nil
-		}
-		if harness == "claude" && frame.Type == "assistant" {
+		if frame.Type == "assistant" {
 			emit(stream.Text())
 		}
-		if harness == "claude" && frame.Type == "result" {
+		if frame.Type == "result" {
 			if frame.IsError {
 				return "", "", needsInput, fmt.Errorf("claude: %s", frame.Result)
 			}
