@@ -911,6 +911,8 @@ md-filled-tonal-button {
   flex-wrap: wrap;
   gap: 8px;
   margin: 0 0 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 .flow-panel .ext-links {
   margin: 12px 0 0;
@@ -920,6 +922,8 @@ md-assist-chip.ext-link, md-suggestion-chip.ext-link {
   background: transparent;
   max-width: 100%;
   min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
   --md-assist-chip-container-height: 28px;
   --md-assist-chip-container-shape: var(--md-sys-shape-corner-small);
   --md-assist-chip-outline-color: var(--md-sys-color-outline);
@@ -1280,15 +1284,24 @@ blockquote {
 }
 
 .lanes {
+  --nerv-lane-min-w: 280px;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(248px, 1fr));
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(var(--nerv-lane-min-w), 1fr);
   gap: 12px;
   align-items: start;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding-bottom: 4px;
   max-width: 100%;
 }
+.kanban-board.case-board > .lanes {
+  --nerv-lane-min-w: 320px;
+}
 .lane {
-  min-width: 0;
+  min-width: var(--nerv-lane-min-w, 280px);
+  box-sizing: border-box;
   background: var(--md-sys-color-surface-container);
   color: var(--md-sys-color-on-surface);
   border-radius: var(--md-sys-shape-corner-medium);
@@ -2002,7 +2015,9 @@ md-outlined-card .inquiry-send {
   md-outlined-card .inquiry-send {
     --md-filled-tonal-button-container-height: 44px;
   }
-  .lanes {
+  .lanes,
+  .kanban-board.case-board > .lanes {
+    --nerv-lane-min-w: 0px;
     grid-template-columns: none;
     grid-auto-flow: column;
     grid-auto-columns: 100%;
@@ -2014,6 +2029,7 @@ md-outlined-card .inquiry-send {
   }
   .lanes::-webkit-scrollbar { display: none; }
   .lane {
+    min-width: 0;
     padding: 12px;
     scroll-snap-align: start;
     scroll-snap-stop: always;
@@ -3645,11 +3661,45 @@ details > summary {
   font-size: var(--md-sys-typescale-body-small-size);
   color: var(--md-sys-color-on-surface);
 }
+md-outlined-card.kcard header {
+  min-width: 0;
+}
+md-outlined-card.kcard header code.card-link-code {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+md-outlined-card.kcard header > small {
+  max-width: 55%;
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+}
 .case-steer-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin: 0 0 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.case-steer-pills > small,
+.card-stage-stepper > .stepper-pill {
+  max-width: 100%;
+  min-width: 0;
+  flex-shrink: 1;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.pill-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .case-output-preview {
   margin: 0 0 10px;
@@ -3660,6 +3710,7 @@ details > summary {
   font-size: var(--md-sys-typescale-body-small-size);
   line-height: 1.45;
   color: var(--md-sys-color-on-surface);
+  min-width: 0;
 }
 .case-output-preview-head {
   display: flex;
@@ -3669,6 +3720,21 @@ details > summary {
   margin-bottom: 3px;
   font-size: var(--md-sys-typescale-label-small-size);
   color: var(--md-sys-color-on-surface-variant);
+  min-width: 0;
+}
+.case-output-preview-head > strong {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.case-output-preview-head > small {
+  max-width: 50%;
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .case-output-preview-line {
   margin: 0;

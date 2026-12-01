@@ -745,7 +745,7 @@ public class Cases implements EntryPoint {
         c.classList.add("kcard");
         c.setAttribute("data-case-id", id);
         makeCardTitleClickable(c, openDetail);
-        externalLinks(c, values(row, "external_links"));
+        renderCompactExternalLinks(c, values(row, "external_links"));
         String cardAssignedSeat = str(row, "assigned_seat");
         String cardAssignedSess = str(row, "assigned_session");
         if (!activeRuns.isEmpty() || !steerNotes.isEmpty() || !cardAssignedSeat.isEmpty()) {
@@ -753,25 +753,34 @@ public class Cases implements EntryPoint {
             pills.className = "case-steer-pills";
             if (!cardAssignedSeat.isEmpty()) {
                 String sessTitle = resolveCaseSessionTitle(cardAssignedSeat, cardAssignedSess, str(row, "goal"));
-                String badgeTxt = Labels.t("cases.s189", "배속 담당 에이전트") + ": " + cardAssignedSeat
-                        + (sessTitle.isEmpty() ? "" : " (" + sessTitle + ")");
-                HTMLElement assignPill = add(pills, "small", badgeTxt);
+                HTMLElement assignPill = add(pills, "small", "");
+                assignPill.className = "case-seat-pill";
                 assignPill.setAttribute("data-tone", "neutral");
+                Icons.inline(assignPill, Icons.USERS);
+                add(assignPill, "span", cardAssignedSeat).className = "pill-text";
+                String tip = Labels.t("cases.s189", "배속 담당 에이전트") + ": " + cardAssignedSeat;
+                if (!sessTitle.isEmpty()) tip += " (" + sessTitle + ")";
+                else if (!cardAssignedSess.isEmpty()) tip += " (" + cardAssignedSess + ")";
+                assignPill.title = tip;
                 if (!cardAssignedSess.isEmpty()) {
-                    assignPill.title = cardAssignedSess;
                     assignPill.setAttribute("data-session-id", cardAssignedSess);
                 }
             }
             if (!activeRuns.isEmpty()) {
-                add(pills, "small", Labels.t("cases.s151", "실시간 실행 중")).setAttribute("data-tone", "active");
+                HTMLElement runPill = add(pills, "small", "");
+                runPill.setAttribute("data-tone", "active");
+                Icons.inline(runPill, Icons.BOLT);
+                add(runPill, "span", Labels.t("cases.s065", "실행 중")).className = "pill-text";
             }
             if (!steerNotes.isEmpty()) {
-                add(pills, "small", Labels.t("cases.s149", "추가 지시 ") + steerNotes.size() + Labels.t("cases.s150", "건 적용 중"))
-                        .setAttribute("data-tone", "warn");
+                HTMLElement steerPill = add(pills, "small", "");
+                steerPill.setAttribute("data-tone", "warn");
+                add(steerPill, "span", Labels.t("cases.s149", "추가 지시 ") + steerNotes.size() + Labels.t("cases.s150", "건 적용 중"))
+                        .className = "pill-text";
             }
         }
         add(c, "div", "").className = "case-output-slot";
-        dynamicStageStepper(c, caseSteps, state);
+        renderCardStageStepper(c, caseSteps, state);
         populateCaseMetrics(c, row, false);
         HTMLElement cardFoot = add(c, "footer", "");
         boolean isFinal = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
@@ -785,7 +794,141 @@ public class Cases implements EntryPoint {
             archBtn.classList.add("archive-case-btn");
         }
         actionWithIcon(cardFoot, Labels.t("cases.s010", "상세 보기"), openDetail, false, Icons.ARROW_RIGHT, true);
+    }
 
+    private static void renderCompactExternalLinks(HTMLElement parent, List<JSONValue> links) {
+        if (links == null || links.isEmpty()) return;
+        List<JSONValue> compact = new ArrayList<>(links.size());
+        for (JSONValue val : links) {
+            JSONObject obj = val == null ? null : val.isObject();
+            if (obj == null) continue;
+            JSONObject copy = new JSONObject();
+            for (String k : obj.keySet()) {
+                copy.put(k, obj.get(k));
+            }
+            String provider = str(obj, "provider");
+            String ref = str(obj, "ref");
+            String label = str(obj, "label");
+            String shortLabel = compactExternalLinkLabel(provider, label.isEmpty() ? ref : label);
+            if (!shortLabel.isEmpty()) {
+                copy.put("label", new JSONString(shortLabel));
+            }
+            if (ref.isEmpty() && !label.isEmpty()) {
+                copy.put("ref", new JSONString(label));
+            }
+            compact.add(copy);
+        }
+        externalLinks(parent, compact);
+    }
+
+    private static String compactExternalLinkLabel(String provider, String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty()) return "";
+        String[] prefixes = new String[]{
+                "GitHub ", "GitLab ", "Jira ", "Linear ", "Sentry ",
+                "Alert ", "Slack ", "Confluence ", "Obsidian ", "Argo CD ", "Prometheus "
+        };
+        for (String p : prefixes) {
+            if (s.startsWith(p) && s.length() > p.length()) {
+                s = s.substring(p.length()).trim();
+                break;
+            }
+        }
+        if (provider != null && !provider.isEmpty() && s.toLowerCase().startsWith(provider.toLowerCase() + ":")) {
+            s = s.substring(provider.length() + 1).trim();
+        }
+        int hashIdx = s.lastIndexOf('#');
+        if (hashIdx > 0 && s.indexOf(' ') < 0 && s.indexOf('/') >= 0) {
+            return s.substring(hashIdx);
+        }
+        int bangIdx = s.lastIndexOf('!');
+        if (bangIdx > 0 && s.indexOf(' ') < 0 && s.indexOf('/') >= 0) {
+            return s.substring(bangIdx);
+        }
+        return s;
+    }
+
+    private static void renderCardStageStepper(HTMLElement parent, List<CaseStepItem> steps, String state) {
+        boolean isDone = "verified".equals(state) || "closed".equals(state);
+        boolean isAlert = "at_risk".equals(state) || "blocked_on_decision".equals(state);
+        HTMLElement bar = add(parent, "div", "");
+        bar.className = "stage-stepper card-stage-stepper";
+        bar.setAttribute("role", "group");
+        bar.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
+        if (steps == null || steps.isEmpty()) {
+            HTMLElement pill = add(bar, "span", "");
+            pill.className = "stepper-pill";
+            String st = isDone ? "done" : (isAlert ? "alert" : "pending");
+            pill.setAttribute("data-step", st);
+            if ("done".equals(st)) Icons.inline(pill, Icons.CHECK);
+            else if ("alert".equals(st)) Icons.inline(pill, Icons.TRIANGLE_EXCLAMATION_SOLID);
+            add(pill, "span", isDone
+                    ? Labels.t("view.s020", "검증 통과")
+                    : Labels.t("cases.planWaitShort", "단계 수립 대기")).className = "pill-text";
+            return;
+        }
+        int doneCnt = 0;
+        int focalIdx = -1;
+        for (int i = 0; i < steps.size(); i++) {
+            String st = steps.get(i).status;
+            if ("done".equals(st)) doneCnt++;
+            else if ("in_progress".equals(st) && focalIdx < 0) focalIdx = i;
+        }
+        if (focalIdx < 0) {
+            for (int i = 0; i < steps.size(); i++) {
+                if ("failed".equals(steps.get(i).status)) { focalIdx = i; break; }
+            }
+        }
+        if (focalIdx < 0) {
+            for (int i = 0; i < steps.size(); i++) {
+                String st = steps.get(i).status;
+                if (!"done".equals(st) && !"skipped".equals(st)) { focalIdx = i; break; }
+            }
+        }
+        boolean allDone = doneCnt >= steps.size() || isDone;
+        HTMLElement countPill = add(bar, "span", "");
+        countPill.className = "stepper-pill stepper-count-pill";
+        countPill.setAttribute("data-step", allDone ? "done" : "pending");
+        if (allDone) Icons.inline(countPill, Icons.CHECK);
+        add(countPill, "span", doneCnt + " / " + steps.size()).className = "pill-text";
+
+        if (focalIdx >= 0 && !allDone) {
+            CaseStepItem focal = steps.get(focalIdx);
+            String stepTone = "failed".equals(focal.status) ? "alert"
+                    : ("in_progress".equals(focal.status) ? "active" : "pending");
+            HTMLElement stepPill = add(bar, "span", "");
+            stepPill.className = "stepper-pill";
+            stepPill.setAttribute("data-step", stepTone);
+            if ("alert".equals(stepTone)) Icons.inline(stepPill, Icons.TRIANGLE_EXCLAMATION_SOLID);
+            else if ("active".equals(stepTone)) Icons.inline(stepPill, Icons.BOLT);
+            String shortTitle = compactStepTitle(focal.title);
+            stepPill.title = (focalIdx + 1) + ". " + focal.title;
+            add(stepPill, "span", (focalIdx + 1) + ". " + shortTitle).className = "pill-text";
+        }
+    }
+
+    private static String compactStepTitle(String raw) {
+        if (raw == null) return "";
+        String t = raw.trim();
+        while (true) {
+            if (t.startsWith("@")) {
+                int sp = t.indexOf(' ');
+                if (sp > 1 && sp + 1 < t.length()) {
+                    t = t.substring(sp + 1).trim();
+                    continue;
+                }
+            }
+            if (t.startsWith("[")) {
+                int rb = t.indexOf(']');
+                if (rb > 1 && rb + 1 < t.length()) {
+                    t = t.substring(rb + 1).trim();
+                    continue;
+                }
+            }
+            break;
+        }
+        return t;
     }
 
     private HTMLElement detailCard, overview, issues, artifacts, runs, runsControls, plan, feedParent;

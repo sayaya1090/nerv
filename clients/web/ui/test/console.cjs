@@ -404,6 +404,35 @@ async function run() {
     await manager.locator('[data-case-detail="CASE-01"]').getByText('orders-api', {exact: false}).first().waitFor();
     await manager.locator('.case-stage-panel text').filter({hasText: '유니크 키 검증 추가'}).first().waitFor();
 
+    // Verify Case Kanban rail minimum width (>= 320px on desktop) and compact card chips staying strictly within card bounds!
+    await manager.locator('#railNav .dest[href="/cases"]').click();
+    await manager.locator('.case-board md-outlined-card[data-case-id="CASE-01"]').waitFor();
+    const kanbanAudit = await manager.evaluate(() => {
+      const laneWidths = [...document.querySelectorAll('.case-board .lane')].map(l => l.offsetWidth);
+      const seatPill = document.querySelector('.case-board md-outlined-card[data-case-id="CASE-01"] .case-seat-pill');
+      const seatPillText = (seatPill?.textContent || '').trim();
+      const seatPillTitle = seatPill?.getAttribute('title') || '';
+      const overflowingChips = [];
+      for (const card of document.querySelectorAll('.case-board md-outlined-card.kcard')) {
+        const cr = card.getBoundingClientRect();
+        for (const chip of card.querySelectorAll('header > *, .ext-links > *, .case-steer-pills > *, .card-stage-stepper > .stepper-pill')) {
+          const r = chip.getBoundingClientRect();
+          if (r.width > 0 && (r.right > cr.right + 1.5 || r.left < cr.left - 1.5)) {
+            overflowingChips.push((card.getAttribute('data-case-id') || '') + ':' + chip.tagName + '.' + chip.className + ':' + Math.round(r.width) + '>' + Math.round(cr.width));
+          }
+        }
+      }
+      return {laneWidths, seatPillText, seatPillTitle, overflowingChips};
+    });
+    assert(kanbanAudit.laneWidths.length === 4 && kanbanAudit.laneWidths.every(w => w >= 320),
+      'desktop case kanban rails must maintain minimum width >= 320px: ' + JSON.stringify(kanbanAudit));
+    assert.equal(kanbanAudit.seatPillText, 'orders-api',
+      'case kanban seat pill must show minimal seat_id without redundant prefix/session title: ' + JSON.stringify(kanbanAudit));
+    assert(kanbanAudit.seatPillTitle.includes('orders-api'),
+      'case kanban seat pill tooltip must preserve full seat context: ' + JSON.stringify(kanbanAudit));
+    assert.deepEqual(kanbanAudit.overflowingChips, [],
+      'case kanban card chips must never exceed card width: ' + JSON.stringify(kanbanAudit));
+
     // Verify M3 tokens, shape scale (zero off-scale 5px/7px/14px radii), and dark mode support!
     const m3Audit = await manager.evaluate(() => {
       const rootStyle = getComputedStyle(document.documentElement);
