@@ -52,14 +52,38 @@ func judgeRanking(ctx context.Context, j port.JudgmentProvider, instruction, goa
 }
 
 func (s *Service) recommendedSeat(ctx context.Context, z zone.Zone, goal string, seats map[string]archetype.Seat, fallback string) (string, error) {
+	roles, err := s.TeamRoles(z)
+	if err != nil {
+		return "", err
+	}
 	j := s.judgeFor(z)
 	if j == nil {
+		// An exact responsibility mentioned in the request is an explicit routing hint.
+		// Ties leave the existing repository-based default in place.
+		matched := ""
+		for id, st := range seats {
+			if st.Zone != z {
+				continue
+			}
+			for _, duty := range roles.duties(id) {
+				if strings.Contains(strings.ToLower(goal), strings.ToLower(duty)) {
+					if matched != "" && matched != id {
+						return fallback, nil
+					}
+					matched = id
+					break
+				}
+			}
+		}
+		if matched != "" {
+			return matched, nil
+		}
 		return fallback, nil
 	}
 	candidates := map[string]string{}
 	for id, st := range seats {
 		if st.Zone == z {
-			candidates[id] = strings.Join([]string{string(st.ArchetypeID), st.RepoID, strings.Join(st.AllowedNamespaces, ", "), st.Instructions}, "\n")
+			candidates[id] = strings.Join([]string{string(st.ArchetypeID), st.RepoID, strings.Join(st.AllowedNamespaces, ", "), st.Instructions, strings.Join(roles.duties(id), "\n")}, "\n")
 		}
 	}
 	if len(candidates) == 0 {

@@ -831,6 +831,32 @@ async function run() {
     await manager.emulateMedia({colorScheme:'dark'});
     const darkSurface = await manager.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--md-sys-color-surface').trim());
     assert.equal(darkSurface, '#07090b');
+    const handoff = await login(tokens.secure_token, '/cases/CASE-UI', page =>
+      page.route('**/api/cases?zone=secure*', async route => {
+        const response = await route.fetch();
+        const body = await response.json();
+        const parent = body.cases.find(c => c.case_id === 'CASE-UI');
+        parent.steps = [{step_id:'review',title:'Review dependencies',status:'in_progress'}];
+        parent.peer_work = [{id:'handoff-a',todo_id:'review',step:'review',from:'lead',to:'orders-api',
+          child_case:'CASE-CHILD',request:'Review dependencies',status:'delivered'}];
+        body.cases.push({...parent,case_id:'CASE-CHILD',parent_case:'CASE-UI',steps:[],peer_work:[]});
+        await route.fulfill({response,json:body});
+      }));
+    await handoff.locator('.case-stage-panel [data-node-id="step_0"]').click();
+    await handoff.waitForURL('**/cases/CASE-CHILD');
+    await handoff.getByText('요청한 케이스 · CASE-UI',{exact:true}).click();
+    await handoff.waitForURL('**/cases/CASE-UI');
+    await handoff.unrouteAll({behavior:'wait'});
+    await handoff.close();
+
+    const roles = await login(tokens.secure_token,'/seats');
+    await roles.locator('md-outlined-text-field[label*="에이전트 ID | 업무"] textarea').fill('orders-api | release review');
+    const roleSave = roles.waitForResponse(r=>r.url().endsWith('/api/team-roles') && r.request().method()==='POST');
+    await roles.getByText('업무 분장 저장',{exact:true}).click();
+    assert.equal((await roleSave).status(),200);
+    assert.match(readFileSync(join(state,'team-roles','secure','roster.json'),'utf8'),/release review/);
+    await roles.close();
+
     const viewer=await login(tokens.open_token,'/cases/CASE-UI');
     await viewer.getByText('이 구역에서 해당 항목을 찾을 수 없습니다.').waitFor();
     execFileSync(cli,['declass','-case','CASE-UI','-id','dec_ui_hidden','-src','test/sample@v1','-summary','열람자에게 숨길 요약'],{cwd:state,env});

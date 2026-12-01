@@ -516,11 +516,20 @@ func TestExtractAgentTodoStepsAndAutonomousCaseSolve(t *testing.T) {
 	var svc *app.Service
 	var capturedExecReq port.ExecuteRequest
 	var midRunSteps []app.CaseStep
+	var turns int
 	rt := &templateTestRuntime{
 		scriptedDelegate: scriptedDelegate{
 			name:   "magi",
 			family: "anthropic-claude",
 			onExecute: func(req port.ExecuteRequest) error {
+				turns++
+				if turns == 2 {
+					if !strings.Contains(req.DirectPrompt, "검증 마무리") {
+						t.Fatalf("missing remaining todo: %s", req.DirectPrompt)
+					}
+					req.OnOutput("- [x] 원인 코드 확인\n- [x] 한도 상향 반영\n- [x] 검증 마무리\n")
+					return nil
+				}
 				capturedExecReq = req
 				if req.OnOutput != nil {
 					req.OnOutput(`{"type":"todos.changed","todos":[{"id":"1","content":"원인 코드 확인","status":"completed"},{"id":"2","content":"한도 상향 반영","status":"in_progress"},{"id":"3","content":"검증 마무리","status":"pending"}]}`)
@@ -580,7 +589,7 @@ func TestExtractAgentTodoStepsAndAutonomousCaseSolve(t *testing.T) {
 		t.Fatalf("expected AutonomousSolveResult resulting_hill_state=verified and non-empty MergeCommitSHA, got %+v", res)
 	}
 	finalSteps := svc.ListCaseSteps("CASE-SOLVE-1", zone.Secure, zone.Secure)
-	if len(finalSteps) != 3 || finalSteps[2].Status != "done" {
+	if turns != 2 || len(finalSteps) != 3 || finalSteps[2].Status != "done" {
 		t.Fatalf("expected all extracted Todo steps to be marked done upon Verified completion, got %+v", finalSteps)
 	}
 	mergedGo, err := os.ReadFile(filepath.Join(repoDir, "services", "billing", "billing.go"))
@@ -615,7 +624,9 @@ func TestExtractAgentTodoStepsAndAutonomousCaseSolve(t *testing.T) {
 			},
 			onExecute: func(req port.ExecuteRequest) error {
 				turnNo++
-				capturedExecReq = req
+				if turnNo <= 3 {
+					capturedExecReq = req
+				}
 				if turnNo == 1 {
 					if req.OnOutput != nil {
 						req.OnOutput("이 중 어느 쪽을 먼저 수정할지 알려 주시면 이어서 진행하겠습니다.")
@@ -693,7 +704,11 @@ func TestExtractAgentTodoStepsAndAutonomousCaseSolve(t *testing.T) {
 	if len(seededSteps) != 2 || seededSteps[0].Title != "유니크 제약 추가" {
 		t.Fatalf("expected checklist inside Details to seed initial dynamic steps, got %+v", seededSteps)
 	}
-	if _, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: "CASE-01", TargetBranch: "main"}); err != nil {
+	incomplete, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: "CASE-01", TargetBranch: "main"})
+	if err == nil && (incomplete.ResultingHillState != caseflow.BlockedOnDecision || len(incomplete.Steps) != 2 || incomplete.Steps[0].Status != "pending") {
+		t.Fatalf("unchecked requirements were finalized: %+v", incomplete)
+	}
+	if err != nil {
 		t.Fatalf("SolveCaseAutonomously on CASE-01 failed: %v", err)
 	}
 	if !strings.Contains(capturedExecReq.DirectPrompt, "동일 이벤트 ID 2회 전송") {
@@ -1332,6 +1347,7 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 				qaSawHandoff = true
 			}
 			if qaRuns == 1 {
+				req.OnOutput("- [ ] 경계값 검증\n")
 				return port.RunOutput{Text: "원인을 찾았습니다. 이제 수정하겠습니다."}, nil
 			}
 			if qaPauseOnce {
@@ -1341,6 +1357,7 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 				}
 				return port.RunOutput{Text: "테스트 범위를 스모크만 돌릴지 전체로 돌릴지 확인 부탁합니다.", NeedsUserInput: true}, nil
 			}
+			req.OnOutput("- [x] 경계값 검증\n")
 			deliverChange = deliverChange || strings.Contains(req.DirectPrompt, "전체 통합 테스트 작성으로 진행해 줘")
 			if _, err := os.Stat(filepath.Join(req.CellPath, "partial.txt")); err != nil {
 				return port.RunOutput{}, err
@@ -1424,7 +1441,7 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 		t.Fatalf("lost execution plan: %+v", held)
 	}
 	unfinished, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: "CASE-MULTI-1", TargetBranch: "main"})
-	if err != nil || unfinished.ResultingHillState != caseflow.BlockedOnDecision || unfinished.Steps[1].Status == "done" {
+	if err != nil || unfinished.ResultingHillState != caseflow.BlockedOnDecision || unfinished.Steps[1].Status == "done" || len(unfinished.Steps[1].Todos) != 1 || unfinished.Steps[1].Todos[0].Status != "pending" {
 		t.Fatalf("unfinished change accepted or not escalated to inbox: %+v, %v", unfinished, err)
 	}
 	// 2. First autonomous run executes step 1 on seat-backend, merges step1.txt to main,

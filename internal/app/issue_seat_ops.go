@@ -1459,11 +1459,20 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 						Model:                       st.Model,
 						SkipTreeHashWhenOSSandboxed: repoLabel != "",
 					}
-					if provider != nil {
-						out, cErr = del.Execute(ctx, port.ExecuteRequest{ResidentSession: true, RunID: inqID, CellPath: askDir, Zone: st.Zone, DirectPrompt: prompt, Task: pact.Task{Seat: st.SeatID, SessionID: sessID, Zone: st.Zone}, Endpoint: seatEP, Model: st.Model})
-					} else {
-						out, cErr = del.Consult(ctx, req)
-					}
+					ctx = port.WithPeerTools(ctx, func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+						if method == "team_roles" {
+							return s.TeamRoles(st.Zone)
+						}
+						return nil, errors.New("peer assignments require a case")
+					})
+					out, cErr = s.roleTurn(ctx, st, sessID, prompt, func(ctx context.Context, prompt string) (port.RunOutput, error) {
+						req.Prompt = prompt
+						if provider != nil {
+							return del.Execute(ctx, port.ExecuteRequest{ResidentSession: true, RunID: inqID, CellPath: askDir, Zone: st.Zone, DirectPrompt: prompt, Task: pact.Task{Seat: st.SeatID, SessionID: sessID, Zone: st.Zone}, Endpoint: seatEP, Model: st.Model})
+						} else {
+							return del.Consult(ctx, req)
+						}
+					})
 				}
 				if cErr != nil {
 					consultErrStr = cErr.Error()
@@ -1574,15 +1583,26 @@ func (s *Service) ListSeatInquiries(ctx context.Context, readerZone zone.Zone) (
 		out[t.SeatID] = append(out[t.SeatID], t)
 	}
 	for _, id := range ids {
-		c, e := s.LoadCase(ctx, id)
+		c, events, e := s.LoadCaseWithEvents(ctx, id)
 		if e != nil {
 			return nil, e
+		}
+		if zone.CanFlowDirect(c.Zone, readerZone) {
+			for _, p := range CasePeerWork(events) {
+				appendCaseTurn(SeatInquiry{CaseID: firstNonEmptyStr(p.ChildCase, id), InquiryID: p.ID, RunID: p.ID, AskedAt: p.UpdatedAt, Zone: c.Zone, SeatID: p.To, SessionID: p.ToSession, Question: p.Request + "\n" + p.Expected, Answer: p.Result, Status: p.Status})
+				if p.Status == "delivering" || p.Status == "delivered" {
+					appendCaseTurn(SeatInquiry{CaseID: id, InquiryID: p.ID + "-reply", RunID: p.ID + "-reply", AskedAt: p.UpdatedAt, Zone: c.Zone, SeatID: p.From, SessionID: p.FromSession, Question: p.To + " → " + p.From, Answer: p.Result, Status: p.Status})
+				}
+			}
 		}
 		for _, r := range s.CaseAgentOutputsForLoaded(c, readerZone, active) {
 			appendCaseTurn(SeatInquiry{CaseID: c.ID, RunID: r.RunID, Status: r.Status, InquiryID: "case_" + firstNonEmptyStr(r.RunID, r.OutputID), Zone: r.Zone, SeatID: r.SeatID, SessionID: r.SessionID, Delegate: r.Delegate, AskedAt: r.CreatedAt, Question: firstNonEmptyStr(r.RequestSummary, r.RequestPrompt), Answer: firstNonEmptyStr(r.Excerpt, r.Headline)})
 		}
 	}
 	for _, r := range active {
+		if r.Mode == "peer" {
+			continue
+		} // Projected from the handoff ledger above.
 		appendCaseTurn(SeatInquiry{CaseID: r.CaseID, RunID: r.RunID, Status: "running", InquiryID: "case_" + r.RunID, Zone: r.Zone, SeatID: r.SeatID, SessionID: r.SessionID, Delegate: r.Delegate, AskedAt: r.StartedAt, Question: firstNonEmptyStr(r.RequestSummary, r.RequestPrompt), Answer: firstNonEmptyStr(r.LatestOutput, r.OutputHeadline)})
 	}
 	for _, turns := range out {

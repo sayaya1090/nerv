@@ -646,6 +646,7 @@ func IsProtectedBasename(name string) bool {
 
 // SandboxSpec describes filesystem read/write and network rules for WrapWithOSSandbox.
 type SandboxSpec struct {
+	PeerSocket            string
 	Workdir               string
 	SandboxHome           string
 	SandboxTmp            string   // dedicated per-run TMPDIR (replaces shared /tmp write access!)
@@ -1077,6 +1078,10 @@ func buildDarwinSeatbeltProfile(
 			fmt.Fprintf(&b, "(allow network-outbound (remote ip \"localhost:%s\"))\n", strings.TrimSpace(spec.ExtraAllowedLocalPort))
 		}
 	}
+	if spec.PeerSocket != "" {
+		fmt.Fprintf(&b, "(allow network-outbound (remote unix-socket (path-literal %q)))\n", spec.PeerSocket)
+	}
+
 	return b.String()
 }
 

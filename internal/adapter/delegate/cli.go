@@ -766,11 +766,11 @@ func (d *CLIDelegate) runProcessWithSession(
 				workerArgs = sessionArgs
 			}
 			rotateOAuth := d.cfg.Harness == "agy" && (ep.Name == "" && ep.BaseURL == "" || isAntigravityOAuthEndpoint(ep))
-			signature, e := json.Marshal([]any{workdir, ep, readOnly, allowProtectedWrites, sessionArgs, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone)})
+			signature, e := json.Marshal([]any{sessionHome, workdir, ep, readOnly, allowProtectedWrites, sessionArgs, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone)})
 			if e != nil {
 				return port.RunOutput{}, e
 			}
-			return d.consultResident(ctx, sessionHome, sha256.Sum256(signature), turn, rotateOAuth, func(w *consultWorker) error {
+			return d.consultResident(ctx, filepath.Dir(sessionHome), sha256.Sum256(signature), turn, rotateOAuth, func(w *consultWorker) error {
 				w.writeSession = writeSession
 				if d.cfg.WorkerChanged != nil {
 					w.setRunning = func(running bool) { d.cfg.WorkerChanged(effectiveZone, seatID, sessionID, running) }
@@ -781,10 +781,15 @@ func (d *CLIDelegate) runProcessWithSession(
 		}
 	}
 	d.mu.Lock()
-	w := d.workers[sessionHome]
+	w := d.workers[filepath.Dir(sessionHome)]
 	d.mu.Unlock()
 	if w != nil {
-		w.stop()
+		select {
+		case w.retire <- struct{}{}:
+		case <-w.done:
+		case <-ctx.Done():
+			return port.RunOutput{}, ctx.Err()
+		}
 		select {
 		case <-w.done:
 		case <-ctx.Done():
@@ -1045,6 +1050,29 @@ func (d *CLIDelegate) runProcessInternal(
 		AllowHostKeychainRead: allowHostKeychainRead,
 		DeniedReadPaths:       effectiveDenied,
 	}
+	var peers *peerMCP
+	if len(resident) > 0 && nativeHarnessBin {
+		peers = &resident[0].peers
+	} else if port.CasePeerTools(ctx) != nil && nativeHarnessBin {
+		peers = &peerMCP{}
+	}
+	if peers != nil {
+		stop, e := peers.start(ctx)
+		if e != nil {
+			return port.RunOutput{}, e
+		}
+		defer stop()
+		if len(resident) == 0 {
+			unbind := peers.server.Bind(ctx)
+			defer unbind()
+		}
+		sbSpec.AllowedReadFiles = append(sbSpec.AllowedReadFiles, peers.command, peers.socket)
+		sbSpec.PeerSocket = peers.socket
+		execArgv, childEnv, err = peers.configure(d.cfg.Harness, sandboxHome, execArgv, childEnv)
+		if err != nil {
+			return port.RunOutput{}, err
+		}
+	}
 	var openCodePW string
 	var socketDir string
 	if len(resident) > 0 {
@@ -1108,6 +1136,9 @@ func (d *CLIDelegate) runProcessInternal(
 	}
 
 	var redactSecrets []string
+	if peers != nil {
+		redactSecrets = append(redactSecrets, peers.token)
+	}
 	if proxy.ProxyToken != "" {
 		redactSecrets = append(redactSecrets, proxy.ProxyToken)
 	}
@@ -1431,6 +1462,32 @@ func frameRequestsUserInput(raw []byte) bool {
 
 // normalizeAgentStreamLine extracts human-readable agent output from stream-json / opencode JSONL events
 // while preserving plain text output lines as-is.
+func nativeTodoSnapshot(list any) string {
+	items, ok := list.([]any)
+	if !ok {
+		return ""
+	}
+	rows := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		task, ok := item.(map[string]any)
+		if !ok {
+			return ""
+		}
+		row := map[string]any{}
+		for _, key := range []string{"id", "content", "title", "text", "step", "status"} {
+			if v, ok := task[key].(string); ok {
+				row[key] = v
+			}
+		}
+		if v, ok := task["completed"].(bool); ok {
+			row["completed"] = v
+		}
+		rows = append(rows, row)
+	}
+	b, _ := json.Marshal(map[string]any{"todos": rows})
+	return string(b)
+}
+
 func normalizeAgentStreamLine(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -1450,6 +1507,8 @@ func normalizeAgentStreamLine(raw string) string {
 	// Magi `-output json` wraps event payloads inside `data` (`part.appended`, `tool.started`, `council.*`).
 	if dataMap, ok := obj["data"].(map[string]any); ok {
 		switch tp {
+		case "todos.changed":
+			return nativeTodoSnapshot(dataMap["todos"])
 		case "part.appended":
 			role, _ := dataMap["role"].(string)
 			if part, ok := dataMap["part"].(map[string]any); ok {
@@ -1499,6 +1558,15 @@ func normalizeAgentStreamLine(raw string) string {
 		}
 	}
 	if part, ok := obj["part"].(map[string]any); ok {
+		if name, _ := part["tool"].(string); strings.EqualFold(name, "todowrite") {
+			state, _ := part["state"].(map[string]any)
+			if state["status"] == "completed" {
+				input, _ := state["input"].(map[string]any)
+				if snap := nativeTodoSnapshot(input["todos"]); snap != "" {
+					return snap
+				}
+			}
+		}
 		if txt, _ := part["text"].(string); strings.TrimSpace(txt) != "" {
 			return strings.TrimSpace(txt)
 		}
@@ -1519,6 +1587,13 @@ func normalizeAgentStreamLine(raw string) string {
 					if txt, _ := cm["text"].(string); strings.TrimSpace(txt) != "" {
 						parts = append(parts, strings.TrimSpace(txt))
 					} else if name, _ := cm["name"].(string); strings.TrimSpace(name) != "" {
+						if strings.EqualFold(name, "TodoWrite") {
+							input, _ := cm["input"].(map[string]any)
+							if snap := nativeTodoSnapshot(input["todos"]); snap != "" {
+								parts = append(parts, snap)
+								continue
+							}
+						}
 						parts = append(parts, "[tool] "+strings.TrimSpace(name))
 					}
 				}
@@ -1530,22 +1605,7 @@ func normalizeAgentStreamLine(raw string) string {
 	}
 	if item, ok := obj["item"].(map[string]any); ok {
 		if item["type"] == "todo_list" {
-			var lines []string
-			items, _ := item["items"].([]any)
-			for _, value := range items {
-				task, _ := value.(map[string]any)
-				title, _ := task["text"].(string)
-				title = strings.Join(strings.Fields(title), " ")
-				if title == "" {
-					continue
-				}
-				mark := " "
-				if done, _ := task["completed"].(bool); done {
-					mark = "x"
-				}
-				lines = append(lines, "- ["+mark+"] "+title)
-			}
-			return strings.Join(lines, "\n")
+			return nativeTodoSnapshot(item["items"])
 		}
 		if txt, _ := item["text"].(string); strings.TrimSpace(txt) != "" {
 			return strings.TrimSpace(txt)

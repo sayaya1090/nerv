@@ -170,17 +170,26 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		handleQuestion = s.nativeCaseQuestion(c, seat.SeatID, sessID, "uphill_consult", runID)
 	}
 	_, syncBack := s.StageExistingHarnessSession(invCtx, seat, sessID, workCell.Path)
-	out, err := del.Consult(invCtx, port.ConsultRequest{OnQuestion: handleQuestion,
-		RunID:     runID,
-		SeatID:    seat.SeatID,
-		SessionID: sessID,
-		Workdir:   workCell.Path,
-		Zone:      seat.Zone,
-		Prompt:    prompt,
-		Endpoint:  seatEP,
-		Model:     seat.Model,
-		OnOutput:  func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
-	})
+	consult := func(callCtx context.Context, message string) (port.RunOutput, error) {
+		return del.Consult(callCtx, port.ConsultRequest{OnQuestion: handleQuestion,
+			RunID:     runID,
+			SeatID:    seat.SeatID,
+			SessionID: sessID,
+			Workdir:   workCell.Path,
+			Zone:      seat.Zone,
+			Prompt:    message,
+			Endpoint:  seatEP,
+			Model:     seat.Model,
+			OnOutput:  func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
+		})
+	}
+	var out port.RunOutput
+	if req.autonomous {
+		out, err = s.withCasePeers(invCtx, c, seat, sessID, "uphill_consult", runID, prompt, consult)
+	} else {
+		out, err = consult(invCtx, prompt)
+	}
+
 	if err == nil && syncBack != nil {
 		syncBack()
 	}

@@ -418,6 +418,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions", s.handleSearchSeatSessions)
 	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions/{sessionID}", s.handleSeatSessionTranscript)
 	s.mux.HandleFunc("POST /api/seats", s.handleProvisionSeat)
+	s.mux.HandleFunc("POST /api/team-roles", s.handleTeamRoles)
 	s.mux.HandleFunc("POST /api/judges", s.handleSaveJudge)
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}", s.handleDeleteSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/ask", s.handleAskSeat)
@@ -801,6 +802,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		SteeringNotes    []app.CaseSteeringEntry        `json:"steering_notes,omitempty"`
 		ActiveRuns       []app.ActiveRunInfo            `json:"active_runs,omitempty"`
 		RecentOutputs    []app.CaseAgentOutputEntry     `json:"recent_outputs,omitempty"`
+		PeerWork         []app.PeerWork                 `json:"peer_work,omitempty"`
 		Steps            []app.CaseStep                 `json:"steps,omitempty"`
 		Archived         bool                           `json:"archived,omitempty"`
 		ArchivedAt       string                         `json:"archived_at,omitempty"`
@@ -1118,6 +1120,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			ActiveRuns:       caseActiveRuns,
 			RecentOutputs:    recentOutputs,
 			Steps:            s.svc.ListCaseSteps(c.ID, z, c.Zone),
+			PeerWork:         app.CasePeerWork(pc.evs),
 			Archived:         archMeta.Archived,
 			ArchivedAt:       archMeta.ArchivedAt,
 			CanExportRetro:   canRetro,
@@ -1339,6 +1342,28 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 	writeNoStoreJSON(w, http.StatusOK, resp)
 }
 
+func (s *Server) handleTeamRoles(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, 403, "manager required")
+		return
+	}
+	var req struct {
+		Zone zone.Zone `json:"zone"`
+		app.TeamRoles
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	if err := s.svc.SaveTeamRoles(r.Context(), req.Zone, req.TeamRoles); err != nil {
+		status := 400
+		if errors.Is(err, app.ErrRoleConflict) {
+			status = 409
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	writeNoStoreJSON(w, 200, map[string]bool{"saved": true})
+}
 func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
@@ -1369,17 +1394,22 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 	if inquiries == nil {
 		inquiries = make(map[string][]app.SeatInquiry)
 	}
+	roles, err := s.svc.TeamRoles(z)
+	if err != nil {
+		writeJSONError(w, 500, err.Error())
+		return
+	}
 	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, inquiries, nil, nil, nil)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"zone":               z,
-		"deployment_tier":    s.svc.DeploymentTier(),
-		"templates":          archetype.All(),
-		"template_routes":    s.svc.TemplateRoutes(z),
-		"native_routes":      s.svc.NativeTemplateRoutes(z),
-		"runtime_providers":  delegate.DiscoverRuntimeProviders(r.Context()),
-		"endpoints":          s.svc.ConfiguredEndpointNames(z),
-		"endpoint_profiles":  s.svc.VisibleEndpointProfiles(z),
-		"judges":             s.configuredJudges(z),
+		"zone":              z,
+		"deployment_tier":   s.svc.DeploymentTier(),
+		"templates":         archetype.All(),
+		"template_routes":   s.svc.TemplateRoutes(z),
+		"native_routes":     s.svc.NativeTemplateRoutes(z),
+		"runtime_providers": delegate.DiscoverRuntimeProviders(r.Context()),
+		"endpoints":         s.svc.ConfiguredEndpointNames(z),
+		"endpoint_profiles": s.svc.VisibleEndpointProfiles(z),
+		"team_roles":        roles, "judges": s.configuredJudges(z),
 		"repos":              s.svc.ConfiguredRepoIDs(z),
 		"seats":              seats,
 		"seat_sessions":      seatSessions,

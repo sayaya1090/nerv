@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/adapter/peermcp"
 	"io"
 	"net"
 	"os"
@@ -40,6 +41,14 @@ var (
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "peer-mcp" {
+		if err := peermcp.Relay(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	os.Exit(run(os.Args[1:]))
 }
 

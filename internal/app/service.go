@@ -94,6 +94,8 @@ type RuntimeConfigBundle struct {
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
+	peerMu                sync.Mutex
+	peerDependencies      map[string]map[string]int
 	liveQuestions         sync.Map // decision ID -> *liveQuestion
 	store                 port.LedgerStore
 	stateRoot             string
@@ -817,6 +819,7 @@ func (s *Service) ConfiguredRepoIDs(readerZone zone.Zone) []string {
 }
 
 type caseOpenedPayload struct {
+	ParentCase      string            `json:"parent_case,omitempty"`
 	Goal            string            `json:"goal"`
 	Details         string            `json:"details,omitempty"`
 	AssignedSeat    string            `json:"assigned_seat,omitempty"`
@@ -831,15 +834,16 @@ type caseOpenedPayload struct {
 }
 
 type hillMovedPayload struct {
-	Interrupted     bool               `json:"interrupted,omitempty"`
-	From            caseflow.HillState `json:"from"`
-	To              caseflow.HillState `json:"to"`
-	AssignedSeat    string             `json:"assigned_seat,omitempty"`
-	AssignedSession string             `json:"assigned_session,omitempty"`
-	ResumeTarget    caseflow.HillState `json:"resume_target,omitempty"`
-	SpentMinutes    int                `json:"spent_minutes,omitempty"`
-	SpentCostUSD    float64            `json:"spent_cost_usd,omitempty"`
-	Reason          string             `json:"reason,omitempty"`
+	HandoffResult   *caseflow.HandoffResult `json:"handoff_result,omitempty"`
+	Interrupted     bool                    `json:"interrupted,omitempty"`
+	From            caseflow.HillState      `json:"from"`
+	To              caseflow.HillState      `json:"to"`
+	AssignedSeat    string                  `json:"assigned_seat,omitempty"`
+	AssignedSession string                  `json:"assigned_session,omitempty"`
+	ResumeTarget    caseflow.HillState      `json:"resume_target,omitempty"`
+	SpentMinutes    int                     `json:"spent_minutes,omitempty"`
+	SpentCostUSD    float64                 `json:"spent_cost_usd,omitempty"`
+	Reason          string                  `json:"reason,omitempty"`
 }
 
 type decisionResolvedPayload struct {
@@ -1425,6 +1429,11 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			q.sent = true
 		}
 	}
+	if decItem.Kind == caseflow.KindAgentClarify && option == "complete_without_changes" {
+		if reason := unfinishedTodoReason(s.ListCaseSteps(caseID, c.Zone, c.Zone)); reason != "" {
+			return errors.New(reason)
+		}
+	}
 	prev := c.State
 	extendMinutes := 0
 	if decItem.Kind == caseflow.KindBudgetTripped && strings.HasPrefix(option, "extend_") && strings.HasSuffix(option, "m") {
@@ -1506,17 +1515,6 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 					return fmt.Errorf("failover endpoint %q is not configured", epName)
 				}
 			}
-		}
-	}
-	if decItem.Kind == caseflow.KindAgentClarify && option == "complete_without_changes" {
-		curSteps := s.ListCaseSteps(caseID, c.Zone, c.Zone)
-		if len(curSteps) > 0 {
-			for i := range curSteps {
-				if curSteps[i].Status == "in_progress" || curSteps[i].Status == "pending" {
-					curSteps[i].Status = "done"
-				}
-			}
-			_, _ = s.SaveCaseSteps(caseID, c.Zone, curSteps)
 		}
 	}
 	var replyNote string
@@ -1614,6 +1612,7 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			if err != nil {
 				return nil, nil, err
 			}
+			c.ParentCase = p.ParentCase
 			c.Details = p.Details
 			c.AssignedSeat = p.AssignedSeat
 			c.AssignedSession = p.AssignedSession
@@ -1633,6 +1632,9 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			var p hillMovedPayload
 			if err := json.Unmarshal(ev.Data, &p); err != nil {
 				return nil, nil, err
+			}
+			if p.HandoffResult != nil {
+				c.HandoffResult = p.HandoffResult
 			}
 			c.State = p.To
 			c.Interrupted = p.To == caseflow.Coordinating && (p.Interrupted || ev.Actor == (ledger.Actor{Kind: "manager", ID: "steer"}) || p.Reason == stalledRunRecoveryReason)

@@ -1,0 +1,159 @@
+// Package peermcp serves MCP over a private, per-worker Unix socket. The stdio
+// subprocess only relays bytes; case attribution and tool execution stay in NERV.
+package peermcp
+
+import (
+	"bufio"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/sayaya1090/nerv/internal/port"
+	"io"
+	"net"
+	"os"
+	"sync"
+	"time"
+)
+
+type Server struct {
+	mu     sync.RWMutex
+	active port.PeerTools
+	turn   context.Context
+}
+
+func (s *Server) Bind(ctx context.Context) func() {
+	s.mu.Lock()
+	s.active = port.CasePeerTools(ctx)
+	s.turn = ctx
+	s.mu.Unlock()
+	return func() { s.mu.Lock(); s.active = nil; s.turn = nil; s.mu.Unlock() }
+}
+func (s *Server) Listen(ctx context.Context, path, token string) (func(), error) {
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err = os.Chmod(path, 0600); err != nil {
+		l.Close()
+		return nil, err
+	}
+	lifetime, stop := context.WithCancel(ctx)
+	go func() {
+		for {
+			c, e := l.Accept()
+			if e != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				cancel := context.AfterFunc(lifetime, func() { c.Close() })
+				defer cancel()
+				c.SetReadDeadline(time.Now().Add(5 * time.Second))
+				b := make([]byte, len(token))
+				if _, e := io.ReadFull(c, b); e != nil || subtle.ConstantTimeCompare(b, []byte(token)) != 1 {
+					return
+				}
+				c.SetReadDeadline(time.Time{})
+				s.serve(c)
+			}()
+		}
+	}()
+	return func() { stop(); l.Close() }, nil
+}
+
+type request struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Params  struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+		Protocol  string          `json:"protocolVersion"`
+	} `json:"params"`
+}
+
+func toolsList() []any {
+	schema := func(properties map[string]any, required []string) any {
+		return map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
+	}
+	props := map[string]any{}
+	for k, d := range map[string]string{"key": "Stable idempotency key for this handoff; reuse for retries", "seat": "Target seat from list_peers", "todo_id": "Optional stable NERV todo ID when known; omit for a step-level handoff", "request": "Self-contained task, evidence, relevant repo and revision", "expected": "Result the owner needs"} {
+		props[k] = map[string]string{"type": "string", "description": d}
+	}
+	return []any{map[string]any{"name": "team_roles", "description": "Read current team responsibilities for this zone.", "inputSchema": schema(map[string]any{}, []string{})}, map[string]any{"name": "list_peers", "description": "Find eligible collaborators when your own tools, scope or independent verification are insufficient.", "inputSchema": schema(map[string]any{}, []string{})}, map[string]any{"name": "request_work", "description": "Queue work in a peer's existing session. Continue independent work. NERV sends the result back to this session.", "inputSchema": schema(props, []string{"key", "seat", "request", "expected"})}}
+}
+func (s *Server) serve(c io.ReadWriter) {
+	lines := bufio.NewScanner(c)
+	lines.Buffer(make([]byte, 4096), 1<<20)
+	enc := json.NewEncoder(c)
+	for lines.Scan() {
+		var q request
+		if json.Unmarshal(lines.Bytes(), &q) != nil {
+			return
+		}
+		if q.ID == nil {
+			continue
+		}
+		resp := map[string]any{"jsonrpc": "2.0", "id": q.ID}
+		var result any
+		switch q.Method {
+		case "initialize":
+			version := q.Params.Protocol
+			switch version {
+			case "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25":
+			default:
+				version = "2025-11-25"
+			}
+			result = map[string]any{"protocolVersion": version, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]string{"name": "nerv", "version": "1"}}
+		case "ping":
+			result = map[string]any{}
+		case "tools/list":
+			result = map[string]any{"tools": toolsList()}
+		case "tools/call":
+			s.mu.RLock()
+			fn, ctx := s.active, s.turn
+			s.mu.RUnlock()
+			var data any
+			var err error
+			if fn == nil || ctx.Err() != nil {
+				err = errors.New("no active case assignment")
+			} else {
+				data, err = fn(ctx, q.Params.Name, q.Params.Arguments)
+			}
+			var text string
+			if err != nil {
+				text = err.Error()
+			} else {
+				b, e := json.Marshal(data)
+				if e != nil {
+					return
+				}
+				text = string(b)
+			}
+			result = map[string]any{"isError": err != nil, "content": []any{map[string]string{"type": "text", "text": text}}}
+		default:
+			resp["error"] = map[string]any{"code": -32601, "message": "method not found"}
+		}
+		if result != nil {
+			resp["result"] = result
+		}
+		if enc.Encode(resp) != nil {
+			return
+		}
+	}
+}
+func Relay(path string) error {
+	c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return fmt.Errorf("connect peer MCP: %w", err)
+	}
+	defer c.Close()
+	if _, err = io.WriteString(c, os.Getenv("NERV_PEER_TOKEN")); err != nil {
+		return err
+	}
+	go func() { _, _ = io.Copy(c, os.Stdin); _ = c.CloseWrite() }()
+	_, err = io.Copy(os.Stdout, c)
+	return err
+}

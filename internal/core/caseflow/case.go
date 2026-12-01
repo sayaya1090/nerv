@@ -241,7 +241,15 @@ func ValidateDecision(d DecisionItem) error {
 }
 
 // Case holds the reconstructed state of a single problem-solving case.
+type HandoffResult struct {
+	Text   string `json:"text"`
+	Failed bool   `json:"failed"`
+	Commit string `json:"commit,omitempty"`
+}
+
 type Case struct {
+	HandoffResult   *HandoffResult          `json:"handoff_result,omitempty"`
+	ParentCase      string                  `json:"parent_case,omitempty"`
 	ID              string                  `json:"case_id"`
 	Goal            string                  `json:"goal"`
 	Details         string                  `json:"details,omitempty"`

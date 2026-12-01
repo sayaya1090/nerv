@@ -36,20 +36,21 @@ var nonSessionChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 // ActiveRunInfo describes a live in-flight Delegate subprocess currently executing inside NERV,
 // including a bounded UTF-8 tail of its live normalized output so managers can read progress before steering.
 type ActiveRunInfo struct {
-	RunID          string    `json:"run_id"`
-	CaseID         string    `json:"case_id"`
-	TaskID         string    `json:"task_id,omitempty"`
-	SeatID         string    `json:"seat_id"`
-	SessionID      string    `json:"session_id,omitempty"`
-	Delegate       string    `json:"delegate"`
-	Zone           zone.Zone `json:"zone"`
-	Mode           string    `json:"mode"` // "investigate" | "execute" | "consult_extract"
-	StartedAt      string    `json:"started_at"`
-	UpdatedAt      string    `json:"updated_at,omitempty"`
-	RequestSummary string    `json:"request_summary,omitempty"`
-	RequestPrompt  string    `json:"request_prompt,omitempty"`
-	OutputHeadline string    `json:"output_headline,omitempty"`
-	LatestOutput   string    `json:"latest_output,omitempty"`
+	WaitingForPeers bool      `json:"waiting_for_peers,omitempty"`
+	RunID           string    `json:"run_id"`
+	CaseID          string    `json:"case_id"`
+	TaskID          string    `json:"task_id,omitempty"`
+	SeatID          string    `json:"seat_id"`
+	SessionID       string    `json:"session_id,omitempty"`
+	Delegate        string    `json:"delegate"`
+	Zone            zone.Zone `json:"zone"`
+	Mode            string    `json:"mode"` // "investigate" | "execute" | "consult_extract"
+	StartedAt       string    `json:"started_at"`
+	UpdatedAt       string    `json:"updated_at,omitempty"`
+	RequestSummary  string    `json:"request_summary,omitempty"`
+	RequestPrompt   string    `json:"request_prompt,omitempty"`
+	OutputHeadline  string    `json:"output_headline,omitempty"`
+	LatestOutput    string    `json:"latest_output,omitempty"`
 }
 
 const (
@@ -619,13 +620,13 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 	if ok && writeNow && runFile != "" {
 		s.persistActiveRunIfLive(runID, runFile)
 	}
-	if ok && updatedInfo.CaseID != "" {
+	if ok && updatedInfo.CaseID != "" && updatedInfo.Mode != "peer" {
 		output := updatedInfo.LatestOutput
 		// Some adapters emit complete JSON events without a trailing newline.
 		if strings.HasPrefix(strings.TrimSpace(chunk), "{") && json.Valid([]byte(chunk)) {
 			output = zone.RedactSecrets(chunk, secrets...)
 		}
-		s.maybeExtractAndSaveCaseSteps(updatedInfo.CaseID, updatedInfo.Zone, output)
+		s.maybeExtractAndSaveCaseSteps(updatedInfo.CaseID, updatedInfo.Zone, updatedInfo.TaskID, updatedInfo.SeatID, updatedInfo.SessionID, output)
 	}
 	if ok {
 		s.notifyRuntimeChange(updatedInfo.Zone)
@@ -1244,7 +1245,7 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 	}
 	entry.Zone = effectiveVisibilityZone(caseZone, entry.Zone)
 	if entry.Mode != "assessment" && entry.Mode != "dispatch" && entry.Status != "interrupted" && rawExcerpt != "" {
-		s.maybeExtractAndSaveCaseSteps(entry.CaseID, entry.Zone, rawExcerpt)
+		s.maybeExtractAndSaveCaseSteps(entry.CaseID, entry.Zone, entry.TaskID, entry.SeatID, entry.SessionID, rawExcerpt)
 	}
 	entry.RequestPrompt = trimUTF8Head(strings.TrimSpace(zone.RedactSecrets(entry.RequestPrompt, secrets...)), maxAgentOutputExcerptBytes)
 	entry.RequestSummary = extractFirstMeaningfulLine(zone.RedactSecrets(entry.RequestSummary, secrets...), maxAgentOutputHeadlineRunes)

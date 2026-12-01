@@ -28,6 +28,7 @@ public class View {
         public final String title;
         public final String status;
         public final String detail;
+        public JSONArray todos;
         public final String completion;
         public final String session;
         public final String assignedSeat;

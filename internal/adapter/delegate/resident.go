@@ -30,6 +30,7 @@ type turnResult struct {
 	err error
 }
 type consultWorker struct {
+	peers        peerMCP
 	retire       chan struct{}
 	serverExited <-chan struct{}
 	nativeArgs   []string

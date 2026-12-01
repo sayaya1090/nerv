@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"flag"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/adapter/peermcp"
 	"net"
 	"net/http"
 	"os"
@@ -31,6 +32,14 @@ var (
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "peer-mcp" {
+		if err := peermcp.Relay(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	showVersion := flag.Bool("version", false, "print nerv-web build version and exit")
 	addr := flag.String("addr", "127.0.0.1:18180", "loopback listen address (127.0.0.1:<port> or [::1]:<port>)")
 	unixSock := flag.String("unix", "", "optional 0600 Unix domain socket path (replaces TCP listener when set)")
@@ -222,8 +231,8 @@ func main() {
 	}
 	svc.Scheduler().Start(schedCtx, srv.NotifyZone)
 	defer svc.CloseWorkers()
- defer svc.Scheduler().Stop()
- defer srv.Close()
+	defer svc.Scheduler().Stop()
+	defer srv.Close()
 
 	tokFile := filepath.Join(statePath, "web-session.token")
 	openTokFile := filepath.Join(statePath, "web-open.token")

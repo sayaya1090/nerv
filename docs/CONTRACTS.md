@@ -77,6 +77,7 @@
 | | `cell.checkpoint` | 입력 대기 또는 검증 실패 시 보관한 변경. `step`, `seat`, `session`, `repo`, `branch`, `base`, `head`로 재개 대상을 식별하고 통합 후 SHA를 비웁니다. |
 | | `cell.completed` | `task_id`, `seat`, `task_class`, `mode`, `delegate`, `model_family`, `duration_ms`, `tokens_used`, `untainted_via`, `interrupted`(`bool`) |
 | | `gate.evaluated` | `receipt_id`, `scope`(`task`\|`integration`), `task_id`, `passed`, `runner_results[]`, `producer_delegate`, `producer_model_family`, `verifier_delegate`, `verifier_model_family`, `same_model_verified`(`bool`), `citations[]` |
+| | `peer.work_updated` | 동료 작업의 요청 ID, 요청·담당 세션, 단계, 요청 본문, 기대 결과, 실행 및 회신 상태, 커밋 |
 | | `handoff.rated` | `from_seat`, `from_zone`, `to_seat`, `to_zone`, `score`(`useful`\|`incomplete`\|`contradictory`), `note` |
 | **문서 근거/회고** | `doc.referenced` | `ref_id`, `provider`(`obsidian`\|`confluence`), `source_name`, `doc_id`, `title`, `decision_id`, `origin_zone`, `authority`(`reference_only` — 승인 지식과 엄격 분리), `reviewed_version`, `reviewed_sha256`, `snapshot_excerpt` |
 | | `retro.exported` | `case_id`, `vault`, `rel_path`, `sha256`, `zone`, `authority`(`retrospective_draft` — 미승인 마크다운 회고 노트 내보내기 기록) |

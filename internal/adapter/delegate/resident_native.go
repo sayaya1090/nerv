@@ -51,7 +51,9 @@ func (d *CLIDelegate) nativeTurns(w *consultWorker, exited <-chan struct{}, run 
 					w.stop()
 				}
 			})
+			unbind := w.peers.server.Bind(ctx)
 			out, err := run(ctx, t)
+			unbind()
 			if ctx.Err() != nil {
 				err = ctx.Err()
 			}
@@ -239,7 +241,7 @@ func (d *CLIDelegate) serveRPCTurns(w *consultWorker, cwd, home string, in io.Wr
 	if d.cfg.Harness == "codex" {
 		id, err = r.codexSession(setup, cwd, id, w.nativeArgs)
 	} else {
-		id, err = r.acpSession(setup, cwd, id, w.nativeArgs)
+		id, err = r.acpSession(setup, cwd, id, w.nativeArgs, &w.peers)
 	}
 	if err != nil {
 		msg := err.Error()
@@ -300,11 +302,14 @@ func (r *nativeRPC) codexSession(ctx context.Context, cwd, id string, args []str
 	err = json.Unmarshal(raw, &result)
 	return result.Thread.ID, err
 }
-func (r *nativeRPC) acpSession(ctx context.Context, cwd, id string, args []string) (string, error) {
+func (r *nativeRPC) acpSession(ctx context.Context, cwd, id string, args []string, peers *peerMCP) (string, error) {
 	if _, err := r.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}}); err != nil {
 		return "", err
 	}
 	params := map[string]any{"cwd": cwd, "mcpServers": []any{}}
+	if peers.command != "" {
+		params["mcpServers"] = []any{peers.acp()}
+	}
 	method := "session/new"
 	if id != "" {
 		method = "session/load"
@@ -345,7 +350,7 @@ type nativeUpdate struct {
 		Last struct{ TotalTokens, InputTokens, CachedInputTokens int }
 	}
 	Questions []struct{ ID, Question string }
-	Update struct {
+	Update    struct {
 		SessionUpdate, Title string
 		Content              json.RawMessage
 		Entries              []struct{ Content, Status string }
@@ -539,16 +544,12 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				case "tool_call":
 					emit("[tool] " + ev.Update.Title + "\n")
 				case "plan":
+					rows := make([]map[string]string, 0, len(ev.Update.Entries))
 					for _, e := range ev.Update.Entries {
-						mark := " "
-						switch e.Status {
-						case "completed":
-							mark = "x"
-						case "in_progress":
-							mark = "-"
-						}
-						emit("- [" + mark + "] " + e.Content + "\n")
+						rows = append(rows, map[string]string{"content": e.Content, "status": e.Status})
 					}
+					raw, _ := json.Marshal(map[string]any{"todos": rows})
+					emit(string(raw) + "\n")
 				}
 			default:
 				if len(m.ID) > 0 {

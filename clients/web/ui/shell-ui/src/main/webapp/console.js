@@ -1341,6 +1341,7 @@ Use available project context. Return only JSON with title (string) and mileston
       doneNotice: res => t("shell.done.waive_requested", "마일스톤 면제를 요청했습니다 ({id}).", {id: res?.decision_id || milestoneId})
     });
   }
+  function saveTeamRoles(zone, revision, text) { return postManagerAction("/api/team-roles", {zone, revision, text}, {doneNotice:t("roles.saved","업무 분장을 저장했습니다.")}); }
   function saveJudge(judgeZone, endpointProfile, model, issueFeaturesCsv, del) {
     const cleanZone = String(judgeZone || "secure").trim() || "secure";
     const features = String(issueFeaturesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
@@ -1815,7 +1816,7 @@ Use available project context. Return only JSON with title (string) and mileston
     createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     proposeRelease, planRelease, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
-    provisionSeat, saveJudge, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
+    provisionSeat, saveTeamRoles, saveJudge, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, closeIssue, askSeat,

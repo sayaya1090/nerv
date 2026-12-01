@@ -27,14 +27,15 @@ import (
 // agent's Todo tool calls / checklist output (`magi` todos.changed/todowrite, `agy` update_steps, `claude` TodoWrite,
 // `codex` update_plan/todo_list, `opencode` todowrite, or Markdown task lists) or updated directly via API.
 type CaseStep struct {
-	StepID          string `json:"step_id"`
-	Title           string `json:"title"`
-	Status          string `json:"status"` // "pending" | "in_progress" | "done" | "skipped" | "failed"
-	AssignedSeat    string `json:"assigned_seat,omitempty"`
-	AssignedSession string `json:"assigned_session,omitempty"`
-	Completion      string `json:"completion,omitempty"`
-	Detail          string `json:"detail,omitempty"`
-	UpdatedAt       string `json:"updated_at,omitempty"`
+	Todos           []CaseStep `json:"todos,omitempty"`
+	StepID          string     `json:"step_id"`
+	Title           string     `json:"title"`
+	Status          string     `json:"status"` // "pending" | "in_progress" | "done" | "skipped" | "failed"
+	AssignedSeat    string     `json:"assigned_seat,omitempty"`
+	AssignedSession string     `json:"assigned_session,omitempty"`
+	Completion      string     `json:"completion,omitempty"`
+	Detail          string     `json:"detail,omitempty"`
+	UpdatedAt       string     `json:"updated_at,omitempty"`
 }
 
 // AutonomousSolveRequest asks the assigned Seat to solve a Case end-to-end without NERV wrapper prompts or manual Pact authoring.
@@ -93,6 +94,20 @@ func NormalizeCaseStepStatus(raw string) string {
 	}
 }
 
+// Skipped steps have been removed from the required work.
+func unfinishedTodoReason(steps []CaseStep) string {
+	var remaining []string
+	for _, step := range steps {
+		if step.Status != "done" && step.Status != "skipped" {
+			remaining = append(remaining, step.Title)
+		}
+	}
+	if len(remaining) == 0 {
+		return ""
+	}
+	return "미완료 투두: " + strings.Join(remaining, ", ")
+}
+
 func normalizeCaseStepsSlice(in []CaseStep, nowISO string) []CaseStep {
 	if len(in) == 0 {
 		return nil
@@ -100,11 +115,8 @@ func normalizeCaseStepsSlice(in []CaseStep, nowISO string) []CaseStep {
 	if nowISO == "" {
 		nowISO = time.Now().UTC().Format(time.RFC3339)
 	}
-	out := make([]CaseStep, 0, min(len(in), 24))
+	out := make([]CaseStep, 0, len(in))
 	for i, st := range in {
-		if len(out) >= 24 {
-			break
-		}
 		rawTitle := st.Title
 		assignedSeat := strings.TrimSpace(st.AssignedSeat)
 		if parsedSeat, cleaned := extractSeatTagFromStepTitle(rawTitle); parsedSeat != "" {
@@ -136,6 +148,7 @@ func normalizeCaseStepsSlice(in []CaseStep, nowISO string) []CaseStep {
 			upd = nowISO
 		}
 		out = append(out, CaseStep{
+			Todos:           slices.Clone(st.Todos),
 			StepID:          id,
 			Title:           title,
 			Status:          NormalizeCaseStepStatus(st.Status),
@@ -234,6 +247,9 @@ func extractTodoStepsFromJSONMap(m map[string]any, depth int) []CaseStep {
 	}
 	for _, listKey := range []string{"todos", "steps", "plan"} {
 		if arr, ok := m[listKey].([]any); ok {
+			if len(arr) == 0 {
+				return []CaseStep{}
+			}
 			if parsed := parseStepListFromAnySlice(arr); len(parsed) > 0 {
 				return parsed
 			}
@@ -241,6 +257,9 @@ func extractTodoStepsFromJSONMap(m map[string]any, depth int) []CaseStep {
 	}
 	if tp, _ := m["type"].(string); tp == "todo_list" {
 		if arr, ok := m["items"].([]any); ok {
+			if len(arr) == 0 {
+				return []CaseStep{}
+			}
 			if parsed := parseStepListFromAnySlice(arr); len(parsed) > 0 {
 				return parsed
 			}
@@ -254,7 +273,7 @@ func extractTodoStepsFromJSONMap(m map[string]any, depth int) []CaseStep {
 		}
 		switch sub := val.(type) {
 		case map[string]any:
-			if cand := extractTodoStepsFromJSONMap(sub, depth+1); len(cand) > 0 {
+			if cand := extractTodoStepsFromJSONMap(sub, depth+1); cand != nil {
 				latest = cand
 			}
 		case string:
@@ -262,7 +281,7 @@ func extractTodoStepsFromJSONMap(m map[string]any, depth int) []CaseStep {
 			if strings.HasPrefix(trimmed, "{") {
 				var decoded map[string]any
 				if json.Unmarshal([]byte(trimmed), &decoded) == nil {
-					if cand := extractTodoStepsFromJSONMap(decoded, depth+1); len(cand) > 0 {
+					if cand := extractTodoStepsFromJSONMap(decoded, depth+1); cand != nil {
 						latest = cand
 					}
 				}
@@ -270,7 +289,7 @@ func extractTodoStepsFromJSONMap(m map[string]any, depth int) []CaseStep {
 		case []any:
 			for _, elem := range sub {
 				if subMap, ok := elem.(map[string]any); ok {
-					if cand := extractTodoStepsFromJSONMap(subMap, depth+1); len(cand) > 0 {
+					if cand := extractTodoStepsFromJSONMap(subMap, depth+1); cand != nil {
 						latest = cand
 					}
 				}
@@ -284,8 +303,14 @@ func extractTodoStepsFromJSONMap(m map[string]any, depth int) []CaseStep {
 // (`magi` todos.changed/todowrite, `agy` update_steps, `claude` TodoWrite, `codex` update_plan/todo_list,
 // `opencode` todowrite) or falls back to Markdown task checklists (`- [ ]` / `- [x]`) in prose output.
 func ExtractAgentTodoSteps(raw string) []CaseStep {
+	steps, _ := extractTodoUpdate(raw)
+	return steps
+}
+
+// Structured plans are snapshots. A prose checklist may report only the items that changed.
+func extractTodoUpdate(raw string) ([]CaseStep, bool) {
 	if strings.TrimSpace(raw) == "" {
-		return nil
+		return nil, false
 	}
 	var latestStructured []CaseStep
 	lines := strings.Split(raw, "\n")
@@ -296,13 +321,13 @@ func ExtractAgentTodoSteps(raw string) []CaseStep {
 		}
 		var obj map[string]any
 		if json.Unmarshal([]byte(trimmed), &obj) == nil {
-			if cand := extractTodoStepsFromJSONMap(obj, 0); len(cand) > 0 {
+			if cand := extractTodoStepsFromJSONMap(obj, 0); cand != nil {
 				latestStructured = cand
 			}
 		}
 	}
-	if len(latestStructured) > 0 {
-		return normalizeCaseStepsSlice(latestStructured, "")
+	if latestStructured != nil {
+		return normalizeCaseStepsSlice(latestStructured, ""), true
 	}
 
 	var mdSteps []CaseStep
@@ -338,9 +363,9 @@ func ExtractAgentTodoSteps(raw string) []CaseStep {
 		})
 	}
 	if len(mdSteps) > 0 {
-		return normalizeCaseStepsSlice(mdSteps, "")
+		return normalizeCaseStepsSlice(mdSteps, ""), false
 	}
-	return nil
+	return nil, false
 }
 
 func (s *Service) caseStepsFilePath(z zone.Zone, caseID string) string {
@@ -352,7 +377,7 @@ func caseStepsEqual(a, b []CaseStep) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].StepID != b[i].StepID || a[i].Completion != b[i].Completion || a[i].AssignedSession != b[i].AssignedSession || a[i].Title != b[i].Title || a[i].Status != b[i].Status || a[i].AssignedSeat != b[i].AssignedSeat || a[i].Detail != b[i].Detail {
+		if !caseStepsEqual(a[i].Todos, b[i].Todos) || a[i].StepID != b[i].StepID || a[i].Completion != b[i].Completion || a[i].AssignedSession != b[i].AssignedSession || a[i].Title != b[i].Title || a[i].Status != b[i].Status || a[i].AssignedSeat != b[i].AssignedSeat || a[i].Detail != b[i].Detail {
 			return false
 		}
 	}
@@ -373,7 +398,11 @@ func (s *Service) ListCaseSteps(caseID string, readerZone, caseZone zone.Zone) [
 
 	memKey := string(caseZone) + "/" + cleanID
 	if s.stateRoot == "" {
-		return slices.Clone(s.memCaseSteps[memKey])
+		steps := slices.Clone(s.memCaseSteps[memKey])
+		for i := range steps {
+			steps[i].Todos = slices.Clone(steps[i].Todos)
+		}
+		return steps
 	}
 	raw, err := os.ReadFile(s.caseStepsFilePath(caseZone, cleanID))
 	if err != nil {
@@ -403,6 +432,9 @@ func (s *Service) SaveCaseSteps(caseID string, caseZone zone.Zone, steps []CaseS
 		}
 		if _, err := normalizeOptionalSessionID(normalized[i].AssignedSession); err != nil {
 			return nil, err
+		}
+		for j, todo := range normalized[i].Todos {
+			normalized[i].Todos[j] = CaseStep{Title: s.redactObservabilityText(compactOneLineTitle(todo.Title, 120)), Status: NormalizeCaseStepStatus(todo.Status), StepID: todo.StepID}
 		}
 		normalized[i].Title = s.redactObservabilityText(normalized[i].Title)
 		normalized[i].Detail = s.redactObservabilityText(normalized[i].Detail)
@@ -613,16 +645,23 @@ func (s *Service) ArchiveCompletedCases(ctx context.Context, targetZone zone.Zon
 	return count, nil
 }
 
-func (s *Service) maybeExtractAndSaveCaseSteps(caseID string, caseZone zone.Zone, rawText string) {
+func (s *Service) maybeExtractAndSaveCaseSteps(caseID string, caseZone zone.Zone, taskID, seat, session, rawText string) {
 	if strings.TrimSpace(caseID) == "" || !caseZone.Valid() || strings.TrimSpace(rawText) == "" {
 		return
 	}
-	extracted := ExtractAgentTodoSteps(rawText)
-	if len(extracted) == 0 {
+	extracted, snapshot := extractTodoUpdate(rawText)
+	if !snapshot && len(extracted) == 0 {
 		return
 	}
 	// Preserve any explicit per-step assigned_seat values already saved on this Case.
 	existing := s.ListCaseSteps(caseID, caseZone, caseZone)
+	for i, parent := range existing {
+		if parent.Status == "in_progress" && parent.StepID == taskID && parent.AssignedSeat == seat && session != "" && parent.AssignedSession == session {
+			existing[i].Todos = mergeTodoUpdate(parent.Todos, extracted, snapshot)
+			_, _ = s.SaveCaseSteps(caseID, caseZone, existing)
+			return
+		}
+	}
 	if len(existing) > 0 {
 		byTitle := make(map[string]string, len(existing))
 		for _, prev := range existing {
@@ -642,7 +681,37 @@ func (s *Service) maybeExtractAndSaveCaseSteps(caseID string, caseZone zone.Zone
 			}
 		}
 	}
-	_, _ = s.SaveCaseSteps(caseID, caseZone, extracted)
+	_, _ = s.SaveCaseSteps(caseID, caseZone, mergeTodoUpdate(existing, extracted, snapshot))
+}
+
+func mergeTodoUpdate(existing, extracted []CaseStep, snapshot bool) []CaseStep {
+	if snapshot || len(existing) == 0 {
+		return extracted
+	}
+	existing = slices.Clone(existing)
+	index := make(map[string]int, len(existing))
+	used := make(map[string]bool, len(existing))
+	for i, step := range existing {
+		index[step.Title] = i
+		used[step.StepID] = true
+	}
+	next := len(existing) + 1
+	for _, update := range extracted {
+		if idx, found := index[update.Title]; found {
+			existing[idx].Status = update.Status
+			continue
+		}
+		for {
+			update.StepID = fmt.Sprintf("step_%d", next)
+			next++
+			if !used[update.StepID] {
+				break
+			}
+		}
+		index[update.Title] = len(existing)
+		existing = append(existing, update)
+	}
+	return existing
 }
 
 // CanSeatExecuteCaseAutonomously reports whether `seat` and the currently wired runtime surface permit
@@ -698,6 +767,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	}
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
 		return AutonomousSolveResult{}, err
+	}
+	if c.ParentCase != "" {
+		return AutonomousSolveResult{}, fmt.Errorf("handoff execution is managed by case %s", c.ParentCase)
 	}
 	// Auto-resolve pending agent-clarify / retries-exhausted decisions when the operator explicitly starts or reassigns
 	// an autonomous solve from the Case detail screen, while keeping governance decisions (declassify/deploy/pact) blocking.
@@ -948,30 +1020,32 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 		start := time.Now()
 		var execErr error
-		out, execErr = del.Execute(execCtx, port.ExecuteRequest{
-			OnQuestion:      s.nativeCaseQuestion(c, seat.SeatID, sessID, "case_solve", runID),
-			ResidentSession: provider != nil,
-			RunID:           runID,
-			CellPath:        workCell.Path,
-			Zone:            seat.Zone,
-			DirectPrompt:    turnPrompt,
-			Task: pact.Task{
-				TaskID:    "case_solve",
-				TaskClass: pact.TaskPatchSmall,
-				Seat:      seat.SeatID,
-				SessionID: sessID,
-				Zone:      seat.Zone,
-				Mode:      pact.ModeCellExecute,
-				Delegate:  seat.Delegate,
-				Budget:    pact.Budget{MaxMinutes: maxMin, MaxTokens: 120000},
-			},
-			RecallContext: recall.FormattedPrompt,
-			MaxCostUSD:    max(0, c.Appetite.MaxCostUSD-c.Appetite.SpentCostUSD),
-			Endpoint:      seatEP,
-			Model:         seat.Model,
-			OnOutput: func(chunk string) {
-				s.UpdateActiveRunOutput(runID, chunk)
-			},
+		out, execErr = s.withCasePeers(execCtx, c, seat, sessID, "case_solve", runID, turnPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
+			return del.Execute(callCtx, port.ExecuteRequest{
+				OnQuestion:      s.nativeCaseQuestion(c, seat.SeatID, sessID, "case_solve", runID),
+				ResidentSession: provider != nil,
+				RunID:           runID,
+				CellPath:        workCell.Path,
+				Zone:            seat.Zone,
+				DirectPrompt:    message,
+				Task: pact.Task{
+					TaskID:    "case_solve",
+					TaskClass: pact.TaskPatchSmall,
+					Seat:      seat.SeatID,
+					SessionID: sessID,
+					Zone:      seat.Zone,
+					Mode:      pact.ModeCellExecute,
+					Delegate:  seat.Delegate,
+					Budget:    pact.Budget{MaxMinutes: maxMin, MaxTokens: 120000},
+				},
+				RecallContext: recall.FormattedPrompt,
+				MaxCostUSD:    max(0, c.Appetite.MaxCostUSD-c.Appetite.SpentCostUSD),
+				Endpoint:      seatEP,
+				Model:         seat.Model,
+				OnOutput: func(chunk string) {
+					s.UpdateActiveRunOutput(runID, chunk)
+				},
+			})
 		})
 		liveSnap := s.ActiveRunOutputSnapshot(runID)
 
@@ -1081,7 +1155,11 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		incompleteReason = ""
 		assessTurn := func(changed bool) {
 			if !waiting {
-				waiting, incompleteReason = s.assessCaseTurn(ctx, c, turnPrompt, excerptText, s.ListCaseSteps(c.ID, c.Zone, c.Zone), changed, &out)
+				steps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
+				waiting, incompleteReason = s.assessCaseTurn(ctx, c, turnPrompt, excerptText, steps, changed, &out)
+				if !waiting && incompleteReason == "" {
+					incompleteReason = unfinishedTodoReason(steps)
+				}
 			}
 		}
 		if !workCell.RepoBacked {
@@ -1154,17 +1232,6 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if mergeSHA == "" && strings.TrimSpace(excerptText) == "" {
 		return s.incompleteCaseTurn(ctx, c, seat.SeatID, sessID, minutesElapsed, "최종 답변 또는 브랜치 변경이 필요합니다", out.Text)
 	}
-	// Finalize dynamic Todo steps: mark any remaining in_progress/pending steps as done upon clean completion.
-	curSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
-	if len(curSteps) > 0 {
-		for i := range curSteps {
-			if curSteps[i].Status == "in_progress" || curSteps[i].Status == "pending" {
-				curSteps[i].Status = "done"
-			}
-		}
-		_, _ = s.SaveCaseSteps(c.ID, c.Zone, curSteps)
-	}
-
 	doneBytes, _ := json.Marshal(hillMovedPayload{
 		From:            caseflow.CellRunning,
 		To:              caseflow.Verified,
@@ -1209,7 +1276,7 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 		}
 		var verdict port.Judgment
 		if !turn.NeedsUserInput {
-			verdict, err = evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, request, turn.Findings, nil, false)
+			verdict, err = evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, request, turn.Findings, result.Steps, false)
 			if err != nil {
 				return AutonomousSolveResult{}, err
 			}
@@ -1236,6 +1303,9 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 			}
 			result.ResultingHillState = caseflow.BlockedOnDecision
 			return result, nil
+		}
+		if reason := unfinishedTodoReason(result.Steps); reason != "" && verdict.Verdict != "incomplete" {
+			verdict = port.Judgment{Verdict: "incomplete", Reason: reason}
 		}
 		next, reason := caseflow.Verified, "consultation report delivered"
 		if verdict.Verdict == "incomplete" {
@@ -1592,11 +1662,14 @@ func (s *Service) solveCaseBySteps(
 		}
 		var out port.RunOutput
 		var execErr error
-		if canWrite {
-			out, execErr = del.Execute(execCtx, execReq)
-		} else {
-			out, execErr = del.Consult(execCtx, port.ConsultRequest{RunID: runID, SeatID: stepSeatID, SessionID: stepSessID, Workdir: workCell.Path, Zone: stepSeat.Zone, Prompt: stepPrompt, Endpoint: seatEP, Model: stepSeat.Model, OnOutput: execReq.OnOutput, OnQuestion: execReq.OnQuestion})
-		}
+		out, execErr = s.withCasePeers(execCtx, c, stepSeat, stepSessID, workingSteps[i].StepID, runID, stepPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
+			if canWrite {
+				execReq.DirectPrompt = message
+				return del.Execute(callCtx, execReq)
+			} else {
+				return del.Consult(callCtx, port.ConsultRequest{RunID: runID, SeatID: stepSeatID, SessionID: stepSessID, Workdir: workCell.Path, Zone: stepSeat.Zone, Prompt: message, Endpoint: seatEP, Model: stepSeat.Model, OnOutput: execReq.OnOutput, OnQuestion: execReq.OnQuestion})
+			}
+		})
 		liveSnap := s.ActiveRunOutputSnapshot(runID)
 		elapsedMin := int(out.DurationMS / 60000)
 		if elapsedMin == 0 && out.DurationMS > 0 {
@@ -1632,6 +1705,12 @@ func (s *Service) solveCaseBySteps(
 			TokensUsed:     out.TokensUsed,
 			DurationMS:     out.DurationMS,
 		})
+		for _, step := range s.ListCaseSteps(c.ID, c.Zone, c.Zone) {
+			if step.StepID == workingSteps[i].StepID {
+				workingSteps[i].Todos = step.Todos
+				break
+			}
+		}
 		finishRun()
 
 		if len(tampered) > 0 {
@@ -1671,6 +1750,9 @@ func (s *Service) solveCaseBySteps(
 		assessTurn := func(changed bool) {
 			if !waiting {
 				waiting, incompleteReason = s.assessCaseTurn(ctx, c, stepPrompt, excerptText, workingSteps[i:i+1], changed, &out)
+				if !waiting && incompleteReason == "" {
+					incompleteReason = unfinishedTodoReason(workingSteps[i].Todos)
+				}
 			}
 		}
 		if !(canWrite && workCell.RepoBacked) {
@@ -2143,7 +2225,7 @@ func (s *Service) ReconcileStalledAgentClarifyCases(ctx context.Context) error {
 	seats, _ := s.ListSeats(ctx, zone.Secure)
 	for _, cid := range ids {
 		c, lErr := s.LoadCase(ctx, cid)
-		if lErr != nil || c == nil || c.Aborted || c.AssignedSeat == "" || c.GatesTotal > 0 {
+		if lErr != nil || c == nil || c.ParentCase != "" || c.Aborted || c.AssignedSeat == "" || c.GatesTotal > 0 {
 			continue
 		}
 		if c.State == caseflow.CellRunning && !hasUnresolvedBlockingDecision(c) {

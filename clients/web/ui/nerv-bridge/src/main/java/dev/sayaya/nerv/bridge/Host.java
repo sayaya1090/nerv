@@ -56,6 +56,7 @@ public final class Host {
     public static native void requestReleaseDeploy(String releaseId, String caseId, String candidateSha);
     public static native void requestMilestoneWaive(String releaseId, String milestoneId, String caseId, String reason);
     public static native void provisionSeat(String seatId, String archetypeId, String zone, String delegate, String endpointProfile, String model, String namespacesCsv, String instructions, String repoId, String requiredCapabilitiesCsv);
+    public static native void saveTeamRoles(String zone, double revision, String text);
     public static native void saveJudge(String zone, String endpointProfile, String model, String issueFeaturesCsv, boolean delete);
     public static native void switchSeat(String seatId, String zone, String newDelegate, String newEndpoint, String newModel, String reason, String instructions);
     public static native void deleteSeat(String seatId, String zone);

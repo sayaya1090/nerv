@@ -1,4 +1,10 @@
 {
+  "roles.heading": "Team responsibilities",
+  "roles.format": "One assignment per line: seat ID | responsibility",
+  "roles.save": "Save responsibilities",
+  "roles.saved": "Responsibilities saved.",
+  "cases.dependencies": "Case dependencies",
+  "cases.requestedBy": "Requested by",
   "flow.s001": "No graph nodes to show.",
   "flow.s002": "Phase ",
   "matrix.s001": "Case × assigned agent matrix",
@@ -119,5 +125,15 @@
   "cases.stepsEditSummary": "Edit / Adjust Progress Steps (Todo)",
   "cases.stepsEditHint": "Enter one per line (`- [ ] pending`, `- [-] in progress`, `- [x] done`, `- [!] failed`) to update dynamically even mid-run.",
   "cases.stepsSaveBtn": "Save Steps",
+  "cases.peer.queued": "Queued",
+  "cases.peer.running": "Running",
+  "cases.peer.returned": "Result ready",
+  "cases.peer.delivering": "Delivering",
+  "cases.peer.delivered": "Delivered",
+  "cases.peerExpected": "Expected result",
+  "cases.peerRevision": "Source revision",
+  "cases.peerCommit": "Result commit",
+  "cases.peer.uncertain": "Confirmation needed",
+  "cases.peerWait": "Waiting for peer results",
   "cases.dynGraphTitle": "Agent Todo Progress Graph"
 }

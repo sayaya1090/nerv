@@ -1,0 +1,75 @@
+package peermcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "nm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	var s Server
+	path := filepath.Join(dir, "p")
+	stop, err := s.Listen(t.Context(), path, "capability")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	fmt.Fprint(conn, "capability")
+	enc, dec := json.NewEncoder(conn), json.NewDecoder(conn)
+	request := func(method string, id int) map[string]any {
+		t.Helper()
+		if err := enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": map[string]any{"name": "request_work", "arguments": map[string]string{"key": "abc"}}}); err != nil {
+			t.Fatal(err)
+		}
+		var response struct{ Result map[string]any }
+		if err := dec.Decode(&response); err != nil {
+			t.Fatal(err)
+		}
+		return response.Result
+	}
+	if request("initialize", 1)["serverInfo"] == nil || len(request("tools/list", 2)["tools"].([]any)) != 3 {
+		t.Fatal("missing discovery response")
+	}
+	if request("tools/call", 3)["isError"] != true {
+		t.Fatal("idle worker accepted tool")
+	}
+	unbind := s.Bind(port.WithPeerTools(t.Context(), func(ctx context.Context, name string, args json.RawMessage) (any, error) {
+		return map[string]string{"id": "case-a"}, nil
+	}))
+	if request("tools/call", 4)["isError"] != false {
+		t.Fatal("assigned turn rejected")
+	}
+	unbind()
+	if request("tools/call", 5)["isError"] != true {
+		t.Fatal("stale turn accepted tool")
+	}
+	bad, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bad.Close()
+	bad.SetDeadline(time.Now().Add(time.Second))
+	fmt.Fprint(bad, "wrongtoken\n")
+	var b [1]byte
+	if n, _ := bad.Read(b[:]); n != 0 {
+		t.Fatal("unauthenticated client received data")
+	}
+}

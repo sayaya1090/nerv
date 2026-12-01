@@ -677,13 +677,15 @@ public class Cases implements EntryPoint {
         for (JSONValue v : values(row, "steps")) {
             JSONObject o = v.isObject();
             if (o == null || str(o, "title").trim().isEmpty()) continue;
-            out.add(new CaseStepItem(
+            CaseStepItem step = new CaseStepItem(
                     str(o, "step_id"),
                     str(o, "title").trim(),
                     str(o, "status").trim(),
                     str(o, "detail").trim(),
                     str(o, "assigned_seat").trim(), str(o,"completion"), str(o,"assigned_session")
-            ));
+            );
+            step.todos = o.get("todos") == null ? null : o.get("todos").isArray();
+            out.add(step);
         }
         return out;
     }
@@ -1019,9 +1021,11 @@ public class Cases implements EntryPoint {
             return;
         }
         int doneCnt = 0;
+        int requiredCnt = 0;
         int focalIdx = -1;
         for (int i = 0; i < steps.size(); i++) {
             String st = steps.get(i).status;
+            if (!"skipped".equals(st)) requiredCnt++;
             if ("done".equals(st)) doneCnt++;
             else if ("in_progress".equals(st) && focalIdx < 0) focalIdx = i;
         }
@@ -1036,12 +1040,12 @@ public class Cases implements EntryPoint {
                 if (!"done".equals(st) && !"skipped".equals(st)) { focalIdx = i; break; }
             }
         }
-        boolean allDone = doneCnt >= steps.size() || isDone;
+        boolean allDone = requiredCnt > 0 && doneCnt == requiredCnt;
         HTMLElement countPill = add(bar, "span", "");
         countPill.className = "stepper-pill stepper-count-pill";
         countPill.setAttribute("data-step", allDone ? "done" : "pending");
         if (allDone) Icons.inline(countPill, Icons.CHECK);
-        add(countPill, "span", doneCnt + " / " + steps.size()).className = "pill-text";
+        add(countPill, "span", doneCnt + " / " + requiredCnt).className = "pill-text";
 
         if (focalIdx >= 0 && !allDone) {
             CaseStepItem focal = steps.get(focalIdx);
@@ -1187,7 +1191,7 @@ public class Cases implements EntryPoint {
         List<JSONValue> active = values(row, "active_runs"), recent = values(row, "recent_outputs");
         JSONObject routing = fields(payload, "seats", "seat_sessions", "seat_session_meta", "preferred_sessions", "repo_default_branches");
         JSONArray runTargets = targets(active), recentTargets = targets(recent);
-        if (Host.canManage()) {
+        if (Host.canManage() && str(row,"parent_case").isEmpty()) {
             panelAt(overview, "solve", () -> renderAutonomousSolvePanel(root(), id, row, payload),
                     routing, runTargets, recentTargets,
                     fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal"));
@@ -1207,11 +1211,27 @@ public class Cases implements EntryPoint {
         updateDetailTabLabel("runs", Labels.t("cases.s173", "수행 기록"), runsCount);
         updateDetailTabLabel("resources", Labels.t("cases.s174", "자료 및 고급 제어"), resourcesCount);
         panelAt(detailFooter, "actions", () -> renderDetailActions(id, row), fields(row, "can_export_retro", "can_publish_wiki", "archived", "state", "aborted", "interrupted"));
+        panelAt(overview,"relations", () -> {
+            String parent = str(row,"parent_case");
+            List<JSONValue> jobs = values(row,"peer_work");
+            if (parent.isEmpty() && jobs.isEmpty()) return;
+            HTMLElement related = add(root(),"section","");
+            related.className = "flow-panel";
+            add(related,"h3",Labels.t("cases.dependencies","케이스 간 의존관계"));
+            JSONObject outcome=obj(row,"handoff_result");
+            if (!str(outcome,"text").isEmpty()) renderMarkdown(related,str(outcome,"text"));
+            if (!parent.isEmpty()) caseLink(related,Labels.t("cases.requestedBy","요청한 케이스")+" · "+parent,parent);
+            for (JSONValue value : jobs) {
+                JSONObject job = value.isObject();
+                if (job == null || str(job,"child_case").isEmpty()) continue;
+                caseLink(related,str(job,"to")+" · "+str(job,"request")+" · "+Labels.t("cases.peer."+str(job,"status"),str(job,"status")),str(job,"child_case"));
+            }
+        }, row.get("parent_case"),row.get("peer_work"),row.get("handoff_result"));
         panel("graph", () -> {
-            HTMLElement graph = renderDynamicCaseStageGraph(id, state, parseCaseSteps(row), !finalized && Host.canManage());
+            HTMLElement graph = renderDynamicCaseStageGraph(id, state, parseCaseSteps(row), values(row,"peer_work"), !finalized && Host.canManage());
             graph.classList.add("case-stage-panel");
             if (!values(row, "dag_nodes").isEmpty()) graph.setAttribute("data-has-dag", "true");
-        }, state, finalized, row.get("steps"), !values(row, "dag_nodes").isEmpty());
+        }, state, finalized, row.get("steps"), row.get("peer_work"), !values(row, "dag_nodes").isEmpty());
         panel("dag", () -> {
             List<JSONValue> nodes = values(row, "dag_nodes");
             if (!nodes.isEmpty()) renderPactDagAndKanban(id, str(row, "pact_id"), nodes);
@@ -1746,7 +1766,7 @@ public class Cases implements EntryPoint {
             String key = str(ar, "run_id");
             String arSessTitle = resolveCaseSessionTitle(str(ar, "seat_id"), str(ar, "session_id"), "");
             HTMLElement item = panelAt(outputList, "live/" + (key.isEmpty() ? i : key), () -> renderLiveOutput(ar, reqSum, reqFull),
-                    fields(ar, "seat_id", "delegate", "task_id", "session_id", "mode"), arSessTitle, reqSum, reqFull);
+                    fields(ar, "seat_id", "delegate", "task_id", "session_id", "mode","waiting_for_peers"), arSessTitle, reqSum, reqFull);
             updateLiveOutput(item, rawOut);
         }
 
@@ -1788,7 +1808,7 @@ public class Cases implements EntryPoint {
         if (!arSess.isEmpty()) {
             appendSessionBadge(meta, str(ar, "seat_id"), arSess, "");
         }
-        add(meta, "small", Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
+        add(meta, "small", bool(ar,"waiting_for_peers") ? Labels.t("cases.peerWait","동료 응답 대기") : Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
 
         renderRequestBlock(item, reqSum, reqFull);
         renderCurrentTaskBlock(item, str(ar, "task_id"), str(ar, "mode"));
@@ -2753,12 +2773,17 @@ public class Cases implements EntryPoint {
         );
     }
 
-    private HTMLElement renderDynamicCaseStageGraph(String caseId, String currentState, List<CaseStepItem> steps, boolean canEditSteps) {
+    private void caseLink(HTMLElement parent,String label,String id) {
+        actionWithIcon(parent,label,() -> Host.go("/cases/" + URL.encodePathSegment(id)),false,Icons.ARROW_RIGHT,true);
+    }
+
+    private HTMLElement renderDynamicCaseStageGraph(String caseId, String currentState, List<CaseStepItem> steps, List<JSONValue> handoffs, boolean canEditSteps) {
         boolean isDone = "verified".equals(currentState) || "closed".equals(currentState);
         boolean alert = "at_risk".equals(currentState) || "blocked_on_decision".equals(currentState);
         List<FlowGraph.Node> nodes = new ArrayList<>();
         List<FlowGraph.Edge> edges = new ArrayList<>();
 
+        HTMLElement peerDetails = (HTMLElement) DomGlobal.document.createElement("section");
         if (!steps.isEmpty()) {
             for (int i = 0; i < steps.size(); i++) {
                 CaseStepItem st = steps.get(i);
@@ -2784,7 +2809,25 @@ public class Cases implements EntryPoint {
                 }
                 String subMeta = st.assignedSeat.isEmpty() ? st.detail
                         : (st.detail.isEmpty() ? ("@" + st.assignedSeat) : ("@" + st.assignedSeat + " / " + st.detail));
-                nodes.add(new FlowGraph.Node(nid, code, st.title, subMeta, badge, tone, i, null));
+                if (st.todos != null) {
+                    for (int n = 0; n < st.todos.size(); n++) {
+                        JSONObject todo = st.todos.get(n).isObject();
+                        if (todo != null) subMeta += " · " + ("done".equals(str(todo, "status")) ? "☑ " : "☐ ") + str(todo, "title");
+                    }
+                }
+                List<JSONObject> links = new ArrayList<>();
+                for (JSONValue value : handoffs) {
+                    JSONObject h = value.isObject();
+                    if (h != null && !str(h,"child_case").isEmpty() && (st.stepId.equals(str(h,"todo_id")) || st.stepId.equals(str(h,"step")))) links.add(h);
+                }
+                Runnable open = links.isEmpty() ? null : () -> {
+                    if (links.size()==1) Host.go("/cases/"+URL.encodePathSegment(str(links.get(0),"child_case")));
+                    else {
+                        peerDetails.textContent="";
+                        for(JSONObject h:links) caseLink(peerDetails,str(h,"request"),str(h,"child_case"));
+                    }
+                };
+                nodes.add(new FlowGraph.Node(nid, code, st.title, subMeta, badge+(open==null?"":" ↗"), tone, i, open));
                 if (i > 0) {
                     boolean activeEdge = "done".equals(steps.get(i - 1).status) || "in_progress".equals(st.status) || "done".equals(st.status);
                     edges.add(new FlowGraph.Edge("step_" + (i - 1), nid, activeEdge ? "active" : "normal", ""));
@@ -2800,6 +2843,56 @@ public class Cases implements EntryPoint {
             edges.add(new FlowGraph.Edge("s1", "s2", isDone ? "active" : "normal", ""));
         }
 
+        Set<String> owners = new LinkedHashSet<>();
+        for (JSONValue value : handoffs) {
+            JSONObject handoff = value.isObject();
+            if (handoff == null) continue;
+            String id = str(handoff, "id"), from = str(handoff, "from"), to = str(handoff, "to");
+            String sourceStep = str(handoff,"todo_id").isEmpty() ? str(handoff,"step") : str(handoff,"todo_id");
+            String origin = "owner-" + from + "-" + sourceStep;
+            for (JSONValue candidate : handoffs) {
+                if (candidate.isObject() != null && str(candidate.isObject(),"id").equals(sourceStep)) {origin = sourceStep; break;}
+            }
+            for (int i = 0; i < steps.size(); i++) {
+                CaseStepItem step = steps.get(i);
+                if (step.stepId.equals(str(handoff,"step")) && step.todos!=null) {
+                    for (int n=0;n<step.todos.size();n++) {
+                        JSONObject sub=step.todos.get(n).isObject();
+                        if(sub!=null && str(sub,"step_id").equals(sourceStep)) {
+                            origin="todo_"+i+"_"+n;
+                            if (owners.add(origin)) {
+                                nodes.add(new FlowGraph.Node(origin,from,str(sub,"title"),"","","neutral",-1,null));
+                                edges.add(new FlowGraph.Edge("step_"+i,origin,"normal",""));
+                            }
+                            break;
+                        }
+                    }
+                }
+                if (origin.startsWith("todo_")) break;
+                if (step.stepId.equals(sourceStep)) {origin = "step_" + i; break;}
+            }
+            if (origin.startsWith("owner-") && owners.add(origin)) {
+                nodes.add(new FlowGraph.Node(origin, from, str(handoff, "step"), "", "", "neutral", 0, null));
+            }
+            String status = str(handoff, "status");
+            String tone = bool(handoff,"failed") ? "error" : "delivered".equals(status) ? "done" : "running".equals(status) ? "active" : "neutral";
+            Runnable inspect = () -> {
+                peerDetails.textContent = "";
+                add(peerDetails,"h4",from + " → " + to);
+                if (!str(handoff,"child_case").isEmpty()) caseLink(peerDetails,str(handoff,"child_case"),str(handoff,"child_case"));
+                renderMarkdown(peerDetails,str(handoff,"request"));
+                field(peerDetails,Labels.t("cases.peerExpected","기대 결과"),str(handoff,"expected"));
+                if (!str(handoff,"result").isEmpty()) renderMarkdown(peerDetails, str(handoff,"result"));
+                if (!str(handoff,"revision").isEmpty()) field(peerDetails,Labels.t("cases.peerRevision","작업 기준 커밋"),str(handoff,"revision"));
+                if (!str(handoff,"commit").isEmpty()) field(peerDetails,Labels.t("cases.peerCommit","결과 커밋"),str(handoff,"commit"));
+            };
+            nodes.add(new FlowGraph.Node(id, to, str(handoff,"request"), str(handoff,"expected"), Labels.t("cases.peer."+status,status), tone, -1, str(handoff,"child_case").isEmpty() ? inspect : () -> Host.go("/cases/"+URL.encodePathSegment(str(handoff,"child_case")))));
+            edges.add(new FlowGraph.Edge(origin, id, "normal", from + " → " + to));
+            if (!str(handoff,"result").isEmpty()) {
+                nodes.add(new FlowGraph.Node(id+"-reply", from, str(handoff,"result"), str(handoff,"commit").isEmpty() ? str(handoff,"revision") : str(handoff,"commit"), Labels.t("cases.peer."+status,status), tone, -1, inspect));
+                edges.add(new FlowGraph.Edge(id, id+"-reply", "normal", to + " → " + from));
+            }
+        }
         HTMLElement panel = FlowGraph.render(
                 root(),
                 "CASE PROGRESS GRAPH",
@@ -2811,6 +2904,7 @@ public class Cases implements EntryPoint {
                 edges
         );
 
+        if (!handoffs.isEmpty()) panel.appendChild(peerDetails);
         if (canEditSteps) {
             HTMLDetailsElement editor = (HTMLDetailsElement) DomGlobal.document.createElement("details");
             editor.className = "case-steps-editor";
@@ -2889,6 +2983,7 @@ public class Cases implements EntryPoint {
                         String oldTitle = prev.completion.isEmpty() ? prev.title : "[" + prev.completion + "] " + prev.title;
                         if (oldTitle.equals(title) && prev.assignedSeat.equals(stepSeat) && reused.add(prev.stepId)) {
                             stepId = prev.stepId;
+                            if (prev.todos != null) item.put("todos", prev.todos);
                             if (!prev.detail.isEmpty()) item.put("detail", new JSONString(prev.detail));
                             if (!prev.session.isEmpty()) item.put("assigned_session", new JSONString(prev.session));
                             break;

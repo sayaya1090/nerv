@@ -88,6 +88,18 @@ public class Seats implements EntryPoint {
             return;
         }
         if (canManage) {
+            panel("roles", () -> {
+                JSONObject roster=obj(payload,"team_roles");
+                HTMLElement form=add(root(),"section","");
+                form.className="flow-panel form-panel";
+                add(form,"h3",Labels.t("roles.heading","팀 업무 분장"));
+                HTMLElement input=add(form,"md-outlined-text-field","");
+                input.setAttribute("type","textarea");
+                input.setAttribute("rows","4");
+                input.setAttribute("label",Labels.t("roles.format","한 줄에 담당 에이전트 ID | 업무를 입력하세요"));
+                setFieldValue(input,str(roster,"text"));
+                actionWithIcon(form,Labels.t("roles.save","업무 분장 저장"),() -> Host.saveTeamRoles(str(payload,"zone"),num(roster,"revision"),fieldValue(input)),false,Icons.CHECK,false);
+            },payload.get("zone"),payload.get("team_roles"));
             panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
             panel("judge", () -> renderJudgePanel(payload), fields(payload, "judges", "endpoint_profiles", "deployment_tier"));
         }
