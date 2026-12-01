@@ -1591,7 +1591,7 @@ Use available project context. Return only JSON with title (string) and mileston
     return runAsyncInquiry({
       path: "/api/seats/" + encodeURIComponent(sid) + "/ask",
       body: {
-        session_id: String(sessionId || "default").trim() || "default",
+        session_id: String(sessionId || "").trim(),
         question: q
       },
       agentLabel: sid,
@@ -1609,7 +1609,7 @@ Use available project context. Return only JSON with title (string) and mileston
   }
   function ask(caseId, decisionId, targetSeat, sessionIdOrQuestion, maybeQuestion, maybeOnDone) {
     const hasExplicitSession = maybeQuestion !== undefined && typeof maybeQuestion !== "function";
-    const sess = hasExplicitSession ? (String(sessionIdOrQuestion || "default").trim() || "default") : "default";
+    const sess = hasExplicitSession ? String(sessionIdOrQuestion || "").trim() : "";
     const q = String(hasExplicitSession ? maybeQuestion : sessionIdOrQuestion || "").trim();
     const onDone = typeof maybeQuestion === "function" ? maybeQuestion : maybeOnDone;
     if (!q) {

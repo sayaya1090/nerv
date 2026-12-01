@@ -672,7 +672,7 @@ func cmdSeatDream(dataDir string, args []string) int {
 func cmdSeatAsk(dataDir string, args []string) int {
 	fs := flag.NewFlagSet("seat ask", flag.ContinueOnError)
 	id := fs.String("id", "", "seat ID to consult directly")
-	session := fs.String("session", "default", "session thread ID for multi-session conversation")
+	session := fs.String("session", "", "session thread ID (defaults to the seat’s existing session)")
 	question := fs.String("q", "", "question or direct message for the seat")
 	cfgFile := fs.String("config", "", "path to nerv.toml")
 	repoRoot := fs.String("repo", "", "optional repository root override")

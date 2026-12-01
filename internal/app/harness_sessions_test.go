@@ -746,6 +746,12 @@ func TestNonMainDefaultBranchAndPreflightEscalation(t *testing.T) {
 		scriptedDelegate: scriptedDelegate{
 			name:   "magi",
 			family: "anthropic-claude",
+			onConsult: func(req port.ConsultRequest) (string, error) {
+				if req.SessionID != "existing-target" {
+					t.Fatalf("delegate received question in %q", req.SessionID)
+				}
+				return "검토 완료", nil
+			},
 			onExecute: func(req port.ExecuteRequest) error {
 				return os.WriteFile(
 					filepath.Join(req.CellPath, "pkg", "clip", "wsl.go"),
@@ -818,6 +824,20 @@ func TestNonMainDefaultBranchAndPreflightEscalation(t *testing.T) {
 	}, zone.EndpointProfile{}); err != nil {
 		t.Fatal(err)
 	}
+	const targetSession = "existing-target"
+	svc.SetResidentSession(zone.Secure, "opencode-codex", targetSession, true)
+	turn, err := svc.AskSeatDirectly(ctx, zone.Secure, "opencode-codex", "", "현재 작업은?")
+	if err != nil || turn.SessionID != targetSession {
+		t.Fatalf("unqualified question used session %q, want %q (err=%v)", turn.SessionID, targetSession, err)
+	}
+	for _, seat := range []string{"opencode-codex", ""} {
+		resumed, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{
+			CaseID: "CASE-OPENCODE-DEV", SeatID: seat, Prompt: "재검증",
+		})
+		if err != nil || resumed.SessionID != targetSession {
+			t.Fatalf("reassign/rerun used session %q, want %q (err=%v)", resumed.SessionID, targetSession, err)
+		}
+	}
 	_, _ = svc.SaveCaseSteps("CASE-OPENCODE-DEV", zone.Secure, []app.CaseStep{
 		{StepID: "old_1", Title: "이전 에이전트 단계", Status: "done"},
 	})
@@ -827,7 +847,7 @@ func TestNonMainDefaultBranchAndPreflightEscalation(t *testing.T) {
 		ResetFresh: true,
 		Prompt:     "새 에이전트 관점에서 처음부터 재검증",
 	})
-	if reErr != nil || reRes.SeatID != "opencode-codex" || reRes.SessionID == res.SessionID {
+	if reErr != nil || reRes.SeatID != "opencode-codex" || reRes.SessionID == targetSession || reRes.SessionID == "" {
 		t.Fatalf("expected reassigned ResetFresh solve on Verified Case to succeed with new Seat & fresh SessionID, got %+v (prevSess=%s, err=%v)", reRes, res.SessionID, reErr)
 	}
 }

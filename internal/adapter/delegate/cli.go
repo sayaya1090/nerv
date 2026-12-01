@@ -602,18 +602,30 @@ func (d *CLIDelegate) resolvePersistentSessionHome(effectiveZone zone.Zone, seat
 }
 
 func readPersistedNativeSessionID(sessionHome, harness string) string {
+	id, _ := loadNativeSessionBinding(sessionHome, harness)
+	return id
+}
+
+func loadNativeSessionBinding(sessionHome, harness string) (string, error) {
 	if sessionHome == "" {
-		return ""
+		return "", nil
 	}
 	raw, err := os.ReadFile(filepath.Join(sessionHome, ".nerv-session-binding.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
 	if err != nil {
-		return ""
+		return "", err
 	}
-	var b persistedHarnessBinding
-	if json.Unmarshal(raw, &b) != nil || b.Harness != harness {
-		return ""
+	var binding persistedHarnessBinding
+	if err := json.Unmarshal(raw, &binding); err != nil {
+		return "", err
 	}
-	return strings.TrimSpace(b.NativeSessionID)
+	id := strings.TrimSpace(binding.NativeSessionID)
+	if binding.Harness != harness || id == "" {
+		return "", fmt.Errorf("invalid stored session binding for %s", harness)
+	}
+	return id, nil
 }
 
 func writePersistedNativeSessionID(sessionHome, harness, nativeID string) {
@@ -643,13 +655,6 @@ func writeSessionMetadata(path string, data []byte) {
 	}
 }
 
-func clearPersistedNativeSessionID(sessionHome string) {
-	if sessionHome == "" {
-		return
-	}
-	_ = os.Remove(filepath.Join(sessionHome, ".nerv-session-binding.json"))
-}
-
 func scrubEphemeralSessionSecrets(sessionHome string) {
 	if sessionHome == "" {
 		return
@@ -664,29 +669,6 @@ func scrubEphemeralSessionSecrets(sessionHome string) {
 	_ = os.RemoveAll(filepath.Join(sessionHome, ".magi-cfg", "plugin-data"))
 	_ = os.RemoveAll(filepath.Join(sessionHome, ".magi-data", "plugin-data"))
 	_ = os.Remove(filepath.Join(sessionHome, ".magi-cfg", "config.toml"))
-}
-
-func isMissingNativeSessionError(err error) bool {
-	if err == nil {
-		return false
-	}
-	lower := strings.ToLower(err.Error())
-	for _, needle := range []string{
-		"session not found",
-		"conversation not found",
-		"no conversation found",
-		"no session found",
-		"unknown session",
-		"could not find session",
-		"failed to load session",
-		"invalid session",
-		"no such file or directory",
-	} {
-		if strings.Contains(lower, needle) {
-			return true
-		}
-	}
-	return false
 }
 
 func stripPersistentSessionInhibitors(harness string, argv []string) []string {
@@ -738,6 +720,9 @@ func (d *CLIDelegate) runProcessWithSession(
 	var sessionHome string
 	if strings.TrimSpace(schemaFile) == "" && strings.TrimSpace(seatID) != "" && strings.TrimSpace(sessionID) != "" {
 		sessionHome = d.resolvePersistentSessionHome(effectiveZone, seatID, sessionID)
+		if sessionHome == "" && d.cfg.StateRoot != "" {
+			return port.RunOutput{}, fmt.Errorf("cannot open session workspace for seat %q session %q", seatID, sessionID)
+		}
 	}
 	if sessionHome == "" {
 		return d.runProcessInternal(ctx, runID, "", workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, argv, stdinText, onOutput)
@@ -745,11 +730,17 @@ func (d *CLIDelegate) runProcessWithSession(
 	baseArgv := stripPersistentSessionInhibitors(d.cfg.Harness, argv)
 	resumed := false
 	tryArgv := baseArgv
-	if prevNative := readPersistedNativeSessionID(sessionHome, d.cfg.Harness); prevNative != "" {
-		if withResume, ok := InjectNativeResumeArg(d.cfg.Harness, baseArgv, prevNative); ok {
-			tryArgv = withResume
-			resumed = true
+	prevNative, bindingErr := loadNativeSessionBinding(sessionHome, d.cfg.Harness)
+	if bindingErr != nil {
+		return port.RunOutput{}, fmt.Errorf("load session %q: %w", sessionID, bindingErr)
+	}
+	if prevNative != "" {
+		var ok bool
+		tryArgv, ok = InjectNativeResumeArg(d.cfg.Harness, baseArgv, prevNative)
+		if !ok {
+			return port.RunOutput{}, fmt.Errorf("cannot resume bound %s session %q", d.cfg.Harness, sessionID)
 		}
+		resumed = true
 	}
 	writeSession := !readOnly && residentWrite
 	if d.cfg.WorkerContext != nil && (readOnly || writeSession) && schemaFile == "" {
@@ -816,10 +807,6 @@ func (d *CLIDelegate) runProcessWithSession(
 	out, err := d.runProcessInternal(ctx, runID, sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, tryArgv, stdinText, onOutput)
 	if errors.Is(err, port.ErrNativeResumeUnsupported) && fingerprint != "" {
 		writeSessionMetadata(marker, []byte(fingerprint))
-	}
-	if err != nil && resumed && ctx.Err() == nil && isMissingNativeSessionError(err) {
-		clearPersistedNativeSessionID(sessionHome)
-		return d.runProcessInternal(ctx, runID, sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, baseArgv, stdinText, onOutput)
 	}
 	return out, err
 }

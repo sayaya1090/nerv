@@ -266,8 +266,8 @@ func (s *Service) BundleIssuesIntoNewCaseWithSession(
 			AssignedSession: strings.TrimSpace(assignedSession),
 			ExternalRef:     primaryExtRef,
 			Zone:            targetZone,
-			MaxMinutes:     maxMinutes,
-			MaxCostUSD:     maxCostUSD,
+			MaxMinutes:      maxMinutes,
+			MaxCostUSD:      maxCostUSD,
 		})
 		if err != nil {
 			return nil, nil, err
@@ -508,8 +508,13 @@ func (s *Service) draftIssueClosingComment(
 						st.SeatID,
 					)
 					if seatEP, epErr := s.resolveSeatEndpoint(st.Zone, st.EndpointProfile); epErr == nil {
+						session, e := s.caseRunSession(ctx, "", linkedCase, st)
+						if e != nil {
+							return "", "", e
+						}
+						_, syncBack := s.StageExistingHarnessSession(ctx, st, session, cellDir)
 						out, cErr := del.Consult(ctx, port.ConsultRequest{
-							RunID:    newRandomInquiryID("close_" + iss.IssueID),
+							SeatID: st.SeatID, SessionID: session, RunID: newRandomInquiryID("close_" + iss.IssueID),
 							Workdir:  cellDir,
 							Zone:     st.Zone,
 							Prompt:   prompt,
@@ -520,6 +525,9 @@ func (s *Service) draftIssueClosingComment(
 							return "", "", fmt.Errorf("%w: %v", port.ErrConsultMutatedTree, cErr)
 						}
 						if cErr == nil && strings.TrimSpace(out.Text) != "" {
+							if syncBack != nil {
+								syncBack()
+							}
 							return strings.TrimSpace(out.Text), "delegate_consult", nil
 						}
 					}
@@ -635,19 +643,16 @@ func normalizeOptionalSessionID(raw string) (string, error) {
 	return clean, nil
 }
 
-// resolveEffectiveCaseRunSession resolves the effective session ID once at the start of an Uphill investigation
-// or Downhill Pact task:
-//  1. Explicit `explicitSession` when non-empty.
-//  2. Else `c.AssignedSession` when `c` has one and `seatID` matches `c.AssignedSeat` (or `c.AssignedSeat` is unset).
-//  3. Else `""` (session-unspecified run, which receives only Case-wide / session-agnostic steering).
-func resolveEffectiveCaseRunSession(explicitSession string, c *caseflow.Case, seatID string) (string, error) {
-	raw := strings.TrimSpace(explicitSession)
-	if raw == "" && c != nil && strings.TrimSpace(c.AssignedSession) != "" {
-		if c.AssignedSeat == "" || c.AssignedSeat == strings.TrimSpace(seatID) {
-			raw = strings.TrimSpace(c.AssignedSession)
-		}
+// An explicit choice or the case's binding takes precedence over the seat's usual session.
+func (s *Service) caseRunSession(ctx context.Context, explicit string, c *caseflow.Case, seat archetype.Seat) (string, error) {
+	raw := strings.TrimSpace(explicit)
+	if raw == "" && c != nil && c.AssignedSeat == seat.SeatID {
+		raw = strings.TrimSpace(c.AssignedSession)
 	}
-	return normalizeOptionalSessionID(raw)
+	if raw == "" {
+		raw = s.PreferredSeatSessionForSeat(ctx, seat)
+	}
+	return normalizeSeatSessionID(raw)
 }
 
 func (s *Service) consultSessionLock(key string) *sync.Mutex {
@@ -765,16 +770,19 @@ func (s *Service) buildLinkedCaseContextForSession(ctx context.Context, st arche
 	}
 	var targetCase *caseflow.Case
 	if candID, ok := strings.CutPrefix(cleanSess, "case-"); ok && strings.TrimSpace(candID) != "" {
-		if c, err := s.LoadCase(ctx, strings.TrimSpace(candID)); err == nil && c != nil {
+		if c, err := s.LoadCase(ctx, strings.TrimSpace(candID)); err == nil && c != nil && c.AssignedSeat == st.SeatID {
 			targetCase = c
 		}
 	}
 	if targetCase == nil {
 		if cids, err := s.store.ListCases(ctx); err == nil {
 			for _, cid := range cids {
-				if c, lErr := s.LoadCase(ctx, cid); lErr == nil && c != nil && c.AssignedSession == cleanSess {
+				if c, lErr := s.LoadCase(ctx, cid); lErr == nil && c != nil && c.AssignedSeat == st.SeatID && c.AssignedSession == cleanSess && c.Zone == st.Zone {
+					// A shared session alone cannot identify the intended case.
+					if targetCase != nil {
+						return ""
+					}
 					targetCase = c
-					break
 				}
 			}
 		}
@@ -911,8 +919,7 @@ func extractCenteredSnippet(haystack, needle string, maxRunes int) string {
 	return prefix + string(runes[start:end]) + suffix
 }
 
-// PreferredSeatSessions chooses the most recently active session per Seat (`UpdatedAt` descending),
-// falling back to `"default"` only when no active session has been recorded yet.
+// Keep an established default thread. For seats using named sessions, prefer existing activity.
 func PreferredSeatSessions(meta map[string][]SeatSessionSummary) map[string]string {
 	out := make(map[string]string, len(meta))
 	for sid, list := range meta {
@@ -921,6 +928,11 @@ func PreferredSeatSessions(meta map[string][]SeatSessionSummary) map[string]stri
 		for _, item := range list {
 			if strings.TrimSpace(item.SessionID) == "" {
 				continue
+			}
+			if item.SessionID == "default" && item.UpdatedAt != "" {
+				bestID = "default"
+				bestTS = item.UpdatedAt
+				break
 			}
 			if item.UpdatedAt != "" && item.UpdatedAt > bestTS {
 				bestTS = item.UpdatedAt
@@ -940,11 +952,31 @@ func PreferredSeatSessions(meta map[string][]SeatSessionSummary) map[string]stri
 	return out
 }
 
-// PreferredSeatSessionForSeat resolves the single most recently active session for `st` within `st.Zone`.
+// PreferredSessions uses a running session first, including a worker whose first
+// turn has not yet produced a transcript. Within that set use the usual ordering.
+func (s *Service) PreferredSessions(z zone.Zone, meta map[string][]SeatSessionSummary) map[string]string {
+	selected := PreferredSeatSessions(meta)
+	for seat, ids := range s.ResidentSessions(z) {
+		items, visible := meta[seat]
+		if !visible || slices.Contains(ids, selected[seat]) {
+			continue
+		}
+		selected[seat] = ids[0]
+		for _, item := range items {
+			if slices.Contains(ids, item.SessionID) {
+				selected[seat] = item.SessionID
+				break
+			}
+		}
+	}
+	return selected
+}
+
+// PreferredSeatSessionForSeat selects a reusable session inside the seat’s zone.
 func (s *Service) PreferredSeatSessionForSeat(ctx context.Context, st archetype.Seat) string {
 	seatMap := map[string]archetype.Seat{st.SeatID: st}
 	_, meta := s.BuildSeatSessionsAndMeta(ctx, st.Zone, seatMap, nil, nil, nil, nil)
-	if pref := PreferredSeatSessions(meta)[st.SeatID]; pref != "" {
+	if pref := s.PreferredSessions(st.Zone, meta)[st.SeatID]; pref != "" {
 		return pref
 	}
 	return "default"
@@ -1430,16 +1462,6 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 					if provider != nil {
 						out, cErr = del.Execute(ctx, port.ExecuteRequest{ResidentSession: true, RunID: inqID, CellPath: askDir, Zone: st.Zone, DirectPrompt: prompt, Task: pact.Task{Seat: st.SeatID, SessionID: sessID, Zone: st.Zone}, Endpoint: seatEP, Model: st.Model})
 					} else {
-						out, cErr = del.Consult(ctx, req)
-					}
-					if errors.Is(cErr, port.ErrNativeResumeUnsupported) && ctx.Err() == nil {
-						// Older Magi versions start a new conversation for every headless call.
-						// Keep the logical thread in NERV and leave the original host log intact.
-						req.SessionID = ""
-						if history := s.BuildSeatSessionContext(st.Zone, st.SeatID, sessID); history != "" {
-							req.Prompt = history + "\n\n" + req.Prompt
-						}
-						syncBackHostSess = nil
 						out, cErr = del.Consult(ctx, req)
 					}
 				}

@@ -809,7 +809,11 @@ func TestSessionBindingInInvestigateAndExecutePact(t *testing.T) {
 	}
 
 	// 4. P2-1 regression: omitting SessionID restores Case AssignedSession AND never leaks directives from another session!
-	if _, err := svc.OpenCaseWithExternalRef(ctx, "CASE-SESS-2", "세션 격리 점검", "github:acme/billing#99", zone.Secure, 30, 1.5); err != nil {
+	if _, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID: "CASE-SESS-2", Goal: "세션 격리 점검", ExternalRef: "github:acme/billing#99",
+		Zone: zone.Secure, MaxMinutes: 30, MaxCostUSD: 1.5,
+		AssignedSeat: "billing-api", AssignedSession: "s-repro-7",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SteerCase(ctx, app.SteerCaseRequest{
@@ -828,15 +832,15 @@ func TestSessionBindingInInvestigateAndExecutePact(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SteerCase(case-wide): %v", err)
 	}
-	// Run InvestigateCase WITHOUT SessionID -> must restore CASE-SESS-2's AssignedSession ("case-CASE-SESS-2")
+	// Run InvestigateCase WITHOUT SessionID -> must restore CASE-SESS-2's AssignedSession ("s-repro-7")
 	// and include CASE_WIDE_SHARED_RULE while excluding ALT_SESSION_SECRET_DIRECTIVE_DO_NOT_LEAK!
 	invOmitted, err := svc.InvestigateCase(ctx, app.InvestigateRequest{
 		CaseID:   "CASE-SESS-2",
 		SeatID:   "billing-api",
 		Question: "기본 배속 세션 복원 점검",
 	})
-	if err != nil || invOmitted.SessionID != "case-CASE-SESS-2" {
-		t.Fatalf("expected omitted SessionID to restore AssignedSession=case-CASE-SESS-2, got res=%+v err=%v", invOmitted, err)
+	if err != nil || invOmitted.SessionID != "s-repro-7" {
+		t.Fatalf("expected omitted SessionID to restore AssignedSession=s-repro-7, got res=%+v err=%v", invOmitted, err)
 	}
 	lastInvPrompt := consultPrompts[len(consultPrompts)-1]
 	if !strings.Contains(lastInvPrompt, "CASE_WIDE_SHARED_RULE") || strings.Contains(lastInvPrompt, "ALT_SESSION_SECRET_DIRECTIVE_DO_NOT_LEAK") {

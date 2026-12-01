@@ -772,19 +772,12 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	seatChanged := prevSeatID != "" && seat.SeatID != prevSeatID
 	resetFresh := req.ResetFresh || seatChanged || c.Aborted || c.State == caseflow.Verified || c.State == caseflow.Closed
 	var sessID string
-	if resetFresh && (strings.TrimSpace(req.SessionID) == "" || strings.TrimSpace(req.SessionID) == prevSessID) {
-		sessID = fmt.Sprintf("case-%s-%s-%x", sanitizeSeatFilename(c.ID), sanitizeSeatFilename(seat.SeatID), time.Now().UTC().UnixNano()&0xffff)
+	if req.ResetFresh && (strings.TrimSpace(req.SessionID) == "" || strings.TrimSpace(req.SessionID) == prevSessID) {
+		sessID = fmt.Sprintf("session-%x", time.Now().UTC().UnixNano())
 	} else {
-		sessID, err = resolveEffectiveCaseRunSession(req.SessionID, c, seat.SeatID)
+		sessID, err = s.caseRunSession(ctx, req.SessionID, c, seat)
 		if err != nil {
 			return AutonomousSolveResult{}, err
-		}
-		if sessID == "" {
-			if pref := s.PreferredSeatSessionForSeat(ctx, seat); pref != "" && pref != "default" {
-				sessID = pref
-			} else {
-				sessID = defaultCaseSessionID(c.ID)
-			}
 		}
 	}
 	if resetFresh {
@@ -1328,15 +1321,9 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 	if leadSeat.Zone != c.Zone {
 		return PlanCaseStepsResult{}, errors.New("리드 에이전트와 케이스의 구역이 다릅니다")
 	}
-	sessID := strings.TrimSpace(req.SessionID)
-	if sessID == "" {
-		if leadSeat.SeatID == strings.TrimSpace(c.AssignedSeat) && strings.TrimSpace(c.AssignedSession) != "" {
-			sessID = strings.TrimSpace(c.AssignedSession)
-		} else if pref := s.PreferredSeatSessionForSeat(ctx, leadSeat); pref != "" && pref != "default" {
-			sessID = pref
-		} else {
-			sessID = defaultCaseSessionID(c.ID)
-		}
+	sessID, err := s.caseRunSession(ctx, req.SessionID, c, leadSeat)
+	if err != nil {
+		return PlanCaseStepsResult{}, err
 	}
 
 	seatIDs := make([]string, 0, len(seats))
@@ -1400,9 +1387,6 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 			step.AssignedSession = sessID
 			if st.SeatID != leadSeat.SeatID {
 				step.AssignedSession = s.PreferredSeatSessionForSeat(ctx, st)
-				if step.AssignedSession == "" || step.AssignedSession == "default" {
-					step.AssignedSession = defaultCaseSessionID(c.ID)
-				}
 			}
 		}
 		if j := s.judgeFor(c.Zone); j != nil {
@@ -1480,11 +1464,7 @@ func (s *Service) solveCaseBySteps(
 		}
 		stepSessID := leadSessID
 		if stepSeat.SeatID != leadSeat.SeatID {
-			if pref := s.PreferredSeatSessionForSeat(ctx, stepSeat); pref != "" && pref != "default" {
-				stepSessID = pref
-			} else {
-				stepSessID = defaultCaseSessionID(c.ID)
-			}
+			stepSessID = s.PreferredSeatSessionForSeat(ctx, stepSeat)
 		}
 		if workingSteps[i].AssignedSession != "" {
 			stepSessID = workingSteps[i].AssignedSession
@@ -2228,7 +2208,9 @@ func (s *Service) ReconcileStalledAgentClarifyCases(ctx context.Context) error {
 		outs := s.CaseAgentOutputsForLoaded(c, c.Zone, nil)
 		sess := strings.TrimSpace(c.AssignedSession)
 		if sess == "" {
-			sess = defaultCaseSessionID(c.ID)
+			if st, ok := seats[c.AssignedSeat]; ok {
+				sess = s.PreferredSeatSessionForSeat(ctx, st)
+			}
 		}
 		if len(outs) == 0 {
 			if wasProposalAdmitted && c.State == caseflow.Investigating {

@@ -72,7 +72,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if !ok {
 		return InvestigateResult{}, fmt.Errorf("seat %q is not provisioned", req.SeatID)
 	}
-	sessID, err := resolveEffectiveCaseRunSession(req.SessionID, c, seat.SeatID)
+	sessID, err := s.caseRunSession(ctx, req.SessionID, c, seat)
 	if err != nil {
 		return InvestigateResult{}, err
 	}
@@ -169,6 +169,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if req.autonomous {
 		handleQuestion = s.nativeCaseQuestion(c, seat.SeatID, sessID, "uphill_consult", runID)
 	}
+	_, syncBack := s.StageExistingHarnessSession(invCtx, seat, sessID, workCell.Path)
 	out, err := del.Consult(invCtx, port.ConsultRequest{OnQuestion: handleQuestion,
 		RunID:     runID,
 		SeatID:    seat.SeatID,
@@ -180,6 +181,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		Model:     seat.Model,
 		OnOutput:  func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
 	})
+	if err == nil && syncBack != nil {
+		syncBack()
+	}
 	interrupted := errors.Is(invCtx.Err(), context.Canceled) && ctx.Err() == nil
 	liveTail := s.ActiveRunOutputSnapshot(runID)
 
@@ -286,7 +290,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		SpentMinutes: spentMin, SpentCostUSD: req.CostUSD,
 		Reason: "uphill investigation spend update",
 	}
-	if strings.TrimSpace(req.SessionID) != "" && sessID != "" {
+	if c.Zone == seat.Zone && (req.autonomous || c.AssignedSeat == "" || c.AssignedSeat == seat.SeatID || strings.TrimSpace(req.SessionID) != "") {
 		hmPayload.AssignedSeat = seat.SeatID
 		hmPayload.AssignedSession = sessID
 	}

@@ -506,6 +506,7 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	assigneesByDec := make(map[string][]string)
 	caseLinksByCase := make(map[string][]delivery.ExternalLink)
 	caseSessionsByCase := make(map[string]string)
+	caseSeats := make(map[string]string)
 	ciByDec := make(map[string]*delivery.ReleaseCIReport)
 	gitopsByDec := make(map[string]*delivery.ReleaseGitOpsReport)
 	canaryByDec := make(map[string]*delivery.ReleaseCanaryReport)
@@ -522,6 +523,7 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 			docsByCase[it.CaseID], _ = s.svc.ListCaseDocReferences(r.Context(), it.CaseID, zone.Secure, true)
 			if cObj, lErr := s.svc.LoadCase(r.Context(), it.CaseID); lErr == nil {
 				if strings.TrimSpace(cObj.AssignedSession) != "" {
+					caseSeats[it.CaseID] = cObj.AssignedSeat
 					caseSessionsByCase[it.CaseID] = strings.TrimSpace(cObj.AssignedSession)
 				}
 				if links := s.svc.ResolveCaseExternalLinks(cObj, allIssues, origins, zone.Secure); len(links) > 0 {
@@ -567,8 +569,9 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		"assignees":          assigneesByDec,
 		"seat_sessions":      seatSessions,
 		"seat_session_meta":  seatSessionMeta,
-		"preferred_sessions": app.PreferredSeatSessions(seatSessionMeta),
+		"preferred_sessions": s.svc.PreferredSessions(zone.Secure, seatSessionMeta),
 		"case_sessions":      caseSessionsByCase,
+		"case_seats":         caseSeats,
 		"case_links":         caseLinksByCase,
 		"ci_reports":         ciByDec,
 		"gitops_reports":     gitopsByDec,
@@ -1207,7 +1210,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		"seats":                 seatList,
 		"seat_sessions":         seatSessions,
 		"seat_session_meta":     seatSessionMeta,
-		"preferred_sessions":    app.PreferredSeatSessions(seatSessionMeta),
+		"preferred_sessions":    s.svc.PreferredSessions(z, seatSessionMeta),
 		"repo_default_branches": s.svc.RepoDefaultBranches(z),
 		"vaults":                vaultNames,
 		"connectors":            zoneConns,
@@ -1379,7 +1382,7 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 		"seats":              seats,
 		"seat_sessions":      seatSessions,
 		"seat_session_meta":  seatSessionMeta,
-		"preferred_sessions": app.PreferredSeatSessions(seatSessionMeta),
+		"preferred_sessions": s.svc.PreferredSessions(z, seatSessionMeta),
 		"resident_sessions":  s.svc.ResidentSessions(z),
 		"dossiers":           dossiers,
 		"inquiries":          inquiries,
@@ -2196,9 +2199,6 @@ func (s *Server) startAutoInvestigationWithTarget(caseID, targetSeat, targetSess
 	sessID := strings.TrimSpace(targetSession)
 	if sessID == "" && seatID == strings.TrimSpace(c.AssignedSeat) {
 		sessID = strings.TrimSpace(c.AssignedSession)
-	}
-	if sessID == "" {
-		sessID = "default"
 	}
 	if !s.acquireCaseExecutionSlot(caseID, true) {
 		return seatID, false

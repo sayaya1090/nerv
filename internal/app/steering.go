@@ -1017,9 +1017,9 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 	} else if hasSeat && directive != "" {
 		askSess := sessID
 		if askSess == "" {
-			askSess, _ = resolveEffectiveCaseRunSession("", c, chosenSeat.SeatID)
-			if askSess == "" {
-				askSess = defaultCaseSessionID(c.ID)
+			askSess, err = s.caseRunSession(ctx, "", c, chosenSeat)
+			if err != nil {
+				return SteerCaseResult{}, err
 			}
 		}
 		if inq, aErr := s.AskSeatDirectly(ctx, zone.Secure, chosenSeat.SeatID, askSess, directive); aErr == nil {

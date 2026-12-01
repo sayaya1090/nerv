@@ -930,12 +930,7 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 		if explicitSess != "" {
 			c.AssignedSession = explicitSess
 		} else {
-			pref := s.PreferredSeatSessionForSeat(ctx, st)
-			if pref != "" && pref != "default" {
-				c.AssignedSession = pref
-			} else {
-				c.AssignedSession = defaultCaseSessionID(id)
-			}
+			c.AssignedSession = s.PreferredSeatSessionForSeat(ctx, st)
 		}
 	} else if autoSeat, judgeErr := s.pickDefaultSeatForCase(ctx, z, c.ExternalRef, cleanGoal+" "+cleanDetails); judgeErr != nil {
 		return nil, judgeErr
@@ -944,7 +939,11 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 		if explicitSess != "" {
 			c.AssignedSession = explicitSess
 		} else {
-			c.AssignedSession = defaultCaseSessionID(id)
+			seats, e := s.ListSeats(ctx, z)
+			if e != nil {
+				return nil, e
+			}
+			c.AssignedSession = s.PreferredSeatSessionForSeat(ctx, seats[autoSeat])
 		}
 	}
 
@@ -1501,7 +1500,11 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			if moveSeat != "" {
 				c.AssignedSeat = moveSeat
 				if c.AssignedSession == "" {
-					c.AssignedSession = defaultCaseSessionID(caseID)
+					seats, e := s.ListSeats(ctx, c.Zone)
+					if e != nil {
+						return e
+					}
+					c.AssignedSession = s.PreferredSeatSessionForSeat(ctx, seats[moveSeat])
 				}
 				moveSess = c.AssignedSession
 			}
@@ -1824,9 +1827,9 @@ func ExtractDecisionInquiries(evs []ledger.Event) []DecisionInquiry {
 	return out
 }
 
-// AskDecisionOwner runs a pre-decision inquiry in the default session (`"default"`).
+// AskDecisionOwner continues the decision owner’s existing conversation.
 func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targetSeat, question string) (DecisionInquiry, error) {
-	return s.AskDecisionOwnerInSession(ctx, caseID, decisionID, targetSeat, "default", question)
+	return s.AskDecisionOwnerInSession(ctx, caseID, decisionID, targetSeat, "", question)
 }
 
 // AskDecisionOwnerInSession runs a pre-decision inquiry inside an isolated disposable scratch directory (NEVER "." or RepoRoot!),

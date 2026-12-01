@@ -84,9 +84,9 @@ public class Inbox implements EntryPoint {
             String cardKey = caseId + "/" + id;
             activeKeys.add(cardKey);
             JSONObject inputs = fields(payload, "seat_sessions", "seat_session_meta", "preferred_sessions", "snapshot_token");
-            for (String name : new String[]{"inquiries", "assignees", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "case_links", "case_sessions"}) {
+            for (String name : new String[]{"inquiries", "assignees", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "case_links", "case_sessions","case_seats"}) {
                 JSONObject map = obj(payload, name);
-                String key = name.equals("case_links") || name.equals("case_sessions") ? caseId : id;
+                String key = name.equals("case_links") || name.equals("case_sessions") || name.equals("case_seats") ? caseId : id;
                 if (map != null && map.get(key) != null) inputs.put(name, map.get(key));
             }
             panel("decision/" + cardKey, () -> renderDecision(payload, row, id, caseId, cardKey), row, inputs);
@@ -453,7 +453,8 @@ public class Inbox implements EntryPoint {
             String curSeat = fieldValue(seatSelect).trim();
             if (curSeat.isEmpty()) curSeat = initialSeat;
             Set<String> extra = new LinkedHashSet<>();
-            String caseAssignedSess = caseSessionsMap == null ? "" : str(caseSessionsMap, caseId).trim();
+            JSONObject owners = obj(payload, "case_seats");
+            String caseAssignedSess = caseSessionsMap != null && owners != null && curSeat.equals(str(owners, caseId)) ? str(caseSessionsMap, caseId).trim() : "";
             if (!caseAssignedSess.isEmpty()) extra.add(caseAssignedSess);
             List<SessionSuggestBox.SessionItem> items = SessionSuggestBox.parseSeatItems(payload, curSeat, extra);
             String prefSess = SessionSuggestBox.resolvePreferredSession(payload, curSeat, items);
@@ -691,13 +692,14 @@ public class Inbox implements EntryPoint {
                 JSONObject inq = iv.isObject();
                 if (inq != null && !str(inq, "session_id").isEmpty()) {
                     String s = str(inq, "session_id").trim();
-                    extra.add(s);
                     if (curSeat.equals(str(inq, "target_seat"))) {
+                        extra.add(s);
                         latestHistorySess = s;
                     }
                 }
             }
-            String caseAssignedSess = caseSessionsMap == null ? "" : str(caseSessionsMap, caseId).trim();
+            JSONObject owners = obj(payload, "case_seats");
+            String caseAssignedSess = caseSessionsMap != null && owners != null && curSeat.equals(str(owners, caseId)) ? str(caseSessionsMap, caseId).trim() : "";
             if (!caseAssignedSess.isEmpty()) {
                 extra.add(caseAssignedSess);
             }

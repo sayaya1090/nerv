@@ -1335,7 +1335,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 	if rawSessionID == "" {
 		rawSessionID = strings.TrimSpace(opts.DefaultSessionID)
 	}
-	effectiveSessionID, sErr := resolveEffectiveCaseRunSession(rawSessionID, c, seat.SeatID)
+	effectiveSessionID, sErr := s.caseRunSession(runCtx, rawSessionID, c, seat)
 	if sErr != nil {
 		return waveTaskOutcome{}, sErr
 	}

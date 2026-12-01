@@ -1552,11 +1552,7 @@ public class Cases implements EntryPoint {
         grid.appendChild(seatSelect);
 
         String initSteerSeat = fieldValue(seatSelect).trim();
-        String assignedSteerSess = str(row, "assigned_session");
-        List<SessionSuggestBox.SessionItem> initSteerItems = SessionSuggestBox.parseSeatItems(payload, initSteerSeat, null);
-        String steerSeatPref = SessionSuggestBox.resolvePreferredSession(payload, initSteerSeat, initSteerItems);
-        String defaultSess = !assignedSteerSess.isEmpty() ? assignedSteerSess
-                : (!"default".equals(steerSeatPref) ? steerSeatPref : ("case-" + caseId));
+        String defaultSess = sessionForSeat(row, payload, initSteerSeat);
         SessionPicker steerSessPicker = buildSessionPicker(
                 grid,
                 "steer-session-select",
@@ -1569,13 +1565,8 @@ public class Cases implements EntryPoint {
         );
         seatSelect.addEventListener("change", evt -> {
             String curSeat = fieldValue(seatSelect).trim();
-            String nextSess = steerSessPicker.currentSession();
-            if (assignedSteerSess.isEmpty() && !curSeat.isEmpty()) {
-                List<SessionSuggestBox.SessionItem> nextItems = SessionSuggestBox.parseSeatItems(payload, curSeat, null);
-                String nextPref = SessionSuggestBox.resolvePreferredSession(payload, curSeat, nextItems);
-                if (!"default".equals(nextPref)) nextSess = nextPref;
-            }
-            steerSessPicker.refreshOptions(curSeat, collectSessionsForCaseAndSeat(row, payload, curSeat, defaultSess), nextSess);
+            String nextSess = sessionForSeat(row, payload, curSeat);
+            steerSessPicker.refreshOptions(curSeat, collectSessionsForCaseAndSeat(row, payload, curSeat, nextSess), nextSess);
         });
 
         HTMLElement dirInput = textareaField(grid, Labels.t("cases.s139", "추가 지시 내용"),
@@ -2141,6 +2132,12 @@ public class Cases implements EntryPoint {
         return new String[]{pickedDefaultSeat, rawDefaultDel.isEmpty() ? "codex" : rawDefaultDel};
     }
 
+    private String sessionForSeat(JSONObject row, JSONObject payload, String seat) {
+        String bound = str(row, "assigned_session");
+        if (seat.equals(str(row, "assigned_seat")) && !bound.isEmpty()) return bound;
+        return SessionSuggestBox.resolvePreferredSession(payload, seat, SessionSuggestBox.parseSeatItems(payload, seat, null));
+    }
+
     private void renderAutonomousSolvePanel(HTMLElement cardEl, String caseId, JSONObject row, JSONObject payload) {
         String caseZone = str(row, "zone").isEmpty() ? "secure" : str(row, "zone");
         List<JSONObject> compatibleSeats = compatibleSeatsForCase(payload, caseZone);
@@ -2181,9 +2178,7 @@ public class Cases implements EntryPoint {
             setFieldValue(solveSeatField, defaultSeat);
         }
 
-        List<SessionSuggestBox.SessionItem> initSolveSeatItems = SessionSuggestBox.parseSeatItems(payload, defaultSeat, null);
-        String solveSeatPref = SessionSuggestBox.resolvePreferredSession(payload, defaultSeat, initSolveSeatItems);
-        String defaultSolveSess = !assignedSess.isEmpty() ? assignedSess : solveSeatPref;
+        String defaultSolveSess = sessionForSeat(row, payload, defaultSeat);
         SessionPicker solveSessPicker = buildSessionPicker(
                 solveGrid,
                 "solve-session-select",
@@ -2198,33 +2193,16 @@ public class Cases implements EntryPoint {
         HTMLElement solveBranchInput = textField(solveGrid, Labels.t("cases.s107", "통합 대상 브랜치"), initDefaultBranch, Icons.CODE_BRANCH);
         solveBranchInput.id = "solve-target-branch";
 
-        String curCaseState = str(row, "state");
-        boolean caseAlreadyFinalized = "verified".equals(curCaseState) || "closed".equals(curCaseState) || bool(row, "aborted");
         HTMLElement resetWrap = add(solveGrid, "div", "");
         resetWrap.className = "seat-capability-chips form-span-full";
         HTMLElement resetChip = add(resetWrap, "md-filter-chip", "");
         resetChip.id = "solve-reset-fresh";
         resetChip.setAttribute("label", Labels.t("cases.solveResetFresh", "처음부터 새로 풀기 (이전 진행 단계 및 문맥 초기화, 새 세션 시작)"));
-        if (caseAlreadyFinalized) {
-            resetChip.setAttribute("selected", "");
-            Js.asPropertyMap(resetChip).set("selected", true);
-        }
-
         solveSeatField.addEventListener("change", evt -> {
             String curSeat = fieldValue(solveSeatField).trim();
             if (!curSeat.isEmpty()) {
-                boolean switchedSeat = !assignedSeat.isEmpty() && !curSeat.equals(assignedSeat);
-                String nextSess = solveSessPicker.currentSession();
-                if (switchedSeat || assignedSess.isEmpty()) {
-                    List<SessionSuggestBox.SessionItem> nextItems = SessionSuggestBox.parseSeatItems(payload, curSeat, null);
-                    nextSess = SessionSuggestBox.resolvePreferredSession(payload, curSeat, nextItems);
-                }
+                String nextSess = sessionForSeat(row, payload, curSeat);
                 solveSessPicker.refreshOptions(curSeat, collectSessionsForCaseAndSeat(row, payload, curSeat, nextSess), nextSess);
-                if (switchedSeat) {
-                    resetChip.setAttribute("selected", "");
-                    Js.asPropertyMap(resetChip).set("selected", true);
-                    solveSessPicker.box.startNewSession();
-                }
                 solveBranchInput.setAttribute("placeholder", resolveDefaultBranchForSeat(payload, curSeat));
             }
         });
@@ -2241,7 +2219,7 @@ public class Cases implements EntryPoint {
             if (sid.isEmpty()) sid = defaultSeat;
             boolean resetFresh = Boolean.TRUE.equals(Js.asPropertyMap(resetChip).get("selected"));
             String sess = solveSessPicker.currentSession();
-            if (resetFresh && !solveSessPicker.box.isCreatingNew() && sess.equals(assignedSess)) {
+            if (resetFresh && !solveSessPicker.box.isCreatingNew()) {
                 sess = "";
             } else {
                 solveSessPicker.box.selectExisting(sess);
@@ -2304,9 +2282,7 @@ public class Cases implements EntryPoint {
             setFieldValue(seatField, defaultSeat);
         }
 
-        List<SessionSuggestBox.SessionItem> initCaseSeatItems = SessionSuggestBox.parseSeatItems(payload, defaultSeat, null);
-        String seatPrefSess = SessionSuggestBox.resolvePreferredSession(payload, defaultSeat, initCaseSeatItems);
-        String defaultCaseSess = !assignedSess.isEmpty() ? assignedSess : seatPrefSess;
+        String defaultCaseSess = sessionForSeat(row, payload, defaultSeat);
         final String[] lastStarterPactRef = new String[]{""};
         final HTMLElement[] pactAreaHolder = new HTMLElement[]{null};
         java.util.function.BiConsumer<String, String> maybeSyncStarterPact = (seatIdForPact, sessForPact) -> {
@@ -2341,11 +2317,7 @@ public class Cases implements EntryPoint {
         seatField.addEventListener("change", evt -> {
             String curSeat = fieldValue(seatField).trim();
             if (!curSeat.isEmpty()) {
-                String nextSess = invSessPicker.currentSession();
-                if (assignedSess.isEmpty()) {
-                    List<SessionSuggestBox.SessionItem> nextItems = SessionSuggestBox.parseSeatItems(payload, curSeat, null);
-                    nextSess = SessionSuggestBox.resolvePreferredSession(payload, curSeat, nextItems);
-                }
+                String nextSess = sessionForSeat(row, payload, curSeat);
                 invSessPicker.refreshOptions(curSeat, collectSessionsForCaseAndSeat(row, payload, curSeat, nextSess), nextSess);
                 maybeSyncStarterPact.accept(curSeat, invSessPicker.currentSession());
             }
@@ -2448,6 +2420,7 @@ public class Cases implements EntryPoint {
         HTMLElement branchInput = textField(runGrid, Labels.t("cases.s107", "통합 대상 브랜치"), initDefaultBranch, Icons.CODE_BRANCH);
         branchInput.id = "run-target-branch";
         setFieldValue(branchInput, initDefaultBranch);
+        final boolean[] overrideRunSession = {false};
         SessionPicker runSessPicker = buildSessionPicker(
                 runGrid,
                 "run-session-select",
@@ -2456,7 +2429,7 @@ public class Cases implements EntryPoint {
                 defaultSeat,
                 collectSessionsForCaseAndSeat(row, payload, defaultSeat, defaultCaseSess),
                 defaultCaseSess,
-                null
+                selected -> overrideRunSession[0] = true
         );
 
         HTMLElement runActions = add(box, "div", "");
@@ -2473,8 +2446,7 @@ public class Cases implements EntryPoint {
         if (pactRatified) {
             HTMLElement runBtn = actionWithIcon(runActions, Labels.t("cases.s108", "격리 작업공간 실행 및 검증"), () -> {
                 opsOpen = true;
-                String chosenRunSess = runSessPicker.currentSession();
-                runSessPicker.box.selectExisting(chosenRunSess);
+                String chosenRunSess = overrideRunSession[0] ? runSessPicker.currentSession() : "";
                 Host.runCase(caseId, fieldValue(branchInput), chosenRunSess, jsonStr -> {});
             }, true, Icons.ROCKET_SOLID, false);
             runBtn.id = "run-case-btn";
@@ -2663,15 +2635,15 @@ public class Cases implements EntryPoint {
         }
         for (JSONValue v : values(row, "active_runs")) {
             JSONObject o = v.isObject();
-            if (o != null && !str(o, "session_id").isEmpty()) out.add(str(o, "session_id"));
+            if (o != null && str(o, "seat_id").equals(seatId) && !str(o, "session_id").isEmpty()) out.add(str(o, "session_id"));
         }
         for (JSONValue v : values(row, "recent_outputs")) {
             JSONObject o = v.isObject();
-            if (o != null && !str(o, "session_id").isEmpty()) out.add(str(o, "session_id"));
+            if (o != null && str(o, "seat_id").equals(seatId) && !str(o, "session_id").isEmpty()) out.add(str(o, "session_id"));
         }
         for (JSONValue v : values(row, "steering_notes")) {
             JSONObject o = v.isObject();
-            if (o != null && !str(o, "session_id").isEmpty()) out.add(str(o, "session_id"));
+            if (o != null && str(o, "seat_id").equals(seatId) && !str(o, "session_id").isEmpty()) out.add(str(o, "session_id"));
         }
         return new ArrayList<>(out);
     }

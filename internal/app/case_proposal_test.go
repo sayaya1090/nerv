@@ -136,8 +136,8 @@ func TestCaseProposalAutoSyncAdmitMergeAndDismiss(t *testing.T) {
 	if err != nil || c42.State != caseflow.Investigating {
 		t.Fatalf("expected CASE-NERV-42 to move to investigating, got state=%v err=%v", c42.State, err)
 	}
-	if c42.AssignedSeat != "nerv-dev" || c42.AssignedSession != "case-CASE-NERV-42" {
-		t.Fatalf("expected CASE-NERV-42 auto-assigned to nerv-dev (session case-CASE-NERV-42), got seat=%q sess=%q", c42.AssignedSeat, c42.AssignedSession)
+	if c42.AssignedSeat != "nerv-dev" || c42.AssignedSession != "default" {
+		t.Fatalf("expected CASE-NERV-42 auto-assigned to nerv-dev (session default), got seat=%q sess=%q", c42.AssignedSeat, c42.AssignedSession)
 	}
 	issues, _ := svc.ListIssues(ctx, zone.Secure)
 	iss42 := issues[dec42.CaseProposal.IssueIDs[0]]
@@ -195,7 +195,7 @@ func TestCaseProposalAutoSyncAdmitMergeAndDismiss(t *testing.T) {
 	}
 
 	cDirect, err := svc.OpenCaseWithExternalRef(ctx, "CASE-DIRECT-99", "직접 개설 자동 배속 검증", "github:sayaya1090/nerv#101", zone.Secure, 30, 1.5)
-	if err != nil || cDirect.AssignedSeat != "nerv-dev" || cDirect.AssignedSession != "case-CASE-DIRECT-99" {
+	if err != nil || cDirect.AssignedSeat != "nerv-dev" || cDirect.AssignedSession != c42.AssignedSession {
 		t.Fatalf("expected OpenCaseWithExternalRef to auto-assign nerv-dev, got %+v err=%v", cDirect, err)
 	}
 }

@@ -129,7 +129,7 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 		c.ExternalURL = strings.TrimSpace(primary.ExternalURL)
 		if suggestedSeat != "" {
 			c.AssignedSeat = suggestedSeat
-			c.AssignedSession = defaultCaseSessionID(caseID)
+			c.AssignedSession = s.PreferredSeatSessionForSeat(ctx, seats[suggestedSeat])
 		}
 		var mergedPRs []string
 		var mergedPRURLs map[string]string
@@ -160,7 +160,7 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 		admitOutcome := fmt.Sprintf("%s 케이스를 개설하고 연결 이슈 %d건 조사를 시작합니다", caseID, len(selected))
 		if suggestedSeat != "" {
 			admitOutcome = fmt.Sprintf("%s 케이스를 개설해 %s 에이전트(세션 %s)에게 자동 배속하고 연결 이슈 %d건 조사를 시작합니다",
-				caseID, suggestedSeat, defaultCaseSessionID(caseID), len(selected))
+				caseID, suggestedSeat, c.AssignedSession, len(selected))
 		}
 		options := []caseflow.DecisionOption{
 			{
