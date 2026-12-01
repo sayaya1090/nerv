@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,6 +127,23 @@ func (s *Service) SaveTeamRoles(ctx context.Context, z zone.Zone, r TeamRoles) e
 	}
 	return e
 }
+func (s *Service) roleSessionReceiptPath(z zone.Zone, seatID, session string) string {
+	cleanSess := strings.TrimSpace(session)
+	if cleanSess == "" {
+		cleanSess = "default"
+	}
+	sum := sha256.Sum256([]byte(cleanSess))
+	return filepath.Join(filepath.Dir(s.rolePath(z)), "received-"+sanitizeSeatFilename(seatID)+"-"+hex.EncodeToString(sum[:6])+".json")
+}
+
+func formatTeamRolesNotice(roster TeamRoles) string {
+	body := strings.TrimSpace(roster.Text)
+	if body == "" {
+		body = "(업무 분장이 초기화되었습니다)"
+	}
+	return fmt.Sprintf("[팀 업무 분장 R&R - rev %d]\n%s", roster.Revision, body)
+}
+
 func (s *Service) roleTurn(ctx context.Context, seat archetype.Seat, session, prompt string, call func(context.Context, string) (port.RunOutput, error)) (port.RunOutput, error) {
 	roster, err := s.TeamRoles(seat.Zone)
 	if err != nil {
@@ -133,30 +152,19 @@ func (s *Service) roleTurn(ctx context.Context, seat archetype.Seat, session, pr
 	if roster.Revision == 0 {
 		return call(ctx, prompt)
 	}
-	path := filepath.Join(filepath.Dir(s.rolePath(seat.Zone)), "received-"+sanitizeSeatFilename(seat.SeatID)+".json")
-	var last []string
+	path := s.roleSessionReceiptPath(seat.Zone, seat.SeatID, session)
+	var last TeamRoles
 	if e := readRoleFile(path, &last); e != nil {
 		return port.RunOutput{}, e
 	}
-	duties := roster.duties(seat.SeatID)
-	if slices.Equal(last, duties) || session != s.PreferredSeatSessionForSeat(ctx, seat) {
+	if last.Revision == roster.Revision {
 		return call(ctx, prompt)
 	}
-	var updates []string
-	for _, role := range last {
-		if !slices.Contains(duties, role) {
-			updates = append(updates, "− "+role)
-		}
-	}
-	for _, role := range duties {
-		if !slices.Contains(last, role) {
-			updates = append(updates, "+ "+role)
-		}
-	}
-	// Callers hold the seat/session workspace for the entire native turn.
-	out, err := call(ctx, "R&R ("+seat.SeatID+")\n"+strings.Join(updates, "\n")+"\n\n"+prompt)
+	// Every new session or any session behind the latest revision receives the full team R&R.
+	out, err := call(ctx, formatTeamRolesNotice(roster)+"\n\n"+prompt)
 	if err == nil {
-		err = writeRoleFile(path, duties)
+		_ = os.MkdirAll(filepath.Dir(path), 0700)
+		err = writeRoleFile(path, roster)
 	}
 	return out, err
 }

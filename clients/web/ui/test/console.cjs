@@ -850,9 +850,10 @@ async function run() {
     await handoff.close();
 
     const roles = await login(tokens.secure_token,'/seats');
-    await roles.locator('md-outlined-text-field[label*="에이전트 ID | 업무"] textarea').fill('orders-api | release review');
+    await roles.locator('details.team-roles-panel > summary').click();
+    await roles.locator('#team-role-add-duty input').fill('release review');
     const roleSave = roles.waitForResponse(r=>r.url().endsWith('/api/team-roles') && r.request().method()==='POST');
-    await roles.getByText('업무 분장 저장',{exact:true}).click();
+    await roles.locator('#submit-team-roles').click();
     assert.equal((await roleSave).status(),200);
     assert.match(readFileSync(join(state,'team-roles','secure','roster.json'),'utf8'),/release review/);
     await roles.close();

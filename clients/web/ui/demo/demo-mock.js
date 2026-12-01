@@ -2273,6 +2273,13 @@
         return json(200, {case_id: cid, archived: c.archived, archived_at: c.archived_at});
       }
       if (method === "POST" && path === "/api/cases") return createDemoCase(body);
+      if (method === "POST" && path === "/api/team-roles") {
+        const z = String(body.zone || "secure").trim() || "secure";
+        state.teamRoles ||= {secure: {revision: 0, text: ""}, open: {revision: 0, text: ""}};
+        const cur = state.teamRoles[z] || {revision: 0, text: ""};
+        state.teamRoles[z] = {revision: cur.revision + 1, text: String(body.text || "").trim()};
+        return json(200, state.teamRoles[z]);
+      }
       if (method === "POST" && path === "/api/seats") return provisionDemoSeat(body);
       if (method === "POST" && path === "/api/judges") {
         const z = String(body.zone || "secure").trim() || "secure";
@@ -2495,6 +2502,7 @@
               supports_image_gen: false
             })),
           repos: z === "secure" ? ["orders-service", "payments-service"] : [],
+          team_roles: (state.teamRoles && state.teamRoles[z]) || {revision: 0, text: ""},
           judges: (state.judges || []).filter(j => z === "secure" || j.zone === z),
           templates: [
             {id: "code-readwrite", title_en: "Internal Workspace (Read & Write)", title_ko: "내부 수정 (읽기 및 쓰기)", summary_ko: "보안 구역 격리 워크트리에서 코드 탐색, 수정, 검증 러너 및 외부 자료 조회 가능 (호스트 비밀키 격리)", summary_en: "Reads and modifies code inside an isolated secure worktree (host credentials isolated)", default_zone: "secure", allowed_zones: ["secure"], modality: "text", required_capabilities: ["repo_read", "cell_write"], optional_capabilities: ["vision_input", "image_gen"], default_namespace: "services/**"},

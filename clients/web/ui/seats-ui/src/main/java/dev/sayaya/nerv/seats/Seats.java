@@ -26,6 +26,7 @@ import static dev.sayaya.nerv.components.View.*;
 public class Seats implements EntryPoint {
     private boolean addOpen = false;
     private boolean judgeOpen = false;
+    private boolean rolesOpen = false;
     private boolean askOpen = false;
     private String activeAskSeat = "";
     private String activeAskSession = "default";
@@ -88,18 +89,6 @@ public class Seats implements EntryPoint {
             return;
         }
         if (canManage) {
-            panel("roles", () -> {
-                JSONObject roster=obj(payload,"team_roles");
-                HTMLElement form=add(root(),"section","");
-                form.className="flow-panel form-panel";
-                add(form,"h3",Labels.t("roles.heading","팀 업무 분장"));
-                HTMLElement input=add(form,"md-outlined-text-field","");
-                input.setAttribute("type","textarea");
-                input.setAttribute("rows","4");
-                input.setAttribute("label",Labels.t("roles.format","한 줄에 담당 에이전트 ID | 업무를 입력하세요"));
-                setFieldValue(input,str(roster,"text"));
-                actionWithIcon(form,Labels.t("roles.save","업무 분장 저장"),() -> Host.saveTeamRoles(str(payload,"zone"),num(roster,"revision"),fieldValue(input)),false,Icons.CHECK,false);
-            },payload.get("zone"),payload.get("team_roles"));
             panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
             panel("judge", () -> renderJudgePanel(payload), fields(payload, "judges", "endpoint_profiles", "deployment_tier"));
         }
@@ -115,10 +104,191 @@ public class Seats implements EntryPoint {
         if (seatCards == 0) {
             panel("empty", () -> empty(Labels.t("seats.s016", "등록된 담당 에이전트가 없습니다.")));
         }
+        if (canManage) {
+            panel("roles", () -> renderTeamRolesPanel(payload), payload.get("zone"), payload.get("team_roles"), payload.get("seats"));
+        }
     }
 
     private Runnable[] focusSeatOutWrapper() {
         return focusSeatInConsole;
+    }
+
+    private void renderTeamRolesPanel(JSONObject payload) {
+        String curZone = str(payload, "zone");
+        if (curZone.isEmpty()) curZone = "secure";
+        final String zoneForSave = curZone;
+        JSONObject roster = obj(payload, "team_roles");
+        double revision = roster == null ? 0 : num(roster, "revision");
+        String rawText = roster == null ? "" : str(roster, "text");
+
+        List<String> seatIds = new ArrayList<>();
+        Map<String, String> seatLabels = new HashMap<>();
+        for (JSONValue v : values(payload, "seats")) {
+            JSONObject st = v.isObject();
+            if (st == null) continue;
+            if (!zoneForSave.equals(str(st, "zone"))) continue;
+            String sid = str(st, "seat_id").trim();
+            if (sid.isEmpty()) continue;
+            seatIds.add(sid);
+            String del = str(st, "delegate").trim();
+            seatLabels.put(sid, del.isEmpty() ? sid : (sid + " (" + del + ")"));
+        }
+        Set<String> validSeatSet = new LinkedHashSet<>(seatIds);
+
+        List<String[]> rows = new ArrayList<>();
+        if (!rawText.trim().isEmpty()) {
+            for (String line : rawText.split("\n")) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty()) continue;
+                int sep = trimmed.indexOf('|');
+                if (sep <= 0) continue;
+                String sid = trimmed.substring(0, sep).trim();
+                String duty = trimmed.substring(sep + 1).trim();
+                if (!sid.isEmpty() && !duty.isEmpty()) {
+                    rows.add(new String[]{sid, duty});
+                }
+            }
+        }
+
+        HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        panel.className = "flow-panel form-panel team-roles-panel";
+        if (rolesOpen) panel.open = true;
+        panel.addEventListener("toggle", evt -> rolesOpen = panel.open);
+
+        HTMLElement sum = add(panel, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.USERS);
+        HTMLElement sumTitle = add(sum, "span", Labels.t("roles.heading", "팀 업무 분장"));
+        HTMLElement countPill = add(sum, "small", String.valueOf(rows.size()) + Labels.t("roles.countSuffix", "건"));
+        countPill.setAttribute("data-tone", rows.isEmpty() ? "neutral" : "active");
+
+        add(panel, "p", Labels.t("roles.hint", "등록된 에이전트와 담당 업무를 연결해 관리합니다. 저장 시 모든 에이전트의 현재 세션에 자동 공지되며, 새 세션이 열릴 때도 최신 업무 분장을 자동으로 전달합니다."))
+                .className = "panel-sub";
+
+        HTMLElement listEl = add(panel, "div", "");
+        listEl.className = "team-roles-list";
+
+        Runnable[] redrawRef = new Runnable[1];
+        redrawRef[0] = () -> {
+            listEl.textContent = "";
+            countPill.textContent = rows.size() + Labels.t("roles.countSuffix", "건");
+            countPill.setAttribute("data-tone", rows.isEmpty() ? "neutral" : "active");
+            if (rows.isEmpty()) {
+                add(listEl, "p", Labels.t("roles.empty", "등록된 업무 분장이 없습니다. 아래에서 담당 에이전트와 업무를 추가하세요."))
+                        .className = "lane-empty";
+                return;
+            }
+            for (int i = 0; i < rows.size(); i++) {
+                final int idx = i;
+                final String[] entry = rows.get(i);
+                boolean missingSeat = !validSeatSet.contains(entry[0]);
+
+                HTMLElement rowEl = add(listEl, "div", "");
+                rowEl.className = missingSeat ? "team-role-row is-stale" : "team-role-row";
+
+                HTMLElement seatSel = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+                seatSel.className = "team-role-seat";
+                seatSel.setAttribute("label", Labels.t("roles.seatLabel", "담당 에이전트"));
+                Icons.slot(seatSel, "leading-icon", Icons.USERS);
+                if (missingSeat) {
+                    appendSelectOpt(seatSel, entry[0], entry[0] + " (" + Labels.t("roles.missingSeat", "미등록 에이전트") + ")", true);
+                }
+                for (String sid : seatIds) {
+                    appendSelectOpt(seatSel, sid, seatLabels.get(sid), !missingSeat && sid.equals(entry[0]));
+                }
+                seatSel.addEventListener("change", evt -> {
+                    String picked = fieldValue(seatSel).trim();
+                    if (!picked.isEmpty()) {
+                        entry[0] = picked;
+                        if (validSeatSet.contains(picked)) rowEl.classList.remove("is-stale");
+                    }
+                });
+                rowEl.appendChild(seatSel);
+
+                HTMLElement dutyField = add(rowEl, "md-outlined-text-field", "");
+                dutyField.className = "team-role-duty";
+                dutyField.setAttribute("label", Labels.t("roles.dutyLabel", "담당 업무"));
+                setFieldValue(dutyField, entry[1]);
+                dutyField.addEventListener("input", evt -> entry[1] = fieldValue(dutyField));
+
+                HTMLElement delBtn = add(rowEl, "md-text-button", Labels.t("roles.remove", "삭제"));
+                delBtn.className = "team-role-remove";
+                Icons.slot(delBtn, "icon", Icons.TRASH_CAN);
+                delBtn.addEventListener("click", evt -> {
+                    rows.remove(idx);
+                    redrawRef[0].run();
+                });
+            }
+        };
+        redrawRef[0].run();
+
+        HTMLElement addRow = add(panel, "div", "");
+        addRow.className = "team-role-add-row";
+
+        HTMLElement addSeat = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        addSeat.id = "team-role-add-seat";
+        addSeat.className = "team-role-seat";
+        addSeat.setAttribute("label", Labels.t("roles.seatLabel", "담당 에이전트"));
+        Icons.slot(addSeat, "leading-icon", Icons.USERS);
+        for (int i = 0; i < seatIds.size(); i++) {
+            String sid = seatIds.get(i);
+            appendSelectOpt(addSeat, sid, seatLabels.get(sid), i == 0);
+        }
+        addRow.appendChild(addSeat);
+
+        HTMLElement addDuty = add(addRow, "md-outlined-text-field", "");
+        addDuty.id = "team-role-add-duty";
+        addDuty.className = "team-role-duty";
+        addDuty.setAttribute("label", Labels.t("roles.addDutyLabel", "새 담당 업무 추가"));
+        addDuty.setAttribute("placeholder", Labels.t("roles.addDutyPlaceholder", "예: 주문 API 버그 수정 및 릴리즈 검증"));
+        Icons.slot(addDuty, "leading-icon", Icons.COMPASS_DRAFTING);
+
+        Runnable commitPendingAdd = () -> {
+            String sid = fieldValue(addSeat).trim();
+            if (sid.isEmpty() && !seatIds.isEmpty()) sid = seatIds.get(0);
+            String duty = fieldValue(addDuty).replace("|", " ").replace("\r", " ").replace("\n", " ").trim();
+            if (sid.isEmpty() || duty.isEmpty()) return;
+            rows.add(new String[]{sid, duty});
+            setFieldValue(addDuty, "");
+            redrawRef[0].run();
+        };
+
+        addDuty.addEventListener("keydown", evt -> {
+            KeyboardEvent ke = Js.uncheckedCast(evt);
+            if ("Enter".equals(ke.key)) {
+                evt.preventDefault();
+                commitPendingAdd.run();
+            }
+        });
+
+        HTMLElement addBtn = add(addRow, "md-filled-tonal-button", Labels.t("roles.add", "추가"));
+        addBtn.id = "team-role-add-btn";
+        addBtn.className = "team-role-add-btn";
+        Icons.slot(addBtn, "icon", Icons.PLUS);
+        if (seatIds.isEmpty()) addBtn.setAttribute("disabled", "");
+        addBtn.addEventListener("click", evt -> commitPendingAdd.run());
+
+        HTMLElement actions = add(panel, "div", "");
+        actions.className = "form-actions";
+        actionWithIcon(actions, Labels.t("roles.save", "업무 분장 저장"), () -> {
+            commitPendingAdd.run();
+            Set<String> dedup = new LinkedHashSet<>();
+            StringBuilder out = new StringBuilder();
+            for (String[] r : rows) {
+                String sid = r[0] == null ? "" : r[0].trim();
+                String duty = r[1] == null ? "" : r[1].replace("|", " ").replace("\r", " ").replace("\n", " ").trim();
+                if (sid.isEmpty() || duty.isEmpty()) continue;
+                String line = sid + " | " + duty;
+                if (dedup.add(line)) {
+                    if (out.length() > 0) out.append('\n');
+                    out.append(line);
+                }
+            }
+            rolesOpen = true;
+            Host.saveTeamRoles(zoneForSave, revision, out.toString());
+        }, true, Icons.CHECK, false).id = "submit-team-roles";
+
+        root().appendChild(panel);
     }
 
     private void renderJudgePanel(JSONObject payload) {

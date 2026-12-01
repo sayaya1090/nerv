@@ -1362,7 +1362,34 @@ func (s *Server) handleTeamRoles(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
+	if updated, rErr := s.svc.TeamRoles(req.Zone); rErr == nil && updated.Revision > req.Revision {
+		s.announceTeamRolesToSeats(req.Zone, updated)
+	}
 	writeNoStoreJSON(w, 200, map[string]bool{"saved": true})
+}
+
+func (s *Server) announceTeamRolesToSeats(z zone.Zone, roster app.TeamRoles) {
+	if s.svc == nil || !s.svc.HasInvestigationEngine() || s.bgCtx == nil || s.bgCtx.Err() != nil {
+		return
+	}
+	seats, err := s.svc.ListSeats(s.bgCtx, z)
+	if err != nil || len(seats) == 0 {
+		return
+	}
+	for _, st := range seats {
+		if st.Zone != z {
+			continue
+		}
+		seat := st
+		s.bgWG.Add(1)
+		go func() {
+			defer s.bgWG.Done()
+			ctx, cancel := context.WithTimeout(s.bgCtx, 2*time.Minute)
+			defer cancel()
+			sess := s.svc.PreferredSeatSessionForSeat(ctx, seat)
+			_, _ = s.svc.AskSeatDirectly(ctx, seat.Zone, seat.SeatID, sess, "팀 업무 분장이 업데이트되었습니다. 위 [팀 업무 분장 R&R]을 숙지하고 확인만 간략히 답하세요. 별도 코드 수정이나 도구 실행은 하지 마세요.")
+		}()
+	}
 }
 func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 	z, ok := s.authorizeZoneParam(w, r)
