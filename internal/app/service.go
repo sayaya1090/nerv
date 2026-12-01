@@ -776,6 +776,7 @@ type caseOpenedPayload struct {
 }
 
 type hillMovedPayload struct {
+	Interrupted     bool               `json:"interrupted,omitempty"`
 	From            caseflow.HillState `json:"from"`
 	To              caseflow.HillState `json:"to"`
 	AssignedSeat    string             `json:"assigned_seat,omitempty"`
@@ -1576,6 +1577,7 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 				return nil, nil, err
 			}
 			c.State = p.To
+			c.Interrupted = p.To == caseflow.Coordinating && (p.Interrupted || ev.Actor == (ledger.Actor{Kind: "manager", ID: "steer"}) || p.Reason == stalledRunRecoveryReason)
 			if p.To != caseflow.Closed {
 				c.Aborted = false
 			}

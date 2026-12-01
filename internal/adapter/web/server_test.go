@@ -2045,6 +2045,9 @@ func TestReviewRound10_CrossProcessInterruptFullPipelineCancelBlockingDecisionAn
 		t.Fatalf("expected sibling Service to observe active run %s with live output, got %+v", xprocRunID, cliVisibleRuns)
 	}
 
+	if _, err := svcCLI.SetCaseArchived(ctx, "CASE-R10-XPROC", true); err == nil {
+		t.Fatal("archived running case")
+	}
 	steerRes, err := svcCLI.SteerCase(ctx, app.SteerCaseRequest{
 		CaseID: "CASE-R10-XPROC", Action: "interrupt",
 	})
@@ -2053,6 +2056,12 @@ func TestReviewRound10_CrossProcessInterruptFullPipelineCancelBlockingDecisionAn
 	}
 	if steerRes.InterruptedCount != 1 || steerRes.ResultingState != caseflow.Coordinating {
 		t.Fatalf("expected cross-service SteerCase to interrupt 1 run and move to coordinating, got %+v", steerRes)
+	}
+	for _, archive := range []bool{true, false} {
+		meta, err := svcOwner.SetCaseArchived(ctx, "CASE-R10-XPROC", archive)
+		if err != nil || meta.Archived != archive {
+			t.Fatalf("archive interrupted case (%v): %+v, %v", archive, meta, err)
+		}
 	}
 	// Immediately upon svcCLI.SteerCase returning, svcOwner MUST have 0 remaining active runs!
 	if rem := svcOwner.ListActiveRuns(zone.Secure); len(rem) != 0 {

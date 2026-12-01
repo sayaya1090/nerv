@@ -620,7 +620,12 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 		s.persistActiveRunIfLive(runID, runFile)
 	}
 	if ok && updatedInfo.CaseID != "" {
-		s.maybeExtractAndSaveCaseSteps(updatedInfo.CaseID, updatedInfo.Zone, chunk+"\n"+updatedInfo.LatestOutput)
+		output := updatedInfo.LatestOutput
+		// Some adapters emit complete JSON events without a trailing newline.
+		if strings.HasPrefix(strings.TrimSpace(chunk), "{") && json.Valid([]byte(chunk)) {
+			output = zone.RedactSecrets(chunk, secrets...)
+		}
+		s.maybeExtractAndSaveCaseSteps(updatedInfo.CaseID, updatedInfo.Zone, output)
 	}
 	if ok {
 		s.notifyRuntimeChange(updatedInfo.Zone)
@@ -936,9 +941,10 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 				reason += ": " + directive
 			}
 			mvBytes, _ := json.Marshal(hillMovedPayload{
-				From:   prevState,
-				To:     nextState,
-				Reason: reason,
+				From:        prevState,
+				To:          nextState,
+				Interrupted: true,
+				Reason:      reason,
 			})
 			appErr := s.appendCaseIfSeq(ctx, c.ID, lastSeq, ledger.Event{
 				Type:   ledger.HillMoved,

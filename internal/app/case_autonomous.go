@@ -306,6 +306,7 @@ func ExtractAgentTodoSteps(raw string) []CaseStep {
 	}
 
 	var mdSteps []CaseStep
+	indexByTitle := make(map[string]int)
 	for _, line := range lines {
 		m := mdChecklistLineRe.FindStringSubmatch(line)
 		if len(m) != 3 {
@@ -325,13 +326,18 @@ func ExtractAgentTodoSteps(raw string) []CaseStep {
 		case "!":
 			st = "failed"
 		}
+		if idx, exists := indexByTitle[title]; exists {
+			mdSteps[idx].Status = st
+			continue
+		}
+		indexByTitle[title] = len(mdSteps)
 		mdSteps = append(mdSteps, CaseStep{
 			StepID: fmt.Sprintf("step_%d", len(mdSteps)+1),
 			Title:  title,
 			Status: st,
 		})
 	}
-	if len(mdSteps) >= 2 {
+	if len(mdSteps) > 0 {
 		return normalizeCaseStepsSlice(mdSteps, "")
 	}
 	return nil
@@ -497,7 +503,9 @@ func (s *Service) GetCaseArchive(caseID string, readerZone, caseZone zone.Zone) 
 	return meta
 }
 
-// SetCaseArchived archives or unarchives a finalized (`verified` / `closed` / `aborted`) Case.
+const stalledRunRecoveryReason = "recovered stranded cell_running case after server restart"
+
+// SetCaseArchived changes the archive flag for an interrupted or finalized Case.
 func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived bool) (CaseArchiveMeta, error) {
 	cleanID := strings.TrimSpace(caseID)
 	if cleanID == "" {
@@ -511,8 +519,8 @@ func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived b
 		return CaseArchiveMeta{}, err
 	}
 	finalized := c.State == caseflow.Verified || c.State == caseflow.Closed || c.Aborted
-	if archived && !finalized {
-		return CaseArchiveMeta{}, errors.New("only completed, closed, or aborted cases can be archived")
+	if archived && !finalized && !c.Interrupted {
+		return CaseArchiveMeta{}, errors.New("only interrupted, completed, closed, or aborted cases can be archived")
 	}
 	meta := CaseArchiveMeta{
 		CaseID:   c.ID,
@@ -839,7 +847,8 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			}
 		}
 	}
-	directPrompt := strings.Join(sections, "\n\n")
+	const todoRequest = "작업을 시작할 때 수행할 Todo를 Markdown 체크리스트로 출력하고, 진행하면서 같은 항목의 상태를 갱신해 주세요."
+	directPrompt := strings.Join(append(sections, todoRequest), "\n\n")
 
 	if !s.CanSeatExecuteCaseAutonomously(seat) {
 		qWithIssues := coreGoal
@@ -849,7 +858,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if issueCtx := s.formatLinkedCaseIssueContext(ctx, c, seat.Zone); issueCtx != "" {
 			qWithIssues += "\n\n" + issueCtx
 		}
-		return s.solveConsultation(ctx, c, seat, sessID, qWithIssues)
+		return s.solveConsultation(ctx, c, seat, sessID, qWithIssues+"\n\n"+todoRequest)
 	}
 
 	targetBranch := strings.TrimSpace(req.TargetBranch)
@@ -2183,7 +2192,8 @@ func (s *Service) ReconcileStalledAgentClarifyCases(ctx context.Context) error {
 					To:              caseflow.Coordinating,
 					AssignedSeat:    c.AssignedSeat,
 					AssignedSession: c.AssignedSession,
-					Reason:          "recovered stranded cell_running case after server restart",
+					Reason:          stalledRunRecoveryReason,
+					Interrupted:     true,
 				})
 				_, _ = s.store.AppendCase(ctx, c.ID, ledger.Event{
 					Type:   ledger.HillMoved,

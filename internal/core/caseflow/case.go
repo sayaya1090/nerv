@@ -253,6 +253,7 @@ type Case struct {
 	ExternalPRURLs  map[string]string       `json:"external_pr_urls,omitempty"`
 	Zone            zone.Zone               `json:"zone"`
 	State           HillState               `json:"state"`
+	Interrupted     bool                    `json:"interrupted,omitempty"`
 	Aborted         bool                    `json:"aborted,omitempty"`
 	ResumeTarget    HillState               `json:"resume_target,omitempty"`
 	EvidenceSecured bool                    `json:"evidence_secured"`

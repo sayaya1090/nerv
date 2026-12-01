@@ -485,6 +485,10 @@ func TestExtractAgentTodoStepsAndAutonomousCaseSolve(t *testing.T) {
 		t.Fatalf("expected codex todo_list extraction, got %+v", codexSteps)
 	}
 
+	single := app.ExtractAgentTodoSteps("- [ ] Inspect logs\n- [x] Inspect logs")
+	if len(single) != 1 || single[0].Status != "done" {
+		t.Fatalf("expected latest status for a single Todo, got %+v", single)
+	}
 	mdChecklist := "진행 계획:\n- [x] 재현 조건 확보\n- [-] 패치 작성 중\n- [ ] 전체 테스트 검증\n"
 	mdSteps := app.ExtractAgentTodoSteps(mdChecklist)
 	if len(mdSteps) != 3 || mdSteps[0].Status != "done" || mdSteps[1].Status != "in_progress" || mdSteps[2].Status != "pending" {
@@ -559,6 +563,9 @@ func TestExtractAgentTodoStepsAndAutonomousCaseSolve(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("SolveCaseAutonomously failed: %v", err)
+	}
+	if !strings.Contains(capturedExecReq.DirectPrompt, "Todo") {
+		t.Fatal("case assignment did not request a Todo")
 	}
 	if strings.Contains(capturedExecReq.DirectPrompt, "원인 및 영향 범위를 읽기 전용으로") {
 		t.Fatalf("NERV must NOT inject read-only wrapper boilerplate into DirectPrompt:\n%s", capturedExecReq.DirectPrompt)

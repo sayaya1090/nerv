@@ -1494,6 +1494,24 @@ func normalizeAgentStreamLine(raw string) string {
 		}
 	}
 	if item, ok := obj["item"].(map[string]any); ok {
+		if item["type"] == "todo_list" {
+			var lines []string
+			items, _ := item["items"].([]any)
+			for _, value := range items {
+				task, _ := value.(map[string]any)
+				title, _ := task["text"].(string)
+				title = strings.Join(strings.Fields(title), " ")
+				if title == "" {
+					continue
+				}
+				mark := " "
+				if done, _ := task["completed"].(bool); done {
+					mark = "x"
+				}
+				lines = append(lines, "- ["+mark+"] "+title)
+			}
+			return strings.Join(lines, "\n")
+		}
 		if txt, _ := item["text"].(string); strings.TrimSpace(txt) != "" {
 			return strings.TrimSpace(txt)
 		}

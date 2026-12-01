@@ -17,6 +17,16 @@ import (
 	"time"
 )
 
+func TestStreamTapPublishesCodexTodo(t *testing.T) {
+	var display strings.Builder
+	var raw bytes.Buffer
+	tap := newStreamTapWriter(&raw, []string{"private-value"}, func(s string) { display.WriteString(s) })
+	_, err := tap.Write([]byte(`{"type":"item.updated","item":{"type":"todo_list","items":[{"text":"Investigate","completed":true},{"text":"Check private-value","completed":false}]}}` + "\n"))
+	if err != nil || !strings.Contains(display.String(), "- [x] Investigate\n- [ ] Check ") || strings.Contains(display.String(), "private-value") {
+		t.Fatalf("unexpected Todo display %q, err=%v", display.String(), err)
+	}
+}
+
 func TestResidentConsultReusesChildAndReapsOnClose(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
