@@ -51,7 +51,6 @@ type CanaryMetricSpec struct {
 // Credentials are referenced strictly via environment variable names (`auth_env`, `webhook_secret_env`), never inline secrets.
 type IntegrationProfile struct {
 	IssueFeatures     []string                    `json:"issue_features,omitempty"`
-	Model             string                      `json:"model,omitempty"`
 	Name              string                      `json:"name"`
 	Provider          string                      `json:"provider"`                     // "github" | "gitlab" | "confluence" | "argocd" | "prometheus" | "jira" | "linear" | "sentry" | "alertmanager" | "slack" | "webhook"
 	Repo              string                      `json:"repo,omitempty"`               // "owner/repo" for github, "group/project" for gitlab
@@ -68,6 +67,15 @@ type IntegrationProfile struct {
 	Labels            []string                    `json:"labels,omitempty"`
 	RequiredWorkflows []string                    `json:"required_workflows,omitempty"`  // required CI workflow/job names for candidate_sha verification
 	AllowOutboundPush bool                        `json:"allow_outbound_push,omitempty"` // required to push secure metadata to non-private SaaS hosts
+}
+
+// JudgeProfile configures a dedicated LLM judge agent for a security zone (`[judges.<zone>]` in nerv.toml).
+// It reuses a configured [endpoints.<name>] profile and runs isolated from work seats.
+type JudgeProfile struct {
+	Zone            zone.Zone `json:"zone"`
+	EndpointProfile string    `json:"endpoint_profile"`
+	Model           string    `json:"model"`
+	IssueFeatures   []string  `json:"issue_features,omitempty"`
 }
 
 // VaultProfile configures an Obsidian-compatible local Markdown directory (`[vaults.<name>]` in nerv.toml)
@@ -95,6 +103,7 @@ type Config struct {
 	Endpoints      map[string]zone.EndpointProfile
 	Repos          map[string]string
 	Delegates      map[string]DelegateProfile
+	Judges         map[zone.Zone]JudgeProfile
 	Integrations   map[string]IntegrationProfile
 	Vaults         map[string]VaultProfile
 	Scheduler      SchedulerProfile
@@ -116,6 +125,7 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 		Endpoints:    make(map[string]zone.EndpointProfile),
 		Repos:        make(map[string]string),
 		Delegates:    make(map[string]DelegateProfile),
+		Judges:       make(map[zone.Zone]JudgeProfile),
 		Integrations: make(map[string]IntegrationProfile),
 		Vaults:       make(map[string]VaultProfile),
 	}
@@ -231,12 +241,21 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 					ip.SyncMode = "envelope_only"
 				}
 				switch strings.ToLower(currentSection) {
-				case "llm_judge", "github", "gitlab", "confluence", "argocd", "prometheus", "jira", "linear", "sentry", "alertmanager", "slack", "webhook":
+				case "github", "gitlab", "confluence", "argocd", "prometheus", "jira", "linear", "sentry", "alertmanager", "slack", "webhook":
 					if ip.Provider == "" {
 						ip.Provider = strings.ToLower(currentSection)
 					}
 				}
 				cfg.Integrations[currentSection] = ip
+				continue
+			}
+			if judgeKey, ok := strings.CutPrefix(sec, "judges."); ok && strings.TrimSpace(judgeKey) != "" {
+				currentKind = "judge"
+				currentSection = strings.TrimSpace(judgeKey)
+				z := zone.Zone(currentSection)
+				jp := cfg.Judges[z]
+				jp.Zone = z
+				cfg.Judges[z] = jp
 				continue
 			}
 			if vaultName, ok := strings.CutPrefix(sec, "vaults."); ok && strings.TrimSpace(vaultName) != "" {
@@ -478,8 +497,6 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 					ip.ParentPageID = s
 				case "app":
 					ip.App = s
-				case "model":
-					ip.Model = s
 				case "canary_window":
 					ip.CanaryWindow = s
 				case "zone":
@@ -495,6 +512,34 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 				}
 			}
 			cfg.Integrations[currentSection] = ip
+			continue
+		}
+		if currentKind == "judge" {
+			z := zone.Zone(currentSection)
+			jp := cfg.Judges[z]
+			switch key {
+			case "issue_features":
+				features, err := parseCasePreservingArray(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				jp.IssueFeatures = features
+			default:
+				s, err := unquoteString(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				s = strings.TrimSpace(s)
+				switch key {
+				case "zone":
+					jp.Zone = zone.Zone(s)
+				case "endpoint_profile", "endpoint":
+					jp.EndpointProfile = s
+				case "model":
+					jp.Model = s
+				}
+			}
+			cfg.Judges[z] = jp
 			continue
 		}
 		ep := cfg.Endpoints[currentSection]
@@ -627,6 +672,36 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 		}
 		cfg.Vaults[name] = vp
 	}
+	for k, jp := range cfg.Judges {
+		if jp.Zone == "" {
+			jp.Zone = k
+		}
+		if !jp.Zone.Valid() {
+			return nil, fmt.Errorf("%s: [judges.%s]: %w (%q)", path, k, zone.ErrInvalidZone, jp.Zone)
+		}
+		epName := strings.TrimSpace(jp.EndpointProfile)
+		if epName == "" {
+			return nil, fmt.Errorf("%s: [judges.%s]: endpoint_profile is required", path, jp.Zone)
+		}
+		ep, ok := cfg.Endpoints[epName]
+		if !ok {
+			return nil, fmt.Errorf("%s: [judges.%s]: %w (%q)", path, jp.Zone, ErrEndpointNotConfigured, epName)
+		}
+		if ep.Zone != jp.Zone {
+			return nil, fmt.Errorf("%s: [judges.%s]: endpoint %q belongs to zone %q, want %q", path, jp.Zone, epName, ep.Zone, jp.Zone)
+		}
+		jp.EndpointProfile = epName
+		if strings.TrimSpace(jp.Model) == "" {
+			jp.Model = strings.TrimSpace(ep.FallbackModel)
+		}
+		if strings.TrimSpace(jp.Model) == "" {
+			return nil, fmt.Errorf("%s: [judges.%s]: model is required", path, jp.Zone)
+		}
+		if k != jp.Zone {
+			delete(cfg.Judges, k)
+		}
+		cfg.Judges[jp.Zone] = jp
+	}
 	if cfg.DeploymentTier != "" {
 		if _, _, err := cfg.ValidateDeploymentTier(); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
@@ -689,6 +764,11 @@ func (c *Config) ValidateDeploymentTier() (string, []string, error) {
 		for _, ip := range c.AllIntegrations() {
 			violations = append(violations, fmt.Sprintf("integration %q (%s) is forbidden under airgapped tier", ip.Name, ip.Provider))
 		}
+		for _, jp := range c.AllJudges() {
+			if jp.Zone == zone.Open {
+				violations = append(violations, "open judge is forbidden under airgapped tier")
+			}
+		}
 		for _, vp := range c.AllVaults() {
 			if vp.Zone == zone.Open {
 				violations = append(violations, fmt.Sprintf("vault %q uses open zone under airgapped tier", vp.Name))
@@ -708,6 +788,11 @@ func (c *Config) ValidateDeploymentTier() (string, []string, error) {
 				violations = append(violations, fmt.Sprintf("integration %q uses open zone under vpc-private tier (use internal secure tracker only)", ip.Name))
 			} else if ip.APIBaseURL != "" && !IsPrivateOrInternalURL(ip.APIBaseURL) {
 				violations = append(violations, fmt.Sprintf("integration %q api_base_url %q targets public internet under vpc-private tier (use internal VPC/RFC1918 host)", ip.Name, ip.APIBaseURL))
+			}
+		}
+		for _, jp := range c.AllJudges() {
+			if jp.Zone == zone.Open {
+				violations = append(violations, "open judge is forbidden under vpc-private tier")
 			}
 		}
 		for _, vp := range c.AllVaults() {
@@ -877,6 +962,20 @@ func (c *Config) AllIntegrations() []IntegrationProfile {
 	out := make([]IntegrationProfile, 0, len(names))
 	for _, n := range names {
 		out = append(out, c.Integrations[n])
+	}
+	return out
+}
+
+// AllJudges returns all configured JudgeProfiles in deterministic zone order (secure, then open).
+func (c *Config) AllJudges() []JudgeProfile {
+	if c == nil || len(c.Judges) == 0 {
+		return nil
+	}
+	out := make([]JudgeProfile, 0, len(c.Judges))
+	for _, z := range []zone.Zone{zone.Secure, zone.Open} {
+		if jp, ok := c.Judges[z]; ok {
+			out = append(out, jp)
+		}
 	}
 	return out
 }
@@ -1069,9 +1168,6 @@ func FormatTOML(c *Config) string {
 		if strings.TrimSpace(ip.App) != "" {
 			fmt.Fprintf(&b, "app = %s\n", strconv.Quote(strings.TrimSpace(ip.App)))
 		}
-		if ip.Model != "" {
-			fmt.Fprintf(&b, "model = %s\n", strconv.Quote(ip.Model))
-		}
 		if strings.TrimSpace(ip.CanaryWindow) != "" {
 			fmt.Fprintf(&b, "canary_window = %s\n", strconv.Quote(strings.TrimSpace(ip.CanaryWindow)))
 		}
@@ -1125,6 +1221,15 @@ func FormatTOML(c *Config) string {
 				b.WriteString("\n")
 			}
 		}
+	}
+	for _, jp := range c.AllJudges() {
+		fmt.Fprintf(&b, "[judges.%s]\n", jp.Zone)
+		fmt.Fprintf(&b, "endpoint_profile = %s\n", strconv.Quote(strings.TrimSpace(jp.EndpointProfile)))
+		fmt.Fprintf(&b, "model = %s\n", strconv.Quote(strings.TrimSpace(jp.Model)))
+		if len(jp.IssueFeatures) > 0 {
+			fmt.Fprintf(&b, "issue_features = %s\n", quoteStringSliceTOML(jp.IssueFeatures))
+		}
+		b.WriteString("\n")
 	}
 	for _, vp := range c.AllVaults() {
 		fmt.Fprintf(&b, "[vaults.%s]\n", vp.Name)

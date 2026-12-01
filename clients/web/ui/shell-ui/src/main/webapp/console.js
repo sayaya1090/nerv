@@ -1341,6 +1341,22 @@ Use available project context. Return only JSON with title (string) and mileston
       doneNotice: res => t("shell.done.waive_requested", "마일스톤 면제를 요청했습니다 ({id}).", {id: res?.decision_id || milestoneId})
     });
   }
+  function saveJudge(judgeZone, endpointProfile, model, issueFeaturesCsv, del) {
+    const cleanZone = String(judgeZone || "secure").trim() || "secure";
+    const features = String(issueFeaturesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
+    return postManagerAction("/api/judges", {
+      zone: cleanZone,
+      ...(del ? {delete: true} : {
+        endpoint_profile: String(endpointProfile || "").trim(),
+        model: String(model || "").trim(),
+        ...(features.length ? {issue_features: features} : {})
+      })
+    }, {
+      doneNotice: del
+        ? t("shell.done.judge_deleted", "판정(Judge) 에이전트 설정을 제거했습니다 ({zone}).", {zone: cleanZone})
+        : t("shell.done.judge_saved", "판정(Judge) 에이전트를 저장했습니다 ({zone} / {model}).", {zone: cleanZone, model: String(model || "").trim()})
+    });
+  }
   function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv) {
     const ns = String(namespacesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
     const reqCaps = String(requiredCapabilitiesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
@@ -1799,7 +1815,7 @@ Use available project context. Return only JSON with title (string) and mileston
     createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     proposeRelease, planRelease, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
-    provisionSeat, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
+    provisionSeat, saveJudge, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, closeIssue, askSeat,

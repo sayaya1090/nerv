@@ -86,6 +86,7 @@ type RuntimeConfigBundle struct {
 	Endpoints      []zone.EndpointProfile
 	Repos          map[string]string
 	Connectors     map[string]port.ExternalConnector
+	Judges         map[zone.Zone]port.JudgmentProvider
 	Vaults         map[string]VaultConfig
 	Scheduler      SchedulerConfig
 }
@@ -107,6 +108,7 @@ type Service struct {
 	dossiers              port.DossierStore
 	delegates             map[string]port.DelegateAdapter
 	connectors            map[string]port.ExternalConnector
+	judges                map[zone.Zone]port.JudgmentProvider
 	vaults                map[string]VaultConfig
 	repos                 map[string]string
 	endpoints             []zone.EndpointProfile
@@ -290,11 +292,28 @@ func (s *Service) ResidentSessions(reader zone.Zone) map[string][]string {
 
 func (s *Service) CloseWorkers() {
 	closeRetiredConnectors(s.connectorsSnapshot(), nil)
+	closeRetiredJudges(s.judgesSnapshot(), nil)
 	for _, d := range s.delegates {
 		if closer, ok := d.(interface{ CloseWorkers() }); ok {
 			closer.CloseWorkers()
 		}
 	}
+}
+
+// WithJudges registers per-zone LLM JudgeAgents onto Service.
+func (s *Service) WithJudges(judges map[zone.Zone]port.JudgmentProvider) *Service {
+	newJudges := make(map[zone.Zone]port.JudgmentProvider, len(judges))
+	for z, j := range judges {
+		if z.Valid() && j != nil {
+			newJudges[z] = j
+		}
+	}
+	s.cfgMu.Lock()
+	oldJudges := s.judges
+	s.judges = newJudges
+	s.cfgMu.Unlock()
+	closeRetiredJudges(oldJudges, newJudges)
+	return s
 }
 
 // WithConsultCells attaches a read-only CellProvider used by AskSeatDirectly and AnswerDecisionInquiry
@@ -447,6 +466,12 @@ func (s *Service) ApplyRuntimeConfig(bundle RuntimeConfigBundle) error {
 			newConns[k] = v
 		}
 	}
+	newJudges := make(map[zone.Zone]port.JudgmentProvider, len(bundle.Judges))
+	for z, j := range bundle.Judges {
+		if z.Valid() && j != nil {
+			newJudges[z] = j
+		}
+	}
 	newVaults := make(map[string]VaultConfig, len(bundle.Vaults))
 	for k, v := range bundle.Vaults {
 		if strings.TrimSpace(v.Path) != "" {
@@ -483,10 +508,13 @@ func (s *Service) ApplyRuntimeConfig(bundle RuntimeConfigBundle) error {
 	s.repos = newRepos
 	oldConns := s.connectors
 	s.connectors = newConns
+	oldJudges := s.judges
+	s.judges = newJudges
 	s.vaults = newVaults
 	s.cfgMu.Unlock()
 
 	closeRetiredConnectors(oldConns, newConns)
+	closeRetiredJudges(oldJudges, newJudges)
 	s.WithScheduler(bundle.Scheduler)
 	return nil
 }
@@ -525,6 +553,33 @@ func (s *Service) connectorsSnapshot() map[string]port.ExternalConnector {
 		out[k] = v
 	}
 	return out
+}
+
+func (s *Service) judgesSnapshot() map[zone.Zone]port.JudgmentProvider {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	out := make(map[zone.Zone]port.JudgmentProvider, len(s.judges))
+	for k, v := range s.judges {
+		out[k] = v
+	}
+	return out
+}
+
+func closeRetiredJudges(oldJudges, newJudges map[zone.Zone]port.JudgmentProvider) {
+	kept := make(map[any]bool, len(newJudges))
+	for _, j := range newJudges {
+		if j != nil {
+			kept[j] = true
+		}
+	}
+	for _, j := range oldJudges {
+		if j == nil || kept[j] {
+			continue
+		}
+		if closer, ok := j.(interface{ CloseWorkers() }); ok {
+			closer.CloseWorkers()
+		}
+	}
 }
 
 func (s *Service) connectorByName(name string) (port.ExternalConnector, bool) {

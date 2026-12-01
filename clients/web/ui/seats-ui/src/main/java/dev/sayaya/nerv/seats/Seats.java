@@ -25,6 +25,7 @@ import static dev.sayaya.nerv.components.View.*;
 
 public class Seats implements EntryPoint {
     private boolean addOpen = false;
+    private boolean judgeOpen = false;
     private boolean askOpen = false;
     private String activeAskSeat = "";
     private String activeAskSession = "default";
@@ -88,6 +89,7 @@ public class Seats implements EntryPoint {
         }
         if (canManage) {
             panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
+            panel("judge", () -> renderJudgePanel(payload), fields(payload, "judges", "endpoint_profiles", "deployment_tier"));
         }
         int seatCards = 0;
         for (JSONValue value : values(payload, "seats")) {
@@ -105,6 +107,163 @@ public class Seats implements EntryPoint {
 
     private Runnable[] focusSeatOutWrapper() {
         return focusSeatInConsole;
+    }
+
+    private void renderJudgePanel(JSONObject payload) {
+        String tier = str(payload, "deployment_tier");
+        List<JSONObject> judges = new ArrayList<>();
+        for (JSONValue v : values(payload, "judges")) {
+            JSONObject j = v.isObject();
+            if (j != null) judges.add(j);
+        }
+        List<JSONObject> endpoints = new ArrayList<>();
+        for (JSONValue v : values(payload, "endpoint_profiles")) {
+            JSONObject ep = v.isObject();
+            if (ep != null) endpoints.add(ep);
+        }
+
+        HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        panel.className = "flow-panel form-panel judge-agent-panel";
+        if (judgeOpen) panel.open = true;
+        panel.addEventListener("toggle", evt -> judgeOpen = panel.open);
+
+        HTMLElement sum = add(panel, "summary", "");
+        sum.className = "form-summary";
+        Icons.inline(sum, Icons.SHIELD_CHECK);
+        String summaryTitle = Labels.t("seats.judgeTitle", "판정(Judge) 에이전트");
+        if (!judges.isEmpty()) {
+            List<String> tags = new ArrayList<>();
+            for (JSONObject j : judges) tags.add(str(j, "zone") + ": " + str(j, "model"));
+            summaryTitle += " (" + String.join(", ", tags) + ")";
+        }
+        add(sum, "span", summaryTitle);
+
+        add(panel, "p", Labels.t("seats.judgeHint", "이슈 자동 분류, 케이스 완료 판정, 담당 에이전트 추천에 사용하는 판정 전용 에이전트입니다. 일반 작업 좌석과 분리되어 파일/쉘 도구 없이 구조화된 판정만 수행합니다."))
+                .className = "panel-sub";
+
+        if (!judges.isEmpty()) {
+            HTMLElement list = add(panel, "div", "");
+            list.className = "ci-checks-list";
+            for (JSONObject j : judges) {
+                String jz = str(j, "zone");
+                String jep = str(j, "endpoint_profile");
+                String jm = str(j, "model");
+                HTMLElement row = add(list, "div", "");
+                row.className = "ci-check-row settings-list-row";
+                HTMLElement left = add(row, "div", "");
+                left.className = "ci-check-main";
+                Icons.inline(left, Icons.SHIELD_CHECK);
+                add(left, "strong", jm);
+                add(left, "small", jz).setAttribute("data-tone", "secure".equals(jz) ? "active" : "warn");
+                add(left, "code", jep);
+                HTMLElement right = add(row, "div", "");
+                right.className = "ci-check-meta";
+                HTMLElement delBtn = add(right, "md-text-button", Labels.t("seats.judgeDelete", "제거"));
+                Icons.slot(delBtn, "icon", Icons.TRASH_CAN);
+                delBtn.addEventListener("click", evt -> Host.saveJudge(jz, "", "", "", true));
+            }
+        }
+
+        HTMLElement grid = add(panel, "div", "");
+        grid.className = "form-grid";
+
+        HTMLElement zoneSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        zoneSelect.id = "judge-zone";
+        zoneSelect.setAttribute("label", Labels.t("seats.s031", "보안 구역"));
+        Icons.slot(zoneSelect, "leading-icon", Icons.LOCK);
+        appendSelectOpt(zoneSelect, "secure", "secure", true);
+        if (!"airgapped".equals(tier) && !"vpc-private".equals(tier)) {
+            appendSelectOpt(zoneSelect, "open", "open", false);
+        }
+        grid.appendChild(zoneSelect);
+
+        HTMLElement epSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        epSelect.id = "judge-endpoint";
+        epSelect.setAttribute("label", Labels.t("seats.judgeEndpoint", "엔드포인트 프로파일"));
+        Icons.slot(epSelect, "leading-icon", Icons.GLOBE);
+        grid.appendChild(epSelect);
+
+        HTMLElement modelInput = add(grid, "md-outlined-text-field", "");
+        modelInput.id = "judge-model";
+        modelInput.setAttribute("label", Labels.t("seats.judgeModel", "판정 모델 ID"));
+        modelInput.setAttribute("placeholder", "gemini-4-hydrogen-medium");
+        Icons.slot(modelInput, "leading-icon", Icons.GEARS);
+
+        HTMLElement featInput = add(grid, "md-outlined-text-field", "");
+        featInput.id = "judge-features";
+        featInput.setAttribute("label", Labels.t("seats.judgeFeatures", "이슈 분류 기능 태그 (선택, 쉼표 구분)"));
+        featInput.setAttribute("placeholder", "auth, billing, search");
+        Icons.slot(featInput, "leading-icon", Icons.CODE_BRANCH);
+
+        Runnable syncFormForZone = () -> {
+            String curZone = fieldValue(zoneSelect).trim();
+            if (curZone.isEmpty()) curZone = "secure";
+            JSONObject existing = null;
+            for (JSONObject j : judges) {
+                if (curZone.equals(str(j, "zone"))) { existing = j; break; }
+            }
+            String existingEp = existing == null ? "" : str(existing, "endpoint_profile");
+            epSelect.textContent = "";
+            Icons.slot(epSelect, "leading-icon", Icons.GLOBE);
+            String firstEp = "";
+            String firstFallback = "";
+            for (JSONObject ep : endpoints) {
+                if (!curZone.equals(str(ep, "zone"))) continue;
+                String name = str(ep, "name");
+                String fb = str(ep, "fallback_model");
+                boolean sel = existingEp.isEmpty() ? firstEp.isEmpty() : name.equals(existingEp);
+                if (firstEp.isEmpty()) { firstEp = name; firstFallback = fb; }
+                String lbl = fb.isEmpty() ? name : (name + " (" + fb + ")");
+                appendSelectOpt(epSelect, name, lbl, sel);
+            }
+            if (existing != null) {
+                setFieldValue(modelInput, str(existing, "model"));
+                List<String> fs = new ArrayList<>();
+                for (JSONValue fv : values(existing, "issue_features")) {
+                    if (fv.isString() != null) fs.add(fv.isString().stringValue());
+                }
+                setFieldValue(featInput, String.join(", ", fs));
+            } else {
+                setFieldValue(modelInput, firstFallback);
+                setFieldValue(featInput, "");
+            }
+        };
+        syncFormForZone.run();
+        zoneSelect.addEventListener("change", evt -> syncFormForZone.run());
+        epSelect.addEventListener("change", evt -> {
+            String pickedEp = fieldValue(epSelect).trim();
+            if (fieldValue(modelInput).trim().isEmpty()) {
+                for (JSONObject ep : endpoints) {
+                    if (pickedEp.equals(str(ep, "name"))) {
+                        setFieldValue(modelInput, str(ep, "fallback_model"));
+                        break;
+                    }
+                }
+            }
+        });
+
+        HTMLElement actions = add(panel, "div", "");
+        actions.className = "form-actions";
+        actionWithIcon(actions, Labels.t("seats.judgeSave", "판정 에이전트 저장"), () -> {
+            String curZone = fieldValue(zoneSelect).trim();
+            String pickedEp = fieldValue(epSelect).trim();
+            String pickedModel = fieldValue(modelInput).trim();
+            if (pickedEp.isEmpty() || pickedModel.isEmpty()) {
+                modelInput.focus();
+                return;
+            }
+            Host.saveJudge(curZone.isEmpty() ? "secure" : curZone, pickedEp, pickedModel, fieldValue(featInput), false);
+        }, true, Icons.CHECK, false).id = "submit-judge-agent";
+
+        root().appendChild(panel);
+    }
+
+    private static void appendSelectOpt(HTMLElement select, String value, String label, boolean selected) {
+        HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+        opt.setAttribute("value", value);
+        if (selected) opt.setAttribute("selected", "");
+        add(opt, "div", label).setAttribute("slot", "headline");
+        select.appendChild(opt);
     }
 
     private void renderSeatCard(JSONObject payload, JSONObject row, JSONObject dossiers, String seatId, String seatZone, boolean canManage, boolean inDetail) {

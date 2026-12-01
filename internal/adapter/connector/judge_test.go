@@ -11,37 +11,28 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
-func TestJudgeConnectorCustomCompleterAndFencedJSON(t *testing.T) {
-	cfg := &config.Config{
-		Integrations: map[string]config.IntegrationProfile{
-			"judge": {
-				Name:       "judge",
-				Provider:   "llm_judge",
-				Zone:       zone.Secure,
-				APIBaseURL: "https://daily-cloudcode-pa.googleapis.com",
-				Model:      "gemini-4-hydrogen-medium",
-			},
-		},
+func TestJudgeAgentCustomCompleterAndFencedJSON(t *testing.T) {
+	ep := zone.EndpointProfile{
+		Name:              "google-gemini",
+		Zone:              zone.Secure,
+		BaseURL:           "https://daily-cloudcode-pa.googleapis.com",
+		ApprovedForSecure: true,
 	}
-	conns, err := connector.BuildFromConfig(cfg, false)
+	jpCfg := config.JudgeProfile{
+		Zone:            zone.Secure,
+		EndpointProfile: ep.Name,
+		Model:           "gemini-4-hydrogen-medium",
+	}
+	j, err := connector.NewJudge(jpCfg, ep, false)
 	if err != nil {
-		t.Fatalf("BuildFromConfig failed: %v", err)
-	}
-	conn := conns["judge"]
-	if conn == nil {
-		t.Fatal("expected judge connector")
+		t.Fatalf("NewJudge failed: %v", err)
 	}
 	var gotSys, gotUser string
-	if !connector.AttachJudgeCompleter(conn, func(_ context.Context, sys, usr string) (string, error) {
+	j.AttachCompleter(func(_ context.Context, sys, usr string) (string, error) {
 		gotSys, gotUser = sys, usr
 		return "```json\n{\"verdict\":\"complete\",\"reason\":\"요구된 변경과 검증이 모두 완료되었습니다.\"}\n```", nil
-	}, nil) {
-		t.Fatal("expected AttachJudgeCompleter to bind onto judge connector")
-	}
-	jp, ok := conn.(port.JudgmentProvider)
-	if !ok {
-		t.Fatal("expected connector to implement port.JudgmentProvider")
-	}
+	}, nil)
+	var jp port.JudgmentProvider = j
 	res, err := jp.Judge(context.Background(), "Assess completion.", map[string]any{"goal": "fix bug"})
 	if err != nil {
 		t.Fatalf("Judge failed: %v", err)

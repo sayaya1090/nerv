@@ -201,7 +201,10 @@ func PrepareRuntimeConfig(ctx context.Context, svc *app.Service, cfg *config.Con
 	if err != nil {
 		return app.RuntimeConfigBundle{}, err
 	}
-	attachAntigravityJudges(cfg, conns, opts)
+	judges, err := buildJudgesFromConfig(cfg, opts)
+	if err != nil {
+		return app.RuntimeConfigBundle{}, err
+	}
 	vaults := make(map[string]app.VaultConfig, len(cfg.Vaults))
 	for _, vp := range cfg.AllVaults() {
 		vaults[vp.Name] = app.VaultConfig{Name: vp.Name, Path: vp.Path, Zone: vp.Zone}
@@ -211,12 +214,13 @@ func PrepareRuntimeConfig(ctx context.Context, svc *app.Service, cfg *config.Con
 		Endpoints:      cfg.AllEndpoints(),
 		Repos:          maps.Clone(cfg.Repos),
 		Connectors:     conns,
+		Judges:         judges,
 		Vaults:         vaults,
 		Scheduler:      BuildSchedulerConfig(cfg),
 	}, nil
 }
 
-// WireConnectors attaches configured `[integrations.*]` ExternalConnectors and `[vaults.*]` Markdown vaults onto svc.
+// WireConnectors attaches configured `[integrations.*]` ExternalConnectors, `[judges.*]` JudgeAgents, and `[vaults.*]` Markdown vaults onto svc.
 func WireConnectors(svc *app.Service, cfg *config.Config, allowLoopbackForTest bool) error {
 	if cfg == nil {
 		return nil
@@ -225,7 +229,10 @@ func WireConnectors(svc *app.Service, cfg *config.Config, allowLoopbackForTest b
 	if err != nil {
 		return err
 	}
-	attachAntigravityJudges(cfg, conns, Options{AllowLoopbackTargets: allowLoopbackForTest})
+	judges, err := buildJudgesFromConfig(cfg, Options{AllowLoopbackTargets: allowLoopbackForTest})
+	if err != nil {
+		return err
+	}
 	vaults := make(map[string]app.VaultConfig, len(cfg.Vaults))
 	for _, vp := range cfg.AllVaults() {
 		vaults[vp.Name] = app.VaultConfig{Name: vp.Name, Path: vp.Path, Zone: vp.Zone}
@@ -235,49 +242,41 @@ func WireConnectors(svc *app.Service, cfg *config.Config, allowLoopbackForTest b
 		Endpoints:      cfg.AllEndpoints(),
 		Repos:          maps.Clone(cfg.Repos),
 		Connectors:     conns,
+		Judges:         judges,
 		Vaults:         vaults,
 		Scheduler:      BuildSchedulerConfig(cfg),
 	})
 }
 
-func attachAntigravityJudges(cfg *config.Config, conns map[string]port.ExternalConnector, opts Options) {
-	if cfg == nil || len(conns) == 0 {
-		return
+func buildJudgesFromConfig(cfg *config.Config, opts Options) (map[zone.Zone]port.JudgmentProvider, error) {
+	out := make(map[zone.Zone]port.JudgmentProvider)
+	if cfg == nil {
+		return out, nil
 	}
 	agyBin := strings.TrimSpace(cfg.Delegates["agy"].Binary)
-	for _, prof := range cfg.AllIntegrations() {
-		if prof.Provider != "llm_judge" || strings.TrimSpace(prof.AuthEnv) != "" {
-			continue
-		}
-		conn, ok := conns[prof.Name]
+	for _, jp := range cfg.AllJudges() {
+		ep, ok := cfg.Endpoints[jp.EndpointProfile]
 		if !ok {
-			continue
+			return nil, fmt.Errorf("judge[%s]: %w (%q)", jp.Zone, config.ErrEndpointNotConfigured, jp.EndpointProfile)
 		}
-		var matchedEP *zone.EndpointProfile
-		targetBase := strings.TrimRight(strings.TrimSpace(prof.APIBaseURL), "/")
-		for _, ep := range cfg.AllEndpoints() {
-			if ep.Zone == prof.Zone && delegate.IsAntigravityOAuthEndpoint(ep) &&
-				strings.EqualFold(strings.TrimRight(strings.TrimSpace(ep.BaseURL), "/"), targetBase) {
-				epCopy := ep
-				matchedEP = &epCopy
-				break
+		j, err := connector.NewJudge(jp, ep, opts.AllowLoopbackTargets)
+		if err != nil {
+			return nil, err
+		}
+		if delegate.IsAntigravityOAuthEndpoint(ep) {
+			policy := delegate.ProxySandboxPolicy{
+				EnforceOSSandbox: !opts.DisableOSSandbox,
+				Zone:             ep.Zone,
+				StateRoot:        opts.StateDir,
+				RepoRoot:         opts.RepoRoot,
+				AgyBinOverride:   agyBin,
 			}
+			runner := delegate.NewAntigravityJudgeRunner(ep, strings.TrimSpace(jp.Model), policy)
+			j.AttachCompleter(runner.Complete, runner.Close)
 		}
-		if matchedEP == nil {
-			continue
-		}
-		epVal := *matchedEP
-		model := strings.TrimSpace(prof.Model)
-		policy := delegate.ProxySandboxPolicy{
-			EnforceOSSandbox: !opts.DisableOSSandbox,
-			Zone:             epVal.Zone,
-			StateRoot:        opts.StateDir,
-			RepoRoot:         opts.RepoRoot,
-			AgyBinOverride:   agyBin,
-		}
-		runner := delegate.NewAntigravityJudgeRunner(epVal, model, policy)
-		connector.AttachJudgeCompleter(conn, runner.Complete, runner.Close)
+		out[jp.Zone] = j
 	}
+	return out, nil
 }
 
 // BuildSchedulerConfig parses duration strings in `[scheduler]` into an `app.SchedulerConfig`.

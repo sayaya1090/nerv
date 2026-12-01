@@ -1579,7 +1579,7 @@ func TestReadOnlyReviewKeepsIncompleteReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	judge := &consultReviewJudge{}
-	svc.WithConnectors(map[string]port.ExternalConnector{"judge": judge})
+	svc.WithJudges(map[zone.Zone]port.JudgmentProvider{zone.Secure: judge})
 	res, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: "reader", SessionID: "review"})
 	if err != nil {
 		t.Fatal(err)
@@ -1612,15 +1612,15 @@ func TestJudgeReplacementAndShutdown(t *testing.T) {
 	}
 	svc := app.NewService(st, declass.New())
 	old, next := &lifecycleReviewJudge{}, &lifecycleReviewJudge{}
-	active := map[string]port.ExternalConnector{"review": old}
-	svc.WithConnectors(active)
-	if err := svc.ApplyRuntimeConfig(app.RuntimeConfigBundle{Connectors: active}); err != nil {
+	active := map[zone.Zone]port.JudgmentProvider{zone.Secure: old}
+	svc.WithJudges(active)
+	if err := svc.ApplyRuntimeConfig(app.RuntimeConfigBundle{Judges: active}); err != nil {
 		t.Fatal(err)
 	}
 	if old.closed != 0 {
 		t.Fatal("still active judge was closed")
 	}
-	if err := svc.ApplyRuntimeConfig(app.RuntimeConfigBundle{Connectors: map[string]port.ExternalConnector{"review": next}}); err != nil {
+	if err := svc.ApplyRuntimeConfig(app.RuntimeConfigBundle{Judges: map[zone.Zone]port.JudgmentProvider{zone.Secure: next}}); err != nil {
 		t.Fatal(err)
 	}
 	if old.closed != 1 || next.closed != 0 {

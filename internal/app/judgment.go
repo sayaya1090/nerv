@@ -13,14 +13,9 @@ import (
 )
 
 func (s *Service) judgeFor(z zone.Zone) port.JudgmentProvider {
-	for _, c := range s.connectorsSnapshot() {
-		if c.Zone() == z {
-			if j, ok := c.(port.JudgmentProvider); ok {
-				return j
-			}
-		}
-	}
-	return nil
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.judges[z]
 }
 
 func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, request, report string, todos []CaseStep, changed bool) (port.Judgment, error) {

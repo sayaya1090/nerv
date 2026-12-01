@@ -10,7 +10,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/adapter/engine"
-	"github.com/sayaya1090/nerv/internal/port"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
 func TestLiveAntigravityJudgeKVCache(t *testing.T) {
@@ -27,13 +27,9 @@ func TestLiveAntigravityJudgeKVCache(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareRuntimeConfig: %v", err)
 	}
-	conn := bundle.Connectors["judge"]
-	if conn == nil {
-		t.Fatal("judge connector not configured")
-	}
-	jp, ok := conn.(port.JudgmentProvider)
-	if !ok {
-		t.Fatal("judge connector does not implement JudgmentProvider")
+	jp := bundle.Judges[zone.Secure]
+	if jp == nil {
+		t.Fatal("secure judge agent not configured")
 	}
 
 	// Also measure runner usage directly across 3 consecutive judge turns.

@@ -332,7 +332,7 @@ public class Settings implements EntryPoint {
         iProv.id = "add-int-provider";
         iProv.setAttribute("label", Labels.t("settings.s042", "공급자 (provider)"));
         Icons.slot(iProv, "leading-icon", Icons.EXTERNAL_LINK);
-        for (String p : new String[]{"github", "gitlab", "confluence", "argocd", "prometheus", "jira", "linear", "slack", "sentry", "alertmanager", "llm_judge"}) {
+        for (String p : new String[]{"github", "gitlab", "confluence", "argocd", "prometheus", "jira", "linear", "slack", "sentry", "alertmanager"}) {
             appendOption(iProv, p, p, "github".equals(p));
         }
         addIntGrid.appendChild(iProv);
@@ -344,8 +344,7 @@ public class Settings implements EntryPoint {
         final boolean[] iProvTouched = new boolean[]{false};
         final boolean[] iZoneTouched = new boolean[]{false};
         final String[] loadedIntName = new String[]{""};
-        Runnable updateTargetLabel = () -> iTarget.setAttribute("label", "llm_judge".equals(fieldValue(iProv)) ? Labels.t("settings.judgeModel","판정 모델 ID") : Labels.t("settings.s044","저장소 / 스페이스 / 앱"));
-        iProv.addEventListener("change", evt -> {iProvTouched[0] = true; updateTargetLabel.run();});
+        iProv.addEventListener("change", evt -> iProvTouched[0] = true);
         iZone.addEventListener("change", evt -> iZoneTouched[0] = true);
 
         Runnable[] redrawInts = new Runnable[1];
@@ -379,8 +378,7 @@ public class Settings implements EntryPoint {
                     if (!prov.isEmpty()) setFieldValue(iProv, prov);
                     setFieldValue(iZone, str(it, "zone").isEmpty() ? "secure" : str(it, "zone"));
                     setFieldValue(iUrl, str(it, "api_base_url"));
-                    updateTargetLabel.run();
-                    setFieldValue(iTarget, "llm_judge".equals(prov) ? str(it,"model") : existingTarget);
+                    setFieldValue(iTarget, existingTarget);
                     setFieldValue(iAuth, str(it, "auth_env"));
                     loadedIntName[0] = str(it, "name");
                     iProvTouched[0] = true;
@@ -432,7 +430,7 @@ public class Settings implements EntryPoint {
 
             String tgt = fieldValue(iTarget).trim();
             if (!tgt.isEmpty() || wasLoaded) {
-                if ("llm_judge".equals(prov)) {ni.put("model",new JSONString(tgt));} else if ("github".equals(prov) || "gitlab".equals(prov)) {
+                if ("github".equals(prov) || "gitlab".equals(prov)) {
                     ni.put("repo", new JSONString(tgt));
                 } else if ("argocd".equals(prov)) {
                     ni.put("app", new JSONString(tgt));

@@ -2274,6 +2274,20 @@
       }
       if (method === "POST" && path === "/api/cases") return createDemoCase(body);
       if (method === "POST" && path === "/api/seats") return provisionDemoSeat(body);
+      if (method === "POST" && path === "/api/judges") {
+        const z = String(body.zone || "secure").trim() || "secure";
+        state.judges ||= [];
+        state.judges = state.judges.filter(j => j.zone !== z);
+        if (!body.delete) {
+          state.judges.push({
+            zone: z,
+            endpoint_profile: String(body.endpoint_profile || "").trim(),
+            model: String(body.model || "").trim(),
+            ...(Array.isArray(body.issue_features) && body.issue_features.length ? {issue_features: body.issue_features} : {})
+          });
+        }
+        return json(200, {saved: true, judges: state.judges});
+      }
       const askSeatMatch = /^\/api\/seats\/([^/]+)\/ask$/.exec(path);
       if (method === "POST" && askSeatMatch) return askDemoSeat(decodeURIComponent(askSeatMatch[1]), body);
       const swSeatMatch = /^\/api\/seats\/([^/]+)\/switch$/.exec(path);
@@ -2481,6 +2495,7 @@
               supports_image_gen: false
             })),
           repos: z === "secure" ? ["orders-service", "payments-service"] : [],
+          judges: (state.judges || []).filter(j => z === "secure" || j.zone === z),
           templates: [
             {id: "code-readwrite", title_en: "Internal Workspace (Read & Write)", title_ko: "내부 수정 (읽기 및 쓰기)", summary_ko: "보안 구역 격리 워크트리에서 코드 탐색, 수정, 검증 러너 및 외부 자료 조회 가능 (호스트 비밀키 격리)", summary_en: "Reads and modifies code inside an isolated secure worktree (host credentials isolated)", default_zone: "secure", allowed_zones: ["secure"], modality: "text", required_capabilities: ["repo_read", "cell_write"], optional_capabilities: ["vision_input", "image_gen"], default_namespace: "services/**"},
             {id: "code-readonly", title_en: "Internal Read-Only (Inspect & Verify)", title_ko: "내부 읽기 전용 (분석 및 검증)", summary_ko: "보안 구역 저장소를 읽기 전용으로 조사 및 검증하며 파일 쓰기 권한 차단", summary_en: "Strictly read-only repository inspection and verification", default_zone: "secure", allowed_zones: ["secure"], modality: "text", required_capabilities: ["repo_read"], optional_capabilities: ["vision_input"], default_namespace: "reviews/**"},

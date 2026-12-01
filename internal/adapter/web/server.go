@@ -418,6 +418,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions", s.handleSearchSeatSessions)
 	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions/{sessionID}", s.handleSeatSessionTranscript)
 	s.mux.HandleFunc("POST /api/seats", s.handleProvisionSeat)
+	s.mux.HandleFunc("POST /api/judges", s.handleSaveJudge)
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}", s.handleDeleteSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/ask", s.handleAskSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/switch", s.handleSwitchSeat)
@@ -1378,6 +1379,7 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 		"runtime_providers":  delegate.DiscoverRuntimeProviders(r.Context()),
 		"endpoints":          s.svc.ConfiguredEndpointNames(z),
 		"endpoint_profiles":  s.svc.VisibleEndpointProfiles(z),
+		"judges":             s.configuredJudges(z),
 		"repos":              s.svc.ConfiguredRepoIDs(z),
 		"seats":              seats,
 		"seat_sessions":      seatSessions,
@@ -3651,6 +3653,7 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		Endpoints:      make(map[string]zone.EndpointProfile, len(req.Endpoints)),
 		Repos:          make(map[string]string),
 		Delegates:      make(map[string]config.DelegateProfile),
+		Judges:         make(map[zone.Zone]config.JudgeProfile),
 		Integrations:   make(map[string]config.IntegrationProfile, len(req.Integrations)),
 		Vaults:         make(map[string]config.VaultProfile, len(req.Vaults)),
 		Scheduler:      req.Scheduler,
@@ -3661,6 +3664,9 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		for k, v := range existing.Delegates {
 			nextCfg.Delegates[k] = v
+		}
+		for z, jp := range existing.Judges {
+			nextCfg.Judges[z] = jp
 		}
 	}
 	for _, ep := range req.Endpoints {
@@ -3804,10 +3810,135 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		"saved":            true,
 		"deployment_tier":  validatedCfg.DeploymentTier,
 		"endpoints":        validatedCfg.AllEndpoints(),
+		"judges":           validatedCfg.AllJudges(),
 		"integrations":     validatedCfg.AllIntegrations(),
 		"vaults":           validatedCfg.AllVaults(),
 		"scheduler":        validatedCfg.Scheduler,
 		"scheduler_status": s.svc.SchedulerStatus(zone.Secure),
+	})
+}
+
+func (s *Server) configuredJudges(reader zone.Zone) []config.JudgeProfile {
+	cfgPath := s.effectiveConfigPath()
+	cfg, err := config.Load(cfgPath)
+	if err != nil || cfg == nil {
+		return []config.JudgeProfile{}
+	}
+	all := cfg.AllJudges()
+	out := make([]config.JudgeProfile, 0, len(all))
+	for _, jp := range all {
+		if reader == zone.Secure || jp.Zone == reader {
+			out = append(out, jp)
+		}
+	}
+	return out
+}
+
+func (s *Server) handleSaveJudge(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "judge configuration requires secure manager privilege")
+		return
+	}
+	var req struct {
+		Zone            zone.Zone `json:"zone"`
+		EndpointProfile string    `json:"endpoint_profile,omitempty"`
+		Model           string    `json:"model,omitempty"`
+		IssueFeatures   []string  `json:"issue_features,omitempty"`
+		Delete          bool      `json:"delete,omitempty"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	z := req.Zone
+	if z == "" {
+		z = zone.Secure
+	}
+	if !z.Valid() {
+		writeJSONError(w, http.StatusBadRequest, zone.ErrInvalidZone.Error())
+		return
+	}
+
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+
+	cfgPath := s.effectiveConfigPath()
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			writeJSONError(w, http.StatusBadRequest, "nerv.toml이 설정되어 있지 않습니다. 먼저 설정 화면에서 엔드포인트를 등록하세요.")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, "failed to load runtime configuration")
+		return
+	}
+	if cfg.Judges == nil {
+		cfg.Judges = make(map[zone.Zone]config.JudgeProfile)
+	}
+	if req.Delete {
+		delete(cfg.Judges, z)
+	} else {
+		epName := strings.TrimSpace(req.EndpointProfile)
+		ep, ok := cfg.Endpoints[epName]
+		if !ok {
+			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("endpoint %q is not configured", epName))
+			return
+		}
+		if ep.Zone != z {
+			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("endpoint %q belongs to zone %q, want %q", epName, ep.Zone, z))
+			return
+		}
+		model := strings.TrimSpace(req.Model)
+		if model == "" {
+			model = strings.TrimSpace(ep.FallbackModel)
+		}
+		if model == "" {
+			writeJSONError(w, http.StatusBadRequest, "판정 모델 ID를 입력하세요.")
+			return
+		}
+		cleanFeatures := make([]string, 0, len(req.IssueFeatures))
+		for _, f := range req.IssueFeatures {
+			if tf := strings.TrimSpace(f); tf != "" {
+				cleanFeatures = append(cleanFeatures, tf)
+			}
+		}
+		cfg.Judges[z] = config.JudgeProfile{
+			Zone:            z,
+			EndpointProfile: epName,
+			Model:           model,
+			IssueFeatures:   cleanFeatures,
+		}
+	}
+
+	validatedCfg, err := config.ValidateRoundTrip(cfg)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, config.ErrDeploymentTierViolation) {
+			status = http.StatusForbidden
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	bundle, err := engine.PrepareRuntimeConfig(r.Context(), s.svc, validatedCfg, engine.Options{
+		DisableOSSandbox:     os.Getenv("NERV_DISABLE_OS_SANDBOX") == "1",
+		AllowLoopbackTargets: s.allowLoopback,
+	})
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := config.SaveAtomic(cfgPath, validatedCfg); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to persist runtime configuration")
+		return
+	}
+	if err := s.svc.ApplyRuntimeConfig(bundle); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to apply judge configuration")
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"saved":  true,
+		"judges": validatedCfg.AllJudges(),
 	})
 }
 

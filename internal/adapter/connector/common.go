@@ -104,17 +104,10 @@ func BuildFromConfig(cfg *config.Config, allowLoopbackForTest bool) (map[string]
 	if cfg == nil {
 		return out, nil
 	}
-	judges := map[zone.Zone]bool{}
 	for _, prof := range cfg.AllIntegrations() {
 		var conn port.ExternalConnector
 		var err error
 		switch prof.Provider {
-		case "llm_judge":
-			if judges[prof.Zone] {
-				return nil, fmt.Errorf("duplicate llm_judge for zone %s", prof.Zone)
-			}
-			judges[prof.Zone] = true
-			conn, err = newJudge(prof, allowLoopbackForTest)
 		case "github":
 			conn, err = NewGitHubConnector(prof, allowLoopbackForTest)
 		case "gitlab":

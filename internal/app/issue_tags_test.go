@@ -49,7 +49,7 @@ func TestIssueImportTaggingTimeAndReplay(t *testing.T) {
 		t.Fatalf("unexpected metadata: %+v", iss)
 	}
 	j := &taggingJudge{}
-	svc.WithConnectors(map[string]port.ExternalConnector{"judge": j})
+	svc.WithJudges(map[zone.Zone]port.JudgmentProvider{zone.Secure: j})
 	pull("one")
 	if s := pull("one"); s.IssuesUpdated != 0 || j.calls != 1 {
 		t.Fatalf("repeat: %+v, calls=%d", s, j.calls)
