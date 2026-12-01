@@ -239,5 +239,6 @@
   "cases.issueTag.imported": "수집",
   "cases.issueTag.posted": "등록",
   "cases.issueTag.edit": "처리 유형 지정",
-  "cases.issueTag.auto": "자동 분류 사용"
+  "cases.issueTag.auto": "자동 분류 사용",
+  "cases.issueTag.clearFilters": "필터 초기화"
 }

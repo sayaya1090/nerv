@@ -4349,10 +4349,147 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
 
 .runtime-outputs, .case-detail-actions, .case-stage-summary, .case-output-slot { display: contents; }
 
-.issue-filter-controls, .issue-tags, .issue-filter-controls fieldset {
-  display: flex; flex-wrap: wrap; gap: .45rem; align-items: center;
+.issue-filter-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-block: 10px 12px;
+  min-width: 0;
+  max-width: 100%;
 }
-.issue-filter-controls { margin-block: .75rem; }
-.issue-filter-controls fieldset { border: 0; margin: .4rem 0; padding: 0; }
-.issue-filter-controls label, .issue-filter-controls summary { cursor: pointer; }
-.issue-tags button { cursor: pointer; font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 1rem; padding: .1rem .55rem; }
+.issue-filter-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.issue-filter-sort {
+  min-width: 160px;
+  max-width: 240px;
+}
+.issue-active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.issue-active-filters[hidden] {
+  display: none;
+}
+.issue-filter-drawer {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-low);
+  padding: 6px 12px;
+}
+.issue-filter-drawer > summary {
+  cursor: pointer;
+  font-size: var(--md-sys-typescale-label-large-size);
+  font-weight: var(--md-sys-typescale-label-large-weight);
+  color: var(--md-sys-color-on-surface);
+  user-select: none;
+}
+.issue-filter-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+.issue-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.issue-filter-group > legend {
+  float: left;
+  margin: 0 6px 0 0;
+  padding: 0;
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.issue-filter-chips,
+.issue-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.issue-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  max-width: 100%;
+  padding: 0 9px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-size: var(--md-sys-typescale-label-small-size);
+  line-height: 1;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: filter 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+.issue-tag-chip:hover {
+  filter: brightness(0.95);
+}
+.issue-tag-chip[data-tag-tone="primary"] {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.issue-tag-chip[data-tag-tone="secondary"] {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+.issue-tag-chip[data-tag-tone="warn"] {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+.issue-tag-chip[data-tag-tone="error"] {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+.issue-tag-chip[data-tag-tone="neutral"] {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+  border-color: var(--md-sys-color-outline-variant);
+}
+.issue-tag-chip.is-selected {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  border-color: var(--md-sys-color-primary);
+  font-weight: 600;
+}
+.issue-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font-family: inherit;
+  font-size: var(--md-sys-typescale-label-small-size);
+  line-height: 1;
+  cursor: pointer;
+}
+.issue-filter-clear:hover {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+}

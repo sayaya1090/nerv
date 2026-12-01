@@ -761,14 +761,15 @@ async function run() {
     await triage.locator('.issue-filter-controls md-outlined-select').click();
     await triage.locator('md-select-option[value="old"]').click();
     assert.deepEqual(await rowIds(),['ISS-FIRST','ISS-LATER']);
-    await triage.getByRole('button',{name:'HTTP 429',exact:true}).click();
+    await triage.locator('.issue-tags .issue-tag-chip', {hasText: 'HTTP 429'}).first().click();
     assert.deepEqual(await rowIds(),['ISS-LATER']);
+    assert.equal(await triage.locator('.issue-active-filters .issue-active-chip').count(), 1);
     await triage.locator('.issue-filter-controls summary').click();
-    await triage.getByLabel('질문·사용법',{exact:true}).check();
+    await triage.locator('.issue-filter-drawer .issue-filter-chip[data-tag-group="handling"][data-tag-value="question"]').click();
     assert.deepEqual(await rowIds(),[]);
-    await triage.getByLabel('결함 수정',{exact:true}).check();
+    await triage.locator('.issue-filter-drawer .issue-filter-chip[data-tag-group="handling"][data-tag-value="defect"]').click();
     assert.deepEqual(await rowIds(),['ISS-LATER']);
-    await triage.getByLabel('HTTP 429',{exact:true}).uncheck();
+    await triage.locator('.issue-filter-drawer .issue-filter-chip[data-tag-group="error_codes"][data-tag-value="HTTP 429"]').click();
     assert.deepEqual(await rowIds(),['ISS-FIRST','ISS-LATER']);
     await tagPage.close();
 

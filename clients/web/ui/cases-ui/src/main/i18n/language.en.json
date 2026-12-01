@@ -239,5 +239,6 @@
   "cases.issueTag.imported": "Imported",
   "cases.issueTag.posted": "Posted",
   "cases.issueTag.edit": "Set request type",
-  "cases.issueTag.auto": "Use automatic classification"
+  "cases.issueTag.auto": "Use automatic classification",
+  "cases.issueTag.clearFilters": "Clear filters"
 }
