@@ -2,6 +2,7 @@ package delegate
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"net"
@@ -60,6 +61,33 @@ func TestAgyUsageStartsAtTurnOffset(t *testing.T) {
 	usage := agyTranscriptUsage(path, int64(len(old)))
 	if usage == nil || usage.InputTokens != 100 || usage.ReadTokens != 80 {
 		t.Fatalf("usage = %+v", usage)
+	}
+}
+
+func TestStreamTurnEmitsAgyStepUpdates(t *testing.T) {
+	wire := strings.Join([]string{
+		`{"event":"init","conversation_id":"conv-1"}`,
+		`{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}`,
+		`{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"run_command","summary":"go test ./..."}}`,
+		`{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"완료했습니다."}}`,
+		`{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"완료했습니다."}}`,
+	}, "\n") + "\n"
+	var stdin bytes.Buffer
+	sc := bufio.NewScanner(strings.NewReader(wire))
+	var chunks []string
+	var qText string
+	raw, sid, needsInput, err := streamTurn("agy", &stdin, sc, "hello", func(s string) {
+		chunks = append(chunks, s)
+	}, true, &qText)
+	if err != nil {
+		t.Fatalf("streamTurn failed: %v", err)
+	}
+	if sid != "conv-1" || needsInput || !strings.Contains(raw, "완료했습니다.") {
+		t.Fatalf("unexpected result: sid=%q needsInput=%v raw=%q", sid, needsInput, raw)
+	}
+	joined := strings.Join(chunks, "")
+	if !strings.Contains(joined, "[run_command] go test ./...") || !strings.Contains(joined, "완료했습니다.") {
+		t.Fatalf("expected live step_update emissions for agy, got %q", joined)
 	}
 }
 

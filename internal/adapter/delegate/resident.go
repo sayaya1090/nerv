@@ -322,14 +322,42 @@ func streamTurn(harness string, in io.Writer, stream *bufio.Scanner, prompt stri
 			needsInput = true
 		}
 		var frame struct {
-			Event     string
-			Type      string
-			Result    json.RawMessage
+			Event      string          `json:"event"`
+			Type       string          `json:"type"`
+			Result     json.RawMessage `json:"result"`
+			StepUpdate *struct {
+				StepType  string `json:"step_type"`
+				State     string `json:"state"`
+				TextDelta string `json:"text_delta"`
+				ToolName  string `json:"tool_name"`
+				Summary   string `json:"summary"`
+				Message   string `json:"message"`
+			} `json:"step_update"`
 			SessionID string `json:"session_id"`
 			IsError   bool   `json:"is_error"`
 		}
 		if err := json.Unmarshal(rawLine, &frame); err != nil {
 			return "", "", needsInput, err
+		}
+		if harness == "agy" && frame.Event == "step_update" && frame.StepUpdate != nil {
+			su := frame.StepUpdate
+			if su.TextDelta != "" {
+				emit(su.TextDelta)
+			} else if su.State == "ACTIVE" && su.StepType != "" && su.StepType != "user_input" && su.StepType != "agent_response" {
+				label := strings.TrimSpace(su.ToolName)
+				if label == "" {
+					label = strings.TrimSpace(su.StepType)
+				}
+				detail := strings.TrimSpace(su.Summary)
+				if detail == "" {
+					detail = strings.TrimSpace(su.Message)
+				}
+				if detail != "" {
+					emit("[" + label + "] " + detail + "\n")
+				} else {
+					emit("[" + label + "] 실행 중…\n")
+				}
+			}
 		}
 		if harness == "agy" && frame.Event == "result" {
 			raw := string(frame.Result)
