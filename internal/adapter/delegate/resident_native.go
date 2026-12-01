@@ -345,9 +345,9 @@ type nativeUpdate struct {
 		Last struct{ TotalTokens, InputTokens, CachedInputTokens int }
 	}
 	Questions []struct{ ID, Question string }
-	Update    struct {
+	Update struct {
 		SessionUpdate, Title string
-		Content              struct{ Type, Text string }
+		Content              json.RawMessage
 		Entries              []struct{ Content, Status string }
 	}
 	Plan []struct {
@@ -533,7 +533,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 			case "session/update":
 				switch ev.Update.SessionUpdate {
 				case "agent_message_chunk":
-					chunk := ev.Update.Content.Text
+					chunk := extractUpdateText(ev.Update.Content)
 					text.Write([]byte(chunk))
 					emit(chunk)
 				case "tool_call":
@@ -559,4 +559,29 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 			}
 		}
 	}
+}
+
+func extractUpdateText(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var block struct{ Type, Text string }
+		if json.Unmarshal(raw, &block) == nil {
+			return block.Text
+		}
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var blocks []struct{ Type, Text string }
+		if json.Unmarshal(raw, &blocks) == nil {
+			var b strings.Builder
+			for _, bl := range blocks {
+				b.WriteString(bl.Text)
+			}
+			return b.String()
+		}
+	}
+	return ""
 }
