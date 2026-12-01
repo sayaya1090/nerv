@@ -202,6 +202,8 @@
   "cases.s199": "Additional details & constraints (optional, Markdown supported)",
   "cases.s200": "Case ID (optional - auto-numbered when empty)",
   "cases.s201": "Auto-generated (e.g. ",
+  "cases.s202": "Agent session (optional)",
+  "cases.s203": "Custom session ID",
   "cases.solveResetFresh": "Start fresh (reset prior steps & context, open new session)",
   "cases.archive": "Archive",
   "cases.unarchive": "Unarchive",

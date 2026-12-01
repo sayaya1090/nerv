@@ -1151,15 +1151,17 @@
       }
     }
   }
-  function createCase(caseId, goal, details, assignedSeat, caseZone, extRef, maxMinutes, maxCostUsd) {
+  function createCase(caseId, goal, details, assignedSeat, sessionId, caseZone, extRef, maxMinutes, maxCostUsd) {
     const cleanId = String(caseId || "").trim();
     const cleanDetails = String(details || "").trim();
     const cleanSeat = String(assignedSeat || "").trim();
+    const cleanSess = String(sessionId || "").trim();
     return postManagerAction("/api/cases", {
       case_id: cleanId,
       goal: String(goal || "").trim(),
       ...(cleanDetails ? {details: cleanDetails} : {}),
       ...(cleanSeat ? {assigned_seat: cleanSeat} : {}),
+      ...(cleanSess ? {session_id: cleanSess} : {}),
       zone: String(caseZone || "secure").trim(),
       external_ref: String(extRef || "").trim(),
       max_minutes: Number(maxMinutes) || 45,

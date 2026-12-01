@@ -154,6 +154,26 @@ public class Cases implements EntryPoint {
             appendSelectOption(zoneSelect, "open", "open", false);
         }
 
+        HTMLElement newCaseSessInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        newCaseSessInput.id = "new-case-session-input";
+        newCaseSessInput.setAttribute("label", Labels.t("cases.s203", "새 세션 ID 직접 입력"));
+        newCaseSessInput.setAttribute("placeholder", "case-" + suggestedId);
+        Icons.slot(newCaseSessInput, "leading-icon", Icons.CODE_BRANCH);
+        newCaseSessInput.setAttribute("hidden", "");
+
+        final boolean[] createSessTouched = new boolean[]{false};
+        final SessionSuggestBox[] createSessBoxHolder = new SessionSuggestBox[]{null};
+
+        Runnable rebuildCreateSessions = () -> {
+            if (createSessBoxHolder[0] == null) return;
+            String curSeat = fieldValue(seatSelect).trim();
+            List<SessionSuggestBox.SessionItem> items = curSeat.isEmpty()
+                    ? new ArrayList<>()
+                    : SessionSuggestBox.parseSeatItems(payload, curSeat, null);
+            String prefSess = curSeat.isEmpty() ? "default" : SessionSuggestBox.resolvePreferredSession(payload, curSeat, items);
+            createSessBoxHolder[0].updateItems(curSeat, items, prefSess, prefSess);
+        };
+
         Runnable populateSeatsForZone = () -> {
             String curZone = fieldValue(zoneSelect).trim();
             if (curZone.isEmpty()) curZone = "secure";
@@ -167,11 +187,30 @@ public class Cases implements EntryPoint {
                     appendSelectOption(seatSelect, sid, sid + " (" + str(st, "delegate") + ")", false);
                 }
             }
+            createSessTouched[0] = false;
+            rebuildCreateSessions.run();
         };
         populateSeatsForZone.run();
         zoneSelect.addEventListener("change", evt -> populateSeatsForZone.run());
         grid.appendChild(seatSelect);
         grid.appendChild(zoneSelect);
+
+        SessionSuggestBox createSessBox = new SessionSuggestBox(
+                grid,
+                "new-case-session",
+                "new-case-session",
+                Labels.t("cases.s202", "에이전트 세션 (선택)"),
+                newCaseSessInput,
+                picked -> createSessTouched[0] = true
+        );
+        createSessBoxHolder[0] = createSessBox;
+        grid.appendChild(newCaseSessInput);
+        rebuildCreateSessions.run();
+        seatSelect.addEventListener("change", evt -> {
+            createSessTouched[0] = false;
+            createSessBox.selectExisting("default");
+            rebuildCreateSessions.run();
+        });
 
         HTMLElement goalInput = textField(grid, Labels.t("cases.s193", "제목 / 핵심 요약 (선택 - 비워두면 상세 설명 첫 줄 사용)"),
                 Labels.t("cases.s074", "예: 결제 웹훅 지연 원인 조사 및 수정"), Icons.COMPASS_DRAFTING);
@@ -212,7 +251,8 @@ public class Cases implements EntryPoint {
             double cost = 2.0;
             try { cost = Double.parseDouble(fieldValue(costInput).trim()); } catch (Exception ignored) {}
             createOpen = false;
-            Host.createCase(cid, goal, details, fieldValue(seatSelect), fieldValue(zoneSelect), fieldValue(extInput), mins, cost);
+            String pickedSess = (createSessTouched[0] || createSessBox.isCreatingNew()) ? createSessBox.currentSession() : "";
+            Host.createCase(cid, goal, details, fieldValue(seatSelect), pickedSess, fieldValue(zoneSelect), fieldValue(extInput), mins, cost);
         }, true, Icons.PLUS, false).id = "submit-new-case";
 
         root().appendChild(panel);
@@ -472,6 +512,68 @@ public class Cases implements EntryPoint {
         }
         bForm.appendChild(bZone);
 
+        HTMLElement bSeat = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        bSeat.id = "bundle-case-seat";
+        bSeat.setAttribute("label", Labels.t("cases.s196", "담당 에이전트 배속"));
+        Icons.slot(bSeat, "leading-icon", Icons.USERS);
+        bForm.appendChild(bSeat);
+
+        HTMLElement bSessInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        bSessInput.id = "bundle-case-session-input";
+        bSessInput.setAttribute("label", Labels.t("cases.s203", "새 세션 ID 직접 입력"));
+        bSessInput.setAttribute("placeholder", "case-" + suggestNextCaseId(payload));
+        Icons.slot(bSessInput, "leading-icon", Icons.CODE_BRANCH);
+        bSessInput.setAttribute("hidden", "");
+
+        final boolean[] bundleSessTouched = new boolean[]{false};
+        final SessionSuggestBox[] bundleSessBoxHolder = new SessionSuggestBox[]{null};
+
+        Runnable rebuildBundleSessions = () -> {
+            if (bundleSessBoxHolder[0] == null) return;
+            String curSeat = fieldValue(bSeat).trim();
+            List<SessionSuggestBox.SessionItem> items = curSeat.isEmpty()
+                    ? new ArrayList<>()
+                    : SessionSuggestBox.parseSeatItems(payload, curSeat, null);
+            String prefSess = curSeat.isEmpty() ? "default" : SessionSuggestBox.resolvePreferredSession(payload, curSeat, items);
+            bundleSessBoxHolder[0].updateItems(curSeat, items, prefSess, prefSess);
+        };
+
+        Runnable populateBundleSeats = () -> {
+            String curZone = fieldValue(bZone).trim();
+            if (curZone.isEmpty()) curZone = "secure";
+            bSeat.textContent = "";
+            Icons.slot(bSeat, "leading-icon", Icons.USERS);
+            appendSelectOption(bSeat, "", Labels.t("cases.s197", "자동 추천 좌석 배속"), true);
+            for (JSONValue sv : values(payload, "seats")) {
+                JSONObject st = sv.isObject();
+                if (st != null && curZone.equals(str(st, "zone"))) {
+                    String sid = str(st, "seat_id");
+                    appendSelectOption(bSeat, sid, sid + " (" + str(st, "delegate") + ")", false);
+                }
+            }
+            bundleSessTouched[0] = false;
+            rebuildBundleSessions.run();
+        };
+        populateBundleSeats.run();
+        bZone.addEventListener("change", evt -> populateBundleSeats.run());
+
+        SessionSuggestBox bundleSessBox = new SessionSuggestBox(
+                bForm,
+                "bundle-case-session",
+                "bundle-case-session",
+                Labels.t("cases.s202", "에이전트 세션 (선택)"),
+                bSessInput,
+                picked -> bundleSessTouched[0] = true
+        );
+        bundleSessBoxHolder[0] = bundleSessBox;
+        bForm.appendChild(bSessInput);
+        rebuildBundleSessions.run();
+        bSeat.addEventListener("change", evt -> {
+            bundleSessTouched[0] = false;
+            bundleSessBox.selectExisting("default");
+            rebuildBundleSessions.run();
+        });
+
         HTMLElement bGoal = textField(bForm, Labels.t("cases.s124", "해결 목표"),
                 Labels.t("cases.s125", "예: 주문 목록 타임아웃 및 지연 관련 유사 이슈 통합 해결"), Icons.COMPASS_DRAFTING);
         bGoal.id = "bundle-case-goal";
@@ -503,6 +605,10 @@ public class Cases implements EntryPoint {
             if (!details.isEmpty()) body.put("details", new JSONString(details));
             String zVal = fieldValue(bZone).trim();
             body.put("zone", new JSONString(zVal.isEmpty() ? "secure" : zVal));
+            String seatVal = fieldValue(bSeat).trim();
+            if (!seatVal.isEmpty()) body.put("assigned_seat", new JSONString(seatVal));
+            String sessVal = (bundleSessTouched[0] || bundleSessBox.isCreatingNew()) ? bundleSessBox.currentSession() : "";
+            if (!sessVal.isEmpty()) body.put("session_id", new JSONString(sessVal));
             body.put("auto_investigate", JSONBoolean.getInstance(true));
             selectedIssueIds.clear();
             triageOpen = true;

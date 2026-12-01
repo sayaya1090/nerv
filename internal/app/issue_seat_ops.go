@@ -180,6 +180,23 @@ func (s *Service) BundleIssuesIntoNewCaseWithDetails(
 	maxMinutes int,
 	maxCostUSD float64,
 ) (*caseflow.Case, []delivery.Issue, error) {
+	return s.BundleIssuesIntoNewCaseWithSession(ctx, issueIDs, caseID, goal, details, assignedSeat, "", targetZone, maxMinutes, maxCostUSD)
+}
+
+// BundleIssuesIntoNewCaseWithSession opens a new Case with optional multi-line `details`, explicit `assignedSeat`,
+// and explicit `assignedSession`, then atomically binds multiple selected Issues onto it (`N:1`).
+func (s *Service) BundleIssuesIntoNewCaseWithSession(
+	ctx context.Context,
+	issueIDs []string,
+	caseID string,
+	goal string,
+	details string,
+	assignedSeat string,
+	assignedSession string,
+	targetZone zone.Zone,
+	maxMinutes int,
+	maxCostUSD float64,
+) (*caseflow.Case, []delivery.Issue, error) {
 	cleanIDs, err := normalizeIssueIDList(issueIDs)
 	if err != nil {
 		return nil, nil, err
@@ -241,13 +258,14 @@ func (s *Service) BundleIssuesIntoNewCaseWithDetails(
 	c := existingCase
 	if c == nil {
 		c, err = s.OpenCaseWithOptions(ctx, OpenCaseOptions{
-			ID:             cleanCaseID,
-			AutoGenerateID: cleanCaseID == "",
-			Goal:           cleanGoal,
-			Details:        cleanDetails,
-			AssignedSeat:   strings.TrimSpace(assignedSeat),
-			ExternalRef:    primaryExtRef,
-			Zone:           targetZone,
+			ID:              cleanCaseID,
+			AutoGenerateID:  cleanCaseID == "",
+			Goal:            cleanGoal,
+			Details:         cleanDetails,
+			AssignedSeat:    strings.TrimSpace(assignedSeat),
+			AssignedSession: strings.TrimSpace(assignedSession),
+			ExternalRef:     primaryExtRef,
+			Zone:            targetZone,
 			MaxMinutes:     maxMinutes,
 			MaxCostUSD:     maxCostUSD,
 		})

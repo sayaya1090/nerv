@@ -37,7 +37,7 @@ public final class Host {
     public static native void exportRetro(String caseId, String label);
     public static native void publishCaseReport(String caseId, String provider, String target);
     public static native void publishReleaseDoc(String releaseId, String provider, String target);
-    public static native void createCase(String caseId, String goal, String details, String assignedSeat, String zone, String extRef, int maxMinutes, double maxCostUsd);
+    public static native void createCase(String caseId, String goal, String details, String assignedSeat, String sessionId, String zone, String extRef, int maxMinutes, double maxCostUsd);
     public static native void archiveCase(String caseId, boolean archived);
     public static native void archiveCompletedCases();
     public static native void solveCase(String caseId, String seatId, String sessionId, String targetBranch, String prompt, boolean resetFresh, JsonCallback onResult);

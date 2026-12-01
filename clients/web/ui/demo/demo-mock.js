@@ -1126,6 +1126,7 @@
     }
     const cz = String(body.zone || "secure").trim();
     const assignedSeat = String(body.assigned_seat || "").trim() || (cz === "secure" ? "orders-api" : "");
+    const assignedSess = String(body.session_id || body.assigned_session || "").trim() || ("case-" + cid);
     if (!cid || !goal) return json(400, {error: "case_id and goal (or details) are required"});
     if (state.cases.some(c => c.case_id === cid)) return json(400, {error: "case_id already exists"});
     const tier = state.settings.deployment_tier || "hybrid-zones";
@@ -1145,7 +1146,7 @@
       zone: cz,
       goal,
       ...(details ? {details} : {}),
-      ...(assignedSeat ? {assigned_seat: assignedSeat, assigned_session: "case-" + cid} : {}),
+      ...(assignedSeat ? {assigned_seat: assignedSeat, assigned_session: assignedSess} : {}),
       ...(initSteps.length >= 2 ? {steps: initSteps} : {}),
       state: "investigating",
       gates_passed: 0,
@@ -1775,8 +1776,11 @@
         targetIssues.push(iss);
       }
       const primaryExt = targetIssues.find(i => i.external_ref && i.zone === targetZone)?.external_ref || "";
+      const assignedSeat = String(body.assigned_seat || "").trim() || (targetZone === "open" ? "saas-researcher" : "orders-api");
+      const assignedSess = String(body.session_id || body.assigned_session || "").trim() || ("case-" + cid);
       const created = {
         case_id: cid, goal, ...(details ? {details} : {}), zone: targetZone, state: "investigating",
+        ...(assignedSeat ? {assigned_seat: assignedSeat, assigned_session: assignedSess} : {}),
         evidence_secured: false, pact_id: "", gates_passed: 0, gates_total: 0,
         external_ref: primaryExt,
         appetite: {max_minutes: 45, spent_minutes: 0, max_cost_usd: 2.0, spent_cost_usd: 0},

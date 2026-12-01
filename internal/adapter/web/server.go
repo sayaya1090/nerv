@@ -2114,6 +2114,7 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 		Details         string    `json:"details,omitempty"`
 		AssignedSeat    string    `json:"assigned_seat,omitempty"`
 		SessionID       string    `json:"session_id,omitempty"`
+		AssignedSession string    `json:"assigned_session,omitempty"`
 		Zone            zone.Zone `json:"zone"`
 		ExternalRef     string    `json:"external_ref,omitempty"`
 		MaxMinutes      int       `json:"max_minutes,omitempty"`
@@ -2139,13 +2140,17 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 	if maxCost <= 0 {
 		maxCost = 2.0
 	}
+	reqSess := strings.TrimSpace(req.SessionID)
+	if reqSess == "" {
+		reqSess = strings.TrimSpace(req.AssignedSession)
+	}
 	c, err := s.svc.OpenCaseWithOptions(r.Context(), app.OpenCaseOptions{
 		ID:              strings.TrimSpace(req.CaseID),
 		AutoGenerateID:  strings.TrimSpace(req.CaseID) == "",
 		Goal:            strings.TrimSpace(req.Goal),
 		Details:         req.Details,
 		AssignedSeat:    strings.TrimSpace(req.AssignedSeat),
-		AssignedSession: strings.TrimSpace(req.SessionID),
+		AssignedSession: reqSess,
 		ExternalRef:     strings.TrimSpace(req.ExternalRef),
 		Zone:            z,
 		MaxMinutes:      maxMin,
@@ -2734,6 +2739,8 @@ func (s *Server) handleTriageIssues(w http.ResponseWriter, r *http.Request) {
 		Goal            string    `json:"goal,omitempty"`
 		Details         string    `json:"details,omitempty"`
 		AssignedSeat    string    `json:"assigned_seat,omitempty"`
+		SessionID       string    `json:"session_id,omitempty"`
+		AssignedSession string    `json:"assigned_session,omitempty"`
 		Zone            zone.Zone `json:"zone,omitempty"`
 		MaxMinutes      int       `json:"max_minutes,omitempty"`
 		MaxCostUSD      float64   `json:"max_cost_usd,omitempty"`
@@ -2760,8 +2767,12 @@ func (s *Server) handleTriageIssues(w http.ResponseWriter, r *http.Request) {
 		}
 		writeNoStoreJSON(w, http.StatusOK, map[string]string{"mode": mode})
 	case "bundle_new_case", "bundle":
-		c, updated, err := s.svc.BundleIssuesIntoNewCaseWithDetails(
-			r.Context(), req.IssueIDs, req.CaseID, req.Goal, req.Details, req.AssignedSeat, req.Zone, req.MaxMinutes, req.MaxCostUSD,
+		bundleSess := strings.TrimSpace(req.SessionID)
+		if bundleSess == "" {
+			bundleSess = strings.TrimSpace(req.AssignedSession)
+		}
+		c, updated, err := s.svc.BundleIssuesIntoNewCaseWithSession(
+			r.Context(), req.IssueIDs, req.CaseID, req.Goal, req.Details, req.AssignedSeat, bundleSess, req.Zone, req.MaxMinutes, req.MaxCostUSD,
 		)
 		if err != nil {
 			status := http.StatusBadRequest
