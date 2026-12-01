@@ -47,6 +47,7 @@ func NewGitHubConnector(prof config.IntegrationProfile, allowLoopbackForTest boo
 	}, nil
 }
 
+func (g *GitHubConnector) IssueFeatures() []string     { return slices.Clone(g.prof.IssueFeatures) }
 func (g *GitHubConnector) Name() string                { return g.prof.Name }
 func (g *GitHubConnector) Provider() string            { return "github" }
 func (g *GitHubConnector) Target() string              { return g.prof.Repo }
@@ -68,6 +69,7 @@ type ghUser struct {
 }
 
 type ghIssue struct {
+	CreatedAt   string    `json:"created_at"`
 	Number      int       `json:"number"`
 	Title       string    `json:"title"`
 	Body        string    `json:"body"`
@@ -275,7 +277,7 @@ func (g *GitHubConnector) mapIssue(gi ghIssue) port.ExternalIssueEnvelope {
 		if clean == "" {
 			continue
 		}
-		labels = append(labels, clean)
+		labels = append(labels, strings.TrimSpace(l.Name))
 		switch {
 		case strings.Contains(clean, "sec") || strings.Contains(clean, "cve"):
 			kind = "security"
@@ -312,6 +314,7 @@ func (g *GitHubConnector) mapIssue(gi ghIssue) port.ExternalIssueEnvelope {
 		cleanBody = strings.TrimSpace(cleanBody[:cut])
 	}
 	return port.ExternalIssueEnvelope{
+		CreatedAt:   gi.CreatedAt,
 		ExternalRef: fmt.Sprintf("github:%s#%d", g.prof.Repo, gi.Number),
 		Title:       sanitizeSingleLineTitle(gi.Title, 200),
 		Body:        cleanBody,

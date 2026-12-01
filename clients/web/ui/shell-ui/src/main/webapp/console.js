@@ -1495,7 +1495,7 @@ Use available project context. Return only JSON with title (string) and mileston
   }
   function triageIssues(bodyJson) {
     return postManagerAction("/api/issues/triage", String(bodyJson || "{}"), {
-      doneNotice: res => res.mode === "bundle_new_case"
+      doneNotice: res => res.mode === "set_handling" ? t("shell.issue_handling_saved","처리 유형을 저장했습니다.") : res.mode === "bundle_new_case"
         ? t("shell.done.issues_bundled", "선택한 이슈 {n}건으로 케이스({id})를 만들었습니다.", {n: res.count || 0, id: res.case_id || ""})
         : t("shell.done.issues_assigned", "선택한 이슈 {n}건을 기존 케이스({id})에 연결했습니다.", {n: res.count || 0, id: res.case_id || ""})
     });

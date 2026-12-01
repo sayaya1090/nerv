@@ -231,11 +231,21 @@ func (s *Service) ListIssuesWithOpenCases(ctx context.Context, readerZone zone.Z
 		}
 		for _, ev := range evs {
 			switch ev.Type {
+			case ledger.IssueHandlingSet:
+				var change issueHandlingChange
+				if err := json.Unmarshal(ev.Data, &change); err != nil {
+					return nil, err
+				}
+				if iss, ok := rawIssues[change.IssueID]; ok && iss.Zone == z {
+					iss.HandlingOverride = change.Handling
+					rawIssues[iss.IssueID] = iss
+				}
 			case ledger.IssueOpened, ledger.IssueUpdated:
 				var iss delivery.Issue
 				if err := json.Unmarshal(ev.Data, &iss); err != nil {
 					return nil, err
 				}
+				iss.HandlingOverride = rawIssues[iss.IssueID].HandlingOverride
 				if prev, exists := rawIssues[iss.IssueID]; exists && prev.Zone == zone.Secure && z == zone.Open {
 					continue
 				}
@@ -1181,11 +1191,24 @@ func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consisten
 		}
 		for _, ev := range evs {
 			switch ev.Type {
+			case ledger.IssueHandlingSet:
+				var change issueHandlingChange
+				if err := json.Unmarshal(ev.Data, &change); err != nil {
+					return snap, err
+				}
+				if iss, ok := rawAllIssues[change.IssueID]; ok && iss.Zone == z {
+					iss.HandlingOverride = change.Handling
+					rawAllIssues[iss.IssueID] = iss
+					if z == zone.Open {
+						rawOpenIssues[iss.IssueID] = iss
+					}
+				}
 			case ledger.IssueOpened, ledger.IssueUpdated:
 				var iss delivery.Issue
 				if err := json.Unmarshal(ev.Data, &iss); err != nil {
 					return snap, err
 				}
+				iss.HandlingOverride = rawAllIssues[iss.IssueID].HandlingOverride
 				if z == zone.Open {
 					rawOpenIssues[iss.IssueID] = iss
 				}

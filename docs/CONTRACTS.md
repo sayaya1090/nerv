@@ -51,6 +51,7 @@
 | | `artifact.stale_marked` | 해당 산출물 원장 (`artifact_uri`, `version`, `updated_upstream_uri`) |
 | **피드백/이슈/릴리즈** | `feedback.recorded` | 출처 구역 원장 (`feedback_id`, `channel`, `origin_zone`, `external_sourced`, `external_ref`, `external_url`, `summary`, `linked_issue_id`) |
 | | `issue.opened` | 해당 구역 원장 (`issue_id`, `external_ref`, `external_url`, `external_pr_refs[]`, `external_pr_urls[]`, `title`, `kind`, `severity`, `status`, `feedback_ids[]`, `target_release_id`) |
+| | `issue.handling_set` | 운영자가 지정한 처리 유형. 빈 값이면 자동 분류로 복귀 (`issue_id`, `handling`) |
 | | `issue.updated` | 해당 구역 원장 (`issue_id`, `status`, `active_case_id`, `target_release_id`) |
 | | `release.planned` | 해당 구역 원장 (`release_id`, `version`, `freeze_date`, `release_date`, `test_schedule[]`, `deployment`) |
 | | `release.test_updated` | 해당 구역 원장 (`release_id`, `milestone_id`, `status`, `artifact_uri`) |

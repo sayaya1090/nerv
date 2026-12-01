@@ -34,6 +34,7 @@ import static dev.sayaya.nerv.components.View.*;
 
 public class Cases implements EntryPoint {
     private boolean createOpen = false;
+    private final IssueFilters issueFilters = new IssueFilters();
     private boolean triageOpen = false;
     private boolean attachOpen = false;
     private boolean opsOpen = false;
@@ -261,6 +262,9 @@ public class Cases implements EntryPoint {
         add(sum, "span", Labels.t("cases.s110", "인입 이슈 분류, 다중 묶음 발행 및 에이전트 종결 (")
                 + activeIssues + Labels.t("cases.s111", "건 미종결 / 전체 ") + issues.size() + Labels.t("cases.s005", "건") + ")");
 
+        HTMLElement controls = add(panel, "div", "");
+        controls.className = "issue-filter-controls";
+        Map<String, HTMLElement> issueRows = new HashMap<>();
         HTMLElement list = add(panel, "div", "");
         list.className = "issue-triage-list";
 
@@ -280,6 +284,7 @@ public class Cases implements EntryPoint {
             HTMLElement row = add(list, "div", "");
             row.className = "issue-triage-row";
             row.setAttribute("data-issue-row", iid);
+            issueRows.put(iid, row);
 
             HTMLElement head = add(row, "div", "");
             head.className = "issue-triage-head";
@@ -317,6 +322,24 @@ public class Cases implements EntryPoint {
                 add(row, "p", prefix + resNote).className = "issue-resolution-note";
             }
 
+            HTMLDetailsElement edit = (HTMLDetailsElement) add(row, "details", "");
+            add(edit, "summary", Labels.t("cases.issueTag.edit", "처리 유형 지정"));
+            HTMLElement choice = add(edit, "md-outlined-select", "");
+            choice.setAttribute("label", Labels.t("cases.issueTag.handling", "처리 유형"));
+            String override = str(iss, "handling_override");
+            appendSelectOption(choice, "", Labels.t("cases.issueTag.auto", "자동 분류 사용"), override.isEmpty());
+            for (String type : new String[]{"defect", "environment", "enhancement", "question", "other", "unclassified"}) {
+                appendSelectOption(choice, type, Labels.t("cases.issueTag." + type, type), override.equals(type));
+            }
+            choice.addEventListener("change", evt -> {
+                JSONObject body = new JSONObject();
+                body.put("mode", new JSONString("set_handling"));
+                body.put("handling", new JSONString(fieldValue(choice)));
+                JSONArray ids = new JSONArray();
+                ids.set(0, new JSONString(iid));
+                body.put("issue_ids", ids);
+                Host.triageIssues(body.toString());
+            });
             if (!finalized) {
                 HTMLDetailsElement closeBox = (HTMLDetailsElement) DomGlobal.document.createElement("details");
                 closeBox.className = "inquiry-box close-issue-box";
@@ -396,6 +419,7 @@ public class Cases implements EntryPoint {
             }
         }
 
+        issueFilters.bind(controls, list, issues, issueRows, selectedIssueIds);
         HTMLElement bulkGrid = add(panel, "div", "");
         bulkGrid.className = "issue-bulk-grid";
 
@@ -407,6 +431,16 @@ public class Cases implements EntryPoint {
         pActions.className = "form-actions";
         actionWithIcon(pActions, Labels.t("cases.s183", "결정 수신함에 케이스 제안 올리기"), () -> {
             JSONObject body = new JSONObject();
+            if (selectedIssueIds.isEmpty() && issueFilters.active()) {
+                for (JSONObject issue : issues) {
+                    String id = str(issue, "issue_id");
+                    if (!"none".equals(issueRows.get(id).style.display) && presentAssignable.contains(id)
+                            && str(issue, "active_case_id").isEmpty()) {
+                        selectedIssueIds.add(id);
+                    }
+                }
+                if (selectedIssueIds.isEmpty()) return;
+            }
             if (!selectedIssueIds.isEmpty()) {
                 JSONArray idsArr = new JSONArray();
                 int idx = 0;
@@ -2534,7 +2568,7 @@ public class Cases implements EntryPoint {
         return new ArrayList<>(out);
     }
 
-    private static void appendSelectOption(HTMLElement select, String val, String headline, boolean selected) {
+    static void appendSelectOption(HTMLElement select, String val, String headline, boolean selected) {
         HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
         opt.setAttribute("value", val);
         if (selected) opt.setAttribute("selected", "");

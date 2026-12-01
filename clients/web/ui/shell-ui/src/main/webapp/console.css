@@ -4348,3 +4348,11 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
 }
 
 .runtime-outputs, .case-detail-actions, .case-stage-summary, .case-output-slot { display: contents; }
+
+.issue-filter-controls, .issue-tags, .issue-filter-controls fieldset {
+  display: flex; flex-wrap: wrap; gap: .45rem; align-items: center;
+}
+.issue-filter-controls { margin-block: .75rem; }
+.issue-filter-controls fieldset { border: 0; margin: .4rem 0; padding: 0; }
+.issue-filter-controls label, .issue-filter-controls summary { cursor: pointer; }
+.issue-tags button { cursor: pointer; font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 1rem; padding: .1rem .55rem; }

@@ -79,7 +79,10 @@ func (sc *SlackConnector) VerifyAndParseWebhook(headers map[string]string, body 
 		Type    string `json:"type"`
 		EventID string `json:"event_id"`
 		Event   struct {
-			Type    string `json:"type"`
+			Type  string `json:"type"`
+			Files []struct {
+				Name string `json:"name"`
+			} `json:"files"`
 			Channel string `json:"channel"`
 			User    string `json:"user"`
 			Text    string `json:"text"`
@@ -103,7 +106,17 @@ func (sc *SlackConnector) VerifyAndParseWebhook(headers map[string]string, body 
 	if evKey == "" {
 		return nil, nil, nil
 	}
-	return []port.ExternalIssueEnvelope{{
+	var files []string
+	for _, file := range payload.Event.Files {
+		files = append(files, file.Name)
+	}
+	var created string
+	sec, frac, _ := strings.Cut(payload.Event.TS, ".")
+	if n, err := strconv.ParseInt(sec, 10, 64); err == nil {
+		ns, _ := strconv.Atoi((frac + "000000000")[:9])
+		created = time.Unix(n, int64(ns)).UTC().Format(time.RFC3339Nano)
+	}
+	return []port.ExternalIssueEnvelope{{Attachments: files, CreatedAt: created, Body: payload.Event.Text,
 		ExternalRef: fmt.Sprintf("slack:%s#%s", chanID, evKey),
 		Title:       sanitizeSingleLineTitle(payload.Event.Text, 200),
 		State:       "open",

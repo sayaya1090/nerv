@@ -56,6 +56,9 @@ func newJudge(p config.IntegrationProfile, test bool) (*judgeConnector, error) {
 	}
 	return &judgeConnector{prof: p, client: connectorHTTPClient(p.Zone, test, p.Zone == zone.Secure)}, nil
 }
+func (j *judgeConnector) IssueClassificationCatalog() (string, []string) {
+	return j.prof.Name + "|" + j.prof.APIBaseURL + "|" + j.prof.Model, j.prof.IssueFeatures
+}
 func (j *judgeConnector) Name() string     { return j.prof.Name }
 func (j *judgeConnector) Provider() string { return "llm_judge" }
 func (j *judgeConnector) Target() string   { return RedactedOrigin(j.prof.APIBaseURL) }

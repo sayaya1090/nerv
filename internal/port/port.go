@@ -277,7 +277,9 @@ type Declassifier interface {
 
 // ExternalIssueEnvelope is a Thin Governance Envelope for an external tracker issue (GitHub Issues, Jira, Linear).
 type ExternalIssueEnvelope struct {
-	ExternalRef  string   `json:"external_ref"` // e.g. "github:acme/orders#142" or "jira:ORD-42"
+	CreatedAt    string   `json:"created_at,omitempty"`
+	Attachments  []string `json:"attachments,omitempty"` // source attachment filenames
+	ExternalRef  string   `json:"external_ref"`          // e.g. "github:acme/orders#142" or "jira:ORD-42"
 	Title        string   `json:"title"`
 	Body         string   `json:"body,omitempty"`
 	Kind         string   `json:"kind,omitempty"`     // bug | regression | perf | security | feature

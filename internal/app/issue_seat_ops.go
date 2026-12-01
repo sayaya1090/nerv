@@ -531,6 +531,9 @@ func (s *Service) resolveConnectorForIssueClose(iss delivery.Issue, explicitName
 	if strings.TrimSpace(explicitName) != "" {
 		return s.resolveConnector(explicitName)
 	}
+	if iss.SourceConnector != "" {
+		return s.resolveConnector(iss.SourceConnector)
+	}
 	if s.DeploymentTier() == "airgapped" {
 		return nil, ErrTierForbidsExternalConnect
 	}

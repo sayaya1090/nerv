@@ -90,3 +90,5 @@ auth_env = "NERV_JUDGE_TOKEN"
 ```
 
 The secure judge connects to a private IP. Agent runtime cards show the latest reported quota window. To supply a measurement, run e.g. `nerv agents report -delegate codex -zone secure -remaining 37 -limit-usd 80 -used-usd 50.4 -reset 15:00`. Case budgets are tracked separately from provider limits.
+
+Imported issues retain their source labels, repository, and original posting time when supplied. The issue triage panel supports tag filters (OR within a group, AND across groups) and newest/oldest ordering. External issues without a source timestamp display their NERV import time. Recognized error codes and attachment links are extracted locally. With a judge configured for the issue's zone, NERV also suggests a request type, related features and eligible target repositories. Set `issue_features = ["Agent chat", "Issue sync"]` on the importing GitHub/GitLab integration to define the project's feature vocabulary, or on the judge integration as a zone default. A manager's request-type override persists across imports.

@@ -60,6 +60,7 @@ func NewGitLabConnector(prof config.IntegrationProfile, allowLoopbackForTest boo
 	}, nil
 }
 
+func (g *GitLabConnector) IssueFeatures() []string     { return slices.Clone(g.prof.IssueFeatures) }
 func (g *GitLabConnector) Name() string                { return g.prof.Name }
 func (g *GitLabConnector) Provider() string            { return "gitlab" }
 func (g *GitLabConnector) Target() string              { return g.prof.Repo }
@@ -73,13 +74,14 @@ func (g *GitLabConnector) SupportsIssueClose(targetRef string) bool {
 }
 
 type glIssue struct {
-	IID    int      `json:"iid"`
-	Title  string   `json:"title"`
-	Desc   string   `json:"description"`
-	State  string   `json:"state"` // "opened" | "closed"
-	WebURL string   `json:"web_url"`
-	Labels []string `json:"labels"`
-	Author struct {
+	CreatedAt string   `json:"created_at"`
+	IID       int      `json:"iid"`
+	Title     string   `json:"title"`
+	Desc      string   `json:"description"`
+	State     string   `json:"state"` // "opened" | "closed"
+	WebURL    string   `json:"web_url"`
+	Labels    []string `json:"labels"`
+	Author    struct {
 		Username string `json:"username"`
 	} `json:"author"`
 }
@@ -177,6 +179,7 @@ func (g *GitLabConnector) VerifyAndParseWebhook(headers map[string]string, body 
 			Title string `json:"title"`
 		} `json:"labels"`
 		ObjectAttributes struct {
+			CreatedAt    string `json:"created_at"`
 			IID          int    `json:"iid"`
 			Title        string `json:"title"`
 			Description  string `json:"description"`
@@ -202,7 +205,7 @@ func (g *GitLabConnector) VerifyAndParseWebhook(headers map[string]string, body 
 		for _, l := range envelope.Labels {
 			lbls = append(lbls, l.Title)
 		}
-		gi := glIssue{
+		gi := glIssue{CreatedAt: oa.CreatedAt,
 			IID:    oa.IID,
 			Title:  oa.Title,
 			Desc:   oa.Description,
@@ -301,6 +304,8 @@ func (g *GitLabConnector) mapIssue(gi glIssue) port.ExternalIssueEnvelope {
 	}
 	slices.Sort(mrRefs)
 	return port.ExternalIssueEnvelope{
+		CreatedAt:    gi.CreatedAt,
+		Body:         strings.TrimSpace(gi.Desc),
 		ExternalRef:  fmt.Sprintf("gitlab:%s#%d", g.prof.Repo, gi.IID),
 		Title:        sanitizeSingleLineTitle(gi.Title, 200),
 		State:        state,

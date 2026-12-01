@@ -2727,6 +2727,7 @@ func (s *Server) handleRequestDeclassify(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleTriageIssues(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Handling        string    `json:"handling"`
 		Mode            string    `json:"mode"` // "bundle_new_case" | "assign_existing_case"
 		IssueIDs        []string  `json:"issue_ids"`
 		CaseID          string    `json:"case_id"`
@@ -2743,6 +2744,21 @@ func (s *Server) handleTriageIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	switch mode {
+	case "set_handling":
+		if len(req.IssueIDs) != 1 {
+			writeJSONError(w, http.StatusBadRequest, "one issue is required")
+			return
+		}
+		z, err := s.svc.SetIssueHandling(r.Context(), req.IssueIDs[0], req.Handling)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.broadcastSSE(zone.Secure)
+		if z == zone.Open {
+			s.broadcastSSE(zone.Open)
+		}
+		writeNoStoreJSON(w, http.StatusOK, map[string]string{"mode": mode})
 	case "bundle_new_case", "bundle":
 		c, updated, err := s.svc.BundleIssuesIntoNewCaseWithDetails(
 			r.Context(), req.IssueIDs, req.CaseID, req.Goal, req.Details, req.AssignedSeat, req.Zone, req.MaxMinutes, req.MaxCostUSD,

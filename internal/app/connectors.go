@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -201,7 +202,7 @@ func (s *Service) IngestExternalItems(
 	}
 	byExtRef := make(map[string]delivery.Issue)
 	for _, iss := range allIssues {
-		if strings.TrimSpace(iss.ExternalRef) != "" {
+		if strings.TrimSpace(iss.ExternalRef) != "" && (iss.SourceConnector == "" || iss.SourceConnector == connectorName) {
 			byExtRef[iss.ExternalRef] = iss
 		}
 	}
@@ -238,7 +239,7 @@ func (s *Service) IngestExternalItems(
 			}
 			updated := prev
 			updated.Title = ei.Title
-			if strings.TrimSpace(ei.Body) != "" {
+			if strings.TrimSpace(ei.Body) != "" || strings.HasPrefix(extRef, "github:") || strings.HasPrefix(extRef, "gitlab:") {
 				updated.Body = strings.TrimSpace(ei.Body)
 			}
 			if safeIssueURL != "" {
@@ -259,6 +260,7 @@ func (s *Service) IngestExternalItems(
 					updated.Status = delivery.IssueOpen
 				}
 			}
+			s.tagImportedIssue(ctx, &updated, ei, connectorName)
 			if !equalIssueEnvelope(prev, updated) {
 				if err := s.UpdateIssue(ctx, updated); err != nil {
 					return sum, err
@@ -277,8 +279,9 @@ func (s *Service) IngestExternalItems(
 			continue
 		}
 
-		issID := deterministicExternalIssueID(extRef)
-		fbID := "fb_ext_" + shortRefDigest(extRef)
+		sourceKey := connectorName + "\x00" + extRef
+		issID := deterministicExternalIssueID(sourceKey)
+		fbID := "fb_ext_" + shortRefDigest(sourceKey)
 		channel := delivery.ChannelCustomerPortal
 		if connZone == zone.Secure {
 			if strings.EqualFold(strings.TrimSpace(ei.Kind), "incident") {
@@ -337,6 +340,7 @@ func (s *Service) IngestExternalItems(
 			ExternalPRRefs:     mergedPRs,
 			ExternalPRURLs:     mergePRURLMap(nil, mergedPRs, prURLByRef),
 		}
+		s.tagImportedIssue(ctx, &newIss, ei, connectorName)
 		if err := s.OpenIssue(ctx, newIss); err != nil {
 			return sum, err
 		}
@@ -355,7 +359,7 @@ func (s *Service) IngestExternalItems(
 		matchedAny := false
 		for issID, iss := range allIssues {
 			// Enforce zone boundary: an open PR event must NEVER mutate a secure Issue!
-			if iss.Zone != connZone {
+			if iss.Zone != connZone || (iss.SourceConnector != "" && iss.SourceConnector != connectorName) {
 				continue
 			}
 			matches := false
@@ -407,6 +411,7 @@ func (s *Service) IngestExternalItems(
 				}
 				updated := prev
 				updated.Title = pr.Title
+				setIssueSource(&updated, connectorName)
 				if safePRURL != "" {
 					updated.ExternalURL = safePRURL
 				}
@@ -434,8 +439,9 @@ func (s *Service) IngestExternalItems(
 					sum.PRsLinked++
 				}
 			} else {
-				issID := deterministicExternalIssueID(prRef)
-				fbID := "fb_ext_" + shortRefDigest(prRef)
+				sourceKey := connectorName + "\x00" + prRef
+				issID := deterministicExternalIssueID(sourceKey)
+				fbID := "fb_ext_" + shortRefDigest(sourceKey)
 				channel := delivery.ChannelCustomerPortal
 				if connZone == zone.Secure {
 					channel = delivery.ChannelQATesting
@@ -477,6 +483,7 @@ func (s *Service) IngestExternalItems(
 					ExternalPRRefs:     []string{prRef},
 					ExternalPRURLs:     mergePRURLMap(nil, []string{prRef}, prURLByRef),
 				}
+				setIssueSource(&newIss, connectorName)
 				if err := s.OpenIssue(ctx, newIss); err != nil {
 					return sum, err
 				}
@@ -646,7 +653,7 @@ func mergeUniqueStrings(base, extra []string) []string {
 }
 
 func equalIssueEnvelope(a, b delivery.Issue) bool {
-	return a.Title == b.Title &&
+	return a.SourceConnector == b.SourceConnector && a.SourceRepo == b.SourceRepo && a.SourceCreatedAt == b.SourceCreatedAt && a.ClassificationKey == b.ClassificationKey && reflect.DeepEqual(a.Tags, b.Tags) && a.Title == b.Title &&
 		a.Body == b.Body &&
 		a.Status == b.Status &&
 		a.ExternallyVerified == b.ExternallyVerified &&

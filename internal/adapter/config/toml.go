@@ -50,6 +50,7 @@ type CanaryMetricSpec struct {
 // IntegrationProfile configures a Thin Governance Envelope external connector (`[integrations.<name>]` in nerv.toml).
 // Credentials are referenced strictly via environment variable names (`auth_env`, `webhook_secret_env`), never inline secrets.
 type IntegrationProfile struct {
+	IssueFeatures     []string                    `json:"issue_features,omitempty"`
 	Model             string                      `json:"model,omitempty"`
 	Name              string                      `json:"name"`
 	Provider          string                      `json:"provider"`                     // "github" | "gitlab" | "confluence" | "argocd" | "prometheus" | "jira" | "linear" | "sentry" | "alertmanager" | "slack" | "webhook"
@@ -442,6 +443,12 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 				}
 				ip.Labels = lbls
+			case "issue_features":
+				features, err := parseCasePreservingArray(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				ip.IssueFeatures = features
 			case "required_workflows":
 				wfs, err := parseCasePreservingArray(val)
 				if err != nil {
@@ -1076,6 +1083,9 @@ func FormatTOML(c *Config) string {
 			syncMode = "envelope_only"
 		}
 		fmt.Fprintf(&b, "sync_mode = %s\n", strconv.Quote(syncMode))
+		if len(ip.IssueFeatures) > 0 {
+			fmt.Fprintf(&b, "issue_features = %s\n", quoteStringSliceTOML(ip.IssueFeatures))
+		}
 		if len(ip.RequiredWorkflows) > 0 {
 			fmt.Fprintf(&b, "required_workflows = %s\n", quoteStringSliceTOML(ip.RequiredWorkflows))
 		}

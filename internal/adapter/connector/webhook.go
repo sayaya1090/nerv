@@ -110,6 +110,12 @@ func (w *WebhookConnector) parsePayload(body []byte) ([]port.ExternalIssueEnvelo
 			Key    string `json:"key"`
 			Self   string `json:"self"`
 			Fields struct {
+				Description json.RawMessage `json:"description"`
+				Created     string          `json:"created"`
+				Labels      []string        `json:"labels"`
+				Attachments []struct {
+					Filename string `json:"filename"`
+				} `json:"attachment"`
 				Summary   string `json:"summary"`
 				Issuetype struct {
 					Name string `json:"name"`
@@ -158,7 +164,11 @@ func (w *WebhookConnector) parsePayload(body []byte) ([]port.ExternalIssueEnvelo
 		} else if origin := RedactedOrigin(w.prof.APIBaseURL); origin != "(redacted)" {
 			browseURL = origin + "/browse/" + issueKey
 		}
-		return []port.ExternalIssueEnvelope{{
+		var files []string
+		for _, attachment := range jiraPayload.Issue.Fields.Attachments {
+			files = append(files, attachment.Filename)
+		}
+		return []port.ExternalIssueEnvelope{{Body: jiraDescriptionText(jiraPayload.Issue.Fields.Description), CreatedAt: jiraPayload.Issue.Fields.Created, Labels: jiraPayload.Issue.Fields.Labels, Attachments: files,
 			ExternalRef: fmt.Sprintf("%s:%s", prefix, issueKey),
 			Title:       sanitizeSingleLineTitle(jiraPayload.Issue.Fields.Summary, 200),
 			Kind:        kind,
@@ -227,4 +237,32 @@ func (w *WebhookConnector) PushGovernanceStatus(ctx context.Context, status port
 		return fmt.Errorf("connector %q POST %s failed: HTTP %d", w.prof.Name, RedactedOrigin(w.prof.APIBaseURL), resp.StatusCode)
 	}
 	return nil
+}
+
+// Jira Cloud descriptions can be Atlassian Document Format or plain text.
+func jiraDescriptionText(raw json.RawMessage) string {
+	var plain string
+	if json.Unmarshal(raw, &plain) == nil {
+		return plain
+	}
+	type node struct {
+		Text    string
+		Content []node
+	}
+	var doc node
+	if json.Unmarshal(raw, &doc) != nil {
+		return ""
+	}
+	var parts []string
+	var walk func(node)
+	walk = func(n node) {
+		if n.Text != "" {
+			parts = append(parts, n.Text)
+		}
+		for _, child := range n.Content {
+			walk(child)
+		}
+	}
+	walk(doc)
+	return strings.Join(parts, "\n")
 }

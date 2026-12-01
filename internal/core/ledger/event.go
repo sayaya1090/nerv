@@ -29,6 +29,7 @@ const (
 	ArtifactStaleMarked     Type = "artifact.stale_marked"
 	FeedbackRecorded        Type = "feedback.recorded"
 	IssueOpened             Type = "issue.opened"
+	IssueHandlingSet        Type = "issue.handling_set"
 	IssueUpdated            Type = "issue.updated"
 	ReleasePlanned          Type = "release.planned"
 	ReleaseTestUpdated      Type = "release.test_updated"
@@ -66,7 +67,7 @@ func GlobalFactTypes() []Type {
 		ReflectionRecorded, DreamConsolidated, DossierPruned,
 		ArtifactPublished, ArtifactDeclassified, ArtifactDeclassRejected,
 		ArtifactRead, ArtifactStaleMarked,
-		FeedbackRecorded, IssueOpened, IssueUpdated,
+		FeedbackRecorded, IssueOpened, IssueUpdated, IssueHandlingSet,
 		ReleasePlanned, ReleaseTestUpdated, ReleaseDeployed, ReleaseRolledBack, ReleaseDocPublished,
 		RuntimeConfigured,
 	}

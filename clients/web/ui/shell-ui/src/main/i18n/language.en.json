@@ -128,5 +128,6 @@
   "shell.done.case_proposal_assigned": "Confirmed proposed case ({id}) and assigned agent ({seat}).",
   "shell.release.unavailable": "The agent did not return a response.",
   "shell.release.invalid": "The agent did not return a valid draft.",
-  "shell.done.case_solve_accepted": "Accepted the autonomous solve request for {id}."
+  "shell.done.case_solve_accepted": "Accepted the autonomous solve request for {id}.",
+  "shell.issue_handling_saved": "Issue type saved."
 }

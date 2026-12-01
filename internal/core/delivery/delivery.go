@@ -81,7 +81,22 @@ const (
 )
 
 // Issue connects inbound Feedback signals to problem-solving Cases and outbound Releases.
+// IssueTags separates observed source metadata from optional model classifications.
+type IssueTags struct {
+	Labels      []string `json:"labels,omitempty"`
+	ErrorCodes  []string `json:"error_codes,omitempty"`
+	Attachments []string `json:"attachments,omitempty"`
+	Handling    string   `json:"handling,omitempty"`
+	Features    []string `json:"features,omitempty"`
+	TargetRepos []string `json:"target_repos,omitempty"`
+}
 type Issue struct {
+	HandlingOverride   string            `json:"handling_override,omitempty"`
+	SourceConnector    string            `json:"source_connector,omitempty"`
+	SourceRepo         string            `json:"source_repo,omitempty"`
+	SourceCreatedAt    string            `json:"source_created_at,omitempty"`
+	Tags               IssueTags         `json:"tags,omitempty"`
+	ClassificationKey  string            `json:"classification_key,omitempty"`
 	IssueID            string            `json:"issue_id"`
 	Title              string            `json:"title"`
 	Body               string            `json:"body,omitempty"`

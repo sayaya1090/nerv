@@ -744,6 +744,34 @@ async function run() {
     await manager.locator('.connector-workflows-panel').getByText('조회 오류', {exact: true}).first().waitFor();
     await manager.locator('.connector-workflows-panel').getByText('NERV_MISSING_GH_TOKEN_P23', {exact: false}).first().waitFor();
 
+    const tagPage=await login(tokens.secure_token,'/cases',page=>page.route('**/api/cases?zone=secure',async route=>{
+      const response=await route.fetch();
+      const payload=await response.json();
+      payload.issues=[
+        {issue_id:'ISS-FIRST',title:'Earlier report',source_created_at:'2026-12-01T10:00:00+09:00',tags:{handling:'question',labels:['docs']}},
+        {issue_id:'ISS-LATER',title:'Later report',source_created_at:'2026-12-01T02:00:00Z',tags:{handling:'defect',error_codes:['HTTP 429']}}
+      ];
+      await route.fulfill({json:payload});
+    }));
+    const triage=tagPage.locator('details.issue-triage-panel');
+    await triage.locator(':scope > summary').click();
+    const rowIds=()=>triage.locator('[data-issue-row]:visible').evaluateAll(rows=>rows.map(r=>r.dataset.issueRow));
+    assert.deepEqual(await rowIds(),['ISS-LATER','ISS-FIRST']);
+    assert.equal(await triage.locator('time').count(),2);
+    await triage.locator('.issue-filter-controls md-outlined-select').click();
+    await triage.locator('md-select-option[value="old"]').click();
+    assert.deepEqual(await rowIds(),['ISS-FIRST','ISS-LATER']);
+    await triage.getByRole('button',{name:'HTTP 429',exact:true}).click();
+    assert.deepEqual(await rowIds(),['ISS-LATER']);
+    await triage.locator('.issue-filter-controls summary').click();
+    await triage.getByLabel('질문·사용법',{exact:true}).check();
+    assert.deepEqual(await rowIds(),[]);
+    await triage.getByLabel('결함 수정',{exact:true}).check();
+    assert.deepEqual(await rowIds(),['ISS-LATER']);
+    await triage.getByLabel('HTTP 429',{exact:true}).uncheck();
+    assert.deepEqual(await rowIds(),['ISS-FIRST','ISS-LATER']);
+    await tagPage.close();
+
     // Case Proposal (`case_propose`): open an unlinked issue, propose to Inbox, and confirm in 1 single click (no #apply modal)!
     execFileSync(cli, ['issue', 'new', '-id', 'ISS-PROP-1', '-title', '웹훅 재시도 대기열 정체 조사', '-ext-ref', 'github:acme/orders-service#77'], {cwd: state, env});
     await manager.locator('#railNav .dest[href="/cases"]').click();

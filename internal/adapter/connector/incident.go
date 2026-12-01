@@ -73,6 +73,7 @@ func (ic *IncidentConnector) Target() string {
 }
 
 type sentryIssueItem struct {
+	FirstSeen string `json:"firstSeen"`
 	ID        string `json:"id"`
 	ShortID   string `json:"shortId"`
 	Title     string `json:"title"`
@@ -82,6 +83,7 @@ type sentryIssueItem struct {
 }
 
 type alertmanagerAlert struct {
+	StartsAt    string            `json:"startsAt"`
 	Status      string            `json:"status"` // "firing" | "resolved"
 	Labels      map[string]string `json:"labels"`
 	Annotations map[string]string `json:"annotations"`
@@ -294,6 +296,7 @@ func (ic *IncidentConnector) mapSentryIssue(slug string, si sentryIssueItem) (po
 		refID = key
 	}
 	return port.ExternalIssueEnvelope{
+		CreatedAt:   si.FirstSeen,
 		ExternalRef: fmt.Sprintf("sentry:%s#%s", slug, refID),
 		Title:       sanitizeSingleLineTitle(si.Title, 200),
 		State:       state,
@@ -345,6 +348,7 @@ func (ic *IncidentConnector) mapAlert(al alertmanagerAlert) (port.ExternalIssueE
 		state = "closed"
 	}
 	return port.ExternalIssueEnvelope{
+		CreatedAt:   al.StartsAt,
 		ExternalRef: fmt.Sprintf("alertmanager:%s#%s", proj, fp),
 		Title:       sanitizeSingleLineTitle(title, 200),
 		State:       state,
