@@ -278,6 +278,103 @@ async function run() {
     await retained.dispose();
     await manager.unroute(casesApi);
 
+    // Verify Markdown rendering in [최근 출력] (.agent-output-tail) and mutual replacement with [최근 출력 전문 펼치기]!
+    await manager.route(casesApi, async route => {
+      const response = await route.fetch();
+      const snapshot = await response.json();
+      const row = snapshot.cases.find(item => item.case_id === 'CASE-UI');
+      row.active_runs = [{
+        run_id: 'run-md-live',
+        seat_id: 'orders-api',
+        delegate: 'claude',
+        latest_output: '## 실시간 분석\n1. 초기 점검\n2. 로그 수집\n3. 원인 특정\n- **실시간 요약**: `live_ok` 확인\n- 후속 검증 진행 중'
+      }];
+      row.recent_outputs = [{
+        output_id: 'out-md-hist',
+        seat_id: 'orders-api',
+        delegate: 'claude',
+        status: 'completed',
+        excerpt: '## 수행 보고\n1. 스키마 호환성 확인\n2. 캐시 계층 점검\n- **핵심 조치**: `Cases.java` 패치 완료\n- 회귀 검증 통과'
+      }];
+      await route.fulfill({response, json: snapshot});
+    });
+    await pulseCase();
+    await manager.locator('.case-tab-btn[data-case-tab="runs"]').click();
+    const histItem = manager.locator('#case-agent-output-feed .agent-output-item[data-output-status="completed"]').first();
+    await histItem.locator('.agent-output-tail .md-prose strong').filter({hasText: '핵심 조치'}).waitFor();
+    await histItem.locator('.agent-output-tail .md-prose code.md-inline-code').filter({hasText: 'Cases.java'}).waitFor();
+    const liveItem = manager.locator('#case-agent-output-feed .agent-output-item[data-live-run="true"]').first();
+    await liveItem.locator('.agent-output-tail .md-prose strong').filter({hasText: '실시간 요약'}).waitFor();
+
+    const tailBeforeExpand = await histItem.evaluate(el => {
+      const tail = el.querySelector(':scope > .agent-output-tail');
+      const exp = el.querySelector(':scope > details.agent-response-expand');
+      const sum = exp?.querySelector(':scope > summary');
+      return {
+        tailHidden: tail.hasAttribute('hidden'),
+        tailDisplay: getComputedStyle(tail).display,
+        expOpen: Boolean(exp?.open),
+        summaryText: (sum?.textContent || '').trim()
+      };
+    });
+    assert.deepEqual(tailBeforeExpand, {
+      tailHidden: false,
+      tailDisplay: 'block',
+      expOpen: false,
+      summaryText: '최근 출력 전문 펼치기'
+    }, 'recent output preview must be visible while full output is collapsed');
+
+    await histItem.locator('details.agent-response-expand > summary').click();
+    await histItem.locator('details.agent-response-expand > summary').filter({hasText: '최근 출력 전문 접기'}).waitFor();
+    const afterExpand = await histItem.evaluate(el => {
+      const tail = el.querySelector(':scope > .agent-output-tail');
+      const exp = el.querySelector(':scope > details.agent-response-expand');
+      const full = exp?.querySelector(':scope > .agent-output-full');
+      const sum = exp?.querySelector(':scope > summary');
+      return {
+        tailConnected: tail.isConnected,
+        tailHidden: tail.hasAttribute('hidden'),
+        tailDisplay: getComputedStyle(tail).display,
+        expOpen: Boolean(exp?.open),
+        fullHasHeading: Boolean(full?.querySelector('.md-prose .md-heading')),
+        fullTextIncludesHead: (full?.textContent || '').includes('스키마 호환성 확인'),
+        summaryText: (sum?.textContent || '').trim()
+      };
+    });
+    assert.deepEqual(afterExpand, {
+      tailConnected: true,
+      tailHidden: true,
+      tailDisplay: 'none',
+      expOpen: true,
+      fullHasHeading: true,
+      fullTextIncludesHead: true,
+      summaryText: '최근 출력 전문 접기'
+    }, 'expanding full output must hide and replace the compact recent output preview without detaching DOM');
+
+    await histItem.locator('details.agent-response-expand > summary').click();
+    await histItem.locator('details.agent-response-expand > summary').filter({hasText: '최근 출력 전문 펼치기'}).waitFor();
+    const afterCollapse = await histItem.evaluate(el => {
+      const tail = el.querySelector(':scope > .agent-output-tail');
+      const exp = el.querySelector(':scope > details.agent-response-expand');
+      const sum = exp?.querySelector(':scope > summary');
+      return {
+        tailHidden: tail.hasAttribute('hidden'),
+        tailDisplay: getComputedStyle(tail).display,
+        expOpen: Boolean(exp?.open),
+        summaryText: (sum?.textContent || '').trim()
+      };
+    });
+    assert.deepEqual(afterCollapse, {
+      tailHidden: false,
+      tailDisplay: 'block',
+      expOpen: false,
+      summaryText: '최근 출력 전문 펼치기'
+    }, 'collapsing full output must restore the compact recent output preview');
+
+    await manager.unroute(casesApi);
+    await manager.locator('.case-tab-btn[data-case-tab="overview"]').click();
+    await pulseCase();
+
     // Verify per-case dynamic Todo step editing live against Go server!
     await manager.locator('#case-steps-textarea textarea').fill('[x] 현상 파악 및 재현\n[-] 핵심 수정 적용\n[ ] 회귀 테스트 확인');
     await manager.locator('#save-case-steps-btn').click();
@@ -306,6 +403,35 @@ async function run() {
     await manager.locator('[data-case-detail="CASE-01"] .case-details-box').getByText('중복 웹훅 유입 시 이중 승인 방지', {exact: false}).first().waitFor();
     await manager.locator('[data-case-detail="CASE-01"]').getByText('orders-api', {exact: false}).first().waitFor();
     await manager.locator('.case-stage-panel text').filter({hasText: '유니크 키 검증 추가'}).first().waitFor();
+
+    // Verify Case Kanban rail minimum width (>= 320px on desktop) and compact card chips staying strictly within card bounds!
+    await manager.locator('#railNav .dest[href="/cases"]').click();
+    await manager.locator('.case-board md-outlined-card[data-case-id="CASE-01"]').waitFor();
+    const kanbanAudit = await manager.evaluate(() => {
+      const laneWidths = [...document.querySelectorAll('.case-board .lane')].map(l => l.offsetWidth);
+      const seatPill = document.querySelector('.case-board md-outlined-card[data-case-id="CASE-01"] .case-seat-pill');
+      const seatPillText = (seatPill?.textContent || '').trim();
+      const seatPillTitle = seatPill?.getAttribute('title') || '';
+      const overflowingChips = [];
+      for (const card of document.querySelectorAll('.case-board md-outlined-card.kcard')) {
+        const cr = card.getBoundingClientRect();
+        for (const chip of card.querySelectorAll('header > *, .ext-links > *, .case-steer-pills > *, .card-stage-stepper > .stepper-pill')) {
+          const r = chip.getBoundingClientRect();
+          if (r.width > 0 && (r.right > cr.right + 1.5 || r.left < cr.left - 1.5)) {
+            overflowingChips.push((card.getAttribute('data-case-id') || '') + ':' + chip.tagName + '.' + chip.className + ':' + Math.round(r.width) + '>' + Math.round(cr.width));
+          }
+        }
+      }
+      return {laneWidths, seatPillText, seatPillTitle, overflowingChips};
+    });
+    assert(kanbanAudit.laneWidths.length === 4 && kanbanAudit.laneWidths.every(w => w >= 320),
+      'desktop case kanban rails must maintain minimum width >= 320px: ' + JSON.stringify(kanbanAudit));
+    assert.equal(kanbanAudit.seatPillText, 'orders-api',
+      'case kanban seat pill must show minimal seat_id without redundant prefix/session title: ' + JSON.stringify(kanbanAudit));
+    assert(kanbanAudit.seatPillTitle.includes('orders-api'),
+      'case kanban seat pill tooltip must preserve full seat context: ' + JSON.stringify(kanbanAudit));
+    assert.deepEqual(kanbanAudit.overflowingChips, [],
+      'case kanban card chips must never exceed card width: ' + JSON.stringify(kanbanAudit));
 
     // Verify M3 tokens, shape scale (zero off-scale 5px/7px/14px radii), and dark mode support!
     const m3Audit = await manager.evaluate(() => {

@@ -162,6 +162,8 @@
   "cases.s161": "Run stopped",
   "cases.s162": "Run failed",
   "cases.s163": "Expand full recent output",
+  "cases.outputCollapse": "Collapse full recent output",
+  "cases.planWaitShort": "Awaiting plan",
   "cases.s164": "No run history recorded yet. Request received, current task, and recent output appear here once investigation or execution starts.",
   "cases.s165": "Recent output",
   "cases.s166": "Run history (request received / current task / recent output)",
