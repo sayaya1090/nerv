@@ -68,5 +68,12 @@
   "inbox.sendFailed": "전송 실패",
   "inbox.retrySend": "다시 보내기",
   "inbox.instructionLabel": "에이전트에게 전달할 지시사항",
-  "inbox.sendInstruction": "지시사항 보내기"
+  "inbox.sendInstruction": "지시사항 보내기",
+  "inbox.directiveTitle": "수기 실행 지침 전달 (에이전트 및 세션 지정)",
+  "inbox.directiveSeat": "실행 에이전트",
+  "inbox.directiveSession": "에이전트 세션",
+  "inbox.directiveNewSession": "세션 ID 직접 입력",
+  "inbox.directiveLabel": "수기 실행 지침",
+  "inbox.directivePlaceholder": "지정한 에이전트와 세션에 전달할 구체적인 실행 지침을 입력하세요...",
+  "inbox.directiveSend": "지침 전달 및 실행"
 }

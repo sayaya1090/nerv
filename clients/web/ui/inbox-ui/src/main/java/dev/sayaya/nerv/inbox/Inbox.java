@@ -36,7 +36,11 @@ public class Inbox implements EntryPoint {
     private final Map<String, String> evidenceTokens = new HashMap<>();
     private final Map<String, Double> evidenceTokenMintedAtMs = new HashMap<>();
     private final Set<String> expandedInquiries = new HashSet<>();
+    private final Set<String> expandedDirectives = new HashSet<>();
     private final Map<String, String> draftInstructions = new HashMap<>();
+    private final Map<String, String> draftDirectiveSeats = new HashMap<>();
+    private final Map<String, String> draftDirectiveSessions = new HashMap<>();
+    private final Map<String, String> draftDirectives = new HashMap<>();
     private final Map<String, String> draftQuestions = new HashMap<>();
     private final Map<String, String> draftSeats = new HashMap<>();
     private final Map<String, String> draftSessions = new HashMap<>();
@@ -342,6 +346,9 @@ public class Inbox implements EntryPoint {
                 Host.resolve(caseId, id, key, label, snapshot, evidenceTokens.getOrDefault(cardKey, ""));
             });
         }
+        if (!alreadyResolved && !declass) {
+            renderManualDirectiveBox(c, caseId, id, cardKey, kind, row, snapshot, payload, assigneesMap);
+        }
         List<JSONValue> sysActions = values(row, "system_actions");
         if (!sysActions.isEmpty()) {
             divider(c);
@@ -360,6 +367,143 @@ public class Inbox implements EntryPoint {
                 }
             }
         }
+    }
+
+    private void renderManualDirectiveBox(
+            HTMLElement cardEl,
+            String caseId,
+            String decisionId,
+            String cardKey,
+            String kind,
+            JSONObject decisionRow,
+            String snapshot,
+            JSONObject payload,
+            JSONObject assigneesMap
+    ) {
+        HTMLDetailsElement box = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        box.className = "inbox-directive-box";
+        if (expandedDirectives.contains(cardKey) || "agent_clarify".equals(kind)) {
+            box.open = true;
+        }
+        box.addEventListener("toggle", evt -> {
+            if (box.open) expandedDirectives.add(cardKey);
+            else expandedDirectives.remove(cardKey);
+        });
+        HTMLElement summary = add(box, "summary", "");
+        Icons.inline(summary, Icons.COMPASS_DRAFTING);
+        add(summary, "span", Labels.t("inbox.directiveTitle", "수기 실행 지침 전달 (에이전트 및 세션 지정)"));
+
+        LinkedHashSet<String> seatSet = new LinkedHashSet<>();
+        if (assigneesMap != null) {
+            for (JSONValue sv : values(assigneesMap, decisionId)) {
+                if (sv.isString() != null && !sv.isString().stringValue().trim().isEmpty()) {
+                    seatSet.add(sv.isString().stringValue().trim());
+                }
+            }
+        }
+        JSONObject seatSessionsMap = obj(payload, "seat_sessions");
+        if (seatSessionsMap != null) {
+            for (String seatKey : seatSessionsMap.keySet()) {
+                if (seatKey != null && !seatKey.trim().isEmpty()) {
+                    seatSet.add(seatKey.trim());
+                }
+            }
+        }
+        List<String> seats = new ArrayList<>(seatSet);
+
+        HTMLElement form = add(box, "div", "");
+        form.className = "inbox-directive-form";
+
+        HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        seatSelect.className = "directive-seat";
+        seatSelect.setAttribute("label", Labels.t("inbox.directiveSeat", "실행 에이전트"));
+        seatSelect.setAttribute("aria-label", Labels.t("inbox.directiveSeat", "실행 에이전트"));
+        Icons.slot(seatSelect, "leading-icon", Icons.USERS);
+        String savedSeat = draftDirectiveSeats.get(cardKey);
+        String initialSeat = (savedSeat != null && seats.contains(savedSeat)) ? savedSeat : (seats.isEmpty() ? "" : seats.get(0));
+        for (String seatId : seats) {
+            HTMLElement opt = (HTMLElement) DomGlobal.document.createElement("md-select-option");
+            opt.setAttribute("value", seatId);
+            if (seatId.equals(initialSeat)) opt.setAttribute("selected", "");
+            add(opt, "div", seatId).setAttribute("slot", "headline");
+            seatSelect.appendChild(opt);
+        }
+        form.appendChild(seatSelect);
+
+        HTMLElement newSessionInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+        newSessionInput.className = "directive-session-input";
+        newSessionInput.setAttribute("label", Labels.t("inbox.directiveNewSession", "세션 ID 직접 입력"));
+        newSessionInput.setAttribute("aria-label", Labels.t("inbox.directiveNewSession", "세션 ID 직접 입력"));
+        newSessionInput.setAttribute("placeholder", "default");
+        Icons.slot(newSessionInput, "leading-icon", Icons.CODE_BRANCH);
+        newSessionInput.setAttribute("hidden", "");
+
+        SessionSuggestBox sessionBox = new SessionSuggestBox(
+                form,
+                "",
+                "directive-session",
+                Labels.t("inbox.directiveSession", "에이전트 세션"),
+                newSessionInput,
+                picked -> draftDirectiveSessions.put(cardKey, picked)
+        );
+        form.appendChild(newSessionInput);
+
+        JSONObject caseSessionsMap = obj(payload, "case_sessions");
+        Runnable rebuildDirectiveSessions = () -> {
+            String curSeat = fieldValue(seatSelect).trim();
+            if (curSeat.isEmpty()) curSeat = initialSeat;
+            Set<String> extra = new LinkedHashSet<>();
+            String caseAssignedSess = caseSessionsMap == null ? "" : str(caseSessionsMap, caseId).trim();
+            if (!caseAssignedSess.isEmpty()) extra.add(caseAssignedSess);
+            List<SessionSuggestBox.SessionItem> items = SessionSuggestBox.parseSeatItems(payload, curSeat, extra);
+            String prefSess = SessionSuggestBox.resolvePreferredSession(payload, curSeat, items);
+            String activeSess = draftDirectiveSessions.get(cardKey);
+            if (activeSess == null || activeSess.trim().isEmpty()) {
+                activeSess = !caseAssignedSess.isEmpty() ? caseAssignedSess : prefSess;
+                draftDirectiveSessions.put(cardKey, activeSess);
+            }
+            sessionBox.updateItems(curSeat, items, prefSess, activeSess);
+        };
+        rebuildDirectiveSessions.run();
+
+        seatSelect.addEventListener("change", evt -> {
+            String pickedSeat = fieldValue(seatSelect).trim();
+            draftDirectiveSeats.put(cardKey, pickedSeat);
+            draftDirectiveSessions.remove(cardKey);
+            sessionBox.selectExisting("default");
+            rebuildDirectiveSessions.run();
+        });
+
+        HTMLElement directiveInput = add(form, "md-outlined-text-field", "");
+        directiveInput.className = "directive-input agent-prompt-textarea";
+        directiveInput.setAttribute("type", "textarea");
+        directiveInput.setAttribute("rows", "3");
+        directiveInput.setAttribute("label", Labels.t("inbox.directiveLabel", "수기 실행 지침"));
+        directiveInput.setAttribute("placeholder", Labels.t("inbox.directivePlaceholder", "지정한 에이전트와 세션에 전달할 구체적인 실행 지침을 입력하세요..."));
+        directiveInput.setAttribute("aria-label", Labels.t("inbox.directiveLabel", "수기 실행 지침"));
+        setFieldValue(directiveInput, draftDirectives.getOrDefault(cardKey, ""));
+
+        HTMLElement sendBtn = add(form, "md-filled-tonal-button", Labels.t("inbox.directiveSend", "지침 전달 및 실행"));
+        sendBtn.className = "directive-send";
+        Icons.slot(sendBtn, "icon", Icons.PAPER_PLANE);
+        if (fieldValue(directiveInput).trim().isEmpty()) sendBtn.setAttribute("disabled", "");
+        directiveInput.addEventListener("input", evt -> {
+            String draft = fieldValue(directiveInput);
+            draftDirectives.put(cardKey, draft);
+            if (draft.trim().isEmpty()) sendBtn.setAttribute("disabled", "");
+            else sendBtn.removeAttribute("disabled");
+        });
+        sendBtn.addEventListener("click", evt -> {
+            String dirText = fieldValue(directiveInput).trim();
+            if (dirText.isEmpty()) return;
+            String pickedSeat = fieldValue(seatSelect).trim();
+            if (pickedSeat.isEmpty()) pickedSeat = initialSeat;
+            String pickedSess = sessionBox.currentSession();
+            draftDirectives.remove(cardKey);
+            Host.resolveDirective(caseId, decisionId, "custom_directive", snapshot, "", pickedSeat, pickedSess, dirText);
+        });
+
+        cardEl.appendChild(box);
     }
 
     private void renderInquiryBox(

@@ -921,10 +921,13 @@
     const card = items.find(d => d.decision_id === body.decision_id && d.case_id === body.case_id);
     if (!card) return json(409, {error: "decision is no longer in the inbox"});
     const opt = String(body.option || "");
-    if (!card.options.some(o => o.option_id === opt) && !card.system_actions.includes(opt))
+    const isCustomDirective = opt === "custom_directive" && card.kind !== "declassify";
+    if (isCustomDirective && !String(body.directive || "").trim())
+      return json(400, {error: "실행 지침을 입력하세요."});
+    if (!isCustomDirective && !card.options.some(o => o.option_id === opt) && !card.system_actions.includes(opt))
       return json(400, {error: `unknown option "${opt}" for decision "${card.decision_id}"`});
     const allow = Array.isArray(card.approve_options) && card.approve_options.length > 0 ? card.approve_options : null;
-    const isApproval = opt !== "defer" && opt !== "abort_case" && (allow ? allow.includes(opt) : !opt.startsWith("reject_"));
+    const isApproval = !isCustomDirective && opt !== "defer" && opt !== "abort_case" && (allow ? allow.includes(opt) : !opt.startsWith("reject_"));
     if (card.risk_tier === "high" && isApproval && !card.resolved) {
       const tok = String(body.evidence_token || "").trim();
       const rec = state.evidenceTokens[tok];
@@ -937,6 +940,25 @@
     if (opt !== "defer") {
       card.resolved = true;
       card.selected_option = opt;
+      if (opt === "custom_directive" && c) {
+        const targetSeat = String(body.seat_id || "").trim();
+        const targetSess = String(body.session_id || "").trim();
+        const dirText = String(body.directive || "").trim();
+        if (targetSeat) c.assigned_seat = targetSeat;
+        if (targetSess) c.assigned_session = targetSess;
+        if (c.state === "blocked_on_decision") c.state = "investigating";
+        if (dirText) {
+          c.steering_notes = c.steering_notes || [];
+          c.steering_notes.push({
+            steer_id: "st_" + Date.now(),
+            action: "nudge",
+            seat_id: targetSeat || c.assigned_seat || "",
+            session_id: targetSess || c.assigned_session || "",
+            directive: dirText,
+            created_at: new Date().toISOString()
+          });
+        }
+      }
       const approved = (card.approve_options || []).includes(opt);
       if (opt === "abort_case") {
         c.aborted = true;
@@ -948,7 +970,7 @@
       }
       else if (card.kind === "case_propose") {
         const propIds = card.case_proposal?.issue_ids || [];
-        if (opt === "admit_case") {
+        if (opt === "admit_case" || opt === "custom_directive") {
           if (c) c.state = "investigating";
           for (const iid of propIds) {
             const iss = state.issues.find(i => i.issue_id === iid);

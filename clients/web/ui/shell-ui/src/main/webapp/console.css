@@ -821,6 +821,41 @@ md-divider {
   gap: 10px;
   margin-top: 16px;
 }
+.inbox-directive-box {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+.inbox-directive-box > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: var(--md-sys-typescale-label-large-size);
+  font-weight: var(--md-sys-typescale-label-large-weight);
+  color: var(--md-sys-color-on-surface);
+}
+.inbox-directive-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.inbox-directive-form .directive-input,
+.inbox-directive-form .directive-session-input {
+  grid-column: 1 / -1;
+}
+.inbox-directive-form .directive-send {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+@media (max-width: 760px) {
+  .inbox-directive-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .inbox-option-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1031,6 +1066,10 @@ small {
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
   white-space: nowrap;
   overflow-wrap: normal;
   background: var(--md-sys-color-secondary-container);
@@ -1084,7 +1123,7 @@ small[data-tone="neutral"] {
 md-outlined-card h2 { margin-bottom: 16px; }
 .field {
   display: grid;
-  grid-template-columns: minmax(84px, 30%) 1fr;
+  grid-template-columns: minmax(84px, 30%) minmax(0, 1fr);
   gap: 12px;
   padding: 8px 0;
   border-top: 1px solid var(--md-sys-color-outline-variant);
@@ -1101,6 +1140,9 @@ md-outlined-card h2 { margin-bottom: 16px; }
 .field strong {
   font-weight: 500;
   white-space: pre-wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   font-variant-numeric: tabular-nums;
 }
 md-outlined-card section, md-outlined-card footer, .dossier-panel, .doc-reader { margin-top: 16px; }
@@ -1651,6 +1693,8 @@ md-list-item.dossier-item .prune-btn {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 .inquiry-q {
   font-size: var(--md-sys-typescale-label-large-size);
@@ -3688,12 +3732,30 @@ md-outlined-card.kcard header > small {
   max-width: 100%;
 }
 .case-steer-pills > small,
-.card-stage-stepper > .stepper-pill {
+.card-stage-stepper > .stepper-pill,
+.inquiry-meta > small,
+.agent-output-meta > small,
+.archived-case-head > small,
+.case-session-pill {
   max-width: 100%;
   min-width: 0;
   flex-shrink: 1;
   box-sizing: border-box;
   overflow: hidden;
+}
+.case-assign-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.case-session-pill {
+  max-width: min(100%, 220px);
+}
+md-outlined-card.kcard .case-session-pill {
+  max-width: min(100%, 170px);
 }
 .pill-text {
   min-width: 0;
@@ -3819,6 +3881,8 @@ md-outlined-card.kcard header > small {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   margin-bottom: 6px;
   font-size: var(--md-sys-typescale-label-small-size);
   color: var(--md-sys-color-on-surface-variant);
@@ -3983,7 +4047,7 @@ details.agent-response-expand[open] {
     margin: 2px 0 8px;
   }
   .case-metrics-grid > .field {
-    grid-template-columns: minmax(96px, 38%) 1fr;
+    grid-template-columns: minmax(96px, 38%) minmax(0, 1fr);
   }
   .case-metrics-grid > .field:nth-child(-n+2) {
     border-top: none;

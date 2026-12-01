@@ -626,6 +626,9 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		SnapshotToken  string `json:"snapshot_token"`
 		EvidenceToken  string `json:"evidence_token,omitempty"`
 		Answer         string `json:"answer,omitempty"`
+		SeatID         string `json:"seat_id,omitempty"`
+		SessionID      string `json:"session_id,omitempty"`
+		Directive      string `json:"directive,omitempty"`
 		EvidenceViewed *bool  `json:"evidence_viewed,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
@@ -661,6 +664,35 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "decision is no longer in the inbox")
 		return
 	}
+	targetSeat := strings.TrimSpace(req.SeatID)
+	targetSess := strings.TrimSpace(req.SessionID)
+	directive := strings.TrimSpace(req.Directive)
+	if req.Option == "custom_directive" {
+		if card.Kind == caseflow.KindDeclassify {
+			writeJSONError(w, http.StatusBadRequest, "반출 승인 카드는 수기 지침으로 대체할 수 없습니다.")
+			return
+		}
+		if directive == "" {
+			writeJSONError(w, http.StatusBadRequest, "실행 지침을 입력하세요.")
+			return
+		}
+	}
+	if targetSeat != "" {
+		seats, sErr := s.svc.ListSeats(r.Context(), zone.Secure)
+		if sErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, sErr.Error())
+			return
+		}
+		st, ok := seats[targetSeat]
+		if !ok {
+			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("seat %q is not provisioned", targetSeat))
+			return
+		}
+		if card.Zone == zone.Open && st.Zone == zone.Secure {
+			writeJSONError(w, http.StatusBadRequest, "cannot target open-zone case with a secure seat")
+			return
+		}
+	}
 	isApproval := card.IsApprovalOption(req.Option)
 	publish := card.Kind == caseflow.KindDeclassify && isApproval
 	if publish && (card.Declassify == nil || card.Declassify.SourceSHA256 == "" || card.Declassify.PublicPayloadSHA256 == "") {
@@ -680,24 +712,42 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if directive != "" {
+		if _, steerErr := s.svc.SteerCase(r.Context(), app.SteerCaseRequest{
+			CaseID:    req.CaseID,
+			Action:    "nudge",
+			SeatID:    targetSeat,
+			SessionID: targetSess,
+			Directive: directive,
+		}); steerErr != nil {
+			writeJSONError(w, http.StatusBadRequest, steerErr.Error())
+			return
+		}
+	}
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
 	resp := map[string]any{"resolved": true, "published": publish, "decision_id": req.DecisionID}
 	if publish {
 		resp["published_uri"] = card.Declassify.TargetPublicURI
 	}
-	if (card.Kind == caseflow.KindCasePropose && req.Option == "admit_case") ||
+	shouldDispatch := req.Option == "custom_directive" ||
+		(card.Kind == caseflow.KindCasePropose && req.Option == "admit_case") ||
 		(card.Kind == caseflow.KindRetriesExhausted && req.Option == "retry_autonomous") ||
-		(card.Kind == caseflow.KindAgentClarify && (req.Option == "resume_autonomous" || (req.Option == "answer_text" && card.NativeQuestion != nil && card.NativeQuestion.NextTurn))) {
+		(card.Kind == caseflow.KindAgentClarify && (req.Option == "resume_autonomous" || (req.Option == "answer_text" && card.NativeQuestion != nil && card.NativeQuestion.NextTurn)))
+	if shouldDispatch {
 		if cLoaded, lErr := s.svc.LoadCase(r.Context(), req.CaseID); lErr == nil && cLoaded != nil {
-			if cLoaded.AssignedSeat != "" {
+			if targetSeat != "" {
+				resp["assigned_seat"] = targetSeat
+			} else if cLoaded.AssignedSeat != "" {
 				resp["assigned_seat"] = cLoaded.AssignedSeat
 			}
-			if cLoaded.AssignedSession != "" {
+			if targetSess != "" {
+				resp["assigned_session"] = targetSess
+			} else if cLoaded.AssignedSession != "" {
 				resp["assigned_session"] = cLoaded.AssignedSession
 			}
 		}
-		if seatID, started := s.startAutoInvestigationIfIdle(req.CaseID); seatID != "" {
+		if seatID, started := s.startAutoInvestigationWithTarget(req.CaseID, targetSeat, targetSess); seatID != "" {
 			resp["assigned_seat"] = seatID
 			resp["auto_investigating"] = started
 		}
@@ -2120,15 +2170,28 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) startAutoInvestigationIfIdle(caseID string) (string, bool) {
+	return s.startAutoInvestigationWithTarget(caseID, "", "")
+}
+
+func (s *Server) startAutoInvestigationWithTarget(caseID, targetSeat, targetSession string) (string, bool) {
 	if s.svc == nil || !s.svc.HasInvestigationEngine() || s.bgCtx == nil || s.bgCtx.Err() != nil {
 		return "", false
 	}
 	c, err := s.svc.LoadCase(s.bgCtx, caseID)
-	if err != nil || c == nil || c.AssignedSeat == "" || (c.State != caseflow.Investigating && c.State != caseflow.Coordinating) {
+	if err != nil || c == nil || (c.State != caseflow.Investigating && c.State != caseflow.Coordinating) {
 		return "", false
 	}
-	seatID := strings.TrimSpace(c.AssignedSeat)
-	sessID := strings.TrimSpace(c.AssignedSession)
+	seatID := strings.TrimSpace(targetSeat)
+	if seatID == "" {
+		seatID = strings.TrimSpace(c.AssignedSeat)
+	}
+	if seatID == "" {
+		return "", false
+	}
+	sessID := strings.TrimSpace(targetSession)
+	if sessID == "" && seatID == strings.TrimSpace(c.AssignedSeat) {
+		sessID = strings.TrimSpace(c.AssignedSession)
+	}
 	if sessID == "" {
 		sessID = "default"
 	}

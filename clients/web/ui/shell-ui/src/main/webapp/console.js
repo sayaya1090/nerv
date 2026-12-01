@@ -990,27 +990,46 @@
     openConfirm("shell.confirm.title", "결정 확인", "shell.apply.decision", "결정 적용");
   }
   async function resolveQuick(caseId,decisionId,option,snapshot,answer) {
+    return resolveDirective(caseId,decisionId,option,snapshot,answer,"","","");
+  }
+  async function resolveDirective(caseId,decisionId,option,snapshot,answer,seatId,sessionId,directive) {
     if (submitting || pending || !manager || zone!=="secure") return;
     const current=epoch, opt=String(option||"");
+    const cleanSeat=String(seatId||"").trim();
+    const cleanSess=String(sessionId||"").trim();
+    const cleanDir=String(directive||"").trim();
     submitting=true;
     try {
       const res = await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({case_id:caseId,decision_id:decisionId,option:opt,answer:answer||undefined,snapshot_token:snapshot})});
+        body:JSON.stringify({
+          case_id:caseId,
+          decision_id:decisionId,
+          option:opt,
+          answer:answer||undefined,
+          seat_id:cleanSeat||undefined,
+          session_id:cleanSess||undefined,
+          directive:cleanDir||undefined,
+          snapshot_token:snapshot
+        })});
       if (current===epoch) {
         await refresh();
         if (current===epoch) {
-          const seat = String(res?.assigned_seat || "").trim();
-          const msg = opt==="admit_case"
+          const seat = String(res?.assigned_seat || cleanSeat || "").trim();
+          const msg = opt==="custom_directive"
             ? (seat
-              ? t("shell.done.case_proposal_assigned","제안된 케이스({id})를 확인하고 담당 에이전트({seat})에게 배속했습니다.",{id:caseId, seat})
-              : t("shell.done.case_proposal_confirmed","제안된 케이스({id})를 확인했습니다.",{id:caseId}))
-            : (opt==="resume_autonomous"
-              ? t("shell.done.agent_clarify_resumed","답변 및 지시를 반영해 담당 에이전트 자율 수행을 재개했습니다 ({id}).",{id:caseId})
-              : (opt==="complete_without_changes"
-                ? t("shell.done.agent_clarify_completed","코드 변경 없이 케이스({id})를 완료 처리했습니다.",{id:caseId})
-                : (opt.startsWith("merge_case:")
-                  ? t("shell.done.case_proposal_merged","제안된 이슈를 기존 케이스({id})에 연결했습니다.",{id:opt.slice(11)})
-                  : t("shell.done.decision","결정을 기록했습니다."))));
+              ? t("shell.done.custom_directive_seat","수기 실행 지침을 {seat} 에이전트에 전달했습니다 ({id}).",{id:caseId, seat})
+              : t("shell.done.custom_directive","수기 실행 지침을 전달했습니다 ({id}).",{id:caseId}))
+            : (opt==="admit_case"
+              ? (seat
+                ? t("shell.done.case_proposal_assigned","제안된 케이스({id})를 확인하고 담당 에이전트({seat})에게 배속했습니다.",{id:caseId, seat})
+                : t("shell.done.case_proposal_confirmed","제안된 케이스({id})를 확인했습니다.",{id:caseId}))
+              : (opt==="resume_autonomous"
+                ? t("shell.done.agent_clarify_resumed","답변 및 지시를 반영해 담당 에이전트 자율 수행을 재개했습니다 ({id}).",{id:caseId})
+                : (opt==="complete_without_changes"
+                  ? t("shell.done.agent_clarify_completed","코드 변경 없이 케이스({id})를 완료 처리했습니다.",{id:caseId})
+                  : (opt.startsWith("merge_case:")
+                    ? t("shell.done.case_proposal_merged","제안된 이슈를 기존 케이스({id})에 연결했습니다.",{id:opt.slice(11)})
+                    : t("shell.done.decision","결정을 기록했습니다.")))));
           showNotice(msg, false, true);
         }
       }
@@ -1773,7 +1792,7 @@ Use available project context. Return only JSON with title (string) and mileston
     getTheme: () => effectiveTheme(),
     toggleTheme,
     syncPreferenceControls: applyStaticLabels,
-    resolve, resolveQuick, prune, deployRelease, rollbackRelease,
+    resolve, resolveQuick, resolveDirective, prune, deployRelease, rollbackRelease,
     exportRetro, publishCaseReport, publishReleaseDoc,
     createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,

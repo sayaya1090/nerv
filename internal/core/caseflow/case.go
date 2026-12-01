@@ -382,7 +382,7 @@ func (c *Case) ResolveDecision(decisionID, actionOrOption string, extendMinutes 
 		return nil
 	}
 
-	validOpt := false
+	validOpt := actionOrOption == "custom_directive" && d.Kind != KindDeclassify
 	for _, opt := range d.Options {
 		if opt.OptionID == actionOrOption {
 			validOpt = true
@@ -398,7 +398,7 @@ func (c *Case) ResolveDecision(decisionID, actionOrOption string, extendMinutes 
 	c.Decisions[decisionID] = d
 
 	if d.Kind == KindCasePropose {
-		if d.IsApprovalOption(actionOrOption) {
+		if d.IsApprovalOption(actionOrOption) || actionOrOption == "custom_directive" {
 			c.State = Investigating
 			c.ResumeTarget = ""
 		} else {

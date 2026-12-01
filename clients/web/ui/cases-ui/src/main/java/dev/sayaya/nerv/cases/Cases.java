@@ -82,6 +82,19 @@ public class Cases implements EntryPoint {
         return SessionSuggestBox.resolveSessionTitle(payloadForSessionTitles, seatId, sessionId, caseGoal);
     }
 
+    private void appendSessionBadge(HTMLElement parent, String seatId, String sessionId, String caseGoal) {
+        if (sessionId == null || sessionId.isEmpty()) return;
+        String sessTitle = resolveCaseSessionTitle(seatId, sessionId, caseGoal);
+        String display = sessTitle.isEmpty() ? sessionId : sessTitle;
+        HTMLElement sBadge = add(parent, "small", "");
+        sBadge.className = "case-session-pill";
+        sBadge.setAttribute("data-tone", "neutral");
+        Icons.inline(sBadge, Icons.CODE_BRANCH);
+        add(sBadge, "span", display).className = "pill-text";
+        sBadge.title = display.equals(sessionId) ? sessionId : (display + " (" + sessionId + ")");
+        sBadge.setAttribute("data-session-id", sessionId);
+    }
+
     private static String suggestNextCaseId(JSONObject payload) {
         int maxNum = 0;
         Set<String> existing = new LinkedHashSet<>();
@@ -752,18 +765,14 @@ public class Cases implements EntryPoint {
             HTMLElement pills = add(c, "div", "");
             pills.className = "case-steer-pills";
             if (!cardAssignedSeat.isEmpty()) {
-                String sessTitle = resolveCaseSessionTitle(cardAssignedSeat, cardAssignedSess, str(row, "goal"));
                 HTMLElement assignPill = add(pills, "small", "");
                 assignPill.className = "case-seat-pill";
                 assignPill.setAttribute("data-tone", "neutral");
                 Icons.inline(assignPill, Icons.USERS);
                 add(assignPill, "span", cardAssignedSeat).className = "pill-text";
-                String tip = Labels.t("cases.s189", "배속 담당 에이전트") + ": " + cardAssignedSeat;
-                if (!sessTitle.isEmpty()) tip += " (" + sessTitle + ")";
-                else if (!cardAssignedSess.isEmpty()) tip += " (" + cardAssignedSess + ")";
-                assignPill.title = tip;
+                assignPill.title = cardAssignedSeat;
                 if (!cardAssignedSess.isEmpty()) {
-                    assignPill.setAttribute("data-session-id", cardAssignedSess);
+                    appendSessionBadge(pills, cardAssignedSeat, cardAssignedSess, str(row, "goal"));
                 }
             }
             if (!activeRuns.isEmpty()) {
@@ -1147,13 +1156,23 @@ public class Cases implements EntryPoint {
         String detailAssignedSeat = str(row, "assigned_seat");
         String detailAssignedSess = str(row, "assigned_session");
         if (!detailAssignedSeat.isEmpty()) {
-            String sessTitle = resolveCaseSessionTitle(detailAssignedSeat, detailAssignedSess, str(row, "goal"));
-            String assignVal = detailAssignedSeat + (sessTitle.isEmpty() ? "" : " (" + Labels.t("cases.s188", "세션: ") + sessTitle + ")");
-            fieldWithIcon(metricsGrid, Labels.t("cases.s189", "배속 담당 에이전트"), assignVal, Icons.USERS);
-            if (!detailAssignedSess.isEmpty() && metricsGrid.lastElementChild != null) {
-                HTMLElement lastField = (HTMLElement) metricsGrid.lastElementChild;
-                lastField.title = detailAssignedSess;
-                lastField.setAttribute("data-session-id", detailAssignedSess);
+            HTMLElement assignRow = add(metricsGrid, "div", "");
+            assignRow.className = "field";
+            HTMLElement lbl = add(assignRow, "span", "");
+            lbl.className = "field-label";
+            Icons.inline(lbl, Icons.USERS);
+            lbl.appendChild(DomGlobal.document.createTextNode(Labels.t("cases.s189", "담당 에이전트")));
+            HTMLElement chips = add(assignRow, "div", "");
+            chips.className = "case-assign-chips";
+            HTMLElement seatChip = add(chips, "small", "");
+            seatChip.className = "case-seat-pill";
+            seatChip.setAttribute("data-tone", "neutral");
+            Icons.inline(seatChip, Icons.USERS);
+            add(seatChip, "span", detailAssignedSeat).className = "pill-text";
+            seatChip.title = detailAssignedSeat;
+            if (!detailAssignedSess.isEmpty()) {
+                appendSessionBadge(chips, detailAssignedSeat, detailAssignedSess, str(row, "goal"));
+                assignRow.setAttribute("data-session-id", detailAssignedSess);
             }
         }
         populateCaseMetrics(metricsGrid, row, true);
@@ -1336,11 +1355,7 @@ public class Cases implements EntryPoint {
                 add(meta, "div", targetPrefix + (dir.isEmpty() ? Labels.t("cases.s153", "실행 중단") : dir)).className = "inquiry-q";
 
                 if (!noteSess.isEmpty()) {
-                    String sessTitle = resolveCaseSessionTitle(seat, noteSess, str(row, "goal"));
-                    HTMLElement sBadge = add(meta, "small", Labels.t("cases.s188", "세션: ") + sessTitle);
-                    sBadge.setAttribute("data-tone", "neutral");
-                    sBadge.title = noteSess;
-                    sBadge.setAttribute("data-session-id", noteSess);
+                    appendSessionBadge(meta, seat, noteSess, str(row, "goal"));
                 }
 
                 String actLabel = "interrupt_and_steer".equals(act) ? Labels.t("cases.s152", "실행 중단 후 새 지시 적용")
@@ -1638,11 +1653,7 @@ public class Cases implements EntryPoint {
         add(meta, "strong", who);
         String arSess = str(ar, "session_id");
         if (!arSess.isEmpty()) {
-            String sessTitle = resolveCaseSessionTitle(str(ar, "seat_id"), arSess, "");
-            HTMLElement sBadge = add(meta, "small", Labels.t("cases.s188", "세션: ") + sessTitle);
-            sBadge.setAttribute("data-tone", "neutral");
-            sBadge.title = arSess;
-            sBadge.setAttribute("data-session-id", arSess);
+            appendSessionBadge(meta, str(ar, "seat_id"), arSess, "");
         }
         add(meta, "small", Labels.t("cases.s159", "실시간 출력 중")).setAttribute("data-tone", "active");
 
@@ -1688,11 +1699,7 @@ public class Cases implements EntryPoint {
         add(meta, "strong", who);
         String roSess = str(ro, "session_id");
         if (!roSess.isEmpty()) {
-            String sessTitle = resolveCaseSessionTitle(str(ro, "seat_id"), roSess, "");
-            HTMLElement sBadge = add(meta, "small", Labels.t("cases.s188", "세션: ") + sessTitle);
-            sBadge.setAttribute("data-tone", "neutral");
-            sBadge.title = roSess;
-            sBadge.setAttribute("data-session-id", roSess);
+            appendSessionBadge(meta, str(ro, "seat_id"), roSess, "");
         }
 
         String badgeText = "interrupted".equals(status) ? Labels.t("cases.s161", "실행 중단됨")

@@ -68,5 +68,12 @@
   "inbox.sendFailed": "Failed to send",
   "inbox.retrySend": "Resend message",
   "inbox.instructionLabel": "Instructions for the agent",
-  "inbox.sendInstruction": "Send instructions"
+  "inbox.sendInstruction": "Send instructions",
+  "inbox.directiveTitle": "Manual execution directive (select agent & session)",
+  "inbox.directiveSeat": "Target agent",
+  "inbox.directiveSession": "Agent session",
+  "inbox.directiveNewSession": "Custom session ID",
+  "inbox.directiveLabel": "Execution directive",
+  "inbox.directivePlaceholder": "Enter specific instructions for the selected agent and session...",
+  "inbox.directiveSend": "Send directive & run"
 }

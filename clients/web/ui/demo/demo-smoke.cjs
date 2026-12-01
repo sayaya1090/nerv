@@ -295,9 +295,9 @@ async function run() {
     await manager.locator('#run-investigate-btn').click();
     await manager.getByText('원인 조사를 완료했습니다', {exact: false}).first().waitFor();
     await manager.locator('[data-case-tab="runs"]').click();
-    await manager.locator('#case-agent-output-feed [data-session-id="repro-sess-1"]').filter({hasText: '세션: 배치 쿼리 경합 지점 확인'}).first().waitFor();
+    await manager.locator('#case-agent-output-feed [data-session-id="repro-sess-1"]').filter({hasText: '배치 쿼리 경합 지점 확인'}).first().waitFor();
     await manager.locator('[data-case-tab="overview"]').click();
-    await manager.locator('[data-case-detail="CASE-WEB-01"] .field[data-session-id="repro-sess-1"]').filter({hasText: '세션: 배치 쿼리 경합 지점 확인'}).waitFor();
+    await manager.locator('[data-case-detail="CASE-WEB-01"] .field[data-session-id="repro-sess-1"]').filter({hasText: '배치 쿼리 경합 지점 확인'}).waitFor();
     await manager.locator('[data-case-tab="resources"]').click();
     await manager.locator('#submit-pact-btn').click();
     await manager.getByText('실행 계획 승인을 요청했습니다', {exact: false}).first().waitFor();
