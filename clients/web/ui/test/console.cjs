@@ -849,6 +849,7 @@ async function run() {
         const response = await route.fetch();
         const body = await response.json();
         const parent = body.cases.find(c => c.case_id === 'CASE-UI');
+        parent.submitted_results = [{seat:'lead',step:'review',report:'**Verified evidence**'}];
         parent.steps = [{step_id:'review',title:'Review dependencies',status:'in_progress'}];
         parent.peer_work = [{id:'handoff-a',todo_id:'review',step:'review',from:'lead',to:'orders-api',
           child_case:'CASE-CHILD',request:'Review dependencies',result:'Dependency review complete',status:'delivered'}];
@@ -862,6 +863,9 @@ async function run() {
     await handoff.waitForURL('**/cases/CASE-CHILD');
     await handoff.getByText('요청한 케이스 · CASE-UI',{exact:true}).click();
     await handoff.waitForURL('**/cases/CASE-UI');
+    await handoff.locator('.case-tab-btn[data-case-tab="resources"]').click();
+    await handoff.locator('summary').filter({hasText:'lead · review'}).click();
+    await handoff.getByText('Verified evidence',{exact:true}).waitFor();
     await handoff.unrouteAll({behavior:'wait'});
     await handoff.close();
 

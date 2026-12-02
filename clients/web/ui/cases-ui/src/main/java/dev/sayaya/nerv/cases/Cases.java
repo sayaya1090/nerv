@@ -1238,6 +1238,20 @@ public class Cases implements EntryPoint {
             if (id.equals(str(value.isObject(), "active_case_id"))) linked.set(linked.size(), value);
         }
         panelAt(issues, "issues", () -> renderCaseLinkedIssues(root(), id, payload), linked);
+        panelAt(artifacts, "submitted-results", () -> {
+            if (values(row, "submitted_results").isEmpty()) return;
+            HTMLElement section = add(root(), "section", "");
+            add(section, "h3", Labels.t("cases.submittedResults", "에이전트 제출 결과"));
+            for (JSONValue value : values(row, "submitted_results")) {
+                JSONObject result = value.isObject();
+                if (result == null) continue;
+                HTMLElement item = add(section, "details", "");
+                String task = str(result, "todo_id");
+                if (task.isEmpty()) task = str(result, "step");
+                add(item, "summary", str(result, "seat") + " · " + task);
+                renderMarkdown(item, str(result, "report"));
+            }
+        }, row.get("submitted_results"));
         panelAt(artifacts, "documents", () -> {
             renderDocReferences(root(), values(row, "doc_refs"));
             renderPublishedDocs(root(), values(row, "published_docs"));
@@ -1266,7 +1280,7 @@ public class Cases implements EntryPoint {
             renderAgentOutputFeed(feedParent, Host.canManage() && !finalized ? active : new ArrayList<>(), recent);
         }
         int runsCount = active.size() + recent.size() + values(row, "steering_notes").size();
-        int resourcesCount = linked.size() + values(row, "doc_refs").size() + values(row, "published_docs").size();
+        int resourcesCount = values(row, "submitted_results").size() + linked.size() + values(row, "doc_refs").size() + values(row, "published_docs").size();
         updateDetailTabLabel("runs", Labels.t("cases.s173", "수행 기록"), runsCount);
         updateDetailTabLabel("resources", Labels.t("cases.s174", "자료 및 고급 제어"), resourcesCount);
         panelAt(detailFooter, "actions", () -> renderDetailActions(id, row), fields(row, "can_export_retro", "can_publish_wiki", "archived", "state", "aborted", "can_archive"));

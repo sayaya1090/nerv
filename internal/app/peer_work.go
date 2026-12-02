@@ -73,6 +73,7 @@ type peerGroup struct {
 	c                    *caseflow.Case
 	owner                archetype.Seat
 	step, session, runID string
+	workspace, request   string
 	ctx                  context.Context
 	mu                   sync.Mutex
 	closed               bool
@@ -121,9 +122,26 @@ func (g *peerGroup) record(ctx context.Context, p PeerWork, prior string) (PeerW
 }
 func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessage) (any, error) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.closed || ctx.Err() != nil {
+		g.mu.Unlock()
 		return nil, errors.New("assignment ended")
+	}
+	if method == "ask_operator" {
+		g.mu.Unlock()
+		return g.askOperator(ctx, args)
+	}
+	defer g.mu.Unlock()
+	switch method {
+	case "get_assignment":
+		return g.assignment(ctx)
+	case "list_handoffs":
+		events, err := g.svc.store.ReadCase(ctx, g.c.ID, 0)
+		if err != nil {
+			return nil, err
+		}
+		return CasePeerWork(events), nil
+	case "submit_result":
+		return g.submitResult(ctx, args)
 	}
 	if method == "list_todos" || method == "update_todos" {
 		return g.manageTodos(method, args)
@@ -465,7 +483,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		if writable {
 			before = snapshotProtectedCellPaths(wc.Path)
 		}
-		out, err = s.withCasePeers(runCtx, c, st, p.ToSession, p.ID, p.ID, prompt, func(turnCtx context.Context, message string) (port.RunOutput, error) {
+		out, err = s.withCasePeers(runCtx, c, st, p.ToSession, p.ID, p.ID, wc.Path, prompt, func(turnCtx context.Context, message string) (port.RunOutput, error) {
 			if writable {
 				return d.Execute(turnCtx, port.ExecuteRequest{StartDir: st.StartDir, ResidentSession: s.writableSessionProvider(st) != nil, RunID: p.ID, CellPath: wc.Path, Zone: st.Zone, DirectPrompt: message, Task: pact.Task{Seat: st.SeatID, TaskID: p.ID, SessionID: p.ToSession, Zone: st.Zone}, MaxCostUSD: c.Appetite.MaxCostUSD, Endpoint: ep, Model: st.Model, OnOutput: outFn})
 			} else {
@@ -565,12 +583,12 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 
 // The owner can continue working after request_work returns. Deliver results as
 // they arrive, but only between native turns on the owner's original session.
-func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat archetype.Seat, session, step, runID, prompt string, call func(context.Context, string) (port.RunOutput, error)) (port.RunOutput, error) {
+func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat archetype.Seat, session, step, runID, workspace, prompt string, call func(context.Context, string) (port.RunOutput, error)) (port.RunOutput, error) {
 	if seat.Zone != c.Zone {
 		return call(ctx, prompt)
 	}
 	life, cancel := context.WithTimeout(ctx, time.Duration(max(1, c.Appetite.MaxMinutes-c.Appetite.SpentMinutes))*time.Minute)
-	g := &peerGroup{svc: s, c: c, owner: seat, session: session, step: step, runID: runID, ctx: life, results: make(chan peerResult)}
+	g := &peerGroup{svc: s, c: c, owner: seat, session: session, step: step, runID: runID, workspace: workspace, request: prompt, ctx: life, results: make(chan peerResult)}
 	defer func() { g.mu.Lock(); g.closed = true; g.mu.Unlock(); cancel(); g.wg.Wait() }()
 	events, err := s.store.ReadCase(life, c.ID, 0)
 	if err != nil {

@@ -807,6 +807,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		RecentOutputs    []app.CaseAgentOutputEntry     `json:"recent_outputs,omitempty"`
 		PeerWork         []app.PeerWork                 `json:"peer_work,omitempty"`
 		Steps            []app.CaseStep                 `json:"steps,omitempty"`
+		SubmittedResults []app.AssignmentResult `json:"submitted_results,omitempty"`
 		RemovedSteps     []app.CaseStep                 `json:"removed_steps,omitempty"`
 		CanArchive       bool                           `json:"can_archive"`
 		Archived         bool                           `json:"archived,omitempty"`
@@ -1102,7 +1103,9 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		}
 		allSteeringNotes = append(allSteeringNotes, steeringNotes...)
 		allRecentOutputs = append(allRecentOutputs, recentOutputs...)
+		var submissions []app.AssignmentResult
 		if r.URL.Query().Get("report_case") == cCopy.ID {
+			submissions = app.AssignmentResults(pc.evs)
 			for i := range recentOutputs {
 				recentOutputs[i].Report = s.svc.LoadOutputReport(recentOutputs[i], z)
 			}
@@ -1127,6 +1130,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			RecentOutputs:    recentOutputs,
 			Steps:            steps,
 			RemovedSteps:     removedSteps,
+			SubmittedResults: submissions,
 			PeerWork:         app.CasePeerWork(pc.evs),
 			CanArchive:       app.CanArchiveCase(c, len(caseActiveRuns) > 0),
 			Archived:         archMeta.Archived,

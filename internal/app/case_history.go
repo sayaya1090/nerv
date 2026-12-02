@@ -41,7 +41,7 @@ func (s *Service) caseHistory(ctx context.Context, seat archetype.Seat, args jso
 		if !fs.ValidPath(q.ID) || strings.Contains(q.ID, "/") || q.ID == "." {
 			return nil, errors.New("invalid case ID")
 		}
-		c, err := s.LoadCase(ctx, q.ID)
+		c, events, err := s.LoadCaseWithEvents(ctx, q.ID)
 		if err != nil || c == nil || c.Zone != seat.Zone {
 			return nil, errors.New("case unavailable")
 		}
@@ -52,7 +52,7 @@ func (s *Service) caseHistory(ctx context.Context, seat archetype.Seat, args jso
 				break
 			}
 		}
-		return map[string]any{"case_id": c.ID, "goal": c.Goal, "state": c.State, "results": results}, nil
+		return map[string]any{"case_id": c.ID, "goal": c.Goal, "state": c.State, "results": results, "submitted_results": AssignmentResults(events)}, nil
 	}
 	ids, err := s.store.ListCases(ctx)
 	if err != nil {

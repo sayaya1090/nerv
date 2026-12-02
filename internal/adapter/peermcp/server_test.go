@@ -49,15 +49,25 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 	initRes := request("initialize", 1)
 	instr, _ := initRes["instructions"].(string)
 	toolsRes := request("tools/list", 2)["tools"].([]any)
-	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "hand off") || len(toolsRes) != 7 {
+	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "hand off") || len(toolsRes) != 11 {
 		t.Fatalf("missing discovery or handoff instructions: init=%+v tools=%d", initRes, len(toolsRes))
 	}
+	newTools := map[string]bool{"get_assignment": false, "list_handoffs": false, "ask_operator": false, "submit_result": false}
 	foundHandoff := false
 	for _, rawTool := range toolsRes {
 		tm, _ := rawTool.(map[string]any)
+		name, _ := tm["name"].(string)
+		if _, expected := newTools[name]; expected {
+			newTools[name] = true
+		}
 		if tm["name"] == "request_work" {
 			desc, _ := tm["description"].(string)
 			foundHandoff = strings.Contains(strings.ToLower(desc), "hand off")
+		}
+	}
+	for name, found := range newTools {
+		if !found {
+			t.Fatalf("missing tool %s", name)
 		}
 	}
 	if !foundHandoff {

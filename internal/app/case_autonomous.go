@@ -1191,7 +1191,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 		start := time.Now()
 		var execErr error
-		out, execErr = s.withCasePeers(execCtx, c, seat, sessID, "case_solve", runID, turnPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
+		out, execErr = s.withCasePeers(execCtx, c, seat, sessID, "case_solve", runID, workCell.Path, turnPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
 			return del.Execute(callCtx, port.ExecuteRequest{
 				OnQuestion:      s.nativeCaseQuestion(c, seat.SeatID, sessID, "case_solve", runID),
 				ResidentSession: provider != nil,
@@ -1854,7 +1854,7 @@ func (s *Service) solveCaseBySteps(
 		}
 		var out port.RunOutput
 		var execErr error
-		out, execErr = s.withCasePeers(execCtx, c, stepSeat, stepSessID, workingSteps[i].StepID, runID, stepPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
+		out, execErr = s.withCasePeers(execCtx, c, stepSeat, stepSessID, workingSteps[i].StepID, runID, workCell.Path, stepPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
 			if canWrite {
 				execReq.DirectPrompt = message
 				return del.Execute(callCtx, execReq)

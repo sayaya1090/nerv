@@ -181,7 +181,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	}
 	var out port.RunOutput
 	if req.autonomous {
-		out, err = s.withCasePeers(invCtx, c, seat, sessID, "uphill_consult", runID, prompt, consult)
+		out, err = s.withCasePeers(invCtx, c, seat, sessID, "uphill_consult", runID, workCell.Path, prompt, consult)
 	} else {
 		out, err = consult(invCtx, prompt)
 	}

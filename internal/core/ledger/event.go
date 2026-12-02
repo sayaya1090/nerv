@@ -41,23 +41,24 @@ const (
 
 // Case ledger fact event vocabulary (must match docs/CONTRACTS.md §1.2).
 const (
-	CaseOpened        Type = "case.opened"
-	EvidenceRecorded  Type = "evidence.recorded"
-	HillMoved         Type = "hill.moved"
-	CaseClosed        Type = "case.closed"
-	DecisionRequested Type = "decision.requested"
-	DecisionInquired  Type = "decision.inquired"
-	DecisionResolved  Type = "decision.resolved"
-	PactDrafted       Type = "pact.drafted"
-	PactRevised       Type = "pact.revised"
-	PactRatified      Type = "pact.ratified"
-	CellCheckpoint    Type = "cell.checkpoint"
-	CellCompleted     Type = "cell.completed"
-	GateEvaluated     Type = "gate.evaluated"
-	PeerWorkUpdated   Type = "peer.work_updated"
-	HandoffRated      Type = "handoff.rated"
-	DocReferenced     Type = "doc.referenced"
-	RetroExported     Type = "retro.exported"
+	CaseOpened                Type = "case.opened"
+	EvidenceRecorded          Type = "evidence.recorded"
+	HillMoved                 Type = "hill.moved"
+	CaseClosed                Type = "case.closed"
+	DecisionRequested         Type = "decision.requested"
+	DecisionInquired          Type = "decision.inquired"
+	DecisionResolved          Type = "decision.resolved"
+	PactDrafted               Type = "pact.drafted"
+	PactRevised               Type = "pact.revised"
+	PactRatified              Type = "pact.ratified"
+	CellCheckpoint            Type = "cell.checkpoint"
+	CellCompleted             Type = "cell.completed"
+	GateEvaluated             Type = "gate.evaluated"
+	AssignmentResultSubmitted Type = "assignment.result_submitted"
+	PeerWorkUpdated           Type = "peer.work_updated"
+	HandoffRated              Type = "handoff.rated"
+	DocReferenced             Type = "doc.referenced"
+	RetroExported             Type = "retro.exported"
 )
 
 // GlobalFactTypes returns the canonical global ledger vocabulary.
@@ -80,7 +81,7 @@ func CaseFactTypes() []Type {
 		CaseOpened, EvidenceRecorded, HillMoved, CaseClosed,
 		DecisionRequested, DecisionInquired, DecisionResolved,
 		PactDrafted, PactRevised, PactRatified,
-		CellCheckpoint, CellCompleted, GateEvaluated, HandoffRated, PeerWorkUpdated,
+		CellCheckpoint, CellCompleted, GateEvaluated, HandoffRated, PeerWorkUpdated, AssignmentResultSubmitted,
 		DocReferenced, RetroExported,
 	}
 }
