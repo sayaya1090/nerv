@@ -626,7 +626,7 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 			rep.Blockers = append(rep.Blockers, fmt.Sprintf("포함된 이슈 %s 정보를 찾을 수 없음", issID))
 			continue
 		}
-		if iss.Status != IssueVerified && iss.Status != IssueScheduled && iss.Status != IssueReleased {
+		if iss.Status != IssueVerified && iss.Status != IssueScheduled && iss.Status != IssueReleased && iss.Status != IssueWontFix && iss.Status != "closed" {
 			rep.Blockers = append(rep.Blockers, fmt.Sprintf("포함된 이슈 미해결: %s (%s, 현재 상태: %s)",
 				iss.IssueID, iss.Title, iss.Status))
 		}
