@@ -484,9 +484,9 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 	}
 	menus = append(menus,
 		MenuEntry{ID: "cases", Title: "케이스", Path: "/cases", Badge: visibleCases},
+		MenuEntry{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases"},
 		MenuEntry{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
 		MenuEntry{ID: "seats", Title: "담당 에이전트", Path: "/seats"},
-		MenuEntry{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases"},
 		MenuEntry{ID: "agents", Title: "런타임 상태", Path: "/agents"},
 		MenuEntry{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
 	)

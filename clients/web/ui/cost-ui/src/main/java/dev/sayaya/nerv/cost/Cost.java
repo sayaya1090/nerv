@@ -30,12 +30,20 @@ public class Cost implements EntryPoint {
 
         List<JSONValue> bySeat = values(payload, "by_seat");
         List<JSONValue> byDelegate = values(payload, "by_delegate");
-        List<JSONValue> byCase = values(payload, "by_case");
+        List<JSONValue> byCaseRaw = values(payload, "by_case");
+        List<JSONObject> activeCases = new java.util.ArrayList<>();
+        for (JSONValue cv : byCaseRaw) {
+            JSONObject cr = cv == null ? null : cv.isObject();
+            if (cr != null && !bool(cr, "archived")) {
+                activeCases.add(cr);
+            }
+        }
+        List<JSONValue> byRelease = values(payload, "by_release");
 
         JSONObject cache = obj(payload, "cache_usage");
         panel("summary", () -> renderSummaryPanel(totalTokens, retryWaste, totalCost, firstPassRate, aq, cache), totalTokens, retryWaste, totalCost, firstPassRate, aq, cache);
 
-        if (bySeat.isEmpty() && byDelegate.isEmpty() && byCase.isEmpty()) {
+        if (bySeat.isEmpty() && byDelegate.isEmpty() && activeCases.isEmpty() && byRelease.isEmpty()) {
             panel("empty", () -> empty(Labels.t("cost.s001", "집계된 실행 비용 및 토큰 기록이 없습니다.")));
             return;
         }
@@ -92,7 +100,7 @@ public class Cost implements EntryPoint {
             }
         }, byDelegate);
 
-        if (!byCase.isEmpty()) panel("byCase", () -> {
+        if (!activeCases.isEmpty()) panel("byCase", () -> {
             HTMLElement panel = add(root(), "section", "");
             panel.className = "flow-panel cost-section";
             HTMLElement head = add(panel, "header", "");
@@ -100,13 +108,11 @@ public class Cost implements EntryPoint {
             HTMLElement titles = add(head, "div", "");
             add(titles, "p", "CASE APPETITE & COST").className = "eyebrow";
             add(titles, "h3", Labels.t("cost.s023", "케이스별 시간 및 비용 예산 소진 현황"));
-            add(head, "span", byCase.size() + Labels.t("cost.s024", "개 케이스")).className = "panel-sub";
+            add(head, "span", activeCases.size() + Labels.t("cost.s024", "개 케이스")).className = "panel-sub";
 
             HTMLElement grid = add(panel, "div", "");
             grid.className = "scheduler-grid";
-            for (JSONValue cv : byCase) {
-                JSONObject cr = cv.isObject();
-                if (cr == null) continue;
+            for (JSONObject cr : activeCases) {
                 String cid = str(cr, "case_id");
                 String st = str(cr, "state");
                 double spentCost = num(cr, "spent_cost_usd");
@@ -123,7 +129,44 @@ public class Cost implements EntryPoint {
                 field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(cr, "gates_passed")) + " / " + Math.round(num(cr, "gates_total"))
                         + " (" + pct(num(cr, "first_pass_gate_rate")) + ")");
             }
-        }, byCase);
+        }, activeCases);
+
+        if (!byRelease.isEmpty()) panel("byRelease", () -> {
+            HTMLElement panel = add(root(), "section", "");
+            panel.className = "flow-panel cost-section";
+            HTMLElement head = add(panel, "header", "");
+            head.className = "panel-head";
+            HTMLElement titles = add(head, "div", "");
+            add(titles, "p", "RELEASE APPETITE & COST").className = "eyebrow";
+            add(titles, "h3", Labels.t("cost.s030", "릴리즈별 시간 한도 및 비용 한도 소진 현황"));
+            add(head, "span", byRelease.size() + Labels.t("cost.s031", "개 릴리즈")).className = "panel-sub";
+
+            HTMLElement grid = add(panel, "div", "");
+            grid.className = "scheduler-grid";
+            for (JSONValue rv : byRelease) {
+                JSONObject rr = rv == null ? null : rv.isObject();
+                if (rr == null) continue;
+                String rid = str(rr, "release_id");
+                String ver = str(rr, "version");
+                String title = str(rr, "title");
+                String st = str(rr, "state");
+                double spentCost = num(rr, "spent_cost_usd");
+                double maxCost = num(rr, "max_cost_usd");
+                String tone = "released".equals(st) ? "done"
+                        : ("rolled_back".equals(st) ? "error"
+                        : (maxCost > 0 && spentCost > maxCost * 0.85 ? "warn" : "active"));
+                String heading = title.isEmpty() ? rid : (ver.isEmpty() ? title : (ver + " " + title));
+                HTMLElement c = cardIn(grid, rid + " / " + Math.round(num(rr, "case_count")) + "개 케이스", heading, st, tone);
+                makeCardTitleClickable(c, () -> Host.go("/releases"));
+                field(c, Labels.t("cost.s025", "비용 소진"), "$" + fmtUsd(spentCost) + " / $" + fmtUsd(maxCost));
+                progress(c, spentCost, maxCost > 0 ? maxCost : 1.0);
+                field(c, Labels.t("cost.s026", "시간 소진"), Math.round(num(rr, "spent_minutes")) + " / " + Math.round(num(rr, "max_minutes")) + Labels.t("cost.s027", "분"));
+                field(c, Labels.t("cost.s018", "소비 토큰"), fmtInt(num(rr, "tokens_used"))
+                        + " (" + Labels.t("cost.s028", "낭비 ") + fmtInt(num(rr, "retry_waste_tokens")) + ")");
+                field(c, Labels.t("cost.s029", "관문 통과"), Math.round(num(rr, "gates_passed")) + " / " + Math.round(num(rr, "gates_total"))
+                        + " (" + pct(num(rr, "first_pass_gate_rate")) + ")");
+            }
+        }, byRelease);
     }
 
     private void renderSummaryPanel(double totalTokens, double retryWaste, double totalCost, double firstPassRate, JSONObject aq, JSONObject cache) {

@@ -48,6 +48,7 @@ type CaseUsageRow struct {
 	CaseID            string             `json:"case_id"`
 	Zone              zone.Zone          `json:"zone"`
 	State             caseflow.HillState `json:"state"`
+	Archived          bool               `json:"archived,omitempty"`
 	TokensUsed        int                `json:"tokens_used"`
 	RetryWasteTokens  int                `json:"retry_waste_tokens"`
 	SpentMinutes      int                `json:"spent_minutes"`
@@ -57,6 +58,26 @@ type CaseUsageRow struct {
 	GatesPassed       int                `json:"gates_passed"`
 	GatesTotal        int                `json:"gates_total"`
 	FirstPassGateRate float64            `json:"first_pass_gate_rate"`
+}
+
+// ReleaseUsageRow summarizes appetite burn, token usage, retry waste, and gate pass rate per Release
+// by aggregating across its included Cases.
+type ReleaseUsageRow struct {
+	ReleaseID         string                `json:"release_id"`
+	Version           string                `json:"version"`
+	Title             string                `json:"title"`
+	Zone              zone.Zone             `json:"zone"`
+	State             delivery.ReleaseState `json:"state"`
+	CaseCount         int                   `json:"case_count"`
+	TokensUsed        int                   `json:"tokens_used"`
+	RetryWasteTokens  int                   `json:"retry_waste_tokens"`
+	SpentMinutes      int                   `json:"spent_minutes"`
+	MaxMinutes        int                   `json:"max_minutes"`
+	SpentCostUSD      float64               `json:"spent_cost_usd"`
+	MaxCostUSD        float64               `json:"max_cost_usd"`
+	GatesPassed       int                   `json:"gates_passed"`
+	GatesTotal        int                   `json:"gates_total"`
+	FirstPassGateRate float64               `json:"first_pass_gate_rate"`
 }
 
 // UsageProjection aggregates token consumption, retry waste, first-pass gate rates, and rubber-stamp
@@ -71,6 +92,7 @@ type UsageProjection struct {
 	BySeat                []SeatUsageRow                   `json:"by_seat"`
 	ByDelegate            []DelegateUsageRow               `json:"by_delegate"`
 	ByCase                []CaseUsageRow                   `json:"by_case"`
+	ByRelease             []ReleaseUsageRow                `json:"by_release"`
 	ApprovalQuality       telemetry.ApprovalQualityMetrics `json:"approval_quality"`
 }
 
@@ -85,6 +107,7 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 		BySeat:     []SeatUsageRow{},
 		ByDelegate: []DelegateUsageRow{},
 		ByCase:     []CaseUsageRow{},
+		ByRelease:  []ReleaseUsageRow{},
 	}
 
 	addCacheUsage := func(u *port.CacheUsage) {
@@ -103,8 +126,9 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 	}
 
 	rolledBackCases := make(map[string]bool)
-	if rels, rErr := s.ListReleases(ctx, readerZone); rErr == nil {
-		for _, rel := range rels {
+	relsByID, rErr := s.ListReleases(ctx, readerZone)
+	if rErr == nil {
+		for _, rel := range relsByID {
 			if rel.State == delivery.ReleaseRolledBack {
 				for _, cid := range rel.IncludedCases {
 					rolledBackCases[cid] = true
@@ -201,6 +225,7 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 			CaseID:       c.ID,
 			Zone:         c.Zone,
 			State:        c.State,
+			Archived:     s.GetCaseArchive(c.ID, readerZone, c.Zone).Archived,
 			SpentMinutes: c.Appetite.SpentMinutes,
 			MaxMinutes:   c.Appetite.MaxMinutes,
 			SpentCostUSD: c.Appetite.SpentCostUSD,
@@ -613,6 +638,51 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 			dr.FirstPassGateRate = float64(dr.FirstPassGates) / float64(dr.GatesTotal)
 		}
 		proj.ByDelegate = append(proj.ByDelegate, dr)
+	}
+
+	// Aggregate per-release time, cost, and token burn across each release's included cases.
+	if len(relsByID) > 0 {
+		relKeys := make([]string, 0, len(relsByID))
+		for id := range relsByID {
+			relKeys = append(relKeys, id)
+		}
+		slices.Sort(relKeys)
+		for _, rid := range relKeys {
+			rel := relsByID[rid]
+			if readerZone == zone.Open && rel.Zone != zone.Open {
+				continue
+			}
+			rr := ReleaseUsageRow{
+				ReleaseID: rel.ReleaseID,
+				Version:   rel.Version,
+				Title:     rel.Title,
+				Zone:      rel.Zone,
+				State:     rel.State,
+			}
+			seenCase := make(map[string]bool)
+			for _, cid := range rel.IncludedCases {
+				if seenCase[cid] {
+					continue
+				}
+				seenCase[cid] = true
+				rr.CaseCount++
+				if idx, ok := caseIdxByID[cid]; ok {
+					cr := proj.ByCase[idx]
+					rr.TokensUsed += cr.TokensUsed
+					rr.RetryWasteTokens += cr.RetryWasteTokens
+					rr.SpentMinutes += cr.SpentMinutes
+					rr.MaxMinutes += cr.MaxMinutes
+					rr.SpentCostUSD += cr.SpentCostUSD
+					rr.MaxCostUSD += cr.MaxCostUSD
+					rr.GatesPassed += cr.GatesPassed
+					rr.GatesTotal += cr.GatesTotal
+				}
+			}
+			if rr.GatesTotal > 0 {
+				rr.FirstPassGateRate = float64(rr.GatesPassed) / float64(rr.GatesTotal)
+			}
+			proj.ByRelease = append(proj.ByRelease, rr)
+		}
 	}
 
 	proj.ApprovalQuality = telemetry.ComputeApprovalQuality(decisionSamples)

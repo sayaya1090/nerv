@@ -4915,3 +4915,69 @@ details.md-tool-call > summary.md-tool-summary:hover {
   padding: 12px 16px;
   color: var(--md-sys-color-on-surface-variant);
 }
+
+/* Clickable agent pill in Case detail */
+.clickable-pill {
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.clickable-pill:hover {
+  border-color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, var(--md-sys-color-surface));
+}
+
+/* Material Design 3 disclosure affordance for all collapsible <details> summaries */
+details > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--md-sys-shape-corner-small);
+  transition: background-color 0.15s ease, color 0.15s ease;
+  user-select: none;
+}
+details > summary::-webkit-details-marker {
+  display: none;
+}
+details > summary::marker {
+  content: "";
+}
+details > summary::after {
+  content: "";
+  margin-left: auto;
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--md-sys-color-on-surface-variant);
+  border-bottom: 2px solid var(--md-sys-color-on-surface-variant);
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform 0.18s cubic-bezier(0.2, 0, 0, 1), border-color 0.15s ease;
+}
+details[open] > summary::after {
+  transform: rotate(-135deg) translateY(-1px);
+  border-color: var(--md-sys-color-primary);
+}
+details > summary:hover {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+}
+details > summary:hover::after {
+  border-color: var(--md-sys-color-primary);
+}
+details > summary:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+.form-summary,
+.rel-advanced-summary,
+.doc-reader > summary,
+.evidence-gate > summary,
+.inquiry-box > summary {
+  padding: 6px 10px;
+  margin: -6px -10px;
+}
+details[open] > .form-summary,
+details[open] > .rel-advanced-summary,
+details[open] > .doc-reader > summary {
+  margin-bottom: 6px;
+}
