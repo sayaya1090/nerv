@@ -49,6 +49,7 @@ type StreamEnvelope struct {
 }
 
 type streamTicket struct {
+	life    context.Context
 	priv    authPrivilege
 	zone    zone.Zone
 	expires time.Time
@@ -72,7 +73,7 @@ func newStreamHub(ttl time.Duration) *streamHub {
 	return &streamHub{feeds: make(map[zone.Zone]*zoneFeed), ttl: ttl, tickets: make(map[string]streamTicket), caseZones: make(map[string]zone.Zone)}
 }
 
-func (h *streamHub) issue(priv authPrivilege, z zone.Zone) (string, time.Time, error) {
+func (h *streamHub) issue(priv authPrivilege, z zone.Zone, lifetime ...context.Context) (string, time.Time, error) {
 	tok, err := randomHexToken()
 	if err != nil {
 		return "", time.Time{}, err
@@ -86,7 +87,11 @@ func (h *streamHub) issue(priv authPrivilege, z zone.Zone) (string, time.Time, e
 			delete(h.tickets, k)
 		}
 	}
-	h.tickets[tok] = streamTicket{priv: priv, zone: z, expires: exp}
+	var life context.Context
+	if len(lifetime) > 0 {
+		life = lifetime[0]
+	}
+	h.tickets[tok] = streamTicket{life: life, priv: priv, zone: z, expires: exp}
 	return tok, exp, nil
 }
 
@@ -96,7 +101,7 @@ func (h *streamHub) consume(tok string) (streamTicket, bool) {
 	defer h.mu.Unlock()
 	t, ok := h.tickets[tok]
 	delete(h.tickets, tok)
-	if !ok || time.Now().After(t.expires) {
+	if !ok || (t.life != nil && t.life.Err() != nil) || time.Now().After(t.expires) {
 		return streamTicket{}, false
 	}
 	return t, true
@@ -112,7 +117,11 @@ func (s *Server) handleStreamTicket(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tok, exp, err := s.stream.issue(priv, z)
+	var life context.Context
+	if session := requestSession(r); session != nil {
+		life = session.life
+	}
+	tok, exp, err := s.stream.issue(priv, z, life)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "ticket generation failed")
 		return
@@ -157,6 +166,10 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	if ticket.life != nil {
+		stop := context.AfterFunc(ticket.life, func() { _ = conn.Close() })
+		defer stop()
+	}
 	conn.SetReadLimit(streamMaxClientFrame)
 
 	z := ticket.zone

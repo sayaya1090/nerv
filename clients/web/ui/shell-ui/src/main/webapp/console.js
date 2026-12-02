@@ -24,6 +24,7 @@
   const modules = new Map();
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
+  let externalLogin = false, canOperate = false, canSwitchZone = false;
   let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", lastMainPath = "", syncPulseTimer, progressTimer;
   let connection, refreshTimer, pending, submitting = false, evidenceInvalidated, navInFlight = false;
 
@@ -252,8 +253,8 @@
 
   async function request(path, options = {}) {
     const reqUrl = path.startsWith("/") ? BASE + path : path;
-    const res = await fetch(reqUrl, {...options, credentials:"omit", cache:"no-store",
-      headers:{"X-Nerv-Token":token, ...options.headers}});
+    const res = await fetch(reqUrl, {...options, credentials:externalLogin ? "same-origin" : "omit", cache:"no-store",
+      headers:{...(token ? {"X-Nerv-Token":token} : {}), ...options.headers}});
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       const err = new Error(body.error || t("shell.error.server","서버 응답 오류 ({status})",{status:res.status}));
@@ -428,6 +429,8 @@
   }
   function endSession(message = "") {
     epoch++;
+    externalLogin = false; canOperate = false; canSwitchZone = false;
+    $("user-dialog").close();
     token = ""; zone = ""; menus = []; manager = false;
     lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
     evidenceInvalidated?.("*");
@@ -843,7 +846,11 @@
     document.documentElement.setAttribute("data-zone", zone || "");
     menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && m.path === "/"+m.id);
     if ($("zone").value !== zone) $("zone").value=zone;
-    $("zone").disabled=!manager;
+    manager = Boolean(data.can_manage);
+    canSwitchZone = Boolean(data.can_switch_zone ?? manager);
+    canOperate = Boolean(data.can_operate ?? manager) && (!manager || zone === "secure");
+    $("zone").disabled=!canSwitchZone;
+    $("manage-users").hidden=!data.user_management;
   }
   function hasActiveFormInteractionInView() {
     const view = $("nerv-view");
@@ -982,7 +989,6 @@
     try {
       const data=await request("/api/menus"+(selected?"?zone="+selected:""));
       if (current!==epoch) return;
-      if (!selected) manager = Boolean(data.can_manage ?? (data.zone==="secure"));
       applyMenu(data); $("refresh").disabled=false;
       const entryPath = appPath();
       if (entryPath==="/" || (selected && !menuPath()) || (!manager && entryPath==="/inbox"))
@@ -1107,7 +1113,7 @@
     openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
   }
   async function postManagerAction(path, body, opts = {}) {
-    if (submitting || !manager || zone !== "secure") {
+    if (submitting || !(opts.caseWork ? canOperate : manager && zone === "secure")) {
       if (typeof opts.onError === "function") opts.onError(new Error("busy"));
       return;
     }
@@ -1279,6 +1285,7 @@
       ...(cleanPrompt ? {prompt: cleanPrompt} : {}),
       ...(resetFresh ? {reset_fresh: true} : {})
     }, {
+      caseWork: true,
       interruptible: true,
       targetPath: "/cases/" + encodeURIComponent(caseId),
       onResult: res => {
@@ -1584,7 +1591,7 @@ Use available project context. Return only JSON with title (string) and mileston
   }
   async function steerCase(caseId, bodyJson, onDone) {
     const cid = String(caseId || "").trim();
-    if (!cid || steering || !manager || zone !== "secure") return;
+    if (!cid || steering || !canOperate) return;
     let parsed = {};
     try { parsed = JSON.parse(String(bodyJson || "{}")); } catch { /* ignore */ }
     const act = String(parsed.action || "nudge");
@@ -1872,6 +1879,48 @@ Use available project context. Return only JSON with title (string) and mileston
     attachShadowRule("md-outlined-field", fieldLabelCSS);
     attachShadowRule("md-filled-field", fieldLabelCSS);
   }
+  function setupUserManagement() {
+    const dialog=$("user-dialog"), role=$("user-role"), scope=$("user-scope"), subject=$("user-subject");
+    let issuer="";
+    const setScope=()=>{scope.disabled=role.value==="admin"; if(scope.disabled)scope.value="secure";};
+    role.onchange=setScope;
+    async function load() {
+      const data=await request("/api/users");
+      issuer=data.issuer;
+      $("user-issuer").textContent=issuer;
+      const list=$("user-list"); list.replaceChildren();
+      for(const user of data.users || []) {
+        const row=document.createElement("li"), edit=document.createElement("button"), revoke=document.createElement("button");
+        edit.textContent=user.subject+" · "+t("auth."+user.role,user.role)+" · "+user.scope;
+        edit.onclick=()=>{subject.value=user.subject;role.value=user.role;scope.value=user.scope;setScope();};
+        revoke.textContent=t("auth.revoke","접근 회수");
+        revoke.onclick=async ()=>{
+          try { await save(user,"DELETE"); } catch(e){$("user-error").textContent=e.message;}
+        };
+        const end=document.createElement("button");
+        end.textContent=t("auth.end","세션 종료");
+        end.onclick=async ()=>{
+          try { await save(user,"POST"); } catch(e){$("user-error").textContent=e.message;}
+        };
+        row.append(edit,end,revoke); list.append(row);
+      }
+    }
+    async function save(user,method) {
+      $("user-error").textContent="";
+      await request(method==="POST"?"/api/users/end-sessions":"/api/users",{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(user)});
+      subject.value=""; await load();
+    }
+    $("manage-users").onclick=async ()=>{
+      $("user-error").textContent="";
+      try { await load(); dialog.showModal(); } catch(e){ fail(e); }
+    };
+    $("close-users").onclick=()=>dialog.close();
+    $("user-form").onsubmit=async e=>{
+      e.preventDefault();
+      try { await save({issuer,subject:subject.value.trim(),role:role.value,scope:scope.value},"PUT"); }
+      catch(err){$("user-error").textContent=err.message;}
+    };
+  }
   async function start() {
     installSingleLineInputGuards();
     await loadLabels(pickLang());
@@ -1880,6 +1929,7 @@ Use available project context. Return only JSON with title (string) and mileston
     window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change",renderThemeToggles);
     const submitLogin = async () => {
       if ($("connect").disabled) return;
+      externalLogin=false;
       token=unwrapTokenInput($("token").value);
       if (!token) return;
       $("token").value=""; $("login-error").textContent=""; $("connect").disabled=true;
@@ -1897,7 +1947,22 @@ Use available project context. Return only JSON with title (string) and mileston
       }
     });
     $("zone").onchange=()=>enter($("zone").value);
-    $("logout").onclick=()=>endSession();
+    $("logout").onclick=async ()=>{
+      if (externalLogin) {
+        try {await request("/api/logout",{method:"POST"});} catch(err){if(err.status!==401){fail(err);return;}}
+      }
+      endSession();
+    };
+    setupUserManagement();
+    $("external-login").onclick=()=>location.assign(BASE+"/auth/login");
+    try {
+      const options=await request("/auth/options");
+      $("external-login").hidden=!options.oidc;
+      if (options.oidc && !token && !$("login").hidden) {
+        externalLogin=true;
+        try {await request("/api/menus"); await enter("");} catch { externalLogin=false; }
+      }
+    } catch { /* A token-only server can still be used. */ }
     const openSettings = e => {
       e?.preventDefault?.();
       window.__nervRail?.close?.();
@@ -1911,12 +1976,13 @@ Use available project context. Return only JSON with title (string) and mileston
     $("cancel").onclick=()=>closeConfirm();
     $("confirm").addEventListener("close",()=>{pending=null;});
     $("apply").onclick=submitDecision;
-    window.addEventListener("popstate",()=>{if(token)render();});
+    window.addEventListener("popstate",()=>{if(token || externalLogin)render();});
   }
   window.NervConsole=Object.freeze({
     register, renderPanel, onPageCleanup, start, go,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
-    switchZone: z => { if (token && manager) enter(String(z || "secure")); },
+    switchZone: z => { if ((token || externalLogin) && canSwitchZone) enter(String(z || "secure")); },
+    canOperate: () => canOperate,
     canManage: () => Boolean(manager && zone === "secure"),
     currentZone: () => zone,
     getLang: () => lang,

@@ -20,6 +20,7 @@ public final class Host {
     public static native void goBack();
     public static native void switchZone(String targetZone);
     public static native boolean canManage();
+    public static native boolean canOperate();
     public static native String currentZone();
     public static native String getLang();
     public static native void setLang(String lang);

@@ -238,7 +238,21 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	var provider web.IdentityProvider
+	if issuer := os.Getenv("NERV_OIDC_ISSUER"); issuer != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		secret := os.Getenv("NERV_OIDC_CLIENT_SECRET")
+		os.Unsetenv("NERV_OIDC_CLIENT_SECRET")
+		provider, err = web.NewOIDC(ctx, issuer, os.Getenv("NERV_OIDC_CLIENT_ID"), secret, os.Getenv("NERV_OIDC_CALLBACK"))
+		cancel()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "OIDC initialization:", err)
+			os.Exit(1)
+		}
+	}
 	srv, err := web.NewServer(svc, st, web.Config{
+		IdentityProvider:        provider,
+		UserFile:                filepath.Join(statePath, "web-users.json"),
 		NodeCatalog:             directory,
 		SessionToken:            os.Getenv("NERV_WEB_TOKEN"),
 		OpenToken:               os.Getenv("NERV_WEB_OPEN_TOKEN"),

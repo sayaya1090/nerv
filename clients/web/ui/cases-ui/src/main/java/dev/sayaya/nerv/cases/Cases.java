@@ -1272,7 +1272,7 @@ public class Cases implements EntryPoint {
         List<JSONValue> active = values(row, "active_runs"), recent = values(row, "recent_outputs");
         JSONObject routing = fields(payload, "seats", "seat_sessions", "seat_session_meta", "preferred_sessions", "repo_default_branches");
         JSONArray runTargets = targets(active), recentTargets = targets(recent);
-        if (Host.canManage() && str(row,"parent_case").isEmpty()) {
+        if (Host.canOperate() && str(row,"parent_case").isEmpty()) {
             panelAt(overview, "solve", () -> renderAutonomousSolvePanel(root(), id, row, payload),
                     routing, runTargets, recentTargets,
                     fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal"));
@@ -1280,7 +1280,7 @@ public class Cases implements EntryPoint {
                 panelAt(runsControls, "controls", () -> renderMidFlightSteeringCockpit(root(), id, state, row, payload, focusSteer),
                         routing, runTargets, recentTargets, fields(row, "state", "zone", "assigned_seat", "assigned_session", "dag_nodes", "steering_notes"));
             }
-            panelAt(plan, "execution", () -> renderAdvancedCaseOpsPanel(root(), id, row, payload),
+            if (Host.canManage()) panelAt(plan, "execution", () -> renderAdvancedCaseOpsPanel(root(), id, row, payload),
                     routing, runTargets, recentTargets, fields(payload, "execution_enabled", "investigate_enabled"),
                     fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "steering_notes", "pact_id", "pact_ratified", "can_ratify_pact", "ratify_decision_id"));
         }

@@ -50,6 +50,8 @@ const sessionCookieName = "__nerv_session"
 
 // Config parameterizes the Go BFF + WebSocket server (`cmd/nerv-web`, docs/WEB_UI.md §5).
 type Config struct {
+	IdentityProvider        IdentityProvider
+	UserFile                string
 	NodeCatalog             *nodecatalog.Catalog
 	SessionToken            string            // manager token granting both secure & open zone access
 	OpenToken               string            // optional restricted viewer token confined strictly to open zone
@@ -102,6 +104,7 @@ type authPrivilege int
 const (
 	privUnauthenticated authPrivilege = iota
 	privOpenOnly
+	privSecureViewer
 	privSecureManager
 )
 
@@ -109,6 +112,7 @@ const (
 // enforcing Host-header DNS-rebinding checks, mandatory token auth across ALL `/api/*` routes,
 // zone-bound token privileges, mandatory snapshot tokens, and symlink-safe static serving.
 type Server struct {
+	users                *nodeUsers
 	nodeCatalog          *nodecatalog.Catalog
 	svc                  *app.Service
 	store                port.LedgerStore
@@ -144,6 +148,10 @@ type Server struct {
 
 // NewServer constructs a hardened NERV Web BFF handler around svc and store.
 func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, error) {
+	users, err := loadNodeUsers(cfg.IdentityProvider, cfg.UserFile)
+	if err != nil {
+		return nil, err
+	}
 	secTok := strings.TrimSpace(cfg.SessionToken)
 	if secTok == "" {
 		var err error
@@ -242,6 +250,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		_ = svc.ReconcileStalledAgentClarifyCases(bgCtx)
 	}
 	s := &Server{
+		users:                users,
 		nodeCatalog:          cfg.NodeCatalog,
 		svc:                  svc,
 		store:                store,
@@ -383,6 +392,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
+		session := s.externalSession(r)
+		if session != nil {
+			r = r.WithContext(context.WithValue(r.Context(), identityKey{}, session))
+		}
 		priv := s.authenticate(r)
 		if priv == privUnauthenticated {
 			writeJSONError(w, http.StatusUnauthorized, "missing or invalid session token")
@@ -395,7 +408,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			// Open-only viewer tokens cannot perform manager state mutations! (Stream tickets are read-only
 			// and zone-bound, so viewers may obtain open-zone tickets.)
-			if priv != privSecureManager && r.URL.Path != "/api/stream/ticket" {
+			_, pattern := s.mux.Handler(r)
+			allowed := pattern == "POST /api/stream/ticket" || pattern == "POST /api/logout"
+			if session != nil && session.grant.Role == "operator" {
+				allowed = allowed || pattern == "POST /api/cases/{caseID}/solve" || pattern == "POST /api/cases/{caseID}/steer"
+			}
+			if priv != privSecureManager && !allowed {
 				writeJSONError(w, http.StatusForbidden, "mutation requires secure manager session token")
 				return
 			}
@@ -406,6 +424,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) registerRoutes() {
+	s.mux.HandleFunc("GET /auth/options", func(w http.ResponseWriter, r *http.Request) {
+		writeNoStoreJSON(w, 200, map[string]bool{"oidc": s.users != nil})
+	})
+	s.mux.HandleFunc("GET /auth/login", s.login)
+	s.mux.HandleFunc("GET /auth/callback", s.callback)
+	s.mux.HandleFunc("POST /api/logout", s.logout)
+	s.mux.HandleFunc("POST /api/users/end-sessions", s.manageUsers)
+	s.mux.HandleFunc("GET /api/users", s.manageUsers)
+	s.mux.HandleFunc("PUT /api/users", s.manageUsers)
+	s.mux.HandleFunc("DELETE /api/users", s.manageUsers)
 	s.mux.HandleFunc("GET /api/menus", s.handleMenus)
 	s.mux.HandleFunc("GET /api/inbox", s.handleInbox)
 	s.mux.HandleFunc("POST /api/decisions/ask", s.handleAskDecision)
@@ -474,7 +502,7 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var menus []MenuEntry
-	if z == zone.Secure {
+	if z == zone.Secure && s.authenticate(r) == privSecureManager {
 		inbox, _ := s.reviewInbox(r.Context())
 		menus = append(menus, MenuEntry{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: len(inbox)})
 	}
@@ -496,9 +524,12 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 		MenuEntry{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
 	)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"zone":       z,
-		"can_manage": s.authenticate(r) == privSecureManager,
-		"menus":      menus,
+		"zone":            z,
+		"can_switch_zone": s.authenticate(r) != privOpenOnly,
+		"can_operate":     canOperate(r) || s.authenticate(r) == privSecureManager,
+		"user_management": s.users != nil && s.authenticate(r) == privSecureManager,
+		"can_manage":      s.authenticate(r) == privSecureManager,
+		"menus":           menus,
 	})
 }
 
@@ -1263,8 +1294,8 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSecureHub(w http.ResponseWriter, r *http.Request) {
-	if s.authenticate(r) != privSecureManager {
-		writeJSONError(w, http.StatusForbidden, "secure hub requires secure manager privilege")
+	if priv := s.authenticate(r); priv != privSecureManager && priv != privSecureViewer {
+		writeJSONError(w, http.StatusForbidden, "secure hub requires secure zone access")
 		return
 	}
 	s.serveHubForZone(w, r, zone.Secure)
@@ -2774,6 +2805,9 @@ func splitTrimCSV(raw string) []string {
 
 func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
 	if caseID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing caseID")
 		return
@@ -3157,6 +3191,9 @@ func (s *Server) handleRunCase(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSteerCase(w http.ResponseWriter, r *http.Request) {
 	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
 	if caseID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing caseID")
 		return
@@ -5461,6 +5498,9 @@ func (s *Server) extractRequestCredential(r *http.Request) string {
 // webActorID builds a non-secret audit actor identifier (`web:tok_<sha256[:8]>`) so ledger records
 // distinguish which session token performed a web mutation without exposing the raw token.
 func (s *Server) webActorID(r *http.Request) string {
+	if session := requestSession(r); session != nil {
+		return session.grant.actor()
+	}
 	cred := s.extractRequestCredential(r)
 	if cred == "" {
 		return "web"
@@ -5470,6 +5510,15 @@ func (s *Server) webActorID(r *http.Request) string {
 }
 
 func (s *Server) authenticate(r *http.Request) authPrivilege {
+	if session := requestSession(r); session != nil {
+		if session.grant.Role == "admin" {
+			return privSecureManager
+		}
+		if session.grant.Scope == zone.Secure {
+			return privSecureViewer
+		}
+		return privOpenOnly
+	}
 	cand := s.extractRequestCredential(r)
 	if cand == "" {
 		return privUnauthenticated

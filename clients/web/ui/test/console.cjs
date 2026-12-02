@@ -869,6 +869,29 @@ async function run() {
     await handoff.unrouteAll({behavior:'wait'});
     await handoff.close();
 
+    const usersPage=await login(tokens.secure_token,'/cases',async page=>{
+      await page.route('**/api/menus*',async route=>{
+        const response=await route.fetch(), data=await response.json();
+        await route.fulfill({response,json:{...data,user_management:true}});
+      });
+      let users=[];
+      await page.route('**/api/users',async route=>{
+        const method=route.request().method();
+        if(method==='PUT') users=[route.request().postDataJSON()];
+        if(method==='DELETE') users=[];
+        await route.fulfill({json:{issuer:'https://identity.example',users}});
+      });
+    });
+    await usersPage.locator('#manage-users').click();
+    await usersPage.locator('#user-subject').fill('tester');
+    await usersPage.locator('#user-role').selectOption('operator');
+    await usersPage.locator('#user-form button').click();
+    await usersPage.locator('#user-list').getByRole('button',{name:'tester · 운영자 · open'}).click();
+    assert.equal(await usersPage.locator('#user-subject').inputValue(),'tester');
+    await usersPage.locator('#user-list').getByRole('button',{name:'접근 회수'}).click();
+    await usersPage.locator('#user-list li').waitFor({state:'detached'});
+    await usersPage.unrouteAll({behavior:'wait'}); await usersPage.close();
+
     const create = await login(tokens.secure_token,'/seats',page => page.route('**/api/seats?zone=secure',async route => {
       const response = await route.fetch();
       const body = await response.json();
