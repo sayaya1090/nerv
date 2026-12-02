@@ -91,8 +91,8 @@ public class Seats implements EntryPoint {
             return;
         }
         if (canManage) {
-            panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
             panel("judge", () -> renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
+            panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
         }
         int seatCards = 0;
         for (JSONValue value : values(payload, "seats")) {
