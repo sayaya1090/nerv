@@ -1580,7 +1580,7 @@ public class Cases implements EntryPoint {
                 String actTone = "nudge".equals(act) ? "active" : "warn";
                 add(meta, "small", actLabel).setAttribute("data-tone", actTone);
                 if (pinned) {
-                    add(meta, "small", Labels.t("cases.s155", "에이전트 지식 고정됨")).setAttribute("data-tone", "done");
+                    add(meta, "small", Labels.t("cases.s155", "운영 지침 고정됨")).setAttribute("data-tone", "done");
                 }
                 if (!ack.isEmpty()) {
                     HTMLElement ackEl = add(turn, "div", "");

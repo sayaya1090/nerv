@@ -15,7 +15,7 @@
 | **UC-03** | 외부 오염(`open`) 산출물의 `Extractor Quarantine` 정형 추출, OS 샌드박스 이그레스/읽기 격리 및 OpenCode 인증 분리 | `core/pact`, `adapter/runner`, `adapter/delegate` | 구현됨 | `TestValidatePactAndSecurityGuards`, `TestAllowlistRunnersAndSlotBinding`, `TestCLIDelegateProcessGroupInterruptAndReadOnlyGuard`, `TestModelFlagsDefaultSandboxReadDenyAndEgressProxy`, `TestLinuxBwrapAlwaysUnsharesNetworkInSecureZone`, `TestOpenCodeInlineConfigAuthEnvAndProxySeparation` |
 | **UC-04** | 해시 고정형(`SHA-256`) 비식별 공개 파생본(`@vN.public`) 반출 심사 및 TOCTOU 방어 | `adapter/declass`, `app.ApproveDeclassification` | 구현됨 | `TestDeclassificationScannerAndDelegateGuards`, `TestEndToEndMixedZonePipelineAndIntegrationRollback` |
 | **UC-05** | 3종 격리실 위상 병합/체크포인트 복구/검증기 교차 재배정 및 다중 저장소(`Polyrepo`) 롤백 | `adapter/cell`, `app.ExecutePact` | 구현됨 | `TestGitWorktreeCellsAndOpenZoneIsolation`, `TestEndToEndMixedZonePipelineAndIntegrationRollback`, `TestCheckpointResumeParallelWavesAndVerifierAutoRotation` |
-| **UC-06** | 오르막 기억 회상(`Recall`), 구역 격리형 리플렉션(`Reflection`), 자동 드림(`Dream`) 숙성 및 `flock` 원장 | `core/dossier`, `app.InvestigateCase`, `adapter/store/jsonl` | 구현됨 | `TestZoneAndDossierInvariants`, `TestMultiInstanceFlockAppendAndSparseIndexSeek`, `TestUphillRecallAndPostCaseReflectionAutoDreamLoop` |
+| **UC-06** | 하네스 세션 기억, 구역별 업무 기록, 관리자 요청에 따른 기록 정리 및 `flock` 원장 | `core/dossier`, `app.InvestigateCase`, `adapter/store/jsonl` | 구현됨 | `TestZoneAndDossierInvariants`, `TestMultiInstanceFlockAppendAndSparseIndexSeek`, `TestCaseRecordsStayOutOfHarnessMemory` |
 | **UC-07** | 피드백 수렴(오염 격리) → 이슈 추적 → 릴리즈/대상 구속형 배포 승인(단일 사용) 및 산출물 발행 | `core/delivery`, `app.PlanRelease`, `app.DeployRelease` | 구현됨 | `TestFeedbackTaintIssueLifecycleAndReleaseReadiness`, `TestStrictRatifyAllowlistReleaseSingleUseAndFailoverErrorAtomicity` |
 | **UC-08** | 에이전트 쿼터/인증/게이트웨이 장애 감지, 재시도 단락, 3축(모델/프로바이더/하네스) 무손실 페일오버 | `core/telemetry`, `app.SwitchSeatRouting` | 구현됨 | `TestClassifyDelegateErrorsAndFailoverCandidates`, `TestQuotaExhaustionShortCircuitAndSeamlessFailover` |
 | **UC-09** | 웹 콘솔 BFF(`cmd/nerv-web`) 구역 분리 API, `Origin`/세션 토큰, `/api/stream` WebSocket 통합 이벤트, 외부 커넥터 경계 | `adapter/web`, `adapter/connector`, `cmd/nerv-web` | 구현됨 | `TestWebBFFZoneIsolationCSRFTokenSnapshotAndSSE`, `TestStreamOpenViewerNeverReceivesSecureOrDecisionEvents`, `TestSecurityReviewRound2_ConnectorTaintOutboundReplaySSRFAndRedaction` |
@@ -234,7 +234,7 @@ sequenceDiagram
     else 구역 적합 & applies_when 명시 & <=256 토큰
         Dossier->>Dossier: episodic_buffer 적재 (최대 16건 유지)
     end
-    Note over Dossier: 유휴 시간 & 미정리 에피소드 >= 5건 (ShouldTriggerDream)
+    Manager->>Coord: 업무 기록 수동 정리 요청
     Coord->>Dossier: ConsolidateDream(candidates, supersedeIDs)
     Dossier->>Dossier: 근거 케이스 < 2건 후보 거절 (ErrInsufficientBacking)
     Dossier->>Dossier: 10케이스 연속 미인용 원칙 archived_principles로 강등

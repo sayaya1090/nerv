@@ -21,7 +21,7 @@ import (
 
 var ErrNotInUphillState = errors.New("case must be in an uphill state (investigating, at_risk, or coordinating)")
 
-// InvestigateRequest drives a read-only Uphill investigation turn with automatic RoleDossier recall.
+// InvestigateRequest drives a read-only Uphill investigation turn.
 type InvestigateRequest struct {
 	autonomous  bool
 	CaseID      string
@@ -99,13 +99,6 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		return InvestigateResult{}, fmt.Errorf("delegate %q is not registered", seat.Delegate)
 	}
 
-	var recall dossier.RecallBundle
-	if s.dossiers != nil {
-		if dos, dErr := s.dossiers.LoadDossier(ctx, seat.SeatID, seat.Zone); dErr == nil && dos != nil {
-			recall = dos.Recall(c.Goal + " " + req.Question)
-		}
-	}
-
 	var workCell port.Cell
 	var release func()
 	if p := s.workspaceProvider(seat); (p != nil || seat.Folder != "") && len(req.HubInputs) == 0 && req.BaseRef == "" {
@@ -151,10 +144,6 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if sessCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, sessID); sessCtx != "" {
 		prompt += "\n\n" + sessCtx
 	}
-	if recall.FormattedPrompt != "" {
-		prompt += "\n\n" + recall.FormattedPrompt
-	}
-
 	seatEP, err := s.resolveSeatEndpoint(seat.Zone, seat.EndpointProfile)
 	if err != nil {
 		return InvestigateResult{}, err
@@ -323,8 +312,6 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		SeatID:    seat.SeatID,
 		SessionID: sessID,
 		Findings:  outText, NeedsUserInput: out.NeedsUserInput,
-		RecalledTokens:     recall.TokensUsed,
-		CitedPrinciples:    recall.CitedPrincipleIDs,
 		ResultingHillState: nextState,
 	}, nil
 }
@@ -415,7 +402,6 @@ func planLearning(
 	order []string,
 	taskByID map[string]pact.Task,
 	seats map[string]archetype.Seat,
-	citedBySeat map[string][]string,
 	retriedBySeat map[string]bool,
 	verifiedNotesByTask map[string]string,
 	taintedNotesByTask map[string]bool,
@@ -433,7 +419,6 @@ func planLearning(
 			sum = &seatLearning{
 				SeatID:         st.SeatID,
 				Zone:           st.Zone,
-				Cited:          citedBySeat[st.SeatID],
 				CleanFirstPass: !retriedBySeat[st.SeatID],
 			}
 			bySeat[st.SeatID] = sum
@@ -505,13 +490,6 @@ func (s *Service) applyLearning(ctx context.Context, caseID string, plan []*seat
 					return nil, err
 				}
 				events = append(events, ledger.Event{Type: ledger.ReflectionRecorded, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: data})
-			}
-			if dos.ShouldTriggerDream() {
-				ev, err := consolidateDream(dos, nil, nil)
-				if err != nil {
-					return nil, err
-				}
-				events = append(events, ev)
 			}
 			return events, nil
 		})

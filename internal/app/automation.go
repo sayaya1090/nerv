@@ -524,7 +524,6 @@ func (s *Service) runCompetitiveFanOutTask(
 	defaultVer port.DelegateAdapter,
 	opts ExecuteOptions,
 	verdictSchemaPath, extractSchemaPath, recallPrompt string,
-	citedIDs []string,
 	taintedMap map[string]bool,
 	stateMu *sync.Mutex,
 	localScratchBlobs map[string][]byte,
@@ -1262,7 +1261,6 @@ func (s *Service) runCompetitiveFanOutTask(
 	}
 	out := waveTaskOutcome{
 		task:         task,
-		citedIDs:     citedIDs,
 		verifiedNote: fmt.Sprintf("fan_out_winner=%s %s=%v gates=[%s] verdict=%s", win.prodDel.Name(), resolvedSpec.Key, win.metricVal, strings.Join(win.passedNames, ","), verSummary),
 		noteTainted:  taskSawExternalInput,
 		firstPass:    true,

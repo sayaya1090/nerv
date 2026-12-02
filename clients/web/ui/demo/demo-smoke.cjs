@@ -174,7 +174,7 @@ async function run() {
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: 'claude-sonnet-4-6'}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '이미지 입력 필수'}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
-    await manager.getByText('에이전트 지식을 정리했습니다', {exact: false}).first().waitFor();
+    await manager.getByText('업무 기록을 정리했습니다', {exact: false}).first().waitFor();
     const seatFooterBox = await manager.evaluate(() => {
       const foot = document.querySelector('[data-seat-card="billing-api"] > footer');
       const btns = [...foot.querySelectorAll('md-outlined-button')];
@@ -265,7 +265,7 @@ async function run() {
     await manager.getByText('실행을 중단하고 새 지시를 적용했습니다 (CASE-BUNDLE-58).').first().waitFor();
     await manager.locator('#case-agent-output-feed').getByText('방향 재정렬 응답', {exact: false}).first().waitFor();
     await manager.locator('#case-steering-thread').getByText('실행 중단 후 새 지시 적용', {exact: true}).waitFor();
-    await manager.locator('#case-steering-thread').getByText('에이전트 지식 고정됨', {exact: true}).waitFor();
+    await manager.locator('#case-steering-thread').getByText('운영 지침 고정됨', {exact: true}).waitFor();
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
     await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"]').getByText('추가 지시 1건 적용 중').waitFor();
 

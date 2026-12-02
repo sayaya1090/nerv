@@ -86,7 +86,6 @@ type waveTaskOutcome struct {
 	task         pact.Task
 	resumed      bool
 	rotatedVer   string
-	citedIDs     []string
 	verifiedNote string
 	noteTainted  bool
 	firstPass    bool
@@ -987,7 +986,6 @@ type pactExecutionEnv struct {
 	localProvenance     map[string][]string // local_output path -> upstream hub URIs
 	untaintedOutputs    map[string]string
 	verifierRotations   map[string]string
-	citedBySeat         map[string][]string
 	retriedBySeat       map[string]bool
 	verifiedNotesByTask map[string]string
 	taintedNotesByTask  map[string]bool
@@ -1197,7 +1195,6 @@ func (s *Service) validateAndPreparePactExecution(ctx context.Context, p pact.Pa
 		localProvenance:     make(map[string][]string),
 		untaintedOutputs:    make(map[string]string),
 		verifierRotations:   make(map[string]string),
-		citedBySeat:         make(map[string][]string),
 		retriedBySeat:       make(map[string]bool),
 		verifiedNotesByTask: make(map[string]string),
 		taintedNotesByTask:  make(map[string]bool),
@@ -1392,23 +1389,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 	}
 	task.SessionID = effectiveSessionID
 
-	// Load Seat's RoleDossier recall prompt (bounded <= 4,096 tokens within seat.Zone).
-	var recallPrompt string
-	var citedIDs []string
-	if s.dossiers != nil {
-		if dos, dErr := s.dossiers.LoadDossier(runCtx, seat.SeatID, seat.Zone); dErr == nil && dos != nil {
-			rb := dos.Recall(string(task.TaskClass) + " " + task.Handoff.AnswerAs + " " + task.Handoff.SoThat)
-			recallPrompt = rb.FormattedPrompt
-			citedIDs = rb.CitedPrincipleIDs
-		}
-	}
-	if sessCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, effectiveSessionID); sessCtx != "" {
-		if recallPrompt != "" {
-			recallPrompt = sessCtx + "\n\n" + recallPrompt
-		} else {
-			recallPrompt = sessCtx
-		}
-	}
+	recallPrompt := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, effectiveSessionID)
 	if steerPrompt := s.FormatCaseSteeringPromptForSession(p.CaseID, seat.Zone, seat.SeatID, effectiveSessionID); steerPrompt != "" {
 		if recallPrompt != "" {
 			recallPrompt = steerPrompt + "\n\n" + recallPrompt
@@ -1432,7 +1413,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 	if task.FanOut > 1 {
 		return s.runCompetitiveFanOutTask(
 			runCtx, isInterruptedCtx, p, digest, task, seat, repoID, prodDel, verDel, opts,
-			verdictSchemaPath, extractSchemaPath, recallPrompt, citedIDs, taintedMap,
+			verdictSchemaPath, extractSchemaPath, recallPrompt, taintedMap,
 			stateMu, localScratchBlobs, localProvenance, untaintedOutputs, taskSawExternalInput,
 		)
 	}
@@ -1912,7 +1893,6 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 		out := waveTaskOutcome{
 			task:         task,
 			rotatedVer:   rotatedVerifier,
-			citedIDs:     citedIDs,
 			verifiedNote: fmt.Sprintf("gates=[%s] verdict=%s (%s)", strings.Join(passedNames, ","), verSummary, task.Handoff.AnswerAs),
 			noteTainted:  taskSawExternalInput,
 			firstPass:    attempt == 1,
@@ -2228,9 +2208,7 @@ func (s *Service) executePactWaves(env *pactExecutionEnv) error {
 			if out.rotatedVer != "" {
 				env.verifierRotations[out.task.TaskID] = out.rotatedVer
 			}
-			if len(out.citedIDs) > 0 {
-				env.citedBySeat[out.task.Seat] = append(env.citedBySeat[out.task.Seat], out.citedIDs...)
-			}
+
 			if !out.resumed && !out.firstPass {
 				env.retriedBySeat[out.task.Seat] = true
 			}
@@ -2511,7 +2489,7 @@ func (s *Service) publishAndAdvancePactRepos(env *pactExecutionEnv, repoOrder []
 
 	verMove, _ := json.Marshal(hillMovedPayload{From: caseflow.Integrating, To: caseflow.Verified, Reason: "integration gate passed"})
 	closeMove, _ := json.Marshal(hillMovedPayload{From: caseflow.Verified, To: caseflow.Closed, Reason: "artifacts published and case closed"})
-	plan := planLearning(p, env.order, env.taskByID, env.seats, env.citedBySeat, env.retriedBySeat, env.verifiedNotesByTask, env.taintedNotesByTask)
+	plan := planLearning(p, env.order, env.taskByID, env.seats, env.retriedBySeat, env.verifiedNotesByTask, env.taintedNotesByTask)
 	closeData, _ := json.Marshal(map[string]any{
 		"learning":         plan,
 		"resolution":       "verified",

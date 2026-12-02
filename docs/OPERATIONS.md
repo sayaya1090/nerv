@@ -148,7 +148,7 @@ unit = "%"
 [scheduler]
 enabled = true
 sync_interval = "5m"
-dream_interval = "30m"
+# 업무 기록 정리는 관리자 요청 시 실행한다. 이전 dream_interval 값은 예약 실행에 사용하지 않는다.
 stale_interval = "15m"
 open_stale_cases = false
 auto_propose_cases = true

@@ -557,8 +557,8 @@ func TestAskDecisionOwnerScratchCellRecallTaintFilterAndMutatedTreeEscalation(t 
 	if spy.lastReq.Workdir == "." || spy.lastReq.Workdir == "" || spy.lastReq.Workdir == cwd {
 		t.Fatalf("AskDecisionOwner passed unsafe Workdir %q (cwd=%q) instead of isolated scratch cell!", spy.lastReq.Workdir, cwd)
 	}
-	if !strings.Contains(spy.briefBytes, "CLEAN_PRINCIPLE_500") || strings.Contains(spy.briefBytes, "POISONED_INJECTION_DO_NOT_INCLUDE") {
-		t.Fatalf("Recall taint filter violated in brief.txt:\n%s", spy.briefBytes)
+	if strings.Contains(spy.briefBytes, "CLEAN_PRINCIPLE_500") || strings.Contains(spy.briefBytes, "POISONED_INJECTION_DO_NOT_INCLUDE") {
+		t.Fatalf("Unexpected dossier injection in brief.txt:\n%s", spy.briefBytes)
 	}
 	if inq.Source != "delegate_consult" || inq.Delegate != "codex" {
 		t.Fatalf("expected delegate_consult source, got %+v", inq)

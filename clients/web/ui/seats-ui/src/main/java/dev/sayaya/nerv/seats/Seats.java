@@ -614,14 +614,7 @@ public class Seats implements EntryPoint {
         if (dos != null) {
             HTMLElement panel = add(c, "div", "");
             panel.className = "dossier-panel";
-            add(panel, "h3", Labels.t("seats.s006", "에이전트 지식"));
-            JSONObject budgets = obj(dos, "budgets");
-            double activeTok = num(dos, "active_tokens");
-            double maxTok = budgets != null ? num(budgets, "max_active_tokens") : 4096;
-            field(panel, Labels.t("seats.s007", "지식 토큰 한도"), Math.round(activeTok) + " / " + Math.round(maxTok > 0 ? maxTok : 4096) + Labels.t("seats.s008", " 토큰"));
-            if (activeTok > 0) {
-                progress(panel, activeTok, maxTok > 0 ? maxTok : 4096);
-            }
+            add(panel, "h3", Labels.t("seats.s006", "업무 지침·기록"));
             JSONObject mat = obj(dos, "maturity");
             if (mat != null) {
                 field(panel, Labels.t("seats.s009", "완료 케이스"), str(mat, "completed_cases") + Labels.t("seats.s010", "건 (정리 rev ") + str(dos, "dream_revision") + ")");
@@ -695,7 +688,7 @@ public class Seats implements EntryPoint {
                 }, false, Icons.COMMENT_QUESTION, false);
                 askBtn.classList.add("ask-seat-shortcut-btn");
             }
-            HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "에이전트 지식 정리"),
+            HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "업무 기록 정리"),
                     () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
             dreamBtn.classList.add("dream-seat-btn");
         }
@@ -1312,7 +1305,7 @@ public class Seats implements EntryPoint {
                 add(agentHead, "span", speakerText).className = "inquiry-speaker";
 
                 String bText = isAlert ? Labels.t("seats.s042", "보안 경보 - 응답 폐기")
-                        : (isLive ? Labels.t("seats.s040", "에이전트 답변") : Labels.t("seats.s041", "에이전트 지식 요약"));
+                        : (isLive ? Labels.t("seats.s040", "에이전트 답변") : Labels.t("seats.s041", "에이전트 응답 없음"));
                 if ("case_work".equals(src)) bText = str(inq, "case_id") + " / " + str(inq, "status");
                 String bTone = isAlert ? "error" : (isLive ? "active" : "neutral");
                 add(agentHead, "small", bText).setAttribute("data-tone", bTone);

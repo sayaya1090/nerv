@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -191,7 +192,7 @@ func TestCheckpointResumeParallelWavesAndVerifierAutoRotation(t *testing.T) {
 	}
 }
 
-func TestUphillRecallAndPostCaseReflectionAutoDreamLoop(t *testing.T) {
+func TestCaseRecordsStayOutOfHarnessMemory(t *testing.T) {
 	ctx := context.Background()
 	repoDir, _ := initBillingRepo(t)
 	store, err := jsonl.New(t.TempDir())
@@ -231,7 +232,7 @@ func TestUphillRecallAndPostCaseReflectionAutoDreamLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Seed a pinned operator correction and verify Uphill InvestigateCase injects it via RoleDossier.Recall!
+	// Seed a pinned operator correction that should stay in the operator record.
 	dos, err := svc.Dossiers().LoadDossier(ctx, "billing-api", zone.Secure)
 	if err != nil {
 		t.Fatal(err)
@@ -256,14 +257,14 @@ func TestUphillRecallAndPostCaseReflectionAutoDreamLoop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InvestigateCase: %v", err)
 	}
-	if invRes.RecalledTokens == 0 || invRes.ResultingHillState != caseflow.AtRisk {
-		t.Fatalf("expected recalled tokens > 0 and 50%% budget spend without evidence to trigger AtRisk, got %+v", invRes)
+	if invRes.RecalledTokens != 0 || strings.Contains(lastConsultPrompt, "float64") || invRes.ResultingHillState != caseflow.AtRisk {
+		t.Fatalf("expected no dossier injection and 50%% budget spend without evidence to trigger AtRisk, got %+v", invRes)
 	}
 	if lastConsultPrompt == "" {
 		t.Fatal("expected Consult prompt to be captured")
 	}
 
-	// Complete 5 verified cases on billing-api -> post-case Reflection accumulates 5 episodes and auto-triggers Dream!
+	// Complete 5 verified cases on billing-api -> post-case Reflection accumulates 5 episodes without automatic promotion.
 	for i := 1; i <= 5; i++ {
 		cid := fmt.Sprintf("CASE-6%d", i)
 		if _, err := svc.OpenCase(ctx, cid, "반복 패치 숙성 검증", zone.Secure, 30, 3.0); err != nil {
@@ -299,7 +300,7 @@ func TestUphillRecallAndPostCaseReflectionAutoDreamLoop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if matured.Maturity.CompletedCases != 5 || matured.DreamRevision < 1 || len(matured.SemanticPrinciples) == 0 {
-		t.Fatalf("expected 5 completed cases to auto-trigger Dream promotion into SemanticPrinciples, got %+v", matured)
+	if matured.Maturity.CompletedCases != 5 || matured.DreamRevision != 0 || len(matured.SemanticPrinciples) != 0 || len(matured.EpisodicBuffer) != 5 {
+		t.Fatalf("expected 5 completed cases to retain records without promoting principles, got %+v", matured)
 	}
 }

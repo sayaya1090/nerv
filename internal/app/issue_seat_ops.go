@@ -51,7 +51,7 @@ type SeatInquiry struct {
 	Delegate   string           `json:"delegate"`
 	Question   string           `json:"question"`
 	Answer     string           `json:"answer"`
-	Source     string           `json:"source"` // "delegate_consult" | "dossier_brief" | "security_alert"
+	Source     string           `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
 	Error      string           `json:"error,omitempty"`
 	AskedAt    string           `json:"asked_at"`
 }
@@ -489,14 +489,6 @@ func (s *Service) draftIssueClosingComment(
 				contextLines = append(contextLines, fmt.Sprintf("연결 케이스: %s (단계: %s, 관문: %d/%d)",
 					linkedCase.ID, linkedCase.State, linkedCase.GatesPassed, linkedCase.GatesTotal))
 			}
-			if s.dossiers != nil {
-				if dos, dErr := s.dossiers.LoadDossier(ctx, st.SeatID, st.Zone); dErr == nil && dos != nil {
-					rb := dos.Recall(iss.Title + " " + resKind)
-					if strings.TrimSpace(rb.FormattedPrompt) != "" {
-						contextLines = append(contextLines, rb.FormattedPrompt)
-					}
-				}
-			}
 			rtRoot := filepath.Join(os.TempDir(), fmt.Sprintf("nerv-runtime-%d", os.Getuid()))
 			if os.MkdirAll(rtRoot, 0o700) == nil {
 				cellDir, cellErr := os.MkdirTemp(rtRoot, "issue-close-*")
@@ -827,7 +819,7 @@ func isSubstantiveSessionTurn(turn SeatInquiry) bool {
 	if turn.Source == "security_alert" {
 		return false
 	}
-	if (turn.Source == "dossier_brief" || turn.Source == "context_brief") && turn.Delegate == "coordinator" {
+	if (turn.Source == "runtime_unavailable" || turn.Source == "dossier_brief" || turn.Source == "context_brief") && turn.Delegate == "coordinator" {
 		return false
 	}
 	return strings.TrimSpace(turn.Question) != "" && strings.TrimSpace(turn.Answer) != ""
@@ -1390,16 +1382,6 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	if caseCtx := s.buildLinkedCaseContextForSession(ctx, st, sessID); caseCtx != "" {
 		contextSections = append(contextSections, caseCtx)
 	}
-	var recalledCount int
-	if s.dossiers != nil {
-		if dos, dErr := s.dossiers.LoadDossier(ctx, st.SeatID, st.Zone); dErr == nil && dos != nil {
-			rb := dos.Recall(q)
-			recalledCount = len(rb.CitedPrincipleIDs)
-			if strings.TrimSpace(rb.FormattedPrompt) != "" {
-				contextSections = append(contextSections, strings.TrimSpace(rb.FormattedPrompt))
-			}
-		}
-	}
 	hasNativeBinding := s.hasPersistedNativeConsultSession(st, sessID)
 	var fallbackTurnBlock string
 	if !hasNativeBinding {
@@ -1416,7 +1398,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	inqID := newRandomInquiryID("seat_" + st.SeatID)
 	var cacheUsage *port.CacheUsage
 	var answer, consultErrStr string
-	source := "dossier_brief"
+	source := "runtime_unavailable"
 	recordedDelegate := "coordinator"
 
 	if len(s.delegates) > 0 {
@@ -1464,7 +1446,13 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 						Model:                       st.Model,
 						SkipTreeHashWhenOSSandboxed: repoLabel != "",
 					}
-					ctx = port.WithPeerTools(ctx, func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+					ctx = port.WithPeerTools(ctx, func(ctx context.Context, method string, args json.RawMessage) (any, error) {
+						if method == "seat_instructions" {
+							return s.seatInstructions(ctx, st)
+						}
+						if method == "case_history" {
+							return s.caseHistory(ctx, st, args)
+						}
 						if method == "team_roles" {
 							return s.TeamRoles(st.Zone)
 						}
@@ -1513,24 +1501,12 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	}
 
 	if answer == "" {
-		var b strings.Builder
-		if consultErrStr != "" {
-			fmt.Fprintf(&b, "[에이전트 런타임 호출 실패 - 에이전트 지식 요약으로 대체] %s (%s / %s, 세션 %s)\n",
-				st.SeatID, st.ArchetypeID, st.Delegate, sessID)
+		source, recordedDelegate = "runtime_unavailable", "coordinator"
+		if consultErrStr == "" {
+			answer = "에이전트 응답 없음. 런타임 연결 또는 실행 결과를 확인하세요."
 		} else {
-			fmt.Fprintf(&b, "[에이전트 지식 요약 - 에이전트 런타임 미연결] %s (%s / %s, 세션 %s)\n",
-				st.SeatID, st.ArchetypeID, st.Delegate, sessID)
+			answer = "에이전트 응답 없음."
 		}
-		if len(st.AllowedNamespaces) > 0 {
-			fmt.Fprintf(&b, "- 담당 범위: %s\n", strings.Join(st.AllowedNamespaces, ", "))
-		}
-		fmt.Fprintf(&b, "- 참조된 에이전트 지식 항목: %d개 / 현재 세션 누적 대화: %d턴\n", recalledCount, len(loadTurns()))
-		if consultErrStr != "" {
-			fmt.Fprintf(&b, "- 에이전트 런타임(%s) 호출 중 오류가 발생해 저장된 에이전트 지식 요약만 표시합니다.", st.Delegate)
-		} else {
-			fmt.Fprintf(&b, "- 실시간 응답을 받으려면 실행 엔진이 연결된 웹 서버 또는 `nerv seat ask`를 사용하세요.")
-		}
-		answer = b.String()
 	}
 
 	inq := SeatInquiry{

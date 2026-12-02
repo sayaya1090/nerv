@@ -133,6 +133,10 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		return st.Zone == g.c.Zone && st.SeatID != g.owner.SeatID && g.svc.delegates[st.Delegate] != nil
 	}
 	switch method {
+	case "case_history":
+		return g.svc.caseHistory(ctx, g.owner, args)
+	case "seat_instructions":
+		return g.svc.seatInstructions(ctx, g.owner)
 	case "team_roles":
 		return g.svc.TeamRoles(g.owner.Zone)
 	case "list_peers":

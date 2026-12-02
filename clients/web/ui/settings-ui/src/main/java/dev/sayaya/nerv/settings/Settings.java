@@ -278,8 +278,6 @@ public class Settings implements EntryPoint {
 
         HTMLElement syncInput = inputField(coreGrid, "cfg-sched-sync", Labels.t("settings.s029", "동기화 주기 (sync_interval)"),
                 sched == null || str(sched, "sync_interval").isEmpty() ? "5m" : str(sched, "sync_interval"), "5m", Icons.ARROWS_ROTATE);
-        HTMLElement dreamInput = inputField(coreGrid, "cfg-sched-dream", Labels.t("settings.s030", "기억 공고화 주기 (dream_interval)"),
-                sched == null || str(sched, "dream_interval").isEmpty() ? "15m" : str(sched, "dream_interval"), "15m", Icons.LIGHTBULB);
         HTMLElement staleInput = inputField(coreGrid, "cfg-sched-stale", Labels.t("settings.s031", "Stale 점검 주기 (stale_interval)"),
                 sched == null || str(sched, "stale_interval").isEmpty() ? "30m" : str(sched, "stale_interval"), "30m", Icons.CLOCK);
 
@@ -492,7 +490,6 @@ public class Settings implements EntryPoint {
             JSONObject schedOut = sched != null ? cloneObj(sched) : new JSONObject();
             schedOut.put("enabled", JSONBoolean.getInstance("true".equals(fieldValue(schedEnabled))));
             schedOut.put("sync_interval", new JSONString(fieldValue(syncInput).trim()));
-            schedOut.put("dream_interval", new JSONString(fieldValue(dreamInput).trim()));
             schedOut.put("stale_interval", new JSONString(fieldValue(staleInput).trim()));
             schedOut.put("open_stale_cases", JSONBoolean.getInstance(sched != null && bool(sched, "open_stale_cases")));
             schedOut.put("auto_propose_cases", JSONBoolean.getInstance("true".equals(fieldValue(autoProposeSelect))));

@@ -64,7 +64,6 @@ deployment_tier = "hybrid-zones"
 [scheduler]
 enabled = true
 sync_interval = "5m"
-dream_interval = "15m"
 stale_interval = "30m"
 
 [endpoints.local-ollama]
@@ -246,7 +245,7 @@ sequenceDiagram
 1. **결정 전 실시간 방향 개입 및 즉시 중단 (`SteerCase`)**: 결정 카드가 올라오기도 전에 `orders-api` 에이전트가 불필요한 DB 스키마 변경 쪽으로 파고드는 징후가 보이면, 관리자는 `/cases` 카드의 **`개입 / 스티어링`** 버튼(또는 `/agents` 런타임 카드의 **`방향 개입`** / **`즉시 중단`**, CLI `./nerv case steer -id CASE-11 -action interrupt_and_steer -pin -msg "스키마 변경 없이 배치 쿼리 안에서만 해결하라"`)을 실행합니다. 코디네이터는 가동 중인 하위 프로세스 그룹을 즉시 정지시키고 오탐 `delegate_failover` 카드 없이 케이스를 `coordinating` 단계로 세운 뒤, 지시사항을 `RoleDossier` 상시 수칙에 고정하고 후속 조사/실행 프롬프트 최상단에 자동 주입합니다. (케이스 개설 전 사전 브리핑이 필요할 때는 `/seats` 화면 또는 `nerv seat ask -id orders-api -session arch-check -q "..."`로 유휴 좌석에 멀티세션 질의를 보냅니다.)
 2. **쿼터 소진 즉시 단락과 3축 전환**: `codex` 실행 중 사용량 한도 초과 응답이 감지되면 코디네이터는 남은 재시도를 즉시 생략하고 `quota_exhausted` 상태와 리셋 시각을 기록합니다. 관리자는 수신함 `delegate_failover` 카드에서 원클릭으로 승인하거나 `./nerv seat switch -id orders-qa -delegate magi`를 실행해 직무 기억(`RoleDossier`) 손실 없이 실행 하네스, 엔드포인트, 모델 중 필요한 축만 교체합니다.
 3. **50% 정체 경보(`at_risk`)와 100% 서킷 브레이커**: 메모리 누수 조사 케이스(`CASE-15`, 예산 40분)가 20분을 넘기도록 재현 증거(`evidence_secured`)를 확보하지 못하면 케이스 상태가 자동으로 `at_risk`로 전환되어 케이스 상황판 상단에 경보가 뜹니다(케이스 상세 진입 시 스티어링 콕핏도 자동 펼침). 40분을 모두 소진하면 코디네이터가 프로세스 그룹 전체(`-pgid`)에 `SIGTERM` → 5초 후 `SIGKILL`을 보내 백그라운드 자식 프로세스까지 회수하고, 관리자가 `+15분 연장`(`extend_15m`)을 선택하면 멈추기 직전 단계(`investigating` 또는 `coordinating`)로 예산이 증액되어 복귀합니다.
-4. **상시 스케줄러 드림 숙성과 `/cost` 승인 피로도 점검**: 상시 백그라운드 스케줄러(`idle_dream`)가 후보가 쌓인 유휴 좌석만 골라 직무 보관함을 공고화하며(`/agents` 화면에서 `즉시 실행`도 가능), 관리자는 웹 콘솔 `비용`(`/cost`) 화면 또는 `./nerv usage`로 좌석별 재시도 낭비 토큰과 초단기(`3초 미만`) 고무도장 승인 경보(`RubberStampWarning`) 여부를 점검합니다.
+4. **업무 기록 수동 정리와 `/cost` 승인 피로도 점검**: 관리자가 `/agents` 화면에서 정리를 요청하면 후보가 쌓인 좌석의 업무 기록을 정리하며, 관리자는 웹 콘솔 `비용`(`/cost`) 화면 또는 `./nerv usage`로 좌석별 재시도 낭비 토큰과 초단기(`3초 미만`) 고무도장 승인 경보(`RubberStampWarning`) 여부를 점검합니다.
 
 ---
 
@@ -279,7 +278,7 @@ NERV는 일상적인 관제, 실시간 스티어링/중단, 이슈 묶음 처리
    - 새 케이스 개설, 다중 이슈 묶음 케이스 발행/배정 및 에이전트 댓글 종결(`/cases`), 결정 전 실시간 스티어링 및 실행 즉시 중단(`/cases`, `/cases/<id>`, `/agents`), 읽기 전용 격리 조사/헌장 상정/비준 및 참고 문서 연결/완료 보고서 발행(`/cases/<id>`, `-enable-execution` 시 셀 실행 포함)
    - 담당 에이전트 등록, 3축 라우팅 전환, 에이전트 지식 정리, 에이전트에게 질문(멀티세션), 에이전트 지식 원칙 삭제(`/seats`) 및 반출 승인 요청(`/hub`)
    - 신규 릴리즈 계획 등록, 마일스톤 갱신/면제 요청, 후보 SHA CI 검증, Argo CD 동기화/헬스 대조, Prometheus 카나리 구간 지표 대조, 운영 배포 승인 상정 및 실행/긴급 롤백, 릴리즈 노트 발행(`/releases`)
-   - 상시 백그라운드 스케줄러(`connector_sync`, `idle_dream`, `stale_triage`) 상태 확인 및 즉시 실행(`/agents`), 구역별 토큰/낭비/고무도장 심사 품질 감사(`/cost`)
+   - 상시 백그라운드 스케줄러(`connector_sync`, `stale_triage`) 상태 확인 및 즉시 실행(`/agents`), 구역별 토큰/낭비/고무도장 심사 품질 감사(`/cost`)
    - 표시 언어 및 테마 변경, 실시간 `nerv doctor` 환경 진단, `nerv.toml` 런타임 설정 편집 및 무중단 반영(`/settings`)
 2. **CLI 전용 또는 자동화 스크립트 친화 작업**:
    - 최초 원장 및 설정 파일 초기화(`nerv init`), 초기 운영자 기준 문서 부트스트랩 등재(`nerv hub publish -bootstrap`)

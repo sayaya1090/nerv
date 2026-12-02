@@ -75,7 +75,7 @@ func (sc *Scheduler) resetJobEntriesLocked() {
 		dur  time.Duration
 	}{
 		{"connector_sync", sc.cfg.SyncInterval},
-		{"idle_dream", sc.cfg.DreamInterval},
+		{"idle_dream", 0}, // Operator-triggered only.
 		{"stale_triage", sc.cfg.StaleInterval},
 	}
 	for _, d := range defs {
@@ -199,12 +199,6 @@ func (sc *Scheduler) startLoopsLocked() {
 			name string
 			dur  time.Duration
 		}{"connector_sync", sc.cfg.SyncInterval})
-	}
-	if sc.cfg.DreamInterval > 0 {
-		activeJobs = append(activeJobs, struct {
-			name string
-			dur  time.Duration
-		}{"idle_dream", sc.cfg.DreamInterval})
 	}
 	if sc.cfg.StaleInterval > 0 {
 		activeJobs = append(activeJobs, struct {

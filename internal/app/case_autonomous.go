@@ -16,7 +16,6 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
-	"github.com/sayaya1090/nerv/internal/core/dossier"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -931,15 +930,6 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			}
 		}
 	}
-	var recall dossier.RecallBundle
-	if s.dossiers != nil {
-		if dos, dErr := s.dossiers.LoadDossier(ctx, seat.SeatID, seat.Zone); dErr == nil && dos != nil {
-			recall = dos.Recall(c.Goal + " " + coreGoal)
-			if strings.TrimSpace(recall.FormattedPrompt) != "" {
-				sections = append(sections, strings.TrimSpace(recall.FormattedPrompt))
-			}
-		}
-	}
 	const todoRequest = "작업을 시작할 때 수행할 Todo를 Markdown 체크리스트로 출력하고, 진행하면서 같은 항목의 상태를 갱신해 주세요."
 	directPrompt := strings.Join(append(sections, todoRequest), "\n\n")
 
@@ -1067,10 +1057,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 					Delegate:  seat.Delegate,
 					Budget:    pact.Budget{MaxMinutes: maxMin, MaxTokens: 120000},
 				},
-				RecallContext: recall.FormattedPrompt,
-				MaxCostUSD:    max(0, c.Appetite.MaxCostUSD-c.Appetite.SpentCostUSD),
-				Endpoint:      seatEP,
-				Model:         seat.Model,
+				MaxCostUSD: max(0, c.Appetite.MaxCostUSD-c.Appetite.SpentCostUSD),
+				Endpoint:   seatEP,
+				Model:      seat.Model,
 				OnOutput: func(chunk string) {
 					s.UpdateActiveRunOutput(runID, chunk)
 				},

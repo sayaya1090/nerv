@@ -82,7 +82,10 @@ func toolsList() []any {
 	for k, d := range map[string]string{"key": "Stable idempotency key for this handoff; reuse for retries", "seat": "Target seat from list_peers", "todo_id": "Optional stable NERV todo ID when known; omit for a step-level handoff", "request": "Self-contained task, evidence, relevant repo and revision", "expected": "Result the owner needs"} {
 		props[k] = map[string]string{"type": "string", "description": d}
 	}
-	return []any{map[string]any{"name": "team_roles", "description": "Read current team responsibilities for this zone.", "inputSchema": schema(map[string]any{}, []string{})}, map[string]any{"name": "list_peers", "description": "Find eligible collaborators when your own tools, scope or independent verification are insufficient.", "inputSchema": schema(map[string]any{}, []string{})}, map[string]any{"name": "request_work", "description": "Queue work in a peer's existing session. Continue independent work. NERV sends the result back to this session.", "inputSchema": schema(props, []string{"key", "seat", "request", "expected"})}}
+	return []any{
+		map[string]any{"name": "case_history", "description": "Find case IDs and goals in this zone, or read recorded results by case_id. Optional query filters IDs and goals.", "inputSchema": schema(map[string]any{"case_id": map[string]string{"type": "string"}, "query": map[string]string{"type": "string"}}, []string{})},
+		map[string]any{"name": "seat_instructions", "description": "Read this seat’s configured instructions and explicit operator corrections.", "inputSchema": schema(map[string]any{}, []string{})},
+		map[string]any{"name": "team_roles", "description": "Read current team responsibilities for this zone.", "inputSchema": schema(map[string]any{}, []string{})}, map[string]any{"name": "list_peers", "description": "Find eligible collaborators when your own tools, scope or independent verification are insufficient.", "inputSchema": schema(map[string]any{}, []string{})}, map[string]any{"name": "request_work", "description": "Queue work in a peer's existing session. Continue independent work. NERV sends the result back to this session.", "inputSchema": schema(props, []string{"key", "seat", "request", "expected"})}}
 }
 func (s *Server) serve(c io.ReadWriter) {
 	lines := bufio.NewScanner(c)

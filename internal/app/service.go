@@ -2007,7 +2007,7 @@ func (s *Service) AskDecisionOwner(ctx context.Context, caseID, decisionID, targ
 }
 
 // AskDecisionOwnerInSession runs a pre-decision inquiry inside an isolated disposable scratch directory (NEVER "." or RepoRoot!),
-// inherits prior conversation turns for `sessionID`, uses RoleDossier.Recall to enforce zone/taint filtering, records all Delegate
+// inherits prior conversation turns for `sessionID`, records all Delegate
 // errors (escalating ErrConsultMutatedTree), and separates unverified `delegate_consult` opinions from `context_brief` summaries.
 func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisionID, targetSeat, sessionID, question string) (DecisionInquiry, error) {
 	q := strings.TrimSpace(question)
@@ -2096,7 +2096,7 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 		}
 	}
 
-	// Build strictly zone-safe context lines and use RoleDossier.Recall() so tainted/cross-zone entries are excluded!
+	// Build strictly zone-safe context lines.
 	var contextLines []string
 	if seatExists && st.Zone == c.Zone && strings.TrimSpace(st.Instructions) != "" {
 		contextLines = append(contextLines, strings.TrimSpace(st.Instructions))
@@ -2113,29 +2113,6 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 		for _, opt := range dec.Options {
 			contextLines = append(contextLines, fmt.Sprintf("선택지 [%s]: %s → 예상 결과: %s / 위험: %s",
 				opt.OptionID, opt.Label, opt.ExpectedOutcome, opt.Risk))
-		}
-	}
-	if s.dossiers != nil && seatExists && st.Zone == c.Zone {
-		if dos, dErr := s.dossiers.LoadDossier(ctx, st.SeatID, st.Zone); dErr == nil && dos != nil {
-			recallCtx := q + " " + string(dec.Kind) + " " + c.Goal
-			for _, ev := range caseEvs {
-				if ev.Type == ledger.PactDrafted || ev.Type == ledger.PactRevised {
-					var pw struct {
-						Pact *pact.Pact `json:"pact"`
-					}
-					if json.Unmarshal(ev.Data, &pw) == nil && pw.Pact != nil {
-						for _, t := range pw.Pact.Tasks {
-							if t.Seat == st.SeatID {
-								recallCtx += " " + string(t.TaskClass)
-							}
-						}
-					}
-				}
-			}
-			rb := dos.Recall(recallCtx)
-			if strings.TrimSpace(rb.FormattedPrompt) != "" {
-				contextLines = append(contextLines, rb.FormattedPrompt)
-			}
 		}
 	}
 	if seatExists && st.Zone == c.Zone {

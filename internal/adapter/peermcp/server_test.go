@@ -45,7 +45,7 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 		}
 		return response.Result
 	}
-	if request("initialize", 1)["serverInfo"] == nil || len(request("tools/list", 2)["tools"].([]any)) != 3 {
+	if request("initialize", 1)["serverInfo"] == nil || len(request("tools/list", 2)["tools"].([]any)) != 5 {
 		t.Fatal("missing discovery response")
 	}
 	if request("tools/call", 3)["isError"] != true {

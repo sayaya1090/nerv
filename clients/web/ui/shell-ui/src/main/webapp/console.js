@@ -1085,8 +1085,8 @@
   function prune(seatId,seatZone,entryId,label) {
     if (submitting || pending || !manager) return;
     pending={kind:"prune", seatId, seatZone:seatZone||zone, entryId};
-    $("confirm-body").textContent=seatId+" / "+entryId+"\n"+t("shell.confirm.prune","에이전트 지식 항목을 삭제합니다: ")+label;
-    openConfirm("shell.confirm.prune_title", "에이전트 지식 원칙 삭제", "shell.apply.prune", "원칙 삭제");
+    $("confirm-body").textContent=seatId+" / "+entryId+"\n"+t("shell.confirm.prune","업무 지침·기록 항목을 삭제합니다: ")+label;
+    openConfirm("shell.confirm.prune_title", "업무 지침·기록 원칙 삭제", "shell.apply.prune", "원칙 삭제");
   }
   function deleteSeat(seatId,seatZone) {
     if (submitting || pending || !manager || zone!=="secure") return;
@@ -1532,7 +1532,7 @@ Use available project context. Return only JSON with title (string) and mileston
       zone: String(seatZone || "").trim()
     }, {
       pendingNotice: t("shell.ops.dreaming", "에이전트({id}) 지식 정리를 실행하는 중…", {id: seatId}),
-      doneNotice: t("shell.done.seat_dream", "에이전트 지식을 정리했습니다 ({id}).", {id: seatId})
+      doneNotice: t("shell.done.seat_dream", "업무 기록을 정리했습니다 ({id}).", {id: seatId})
     });
   }
   function runSchedulerJob(job) {
@@ -1771,7 +1771,7 @@ Use available project context. Return only JSON with title (string) and mileston
     try {
       if (action.kind==="prune") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","에이전트 지식 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true, "success");}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","업무 지침·기록 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true, "success");}
       } else if (action.kind==="delete_seat") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");}
