@@ -242,5 +242,7 @@
   "cases.issueTag.posted": "Posted",
   "cases.issueTag.edit": "Set request type",
   "cases.issueTag.auto": "Use automatic classification",
-  "cases.issueTag.clearFilters": "Clear filters"
+  "cases.issueTag.clearFilters": "Clear filters",
+  "cases.queued": "Queued",
+  "cases.queuedPos": "Queue #"
 }

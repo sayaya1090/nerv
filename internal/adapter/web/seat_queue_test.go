@@ -1,0 +1,256 @@
+package web_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/adapter/declass"
+	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/adapter/web"
+	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+type gatedQueueDelegate struct {
+	mu           sync.Mutex
+	name         string
+	started      chan string
+	gates        map[string]chan struct{}
+	activeBySeat map[string]int
+	maxBySeat    map[string]int
+	orderBySeat  map[string][]string
+}
+
+func newGatedQueueDelegate(name string) *gatedQueueDelegate {
+	return &gatedQueueDelegate{
+		name:         name,
+		started:      make(chan string, 16),
+		gates:        make(map[string]chan struct{}),
+		activeBySeat: make(map[string]int),
+		maxBySeat:    make(map[string]int),
+		orderBySeat:  make(map[string][]string),
+	}
+}
+
+func (d *gatedQueueDelegate) Name() string        { return d.name }
+func (d *gatedQueueDelegate) ModelFamily() string { return "queue-test" }
+func (d *gatedQueueDelegate) Probe(context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{Delegate: d.name, Healthy: true}, nil
+}
+func (d *gatedQueueDelegate) Execute(context.Context, port.ExecuteRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (d *gatedQueueDelegate) Verify(context.Context, port.VerifyRequest) (port.RunOutput, error) {
+	return port.RunOutput{}, nil
+}
+func (d *gatedQueueDelegate) Interrupt(context.Context, string) error { return nil }
+
+func (d *gatedQueueDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+	d.mu.Lock()
+	d.activeBySeat[req.Seat]++
+	if d.activeBySeat[req.Seat] > d.maxBySeat[req.Seat] {
+		d.maxBySeat[req.Seat] = d.activeBySeat[req.Seat]
+	}
+	d.orderBySeat[req.Seat] = append(d.orderBySeat[req.Seat], req.CaseID)
+	gate := d.gates[req.CaseID]
+	d.mu.Unlock()
+
+	d.started <- req.CaseID
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			d.mu.Lock()
+			d.activeBySeat[req.Seat]--
+			d.mu.Unlock()
+			return port.RunOutput{}, ctx.Err()
+		}
+	}
+
+	d.mu.Lock()
+	d.activeBySeat[req.Seat]--
+	d.mu.Unlock()
+	return port.RunOutput{Text: "done " + req.CaseID}, nil
+}
+
+type noopCellProvider struct {
+	root string
+}
+
+func (n noopCellProvider) CreateCell(context.Context, zone.Zone, string, string, string) (port.Cell, error) {
+	return port.Cell{Path: n.root, Zone: zone.Secure, Kind: port.CellScratch}, nil
+}
+func (n noopCellProvider) CreateIntegrationCell(context.Context, zone.Zone, string, string) (port.Cell, error) {
+	return port.Cell{Path: n.root, Zone: zone.Secure, Kind: port.CellIntegration}, nil
+}
+func (n noopCellProvider) CommitCell(context.Context, port.Cell, string) (string, error) {
+	return "", nil
+}
+func (n noopCellProvider) MergeCommit(context.Context, port.Cell, string) error { return nil }
+func (n noopCellProvider) AdvanceTargetBranch(context.Context, port.Cell, string) (string, error) {
+	return "", nil
+}
+func (n noopCellProvider) DiffPaths(context.Context, port.Cell) ([]string, error) { return nil, nil }
+func (n noopCellProvider) DestroyCell(context.Context, port.Cell) error           { return nil }
+
+func TestSeatCaseQueueSerializesSameSeatAndRunsOtherSeatsInParallel(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	del := newGatedQueueDelegate("codex")
+	gateQ1 := make(chan struct{})
+	gateQ2 := make(chan struct{})
+	gateOther := make(chan struct{})
+	del.gates["CASE-Q1"] = gateQ1
+	del.gates["CASE-Q2"] = gateQ2
+	del.gates["CASE-OTHER"] = gateOther
+
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true, Harnesses: []string{"codex"}}
+	svc := app.NewService(st, declass.New()).
+		WithExecutionEngine(noopCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del}).
+		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+	svc.WithEndpoints([]zone.EndpointProfile{ep})
+
+	for _, seatID := range []string{"seat-a", "seat-b"} {
+		if err := svc.ProvisionSeat(ctx, archetype.Seat{
+			SeatID: seatID, ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure,
+			EndpointProfile: "local", Delegate: "codex", AllowedNamespaces: []string{"**"},
+		}, ep); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	srv, err := web.NewServer(svc, st, web.Config{
+		SessionToken: "mgr-tok",
+		OpenToken:    "open-tok",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	doReq := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		r.Header.Set("Authorization", "Bearer mgr-tok")
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, r)
+		return rec
+	}
+
+	waitStarted := func(want string) {
+		t.Helper()
+		select {
+		case got := <-del.started:
+			if got != want {
+				t.Fatalf("expected %s to start next, got %s", want, got)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for %s to start", want)
+		}
+	}
+
+	// 1. Start CASE-Q1 on seat-a.
+	if rec := doReq(http.MethodPost, "/api/cases", `{"case_id":"CASE-Q1","goal":"첫 작업","zone":"secure","assigned_seat":"seat-a","auto_investigate":true}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create CASE-Q1: %d %s", rec.Code, rec.Body.String())
+	}
+	waitStarted("CASE-Q1")
+
+	// 2. While seat-a is busy, create CASE-Q2 and CASE-Q3 on seat-a.
+	if rec := doReq(http.MethodPost, "/api/cases", `{"case_id":"CASE-Q2","goal":"두 번째 작업","zone":"secure","assigned_seat":"seat-a","auto_investigate":true}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create CASE-Q2: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodPost, "/api/cases", `{"case_id":"CASE-Q3","goal":"세 번째 작업","zone":"secure","assigned_seat":"seat-a","auto_investigate":true}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create CASE-Q3: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Verify CASE-Q2 and CASE-Q3 are queued (NOT at_risk / blocked_on_decision / coordinating).
+	casesRec := doReq(http.MethodGet, "/api/cases?zone=secure", "")
+	if casesRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/cases: %d %s", casesRec.Code, casesRec.Body.String())
+	}
+	var casesPayload struct {
+		Cases []struct {
+			CaseID        string `json:"case_id"`
+			State         string `json:"state"`
+			Queued        bool   `json:"queued"`
+			QueuePosition int    `json:"queue_position"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(casesRec.Body.Bytes(), &casesPayload); err != nil {
+		t.Fatal(err)
+	}
+	byID := make(map[string]struct {
+		state string
+		q     bool
+		pos   int
+	})
+	for _, c := range casesPayload.Cases {
+		byID[c.CaseID] = struct {
+			state string
+			q     bool
+			pos   int
+		}{c.State, c.Queued, c.QueuePosition}
+	}
+	if !byID["CASE-Q2"].q || byID["CASE-Q2"].pos != 1 || byID["CASE-Q2"].state != string(caseflow.Investigating) {
+		t.Fatalf("expected CASE-Q2 queued #1 in investigating, got %+v", byID["CASE-Q2"])
+	}
+	if !byID["CASE-Q3"].q || byID["CASE-Q3"].pos != 2 || byID["CASE-Q3"].state != string(caseflow.Investigating) {
+		t.Fatalf("expected CASE-Q3 queued #2 in investigating, got %+v", byID["CASE-Q3"])
+	}
+
+	// 4. Duplicate solve request on queued CASE-Q2 must be rejected with 409 Conflict.
+	if dupRec := doReq(http.MethodPost, "/api/cases/CASE-Q2/solve", `{}`); dupRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict for duplicate solve on queued CASE-Q2, got %d %s", dupRec.Code, dupRec.Body.String())
+	}
+
+	// 5. Creating CASE-OTHER on seat-b must start immediately in parallel while seat-a is busy.
+	if rec := doReq(http.MethodPost, "/api/cases", `{"case_id":"CASE-OTHER","goal":"다른 에이전트 작업","zone":"secure","assigned_seat":"seat-b","auto_investigate":true}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create CASE-OTHER: %d %s", rec.Code, rec.Body.String())
+	}
+	waitStarted("CASE-OTHER")
+	close(gateOther)
+
+	// 6. Release CASE-Q1 -> CASE-Q2 must start next automatically; release CASE-Q2 -> CASE-Q3 must start next.
+	close(gateQ1)
+	waitStarted("CASE-Q2")
+	close(gateQ2)
+	waitStarted("CASE-Q3")
+
+	// Wait for CASE-Q3 to reach Verified.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		c3, lErr := svc.LoadCase(ctx, "CASE-Q3")
+		if lErr == nil && c3.State == caseflow.Verified {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	c3, err := svc.LoadCase(ctx, "CASE-Q3")
+	if err != nil || c3.State != caseflow.Verified {
+		t.Fatalf("expected CASE-Q3 to complete as verified, got %+v (err=%v)", c3, err)
+	}
+
+	del.mu.Lock()
+	defer del.mu.Unlock()
+	if del.maxBySeat["seat-a"] != 1 {
+		t.Fatalf("expected max concurrency 1 on seat-a, got %d", del.maxBySeat["seat-a"])
+	}
+	if !slices.Equal(del.orderBySeat["seat-a"], []string{"CASE-Q1", "CASE-Q2", "CASE-Q3"}) {
+		t.Fatalf("expected FIFO order on seat-a, got %v", del.orderBySeat["seat-a"])
+	}
+}
