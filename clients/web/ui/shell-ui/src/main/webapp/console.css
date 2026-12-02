@@ -4639,3 +4639,27 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
   color: var(--md-sys-color-on-surface-variant);
   width: 100%;
 }
+
+/* Inline Input + Button Row Height Alignment (match M3 56px outlined field/select height) */
+:where(
+  .toolbar-controls,
+  .archive-toolbar-row,
+  .prefs-controls-row,
+  .issue-filter-toolbar,
+  .issue-triage-row,
+  .switch-row,
+  .form-grid,
+  .team-role-row,
+  .team-role-add-row,
+  .mast
+):has(> md-outlined-text-field:not([type="textarea"]), > md-outlined-select, > .session-suggest)
+  > :is(md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button) {
+  --md-filled-button-container-height: 56px;
+  --md-filled-tonal-button-container-height: 56px;
+  --md-outlined-button-container-height: 56px;
+  --md-text-button-container-height: 56px;
+}
+.form-grid:has(> md-outlined-text-field:not([type="textarea"]), > md-outlined-select, > .session-suggest)
+  > :is(md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button) {
+  align-self: start;
+}
