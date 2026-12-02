@@ -573,8 +573,8 @@ func TestExtractAgentTodoStepsAndAutonomousCaseSolve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SolveCaseAutonomously failed: %v", err)
 	}
-	if !strings.Contains(capturedExecReq.DirectPrompt, "Todo") {
-		t.Fatal("case assignment did not request a Todo")
+	if strings.Contains(capturedExecReq.DirectPrompt, "Markdown 체크리스트") {
+		t.Fatalf("NERV must NOT inject Markdown checklist Todo boilerplate into DirectPrompt:\n%s", capturedExecReq.DirectPrompt)
 	}
 	if strings.Contains(capturedExecReq.DirectPrompt, "원인 및 영향 범위를 읽기 전용으로") {
 		t.Fatalf("NERV must NOT inject read-only wrapper boilerplate into DirectPrompt:\n%s", capturedExecReq.DirectPrompt)
