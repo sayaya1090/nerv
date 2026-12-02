@@ -406,9 +406,12 @@ async function run() {
     await manager.locator('#release-target').click();
     await manager.locator('#release-target md-select-option[value="orders-service"]').click();
     await manager.locator('#propose-release').click();
-    await manager.locator('#release-proposal-steps textarea').waitFor();
+    const proposedSteps = manager.locator('.rel-steps-editor .rel-step-input');
+    await proposedSteps.first().waitFor();
+    assert.deepEqual(await proposedSteps.evaluateAll(inputs => inputs.map(input => input.value)), ['저장소 회귀 테스트 실행', '스테이징 배포 검증']);
     assert.equal(await manager.locator('#new-rel-title input').inputValue(), 'orders-service 릴리즈');
-    await manager.locator('#release-proposal-steps textarea').fill('통합 테스트 실행\n롤백 리허설 검증');
+    await proposedSteps.nth(0).fill('통합 테스트 실행');
+    await proposedSteps.nth(1).fill('롤백 리허설 검증');
     await manager.locator('#new-rel-title input').fill('웹 콘솔 계획 출시');
     await manager.locator('#new-rel-sha input').fill('11223344556677889900aabbccddeeff00112233');
     await manager.locator('#submit-new-release').click();

@@ -137,7 +137,7 @@ type Server struct {
 
 	resolveMu   sync.Mutex
 	caseExecMu  sync.Mutex
-	caseRunning map[string]bool
+	caseRunning map[string]caseExecutionKind
 	seatRunning map[string]string
 	seatQueues  map[string][]*queuedCaseSolve
 	caseQueued  map[string]string
@@ -271,7 +271,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		configPath:           strings.TrimSpace(cfg.ConfigPath),
 		allowLoopback:        cfg.AllowLoopbackConnectors,
 		maxSSEClients:        int32(maxSSE),
-		caseRunning:          make(map[string]bool),
+		caseRunning:          make(map[string]caseExecutionKind),
 		seatRunning:          make(map[string]string),
 		seatQueues:           make(map[string][]*queuedCaseSolve),
 		caseQueued:           make(map[string]string),
@@ -2536,6 +2536,14 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 	writeNoStoreJSON(w, http.StatusCreated, c)
 }
 
+type caseExecutionKind uint8
+
+const (
+	caseIdle caseExecutionKind = iota
+	caseManualExecution
+	caseAutonomousSolve
+)
+
 type queuedCaseSolve struct {
 	c         *caseflow.Case
 	req       app.AutonomousSolveRequest
@@ -2603,7 +2611,7 @@ func (s *Server) enqueueOrDispatchSolve(c *caseflow.Case, req app.AutonomousSolv
 		s.caseExecMu.Unlock()
 		return "", false, 0, false
 	}
-	if s.caseRunning[c.ID] || s.caseQueued[c.ID] != "" {
+	if s.caseRunning[c.ID] != caseIdle || s.caseQueued[c.ID] != "" {
 		s.caseExecMu.Unlock()
 		return "", false, 0, false
 	}
@@ -2617,7 +2625,7 @@ func (s *Server) enqueueOrDispatchSolve(c *caseflow.Case, req app.AutonomousSolv
 		return requestID, true, queuePos, true
 	}
 	s.bgWG.Add(1)
-	s.caseRunning[c.ID] = true
+	s.caseRunning[c.ID] = caseAutonomousSolve
 	if seatKey != "" {
 		s.seatRunning[seatKey] = c.ID
 	}
@@ -2678,11 +2686,11 @@ func (s *Server) finishSeatSolveAndDrain(caseID, seatKey string) {
 			cand := q[0]
 			q = q[1:]
 			delete(s.caseQueued, cand.c.ID)
-			if s.caseRunning[cand.c.ID] {
+			if s.caseRunning[cand.c.ID] != caseIdle {
 				continue
 			}
 			s.bgWG.Add(1)
-			s.caseRunning[cand.c.ID] = true
+			s.caseRunning[cand.c.ID] = caseAutonomousSolve
 			s.seatRunning[seatKey] = cand.c.ID
 			next = cand
 			break
@@ -2732,11 +2740,11 @@ func (s *Server) drainIdleSeatQueues() {
 				cand := q[0]
 				q = q[1:]
 				delete(s.caseQueued, cand.c.ID)
-				if s.caseRunning[cand.c.ID] {
+				if s.caseRunning[cand.c.ID] != caseIdle {
 					continue
 				}
 				s.bgWG.Add(1)
-				s.caseRunning[cand.c.ID] = true
+				s.caseRunning[cand.c.ID] = caseAutonomousSolve
 				s.seatRunning[seatKey] = cand.c.ID
 				toLaunch = append(toLaunch, cand)
 				break
@@ -2758,12 +2766,13 @@ func (s *Server) drainIdleSeatQueues() {
 	}
 }
 
-func (s *Server) cancelQueuedCaseSolve(caseID string) bool {
+// cancelQueuedCaseSolve reports the kind of work present before the interruption.
+func (s *Server) cancelQueuedCaseSolve(caseID string) caseExecutionKind {
 	s.caseExecMu.Lock()
 	defer s.caseExecMu.Unlock()
 	seatKey, ok := s.caseQueued[caseID]
 	if !ok {
-		return false
+		return s.caseRunning[caseID]
 	}
 	delete(s.caseQueued, caseID)
 	q := s.seatQueues[seatKey]
@@ -2778,7 +2787,7 @@ func (s *Server) cancelQueuedCaseSolve(caseID string) bool {
 	} else {
 		s.seatQueues[seatKey] = filtered
 	}
-	return true
+	return caseAutonomousSolve
 }
 
 func (s *Server) queuedCasePositions() map[string]int {
@@ -2796,16 +2805,13 @@ func (s *Server) queuedCasePositions() map[string]int {
 	return pos
 }
 
-func (s *Server) acquireCaseExecutionSlot(caseID string, background bool) bool {
+func (s *Server) acquireCaseExecutionSlot(caseID string) bool {
 	s.caseExecMu.Lock()
 	defer s.caseExecMu.Unlock()
-	if s.caseRunning[caseID] || s.caseQueued[caseID] != "" || (s.bgCtx != nil && s.bgCtx.Err() != nil) {
+	if s.caseRunning[caseID] != caseIdle || s.caseQueued[caseID] != "" || (s.bgCtx != nil && s.bgCtx.Err() != nil) {
 		return false
 	}
-	if background {
-		s.bgWG.Add(1)
-	}
-	s.caseRunning[caseID] = true
+	s.caseRunning[caseID] = caseManualExecution
 	return true
 }
 
@@ -3038,7 +3044,7 @@ func (s *Server) handleInvestigateCase(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "웹 실행 엔진이 비활성 상태입니다 (nerv-web -enable-execution 옵션으로 기동하거나 nerv case investigate를 사용하세요)")
 		return
 	}
-	if !s.acquireCaseExecutionSlot(caseID, false) {
+	if !s.acquireCaseExecutionSlot(caseID) {
 		writeJSONError(w, http.StatusConflict, "해당 케이스에서 다른 조사 또는 실행 작업이 이미 진행 중입니다")
 		return
 	}
@@ -3159,7 +3165,7 @@ func (s *Server) handleRunCase(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "웹 실행 엔진이 비활성 상태입니다 (nerv-web -enable-execution 옵션으로 기동하거나 nerv case run을 사용하세요)")
 		return
 	}
-	if !s.acquireCaseExecutionSlot(caseID, false) {
+	if !s.acquireCaseExecutionSlot(caseID) {
 		writeJSONError(w, http.StatusConflict, "해당 케이스에서 다른 조사 또는 실행 작업이 이미 진행 중입니다")
 		return
 	}
@@ -3230,8 +3236,9 @@ func (s *Server) handleSteerCase(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
+	var priorExecution caseExecutionKind
 	if req.Action == "interrupt" || req.Action == "interrupt_and_steer" {
-		s.cancelQueuedCaseSolve(caseID)
+		priorExecution = s.cancelQueuedCaseSolve(caseID)
 	}
 	res, err := s.svc.SteerCase(r.Context(), app.SteerCaseRequest{
 		CaseID:       caseID,
@@ -3260,7 +3267,10 @@ func (s *Server) handleSteerCase(w http.ResponseWriter, r *http.Request) {
 	if res.Entry.Zone == zone.Open {
 		s.broadcastSSE(zone.Open)
 	}
-	if req.Action == "interrupt_and_steer" && strings.TrimSpace(req.Directive) != "" {
+	// An explicit steer can also start an idle case. A manual investigation or Pact run
+	// keeps its own execution path, including when another process owns the run.
+	resumeSolve := priorExecution == caseAutonomousSolve || (priorExecution == caseIdle && res.InterruptedCount == 0)
+	if req.Action == "interrupt_and_steer" && resumeSolve && res.ResultingState == caseflow.Coordinating {
 		// Immediately resume execution with the newly recorded steering directive once the interrupted slot frees.
 		go func(cid, seatID, sessID string) {
 			bgCtx := s.bgCtx
