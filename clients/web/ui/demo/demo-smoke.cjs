@@ -76,6 +76,10 @@ async function run() {
     await manager.locator('details.new-case-panel summary').waitFor();
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
     await manager.locator('#nerv-view md-outlined-card').first().waitFor();
+    assert.equal(await manager.locator('.case-board md-outlined-card', {hasText: '원인 탐색 중 (ETA 산출 전)'}).count(), 0,
+      'case cards must not show stale pre-ETA forecast stage text');
+    assert.equal(await manager.locator('.case-board md-outlined-card', {hasText: '예측 단계'}).count(), 0,
+      'case cards must omit forecast stage row when no ETA is available');
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-11'}).locator('h2.card-link-title').click();
     await manager.locator('.depth-crumb').waitFor();
     assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');
