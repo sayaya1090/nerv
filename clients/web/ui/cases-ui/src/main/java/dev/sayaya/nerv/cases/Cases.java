@@ -817,11 +817,10 @@ public class Cases implements EntryPoint {
 
                 HTMLElement targetLane = caseLanes[operationalLaneForRow(row)];
                 String resolvedCardSess = resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
-                String cardAgentState = resolveSeatRuntimeState(payload, str(row, "assigned_seat"), str(row, "assigned_session"));
                 JSONObject cardInputs = fields(row, "case_id", "goal", "state", "assigned_seat", "assigned_session", "steps", "external_links",
                         "aborted", "can_archive", "archived", "queued", "queue_position", "gates_passed", "gates_total", "appetite", "forecast");
                 HTMLElement card = panelAt(targetLane, "card/" + id, () -> renderOverviewCard(payload, row),
-                        cardInputs, resolvedCardSess, cardAgentState, !activeRuns.isEmpty(), values(row, "steering_notes").size());
+                        cardInputs, resolvedCardSess, !activeRuns.isEmpty(), values(row, "steering_notes").size());
                 HTMLElement preview = (HTMLElement) card.querySelector(".case-output-slot");
                 panelAt(preview, "preview/" + id, () -> renderCaseCardOutputSnippet(root(), activeRuns, recentOutputs), activeRuns, recentOutputs);
             }
@@ -967,7 +966,6 @@ public class Cases implements EntryPoint {
                 Icons.inline(assignPill, Icons.USERS);
                 add(assignPill, "span", cardAssignedSeat).className = "pill-text";
                 assignPill.title = cardAssignedSeat;
-                appendAgentStatusBadge(pills, payload, cardAssignedSeat, cardAssignedSess);
                 if (!cardAssignedSess.isEmpty()) {
                     appendSessionBadge(pills, cardAssignedSeat, cardAssignedSess, str(row, "goal"));
                 }
@@ -1236,8 +1234,7 @@ public class Cases implements EntryPoint {
         dynamicStageStepper(track, parseCaseSteps(row), state);
 
         String resolvedDetailSess = resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
-        String detailAgentState = resolveSeatRuntimeState(payload, str(row, "assigned_seat"), str(row, "assigned_session"));
-        panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess, detailAgentState, fields(row, "details", "assigned_seat", "assigned_session",
+        panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess, fields(row, "details", "assigned_seat", "assigned_session",
                 "gates_passed", "gates_total", "appetite", "forecast", "max_retries", "evidence_secured", "pact_id", "gate_tasks", "decisions"));
         List<String> openDecisionIds = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {
@@ -1424,7 +1421,6 @@ public class Cases implements EntryPoint {
             Icons.inline(seatChip, Icons.USERS);
             add(seatChip, "span", detailAssignedSeat).className = "pill-text";
             seatChip.title = detailAssignedSeat;
-            appendAgentStatusBadge(chips, payload, detailAssignedSeat, detailAssignedSess);
             if (!detailAssignedSess.isEmpty()) {
                 appendSessionBadge(chips, detailAssignedSeat, detailAssignedSess, str(row, "goal"));
                 assignRow.setAttribute("data-session-id", detailAssignedSess);

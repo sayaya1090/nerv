@@ -80,8 +80,12 @@ async function run() {
       'case cards must not show stale pre-ETA forecast stage text');
     assert.equal(await manager.locator('.case-board md-outlined-card', {hasText: '예측 단계'}).count(), 0,
       'case cards must omit forecast stage row when no ETA is available');
+    assert.equal(await manager.locator('.case-board md-outlined-card .agent-runtime-badge').count(), 0,
+      'case board cards must not show global agent runtime status badges');
     await manager.locator('#nerv-view md-outlined-card', {hasText: 'CASE-11'}).locator('h2.card-link-title').click();
     await manager.locator('.depth-crumb').waitFor();
+    assert.equal(await manager.locator('[data-case-detail] .agent-runtime-badge').count(), 0,
+      'case detail card must not show global agent runtime status badges');
     assert.equal(await manager.locator('#nerv-view').getAttribute('data-motion'), 'depth-down');
     await manager.getByText('증거 확보', {exact: true}).waitFor();
     await manager.locator('[data-case-tab="resources"]').click();
