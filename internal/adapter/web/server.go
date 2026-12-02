@@ -1142,7 +1142,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	fleetForMatrix, _ := s.svc.ListDelegateStatusesWithOpenCases(r.Context(), z, openCaseIDs)
-	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleetForMatrix)
+	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleetForMatrix, activeRunsAll)
 	vaultNames := make([]map[string]any, 0, len(zoneVaults))
 	for _, vc := range zoneVaults {
 		vaultNames = append(vaultNames, map[string]any{"name": vc.Name, "zone": vc.Zone})
@@ -3643,7 +3643,7 @@ func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	activeRuns := s.svc.ListActiveRunsWithOpenCases(z, openCaseIDs)
-	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleet)
+	matrix := s.buildSquadMatrixFromLoadedWithFleet(r.Context(), z, loadedForMatrix, fleet, activeRuns)
 	caseBudgets := map[string]map[string]float64{}
 	for _, c := range loadedCases {
 		caseBudgets[c.ID] = map[string]float64{"limit": c.Appetite.MaxCostUSD, "spent": c.Appetite.SpentCostUSD}
@@ -4520,27 +4520,29 @@ func (s *Server) buildSquadMatrix(ctx context.Context, z zone.Zone) squadMatrixV
 		loaded = append(loaded, loadedCaseForMatrix{Case: c, RawPact: rawPact, ByGate: byTaskGate})
 	}
 	fleet, _ := s.svc.ListDelegateStatusesWithOpenCases(ctx, z, openCaseIDs)
-	return s.buildSquadMatrixFromLoadedWithFleet(ctx, z, loaded, fleet)
+	return s.buildSquadMatrixFromLoadedWithFleet(ctx, z, loaded, fleet, s.svc.ListActiveRuns(z))
 }
 
 func (s *Server) buildSquadMatrixFromLoaded(ctx context.Context, z zone.Zone, loaded []loadedCaseForMatrix) squadMatrixView {
 	fleet, _ := s.svc.ListDelegateStatuses(ctx, z)
-	return s.buildSquadMatrixFromLoadedWithFleet(ctx, z, loaded, fleet)
+	return s.buildSquadMatrixFromLoadedWithFleet(ctx, z, loaded, fleet, s.svc.ListActiveRuns(z))
 }
 
-func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone.Zone, loaded []loadedCaseForMatrix, fleet []telemetry.DelegateStatus) squadMatrixView {
+func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone.Zone, loaded []loadedCaseForMatrix, fleet []telemetry.DelegateStatus, activeRuns []app.ActiveRunInfo) squadMatrixView {
 	seatsMap, _ := s.svc.ListSeats(ctx, z)
 	agentStateByDel := make(map[string]string, len(fleet))
-	activeCaseByDel := make(map[string]string, len(fleet))
+	runsByCase := make(map[string][]app.ActiveRunInfo)
+	for _, run := range activeRuns {
+		if run.SeatID != "" && run.Mode != "pipeline" && (z != zone.Open || run.Zone == zone.Open) {
+			runsByCase[run.CaseID] = append(runsByCase[run.CaseID], run)
+		}
+	}
 	for _, ag := range fleet {
 		if z == zone.Open && ag.Zone != zone.Open {
 			continue
 		}
 		key := string(ag.Zone) + ":" + ag.Delegate
 		agentStateByDel[key] = string(ag.State)
-		if ag.ActiveCaseID != "" {
-			activeCaseByDel[key] = ag.ActiveCaseID
-		}
 	}
 
 	teamIndex := make(map[string]squadTeamCol, len(seatsMap))
@@ -4586,7 +4588,6 @@ func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone
 					decApproved[dn.DecisionID] = true
 				}
 			}
-			taskDone := make(map[string]bool, len(rawPact.Tasks))
 			visibleTaskCount := 0
 			passedTaskCount := 0
 			for _, t := range rawPact.Tasks {
@@ -4608,7 +4609,6 @@ func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone
 					}
 				}
 				var lockDec string
-				upstreamIncomplete := false
 				for _, dep := range t.DependsOn {
 					if decID, ok := strings.CutPrefix(dep, "decision:"); ok {
 						if !decApproved[decID] {
@@ -4618,11 +4618,6 @@ func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone
 								lockDec = "pending"
 							}
 						}
-					} else {
-						depTask := strings.TrimPrefix(dep, "task:")
-						if !taskDone[depTask] {
-							upstreamIncomplete = true
-						}
 					}
 				}
 				st := "pending"
@@ -4631,21 +4626,17 @@ func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone
 					verifier = gt.Verifier
 					if gt.Passed {
 						st = "passed"
-						taskDone[t.TaskID] = true
 						passedTaskCount++
 					} else {
 						st = "failed"
 					}
 				} else if c.State == caseflow.Verified || (c.State == caseflow.Closed && !c.Aborted && c.GatesTotal > 0 && c.GatesPassed >= c.GatesTotal) {
 					st = "passed"
-					taskDone[t.TaskID] = true
 					passedTaskCount++
 				} else if c.Aborted || c.State == caseflow.Closed {
 					st = "cancelled"
 				} else if lockDec != "" {
 					st = "blocked"
-				} else if !upstreamIncomplete && (c.State == caseflow.CellRunning || c.State == caseflow.GateChecking) {
-					st = "running"
 				}
 				cells[t.Seat] = append(cells[t.Seat], squadCellTask{
 					TaskID:           t.TaskID,
@@ -4660,16 +4651,43 @@ func (s *Server) buildSquadMatrixFromLoadedWithFleet(ctx context.Context, z zone
 				gatesTotal = visibleTaskCount
 				gatesPassed = passedTaskCount
 			}
-		} else {
-			for _, tc := range teamIndex {
-				if activeCaseByDel[string(tc.Zone)+":"+tc.Delegate] == c.ID {
-					cells[tc.SeatID] = append(cells[tc.SeatID], squadCellTask{
-						TaskID:    "uphill_consult",
-						TaskClass: "research",
-						Delegate:  tc.Delegate,
-						Status:    "running",
-					})
+		}
+		for _, run := range runsByCase[c.ID] {
+			if _, ok := teamIndex[run.SeatID]; !ok {
+				teamIndex[run.SeatID] = squadTeamCol{SeatID: run.SeatID, Delegate: run.Delegate, Zone: run.Zone, AgentState: "healthy"}
+			}
+			taskID := run.TaskID
+			if taskID == "" {
+				taskID = run.RunID
+			}
+			status := "running"
+			if run.WaitingForPeers {
+				status = "waiting_for_peers"
+			}
+			tasks := cells[run.SeatID]
+			index := slices.IndexFunc(tasks, func(t squadCellTask) bool { return t.TaskID == taskID })
+			if index < 0 {
+				cells[run.SeatID] = append(tasks, squadCellTask{TaskID: taskID, Delegate: run.Delegate, Status: status})
+			} else if tasks[index].Status != "running" || status == "running" {
+				tasks[index].Status = status
+				tasks[index].Delegate = run.Delegate
+				tasks[index].LockDecisionID = ""
+			}
+		}
+		if rawPact == nil && c.AssignedSeat != "" && len(cells[c.AssignedSeat]) == 0 {
+			if col, ok := teamIndex[c.AssignedSeat]; ok {
+				status := "pending"
+				switch {
+				case c.Aborted:
+					status = "cancelled"
+				case c.State == caseflow.Verified:
+					status = "passed"
+				case c.State == caseflow.Closed:
+					status = "closed"
+				case c.State == caseflow.BlockedOnDecision:
+					status = "blocked"
 				}
+				cells[c.AssignedSeat] = []squadCellTask{{TaskID: "case_assignment", Delegate: col.Delegate, Status: status}}
 			}
 		}
 

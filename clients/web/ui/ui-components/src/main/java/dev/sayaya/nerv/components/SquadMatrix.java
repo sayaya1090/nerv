@@ -203,7 +203,7 @@ public final class SquadMatrix {
                         dSpan.className = "mcell-del";
                     }
 
-                    HTMLElement tName = add(pill, "code", "uphill_consult".equals(tid) ? Labels.t("matrix.s012", "사전 원인 분석") : tid);
+                    HTMLElement tName = add(pill, "code", taskLabel(tid));
                     tName.className = "mcell-id";
 
                     if (!verifier.isEmpty()) {
@@ -311,7 +311,7 @@ public final class SquadMatrix {
                     tag.setAttribute("data-tone", taskStatusTone(st));
 
                     HTMLElement tName = add(pill, "div",
-                            ("uphill_consult".equals(tid) ? Labels.t("matrix.s012", "사전 원인 분석") : tid)
+                            taskLabel(tid)
                                     + (verifier.isEmpty()
                                     ? (del.isEmpty() ? "" : " (" + del + ")")
                                     : (" (" + del + " → " + verifier + ")")));
@@ -391,8 +391,19 @@ public final class SquadMatrix {
         return "active";
     }
 
+    private static String taskLabel(String id) {
+        switch (id) {
+            case "uphill_consult": return Labels.t("matrix.s012", "사전 원인 분석");
+            case "case_assignment": return Labels.t("matrix.caseAssignment", "케이스 담당");
+            case "case_solve": return Labels.t("matrix.caseSolve", "케이스 수행");
+            default: return id;
+        }
+    }
+
     private static String taskStatusLabel(String st) {
         switch (st) {
+            case "closed": return Labels.t("matrix.s033", "종결");
+            case "waiting_for_peers": return Labels.t("matrix.peerWait", "동료 응답 대기");
             case "running": return Labels.t("matrix.s034", "▶ 실행 중");
             case "passed": return Labels.t("matrix.s035", "✓ 통과");
             case "blocked": return Labels.t("matrix.s036", "◆ 승인 잠금");
@@ -406,6 +417,7 @@ public final class SquadMatrix {
         switch (st) {
             case "running": return "active";
             case "passed": return "done";
+            case "waiting_for_peers":
             case "blocked": return "warn";
             case "failed": return "error";
             default: return "neutral";

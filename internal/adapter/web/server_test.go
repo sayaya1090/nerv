@@ -1443,6 +1443,13 @@ func TestMidFlightSteerInterruptsLiveRunPinsDossierAndInjectsPrompt(t *testing.T
 	}, ep); err != nil {
 		t.Fatal(err)
 	}
+	// A second seat uses the same harness but is not assigned to this case.
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "other-codex", ArchetypeID: archetype.BackendDev, Zone: zone.Secure,
+		EndpointProfile: ep.Name, Delegate: "codex", AllowedNamespaces: []string{"services/other/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.OpenCase(ctx, "CASE-LIVE-STEER", "주문 배치 타임아웃 해결", zone.Secure, 45, 2.0); err != nil {
 		t.Fatal(err)
 	}
@@ -1484,6 +1491,30 @@ func TestMidFlightSteerInterruptsLiveRunPinsDossierAndInjectsPrompt(t *testing.T
 		srv.ServeHTTP(rec, req)
 		b, _ := io.ReadAll(rec.Result().Body)
 		return string(b)
+	}
+	for _, route := range []string{"/api/cases", "/api/agents"} {
+		var response struct {
+			Matrix struct {
+				Squads []struct {
+					ID    string `json:"case_id"`
+					Cells map[string][]struct {
+						Task   string `json:"task_id"`
+						Status string `json:"status"`
+					}
+				} `json:"squads"`
+			} `json:"squad_matrix"`
+		}
+		if err := json.Unmarshal([]byte(doGET(route+"?zone=secure", "mgr-tok")), &response); err != nil {
+			t.Fatal(err)
+		}
+		if len(response.Matrix.Squads) != 1 {
+			t.Fatalf("%s missing case row: %+v", route, response)
+		}
+		row := response.Matrix.Squads[0]
+		tasks := row.Cells["orders-api"]
+		if row.ID != "CASE-LIVE-STEER" || len(row.Cells) != 1 || len(tasks) != 1 || tasks[0].Task != runsLive[0].TaskID || tasks[0].Status != "running" {
+			t.Fatalf("%s incorrect live assignment: %+v", route, row)
+		}
 	}
 	if casesBody := doGET("/api/cases?zone=secure", "mgr-tok"); !strings.Contains(casesBody, "ALTER TABLE orders") || !strings.Contains(casesBody, "전체 테이블 마이그레이션 검토") {
 		t.Fatalf("expected GET /api/cases?zone=secure to expose both request_summary/prompt and live latest_output for steering review, got:\n%s", casesBody)
