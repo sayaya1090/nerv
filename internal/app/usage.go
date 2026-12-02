@@ -137,6 +137,13 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 
 	totalTasksEvaluated := 0
 	totalFirstPassTasks := 0
+	type cellRunKey struct {
+		taskID string
+		seat   string
+		tokens int
+	}
+	recordedRunIDs := make(map[string]bool)
+	caseIdxByID := make(map[string]int)
 
 	for _, cid := range caseIDs {
 		c, err := s.LoadCase(ctx, cid)
@@ -185,6 +192,7 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 		firstPassByTask := make(map[string]bool)
 		reqTimeByDec := make(map[string]time.Time)
 		reqItemByDec := make(map[string]caseflow.DecisionItem)
+		cellCompletedCounts := make(map[cellRunKey]int)
 		hadRetryExhausted := false
 		wasAbortedOrDiscarded := false
 		var caseSamples []telemetry.DecisionAuditSample
@@ -263,6 +271,7 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 				}
 				caseRow.TokensUsed += cp.TokensUsed
 				proj.TotalTokens += cp.TokensUsed
+				cellCompletedCounts[cellRunKey{taskID: cp.TaskID, seat: cp.Seat, tokens: cp.TokensUsed}]++
 
 				sr, ok := seatAgg[cp.Seat]
 				if !ok && cp.Seat != "" {
@@ -453,6 +462,54 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 			}
 		}
 
+		for _, ent := range s.readCaseOutputEntries(c.Zone, c.ID) {
+			if ent.Mode == "dispatch" || (ent.TokensUsed <= 0 && ent.DurationMS <= 0 && ent.CacheUsage == nil) {
+				continue
+			}
+			tz := ent.Zone
+			if tz == "" {
+				if st, ok := seats[ent.SeatID]; ok {
+					tz = st.Zone
+				} else {
+					tz = c.Zone
+				}
+			}
+			if readerZone == zone.Open && tz != zone.Open {
+				continue
+			}
+			if ent.RunID != "" {
+				recordedRunIDs[ent.RunID] = true
+			}
+			key := cellRunKey{taskID: ent.TaskID, seat: ent.SeatID, tokens: ent.TokensUsed}
+			if cellCompletedCounts[key] > 0 {
+				cellCompletedCounts[key]--
+				continue
+			}
+			addCacheUsage(ent.CacheUsage)
+			caseRow.TokensUsed += ent.TokensUsed
+			proj.TotalTokens += ent.TokensUsed
+			sr, ok := seatAgg[ent.SeatID]
+			if !ok && ent.SeatID != "" {
+				sr = &SeatUsageRow{SeatID: ent.SeatID, Zone: tz}
+				seatAgg[ent.SeatID] = sr
+			}
+			if sr != nil {
+				sr.RunsTotal++
+				sr.TokensUsed += ent.TokensUsed
+				sr.DurationMS += ent.DurationMS
+			}
+			if ent.Delegate != "" {
+				dr, ok := delAgg[ent.Delegate]
+				if !ok {
+					dr = &DelegateUsageRow{Delegate: ent.Delegate}
+					delAgg[ent.Delegate] = dr
+				}
+				dr.RunsTotal++
+				dr.TokensUsed += ent.TokensUsed
+				dr.DurationMS += ent.DurationMS
+			}
+		}
+
 		incident := wasAbortedOrDiscarded || hadRetryExhausted || rolledBackCases[c.ID]
 		for i := range caseSamples {
 			caseSamples[i].FollowedByIncident = incident
@@ -474,7 +531,58 @@ func (s *Service) ComputeUsageProjection(ctx context.Context, readerZone zone.Zo
 		if caseRow.GatesTotal > 0 {
 			caseRow.FirstPassGateRate = float64(caseFirstPass) / float64(caseRow.GatesTotal)
 		}
+		caseIdxByID[c.ID] = len(proj.ByCase)
 		proj.ByCase = append(proj.ByCase, caseRow)
+	}
+
+	// Include live in-flight token consumption from active runs so `/cost` updates in real time.
+	for _, ar := range s.ListActiveRuns(readerZone) {
+		if ar.RunID != "" && recordedRunIDs[ar.RunID] {
+			continue
+		}
+		if ar.TokensUsed <= 0 && ar.CacheUsage == nil {
+			continue
+		}
+		tz := ar.Zone
+		if tz == "" {
+			if st, ok := seats[ar.SeatID]; ok {
+				tz = st.Zone
+			}
+		}
+		if readerZone == zone.Open && tz != zone.Open {
+			continue
+		}
+		var durMS int64
+		if ts, err := time.Parse(time.RFC3339, ar.StartedAt); err == nil {
+			if d := time.Since(ts).Milliseconds(); d > 0 {
+				durMS = d
+			}
+		}
+		addCacheUsage(ar.CacheUsage)
+		proj.TotalTokens += ar.TokensUsed
+		if idx, ok := caseIdxByID[ar.CaseID]; ok {
+			proj.ByCase[idx].TokensUsed += ar.TokensUsed
+		}
+		if ar.SeatID != "" {
+			sr, ok := seatAgg[ar.SeatID]
+			if !ok {
+				sr = &SeatUsageRow{SeatID: ar.SeatID, Zone: tz}
+				seatAgg[ar.SeatID] = sr
+			}
+			sr.RunsTotal++
+			sr.TokensUsed += ar.TokensUsed
+			sr.DurationMS += durMS
+		}
+		if ar.Delegate != "" {
+			dr, ok := delAgg[ar.Delegate]
+			if !ok {
+				dr = &DelegateUsageRow{Delegate: ar.Delegate}
+				delAgg[ar.Delegate] = dr
+			}
+			dr.RunsTotal++
+			dr.TokensUsed += ar.TokensUsed
+			dr.DurationMS += durMS
+		}
 	}
 
 	if totalTasksEvaluated > 0 {

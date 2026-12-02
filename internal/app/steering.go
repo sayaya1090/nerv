@@ -49,8 +49,10 @@ type ActiveRunInfo struct {
 	UpdatedAt       string    `json:"updated_at,omitempty"`
 	RequestSummary  string    `json:"request_summary,omitempty"`
 	RequestPrompt   string    `json:"request_prompt,omitempty"`
-	OutputHeadline  string    `json:"output_headline,omitempty"`
-	LatestOutput    string    `json:"latest_output,omitempty"`
+	OutputHeadline  string           `json:"output_headline,omitempty"`
+	LatestOutput    string           `json:"latest_output,omitempty"`
+	TokensUsed      int              `json:"tokens_used,omitempty"`
+	CacheUsage      *port.CacheUsage `json:"cache_usage,omitempty"`
 }
 
 const (
@@ -83,8 +85,9 @@ type CaseAgentOutputEntry struct {
 	RequestPrompt  string    `json:"request_prompt,omitempty"`
 	Headline       string    `json:"headline"`
 	Excerpt        string    `json:"excerpt"`
-	TokensUsed     int       `json:"tokens_used,omitempty"`
-	DurationMS     int64     `json:"duration_ms,omitempty"`
+	TokensUsed     int              `json:"tokens_used,omitempty"`
+	CacheUsage     *port.CacheUsage `json:"cache_usage,omitempty"`
+	DurationMS     int64            `json:"duration_ms,omitempty"`
 	CreatedAt      string    `json:"created_at"`
 }
 
@@ -398,6 +401,9 @@ func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) 
 		_ = os.Remove(cancelFile)
 	}
 	runCtx, cancel := context.WithCancel(parent)
+	runCtx = port.WithLiveUsage(runCtx, func(tokensUsed int, cache *port.CacheUsage) {
+		s.UpdateActiveRunUsage(info.RunID, tokensUsed, cache)
+	})
 	s.activeRunsMu.Lock()
 	s.activeRuns[info.RunID] = activeRunEntry{
 		info:       info,
@@ -668,6 +674,74 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 	}
 	if ok {
 		s.notifyRuntimeChange(updatedInfo.Zone)
+	}
+}
+
+// UpdateActiveRunUsage records live cumulative token and cache usage for an in-flight run so
+// `/api/usage` and live monitors reflect token burn in real time while a task is still running.
+func (s *Service) UpdateActiveRunUsage(runID string, tokensUsed int, cache *port.CacheUsage) {
+	if strings.TrimSpace(runID) == "" || (tokensUsed <= 0 && cache == nil) {
+		return
+	}
+	var updatedZone zone.Zone
+	var runFile string
+	changed := false
+	writeNow := false
+	now := time.Now()
+
+	s.activeRunsMu.Lock()
+	ent, ok := s.activeRuns[runID]
+	if ok {
+		if tokensUsed > ent.info.TokensUsed {
+			ent.info.TokensUsed = tokensUsed
+			changed = true
+		}
+		if cache != nil {
+			c := *cache
+			if ent.info.CacheUsage == nil || c.InputTokens > ent.info.CacheUsage.InputTokens || c.ReadTokens > ent.info.CacheUsage.ReadTokens {
+				ent.info.CacheUsage = &c
+				changed = true
+			}
+		}
+		if changed {
+			ent.info.UpdatedAt = now.UTC().Format(time.RFC3339)
+			updatedZone = ent.info.Zone
+			runFile = ent.runFile
+			if runFile != "" {
+				if since := now.Sub(ent.lastPersistAt); since >= activeRunPersistInterval {
+					ent.lastPersistAt = now
+					if ent.persistTimer != nil {
+						ent.persistTimer.Stop()
+						ent.persistTimer = nil
+					}
+					writeNow = true
+				} else if ent.persistTimer == nil {
+					wait := activeRunPersistInterval - since
+					ent.persistTimer = time.AfterFunc(wait, func() {
+						var deferredFile string
+						s.activeRunsMu.Lock()
+						if cur, still := s.activeRuns[runID]; still {
+							cur.lastPersistAt = time.Now()
+							cur.persistTimer = nil
+							s.activeRuns[runID] = cur
+							deferredFile = cur.runFile
+						}
+						s.activeRunsMu.Unlock()
+						if deferredFile != "" {
+							s.persistActiveRunIfLive(runID, deferredFile)
+						}
+					})
+				}
+			}
+			s.activeRuns[runID] = ent
+		}
+	}
+	s.activeRunsMu.Unlock()
+	if changed && writeNow && runFile != "" {
+		s.persistActiveRunIfLive(runID, runFile)
+	}
+	if changed {
+		s.notifyRuntimeChange(updatedZone)
 	}
 }
 

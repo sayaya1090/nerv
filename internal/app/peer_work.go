@@ -503,6 +503,31 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		if writable && len(diffProtectedCellPaths(wc.Path, before)) > 0 {
 			return errors.New("peer modified a protected path")
 		}
+		if out.TokensUsed > 0 || out.DurationMS > 0 || out.CacheUsage != nil || strings.TrimSpace(out.Text) != "" {
+			peerStatus := "completed"
+			if err != nil {
+				peerStatus = "failed"
+			} else if out.NeedsUserInput {
+				peerStatus = "awaiting_input"
+			}
+			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+				RunID:          p.ID,
+				CaseID:         c.ID,
+				TaskID:         p.ID,
+				SeatID:         st.SeatID,
+				SessionID:      p.ToSession,
+				Delegate:       st.Delegate,
+				Zone:           st.Zone,
+				Mode:           "peer",
+				Status:         peerStatus,
+				RequestSummary: p.Request,
+				RequestPrompt:  prompt,
+				Excerpt:        strings.TrimSpace(out.Text),
+				TokensUsed:     out.TokensUsed,
+				CacheUsage:     out.CacheUsage,
+				DurationMS:     out.DurationMS,
+			})
+		}
 
 		if err != nil {
 			return err

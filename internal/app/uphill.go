@@ -227,6 +227,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		RequestPrompt:  prompt,
 		Excerpt:        outText,
 		TokensUsed:     out.TokensUsed,
+		CacheUsage:     out.CacheUsage,
 		DurationMS:     out.DurationMS,
 	})
 	finishRun()

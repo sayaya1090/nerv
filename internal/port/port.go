@@ -399,3 +399,34 @@ type Judgment struct {
 type JudgmentProvider interface {
 	Judge(context.Context, string, any) (Judgment, error)
 }
+
+type liveUsageKey struct{}
+
+// LiveUsageFunc receives cumulative token and cache usage updates emitted mid-turn by a delegate.
+type LiveUsageFunc func(tokensUsed int, cache *CacheUsage)
+
+// WithLiveUsage attaches a live usage observer to ctx so delegates can report incremental token
+// consumption (e.g., Codex thread/tokenUsage/updated) while a turn is still running.
+func WithLiveUsage(ctx context.Context, fn LiveUsageFunc) context.Context {
+	if ctx == nil || fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, liveUsageKey{}, fn)
+}
+
+// ReportLiveUsage notifies the live usage observer bound to ctx, if any.
+func ReportLiveUsage(ctx context.Context, tokensUsed int, cache *CacheUsage) {
+	if ctx == nil {
+		return
+	}
+	fn, _ := ctx.Value(liveUsageKey{}).(LiveUsageFunc)
+	if fn == nil {
+		return
+	}
+	var copyCache *CacheUsage
+	if cache != nil {
+		c := *cache
+		copyCache = &c
+	}
+	fn(tokensUsed, copyCache)
+}

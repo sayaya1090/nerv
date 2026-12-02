@@ -1303,6 +1303,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			RequestPrompt:  turnPrompt,
 			Excerpt:        excerptText,
 			TokensUsed:     out.TokensUsed,
+			CacheUsage:     out.CacheUsage,
 			DurationMS:     out.DurationMS,
 		})
 		finishRun()
@@ -1903,6 +1904,7 @@ func (s *Service) solveCaseBySteps(
 			RequestPrompt:  stepPrompt,
 			Excerpt:        excerptText,
 			TokensUsed:     out.TokensUsed,
+			CacheUsage:     out.CacheUsage,
 			DurationMS:     out.DurationMS,
 		})
 		stillAssigned := false

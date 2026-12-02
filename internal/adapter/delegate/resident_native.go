@@ -120,11 +120,26 @@ func (d *CLIDelegate) serveOpenCodeTurns(w *consultWorker, home, bin, cwd string
 		lines := bufio.NewScanner(io.TeeReader(output, raw))
 		lines.Buffer(make([]byte, 65536), maxDelegateCaptureBytes)
 		bound := readPersistedNativeSessionID(home, "opencode")
+		liveTokens := 0
+		var liveCache *port.CacheUsage
 		for lines.Scan() {
 			line := lines.Text()
 			if id := ExtractNativeSessionID("opencode", line); id != "" && id != bound {
 				writePersistedNativeSessionID(home, "opencode", id)
 				bound = id
+			}
+			if strings.Contains(line, `"tokens"`) {
+				if _, stepTok := NormalizeOpenCodeOutput(line, false); stepTok > 0 {
+					liveTokens += stepTok
+					if cu := readCacheUsage("opencode", line); cu != nil {
+						if liveCache == nil {
+							liveCache = &port.CacheUsage{}
+						}
+						liveCache.InputTokens += cu.InputTokens
+						liveCache.ReadTokens += cu.ReadTokens
+					}
+					port.ReportLiveUsage(ctx, liveTokens, liveCache)
+				}
 			}
 			if text := normalizeAgentStreamLine(line); t.output != nil && text != "" {
 				t.output(zone.RedactSecrets(text, secrets...) + "\n")
@@ -525,6 +540,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				}
 				out.CacheUsage.InputTokens += u.InputTokens
 				out.CacheUsage.ReadTokens += u.CachedInputTokens
+				port.ReportLiveUsage(ctx, out.TokensUsed, out.CacheUsage)
 			case "turn/plan/updated":
 				line, _ := json.Marshal(map[string]any{"plan": ev.Plan})
 				// Match the native CLI's lower-case Todo field names.
