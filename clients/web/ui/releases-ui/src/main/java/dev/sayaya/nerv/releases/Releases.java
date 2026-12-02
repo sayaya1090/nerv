@@ -615,16 +615,20 @@ public class Releases implements EntryPoint {
             if (hiddenFeedbacks.containsKey(rawFid) && !visibleFeedbacks.containsKey(rawFid)) continue;
             String fid = "fb:" + rawFid;
             boolean tainted = bool(fb, "tainted");
+            List<FlowGraph.Chip> fbChips = new ArrayList<>();
+            String ch = str(fb, "channel").trim();
+            if (!ch.isEmpty()) fbChips.add(new FlowGraph.Chip(ch, "neutral", null));
+            fbChips.add(new FlowGraph.Chip(tainted ? "오염 격리" : "내부 신호", tainted ? "warn" : "done", null));
             nodes.add(new FlowGraph.Node(
                     fid,
                     rawFid,
                     str(fb, "summary"),
-                    str(fb, "channel"),
+                    ch,
                     tainted ? Labels.t("releases.s003", "오염 격리") : Labels.t("releases.s004", "내부 신호"),
                     tainted ? "warn" : "neutral",
                     0,
                     null
-            ));
+            ).withChips(fbChips));
             knownNodes.put(fid, true);
             if (!linkedIss.isEmpty()) {
                 edges.add(new FlowGraph.Edge(fid, "iss:" + linkedIss, tainted ? "dashed" : "normal", ""));
@@ -658,21 +662,48 @@ public class Releases implements EntryPoint {
                     extRefs.add(firstPr);
                 }
             }
-            String extMeta = extRefs.isEmpty() ? "" : (" | " + String.join(", ", extRefs));
+            String sev = str(iss, "severity").trim();
+            String sevTone = ("critical".equalsIgnoreCase(sev) || "high".equalsIgnoreCase(sev) || "p0".equalsIgnoreCase(sev) || "p1".equalsIgnoreCase(sev))
+                    ? "error" : (("medium".equalsIgnoreCase(sev) || "p2".equalsIgnoreCase(sev)) ? "warn" : "neutral");
+            List<FlowGraph.Chip> issChips = new ArrayList<>();
+            if (!sev.isEmpty()) issChips.add(new FlowGraph.Chip(sev, sevTone, null));
+            String stTone = ("verified".equals(status) || "released".equals(status)) ? "done"
+                    : ("in_case".equals(status) ? "active" : "warn");
+            issChips.add(new FlowGraph.Chip(issueStatusLabel(status), stTone, null));
+            Set<String> addedChipRefs = new LinkedHashSet<>();
+            for (JSONValue lv : values(iss, "external_links")) {
+                JSONObject lo = lv == null ? null : lv.isObject();
+                if (lo == null) continue;
+                String lbl = str(lo, "label").trim();
+                String r = str(lo, "ref").trim();
+                String u = str(lo, "url").trim();
+                String chipLbl = !lbl.isEmpty() ? lbl : r;
+                if (chipLbl.isEmpty() || addedChipRefs.contains(chipLbl)) continue;
+                addedChipRefs.add(chipLbl);
+                final String targetUrl = u;
+                Runnable openLink = (targetUrl.startsWith("https://") || targetUrl.startsWith("http://"))
+                        ? () -> DomGlobal.window.open(targetUrl, "_blank", "noopener,noreferrer")
+                        : null;
+                issChips.add(new FlowGraph.Chip(chipLbl + (openLink != null ? " ↗" : ""), "link", openLink));
+                if (issChips.size() >= 4) break;
+            }
+            if (addedChipRefs.isEmpty() && !extRef.isEmpty()) {
+                issChips.add(new FlowGraph.Chip(extRef, "link", null));
+            }
+            String badgeText = tainted ? Labels.t("releases.s006", "오염 주의") : issueStatusLabel(status);
+            String tone = tainted ? "error" : (("verified".equals(status) || "released".equals(status)) ? "done" : "active");
             final String issueExtUrl = extUrl;
             Runnable openIssueExt = issueExtUrl.isEmpty() ? null : () -> DomGlobal.window.open(issueExtUrl, "_blank", "noopener,noreferrer");
-            String badgeText = (tainted ? Labels.t("releases.s006", "오염 주의") : issueStatusLabel(status)) + (openIssueExt == null ? "" : " ↗");
-            String tone = tainted ? "error" : (("verified".equals(status) || "released".equals(status)) ? "done" : "active");
             nodes.add(new FlowGraph.Node(
                     nid,
-                    iid + " / " + str(iss, "severity"),
+                    iid,
                     str(iss, "title"),
-                    Labels.t("releases.s005", "상태: ") + status + extMeta,
+                    "",
                     badgeText,
                     tone,
                     1,
                     openIssueExt
-            ));
+            ).withChips(issChips));
             knownNodes.put(nid, true);
 
             for (JSONValue fref : values(iss, "feedback_ids")) {
@@ -705,16 +736,22 @@ public class Releases implements EntryPoint {
             boolean isReady = bool(ready, "ready");
             String rState = str(r, "state");
             String tone = "released".equals(rState) ? "done" : (isReady ? "active" : "warn");
+            List<FlowGraph.Chip> relChips = new ArrayList<>();
+            String ver = str(r, "version").trim();
+            if (!ver.isEmpty()) relChips.add(new FlowGraph.Chip(ver, "active", null));
+            relChips.add(new FlowGraph.Chip(Labels.t("releases.s007", "관문 ") + str(ready, "milestones_passed") + "/" + str(ready, "milestones_total"), isReady ? "done" : "warn", null));
+            String rDate = str(r, "release_date").trim();
+            if (!rDate.isEmpty()) relChips.add(new FlowGraph.Chip(rDate, "neutral", null));
             nodes.add(new FlowGraph.Node(
                     nid,
-                    rid + " / " + str(r, "version"),
+                    rid,
                     str(r, "title"),
-                    Labels.t("releases.s007", "관문 ") + str(ready, "milestones_passed") + "/" + str(ready, "milestones_total") + " | " + str(r, "release_date"),
+                    "",
                     "released".equals(rState) ? Labels.t("releases.s008", "배포됨") : (isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s010", "관문 대기")),
                     tone,
                     3,
                     null
-            ));
+            ).withChips(relChips));
             knownNodes.put(nid, true);
 
             for (JSONValue cref : values(r, "included_cases")) {
@@ -811,6 +848,11 @@ public class Releases implements EntryPoint {
         String tip = disabled
                 ? ("같은 프로젝트(" + selectedRepo + ")의 케이스만 함께 릴리즈할 수 있습니다")
                 : (isSel ? "릴리즈 선택 해제" : "릴리즈에 포함할 케이스로 선택");
+        List<FlowGraph.Chip> caseChips = new ArrayList<>();
+        if (!repoId.isEmpty()) caseChips.add(new FlowGraph.Chip(repoId, "neutral", null));
+        if (c != null) {
+            caseChips.add(new FlowGraph.Chip(Labels.t("releases.s007", "관문 ") + str(c, "gates_passed") + "/" + str(c, "gates_total"), "done".equals(tone) ? "done" : "active", null));
+        }
         nodes.add(new FlowGraph.Node(
                 nid,
                 cid,
@@ -825,7 +867,7 @@ public class Releases implements EntryPoint {
                 disabled,
                 tip,
                 () -> toggleCaseSelection(cid, caseById)
-        ));
+        ).withChips(caseChips));
     }
 
     private void renderMilestoneKanban(List<JSONObject> releases, List<JSONObject> cases) {

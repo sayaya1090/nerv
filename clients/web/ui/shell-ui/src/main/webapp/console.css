@@ -5024,6 +5024,58 @@ details.md-tool-call > summary.md-tool-summary:hover {
 .flow-node-check.checked .flow-node-check-mark {
   opacity: 1;
 }
+.flow-node-chip.clickable {
+  cursor: pointer;
+}
+.flow-node-chip-bg {
+  fill: var(--md-sys-color-surface-container-high);
+  stroke: var(--md-sys-color-outline-variant);
+  stroke-width: 1;
+}
+.flow-node-chip-txt {
+  font-size: 10.5px;
+  font-weight: 600;
+  fill: var(--md-sys-color-on-surface-variant);
+}
+.flow-node-chip[data-chip-tone="active"] .flow-node-chip-bg {
+  fill: color-mix(in srgb, var(--md-sys-color-primary) 16%, var(--md-sys-color-surface));
+  stroke: color-mix(in srgb, var(--md-sys-color-primary) 45%, transparent);
+}
+.flow-node-chip[data-chip-tone="active"] .flow-node-chip-txt {
+  fill: var(--md-sys-color-primary);
+}
+.flow-node-chip[data-chip-tone="done"] .flow-node-chip-bg {
+  fill: color-mix(in srgb, var(--nerv-ok, #16a34a) 16%, var(--md-sys-color-surface));
+  stroke: color-mix(in srgb, var(--nerv-ok, #16a34a) 45%, transparent);
+}
+.flow-node-chip[data-chip-tone="done"] .flow-node-chip-txt {
+  fill: var(--nerv-ok, #16a34a);
+}
+.flow-node-chip[data-chip-tone="warn"] .flow-node-chip-bg {
+  fill: color-mix(in srgb, var(--md-sys-color-tertiary) 18%, var(--md-sys-color-surface));
+  stroke: color-mix(in srgb, var(--md-sys-color-tertiary) 45%, transparent);
+}
+.flow-node-chip[data-chip-tone="warn"] .flow-node-chip-txt {
+  fill: var(--md-sys-color-tertiary);
+}
+.flow-node-chip[data-chip-tone="error"] .flow-node-chip-bg {
+  fill: color-mix(in srgb, var(--md-sys-color-error) 16%, var(--md-sys-color-surface));
+  stroke: color-mix(in srgb, var(--md-sys-color-error) 45%, transparent);
+}
+.flow-node-chip[data-chip-tone="error"] .flow-node-chip-txt {
+  fill: var(--md-sys-color-error);
+}
+.flow-node-chip[data-chip-tone="link"] .flow-node-chip-bg {
+  fill: color-mix(in srgb, var(--md-sys-color-secondary) 16%, var(--md-sys-color-surface));
+  stroke: color-mix(in srgb, var(--md-sys-color-secondary) 55%, transparent);
+}
+.flow-node-chip[data-chip-tone="link"] .flow-node-chip-txt {
+  fill: var(--md-sys-color-secondary);
+}
+.flow-node-chip.clickable:hover .flow-node-chip-bg {
+  stroke: var(--md-sys-color-primary);
+  stroke-width: 1.4;
+}
 .inbox-decision-sub {
   margin: 4px 0 14px;
   padding: 8px 12px;

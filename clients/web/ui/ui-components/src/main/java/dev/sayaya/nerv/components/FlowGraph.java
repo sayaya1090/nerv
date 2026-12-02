@@ -29,6 +29,18 @@ public final class FlowGraph {
     private static final int PAD_Y = 16;
     private static int markerSeq = 0;
 
+    public static final class Chip {
+        public final String label;
+        public final String tone;
+        public final Runnable onClick;
+
+        public Chip(String label, String tone, Runnable onClick) {
+            this.label = label == null ? "" : label;
+            this.tone = tone == null || tone.isEmpty() ? "neutral" : tone;
+            this.onClick = onClick;
+        }
+    }
+
     public static final class Node {
         public final String id;
         public final String code;
@@ -43,14 +55,23 @@ public final class FlowGraph {
         public final boolean selectionDisabled;
         public final String selectionTooltip;
         public final Runnable onToggleSelect;
+        public final List<Chip> chips;
 
         public Node(String id, String code, String title, String meta, String badge, String tone, int explicitCol, Runnable onClick) {
-            this(id, code, title, meta, badge, tone, explicitCol, onClick, false, false, false, "", null);
+            this(id, code, title, meta, badge, tone, explicitCol, onClick, false, false, false, "", null, null);
         }
 
         public Node(
                 String id, String code, String title, String meta, String badge, String tone, int explicitCol, Runnable onClick,
                 boolean selectable, boolean selected, boolean selectionDisabled, String selectionTooltip, Runnable onToggleSelect
+        ) {
+            this(id, code, title, meta, badge, tone, explicitCol, onClick, selectable, selected, selectionDisabled, selectionTooltip, onToggleSelect, null);
+        }
+
+        public Node(
+                String id, String code, String title, String meta, String badge, String tone, int explicitCol, Runnable onClick,
+                boolean selectable, boolean selected, boolean selectionDisabled, String selectionTooltip, Runnable onToggleSelect,
+                List<Chip> chips
         ) {
             this.id = id == null ? "" : id;
             this.code = code == null ? "" : code;
@@ -65,6 +86,11 @@ public final class FlowGraph {
             this.selectionDisabled = selectionDisabled;
             this.selectionTooltip = selectionTooltip == null ? "" : selectionTooltip;
             this.onToggleSelect = onToggleSelect;
+            this.chips = chips == null ? java.util.Collections.emptyList() : chips;
+        }
+
+        public Node withChips(List<Chip> chips) {
+            return new Node(id, code, title, meta, badge, tone, explicitCol, onClick, selectable, selected, selectionDisabled, selectionTooltip, onToggleSelect, chips);
         }
     }
 
@@ -156,6 +182,15 @@ public final class FlowGraph {
                 maxNodesInAnyRank = rNodes.size();
             }
         }
+        boolean hasAnyChips = false;
+        for (Node n : byId.values()) {
+            if (!n.chips.isEmpty()) {
+                hasAnyChips = true;
+                break;
+            }
+        }
+        final int baseNodeW = hasAnyChips ? 264 : DEFAULT_NODE_W;
+        final int nodeH = hasAnyChips ? 84 : NODE_H;
         final int finalMaxRank = maxRank;
         final int finalMaxNodesInAnyRank = maxNodesInAnyRank;
         final int[] lastSignature = new int[]{-1};
@@ -164,16 +199,16 @@ public final class FlowGraph {
             int availW = measureAvailableWidth(panel, scroll);
             int maxPerRow = availW < 520
                     ? 1
-                    : Math.max(1, (availW - PAD_X * 2 + COL_GAP) / (DEFAULT_NODE_W + COL_GAP));
+                    : Math.max(1, (availW - PAD_X * 2 + COL_GAP) / (baseNodeW + COL_GAP));
             boolean singleColFlow = maxPerRow == 1 || finalMaxNodesInAnyRank == 1;
             int nodeW = singleColFlow
-                    ? Math.min(284, Math.max(188, availW - PAD_X * 2 - 12))
-                    : DEFAULT_NODE_W;
+                    ? Math.min(312, Math.max(204, availW - PAD_X * 2 - 12))
+                    : baseNodeW;
             int sig = maxPerRow * 10000 + nodeW;
             if (sig == lastSignature[0] && scroll.childElementCount > 0) return;
             lastSignature[0] = sig;
             scroll.textContent = "";
-            Element svg = buildVerticalSvg(heading, svgClass, colHeaders, byId, ranks, finalMaxRank, edges, maxPerRow, nodeW);
+            Element svg = buildVerticalSvg(heading, svgClass, colHeaders, byId, ranks, finalMaxRank, edges, maxPerRow, nodeW, nodeH);
             scroll.appendChild(svg);
         };
 
@@ -225,7 +260,8 @@ public final class FlowGraph {
             int maxRank,
             List<Edge> edges,
             int maxPerRow,
-            int nodeW
+            int nodeW,
+            int nodeH
     ) {
         boolean hasHeaders = colHeaders != null && colHeaders.length > 0;
         int maxRowCols = 1;
@@ -285,7 +321,7 @@ public final class FlowGraph {
                     p.y = curY;
                     positions.put(n.id, p);
                 }
-                curY += NODE_H;
+                curY += nodeH;
                 visualRowCounter++;
             }
         }
@@ -342,12 +378,12 @@ public final class FlowGraph {
             String anchor = "middle";
             String d;
 
-            boolean downward = a.y + NODE_H <= b.y + 1;
+            boolean downward = a.y + nodeH <= b.y + 1;
             boolean skipsRowSameCol = downward && (b.rowInGraph - a.rowInGraph > 1) && Math.abs(a.x - b.x) < 14;
 
             if (downward && !skipsRowSameCol) {
                 x1 = a.x + nodeW / 2.0;
-                y1 = a.y + NODE_H;
+                y1 = a.y + nodeH;
                 x2 = b.x + nodeW / 2.0;
                 y2 = b.y - 6;
                 double dy = Math.max(18, (y2 - y1) * 0.48);
@@ -364,9 +400,9 @@ public final class FlowGraph {
             } else {
                 // Side bypass for long-span vertical jumps or same-row / upward edges.
                 x1 = a.x + nodeW;
-                y1 = a.y + NODE_H / 2.0;
+                y1 = a.y + nodeH / 2.0;
                 x2 = b.x + nodeW + 5;
-                y2 = b.y + NODE_H / 2.0;
+                y2 = b.y + nodeH / 2.0;
                 double sideX = Math.min(width - 4, Math.max(a.x, b.x) + nodeW + 18);
                 d = "M " + round(x1) + " " + round(y1)
                         + " C " + round(sideX) + " " + round(y1) + ", "
@@ -409,9 +445,9 @@ public final class FlowGraph {
             Element box = svgEl("rect");
             box.setAttribute("class", "flow-node-box");
             box.setAttribute("width", String.valueOf(nodeW));
-            box.setAttribute("height", String.valueOf(NODE_H));
-            box.setAttribute("rx", "4");
-            box.setAttribute("ry", "4");
+            box.setAttribute("height", String.valueOf(nodeH));
+            box.setAttribute("rx", "6");
+            box.setAttribute("ry", "6");
             g.appendChild(box);
 
             int codeStartX = 12;
@@ -501,7 +537,47 @@ public final class FlowGraph {
             titleText.textContent = clipToPx(n.title, Math.max(110, nodeW - 24), 7.3, 13.0);
             g.appendChild(titleText);
 
-            if (!n.meta.isEmpty()) {
+            if (!n.chips.isEmpty()) {
+                int chipX = 12;
+                int maxChipRight = nodeW - 10;
+                for (Chip ch : n.chips) {
+                    if (ch == null || ch.label.isEmpty()) continue;
+                    int rem = maxChipRight - chipX;
+                    if (rem < 34) break;
+                    String clipped = clipToPx(ch.label, rem - 14, 6.0, 10.5);
+                    int cw = Math.max(30, Math.min(rem, (int) Math.ceil(approxTextPx(clipped, 6.0, 10.5)) + 14));
+                    Element cg = svgEl("g");
+                    cg.setAttribute("class", "flow-node-chip" + (ch.onClick != null ? " clickable" : ""));
+                    cg.setAttribute("data-chip-tone", ch.tone);
+                    cg.setAttribute("transform", "translate(" + chipX + ",54)");
+                    Element cTip = svgEl("title");
+                    cTip.textContent = ch.label;
+                    cg.appendChild(cTip);
+                    Element cRect = svgEl("rect");
+                    cRect.setAttribute("class", "flow-node-chip-bg");
+                    cRect.setAttribute("width", String.valueOf(cw));
+                    cRect.setAttribute("height", "20");
+                    cRect.setAttribute("rx", "10");
+                    cRect.setAttribute("ry", "10");
+                    cg.appendChild(cRect);
+                    Element cTxt = svgEl("text");
+                    cTxt.setAttribute("class", "flow-node-chip-txt");
+                    cTxt.setAttribute("x", String.valueOf(cw / 2));
+                    cTxt.setAttribute("y", "13.5");
+                    cTxt.setAttribute("text-anchor", "middle");
+                    cTxt.textContent = clipped;
+                    cg.appendChild(cTxt);
+                    if (ch.onClick != null) {
+                        cg.addEventListener("click", evt -> {
+                            evt.stopPropagation();
+                            evt.preventDefault();
+                            ch.onClick.run();
+                        });
+                    }
+                    g.appendChild(cg);
+                    chipX += cw + 6;
+                }
+            } else if (!n.meta.isEmpty()) {
                 Element metaText = svgEl("text");
                 metaText.setAttribute("class", "flow-node-meta");
                 metaText.setAttribute("x", "12");
