@@ -5392,12 +5392,24 @@ details[open] > .doc-reader-summary,
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  justify-self: start;
+  max-width: 100%;
   font-size: 0.88rem;
+  line-height: 1.4;
   cursor: pointer;
   margin-top: 4px;
 }
 .dialog-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin: 0;
+  flex: 0 0 auto;
   accent-color: var(--md-sys-color-primary);
+  cursor: pointer;
+}
+.dialog-check input[type="checkbox"]:disabled {
+  cursor: default;
 }
 
 .seat-node-heading {
