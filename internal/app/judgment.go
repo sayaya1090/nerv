@@ -57,10 +57,7 @@ func (s *Service) recommendedSeat(ctx context.Context, z zone.Zone, goal string,
 	if err != nil {
 		return "", err
 	}
-	j := s.judgeFor(z)
-	if j == nil {
-		// An exact responsibility mentioned in the request is an explicit routing hint.
-		// Ties leave the existing repository-based default in place.
+	matchByDuty := func() string {
 		matched := ""
 		for id, st := range seats {
 			if st.Zone != z {
@@ -69,7 +66,7 @@ func (s *Service) recommendedSeat(ctx context.Context, z zone.Zone, goal string,
 			for _, duty := range roles.duties(id) {
 				if strings.Contains(strings.ToLower(goal), strings.ToLower(duty)) {
 					if matched != "" && matched != id {
-						return fallback, nil
+						return fallback
 					}
 					matched = id
 					break
@@ -77,9 +74,13 @@ func (s *Service) recommendedSeat(ctx context.Context, z zone.Zone, goal string,
 			}
 		}
 		if matched != "" {
-			return matched, nil
+			return matched
 		}
-		return fallback, nil
+		return fallback
+	}
+	j := s.judgeFor(z)
+	if j == nil {
+		return matchByDuty(), nil
 	}
 	candidates := map[string]string{}
 	for id, st := range seats {
@@ -92,7 +93,8 @@ func (s *Service) recommendedSeat(ctx context.Context, z zone.Zone, goal string,
 	}
 	r, err := judgeRanking(ctx, j, "Choose at most one suitable seat based on capabilities, repository scope and instructions.", goal, candidates, 1)
 	if err != nil {
-		return "", err
+		// Fall back to deterministic routing when Judge fails after format retries.
+		return matchByDuty(), nil
 	}
 	if len(r.IDs) == 0 {
 		return "", nil
@@ -200,7 +202,8 @@ func (s *Service) DiagnoseTeamRoleGaps(ctx context.Context, z zone.Zone) (RoleGa
 func (s *Service) assessCaseTurn(ctx context.Context, c *caseflow.Case, request, report string, steps []CaseStep, changed bool, out *port.RunOutput) (bool, string) {
 	v, err := evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, request, report, steps, changed)
 	if err != nil {
-		return false, "판정 실패: " + err.Error()
+		// Fall back to default harness completion handling when Judge output remains malformed after retries.
+		return false, ""
 	}
 	switch v.Verdict {
 	case "incomplete":

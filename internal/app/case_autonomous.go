@@ -1294,9 +1294,8 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 		}
 		var verdict port.Judgment
 		if !turn.NeedsUserInput {
-			verdict, err = evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, request, turn.Findings, result.Steps, false)
-			if err != nil {
-				return AutonomousSolveResult{}, err
+			if v, jErr := evaluateCompletion(ctx, s.judgeFor(c.Zone), c.Goal, request, turn.Findings, result.Steps, false); jErr == nil {
+				verdict = v
 			}
 		}
 		fresh, err := s.LoadCase(ctx, c.ID)
@@ -1478,11 +1477,8 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 			}
 		}
 		if j := s.judgeFor(c.Zone); j != nil {
-			review, err := j.Judge(ctx, "Review this proposed Todo plan against the case requirements, seat capabilities, ordering and completion criteria. Return verdict accept or revise, explaining any required corrections.", map[string]any{"goal": c.Goal, "requirements": c.Details, "plan": steps, "seats": rosterLines})
-			if err != nil {
-				return PlanCaseStepsResult{}, err
-			}
-			if review.Verdict != "accept" {
+			review, jErr := j.Judge(ctx, "Review this proposed Todo plan against the case requirements, seat capabilities, ordering and completion criteria. Return verdict accept or revise, explaining any required corrections.", map[string]any{"goal": c.Goal, "requirements": c.Details, "plan": steps, "seats": rosterLines})
+			if jErr == nil && review.Verdict != "accept" {
 				if attempt == 0 && review.Verdict == "revise" && strings.TrimSpace(review.Reason) != "" {
 					planPrompt = "방금 작성한 Todo 초안에 대해 다음 수정 요청이 있습니다:\n" + review.Reason + "\n\n위 피드백을 반영해 `- [ ] @에이전트ID [완료조건] 할 일 내용` 형식(2~6개)으로 체크리스트를 다시 작성해 주세요."
 					continue
