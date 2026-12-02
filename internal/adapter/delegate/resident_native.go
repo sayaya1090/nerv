@@ -354,7 +354,10 @@ type nativeUpdate struct {
 		ID, Status string
 		Error      *struct{ Message string }
 	}
-	Item       struct{ Type, Text, Phase, Command string }
+	Item struct {
+		Type, Text, Phase, Command, Name, Tool, Server string
+		Arguments                                      json.RawMessage
+	}
 	TokenUsage struct {
 		Last struct{ TotalTokens, InputTokens, CachedInputTokens int }
 	}
@@ -362,6 +365,7 @@ type nativeUpdate struct {
 	Update    struct {
 		SessionUpdate, Title string
 		Content              json.RawMessage
+		RawInput             json.RawMessage `json:"rawInput"`
 		Entries              []struct{ Content, Status string }
 	}
 	Plan []struct {
@@ -490,6 +494,25 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 			switch m.Method {
 			case "item/agentMessage/delta":
 				emit(ev.Delta)
+			case "item/started":
+				if cmd := strings.TrimSpace(ev.Item.Command); cmd != "" {
+					emit("[cmd] " + cmd + "\n")
+				} else {
+					tn := strings.TrimSpace(ev.Item.Tool)
+					if tn == "" {
+						tn = strings.TrimSpace(ev.Item.Name)
+					}
+					if tn != "" {
+						if ev.Item.Server != "" {
+							tn = ev.Item.Server + "/" + tn
+						}
+						if argSum := compactToolArgs(ev.Item.Arguments); argSum != "" {
+							emit("[tool] " + tn + " | " + argSum + "\n")
+						} else {
+							emit("[tool] " + tn + "\n")
+						}
+					}
+				}
 			case "item/completed":
 				if ev.Item.Type == "agentMessage" && ev.Item.Text != "" {
 					out.Text = zone.RedactSecrets(ev.Item.Text, secrets...)
@@ -551,7 +574,11 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					text.Write([]byte(chunk))
 					emit(chunk)
 				case "tool_call":
-					emit("[tool] " + ev.Update.Title + "\n")
+					if argSum := compactToolArgs(ev.Update.RawInput); argSum != "" {
+						emit("[tool] " + strings.TrimSpace(ev.Update.Title) + " | " + argSum + "\n")
+					} else {
+						emit("[tool] " + strings.TrimSpace(ev.Update.Title) + "\n")
+					}
 				case "plan":
 					rows := make([]map[string]string, 0, len(ev.Update.Entries))
 					for _, e := range ev.Update.Entries {
@@ -569,6 +596,18 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 			}
 		}
 	}
+}
+
+func compactToolArgs(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" || trimmed == "{}" || trimmed == "[]" {
+		return ""
+	}
+	trimmed = strings.NewReplacer("\r", " ", "\n", " ").Replace(trimmed)
+	if len(trimmed) > 240 {
+		trimmed = trimmed[:240] + "…"
+	}
+	return trimmed
 }
 
 func extractUpdateText(raw json.RawMessage) string {

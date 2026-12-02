@@ -1126,6 +1126,23 @@ public class View {
                 add(pre, "code", codeBuf.toString());
                 continue;
             }
+            // 1b. Collapsible tool/command/council call lines ([tool] ..., [cmd] ..., [council...])
+            if (isToolCallLine(trimmed)) {
+                List<String> toolLines = new ArrayList<>();
+                while (i < lines.length) {
+                    String tl = lines[i].trim();
+                    if (isToolCallLine(tl)) {
+                        toolLines.add(tl);
+                        i++;
+                    } else if (tl.isEmpty() && i + 1 < lines.length && isToolCallLine(lines[i + 1].trim())) {
+                        i++;
+                    } else {
+                        break;
+                    }
+                }
+                renderCollapsibleToolCalls(rootEl, toolLines);
+                continue;
+            }
             // 2. Horizontal rule
             if ("---".equals(trimmed) || "***".equals(trimmed) || "___".equals(trimmed)) {
                 add(rootEl, "hr", "").className = "md-hr";
@@ -1477,6 +1494,79 @@ public class View {
         HTMLElement lbl = add(badge, "span", agentRuntimeLabel(state));
         lbl.className = "agent-runtime-label";
         return badge;
+    }
+
+    private static boolean isToolCallLine(String trimmed) {
+        return trimmed.startsWith("[tool] ") || trimmed.startsWith("[cmd] ") || trimmed.startsWith("[council]");
+    }
+
+    private static void renderCollapsibleToolCalls(Element parent, List<String> toolLines) {
+        if (toolLines == null || toolLines.isEmpty()) return;
+        HTMLElement details = add(parent, "details", "");
+        details.className = "md-tool-call";
+        HTMLElement summary = add(details, "summary", "");
+        summary.className = "md-tool-summary";
+        Icons.inline(summary, Icons.GEARS);
+
+        if (toolLines.size() == 1) {
+            String[] parsed = splitToolLine(toolLines.get(0));
+            add(summary, "span", parsed[0]).className = "md-tool-tag";
+            add(summary, "span", parsed[1]).className = "md-tool-name";
+            if (!parsed[2].isEmpty()) {
+                add(summary, "span", parsed[2]).className = "md-tool-preview";
+            }
+        } else {
+            add(summary, "span", Labels.t("md.toolCalls", "도구 호출 ") + toolLines.size() + Labels.t("md.toolCallsUnit", "건")).className = "md-tool-name";
+            StringBuilder preview = new StringBuilder();
+            for (int idx = 0; idx < Math.min(toolLines.size(), 3); idx++) {
+                String[] parsed = splitToolLine(toolLines.get(idx));
+                if (preview.length() > 0) preview.append(", ");
+                preview.append(parsed[1]);
+            }
+            if (toolLines.size() > 3) preview.append(" …");
+            add(summary, "span", preview.toString()).className = "md-tool-preview";
+        }
+
+        HTMLElement body = add(details, "div", "");
+        body.className = "md-tool-body";
+        for (String line : toolLines) {
+            String[] parsed = splitToolLine(line);
+            HTMLElement item = add(body, "div", "");
+            item.className = "md-tool-item";
+            HTMLElement rowHead = add(item, "div", "");
+            rowHead.className = "md-tool-item-head";
+            add(rowHead, "code", parsed[0]).className = "md-tool-tag";
+            add(rowHead, "span", parsed[1]).className = "md-tool-item-name";
+            if (!parsed[2].isEmpty()) {
+                add(item, "pre", parsed[2]).className = "md-tool-args";
+            }
+        }
+    }
+
+    private static String[] splitToolLine(String line) {
+        String tag = "tool";
+        String rest = line;
+        if (line.startsWith("[tool] ")) {
+            tag = "tool";
+            rest = line.substring(7).trim();
+        } else if (line.startsWith("[cmd] ")) {
+            tag = "cmd";
+            rest = line.substring(6).trim();
+        } else if (line.startsWith("[council")) {
+            int close = line.indexOf(']');
+            if (close > 1) {
+                tag = line.substring(1, close);
+                rest = line.substring(close + 1).trim();
+            }
+        }
+        String name = rest;
+        String detail = "";
+        int pipe = rest.indexOf(" | ");
+        if (pipe > 0) {
+            name = rest.substring(0, pipe).trim();
+            detail = rest.substring(pipe + 3).trim();
+        }
+        return new String[]{tag, name, detail};
     }
 
     private static void flushPlain(Element parent, StringBuilder plain) {

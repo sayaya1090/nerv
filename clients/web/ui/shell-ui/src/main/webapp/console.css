@@ -4663,3 +4663,100 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
   > :is(md-filled-button, md-filled-tonal-button, md-outlined-button, md-text-button) {
   align-self: start;
 }
+
+/* Collapsible Tool Call Rows in Agent Chat & Output */
+details.md-tool-call {
+  margin: 6px 0;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-low);
+  overflow: hidden;
+}
+details.md-tool-call > summary.md-tool-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--md-sys-typescale-label-medium-size);
+  color: var(--md-sys-color-on-surface-variant);
+  min-width: 0;
+  user-select: none;
+}
+details.md-tool-call > summary.md-tool-summary::-webkit-details-marker {
+  display: none;
+}
+details.md-tool-call > summary.md-tool-summary::after {
+  content: "▸";
+  margin-left: auto;
+  font-size: 11px;
+  opacity: 0.7;
+  transition: transform 140ms ease;
+}
+details.md-tool-call[open] > summary.md-tool-summary::after {
+  transform: rotate(90deg);
+}
+details.md-tool-call > summary.md-tool-summary:hover {
+  background: var(--md-sys-color-surface-container);
+}
+.md-tool-tag {
+  font-family: var(--nerv-font-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+  flex-shrink: 0;
+}
+.md-tool-name {
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.md-tool-preview {
+  font-family: var(--nerv-font-mono);
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.md-tool-body {
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--md-sys-color-surface-container-lowest, var(--md-sys-color-surface));
+}
+.md-tool-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.md-tool-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--md-sys-typescale-label-medium-size);
+}
+.md-tool-item-name {
+  font-family: var(--nerv-font-mono);
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+  word-break: break-word;
+}
+.md-tool-args {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--md-sys-shape-corner-extra-small);
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+  font-family: var(--nerv-font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

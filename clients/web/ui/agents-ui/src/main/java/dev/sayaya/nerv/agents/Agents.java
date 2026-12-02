@@ -311,7 +311,9 @@ public class Agents implements EntryPoint {
                 HTMLDetailsElement exp = (HTMLDetailsElement) DomGlobal.document.createElement("details");
                 exp.className = "agent-output-expand";
                 add(exp, "summary", Labels.t("agents.s030", "최근 출력 전문 펼치기"));
-                add(exp, "pre", text).className = "agent-output-full";
+                HTMLElement fullBox = add(exp, "div", "");
+                fullBox.className = "agent-output-full";
+                renderMarkdown(fullBox, text);
                 box.appendChild(exp);
             }
         }

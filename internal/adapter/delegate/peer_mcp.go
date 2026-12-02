@@ -111,6 +111,21 @@ func (p *peerMCP) configure(harness, home string, argv, env []string) ([]string,
 			return nil, nil, err
 		}
 	case "opencode":
+		entry := map[string]any{"type": "local", "command": append([]string{p.command}, p.args()...), "environment": map[string]string{"NERV_PEER_TOKEN": p.token}}
+		injectOpenCodeMCP := func(doc map[string]any) {
+			mcpMap, _ := doc["mcp"].(map[string]any)
+			if mcpMap == nil {
+				mcpMap = map[string]any{}
+			}
+			servers, _ := mcpMap["servers"].(map[string]any)
+			if servers == nil {
+				servers = map[string]any{}
+			}
+			servers["nerv_peers"] = entry
+			mcpMap["servers"] = servers
+			doc["mcp"] = mcpMap
+		}
+		// 1. Update OPENCODE_CONFIG_CONTENT env var (used by opencode inline config)
 		cfg := map[string]any{}
 		key := "OPENCODE_CONFIG_CONTENT="
 		for i, v := range env {
@@ -122,14 +137,26 @@ func (p *peerMCP) configure(harness, home string, argv, env []string) ([]string,
 				break
 			}
 		}
-		servers, _ := cfg["mcp"].(map[string]any)
-		if servers == nil {
-			servers = map[string]any{}
-		}
-		servers["nerv_peers"] = map[string]any{"type": "local", "command": append([]string{p.command}, p.args()...), "environment": map[string]string{"NERV_PEER_TOKEN": p.token}}
-		cfg["mcp"] = servers
+		injectOpenCodeMCP(cfg)
 		raw, _ := json.Marshal(cfg)
 		env = append(env, key+string(raw))
+		// 2. Also write .config/opencode/opencode.json inside sandboxHome so opencode v2 serve/run always loads nerv_peers
+		if root, err := os.OpenRoot(home); err == nil {
+			defer root.Close()
+			if err := root.MkdirAll(".config/opencode", 0700); err == nil {
+				fileCfg := map[string]any{}
+				if prior, e := root.ReadFile(".config/opencode/opencode.json"); e == nil && len(prior) > 0 {
+					_ = json.Unmarshal(prior, &fileCfg)
+				}
+				if fileCfg == nil {
+					fileCfg = map[string]any{}
+				}
+				injectOpenCodeMCP(fileCfg)
+				if fileRaw, mErr := json.Marshal(fileCfg); mErr == nil {
+					_ = root.WriteFile(".config/opencode/opencode.json", fileRaw, 0600)
+				}
+			}
+		}
 	}
 	return argv, env, nil
 }
