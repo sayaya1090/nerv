@@ -6,11 +6,14 @@ import com.google.gwt.json.client.JSONString;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
-import elemental2.dom.HTMLElement;
 import elemental2.core.JsDate;
+import elemental2.dom.HTMLElement;
+import elemental2.dom.HTMLInputElement;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+
 import static dev.sayaya.nerv.components.View.*;
 
 final class ReleaseProposal {
@@ -19,19 +22,26 @@ final class ReleaseProposal {
             + "-" + Long.toString((long) (Math.random() * 0x100000000L), 36);
     private String generatedTitle = "";
     private HTMLElement target;
-    private HTMLElement steps;
+    private HTMLElement stepsHidden;
+    private HTMLElement stepsWrap;
+    private HTMLElement stepsList;
+    private final List<String> stepItems = new ArrayList<>();
     private final JSONObject planners;
     private final HTMLElement date;
 
-    ReleaseProposal(HTMLElement panel, JSONObject planners, HTMLElement title, HTMLElement version, HTMLElement date) {
+    ReleaseProposal(HTMLElement panel, JSONObject planners, HTMLElement title, HTMLElement version, HTMLElement date, Runnable onDraftApplied) {
         this.planners = planners;
         this.date = date;
         if (planners == null || planners.keySet().isEmpty()) return;
+
         HTMLElement group = add(panel, "section", "");
+        group.className = "rel-proposal-box";
         panel.insertBefore(group, panel.querySelector(".form-grid"));
-        HTMLElement grid = add(group, "div", "");
-        grid.className = "form-grid";
-        target = add(grid, "md-outlined-select", "");
+
+        HTMLElement row = add(group, "div", "");
+        row.className = "rel-proposal-row";
+
+        target = add(row, "md-outlined-select", "");
         target.id = "release-target";
         target.setAttribute("label", Labels.t("releases.target", "대상 시스템"));
         HTMLElement manual = add(target, "md-select-option", "");
@@ -43,21 +53,51 @@ final class ReleaseProposal {
             HTMLElement opt = add(target, "md-select-option", "");
             opt.setAttribute("value", repo);
             String seat = str(planners, repo);
-            add(opt, "div", seat.isEmpty() ? repo : repo + " · " + seat).setAttribute("slot", "headline");
+            add(opt, "div", seat.isEmpty() ? repo : repo + " (" + seat + ")").setAttribute("slot", "headline");
         }
+
         HTMLElement status = add(group, "p", "");
+        status.className = "rel-proposal-status";
         status.setAttribute("role", "status");
         status.setAttribute("hidden", "");
-        steps = add(group, "md-outlined-text-field", "");
-        steps.id = "release-proposal-steps";
-        steps.setAttribute("type", "textarea");
-        steps.setAttribute("rows", "5");
-        steps.setAttribute("label", Labels.t("releases.steps", "릴리즈 검증 단계 (한 줄에 하나)"));
-        steps.setAttribute("hidden", "");
-        HTMLElement button = actionWithIcon(grid, Labels.t("releases.propose", "에이전트에게 계획 제안받기"), () -> {
+
+        // Keep hidden synced textarea for backwards-compatible selectors (#release-proposal-steps).
+        stepsHidden = add(group, "md-outlined-text-field", "");
+        stepsHidden.id = "release-proposal-steps";
+        stepsHidden.setAttribute("type", "textarea");
+        stepsHidden.setAttribute("rows", "4");
+        stepsHidden.setAttribute("label", Labels.t("releases.steps", "릴리즈 검증 단계"));
+        stepsHidden.setAttribute("hidden", "");
+        stepsHidden.style.setProperty("display", "none");
+
+        // Interactive step checklist UI replacing the raw multi-line textarea.
+        stepsWrap = add(group, "div", "");
+        stepsWrap.className = "rel-steps-editor";
+        stepsWrap.setAttribute("hidden", "");
+        HTMLElement stepsHead = add(stepsWrap, "div", "");
+        stepsHead.className = "rel-steps-head";
+        add(stepsHead, "strong", Labels.t("releases.stepsTitle", "제안된 릴리즈 검증 단계"));
+        add(stepsHead, "span", "각 단계를 바로 수정하거나 삭제/추가할 수 있습니다").className = "rel-steps-sub";
+        stepsList = add(stepsWrap, "div", "");
+        stepsList.className = "rel-steps-list";
+
+        HTMLElement addRow = add(stepsWrap, "div", "");
+        addRow.className = "rel-steps-add-row";
+        HTMLElement newStepInput = add(addRow, "md-outlined-text-field", "");
+        newStepInput.setAttribute("label", "새 검증 단계 추가");
+        newStepInput.setAttribute("placeholder", "예: 스테이징 스모크 테스트 및 로그 확인");
+        actionWithIcon(addRow, "단계 추가", () -> {
+            String v = fieldValue(newStepInput).trim();
+            if (v.isEmpty()) { newStepInput.focus(); return; }
+            stepItems.add(v);
+            setFieldValue(newStepInput, "");
+            renderSteps();
+        }, false, Icons.PLUS, false);
+
+        HTMLElement button = actionWithIcon(row, Labels.t("releases.propose", "에이전트에게 계획 제안받기"), () -> {
             String repo = fieldValue(target);
             if (repo.isEmpty()) return;
-            HTMLElement trigger = (HTMLElement) grid.querySelector("#propose-release");
+            HTMLElement trigger = (HTMLElement) row.querySelector("#propose-release");
             trigger.setAttribute("disabled", "");
             target.setAttribute("disabled", "");
             status.removeAttribute("hidden");
@@ -76,13 +116,24 @@ final class ReleaseProposal {
                     generatedTitle = str(draft, "title");
                     setFieldValue(title, generatedTitle);
                 }
-                setFieldValue(steps, str(draft, "steps"));
-                steps.removeAttribute("hidden");
-                status.textContent = Labels.t("releases.reviewDraft", "제안된 단계를 검토하고 수정한 뒤 릴리즈 계획을 등록하세요.");
+                stepItems.clear();
+                for (String line : str(draft, "steps").split("\n")) {
+                    String clean = line.trim();
+                    if (!clean.isEmpty()) stepItems.add(clean);
+                }
+                renderSteps();
+                if (!stepItems.isEmpty()) {
+                    stepsWrap.removeAttribute("hidden");
+                }
+                if (onDraftApplied != null) {
+                    onDraftApplied.run();
+                }
+                status.textContent = Labels.t("releases.reviewDraft", "제안된 단계와 설정을 검토한 뒤 릴리즈 계획을 등록하세요.");
             });
         }, false, Icons.COMPASS_DRAFTING, false);
         button.id = "propose-release";
         button.setAttribute("disabled", "");
+
         target.addEventListener("change", evt -> {
             if (fieldValue(title).equals(generatedTitle)) setFieldValue(title, "");
             generatedTitle = "";
@@ -90,13 +141,51 @@ final class ReleaseProposal {
             boolean hasAgent = !str(planners, repo).isEmpty();
             if (hasAgent) button.removeAttribute("disabled");
             else button.setAttribute("disabled", "");
-            setFieldValue(steps, "");
-            steps.setAttribute("hidden", "");
+            stepItems.clear();
+            renderSteps();
+            stepsWrap.setAttribute("hidden", "");
             if (!repo.isEmpty() && !hasAgent) {
                 status.textContent = Labels.t("releases.noPlanner", "계획을 제안받으려면 이 저장소에 내부 에이전트를 배정하세요.");
                 status.removeAttribute("hidden");
-            } else status.setAttribute("hidden", "");
+            } else {
+                status.setAttribute("hidden", "");
+            }
         });
+    }
+
+    private void syncHiddenField() {
+        setFieldValue(stepsHidden, String.join("\n", stepItems));
+    }
+
+    private void renderSteps() {
+        syncHiddenField();
+        stepsList.textContent = "";
+        for (int i = 0; i < stepItems.size(); i++) {
+            final int idx = i;
+            HTMLElement itemRow = add(stepsList, "div", "");
+            itemRow.className = "rel-step-row";
+            add(itemRow, "span", String.valueOf(i + 1)).className = "rel-step-num";
+            HTMLInputElement inp = (HTMLInputElement) add(itemRow, "input", "");
+            inp.type = "text";
+            inp.className = "rel-step-input";
+            inp.value = stepItems.get(i);
+            inp.addEventListener("input", evt -> {
+                if (idx >= 0 && idx < stepItems.size()) {
+                    stepItems.set(idx, inp.value);
+                    syncHiddenField();
+                }
+            });
+            HTMLElement delBtn = add(itemRow, "button", "×");
+            delBtn.setAttribute("type", "button");
+            delBtn.className = "rel-step-del";
+            delBtn.setAttribute("aria-label", "단계 삭제");
+            delBtn.addEventListener("click", evt -> {
+                if (idx >= 0 && idx < stepItems.size()) {
+                    stepItems.remove(idx);
+                    renderSteps();
+                }
+            });
+        }
     }
 
     void addTo(JSONObject body) {
@@ -104,7 +193,15 @@ final class ReleaseProposal {
         String repo = fieldValue(target);
         body.put("target_repo_id", new JSONString(repo));
         JSONArray schedule = new JSONArray();
-        for (String line : fieldValue(steps).split("\n")) {
+        List<String> lines = new ArrayList<>();
+        if (!stepItems.isEmpty()) {
+            lines.addAll(stepItems);
+        } else {
+            for (String line : fieldValue(stepsHidden).split("\n")) {
+                if (!line.trim().isEmpty()) lines.add(line.trim());
+            }
+        }
+        for (String line : lines) {
             if (line.trim().isEmpty()) continue;
             JSONObject item = new JSONObject();
             item.put("milestone_id", new JSONString("step-" + (schedule.size() + 1)));

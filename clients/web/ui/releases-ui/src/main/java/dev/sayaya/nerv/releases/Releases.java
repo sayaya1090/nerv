@@ -198,11 +198,6 @@ public class Releases implements EntryPoint {
                 selectableCases.add(c);
             }
         }
-        if (selectableCases.isEmpty()) {
-            for (JSONObject c : cases) {
-                if (!bool(c, "released")) selectableCases.add(c);
-            }
-        }
 
         // Resolve active project repo from selected cases, or fallback to first available repo.
         String activeRepo = selectedRepo;
@@ -355,22 +350,22 @@ public class Releases implements EntryPoint {
             }
         }
 
-        // Compact primary form grid (4 auto-filled essential fields).
+        // Compact primary form grid (aligned ID + Version on row 1, quick SemVer bump chips, Title, Commit SHA).
         HTMLElement grid = add(panel, "div", "");
-        grid.className = "form-grid";
-
-        HTMLElement verWrap = add(grid, "div", "");
-        verWrap.className = "rel-version-group";
-        HTMLElement verInput = relTextField(verWrap, "new-rel-version", Labels.t("releases.s059", "버전 (SemVer)"), nextVer.isEmpty() ? "v0.1.0" : nextVer, Icons.CODE_BRANCH);
-        if (!nextVer.isEmpty()) setFieldValue(verInput, nextVer);
-        HTMLElement bumpRow = add(verWrap, "div", "");
-        bumpRow.className = "rel-bump-row";
-        action(bumpRow, "+Patch", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 2)), false);
-        action(bumpRow, "+Minor", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 1)), false);
-        action(bumpRow, "+Major", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 0)), false);
+        grid.className = "form-grid rel-primary-grid";
 
         HTMLElement idInput = relTextField(grid, "new-rel-id", Labels.t("releases.s058", "릴리즈 ID"), nextRelId.isEmpty() ? "REL-2026.12.15" : nextRelId, Icons.ROCKET_SOLID);
         if (!nextRelId.isEmpty()) setFieldValue(idInput, nextRelId);
+
+        HTMLElement verInput = relTextField(grid, "new-rel-version", Labels.t("releases.s059", "버전 (SemVer)"), nextVer.isEmpty() ? "v0.1.0" : nextVer, Icons.CODE_BRANCH);
+        if (!nextVer.isEmpty()) setFieldValue(verInput, nextVer);
+
+        HTMLElement bumpRow = add(grid, "div", "");
+        bumpRow.className = "rel-bump-row form-span-full";
+        add(bumpRow, "span", "버전 빠른 올림:").className = "rel-bump-label";
+        action(bumpRow, "+Patch", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 2)), false);
+        action(bumpRow, "+Minor", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 1)), false);
+        action(bumpRow, "+Major", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 0)), false);
 
         HTMLElement titleInput = relTextField(grid, "new-rel-title", Labels.t("releases.s060", "릴리즈 제목"), "정기 기능 출시 트레인", Icons.COMPASS_DRAFTING);
         titleInput.classList.add("form-span-full");
@@ -433,7 +428,10 @@ public class Releases implements EntryPoint {
 
         panel.appendChild(adv);
 
-        ReleaseProposal proposal = new ReleaseProposal(panel, obj(payload, "release_planners"), titleInput, verInput, dateInput);
+        ReleaseProposal proposal = new ReleaseProposal(panel, obj(payload, "release_planners"), titleInput, verInput, dateInput, () -> {
+            advancedOpen = true;
+            adv.open = true;
+        });
         final String autoGitOps = defaultGitOps;
         final String autoCanary = defaultCanary;
         final String finalActiveRepo = activeRepo;
