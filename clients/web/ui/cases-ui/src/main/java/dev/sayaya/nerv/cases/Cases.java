@@ -786,7 +786,7 @@ public class Cases implements EntryPoint {
             panel("pipeline", () -> dynamicCasePipeline(root(), pipeRows), pipeline);
             panel("squads", () -> SquadMatrix.render(root(), squadMatrix), squadMatrix);
             int[] counts = new int[4];
-            for (JSONObject row : activeRows) counts[operationalLane(str(row, "state"), !values(row, "active_runs").isEmpty(), !values(row, "recent_outputs").isEmpty())]++;
+            for (JSONObject row : activeRows) counts[operationalLaneForRow(row)]++;
             String subtitle = Labels.t("cases.s004", "총 ") + activeRows.size() + Labels.t("cases.s005", "건");
             HTMLElement board = panel("board", () -> {
                 HTMLElement lanes = kanbanBoard(
@@ -815,11 +815,11 @@ public class Cases implements EntryPoint {
                 List<JSONValue> activeRuns = values(row, "active_runs");
                 List<JSONValue> recentOutputs = values(row, "recent_outputs");
 
-                HTMLElement targetLane = caseLanes[operationalLane(state, !activeRuns.isEmpty(), !recentOutputs.isEmpty())];
+                HTMLElement targetLane = caseLanes[operationalLaneForRow(row)];
                 String resolvedCardSess = resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
                 String cardAgentState = resolveSeatRuntimeState(payload, str(row, "assigned_seat"), str(row, "assigned_session"));
                 JSONObject cardInputs = fields(row, "case_id", "goal", "state", "assigned_seat", "assigned_session", "steps", "external_links",
-                        "aborted", "can_archive", "archived", "gates_passed", "gates_total", "appetite", "forecast");
+                        "aborted", "can_archive", "archived", "queued", "queue_position", "gates_passed", "gates_total", "appetite", "forecast");
                 HTMLElement card = panelAt(targetLane, "card/" + id, () -> renderOverviewCard(payload, row),
                         cardInputs, resolvedCardSess, cardAgentState, !activeRuns.isEmpty(), values(row, "steering_notes").size());
                 HTMLElement preview = (HTMLElement) card.querySelector(".case-output-slot");
@@ -955,7 +955,9 @@ public class Cases implements EntryPoint {
         renderCompactExternalLinks(c, values(row, "external_links"));
         String cardAssignedSeat = str(row, "assigned_seat");
         String cardAssignedSess = str(row, "assigned_session");
-        if (!activeRuns.isEmpty() || !steerNotes.isEmpty() || !cardAssignedSeat.isEmpty()) {
+        boolean cardQueued = bool(row, "queued");
+        int cardQueuePos = (int) num(row, "queue_position");
+        if (!activeRuns.isEmpty() || cardQueued || !steerNotes.isEmpty() || !cardAssignedSeat.isEmpty()) {
             HTMLElement pills = add(c, "div", "");
             pills.className = "case-steer-pills";
             if (!cardAssignedSeat.isEmpty()) {
@@ -975,6 +977,15 @@ public class Cases implements EntryPoint {
                 runPill.setAttribute("data-tone", "active");
                 Icons.inline(runPill, Icons.BOLT);
                 add(runPill, "span", Labels.t("cases.s065", "실행 중")).className = "pill-text";
+            } else if (cardQueued) {
+                HTMLElement queuePill = add(pills, "small", "");
+                queuePill.className = "case-queue-pill";
+                queuePill.setAttribute("data-tone", "neutral");
+                Icons.inline(queuePill, Icons.CLOCK);
+                String qLabel = cardQueuePos > 0
+                        ? Labels.t("cases.queuedPos", "대기열 #") + cardQueuePos
+                        : Labels.t("cases.queued", "실행 대기");
+                add(queuePill, "span", qLabel).className = "pill-text";
             }
             if (!steerNotes.isEmpty()) {
                 HTMLElement steerPill = add(pills, "small", "");
@@ -3099,6 +3110,15 @@ public class Cases implements EntryPoint {
             return 1;
         }
         return "triage".equals(state) ? 0 : 1;
+    }
+
+    private static int operationalLaneForRow(JSONObject row) {
+        String state = str(row, "state");
+        boolean hasActiveRun = !values(row, "active_runs").isEmpty();
+        if (!"verified".equals(state) && !"closed".equals(state) && bool(row, "queued") && !hasActiveRun) {
+            return 0;
+        }
+        return operationalLane(state, hasActiveRun, !values(row, "recent_outputs").isEmpty());
     }
 
     private static String stateLabel(String state) {

@@ -125,6 +125,9 @@ type Server struct {
 	resolveMu   sync.Mutex
 	caseExecMu  sync.Mutex
 	caseRunning map[string]bool
+	seatRunning map[string]string
+	seatQueues  map[string][]*queuedCaseSolve
+	caseQueued  map[string]string
 	bgCtx       context.Context
 	bgCancel    context.CancelFunc
 	bgWG        sync.WaitGroup
@@ -249,13 +252,19 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		allowLoopback:        cfg.AllowLoopbackConnectors,
 		maxSSEClients:        int32(maxSSE),
 		caseRunning:          make(map[string]bool),
+		seatRunning:          make(map[string]string),
+		seatQueues:           make(map[string][]*queuedCaseSolve),
+		caseQueued:           make(map[string]string),
 		bgCtx:                bgCtx,
 		bgCancel:             bgCancel,
 		stream:               newStreamHub(cfg.StreamTicketTTL),
 		mux:                  http.NewServeMux(),
 	}
 	if svc != nil {
-		svc.AddRuntimeNotifyHook(func(z zone.Zone) { s.wakeFeed(z, true) })
+		svc.AddRuntimeNotifyHook(func(z zone.Zone) {
+			s.wakeFeed(z, true)
+			s.drainIdleSeatQueues()
+		})
 	}
 	s.registerRoutes()
 	return s, nil
@@ -277,6 +286,8 @@ func (s *Server) Close() {
 	if s.bgCancel != nil {
 		s.bgCancel()
 	}
+	clear(s.seatQueues)
+	clear(s.caseQueued)
 	s.caseExecMu.Unlock()
 	s.bgWG.Wait()
 }
@@ -812,6 +823,8 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		CanArchive       bool                           `json:"can_archive"`
 		Archived         bool                           `json:"archived,omitempty"`
 		ArchivedAt       string                         `json:"archived_at,omitempty"`
+		Queued           bool                           `json:"queued,omitempty"`
+		QueuePosition    int                            `json:"queue_position,omitempty"`
 		CanExportRetro   bool                           `json:"can_export_retro,omitempty"`
 		CanPublishWiki   bool                           `json:"can_publish_wiki,omitempty"`
 	}
@@ -843,6 +856,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	for _, ar := range activeRunsAll {
 		activeRunsByCase[ar.CaseID] = append(activeRunsByCase[ar.CaseID], ar)
 	}
+	queuedPositions := s.queuedCasePositions()
 	zoneIssues, _ := s.svc.ListIssuesWithOpenCases(r.Context(), z, openCaseIDs)
 	origins := s.svc.ConnectorProviderOrigins(z)
 	zoneVaults := s.svc.ListVaults(z)
@@ -1135,6 +1149,8 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			CanArchive:       app.CanArchiveCase(c, len(caseActiveRuns) > 0),
 			Archived:         archMeta.Archived,
 			ArchivedAt:       archMeta.ArchivedAt,
+			Queued:           queuedPositions[c.ID] > 0,
+			QueuePosition:    queuedPositions[c.ID],
 			CanExportRetro:   canRetro,
 			CanPublishWiki:   canWiki,
 		})
@@ -2258,6 +2274,13 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 	writeNoStoreJSON(w, http.StatusCreated, c)
 }
 
+type queuedCaseSolve struct {
+	c         *caseflow.Case
+	req       app.AutonomousSolveRequest
+	seatKey   string
+	requestID string
+}
+
 func (s *Server) startAutoInvestigationIfIdle(caseID string) (string, bool) {
 	return s.startAutoInvestigationWithTarget(caseID, "", "")
 }
@@ -2281,19 +2304,83 @@ func (s *Server) startAutoInvestigationWithTarget(caseID, targetSeat, targetSess
 	if sessID == "" && seatID == strings.TrimSpace(c.AssignedSeat) {
 		sessID = strings.TrimSpace(c.AssignedSession)
 	}
-	if !s.acquireCaseExecutionSlot(caseID, true) {
-		return seatID, false
-	}
-	s.dispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: seatID, SessionID: sessID})
-	return seatID, true
+	_, _, _, accepted := s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: seatID, SessionID: sessID})
+	return seatID, accepted
 }
 
-// dispatchSolve owns the already-acquired case slot through completion.
-func (s *Server) dispatchSolve(c *caseflow.Case, req app.AutonomousSolveRequest) string {
-	id := rand.Text()
+func (s *Server) activeSeatSet() map[string]bool {
+	busy := make(map[string]bool)
+	if s.svc == nil {
+		return busy
+	}
+	for _, ar := range s.svc.ListActiveRuns(zone.Secure) {
+		if id := strings.TrimSpace(ar.SeatID); id != "" {
+			busy[id] = true
+		}
+	}
+	return busy
+}
+
+func (s *Server) resolveSolveSeatKey(c *caseflow.Case, req app.AutonomousSolveRequest) string {
+	if id := strings.TrimSpace(req.SeatID); id != "" {
+		return id
+	}
+	if c != nil {
+		if id := strings.TrimSpace(c.AssignedSeat); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+func (s *Server) enqueueOrDispatchSolve(c *caseflow.Case, req app.AutonomousSolveRequest) (requestID string, queued bool, queuePos int, accepted bool) {
+	seatKey := s.resolveSolveSeatKey(c, req)
+	activeSeats := s.activeSeatSet()
+	s.caseExecMu.Lock()
+	if s.bgCtx != nil && s.bgCtx.Err() != nil {
+		s.caseExecMu.Unlock()
+		return "", false, 0, false
+	}
+	if s.caseRunning[c.ID] || s.caseQueued[c.ID] != "" {
+		s.caseExecMu.Unlock()
+		return "", false, 0, false
+	}
+	requestID = rand.Text()
+	if seatKey != "" && (s.seatRunning[seatKey] != "" || activeSeats[seatKey]) {
+		item := &queuedCaseSolve{c: c, req: req, seatKey: seatKey, requestID: requestID}
+		s.seatQueues[seatKey] = append(s.seatQueues[seatKey], item)
+		s.caseQueued[c.ID] = seatKey
+		queuePos = len(s.seatQueues[seatKey])
+		s.caseExecMu.Unlock()
+		return requestID, true, queuePos, true
+	}
+	s.bgWG.Add(1)
+	s.caseRunning[c.ID] = true
+	if seatKey != "" {
+		s.seatRunning[seatKey] = c.ID
+	}
+	s.caseExecMu.Unlock()
+	s.launchSolveGoroutine(c, req, seatKey, requestID, false)
+	return requestID, false, 0, true
+}
+
+func (s *Server) launchSolveGoroutine(c *caseflow.Case, req app.AutonomousSolveRequest, seatKey, requestID string, fromQueue bool) {
 	go func() {
 		defer s.bgWG.Done()
-		defer s.releaseCaseExecutionSlot(c.ID)
+		defer s.finishSeatSolveAndDrain(c.ID, seatKey)
+		if s.bgCtx != nil && s.bgCtx.Err() != nil {
+			return
+		}
+		if fromQueue {
+			if fresh, lErr := s.svc.LoadCase(s.bgCtx, c.ID); lErr == nil && fresh != nil {
+				if fresh.Aborted || fresh.State == caseflow.Verified || fresh.State == caseflow.Closed {
+					return
+				}
+				if arch := s.svc.GetCaseArchive(c.ID, zone.Secure, fresh.Zone); arch.Archived {
+					return
+				}
+			}
+		}
 		_, err := s.svc.SolveCaseAutonomously(s.bgCtx, req)
 		if err != nil && s.bgCtx.Err() == nil && !errors.Is(err, app.ErrManagerInterrupted) {
 			seat, session := req.SeatID, req.SessionID
@@ -2304,9 +2391,9 @@ func (s *Server) dispatchSolve(c *caseflow.Case, req app.AutonomousSolveRequest)
 				session = c.AssignedSession
 			}
 			// Manager-supplied parameters and validation errors may describe secure resources.
-			entry := app.CaseAgentOutputEntry{CaseID: c.ID, RunID: id, Zone: zone.Secure, TaskID: "case_solve", SeatID: seat, SessionID: session, Mode: "dispatch", Status: "failed", RequestSummary: c.Goal, Excerpt: err.Error()}
+			entry := app.CaseAgentOutputEntry{CaseID: c.ID, RunID: requestID, Zone: zone.Secure, TaskID: "case_solve", SeatID: seat, SessionID: session, Mode: "dispatch", Status: "failed", RequestSummary: c.Goal, Excerpt: err.Error()}
 			if writeErr := s.svc.RecordCaseAgentOutput(c.Zone, entry); writeErr != nil {
-				log.Printf("record solve error for %s (%s): %v", c.ID, id, writeErr)
+				log.Printf("record solve error for %s (%s): %v", c.ID, requestID, writeErr)
 			}
 		}
 		s.broadcastSSE(zone.Secure)
@@ -2314,13 +2401,143 @@ func (s *Server) dispatchSolve(c *caseflow.Case, req app.AutonomousSolveRequest)
 			s.broadcastSSE(zone.Open)
 		}
 	}()
-	return id
+}
+
+func (s *Server) finishSeatSolveAndDrain(caseID, seatKey string) {
+	var next *queuedCaseSolve
+	s.caseExecMu.Lock()
+	delete(s.caseRunning, caseID)
+	if seatKey != "" && s.seatRunning[seatKey] == caseID {
+		delete(s.seatRunning, seatKey)
+	}
+	if seatKey != "" && (s.bgCtx == nil || s.bgCtx.Err() == nil) {
+		q := s.seatQueues[seatKey]
+		for len(q) > 0 {
+			cand := q[0]
+			q = q[1:]
+			delete(s.caseQueued, cand.c.ID)
+			if s.caseRunning[cand.c.ID] {
+				continue
+			}
+			s.bgWG.Add(1)
+			s.caseRunning[cand.c.ID] = true
+			s.seatRunning[seatKey] = cand.c.ID
+			next = cand
+			break
+		}
+		if len(q) == 0 {
+			delete(s.seatQueues, seatKey)
+		} else {
+			s.seatQueues[seatKey] = q
+		}
+	}
+	s.caseExecMu.Unlock()
+	if next != nil {
+		s.launchSolveGoroutine(next.c, next.req, next.seatKey, next.requestID, true)
+		s.broadcastSSE(zone.Secure)
+		if next.c.Zone == zone.Open {
+			s.broadcastSSE(zone.Open)
+		}
+	}
+}
+
+func (s *Server) drainIdleSeatQueues() {
+	s.caseExecMu.Lock()
+	if len(s.seatQueues) == 0 || (s.bgCtx != nil && s.bgCtx.Err() != nil) {
+		s.caseExecMu.Unlock()
+		return
+	}
+	var candidateSeats []string
+	for seatKey, q := range s.seatQueues {
+		if len(q) > 0 && s.seatRunning[seatKey] == "" {
+			candidateSeats = append(candidateSeats, seatKey)
+		}
+	}
+	s.caseExecMu.Unlock()
+	if len(candidateSeats) == 0 {
+		return
+	}
+	activeSeats := s.activeSeatSet()
+	var toLaunch []*queuedCaseSolve
+	s.caseExecMu.Lock()
+	if s.bgCtx == nil || s.bgCtx.Err() == nil {
+		for _, seatKey := range candidateSeats {
+			if s.seatRunning[seatKey] != "" || activeSeats[seatKey] {
+				continue
+			}
+			q := s.seatQueues[seatKey]
+			for len(q) > 0 {
+				cand := q[0]
+				q = q[1:]
+				delete(s.caseQueued, cand.c.ID)
+				if s.caseRunning[cand.c.ID] {
+					continue
+				}
+				s.bgWG.Add(1)
+				s.caseRunning[cand.c.ID] = true
+				s.seatRunning[seatKey] = cand.c.ID
+				toLaunch = append(toLaunch, cand)
+				break
+			}
+			if len(q) == 0 {
+				delete(s.seatQueues, seatKey)
+			} else {
+				s.seatQueues[seatKey] = q
+			}
+		}
+	}
+	s.caseExecMu.Unlock()
+	for _, item := range toLaunch {
+		s.launchSolveGoroutine(item.c, item.req, item.seatKey, item.requestID, true)
+		s.broadcastSSE(zone.Secure)
+		if item.c.Zone == zone.Open {
+			s.broadcastSSE(zone.Open)
+		}
+	}
+}
+
+func (s *Server) cancelQueuedCaseSolve(caseID string) bool {
+	s.caseExecMu.Lock()
+	defer s.caseExecMu.Unlock()
+	seatKey, ok := s.caseQueued[caseID]
+	if !ok {
+		return false
+	}
+	delete(s.caseQueued, caseID)
+	q := s.seatQueues[seatKey]
+	filtered := q[:0]
+	for _, item := range q {
+		if item.c.ID != caseID {
+			filtered = append(filtered, item)
+		}
+	}
+	if len(filtered) == 0 {
+		delete(s.seatQueues, seatKey)
+	} else {
+		s.seatQueues[seatKey] = filtered
+	}
+	return true
+}
+
+func (s *Server) queuedCasePositions() map[string]int {
+	s.caseExecMu.Lock()
+	defer s.caseExecMu.Unlock()
+	if len(s.caseQueued) == 0 {
+		return nil
+	}
+	pos := make(map[string]int, len(s.caseQueued))
+	for _, q := range s.seatQueues {
+		for i, item := range q {
+			pos[item.c.ID] = i + 1
+		}
+	}
+	return pos
 }
 
 func (s *Server) acquireCaseExecutionSlot(caseID string, background bool) bool {
 	s.caseExecMu.Lock()
 	defer s.caseExecMu.Unlock()
-	if s.caseRunning[caseID] || (s.bgCtx != nil && s.bgCtx.Err() != nil) {
+	if s.caseRunning[caseID] || s.caseQueued[caseID] != "" || (s.bgCtx != nil && s.bgCtx.Err() != nil) {
 		return false
 	}
 	if background {
@@ -2377,11 +2594,6 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("케이스 %q를 찾을 수 없습니다", caseID))
 		return
 	}
-	if !s.acquireCaseExecutionSlot(caseID, true) {
-		writeJSONError(w, http.StatusConflict, "해당 케이스에서 이미 에이전트 작업이 실행 중입니다")
-		return
-	}
-
 	solveReq := app.AutonomousSolveRequest{
 		CaseID:       caseID,
 		SeatID:       strings.TrimSpace(req.SeatID),
@@ -2390,20 +2602,33 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		Prompt:       strings.TrimSpace(req.Prompt),
 		ResetFresh:   req.ResetFresh,
 	}
-	requestID := s.dispatchSolve(cLoaded, solveReq)
+	requestID, queued, queuePos, accepted := s.enqueueOrDispatchSolve(cLoaded, solveReq)
+	if !accepted {
+		writeJSONError(w, http.StatusConflict, "해당 케이스에서 이미 에이전트 작업이 실행 중이거나 대기열에 등록되어 있습니다")
+		return
+	}
 
 	s.broadcastSSE(zone.Secure)
 	if cLoaded.Zone == zone.Open {
 		s.broadcastSSE(zone.Open)
 	}
-	writeNoStoreJSON(w, http.StatusAccepted, map[string]any{
+	status := "accepted"
+	if queued {
+		status = "queued"
+	}
+	resp := map[string]any{
 		"case_id":    caseID,
 		"seat_id":    solveReq.SeatID,
 		"session_id": solveReq.SessionID,
-		"status":     "accepted",
+		"status":     status,
+		"queued":     queued,
 		"request_id": requestID,
 		"async":      true,
-	})
+	}
+	if queuePos > 0 {
+		resp["queue_position"] = queuePos
+	}
+	writeNoStoreJSON(w, http.StatusAccepted, resp)
 }
 
 func (s *Server) handleArchiveCase(w http.ResponseWriter, r *http.Request) {
@@ -2421,6 +2646,9 @@ func (s *Server) handleArchiveCase(w http.ResponseWriter, r *http.Request) {
 	target := true
 	if req.Archived != nil {
 		target = *req.Archived
+	}
+	if target {
+		s.cancelQueuedCaseSolve(caseID)
 	}
 	meta, err := s.svc.SetCaseArchived(r.Context(), caseID, target)
 	if err != nil {
@@ -2733,6 +2961,9 @@ func (s *Server) handleSteerCase(w http.ResponseWriter, r *http.Request) {
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
+	}
+	if req.Action == "interrupt" || req.Action == "interrupt_and_steer" {
+		s.cancelQueuedCaseSolve(caseID)
 	}
 	res, err := s.svc.SteerCase(r.Context(), app.SteerCaseRequest{
 		CaseID:       caseID,
