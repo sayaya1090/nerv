@@ -133,8 +133,8 @@ func (s *Server) localPassword(w http.ResponseWriter, r *http.Request) {
 	u.mu.Unlock()
 	var replacement []byte
 	if r.URL.Path == "/auth/recover" {
-		if len(req.Password) < 12 {
-			writeJSONError(w, 400, "use a password of 12 to 72 bytes")
+		if len(req.Password) < 8 {
+			writeJSONError(w, 400, "use a password of 8 to 72 bytes")
 			return
 		}
 		sum := sha256.Sum256([]byte(req.Code))
