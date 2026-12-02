@@ -65,6 +65,7 @@ public class Seats implements EntryPoint {
             final JSONObject seatRow = targetRow;
             final String seatId = str(seatRow, "seat_id");
             final String seatZone = str(seatRow, "zone");
+            String seatRuntimeState = resolveSeatRuntimeState(payload, seatId, "");
             panel("crumb/" + seatId, () -> {
                 HTMLElement crumb = add(root(), "nav", "");
                 crumb.className = "depth-crumb";
@@ -75,7 +76,8 @@ public class Seats implements EntryPoint {
                 backBtn.addEventListener("click", evt -> Host.go("/seats"));
                 add(crumb, "span", "›").className = "crumb-sep";
                 add(crumb, "strong", seatId).className = "crumb-current";
-            }, seatId);
+                appendAgentStatusBadge(crumb, payload, seatId, "");
+            }, seatId, seatRuntimeState);
             if (canManage) {
                 consolePayload = payload;
                 activeAskSeat = seatId;
@@ -85,7 +87,7 @@ public class Seats implements EntryPoint {
                 if (console != null && activeRedrawTranscript != null) activeRedrawTranscript.run();
             }
             panel("seat-detail/" + seatId, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManage, true),
-                    seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"));
+                    seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState);
             return;
         }
         if (canManage) {
@@ -99,7 +101,7 @@ public class Seats implements EntryPoint {
             seatCards++;
             String seatId = str(row, "seat_id"), seatZone = str(row, "zone");
             panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManage, false),
-                    row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"));
+                    row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), resolveSeatRuntimeState(payload, seatId, ""));
         }
         if (seatCards == 0) {
             panel("empty", () -> empty(Labels.t("seats.s016", "등록된 담당 에이전트가 없습니다.")));
@@ -457,9 +459,10 @@ public class Seats implements EntryPoint {
         } else {
             makeCardTitleClickable(c, () -> Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId)));
         }
-        if (canManage) {
-            HTMLElement headEl = (HTMLElement) c.querySelector("header");
-            if (headEl != null) {
+        HTMLElement headEl = (HTMLElement) c.querySelector("header");
+        if (headEl != null) {
+            appendAgentStatusBadge(headEl, payload, seatId, "");
+            if (canManage) {
                 HTMLElement delSeatBtn = add(headEl, "md-text-button", Labels.t("seats.delete", "에이전트 삭제"));
                 delSeatBtn.className = "delete-seat-btn";
                 Icons.slot(delSeatBtn, "icon", Icons.TRASH_CAN);
@@ -1054,6 +1057,7 @@ public class Seats implements EntryPoint {
                 residentItems.add(item);
                 tabState.add(item.sessionId);
                 tabState.add(SessionSuggestBox.displayLabel(item));
+                tabState.add(resolveSeatRuntimeState(consolePayload, activeAskSeat, item.sessionId));
             }
             if (!tabState.equals(displayedTabs)) {
                 displayedTabs.clear();
@@ -1062,14 +1066,19 @@ public class Seats implements EntryPoint {
                 for (SessionSuggestBox.SessionItem sItem : residentItems) {
                     final String sName = sItem.sessionId;
                     boolean isActiveTab = !sessionBox.isCreatingNew() && sName.equals(activeAskSession);
+                    String tabRuntimeState = resolveSeatRuntimeState(consolePayload, activeAskSeat, sName);
                     HTMLElement tab = add(tabBar, "button", "");
                     tab.setAttribute("type", "button");
                     tab.setAttribute("role", "tab");
                     tab.className = "session-tab";
                     tab.setAttribute("data-session-chip", sName);
+                    tab.setAttribute("data-runtime-state", tabRuntimeState);
                     tab.setAttribute("aria-selected", isActiveTab ? "true" : "false");
                     if (isActiveTab) tab.setAttribute("data-active", "true");
-                    tab.title = sName;
+                    tab.title = sName + " (" + agentRuntimeLabel(tabRuntimeState) + ")";
+                    HTMLElement dot = add(tab, "span", "");
+                    dot.className = "agent-runtime-dot";
+                    dot.setAttribute("aria-hidden", "true");
                     String tabLabel = SessionSuggestBox.displayLabel(sItem);
                     add(tab, "span", tabLabel).className = "session-tab-label";
                     tab.addEventListener("click", evt -> {

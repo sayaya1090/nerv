@@ -51,6 +51,7 @@ const (
 // OS sandboxing is ENABLED BY DEFAULT (`DisableOSSandbox == false`, fail-closed).
 type Config struct {
 	WorkerChanged        func(zone.Zone, string, string, bool)
+	WorkerStateChanged   func(zone.Zone, string, string, string)
 	WorkerContext        context.Context                 // nil leaves this adapter in one-shot mode
 	Harness              string                          // "magi" | "agy" | "claude" | "codex" | "opencode"
 	BinaryOverride       string                          // optional explicit executable path (used in tests or custom installs)
@@ -774,6 +775,11 @@ func (d *CLIDelegate) runProcessWithSession(
 				w.writeSession = writeSession
 				if d.cfg.WorkerChanged != nil {
 					w.setRunning = func(running bool) { d.cfg.WorkerChanged(effectiveZone, seatID, sessionID, running) }
+				}
+				if d.cfg.WorkerStateChanged != nil {
+					w.setState = func(state string) { d.cfg.WorkerStateChanged(effectiveZone, seatID, sessionID, state) }
+					w.setState("booting")
+					defer w.setState("stopped")
 				}
 				_, err := d.runProcessInternal(w.ctx, "", sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, "", workerArgs, "", nil, w)
 				return err

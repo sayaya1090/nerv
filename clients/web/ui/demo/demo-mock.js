@@ -2448,7 +2448,12 @@
         const seat_sessions = Object.fromEntries(secSeats.map(s => [s.seat_id, seat_session_meta[s.seat_id].map(m => m.session_id)]));
         const preferred_sessions = buildDemoPreferredMap(seat_session_meta);
         const case_sessions = Object.fromEntries(state.cases.filter(c => c.assigned_session).map(c => [c.case_id, c.assigned_session]));
-        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries, seat_sessions, seat_session_meta, preferred_sessions, case_sessions, case_links, doc_refs, ci_reports, gitops_reports});
+        const case_seats = Object.fromEntries(state.cases.filter(c => c.assigned_seat).map(c => [c.case_id, c.assigned_seat]));
+        const seat_runtime_states = Object.fromEntries(secSeats.map((s, idx) => {
+          const st = idx === 0 ? "working" : (idx === 1 ? "idle" : "stopped");
+          return [s.seat_id, {state: st, alive: st !== "stopped", active_runs: st === "working" ? 1 : 0}];
+        }));
+        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries, seat_sessions, seat_session_meta, preferred_sessions, seat_runtime_states, case_seats, case_sessions, case_links, doc_refs, ci_reports, gitops_reports});
       }
       case "/api/cases": {
         const vaults = state.settings.vaults.filter(v => z === "secure" || v.zone === "open").map(v => ({name: v.name, zone: v.zone}));
@@ -2474,7 +2479,11 @@
             const seat_session_meta = Object.fromEntries(zsSeats.map(s => [s.seat_id, buildDemoSeatMetaList(s)]));
             const seat_sessions = Object.fromEntries(zsSeats.map(s => [s.seat_id, seat_session_meta[s.seat_id].map(m => m.session_id)]));
             const preferred_sessions = buildDemoPreferredMap(seat_session_meta);
-            return {seat_sessions, seat_session_meta, preferred_sessions};
+            const seat_runtime_states = Object.fromEntries(zsSeats.map((s, idx) => {
+              const st = idx === 0 ? "working" : (idx === 1 ? "idle" : "stopped");
+              return [s.seat_id, {state: st, alive: st !== "stopped", active_runs: st === "working" ? 1 : 0}];
+            }));
+            return {seat_sessions, seat_session_meta, preferred_sessions, seat_runtime_states};
           })(),
           vaults,
           connectors
@@ -2502,6 +2511,10 @@
               supports_image_gen: false
             })),
           repos: z === "secure" ? ["orders-service", "payments-service"] : [],
+          seat_runtime_states: Object.fromEntries(visibleSeats.map((s, idx) => {
+            const st = idx === 0 ? "working" : (idx === 1 ? "idle" : "stopped");
+            return [s.seat_id, {state: st, alive: st !== "stopped", active_runs: st === "working" ? 1 : 0}];
+          })),
           team_roles: (state.teamRoles && state.teamRoles[z]) || {revision: 0, text: ""},
           judges: (state.judges || []).filter(j => z === "secure" || j.zone === z),
           templates: [

@@ -840,6 +840,7 @@
   }
   function applyMenu(data) {
     zone=data.zone;
+    document.documentElement.setAttribute("data-zone", zone || "");
     menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && m.path === "/"+m.id);
     if ($("zone").value !== zone) $("zone").value=zone;
     $("zone").disabled=!manager;
@@ -991,7 +992,7 @@
     } catch (err) {
       if (current===epoch) {
         if (selected && prevZone && err.status!==401) {
-          zone=prevZone; menus=prevMenus; $("zone").value=prevZone; $("refresh").disabled=false;
+          zone=prevZone; document.documentElement.setAttribute("data-zone", prevZone || ""); menus=prevMenus; $("zone").value=prevZone; $("refresh").disabled=false;
           render(); startStream(current, prevZone); fail(err);
         } else {
           endSession(err.status===401?t("shell.session.check_token","토큰을 확인하고 다시 연결하세요."):err.message);

@@ -565,14 +565,15 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	seatInquiries, _ := s.svc.ListSeatInquiries(r.Context(), zone.Secure)
 	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), zone.Secure, seats, seatInquiries, nil, nil, nil)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"snapshot_token":     webInboxSnapshot(items),
-		"items":              items,
-		"inquiries":          inquiriesByDec,
-		"assignees":          assigneesByDec,
-		"seat_sessions":      seatSessions,
-		"seat_session_meta":  seatSessionMeta,
-		"preferred_sessions": s.svc.PreferredSessions(zone.Secure, seatSessionMeta),
-		"case_sessions":      caseSessionsByCase,
+		"snapshot_token":      webInboxSnapshot(items),
+		"items":               items,
+		"inquiries":           inquiriesByDec,
+		"assignees":           assigneesByDec,
+		"seat_sessions":       seatSessions,
+		"seat_session_meta":   seatSessionMeta,
+		"preferred_sessions":  s.svc.PreferredSessions(zone.Secure, seatSessionMeta),
+		"seat_runtime_states": s.svc.SeatRuntimeStates(zone.Secure, s.svc.ListActiveRuns(zone.Secure)),
+		"case_sessions":       caseSessionsByCase,
 		"case_seats":         caseSeats,
 		"case_links":         caseLinksByCase,
 		"ci_reports":         ciByDec,
@@ -1215,6 +1216,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		"seat_sessions":         seatSessions,
 		"seat_session_meta":     seatSessionMeta,
 		"preferred_sessions":    s.svc.PreferredSessions(z, seatSessionMeta),
+		"seat_runtime_states":   s.svc.SeatRuntimeStates(z, activeRunsAll),
 		"repo_default_branches": s.svc.RepoDefaultBranches(z),
 		"vaults":                vaultNames,
 		"connectors":            zoneConns,
@@ -1387,7 +1389,7 @@ func (s *Server) announceTeamRolesToSeats(z zone.Zone, roster app.TeamRoles) {
 			ctx, cancel := context.WithTimeout(s.bgCtx, 2*time.Minute)
 			defer cancel()
 			sess := s.svc.PreferredSeatSessionForSeat(ctx, seat)
-			_, _ = s.svc.AskSeatDirectly(ctx, seat.Zone, seat.SeatID, sess, "팀 업무 분장이 업데이트되었습니다. 위 [팀 업무 분장 R&R]을 숙지하고 확인만 간략히 답하세요. 별도 코드 수정이나 도구 실행은 하지 마세요.")
+			_, _ = s.svc.AskSeatDirectly(ctx, seat.Zone, seat.SeatID, sess, fmt.Sprintf("팀 업무 분장이 업데이트되었습니다. 당신은 '%s' 에이전트입니다. 위 [팀 업무 분장 R&R]에서 본인 담당 업무와 동료 에이전트 역할을 숙지하고 확인만 간략히 답하세요. 별도 코드 수정이나 도구 실행은 하지 마세요.", seat.SeatID))
 		}()
 	}
 }
@@ -1441,9 +1443,10 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 		"seats":              seats,
 		"seat_sessions":      seatSessions,
 		"seat_session_meta":  seatSessionMeta,
-		"preferred_sessions": s.svc.PreferredSessions(z, seatSessionMeta),
-		"resident_sessions":  s.svc.ResidentSessions(z),
-		"dossiers":           dossiers,
+		"preferred_sessions":  s.svc.PreferredSessions(z, seatSessionMeta),
+		"resident_sessions":   s.svc.ResidentSessions(z),
+		"seat_runtime_states": s.svc.SeatRuntimeStates(z, s.svc.ListActiveRuns(z)),
+		"dossiers":            dossiers,
 		"inquiries":          inquiries,
 	})
 }

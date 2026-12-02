@@ -73,7 +73,7 @@ public class Cases implements EntryPoint {
         }
 
         if (detail.isEmpty()) {
-            renderOverview(rows, obj(payload, "squad_matrix"));
+            renderOverview(payload, rows, obj(payload, "squad_matrix"));
         } else {
             renderDetail(rows.get(0), payload);
         }
@@ -692,7 +692,7 @@ public class Cases implements EntryPoint {
 
     private final HTMLElement[] caseLanes = new HTMLElement[4];
 
-    private void renderOverview(List<JSONObject> rows, JSONObject squadMatrix) {
+    private void renderOverview(JSONObject payload, List<JSONObject> rows, JSONObject squadMatrix) {
         List<JSONObject> activeRows = new ArrayList<>();
         List<JSONObject> archivedRows = new ArrayList<>();
         int finalizedUnarchived = 0;
@@ -766,10 +766,11 @@ public class Cases implements EntryPoint {
 
                 HTMLElement targetLane = caseLanes[operationalLane(state, !activeRuns.isEmpty(), !recentOutputs.isEmpty())];
                 String resolvedCardSess = resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
+                String cardAgentState = resolveSeatRuntimeState(payload, str(row, "assigned_seat"), str(row, "assigned_session"));
                 JSONObject cardInputs = fields(row, "case_id", "goal", "state", "assigned_seat", "assigned_session", "steps", "external_links",
                         "aborted", "interrupted", "archived", "gates_passed", "gates_total", "appetite", "forecast");
-                HTMLElement card = panelAt(targetLane, "card/" + id, () -> renderOverviewCard(row),
-                        cardInputs, resolvedCardSess, !activeRuns.isEmpty(), values(row, "steering_notes").size());
+                HTMLElement card = panelAt(targetLane, "card/" + id, () -> renderOverviewCard(payload, row),
+                        cardInputs, resolvedCardSess, cardAgentState, !activeRuns.isEmpty(), values(row, "steering_notes").size());
                 HTMLElement preview = (HTMLElement) card.querySelector(".case-output-slot");
                 panelAt(preview, "preview/" + id, () -> renderCaseCardOutputSnippet(root(), activeRuns, recentOutputs), activeRuns, recentOutputs);
             }
@@ -889,7 +890,7 @@ public class Cases implements EntryPoint {
         root().appendChild(panel);
     }
 
-    private void renderOverviewCard(JSONObject row) {
+    private void renderOverviewCard(JSONObject payload, JSONObject row) {
         String id = str(row, "case_id");
         String state = str(row, "state");
         List<JSONValue> activeRuns = values(row, "active_runs");
@@ -913,6 +914,7 @@ public class Cases implements EntryPoint {
                 Icons.inline(assignPill, Icons.USERS);
                 add(assignPill, "span", cardAssignedSeat).className = "pill-text";
                 assignPill.title = cardAssignedSeat;
+                appendAgentStatusBadge(pills, payload, cardAssignedSeat, cardAssignedSess);
                 if (!cardAssignedSess.isEmpty()) {
                     appendSessionBadge(pills, cardAssignedSeat, cardAssignedSess, str(row, "goal"));
                 }
@@ -1167,7 +1169,8 @@ public class Cases implements EntryPoint {
         }, fields(row, "external_links", "steps", "state"));
 
         String resolvedDetailSess = resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
-        panelAt(overview, "overview", () -> renderOverviewMetrics(row), resolvedDetailSess, fields(row, "details", "assigned_seat", "assigned_session",
+        String detailAgentState = resolveSeatRuntimeState(payload, str(row, "assigned_seat"), str(row, "assigned_session"));
+        panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess, detailAgentState, fields(row, "details", "assigned_seat", "assigned_session",
                 "gates_passed", "gates_total", "appetite", "forecast", "max_retries", "evidence_secured", "pact_id", "gate_tasks", "decisions"));
         List<String> openDecisionIds = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {
@@ -1299,7 +1302,7 @@ public class Cases implements EntryPoint {
         }
     }
 
-    private void renderOverviewMetrics(JSONObject row) {
+    private void renderOverviewMetrics(JSONObject payload, JSONObject row) {
         String caseDetails = str(row, "details").trim();
         if (!caseDetails.isEmpty()) {
             HTMLElement detailsBox = add(root(), "div", "");
@@ -1331,6 +1334,7 @@ public class Cases implements EntryPoint {
             Icons.inline(seatChip, Icons.USERS);
             add(seatChip, "span", detailAssignedSeat).className = "pill-text";
             seatChip.title = detailAssignedSeat;
+            appendAgentStatusBadge(chips, payload, detailAssignedSeat, detailAssignedSess);
             if (!detailAssignedSess.isEmpty()) {
                 appendSessionBadge(chips, detailAssignedSeat, detailAssignedSess, str(row, "goal"));
                 assignRow.setAttribute("data-session-id", detailAssignedSess);

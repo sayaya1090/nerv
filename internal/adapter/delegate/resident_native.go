@@ -27,6 +27,9 @@ func (d *CLIDelegate) nativeTurns(w *consultWorker, exited <-chan struct{}, run 
 		w.setRunning(true)
 		defer w.setRunning(false)
 	}
+	if w.setState != nil {
+		w.setState("idle")
+	}
 	for {
 		select {
 		case <-w.retire:
@@ -52,7 +55,13 @@ func (d *CLIDelegate) nativeTurns(w *consultWorker, exited <-chan struct{}, run 
 				}
 			})
 			unbind := w.peers.server.Bind(ctx)
+			if w.setState != nil {
+				w.setState("working")
+			}
 			out, err := run(ctx, t)
+			if w.setState != nil {
+				w.setState("idle")
+			}
 			unbind()
 			if ctx.Err() != nil {
 				err = ctx.Err()

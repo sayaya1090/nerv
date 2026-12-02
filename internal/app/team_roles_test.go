@@ -50,18 +50,18 @@ func TestRoleDeltaFollowsInstanceAcrossRestart(t *testing.T) {
 	}
 	set(1, "lead | release review")
 	// Any new session immediately reads the latest team R&R on its first turn.
-	send("alternate", "[팀 업무 분장 R&R - rev 1]\nlead | release review\n\ntask", false)
+	send("alternate", "[팀 업무 분장 R&R - rev 1]\n당신의 에이전트 ID: lead\n- lead (본인) | release review\n\ntask", false)
 	send("alternate", "task", false)
 	// Failed turn does not mark receipt; next attempt still delivers R&R.
-	send("main", "[팀 업무 분장 R&R - rev 1]\nlead | release review\n\ntask", true)
-	send("main", "[팀 업무 분장 R&R - rev 1]\nlead | release review\n\ntask", false)
+	send("main", "[팀 업무 분장 R&R - rev 1]\n당신의 에이전트 ID: lead\n- lead (본인) | release review\n\ntask", true)
+	send("main", "[팀 업무 분장 R&R - rev 1]\n당신의 에이전트 ID: lead\n- lead (본인) | release review\n\ntask", false)
 	// Across restart, unchanged revision is not re-injected.
 	s = service()
 	send("main", "task", false)
 	// When any other agent's role changes, all agents' sessions receive the updated R&R.
 	set(2, "lead | release review\npeer | support")
-	send("main", "[팀 업무 분장 R&R - rev 2]\nlead | release review\npeer | support\n\ntask", false)
+	send("main", "[팀 업무 분장 R&R - rev 2]\n당신의 에이전트 ID: lead\n- lead (본인) | release review\n- peer | support\n\ntask", false)
 	send("main", "task", false)
 	set(3, "peer | release review")
-	send("main", "[팀 업무 분장 R&R - rev 3]\npeer | release review\n\ntask", false)
+	send("main", "[팀 업무 분장 R&R - rev 3]\n당신의 에이전트 ID: lead (직접 배정된 고정 업무 없음)\n- peer | release review\n\ntask", false)
 }

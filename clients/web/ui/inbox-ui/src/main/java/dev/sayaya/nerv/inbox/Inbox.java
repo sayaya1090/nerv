@@ -83,7 +83,7 @@ public class Inbox implements EntryPoint {
             String id = str(row, "decision_id"), caseId = str(row, "case_id");
             String cardKey = caseId + "/" + id;
             activeKeys.add(cardKey);
-            JSONObject inputs = fields(payload, "seat_sessions", "seat_session_meta", "preferred_sessions", "snapshot_token");
+            JSONObject inputs = fields(payload, "seat_sessions", "seat_session_meta", "preferred_sessions", "seat_runtime_states", "snapshot_token");
             for (String name : new String[]{"inquiries", "assignees", "ci_reports", "gitops_reports", "canary_reports", "doc_refs", "case_links", "case_sessions","case_seats"}) {
                 JSONObject map = obj(payload, name);
                 String key = name.equals("case_links") || name.equals("case_sessions") || name.equals("case_seats") ? caseId : id;
@@ -147,6 +147,32 @@ public class Inbox implements EntryPoint {
         summaryCell(summaryStrip, Labels.t("inbox.s003", "보류 시 영향"), str(row, "blocking_impact"), Icons.CLOCK);
         if (!str(row, "ref_id").isEmpty()) {
             summaryCell(summaryStrip, Labels.t("inbox.s004", "검토 대상"), str(row, "ref_id"), Icons.CODE_BRANCH);
+        }
+        String assignedSeat = "";
+        JSONObject caseSeatsMap = obj(payload, "case_seats");
+        if (caseSeatsMap != null) assignedSeat = str(caseSeatsMap, caseId).trim();
+        if (assignedSeat.isEmpty() && assigneesMap != null) {
+            for (JSONValue sv : values(assigneesMap, id)) {
+                if (sv.isString() != null && !sv.isString().stringValue().trim().isEmpty()) {
+                    assignedSeat = sv.isString().stringValue().trim();
+                    break;
+                }
+            }
+        }
+        if (!assignedSeat.isEmpty()) {
+            String assignedSess = "";
+            JSONObject caseSessMap = obj(payload, "case_sessions");
+            if (caseSessMap != null) assignedSess = str(caseSessMap, caseId).trim();
+            HTMLElement cell = add(summaryStrip, "div", "");
+            cell.className = "inbox-summary-cell";
+            HTMLElement key = add(cell, "span", "");
+            key.className = "inbox-summary-label";
+            Icons.inline(key, Icons.USERS);
+            key.appendChild(DomGlobal.document.createTextNode(Labels.t("inbox.agent", "담당 에이전트")));
+            HTMLElement val = add(cell, "span", "");
+            val.className = "inbox-summary-agent-val";
+            add(val, "strong", assignedSeat);
+            appendAgentStatusBadge(val, payload, assignedSeat, assignedSess);
         }
 
         JSONObject review = obj(row, "declassify");

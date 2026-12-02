@@ -1433,6 +1433,52 @@ public class View {
         flushPlain(parent, plain);
     }
 
+    public static String resolveSeatRuntimeState(JSONObject payload, String seatId, String sessionId) {
+        if (payload == null || seatId == null || seatId.trim().isEmpty()) return "stopped";
+        JSONObject states = obj(payload, "seat_runtime_states");
+        if (states == null) return "stopped";
+        JSONObject seatObj = obj(states, seatId.trim());
+        if (seatObj == null) return "stopped";
+        String sess = sessionId == null ? "" : sessionId.trim();
+        if (!sess.isEmpty()) {
+            JSONObject sessMap = obj(seatObj, "sessions");
+            if (sessMap != null) {
+                String sessState = str(sessMap, sess);
+                if (!sessState.isEmpty()) return sessState;
+            }
+        }
+        String agg = str(seatObj, "state");
+        return agg.isEmpty() ? "stopped" : agg;
+    }
+
+    public static String agentRuntimeLabel(String state) {
+        if ("working".equals(state)) return Labels.t("agent.state.working", "작업 중");
+        if ("booting".equals(state)) return Labels.t("agent.state.booting", "부팅 중");
+        if ("idle".equals(state)) return Labels.t("agent.state.idle", "대기 중");
+        return Labels.t("agent.state.stopped", "미기동");
+    }
+
+    public static String agentRuntimeTooltip(String state) {
+        if ("working".equals(state)) return Labels.t("agent.state.working_tip", "에이전트 프로세스 실행 중 (작업 중)");
+        if ("booting".equals(state)) return Labels.t("agent.state.booting_tip", "에이전트 프로세스 시작 및 초기화 중");
+        if ("idle".equals(state)) return Labels.t("agent.state.idle_tip", "에이전트 프로세스 상주 중 (유휴 대기)");
+        return Labels.t("agent.state.stopped_tip", "상주 프로세스 미기동 (요청 시 자동 시작)");
+    }
+
+    public static HTMLElement appendAgentStatusBadge(HTMLElement parent, JSONObject payload, String seatId, String sessionId) {
+        String state = resolveSeatRuntimeState(payload, seatId, sessionId);
+        HTMLElement badge = add(parent, "span", "");
+        badge.className = "agent-runtime-badge";
+        badge.setAttribute("data-runtime-state", state);
+        badge.title = agentRuntimeTooltip(state);
+        HTMLElement dot = add(badge, "span", "");
+        dot.className = "agent-runtime-dot";
+        dot.setAttribute("aria-hidden", "true");
+        HTMLElement lbl = add(badge, "span", agentRuntimeLabel(state));
+        lbl.className = "agent-runtime-label";
+        return badge;
+    }
+
     private static void flushPlain(Element parent, StringBuilder plain) {
         if (plain.length() > 0) {
             parent.appendChild(DomGlobal.document.createTextNode(plain.toString()));

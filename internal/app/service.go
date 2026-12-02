@@ -132,6 +132,7 @@ type Service struct {
 	activeRunsMu          sync.Mutex
 	activeRuns            map[string]activeRunEntry
 	residentSessions      map[residentSessionKey]int
+	residentStates        map[residentSessionKey]string
 	residentRevision      map[zone.Zone]uint64
 	runtimeNotifyMu       sync.Mutex
 	runtimeNotifyHooks    []func(zone.Zone)
@@ -275,6 +276,103 @@ func (s *Service) ResidentSessionRevision(reader zone.Zone) uint64 {
 		revision += s.residentRevision[zone.Secure]
 	}
 	return revision
+}
+
+// SeatRuntimeState summarizes the live process state of a seat and its resident sessions.
+type SeatRuntimeState struct {
+	State      string            `json:"state"`
+	Alive      bool              `json:"alive"`
+	ActiveRuns int               `json:"active_runs,omitempty"`
+	Sessions   map[string]string `json:"sessions,omitempty"`
+}
+
+func seatStateRank(state string) int {
+	switch state {
+	case "working":
+		return 3
+	case "booting":
+		return 2
+	case "idle":
+		return 1
+	default:
+		return 0
+	}
+}
+
+// SetResidentState tracks the fine-grained lifecycle ("booting" | "idle" | "working" | "stopped")
+// of a resident worker process and wakes live stream subscribers on transition.
+func (s *Service) SetResidentState(z zone.Zone, seat, session, state string) {
+	key := residentSessionKey{z, seat, session}
+	clean := strings.TrimSpace(state)
+	s.runtimeNotifyMu.Lock()
+	if s.residentStates == nil {
+		s.residentStates = make(map[residentSessionKey]string)
+	}
+	if s.residentRevision == nil {
+		s.residentRevision = make(map[zone.Zone]uint64)
+	}
+	prev := s.residentStates[key]
+	if clean == "" || clean == "stopped" {
+		delete(s.residentStates, key)
+		clean = ""
+	} else {
+		s.residentStates[key] = clean
+	}
+	changed := prev != clean
+	if changed {
+		s.residentRevision[z]++
+	}
+	s.runtimeNotifyMu.Unlock()
+	if changed {
+		s.notifyRuntimeChange(z)
+	}
+}
+
+// SeatRuntimeStates merges resident worker process states and active runs per seat.
+func (s *Service) SeatRuntimeStates(reader zone.Zone, activeRuns []ActiveRunInfo) map[string]SeatRuntimeState {
+	out := make(map[string]SeatRuntimeState)
+	apply := func(seat, session, state string) {
+		if seat == "" || state == "" || state == "stopped" {
+			return
+		}
+		cur := out[seat]
+		if cur.Sessions == nil {
+			cur.Sessions = make(map[string]string)
+		}
+		if session != "" && seatStateRank(state) > seatStateRank(cur.Sessions[session]) {
+			cur.Sessions[session] = state
+		}
+		if seatStateRank(state) > seatStateRank(cur.State) {
+			cur.State = state
+		}
+		cur.Alive = cur.State != "" && cur.State != "stopped"
+		out[seat] = cur
+	}
+	s.runtimeNotifyMu.Lock()
+	for key, state := range s.residentStates {
+		if reader == zone.Secure || reader == key.zone {
+			apply(key.seat, key.session, state)
+		}
+	}
+	for key := range s.residentSessions {
+		if reader == zone.Secure || reader == key.zone {
+			apply(key.seat, key.session, "idle")
+		}
+	}
+	s.runtimeNotifyMu.Unlock()
+	for _, ar := range activeRuns {
+		if ar.SeatID == "" {
+			continue
+		}
+		if reader != zone.Secure && ar.Zone != "" && ar.Zone != reader {
+			continue
+		}
+		apply(ar.SeatID, ar.SessionID, "working")
+		cur := out[ar.SeatID]
+		cur.ActiveRuns++
+		out[ar.SeatID] = cur
+	}
+	return out
 }
 
 func (s *Service) ResidentSessions(reader zone.Zone) map[string][]string {

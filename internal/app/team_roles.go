@@ -136,12 +136,46 @@ func (s *Service) roleSessionReceiptPath(z zone.Zone, seatID, session string) st
 	return filepath.Join(filepath.Dir(s.rolePath(z)), "received-"+sanitizeSeatFilename(seatID)+"-"+hex.EncodeToString(sum[:6])+".json")
 }
 
-func formatTeamRolesNotice(roster TeamRoles) string {
+const teamRolesNoticeVersion = 2
+
+type roleReceipt struct {
+	Revision      int64  `json:"revision"`
+	FormatVersion int    `json:"format_version,omitempty"`
+	Text          string `json:"text,omitempty"`
+}
+
+func formatTeamRolesNotice(seatID string, roster TeamRoles) string {
+	id := strings.TrimSpace(seatID)
 	body := strings.TrimSpace(roster.Text)
 	if body == "" {
-		body = "(업무 분장이 초기화되었습니다)"
+		return fmt.Sprintf("[팀 업무 분장 R&R - rev %d]\n당신의 에이전트 ID: %s\n(업무 분장이 초기화되었습니다)", roster.Revision, id)
 	}
-	return fmt.Sprintf("[팀 업무 분장 R&R - rev %d]\n%s", roster.Revision, body)
+	var lines []string
+	hasOwn := false
+	for _, raw := range strings.Split(body, "\n") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		rowSeat, duty, ok := strings.Cut(raw, "|")
+		if !ok {
+			lines = append(lines, "- "+raw)
+			continue
+		}
+		rowSeat = strings.TrimSpace(rowSeat)
+		duty = strings.TrimSpace(duty)
+		if rowSeat == id {
+			hasOwn = true
+			lines = append(lines, fmt.Sprintf("- %s (본인) | %s", rowSeat, duty))
+		} else {
+			lines = append(lines, fmt.Sprintf("- %s | %s", rowSeat, duty))
+		}
+	}
+	identity := fmt.Sprintf("당신의 에이전트 ID: %s", id)
+	if !hasOwn {
+		identity += " (직접 배정된 고정 업무 없음)"
+	}
+	return fmt.Sprintf("[팀 업무 분장 R&R - rev %d]\n%s\n%s", roster.Revision, identity, strings.Join(lines, "\n"))
 }
 
 func (s *Service) roleTurn(ctx context.Context, seat archetype.Seat, session, prompt string, call func(context.Context, string) (port.RunOutput, error)) (port.RunOutput, error) {
@@ -153,18 +187,22 @@ func (s *Service) roleTurn(ctx context.Context, seat archetype.Seat, session, pr
 		return call(ctx, prompt)
 	}
 	path := s.roleSessionReceiptPath(seat.Zone, seat.SeatID, session)
-	var last TeamRoles
+	var last roleReceipt
 	if e := readRoleFile(path, &last); e != nil {
 		return port.RunOutput{}, e
 	}
-	if last.Revision == roster.Revision {
+	if last.Revision == roster.Revision && last.FormatVersion == teamRolesNoticeVersion {
 		return call(ctx, prompt)
 	}
-	// Every new session or any session behind the latest revision receives the full team R&R.
-	out, err := call(ctx, formatTeamRolesNotice(roster)+"\n\n"+prompt)
+	// Every new session or any session behind the latest revision/format receives the full team R&R with self-identity.
+	out, err := call(ctx, formatTeamRolesNotice(seat.SeatID, roster)+"\n\n"+prompt)
 	if err == nil {
 		_ = os.MkdirAll(filepath.Dir(path), 0700)
-		err = writeRoleFile(path, roster)
+		err = writeRoleFile(path, roleReceipt{
+			Revision:      roster.Revision,
+			FormatVersion: teamRolesNoticeVersion,
+			Text:          roster.Text,
+		})
 	}
 	return out, err
 }

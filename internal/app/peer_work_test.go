@@ -49,11 +49,11 @@ func TestParallelPeerWorkReturnsToOriginalSession(t *testing.T) {
 	adapter := &peerTestDelegate{multiSeatStepFakeDelegate: multiSeatStepFakeDelegate{delegate: "magi"}}
 	adapter.run = func(ctx context.Context, r port.ExecuteRequest) (port.RunOutput, error) {
 		if r.Task.Seat != "owner" {
-			if r.Task.Seat == "peer-b" && !strings.Contains(r.DirectPrompt, "+ release review") {
-				return port.RunOutput{}, fmt.Errorf("missing role update")
+			if r.Task.Seat == "peer-b" && (!strings.Contains(r.DirectPrompt, "당신의 에이전트 ID: peer-b") || !strings.Contains(r.DirectPrompt, "- peer-b (본인) | release review")) {
+				return port.RunOutput{}, fmt.Errorf("missing self-identified role update for peer-b")
 			}
-			if r.Task.Seat == "peer-c" && strings.Contains(r.DirectPrompt, "release review") {
-				return port.RunOutput{}, fmt.Errorf("unrelated role update")
+			if r.Task.Seat == "peer-c" && (!strings.Contains(r.DirectPrompt, "당신의 에이전트 ID: peer-c") || !strings.Contains(r.DirectPrompt, "- peer-b | release review")) {
+				return port.RunOutput{}, fmt.Errorf("missing team role roster for peer-c")
 			}
 			if r.Task.SessionID != "resident-"+r.Task.Seat {
 				return port.RunOutput{}, fmt.Errorf("wrong session %s", r.Task.SessionID)

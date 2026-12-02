@@ -36,6 +36,7 @@ type consultWorker struct {
 	nativeArgs   []string
 	writeSession bool
 	setRunning   func(bool)
+	setState     func(string)
 	ctx          context.Context
 	stop         context.CancelFunc
 	signature    [32]byte
