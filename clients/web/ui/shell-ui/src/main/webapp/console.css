@@ -5115,6 +5115,42 @@ details > summary:focus-visible {
   min-height: 32px;
   padding: 6px 10px;
 }
+.chat-tool-calls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+.md-tool-args-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 16px;
+  align-items: baseline;
+}
+.md-tool-argk {
+  font-family: var(--nerv-font-mono);
+  font-size: var(--md-sys-typescale-label-medium-size);
+  line-height: 1.6;
+  color: var(--md-sys-color-on-surface-variant);
+  text-align: right;
+  white-space: nowrap;
+}
+.md-tool-argv {
+  margin: 0;
+  font-family: var(--nerv-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--md-sys-color-on-surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.md-tool-argv.tall {
+  grid-column: 1 / -1;
+  padding: 6px 8px;
+  border-radius: var(--md-sys-shape-corner-extra-small, 4px);
+  background: var(--md-sys-color-surface-container);
+}
 details[open] > .form-summary {
   margin-bottom: 12px;
 }

@@ -51,6 +51,7 @@ type SeatInquiry struct {
 	Delegate   string           `json:"delegate"`
 	Question   string           `json:"question"`
 	Answer     string           `json:"answer"`
+	ToolCalls  []string         `json:"tool_calls,omitempty"`
 	Source     string           `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
 	Error      string           `json:"error,omitempty"`
 	AskedAt    string           `json:"asked_at"`
@@ -1398,6 +1399,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	inqID := newRandomInquiryID("seat_" + st.SeatID)
 	var cacheUsage *port.CacheUsage
 	var answer, consultErrStr string
+	var toolCalls []string
 	source := "runtime_unavailable"
 	recordedDelegate := "coordinator"
 
@@ -1458,14 +1460,46 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 						}
 						return nil, errors.New("peer assignments require a case")
 					})
+					var toolMu sync.Mutex
+					var toolBuf strings.Builder
+					var capturedTools []string
+					secrets := s.collectRuntimeSecretLiterals()
+					captureOutput := func(chunk string) {
+						if chunk == "" {
+							return
+						}
+						toolMu.Lock()
+						defer toolMu.Unlock()
+						toolBuf.WriteString(chunk)
+						for {
+							cur := toolBuf.String()
+							nl := strings.IndexByte(cur, '\n')
+							if nl < 0 {
+								break
+							}
+							line := strings.TrimSpace(cur[:nl])
+							toolBuf.Reset()
+							toolBuf.WriteString(cur[nl+1:])
+							if len(capturedTools) < 64 && (strings.HasPrefix(line, "[tool] ") || strings.HasPrefix(line, "[cmd] ")) {
+								capturedTools = append(capturedTools, zone.RedactSecrets(line, secrets...))
+							}
+						}
+					}
+					req.OnOutput = captureOutput
 					out, cErr = s.roleTurn(ctx, st, sessID, prompt, func(ctx context.Context, prompt string) (port.RunOutput, error) {
 						req.Prompt = prompt
 						if provider != nil {
-							return del.Execute(ctx, port.ExecuteRequest{StartDir: st.StartDir, ResidentSession: true, RunID: inqID, CellPath: askDir, Zone: st.Zone, DirectPrompt: prompt, Task: pact.Task{Seat: st.SeatID, SessionID: sessID, Zone: st.Zone}, Endpoint: seatEP, Model: st.Model})
+							return del.Execute(ctx, port.ExecuteRequest{StartDir: st.StartDir, ResidentSession: true, RunID: inqID, CellPath: askDir, Zone: st.Zone, DirectPrompt: prompt, Task: pact.Task{Seat: st.SeatID, SessionID: sessID, Zone: st.Zone}, Endpoint: seatEP, Model: st.Model, OnOutput: captureOutput})
 						} else {
 							return del.Consult(ctx, req)
 						}
 					})
+					toolMu.Lock()
+					if tail := strings.TrimSpace(toolBuf.String()); len(capturedTools) < 64 && (strings.HasPrefix(tail, "[tool] ") || strings.HasPrefix(tail, "[cmd] ")) {
+						capturedTools = append(capturedTools, zone.RedactSecrets(tail, secrets...))
+					}
+					toolCalls = append([]string(nil), capturedTools...)
+					toolMu.Unlock()
 				}
 				if cErr != nil {
 					consultErrStr = cErr.Error()
@@ -1518,6 +1552,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 		Delegate:   recordedDelegate,
 		Question:   q,
 		Answer:     answer,
+		ToolCalls:  toolCalls,
 		Source:     source,
 		Error:      consultErrStr,
 		AskedAt:    time.Now().Format(time.RFC3339),

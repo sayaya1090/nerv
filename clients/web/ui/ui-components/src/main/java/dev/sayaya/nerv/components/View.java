@@ -1488,47 +1488,76 @@ public class View {
         return trimmed.startsWith("[tool] ") || trimmed.startsWith("[cmd] ") || trimmed.startsWith("[council]");
     }
 
-    private static void renderCollapsibleToolCalls(Element parent, List<String> toolLines) {
+    public static void renderCollapsibleToolCalls(Element parent, List<String> toolLines) {
         if (toolLines == null || toolLines.isEmpty()) return;
+        if (toolLines.size() <= 4) {
+            for (String line : toolLines) {
+                renderSingleToolCallRow(parent, line);
+            }
+            return;
+        }
         HTMLElement details = add(parent, "details", "");
         details.className = "md-tool-call";
         HTMLElement summary = add(details, "summary", "");
         summary.className = "md-tool-summary";
         Icons.inline(summary, Icons.GEARS);
-
-        if (toolLines.size() == 1) {
-            String[] parsed = splitToolLine(toolLines.get(0));
-            add(summary, "span", parsed[0]).className = "md-tool-tag";
-            add(summary, "span", parsed[1]).className = "md-tool-name";
-            if (!parsed[2].isEmpty()) {
-                add(summary, "span", parsed[2]).className = "md-tool-preview";
-            }
-        } else {
-            add(summary, "span", Labels.t("md.toolCalls", "도구 호출 ") + toolLines.size() + Labels.t("md.toolCallsUnit", "건")).className = "md-tool-name";
-            StringBuilder preview = new StringBuilder();
-            for (int idx = 0; idx < Math.min(toolLines.size(), 3); idx++) {
-                String[] parsed = splitToolLine(toolLines.get(idx));
-                if (preview.length() > 0) preview.append(", ");
-                preview.append(parsed[1]);
-            }
-            if (toolLines.size() > 3) preview.append(" …");
-            add(summary, "span", preview.toString()).className = "md-tool-preview";
+        add(summary, "span", Labels.t("md.toolCalls", "도구 호출 ") + toolLines.size() + Labels.t("md.toolCallsUnit", "건")).className = "md-tool-name";
+        StringBuilder preview = new StringBuilder();
+        for (int idx = 0; idx < Math.min(toolLines.size(), 3); idx++) {
+            String[] parsed = splitToolLine(toolLines.get(idx));
+            if (preview.length() > 0) preview.append(", ");
+            preview.append(parsed[1]);
         }
+        if (toolLines.size() > 3) preview.append(" ...");
+        add(summary, "span", preview.toString()).className = "md-tool-preview";
 
         HTMLElement body = add(details, "div", "");
         body.className = "md-tool-body";
         for (String line : toolLines) {
-            String[] parsed = splitToolLine(line);
-            HTMLElement item = add(body, "div", "");
-            item.className = "md-tool-item";
-            HTMLElement rowHead = add(item, "div", "");
-            rowHead.className = "md-tool-item-head";
-            add(rowHead, "code", parsed[0]).className = "md-tool-tag";
-            add(rowHead, "span", parsed[1]).className = "md-tool-item-name";
-            if (!parsed[2].isEmpty()) {
-                add(item, "pre", parsed[2]).className = "md-tool-args";
-            }
+            renderSingleToolCallRow(body, line);
         }
+    }
+
+    private static void renderSingleToolCallRow(Element parent, String line) {
+        String[] parsed = splitToolLine(line);
+        HTMLElement details = add(parent, "details", "");
+        details.className = "md-tool-call";
+        HTMLElement summary = add(details, "summary", "");
+        summary.className = "md-tool-summary";
+        Icons.inline(summary, "cmd".equals(parsed[0]) ? Icons.BOLT : Icons.GEARS);
+        add(summary, "span", parsed[0]).className = "md-tool-tag";
+        add(summary, "span", parsed[1]).className = "md-tool-name";
+        if (!parsed[2].isEmpty()) {
+            add(summary, "span", parsed[2]).className = "md-tool-preview";
+        }
+        if (!parsed[2].isEmpty()) {
+            HTMLElement body = add(details, "div", "");
+            body.className = "md-tool-body";
+            renderToolArgsMagiStyle(body, parsed[2]);
+        }
+    }
+
+    private static void renderToolArgsMagiStyle(Element parent, String rawArgs) {
+        String trimmed = rawArgs == null ? "" : rawArgs.trim();
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+            try {
+                JSONValue parsed = JSONParser.parseStrict(trimmed);
+                JSONObject obj = parsed == null ? null : parsed.isObject();
+                if (obj != null && !obj.keySet().isEmpty()) {
+                    HTMLElement grid = add(parent, "div", "");
+                    grid.className = "md-tool-args-grid";
+                    for (String key : obj.keySet()) {
+                        JSONValue val = obj.get(key);
+                        String valStr = val == null ? "" : (val.isString() != null ? val.isString().stringValue() : val.toString());
+                        add(grid, "span", key).className = "md-tool-argk";
+                        HTMLElement vEl = add(grid, "pre", valStr);
+                        vEl.className = valStr.contains("\n") || valStr.length() > 80 ? "md-tool-argv tall" : "md-tool-argv";
+                    }
+                    return;
+                }
+            } catch (Exception ignored) {}
+        }
+        add(parent, "pre", trimmed).className = "md-tool-args";
     }
 
     private static String[] splitToolLine(String line) {

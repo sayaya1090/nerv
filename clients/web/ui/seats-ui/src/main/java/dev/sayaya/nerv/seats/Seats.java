@@ -1314,6 +1314,17 @@ public class Seats implements EntryPoint {
                 if (!errMsg.isEmpty()) {
                     add(agentBubble, "div", errMsg).className = "inquiry-err";
                 }
+                List<String> toolLines = new ArrayList<>();
+                for (JSONValue tv : values(inq, "tool_calls")) {
+                    if (tv.isString() != null && !tv.isString().stringValue().trim().isEmpty()) {
+                        toolLines.add(tv.isString().stringValue().trim());
+                    }
+                }
+                if (!toolLines.isEmpty()) {
+                    HTMLElement toolsWrap = add(agentBubble, "div", "");
+                    toolsWrap.className = "chat-tool-calls";
+                    renderCollapsibleToolCalls(toolsWrap, toolLines);
+                }
                 HTMLElement aEl = add(agentBubble, "div", "");
                 aEl.className = "inquiry-a";
                 renderMarkdown(aEl, str(inq, "answer"));
