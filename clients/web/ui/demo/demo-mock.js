@@ -1735,6 +1735,7 @@
     if (body.new_delegate) seat.delegate = String(body.new_delegate).trim();
     if ("new_endpoint" in body) seat.endpoint_profile = String(body.new_endpoint || "").trim();
     if ("new_model" in body) seat.model = String(body.new_model || "").trim();
+    if ("new_folder" in body) seat.folder = String(body.new_folder || "").trim();
     if ("new_start_dir" in body) seat.start_dir = String(body.new_start_dir || "").trim();
     if ("new_responsibility" in body) seat.responsibility = String(body.new_responsibility || "").trim();
     if ("new_instructions" in body) seat.instructions = String(body.new_instructions || "").trim();

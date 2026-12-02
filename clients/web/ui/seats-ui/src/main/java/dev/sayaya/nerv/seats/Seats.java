@@ -1503,8 +1503,31 @@ public class Seats implements EntryPoint {
         HTMLElement rsnInput = seatTextField(grid, "", Labels.t("seats.s028", "변경 사유"), "런타임 또는 모델 전환", Icons.FILE_LINES);
         rsnInput.classList.add("form-span-full");
 
-        final boolean canEditStartDir = "secure".equals(seatZone) && (curFolder == null || curFolder.trim().isEmpty());
-        final HTMLElement startDirInput = canEditStartDir
+        final boolean isSecureSeat = "secure".equals(seatZone);
+        final HTMLElement folderInput = isSecureSeat
+                ? seatTextField(grid, "", Labels.t("seats.folder", "시작 폴더"), "~/projects/…", Icons.FOLDER_OPEN)
+                : null;
+        if (folderInput != null) {
+            folderInput.classList.add("seat-switch-folder");
+            setFieldValue(folderInput, curFolder);
+            HTMLElement folderHint = add(grid, "div", "");
+            folderHint.className = "panel-sub";
+            folderHint.setAttribute("aria-live", "polite");
+            String emptyHint = Labels.t("seats.privateFolder", "에이전트 전용 폴더 사용");
+            folderHint.textContent = (curFolder == null || curFolder.trim().isEmpty()) ? emptyHint : curFolder;
+            folderInput.addEventListener("input", event -> {
+                String path = fieldValue(folderInput).trim();
+                folderHint.textContent = path.isEmpty() ? emptyHint : Labels.t("seats.checkFolder", "저장소 확인 중…");
+                if (path.isEmpty()) return;
+                DomGlobal.setTimeout(ignored -> {
+                    if (!path.equals(fieldValue(folderInput).trim())) return;
+                    Host.inspectSeatFolder(path, label -> {
+                        if (path.equals(fieldValue(folderInput).trim())) folderHint.textContent = label;
+                    });
+                }, 250);
+            });
+        }
+        final HTMLElement startDirInput = isSecureSeat
                 ? seatTextField(grid, "", Labels.t("seats.startDir", "작업 시작 위치 (저장소 기준)"), "services/orders", Icons.FOLDER_OPEN)
                 : null;
         if (startDirInput != null) {
@@ -1532,7 +1555,8 @@ public class Seats implements EntryPoint {
         act.className = "form-actions";
         HTMLElement swBtn = actionWithIcon(act, Labels.t("seats.s029", "연결 구성 변경 적용"), () -> {
             String nextStartDir = startDirInput != null ? fieldValue(startDirInput) : null;
-            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput), fieldValue(respInput), nextStartDir);
+            String nextFolder = folderInput != null ? fieldValue(folderInput) : null;
+            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput), fieldValue(respInput), nextStartDir, nextFolder);
         }, false, Icons.ARROWS_ROTATE, false);
         swBtn.classList.add("switch-seat-btn");
     }

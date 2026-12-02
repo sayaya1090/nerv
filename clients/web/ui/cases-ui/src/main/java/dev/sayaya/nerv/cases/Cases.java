@@ -36,6 +36,7 @@ public class Cases implements EntryPoint {
     private boolean createOpen = false;
     private final IssueFilters issueFilters = new IssueFilters();
     private boolean triageOpen = false;
+    private boolean showClosedIssues = false;
     private boolean attachOpen = false;
     private boolean opsOpen = false;
     private boolean steerOpen = false;
@@ -304,162 +305,212 @@ public class Cases implements EntryPoint {
 
         HTMLElement controls = add(panel, "div", "");
         controls.className = "issue-filter-controls";
+        int finalizedCount = issues.size() - activeIssues;
+        HTMLElement toggleClosedWrap = finalizedCount > 0 ? add(panel, "div", "") : null;
+        if (toggleClosedWrap != null) {
+            toggleClosedWrap.className = "form-actions";
+            toggleClosedWrap.style.setProperty("margin-top", "4px");
+            toggleClosedWrap.style.setProperty("margin-bottom", "8px");
+        }
         Map<String, HTMLElement> issueRows = new HashMap<>();
         HTMLElement list = add(panel, "div", "");
         list.className = "issue-triage-list";
 
-        for (JSONObject iss : issues) {
-            String iid = str(iss, "issue_id");
-            String title = str(iss, "title");
-            String status = str(iss, "status");
-            String sev = str(iss, "severity");
-            String issZone = str(iss, "zone");
-            String activeCase = str(iss, "active_case_id");
-            String extRef = str(iss, "external_ref");
-            String resNote = str(iss, "resolution_note");
-            String closedBy = str(iss, "closed_by_seat");
-            boolean tainted = bool(iss, "tainted");
-            boolean finalized = "wontfix".equals(status) || "released".equals(status);
-
-            HTMLElement row = add(list, "div", "");
-            row.className = "issue-triage-row";
-            row.setAttribute("data-issue-row", iid);
-            issueRows.put(iid, row);
-
-            HTMLElement head = add(row, "div", "");
-            head.className = "issue-triage-head";
-
-            HTMLInputElement cb = (HTMLInputElement) DomGlobal.document.createElement("input");
-            cb.type = "checkbox";
-            cb.className = "issue-triage-cb";
-            cb.setAttribute("data-issue-id", iid);
-            cb.setAttribute("aria-label", Labels.t("cases.s132", "이슈 선택: ") + iid);
-            cb.disabled = finalized;
-            cb.checked = !finalized && selectedIssueIds.contains(iid);
-            cb.addEventListener("change", evt -> {
-                if (cb.checked) selectedIssueIds.add(iid);
-                else selectedIssueIds.remove(iid);
-            });
-            head.appendChild(cb);
-
-            add(head, "code", iid);
-            HTMLElement stBadge = add(head, "small", status + (sev.isEmpty() ? "" : " / " + sev));
-            stBadge.setAttribute("data-tone", finalized ? "done" : ("critical".equals(sev) || "high".equals(sev) ? "warn" : "active"));
-            add(head, "small", issZone).setAttribute("data-tone", "open".equals(issZone) ? "warn" : "neutral");
-            if (tainted) {
-                add(head, "small", Labels.t("cases.s130", "외부 오염 주의")).setAttribute("data-tone", "error");
+        final Runnable[] renderRowsRef = new Runnable[]{null};
+        renderRowsRef[0] = () -> {
+            controls.textContent = "";
+            list.textContent = "";
+            issueRows.clear();
+            if (toggleClosedWrap != null) {
+                toggleClosedWrap.textContent = "";
+                HTMLElement tglBtn = add(toggleClosedWrap, "md-text-button", showClosedIssues
+                        ? Labels.t("cases.hideClosedIssues", "종결된 이슈 숨기기 (" + finalizedCount + "건)")
+                        : Labels.t("cases.showClosedIssues", "종결된 이슈 보기 (" + finalizedCount + "건)"));
+                tglBtn.id = "toggle-closed-issues-btn";
+                Icons.slot(tglBtn, "icon", Icons.CIRCLE_CHECK);
+                tglBtn.addEventListener("click", evt -> {
+                    showClosedIssues = !showClosedIssues;
+                    renderRowsRef[0].run();
+                });
             }
-            if (!activeCase.isEmpty()) {
-                HTMLElement caseBadge = add(head, "small", Labels.t("cases.s131", "연결 케이스: ") + activeCase);
-                caseBadge.setAttribute("data-tone", "active");
+            List<JSONObject> displayIssues = new ArrayList<>();
+            for (JSONObject iss : issues) {
+                String st = str(iss, "status");
+                boolean finalized = "wontfix".equals(st) || "released".equals(st) || "closed".equals(st);
+                if (finalized && !showClosedIssues) continue;
+                displayIssues.add(iss);
             }
-
-            add(row, "strong", title).className = "issue-triage-title";
-            externalLinks(row, values(iss, "external_links"));
-
-            if (!resNote.isEmpty()) {
-                String prefix = closedBy.isEmpty() ? "" : ("[" + closedBy + "] ");
-                add(row, "p", prefix + resNote).className = "issue-resolution-note";
+            if (displayIssues.isEmpty()) {
+                add(list, "p", Labels.t("cases.noOpenIssues", "미종결 이슈가 없습니다.")).className = "lane-empty";
+                return;
             }
+            for (JSONObject iss : displayIssues) {
+                String iid = str(iss, "issue_id");
+                String title = str(iss, "title");
+                String status = str(iss, "status");
+                String sev = str(iss, "severity");
+                String issZone = str(iss, "zone");
+                String activeCase = str(iss, "active_case_id");
+                String extRef = str(iss, "external_ref");
+                String resNote = str(iss, "resolution_note");
+                String closedBy = str(iss, "closed_by_seat");
+                boolean tainted = bool(iss, "tainted");
+                boolean finalized = "wontfix".equals(status) || "released".equals(status) || "closed".equals(status);
 
-            HTMLDetailsElement edit = (HTMLDetailsElement) add(row, "details", "");
-            add(edit, "summary", Labels.t("cases.issueTag.edit", "처리 유형 지정"));
-            HTMLElement choice = add(edit, "md-outlined-select", "");
-            choice.setAttribute("label", Labels.t("cases.issueTag.handling", "처리 유형"));
-            String override = str(iss, "handling_override");
-            appendSelectOption(choice, "", Labels.t("cases.issueTag.auto", "자동 분류 사용"), override.isEmpty());
-            for (String type : new String[]{"defect", "environment", "enhancement", "question", "other", "unclassified"}) {
-                appendSelectOption(choice, type, Labels.t("cases.issueTag." + type, type), override.equals(type));
-            }
-            choice.addEventListener("change", evt -> {
-                JSONObject body = new JSONObject();
-                body.put("mode", new JSONString("set_handling"));
-                body.put("handling", new JSONString(fieldValue(choice)));
-                JSONArray ids = new JSONArray();
-                ids.set(0, new JSONString(iid));
-                body.put("issue_ids", ids);
-                Host.triageIssues(body.toString());
-            });
-            if (!finalized) {
-                HTMLDetailsElement closeBox = (HTMLDetailsElement) DomGlobal.document.createElement("details");
-                closeBox.className = "inquiry-box close-issue-box";
-                closeBox.setAttribute("data-close-issue", iid);
+                HTMLElement row = add(list, "div", "");
+                row.className = "issue-triage-row";
+                row.setAttribute("data-issue-row", iid);
+                issueRows.put(iid, row);
 
-                HTMLElement cSum = add(closeBox, "summary", "");
-                cSum.className = "form-summary";
-                Icons.inline(cSum, Icons.CIRCLE_CHECK);
-                add(cSum, "span", Labels.t("cases.s112", "에이전트 댓글 작성 및 이슈 종결"));
+                HTMLElement head = add(row, "div", "");
+                head.className = "issue-triage-head";
 
-                HTMLElement cGrid = add(closeBox, "div", "");
-                cGrid.className = "form-grid";
+                HTMLInputElement cb = (HTMLInputElement) DomGlobal.document.createElement("input");
+                cb.type = "checkbox";
+                cb.className = "issue-triage-cb";
+                cb.setAttribute("data-issue-id", iid);
+                cb.setAttribute("aria-label", Labels.t("cases.s132", "이슈 선택: ") + iid);
+                cb.disabled = finalized;
+                cb.checked = !finalized && selectedIssueIds.contains(iid);
+                cb.addEventListener("change", evt -> {
+                    if (cb.checked) selectedIssueIds.add(iid);
+                    else selectedIssueIds.remove(iid);
+                });
+                head.appendChild(cb);
 
-                HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
-                seatSelect.className = "close-issue-seat";
-                seatSelect.setAttribute("label", Labels.t("cases.s113", "댓글 작성 좌석 (선택)"));
-                Icons.slot(seatSelect, "leading-icon", Icons.USERS);
-                List<JSONObject> matchingSeats = new ArrayList<>();
-                for (JSONObject st : seats) {
-                    if (issZone.equals(str(st, "zone"))) matchingSeats.add(st);
+                add(head, "code", iid);
+                HTMLElement stBadge = add(head, "small", status + (sev.isEmpty() ? "" : " / " + sev));
+                stBadge.setAttribute("data-tone", finalized ? "done" : ("critical".equals(sev) || "high".equals(sev) ? "warn" : "active"));
+                add(head, "small", issZone).setAttribute("data-tone", "open".equals(issZone) ? "warn" : "neutral");
+                if (tainted) {
+                    add(head, "small", Labels.t("cases.s130", "외부 오염 주의")).setAttribute("data-tone", "error");
                 }
-                appendSelectOption(seatSelect, "", Labels.t("cases.s114", "코디네이터 기본 안내"), matchingSeats.isEmpty());
-                for (int si = 0; si < matchingSeats.size(); si++) {
-                    JSONObject st = matchingSeats.get(si);
-                    String sid = str(st, "seat_id");
-                    appendSelectOption(seatSelect, sid, sid + " (" + str(st, "delegate") + ")", si == 0);
+                if (!activeCase.isEmpty()) {
+                    HTMLElement caseBadge = add(head, "small", Labels.t("cases.s131", "연결 케이스: ") + activeCase);
+                    caseBadge.setAttribute("data-tone", "active");
                 }
-                cGrid.appendChild(seatSelect);
-
-                HTMLElement resSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
-                resSelect.className = "close-issue-resolution";
-                resSelect.setAttribute("label", Labels.t("cases.s115", "종결 사유 구분"));
-                Icons.slot(resSelect, "leading-icon", Icons.SHIELD_CHECK);
-                boolean canMarkCompleted = (!activeCase.isEmpty() && verifiedCaseIds.contains(activeCase)) || bool(iss, "externally_verified");
-                appendSelectOption(resSelect, "not_needed", Labels.t("cases.s116", "케이스 불필요 안내 후 종결"), !canMarkCompleted);
-                appendSelectOption(resSelect, "duplicate", Labels.t("cases.s117", "중복 이슈 안내 후 종결"), false);
-                if (canMarkCompleted) {
-                    appendSelectOption(resSelect, "completed", Labels.t("cases.s118", "처리 완료 안내 후 종결"), true);
-                }
-                cGrid.appendChild(resSelect);
-
-                HTMLElement commentInput = textField(cGrid, Labels.t("cases.s119", "종결 안내 댓글 (선택 - 비워두면 에이전트가 자동 작성)"), "", Icons.COMMENT_QUESTION);
-                commentInput.classList.add("form-span-full");
-                commentInput.classList.add("close-issue-comment");
-
-                final HTMLInputElement pushExtCb;
-                if (!extRef.isEmpty()) {
-                    HTMLElement swRow = add(closeBox, "label", "");
-                    swRow.className = "switch-row";
-                    pushExtCb = (HTMLInputElement) DomGlobal.document.createElement("input");
-                    pushExtCb.type = "checkbox";
-                    pushExtCb.className = "issue-triage-cb close-issue-push-ext";
-                    pushExtCb.checked = hasAnyConnector;
-                    swRow.appendChild(pushExtCb);
-                    add(swRow, "span", Labels.t("cases.s120", "외부 트래커(GitHub 등)에도 댓글 게시 및 이슈 닫기"));
-                } else {
-                    pushExtCb = null;
+                if (!finalized) {
+                    HTMLElement quickDel = add(head, "md-text-button", Labels.t("cases.quickDismissIssue", "제거"));
+                    quickDel.className = "quick-close-issue-btn";
+                    quickDel.style.setProperty("margin-left", "auto");
+                    Icons.slot(quickDel, "icon", Icons.TRASH_CAN);
+                    quickDel.addEventListener("click", evt -> {
+                        JSONObject body = new JSONObject();
+                        body.put("resolution", new JSONString("not_needed"));
+                        body.put("push_external", JSONBoolean.getInstance(false));
+                        triageOpen = true;
+                        selectedIssueIds.remove(iid);
+                        Host.closeIssue(iid, body.toString());
+                    });
                 }
 
-                HTMLElement cAct = add(closeBox, "div", "");
-                cAct.className = "form-actions";
-                HTMLElement closeBtn = actionWithIcon(cAct, Labels.t("cases.s121", "댓글 작성 및 이슈 닫기"), () -> {
+                add(row, "strong", title).className = "issue-triage-title";
+                externalLinks(row, values(iss, "external_links"));
+
+                if (!resNote.isEmpty()) {
+                    String prefix = closedBy.isEmpty() ? "" : ("[" + closedBy + "] ");
+                    add(row, "p", prefix + resNote).className = "issue-resolution-note";
+                }
+
+                HTMLDetailsElement edit = (HTMLDetailsElement) add(row, "details", "");
+                add(edit, "summary", Labels.t("cases.issueTag.edit", "처리 유형 지정"));
+                HTMLElement choice = add(edit, "md-outlined-select", "");
+                choice.setAttribute("label", Labels.t("cases.issueTag.handling", "처리 유형"));
+                String override = str(iss, "handling_override");
+                appendSelectOption(choice, "", Labels.t("cases.issueTag.auto", "자동 분류 사용"), override.isEmpty());
+                for (String type : new String[]{"defect", "environment", "enhancement", "question", "other", "unclassified"}) {
+                    appendSelectOption(choice, type, Labels.t("cases.issueTag." + type, type), override.equals(type));
+                }
+                choice.addEventListener("change", evt -> {
                     JSONObject body = new JSONObject();
-                    String chosenSeat = fieldValue(seatSelect).trim();
-                    if (!chosenSeat.isEmpty()) body.put("seat_id", new JSONString(chosenSeat));
-                    String resKind = fieldValue(resSelect).trim();
-                    body.put("resolution", new JSONString(resKind.isEmpty() ? "not_needed" : resKind));
-                    String cm = fieldValue(commentInput).trim();
-                    if (!cm.isEmpty()) body.put("comment", new JSONString(cm));
-                    body.put("push_external", JSONBoolean.getInstance(pushExtCb != null && pushExtCb.checked));
-                    triageOpen = true;
-                    selectedIssueIds.remove(iid);
-                    Host.closeIssue(iid, body.toString());
-                }, false, Icons.CIRCLE_CHECK_SOLID, false);
-                closeBtn.classList.add("submit-close-issue");
-                row.appendChild(closeBox);
-            }
-        }
+                    body.put("mode", new JSONString("set_handling"));
+                    body.put("handling", new JSONString(fieldValue(choice)));
+                    JSONArray ids = new JSONArray();
+                    ids.set(0, new JSONString(iid));
+                    body.put("issue_ids", ids);
+                    Host.triageIssues(body.toString());
+                });
+                if (!finalized) {
+                    HTMLDetailsElement closeBox = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+                    closeBox.className = "inquiry-box close-issue-box";
+                    closeBox.setAttribute("data-close-issue", iid);
 
-        issueFilters.bind(controls, list, issues, issueRows, selectedIssueIds);
+                    HTMLElement cSum = add(closeBox, "summary", "");
+                    cSum.className = "form-summary";
+                    Icons.inline(cSum, Icons.CIRCLE_CHECK);
+                    add(cSum, "span", Labels.t("cases.s112", "에이전트 댓글 작성 및 이슈 종결"));
+
+                    HTMLElement cGrid = add(closeBox, "div", "");
+                    cGrid.className = "form-grid";
+
+                    HTMLElement seatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+                    seatSelect.className = "close-issue-seat";
+                    seatSelect.setAttribute("label", Labels.t("cases.s113", "댓글 작성 좌석 (선택)"));
+                    Icons.slot(seatSelect, "leading-icon", Icons.USERS);
+                    List<JSONObject> matchingSeats = new ArrayList<>();
+                    for (JSONObject st : seats) {
+                        if (issZone.equals(str(st, "zone"))) matchingSeats.add(st);
+                    }
+                    appendSelectOption(seatSelect, "", Labels.t("cases.s114", "코디네이터 기본 안내"), matchingSeats.isEmpty());
+                    for (int si = 0; si < matchingSeats.size(); si++) {
+                        JSONObject st = matchingSeats.get(si);
+                        String sid = str(st, "seat_id");
+                        appendSelectOption(seatSelect, sid, sid + " (" + str(st, "delegate") + ")", si == 0);
+                    }
+                    cGrid.appendChild(seatSelect);
+
+                    HTMLElement resSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+                    resSelect.className = "close-issue-resolution";
+                    resSelect.setAttribute("label", Labels.t("cases.s115", "종결 사유 구분"));
+                    Icons.slot(resSelect, "leading-icon", Icons.SHIELD_CHECK);
+                    boolean canMarkCompleted = (!activeCase.isEmpty() && verifiedCaseIds.contains(activeCase)) || bool(iss, "externally_verified");
+                    appendSelectOption(resSelect, "not_needed", Labels.t("cases.s116", "케이스 불필요 안내 후 종결"), !canMarkCompleted);
+                    appendSelectOption(resSelect, "duplicate", Labels.t("cases.s117", "중복 이슈 안내 후 종결"), false);
+                    if (canMarkCompleted) {
+                        appendSelectOption(resSelect, "completed", Labels.t("cases.s118", "처리 완료 안내 후 종결"), true);
+                    }
+                    cGrid.appendChild(resSelect);
+
+                    HTMLElement commentInput = textField(cGrid, Labels.t("cases.s119", "종결 안내 댓글 (선택 - 비워두면 에이전트가 자동 작성)"), "", Icons.COMMENT_QUESTION);
+                    commentInput.classList.add("form-span-full");
+                    commentInput.classList.add("close-issue-comment");
+
+                    final HTMLInputElement pushExtCb;
+                    if (!extRef.isEmpty()) {
+                        HTMLElement swRow = add(closeBox, "label", "");
+                        swRow.className = "switch-row";
+                        pushExtCb = (HTMLInputElement) DomGlobal.document.createElement("input");
+                        pushExtCb.type = "checkbox";
+                        pushExtCb.className = "issue-triage-cb close-issue-push-ext";
+                        pushExtCb.checked = hasAnyConnector;
+                        swRow.appendChild(pushExtCb);
+                        add(swRow, "span", Labels.t("cases.s120", "외부 트래커(GitHub 등)에도 댓글 게시 및 이슈 닫기"));
+                    } else {
+                        pushExtCb = null;
+                    }
+
+                    HTMLElement cAct = add(closeBox, "div", "");
+                    cAct.className = "form-actions";
+                    HTMLElement closeBtn = actionWithIcon(cAct, Labels.t("cases.s121", "댓글 작성 및 이슈 닫기"), () -> {
+                        JSONObject body = new JSONObject();
+                        String chosenSeat = fieldValue(seatSelect).trim();
+                        if (!chosenSeat.isEmpty()) body.put("seat_id", new JSONString(chosenSeat));
+                        String resKind = fieldValue(resSelect).trim();
+                        body.put("resolution", new JSONString(resKind.isEmpty() ? "not_needed" : resKind));
+                        String cm = fieldValue(commentInput).trim();
+                        if (!cm.isEmpty()) body.put("comment", new JSONString(cm));
+                        body.put("push_external", JSONBoolean.getInstance(pushExtCb != null && pushExtCb.checked));
+                        triageOpen = true;
+                        selectedIssueIds.remove(iid);
+                        Host.closeIssue(iid, body.toString());
+                    }, false, Icons.CIRCLE_CHECK_SOLID, false);
+                    closeBtn.classList.add("submit-close-issue");
+                    row.appendChild(closeBox);
+                }
+            }
+            issueFilters.bind(controls, list, displayIssues, issueRows, selectedIssueIds);
+        };
+        renderRowsRef[0].run();
         HTMLElement bulkGrid = add(panel, "div", "");
         bulkGrid.className = "issue-bulk-grid";
 

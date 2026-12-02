@@ -30,6 +30,7 @@ type SeatRoutingUpdate struct {
 	ClearEndpoint           bool
 	NewModel                string
 	ClearModel              bool
+	NewFolder               *string
 	NewStartDir             *string
 	NewResponsibility       *string
 	NewInstructions         *string
@@ -251,13 +252,30 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 		}
 		seat.Model = upd.NewModel
 	}
-	if upd.NewStartDir != nil {
+	if upd.NewFolder != nil {
+		cleanFolder := strings.TrimSpace(*upd.NewFolder)
+		if cleanFolder != "" {
+			if seat.Zone != zone.Secure {
+				return errors.New("folder requires a secure seat")
+			}
+			folder, err := s.InspectSeatFolder(ctx, cleanFolder)
+			if err != nil {
+				return err
+			}
+			seat.Folder, seat.RepoRoot, seat.RepoID = folder.Path, folder.RepoRoot, folder.RepoID
+			seat.StartDir = ""
+		} else {
+			seat.Folder = ""
+			seat.RepoRoot = ""
+		}
+	}
+	if upd.NewStartDir != nil && seat.Folder == "" {
 		cleanStartDir := strings.TrimSpace(*upd.NewStartDir)
 		if cleanStartDir == "." {
 			cleanStartDir = ""
 		}
 		if cleanStartDir != "" {
-			if seat.Zone != zone.Secure || seat.Folder != "" {
+			if seat.Zone != zone.Secure {
 				return errors.New("start_dir requires a repository-backed secure seat")
 			}
 			if _, err := archetype.ResolveStartDir(s.seatRepoRootPath(seat), cleanStartDir); err != nil {

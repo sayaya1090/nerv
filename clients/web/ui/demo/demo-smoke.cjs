@@ -249,6 +249,7 @@ async function run() {
     await manager.locator('details[data-close-issue="ISS-60"] > summary').click();
     await manager.locator('details[data-close-issue="ISS-60"] .submit-close-issue').click();
     await manager.getByText('이슈(ISS-60)에 종결 댓글을 남기고 외부 트래커까지 닫았습니다.').first().waitFor();
+    await manager.locator('#toggle-closed-issues-btn').click();
     await manager.locator('[data-issue-row="ISS-60"] .issue-resolution-note').waitFor();
     await manager.waitForTimeout(350);
 

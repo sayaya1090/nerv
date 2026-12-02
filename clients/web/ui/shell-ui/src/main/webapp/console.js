@@ -1478,11 +1478,12 @@ Use available project context. Return only JSON with title (string) and mileston
       doneNotice: res => t("shell.done.seat_provisioned", "담당 에이전트를 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
     });
   }
-  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir) {
+  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility, startDir, folder) {
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", {
       zone: String(seatZone || "").trim(),
       new_delegate: String(newDelegate || "").trim(),
       new_endpoint: String(newEndpoint || "").trim(),
+      ...(folder !== null && folder !== undefined ? {new_folder: String(folder).trim()} : {}),
       ...(startDir !== null && startDir !== undefined ? {new_start_dir: String(startDir).trim()} : {}),
       new_responsibility: String(responsibility || "").trim(),
       new_instructions: instructions,
