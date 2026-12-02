@@ -70,10 +70,11 @@ type IntegrationProfile struct {
 }
 
 // JudgeProfile configures a dedicated LLM judge agent for a security zone (`[judges.<zone>]` in nerv.toml).
-// It reuses a configured [endpoints.<name>] profile and runs isolated from work seats.
+// It runs via a selected runtime delegate (agy, codex, claude, magi, opencode) or an optional [endpoints.<name>] profile.
 type JudgeProfile struct {
 	Zone            zone.Zone `json:"zone"`
-	EndpointProfile string    `json:"endpoint_profile"`
+	Delegate        string    `json:"delegate,omitempty"`
+	EndpointProfile string    `json:"endpoint_profile,omitempty"`
 	Model           string    `json:"model"`
 	IssueFeatures   []string  `json:"issue_features,omitempty"`
 }
@@ -533,6 +534,8 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 				switch key {
 				case "zone":
 					jp.Zone = zone.Zone(s)
+				case "delegate", "harness":
+					jp.Delegate = strings.ToLower(s)
 				case "endpoint_profile", "endpoint":
 					jp.EndpointProfile = s
 				case "model":
@@ -679,22 +682,25 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 		if !jp.Zone.Valid() {
 			return nil, fmt.Errorf("%s: [judges.%s]: %w (%q)", path, k, zone.ErrInvalidZone, jp.Zone)
 		}
+		jp.Delegate = strings.ToLower(strings.TrimSpace(jp.Delegate))
 		epName := strings.TrimSpace(jp.EndpointProfile)
-		if epName == "" {
-			return nil, fmt.Errorf("%s: [judges.%s]: endpoint_profile is required", path, jp.Zone)
+		if jp.Delegate == "" && epName == "" {
+			return nil, fmt.Errorf("%s: [judges.%s]: delegate or endpoint_profile is required", path, jp.Zone)
 		}
-		ep, ok := cfg.Endpoints[epName]
-		if !ok {
-			return nil, fmt.Errorf("%s: [judges.%s]: %w (%q)", path, jp.Zone, ErrEndpointNotConfigured, epName)
+		if epName != "" {
+			ep, ok := cfg.Endpoints[epName]
+			if !ok {
+				return nil, fmt.Errorf("%s: [judges.%s]: %w (%q)", path, jp.Zone, ErrEndpointNotConfigured, epName)
+			}
+			if ep.Zone != jp.Zone {
+				return nil, fmt.Errorf("%s: [judges.%s]: endpoint %q belongs to zone %q, want %q", path, jp.Zone, epName, ep.Zone, jp.Zone)
+			}
+			jp.EndpointProfile = epName
+			if strings.TrimSpace(jp.Model) == "" {
+				jp.Model = strings.TrimSpace(ep.FallbackModel)
+			}
 		}
-		if ep.Zone != jp.Zone {
-			return nil, fmt.Errorf("%s: [judges.%s]: endpoint %q belongs to zone %q, want %q", path, jp.Zone, epName, ep.Zone, jp.Zone)
-		}
-		jp.EndpointProfile = epName
-		if strings.TrimSpace(jp.Model) == "" {
-			jp.Model = strings.TrimSpace(ep.FallbackModel)
-		}
-		if strings.TrimSpace(jp.Model) == "" {
+		if jp.Delegate == "" && strings.TrimSpace(jp.Model) == "" {
 			return nil, fmt.Errorf("%s: [judges.%s]: model is required", path, jp.Zone)
 		}
 		if k != jp.Zone {
@@ -1224,8 +1230,15 @@ func FormatTOML(c *Config) string {
 	}
 	for _, jp := range c.AllJudges() {
 		fmt.Fprintf(&b, "[judges.%s]\n", jp.Zone)
-		fmt.Fprintf(&b, "endpoint_profile = %s\n", strconv.Quote(strings.TrimSpace(jp.EndpointProfile)))
-		fmt.Fprintf(&b, "model = %s\n", strconv.Quote(strings.TrimSpace(jp.Model)))
+		if d := strings.TrimSpace(jp.Delegate); d != "" {
+			fmt.Fprintf(&b, "delegate = %s\n", strconv.Quote(d))
+		}
+		if ep := strings.TrimSpace(jp.EndpointProfile); ep != "" {
+			fmt.Fprintf(&b, "endpoint_profile = %s\n", strconv.Quote(ep))
+		}
+		if m := strings.TrimSpace(jp.Model); m != "" {
+			fmt.Fprintf(&b, "model = %s\n", strconv.Quote(m))
+		}
 		if len(jp.IssueFeatures) > 0 {
 			fmt.Fprintf(&b, "issue_features = %s\n", quoteStringSliceTOML(jp.IssueFeatures))
 		}

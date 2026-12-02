@@ -257,6 +257,69 @@ func buildJudgesFromConfig(cfg *config.Config, opts Options) (map[zone.Zone]port
 	}
 	agyBin := strings.TrimSpace(cfg.Delegates["agy"].Binary)
 	for _, jp := range cfg.AllJudges() {
+		if strings.TrimSpace(jp.Delegate) != "" && strings.TrimSpace(jp.EndpointProfile) == "" {
+			j, err := connector.NewDelegateJudge(jp)
+			if err != nil {
+				return nil, err
+			}
+			harness := strings.ToLower(strings.TrimSpace(jp.Delegate))
+			if harness == "agy" {
+				ep := zone.EndpointProfile{
+					Name:          "agy",
+					Zone:          jp.Zone,
+					AuthMode:      "gemini_oauth",
+					FallbackModel: strings.TrimSpace(jp.Model),
+				}
+				policy := delegate.ProxySandboxPolicy{
+					EnforceOSSandbox: !opts.DisableOSSandbox,
+					Zone:             jp.Zone,
+					StateRoot:        opts.StateDir,
+					RepoRoot:         opts.RepoRoot,
+					AgyBinOverride:   agyBin,
+				}
+				runner := delegate.NewAntigravityJudgeRunner(ep, strings.TrimSpace(jp.Model), policy)
+				j.AttachCompleter(runner.Complete, runner.Close)
+			} else {
+				var binOverride, familyOverride string
+				if dp, ok := cfg.Delegates[harness]; ok {
+					binOverride = strings.TrimSpace(dp.Binary)
+					familyOverride = strings.TrimSpace(dp.ModelFamily)
+				}
+				isolateSecNet := cfg.DeploymentTier == "airgapped" || cfg.DeploymentTier == "vpc-private"
+				d := delegate.NewCLIDelegate(delegate.Config{
+					Harness:              harness,
+					WorkerContext:        opts.WorkerContext,
+					BinaryOverride:       binOverride,
+					Model:                strings.TrimSpace(jp.Model),
+					ModelFamilyOverride:  familyOverride,
+					Zone:                 jp.Zone,
+					StateRoot:            opts.StateDir,
+					DisableOSSandbox:     opts.DisableOSSandbox,
+					IsolateSecureNetwork: isolateSecNet,
+				})
+				judgeCell := filepath.Join(opts.StateDir, "judge-cells", string(jp.Zone))
+				_ = os.MkdirAll(judgeCell, 0700)
+				judgeModel := strings.TrimSpace(jp.Model)
+				judgeZone := jp.Zone
+				j.AttachCompleter(func(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
+					res, err := d.Consult(ctx, port.ConsultRequest{
+						RunID:     fmt.Sprintf("judge-%s-%d", judgeZone, time.Now().UnixNano()),
+						SeatID:    "judge-" + string(judgeZone),
+						SessionID: "judge-" + string(judgeZone),
+						Workdir:   judgeCell,
+						Zone:      judgeZone,
+						Model:     judgeModel,
+						Prompt:    systemPrompt + "\n\n" + userPrompt,
+					})
+					if err != nil {
+						return "", err
+					}
+					return res.Text, nil
+				}, d.CloseWorkers)
+			}
+			out[jp.Zone] = j
+			continue
+		}
 		ep, ok := cfg.Endpoints[jp.EndpointProfile]
 		if !ok {
 			return nil, fmt.Errorf("judge[%s]: %w (%q)", jp.Zone, config.ErrEndpointNotConfigured, jp.EndpointProfile)

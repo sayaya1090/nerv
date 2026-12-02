@@ -3901,6 +3901,7 @@ func (s *Server) handleSaveJudge(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Zone            zone.Zone `json:"zone"`
+		Delegate        string    `json:"delegate,omitempty"`
 		EndpointProfile string    `json:"endpoint_profile,omitempty"`
 		Model           string    `json:"model,omitempty"`
 		IssueFeatures   []string  `json:"issue_features,omitempty"`
@@ -3937,21 +3938,28 @@ func (s *Server) handleSaveJudge(w http.ResponseWriter, r *http.Request) {
 	if req.Delete {
 		delete(cfg.Judges, z)
 	} else {
+		delName := strings.ToLower(strings.TrimSpace(req.Delegate))
 		epName := strings.TrimSpace(req.EndpointProfile)
-		ep, ok := cfg.Endpoints[epName]
-		if !ok {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("endpoint %q is not configured", epName))
-			return
-		}
-		if ep.Zone != z {
-			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("endpoint %q belongs to zone %q, want %q", epName, ep.Zone, z))
+		if delName == "" && epName == "" {
+			writeJSONError(w, http.StatusBadRequest, "에이전트 런타임(하네스)을 선택하세요.")
 			return
 		}
 		model := strings.TrimSpace(req.Model)
-		if model == "" {
-			model = strings.TrimSpace(ep.FallbackModel)
+		if epName != "" {
+			ep, ok := cfg.Endpoints[epName]
+			if !ok {
+				writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("endpoint %q is not configured", epName))
+				return
+			}
+			if ep.Zone != z {
+				writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("endpoint %q belongs to zone %q, want %q", epName, ep.Zone, z))
+				return
+			}
+			if model == "" {
+				model = strings.TrimSpace(ep.FallbackModel)
+			}
 		}
-		if model == "" {
+		if delName == "" && model == "" {
 			writeJSONError(w, http.StatusBadRequest, "판정 모델 ID를 입력하세요.")
 			return
 		}
@@ -3963,6 +3971,7 @@ func (s *Server) handleSaveJudge(w http.ResponseWriter, r *http.Request) {
 		}
 		cfg.Judges[z] = config.JudgeProfile{
 			Zone:            z,
+			Delegate:        delName,
 			EndpointProfile: epName,
 			Model:           model,
 			IssueFeatures:   cleanFeatures,

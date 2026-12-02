@@ -1404,20 +1404,22 @@ Use available project context. Return only JSON with title (string) and mileston
     });
   }
   function saveTeamRoles(zone, revision, text) { return postManagerAction("/api/team-roles", {zone, revision, text}, {doneNotice:t("roles.saved","업무 분장을 저장했습니다.")}); }
-  function saveJudge(judgeZone, endpointProfile, model, issueFeaturesCsv, del) {
+  function saveJudge(judgeZone, delegate, model, issueFeaturesCsv, del) {
     const cleanZone = String(judgeZone || "secure").trim() || "secure";
+    const cleanDel = String(delegate || "").trim();
+    const cleanModel = String(model || "").trim();
     const features = String(issueFeaturesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
     return postManagerAction("/api/judges", {
       zone: cleanZone,
       ...(del ? {delete: true} : {
-        endpoint_profile: String(endpointProfile || "").trim(),
-        model: String(model || "").trim(),
+        delegate: cleanDel,
+        model: cleanModel,
         ...(features.length ? {issue_features: features} : {})
       })
     }, {
       doneNotice: del
         ? t("shell.done.judge_deleted", "판정(Judge) 에이전트 설정을 제거했습니다 ({zone}).", {zone: cleanZone})
-        : t("shell.done.judge_saved", "판정(Judge) 에이전트를 저장했습니다 ({zone} / {model}).", {zone: cleanZone, model: String(model || "").trim()})
+        : t("shell.done.judge_saved", "판정(Judge) 에이전트를 저장했습니다 ({zone} / {model}).", {zone: cleanZone, model: cleanModel || cleanDel})
     });
   }
   function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv) {

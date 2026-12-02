@@ -92,7 +92,7 @@ public class Seats implements EntryPoint {
         }
         if (canManage) {
             panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
-            panel("judge", () -> renderJudgePanel(payload), fields(payload, "judges", "endpoint_profiles", "deployment_tier"));
+            panel("judge", () -> renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
         }
         int seatCards = 0;
         for (JSONValue value : values(payload, "seats")) {
@@ -300,11 +300,26 @@ public class Seats implements EntryPoint {
             JSONObject j = v.isObject();
             if (j != null) judges.add(j);
         }
-        List<JSONObject> endpoints = new ArrayList<>();
-        for (JSONValue v : values(payload, "endpoint_profiles")) {
-            JSONObject ep = v.isObject();
-            if (ep != null) endpoints.add(ep);
+        Set<String> delegateSet = new LinkedHashSet<>();
+        for (JSONValue v : values(payload, "native_routes")) {
+            JSONObject r = v.isObject();
+            String d = r == null ? "" : str(r, "delegate").trim();
+            if (!d.isEmpty()) delegateSet.add(d);
         }
+        JSONObject providersObj = obj(payload, "runtime_providers");
+        if (providersObj != null) {
+            for (String k : providersObj.keySet()) {
+                if (k != null && !k.trim().isEmpty()) delegateSet.add(k.trim());
+            }
+        }
+        if (delegateSet.isEmpty()) {
+            delegateSet.add("agy");
+            delegateSet.add("codex");
+            delegateSet.add("claude");
+            delegateSet.add("magi");
+            delegateSet.add("opencode");
+        }
+        List<String> delegates = new ArrayList<>(delegateSet);
 
         HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         panel.className = "flow-panel form-panel judge-agent-panel";
@@ -317,7 +332,12 @@ public class Seats implements EntryPoint {
         String summaryTitle = Labels.t("seats.judgeTitle", "판정(Judge) 에이전트");
         if (!judges.isEmpty()) {
             List<String> tags = new ArrayList<>();
-            for (JSONObject j : judges) tags.add(str(j, "zone") + ": " + str(j, "model"));
+            for (JSONObject j : judges) {
+                String jd = str(j, "delegate");
+                String jm = str(j, "model");
+                String label = jm.isEmpty() ? jd : (jd.isEmpty() ? jm : (jd + " / " + jm));
+                tags.add(str(j, "zone") + ": " + label);
+            }
             summaryTitle += " (" + String.join(", ", tags) + ")";
         }
         add(sum, "span", summaryTitle);
@@ -330,6 +350,7 @@ public class Seats implements EntryPoint {
             list.className = "ci-checks-list";
             for (JSONObject j : judges) {
                 String jz = str(j, "zone");
+                String jd = str(j, "delegate");
                 String jep = str(j, "endpoint_profile");
                 String jm = str(j, "model");
                 HTMLElement row = add(list, "div", "");
@@ -337,9 +358,10 @@ public class Seats implements EntryPoint {
                 HTMLElement left = add(row, "div", "");
                 left.className = "ci-check-main";
                 Icons.inline(left, Icons.SHIELD_CHECK);
-                add(left, "strong", jm);
+                add(left, "strong", jm.isEmpty() ? jd : jm);
                 add(left, "small", jz).setAttribute("data-tone", "secure".equals(jz) ? "active" : "warn");
-                add(left, "code", jep);
+                String runtimeTag = !jd.isEmpty() ? jd : jep;
+                if (!runtimeTag.isEmpty()) add(left, "code", runtimeTag);
                 HTMLElement right = add(row, "div", "");
                 right.className = "ci-check-meta";
                 HTMLElement delBtn = add(right, "md-text-button", Labels.t("seats.judgeDelete", "제거"));
@@ -361,17 +383,13 @@ public class Seats implements EntryPoint {
         }
         grid.appendChild(zoneSelect);
 
-        HTMLElement epSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
-        epSelect.id = "judge-endpoint";
-        epSelect.setAttribute("label", Labels.t("seats.judgeEndpoint", "엔드포인트 프로파일"));
-        Icons.slot(epSelect, "leading-icon", Icons.GLOBE);
-        grid.appendChild(epSelect);
+        HTMLElement delSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        delSelect.id = "judge-delegate";
+        delSelect.setAttribute("label", Labels.t("seats.s001", "에이전트 런타임"));
+        Icons.slot(delSelect, "leading-icon", Icons.GEARS);
+        grid.appendChild(delSelect);
 
-        HTMLElement modelInput = add(grid, "md-outlined-text-field", "");
-        modelInput.id = "judge-model";
-        modelInput.setAttribute("label", Labels.t("seats.judgeModel", "판정 모델 ID"));
-        modelInput.setAttribute("placeholder", "gemini-4-hydrogen-medium");
-        Icons.slot(modelInput, "leading-icon", Icons.GEARS);
+        ModelPicker modelPicker = new ModelPicker(grid, payload, "judge");
 
         HTMLElement featInput = add(grid, "md-outlined-text-field", "");
         featInput.id = "judge-features";
@@ -386,57 +404,56 @@ public class Seats implements EntryPoint {
             for (JSONObject j : judges) {
                 if (curZone.equals(str(j, "zone"))) { existing = j; break; }
             }
-            String existingEp = existing == null ? "" : str(existing, "endpoint_profile");
-            epSelect.textContent = "";
-            Icons.slot(epSelect, "leading-icon", Icons.GLOBE);
-            String firstEp = "";
-            String firstFallback = "";
-            for (JSONObject ep : endpoints) {
-                if (!curZone.equals(str(ep, "zone"))) continue;
-                String name = str(ep, "name");
-                String fb = str(ep, "fallback_model");
-                boolean sel = existingEp.isEmpty() ? firstEp.isEmpty() : name.equals(existingEp);
-                if (firstEp.isEmpty()) { firstEp = name; firstFallback = fb; }
-                String lbl = fb.isEmpty() ? name : (name + " (" + fb + ")");
-                appendSelectOpt(epSelect, name, lbl, sel);
+            String existingDel = existing == null ? "" : str(existing, "delegate").trim();
+            if (existingDel.isEmpty() && existing != null) {
+                String legacyEp = str(existing, "endpoint_profile").toLowerCase();
+                if (legacyEp.contains("gemini") || legacyEp.contains("google") || legacyEp.contains("agy")) existingDel = "agy";
+                else if (legacyEp.contains("codex") || legacyEp.contains("openai")) existingDel = "codex";
+                else if (legacyEp.contains("claude") || legacyEp.contains("anthropic")) existingDel = "claude";
             }
+            if (existingDel.isEmpty() && !delegates.isEmpty()) existingDel = delegates.get(0);
+            delSelect.textContent = "";
+            Icons.slot(delSelect, "leading-icon", Icons.GEARS);
+            boolean matched = false;
+            for (String d : delegates) {
+                boolean sel = d.equals(existingDel);
+                if (sel) matched = true;
+                appendSelectOpt(delSelect, d, d, sel);
+            }
+            if (!matched && !existingDel.isEmpty()) {
+                appendSelectOpt(delSelect, existingDel, existingDel, true);
+            }
+            setFieldValue(delSelect, existingDel);
+            String existingModel = existing == null ? "" : str(existing, "model");
+            modelPicker.bindDelegate(existingDel, existingModel);
             if (existing != null) {
-                setFieldValue(modelInput, str(existing, "model"));
                 List<String> fs = new ArrayList<>();
                 for (JSONValue fv : values(existing, "issue_features")) {
                     if (fv.isString() != null) fs.add(fv.isString().stringValue());
                 }
                 setFieldValue(featInput, String.join(", ", fs));
             } else {
-                setFieldValue(modelInput, firstFallback);
                 setFieldValue(featInput, "");
             }
         };
         syncFormForZone.run();
         zoneSelect.addEventListener("change", evt -> syncFormForZone.run());
-        epSelect.addEventListener("change", evt -> {
-            String pickedEp = fieldValue(epSelect).trim();
-            if (fieldValue(modelInput).trim().isEmpty()) {
-                for (JSONObject ep : endpoints) {
-                    if (pickedEp.equals(str(ep, "name"))) {
-                        setFieldValue(modelInput, str(ep, "fallback_model"));
-                        break;
-                    }
-                }
-            }
+        delSelect.addEventListener("change", evt -> {
+            String pickedDel = fieldValue(delSelect).trim();
+            modelPicker.bindDelegate(pickedDel, "");
         });
 
         HTMLElement actions = add(panel, "div", "");
         actions.className = "form-actions";
         actionWithIcon(actions, Labels.t("seats.judgeSave", "판정 에이전트 저장"), () -> {
             String curZone = fieldValue(zoneSelect).trim();
-            String pickedEp = fieldValue(epSelect).trim();
-            String pickedModel = fieldValue(modelInput).trim();
-            if (pickedEp.isEmpty() || pickedModel.isEmpty()) {
-                modelInput.focus();
+            String pickedDel = fieldValue(delSelect).trim();
+            String pickedModel = modelPicker.selectedModelValue();
+            if (pickedDel.isEmpty()) {
+                delSelect.focus();
                 return;
             }
-            Host.saveJudge(curZone.isEmpty() ? "secure" : curZone, pickedEp, pickedModel, fieldValue(featInput), false);
+            Host.saveJudge(curZone.isEmpty() ? "secure" : curZone, pickedDel, pickedModel, fieldValue(featInput), false);
         }, true, Icons.CHECK, false).id = "submit-judge-agent";
 
         root().appendChild(panel);

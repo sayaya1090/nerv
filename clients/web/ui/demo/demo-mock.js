@@ -2288,6 +2288,7 @@
         if (!body.delete) {
           state.judges.push({
             zone: z,
+            delegate: String(body.delegate || "").trim(),
             endpoint_profile: String(body.endpoint_profile || "").trim(),
             model: String(body.model || "").trim(),
             ...(Array.isArray(body.issue_features) && body.issue_features.length ? {issue_features: body.issue_features} : {})

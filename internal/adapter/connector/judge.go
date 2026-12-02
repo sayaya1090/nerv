@@ -48,6 +48,17 @@ func NewJudge(jp config.JudgeProfile, ep zone.EndpointProfile, test bool) (*Judg
 	}, nil
 }
 
+// NewDelegateJudge constructs a JudgeAgent that executes via an attached runtime delegate completer
+// without requiring a pre-configured [endpoints.<name>] HTTP profile.
+func NewDelegateJudge(jp config.JudgeProfile) (*JudgeAgent, error) {
+	if !jp.Zone.Valid() || strings.TrimSpace(jp.Delegate) == "" {
+		return nil, errors.New("judge requires a valid zone and delegate")
+	}
+	return &JudgeAgent{
+		prof: jp,
+	}, nil
+}
+
 // AttachCompleter binds a custom completion transport (e.g., resident Antigravity OAuth worker).
 func (j *JudgeAgent) AttachCompleter(fn func(ctx context.Context, systemPrompt, userPrompt string) (string, error), closeWorker func()) {
 	if j == nil || fn == nil {
@@ -70,7 +81,11 @@ func (j *JudgeAgent) CloseWorkers() {
 }
 
 func (j *JudgeAgent) IssueClassificationCatalog() (string, []string) {
-	return string(j.prof.Zone) + "|" + j.endpoint.Name + "|" + j.prof.Model, j.prof.IssueFeatures
+	target := j.endpoint.Name
+	if target == "" {
+		target = j.prof.Delegate
+	}
+	return string(j.prof.Zone) + "|" + target + "|" + j.prof.Model, j.prof.IssueFeatures
 }
 
 func (j *JudgeAgent) Judge(ctx context.Context, instruction string, evidence any) (port.Judgment, error) {
