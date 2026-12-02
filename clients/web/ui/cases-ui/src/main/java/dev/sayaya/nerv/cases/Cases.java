@@ -786,7 +786,7 @@ public class Cases implements EntryPoint {
             panel("pipeline", () -> dynamicCasePipeline(root(), pipeRows), pipeline);
             panel("squads", () -> SquadMatrix.render(root(), squadMatrix), squadMatrix);
             int[] counts = new int[4];
-            for (JSONObject row : activeRows) counts[operationalLane(str(row, "state"), !values(row, "active_runs").isEmpty(), !values(row, "recent_outputs").isEmpty(), bool(row, "queued"))]++;
+            for (JSONObject row : activeRows) counts[operationalLaneForRow(row)]++;
             String subtitle = Labels.t("cases.s004", "총 ") + activeRows.size() + Labels.t("cases.s005", "건");
             HTMLElement board = panel("board", () -> {
                 HTMLElement lanes = kanbanBoard(
@@ -815,7 +815,7 @@ public class Cases implements EntryPoint {
                 List<JSONValue> activeRuns = values(row, "active_runs");
                 List<JSONValue> recentOutputs = values(row, "recent_outputs");
 
-                HTMLElement targetLane = caseLanes[operationalLane(state, !activeRuns.isEmpty(), !recentOutputs.isEmpty(), bool(row, "queued"))];
+                HTMLElement targetLane = caseLanes[operationalLaneForRow(row)];
                 String resolvedCardSess = resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
                 String cardAgentState = resolveSeatRuntimeState(payload, str(row, "assigned_seat"), str(row, "assigned_session"));
                 JSONObject cardInputs = fields(row, "case_id", "goal", "state", "assigned_seat", "assigned_session", "steps", "external_links",
@@ -3114,9 +3114,8 @@ public class Cases implements EntryPoint {
         }
     }
 
-    private static int operationalLane(String state, boolean hasActiveRun, boolean hasOutputs, boolean queued) {
+    private static int operationalLane(String state, boolean hasActiveRun, boolean hasOutputs) {
         if ("verified".equals(state) || "closed".equals(state)) return 3;
-        if (queued && !hasActiveRun) return 0;
         if ("blocked_on_decision".equals(state) || "crest_review".equals(state) || "at_risk".equals(state) || "coordinating".equals(state)) {
             return 2;
         }
@@ -3127,6 +3126,15 @@ public class Cases implements EntryPoint {
             return 1;
         }
         return "triage".equals(state) ? 0 : 1;
+    }
+
+    private static int operationalLaneForRow(JSONObject row) {
+        String state = str(row, "state");
+        boolean hasActiveRun = !values(row, "active_runs").isEmpty();
+        if (!"verified".equals(state) && !"closed".equals(state) && bool(row, "queued") && !hasActiveRun) {
+            return 0;
+        }
+        return operationalLane(state, hasActiveRun, !values(row, "recent_outputs").isEmpty());
     }
 
     private static String stateLabel(String state) {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -44,6 +45,9 @@ func newGatedQueueDelegate(name string) *gatedQueueDelegate {
 
 func (d *gatedQueueDelegate) Name() string        { return d.name }
 func (d *gatedQueueDelegate) ModelFamily() string { return "queue-test" }
+func (d *gatedQueueDelegate) TemplateCapabilities() []archetype.Capability {
+	return []archetype.Capability{archetype.CapRepoRead, archetype.CapCellWrite}
+}
 func (d *gatedQueueDelegate) Probe(context.Context) (port.ProbeResult, error) {
 	return port.ProbeResult{Delegate: d.name, Healthy: true}, nil
 }
@@ -56,52 +60,68 @@ func (d *gatedQueueDelegate) Verify(context.Context, port.VerifyRequest) (port.R
 func (d *gatedQueueDelegate) Interrupt(context.Context, string) error { return nil }
 
 func (d *gatedQueueDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
-	d.mu.Lock()
-	d.activeBySeat[req.Seat]++
-	if d.activeBySeat[req.Seat] > d.maxBySeat[req.Seat] {
-		d.maxBySeat[req.Seat] = d.activeBySeat[req.Seat]
+	caseKey := req.RunID
+	for _, cid := range []string{"CASE-Q1", "CASE-Q2", "CASE-Q3", "CASE-OTHER"} {
+		if strings.HasPrefix(req.RunID, cid+"-") {
+			caseKey = cid
+			break
+		}
 	}
-	d.orderBySeat[req.Seat] = append(d.orderBySeat[req.Seat], req.CaseID)
-	gate := d.gates[req.CaseID]
+	d.mu.Lock()
+	d.activeBySeat[req.SeatID]++
+	if d.activeBySeat[req.SeatID] > d.maxBySeat[req.SeatID] {
+		d.maxBySeat[req.SeatID] = d.activeBySeat[req.SeatID]
+	}
+	d.orderBySeat[req.SeatID] = append(d.orderBySeat[req.SeatID], caseKey)
+	gate := d.gates[caseKey]
 	d.mu.Unlock()
 
-	d.started <- req.CaseID
+	d.started <- caseKey
 	if gate != nil {
 		select {
 		case <-gate:
 		case <-ctx.Done():
 			d.mu.Lock()
-			d.activeBySeat[req.Seat]--
+			d.activeBySeat[req.SeatID]--
 			d.mu.Unlock()
 			return port.RunOutput{}, ctx.Err()
 		}
 	}
 
 	d.mu.Lock()
-	d.activeBySeat[req.Seat]--
+	d.activeBySeat[req.SeatID]--
 	d.mu.Unlock()
-	return port.RunOutput{Text: "done " + req.CaseID}, nil
+	return port.RunOutput{Text: "done " + caseKey}, nil
 }
 
 type noopCellProvider struct {
 	root string
 }
 
-func (n noopCellProvider) CreateCell(context.Context, zone.Zone, string, string, string) (port.Cell, error) {
-	return port.Cell{Path: n.root, Zone: zone.Secure, Kind: port.CellScratch}, nil
+func (n noopCellProvider) CreateWorkCell(context.Context, string, string, zone.Zone, string) (port.Cell, error) {
+	return port.Cell{Path: n.root, Zone: zone.Secure, Kind: port.CellWork}, nil
 }
-func (n noopCellProvider) CreateIntegrationCell(context.Context, zone.Zone, string, string) (port.Cell, error) {
+func (n noopCellProvider) CommitWorkCell(_ context.Context, c port.Cell, _ string) (port.Cell, bool, error) {
+	return c, false, nil
+}
+func (n noopCellProvider) CreateVerifyCell(_ context.Context, c port.Cell) (port.Cell, error) {
+	return c, nil
+}
+func (n noopCellProvider) CreateIntegrationCell(context.Context, string, string) (port.Cell, error) {
 	return port.Cell{Path: n.root, Zone: zone.Secure, Kind: port.CellIntegration}, nil
 }
-func (n noopCellProvider) CommitCell(context.Context, port.Cell, string) (string, error) {
+func (n noopCellProvider) MergeIntoIntegration(context.Context, port.Cell, string, string) (string, error) {
 	return "", nil
 }
-func (n noopCellProvider) MergeCommit(context.Context, port.Cell, string) error { return nil }
-func (n noopCellProvider) AdvanceTargetBranch(context.Context, port.Cell, string) (string, error) {
-	return "", nil
+func (n noopCellProvider) AdvanceBranch(context.Context, string, string) error { return nil }
+func (n noopCellProvider) TreeHash(context.Context, string) (string, error)    { return "hash", nil }
+func (n noopCellProvider) Cleanup(context.Context, port.Cell) error            { return nil }
+
+type alwaysCompleteJudge struct{}
+
+func (alwaysCompleteJudge) Judge(context.Context, string, any) (port.Judgment, error) {
+	return port.Judgment{Verdict: "complete"}, nil
 }
-func (n noopCellProvider) DiffPaths(context.Context, port.Cell) ([]string, error) { return nil, nil }
-func (n noopCellProvider) DestroyCell(context.Context, port.Cell) error           { return nil }
 
 func TestSeatCaseQueueSerializesSameSeatAndRunsOtherSeatsInParallel(t *testing.T) {
 	ctx := context.Background()
@@ -117,16 +137,17 @@ func TestSeatCaseQueueSerializesSameSeatAndRunsOtherSeatsInParallel(t *testing.T
 	del.gates["CASE-Q2"] = gateQ2
 	del.gates["CASE-OTHER"] = gateOther
 
-	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true, Harnesses: []string{"codex"}}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, ApprovedForSecure: true, Harnesses: []string{"codex"}, BaseURL: "https://gw.local/v1", FallbackModel: "m1"}
 	svc := app.NewService(st, declass.New()).
 		WithExecutionEngine(noopCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del}).
 		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
 	svc.WithEndpoints([]zone.EndpointProfile{ep})
+	svc.WithJudges(map[zone.Zone]port.JudgmentProvider{zone.Secure: alwaysCompleteJudge{}})
 
 	for _, seatID := range []string{"seat-a", "seat-b"} {
 		if err := svc.ProvisionSeat(ctx, archetype.Seat{
 			SeatID: seatID, ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure,
-			EndpointProfile: "local", Delegate: "codex", AllowedNamespaces: []string{"**"},
+			EndpointProfile: "local", Delegate: "codex", Model: "m1", AllowedNamespaces: []string{"services/**"},
 		}, ep); err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +163,8 @@ func TestSeatCaseQueueSerializesSameSeatAndRunsOtherSeatsInParallel(t *testing.T
 	defer srv.Close()
 
 	doReq := func(method, path, body string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		r := httptest.NewRequest(method, "http://127.0.0.1:8570"+path, bytes.NewBufferString(body))
+		r.Host = "127.0.0.1:8570"
 		r.Header.Set("Authorization", "Bearer mgr-tok")
 		if body != "" {
 			r.Header.Set("Content-Type", "application/json")
@@ -165,16 +187,16 @@ func TestSeatCaseQueueSerializesSameSeatAndRunsOtherSeatsInParallel(t *testing.T
 	}
 
 	// 1. Start CASE-Q1 on seat-a.
-	if rec := doReq(http.MethodPost, "/api/cases", `{"case_id":"CASE-Q1","goal":"첫 작업","zone":"secure","assigned_seat":"seat-a","auto_investigate":true}`); rec.Code != http.StatusCreated {
+	if rec := doReq(http.MethodPost, "/api/cases", `{"case_id":"CASE-Q1","goal":"CASE-Q1 첫 작업","zone":"secure","assigned_seat":"seat-a","auto_investigate":true}`); rec.Code != http.StatusCreated {
 		t.Fatalf("create CASE-Q1: %d %s", rec.Code, rec.Body.String())
 	}
 	waitStarted("CASE-Q1")
 
 	// 2. While seat-a is busy, create CASE-Q2 and CASE-Q3 on seat-a.
-	if rec := doReq(http.MethodPost, "/api/cases", `{"case_id":"CASE-Q2","goal":"두 번째 작업","zone":"secure","assigned_seat":"seat-a","auto_investigate":true}`); rec.Code != http.StatusCreated {
+	if rec := doReq(http.MethodPost, "/api/cases", `{"case_id":"CASE-Q2","goal":"CASE-Q2 두 번째 작업","zone":"secure","assigned_seat":"seat-a","auto_investigate":true}`); rec.Code != http.StatusCreated {
 		t.Fatalf("create CASE-Q2: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := doReq(http.MethodPost, "/api/cases", `{"case_id":"CASE-Q3","goal":"세 번째 작업","zone":"secure","assigned_seat":"seat-a","auto_investigate":true}`); rec.Code != http.StatusCreated {
+	if rec := doReq(http.MethodPost, "/api/cases", `{"case_id":"CASE-Q3","goal":"CASE-Q3 세 번째 작업","zone":"secure","assigned_seat":"seat-a","auto_investigate":true}`); rec.Code != http.StatusCreated {
 		t.Fatalf("create CASE-Q3: %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -219,7 +241,7 @@ func TestSeatCaseQueueSerializesSameSeatAndRunsOtherSeatsInParallel(t *testing.T
 	}
 
 	// 5. Creating CASE-OTHER on seat-b must start immediately in parallel while seat-a is busy.
-	if rec := doReq(http.MethodPost, "/api/cases", `{"case_id":"CASE-OTHER","goal":"다른 에이전트 작업","zone":"secure","assigned_seat":"seat-b","auto_investigate":true}`); rec.Code != http.StatusCreated {
+	if rec := doReq(http.MethodPost, "/api/cases", `{"case_id":"CASE-OTHER","goal":"CASE-OTHER 다른 에이전트 작업","zone":"secure","assigned_seat":"seat-b","auto_investigate":true}`); rec.Code != http.StatusCreated {
 		t.Fatalf("create CASE-OTHER: %d %s", rec.Code, rec.Body.String())
 	}
 	waitStarted("CASE-OTHER")
