@@ -137,3 +137,58 @@ func TestSeatFolderBinding(t *testing.T) {
 		t.Fatal("missing path accepted")
 	}
 }
+
+func TestWorktreeSealHashIgnoresGitIgnoredBuildArtifacts(t *testing.T) {
+	ctx := t.Context()
+	repo := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, string(out))
+		}
+	}
+	run("init", "-b", "main")
+	run("config", "user.name", "Test")
+	run("config", "user.email", "test@local.invalid")
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("build/\n.gradle/\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "app.txt"), []byte("v1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run("add", ".gitignore", "app.txt")
+	run("commit", "-m", "init")
+
+	svc := NewService(nil, nil)
+	h1, err := svc.worktreeSealHash(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Background Gradle daemon log under .gitignore-d build/ must NOT invalidate the seal.
+	daemonLog := filepath.Join(repo, "build", "check", "gradle", "daemon.out.log")
+	if err := os.MkdirAll(filepath.Dir(daemonLog), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(daemonLog, []byte("daemon flushed\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h2, err := svc.worktreeSealHash(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h1 != h2 {
+		t.Fatalf("git-ignored build artifact mutated worktreeSealHash: %s != %s", h1, h2)
+	}
+	// Modifying a tracked file MUST invalidate the seal.
+	if err := os.WriteFile(filepath.Join(repo, "app.txt"), []byte("v2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h3, err := svc.worktreeSealHash(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h3 == h1 {
+		t.Fatal("tracked file edit did not change worktreeSealHash")
+	}
+}

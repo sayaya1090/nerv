@@ -743,7 +743,7 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 		sealed := g.closedTreeHash
 		g.mu.Unlock()
 		if err == nil && sealed != "" {
-			hash, e := s.cells.TreeHash(ctx, cell.Path)
+			hash, e := s.worktreeSealHash(ctx, cell.Path)
 			if e != nil {
 				return out, e
 			}
