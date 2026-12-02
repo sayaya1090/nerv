@@ -228,7 +228,74 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 			}
 		}
 		emitted := false
+		type claudeStepUsage struct {
+			total int
+			in    int
+			read  int
+		}
+		claudeByMsg := map[string]claudeStepUsage{}
+		claudeSeq := 0
 		emit := func(line string) {
+			if d.cfg.Harness == "claude" && strings.Contains(line, `"usage"`) {
+				var ev struct {
+					Type    string `json:"type"`
+					Message struct {
+						ID    string `json:"id"`
+						Usage struct {
+							InputTokens              int `json:"input_tokens"`
+							CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+							CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+							OutputTokens             int `json:"output_tokens"`
+						} `json:"usage"`
+					} `json:"message"`
+					Usage struct {
+						InputTokens              int `json:"input_tokens"`
+						CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+						CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+						OutputTokens             int `json:"output_tokens"`
+					} `json:"usage"`
+				}
+				if json.Unmarshal([]byte(line), &ev) == nil {
+					switch ev.Type {
+					case "assistant":
+						u := ev.Message.Usage
+						tot := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens + u.OutputTokens
+						if tot > 0 {
+							key := ev.Message.ID
+							if key == "" {
+								claudeSeq++
+								key = fmt.Sprintf("anon-%d", claudeSeq)
+							}
+							claudeByMsg[key] = claudeStepUsage{
+								total: tot,
+								in:    u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
+								read:  u.CacheReadInputTokens,
+							}
+							var sumTot, sumIn, sumRead int
+							for _, s := range claudeByMsg {
+								sumTot += s.total
+								sumIn += s.in
+								sumRead += s.read
+							}
+							var cu *port.CacheUsage
+							if sumIn > 0 {
+								cu = &port.CacheUsage{InputTokens: sumIn, ReadTokens: sumRead}
+							}
+							port.ReportLiveUsage(ctx, sumTot, cu)
+						}
+					case "result":
+						u := ev.Usage
+						tot := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens + u.OutputTokens
+						if tot > 0 {
+							var cu *port.CacheUsage
+							if in := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens; in > 0 {
+								cu = &port.CacheUsage{InputTokens: in, ReadTokens: u.CacheReadInputTokens}
+							}
+							port.ReportLiveUsage(ctx, tot, cu)
+						}
+					}
+				}
+			}
 			if t.output != nil {
 				if normalized := normalizeAgentStreamLine(line); normalized != "" {
 					t.output(zone.RedactSecrets(normalized, secrets...) + "\n")
