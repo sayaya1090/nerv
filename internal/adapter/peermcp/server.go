@@ -87,7 +87,7 @@ func toolsList() []any {
 		map[string]any{"name": "seat_instructions", "description": "Read this seat's configured instructions and explicit operator corrections.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "team_roles", "description": "Read current team responsibilities (R&R) for this zone to see which teammate agent owns each area.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "list_peers", "description": "List eligible teammate agents (seats) you can hand off or delegate work to when a task belongs to another agent's responsibility, tools, or independent verification.", "inputSchema": schema(map[string]any{}, []string{})},
-		map[string]any{"name": "request_work", "description": "Hand off (delegate) a task to another teammate agent's session via NERV. Use after checking team_roles/list_peers when work belongs to another agent's R&R. Continue independent work while NERV sends the peer's result back to this session.", "inputSchema": schema(props, []string{"key", "seat", "request", "expected"})},
+		map[string]any{"name": "request_work", "description": "Hand off (delegate) a task to another teammate agent's session via NERV. Use after checking team_roles/list_peers when work belongs to another agent's R&R. Continue independent work or end the current turn to receive results. To report back on an assigned handoff, return your final answer; request_work creates another assignment.", "inputSchema": schema(props, []string{"key", "seat", "request", "expected"})},
 	}
 }
 func (s *Server) serve(c io.ReadWriter) {

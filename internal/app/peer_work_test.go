@@ -49,6 +49,12 @@ func TestParallelPeerWorkReturnsToOriginalSession(t *testing.T) {
 	adapter := &peerTestDelegate{multiSeatStepFakeDelegate: multiSeatStepFakeDelegate{delegate: "magi"}}
 	adapter.run = func(ctx context.Context, r port.ExecuteRequest) (port.RunOutput, error) {
 		if r.Task.Seat != "owner" {
+			if r.Task.Seat == "peer-b" {
+				args := json.RawMessage(`{"key":"send-result","seat":"owner","request":"report back","expected":"ack"}`)
+				if _, err := port.CasePeerTools(ctx)(ctx, "request_work", args); err == nil || !strings.Contains(err.Error(), "final answer") {
+					return port.RunOutput{}, fmt.Errorf("reply opened another handoff: %v", err)
+				}
+			}
 			if r.Task.Seat == "peer-b" && (!strings.Contains(r.DirectPrompt, "당신의 에이전트 ID: peer-b") || !strings.Contains(r.DirectPrompt, "- peer-b (본인) | release review")) {
 				return port.RunOutput{}, fmt.Errorf("missing self-identified role update for peer-b")
 			}
@@ -142,6 +148,10 @@ func TestParallelPeerWorkReturnsToOriginalSession(t *testing.T) {
 	jobs := app.CasePeerWork(evs)
 	if len(jobs) != 2 {
 		t.Fatalf("jobs: %+v", jobs)
+	}
+	ids, err := store.ListCases(ctx)
+	if err != nil || len(ids) != 3 {
+		t.Fatalf("unexpected cases %v: %v", ids, err)
 	}
 	for _, j := range jobs {
 		child, err := svc.LoadCase(ctx, j.ChildCase)

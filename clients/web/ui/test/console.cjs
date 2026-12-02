@@ -838,10 +838,13 @@ async function run() {
         const parent = body.cases.find(c => c.case_id === 'CASE-UI');
         parent.steps = [{step_id:'review',title:'Review dependencies',status:'in_progress'}];
         parent.peer_work = [{id:'handoff-a',todo_id:'review',step:'review',from:'lead',to:'orders-api',
-          child_case:'CASE-CHILD',request:'Review dependencies',status:'delivered'}];
+          child_case:'CASE-CHILD',request:'Review dependencies',result:'Dependency review complete',status:'delivered'}];
         body.cases.push({...parent,case_id:'CASE-CHILD',parent_case:'CASE-UI',steps:[],peer_work:[]});
         await route.fulfill({response,json:body});
       }));
+    await handoff.locator('.case-stage-panel [data-node-id="handoff-a"]').click();
+    await handoff.locator('.case-stage-panel section').getByText('Dependency review complete',{exact:true}).last().waitFor();
+    assert.ok(handoff.url().endsWith('/cases/CASE-UI'));
     await handoff.locator('.case-stage-panel [data-node-id="step_0"]').click();
     await handoff.waitForURL('**/cases/CASE-CHILD');
     await handoff.getByText('요청한 케이스 · CASE-UI',{exact:true}).click();

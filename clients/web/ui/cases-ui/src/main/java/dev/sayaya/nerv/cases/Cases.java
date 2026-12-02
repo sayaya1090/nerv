@@ -2941,7 +2941,7 @@ public class Cases implements EntryPoint {
                 if (!str(handoff,"revision").isEmpty()) field(peerDetails,Labels.t("cases.peerRevision","작업 기준 커밋"),str(handoff,"revision"));
                 if (!str(handoff,"commit").isEmpty()) field(peerDetails,Labels.t("cases.peerCommit","결과 커밋"),str(handoff,"commit"));
             };
-            nodes.add(new FlowGraph.Node(id, to, str(handoff,"request"), str(handoff,"expected"), Labels.t("cases.peer."+status,status), tone, -1, str(handoff,"child_case").isEmpty() ? inspect : () -> Host.go("/cases/"+URL.encodePathSegment(str(handoff,"child_case")))));
+            nodes.add(new FlowGraph.Node(id, to, str(handoff,"request"), str(handoff,"expected"), Labels.t("cases.peer."+status,status), tone, -1, inspect));
             edges.add(new FlowGraph.Edge(origin, id, "normal", from + " → " + to));
             if (!str(handoff,"result").isEmpty()) {
                 nodes.add(new FlowGraph.Node(id+"-reply", from, str(handoff,"result"), str(handoff,"commit").isEmpty() ? str(handoff,"revision") : str(handoff,"commit"), Labels.t("cases.peer."+status,status), tone, -1, inspect));

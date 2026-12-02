@@ -192,27 +192,63 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 				return nil, errors.New("todo_id is not an existing task of this owner")
 			}
 		}
-		saved, created, err := g.record(ctx, p, "")
+		events, err := g.svc.store.ReadCase(ctx, g.c.ID, 0)
 		if err != nil {
 			return nil, err
 		}
-		if !created {
-			if saved.TodoID != p.TodoID || saved.To != p.To || saved.Request != p.Request || saved.Expected != p.Expected {
-				return nil, errors.New("key is already bound to another request")
+		for _, old := range CasePeerWork(events) {
+			if old.ID == p.ID {
+				return existingPeerRequest(old, p)
 			}
-			if _, err := g.ensureChild(ctx, saved); err != nil {
+		}
+		// A reply is the child turn's final output. Never open a new case back
+		// to a waiting ancestor, including after restarting the coordinator.
+		seen := map[string]bool{g.c.ID: true}
+		for child := g.c; child.ParentCase != ""; {
+			if seen[child.ParentCase] {
+				return nil, errors.New("cyclic case ancestry")
+			}
+			seen[child.ParentCase] = true
+			parent, events, err := g.svc.LoadCaseWithEvents(ctx, child.ParentCase)
+			if err != nil {
 				return nil, err
 			}
-			return saved, nil
+			for _, work := range CasePeerWork(events) {
+				if work.ChildCase == child.ID && work.From == st.SeatID {
+					return nil, errors.New("the requester is waiting for this handoff; return the result in your final answer")
+				}
+			}
+			child = parent
 		}
-		if _, err := g.ensureChild(ctx, p); err != nil {
+		release, err := g.reserve(p)
+		if err != nil {
 			return nil, err
 		}
-		g.launch(st, p)
-		return p, nil
+		saved, created, err := g.record(ctx, p, "")
+		if err != nil || !created {
+			release()
+			if err != nil {
+				return nil, err
+			}
+			return existingPeerRequest(saved, p)
+		}
+		g.launch(st, p, release, nil)
+		return saved, nil
 	default:
 		return nil, errors.New("unknown peer tool")
 	}
+}
+
+func existingPeerRequest(saved, requested PeerWork) (PeerWork, error) {
+	if saved.TodoID != requested.TodoID || saved.To != requested.To || saved.Request != requested.Request || saved.Expected != requested.Expected {
+		return PeerWork{}, errors.New("key is already bound to another request")
+	}
+	return saved, nil
+}
+
+func (g *peerGroup) reserve(p PeerWork) (func(), error) {
+	prefix := string(g.c.Zone) + "\x00"
+	return g.svc.reservePeer(prefix+p.From, prefix+p.To)
 }
 
 // Reserve the wait edge before scheduling: simultaneous cross-case A→B and B→A
@@ -307,21 +343,20 @@ func (g *peerGroup) moveChild(ctx context.Context, p PeerWork, state caseflow.Hi
 	}
 }
 
-func (g *peerGroup) launch(st archetype.Seat, p PeerWork) {
+func (g *peerGroup) launch(st archetype.Seat, p PeerWork, release func(), reserveErr error) {
 	g.pending++
 	g.wg.Add(1)
 	go func() {
 		defer g.wg.Done()
-		zoneKey := string(g.c.Zone) + "\x00"
-		release, err := g.svc.reservePeer(zoneKey+p.From, zoneKey+p.To)
+
 		var res peerResult
-		if err == nil {
+		if reserveErr == nil {
 			res = g.runPeer(st, p)
 			release()
 		} else {
 			p.Status = "returned"
 			p.Failed = true
-			p.Result = err.Error()
+			p.Result = reserveErr.Error()
 			if res.err = g.moveChild(g.ctx, p, caseflow.AtRisk); res.err == nil {
 				_, _, res.err = g.record(g.ctx, p, "queued")
 			}
@@ -390,7 +425,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		if err := g.moveChild(ctx, p, caseflow.CellRunning); err != nil {
 			return err
 		}
-		prompt := fmt.Sprintf("케이스 %s · %s의 협업 요청\n%s\n\n기대 결과\n%s", c.ID, p.From, p.Request, p.Expected)
+		prompt := fmt.Sprintf("케이스 %s · %s의 협업 요청 (원래 케이스 %s)\n%s\n\n기대 결과\n%s\n\n최종 답변에 결과를 작성하세요. NERV가 요청자의 원래 세션에 전달합니다.", c.ID, p.From, g.c.ID, p.Request, p.Expected)
 		runCtx, finish := s.registerActiveRun(ctx, ActiveRunInfo{RunID: p.ID, CaseID: c.ID, TaskID: p.ID, SeatID: st.SeatID, SessionID: p.ToSession, Delegate: st.Delegate, Zone: c.Zone, Mode: "peer", RequestSummary: p.Request, RequestPrompt: prompt})
 		defer finish()
 		_, syncBack := s.StageExistingHarnessSession(runCtx, st, p.ToSession, wc.Path)
@@ -539,7 +574,8 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 			if _, err := g.ensureChild(life, p); err != nil {
 				return port.RunOutput{}, err
 			}
-			g.launch(st, p)
+			release, reserveErr := g.reserve(p)
+			g.launch(st, p, release, reserveErr)
 		case "returned":
 			recovered = append(recovered, p)
 		case "running", "delivering":
@@ -597,7 +633,7 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 			return "", errors.New("cannot claim peer result for delivery")
 		}
 		raw, err := json.Marshal(p)
-		return "동료 작업 결과입니다. 원래 케이스에 반영하고 남은 작업을 계속하세요.\n" + string(raw), err
+		return fmt.Sprintf("케이스 %s의 동료 작업 결과입니다. 결과를 반영하고 남은 작업을 계속하세요.\n%s", c.ID, raw), err
 	}
 	if len(recovered) > 0 {
 		delivery = &recovered[0]
