@@ -832,7 +832,7 @@ func defaultCaseSessionID(caseID string) string {
 }
 
 // SteerCase performs pre-decision mid-flight steering or immediate execution interruption on a Case:
-//   - "nudge": records a high-priority steering directive injected into subsequent Case turns and consults the Seat.
+//   - "nudge": records a high-priority steering directive injected into subsequent Case turns.
 //   - "interrupt": immediately cancels & SIGTERM-interrupts any running Delegate subprocess on the Case and parks it in Coordinating.
 //   - "interrupt_and_steer": interrupts active runs, parks the Case in Coordinating, and records/injects the new steering directive.
 func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCaseResult, error) {
@@ -1127,25 +1127,8 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 		} else {
 			agentAck = "케이스 자동 진행을 일시 정지하고 관리자 조율(coordinating) 상태로 전환했습니다."
 		}
-	} else if hasSeat && directive != "" {
-		askSess := sessID
-		if askSess == "" {
-			askSess, err = s.caseRunSession(ctx, "", c, chosenSeat)
-			if err != nil {
-				return SteerCaseResult{}, err
-			}
-		}
-		if inq, aErr := s.AskSeatDirectly(ctx, zone.Secure, chosenSeat.SeatID, askSess, directive); aErr == nil {
-			if inq.Source == "delegate_consult" {
-				agentAck = inq.Answer
-				ackSource = "delegate_consult"
-			} else {
-				agentAck = fmt.Sprintf("[%s 지시 접수 완료] 다음 조사 및 태스크 실행 프롬프트 최상단에 본 교정 지시가 자동 주입됩니다.", chosenSeat.SeatID)
-				ackSource = "queued_directive"
-			}
-		}
 	} else if directive != "" {
-		agentAck = "케이스 공통 스티어링 지시로 등록되었습니다. 이후 이 케이스를 수행하는 모든 에이전트 프롬프트 최상단에 자동 주입됩니다."
+		agentAck = "다음 실행 턴에 반영할 지시로 등록했습니다."
 	}
 
 	entry := CaseSteeringEntry{

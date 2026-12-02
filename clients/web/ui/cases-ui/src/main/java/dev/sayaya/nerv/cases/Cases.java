@@ -988,7 +988,7 @@ public class Cases implements EntryPoint {
             if (!steerNotes.isEmpty()) {
                 HTMLElement steerPill = add(pills, "small", "");
                 steerPill.setAttribute("data-tone", "warn");
-                add(steerPill, "span", Labels.t("cases.s149", "추가 지시 ") + steerNotes.size() + Labels.t("cases.s150", "건 적용 중"))
+                add(steerPill, "span", Labels.t("cases.s149", "추가 지시 ") + steerNotes.size() + Labels.t("cases.s150", "건 등록됨"))
                         .className = "pill-text";
             }
         }
@@ -1728,16 +1728,16 @@ public class Cases implements EntryPoint {
             if (!msg.isEmpty()) req.put("directive", new JSONString(msg));
             req.put("pin_to_dossier", JSONBoolean.getInstance(pinCb.checked && !sid.isEmpty() && !msg.isEmpty()));
             steerOpen = true;
-            setFieldValue(dirInput, "");
-            Host.steerCase(caseId, req.toString(), r -> {});
+            Host.steerCase(caseId, req.toString(), r -> {
+                if (msg.equals(fieldValue(dirInput).trim())) setFieldValue(dirInput, "");
+            });
         };
 
-        final boolean hasLiveRun = !activeRuns.isEmpty();
         dirInput.addEventListener("keydown", evt -> {
             KeyboardEvent ke = Js.uncheckedCast(evt);
             if ("Enter".equals(ke.key) && (ke.ctrlKey || ke.metaKey)) {
                 evt.preventDefault();
-                submitSteer.accept(hasLiveRun ? "interrupt_and_steer" : "nudge");
+                submitSteer.accept("interrupt_and_steer");
             }
         });
 

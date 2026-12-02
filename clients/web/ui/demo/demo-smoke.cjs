@@ -314,7 +314,7 @@ async function run() {
     await manager.locator('#case-steering-thread').getByText('실행 중단 후 새 지시 적용', {exact: true}).waitFor();
     await manager.locator('#case-steering-thread').getByText('운영 지침 고정됨', {exact: true}).waitFor();
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
-    await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"]').getByText('추가 지시 1건 적용 중').waitFor();
+    await manager.locator('#nerv-view md-outlined-card[data-case-id="CASE-BUNDLE-58"]').getByText('추가 지시 1건 등록됨').waitFor();
 
     // End-to-end Case lifecycle from Web UI (Create -> Investigate -> Submit Pact -> Inbox Approve -> Ratify -> Run):
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();

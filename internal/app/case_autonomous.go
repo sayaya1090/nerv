@@ -1073,8 +1073,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if issueCtx := s.formatLinkedCaseIssueContext(ctx, c, seat.Zone); issueCtx != "" {
 		sections = append(sections, issueCtx)
 	}
+	steerPrompt := s.FormatCaseSteeringPromptForSession(c.ID, seat.Zone, seat.SeatID, sessID)
 	if !req.ResetFresh {
-		if steerPrompt := s.FormatCaseSteeringPromptForSession(c.ID, seat.Zone, seat.SeatID, sessID); steerPrompt != "" {
+		if steerPrompt != "" {
 			sections = append(sections, steerPrompt)
 		}
 		if !s.hasPersistedNativeConsultSession(seat, sessID) {
@@ -1177,7 +1178,8 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	var incompleteReason string
 	var mergeSHA string
 
-	for attempt := 0; attempt < 2; attempt++ {
+	retried := false
+	for {
 		runID = fmt.Sprintf("%s-solve-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano())
 		execCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
 			RunID:          runID,
@@ -1319,10 +1321,19 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			return AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, Mode: "execute", Output: out.Text, ResultingHillState: fresh.State, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}, nil
 		}
 		if execErr != nil {
-			if attempt == 0 && seat.Delegate == "agy" && strings.Contains(execErr.Error(), "oauth2: token expired") {
+			if !retried && seat.Delegate == "agy" && strings.Contains(execErr.Error(), "oauth2: token expired") {
+				retried = true
 				continue
 			}
 			return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("에이전트 실행 오류: %v", execErr))
+		}
+
+		// A nudge can arrive after this turn's prompt was built. Give it a turn in
+		// the same checkout before accepting or integrating the previous result.
+		if latest := s.FormatCaseSteeringPromptForSession(c.ID, seat.Zone, seat.SeatID, sessID); latest != "" && latest != steerPrompt && !out.NeedsUserInput {
+			steerPrompt = latest
+			turnPrompt = coreGoal + "\n\n" + latest
+			continue
 		}
 
 		// Commit & integrate any repository changes produced inside the isolated Work Cell.
@@ -1375,7 +1386,8 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			}
 		}
 
-		if incompleteReason != "" && attempt == 0 && !strings.HasPrefix(incompleteReason, "판정 실패:") {
+		if incompleteReason != "" && !retried && !strings.HasPrefix(incompleteReason, "판정 실패:") {
+			retried = true
 			turnPrompt = "이전 실행 결과에 대한 검토 결과 아직 완료되지 않았습니다:\n" + incompleteReason + "\n\n부족한 부분을 마저 보완해 완료해 주세요."
 			continue
 		}
