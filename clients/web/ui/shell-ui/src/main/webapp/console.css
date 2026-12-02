@@ -4600,3 +4600,42 @@ md-outlined-card.kcard > footer md-filled-tonal-button {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.82); }
 }
+
+/* Judge Role Gap Diagnosis */
+.role-gap-diagnosis {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.role-gap-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.role-gap-unassigned {
+  margin: 0;
+  font-size: var(--md-sys-typescale-body-small-size);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.role-gap-summary {
+  font-size: var(--md-sys-typescale-body-medium-size);
+  line-height: 1.55;
+}
+.role-gap-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+}
+.role-gap-chips-label {
+  font-size: var(--md-sys-typescale-label-small-size);
+  color: var(--md-sys-color-on-surface-variant);
+  width: 100%;
+}

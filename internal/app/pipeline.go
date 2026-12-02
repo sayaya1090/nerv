@@ -120,6 +120,7 @@ type DeclassifyApproval struct {
 // ProvisionSeat validates N:1 Archetype bounds, EndpointProfile Zone safety, repo/model bindings, and ToolPresets,
 // appends seat.provisioned to the target Zone's global ledger, and initializes an empty RoleDossier.
 func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zone.EndpointProfile) error {
+	seat.Responsibility = strings.TrimSpace(strings.NewReplacer("|", " ", "\r", " ", "\n", " ").Replace(seat.Responsibility))
 	seat.Instructions = strings.TrimSpace(seat.Instructions)
 	if err := s.checkZoneAllowedByTier(seat.Zone); err != nil {
 		return err
@@ -135,6 +136,12 @@ func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zon
 		}
 		if !s.isEndpointAuthAvailable(ep) {
 			return fmt.Errorf("%w: endpoint %q (auth_mode=%s)", ErrEndpointAuthUnavailable, ep.Name, ep.AuthMode)
+		}
+	}
+	if seat.Zone == zone.Open && seat.Responsibility != "" && s.declass != nil {
+		if scan := s.declass.Scan(seat.Responsibility); !scan.Passed {
+			return fmt.Errorf("%w: open-zone seat responsibility blocked by declassification scanner (%s)",
+				zone.ErrZoneWriteDownDenied, strings.Join(scan.Findings, "; "))
 		}
 	}
 	if seat.Zone == zone.Open && seat.Instructions != "" && s.declass != nil {

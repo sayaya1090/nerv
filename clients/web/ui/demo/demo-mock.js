@@ -1715,6 +1715,7 @@
       endpoint_profile: String(body.endpoint_profile || "").trim(),
       model: String(body.model || "").trim(),
       required_capabilities: Array.isArray(body.required_capabilities) ? body.required_capabilities : [],
+      responsibility: String(body.responsibility || "").trim(),
       instructions: String(body.instructions || ""),
       allowed_namespaces: ns
     };
@@ -1734,6 +1735,7 @@
     if (body.new_delegate) seat.delegate = String(body.new_delegate).trim();
     if ("new_endpoint" in body) seat.endpoint_profile = String(body.new_endpoint || "").trim();
     if ("new_model" in body) seat.model = String(body.new_model || "").trim();
+    if ("new_responsibility" in body) seat.responsibility = String(body.new_responsibility || "").trim();
     if ("new_instructions" in body) seat.instructions = String(body.new_instructions || "").trim();
     broadcast({type: "seat.delegate_switched", zone: seat.zone, data: {seat_id: sid, delegate: seat.delegate}});
     return json(200, {switched: true, seat_id: sid});
@@ -2295,6 +2297,19 @@
           });
         }
         return json(200, {saved: true, judges: state.judges});
+      }
+      if (method === "POST" && path === "/api/judges/diagnose-roles") {
+        const z = String(body.zone || "secure").trim() || "secure";
+        const zSeats = byZone(state.seats, z);
+        const unassigned = zSeats.filter(s => !String(s.responsibility || "").trim()).map(s => s.seat_id);
+        return json(200, {
+          zone: z,
+          verdict: "gaps_found",
+          summary: "현재 백엔드 개발 좌석은 구성되어 있으나, 독립적인 **QA/E2E 검증 전담**과 **릴리즈/보안 반출 검토** 역할이 비어 있습니다. 아래 제안 역할을 클릭해 새 에이전트에 바로 배정할 수 있습니다.",
+          suggested_roles: ["QA/E2E 자동 검증 전담", "보안 및 반출 검토", "릴리즈 운영 및 모니터링"],
+          seats_count: zSeats.length,
+          unassigned_seats: unassigned
+        });
       }
       const askSeatMatch = /^\/api\/seats\/([^/]+)\/ask$/.exec(path);
       if (method === "POST" && askSeatMatch) return askDemoSeat(decodeURIComponent(askSeatMatch[1]), body);

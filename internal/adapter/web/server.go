@@ -420,6 +420,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/seats", s.handleProvisionSeat)
 	s.mux.HandleFunc("POST /api/team-roles", s.handleTeamRoles)
 	s.mux.HandleFunc("POST /api/judges", s.handleSaveJudge)
+	s.mux.HandleFunc("POST /api/judges/diagnose-roles", s.handleDiagnoseRoleGaps)
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}", s.handleDeleteSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/ask", s.handleAskSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/switch", s.handleSwitchSeat)
@@ -1427,6 +1428,14 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSONError(w, 500, err.Error())
 		return
+	}
+	for id, st := range seats {
+		if strings.TrimSpace(st.Responsibility) == "" {
+			if ds := roles.Duties(id); len(ds) > 0 {
+				st.Responsibility = strings.Join(ds, ", ")
+				seats[id] = st
+			}
+		}
 	}
 	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, inquiries, nil, nil, nil)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
@@ -3316,6 +3325,7 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 		Model                string                 `json:"model,omitempty"`
 		RepoID               string                 `json:"repo_id,omitempty"`
 		RequiredCapabilities []archetype.Capability `json:"required_capabilities,omitempty"`
+		Responsibility       string                 `json:"responsibility,omitempty"`
 		Instructions         string                 `json:"instructions,omitempty"`
 		AllowedNamespaces    []string               `json:"allowed_namespaces"`
 	}
@@ -3376,6 +3386,7 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 		Model:                strings.TrimSpace(req.Model),
 		RepoID:               strings.TrimSpace(req.RepoID),
 		RequiredCapabilities: req.RequiredCapabilities,
+		Responsibility:       req.Responsibility,
 		Instructions:         req.Instructions,
 		ToolPresets:          spec.DefaultPresetsForZone(seatZone),
 		AllowedNamespaces:    req.AllowedNamespaces,
@@ -3387,6 +3398,9 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSONError(w, status, err.Error())
 		return
+	}
+	if updated, changed, rErr := s.svc.SyncTeamRolesFromSeats(r.Context(), seat.Zone); rErr == nil && changed {
+		s.announceTeamRolesToSeats(seat.Zone, updated)
 	}
 	s.broadcastSSE(zone.Secure)
 	if seat.Zone == zone.Open {
@@ -3408,6 +3422,7 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		NewDelegate             string                  `json:"new_delegate,omitempty"`
 		NewEndpoint             *string                 `json:"new_endpoint,omitempty"`
 		NewModel                *string                 `json:"new_model,omitempty"`
+		NewResponsibility       *string                 `json:"new_responsibility,omitempty"`
 		NewInstructions         *string                 `json:"new_instructions,omitempty"`
 		Reason                  string                  `json:"reason,omitempty"`
 	}
@@ -3453,6 +3468,7 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		ClearEndpoint:           clearEndpoint,
 		NewModel:                newModelStr,
 		ClearModel:              clearModel,
+		NewResponsibility:       req.NewResponsibility,
 		NewInstructions:         req.NewInstructions,
 		Reason:                  reason,
 	}); err != nil {
@@ -3464,6 +3480,9 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSONError(w, status, err.Error())
 		return
+	}
+	if updated, changed, rErr := s.svc.SyncTeamRolesFromSeats(r.Context(), seatZone); rErr == nil && changed {
+		s.announceTeamRolesToSeats(seatZone, updated)
 	}
 	s.broadcastSSE(zone.Secure)
 	if seatZone == zone.Open {
@@ -3498,6 +3517,15 @@ func (s *Server) handleDeleteSeat(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSONError(w, status, err.Error())
 		return
+	}
+	syncZones := []zone.Zone{zone.Secure, zone.Open}
+	if seatZone.Valid() {
+		syncZones = []zone.Zone{seatZone}
+	}
+	for _, sz := range syncZones {
+		if updated, changed, rErr := s.svc.SyncTeamRolesFromSeats(r.Context(), sz); rErr == nil && changed {
+			s.announceTeamRolesToSeats(sz, updated)
+		}
 	}
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
@@ -3892,6 +3920,29 @@ func (s *Server) configuredJudges(reader zone.Zone) []config.JudgeProfile {
 		}
 	}
 	return out
+}
+
+func (s *Server) handleDiagnoseRoleGaps(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "role gap diagnosis requires secure manager privilege")
+		return
+	}
+	var req struct {
+		Zone zone.Zone `json:"zone"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	z := req.Zone
+	if z == "" {
+		z = zone.Secure
+	}
+	diag, err := s.svc.DiagnoseTeamRoleGaps(r.Context(), z)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, diag)
 }
 
 func (s *Server) handleSaveJudge(w http.ResponseWriter, r *http.Request) {

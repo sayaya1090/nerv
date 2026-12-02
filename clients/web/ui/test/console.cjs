@@ -850,10 +850,10 @@ async function run() {
     await handoff.close();
 
     const roles = await login(tokens.secure_token,'/seats');
-    await roles.locator('details.team-roles-panel > summary').click();
-    await roles.locator('#team-role-add-duty input').fill('release review');
-    const roleSave = roles.waitForResponse(r=>r.url().endsWith('/api/team-roles') && r.request().method()==='POST');
-    await roles.locator('#submit-team-roles').click();
+    await roles.locator('details.seat-switch-box > summary').first().click();
+    await roles.locator('details.seat-switch-box .seat-switch-responsibility input').first().fill('release review');
+    const roleSave = roles.waitForResponse(r=>r.url().includes('/api/seats/') && r.url().endsWith('/switch') && r.request().method()==='POST');
+    await roles.locator('details.seat-switch-box .switch-seat-btn').first().click();
     assert.equal((await roleSave).status(),200);
     assert.match(readFileSync(join(state,'team-roles','secure','roster.json'),'utf8'),/release review/);
     await roles.close();

@@ -328,6 +328,7 @@ type Seat struct {
 	Delegate             string       `json:"delegate"`
 	Model                string       `json:"model,omitempty"`
 	RequiredCapabilities []Capability `json:"required_capabilities,omitempty"`
+	Responsibility       string       `json:"responsibility,omitempty"`
 	Instructions         string       `json:"instructions,omitempty"`
 	ToolPresets          []ToolPreset `json:"tool_presets,omitempty"`
 	AllowedNamespaces    []string     `json:"allowed_namespaces"`

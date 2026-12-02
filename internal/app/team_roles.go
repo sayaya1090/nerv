@@ -56,7 +56,8 @@ func (s *Service) TeamRoles(z zone.Zone) (out TeamRoles, err error) {
 	}
 	return
 }
-func (r TeamRoles) duties(id string) []string {
+// Duties returns the sorted responsibilities assigned to seat id in this roster.
+func (r TeamRoles) Duties(id string) []string {
 	var lines []string
 	for _, line := range strings.Split(r.Text, "\n") {
 		seat, role, ok := strings.Cut(line, "|")
@@ -66,6 +67,10 @@ func (r TeamRoles) duties(id string) []string {
 	}
 	slices.Sort(lines)
 	return lines
+}
+
+func (r TeamRoles) duties(id string) []string {
+	return r.Duties(id)
 }
 
 var ErrRoleConflict = errors.New("role roster changed; reload before saving")
@@ -127,6 +132,57 @@ func (s *Service) SaveTeamRoles(ctx context.Context, z zone.Zone, r TeamRoles) e
 	}
 	return e
 }
+// SyncTeamRolesFromSeats rebuilds the zone's R&R roster from each seat's Responsibility field
+// and increments the roster revision when the effective roster text changes.
+func (s *Service) SyncTeamRolesFromSeats(ctx context.Context, z zone.Zone) (TeamRoles, bool, error) {
+	var out TeamRoles
+	if !z.Valid() || s.stateRoot == "" {
+		return out, false, nil
+	}
+	seats, err := s.ListSeats(ctx, z)
+	if err != nil {
+		return out, false, err
+	}
+	ids := make([]string, 0, len(seats))
+	for id, st := range seats {
+		if st.Zone == z {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	var lines []string
+	for _, id := range ids {
+		resp := strings.TrimSpace(strings.NewReplacer("|", " ", "\r", " ", "\n", " ").Replace(seats[id].Responsibility))
+		if resp == "" {
+			continue
+		}
+		lines = append(lines, id+" | "+resp)
+	}
+	newText := strings.Join(lines, "\n")
+	path := s.rolePath(z)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return out, false, err
+	}
+	changed := false
+	err = withExclusiveFileLock(path+".lock", func() error {
+		old, e := s.TeamRoles(z)
+		if e != nil {
+			return e
+		}
+		if old.Text == newText {
+			out = old
+			return nil
+		}
+		out = TeamRoles{Revision: old.Revision + 1, Text: newText}
+		changed = true
+		return writeRoleFile(path, out)
+	})
+	if err == nil && changed {
+		s.notifyRuntimeChange(z)
+	}
+	return out, changed, err
+}
+
 func (s *Service) roleSessionReceiptPath(z zone.Zone, seatID, session string) string {
 	cleanSess := strings.TrimSpace(session)
 	if cleanSess == "" {

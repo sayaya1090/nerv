@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -97,6 +98,103 @@ func (s *Service) recommendedSeat(ctx context.Context, z zone.Zone, goal string,
 		return "", nil
 	}
 	return r.IDs[0], nil
+}
+
+// RoleGapDiagnosis summarizes the Judge agent's assessment of missing or overlapping responsibilities in a zone.
+type RoleGapDiagnosis struct {
+	Zone            zone.Zone `json:"zone"`
+	Verdict         string    `json:"verdict"` // "balanced" | "gaps_found"
+	Summary         string    `json:"summary"`
+	SuggestedRoles  []string  `json:"suggested_roles,omitempty"`
+	SeatsCount      int       `json:"seats_count"`
+	UnassignedSeats []string  `json:"unassigned_seats,omitempty"`
+}
+
+// DiagnoseTeamRoleGaps asks the zone's JudgeAgent to inspect registered seats and identify missing or overlapping roles.
+func (s *Service) DiagnoseTeamRoleGaps(ctx context.Context, z zone.Zone) (RoleGapDiagnosis, error) {
+	if !z.Valid() {
+		return RoleGapDiagnosis{}, zone.ErrInvalidZone
+	}
+	if err := s.checkZoneAllowedByTier(z); err != nil {
+		return RoleGapDiagnosis{}, err
+	}
+	j := s.judgeFor(z)
+	if j == nil {
+		return RoleGapDiagnosis{}, errors.New("이 구역에 판정(Judge) 에이전트가 설정되어 있지 않습니다. 먼저 판정 에이전트를 저장하세요.")
+	}
+	seats, err := s.ListSeats(ctx, z)
+	if err != nil {
+		return RoleGapDiagnosis{}, err
+	}
+	roles, _ := s.TeamRoles(z)
+	ids := make([]string, 0, len(seats))
+	for id, st := range seats {
+		if st.Zone == z {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	seatSummaries := make([]map[string]any, 0, len(ids))
+	var unassigned []string
+	for _, id := range ids {
+		st := seats[id]
+		resp := strings.TrimSpace(st.Responsibility)
+		if resp == "" {
+			if ds := roles.Duties(id); len(ds) > 0 {
+				resp = strings.Join(ds, ", ")
+			}
+		}
+		if resp == "" {
+			unassigned = append(unassigned, id)
+		}
+		seatSummaries = append(seatSummaries, map[string]any{
+			"seat_id":      id,
+			"archetype":    st.ArchetypeID,
+			"repo":         st.RepoID,
+			"delegate":     st.Delegate,
+			"model":        st.Model,
+			"namespaces":   st.AllowedNamespaces,
+			"responsibility": resp,
+			"instructions": st.Instructions,
+			"capabilities": st.EffectiveRequiredCapabilities(),
+		})
+	}
+	evidence := map[string]any{
+		"zone":             z,
+		"repos":            s.ConfiguredRepoIDs(z),
+		"seats":            seatSummaries,
+		"unassigned_seats": unassigned,
+	}
+	instruction := "Audit the current agent team roster for this software delivery zone. Identify missing critical roles (such as architecture/review, QA/E2E verification, security/release ops, frontend/backend coverage) and any unclear or overlapping responsibilities. Set verdict to \"balanced\" if coverage is sufficient or \"gaps_found\" if roles are missing or unclear. Write a concise, actionable Korean analysis in reason. Put 0 to 5 concise Korean role names to add or strengthen into ids (e.g. \"QA/E2E 검증 전담\", \"보안/반출 검토\")."
+	res, err := j.Judge(ctx, instruction, evidence)
+	if err != nil {
+		return RoleGapDiagnosis{}, err
+	}
+	verdict := strings.TrimSpace(res.Verdict)
+	if verdict != "balanced" && verdict != "gaps_found" {
+		if len(res.IDs) > 0 || len(unassigned) > 0 || len(ids) == 0 {
+			verdict = "gaps_found"
+		} else {
+			verdict = "balanced"
+		}
+	}
+	suggested := make([]string, 0, len(res.IDs))
+	seen := map[string]bool{}
+	for _, item := range res.IDs {
+		clean := strings.TrimSpace(item)
+		if clean != "" && !seen[clean] {
+			seen[clean] = true
+			suggested = append(suggested, clean)
+		}
+	}
+	return RoleGapDiagnosis{
+		Zone:            z,
+		Verdict:         verdict,
+		Summary:         strings.TrimSpace(res.Reason),
+		SuggestedRoles:  suggested,
+		SeatsCount:      len(ids),
+		UnassignedSeats: unassigned,
+	}, nil
 }
 
 func (s *Service) assessCaseTurn(ctx context.Context, c *caseflow.Case, request, report string, steps []CaseStep, changed bool, out *port.RunOutput) (bool, string) {

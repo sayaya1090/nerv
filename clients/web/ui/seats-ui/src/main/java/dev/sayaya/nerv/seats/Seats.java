@@ -26,6 +26,7 @@ import static dev.sayaya.nerv.components.View.*;
 public class Seats implements EntryPoint {
     private boolean addOpen = false;
     private boolean judgeOpen = false;
+    private JSONObject lastRoleGapDiagnosis = null;
     private boolean rolesOpen = false;
     private boolean askOpen = false;
     private String activeAskSeat = "";
@@ -105,9 +106,6 @@ public class Seats implements EntryPoint {
         }
         if (seatCards == 0) {
             panel("empty", () -> empty(Labels.t("seats.s016", "등록된 담당 에이전트가 없습니다.")));
-        }
-        if (canManage) {
-            panel("roles", () -> renderTeamRolesPanel(payload), payload.get("zone"), payload.get("team_roles"), payload.get("seats"));
         }
     }
 
@@ -456,6 +454,87 @@ public class Seats implements EntryPoint {
             Host.saveJudge(curZone.isEmpty() ? "secure" : curZone, pickedDel, pickedModel, fieldValue(featInput), false);
         }, true, Icons.CHECK, false).id = "submit-judge-agent";
 
+        HTMLElement diagSlot = add(panel, "div", "");
+        diagSlot.className = "role-gap-diagnosis-slot";
+        Runnable renderDiagBox = () -> {
+            diagSlot.textContent = "";
+            if (lastRoleGapDiagnosis == null || str(lastRoleGapDiagnosis, "summary").isEmpty()) return;
+            HTMLElement box = add(diagSlot, "div", "");
+            box.className = "role-gap-diagnosis";
+            HTMLElement head = add(box, "div", "");
+            head.className = "role-gap-head";
+            boolean balanced = "balanced".equals(str(lastRoleGapDiagnosis, "verdict"));
+            Icons.inline(head, balanced ? Icons.CIRCLE_CHECK_SOLID : Icons.LIGHTBULB);
+            add(head, "strong", Labels.t("seats.diagResultTitle", "판정 에이전트 역할 공백 진단"));
+            HTMLElement badge = add(head, "small", balanced
+                    ? Labels.t("seats.diagBalanced", "균형 잡힘")
+                    : Labels.t("seats.diagGapsFound", "빈 역할 발견"));
+            badge.setAttribute("data-tone", balanced ? "done" : "warn");
+            List<String> unassigned = new ArrayList<>();
+            for (JSONValue uv : values(lastRoleGapDiagnosis, "unassigned_seats")) {
+                if (uv.isString() != null && !uv.isString().stringValue().trim().isEmpty()) {
+                    unassigned.add(uv.isString().stringValue().trim());
+                }
+            }
+            if (!unassigned.isEmpty()) {
+                HTMLElement note = add(box, "p", Labels.t("seats.diagUnassigned", "담당 업무(R&R)가 비어 있는 에이전트: ") + String.join(", ", unassigned));
+                note.className = "role-gap-unassigned";
+            }
+            HTMLElement body = add(box, "div", "");
+            body.className = "role-gap-summary";
+            renderMarkdown(body, str(lastRoleGapDiagnosis, "summary"));
+            List<String> suggested = new ArrayList<>();
+            for (JSONValue sv : values(lastRoleGapDiagnosis, "suggested_roles")) {
+                if (sv.isString() != null && !sv.isString().stringValue().trim().isEmpty()) {
+                    suggested.add(sv.isString().stringValue().trim());
+                }
+            }
+            if (!suggested.isEmpty()) {
+                HTMLElement chipsRow = add(box, "div", "");
+                chipsRow.className = "role-gap-chips";
+                add(chipsRow, "span", Labels.t("seats.diagSuggestedLabel", "추천 추가 역할 (클릭 시 에이전트 등록 폼에 자동 입력):")).className = "role-gap-chips-label";
+                for (String roleName : suggested) {
+                    HTMLElement chip = add(chipsRow, "md-assist-chip", "");
+                    chip.setAttribute("label", "+ " + roleName);
+                    chip.addEventListener("click", evt -> {
+                        addOpen = true;
+                        elemental2.dom.Element newPanel = DomGlobal.document.querySelector("details.new-seat-panel");
+                        if (newPanel instanceof HTMLDetailsElement) {
+                            ((HTMLDetailsElement) newPanel).open = true;
+                        }
+                        elemental2.dom.Element respEl = DomGlobal.document.getElementById("new-seat-responsibility");
+                        if (respEl instanceof HTMLElement) {
+                            setFieldValue((HTMLElement) respEl, roleName);
+                        }
+                        elemental2.dom.Element idEl = DomGlobal.document.getElementById("new-seat-id");
+                        if (idEl instanceof HTMLElement) {
+                            ((HTMLElement) idEl).scrollIntoView();
+                            ((HTMLElement) idEl).focus();
+                        }
+                    });
+                }
+            }
+        };
+        renderDiagBox.run();
+
+        HTMLElement diagBtn = add(actions, "md-filled-tonal-button", Labels.t("seats.diagnoseRoles", "팀 빈 역할 진단"));
+        diagBtn.id = "diagnose-role-gaps-btn";
+        Icons.slot(diagBtn, "icon", Icons.LIGHTBULB);
+        diagBtn.addEventListener("click", evt -> {
+            String curZone = fieldValue(zoneSelect).trim();
+            if (curZone.isEmpty()) curZone = "secure";
+            diagBtn.setAttribute("disabled", "");
+            judgeOpen = true;
+            Host.diagnoseRoleGaps(curZone, json -> {
+                diagBtn.removeAttribute("disabled");
+                JSONObject parsed = parse(json);
+                if (parsed != null && !str(parsed, "summary").isEmpty()) {
+                    lastRoleGapDiagnosis = parsed;
+                    renderDiagBox.run();
+                }
+            });
+        });
+
         root().appendChild(panel);
     }
 
@@ -503,6 +582,10 @@ public class Seats implements EntryPoint {
         if (!seatReqCapLabels.isEmpty()) {
             field(c, Labels.t("seats.requiredCaps", "필수 능력"), String.join(", ", seatReqCapLabels));
         }
+        String curResp = str(row, "responsibility");
+        if (!curResp.isEmpty()) {
+            field(c, Labels.t("seats.responsibility", "담당 업무 (R&R)"), curResp);
+        }
         String curInst = str(row, "instructions");
         if (!curInst.isEmpty()) {
             field(c, Labels.t("seats.instructions", "행동 지침"), curInst);
@@ -514,7 +597,7 @@ public class Seats implements EntryPoint {
         }
 
         if (canManage) {
-            renderSeatSwitchBox(c, payload, seatId, archId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"), curInst, seatReqCaps);
+            renderSeatSwitchBox(c, payload, seatId, archId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"), curResp, curInst, seatReqCaps);
         }
 
         JSONObject dos = obj(dossiers, seatId);
@@ -694,6 +777,9 @@ public class Seats implements EntryPoint {
         nsInput.classList.add("form-span-full");
         setFieldValue(nsInput, "services/**");
 
+        HTMLElement respInput = seatTextField(grid, "new-seat-responsibility", Labels.t("seats.responsibilityOpt", "담당 업무 (R&R, 선택)"), Labels.t("seats.responsibilityPlaceholder", "예: 백엔드 API 설계, 릴리즈 검증, 프론트엔드 UI"), Icons.USERS);
+        respInput.classList.add("form-span-full");
+
         HTMLElement instructions = seatTextField(grid, "new-seat-instructions", Labels.t("seats.instructions", "행동 지침"), "", Icons.FILE_LINES);
         instructions.classList.add("form-span-full");
         instructions.setAttribute("type", "textarea");
@@ -730,7 +816,8 @@ public class Seats implements EntryPoint {
                     ns,
                     fieldValue(instructions),
                     chosenRepo,
-                    reqCapsCsv
+                    reqCapsCsv,
+                    fieldValue(respInput)
             );
         }, true, Icons.PLUS, false);
         submit.id = "submit-new-seat";
@@ -1348,7 +1435,7 @@ public class Seats implements EntryPoint {
         return bubble;
     }
 
-    private void renderSeatSwitchBox(HTMLElement cardEl, JSONObject payload, String seatId, String archId, String seatZone, String curDel, String curEp, String curModel, String curInstructions, List<String> curReqCaps) {
+    private void renderSeatSwitchBox(HTMLElement cardEl, JSONObject payload, String seatId, String archId, String seatZone, String curDel, String curEp, String curModel, String curResponsibility, String curInstructions, List<String> curReqCaps) {
         HTMLElement box = add(cardEl, "details", "");
         box.className = "inquiry-box seat-switch-box";
         HTMLElement sum = add(box, "summary", "");
@@ -1397,6 +1484,11 @@ public class Seats implements EntryPoint {
         HTMLElement rsnInput = seatTextField(grid, "", Labels.t("seats.s028", "변경 사유"), "런타임 또는 모델 전환", Icons.FILE_LINES);
         rsnInput.classList.add("form-span-full");
 
+        HTMLElement respInput = seatTextField(grid, "", Labels.t("seats.responsibilityOpt", "담당 업무 (R&R, 선택)"), Labels.t("seats.responsibilityPlaceholder", "예: 백엔드 API 설계, 릴리즈 검증, 프론트엔드 UI"), Icons.USERS);
+        respInput.classList.add("form-span-full");
+        respInput.classList.add("seat-switch-responsibility");
+        setFieldValue(respInput, curResponsibility);
+
         HTMLElement instInput = seatTextField(grid, "", Labels.t("seats.instructions", "행동 지침"), "", Icons.FILE_LINES);
         instInput.classList.add("form-span-full");
         instInput.setAttribute("type", "textarea");
@@ -1407,7 +1499,7 @@ public class Seats implements EntryPoint {
         HTMLElement act = add(box, "div", "");
         act.className = "form-actions";
         HTMLElement swBtn = actionWithIcon(act, Labels.t("seats.s029", "연결 구성 변경 적용"), () -> {
-            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput));
+            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput), fieldValue(respInput));
         }, false, Icons.ARROWS_ROTATE, false);
         swBtn.classList.add("switch-seat-btn");
     }

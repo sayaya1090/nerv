@@ -1422,7 +1422,37 @@ Use available project context. Return only JSON with title (string) and mileston
         : t("shell.done.judge_saved", "판정(Judge) 에이전트를 저장했습니다 ({zone} / {model}).", {zone: cleanZone, model: cleanModel || cleanDel})
     });
   }
-  function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv) {
+  async function diagnoseRoleGaps(judgeZone, onDone) {
+    if (!manager) {
+      if (typeof onDone === "function") onDone("{}");
+      return;
+    }
+    const cleanZone = String(judgeZone || zone || "secure").trim() || "secure";
+    const current = epoch;
+    showToast(t("shell.ops.diagnosing_roles", "판정 에이전트가 팀 빈 역할을 진단하는 중…"), {level: "info"});
+    try {
+      const res = await request("/api/judges/diagnose-roles", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({zone: cleanZone})
+      });
+      if (current === epoch) {
+        showToast(
+          res?.verdict === "balanced"
+            ? t("shell.done.diagnose_roles_balanced", "팀 역할 구성이 균형 잡혀 있습니다.")
+            : t("shell.done.diagnose_roles_gaps", "팀 빈 역할 진단이 완료되었습니다."),
+          {level: "success", timeout: 4500}
+        );
+        if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
+      }
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onDone === "function") onDone("{}");
+      }
+    }
+  }
+  function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv, responsibility) {
     const ns = String(namespacesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
     const reqCaps = String(requiredCapabilitiesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
     return postManagerAction("/api/seats", {
@@ -1434,17 +1464,19 @@ Use available project context. Return only JSON with title (string) and mileston
       model: String(model || "").trim(),
       repo_id: String(repoId || "").trim(),
       required_capabilities: reqCaps,
+      responsibility: String(responsibility || "").trim(),
       instructions: String(instructions || "").trim(),
       allowed_namespaces: ns
     }, {
       doneNotice: res => t("shell.done.seat_provisioned", "담당 에이전트를 등록했습니다 ({id}).", {id: res?.seat_id || seatId})
     });
   }
-  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions) {
+  function switchSeat(seatId, seatZone, newDelegate, newEndpoint, newModel, reason, instructions, responsibility) {
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/switch", {
       zone: String(seatZone || "").trim(),
       new_delegate: String(newDelegate || "").trim(),
       new_endpoint: String(newEndpoint || "").trim(),
+      new_responsibility: String(responsibility || "").trim(),
       new_instructions: instructions,
       new_model: String(newModel || "").trim(),
       reason: String(reason || "").trim()
@@ -1882,7 +1914,7 @@ Use available project context. Return only JSON with title (string) and mileston
     createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     proposeRelease, planRelease, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
-    provisionSeat, saveTeamRoles, saveJudge, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
+    provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, closeIssue, askSeat,

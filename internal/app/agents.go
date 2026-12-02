@@ -29,6 +29,7 @@ type SeatRoutingUpdate struct {
 	ClearEndpoint           bool
 	NewModel                string
 	ClearModel              bool
+	NewResponsibility       *string
 	NewInstructions         *string
 	Reason                  string
 	DecisionID              string
@@ -247,6 +248,16 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 			return err
 		}
 		seat.Model = upd.NewModel
+	}
+	if upd.NewResponsibility != nil {
+		cleanResp := strings.TrimSpace(strings.NewReplacer("|", " ", "\r", " ", "\n", " ").Replace(*upd.NewResponsibility))
+		if seat.Zone == zone.Open && cleanResp != "" && s.declass != nil {
+			if scan := s.declass.Scan(cleanResp); !scan.Passed {
+				return fmt.Errorf("%w: open-zone seat responsibility blocked by declassification scanner (%s)",
+					zone.ErrZoneWriteDownDenied, strings.Join(scan.Findings, "; "))
+			}
+		}
+		seat.Responsibility = cleanResp
 	}
 	if upd.NewInstructions != nil {
 		cleanInst := strings.TrimSpace(*upd.NewInstructions)
