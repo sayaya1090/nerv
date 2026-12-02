@@ -55,6 +55,12 @@ public class Settings implements EntryPoint {
             return;
         }
 
+        renderAccessAndIdentityPanel();
+        renderDoctorPanel();
+        renderRuntimeConfigEditor(payload);
+    }
+
+    private void renderAccessAndIdentityPanel() {
         HTMLElement access = add(root(), "section", "");
         access.className = "flow-panel access-panel";
         HTMLElement header = add(access, "header", "");
@@ -62,28 +68,131 @@ public class Settings implements EntryPoint {
         HTMLElement accessTitles = add(header, "div", "");
         add(accessTitles, "p", "ACCESS & IDENTITY").className = "eyebrow";
         add(accessTitles, "h3", Labels.t("auth.access", "사용자 및 로그인"));
-        add(header, "span", Labels.t("auth.accessSub", "로컬 계정 및 OIDC(SSO) 로그인과 역할별 접근 권한을 관리합니다.")).className = "panel-sub";
+        HTMLElement headerRight = add(header, "div", "");
+        headerRight.className = "access-head-actions";
+        add(headerRight, "span", "").id = "user-issuer";
+        actionWithIcon(headerRight, Labels.t("auth.users", "사용자 목록 새로고침"), Host::manageUsers, false, Icons.USERS, false).id = "manage-users";
 
-        HTMLElement accessGrid = add(access, "div", "");
-        accessGrid.className = "access-cards-grid";
+        HTMLElement userList = add(access, "ul", "");
+        userList.id = "user-list";
 
-        HTMLElement usersCard = add(accessGrid, "div", "");
-        usersCard.className = "access-item-card";
-        HTMLElement usersText = add(usersCard, "div", "");
-        usersText.className = "access-item-text";
-        add(usersText, "strong", Labels.t("auth.users", "사용자 관리"));
-        add(usersText, "p", Labels.t("auth.usersDesc", "로컬 계정과 SSO 사용자의 역할(관리자/운영자/조회자), 접근 구역 및 원격 요청 승인 담당 에이전트를 관리합니다.")).className = "panel-sub";
-        actionWithIcon(usersCard, Labels.t("auth.users", "사용자 관리"), Host::manageUsers, true, Icons.USERS, false).id = "manage-users";
+        HTMLElement recovery = add(access, "output", "");
+        recovery.id = "recovery-output";
+        recovery.className = "recovery-banner";
 
-        HTMLElement oidcCard = add(accessGrid, "div", "");
-        oidcCard.className = "access-item-card";
-        HTMLElement oidcText = add(oidcCard, "div", "");
-        oidcText.className = "access-item-text";
-        add(oidcText, "strong", Labels.t("auth.provider", "OIDC 공급자"));
-        add(oidcText, "p", Labels.t("auth.providerDesc", "사내 OIDC(SSO) IdP의 Issuer URL, Client ID, Callback URL 및 시크릿을 설정합니다.")).className = "panel-sub";
-        actionWithIcon(oidcCard, Labels.t("auth.provider", "OIDC 공급자"), Host::configureOIDC, false, Icons.KEY, false).id = "configure-oidc";
-        renderDoctorPanel();
-        renderRuntimeConfigEditor(payload);
+        HTMLElement form = add(access, "form", "");
+        form.id = "user-form";
+        form.className = "user-form-grid";
+
+        HTMLElement typeLabel = add(form, "label", "");
+        add(typeLabel, "span", Labels.t("auth.identity", "로그인 방식"));
+        HTMLElement typeSelect = add(typeLabel, "select", "");
+        typeSelect.id = "user-type";
+        HTMLElement optLocal = add(typeSelect, "option", Labels.t("auth.local", "로컬 계정"));
+        optLocal.setAttribute("value", "local");
+        HTMLElement optSso = add(typeSelect, "option", "SSO");
+        optSso.setAttribute("value", "sso");
+
+        HTMLElement subjLabel = add(form, "label", "");
+        add(subjLabel, "span", Labels.t("auth.subject", "사용자 ID"));
+        HTMLElement subjInput = add(subjLabel, "input", "");
+        subjInput.id = "user-subject";
+        subjInput.setAttribute("maxlength", "255");
+        subjInput.setAttribute("placeholder", "예: alice@acme.example");
+        subjInput.setAttribute("required", "required");
+
+        HTMLElement roleLabel = add(form, "label", "");
+        add(roleLabel, "span", Labels.t("auth.role", "역할"));
+        HTMLElement roleSelect = add(roleLabel, "select", "");
+        roleSelect.id = "user-role";
+        HTMLElement optViewer = add(roleSelect, "option", Labels.t("auth.viewer", "조회자"));
+        optViewer.setAttribute("value", "viewer");
+        HTMLElement optOp = add(roleSelect, "option", Labels.t("auth.operator", "운영자"));
+        optOp.setAttribute("value", "operator");
+        HTMLElement optAdmin = add(roleSelect, "option", Labels.t("auth.admin", "관리자"));
+        optAdmin.setAttribute("value", "admin");
+
+        HTMLElement scopeLabel = add(form, "label", "");
+        add(scopeLabel, "span", Labels.t("auth.scope", "접근 범위"));
+        HTMLElement scopeSelect = add(scopeLabel, "select", "");
+        scopeSelect.id = "user-scope";
+        HTMLElement optOpen = add(scopeSelect, "option", "open");
+        optOpen.setAttribute("value", "open");
+        HTMLElement optSecure = add(scopeSelect, "option", "secure + open");
+        optSecure.setAttribute("value", "secure");
+
+        HTMLElement seatOwners = add(form, "fieldset", "");
+        seatOwners.id = "seat-owners";
+        add(seatOwners, "legend", Labels.t("auth.managedSeats", "원격 요청 승인 담당 에이전트"));
+        add(seatOwners, "div", "");
+
+        HTMLElement userErr = add(form, "p", "");
+        userErr.id = "user-error";
+        userErr.setAttribute("role", "alert");
+
+        HTMLElement formActions = add(form, "div", "");
+        formActions.className = "form-actions access-form-actions";
+        HTMLElement saveBtn = add(formActions, "button", Labels.t("auth.save", "권한 저장"));
+        saveBtn.setAttribute("type", "submit");
+        saveBtn.className = "dialog-btn-primary";
+
+        HTMLElement oidcPanel = add(access, "details", "");
+        oidcPanel.id = "oidc-panel";
+        oidcPanel.className = "rel-advanced oidc-inline-panel";
+        HTMLElement oidcSum = add(oidcPanel, "summary", "");
+        oidcSum.id = "configure-oidc";
+        oidcSum.className = "rel-advanced-summary";
+        Icons.inline(oidcSum, Icons.KEY);
+        add(oidcSum, "span", Labels.t("auth.provider", "OIDC (SSO) 공급자 설정"));
+        oidcPanel.addEventListener("toggle", evt -> {
+            if (oidcPanel.hasAttribute("open")) Host.configureOIDC();
+        });
+
+        HTMLElement oidcStatus = add(oidcPanel, "p", "");
+        oidcStatus.id = "oidc-status";
+        oidcStatus.className = "panel-sub";
+        oidcStatus.setAttribute("role", "status");
+
+        HTMLElement oidcForm = add(oidcPanel, "form", "");
+        oidcForm.id = "oidc-form";
+        oidcForm.className = "form-grid";
+        HTMLElement oidcIssuer = add(oidcForm, "md-outlined-text-field", "");
+        oidcIssuer.id = "oidc-issuer";
+        oidcIssuer.className = "form-span-full";
+        oidcIssuer.setAttribute("label", "Issuer URL");
+        oidcIssuer.setAttribute("required", "required");
+
+        HTMLElement oidcClient = add(oidcForm, "md-outlined-text-field", "");
+        oidcClient.id = "oidc-client";
+        oidcClient.setAttribute("label", "Client ID");
+        oidcClient.setAttribute("required", "required");
+
+        HTMLElement oidcCallback = add(oidcForm, "md-outlined-text-field", "");
+        oidcCallback.id = "oidc-callback";
+        oidcCallback.setAttribute("label", "Callback URL");
+        oidcCallback.setAttribute("required", "required");
+
+        HTMLElement oidcSecret = add(oidcForm, "md-outlined-text-field", "");
+        oidcSecret.id = "oidc-secret";
+        oidcSecret.className = "form-span-full";
+        oidcSecret.setAttribute("label", "Client secret");
+        oidcSecret.setAttribute("type", "password");
+        oidcSecret.setAttribute("autocomplete", "new-password");
+
+        HTMLElement keepLabel = add(oidcForm, "label", "");
+        keepLabel.className = "dialog-check form-span-full";
+        HTMLElement keepInput = add(keepLabel, "input", "");
+        keepInput.id = "keep-secret";
+        keepInput.setAttribute("type", "checkbox");
+        add(keepLabel, "span", Labels.t("auth.keepSecret", "저장된 시크릿 유지"));
+
+        HTMLElement oidcActions = add(oidcForm, "div", "");
+        oidcActions.className = "form-actions form-span-full";
+        HTMLElement oidcSave = add(oidcActions, "md-filled-button", Labels.t("auth.saveProvider", "공급자 저장"));
+        oidcSave.id = "oidc-save";
+        oidcSave.setAttribute("type", "submit");
+
+        Host.manageUsers();
     }
 
     private void renderDisplayPreferencesPanel(String zone, String tier) {

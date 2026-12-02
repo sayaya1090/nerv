@@ -39,45 +39,6 @@
   <p id="notice" role="status"></p><div id="nerv-view"></div></main>
 </div>
 <md-dialog id="confirm" type="alert"><svg slot="icon" id="confirm-icon" class="fa-icon" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M267.6 4.5l207.5 80.5 19.2 7.4 1.2 20.5c2.9 50-4.9 126.3-37.3 200.9-32.7 75.2-91.1 150-189.4 192.6l-12.7 5.5-12.7-5.5C144.9 463.9 86.6 389.2 53.9 313.9 21.5 239.3 13.7 162.9 16.6 113L17.8 92.5 37 85 244.5 4.5 256 0 267.6 4.5zm45.8 165.3L227.8 287.6c-19.3-20-33.7-34.9-43.2-44.7l-34.5 33.3c6.2 6.4 27.2 28.1 63.1 65.2l19.8 20.6 16.8-23.1 102.4-140.8 14.1-19.4-38.8-28.2-14.1 19.4z"/></svg><div slot="headline" id="confirm-title" data-i18n="shell.confirm.title">결정 확인</div><div slot="content"><p id="confirm-body"></p></div><div slot="actions"><md-outlined-button id="cancel" type="button" data-i18n="shell.cancel">취소</md-outlined-button><md-filled-button id="apply" type="button"><svg slot="icon" class="fa-icon" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M493 88.9l-18.8 25.9-256 352-22 30.3c-.7-.7-52.2-52.2-154.5-154.5L19 320 64.3 274.7c1.9 1.9 43.3 43.3 124.1 124.1l234-321.7 18.8-25.9 51.8 37.6z"/></svg><span id="apply-label" data-i18n="shell.apply">적용</span></md-filled-button></div></md-dialog>
-<dialog id="oidc-dialog" class="nerv-dialog" aria-labelledby="oidc-title">
-  <header class="dialog-head">
-    <p class="panel-kicker">SINGLE SIGN-ON</p>
-    <h2 id="oidc-title" data-i18n="auth.provider">OIDC 공급자</h2>
-    <p id="oidc-status" class="panel-sub" role="status"></p>
-  </header>
-  <form id="oidc-form" class="form-grid">
-    <md-outlined-text-field id="oidc-issuer" class="form-span-full" label="Issuer URL" required></md-outlined-text-field>
-    <md-outlined-text-field id="oidc-client" label="Client ID" required></md-outlined-text-field>
-    <md-outlined-text-field id="oidc-callback" label="Callback URL" required></md-outlined-text-field>
-    <md-outlined-text-field id="oidc-secret" class="form-span-full" label="Client secret" type="password" autocomplete="new-password"></md-outlined-text-field>
-    <label class="dialog-check form-span-full"><input type="checkbox" id="keep-secret"><span data-i18n="auth.keepSecret">저장된 시크릿 유지</span></label>
-    <div class="form-actions dialog-actions">
-      <md-outlined-button type="button" id="close-oidc" data-i18n="auth.close">닫기</md-outlined-button>
-      <md-filled-button type="submit" id="oidc-save" data-i18n="auth.saveProvider">공급자 저장</md-filled-button>
-    </div>
-  </form>
-</dialog>
-<dialog id="user-dialog" class="nerv-dialog" aria-labelledby="users-title">
-  <header class="dialog-head">
-    <p class="panel-kicker">CONSOLE ACCESS</p>
-    <h2 id="users-title" data-i18n="auth.users">사용자 관리</h2>
-    <p id="user-issuer" class="panel-sub"></p>
-  </header>
-  <ul id="user-list"></ul>
-  <output id="recovery-output" class="recovery-banner"></output>
-  <form id="user-form" class="user-form-grid">
-    <label><span data-i18n="auth.identity">로그인 방식</span><select id="user-type"><option value="local" data-i18n="auth.local">로컬 계정</option><option value="sso">SSO</option></select></label>
-    <label><span data-i18n="auth.subject">사용자 ID</span><input id="user-subject" maxlength="255" placeholder="예: alice@acme.example" required></label>
-    <label><span data-i18n="auth.role">역할</span><select id="user-role"><option value="viewer" data-i18n="auth.viewer">조회자</option><option value="operator" data-i18n="auth.operator">운영자</option><option value="admin" data-i18n="auth.admin">관리자</option></select></label>
-    <label><span data-i18n="auth.scope">접근 범위</span><select id="user-scope"><option value="open">open</option><option value="secure">secure + open</option></select></label>
-    <fieldset id="seat-owners"><legend data-i18n="auth.managedSeats">원격 요청 승인 담당 에이전트</legend><div></div></fieldset>
-    <p id="user-error" role="alert"></p>
-    <div class="dialog-actions">
-      <button type="button" id="close-users" class="dialog-btn-secondary" data-i18n="auth.close">닫기</button>
-      <button type="submit" class="dialog-btn-primary" data-i18n="auth.save">권한 저장</button>
-    </div>
-  </form>
-</dialog>
 <md-snackbar id="snackbar" closeable></md-snackbar>
 <noscript>운영 콘솔을 사용하려면 JavaScript를 활성화하세요. / Enable JavaScript to use the operations console.</noscript>
 </body></html>

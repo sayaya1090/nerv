@@ -5448,38 +5448,29 @@ details[open] > .doc-reader-summary,
   margin: 12px 0 8px;
 }
 
-.access-cards-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-  gap: 14px;
-}
-.access-item-card {
+.access-head-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 18px;
-  border-radius: 14px;
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container-low, var(--md-sys-color-surface));
+  flex-wrap: wrap;
+  gap: 10px;
 }
-.access-item-text {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
+#user-issuer {
+  font-size: 0.82rem;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow-wrap: anywhere;
 }
-.access-item-text strong {
-  font-size: 0.95rem;
-  color: var(--md-sys-color-on-surface);
+.access-form-actions {
+  grid-column: 1 / -1;
+  margin-top: 4px;
 }
-.access-item-text .panel-sub {
-  margin: 0;
-  font-size: 0.83rem;
-  line-height: 1.45;
+.oidc-inline-panel {
+  margin-top: 18px;
 }
-.access-item-card > :is(md-filled-button, md-outlined-button) {
-  flex-shrink: 0;
+.oidc-inline-panel #oidc-status {
+  margin: 8px 0 12px;
+}
+#oidc-form .form-span-full {
+  grid-column: 1 / -1;
 }
 
 #local-login:not([hidden]) {

@@ -431,7 +431,6 @@
   function endSession(message = "") {
     epoch++;
     externalLogin = false; canOperate = false; canSwitchZone = false;
-    $("user-dialog").close();$("oidc-dialog").close();
     token = ""; zone = ""; menus = []; manager = false;
     lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
     evidenceInvalidated?.("*");
@@ -1886,24 +1885,42 @@ Use available project context. Return only JSON with title (string) and mileston
     } catch(err){fail(err);}
   }
   async function configureOIDC() {
-    const dialog=$("oidc-dialog"), current=epoch;
+    const form=$("oidc-form"), panel=$("oidc-panel"), current=epoch;
+    if(!form)return;
+    if(panel)panel.open=true;
+    if(!form.dataset.bound){
+      form.dataset.bound="1";
+      form.onsubmit=async e=>{
+        e.preventDefault();
+        try {
+          await request("/api/settings/oidc",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+            issuer:$("oidc-issuer").value.trim(),client_id:$("oidc-client").value.trim(),callback:$("oidc-callback").value.trim(),
+            client_secret:$("oidc-secret").value,keep_secret:$("keep-secret").checked})});
+          $("oidc-secret").value="";
+          showToast(t("auth.savedProvider","공급자를 저장했습니다. 웹 서버 재시작 후 적용됩니다."));
+        }catch(err){$("oidc-status").textContent=err.message;}
+      };
+    }
     try {
       const cfg=await request("/api/settings/oidc");
-      if(current!==epoch)return;
+      if(current!==epoch || !$("oidc-issuer"))return;
       $("oidc-issuer").value=cfg.issuer||""; $("oidc-client").value=cfg.client_id||"";
       $("oidc-callback").value=cfg.callback||location.origin+BASE+"/auth/callback";
       $("oidc-secret").value=""; $("keep-secret").checked=!!cfg.has_secret;
       $("keep-secret").disabled=!cfg.has_secret;
-      for(const id of ["oidc-issuer","oidc-client","oidc-callback","oidc-secret","oidc-save"])$(id).disabled=!!cfg.environment_managed;
+      for(const id of ["oidc-issuer","oidc-client","oidc-callback","oidc-secret","oidc-save"]){
+        const el=$(id); if(el)el.disabled=!!cfg.environment_managed;
+      }
       $("oidc-status").textContent=cfg.environment_managed?t("auth.env","서버 환경변수에서 관리 중입니다."):t("auth.restart","저장 후 웹 서버를 재시작하면 적용됩니다.");
-      dialog.showModal();
-    }catch(err){fail(err);}
+    }catch(err){if($("oidc-status"))$("oidc-status").textContent=err.message;}
   }
   function setupUserManagement() {
-    const dialog=$("user-dialog"), role=$("user-role"), scope=$("user-scope"), subject=$("user-subject"), type=$("user-type");
     let issuer="", seats=[];
     function seatOptions(selected=[]) {
-      const box=$("seat-owners").querySelector("div");box.replaceChildren();
+      const box=$("seat-owners")?.querySelector("div");
+      const role=$("user-role"), scope=$("user-scope");
+      if(!box || !role || !scope)return;
+      box.replaceChildren();
       $("seat-owners").hidden=role.value==="viewer";
       for(const seat of seats.filter(s=>scope.value==="secure"||s.zone==="open")){
         const label=document.createElement("label"), input=document.createElement("input");
@@ -1911,31 +1928,38 @@ Use available project context. Return only JSON with title (string) and mileston
         label.append(input,document.createTextNode(input.value));box.append(label);
       }
     }
-    function selectedSeats(){return Array.from($("seat-owners").querySelectorAll("input:checked"),el=>el.value);}
-    const setScope=()=>{scope.disabled=role.value==="admin"; if(scope.disabled)scope.value="secure";seatOptions(selectedSeats());};
-    role.onchange=setScope;scope.onchange=setScope;
+    function selectedSeats(){return Array.from($("seat-owners")?.querySelectorAll("input:checked")||[],el=>el.value);}
+    const setScope=()=>{
+      const role=$("user-role"), scope=$("user-scope");
+      if(!role || !scope)return;
+      scope.disabled=role.value==="admin"; if(scope.disabled)scope.value="secure";
+      seatOptions(selectedSeats());
+    };
     async function load() {
       const current=epoch;
+      const list=$("user-list"), role=$("user-role"), scope=$("user-scope"), subject=$("user-subject"), type=$("user-type");
+      if(!list || !role || !scope || !subject || !type)return;
       const [data,agents]=await Promise.all([request("/api/users"),request("/api/seats?zone=secure")]);
-      if(current!==epoch)return;
+      if(current!==epoch || !$("user-list"))return;
       issuer=data.issuer||""; seats=Object.values(agents.seats||{});
-      type.querySelector('[value="sso"]').disabled=!issuer;
-      $("user-issuer").textContent=issuer;
+      const ssoOpt=type.querySelector('[value="sso"]');
+      if(ssoOpt)ssoOpt.disabled=!issuer;
+      if($("user-issuer"))$("user-issuer").textContent=issuer;
       seatOptions(selectedSeats());
-      const list=$("user-list"); list.replaceChildren();
+      list.replaceChildren();
       for(const user of data.users || []) {
         const row=document.createElement("li"), local=user.issuer==="urn:nerv:local";
         function button(label,fn){
           const b=document.createElement("md-text-button");b.textContent=label;b.onclick=async()=>{
-            try{await fn();}catch(err){$("user-error").textContent=err.message;}
+            try{await fn();}catch(err){if($("user-error"))$("user-error").textContent=err.message;}
           };row.append(b);
         }
         button(user.subject+" · "+(local?t("auth.local","로컬 계정"):"SSO")+" · "+t("auth."+user.role,user.role)+" · "+user.scope,()=>{
           subject.value=user.subject;type.value=local?"local":"sso";role.value=user.role;scope.value=user.scope;setScope();seatOptions(user.managed_seats||[]);
         });
         if(local)button(t("auth.issueCode","비밀번호 설정 코드 발급"),async()=>{
-          const data=await request("/api/users/recovery",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(user)});
-          if(current===epoch)$("recovery-output").textContent=user.subject+" · "+t("auth.validCode","15분간 유효한 일회용 코드")+" · "+data.code;
+          const res=await request("/api/users/recovery",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(user)});
+          if(current===epoch && $("recovery-output"))$("recovery-output").textContent=user.subject+" · "+t("auth.validCode","15분간 유효한 일회용 코드")+" · "+res.code;
         });
         button(t("auth.end","세션 종료"),()=>save(user,"POST"));
         button(t("auth.revoke","접근 회수"),()=>save(user,"DELETE"));
@@ -1943,31 +1967,26 @@ Use available project context. Return only JSON with title (string) and mileston
       }
     }
     async function save(user,method) {
-      $("user-error").textContent="";$("recovery-output").textContent="";
+      if($("user-error"))$("user-error").textContent="";
+      if($("recovery-output"))$("recovery-output").textContent="";
       await request(method==="POST"?"/api/users/end-sessions":"/api/users",{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(user)});
-      subject.value="";seatOptions();await load();
+      if($("user-subject"))$("user-subject").value="";
+      seatOptions();await load();
     }
     openUserManagement=async ()=>{
-      const current=epoch;$("user-error").textContent="";$("recovery-output").textContent="";
-      try {await load();if(current===epoch)dialog.showModal();}catch(e){fail(e);}
-    };
-    $("close-users").onclick=()=>dialog.close();
-    dialog.onclose=()=>{$("recovery-output").textContent="";};
-    $("user-form").onsubmit=async e=>{
-      e.preventDefault();
-      try {await save({issuer:type.value==="local"?"urn:nerv:local":issuer,subject:subject.value.trim(),role:role.value,scope:scope.value,managed_seats:role.value==="viewer"?[]:selectedSeats()},"PUT");}
-      catch(err){$("user-error").textContent=err.message;}
-    };
-    $("close-oidc").onclick=()=>$("oidc-dialog").close();
-    $("oidc-dialog").onclose=()=>{$("oidc-secret").value="";};
-    $("oidc-form").onsubmit=async e=>{
-      e.preventDefault();
-      try {
-        await request("/api/settings/oidc",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
-          issuer:$("oidc-issuer").value.trim(),client_id:$("oidc-client").value.trim(),callback:$("oidc-callback").value.trim(),
-          client_secret:$("oidc-secret").value,keep_secret:$("keep-secret").checked})});
-        $("oidc-dialog").close();showToast(t("auth.savedProvider","공급자를 저장했습니다. 웹 서버 재시작 후 적용됩니다."));
-      }catch(err){$("oidc-status").textContent=err.message;}
+      const form=$("user-form"), role=$("user-role"), scope=$("user-scope"), subject=$("user-subject"), type=$("user-type");
+      if(!form || !role || !scope || !subject || !type)return;
+      if(!form.dataset.bound){
+        form.dataset.bound="1";
+        role.onchange=setScope;scope.onchange=setScope;
+        form.onsubmit=async e=>{
+          e.preventDefault();
+          try {await save({issuer:type.value==="local"?"urn:nerv:local":issuer,subject:subject.value.trim(),role:role.value,scope:scope.value,managed_seats:role.value==="viewer"?[]:selectedSeats()},"PUT");}
+          catch(err){if($("user-error"))$("user-error").textContent=err.message;}
+        };
+      }
+      if($("user-error"))$("user-error").textContent="";
+      try {await load();}catch(e){if($("user-error"))$("user-error").textContent=e.message;}
     };
   }
   async function start() {
