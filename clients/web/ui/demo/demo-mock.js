@@ -508,7 +508,7 @@
   }
   function menus(role, z) {
     const list = [];
-    if (z === "secure" && role === "manager") list.push({id: "inbox", title: "결정 수신함", path: "/inbox", badge: pending().length});
+    if (z === "secure" && role === "manager") list.push({id: "inbox", title: "결정 수신함", path: "/inbox", badge: pending().length + pendingRemoteHandoffs(z).length});
     list.push(
       {id: "cases", title: "케이스", path: "/cases", badge: visibleCases(z).filter(c => !c.archived).length},
       {id: "releases", title: "릴리즈 및 배포", path: "/releases"},
@@ -2236,15 +2236,15 @@
         const userRole = String(body.role || "viewer").trim();
         const scope = userRole === "admin" ? "secure" : String(body.scope || "open").trim();
         if (!subject) return json(400, {error: "subject is required"});
-        const entry = {issuer: state.usersIssuer, subject, role: userRole, scope};
-        const idx = state.users.findIndex(u => u.subject === subject);
+        const entry = {issuer: body.issuer || state.usersIssuer, subject, role: userRole, scope, managed_seats:body.managed_seats || []};
+        const idx = state.users.findIndex(u => u.subject === subject && u.issuer === entry.issuer);
         if (idx >= 0) state.users[idx] = entry;
         else state.users.push(entry);
         return json(200, {user: entry, users: state.users});
       }
       if (path === "/api/users" && method === "DELETE") {
         const subject = String(body.subject || "").trim();
-        state.users = state.users.filter(u => u.subject !== subject);
+        state.users = state.users.filter(u => u.subject !== subject || u.issuer !== body.issuer);
         return json(200, {revoked: true, subject});
       }
       if (path === "/api/users/end-sessions" && method === "POST") {
@@ -2614,6 +2614,7 @@
     const z = zr.zone;
     switch (path) {
       case "/api/menus": return json(200, menus(role, z));
+      case "/api/settings/oidc": return role === "manager" ? json(200,{issuer:state.usersIssuer,client_id:"demo",environment_managed:true}) : json(403,{error:"administrator required"});
       case "/api/users": {
         if (role !== "manager") return json(403, {error: "manager privilege required"});
         return json(200, {issuer: state.usersIssuer, users: state.users});
@@ -2672,7 +2673,7 @@
           const st = idx === 0 ? "working" : (idx === 1 ? "idle" : "stopped");
           return [s.seat_id, {state: st, alive: st !== "stopped", active_runs: st === "working" ? 1 : 0}];
         }));
-        return json(200, {snapshot_token: snapshot(items), items, assignees, inquiries, seat_sessions, seat_session_meta, preferred_sessions, seat_runtime_states, case_seats, case_sessions, case_links, doc_refs, ci_reports, gitops_reports});
+        return json(200, {remote_requests: pendingRemoteHandoffs(z), snapshot_token: snapshot(items), items, assignees, inquiries, seat_sessions, seat_session_meta, preferred_sessions, seat_runtime_states, case_seats, case_sessions, case_links, doc_refs, ci_reports, gitops_reports});
       }
       case "/api/cases": {
         const vaults = state.settings.vaults.filter(v => z === "secure" || v.zone === "open").map(v => ({name: v.name, zone: v.zone}));
@@ -2717,7 +2718,7 @@
         }
         return json(200, {
           zone: z,
-          remote_nodes: remoteNodesFor(z),
+          local_node: "node-seoul-hq", remote_nodes: remoteNodesFor(z),
           deployment_tier: state.settings.deployment_tier,
           endpoints: (state.settings.endpoints || []).map(e => e.name),
           endpoint_profiles: (state.settings.endpoints || [])

@@ -55,6 +55,12 @@ public class Settings implements EntryPoint {
             return;
         }
 
+        HTMLElement access=add(root(),"section",""); access.className="flow-panel form-panel";
+        HTMLElement header=add(access,"header","");header.className="panel-head";
+        add(header,"h3",Labels.t("auth.access","사용자 및 로그인"));
+        HTMLElement actions=add(access,"footer","");actions.className="form-actions";
+        actionWithIcon(actions,Labels.t("auth.users","사용자 관리"),Host::manageUsers,false,Icons.USERS,false).id="manage-users";
+        actionWithIcon(actions,Labels.t("auth.provider","OIDC 공급자"),Host::configureOIDC,false,Icons.KEY,false).id="configure-oidc";
         renderDoctorPanel();
         renderRuntimeConfigEditor(payload);
     }

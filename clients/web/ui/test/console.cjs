@@ -882,14 +882,6 @@ async function run() {
         await route.fulfill({json:{issuer:'https://identity.example',users}});
       });
     });
-    await usersPage.route('**/api/cluster?zone=secure',route=>route.fulfill({json:{
-      local:{node_id:'node-a',zone:'secure',online:true,seats:[{id:'tester'}]},
-      peers:[{node_id:'node-b',zone:'secure',online:true,seats:[{id:'tester',environment:'Windows'}]}]
-    }}));
-    await usersPage.locator('#cluster-open').click();
-    await usersPage.locator('#cluster-nodes [data-key="local"]').getByText('tester',{exact:true}).waitFor();
-    await usersPage.locator('#cluster-nodes [data-key="peer/node-b"]').getByText('tester · Windows',{exact:true}).waitFor();
-    await usersPage.locator('#cluster-close').click();
     const handoffJob={node:'lab',id:'r1',parent:'CASE-1',seat:'review',zone:'secure',project:'payments',
       expires:new Date(Date.now()+60000).toISOString(),request:'Test the checkout',expected:'Report',status:'pending'};
     let returned;
@@ -901,22 +893,47 @@ async function run() {
         await route.fulfill({json:{saved:true}});
       }else await route.fulfill({json:{requests:returned?[]:[handoffJob]}});
     });
-    await usersPage.locator('#remote-work').click();
+    await usersPage.route('**/api/inbox?zone=secure', async route=>{
+      const response=await route.fetch(), body=await response.json();
+      await route.fulfill({response,json:{...body,remote_requests:returned?[]:[handoffJob]}});
+    });
+    await usersPage.evaluate(()=>window.NervConsole.go('/inbox'));
     await usersPage.getByRole('button',{name:'실행 승인',exact:true}).click();
-    await usersPage.locator('#remote-items textarea').fill('Reviewed result');
+    await usersPage.locator('[data-handoff="lab/r1"] textarea').fill('Reviewed result');
     await usersPage.getByRole('button',{name:'검토한 결과 보내기',exact:true}).click();
-    await usersPage.locator('#remote-items').getByText('대기 중인 원격 요청이 없습니다.').waitFor();
+    await usersPage.locator('[data-handoff]').waitFor({state:'detached'});
     assert.equal(returned,'Reviewed result');
-    await usersPage.locator('#remote-close').click();
+    await usersPage.locator('#open-settings').click();
     await usersPage.locator('#manage-users').click();
+    await usersPage.locator('#user-type').selectOption('sso');
     await usersPage.locator('#user-subject').fill('tester');
     await usersPage.locator('#user-role').selectOption('operator');
     await usersPage.locator('#user-form button').click();
-    await usersPage.locator('#user-list').getByRole('button',{name:'tester · 운영자 · open'}).click();
+    await usersPage.locator('#user-list').getByRole('button',{name:'tester · SSO · 운영자 · open'}).click();
     assert.equal(await usersPage.locator('#user-subject').inputValue(),'tester');
     await usersPage.locator('#user-list').getByRole('button',{name:'접근 회수'}).click();
     await usersPage.locator('#user-list li').waitFor({state:'detached'});
     await usersPage.unrouteAll({behavior:'wait'}); await usersPage.close();
+
+    const adminPage=await login(tokens.secure_token,'/settings');
+    await adminPage.locator('#manage-users').click();
+    await adminPage.locator('#user-subject').fill('local-reviewer');
+    await adminPage.locator('#user-form button').click();
+    await adminPage.getByRole('button',{name:'비밀번호 설정 코드 발급'}).click();
+    const output=adminPage.locator('#recovery-output');
+    await output.getByText(/local-reviewer/).waitFor();
+    const code=(await output.textContent()).match(/[0-9a-f]{64}$/)[0];
+    await adminPage.close();
+    const reviewer=await browser.newPage();
+    await reviewer.goto(url);
+    await reviewer.locator('#recover-switch').click();
+    await reviewer.locator('#local-subject input').fill('local-reviewer');
+    await reviewer.locator('#local-password input').fill('local-reviewer-test-password');
+    await reviewer.locator('#local-code input').fill(code);
+    await reviewer.locator('#local-submit').click();
+    await reviewer.locator('#workspace').waitFor();
+    assert.equal(await reviewer.locator('#zone').getAttribute('disabled') !== null,true);
+    await reviewer.close();
 
     const create = await login(tokens.secure_token,'/seats',page => page.route('**/api/seats?zone=secure',async route => {
       const response = await route.fetch();
@@ -926,7 +943,7 @@ async function run() {
       body.native_routes = [{template:body.templates[0].id,delegate:'codex',zone:'secure'}];
       await route.fulfill({response,json:body});
     }));
-    const remoteCard = create.locator('md-outlined-card').filter({has:create.getByRole('heading',{name:'node-b',exact:true})});
+    const remoteCard = create.locator('[data-remote-seat="node-b/orders-api"]');
     await remoteCard.getByText('Remote review',{exact:true}).waitFor();
     assert.equal(await remoteCard.locator('button,a,input,md-filled-button,md-outlined-button').count(),0);
     await create.locator('[data-seat-card="orders-api"] .ask-seat-shortcut-btn').waitFor();

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"flag"
 	"fmt"
@@ -245,19 +246,43 @@ func main() {
 
 	}
 	var provider web.IdentityProvider
-	if issuer := os.Getenv("NERV_OIDC_ISSUER"); issuer != "" {
+	realState, err := filepath.EvalSymlinks(statePath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	realState, err = filepath.Abs(realState)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	oidcFile := filepath.Join(webcred.Directory(), fmt.Sprintf("%x.oidc.json", sha256.Sum256([]byte(realState))))
+	envOIDC := os.Getenv("NERV_OIDC_ISSUER") != ""
+	settings := web.OIDCSettings{}
+	if envOIDC {
+		settings = web.OIDCSettings{Issuer: os.Getenv("NERV_OIDC_ISSUER"), ClientID: os.Getenv("NERV_OIDC_CLIENT_ID"), Callback: os.Getenv("NERV_OIDC_CALLBACK"), Secret: os.Getenv("NERV_OIDC_CLIENT_SECRET")}
+	} else {
+		settings, err = web.ReadOIDCSettings(oidcFile)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "cannot read saved OIDC settings:", err)
+		}
+	}
+	os.Unsetenv("NERV_OIDC_CLIENT_SECRET")
+	if settings.Issuer != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		secret := os.Getenv("NERV_OIDC_CLIENT_SECRET")
-		os.Unsetenv("NERV_OIDC_CLIENT_SECRET")
-		provider, err = web.NewOIDC(ctx, issuer, os.Getenv("NERV_OIDC_CLIENT_ID"), secret, os.Getenv("NERV_OIDC_CALLBACK"))
+		provider, err = web.NewOIDC(ctx, settings.Issuer, settings.ClientID, settings.Secret, settings.Callback)
 		cancel()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "OIDC initialization:", err)
-			os.Exit(1)
+			if envOIDC {
+				os.Exit(1)
+			}
 		}
 	}
 	srv, err := web.NewServer(svc, st, web.Config{
 		IdentityProvider:        provider,
+		OIDCFile:                oidcFile,
+		EnvironmentOIDC:         envOIDC,
 		UserFile:                filepath.Join(statePath, "web-users.json"),
 		NodeCatalog:             directory,
 		SessionToken:            os.Getenv("NERV_WEB_TOKEN"),

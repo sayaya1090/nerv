@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
 )
 
@@ -35,8 +35,7 @@ type oidcLogin struct {
 
 func NewOIDC(ctx context.Context, issuer, id, secret, callback string) (IdentityProvider, error) {
 	for _, v := range []string{issuer, callback} {
-		u, err := url.Parse(v)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
+		if !validOIDCURL(v) {
 			return nil, errors.New("OIDC issuer and callback require absolute HTTPS URLs")
 		}
 	}
@@ -91,10 +90,11 @@ func (o *oidcLogin) Identify(ctx context.Context, code, nonce, verifier string) 
 }
 
 type userGrant struct {
-	Issuer  string    `json:"issuer"`
-	Subject string    `json:"subject"`
-	Role    string    `json:"role"`
-	Scope   zone.Zone `json:"scope"`
+	ManagedSeats []string  `json:"managed_seats,omitempty"`
+	Issuer       string    `json:"issuer"`
+	Subject      string    `json:"subject"`
+	Role         string    `json:"role"`
+	Scope        zone.Zone `json:"scope"`
 }
 
 func (g userGrant) valid() bool {
@@ -110,18 +110,28 @@ type nodeUsers struct {
 	mu       sync.Mutex
 	provider IdentityProvider
 	path     string
-	grants   []userGrant
+	grants   []storedUser
+	dummy    string
+	checks   chan struct{}
+	attempts map[string]attempts
 	sessions map[string]*loginSession
 }
 
 func loadNodeUsers(provider IdentityProvider, path string) (*nodeUsers, error) {
-	if provider == nil {
+	if provider == nil && path == "" {
 		return nil, nil
 	}
 	if path == "" {
 		return nil, errors.New("missing node user store")
 	}
 	u := &nodeUsers{provider: provider, path: path, sessions: make(map[string]*loginSession)}
+	dummy, err := bcrypt.GenerateFromPassword([]byte("dummy authentication timing"), 12)
+	if err != nil {
+		return nil, err
+	}
+	u.dummy = string(dummy)
+	u.checks = make(chan struct{}, 4)
+	u.attempts = make(map[string]attempts)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return u, nil
@@ -133,18 +143,27 @@ func loadNodeUsers(provider IdentityProvider, path string) (*nodeUsers, error) {
 		return nil, err
 	}
 	for i, g := range u.grants {
-		if !g.valid() || grantIndex(u.grants[:i], g) >= 0 {
+		if !g.valid() || grantIndex(u.grants[:i], g.userGrant) >= 0 {
 			return nil, errors.New("invalid or duplicate node grant")
 		}
 	}
 	return u, nil
 }
-func grantIndex(rows []userGrant, g userGrant) int {
-	return slices.IndexFunc(rows, func(r userGrant) bool { return r.Issuer == g.Issuer && r.Subject == g.Subject })
+func grantIndex(rows []storedUser, g userGrant) int {
+	return slices.IndexFunc(rows, func(r storedUser) bool { return r.Issuer == g.Issuer && r.Subject == g.Subject })
 }
 func (u *nodeUsers) update(g userGrant, remove bool) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	record := storedUser{userGrant: g}
+	if i := grantIndex(u.grants, g); i >= 0 {
+		record = u.grants[i]
+		record.userGrant = g
+	}
+	return u.replaceLocked(record, remove)
+}
+func (u *nodeUsers) replaceLocked(record storedUser, remove bool) error {
+	g := record.userGrant
 	rows := slices.Clone(u.grants)
 	i := grantIndex(rows, g)
 	if remove {
@@ -152,9 +171,9 @@ func (u *nodeUsers) update(g userGrant, remove bool) error {
 			rows = slices.Delete(rows, i, i+1)
 		}
 	} else if i >= 0 {
-		rows[i] = g
+		rows[i] = record
 	} else {
-		rows = append(rows, g)
+		rows = append(rows, record)
 	}
 	f, err := os.CreateTemp(filepath.Dir(u.path), ".users-*")
 	if err != nil {
@@ -187,13 +206,7 @@ func (u *nodeUsers) revokeLocked(g userGrant) {
 		}
 	}
 }
-func (u *nodeUsers) start(ctx context.Context, subject string, until time.Time) (string, error) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	i := grantIndex(u.grants, userGrant{Issuer: u.provider.Issuer(), Subject: subject})
-	if i < 0 || !until.After(time.Now()) {
-		return "", errors.New("no active node grant")
-	}
+func (u *nodeUsers) sessionLocked(ctx context.Context, g userGrant, until time.Time) (string, error) {
 	tok, err := randomHexToken()
 	if err != nil {
 		return "", err
@@ -202,7 +215,7 @@ func (u *nodeUsers) start(ctx context.Context, subject string, until time.Time) 
 		until = limit
 	}
 	life, cancel := context.WithDeadline(ctx, until)
-	u.sessions[tok] = &loginSession{u.grants[i], life, cancel}
+	u.sessions[tok] = &loginSession{g, life, cancel}
 	context.AfterFunc(life, func() { u.mu.Lock(); defer u.mu.Unlock(); delete(u.sessions, tok) })
 	return tok, nil
 }
@@ -231,7 +244,7 @@ func loginParam(secret, purpose string) string {
 }
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if s.users == nil {
+	if s.users == nil || s.users.provider == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -242,7 +255,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	if s.users == nil {
+	if s.users == nil || s.users.provider == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -279,17 +292,42 @@ func (s *Server) manageUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "GET" {
 		u.mu.Lock()
-		rows := slices.Clone(u.grants)
+		rows := make([]userGrant, 0, len(u.grants))
+		for _, rec := range u.grants {
+			rows = append(rows, rec.userGrant)
+		}
 		u.mu.Unlock()
-		writeNoStoreJSON(w, 200, map[string]any{"issuer": u.provider.Issuer(), "users": rows})
+		writeNoStoreJSON(w, 200, map[string]any{"issuer": u.externalIssuer(), "users": rows})
 		return
 	}
 	var g userGrant
 	if !decodeRequiredJSONBody(w, r, &g) {
 		return
 	}
-	if !g.valid() || (r.Method == "PUT" && g.Issuer != u.provider.Issuer()) {
+	if !g.valid() || (r.Method == "PUT" && g.Issuer != localIssuer && g.Issuer != u.externalIssuer()) {
 		writeJSONError(w, 400, "invalid user grant")
+		return
+	}
+	if r.Method == "PUT" && len(g.ManagedSeats) > 0 {
+		seats, err := s.svc.ListSeats(r.Context(), g.Scope)
+		if err != nil {
+			writeJSONError(w, 500, "cannot load seats")
+			return
+		}
+		for _, id := range g.ManagedSeats {
+			if _, ok := seats[id]; !ok || g.Role == "viewer" {
+				writeJSONError(w, 400, "agent manager must have work access to the selected seats")
+				return
+			}
+		}
+	}
+	if r.URL.Path == "/api/users/recovery" {
+		code, err := u.issueRecovery(g)
+		if err != nil {
+			writeJSONError(w, 400, "cannot issue recovery code")
+			return
+		}
+		writeNoStoreJSON(w, 200, map[string]string{"code": code})
 		return
 	}
 	if r.Method == "POST" {
@@ -348,4 +386,11 @@ func (s *Server) allowCaseWork(w http.ResponseWriter, r *http.Request, id string
 		return false
 	}
 	return true
+}
+
+func (u *nodeUsers) externalIssuer() string {
+	if u == nil || u.provider == nil {
+		return ""
+	}
+	return u.provider.Issuer()
 }

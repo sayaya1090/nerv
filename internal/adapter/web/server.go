@@ -52,6 +52,8 @@ const sessionCookieName = "__nerv_session"
 type Config struct {
 	IdentityProvider        IdentityProvider
 	UserFile                string
+	OIDCFile                string
+	EnvironmentOIDC         bool
 	NodeCatalog             *nodecatalog.Catalog
 	SessionToken            string            // manager token granting both secure & open zone access
 	OpenToken               string            // optional restricted viewer token confined strictly to open zone
@@ -112,6 +114,8 @@ const (
 // enforcing Host-header DNS-rebinding checks, mandatory token auth across ALL `/api/*` routes,
 // zone-bound token privileges, mandatory snapshot tokens, and symlink-safe static serving.
 type Server struct {
+	oidcFile             string
+	envOIDC              bool
 	users                *nodeUsers
 	nodeCatalog          *nodecatalog.Catalog
 	svc                  *app.Service
@@ -250,6 +254,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		_ = svc.ReconcileStalledAgentClarifyCases(bgCtx)
 	}
 	s := &Server{
+		oidcFile: cfg.OIDCFile, envOIDC: cfg.EnvironmentOIDC,
 		users:                users,
 		nodeCatalog:          cfg.NodeCatalog,
 		svc:                  svc,
@@ -425,8 +430,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /auth/options", func(w http.ResponseWriter, r *http.Request) {
-		writeNoStoreJSON(w, 200, map[string]bool{"oidc": s.users != nil})
+		writeNoStoreJSON(w, 200, map[string]bool{"oidc": s.users.externalIssuer() != "", "local": s.users != nil})
 	})
+	s.mux.HandleFunc("POST /auth/password", s.localPassword)
+	s.mux.HandleFunc("POST /auth/recover", s.localPassword)
+	s.mux.HandleFunc("POST /api/users/recovery", s.manageUsers)
 	s.mux.HandleFunc("GET /auth/login", s.login)
 	s.mux.HandleFunc("GET /auth/callback", s.callback)
 	s.mux.HandleFunc("POST /api/logout", s.logout)
@@ -491,6 +499,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/telemetry/usage", s.handleTelemetryUsage)
 	s.mux.HandleFunc("GET /api/agents", s.handleAgents)
 	s.mux.HandleFunc("POST /api/scheduler/run", s.handleSchedulerRun)
+	s.mux.HandleFunc("GET /api/settings/oidc", s.oidcSettings)
+	s.mux.HandleFunc("PUT /api/settings/oidc", s.oidcSettings)
 	s.mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	s.mux.HandleFunc("POST /api/settings", s.handleSaveSettings)
 	s.mux.HandleFunc("GET /api/doctor", s.handleDoctor)
@@ -505,9 +515,12 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var menus []MenuEntry
+	remoteCount := len(s.managedHandoffs(r, z))
 	if z == zone.Secure && s.authenticate(r) == privSecureManager {
 		inbox, _ := s.reviewInbox(r.Context())
-		menus = append(menus, MenuEntry{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: len(inbox)})
+		menus = append(menus, MenuEntry{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: len(inbox) + remoteCount})
+	} else if s.canManageHandoffs(r, z) {
+		menus = append(menus, MenuEntry{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: remoteCount})
 	}
 	caseIDs, _ := s.store.ListCases(r.Context())
 	visibleCases := 0
@@ -526,35 +539,29 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 		MenuEntry{ID: "agents", Title: "런타임 상태", Path: "/agents"},
 		MenuEntry{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
 	)
-	remoteWork := s.nodeCatalog != nil && (canOperate(r) || s.authenticate(r) == privSecureManager)
-	pending := 0
-	if remoteWork {
-		pending = s.nodeCatalog.PendingHandoffs(z)
-	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":            z,
 		"can_switch_zone": s.authenticate(r) != privOpenOnly,
 		"can_operate":     canOperate(r) || s.authenticate(r) == privSecureManager,
-		"remote_work":     remoteWork,
-		"remote_pending":  pending,
 		"user_management": s.authenticate(r) == privSecureManager,
-		"external_login":  s.users != nil,
+		"external_login":  s.users.externalIssuer() != "",
 		"can_manage":      s.authenticate(r) == privSecureManager,
 		"menus":           menus,
 	})
 }
 
 func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
-	if s.authenticate(r) != privSecureManager {
-		writeJSONError(w, http.StatusForbidden, "manager decision inbox requires secure manager privilege")
-		return
-	}
 	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
 		return
 	}
-	if z != zone.Secure {
-		writeJSONError(w, http.StatusForbidden, "manager decision inbox requires secure zone")
+	remote := s.managedHandoffs(r, z)
+	if s.authenticate(r) != privSecureManager || z != zone.Secure {
+		if !s.canManageHandoffs(r, z) {
+			writeJSONError(w, 403, "inbox access denied")
+			return
+		}
+		writeNoStoreJSON(w, 200, map[string]any{"remote_requests": remote})
 		return
 	}
 	items, err := s.reviewInbox(r.Context())
@@ -632,6 +639,7 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), zone.Secure, seats, seatInquiries, nil, nil, nil)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"snapshot_token":      webInboxSnapshot(items),
+		"remote_requests":     remote,
 		"items":               items,
 		"inquiries":           inquiriesByDec,
 		"assignees":           assigneesByDec,
@@ -640,13 +648,13 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		"preferred_sessions":  s.svc.PreferredSessions(zone.Secure, seatSessionMeta),
 		"seat_runtime_states": s.svc.SeatRuntimeStates(zone.Secure, s.svc.ListActiveRuns(zone.Secure)),
 		"case_sessions":       caseSessionsByCase,
-		"case_seats":         caseSeats,
-		"case_goals":         caseGoals,
-		"case_links":         caseLinksByCase,
-		"ci_reports":         ciByDec,
-		"gitops_reports":     gitopsByDec,
-		"canary_reports":     canaryByDec,
-		"doc_refs":           docRefsByDec,
+		"case_seats":          caseSeats,
+		"case_goals":          caseGoals,
+		"case_links":          caseLinksByCase,
+		"ci_reports":          ciByDec,
+		"gitops_reports":      gitopsByDec,
+		"canary_reports":      canaryByDec,
+		"doc_refs":            docRefsByDec,
 	})
 }
 
@@ -872,7 +880,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		RecentOutputs    []app.CaseAgentOutputEntry     `json:"recent_outputs,omitempty"`
 		PeerWork         []app.PeerWork                 `json:"peer_work,omitempty"`
 		Steps            []app.CaseStep                 `json:"steps,omitempty"`
-		SubmittedResults []app.AssignmentResult `json:"submitted_results,omitempty"`
+		SubmittedResults []app.AssignmentResult         `json:"submitted_results,omitempty"`
 		RemovedSteps     []app.CaseStep                 `json:"removed_steps,omitempty"`
 		CanArchive       bool                           `json:"can_archive"`
 		Archived         bool                           `json:"archived,omitempty"`
@@ -1519,12 +1527,15 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 	}
 	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, inquiries, nil, nil, nil)
 	var remote []nodecatalog.Node
+	var localNode string
 	if s.nodeCatalog != nil {
+		localNode = s.nodeCatalog.LocalID()
 		remote = s.nodeCatalog.Nodes(z)
 	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":              z,
 		"remote_nodes":      remote,
+		"local_node":        localNode,
 		"deployment_tier":   s.svc.DeploymentTier(),
 		"templates":         archetype.All(),
 		"template_routes":   s.svc.TemplateRoutes(z),
@@ -1533,15 +1544,15 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 		"endpoints":         s.svc.ConfiguredEndpointNames(z),
 		"endpoint_profiles": s.svc.VisibleEndpointProfiles(z),
 		"team_roles":        roles, "judges": s.configuredJudges(z),
-		"repos":              s.svc.ConfiguredRepoIDs(z),
-		"seats":              seats,
-		"seat_sessions":      seatSessions,
-		"seat_session_meta":  seatSessionMeta,
+		"repos":               s.svc.ConfiguredRepoIDs(z),
+		"seats":               seats,
+		"seat_sessions":       seatSessions,
+		"seat_session_meta":   seatSessionMeta,
 		"preferred_sessions":  s.svc.PreferredSessions(z, seatSessionMeta),
 		"resident_sessions":   s.svc.ResidentSessions(z),
 		"seat_runtime_states": s.svc.SeatRuntimeStates(z, s.svc.ListActiveRuns(z)),
 		"dossiers":            dossiers,
-		"inquiries":          inquiries,
+		"inquiries":           inquiries,
 	})
 }
 

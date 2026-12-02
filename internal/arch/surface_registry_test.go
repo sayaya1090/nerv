@@ -12,6 +12,11 @@ type SurfaceSpec struct {
 }
 
 var RegisteredHTTPsurfaces = map[string]SurfaceSpec{
+	"POST /auth/password":       {Surface: "http", ID: "POST /auth/password", ZoneScope: "local_operator", AuthRequired: false, Mutates: true},
+	"POST /auth/recover":        {Surface: "http", ID: "POST /auth/recover", ZoneScope: "local_operator", AuthRequired: false, Mutates: true},
+	"POST /api/users/recovery":  {Surface: "http", ID: "POST /api/users/recovery", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
+	"GET /api/settings/oidc":    {Surface: "http", ID: "GET /api/settings/oidc", ZoneScope: "secure_only", AuthRequired: true, Mutates: false},
+	"PUT /api/settings/oidc":    {Surface: "http", ID: "PUT /api/settings/oidc", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"GET /api/cluster":          {Surface: "http", ID: "GET /api/cluster", ZoneScope: "zone_param", AuthRequired: true},
 	"GET /api/remote-handoffs":  {Surface: "http", ID: "GET /api/remote-handoffs", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
 	"POST /api/remote-handoffs": {Surface: "http", ID: "POST /api/remote-handoffs", ZoneScope: "zone_param", AuthRequired: true, Mutates: true},

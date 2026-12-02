@@ -24,7 +24,7 @@
   const modules = new Map();
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
-  let identityEnabled = false;
+  let openUserManagement;
   let externalLogin = false, canOperate = false, canSwitchZone = false;
   let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", lastMainPath = "", syncPulseTimer, progressTimer;
   let connection, refreshTimer, pending, submitting = false, evidenceInvalidated, navInFlight = false;
@@ -241,12 +241,12 @@
     window.__nerv_slice_agents = sliceOf(/^(delegate|seat)\.|^stream\.output$/, e => (e.data && (e.data.seat_id || e.data.delegate)) || e.stream + ":" + e.seq);
   }
   const relevantTo = {
-    inbox: /^(decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue)\.|^stream\.output$/,
+    inbox: /^(node\.catalog|decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue)\.|^stream\.output$/,
     agents: /^(delegate|seat|cell|gate|hill|case)\.|^stream\.output$/, seats: /^(seat|node\.catalog|dossier|reflection|dream)\.|^stream\.output$/,
     hub: /^artifact\./, releases: /^(release|issue|feedback)\./,
     cost: /^(cell|gate|decision|case|release)\./, settings: /^(connector|seat)\./
   };
-  const isRelevant = e => /^decision\./.test(e.type) || Boolean(relevantTo[lastMenuId]?.test(e.type));
+  const isRelevant = e => e.type==="node.catalog.changed" || /^decision\./.test(e.type) || Boolean(relevantTo[lastMenuId]?.test(e.type));
   if (rx) {
     liveEvents.pipe(rx.filter(isRelevant), rx.auditTime(250))
       .subscribe(() => { if (zone) refresh({silent:true, livePulse:true}); });
@@ -254,7 +254,7 @@
 
   async function request(path, options = {}) {
     const reqUrl = path.startsWith("/") ? BASE + path : path;
-    const res = await fetch(reqUrl, {...options, credentials:externalLogin ? "same-origin" : "omit", cache:"no-store",
+    const res = await fetch(reqUrl, {...options, credentials:options.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store",
       headers:{...(token ? {"X-Nerv-Token":token} : {}), ...options.headers}});
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
@@ -431,9 +431,7 @@
   function endSession(message = "") {
     epoch++;
     externalLogin = false; canOperate = false; canSwitchZone = false;
-    $("user-dialog").close();
-    $("remote-dialog").close(); $("remote-items").replaceChildren();
-    $("cluster-dialog").close(); $("cluster-nodes").replaceChildren();
+    $("user-dialog").close();$("oidc-dialog").close();
     token = ""; zone = ""; menus = []; manager = false;
     lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
     evidenceInvalidated?.("*");
@@ -853,10 +851,6 @@
     canSwitchZone = Boolean(data.can_switch_zone ?? manager);
     canOperate = Boolean(data.can_operate ?? manager) && (!manager || zone === "secure");
     $("zone").disabled=!canSwitchZone;
-    $("manage-users").hidden=!data.user_management;
-    identityEnabled=data.external_login ?? Boolean(data.user_management);
-    $("remote-work").hidden=!data.remote_work;
-    $("remote-count").textContent=data.remote_pending || "";
   }
   function hasActiveFormInteractionInView() {
     const view = $("nerv-view");
@@ -917,8 +911,6 @@
     connection={abort(){ aborted=true; try { ws?.close(); } catch { /* already closed */ } }};
     const alive=()=>!aborted && current===epoch && zone===streamZone;
     const publish=env=>{
-      if ($("cluster-dialog").open && /^(node\.catalog|seat|stream\.output)\b/.test(env?.type)) refreshCluster();
-      if (env?.type==="node.catalog.changed" && !$("remote-work").hidden) refreshRemoteInbox();
       if (env && (env.type === "decision.opened" || env.type === "decision.requested") && env.case_id && pendingAsyncCases.has(String(env.case_id))) {
         const dcid = String(env.case_id);
         pendingAsyncCases.delete(dcid);
@@ -987,8 +979,6 @@
     }
   }
   async function enter(selected) {
-    $("remote-dialog").close(); $("remote-items").replaceChildren();
-    $("cluster-dialog").close(); $("cluster-nodes").replaceChildren();
     const current=++epoch, prevZone=zone, prevMenus=menus;
     zone=""; menus=[]; $("refresh").disabled=true;
     pending=null; closeConfirm();
@@ -1001,7 +991,7 @@
       if (current!==epoch) return;
       applyMenu(data); $("refresh").disabled=false;
       const entryPath = appPath();
-      if (entryPath==="/" || (selected && !menuPath()) || (!manager && entryPath==="/inbox"))
+      if (entryPath==="/" || (selected && !menuPath()) || (entryPath==="/inbox" && !menus.some(m=>m.id==="inbox")))
         history.replaceState(null,"",BASE + (menus[0]?.path || "/"));
       $("login").hidden=true; $("workspace").hidden=false;
       streamState(false); render(); startStream(current, data.zone);
@@ -1889,127 +1879,95 @@ Use available project context. Return only JSON with title (string) and mileston
     attachShadowRule("md-outlined-field", fieldLabelCSS);
     attachShadowRule("md-filled-field", fieldLabelCSS);
   }
-  let clusterVersion=0;
-  async function refreshCluster(){
-    const version=++clusterVersion, current=epoch;
-    try{
-      const data=await request("/api/cluster?zone="+encodeURIComponent(zone));
-      if(version!==clusterVersion || current!==epoch || !$("cluster-dialog").open)return;
-      const list=$("cluster-nodes"), nodes=[data.local,...(data.peers||[])], keep=new Set();
-      for(const [i,node] of nodes.entries()){
-        const key=i===0?"local":"peer/"+node.node_id;
-        keep.add(key);
-        let row=Array.from(list.children).find(el=>el.dataset.key===key);
-        const snapshot=JSON.stringify([node.node_id,node.project,node.zone,node.online,node.seats]);
-        if(row?.dataset.snapshot===snapshot)continue;
-        if(!row){row=document.createElement("section");row.dataset.key=key;list.append(row);}
-        row.dataset.snapshot=snapshot;row.replaceChildren();
-        function add(tag,text){const el=document.createElement(tag);el.textContent=text;row.append(el);}
-        add("h3",i===0?[t("cluster.local","이 노드"),node.node_id].filter(Boolean).join(" · "):node.node_id);
-        add("small",[node.project,node.zone,node.online?t("seats.connected","연결됨"):t("seats.disconnected","연결 안 됨")].filter(Boolean).join(" · "));
-        for(const seat of node.seats||[])add("p",[seat.id,seat.role,seat.environment,seat.busy?t("seats.remoteBusy","작업 중"):""].filter(Boolean).join(" · "));
-        if(node.online && !node.seats?.length)add("p",t("cluster.empty","이 구역에 표시할 에이전트가 없습니다."));
-      }
-      for(const row of Array.from(list.children))if(!keep.has(row.dataset.key))row.remove();
-    }catch(e){if(epoch===current)$("cluster-error").textContent=e.message;}
-  }
-  let remoteVersion=0;
-  async function refreshRemoteInbox() {
-    const version=++remoteVersion, current=epoch;
-    const list=$("remote-items");
+  async function decideHandoff(node,id,action,result) {
     try {
-      const countOnly=!$("remote-dialog").open;
-      const data=await request("/api/remote-handoffs?zone="+encodeURIComponent(zone)+(countOnly?"&count=1":""));
-      if(version!==remoteVersion || current!==epoch)return;
-      if(countOnly){$("remote-count").textContent=data.count||"";return;}
-      const jobs=data.requests||[];
-      $("remote-count").textContent=jobs.length||"";
-      if(!$("remote-dialog").open)return;
-      const keep=new Set();
-      for(const job of jobs){
-        const key=job.node+"~"+job.id;
-        keep.add(key);
-        let row=Array.from(list.children).find(el=>el.dataset.key===key);
-        if(row?.dataset.status===job.status)continue;
-        if(!row){row=document.createElement("section");row.dataset.key=key;list.append(row);}
-        row.dataset.status=job.status; row.replaceChildren();
-        function add(tag,text){const el=document.createElement(tag);el.textContent=text;row.append(el);return el;}
-        add("h3",job.node+" / "+job.parent+" → "+job.seat);
-        add("small",job.project+" · "+job.zone+" · "+new Date(job.expires).toLocaleString());
-        add("p",job.request);add("p",job.expected);
-        let report;
-        if(job.status==="review"){
-          report=add("textarea","");report.value=job.draft||"";report.rows=6;
-          report.setAttribute("aria-label",t("remote.report","회신 내용"));
-        }
-        const action=(name,label)=>{
-          const btn=add("button",label);
-          btn.onclick=async()=>{
-            btn.disabled=true;
-            try {
-              await request("/api/remote-handoffs?zone="+encodeURIComponent(zone),{method:"POST",headers:{"Content-Type":"application/json"},
-                body:JSON.stringify({id:job.id,node:job.node,action:name,result:name==="release"?report.value:""})});
-            }catch(e){if(epoch===current)$("remote-error").textContent=e.message;}
-            finally{btn.disabled=false;if(epoch===current)await refreshRemoteInbox();}
-          };
-        };
-        if(job.status==="running")add("p",t("remote.running","에이전트 실행 중"));
-        else {
-          if(report)action("release",t("remote.release","검토한 결과 보내기"));
-          else action("approve",t("remote.approve","실행 승인"));
-          action("reject",t("remote.reject","거절"));
-        }
-      }
-      for(const el of Array.from(list.children))if(!keep.has(el.dataset.key))el.remove();
-      if(!jobs.length){const text=document.createElement("p");text.textContent=t("remote.empty","대기 중인 원격 요청이 없습니다.");list.append(text);}
-    }catch(e){if(epoch===current && $("remote-dialog").open)$("remote-error").textContent=e.message;}
+      await request("/api/remote-handoffs?zone="+encodeURIComponent(zone), {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({node,id,action,result})});
+      await refresh({silent:true});
+    } catch(err){fail(err);}
+  }
+  async function configureOIDC() {
+    const dialog=$("oidc-dialog"), current=epoch;
+    try {
+      const cfg=await request("/api/settings/oidc");
+      if(current!==epoch)return;
+      $("oidc-issuer").value=cfg.issuer||""; $("oidc-client").value=cfg.client_id||"";
+      $("oidc-callback").value=cfg.callback||location.origin+BASE+"/auth/callback";
+      $("oidc-secret").value=""; $("keep-secret").checked=!!cfg.has_secret;
+      $("keep-secret").disabled=!cfg.has_secret;
+      for(const id of ["oidc-issuer","oidc-client","oidc-callback","oidc-secret","oidc-save"])$(id).disabled=!!cfg.environment_managed;
+      $("oidc-status").textContent=cfg.environment_managed?t("auth.env","서버 환경변수에서 관리 중입니다."):t("auth.restart","저장 후 웹 서버를 재시작하면 적용됩니다.");
+      dialog.showModal();
+    }catch(err){fail(err);}
   }
   function setupUserManagement() {
-    const dialog=$("user-dialog"), role=$("user-role"), scope=$("user-scope"), subject=$("user-subject");
-    let issuer="";
-    const setScope=()=>{scope.disabled=role.value==="admin"; if(scope.disabled)scope.value="secure";};
-    role.onchange=setScope;
+    const dialog=$("user-dialog"), role=$("user-role"), scope=$("user-scope"), subject=$("user-subject"), type=$("user-type");
+    let issuer="", seats=[];
+    function seatOptions(selected=[]) {
+      const box=$("seat-owners").querySelector("div");box.replaceChildren();
+      $("seat-owners").hidden=role.value==="viewer";
+      for(const seat of seats.filter(s=>scope.value==="secure"||s.zone==="open")){
+        const label=document.createElement("label"), input=document.createElement("input");
+        input.type="checkbox";input.value=seat.seat_id;input.checked=selected.includes(input.value);
+        label.append(input,document.createTextNode(input.value));box.append(label);
+      }
+    }
+    function selectedSeats(){return Array.from($("seat-owners").querySelectorAll("input:checked"),el=>el.value);}
+    const setScope=()=>{scope.disabled=role.value==="admin"; if(scope.disabled)scope.value="secure";seatOptions(selectedSeats());};
+    role.onchange=setScope;scope.onchange=setScope;
     async function load() {
-      const data=await request("/api/users");
-      issuer=data.issuer;
+      const current=epoch;
+      const [data,agents]=await Promise.all([request("/api/users"),request("/api/seats?zone=secure")]);
+      if(current!==epoch)return;
+      issuer=data.issuer||""; seats=Object.values(agents.seats||{});
+      type.querySelector('[value="sso"]').disabled=!issuer;
       $("user-issuer").textContent=issuer;
+      seatOptions(selectedSeats());
       const list=$("user-list"); list.replaceChildren();
       for(const user of data.users || []) {
-        const row=document.createElement("li"), edit=document.createElement("button"), revoke=document.createElement("button");
-        edit.textContent=user.subject+" · "+t("auth."+user.role,user.role)+" · "+user.scope;
-        edit.onclick=()=>{subject.value=user.subject;role.value=user.role;scope.value=user.scope;setScope();};
-        revoke.textContent=t("auth.revoke","접근 회수");
-        revoke.onclick=async ()=>{
-          try { await save(user,"DELETE"); } catch(e){$("user-error").textContent=e.message;}
-        };
-        const end=document.createElement("button");
-        end.textContent=t("auth.end","세션 종료");
-        end.onclick=async ()=>{
-          try { await save(user,"POST"); } catch(e){$("user-error").textContent=e.message;}
-        };
-        row.append(edit,end,revoke); list.append(row);
+        const row=document.createElement("li"), local=user.issuer==="urn:nerv:local";
+        function button(label,fn){
+          const b=document.createElement("md-text-button");b.textContent=label;b.onclick=async()=>{
+            try{await fn();}catch(err){$("user-error").textContent=err.message;}
+          };row.append(b);
+        }
+        button(user.subject+" · "+(local?t("auth.local","로컬 계정"):"SSO")+" · "+t("auth."+user.role,user.role)+" · "+user.scope,()=>{
+          subject.value=user.subject;type.value=local?"local":"sso";role.value=user.role;scope.value=user.scope;setScope();seatOptions(user.managed_seats||[]);
+        });
+        if(local)button(t("auth.issueCode","비밀번호 설정 코드 발급"),async()=>{
+          const data=await request("/api/users/recovery",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(user)});
+          if(current===epoch)$("recovery-output").textContent=user.subject+" · "+t("auth.validCode","15분간 유효한 일회용 코드")+" · "+data.code;
+        });
+        button(t("auth.end","세션 종료"),()=>save(user,"POST"));
+        button(t("auth.revoke","접근 회수"),()=>save(user,"DELETE"));
+        list.append(row);
       }
     }
     async function save(user,method) {
-      $("user-error").textContent="";
+      $("user-error").textContent="";$("recovery-output").textContent="";
       await request(method==="POST"?"/api/users/end-sessions":"/api/users",{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(user)});
-      subject.value=""; await load();
+      subject.value="";seatOptions();await load();
     }
-    $("manage-users").onclick=async ()=>{
-      $("user-error").textContent="";
-      $("user-form").hidden=!identityEnabled;
-      if(!identityEnabled){
-        $("user-list").replaceChildren();
-        $("user-issuer").textContent=t("auth.configure","사용자별 권한을 부여하려면 이 노드에 OIDC 공급자를 설정하세요.");
-        dialog.showModal(); return;
-      }
-      try { await load(); dialog.showModal(); } catch(e){ fail(e); }
+    openUserManagement=async ()=>{
+      const current=epoch;$("user-error").textContent="";$("recovery-output").textContent="";
+      try {await load();if(current===epoch)dialog.showModal();}catch(e){fail(e);}
     };
     $("close-users").onclick=()=>dialog.close();
+    dialog.onclose=()=>{$("recovery-output").textContent="";};
     $("user-form").onsubmit=async e=>{
       e.preventDefault();
-      try { await save({issuer,subject:subject.value.trim(),role:role.value,scope:scope.value},"PUT"); }
+      try {await save({issuer:type.value==="local"?"urn:nerv:local":issuer,subject:subject.value.trim(),role:role.value,scope:scope.value,managed_seats:role.value==="viewer"?[]:selectedSeats()},"PUT");}
       catch(err){$("user-error").textContent=err.message;}
+    };
+    $("close-oidc").onclick=()=>$("oidc-dialog").close();
+    $("oidc-dialog").onclose=()=>{$("oidc-secret").value="";};
+    $("oidc-form").onsubmit=async e=>{
+      e.preventDefault();
+      try {
+        await request("/api/settings/oidc",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+          issuer:$("oidc-issuer").value.trim(),client_id:$("oidc-client").value.trim(),callback:$("oidc-callback").value.trim(),
+          client_secret:$("oidc-secret").value,keep_secret:$("keep-secret").checked})});
+        $("oidc-dialog").close();showToast(t("auth.savedProvider","공급자를 저장했습니다. 웹 서버 재시작 후 적용됩니다."));
+      }catch(err){$("oidc-status").textContent=err.message;}
     };
   }
   async function start() {
@@ -2045,15 +2003,27 @@ Use available project context. Return only JSON with title (string) and mileston
       endSession();
     };
     setupUserManagement();
-    $("cluster-open").onclick=()=>{$("cluster-error").textContent="";$("cluster-dialog").showModal();refreshCluster();};
-    $("cluster-close").onclick=()=>$("cluster-dialog").close();
-    $("remote-work").onclick=()=>{$("remote-error").textContent="";$("remote-dialog").showModal();refreshRemoteInbox();};
-    $("remote-close").onclick=()=>$("remote-dialog").close();
+    $("recover-switch").onclick=()=>{
+      const code=$("local-code");code.hidden=!code.hidden;
+      $("local-password").setAttribute("autocomplete",code.hidden?"current-password":"new-password");
+      $("local-submit").textContent=code.hidden?t("auth.signin","계정 로그인"):t("auth.reset","비밀번호 설정·복구");
+    };
+    $("local-login").onsubmit=async e=>{
+      e.preventDefault();$("local-submit").disabled=true;
+      try{
+        await request($("local-code").hidden?"/auth/password":"/auth/recover",{credentials:"same-origin",method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({subject:$("local-subject").value.trim(),password:$("local-password").value,code:$("local-code").value||""})});
+        $("local-password").value="";$("local-code").value="";$("local-error").textContent="";
+        externalLogin=true;token="";await enter("");
+      }catch(err){$("local-error").textContent=err.message;}
+      finally{$("local-submit").disabled=false;}
+    };
     $("external-login").onclick=()=>location.assign(BASE+"/auth/login");
     try {
       const options=await request("/auth/options");
       $("external-login").hidden=!options.oidc;
-      if (options.oidc && !token && !$("login").hidden) {
+      $("local-login").hidden=!options.local;
+      if ((options.oidc || options.local) && !token && !$("login").hidden) {
         externalLogin=true;
         try {await request("/api/menus"); await enter("");} catch { externalLogin=false; }
       }
@@ -2074,7 +2044,7 @@ Use available project context. Return only JSON with title (string) and mileston
     window.addEventListener("popstate",()=>{if(token || externalLogin)render();});
   }
   window.NervConsole=Object.freeze({
-    register, renderPanel, onPageCleanup, start, go,
+    register, renderPanel, onPageCleanup, start, go, decideHandoff, manageUsers:()=>openUserManagement(), configureOIDC,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
     switchZone: z => { if ((token || externalLogin) && canSwitchZone) enter(String(z || "secure")); },
     canOperate: () => canOperate,

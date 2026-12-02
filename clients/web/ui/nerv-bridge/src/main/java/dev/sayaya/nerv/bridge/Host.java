@@ -18,6 +18,9 @@ public final class Host {
     public static native void start();
     public static native void go(String path);
     public static native void goBack();
+    public static native void manageUsers();
+    public static native void configureOIDC();
+    public static native void decideHandoff(String node,String id,String action,String result);
     public static native void switchZone(String targetZone);
     public static native boolean canManage();
     public static native boolean canOperate();

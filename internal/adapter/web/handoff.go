@@ -2,10 +2,29 @@ package web
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 )
+
+func (s *Server) canManageHandoffs(r *http.Request, z zone.Zone) bool {
+	session := requestSession(r)
+	return s.nodeCatalog != nil && session != nil && session.life.Err() == nil &&
+		(session.grant.Role == "operator" || session.grant.Role == "admin") &&
+		len(session.grant.ManagedSeats) > 0 && zone.CanFlowDirect(z, session.grant.Scope)
+}
+
+func (s *Server) managedHandoffs(r *http.Request, z zone.Zone) []nodecatalog.Handoff {
+	if !s.canManageHandoffs(r, z) {
+		return nil
+	}
+	seats := requestSession(r).grant.ManagedSeats
+	return slices.DeleteFunc(s.nodeCatalog.Inbox(z), func(j nodecatalog.Handoff) bool {
+		return !slices.Contains(seats, j.Seat)
+	})
+}
 
 func (s *Server) remoteInbox(w http.ResponseWriter, r *http.Request) {
 	if s.nodeCatalog == nil {
@@ -20,16 +39,21 @@ func (s *Server) remoteInbox(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	jobs := s.managedHandoffs(r, z)
 	if r.Method == "GET" {
 		if r.URL.Query().Get("count") == "1" {
-			writeNoStoreJSON(w, 200, map[string]int{"count": s.nodeCatalog.PendingHandoffs(z)})
+			writeNoStoreJSON(w, 200, map[string]int{"count": len(jobs)})
 			return
 		}
-		writeNoStoreJSON(w, 200, map[string]any{"requests": s.nodeCatalog.Inbox(z)})
+		writeNoStoreJSON(w, 200, map[string]any{"requests": jobs})
 		return
 	}
 	var req struct{ Node, ID, Action, Result string }
 	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	if !slices.ContainsFunc(jobs, func(j nodecatalog.Handoff) bool { return j.Node == req.Node && j.ID == req.ID }) {
+		writeJSONError(w, 403, "target agent manager required")
 		return
 	}
 	if err := s.nodeCatalog.Decide(s.bgCtx, z, req.Node, req.ID, req.Action, s.webActorID(r), req.Result); err != nil {

@@ -95,6 +95,10 @@ public class Seats implements EntryPoint {
             panel("judge", () -> renderJudgePanel(payload), fields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
             panel("provision", () -> renderProvisionSeatPanel(payload), fields(payload, "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
         }
+        String localNode=str(payload,"local_node");
+        if (!localNode.isEmpty() || !values(payload,"remote_nodes").isEmpty()) {
+            panel("local-node", () -> nodeHeading(Labels.t("cluster.local","이 노드"), localNode), localNode);
+        }
         int seatCards = 0;
         for (JSONValue value : values(payload, "seats")) {
             JSONObject row = value.isObject();
@@ -108,29 +112,34 @@ public class Seats implements EntryPoint {
             JSONObject node = value.isObject();
             if (node == null) continue;
             String owner = str(node, "node_id");
-            panel("remote-node/" + owner, () -> {
-                boolean online = bool(node, "online");
-                HTMLElement c = card(Labels.t("seats.remoteNode", "원격 노드"), owner,
-                        online ? Labels.t("seats.connected", "연결됨") : Labels.t("seats.disconnected", "연결 안 됨"));
-                field(c, Labels.t("seats.remoteProject", "공유 프로젝트"), str(node, "project"));
-                for (JSONValue seatValue : values(node, "seats")) {
-                    JSONObject seat = seatValue.isObject();
-                    if (seat == null) continue;
-                    HTMLElement row = add(c, "section", "");
-                    add(row, "strong", str(seat, "id"));
-                    String role = str(seat, "role"), env = str(seat, "environment");
-                    if (!role.isEmpty()) add(row, "p", role);
-                    if (!env.isEmpty()) field(row, Labels.t("seats.remoteEnvironment", "테스트 환경"), env);
-                    field(row, Labels.t("seats.remoteObserved", "마지막 확인 상태"),
-                            bool(seat, "busy") ? Labels.t("seats.remoteBusy", "작업 중") : Labels.t("seats.remoteIdle", "실행 중인 작업 없음"));
-                }
-            }, owner, node.get("project"), node.get("online"), node.get("seats"));
+            boolean online=bool(node,"online");
+            String project=str(node,"project"), seatZone=str(node,"zone");
+            List<JSONValue> seats=values(node,"seats");
+            String summary=!online ? Labels.t("seats.disconnected","연결 안 됨") : seats.isEmpty() ? Labels.t("cluster.empty","이 구역에 표시할 에이전트가 없습니다.") : Labels.t("seats.connected","연결됨");
+            panel("remote-node/"+owner, () -> nodeHeading(owner,summary),owner,summary);
+            if (!online) continue;
+            for(JSONValue seatValue:seats){
+                JSONObject seat=seatValue.isObject(); if(seat==null)continue;
+                String id=str(seat,"id");
+                panel("remote-seat/"+owner+"/"+id,()->{
+                    HTMLElement c=card(Labels.t("seats.remoteReadOnly","원격 · 읽기 전용"),id,seatZone);
+                    c.setAttribute("data-remote-seat",owner+"/"+id);
+                    field(c,Labels.t("seats.remoteObserved","마지막 확인 상태"),bool(seat,"busy") ? Labels.t("seats.remoteBusy","작업 중") : Labels.t("seats.remoteIdle","실행 중인 작업 없음"));
+                    field(c,Labels.t("seats.remoteProject","공유 프로젝트"),project);
+                    if(!str(seat,"role").isEmpty())field(c,Labels.t("seats.responsibility","담당 업무 (R&R)"),str(seat,"role"));
+                    if(!str(seat,"environment").isEmpty())field(c,Labels.t("seats.remoteEnvironment","테스트 환경"),str(seat,"environment"));
+                },seat,project,seatZone);
+            }
         }
         if (seatCards == 0 && values(payload, "remote_nodes").isEmpty()) {
             panel("empty", () -> empty(Labels.t("seats.s016", "등록된 담당 에이전트가 없습니다.")));
         }
     }
 
+    private void nodeHeading(String title,String subtitle){
+        HTMLElement head=add(root(),"header",""); head.className="seat-node-heading";
+        add(head,"h2",title); if(!subtitle.isEmpty())add(head,"small",subtitle);
+    }
     private Runnable[] focusSeatOutWrapper() {
         return focusSeatInConsole;
     }

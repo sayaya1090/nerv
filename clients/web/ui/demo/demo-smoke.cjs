@@ -26,7 +26,8 @@ async function run() {
     await manager.getByText('관리자로 체험', {exact: true}).click();
     await manager.locator('#workspace').waitFor();
     await manager.locator('#nerv-view md-outlined-card').first().waitFor();
-    assert.equal(await manager.locator('#nerv-view md-outlined-card').count(), 3, 'inbox should show 3 demo decisions');
+    assert.equal(await manager.locator('#nerv-view md-outlined-card:not([data-handoff])').count(), 3, 'inbox should show 3 demo decisions');
+    assert.equal(await manager.locator('[data-handoff]').count(), 2);
     assert.match(new URL(manager.url()).pathname, at('/inbox'));
 
     const declassCard = manager.locator('#nerv-view md-outlined-card', {hasText: 'dec_20261128_002'});
@@ -46,7 +47,7 @@ async function run() {
     await approveBtn.click();
     await manager.locator('#apply').click();
     await manager.getByText('산출물을 개방 구역에 게시했습니다.').waitFor();
-    assert.equal(await manager.locator('#nerv-view md-outlined-card').count(), 2);
+    assert.equal(await manager.locator('#nerv-view md-outlined-card:not([data-handoff])').count(), 2);
 
     // 메뉴 패널은 메인 화면과 독립적이어야 합니다: 페이지를 끝까지 내려도 설정 및 세션 종료 버튼이 화면 안에 보여야 합니다.
     await manager.setViewportSize({width: 1280, height: 560});
@@ -388,7 +389,9 @@ async function run() {
 
     // Releases: verify Plan Release + Milestone update + Request Deploy + CI/GitOps/Canary + Release Notes publishing!
     await manager.locator(`#railNav .dest[href="${base}/releases"]`).click();
-    await manager.locator('svg.flow-svg.trace-graph .flow-edge').first().waitFor();
+    const traceGraph = manager.locator('svg.flow-svg.trace-graph').first();
+    await traceGraph.waitFor();
+    assert.ok(await traceGraph.locator('.flow-edge').first().evaluate(edge => edge.getTotalLength() > 0));
     await manager.locator('.ci-status-panel').first().waitFor();
     await manager.locator('.connector-workflows-panel').first().waitFor();
     await manager.locator('.gitops-panel').first().waitFor();
@@ -397,7 +400,7 @@ async function run() {
     await manager.getByText('릴리즈 노트 (Obsidian)', {exact: true}).first().click();
     await manager.getByText('릴리즈 노트를 발행했습니다', {exact: false}).first().waitFor();
     await manager.waitForTimeout(350);
-    await manager.locator('details.new-release-panel summary').click();
+    await manager.locator('details.new-release-panel > summary').click();
     await manager.locator('#new-rel-id input').fill('REL-2026.12.20');
     await manager.locator('#new-rel-version input').fill('v1.9.0');
     await manager.locator('#release-target').click();

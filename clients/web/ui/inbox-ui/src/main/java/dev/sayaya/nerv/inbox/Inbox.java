@@ -100,9 +100,34 @@ public class Inbox implements EntryPoint {
         draftInstructions.keySet().retainAll(activeKeys);
         draftSeats.keySet().retainAll(activeKeys);
         draftSessions.keySet().retainAll(activeKeys);
-        if (activeKeys.isEmpty()) {
+        List<JSONValue> handoffs=values(payload,"remote_requests");
+        for(JSONValue value:handoffs){
+            JSONObject job=value.isObject();if(job==null)continue;
+            panel("handoff/"+str(job,"node")+"/"+str(job,"id"),()->renderHandoff(job),job);
+        }
+        if (activeKeys.isEmpty() && handoffs.isEmpty()) {
             panel("empty", () -> empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
         }
+    }
+
+    private void renderHandoff(JSONObject job){
+        String node=str(job,"node"), id=str(job,"id"), state=str(job,"status");
+        HTMLElement c=card(Labels.t("remote.request","원격 작업 요청"),str(job,"parent")+" → "+str(job,"seat"),str(job,"zone"));
+        c.setAttribute("data-handoff",node+"/"+id);
+        field(c,Labels.t("seats.remoteNode","원격 노드"),node);
+        field(c,Labels.t("seats.remoteProject","공유 프로젝트"),str(job,"project"));
+        renderMarkdown(c,str(job,"request"));
+        field(c,Labels.t("cases.peerExpected","기대 결과"),str(job,"expected"));
+        if ("running".equals(state)){add(c,"p",Labels.t("remote.running","에이전트 실행 중"));return;}
+        HTMLElement foot=add(c,"footer","");
+        if("review".equals(state)){
+            HTMLElement report=add(c,"md-outlined-text-field","");report.setAttribute("type","textarea");report.setAttribute("label",Labels.t("remote.report","회신 내용"));setFieldValue(report,str(job,"draft"));c.appendChild(foot);
+            action(foot,Labels.t("remote.release","검토한 결과 보내기"),()->Host.decideHandoff(node,id,"release",fieldValue(report)),true);
+        }else{
+            add(c,"p",Labels.t("remote.returnNotice","승인하면 대상 에이전트가 실행합니다. 결과는 검토 후 회신합니다.")).className="panel-sub";c.appendChild(foot);
+            action(foot,Labels.t("remote.approve","실행 승인"),()->Host.decideHandoff(node,id,"approve",""),true);
+        }
+        action(foot,Labels.t("remote.reject","거절"),()->Host.decideHandoff(node,id,"reject",""),false);
     }
 
     private void renderDecision(JSONObject payload, JSONObject row, String id, String caseId, String cardKey) {
