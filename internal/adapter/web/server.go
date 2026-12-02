@@ -3443,6 +3443,7 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		NewDelegate             string                  `json:"new_delegate,omitempty"`
 		NewEndpoint             *string                 `json:"new_endpoint,omitempty"`
 		NewModel                *string                 `json:"new_model,omitempty"`
+		NewStartDir             *string                 `json:"new_start_dir,omitempty"`
 		NewResponsibility       *string                 `json:"new_responsibility,omitempty"`
 		NewInstructions         *string                 `json:"new_instructions,omitempty"`
 		Reason                  string                  `json:"reason,omitempty"`
@@ -3489,6 +3490,7 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		ClearEndpoint:           clearEndpoint,
 		NewModel:                newModelStr,
 		ClearModel:              clearModel,
+		NewStartDir:             req.NewStartDir,
 		NewResponsibility:       req.NewResponsibility,
 		NewInstructions:         req.NewInstructions,
 		Reason:                  reason,

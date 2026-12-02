@@ -152,11 +152,14 @@ func (s *Service) SyncTeamRolesFromSeats(ctx context.Context, z zone.Zone) (Team
 	slices.Sort(ids)
 	var lines []string
 	for _, id := range ids {
-		resp := strings.TrimSpace(strings.NewReplacer("|", " ", "\r", " ", "\n", " ").Replace(seats[id].Responsibility))
-		if resp == "" {
-			continue
+		rawResp := strings.ReplaceAll(seats[id].Responsibility, "\r\n", "\n")
+		for _, part := range strings.Split(rawResp, "\n") {
+			clean := strings.TrimSpace(strings.ReplaceAll(part, "|", " "))
+			if clean == "" {
+				continue
+			}
+			lines = append(lines, id+" | "+clean)
 		}
-		lines = append(lines, id+" | "+resp)
 	}
 	newText := strings.Join(lines, "\n")
 	path := s.rolePath(z)

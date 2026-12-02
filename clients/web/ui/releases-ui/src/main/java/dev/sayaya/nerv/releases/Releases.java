@@ -239,23 +239,39 @@ public class Releases implements EntryPoint {
             String status = str(iss, "status");
             String extRef = str(iss, "external_ref");
             List<JSONValue> extPrs = values(iss, "external_pr_refs");
-            String extMeta = extRef.isEmpty() ? "" : (" / " + extRef);
-            if (!extPrs.isEmpty() && extPrs.get(0).isString() != null) {
-                String firstPr = extPrs.get(0).isString().stringValue();
-                if (!firstPr.isEmpty() && !firstPr.equals(extRef)) {
-                    extMeta += " (" + firstPr + ")";
+            String extUrl = "";
+            List<String> extRefs = new ArrayList<>();
+            if (!extRef.isEmpty()) extRefs.add(extRef);
+            for (JSONValue lv : values(iss, "external_links")) {
+                JSONObject lo = lv == null ? null : lv.isObject();
+                if (lo == null) continue;
+                String r = str(lo, "ref").trim();
+                String u = str(lo, "url").trim();
+                if (!r.isEmpty() && !extRefs.contains(r)) extRefs.add(r);
+                if (extUrl.isEmpty() && (u.startsWith("https://") || u.startsWith("http://"))) {
+                    extUrl = u;
                 }
             }
+            if (!extPrs.isEmpty() && extPrs.get(0).isString() != null) {
+                String firstPr = extPrs.get(0).isString().stringValue().trim();
+                if (!firstPr.isEmpty() && !extRefs.contains(firstPr)) {
+                    extRefs.add(firstPr);
+                }
+            }
+            String extMeta = extRefs.isEmpty() ? "" : (" | " + String.join(", ", extRefs));
+            final String issueExtUrl = extUrl;
+            Runnable openIssueExt = issueExtUrl.isEmpty() ? null : () -> DomGlobal.window.open(issueExtUrl, "_blank", "noopener,noreferrer");
+            String badgeText = (tainted ? Labels.t("releases.s006", "오염 주의") : issueStatusLabel(status)) + (openIssueExt == null ? "" : " ↗");
             String tone = tainted ? "error" : (("verified".equals(status) || "released".equals(status)) ? "done" : "active");
             nodes.add(new FlowGraph.Node(
                     nid,
                     iid + " / " + str(iss, "severity"),
                     str(iss, "title"),
                     Labels.t("releases.s005", "상태: ") + status + extMeta,
-                    tainted ? Labels.t("releases.s006", "오염 주의") : issueStatusLabel(status),
+                    badgeText,
                     tone,
                     1,
-                    null
+                    openIssueExt
             ));
             knownNodes.put(nid, true);
 
@@ -314,32 +330,16 @@ public class Releases implements EntryPoint {
         }
 
         if (!nodes.isEmpty()) {
-            HTMLElement graphPanel = FlowGraph.render(
+            FlowGraph.render(
                     root(),
                     "DELIVERY TRACEABILITY GRAPH",
                     Labels.t("releases.s011", "피드백 → 이슈 → 케이스 → 릴리즈 연결 흐름 그래프"),
-                    Labels.t("releases.s012", "케이스 노드를 클릭하면 상세 화면으로 이동합니다"),
+                    Labels.t("releases.s012", "이슈/케이스 노드를 클릭하면 외부 링크 또는 상세 화면으로 이동합니다"),
                     "trace-graph",
                     new String[]{Labels.t("releases.s013", "1. 피드백 수렴"), Labels.t("releases.s014", "2. 이슈 추적"), Labels.t("releases.s015", "3. 해결 케이스"), Labels.t("releases.s016", "4. 릴리즈 트레인")},
                     nodes,
                     edges
             );
-            List<JSONValue> allIssueLinks = new ArrayList<>();
-            Map<String, Boolean> seenRefs = new LinkedHashMap<>();
-            for (JSONObject iss : issues) {
-                if (hiddenIssues.containsKey(str(iss, "issue_id"))) continue;
-                for (JSONValue lv : values(iss, "external_links")) {
-                    JSONObject lo = lv == null ? null : lv.isObject();
-                    String r = str(lo, "ref");
-                    if (lo != null && !r.isEmpty() && !seenRefs.containsKey(r)) {
-                        seenRefs.put(r, true);
-                        allIssueLinks.add(lv);
-                    }
-                }
-            }
-            if (graphPanel != null && !allIssueLinks.isEmpty()) {
-                externalLinks(graphPanel, allIssueLinks);
-            }
         }
     }
 

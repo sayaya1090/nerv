@@ -607,7 +607,7 @@ public class Seats implements EntryPoint {
         }
 
         if (canManage) {
-            renderSeatSwitchBox(c, payload, seatId, archId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"), curResp, curInst, seatReqCaps);
+            renderSeatSwitchBox(c, payload, seatId, archId, seatZone, str(row, "delegate"), str(row, "endpoint_profile"), str(row, "model"), str(row, "folder"), str(row, "start_dir"), curResp, curInst, seatReqCaps);
         }
 
         JSONObject dos = obj(dossiers, seatId);
@@ -788,6 +788,9 @@ public class Seats implements EntryPoint {
 
         HTMLElement respInput = seatTextField(grid, "new-seat-responsibility", Labels.t("seats.responsibilityOpt", "담당 업무 (R&R, 선택)"), Labels.t("seats.responsibilityPlaceholder", "예: 백엔드 API 설계, 릴리즈 검증, 프론트엔드 UI"), Icons.USERS);
         respInput.classList.add("form-span-full");
+        respInput.setAttribute("type", "textarea");
+        respInput.setAttribute("rows", "3");
+        respInput.setAttribute("maxlength", "4000");
 
         HTMLElement instructions = seatTextField(grid, "new-seat-instructions", Labels.t("seats.instructions", "행동 지침"), "", Icons.FILE_LINES);
         instructions.classList.add("form-span-full");
@@ -1451,7 +1454,7 @@ public class Seats implements EntryPoint {
         return bubble;
     }
 
-    private void renderSeatSwitchBox(HTMLElement cardEl, JSONObject payload, String seatId, String archId, String seatZone, String curDel, String curEp, String curModel, String curResponsibility, String curInstructions, List<String> curReqCaps) {
+    private void renderSeatSwitchBox(HTMLElement cardEl, JSONObject payload, String seatId, String archId, String seatZone, String curDel, String curEp, String curModel, String curFolder, String curStartDir, String curResponsibility, String curInstructions, List<String> curReqCaps) {
         HTMLElement box = add(cardEl, "details", "");
         box.className = "inquiry-box seat-switch-box";
         HTMLElement sum = add(box, "summary", "");
@@ -1500,9 +1503,22 @@ public class Seats implements EntryPoint {
         HTMLElement rsnInput = seatTextField(grid, "", Labels.t("seats.s028", "변경 사유"), "런타임 또는 모델 전환", Icons.FILE_LINES);
         rsnInput.classList.add("form-span-full");
 
+        final boolean canEditStartDir = "secure".equals(seatZone) && (curFolder == null || curFolder.trim().isEmpty());
+        final HTMLElement startDirInput = canEditStartDir
+                ? seatTextField(grid, "", Labels.t("seats.startDir", "작업 시작 위치 (저장소 기준)"), "services/orders", Icons.FOLDER_OPEN)
+                : null;
+        if (startDirInput != null) {
+            startDirInput.classList.add("form-span-full");
+            startDirInput.classList.add("seat-switch-start-dir");
+            setFieldValue(startDirInput, curStartDir);
+        }
+
         HTMLElement respInput = seatTextField(grid, "", Labels.t("seats.responsibilityOpt", "담당 업무 (R&R, 선택)"), Labels.t("seats.responsibilityPlaceholder", "예: 백엔드 API 설계, 릴리즈 검증, 프론트엔드 UI"), Icons.USERS);
         respInput.classList.add("form-span-full");
         respInput.classList.add("seat-switch-responsibility");
+        respInput.setAttribute("type", "textarea");
+        respInput.setAttribute("rows", "3");
+        respInput.setAttribute("maxlength", "4000");
         setFieldValue(respInput, curResponsibility);
 
         HTMLElement instInput = seatTextField(grid, "", Labels.t("seats.instructions", "행동 지침"), "", Icons.FILE_LINES);
@@ -1515,7 +1531,8 @@ public class Seats implements EntryPoint {
         HTMLElement act = add(box, "div", "");
         act.className = "form-actions";
         HTMLElement swBtn = actionWithIcon(act, Labels.t("seats.s029", "연결 구성 변경 적용"), () -> {
-            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput), fieldValue(respInput));
+            String nextStartDir = startDirInput != null ? fieldValue(startDirInput) : null;
+            Host.switchSeat(seatId, seatZone, fieldValue(delSelect), "", modPicker.selectedModelValue(), fieldValue(rsnInput), fieldValue(instInput), fieldValue(respInput), nextStartDir);
         }, false, Icons.ARROWS_ROTATE, false);
         swBtn.classList.add("switch-seat-btn");
     }

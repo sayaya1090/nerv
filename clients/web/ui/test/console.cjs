@@ -857,7 +857,7 @@ async function run() {
     }));
     await create.locator('details.new-seat-panel > summary').click();
     await create.locator('#new-seat-id input').fill('payment-review');
-    await create.locator('#new-seat-responsibility input').fill('Payment review');
+    await create.locator('#new-seat-responsibility textarea').fill('Payment review');
     await create.locator('#new-seat-start-dir input').fill(state);
     await create.getByText('연결된 저장소 없음',{exact:true}).waitFor();
     await create.locator('#new-seat-start-dir input').fill(join(repo,'clients'));
@@ -875,7 +875,7 @@ async function run() {
 
     const roles = await login(tokens.secure_token,'/seats');
     await roles.locator('details.seat-switch-box > summary').first().click();
-    await roles.locator('details.seat-switch-box .seat-switch-responsibility input').first().fill('release review');
+    await roles.locator('details.seat-switch-box .seat-switch-responsibility textarea').first().fill('release review');
     const roleSave = roles.waitForResponse(r=>r.url().includes('/api/seats/') && r.url().endsWith('/switch') && r.request().method()==='POST');
     await roles.locator('details.seat-switch-box .switch-seat-btn').first().click();
     assert.equal((await roleSave).status(),200);

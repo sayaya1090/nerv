@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ type SeatRoutingUpdate struct {
 	ClearEndpoint           bool
 	NewModel                string
 	ClearModel              bool
+	NewStartDir             *string
 	NewResponsibility       *string
 	NewInstructions         *string
 	Reason                  string
@@ -249,8 +251,24 @@ func (s *Service) SwitchSeatRouting(ctx context.Context, seatID string, seatZone
 		}
 		seat.Model = upd.NewModel
 	}
+	if upd.NewStartDir != nil {
+		cleanStartDir := strings.TrimSpace(*upd.NewStartDir)
+		if cleanStartDir == "." {
+			cleanStartDir = ""
+		}
+		if cleanStartDir != "" {
+			if seat.Zone != zone.Secure || seat.Folder != "" {
+				return errors.New("start_dir requires a repository-backed secure seat")
+			}
+			if _, err := archetype.ResolveStartDir(s.seatRepoRootPath(seat), cleanStartDir); err != nil {
+				return err
+			}
+			cleanStartDir = filepath.Clean(cleanStartDir)
+		}
+		seat.StartDir = cleanStartDir
+	}
 	if upd.NewResponsibility != nil {
-		cleanResp := strings.TrimSpace(strings.NewReplacer("|", " ", "\r", " ", "\n", " ").Replace(*upd.NewResponsibility))
+		cleanResp := strings.TrimSpace(strings.ReplaceAll(*upd.NewResponsibility, "\r\n", "\n"))
 		if seat.Zone == zone.Open && cleanResp != "" && s.declass != nil {
 			if scan := s.declass.Scan(cleanResp); !scan.Passed {
 				return fmt.Errorf("%w: open-zone seat responsibility blocked by declassification scanner (%s)",

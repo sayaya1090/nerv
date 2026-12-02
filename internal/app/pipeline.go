@@ -120,7 +120,7 @@ type DeclassifyApproval struct {
 // ProvisionSeat validates N:1 Archetype bounds, EndpointProfile Zone safety, repo/model bindings, and ToolPresets,
 // appends seat.provisioned to the target Zone's global ledger, and initializes an empty RoleDossier.
 func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zone.EndpointProfile) error {
-	seat.Responsibility = strings.TrimSpace(strings.NewReplacer("|", " ", "\r", " ", "\n", " ").Replace(seat.Responsibility))
+	seat.Responsibility = strings.TrimSpace(strings.ReplaceAll(seat.Responsibility, "\r\n", "\n"))
 	if seat.Folder != "" {
 		if seat.Zone != zone.Secure || seat.StartDir != "" || seat.RepoID != "" {
 			return errors.New("folder requires a secure seat and is exclusive with repo_id and start_dir")
