@@ -53,6 +53,7 @@ var RegisteredHTTPsurfaces = map[string]SurfaceSpec{
 	"GET /api/releases":                                       {Surface: "http", ID: "GET /api/releases", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
 	"GET /api/releases/ci":                                    {Surface: "http", ID: "GET /api/releases/ci", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
 	"POST /api/releases":                                      {Surface: "http", ID: "POST /api/releases", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
+	"PATCH /api/releases/{releaseID}":                         {Surface: "http", ID: "PATCH /api/releases/{releaseID}", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"POST /api/releases/{releaseID}/milestones/{milestoneID}": {Surface: "http", ID: "POST /api/releases/{releaseID}/milestones/{milestoneID}", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"POST /api/releases/{releaseID}/request-deploy":           {Surface: "http", ID: "POST /api/releases/{releaseID}/request-deploy", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
 	"POST /api/releases/{releaseID}/request-waive":            {Surface: "http", ID: "POST /api/releases/{releaseID}/request-waive", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},

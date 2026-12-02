@@ -51,6 +51,7 @@ public final class Host {
     public static native void requestDeclassify(String caseId, String decisionId, String sourceUri, String summary);
     public static native void proposeRelease(String seat, String repo, String session, String version, String date, JsonCallback onDone);
     public static native void planRelease(String releaseJson);
+    public static native void updateReleasePlan(String releaseId, String patchJson);
     public static native void loadConnectorCI(JsonCallback onResult);
     public static native void updateReleaseMilestone(String releaseId, String milestoneId, String status, String artifactUri, String waiveDecisionId);
     public static native void requestReleaseDeploy(String releaseId, String caseId, String candidateSha);

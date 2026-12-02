@@ -456,6 +456,126 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	return "", port.ErrLedgerSeqConflict
 }
 
+// ReleasePlanPatch specifies editable fields for an existing non-finalized Release plan.
+type ReleasePlanPatch struct {
+	Version           *string
+	Title             *string
+	FreezeDate        *string
+	ReleaseDate       *string
+	CandidateSHA      *string
+	RollbackRef       *string
+	Connector         *string
+	RequiredWorkflows []string
+	HasWorkflows      bool
+	IncludedCases     []string
+	HasCases          bool
+	IncludedIssues    []string
+	HasIssues         bool
+	DeployCaseID      *string
+}
+
+// UpdateReleasePlan updates mutable fields (version, title, schedule dates, included cases/issues,
+// candidate SHA, rollback ref, CI settings) of an existing non-finalized Release atomically via CAS.
+func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch ReleasePlanPatch) (delivery.Release, error) {
+	cleanID := strings.TrimSpace(releaseID)
+	if cleanID == "" {
+		return delivery.Release{}, errors.New("release_id is required")
+	}
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+
+	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		snap, err := s.loadConsistentDeliverySnapshot(ctx)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		cur, ok := snap.releases[cleanID]
+		if !ok {
+			return delivery.Release{}, fmt.Errorf("release %q not found", cleanID)
+		}
+		if err := s.checkZoneAllowedByTier(cur.Zone); err != nil {
+			return delivery.Release{}, err
+		}
+		if cur.State == delivery.ReleaseReleased || cur.State == delivery.ReleaseRolledBack {
+			return delivery.Release{}, fmt.Errorf("%w: release %s is already %s", ErrReleaseFinalized, cleanID, cur.State)
+		}
+		if patch.Version != nil {
+			if v := strings.TrimSpace(*patch.Version); v != "" {
+				cur.Version = v
+			}
+		}
+		if patch.Title != nil {
+			if t := strings.TrimSpace(*patch.Title); t != "" {
+				cur.Title = t
+			}
+		}
+		if patch.ReleaseDate != nil {
+			if d := strings.TrimSpace(*patch.ReleaseDate); d != "" {
+				cur.ReleaseDate = d
+				for i := range cur.TestSchedule {
+					if cur.TestSchedule[i].Status == delivery.MilestonePending {
+						cur.TestSchedule[i].PlannedDate = d
+					}
+				}
+			}
+		}
+		if patch.FreezeDate != nil {
+			if d := strings.TrimSpace(*patch.FreezeDate); d != "" {
+				cur.FreezeDate = d
+			}
+		}
+		if patch.CandidateSHA != nil {
+			cur.Deployment.CandidateSHA = strings.TrimSpace(*patch.CandidateSHA)
+		}
+		if patch.RollbackRef != nil {
+			if rb := strings.TrimSpace(*patch.RollbackRef); rb != "" {
+				cur.Deployment.RollbackRef = rb
+			}
+		}
+		if patch.Connector != nil {
+			cur.Deployment.Connector = strings.TrimSpace(*patch.Connector)
+		}
+		if patch.HasWorkflows {
+			cur.Deployment.RequiredWorkflows = slices.Clone(patch.RequiredWorkflows)
+		}
+		if patch.HasCases {
+			cur.IncludedCases = slices.Clone(patch.IncludedCases)
+			if len(cur.IncludedCases) > 0 && strings.TrimSpace(cur.Deployment.DeployCaseID) == "" {
+				cur.Deployment.DeployCaseID = cur.IncludedCases[0]
+			}
+		}
+		if patch.HasIssues {
+			cur.IncludedIssue = slices.Clone(patch.IncludedIssues)
+		}
+		if patch.DeployCaseID != nil {
+			cur.Deployment.DeployCaseID = strings.TrimSpace(*patch.DeployCaseID)
+		}
+		if err := delivery.ValidateRelease(cur); err != nil {
+			return delivery.Release{}, err
+		}
+		b, err := json.Marshal(cur)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		expectedSeq := snap.seqByZone[cur.Zone]
+		appErr := s.appendGlobalIfSeq(ctx, cur.Zone, expectedSeq, ledger.Event{
+			Type:  ledger.ReleasePlanned,
+			Zone:  cur.Zone,
+			Actor: ledger.Actor{Kind: "manager", ID: "local"},
+			Data:  b,
+		})
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+			continue
+		}
+		if appErr != nil {
+			return delivery.Release{}, appErr
+		}
+		_, _ = s.publishReleaseDeliverable(ctx, cur)
+		return cur, nil
+	}
+	return delivery.Release{}, port.ErrLedgerSeqConflict
+}
+
 func (s *Service) updateExistingReleaseDeploymentCAS(ctx context.Context, releaseID string, mut func(*delivery.Release)) (delivery.Release, error) {
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()

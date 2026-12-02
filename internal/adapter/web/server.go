@@ -443,6 +443,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/releases", s.handleReleases)
 	s.mux.HandleFunc("GET /api/releases/ci", s.handleReleasesCI)
 	s.mux.HandleFunc("POST /api/releases", s.handlePlanRelease)
+	s.mux.HandleFunc("PATCH /api/releases/{releaseID}", s.handleUpdateReleasePlan)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/milestones/{milestoneID}", s.handleUpdateReleaseMilestone)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-deploy", s.handleRequestReleaseDeploy)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-waive", s.handleRequestMilestoneWaive)
@@ -3651,6 +3652,85 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		"release":      rel,
 		"artifact_uri": artURI,
 	})
+}
+
+func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "manager privilege required to update release plan")
+		return
+	}
+	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
+	if releaseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing releaseID")
+		return
+	}
+	var req struct {
+		Version           *string  `json:"version,omitempty"`
+		Title             *string  `json:"title,omitempty"`
+		FreezeDate        *string  `json:"freeze_date,omitempty"`
+		ReleaseDate       *string  `json:"release_date,omitempty"`
+		CandidateSHA      *string  `json:"candidate_sha,omitempty"`
+		RollbackRef       *string  `json:"rollback_ref,omitempty"`
+		Connector         *string  `json:"connector,omitempty"`
+		RequiredWorkflows []string `json:"required_workflows,omitempty"`
+		WorkflowsCSV      *string  `json:"workflows_csv,omitempty"`
+		IncludedCases     []string `json:"included_cases,omitempty"`
+		CasesCSV          *string  `json:"cases_csv,omitempty"`
+		IncludedIssues    []string `json:"included_issues,omitempty"`
+		IssuesCSV         *string  `json:"issues_csv,omitempty"`
+		DeployCaseID      *string  `json:"deploy_case_id,omitempty"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	patch := app.ReleasePlanPatch{
+		Version:      req.Version,
+		Title:        req.Title,
+		FreezeDate:   req.FreezeDate,
+		ReleaseDate:  req.ReleaseDate,
+		CandidateSHA: req.CandidateSHA,
+		RollbackRef:  req.RollbackRef,
+		Connector:    req.Connector,
+		DeployCaseID: req.DeployCaseID,
+	}
+	if req.WorkflowsCSV != nil {
+		patch.HasWorkflows = true
+		patch.RequiredWorkflows = splitTrimCSV(*req.WorkflowsCSV)
+	} else if req.RequiredWorkflows != nil {
+		patch.HasWorkflows = true
+		patch.RequiredWorkflows = req.RequiredWorkflows
+	}
+	if req.CasesCSV != nil {
+		patch.HasCases = true
+		patch.IncludedCases = splitTrimCSV(*req.CasesCSV)
+	} else if req.IncludedCases != nil {
+		patch.HasCases = true
+		patch.IncludedCases = req.IncludedCases
+	}
+	if req.IssuesCSV != nil {
+		patch.HasIssues = true
+		patch.IncludedIssues = splitTrimCSV(*req.IssuesCSV)
+	} else if req.IncludedIssues != nil {
+		patch.HasIssues = true
+		patch.IncludedIssues = req.IncludedIssues
+	}
+	updated, err := s.svc.UpdateReleasePlan(r.Context(), releaseID, patch)
+	if err != nil {
+		status := http.StatusBadRequest
+		switch {
+		case errors.Is(err, app.ErrReleaseFinalized):
+			status = http.StatusConflict
+		case strings.Contains(err.Error(), "not found"):
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	if updated.Zone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"release": updated})
 }
 
 func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Request) {

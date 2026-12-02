@@ -976,6 +976,9 @@ public class Releases implements EntryPoint {
             }
             if (canManage) {
                 boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
+                if (!isFinalized) {
+                    renderEditReleaseBox(c, r, cases);
+                }
                 if (!isReady && !isFinalized) {
                     JSONObject dep = obj(r, "deployment");
                     String defCase = dep == null ? "" : str(dep, "deploy_case_id");
@@ -1038,6 +1041,122 @@ public class Releases implements EntryPoint {
             }
         }
         finishKanban(lanes);
+    }
+
+    private void renderEditReleaseBox(HTMLElement cardEl, JSONObject r, List<JSONObject> allCases) {
+        String relId = str(r, "release_id");
+        String targetRepo = str(r, "target_repo_id").trim();
+        JSONObject dep = obj(r, "deployment");
+
+        Set<String> editCases = new LinkedHashSet<>();
+        for (JSONValue cv : values(r, "included_cases")) {
+            if (cv.isString() != null && !cv.isString().stringValue().trim().isEmpty()) {
+                editCases.add(cv.isString().stringValue().trim());
+            }
+        }
+        List<String> existingIssues = new ArrayList<>();
+        for (JSONValue iv : values(r, "included_issues")) {
+            if (iv.isString() != null && !iv.isString().stringValue().trim().isEmpty()) {
+                existingIssues.add(iv.isString().stringValue().trim());
+            }
+        }
+
+        // Candidate cases: currently included cases + unreleased, non-archived cases in the same project.
+        List<JSONObject> candidateCases = new ArrayList<>();
+        Set<String> seenCand = new LinkedHashSet<>();
+        for (JSONObject c : allCases) {
+            String cid = str(c, "case_id");
+            if (cid.isEmpty() || seenCand.contains(cid)) continue;
+            boolean alreadyIn = editCases.contains(cid);
+            if (!alreadyIn) {
+                if (bool(c, "released") || bool(c, "archived")) continue;
+                String cRepo = str(c, "repo_id").trim();
+                if (!targetRepo.isEmpty() && !cRepo.isEmpty() && !targetRepo.equals(cRepo)) continue;
+            }
+            seenCand.add(cid);
+            candidateCases.add(c);
+        }
+
+        HTMLDetailsElement eBox = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        eBox.className = "inquiry-box rel-edit-box";
+        HTMLElement eSum = add(eBox, "summary", "");
+        eSum.className = "form-summary";
+        Icons.inline(eSum, Icons.COMPASS_DRAFTING);
+        add(eSum, "span", Labels.t("releases.s110", "계획 수정 (케이스 / 일정 / 버전)"));
+
+        // Case add/remove toggle chips
+        if (!candidateCases.isEmpty()) {
+            HTMLElement picker = add(eBox, "div", "");
+            picker.className = "rel-case-picker";
+            add(picker, "div", "포함 케이스 추가/제거 (클릭하여 토글)").className = "rel-picker-label";
+            HTMLElement chipGrid = add(picker, "div", "");
+            chipGrid.className = "rel-case-chips";
+            chipGrid.style.setProperty("margin-top", "8px");
+            for (JSONObject c : candidateCases) {
+                String cid = str(c, "case_id");
+                String goal = str(c, "goal").trim();
+                String shortGoal = goal.length() > 30 ? goal.substring(0, 30) + "..." : goal;
+                HTMLElement chip = add(chipGrid, "button", "");
+                chip.setAttribute("type", "button");
+                boolean initSel = editCases.contains(cid);
+                chip.className = "rel-case-chip" + (initSel ? " is-selected" : "");
+                HTMLElement chk = add(chip, "span", initSel ? "✓" : "○");
+                chk.className = "rel-case-chip-check";
+                add(chip, "strong", cid);
+                if (!shortGoal.isEmpty()) {
+                    add(chip, "span", shortGoal).className = "rel-case-chip-goal";
+                }
+                chip.addEventListener("click", evt -> {
+                    if (editCases.contains(cid)) {
+                        editCases.remove(cid);
+                        chip.classList.remove("is-selected");
+                        chk.textContent = "○";
+                    } else {
+                        editCases.add(cid);
+                        chip.classList.add("is-selected");
+                        chk.textContent = "✓";
+                    }
+                });
+            }
+        }
+
+        HTMLElement eGrid = add(eBox, "div", "");
+        eGrid.className = "form-grid";
+        HTMLElement verIn = relTextField(eGrid, "", Labels.t("releases.s059", "버전 (SemVer)"), "v0.1.1", Icons.CODE_BRANCH);
+        setFieldValue(verIn, str(r, "version"));
+        HTMLElement dateIn = relTextField(eGrid, "", Labels.t("releases.s061", "출시 목표일 (YYYY-MM-DD)"), "2026-12-15", Icons.CLOCK);
+        setFieldValue(dateIn, str(r, "release_date"));
+        HTMLElement titleIn = relTextField(eGrid, "", Labels.t("releases.s060", "릴리즈 제목"), "정기 릴리즈", Icons.COMPASS_DRAFTING);
+        titleIn.classList.add("form-span-full");
+        setFieldValue(titleIn, str(r, "title"));
+        HTMLElement freezeIn = relTextField(eGrid, "", "코드 프리즈 일정 (YYYY-MM-DD)", "2026-12-15", Icons.CLOCK);
+        setFieldValue(freezeIn, str(r, "freeze_date"));
+        HTMLElement rbIn = relTextField(eGrid, "", Labels.t("releases.s066", "롤백 기준 태그/커밋"), "HEAD~1", Icons.ROTATE_LEFT);
+        setFieldValue(rbIn, dep == null ? "HEAD~1" : str(dep, "rollback_ref"));
+        HTMLElement shaIn = relTextField(eGrid, "", Labels.t("releases.s062", "배포 후보 커밋 SHA"), "", Icons.SHIELD_CHECK);
+        shaIn.classList.add("form-span-full");
+        setFieldValue(shaIn, dep == null ? "" : str(dep, "candidate_sha"));
+        HTMLElement issIn = relTextField(eGrid, "", Labels.t("releases.s068", "포함 이슈 ID (쉼표 구분)"), "", Icons.FILE_LINES);
+        issIn.classList.add("form-span-full");
+        setFieldValue(issIn, String.join(", ", existingIssues));
+
+        HTMLElement eAct = add(eBox, "div", "");
+        eAct.className = "form-actions";
+        actionWithIcon(eAct, Labels.t("releases.s111", "변경 사항 저장"), () -> {
+            JSONObject patch = new JSONObject();
+            patch.put("version", new JSONString(fieldValue(verIn).trim()));
+            patch.put("title", new JSONString(fieldValue(titleIn).trim()));
+            patch.put("release_date", new JSONString(fieldValue(dateIn).trim()));
+            patch.put("freeze_date", new JSONString(fieldValue(freezeIn).trim()));
+            patch.put("candidate_sha", new JSONString(fieldValue(shaIn).trim()));
+            patch.put("rollback_ref", new JSONString(fieldValue(rbIn).trim()));
+            patch.put("cases_csv", new JSONString(String.join(", ", editCases)));
+            patch.put("issues_csv", new JSONString(fieldValue(issIn).trim()));
+            eBox.open = false;
+            Host.updateReleasePlan(relId, patch.toString());
+        }, true, Icons.CIRCLE_CHECK_SOLID, false);
+
+        cardEl.appendChild(eBox);
     }
 
     private HTMLElement renderConnectorWorkflowsPanel(List<JSONObject> connectorCI, boolean loading) {

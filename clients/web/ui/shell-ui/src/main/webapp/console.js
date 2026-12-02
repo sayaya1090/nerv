@@ -1118,7 +1118,7 @@
     try {
       const rawBody = typeof body === "string" ? body : JSON.stringify(body ?? {});
       const res = await request(path, {
-        method: "POST",
+        method: opts.method || "POST",
         headers: {"Content-Type": "application/json"},
         body: rawBody
       });
@@ -1375,6 +1375,12 @@ Use available project context. Return only JSON with title (string) and mileston
   function planRelease(releaseJson) {
     return postManagerAction("/api/releases", String(releaseJson || "{}"), {
       doneNotice: res => t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
+    });
+  }
+  function updateReleasePlan(releaseId, patchJson) {
+    return postManagerAction("/api/releases/" + encodeURIComponent(releaseId), String(patchJson || "{}"), {
+      method: "PATCH",
+      doneNotice: res => t("shell.done.release_updated", "릴리즈 계획을 수정했습니다 ({id}).", {id: res?.release?.release_id || releaseId})
     });
   }
   function updateReleaseMilestone(releaseId, milestoneId, status, artifactUri, waiveDecisionId) {
@@ -1922,7 +1928,7 @@ Use available project context. Return only JSON with title (string) and mileston
     exportRetro, publishCaseReport, publishReleaseDoc,
     createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
-    proposeRelease, planRelease, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
+    proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
     inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
