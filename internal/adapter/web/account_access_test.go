@@ -68,7 +68,11 @@ func TestRemoteInboxAgentManager(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	passwordBody := `{"subject":"alice","password":"test-password-1234"}`
+	shortRecovery := `{"subject":"alice","password":"1234567","code":"` + code + `"}`
+	if got := call("POST", "/auth/recover", shortRecovery, "", 400).Body.String(); !strings.Contains(got, "8 to 72 bytes") {
+		t.Fatalf("expected 8-byte minimum password error, got %s", got)
+	}
+	passwordBody := `{"subject":"alice","password":"pass1234"}`
 	recovery := strings.TrimSuffix(passwordBody, "}") + `,"code":"` + code + `"}`
 	call("POST", "/auth/recover", recovery, "", 200)
 	call("POST", "/auth/recover", recovery, "", 401)
@@ -96,7 +100,7 @@ func TestRemoteInboxAgentManager(t *testing.T) {
 	call("POST", "/auth/password", passwordBody, "", 401)
 	call("GET", inbox, "", cookie, 401)
 	raw, err := os.ReadFile(userFile)
-	if err != nil || strings.Contains(string(raw), code) || strings.Contains(string(raw), "test-password") {
+	if err != nil || strings.Contains(string(raw), code) || strings.Contains(string(raw), "pass1234") {
 		t.Fatal("invalid credential storage")
 	}
 	for i := 0; i < 8; i++ {
