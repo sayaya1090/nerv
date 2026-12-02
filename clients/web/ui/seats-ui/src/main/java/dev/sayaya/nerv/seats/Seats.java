@@ -558,12 +558,6 @@ public class Seats implements EntryPoint {
         HTMLElement headEl = (HTMLElement) c.querySelector("header");
         if (headEl != null) {
             appendAgentStatusBadge(headEl, payload, seatId, "");
-            if (canManage) {
-                HTMLElement delSeatBtn = add(headEl, "md-text-button", Labels.t("seats.delete", "에이전트 삭제"));
-                delSeatBtn.className = "delete-seat-btn";
-                Icons.slot(delSeatBtn, "icon", Icons.TRASH_CAN);
-                delSeatBtn.addEventListener("click", evt -> Host.deleteSeat(seatId, seatZone));
-            }
         }
         String curDel = str(row, "delegate");
         field(c, Labels.t("seats.s001", "에이전트 런타임"), curDel);
@@ -691,6 +685,12 @@ public class Seats implements EntryPoint {
             HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "업무 기록 정리"),
                     () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
             dreamBtn.classList.add("dream-seat-btn");
+            if (inDetail) {
+                HTMLElement delSeatBtn = add(c, "md-text-button", Labels.t("seats.delete", "에이전트 삭제"));
+                delSeatBtn.className = "delete-seat-btn";
+                Icons.slot(delSeatBtn, "icon", Icons.TRASH_CAN);
+                delSeatBtn.addEventListener("click", evt -> Host.deleteSeat(seatId, seatZone));
+            }
         }
     }
 

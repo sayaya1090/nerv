@@ -173,6 +173,19 @@ async function run() {
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: 'anthropic'}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: 'claude-sonnet-4-6'}).first().waitFor();
     await manager.locator('[data-seat-card="billing-api"]').filter({hasText: '이미지 입력 필수'}).first().waitFor();
+    const billingCard = manager.locator('[data-seat-card="billing-api"]');
+    assert.equal(await billingCard.locator('.delete-seat-btn').count(), 0, 'list cards must hide deletion');
+    const desktopSize = manager.viewportSize();
+    await manager.setViewportSize({width: 320, height: 800});
+    const templateLabel = billingCard.locator(':scope > header > code');
+    assert.equal(await templateLabel.innerText(), 'code-readwrite');
+    assert.equal(await templateLabel.evaluate(el => {
+      const range = document.createRange();
+      const labelText = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+      range.selectNodeContents(labelText);
+      return range.getClientRects().length;
+    }), 1, 'template label must fit on one line at mobile width');
+    await manager.setViewportSize(desktopSize);
     await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
     await manager.getByText('업무 기록을 정리했습니다', {exact: false}).first().waitFor();
     const seatFooterBox = await manager.evaluate(() => {
