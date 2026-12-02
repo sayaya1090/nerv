@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"flag"
 	"fmt"
-	"github.com/sayaya1090/nerv/internal/adapter/peermcp"
 	"net"
 	"net/http"
 	"os"
@@ -19,6 +18,8 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/engine"
+	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
+	"github.com/sayaya1090/nerv/internal/adapter/peermcp"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/adapter/web"
 	"github.com/sayaya1090/nerv/internal/adapter/webcred"
@@ -58,6 +59,7 @@ func main() {
 	repoRoot := flag.String("repo", "", "optional repository root for isolated execution cells (when -enable-execution is set)")
 	enableExecution := flag.Bool("enable-execution", false, "opt-in to wire isolated Work/Verify/Integration Cell execution on nerv-web")
 	disableDelegates := flag.Bool("disable-delegates", false, "disable live read-only Consult delegates for /api/decisions/ask")
+	peerConfig := flag.String("node-catalog", "", "optional JSON configuration for the separate mutual-TLS node directory listener")
 	flag.Parse()
 
 	if *showVersion {
@@ -213,7 +215,31 @@ func main() {
 	}
 
 	allowLoopback := os.Getenv("NERV_ALLOW_LOOPBACK_CONNECTOR") == "1"
+	var directory *nodecatalog.Catalog
+	if *peerConfig != "" {
+		directory, err = nodecatalog.Load(*peerConfig, func(ctx context.Context, p nodecatalog.Peer) ([]nodecatalog.Seat, error) {
+			seats, e := svc.ListSeats(ctx, p.Zone)
+			if e != nil {
+				return nil, e
+			}
+			runtime := svc.SeatRuntimeStates(p.Zone, svc.ListActiveRuns(p.Zone))
+			var public []nodecatalog.Seat
+			for _, entry := range p.Publish {
+				st, ok := seats[entry.Seat]
+				if ok && st.Zone == p.Zone && st.RepoID == p.Project {
+					state := runtime[entry.Seat]
+					public = append(public, nodecatalog.Seat{ID: entry.Seat, Role: entry.Role, Environment: entry.Environment, Busy: state.ActiveRuns > 0 || state.State == "working"})
+				}
+			}
+			return public, nil
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "node catalog:", err)
+			os.Exit(1)
+		}
+	}
 	srv, err := web.NewServer(svc, st, web.Config{
+		NodeCatalog:             directory,
 		SessionToken:            os.Getenv("NERV_WEB_TOKEN"),
 		OpenToken:               os.Getenv("NERV_WEB_OPEN_TOKEN"),
 		AllowedHosts:            extraAllowedHosts,
@@ -233,6 +259,14 @@ func main() {
 	defer svc.CloseWorkers()
 	defer svc.Scheduler().Stop()
 	defer srv.Close()
+	if directory != nil {
+		stop, err := directory.Start(schedCtx, srv.NotifyNodeCatalog)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "node catalog:", err)
+			os.Exit(1)
+		}
+		defer stop()
+	}
 
 	tokFile := filepath.Join(statePath, "web-session.token")
 	openTokFile := filepath.Join(statePath, "web-open.token")

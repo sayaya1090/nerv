@@ -1,4 +1,12 @@
 {
+  "seats.remoteNode": "원격 노드",
+  "seats.connected": "연결됨",
+  "seats.disconnected": "연결 안 됨",
+  "seats.remoteProject": "공유 프로젝트",
+  "seats.remoteEnvironment": "테스트 환경",
+  "seats.remoteObserved": "마지막 확인 상태",
+  "seats.remoteBusy": "작업 중",
+  "seats.remoteIdle": "실행 중인 작업 없음",
   "seats.s001": "에이전트 런타임",
   "seats.s002": "모델",
   "seats.s003": "모델 연결 프로필",

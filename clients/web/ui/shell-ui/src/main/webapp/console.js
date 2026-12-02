@@ -240,7 +240,7 @@
   }
   const relevantTo = {
     inbox: /^(decision|pact|artifact|doc)\./, cases: /^(case|hill|cell|gate|evidence|decision|pact|doc|retro|issue)\.|^stream\.output$/,
-    agents: /^(delegate|seat|cell|gate|hill|case)\.|^stream\.output$/, seats: /^(seat|dossier|reflection|dream)\.|^stream\.output$/,
+    agents: /^(delegate|seat|cell|gate|hill|case)\.|^stream\.output$/, seats: /^(seat|node\.catalog|dossier|reflection|dream)\.|^stream\.output$/,
     hub: /^artifact\./, releases: /^(release|issue|feedback)\./,
     cost: /^(cell|gate|decision|case|release)\./, settings: /^(connector|seat)\./
   };

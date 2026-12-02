@@ -18,6 +18,7 @@ import (
 type zoneFeed struct {
 	wake      chan struct{}
 	runtime   chan struct{}
+	catalog   chan struct{}
 	cancel    context.CancelFunc
 	listeners map[chan any]struct{}
 }
@@ -32,6 +33,17 @@ func (s *Server) wakeFeed(z zone.Zone, runtimeOnly bool) {
 		}
 		select {
 		case wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (s *Server) NotifyNodeCatalog(z zone.Zone) {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	if feed := s.stream.feeds[z]; feed != nil {
+		select {
+		case feed.catalog <- struct{}{}:
 		default:
 		}
 	}
@@ -60,7 +72,7 @@ func (s *Server) subscribeStream(z zone.Zone) (<-chan any, func(), error) {
 			}
 		}
 		ctx, cancel := context.WithCancel(s.bgCtx)
-		feed = &zoneFeed{wake: make(chan struct{}, 1), runtime: make(chan struct{}, 1), cancel: cancel, listeners: make(map[chan any]struct{})}
+		feed = &zoneFeed{wake: make(chan struct{}, 1), runtime: make(chan struct{}, 1), catalog: make(chan struct{}, 1), cancel: cancel, listeners: make(map[chan any]struct{})}
 		cursors := make(map[string]int64)
 		s.streamInit(ctx, z, nil, cursors, func(any) error { return nil })
 		var runs []app.ActiveRunInfo
@@ -164,6 +176,11 @@ func (s *Server) runZoneFeed(ctx context.Context, z zone.Zone, feed *zoneFeed, w
 			} else {
 				runtimeDirty = true
 			}
+		case <-feed.catalog:
+			if err := send(map[string]any{"type": "node.catalog.changed", "zone": z}); err != nil {
+				return
+			}
+			continue
 		case <-feed.runtime:
 			runtimeDirty = true
 		case <-feed.wake:

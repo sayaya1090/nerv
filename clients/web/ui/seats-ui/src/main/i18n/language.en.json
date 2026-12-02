@@ -1,4 +1,12 @@
 {
+  "seats.remoteNode": "Remote node",
+  "seats.connected": "Connected",
+  "seats.disconnected": "Disconnected",
+  "seats.remoteProject": "Shared project",
+  "seats.remoteEnvironment": "Test environment",
+  "seats.remoteObserved": "Last observed state",
+  "seats.remoteBusy": "Busy",
+  "seats.remoteIdle": "No active work",
   "seats.s001": "Agent runtime",
   "seats.s002": "Model",
   "seats.s003": "Model endpoint profile",

@@ -32,6 +32,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
 	"github.com/sayaya1090/nerv/internal/adapter/engine"
+	"github.com/sayaya1090/nerv/internal/adapter/nodecatalog"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -49,6 +50,7 @@ const sessionCookieName = "__nerv_session"
 
 // Config parameterizes the Go BFF + WebSocket server (`cmd/nerv-web`, docs/WEB_UI.md §5).
 type Config struct {
+	NodeCatalog             *nodecatalog.Catalog
 	SessionToken            string            // manager token granting both secure & open zone access
 	OpenToken               string            // optional restricted viewer token confined strictly to open zone
 	AllowedHosts            []string          // optional extra Host headers beyond 127.0.0.1 / localhost / [::1]
@@ -107,6 +109,7 @@ const (
 // enforcing Host-header DNS-rebinding checks, mandatory token auth across ALL `/api/*` routes,
 // zone-bound token privileges, mandatory snapshot tokens, and symlink-safe static serving.
 type Server struct {
+	nodeCatalog          *nodecatalog.Catalog
 	svc                  *app.Service
 	store                port.LedgerStore
 	secureToken          string
@@ -239,6 +242,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		_ = svc.ReconcileStalledAgentClarifyCases(bgCtx)
 	}
 	s := &Server{
+		nodeCatalog:          cfg.NodeCatalog,
 		svc:                  svc,
 		store:                store,
 		secureToken:          secTok,
@@ -1472,8 +1476,13 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, inquiries, nil, nil, nil)
+	var remote []nodecatalog.Node
+	if s.nodeCatalog != nil {
+		remote = s.nodeCatalog.Nodes(z)
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":              z,
+		"remote_nodes":      remote,
 		"deployment_tier":   s.svc.DeploymentTier(),
 		"templates":         archetype.All(),
 		"template_routes":   s.svc.TemplateRoutes(z),

@@ -872,9 +872,15 @@ async function run() {
     const create = await login(tokens.secure_token,'/seats',page => page.route('**/api/seats?zone=secure',async route => {
       const response = await route.fetch();
       const body = await response.json();
+      body.remote_nodes = [{node_id:'node-b',zone:'secure',project:'payments',online:true,
+        seats:[{id:'orders-api',role:'Remote review',environment:'Windows',busy:false}]}];
       body.native_routes = [{template:body.templates[0].id,delegate:'codex',zone:'secure'}];
       await route.fulfill({response,json:body});
     }));
+    const remoteCard = create.locator('md-outlined-card').filter({has:create.getByRole('heading',{name:'node-b',exact:true})});
+    await remoteCard.getByText('Remote review',{exact:true}).waitFor();
+    assert.equal(await remoteCard.locator('button,a,input,md-filled-button,md-outlined-button').count(),0);
+    await create.locator('[data-seat-card="orders-api"] .ask-seat-shortcut-btn').waitFor();
     await create.locator('details.new-seat-panel > summary').click();
     await create.locator('#new-seat-id input').fill('payment-review');
     await create.locator('#new-seat-responsibility textarea').fill('Payment review');

@@ -104,7 +104,29 @@ public class Seats implements EntryPoint {
             panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManage, false),
                     row, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), resolveSeatRuntimeState(payload, seatId, ""));
         }
-        if (seatCards == 0) {
+        for (JSONValue value : values(payload, "remote_nodes")) {
+            JSONObject node = value.isObject();
+            if (node == null) continue;
+            String owner = str(node, "node_id");
+            panel("remote-node/" + owner, () -> {
+                boolean online = bool(node, "online");
+                HTMLElement c = card(Labels.t("seats.remoteNode", "원격 노드"), owner,
+                        online ? Labels.t("seats.connected", "연결됨") : Labels.t("seats.disconnected", "연결 안 됨"));
+                field(c, Labels.t("seats.remoteProject", "공유 프로젝트"), str(node, "project"));
+                for (JSONValue seatValue : values(node, "seats")) {
+                    JSONObject seat = seatValue.isObject();
+                    if (seat == null) continue;
+                    HTMLElement row = add(c, "section", "");
+                    add(row, "strong", str(seat, "id"));
+                    String role = str(seat, "role"), env = str(seat, "environment");
+                    if (!role.isEmpty()) add(row, "p", role);
+                    if (!env.isEmpty()) field(row, Labels.t("seats.remoteEnvironment", "테스트 환경"), env);
+                    field(row, Labels.t("seats.remoteObserved", "마지막 확인 상태"),
+                            bool(seat, "busy") ? Labels.t("seats.remoteBusy", "작업 중") : Labels.t("seats.remoteIdle", "실행 중인 작업 없음"));
+                }
+            }, owner, node.get("project"), node.get("online"), node.get("seats"));
+        }
+        if (seatCards == 0 && values(payload, "remote_nodes").isEmpty()) {
             panel("empty", () -> empty(Labels.t("seats.s016", "등록된 담당 에이전트가 없습니다.")));
         }
     }
