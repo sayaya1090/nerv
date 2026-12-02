@@ -38,8 +38,20 @@ public final class FlowGraph {
         public final String tone;
         public final int explicitCol;
         public final Runnable onClick;
+        public final boolean selectable;
+        public final boolean selected;
+        public final boolean selectionDisabled;
+        public final String selectionTooltip;
+        public final Runnable onToggleSelect;
 
         public Node(String id, String code, String title, String meta, String badge, String tone, int explicitCol, Runnable onClick) {
+            this(id, code, title, meta, badge, tone, explicitCol, onClick, false, false, false, "", null);
+        }
+
+        public Node(
+                String id, String code, String title, String meta, String badge, String tone, int explicitCol, Runnable onClick,
+                boolean selectable, boolean selected, boolean selectionDisabled, String selectionTooltip, Runnable onToggleSelect
+        ) {
             this.id = id == null ? "" : id;
             this.code = code == null ? "" : code;
             this.title = title == null ? "" : title;
@@ -48,6 +60,11 @@ public final class FlowGraph {
             this.tone = tone == null || tone.isEmpty() ? "neutral" : tone;
             this.explicitCol = explicitCol;
             this.onClick = onClick;
+            this.selectable = selectable;
+            this.selected = selected;
+            this.selectionDisabled = selectionDisabled;
+            this.selectionTooltip = selectionTooltip == null ? "" : selectionTooltip;
+            this.onToggleSelect = onToggleSelect;
         }
     }
 
@@ -380,7 +397,7 @@ public final class FlowGraph {
             Pos p = positions.get(n.id);
             if (p == null) continue;
             Element g = svgEl("g");
-            g.setAttribute("class", "flow-node" + (n.onClick != null ? " clickable" : ""));
+            g.setAttribute("class", "flow-node" + (n.onClick != null ? " clickable" : "") + (n.selected ? " is-selected" : ""));
             g.setAttribute("data-tone", n.tone);
             g.setAttribute("data-node-id", n.id);
             g.setAttribute("transform", "translate(" + round(p.x) + "," + round(p.y) + ")");
@@ -397,6 +414,53 @@ public final class FlowGraph {
             box.setAttribute("ry", "4");
             g.appendChild(box);
 
+            int codeStartX = 12;
+            if (n.selectable) {
+                codeStartX = 34;
+                Element chkGroup = svgEl("g");
+                chkGroup.setAttribute("class", "flow-node-check" + (n.selected ? " checked" : "") + (n.selectionDisabled ? " disabled" : ""));
+                chkGroup.setAttribute("transform", "translate(10, 9)");
+                if (!n.selectionTooltip.isEmpty()) {
+                    Element ctip = svgEl("title");
+                    ctip.textContent = n.selectionTooltip;
+                    chkGroup.appendChild(ctip);
+                }
+                Element hit = svgEl("rect");
+                hit.setAttribute("x", "-3");
+                hit.setAttribute("y", "-3");
+                hit.setAttribute("width", "22");
+                hit.setAttribute("height", "22");
+                hit.setAttribute("fill", "transparent");
+                chkGroup.appendChild(hit);
+
+                Element cbox = svgEl("rect");
+                cbox.setAttribute("class", "flow-node-check-box");
+                cbox.setAttribute("width", "16");
+                cbox.setAttribute("height", "16");
+                cbox.setAttribute("rx", "3");
+                cbox.setAttribute("ry", "3");
+                chkGroup.appendChild(cbox);
+
+                if (n.selected) {
+                    Element mark = svgEl("path");
+                    mark.setAttribute("class", "flow-node-check-mark");
+                    mark.setAttribute("d", "M3.5 8.2 L6.7 11.4 L12.8 4.8");
+                    mark.setAttribute("fill", "none");
+                    mark.setAttribute("stroke-width", "2.1");
+                    mark.setAttribute("stroke-linecap", "round");
+                    mark.setAttribute("stroke-linejoin", "round");
+                    chkGroup.appendChild(mark);
+                }
+                chkGroup.addEventListener("click", evt -> {
+                    evt.stopPropagation();
+                    evt.preventDefault();
+                    if (!n.selectionDisabled && n.onToggleSelect != null) {
+                        n.onToggleSelect.run();
+                    }
+                });
+                g.appendChild(chkGroup);
+            }
+
             int bw = 0;
             String clippedBadge = "";
             if (!n.badge.isEmpty()) {
@@ -407,9 +471,9 @@ public final class FlowGraph {
 
             Element codeText = svgEl("text");
             codeText.setAttribute("class", "flow-node-code");
-            codeText.setAttribute("x", "12");
+            codeText.setAttribute("x", String.valueOf(codeStartX));
             codeText.setAttribute("y", "20");
-            codeText.textContent = clipToPx(n.code, Math.max(56, nodeW - (bw > 0 ? bw + 28 : 24)), 6.8, 11.5);
+            codeText.textContent = clipToPx(n.code, Math.max(48, nodeW - codeStartX - (bw > 0 ? bw + 16 : 12)), 6.8, 11.5);
             g.appendChild(codeText);
 
             if (!n.badge.isEmpty()) {

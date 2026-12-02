@@ -4772,3 +4772,146 @@ details.md-tool-call > summary.md-tool-summary:hover {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Release creation UX: visual case picker, version/commit chips, advanced settings & graph checkboxes */
+.rel-case-picker {
+  margin: 10px 0 14px;
+  padding: 12px 14px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+.rel-case-picker-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.rel-picker-label {
+  font-size: var(--md-sys-typescale-label-large-size);
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+.rel-picker-actions, .rel-bump-row, .rel-commit-chips, .trace-select-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.rel-case-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rel-case-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-lowest, var(--md-sys-color-surface));
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+  font-size: var(--md-sys-typescale-label-medium-size);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.rel-case-chip:hover:not(.is-disabled) {
+  border-color: var(--md-sys-color-primary);
+  background: var(--md-sys-color-surface-container);
+}
+.rel-case-chip.is-selected {
+  border-color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, var(--md-sys-color-surface));
+}
+.rel-case-chip.is-disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.rel-case-chip-check {
+  font-weight: 700;
+  color: var(--md-sys-color-primary);
+}
+.rel-case-chip-goal {
+  color: var(--md-sys-color-on-surface-variant);
+}
+.rel-version-group, .rel-sha-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rel-advanced {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+.rel-advanced-summary {
+  cursor: pointer;
+  font-size: var(--md-sys-typescale-label-large-size);
+  color: var(--md-sys-color-on-surface-variant);
+  font-weight: 500;
+  user-select: none;
+}
+.rel-advanced[open] .rel-advanced-summary {
+  margin-bottom: 12px;
+  color: var(--md-sys-color-on-surface);
+}
+.trace-select-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border-radius: var(--md-sys-shape-corner-small);
+  border: 1px solid var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 10%, var(--md-sys-color-surface));
+}
+.trace-select-info {
+  font-size: var(--md-sys-typescale-label-large-size);
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+.flow-node.is-selected .flow-node-box {
+  stroke: var(--md-sys-color-primary);
+  stroke-width: 2.2;
+}
+.flow-node-check {
+  cursor: pointer;
+}
+.flow-node-check.disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.flow-node-check-box {
+  fill: var(--md-sys-color-surface);
+  stroke: var(--md-sys-color-outline);
+  stroke-width: 1.4;
+}
+.flow-node-check.checked .flow-node-check-box {
+  fill: var(--md-sys-color-primary);
+  stroke: var(--md-sys-color-primary);
+}
+.flow-node-check-mark {
+  stroke: var(--md-sys-color-on-primary, #ffffff);
+}
+.inbox-decision-sub {
+  margin: -4px 0 10px;
+  font-size: var(--md-sys-typescale-body-medium-size);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.rel-archive-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  color: var(--md-sys-color-on-surface-variant);
+}

@@ -18,10 +18,12 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -522,6 +524,7 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	caseLinksByCase := make(map[string][]delivery.ExternalLink)
 	caseSessionsByCase := make(map[string]string)
 	caseSeats := make(map[string]string)
+	caseGoals := make(map[string]string)
 	ciByDec := make(map[string]*delivery.ReleaseCIReport)
 	gitopsByDec := make(map[string]*delivery.ReleaseGitOpsReport)
 	canaryByDec := make(map[string]*delivery.ReleaseCanaryReport)
@@ -537,6 +540,9 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 			inquiriesByCase[it.CaseID] = app.ExtractDecisionInquiries(evs)
 			docsByCase[it.CaseID], _ = s.svc.ListCaseDocReferences(r.Context(), it.CaseID, zone.Secure, true)
 			if cObj, lErr := s.svc.LoadCase(r.Context(), it.CaseID); lErr == nil {
+				if strings.TrimSpace(cObj.Goal) != "" {
+					caseGoals[it.CaseID] = strings.TrimSpace(cObj.Goal)
+				}
 				if strings.TrimSpace(cObj.AssignedSession) != "" {
 					caseSeats[it.CaseID] = cObj.AssignedSeat
 					caseSessionsByCase[it.CaseID] = strings.TrimSpace(cObj.AssignedSession)
@@ -588,6 +594,7 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		"seat_runtime_states": s.svc.SeatRuntimeStates(zone.Secure, s.svc.ListActiveRuns(zone.Secure)),
 		"case_sessions":       caseSessionsByCase,
 		"case_seats":         caseSeats,
+		"case_goals":         caseGoals,
 		"case_links":         caseLinksByCase,
 		"ci_reports":         ciByDec,
 		"gitops_reports":     gitopsByDec,
@@ -1600,11 +1607,23 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	}
 
 	origins := s.svc.ConnectorProviderOrigins(z)
+	seatsByID, _ := s.svc.ListSeats(r.Context(), z)
+	releasedCases := make(map[string]bool)
+	for _, rel := range rels {
+		if rel.State == delivery.ReleaseReleased {
+			for _, cid := range rel.IncludedCases {
+				releasedCases[cid] = true
+			}
+		}
+	}
 	type caseSummary struct {
 		CaseID        string                  `json:"case_id"`
 		Goal          string                  `json:"goal"`
 		State         caseflow.HillState      `json:"state"`
 		Zone          zone.Zone               `json:"zone"`
+		RepoID        string                  `json:"repo_id,omitempty"`
+		Archived      bool                    `json:"archived,omitempty"`
+		Released      bool                    `json:"released,omitempty"`
 		GatesPassed   int                     `json:"gates_passed"`
 		GatesTotal    int                     `json:"gates_total"`
 		ExternalLinks []delivery.ExternalLink `json:"external_links,omitempty"`
@@ -1621,11 +1640,24 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 			visibleCases[c.ID] = true
 			cLinks := s.svc.ResolveCaseExternalLinks(c, issues, origins, z)
 			caseLinksByID[c.ID] = cLinks
+			repoID := ""
+			if c.AssignedSeat != "" {
+				if st, ok := seatsByID[c.AssignedSeat]; ok {
+					repoID = strings.TrimSpace(st.RepoID)
+					if repoID == "" && strings.TrimSpace(st.Folder) != "" {
+						repoID = filepath.Base(strings.TrimSpace(st.Folder))
+					}
+				}
+			}
+			arch := s.svc.GetCaseArchive(c.ID, z, c.Zone)
 			caseList = append(caseList, caseSummary{
 				CaseID:        c.ID,
 				Goal:          c.Goal,
 				State:         c.State,
 				Zone:          c.Zone,
+				RepoID:        repoID,
+				Archived:      arch.Archived,
+				Released:      releasedCases[c.ID],
 				GatesPassed:   c.GatesPassed,
 				GatesTotal:    c.GatesTotal,
 				ExternalLinks: cLinks,
@@ -1685,7 +1717,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, iid := range rel.IncludedIssue {
-			if iss, ok := issues[iid]; ok && (z != zone.Open || iss.Zone == zone.Open) {
+			if iss, ok := issues[iid]; ok && (z != zone.Open || iss.Zone == zone.Open) && iss.Status != delivery.IssueWontFix && iss.Status != "closed" {
 				addUniq(delivery.ResolveExternalLinks(iss.ExternalRef, iss.ExternalURL, iss.ExternalPRRefs, iss.ExternalPRURLs, origins))
 			}
 		}
@@ -1811,20 +1843,84 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// Offer a deterministic, repository-bound internal agent for each release target.
+	// Offer a deterministic, repository-bound internal agent and repo HEAD/workflow defaults for each release target.
+	type repoCommitSummary struct {
+		SHA      string `json:"sha"`
+		ShortSHA string `json:"short_sha"`
+		Subject  string `json:"subject"`
+	}
+	type repoReleaseDefaults struct {
+		HeadSHA   string              `json:"head_sha,omitempty"`
+		ShortSHA  string              `json:"short_sha,omitempty"`
+		Commits   []repoCommitSummary `json:"commits,omitempty"`
+		Workflows []string            `json:"workflows,omitempty"`
+		Connector string              `json:"connector,omitempty"`
+	}
 	planners := map[string]string{}
+	repoHeads := map[string]repoReleaseDefaults{}
 	if z == zone.Secure {
 		for _, repo := range s.svc.ConfiguredRepoIDs(z) {
 			planners[repo] = ""
+			def := repoReleaseDefaults{}
+			for _, cs := range zoneConns {
+				if (cs.Provider == "github" || cs.Provider == "gitlab") && (strings.HasSuffix(strings.ToLower(cs.Target), "/"+strings.ToLower(repo)) || strings.EqualFold(cs.Target, repo)) {
+					def.Connector = cs.Name
+					break
+				}
+			}
+			if repoPath := s.svc.ConfiguredRepoPath(z, repo); repoPath != "" {
+				gitCtx, gitCancel := context.WithTimeout(r.Context(), 2*time.Second)
+				if rawLog, gErr := exec.CommandContext(gitCtx, "git", "-C", repoPath, "log", "-n", "8", "--format=%H%x09%h%x09%s").Output(); gErr == nil {
+					for _, line := range strings.Split(strings.TrimSpace(string(rawLog)), "\n") {
+						parts := strings.SplitN(line, "\t", 3)
+						if len(parts) < 2 || strings.TrimSpace(parts[0]) == "" {
+							continue
+						}
+						subj := ""
+						if len(parts) == 3 {
+							subj = strings.TrimSpace(parts[2])
+						}
+						if def.HeadSHA == "" {
+							def.HeadSHA = strings.TrimSpace(parts[0])
+							def.ShortSHA = strings.TrimSpace(parts[1])
+						}
+						def.Commits = append(def.Commits, repoCommitSummary{
+							SHA:      strings.TrimSpace(parts[0]),
+							ShortSHA: strings.TrimSpace(parts[1]),
+							Subject:  subj,
+						})
+					}
+				}
+				gitCancel()
+				if entries, wErr := os.ReadDir(filepath.Join(repoPath, ".github", "workflows")); wErr == nil {
+					for _, ent := range entries {
+						if ent.IsDir() {
+							continue
+						}
+						n := ent.Name()
+						if strings.HasSuffix(n, ".yml") || strings.HasSuffix(n, ".yaml") {
+							def.Workflows = append(def.Workflows, n)
+						}
+					}
+					slices.Sort(def.Workflows)
+				}
+			}
+			repoHeads[repo] = def
 		}
-		seats, _ := s.svc.ListSeats(r.Context(), z)
-		for id, seat := range seats {
+		for id, seat := range seatsByID {
 			current, configured := planners[seat.RepoID]
 			if configured && seat.Zone == zone.Secure && (current == "" || id < current) {
 				planners[seat.RepoID] = id
 			}
 		}
 	}
+	todayStr := time.Now().Format("2006-01-02")
+	baseRelID := "REL-" + time.Now().Format("2006.01.02")
+	nextRelID := baseRelID
+	for seq := 2; rels[nextRelID].ReleaseID != ""; seq++ {
+		nextRelID = fmt.Sprintf("%s-%d", baseRelID, seq)
+	}
+	nextVersion := suggestNextReleaseVersion(rels)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":             z,
 		"releases":         out,
@@ -1833,8 +1929,37 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		"cases":            caseList,
 		"connectors":       zoneConns,
 		"release_planners": planners,
+		"repo_heads":       repoHeads,
+		"today":            todayStr,
+		"next_release_id":  nextRelID,
+		"next_version":     nextVersion,
 		"has_connector_ci": s.svc.HasLatestWorkflowConnectors(z),
 	})
+}
+
+func suggestNextReleaseVersion(rels map[string]delivery.Release) string {
+	bestMaj, bestMin, bestPat := 0, 1, -1
+	for _, rel := range rels {
+		v := strings.TrimPrefix(strings.TrimSpace(rel.Version), "v")
+		parts := strings.Split(v, ".")
+		if len(parts) < 3 {
+			continue
+		}
+		maj, e1 := strconv.Atoi(parts[0])
+		min, e2 := strconv.Atoi(parts[1])
+		patStr := strings.SplitN(parts[2], "-", 2)[0]
+		pat, e3 := strconv.Atoi(patStr)
+		if e1 != nil || e2 != nil || e3 != nil {
+			continue
+		}
+		if bestPat < 0 || maj > bestMaj || (maj == bestMaj && min > bestMin) || (maj == bestMaj && min == bestMin && pat > bestPat) {
+			bestMaj, bestMin, bestPat = maj, min, pat
+		}
+	}
+	if bestPat < 0 {
+		return "v0.1.0"
+	}
+	return fmt.Sprintf("v%d.%d.%d", bestMaj, bestMin, bestPat+1)
 }
 
 func (s *Server) handleReleasesCI(w http.ResponseWriter, r *http.Request) {

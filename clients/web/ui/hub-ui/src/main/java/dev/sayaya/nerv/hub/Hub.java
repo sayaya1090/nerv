@@ -25,25 +25,56 @@ import java.util.Set;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Hub implements EntryPoint {
+    private boolean showAllVersions = false;
+    private String lastSource = "";
+    private String lastDetail = "";
+
     public void onModuleLoad() { Host.register("hub", this::render); }
 
+    private static int parseVer(String v) {
+        try { return Integer.parseInt(v == null ? "0" : v.trim()); } catch (Exception e) { return 0; }
+    }
+
     private void render(String source, String detail) {
+        lastSource = source;
+        lastDetail = detail;
         JSONObject payload = parse(source);
-        List<JSONObject> rows = new ArrayList<>();
+        List<JSONObject> allRows = new ArrayList<>();
         for (JSONValue value : values(payload, "artifacts")) {
             JSONObject row = value.isObject();
-            if (row != null) rows.add(row);
+            if (row != null) allRows.add(row);
         }
-        if (rows.isEmpty()) {
+        if (allRows.isEmpty()) {
             panel("empty", () -> empty(detail.isEmpty() ? Labels.t("hub.s001", "게시된 산출물이 없습니다.") : Labels.t("hub.s002", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
             return;
         }
 
-        panel("lineage", () -> renderLineageGraph(rows), payload.get("artifacts"));
-        panel("board", () -> renderHubKanban(rows, payload), fields(payload, "artifacts", "cases", "deployment_tier"));
+        Map<String, Integer> maxVerByKey = new LinkedHashMap<>();
+        for (JSONObject row : allRows) {
+            String k = str(row, "artifact_uri") + "|" + str(row, "origin_zone");
+            int v = parseVer(str(row, "version"));
+            Integer cur = maxVerByKey.get(k);
+            if (cur == null || v > cur) maxVerByKey.put(k, v);
+        }
+        List<JSONObject> rows = new ArrayList<>();
+        int supersededCount = 0;
+        for (JSONObject row : allRows) {
+            String k = str(row, "artifact_uri") + "|" + str(row, "origin_zone");
+            int v = parseVer(str(row, "version"));
+            boolean isLatest = maxVerByKey.get(k) != null && v == maxVerByKey.get(k);
+            if (!isLatest) {
+                supersededCount++;
+                if (!showAllVersions) continue;
+            }
+            rows.add(row);
+        }
+        final int hiddenOld = supersededCount;
+
+        panel("lineage", () -> renderLineageGraph(rows, maxVerByKey), payload.get("artifacts"), showAllVersions);
+        panel("board", () -> renderHubKanban(rows, payload, maxVerByKey, hiddenOld), fields(payload, "artifacts", "cases", "deployment_tier"), showAllVersions);
     }
 
-    private void renderLineageGraph(List<JSONObject> rows) {
+    private void renderLineageGraph(List<JSONObject> rows, Map<String, Integer> maxVerByKey) {
         Map<String, String> latestByBase = new LinkedHashMap<>();
         List<FlowGraph.Node> nodes = new ArrayList<>();
         List<FlowGraph.Edge> edges = new ArrayList<>();
@@ -59,8 +90,13 @@ public class Hub implements EntryPoint {
             boolean tainted = "true".equals(str(row, "tainted"));
             boolean stale = "true".equals(str(row, "stale"));
             String zone = str(row, "origin_zone");
-            String badge = tainted ? Labels.t("hub.s003", "정제 필요") : (stale ? Labels.t("hub.s004", "재검토") : ("open".equals(zone) ? Labels.t("hub.s005", "공개본") : Labels.t("hub.s006", "정본")));
-            String tone = tainted ? "error" : (stale ? "warn" : ("open".equals(zone) ? "active" : "done"));
+            Integer maxV = maxVerByKey.get(uri + "|" + zone);
+            boolean isLatest = maxV == null || parseVer(ver) == maxV;
+            String badge = tainted ? Labels.t("hub.s003", "정제 필요")
+                    : (stale ? Labels.t("hub.s004", "재검토")
+                    : (!isLatest ? "이전 버전"
+                    : ("open".equals(zone) ? Labels.t("hub.s005", "공개본") : Labels.t("hub.s006", "정본"))));
+            String tone = tainted ? "error" : (stale ? "warn" : (!isLatest ? "neutral" : ("open".equals(zone) ? "active" : "done")));
             String caseId = str(row, "source_case_id");
             String meta = str(row, "producer_seat") + (caseId.isEmpty() ? "" : " / " + caseId);
             Runnable onClick = caseId.isEmpty() ? null : () -> Host.go("/cases/" + URL.encodePathSegment(caseId));
@@ -102,7 +138,7 @@ public class Hub implements EntryPoint {
         );
     }
 
-    private void renderHubKanban(List<JSONObject> rows, JSONObject payload) {
+    private void renderHubKanban(List<JSONObject> rows, JSONObject payload, Map<String, Integer> maxVerByKey, int supersededCount) {
         String tier = str(payload, "deployment_tier");
         boolean allowDeclass = Host.canManage()
                 && "secure".equals(Host.currentZone())
@@ -120,10 +156,20 @@ public class Hub implements EntryPoint {
                 root(),
                 "ARTIFACT STATUS KANBAN",
                 Labels.t("hub.s015", "산출물 상태별 칸반 보드"),
-                Labels.t("hub.s016", "총 ") + rows.size() + Labels.t("hub.s017", "건"),
+                Labels.t("hub.s016", "총 ") + rows.size() + Labels.t("hub.s017", "건")
+                        + (supersededCount > 0 && !showAllVersions ? (" (이전 버전 " + supersededCount + "건 숨김)") : ""),
                 "hub-board"
         );
         Element boardSection = (Element) lanes.parentElement;
+        if (supersededCount > 0) {
+            Element head = boardSection == null ? null : boardSection.querySelector(".panel-head");
+            if (head != null) {
+                action(head, showAllVersions ? "최신 정본만 보기" : ("이전 버전 " + supersededCount + "건 보기"), () -> {
+                    showAllVersions = !showAllVersions;
+                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                }, false);
+            }
+        }
 
         // M3 Filter Chips live outside the card collection and filter across all cards in the board.
         Set<String> activeFilters = new HashSet<>();
@@ -153,10 +199,13 @@ public class Hub implements EntryPoint {
             String bucket = tainted ? "tainted" : (stale ? "stale" : "clean");
             HTMLElement target = tainted ? laneTainted : (stale ? laneStale : laneClean);
             String originZone = str(row, "origin_zone");
-            String tone = tainted ? "error" : (stale ? "warn" : ("open".equals(originZone) ? "active" : "done"));
+            Integer maxV = maxVerByKey.get(uri + "|" + originZone);
+            boolean isLatest = maxV == null || parseVer(ver) == maxV;
+            String tone = tainted ? "error" : (stale ? "warn" : (!isLatest ? "neutral" : ("open".equals(originZone) ? "active" : "done")));
+            String cardBadge = isLatest ? originZone : (originZone + " (이전 버전)");
 
             HTMLElement c = cardIn(target, uri + " @v" + ver,
-                    str(row, "title"), originZone, tone);
+                    str(row, "title"), cardBadge, tone);
             c.setAttribute("data-hub-bucket", bucket);
             c.setAttribute("data-artifact-ref", fullKey);
             cardByRef.put(fullKey, c);

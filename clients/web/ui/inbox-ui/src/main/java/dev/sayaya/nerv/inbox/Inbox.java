@@ -119,10 +119,18 @@ public class Inbox implements EntryPoint {
                 && row.get("resolved").isBoolean() != null && row.get("resolved").isBoolean().booleanValue();
 
         String kind = str(row, "kind");
-        HTMLElement c = card(caseId + " / " + id, str(row, "headline"), decisionKindLabel(kind));
+        JSONObject caseGoalsMap = obj(payload, "case_goals");
+        String caseGoal = (caseGoalsMap != null && !caseId.isEmpty()) ? str(caseGoalsMap, caseId).trim() : "";
+        String decisionHeadline = str(row, "headline").trim();
+        String cardTitle = !caseGoal.isEmpty() ? caseGoal : decisionHeadline;
+        HTMLElement c = card(caseId + " / " + id, cardTitle, decisionKindLabel(kind));
         c.setAttribute("data-decision-id", id);
         c.className = "inbox-card";
         decorateCardBadge(c, decisionKindIcon(kind));
+        if (!caseGoal.isEmpty() && !decisionHeadline.isEmpty() && !caseGoal.equals(decisionHeadline)) {
+            HTMLElement subH = add(c, "p", decisionHeadline);
+            subH.className = "inbox-decision-sub";
+        }
         if (!caseId.isEmpty()) {
             Element hdrCode = c.querySelector("header > code");
             if (hdrCode != null) {

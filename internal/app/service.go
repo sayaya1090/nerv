@@ -935,6 +935,16 @@ func (s *Service) ConfiguredRepoIDs(readerZone zone.Zone) []string {
 	return ids
 }
 
+// ConfiguredRepoPath returns the local checkout path for repoID when readerZone is secure.
+func (s *Service) ConfiguredRepoPath(readerZone zone.Zone, repoID string) string {
+	if readerZone != zone.Secure || strings.TrimSpace(repoID) == "" {
+		return ""
+	}
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return strings.TrimSpace(s.repos[repoID])
+}
+
 type caseOpenedPayload struct {
 	ParentCase      string            `json:"parent_case,omitempty"`
 	Goal            string            `json:"goal"`

@@ -7,26 +7,66 @@ import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
+import com.google.gwt.storage.client.Storage;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
 import com.google.gwt.json.client.JSONString;
 import elemental2.dom.DomGlobal;
+import elemental2.dom.Element;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static dev.sayaya.nerv.components.View.*;
 
 public class Releases implements EntryPoint {
     private boolean planOpen = false;
+    private boolean advancedOpen = false;
+    private boolean showArchivedReleases = false;
+    private boolean showFinalizedMilestones = false;
+    private final Set<String> selectedCases = new LinkedHashSet<>();
+    private String selectedRepo = "";
+    private String lastSource = "";
+    private String lastDetail = "";
+
+    private Set<String> loadArchivedReleases() {
+        Set<String> out = new LinkedHashSet<>();
+        try {
+            Storage store = Storage.getLocalStorageIfSupported();
+            String raw = store == null ? null : store.getItem("nerv.archivedReleases");
+            if (raw != null && !raw.trim().isEmpty()) {
+                for (String s : raw.split(",")) {
+                    String t = s.trim();
+                    if (!t.isEmpty()) out.add(t);
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private void setReleaseArchived(String relId, boolean archived) {
+        if (relId == null || relId.trim().isEmpty()) return;
+        Set<String> cur = loadArchivedReleases();
+        if (archived) cur.add(relId.trim());
+        else cur.remove(relId.trim());
+        try {
+            Storage store = Storage.getLocalStorageIfSupported();
+            if (store != null) store.setItem("nerv.archivedReleases", String.join(",", cur));
+        } catch (Exception ignored) {}
+        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+    }
 
     public void onModuleLoad() { Host.register("releases", this::render); }
 
     private void render(String source, String detail) {
+        lastSource = source;
+        lastDetail = detail;
         JSONObject payload = parse(source);
         List<JSONObject> releases = objects(payload, "releases");
         List<JSONObject> issues = objects(payload, "issues");
@@ -35,8 +75,19 @@ public class Releases implements EntryPoint {
         List<JSONObject> connectorCI = objects(payload, "connector_ci");
         boolean hasConnectorCI = bool(payload, "has_connector_ci");
 
+        // Prune selectedCases that no longer exist or are already released.
+        Map<String, JSONObject> caseById = new LinkedHashMap<>();
+        for (JSONObject c : cases) caseById.put(str(c, "case_id"), c);
+        List<String> stale = new ArrayList<>();
+        for (String cid : selectedCases) {
+            JSONObject c = caseById.get(cid);
+            if (c == null || bool(c, "released")) stale.add(cid);
+        }
+        selectedCases.removeAll(stale);
+        recomputeSelectedRepo(caseById);
+
         if (Host.canManage()) {
-            panel("plan", () -> renderPlanReleasePanel(payload, cases, issues), cases, issues, payload.get("connectors"), payload.get("release_planners"));
+            panel("plan", () -> renderPlanReleasePanel(payload, cases, issues), cases, issues, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"), new ArrayList<>(selectedCases), selectedRepo, planOpen);
         }
 
         if (!connectorCI.isEmpty()) {
@@ -60,11 +111,58 @@ public class Releases implements EntryPoint {
             return;
         }
 
-        panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases);
-        panel("milestones", () -> renderMilestoneKanban(releases, cases), releases, cases);
+        panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases, new ArrayList<>(selectedCases), selectedRepo);
+        panel("milestones", () -> renderMilestoneKanban(releases, cases), releases, cases, showFinalizedMilestones);
         if (!releases.isEmpty()) {
-            panel("releases", () -> renderReleaseKanban(releases, cases, Host.canManage()), releases, cases);
+            panel("releases", () -> renderReleaseKanban(releases, cases, Host.canManage()), releases, cases, showArchivedReleases, new ArrayList<>(loadArchivedReleases()));
         }
+    }
+
+    private void recomputeSelectedRepo(Map<String, JSONObject> caseById) {
+        String found = "";
+        for (String cid : selectedCases) {
+            JSONObject c = caseById.get(cid);
+            if (c == null) continue;
+            String r = str(c, "repo_id").trim();
+            if (!r.isEmpty()) {
+                found = r;
+                break;
+            }
+        }
+        selectedRepo = found;
+    }
+
+    private void toggleCaseSelection(String cid, Map<String, JSONObject> caseById) {
+        if (cid == null || cid.isEmpty()) return;
+        if (selectedCases.contains(cid)) {
+            selectedCases.remove(cid);
+        } else {
+            JSONObject c = caseById.get(cid);
+            String repo = c == null ? "" : str(c, "repo_id").trim();
+            if (!selectedRepo.isEmpty() && !repo.isEmpty() && !selectedRepo.equals(repo)) {
+                return;
+            }
+            selectedCases.add(cid);
+        }
+        recomputeSelectedRepo(caseById);
+        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+    }
+
+    private static String bumpSemVer(String raw, int part) {
+        String s = raw == null ? "" : raw.trim();
+        boolean hasV = s.startsWith("v") || s.startsWith("V");
+        if (hasV) s = s.substring(1);
+        String[] p = s.split("\\.");
+        int maj = 0, min = 1, pat = 0;
+        try {
+            if (p.length >= 1) maj = Integer.parseInt(p[0].replaceAll("[^0-9].*", ""));
+            if (p.length >= 2) min = Integer.parseInt(p[1].replaceAll("[^0-9].*", ""));
+            if (p.length >= 3) pat = Integer.parseInt(p[2].replaceAll("[^0-9].*", ""));
+        } catch (Exception ignored) {}
+        if (part == 0) { maj++; min = 0; pat = 0; }
+        else if (part == 1) { min++; pat = 0; }
+        else { pat++; }
+        return (hasV || raw == null || raw.trim().isEmpty() ? "v" : "") + maj + "." + min + "." + pat;
     }
 
     private void renderPlanReleasePanel(JSONObject payload, List<JSONObject> cases, List<JSONObject> issues) {
@@ -80,8 +178,88 @@ public class Releases implements EntryPoint {
             else if (defaultGitOps.isEmpty() && "argocd".equals(prov)) defaultGitOps = name;
             else if (defaultCanary.isEmpty() && "prometheus".equals(prov)) defaultCanary = name;
         }
-        String firstCaseId = cases.isEmpty() ? "" : str(cases.get(0), "case_id");
-        String firstIssueId = issues.isEmpty() ? "" : str(issues.get(0), "issue_id");
+        JSONObject repoHeads = obj(payload, "repo_heads");
+        String nextRelId = str(payload, "next_release_id").trim();
+        String nextVer = str(payload, "next_version").trim();
+        String todayStr = str(payload, "today").trim();
+
+        Map<String, JSONObject> caseById = new LinkedHashMap<>();
+        List<JSONObject> selectableCases = new ArrayList<>();
+        for (JSONObject c : cases) {
+            String cid = str(c, "case_id");
+            caseById.put(cid, c);
+            if (!bool(c, "released") && !bool(c, "archived")) {
+                selectableCases.add(c);
+            }
+        }
+        if (selectableCases.isEmpty()) {
+            for (JSONObject c : cases) {
+                if (!bool(c, "released")) selectableCases.add(c);
+            }
+        }
+
+        // Resolve active project repo from selected cases, or fallback to first available repo.
+        String activeRepo = selectedRepo;
+        if (activeRepo.isEmpty() && !selectableCases.isEmpty()) {
+            activeRepo = str(selectableCases.get(0), "repo_id").trim();
+        }
+        if (activeRepo.isEmpty() && repoHeads != null && !repoHeads.keySet().isEmpty()) {
+            activeRepo = repoHeads.keySet().iterator().next();
+        }
+        JSONObject repoDef = (repoHeads != null && !activeRepo.isEmpty()) ? obj(repoHeads, activeRepo) : null;
+        String defaultHeadSha = repoDef == null ? "" : str(repoDef, "head_sha").trim();
+        String defaultRepoConn = repoDef == null ? "" : str(repoDef, "connector").trim();
+        if (defaultRepoConn.isEmpty()) defaultRepoConn = defaultCI;
+        List<String> repoWorkflows = new ArrayList<>();
+        if (repoDef != null) {
+            for (JSONValue wv : values(repoDef, "workflows")) {
+                if (wv.isString() != null && !wv.isString().stringValue().trim().isEmpty()) {
+                    repoWorkflows.add(wv.isString().stringValue().trim());
+                }
+            }
+        }
+
+        // Compute default included cases, deploy case, and linked active issues.
+        List<String> initialCases = new ArrayList<>(selectedCases);
+        if (initialCases.isEmpty() && !cases.isEmpty()) {
+            initialCases.add(str(cases.get(0), "case_id"));
+        }
+        String initialCasesCsv = String.join(", ", initialCases);
+        String initialDeployCase = initialCases.isEmpty() ? "" : initialCases.get(0);
+
+        List<String> linkedIssues = new ArrayList<>();
+        Set<String> initialCaseSet = new LinkedHashSet<>(initialCases);
+        for (JSONObject iss : issues) {
+            if (!isVisibleGraphIssue(iss)) continue;
+            String iid = str(iss, "issue_id").trim();
+            String ac = str(iss, "active_case_id").trim();
+            if (!iid.isEmpty() && !ac.isEmpty() && initialCaseSet.contains(ac) && !linkedIssues.contains(iid)) {
+                linkedIssues.add(iid);
+            }
+        }
+        String initialIssuesCsv = String.join(", ", linkedIssues);
+        if (initialIssuesCsv.isEmpty() && selectedCases.isEmpty() && !issues.isEmpty() && isVisibleGraphIssue(issues.get(0))) {
+            initialIssuesCsv = str(issues.get(0), "issue_id");
+        }
+
+        // Draft title from selected cases if the user selected cases from the graph or picker.
+        String draftTitle = "";
+        if (!selectedCases.isEmpty()) {
+            String firstGoal = "";
+            for (String cid : selectedCases) {
+                JSONObject c = caseById.get(cid);
+                if (c != null && !str(c, "goal").trim().isEmpty()) {
+                    firstGoal = str(c, "goal").trim();
+                    break;
+                }
+            }
+            if (!firstGoal.isEmpty()) {
+                if (firstGoal.length() > 42) firstGoal = firstGoal.substring(0, 42) + "...";
+                draftTitle = selectedCases.size() == 1
+                        ? firstGoal
+                        : (firstGoal + " 외 " + (selectedCases.size() - 1) + "건");
+            }
+        }
 
         HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         panel.className = "flow-panel form-panel new-release-panel";
@@ -92,32 +270,167 @@ public class Releases implements EntryPoint {
         sum.className = "form-summary";
         Icons.inline(sum, Icons.PLUS);
         add(sum, "span", Labels.t("releases.s057", "새 릴리즈 계획 수립"));
+        if (!selectedCases.isEmpty()) {
+            HTMLElement selBadge = add(sum, "span", selectedCases.size() + "개 케이스 선택됨" + (activeRepo.isEmpty() ? "" : " (" + activeRepo + ")"));
+            selBadge.className = "badge active";
+            selBadge.style.setProperty("margin-left", "8px");
+        }
 
+        // Interactive visual case picker grouped/locked by project (repo_id).
+        if (!selectableCases.isEmpty()) {
+            HTMLElement pickerWrap = add(panel, "div", "");
+            pickerWrap.className = "rel-case-picker";
+            HTMLElement pickerHead = add(pickerWrap, "div", "");
+            pickerHead.className = "rel-case-picker-head";
+            add(pickerHead, "span", Labels.t("releases.s101", "포함할 케이스 선택 (같은 프로젝트만 묶을 수 있습니다)")).className = "rel-picker-label";
+
+            // Quick "select all unreleased in repo" buttons per distinct repo
+            Map<String, List<String>> byRepo = new LinkedHashMap<>();
+            for (JSONObject c : selectableCases) {
+                String r = str(c, "repo_id").trim();
+                String key = r.isEmpty() ? "(기본)" : r;
+                byRepo.computeIfAbsent(key, k -> new ArrayList<>()).add(str(c, "case_id"));
+            }
+            HTMLElement quickBtns = add(pickerHead, "div", "");
+            quickBtns.className = "rel-picker-actions";
+            for (Map.Entry<String, List<String>> entry : byRepo.entrySet()) {
+                final String repoKey = entry.getKey();
+                final List<String> repoCaseIds = entry.getValue();
+                action(quickBtns, repoKey + " 전체 (" + repoCaseIds.size() + ")", () -> {
+                    selectedCases.clear();
+                    selectedCases.addAll(repoCaseIds);
+                    recomputeSelectedRepo(caseById);
+                    planOpen = true;
+                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                }, false);
+            }
+            if (!selectedCases.isEmpty()) {
+                action(quickBtns, Labels.t("releases.s102", "선택 해제"), () -> {
+                    selectedCases.clear();
+                    selectedRepo = "";
+                    planOpen = true;
+                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                }, false);
+            }
+
+            HTMLElement chipGrid = add(pickerWrap, "div", "");
+            chipGrid.className = "rel-case-chips";
+            for (JSONObject c : selectableCases) {
+                String cid = str(c, "case_id");
+                String cRepo = str(c, "repo_id").trim();
+                String goal = str(c, "goal").trim();
+                String state = str(c, "state");
+                boolean isSel = selectedCases.contains(cid);
+                boolean disabled = !selectedRepo.isEmpty() && !cRepo.isEmpty() && !selectedRepo.equals(cRepo);
+
+                HTMLElement chip = add(chipGrid, "button", "");
+                chip.setAttribute("type", "button");
+                chip.className = "rel-case-chip" + (isSel ? " is-selected" : "") + (disabled ? " is-disabled" : "");
+                if (disabled) {
+                    chip.setAttribute("disabled", "disabled");
+                    chip.setAttribute("title", "선택한 케이스(" + selectedRepo + ")와 같은 프로젝트만 함께 묶을 수 있습니다");
+                }
+                add(chip, "span", isSel ? "✓" : "○").className = "rel-case-chip-check";
+                add(chip, "strong", cid);
+                if (!cRepo.isEmpty()) {
+                    HTMLElement rb = add(chip, "span", cRepo);
+                    rb.className = "badge neutral";
+                }
+                if ("verified".equals(state) || "closed".equals(state)) {
+                    HTMLElement sb = add(chip, "span", "완료");
+                    sb.className = "badge done";
+                }
+                String shortGoal = goal.length() > 36 ? goal.substring(0, 36) + "..." : goal;
+                add(chip, "span", shortGoal).className = "rel-case-chip-goal";
+                chip.addEventListener("click", evt -> {
+                    planOpen = true;
+                    toggleCaseSelection(cid, caseById);
+                });
+            }
+        }
+
+        // Compact primary form grid (4 auto-filled essential fields).
         HTMLElement grid = add(panel, "div", "");
         grid.className = "form-grid";
 
-        HTMLElement idInput = relTextField(grid, "new-rel-id", Labels.t("releases.s058", "릴리즈 ID"), "REL-2026.12.15", Icons.ROCKET_SOLID);
-        HTMLElement verInput = relTextField(grid, "new-rel-version", Labels.t("releases.s059", "버전 (SemVer)"), "v1.9.0", Icons.CODE_BRANCH);
+        HTMLElement verWrap = add(grid, "div", "");
+        verWrap.className = "rel-version-group";
+        HTMLElement verInput = relTextField(verWrap, "new-rel-version", Labels.t("releases.s059", "버전 (SemVer)"), nextVer.isEmpty() ? "v0.1.0" : nextVer, Icons.CODE_BRANCH);
+        if (!nextVer.isEmpty()) setFieldValue(verInput, nextVer);
+        HTMLElement bumpRow = add(verWrap, "div", "");
+        bumpRow.className = "rel-bump-row";
+        action(bumpRow, "+Patch", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 2)), false);
+        action(bumpRow, "+Minor", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 1)), false);
+        action(bumpRow, "+Major", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 0)), false);
+
+        HTMLElement idInput = relTextField(grid, "new-rel-id", Labels.t("releases.s058", "릴리즈 ID"), nextRelId.isEmpty() ? "REL-2026.12.15" : nextRelId, Icons.ROCKET_SOLID);
+        if (!nextRelId.isEmpty()) setFieldValue(idInput, nextRelId);
+
         HTMLElement titleInput = relTextField(grid, "new-rel-title", Labels.t("releases.s060", "릴리즈 제목"), "정기 기능 출시 트레인", Icons.COMPASS_DRAFTING);
         titleInput.classList.add("form-span-full");
-        HTMLElement dateInput = relTextField(grid, "new-rel-date", Labels.t("releases.s061", "출시 목표일 (YYYY-MM-DD)"), "2026-12-15", Icons.CLOCK);
-        HTMLElement shaInput = relTextField(grid, "new-rel-sha", Labels.t("releases.s062", "배포 후보 커밋 SHA"), "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", Icons.SHIELD_CHECK);
-        HTMLElement ciInput = relTextField(grid, "new-rel-connector", Labels.t("releases.s063", "CI 커넥터 이름 (선택)"), defaultCI.isEmpty() ? "github" : defaultCI, Icons.EXTERNAL_LINK);
-        if (!defaultCI.isEmpty()) setFieldValue(ciInput, defaultCI);
-        HTMLElement wfInput = relTextField(grid, "new-rel-workflows", Labels.t("releases.s064", "필수 CI 워크플로 (쉼표 구분)"), "ci.yml", Icons.GEARS);
-        HTMLElement appInput = relTextField(grid, "new-rel-gitops-app", Labels.t("releases.s065", "Argo CD 앱 이름 (선택)"), "orders-service-prod", Icons.ARROWS_ROTATE);
-        HTMLElement rbInput = relTextField(grid, "new-rel-rollback", Labels.t("releases.s066", "롤백 기준 태그/커밋"), "HEAD~1", Icons.ROTATE_LEFT);
+        if (!draftTitle.isEmpty()) setFieldValue(titleInput, draftTitle);
+
+        HTMLElement shaWrap = add(grid, "div", "");
+        shaWrap.className = "rel-sha-group form-span-full";
+        HTMLElement shaInput = relTextField(shaWrap, "new-rel-sha", Labels.t("releases.s062", "배포 후보 커밋 SHA (자동: HEAD)"), defaultHeadSha.isEmpty() ? "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" : defaultHeadSha, Icons.SHIELD_CHECK);
+        if (!defaultHeadSha.isEmpty()) setFieldValue(shaInput, defaultHeadSha);
+        if (repoDef != null) {
+            List<JSONObject> commits = objects(repoDef, "commits");
+            if (!commits.isEmpty()) {
+                HTMLElement commitRow = add(shaWrap, "div", "");
+                commitRow.className = "rel-commit-chips";
+                int limit = Math.min(4, commits.size());
+                for (int i = 0; i < limit; i++) {
+                    JSONObject cm = commits.get(i);
+                    String fullSha = str(cm, "sha");
+                    String shortSha = str(cm, "short_sha");
+                    String subj = str(cm, "subject");
+                    if (subj.length() > 28) subj = subj.substring(0, 28) + "...";
+                    String label = (i == 0 ? "HEAD " : "") + shortSha + " " + subj;
+                    action(commitRow, label, () -> setFieldValue(shaInput, fullSha), i == 0);
+                }
+            }
+        }
+
+        // Collapsible advanced settings (auto-filled, out of the way).
+        HTMLDetailsElement adv = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        adv.className = "rel-advanced";
+        if (advancedOpen) adv.open = true;
+        adv.addEventListener("toggle", evt -> advancedOpen = adv.open);
+        String advSummary = Labels.t("releases.s103", "고급 설정")
+                + " ("
+                + (todayStr.isEmpty() ? "날짜" : todayStr)
+                + (defaultRepoConn.isEmpty() ? "" : " | CI: " + defaultRepoConn)
+                + " | 롤백: HEAD~1"
+                + (linkedIssues.isEmpty() ? "" : " | 연결 이슈 " + linkedIssues.size() + "건")
+                + ")";
+        add(adv, "summary", advSummary).className = "rel-advanced-summary";
+
+        HTMLElement advGrid = add(adv, "div", "");
+        advGrid.className = "form-grid";
+
+        HTMLElement dateInput = relTextField(advGrid, "new-rel-date", Labels.t("releases.s061", "출시 목표일 (YYYY-MM-DD)"), todayStr.isEmpty() ? "2026-12-15" : todayStr, Icons.CLOCK);
+        if (!todayStr.isEmpty()) setFieldValue(dateInput, todayStr);
+        HTMLElement ciInput = relTextField(advGrid, "new-rel-connector", Labels.t("releases.s063", "CI 커넥터 이름 (선택)"), defaultRepoConn.isEmpty() ? "github" : defaultRepoConn, Icons.EXTERNAL_LINK);
+        if (!defaultRepoConn.isEmpty()) setFieldValue(ciInput, defaultRepoConn);
+        HTMLElement wfInput = relTextField(advGrid, "new-rel-workflows", Labels.t("releases.s064", "필수 CI 워크플로 (쉼표 구분)"), repoWorkflows.isEmpty() ? "ci.yml" : String.join(", ", repoWorkflows), Icons.GEARS);
+        if (!repoWorkflows.isEmpty()) setFieldValue(wfInput, String.join(", ", repoWorkflows));
+        HTMLElement appInput = relTextField(advGrid, "new-rel-gitops-app", Labels.t("releases.s065", "Argo CD 앱 이름 (선택)"), "orders-service-prod", Icons.ARROWS_ROTATE);
+        HTMLElement rbInput = relTextField(advGrid, "new-rel-rollback", Labels.t("releases.s066", "롤백 기준 태그/커밋"), "HEAD~1", Icons.ROTATE_LEFT);
         setFieldValue(rbInput, "HEAD~1");
-        HTMLElement casesInput = relTextField(grid, "new-rel-cases", Labels.t("releases.s067", "포함 케이스 ID (쉼표 구분)"), firstCaseId.isEmpty() ? "CASE-18" : firstCaseId, Icons.FOLDER_OPEN);
-        if (!firstCaseId.isEmpty()) setFieldValue(casesInput, firstCaseId);
-        HTMLElement issuesInput = relTextField(grid, "new-rel-issues", Labels.t("releases.s068", "포함 이슈 ID (쉼표 구분)"), firstIssueId, Icons.FILE_LINES);
-        if (!firstIssueId.isEmpty()) setFieldValue(issuesInput, firstIssueId);
-        HTMLElement depCaseInput = relTextField(grid, "new-rel-deploy-case", Labels.t("releases.s069", "배포 주관 케이스 ID"), firstCaseId.isEmpty() ? "CASE-18" : firstCaseId, Icons.LOCK);
-        if (!firstCaseId.isEmpty()) setFieldValue(depCaseInput, firstCaseId);
+        HTMLElement casesInput = relTextField(advGrid, "new-rel-cases", Labels.t("releases.s067", "포함 케이스 ID (쉼표 구분)"), initialCasesCsv.isEmpty() ? "CASE-18" : initialCasesCsv, Icons.FOLDER_OPEN);
+        if (!initialCasesCsv.isEmpty()) setFieldValue(casesInput, initialCasesCsv);
+        HTMLElement issuesInput = relTextField(advGrid, "new-rel-issues", Labels.t("releases.s068", "포함 이슈 ID (쉼표 구분)"), initialIssuesCsv, Icons.FILE_LINES);
+        if (!initialIssuesCsv.isEmpty()) setFieldValue(issuesInput, initialIssuesCsv);
+        HTMLElement depCaseInput = relTextField(advGrid, "new-rel-deploy-case", Labels.t("releases.s069", "배포 주관 케이스 ID"), initialDeployCase.isEmpty() ? "CASE-18" : initialDeployCase, Icons.LOCK);
+        if (!initialDeployCase.isEmpty()) setFieldValue(depCaseInput, initialDeployCase);
+
+        panel.appendChild(adv);
 
         ReleaseProposal proposal = new ReleaseProposal(panel, obj(payload, "release_planners"), titleInput, verInput, dateInput);
         final String autoGitOps = defaultGitOps;
         final String autoCanary = defaultCanary;
+        final String finalActiveRepo = activeRepo;
         HTMLElement actions = add(panel, "div", "");
         actions.className = "form-actions";
         actionWithIcon(actions, Labels.t("releases.s070", "릴리즈 계획 등록"), () -> {
@@ -135,6 +448,9 @@ public class Releases implements EntryPoint {
             body.put("candidate_sha", new JSONString(fieldValue(shaInput).trim()));
             body.put("connector", new JSONString(fieldValue(ciInput).trim()));
             body.put("workflows_csv", new JSONString(fieldValue(wfInput).trim()));
+            if (!finalActiveRepo.isEmpty()) {
+                body.put("target_repo_id", new JSONString(finalActiveRepo));
+            }
             if (!autoGitOps.isEmpty() && !fieldValue(appInput).trim().isEmpty()) {
                 body.put("gitops_connector", new JSONString(autoGitOps));
             }
@@ -148,6 +464,8 @@ public class Releases implements EntryPoint {
             body.put("deploy_case_id", new JSONString(fieldValue(depCaseInput).trim()));
             proposal.addTo(body);
             planOpen = false;
+            selectedCases.clear();
+            selectedRepo = "";
             Host.planRelease(body.toString());
         }, true, Icons.PLUS, false).id = "submit-new-release";
 
@@ -329,17 +647,53 @@ public class Releases implements EntryPoint {
             }
         }
 
+        // Also place unreleased, non-archived cases so operators can check them directly in the graph to bundle a release.
+        for (JSONObject c : cases) {
+            String cid = str(c, "case_id");
+            if (cid.isEmpty() || bool(c, "released") || bool(c, "archived")) continue;
+            ensureCaseNode(cid, caseById, placedCases, knownNodes, nodes);
+        }
+
         if (!nodes.isEmpty()) {
-            FlowGraph.render(
+            HTMLElement graphPanel = FlowGraph.render(
                     root(),
                     "DELIVERY TRACEABILITY GRAPH",
                     Labels.t("releases.s011", "피드백 → 이슈 → 케이스 → 릴리즈 연결 흐름 그래프"),
-                    Labels.t("releases.s012", "이슈/케이스 노드를 클릭하면 외부 링크 또는 상세 화면으로 이동합니다"),
+                    Host.canManage()
+                            ? Labels.t("releases.s104", "해결 케이스를 체크해 같은 프로젝트끼리 묶어 릴리즈를 만들 수 있습니다")
+                            : Labels.t("releases.s012", "이슈/케이스 노드를 클릭하면 외부 링크 또는 상세 화면으로 이동합니다"),
                     "trace-graph",
                     new String[]{Labels.t("releases.s013", "1. 피드백 수렴"), Labels.t("releases.s014", "2. 이슈 추적"), Labels.t("releases.s015", "3. 해결 케이스"), Labels.t("releases.s016", "4. 릴리즈 트레인")},
                     nodes,
                     edges
             );
+            if (Host.canManage() && !selectedCases.isEmpty() && graphPanel != null) {
+                HTMLElement bar = (HTMLElement) DomGlobal.document.createElement("div");
+                bar.className = "trace-select-bar";
+                String info = "선택된 케이스 " + selectedCases.size() + "개" + (selectedRepo.isEmpty() ? "" : " (프로젝트: " + selectedRepo + ")");
+                add(bar, "span", info).className = "trace-select-info";
+                HTMLElement barBtns = add(bar, "div", "");
+                barBtns.className = "trace-select-actions";
+                actionWithIcon(barBtns, "선택한 " + selectedCases.size() + "개 케이스로 릴리즈 만들기", () -> {
+                    planOpen = true;
+                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                    Element formEl = DomGlobal.document.querySelector("details.new-release-panel");
+                    if (formEl != null) {
+                        formEl.scrollIntoView();
+                    }
+                }, true, Icons.ROCKET_SOLID, false);
+                action(barBtns, Labels.t("releases.s102", "선택 해제"), () -> {
+                    selectedCases.clear();
+                    selectedRepo = "";
+                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                }, false);
+                Element scrollEl = graphPanel.querySelector(".flow-scroll");
+                if (scrollEl != null) {
+                    graphPanel.insertBefore(bar, scrollEl);
+                } else {
+                    graphPanel.appendChild(bar);
+                }
+            }
         }
     }
 
@@ -357,9 +711,18 @@ public class Releases implements EntryPoint {
         JSONObject c = caseById.get(cid);
         String goal = c == null ? Labels.t("releases.s017", "연결된 해결 케이스") : str(c, "goal");
         String st = c == null ? "in_case" : str(c, "state");
-        String meta = c == null ? "" : (Labels.t("releases.s007", "관문 ") + str(c, "gates_passed") + "/" + str(c, "gates_total"));
+        String repoId = c == null ? "" : str(c, "repo_id").trim();
+        boolean isReleased = c != null && bool(c, "released");
+        String gateMeta = c == null ? "" : (Labels.t("releases.s007", "관문 ") + str(c, "gates_passed") + "/" + str(c, "gates_total"));
+        String meta = repoId.isEmpty() ? gateMeta : ("[" + repoId + "] " + gateMeta);
         String tone = ("verified".equals(st) || "closed".equals(st)) ? "done"
                 : (("at_risk".equals(st) || "blocked_on_decision".equals(st)) ? "error" : "active");
+        boolean selectable = Host.canManage() && !isReleased;
+        boolean isSel = selectedCases.contains(cid);
+        boolean disabled = selectable && !selectedRepo.isEmpty() && !repoId.isEmpty() && !selectedRepo.equals(repoId);
+        String tip = disabled
+                ? ("같은 프로젝트(" + selectedRepo + ")의 케이스만 함께 릴리즈할 수 있습니다")
+                : (isSel ? "릴리즈 선택 해제" : "릴리즈에 포함할 케이스로 선택");
         nodes.add(new FlowGraph.Node(
                 nid,
                 cid,
@@ -368,7 +731,12 @@ public class Releases implements EntryPoint {
                 st,
                 tone,
                 2,
-                () -> Host.go("/cases/" + URL.encodePathSegment(cid))
+                () -> Host.go("/cases/" + URL.encodePathSegment(cid)),
+                selectable,
+                isSel,
+                disabled,
+                tip,
+                () -> toggleCaseSelection(cid, caseById)
         ));
     }
 
@@ -380,12 +748,17 @@ public class Releases implements EntryPoint {
         List<String> waiveDecIds = new ArrayList<>();
         List<String> defaultCaseIds = new ArrayList<>();
         String fallbackCase = cases.isEmpty() ? "" : str(cases.get(0), "case_id");
+        int hiddenFinalized = 0;
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
             if (r == null) continue;
             String rid = str(r, "release_id");
             String rState = str(r, "state");
             boolean fin = "released".equals(rState) || "rolled_back".equals(rState);
+            if (fin && !showFinalizedMilestones) {
+                hiddenFinalized += values(r, "test_schedule").size();
+                continue;
+            }
             JSONObject dep = obj(r, "deployment");
             String depCase = dep == null ? "" : str(dep, "deploy_case_id");
             if (depCase.isEmpty()) {
@@ -407,7 +780,18 @@ public class Releases implements EntryPoint {
                 }
             }
         }
-        if (allMilestones.isEmpty()) return;
+        if (allMilestones.isEmpty() && hiddenFinalized == 0) return;
+
+        if (allMilestones.isEmpty() && hiddenFinalized > 0) {
+            HTMLElement bar = add(root(), "div", "");
+            bar.className = "flow-panel rel-archive-bar";
+            add(bar, "span", "진행 중인 테스트 마일스톤이 없습니다. (종료된 릴리즈 관문 " + hiddenFinalized + "건 아카이브됨)");
+            action(bar, "종료된 관문 보기", () -> {
+                showFinalizedMilestones = true;
+                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+            }, false);
+            return;
+        }
 
         HTMLElement lanes = kanbanBoard(
                 root(),
@@ -416,6 +800,15 @@ public class Releases implements EntryPoint {
                 Labels.t("releases.s019", "총 ") + allMilestones.size() + Labels.t("releases.s020", "개 관문"),
                 "milestone-board"
         );
+        if (hiddenFinalized > 0 || showFinalizedMilestones) {
+            Element panelHead = lanes.parentElement == null ? null : lanes.parentElement.querySelector(".panel-head");
+            if (panelHead != null) {
+                action(panelHead, showFinalizedMilestones ? "종료된 관문 숨기기" : ("종료된 관문 " + hiddenFinalized + "건 보기"), () -> {
+                    showFinalizedMilestones = !showFinalizedMilestones;
+                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                }, false);
+            }
+        }
         HTMLElement lanePending = kanbanLaneWithIcon(lanes, Labels.t("releases.s021", "대기 (Pending)"), "neutral", Icons.CLOCK);
         HTMLElement laneRunning = kanbanLaneWithIcon(lanes, Labels.t("releases.s022", "검증 진행 (Running)"), "active", Icons.GEARS);
         HTMLElement lanePassed = kanbanLaneWithIcon(lanes, Labels.t("releases.s023", "통과 및 면제"), "done", Icons.CIRCLE_CHECK_SOLID);
@@ -498,13 +891,33 @@ public class Releases implements EntryPoint {
     }
 
     private void renderReleaseKanban(List<JSONObject> releases, List<JSONObject> cases, boolean canManage) {
+        Set<String> archivedIds = loadArchivedReleases();
+        int archivedCount = 0;
+        for (JSONObject row : releases) {
+            JSONObject r = obj(row, "release");
+            if (r == null) continue;
+            String st = str(r, "state");
+            if (("released".equals(st) || "rolled_back".equals(st)) && archivedIds.contains(str(r, "release_id"))) {
+                archivedCount++;
+            }
+        }
         HTMLElement lanes = kanbanBoard(
                 root(),
                 "RELEASE TRAIN KANBAN",
                 Labels.t("releases.s033", "릴리즈 트레인 단계별 칸반"),
-                Labels.t("releases.s019", "총 ") + releases.size() + Labels.t("releases.s034", "건"),
+                Labels.t("releases.s019", "총 ") + releases.size() + Labels.t("releases.s034", "건")
+                        + (archivedCount > 0 && !showArchivedReleases ? (" (아카이브 " + archivedCount + "건 숨김)") : ""),
                 "release-board"
         );
+        if (archivedCount > 0) {
+            Element panelHead = lanes.parentElement == null ? null : lanes.parentElement.querySelector(".panel-head");
+            if (panelHead != null) {
+                action(panelHead, showArchivedReleases ? "아카이브된 릴리즈 숨기기" : ("아카이브된 릴리즈 " + archivedCount + "건 보기"), () -> {
+                    showArchivedReleases = !showArchivedReleases;
+                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                }, false);
+            }
+        }
         HTMLElement lanePlan = kanbanLaneWithIcon(lanes, Labels.t("releases.s035", "계획 및 코드 프리즈"), "neutral", Icons.COMPASS_DRAFTING);
         HTMLElement laneTest = kanbanLaneWithIcon(lanes, Labels.t("releases.s036", "통합 검증 중"), "warn", Icons.SHIELD_CHECK);
         HTMLElement laneReady = kanbanLaneWithIcon(lanes, Labels.t("releases.s037", "배포 준비 완료"), "active", Icons.BOLT);
@@ -515,6 +928,10 @@ public class Releases implements EntryPoint {
             JSONObject ready = obj(row, "readiness");
             if (r == null) continue;
             String state = str(r, "state");
+            String relId = str(r, "release_id");
+            boolean isFinalizedRow = "released".equals(state) || "rolled_back".equals(state);
+            boolean isArchived = isFinalizedRow && archivedIds.contains(relId);
+            if (isArchived && !showArchivedReleases) continue;
             boolean isReady = bool(ready, "ready");
 
             HTMLElement target;
@@ -525,7 +942,6 @@ public class Releases implements EntryPoint {
 
             String tone = "rolled_back".equals(state) ? "error"
                     : ("released".equals(state) ? "done" : (isReady ? "active" : "warn"));
-            String relId = str(r, "release_id");
             String relLabel = relId + " (" + str(r, "version") + ")";
             HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
                     str(r, "title"), releaseStateLabel(state), tone);
@@ -585,13 +1001,16 @@ public class Releases implements EntryPoint {
                 boolean canRollback = "released".equals(state);
                 boolean canVault = bool(row, "can_export_vault");
                 boolean canWiki = bool(row, "can_publish_wiki");
-                if (canDeploy || canRollback || canVault || canWiki) {
+                if (canDeploy || canRollback || canVault || canWiki || isFinalized) {
                     divider(c);
                     HTMLElement controls = add(c, "footer", "");
                     if (canDeploy) {
                         actionWithIcon(controls, Labels.t("releases.s042", "배포 실행"), () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
                     } else if (canRollback) {
                         actionWithIcon(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
+                    }
+                    if (isFinalized) {
+                        action(controls, isArchived ? "아카이브 해제" : "아카이브", () -> setReleaseArchived(relId, !isArchived), false);
                     }
                     if (canVault) {
                         actionWithIcon(controls, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),

@@ -830,6 +830,9 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 				_ = s.UpdateIssue(ctx, iss)
 			}
 		}
+		for _, cid := range rel.IncludedCases {
+			_, _ = s.SetCaseArchived(ctx, cid, true)
+		}
 		if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
 			return delivery.Release{}, err
 		}
@@ -900,6 +903,9 @@ func (s *Service) RollbackReleaseByActor(ctx context.Context, releaseID, reason 
 		}
 		if appErr != nil {
 			return delivery.Release{}, appErr
+		}
+		for _, cid := range rel.IncludedCases {
+			_, _ = s.SetCaseArchived(ctx, cid, false)
 		}
 		if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
 			return delivery.Release{}, err
