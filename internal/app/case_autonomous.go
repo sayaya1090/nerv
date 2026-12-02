@@ -1083,8 +1083,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			}
 		}
 	}
-	const todoRequest = "작업을 시작할 때 수행할 Todo를 Markdown 체크리스트로 출력하고, 진행하면서 같은 항목의 상태를 갱신해 주세요."
-	directPrompt := strings.Join(append(sections, todoRequest), "\n\n")
+	directPrompt := strings.Join(sections, "\n\n")
 
 	if !s.CanSeatExecuteCaseAutonomously(seat) {
 		qWithIssues := coreGoal
@@ -1094,7 +1093,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		if issueCtx := s.formatLinkedCaseIssueContext(ctx, c, seat.Zone); issueCtx != "" {
 			qWithIssues += "\n\n" + issueCtx
 		}
-		return s.solveConsultation(ctx, c, seat, sessID, qWithIssues+"\n\n"+todoRequest)
+		return s.solveConsultation(ctx, c, seat, sessID, qWithIssues)
 	}
 
 	seat, err = s.caseWorktreeSeat(ctx, seat)
