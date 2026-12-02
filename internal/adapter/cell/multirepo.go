@@ -2,11 +2,13 @@ package cell
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -19,6 +21,8 @@ var ErrRepoNotRegistered = errors.New("repository id is not registered in MultiR
 // MultiRepoProvider routes Cell creation, verification, and integration merges across multiple
 // independent microservice Git repositories (Polyrepo MSA) while preserving open-zone zero-mount isolation.
 type MultiRepoProvider struct {
+	mu          sync.RWMutex
+	cellsRoot   string
 	defaultRepo string
 	providers   map[string]*GitWorktreeProvider
 }
@@ -53,11 +57,37 @@ func NewMultiRepoProvider(repos map[string]string, defaultRepo, cellsRoot string
 	if _, ok := provMap[defaultRepo]; !ok {
 		return nil, fmt.Errorf("%w: default repo %q", ErrRepoNotRegistered, defaultRepo)
 	}
-	return &MultiRepoProvider{defaultRepo: defaultRepo, providers: provMap}, nil
+	return &MultiRepoProvider{cellsRoot: cellsRoot, defaultRepo: defaultRepo, providers: provMap}, nil
+}
+
+// WithFolderRepositories keeps the default provider's existing on-disk layout.
+func WithFolderRepositories(p *GitWorktreeProvider) *MultiRepoProvider {
+	return &MultiRepoProvider{cellsRoot: p.cellsRoot, defaultRepo: "default", providers: map[string]*GitWorktreeProvider{"default": p}}
+}
+
+// BindFolderRepository routes a discovered Git seat folder without changing nerv.toml.
+func (m *MultiRepoProvider) BindFolderRepository(root string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := fmt.Sprintf("folder-%x", sha256.Sum256([]byte(root)))
+	if existing := m.providers[id]; existing != nil {
+		if existing.repoRoot != root {
+			return "", errors.New("folder repository ID conflict")
+		}
+		return id, nil
+	}
+	p, err := NewGitWorktreeProvider(root, filepath.Join(m.cellsRoot, id))
+	if err != nil {
+		return "", err
+	}
+	m.providers[id] = p
+	return id, nil
 }
 
 // HasRepo reports whether repoID is explicitly registered in m.
 func (m *MultiRepoProvider) HasRepo(repoID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	_, ok := m.providers[strings.TrimSpace(repoID)]
 	return ok
 }
@@ -68,6 +98,8 @@ func (m *MultiRepoProvider) ForRepo(repoID string) (*GitWorktreeProvider, string
 	if id == "" {
 		id = m.defaultRepo
 	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	p, ok := m.providers[id]
 	if !ok {
 		return nil, "", fmt.Errorf("%w: %q", ErrRepoNotRegistered, id)
@@ -177,6 +209,8 @@ func (m *MultiRepoProvider) TreeHash(ctx context.Context, dir string) (string, e
 }
 
 func (m *MultiRepoProvider) PruneCaseCheckpoints(ctx context.Context, caseID string) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	for _, gp := range m.providers {
 		_ = gp.PruneCaseCheckpoints(ctx, caseID)
 	}
@@ -189,4 +223,12 @@ func (m *MultiRepoProvider) Cleanup(ctx context.Context, c port.Cell) error {
 		return err
 	}
 	return p.Cleanup(ctx, c)
+}
+
+func (m *MultiRepoProvider) ReleaseCaseWorktree(ctx context.Context, c port.Cell) error {
+	p, _, err := m.ForRepo(c.RepoID)
+	if err != nil {
+		return err
+	}
+	return p.ReleaseCaseWorktree(ctx, c)
 }

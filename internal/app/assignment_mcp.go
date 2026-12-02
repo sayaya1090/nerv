@@ -19,7 +19,7 @@ func (g *peerGroup) assignment(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, err := archetype.ResolveStartDir(g.workspace, g.owner.StartDir)
+	dir, err := archetype.ResolveStartDir(g.cell.Path, g.owner.StartDir)
 	if err != nil {
 		return nil, err
 	}
@@ -149,4 +149,31 @@ func (g *peerGroup) submitResult(ctx context.Context, args json.RawMessage) (any
 		g.svc.notifyRuntimeChange(g.c.Zone)
 		return map[string]string{"result_id": id}, nil
 	}
+}
+
+// The runtime opens the case worktree before launching the harness so its cwd
+// and sandbox refer to the checkout from the first instruction. A tool call
+// attaches to that same checkout. Git cleanup runs after normal integration.
+func (g *peerGroup) worktreeTool(ctx context.Context, method string) (any, error) {
+	if !g.cell.RepoBacked || g.cell.Zone != zone.Secure || !strings.HasPrefix(g.cell.Branch, "nerv/work/") {
+		return nil, errors.New("this assignment has no managed Git worktree")
+	}
+	dir, err := archetype.ResolveStartDir(g.cell.Path, g.owner.StartDir)
+	if err != nil {
+		return nil, err
+	}
+	status := "open"
+	if method == "close_worktree" {
+		if g.closedTreeHash == "" {
+			hash, err := g.svc.cells.TreeHash(ctx, g.cell.Path)
+			if err != nil {
+				return nil, err
+			}
+			g.closedTreeHash = hash
+		}
+		status = "closed_for_edits"
+	} else {
+		g.closedTreeHash = ""
+	}
+	return map[string]string{"status": status, "case_id": g.c.ID, "worktree": g.cell.Path, "workdir": dir, "branch": g.cell.Branch, "base": g.cell.BaseSHA}, nil
 }

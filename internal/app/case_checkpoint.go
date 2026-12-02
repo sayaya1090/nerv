@@ -57,11 +57,20 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 	}
 	var cell port.Cell
 	var release func()
-	if p := s.workspaceProvider(seat); p != nil || seat.Folder != "" {
-		cell, release, err = s.acquireSeatCell(ctx, p, seat, base, true)
+	if seat.Folder != "" {
+		cell, release, err = s.directSeatFolder(seat)
 	} else {
 		cell, err = s.createWorkCellForSeat(ctx, seat, c.ID, step, seat.Zone, base)
-		release = func() { _ = s.cells.Cleanup(ctx, cell) }
+		release = func() {
+			cleanupCtx := context.WithoutCancel(ctx)
+			if p, ok := s.cells.(interface {
+				ReleaseCaseWorktree(context.Context, port.Cell) error
+			}); ok && cell.RepoBacked {
+				_ = p.ReleaseCaseWorktree(cleanupCtx, cell)
+				return
+			}
+			_ = s.cells.Cleanup(cleanupCtx, cell)
+		}
 	}
 	if k.Head != "" && err == nil {
 		cell.BaseSHA = k.Base

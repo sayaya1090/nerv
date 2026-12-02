@@ -85,6 +85,8 @@ func toolsList() []any {
 	todo := schema(map[string]any{"id": map[string]string{"type": "string"}, "title": map[string]string{"type": "string"}, "status": map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "done", "failed", "skipped"}}}, []string{"title", "status"})
 	text := map[string]string{"type": "string"}
 	return []any{
+		map[string]any{"name": "open_worktree", "description": "For Git case work, open the preallocated case checkout and use the returned workdir for edits and tests. Repeated calls reuse the checkout.", "inputSchema": schema(map[string]any{}, []string{})},
+		map[string]any{"name": "close_worktree", "description": "Finish editing the current Git case checkout after tests. NERV handles commit, integration and cleanup after the turn returns. Reopen before further edits.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "get_assignment", "description": "Read the goal, request, working directory, current step, completion condition and steering for this case assignment.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "list_handoffs", "description": "Read this case’s persisted outgoing peer requests, linked Todo and child case IDs, status and returned results.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "ask_operator", "description": "Ask the operator through the decision inbox and wait for a selected option or free-text answer in this turn.", "inputSchema": schema(map[string]any{"question": text, "options": map[string]any{"type": "array", "items": text}}, []string{"question"})},
@@ -124,7 +126,7 @@ func (s *Server) serve(c io.ReadWriter) {
 				"protocolVersion": version,
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 				"serverInfo":      map[string]string{"name": "nerv", "version": "1"},
-				"instructions":    "NERV case and collaboration tools. During a case assignment, use list_todos and update_todos to revise the ordered plan. When a task or subtask belongs to another teammate agent's responsibility (R&R) or requires independent verification, call team_roles and list_peers to find the responsible seat and use request_work to hand off (delegate) the work to that peer agent.",
+				"instructions":    "NERV case and collaboration tools. For Git implementation assignments use open_worktree before editing and close_worktree after testing; work only inside that checkout. Skip worktree tools for non-Git folders. During a case assignment, use list_todos and update_todos to revise the ordered plan. When a task or subtask belongs to another teammate agent's responsibility (R&R) or requires independent verification, call team_roles and list_peers to find the responsible seat and use request_work to hand off (delegate) the work to that peer agent.",
 			}
 		case "ping":
 			result = map[string]any{}

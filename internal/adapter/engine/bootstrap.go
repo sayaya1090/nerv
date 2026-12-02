@@ -100,7 +100,7 @@ func BuildCellProvider(opts Options, cfg *config.Config) (port.CellProvider, str
 	if err != nil {
 		return nil, "", nil, err
 	}
-	return gp, primary, extra, nil
+	return cell.WithFolderRepositories(gp), primary, extra, nil
 }
 
 // BuildDelegates constructs native CLIDelegate adapters (with OS sandboxing enabled by default,

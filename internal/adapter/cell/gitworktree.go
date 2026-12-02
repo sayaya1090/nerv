@@ -3,6 +3,7 @@ package cell
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -168,6 +169,8 @@ func (p *GitWorktreeProvider) CreateWorkCell(ctx context.Context, caseID, taskID
 	if err != nil {
 		return port.Cell{}, fmt.Errorf("resolve baseRef %q: %w", baseRef, err)
 	}
+	// A crashed assignment may leave a checkout behind across provider restarts.
+	cellID += "-" + rand.Text()
 	dir := filepath.Join(p.cellsRoot, "secure", "work", cellID)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return port.Cell{}, err
@@ -478,6 +481,20 @@ func (p *GitWorktreeProvider) PruneCaseCheckpoints(ctx context.Context, caseID s
 		}
 	}
 	return nil
+}
+
+// ReleaseCaseWorktree keeps dirty worktrees and unmerged commits recoverable.
+func (p *GitWorktreeProvider) ReleaseCaseWorktree(ctx context.Context, c port.Cell) error {
+	if !c.RepoBacked || c.Kind != port.CellWork || !strings.HasPrefix(c.Branch, "nerv/work/") {
+		return errors.New("not a case worktree")
+	}
+	if _, err := p.git(ctx, p.repoRoot, "worktree", "remove", c.Path); err != nil {
+		return err
+	}
+	// -d refuses to drop a branch that hasn't been integrated. Checkpointed
+	// and unfinished branches remain available to the operator.
+	_, err := p.git(ctx, p.repoRoot, "branch", "-d", c.Branch)
+	return err
 }
 
 // Cleanup removes an ephemeral cell worktree (and temporary work branch if applicable) or scratch directory.

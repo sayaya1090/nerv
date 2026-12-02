@@ -1191,7 +1191,7 @@ func TestAutonomousSolveNoDiffCompletionAndNeedsUserInput(t *testing.T) {
 	}
 
 	// 1. No-diff clean review MUST complete Verified (not falsely escalated to Decision Inbox),
-	//    and dialogue + case work MUST share the same AcquireSessionCell directory + appear in ListSeatInquiries!
+	//    and use a separate case checkout while preserving the dialogue session in ListSeatInquiries.
 	if _, err := svc.AskSeatDirectly(ctx, zone.Secure, "sec-codex", "shared-sess-1", "현재 브랜치 상태 확인해 줘"); err != nil {
 		t.Fatal(err)
 	}
@@ -1208,8 +1208,8 @@ func TestAutonomousSolveNoDiffCompletionAndNeedsUserInput(t *testing.T) {
 	if err != nil || res1.ResultingHillState != caseflow.Verified {
 		t.Fatalf("expected clean no-diff review to finish Verified, got %+v (err=%v)", res1, err)
 	}
-	if del.lastCell != dialogueCell {
-		t.Fatalf("expected case work to reuse dialogue session cell %q, got %q", dialogueCell, del.lastCell)
+	if del.lastCell == "" || del.lastCell == dialogueCell || del.lastCell == repoDir {
+		t.Fatalf("expected isolated case checkout, got %q (dialogue %q)", del.lastCell, dialogueCell)
 	}
 	inqs, err := svc.ListSeatInquiries(ctx, zone.Secure)
 	if err != nil {

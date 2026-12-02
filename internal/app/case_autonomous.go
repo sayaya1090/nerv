@@ -1097,6 +1097,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		return s.solveConsultation(ctx, c, seat, sessID, qWithIssues+"\n\n"+todoRequest)
 	}
 
+	seat, err = s.caseWorktreeSeat(ctx, seat)
+	if err != nil {
+		return AutonomousSolveResult{}, err
+	}
 	targetBranch := strings.TrimSpace(req.TargetBranch)
 	if targetBranch == "" {
 		targetBranch = s.ResolveDefaultBranchForRepo(seat.RepoID)
@@ -1191,7 +1195,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 		start := time.Now()
 		var execErr error
-		out, execErr = s.withCasePeers(execCtx, c, seat, sessID, "case_solve", runID, workCell.Path, turnPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
+		out, execErr = s.withCasePeers(execCtx, c, seat, sessID, "case_solve", runID, workCell, turnPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
 			return del.Execute(callCtx, port.ExecuteRequest{
 				OnQuestion:      s.nativeCaseQuestion(c, seat.SeatID, sessID, "case_solve", runID),
 				ResidentSession: provider != nil,
@@ -1738,6 +1742,10 @@ func (s *Service) solveCaseBySteps(
 			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("엔드포인트 준비 실패: %v", epErr))
 		}
 
+		stepSeat, err := s.caseWorktreeSeat(ctx, stepSeat)
+		if err != nil {
+			return AutonomousSolveResult{}, err
+		}
 		stepTargetBranch := strings.TrimSpace(req.TargetBranch)
 		if stepTargetBranch == "" {
 			stepTargetBranch = s.ResolveDefaultBranchForRepo(stepSeat.RepoID)
@@ -1854,7 +1862,7 @@ func (s *Service) solveCaseBySteps(
 		}
 		var out port.RunOutput
 		var execErr error
-		out, execErr = s.withCasePeers(execCtx, c, stepSeat, stepSessID, workingSteps[i].StepID, runID, workCell.Path, stepPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
+		out, execErr = s.withCasePeers(execCtx, c, stepSeat, stepSessID, workingSteps[i].StepID, runID, workCell, stepPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
 			if canWrite {
 				execReq.DirectPrompt = message
 				return del.Execute(callCtx, execReq)
@@ -2369,6 +2377,11 @@ func (s *Service) ResolveDefaultBranchForRepo(repoID string) string {
 	cleanID := strings.TrimSpace(repoID)
 	if cleanID != "" && s.repos != nil {
 		repoPath = strings.TrimSpace(s.repos[cleanID])
+	}
+	if cleanID != "" && repoPath == "" {
+		if roots, ok := s.cells.(interface{ RepositoryRoot(string) string }); ok {
+			repoPath = roots.RepositoryRoot(cleanID)
+		}
 	}
 	if repoPath == "" && s.repos != nil {
 		repoPath = strings.TrimSpace(s.repos["default"])

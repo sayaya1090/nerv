@@ -8,6 +8,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 func TestAssignmentMCP(t *testing.T) {
@@ -22,13 +23,13 @@ func TestAssignmentMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := peerGroup{svc: s, c: c, owner: archetype.Seat{SeatID: "worker", Zone: c.Zone}, session: "session", step: "case_solve", runID: "run", workspace: t.TempDir(), request: "review"}
+	g := peerGroup{svc: s, c: c, owner: archetype.Seat{SeatID: "worker", Zone: c.Zone}, session: "session", step: "case_solve", runID: "run", cell: port.Cell{Path: t.TempDir()}, request: "review"}
 	_, err = s.SaveCaseSteps(c.ID, c.Zone, []CaseStep{{StepID: "verify", Title: "check docs", Status: "pending"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	assignment, err := g.tool(ctx, "get_assignment", nil)
-	if err != nil || assignment.(map[string]any)["workdir"] != g.workspace || assignment.(map[string]any)["session"] != g.session {
+	if err != nil || assignment.(map[string]any)["workdir"] != g.cell.Path || assignment.(map[string]any)["session"] != g.session {
 		t.Fatalf("%v %v", assignment, err)
 	}
 	report := []byte(`{"key":"r","todo_id":"verify","report":"**test evidence**"}`)

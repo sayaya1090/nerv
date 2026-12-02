@@ -114,3 +114,43 @@ func (s *Service) validateManagedFolderRepo(seat archetype.Seat, repoID string) 
 	}
 	return errors.New("isolated repository operation requires a matching repository")
 }
+
+// Resolve the configured working folder at assignment time, including folders
+// that became Git repositories after the seat was provisioned.
+func (s *Service) caseWorktreeSeat(ctx context.Context, seat archetype.Seat) (archetype.Seat, error) {
+	if seat.Folder == "" {
+		return seat, nil
+	}
+	f, err := s.InspectSeatFolder(ctx, seat.Folder)
+	if err != nil {
+		return seat, err
+	}
+	if seat.Zone != zone.Secure || f.Path != seat.Folder || (seat.RepoRoot != "" && seat.RepoRoot != f.RepoRoot) {
+		return seat, errors.New("working folder binding has changed")
+	}
+	if f.RepoRoot == "" {
+		return seat, nil
+	}
+	id := f.RepoID
+	if id == "" {
+		if roots, ok := s.cells.(interface{ RepositoryRoot(string) string }); !ok || canonicalRepoPath(roots.RepositoryRoot("")) != f.RepoRoot {
+			binder, ok := s.cells.(interface{ BindFolderRepository(string) (string, error) })
+			if !ok {
+				return seat, errors.New("worktree provider unavailable for seat repository")
+			}
+			id, err = binder.BindFolderRepository(f.RepoRoot)
+			if err != nil {
+				return seat, err
+			}
+		}
+	}
+	rel, err := filepath.Rel(f.RepoRoot, f.Path)
+	if err != nil {
+		return seat, err
+	}
+	seat.Folder, seat.RepoID, seat.StartDir = "", id, rel
+	if rel == "." {
+		seat.StartDir = ""
+	}
+	return seat, nil
+}

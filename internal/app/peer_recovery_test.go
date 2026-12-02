@@ -40,7 +40,7 @@ func TestRecoverChildOutcomeBeforeParentReceipt(t *testing.T) {
 	// The child finished, but the parent process died before updating its running record.
 	s = NewService(store, nil)
 	calls := 0
-	_, err = s.withCasePeers(ctx, c, owner, "original", "review", "resume", "", "continue", func(_ context.Context, msg string) (port.RunOutput, error) {
+	_, err = s.withCasePeers(ctx, c, owner, "original", "review", "resume", port.Cell{}, "continue", func(_ context.Context, msg string) (port.RunOutput, error) {
 		calls++
 		if !strings.Contains(msg, p.Result) {
 			t.Fatalf("missing child outcome: %s", msg)
