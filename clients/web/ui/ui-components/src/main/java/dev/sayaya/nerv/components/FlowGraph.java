@@ -441,20 +441,18 @@ public final class FlowGraph {
                 cbox.setAttribute("ry", "3");
                 chkGroup.appendChild(cbox);
 
-                if (n.selected) {
-                    Element mark = svgEl("path");
-                    mark.setAttribute("class", "flow-node-check-mark");
-                    mark.setAttribute("d", "M3.5 8.2 L6.7 11.4 L12.8 4.8");
-                    mark.setAttribute("fill", "none");
-                    mark.setAttribute("stroke-width", "2.1");
-                    mark.setAttribute("stroke-linecap", "round");
-                    mark.setAttribute("stroke-linejoin", "round");
-                    chkGroup.appendChild(mark);
-                }
+                Element mark = svgEl("path");
+                mark.setAttribute("class", "flow-node-check-mark");
+                mark.setAttribute("d", "M3.5 8.2 L6.7 11.4 L12.8 4.8");
+                mark.setAttribute("fill", "none");
+                mark.setAttribute("stroke-width", "2.1");
+                mark.setAttribute("stroke-linecap", "round");
+                mark.setAttribute("stroke-linejoin", "round");
+                chkGroup.appendChild(mark);
                 chkGroup.addEventListener("click", evt -> {
                     evt.stopPropagation();
                     evt.preventDefault();
-                    if (!n.selectionDisabled && n.onToggleSelect != null) {
+                    if (!chkGroup.classList.contains("disabled") && n.onToggleSelect != null) {
                         n.onToggleSelect.run();
                     }
                 });

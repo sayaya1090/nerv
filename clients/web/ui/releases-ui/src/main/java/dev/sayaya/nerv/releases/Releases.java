@@ -15,6 +15,7 @@ import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
+import elemental2.dom.NodeList;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -117,7 +118,7 @@ public class Releases implements EntryPoint {
             return;
         }
 
-        panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases, new ArrayList<>(selectedCases), selectedRepo, new ArrayList<>(loadArchivedReleases()));
+        panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases, new ArrayList<>(loadArchivedReleases()));
         panel("milestones", () -> renderMilestoneKanban(releases, cases), releases, cases, showFinalizedMilestones);
         if (!releases.isEmpty()) {
             panel("releases", () -> renderReleaseKanban(releases, cases, Host.canManage()), releases, cases, showArchivedReleases, new ArrayList<>(loadArchivedReleases()));
@@ -151,7 +152,77 @@ public class Releases implements EntryPoint {
             selectedCases.add(cid);
         }
         recomputeSelectedRepo(caseById);
-        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+        syncSelectionInPlace(caseById);
+    }
+
+    private void syncSelectionInPlace(Map<String, JSONObject> caseById) {
+        // 1. Update SVG case node checkboxes in-place without rebuilding the SVG.
+        NodeList<Element> nodes = DomGlobal.document.querySelectorAll(".trace-graph .flow-node[data-node-id^='case:']");
+        for (int i = 0; i < nodes.length; i++) {
+            Element g = nodes.getAt(i);
+            String nid = g.getAttribute("data-node-id");
+            if (nid == null || !nid.startsWith("case:")) continue;
+            String cid = nid.substring(5);
+            boolean isSel = selectedCases.contains(cid);
+            JSONObject c = caseById.get(cid);
+            String repo = c == null ? "" : str(c, "repo_id").trim();
+            boolean disabled = !selectedRepo.isEmpty() && !repo.isEmpty() && !selectedRepo.equals(repo);
+            if (isSel) g.classList.add("is-selected");
+            else g.classList.remove("is-selected");
+            Element chk = g.querySelector(".flow-node-check");
+            if (chk != null) {
+                if (isSel) chk.classList.add("checked");
+                else chk.classList.remove("checked");
+                if (disabled) chk.classList.add("disabled");
+                else chk.classList.remove("disabled");
+            }
+        }
+        // 2. Update graph selection bar in-place.
+        Element bar = DomGlobal.document.querySelector(".trace-select-bar");
+        if (bar != null) {
+            if (selectedCases.isEmpty()) {
+                bar.setAttribute("hidden", "");
+            } else {
+                bar.removeAttribute("hidden");
+                Element infoEl = bar.querySelector(".trace-select-info");
+                if (infoEl != null) {
+                    infoEl.textContent = "선택된 케이스 " + selectedCases.size() + "개" + (selectedRepo.isEmpty() ? "" : " (프로젝트: " + selectedRepo + ")");
+                }
+                Element createBtn = bar.querySelector(".trace-create-rel-btn");
+                if (createBtn != null) {
+                    createBtn.textContent = "선택한 " + selectedCases.size() + "개 케이스로 릴리즈 만들기";
+                }
+            }
+        }
+        // 3. Update form case picker chips & inputs in-place if present.
+        NodeList<Element> chips = DomGlobal.document.querySelectorAll(".new-release-panel .rel-case-chip[data-case-id]");
+        for (int i = 0; i < chips.length; i++) {
+            Element chip = chips.getAt(i);
+            String cid = chip.getAttribute("data-case-id");
+            boolean isSel = selectedCases.contains(cid);
+            JSONObject c = caseById.get(cid);
+            String repo = c == null ? "" : str(c, "repo_id").trim();
+            boolean disabled = !selectedRepo.isEmpty() && !repo.isEmpty() && !selectedRepo.equals(repo);
+            if (isSel) chip.classList.add("is-selected");
+            else chip.classList.remove("is-selected");
+            if (disabled) {
+                chip.classList.add("is-disabled");
+                chip.setAttribute("disabled", "disabled");
+            } else {
+                chip.classList.remove("is-disabled");
+                chip.removeAttribute("disabled");
+            }
+            Element chk = chip.querySelector(".rel-case-chip-check");
+            if (chk != null) chk.textContent = isSel ? "✓" : "○";
+        }
+        Element casesEl = DomGlobal.document.getElementById("new-rel-cases");
+        if (casesEl != null && !selectedCases.isEmpty()) {
+            setFieldValue((HTMLElement) casesEl, String.join(", ", selectedCases));
+        }
+        Element depCaseEl = DomGlobal.document.getElementById("new-rel-deploy-case");
+        if (depCaseEl != null && !selectedCases.isEmpty()) {
+            setFieldValue((HTMLElement) depCaseEl, selectedCases.iterator().next());
+        }
     }
 
     private static String bumpSemVer(String raw, int part) {
@@ -326,6 +397,7 @@ public class Releases implements EntryPoint {
 
                 HTMLElement chip = add(chipGrid, "button", "");
                 chip.setAttribute("type", "button");
+                chip.setAttribute("data-case-id", cid);
                 chip.className = "rel-case-chip" + (isSel ? " is-selected" : "") + (disabled ? " is-disabled" : "");
                 if (disabled) {
                     chip.setAttribute("disabled", "disabled");
@@ -681,14 +753,15 @@ public class Releases implements EntryPoint {
                     nodes,
                     edges
             );
-            if (Host.canManage() && !selectedCases.isEmpty() && graphPanel != null) {
+            if (Host.canManage() && graphPanel != null) {
                 HTMLElement bar = (HTMLElement) DomGlobal.document.createElement("div");
                 bar.className = "trace-select-bar";
+                if (selectedCases.isEmpty()) bar.setAttribute("hidden", "");
                 String info = "선택된 케이스 " + selectedCases.size() + "개" + (selectedRepo.isEmpty() ? "" : " (프로젝트: " + selectedRepo + ")");
                 add(bar, "span", info).className = "trace-select-info";
                 HTMLElement barBtns = add(bar, "div", "");
                 barBtns.className = "trace-select-actions";
-                actionWithIcon(barBtns, "선택한 " + selectedCases.size() + "개 케이스로 릴리즈 만들기", () -> {
+                HTMLElement createBtn = actionWithIcon(barBtns, "선택한 " + selectedCases.size() + "개 케이스로 릴리즈 만들기", () -> {
                     planOpen = true;
                     if (!lastSource.isEmpty()) render(lastSource, lastDetail);
                     Element formEl = DomGlobal.document.querySelector("details.new-release-panel");
@@ -696,10 +769,11 @@ public class Releases implements EntryPoint {
                         formEl.scrollIntoView();
                     }
                 }, true, Icons.ROCKET_SOLID, false);
+                createBtn.classList.add("trace-create-rel-btn");
                 action(barBtns, Labels.t("releases.s102", "선택 해제"), () -> {
                     selectedCases.clear();
                     selectedRepo = "";
-                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                    syncSelectionInPlace(caseById);
                 }, false);
                 Element scrollEl = graphPanel.querySelector(".flow-scroll");
                 if (scrollEl != null) {

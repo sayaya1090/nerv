@@ -5018,6 +5018,11 @@ details.md-tool-call > summary.md-tool-summary:hover {
 }
 .flow-node-check-mark {
   stroke: var(--md-sys-color-on-primary, #ffffff);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.flow-node-check.checked .flow-node-check-mark {
+  opacity: 1;
 }
 .inbox-decision-sub {
   margin: 4px 0 14px;
