@@ -1324,6 +1324,24 @@ func (s *Service) ListSeatInquiriesFast(readerZone zone.Zone, seats map[string]a
 // supporting independent multi-session threads (`sessionID`) on the same Seat without requiring an active Case
 // or Decision card. Transcripts are isolated by `(seat.Zone, seat.SeatID)`.
 func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, seatID, sessionID, question string) (SeatInquiry, error) {
+	return s.askSeat(ctx, readerZone, seatID, sessionID, question, "")
+}
+
+// ConsultPublishedSeat checks the exact approved route against the seat used by this turn.
+func (s *Service) ConsultPublishedSeat(ctx context.Context, task port.RemoteRequest) (string, error) {
+	if task.Project == "" {
+		return "", errors.New("missing remote project")
+	}
+	answer, err := s.askSeat(ctx, task.Zone, task.Seat, "", task.Request+"\n\n"+task.Expected, task.Project)
+	if err != nil {
+		return "", err
+	}
+	if answer.Source != "delegate_consult" || answer.Error != "" {
+		return "", errors.New("remote agent consultation failed")
+	}
+	return answer.Answer, nil
+}
+func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, sessionID, question, project string) (SeatInquiry, error) {
 	if !readerZone.Valid() {
 		return SeatInquiry{}, zone.ErrInvalidZone
 	}
@@ -1345,6 +1363,9 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 	st, exists := seats[cleanSeatID]
 	if !exists || (readerZone == zone.Open && st.Zone != zone.Open) {
 		return SeatInquiry{}, fmt.Errorf("seat %q is not provisioned", cleanSeatID)
+	}
+	if project != "" && (st.RepoID != project || st.Zone != readerZone) {
+		return SeatInquiry{}, errors.New("remote seat scope changed")
 	}
 	if !explicitSessProvided {
 		sessID = s.PreferredSeatSessionForSeat(ctx, st)
@@ -1605,9 +1626,14 @@ func (s *Service) ListSeatInquiries(ctx context.Context, readerZone zone.Zone) (
 		}
 		if zone.CanFlowDirect(c.Zone, readerZone) {
 			for _, p := range CasePeerWork(events) {
-				appendCaseTurn(SeatInquiry{CaseID: firstNonEmptyStr(p.ChildCase, id), InquiryID: p.ID, RunID: p.ID, AskedAt: p.UpdatedAt, Zone: c.Zone, SeatID: p.To, SessionID: p.ToSession, Question: p.Request + "\n" + p.Expected, Answer: p.Result, Status: p.Status})
+				source := p.To
+				if p.Node != "" {
+					source = p.Node + "/" + p.To
+				} else {
+					appendCaseTurn(SeatInquiry{CaseID: firstNonEmptyStr(p.ChildCase, id), InquiryID: p.ID, RunID: p.ID, AskedAt: p.UpdatedAt, Zone: c.Zone, SeatID: p.To, SessionID: p.ToSession, Question: p.Request + "\n" + p.Expected, Answer: p.Result, Status: p.Status})
+				}
 				if p.Status == "delivering" || p.Status == "delivered" {
-					appendCaseTurn(SeatInquiry{CaseID: id, InquiryID: p.ID + "-reply", RunID: p.ID + "-reply", AskedAt: p.UpdatedAt, Zone: c.Zone, SeatID: p.From, SessionID: p.FromSession, Question: p.To + " → " + p.From, Answer: p.Result, Status: p.Status})
+					appendCaseTurn(SeatInquiry{CaseID: id, InquiryID: p.ID + "-reply", RunID: p.ID + "-reply", AskedAt: p.UpdatedAt, Zone: c.Zone, SeatID: p.From, SessionID: p.FromSession, Question: source + " → " + p.From, Answer: p.Result, Status: p.Status})
 				}
 			}
 		}

@@ -228,7 +228,7 @@ func main() {
 				st, ok := seats[entry.Seat]
 				if ok && st.Zone == p.Zone && st.RepoID == p.Project {
 					state := runtime[entry.Seat]
-					public = append(public, nodecatalog.Seat{ID: entry.Seat, Role: entry.Role, Environment: entry.Environment, Busy: state.ActiveRuns > 0 || state.State == "working"})
+					public = append(public, nodecatalog.Seat{Handoff: entry.Handoff, ID: entry.Seat, Role: entry.Role, Environment: entry.Environment, Busy: state.ActiveRuns > 0 || state.State == "working"})
 				}
 			}
 			return public, nil
@@ -237,6 +237,12 @@ func main() {
 			fmt.Fprintln(os.Stderr, "node catalog:", err)
 			os.Exit(1)
 		}
+		if err := directory.EnableHandoffs(filepath.Join(statePath, "remote-handoffs"), svc.ConsultPublishedSeat); err != nil {
+			fmt.Fprintln(os.Stderr, "remote handoffs:", err)
+			os.Exit(1)
+		}
+		svc.ConfigureRemotePeers(directory)
+
 	}
 	var provider web.IdentityProvider
 	if issuer := os.Getenv("NERV_OIDC_ISSUER"); issuer != "" {
@@ -274,6 +280,7 @@ func main() {
 	defer svc.Scheduler().Stop()
 	defer srv.Close()
 	if directory != nil {
+		directory.SetHandoffNotify(srv.NotifyNodeCatalog)
 		stop, err := directory.Start(schedCtx, srv.NotifyNodeCatalog)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "node catalog:", err)

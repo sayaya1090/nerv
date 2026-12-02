@@ -5218,7 +5218,7 @@ details[open] > .doc-reader-summary,
   margin-bottom: 10px;
 }
 
-#user-dialog {
+:is(#user-dialog,#remote-dialog,#cluster-dialog) {
   inline-size: min(36rem, calc(100vw - 3rem));
   max-block-size: 85vh;
   padding: 1.5rem;
@@ -5227,7 +5227,7 @@ details[open] > .doc-reader-summary,
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
 }
-#user-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+:is(#user-dialog,#remote-dialog,#cluster-dialog)::backdrop { background: rgb(0 0 0 / 45%); }
 #user-dialog h2 { margin-block: 0 .25rem; }
 #user-issuer { overflow-wrap: anywhere; color: var(--md-sys-color-on-surface-variant); }
 #user-list { padding: 0; }
@@ -5235,7 +5235,7 @@ details[open] > .doc-reader-summary,
 #user-list li { border-bottom: 1px solid var(--md-sys-color-outline-variant); }
 #user-list li button:first-child { margin-inline-end: auto; overflow-wrap: anywhere; }
 #user-form label { display: grid; gap: .25rem; }
-#user-dialog :is(input,select,button), #manage-users, #external-login {
+:is(#user-dialog,#remote-dialog,#cluster-dialog) :is(input,select,button,textarea), #cluster-open, #remote-work, #manage-users, #external-login {
   font: inherit;
   padding: .5rem .75rem;
   border-radius: var(--md-sys-shape-corner-small);
@@ -5245,3 +5245,11 @@ details[open] > .doc-reader-summary,
 }
 #user-form button { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
 #user-error { color: var(--md-sys-color-error); }
+
+#remote-items section { border-block-start: 1px solid var(--md-sys-color-outline-variant); padding-block: .75rem; overflow-wrap: anywhere; }
+#remote-items p { white-space: pre-wrap; }
+#remote-items textarea { display: block; width: 100%; box-sizing: border-box; margin-block: .5rem; }
+#remote-items button { margin-inline-end: .5rem; }
+
+#user-form[hidden] { display: none; }
+#cluster-nodes section { border-block-start: 1px solid var(--md-sys-color-outline-variant); overflow-wrap: anywhere; }

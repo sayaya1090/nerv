@@ -1304,7 +1304,12 @@ public class Cases implements EntryPoint {
             if (!parent.isEmpty()) caseLink(related,Labels.t("cases.requestedBy","요청한 케이스")+" · "+parent,parent);
             for (JSONValue value : jobs) {
                 JSONObject job = value.isObject();
-                if (job == null || str(job,"child_case").isEmpty()) continue;
+                if (job == null) continue;
+                if (!str(job,"node").isEmpty()) {
+                    add(related,"p",str(job,"node")+"/"+str(job,"to")+" · "+str(job,"request")+" · "+Labels.t("cases.peer."+str(job,"status"),str(job,"status")));
+                    continue;
+                }
+                if (str(job,"child_case").isEmpty()) continue;
                 caseLink(related,str(job,"to")+" · "+str(job,"request")+" · "+Labels.t("cases.peer."+str(job,"status"),str(job,"status")),str(job,"child_case"));
             }
         }, row.get("parent_case"),row.get("peer_work"),row.get("handoff_result"));
@@ -2941,7 +2946,7 @@ public class Cases implements EntryPoint {
         for (JSONValue value : handoffs) {
             JSONObject handoff = value.isObject();
             if (handoff == null) continue;
-            String id = str(handoff, "id"), from = str(handoff, "from"), to = str(handoff, "to");
+            String id = str(handoff, "id"), from = str(handoff, "from"), to = (str(handoff,"node").isEmpty() ? "" : str(handoff,"node")+"/") + str(handoff, "to");
             String sourceStep = str(handoff,"todo_id").isEmpty() ? str(handoff,"step") : str(handoff,"todo_id");
             String origin = "owner-" + from + "-" + sourceStep;
             for (JSONValue candidate : handoffs) {

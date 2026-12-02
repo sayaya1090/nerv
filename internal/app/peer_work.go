@@ -24,23 +24,26 @@ import (
 
 // PeerWork is the case ledger's handoff record. All projections share the same ID.
 type PeerWork struct {
-	ChildCase   string `json:"child_case,omitempty"`
-	ID          string `json:"id"`
-	UpdatedAt   string `json:"updated_at"`
-	TodoID      string `json:"todo_id,omitempty"`
-	Step        string `json:"step"`
-	From        string `json:"from"`
-	FromSession string `json:"from_session"`
-	To          string `json:"to"`
-	ToSession   string `json:"to_session"`
-	Request     string `json:"request"`
-	Expected    string `json:"expected"`
-	Status      string `json:"status"`
-	Result      string `json:"result,omitempty"`
-	Failed      bool   `json:"failed,omitempty"`
-	Revision    string `json:"revision,omitempty"`
-	SHA         string `json:"commit,omitempty"`
-	Repo        string `json:"repo,omitempty"`
+	RemoteFingerprint string `json:"remote_fingerprint,omitempty"`
+	Node              string `json:"node,omitempty"`
+	Expires           string `json:"expires,omitempty"`
+	ChildCase         string `json:"child_case,omitempty"`
+	ID                string `json:"id"`
+	UpdatedAt         string `json:"updated_at"`
+	TodoID            string `json:"todo_id,omitempty"`
+	Step              string `json:"step"`
+	From              string `json:"from"`
+	FromSession       string `json:"from_session"`
+	To                string `json:"to"`
+	ToSession         string `json:"to_session"`
+	Request           string `json:"request"`
+	Expected          string `json:"expected"`
+	Status            string `json:"status"`
+	Result            string `json:"result,omitempty"`
+	Failed            bool   `json:"failed,omitempty"`
+	Revision          string `json:"revision,omitempty"`
+	SHA               string `json:"commit,omitempty"`
+	Repo              string `json:"repo,omitempty"`
 }
 
 func CasePeerWork(events []ledger.Event) []PeerWork {
@@ -180,24 +183,56 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 				peers = append(peers, map[string]any{"seat": id, "repo": st.RepoID, "responsibilities": roster.duties(id), "scope": st.AllowedNamespaces, "instructions": st.Instructions, "capabilities": st.EffectiveRequiredCapabilities(), "tools": st.ToolPresets, "running": busy[id]})
 			}
 		}
+		if remote := g.svc.remotePeers; remote != nil {
+			for _, st := range remote.RemoteSeats(g.c.Zone, g.owner.RepoID) {
+				peers = append(peers, map[string]any{"node": st.Node, "seat": st.Seat, "responsibilities": st.Role, "environment": st.Environment, "approval_required": true})
+			}
+		}
 		return peers, nil
 	case "request_work":
 		var a struct {
-			Key, Seat, Request, Expected string
-			TodoID                       string `json:"todo_id"`
+			Key, Node, Seat, Request, Expected string
+			TodoID                             string `json:"todo_id"`
 		}
 		if json.Unmarshal(args, &a) != nil || !validSessionIDPattern.MatchString(a.Key) || strings.TrimSpace(a.Request) == "" || strings.TrimSpace(a.Expected) == "" || len(a.Request)+len(a.Expected) > 32768 {
 			return nil, errors.New("supply a stable key, seat, request and expected result")
 		}
 		st, ok := seats[a.Seat]
-		if !ok || !eligible(st) {
+		if a.Node == "" && (!ok || !eligible(st)) {
 			return nil, errors.New("peer is unavailable for this case")
 		}
 		if g.c.Zone == zone.Open && g.svc.declass != nil && !g.svc.declass.Scan(a.Request+"\n"+a.Expected).Passed {
 			return nil, zone.ErrZoneWriteDownDenied
 		}
 		id := fmt.Sprintf("peer-%x", sha256.Sum256([]byte(strings.Join([]string{g.c.ID, g.step, g.owner.SeatID, g.session, a.Key}, "\x00"))))[:37]
-		p := PeerWork{ChildCase: "CASE-" + id, ID: id, Step: g.step, From: g.owner.SeatID, FromSession: g.session, To: st.SeatID, ToSession: g.svc.PreferredSeatSessionForSeat(ctx, st), Repo: st.RepoID, Request: g.svc.redactObservabilityText(a.Request), Expected: g.svc.redactObservabilityText(a.Expected), Status: "queued"}
+		p := PeerWork{ChildCase: "CASE-" + id, ID: id, Step: g.step, From: g.owner.SeatID, FromSession: g.session, To: st.SeatID, Repo: st.RepoID, Request: g.svc.redactObservabilityText(a.Request), Expected: g.svc.redactObservabilityText(a.Expected), Status: "queued"}
+		if a.Node != "" {
+			if g.svc.remotePeers != nil {
+				for _, candidate := range g.svc.remotePeers.RemoteSeats(g.c.Zone, g.owner.RepoID) {
+					if candidate.Node == a.Node && candidate.Seat == a.Seat {
+						p.RemoteFingerprint = candidate.Fingerprint
+						break
+					}
+				}
+			}
+			if p.RemoteFingerprint == "" {
+				return nil, errors.New("remote seat is not available in this project and zone")
+			}
+			deadline, _ := g.ctx.Deadline()
+			limit := time.Now().Add(23 * time.Hour)
+			if deadline.IsZero() || deadline.After(limit) {
+				deadline = limit
+			}
+			p.Node = a.Node
+			p.To = a.Seat
+			p.Repo = g.owner.RepoID
+			p.Status = "remote_pending"
+			p.ChildCase = ""
+			p.Expires = deadline.UTC().Format(time.RFC3339Nano)
+		} else {
+			p.ToSession = g.svc.PreferredSeatSessionForSeat(ctx, st)
+		}
+
 		if a.TodoID != "" {
 			for _, step := range g.svc.ListCaseSteps(g.c.ID, g.c.Zone, g.c.Zone) {
 				if step.StepID == g.step && (step.AssignedSeat == "" || step.AssignedSeat == g.owner.SeatID) {
@@ -225,6 +260,16 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 			if old.ID == p.ID {
 				return existingPeerRequest(old, p)
 			}
+		}
+		if p.Node != "" {
+			saved, created, err := g.record(ctx, p, "")
+			if err != nil {
+				return nil, err
+			}
+			if created {
+				g.launchRemote(p)
+			}
+			return existingPeerRequest(saved, p)
 		}
 		// A reply is the child turn's final output. Never open a new case back
 		// to a waiting ancestor, including after restarting the coordinator.
@@ -265,7 +310,7 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 }
 
 func existingPeerRequest(saved, requested PeerWork) (PeerWork, error) {
-	if saved.TodoID != requested.TodoID || saved.To != requested.To || saved.Request != requested.Request || saved.Expected != requested.Expected {
+	if saved.Node != requested.Node || saved.TodoID != requested.TodoID || saved.To != requested.To || saved.Request != requested.Request || saved.Expected != requested.Expected {
 		return PeerWork{}, errors.New("key is already bound to another request")
 	}
 	return saved, nil
@@ -635,6 +680,8 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 			continue
 		}
 		switch p.Status {
+		case "remote_pending":
+			g.launchRemote(p)
 		case "queued":
 			seats, e := s.ListSeats(life, c.Zone)
 			if e != nil {
@@ -805,4 +852,36 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 			return out, err
 		}
 	}
+}
+
+// ConfigureRemotePeers is called at server startup before accepting assignments.
+func (s *Service) ConfigureRemotePeers(peers port.RemotePeers) { s.remotePeers = peers }
+
+func (g *peerGroup) launchRemote(p PeerWork) {
+	g.pending++
+	g.wg.Add(1)
+	go func() {
+		defer g.wg.Done()
+		deadline, err := time.Parse(time.RFC3339Nano, p.Expires)
+		if err == nil && g.svc.remotePeers != nil && p.Repo == g.owner.RepoID {
+			task := port.RemoteRequest{Fingerprint: p.RemoteFingerprint, ID: p.ID, Parent: g.c.ID, Seat: p.To, Zone: g.c.Zone, Project: p.Repo, Request: p.Request, Expected: p.Expected, Expires: deadline}
+			p.Result, p.Failed, err = g.svc.remotePeers.Collect(g.ctx, p.Node, task)
+		} else {
+			err = errors.New("remote route unavailable")
+		}
+		if g.ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			p.Result = err.Error()
+			p.Failed = true
+		}
+		p.Status = "returned"
+		p.Result = g.svc.redactObservabilityText(p.Result)
+		saved, _, err := g.record(g.ctx, p, "remote_pending")
+		select {
+		case g.results <- peerResult{saved, err}:
+		case <-g.ctx.Done():
+		}
+	}()
 }

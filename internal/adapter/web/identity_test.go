@@ -129,6 +129,9 @@ func TestExternalNodeAccess(t *testing.T) {
 		t.Fatal("missing session")
 	}
 	call("GET", "/api/menus?zone=secure", "", "", viewer, 403)
+	call("GET", "/api/cluster?zone=secure", "", "", viewer, 403)
+	call("GET", "/api/cluster?zone=open", "", "", viewer, 200)
+	call("POST", "/api/remote-handoffs?zone=open", "{}", "", viewer, 403)
 	call("GET", "/api/users", "", "", viewer, 403)
 	call("POST", "/api/cases/CASE-OPEN/solve", "{}", "", viewer, 403)
 	call("PUT", "/api/users", body("operator"), srv.Token(), nil, 200)

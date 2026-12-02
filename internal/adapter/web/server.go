@@ -411,7 +411,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, pattern := s.mux.Handler(r)
 			allowed := pattern == "POST /api/stream/ticket" || pattern == "POST /api/logout"
 			if session != nil && session.grant.Role == "operator" {
-				allowed = allowed || pattern == "POST /api/cases/{caseID}/solve" || pattern == "POST /api/cases/{caseID}/steer"
+				allowed = allowed || pattern == "POST /api/remote-handoffs" || pattern == "POST /api/cases/{caseID}/solve" || pattern == "POST /api/cases/{caseID}/steer"
 			}
 			if priv != privSecureManager && !allowed {
 				writeJSONError(w, http.StatusForbidden, "mutation requires secure manager session token")
@@ -434,6 +434,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/users", s.manageUsers)
 	s.mux.HandleFunc("PUT /api/users", s.manageUsers)
 	s.mux.HandleFunc("DELETE /api/users", s.manageUsers)
+	s.mux.HandleFunc("GET /api/cluster", s.cluster)
+	s.mux.HandleFunc("GET /api/remote-handoffs", s.remoteInbox)
+	s.mux.HandleFunc("POST /api/remote-handoffs", s.remoteInbox)
 	s.mux.HandleFunc("GET /api/menus", s.handleMenus)
 	s.mux.HandleFunc("GET /api/inbox", s.handleInbox)
 	s.mux.HandleFunc("POST /api/decisions/ask", s.handleAskDecision)
@@ -523,11 +526,19 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 		MenuEntry{ID: "agents", Title: "런타임 상태", Path: "/agents"},
 		MenuEntry{ID: "cost", Title: "비용 및 승인 품질", Path: "/cost"},
 	)
+	remoteWork := s.nodeCatalog != nil && (canOperate(r) || s.authenticate(r) == privSecureManager)
+	pending := 0
+	if remoteWork {
+		pending = s.nodeCatalog.PendingHandoffs(z)
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":            z,
 		"can_switch_zone": s.authenticate(r) != privOpenOnly,
 		"can_operate":     canOperate(r) || s.authenticate(r) == privSecureManager,
-		"user_management": s.users != nil && s.authenticate(r) == privSecureManager,
+		"remote_work":     remoteWork,
+		"remote_pending":  pending,
+		"user_management": s.authenticate(r) == privSecureManager,
+		"external_login":  s.users != nil,
 		"can_manage":      s.authenticate(r) == privSecureManager,
 		"menus":           menus,
 	})

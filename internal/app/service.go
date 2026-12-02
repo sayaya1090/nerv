@@ -94,6 +94,7 @@ type RuntimeConfigBundle struct {
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
+	remotePeers           port.RemotePeers
 	peerMu                sync.Mutex
 	peerDependencies      map[string]map[string]int
 	liveQuestions         sync.Map // decision ID -> *liveQuestion

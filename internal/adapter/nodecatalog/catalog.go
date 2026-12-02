@@ -33,23 +33,26 @@ const maxBody = 128 << 10
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 type Seat struct {
+	Handoff     bool   `json:"handoff,omitempty"`
 	ID          string `json:"id"`
 	Role        string `json:"role"`
 	Environment string `json:"environment"`
 	Busy        bool   `json:"busy"`
 }
 type Publication struct {
+	Handoff     bool   `json:"handoff,omitempty"`
 	Seat        string `json:"seat"`
 	Role        string `json:"role"`
 	Environment string `json:"environment"`
 }
 type Peer struct {
-	ID         string        `json:"id"`
-	URL        string        `json:"url"`
-	CertSHA256 string        `json:"cert_sha256"`
-	Project    string        `json:"project"`
-	Zone       zone.Zone     `json:"zone"`
-	Publish    []Publication `json:"publish"`
+	SendHandoffs bool          `json:"send_handoffs,omitempty"`
+	ID           string        `json:"id"`
+	URL          string        `json:"url"`
+	CertSHA256   string        `json:"cert_sha256"`
+	Project      string        `json:"project"`
+	Zone         zone.Zone     `json:"zone"`
+	Publish      []Publication `json:"publish"`
 }
 type config struct {
 	ID     string `json:"id"`
@@ -74,6 +77,7 @@ type advertisement struct {
 	Seats   []Seat    `json:"seats"`
 }
 type Catalog struct {
+	work   *handoffs
 	config config
 	tls    *tls.Config
 	byCert map[string]Peer
@@ -167,6 +171,10 @@ func (c *Catalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", 403)
 		return
 	}
+	if c.work != nil && r.URL.Path == handoffRoute {
+		c.receive(w, r, p)
+		return
+	}
 	if r.URL.Path != route {
 		http.NotFound(w, r)
 		return
@@ -235,7 +243,7 @@ func fetch(ctx context.Context, client *http.Client, p Peer) ([]Seat, error) {
 	return a.Seats, nil
 }
 
-func (c *Catalog) syncPeer(ctx context.Context, p Peer, notify func(zone.Zone)) {
+func (c *Catalog) peerClient(p Peer) (*http.Client, *http.Transport) {
 	conf := c.tls.Clone()
 	conf.VerifyConnection = func(cs tls.ConnectionState) error {
 		if len(cs.VerifiedChains) == 0 || !strings.EqualFold(fingerprint(cs.VerifiedChains[0][0]), p.CertSHA256) {
@@ -244,8 +252,12 @@ func (c *Catalog) syncPeer(ctx context.Context, p Peer, notify func(zone.Zone)) 
 		return nil
 	}
 	tr := &http.Transport{TLSClientConfig: conf}
-	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return client, tr
+}
+func (c *Catalog) syncPeer(ctx context.Context, p Peer, notify func(zone.Zone)) {
+	client, tr := c.peerClient(p)
+	defer tr.CloseIdleConnections()
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -279,7 +291,7 @@ func (c *Catalog) Start(ctx context.Context, notify func(zone.Zone)) (func(), er
 		return nil, err
 	}
 	life, cancel := context.WithCancel(ctx)
-	srv := &http.Server{Handler: c, ReadTimeout: 5 * time.Second, WriteTimeout: 8 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192, BaseContext: func(net.Listener) context.Context { return life }}
+	srv := &http.Server{Handler: c, ReadTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192, BaseContext: func(net.Listener) context.Context { return life }}
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = srv.Serve(tls.NewListener(ln, c.tls)) })
 	for _, p := range c.config.Peers {
@@ -287,3 +299,5 @@ func (c *Catalog) Start(ctx context.Context, notify func(zone.Zone)) (func(), er
 	}
 	return func() { cancel(); _ = srv.Close(); wg.Wait() }, nil
 }
+
+func (c *Catalog) LocalID() string { return c.config.ID }

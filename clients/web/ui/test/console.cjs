@@ -872,7 +872,7 @@ async function run() {
     const usersPage=await login(tokens.secure_token,'/cases',async page=>{
       await page.route('**/api/menus*',async route=>{
         const response=await route.fetch(), data=await response.json();
-        await route.fulfill({response,json:{...data,user_management:true}});
+        await route.fulfill({response,json:{...data,user_management:true,external_login:true,remote_work:true}});
       });
       let users=[];
       await page.route('**/api/users',async route=>{
@@ -882,6 +882,32 @@ async function run() {
         await route.fulfill({json:{issuer:'https://identity.example',users}});
       });
     });
+    await usersPage.route('**/api/cluster?zone=secure',route=>route.fulfill({json:{
+      local:{node_id:'node-a',zone:'secure',online:true,seats:[{id:'tester'}]},
+      peers:[{node_id:'node-b',zone:'secure',online:true,seats:[{id:'tester',environment:'Windows'}]}]
+    }}));
+    await usersPage.locator('#cluster-open').click();
+    await usersPage.locator('#cluster-nodes [data-key="local"]').getByText('tester',{exact:true}).waitFor();
+    await usersPage.locator('#cluster-nodes [data-key="peer/node-b"]').getByText('tester · Windows',{exact:true}).waitFor();
+    await usersPage.locator('#cluster-close').click();
+    const handoffJob={node:'lab',id:'r1',parent:'CASE-1',seat:'review',zone:'secure',project:'payments',
+      expires:new Date(Date.now()+60000).toISOString(),request:'Test the checkout',expected:'Report',status:'pending'};
+    let returned;
+    await usersPage.route('**/api/remote-handoffs?zone=secure',async route=>{
+      if(route.request().method()==='POST'){
+        const body=route.request().postDataJSON();
+        if(body.action==='approve'){handoffJob.status='review';handoffJob.draft='Private details';}
+        if(body.action==='release')returned=body.result;
+        await route.fulfill({json:{saved:true}});
+      }else await route.fulfill({json:{requests:returned?[]:[handoffJob]}});
+    });
+    await usersPage.locator('#remote-work').click();
+    await usersPage.getByRole('button',{name:'실행 승인',exact:true}).click();
+    await usersPage.locator('#remote-items textarea').fill('Reviewed result');
+    await usersPage.getByRole('button',{name:'검토한 결과 보내기',exact:true}).click();
+    await usersPage.locator('#remote-items').getByText('대기 중인 원격 요청이 없습니다.').waitFor();
+    assert.equal(returned,'Reviewed result');
+    await usersPage.locator('#remote-close').click();
     await usersPage.locator('#manage-users').click();
     await usersPage.locator('#user-subject').fill('tester');
     await usersPage.locator('#user-role').selectOption('operator');
