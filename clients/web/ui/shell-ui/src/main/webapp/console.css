@@ -5338,36 +5338,12 @@ details[open] > .doc-reader-summary,
   color: var(--md-sys-color-on-surface-variant);
 }
 #seat-owners > div {
+  margin-top: 8px;
+}
+#seat-owners md-chip-set {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 6px;
-}
-#seat-owners label {
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface);
-  color: var(--md-sys-color-on-surface);
-  font-size: 0.84rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease;
-}
-#seat-owners label:has(input:checked) {
-  border-color: var(--md-sys-color-primary);
-  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, transparent);
-  color: var(--md-sys-color-primary);
-}
-#seat-owners input[type="checkbox"] {
-  min-height: 0;
-  padding: 0;
-  margin: 0;
-  accent-color: var(--md-sys-color-primary);
 }
 #user-error {
   grid-column: 1 / -1;

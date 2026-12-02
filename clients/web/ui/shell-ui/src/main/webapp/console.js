@@ -1922,13 +1922,23 @@ Use available project context. Return only JSON with title (string) and mileston
       if(!box || !role || !scope)return;
       box.replaceChildren();
       $("seat-owners").hidden=role.value==="viewer";
+      const chipSet=document.createElement("md-chip-set");
       for(const seat of seats.filter(s=>scope.value==="secure"||s.zone==="open")){
-        const label=document.createElement("label"), input=document.createElement("input");
-        input.type="checkbox";input.value=seat.seat_id;input.checked=selected.includes(input.value);
-        label.append(input,document.createTextNode(input.value));box.append(label);
+        const chip=document.createElement("md-filter-chip");
+        chip.setAttribute("label", seat.seat_id);
+        chip.label=seat.seat_id;
+        chip.dataset.seatId=seat.seat_id;
+        chip.selected=selected.includes(seat.seat_id);
+        chipSet.append(chip);
       }
+      box.append(chipSet);
     }
-    function selectedSeats(){return Array.from($("seat-owners")?.querySelectorAll("input:checked")||[],el=>el.value);}
+    function selectedSeats(){
+      return Array.from($("seat-owners")?.querySelectorAll("md-filter-chip")||[])
+        .filter(el=>el.selected)
+        .map(el=>el.dataset.seatId || el.label || el.getAttribute("label") || "")
+        .filter(Boolean);
+    }
     const setScope=()=>{
       const role=$("user-role"), scope=$("user-scope");
       if(!role || !scope)return;
