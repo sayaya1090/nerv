@@ -5448,6 +5448,40 @@ details[open] > .doc-reader-summary,
   margin: 12px 0 8px;
 }
 
+.access-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 14px;
+}
+.access-item-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low, var(--md-sys-color-surface));
+}
+.access-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.access-item-text strong {
+  font-size: 0.95rem;
+  color: var(--md-sys-color-on-surface);
+}
+.access-item-text .panel-sub {
+  margin: 0;
+  font-size: 0.83rem;
+  line-height: 1.45;
+}
+.access-item-card > :is(md-filled-button, md-outlined-button) {
+  flex-shrink: 0;
+}
+
 #local-login:not([hidden]) {
   display: grid;
   gap: 12px;

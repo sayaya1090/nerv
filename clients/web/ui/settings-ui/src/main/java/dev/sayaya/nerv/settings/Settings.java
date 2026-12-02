@@ -56,16 +56,32 @@ public class Settings implements EntryPoint {
         }
 
         HTMLElement access = add(root(), "section", "");
-        access.className = "flow-panel form-panel";
-        HTMLElement header = add(access, "div", "");
+        access.className = "flow-panel access-panel";
+        HTMLElement header = add(access, "header", "");
         header.className = "panel-head";
-        add(header, "p", "ACCESS & IDENTITY").className = "panel-kicker";
-        add(header, "h2", Labels.t("auth.access", "사용자 및 로그인")).className = "panel-title";
-        add(header, "p", Labels.t("auth.accessSub", "로컬 계정 및 OIDC(SSO) 로그인, 역할별 접근 범위와 원격 작업 승인 담당 에이전트를 관리합니다.")).className = "panel-sub";
-        HTMLElement actions = add(access, "div", "");
-        actions.className = "form-actions";
-        actionWithIcon(actions, Labels.t("auth.users", "사용자 관리"), Host::manageUsers, true, Icons.USERS, false).id = "manage-users";
-        actionWithIcon(actions, Labels.t("auth.provider", "OIDC 공급자"), Host::configureOIDC, false, Icons.KEY, false).id = "configure-oidc";
+        HTMLElement accessTitles = add(header, "div", "");
+        add(accessTitles, "p", "ACCESS & IDENTITY").className = "eyebrow";
+        add(accessTitles, "h3", Labels.t("auth.access", "사용자 및 로그인"));
+        add(header, "span", Labels.t("auth.accessSub", "로컬 계정 및 OIDC(SSO) 로그인과 역할별 접근 권한을 관리합니다.")).className = "panel-sub";
+
+        HTMLElement accessGrid = add(access, "div", "");
+        accessGrid.className = "access-cards-grid";
+
+        HTMLElement usersCard = add(accessGrid, "div", "");
+        usersCard.className = "access-item-card";
+        HTMLElement usersText = add(usersCard, "div", "");
+        usersText.className = "access-item-text";
+        add(usersText, "strong", Labels.t("auth.users", "사용자 관리"));
+        add(usersText, "p", Labels.t("auth.usersDesc", "로컬 계정과 SSO 사용자의 역할(관리자/운영자/조회자), 접근 구역 및 원격 요청 승인 담당 에이전트를 관리합니다.")).className = "panel-sub";
+        actionWithIcon(usersCard, Labels.t("auth.users", "사용자 관리"), Host::manageUsers, true, Icons.USERS, false).id = "manage-users";
+
+        HTMLElement oidcCard = add(accessGrid, "div", "");
+        oidcCard.className = "access-item-card";
+        HTMLElement oidcText = add(oidcCard, "div", "");
+        oidcText.className = "access-item-text";
+        add(oidcText, "strong", Labels.t("auth.provider", "OIDC 공급자"));
+        add(oidcText, "p", Labels.t("auth.providerDesc", "사내 OIDC(SSO) IdP의 Issuer URL, Client ID, Callback URL 및 시크릿을 설정합니다.")).className = "panel-sub";
+        actionWithIcon(oidcCard, Labels.t("auth.provider", "OIDC 공급자"), Host::configureOIDC, false, Icons.KEY, false).id = "configure-oidc";
         renderDoctorPanel();
         renderRuntimeConfigEditor(payload);
     }
