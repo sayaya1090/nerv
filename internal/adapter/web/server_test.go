@@ -1036,6 +1036,16 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 	if rPlan.StatusCode != http.StatusCreated {
 		t.Fatalf("expected 201 Created on POST /api/releases, got %d", rPlan.StatusCode)
 	}
+	rels, rErr := svc.ListReleases(ctx, zone.Secure)
+	if rErr != nil {
+		t.Fatalf("ListReleases failed: %v", rErr)
+	}
+	plannedRel := rels["REL-WEB-PLAN-1"]
+	for _, m := range plannedRel.TestSchedule {
+		if m.OwnerSeat != "" {
+			t.Fatalf("default release milestone %s must not assign hardcoded legacy seat, got %q", m.MilestoneID, m.OwnerSeat)
+		}
+	}
 	for _, ms := range []string{"unit_regression", "staging_e2e"} {
 		rMs := doJSON(http.MethodPost, "/api/releases/REL-WEB-PLAN-1/milestones/"+ms, "mgr-tok", `{"status":"passed"}`)
 		rMs.Body.Close()

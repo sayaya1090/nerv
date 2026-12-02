@@ -3368,9 +3368,9 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(schedule) == 0 {
 		schedule = []delivery.TestMilestone{
-			{MilestoneID: "unit_regression", Title: "단위 및 경합 회귀 테스트", OwnerSeat: "backend-dev", PlannedDate: freezeDate, Status: delivery.MilestonePending},
-			{MilestoneID: "staging_e2e", Title: "스테이징 통합 시나리오 검증", OwnerSeat: "qa-release", PlannedDate: relDate, Status: delivery.MilestonePending},
-			{MilestoneID: "security_audit", Title: "보안 및 반출 감사", OwnerSeat: "security-auditor", PlannedDate: relDate, Status: delivery.MilestonePending},
+			{MilestoneID: "unit_regression", Title: "단위 및 경합 회귀 테스트", PlannedDate: freezeDate, Status: delivery.MilestonePending},
+			{MilestoneID: "staging_e2e", Title: "스테이징 통합 시나리오 검증", PlannedDate: relDate, Status: delivery.MilestonePending},
+			{MilestoneID: "security_audit", Title: "보안 및 반출 감사", PlannedDate: relDate, Status: delivery.MilestonePending},
 		}
 	}
 	rel := delivery.Release{
