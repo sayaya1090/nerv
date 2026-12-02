@@ -299,25 +299,26 @@
     }
     return sb;
   }
-  function showNotice(message, isError = false, toast = false) {
+  function showNotice(message, isError = false, toast = true, level = "") {
     const n = $("notice");
-    if (toast && message) {
-      if (!isError) {
-        n.removeAttribute("data-error");
-        n.setAttribute("role", "status");
-        n.textContent = "";
-      }
-      showToast(message, {level: isError ? "error" : "info"});
-      return;
-    }
-    if (isError) {
-      n.setAttribute("data-error", "true");
-      n.setAttribute("role", "alert");
-    } else {
+    if (n) {
       n.removeAttribute("data-error");
       n.setAttribute("role", "status");
+      n.textContent = "";
     }
-    n.textContent = message || "";
+    if (!message) return;
+    if (toast) {
+      const toastLevel = level || (isError ? "error" : "info");
+      showToast(message, {level: toastLevel, timeout: isError ? 6000 : 4200});
+      return;
+    }
+    if (n) {
+      if (isError) {
+        n.setAttribute("data-error", "true");
+        n.setAttribute("role", "alert");
+      }
+      n.textContent = message;
+    }
   }
   let menuLayout = "";
   function clearNav() {
@@ -447,7 +448,7 @@
   function fail(err) {
     hideProgress();
     if (err.status === 401) endSession(t("shell.session.expired_retry","세션이 만료됐습니다. 토큰을 다시 입력하세요."));
-    else showNotice(err.message, true, false);
+    else showNotice(err.message, true, true);
   }
   function menuPath() {
     const path = appPath();
@@ -684,9 +685,35 @@
     return changed;
   }
 
+  const pendingAsyncCases = new Map();
+  function notifyAsyncCaseStream(tails) {
+    if (pendingAsyncCases.size === 0) return;
+    const activeCases = new Set();
+    for (const tail of tails.values()) {
+      if (tail && tail.case_id) activeCases.add(String(tail.case_id));
+    }
+    for (const [cid, st] of [...pendingAsyncCases.entries()]) {
+      if (activeCases.has(cid)) {
+        st.sawActive = true;
+      } else if (st.sawActive) {
+        pendingAsyncCases.delete(cid);
+        const onCase = location.pathname.endsWith("/cases/" + encodeURIComponent(cid));
+        showToast(t("shell.done.case_async_reply", "케이스({id}) 에이전트 응답이 도착했습니다.", {id: cid}), onCase ? {
+          level: "success",
+          timeout: 4500
+        } : {
+          level: "success",
+          timeout: 5500,
+          action: t("shell.toast.view_reply", "보러 가기"),
+          onAction: () => go("/cases/" + encodeURIComponent(cid))
+        });
+      }
+    }
+  }
   function receiveOutput(frame) {
     if (frame.zone !== zone) return;
     const tails = new Map(frame.tails.map(t => [t.run_id, t]));
+    notifyAsyncCaseStream(tails);
     if (fetchingOutput?.zone === zone) {
       for (const [id, tail] of tails) fetchingOutput.tails.set(id, tail);
     }
@@ -876,6 +903,16 @@
     connection={abort(){ aborted=true; try { ws?.close(); } catch { /* already closed */ } }};
     const alive=()=>!aborted && current===epoch && zone===streamZone;
     const publish=env=>{
+      if (env && (env.type === "decision.opened" || env.type === "decision.requested") && env.case_id && pendingAsyncCases.has(String(env.case_id))) {
+        const dcid = String(env.case_id);
+        pendingAsyncCases.delete(dcid);
+        showToast(t("shell.done.case_clarify_inbox", "담당 에이전트가 추가 확인을 요청해 결정 수신함에 등록했습니다 ({id}).", {id: dcid}), {
+          level: "warning",
+          timeout: 6000,
+          action: t("shell.toast.view_reply", "보러 가기"),
+          onAction: () => go("/inbox")
+        });
+      }
       if (liveEvents) liveEvents.next(env);
       else if (isRelevant(env)) queueRefresh();
     };
@@ -1030,7 +1067,7 @@
                   : (opt.startsWith("merge_case:")
                     ? t("shell.done.case_proposal_merged","제안된 이슈를 기존 케이스({id})에 연결했습니다.",{id:opt.slice(11)})
                     : t("shell.done.decision","결정을 기록했습니다.")))));
-          showNotice(msg, false, true);
+          showNotice(msg, false, true, "success");
         }
       }
     } catch(err) {
@@ -1074,8 +1111,9 @@
       return;
     }
     const current = epoch;
+    const startPath = location.pathname;
     submitting = true;
-    if (opts.pendingNotice) showNotice(opts.pendingNotice, false, Boolean(opts.pendingToast));
+    if (opts.pendingNotice) showToast(opts.pendingNotice, {level: "info"});
     try {
       const rawBody = typeof body === "string" ? body : JSON.stringify(body ?? {});
       const res = await request(path, {
@@ -1089,7 +1127,16 @@
         if (current === epoch) {
           if (typeof opts.afterRefresh === "function") opts.afterRefresh(res);
           const msg = typeof opts.doneNotice === "function" ? opts.doneNotice(res) : opts.doneNotice;
-          if (msg) showNotice(msg, false, true);
+          if (msg) {
+            const level = typeof opts.doneLevel === "function" ? opts.doneLevel(res) : (opts.doneLevel || "success");
+            const movedAway = opts.targetPath && location.pathname !== startPath;
+            showToast(msg, movedAway ? {
+              level,
+              timeout: 5500,
+              action: t("shell.toast.view_reply", "보러 가기"),
+              onAction: () => go(opts.targetPath)
+            } : {level, timeout: 4200});
+          }
         }
       }
     } catch (err) {
@@ -1190,6 +1237,7 @@
       evidence_ref: String(evidenceRef || "").trim()
     }, {
       interruptible: true,
+      targetPath: "/cases/" + encodeURIComponent(caseId),
       pendingNotice: t("shell.ops.investigating", "격리 작업공간에서 원인 및 해법 조사를 실행하는 중…"),
       onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
       doneNotice: res => t("shell.done.investigate", "원인 조사를 완료했습니다 ({state}).", {state: res?.resulting_hill_state || "investigating"})
@@ -1231,8 +1279,12 @@
       ...(resetFresh ? {reset_fresh: true} : {})
     }, {
       interruptible: true,
-      pendingNotice: t("shell.ops.solving_case", "담당 에이전트가 케이스를 끝까지 자율 수행하는 중…"),
-      onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
+      targetPath: "/cases/" + encodeURIComponent(caseId),
+      onResult: res => {
+        if (res?.async) pendingAsyncCases.set(caseId, {sawActive: false});
+        if (typeof onResult === "function") onResult(JSON.stringify(res || {}));
+      },
+      doneLevel: res => res?.async ? "info" : "success",
       doneNotice: res => res?.async
         ? t("shell.done.case_solve_accepted", "담당 에이전트의 자율 수행 요청을 접수했습니다 ({id}).", {id: caseId})
         : (res?.resulting_hill_state === "blocked_on_decision"
@@ -1257,6 +1309,7 @@
       ...(cleanSeat ? {seat_id: cleanSeat} : {}),
       ...(cleanSess ? {session_id: cleanSess} : {})
     }, {
+      targetPath: "/cases/" + encodeURIComponent(caseId),
       pendingNotice: t("shell.ops.planning_steps", "리드 에이전트가 투두(Todo) 초안을 작성 중입니다…"),
       onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
       doneNotice: t("shell.done.steps_planned", "리드 에이전트가 투두(Todo) 초안을 생성했습니다 ({id}).", {id: caseId})
@@ -1270,6 +1323,7 @@
       ...(cleanSess ? {session_id: cleanSess} : {})
     }, {
       interruptible: true,
+      targetPath: "/cases/" + encodeURIComponent(caseId),
       pendingNotice: t("shell.ops.running_case", "격리 작업공간 실행 및 검증 관문을 수행하는 중…"),
       onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
       doneNotice: t("shell.done.case_ran", "케이스 격리 작업공간 실행 및 검증을 완료했습니다 ({id}).", {id: caseId})
@@ -1289,6 +1343,7 @@
   async function proposeRelease(seat, repo, session, version, date, onDone) {
     if (!manager || zone !== "secure") return;
     const sentEpoch = epoch;
+    showToast(t("shell.ops.proposing_release", "담당 에이전트({id})에게 릴리즈 계획 초안을 요청했습니다.", {id: seat}), {level: "info"});
     let draft;
     try {
       const language = document.documentElement.lang || "ko";
@@ -1305,8 +1360,14 @@ Use available project context. Return only JSON with title (string) and mileston
           !parsed.milestones.every(step => typeof step === "string" && step.trim()))
         throw Error(t("shell.release.invalid", "에이전트가 유효한 계획 초안을 반환하지 않았습니다."));
       draft = {title: parsed.title.trim(), steps: parsed.milestones.map(step => step.trim().replace(/\s+/g, " ")).join("\n")};
+      if (sentEpoch === epoch) {
+        showToast(t("shell.done.release_proposed", "릴리즈 계획 초안 응답이 도착했습니다 ({repo}).", {repo}), {level: "success", timeout: 4500});
+      }
     } catch (err) {
       draft = {error: String(err.message || err)};
+      if (sentEpoch === epoch) {
+        showToast(String(err.message || err), {level: "error", timeout: 6000});
+      }
     }
     if (sentEpoch === epoch) onDone(JSON.stringify(draft));
   }
@@ -1426,6 +1487,7 @@ Use available project context. Return only JSON with title (string) and mileston
     return postManagerAction("/api/seats/" + encodeURIComponent(seatId) + "/dream", {
       zone: String(seatZone || "").trim()
     }, {
+      pendingNotice: t("shell.ops.dreaming", "에이전트({id}) 지식 정리를 실행하는 중…", {id: seatId}),
       doneNotice: t("shell.done.seat_dream", "에이전트 지식을 정리했습니다 ({id}).", {id: seatId})
     });
   }
@@ -1433,6 +1495,7 @@ Use available project context. Return only JSON with title (string) and mileston
     return postManagerAction("/api/scheduler/run", {
       job: String(job || "").trim()
     }, {
+      pendingNotice: t("shell.ops.scheduler_running", "스케줄러 작업({job})을 실행하는 중…", {job}),
       doneNotice: res => res?.job_status?.last_summary || t("shell.done.scheduler", "스케줄러 작업을 실행했습니다 ({job}).", {job})
     });
   }
@@ -1477,11 +1540,11 @@ Use available project context. Return only JSON with title (string) and mileston
     const act = String(parsed.action || "nudge");
     const current = epoch;
     steering = true;
-    showNotice(
+    showToast(
       act === "interrupt"
         ? t("shell.ops.interrupting", "실행을 중단하는 중…")
         : t("shell.ops.steering", "에이전트에 추가 지시를 보내는 중…"),
-      false, false
+      {level: "info"}
     );
     try {
       const res = await request("/api/cases/" + encodeURIComponent(cid) + "/steer", {
@@ -1503,7 +1566,7 @@ Use available project context. Return only JSON with title (string) and mileston
                 ? t("shell.done.case_interrupt_steered", "실행을 중단하고 새 지시를 적용했습니다 ({id}).", {id: cid})
                 : t("shell.done.case_steered", "추가 지시를 보냈습니다 ({id}).", {id: cid}));
           }
-          showNotice(msg, false, true);
+          showNotice(msg, false, true, "success");
         }
       }
     } catch (err) {
@@ -1664,19 +1727,19 @@ Use available project context. Return only JSON with title (string) and mileston
     try {
       if (action.kind==="prune") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"/dossier/"+encodeURIComponent(action.entryId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","에이전트 지식 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true);}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.prune","에이전트 지식 항목을 삭제했습니다 ({id}).",{id:action.entryId}), false, true, "success");}
       } else if (action.kind==="delete_seat") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true);}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");}
       } else if (action.kind==="deploy") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId}), false, true);}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
       } else if (action.kind==="rollback") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/rollback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:action.reason})});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true);}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
       } else {
         const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.published?t("shell.done.published","산출물을 개방 구역에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true);}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.published?t("shell.done.published","산출물을 개방 구역에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true, "success");}
       }
     } catch(err) {
       if (current===epoch && err.status===409) {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
