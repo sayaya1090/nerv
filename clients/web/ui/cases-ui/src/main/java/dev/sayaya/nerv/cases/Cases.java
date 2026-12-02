@@ -772,7 +772,7 @@ public class Cases implements EntryPoint {
                         state,
                         stateLabel(state),
                         str(row, "assigned_seat"),
-                        !activeRuns.isEmpty() || "cell_running".equals(state),
+                        !activeRuns.isEmpty(),
                         parseCaseSteps(row),
                         () -> Host.go("/cases/" + URL.encodePathSegment(id))
                 ));
@@ -819,7 +819,7 @@ public class Cases implements EntryPoint {
                 String resolvedCardSess = resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
                 String cardAgentState = resolveSeatRuntimeState(payload, str(row, "assigned_seat"), str(row, "assigned_session"));
                 JSONObject cardInputs = fields(row, "case_id", "goal", "state", "assigned_seat", "assigned_session", "steps", "external_links",
-                        "aborted", "interrupted", "archived", "gates_passed", "gates_total", "appetite", "forecast");
+                        "aborted", "can_archive", "archived", "gates_passed", "gates_total", "appetite", "forecast");
                 HTMLElement card = panelAt(targetLane, "card/" + id, () -> renderOverviewCard(payload, row),
                         cardInputs, resolvedCardSess, cardAgentState, !activeRuns.isEmpty(), values(row, "steering_notes").size());
                 HTMLElement preview = (HTMLElement) card.querySelector(".case-output-slot");
@@ -993,7 +993,7 @@ public class Cases implements EntryPoint {
                     () -> Host.openCaseSteer(id), "at_risk".equals(state), Icons.COMPASS_DRAFTING, false);
             steerBtn.classList.add("case-steer-shortcut-btn");
         }
-        if (Host.canManage() && (isFinal || bool(row, "interrupted"))) {
+        if (Host.canManage() && bool(row, "can_archive")) {
             HTMLElement archBtn = actionWithIcon(cardFoot, Labels.t("cases.archive", "아카이브"),
                     () -> Host.archiveCase(id, true), false, Icons.BOX_ARCHIVE, false);
             archBtn.classList.add("archive-case-btn");
@@ -1264,7 +1264,7 @@ public class Cases implements EntryPoint {
         int resourcesCount = linked.size() + values(row, "doc_refs").size() + values(row, "published_docs").size();
         updateDetailTabLabel("runs", Labels.t("cases.s173", "수행 기록"), runsCount);
         updateDetailTabLabel("resources", Labels.t("cases.s174", "자료 및 고급 제어"), resourcesCount);
-        panelAt(detailFooter, "actions", () -> renderDetailActions(id, row), fields(row, "can_export_retro", "can_publish_wiki", "archived", "state", "aborted", "interrupted"));
+        panelAt(detailFooter, "actions", () -> renderDetailActions(id, row), fields(row, "can_export_retro", "can_publish_wiki", "archived", "state", "aborted", "can_archive"));
         panelAt(overview,"relations", () -> {
             String parent = str(row,"parent_case");
             List<JSONValue> jobs = values(row,"peer_work");
@@ -1410,11 +1410,9 @@ public class Cases implements EntryPoint {
     private void renderDetailActions(String id, JSONObject row) {
         HTMLElement detailActions = add(root(), "footer", "");
         actionWithIcon(detailActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
-        String st = str(row, "state");
-        boolean isFinal = "verified".equals(st) || "closed".equals(st) || bool(row, "aborted");
         boolean isArchived = bool(row, "archived");
         boolean hasReports = bool(row, "can_export_retro") || bool(row, "can_publish_wiki");
-        boolean canArchive = Host.canManage() && (isFinal || isArchived || bool(row, "interrupted"));
+        boolean canArchive = Host.canManage() && (isArchived || bool(row, "can_archive"));
         if (!hasReports && !canArchive) return;
         HTMLElement reports = add(detailActions, "div", "");
         reports.className = "case-report-actions";

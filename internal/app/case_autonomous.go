@@ -536,7 +536,15 @@ func (s *Service) GetCaseArchive(caseID string, readerZone, caseZone zone.Zone) 
 
 const stalledRunRecoveryReason = "recovered stranded cell_running case after server restart"
 
-// SetCaseArchived changes the archive flag for an interrupted or finalized Case.
+// CanArchiveCase includes idle, unassigned at-risk cases in individual archiving.
+func CanArchiveCase(c *caseflow.Case, hasActiveRun bool) bool {
+	if c.State == caseflow.AtRisk && strings.TrimSpace(c.AssignedSeat) == "" {
+		return !hasActiveRun
+	}
+	return c.Aborted || c.Interrupted || c.State == caseflow.Verified || c.State == caseflow.Closed
+}
+
+// SetCaseArchived changes the reversible archive flag without changing the case ledger.
 func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived bool) (CaseArchiveMeta, error) {
 	cleanID := strings.TrimSpace(caseID)
 	if cleanID == "" {
@@ -549,9 +557,14 @@ func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived b
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
 		return CaseArchiveMeta{}, err
 	}
-	finalized := c.State == caseflow.Verified || c.State == caseflow.Closed || c.Aborted
-	if archived && !finalized && !c.Interrupted {
-		return CaseArchiveMeta{}, errors.New("only interrupted, completed, closed, or aborted cases can be archived")
+	if archived {
+		hasRun := false
+		if c.State == caseflow.AtRisk && strings.TrimSpace(c.AssignedSeat) == "" {
+			hasRun = slices.ContainsFunc(s.ListActiveRuns(zone.Secure), func(run ActiveRunInfo) bool { return run.CaseID == c.ID })
+		}
+		if !CanArchiveCase(c, hasRun) {
+			return CaseArchiveMeta{}, errors.New("archive requires a finalized or interrupted case, or an unassigned at-risk case with no active run")
+		}
 	}
 	meta := CaseArchiveMeta{
 		CaseID:   c.ID,

@@ -549,6 +549,11 @@
     return out;
   }
 
+  function canArchiveCase(c, runs) {
+    return c.aborted || c.interrupted || c.state === "verified" || c.state === "closed" ||
+      (c.state === "at_risk" && !c.assigned_seat && runs.length === 0);
+  }
+
   function casesFor(z) {
     return visibleCases(z).map(c => {
       const decisions = {};
@@ -587,7 +592,7 @@
             : [])
       );
       return {
-        ...c, pact_id, pact_ratified, can_ratify_pact, ratify_decision_id,
+        ...c, can_archive: Boolean(canArchiveCase(c, active_runs)), pact_id, pact_ratified, can_ratify_pact, ratify_decision_id,
         decisions, dag_nodes, doc_refs, published_docs, steering_notes, active_runs, recent_outputs, steps,
         can_export_retro, can_publish_wiki,
         external_links: linksForCase(c.case_id, z)
@@ -2270,8 +2275,7 @@
         const c = state.cases.find(x => x.case_id === cid);
         if (!c) return json(404, {error: "case not found"});
         const wantArch = body.archived === undefined ? true : Boolean(body.archived);
-        const isFin = c.state === "verified" || c.state === "closed" || Boolean(c.aborted);
-        if (wantArch && !isFin) return json(400, {error: "only completed, closed, or aborted cases can be archived"});
+        if (wantArch && !canArchiveCase(c, activeRunsFor("secure", cid))) return json(400, {error: "case cannot be archived"});
         c.archived = wantArch;
         c.archived_at = wantArch ? new Date().toISOString() : "";
         return json(200, {case_id: cid, archived: c.archived, archived_at: c.archived_at});

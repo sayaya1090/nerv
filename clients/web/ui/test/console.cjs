@@ -885,6 +885,24 @@ async function run() {
     assert.match(readFileSync(join(state,'team-roles','secure','roster.json'),'utf8'),/release review/);
     await roles.close();
 
+    const seed = join(state,'unassigned-fixture');
+    mkdirSync(seed);
+    execFileSync(cli,['case','new','-id','CASE-RISK','-goal','미배정 케이스 정리'],{cwd:seed,env:{...env,NERV_DATA_DIR:seed}});
+    mkdirSync(join(state,'cases','CASE-RISK'));
+    const riskLedger = join(state,'cases','CASE-RISK','events.jsonl');
+    writeFileSync(riskLedger,readFileSync(join(seed,'cases','CASE-RISK','events.jsonl')));
+    const lastEvent = JSON.parse(readFileSync(riskLedger,'utf8').trim().split('\n').at(-1));
+    appendFileSync(riskLedger,JSON.stringify({schema_version:1,seq:lastEvent.seq+1,type:'hill.moved',case_id:'CASE-RISK',zone:'secure',data:{from:'investigating',to:'at_risk'}})+'\n');
+    const risk = await login(tokens.secure_token,'/cases');
+    await risk.locator('[data-case-id="CASE-RISK"] .archive-case-btn').waitFor();
+    await risk.locator('[data-case-id="CASE-RISK"] h2.card-link-title').click();
+    const archivedRisk = risk.waitForResponse(r=>r.url().endsWith('/CASE-RISK/archive') && r.request().method()==='POST');
+    await risk.locator('.archive-case-btn').click();
+    assert.equal((await archivedRisk).status(),200);
+    await risk.locator('.unarchive-case-btn').click();
+    await risk.locator('.archive-case-btn').waitFor();
+    await risk.close();
+
     const viewer=await login(tokens.open_token,'/cases/CASE-UI');
     await viewer.getByText('이 구역에서 해당 항목을 찾을 수 없습니다.').waitFor();
     execFileSync(cli,['declass','-case','CASE-UI','-id','dec_ui_hidden','-src','test/sample@v1','-summary','열람자에게 숨길 요약'],{cwd:state,env});

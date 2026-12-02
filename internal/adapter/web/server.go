@@ -807,6 +807,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		RecentOutputs    []app.CaseAgentOutputEntry     `json:"recent_outputs,omitempty"`
 		PeerWork         []app.PeerWork                 `json:"peer_work,omitempty"`
 		Steps            []app.CaseStep                 `json:"steps,omitempty"`
+		CanArchive       bool                           `json:"can_archive"`
 		Archived         bool                           `json:"archived,omitempty"`
 		ArchivedAt       string                         `json:"archived_at,omitempty"`
 		CanExportRetro   bool                           `json:"can_export_retro,omitempty"`
@@ -1124,6 +1125,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 			RecentOutputs:    recentOutputs,
 			Steps:            s.svc.ListCaseSteps(c.ID, z, c.Zone),
 			PeerWork:         app.CasePeerWork(pc.evs),
+			CanArchive:       app.CanArchiveCase(c, len(caseActiveRuns) > 0),
 			Archived:         archMeta.Archived,
 			ArchivedAt:       archMeta.ArchivedAt,
 			CanExportRetro:   canRetro,
