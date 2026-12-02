@@ -1998,9 +1998,83 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
+	postCaseID := s.spawnPostReleaseCase(r.Context(), rel)
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"released": true, "release": rel})
+	resp := map[string]any{"released": true, "release": rel}
+	if postCaseID != "" {
+		resp["post_release_case_id"] = postCaseID
+	}
+	writeNoStoreJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) spawnPostReleaseCase(ctx context.Context, rel delivery.Release) string {
+	if strings.TrimSpace(rel.ReleaseID) == "" {
+		return ""
+	}
+	// Resolve seat from deploy_case_id or repo-bound seats.
+	seatID := ""
+	if depCID := strings.TrimSpace(rel.Deployment.DeployCaseID); depCID != "" {
+		if dc, err := s.svc.LoadCase(ctx, depCID); err == nil && dc != nil && strings.TrimSpace(dc.AssignedSeat) != "" {
+			seatID = strings.TrimSpace(dc.AssignedSeat)
+		}
+	}
+	if seatID == "" {
+		if seats, err := s.svc.ListSeats(ctx, rel.Zone); err == nil {
+			for id, st := range seats {
+				if st.Zone != rel.Zone {
+					continue
+				}
+				if rel.TargetRepoID != "" && st.RepoID == rel.TargetRepoID {
+					if seatID == "" || id < seatID {
+						seatID = id
+					}
+				}
+			}
+		}
+	}
+	if seatID == "" {
+		return ""
+	}
+	cleanRelID := strings.NewReplacer(".", "-", " ", "-").Replace(strings.TrimSpace(rel.ReleaseID))
+	postID := "CASE-POST-" + cleanRelID
+	if existing, err := s.svc.LoadCase(ctx, postID); err == nil && existing != nil {
+		return postID
+	}
+	goal := fmt.Sprintf("[릴리즈 후처리] %s %s 공지 및 관련 이슈 정리", strings.TrimSpace(rel.Version), strings.TrimSpace(rel.Title))
+	var details strings.Builder
+	fmt.Fprintf(&details, "릴리즈 %s (%s) 배포가 완료되었습니다.\n", rel.ReleaseID, rel.Version)
+	if sha := strings.TrimSpace(rel.Deployment.CandidateSHA); sha != "" {
+		fmt.Fprintf(&details, "- 배포 커밋: %s\n", sha)
+	}
+	if len(rel.IncludedCases) > 0 {
+		fmt.Fprintf(&details, "- 포함 케이스: %s\n", strings.Join(rel.IncludedCases, ", "))
+	}
+	if len(rel.IncludedIssue) > 0 {
+		fmt.Fprintf(&details, "- 포함 이슈: %s\n", strings.Join(rel.IncludedIssue, ", "))
+	}
+	details.WriteString("\n수행할 후처리 작업:\n")
+	details.WriteString("1. 릴리즈 노트 요약 및 배포 공지 초안 작성/게시\n")
+	details.WriteString("2. 연결된 외부 이슈 트래커(GitHub/Jira 등) 상태 확인 및 필요 시 완료/코멘트 반영\n")
+	details.WriteString("3. 후속 모니터링 또는 남은 작업이 있으면 보고\n")
+
+	c, err := s.svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:           postID,
+		Goal:         goal,
+		Details:      details.String(),
+		AssignedSeat: seatID,
+		Zone:         rel.Zone,
+		MaxMinutes:   20,
+		MaxCostUSD:   1.0,
+	})
+	if err != nil || c == nil {
+		return ""
+	}
+	_, _, _, _ = s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{
+		CaseID: postID,
+		SeatID: seatID,
+	})
+	return postID
 }
 
 func (s *Server) handleRollbackRelease(w http.ResponseWriter, r *http.Request) {
@@ -3116,6 +3190,38 @@ func (s *Server) handleSteerCase(w http.ResponseWriter, r *http.Request) {
 	s.broadcastSSE(zone.Secure)
 	if res.Entry.Zone == zone.Open {
 		s.broadcastSSE(zone.Open)
+	}
+	if req.Action == "interrupt_and_steer" && strings.TrimSpace(req.Directive) != "" {
+		// Immediately resume execution with the newly recorded steering directive once the interrupted slot frees.
+		go func(cid, seatID, sessID string) {
+			bgCtx := s.bgCtx
+			if bgCtx == nil {
+				bgCtx = context.Background()
+			}
+			deadline := time.Now().Add(4 * time.Second)
+			for time.Now().Before(deadline) {
+				if bgCtx.Err() != nil {
+					return
+				}
+				c, lErr := s.svc.LoadCase(bgCtx, cid)
+				if lErr != nil || c == nil || c.Aborted {
+					return
+				}
+				_, _, _, accepted := s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{
+					CaseID:    cid,
+					SeatID:    seatID,
+					SessionID: sessID,
+				})
+				if accepted {
+					s.broadcastSSE(zone.Secure)
+					if c.Zone == zone.Open {
+						s.broadcastSSE(zone.Open)
+					}
+					return
+				}
+				time.Sleep(150 * time.Millisecond)
+			}
+		}(caseID, res.Entry.SeatID, res.Entry.SessionID)
 	}
 	writeNoStoreJSON(w, http.StatusOK, res)
 }

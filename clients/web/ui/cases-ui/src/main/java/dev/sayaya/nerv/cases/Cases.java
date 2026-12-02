@@ -1727,20 +1727,21 @@ public class Cases implements EntryPoint {
             Host.steerCase(caseId, req.toString(), r -> {});
         };
 
+        final boolean hasLiveRun = !activeRuns.isEmpty();
         dirInput.addEventListener("keydown", evt -> {
             KeyboardEvent ke = Js.uncheckedCast(evt);
             if ("Enter".equals(ke.key) && (ke.ctrlKey || ke.metaKey)) {
                 evt.preventDefault();
-                submitSteer.accept("nudge");
+                submitSteer.accept(hasLiveRun ? "interrupt_and_steer" : "nudge");
             }
         });
 
         HTMLElement actions = add(box, "div", "");
         actions.className = "form-actions steering-actions";
-        actionWithIcon(actions, Labels.t("cases.s142", "추가 지시 보내기"),
-                () -> submitSteer.accept("nudge"), false, Icons.PAPER_PLANE, false).id = "submit-steer-nudge";
-        actionWithIcon(actions, Labels.t("cases.s143", "실행 중단 후 새 지시 적용"),
+        actionWithIcon(actions, Labels.t("cases.s143", "즉시 스티어링 적용"),
                 () -> submitSteer.accept("interrupt_and_steer"), true, Icons.COMPASS_DRAFTING, false).id = "submit-steer-interrupt-steer";
+        actionWithIcon(actions, Labels.t("cases.s142", "다음 턴에 반영"),
+                () -> submitSteer.accept("nudge"), false, Icons.PAPER_PLANE, false).id = "submit-steer-nudge";
         actionWithIcon(actions, Labels.t("cases.s144", "실행 중단"),
                 () -> submitSteer.accept("interrupt"), false, Icons.BAN, false).id = "submit-steer-halt";
 

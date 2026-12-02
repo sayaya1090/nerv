@@ -77,7 +77,13 @@ public class Releases implements EntryPoint {
 
         // Prune selectedCases that no longer exist or are already released.
         Map<String, JSONObject> caseById = new LinkedHashMap<>();
-        for (JSONObject c : cases) caseById.put(str(c, "case_id"), c);
+        Set<String> archivedCaseIds = new LinkedHashSet<>();
+        for (JSONObject c : cases) {
+            String cid = str(c, "case_id");
+            caseById.put(cid, c);
+            if (bool(c, "archived")) archivedCaseIds.add(cid);
+        }
+        Set<String> archivedRelIds = loadArchivedReleases();
         List<String> stale = new ArrayList<>();
         for (String cid : selectedCases) {
             JSONObject c = caseById.get(cid);
@@ -111,7 +117,7 @@ public class Releases implements EntryPoint {
             return;
         }
 
-        panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases, new ArrayList<>(selectedCases), selectedRepo);
+        panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases, new ArrayList<>(selectedCases), selectedRepo, new ArrayList<>(loadArchivedReleases()));
         panel("milestones", () -> renderMilestoneKanban(releases, cases), releases, cases, showFinalizedMilestones);
         if (!releases.isEmpty()) {
             panel("releases", () -> renderReleaseKanban(releases, cases, Host.canManage()), releases, cases, showArchivedReleases, new ArrayList<>(loadArchivedReleases()));
@@ -504,7 +510,13 @@ public class Releases implements EntryPoint {
         List<FlowGraph.Node> nodes = new ArrayList<>();
         List<FlowGraph.Edge> edges = new ArrayList<>();
         Map<String, JSONObject> caseById = new LinkedHashMap<>();
-        for (JSONObject c : cases) caseById.put(str(c, "case_id"), c);
+        Set<String> archivedCaseIds = new LinkedHashSet<>();
+        for (JSONObject c : cases) {
+            String cid = str(c, "case_id");
+            caseById.put(cid, c);
+            if (bool(c, "archived")) archivedCaseIds.add(cid);
+        }
+        Set<String> archivedRelIds = loadArchivedReleases();
 
         Map<String, Boolean> placedCases = new LinkedHashMap<>();
         Map<String, Boolean> knownNodes = new LinkedHashMap<>();
@@ -600,13 +612,15 @@ public class Releases implements EntryPoint {
             }
             String activeCase = str(iss, "active_case_id");
             String targetRel = str(iss, "target_release_id");
-            if (!activeCase.isEmpty()) {
+            boolean caseHidden = !activeCase.isEmpty() && archivedCaseIds.contains(activeCase);
+            boolean relHidden = !targetRel.isEmpty() && archivedRelIds.contains(targetRel);
+            if (!activeCase.isEmpty() && !caseHidden) {
                 ensureCaseNode(activeCase, caseById, placedCases, knownNodes, nodes);
                 edges.add(new FlowGraph.Edge(nid, "case:" + activeCase, "active", ""));
-                if (!targetRel.isEmpty()) {
+                if (!targetRel.isEmpty() && !relHidden) {
                     edges.add(new FlowGraph.Edge("case:" + activeCase, "rel:" + targetRel, "active", ""));
                 }
-            } else if (!targetRel.isEmpty()) {
+            } else if (!targetRel.isEmpty() && !relHidden) {
                 edges.add(new FlowGraph.Edge(nid, "rel:" + targetRel, "normal", ""));
             }
         }
@@ -616,6 +630,7 @@ public class Releases implements EntryPoint {
             JSONObject ready = obj(row, "readiness");
             if (r == null) continue;
             String rid = str(r, "release_id");
+            if (archivedRelIds.contains(rid)) continue;
             String nid = "rel:" + rid;
             boolean isReady = bool(ready, "ready");
             String rState = str(r, "state");
@@ -635,6 +650,7 @@ public class Releases implements EntryPoint {
             for (JSONValue cref : values(r, "included_cases")) {
                 if (cref.isString() == null) continue;
                 String cid = cref.isString().stringValue();
+                if (archivedCaseIds.contains(cid)) continue;
                 ensureCaseNode(cid, caseById, placedCases, knownNodes, nodes);
                 edges.add(new FlowGraph.Edge("case:" + cid, nid, "active", ""));
             }

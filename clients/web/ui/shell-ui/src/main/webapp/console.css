@@ -4773,11 +4773,11 @@ details.md-tool-call > summary.md-tool-summary:hover {
   word-break: break-word;
 }
 
-/* Release creation UX: visual case picker, version/commit chips, advanced settings & graph checkboxes */
+/* Release creation UX: visual case picker, version/commit chips, advanced settings & graph checkboxes (Material Design 3 spacing rhythm) */
 .rel-case-picker {
-  margin: 10px 0 14px;
-  padding: 12px 14px;
-  border-radius: var(--md-sys-shape-corner-small);
+  margin: 16px 0 20px;
+  padding: 16px 18px;
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
 }
@@ -4786,31 +4786,35 @@ details.md-tool-call > summary.md-tool-summary:hover {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: 12px 16px;
+  margin-bottom: 12px;
 }
 .rel-picker-label {
-  font-size: var(--md-sys-typescale-label-large-size);
+  font-size: var(--md-sys-typescale-title-small-size, 14px);
   font-weight: 600;
   color: var(--md-sys-color-on-surface);
 }
 .rel-picker-actions, .rel-bump-row, .rel-commit-chips, .trace-select-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
+}
+.rel-bump-row, .rel-commit-chips {
+  margin-top: 4px;
 }
 .rel-case-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
 }
 .rel-case-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 11px;
-  border-radius: var(--md-sys-shape-corner-small);
+  gap: 8px;
+  min-height: 36px;
+  padding: 8px 14px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-lowest, var(--md-sys-color-surface));
   color: var(--md-sys-color-on-surface);
@@ -4841,24 +4845,26 @@ details.md-tool-call > summary.md-tool-summary:hover {
 .rel-version-group, .rel-sha-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 .rel-advanced {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border-radius: var(--md-sys-shape-corner-small);
+  margin-top: 18px;
+  margin-bottom: 8px;
+  padding: 12px 16px;
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
 }
 .rel-advanced-summary {
   cursor: pointer;
+  padding: 6px 8px;
   font-size: var(--md-sys-typescale-label-large-size);
   color: var(--md-sys-color-on-surface-variant);
   font-weight: 500;
   user-select: none;
 }
 .rel-advanced[open] .rel-advanced-summary {
-  margin-bottom: 12px;
+  margin-bottom: 16px;
   color: var(--md-sys-color-on-surface);
 }
 .trace-select-bar {
@@ -4866,10 +4872,10 @@ details.md-tool-call > summary.md-tool-summary:hover {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 14px;
-  margin-bottom: 10px;
-  border-radius: var(--md-sys-shape-corner-small);
+  gap: 12px 16px;
+  padding: 12px 16px;
+  margin: 0 0 16px;
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
   border: 1px solid var(--md-sys-color-primary);
   background: color-mix(in srgb, var(--md-sys-color-primary) 10%, var(--md-sys-color-surface));
 }
@@ -4902,8 +4908,12 @@ details.md-tool-call > summary.md-tool-summary:hover {
   stroke: var(--md-sys-color-on-primary, #ffffff);
 }
 .inbox-decision-sub {
-  margin: -4px 0 10px;
+  margin: 4px 0 14px;
+  padding: 8px 12px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: var(--md-sys-color-surface-container-low);
   font-size: var(--md-sys-typescale-body-medium-size);
+  line-height: 1.45;
   color: var(--md-sys-color-on-surface-variant);
 }
 .rel-archive-bar {
@@ -4911,9 +4921,28 @@ details.md-tool-call > summary.md-tool-summary:hover {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 12px 16px;
+  gap: 16px;
+  padding: 16px 20px;
+  margin: 16px 0;
   color: var(--md-sys-color-on-surface-variant);
+}
+.rel-archive-bar > md-outlined-button,
+.rel-archive-bar > md-filled-tonal-button,
+.rel-archive-bar > button {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.panel-head > md-outlined-button,
+.panel-head > md-filled-tonal-button,
+.panel-head > md-text-button {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.case-assign-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 /* Clickable agent pill in Case detail */
@@ -4932,8 +4961,10 @@ details > summary {
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 8px;
-  border-radius: var(--md-sys-shape-corner-small);
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
   transition: background-color 0.15s ease, color 0.15s ease;
   user-select: none;
 }
@@ -4968,16 +4999,16 @@ details > summary:focus-visible {
   outline: 2px solid var(--md-sys-color-primary);
   outline-offset: 2px;
 }
-.form-summary,
-.rel-advanced-summary,
-.doc-reader > summary,
-.evidence-gate > summary,
-.inquiry-box > summary {
+.md-tool-call > summary {
+  min-height: 32px;
   padding: 6px 10px;
-  margin: -6px -10px;
 }
-details[open] > .form-summary,
-details[open] > .rel-advanced-summary,
-details[open] > .doc-reader > summary {
-  margin-bottom: 6px;
+details[open] > .form-summary {
+  margin-bottom: 12px;
+}
+details[open] > .doc-reader-summary,
+.doc-reader[open] > summary,
+.evidence-gate[open] > summary,
+.inquiry-box[open] > summary {
+  margin-bottom: 10px;
 }
