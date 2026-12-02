@@ -59,6 +59,10 @@
     const cases = [
       {case_id: "CASE-18", zone: "secure", pact_id: "pact_20261128_team_plan",
         goal: "신규 팀 요금제 출시 준비 — 하위호환 과금 API와 랜딩 실험안 3종", state: "coordinating",
+        repo_id: "orders-service",
+        peer_work: [
+          {node: "node-tokyo-qa", to: "qa-e2e", request: "신규 팀 요금제 결제 E2E 회귀 검증", status: "running"}
+        ],
         gates_passed: 1, gates_total: 4, appetite: {max_minutes: 45, spent_minutes: 10, max_cost_usd: 2.5, spent_cost_usd: 0.42}, evidence_secured: true,
         forecast: {eta: {stage: "cold_start"}},
         dag_nodes: [
@@ -414,13 +418,80 @@
         {job: "stale_triage", enabled: true, interval: "30m0s", last_run_at: "2026-11-28T16:30:00Z", last_status: "ok", last_summary: "갱신 필요 산출물 이슈 1건 점검 (연결 케이스 1건)", runs_total: 4}
       ]
     };
+    const remoteNodes = [
+      {
+        node_id: "node-tokyo-qa",
+        project: "orders-service",
+        zone: "secure",
+        online: true,
+        seats: [
+          {id: "qa-e2e", role: "E2E 회귀 검증 및 부하 테스트", environment: "staging-ap-northeast-1 (k8s 1.31)", busy: true},
+          {id: "perf-bench", role: "p99 지연 프로파일링", environment: "bench-isolated-vpc", busy: false}
+        ]
+      },
+      {
+        node_id: "node-eu-sec",
+        project: "billing-platform",
+        zone: "secure",
+        online: true,
+        seats: [
+          {id: "sec-auditor", role: "OWASP / IAM 권한 감사", environment: "eu-central-audit-sandbox", busy: false}
+        ]
+      },
+      {
+        node_id: "node-open-docs",
+        project: "market-intel",
+        zone: "open",
+        online: true,
+        seats: [
+          {id: "docs-reviewer", role: "공개 문서 및 릴리즈 노트 감수", environment: "public-preview", busy: false}
+        ]
+      }
+    ];
+    const remoteHandoffs = [
+      {
+        id: "rh_20261203_001",
+        node: "node-tokyo-qa",
+        parent: "CASE-44",
+        seat: "orders-api",
+        project: "orders-service",
+        zone: "secure",
+        status: "pending",
+        expires: "2026-12-03T18:00:00Z",
+        request: "스테이징 주문 배치 조회 p99 스파이크 원인 쿼리 플랜 확인 요청",
+        expected: "느린 쿼리 인덱스 권고안 및 하위호환 SQL 패치 초안",
+        draft: ""
+      },
+      {
+        id: "rh_20261203_002",
+        node: "node-eu-sec",
+        parent: "CASE-39",
+        seat: "platform-architect",
+        project: "billing-platform",
+        zone: "secure",
+        status: "review",
+        expires: "2026-12-03T20:00:00Z",
+        request: "팀 요금제 OIDC 스코프 분리 및 역할 권한 경계 설계 검토",
+        expected: "admin/operator/viewer 권한 경계 요약 및 보안 체크리스트",
+        draft: "검토 완료: admin은 노드 전체 관리, operator는 케이스 실행/스티어링/원격 핸드오프 승인만 허용하며 viewer는 지정된 구역 읽기 전용으로 제한됩니다. 쿠키 HttpOnly 및 SameSite=Lax 설정을 확인했습니다."
+      }
+    ];
+    const usersIssuer = "https://idp.demo.nerv.local";
+    const users = [
+      {issuer: usersIssuer, subject: "alice@acme.example", role: "admin", scope: "secure"},
+      {issuer: usersIssuer, subject: "bob@acme.example", role: "operator", scope: "secure"},
+      {issuer: usersIssuer, subject: "carol@acme.example", role: "viewer", scope: "open"}
+    ];
     return {
       cases, decisions, inquiries: {}, seatInquiries: {}, caseSteering: {}, caseOutputs, evidenceTokens: {}, docRefs, publishedDocs,
-      artifacts, seats, dossiers, feedbacks, issues, releases, agents, settings, schedulerStatus
+      artifacts, seats, dossiers, feedbacks, issues, releases, agents, settings, schedulerStatus,
+      remoteNodes, remoteHandoffs, usersIssuer, users
     };
   }
 
   const pending = () => state.decisions.filter(d => !d.resolved);
+  const remoteNodesFor = z => (state.remoteNodes || []).filter(n => z === "secure" || n.zone === "open");
+  const pendingRemoteHandoffs = z => (state.remoteHandoffs || []).filter(h => z === "secure" || h.zone === "open");
   const snapshot = items => digest(items.map(d => d.case_id + ":" + d.decision_id + ":" + d.kind).join("\n"));
   const visibleCases = z => state.cases.filter(c => !c.dismissed_proposal && (z === "secure" || c.zone === "open"));
   const byZone = (list, z, key = "zone") => list.filter(x => z === "secure" || x[key] === "open");
@@ -437,16 +508,27 @@
   }
   function menus(role, z) {
     const list = [];
-    if (z === "secure") list.push({id: "inbox", title: "결정 수신함", path: "/inbox", badge: pending().length});
+    if (z === "secure" && role === "manager") list.push({id: "inbox", title: "결정 수신함", path: "/inbox", badge: pending().length});
     list.push(
       {id: "cases", title: "케이스", path: "/cases", badge: visibleCases(z).filter(c => !c.archived).length},
+      {id: "releases", title: "릴리즈 및 배포", path: "/releases"},
       {id: "hub", title: "산출물 저장소", path: "/hub"},
       {id: "seats", title: "담당 에이전트", path: "/seats"},
-      {id: "releases", title: "릴리즈 및 배포", path: "/releases"},
       {id: "agents", title: "런타임 상태", path: "/agents"},
       {id: "cost", title: "비용 및 승인 품질", path: "/cost"}
     );
-    return {zone: z, can_manage: role === "manager", menus: list};
+    const isMgr = role === "manager";
+    return {
+      zone: z,
+      can_manage: isMgr,
+      can_switch_zone: isMgr,
+      can_operate: isMgr,
+      user_management: isMgr,
+      external_login: true,
+      remote_work: isMgr,
+      remote_pending: isMgr ? pendingRemoteHandoffs(z).length : 0,
+      menus: list
+    };
   }
   function buildDemoExternalLink(ref, isPR) {
     const [provRaw, rest = ""] = String(ref || "").split(":");
@@ -2131,8 +2213,14 @@
   async function handle(path, params, init) {
     await ready;
     const method = String(init.method || "GET").toUpperCase();
+    if (method === "GET" && path === "/auth/options") {
+      return json(200, {oidc: false});
+    }
     const role = TOKENS[tokenOf(init)];
     if (!role) return json(401, {error: "missing or invalid session token"});
+    if (method === "POST" && path === "/api/logout") {
+      return json(200, {ok: true});
+    }
     if (method === "POST" && path === "/api/stream/ticket") {
       const zt = zoneFor(role, params);
       if (zt.error) return json(zt.status, {error: zt.error});
@@ -2142,6 +2230,87 @@
       if (role !== "manager") return json(403, {error: "mutation requires secure manager session token"});
       let body = {};
       try { if (init.body) body = JSON.parse(init.body); } catch { return json(400, {error: "invalid JSON body"}); }
+
+      if (path === "/api/users" && method === "PUT") {
+        const subject = String(body.subject || "").trim();
+        const userRole = String(body.role || "viewer").trim();
+        const scope = userRole === "admin" ? "secure" : String(body.scope || "open").trim();
+        if (!subject) return json(400, {error: "subject is required"});
+        const entry = {issuer: state.usersIssuer, subject, role: userRole, scope};
+        const idx = state.users.findIndex(u => u.subject === subject);
+        if (idx >= 0) state.users[idx] = entry;
+        else state.users.push(entry);
+        return json(200, {user: entry, users: state.users});
+      }
+      if (path === "/api/users" && method === "DELETE") {
+        const subject = String(body.subject || "").trim();
+        state.users = state.users.filter(u => u.subject !== subject);
+        return json(200, {revoked: true, subject});
+      }
+      if (path === "/api/users/end-sessions" && method === "POST") {
+        const subject = String(body.subject || "").trim();
+        return json(200, {ended: true, subject});
+      }
+      if (path === "/api/remote-handoffs" && method === "POST") {
+        const id = String(body.id || "").trim();
+        const node = String(body.node || "").trim();
+        const act = String(body.action || "").trim();
+        const idx = state.remoteHandoffs.findIndex(h => h.id === id && (!node || h.node === node));
+        if (idx < 0) return json(404, {error: "remote handoff not found"});
+        const job = state.remoteHandoffs[idx];
+        if (act === "approve") {
+          job.status = "review";
+          job.draft = `에이전트 분석 초안: ${job.seat} 담당 에이전트가 원격 요청("${job.request}")을 검토했습니다.\n예상 산출물(${job.expected})을 기준으로 원 세션(${job.node} / ${job.parent})에 회신할 내용을 검토 후 전송해 주세요.`;
+          broadcast({type: "node.catalog.changed", zone: job.zone, data: {id: job.id, status: job.status}});
+          return json(200, {ok: true, request: job});
+        }
+        if (act === "release" || act === "reject") {
+          state.remoteHandoffs.splice(idx, 1);
+          broadcast({type: "node.catalog.changed", zone: job.zone, data: {id: job.id, action: act}});
+          return json(200, {ok: true, action: act, id: job.id});
+        }
+        return json(400, {error: "unsupported remote handoff action"});
+      }
+      const patchRelMatch = /^\/api\/releases\/([^/]+)$/.exec(path);
+      if (method === "PATCH" && patchRelMatch) {
+        const rid = decodeURIComponent(patchRelMatch[1]);
+        const row = state.releases.find(r => r.release.release_id === rid);
+        if (!row) return json(404, {error: "release not found"});
+        if (row.release.state === "released" || row.release.state === "rolled_back") {
+          return json(409, {error: "cannot modify finalized release"});
+        }
+        const rel = row.release;
+        if (typeof body.version === "string" && body.version.trim()) rel.version = body.version.trim();
+        if (typeof body.title === "string" && body.title.trim()) rel.title = body.title.trim();
+        if (typeof body.release_date === "string" && body.release_date.trim()) rel.release_date = body.release_date.trim();
+        if (typeof body.freeze_date === "string" && body.freeze_date.trim()) rel.freeze_date = body.freeze_date.trim();
+        rel.deployment = rel.deployment || {};
+        if (typeof body.candidate_sha === "string") rel.deployment.candidate_sha = body.candidate_sha.trim();
+        if (typeof body.rollback_ref === "string") rel.deployment.rollback_ref = body.rollback_ref.trim();
+        if (typeof body.connector === "string") rel.deployment.connector = body.connector.trim();
+        if (typeof body.deploy_case_id === "string") rel.deployment.deploy_case_id = body.deploy_case_id.trim();
+        if (typeof body.workflows_csv === "string") {
+          rel.deployment.required_workflows = body.workflows_csv.split(",").map(s => s.trim()).filter(Boolean);
+        }
+        if (typeof body.cases_csv === "string") {
+          rel.included_cases = body.cases_csv.split(",").map(s => s.trim()).filter(Boolean);
+        }
+        if (typeof body.issues_csv === "string") {
+          rel.included_issues = body.issues_csv.split(",").map(s => s.trim()).filter(Boolean);
+        }
+        rel.state = "planning";
+        rel.deployment.deploy_decision_id = "";
+        for (const ms of (rel.test_schedule || [])) {
+          ms.status = "pending";
+          ms.completed_at = "";
+          ms.artifact_uri = "";
+          ms.waive_decision_id = "";
+          if (rel.release_date) ms.planned_date = rel.release_date;
+        }
+        recomputeDemoReleaseReadiness(row);
+        broadcast({type: "release.updated", zone: rel.zone, data: {release_id: rid}});
+        return json(200, {release: rel});
+      }
 
       const pruneMatch = /^\/api\/seats\/([^/]+)\/dossier\/([^/]+)$/.exec(path);
       if (method === "DELETE" && pruneMatch) {
@@ -2445,6 +2614,34 @@
     const z = zr.zone;
     switch (path) {
       case "/api/menus": return json(200, menus(role, z));
+      case "/api/users": {
+        if (role !== "manager") return json(403, {error: "manager privilege required"});
+        return json(200, {issuer: state.usersIssuer, users: state.users});
+      }
+      case "/api/cluster": {
+        const localSeats = byZone(state.seats, z).map(s => ({
+          id: s.seat_id,
+          role: s.role_title || s.template || "",
+          environment: s.repo_id || s.zone,
+          busy: s.seat_id === "orders-api"
+        }));
+        return json(200, {
+          local: {
+            node_id: "node-seoul-hq",
+            project: "orders-service",
+            zone: z,
+            online: true,
+            seats: localSeats
+          },
+          peers: remoteNodesFor(z)
+        });
+      }
+      case "/api/remote-handoffs": {
+        if (role !== "manager") return json(403, {error: "manager privilege required"});
+        const jobs = pendingRemoteHandoffs(z);
+        if (params.get("count") === "1") return json(200, {count: jobs.length});
+        return json(200, {zone: z, requests: jobs});
+      }
       case "/api/inbox": {
         if (role !== "manager") return json(403, {error: "manager decision inbox requires secure manager privilege"});
         if (z !== "secure") return json(403, {error: "manager decision inbox requires secure zone"});
@@ -2520,6 +2717,7 @@
         }
         return json(200, {
           zone: z,
+          remote_nodes: remoteNodesFor(z),
           deployment_tier: state.settings.deployment_tier,
           endpoints: (state.settings.endpoints || []).map(e => e.name),
           endpoint_profiles: (state.settings.endpoints || [])
@@ -2611,6 +2809,8 @@
       case "/api/releases": {
         const cList = visibleCases(z).map(c => ({
           case_id: c.case_id, goal: c.goal, state: c.state, zone: c.zone,
+          repo_id: c.repo_id || "orders-service",
+          archived: Boolean(c.archived),
           gates_passed: c.gates_passed, gates_total: c.gates_total,
           external_links: linksForCase(c.case_id, z)
         }));
@@ -2683,7 +2883,21 @@
             release_planners[seat.repo_id] ??= seat.seat_id;
           }
         }
-        return json(200, {zone: z, releases: rels, issues: iss, feedbacks: fbs, cases: cList, connectors, has_connector_ci, release_planners});
+        const repo_heads = {
+          "orders-service": {
+            head_sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7",
+            connector: "github-orders",
+            workflows: ["ci.yml", "e2e.yml"],
+            commits: [
+              {sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7", short_sha: "7f4e2a9", subject: "feat(billing): team plan tier API"},
+              {sha: "3a91c0de48f2b19a77e1c2d3e4f5061728394a5b", short_sha: "3a91c0d", subject: "perf(orders): batch query p99 fix"}
+            ]
+          }
+        };
+        return json(200, {
+          zone: z, releases: rels, issues: iss, feedbacks: fbs, cases: cList, connectors, has_connector_ci, release_planners,
+          repo_heads, next_release_id: "REL-2026.12.15", next_version: "v2.5.0", today: "2026-12-03"
+        });
       }
       case "/api/releases/ci": {
         const ghConns = state.settings.integrations.filter(i => i.provider === "github" && (z === "secure" || i.zone === "open"));
@@ -2727,8 +2941,8 @@
   window.fetch = (input, init = {}) => {
     const url = new URL(typeof input === "string" ? input : input.url, location.href);
     let path = url.pathname;
-    if (BASE && path.startsWith(BASE + "/api/")) path = path.slice(BASE.length);
-    if (url.origin !== location.origin || !path.startsWith("/api/")) return realFetch(input, init);
+    if (BASE && (path.startsWith(BASE + "/api/") || path.startsWith(BASE + "/auth/"))) path = path.slice(BASE.length);
+    if (url.origin !== location.origin || (!path.startsWith("/api/") && !path.startsWith("/auth/"))) return realFetch(input, init);
     return handle(path, url.searchParams, init);
   };
 
