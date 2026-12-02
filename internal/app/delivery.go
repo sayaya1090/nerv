@@ -550,6 +550,19 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		if patch.DeployCaseID != nil {
 			cur.Deployment.DeployCaseID = strings.TrimSpace(*patch.DeployCaseID)
 		}
+		// Any plan modification returns the release to `planning` ("계획 및 코드 프리즈")
+		// and resets verification milestones & prior deploy approval so the revised scope is re-verified.
+		cur.State = delivery.ReleasePlanning
+		cur.Deployment.DeployDecisionID = ""
+		for i := range cur.TestSchedule {
+			cur.TestSchedule[i].Status = delivery.MilestonePending
+			cur.TestSchedule[i].CompletedAt = ""
+			cur.TestSchedule[i].ArtifactURI = ""
+			cur.TestSchedule[i].WaiveDecisionID = ""
+			if strings.TrimSpace(cur.ReleaseDate) != "" {
+				cur.TestSchedule[i].PlannedDate = cur.ReleaseDate
+			}
+		}
 		if err := delivery.ValidateRelease(cur); err != nil {
 			return delivery.Release{}, err
 		}
