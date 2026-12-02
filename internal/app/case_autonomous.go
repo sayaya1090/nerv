@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,8 @@ import (
 // agent's Todo tool calls / checklist output (`magi` todos.changed/todowrite, `agy` update_steps, `claude` TodoWrite,
 // `codex` update_plan/todo_list, `opencode` todowrite, or Markdown task lists) or updated directly via API.
 type CaseStep struct {
+	RemovedAt       string     `json:"removed_at,omitempty"`
+	ParentStepID    string     `json:"parent_step_id,omitempty"`
 	Todos           []CaseStep `json:"todos,omitempty"`
 	StepID          string     `json:"step_id"`
 	Title           string     `json:"title"`
@@ -116,7 +119,7 @@ func normalizeCaseStepsSlice(in []CaseStep, nowISO string) []CaseStep {
 		nowISO = time.Now().UTC().Format(time.RFC3339)
 	}
 	out := make([]CaseStep, 0, len(in))
-	for i, st := range in {
+	for _, st := range in {
 		rawTitle := st.Title
 		assignedSeat := strings.TrimSpace(st.AssignedSeat)
 		if parsedSeat, cleaned := extractSeatTagFromStepTitle(rawTitle); parsedSeat != "" {
@@ -141,7 +144,7 @@ func normalizeCaseStepsSlice(in []CaseStep, nowISO string) []CaseStep {
 		}
 		id := strings.TrimSpace(st.StepID)
 		if id == "" || !validSessionIDPattern.MatchString(id) {
-			id = fmt.Sprintf("step_%d", i+1)
+			id = ""
 		}
 		upd := strings.TrimSpace(st.UpdatedAt)
 		if upd == "" {
@@ -170,7 +173,7 @@ func parseStepListFromAnySlice(arr []any) []CaseStep {
 	hasExplicitStringStatus := false
 	hasDone := false
 	hasInProgress := false
-	for i, elem := range arr {
+	for _, elem := range arr {
 		m, ok := elem.(map[string]any)
 		if !ok {
 			continue
@@ -203,7 +206,7 @@ func parseStepListFromAnySlice(arr []any) []CaseStep {
 		} else if status == "in_progress" {
 			hasInProgress = true
 		}
-		stepID := fmt.Sprintf("step_%d", i+1)
+		stepID := ""
 		if rawID, isStr := m["id"].(string); isStr && validSessionIDPattern.MatchString(strings.TrimSpace(rawID)) {
 			stepID = strings.TrimSpace(rawID)
 		}
@@ -366,7 +369,7 @@ func extractTodoUpdate(raw string) ([]CaseStep, bool) {
 		}
 		indexByTitle[key] = len(mdSteps)
 		mdSteps = append(mdSteps, CaseStep{
-			StepID: fmt.Sprintf("step_%d", len(mdSteps)+1),
+
 			Title:  title,
 			Status: st,
 		})
@@ -402,37 +405,105 @@ func caseStepsEqual(a, b []CaseStep) bool {
 
 // ListCaseSteps returns the current dynamic Todo steps recorded for `caseID`, enforcing strict Zone isolation.
 func (s *Service) ListCaseSteps(caseID string, readerZone, caseZone zone.Zone) []CaseStep {
-	cleanID := strings.TrimSpace(caseID)
-	if cleanID == "" || !readerZone.Valid() || !caseZone.Valid() {
-		return nil
-	}
-	if readerZone == zone.Open && caseZone != zone.Open {
-		return nil
+	active, _ := s.CaseStepPlan(caseID, readerZone, caseZone)
+	return active
+}
+
+// CaseStepPlan reads the current plan and its withdrawn steps from one revision.
+func (s *Service) CaseStepPlan(caseID string, readerZone, caseZone zone.Zone) ([]CaseStep, []CaseStep) {
+	id := strings.TrimSpace(caseID)
+	if id == "" || !caseZone.Valid() || !readerZone.Valid() || !zone.CanFlowDirect(caseZone, readerZone) {
+		return nil, nil
 	}
 	s.inquiryMu.Lock()
 	defer s.inquiryMu.Unlock()
+	rows, _ := s.readStepRows(id, caseZone)
+	return splitStepRows(rows)
+}
 
-	memKey := string(caseZone) + "/" + cleanID
+func (s *Service) readStepRows(id string, z zone.Zone) ([]CaseStep, error) {
 	if s.stateRoot == "" {
-		steps := slices.Clone(s.memCaseSteps[memKey])
-		for i := range steps {
-			steps[i].Todos = slices.Clone(steps[i].Todos)
-		}
-		return steps
+		return s.memCaseSteps[string(z)+"/"+id], nil
 	}
-	raw, err := os.ReadFile(s.caseStepsFilePath(caseZone, cleanID))
+	raw, err := os.ReadFile(s.caseStepsFilePath(z, id))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	var steps []CaseStep
-	if json.Unmarshal(raw, &steps) != nil {
-		return nil
+	var rows []CaseStep
+	err = json.Unmarshal(raw, &rows)
+	return rows, err
+}
+
+func splitStepRows(rows []CaseStep) (active, history []CaseStep) {
+	for _, step := range rows {
+		step.Todos = slices.Clone(step.Todos)
+		if step.RemovedAt != "" {
+			history = append(history, step)
+		} else {
+			active = append(active, step)
+		}
 	}
-	return steps
+	return
+}
+
+// An explicit ID owns its identity even after a rename. For ID-less harnesses,
+// consume matching previous titles once, in order, and mint IDs for new work.
+func identifySteps(prev, next []CaseStep) error {
+	used := map[string]bool{}
+	for _, step := range next {
+		if step.StepID == "" {
+			continue
+		}
+		if used[step.StepID] {
+			return fmt.Errorf("duplicate Todo ID %q", step.StepID)
+		}
+		used[step.StepID] = true
+	}
+	for i := range next {
+		if next[i].StepID != "" {
+			continue
+		}
+		for _, old := range prev {
+			if old.StepID != "" && !used[old.StepID] && todoTitleKey(old.Title) == todoTitleKey(next[i].Title) {
+				next[i].StepID = old.StepID
+				break
+			}
+		}
+		if next[i].StepID == "" {
+			next[i].StepID = "todo_" + rand.Text()
+		}
+		used[next[i].StepID] = true
+	}
+	return nil
+}
+
+func withdrawnSteps(prev, next []CaseStep, parent, now string) []CaseStep {
+	var removed []CaseStep
+	for _, old := range prev {
+		i := slices.IndexFunc(next, func(step CaseStep) bool { return step.StepID == old.StepID })
+		if i < 0 {
+			old.RemovedAt, old.ParentStepID = now, parent
+			removed = append(removed, old)
+		} else if parent == "" {
+			removed = append(removed, withdrawnSteps(old.Todos, next[i].Todos, old.StepID, now)...)
+		}
+	}
+	return removed
 }
 
 // SaveCaseSteps validates and atomically persists dynamic steps for `caseID` in `caseZone`.
 func (s *Service) SaveCaseSteps(caseID string, caseZone zone.Zone, steps []CaseStep) ([]CaseStep, error) {
+	return s.editCaseSteps(caseID, caseZone, func(_ []CaseStep) []CaseStep { return steps })
+}
+
+func (s *Service) editCaseSteps(caseID string, caseZone zone.Zone, change func([]CaseStep) []CaseStep) ([]CaseStep, error) {
+	return s.commitStepEdit(caseID, caseZone, change, nil)
+}
+
+func (s *Service) commitStepEdit(caseID string, caseZone zone.Zone, change func([]CaseStep) []CaseStep, committed func()) ([]CaseStep, error) {
 	cleanID := strings.TrimSpace(caseID)
 	if cleanID == "" {
 		return nil, errors.New("case_id is required")
@@ -440,6 +511,41 @@ func (s *Service) SaveCaseSteps(caseID string, caseZone zone.Zone, steps []CaseS
 	if !caseZone.Valid() {
 		return nil, zone.ErrInvalidZone
 	}
+	var result []CaseStep
+	var changed bool
+	save := func() error {
+		var err error
+		result, err = s.writeCaseSteps(cleanID, caseZone, change, &changed)
+		if err == nil && committed != nil {
+			committed()
+		}
+		return err
+	}
+	s.inquiryMu.Lock()
+	var err error
+	if s.stateRoot == "" {
+		err = save()
+	} else {
+		p := s.caseStepsFilePath(caseZone, cleanID)
+		if err = os.MkdirAll(filepath.Dir(p), 0700); err == nil {
+			err = withExclusiveFileLock(p+".lock", save)
+		}
+	}
+	s.inquiryMu.Unlock()
+	if changed {
+		s.notifyRuntimeChange(caseZone)
+	}
+	return result, err
+}
+
+func (s *Service) writeCaseSteps(cleanID string, caseZone zone.Zone, change func([]CaseStep) []CaseStep, changed *bool) ([]CaseStep, error) {
+	rows, err := s.readStepRows(cleanID, caseZone)
+	if err != nil {
+		return nil, err
+	}
+	prev, history := splitStepRows(rows)
+	editable, _ := splitStepRows(prev)
+	steps := change(editable)
 	nowISO := time.Now().UTC().Format(time.RFC3339)
 	normalized := normalizeCaseStepsSlice(steps, nowISO)
 	for i := range normalized {
@@ -456,59 +562,47 @@ func (s *Service) SaveCaseSteps(caseID string, caseZone zone.Zone, steps []CaseS
 		normalized[i].Detail = s.redactObservabilityText(normalized[i].Detail)
 	}
 
-	s.inquiryMu.Lock()
-	memKey := string(caseZone) + "/" + cleanID
-	if s.stateRoot == "" {
-		prev := s.memCaseSteps[memKey]
-		changed := !caseStepsEqual(prev, normalized)
-		if len(normalized) == 0 {
-			delete(s.memCaseSteps, memKey)
-		} else {
-			s.memCaseSteps[memKey] = normalized
-		}
-		s.inquiryMu.Unlock()
-		if changed {
-			s.notifyRuntimeChange(caseZone)
-		}
-		return normalized, nil
-	}
-
-	p := s.caseStepsFilePath(caseZone, cleanID)
-	var prev []CaseStep
-	if oldRaw, rErr := os.ReadFile(p); rErr == nil {
-		_ = json.Unmarshal(oldRaw, &prev)
-	}
-	if caseStepsEqual(prev, normalized) {
-		s.inquiryMu.Unlock()
-		return prev, nil
-	}
-	if len(normalized) == 0 {
-		_ = os.Remove(p)
-		s.inquiryMu.Unlock()
-		s.notifyRuntimeChange(caseZone)
-		return nil, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		s.inquiryMu.Unlock()
+	if err := identifySteps(prev, normalized); err != nil {
 		return nil, err
 	}
-	encoded, err := json.Marshal(normalized)
+	for i := range normalized {
+		var prior []CaseStep
+		for _, old := range prev {
+			if old.StepID == normalized[i].StepID {
+				prior = old.Todos
+				break
+			}
+		}
+		if err := identifySteps(prior, normalized[i].Todos); err != nil {
+			return nil, err
+		}
+	}
+	if caseStepsEqual(prev, normalized) {
+		return prev, nil
+	}
+	history = append(history, withdrawnSteps(prev, normalized, "", nowISO)...)
+	rows = append(slices.Clone(normalized), history...)
+	if s.stateRoot == "" {
+		s.memCaseSteps[string(caseZone)+"/"+cleanID] = rows
+		*changed = true
+		return normalized, nil
+	}
+	p := s.caseStepsFilePath(caseZone, cleanID)
+	encoded, err := json.Marshal(rows)
 	if err != nil {
-		s.inquiryMu.Unlock()
 		return nil, err
 	}
 	tmp := p + ".tmp"
 	if err := os.WriteFile(tmp, encoded, 0o600); err != nil {
-		s.inquiryMu.Unlock()
 		return nil, err
 	}
 	if err := os.Rename(tmp, p); err != nil {
 		_ = os.Remove(tmp)
-		s.inquiryMu.Unlock()
+
 		return nil, err
 	}
-	s.inquiryMu.Unlock()
-	s.notifyRuntimeChange(caseZone)
+
+	*changed = true
 	return normalized, nil
 }
 
@@ -674,7 +768,7 @@ func (s *Service) ArchiveCompletedCases(ctx context.Context, targetZone zone.Zon
 	return count, nil
 }
 
-func (s *Service) maybeExtractAndSaveCaseSteps(caseID string, caseZone zone.Zone, taskID, seat, session, rawText string) {
+func (s *Service) maybeExtractAndSaveCaseSteps(runID, caseID string, caseZone zone.Zone, taskID, seat, session, rawText string) {
 	if strings.TrimSpace(caseID) == "" || !caseZone.Valid() || strings.TrimSpace(rawText) == "" {
 		return
 	}
@@ -683,34 +777,45 @@ func (s *Service) maybeExtractAndSaveCaseSteps(caseID string, caseZone zone.Zone
 		return
 	}
 	// Preserve any explicit per-step assigned_seat values already saved on this Case.
-	existing := s.ListCaseSteps(caseID, caseZone, caseZone)
-	for i, parent := range existing {
-		if parent.Status == "in_progress" && parent.StepID == taskID && parent.AssignedSeat == seat && session != "" && parent.AssignedSession == session {
-			existing[i].Todos = mergeTodoUpdate(parent.Todos, extracted, snapshot)
-			_, _ = s.SaveCaseSteps(caseID, caseZone, existing)
-			return
+	_, _ = s.editCaseSteps(caseID, caseZone, func(existing []CaseStep) []CaseStep {
+		if s.runHasExplicitTodos(runID) {
+			return existing
 		}
-	}
-	if len(existing) > 0 {
-		byTitle := make(map[string]string, len(existing))
-		for _, prev := range existing {
-			// Execution owns the status of assigned steps.
-			if prev.AssignedSession != "" || prev.Completion != "" {
-				return
-			}
-			if prev.AssignedSeat != "" {
-				byTitle[prev.Title] = prev.AssignedSeat
+		for i, parent := range existing {
+			if parent.Status == "in_progress" && parent.StepID == taskID && parent.AssignedSeat == seat && session != "" && parent.AssignedSession == session {
+				existing[i].Todos = mergeTodoUpdate(parent.Todos, extracted, snapshot)
+				return existing
 			}
 		}
-		for i := range extracted {
-			if extracted[i].AssignedSeat == "" {
-				if seatID, ok := byTitle[extracted[i].Title]; ok {
-					extracted[i].AssignedSeat = seatID
+		if taskID != "" && taskID != "case_solve" && taskID != "uphill_consult" {
+			rows, _ := s.readStepRows(caseID, caseZone)
+			for _, st := range rows {
+				if st.StepID == taskID {
+					return existing
 				}
 			}
 		}
-	}
-	_, _ = s.SaveCaseSteps(caseID, caseZone, mergeTodoUpdate(existing, extracted, snapshot))
+		if len(existing) > 0 {
+			byTitle := make(map[string]string, len(existing))
+			for _, prev := range existing {
+				// Execution owns the status of assigned steps.
+				if prev.AssignedSession != "" || prev.Completion != "" {
+					return existing
+				}
+				if prev.AssignedSeat != "" {
+					byTitle[prev.Title] = prev.AssignedSeat
+				}
+			}
+			for i := range extracted {
+				if extracted[i].AssignedSeat == "" {
+					if seatID, ok := byTitle[extracted[i].Title]; ok {
+						extracted[i].AssignedSeat = seatID
+					}
+				}
+			}
+		}
+		return mergeTodoUpdate(existing, extracted, snapshot)
+	})
 }
 
 func mergeTodoUpdate(existing, extracted []CaseStep, snapshot bool) []CaseStep {
@@ -733,10 +838,9 @@ func mergeTodoUpdate(existing, extracted []CaseStep, snapshot bool) []CaseStep {
 		}
 	}
 	index := make(map[string]int, len(existing))
-	used := make(map[string]bool, len(existing))
+
 	retained := make([]CaseStep, 0, len(existing))
 	for _, step := range existing {
-		used[step.StepID] = true
 		key := todoTitleKey(step.Title)
 		if strings.HasPrefix(step.StepID, "step_") && step.AssignedSeat == "" && step.AssignedSession == "" && step.Completion == "" && step.Detail == "" && len(step.Todos) == 0 {
 			if key == "" && numbered[step.Title] {
@@ -750,18 +854,11 @@ func mergeTodoUpdate(existing, extracted []CaseStep, snapshot bool) []CaseStep {
 		retained = append(retained, step)
 	}
 	existing = retained
-	next := len(existing) + 1
+
 	for _, update := range extracted {
 		if idx, found := index[todoTitleKey(update.Title)]; found {
 			existing[idx].Status = update.Status
 			continue
-		}
-		for {
-			update.StepID = fmt.Sprintf("step_%d", next)
-			next++
-			if !used[update.StepID] {
-				break
-			}
 		}
 		index[todoTitleKey(update.Title)] = len(existing)
 		existing = append(existing, update)
@@ -944,7 +1041,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	}
 
 	if existingSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone); hasAssignedSteps(existingSteps) {
-		return s.solveCaseBySteps(ctx, c, seats, seat, sessID, req, existingSteps)
+		return s.solveCaseBySteps(ctx, c, seats, seat, sessID, req)
 	}
 
 	if req.Prompt == "" && !resetFresh {
@@ -1573,9 +1670,7 @@ func (s *Service) solveCaseBySteps(
 	leadSeat archetype.Seat,
 	leadSessID string,
 	req AutonomousSolveRequest,
-	steps []CaseStep,
 ) (AutonomousSolveResult, error) {
-	workingSteps := slices.Clone(steps)
 	var lastSeatID = leadSeat.SeatID
 	var lastSessID = leadSessID
 	var lastMergeSHA string
@@ -1583,9 +1678,25 @@ func (s *Service) solveCaseBySteps(
 	var prevSummary string
 	totalMinutes := 0
 
-	for i := range workingSteps {
-		if workingSteps[i].Status == "done" || workingSteps[i].Status == "skipped" {
-			continue
+	for {
+		workingSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
+		i := slices.IndexFunc(workingSteps, func(st CaseStep) bool { return st.Status != "done" && st.Status != "skipped" })
+		if i < 0 {
+			break
+		}
+		saveProgress := func() ([]CaseStep, error) {
+			return s.editCaseSteps(c.ID, c.Zone, func(current []CaseStep) []CaseStep {
+				for j := range current {
+					if current[j].StepID == workingSteps[i].StepID {
+						current[j].Status = workingSteps[i].Status
+						current[j].Detail = workingSteps[i].Detail
+						current[j].AssignedSeat = workingSteps[i].AssignedSeat
+						current[j].AssignedSession = workingSteps[i].AssignedSession
+						break
+					}
+				}
+				return current
+			})
 		}
 		stepSeatID := strings.TrimSpace(workingSteps[i].AssignedSeat)
 		if stepSeatID == "" {
@@ -1616,14 +1727,14 @@ func (s *Service) solveCaseBySteps(
 		workingSteps[i].Detail = ""
 		workingSteps[i].Status = "in_progress"
 		workingSteps[i].AssignedSeat = stepSeat.SeatID
-		if _, err := s.SaveCaseSteps(c.ID, c.Zone, workingSteps); err != nil {
+		if _, err := saveProgress(); err != nil {
 			return AutonomousSolveResult{}, err
 		}
 
 		seatEP, epErr := s.resolveSeatEndpoint(stepSeat.Zone, stepSeat.EndpointProfile)
 		if epErr != nil {
 			workingSteps[i].Status = "failed"
-			_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+			_, _ = saveProgress()
 			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("엔드포인트 준비 실패: %v", epErr))
 		}
 
@@ -1640,7 +1751,7 @@ func (s *Service) solveCaseBySteps(
 		workCell, release, checkpoint, cellErr := s.acquireCaseWorkspace(ctx, c, stepSeat, stepSessID, workingSteps[i].StepID, stepTargetBranch)
 		if cellErr != nil {
 			workingSteps[i].Status = "failed"
-			_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+			_, _ = saveProgress()
 			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("작업공간 생성 실패 (%s): %v", stepSeat.SeatID, cellErr))
 		}
 		condition := workingSteps[i].Completion
@@ -1786,8 +1897,10 @@ func (s *Service) solveCaseBySteps(
 			TokensUsed:     out.TokensUsed,
 			DurationMS:     out.DurationMS,
 		})
+		stillAssigned := false
 		for _, step := range s.ListCaseSteps(c.ID, c.Zone, c.Zone) {
 			if step.StepID == workingSteps[i].StepID {
+				stillAssigned = step.Status == "in_progress" && step.AssignedSeat == stepSeatID && step.AssignedSession == stepSessID
 				workingSteps[i].Todos = step.Todos
 				break
 			}
@@ -1797,7 +1910,7 @@ func (s *Service) solveCaseBySteps(
 		if len(tampered) > 0 {
 			release()
 			workingSteps[i].Status = "failed"
-			_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+			_, _ = saveProgress()
 			escRes, _ := s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, "보호 경로 변조 감지: "+strings.Join(tampered, ", "))
 			return escRes, fmt.Errorf("protected cell paths tampered during step %s: %v", workingSteps[i].StepID, tampered)
 		}
@@ -1815,13 +1928,17 @@ func (s *Service) solveCaseBySteps(
 			release()
 			return AutonomousSolveResult{CaseID: c.ID, SeatID: stepSeatID, SessionID: stepSessID, Mode: "execute", Output: out.Text, ResultingHillState: fresh.State, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}, nil
 		}
+		if !stillAssigned {
+			release()
+			continue
+		}
 		if execErr != nil {
 			release()
 			if execCtx.Err() != nil && ctx.Err() == nil {
 				return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, execErr)
 			}
 			workingSteps[i].Status = "failed"
-			_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+			_, _ = saveProgress()
 			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("단계 %d(%s) 실행 오류: %v", i+1, stepSeat.SeatID, execErr))
 		}
 
@@ -1859,7 +1976,7 @@ func (s *Service) solveCaseBySteps(
 			if cErr != nil {
 				release()
 				workingSteps[i].Status = "failed"
-				_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+				_, _ = saveProgress()
 				return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("작업공간 커밋 오류: %v", cErr))
 			}
 			assessTurn(changed)
@@ -1881,7 +1998,7 @@ func (s *Service) solveCaseBySteps(
 				if iErr != nil {
 					release()
 					workingSteps[i].Status = "failed"
-					_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+					_, _ = saveProgress()
 					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("통합 작업공간 생성 오류: %v", iErr))
 				}
 				mergedHead, mErr := s.cells.MergeIntoIntegration(ctx, integCell, committedCell.HeadSHA, fmt.Sprintf("nerv(%s/%s): integrate %s", c.ID, workingSteps[i].StepID, stepSeat.SeatID))
@@ -1889,7 +2006,7 @@ func (s *Service) solveCaseBySteps(
 				if mErr != nil {
 					release()
 					workingSteps[i].Status = "failed"
-					_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+					_, _ = saveProgress()
 					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("브랜치 병합 충돌 또는 오류: %v", mErr))
 				}
 				if condition == "go-test" || condition == "change+go-test" {
@@ -1907,7 +2024,7 @@ func (s *Service) solveCaseBySteps(
 				if aErr := s.advanceRepoBranch(ctx, stepSeat.RepoID, stepTargetBranch, mergedHead); aErr != nil {
 					release()
 					workingSteps[i].Status = "failed"
-					_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
+					_, _ = saveProgress()
 					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", stepTargetBranch, aErr))
 				}
 				if checkpoint.Head != "" {
@@ -1948,7 +2065,7 @@ func (s *Service) solveCaseBySteps(
 			return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, "단계 완료 조건을 충족하는 결과가 없습니다: "+workingSteps[i].Title, out.Text)
 		}
 		workingSteps[i].Status = "done"
-		if _, err := s.SaveCaseSteps(c.ID, c.Zone, workingSteps); err != nil {
+		if _, err := saveProgress(); err != nil {
 			return AutonomousSolveResult{}, err
 		}
 		if excerptText != "" {

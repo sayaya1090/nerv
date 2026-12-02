@@ -1307,6 +1307,7 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 	var qaRuns int
 	var qaSawStep1File bool
 	var qaSawHandoff bool
+	qaTaskID := ""
 	qaPauseOnce := true
 	invalidDraft := false
 	deliverChange := false
@@ -1337,7 +1338,7 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 			if qaSession == "" {
 				qaSession = req.Task.SessionID
 			}
-			if req.Task.SessionID != qaSession || req.Task.TaskID != "step_2" {
+			if req.Task.SessionID != qaSession || req.Task.TaskID != qaTaskID {
 				t.Fatalf("wrong resumed assignment %+v", req.Task)
 			}
 			if raw, err := os.ReadFile(filepath.Join(req.CellPath, "services", "billing", "step1.txt")); err == nil && strings.Contains(string(raw), "from-backend") {
@@ -1432,6 +1433,7 @@ func TestPlanCaseStepsAndMultiSeatStepExecution(t *testing.T) {
 		t.Fatalf("expected 2 multi-seat steps (@seat-backend, @seat-qa), got %+v", planRes.Steps)
 	}
 
+	qaTaskID = planRes.Steps[1].StepID
 	invalidDraft = true
 	if _, err := svc.PlanCaseSteps(ctx, app.PlanCaseStepsRequest{CaseID: "CASE-MULTI-1", SeatID: "seat-backend"}); err == nil {
 		t.Fatal("malformed draft replaced existing plan")

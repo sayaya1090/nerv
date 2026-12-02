@@ -69,16 +69,16 @@ type peerResult struct {
 	err  error
 }
 type peerGroup struct {
-	svc           *Service
-	c             *caseflow.Case
-	owner         archetype.Seat
-	step, session string
-	ctx           context.Context
-	mu            sync.Mutex
-	closed        bool
-	pending       int
-	wg            sync.WaitGroup
-	results       chan peerResult
+	svc                  *Service
+	c                    *caseflow.Case
+	owner                archetype.Seat
+	step, session, runID string
+	ctx                  context.Context
+	mu                   sync.Mutex
+	closed               bool
+	pending              int
+	wg                   sync.WaitGroup
+	results              chan peerResult
 }
 
 func (g *peerGroup) record(ctx context.Context, p PeerWork, prior string) (PeerWork, bool, error) {
@@ -124,6 +124,9 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 	defer g.mu.Unlock()
 	if g.closed || ctx.Err() != nil {
 		return nil, errors.New("assignment ended")
+	}
+	if method == "list_todos" || method == "update_todos" {
+		return g.manageTodos(method, args)
 	}
 	seats, err := g.svc.ListSeats(ctx, g.c.Zone)
 	if err != nil {
@@ -435,9 +438,15 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		observe := func(text string) {
 			update, snapshot := extractTodoUpdate(text)
 			if snapshot || len(update) > 0 {
-				todos = mergeTodoUpdate(todos, update, snapshot)
 				if p.ChildCase != "" {
-					_, _ = s.SaveCaseSteps(c.ID, c.Zone, todos)
+					todos, _ = s.editCaseSteps(c.ID, c.Zone, func(current []CaseStep) []CaseStep {
+						if s.runHasExplicitTodos(p.ID) {
+							return current
+						}
+						return mergeTodoUpdate(current, update, snapshot)
+					})
+				} else {
+					todos = mergeTodoUpdate(todos, update, snapshot)
 				}
 			}
 		}
@@ -480,6 +489,9 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		todoMu.Lock()
 		observe(zone.RedactSecrets(string(lines.pending), secrets...))
 		observe(zone.RedactSecrets(p.Result, secrets...))
+		if p.ChildCase != "" {
+			todos = s.ListCaseSteps(c.ID, c.Zone, c.Zone)
+		}
 		reason := unfinishedTodoReason(todos)
 		todoMu.Unlock()
 		if reason != "" {
@@ -558,7 +570,7 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 		return call(ctx, prompt)
 	}
 	life, cancel := context.WithTimeout(ctx, time.Duration(max(1, c.Appetite.MaxMinutes-c.Appetite.SpentMinutes))*time.Minute)
-	g := &peerGroup{svc: s, c: c, owner: seat, session: session, step: step, ctx: life, results: make(chan peerResult)}
+	g := &peerGroup{svc: s, c: c, owner: seat, session: session, step: step, runID: runID, ctx: life, results: make(chan peerResult)}
 	defer func() { g.mu.Lock(); g.closed = true; g.mu.Unlock(); cancel(); g.wg.Wait() }()
 	events, err := s.store.ReadCase(life, c.ID, 0)
 	if err != nil {

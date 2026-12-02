@@ -56,6 +56,7 @@ func (s *Service) TeamRoles(z zone.Zone) (out TeamRoles, err error) {
 	}
 	return
 }
+
 // Duties returns the sorted responsibilities assigned to seat id in this roster.
 func (r TeamRoles) Duties(id string) []string {
 	var lines []string
@@ -132,6 +133,7 @@ func (s *Service) SaveTeamRoles(ctx context.Context, z zone.Zone, r TeamRoles) e
 	}
 	return e
 }
+
 // SyncTeamRolesFromSeats rebuilds the zone's R&R roster from each seat's Responsibility field
 // and increments the roster revision when the effective roster text changes.
 func (s *Service) SyncTeamRolesFromSeats(ctx context.Context, z zone.Zone) (TeamRoles, bool, error) {
@@ -195,7 +197,7 @@ func (s *Service) roleSessionReceiptPath(z zone.Zone, seatID, session string) st
 	return filepath.Join(filepath.Dir(s.rolePath(z)), "received-"+sanitizeSeatFilename(seatID)+"-"+hex.EncodeToString(sum[:6])+".json")
 }
 
-const teamRolesNoticeVersion = 3
+const teamRolesNoticeVersion = 4
 
 type roleReceipt struct {
 	Revision      int64  `json:"revision"`
@@ -235,7 +237,7 @@ func formatTeamRolesNotice(seatID string, roster TeamRoles) string {
 		identity += " (직접 배정된 고정 업무 없음)"
 	}
 	return fmt.Sprintf(
-		"[팀 업무 분장 R&R - rev %d]\n%s\n%s\n협업 핸드오프: 다른 에이전트 담당 업무나 교차 검증이 필요하면 nerv_peers MCP의 list_peers로 대상을 확인한 뒤 request_work 도구로 작업을 핸드오프(위임)하세요.",
+		"[팀 업무 분장 R&R - rev %d]\n%s\n%s\n협업 핸드오프: 다른 에이전트 담당 업무나 교차 검증이 필요하면 nerv MCP의 list_peers로 대상을 확인한 뒤 request_work 도구로 작업을 핸드오프(위임)하세요.",
 		roster.Revision, identity, strings.Join(lines, "\n"),
 	)
 }

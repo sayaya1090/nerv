@@ -49,7 +49,7 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 	initRes := request("initialize", 1)
 	instr, _ := initRes["instructions"].(string)
 	toolsRes := request("tools/list", 2)["tools"].([]any)
-	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "hand off") || len(toolsRes) != 5 {
+	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "hand off") || len(toolsRes) != 7 {
 		t.Fatalf("missing discovery or handoff instructions: init=%+v tools=%d", initRes, len(toolsRes))
 	}
 	foundHandoff := false

@@ -48,7 +48,7 @@ func TestRoleDeltaFollowsInstanceAcrossRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const handoffHint = "\n협업 핸드오프: 다른 에이전트 담당 업무나 교차 검증이 필요하면 nerv_peers MCP의 list_peers로 대상을 확인한 뒤 request_work 도구로 작업을 핸드오프(위임)하세요."
+	const handoffHint = "\n협업 핸드오프: 다른 에이전트 담당 업무나 교차 검증이 필요하면 nerv MCP의 list_peers로 대상을 확인한 뒤 request_work 도구로 작업을 핸드오프(위임)하세요."
 	set(1, "lead | release review")
 	// Any new session immediately reads the latest team R&R on its first turn.
 	send("alternate", "[팀 업무 분장 R&R - rev 1]\n당신의 에이전트 ID: lead\n- lead (본인) | release review"+handoffHint+"\n\ntask", false)

@@ -82,7 +82,10 @@ func toolsList() []any {
 	for k, d := range map[string]string{"key": "Stable idempotency key for this handoff; reuse for retries", "seat": "Target seat from list_peers", "todo_id": "Optional stable NERV todo ID when known; omit for a step-level handoff", "request": "Self-contained task, evidence, relevant repo and revision", "expected": "Result the owner needs"} {
 		props[k] = map[string]string{"type": "string", "description": d}
 	}
+	todo := schema(map[string]any{"id": map[string]string{"type": "string"}, "title": map[string]string{"type": "string"}, "status": map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "done", "failed", "skipped"}}}, []string{"title", "status"})
 	return []any{
+		map[string]any{"name": "list_todos", "description": "Read the current assignment’s ordered Todo items, stable IDs and revision.", "inputSchema": schema(map[string]any{}, []string{})},
+		map[string]any{"name": "update_todos", "description": "Save the complete ordered checklist for this assignment. Use the revision from list_todos. Keep IDs for renames and moves, omit IDs for new tasks, and omit withdrawn tasks from the list.", "inputSchema": schema(map[string]any{"revision": map[string]string{"type": "string"}, "items": map[string]any{"type": "array", "items": todo}}, []string{"revision", "items"})},
 		map[string]any{"name": "case_history", "description": "Find case IDs and goals in this zone, or read recorded results by case_id. Optional query filters IDs and goals.", "inputSchema": schema(map[string]any{"case_id": map[string]string{"type": "string"}, "query": map[string]string{"type": "string"}}, []string{})},
 		map[string]any{"name": "seat_instructions", "description": "Read this seat's configured instructions and explicit operator corrections.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "team_roles", "description": "Read current team responsibilities (R&R) for this zone to see which teammate agent owns each area.", "inputSchema": schema(map[string]any{}, []string{})},
@@ -116,7 +119,7 @@ func (s *Server) serve(c io.ReadWriter) {
 				"protocolVersion": version,
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 				"serverInfo":      map[string]string{"name": "nerv", "version": "1"},
-				"instructions":    "NERV multi-agent collaboration and task handoff MCP server. When a task or subtask belongs to another teammate agent's responsibility (R&R) or requires independent verification, call team_roles and list_peers to find the responsible seat and use request_work to hand off (delegate) the work to that peer agent.",
+				"instructions":    "NERV case and collaboration tools. During a case assignment, use list_todos and update_todos to revise the ordered plan. When a task or subtask belongs to another teammate agent's responsibility (R&R) or requires independent verification, call team_roles and list_peers to find the responsible seat and use request_work to hand off (delegate) the work to that peer agent.",
 			}
 		case "ping":
 			result = map[string]any{}

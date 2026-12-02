@@ -38,7 +38,7 @@ func (p *peerMCP) start(ctx context.Context) (func(), error) {
 }
 func (p *peerMCP) args() []string { return []string{"peer-mcp", p.socket} }
 func (p *peerMCP) acp() any {
-	return map[string]any{"name": "nerv_peers", "command": p.command, "args": p.args(), "env": []any{map[string]string{"name": "NERV_PEER_TOKEN", "value": p.token}}}
+	return map[string]any{"name": "nerv", "command": p.command, "args": p.args(), "env": []any{map[string]string{"name": "NERV_PEER_TOKEN", "value": p.token}}}
 }
 func (p *peerMCP) configure(harness, home string, argv, env []string) ([]string, []string, error) {
 	env = append(env, "NERV_PEER_TOKEN="+p.token)
@@ -69,14 +69,15 @@ func (p *peerMCP) configure(harness, home string, argv, env []string) ([]string,
 		if servers == nil {
 			servers = map[string]any{}
 		}
-		servers["nerv_peers"] = config
+		delete(servers, "nerv_peers")
+		servers["nerv"] = config
 		cfg["mcpServers"] = servers
 		raw, _ := json.Marshal(cfg)
 		if err = root.WriteFile(".gemini/config/mcp_config.json", raw, 0600); err != nil {
 			return nil, nil, err
 		}
 	case "claude":
-		raw, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"nerv_peers": config}})
+		raw, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"nerv": config}})
 		argv = append(argv, "--mcp-config", string(raw))
 	case "codex", "magi":
 		path, section := ".codex/config.toml", "mcp_servers"
@@ -102,11 +103,11 @@ func (p *peerMCP) configure(harness, home string, argv, env []string) ([]string,
 			}
 			body = body[:i] + tail
 		}
-		envConfig := fmt.Sprintf("[%s.nerv_peers.env]\nNERV_PEER_TOKEN = %q\n", section, p.token)
+		envConfig := fmt.Sprintf("[%s.nerv.env]\nNERV_PEER_TOKEN = %q\n", section, p.token)
 		if harness == "magi" {
 			envConfig = fmt.Sprintf("env = [%q]\n", "NERV_PEER_TOKEN="+p.token)
 		}
-		body += fmt.Sprintf("\n%s\n[%s.nerv_peers]\ncommand = %q\nargs = [%q, %q]\n%s%s\n", begin, section, p.command, "peer-mcp", p.socket, envConfig, end)
+		body += fmt.Sprintf("\n%s\n[%s.nerv]\ncommand = %q\nargs = [%q, %q]\n%s%s\n", begin, section, p.command, "peer-mcp", p.socket, envConfig, end)
 		if err = root.WriteFile(path, []byte(body), 0600); err != nil {
 			return nil, nil, err
 		}
@@ -121,7 +122,8 @@ func (p *peerMCP) configure(harness, home string, argv, env []string) ([]string,
 			if servers == nil {
 				servers = map[string]any{}
 			}
-			servers["nerv_peers"] = entry
+			delete(servers, "nerv_peers")
+			servers["nerv"] = entry
 			mcpMap["servers"] = servers
 			doc["mcp"] = mcpMap
 		}
@@ -140,7 +142,7 @@ func (p *peerMCP) configure(harness, home string, argv, env []string) ([]string,
 		injectOpenCodeMCP(cfg)
 		raw, _ := json.Marshal(cfg)
 		env = append(env, key+string(raw))
-		// 2. Also write .config/opencode/opencode.json inside sandboxHome so opencode v2 serve/run always loads nerv_peers
+		// 2. Also write .config/opencode/opencode.json inside sandboxHome so opencode v2 serve/run always loads nerv
 		if root, err := os.OpenRoot(home); err == nil {
 			defer root.Close()
 			if err := root.MkdirAll(".config/opencode", 0700); err == nil {

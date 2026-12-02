@@ -396,6 +396,16 @@ async function run() {
     await manager.waitForFunction(el => el.isConnected && el.dataset.step === 'done' && el.textContent.includes('3. 핵심 수정 적용'), reviewPill);
     assert.equal(await manager.locator('.case-stage-summary .stepper-pill').count(), 3);
 
+    if (!await reopened.evaluate(el => el.open)) await reopened.locator('summary').click();
+    await editor.fill('[x] 이름 변경 {#' + reordered[1].step_id + '}\n[ ] 중간 단계\n[x] 핵심 수정 적용');
+    const revisedResponse = manager.waitForResponse(r => r.url() === stepsURL && r.request().method() === 'POST');
+    await manager.locator('#save-case-steps-btn').click();
+    const revised = (await (await revisedResponse).json()).steps;
+    assert.equal(revised[0].step_id, reordered[1].step_id);
+    assert.equal(revised[2].step_id, reordered[2].step_id);
+    assert.ok(!reordered.some(step => step.step_id === revised[1].step_id));
+    await manager.locator('.case-stage-panel details > summary').filter({hasText:'계획에서 제외된 Todo'}).waitFor();
+
     // Verify direct Case creation with multi-line Markdown details + auto-generated Case ID (omitting BOTH #new-case-id and #new-case-goal) + explicit seat selection!
     await manager.locator('#railNav .dest[href="/cases"]').click();
     await manager.locator('details.new-case-panel > summary').click();
@@ -848,7 +858,7 @@ async function run() {
     await handoff.locator('.case-stage-panel [data-node-id="handoff-a"]').click();
     await handoff.locator('.case-stage-panel section').getByText('Dependency review complete',{exact:true}).last().waitFor();
     assert.ok(handoff.url().endsWith('/cases/CASE-UI'));
-    await handoff.locator('.case-stage-panel [data-node-id="step_0"]').click();
+    await handoff.locator('.case-stage-panel [data-node-id="step_review"]').click();
     await handoff.waitForURL('**/cases/CASE-CHILD');
     await handoff.getByText('요청한 케이스 · CASE-UI',{exact:true}).click();
     await handoff.waitForURL('**/cases/CASE-UI');

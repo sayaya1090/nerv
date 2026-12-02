@@ -1289,8 +1289,17 @@ public class Cases implements EntryPoint {
         panel("graph", () -> {
             HTMLElement graph = renderDynamicCaseStageGraph(id, state, parseCaseSteps(row), values(row,"peer_work"), !finalized && Host.canManage());
             graph.classList.add("case-stage-panel");
+            List<JSONValue> removed = values(row, "removed_steps");
+            if (!removed.isEmpty()) {
+                HTMLElement history = add(graph, "details", "");
+                add(history, "summary", Labels.t("cases.removedSteps", "계획에서 제외된 Todo") + " (" + removed.size() + ")");
+                for (JSONValue value : removed) {
+                    JSONObject item = value.isObject();
+                    if (item != null) add(history, "p", str(item, "title") + " · " + str(item, "removed_at"));
+                }
+            }
             if (!values(row, "dag_nodes").isEmpty()) graph.setAttribute("data-has-dag", "true");
-        }, state, finalized, row.get("steps"), row.get("peer_work"), !values(row, "dag_nodes").isEmpty());
+        }, state, finalized, row.get("steps"), row.get("removed_steps"), row.get("peer_work"), !values(row, "dag_nodes").isEmpty());
         panel("dag", () -> {
             List<JSONValue> nodes = values(row, "dag_nodes");
             if (!nodes.isEmpty()) renderPactDagAndKanban(id, str(row, "pact_id"), nodes);
@@ -2845,7 +2854,7 @@ public class Cases implements EntryPoint {
         if (!steps.isEmpty()) {
             for (int i = 0; i < steps.size(); i++) {
                 CaseStepItem st = steps.get(i);
-                String nid = "step_" + i;
+                String nid = "step_" + st.stepId;
                 String code = "STEP " + (i + 1);
                 String tone;
                 String badge;
@@ -2888,7 +2897,7 @@ public class Cases implements EntryPoint {
                 nodes.add(new FlowGraph.Node(nid, code, st.title, subMeta, badge+(open==null?"":" ↗"), tone, i, open));
                 if (i > 0) {
                     boolean activeEdge = "done".equals(steps.get(i - 1).status) || "in_progress".equals(st.status) || "done".equals(st.status);
-                    edges.add(new FlowGraph.Edge("step_" + (i - 1), nid, activeEdge ? "active" : "normal", ""));
+                    edges.add(new FlowGraph.Edge("step_" + steps.get(i - 1).stepId, nid, activeEdge ? "active" : "normal", ""));
                 }
             }
         } else {
@@ -2917,17 +2926,17 @@ public class Cases implements EntryPoint {
                     for (int n=0;n<step.todos.size();n++) {
                         JSONObject sub=step.todos.get(n).isObject();
                         if(sub!=null && str(sub,"step_id").equals(sourceStep)) {
-                            origin="todo_"+i+"_"+n;
+                            origin="todo_"+step.stepId+"_"+sourceStep;
                             if (owners.add(origin)) {
                                 nodes.add(new FlowGraph.Node(origin,from,str(sub,"title"),"","","neutral",-1,null));
-                                edges.add(new FlowGraph.Edge("step_"+i,origin,"normal",""));
+                                edges.add(new FlowGraph.Edge("step_"+step.stepId,origin,"normal",""));
                             }
                             break;
                         }
                     }
                 }
                 if (origin.startsWith("todo_")) break;
-                if (step.stepId.equals(sourceStep)) {origin = "step_" + i; break;}
+                if (step.stepId.equals(sourceStep)) {origin = "step_" + step.stepId; break;}
             }
             if (origin.startsWith("owner-") && owners.add(origin)) {
                 nodes.add(new FlowGraph.Node(origin, from, str(handoff, "step"), "", "", "neutral", 0, null));
@@ -2985,7 +2994,7 @@ public class Cases implements EntryPoint {
                 initLines.append("- [").append(mark).append("] ");
                 if (!st.assignedSeat.isEmpty()) initLines.append("@").append(st.assignedSeat).append(" ");
                 if (!st.completion.isEmpty()) initLines.append("[").append(st.completion).append("] ");
-                initLines.append(st.title);
+                initLines.append(st.title).append(" {#").append(st.stepId).append("}");
             }
             if (initLines.length() > 0) {
                 setFieldValue(ta, initLines.toString());
@@ -3034,16 +3043,22 @@ public class Cases implements EntryPoint {
                     if (title.isEmpty()) continue;
                     JSONObject item = new JSONObject();
                     String stepId = idPrefix + arr.size();
+                    String explicitId = "";
+                    int marker = title.lastIndexOf(" {#");
+                    if (marker > 0 && title.endsWith("}")) {
+                        explicitId = title.substring(marker + 3, title.length() - 1);
+                        title = title.substring(0, marker).trim();
+                    }
                     item.put("title", new JSONString(title));
                     item.put("status", new JSONString(status));
                     if (!stepSeat.isEmpty()) item.put("assigned_seat", new JSONString(stepSeat));
                     for (CaseStepItem prev : steps) {
                         String oldTitle = prev.completion.isEmpty() ? prev.title : "[" + prev.completion + "] " + prev.title;
-                        if (oldTitle.equals(title) && prev.assignedSeat.equals(stepSeat) && reused.add(prev.stepId)) {
+                        if ((explicitId.isEmpty() ? oldTitle.equals(title) && prev.assignedSeat.equals(stepSeat) : explicitId.equals(prev.stepId)) && reused.add(prev.stepId)) {
                             stepId = prev.stepId;
                             if (prev.todos != null) item.put("todos", prev.todos);
                             if (!prev.detail.isEmpty()) item.put("detail", new JSONString(prev.detail));
-                            if (!prev.session.isEmpty()) item.put("assigned_session", new JSONString(prev.session));
+                            if (prev.assignedSeat.equals(stepSeat) && !prev.session.isEmpty()) item.put("assigned_session", new JSONString(prev.session));
                             break;
                         }
                     }

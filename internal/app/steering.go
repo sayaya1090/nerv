@@ -93,6 +93,7 @@ func effectiveVisibilityZone(caseZone, itemZone zone.Zone) zone.Zone {
 }
 
 type activeRunEntry struct {
+	explicitTodos bool
 	todoLines     todoLineBuffer
 	info          ActiveRunInfo
 	cancel        context.CancelFunc
@@ -663,7 +664,7 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 		s.persistActiveRunIfLive(runID, runFile)
 	}
 	for _, record := range records {
-		s.maybeExtractAndSaveCaseSteps(updatedInfo.CaseID, updatedInfo.Zone, updatedInfo.TaskID, updatedInfo.SeatID, updatedInfo.SessionID, zone.RedactSecrets(record, secrets...))
+		s.maybeExtractAndSaveCaseSteps(runID, updatedInfo.CaseID, updatedInfo.Zone, updatedInfo.TaskID, updatedInfo.SeatID, updatedInfo.SessionID, zone.RedactSecrets(record, secrets...))
 	}
 	if ok {
 		s.notifyRuntimeChange(updatedInfo.Zone)
@@ -1287,10 +1288,10 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 			ent := s.activeRuns[entry.RunID]
 			s.activeRunsMu.Unlock()
 			if ent.info.CaseID == entry.CaseID && len(ent.todoLines.pending) != 0 {
-				s.maybeExtractAndSaveCaseSteps(entry.CaseID, entry.Zone, entry.TaskID, entry.SeatID, entry.SessionID, zone.RedactSecrets(string(ent.todoLines.pending), secrets...))
+				s.maybeExtractAndSaveCaseSteps(entry.RunID, entry.CaseID, entry.Zone, entry.TaskID, entry.SeatID, entry.SessionID, zone.RedactSecrets(string(ent.todoLines.pending), secrets...))
 			}
 		}
-		s.maybeExtractAndSaveCaseSteps(entry.CaseID, entry.Zone, entry.TaskID, entry.SeatID, entry.SessionID, rawExcerpt)
+		s.maybeExtractAndSaveCaseSteps(entry.RunID, entry.CaseID, entry.Zone, entry.TaskID, entry.SeatID, entry.SessionID, rawExcerpt)
 	}
 	entry.RequestPrompt = trimUTF8Head(strings.TrimSpace(zone.RedactSecrets(entry.RequestPrompt, secrets...)), maxAgentOutputExcerptBytes)
 	entry.RequestSummary = extractFirstMeaningfulLine(zone.RedactSecrets(entry.RequestSummary, secrets...), maxAgentOutputHeadlineRunes)
