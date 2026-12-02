@@ -50,24 +50,25 @@ const (
 // Config configures a native CLI harness adapter (magi, agy, claude, codex, opencode).
 // OS sandboxing is ENABLED BY DEFAULT (`DisableOSSandbox == false`, fail-closed).
 type Config struct {
-	WorkerChanged        func(zone.Zone, string, string, bool)
-	WorkerStateChanged   func(zone.Zone, string, string, string)
-	WorkerContext        context.Context                 // nil leaves this adapter in one-shot mode
-	Harness              string                          // "magi" | "agy" | "claude" | "codex" | "opencode"
-	BinaryOverride       string                          // optional explicit executable path (used in tests or custom installs)
-	Model                string                          // optional model identifier passed via --model / -model
-	ModelFamilyOverride  string                          // optional model family override
-	Zone                 zone.Zone                       // bound security Zone validated during Probe & applied to env/sandbox
-	Endpoint             zone.EndpointProfile            // bound EndpointProfile validated during Probe & applied to env/sandbox
-	Endpoints            map[string]zone.EndpointProfile // optional zone-matched EndpointProfile registry from nerv.toml
-	RepoRoot             string                          // internal repository root automatically blocked from reading in open Zone!
-	ExtraRepoRoots       []string                        // additional polyrepo roots automatically blocked from reading in open Zone!
-	StateRoot            string                          // .nerv/state directory whose secure subtrees are blocked in open Zone!
-	DisableOSSandbox     bool                            // opt-out flag; false (default) enforces OS Seatbelt / bwrap sandboxing!
-	IsolateSecureNetwork bool                            // true ONLY on airgapped / vpc-private tiers (blocks public internet in secure zone)
-	DeniedReadPaths      []string                        // additional sensitive directories blocked at OS kernel level
-	PassEnvPrefixes      []string                        // optional non-secret env prefixes forwarded to child
-	InterruptGrace       time.Duration                   // grace period between SIGTERM and SIGKILL (default 5s)
+	WorkerChanged          func(zone.Zone, string, string, bool)
+	WorkerStateChanged     func(zone.Zone, string, string, string)
+	WorkerDirectoryChanged func(zone.Zone, string, string, string, string)
+	WorkerContext          context.Context                 // nil leaves this adapter in one-shot mode
+	Harness                string                          // "magi" | "agy" | "claude" | "codex" | "opencode"
+	BinaryOverride         string                          // optional explicit executable path (used in tests or custom installs)
+	Model                  string                          // optional model identifier passed via --model / -model
+	ModelFamilyOverride    string                          // optional model family override
+	Zone                   zone.Zone                       // bound security Zone validated during Probe & applied to env/sandbox
+	Endpoint               zone.EndpointProfile            // bound EndpointProfile validated during Probe & applied to env/sandbox
+	Endpoints              map[string]zone.EndpointProfile // optional zone-matched EndpointProfile registry from nerv.toml
+	RepoRoot               string                          // internal repository root automatically blocked from reading in open Zone!
+	ExtraRepoRoots         []string                        // additional polyrepo roots automatically blocked from reading in open Zone!
+	StateRoot              string                          // .nerv/state directory whose secure subtrees are blocked in open Zone!
+	DisableOSSandbox       bool                            // opt-out flag; false (default) enforces OS Seatbelt / bwrap sandboxing!
+	IsolateSecureNetwork   bool                            // true ONLY on airgapped / vpc-private tiers (blocks public internet in secure zone)
+	DeniedReadPaths        []string                        // additional sensitive directories blocked at OS kernel level
+	PassEnvPrefixes        []string                        // optional non-secret env prefixes forwarded to child
+	InterruptGrace         time.Duration                   // grace period between SIGTERM and SIGKILL (default 5s)
 }
 
 type consultOnlyDelegate struct {
@@ -314,7 +315,11 @@ func (d *CLIDelegate) OSSandboxEnforced() bool {
 // SkipTreeHashWhenOSSandboxed is requested.
 func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
 	model := d.effectiveModel(req.Model)
-	argv, err := BuildConsultArgsWithModel(d.cfg.Harness, req.Workdir, req.JSONSchema, model)
+	cwd, err := archetype.ResolveStartDir(req.Workdir, req.StartDir)
+	if err != nil {
+		return port.RunOutput{}, err
+	}
+	argv, err := BuildConsultArgsWithModel(d.cfg.Harness, cwd, req.JSONSchema, model)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -337,7 +342,7 @@ func (d *CLIDelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 		}
 	}
 	run := func(prompt string) (port.RunOutput, error) {
-		return d.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, prompt, req.OnOutput, false, req.OnQuestion)
+		return d.runProcessWithSession(ctx, req.RunID, req.SeatID, req.SessionID, req.Workdir, cwd, req.Zone, req.Endpoint, true, false, req.JSONSchema, argv, prompt, req.OnOutput, false, req.OnQuestion)
 	}
 	out, runErr := run(req.Prompt)
 	if errors.Is(runErr, errHeadlessCommandDenied) && req.JSONSchema == "" && ctx.Err() == nil {
@@ -368,7 +373,11 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 		defer cancel()
 		minutes = 0 // per-turn deadline, independent of the native process lifetime
 	}
-	argv, err := BuildExecuteArgsWithModel(d.cfg.Harness, req.CellPath, req.MaxCostUSD, minutes, model)
+	cwd, err := archetype.ResolveStartDir(req.CellPath, req.StartDir)
+	if err != nil {
+		return port.RunOutput{}, err
+	}
+	argv, err := BuildExecuteArgsWithModel(d.cfg.Harness, cwd, req.MaxCostUSD, minutes, model)
 	if err != nil {
 		return port.RunOutput{}, err
 	}
@@ -410,7 +419,7 @@ func (d *CLIDelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	return d.runProcessWithSession(ctx, req.RunID, req.Task.Seat, req.Task.SessionID, req.CellPath, req.Zone, req.Endpoint, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload), req.OnOutput, req.ResidentSession, req.OnQuestion)
+	return d.runProcessWithSession(ctx, req.RunID, req.Task.Seat, req.Task.SessionID, req.CellPath, cwd, req.Zone, req.Endpoint, false, req.Task.AllowProtectedPaths, "", argv, string(stdinPayload), req.OnOutput, req.ResidentSession, req.OnQuestion)
 }
 
 // Verify runs a read-only structured audit inside VerifyCellPath and parses the VerifyVerdict JSON.
@@ -703,7 +712,7 @@ func stripPersistentSessionInhibitors(harness string, argv []string) []string {
 
 func (d *CLIDelegate) runProcessWithSession(
 	ctx context.Context,
-	runID, seatID, sessionID, workdir string,
+	runID, seatID, sessionID, workdir, cwd string,
 	reqZone zone.Zone,
 	reqEP *zone.EndpointProfile,
 	readOnly bool,
@@ -726,7 +735,7 @@ func (d *CLIDelegate) runProcessWithSession(
 		}
 	}
 	if sessionHome == "" {
-		return d.runProcessInternal(ctx, runID, "", workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, argv, stdinText, onOutput)
+		return d.runProcessInternal(ctx, runID, "", workdir, cwd, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, argv, stdinText, onOutput)
 	}
 	baseArgv := stripPersistentSessionInhibitors(d.cfg.Harness, argv)
 	resumed := false
@@ -767,7 +776,7 @@ func (d *CLIDelegate) runProcessWithSession(
 				workerArgs = sessionArgs
 			}
 			rotateOAuth := d.cfg.Harness == "agy" && (ep.Name == "" && ep.BaseURL == "" || isAntigravityOAuthEndpoint(ep))
-			signature, e := json.Marshal([]any{sessionHome, workdir, ep, readOnly, allowProtectedWrites, sessionArgs, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone)})
+			signature, e := json.Marshal([]any{sessionHome, workdir, cwd, ep, readOnly, allowProtectedWrites, sessionArgs, os.Getenv(ep.AuthEnv), d.effectiveDeniedReadPaths(workdir, effectiveZone)})
 			if e != nil {
 				return port.RunOutput{}, e
 			}
@@ -776,12 +785,19 @@ func (d *CLIDelegate) runProcessWithSession(
 				if d.cfg.WorkerChanged != nil {
 					w.setRunning = func(running bool) { d.cfg.WorkerChanged(effectiveZone, seatID, sessionID, running) }
 				}
-				if d.cfg.WorkerStateChanged != nil {
-					w.setState = func(state string) { d.cfg.WorkerStateChanged(effectiveZone, seatID, sessionID, state) }
+				if d.cfg.WorkerStateChanged != nil || d.cfg.WorkerDirectoryChanged != nil {
+					w.setState = func(state string) {
+						if d.cfg.WorkerStateChanged != nil {
+							d.cfg.WorkerStateChanged(effectiveZone, seatID, sessionID, state)
+						}
+						if d.cfg.WorkerDirectoryChanged != nil {
+							d.cfg.WorkerDirectoryChanged(effectiveZone, seatID, sessionID, state, cwd)
+						}
+					}
 					w.setState("booting")
 					defer w.setState("stopped")
 				}
-				_, err := d.runProcessInternal(w.ctx, "", sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, "", workerArgs, "", nil, w)
+				_, err := d.runProcessInternal(w.ctx, "", sessionHome, workdir, cwd, reqZone, reqEP, readOnly, allowProtectedWrites, "", workerArgs, "", nil, w)
 				return err
 			})
 		}
@@ -815,7 +831,7 @@ func (d *CLIDelegate) runProcessWithSession(
 			return port.RunOutput{}, port.ErrNativeResumeUnsupported
 		}
 	}
-	out, err := d.runProcessInternal(ctx, runID, sessionHome, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, tryArgv, stdinText, onOutput)
+	out, err := d.runProcessInternal(ctx, runID, sessionHome, workdir, cwd, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, tryArgv, stdinText, onOutput)
 	if errors.Is(err, port.ErrNativeResumeUnsupported) && fingerprint != "" {
 		writeSessionMetadata(marker, []byte(fingerprint))
 	}
@@ -834,12 +850,12 @@ func (d *CLIDelegate) runProcess(
 	stdinText string,
 	onOutput func(string),
 ) (port.RunOutput, error) {
-	return d.runProcessInternal(ctx, runID, "", workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, argv, stdinText, onOutput)
+	return d.runProcessInternal(ctx, runID, "", workdir, workdir, reqZone, reqEP, readOnly, allowProtectedWrites, schemaFile, argv, stdinText, onOutput)
 }
 
 func (d *CLIDelegate) runProcessInternal(
 	ctx context.Context,
-	runID, persistentHome, workdir string,
+	runID, persistentHome, workdir, cwd string,
 	reqZone zone.Zone,
 	reqEP *zone.EndpointProfile,
 	readOnly bool,
@@ -1121,7 +1137,7 @@ func (d *CLIDelegate) runProcessInternal(
 	var clientArgs []string
 	if !d.cfg.DisableOSSandbox {
 		if d.cfg.Harness == "opencode" && nativeHarnessBin && runtime.GOOS == "darwin" {
-			srvURL, extraPort, pw, stopSrv, exited, sErr := startSandboxedOpenCodeServer(ctx, binPath, workdir, childEnv, sbSpec, d.cfg.InterruptGrace)
+			srvURL, extraPort, pw, stopSrv, exited, sErr := startSandboxedOpenCodeServer(ctx, binPath, cwd, childEnv, sbSpec, d.cfg.InterruptGrace)
 			if sErr != nil {
 				return port.RunOutput{}, sErr
 			}
@@ -1162,14 +1178,14 @@ func (d *CLIDelegate) runProcessInternal(
 
 	start := time.Now()
 	cmd := exec.Command(execBin, execArgv...)
-	cmd.Dir = workdir
+	cmd.Dir = cwd
 	cmd.Env = childEnv
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = defaultProcessWaitDelay
 	if len(resident) > 0 {
 		w := resident[0]
 		if w.serverExited != nil {
-			return port.RunOutput{}, d.serveOpenCodeTurns(w, persistentHome, binPath, sbSpec, clientArgs, childEnv, redactSecrets)
+			return port.RunOutput{}, d.serveOpenCodeTurns(w, persistentHome, binPath, cwd, sbSpec, clientArgs, childEnv, redactSecrets)
 		}
 		return port.RunOutput{}, d.serveResident(resident[0], cmd, socketDir, persistentHome, redactSecrets)
 	}

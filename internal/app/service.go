@@ -132,6 +132,7 @@ type Service struct {
 	activeRunsMu          sync.Mutex
 	activeRuns            map[string]activeRunEntry
 	residentSessions      map[residentSessionKey]int
+	residentDirs          map[residentSessionKey]string
 	residentStates        map[residentSessionKey]string
 	residentRevision      map[zone.Zone]uint64
 	runtimeNotifyMu       sync.Mutex
@@ -280,6 +281,7 @@ func (s *Service) ResidentSessionRevision(reader zone.Zone) uint64 {
 
 // SeatRuntimeState summarizes the live process state of a seat and its resident sessions.
 type SeatRuntimeState struct {
+	Workdir    string            `json:"workdir,omitempty"`
 	State      string            `json:"state"`
 	Alive      bool              `json:"alive"`
 	ActiveRuns int               `json:"active_runs,omitempty"`
@@ -302,6 +304,9 @@ func seatStateRank(state string) int {
 // SetResidentState tracks the fine-grained lifecycle ("booting" | "idle" | "working" | "stopped")
 // of a resident worker process and wakes live stream subscribers on transition.
 func (s *Service) SetResidentState(z zone.Zone, seat, session, state string) {
+	s.SetResidentDirectoryState(z, seat, session, state, "")
+}
+func (s *Service) SetResidentDirectoryState(z zone.Zone, seat, session, state, cwd string) {
 	key := residentSessionKey{z, seat, session}
 	clean := strings.TrimSpace(state)
 	s.runtimeNotifyMu.Lock()
@@ -312,13 +317,22 @@ func (s *Service) SetResidentState(z zone.Zone, seat, session, state string) {
 		s.residentRevision = make(map[zone.Zone]uint64)
 	}
 	prev := s.residentStates[key]
+	prevDir := s.residentDirs[key]
+	if s.residentDirs == nil {
+		s.residentDirs = make(map[residentSessionKey]string)
+	}
+	if clean == "idle" || clean == "working" {
+		s.residentDirs[key] = cwd
+	} else {
+		delete(s.residentDirs, key)
+	}
 	if clean == "" || clean == "stopped" {
 		delete(s.residentStates, key)
 		clean = ""
 	} else {
 		s.residentStates[key] = clean
 	}
-	changed := prev != clean
+	changed := prev != clean || prevDir != s.residentDirs[key]
 	if changed {
 		s.residentRevision[z]++
 	}
@@ -352,6 +366,11 @@ func (s *Service) SeatRuntimeStates(reader zone.Zone, activeRuns []ActiveRunInfo
 	for key, state := range s.residentStates {
 		if reader == zone.Secure || reader == key.zone {
 			apply(key.seat, key.session, state)
+			if dir := s.residentDirs[key]; dir != "" && reader == zone.Secure {
+				cur := out[key.seat]
+				cur.Workdir = dir
+				out[key.seat] = cur
+			}
 		}
 	}
 	for key := range s.residentSessions {
@@ -2176,6 +2195,7 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 					cErr = epErr
 				} else {
 					out, cErr = del.Consult(ctx, port.ConsultRequest{
+						StartDir:                    st.StartDir,
 						RunID:                       inqID,
 						SeatID:                      st.SeatID,
 						SessionID:                   sessID,

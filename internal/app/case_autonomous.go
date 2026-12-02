@@ -735,7 +735,11 @@ func (s *Service) CanSeatExecuteCaseAutonomously(seat archetype.Seat) bool {
 }
 
 type sessionCellProvider interface {
-	AcquireSessionCell(context.Context, string, string, string, string, bool) (port.Cell, func(), error)
+	AcquireSeatWorkspace(context.Context, string, string, string, bool, func() string) (port.Cell, func(), error)
+}
+
+func (s *Service) acquireSeatCell(ctx context.Context, p sessionCellProvider, seat archetype.Seat, base string, forCase bool) (port.Cell, func(), error) {
+	return p.AcquireSeatWorkspace(ctx, seat.RepoID, seat.SeatID, base, forCase, func() string { return s.PreferredSeatSessionForSeat(ctx, seat) })
 }
 
 func (s *Service) writableSessionProvider(st archetype.Seat) sessionCellProvider {
@@ -748,6 +752,27 @@ func (s *Service) writableSessionProvider(st archetype.Seat) sessionCellProvider
 	}
 	p, _ := s.cells.(sessionCellProvider)
 	return p
+}
+
+// workspaceProvider also serves read-only repository sessions. Execution permissions
+// are still determined by writableSessionProvider and the selected operation.
+func (s *Service) workspaceProvider(st archetype.Seat) sessionCellProvider {
+	if p := s.writableSessionProvider(st); p != nil {
+		return p
+	}
+	if st.Zone != zone.Secure {
+		return nil
+	}
+	// Existing read-only seats with no configured start directory keep their original repository cwd.
+	if st.StartDir == "" {
+		return nil
+	}
+	for _, cells := range []port.CellProvider{s.cells, s.consultCells} {
+		if p, ok := cells.(sessionCellProvider); ok {
+			return p
+		}
+	}
+	return nil
 }
 
 // SolveCaseAutonomously hands a Case directly to its assigned Seat on its sticky session without NERV prompt
@@ -1026,6 +1051,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				ResidentSession: provider != nil,
 				RunID:           runID,
 				CellPath:        workCell.Path,
+				StartDir:        seat.StartDir,
 				Zone:            seat.Zone,
 				DirectPrompt:    message,
 				Task: pact.Task{
@@ -1642,6 +1668,7 @@ func (s *Service) solveCaseBySteps(
 			ResidentSession: provider != nil,
 			RunID:           runID,
 			CellPath:        workCell.Path,
+			StartDir:        stepSeat.StartDir,
 			Zone:            stepSeat.Zone,
 			DirectPrompt:    stepPrompt,
 			Task: pact.Task{
@@ -1667,7 +1694,7 @@ func (s *Service) solveCaseBySteps(
 				execReq.DirectPrompt = message
 				return del.Execute(callCtx, execReq)
 			} else {
-				return del.Consult(callCtx, port.ConsultRequest{RunID: runID, SeatID: stepSeatID, SessionID: stepSessID, Workdir: workCell.Path, Zone: stepSeat.Zone, Prompt: message, Endpoint: seatEP, Model: stepSeat.Model, OnOutput: execReq.OnOutput, OnQuestion: execReq.OnQuestion})
+				return del.Consult(callCtx, port.ConsultRequest{StartDir: stepSeat.StartDir, RunID: runID, SeatID: stepSeatID, SessionID: stepSessID, Workdir: workCell.Path, Zone: stepSeat.Zone, Prompt: message, Endpoint: seatEP, Model: stepSeat.Model, OnOutput: execReq.OnOutput, OnQuestion: execReq.OnQuestion})
 			}
 		})
 		liveSnap := s.ActiveRunOutputSnapshot(runID)

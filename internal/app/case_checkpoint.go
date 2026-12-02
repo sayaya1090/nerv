@@ -57,8 +57,8 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 	}
 	var cell port.Cell
 	var release func()
-	if p := s.writableSessionProvider(seat); p != nil {
-		cell, release, err = p.AcquireSessionCell(ctx, seat.RepoID, seat.SeatID, session, base, true)
+	if p := s.workspaceProvider(seat); p != nil {
+		cell, release, err = s.acquireSeatCell(ctx, p, seat, base, true)
 	} else {
 		cell, err = s.createWorkCellForSeat(ctx, seat, c.ID, step, seat.Zone, base)
 		release = func() { _ = s.cells.Cleanup(ctx, cell) }

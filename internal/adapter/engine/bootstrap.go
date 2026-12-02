@@ -26,7 +26,7 @@ var DefaultHarnesses = []string{"magi", "agy", "claude", "codex", "opencode"}
 // Options configures execution-engine or read-only consult assembly for `cmd/nerv` and `cmd/nerv-web`.
 type Options struct {
 	workerChanged        func(zone.Zone, string, string, bool)
-	workerStateChanged   func(zone.Zone, string, string, string)
+	workerStateChanged   func(zone.Zone, string, string, string, string)
 	WorkerContext        context.Context // lifetime of the web server; nil for standalone CLI calls
 	StateDir             string
 	ConfigPath           string
@@ -138,19 +138,19 @@ func BuildDelegates(opts Options, cfg *config.Config, primaryRepo string, extraR
 			}
 		}
 		var adapter port.DelegateAdapter = delegate.NewCLIDelegate(delegate.Config{
-			Harness:              name,
-			WorkerContext:        opts.WorkerContext,
-			WorkerChanged:        opts.workerChanged,
-			WorkerStateChanged:   opts.workerStateChanged,
-			BinaryOverride:       binOverride,
-			Model:                modelOverride,
-			ModelFamilyOverride:  familyOverride,
-			Endpoints:            epMap,
-			RepoRoot:             primaryRepo,
-			ExtraRepoRoots:       slices.Clone(extraRepos),
-			StateRoot:            opts.StateDir,
-			DisableOSSandbox:     opts.DisableOSSandbox,
-			IsolateSecureNetwork: isolateSecNet,
+			Harness:                name,
+			WorkerContext:          opts.WorkerContext,
+			WorkerChanged:          opts.workerChanged,
+			WorkerDirectoryChanged: opts.workerStateChanged,
+			BinaryOverride:         binOverride,
+			Model:                  modelOverride,
+			ModelFamilyOverride:    familyOverride,
+			Endpoints:              epMap,
+			RepoRoot:               primaryRepo,
+			ExtraRepoRoots:         slices.Clone(extraRepos),
+			StateRoot:              opts.StateDir,
+			DisableOSSandbox:       opts.DisableOSSandbox,
+			IsolateSecureNetwork:   isolateSecNet,
 		})
 		if opts.ConsultOnly {
 			adapter = delegate.NewConsultOnlyDelegate(adapter)
@@ -390,7 +390,7 @@ func WireExecution(svc *app.Service, opts Options, cfg *config.Config) error {
 		DisableOSSandbox: opts.DisableOSSandbox,
 	})
 	opts.workerChanged = svc.SetResidentSession
-	opts.workerStateChanged = svc.SetResidentState
+	opts.workerStateChanged = svc.SetResidentDirectoryState
 	delegates := BuildDelegates(opts, cfg, primary, extra)
 	svc.WithExecutionEngine(cells, runners, delegates)
 	return nil
@@ -409,7 +409,7 @@ func WireWebConsult(svc *app.Service, opts Options, cfg *config.Config) error {
 	}
 	primary, extra := ResolveRepoRoots(opts.RepoRoot, cfg)
 	opts.workerChanged = svc.SetResidentSession
-	opts.workerStateChanged = svc.SetResidentState
+	opts.workerStateChanged = svc.SetResidentDirectoryState
 	delegates := BuildDelegates(opts, cfg, primary, extra)
 	svc.WithExecutionEngine(nil, nil, delegates)
 	if cells, _, _, cErr := BuildCellProvider(opts, cfg); cErr == nil && cells != nil {

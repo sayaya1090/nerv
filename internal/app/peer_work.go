@@ -412,9 +412,9 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		}
 		out, err = s.withCasePeers(runCtx, c, st, p.ToSession, p.ID, p.ID, prompt, func(turnCtx context.Context, message string) (port.RunOutput, error) {
 			if writable {
-				return d.Execute(turnCtx, port.ExecuteRequest{ResidentSession: s.writableSessionProvider(st) != nil, RunID: p.ID, CellPath: wc.Path, Zone: st.Zone, DirectPrompt: message, Task: pact.Task{Seat: st.SeatID, TaskID: p.ID, SessionID: p.ToSession, Zone: st.Zone}, MaxCostUSD: c.Appetite.MaxCostUSD, Endpoint: ep, Model: st.Model, OnOutput: outFn})
+				return d.Execute(turnCtx, port.ExecuteRequest{StartDir: st.StartDir, ResidentSession: s.writableSessionProvider(st) != nil, RunID: p.ID, CellPath: wc.Path, Zone: st.Zone, DirectPrompt: message, Task: pact.Task{Seat: st.SeatID, TaskID: p.ID, SessionID: p.ToSession, Zone: st.Zone}, MaxCostUSD: c.Appetite.MaxCostUSD, Endpoint: ep, Model: st.Model, OnOutput: outFn})
 			} else {
-				return d.Consult(turnCtx, port.ConsultRequest{RunID: p.ID, SeatID: st.SeatID, SessionID: p.ToSession, Workdir: wc.Path, Zone: st.Zone, Prompt: message, Endpoint: ep, Model: st.Model, OnOutput: outFn})
+				return d.Consult(turnCtx, port.ConsultRequest{StartDir: st.StartDir, RunID: p.ID, SeatID: st.SeatID, SessionID: p.ToSession, Workdir: wc.Path, Zone: st.Zone, Prompt: message, Endpoint: ep, Model: st.Model, OnOutput: outFn})
 			}
 		})
 		if writable && len(diffProtectedCellPaths(wc.Path, before)) > 0 {

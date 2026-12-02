@@ -730,7 +730,8 @@ func (s *Service) runCompetitiveFanOutTask(
 					prompt += "\n\n" + recallPrompt
 				}
 				runOut, rErr = prodDel.Consult(candCtx, port.ConsultRequest{
-					RunID: runID, Workdir: wc.Path, Zone: task.Zone, Prompt: prompt,
+					StartDir: seat.StartDir,
+					RunID:    runID, Workdir: wc.Path, Zone: task.Zone, Prompt: prompt,
 					ImagePaths: slices.Clone(task.ImageInputs),
 					JSONSchema: consultSchema, Endpoint: seatEP, Model: seat.Model,
 					OnOutput: func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
@@ -756,7 +757,8 @@ func (s *Service) runCompetitiveFanOutTask(
 					proj = &pr
 				}
 				runOut, rErr = prodDel.Execute(candCtx, port.ExecuteRequest{
-					RunID: runID, CellPath: wc.Path, Zone: task.Zone, Task: task,
+					StartDir: seat.StartDir,
+					RunID:    runID, CellPath: wc.Path, Zone: task.Zone, Task: task,
 					ImagePaths:    slices.Clone(task.ImageInputs),
 					ProjectedSpec: proj, RecallContext: recallPrompt, Endpoint: seatEP, Model: seat.Model,
 					OnOutput: func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },

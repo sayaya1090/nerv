@@ -1,4 +1,6 @@
 {
+  "seats.currentDir": "Running worker directory",
+  "seats.startDir": "Working directory (relative to repository)",
   "roles.heading": "Team responsibilities",
   "roles.hint": "Assign responsibilities to registered agents. Updates are broadcast to all agents' current sessions and automatically delivered to every new session.",
   "roles.countSuffix": "",

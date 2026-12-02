@@ -106,11 +106,18 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		}
 	}
 
-	workCell, err := s.createWorkCellForSeat(ctx, seat, req.CaseID, "uphill", seat.Zone, req.BaseRef)
+	var workCell port.Cell
+	var release func()
+	if p := s.workspaceProvider(seat); p != nil && len(req.HubInputs) == 0 && req.BaseRef == "" {
+		workCell, release, err = s.acquireSeatCell(ctx, p, seat, "", false)
+	} else {
+		workCell, err = s.createWorkCellForSeat(ctx, seat, req.CaseID, "uphill", seat.Zone, req.BaseRef)
+		release = func() { _ = s.cells.Cleanup(ctx, workCell) }
+	}
 	if err != nil {
 		return InvestigateResult{}, err
 	}
-	defer func() { _ = s.cells.Cleanup(ctx, workCell) }()
+	defer release()
 
 	if s.artifacts != nil {
 		for _, inURI := range req.HubInputs {
@@ -171,7 +178,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	}
 	_, syncBack := s.StageExistingHarnessSession(invCtx, seat, sessID, workCell.Path)
 	consult := func(callCtx context.Context, message string) (port.RunOutput, error) {
-		return del.Consult(callCtx, port.ConsultRequest{OnQuestion: handleQuestion,
+		return del.Consult(callCtx, port.ConsultRequest{StartDir: seat.StartDir, OnQuestion: handleQuestion,
 			RunID:     runID,
 			SeatID:    seat.SeatID,
 			SessionID: sessID,

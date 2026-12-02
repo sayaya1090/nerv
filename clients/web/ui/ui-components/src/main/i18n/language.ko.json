@@ -1,4 +1,6 @@
 {
+  "seats.currentDir": "현재 실행 경로",
+  "seats.startDir": "작업 시작 위치 (저장소 기준)",
   "roles.heading": "팀 업무 분장",
   "roles.hint": "등록된 에이전트와 담당 업무를 연결해 관리합니다. 저장 시 모든 에이전트의 현재 세션에 자동 공지되며, 새 세션이 열릴 때도 최신 업무 분장을 자동으로 전달합니다.",
   "roles.countSuffix": "건",

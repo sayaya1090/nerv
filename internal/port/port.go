@@ -32,6 +32,7 @@ type ProbeResult struct {
 
 // ConsultRequest runs a strictly read-only investigation or strict-extract turn.
 type ConsultRequest struct {
+	StartDir                    string                `json:"start_dir,omitempty"`
 	OnQuestion                  NativeQuestionHandler `json:"-"`
 	RunID                       string                `json:"run_id"`
 	SeatID                      string                `json:"seat_id,omitempty"`
@@ -52,6 +53,7 @@ type NativeQuestionHandler func(callID, question string, options []string, answe
 
 // ExecuteRequest runs a scoped task inside an isolated Cell directory.
 type ExecuteRequest struct {
+	StartDir        string                  `json:"start_dir,omitempty"`
 	OnQuestion      NativeQuestionHandler   `json:"-"`
 	ResidentSession bool                    `json:"-"` // service owns a leased, isolated session Cell
 	RunID           string                  `json:"run_id"`

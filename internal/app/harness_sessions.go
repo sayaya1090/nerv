@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/port"
 	"io"
 	"net/url"
 	"os"
@@ -66,6 +67,15 @@ func (s *Service) seatRepoRootPath(st archetype.Seat) string {
 	if st.Zone != zone.Secure {
 		return ""
 	}
+	if st.StartDir != "" {
+		for _, p := range []port.CellProvider{s.cells, s.consultCells} {
+			if provider, ok := p.(interface{ RepositoryRoot(string) string }); ok {
+				if root := provider.RepositoryRoot(st.RepoID); root != "" {
+					return canonicalRepoPath(root)
+				}
+			}
+		}
+	}
 	s.cfgMu.RLock()
 	defer s.cfgMu.RUnlock()
 	if len(s.repos) == 0 {
@@ -80,6 +90,15 @@ func (s *Service) seatRepoRootPath(st archetype.Seat) string {
 		}
 	}
 	return ""
+}
+
+func (s *Service) seatHarnessProjectPath(st archetype.Seat) string {
+	root := s.seatRepoRootPath(st)
+	path, err := archetype.ResolveStartDir(root, st.StartDir)
+	if err != nil {
+		return ""
+	}
+	return path
 }
 
 func compactOneLineTitle(raw string, maxRunes int) string {
@@ -117,7 +136,7 @@ func (s *Service) DiscoverHarnessSessions(ctx context.Context, st archetype.Seat
 	if st.Zone != zone.Secure {
 		return nil
 	}
-	repoPath := s.seatRepoRootPath(st)
+	repoPath := s.seatHarnessProjectPath(st)
 	if repoPath == "" {
 		return nil
 	}
@@ -802,7 +821,7 @@ func (s *Service) LoadHarnessSessionTurns(st archetype.Seat, sessionID string, m
 	if cleanSess == "" || cleanSess == "default" || !validSessionIDPattern.MatchString(cleanSess) {
 		return nil
 	}
-	repoPath := s.seatRepoRootPath(st)
+	repoPath := s.seatHarnessProjectPath(st)
 	if repoPath == "" {
 		return nil
 	}
@@ -1636,7 +1655,7 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 	if cleanSess == "" || cleanSess == "default" || !validSessionIDPattern.MatchString(cleanSess) {
 		return false, nil
 	}
-	repoPath := s.seatRepoRootPath(st)
+	repoPath := s.seatHarnessProjectPath(st)
 	if repoPath == "" {
 		return false, nil
 	}
@@ -1644,7 +1663,11 @@ func (s *Service) StageExistingHarnessSession(ctx context.Context, st archetype.
 	if sessionHome == "" {
 		return false, nil
 	}
-	effWorkdir := canonicalRepoPath(workdir)
+	resolvedStart, err := archetype.ResolveStartDir(workdir, st.StartDir)
+	if err != nil {
+		return false, nil
+	}
+	effWorkdir := canonicalRepoPath(resolvedStart)
 	if effWorkdir == "" {
 		effWorkdir = repoPath
 	}

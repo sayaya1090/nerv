@@ -121,6 +121,19 @@ type DeclassifyApproval struct {
 // appends seat.provisioned to the target Zone's global ledger, and initializes an empty RoleDossier.
 func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zone.EndpointProfile) error {
 	seat.Responsibility = strings.TrimSpace(strings.NewReplacer("|", " ", "\r", " ", "\n", " ").Replace(seat.Responsibility))
+	seat.StartDir = strings.TrimSpace(seat.StartDir)
+	if seat.StartDir == "." {
+		seat.StartDir = ""
+	}
+	if seat.StartDir != "" {
+		if seat.Zone != zone.Secure {
+			return errors.New("start_dir requires a repository-backed secure seat")
+		}
+		if _, err := archetype.ResolveStartDir(s.seatRepoRootPath(seat), seat.StartDir); err != nil {
+			return err
+		}
+		seat.StartDir = filepath.Clean(seat.StartDir)
+	}
 	seat.Instructions = strings.TrimSpace(seat.Instructions)
 	if err := s.checkZoneAllowedByTier(seat.Zone); err != nil {
 		return err
@@ -1535,6 +1548,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 				return waveTaskOutcome{}, epErr
 			}
 			runOut, err = prodDel.Consult(attemptCtx, port.ConsultRequest{
+				StartDir:   seat.StartDir,
 				RunID:      runID,
 				SeatID:     seat.SeatID,
 				SessionID:  effectiveSessionID,
@@ -1573,6 +1587,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 				return waveTaskOutcome{}, epErr
 			}
 			runOut, err = prodDel.Execute(attemptCtx, port.ExecuteRequest{
+				StartDir:      seat.StartDir,
 				RunID:         runID,
 				CellPath:      workCell.Path,
 				Zone:          task.Zone,

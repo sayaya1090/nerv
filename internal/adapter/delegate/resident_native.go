@@ -83,7 +83,7 @@ func (d *CLIDelegate) nativeTurns(w *consultWorker, exited <-chan struct{}, run 
 	}
 }
 
-func (d *CLIDelegate) serveOpenCodeTurns(w *consultWorker, home, bin string, spec SandboxSpec, args, env, secrets []string) error {
+func (d *CLIDelegate) serveOpenCodeTurns(w *consultWorker, home, bin, cwd string, spec SandboxSpec, args, env, secrets []string) error {
 	return d.nativeTurns(w, w.serverExited, func(ctx context.Context, t residentTurn) (port.RunOutput, error) {
 		argv := args
 		if id := readPersistedNativeSessionID(home, "opencode"); id != "" {
@@ -102,7 +102,7 @@ func (d *CLIDelegate) serveOpenCodeTurns(w *consultWorker, home, bin string, spe
 			return port.RunOutput{}, err
 		}
 		cmd := exec.CommandContext(ctx, exe, argv...)
-		cmd.Dir, cmd.Env = spec.Workdir, env
+		cmd.Dir, cmd.Env = cwd, env
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 		cmd.WaitDelay = d.cfg.InterruptGrace

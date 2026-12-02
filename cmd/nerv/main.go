@@ -423,6 +423,7 @@ func cmdSeat(dataDir string, args []string) int {
 	id := fs.String("id", "", "domain seat ID (e.g. orders-api)")
 	arch := fs.String("archetype", "", "execution boundary ID (code-readwrite | code-readonly | external-research)")
 	z := fs.String("zone", "", "security zone (defaults to archetype default_zone)")
+	startDir := fs.String("start-dir", "", "working directory relative to the seat repository (default .)")
 	repoID := fs.String("repo", "", "optional repository ID from [repos.<id>] in nerv.toml")
 	del := fs.String("delegate", "", "optional harness filter")
 	mod := fs.String("model", "", "optional preferred model identifier")
@@ -432,7 +433,7 @@ func cmdSeat(dataDir string, args []string) int {
 	cfgFile := fs.String("config", "", "path to nerv.toml (default $NERV_CONFIG or ./nerv.toml)")
 	ns := fs.String("ns", "", "comma-separated allowed artifact namespaces")
 	if err := fs.Parse(args[1:]); err != nil || *id == "" || *arch == "" {
-		fmt.Fprintln(os.Stderr, "usage: nerv seat add -id orders-api -archetype code-readwrite [-require vision_input] [-repo orders] [-endpoint local-ollama] [-delegate codex] [-model qwen3-coder:30b] -ns \"services/orders/**\"")
+		fmt.Fprintln(os.Stderr, "usage: nerv seat add -id orders-api -archetype code-readwrite [-require vision_input] [-repo orders] [-start-dir services/orders] [-endpoint local-ollama] [-delegate codex] [-model qwen3-coder:30b] -ns \"services/orders/**\"")
 		return 2
 	}
 	spec, ok := archetype.Lookup(archetype.ID(*arch))
@@ -480,7 +481,12 @@ func cmdSeat(dataDir string, args []string) int {
 	for _, tok := range splitCSV(*reqCapsCSV) {
 		reqCaps = append(reqCaps, archetype.Capability(tok))
 	}
-	svc.WithEndpoints(cfg.AllEndpoints()).WithRepos(cfg.Repos).WithDeploymentTier(cfg.DeploymentTier)
+	registrationRepos := cfg.Repos
+	if *repoID == "" && strings.TrimSpace(*startDir) != "" {
+		root, _ := engine.ResolveRepoRoots("", cfg)
+		registrationRepos = map[string]string{"default": root}
+	}
+	svc.WithEndpoints(cfg.AllEndpoints()).WithRepos(registrationRepos).WithDeploymentTier(cfg.DeploymentTier)
 	var ep zone.EndpointProfile
 	if !spec.Legacy {
 		svc.WithExecutionEngine(nil, nil, engine.BuildDelegates(engine.Options{}, cfg, "", nil))
@@ -524,6 +530,7 @@ func cmdSeat(dataDir string, args []string) int {
 		return 1
 	}
 	seat := archetype.Seat{
+		StartDir:             *startDir,
 		SeatID:               *id,
 		ArchetypeID:          spec.ID,
 		Zone:                 seatZone,

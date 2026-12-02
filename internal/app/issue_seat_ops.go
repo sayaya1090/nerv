@@ -697,6 +697,10 @@ func (s *Service) hasPersistedNativeConsultSession(st archetype.Seat, sessionID 
 // the system prompt and encoded project session directories (`.magi-data/projects/<enc>`, `.claude/projects/<enc>`)
 // byte-for-byte identical to existing terminal CLI sessions so Question #1 hits the LLM Prefix KV Cache immediately.
 func (s *Service) preparePersistentSeatSessionWorkspace(ctx context.Context, st archetype.Seat, sessionID, runID string) (string, string, func(), error) {
+	if provider := s.workspaceProvider(st); provider != nil {
+		cell, release, err := s.acquireSeatCell(ctx, provider, st, "", false)
+		return cell.Path, firstNonEmptyStr(st.RepoID, "default"), release, err
+	}
 	if st.Zone == zone.Secure {
 		if repoRoot := s.seatRepoRootPath(st); repoRoot != "" {
 			if stInfo, sErr := os.Stat(repoRoot); sErr == nil && stInfo != nil && stInfo.IsDir() {
@@ -1423,7 +1427,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 			var dErr error
 			if provider != nil {
 				var c port.Cell
-				c, cleanupDir, dErr = provider.AcquireSessionCell(ctx, st.RepoID, st.SeatID, sessID, "", false)
+				c, cleanupDir, dErr = s.acquireSeatCell(ctx, provider, st, "", false)
 				askDir = c.Path
 			} else {
 				askDir, repoLabel, cleanupDir, dErr = s.preparePersistentSeatSessionWorkspace(ctx, st, sessID, inqID)
@@ -1449,6 +1453,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 					cErr = epErr
 				} else {
 					req := port.ConsultRequest{
+						StartDir:                    st.StartDir,
 						RunID:                       inqID,
 						SeatID:                      st.SeatID,
 						SessionID:                   sessID,
@@ -1468,7 +1473,7 @@ func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, sea
 					out, cErr = s.roleTurn(ctx, st, sessID, prompt, func(ctx context.Context, prompt string) (port.RunOutput, error) {
 						req.Prompt = prompt
 						if provider != nil {
-							return del.Execute(ctx, port.ExecuteRequest{ResidentSession: true, RunID: inqID, CellPath: askDir, Zone: st.Zone, DirectPrompt: prompt, Task: pact.Task{Seat: st.SeatID, SessionID: sessID, Zone: st.Zone}, Endpoint: seatEP, Model: st.Model})
+							return del.Execute(ctx, port.ExecuteRequest{StartDir: st.StartDir, ResidentSession: true, RunID: inqID, CellPath: askDir, Zone: st.Zone, DirectPrompt: prompt, Task: pact.Task{Seat: st.SeatID, SessionID: sessID, Zone: st.Zone}, Endpoint: seatEP, Model: st.Model})
 						} else {
 							return del.Consult(ctx, req)
 						}

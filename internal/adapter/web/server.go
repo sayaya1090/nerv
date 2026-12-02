@@ -3317,6 +3317,7 @@ func (s *Server) handleRequestMilestoneWaive(w http.ResponseWriter, r *http.Requ
 
 func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		StartDir             string                 `json:"start_dir,omitempty"`
 		SeatID               string                 `json:"seat_id"`
 		ArchetypeID          archetype.ID           `json:"archetype_id"`
 		Zone                 zone.Zone              `json:"zone,omitempty"`
@@ -3378,6 +3379,7 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 		delName = "codex"
 	}
 	seat := archetype.Seat{
+		StartDir:             req.StartDir,
 		SeatID:               strings.TrimSpace(req.SeatID),
 		ArchetypeID:          spec.ID,
 		Zone:                 seatZone,

@@ -849,6 +849,27 @@ async function run() {
     await handoff.unrouteAll({behavior:'wait'});
     await handoff.close();
 
+    const create = await login(tokens.secure_token,'/seats',page => page.route('**/api/seats?zone=secure',async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.native_routes = [{template:body.templates[0].id,delegate:'codex',zone:'secure'}];
+      await route.fulfill({response,json:body});
+    }));
+    await create.locator('details.new-seat-panel > summary').click();
+    await create.locator('#new-seat-id input').fill('payment-review');
+    await create.locator('#new-seat-responsibility input').fill('Payment review');
+    await create.locator('#new-seat-start-dir input').fill('services/payment');
+    let seatRequest;
+    await create.route('**/api/seats',async route => {
+      seatRequest = route.request().postDataJSON();
+      await route.fulfill({json:{seat_id:'payment-review'}});
+    });
+    await Promise.all([create.waitForResponse(r=>r.url().endsWith('/api/seats') && r.request().method()==='POST'),create.locator('#submit-new-seat').click()]);
+    assert.equal(seatRequest.start_dir,'services/payment');
+    assert.equal(seatRequest.responsibility,'Payment review');
+    await create.unrouteAll({behavior:'wait'});
+    await create.close();
+
     const roles = await login(tokens.secure_token,'/seats');
     await roles.locator('details.seat-switch-box > summary').first().click();
     await roles.locator('details.seat-switch-box .seat-switch-responsibility input').first().fill('release review');

@@ -1452,7 +1452,7 @@ Use available project context. Return only JSON with title (string) and mileston
       }
     }
   }
-  function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv, responsibility) {
+  function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv, responsibility, startDir) {
     const ns = String(namespacesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
     const reqCaps = String(requiredCapabilitiesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
     return postManagerAction("/api/seats", {
@@ -1464,6 +1464,7 @@ Use available project context. Return only JSON with title (string) and mileston
       model: String(model || "").trim(),
       repo_id: String(repoId || "").trim(),
       required_capabilities: reqCaps,
+      start_dir: String(startDir || "").trim(),
       responsibility: String(responsibility || "").trim(),
       instructions: String(instructions || "").trim(),
       allowed_namespaces: ns
