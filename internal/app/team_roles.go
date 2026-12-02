@@ -195,7 +195,7 @@ func (s *Service) roleSessionReceiptPath(z zone.Zone, seatID, session string) st
 	return filepath.Join(filepath.Dir(s.rolePath(z)), "received-"+sanitizeSeatFilename(seatID)+"-"+hex.EncodeToString(sum[:6])+".json")
 }
 
-const teamRolesNoticeVersion = 2
+const teamRolesNoticeVersion = 3
 
 type roleReceipt struct {
 	Revision      int64  `json:"revision"`
@@ -234,7 +234,10 @@ func formatTeamRolesNotice(seatID string, roster TeamRoles) string {
 	if !hasOwn {
 		identity += " (직접 배정된 고정 업무 없음)"
 	}
-	return fmt.Sprintf("[팀 업무 분장 R&R - rev %d]\n%s\n%s", roster.Revision, identity, strings.Join(lines, "\n"))
+	return fmt.Sprintf(
+		"[팀 업무 분장 R&R - rev %d]\n%s\n%s\n협업 핸드오프: 다른 에이전트 담당 업무나 교차 검증이 필요하면 nerv_peers MCP의 list_peers로 대상을 확인한 뒤 request_work 도구로 작업을 핸드오프(위임)하세요.",
+		roster.Revision, identity, strings.Join(lines, "\n"),
+	)
 }
 
 func (s *Service) roleTurn(ctx context.Context, seat archetype.Seat, session, prompt string, call func(context.Context, string) (port.RunOutput, error)) (port.RunOutput, error) {

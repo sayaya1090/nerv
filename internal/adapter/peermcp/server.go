@@ -84,8 +84,11 @@ func toolsList() []any {
 	}
 	return []any{
 		map[string]any{"name": "case_history", "description": "Find case IDs and goals in this zone, or read recorded results by case_id. Optional query filters IDs and goals.", "inputSchema": schema(map[string]any{"case_id": map[string]string{"type": "string"}, "query": map[string]string{"type": "string"}}, []string{})},
-		map[string]any{"name": "seat_instructions", "description": "Read this seat’s configured instructions and explicit operator corrections.", "inputSchema": schema(map[string]any{}, []string{})},
-		map[string]any{"name": "team_roles", "description": "Read current team responsibilities for this zone.", "inputSchema": schema(map[string]any{}, []string{})}, map[string]any{"name": "list_peers", "description": "Find eligible collaborators when your own tools, scope or independent verification are insufficient.", "inputSchema": schema(map[string]any{}, []string{})}, map[string]any{"name": "request_work", "description": "Queue work in a peer's existing session. Continue independent work. NERV sends the result back to this session.", "inputSchema": schema(props, []string{"key", "seat", "request", "expected"})}}
+		map[string]any{"name": "seat_instructions", "description": "Read this seat's configured instructions and explicit operator corrections.", "inputSchema": schema(map[string]any{}, []string{})},
+		map[string]any{"name": "team_roles", "description": "Read current team responsibilities (R&R) for this zone to see which teammate agent owns each area.", "inputSchema": schema(map[string]any{}, []string{})},
+		map[string]any{"name": "list_peers", "description": "List eligible teammate agents (seats) you can hand off or delegate work to when a task belongs to another agent's responsibility, tools, or independent verification.", "inputSchema": schema(map[string]any{}, []string{})},
+		map[string]any{"name": "request_work", "description": "Hand off (delegate) a task to another teammate agent's session via NERV. Use after checking team_roles/list_peers when work belongs to another agent's R&R. Continue independent work while NERV sends the peer's result back to this session.", "inputSchema": schema(props, []string{"key", "seat", "request", "expected"})},
+	}
 }
 func (s *Server) serve(c io.ReadWriter) {
 	lines := bufio.NewScanner(c)
@@ -109,7 +112,12 @@ func (s *Server) serve(c io.ReadWriter) {
 			default:
 				version = "2025-11-25"
 			}
-			result = map[string]any{"protocolVersion": version, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]string{"name": "nerv", "version": "1"}}
+			result = map[string]any{
+				"protocolVersion": version,
+				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"serverInfo":      map[string]string{"name": "nerv", "version": "1"},
+				"instructions":    "NERV multi-agent collaboration and task handoff MCP server. When a task or subtask belongs to another teammate agent's responsibility (R&R) or requires independent verification, call team_roles and list_peers to find the responsible seat and use request_work to hand off (delegate) the work to that peer agent.",
+			}
 		case "ping":
 			result = map[string]any{}
 		case "tools/list":

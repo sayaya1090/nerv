@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,8 +46,22 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 		}
 		return response.Result
 	}
-	if request("initialize", 1)["serverInfo"] == nil || len(request("tools/list", 2)["tools"].([]any)) != 5 {
-		t.Fatal("missing discovery response")
+	initRes := request("initialize", 1)
+	instr, _ := initRes["instructions"].(string)
+	toolsRes := request("tools/list", 2)["tools"].([]any)
+	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "hand off") || len(toolsRes) != 5 {
+		t.Fatalf("missing discovery or handoff instructions: init=%+v tools=%d", initRes, len(toolsRes))
+	}
+	foundHandoff := false
+	for _, rawTool := range toolsRes {
+		tm, _ := rawTool.(map[string]any)
+		if tm["name"] == "request_work" {
+			desc, _ := tm["description"].(string)
+			foundHandoff = strings.Contains(strings.ToLower(desc), "hand off")
+		}
+	}
+	if !foundHandoff {
+		t.Fatal("request_work description should explain task handoff")
 	}
 	if request("tools/call", 3)["isError"] != true {
 		t.Fatal("idle worker accepted tool")
