@@ -44,6 +44,7 @@ public class Inbox implements EntryPoint {
     private final Map<String, String> draftQuestions = new HashMap<>();
     private final Map<String, String> draftSeats = new HashMap<>();
     private final Map<String, String> draftSessions = new HashMap<>();
+    private final Map<String, String> draftHandoffReports = new HashMap<>();
     private final Map<String, String[]> pendingQuestions = new HashMap<>();
     private final Map<String, String[]> failedQuestions = new HashMap<>();
 
@@ -100,34 +101,91 @@ public class Inbox implements EntryPoint {
         draftInstructions.keySet().retainAll(activeKeys);
         draftSeats.keySet().retainAll(activeKeys);
         draftSessions.keySet().retainAll(activeKeys);
-        List<JSONValue> handoffs=values(payload,"remote_requests");
-        for(JSONValue value:handoffs){
-            JSONObject job=value.isObject();if(job==null)continue;
-            panel("handoff/"+str(job,"node")+"/"+str(job,"id"),()->renderHandoff(job),job);
+        List<JSONValue> handoffs = values(payload, "remote_requests");
+        Set<String> activeHandoffKeys = new HashSet<>();
+        for (JSONValue value : handoffs) {
+            JSONObject job = value.isObject();
+            if (job == null) continue;
+            String hKey = str(job, "node") + "/" + str(job, "id");
+            activeHandoffKeys.add(hKey);
+            panel("handoff/" + hKey, () -> renderHandoff(job, hKey), job);
         }
+        draftHandoffReports.keySet().retainAll(activeHandoffKeys);
         if (activeKeys.isEmpty() && handoffs.isEmpty()) {
             panel("empty", () -> empty(detail.isEmpty() ? Labels.t("inbox.s021", "대기 중인 결정이 없습니다.") : Labels.t("inbox.s022", "이 구역에서 해당 항목을 찾을 수 없습니다.")));
         }
     }
 
-    private void renderHandoff(JSONObject job){
-        String node=str(job,"node"), id=str(job,"id"), state=str(job,"status");
-        HTMLElement c=card(Labels.t("remote.request","원격 작업 요청"),str(job,"parent")+" → "+str(job,"seat"),str(job,"zone"));
-        c.setAttribute("data-handoff",node+"/"+id);
-        field(c,Labels.t("seats.remoteNode","원격 노드"),node);
-        field(c,Labels.t("seats.remoteProject","공유 프로젝트"),str(job,"project"));
-        renderMarkdown(c,str(job,"request"));
-        field(c,Labels.t("cases.peerExpected","기대 결과"),str(job,"expected"));
-        if ("running".equals(state)){add(c,"p",Labels.t("remote.running","에이전트 실행 중"));return;}
-        HTMLElement foot=add(c,"footer","");
-        if("review".equals(state)){
-            HTMLElement report=add(c,"md-outlined-text-field","");report.setAttribute("type","textarea");report.setAttribute("label",Labels.t("remote.report","회신 내용"));setFieldValue(report,str(job,"draft"));c.appendChild(foot);
-            action(foot,Labels.t("remote.release","검토한 결과 보내기"),()->Host.decideHandoff(node,id,"release",fieldValue(report)),true);
-        }else{
-            add(c,"p",Labels.t("remote.returnNotice","승인하면 대상 에이전트가 실행합니다. 결과는 검토 후 회신합니다.")).className="panel-sub";c.appendChild(foot);
-            action(foot,Labels.t("remote.approve","실행 승인"),()->Host.decideHandoff(node,id,"approve",""),true);
+    private void renderHandoff(JSONObject job, String hKey) {
+        String node = str(job, "node"), id = str(job, "id"), state = str(job, "status");
+        String zone = str(job, "zone"), project = str(job, "project"), expires = str(job, "expires");
+        String badgeLabel = "review".equals(state)
+                ? Labels.t("remote.status.review", "검토 대기")
+                : ("running".equals(state)
+                ? Labels.t("remote.status.running", "실행 중")
+                : Labels.t("remote.status.pending", "승인 대기"));
+        String tone = "running".equals(state) ? "active" : "warn";
+        HTMLElement c = cardIn(root(), Labels.t("remote.request", "원격 작업 요청"),
+                node + " / " + str(job, "parent") + " → " + str(job, "seat"), badgeLabel, tone);
+        c.setAttribute("data-handoff", hKey);
+        c.classList.add("handoff-card");
+
+        HTMLElement meta = add(c, "div", "");
+        meta.className = "handoff-meta";
+        if (!zone.isEmpty()) {
+            HTMLElement zb = add(meta, "span", zone);
+            zb.className = "badge neutral";
         }
-        action(foot,Labels.t("remote.reject","거절"),()->Host.decideHandoff(node,id,"reject",""),false);
+        if (!project.isEmpty()) {
+            HTMLElement pb = add(meta, "span", project);
+            pb.className = "badge neutral";
+        }
+        if (!expires.isEmpty()) {
+            HTMLElement eb = add(meta, "span", Labels.t("remote.expires", "만료") + ": " + expires);
+            eb.className = "badge neutral";
+        }
+
+        field(c, Labels.t("seats.remoteNode", "원격 노드"), node);
+        if (!project.isEmpty()) field(c, Labels.t("seats.remoteProject", "공유 프로젝트"), project);
+        renderMarkdown(c, str(job, "request"));
+        if (!str(job, "expected").isEmpty()) {
+            field(c, Labels.t("cases.peerExpected", "기대 결과"), str(job, "expected"));
+        }
+        if ("running".equals(state)) {
+            HTMLElement runNote = add(c, "p", Labels.t("remote.running", "에이전트 실행 중"));
+            runNote.className = "inquiry-caution";
+            return;
+        }
+        if ("review".equals(state)) {
+            HTMLElement report = add(c, "md-outlined-text-field", "");
+            report.className = "handoff-report";
+            report.setAttribute("type", "textarea");
+            report.setAttribute("rows", "5");
+            report.setAttribute("label", Labels.t("remote.report", "회신 내용"));
+            String initialDraft = draftHandoffReports.containsKey(hKey) ? draftHandoffReports.get(hKey) : str(job, "draft");
+            setFieldValue(report, initialDraft);
+            report.addEventListener("input", e -> draftHandoffReports.put(hKey, fieldValue(report)));
+            divider(c);
+            HTMLElement foot = add(c, "footer", "");
+            actionWithIcon(foot, Labels.t("remote.release", "검토한 결과 보내기"), () -> {
+                String text = fieldValue(report);
+                draftHandoffReports.remove(hKey);
+                Host.decideHandoff(node, id, "release", text);
+            }, true, Icons.CIRCLE_CHECK_SOLID, false);
+            actionWithIcon(foot, Labels.t("remote.reject", "거절"), () -> {
+                draftHandoffReports.remove(hKey);
+                Host.decideHandoff(node, id, "reject", "");
+            }, false, Icons.BAN, false);
+        } else {
+            HTMLElement notice = add(c, "p", Labels.t("remote.returnNotice", "승인하면 대상 에이전트가 실행합니다. 결과는 검토 후 회신합니다."));
+            notice.className = "inquiry-caution";
+            divider(c);
+            HTMLElement foot = add(c, "footer", "");
+            actionWithIcon(foot, Labels.t("remote.approve", "실행 승인"),
+                    () -> Host.decideHandoff(node, id, "approve", ""), true, Icons.CIRCLE_CHECK_SOLID, false);
+            actionWithIcon(foot, Labels.t("remote.reject", "거절"),
+                    () -> Host.decideHandoff(node, id, "reject", ""), false, Icons.BAN, false);
+        }
     }
 
     private void renderDecision(JSONObject payload, JSONObject row, String id, String caseId, String cardKey) {

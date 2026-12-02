@@ -55,12 +55,17 @@ public class Settings implements EntryPoint {
             return;
         }
 
-        HTMLElement access=add(root(),"section",""); access.className="flow-panel form-panel";
-        HTMLElement header=add(access,"header","");header.className="panel-head";
-        add(header,"h3",Labels.t("auth.access","사용자 및 로그인"));
-        HTMLElement actions=add(access,"footer","");actions.className="form-actions";
-        actionWithIcon(actions,Labels.t("auth.users","사용자 관리"),Host::manageUsers,false,Icons.USERS,false).id="manage-users";
-        actionWithIcon(actions,Labels.t("auth.provider","OIDC 공급자"),Host::configureOIDC,false,Icons.KEY,false).id="configure-oidc";
+        HTMLElement access = add(root(), "section", "");
+        access.className = "flow-panel form-panel";
+        HTMLElement header = add(access, "div", "");
+        header.className = "panel-head";
+        add(header, "p", "ACCESS & IDENTITY").className = "panel-kicker";
+        add(header, "h2", Labels.t("auth.access", "사용자 및 로그인")).className = "panel-title";
+        add(header, "p", Labels.t("auth.accessSub", "로컬 계정 및 OIDC(SSO) 로그인, 역할별 접근 범위와 원격 작업 승인 담당 에이전트를 관리합니다.")).className = "panel-sub";
+        HTMLElement actions = add(access, "div", "");
+        actions.className = "form-actions";
+        actionWithIcon(actions, Labels.t("auth.users", "사용자 관리"), Host::manageUsers, true, Icons.USERS, false).id = "manage-users";
+        actionWithIcon(actions, Labels.t("auth.provider", "OIDC 공급자"), Host::configureOIDC, false, Icons.KEY, false).id = "configure-oidc";
         renderDoctorPanel();
         renderRuntimeConfigEditor(payload);
     }

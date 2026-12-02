@@ -97,7 +97,7 @@ public class Seats implements EntryPoint {
         }
         String localNode=str(payload,"local_node");
         if (!localNode.isEmpty() || !values(payload,"remote_nodes").isEmpty()) {
-            panel("local-node", () -> nodeHeading(Labels.t("cluster.local","이 노드"), localNode), localNode);
+            panel("local-node", () -> nodeHeading(Labels.t("cluster.local","이 노드"), localNode, "active"), localNode);
         }
         int seatCards = 0;
         for (JSONValue value : values(payload, "seats")) {
@@ -116,15 +116,21 @@ public class Seats implements EntryPoint {
             String project=str(node,"project"), seatZone=str(node,"zone");
             List<JSONValue> seats=values(node,"seats");
             String summary=!online ? Labels.t("seats.disconnected","연결 안 됨") : seats.isEmpty() ? Labels.t("cluster.empty","이 구역에 표시할 에이전트가 없습니다.") : Labels.t("seats.connected","연결됨");
-            panel("remote-node/"+owner, () -> nodeHeading(owner,summary),owner,summary);
+            String headingTone = !online ? "error" : (seats.isEmpty() ? "neutral" : "done");
+            panel("remote-node/"+owner, () -> nodeHeading(owner, summary, headingTone), owner, summary);
             if (!online) continue;
             for(JSONValue seatValue:seats){
                 JSONObject seat=seatValue.isObject(); if(seat==null)continue;
                 String id=str(seat,"id");
                 panel("remote-seat/"+owner+"/"+id,()->{
-                    HTMLElement c=card(Labels.t("seats.remoteReadOnly","원격 · 읽기 전용"),id,seatZone);
+                    boolean busy = bool(seat, "busy");
+                    HTMLElement c = cardIn(root(),
+                            Labels.t("seats.remoteReadOnly", "원격 읽기 전용"),
+                            id,
+                            busy ? Labels.t("seats.remoteBusy", "작업 중") : Labels.t("seats.remoteIdle", "대기 중"),
+                            busy ? "active" : "neutral");
                     c.setAttribute("data-remote-seat",owner+"/"+id);
-                    field(c,Labels.t("seats.remoteObserved","마지막 확인 상태"),bool(seat,"busy") ? Labels.t("seats.remoteBusy","작업 중") : Labels.t("seats.remoteIdle","실행 중인 작업 없음"));
+                    if(!seatZone.isEmpty()) field(c, Labels.t("shell.zone", "보안 구역"), seatZone);
                     field(c,Labels.t("seats.remoteProject","공유 프로젝트"),project);
                     if(!str(seat,"role").isEmpty())field(c,Labels.t("seats.responsibility","담당 업무 (R&R)"),str(seat,"role"));
                     if(!str(seat,"environment").isEmpty())field(c,Labels.t("seats.remoteEnvironment","테스트 환경"),str(seat,"environment"));
@@ -136,9 +142,14 @@ public class Seats implements EntryPoint {
         }
     }
 
-    private void nodeHeading(String title,String subtitle){
+    private void nodeHeading(String title, String subtitle, String tone){
         HTMLElement head=add(root(),"header",""); head.className="seat-node-heading";
-        add(head,"h2",title); if(!subtitle.isEmpty())add(head,"small",subtitle);
+        Icons.inline(head, Icons.SERVER);
+        add(head,"h2",title);
+        if(!subtitle.isEmpty()) {
+            HTMLElement badge = add(head,"span",subtitle);
+            badge.className = "badge " + (tone == null || tone.isEmpty() ? "neutral" : tone);
+        }
     }
     private Runnable[] focusSeatOutWrapper() {
         return focusSeatInConsole;
