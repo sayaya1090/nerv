@@ -1214,10 +1214,15 @@ public class Cases implements EntryPoint {
         if (!str(row, "goal").equals(title.textContent)) title.textContent = str(row, "goal");
         elemental2.dom.Element badge = detailCard.querySelector("header small");
         if (badge != null && !stateLabel(state).equals(badge.textContent)) badge.textContent = stateLabel(state);
-        panelAt((HTMLElement) detailCard.querySelector(".case-stage-summary"), "summary", () -> {
-            externalLinks(root(), values(row, "external_links"));
-            dynamicStageStepper(root(), parseCaseSteps(row), state);
-        }, fields(row, "external_links", "steps", "state"));
+        HTMLElement summary = (HTMLElement) detailCard.querySelector(".case-stage-summary");
+        panelAt(summary, "summary-links", () -> externalLinks(root(), values(row, "external_links")), row.get("external_links"));
+        HTMLElement track = panelAt(summary, "summary-steps", () -> {
+            HTMLElement bar = add(root(), "div", "");
+            bar.className = "stage-stepper";
+            bar.setAttribute("role", "group");
+            bar.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
+        });
+        dynamicStageStepper(track, parseCaseSteps(row), state);
 
         String resolvedDetailSess = resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
         String detailAgentState = resolveSeatRuntimeState(payload, str(row, "assigned_seat"), str(row, "assigned_session"));

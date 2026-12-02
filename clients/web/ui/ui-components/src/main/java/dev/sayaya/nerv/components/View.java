@@ -512,40 +512,28 @@ public class View {
         }
     }
 
-    public static void dynamicStageStepper(Element parent, List<CaseStepItem> steps, String state) {
-        if (steps == null || steps.isEmpty()) {
-            boolean isDone = "verified".equals(state) || "closed".equals(state);
-            boolean isAlert = "at_risk".equals(state) || "blocked_on_decision".equals(state);
-            HTMLElement bar = add(parent, "div", "");
-            bar.className = "stage-stepper";
-            bar.setAttribute("role", "group");
-            bar.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
-            HTMLElement pill = add(bar, "span", "");
-            pill.className = "stepper-pill";
-            String st = isDone ? "done" : (isAlert ? "alert" : "pending");
-            pill.setAttribute("data-step", st);
-            if ("done".equals(st)) Icons.inline(pill, Icons.CHECK);
-            else if ("alert".equals(st)) Icons.inline(pill, Icons.TRIANGLE_EXCLAMATION_SOLID);
-            pill.appendChild(DomGlobal.document.createTextNode(isDone
-                    ? Labels.t("view.s020", "검증 통과")
-                    : Labels.t("cases.planWait", "담당 에이전트 작업 단계(Todo) 수립 대기")));
-            return;
+    public static void dynamicStageStepper(HTMLElement track, List<CaseStepItem> steps, String state) {
+        if (steps.isEmpty()) {
+            boolean done = "verified".equals(state) || "closed".equals(state);
+            boolean alert = "at_risk".equals(state) || "blocked_on_decision".equals(state);
+            updateStagePill(track, "summary-empty", done ? "done" : alert ? "alert" : "pending",
+                    done ? Labels.t("view.s020", "검증 통과") : Labels.t("cases.planWait", "담당 에이전트 작업 단계(Todo) 수립 대기"));
         }
-        HTMLElement bar = add(parent, "div", "");
-        bar.className = "stage-stepper";
-        bar.setAttribute("role", "group");
-        bar.setAttribute("aria-label", Labels.t("view.s021", "진행 단계"));
         for (int i = 0; i < steps.size(); i++) {
             CaseStepItem item = steps.get(i);
-            String stepState = mapCaseStepTone(item.status);
-            HTMLElement pill = add(bar, "span", "");
-            pill.className = "stepper-pill";
-            pill.setAttribute("data-step", stepState);
-            if ("done".equals(stepState)) Icons.inline(pill, Icons.CHECK);
-            else if ("alert".equals(stepState)) Icons.inline(pill, Icons.TRIANGLE_EXCLAMATION_SOLID);
-            else if ("active".equals(stepState)) Icons.inline(pill, Icons.BOLT);
-            pill.appendChild(DomGlobal.document.createTextNode((i + 1) + ". " + item.title));
+            updateStagePill(track, "summary-step-" + item.stepId, mapCaseStepTone(item.status), (i + 1) + ". " + item.title);
         }
+    }
+
+    private static void updateStagePill(HTMLElement track, String key, String tone, String label) {
+        HTMLElement pill = panelAt(track, key, () -> add(root(), "span", "").className = "stepper-pill");
+        if (tone.equals(pill.getAttribute("data-step")) && label.equals(pill.textContent)) return;
+        pill.setAttribute("data-step", tone);
+        pill.textContent = "";
+        if ("done".equals(tone)) Icons.inline(pill, Icons.CHECK);
+        else if ("alert".equals(tone)) Icons.inline(pill, Icons.TRIANGLE_EXCLAMATION_SOLID);
+        else if ("active".equals(tone)) Icons.inline(pill, Icons.BOLT);
+        pill.appendChild(DomGlobal.document.createTextNode(label));
     }
 
     private static String mapCaseStepTone(String status) {

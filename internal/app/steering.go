@@ -93,6 +93,7 @@ func effectiveVisibilityZone(caseZone, itemZone zone.Zone) zone.Zone {
 }
 
 type activeRunEntry struct {
+	todoLines     todoLineBuffer
 	info          ActiveRunInfo
 	cancel        context.CancelFunc
 	runFile       string
@@ -565,6 +566,43 @@ func (s *Service) ListActiveRunsWithOpenCases(readerZone zone.Zone, openCases ma
 	return out
 }
 
+type todoLineBuffer struct {
+	pending []byte
+	skip    bool
+}
+
+// Text deltas have no semantic boundary. Only a newline or a complete native
+// JSON event commits a record. Drop oversized lines through their delimiter.
+func (b *todoLineBuffer) feed(chunk string) []string {
+	// A harness can publish a native plan between two assistant text deltas.
+	if record := strings.TrimSpace(chunk); strings.HasPrefix(record, "{") && json.Valid([]byte(record)) {
+		return []string{record}
+	}
+	var records []string
+	for chunk != "" {
+		part, rest, complete := strings.Cut(chunk, "\n")
+		if len(part)+len(b.pending) > 1024*1024 {
+			b.skip = true
+			b.pending = nil
+		}
+		if !b.skip {
+			b.pending = append(b.pending, part...)
+			if !complete && strings.HasSuffix(strings.TrimSpace(part), "}") {
+				complete = json.Valid(b.pending)
+			}
+			if complete {
+				records = append(records, string(b.pending))
+				b.pending = nil
+			}
+		}
+		if complete {
+			b.skip = false
+		}
+		chunk = rest
+	}
+	return records
+}
+
 // UpdateActiveRunOutput appends a normalized live output chunk onto a running Delegate's tail buffer,
 // scrubbing secrets across chunk boundaries and coalescing on-disk `active-runs` writes to avoid per-line I/O amplification.
 func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
@@ -572,6 +610,7 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 		return
 	}
 	secrets := s.collectRuntimeSecretLiterals()
+	var records []string
 	var updatedInfo ActiveRunInfo
 	var runFile string
 	writeNow := false
@@ -580,6 +619,9 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 	s.activeRunsMu.Lock()
 	ent, ok := s.activeRuns[runID]
 	if ok {
+		if ent.info.CaseID != "" && ent.info.Mode != "peer" {
+			records = ent.todoLines.feed(chunk)
+		}
 		combined := zone.RedactSecrets(ent.info.LatestOutput+chunk, secrets...)
 		ent.info.LatestOutput = trimUTF8Tail(combined, maxAgentOutputExcerptBytes)
 		if hl := extractLastNonEmptyLine(ent.info.LatestOutput, maxAgentOutputHeadlineRunes); hl != "" {
@@ -620,13 +662,8 @@ func (s *Service) UpdateActiveRunOutput(runID, chunk string) {
 	if ok && writeNow && runFile != "" {
 		s.persistActiveRunIfLive(runID, runFile)
 	}
-	if ok && updatedInfo.CaseID != "" && updatedInfo.Mode != "peer" {
-		output := updatedInfo.LatestOutput
-		// Some adapters emit complete JSON events without a trailing newline.
-		if strings.HasPrefix(strings.TrimSpace(chunk), "{") && json.Valid([]byte(chunk)) {
-			output = zone.RedactSecrets(chunk, secrets...)
-		}
-		s.maybeExtractAndSaveCaseSteps(updatedInfo.CaseID, updatedInfo.Zone, updatedInfo.TaskID, updatedInfo.SeatID, updatedInfo.SessionID, output)
+	for _, record := range records {
+		s.maybeExtractAndSaveCaseSteps(updatedInfo.CaseID, updatedInfo.Zone, updatedInfo.TaskID, updatedInfo.SeatID, updatedInfo.SessionID, zone.RedactSecrets(record, secrets...))
 	}
 	if ok {
 		s.notifyRuntimeChange(updatedInfo.Zone)
@@ -1245,6 +1282,14 @@ func (s *Service) RecordCaseAgentOutput(caseZone zone.Zone, entry CaseAgentOutpu
 	}
 	entry.Zone = effectiveVisibilityZone(caseZone, entry.Zone)
 	if entry.Mode != "assessment" && entry.Mode != "dispatch" && entry.Status != "interrupted" && rawExcerpt != "" {
+		if entry.Status == "completed" {
+			s.activeRunsMu.Lock()
+			ent := s.activeRuns[entry.RunID]
+			s.activeRunsMu.Unlock()
+			if ent.info.CaseID == entry.CaseID && len(ent.todoLines.pending) != 0 {
+				s.maybeExtractAndSaveCaseSteps(entry.CaseID, entry.Zone, entry.TaskID, entry.SeatID, entry.SessionID, zone.RedactSecrets(string(ent.todoLines.pending), secrets...))
+			}
+		}
 		s.maybeExtractAndSaveCaseSteps(entry.CaseID, entry.Zone, entry.TaskID, entry.SeatID, entry.SessionID, rawExcerpt)
 	}
 	entry.RequestPrompt = trimUTF8Head(strings.TrimSpace(zone.RedactSecrets(entry.RequestPrompt, secrets...)), maxAgentOutputExcerptBytes)

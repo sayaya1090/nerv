@@ -61,6 +61,7 @@ type AutonomousSolveResult struct {
 
 var (
 	stepCompletionKinds = []string{"report", "change", "go-test", "change+go-test"}
+	todoOrdinalRe       = regexp.MustCompile(`^[0-9]+[.)](?:[[:space:]]*([^0-9[:space:]].*)|[[:space:]]+(.+)|$)`)
 	mdChecklistLineRe   = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])\s+\[([ xX\-~>!])\]\s+(.+?)\s*$`)
 	stepSeatAtRe        = regexp.MustCompile(`^@([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?:\s*[:\-]\s*|\s+)(.+)$`)
 	stepSeatBracketRe   = regexp.MustCompile(`^\[([A-Za-z0-9][A-Za-z0-9._-]{0,63})\]\s+(.+)$`)
@@ -306,6 +307,16 @@ func ExtractAgentTodoSteps(raw string) []CaseStep {
 	return steps
 }
 
+// todoTitleKey treats Markdown list numbering as presentation. A numeric
+// version such as 2.0 remains part of the task name.
+func todoTitleKey(title string) string {
+	title = strings.Join(strings.Fields(title), " ")
+	if match := todoOrdinalRe.FindStringSubmatch(title); match != nil {
+		return match[1] + match[2]
+	}
+	return title
+}
+
 // Structured plans are snapshots. A prose checklist may report only the items that changed.
 func extractTodoUpdate(raw string) ([]CaseStep, bool) {
 	if strings.TrimSpace(raw) == "" {
@@ -313,7 +324,8 @@ func extractTodoUpdate(raw string) ([]CaseStep, bool) {
 	}
 	var latestStructured []CaseStep
 	lines := strings.Split(raw, "\n")
-	for _, line := range lines {
+	afterSnapshot := 0
+	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if !strings.HasPrefix(trimmed, "{") {
 			continue
@@ -322,23 +334,21 @@ func extractTodoUpdate(raw string) ([]CaseStep, bool) {
 		if json.Unmarshal([]byte(trimmed), &obj) == nil {
 			if cand := extractTodoStepsFromJSONMap(obj, 0); cand != nil {
 				latestStructured = cand
+				afterSnapshot = i + 1
 			}
 		}
 	}
-	if latestStructured != nil {
-		return normalizeCaseStepsSlice(latestStructured, ""), true
-	}
-
 	var mdSteps []CaseStep
 	indexByTitle := make(map[string]int)
-	for _, line := range lines {
+	for _, line := range lines[afterSnapshot:] {
 		m := mdChecklistLineRe.FindStringSubmatch(line)
 		if len(m) != 3 {
 			continue
 		}
 		mark := m[1]
 		title := strings.TrimSpace(m[2])
-		if title == "" {
+		key := todoTitleKey(title)
+		if key == "" {
 			continue
 		}
 		st := "pending"
@@ -350,16 +360,23 @@ func extractTodoUpdate(raw string) ([]CaseStep, bool) {
 		case "!":
 			st = "failed"
 		}
-		if idx, exists := indexByTitle[title]; exists {
+		if idx, exists := indexByTitle[key]; exists {
 			mdSteps[idx].Status = st
 			continue
 		}
-		indexByTitle[title] = len(mdSteps)
+		indexByTitle[key] = len(mdSteps)
 		mdSteps = append(mdSteps, CaseStep{
 			StepID: fmt.Sprintf("step_%d", len(mdSteps)+1),
 			Title:  title,
 			Status: st,
 		})
+	}
+	if latestStructured != nil {
+		steps := normalizeCaseStepsSlice(latestStructured, "")
+		if len(mdSteps) > 0 {
+			steps = mergeTodoUpdate(steps, normalizeCaseStepsSlice(mdSteps, ""), false)
+		}
+		return steps, true
 	}
 	if len(mdSteps) > 0 {
 		return normalizeCaseStepsSlice(mdSteps, ""), false
@@ -700,16 +717,42 @@ func mergeTodoUpdate(existing, extracted []CaseStep, snapshot bool) []CaseStep {
 	if snapshot || len(existing) == 0 {
 		return extracted
 	}
-	existing = slices.Clone(existing)
+	// Old stream readers persisted number-only fragments and later appended
+	// the complete item. Repair the unassigned, generated entries when a
+	// matching checklist arrives, retaining the first real node's identity.
+	numbered := make(map[string]bool)
+	updated := make(map[string]bool)
+	for _, step := range extracted {
+		updated[todoTitleKey(step.Title)] = true
+	}
+	for _, list := range [][]CaseStep{existing, extracted} {
+		for _, step := range list {
+			if end := strings.IndexAny(step.Title, ".)"); end >= 0 && todoTitleKey(step.Title) != "" && todoOrdinalRe.MatchString(step.Title) && updated[todoTitleKey(step.Title)] {
+				numbered[step.Title[:end+1]] = true
+			}
+		}
+	}
 	index := make(map[string]int, len(existing))
 	used := make(map[string]bool, len(existing))
-	for i, step := range existing {
-		index[step.Title] = i
+	retained := make([]CaseStep, 0, len(existing))
+	for _, step := range existing {
 		used[step.StepID] = true
+		key := todoTitleKey(step.Title)
+		if strings.HasPrefix(step.StepID, "step_") && step.AssignedSeat == "" && step.AssignedSession == "" && step.Completion == "" && step.Detail == "" && len(step.Todos) == 0 {
+			if key == "" && numbered[step.Title] {
+				continue
+			}
+			if _, duplicate := index[key]; duplicate && updated[key] {
+				continue
+			}
+		}
+		index[key] = len(retained)
+		retained = append(retained, step)
 	}
+	existing = retained
 	next := len(existing) + 1
 	for _, update := range extracted {
-		if idx, found := index[update.Title]; found {
+		if idx, found := index[todoTitleKey(update.Title)]; found {
 			existing[idx].Status = update.Status
 			continue
 		}
@@ -720,7 +763,7 @@ func mergeTodoUpdate(existing, extracted []CaseStep, snapshot bool) []CaseStep {
 				break
 			}
 		}
-		index[update.Title] = len(existing)
+		index[todoTitleKey(update.Title)] = len(existing)
 		existing = append(existing, update)
 	}
 	return existing

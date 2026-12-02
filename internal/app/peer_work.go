@@ -430,19 +430,26 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		defer finish()
 		_, syncBack := s.StageExistingHarnessSession(runCtx, st, p.ToSession, wc.Path)
 		var todoMu sync.Mutex
+		var lines todoLineBuffer
 		var todos []CaseStep
 		observe := func(text string) {
 			update, snapshot := extractTodoUpdate(text)
 			if snapshot || len(update) > 0 {
-				todoMu.Lock()
 				todos = mergeTodoUpdate(todos, update, snapshot)
 				if p.ChildCase != "" {
 					_, _ = s.SaveCaseSteps(c.ID, c.Zone, todos)
 				}
-				todoMu.Unlock()
 			}
 		}
-		outFn := func(chunk string) { s.UpdateActiveRunOutput(p.ID, chunk); observe(chunk) }
+		secrets := s.collectRuntimeSecretLiterals()
+		outFn := func(chunk string) {
+			s.UpdateActiveRunOutput(p.ID, chunk)
+			todoMu.Lock()
+			defer todoMu.Unlock()
+			for _, record := range lines.feed(chunk) {
+				observe(zone.RedactSecrets(record, secrets...))
+			}
+		}
 		d := s.delegates[st.Delegate]
 		var out port.RunOutput
 		var before map[string]string
@@ -470,8 +477,9 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		if out.NeedsUserInput {
 			return fmt.Errorf("동료에게 추가 입력이 필요합니다. %s %s", out.QuestionText, p.Result)
 		}
-		observe(p.Result)
 		todoMu.Lock()
+		observe(zone.RedactSecrets(string(lines.pending), secrets...))
+		observe(zone.RedactSecrets(p.Result, secrets...))
 		reason := unfinishedTodoReason(todos)
 		todoMu.Unlock()
 		if reason != "" {
