@@ -5292,8 +5292,8 @@ details[open] > .doc-reader-summary,
 }
 #user-form.user-form-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 16px;
+  grid-template-columns: minmax(120px, 150px) minmax(220px, 1fr) minmax(110px, 140px) minmax(140px, 175px);
+  gap: 12px 14px;
   padding-top: 12px;
   border-top: 1px solid var(--md-sys-color-outline-variant);
 }
@@ -5302,11 +5302,14 @@ details[open] > .doc-reader-summary,
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
   font-size: 0.82rem;
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
 }
 #user-form :is(input, select) {
+  width: 100%;
+  min-width: 0;
   font: inherit;
   font-size: 0.92rem;
   font-weight: 400;
@@ -5459,6 +5462,11 @@ details[open] > .doc-reader-summary,
 #external-login:not([hidden]) {
   display: inline-flex;
   margin-top: 4px;
+}
+@media (max-width: 860px) {
+  #user-form.user-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 @media (max-width: 600px) {
   #user-form.user-form-grid {

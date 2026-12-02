@@ -450,6 +450,19 @@ async function run() {
     // Settings & Doctor screen + non-destructive connector field merge:
     await manager.locator('#open-settings').click();
     await manager.locator('.doctor-panel').waitFor();
+    const userFormLayout = await manager.evaluate(() => {
+      const form = document.getElementById('user-form');
+      const ids = ['user-type', 'user-subject', 'user-role', 'user-scope'];
+      const rects = ids.map(id => document.getElementById(id).getBoundingClientRect());
+      const formRect = form.getBoundingClientRect();
+      return {
+        singleRow: rects.every(r => Math.abs(r.top - rects[0].top) <= 2),
+        fitsForm: rects.every(r => r.right <= formRect.right + 1),
+        subjectWidest: rects[1].width > rects[0].width && rects[1].width > rects[2].width && rects[1].width > rects[3].width
+      };
+    });
+    assert(userFormLayout.singleRow && userFormLayout.fitsForm && userFormLayout.subjectWidest,
+      'local user management inputs must sit in one proportioned row on desktop: ' + JSON.stringify(userFormLayout));
     await manager.getByText('정상 통과', {exact: true}).first().waitFor();
     await manager.getByText('opencode v2.2.7', {exact: false}).first().waitFor();
     await manager.locator('#add-int-name input').fill('github-orders');
