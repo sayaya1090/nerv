@@ -237,7 +237,7 @@ func (ms MilestoneStatus) Valid() bool {
 type TestMilestone struct {
 	MilestoneID     string          `json:"milestone_id"`
 	Title           string          `json:"title"`
-	OwnerSeat       string          `json:"owner_seat"`
+	OwnerSeat       string          `json:"owner_seat,omitempty"`
 	PlannedDate     string          `json:"planned_date"`
 	CompletedAt     string          `json:"completed_at,omitempty"`
 	Status          MilestoneStatus `json:"status"`
@@ -612,8 +612,13 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 			rep.Blockers = append(rep.Blockers, fmt.Sprintf("테스트 면제(waived) 미승인 또는 대상 불일치: %s (전용 milestone_waive → approve_waive 결정 필요)", m.Title))
 			continue
 		}
-		rep.Blockers = append(rep.Blockers, fmt.Sprintf("테스트 일정 미통과: %s (%s, 담당: %s, 예정: %s)",
-			m.Title, m.Status, m.OwnerSeat, m.PlannedDate))
+		if owner := strings.TrimSpace(m.OwnerSeat); owner != "" {
+			rep.Blockers = append(rep.Blockers, fmt.Sprintf("테스트 일정 미통과: %s (%s, 담당: %s, 예정: %s)",
+				m.Title, m.Status, owner, m.PlannedDate))
+		} else {
+			rep.Blockers = append(rep.Blockers, fmt.Sprintf("테스트 일정 미통과: %s (%s, 예정: %s)",
+				m.Title, m.Status, m.PlannedDate))
+		}
 	}
 	for _, issID := range r.IncludedIssue {
 		iss, ok := issues[issID]
@@ -696,8 +701,12 @@ func RenderReleaseMarkdown(r Release, issues map[string]Issue, resolvedDecisions
 		if m.ArtifactURI != "" {
 			art = "`" + m.ArtifactURI + "`"
 		}
-		fmt.Fprintf(&b, "| `%s` | %s | `%s` | %s | `%s` | %s |\n",
-			m.MilestoneID, m.Title, m.OwnerSeat, m.PlannedDate, m.Status, art)
+		owner := "—"
+		if strings.TrimSpace(m.OwnerSeat) != "" {
+			owner = "`" + strings.TrimSpace(m.OwnerSeat) + "`"
+		}
+		fmt.Fprintf(&b, "| `%s` | %s | %s | %s | `%s` | %s |\n",
+			m.MilestoneID, m.Title, owner, m.PlannedDate, m.Status, art)
 	}
 	b.WriteString("\n")
 
