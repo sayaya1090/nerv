@@ -121,6 +121,16 @@ type DeclassifyApproval struct {
 // appends seat.provisioned to the target Zone's global ledger, and initializes an empty RoleDossier.
 func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zone.EndpointProfile) error {
 	seat.Responsibility = strings.TrimSpace(strings.NewReplacer("|", " ", "\r", " ", "\n", " ").Replace(seat.Responsibility))
+	if seat.Folder != "" {
+		if seat.Zone != zone.Secure || seat.StartDir != "" || seat.RepoID != "" {
+			return errors.New("folder requires a secure seat and is exclusive with repo_id and start_dir")
+		}
+		folder, err := s.InspectSeatFolder(ctx, seat.Folder)
+		if err != nil {
+			return err
+		}
+		seat.Folder, seat.RepoRoot, seat.RepoID = folder.Path, folder.RepoRoot, folder.RepoID
+	}
 	seat.StartDir = strings.TrimSpace(seat.StartDir)
 	if seat.StartDir == "." {
 		seat.StartDir = ""
@@ -194,6 +204,24 @@ func (s *Service) ProvisionSeat(ctx context.Context, seat archetype.Seat, ep zon
 	}
 	if err := s.validateSeatRepoID(seat.RepoID); err != nil {
 		return err
+	}
+	if seat.DedicatedFolder {
+		if seat.Zone != zone.Secure || seat.StartDir != "" || seat.RepoID != "" || s.stateRoot == "" {
+			return errors.New("dedicated folder requires a secure seat with persistent state")
+		}
+		path := filepath.Join(s.stateRoot, "seat-folders", fmt.Sprintf("%x", sha256.Sum256([]byte(seat.SeatID))))
+		if err := os.MkdirAll(path, 0700); err != nil {
+			return err
+		}
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return err
+		}
+		f, err := s.InspectSeatFolder(ctx, abs)
+		if err != nil {
+			return err
+		}
+		seat.Folder, seat.RepoRoot, seat.RepoID = f.Path, f.RepoRoot, f.RepoID
 	}
 	b, err := json.Marshal(seat)
 	if err != nil {
@@ -1196,6 +1224,9 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 
 	seat := seats[task.Seat]
 	repoID := effectiveTaskRepoID(task, seat)
+	if err := s.validateManagedFolderRepo(seat, repoID); err != nil {
+		return waveTaskOutcome{}, err
+	}
 
 	// 0. Idempotent Checkpoint Resume: if this exact (pact_sha256, task_id) already passed its Gate
 	//    in an earlier interrupted run (or had a verify_quorum=2 split verdict explicitly accepted via

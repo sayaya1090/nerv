@@ -417,6 +417,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/seats", s.handleSeats)
 	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions", s.handleSearchSeatSessions)
 	s.mux.HandleFunc("GET /api/seats/{seatID}/sessions/{sessionID}", s.handleSeatSessionTranscript)
+	s.mux.HandleFunc("GET /api/seat-folder", s.handleSeatFolder)
 	s.mux.HandleFunc("POST /api/seats", s.handleProvisionSeat)
 	s.mux.HandleFunc("POST /api/team-roles", s.handleTeamRoles)
 	s.mux.HandleFunc("POST /api/judges", s.handleSaveJudge)
@@ -3315,8 +3316,22 @@ func (s *Server) handleRequestMilestoneWaive(w http.ResponseWriter, r *http.Requ
 	})
 }
 
+func (s *Server) handleSeatFolder(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "manager access required")
+		return
+	}
+	result, err := s.svc.InspectSeatFolder(r.Context(), r.URL.Query().Get("path"))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeNoStoreJSON(w, http.StatusOK, result)
+}
+
 func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Folder               *string                `json:"folder,omitempty"`
 		StartDir             string                 `json:"start_dir,omitempty"`
 		SeatID               string                 `json:"seat_id"`
 		ArchetypeID          archetype.ID           `json:"archetype_id"`
@@ -3392,6 +3407,10 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 		Instructions:         req.Instructions,
 		ToolPresets:          spec.DefaultPresetsForZone(seatZone),
 		AllowedNamespaces:    req.AllowedNamespaces,
+	}
+	if req.Folder != nil {
+		seat.Folder = strings.TrimSpace(*req.Folder)
+		seat.DedicatedFolder = seat.Folder == ""
 	}
 	if err := s.svc.ProvisionSeat(r.Context(), seat, ep); err != nil {
 		status := http.StatusBadRequest

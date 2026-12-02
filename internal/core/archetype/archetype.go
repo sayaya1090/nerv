@@ -320,6 +320,9 @@ func (spec Spec) DefaultPresetsForZone(z zone.Zone) []ToolPreset {
 // Seat is a standing agent instance provisioned from an execution-boundary Template, carrying optional
 // operator-selected RequiredCapabilities and behavioral Instructions.
 type Seat struct {
+	DedicatedFolder      bool         `json:"-"`
+	Folder               string       `json:"folder,omitempty"`
+	RepoRoot             string       `json:"repo_root,omitempty"`
 	StartDir             string       `json:"start_dir,omitempty"`
 	SeatID               string       `json:"seat_id"`
 	ArchetypeID          ID           `json:"archetype_id"`

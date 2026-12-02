@@ -697,7 +697,7 @@ func (s *Service) hasPersistedNativeConsultSession(st archetype.Seat, sessionID 
 // the system prompt and encoded project session directories (`.magi-data/projects/<enc>`, `.claude/projects/<enc>`)
 // byte-for-byte identical to existing terminal CLI sessions so Question #1 hits the LLM Prefix KV Cache immediately.
 func (s *Service) preparePersistentSeatSessionWorkspace(ctx context.Context, st archetype.Seat, sessionID, runID string) (string, string, func(), error) {
-	if provider := s.workspaceProvider(st); provider != nil {
+	if provider := s.workspaceProvider(st); provider != nil || st.Folder != "" {
 		cell, release, err := s.acquireSeatCell(ctx, provider, st, "", false)
 		return cell.Path, firstNonEmptyStr(st.RepoID, "default"), release, err
 	}

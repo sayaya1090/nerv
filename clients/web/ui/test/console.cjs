@@ -858,14 +858,17 @@ async function run() {
     await create.locator('details.new-seat-panel > summary').click();
     await create.locator('#new-seat-id input').fill('payment-review');
     await create.locator('#new-seat-responsibility input').fill('Payment review');
-    await create.locator('#new-seat-start-dir input').fill('services/payment');
+    await create.locator('#new-seat-start-dir input').fill(state);
+    await create.getByText('연결된 저장소 없음',{exact:true}).waitFor();
+    await create.locator('#new-seat-start-dir input').fill(join(repo,'clients'));
+    await create.locator('#new-seat-repository').filter({hasText:repo}).waitFor();
     let seatRequest;
     await create.route('**/api/seats',async route => {
       seatRequest = route.request().postDataJSON();
       await route.fulfill({json:{seat_id:'payment-review'}});
     });
     await Promise.all([create.waitForResponse(r=>r.url().endsWith('/api/seats') && r.request().method()==='POST'),create.locator('#submit-new-seat').click()]);
-    assert.equal(seatRequest.start_dir,'services/payment');
+    assert.equal(seatRequest.folder,join(repo,'clients'));
     assert.equal(seatRequest.responsibility,'Payment review');
     await create.unrouteAll({behavior:'wait'});
     await create.close();

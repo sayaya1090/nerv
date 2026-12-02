@@ -423,6 +423,7 @@ func cmdSeat(dataDir string, args []string) int {
 	id := fs.String("id", "", "domain seat ID (e.g. orders-api)")
 	arch := fs.String("archetype", "", "execution boundary ID (code-readwrite | code-readonly | external-research)")
 	z := fs.String("zone", "", "security zone (defaults to archetype default_zone)")
+	folder := fs.String("folder", "", "existing working folder; detect its Git repository automatically")
 	startDir := fs.String("start-dir", "", "working directory relative to the seat repository (default .)")
 	repoID := fs.String("repo", "", "optional repository ID from [repos.<id>] in nerv.toml")
 	del := fs.String("delegate", "", "optional harness filter")
@@ -433,7 +434,7 @@ func cmdSeat(dataDir string, args []string) int {
 	cfgFile := fs.String("config", "", "path to nerv.toml (default $NERV_CONFIG or ./nerv.toml)")
 	ns := fs.String("ns", "", "comma-separated allowed artifact namespaces")
 	if err := fs.Parse(args[1:]); err != nil || *id == "" || *arch == "" {
-		fmt.Fprintln(os.Stderr, "usage: nerv seat add -id orders-api -archetype code-readwrite [-require vision_input] [-repo orders] [-start-dir services/orders] [-endpoint local-ollama] [-delegate codex] [-model qwen3-coder:30b] -ns \"services/orders/**\"")
+		fmt.Fprintln(os.Stderr, "usage: nerv seat add -id orders-api -archetype code-readwrite [-require vision_input] [-folder ~/projects/orders] [-endpoint local-ollama] [-delegate codex] [-model qwen3-coder:30b] -ns \"services/orders/**\"")
 		return 2
 	}
 	spec, ok := archetype.Lookup(archetype.ID(*arch))
@@ -530,6 +531,7 @@ func cmdSeat(dataDir string, args []string) int {
 		return 1
 	}
 	seat := archetype.Seat{
+		Folder:               *folder,
 		StartDir:             *startDir,
 		SeatID:               *id,
 		ArchetypeID:          spec.ID,

@@ -37,6 +37,7 @@ var RegisteredHTTPsurfaces = map[string]SurfaceSpec{
 	"GET /api/secure/hub":                                     {Surface: "http", ID: "GET /api/secure/hub", ZoneScope: "secure_only", AuthRequired: true, Mutates: false},
 	"GET /api/open/hub":                                       {Surface: "http", ID: "GET /api/open/hub", ZoneScope: "open_only", AuthRequired: true, Mutates: false},
 	"POST /api/declassify":                                    {Surface: "http", ID: "POST /api/declassify", ZoneScope: "secure_only", AuthRequired: true, Mutates: true},
+	"GET /api/seat-folder":                                    {Surface: "http", ID: "GET /api/seat-folder", ZoneScope: "secure_only", AuthRequired: true},
 	"GET /api/seats":                                          {Surface: "http", ID: "GET /api/seats", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
 	"GET /api/seats/{seatID}/sessions":                        {Surface: "http", ID: "GET /api/seats/{seatID}/sessions", ZoneScope: "zone_param", AuthRequired: true, Mutates: false},
 	"GET /api/seats/{seatID}/sessions/{sessionID}":            {Surface: "http", ID: "GET /api/seats/{seatID}/sessions/{sessionID}", ZoneScope: "secure_only", AuthRequired: true, Mutates: false},

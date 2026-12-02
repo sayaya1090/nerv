@@ -57,7 +57,7 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 	}
 	var cell port.Cell
 	var release func()
-	if p := s.workspaceProvider(seat); p != nil {
+	if p := s.workspaceProvider(seat); p != nil || seat.Folder != "" {
 		cell, release, err = s.acquireSeatCell(ctx, p, seat, base, true)
 	} else {
 		cell, err = s.createWorkCellForSeat(ctx, seat, c.ID, step, seat.Zone, base)

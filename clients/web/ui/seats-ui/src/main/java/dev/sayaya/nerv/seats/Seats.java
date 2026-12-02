@@ -569,8 +569,13 @@ public class Seats implements EntryPoint {
         field(c, Labels.t("seats.s001", "에이전트 런타임"), curDel);
         String curModel = str(row, "model");
         renderSeatProviderAndModelFields(c, curDel, curModel);
-        field(c, Labels.t("seats.s004", "저장소"), str(row, "repo_id"));
-        if ("secure".equals(seatZone)) field(c, Labels.t("seats.startDir","작업 시작 위치 (저장소 기준)"), str(row,"start_dir").isEmpty()?".":str(row,"start_dir"));
+        String folder = str(row, "folder");
+        String repoLabel = str(row, "repo_id");
+        if (!folder.isEmpty() && repoLabel.isEmpty()) repoLabel = str(row, "repo_root");
+        if (!folder.isEmpty() && repoLabel.isEmpty()) repoLabel = Labels.t("seats.noRepository", "연결된 저장소 없음");
+        field(c, Labels.t("seats.s004", "저장소"), repoLabel);
+        if (!folder.isEmpty()) field(c, Labels.t("seats.folder", "시작 폴더"), folder);
+        else if ("secure".equals(seatZone)) field(c, Labels.t("seats.startDir","작업 시작 위치 (저장소 기준)"), str(row,"start_dir").isEmpty()?".":str(row,"start_dir"));
         if (inDetail) {
             String cwd=str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir");
             if (!cwd.isEmpty()) field(c, Labels.t("seats.currentDir","현재 실행 경로"),cwd);
@@ -750,25 +755,23 @@ public class Seats implements EntryPoint {
 
         ModelPicker modelPicker = new ModelPicker(grid, payload, "new-seat");
 
-        List<String> repoIds = new ArrayList<>();
-        for (JSONValue rv : values(payload, "repos")) {
-            if (rv.isString() != null && !rv.isString().stringValue().trim().isEmpty()) {
-                repoIds.add(rv.isString().stringValue().trim());
-            }
-        }
-        HTMLElement repoSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
-        repoSelect.id = "new-seat-repo";
-        repoSelect.setAttribute("label", Labels.t("seats.s004", "저장소"));
-        Icons.slot(repoSelect, "leading-icon", Icons.CODE_BRANCH);
-        appendSeatOption(repoSelect, "", Labels.t("seats.defaultRepo", "기본 저장소"), true);
-        for (String rid : repoIds) {
-            appendSeatOption(repoSelect, rid, rid, false);
-        }
-        if (repoIds.isEmpty()) {
-            repoSelect.setAttribute("hidden", "");
-        }
-        grid.appendChild(repoSelect);
-        HTMLElement startDir = seatTextField(grid, "new-seat-start-dir", Labels.t("seats.startDir","작업 시작 위치 (저장소 기준)"), ".", Icons.FOLDER_OPEN);
+        HTMLElement startDir = seatTextField(grid, "new-seat-start-dir", Labels.t("seats.folder", "시작 폴더"), "~/projects/…", Icons.FOLDER_OPEN);
+        HTMLElement repoHint = add(grid, "div", "");
+        repoHint.id = "new-seat-repository";
+        repoHint.setAttribute("aria-live", "polite");
+        String emptyFolder = Labels.t("seats.privateFolder", "에이전트 전용 폴더 사용");
+        repoHint.textContent = emptyFolder;
+        startDir.addEventListener("input", event -> {
+            String path = fieldValue(startDir).trim();
+            repoHint.textContent = path.isEmpty() ? emptyFolder : Labels.t("seats.checkFolder", "저장소 확인 중…");
+            if (path.isEmpty()) return;
+            DomGlobal.setTimeout(ignored -> {
+                if (!path.equals(fieldValue(startDir).trim())) return;
+                Host.inspectSeatFolder(path, label -> {
+                    if (path.equals(fieldValue(startDir).trim())) repoHint.textContent = label;
+                });
+            }, 250);
+        });
 
         HTMLElement capChipsWrap = add(grid, "div", "");
         capChipsWrap.id = "new-seat-capabilities";
@@ -809,7 +812,7 @@ public class Seats implements EntryPoint {
             if (routeIdx < 0 || routeIdx >= matches.size()) routeIdx = 0;
             JSONObject choice = matches.get(routeIdx);
             String chosenZone = str(choice, "zone");
-            String chosenRepo = "secure".equals(chosenZone) ? fieldValue(repoSelect).trim() : "";
+
             String reqCapsCsv = String.join(",", selectedCaps);
             addOpen = false;
             Host.provisionSeat(
@@ -821,7 +824,7 @@ public class Seats implements EntryPoint {
                     modelPicker.selectedModelValue(),
                     ns,
                     fieldValue(instructions),
-                    chosenRepo,
+                    "",
                     reqCapsCsv,
                     fieldValue(respInput),
                     "secure".equals(chosenZone) ? fieldValue(startDir) : ""
@@ -910,15 +913,15 @@ public class Seats implements EntryPoint {
                 if ("secure".equals(firstZone)) startDir.removeAttribute("hidden");
                 else startDir.setAttribute("hidden", "");
                 modelPicker.bindDelegate(str(matches.get(0), "delegate"), "");
-                if (!repoIds.isEmpty() && "secure".equals(firstZone)) repoSelect.removeAttribute("hidden");
-                else repoSelect.setAttribute("hidden", "");
+                if ("secure".equals(firstZone)) repoHint.removeAttribute("hidden");
+                else repoHint.setAttribute("hidden", "");
                 capHint.removeAttribute("data-tone");
                 capHint.textContent = summaryText;
                 submit.removeAttribute("disabled");
             } else {
                 startDir.setAttribute("hidden", "");
                 modelPicker.bindDelegate("", "");
-                repoSelect.setAttribute("hidden", "");
+                repoHint.setAttribute("hidden", "");
                 capHint.setAttribute("data-tone", "warn");
                 String missingReason = diagnoseMissingRouteReason(payload, targetDefaultZone, selectedCaps);
                 capHint.textContent = summaryText.isEmpty() ? missingReason : (summaryText + " — " + missingReason);
@@ -938,15 +941,15 @@ public class Seats implements EntryPoint {
                 if ("secure".equals(str(matches.get(idx), "zone"))) startDir.removeAttribute("hidden");
                 else startDir.setAttribute("hidden", "");
                 modelPicker.bindDelegate(str(matches.get(idx), "delegate"), "");
-                if (!repoIds.isEmpty() && "secure".equals(str(matches.get(idx), "zone"))) {
-                    repoSelect.removeAttribute("hidden");
+                if ("secure".equals(str(matches.get(idx), "zone"))) {
+                    repoHint.removeAttribute("hidden");
                 } else {
-                    repoSelect.setAttribute("hidden", "");
+                    repoHint.setAttribute("hidden", "");
                 }
             } else {
                 startDir.setAttribute("hidden", "");
                 modelPicker.bindDelegate("", "");
-                repoSelect.setAttribute("hidden", "");
+                repoHint.setAttribute("hidden", "");
             }
         });
         rebuildCapabilityChips.run();

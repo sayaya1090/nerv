@@ -67,6 +67,9 @@ func (s *Service) seatRepoRootPath(st archetype.Seat) string {
 	if st.Zone != zone.Secure {
 		return ""
 	}
+	if st.Folder != "" {
+		return st.RepoRoot
+	}
 	if st.StartDir != "" {
 		for _, p := range []port.CellProvider{s.cells, s.consultCells} {
 			if provider, ok := p.(interface{ RepositoryRoot(string) string }); ok {
@@ -93,6 +96,9 @@ func (s *Service) seatRepoRootPath(st archetype.Seat) string {
 }
 
 func (s *Service) seatHarnessProjectPath(st archetype.Seat) string {
+	if st.Folder != "" {
+		return st.Folder
+	}
 	root := s.seatRepoRootPath(st)
 	path, err := archetype.ResolveStartDir(root, st.StartDir)
 	if err != nil {

@@ -739,6 +739,9 @@ type sessionCellProvider interface {
 }
 
 func (s *Service) acquireSeatCell(ctx context.Context, p sessionCellProvider, seat archetype.Seat, base string, forCase bool) (port.Cell, func(), error) {
+	if seat.Folder != "" {
+		return s.directSeatFolder(seat)
+	}
 	return p.AcquireSeatWorkspace(ctx, seat.RepoID, seat.SeatID, base, forCase, func() string { return s.PreferredSeatSessionForSeat(ctx, seat) })
 }
 
@@ -1599,6 +1602,16 @@ func (s *Service) solveCaseBySteps(
 			_, _ = s.SaveCaseSteps(c.ID, c.Zone, workingSteps)
 			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("작업공간 생성 실패 (%s): %v", stepSeat.SeatID, cellErr))
 		}
+		condition := workingSteps[i].Completion
+		needsChange := condition == "change" || condition == "change+go-test"
+		var folderBefore string
+		if stepSeat.Folder != "" && needsChange {
+			folderBefore, cellErr = s.cells.TreeHash(ctx, workCell.Path)
+			if cellErr != nil {
+				release()
+				return AutonomousSolveResult{}, cellErr
+			}
+		}
 		if provider != nil {
 			s.StageExistingHarnessSession(ctx, stepSeat, stepSessID, workCell.Path)
 		}
@@ -1771,7 +1784,6 @@ func (s *Service) solveCaseBySteps(
 			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("단계 %d(%s) 실행 오류: %v", i+1, stepSeat.SeatID, execErr))
 		}
 
-		condition := workingSteps[i].Completion
 		waiting := out.NeedsUserInput
 		var incompleteReason string
 		assessTurn := func(changed bool) {
@@ -1782,8 +1794,22 @@ func (s *Service) solveCaseBySteps(
 				}
 			}
 		}
+		folderChanged := false
+		if folderBefore != "" {
+			after, err := s.cells.TreeHash(ctx, workCell.Path)
+			if err != nil {
+				release()
+				return AutonomousSolveResult{}, err
+			}
+			folderChanged = after != folderBefore
+		}
 		if !(canWrite && workCell.RepoBacked) {
-			assessTurn(false)
+			assessTurn(folderChanged)
+			if stepSeat.Folder != "" && !waiting && incompleteReason == "" && (condition == "go-test" || condition == "change+go-test") {
+				if err := s.runStepTests(ctx, workCell, workingSteps[i].StepID); err != nil {
+					incompleteReason = err.Error()
+				}
+			}
 		}
 		var stepMergeSHA string
 		if canWrite && workCell.RepoBacked {
@@ -1877,8 +1903,7 @@ func (s *Service) solveCaseBySteps(
 				Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
 			}, nil
 		}
-		needsChange := condition == "change" || condition == "change+go-test"
-		if (condition == "go-test" && !(canWrite && workCell.RepoBacked)) || (needsChange && stepMergeSHA == "") || (condition == "report" && strings.TrimSpace(excerptText) == "") || (condition == "" && strings.TrimSpace(excerptText) == "" && stepMergeSHA == "") {
+		if (condition == "go-test" && !(canWrite && (workCell.RepoBacked || stepSeat.Folder != ""))) || (needsChange && stepMergeSHA == "" && !folderChanged) || (condition == "report" && strings.TrimSpace(excerptText) == "") || (condition == "" && strings.TrimSpace(excerptText) == "" && stepMergeSHA == "") {
 			return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, "단계 완료 조건을 충족하는 결과가 없습니다: "+workingSteps[i].Title, out.Text)
 		}
 		workingSteps[i].Status = "done"
@@ -1929,7 +1954,14 @@ func (s *Service) checkStepTests(ctx context.Context, source port.Cell, step str
 		return err
 	}
 	defer s.cells.Cleanup(ctx, verify)
-	checks, err := s.runners.RunTaskChecks(ctx, verify.Path, pact.Task{TaskID: step, Zone: source.Zone, VerifyCmds: []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "."}}})
+	return s.runStepTests(ctx, verify, step)
+}
+
+func (s *Service) runStepTests(ctx context.Context, cell port.Cell, step string) error {
+	if s.runners == nil {
+		return errors.New("검증 러너가 연결되지 않았습니다")
+	}
+	checks, err := s.runners.RunTaskChecks(ctx, cell.Path, pact.Task{TaskID: step, Zone: cell.Zone, VerifyCmds: []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "."}}})
 	if err != nil {
 		return err
 	}

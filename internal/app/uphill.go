@@ -108,7 +108,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 
 	var workCell port.Cell
 	var release func()
-	if p := s.workspaceProvider(seat); p != nil && len(req.HubInputs) == 0 && req.BaseRef == "" {
+	if p := s.workspaceProvider(seat); (p != nil || seat.Folder != "") && len(req.HubInputs) == 0 && req.BaseRef == "" {
 		workCell, release, err = s.acquireSeatCell(ctx, p, seat, "", false)
 	} else {
 		workCell, err = s.createWorkCellForSeat(ctx, seat, req.CaseID, "uphill", seat.Zone, req.BaseRef)
@@ -523,6 +523,9 @@ func (s *Service) applyLearning(ctx context.Context, caseID string, plan []*seat
 }
 
 func (s *Service) createWorkCellForSeat(ctx context.Context, seat archetype.Seat, caseID, taskID string, z zone.Zone, baseRef string) (port.Cell, error) {
+	if err := s.validateManagedFolderRepo(seat, seat.RepoID); err != nil {
+		return port.Cell{}, err
+	}
 	if rcp, ok := s.cells.(port.RepoCellProvider); ok && strings.TrimSpace(seat.RepoID) != "" {
 		return rcp.CreateWorkCellForRepo(ctx, seat.RepoID, caseID, taskID, z, baseRef)
 	}

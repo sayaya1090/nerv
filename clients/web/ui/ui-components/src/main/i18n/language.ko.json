@@ -1,4 +1,8 @@
 {
+  "seats.folder": "시작 폴더",
+  "seats.noRepository": "연결된 저장소 없음",
+  "seats.privateFolder": "에이전트 전용 폴더 사용",
+  "seats.checkFolder": "저장소 확인 중…",
   "seats.currentDir": "현재 실행 경로",
   "seats.startDir": "작업 시작 위치 (저장소 기준)",
   "roles.heading": "팀 업무 분장",

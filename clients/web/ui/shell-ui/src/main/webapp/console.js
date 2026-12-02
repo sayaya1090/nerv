@@ -1452,6 +1452,12 @@ Use available project context. Return only JSON with title (string) and mileston
       }
     }
   }
+  async function inspectSeatFolder(path, callback) {
+    try {
+      const data = await request("/api/seat-folder?path=" + encodeURIComponent(path));
+      callback(data.repo_root ? t("seats.s004", "저장소") + " · " + data.repo_root : t("seats.noRepository", "연결된 저장소 없음"));
+    } catch (err) { callback(err.message); }
+  }
   function provisionSeat(seatId, archetypeId, seatZone, delegate, endpointProfile, model, namespacesCsv, instructions, repoId, requiredCapabilitiesCsv, responsibility, startDir) {
     const ns = String(namespacesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
     const reqCaps = String(requiredCapabilitiesCsv || "").split(",").map(s => s.trim()).filter(Boolean);
@@ -1464,7 +1470,7 @@ Use available project context. Return only JSON with title (string) and mileston
       model: String(model || "").trim(),
       repo_id: String(repoId || "").trim(),
       required_capabilities: reqCaps,
-      start_dir: String(startDir || "").trim(),
+      ...(seatZone === "secure" ? {folder: String(startDir || "").trim()} : {}),
       responsibility: String(responsibility || "").trim(),
       instructions: String(instructions || "").trim(),
       allowed_namespaces: ns
@@ -1915,7 +1921,7 @@ Use available project context. Return only JSON with title (string) and mileston
     createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     proposeRelease, planRelease, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
-    provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
+    inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, closeIssue, askSeat,

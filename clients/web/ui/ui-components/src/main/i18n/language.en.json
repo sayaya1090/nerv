@@ -1,4 +1,8 @@
 {
+  "seats.folder": "Starting folder",
+  "seats.noRepository": "No repository connected",
+  "seats.privateFolder": "Use a dedicated agent folder",
+  "seats.checkFolder": "Checking repository…",
   "seats.currentDir": "Running worker directory",
   "seats.startDir": "Working directory (relative to repository)",
   "roles.heading": "Team responsibilities",
