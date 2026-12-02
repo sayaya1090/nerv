@@ -2778,12 +2778,12 @@ public class Cases implements EntryPoint {
         }
         JSONObject fc = obj(row, "forecast");
         JSONObject eta = obj(fc, "eta");
-        if (eta != null) {
+        String caseState = str(row, "state");
+        boolean isFinal = "verified".equals(caseState) || "closed".equals(caseState) || bool(row, "aborted");
+        if (eta != null && !isFinal) {
             String p50 = str(eta, "p50_minutes"), p85 = str(eta, "p85_minutes");
             if (!p50.isEmpty() && !p85.isEmpty()) {
                 fieldWithIcon(c, Labels.t("cases.s026", "예측 ETA"), "P50 " + p50 + Labels.t("cases.s027", "분 ~ P85 ") + p85 + Labels.t("cases.s025", "분"), Icons.BOLT);
-            } else {
-                fieldWithIcon(c, Labels.t("cases.s028", "예측 단계"), forecastStageLabel(str(eta, "stage")), Icons.COMPASS_DRAFTING);
             }
         }
     }
@@ -3085,22 +3085,6 @@ public class Cases implements EntryPoint {
         }
 
         return panel;
-    }
-
-    private static String forecastStageLabel(String stage) {
-        if (stage == null || stage.isEmpty()) return "";
-        switch (stage) {
-            case "uphill_exploring":
-                return Labels.t("cases.s190", "원인 탐색 중 (ETA 산출 전)");
-            case "cold_start":
-                return Labels.t("cases.s191", "초기 표본 수집 중");
-            case "empirical_downhill":
-                return Labels.t("cases.s192", "실측 기반 예측");
-            case "verified":
-                return Labels.t("cases.s061", "검증 완료");
-            default:
-                return stateLabel(stage);
-        }
     }
 
     private static int operationalLane(String state, boolean hasActiveRun, boolean hasOutputs) {
