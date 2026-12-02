@@ -129,7 +129,7 @@
   "shell.done.case_proposal_merged": "Linked proposed issue(s) to existing case ({id}).",
   "shell.done.issue_closed": "Closed issue ({id}) with resolution comment.",
   "shell.done.issue_closed_ext": "Posted closing comment and closed issue ({id}) on external tracker.",
-  "shell.done.case_steered": "Sent additional instructions ({id}).",
+  "shell.done.case_steered": "Queued instructions for the next turn ({id}).",
   "shell.done.case_interrupted": "Stopped run ({id}).",
   "shell.done.case_interrupt_steered": "Stopped run and applied new instructions ({id}).",
   "shell.ops.closing_issue": "Drafting agent closing comment and resolving issue…",

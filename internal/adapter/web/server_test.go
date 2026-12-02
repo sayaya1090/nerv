@@ -3534,3 +3534,49 @@ func TestAsyncSolveRecordsDispatchFailure(t *testing.T) {
 	}
 	t.Fatal("missing failure record for accepted request")
 }
+
+type nudgedSolveDelegate struct {
+	blockingSteerDelegate
+	turn func(port.ExecuteRequest)
+}
+
+func (d *nudgedSolveDelegate) Execute(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	d.turn(req)
+	return port.RunOutput{Text: "done"}, nil
+}
+
+func TestNudgeDuringAutonomousExecutionGetsAnotherTurn(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	del := &nudgedSolveDelegate{}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	svc := app.NewService(st, declass.New()).WithEndpoints([]zone.EndpointProfile{ep}).
+		WithExecutionEngine(&blockingSteerCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{SeatID: "dev", Zone: zone.Secure, ArchetypeID: archetype.BackendDev, Delegate: "codex", EndpointProfile: ep.Name, AllowedNamespaces: []string{"services/**"}}, ep); err != nil {
+		t.Fatal(err)
+	}
+	c, err := svc.OpenCase(ctx, "CASE-NUDGE", "inspect layout", zone.Secure, 30, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var turns []port.ExecuteRequest
+	del.turn = func(req port.ExecuteRequest) {
+		turns = append(turns, req)
+		if len(turns) == 1 {
+			res, err := svc.SteerCase(ctx, app.SteerCaseRequest{CaseID: c.ID, SeatID: "dev", SessionID: req.Task.SessionID, Action: "nudge", Directive: "check narrow screens"})
+			if err != nil || res.Entry.AckSource != "queued_directive" {
+				t.Fatalf("nudge: %+v %v", res, err)
+			}
+		}
+	}
+	result, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: c.ID})
+	if err != nil || result.ResultingHillState != caseflow.Verified {
+		t.Fatalf("solve: %+v %v", result, err)
+	}
+	if len(turns) != 2 || !strings.Contains(turns[1].DirectPrompt, "check narrow screens") || turns[0].CellPath != turns[1].CellPath {
+		t.Fatalf("expected a follow-up in the same checkout; got %d turns", len(turns))
+	}
+}

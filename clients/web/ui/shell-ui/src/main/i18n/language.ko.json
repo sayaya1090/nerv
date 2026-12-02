@@ -129,7 +129,7 @@
   "shell.done.case_proposal_merged": "제안된 이슈를 기존 케이스({id})에 연결했습니다.",
   "shell.done.issue_closed": "이슈({id})를 종결 댓글과 함께 닫았습니다.",
   "shell.done.issue_closed_ext": "이슈({id})에 종결 댓글을 남기고 외부 트래커까지 닫았습니다.",
-  "shell.done.case_steered": "추가 지시를 보냈습니다 ({id}).",
+  "shell.done.case_steered": "다음 턴에 반영할 지시를 등록했습니다 ({id}).",
   "shell.done.case_interrupted": "실행을 중단했습니다 ({id}).",
   "shell.done.case_interrupt_steered": "실행을 중단하고 새 지시를 적용했습니다 ({id}).",
   "shell.ops.closing_issue": "에이전트 종결 댓글 작성 및 이슈 닫기를 처리하는 중…",

@@ -1620,7 +1620,7 @@ Use available project context. Return only JSON with title (string) and mileston
               ? t("shell.done.case_interrupted", "실행을 중단했습니다 ({id}).", {id: cid})
               : (act === "interrupt_and_steer"
                 ? t("shell.done.case_interrupt_steered", "실행을 중단하고 새 지시를 적용했습니다 ({id}).", {id: cid})
-                : t("shell.done.case_steered", "추가 지시를 보냈습니다 ({id}).", {id: cid}));
+                : t("shell.done.case_steered", "다음 턴에 반영할 지시를 등록했습니다 ({id}).", {id: cid}));
           }
           showNotice(msg, false, true, "success");
         }
