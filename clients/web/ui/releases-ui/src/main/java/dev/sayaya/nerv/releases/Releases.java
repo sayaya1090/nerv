@@ -165,6 +165,18 @@ public class Releases implements EntryPoint {
         return tf;
     }
 
+    private static boolean isVisibleGraphIssue(JSONObject iss) {
+        if (iss == null) return false;
+        String s = str(iss, "status").trim().toLowerCase();
+        if ("wontfix".equals(s) || "closed".equals(s) || "dismissed".equals(s) || "removed".equals(s)) {
+            return false;
+        }
+        // Keep issues waiting for a case (open/triaged) or linked to a case/release.
+        return "open".equals(s) || "triaged".equals(s) || "in_case".equals(s)
+                || "verified".equals(s) || "scheduled".equals(s) || "released".equals(s)
+                || !str(iss, "active_case_id").trim().isEmpty();
+    }
+
     private void renderTraceabilityGraph(
             List<JSONObject> feedbacks,
             List<JSONObject> issues,
@@ -178,13 +190,34 @@ public class Releases implements EntryPoint {
 
         Map<String, Boolean> placedCases = new LinkedHashMap<>();
         Map<String, Boolean> knownNodes = new LinkedHashMap<>();
+        Map<String, Boolean> hiddenIssues = new LinkedHashMap<>();
+        Map<String, Boolean> hiddenFeedbacks = new LinkedHashMap<>();
+        Map<String, Boolean> visibleFeedbacks = new LinkedHashMap<>();
+        for (JSONObject iss : issues) {
+            String iid = str(iss, "issue_id");
+            boolean visible = isVisibleGraphIssue(iss);
+            if (!visible) {
+                hiddenIssues.put(iid, true);
+            }
+            for (JSONValue fref : values(iss, "feedback_ids")) {
+                if (fref.isString() == null) continue;
+                String fidRaw = fref.isString().stringValue().trim();
+                if (fidRaw.isEmpty()) continue;
+                if (visible) visibleFeedbacks.put(fidRaw, true);
+                else hiddenFeedbacks.put(fidRaw, true);
+            }
+        }
 
         for (JSONObject fb : feedbacks) {
-            String fid = "fb:" + str(fb, "feedback_id");
+            String rawFid = str(fb, "feedback_id");
+            String linkedIss = str(fb, "linked_issue_id");
+            if (!linkedIss.isEmpty() && hiddenIssues.containsKey(linkedIss)) continue;
+            if (hiddenFeedbacks.containsKey(rawFid) && !visibleFeedbacks.containsKey(rawFid)) continue;
+            String fid = "fb:" + rawFid;
             boolean tainted = bool(fb, "tainted");
             nodes.add(new FlowGraph.Node(
                     fid,
-                    str(fb, "feedback_id"),
+                    rawFid,
                     str(fb, "summary"),
                     str(fb, "channel"),
                     tainted ? Labels.t("releases.s003", "오염 격리") : Labels.t("releases.s004", "내부 신호"),
@@ -193,7 +226,6 @@ public class Releases implements EntryPoint {
                     null
             ));
             knownNodes.put(fid, true);
-            String linkedIss = str(fb, "linked_issue_id");
             if (!linkedIss.isEmpty()) {
                 edges.add(new FlowGraph.Edge(fid, "iss:" + linkedIss, tainted ? "dashed" : "normal", ""));
             }
@@ -201,6 +233,7 @@ public class Releases implements EntryPoint {
 
         for (JSONObject iss : issues) {
             String iid = str(iss, "issue_id");
+            if (hiddenIssues.containsKey(iid)) continue;
             String nid = "iss:" + iid;
             boolean tainted = bool(iss, "tainted");
             String status = str(iss, "status");
@@ -294,6 +327,7 @@ public class Releases implements EntryPoint {
             List<JSONValue> allIssueLinks = new ArrayList<>();
             Map<String, Boolean> seenRefs = new LinkedHashMap<>();
             for (JSONObject iss : issues) {
+                if (hiddenIssues.containsKey(str(iss, "issue_id"))) continue;
                 for (JSONValue lv : values(iss, "external_links")) {
                     JSONObject lo = lv == null ? null : lv.isObject();
                     String r = str(lo, "ref");
