@@ -179,12 +179,17 @@ async function run() {
     await manager.setViewportSize({width: 320, height: 800});
     const templateLabel = billingCard.locator(':scope > header > code');
     assert.equal(await templateLabel.innerText(), 'code-readwrite');
-    assert.equal(await templateLabel.evaluate(el => {
+    const labelMetrics = await templateLabel.evaluate(el => {
       const range = document.createRange();
       const labelText = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
       range.selectNodeContents(labelText);
-      return range.getClientRects().length;
-    }), 1, 'template label must fit on one line at mobile width');
+      return {
+        lines: range.getClientRects().length,
+        clipped: el.scrollWidth > el.clientWidth + 1
+      };
+    });
+    assert.equal(labelMetrics.lines, 1, 'template label must fit on one line at mobile width');
+    assert.equal(labelMetrics.clipped, false, 'template label must not be clipped at mobile width');
     await manager.setViewportSize(desktopSize);
     await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
     await manager.getByText('업무 기록을 정리했습니다', {exact: false}).first().waitFor();
@@ -234,6 +239,26 @@ async function run() {
     await manager.locator('#submit-seat-ask').click();
     await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '기존 CLI 세션에서 기록된 /resume 답변 본문입니다.'}).first().waitFor();
     await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '이어가는 후속 질문입니다'}).first().waitFor();
+    const detailDeleteLayout = await manager.evaluate(() => {
+      const card = document.querySelector('[data-seat-card="billing-api"]');
+      const header = card.querySelector(':scope > header');
+      const code = card.querySelector(':scope > header > code');
+      const foot = card.querySelector(':scope > footer');
+      const del = card.querySelector(':scope > .delete-seat-btn');
+      const range = document.createRange();
+      const labelText = document.createTreeWalker(code, NodeFilter.SHOW_TEXT).nextNode();
+      range.selectNodeContents(labelText);
+      return {
+        inHeader: Boolean(header && header.querySelector('.delete-seat-btn')),
+        belowFooter: Boolean(foot && del && del.getBoundingClientRect().top >= foot.getBoundingClientRect().bottom - 1),
+        labelLines: range.getClientRects().length,
+        labelClipped: code.scrollWidth > code.clientWidth + 1
+      };
+    });
+    assert.equal(detailDeleteLayout.inHeader, false, 'delete button must not appear inside seat card header');
+    assert.equal(detailDeleteLayout.belowFooter, true, 'delete button must sit below detail card footer');
+    assert.equal(detailDeleteLayout.labelLines, 1, 'detail card template label must stay on one line');
+    assert.equal(detailDeleteLayout.labelClipped, false, 'detail card template label must not be clipped');
     await manager.locator('[data-seat-card="billing-api"] .delete-seat-btn').click();
     await manager.locator('#apply').click();
     await manager.getByText('담당 에이전트를 삭제했습니다 (billing-api).', {exact: false}).first().waitFor();
