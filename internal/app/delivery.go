@@ -461,6 +461,8 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 
 // ReleasePlanPatch specifies editable fields for an existing non-finalized Release plan.
 type ReleasePlanPatch struct {
+	TestPlanReview    *delivery.TestPlanReview
+	TestSchedule      []delivery.TestMilestone
 	Version           *string
 	Title             *string
 	FreezeDate        *string
@@ -527,9 +529,24 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 				cur.FreezeDate = d
 			}
 		}
+		if patch.TestPlanReview != nil {
+			if len(patch.TestSchedule) == 0 {
+				return delivery.Release{}, errors.New("reviewed test schedule is empty")
+			}
+			for _, m := range patch.TestSchedule {
+				if m.Workflow != "" || m.Trigger != "" || m.VerifiedSHA != "" || m.WaiveDecisionID != "" || m.Status != delivery.MilestonePending || len(m.Evidence) != 0 {
+					return delivery.Release{}, errors.New("replacement test steps must be pending")
+				}
+			}
+			cur.TestSchedule = slices.Clone(patch.TestSchedule)
+			cur.TestPlanReview = patch.TestPlanReview
+		}
+		if patch.TestPlanReview != nil && patch.CandidateSHA == nil {
+			patch.CandidateSHA = &cur.Deployment.CandidateSHA
+		}
 		if patch.CandidateSHA != nil {
 			next := strings.TrimSpace(*patch.CandidateSHA)
-			if next != cur.Deployment.CandidateSHA && cur.ProjectID != "" {
+			if (next != cur.Deployment.CandidateSHA || patch.TestPlanReview != nil) && cur.ProjectID != "" {
 				cur.Deployment.CandidateSHA = next
 				cur.TestSchedule = slices.DeleteFunc(cur.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" && m.VerifyWith == "" })
 				if err := s.ResolveReleaseDefaultsFromProject(ctx, cur.ProjectID, &cur, cur.FreezeDate, cur.ReleaseDate); err != nil {
@@ -575,6 +592,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		cur.Deployment.DeployDecisionID = ""
 		for i := range cur.TestSchedule {
 			cur.TestSchedule[i].Status = delivery.MilestonePending
+			cur.TestSchedule[i].Evidence = nil
 			cur.TestSchedule[i].VerifiedSHA = ""
 			cur.TestSchedule[i].CompletedAt = ""
 			cur.TestSchedule[i].ArtifactURI = ""
@@ -612,7 +630,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 	return delivery.Release{}, port.ErrLedgerSeqConflict
 }
 
-func (s *Service) updateExistingReleaseDeploymentCAS(ctx context.Context, releaseID string, mut func(*delivery.Release)) (delivery.Release, error) {
+func (s *Service) updateExistingReleaseDeploymentCAS(ctx context.Context, releaseID string, mut func(*delivery.Release) error) (delivery.Release, error) {
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 
@@ -628,7 +646,9 @@ func (s *Service) updateExistingReleaseDeploymentCAS(ctx context.Context, releas
 		if !cur.State.CanUpdateMilestones() {
 			return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, cur.State)
 		}
-		mut(&cur)
+		if err := mut(&cur); err != nil {
+			return delivery.Release{}, err
+		}
 		b, err := json.Marshal(cur)
 		if err != nil {
 			return delivery.Release{}, err
@@ -659,6 +679,7 @@ func (s *Service) UpdateReleaseMilestone(
 	releaseID, milestoneID string,
 	status delivery.MilestoneStatus,
 	artifactURI, waiveDecisionID, actorID string,
+	evidence ...delivery.TestEvidence,
 ) (delivery.Release, string, error) {
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
@@ -673,6 +694,11 @@ func (s *Service) UpdateReleaseMilestone(
 	}
 	if !status.Valid() {
 		return delivery.Release{}, "", fmt.Errorf("invalid milestone status %q", status)
+	}
+	for _, e := range evidence {
+		if strings.TrimSpace(e.Name) == "" || strings.TrimSpace(e.Value) == "" || (e.URL != "" && delivery.SanitizeExternalHTTPURL(e.URL) == "") {
+			return delivery.Release{}, "", errors.New("test evidence requires a name, value and valid optional HTTP URL")
+		}
 	}
 	if strings.TrimSpace(actorID) == "" {
 		actorID = "local"
@@ -711,7 +737,13 @@ func (s *Service) UpdateReleaseMilestone(
 				if rel.TestSchedule[i].Workflow != "" {
 					return delivery.Release{}, "", errors.New("automatic test status is supplied by candidate CI")
 				}
+				if len(evidence) > 0 && rel.TestSchedule[i].Status != status {
+					return delivery.Release{}, "", errors.New("test status changed; refresh before recording evidence")
+				}
 				rel.TestSchedule[i].Status = status
+				if evidence != nil {
+					rel.TestSchedule[i].Evidence = append(rel.TestSchedule[i].Evidence, evidence...)
+				}
 				if status == delivery.MilestoneWaived {
 					rel.TestSchedule[i].WaiveDecisionID = waiveDecisionID
 				} else {
@@ -802,12 +834,19 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 		needPlanUpdate = true
 	}
 	if needPlanUpdate {
-		if _, err := s.updateExistingReleaseDeploymentCAS(ctx, releaseID, func(cur *delivery.Release) {
+		if _, err := s.updateExistingReleaseDeploymentCAS(ctx, releaseID, func(cur *delivery.Release) error {
+			if cur.WorkspaceID != "" && targetCase.WorkspaceID != cur.WorkspaceID {
+				return errors.New("approval case outside workspace")
+			}
+			if pinnedSHA != cur.Deployment.CandidateSHA && (cur.ProjectID != "" || cur.TestPlanReview != nil) {
+				return errors.New("update candidate in release plan before requesting approval")
+			}
 			if pinnedSHA != "" {
 				cur.Deployment.CandidateSHA = pinnedSHA
 			}
 			cur.Deployment.DeployDecisionID = decisionID
 			cur.Deployment.DeployCaseID = cleanCase
+			return nil
 		}); err != nil {
 			return err
 		}

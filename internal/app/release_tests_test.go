@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
@@ -67,6 +68,17 @@ func TestReleaseCandidateRequiresUserDefinedJobs(t *testing.T) {
 	if _, err = s.PlanRelease(ctx, r); err != nil {
 		t.Fatal(err)
 	}
+	// A process restart uses the durable release and discovers the same pending request.
+	if err := s.RecoverReleaseTests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s = app.NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"lab": ci})
+	if _, err := s.UpsertProject(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecoverReleaseTests(ctx); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if err = s.StartReleaseTests(ctx, r.ReleaseID, true); err != nil {
 			t.Fatal(err)
@@ -78,8 +90,37 @@ func TestReleaseCandidateRequiresUserDefinedJobs(t *testing.T) {
 	if _, _, err = s.UpdateReleaseMilestone(ctx, r.ReleaseID, "bench", delivery.MilestonePassed, "", "", "operator"); err == nil {
 		t.Fatal("manual pass accepted")
 	}
+	// A process that died around the HTTP send leaves an ambiguous reservation.
+	// An ordinary retry cannot replay it, even after the cooldown.
+	uncertain := r
+	uncertain.ReleaseID = "uncertain"
+	reserved := time.Now().UTC().Add(-time.Hour)
+	uncertain.TestDispatches = map[string]delivery.TestDispatch{"power-cycle": {State: "sending", CandidateSHA: r.Deployment.CandidateSHA, RequestedAt: reserved}}
+	if _, err := s.PlanRelease(ctx, uncertain); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecoverReleaseTests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var pending *app.UnconfirmedTestRequest
+	if err := s.StartReleaseTests(ctx, uncertain.ReleaseID, true); !errors.As(err, &pending) || ci.calls != 1 {
+		t.Fatalf("unsafe retry: %v, %d sends", err, ci.calls)
+	}
+	if err := s.StartReleaseTests(ctx, uncertain.ReleaseID, true, pending.Token); err != nil || ci.calls != 2 {
+		t.Fatalf("confirmed retry: %v, %d sends", err, ci.calls)
+	}
 	ci.state = delivery.CIStatusPassed
 	ci.jobs = map[string]bool{"bench-12": true}
+	if err := s.RecoverReleaseTests(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rels, err := s.ListReleases(ctx, zone.Open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rels[r.ReleaseID].TestDispatches["power-cycle"]; got.State != "observed" || got.RunID != "run-67" || ci.calls != 2 {
+		t.Fatalf("recovered receipt: %+v, dispatches %d", got, ci.calls)
+	}
 	if _, err = s.DeployRelease(ctx, r.ReleaseID, ""); !errors.Is(err, delivery.ErrReleaseNotReady) {
 		t.Fatalf("missing required environment job: %v", err)
 	}
@@ -133,5 +174,30 @@ func TestRepoTestPolicyUsesCandidateTree(t *testing.T) {
 	}
 	if len(r.TestSchedule) != 1 || r.TestSchedule[0].TestKind != "電源試験" || r.TestSchedule[0].Workflow != "power-cycle" {
 		t.Fatalf("%+v", r.TestSchedule)
+	}
+}
+
+func TestReviewedReleaseScopeChanges(t *testing.T) {
+	r := delivery.Release{
+		Deployment:     delivery.DeploymentPlan{CandidateSHA: "A", RollbackRef: "base", Environment: delivery.EnvStaging},
+		TestPlanReview: &delivery.TestPlanReview{CandidateSHA: "A", Baseline: "base"},
+		TestSchedule:   []delivery.TestMilestone{{Title: "verify startup", Status: delivery.MilestonePassed, Covers: []string{"CASE-1"}}},
+		IncludedCases:  []string{"CASE-1"},
+	}
+	if !r.CheckReadiness(nil, nil).Ready {
+		t.Fatal("matching plan blocked")
+	}
+	r.IncludedCases = append(r.IncludedCases, "CASE-2")
+	if r.CheckReadiness(nil, nil).Ready {
+		t.Fatal("new case without test passed")
+	}
+	r.TestSchedule[0].Covers = append(r.TestSchedule[0].Covers, "CASE-2")
+	r.Deployment.CandidateSHA = "B"
+	if r.CheckReadiness(nil, nil).Ready {
+		t.Fatal("old review passed new candidate")
+	}
+	r.TestPlanReview.CandidateSHA = "B"
+	if !r.CheckReadiness(nil, nil).Ready {
+		t.Fatal("updated review blocked")
 	}
 }

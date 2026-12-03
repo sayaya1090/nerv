@@ -5,24 +5,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
 // StartReleaseTests dispatches only operator-configured workflows. Environment
 // targets and stress-test limits belong to the reviewed CI workflow.
-func (s *Service) StartReleaseTests(ctx context.Context, id string, retry bool) error {
-	s.releaseMu.Lock()
-	defer s.releaseMu.Unlock()
+func (s *Service) StartReleaseTests(ctx context.Context, id string, retry bool, confirmed ...string) error {
 	snap, err := s.loadConsistentDeliverySnapshot(ctx)
 	if err != nil {
 		return err
 	}
 	r, ok := snap.releases[id]
-	seq := snap.seqByZone[r.Zone]
 	if !ok {
 		return errors.New("release not found")
 	}
@@ -58,6 +58,15 @@ func (s *Service) StartReleaseTests(ctx context.Context, id string, retry bool) 
 				continue
 			}
 			previousRun = check.RunID
+			last := r.TestDispatches[m.Workflow]
+			if last.CandidateSHA == check.CommitSHA && check.RunID != "" && check.RunID != last.PreviousRun && last.RunID != check.RunID {
+				observed := last
+				observed.State, observed.RunID = "observed", check.RunID
+				if err := s.recordTestDispatch(ctx, r, m.Workflow, last, observed); err != nil {
+					return err
+				}
+				r.TestDispatches[m.Workflow] = observed
+			}
 			needed = check.Status == delivery.CIStatusMissing || retry && (check.Status == delivery.CIStatusFailed || check.Status == delivery.CIStatusCancelled)
 			if retry && check.Status == delivery.CIStatusPassed {
 				for _, job := range m.RequiredJobs {
@@ -84,22 +93,80 @@ func (s *Service) StartReleaseTests(ctx context.Context, id string, retry bool) 
 		if last.CandidateSHA == r.Deployment.CandidateSHA && last.PreviousRun == previousRun && (!retry || time.Since(last.RequestedAt) < time.Minute) {
 			continue
 		}
-		if r.TestDispatches == nil {
-			r.TestDispatches = map[string]delivery.TestDispatch{}
+		if last.CandidateSHA == r.Deployment.CandidateSHA && last.PreviousRun == previousRun && last.RunID == "" {
+			token := last.RequestedAt.Format(time.RFC3339Nano)
+			if !slices.Contains(confirmed, token) {
+				return &UnconfirmedTestRequest{Token: token, Workflow: m.Workflow}
+			}
 		}
-		r.TestDispatches[m.Workflow] = delivery.TestDispatch{CandidateSHA: r.Deployment.CandidateSHA, PreviousRun: previousRun, RequestedAt: time.Now().UTC()}
-		raw, err := json.Marshal(r)
-		if err != nil {
+		receipt := delivery.TestDispatch{State: "sending", CandidateSHA: r.Deployment.CandidateSHA, PreviousRun: previousRun, RequestedAt: time.Now().UTC()}
+		if err := s.recordTestDispatch(ctx, r, m.Workflow, last, receipt); err != nil {
 			return err
 		}
-		if err = s.appendGlobalIfSeq(ctx, r.Zone, seq, ledger.Event{Type: ledger.ReleaseTestUpdated, Zone: r.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "release-tests"}, Data: raw}); err != nil {
-			return err
+		sendErr := dispatch.DispatchReleaseWorkflow(ctx, m.Workflow, branch, r.Deployment.CandidateSHA)
+		final := receipt
+		final.State = "accepted"
+		if sendErr != nil {
+			final.State = "unconfirmed"
 		}
-		seq++
-		if err := dispatch.DispatchReleaseWorkflow(ctx, m.Workflow, branch, r.Deployment.CandidateSHA); err != nil {
-			return err
+		if err := s.recordTestDispatch(ctx, r, m.Workflow, receipt, final); err != nil {
+			return errors.Join(sendErr, err)
+		}
+		if sendErr != nil {
+			return sendErr
 		}
 		dispatched[m.Workflow] = true
 	}
 	return nil
 }
+
+// A reservation is conditional on both the current plan and the prior receipt.
+// Provider calls run outside the ledger transaction.
+func (s *Service) recordTestDispatch(ctx context.Context, plan delivery.Release, workflow string, before, after delivery.TestDispatch) error {
+	for range 4 {
+		snap, err := s.loadConsistentDeliverySnapshot(ctx)
+		if err != nil {
+			return err
+		}
+		r, ok := snap.releases[plan.ReleaseID]
+		if !ok || !r.State.CanDeploy() || r.Deployment.CandidateSHA != plan.Deployment.CandidateSHA || r.Deployment.Connector != plan.Deployment.Connector || r.TestDispatches[workflow] != before || !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow == workflow && m.Trigger == "dispatch" }) {
+			return port.ErrLedgerSeqConflict
+		}
+		if r.TestDispatches == nil {
+			r.TestDispatches = map[string]delivery.TestDispatch{}
+		}
+		r.TestDispatches[workflow] = after
+		raw, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		err = s.appendGlobalIfSeq(ctx, r.Zone, snap.seqByZone[r.Zone], ledger.Event{Type: ledger.ReleaseTestUpdated, Zone: r.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "release-tests"}, Data: raw})
+		if !errors.Is(err, port.ErrLedgerSeqConflict) {
+			return err
+		}
+	}
+	return port.ErrLedgerSeqConflict
+}
+
+// RecoverReleaseTests checks existing CI runs before sending any missing work.
+// Ambiguous sends require an explicit retry by the operator.
+func (s *Service) RecoverReleaseTests(ctx context.Context) error {
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, id := range slices.Sorted(maps.Keys(rels)) {
+		r := rels[id]
+		if r.State.CanDeploy() && slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool { return m.Trigger == "dispatch" }) {
+			if err := s.StartReleaseTests(ctx, id, false); err != nil {
+				failures = append(failures, fmt.Errorf("%s: %w", id, err))
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
+type UnconfirmedTestRequest struct{ Token, Workflow string }
+
+func (e *UnconfirmedTestRequest) Error() string { return "no new CI run observed for " + e.Workflow }

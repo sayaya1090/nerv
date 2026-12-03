@@ -333,6 +333,11 @@ func main() {
 		}
 	}
 	go func() {
+		if err := svc.RecoverReleaseTests(schedCtx); err != nil && schedCtx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "release test recovery:", err)
+		}
+	}()
+	go func() {
 		<-schedCtx.Done()
 		stopSched()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

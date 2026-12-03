@@ -505,7 +505,19 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/releases", s.handleReleases)
 	s.mux.HandleFunc("GET /api/releases/ci", s.handleReleasesCI)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/tests", func(w http.ResponseWriter, r *http.Request) {
-		if err := s.svc.StartReleaseTests(r.Context(), r.PathValue("releaseID"), true); err != nil {
+		var req struct {
+			Confirm string `json:"confirm,omitempty"`
+		}
+		if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+			writeJSONDecodeError(w, err)
+			return
+		}
+		if err := s.svc.StartReleaseTests(r.Context(), r.PathValue("releaseID"), true, req.Confirm); err != nil {
+			var unknown *app.UnconfirmedTestRequest
+			if errors.As(err, &unknown) {
+				writeNoStoreJSON(w, 409, map[string]string{"error": err.Error(), "confirm": unknown.Token, "workflow": unknown.Workflow})
+				return
+			}
 			writeJSONError(w, 409, err.Error())
 			return
 		}
@@ -714,7 +726,14 @@ func (s *Server) handleInspectDecisionEvidence(w http.ResponseWriter, r *http.Re
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
-	receipt, err := s.svc.InspectDecisionEvidence(r.Context(), req.CaseID, req.DecisionID, "web")
+	if ws := r.Header.Get("X-Nerv-Workspace"); ws != "" {
+		c, err := s.svc.LoadCase(r.Context(), req.CaseID)
+		if err != nil || c == nil || !s.workspaceDecisionAllowed(r, c.Decisions[req.DecisionID]) {
+			writeJSONError(w, 403, "decision unavailable")
+			return
+		}
+	}
+	receipt, err := s.svc.InspectDecisionEvidence(r.Context(), req.CaseID, req.DecisionID, s.webActorID(r))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -773,6 +792,10 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "decision is no longer in the inbox")
 		return
 	}
+	if r.Header.Get("X-Nerv-Workspace") != "" && (!s.workspaceDecisionAllowed(r, *card) || req.Directive != "" || req.SeatID != "" || req.SessionID != "" || !slices.ContainsFunc(card.Options, func(o caseflow.DecisionOption) bool { return o.OptionID == req.Option })) {
+		writeJSONError(w, 403, "decision unavailable")
+		return
+	}
 	targetSeat := strings.TrimSpace(req.SeatID)
 	targetSess := strings.TrimSpace(req.SessionID)
 	directive := strings.TrimSpace(req.Directive)
@@ -811,7 +834,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	if req.Option == "answer_text" && card.NativeQuestion != nil {
 		err = s.svc.AnswerNativeQuestion(r.Context(), req.CaseID, req.DecisionID, req.Answer)
 	} else {
-		err = s.svc.ResolveDecisionVerified(r.Context(), req.CaseID, req.DecisionID, req.Option, req.EvidenceToken, "web")
+		err = s.svc.ResolveDecisionVerified(r.Context(), req.CaseID, req.DecisionID, req.Option, req.EvidenceToken, s.webActorID(r))
 	}
 	if err != nil {
 		if errors.Is(err, app.ErrIssueAlreadyAssigned) {
@@ -2168,9 +2191,10 @@ func (s *Server) spawnPostReleaseCase(ctx context.Context, rel delivery.Release)
 		}
 	}
 	if seatID == "" {
+		ws, _ := s.svc.Workspace(rel.WorkspaceID)
 		if seats, err := s.svc.ListSeats(ctx, rel.Zone); err == nil {
 			for id, st := range seats {
-				if st.Zone != rel.Zone {
+				if st.Zone != rel.Zone || rel.WorkspaceID != "" && !slices.Contains(ws.Seats, id) {
 					continue
 				}
 				if rel.TargetRepoID != "" && st.RepoID == rel.TargetRepoID {
@@ -2207,6 +2231,7 @@ func (s *Server) spawnPostReleaseCase(ctx context.Context, rel delivery.Release)
 	details.WriteString("3. 후속 모니터링 또는 남은 작업이 있으면 보고\n")
 
 	c, err := s.svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		WorkspaceID:  rel.WorkspaceID,
 		ID:           postID,
 		Goal:         goal,
 		Details:      details.String(),
@@ -3712,6 +3737,7 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		IssuesCSV         string                   `json:"issues_csv,omitempty"`
 		DeployCaseID      string                   `json:"deploy_case_id,omitempty"`
 		DeployDecisionID  string                   `json:"deploy_decision_id,omitempty"`
+		TestPlanReview    *delivery.TestPlanReview `json:"test_plan_review,omitempty"`
 		TestSchedule      []delivery.TestMilestone `json:"test_schedule,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
@@ -3787,7 +3813,7 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		ReleaseDate:   relDate,
 		IncludedCases: incCases,
 		IncludedIssue: incIssues,
-		TestSchedule:  schedule,
+		TestSchedule:  schedule, TestPlanReview: req.TestPlanReview,
 		Deployment: delivery.DeploymentPlan{
 			Environment:       delivery.DeployEnvironment(strings.TrimSpace(req.Environment)),
 			Strategy:          delivery.DeployStrategy(strings.TrimSpace(req.Strategy)),
@@ -3868,7 +3894,7 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request) {
-	if s.authenticate(r) != privSecureManager {
+	if r.Header.Get("X-Nerv-Workspace") == "" && s.authenticate(r) != privSecureManager {
 		writeJSONError(w, http.StatusForbidden, "manager privilege required to update release plan")
 		return
 	}
@@ -3878,25 +3904,30 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var req struct {
-		Version           *string  `json:"version,omitempty"`
-		Title             *string  `json:"title,omitempty"`
-		FreezeDate        *string  `json:"freeze_date,omitempty"`
-		ReleaseDate       *string  `json:"release_date,omitempty"`
-		CandidateSHA      *string  `json:"candidate_sha,omitempty"`
-		RollbackRef       *string  `json:"rollback_ref,omitempty"`
-		Connector         *string  `json:"connector,omitempty"`
-		RequiredWorkflows []string `json:"required_workflows,omitempty"`
-		WorkflowsCSV      *string  `json:"workflows_csv,omitempty"`
-		IncludedCases     []string `json:"included_cases,omitempty"`
-		CasesCSV          *string  `json:"cases_csv,omitempty"`
-		IncludedIssues    []string `json:"included_issues,omitempty"`
-		IssuesCSV         *string  `json:"issues_csv,omitempty"`
-		DeployCaseID      *string  `json:"deploy_case_id,omitempty"`
+		TestPlanReview    *delivery.TestPlanReview `json:"test_plan_review,omitempty"`
+		TestSchedule      []delivery.TestMilestone `json:"test_schedule,omitempty"`
+		Version           *string                  `json:"version,omitempty"`
+		Title             *string                  `json:"title,omitempty"`
+		FreezeDate        *string                  `json:"freeze_date,omitempty"`
+		ReleaseDate       *string                  `json:"release_date,omitempty"`
+		CandidateSHA      *string                  `json:"candidate_sha,omitempty"`
+		RollbackRef       *string                  `json:"rollback_ref,omitempty"`
+		Connector         *string                  `json:"connector,omitempty"`
+		RequiredWorkflows []string                 `json:"required_workflows,omitempty"`
+		WorkflowsCSV      *string                  `json:"workflows_csv,omitempty"`
+		IncludedCases     []string                 `json:"included_cases,omitempty"`
+		CasesCSV          *string                  `json:"cases_csv,omitempty"`
+		IncludedIssues    []string                 `json:"included_issues,omitempty"`
+		IssuesCSV         *string                  `json:"issues_csv,omitempty"`
+		DeployCaseID      *string                  `json:"deploy_case_id,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
-	patch := app.ReleasePlanPatch{
+	if r.Header.Get("X-Nerv-Workspace") != "" {
+		req.Connector = nil // Workspace plans inherit the configured target connection.
+	}
+	patch := app.ReleasePlanPatch{TestPlanReview: req.TestPlanReview, TestSchedule: req.TestSchedule,
 		Version:      req.Version,
 		Title:        req.Title,
 		FreezeDate:   req.FreezeDate,
@@ -3960,9 +3991,10 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req struct {
-		Status          string `json:"status"`
-		ArtifactURI     string `json:"artifact_uri,omitempty"`
-		WaiveDecisionID string `json:"waive_decision_id,omitempty"`
+		Status          string                  `json:"status"`
+		Evidence        []delivery.TestEvidence `json:"evidence,omitempty"`
+		ArtifactURI     string                  `json:"artifact_uri,omitempty"`
+		WaiveDecisionID string                  `json:"waive_decision_id,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -3974,7 +4006,7 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 		delivery.MilestoneStatus(strings.TrimSpace(req.Status)),
 		strings.TrimSpace(req.ArtifactURI),
 		strings.TrimSpace(req.WaiveDecisionID),
-		s.webActorID(r),
+		s.webActorID(r), req.Evidence...,
 	)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -4013,6 +4045,13 @@ func (s *Server) handleRequestReleaseDeploy(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	caseID := strings.TrimSpace(req.CaseID)
+	if ws := r.Header.Get("X-Nerv-Workspace"); ws != "" {
+		c, err := s.svc.LoadCase(r.Context(), caseID)
+		if err != nil || c == nil || c.WorkspaceID != ws || c.Zone != zone.Secure {
+			writeJSONError(w, 404, "case unavailable")
+			return
+		}
+	}
 	if caseID == "" {
 		writeJSONError(w, http.StatusBadRequest, "case_id is required")
 		return
@@ -4057,6 +4096,13 @@ func (s *Server) handleRequestMilestoneWaive(w http.ResponseWriter, r *http.Requ
 	}
 	msID := strings.TrimSpace(req.MilestoneID)
 	caseID := strings.TrimSpace(req.CaseID)
+	if ws := r.Header.Get("X-Nerv-Workspace"); ws != "" {
+		c, err := s.svc.LoadCase(r.Context(), caseID)
+		if err != nil || c == nil || c.WorkspaceID != ws || c.Zone != zone.Secure {
+			writeJSONError(w, 404, "case unavailable")
+			return
+		}
+	}
 	reason := strings.TrimSpace(req.Reason)
 	if msID == "" || caseID == "" || reason == "" {
 		writeJSONError(w, http.StatusBadRequest, "milestone_id, case_id, and reason are required")

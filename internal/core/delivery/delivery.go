@@ -235,7 +235,21 @@ func (ms MilestoneStatus) Valid() bool {
 }
 
 // TestMilestone represents one scheduled test or audit gate on the Release calendar.
+type TestEvidence struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	Unit  string `json:"unit,omitempty"`
+	URL   string `json:"url,omitempty"`
+}
+
+type TestPlanReview struct {
+	CandidateSHA string `json:"candidate_sha"`
+	Baseline     string `json:"baseline"`
+}
+
 type TestMilestone struct {
+	Covers       []string          `json:"covers,omitempty"`
+	Evidence     []TestEvidence    `json:"evidence,omitempty"`
 	VerifyWith   string            `json:"verify_with,omitempty"`
 	Trigger      string            `json:"trigger,omitempty"`
 	Workflow     string            `json:"workflow,omitempty"`
@@ -312,6 +326,8 @@ const (
 
 // CIWorkflowCheck captures the latest or currently-running CI execution strictly matching (Repo, Workflow, CommitSHA).
 type CIWorkflowCheck struct {
+	// Evidence is optional connector-supplied context for this exact run.
+	Evidence    []TestEvidence  `json:"evidence,omitempty"`
 	Attempt     int             `json:"attempt,omitempty"`
 	Provider    string          `json:"provider"`
 	Repo        string          `json:"repo"`
@@ -546,12 +562,15 @@ type VerifiedDecision struct {
 
 // Release coordinates code freeze, test schedules, included Cases/Issues, and deployment sign-off.
 type TestDispatch struct {
+	State        string    `json:"state,omitempty"`
+	RunID        string    `json:"run_id,omitempty"`
 	CandidateSHA string    `json:"candidate_sha"`
 	PreviousRun  string    `json:"previous_run,omitempty"`
 	RequestedAt  time.Time `json:"requested_at"`
 }
 
 type Release struct {
+	TestPlanReview *TestPlanReview         `json:"test_plan_review,omitempty"`
 	TestDispatches map[string]TestDispatch `json:"test_dispatches,omitempty"`
 	WorkspaceID    string                  `json:"workspace_id,omitempty"`
 	ProjectID      string                  `json:"project_id,omitempty"`
@@ -622,6 +641,22 @@ func ValidateRelease(r Release) error {
 func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {
 	rep := ReadinessReport{
 		MilestonesTotal: len(r.TestSchedule),
+	}
+	if rev := r.TestPlanReview; rev != nil {
+		if rev.CandidateSHA == "" || rev.CandidateSHA != r.Deployment.CandidateSHA || rev.Baseline != r.Deployment.RollbackRef {
+			rep.Blockers = append(rep.Blockers, "기준 리비전 또는 후보 커밋이 변경되었습니다. 테스트 계획을 다시 검토하세요.")
+		}
+		covered := map[string]bool{}
+		for _, m := range r.TestSchedule {
+			for _, id := range m.Covers {
+				covered[id] = true
+			}
+		}
+		for _, id := range append(slices.Clone(r.IncludedCases), r.IncludedIssue...) {
+			if !covered[id] {
+				rep.Blockers = append(rep.Blockers, "검증 단계가 없는 변경: "+id)
+			}
+		}
 	}
 	for _, m := range r.TestSchedule {
 		if m.Status == MilestonePassed && (m.Workflow == "" || m.VerifiedSHA != "" && m.VerifiedSHA == r.Deployment.CandidateSHA) {
@@ -943,6 +978,7 @@ func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 		if m.Workflow == "" {
 			continue
 		}
+		m.Evidence = nil
 		m.Status, m.VerifiedSHA, m.CompletedAt, m.ArtifactURI = MilestonePending, "", "", ""
 		if report == nil || report.Error != "" || report.CandidateSHA == "" || report.CandidateSHA != r.Deployment.CandidateSHA || report.Connector != r.Deployment.Connector {
 			continue
@@ -952,6 +988,7 @@ func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 				continue
 			}
 			m.ArtifactURI = check.RunURL
+			m.Evidence = slices.Clone(check.Evidence)
 			switch check.Status {
 			case CIStatusRunning:
 				m.Status = MilestoneRunning

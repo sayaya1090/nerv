@@ -152,10 +152,10 @@ public class Releases implements EntryPoint {
         }
 
         panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases, new ArrayList<>(loadArchivedReleases()));
-        boolean workspaceTests = bool(payload, "can_plan_workspace_release");
+        boolean workspaceTests = bool(payload, "can_operate_workspace_release");
         panel("milestones", () -> renderMilestoneKanban(releases, cases, workspaceTests), releases, cases, workspaceTests, showFinalizedMilestones);
         if (!releases.isEmpty()) {
-            panel("releases", () -> renderReleaseKanban(releases, cases, Host.canManage()), releases, cases, showArchivedReleases, new ArrayList<>(loadArchivedReleases()));
+            panel("releases", () -> renderReleaseKanban(releases, cases, Host.canManage() || workspaceTests), releases, cases, workspaceTests, showArchivedReleases, new ArrayList<>(loadArchivedReleases()));
         }
         syncActiveTabPanels();
     }
@@ -403,7 +403,8 @@ public class Releases implements EntryPoint {
 
         // Resolve selected project (if any) when creating a new release.
         JSONObject selectedProj = null;
-        if (!isEditing && !selectedProjectId.isEmpty()) {
+        if (isEditing) selectedProjectId = str(editingRel, "project_id");
+        if (!selectedProjectId.isEmpty()) {
             for (JSONObject p : projects) {
                 if (selectedProjectId.equals(str(p, "project_id").trim())) {
                     selectedProj = p;
@@ -448,8 +449,7 @@ public class Releases implements EntryPoint {
             for (JSONObject row : objects(payload, "releases")) {
                 JSONObject r = obj(row, "release");
                 if (r == null || !"released".equals(str(r, "state"))) continue;
-                if (selectedProjectId.equals(str(r, "project_id").trim())
-                        || (!activeRepo.isEmpty() && activeRepo.equals(str(r, "target_repo_id").trim()))) {
+                if (selectedProjectId.equals(str(r, "project_id").trim())) {
                     String ver = str(r, "version").trim();
                     if (!ver.isEmpty()) { projRollbackRef = ver; break; }
                 }
@@ -743,16 +743,18 @@ public class Releases implements EntryPoint {
         panel.appendChild(adv);
 
         final JSONObject targetProfile=selectedProj;
+        final JSONObject previousPlan = editingRel;
         JSONObject planners = obj(payload, "release_planners");
         if (targetProfile != null) {
             planners = new JSONObject();
             planners.put(activeRepo, new JSONString(str(targetProfile, "default_planner_seat")));
         }
-        ReleaseProposal proposal = isEditing ? null : new ReleaseProposal(panel, planners, titleInput, verInput, dateInput, () -> {
+        ReleaseProposal proposal = new ReleaseProposal(panel, planners, titleInput, verInput, dateInput, () -> {
             JSONObject scope = new JSONObject();
             scope.put("candidate", new JSONString(fieldValue(shaInput).trim()));
             scope.put("baseline", new JSONString(fieldValue(rbInput).trim()));
             if (targetProfile != null) scope.put("target", targetProfile);
+            if (previousPlan != null && previousPlan.get("test_schedule") != null) scope.put("previous_steps", previousPlan.get("test_schedule"));
             scope.put("cases", selectedReleaseItems(payload,"cases","case_id",fieldValue(casesInput)));
             scope.put("issues", selectedReleaseItems(payload,"issues","issue_id",fieldValue(issuesInput)));
             return scope.toString();
@@ -760,6 +762,7 @@ public class Releases implements EntryPoint {
             advancedOpen = true;
             adv.open = true;
         });
+        if (targetProfile != null) proposal.selectRepo(activeRepo);
         final String autoGitOps = defaultGitOps;
         final String autoCanary = defaultCanary;
         final String finalActiveRepo = activeRepo;
@@ -787,6 +790,7 @@ public class Releases implements EntryPoint {
                 planOpen = false;
                 selectedCases.clear();
                 selectedRepo = "";
+                if (proposal.hasReview()) proposal.addTo(patch);
                 Host.updateReleasePlan(targetEditId, patch.toString());
             }, true, Icons.CIRCLE_CHECK_SOLID, false).id = "submit-new-release";
             action(actions, "수정 취소", () -> {
@@ -1186,6 +1190,7 @@ public class Releases implements EntryPoint {
         List<JSONObject> allMilestones = new ArrayList<>();
         List<String> owners = new ArrayList<>();
         List<String> relIds = new ArrayList<>();
+        List<JSONObject> dispatches = new ArrayList<>();
         List<Boolean> finalizedFlags = new ArrayList<>();
         List<String> waiveDecIds = new ArrayList<>();
         List<String> defaultCaseIds = new ArrayList<>();
@@ -1214,6 +1219,8 @@ public class Releases implements EntryPoint {
                 if (mv.isObject() != null) {
                     JSONObject mObj = mv.isObject();
                     allMilestones.add(mObj);
+                    JSONObject receipts = obj(r,"test_dispatches");
+                    dispatches.add(receipts == null ? null : obj(receipts,str(mObj,"workflow")));
                     owners.add(relLabel);
                     relIds.add(rid);
                     finalizedFlags.add(fin);
@@ -1256,7 +1263,7 @@ public class Releases implements EntryPoint {
         HTMLElement lanePassed = kanbanLaneWithIcon(lanes, Labels.t("releases.s023", "통과 및 면제"), "done", Icons.CIRCLE_CHECK_SOLID);
         HTMLElement laneFailed = kanbanLaneWithIcon(lanes, Labels.t("releases.s024", "실패 및 차단"), "error", Icons.BAN);
 
-        boolean canManage = Host.canManage();
+        boolean canManage = Host.canManage() || workspaceTests;
         for (int i = 0; i < allMilestones.size(); i++) {
             JSONObject m = allMilestones.get(i);
             String relId = relIds.get(i);
@@ -1286,12 +1293,43 @@ public class Releases implements EntryPoint {
             field(card, Labels.t("releases.s030", "담당 에이전트"), str(m, "owner_seat"));
             field(card, Labels.t("releases.s031", "목표 일정"), str(m, "planned_date"));
             field(card, Labels.t("releases.s032", "증적 산출물"), str(m, "artifact_uri"));
+            List<String> covered = new ArrayList<>();
+            for (JSONValue id : values(m, "covers")) if (id.isString() != null) covered.add(id.isString().stringValue());
+            if (!covered.isEmpty()) field(card, Labels.t("releases.covers","검증 대상"), String.join(", ", covered));
+            for (JSONObject ev : objects(m,"evidence")) {
+                field(card,str(ev,"name"),(str(ev,"value")+" "+str(ev,"unit")).trim());
+                if (!str(ev,"url").isEmpty()) field(card,Labels.t("releases.evidenceURL","보고서 URL"),str(ev,"url"));
+            }
             if (!str(m,"workflow").isEmpty()) {
                 field(card, "CI", str(m,"workflow"));
+                JSONObject receipt = dispatches.get(i);
+                if (receipt != null && !str(receipt,"state").isEmpty()) {
+                    String state = str(receipt,"state");
+                    field(card,Labels.t("releases.dispatchState","CI 실행 요청"),Labels.t("releases.dispatch."+state,state));
+                    if (!str(receipt,"run_id").isEmpty()) field(card,"Run ID",str(receipt,"run_id"));
+                }
                 if (!str(m,"environment").isEmpty()) field(card, Labels.t("releases.testEnvironment","테스트 환경"),str(m,"environment"));
                 if (!str(m,"test_kind").isEmpty()) field(card, Labels.t("releases.testKind","테스트 종류"),str(m,"test_kind"));
                 if (!relFin && (canManage || workspaceTests)) action(card,Labels.t("releases.runTests","테스트 실행 확인 및 재시도"),()->Host.startReleaseTests(relId),false);
             } else if (canManage && !relFin) {
+                HTMLElement evidenceBox = add(card, "details", "");
+                add(evidenceBox, "summary", Labels.t("releases.recordEvidence","측정 결과 기록"));
+                HTMLElement name = relTextField(evidenceBox,"",Labels.t("releases.metric","측정 항목"),"",Icons.FILE_LINES);
+                HTMLElement value = relTextField(evidenceBox,"",Labels.t("releases.value","결과값"),"",Icons.FILE_LINES);
+                HTMLElement unit = relTextField(evidenceBox,"",Labels.t("releases.unit","단위"),"",Icons.FILE_LINES);
+                HTMLElement url = relTextField(evidenceBox,"",Labels.t("releases.evidenceURL","보고서 URL"),"",Icons.FILE_LINES);
+                action(evidenceBox, Labels.t("releases.saveEvidence","결과 저장"), () -> {
+                    if (fieldValue(name).trim().isEmpty()) {name.focus(); return;}
+                    if (fieldValue(value).trim().isEmpty()) {value.focus(); return;}
+                    JSONObject ev = new JSONObject();
+                    ev.put("name",new JSONString(fieldValue(name).trim()));
+                    ev.put("value",new JSONString(fieldValue(value).trim()));
+                    ev.put("unit",new JSONString(fieldValue(unit).trim()));
+                    ev.put("url",new JSONString(fieldValue(url).trim()));
+                    JSONArray entries = new JSONArray();
+                    entries.set(0,ev);
+                    Host.recordTestEvidence(relId,msId,status,"",approvedWaiveId,entries.toString());
+                },false);
                 HTMLElement foot = add(card, "footer", "");
                 if (!"passed".equals(status)) {
                     HTMLElement passBtn = textActionWithIcon(foot, Labels.t("releases.s071", "통과 처리"),
@@ -1393,7 +1431,7 @@ public class Releases implements EntryPoint {
             HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
                     str(r, "title"), releaseStateLabel(state), tone);
             if (!str(r, "target_repo_id").isEmpty()) {
-                field(c, Labels.t("releases.target", "대상 시스템"), str(r, "target_repo_id"));
+                field(c, Labels.t("releases.target", "릴리즈 저장소"), str(r, "target_repo_id"));
             }
             externalLinks(c, values(row, "external_links"));
             renderCIReport(c, obj(row, "ci_report"));
@@ -1446,7 +1484,7 @@ public class Releases implements EntryPoint {
                 }
                 boolean canEdit = !isFinalized;
                 boolean canDeploy = isReady && !isFinalized;
-                boolean canRollback = "released".equals(state);
+                boolean canRollback = Host.canManage() && "released".equals(state);
                 boolean canVault = bool(row, "can_export_vault");
                 boolean canWiki = bool(row, "can_publish_wiki");
                 if (canEdit || canDeploy || canRollback || canVault || canWiki || isFinalized) {

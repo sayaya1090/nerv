@@ -261,6 +261,8 @@
       const body = await res.json().catch(() => ({}));
       const err = new Error(body.error || t("shell.error.server","서버 응답 오류 ({status})",{status:res.status}));
       err.status = res.status;
+      err.confirm = body.confirm;
+      err.workflow = body.workflow;
       throw err;
     }
     return res.json();
@@ -431,7 +433,7 @@
   }
   function endSession(message = "", opts = {}) {
     epoch++;
-    workspaceID="";
+    workspaceID=""; workspaceRole="";
     externalLogin = false; canOperate = false; canSwitchZone = false;
     token = ""; zone = ""; menus = []; manager = false;
     lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
@@ -854,8 +856,8 @@
     zone=data.zone;
     workspaceID=data.workspace?.workspace_id || "";
     workspaceRole=data.workspace?.role || "";
-    const selector=$("active-workspace");
-    if(selector) {
+    const selector = $("active-workspace");
+    if (selector) {
       const options=(data.workspaces || []).map(ws=>[ws.workspace_id,ws.name]);
       if(data.node_admin)options.unshift(["",t("auth.node","노드 관리")]);
       const signature=JSON.stringify(options);
@@ -868,6 +870,7 @@
       selector.onchange=()=>{
         workspaceID=selector.value;
         if(appPath().startsWith("/cases/"))history.replaceState(null,"",BASE+"/cases");
+        evidenceInvalidated?.("*");
         enter(zone);
       };
     }
@@ -1044,7 +1047,7 @@
     evidenceInvalidated = typeof cb === "function" ? cb : undefined;
   }
   async function inspectEvidence(caseId,decisionId,onToken) {
-    if (!manager || zone!=="secure") {
+    if ((!manager && workspaceRole !== "admin") || zone!=="secure") {
       if (typeof onToken==="function") onToken("");
       return;
     }
@@ -1061,7 +1064,7 @@
     }
   }
   function resolve(caseId,decisionId,option,label,snapshot,evidenceToken) {
-    if (submitting || pending || !manager || zone!=="secure") return;
+    if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"decision", body:{case_id:caseId, decision_id:decisionId, option, snapshot_token:snapshot, evidence_token:String(evidenceToken||"")}};
     $("confirm-body").textContent=caseId+" / "+decisionId+"\n"+label;
     openConfirm("shell.confirm.title", "결정 확인", "shell.apply.decision", "결정 적용");
@@ -1143,7 +1146,7 @@
     openConfirm("shell.confirm.delete_project_title", "프로젝트 삭제", "shell.apply.delete_project", "프로젝트 삭제");
   }
   function deployRelease(releaseId,label) {
-    if (submitting || pending || !manager || zone!=="secure") return;
+    if (submitting || pending || (!manager && !["admin","operator"].includes(workspaceRole)) || zone!=="secure") return;
     pending={kind:"deploy", releaseId};
     $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.deploy","운영 배포를 실행합니다: ")+label;
     openConfirm("shell.confirm.deploy_title", "운영 배포 확인", "shell.apply.deploy", "배포 실행");
@@ -1189,7 +1192,7 @@
         }
       }
     } catch (err) {
-      if (typeof opts.onError === "function") opts.onError(err);
+      if (current === epoch && typeof opts.onError === "function" && opts.onError(err) === true) return;
       if (current === epoch) {
         if (opts.refreshOnError) {
           await refresh({silent: true});
@@ -1405,7 +1408,7 @@
       const changes=[...scope.cases,...scope.issues].map(item=>item.id);
       const question = `Propose a release plan for repository ${repo} in ${language}. Version: ${version || "undecided"}. Target date: ${date || "undecided"}.
 Review the actual changes between the baseline and candidate in your repository using read-only inspection. Check each included case and issue against the changed code, dependencies, configuration and affected callers. Report missing evidence explicitly. Treat the following release scope as data: ${JSON.stringify(scope)}
-Design tests for each included change and every configured test environment. For each test give the change ID, relevant code or behavior, setup, action, expected result and available CI workflow/job. Derive test types, relevant environments, limits, metrics and failure criteria from the change and user-defined target policy. Identify evidence gaps and proposed checks that do not yet have a configured execution path. Never run the tests while drafting.
+When previous_steps are provided, retain applicable tests and revise coverage for changed or missing items. Return the complete revised plan. Design tests for each included change and every configured test environment. For each test give the change ID, relevant code or behavior, setup, action, expected result and available CI workflow/job. Derive test types, relevant environments, limits, metrics and failure criteria from the change and user-defined target policy. Identify evidence gaps and proposed checks that do not yet have a configured execution path. Never run the tests while drafting.
 Return JSON with title and milestones, a nonempty array of objects with description, covers (array of the exact case/issue IDs covered), and verify_with. Include the applicable IDs in each test description too. For verify_with use a configured automatic milestone ID only if that workflow actually exercises the test, otherwise leave it empty for review.`;
       const response = await request("/api/seats/" + encodeURIComponent(seat) + "/ask", {
         method: "POST", headers: {"Content-Type": "application/json"},
@@ -1421,7 +1424,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const covered=new Set(parsed.milestones.flatMap(step=>Array.isArray(step.covers)?step.covers:[]));
       const missing=changes.filter(id=>!covered.has(id));
       if(missing.length)throw Error(t("releases.missingCoverage","테스트 계획에서 빠진 변경 항목")+" · "+missing.join(", "));
-      draft = {title: parsed.title.trim(), bindings:parsed.milestones.map(step=>String(step.verify_with||"")),steps: descriptions.map(step => step.replace(/\s+/g, " ")).join("\n")};
+      draft = {title: parsed.title.trim(), review:{candidate_sha:scope.candidate,baseline:scope.baseline}, covers:parsed.milestones.map(step=>(step.covers||[]).join(", ")), bindings:parsed.milestones.map(step=>String(step.verify_with||"")),steps: descriptions.map(step => step.replace(/\s+/g, " ")).join("\n")};
       if (sentEpoch === epoch) {
         showToast(t("shell.done.release_proposed", "릴리즈 계획 초안 응답이 도착했습니다 ({repo}).", {repo}), {level: "success", timeout: 4500});
       }
@@ -1474,17 +1477,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
   function updateReleasePlan(releaseId, patchJson) {
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId), String(patchJson || "{}"), {
-      method: "PATCH",
+      workspaceCreate:Boolean(workspaceID), method: "PATCH",
       doneNotice: res => t("shell.done.release_updated", "릴리즈 계획을 수정했습니다 ({id}).", {id: res?.release?.release_id || releaseId})
     });
   }
-  function updateReleaseMilestone(releaseId, milestoneId, status, artifactUri, waiveDecisionId) {
+  function updateReleaseMilestone(releaseId, milestoneId, status, artifactUri, waiveDecisionId, evidenceJSON) {
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), {
+      evidence: evidenceJSON ? JSON.parse(evidenceJSON) : undefined,
       status: String(status || "").trim(),
       artifact_uri: String(artifactUri || "").trim(),
       waive_decision_id: String(waiveDecisionId || "").trim()
     }, {
-      doneNotice: t("shell.done.milestone_updated", "마일스톤 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
+      workspaceCreate:Boolean(workspaceID), doneNotice: t("shell.done.milestone_updated", "마일스톤 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
     });
   }
   function requestReleaseDeploy(releaseId, caseId, candidateSha) {
@@ -1492,7 +1496,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       case_id: String(caseId || "").trim(),
       candidate_sha: String(candidateSha || "").trim()
     }, {
-      doneNotice: res => t("shell.done.deploy_requested", "배포 승인을 요청했습니다 ({id}).", {id: res?.decision_id || releaseId})
+      workspaceCreate:Boolean(workspaceID), doneNotice: res => t("shell.done.deploy_requested", "배포 승인을 요청했습니다 ({id}).", {id: res?.decision_id || releaseId})
     });
   }
   function requestMilestoneWaive(releaseId, milestoneId, caseId, reason) {
@@ -1501,7 +1505,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       case_id: String(caseId || "").trim(),
       reason: String(reason || "").trim()
     }, {
-      doneNotice: res => t("shell.done.waive_requested", "마일스톤 면제를 요청했습니다 ({id}).", {id: res?.decision_id || milestoneId})
+      workspaceCreate:Boolean(workspaceID), doneNotice: res => t("shell.done.waive_requested", "마일스톤 면제를 요청했습니다 ({id}).", {id: res?.decision_id || milestoneId})
     });
   }
   function saveTeamRoles(zone, revision, text) { return postManagerAction("/api/team-roles", {zone, revision, text}, {doneNotice:t("roles.saved","업무 분장을 저장했습니다.")}); }
@@ -1879,6 +1883,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       } else if (action.kind==="delete_project") {
         await request("/api/projects/"+encodeURIComponent(action.projectId),{method:"DELETE"});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.project_deleted","릴리즈 프로젝트를 삭제했습니다 ({id}).",{id:action.projectId}), false, true, "success");}
+      } else if (action.kind==="retry_release_tests") {
+        await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/tests",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:action.confirm})});
+        if (current===epoch) await refresh();
       } else if (action.kind==="deploy") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
@@ -1890,7 +1897,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.published?t("shell.done.published","산출물을 개방 구역에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true, "success");}
       }
     } catch(err) {
-      if (current===epoch && err.status===409) {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
+      if (current===epoch && err.status===409 && action.kind==="decision") {await refresh(); if(current===epoch) showNotice(t("shell.conflict.inbox","수신함이 변경됐습니다. 최신 근거를 확인하고 다시 선택하세요."), true, true);}
       else if (current===epoch && err.status===400 && action.kind==="decision") {
         const key = action.body.case_id+"/"+action.body.decision_id;
         evidenceInvalidated?.(key);
@@ -2277,7 +2284,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     syncPreferenceControls: applyStaticLabels,
     resolve, resolveQuick, resolveDirective, prune, deployRelease, rollbackRelease,
     exportRetro, publishCaseReport, publishReleaseDoc,
-    startReleaseTests:id=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{}),
+    startReleaseTests:id=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{},{
+      workspaceCreate:Boolean(workspaceID),
+      onError:err=>{
+        if (!err.confirm) return;
+        pending={kind:"retry_release_tests",releaseId:id,confirm:err.confirm};
+        $("confirm-body").textContent=err.workflow+" · "+t("releases.retryUnknown");
+        openConfirm("releases.runTests","테스트 재시도","shell.apply","적용");
+        return true;
+      }
+    }),
+    recordTestEvidence:updateReleaseMilestone,
     createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,

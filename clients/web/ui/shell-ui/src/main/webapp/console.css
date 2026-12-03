@@ -5965,3 +5965,15 @@ details[open] > .doc-reader-summary,
     grid-template-columns: 1fr;
   }
 }
+
+.workspace-picker {
+  max-width: min(48vw, 18rem);
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: 4px;
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+}
+.toolbar .wire { margin-inline-end: auto; }

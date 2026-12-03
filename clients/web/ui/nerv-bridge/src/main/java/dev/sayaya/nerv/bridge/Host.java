@@ -53,6 +53,7 @@ public final class Host {
     public static native void runCase(String caseId, String targetBranch, String sessionId, JsonCallback onResult);
     public static native void attachCaseDoc(String caseId, String provider, String decisionId, String source, String docPathOrPage);
     public static native void requestDeclassify(String caseId, String decisionId, String sourceUri, String summary);
+    public static native void recordTestEvidence(String releaseId, String milestoneId, String status, String artifactUri, String waiveDecisionId, String evidenceJson);
     public static native void startReleaseTests(String releaseId);
     public static native void proposeRelease(String seat, String repo, String session, String version, String date, String scope, JsonCallback onDone);
     public static native void planRelease(String releaseJson);

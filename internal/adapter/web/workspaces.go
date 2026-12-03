@@ -6,6 +6,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -73,15 +74,28 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
-	if current.Role != "viewer" && pattern == "POST /api/releases/{releaseID}/tests" {
-		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/releases/"), "/tests")
-		rels, err := s.svc.ListReleases(r.Context(), z)
-		if err != nil || rels[id].WorkspaceID != current.ID {
-			writeJSONError(w, 404, "release unavailable")
-			return
-		}
+	r.Header.Set("X-Nerv-Workspace", current.ID)
+	if current.Role == "admin" && z == zone.Secure && (pattern == "POST /api/decisions/evidence" || pattern == "POST /api/decisions/resolve") {
 		s.mux.ServeHTTP(w, r)
 		return
+	}
+	if current.Role != "viewer" && (z == zone.Secure || pattern == "POST /api/releases/{releaseID}/tests") {
+		switch pattern {
+		case "POST /api/releases/{releaseID}/tests", "POST /api/releases/{releaseID}/milestones/{milestoneID}", "POST /api/releases/{releaseID}/request-deploy", "POST /api/releases/{releaseID}/request-waive", "POST /api/releases/{releaseID}/deploy", "PATCH /api/releases/{releaseID}":
+			segment, _, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/api/releases/"), "/")
+			id, err := url.PathUnescape(segment)
+			if err != nil {
+				writeJSONError(w, 404, "release unavailable")
+				return
+			}
+			rels, err := s.svc.ListReleases(r.Context(), z)
+			if err != nil || rels[id].WorkspaceID != current.ID || rels[id].Zone != z {
+				writeJSONError(w, 404, "release unavailable")
+				return
+			}
+			s.mux.ServeHTTP(w, r)
+			return
+		}
 	}
 	switch {
 	case r.Method == "POST" && r.URL.Path == "/api/stream/ticket":
@@ -98,7 +112,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, 500, "cannot read workspace inbox")
 			return
 		}
-		visible := []map[string]any{}
+		visible := []any{}
 		for _, card := range cards {
 			c, err := s.svc.LoadCase(r.Context(), card.CaseID)
 			if err != nil {
@@ -117,9 +131,14 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			if z == zone.Open && (c.Zone != zone.Open || card.Zone == zone.Secure || card.Kind == caseflow.KindDeclassify) {
 				continue
 			}
+			if current.Role == "admin" && z == zone.Secure && c.WorkspaceID == current.ID && s.workspaceDecisionAllowed(r, card) {
+				card.SystemActions = nil
+				visible = append(visible, card)
+				continue
+			}
 			visible = append(visible, map[string]any{"case_id": c.ID, "workspace_id": c.WorkspaceID, "decision_id": card.DecisionID, "kind": card.Kind, "headline": card.Headline, "blocking_impact": card.BlockingImpact})
 		}
-		writeNoStoreJSON(w, 200, map[string]any{"items": visible, "remote_requests": s.managedHandoffs(r, z)})
+		writeNoStoreJSON(w, 200, map[string]any{"snapshot_token": webInboxSnapshot(cards), "items": visible, "remote_requests": s.managedHandoffs(r, z)})
 	case r.Method == "GET" && r.URL.Path == "/api/cases":
 		ids, err := s.store.ListCases(r.Context())
 		if err != nil {
@@ -157,6 +176,19 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, 500, "cannot list workspace releases")
 			return
 		}
+		issues, err := s.svc.ListIssues(r.Context(), z)
+		if err != nil {
+			writeJSONError(w, 500, "cannot read issues")
+			return
+		}
+		var resolved map[string]delivery.VerifiedDecision
+		if z == zone.Secure {
+			resolved, err = s.svc.AllResolvedDecisions(r.Context())
+			if err != nil {
+				writeJSONError(w, 500, "cannot read decisions")
+				return
+			}
+		}
 		rows := []map[string]any{}
 		for _, id := range slices.Sorted(maps.Keys(rels)) {
 			rel := rels[id]
@@ -165,7 +197,14 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 					report, _ := s.svc.InspectCommitCI(r.Context(), rel, rel.Deployment.CandidateSHA, z)
 					rel.ProjectCIMilestones(report)
 				}
-				rows = append(rows, map[string]any{"release": map[string]any{"workspace_id": current.ID, "release_id": rel.ReleaseID, "version": rel.Version, "title": rel.Title, "state": rel.State, "zone": rel.Zone, "release_date": rel.ReleaseDate, "target_repo_id": rel.TargetRepoID, "project_id": rel.ProjectID, "test_schedule": rel.TestSchedule}})
+				waives := map[string]string{}
+				for id, d := range resolved {
+					if mid, ok := strings.CutPrefix(d.RefID, rel.ReleaseID+":"); ok && d.Kind == string(caseflow.KindMilestoneWaive) && d.SelectedOption == "approve_waive" && d.ConsumedByEntity == "" {
+						waives[mid] = id
+					}
+				}
+				rows = append(rows, map[string]any{"release": rel, "readiness": rel.CheckReadiness(issues, resolved), "approved_waive_decisions": waives})
+
 			}
 		}
 		profiles := slices.DeleteFunc(s.svc.ListProjects(z), func(p delivery.Project) bool { return p.WorkspaceID != current.ID })
@@ -193,11 +232,6 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				cases = append(cases, map[string]string{"case_id": c.ID, "goal": c.Goal, "state": string(c.State), "zone": string(c.Zone)})
 			}
 		}
-		issues, err := s.svc.ListIssues(r.Context(), z)
-		if err != nil {
-			writeJSONError(w, 500, "cannot read workspace issues")
-			return
-		}
 		items := []map[string]string{}
 		for _, key := range slices.Sorted(maps.Keys(issues)) {
 			issue := issues[key]
@@ -205,7 +239,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				items = append(items, map[string]string{"issue_id": issue.IssueID, "title": issue.Title, "status": string(issue.Status), "active_case_id": issue.ActiveCaseID})
 			}
 		}
-		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "releases": rows, "projects": profiles, "cases": cases, "issues": items, "release_planners": planners, "can_plan_workspace_release": current.Role != "viewer" && z == zone.Secure && len(profiles) > 0})
+		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "releases": rows, "projects": profiles, "cases": cases, "issues": items, "release_planners": planners, "can_operate_workspace_release": current.Role != "viewer" && z == zone.Secure, "can_plan_workspace_release": current.Role != "viewer" && z == zone.Secure && len(profiles) > 0})
 
 	case r.Method == "GET" && r.URL.Path == "/api/projects":
 		profiles := s.svc.ListProjects(z)
@@ -317,4 +351,31 @@ func (s *Server) saveWorkspace(w http.ResponseWriter, r *http.Request) {
 	s.svc.WithWorkspaces(cfg.Workspaces)
 	s.broadcastSSE(zone.Secure)
 	writeNoStoreJSON(w, 200, ws)
+}
+
+func (s *Server) workspaceDecisionAllowed(r *http.Request, card caseflow.DecisionItem) bool {
+	id := r.Header.Get("X-Nerv-Workspace")
+	if id == "" {
+		return true
+	}
+	c, err := s.svc.LoadCase(r.Context(), card.CaseID)
+	if err != nil || c == nil || c.WorkspaceID != id || c.Zone != zone.Secure {
+		return false
+	}
+	rels, err := s.svc.ListReleases(r.Context(), zone.Secure)
+	if err != nil {
+		return false
+	}
+	for _, rel := range rels {
+		if rel.WorkspaceID != id || rel.Zone != zone.Secure {
+			continue
+		}
+		if card.Kind == caseflow.KindDeployApprove && card.RefID == rel.ReleaseID {
+			return true
+		}
+		if card.Kind == caseflow.KindMilestoneWaive && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return card.RefID == rel.ReleaseID+":"+m.MilestoneID }) {
+			return true
+		}
+	}
+	return false
 }

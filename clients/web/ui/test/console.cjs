@@ -1189,12 +1189,15 @@ async function run() {
     assert.equal((await wsPage.request.post(url+"/auth/recover",{headers:{Origin:url},data:{...password,code:(await recovery.json()).code}})).status(),200);
     assert.equal((await wsPage.request.post(url+"/auth/password",{headers:{Origin:url},data:password})).status(),200);
     await wsPage.goto(url+"/cases");
-    await wsPage.locator("#active-workspace").waitFor();
+    const picker = wsPage.locator(".workspace-picker:visible");
+    await picker.waitFor();
+    assert.equal(await picker.evaluate(el => el.nextElementSibling.id), "stream");
+    assert.equal(await picker.inputValue(), "alpha");
     const caseGoal=wsPage.locator('#nerv-view md-outlined-text-field input').first();
     await caseGoal.fill("Alpha workspace case");
     await wsPage.locator("#nerv-view").getByText("새 케이스 만들기",{exact:true}).click();
     await wsPage.waitForURL(/cases\/CASE-/);
-    await wsPage.locator("#active-workspace").selectOption("beta");
+    await picker.selectOption("beta");
     await wsPage.getByText("등록된 케이스가 없습니다.",{exact:true}).first().waitFor();
     assert.equal(await wsPage.locator("#nerv-view").getByText("새 케이스 만들기",{exact:true}).count(),0);
     await wsPage.close();

@@ -315,7 +315,7 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 		if rels, err := s.ListReleases(ctx, zone.Secure); err == nil {
 			var latestVer string
 			for _, prev := range rels {
-				if prev.State == delivery.ReleaseReleased && (prev.ProjectID == p.ProjectID || (prev.ProjectID == "" && prev.TargetRepoID == p.RepoID)) {
+				if prev.State == delivery.ReleaseReleased && prev.ProjectID == p.ProjectID {
 					if prev.Version > latestVer {
 						latestVer = prev.Version
 					}

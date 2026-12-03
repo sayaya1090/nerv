@@ -17,11 +17,14 @@ import static dev.sayaya.nerv.components.View.*;
 
 final class ReleaseProposal {
     private String generatedTitle = "";
+    private boolean fixedRepo;
     private HTMLElement target;
     private HTMLElement stepsHidden;
     private HTMLElement stepsWrap;
     private HTMLElement stepsList;
     private final List<String> stepItems = new ArrayList<>();
+    private JSONObject review;
+    private final List<String> coverage = new ArrayList<>();
     private final List<String> bindings = new ArrayList<>();
     private final JSONObject planners;
     private final HTMLElement date;
@@ -40,10 +43,10 @@ final class ReleaseProposal {
 
         target = add(row, "md-outlined-select", "");
         target.id = "release-target";
-        target.setAttribute("label", Labels.t("releases.target", "대상 시스템"));
+        target.setAttribute("label", Labels.t("releases.target", "릴리즈 저장소"));
         HTMLElement manual = add(target, "md-select-option", "");
         manual.setAttribute("value", "");
-        add(manual, "div", Labels.t("releases.noTarget", "대상 미지정")).setAttribute("slot", "headline");
+        add(manual, "div", Labels.t("releases.noTarget", "저장소 미지정")).setAttribute("slot", "headline");
         List<String> repos = planners == null ? new ArrayList<>() : new ArrayList<>(planners.keySet());
         Collections.sort(repos);
         for (String repo : repos) {
@@ -102,7 +105,7 @@ final class ReleaseProposal {
             status.textContent = Labels.t("releases.proposing", "담당 에이전트가 초안을 작성하고 있습니다.");
             Host.proposeRelease(str(planners, repo), repo, "", fieldValue(version), fieldValue(date), scope.get(), raw -> {
                 if (!panel.isConnected) return;
-                target.removeAttribute("disabled");
+                if (!fixedRepo) target.removeAttribute("disabled");
                 trigger.removeAttribute("disabled");
                 JSONObject draft = parse(raw);
                 String error = str(draft, "error");
@@ -116,12 +119,16 @@ final class ReleaseProposal {
                 }
                 stepItems.clear();
                 bindings.clear();
+                coverage.clear();
                 for (String line : str(draft, "steps").split("\n")) {
                     String clean = line.trim();
                     if (!clean.isEmpty()) stepItems.add(clean);
                 }
                 for (com.google.gwt.json.client.JSONValue binding : values(draft, "bindings"))
                     bindings.add(binding.isString() == null ? "" : binding.isString().stringValue());
+                review = obj(draft,"review");
+                for (com.google.gwt.json.client.JSONValue v : values(draft,"covers"))
+                    coverage.add(v.isString().stringValue());
                 renderSteps();
                 if (!stepItems.isEmpty()) {
                     stepsWrap.removeAttribute("hidden");
@@ -144,6 +151,8 @@ final class ReleaseProposal {
             else button.setAttribute("disabled", "");
             stepItems.clear();
             bindings.clear();
+            coverage.clear();
+            review = null;
             renderSteps();
 
             if (!repo.isEmpty() && !hasAgent) {
@@ -177,6 +186,12 @@ final class ReleaseProposal {
                     syncHiddenField();
                 }
             });
+            while (coverage.size() <= i) coverage.add("");
+            HTMLInputElement covered = (HTMLInputElement) add(itemRow, "input", "");
+            covered.value = coverage.get(i);
+            covered.placeholder = Labels.t("releases.covers","검증 대상");
+            covered.setAttribute("aria-label", covered.placeholder);
+            covered.addEventListener("input", e -> coverage.set(idx,covered.value));
             while (bindings.size() <= i) bindings.add("");
             HTMLInputElement binding = (HTMLInputElement) add(itemRow, "input", "");
             binding.value = bindings.get(i);
@@ -191,10 +206,21 @@ final class ReleaseProposal {
                 if (idx >= 0 && idx < stepItems.size()) {
                     stepItems.remove(idx);
                     bindings.remove(idx);
+                    coverage.remove(idx);
                     renderSteps();
                 }
             });
         }
+    }
+
+    boolean hasReview() { return review != null; }
+
+    void selectRepo(String repo) {
+        fixedRepo = true;
+        target.setAttribute("disabled", "");
+        setFieldValue(target, repo);
+        HTMLElement button = (HTMLElement) target.parentElement.querySelector("#propose-release");
+        if (!str(planners,repo).isEmpty()) button.removeAttribute("disabled");
     }
 
     void addTo(JSONObject body) {
@@ -210,12 +236,19 @@ final class ReleaseProposal {
                 if (!line.trim().isEmpty()) lines.add(line.trim());
             }
         }
-        for (String line : lines) {
+        if (review != null) body.put("test_plan_review",review);
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
             if (line.trim().isEmpty()) continue;
             JSONObject item = new JSONObject();
             item.put("milestone_id", new JSONString("step-" + (schedule.size() + 1)));
             item.put("title", new JSONString(line.trim()));
-            if (schedule.size()<bindings.size() && !bindings.get(schedule.size()).isEmpty()) item.put("verify_with",new JSONString(bindings.get(schedule.size())));
+            if (i < bindings.size() && !bindings.get(i).isEmpty()) item.put("verify_with",new JSONString(bindings.get(i)));
+            JSONArray ids = new JSONArray();
+            if (i < coverage.size()) for (String id : coverage.get(i).split(",")) {
+                if (!id.trim().isEmpty()) ids.set(ids.size(),new JSONString(id.trim()));
+            }
+            item.put("covers",ids);
             if (planners != null && !repo.isEmpty()) item.put("owner_seat", new JSONString(str(planners, repo)));
             item.put("planned_date", new JSONString(fieldValue(date)));
             item.put("status", new JSONString("pending"));
