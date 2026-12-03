@@ -232,8 +232,27 @@ func (u *nodeUsers) lookup(key string) *loginSession {
 	return nil
 }
 
+func (s *Server) isHTTPSRequest(r *http.Request) bool {
+	if r == nil || r.TLS != nil {
+		return true
+	}
+	if IsLoopbackListenAddr(r.RemoteAddr) {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Origin"))), "https://") {
+			return true
+		}
+		if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+			return true
+		}
+	}
+	return false
+}
 func (s *Server) authCookie(name, value, path string, age int) *http.Cookie {
 	return &http.Cookie{Name: name, Value: value, Path: s.basePath + path, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: age}
+}
+func (s *Server) authCookieForRequest(r *http.Request, name, value, path string, age int) *http.Cookie {
+	c := s.authCookie(name, value, path, age)
+	c.Secure = s.isHTTPSRequest(r)
+	return c
 }
 func (s *Server) flowCookieName() string {
 	return "__Host-nerv-flow-" + loginParam(s.basePath, "mount")[:12]
@@ -277,7 +296,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 403, "no access grant for this identity on this node")
 		return
 	}
-	http.SetCookie(w, s.authCookie("nerv_sso", key, "/api/", 0))
+	http.SetCookie(w, s.authCookieForRequest(r, "nerv_sso", key, "/api/", 0))
 	http.Redirect(w, r, s.basePath+"/", 303)
 }
 func (s *Server) manageUsers(w http.ResponseWriter, r *http.Request) {
@@ -347,7 +366,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if session := requestSession(r); session != nil {
 		session.cancel()
 	}
-	http.SetCookie(w, s.authCookie("nerv_sso", "", "/api/", -1))
+	http.SetCookie(w, s.authCookieForRequest(r, "nerv_sso", "", "/api/", -1))
 	writeNoStoreJSON(w, 200, map[string]bool{"ended": true})
 }
 func (g userGrant) actor() string {
