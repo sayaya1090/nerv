@@ -2218,10 +2218,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   let dockSeatId = "";
   let dockSeats = [];
   let dockMessagesBySeat = Object.create(null);
+  let dockUnreadBySeat = Object.create(null);
   let dockOpen = false;
   let dockFocused = null;
   let dockLastChange = null;
   let dockBusy = false;
+
+  function totalUnreadDockCount() {
+    let total = 0;
+    for (const k of Object.keys(dockUnreadBySeat)) {
+      total += Number(dockUnreadBySeat[k] || 0);
+    }
+    return total;
+  }
+
+  function markDockSeatRead(seatId = dockSeatId) {
+    if (!seatId) return;
+    if (dockUnreadBySeat[seatId]) {
+      dockUnreadBySeat[seatId] = 0;
+    }
+  }
 
   function getDockMessages(seatId = dockSeatId) {
     if (!seatId) return [];
@@ -2363,6 +2379,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (toggle) toggle.setAttribute("aria-expanded", String(dockOpen));
     syncDockPositionClasses();
     if (dockOpen) {
+      markDockSeatRead(dockSeatId);
+      const badge = $("dock-badge");
+      if (badge) {
+        const unread = totalUnreadDockCount();
+        badge.textContent = String(unread);
+        badge.hidden = unread === 0;
+      }
       const box = $("dock-messages");
       if (box) box.scrollTop = box.scrollHeight;
     }
@@ -2383,6 +2406,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     dockSeatId = "";
     dockSeats = [];
     dockMessagesBySeat = Object.create(null);
+    dockUnreadBySeat = Object.create(null);
     dockFocused = null;
     dockLastChange = null;
     dockBusy = false;
@@ -2824,9 +2848,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const badge = $("dock-badge");
     const count = $("dock-drawer-count");
     const messages = getDockMessages();
+    if (dockOpen) markDockSeatRead(dockSeatId);
     if (badge) {
-      badge.textContent = String(messages.length);
-      badge.hidden = messages.length === 0;
+      const unread = totalUnreadDockCount();
+      badge.textContent = String(unread);
+      badge.hidden = unread === 0;
     }
     if (count) count.textContent = String(messages.length);
     if (!box) return;
@@ -3028,11 +3054,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (toggle) toggle.onclick = () => setDockDrawerOpen(!dockOpen);
     if (collapse) collapse.onclick = () => setDockDrawerOpen(false);
     if (clearBtn) clearBtn.onclick = () => {
-      if (dockSeatId) dockMessagesBySeat[dockSeatId] = [];
+      if (dockSeatId) {
+        dockMessagesBySeat[dockSeatId] = [];
+        dockUnreadBySeat[dockSeatId] = 0;
+      }
       renderDockMessages();
     };
     if (seatSel) seatSel.onchange = () => {
       dockSeatId = seatSel.value;
+      if (dockOpen) markDockSeatRead(dockSeatId);
       updateDockSeatTitle();
       renderDockMessages();
     };
@@ -3098,6 +3128,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           });
           pendingMsg.pending = false;
           pendingMsg.text = res?.answer || res?.message || "응답을 받았습니다.";
+          if (!dockOpen || dockSeatId !== targetSeatId) {
+            dockUnreadBySeat[targetSeatId] = (dockUnreadBySeat[targetSeatId] || 0) + 1;
+          }
           if (Array.isArray(res?.ui_commands) && res.ui_commands.length > 0) {
             pendingMsg.uiCommands = res.ui_commands;
           }
