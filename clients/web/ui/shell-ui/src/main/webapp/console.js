@@ -2336,12 +2336,32 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     updateDockContextChip();
   }
 
+  let dockPosition = localStorage.getItem("nerv.dock.pos") === "left" ? "left" : "bottom";
+
+  function syncDockPositionClasses() {
+    const dock = $("agent-dock");
+    const posBtn = $("dock-position");
+    const visible = Boolean(dock && !dock.hidden);
+    const isLeft = dockPosition === "left";
+    if (dock) {
+      dock.classList.toggle("pos-left", isLeft);
+      dock.classList.toggle("collapsed", !dockOpen);
+    }
+    document.body.classList.toggle("dock-side-left", visible && isLeft);
+    document.body.classList.toggle("dock-collapsed", !dockOpen);
+    if (posBtn) {
+      posBtn.textContent = isLeft ? "하단 도킹" : "좌측 도킹";
+      posBtn.title = isLeft ? "하단 고정 도크로 전환" : "좌측 사이드 패널로 도킹 (본문과 나란히 보기)";
+    }
+  }
+
   function setDockDrawerOpen(open) {
     dockOpen = Boolean(open);
     const drawer = $("dock-drawer");
     const toggle = $("dock-toggle");
     if (drawer) drawer.hidden = !dockOpen;
     if (toggle) toggle.setAttribute("aria-expanded", String(dockOpen));
+    syncDockPositionClasses();
     if (dockOpen) {
       const box = $("dock-messages");
       if (box) box.scrollTop = box.scrollHeight;
@@ -2356,6 +2376,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const visible = authed && allowed && dockSeats.length > 0 && $("login")?.hidden;
     dock.hidden = !visible;
     if (!visible) setDockDrawerOpen(false);
+    else syncDockPositionClasses();
   }
 
   function resetAgentDock() {
@@ -2833,6 +2854,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function setupAgentDock() {
     const toggle = $("dock-toggle");
     const collapse = $("dock-collapse");
+    const posBtn = $("dock-position");
     const expandBtn = $("dock-expand");
     const resizeHandle = $("dock-resize-handle");
     const drawer = $("dock-drawer");
@@ -2850,33 +2872,55 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (drawer && savedHeight >= 180) {
       drawer.style.height = `${Math.min(savedHeight, Math.round(window.innerHeight * 0.84))}px`;
     }
+    const savedWidth = Number(localStorage.getItem("nerv.dock.width") || "0");
+    if (savedWidth >= 280) {
+      document.documentElement.style.setProperty("--nerv-dock-w", `${Math.min(savedWidth, 680)}px`);
+    }
     const syncExpandUI = () => {
       if (dockEl) dockEl.classList.toggle("expanded", dockExpanded);
       if (drawer) drawer.classList.toggle("expanded", dockExpanded);
       if (expandBtn) expandBtn.textContent = dockExpanded ? "기본" : "크게";
     };
+    if (posBtn) posBtn.onclick = () => {
+      dockPosition = dockPosition === "left" ? "bottom" : "left";
+      localStorage.setItem("nerv.dock.pos", dockPosition);
+      dockExpanded = false;
+      syncExpandUI();
+      if (dockPosition === "left") setDockDrawerOpen(true);
+      else syncDockPositionClasses();
+    };
     if (expandBtn) expandBtn.onclick = () => {
       dockExpanded = !dockExpanded;
-      if (drawer && dockExpanded) drawer.style.height = "";
+      if (drawer && dockExpanded && dockPosition === "bottom") drawer.style.height = "";
       syncExpandUI();
     };
     if (resizeHandle && drawer) {
-      const startDrag = startY => {
-        const startH = drawer.getBoundingClientRect().height;
+      const startDrag = (startX, startY) => {
+        const isLeft = dockPosition === "left";
+        const startRect = (isLeft && dockEl ? dockEl : drawer).getBoundingClientRect();
         dockExpanded = false;
         syncExpandUI();
         drawer.classList.add("resizing");
-        const onMove = clientY => {
-          const delta = startY - clientY;
-          const nextH = Math.max(180, Math.min(Math.round(window.innerHeight * 0.84), Math.round(startH + delta)));
-          drawer.style.height = `${nextH}px`;
+        const onMove = (clientX, clientY) => {
+          if (isLeft) {
+            const nextW = Math.max(280, Math.min(Math.min(680, Math.round(window.innerWidth * 0.55)), Math.round(startRect.width + (clientX - startX))));
+            document.documentElement.style.setProperty("--nerv-dock-w", `${nextW}px`);
+          } else {
+            const nextH = Math.max(180, Math.min(Math.round(window.innerHeight * 0.84), Math.round(startRect.height + (startY - clientY))));
+            drawer.style.height = `${nextH}px`;
+          }
         };
-        const handleMouseMove = e => onMove(e.clientY);
-        const handleTouchMove = e => { if (e.touches?.[0]) onMove(e.touches[0].clientY); };
+        const handleMouseMove = e => onMove(e.clientX, e.clientY);
+        const handleTouchMove = e => { if (e.touches?.[0]) onMove(e.touches[0].clientX, e.touches[0].clientY); };
         const endDrag = () => {
           drawer.classList.remove("resizing");
-          const finalH = Math.round(drawer.getBoundingClientRect().height);
-          if (finalH >= 180) localStorage.setItem("nerv.dock.height", String(finalH));
+          if (isLeft && dockEl) {
+            const finalW = Math.round(dockEl.getBoundingClientRect().width);
+            if (finalW >= 280) localStorage.setItem("nerv.dock.width", String(finalW));
+          } else {
+            const finalH = Math.round(drawer.getBoundingClientRect().height);
+            if (finalH >= 180) localStorage.setItem("nerv.dock.height", String(finalH));
+          }
           window.removeEventListener("mousemove", handleMouseMove);
           window.removeEventListener("mouseup", endDrag);
           window.removeEventListener("touchmove", handleTouchMove);
@@ -2887,9 +2931,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         window.addEventListener("touchmove", handleTouchMove, {passive: true});
         window.addEventListener("touchend", endDrag);
       };
-      resizeHandle.addEventListener("mousedown", e => { e.preventDefault(); startDrag(e.clientY); });
-      resizeHandle.addEventListener("touchstart", e => { if (e.touches?.[0]) startDrag(e.touches[0].clientY); }, {passive: true});
+      resizeHandle.addEventListener("mousedown", e => { e.preventDefault(); startDrag(e.clientX, e.clientY); });
+      resizeHandle.addEventListener("touchstart", e => { if (e.touches?.[0]) startDrag(e.touches[0].clientX, e.touches[0].clientY); }, {passive: true});
     }
+    syncDockPositionClasses();
 
     if (toggle) toggle.onclick = () => setDockDrawerOpen(!dockOpen);
     if (collapse) collapse.onclick = () => setDockDrawerOpen(false);
