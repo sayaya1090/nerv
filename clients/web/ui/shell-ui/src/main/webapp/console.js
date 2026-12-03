@@ -859,7 +859,7 @@
     const selector = $("active-workspace");
     if (selector) {
       const options=(data.workspaces || []).map(ws=>[ws.workspace_id,ws.name]);
-      if(data.node_admin)options.unshift(["",t("auth.node","노드 관리")]);
+      if(data.node_admin)options.unshift(["",t("auth.node","노드 전체")]);
       const signature=JSON.stringify(options);
       if(selector.dataset.options!==signature) {
         selector.replaceChildren(...options.map(([id,name])=>new Option(name,id)));

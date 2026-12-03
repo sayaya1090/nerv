@@ -50,7 +50,7 @@
   "auth.member": "Workspace member",
   "auth.workspaceRoles": "Workspace roles",
   "auth.noAccess": "No access",
-  "auth.node": "Node administration",
+  "auth.node": "Entire node",
   "auth.workspaceSettings": "Configure workspaces",
   "auth.workspaceName": "Name",
   "auth.repositories": "Repositories",
