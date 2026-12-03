@@ -2217,11 +2217,61 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
   let dockSeatId = "";
   let dockSeats = [];
-  let dockMessages = [];
+  let dockMessagesBySeat = Object.create(null);
   let dockOpen = false;
   let dockFocused = null;
   let dockLastChange = null;
   let dockBusy = false;
+
+  function getDockMessages(seatId = dockSeatId) {
+    if (!seatId) return [];
+    if (!Array.isArray(dockMessagesBySeat[seatId])) {
+      dockMessagesBySeat[seatId] = [];
+    }
+    return dockMessagesBySeat[seatId];
+  }
+
+  function parseStoredDockQuestion(raw) {
+    const text = String(raw || "").trim();
+    const marker = "\n\n[사용자 요청]\n";
+    const idx = text.indexOf(marker);
+    if (idx === -1) return {text, contextLabel: ""};
+    const header = text.slice(0, idx);
+    const body = text.slice(idx + marker.length).trim();
+    const focusMatch = header.match(/가리키는 항목:\s*([^|\n]+)/);
+    const pageMatch = header.match(/현재 화면:\s*([^(\n|]+)/);
+    const contextLabel = (focusMatch?.[1] || pageMatch?.[1] || "").trim();
+    return {text: body || text, contextLabel};
+  }
+
+  function hydrateDockSeatHistory(inquiriesMap) {
+    if (!inquiriesMap || typeof inquiriesMap !== "object") return;
+    for (const s of dockSeats) {
+      const id = s.seat_id;
+      if (Object.prototype.hasOwnProperty.call(dockMessagesBySeat, id)) continue;
+      const items = Array.isArray(inquiriesMap[id]) ? inquiriesMap[id] : [];
+      const dockItems = items.filter(it => it && !it.case_id && (it.session_id === "console-dock" || !it.session_id));
+      const source = dockItems.length > 0 ? dockItems : items.filter(it => it && !it.case_id);
+      if (source.length === 0) continue;
+      const seatLabel = s.display_name || s.name || id;
+      const msgs = [];
+      for (const inq of source.slice(-20)) {
+        const parsed = parseStoredDockQuestion(inq.question);
+        if (parsed.text) {
+          msgs.push({role: "user", text: parsed.text, contextLabel: parsed.contextLabel});
+        }
+        if (inq.answer || inq.error) {
+          msgs.push({
+            role: "assistant",
+            seatLabel,
+            text: inq.answer || inq.error,
+            error: Boolean(inq.error && !inq.answer)
+          });
+        }
+      }
+      if (msgs.length > 0) dockMessagesBySeat[id] = msgs;
+    }
+  }
 
   function currentPageLabel() {
     const p = appPath();
@@ -2311,7 +2361,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function resetAgentDock() {
     dockSeatId = "";
     dockSeats = [];
-    dockMessages = [];
+    dockMessagesBySeat = Object.create(null);
     dockFocused = null;
     dockLastChange = null;
     dockBusy = false;
@@ -2363,7 +2413,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         dockSeatId = dockSeats[0]?.seat_id || "";
       }
       if (dockSeatId) sel.value = dockSeatId;
+      hydrateDockSeatHistory(data?.inquiries);
       updateDockSeatTitle();
+      renderDockMessages();
     } catch {
       dockSeats = [];
     }
@@ -2399,21 +2451,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const box = $("dock-messages");
     const badge = $("dock-badge");
     const count = $("dock-drawer-count");
+    const messages = getDockMessages();
     if (badge) {
-      badge.textContent = String(dockMessages.length);
-      badge.hidden = dockMessages.length === 0;
+      badge.textContent = String(messages.length);
+      badge.hidden = messages.length === 0;
     }
-    if (count) count.textContent = String(dockMessages.length);
+    if (count) count.textContent = String(messages.length);
     if (!box) return;
     box.replaceChildren();
-    if (dockMessages.length === 0) {
+    if (messages.length === 0) {
       const empty = document.createElement("p");
       empty.className = "dock-empty";
       empty.textContent = "현재 화면이나 선택한 항목에 대해 질문하거나 수정을 요청해 보세요.";
       box.append(empty);
       return;
     }
-    for (const msg of dockMessages) {
+    for (const msg of messages) {
       const item = document.createElement("div");
       item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}`;
       if (msg.role === "user") {
@@ -2509,12 +2562,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (toggle) toggle.onclick = () => setDockDrawerOpen(!dockOpen);
     if (collapse) collapse.onclick = () => setDockDrawerOpen(false);
     if (clearBtn) clearBtn.onclick = () => {
-      dockMessages = [];
+      if (dockSeatId) dockMessagesBySeat[dockSeatId] = [];
       renderDockMessages();
     };
     if (seatSel) seatSel.onchange = () => {
       dockSeatId = seatSel.value;
       updateDockSeatTitle();
+      renderDockMessages();
     };
     if (ctxClear) ctxClear.onclick = () => setContextFocus(null);
 
@@ -2536,8 +2590,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           showToast("대화할 에이전트를 먼저 선택해 주세요.");
           return;
         }
-        const selectedSeat = dockSeats.find(s => s.seat_id === dockSeatId);
-        const seatLabel = selectedSeat?.name || dockSeatId;
+        const targetSeatId = dockSeatId;
+        const selectedSeat = dockSeats.find(s => s.seat_id === targetSeatId);
+        const seatLabel = selectedSeat?.display_name || selectedSeat?.name || targetSeatId;
         const ctxPayload = {
           page: currentPageLabel(),
           path: appPath(),
@@ -2559,13 +2614,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (sendBtn) sendBtn.disabled = true;
         setDockDrawerOpen(true);
 
-        dockMessages.push({role: "user", text: question, contextLabel: contextChipText});
+        const thread = getDockMessages(targetSeatId);
+        thread.push({role: "user", text: question, contextLabel: contextChipText});
         const pendingMsg = {role: "assistant", seatLabel, text: "응답을 정리하는 중입니다...", pending: true};
-        dockMessages.push(pendingMsg);
+        thread.push(pendingMsg);
         renderDockMessages();
 
         try {
-          const res = await request(`/api/seats/${encodeURIComponent(dockSeatId)}/ask`, {
+          const res = await request(`/api/seats/${encodeURIComponent(targetSeatId)}/ask`, {
             method: "POST",
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({
