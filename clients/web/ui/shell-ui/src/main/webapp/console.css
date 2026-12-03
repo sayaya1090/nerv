@@ -5995,12 +5995,14 @@ details[open] > .doc-reader-summary,
   }
 }
 
-.workspace-picker {
+.toolbar select.workspace-picker {
   appearance: none;
   -webkit-appearance: none;
   max-width: min(44vw, 16rem);
+  height: 36px;
   min-height: 36px;
-  padding: 6px 34px 6px 14px;
+  margin-inline-end: 6px;
+  padding: 0 34px 0 14px;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: 999px;
   background-color: var(--md-sys-color-surface-container-low, var(--md-sys-color-surface));
@@ -6012,21 +6014,21 @@ details[open] > .doc-reader-summary,
   font: inherit;
   font-size: 0.85rem;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 34px;
   cursor: pointer;
   text-overflow: ellipsis;
   transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
 }
-.workspace-picker:hover {
+.toolbar select.workspace-picker:hover {
   border-color: var(--md-sys-color-primary);
   background-color: var(--md-sys-color-surface-container, var(--md-sys-color-surface));
 }
-.workspace-picker:focus-visible {
+.toolbar select.workspace-picker:focus-visible {
   outline: 2px solid var(--md-sys-color-primary);
   outline-offset: 2px;
   border-color: var(--md-sys-color-primary);
 }
-.workspace-picker[hidden] {
+.toolbar select.workspace-picker[hidden] {
   display: none;
 }
 .toolbar .wire { margin-inline-end: auto; }
