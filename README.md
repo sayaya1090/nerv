@@ -72,6 +72,7 @@ flowchart LR
 - [인간 중심 인터페이스 & UX 디자인 명세](docs/UX_DESIGN.md) — 7초 판단 4단 카드, 생명주기 추적 리본, 암기 제로 키보드/CLI 단축 조작, 반출 심사 및 배포 잠금 UI, MD3 토큰/테마 체계
 - [종단간 사용자 시나리오](docs/SCENARIOS.md) — 제로베이스 도입(`S-00`)부터 온콜 장애 해결/혼합 구역 반출 협업/쿼터 페일오버/인젝션/재오픈 차단/폐쇄망 오프라인 운용(`S-05`)까지의 시간순 실무 흐름
 - [핵심 유스케이스 및 검증 추적표](docs/USECASES.md) — `UC-01`~`UC-10` 시퀀스 다이어그램, 실패/복구 흐름 및 자동화 테스트(`Test*`) 1:1 매핑
+- [표준 용어집](docs/ARCHITECTURE.md#운영-범위와-릴리즈-용어)와 [프로젝트·배포 대상 설계](docs/RELEASE_PROJECTS.md)
 - [데이터/산출물/직군 계약](docs/CONTRACTS.md) — 전역/케이스 원장 어휘, 오염 해제(`untainted_via`), 결정 카드, 공유 산출물, 피드백/이슈/릴리즈/외부 링크, `Pact`, `UsageProjection` 및 REST/WebSocket 정본 스키마
 - [도메인/포트/어댑터 클래스 다이어그램](docs/CLASS_DIAGRAM.md) — 코어 엔티티 및 헥사고날 포트/어댑터 구조도
 - [런타임/CLI 운영 및 검증 가이드](docs/OPERATIONS.md) — `.nerv` 물리 레이아웃, `nerv.toml` 설정, `nerv` CLI 전 명령어 레퍼런스, 내장 러너 및 즉시 롤백 절차
