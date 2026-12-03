@@ -149,5 +149,10 @@
   "releases.proj.modeAuto": "CI 자동 판정",
   "releases.proj.modeManual": "수동 확인",
   "releases.proj.selectLabel": "릴리즈 프로젝트 선택 (선택 사항)",
-  "releases.proj.selectManual": "직접 설정 (프로젝트 미선택)"
+  "releases.proj.selectManual": "직접 설정 (프로젝트 미선택)",
+  "releases.proj.unregisteredHint": "추천 · 미등록 저장소 바로 시작:",
+  "releases.proj.recTitle": "자동 추천 설정",
+  "releases.proj.presetLabel": "마일스톤 빠른 추천:",
+  "releases.proj.advToggle": "세부 파이프라인 · 마일스톤 설정",
+  "releases.proj.secDeploy": "배포 환경 및 전략"
 }

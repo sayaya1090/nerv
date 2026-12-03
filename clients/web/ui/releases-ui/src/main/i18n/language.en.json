@@ -149,5 +149,10 @@
   "releases.proj.modeAuto": "CI auto-gate",
   "releases.proj.modeManual": "Manual check",
   "releases.proj.selectLabel": "Select release project (optional)",
-  "releases.proj.selectManual": "Manual setup (no project)"
+  "releases.proj.selectManual": "Manual setup (no project)",
+  "releases.proj.unregisteredHint": "Suggested · Quick-add unregistered repo:",
+  "releases.proj.recTitle": "Auto-recommended settings",
+  "releases.proj.presetLabel": "Quick milestone presets:",
+  "releases.proj.advToggle": "Detailed pipeline & milestone settings",
+  "releases.proj.secDeploy": "Deploy environment & strategy"
 }

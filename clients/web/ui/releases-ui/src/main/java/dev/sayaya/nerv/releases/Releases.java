@@ -101,7 +101,7 @@ public class Releases implements EntryPoint {
         if ("projects".equals(activeTab)) {
             panel("projects", () -> projectManager.render(payload, projects),
                     projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"),
-                    projectManager.isFormOpen(), projectManager.editingProjectId(), projectManager.validationCount());
+                    projectManager.isFormOpen(), projectManager.editingProjectId(), projectManager.draftRepoId(), projectManager.validationCount());
             return;
         }
 
@@ -274,7 +274,9 @@ public class Releases implements EntryPoint {
     }
 
     private void renderTabBar(int releaseCount, int projectCount) {
-        HTMLElement bar = add(root(), "div", "");
+        HTMLElement wrap = add(root(), "div", "");
+        wrap.className = "rel-tabs-bar";
+        HTMLElement bar = add(wrap, "div", "");
         bar.className = "rel-tabs";
         bar.setAttribute("role", "tablist");
 

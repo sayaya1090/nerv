@@ -1912,33 +1912,71 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// Offer a deterministic, repository-bound internal agent and repo HEAD/workflow defaults for each release target.
+	// Offer a deterministic, repository-bound internal agent and repo HEAD/workflow/project defaults for each release target.
 	type repoCommitSummary struct {
 		SHA      string `json:"sha"`
 		ShortSHA string `json:"short_sha"`
 		Subject  string `json:"subject"`
 	}
+	type repoMilestoneSuggestion struct {
+		MilestoneID string `json:"milestone_id"`
+		Title       string `json:"title"`
+		Mode        string `json:"mode"`
+		Workflow    string `json:"workflow,omitempty"`
+	}
 	type repoReleaseDefaults struct {
-		HeadSHA   string              `json:"head_sha,omitempty"`
-		ShortSHA  string              `json:"short_sha,omitempty"`
-		Commits   []repoCommitSummary `json:"commits,omitempty"`
-		Workflows []string            `json:"workflows,omitempty"`
-		Connector string              `json:"connector,omitempty"`
+		HeadSHA             string                    `json:"head_sha,omitempty"`
+		ShortSHA            string                    `json:"short_sha,omitempty"`
+		DefaultBranch       string                    `json:"default_branch,omitempty"`
+		Commits             []repoCommitSummary       `json:"commits,omitempty"`
+		Workflows           []string                  `json:"workflows,omitempty"`
+		Connector           string                    `json:"connector,omitempty"`
+		GitOpsConnector     string                    `json:"gitops_connector,omitempty"`
+		GitOpsApp           string                    `json:"gitops_app,omitempty"`
+		CanaryConnector     string                    `json:"canary_connector,omitempty"`
+		PlannerSeat         string                    `json:"planner_seat,omitempty"`
+		HasMilestoneFile    bool                      `json:"has_milestone_file,omitempty"`
+		SuggestedMilestones []repoMilestoneSuggestion `json:"suggested_milestones,omitempty"`
 	}
 	planners := map[string]string{}
 	repoHeads := map[string]repoReleaseDefaults{}
 	if z == zone.Secure {
+		var firstCI, firstGitOps, firstCanary string
+		for _, cs := range zoneConns {
+			if firstCI == "" && (cs.Provider == "github" || cs.Provider == "gitlab") {
+				firstCI = cs.Name
+			} else if firstGitOps == "" && cs.Provider == "argocd" {
+				firstGitOps = cs.Name
+			} else if firstCanary == "" && cs.Provider == "prometheus" {
+				firstCanary = cs.Name
+			}
+		}
 		for _, repo := range s.svc.ConfiguredRepoIDs(z) {
 			planners[repo] = ""
-			def := repoReleaseDefaults{}
+			def := repoReleaseDefaults{
+				DefaultBranch:   "main",
+				GitOpsConnector: firstGitOps,
+				CanaryConnector: firstCanary,
+			}
 			for _, cs := range zoneConns {
 				if (cs.Provider == "github" || cs.Provider == "gitlab") && (strings.HasSuffix(strings.ToLower(cs.Target), "/"+strings.ToLower(repo)) || strings.EqualFold(cs.Target, repo)) {
 					def.Connector = cs.Name
 					break
 				}
 			}
+			if def.Connector == "" {
+				def.Connector = firstCI
+			}
+			if def.GitOpsConnector != "" {
+				def.GitOpsApp = repo + "-prod"
+			}
 			if repoPath := s.svc.ConfiguredRepoPath(z, repo); repoPath != "" {
 				gitCtx, gitCancel := context.WithTimeout(r.Context(), 2*time.Second)
+				if rawBranch, bErr := exec.CommandContext(gitCtx, "git", "-C", repoPath, "symbolic-ref", "--short", "HEAD").Output(); bErr == nil {
+					if br := strings.TrimSpace(string(rawBranch)); br != "" {
+						def.DefaultBranch = br
+					}
+				}
 				if rawLog, gErr := exec.CommandContext(gitCtx, "git", "-C", repoPath, "log", "-n", "8", "--format=%H%x09%h%x09%s").Output(); gErr == nil {
 					for _, line := range strings.Split(strings.TrimSpace(string(rawLog)), "\n") {
 						parts := strings.SplitN(line, "\t", 3)
@@ -1961,6 +1999,9 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				gitCancel()
+				if st, sErr := os.Stat(filepath.Join(repoPath, ".nerv", "release-milestones.toml")); sErr == nil && !st.IsDir() {
+					def.HasMilestoneFile = true
+				}
 				if entries, wErr := os.ReadDir(filepath.Join(repoPath, ".github", "workflows")); wErr == nil {
 					for _, ent := range entries {
 						if ent.IsDir() {
@@ -1974,12 +2015,52 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 					slices.Sort(def.Workflows)
 				}
 			}
+			for idx, wf := range def.Workflows {
+				if idx >= 4 {
+					break
+				}
+				base := strings.TrimSuffix(strings.TrimSuffix(wf, ".yaml"), ".yml")
+				lower := strings.ToLower(base)
+				title := "CI 검증 (" + wf + ")"
+				switch {
+				case strings.Contains(lower, "e2e"):
+					title = "E2E 통합 테스트"
+				case strings.Contains(lower, "release"):
+					title = "릴리즈 검증 워크플로"
+				case strings.Contains(lower, "sec") || strings.Contains(lower, "audit"):
+					title = "보안·감사 검증"
+				case lower == "ci" || strings.Contains(lower, "test") || strings.Contains(lower, "build"):
+					title = "CI 빌드 및 단위 테스트"
+				}
+				def.SuggestedMilestones = append(def.SuggestedMilestones, repoMilestoneSuggestion{
+					MilestoneID: base,
+					Title:       title,
+					Mode:        "ci_auto",
+					Workflow:    wf,
+				})
+			}
+			if len(def.SuggestedMilestones) == 0 {
+				def.SuggestedMilestones = append(def.SuggestedMilestones, repoMilestoneSuggestion{
+					MilestoneID: "smoke",
+					Title:       "출시 전 스모크 검증",
+					Mode:        "manual",
+				})
+			}
 			repoHeads[repo] = def
 		}
 		for id, seat := range seatsByID {
 			current, configured := planners[seat.RepoID]
 			if configured && seat.Zone == zone.Secure && (current == "" || id < current) {
 				planners[seat.RepoID] = id
+			}
+		}
+		for repo, seatID := range planners {
+			if seatID == "" {
+				continue
+			}
+			if def, ok := repoHeads[repo]; ok {
+				def.PlannerSeat = seatID
+				repoHeads[repo] = def
 			}
 		}
 	}

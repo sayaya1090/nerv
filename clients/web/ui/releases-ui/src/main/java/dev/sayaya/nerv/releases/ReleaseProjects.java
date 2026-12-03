@@ -10,14 +10,17 @@ import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import elemental2.dom.DomGlobal;
+import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import static dev.sayaya.nerv.components.View.*;
@@ -40,7 +43,9 @@ final class ReleaseProjects {
     }
 
     private boolean formOpen = false;
+    private boolean advancedOpen = false;
     private String editingProjectId = "";
+    private String draftRepoId = "";
     private final Map<String, JSONObject> validationReports = new LinkedHashMap<>();
     private final List<MilestoneDraft> draftMilestones = new ArrayList<>();
     private String draftMilestoneSource = "inline";
@@ -54,19 +59,22 @@ final class ReleaseProjects {
 
     boolean isFormOpen() { return formOpen; }
     String editingProjectId() { return editingProjectId; }
+    String draftRepoId() { return draftRepoId; }
     int validationCount() { return validationReports.size(); }
 
-    void openNewForm() {
+    void openNewForm(JSONObject payload, String preferredRepo) {
         editingProjectId = "";
-        draftMilestoneSource = "inline";
-        draftMilestones.clear();
-        draftMilestones.add(new MilestoneDraft("unit", "단위 테스트", "ci_auto", "ci.yml", ""));
+        advancedOpen = false;
+        draftRepoId = preferredRepo == null ? "" : preferredRepo.trim();
+        applyRepoSuggestedMilestones(payload, draftRepoId);
         formOpen = true;
         onRerender.run();
     }
 
     private void openEditForm(JSONObject proj) {
         editingProjectId = str(proj, "project_id").trim();
+        draftRepoId = str(proj, "repo_id").trim();
+        advancedOpen = true;
         String src = str(proj, "milestone_source").trim();
         draftMilestoneSource = src.isEmpty() ? "inline" : src;
         draftMilestones.clear();
@@ -85,9 +93,40 @@ final class ReleaseProjects {
 
     private void closeForm() {
         formOpen = false;
+        advancedOpen = false;
         editingProjectId = "";
+        draftRepoId = "";
         draftMilestones.clear();
         onRerender.run();
+    }
+
+    private void applyRepoSuggestedMilestones(JSONObject payload, String repoId) {
+        draftMilestones.clear();
+        draftMilestoneSource = "inline";
+        JSONObject repoDef = repoDefFor(payload, repoId);
+        if (repoDef != null) {
+            if (bool(repoDef, "has_milestone_file")) {
+                draftMilestoneSource = "repo_file";
+            }
+            for (JSONObject ms : objects(repoDef, "suggested_milestones")) {
+                draftMilestones.add(new MilestoneDraft(
+                        str(ms, "milestone_id"),
+                        str(ms, "title"),
+                        str(ms, "mode"),
+                        str(ms, "workflow"),
+                        ""
+                ));
+            }
+            if (draftMilestones.isEmpty()) {
+                for (String wf : strings(repoDef, "workflows")) {
+                    String base = wf.replaceAll("\\.ya?ml$", "");
+                    draftMilestones.add(new MilestoneDraft(base, "CI 검증 (" + wf + ")", "ci_auto", wf, ""));
+                }
+            }
+        }
+        if (draftMilestones.isEmpty()) {
+            draftMilestones.add(new MilestoneDraft("unit", "단위 테스트", "ci_auto", "ci.yml", ""));
+        }
     }
 
     void render(JSONObject payload, List<JSONObject> projects) {
@@ -100,12 +139,42 @@ final class ReleaseProjects {
         titleBox.className = "proj-manager-title";
         add(titleBox, "h2", Labels.t("releases.proj.title", "자동 릴리즈 프로젝트 관리"));
         add(titleBox, "p", Labels.t("releases.proj.subtitle",
-                "저장소, CI/GitOps/카나리아 커넥터, 기본 테스트 마일스톤을 프로젝트 단위로 관리합니다. 릴리즈 생성 시 선택한 프로젝트의 설정이 자동으로 채워집니다."))
+                "저장소만 고르면 브랜치·커넥터·CI 워크플로를 자동 추천합니다. 등록한 프로젝트는 릴리즈 생성 시 그대로 불러옵니다."))
                 .className = "proj-manager-desc";
 
+        List<String> allRepos = collectRepoIds(payload);
+        Set<String> registeredRepos = new LinkedHashSet<>();
+        for (JSONObject p : projects) {
+            String r = str(p, "repo_id").trim();
+            if (!r.isEmpty()) registeredRepos.add(r);
+        }
+        List<String> unregisteredRepos = new ArrayList<>();
+        for (String r : allRepos) {
+            if (!registeredRepos.contains(r)) unregisteredRepos.add(r);
+        }
+
         if (Host.canManage() && !formOpen) {
+            String firstSuggestion = unregisteredRepos.isEmpty()
+                    ? (allRepos.isEmpty() ? "" : allRepos.get(0))
+                    : unregisteredRepos.get(0);
             actionWithIcon(head, Labels.t("releases.proj.new", "새 프로젝트 등록"),
-                    this::openNewForm, true, Icons.PLUS, false).id = "proj-new-btn";
+                    () -> openNewForm(payload, firstSuggestion), true, Icons.PLUS, false).id = "proj-new-btn";
+        }
+
+        // Quick-add recommendation strip for unregistered repositories
+        if (Host.canManage() && !formOpen && !unregisteredRepos.isEmpty()) {
+            HTMLElement suggestBar = add(section, "div", "");
+            suggestBar.className = "proj-suggest-bar";
+            add(suggestBar, "span", Labels.t("releases.proj.unregisteredHint", "추천 · 미등록 저장소 바로 시작:")).className = "proj-suggest-label";
+            HTMLElement chips = add(suggestBar, "div", "");
+            chips.className = "proj-suggest-chips";
+            for (String repo : unregisteredRepos) {
+                JSONObject rdef = repoDefFor(payload, repo);
+                int wfCount = rdef == null ? 0 : strings(rdef, "workflows").size();
+                String chipLabel = repo + (wfCount > 0 ? " (CI " + wfCount + "개 감지)" : "");
+                HTMLElement btn = actionWithIcon(chips, chipLabel, () -> openNewForm(payload, repo), false, Icons.PLUS, false);
+                btn.setAttribute("data-quick-repo", repo);
+            }
         }
 
         if (Host.canManage() && formOpen) {
@@ -127,10 +196,11 @@ final class ReleaseProjects {
             Icons.inline(emptyCard, Icons.FOLDER_OPEN);
             add(emptyCard, "h3", Labels.t("releases.proj.emptyTitle", "등록된 릴리즈 프로젝트가 없습니다"));
             add(emptyCard, "p", Labels.t("releases.proj.emptyDesc",
-                    "프로젝트를 등록하면 저장소·커넥터·롤백 기준·검증 마일스톤을 매번 다시 입력하지 않고 한 번에 릴리즈를 준비할 수 있습니다."));
+                    "저장소를 선택하면 커넥터와 검증 마일스톤을 자동으로 추천해 드립니다. 한 번 등록하면 릴리즈를 1클릭으로 시작할 수 있습니다."));
             if (Host.canManage()) {
+                String first = allRepos.isEmpty() ? "" : allRepos.get(0);
                 actionWithIcon(emptyCard, Labels.t("releases.proj.emptyCta", "첫 프로젝트 등록하기"),
-                        this::openNewForm, true, Icons.PLUS, false).id = "proj-empty-new-btn";
+                        () -> openNewForm(payload, first), true, Icons.PLUS, false).id = "proj-empty-new-btn";
             }
             return;
         }
@@ -235,7 +305,6 @@ final class ReleaseProjects {
             }
         }
 
-        // Inline validation report (if user clicked "연결 진단")
         JSONObject report = validationReports.get(pid);
         if (report != null) {
             renderValidationReport(card, report);
@@ -309,17 +378,14 @@ final class ReleaseProjects {
                 ? Labels.t("releases.proj.editTitle", "프로젝트 수정: ") + str(editing, "project_id")
                 : Labels.t("releases.proj.createTitle", "새 릴리즈 프로젝트 등록"));
         add(head, "p", Labels.t("releases.proj.formHint",
-                "저장소를 선택하면 프로젝트 ID와 이름이 자동으로 제안됩니다. 커넥터는 현재 설정된 목록에서 바로 고를 수 있습니다."))
+                "저장소만 고르면 브랜치·커넥터·CI 워크플로가 자동 추천됩니다. 세부 설정은 필요할 때만 펼쳐서 조정하세요."))
                 .className = "proj-form-hint";
 
-        // Collect available repos, connectors, seats from payload
-        List<String> repoIds = new ArrayList<>();
-        JSONObject repoHeads = obj(payload, "repo_heads");
-        if (repoHeads != null) {
-            repoIds.addAll(repoHeads.keySet());
-            Collections.sort(repoIds);
-        }
-        String initRepo = isUpdate ? str(editing, "repo_id").trim() : (repoIds.isEmpty() ? "" : repoIds.get(0));
+        // Gather available repos, connectors, seats
+        List<String> repoIds = collectRepoIds(payload);
+        String initRepo = isUpdate
+                ? str(editing, "repo_id").trim()
+                : (!draftRepoId.isEmpty() ? draftRepoId : (repoIds.isEmpty() ? "" : repoIds.get(0)));
         if (!initRepo.isEmpty() && !repoIds.contains(initRepo)) {
             repoIds.add(0, initRepo);
         }
@@ -345,10 +411,25 @@ final class ReleaseProjects {
             }
         }
 
-        // Section 1: Basic Info
-        add(form, "div", Labels.t("releases.proj.secBasic", "1. 기본 정보")).className = "proj-form-section-title";
+        JSONObject rdef = repoDefFor(payload, initRepo);
+        String recBranch = rdef != null && !str(rdef, "default_branch").trim().isEmpty() ? str(rdef, "default_branch").trim() : "main";
+        String recCI = rdef != null && !str(rdef, "connector").trim().isEmpty() ? str(rdef, "connector").trim() : (ciConns.isEmpty() ? "" : ciConns.get(0));
+        String recGitOps = rdef != null && !str(rdef, "gitops_connector").trim().isEmpty() ? str(rdef, "gitops_connector").trim() : (gitOpsConns.isEmpty() ? "" : gitOpsConns.get(0));
+        String recGitOpsApp = rdef != null && !str(rdef, "gitops_app").trim().isEmpty()
+                ? str(rdef, "gitops_app").trim()
+                : (!recGitOps.isEmpty() && !initRepo.isEmpty() ? (initRepo + "-prod") : "");
+        String recCanary = rdef != null && !str(rdef, "canary_connector").trim().isEmpty() ? str(rdef, "canary_connector").trim() : (canaryConns.isEmpty() ? "" : canaryConns.get(0));
+        String recPlanner = rdef != null && !str(rdef, "planner_seat").trim().isEmpty() ? str(rdef, "planner_seat").trim() : "";
+        if (recPlanner.isEmpty()) {
+            JSONObject planners = obj(payload, "release_planners");
+            if (planners != null && !initRepo.isEmpty()) recPlanner = str(planners, initRepo).trim();
+        }
+        List<String> detectedWorkflows = rdef == null ? new ArrayList<>() : strings(rdef, "workflows");
+        boolean hasMilestoneFile = rdef != null && bool(rdef, "has_milestone_file");
+
+        // === ESSENTIAL SECTION (Only 3 core fields!) ===
         HTMLElement basicGrid = add(form, "div", "");
-        basicGrid.className = "form-grid proj-form-grid";
+        basicGrid.className = "proj-form-grid";
 
         HTMLElement repoInput;
         if (!repoIds.isEmpty()) {
@@ -356,74 +437,105 @@ final class ReleaseProjects {
         } else {
             repoInput = textField(basicGrid, "proj-repo", Labels.t("releases.proj.repoId", "대상 저장소 (repo_id)"), "my-service", initRepo);
         }
+        repoInput.classList.add("form-span-full");
 
         String initId = isUpdate ? str(editing, "project_id").trim() : slugify(initRepo);
         String initName = isUpdate ? str(editing, "name").trim() : initRepo;
-        HTMLElement idInput = textField(basicGrid, "proj-id", Labels.t("releases.proj.id", "프로젝트 ID"), "orders-api", initId);
+        HTMLElement nameInput = textField(basicGrid, "proj-name", Labels.t("releases.proj.name", "프로젝트 이름"), "예: 주문 서비스", initName);
+        HTMLElement idInput = textField(basicGrid, "proj-id", Labels.t("releases.proj.id", "프로젝트 ID"), "예: orders-api", initId);
         if (isUpdate) idInput.setAttribute("disabled", "disabled");
-        HTMLElement nameInput = textField(basicGrid, "proj-name", Labels.t("releases.proj.name", "프로젝트 이름"), "주문 서비스", initName);
 
-        // Smart auto-suggest ID & Name when changing repo on create
-        if (!isUpdate) {
-            repoInput.addEventListener("change", evt -> {
-                String r = fieldValue(repoInput).trim();
-                if (r.isEmpty()) return;
-                if (fieldValue(idInput).trim().isEmpty()) setFieldValue(idInput, slugify(r));
-                if (fieldValue(nameInput).trim().isEmpty()) setFieldValue(nameInput, r);
-            });
-        }
+        // === SMART RECOMMENDATION SUMMARY & 1-CLICK PRESETS ===
+        HTMLElement recBox = add(form, "div", "");
+        recBox.className = "proj-rec-box";
+        HTMLElement recHead = add(recBox, "div", "");
+        recHead.className = "proj-rec-head";
+        add(recHead, "strong", Labels.t("releases.proj.recTitle", "자동 추천 설정"));
+        HTMLElement recSummaryEl = add(recBox, "div", "");
+        recSummaryEl.className = "proj-rec-pills";
 
-        String initBranch = isUpdate && !str(editing, "default_branch").trim().isEmpty() ? str(editing, "default_branch").trim() : "main";
-        HTMLElement branchInput = textField(basicGrid, "proj-branch", Labels.t("releases.proj.branch", "기본 브랜치"), "main", initBranch);
+        HTMLElement presetRow = add(recBox, "div", "");
+        presetRow.className = "proj-preset-row";
+        add(presetRow, "span", Labels.t("releases.proj.presetLabel", "마일스톤 빠른 추천:")).className = "proj-preset-label";
+        HTMLElement presetChips = add(presetRow, "div", "");
+        presetChips.className = "proj-preset-chips";
+
+        // === COLLAPSIBLE ADVANCED SETTINGS (auto-filled, out of the way) ===
+        HTMLDetailsElement adv = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        adv.className = "proj-advanced";
+        if (advancedOpen) adv.open = true;
+        adv.addEventListener("toggle", evt -> advancedOpen = adv.open);
+        HTMLElement advSummaryEl = add(adv, "summary", "");
+        advSummaryEl.className = "proj-advanced-summary";
+
+        HTMLElement advBody = add(adv, "div", "");
+        advBody.className = "proj-advanced-body";
+
+        // Sub-section A: Branch, Env, Strategy, Description
+        add(advBody, "div", Labels.t("releases.proj.secDeploy", "배포 환경 및 전략")).className = "proj-form-section-title";
+        HTMLElement deployGrid = add(advBody, "div", "");
+        deployGrid.className = "proj-form-grid";
+
+        String initBranch = isUpdate && !str(editing, "default_branch").trim().isEmpty() ? str(editing, "default_branch").trim() : recBranch;
+        HTMLElement branchInput = textField(deployGrid, "proj-branch", Labels.t("releases.proj.branch", "기본 브랜치"), "main", initBranch);
 
         String initEnv = isUpdate && !str(editing, "default_env").trim().isEmpty() ? str(editing, "default_env").trim() : "prod";
-        List<String> envOpts = Arrays.asList("prod", "staging", "dev");
-        HTMLElement envSelect = selectField(basicGrid, "proj-env", Labels.t("releases.proj.env", "기본 환경"), initEnv, envOpts, false);
+        HTMLElement envSelect = selectField(deployGrid, "proj-env", Labels.t("releases.proj.env", "기본 환경"), initEnv, Arrays.asList("prod", "staging", "dev"), false);
 
-        String initStrat = isUpdate && !str(editing, "default_strategy").trim().isEmpty() ? str(editing, "default_strategy").trim() : "rolling";
-        List<String> stratOpts = Arrays.asList("rolling", "canary", "blue_green");
-        HTMLElement stratSelect = selectField(basicGrid, "proj-strategy", Labels.t("releases.proj.strategy", "배포 전략"), initStrat, stratOpts, false);
+        String initStrat = isUpdate && !str(editing, "default_strategy").trim().isEmpty() ? str(editing, "default_strategy").trim() : (!recCanary.isEmpty() ? "canary" : "rolling");
+        HTMLElement stratSelect = selectField(deployGrid, "proj-strategy", Labels.t("releases.proj.strategy", "배포 전략"), initStrat, Arrays.asList("rolling", "canary", "blue_green"), false);
 
-        HTMLElement descInput = textField(basicGrid, "proj-desc", Labels.t("releases.proj.desc", "설명 (선택)"),
+        int initCanaryWin = isUpdate ? (int) num(editing, "canary_window_minutes") : 15;
+        HTMLElement canaryWinInput = textField(deployGrid, "proj-canary-win", Labels.t("releases.proj.canaryWin", "카나리아 관찰 시간 (분)"),
+                "15", initCanaryWin > 0 ? String.valueOf(initCanaryWin) : "15");
+
+        HTMLElement descInput = textField(deployGrid, "proj-desc", Labels.t("releases.proj.desc", "설명 (선택)"),
                 "서비스 릴리즈 범위와 주의사항을 간단히 적어두세요", isUpdate ? str(editing, "description").trim() : "");
         descInput.classList.add("form-span-full");
 
-        // Section 2: Pipeline Connectors & Planner
-        add(form, "div", Labels.t("releases.proj.secPipeline", "2. 파이프라인 커넥터 및 담당 에이전트")).className = "proj-form-section-title";
-        HTMLElement pipeGrid = add(form, "div", "");
-        pipeGrid.className = "form-grid proj-form-grid";
+        // Sub-section B: Pipeline Connectors & Planner
+        add(advBody, "div", Labels.t("releases.proj.secPipeline", "파이프라인 커넥터 및 담당 에이전트")).className = "proj-form-section-title";
+        HTMLElement pipeGrid = add(advBody, "div", "");
+        pipeGrid.className = "proj-form-grid";
 
-        String initCI = isUpdate ? str(editing, "ci_connector").trim() : (ciConns.isEmpty() ? "" : ciConns.get(0));
+        String initCI = isUpdate ? str(editing, "ci_connector").trim() : recCI;
         HTMLElement ciInput = ciConns.isEmpty()
                 ? textField(pipeGrid, "proj-ci", Labels.t("releases.proj.ciConn", "CI 커넥터 (선택)"), "github", initCI)
                 : selectField(pipeGrid, "proj-ci", Labels.t("releases.proj.ciConn", "CI 커넥터 (선택)"), initCI, ciConns, true);
 
-        String initGitOps = isUpdate ? str(editing, "gitops_connector").trim() : (gitOpsConns.isEmpty() ? "" : gitOpsConns.get(0));
-        HTMLElement gitOpsInput = gitOpsConns.isEmpty()
-                ? textField(pipeGrid, "proj-gitops", Labels.t("releases.proj.gitopsConn", "GitOps 커넥터 (선택)"), "argocd", initGitOps)
-                : selectField(pipeGrid, "proj-gitops", Labels.t("releases.proj.gitopsConn", "GitOps 커넥터 (선택)"), initGitOps, gitOpsConns, true);
-
-        HTMLElement gitOpsAppInput = textField(pipeGrid, "proj-gitops-app", Labels.t("releases.proj.gitopsApp", "Argo CD 앱 이름 (선택)"),
-                "orders-prod", isUpdate ? str(editing, "gitops_app").trim() : "");
-
-        String initCanary = isUpdate ? str(editing, "canary_connector").trim() : (canaryConns.isEmpty() ? "" : canaryConns.get(0));
-        HTMLElement canaryInput = canaryConns.isEmpty()
-                ? textField(pipeGrid, "proj-canary", Labels.t("releases.proj.canaryConn", "카나리아 커넥터 (선택)"), "prometheus", initCanary)
-                : selectField(pipeGrid, "proj-canary", Labels.t("releases.proj.canaryConn", "카나리아 커넥터 (선택)"), initCanary, canaryConns, true);
-
-        int initCanaryWin = isUpdate ? (int) num(editing, "canary_window_minutes") : 15;
-        HTMLElement canaryWinInput = textField(pipeGrid, "proj-canary-win", Labels.t("releases.proj.canaryWin", "카나리아 관찰 시간 (분)"),
-                "15", initCanaryWin > 0 ? String.valueOf(initCanaryWin) : "15");
-
-        String initPlanner = isUpdate ? str(editing, "default_planner_seat").trim() : "";
+        String initPlanner = isUpdate ? str(editing, "default_planner_seat").trim() : recPlanner;
         HTMLElement plannerInput = seatIds.isEmpty()
                 ? textField(pipeGrid, "proj-planner", Labels.t("releases.proj.plannerSeat", "기본 계획 에이전트 (선택)"), "builder", initPlanner)
                 : selectField(pipeGrid, "proj-planner", Labels.t("releases.proj.plannerSeat", "기본 계획 에이전트 (선택)"), initPlanner, seatIds, true);
 
-        // Section 3: Milestones Policy
-        add(form, "div", Labels.t("releases.proj.secMilestones", "3. 테스트 마일스톤 정책")).className = "proj-form-section-title";
-        HTMLElement msGrid = add(form, "div", "");
-        msGrid.className = "form-grid proj-form-grid";
+        String initGitOps = isUpdate ? str(editing, "gitops_connector").trim() : recGitOps;
+        HTMLElement gitOpsInput = gitOpsConns.isEmpty()
+                ? textField(pipeGrid, "proj-gitops", Labels.t("releases.proj.gitopsConn", "GitOps 커넥터 (선택)"), "argocd", initGitOps)
+                : selectField(pipeGrid, "proj-gitops", Labels.t("releases.proj.gitopsConn", "GitOps 커넥터 (선택)"), initGitOps, gitOpsConns, true);
+
+        HTMLElement gitOpsAppWrap = add(pipeGrid, "div", "");
+        gitOpsAppWrap.className = "proj-field-with-chips";
+        String initGitOpsApp = isUpdate ? str(editing, "gitops_app").trim() : recGitOpsApp;
+        HTMLElement gitOpsAppInput = textField(gitOpsAppWrap, "proj-gitops-app", Labels.t("releases.proj.gitopsApp", "Argo CD 앱 이름 (선택)"),
+                "orders-prod", initGitOpsApp);
+        if (!initRepo.isEmpty()) {
+            HTMLElement appChips = add(gitOpsAppWrap, "div", "");
+            appChips.className = "proj-mini-chips";
+            for (String sug : Arrays.asList(initRepo + "-prod", initRepo + "-staging")) {
+                miniChip(appChips, sug, () -> setFieldValue(gitOpsAppInput, sug));
+            }
+        }
+
+        String initCanary = isUpdate ? str(editing, "canary_connector").trim() : recCanary;
+        HTMLElement canaryInput = canaryConns.isEmpty()
+                ? textField(pipeGrid, "proj-canary", Labels.t("releases.proj.canaryConn", "카나리아 커넥터 (선택)"), "prometheus", initCanary)
+                : selectField(pipeGrid, "proj-canary", Labels.t("releases.proj.canaryConn", "카나리아 커넥터 (선택)"), initCanary, canaryConns, true);
+        canaryInput.classList.add("form-span-full");
+
+        // Sub-section C: Verification Milestones
+        add(advBody, "div", Labels.t("releases.proj.secMilestones", "테스트 마일스톤 정책")).className = "proj-form-section-title";
+        HTMLElement msGrid = add(advBody, "div", "");
+        msGrid.className = "proj-form-grid";
 
         HTMLElement msSourceSelect = selectField(msGrid, "proj-ms-source",
                 Labels.t("releases.proj.msSource", "마일스톤 정의 방식"),
@@ -435,22 +547,51 @@ final class ReleaseProjects {
                 Labels.t("releases.proj.msFile", "저장소 마일스톤 파일 경로"),
                 ".nerv/release-milestones.toml", initMsFile);
 
-        HTMLElement inlineWrap = add(form, "div", "");
+        HTMLElement inlineWrap = add(advBody, "div", "");
         inlineWrap.className = "proj-ms-editor";
         HTMLElement inlineRows = add(inlineWrap, "div", "");
         inlineRows.className = "proj-ms-rows";
+
+        Runnable refreshSummary = () -> {
+            String br = fieldValue(branchInput).trim();
+            String env = fieldValue(envSelect).trim();
+            String strat = fieldValue(stratSelect).trim();
+            String ci = fieldValue(ciInput).trim();
+            String goConn = fieldValue(gitOpsInput).trim();
+            String canConn = fieldValue(canaryInput).trim();
+            String pl = fieldValue(plannerInput).trim();
+            String msDesc = "repo_file".equals(draftMilestoneSource)
+                    ? "저장소 파일 (" + (fieldValue(msFileInput).trim().isEmpty() ? ".nerv/release-milestones.toml" : fieldValue(msFileInput).trim()) + ")"
+                    : ("마일스톤 " + draftMilestones.size() + "개");
+
+            recSummaryEl.innerHTML = "";
+            recPill(recSummaryEl, "브랜치", br.isEmpty() ? "main" : br, true);
+            recPill(recSummaryEl, "환경/전략", (env.isEmpty() ? "prod" : env) + " · " + strategyLabel(strat), true);
+            recPill(recSummaryEl, "CI", ci.isEmpty() ? "미연결" : ci, !ci.isEmpty());
+            if (!goConn.isEmpty()) recPill(recSummaryEl, "GitOps", goConn, true);
+            if (!canConn.isEmpty()) recPill(recSummaryEl, "카나리아", canConn, true);
+            if (!pl.isEmpty()) recPill(recSummaryEl, "에이전트", pl, true);
+            recPill(recSummaryEl, "검증", msDesc, true);
+
+            advSummaryEl.textContent = Labels.t("releases.proj.advToggle", "세부 파이프라인 · 마일스톤 설정")
+                    + " (" + (br.isEmpty() ? "main" : br)
+                    + " · " + (env.isEmpty() ? "prod" : env)
+                    + " · " + strategyLabel(strat)
+                    + (ci.isEmpty() ? "" : " · CI: " + ci)
+                    + " · " + msDesc + ")";
+        };
 
         Runnable syncSourceVisibility = () -> {
             boolean isRepoFile = "repo_file".equals(draftMilestoneSource);
             msFileInput.style.setProperty("display", isRepoFile ? "" : "none");
             inlineWrap.style.setProperty("display", isRepoFile ? "none" : "");
+            refreshSummary.run();
         };
         msSourceSelect.addEventListener("change", evt -> {
             String v = fieldValue(msSourceSelect).trim();
             draftMilestoneSource = "repo_file".equals(v) ? "repo_file" : "inline";
             syncSourceVisibility.run();
         });
-        syncSourceVisibility.run();
 
         Runnable[] rebuildRows = new Runnable[1];
         rebuildRows[0] = () -> {
@@ -459,46 +600,127 @@ final class ReleaseProjects {
                 final int idx = i;
                 MilestoneDraft m = draftMilestones.get(i);
                 HTMLElement row = add(inlineRows, "div", "");
-                row.className = "proj-ms-row";
+                row.className = "proj-ms-card";
 
-                HTMLElement midEl = textField(row, "", Labels.t("releases.proj.msId", "ID"), "e2e", m.id);
-                midEl.addEventListener("input", e -> m.id = fieldValue(midEl).trim());
-
-                HTMLElement mTitleEl = textField(row, "", Labels.t("releases.proj.msTitle", "마일스톤 이름"), "크로스 플랫폼 E2E", m.title);
+                HTMLElement top = add(row, "div", "");
+                top.className = "proj-ms-card-top";
+                HTMLElement mTitleEl = textField(top, "", Labels.t("releases.proj.msTitle", "마일스톤 이름"), "예: 크로스 플랫폼 E2E", m.title);
                 mTitleEl.addEventListener("input", e -> m.title = fieldValue(mTitleEl).trim());
 
-                HTMLElement mModeEl = selectField(row, "", Labels.t("releases.proj.msMode", "방식"), m.mode, Arrays.asList("ci_auto", "manual"), false);
-                HTMLElement mWfEl = textField(row, "", Labels.t("releases.proj.msWorkflow", "CI 워크플로"), "ci.yml", m.workflow);
+                HTMLElement mModeEl = selectField(top, "", Labels.t("releases.proj.msMode", "방식"), m.mode, Arrays.asList("ci_auto", "manual"), false);
+
+                HTMLElement rmBtn = action(top, Labels.t("releases.proj.msRemove", "삭제"), () -> {
+                    draftMilestones.remove(idx);
+                    rebuildRows[0].run();
+                    refreshSummary.run();
+                }, false);
+                rmBtn.classList.add("proj-ms-remove");
+
+                HTMLElement sub = add(row, "div", "");
+                sub.className = "proj-ms-card-sub";
+
+                HTMLElement wfWrap = add(sub, "div", "");
+                wfWrap.className = "proj-field-with-chips";
+                HTMLElement mWfEl = textField(wfWrap, "", Labels.t("releases.proj.msWorkflow", "CI 워크플로"), "ci.yml", m.workflow);
                 mWfEl.addEventListener("input", e -> m.workflow = fieldValue(mWfEl).trim());
-                HTMLElement mPlatEl = textField(row, "", Labels.t("releases.proj.msPlatforms", "플랫폼 (os=wf, ...)"), "linux=e2e-linux", m.platformsCsv);
+                if (!detectedWorkflows.isEmpty()) {
+                    HTMLElement wfChips = add(wfWrap, "div", "");
+                    wfChips.className = "proj-mini-chips";
+                    for (String wf : detectedWorkflows) {
+                        miniChip(wfChips, wf, () -> {
+                            m.workflow = wf;
+                            setFieldValue(mWfEl, wf);
+                        });
+                    }
+                }
+
+                HTMLElement platWrap = add(sub, "div", "");
+                platWrap.className = "proj-field-with-chips";
+                HTMLElement mPlatEl = textField(platWrap, "", Labels.t("releases.proj.msPlatforms", "플랫폼 매핑 (선택, os=job)"), "linux=e2e-linux, macos=e2e-macos", m.platformsCsv);
                 mPlatEl.addEventListener("input", e -> m.platformsCsv = fieldValue(mPlatEl).trim());
+                HTMLElement platChips = add(platWrap, "div", "");
+                platChips.className = "proj-mini-chips";
+                miniChip(platChips, "Linux + macOS", () -> {
+                    m.platformsCsv = "linux=e2e-linux, macos=e2e-macos";
+                    setFieldValue(mPlatEl, m.platformsCsv);
+                });
 
                 Runnable syncRowMode = () -> {
                     boolean auto = "ci_auto".equals(m.mode);
-                    mWfEl.style.setProperty("display", auto ? "" : "none");
-                    mPlatEl.style.setProperty("display", auto ? "" : "none");
+                    sub.style.setProperty("display", auto ? "" : "none");
                 };
                 mModeEl.addEventListener("change", e -> {
                     m.mode = fieldValue(mModeEl).trim();
                     syncRowMode.run();
                 });
                 syncRowMode.run();
-
-                HTMLElement rmBtn = action(row, Labels.t("releases.proj.msRemove", "삭제"), () -> {
-                    draftMilestones.remove(idx);
-                    rebuildRows[0].run();
-                }, false);
-                rmBtn.classList.add("proj-ms-remove");
             }
+            refreshSummary.run();
         };
-        rebuildRows[0].run();
+
+        // Wire 1-click milestone presets right inside the recommendation card
+        if (!detectedWorkflows.isEmpty()) {
+            miniChip(presetChips, "감지된 CI 전체 (" + detectedWorkflows.size() + "개)", () -> {
+                draftMilestoneSource = "inline";
+                setFieldValue(msSourceSelect, "inline");
+                applyRepoSuggestedMilestones(payload, fieldValue(repoInput).trim());
+                draftMilestoneSource = "inline";
+                syncSourceVisibility.run();
+                rebuildRows[0].run();
+            });
+        }
+        miniChip(presetChips, "단위 + E2E (Linux/macOS)", () -> {
+            draftMilestoneSource = "inline";
+            setFieldValue(msSourceSelect, "inline");
+            draftMilestones.clear();
+            String firstWf = detectedWorkflows.isEmpty() ? "ci.yml" : detectedWorkflows.get(0);
+            String e2eWf = detectedWorkflows.size() > 1 ? detectedWorkflows.get(1) : "e2e.yml";
+            draftMilestones.add(new MilestoneDraft("unit", "단위 및 빌드 검증", "ci_auto", firstWf, ""));
+            draftMilestones.add(new MilestoneDraft("e2e", "크로스 플랫폼 E2E", "ci_auto", e2eWf, "linux=e2e-linux, macos=e2e-macos"));
+            syncSourceVisibility.run();
+            rebuildRows[0].run();
+        });
+        miniChip(presetChips, hasMilestoneFile ? "저장소 파일 감지됨 (.nerv/release-milestones.toml)" : "저장소 파일 참조", () -> {
+            draftMilestoneSource = "repo_file";
+            setFieldValue(msSourceSelect, "repo_file");
+            syncSourceVisibility.run();
+        });
+        miniChip(presetChips, "수동 스모크 1개", () -> {
+            draftMilestoneSource = "inline";
+            setFieldValue(msSourceSelect, "inline");
+            draftMilestones.clear();
+            draftMilestones.add(new MilestoneDraft("smoke", "출시 전 스모크 검증", "manual", "", ""));
+            syncSourceVisibility.run();
+            rebuildRows[0].run();
+        });
+
+        // Changing repo on create re-runs auto-recommendations cleanly!
+        if (!isUpdate) {
+            repoInput.addEventListener("change", evt -> {
+                String r = fieldValue(repoInput).trim();
+                if (r.isEmpty()) return;
+                draftRepoId = r;
+                applyRepoSuggestedMilestones(payload, r);
+                onRerender.run();
+            });
+        }
+
+        for (HTMLElement watch : Arrays.asList(branchInput, envSelect, stratSelect, ciInput, gitOpsInput, canaryInput, plannerInput, msFileInput)) {
+            watch.addEventListener("change", evt -> refreshSummary.run());
+        }
 
         HTMLElement addMsRow = add(inlineWrap, "div", "");
         addMsRow.className = "proj-ms-add";
         actionWithIcon(addMsRow, Labels.t("releases.proj.msAdd", "마일스톤 추가"), () -> {
-            draftMilestones.add(new MilestoneDraft("ms-" + (draftMilestones.size() + 1), "", "ci_auto", "", ""));
+            String nextWf = detectedWorkflows.isEmpty() ? "" : detectedWorkflows.get(0);
+            draftMilestones.add(new MilestoneDraft("ms-" + (draftMilestones.size() + 1), "", "ci_auto", nextWf, ""));
             rebuildRows[0].run();
         }, false, Icons.PLUS, false);
+
+        syncSourceVisibility.run();
+        rebuildRows[0].run();
+
+        form.appendChild(adv);
 
         HTMLElement formErr = add(form, "p", "");
         formErr.className = "proj-form-error";
@@ -582,6 +804,41 @@ final class ReleaseProjects {
         action(actions, Labels.t("releases.proj.cancel", "취소"), this::closeForm, false).id = "proj-cancel-btn";
     }
 
+    private static List<String> collectRepoIds(JSONObject payload) {
+        Set<String> set = new LinkedHashSet<>();
+        JSONObject repoHeads = obj(payload, "repo_heads");
+        if (repoHeads != null) {
+            List<String> sorted = new ArrayList<>(repoHeads.keySet());
+            Collections.sort(sorted);
+            set.addAll(sorted);
+        }
+        for (JSONObject c : objects(payload, "cases")) {
+            String r = str(c, "repo_id").trim();
+            if (!r.isEmpty()) set.add(r);
+        }
+        return new ArrayList<>(set);
+    }
+
+    private static JSONObject repoDefFor(JSONObject payload, String repoId) {
+        if (payload == null || repoId == null || repoId.isEmpty()) return null;
+        JSONObject repoHeads = obj(payload, "repo_heads");
+        return repoHeads == null ? null : obj(repoHeads, repoId);
+    }
+
+    private static void recPill(HTMLElement parent, String label, String value, boolean active) {
+        HTMLElement pill = add(parent, "span", "");
+        pill.className = "proj-rec-pill" + (active ? "" : " is-muted");
+        add(pill, "span", label + ": ").className = "proj-rec-pill-k";
+        add(pill, "strong", value);
+    }
+
+    private static void miniChip(HTMLElement parent, String label, Runnable onClick) {
+        HTMLElement btn = add(parent, "button", label);
+        btn.setAttribute("type", "button");
+        btn.className = "proj-mini-chip";
+        btn.addEventListener("click", evt -> onClick.run());
+    }
+
     private static void showFormError(HTMLElement el, String msg) {
         el.textContent = msg;
         el.removeAttribute("hidden");
@@ -649,8 +906,7 @@ final class ReleaseProjects {
 
     private static String slugify(String raw) {
         if (raw == null) return "";
-        String s = raw.trim().toLowerCase().replaceAll("[^a-z0-9._-]+", "-").replaceAll("^-+|-+$", "");
-        return s;
+        return raw.trim().toLowerCase().replaceAll("[^a-z0-9._-]+", "-").replaceAll("^-+|-+$", "");
     }
 
     private static String formatPlatformsCsv(JSONObject platforms) {
@@ -669,6 +925,16 @@ final class ReleaseProjects {
         List<JSONObject> out = new ArrayList<>();
         for (JSONValue v : values(o, key)) {
             if (v != null && v.isObject() != null) out.add(v.isObject());
+        }
+        return out;
+    }
+
+    private static List<String> strings(JSONObject o, String key) {
+        List<String> out = new ArrayList<>();
+        for (JSONValue v : values(o, key)) {
+            if (v != null && v.isString() != null && !v.isString().stringValue().trim().isEmpty()) {
+                out.add(v.isString().stringValue().trim());
+            }
         }
         return out;
     }

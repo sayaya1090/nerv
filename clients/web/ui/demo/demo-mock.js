@@ -2965,11 +2965,37 @@
         const repo_heads = {
           "orders-service": {
             head_sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7",
+            default_branch: "main",
             connector: "github-orders",
+            gitops_connector: "argocd-prod",
+            gitops_app: "orders-service-prod",
+            canary_connector: "prom-canary",
+            planner_seat: "orders-api",
             workflows: ["ci.yml", "e2e.yml"],
+            suggested_milestones: [
+              {milestone_id: "ci", title: "CI 빌드 및 단위 테스트", mode: "ci_auto", workflow: "ci.yml"},
+              {milestone_id: "e2e", title: "E2E 통합 테스트", mode: "ci_auto", workflow: "e2e.yml"}
+            ],
             commits: [
               {sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7", short_sha: "7f4e2a9", subject: "feat(billing): team plan tier API"},
               {sha: "3a91c0de48f2b19a77e1c2d3e4f5061728394a5b", short_sha: "3a91c0d", subject: "perf(orders): batch query p99 fix"}
+            ]
+          },
+          "payments-service": {
+            head_sha: "9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d",
+            default_branch: "main",
+            connector: "github-orders",
+            gitops_connector: "argocd-prod",
+            gitops_app: "payments-service-prod",
+            canary_connector: "prom-canary",
+            planner_seat: "payments-api",
+            workflows: ["ci.yml", "release-e2e.yml"],
+            suggested_milestones: [
+              {milestone_id: "ci", title: "CI 빌드 및 단위 테스트", mode: "ci_auto", workflow: "ci.yml"},
+              {milestone_id: "release-e2e", title: "E2E 통합 테스트", mode: "ci_auto", workflow: "release-e2e.yml"}
+            ],
+            commits: [
+              {sha: "9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d", short_sha: "9c8d7e6", subject: "fix(payments): idempotency key check"}
             ]
           }
         };
