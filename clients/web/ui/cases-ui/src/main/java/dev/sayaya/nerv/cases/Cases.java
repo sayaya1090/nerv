@@ -1450,14 +1450,13 @@ public class Cases implements EntryPoint {
             seatChip.setAttribute("tabindex", "0");
             Icons.inline(seatChip, Icons.USERS);
             add(seatChip, "span", detailAssignedSeat).className = "pill-text";
-            seatChip.title = detailAssignedSeat + " 대화 화면으로 이동";
+            seatChip.title = detailAssignedSeat;
             final String targetSeatId = detailAssignedSeat;
             seatChip.addEventListener("click", evt -> Host.go("/seats/" + URL.encodePathSegment(targetSeatId)));
             if (!detailAssignedSess.isEmpty()) {
                 appendSessionBadge(chips, detailAssignedSeat, detailAssignedSess, str(row, "goal"));
                 assignRow.setAttribute("data-session-id", detailAssignedSess);
             }
-            textActionWithIcon(chips, Labels.t("cases.s210", "에이전트 대화로 이동"), () -> Host.go("/seats/" + URL.encodePathSegment(targetSeatId)), Icons.EXTERNAL_LINK);
         }
         populateCaseMetrics(metricsGrid, row, true);
         fieldWithIcon(metricsGrid, Labels.t("cases.s014", "증거 확보"), bool(row, "evidence_secured") ? Labels.t("cases.s015", "확보") : Labels.t("cases.s016", "대기"), Icons.FILE_LINES);
