@@ -552,16 +552,18 @@ final class ReleaseProjects {
         HTMLElement inlineRows = add(inlineWrap, "div", "");
         inlineRows.className = "proj-ms-rows";
 
+        final String[] curState = new String[] { initBranch, initEnv, initStrat, initCI, initGitOps, initCanary, initPlanner, initMsFile };
         Runnable refreshSummary = () -> {
-            String br = fieldValue(branchInput).trim();
-            String env = fieldValue(envSelect).trim();
-            String strat = fieldValue(stratSelect).trim();
-            String ci = fieldValue(ciInput).trim();
-            String goConn = fieldValue(gitOpsInput).trim();
-            String canConn = fieldValue(canaryInput).trim();
-            String pl = fieldValue(plannerInput).trim();
+            String br = curState[0];
+            String env = curState[1];
+            String strat = curState[2];
+            String ci = curState[3];
+            String goConn = curState[4];
+            String canConn = curState[5];
+            String pl = curState[6];
+            String msFileVal = curState[7];
             String msDesc = "repo_file".equals(draftMilestoneSource)
-                    ? "저장소 파일 (" + (fieldValue(msFileInput).trim().isEmpty() ? ".nerv/release-milestones.toml" : fieldValue(msFileInput).trim()) + ")"
+                    ? "저장소 파일 (" + (msFileVal.isEmpty() ? ".nerv/release-milestones.toml" : msFileVal) + ")"
                     : ("마일스톤 " + draftMilestones.size() + "개");
 
             recSummaryEl.innerHTML = "";
@@ -705,8 +707,18 @@ final class ReleaseProjects {
             });
         }
 
-        for (HTMLElement watch : Arrays.asList(branchInput, envSelect, stratSelect, ciInput, gitOpsInput, canaryInput, plannerInput, msFileInput)) {
-            watch.addEventListener("change", evt -> refreshSummary.run());
+        HTMLElement[] watched = new HTMLElement[] { branchInput, envSelect, stratSelect, ciInput, gitOpsInput, canaryInput, plannerInput, msFileInput };
+        for (int wi = 0; wi < watched.length; wi++) {
+            final int slot = wi;
+            final HTMLElement el = watched[wi];
+            el.addEventListener("change", evt -> {
+                curState[slot] = fieldValue(el).trim();
+                refreshSummary.run();
+            });
+            el.addEventListener("input", evt -> {
+                curState[slot] = fieldValue(el).trim();
+                refreshSummary.run();
+            });
         }
 
         HTMLElement addMsRow = add(inlineWrap, "div", "");

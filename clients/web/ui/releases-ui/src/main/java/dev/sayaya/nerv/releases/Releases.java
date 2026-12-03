@@ -102,6 +102,7 @@ public class Releases implements EntryPoint {
             panel("projects", () -> projectManager.render(payload, projects),
                     projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"),
                     projectManager.isFormOpen(), projectManager.editingProjectId(), projectManager.draftRepoId(), projectManager.validationCount());
+            syncActiveTabPanels();
             return;
         }
 
@@ -153,6 +154,28 @@ public class Releases implements EntryPoint {
         panel("milestones", () -> renderMilestoneKanban(releases, cases), releases, cases, showFinalizedMilestones);
         if (!releases.isEmpty()) {
             panel("releases", () -> renderReleaseKanban(releases, cases, Host.canManage()), releases, cases, showArchivedReleases, new ArrayList<>(loadArchivedReleases()));
+        }
+        syncActiveTabPanels();
+    }
+
+    private void syncActiveTabPanels() {
+        HTMLElement container = root();
+        if (container == null) return;
+        boolean showProjects = "projects".equals(activeTab);
+        NodeList<Element> kids = container.querySelectorAll(":scope > *");
+        for (int i = 0; i < kids.length; i++) {
+            Element child = kids.getAt(i);
+            if (child == null) continue;
+            if (child.classList.contains("rel-tabs-bar")) {
+                child.removeAttribute("hidden");
+                continue;
+            }
+            boolean isProj = child.classList.contains("proj-manager");
+            if (showProjects ? isProj : !isProj) {
+                child.removeAttribute("hidden");
+            } else {
+                child.setAttribute("hidden", "");
+            }
         }
     }
 

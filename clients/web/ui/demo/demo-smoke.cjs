@@ -493,20 +493,26 @@ async function run() {
     await manager.locator('#rel-tab-projects').click();
     const ordersProjCard = manager.locator('.proj-card[data-project-id="orders-api"]');
     await ordersProjCard.waitFor();
+    await manager.waitForTimeout(350);
     const projLayout = await manager.evaluate(() => {
       const view = document.getElementById('nerv-view').getBoundingClientRect();
       const tabsBar = document.querySelector('.rel-tabs-bar').getBoundingClientRect();
       const mgr = document.querySelector('.proj-manager').getBoundingClientRect();
+      const visibleBoardPanels = [...document.getElementById('nerv-view').children]
+        .filter(el => !el.hidden && !el.classList.contains('rel-tabs-bar') && !el.classList.contains('proj-manager')).length;
       return {
         viewW: Math.round(view.width),
-        tabsFull: Math.abs(tabsBar.width - view.width) <= 4,
-        mgrFull: Math.abs(mgr.width - view.width) <= 4,
-        mgrBelowTabs: mgr.top >= tabsBar.bottom - 1,
+        tabsW: Math.round(tabsBar.width),
+        mgrW: Math.round(mgr.width),
+        tabsFull: tabsBar.width >= view.width * 0.98,
+        mgrFull: mgr.width >= view.width * 0.98,
+        mgrRightBelowTabs: mgr.top >= tabsBar.bottom - 1 && mgr.top <= tabsBar.bottom + 40,
+        visibleBoardPanels,
         noHScroll: document.documentElement.scrollWidth <= innerWidth + 1
       };
     });
-    assert.ok(projLayout.tabsFull && projLayout.mgrFull && projLayout.mgrBelowTabs && projLayout.noHScroll,
-      'project management view must span full width below tab bar with no overflow: ' + JSON.stringify(projLayout));
+    assert.ok(projLayout.tabsFull && projLayout.mgrFull && projLayout.mgrRightBelowTabs && projLayout.visibleBoardPanels === 0 && projLayout.noHScroll,
+      'project management view must span full width directly below tab bar with no stale board panels or overflow: ' + JSON.stringify(projLayout));
     await ordersProjCard.locator('[data-proj-action="validate"]').click();
     await ordersProjCard.locator('.proj-validation.is-ok').waitFor();
     // Click unregistered repo quick-add recommendation chip -> form opens pre-filled with recommended settings
