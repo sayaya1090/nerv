@@ -869,10 +869,14 @@
     if (selector) {
       const options = (data.workspaces || []).map(ws => [ws.workspace_id, ws.name]);
       const placeholder = t("auth.selectWorkspace", "워크스페이스 선택");
-      const signature = JSON.stringify([placeholder, options, Boolean(workspaceID)]);
+      const allLabel = t("auth.node", "노드 전체");
+      const canResetAll = Boolean(data.node_admin);
+      const signature = JSON.stringify([placeholder, allLabel, options, Boolean(workspaceID), canResetAll]);
       if (selector.dataset.options !== signature) {
         const choices = options.map(([id, name]) => new Option(name, id));
-        if (!workspaceID) {
+        if (canResetAll) {
+          choices.unshift(new Option(workspaceID ? allLabel : placeholder, ""));
+        } else if (!workspaceID) {
           const prompt = new Option(placeholder, "");
           prompt.disabled = true;
           choices.unshift(prompt);
