@@ -6299,6 +6299,55 @@ body.dock-side-left:not(.dock-collapsed) .desk {
   border-top: 1px solid var(--md-sys-color-outline-variant);
   margin: 8px 0;
 }
+.dock-mermaid-wrap {
+  margin: 8px 0;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-lowest);
+  overflow: hidden;
+}
+.dock-mermaid-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.dock-mermaid-toggle {
+  padding: 2px 8px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.dock-mermaid-toggle:hover {
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-surface);
+}
+.dock-mermaid-canvas {
+  padding: 12px;
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+  font-size: 0.8rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.dock-mermaid-canvas svg {
+  max-width: 100%;
+  height: auto;
+}
+.dock-mermaid-source {
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+}
 .dock-msg.user {
   align-self: flex-end;
   background: var(--md-sys-color-primary-container);

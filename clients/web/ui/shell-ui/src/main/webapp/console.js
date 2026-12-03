@@ -2582,6 +2582,82 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     showGuideOverlay(el, {style: "pulse"});
   }
 
+  let mermaidLoaderPromise = null;
+  let mermaidRenderSeq = 0;
+
+  function ensureMermaid() {
+    if (window.mermaid) return Promise.resolve(window.mermaid);
+    if (mermaidLoaderPromise) return mermaidLoaderPromise;
+    mermaidLoaderPromise = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = BASE + "/vendor/mermaid.min.js";
+      s.async = true;
+      s.onload = () => {
+        if (window.mermaid) resolve(window.mermaid);
+        else reject(new Error("mermaid unavailable"));
+      };
+      s.onerror = () => reject(new Error("failed to load mermaid"));
+      document.head.append(s);
+    });
+    return mermaidLoaderPromise;
+  }
+
+  function createMermaidBlock(source, title = "") {
+    const wrap = document.createElement("div");
+    wrap.className = "dock-mermaid-wrap";
+    const head = document.createElement("div");
+    head.className = "dock-mermaid-head";
+    const label = document.createElement("span");
+    label.textContent = title || "Mermaid 다이어그램";
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "dock-mermaid-toggle";
+    toggleBtn.textContent = "코드 보기";
+    head.append(label, toggleBtn);
+
+    const canvas = document.createElement("div");
+    canvas.className = "dock-mermaid-canvas";
+    canvas.textContent = "다이어그램을 렌더링하는 중...";
+
+    const pre = document.createElement("pre");
+    pre.className = "dock-mermaid-source";
+    pre.hidden = true;
+    const code = document.createElement("code");
+    code.textContent = source;
+    pre.append(code);
+
+    toggleBtn.onclick = () => {
+      const showSource = pre.hidden;
+      pre.hidden = !showSource;
+      canvas.hidden = showSource;
+      toggleBtn.textContent = showSource ? "다이어그램 보기" : "코드 보기";
+    };
+
+    wrap.append(head, canvas, pre);
+
+    ensureMermaid()
+      .then(async mmd => {
+        const isDark = document.documentElement.dataset.theme === "dark" ||
+          (!document.documentElement.dataset.theme && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+        mmd.initialize({
+          startOnLoad: false,
+          securityLevel: "strict",
+          theme: isDark ? "dark" : "default"
+        });
+        const id = "dock-mmd-" + (++mermaidRenderSeq);
+        const out = await mmd.render(id, source);
+        const svgText = typeof out === "string" ? out : out?.svg || "";
+        if (!svgText) throw new Error("empty svg");
+        canvas.innerHTML = svgText;
+      })
+      .catch(() => {
+        canvas.hidden = true;
+        pre.hidden = false;
+        toggleBtn.hidden = true;
+      });
+    return wrap;
+  }
+
   function appendInlineMarkdown(parent, text) {
     const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))/g;
     let last = 0;
@@ -2632,12 +2708,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           i++;
         }
         if (i < lines.length) i++;
-        const pre = document.createElement("pre");
-        const code = document.createElement("code");
-        if (lang) code.dataset.lang = lang;
-        code.textContent = codeLines.join("\n");
-        pre.append(code);
-        container.append(pre);
+        const codeText = codeLines.join("\n");
+        if (lang.toLowerCase() === "mermaid") {
+          container.append(createMermaidBlock(codeText));
+        } else {
+          const pre = document.createElement("pre");
+          const code = document.createElement("code");
+          if (lang) code.dataset.lang = lang;
+          code.textContent = codeText;
+          pre.append(code);
+          container.append(pre);
+        }
         continue;
       }
       if (!line.trim()) { i++; continue; }
@@ -2811,12 +2892,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           item.append(banner);
         }
         if (Array.isArray(msg.uiCommands) && msg.uiCommands.length > 0) {
-          const guideBtn = document.createElement("button");
-          guideBtn.type = "button";
-          guideBtn.className = "dock-guide-replay";
-          guideBtn.textContent = "화면 안내 다시 보기";
-          guideBtn.onclick = () => executeDockUICommands(msg.uiCommands);
-          item.append(guideBtn);
+          for (const cmd of msg.uiCommands) {
+            if (cmd && cmd.type === "diagram" && cmd.message) {
+              item.append(createMermaidBlock(cmd.message, cmd.description || ""));
+            }
+          }
+          const interactiveCmds = msg.uiCommands.filter(c => c && c.type !== "diagram");
+          if (interactiveCmds.length > 0) {
+            const guideBtn = document.createElement("button");
+            guideBtn.type = "button";
+            guideBtn.className = "dock-guide-replay";
+            guideBtn.textContent = "화면 안내 다시 보기";
+            guideBtn.onclick = () => executeDockUICommands(interactiveCmds);
+            item.append(guideBtn);
+          }
         }
       }
       box.append(item);

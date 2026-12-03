@@ -181,6 +181,14 @@ func toolsList() []any {
 				},
 			}, []string{"commands"}),
 		},
+		map[string]any{
+			"name":        "nerv_render_diagram",
+			"description": "Render an interactive Mermaid diagram directly in the operator's NERV console chat drawer. Call this proactively whenever explaining architecture, workflows, case dependency graphs, release pipelines, sequence flows, or state transitions where a visual diagram is clearer than prose. Supported Mermaid types: flowchart/graph, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram.",
+			"inputSchema": schema(map[string]any{
+				"title":   strField("Short human-readable title for the diagram (e.g. '릴리즈 배포 승인 흐름')."),
+				"mermaid": strField("Valid Mermaid diagram source code without triple backticks (e.g. 'flowchart LR\\n  A[후보 커밋] --> B[CI 검증] --> C[승인]'). Quote node labels containing parentheses or brackets."),
+			}, []string{"mermaid"}),
+		},
 	}
 }
 func (s *Server) serve(c io.ReadWriter) {

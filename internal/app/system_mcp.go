@@ -86,6 +86,9 @@ func (s *Service) handleSystemMCP(ctx context.Context, st archetype.Seat, method
 	case "nerv_ui_guide":
 		res, err := s.mcpUIGuide(ctx, args)
 		return res, true, err
+	case "nerv_render_diagram":
+		res, err := s.mcpRenderDiagram(ctx, args)
+		return res, true, err
 	default:
 		return nil, false, nil
 	}
@@ -584,5 +587,38 @@ func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, er
 	return map[string]any{
 		"queued":   len(accepted),
 		"commands": accepted,
+	}, nil
+}
+
+func (s *Service) mcpRenderDiagram(ctx context.Context, args json.RawMessage) (any, error) {
+	var a struct {
+		Title   string `json:"title"`
+		Mermaid string `json:"mermaid"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return nil, fmt.Errorf("invalid diagram arguments: %w", err)
+	}
+	src := strings.TrimSpace(a.Mermaid)
+	src = strings.TrimPrefix(src, "```mermaid")
+	src = strings.TrimPrefix(src, "```")
+	src = strings.TrimSuffix(src, "```")
+	src = strings.TrimSpace(src)
+	if src == "" {
+		return nil, errors.New("mermaid source is required")
+	}
+	if len(src) > 32768 {
+		return nil, errors.New("mermaid source exceeds 32 KiB limit")
+	}
+	cmd := UICommand{
+		Type:        "diagram",
+		Description: strings.TrimSpace(a.Title),
+		Message:     src,
+	}
+	if col, ok := ctx.Value(uiCommandCollectorKey{}).(*uiCommandCollector); ok && col != nil {
+		col.add(cmd)
+	}
+	return map[string]any{
+		"rendered": true,
+		"title":    cmd.Description,
 	}, nil
 }
