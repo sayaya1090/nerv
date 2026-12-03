@@ -814,6 +814,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 	shouldDispatch := req.Option == "custom_directive" ||
 		(card.Kind == caseflow.KindCasePropose && req.Option == "admit_case") ||
 		(card.Kind == caseflow.KindRetriesExhausted && req.Option == "retry_autonomous") ||
+		(card.Kind == caseflow.KindBudgetTripped && card.RefID == "autonomous_time" && req.Option == "extend_15m") ||
 		(card.Kind == caseflow.KindAgentClarify && (req.Option == "resume_autonomous" || (req.Option == "answer_text" && card.NativeQuestion != nil && card.NativeQuestion.NextTurn)))
 	if shouldDispatch {
 		if cLoaded, lErr := s.svc.LoadCase(r.Context(), req.CaseID); lErr == nil && cLoaded != nil {

@@ -1032,6 +1032,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			return AutonomousSolveResult{}, err
 		}
 	}
+	if c.Appetite.SpentMinutes >= c.Appetite.MaxMinutes {
+		return s.pauseForCaseTime(ctx, c, seat.SeatID, sessID, 0)
+	}
 	if resetFresh {
 		reseeded := ExtractAgentTodoSteps(c.Details)
 		if reseeded == nil {
@@ -1166,9 +1169,6 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 	protectedBefore := snapshotProtectedCellPaths(workCell.Path)
 	maxMin := c.Appetite.MaxMinutes - c.Appetite.SpentMinutes
-	if maxMin <= 0 {
-		maxMin = 30
-	}
 	turnPrompt := directPrompt
 	var runID string
 	var out port.RunOutput
@@ -1321,6 +1321,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			return AutonomousSolveResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, Mode: "execute", Output: out.Text, ResultingHillState: fresh.State, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}, nil
 		}
 		if execErr != nil {
+			if errors.Is(execErr, errCaseTimeExhausted) {
+				return s.pauseForCaseTime(ctx, c, seat.SeatID, sessID, maxMin)
+			}
 			if !retried && seat.Delegate == "agy" && strings.Contains(execErr.Error(), "oauth2: token expired") {
 				retried = true
 				continue
@@ -1454,6 +1457,9 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 	question := request
 	for attempt := 0; ; attempt++ {
 		turn, err := s.InvestigateCase(ctx, InvestigateRequest{autonomous: true, CaseID: c.ID, SeatID: seat.SeatID, SessionID: session, Question: question})
+		if errors.Is(err, errCaseTimeExhausted) {
+			return s.pauseForCaseTime(ctx, c, seat.SeatID, session, c.Appetite.MaxMinutes-c.Appetite.SpentMinutes)
+		}
 		if err != nil {
 			return AutonomousSolveResult{}, err
 		}
@@ -1501,6 +1507,7 @@ func (s *Service) solveConsultation(ctx context.Context, c *caseflow.Case, seat 
 				return AutonomousSolveResult{}, err
 			}
 			if attempt == 0 {
+				c = fresh
 				question = reason
 				continue
 			}
@@ -1700,6 +1707,10 @@ func (s *Service) solveCaseBySteps(
 		if i < 0 {
 			break
 		}
+		remaining := c.Appetite.MaxMinutes - c.Appetite.SpentMinutes - totalMinutes
+		if remaining <= 0 {
+			return s.pauseForCaseTime(ctx, c, lastSeatID, lastSessID, totalMinutes)
+		}
 		saveProgress := func() ([]CaseStep, error) {
 			return s.editCaseSteps(c.ID, c.Zone, func(current []CaseStep) []CaseStep {
 				for j := range current {
@@ -1863,7 +1874,7 @@ func (s *Service) solveCaseBySteps(
 				SessionID: stepSessID,
 				Zone:      stepSeat.Zone,
 				Delegate:  stepSeat.Delegate,
-				Budget:    pact.Budget{MaxMinutes: max(c.Appetite.MaxMinutes, 15), MaxTokens: 32000, MaxRetries: 1},
+				Budget:    pact.Budget{MaxMinutes: remaining, MaxTokens: 32000, MaxRetries: 1},
 			},
 			MaxCostUSD: c.Appetite.MaxCostUSD,
 			Endpoint:   seatEP,
@@ -1874,7 +1885,9 @@ func (s *Service) solveCaseBySteps(
 		}
 		var out port.RunOutput
 		var execErr error
-		out, execErr = s.withCasePeers(execCtx, c, stepSeat, stepSessID, workingSteps[i].StepID, runID, workCell, stepPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
+		stepCase := *c
+		stepCase.Appetite.SpentMinutes += totalMinutes
+		out, execErr = s.withCasePeers(execCtx, &stepCase, stepSeat, stepSessID, workingSteps[i].StepID, runID, workCell, stepPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
 			if canWrite {
 				execReq.DirectPrompt = message
 				return del.Execute(callCtx, execReq)
@@ -1926,6 +1939,7 @@ func (s *Service) solveCaseBySteps(
 				break
 			}
 		}
+		interrupted := execCtx.Err() != nil && ctx.Err() == nil
 		finishRun()
 
 		if len(tampered) > 0 {
@@ -1955,8 +1969,11 @@ func (s *Service) solveCaseBySteps(
 		}
 		if execErr != nil {
 			release()
-			if execCtx.Err() != nil && ctx.Err() == nil {
+			if interrupted {
 				return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, execErr)
+			}
+			if errors.Is(execErr, errCaseTimeExhausted) {
+				return s.pauseForCaseTime(ctx, c, stepSeatID, stepSessID, c.Appetite.MaxMinutes-c.Appetite.SpentMinutes)
 			}
 			workingSteps[i].Status = "failed"
 			_, _ = saveProgress()
@@ -2202,6 +2219,44 @@ func (s *Service) incompleteCaseTurn(ctx context.Context, c *caseflow.Case, seat
 		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
 		ResultingHillState: caseflow.BlockedOnDecision,
 	}, nil
+}
+
+var errCaseTimeExhausted = errors.New("케이스 실행 시간 예산을 모두 사용했습니다")
+
+func (s *Service) pauseForCaseTime(ctx context.Context, c *caseflow.Case, seat, session string, spent int) (AutonomousSolveResult, error) {
+	fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID)
+	if err != nil {
+		return AutonomousSolveResult{}, err
+	}
+	result := AutonomousSolveResult{CaseID: c.ID, SeatID: seat, SessionID: session, ResultingHillState: fresh.State}
+	if hasUnresolvedBlockingDecision(fresh) || fresh.Aborted {
+		return result, nil
+	}
+	decision := caseflow.DecisionItem{
+		DecisionID:       fmt.Sprintf("dec_time_%s_%x", c.ID, time.Now().UnixNano()),
+		CaseID:           c.ID,
+		Zone:             c.Zone,
+		Kind:             caseflow.KindBudgetTripped,
+		RefID:            "autonomous_time",
+		BlockingCase:     true,
+		RiskTier:         caseflow.RiskLow,
+		Headline:         fmt.Sprintf("케이스 %s 실행 시간 예산 소진", c.ID),
+		BlockingImpact:   "시간을 연장하면 기존 담당 세션에서 작업을 재개합니다",
+		TriedAndEvidence: []string{fmt.Sprintf("누적 사용 %d분 / 승인된 시간 %d분", fresh.Appetite.SpentMinutes+spent, fresh.Appetite.MaxMinutes)},
+		Options:          []caseflow.DecisionOption{{OptionID: "extend_15m", Label: "시간 예산 15분 연장 후 재개", ExpectedOutcome: "연장된 시간으로 작업을 이어갑니다", Risk: "추가 실행 시간 사용"}},
+		ApproveOptions:   []string{"extend_15m"},
+		SystemActions:    []string{"defer", "abort_case"},
+		Recommendation:   "extend_15m",
+	}
+	card, _ := json.Marshal(decision)
+	move, _ := json.Marshal(hillMovedPayload{From: fresh.State, To: caseflow.BlockedOnDecision, ResumeTarget: caseflow.Coordinating, SpentMinutes: spent, AssignedSeat: seat, AssignedSession: session, Reason: errCaseTimeExhausted.Error()})
+	actor := ledger.Actor{Kind: "coordinator", ID: "nerv"}
+	err = s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq, ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: card}, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: move})
+	if err != nil {
+		return AutonomousSolveResult{}, err
+	}
+	result.ResultingHillState = caseflow.BlockedOnDecision
+	return result, nil
 }
 
 func (s *Service) escalateAutonomousSolveFailure(
