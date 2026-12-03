@@ -6050,10 +6050,15 @@ details[open] > .doc-reader-summary,
 .agent-dock > * {
   pointer-events: auto;
 }
+.agent-dock.expanded {
+  max-width: min(1280px, calc(100vw - var(--nerv-rail-w, 96px) - 32px));
+}
 .dock-drawer {
   display: flex;
   flex-direction: column;
-  max-height: min(52vh, 420px);
+  height: min(46vh, 380px);
+  min-height: 180px;
+  max-height: 84vh;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-large);
   background: color-mix(in srgb, var(--md-sys-color-surface-container-low) 96%, transparent);
@@ -6061,6 +6066,33 @@ details[open] > .doc-reader-summary,
   -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
   overflow: hidden;
+}
+.dock-drawer.expanded {
+  height: 76vh;
+}
+.dock-drawer.resizing {
+  user-select: none;
+}
+.dock-resize-handle {
+  flex: 0 0 auto;
+  height: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  background: var(--md-sys-color-surface-container);
+}
+.dock-resize-handle span {
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--md-sys-color-outline-variant);
+  transition: background-color 140ms ease, width 140ms ease;
+}
+.dock-resize-handle:hover span,
+.dock-drawer.resizing .dock-resize-handle span {
+  width: 64px;
+  background: var(--md-sys-color-primary);
 }
 .dock-drawer-head {
   display: flex;
@@ -6115,9 +6147,76 @@ details[open] > .doc-reader-summary,
   padding: 10px 12px;
   border-radius: var(--md-sys-shape-corner-medium);
   font-size: 0.88rem;
-  line-height: 1.5;
-  white-space: pre-wrap;
+  line-height: 1.55;
   word-break: break-word;
+}
+.dock-msg.user .dock-msg-body {
+  white-space: pre-wrap;
+}
+.dock-md > :first-child { margin-top: 0; }
+.dock-md > :last-child { margin-bottom: 0; }
+.dock-md p { margin: 0 0 8px; }
+.dock-md h3, .dock-md h4 {
+  margin: 10px 0 6px;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface);
+}
+.dock-md ul, .dock-md ol {
+  margin: 4px 0 8px;
+  padding-left: 20px;
+}
+.dock-md li { margin: 2px 0; }
+.dock-md code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) 9%, transparent);
+  font-family: var(--nerv-font-mono);
+  font-size: 0.82rem;
+}
+.dock-md pre {
+  margin: 6px 0 8px;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  overflow-x: auto;
+}
+.dock-md pre code {
+  padding: 0;
+  background: transparent;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.dock-md blockquote {
+  margin: 6px 0 8px;
+  padding: 4px 10px;
+  border-left: 3px solid var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.dock-md table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 6px 0 8px;
+  font-size: 0.82rem;
+}
+.dock-md th, .dock-md td {
+  padding: 5px 8px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  text-align: left;
+}
+.dock-md th {
+  background: var(--md-sys-color-surface-container);
+  font-weight: 600;
+}
+.dock-md a {
+  color: var(--md-sys-color-primary);
+  text-decoration: underline;
+}
+.dock-md hr {
+  border: none;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+  margin: 8px 0;
 }
 .dock-msg.user {
   align-self: flex-end;

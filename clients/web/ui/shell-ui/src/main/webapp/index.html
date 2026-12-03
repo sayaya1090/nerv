@@ -39,12 +39,14 @@
   <p id="notice" role="status"></p><div id="nerv-view"></div>
   <section id="agent-dock" class="agent-dock" aria-label="에이전트 도우미" hidden>
     <div id="dock-drawer" class="dock-drawer" hidden>
+      <div id="dock-resize-handle" class="dock-resize-handle" role="separator" aria-orientation="horizontal" aria-label="대화창 높이 조절" title="위아래로 드래그해 대화창 크기를 조절하세요"><span></span></div>
       <header class="dock-drawer-head">
         <div class="dock-drawer-title">
           <strong id="dock-drawer-seat">에이전트 대화</strong>
           <span id="dock-drawer-count" class="badge neutral">0</span>
         </div>
         <div class="dock-drawer-actions">
+          <button type="button" id="dock-expand" class="dock-icon-btn" title="크게 보기/기본 크기">크게</button>
           <button type="button" id="dock-clear" class="dock-icon-btn" title="대화 비우기">비우기</button>
           <button type="button" id="dock-collapse" class="dock-icon-btn" title="접기">접기</button>
         </div>

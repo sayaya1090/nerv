@@ -2561,6 +2561,162 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     showGuideOverlay(el, {style: "pulse"});
   }
 
+  function appendInlineMarkdown(parent, text) {
+    const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))/g;
+    let last = 0;
+    let m;
+    while ((m = pattern.exec(text)) !== null) {
+      if (m.index > last) parent.append(document.createTextNode(text.slice(last, m.index)));
+      const tok = m[0];
+      if (tok.startsWith("`")) {
+        const code = document.createElement("code");
+        code.textContent = tok.slice(1, -1);
+        parent.append(code);
+      } else if (tok.startsWith("**") || tok.startsWith("__")) {
+        const strong = document.createElement("strong");
+        strong.textContent = tok.slice(2, -2);
+        parent.append(strong);
+      } else if (tok.startsWith("*")) {
+        const em = document.createElement("em");
+        em.textContent = tok.slice(1, -1);
+        parent.append(em);
+      } else if (m[2] && m[3]) {
+        const a = document.createElement("a");
+        a.href = m[3];
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = m[2];
+        parent.append(a);
+      } else {
+        parent.append(document.createTextNode(tok));
+      }
+      last = pattern.lastIndex;
+    }
+    if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+  }
+
+  function renderDockMarkdown(container, raw) {
+    container.replaceChildren();
+    container.classList.add("dock-md");
+    const lines = String(raw || "").replace(/\r\n/g, "\n").split("\n");
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (/^```/.test(line.trim())) {
+        const lang = line.trim().slice(3).trim();
+        const codeLines = [];
+        i++;
+        while (i < lines.length && !/^```/.test(lines[i].trim())) {
+          codeLines.push(lines[i]);
+          i++;
+        }
+        if (i < lines.length) i++;
+        const pre = document.createElement("pre");
+        const code = document.createElement("code");
+        if (lang) code.dataset.lang = lang;
+        code.textContent = codeLines.join("\n");
+        pre.append(code);
+        container.append(pre);
+        continue;
+      }
+      if (!line.trim()) { i++; continue; }
+      const hMatch = line.match(/^(#{1,4})\s+(.+)$/);
+      if (hMatch) {
+        const h = document.createElement("h" + Math.min(4, hMatch[1].length + 2));
+        appendInlineMarkdown(h, hMatch[2].trim());
+        container.append(h);
+        i++;
+        continue;
+      }
+      if (/^---+$|^\*\*\*+$/.test(line.trim())) {
+        container.append(document.createElement("hr"));
+        i++;
+        continue;
+      }
+      if (/^\s*>\s?/.test(line)) {
+        const bq = document.createElement("blockquote");
+        const qLines = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+          qLines.push(lines[i].replace(/^\s*>\s?/, ""));
+          i++;
+        }
+        appendInlineMarkdown(bq, qLines.join("\n"));
+        container.append(bq);
+        continue;
+      }
+      if (line.includes("|") && i + 1 < lines.length && /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$/.test(lines[i + 1])) {
+        const splitRow = r => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+        const headers = splitRow(line);
+        i += 2;
+        const table = document.createElement("table");
+        const thead = document.createElement("thead");
+        const htr = document.createElement("tr");
+        for (const hText of headers) {
+          const th = document.createElement("th");
+          appendInlineMarkdown(th, hText);
+          htr.append(th);
+        }
+        thead.append(htr);
+        table.append(thead);
+        const tbody = document.createElement("tbody");
+        while (i < lines.length && lines[i].includes("|") && lines[i].trim() !== "") {
+          const tr = document.createElement("tr");
+          for (const cell of splitRow(lines[i])) {
+            const td = document.createElement("td");
+            appendInlineMarkdown(td, cell);
+            tr.append(td);
+          }
+          tbody.append(tr);
+          i++;
+        }
+        table.append(tbody);
+        container.append(table);
+        continue;
+      }
+      if (/^\s*[-*+]\s+/.test(line)) {
+        const ul = document.createElement("ul");
+        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+          const li = document.createElement("li");
+          appendInlineMarkdown(li, lines[i].replace(/^\s*[-*+]\s+/, ""));
+          ul.append(li);
+          i++;
+        }
+        container.append(ul);
+        continue;
+      }
+      if (/^\s*\d+\.\s+/.test(line)) {
+        const ol = document.createElement("ol");
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          const li = document.createElement("li");
+          appendInlineMarkdown(li, lines[i].replace(/^\s*\d+\.\s+/, ""));
+          ol.append(li);
+          i++;
+        }
+        container.append(ol);
+        continue;
+      }
+      const pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() !== "" &&
+        !/^```/.test(lines[i].trim()) &&
+        !/^(#{1,4})\s+/.test(lines[i]) &&
+        !/^\s*[-*+]\s+/.test(lines[i]) &&
+        !/^\s*\d+\.\s+/.test(lines[i]) &&
+        !/^\s*>\s?/.test(lines[i])
+      ) {
+        pLines.push(lines[i]);
+        i++;
+      }
+      const p = document.createElement("p");
+      for (let k = 0; k < pLines.length; k++) {
+        if (k > 0) p.append(document.createElement("br"));
+        appendInlineMarkdown(p, pLines[k]);
+      }
+      container.append(p);
+    }
+  }
+
   function renderDockMessages() {
     const box = $("dock-messages");
     const badge = $("dock-badge");
@@ -2601,7 +2757,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         item.append(meta);
         const body = document.createElement("div");
         body.className = "dock-msg-body";
-        body.textContent = msg.text;
+        if (msg.pending || msg.error) {
+          body.textContent = msg.text;
+        } else {
+          renderDockMarkdown(body, msg.text);
+        }
         item.append(body);
         if (msg.changeSummary) {
           const banner = document.createElement("div");
@@ -2673,6 +2833,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function setupAgentDock() {
     const toggle = $("dock-toggle");
     const collapse = $("dock-collapse");
+    const expandBtn = $("dock-expand");
+    const resizeHandle = $("dock-resize-handle");
+    const drawer = $("dock-drawer");
+    const dockEl = $("agent-dock");
     const clearBtn = $("dock-clear");
     const seatSel = $("dock-seat");
     const ctxClear = $("dock-context-clear");
@@ -2680,6 +2844,52 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const input = $("dock-input");
     const sendBtn = $("dock-send");
     const view = $("nerv-view");
+
+    let dockExpanded = false;
+    const savedHeight = Number(localStorage.getItem("nerv.dock.height") || "0");
+    if (drawer && savedHeight >= 180) {
+      drawer.style.height = `${Math.min(savedHeight, Math.round(window.innerHeight * 0.84))}px`;
+    }
+    const syncExpandUI = () => {
+      if (dockEl) dockEl.classList.toggle("expanded", dockExpanded);
+      if (drawer) drawer.classList.toggle("expanded", dockExpanded);
+      if (expandBtn) expandBtn.textContent = dockExpanded ? "기본" : "크게";
+    };
+    if (expandBtn) expandBtn.onclick = () => {
+      dockExpanded = !dockExpanded;
+      if (drawer && dockExpanded) drawer.style.height = "";
+      syncExpandUI();
+    };
+    if (resizeHandle && drawer) {
+      const startDrag = startY => {
+        const startH = drawer.getBoundingClientRect().height;
+        dockExpanded = false;
+        syncExpandUI();
+        drawer.classList.add("resizing");
+        const onMove = clientY => {
+          const delta = startY - clientY;
+          const nextH = Math.max(180, Math.min(Math.round(window.innerHeight * 0.84), Math.round(startH + delta)));
+          drawer.style.height = `${nextH}px`;
+        };
+        const handleMouseMove = e => onMove(e.clientY);
+        const handleTouchMove = e => { if (e.touches?.[0]) onMove(e.touches[0].clientY); };
+        const endDrag = () => {
+          drawer.classList.remove("resizing");
+          const finalH = Math.round(drawer.getBoundingClientRect().height);
+          if (finalH >= 180) localStorage.setItem("nerv.dock.height", String(finalH));
+          window.removeEventListener("mousemove", handleMouseMove);
+          window.removeEventListener("mouseup", endDrag);
+          window.removeEventListener("touchmove", handleTouchMove);
+          window.removeEventListener("touchend", endDrag);
+        };
+        window.addEventListener("mousemove", handleMouseMove);
+        window.addEventListener("mouseup", endDrag);
+        window.addEventListener("touchmove", handleTouchMove, {passive: true});
+        window.addEventListener("touchend", endDrag);
+      };
+      resizeHandle.addEventListener("mousedown", e => { e.preventDefault(); startDrag(e.clientY); });
+      resizeHandle.addEventListener("touchstart", e => { if (e.touches?.[0]) startDrag(e.touches[0].clientY); }, {passive: true});
+    }
 
     if (toggle) toggle.onclick = () => setDockDrawerOpen(!dockOpen);
     if (collapse) collapse.onclick = () => setDockDrawerOpen(false);
