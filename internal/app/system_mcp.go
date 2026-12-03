@@ -7,12 +7,58 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
+
+// UICommand represents a frontend guidance command emitted by an agent via
+// the `nerv_ui_guide` MCP tool (inspired by the Agent Command Protocol).
+type UICommand struct {
+	Type        string `json:"type"`                  // navigate | highlight | attention | scroll | notify
+	Path        string `json:"path,omitempty"`        // internal console path for navigate (e.g. /releases)
+	Selector    string `json:"selector,omitempty"`    // canonical CSS selector
+	TargetID    string `json:"target_id,omitempty"`   // domain ID (REL-42, CASE-18, etc.)
+	Style       string `json:"style,omitempty"`       // coachmark | spotlight | pulse
+	Message     string `json:"message,omitempty"`     // coachmark / spotlight / notify text
+	Position    string `json:"position,omitempty"`    // top | bottom | left | right
+	Level       string `json:"level,omitempty"`       // info | warning | error (for notify)
+	Description string `json:"description,omitempty"` // human-readable step description
+}
+
+type uiCommandCollectorKey struct{}
+
+type uiCommandCollector struct {
+	mu   sync.Mutex
+	cmds []UICommand
+}
+
+func (c *uiCommandCollector) add(cmds ...UICommand) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, cmd := range cmds {
+		if len(c.cmds) >= 12 {
+			break
+		}
+		c.cmds = append(c.cmds, cmd)
+	}
+}
+
+func (c *uiCommandCollector) snapshot() []UICommand {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.cmds) == 0 {
+		return nil
+	}
+	return slices.Clone(c.cmds)
+}
+
+func withUICommandCollector(ctx context.Context, col *uiCommandCollector) context.Context {
+	return context.WithValue(ctx, uiCommandCollectorKey{}, col)
+}
 
 // handleSystemMCP dispatches NERV system specification, operational inspection,
 // and safe release-update tools exposed on the per-worker `nerv` MCP server.
@@ -36,6 +82,9 @@ func (s *Service) handleSystemMCP(ctx context.Context, st archetype.Seat, method
 		return res, true, err
 	case "nerv_release_update_milestone":
 		res, err := s.mcpReleaseUpdateMilestone(ctx, st, args)
+		return res, true, err
+	case "nerv_ui_guide":
+		res, err := s.mcpUIGuide(ctx, args)
 		return res, true, err
 	default:
 		return nil, false, nil
@@ -94,24 +143,39 @@ func (s *Service) mcpSystemGuide(args json.RawMessage) (any, error) {
 		{"name": "nerv_release_overview", "purpose": "릴리즈 목록/상세, 검증 단계, CI 결과, 배포 차단 사유(readiness/blockers) 조회"},
 		{"name": "nerv_release_update_plan", "purpose": "릴리즈의 버전, 제목, 후보 커밋, 포함할 케이스/이슈 수정"},
 		{"name": "nerv_release_update_milestone", "purpose": "릴리즈 검증 단계의 상태(pending/running/passed/failed)와 증거 기록"},
+		{"name": "nerv_ui_guide", "purpose": "콘솔 화면 이동(navigate), 스크롤(scroll), 펄스 강조(highlight), 코치마크/스포트라이트 안내(attention), 알림(notify) 실행"},
+	}
+
+	canonicalSelectors := map[string]string{
+		"워크스페이스 선택기":       "#active-workspace",
+		"보안 구역 선택기":        "#zone",
+		"좌측 내비게이션 레일":      "#railNav",
+		"설정 및 진단 메뉴":       "#open-settings",
+		"새로고침 버튼":          "#refresh",
+		"현재 화면 본문":         "#nerv-view",
+		"특정 릴리즈 항목":        "[data-release-id=\"<REL-ID>\"] 또는 target_id=\"<REL-ID>\"",
+		"특정 케이스 항목":        "[data-case-id=\"<CASE-ID>\"] 또는 target_id=\"<CASE-ID>\"",
+		"특정 수신함/핸드오프 항목":   "[data-handoff=\"<ID>\"] 또는 target_id=\"<ID>\"",
+		"주요 콘솔 경로":         "/inbox, /cases, /cases/<CASE-ID>, /releases, /seats, /settings",
 	}
 
 	switch topic {
 	case "glossary":
 		return map[string]any{"topic": "glossary", "glossary": glossary}, nil
 	case "releases":
-		return map[string]any{"topic": "releases", "workflow": workflows["releases"], "tools": mcpTools}, nil
+		return map[string]any{"topic": "releases", "workflow": workflows["releases"], "tools": mcpTools, "canonical_selectors": canonicalSelectors}, nil
 	case "cases":
-		return map[string]any{"topic": "cases", "workflow": workflows["cases"], "inbox": workflows["inbox"], "tools": mcpTools}, nil
+		return map[string]any{"topic": "cases", "workflow": workflows["cases"], "inbox": workflows["inbox"], "tools": mcpTools, "canonical_selectors": canonicalSelectors}, nil
 	case "settings":
-		return map[string]any{"topic": "settings", "workflow": workflows["settings"], "glossary": glossary}, nil
+		return map[string]any{"topic": "settings", "workflow": workflows["settings"], "glossary": glossary, "canonical_selectors": canonicalSelectors}, nil
 	default:
 		return map[string]any{
-			"system":    "NERV Operations Console & Multi-Agent Orchestrator",
-			"zone_note": "모든 조회/변경은 현재 에이전트의 보안 구역(zone)과 권한 범위 안에서 실행됩니다.",
-			"glossary":  glossary,
-			"workflows": workflows,
-			"mcp_tools": mcpTools,
+			"system":              "NERV Operations Console & Multi-Agent Orchestrator",
+			"zone_note":           "모든 조회/변경은 현재 에이전트의 보안 구역(zone)과 권한 범위 안에서 실행됩니다.",
+			"glossary":            glossary,
+			"workflows":           workflows,
+			"mcp_tools":           mcpTools,
+			"canonical_selectors": canonicalSelectors,
 		}, nil
 	}
 }
@@ -460,5 +524,65 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 		"milestone_id": a.MilestoneID,
 		"status":       status,
 		"release":      updated,
+	}, nil
+}
+
+func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, error) {
+	var a struct {
+		Commands []UICommand `json:"commands"`
+	}
+	if err := json.Unmarshal(args, &a); err != nil {
+		return nil, fmt.Errorf("invalid ui guide arguments: %w", err)
+	}
+	if len(a.Commands) == 0 {
+		return nil, errors.New("commands array must not be empty")
+	}
+	var accepted []UICommand
+	for _, raw := range a.Commands {
+		cmd := UICommand{
+			Type:        strings.ToLower(strings.TrimSpace(raw.Type)),
+			Path:        strings.TrimSpace(raw.Path),
+			Selector:    strings.TrimSpace(raw.Selector),
+			TargetID:    strings.TrimSpace(raw.TargetID),
+			Style:       strings.ToLower(strings.TrimSpace(raw.Style)),
+			Message:     strings.TrimSpace(raw.Message),
+			Position:    strings.ToLower(strings.TrimSpace(raw.Position)),
+			Level:       strings.ToLower(strings.TrimSpace(raw.Level)),
+			Description: strings.TrimSpace(raw.Description),
+		}
+		switch cmd.Type {
+		case "navigate":
+			if !strings.HasPrefix(cmd.Path, "/") || strings.Contains(cmd.Path, "..") || strings.Contains(cmd.Path, "://") {
+				return nil, fmt.Errorf("invalid navigate path %q", cmd.Path)
+			}
+		case "highlight", "scroll":
+			if cmd.Selector == "" && cmd.TargetID == "" {
+				return nil, fmt.Errorf("%s requires selector or target_id", cmd.Type)
+			}
+		case "attention":
+			if cmd.Selector == "" && cmd.TargetID == "" {
+				return nil, errors.New("attention requires selector or target_id")
+			}
+			if cmd.Style == "" {
+				cmd.Style = "coachmark"
+			}
+		case "notify":
+			if cmd.Message == "" {
+				return nil, errors.New("notify requires message")
+			}
+			if cmd.Level == "" {
+				cmd.Level = "info"
+			}
+		default:
+			return nil, fmt.Errorf("unsupported ui command type %q", cmd.Type)
+		}
+		accepted = append(accepted, cmd)
+	}
+	if col, ok := ctx.Value(uiCommandCollectorKey{}).(*uiCommandCollector); ok && col != nil {
+		col.add(accepted...)
+	}
+	return map[string]any{
+		"queued":   len(accepted),
+		"commands": accepted,
 	}, nil
 }

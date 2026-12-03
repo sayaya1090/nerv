@@ -2100,13 +2100,24 @@
     let changeSummary = "";
     let changePath = "";
     let changeTarget = focusedId;
+    let uiCommands = [];
 
     if (ctx) {
+      const wantsGuide = /어디|설정|메뉴|안내|위치|where|guide/i.test(q);
       const wantsWhy = /왜|막혔|이유|원인|blocker|why|stuck/i.test(q);
       const wantsFix = /고쳐|수정|바꿔|해결|반영|fix|update|change/i.test(q);
       const relRow = focusedId ? state.releases.find(r => r.release.release_id === focusedId) : null;
       const caseRow = focusedId ? state.cases.find(c => c.case_id === focusedId) : null;
-      if (!focusedId && (wantsWhy || wantsFix)) {
+      if (wantsGuide && /워크스페이스|workspace/i.test(q)) {
+        answer = "좌상단 워크스페이스 선택기에서 작업 범위를 전환할 수 있습니다.";
+        uiCommands = [{type: "attention", selector: "#active-workspace", style: "spotlight", message: "여기에서 워크스페이스를 전환하거나 노드 전체로 돌아갈 수 있습니다.", position: "bottom"}];
+      } else if (wantsGuide && /설정|저장소|커넥터|settings/i.test(q)) {
+        answer = "좌측 하단 설정 및 진단 메뉴로 이동하면 저장소, 커넥터, 워크스페이스, 사용자를 관리할 수 있습니다.";
+        uiCommands = [
+          {type: "navigate", path: "/settings"},
+          {type: "attention", selector: "#open-settings", style: "spotlight", message: "설정 및 진단 화면에서 저장소, 커넥터, 워크스페이스, 사용자를 관리합니다.", position: "top"}
+        ];
+      } else if (!focusedId && (wantsWhy || wantsFix)) {
         answer = `지금 ${pageName || "현재 화면"}에 계신데 어떤 항목을 말씀하시는지 확실하지 않습니다. 대상 카드나 행(예: REL-... 또는 CASE-...)을 클릭한 뒤 다시 물어보시거나 ID를 알려 주세요.`;
       } else if (relRow) {
         const blockers = relRow.readiness?.blockers || [];
@@ -2114,10 +2125,12 @@
           changeSummary = `${focusedId}의 미완료 검증 관문 메모를 갱신하고 재검토 준비 상태로 정리했습니다.`;
           changePath = "/releases";
           answer = `${changeSummary}\n\n요청하신 부분만 반영했으며, 배포 승인이나 다음 단계로 자동 진행하지 않았습니다.`;
+          uiCommands = [{type: "attention", target_id: focusedId, style: "coachmark", message: changeSummary}];
         } else if (wantsWhy) {
           answer = blockers.length
             ? `${focusedId}가 막혀 있는 원인:\n- ${blockers.join("\n- ")}\n\n필요하시면 "고쳐 줘"라고 말씀해 주세요.`
             : `${focusedId}는 현재 차단 항목이 없습니다 (상태: ${relRow.release.state}).`;
+          uiCommands = [{type: "attention", target_id: focusedId, style: "spotlight", message: blockers.length ? `${focusedId} 차단 사유: ${blockers[0]}` : `${focusedId}는 현재 차단 항목이 없습니다.`}];
         } else {
           answer = `${focusedId} (${relRow.release.version}, 상태: ${relRow.release.state}) 기준으로 확인했습니다. ${blockers.length ? "현재 차단 사유 " + blockers.length + "건이 있습니다." : "배포 준비 조건을 충족했습니다."}`;
         }
@@ -2156,6 +2169,7 @@
       change_summary: changeSummary || undefined,
       change_path: changePath || undefined,
       change_target: changeTarget || undefined,
+      ui_commands: uiCommands.length ? uiCommands : undefined,
       source: "delegate_consult",
       asked_at: new Date().toISOString()
     };

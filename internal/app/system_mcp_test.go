@@ -75,4 +75,17 @@ func TestSystemMCPGuideAndOverview(t *testing.T) {
 	if _, handled, err := s.handleSystemMCP(ctx, openSeat, "nerv_release_update_plan", json.RawMessage(`{"release_id":"REL-1"}`)); !handled || !errors.Is(err, zone.ErrZoneWriteDownDenied) {
 		t.Fatalf("expected open-zone release write denial, got handled=%v err=%v", handled, err)
 	}
+
+	var col uiCommandCollector
+	guideCtx := withUICommandCollector(ctx, &col)
+	uiRes, handled, err := s.handleSystemMCP(guideCtx, secSeat, "nerv_ui_guide", json.RawMessage(`{"commands":[{"type":"navigate","path":"/releases"},{"type":"attention","target_id":"REL-42","style":"spotlight","message":"여기 차단 사유를 확인하세요."}]}`))
+	if !handled || err != nil {
+		t.Fatalf("nerv_ui_guide failed: handled=%v err=%v", handled, err)
+	}
+	if uiRes.(map[string]any)["queued"] != 2 || len(col.snapshot()) != 2 {
+		t.Fatalf("expected 2 queued ui commands, got res=%+v snap=%+v", uiRes, col.snapshot())
+	}
+	if _, _, err := s.handleSystemMCP(guideCtx, secSeat, "nerv_ui_guide", json.RawMessage(`{"commands":[{"type":"navigate","path":"https://evil.example"}]}`)); err == nil {
+		t.Fatalf("expected external navigate path to be rejected")
+	}
 }

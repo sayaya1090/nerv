@@ -6328,6 +6328,67 @@ details[open] > .doc-reader-summary,
   box-shadow: 0 0 0 6px color-mix(in srgb, var(--md-sys-color-primary) 20%, transparent);
   transition: box-shadow 250ms ease, outline-color 250ms ease;
 }
+.dock-guide-replay {
+  margin-top: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--md-sys-color-primary);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: transparent;
+  color: var(--md-sys-color-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.dock-guide-replay:hover {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.guide-overlay-root {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: auto;
+}
+.guide-spotlight-hole {
+  position: fixed;
+  border-radius: var(--md-sys-shape-corner-medium);
+  border: 2px solid var(--md-sys-color-primary);
+  pointer-events: none;
+  transition: all 180ms ease;
+}
+.guide-overlay-root.style-spotlight .guide-spotlight-hole {
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.52), 0 0 0 4px color-mix(in srgb, var(--md-sys-color-primary) 45%, transparent);
+}
+.guide-overlay-root.style-coachmark .guide-spotlight-hole {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--md-sys-color-primary) 30%, transparent);
+}
+.guide-coachmark {
+  position: fixed;
+  z-index: 61;
+  padding: 12px 14px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  border: 1px solid var(--md-sys-color-primary);
+  background: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.guide-coachmark-msg {
+  font-size: 0.88rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.guide-coachmark-close {
+  align-self: flex-end;
+  padding: 4px 12px;
+  border: none;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
 
 @media (max-width: 720px) {
   .desk {

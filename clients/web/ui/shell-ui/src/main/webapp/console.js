@@ -2422,10 +2422,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     syncAgentDockVisibility();
   }
 
-  function highlightTargetOnPage(targetId) {
-    if (!targetId) return;
-    const view = $("nerv-view");
-    if (!view) return;
+  function resolveGuideTarget(selector, targetId) {
+    if (selector) {
+      try {
+        const direct = document.querySelector(selector);
+        if (direct) return direct;
+      } catch { /* ignore invalid selector */ }
+    }
+    if (!targetId) return null;
+    const view = $("nerv-view") || document.body;
     const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, "\\$&");
     let el = view.querySelector(
       `[data-release-id="${escaped}"], [data-case-id="${escaped}"], [data-issue-id="${escaped}"], [data-handoff="${escaped}"], [data-node-id="${escaped}"]`
@@ -2439,12 +2444,121 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
     }
+    return el;
+  }
+
+  let activeGuideCleanup = null;
+
+  function hideGuideOverlay() {
+    if (activeGuideCleanup) {
+      activeGuideCleanup();
+      activeGuideCleanup = null;
+    }
+  }
+
+  function showGuideOverlay(el, opts = {}) {
+    hideGuideOverlay();
     if (!el) return;
+    const style = opts.style || "coachmark";
     el.scrollIntoView({behavior: "smooth", block: "center"});
-    el.classList.remove("dock-highlight");
-    void el.offsetWidth;
-    el.classList.add("dock-highlight");
-    setTimeout(() => el.classList.remove("dock-highlight"), 2400);
+    if (style === "pulse") {
+      el.classList.remove("dock-highlight");
+      void el.offsetWidth;
+      el.classList.add("dock-highlight");
+      setTimeout(() => el.classList.remove("dock-highlight"), 2400);
+      return;
+    }
+
+    const root = document.createElement("div");
+    root.className = `guide-overlay-root style-${style}`;
+    root.setAttribute("role", "dialog");
+    root.setAttribute("aria-label", "에이전트 화면 안내");
+
+    const hole = document.createElement("div");
+    hole.className = "guide-spotlight-hole";
+    root.append(hole);
+
+    const card = document.createElement("div");
+    card.className = "guide-coachmark";
+    const msgEl = document.createElement("div");
+    msgEl.className = "guide-coachmark-msg";
+    msgEl.textContent = opts.message || opts.description || "여기를 확인해 주세요.";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "guide-coachmark-close";
+    closeBtn.textContent = "확인";
+    closeBtn.onclick = hideGuideOverlay;
+    card.append(msgEl, closeBtn);
+    root.append(card);
+
+    const positionAll = () => {
+      const r = el.getBoundingClientRect();
+      const pad = 6;
+      hole.style.left = `${Math.max(4, r.left - pad)}px`;
+      hole.style.top = `${Math.max(4, r.top - pad)}px`;
+      hole.style.width = `${Math.max(24, r.width + pad * 2)}px`;
+      hole.style.height = `${Math.max(24, r.height + pad * 2)}px`;
+
+      const cardW = Math.min(340, window.innerWidth - 24);
+      card.style.width = `${cardW}px`;
+      const preferTop = opts.position === "top" || (opts.position !== "bottom" && r.bottom + 140 > window.innerHeight && r.top > 140);
+      const left = Math.min(Math.max(12, r.left), Math.max(12, window.innerWidth - cardW - 12));
+      card.style.left = `${left}px`;
+      if (preferTop) {
+        card.style.top = `${Math.max(12, r.top - 12)}px`;
+        card.style.transform = "translateY(-100%)";
+      } else {
+        card.style.top = `${Math.min(window.innerHeight - 96, r.bottom + 12)}px`;
+        card.style.transform = "none";
+      }
+    };
+
+    const onKey = e => { if (e.key === "Escape") hideGuideOverlay(); };
+    const onOutside = e => { if (e.target === root) hideGuideOverlay(); };
+    document.body.append(root);
+    requestAnimationFrame(() => setTimeout(positionAll, 120));
+    window.addEventListener("resize", positionAll);
+    window.addEventListener("scroll", positionAll, true);
+    document.addEventListener("keydown", onKey);
+    root.addEventListener("click", onOutside);
+
+    activeGuideCleanup = () => {
+      window.removeEventListener("resize", positionAll);
+      window.removeEventListener("scroll", positionAll, true);
+      document.removeEventListener("keydown", onKey);
+      root.remove();
+    };
+  }
+
+  async function executeDockUICommands(commands) {
+    if (!Array.isArray(commands) || commands.length === 0) return;
+    hideGuideOverlay();
+    for (const cmd of commands) {
+      if (!cmd || !cmd.type) continue;
+      if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
+        if (cmd.path !== appPath()) {
+          go(cmd.path);
+          await new Promise(r => setTimeout(r, 380));
+        }
+      } else if (cmd.type === "scroll") {
+        const el = resolveGuideTarget(cmd.selector, cmd.target_id);
+        if (el) el.scrollIntoView({behavior: "smooth", block: "center"});
+      } else if (cmd.type === "highlight") {
+        const el = resolveGuideTarget(cmd.selector, cmd.target_id);
+        if (el) showGuideOverlay(el, {style: "pulse"});
+      } else if (cmd.type === "attention") {
+        const el = resolveGuideTarget(cmd.selector, cmd.target_id);
+        if (el) showGuideOverlay(el, {style: cmd.style || "coachmark", message: cmd.message || cmd.description, position: cmd.position});
+      } else if (cmd.type === "notify" && cmd.message) {
+        showToast(cmd.message);
+      }
+    }
+  }
+
+  function highlightTargetOnPage(targetId) {
+    const el = resolveGuideTarget("", targetId);
+    if (!el) return;
+    showGuideOverlay(el, {style: "pulse"});
   }
 
   function renderDockMessages() {
@@ -2514,6 +2628,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             banner.append(btn);
           }
           item.append(banner);
+        }
+        if (Array.isArray(msg.uiCommands) && msg.uiCommands.length > 0) {
+          const guideBtn = document.createElement("button");
+          guideBtn.type = "button";
+          guideBtn.className = "dock-guide-replay";
+          guideBtn.textContent = "화면 안내 다시 보기";
+          guideBtn.onclick = () => executeDockUICommands(msg.uiCommands);
+          item.append(guideBtn);
         }
       }
       box.append(item);
@@ -2632,6 +2754,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           });
           pendingMsg.pending = false;
           pendingMsg.text = res?.answer || res?.message || "응답을 받았습니다.";
+          if (Array.isArray(res?.ui_commands) && res.ui_commands.length > 0) {
+            pendingMsg.uiCommands = res.ui_commands;
+          }
           if (res?.change_summary) {
             pendingMsg.changeSummary = res.change_summary;
             pendingMsg.changePath = res.change_path || ctxPayload.path;
@@ -2645,6 +2770,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             }
           }
           renderDockMessages();
+          if (pendingMsg.uiCommands) {
+            executeDockUICommands(pendingMsg.uiCommands);
+          }
           if (pendingMsg.changeSummary) {
             dockLastChange = {
               target: pendingMsg.changeTarget || ctxPayload.focused_id || "",

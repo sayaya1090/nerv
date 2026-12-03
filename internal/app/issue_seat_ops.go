@@ -52,6 +52,7 @@ type SeatInquiry struct {
 	Question   string           `json:"question"`
 	Answer     string           `json:"answer"`
 	ToolCalls  []string         `json:"tool_calls,omitempty"`
+	UICommands []UICommand      `json:"ui_commands,omitempty"`
 	Source     string           `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
 	Error      string           `json:"error,omitempty"`
 	AskedAt    string           `json:"asked_at"`
@@ -1421,6 +1422,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	var cacheUsage *port.CacheUsage
 	var answer, consultErrStr string
 	var toolCalls []string
+	var uiCommands []UICommand
 	source := "runtime_unavailable"
 	recordedDelegate := "coordinator"
 
@@ -1469,6 +1471,8 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						Model:                       st.Model,
 						SkipTreeHashWhenOSSandboxed: repoLabel != "",
 					}
+					var uiCmdCollector uiCommandCollector
+					ctx = withUICommandCollector(ctx, &uiCmdCollector)
 					ctx = port.WithPeerTools(ctx, func(ctx context.Context, method string, args json.RawMessage) (any, error) {
 						if res, handled, err := s.handleSystemMCP(ctx, st, method, args); handled {
 							return res, err
@@ -1523,6 +1527,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						capturedTools = append(capturedTools, zone.RedactSecrets(tail, secrets...))
 					}
 					toolCalls = append([]string(nil), capturedTools...)
+					uiCommands = uiCmdCollector.snapshot()
 					toolMu.Unlock()
 				}
 				if cErr != nil {
@@ -1577,6 +1582,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		Question:   q,
 		Answer:     answer,
 		ToolCalls:  toolCalls,
+		UICommands: uiCommands,
 		Source:     source,
 		Error:      consultErrStr,
 		AskedAt:    time.Now().Format(time.RFC3339),
