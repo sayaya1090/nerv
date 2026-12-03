@@ -19,6 +19,7 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/forecast"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
@@ -85,6 +86,7 @@ type RuntimeConfigBundle struct {
 	DeploymentTier string
 	Endpoints      []zone.EndpointProfile
 	Repos          map[string]string
+	Projects       map[string]delivery.Project
 	Connectors     map[string]port.ExternalConnector
 	Judges         map[zone.Zone]port.JudgmentProvider
 	Vaults         map[string]VaultConfig
@@ -114,6 +116,7 @@ type Service struct {
 	judges                map[zone.Zone]port.JudgmentProvider
 	vaults                map[string]VaultConfig
 	repos                 map[string]string
+	projects              map[string]delivery.Project
 	endpoints             []zone.EndpointProfile
 	scheduler             *Scheduler
 	runnerAllow           map[string]bool
@@ -626,6 +629,19 @@ func (s *Service) ApplyRuntimeConfig(bundle RuntimeConfigBundle) error {
 	}
 	s.endpoints = newEps
 	s.repos = newRepos
+	if bundle.Projects != nil {
+		newProjects := make(map[string]delivery.Project, len(bundle.Projects))
+		for k, p := range bundle.Projects {
+			if strings.TrimSpace(p.ProjectID) == "" {
+				p.ProjectID = strings.TrimSpace(k)
+			}
+			norm := delivery.NormalizeProject(p)
+			if norm.ProjectID != "" {
+				newProjects[norm.ProjectID] = norm
+			}
+		}
+		s.projects = newProjects
+	}
 	oldConns := s.connectors
 	s.connectors = newConns
 	oldJudges := s.judges

@@ -488,6 +488,29 @@ async function run() {
     await manager.getByText('실시간 연결 - 방금 갱신').waitFor({timeout: 5000});
     assert.deepEqual(await manager.evaluate(() => performance.getEntriesByType('resource').filter(r => r.name.includes('/api/events')).length), 0);
 
+    // Release Project Management UX: tab switch, preflight validation, create, release auto-fill shortcut, delete
+    await manager.locator(`#railNav .dest[href="${base}/releases"]`).click();
+    await manager.locator('#rel-tab-projects').click();
+    const ordersProjCard = manager.locator('.proj-card[data-project-id="orders-api"]');
+    await ordersProjCard.waitFor();
+    await ordersProjCard.locator('[data-proj-action="validate"]').click();
+    await ordersProjCard.locator('.proj-validation.is-ok').waitFor();
+    await manager.locator('#proj-new-btn').click();
+    await manager.locator('#proj-id input').fill('payments-api');
+    await manager.locator('#proj-name input').fill('결제 서비스');
+    await manager.locator('#proj-submit-btn').click();
+    await manager.getByText('새 릴리즈 프로젝트를 등록했습니다', {exact: false}).first().waitFor();
+    await manager.locator('.proj-card[data-project-id="payments-api"]').waitFor();
+    await ordersProjCard.locator('[data-proj-action="release"]').click();
+    await manager.locator('details.new-release-panel[open]').waitFor();
+    await manager.locator('.rel-proj-applied').filter({hasText: '주문 서비스'}).waitFor();
+    await manager.locator('#rel-tab-projects').click();
+    await manager.locator('.proj-card[data-project-id="payments-api"] [data-proj-action="delete"]').click();
+    await manager.locator('#apply').click();
+    await manager.getByText('릴리즈 프로젝트를 삭제했습니다', {exact: false}).first().waitFor();
+    assert.equal(await manager.locator('.proj-card[data-project-id="payments-api"]').count(), 0, 'deleted project card must disappear');
+    await manager.locator('#rel-tab-board').click();
+
     await manager.locator('#zone').click().then(()=>manager.locator('#zone md-select-option[value="open"]').click());
     await manager.locator(`#railNav .dest[href="${base}/hub"]`).click();
     await manager.getByText('specs/team-plan-features.public @v1').waitFor();
