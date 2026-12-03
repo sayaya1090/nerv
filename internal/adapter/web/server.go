@@ -4485,6 +4485,27 @@ func (s *Server) effectiveConfigPath() string {
 	return "nerv.toml"
 }
 
+type webRepoProfile struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
+func sortedWebRepos(repos map[string]string) []webRepoProfile {
+	if len(repos) == 0 {
+		return []webRepoProfile{}
+	}
+	ids := make([]string, 0, len(repos))
+	for id := range repos {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	out := make([]webRepoProfile, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, webRepoProfile{ID: id, Path: repos[id]})
+	}
+	return out
+}
+
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
@@ -4524,6 +4545,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"config_path":      filepath.Base(cfgPath),
 		"persisted_tier":   s.svc.PersistedDeploymentTier(),
 		"deployment_tier":  cfg.DeploymentTier,
+		"repos":            sortedWebRepos(cfg.Repos),
 		"endpoints":        cfg.AllEndpoints(),
 		"integrations":     cfg.AllIntegrations(),
 		"vaults":           cfg.AllVaults(),
@@ -4539,6 +4561,7 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		DeploymentTier string                      `json:"deployment_tier"`
+		Repos          []webRepoProfile            `json:"repos"`
 		Endpoints      []zone.EndpointProfile      `json:"endpoints"`
 		Integrations   []config.IntegrationProfile `json:"integrations"`
 		Vaults         []config.VaultProfile       `json:"vaults"`
@@ -4570,14 +4593,26 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	if existing != nil {
 		nextCfg.Workspaces = existing.Workspaces
 		nextCfg.Projects = existing.Projects
-		for k, v := range existing.Repos {
-			nextCfg.Repos[k] = v
+		if req.Repos == nil {
+			for k, v := range existing.Repos {
+				nextCfg.Repos[k] = v
+			}
 		}
 		for k, v := range existing.Delegates {
 			nextCfg.Delegates[k] = v
 		}
 		for z, jp := range existing.Judges {
 			nextCfg.Judges[z] = jp
+		}
+	}
+	if req.Repos != nil {
+		for _, rp := range req.Repos {
+			id := strings.TrimSpace(rp.ID)
+			path := strings.TrimSpace(rp.Path)
+			if id == "" || path == "" {
+				continue
+			}
+			nextCfg.Repos[id] = path
 		}
 	}
 	for _, ep := range req.Endpoints {

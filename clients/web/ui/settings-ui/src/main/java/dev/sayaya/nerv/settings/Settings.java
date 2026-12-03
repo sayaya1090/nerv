@@ -66,8 +66,12 @@ public class Settings implements EntryPoint {
 
     private void renderMembershipForm(JSONObject payload) {
         HTMLElement card = add(root(), "section", "");
-        card.className = "flow-panel";
-        add(card, "h3", str(payload, "workspace_id") + " · " + Labels.t("auth.workspaceRoles", "워크스페이스별 역할"));
+        card.className = "flow-panel access-panel";
+        HTMLElement header = add(card, "header", "");
+        header.className = "panel-head";
+        HTMLElement titles = add(header, "div", "");
+        add(titles, "p", "WORKSPACE ACCESS").className = "eyebrow";
+        add(titles, "h3", str(payload, "workspace_id") + " - " + Labels.t("auth.workspaceRoles", "워크스페이스별 역할"));
         HTMLElement form = add(card, "form", "");
         form.className = "user-form-grid";
         form.id = "workspace-membership";
@@ -75,14 +79,22 @@ public class Settings implements EntryPoint {
         add(provider, "option", Labels.t("auth.local", "로컬 계정")).setAttribute("value", "urn:nerv:local");
         String issuer = str(payload, "issuer");
         if (!issuer.isEmpty()) add(provider, "option", "SSO").setAttribute("value", issuer);
-        workspaceField(form, "membership-subject", "input", Labels.t("auth.subject", "사용자 ID")).setAttribute("required", "");
+        HTMLElement subj = workspaceField(form, "membership-subject", "input", Labels.t("auth.subject", "사용자 ID"));
+        subj.setAttribute("placeholder", "예: alice@acme.example");
+        subj.setAttribute("required", "");
         HTMLElement role = workspaceField(form, "membership-role", "select", Labels.t("auth.role", "역할"));
         for (String key : new String[]{"viewer", "operator", "admin"}) {
             add(role, "option", Labels.t("auth." + key, key)).setAttribute("value", key);
         }
         add(role, "option", Labels.t("auth.noAccess", "접근 없음")).setAttribute("value", "");
-        add(form, "button", Labels.t("auth.save", "권한 저장")).setAttribute("type", "submit");
-        add(form, "output", "").id = "membership-status";
+        HTMLElement status = add(form, "output", "");
+        status.id = "membership-status";
+        status.className = "panel-sub form-span-full";
+        HTMLElement actions = add(form, "div", "");
+        actions.className = "form-actions access-form-actions";
+        HTMLElement submit = add(actions, "button", Labels.t("auth.save", "권한 저장"));
+        submit.setAttribute("type", "submit");
+        submit.className = "dialog-btn-primary";
         Host.manageUsers();
     }
 
@@ -100,16 +112,33 @@ public class Settings implements EntryPoint {
         actionWithIcon(headerRight, Labels.t("auth.users", "사용자 목록 새로고침"), Host::manageUsers, false, Icons.USERS, false).id = "manage-users";
 
         HTMLElement wsPanel = add(access, "details", "");
-        add(wsPanel, "summary", Labels.t("auth.workspaceSettings", "워크스페이스 구성"));
+        wsPanel.className = "rel-advanced ws-inline-panel";
+        HTMLElement wsSum = add(wsPanel, "summary", "");
+        wsSum.className = "rel-advanced-summary";
+        Icons.inline(wsSum, Icons.FOLDER_OPEN);
+        add(wsSum, "span", Labels.t("auth.workspaceSettings", "워크스페이스 구성"));
         HTMLElement wsForm = add(wsPanel, "form", "");
         wsForm.id = "workspace-form";
         wsForm.className = "user-form-grid";
-        workspaceField(wsForm, "workspace-edit", "select", Labels.t("auth.workspace", "워크스페이스"));
-        workspaceField(wsForm, "workspace-id", "input", "ID").setAttribute("required", "");
-        workspaceField(wsForm, "workspace-name", "input", Labels.t("auth.workspaceName", "이름")).setAttribute("required", "");
-        workspaceField(wsForm, "workspace-repos", "select", Labels.t("auth.repositories", "저장소")).setAttribute("multiple", "");
-        workspaceField(wsForm, "workspace-seats", "select", Labels.t("menu.seats", "담당 에이전트")).setAttribute("multiple", "");
-        HTMLElement wsSave = add(wsForm, "button", Labels.t("auth.saveWorkspace", "워크스페이스 저장"));
+        HTMLElement wsEdit = workspaceField(wsForm, "workspace-edit", "select", Labels.t("auth.workspace", "워크스페이스"));
+        if (wsEdit.parentElement != null) wsEdit.parentElement.classList.add("form-span-full");
+        HTMLElement wsId = workspaceField(wsForm, "workspace-id", "input", "ID");
+        wsId.setAttribute("placeholder", "예: payments");
+        wsId.setAttribute("required", "");
+        HTMLElement wsName = workspaceField(wsForm, "workspace-name", "input", Labels.t("auth.workspaceName", "이름"));
+        wsName.setAttribute("placeholder", "예: 결제 서비스 팀");
+        wsName.setAttribute("required", "");
+        HTMLElement wsRepos = add(wsForm, "fieldset", "");
+        wsRepos.id = "workspace-repos";
+        add(wsRepos, "legend", Labels.t("auth.repositories", "포함 저장소"));
+        add(wsRepos, "div", "");
+        HTMLElement wsSeats = add(wsForm, "fieldset", "");
+        wsSeats.id = "workspace-seats";
+        add(wsSeats, "legend", Labels.t("menu.seats", "포함 담당 에이전트"));
+        add(wsSeats, "div", "");
+        HTMLElement wsActions = add(wsForm, "div", "");
+        wsActions.className = "form-actions access-form-actions";
+        HTMLElement wsSave = add(wsActions, "button", Labels.t("auth.saveWorkspace", "워크스페이스 저장"));
         wsSave.setAttribute("type", "submit");
         wsSave.className = "dialog-btn-primary";
 
@@ -424,6 +453,7 @@ public class Settings implements EntryPoint {
         String currentTier = str(payload, "deployment_tier");
         if (currentTier.isEmpty()) currentTier = persistedTier.isEmpty() ? "hybrid-zones" : persistedTier;
 
+        List<JSONObject> repos = cloneList(values(payload, "repos"));
         List<JSONObject> endpoints = cloneList(values(payload, "endpoints"));
         List<JSONObject> vaults = cloneList(values(payload, "vaults"));
         List<JSONObject> integrations = cloneList(values(payload, "integrations"));
@@ -480,6 +510,81 @@ public class Settings implements EntryPoint {
         appendOption(autoProposeSelect, "true", Labels.t("settings.s061", "활성 (결정 수신함에 확인 카드 자동 생성)"), isAutoPropose);
         appendOption(autoProposeSelect, "false", Labels.t("settings.s062", "비활성 (수동으로만 케이스 생성)"), !isAutoPropose);
         coreGrid.appendChild(autoProposeSelect);
+
+        divider(panel);
+
+        // 1.5. Instance Repositories Section ([repos.<id>] in nerv.toml)
+        add(panel, "h3", Labels.t("settings.reposTitle", "작업 저장소 목록 ([repos.*])")).className = "settings-subhead";
+        add(panel, "p", Labels.t("settings.reposSub",
+                "담당 에이전트, 워크스페이스, 릴리즈 저장소(target_repo_id)가 참조하는 이 NERV 인스턴스의 로컬 Git 저장소 목록입니다.")).className = "panel-sub";
+        HTMLElement repoListEl = add(panel, "div", "");
+        repoListEl.className = "settings-item-list";
+
+        HTMLElement addRepoGrid = add(panel, "div", "");
+        addRepoGrid.className = "form-grid settings-add-grid";
+        HTMLElement rId = inputField(addRepoGrid, "add-repo-id", Labels.t("settings.repoId", "저장소 ID"), "", "예: nerv 또는 orders-service", Icons.CODE_BRANCH);
+        HTMLElement rPath = inputField(addRepoGrid, "add-repo-path", Labels.t("settings.repoPath", "로컬 디렉터리 경로"), "", "/Users/you/IdeaProjects/project", Icons.FOLDER_OPEN);
+
+        Runnable[] redrawRepos = new Runnable[1];
+        redrawRepos[0] = () -> {
+            repoListEl.textContent = "";
+            if (repos.isEmpty()) {
+                add(repoListEl, "p", Labels.t("settings.reposEmpty", "등록된 작업 저장소가 없습니다.")).className = "lane-empty";
+                return;
+            }
+            for (int i = 0; i < repos.size(); i++) {
+                final int idx = i;
+                JSONObject rp = repos.get(i);
+                HTMLElement row = add(repoListEl, "div", "");
+                row.className = "ci-check-row settings-list-row";
+                HTMLElement left = add(row, "div", "");
+                left.className = "ci-check-main";
+                Icons.inline(left, Icons.FOLDER_OPEN);
+                add(left, "strong", str(rp, "id"));
+                add(left, "code", str(rp, "path"));
+                HTMLElement right = add(row, "div", "");
+                right.className = "ci-check-meta";
+                textActionWithIcon(right, Labels.t("settings.s053", "편집"), () -> {
+                    setFieldValue(rId, str(rp, "id"));
+                    setFieldValue(rPath, str(rp, "path"));
+                    rPath.focus();
+                }, Icons.COMPASS_DRAFTING);
+                textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
+                    repos.remove(idx);
+                    redrawRepos[0].run();
+                }, Icons.TRASH_CAN);
+            }
+        };
+        redrawRepos[0].run();
+
+        Runnable commitPendingRepo = () -> {
+            String rid = fieldValue(rId).trim();
+            String rpath = fieldValue(rPath).trim();
+            if (rid.isEmpty() || rpath.isEmpty()) return;
+            JSONObject nr = new JSONObject();
+            nr.put("id", new JSONString(rid));
+            nr.put("path", new JSONString(rpath));
+            boolean replaced = false;
+            for (int i = 0; i < repos.size(); i++) {
+                if (rid.equals(str(repos.get(i), "id"))) {
+                    repos.set(i, nr);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) repos.add(nr);
+            setFieldValue(rId, "");
+            setFieldValue(rPath, "");
+            redrawRepos[0].run();
+        };
+
+        HTMLElement addRepoAct = add(panel, "div", "");
+        addRepoAct.className = "form-actions";
+        actionWithIcon(addRepoAct, Labels.t("settings.addRepo", "저장소 추가 / 갱신"), () -> {
+            if (fieldValue(rId).trim().isEmpty()) { rId.focus(); return; }
+            if (fieldValue(rPath).trim().isEmpty()) { rPath.focus(); return; }
+            commitPendingRepo.run();
+        }, false, Icons.PLUS, false).id = "add-repo-btn";
 
         divider(panel);
 
@@ -675,6 +780,7 @@ public class Settings implements EntryPoint {
         HTMLElement saveActions = add(panel, "div", "");
         saveActions.className = "form-actions";
         HTMLElement saveBtn = actionWithIcon(saveActions, Labels.t("settings.s049", "설정 저장 및 즉시 반영"), () -> {
+            commitPendingRepo.run();
             commitPendingInt.run();
             JSONObject out = new JSONObject();
             out.put("deployment_tier", new JSONString(fieldValue(tierSelect)));
@@ -685,6 +791,7 @@ public class Settings implements EntryPoint {
             schedOut.put("open_stale_cases", JSONBoolean.getInstance(sched != null && bool(sched, "open_stale_cases")));
             schedOut.put("auto_propose_cases", JSONBoolean.getInstance("true".equals(fieldValue(autoProposeSelect))));
             out.put("scheduler", schedOut);
+            out.put("repos", toJsonArray(repos));
             out.put("vaults", toJsonArray(vaults));
             out.put("integrations", toJsonArray(integrations));
             out.put("endpoints", toJsonArray(endpoints));

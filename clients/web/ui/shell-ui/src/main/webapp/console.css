@@ -5290,15 +5290,30 @@ details[open] > .doc-reader-summary,
   overflow-wrap: anywhere;
   user-select: all;
 }
-#user-form.user-form-grid {
+.user-form-grid {
   display: grid;
-  grid-template-columns: minmax(120px, 150px) minmax(220px, 1fr) minmax(110px, 140px) minmax(140px, 175px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px 14px;
   padding-top: 12px;
   border-top: 1px solid var(--md-sys-color-outline-variant);
 }
-#user-form[hidden] { display: none; }
-#user-form label {
+#user-form.user-form-grid {
+  grid-template-columns: minmax(120px, 150px) minmax(220px, 1fr) minmax(110px, 140px) minmax(140px, 175px);
+}
+#workspace-membership.user-form-grid {
+  grid-template-columns: minmax(120px, 160px) minmax(220px, 1fr) minmax(130px, 180px);
+  border-top: 0;
+  padding-top: 4px;
+}
+#workspace-form.user-form-grid {
+  border-top: 0;
+  padding-top: 10px;
+}
+.user-form-grid[hidden] { display: none; }
+.user-form-grid .form-span-full {
+  grid-column: 1 / -1;
+}
+.user-form-grid label {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -5307,7 +5322,7 @@ details[open] > .doc-reader-summary,
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
 }
-#user-form :is(input, select) {
+.user-form-grid :is(input, select) {
   width: 100%;
   min-width: 0;
   font: inherit;
@@ -5321,12 +5336,17 @@ details[open] > .doc-reader-summary,
   min-height: 42px;
   box-sizing: border-box;
 }
-#user-form :is(input, select):focus {
+.user-form-grid :is(input, select):focus {
   outline: 2px solid var(--md-sys-color-primary);
   outline-offset: -1px;
   border-color: var(--md-sys-color-primary);
 }
-#seat-owners {
+.user-form-grid :is(input, select):disabled,
+.user-form-grid input[readonly] {
+  opacity: 0.72;
+  background: var(--md-sys-color-surface-container-low, var(--md-sys-color-surface));
+}
+:is(#seat-owners, #user-workspaces, #workspace-repos, #workspace-seats) {
   grid-column: 1 / -1;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: 12px;
@@ -5334,19 +5354,28 @@ details[open] > .doc-reader-summary,
   margin: 0;
   background: var(--md-sys-color-surface-container-low, var(--md-sys-color-surface));
 }
-#seat-owners legend {
+:is(#seat-owners, #user-workspaces, #workspace-repos, #workspace-seats) legend {
   padding: 0 6px;
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
 }
-#seat-owners > div {
+:is(#seat-owners, #workspace-repos, #workspace-seats) > div {
   margin-top: 8px;
 }
-#seat-owners md-chip-set {
+:is(#seat-owners, #workspace-repos, #workspace-seats) md-chip-set {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+#user-workspaces > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 10px 14px;
+  margin-top: 8px;
+}
+.ws-inline-panel {
+  margin-bottom: 16px;
 }
 #user-error {
   grid-column: 1 / -1;

@@ -390,6 +390,10 @@
       persisted_tier: "hybrid-zones",
       deployment_tier: "hybrid-zones",
       scheduler: {enabled: true, sync_interval: "5m", dream_interval: "15m", stale_interval: "30m", open_stale_cases: false, auto_propose_cases: true},
+      repos: [
+        {id: "orders-service", path: "/srv/repos/orders-service"},
+        {id: "billing-platform", path: "/srv/repos/billing-platform"}
+      ],
       vaults: [
         {name: "team-vault", zone: "secure", path: "/var/lib/nerv/vaults/team-vault"},
         {name: "public-notes", zone: "open", path: "/var/lib/nerv/vaults/public-notes"}
@@ -1456,6 +1460,11 @@
     }
     state.settings.deployment_tier = nextTier;
     state.settings.persisted_tier = nextTier;
+    if (Array.isArray(body.repos)) {
+      state.settings.repos = body.repos
+        .map(r => ({id: String(r.id || "").trim(), path: String(r.path || "").trim()}))
+        .filter(r => r.id && r.path);
+    }
     if (body.scheduler) {
       state.settings.scheduler = body.scheduler;
       state.schedulerStatus.enabled = Boolean(body.scheduler.enabled);

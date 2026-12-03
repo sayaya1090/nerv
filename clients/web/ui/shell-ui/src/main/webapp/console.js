@@ -2091,7 +2091,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           $("workspace-id").readOnly=Boolean(ws);
           $("workspace-name").value=ws?.name || "";
           function choices(id,ids,selected){
-            $(id).replaceChildren(...ids.map(key=>new Option(key,key,false,selected.includes(key))));
+            const box=$(id)?.querySelector("div");
+            if(!box)return;
+            box.replaceChildren();
+            if(!ids.length){
+              const empty=document.createElement("span");
+              empty.className="panel-sub";
+              empty.textContent=t("auth.noneAvailable","선택 가능한 항목이 없습니다.");
+              box.append(empty);
+              return;
+            }
+            const chipSet=document.createElement("md-chip-set");
+            for(const key of ids){
+              const chip=document.createElement("md-filter-chip");
+              chip.setAttribute("label", key);
+              chip.label=key;
+              chip.dataset.value=key;
+              chip.selected=selected.includes(key);
+              chipSet.append(chip);
+            }
+            box.append(chipSet);
           }
           choices("workspace-repos",data.repositories||[],ws?.repositories||[]);
           choices("workspace-seats",seats.map(st=>st.seat_id),ws?.seats||[]);
@@ -2100,14 +2119,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         populate();
         $("workspace-form").onsubmit=async event=>{
           event.preventDefault();
-          const selected=id=>Array.from($(id).selectedOptions,opt=>opt.value);
+          const selected=id=>Array.from($(id)?.querySelectorAll("md-filter-chip")||[])
+            .filter(el=>el.selected)
+            .map(el=>el.dataset.value || el.label || el.getAttribute("label") || "")
+            .filter(Boolean);
           try{
             await request("/api/workspaces",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
               workspace_id:$("workspace-id").value.trim(),name:$("workspace-name").value.trim(),
               repositories:selected("workspace-repos"),seats:selected("workspace-seats")
             })});
+            showToast(t("auth.workspaceSaved","워크스페이스 구성을 저장했습니다."));
             await load();await refresh();
-          }catch(err){$("user-error").textContent=err.message;}
+          }catch(err){if($("user-error"))$("user-error").textContent=err.message;}
         };
       }
       const ssoOpt=type.querySelector('[value="sso"]');
