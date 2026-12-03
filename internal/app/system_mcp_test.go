@@ -31,8 +31,12 @@ func TestSystemMCPGuideAndOverview(t *testing.T) {
 		t.Fatalf("nerv_system_guide failed: handled=%v err=%v", handled, err)
 	}
 	guideMap := guideRes.(map[string]any)
-	if guideMap["glossary"] == nil || guideMap["workflows"] == nil || guideMap["mcp_tools"] == nil {
-		t.Fatalf("expected glossary, workflows, mcp_tools in system guide: %+v", guideMap)
+	if guideMap["guide"] == "" || len(guideMap["available_docs"].([]string)) < 5 {
+		t.Fatalf("expected embedded guide and available_docs in system guide: %+v", guideMap)
+	}
+	docRes, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_system_guide", json.RawMessage(`{"doc":"AGENT_GUIDE.md"}`))
+	if !handled || err != nil || docRes.(map[string]any)["doc"] != "AGENT_GUIDE.md" {
+		t.Fatalf("nerv_system_guide doc lookup failed: handled=%v err=%v res=%+v", handled, err, docRes)
 	}
 
 	wsRes, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_workspace_overview", nil)

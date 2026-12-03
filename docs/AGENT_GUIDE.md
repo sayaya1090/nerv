@@ -1,0 +1,63 @@
+# NERV Agent System Guide & Console UI Contract
+
+이 문서는 NERV 운영 콘솔과 에이전트 MCP(`nerv_system_guide`, `nerv_ui_guide`, `nerv_render_diagram`)가 함께 참조하는 단일 진실 공급원(Single Source of Truth)입니다. 콘솔 화면 구성, 표준 용어, DOM 선택자가 변경되면 이 문서를 함께 갱신합니다.
+
+## 1. 표준 용어 (한국어 / 영어)
+
+| 표준 레이블 | 의미 | 예시 |
+|---|---|---|
+| 노드 / Node | NERV가 실행되는 인스턴스 | 사내 테스트 머신 |
+| 워크스페이스 / Workspace | 팀이 함께 일하고 사용자별 역할과 저장소/에이전트 범위를 정하는 공간 | 커머스팀 |
+| 프로젝트 / Project | 팀이 만드는 제품/서비스 또는 수행하는 업무 (현재 백엔드 `delivery.Project`와 `/api/projects`는 배포 대상을 가리킴) | 결제 서비스 |
+| 저장소 / Repository | NERV 인스턴스에 등록되어 케이스와 릴리즈에 사용하는 Git 저장소 (`[repos.*]`) | payments-api |
+| 커넥터 / Connector | GitHub, GitLab, Jira, Confluence, CI 등 외부 서비스 인증 및 통신 설정 (`[integrations.*]`) | 사내 GitHub 연결 |
+| 배포 대상 / Deployment target | 출시할 위치와 브랜치, 환경, 릴리즈 저장소, 검증 정책 프로필 | 일본 스테이징, 일본 운영 |
+| 릴리즈 저장소 / Release repository | 이번 릴리즈의 후보 커밋을 가져오는 대상 저장소 (`target_repo_id`) | payments-api |
+| 릴리즈 / Release, 배포 / Deployment | 릴리즈는 함께 내보낼 변경과 버전/검증 계획, 배포는 그 버전을 대상 환경에 반영하는 일 | v2.4.0을 일본 운영에 배포 |
+
+## 2. 콘솔 화면 및 실제 경로 (8개 메뉴)
+
+| 경로 | 메뉴 | 역할 |
+|---|---|---|
+| `/inbox` | 수신함 (`DECISIONS`) | 에이전트 질문, 원격 노드 핸드오프 승인, 릴리즈 배포/예외 승인 결정 카드 처리 |
+| `/cases` | 케이스 (`CASES`) | 업무 케이스 생성, 칸반/목록 조회, 상세(`/cases/<CASE-ID>`)에서 단계/실행 계획/산출물 확인 |
+| `/seats` | 담당 에이전트 (`AGENTS`) | 에이전트 생성/삭제, R&R, 모델/엔드포인트 설정, 업무 기록 정리(Dream), 원격 노드 확인 |
+| `/releases` | 릴리즈 (`RELEASES`) | 릴리즈 보드(`#rel-tab-board`), 배포 대상 관리(`#rel-tab-projects`), 테스트 계획 제안 및 검증/승인 |
+| `/agents` | 런타임 (`RUNTIMES`) | 실행 중인 에이전트 프로세스 및 실시간 작업 상태 모니터링 |
+| `/hub` | 산출물/이슈 허브 (`ARTIFACTS`) | 외부 커넥터 동기화 이슈, 문서 반출 및 공개 관리 |
+| `/cost` | 사용량/비용 (`TELEMETRY`) | 에이전트/모델별 토큰 사용량 및 비용 통계 |
+| `/settings` | 설정 및 진단 (`SETTINGS`) | 화면 표시 -> 워크스페이스 구성 -> 사용자 및 로그인 -> 환경 진단(Doctor) -> 런타임 설정(저장소, 커넥터, 엔드포인트) |
+
+## 3. Canonical Selector (콘솔 DOM 앵커)
+
+`nerv_ui_guide` 호출 시 반드시 아래 실제 경로와 선택자(또는 `target_id`)를 사용하세요.
+
+| 대상 | 경로 | Canonical Selector |
+|---|---|---|
+| 워크스페이스 선택기 (좌상단) | 전역 | `#active-workspace` |
+| 보안 구역 선택기 (우상단) | 전역 | `#zone` |
+| 좌측 내비게이션 레일 | 전역 | `#railNav` |
+| 설정 및 진단 메뉴 (좌하단) | 전역 | `#open-settings` |
+| 새로고침 버튼 | 전역 | `#refresh` |
+| 워크스페이스 구성 (생성/저장소/에이전트 할당) | `/settings` | `#workspace-form`, `#workspace-repos`, `#workspace-seats` |
+| 사용자 및 로그인 (계정 추가/목록/OIDC) | `/settings` | `#user-form`, `#user-list`, `#oidc-panel` |
+| 환경 진단 (Doctor) | `/settings` | `#run-doctor-btn` |
+| NERV 저장소 추가 (`[repos.*]`) | `/settings` | `#add-repo-btn` |
+| 외부 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider` |
+| 런타임 설정 저장 | `/settings` | `#save-settings-btn` |
+| 릴리즈 보드 탭 / 배포 대상 관리 탭 | `/releases` | `#rel-tab-board`, `#rel-tab-projects` |
+| 새 릴리즈 배포 대상 선택 / 등록 버튼 | `/releases` | `#new-rel-project`, `#submit-new-release` |
+| 특정 릴리즈, 케이스, 이슈, 핸드오프 카드 | 해당 화면 | `target_id="<REL-ID\|CASE-ID\|ISS-ID>"` (필요 시 `navigate` 먼저 호출) |
+
+## 4. 핵심 워크플로 및 차단 규칙
+
+- **보안 구역 경계**: `secure`(보안 구역)와 `open`(개방 구역)은 엄격히 분리됩니다. 개방 구역 에이전트는 보안 구역 케이스/릴리즈를 조회하거나 수정할 수 없습니다.
+- **릴리즈 배포 차단 규칙**:
+  1. 필수 검증 단계(milestone)가 모두 `passed` 또는 수신함에서 승인된 `waived` 상태여야 합니다.
+  2. 후보 커밋(`candidate_sha`)이 바뀌거나 포함된 변경에 대응하는 검증이 빠지면 배포 준비가 차단됩니다.
+  3. 운영 배포 승인이 필요한 대상은 수신함에서 워크스페이스 관리자 승인이 완료되어야 합니다.
+- **에이전트 응답 및 UI 가이드 원칙**:
+  - 추측하지 말고 `nerv_workspace_overview`, `nerv_case_overview`, `nerv_release_overview`로 실제 상태를 먼저 조회합니다.
+  - 화면 위치나 특정 항목을 안내할 때는 `nerv_ui_guide`(`navigate` + `attention` spotlight/coachmark)를 함께 호출합니다.
+  - 흐름, 아키텍처, 상태 전이 설명에는 `nerv_render_diagram` 또는 Mermaid 코드 블록을 활용합니다.
+  - 수정 요청 시 요청한 범위만 변경하고 첫 줄에 한 줄로 요약하며, 배포 확정 등 다음 단계로 자동 진행하지 않습니다.
