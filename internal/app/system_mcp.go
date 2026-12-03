@@ -147,34 +147,57 @@ func (s *Service) mcpSystemGuide(args json.RawMessage) (any, error) {
 		{"name": "nerv_release_update_plan", "purpose": "릴리즈의 버전, 제목, 후보 커밋, 포함할 케이스/이슈 수정"},
 		{"name": "nerv_release_update_milestone", "purpose": "릴리즈 검증 단계의 상태(pending/running/passed/failed)와 증거 기록"},
 		{"name": "nerv_ui_guide", "purpose": "콘솔 화면 이동(navigate), 스크롤(scroll), 펄스 강조(highlight), 코치마크/스포트라이트 안내(attention), 알림(notify) 실행"},
+		{"name": "nerv_render_diagram", "purpose": "채팅창에 Mermaid SVG 다이어그램 직접 렌더링 (클릭 시 확대 및 줌 가능)"},
+	}
+
+	screens := map[string]string{
+		"/inbox":    "수신함 (DECISIONS): 승인 대기 결정 카드, 원격 핸드오프 승인, 릴리즈 배포/예외 승인 처리",
+		"/cases":    "케이스 (CASES): 업무 케이스 생성/목록/칸반 및 상세(/cases/<CASE-ID>)에서 단계, 실행 계획, 산출물 확인",
+		"/seats":    "담당 에이전트 (AGENTS): 에이전트 생성/삭제, 역할(R&R), 모델/엔드포인트, 업무 기록 정리(Dream), 원격 노드 확인",
+		"/releases": "릴리즈 (RELEASES): 릴리즈 보드(#rel-tab-board)와 배포 대상 관리(#rel-tab-projects), 테스트 계획 제안 및 검증/배포 승인",
+		"/agents":   "런타임 (RUNTIMES): 실행 중인 에이전트 프로세스 및 실시간 작업 상태 모니터링",
+		"/hub":      "산출물/이슈 허브 (ARTIFACTS): 외부 커넥터 동기화 이슈, 문서 반출 및 공개 관리",
+		"/cost":     "사용량/비용 (TELEMETRY): 에이전트/모델별 토큰 사용량 및 비용 통계",
+		"/settings": "설정 및 진단 (SETTINGS): 화면 표시 -> 워크스페이스 구성 -> 사용자 및 로그인 -> 환경 진단(Doctor) -> 런타임 설정(저장소, 커넥터, 엔드포인트)",
 	}
 
 	canonicalSelectors := map[string]string{
-		"워크스페이스 선택기":       "#active-workspace",
-		"보안 구역 선택기":        "#zone",
-		"좌측 내비게이션 레일":      "#railNav",
-		"설정 및 진단 메뉴":       "#open-settings",
-		"새로고침 버튼":          "#refresh",
-		"현재 화면 본문":         "#nerv-view",
-		"특정 릴리즈 항목":        "[data-release-id=\"<REL-ID>\"] 또는 target_id=\"<REL-ID>\"",
-		"특정 케이스 항목":        "[data-case-id=\"<CASE-ID>\"] 또는 target_id=\"<CASE-ID>\"",
-		"특정 수신함/핸드오프 항목":   "[data-handoff=\"<ID>\"] 또는 target_id=\"<ID>\"",
-		"주요 콘솔 경로":         "/inbox, /cases, /cases/<CASE-ID>, /releases, /seats, /settings",
+		"워크스페이스 선택기 (좌상단)":           "#active-workspace",
+		"보안 구역 선택기 (우상단)":            "#zone",
+		"좌측 내비게이션 레일":                "#railNav",
+		"설정 및 진단 메뉴 (좌하단)":           "#open-settings",
+		"새로고침 버튼":                    "#refresh",
+		"설정 > 워크스페이스 구성 폼":           "#workspace-form (경로: /settings)",
+		"설정 > 워크스페이스 포함 저장소":         "#workspace-repos (경로: /settings)",
+		"설정 > 워크스페이스 포함 에이전트":        "#workspace-seats (경로: /settings)",
+		"설정 > 사용자 추가/편집 폼":           "#user-form (경로: /settings)",
+		"설정 > 등록된 사용자 목록":            "#user-list (경로: /settings)",
+		"설정 > OIDC 외부 로그인 설정":        "#oidc-panel (경로: /settings)",
+		"설정 > 환경 진단(Doctor) 실행":       "#run-doctor-btn (경로: /settings)",
+		"설정 > NERV 저장소 추가 버튼":        "#add-repo-btn (경로: /settings)",
+		"설정 > 외부 커넥터 추가":             "#add-int-provider (경로: /settings)",
+		"설정 > 런타임 설정 저장 버튼":          "#save-settings-btn (경로: /settings)",
+		"릴리즈 > 릴리즈 보드 탭":             "#rel-tab-board (경로: /releases)",
+		"릴리즈 > 배포 대상 관리 탭":           "#rel-tab-projects (경로: /releases)",
+		"릴리즈 > 새 릴리즈 배포 대상 선택":       "#new-rel-project (경로: /releases)",
+		"릴리즈 > 릴리즈 등록/수정 버튼":         "#submit-new-release (경로: /releases)",
+		"특정 릴리즈/케이스/이슈/핸드오프 카드":      "target_id=\"<REL-ID|CASE-ID|ISS-ID>\" 사용 권장 (필요 시 navigate 먼저 호출)",
 	}
 
 	switch topic {
 	case "glossary":
 		return map[string]any{"topic": "glossary", "glossary": glossary}, nil
 	case "releases":
-		return map[string]any{"topic": "releases", "workflow": workflows["releases"], "tools": mcpTools, "canonical_selectors": canonicalSelectors}, nil
+		return map[string]any{"topic": "releases", "workflow": workflows["releases"], "screens": screens, "tools": mcpTools, "canonical_selectors": canonicalSelectors}, nil
 	case "cases":
-		return map[string]any{"topic": "cases", "workflow": workflows["cases"], "inbox": workflows["inbox"], "tools": mcpTools, "canonical_selectors": canonicalSelectors}, nil
+		return map[string]any{"topic": "cases", "workflow": workflows["cases"], "inbox": workflows["inbox"], "screens": screens, "tools": mcpTools, "canonical_selectors": canonicalSelectors}, nil
 	case "settings":
-		return map[string]any{"topic": "settings", "workflow": workflows["settings"], "glossary": glossary, "canonical_selectors": canonicalSelectors}, nil
+		return map[string]any{"topic": "settings", "workflow": workflows["settings"], "screens": screens, "glossary": glossary, "canonical_selectors": canonicalSelectors}, nil
 	default:
 		return map[string]any{
 			"system":              "NERV Operations Console & Multi-Agent Orchestrator",
-			"zone_note":           "모든 조회/변경은 현재 에이전트의 보안 구역(zone)과 권한 범위 안에서 실행됩니다.",
+			"zone_note":           "모든 조회/변경은 현재 에이전트의 보안 구역(zone)과 권한 범위 안에서 실행됩니다. 반드시 아래 screens와 canonical_selectors에 명시된 실제 경로와 선택자만 사용하세요.",
+			"screens":             screens,
 			"glossary":            glossary,
 			"workflows":           workflows,
 			"mcp_tools":           mcpTools,

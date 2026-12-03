@@ -2575,6 +2575,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
+  async function waitForGuideTarget(selector, targetId, timeoutMs = 2000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const el = resolveGuideTarget(selector, targetId);
+      if (el) return el;
+      await new Promise(r => setTimeout(r, 120));
+    }
+    return resolveGuideTarget(selector, targetId);
+  }
+
   async function executeDockUICommands(commands) {
     if (!Array.isArray(commands) || commands.length === 0) return;
     hideGuideOverlay();
@@ -2583,16 +2593,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
         if (cmd.path !== appPath()) {
           go(cmd.path);
-          await new Promise(r => setTimeout(r, 380));
+          await new Promise(r => setTimeout(r, 320));
         }
       } else if (cmd.type === "scroll") {
-        const el = resolveGuideTarget(cmd.selector, cmd.target_id);
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
         if (el) el.scrollIntoView({behavior: "smooth", block: "center"});
       } else if (cmd.type === "highlight") {
-        const el = resolveGuideTarget(cmd.selector, cmd.target_id);
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
         if (el) showGuideOverlay(el, {style: "pulse"});
       } else if (cmd.type === "attention") {
-        const el = resolveGuideTarget(cmd.selector, cmd.target_id);
+        const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
         if (el) showGuideOverlay(el, {style: cmd.style || "coachmark", message: cmd.message || cmd.description, position: cmd.position});
       } else if (cmd.type === "notify" && cmd.message) {
         showToast(cmd.message);
@@ -2626,6 +2636,117 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return mermaidLoaderPromise;
   }
 
+  function openMermaidModal(svgText, title = "") {
+    if (!svgText) return;
+    const backdrop = document.createElement("div");
+    backdrop.className = "mermaid-modal-backdrop";
+    backdrop.setAttribute("role", "dialog");
+    backdrop.setAttribute("aria-modal", "true");
+    backdrop.setAttribute("aria-label", title || "Mermaid 다이어그램 확대 보기");
+
+    const modal = document.createElement("div");
+    modal.className = "mermaid-modal";
+
+    const head = document.createElement("header");
+    head.className = "mermaid-modal-head";
+    const heading = document.createElement("strong");
+    heading.textContent = title || "Mermaid 다이어그램";
+
+    const controls = document.createElement("div");
+    controls.className = "mermaid-modal-controls";
+    const zoomOutBtn = document.createElement("button");
+    zoomOutBtn.type = "button";
+    zoomOutBtn.className = "dock-icon-btn";
+    zoomOutBtn.textContent = "−";
+    zoomOutBtn.title = "축소";
+
+    const zoomResetBtn = document.createElement("button");
+    zoomResetBtn.type = "button";
+    zoomResetBtn.className = "dock-icon-btn";
+    zoomResetBtn.textContent = "100%";
+    zoomResetBtn.title = "원래 크기 (100%)";
+
+    const zoomInBtn = document.createElement("button");
+    zoomInBtn.type = "button";
+    zoomInBtn.className = "dock-icon-btn";
+    zoomInBtn.textContent = "+";
+    zoomInBtn.title = "확대";
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "dock-icon-btn";
+    closeBtn.textContent = "닫기";
+
+    controls.append(zoomOutBtn, zoomResetBtn, zoomInBtn, closeBtn);
+    head.append(heading, controls);
+
+    const stage = document.createElement("div");
+    stage.className = "mermaid-modal-stage";
+    const canvas = document.createElement("div");
+    canvas.className = "mermaid-modal-canvas";
+    canvas.innerHTML = svgText;
+    stage.append(canvas);
+
+    modal.append(head, stage);
+    backdrop.append(modal);
+
+    let scale = 1;
+    let panX = 0;
+    let panY = 0;
+    const applyTransform = () => {
+      canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+      zoomResetBtn.textContent = `${Math.round(scale * 100)}%`;
+    };
+    const setScale = next => {
+      scale = Math.max(0.25, Math.min(3.5, Math.round(next * 100) / 100));
+      applyTransform();
+    };
+    zoomOutBtn.onclick = () => setScale(scale - 0.2);
+    zoomInBtn.onclick = () => setScale(scale + 0.2);
+    zoomResetBtn.onclick = () => { scale = 1; panX = 0; panY = 0; applyTransform(); };
+
+    stage.addEventListener("wheel", e => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      setScale(scale + delta);
+    }, {passive: false});
+
+    let dragging = false;
+    let dragX = 0;
+    let dragY = 0;
+    stage.addEventListener("mousedown", e => {
+      dragging = true;
+      dragX = e.clientX - panX;
+      dragY = e.clientY - panY;
+      stage.classList.add("panning");
+    });
+    const onMove = e => {
+      if (!dragging) return;
+      panX = e.clientX - dragX;
+      panY = e.clientY - dragY;
+      applyTransform();
+    };
+    const onUp = () => {
+      dragging = false;
+      stage.classList.remove("panning");
+    };
+    const close = () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      backdrop.remove();
+    };
+    const onKey = e => { if (e.key === "Escape") close(); };
+    closeBtn.onclick = close;
+    backdrop.addEventListener("click", e => { if (e.target === backdrop) close(); });
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+
+    document.body.append(backdrop);
+    applyTransform();
+  }
+
   function createMermaidBlock(source, title = "") {
     const wrap = document.createElement("div");
     wrap.className = "dock-mermaid-wrap";
@@ -2633,15 +2754,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     head.className = "dock-mermaid-head";
     const label = document.createElement("span");
     label.textContent = title || "Mermaid 다이어그램";
+    const headBtns = document.createElement("div");
+    headBtns.className = "dock-mermaid-btns";
+    const expandBtn = document.createElement("button");
+    expandBtn.type = "button";
+    expandBtn.className = "dock-mermaid-toggle";
+    expandBtn.textContent = "확대";
+    expandBtn.hidden = true;
     const toggleBtn = document.createElement("button");
     toggleBtn.type = "button";
     toggleBtn.className = "dock-mermaid-toggle";
     toggleBtn.textContent = "코드 보기";
-    head.append(label, toggleBtn);
+    headBtns.append(expandBtn, toggleBtn);
+    head.append(label, headBtns);
 
     const canvas = document.createElement("div");
     canvas.className = "dock-mermaid-canvas";
     canvas.textContent = "다이어그램을 렌더링하는 중...";
+    let renderedSvg = "";
 
     const pre = document.createElement("pre");
     pre.className = "dock-mermaid-source";
@@ -2656,6 +2786,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       canvas.hidden = showSource;
       toggleBtn.textContent = showSource ? "다이어그램 보기" : "코드 보기";
     };
+    const openModal = () => { if (renderedSvg) openMermaidModal(renderedSvg, title || "Mermaid 다이어그램"); };
+    expandBtn.onclick = openModal;
+    canvas.onclick = openModal;
 
     wrap.append(head, canvas, pre);
 
@@ -2672,7 +2805,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const out = await mmd.render(id, source);
         const svgText = typeof out === "string" ? out : out?.svg || "";
         if (!svgText) throw new Error("empty svg");
+        renderedSvg = svgText;
         canvas.innerHTML = svgText;
+        canvas.classList.add("zoomable");
+        canvas.title = "클릭하여 크게 보기 (확대/축소 가능)";
+        expandBtn.hidden = false;
       })
       .catch(() => {
         canvas.hidden = true;
