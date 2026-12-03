@@ -5996,13 +5996,37 @@ details[open] > .doc-reader-summary,
 }
 
 .workspace-picker {
-  max-width: min(48vw, 18rem);
+  appearance: none;
+  -webkit-appearance: none;
+  max-width: min(44vw, 16rem);
   min-height: 36px;
-  padding: 4px 10px;
-  border: 1px solid var(--md-sys-color-outline);
-  border-radius: 4px;
-  background: var(--md-sys-color-surface);
+  padding: 6px 34px 6px 14px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 999px;
+  background-color: var(--md-sys-color-surface-container-low, var(--md-sys-color-surface));
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none'%3E%3Cpath d='M1.5 1.75L6 6.25L10.5 1.75' stroke='%237a869a' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 11px 8px;
   color: var(--md-sys-color-on-surface);
   font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+.workspace-picker:hover {
+  border-color: var(--md-sys-color-primary);
+  background-color: var(--md-sys-color-surface-container, var(--md-sys-color-surface));
+}
+.workspace-picker:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+  border-color: var(--md-sys-color-primary);
+}
+.workspace-picker[hidden] {
+  display: none;
 }
 .toolbar .wire { margin-inline-end: auto; }
