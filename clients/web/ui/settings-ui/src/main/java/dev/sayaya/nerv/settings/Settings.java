@@ -618,7 +618,9 @@ public class Settings implements EntryPoint {
         divider(panel);
 
         // 3. External Integrations Section (preserves required_workflows, webhook_secret_env, metrics, sync_mode, etc.!)
-        add(panel, "h3", Labels.t("settings.s039", "외부 연동 커넥터 (CI / GitOps / 카나리 / 문서 / 이슈)")).className = "settings-subhead";
+        add(panel, "h3", Labels.t("settings.s039", "외부 연동 커넥터 (인증 및 통신 설정)")).className = "settings-subhead";
+        add(panel, "p", Labels.t("settings.connectorsSub",
+                "GitHub, GitLab, Confluence, Argo CD 등 외부 서비스에 인증하고 통신하는 커넥터 설정입니다. 실제 작업할 Git 저장소는 위의 작업 저장소 목록에서 별도로 연결합니다.")).className = "panel-sub";
         HTMLElement intListEl = add(panel, "div", "");
         intListEl.className = "settings-item-list";
 

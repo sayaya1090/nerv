@@ -61,5 +61,12 @@
   "settings.s060": "Auto-propose cases for inbound issues (auto_propose_cases)",
   "settings.s061": "Enabled (create confirmation cards in Decision inbox)",
   "settings.s062": "Disabled (manual case creation only)",
-  "settings.judgeModel": "Judge model ID"
+  "settings.judgeModel": "Judge model ID",
+  "settings.reposTitle": "Repositories ([repos.*])",
+  "settings.reposSub": "Local Git repositories registered on this NERV node for agents, workspaces, and release repositories (target_repo_id).",
+  "settings.repoId": "Repository ID",
+  "settings.repoPath": "Local directory path",
+  "settings.reposEmpty": "No repositories registered.",
+  "settings.addRepo": "Add / update repository",
+  "settings.connectorsSub": "Authentication and transport connectors for external services (GitHub, GitLab, Confluence, Argo CD). Register Git repositories separately in the Repositories section above."
 }

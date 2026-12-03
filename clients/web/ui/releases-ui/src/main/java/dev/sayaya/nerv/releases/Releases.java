@@ -242,7 +242,7 @@ public class Releases implements EntryPoint {
                 bar.removeAttribute("hidden");
                 Element infoEl = bar.querySelector(".trace-select-info");
                 if (infoEl != null) {
-                    infoEl.textContent = "선택된 케이스 " + selectedCases.size() + "개" + (selectedRepo.isEmpty() ? "" : " (프로젝트: " + selectedRepo + ")");
+                    infoEl.textContent = "선택된 케이스 " + selectedCases.size() + "개" + (selectedRepo.isEmpty() ? "" : " (저장소: " + selectedRepo + ")");
                 }
                 Element createBtn = bar.querySelector(".trace-create-rel-btn");
                 if (createBtn != null) {
@@ -331,7 +331,7 @@ public class Releases implements EntryPoint {
         projTab.setAttribute("aria-selected", "projects".equals(activeTab) ? "true" : "false");
         projTab.className = "rel-tab" + ("projects".equals(activeTab) ? " is-active" : "");
         Icons.inline(projTab, Icons.FOLDER_OPEN);
-        add(projTab, "span", Labels.t("releases.tab.projects", "프로젝트 관리"));
+        add(projTab, "span", Labels.t("releases.tab.projects", "배포 대상"));
         HTMLElement pCnt = add(projTab, "span", String.valueOf(projectCount));
         pCnt.className = "rel-tab-count";
         projTab.addEventListener("click", evt -> {
@@ -525,11 +525,11 @@ public class Releases implements EntryPoint {
             projBar.className = "rel-proj-picker";
             HTMLElement projSel = add(projBar, "md-outlined-select", "");
             projSel.id = "new-rel-project";
-            projSel.setAttribute("label", Labels.t("releases.proj.selectLabel", "릴리즈 프로젝트 선택 (선택 사항)"));
+            projSel.setAttribute("label", Labels.t("releases.proj.selectLabel", "배포 대상 선택 (선택 사항)"));
             HTMLElement manualOpt = add(projSel, "md-select-option", "");
             manualOpt.setAttribute("value", "");
             if (selectedProjectId.isEmpty()) manualOpt.setAttribute("selected", "");
-            add(manualOpt, "div", Labels.t("releases.proj.selectManual", "직접 설정 (프로젝트 미선택)")).setAttribute("slot", "headline");
+            add(manualOpt, "div", Labels.t("releases.proj.selectManual", "직접 설정 (배포 대상 미선택)")).setAttribute("slot", "headline");
             for (JSONObject p : projects) {
                 if (p.containsKey("enabled") && !bool(p, "enabled")) continue;
                 String pid = str(p, "project_id").trim();
@@ -567,7 +567,7 @@ public class Releases implements EntryPoint {
             pickerWrap.className = "rel-case-picker";
             HTMLElement pickerHead = add(pickerWrap, "div", "");
             pickerHead.className = "rel-case-picker-head";
-            add(pickerHead, "span", Labels.t("releases.s101", "포함할 케이스 선택 (같은 프로젝트만 묶을 수 있습니다)")).className = "rel-picker-label";
+            add(pickerHead, "span", Labels.t("releases.s101", "포함할 케이스 선택 (같은 저장소만 묶을 수 있습니다)")).className = "rel-picker-label";
 
             // Quick "select all unreleased in repo" buttons per distinct repo
             Map<String, List<String>> byRepo = new LinkedHashMap<>();
@@ -614,7 +614,7 @@ public class Releases implements EntryPoint {
                 chip.className = "rel-case-chip" + (isSel ? " is-selected" : "") + (disabled ? " is-disabled" : "");
                 if (disabled) {
                     chip.setAttribute("disabled", "disabled");
-                    chip.setAttribute("title", "선택한 케이스(" + selectedRepo + ")와 같은 프로젝트만 함께 묶을 수 있습니다");
+                    chip.setAttribute("title", "선택한 케이스(" + selectedRepo + ")와 같은 저장소만 함께 묶을 수 있습니다");
                 }
                 add(chip, "span", isSel ? "✓" : "○").className = "rel-case-chip-check";
                 add(chip, "strong", cid);
@@ -1096,7 +1096,7 @@ public class Releases implements EntryPoint {
                     "DELIVERY TRACEABILITY GRAPH",
                     Labels.t("releases.s011", "피드백 → 이슈 → 케이스 → 릴리즈 연결 흐름 그래프"),
                     Host.canManage()
-                            ? Labels.t("releases.s104", "해결 케이스를 체크해 같은 프로젝트끼리 묶어 릴리즈를 만들 수 있습니다")
+                            ? Labels.t("releases.s104", "해결 케이스를 체크해 같은 저장소끼리 묶어 릴리즈를 만들 수 있습니다")
                             : Labels.t("releases.s012", "이슈/케이스 노드를 클릭하면 외부 링크 또는 상세 화면으로 이동합니다"),
                     "trace-graph",
                     new String[]{Labels.t("releases.s013", "1. 피드백 수렴"), Labels.t("releases.s014", "2. 이슈 추적"), Labels.t("releases.s015", "3. 해결 케이스"), Labels.t("releases.s016", "4. 릴리즈 트레인")},
@@ -1107,7 +1107,7 @@ public class Releases implements EntryPoint {
                 HTMLElement bar = (HTMLElement) DomGlobal.document.createElement("div");
                 bar.className = "trace-select-bar";
                 if (selectedCases.isEmpty()) bar.setAttribute("hidden", "");
-                String info = "선택된 케이스 " + selectedCases.size() + "개" + (selectedRepo.isEmpty() ? "" : " (프로젝트: " + selectedRepo + ")");
+                String info = "선택된 케이스 " + selectedCases.size() + "개" + (selectedRepo.isEmpty() ? "" : " (저장소: " + selectedRepo + ")");
                 add(bar, "span", info).className = "trace-select-info";
                 HTMLElement barBtns = add(bar, "div", "");
                 barBtns.className = "trace-select-actions";
@@ -1159,7 +1159,7 @@ public class Releases implements EntryPoint {
         boolean isSel = selectedCases.contains(cid);
         boolean disabled = selectable && !selectedRepo.isEmpty() && !repoId.isEmpty() && !selectedRepo.equals(repoId);
         String tip = disabled
-                ? ("같은 프로젝트(" + selectedRepo + ")의 케이스만 함께 릴리즈할 수 있습니다")
+                ? ("같은 저장소(" + selectedRepo + ")의 케이스만 함께 릴리즈할 수 있습니다")
                 : (isSel ? "릴리즈 선택 해제" : "릴리즈에 포함할 케이스로 선택");
         List<FlowGraph.Chip> caseChips = new ArrayList<>();
         if (!repoId.isEmpty()) caseChips.add(new FlowGraph.Chip(repoId, "neutral", null));

@@ -114,9 +114,9 @@ final class ReleaseProjects {
         head.className = "proj-manager-head";
         HTMLElement titleBox = add(head, "div", "");
         titleBox.className = "proj-manager-title";
-        add(titleBox, "h2", Labels.t("releases.proj.title", "자동 릴리즈 프로젝트 관리"));
+        add(titleBox, "h2", Labels.t("releases.proj.title", "배포 대상"));
         add(titleBox, "p", Labels.t("releases.proj.subtitle",
-                "저장소만 고르면 브랜치·커넥터·CI 워크플로를 자동 추천합니다. 등록한 프로젝트는 릴리즈 생성 시 그대로 불러옵니다."))
+                "릴리즈 저장소, 브랜치, 환경, 커넥터 및 검증 정책을 배포 대상 단위로 관리합니다. 릴리즈 생성 시 선택한 배포 대상의 설정이 자동으로 채워집니다."))
                 .className = "proj-manager-desc";
 
         List<String> allRepos = collectRepoIds(payload);
@@ -134,7 +134,7 @@ final class ReleaseProjects {
             String firstSuggestion = unregisteredRepos.isEmpty()
                     ? (allRepos.isEmpty() ? "" : allRepos.get(0))
                     : unregisteredRepos.get(0);
-            actionWithIcon(head, Labels.t("releases.proj.new", "새 프로젝트 등록"),
+            actionWithIcon(head, Labels.t("releases.proj.new", "배포 대상 추가"),
                     () -> openNewForm(payload, firstSuggestion), true, Icons.PLUS, false).id = "proj-new-btn";
         }
 
@@ -142,7 +142,7 @@ final class ReleaseProjects {
         if (Host.canManage() && !formOpen && !unregisteredRepos.isEmpty()) {
             HTMLElement suggestBar = add(section, "div", "");
             suggestBar.className = "proj-suggest-bar";
-            add(suggestBar, "span", Labels.t("releases.proj.unregisteredHint", "추천 · 미등록 저장소 바로 시작:")).className = "proj-suggest-label";
+            add(suggestBar, "span", Labels.t("releases.proj.unregisteredHint", "추천 - 미등록 저장소로 배포 대상 추가:")).className = "proj-suggest-label";
             HTMLElement chips = add(suggestBar, "div", "");
             chips.className = "proj-suggest-chips";
             for (String repo : unregisteredRepos) {
@@ -171,12 +171,12 @@ final class ReleaseProjects {
             HTMLElement emptyCard = add(section, "div", "");
             emptyCard.className = "proj-empty";
             Icons.inline(emptyCard, Icons.FOLDER_OPEN);
-            add(emptyCard, "h3", Labels.t("releases.proj.emptyTitle", "등록된 릴리즈 프로젝트가 없습니다"));
+            add(emptyCard, "h3", Labels.t("releases.proj.emptyTitle", "등록된 배포 대상이 없습니다"));
             add(emptyCard, "p", Labels.t("releases.proj.emptyDesc",
-                    "저장소를 선택하면 커넥터와 검증 마일스톤을 자동으로 추천해 드립니다. 한 번 등록하면 릴리즈를 1클릭으로 시작할 수 있습니다."));
+                    "릴리즈 저장소를 선택하면 커넥터와 검증 마일스톤을 자동으로 추천해 드립니다. 한 번 추가하면 릴리즈를 1클릭으로 시작할 수 있습니다."));
             if (Host.canManage()) {
                 String first = allRepos.isEmpty() ? "" : allRepos.get(0);
-                actionWithIcon(emptyCard, Labels.t("releases.proj.emptyCta", "첫 프로젝트 등록하기"),
+                actionWithIcon(emptyCard, Labels.t("releases.proj.emptyCta", "배포 대상 추가"),
                         () -> openNewForm(payload, first), true, Icons.PLUS, false).id = "proj-empty-new-btn";
             }
             return;
@@ -245,7 +245,7 @@ final class ReleaseProjects {
 
         HTMLElement pipe = add(card, "div", "");
         pipe.className = "proj-meta-grid";
-        metaItem(pipe, Labels.t("releases.proj.repo", "저장소"), repoId + " (" + branch + ")", !repoId.isEmpty());
+        metaItem(pipe, Labels.t("releases.proj.repo", "릴리즈 저장소"), repoId + " (" + branch + ")", !repoId.isEmpty());
         metaItem(pipe, Labels.t("releases.proj.ci", "CI"), ciConn.isEmpty() ? Labels.t("releases.proj.unset", "미연결") : ciConn, !ciConn.isEmpty());
         String gitOpsText = gitOpsConn.isEmpty()
                 ? (gitOpsApp.isEmpty() ? Labels.t("releases.proj.unset", "미연결") : gitOpsApp)
@@ -292,7 +292,7 @@ final class ReleaseProjects {
             actions.className = "proj-card-actions";
             final String targetPid = pid;
             final String targetName = name;
-            HTMLElement releaseBtn = actionWithIcon(actions, Labels.t("releases.proj.releaseNow", "이 프로젝트로 릴리즈"),
+            HTMLElement releaseBtn = actionWithIcon(actions, Labels.t("releases.proj.releaseNow", "이 배포 대상으로 릴리즈"),
                     () -> onReleaseWithProject.accept(targetPid), true, Icons.ROCKET_SOLID, false);
             releaseBtn.setAttribute("data-proj-action", "release");
 
@@ -352,8 +352,8 @@ final class ReleaseProjects {
         HTMLElement head = add(form, "div", "");
         head.className = "proj-form-head";
         add(head, "h3", isUpdate
-                ? Labels.t("releases.proj.editTitle", "프로젝트 수정: ") + str(editing, "project_id")
-                : Labels.t("releases.proj.createTitle", "새 릴리즈 프로젝트 등록"));
+                ? Labels.t("releases.proj.editTitle", "배포 대상 편집: ") + str(editing, "project_id")
+                : Labels.t("releases.proj.createTitle", "배포 대상 추가"));
         add(head, "p", Labels.t("releases.proj.formHint",
                 "저장소만 고르면 브랜치·커넥터·CI 워크플로가 자동 추천됩니다. 세부 설정은 필요할 때만 펼쳐서 조정하세요."))
                 .className = "proj-form-hint";
@@ -399,9 +399,9 @@ final class ReleaseProjects {
 
         HTMLElement repoInput;
         if (!repoIds.isEmpty()) {
-            repoInput = selectField(basicGrid, "proj-repo", Labels.t("releases.proj.repoId", "대상 저장소 (repo_id)"), initRepo, repoIds, false);
+            repoInput = selectField(basicGrid, "proj-repo", Labels.t("releases.proj.repoId", "릴리즈 저장소 (repo_id)"), initRepo, repoIds, false);
         } else {
-            repoInput = textField(basicGrid, "proj-repo", Labels.t("releases.proj.repoId", "대상 저장소 (repo_id)"), "my-service", initRepo);
+            repoInput = textField(basicGrid, "proj-repo", Labels.t("releases.proj.repoId", "릴리즈 저장소 (repo_id)"), "my-service", initRepo);
         }
         repoInput.classList.add("form-span-full");
 
@@ -414,8 +414,8 @@ final class ReleaseProjects {
                 Labels.t("auth.workspace", "워크스페이스"), initialWorkspace, workspaceIds, true);
         String initId = isUpdate ? str(editing, "project_id").trim() : slugify(initRepo);
         String initName = isUpdate ? str(editing, "name").trim() : initRepo;
-        HTMLElement nameInput = textField(basicGrid, "proj-name", Labels.t("releases.proj.name", "프로젝트 이름"), "예: 주문 서비스", initName);
-        HTMLElement idInput = textField(basicGrid, "proj-id", Labels.t("releases.proj.id", "프로젝트 ID"), "예: orders-api", initId);
+        HTMLElement nameInput = textField(basicGrid, "proj-name", Labels.t("releases.proj.name", "배포 대상 이름"), "예: 일본 운영", initName);
+        HTMLElement idInput = textField(basicGrid, "proj-id", Labels.t("releases.proj.id", "배포 대상 ID"), "예: jp-prod", initId);
         if (isUpdate) idInput.setAttribute("disabled", "disabled");
 
         // === SMART RECOMMENDATION SUMMARY & 1-CLICK PRESETS ===
@@ -456,7 +456,7 @@ final class ReleaseProjects {
         HTMLElement canaryWinInput = textField(deployGrid, "proj-canary-win", Labels.t("releases.proj.canaryWin", "카나리아 관찰 시간 (분)"),
                 "15", initCanaryWin > 0 ? String.valueOf(initCanaryWin) : "15");
 
-        HTMLElement descInput = textField(deployGrid, "proj-desc", Labels.t("releases.proj.desc", "설명 (선택)"),
+        HTMLElement descInput = textField(deployGrid, "proj-desc", Labels.t("releases.proj.desc", "배포 대상 설명 (선택)"),
                 "서비스 릴리즈 범위와 주의사항을 간단히 적어두세요", isUpdate ? str(editing, "description").trim() : "");
         descInput.classList.add("form-span-full");
 
@@ -542,7 +542,7 @@ final class ReleaseProjects {
             if (!pl.isEmpty()) recPill(recSummaryEl, "에이전트", pl, true);
             recPill(recSummaryEl, "검증", msDesc, true);
 
-            advSummaryEl.textContent = Labels.t("releases.proj.advToggle", "세부 파이프라인 · 마일스톤 설정")
+            advSummaryEl.textContent = Labels.t("releases.proj.advToggle", "세부 파이프라인 / 마일스톤 설정")
                     + " (" + (br.isEmpty() ? "main" : br)
                     + " · " + (env.isEmpty() ? "prod" : env)
                     + " · " + strategyLabel(strat)
@@ -674,17 +674,17 @@ final class ReleaseProjects {
         actions.className = "form-actions";
         actionWithIcon(actions, isUpdate
                 ? Labels.t("releases.proj.saveUpdate", "변경사항 저장")
-                : Labels.t("releases.proj.saveCreate", "프로젝트 등록"), () -> {
+                : Labels.t("releases.proj.saveCreate", "배포 대상 추가"), () -> {
             String pid = fieldValue(idInput).trim();
             String pname = fieldValue(nameInput).trim();
             String repo = fieldValue(repoInput).trim();
             if (pid.isEmpty()) {
-                showFormError(formErr, Labels.t("releases.proj.errId", "프로젝트 ID를 입력하세요."));
+                showFormError(formErr, Labels.t("releases.proj.errId", "배포 대상 ID를 입력하세요."));
                 idInput.focus();
                 return;
             }
             if (repo.isEmpty()) {
-                showFormError(formErr, Labels.t("releases.proj.errRepo", "대상 저장소(repo_id)를 선택하거나 입력하세요."));
+                showFormError(formErr, Labels.t("releases.proj.errRepo", "릴리즈 저장소(repo_id)를 선택하거나 입력하세요."));
                 repoInput.focus();
                 return;
             }

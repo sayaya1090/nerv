@@ -203,5 +203,11 @@
   "shell.release.unavailable": "에이전트 응답을 받지 못했습니다.",
   "shell.release.invalid": "에이전트가 유효한 계획 초안을 반환하지 않았습니다.",
   "shell.done.case_solve_accepted": "담당 에이전트의 자율 수행 요청을 접수했습니다 ({id}).",
-  "shell.issue_handling_saved": "처리 유형을 저장했습니다."
+  "shell.issue_handling_saved": "처리 유형을 저장했습니다.",
+  "shell.confirm.delete_project": "배포 대상을 삭제합니다: ",
+  "shell.confirm.delete_project_title": "배포 대상 삭제",
+  "shell.apply.delete_project": "배포 대상 삭제",
+  "shell.done.project_created": "새 배포 대상을 추가했습니다 ({id}).",
+  "shell.done.project_updated": "배포 대상을 수정했습니다 ({id}).",
+  "shell.done.project_deleted": "배포 대상을 삭제했습니다 ({id})."
 }

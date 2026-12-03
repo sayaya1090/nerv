@@ -61,5 +61,12 @@
   "settings.s060": "신규 이슈 케이스 자동 제안 (auto_propose_cases)",
   "settings.s061": "활성 (결정 수신함에 확인 카드 자동 생성)",
   "settings.s062": "비활성 (수동으로만 케이스 생성)",
-  "settings.judgeModel": "판정 모델 ID"
+  "settings.judgeModel": "판정 모델 ID",
+  "settings.reposTitle": "작업 저장소 목록 ([repos.*])",
+  "settings.reposSub": "담당 에이전트, 워크스페이스, 릴리즈 저장소(target_repo_id)가 참조하는 이 NERV 인스턴스의 로컬 Git 저장소 목록입니다.",
+  "settings.repoId": "저장소 ID",
+  "settings.repoPath": "로컬 디렉터리 경로",
+  "settings.reposEmpty": "등록된 작업 저장소가 없습니다.",
+  "settings.addRepo": "저장소 추가 / 갱신",
+  "settings.connectorsSub": "GitHub, GitLab, Confluence, Argo CD 등 외부 서비스에 인증하고 통신하는 커넥터 설정입니다. 실제 작업할 Git 저장소는 위의 작업 저장소 목록에서 별도로 연결합니다."
 }

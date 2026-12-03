@@ -1148,8 +1148,8 @@
     if (!pid) return;
     const display = String(label || "").trim() ? `${label} (${pid})` : pid;
     pending={kind:"delete_project", projectId:pid};
-    $("confirm-body").textContent=t("shell.confirm.delete_project","릴리즈 프로젝트를 삭제합니다: ")+display;
-    openConfirm("shell.confirm.delete_project_title", "프로젝트 삭제", "shell.apply.delete_project", "프로젝트 삭제");
+    $("confirm-body").textContent=t("shell.confirm.delete_project","배포 대상을 삭제합니다: ")+display;
+    openConfirm("shell.confirm.delete_project_title", "배포 대상 삭제", "shell.apply.delete_project", "배포 대상 삭제");
   }
   function deployRelease(releaseId,label) {
     if (submitting || pending || (!manager && !["admin","operator"].includes(workspaceRole)) || zone!=="secure") return;
@@ -1456,8 +1456,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       onResult: res => { if (typeof onDone === "function") onDone(JSON.stringify(res || {})); },
       onError: err => { if (typeof onDone === "function") onDone(JSON.stringify({__nerv_error: String(err?.message || err || "error")})); },
       doneNotice: res => isUpdate
-        ? t("shell.done.project_updated", "릴리즈 프로젝트를 수정했습니다 ({id}).", {id: res?.project?.project_id || pid})
-        : t("shell.done.project_created", "새 릴리즈 프로젝트를 등록했습니다 ({id}).", {id: res?.project?.project_id || pid})
+        ? t("shell.done.project_updated", "배포 대상을 수정했습니다 ({id}).", {id: res?.project?.project_id || pid})
+        : t("shell.done.project_created", "새 배포 대상을 추가했습니다 ({id}).", {id: res?.project?.project_id || pid})
     });
   }
   async function validateProject(projectId, onResult) {
@@ -1888,7 +1888,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");}
       } else if (action.kind==="delete_project") {
         await request("/api/projects/"+encodeURIComponent(action.projectId),{method:"DELETE"});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.project_deleted","릴리즈 프로젝트를 삭제했습니다 ({id}).",{id:action.projectId}), false, true, "success");}
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.project_deleted","배포 대상을 삭제했습니다 ({id}).",{id:action.projectId}), false, true, "success");}
       } else if (action.kind==="retry_release_tests") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/tests",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:action.confirm})});
         if (current===epoch) await refresh();

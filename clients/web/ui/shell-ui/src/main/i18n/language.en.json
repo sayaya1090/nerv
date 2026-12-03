@@ -203,5 +203,11 @@
   "shell.release.unavailable": "The agent did not return a response.",
   "shell.release.invalid": "The agent did not return a valid draft.",
   "shell.done.case_solve_accepted": "Accepted the autonomous solve request for {id}.",
-  "shell.issue_handling_saved": "Issue type saved."
+  "shell.issue_handling_saved": "Issue type saved.",
+  "shell.confirm.delete_project": "Delete deployment target: ",
+  "shell.confirm.delete_project_title": "Delete deployment target",
+  "shell.apply.delete_project": "Delete deployment target",
+  "shell.done.project_created": "Added deployment target ({id}).",
+  "shell.done.project_updated": "Updated deployment target ({id}).",
+  "shell.done.project_deleted": "Deleted deployment target ({id})."
 }
