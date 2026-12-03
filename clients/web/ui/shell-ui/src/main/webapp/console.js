@@ -1041,6 +1041,7 @@
       if (entryPath==="/" || (selected && !menuPath()) || (entryPath==="/inbox" && !menus.some(m=>m.id==="inbox")))
         history.replaceState(null,"",BASE + (menus[0]?.path || "/"));
       $("login").hidden=true; $("workspace").hidden=false;
+      syncAgentDockVisibility();
       streamState(false); render(); startStream(current, data.zone);
     } catch (err) {
       if (current===epoch) {
@@ -2331,13 +2332,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!sel) return;
     try {
       const data = await request("/api/seats?zone=" + encodeURIComponent(zone || "secure"));
-      const list = Array.isArray(data?.seats) ? data.seats : (Array.isArray(data) ? data : []);
-      dockSeats = list.filter(s => s && s.seat_id);
+      const rawSeats = data?.seats;
+      let list = [];
+      if (Array.isArray(rawSeats)) {
+        list = rawSeats;
+      } else if (rawSeats && typeof rawSeats === "object") {
+        list = Object.entries(rawSeats).map(([id, s]) => ({
+          ...(s && typeof s === "object" ? s : {}),
+          seat_id: (s && s.seat_id) || id
+        }));
+      } else if (Array.isArray(data)) {
+        list = data;
+      }
+      dockSeats = list
+        .filter(s => s && s.seat_id)
+        .sort((a, b) => String(a.seat_id).localeCompare(String(b.seat_id)));
       sel.replaceChildren();
       for (const s of dockSeats) {
         const opt = document.createElement("option");
         opt.value = s.seat_id;
-        opt.textContent = s.name ? `${s.name} (${s.seat_id})` : s.seat_id;
+        const displayName = s.display_name || s.name || "";
+        opt.textContent = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
         sel.append(opt);
       }
       if (!dockSeats.some(s => s.seat_id === dockSeatId)) {
