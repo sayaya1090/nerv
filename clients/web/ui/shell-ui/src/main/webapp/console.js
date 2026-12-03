@@ -2352,22 +2352,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     updateDockContextChip();
   }
 
-  let dockPosition = localStorage.getItem("nerv.dock.pos") === "left" ? "left" : "bottom";
+  let dockPosition = (localStorage.getItem("nerv.dock.pos") === "right" || localStorage.getItem("nerv.dock.pos") === "left") ? "right" : "bottom";
 
   function syncDockPositionClasses() {
     const dock = $("agent-dock");
     const posBtn = $("dock-position");
     const visible = Boolean(dock && !dock.hidden);
-    const isLeft = dockPosition === "left";
+    const isRight = dockPosition === "right";
     if (dock) {
-      dock.classList.toggle("pos-left", isLeft);
+      dock.classList.toggle("pos-right", isRight);
       dock.classList.toggle("collapsed", !dockOpen);
     }
-    document.body.classList.toggle("dock-side-left", visible && isLeft);
+    document.body.classList.toggle("dock-side-right", visible && isRight);
     document.body.classList.toggle("dock-collapsed", !dockOpen);
     if (posBtn) {
-      posBtn.textContent = isLeft ? "하단 도킹" : "좌측 도킹";
-      posBtn.title = isLeft ? "하단 고정 도크로 전환" : "좌측 사이드 패널로 도킹 (본문과 나란히 보기)";
+      posBtn.textContent = isRight ? "하단 도킹" : "우측 도킹";
+      posBtn.title = isRight ? "하단 고정 도크로 전환" : "우측 사이드 패널로 도킹 (본문과 나란히 보기)";
     }
   }
 
@@ -2997,11 +2997,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (expandBtn) expandBtn.textContent = dockExpanded ? "기본" : "크게";
     };
     if (posBtn) posBtn.onclick = () => {
-      dockPosition = dockPosition === "left" ? "bottom" : "left";
+      dockPosition = dockPosition === "right" ? "bottom" : "right";
       localStorage.setItem("nerv.dock.pos", dockPosition);
       dockExpanded = false;
       syncExpandUI();
-      if (dockPosition === "left") setDockDrawerOpen(true);
+      if (dockPosition === "right") setDockDrawerOpen(true);
       else syncDockPositionClasses();
     };
     if (expandBtn) expandBtn.onclick = () => {
@@ -3011,14 +3011,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
     if (resizeHandle && drawer) {
       const startDrag = (startX, startY) => {
-        const isLeft = dockPosition === "left";
-        const startRect = (isLeft && dockEl ? dockEl : drawer).getBoundingClientRect();
+        const isRight = dockPosition === "right";
+        const startRect = (isRight && dockEl ? dockEl : drawer).getBoundingClientRect();
         dockExpanded = false;
         syncExpandUI();
         drawer.classList.add("resizing");
         const onMove = (clientX, clientY) => {
-          if (isLeft) {
-            const nextW = Math.max(280, Math.min(Math.min(680, Math.round(window.innerWidth * 0.55)), Math.round(startRect.width + (clientX - startX))));
+          if (isRight) {
+            const nextW = Math.max(280, Math.min(Math.min(680, Math.round(window.innerWidth * 0.55)), Math.round(startRect.width + (startX - clientX))));
             document.documentElement.style.setProperty("--nerv-dock-w", `${nextW}px`);
           } else {
             const nextH = Math.max(180, Math.min(Math.round(window.innerHeight * 0.84), Math.round(startRect.height + (startY - clientY))));
@@ -3029,7 +3029,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const handleTouchMove = e => { if (e.touches?.[0]) onMove(e.touches[0].clientX, e.touches[0].clientY); };
         const endDrag = () => {
           drawer.classList.remove("resizing");
-          if (isLeft && dockEl) {
+          if (isRight && dockEl) {
             const finalW = Math.round(dockEl.getBoundingClientRect().width);
             if (finalW >= 280) localStorage.setItem("nerv.dock.width", String(finalW));
           } else {
