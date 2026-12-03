@@ -52,6 +52,7 @@ type SeatInquiry struct {
 	Question   string           `json:"question"`
 	Answer     string           `json:"answer"`
 	ToolCalls  []string         `json:"tool_calls,omitempty"`
+	Thinking   string           `json:"thinking,omitempty"`
 	UICommands []UICommand      `json:"ui_commands,omitempty"`
 	Source     string           `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
 	Error      string           `json:"error,omitempty"`
@@ -1422,6 +1423,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	var cacheUsage *port.CacheUsage
 	var answer, consultErrStr string
 	var toolCalls []string
+	var thinkingText string
 	var uiCommands []UICommand
 	source := "runtime_unavailable"
 	recordedDelegate := "coordinator"
@@ -1472,26 +1474,47 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						SkipTreeHashWhenOSSandboxed: repoLabel != "",
 					}
 					var uiCmdCollector uiCommandCollector
+					var toolMu sync.Mutex
+					var toolBuf strings.Builder
+					var capturedTools []string
+					var capturedThinking []string
+					secrets := s.collectRuntimeSecretLiterals()
+					recordToolLine := func(line string) {
+						toolMu.Lock()
+						defer toolMu.Unlock()
+						if len(capturedTools) < 64 {
+							capturedTools = append(capturedTools, zone.RedactSecrets(line, secrets...))
+						}
+					}
 					ctx = withUICommandCollector(ctx, &uiCmdCollector)
 					ctx = port.WithPeerTools(ctx, func(ctx context.Context, method string, args json.RawMessage) (any, error) {
-						if res, handled, err := s.handleSystemMCP(ctx, st, method, args); handled {
+						res, handled, err := s.handleSystemMCP(ctx, st, method, args)
+						if handled {
+							argPreview := strings.TrimSpace(string(args))
+							if len(argPreview) > 160 {
+								argPreview = argPreview[:159] + "…"
+							}
+							if err != nil {
+								recordToolLine(fmt.Sprintf("[tool:fail] %s %s => %s", method, argPreview, err.Error()))
+							} else {
+								recordToolLine(fmt.Sprintf("[tool] %s %s", method, argPreview))
+							}
 							return res, err
 						}
 						if method == "seat_instructions" {
+							recordToolLine("[tool] seat_instructions")
 							return s.seatInstructions(ctx, st)
 						}
 						if method == "case_history" {
+							recordToolLine("[tool] case_history")
 							return s.caseHistory(ctx, st, args)
 						}
 						if method == "team_roles" {
+							recordToolLine("[tool] team_roles")
 							return s.TeamRoles(st.Zone)
 						}
 						return nil, errors.New("peer assignments require a case")
 					})
-					var toolMu sync.Mutex
-					var toolBuf strings.Builder
-					var capturedTools []string
-					secrets := s.collectRuntimeSecretLiterals()
 					captureOutput := func(chunk string) {
 						if chunk == "" {
 							return
@@ -1508,8 +1531,10 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 							line := strings.TrimSpace(cur[:nl])
 							toolBuf.Reset()
 							toolBuf.WriteString(cur[nl+1:])
-							if len(capturedTools) < 64 && (strings.HasPrefix(line, "[tool] ") || strings.HasPrefix(line, "[cmd] ")) {
+							if len(capturedTools) < 64 && (strings.HasPrefix(line, "[tool] ") || strings.HasPrefix(line, "[cmd] ") || strings.HasPrefix(line, "[tool:fail] ")) {
 								capturedTools = append(capturedTools, zone.RedactSecrets(line, secrets...))
+							} else if strings.HasPrefix(line, "[thinking] ") && len(capturedThinking) < 120 {
+								capturedThinking = append(capturedThinking, zone.RedactSecrets(strings.TrimPrefix(line, "[thinking] "), secrets...))
 							}
 						}
 					}
@@ -1527,6 +1552,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						capturedTools = append(capturedTools, zone.RedactSecrets(tail, secrets...))
 					}
 					toolCalls = append([]string(nil), capturedTools...)
+					if len(capturedThinking) > 0 {
+						thinkingText = strings.Join(capturedThinking, "\n")
+					}
 					uiCommands = uiCmdCollector.snapshot()
 					toolMu.Unlock()
 				}
@@ -1582,6 +1610,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		Question:   q,
 		Answer:     answer,
 		ToolCalls:  toolCalls,
+		Thinking:   thinkingText,
 		UICommands: uiCommands,
 		Source:     source,
 		Error:      consultErrStr,

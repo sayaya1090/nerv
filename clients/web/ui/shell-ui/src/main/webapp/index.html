@@ -53,6 +53,7 @@
         </div>
       </header>
       <div id="dock-messages" class="dock-messages" role="log" aria-live="polite"></div>
+      <button type="button" id="dock-scroll-bottom" class="dock-scroll-bottom" hidden aria-label="최신 메시지로 이동" title="최신 메시지로 이동">↓</button>
     </div>
     <div id="dock-bar" class="dock-bar">
       <button type="button" id="dock-toggle" class="dock-toggle" aria-expanded="false" title="대화 내역 펼치기/접기">
@@ -65,7 +66,7 @@
         <button type="button" id="dock-context-clear" class="dock-context-clear" aria-label="항목 선택 해제" hidden>×</button>
       </div>
       <form id="dock-form" class="dock-form">
-        <input id="dock-input" class="dock-input" type="text" autocomplete="off" placeholder="이거 왜 막혔어? 또는 고쳐 줘...">
+        <textarea id="dock-input" class="dock-input" rows="1" autocomplete="off" placeholder="이거 왜 막혔어? 또는 고쳐 줘..."></textarea>
         <button type="submit" id="dock-send" class="dock-send">전송</button>
       </form>
     </div>

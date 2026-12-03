@@ -2281,6 +2281,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             role: "assistant",
             seatLabel,
             text: inq.answer || inq.error,
+            thinking: inq.thinking || "",
+            toolCalls: Array.isArray(inq.tool_calls) ? inq.tool_calls : [],
+            uiCommands: Array.isArray(inq.ui_commands) ? inq.ui_commands : [],
+            cacheUsage: inq.cache_usage || null,
             error: Boolean(inq.error && !inq.answer)
           });
         }
@@ -3050,6 +3054,90 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  function splitThinkingFromText(rawText, explicitThinking = "") {
+    const chunks = [];
+    if (explicitThinking && String(explicitThinking).trim()) {
+      chunks.push(String(explicitThinking).trim());
+    }
+    let cleaned = String(rawText || "");
+    cleaned = cleaned.replace(/<(think|thinking)>([\s\S]*?)<\/\1>/gi, (_, _tag, inner) => {
+      if (inner && inner.trim()) chunks.push(inner.trim());
+      return "";
+    }).trim();
+    return {
+      thinking: chunks.join("\n\n").trim(),
+      answer: cleaned || (chunks.length > 0 ? "" : String(rawText || ""))
+    };
+  }
+
+  function createDockFold({kind, title, preview, bodyText, failed = false, isMarkdown = false}) {
+    const det = document.createElement("details");
+    det.className = "dock-fold";
+    det.dataset.kind = kind;
+    const prefKey = `nerv.dock.fold.${kind}`;
+    const shouldOpen = failed || localStorage.getItem(prefKey) === "open";
+    if (shouldOpen) det.open = true;
+    let ready = false;
+    det.addEventListener("toggle", () => {
+      if (!ready) return;
+      localStorage.setItem(prefKey, det.open ? "open" : "shut");
+    });
+    setTimeout(() => { ready = true; }, 0);
+
+    const sum = document.createElement("summary");
+    const mk = document.createElement("span");
+    mk.className = `dock-mk ${failed ? "fail" : (kind === "thinking" ? "think" : "ok")}`;
+    mk.setAttribute("aria-hidden", "true");
+    mk.textContent = failed ? "✕" : (kind === "thinking" ? "✦" : "✓");
+    const titleEl = document.createElement("span");
+    titleEl.className = "dock-fold-title";
+    titleEl.textContent = title;
+    sum.append(mk, titleEl);
+    if (preview) {
+      const prevEl = document.createElement("span");
+      prevEl.className = "dock-fold-preview";
+      prevEl.textContent = preview;
+      sum.append(prevEl);
+    }
+    det.append(sum);
+
+    const body = document.createElement("div");
+    body.className = "dock-fold-body";
+    if (isMarkdown) {
+      renderDockMarkdown(body, bodyText);
+    } else {
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = bodyText;
+      pre.append(code);
+      body.append(pre);
+    }
+    det.append(body);
+    return det;
+  }
+
+  function parseToolCallLine(line) {
+    const raw = String(line || "").trim();
+    const failed = raw.startsWith("[tool:fail] ");
+    const cleaned = raw.replace(/^\[(tool:fail|tool|cmd)\]\s*/i, "");
+    const arrowIdx = cleaned.indexOf(" => ");
+    const left = arrowIdx >= 0 ? cleaned.slice(0, arrowIdx).trim() : cleaned;
+    const out = arrowIdx >= 0 ? cleaned.slice(arrowIdx + 4).trim() : "";
+    const spaceIdx = left.indexOf(" ");
+    const name = spaceIdx > 0 ? left.slice(0, spaceIdx) : left;
+    const args = spaceIdx > 0 ? left.slice(spaceIdx + 1).trim() : "";
+    return {name: name || "tool", args, out, failed, raw};
+  }
+
+  function formatUsageChip(u) {
+    if (!u || typeof u !== "object") return "";
+    const inp = Number(u.input_tokens || u.prompt_tokens || 0);
+    const out = Number(u.output_tokens || u.completion_tokens || 0);
+    const total = inp + out;
+    if (!total) return "";
+    return `${total.toLocaleString()} tok`;
+  }
+
   function renderDockMessages() {
     const box = $("dock-messages");
     const badge = $("dock-badge");
@@ -3086,18 +3174,108 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         body.textContent = msg.text;
         item.append(body);
       } else {
+        const head = document.createElement("div");
+        head.className = "dock-msg-head";
         const meta = document.createElement("div");
         meta.className = "dock-msg-meta";
-        meta.textContent = msg.seatLabel || dockSeatId || "에이전트";
-        item.append(meta);
+        const usageStr = formatUsageChip(msg.cacheUsage);
+        meta.textContent = (msg.seatLabel || dockSeatId || "에이전트") + (usageStr ? ` (${usageStr})` : "");
+        head.append(meta);
+
+        const parsed = msg.pending || msg.error
+          ? {thinking: "", answer: msg.text}
+          : splitThinkingFromText(msg.text, msg.thinking || "");
+
         const body = document.createElement("div");
         body.className = "dock-msg-body";
+
+        if (!msg.pending && !msg.error) {
+          const actions = document.createElement("div");
+          actions.className = "dock-msg-actions";
+          const sourceBtn = document.createElement("button");
+          sourceBtn.type = "button";
+          sourceBtn.className = "dock-mini-btn";
+          sourceBtn.textContent = "원문";
+          let showRaw = false;
+          sourceBtn.onclick = () => {
+            showRaw = !showRaw;
+            sourceBtn.textContent = showRaw ? "서식" : "원문";
+            if (showRaw) {
+              body.classList.remove("dock-md");
+              body.replaceChildren();
+              const pre = document.createElement("pre");
+              pre.className = "dock-raw-pre";
+              pre.textContent = parsed.answer;
+              body.append(pre);
+            } else {
+              renderDockMarkdown(body, parsed.answer);
+            }
+          };
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "dock-mini-btn";
+          copyBtn.textContent = "복사";
+          copyBtn.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(parsed.answer || msg.text || "");
+              copyBtn.textContent = "복사됨";
+              setTimeout(() => { copyBtn.textContent = "복사"; }, 1400);
+            } catch {
+              showToast("클립보드에 복사하지 못했습니다.");
+            }
+          };
+          actions.append(sourceBtn, copyBtn);
+          head.append(actions);
+        }
+        item.append(head);
+
+        if (parsed.thinking) {
+          const firstLine = parsed.thinking.split("\n").map(s => s.trim()).find(Boolean) || "";
+          const prev = firstLine.length > 68 ? firstLine.slice(0, 67) + "…" : firstLine;
+          item.append(createDockFold({
+            kind: "thinking",
+            title: "생각 과정",
+            preview: prev,
+            bodyText: parsed.thinking,
+            isMarkdown: true
+          }));
+        }
+
+        if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+          const toolsWrap = document.createElement("div");
+          toolsWrap.className = "dock-tools-list";
+          for (const line of msg.toolCalls) {
+            const tc = parseToolCallLine(line);
+            const previewSrc = tc.args || tc.out || "";
+            const preview = previewSrc.length > 60 ? previewSrc.slice(0, 59) + "…" : previewSrc;
+            const detailLines = [];
+            if (tc.args) detailLines.push(`[요청] ${tc.args}`);
+            if (tc.out) detailLines.push(`[결과] ${tc.out}`);
+            if (detailLines.length === 0) detailLines.push(tc.raw);
+            toolsWrap.append(createDockFold({
+              kind: tc.failed ? "failed" : "tool",
+              title: tc.name,
+              preview,
+              bodyText: detailLines.join("\n"),
+              failed: tc.failed
+            }));
+          }
+          item.append(toolsWrap);
+        }
+
         if (msg.pending || msg.error) {
           body.textContent = msg.text;
         } else {
-          renderDockMarkdown(body, msg.text);
+          renderDockMarkdown(body, parsed.answer);
         }
         item.append(body);
+
+        if (msg.pending) {
+          const bar = document.createElement("md-linear-progress");
+          bar.setAttribute("indeterminate", "");
+          bar.className = "dock-runbar";
+          item.append(bar);
+        }
         if (msg.changeSummary) {
           const banner = document.createElement("div");
           banner.className = "dock-change-banner";
@@ -3187,7 +3365,48 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const form = $("dock-form");
     const input = $("dock-input");
     const sendBtn = $("dock-send");
+    const scrollBottomBtn = $("dock-scroll-bottom");
+    const msgBox = $("dock-messages");
     const view = $("nerv-view");
+
+    const draftKey = seatId => seatId ? `nerv.dock.draft.${seatId}` : "";
+    const autoSizeInput = () => {
+      if (!input) return;
+      input.style.height = "auto";
+      input.style.height = `${Math.min(140, Math.max(36, input.scrollHeight))}px`;
+    };
+    const restoreSeatDraft = () => {
+      if (!input) return;
+      const key = draftKey(dockSeatId);
+      input.value = key ? (localStorage.getItem(key) || "") : "";
+      autoSizeInput();
+    };
+    if (input) {
+      input.addEventListener("input", () => {
+        const key = draftKey(dockSeatId);
+        if (key) {
+          if (input.value) localStorage.setItem(key, input.value);
+          else localStorage.removeItem(key);
+        }
+        autoSizeInput();
+      });
+      input.addEventListener("keydown", e => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          form?.requestSubmit?.();
+        }
+      });
+    }
+    if (msgBox && scrollBottomBtn) {
+      const syncScrollBtn = () => {
+        const gap = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight;
+        scrollBottomBtn.hidden = gap < 120;
+      };
+      msgBox.addEventListener("scroll", syncScrollBtn, {passive: true});
+      scrollBottomBtn.onclick = () => {
+        msgBox.scrollTo({top: msgBox.scrollHeight, behavior: "smooth"});
+      };
+    }
 
     let dockExpanded = false;
     const savedHeight = Number(localStorage.getItem("nerv.dock.height") || "0");
@@ -3272,6 +3491,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (dockOpen) markDockSeatRead(dockSeatId);
       updateDockSeatTitle();
       renderDockMessages();
+      restoreSeatDraft();
     };
     if (ctxClear) ctxClear.onclick = () => setContextFocus(null);
 
@@ -3313,6 +3533,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         const contextChipText = dockFocused?.id ? dockFocused.id : ctxPayload.page;
         input.value = "";
+        const dKey = draftKey(targetSeatId);
+        if (dKey) localStorage.removeItem(dKey);
+        autoSizeInput();
         dockBusy = true;
         if (sendBtn) sendBtn.disabled = true;
         setDockDrawerOpen(true);
@@ -3335,6 +3558,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           });
           pendingMsg.pending = false;
           pendingMsg.text = res?.answer || res?.message || "응답을 받았습니다.";
+          if (res?.thinking) pendingMsg.thinking = res.thinking;
+          if (Array.isArray(res?.tool_calls) && res.tool_calls.length > 0) {
+            pendingMsg.toolCalls = res.tool_calls;
+          }
+          if (res?.cache_usage) pendingMsg.cacheUsage = res.cache_usage;
           if (!dockOpen || dockSeatId !== targetSeatId) {
             dockUnreadBySeat[targetSeatId] = (dockUnreadBySeat[targetSeatId] || 0) + 1;
           }

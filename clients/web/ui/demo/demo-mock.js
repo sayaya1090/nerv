@@ -2169,6 +2169,15 @@
       change_summary: changeSummary || undefined,
       change_path: changePath || undefined,
       change_target: changeTarget || undefined,
+      thinking: ctx ? `현재 화면(${pageName || ctx.path || "/"})과 포커스 항목(${focusedId || "없음"})을 기준으로 NERV 상태를 확인했습니다.` : undefined,
+      tool_calls: ctx ? [
+        focusedId && focusedId.startsWith("REL-")
+          ? `[tool] nerv_release_overview {"release_id":"${focusedId}"}`
+          : focusedId && focusedId.startsWith("CASE-")
+          ? `[tool] nerv_case_overview {"case_id":"${focusedId}"}`
+          : `[tool] nerv_system_guide {"topic":"all"}`,
+        ...(uiCommands.length ? [`[tool] nerv_ui_guide {"commands":${uiCommands.length}}`] : [])
+      ] : undefined,
       ui_commands: uiCommands.length ? uiCommands : undefined,
       source: "delegate_consult",
       asked_at: new Date().toISOString()
