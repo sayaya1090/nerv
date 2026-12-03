@@ -62,6 +62,7 @@ public class Settings implements EntryPoint {
             return;
         }
 
+        renderWorkspaceConfigPanel();
         renderAccessAndIdentityPanel();
         renderDoctorPanel();
         renderRuntimeConfigEditor(payload);
@@ -101,26 +102,17 @@ public class Settings implements EntryPoint {
         Host.manageUsers();
     }
 
-    private void renderAccessAndIdentityPanel() {
-        HTMLElement access = add(root(), "section", "");
-        access.className = "flow-panel access-panel";
-        HTMLElement header = add(access, "header", "");
+    private void renderWorkspaceConfigPanel() {
+        HTMLElement wsSection = add(root(), "section", "");
+        wsSection.className = "flow-panel access-panel workspace-config-panel";
+        HTMLElement header = add(wsSection, "header", "");
         header.className = "panel-head";
-        HTMLElement accessTitles = add(header, "div", "");
-        add(accessTitles, "p", "ACCESS & IDENTITY").className = "eyebrow";
-        add(accessTitles, "h3", Labels.t("auth.access", "사용자 및 로그인"));
-        HTMLElement headerRight = add(header, "div", "");
-        headerRight.className = "access-head-actions";
-        add(headerRight, "span", "").id = "user-issuer";
-        actionWithIcon(headerRight, Labels.t("auth.users", "사용자 목록 새로고침"), Host::manageUsers, false, Icons.USERS, false).id = "manage-users";
+        HTMLElement titles = add(header, "div", "");
+        add(titles, "p", "WORKSPACES").className = "eyebrow";
+        add(titles, "h3", Labels.t("auth.workspaceSettings", "워크스페이스 구성"));
+        add(wsSection, "p", Labels.t("auth.workspaceSettingsDesc", "팀 단위의 워크스페이스를 만들고 사용할 저장소와 담당 에이전트 범위를 지정합니다.")).className = "panel-sub";
 
-        HTMLElement wsPanel = add(access, "details", "");
-        wsPanel.className = "rel-advanced ws-inline-panel";
-        HTMLElement wsSum = add(wsPanel, "summary", "");
-        wsSum.className = "rel-advanced-summary";
-        Icons.inline(wsSum, Icons.FOLDER_OPEN);
-        add(wsSum, "span", Labels.t("auth.workspaceSettings", "워크스페이스 구성"));
-        HTMLElement wsForm = add(wsPanel, "form", "");
+        HTMLElement wsForm = add(wsSection, "form", "");
         wsForm.id = "workspace-form";
         wsForm.className = "user-form-grid";
         HTMLElement wsEdit = workspaceField(wsForm, "workspace-edit", "select", Labels.t("auth.workspace", "워크스페이스"));
@@ -144,6 +136,20 @@ public class Settings implements EntryPoint {
         HTMLElement wsSave = add(wsActions, "button", Labels.t("auth.saveWorkspace", "워크스페이스 저장"));
         wsSave.setAttribute("type", "submit");
         wsSave.className = "dialog-btn-primary";
+    }
+
+    private void renderAccessAndIdentityPanel() {
+        HTMLElement access = add(root(), "section", "");
+        access.className = "flow-panel access-panel";
+        HTMLElement header = add(access, "header", "");
+        header.className = "panel-head";
+        HTMLElement accessTitles = add(header, "div", "");
+        add(accessTitles, "p", "ACCESS & IDENTITY").className = "eyebrow";
+        add(accessTitles, "h3", Labels.t("auth.access", "사용자 및 로그인"));
+        HTMLElement headerRight = add(header, "div", "");
+        headerRight.className = "access-head-actions";
+        add(headerRight, "span", "").id = "user-issuer";
+        actionWithIcon(headerRight, Labels.t("auth.users", "사용자 목록 새로고침"), Host::manageUsers, false, Icons.USERS, false).id = "manage-users";
 
         HTMLElement userList = add(access, "ul", "");
         userList.id = "user-list";
