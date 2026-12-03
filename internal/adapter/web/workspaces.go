@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -208,6 +209,8 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		profiles := slices.DeleteFunc(s.svc.ListProjects(z), func(p delivery.Project) bool { return p.WorkspaceID != current.ID })
+		ws, _ := s.svc.Workspace(current.ID)
+		targets := slices.DeleteFunc(slices.Clone(profiles), func(p delivery.Project) bool { return !slices.Contains(ws.Repositories, p.RepoID) })
 		planners := map[string]string{}
 		for _, p := range profiles {
 			if p.DefaultPlannerSeat != "" && p.Zone == z {
@@ -239,7 +242,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				items = append(items, map[string]string{"issue_id": issue.IssueID, "title": issue.Title, "status": string(issue.Status), "active_case_id": issue.ActiveCaseID})
 			}
 		}
-		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "releases": rows, "projects": profiles, "cases": cases, "issues": items, "release_planners": planners, "can_operate_workspace_release": current.Role != "viewer" && z == zone.Secure, "can_plan_workspace_release": current.Role != "viewer" && z == zone.Secure && len(profiles) > 0})
+		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "releases": rows, "projects": profiles, "release_targets": s.releaseTargetDefaults(r.Context(), targets, rels, z), "today": time.Now().Format("2006-01-02"), "cases": cases, "issues": items, "release_planners": planners, "can_operate_workspace_release": current.Role != "viewer" && z == zone.Secure, "can_plan_workspace_release": current.Role != "viewer" && z == zone.Secure && len(profiles) > 0})
 
 	case r.Method == "GET" && r.URL.Path == "/api/projects":
 		profiles := s.svc.ListProjects(z)

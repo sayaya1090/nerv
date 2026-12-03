@@ -1659,7 +1659,7 @@ func cmdRelease(dataDir string, args []string) int {
 		title := fs.String("title", "", "release title")
 		freeze := fs.String("freeze", "2026-12-01", "code freeze date")
 		relDate := fs.String("date", "2026-12-03", "target release date")
-		rollback := fs.String("rollback", "HEAD~1", "rollback git tag or commit")
+		rollback := fs.String("rollback", "", "rollback git tag or commit (defaults to target policy)")
 		candSHA := fs.String("sha", "", "candidate git commit SHA for deployment")
 		ciConn := fs.String("connector", "", "CI connector name in nerv.toml (e.g. github)")
 		reqWFs := fs.String("workflows", "", "comma-separated required CI workflow names")
@@ -1669,7 +1669,7 @@ func cmdRelease(dataDir string, args []string) int {
 		canaryWin := fs.String("canary-window", "", "Prometheus canary observation window (e.g. 15m)")
 		issuesCSV := fs.String("issues", "", "comma-separated Issue IDs")
 		casesCSV := fs.String("cases", "", "comma-separated Case IDs")
-		envName := fs.String("env", "production", "target deployment environment (staging|production)")
+		envName := fs.String("env", "", "target deployment environment (defaults to the target profile)")
 		depCase := fs.String("deploy-case", "", "Case ID governing production deploy approval")
 		depDec := fs.String("deploy-decision", "", "deploy_approve decision ID (defaults to dec_deploy_<id> when -deploy-case is set)")
 		if err := fs.Parse(args[1:]); err != nil || *id == "" || *ver == "" || *title == "" {
@@ -1691,7 +1691,6 @@ func cmdRelease(dataDir string, args []string) int {
 			IncludedIssue: splitCSV(*issuesCSV),
 			Deployment: delivery.DeploymentPlan{
 				Environment:       delivery.DeployEnvironment(*envName),
-				Strategy:          delivery.StrategyCanary,
 				PlannedWindow:     *relDate,
 				CandidateSHA:      strings.TrimSpace(*candSHA),
 				Connector:         strings.TrimSpace(*ciConn),
@@ -1713,6 +1712,14 @@ func cmdRelease(dataDir string, args []string) int {
 				fmt.Fprintln(os.Stderr, err)
 				return 1
 			}
+		} else {
+			if rel.Deployment.Environment == "" {
+				rel.Deployment.Environment = delivery.EnvProduction
+			}
+			if rel.Deployment.RollbackRef == "" {
+				rel.Deployment.RollbackRef = "HEAD~1"
+			}
+			rel.Deployment.Strategy = delivery.StrategyCanary
 		}
 		artURI, err := svc.PlanRelease(ctx, rel)
 		if err != nil {

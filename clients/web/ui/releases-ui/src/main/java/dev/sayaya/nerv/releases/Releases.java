@@ -126,7 +126,7 @@ public class Releases implements EntryPoint {
 
         if (Host.canManage() || bool(payload,"can_plan_workspace_release")) {
             panel("plan", () -> renderPlanReleasePanel(payload, cases, issues, projects),
-                    cases, issues, projects, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"),
+                    cases, issues, projects, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"), payload.get("release_targets"),
                     new ArrayList<>(selectedCases), selectedRepo, selectedProjectId, planOpen, editingReleaseId);
         }
 
@@ -427,6 +427,8 @@ public class Releases implements EntryPoint {
             activeRepo = repoHeads.keySet().iterator().next();
         }
         JSONObject repoDef = (repoHeads != null && !activeRepo.isEmpty()) ? obj(repoHeads, activeRepo) : null;
+        JSONObject targetDefaults = selectedProj == null ? null : obj(obj(payload,"release_targets"), selectedProjectId);
+        if (selectedProj != null) repoDef = targetDefaults;
         String defaultHeadSha = repoDef == null ? "" : str(repoDef, "head_sha").trim();
         String defaultRepoConn = repoDef == null ? "" : str(repoDef, "connector").trim();
         if (selectedProj != null) {
@@ -444,17 +446,7 @@ public class Releases implements EntryPoint {
             }
             repoWorkflows.addAll(projWfs);
         }
-        String projRollbackRef = "";
-        if (selectedProj != null) {
-            for (JSONObject row : objects(payload, "releases")) {
-                JSONObject r = obj(row, "release");
-                if (r == null || !"released".equals(str(r, "state"))) continue;
-                if (selectedProjectId.equals(str(r, "project_id").trim())) {
-                    String ver = str(r, "version").trim();
-                    if (!ver.isEmpty()) { projRollbackRef = ver; break; }
-                }
-            }
-        }
+        String projRollbackRef = str(targetDefaults,"rollback_ref");
 
         // Compute default included cases, deploy case, and linked active issues.
         List<String> initialCases = new ArrayList<>(selectedCases);
@@ -664,7 +656,7 @@ public class Releases implements EntryPoint {
                 : (selectedProj != null ? str(selectedProj, "gitops_app").trim() : "");
         String initRb = (isEditing && editingDep != null && !str(editingDep, "rollback_ref").trim().isEmpty())
                 ? str(editingDep, "rollback_ref").trim()
-                : (!projRollbackRef.isEmpty() ? projRollbackRef : "HEAD~1");
+                : (selectedProj != null ? projRollbackRef : "HEAD~1");
 
         HTMLElement idInput = relTextField(grid, "new-rel-id", Labels.t("releases.s058", "릴리즈 ID"), initId.isEmpty() ? "REL-2026.12.15" : initId, Icons.ROCKET_SOLID);
         if (!initId.isEmpty()) setFieldValue(idInput, initId);
@@ -700,7 +692,7 @@ public class Releases implements EntryPoint {
                     String shortSha = str(cm, "short_sha");
                     String subj = str(cm, "subject");
                     if (subj.length() > 28) subj = subj.substring(0, 28) + "...";
-                    String label = (i == 0 ? "HEAD " : "") + shortSha + " " + subj;
+                    String label = (i == 0 ? (targetDefaults == null ? "HEAD " : str(targetDefaults,"branch") + " ") : "") + shortSha + " " + subj;
                     action(commitRow, label, () -> setFieldValue(shaInput, fullSha), i == 0);
                 }
             }
@@ -808,6 +800,11 @@ public class Releases implements EntryPoint {
                 if (rid.isEmpty()) { idInput.focus(); return; }
                 if (ver.isEmpty()) { verInput.focus(); return; }
                 if (ttl.isEmpty()) { titleInput.focus(); return; }
+                if (targetProfile != null && fieldValue(rbInput).trim().isEmpty()) {
+                    adv.open = true;
+                    rbInput.focus();
+                    return;
+                }
                 JSONObject body = new JSONObject();
                 body.put("release_id", new JSONString(rid));
                 body.put("version", new JSONString(ver));

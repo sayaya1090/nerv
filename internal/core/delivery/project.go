@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -229,4 +230,26 @@ func environmentJobNames(m ProjectMilestoneSpec) []string {
 		jobs = append(jobs, job)
 	}
 	return jobs
+}
+
+// LastDeployedTag selects the most recently deployed release in this target.
+func (p Project) LastDeployedTag(releases map[string]Release) string {
+	if p.RollbackRefPolicy != "last_deployed_tag" {
+		return ""
+	}
+	var latest time.Time
+	var chosen Release
+	for _, r := range releases {
+		if r.ProjectID != p.ProjectID || r.Zone != p.Zone || r.WorkspaceID != p.WorkspaceID || r.TargetRepoID != p.RepoID || r.State != ReleaseReleased {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, r.Deployment.DeployedAt)
+		if err != nil {
+			continue
+		}
+		if at.After(latest) || at.Equal(latest) && r.ReleaseID > chosen.ReleaseID {
+			latest, chosen = at, r
+		}
+	}
+	return chosen.Version
 }

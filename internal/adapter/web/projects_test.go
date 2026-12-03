@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
@@ -115,8 +116,12 @@ func TestProjectsCRUDPersistenceZoneIsolationValidateAndReleaseBinding(t *testin
 	}
 
 	// 6. Creating a release with project_id automatically inherits project defaults & milestones.
+	if rec := doReq(http.MethodPost, "/api/releases", "mgr-tok", `{"release_id":"first","project_id":"orders","version":"1","title":"first"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "rollback_ref") {
+		t.Fatalf("first target deployment requires a rollback reference: %d %s", rec.Code, rec.Body.String())
+	}
 	relRec := doReq(http.MethodPost, "/api/releases", "mgr-tok", `{
 		"release_id": "REL-PROJ-1",
+		"rollback_ref": "v0.9.0",
 		"project_id": "orders",
 		"version": "v1.0.0",
 		"title": "Orders v1.0.0"

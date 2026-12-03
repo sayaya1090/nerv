@@ -1962,11 +1962,6 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Offer a deterministic, repository-bound internal agent and repo HEAD/workflow/project defaults for each release target.
-	type repoCommitSummary struct {
-		SHA      string `json:"sha"`
-		ShortSHA string `json:"short_sha"`
-		Subject  string `json:"subject"`
-	}
 	type repoReleaseDefaults struct {
 		HeadSHA          string              `json:"head_sha,omitempty"`
 		ShortSHA         string              `json:"short_sha,omitempty"`
@@ -2019,26 +2014,10 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 						def.DefaultBranch = br
 					}
 				}
-				if rawLog, gErr := exec.CommandContext(gitCtx, "git", "-C", repoPath, "log", "-n", "8", "--format=%H%x09%h%x09%s").Output(); gErr == nil {
-					for _, line := range strings.Split(strings.TrimSpace(string(rawLog)), "\n") {
-						parts := strings.SplitN(line, "\t", 3)
-						if len(parts) < 2 || strings.TrimSpace(parts[0]) == "" {
-							continue
-						}
-						subj := ""
-						if len(parts) == 3 {
-							subj = strings.TrimSpace(parts[2])
-						}
-						if def.HeadSHA == "" {
-							def.HeadSHA = strings.TrimSpace(parts[0])
-							def.ShortSHA = strings.TrimSpace(parts[1])
-						}
-						def.Commits = append(def.Commits, repoCommitSummary{
-							SHA:      strings.TrimSpace(parts[0]),
-							ShortSHA: strings.TrimSpace(parts[1]),
-							Subject:  subj,
-						})
-					}
+				def.Commits = releaseCommits(gitCtx, repoPath, "HEAD")
+				if len(def.Commits) > 0 {
+					def.HeadSHA = def.Commits[0].SHA
+					def.ShortSHA = def.Commits[0].ShortSHA
 				}
 				gitCancel()
 				if st, sErr := os.Stat(filepath.Join(repoPath, ".nerv", "release-milestones.toml")); sErr == nil && !st.IsDir() {
@@ -2097,6 +2076,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		"cases":            caseList,
 		"connectors":       zoneConns,
 		"projects":         s.svc.ListProjects(z),
+		"release_targets":  s.releaseTargetDefaults(r.Context(), s.svc.ListProjects(z), rels, z),
 		"workspaces":       s.svc.Workspaces(),
 		"seat_ids":         seatIDs,
 		"release_planners": planners,
@@ -3768,7 +3748,7 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		freezeDate = relDate
 	}
 	rollback := strings.TrimSpace(req.RollbackRef)
-	if rollback == "" {
+	if rollback == "" && strings.TrimSpace(req.ProjectID) == "" {
 		rollback = "HEAD~1"
 	}
 	envName := delivery.DeployEnvironment(strings.TrimSpace(req.Environment))

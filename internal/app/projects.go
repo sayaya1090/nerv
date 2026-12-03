@@ -313,17 +313,7 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 	}
 	if strings.TrimSpace(rel.Deployment.RollbackRef) == "" && p.RollbackRefPolicy == "last_deployed_tag" && s.store != nil {
 		if rels, err := s.ListReleases(ctx, zone.Secure); err == nil {
-			var latestVer string
-			for _, prev := range rels {
-				if prev.State == delivery.ReleaseReleased && prev.ProjectID == p.ProjectID {
-					if prev.Version > latestVer {
-						latestVer = prev.Version
-					}
-				}
-			}
-			if latestVer != "" {
-				rel.Deployment.RollbackRef = latestVer
-			}
+			rel.Deployment.RollbackRef = p.LastDeployedTag(rels)
 		}
 	}
 	if rel.TargetRepoID != p.RepoID {
