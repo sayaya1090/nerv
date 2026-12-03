@@ -3656,6 +3656,17 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SessionID string `json:"session_id,omitempty"`
 		Question  string `json:"question"`
+		Context   *struct {
+			Page         string `json:"page,omitempty"`
+			Path         string `json:"path,omitempty"`
+			Zone         string `json:"zone,omitempty"`
+			WorkspaceID  string `json:"workspace_id,omitempty"`
+			FocusedKind       string `json:"focused_kind,omitempty"`
+			FocusedID         string `json:"focused_id,omitempty"`
+			FocusedLabel      string `json:"focused_label,omitempty"`
+			LastChangeTarget  string `json:"last_change_target,omitempty"`
+			LastChangeSummary string `json:"last_change_summary,omitempty"`
+		} `json:"context,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -3664,15 +3675,52 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 		ws, ok := s.svc.Workspace(id)
 		seats, err := s.svc.ListSeats(r.Context(), zone.Secure)
 		st := seats[seatID]
-		if !ok || err != nil || st.Zone != zone.Secure || !slices.Contains(ws.Seats, seatID) || !slices.ContainsFunc(s.svc.ListProjects(zone.Secure), func(p delivery.Project) bool {
+		inWS := ok && err == nil && st.Zone == zone.Secure && slices.Contains(ws.Seats, seatID)
+		isPlanner := inWS && slices.ContainsFunc(s.svc.ListProjects(zone.Secure), func(p delivery.Project) bool {
 			return p.WorkspaceID == id && p.Zone == zone.Secure && p.RepoID == st.RepoID && p.DefaultPlannerSeat == seatID
-		}) {
+		})
+		if !(inWS && (req.Context != nil || isPlanner)) {
 			writeJSONError(w, 403, "planner outside workspace")
 			return
 		}
-		req.SessionID = ""
+		if req.Context == nil {
+			req.SessionID = ""
+		}
 	}
-	inq, err := s.svc.AskSeatDirectly(r.Context(), zone.Secure, seatID, req.SessionID, req.Question)
+	question := strings.TrimSpace(req.Question)
+	if req.Context != nil {
+		var ctxLines []string
+		if p := strings.TrimSpace(req.Context.Page); p != "" {
+			ctxLines = append(ctxLines, "현재 화면: "+p+" ("+strings.TrimSpace(req.Context.Path)+")")
+		}
+		if z := strings.TrimSpace(req.Context.Zone); z != "" {
+			ctxLines = append(ctxLines, "구역: "+z)
+		}
+		if ws := strings.TrimSpace(req.Context.WorkspaceID); ws != "" {
+			ctxLines = append(ctxLines, "워크스페이스: "+ws)
+		}
+		if fid := strings.TrimSpace(req.Context.FocusedID); fid != "" {
+			lbl := strings.TrimSpace(req.Context.FocusedLabel)
+			if lbl != "" && lbl != fid {
+				ctxLines = append(ctxLines, "가리키는 항목: "+fid+" ("+lbl+")")
+			} else {
+				ctxLines = append(ctxLines, "가리키는 항목: "+fid)
+			}
+		}
+		if lct := strings.TrimSpace(req.Context.LastChangeTarget); lct != "" {
+			lcs := strings.TrimSpace(req.Context.LastChangeSummary)
+			if lcs != "" {
+				ctxLines = append(ctxLines, "직전 변경 항목: "+lct+" ("+lcs+")")
+			} else {
+				ctxLines = append(ctxLines, "직전 변경 항목: "+lct)
+			}
+		}
+		if len(ctxLines) > 0 {
+			question = "[콘솔 맥락]\n" + strings.Join(ctxLines, " | ") +
+				"\n지침: 원인을 물으면 간결히 설명하고, 수정을 요청하면 필요한 부분만 변경한 뒤 무엇을 바꿨는지 첫 줄에 한 줄로 요약하세요. 대상이 모호하면 짧게 되묻고, 다음 단계까지 자동으로 진행하지 마세요.\n\n[사용자 요청]\n" + question
+		}
+	}
+	inq, err := s.svc.AskSeatDirectly(r.Context(), zone.Secure, seatID, req.SessionID, question)
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {

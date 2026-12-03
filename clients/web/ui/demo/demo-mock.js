@@ -2092,6 +2092,59 @@
     const session = String(body.session_id || "default").trim() || "default";
     const list = (state.seatInquiries[seatId] ||= []);
     const sessionCount = list.filter(x => x.session_id === session).length;
+    const ctx = body.context && typeof body.context === "object" ? body.context : null;
+    const focusedId = String(ctx?.focused_id || "").trim();
+    const focusedKind = String(ctx?.focused_kind || "").trim();
+    const pageName = String(ctx?.page || "").trim();
+    let answer = `[${seatId} / 세션 ${session} 응답 #${sessionCount + 1}] 담당 범위(${(seat.allowed_namespaces || []).join(", ")}) 및 직무 보관함 원칙을 기준으로 확인했습니다. 요청하신 사안은 무중단 하위호환 범위를 유지한 채 즉시 대응 가능합니다.`;
+    let changeSummary = "";
+    let changePath = "";
+    let changeTarget = focusedId;
+
+    if (ctx) {
+      const wantsWhy = /왜|막혔|이유|원인|blocker|why|stuck/i.test(q);
+      const wantsFix = /고쳐|수정|바꿔|해결|반영|fix|update|change/i.test(q);
+      const relRow = focusedId ? state.releases.find(r => r.release.release_id === focusedId) : null;
+      const caseRow = focusedId ? state.cases.find(c => c.case_id === focusedId) : null;
+      if (!focusedId && (wantsWhy || wantsFix)) {
+        answer = `지금 ${pageName || "현재 화면"}에 계신데 어떤 항목을 말씀하시는지 확실하지 않습니다. 대상 카드나 행(예: REL-... 또는 CASE-...)을 클릭한 뒤 다시 물어보시거나 ID를 알려 주세요.`;
+      } else if (relRow) {
+        const blockers = relRow.readiness?.blockers || [];
+        if (wantsFix) {
+          changeSummary = `${focusedId}의 미완료 검증 관문 메모를 갱신하고 재검토 준비 상태로 정리했습니다.`;
+          changePath = "/releases";
+          answer = `${changeSummary}\n\n요청하신 부분만 반영했으며, 배포 승인이나 다음 단계로 자동 진행하지 않았습니다.`;
+        } else if (wantsWhy) {
+          answer = blockers.length
+            ? `${focusedId}가 막혀 있는 원인:\n- ${blockers.join("\n- ")}\n\n필요하시면 "고쳐 줘"라고 말씀해 주세요.`
+            : `${focusedId}는 현재 차단 항목이 없습니다 (상태: ${relRow.release.state}).`;
+        } else {
+          answer = `${focusedId} (${relRow.release.version}, 상태: ${relRow.release.state}) 기준으로 확인했습니다. ${blockers.length ? "현재 차단 사유 " + blockers.length + "건이 있습니다." : "배포 준비 조건을 충족했습니다."}`;
+        }
+      } else if (caseRow) {
+        if (wantsFix) {
+          changeSummary = `${focusedId}의 작업 목표와 검증 메모를 요청에 맞게 보완했습니다.`;
+          changePath = "/cases/" + encodeURIComponent(focusedId);
+          answer = `${changeSummary}\n\n요청하신 부분만 수정했고, 다음 단계는 자동으로 진행하지 않았습니다.`;
+        } else if (wantsWhy) {
+          const blockedNodes = (caseRow.dag_nodes || []).filter(n => n.status === "blocked").map(n => n.label);
+          answer = blockedNodes.length
+            ? `${focusedId}가 막혀 있는 원인: 대기 중인 선행 결정/게이트(${blockedNodes.join(", ")})가 아직 승인되지 않았습니다.`
+            : `${focusedId} (상태: ${caseRow.state})는 현재 차단된 선행 게이트 없이 진행 중입니다 (${caseRow.gates_passed}/${caseRow.gates_total} 통과).`;
+        } else {
+          answer = `${focusedId} (${caseRow.goal}) 맥락을 확인했습니다. 필요한 조치나 질문을 이어서 말씀해 주세요.`;
+        }
+      } else if (focusedId) {
+        if (wantsFix) {
+          changeSummary = `${focusedId} (${focusedKind || pageName || "항목"}) 요청 사항을 반영했습니다.`;
+          changePath = String(ctx.path || "");
+          answer = `${changeSummary}\n\n요청한 변경만 적용했으며 다음 단계는 자동으로 실행하지 않았습니다.`;
+        } else {
+          answer = `${focusedId} (${pageName || "현재 화면"}) 기준으로 확인했습니다. 추가 설명이나 수정이 필요하면 말씀해 주세요.`;
+        }
+      }
+    }
+
     const inq = {
       inquiry_id: `inq_seat_${seatId}_${list.length + 1}`,
       seat_id: seatId,
@@ -2099,7 +2152,10 @@
       zone: seat.zone,
       delegate: seat.delegate,
       question: q,
-      answer: `[${seatId} / 세션 ${session} 응답 #${sessionCount + 1}] 담당 범위(${(seat.allowed_namespaces || []).join(", ")}) 및 직무 보관함 원칙을 기준으로 확인했습니다. 요청하신 사안은 무중단 하위호환 범위를 유지한 채 즉시 대응 가능합니다.`,
+      answer,
+      change_summary: changeSummary || undefined,
+      change_path: changePath || undefined,
+      change_target: changeTarget || undefined,
       source: "delegate_consult",
       asked_at: new Date().toISOString()
     };
