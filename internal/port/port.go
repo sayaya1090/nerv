@@ -340,6 +340,16 @@ type CIStatusProvider interface {
 	FetchCommitCIStatus(ctx context.Context, commitSHA string, requiredWorkflows []string) ([]delivery.CIWorkflowCheck, error)
 }
 
+// CIJobProvider returns job evidence from the exact run selected by CIStatusProvider.
+type CIJobProvider interface {
+	FetchReleaseJobs(context.Context, delivery.CIWorkflowCheck) (map[string]bool, error)
+}
+
+// ReleaseWorkflowDispatcher starts a configured workflow for a candidate at a named ref.
+type ReleaseWorkflowDispatcher interface {
+	DispatchReleaseWorkflow(ctx context.Context, workflow, ref, sha string) error
+}
+
 // KnowledgeDocProvider is implemented by document/runbook connectors (e.g. Confluence)
 // to pin page versions and content hashes onto Case/Decision references without treating them as approved canon.
 type KnowledgeDocProvider interface {

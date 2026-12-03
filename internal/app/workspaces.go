@@ -60,7 +60,21 @@ func (s *Service) validateReleaseWorkspace(ctx context.Context, rel delivery.Rel
 	if !ok || rel.TargetRepoID != "" && !slices.Contains(ws.Repositories, rel.TargetRepoID) {
 		return errors.New("release repository outside workspace")
 	}
-	for _, id := range append(slices.Clone(rel.IncludedCases), rel.Deployment.DeployCaseID) {
+	caseIDs := append(slices.Clone(rel.IncludedCases), rel.Deployment.DeployCaseID)
+	if len(rel.IncludedIssue) > 0 {
+		issues, err := s.ListIssues(ctx, rel.Zone)
+		if err != nil {
+			return err
+		}
+		for _, id := range rel.IncludedIssue {
+			issue, ok := issues[id]
+			if !ok || issue.ActiveCaseID == "" {
+				return errors.New("release issue outside workspace or zone")
+			}
+			caseIDs = append(caseIDs, issue.ActiveCaseID)
+		}
+	}
+	for _, id := range caseIDs {
 		if id == "" {
 			continue
 		}

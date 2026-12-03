@@ -30,6 +30,8 @@ func (m MilestoneSource) Valid() bool {
 
 // ProjectMilestoneSpec defines one default release verification milestone on a Project.
 type ProjectMilestoneSpec struct {
+	Environment string            `json:"environment,omitempty"`
+	TestKind    string            `json:"test_kind,omitempty"`
 	MilestoneID string            `json:"milestone_id"`
 	Title       string            `json:"title"`
 	Mode        string            `json:"mode,omitempty"`      // "manual" | "ci_auto"
@@ -185,6 +187,7 @@ func ValidateProject(p Project) error {
 		return fmt.Errorf("invalid repo_milestone_file %q (must be a relative repository path)", p.RepoMilestoneFile)
 	}
 	seen := make(map[string]bool, len(p.Milestones))
+	environmentJobs := map[string]string{}
 	for _, m := range p.Milestones {
 		if m.MilestoneID == "" {
 			return errors.New("milestone_id is required for every project milestone")
@@ -199,6 +202,13 @@ func ValidateProject(p Project) error {
 			return fmt.Errorf("invalid milestone mode %q for %s", m.Mode, m.MilestoneID)
 		}
 		if m.Mode == "ci_auto" {
+			for _, job := range environmentJobNames(m) {
+				key := strings.ToLower(m.Workflow) + "\x00" + job
+				if env, ok := environmentJobs[key]; ok && env != m.Environment {
+					return fmt.Errorf("environments require distinct workflow or job evidence for %s", m.Workflow)
+				}
+				environmentJobs[key] = m.Environment
+			}
 			if m.Workflow == "" {
 				return fmt.Errorf("workflow is required for ci_auto milestone %q", m.MilestoneID)
 			}
@@ -208,4 +218,15 @@ func ValidateProject(p Project) error {
 		}
 	}
 	return nil
+}
+
+func environmentJobNames(m ProjectMilestoneSpec) []string {
+	if len(m.Platforms) == 0 {
+		return []string{""}
+	}
+	var jobs []string
+	for _, job := range m.Platforms {
+		jobs = append(jobs, job)
+	}
+	return jobs
 }

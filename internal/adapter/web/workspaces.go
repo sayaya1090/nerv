@@ -68,6 +68,21 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
+	if current.Role != "viewer" && z == zone.Secure && (pattern == "POST /api/releases" || pattern == "POST /api/seats/{seatID}/ask") {
+		r.Header.Set("X-Nerv-Workspace", current.ID)
+		s.mux.ServeHTTP(w, r)
+		return
+	}
+	if current.Role != "viewer" && pattern == "POST /api/releases/{releaseID}/tests" {
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/releases/"), "/tests")
+		rels, err := s.svc.ListReleases(r.Context(), z)
+		if err != nil || rels[id].WorkspaceID != current.ID {
+			writeJSONError(w, 404, "release unavailable")
+			return
+		}
+		s.mux.ServeHTTP(w, r)
+		return
+	}
 	switch {
 	case r.Method == "POST" && r.URL.Path == "/api/stream/ticket":
 		s.issueStreamTicket(w, r, current.ID)
@@ -146,10 +161,52 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		for _, id := range slices.Sorted(maps.Keys(rels)) {
 			rel := rels[id]
 			if rel.WorkspaceID == current.ID {
-				rows = append(rows, map[string]any{"release": map[string]any{"workspace_id": current.ID, "release_id": rel.ReleaseID, "version": rel.Version, "title": rel.Title, "state": rel.State, "zone": rel.Zone, "release_date": rel.ReleaseDate, "target_repo_id": rel.TargetRepoID}})
+				if rel.State.CanDeploy() && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
+					report, _ := s.svc.InspectCommitCI(r.Context(), rel, rel.Deployment.CandidateSHA, z)
+					rel.ProjectCIMilestones(report)
+				}
+				rows = append(rows, map[string]any{"release": map[string]any{"workspace_id": current.ID, "release_id": rel.ReleaseID, "version": rel.Version, "title": rel.Title, "state": rel.State, "zone": rel.Zone, "release_date": rel.ReleaseDate, "target_repo_id": rel.TargetRepoID, "project_id": rel.ProjectID, "test_schedule": rel.TestSchedule}})
 			}
 		}
-		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "releases": rows, "projects": slices.DeleteFunc(s.svc.ListProjects(z), func(p delivery.Project) bool { return p.WorkspaceID != current.ID })})
+		profiles := slices.DeleteFunc(s.svc.ListProjects(z), func(p delivery.Project) bool { return p.WorkspaceID != current.ID })
+		planners := map[string]string{}
+		for _, p := range profiles {
+			if p.DefaultPlannerSeat != "" && p.Zone == z {
+				planners[p.RepoID] = p.DefaultPlannerSeat
+			}
+		}
+		caseIDs, err := s.store.ListCases(r.Context())
+		if err != nil {
+			writeJSONError(w, 500, "cannot read workspace cases")
+			return
+		}
+		visibleCases := map[string]bool{}
+		cases := []map[string]string{}
+		for _, id := range caseIDs {
+			c, err := s.svc.LoadCase(r.Context(), id)
+			if err != nil {
+				writeJSONError(w, 500, "cannot read workspace case")
+				return
+			}
+			if c != nil && c.WorkspaceID == current.ID && (z == zone.Secure || c.Zone == z) {
+				visibleCases[c.ID] = true
+				cases = append(cases, map[string]string{"case_id": c.ID, "goal": c.Goal, "state": string(c.State), "zone": string(c.Zone)})
+			}
+		}
+		issues, err := s.svc.ListIssues(r.Context(), z)
+		if err != nil {
+			writeJSONError(w, 500, "cannot read workspace issues")
+			return
+		}
+		items := []map[string]string{}
+		for _, key := range slices.Sorted(maps.Keys(issues)) {
+			issue := issues[key]
+			if visibleCases[issue.ActiveCaseID] {
+				items = append(items, map[string]string{"issue_id": issue.IssueID, "title": issue.Title, "status": string(issue.Status), "active_case_id": issue.ActiveCaseID})
+			}
+		}
+		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "releases": rows, "projects": profiles, "cases": cases, "issues": items, "release_planners": planners, "can_plan_workspace_release": current.Role != "viewer" && z == zone.Secure && len(profiles) > 0})
+
 	case r.Method == "GET" && r.URL.Path == "/api/projects":
 		profiles := s.svc.ListProjects(z)
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "projects": slices.DeleteFunc(profiles, func(p delivery.Project) bool { return p.WorkspaceID != current.ID })})

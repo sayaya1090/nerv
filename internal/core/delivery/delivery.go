@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -235,6 +236,14 @@ func (ms MilestoneStatus) Valid() bool {
 
 // TestMilestone represents one scheduled test or audit gate on the Release calendar.
 type TestMilestone struct {
+	VerifyWith   string            `json:"verify_with,omitempty"`
+	Trigger      string            `json:"trigger,omitempty"`
+	Workflow     string            `json:"workflow,omitempty"`
+	Environment  string            `json:"environment,omitempty"`
+	TestKind     string            `json:"test_kind,omitempty"`
+	RequiredJobs map[string]string `json:"required_jobs,omitempty"`
+	VerifiedSHA  string            `json:"verified_sha,omitempty"`
+
 	MilestoneID     string          `json:"milestone_id"`
 	Title           string          `json:"title"`
 	OwnerSeat       string          `json:"owner_seat,omitempty"`
@@ -303,15 +312,17 @@ const (
 
 // CIWorkflowCheck captures the latest or currently-running CI execution strictly matching (Repo, Workflow, CommitSHA).
 type CIWorkflowCheck struct {
-	Provider    string        `json:"provider"`
-	Repo        string        `json:"repo"`
-	Workflow    string        `json:"workflow"`
-	CommitSHA   string        `json:"commit_sha"`
-	Status      CIStatusState `json:"status"`
-	Conclusion  string        `json:"conclusion,omitempty"`
-	RunID       string        `json:"run_id,omitempty"`
-	CompletedAt string        `json:"completed_at,omitempty"`
-	RunURL      string        `json:"run_url,omitempty"`
+	Attempt     int             `json:"attempt,omitempty"`
+	Provider    string          `json:"provider"`
+	Repo        string          `json:"repo"`
+	Workflow    string          `json:"workflow"`
+	CommitSHA   string          `json:"commit_sha"`
+	Status      CIStatusState   `json:"status"`
+	Conclusion  string          `json:"conclusion,omitempty"`
+	RunID       string          `json:"run_id,omitempty"`
+	CompletedAt string          `json:"completed_at,omitempty"`
+	RunURL      string          `json:"run_url,omitempty"`
+	Jobs        map[string]bool `json:"jobs,omitempty"`
 }
 
 // ReleaseCIReport aggregates required workflow checks for a Release's pinned candidate_sha.
@@ -534,21 +545,28 @@ type VerifiedDecision struct {
 }
 
 // Release coordinates code freeze, test schedules, included Cases/Issues, and deployment sign-off.
+type TestDispatch struct {
+	CandidateSHA string    `json:"candidate_sha"`
+	PreviousRun  string    `json:"previous_run,omitempty"`
+	RequestedAt  time.Time `json:"requested_at"`
+}
+
 type Release struct {
-	WorkspaceID   string          `json:"workspace_id,omitempty"`
-	ProjectID     string          `json:"project_id,omitempty"`
-	TargetRepoID  string          `json:"target_repo_id,omitempty"`
-	ReleaseID     string          `json:"release_id"`
-	Version       string          `json:"version"`
-	Title         string          `json:"title"`
-	Zone          zone.Zone       `json:"zone"`
-	State         ReleaseState    `json:"state"`
-	FreezeDate    string          `json:"freeze_date"`
-	ReleaseDate   string          `json:"release_date"`
-	IncludedCases []string        `json:"included_cases,omitempty"`
-	IncludedIssue []string        `json:"included_issues,omitempty"`
-	TestSchedule  []TestMilestone `json:"test_schedule"`
-	Deployment    DeploymentPlan  `json:"deployment"`
+	TestDispatches map[string]TestDispatch `json:"test_dispatches,omitempty"`
+	WorkspaceID    string                  `json:"workspace_id,omitempty"`
+	ProjectID      string                  `json:"project_id,omitempty"`
+	TargetRepoID   string                  `json:"target_repo_id,omitempty"`
+	ReleaseID      string                  `json:"release_id"`
+	Version        string                  `json:"version"`
+	Title          string                  `json:"title"`
+	Zone           zone.Zone               `json:"zone"`
+	State          ReleaseState            `json:"state"`
+	FreezeDate     string                  `json:"freeze_date"`
+	ReleaseDate    string                  `json:"release_date"`
+	IncludedCases  []string                `json:"included_cases,omitempty"`
+	IncludedIssue  []string                `json:"included_issues,omitempty"`
+	TestSchedule   []TestMilestone         `json:"test_schedule"`
+	Deployment     DeploymentPlan          `json:"deployment"`
 }
 
 // ReadinessReport summarizes whether a Release is safe to deploy and lists human-readable blockers.
@@ -582,6 +600,16 @@ func ValidateRelease(r Release) error {
 	if len(r.TestSchedule) == 0 {
 		return errors.New("release must declare at least one test_schedule milestone")
 	}
+	seen := make(map[string]bool, len(r.TestSchedule))
+	for _, m := range r.TestSchedule {
+		if strings.TrimSpace(m.MilestoneID) == "" || seen[m.MilestoneID] {
+			return fmt.Errorf("missing or duplicate milestone ID %q", m.MilestoneID)
+		}
+		seen[m.MilestoneID] = true
+		if m.VerifyWith != "" && m.Workflow == "" {
+			return fmt.Errorf("unresolved automatic test binding %q", m.VerifyWith)
+		}
+	}
 	if strings.TrimSpace(r.Deployment.RollbackRef) == "" {
 		return errors.New("deployment.rollback_ref is required before planning a release")
 	}
@@ -596,7 +624,7 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 		MilestonesTotal: len(r.TestSchedule),
 	}
 	for _, m := range r.TestSchedule {
-		if m.Status == MilestonePassed {
+		if m.Status == MilestonePassed && (m.Workflow == "" || m.VerifiedSHA != "" && m.VerifiedSHA == r.Deployment.CandidateSHA) {
 			rep.MilestonesPassed++
 			continue
 		}
@@ -905,5 +933,44 @@ func buildExternalLink(ref, explicitURL string, isPR bool, origins map[string]st
 
 	default:
 		return ExternalLink{Provider: prov, Kind: "tracker", Ref: ref, Label: prov + ":" + rest, URL: safeURL}
+	}
+}
+
+// ProjectCIMilestones derives automatic test results solely from the pinned candidate's CI runs.
+func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
+	for i := range r.TestSchedule {
+		m := &r.TestSchedule[i]
+		if m.Workflow == "" {
+			continue
+		}
+		m.Status, m.VerifiedSHA, m.CompletedAt, m.ArtifactURI = MilestonePending, "", "", ""
+		if report == nil || report.Error != "" || report.CandidateSHA == "" || report.CandidateSHA != r.Deployment.CandidateSHA || report.Connector != r.Deployment.Connector {
+			continue
+		}
+		for _, check := range report.Checks {
+			if check.Workflow != m.Workflow || check.CommitSHA != report.CandidateSHA || check.Repo != report.Repo || check.RunID == "" {
+				continue
+			}
+			m.ArtifactURI = check.RunURL
+			switch check.Status {
+			case CIStatusRunning:
+				m.Status = MilestoneRunning
+			case CIStatusFailed, CIStatusCancelled:
+				m.Status = MilestoneFailed
+			case CIStatusPassed:
+				m.Status = MilestonePassed
+				for _, job := range m.RequiredJobs {
+					if !check.Jobs[job] {
+						m.Status = MilestoneFailed
+						break
+					}
+				}
+				if m.Status == MilestonePassed {
+					m.VerifiedSHA = check.CommitSHA
+					m.CompletedAt = check.CompletedAt
+				}
+			}
+			break
+		}
 	}
 }

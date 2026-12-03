@@ -168,6 +168,20 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 		rep.Error = err.Error()
 		return rep, nil
 	}
+	for i := range checks {
+		check := &checks[i]
+		if check.Status != delivery.CIStatusPassed || !slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow == check.Workflow && len(m.RequiredJobs) > 0 }) {
+			continue
+		}
+		if jobs, ok := ciProv.(port.CIJobProvider); ok {
+			check.Jobs, err = jobs.FetchReleaseJobs(ctx, *check)
+		}
+		if err != nil {
+			rep.Error = err.Error()
+			rep.OverallStatus = delivery.CIStatusMissing
+			return rep, nil
+		}
+	}
 	rep.OverallStatus = aggregateCIStatus(checks)
 	return rep, nil
 }

@@ -504,6 +504,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/projects/{projectID}/validate", s.handleValidateProject)
 	s.mux.HandleFunc("GET /api/releases", s.handleReleases)
 	s.mux.HandleFunc("GET /api/releases/ci", s.handleReleasesCI)
+	s.mux.HandleFunc("POST /api/releases/{releaseID}/tests", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.svc.StartReleaseTests(r.Context(), r.PathValue("releaseID"), true); err != nil {
+			writeJSONError(w, 409, err.Error())
+			return
+		}
+		writeNoStoreJSON(w, 200, map[string]bool{"checked": true})
+	})
 	s.mux.HandleFunc("POST /api/releases", s.handlePlanRelease)
 	s.mux.HandleFunc("PATCH /api/releases/{releaseID}", s.handleUpdateReleasePlan)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/milestones/{milestoneID}", s.handleUpdateReleaseMilestone)
@@ -1828,6 +1835,9 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if rel.State.CanDeploy() {
+			rel.ProjectCIMilestones(ciRep)
+		}
 		var goRep *delivery.ReleaseGitOpsReport
 		if rep, goErr := s.svc.InspectAppGitOps(r.Context(), rel, z); goErr == nil && rep != nil {
 			goRep = rep
@@ -1934,25 +1944,18 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		ShortSHA string `json:"short_sha"`
 		Subject  string `json:"subject"`
 	}
-	type repoMilestoneSuggestion struct {
-		MilestoneID string `json:"milestone_id"`
-		Title       string `json:"title"`
-		Mode        string `json:"mode"`
-		Workflow    string `json:"workflow,omitempty"`
-	}
 	type repoReleaseDefaults struct {
-		HeadSHA             string                    `json:"head_sha,omitempty"`
-		ShortSHA            string                    `json:"short_sha,omitempty"`
-		DefaultBranch       string                    `json:"default_branch,omitempty"`
-		Commits             []repoCommitSummary       `json:"commits,omitempty"`
-		Workflows           []string                  `json:"workflows,omitempty"`
-		Connector           string                    `json:"connector,omitempty"`
-		GitOpsConnector     string                    `json:"gitops_connector,omitempty"`
-		GitOpsApp           string                    `json:"gitops_app,omitempty"`
-		CanaryConnector     string                    `json:"canary_connector,omitempty"`
-		PlannerSeat         string                    `json:"planner_seat,omitempty"`
-		HasMilestoneFile    bool                      `json:"has_milestone_file,omitempty"`
-		SuggestedMilestones []repoMilestoneSuggestion `json:"suggested_milestones,omitempty"`
+		HeadSHA          string              `json:"head_sha,omitempty"`
+		ShortSHA         string              `json:"short_sha,omitempty"`
+		DefaultBranch    string              `json:"default_branch,omitempty"`
+		Commits          []repoCommitSummary `json:"commits,omitempty"`
+		Workflows        []string            `json:"workflows,omitempty"`
+		Connector        string              `json:"connector,omitempty"`
+		GitOpsConnector  string              `json:"gitops_connector,omitempty"`
+		GitOpsApp        string              `json:"gitops_app,omitempty"`
+		CanaryConnector  string              `json:"canary_connector,omitempty"`
+		PlannerSeat      string              `json:"planner_seat,omitempty"`
+		HasMilestoneFile bool                `json:"has_milestone_file,omitempty"`
 	}
 	planners := map[string]string{}
 	repoHeads := map[string]repoReleaseDefaults{}
@@ -2030,37 +2033,6 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 					}
 					slices.Sort(def.Workflows)
 				}
-			}
-			for idx, wf := range def.Workflows {
-				if idx >= 4 {
-					break
-				}
-				base := strings.TrimSuffix(strings.TrimSuffix(wf, ".yaml"), ".yml")
-				lower := strings.ToLower(base)
-				title := "CI 검증 (" + wf + ")"
-				switch {
-				case strings.Contains(lower, "e2e"):
-					title = "E2E 통합 테스트"
-				case strings.Contains(lower, "release"):
-					title = "릴리즈 검증 워크플로"
-				case strings.Contains(lower, "sec") || strings.Contains(lower, "audit"):
-					title = "보안·감사 검증"
-				case lower == "ci" || strings.Contains(lower, "test") || strings.Contains(lower, "build"):
-					title = "CI 빌드 및 단위 테스트"
-				}
-				def.SuggestedMilestones = append(def.SuggestedMilestones, repoMilestoneSuggestion{
-					MilestoneID: base,
-					Title:       title,
-					Mode:        "ci_auto",
-					Workflow:    wf,
-				})
-			}
-			if len(def.SuggestedMilestones) == 0 {
-				def.SuggestedMilestones = append(def.SuggestedMilestones, repoMilestoneSuggestion{
-					MilestoneID: "smoke",
-					Title:       "출시 전 스모크 검증",
-					Mode:        "manual",
-				})
 			}
 			repoHeads[repo] = def
 		}
@@ -3683,6 +3655,18 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
+	if id := r.Header.Get("X-Nerv-Workspace"); id != "" {
+		ws, ok := s.svc.Workspace(id)
+		seats, err := s.svc.ListSeats(r.Context(), zone.Secure)
+		st := seats[seatID]
+		if !ok || err != nil || st.Zone != zone.Secure || !slices.Contains(ws.Seats, seatID) || !slices.ContainsFunc(s.svc.ListProjects(zone.Secure), func(p delivery.Project) bool {
+			return p.WorkspaceID == id && p.Zone == zone.Secure && p.RepoID == st.RepoID && p.DefaultPlannerSeat == seatID
+		}) {
+			writeJSONError(w, 403, "planner outside workspace")
+			return
+		}
+		req.SessionID = ""
+	}
 	inq, err := s.svc.AskSeatDirectly(r.Context(), zone.Secure, seatID, req.SessionID, req.Question)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -3820,6 +3804,25 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 			DeployDecisionID:  depDec,
 		},
 	}
+	for i, m := range rel.TestSchedule {
+		if m.Workflow != "" || m.Trigger != "" || m.VerifiedSHA != "" || m.WaiveDecisionID != "" || m.Status != "" && m.Status != delivery.MilestonePending {
+			writeJSONError(w, 400, "new test steps must be pending; use verify_with for an automatic test")
+			return
+		}
+		rel.TestSchedule[i].Status = delivery.MilestonePending
+	}
+	if id := r.Header.Get("X-Nerv-Workspace"); id != "" {
+		p, ok := s.svc.GetProject(rel.ProjectID, zone.Secure)
+		if !ok || p.WorkspaceID != id || p.Zone != zone.Secure || rel.Zone != zone.Secure {
+			writeJSONError(w, 403, "release must reference a deployment target and cases in this workspace")
+			return
+		}
+		rel.WorkspaceID = id
+		rel.Deployment.Connector = p.CIConnector
+		rel.Deployment.GitOpsConnector = p.GitOpsConnector
+		rel.Deployment.GitOpsApp = p.GitOpsApp
+		rel.Deployment.CanaryConnector = p.CanaryConnector
+	}
 	if rel.ProjectID != "" {
 		if pErr := s.svc.ResolveReleaseDefaultsFromProject(r.Context(), rel.ProjectID, &rel, freezeDate, relDate); pErr != nil {
 			writeJSONError(w, http.StatusBadRequest, pErr.Error())
@@ -3834,13 +3837,6 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	if rel.Deployment.RollbackRef == "" {
 		rel.Deployment.RollbackRef = rollback
-	}
-	if len(rel.TestSchedule) == 0 {
-		rel.TestSchedule = []delivery.TestMilestone{
-			{MilestoneID: "unit_regression", Title: "단위 및 경합 회귀 테스트", PlannedDate: freezeDate, Status: delivery.MilestonePending},
-			{MilestoneID: "staging_e2e", Title: "스테이징 통합 시나리오 검증", PlannedDate: relDate, Status: delivery.MilestonePending},
-			{MilestoneID: "security_audit", Title: "보안 및 반출 감사", PlannedDate: relDate, Status: delivery.MilestonePending},
-		}
 	}
 	artURI, err := s.svc.PlanRelease(r.Context(), rel)
 	if err != nil {
@@ -3857,10 +3853,17 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	if relZone == zone.Open {
 		s.broadcastSSE(zone.Open)
 	}
+	dispatchError := ""
+	if rel.ProjectID != "" {
+		if err := s.svc.StartReleaseTests(r.Context(), rel.ReleaseID, false); err != nil {
+			dispatchError = err.Error()
+		}
+	}
 	writeNoStoreJSON(w, http.StatusCreated, map[string]any{
-		"planned":      true,
-		"release":      rel,
-		"artifact_uri": artURI,
+		"test_dispatch_error": dispatchError,
+		"planned":             true,
+		"release":             rel,
+		"artifact_uri":        artURI,
 	})
 }
 
@@ -3940,7 +3943,13 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 	if updated.Zone == zone.Open {
 		s.broadcastSSE(zone.Open)
 	}
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{"release": updated})
+	dispatchError := ""
+	if patch.CandidateSHA != nil && updated.ProjectID != "" {
+		if err := s.svc.StartReleaseTests(r.Context(), updated.ReleaseID, false); err != nil {
+			dispatchError = err.Error()
+		}
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{"release": updated, "test_dispatch_error": dispatchError})
 }
 
 func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Request) {

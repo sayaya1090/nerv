@@ -6,6 +6,7 @@ import dev.sayaya.nerv.components.Labels;
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONValue;
 import com.google.gwt.storage.client.Storage;
 import dev.sayaya.nerv.bridge.Host;
@@ -123,7 +124,7 @@ public class Releases implements EntryPoint {
         selectedCases.removeAll(stale);
         recomputeSelectedRepo(caseById);
 
-        if (Host.canManage()) {
+        if (Host.canManage() || bool(payload,"can_plan_workspace_release")) {
             panel("plan", () -> renderPlanReleasePanel(payload, cases, issues, projects),
                     cases, issues, projects, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"),
                     new ArrayList<>(selectedCases), selectedRepo, selectedProjectId, planOpen, editingReleaseId);
@@ -151,7 +152,8 @@ public class Releases implements EntryPoint {
         }
 
         panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases, new ArrayList<>(loadArchivedReleases()));
-        panel("milestones", () -> renderMilestoneKanban(releases, cases), releases, cases, showFinalizedMilestones);
+        boolean workspaceTests = bool(payload, "can_plan_workspace_release");
+        panel("milestones", () -> renderMilestoneKanban(releases, cases, workspaceTests), releases, cases, workspaceTests, showFinalizedMilestones);
         if (!releases.isEmpty()) {
             panel("releases", () -> renderReleaseKanban(releases, cases, Host.canManage()), releases, cases, showArchivedReleases, new ArrayList<>(loadArchivedReleases()));
         }
@@ -382,18 +384,8 @@ public class Releases implements EntryPoint {
             }
         }
 
-        String defaultCI = "";
         String defaultGitOps = "";
         String defaultCanary = "";
-        for (JSONValue cv : values(payload, "connectors")) {
-            JSONObject co = cv.isObject();
-            if (co == null) continue;
-            String prov = str(co, "provider");
-            String name = str(co, "name");
-            if (defaultCI.isEmpty() && ("github".equals(prov) || "gitlab".equals(prov))) defaultCI = name;
-            else if (defaultGitOps.isEmpty() && "argocd".equals(prov)) defaultGitOps = name;
-            else if (defaultCanary.isEmpty() && "prometheus".equals(prov)) defaultCanary = name;
-        }
         JSONObject repoHeads = obj(payload, "repo_heads");
         String nextRelId = str(payload, "next_release_id").trim();
         String nextVer = str(payload, "next_version").trim();
@@ -436,17 +428,10 @@ public class Releases implements EntryPoint {
         JSONObject repoDef = (repoHeads != null && !activeRepo.isEmpty()) ? obj(repoHeads, activeRepo) : null;
         String defaultHeadSha = repoDef == null ? "" : str(repoDef, "head_sha").trim();
         String defaultRepoConn = repoDef == null ? "" : str(repoDef, "connector").trim();
-        if (defaultRepoConn.isEmpty()) defaultRepoConn = defaultCI;
         if (selectedProj != null) {
-            if (!str(selectedProj, "ci_connector").trim().isEmpty()) {
-                defaultRepoConn = str(selectedProj, "ci_connector").trim();
-            }
-            if (!str(selectedProj, "gitops_connector").trim().isEmpty()) {
-                defaultGitOps = str(selectedProj, "gitops_connector").trim();
-            }
-            if (!str(selectedProj, "canary_connector").trim().isEmpty()) {
-                defaultCanary = str(selectedProj, "canary_connector").trim();
-            }
+            defaultRepoConn = str(selectedProj, "ci_connector").trim();
+            defaultGitOps = str(selectedProj, "gitops_connector").trim();
+            defaultCanary = str(selectedProj, "canary_connector").trim();
         }
         List<String> repoWorkflows = new ArrayList<>();
         if (selectedProj != null) {
@@ -455,22 +440,8 @@ public class Releases implements EntryPoint {
                 if (!"ci_auto".equals(str(ms, "mode").trim())) continue;
                 String wf = str(ms, "workflow").trim();
                 if (!wf.isEmpty()) projWfs.add(wf);
-                JSONObject plats = obj(ms, "platforms");
-                if (plats != null) {
-                    for (String pk : plats.keySet()) {
-                        String pwf = str(plats, pk).trim();
-                        if (!pwf.isEmpty()) projWfs.add(pwf);
-                    }
-                }
             }
             repoWorkflows.addAll(projWfs);
-        }
-        if (repoWorkflows.isEmpty() && repoDef != null) {
-            for (JSONValue wv : values(repoDef, "workflows")) {
-                if (wv.isString() != null && !wv.isString().stringValue().trim().isEmpty()) {
-                    repoWorkflows.add(wv.isString().stringValue().trim());
-                }
-            }
         }
         String projRollbackRef = "";
         if (selectedProj != null) {
@@ -771,7 +742,21 @@ public class Releases implements EntryPoint {
 
         panel.appendChild(adv);
 
-        ReleaseProposal proposal = isEditing ? null : new ReleaseProposal(panel, obj(payload, "release_planners"), titleInput, verInput, dateInput, () -> {
+        final JSONObject targetProfile=selectedProj;
+        JSONObject planners = obj(payload, "release_planners");
+        if (targetProfile != null) {
+            planners = new JSONObject();
+            planners.put(activeRepo, new JSONString(str(targetProfile, "default_planner_seat")));
+        }
+        ReleaseProposal proposal = isEditing ? null : new ReleaseProposal(panel, planners, titleInput, verInput, dateInput, () -> {
+            JSONObject scope = new JSONObject();
+            scope.put("candidate", new JSONString(fieldValue(shaInput).trim()));
+            scope.put("baseline", new JSONString(fieldValue(rbInput).trim()));
+            if (targetProfile != null) scope.put("target", targetProfile);
+            scope.put("cases", selectedReleaseItems(payload,"cases","case_id",fieldValue(casesInput)));
+            scope.put("issues", selectedReleaseItems(payload,"issues","issue_id",fieldValue(issuesInput)));
+            return scope.toString();
+        }, () -> {
             advancedOpen = true;
             adv.open = true;
         });
@@ -854,6 +839,25 @@ public class Releases implements EntryPoint {
         }
 
         root().appendChild(panel);
+    }
+
+    private JSONArray selectedReleaseItems(JSONObject payload, String list, String key, String csv) {
+        JSONArray selected = new JSONArray();
+        for (String raw : csv.split(",")) {
+            String id = raw.trim();
+            if (id.isEmpty()) continue;
+            JSONObject summary = new JSONObject();
+            summary.put("id", new JSONString(id));
+            for (JSONObject item : objects(payload, list)) {
+                if (id.equals(str(item,key))) {
+                    summary.put("description",new JSONString(str(item,"goal") + str(item,"title")));
+                    summary.put("external_ref",new JSONString(str(item,"external_ref")));
+                    break;
+                }
+            }
+            selected.set(selected.size(),summary);
+        }
+        return selected;
     }
 
     private static HTMLElement relTextField(HTMLElement parent, String id, String label, String placeholder, Icons.Icon icon) {
@@ -1178,7 +1182,7 @@ public class Releases implements EntryPoint {
         ).withChips(caseChips));
     }
 
-    private void renderMilestoneKanban(List<JSONObject> releases, List<JSONObject> cases) {
+    private void renderMilestoneKanban(List<JSONObject> releases, List<JSONObject> cases, boolean workspaceTests) {
         List<JSONObject> allMilestones = new ArrayList<>();
         List<String> owners = new ArrayList<>();
         List<String> relIds = new ArrayList<>();
@@ -1282,7 +1286,12 @@ public class Releases implements EntryPoint {
             field(card, Labels.t("releases.s030", "담당 에이전트"), str(m, "owner_seat"));
             field(card, Labels.t("releases.s031", "목표 일정"), str(m, "planned_date"));
             field(card, Labels.t("releases.s032", "증적 산출물"), str(m, "artifact_uri"));
-            if (canManage && !relFin) {
+            if (!str(m,"workflow").isEmpty()) {
+                field(card, "CI", str(m,"workflow"));
+                if (!str(m,"environment").isEmpty()) field(card, Labels.t("releases.testEnvironment","테스트 환경"),str(m,"environment"));
+                if (!str(m,"test_kind").isEmpty()) field(card, Labels.t("releases.testKind","테스트 종류"),str(m,"test_kind"));
+                if (!relFin && (canManage || workspaceTests)) action(card,Labels.t("releases.runTests","테스트 실행 확인 및 재시도"),()->Host.startReleaseTests(relId),false);
+            } else if (canManage && !relFin) {
                 HTMLElement foot = add(card, "footer", "");
                 if (!"passed".equals(status)) {
                     HTMLElement passBtn = textActionWithIcon(foot, Labels.t("releases.s071", "통과 처리"),

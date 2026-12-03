@@ -1652,6 +1652,8 @@ func cmdRelease(dataDir string, args []string) int {
 	switch args[0] {
 	case "plan":
 		fs := flag.NewFlagSet("release plan", flag.ContinueOnError)
+		target := fs.String("target", "", "deployment target ID")
+		milestones := fs.String("milestones", "", "comma-separated manual milestone IDs")
 		id := fs.String("id", "", "release ID (e.g. REL-2026.12.01)")
 		ver := fs.String("version", "", "semantic version (e.g. v1.4.0)")
 		title := fs.String("title", "", "release title")
@@ -1687,11 +1689,6 @@ func cmdRelease(dataDir string, args []string) int {
 			ReleaseDate:   *relDate,
 			IncludedCases: splitCSV(*casesCSV),
 			IncludedIssue: splitCSV(*issuesCSV),
-			TestSchedule: []delivery.TestMilestone{
-				{MilestoneID: "unit_regression", Title: "단위 및 경합 회귀 테스트", OwnerSeat: "backend-dev", PlannedDate: *freeze, Status: delivery.MilestonePending},
-				{MilestoneID: "staging_e2e", Title: "스테이징 통합 시나리오 검증", OwnerSeat: "qa-release", PlannedDate: *relDate, Status: delivery.MilestonePending},
-				{MilestoneID: "security_audit", Title: "보안 및 반출 감사", OwnerSeat: "security-auditor", PlannedDate: *relDate, Status: delivery.MilestonePending},
-			},
 			Deployment: delivery.DeploymentPlan{
 				Environment:       delivery.DeployEnvironment(*envName),
 				Strategy:          delivery.StrategyCanary,
@@ -1708,10 +1705,25 @@ func cmdRelease(dataDir string, args []string) int {
 				DeployDecisionID:  effectiveDepDec,
 			},
 		}
+		for _, m := range splitCSV(*milestones) {
+			rel.TestSchedule = append(rel.TestSchedule, delivery.TestMilestone{MilestoneID: m, Title: m, Status: delivery.MilestonePending, PlannedDate: *relDate})
+		}
+		if *target != "" {
+			if err := svc.ResolveReleaseDefaultsFromProject(ctx, *target, &rel, *freeze, *relDate); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+		}
 		artURI, err := svc.PlanRelease(ctx, rel)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "nerv release plan: %v\n", err)
 			return 1
+		}
+		if *target != "" {
+			if err := svc.StartReleaseTests(ctx, rel.ReleaseID, false); err != nil {
+				fmt.Fprintln(os.Stderr, "release saved; could not start tests:", err)
+				return 1
+			}
 		}
 		fmt.Printf("planned release %s (%s) -> deliverable published to Hub: %s\n", rel.ReleaseID, rel.Version, artURI)
 		return 0
@@ -1719,7 +1731,7 @@ func cmdRelease(dataDir string, args []string) int {
 	case "test":
 		fs := flag.NewFlagSet("release test", flag.ContinueOnError)
 		id := fs.String("id", "", "release ID")
-		ms := fs.String("milestone", "", "milestone ID (unit_regression|staging_e2e|security_audit)")
+		ms := fs.String("milestone", "", "configured milestone ID")
 		st := fs.String("status", "passed", "status (pending|running|passed|failed|waived)")
 		art := fs.String("artifact", "", "evidence artifact URI")
 		waiveDec := fs.String("waive-decision", "", "resolved approve_waive decision ID (required for waived)")

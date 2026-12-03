@@ -40,10 +40,12 @@ type outboundPolicyInspector interface {
 
 // ConnectorInfo summarizes a registered external connector for CLI and Web BFF inspection.
 type ConnectorInfo struct {
-	Name     string    `json:"name"`
-	Provider string    `json:"provider"`
-	Target   string    `json:"target"`
-	Zone     zone.Zone `json:"zone"`
+	CIStatus    bool      `json:"ci_status,omitempty"`
+	CanDispatch bool      `json:"can_dispatch,omitempty"`
+	Name        string    `json:"name"`
+	Provider    string    `json:"provider"`
+	Target      string    `json:"target"`
+	Zone        zone.Zone `json:"zone"`
 }
 
 // SyncSummary reports the outcome of an inbound pull or webhook sync run.
@@ -99,7 +101,9 @@ func (s *Service) ListConnectors(readerZone zone.Zone) ([]ConnectorInfo, error) 
 	out := make([]ConnectorInfo, 0, len(names))
 	for _, name := range names {
 		c := snap[name]
-		out = append(out, ConnectorInfo{
+		_, ci := c.(port.CIStatusProvider)
+		_, dispatch := c.(port.ReleaseWorkflowDispatcher)
+		out = append(out, ConnectorInfo{CIStatus: ci, CanDispatch: dispatch,
 			Name:     c.Name(),
 			Provider: c.Provider(),
 			Target:   c.Target(),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -269,6 +270,19 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 		return errors.New("release and deployment target workspaces differ")
 	}
 	rel.WorkspaceID = p.WorkspaceID
+	var policyErr error
+	p, policyErr = s.candidateTestPolicy(ctx, p, rel.Deployment.CandidateSHA)
+	if policyErr != nil {
+		return policyErr
+	}
+	if err := delivery.ValidateProject(p); err != nil {
+		return err
+	}
+	for _, m := range p.Milestones {
+		if m.Mode == "ci_auto" && m.Report != "" {
+			return fmt.Errorf("milestone %s requires report verification: configure its CI job to validate the report and use that job as evidence", m.MilestoneID)
+		}
+	}
 	rel.ProjectID = p.ProjectID
 	if strings.TrimSpace(rel.TargetRepoID) == "" {
 		rel.TargetRepoID = p.RepoID
@@ -312,35 +326,55 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 			}
 		}
 	}
-	if len(rel.TestSchedule) == 0 && len(p.Milestones) > 0 {
-		sched := make([]delivery.TestMilestone, 0, len(p.Milestones))
-		for _, m := range p.Milestones {
-			planned := relDate
-			if m.MilestoneID == "unit_regression" && freezeDate != "" {
-				planned = freezeDate
-			}
-			sched = append(sched, delivery.TestMilestone{
-				MilestoneID: m.MilestoneID,
-				Title:       m.Title,
-				OwnerSeat:   p.DefaultPlannerSeat,
-				PlannedDate: planned,
-				Status:      delivery.MilestonePending,
-			})
-		}
-		rel.TestSchedule = sched
+	if rel.TargetRepoID != p.RepoID {
+		return errors.New("selected repository does not match deployment target")
 	}
-	if len(rel.Deployment.RequiredWorkflows) == 0 {
-		var wfs []string
-		seen := make(map[string]bool)
-		for _, m := range p.Milestones {
-			if m.Mode == "ci_auto" && m.Workflow != "" && !seen[m.Workflow] {
-				seen[m.Workflow] = true
-				wfs = append(wfs, m.Workflow)
+	supplied := len(rel.TestSchedule) > 0
+	for _, spec := range p.Milestones {
+		pos := slices.IndexFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.MilestoneID == spec.MilestoneID })
+		if pos < 0 {
+			if supplied && spec.Mode != "ci_auto" {
+				continue
 			}
+			rel.TestSchedule = append(rel.TestSchedule, delivery.TestMilestone{MilestoneID: spec.MilestoneID, Title: spec.Title, OwnerSeat: p.DefaultPlannerSeat, PlannedDate: relDate, Status: delivery.MilestonePending})
+			pos = len(rel.TestSchedule) - 1
 		}
-		if len(wfs) > 0 {
-			rel.Deployment.RequiredWorkflows = wfs
+		if spec.Mode != "ci_auto" {
+			continue
 		}
+		m := &rel.TestSchedule[pos]
+		m.Status = delivery.MilestonePending
+		if p.CIConnector == "" || rel.Deployment.Connector != p.CIConnector {
+			return errors.New("automatic release tests require the CI connector configured on the deployment target")
+		}
+		m.Trigger = spec.Trigger
+		m.Workflow = spec.Workflow
+		m.Environment = spec.Environment
+		m.TestKind = spec.TestKind
+		m.RequiredJobs = maps.Clone(spec.Platforms)
+		m.VerifiedSHA = ""
+		if !slices.Contains(rel.Deployment.RequiredWorkflows, spec.Workflow) {
+			rel.Deployment.RequiredWorkflows = append(rel.Deployment.RequiredWorkflows, spec.Workflow)
+		}
+	}
+	for i := range rel.TestSchedule {
+		m := &rel.TestSchedule[i]
+		if m.VerifyWith == "" {
+			continue
+		}
+		index := slices.IndexFunc(p.Milestones, func(spec delivery.ProjectMilestoneSpec) bool {
+			return spec.MilestoneID == m.VerifyWith && spec.Mode == "ci_auto"
+		})
+		if index < 0 {
+			return fmt.Errorf("unknown automatic test binding %q", m.VerifyWith)
+		}
+		spec := p.Milestones[index]
+		m.Workflow = spec.Workflow
+		m.Environment = spec.Environment
+		m.TestKind = spec.TestKind
+		m.RequiredJobs = maps.Clone(spec.Platforms)
+		m.Status = delivery.MilestonePending
+		m.VerifiedSHA = ""
 	}
 	return nil
 }

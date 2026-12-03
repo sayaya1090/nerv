@@ -545,6 +545,7 @@ func classifyGitHubLabelsStrings(labels []string) (string, string) {
 }
 
 type glCommitStatus struct {
+	Pipeline   bool   `json:"-"`
 	ID         int64  `json:"id"`
 	SHA        string `json:"sha"`
 	Name       string `json:"name"`
@@ -593,7 +594,7 @@ func (g *GitLabConnector) FetchCommitCIStatus(ctx context.Context, commitSHA str
 				continue
 			}
 			seenID[st.ID] = true
-			if st.SHA != "" && !strings.EqualFold(strings.TrimSpace(st.SHA), cleanSHA) {
+			if !strings.EqualFold(strings.TrimSpace(st.SHA), cleanSHA) {
 				continue
 			}
 			statuses = append(statuses, st)
@@ -626,7 +627,7 @@ func (g *GitLabConnector) FetchCommitCIStatus(ctx context.Context, commitSHA str
 		if p.ID <= 0 || !strings.EqualFold(strings.TrimSpace(p.SHA), cleanSHA) {
 			continue
 		}
-		statuses = append(statuses, glCommitStatus{
+		statuses = append(statuses, glCommitStatus{Pipeline: true,
 			ID:         p.ID,
 			SHA:        p.SHA,
 			Name:       "gitlab-ci/pipeline",
@@ -650,6 +651,9 @@ func (g *GitLabConnector) FetchCommitCIStatus(ctx context.Context, commitSHA str
 		var latestDone *glCommitStatus
 		for i := range statuses {
 			st := statuses[i]
+			if (wf == "pipeline" || wf == "gitlab-ci/pipeline") && !st.Pipeline {
+				continue
+			}
 			if !strings.EqualFold(strings.TrimSpace(st.Name), wf) &&
 				!(strings.EqualFold(wf, "pipeline") && strings.EqualFold(st.Name, "gitlab-ci/pipeline")) {
 				continue
@@ -707,4 +711,53 @@ func glStatusIsInProgress(status string) bool {
 	default:
 		return false
 	}
+}
+
+// GitLab dispatches pipelines, with environment-specific jobs selected by the
+// repository CI definition. Individual status names remain observe-only.
+func (g *GitLabConnector) DispatchReleaseWorkflow(ctx context.Context, workflow, branch, sha string) error {
+	if !g.prof.AllowOutboundPush {
+		return fmt.Errorf("pipeline dispatch requires allow_outbound_push")
+	}
+	if workflow != "pipeline" && workflow != "gitlab-ci/pipeline" {
+		return fmt.Errorf("use pipeline for GitLab dispatch")
+	}
+	base := fmt.Sprintf("%s/projects/%s", g.prof.APIBaseURL, url.PathEscape(g.prof.Repo))
+	var commit struct{ ID string }
+	if _, _, err := g.doGETPage(ctx, base+"/repository/commits/"+url.PathEscape(branch), &commit); err != nil {
+		return err
+	}
+	if sha == "" || !strings.EqualFold(commit.ID, sha) {
+		return fmt.Errorf("pipeline ref no longer matches candidate SHA")
+	}
+	return g.doPOST(ctx, base+"/pipeline", map[string]string{"ref": branch})
+}
+
+func (g *GitLabConnector) FetchReleaseJobs(ctx context.Context, check delivery.CIWorkflowCheck) (map[string]bool, error) {
+	if check.Workflow != "pipeline" && check.Workflow != "gitlab-ci/pipeline" {
+		return nil, fmt.Errorf("job matrix requires a pipeline run")
+	}
+	id, err := strconv.ParseInt(check.RunID, 10, 64)
+	if err != nil || id <= 0 {
+		return nil, fmt.Errorf("invalid pipeline ID")
+	}
+	jobs := map[string]bool{}
+	for page := 1; page <= maxConnectorSyncPages; page++ {
+		var batch []struct{ Name, Status string }
+		endpoint := fmt.Sprintf("%s/projects/%s/pipelines/%d/jobs?per_page=100&page=%d", g.prof.APIBaseURL, url.PathEscape(g.prof.Repo), id, page)
+		if _, _, err := g.doGETPage(ctx, endpoint, &batch); err != nil {
+			return nil, err
+		}
+		for _, job := range batch {
+			passed := job.Status == "success"
+			if prev, ok := jobs[job.Name]; ok {
+				passed = prev && passed
+			}
+			jobs[job.Name] = passed
+		}
+		if len(batch) < 100 {
+			return jobs, nil
+		}
+	}
+	return nil, fmt.Errorf("pipeline job list is incomplete")
 }

@@ -6,7 +6,6 @@ import com.google.gwt.json.client.JSONString;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
-import elemental2.core.JsDate;
 import elemental2.dom.HTMLElement;
 import elemental2.dom.HTMLInputElement;
 
@@ -17,22 +16,20 @@ import java.util.List;
 import static dev.sayaya.nerv.components.View.*;
 
 final class ReleaseProposal {
-    // Keep revisions of this draft in the same seat session. A new form starts a new draft.
-    private final String session = "release-" + Long.toString((long) JsDate.now(), 36)
-            + "-" + Long.toString((long) (Math.random() * 0x100000000L), 36);
     private String generatedTitle = "";
     private HTMLElement target;
     private HTMLElement stepsHidden;
     private HTMLElement stepsWrap;
     private HTMLElement stepsList;
     private final List<String> stepItems = new ArrayList<>();
+    private final List<String> bindings = new ArrayList<>();
     private final JSONObject planners;
     private final HTMLElement date;
 
-    ReleaseProposal(HTMLElement panel, JSONObject planners, HTMLElement title, HTMLElement version, HTMLElement date, Runnable onDraftApplied) {
+    ReleaseProposal(HTMLElement panel, JSONObject planners, HTMLElement title, HTMLElement version, HTMLElement date, java.util.function.Supplier<String> scope, Runnable onDraftApplied) {
         this.planners = planners;
         this.date = date;
-        if (planners == null || planners.keySet().isEmpty()) return;
+
 
         HTMLElement group = add(panel, "section", "");
         group.className = "rel-proposal-box";
@@ -47,7 +44,7 @@ final class ReleaseProposal {
         HTMLElement manual = add(target, "md-select-option", "");
         manual.setAttribute("value", "");
         add(manual, "div", Labels.t("releases.noTarget", "대상 미지정")).setAttribute("slot", "headline");
-        List<String> repos = new ArrayList<>(planners.keySet());
+        List<String> repos = planners == null ? new ArrayList<>() : new ArrayList<>(planners.keySet());
         Collections.sort(repos);
         for (String repo : repos) {
             HTMLElement opt = add(target, "md-select-option", "");
@@ -73,7 +70,7 @@ final class ReleaseProposal {
         // Interactive step checklist UI replacing the raw multi-line textarea.
         stepsWrap = add(group, "div", "");
         stepsWrap.className = "rel-steps-editor";
-        stepsWrap.setAttribute("hidden", "");
+
         HTMLElement stepsHead = add(stepsWrap, "div", "");
         stepsHead.className = "rel-steps-head";
         add(stepsHead, "strong", Labels.t("releases.stepsTitle", "제안된 릴리즈 검증 단계"));
@@ -90,6 +87,7 @@ final class ReleaseProposal {
             String v = fieldValue(newStepInput).trim();
             if (v.isEmpty()) { newStepInput.focus(); return; }
             stepItems.add(v);
+            bindings.add("");
             setFieldValue(newStepInput, "");
             renderSteps();
         }, false, Icons.PLUS, false);
@@ -102,7 +100,7 @@ final class ReleaseProposal {
             target.setAttribute("disabled", "");
             status.removeAttribute("hidden");
             status.textContent = Labels.t("releases.proposing", "담당 에이전트가 초안을 작성하고 있습니다.");
-            Host.proposeRelease(str(planners, repo), repo, session, fieldValue(version), fieldValue(date), raw -> {
+            Host.proposeRelease(str(planners, repo), repo, "", fieldValue(version), fieldValue(date), scope.get(), raw -> {
                 if (!panel.isConnected) return;
                 target.removeAttribute("disabled");
                 trigger.removeAttribute("disabled");
@@ -117,10 +115,13 @@ final class ReleaseProposal {
                     setFieldValue(title, generatedTitle);
                 }
                 stepItems.clear();
+                bindings.clear();
                 for (String line : str(draft, "steps").split("\n")) {
                     String clean = line.trim();
                     if (!clean.isEmpty()) stepItems.add(clean);
                 }
+                for (com.google.gwt.json.client.JSONValue binding : values(draft, "bindings"))
+                    bindings.add(binding.isString() == null ? "" : binding.isString().stringValue());
                 renderSteps();
                 if (!stepItems.isEmpty()) {
                     stepsWrap.removeAttribute("hidden");
@@ -142,8 +143,9 @@ final class ReleaseProposal {
             if (hasAgent) button.removeAttribute("disabled");
             else button.setAttribute("disabled", "");
             stepItems.clear();
+            bindings.clear();
             renderSteps();
-            stepsWrap.setAttribute("hidden", "");
+
             if (!repo.isEmpty() && !hasAgent) {
                 status.textContent = Labels.t("releases.noPlanner", "계획을 제안받으려면 이 저장소에 내부 에이전트를 배정하세요.");
                 status.removeAttribute("hidden");
@@ -175,6 +177,12 @@ final class ReleaseProposal {
                     syncHiddenField();
                 }
             });
+            while (bindings.size() <= i) bindings.add("");
+            HTMLInputElement binding = (HTMLInputElement) add(itemRow, "input", "");
+            binding.value = bindings.get(i);
+            binding.placeholder = Labels.t("releases.testBinding","자동 검증 항목 ID (선택)");
+            binding.setAttribute("aria-label", binding.placeholder);
+            binding.addEventListener("input", e -> bindings.set(idx, binding.value.trim()));
             HTMLElement delBtn = add(itemRow, "button", "×");
             delBtn.setAttribute("type", "button");
             delBtn.className = "rel-step-del";
@@ -182,6 +190,7 @@ final class ReleaseProposal {
             delBtn.addEventListener("click", evt -> {
                 if (idx >= 0 && idx < stepItems.size()) {
                     stepItems.remove(idx);
+                    bindings.remove(idx);
                     renderSteps();
                 }
             });
@@ -189,9 +198,9 @@ final class ReleaseProposal {
     }
 
     void addTo(JSONObject body) {
-        if (target == null || fieldValue(target).isEmpty()) return;
+        if (target == null) return;
         String repo = fieldValue(target);
-        body.put("target_repo_id", new JSONString(repo));
+        if (!repo.isEmpty()) body.put("target_repo_id", new JSONString(repo));
         JSONArray schedule = new JSONArray();
         List<String> lines = new ArrayList<>();
         if (!stepItems.isEmpty()) {
@@ -206,7 +215,8 @@ final class ReleaseProposal {
             JSONObject item = new JSONObject();
             item.put("milestone_id", new JSONString("step-" + (schedule.size() + 1)));
             item.put("title", new JSONString(line.trim()));
-            item.put("owner_seat", new JSONString(str(planners, repo)));
+            if (schedule.size()<bindings.size() && !bindings.get(schedule.size()).isEmpty()) item.put("verify_with",new JSONString(bindings.get(schedule.size())));
+            if (planners != null && !repo.isEmpty()) item.put("owner_seat", new JSONString(str(planners, repo)));
             item.put("planned_date", new JSONString(fieldValue(date)));
             item.put("status", new JSONString("pending"));
             schedule.set(schedule.size(), item);

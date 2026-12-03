@@ -515,11 +515,11 @@ async function run() {
       'project management view must span full width directly below tab bar with no stale board panels or overflow: ' + JSON.stringify(projLayout));
     await ordersProjCard.locator('[data-proj-action="validate"]').click();
     await ordersProjCard.locator('.proj-validation.is-ok').waitFor();
-    // Click unregistered repo quick-add recommendation chip -> form opens pre-filled with recommended settings
+    // Selecting a repository leaves the CI connection for the operator to choose.
     await manager.locator('[data-quick-repo="payments-service"]').click();
     await manager.locator('#proj-form').waitFor();
     assert.equal(await manager.locator('#proj-id input').inputValue(), 'payments-service');
-    await manager.locator('.proj-rec-box').filter({hasText: 'github-orders'}).waitFor();
+    assert.equal(await manager.locator('#proj-ci').evaluate(el => el.value || ''), '');
     await manager.locator('#proj-name input').fill('결제 서비스');
     await manager.locator('#proj-submit-btn').click();
     await manager.getByText('새 릴리즈 프로젝트를 등록했습니다', {exact: false}).first().waitFor();

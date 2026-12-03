@@ -1,0 +1,137 @@
+package app_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+// An arbitrary adapter, workflow, environment and job exercise the same gates
+// used by the built-in GitHub and GitLab adapters.
+type labCI struct {
+	port.ExternalConnector
+	state delivery.CIStatusState
+	jobs  map[string]bool
+	calls int
+}
+
+func (*labCI) Name() string                { return "lab" }
+func (*labCI) Target() string              { return "org/controller" }
+func (*labCI) Zone() zone.Zone             { return zone.Open }
+func (*labCI) Provider() string            { return "custom-rig" }
+func (*labCI) RequiredWorkflows() []string { return nil }
+func (c *labCI) FetchCommitCIStatus(_ context.Context, sha string, _ []string) ([]delivery.CIWorkflowCheck, error) {
+	run := ""
+	if c.state != delivery.CIStatusMissing {
+		run = "run-67"
+	}
+	return []delivery.CIWorkflowCheck{{Workflow: "power-cycle", Repo: c.Target(), CommitSHA: sha, RunID: run, Status: c.state}}, nil
+}
+func (c *labCI) FetchReleaseJobs(context.Context, delivery.CIWorkflowCheck) (map[string]bool, error) {
+	return c.jobs, nil
+}
+func (c *labCI) DispatchReleaseWorkflow(context.Context, string, string, string) error {
+	c.calls++
+	return nil
+}
+
+func TestReleaseCandidateRequiresUserDefinedJobs(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci := &labCI{state: delivery.CIStatusMissing}
+	s := app.NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"lab": ci})
+	p := delivery.Project{ProjectID: "controller", RepoID: "board", Zone: zone.Open, DefaultBranch: "next", CIConnector: "lab", Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: "bench", Title: "Cold boot", Workflow: "power-cycle", Trigger: "dispatch", Mode: "ci_auto", Environment: "chamber-43", TestKind: "thermal cycling", Platforms: map[string]string{"rev-c": "bench-12", "rev-d": "bench-13"}}}}
+	if _, err = s.UpsertProject(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	r := delivery.Release{ReleaseID: "r1", Version: "1", Title: "controller", Zone: zone.Open, Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, RollbackRef: "v0", CandidateSHA: strings.Repeat("a", 40)}, TestSchedule: []delivery.TestMilestone{{MilestoneID: "case-step", Title: "Restart after voltage drop", VerifyWith: "bench"}}}
+	if err = s.ResolveReleaseDefaultsFromProject(ctx, p.ProjectID, &r, "", "2026-12-04"); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.TestSchedule) != 2 || r.TestSchedule[0].Workflow != "power-cycle" {
+		t.Fatal(r.TestSchedule)
+	}
+	if _, err = s.PlanRelease(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = s.StartReleaseTests(ctx, r.ReleaseID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ci.calls != 1 {
+		t.Fatalf("expected a single dispatch, got %d", ci.calls)
+	}
+	if _, _, err = s.UpdateReleaseMilestone(ctx, r.ReleaseID, "bench", delivery.MilestonePassed, "", "", "operator"); err == nil {
+		t.Fatal("manual pass accepted")
+	}
+	ci.state = delivery.CIStatusPassed
+	ci.jobs = map[string]bool{"bench-12": true}
+	if _, err = s.DeployRelease(ctx, r.ReleaseID, ""); !errors.Is(err, delivery.ErrReleaseNotReady) {
+		t.Fatalf("missing required environment job: %v", err)
+	}
+	ci.jobs["bench-13"] = true
+	if _, err = s.DeployRelease(ctx, r.ReleaseID, strings.Repeat("b", 40)); !errors.Is(err, delivery.ErrDeployCandidateMismatch) {
+		t.Fatalf("unexpected candidate accepted: %v", err)
+	}
+	done, err := s.DeployRelease(ctx, r.ReleaseID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range done.TestSchedule {
+		if m.Status != delivery.MilestonePassed || m.VerifiedSHA != r.Deployment.CandidateSHA {
+			t.Fatalf("missing exact candidate evidence: %+v", m)
+		}
+	}
+}
+
+func TestRepoTestPolicyUsesCandidateTree(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git: %s %v", out, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("config", "user.name", "test")
+	git("config", "user.email", "test@localhost")
+	raw := "version = 1\n[milestones.cold]\nworkflow = 'power-cycle'\nenvironment = 'bench-42'\ntest_kind = '電源試験'\n"
+	path := filepath.Join(dir, "policy.toml")
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "policy.toml")
+	git("commit", "-qm", "candidate")
+	sha := git("rev-parse", "HEAD")
+	if err := os.WriteFile(path, []byte("different working tree"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := app.NewService(nil, nil).WithRepos(map[string]string{"board": dir})
+	p := delivery.Project{ProjectID: "controller", RepoID: "board", Zone: zone.Secure, CIConnector: "lab", MilestoneSource: delivery.MilestoneSourceRepoFile, RepoMilestoneFile: "policy.toml"}
+	if _, err := s.UpsertProject(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	r := delivery.Release{Deployment: delivery.DeploymentPlan{CandidateSHA: sha}}
+	if err := s.ResolveReleaseDefaultsFromProject(t.Context(), p.ProjectID, &r, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.TestSchedule) != 1 || r.TestSchedule[0].TestKind != "電源試験" || r.TestSchedule[0].Workflow != "power-cycle" {
+		t.Fatalf("%+v", r.TestSchedule)
+	}
+}

@@ -1024,6 +1024,7 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 
 	// (d) Plan Release -> Update Milestones -> Request Waive & Deploy -> Deploy over Web API:
 	rPlan := doJSON(http.MethodPost, "/api/releases", "mgr-tok", `{
+ "test_schedule":[{"milestone_id":"unit_regression","title":"Unit","status":"pending"},{"milestone_id":"staging_e2e","title":"Integration","status":"pending"},{"milestone_id":"security_audit","title":"Audit","status":"pending"}],
 		"release_id": "REL-WEB-PLAN-1",
 		"version": "v4.0.0",
 		"title": "웹 계획 릴리즈",
@@ -1109,6 +1110,7 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 	// (f) Round-8 regressions:
 	// 1) Duplicate POST /api/releases on an already-released ID MUST return 409 Conflict and preserve released state:
 	rDupRel := doJSON(http.MethodPost, "/api/releases", "mgr-tok", `{
+ "test_schedule":[{"milestone_id":"unit_regression","title":"Unit","status":"pending"},{"milestone_id":"staging_e2e","title":"Integration","status":"pending"},{"milestone_id":"security_audit","title":"Audit","status":"pending"}],
 		"release_id": "REL-WEB-PLAN-1",
 		"version": "v4.0.1",
 		"title": "중복 덮어쓰기 시도",
@@ -1125,6 +1127,7 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 
 	// 2) Typo/nonexistent case_id on /request-deploy and /request-waive MUST return 404 without creating orphan case ledgers:
 	rPlan2 := doJSON(http.MethodPost, "/api/releases", "mgr-tok", `{
+ "test_schedule":[{"milestone_id":"unit_regression","title":"Unit","status":"pending"},{"milestone_id":"staging_e2e","title":"Integration","status":"pending"},{"milestone_id":"security_audit","title":"Audit","status":"pending"}],
 		"release_id": "REL-WEB-PLAN-2",
 		"version": "v4.1.0",
 		"title": "오타 케이스 방어 검증",

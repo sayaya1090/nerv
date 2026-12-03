@@ -528,7 +528,15 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			}
 		}
 		if patch.CandidateSHA != nil {
-			cur.Deployment.CandidateSHA = strings.TrimSpace(*patch.CandidateSHA)
+			next := strings.TrimSpace(*patch.CandidateSHA)
+			if next != cur.Deployment.CandidateSHA && cur.ProjectID != "" {
+				cur.Deployment.CandidateSHA = next
+				cur.TestSchedule = slices.DeleteFunc(cur.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" && m.VerifyWith == "" })
+				if err := s.ResolveReleaseDefaultsFromProject(ctx, cur.ProjectID, &cur, cur.FreezeDate, cur.ReleaseDate); err != nil {
+					return delivery.Release{}, err
+				}
+			}
+			cur.Deployment.CandidateSHA = next
 		}
 		if patch.RollbackRef != nil {
 			if rb := strings.TrimSpace(*patch.RollbackRef); rb != "" {
@@ -536,10 +544,18 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			}
 		}
 		if patch.Connector != nil {
+			if *patch.Connector != cur.Deployment.Connector && slices.ContainsFunc(cur.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
+				return delivery.Release{}, errors.New("CI connector is bound to automatic release tests")
+			}
 			cur.Deployment.Connector = strings.TrimSpace(*patch.Connector)
 		}
 		if patch.HasWorkflows {
 			cur.Deployment.RequiredWorkflows = slices.Clone(patch.RequiredWorkflows)
+			for _, m := range cur.TestSchedule {
+				if m.Workflow != "" && !slices.Contains(cur.Deployment.RequiredWorkflows, m.Workflow) {
+					cur.Deployment.RequiredWorkflows = append(cur.Deployment.RequiredWorkflows, m.Workflow)
+				}
+			}
 		}
 		if patch.HasCases {
 			cur.IncludedCases = slices.Clone(patch.IncludedCases)
@@ -559,6 +575,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		cur.Deployment.DeployDecisionID = ""
 		for i := range cur.TestSchedule {
 			cur.TestSchedule[i].Status = delivery.MilestonePending
+			cur.TestSchedule[i].VerifiedSHA = ""
 			cur.TestSchedule[i].CompletedAt = ""
 			cur.TestSchedule[i].ArtifactURI = ""
 			cur.TestSchedule[i].WaiveDecisionID = ""
@@ -691,6 +708,9 @@ func (s *Service) UpdateReleaseMilestone(
 		found := false
 		for i := range rel.TestSchedule {
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
+				if rel.TestSchedule[i].Workflow != "" {
+					return delivery.Release{}, "", errors.New("automatic test status is supplied by candidate CI")
+				}
 				rel.TestSchedule[i].Status = status
 				if status == delivery.MilestoneWaived {
 					rel.TestSchedule[i].WaiveDecisionID = waiveDecisionID
@@ -927,6 +947,9 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 		issues := snap.issuesForZone(rel.Zone)
 		reqSHA := strings.TrimSpace(candidateSHA)
 		if reqSHA != "" {
+			if reqSHA != rel.Deployment.CandidateSHA && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
+				return rel, delivery.ErrDeployCandidateMismatch
+			}
 			if rel.Deployment.Environment == delivery.EnvProduction {
 				approvedSHA := ""
 				if vd, hasVD := snap.resolved[rel.Deployment.DeployDecisionID]; hasVD {
@@ -938,6 +961,13 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 				}
 			}
 			rel.Deployment.CandidateSHA = reqSHA
+		}
+		if slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
+			report, err := s.InspectCommitCI(ctx, rel, rel.Deployment.CandidateSHA, rel.Zone)
+			if err != nil {
+				return rel, err
+			}
+			rel.ProjectCIMilestones(report)
 		}
 		rep := rel.CheckReadiness(issues, snap.resolved)
 		if !rep.Ready {

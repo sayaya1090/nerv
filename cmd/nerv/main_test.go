@@ -301,7 +301,7 @@ binary = "` + mockClaude + `"
 	}
 
 	// 4. End-to-end Release Plan -> Milestones -> Request-Deploy -> Inspect/Approve -> Deploy -> Rollback!
-	if code, _, errStr := captureRun(t, dataDir, "release", "plan", "-id", "REL-E2E", "-version", "v1.2.0", "-title", "배치 500 릴리즈", "-cases", "CASE-E2E", "-deploy-case", "CASE-E2E", "-deploy-decision", "dec_dep_e2e"); code != 0 {
+	if code, _, errStr := captureRun(t, dataDir, "release", "plan", "-milestones", "unit_regression,staging_e2e,security_audit", "-id", "REL-E2E", "-version", "v1.2.0", "-title", "배치 500 릴리즈", "-cases", "CASE-E2E", "-deploy-case", "CASE-E2E", "-deploy-decision", "dec_dep_e2e"); code != 0 {
 		t.Fatalf("release plan failed: %s", errStr)
 	}
 	for _, ms := range []string{"unit_regression", "staging_e2e", "security_audit"} {

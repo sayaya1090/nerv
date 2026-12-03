@@ -438,6 +438,10 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 				}
 				switch key {
+				case "environment":
+					pr.Milestones[idx].Environment = s
+				case "test_kind":
+					pr.Milestones[idx].TestKind = s
 				case "milestone_id":
 					pr.Milestones[idx].MilestoneID = strings.TrimSpace(s)
 				case "title":
@@ -1383,6 +1387,12 @@ func FormatTOML(c *Config) string {
 			}
 			if m.Report != "" {
 				fmt.Fprintf(&b, "report = %s\n", strconv.Quote(m.Report))
+			}
+			if m.Environment != "" {
+				fmt.Fprintf(&b, "environment = %s\n", strconv.Quote(m.Environment))
+			}
+			if m.TestKind != "" {
+				fmt.Fprintf(&b, "test_kind = %s\n", strconv.Quote(m.TestKind))
 			}
 			if len(m.Platforms) > 0 {
 				fmt.Fprintf(&b, "platforms = %s\n", formatInlineStringMapTOML(m.Platforms))

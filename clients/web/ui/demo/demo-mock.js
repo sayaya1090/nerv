@@ -2094,8 +2094,11 @@
       source: "delegate_consult",
       asked_at: new Date().toISOString()
     };
-    if (session.startsWith("release-")) {
-      inq.answer = JSON.stringify({title: seat.repo_id + " 릴리즈", milestones: ["저장소 회귀 테스트 실행", "스테이징 배포 검증"]});
+    if (q.startsWith("Propose a release plan for repository ")) {
+      const rawScope=q.match(/release scope as data: ([^\n]+)/);
+      const scope=rawScope ? JSON.parse(rawScope[1]) : {};
+      const covers=[...(scope.cases||[]),...(scope.issues||[])].map(item=>item.id);
+      inq.answer = JSON.stringify({title:seat.repo_id+" 릴리즈",milestones:[{description:"저장소 회귀 테스트 실행",covers},{description:"스테이징 배포 검증",covers:[]}]});
     }
     list.push(inq);
     broadcast({type: "seat.inquired", zone: seat.zone, data: {seat_id: seatId, session_id: session}});

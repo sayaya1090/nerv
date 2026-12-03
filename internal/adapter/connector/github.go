@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -624,12 +625,14 @@ func (g *GitHubConnector) FetchCommitCIStatus(ctx context.Context, commitSHA str
 			chk.Status = delivery.CIStatusRunning
 			chk.Conclusion = strings.ToLower(strings.TrimSpace(activeRun.Status))
 			chk.RunID = strconv.FormatInt(activeRun.ID, 10)
+			chk.Attempt = activeRun.RunAttempt
 			chk.CompletedAt = firstNonEmpty(activeRun.UpdatedAt, activeRun.CreatedAt)
 			chk.RunURL = delivery.SanitizeExternalHTTPURL(activeRun.HTMLURL)
 		case latestCompleted != nil:
 			concl := strings.ToLower(strings.TrimSpace(latestCompleted.Conclusion))
 			chk.Conclusion = concl
 			chk.RunID = strconv.FormatInt(latestCompleted.ID, 10)
+			chk.Attempt = latestCompleted.RunAttempt
 			chk.CompletedAt = firstNonEmpty(latestCompleted.UpdatedAt, latestCompleted.CreatedAt)
 			chk.RunURL = delivery.SanitizeExternalHTTPURL(latestCompleted.HTMLURL)
 			switch concl {
@@ -715,4 +718,58 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// FetchReleaseJobs reads the latest attempt for an exact workflow run. A skipped
+// matrix job is not evidence that its platform was tested.
+func (g *GitHubConnector) FetchReleaseJobs(ctx context.Context, check delivery.CIWorkflowCheck) (map[string]bool, error) {
+	id, err := strconv.ParseInt(check.RunID, 10, 64)
+	if err != nil || id <= 0 {
+		return nil, errors.New("invalid workflow run ID")
+	}
+	runPath := fmt.Sprintf("%s/repos/%s/actions/runs/%d", g.prof.APIBaseURL, g.prof.Repo, id)
+	if check.Attempt > 0 {
+		runPath += fmt.Sprintf("/attempts/%d", check.Attempt)
+	}
+	jobs := map[string]bool{}
+	for page := 1; page <= maxConnectorSyncPages; page++ {
+		var data struct {
+			Jobs []struct{ Name, Conclusion string } `json:"jobs"`
+		}
+		endpoint := fmt.Sprintf("%s/jobs?per_page=100&page=%d", runPath, page)
+		if _, err := g.doGETPage(ctx, endpoint, &data); err != nil {
+			return nil, err
+		}
+		for _, job := range data.Jobs {
+			passed := job.Conclusion == "success"
+			if prev, found := jobs[job.Name]; found {
+				passed = prev && passed
+			}
+			jobs[job.Name] = passed
+		}
+		if len(data.Jobs) < 100 {
+			return jobs, nil
+		}
+	}
+	return nil, errors.New("workflow job list is incomplete")
+}
+
+// DispatchReleaseWorkflow uses the configured branch only when it still points
+// to the candidate. A branch moving after dispatch cannot satisfy the SHA gate.
+func (g *GitHubConnector) DispatchReleaseWorkflow(ctx context.Context, workflow, branch, sha string) error {
+	if !g.prof.AllowOutboundPush {
+		return errors.New("release workflow dispatch requires allow_outbound_push")
+	}
+	file := strings.TrimPrefix(workflow, ".github/workflows/")
+	if file == "" || path.Base(file) != file || !(strings.HasSuffix(file, ".yml") || strings.HasSuffix(file, ".yaml")) {
+		return errors.New("dispatch requires a workflow file name")
+	}
+	var commit struct{ SHA string }
+	if _, err := g.doGETPage(ctx, fmt.Sprintf("%s/repos/%s/commits/%s", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(branch)), &commit); err != nil {
+		return err
+	}
+	if sha == "" || !strings.EqualFold(commit.SHA, sha) {
+		return errors.New("workflow ref no longer matches candidate SHA")
+	}
+	return g.doPOST(ctx, fmt.Sprintf("%s/repos/%s/actions/workflows/%s/dispatches", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(file)), map[string]string{"ref": branch})
 }
