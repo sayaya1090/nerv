@@ -535,6 +535,7 @@ type VerifiedDecision struct {
 
 // Release coordinates code freeze, test schedules, included Cases/Issues, and deployment sign-off.
 type Release struct {
+	WorkspaceID   string          `json:"workspace_id,omitempty"`
 	ProjectID     string          `json:"project_id,omitempty"`
 	TargetRepoID  string          `json:"target_repo_id,omitempty"`
 	ReleaseID     string          `json:"release_id"`

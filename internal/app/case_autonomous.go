@@ -977,7 +977,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		return AutonomousSolveResult{}, ErrEngineNotConfigured
 	}
 
-	seats, err := s.ListSeats(ctx, zone.Secure)
+	seats, err := s.caseSeats(ctx, c)
 	if err != nil {
 		return AutonomousSolveResult{}, err
 	}
@@ -1552,7 +1552,7 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 	if err != nil {
 		return PlanCaseStepsResult{}, err
 	}
-	seats, err := s.ListSeats(ctx, zone.Secure)
+	seats, err := s.caseSeats(ctx, c)
 	if err != nil || len(seats) == 0 {
 		return PlanCaseStepsResult{}, errors.New("no provisioned seats available for planning")
 	}

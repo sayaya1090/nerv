@@ -405,6 +405,9 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 	if rel.State == "" {
 		rel.State = delivery.ReleasePlanning
 	}
+	if err := s.validateReleaseWorkspace(ctx, rel); err != nil {
+		return "", err
+	}
 	if err := delivery.ValidateRelease(rel); err != nil {
 		return "", err
 	}
@@ -562,6 +565,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			if strings.TrimSpace(cur.ReleaseDate) != "" {
 				cur.TestSchedule[i].PlannedDate = cur.ReleaseDate
 			}
+		}
+		if err := s.validateReleaseWorkspace(ctx, cur); err != nil {
+			return delivery.Release{}, err
 		}
 		if err := delivery.ValidateRelease(cur); err != nil {
 			return delivery.Release{}, err

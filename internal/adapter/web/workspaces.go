@@ -1,0 +1,263 @@
+package web
+
+import (
+	"errors"
+	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
+	"maps"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+func validWorkspaceRole(role string) bool {
+	return role == "admin" || role == "operator" || role == "viewer"
+}
+
+type workspaceChoice struct {
+	ID   string `json:"workspace_id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+// Workspace requests have a closed HTTP surface. Node handlers can return node-wide
+// aggregates and must never run with a workspace administrator's privileges.
+func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && r.URL.Path == "/api/logout" {
+		s.logout(w, r)
+		return
+	}
+	session := requestSession(r)
+	nodeAdmin := s.authenticate(r) == privSecureManager
+	selected := r.Header.Get("X-Nerv-Workspace")
+	var current workspaceChoice
+	choices := []workspaceChoice{}
+	for _, ws := range s.svc.Workspaces() {
+		role := ""
+		if nodeAdmin {
+			role = "admin"
+		} else if session != nil {
+			role = session.grant.WorkspaceRoles[ws.ID]
+		}
+		if !validWorkspaceRole(role) {
+			continue
+		}
+		entry := workspaceChoice{ws.ID, ws.Name, role}
+		choices = append(choices, entry)
+		if selected == ws.ID || selected == "" && current.ID == "" {
+			current = entry
+		}
+	}
+	if current.ID == "" {
+		writeJSONError(w, 403, "no access to workspace")
+		return
+	}
+	z, ok := s.authorizeZoneParam(w, r)
+	if !ok {
+		return
+	}
+	_, pattern := s.mux.Handler(r)
+	if current.Role != "viewer" && (pattern == "POST /api/cases/{caseID}/solve" || pattern == "POST /api/cases/{caseID}/steer") {
+		r.Header.Set("X-Nerv-Workspace", current.ID)
+		s.mux.ServeHTTP(w, r)
+		return
+	}
+	switch {
+	case r.Method == "POST" && r.URL.Path == "/api/stream/ticket":
+		s.issueStreamTicket(w, r, current.ID)
+	case r.Method == "GET" && r.URL.Path == "/api/menus":
+		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "can_operate": current.Role != "viewer", "node_admin": nodeAdmin, "workspace": current, "workspaces": choices, "can_switch_zone": s.authenticate(r) != privOpenOnly, "menus": []MenuEntry{{ID: "inbox", Title: "결정 수신함", Path: "/inbox"}, {ID: "cases", Title: "케이스", Path: "/cases"}, {ID: "releases", Title: "릴리즈 및 배포", Path: "/releases"}}})
+	case r.URL.Path == "/api/remote-handoffs" && (r.Method == "GET" || r.Method == "POST"):
+		s.remoteInbox(w, r)
+	case r.Method == "GET" && r.URL.Path == "/api/settings":
+		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "workspace_id": current.ID, "workspace_role": current.Role, "deployment_tier": s.svc.DeploymentTier(), "issuer": s.users.externalIssuer()})
+	case r.Method == "GET" && r.URL.Path == "/api/inbox":
+		cards, err := s.reviewInbox(r.Context())
+		if err != nil {
+			writeJSONError(w, 500, "cannot read workspace inbox")
+			return
+		}
+		visible := []map[string]any{}
+		for _, card := range cards {
+			c, err := s.svc.LoadCase(r.Context(), card.CaseID)
+			if err != nil {
+				writeJSONError(w, 500, "cannot read workspace case")
+				return
+			}
+			if c == nil || c.WorkspaceID == "" {
+				continue
+			}
+			if _, ok := s.svc.Workspace(c.WorkspaceID); !ok {
+				continue
+			}
+			if !nodeAdmin && !validWorkspaceRole(session.grant.WorkspaceRoles[c.WorkspaceID]) {
+				continue
+			}
+			if z == zone.Open && (c.Zone != zone.Open || card.Zone == zone.Secure || card.Kind == caseflow.KindDeclassify) {
+				continue
+			}
+			visible = append(visible, map[string]any{"case_id": c.ID, "workspace_id": c.WorkspaceID, "decision_id": card.DecisionID, "kind": card.Kind, "headline": card.Headline, "blocking_impact": card.BlockingImpact})
+		}
+		writeNoStoreJSON(w, 200, map[string]any{"items": visible, "remote_requests": s.managedHandoffs(r, z)})
+	case r.Method == "GET" && r.URL.Path == "/api/cases":
+		ids, err := s.store.ListCases(r.Context())
+		if err != nil {
+			writeJSONError(w, 500, "cannot list workspace cases")
+			return
+		}
+		rows := []*caseflow.Case{}
+		for _, id := range ids {
+			c, err := s.svc.LoadCase(r.Context(), id)
+			if err != nil {
+				writeJSONError(w, 500, "cannot read workspace cases")
+				return
+			}
+			if c != nil && c.WorkspaceID == current.ID && (z == zone.Secure || c.Zone == z) && !c.IsDismissedProposal() {
+				c.Decisions = nil
+				rows = append(rows, c)
+			}
+		}
+		ws, _ := s.svc.Workspace(current.ID)
+		seats, err := s.svc.ListSeats(r.Context(), z)
+		if err != nil {
+			writeJSONError(w, 500, "cannot load workspace agents")
+			return
+		}
+		options := []string{}
+		for _, id := range ws.Seats {
+			if seat, ok := seats[id]; ok && seat.Zone == z {
+				options = append(options, id)
+			}
+		}
+		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "cases": rows, "workspace_seats": options, "can_create_workspace_case": current.Role != "viewer", "execution_enabled": s.svc.HasExecutionEngine(), "investigate_enabled": s.svc.HasInvestigationEngine()})
+	case r.Method == "GET" && r.URL.Path == "/api/releases":
+		rels, err := s.svc.ListReleases(r.Context(), z)
+		if err != nil {
+			writeJSONError(w, 500, "cannot list workspace releases")
+			return
+		}
+		rows := []map[string]any{}
+		for _, id := range slices.Sorted(maps.Keys(rels)) {
+			rel := rels[id]
+			if rel.WorkspaceID == current.ID {
+				rows = append(rows, map[string]any{"release": map[string]any{"workspace_id": current.ID, "release_id": rel.ReleaseID, "version": rel.Version, "title": rel.Title, "state": rel.State, "zone": rel.Zone, "release_date": rel.ReleaseDate, "target_repo_id": rel.TargetRepoID}})
+			}
+		}
+		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "releases": rows, "projects": slices.DeleteFunc(s.svc.ListProjects(z), func(p delivery.Project) bool { return p.WorkspaceID != current.ID })})
+	case r.Method == "GET" && r.URL.Path == "/api/projects":
+		profiles := s.svc.ListProjects(z)
+		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "projects": slices.DeleteFunc(profiles, func(p delivery.Project) bool { return p.WorkspaceID != current.ID })})
+	case r.Method == "POST" && r.URL.Path == "/api/cases" && current.Role != "viewer":
+		var req struct {
+			Goal    string `json:"goal"`
+			Details string `json:"details"`
+			Seat    string `json:"assigned_seat"`
+		}
+		if !decodeRequiredJSONBody(w, r, &req) {
+			return
+		}
+		c, err := s.svc.OpenCaseWithOptions(r.Context(), app.OpenCaseOptions{WorkspaceID: current.ID, Goal: req.Goal, Details: req.Details, AssignedSeat: req.Seat, Zone: z, AutoGenerateID: true, MaxMinutes: 45, MaxCostUSD: 2})
+		if err != nil {
+			writeJSONError(w, 400, err.Error())
+			return
+		}
+		writeNoStoreJSON(w, 201, c)
+	case r.Method == "PUT" && r.URL.Path == "/api/workspace/membership" && current.Role == "admin" && s.users != nil:
+		var req struct{ Issuer, Subject, Role string }
+		if !decodeRequiredJSONBody(w, r, &req) {
+			return
+		}
+		if !validWorkspaceRole(req.Role) && req.Role != "" {
+			writeJSONError(w, 400, "invalid workspace role")
+			return
+		}
+		s.users.mu.Lock()
+		defer s.users.mu.Unlock()
+		if session != nil && session.life.Err() != nil {
+			writeJSONError(w, 403, "session expired")
+			return
+		}
+		i := grantIndex(s.users.grants, userGrant{Issuer: req.Issuer, Subject: strings.TrimSpace(req.Subject)})
+		if i < 0 || s.users.grants[i].Role != "member" || s.users.grants[i].Scope == zone.Secure && s.authenticate(r) == privOpenOnly {
+			writeJSONError(w, 404, "workspace account unavailable")
+			return
+		}
+		rec := s.users.grants[i]
+		rec.WorkspaceRoles = maps.Clone(rec.WorkspaceRoles)
+		if rec.WorkspaceRoles == nil {
+			rec.WorkspaceRoles = map[string]string{}
+		}
+		if req.Role == "" {
+			delete(rec.WorkspaceRoles, current.ID)
+		} else {
+			rec.WorkspaceRoles[current.ID] = req.Role
+		}
+		if err := s.users.replaceLocked(rec, false); err != nil {
+			writeJSONError(w, 500, "cannot persist membership")
+			return
+		}
+		writeNoStoreJSON(w, 200, map[string]bool{"saved": true})
+	default:
+		writeJSONError(w, 403, "action unavailable for this workspace role")
+	}
+}
+
+func (s *Server) saveWorkspace(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, 403, "node administrator required")
+		return
+	}
+	var ws workspace.Workspace
+	if !decodeRequiredJSONBody(w, r, &ws) {
+		return
+	}
+	ws.Name = strings.TrimSpace(ws.Name)
+	if !workspace.ValidID(ws.ID) || ws.Name == "" || len(ws.Name) > 255 {
+		writeJSONError(w, 400, "invalid workspace ID or name")
+		return
+	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	path := s.effectiveConfigPath()
+	cfg, err := config.Load(path)
+	if errors.Is(err, os.ErrNotExist) {
+		cfg = &config.Config{}
+	} else if err != nil {
+		writeJSONError(w, 500, "cannot read node configuration")
+		return
+	}
+	seats, err := s.svc.ListSeats(r.Context(), zone.Secure)
+	if err != nil {
+		writeJSONError(w, 500, "cannot read node agents")
+		return
+	}
+	for _, id := range ws.Seats {
+		if _, ok := seats[id]; !ok {
+			writeJSONError(w, 400, "unknown agent")
+			return
+		}
+	}
+	for _, id := range ws.Repositories {
+		if _, ok := cfg.Repos[id]; !ok {
+			writeJSONError(w, 400, "unknown repository")
+			return
+		}
+	}
+	if cfg.Workspaces == nil {
+		cfg.Workspaces = map[string]workspace.Workspace{}
+	}
+	cfg.Workspaces[ws.ID] = ws
+	if err = config.SaveAtomic(path, cfg); err != nil {
+		writeJSONError(w, 400, "could not save workspace configuration: "+err.Error())
+		return
+	}
+	s.svc.WithWorkspaces(cfg.Workspaces)
+	s.broadcastSSE(zone.Secure)
+	writeNoStoreJSON(w, 200, ws)
+}

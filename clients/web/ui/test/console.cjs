@@ -1175,7 +1175,31 @@ async function run() {
     await multiAgents.locator('.agent-output-tail').filter({hasText:'direct websocket output'}).waitFor();
     assert.equal(agentsPolls, beforePush, 'a pushed output tail must render without fetching the agents endpoint');
 
-    console.log('PASS - dark/light theme toggle + persistence + AA contrast, i18n ko/en + language switch on /settings, Doctor + nerv.toml hot-reload, Cost screen, sayaya-ui controls, decision, realtime websocket + stream.output + multi-run agents, seven menus, deep link, zone isolation, mobile, logout');
+    // Exercise a real membership with different rights on two workspaces.
+    const wsPage=await browser.newPage({locale:"ko-KR"});
+    const adminHeaders={"X-Nerv-Token":tokens.secure_token,Origin:url};
+    for(const id of ["alpha","beta"]){
+      const saved=await wsPage.request.put(url+"/api/workspaces",{headers:adminHeaders,data:{workspace_id:id,name:id}});
+      assert.equal(saved.status(),200,await saved.text());
+    }
+    const member={issuer:"urn:nerv:local",subject:"workspace-user",role:"member",scope:"secure",workspace_roles:{alpha:"operator",beta:"viewer"}};
+    assert.equal((await wsPage.request.put(url+"/api/users",{headers:adminHeaders,data:member})).status(),200);
+    const recovery=await wsPage.request.post(url+"/api/users/recovery",{headers:adminHeaders,data:member});
+    const password={subject:member.subject,password:"workspace-browser-test"};
+    assert.equal((await wsPage.request.post(url+"/auth/recover",{headers:{Origin:url},data:{...password,code:(await recovery.json()).code}})).status(),200);
+    assert.equal((await wsPage.request.post(url+"/auth/password",{headers:{Origin:url},data:password})).status(),200);
+    await wsPage.goto(url+"/cases");
+    await wsPage.locator("#active-workspace").waitFor();
+    const caseGoal=wsPage.locator('#nerv-view md-outlined-text-field input').first();
+    await caseGoal.fill("Alpha workspace case");
+    await wsPage.locator("#nerv-view").getByText("새 케이스 만들기",{exact:true}).click();
+    await wsPage.waitForURL(/cases\/CASE-/);
+    await wsPage.locator("#active-workspace").selectOption("beta");
+    await wsPage.getByText("등록된 케이스가 없습니다.",{exact:true}).first().waitFor();
+    assert.equal(await wsPage.locator("#nerv-view").getByText("새 케이스 만들기",{exact:true}).count(),0);
+    await wsPage.close();
+
+    console.log('PASS - workspace role switch and scoped case creation, dark/light theme toggle + persistence + AA contrast, i18n ko/en + language switch on /settings, Doctor + nerv.toml hot-reload, Cost screen, sayaya-ui controls, decision, realtime websocket + stream.output + multi-run agents, seven menus, deep link, zone isolation, mobile, logout');
   } finally {
     if (browser) await browser.close();
     if (server && server.exitCode===null && !server.signalCode) {const stopped=once(server,'exit');server.kill();await stopped;}

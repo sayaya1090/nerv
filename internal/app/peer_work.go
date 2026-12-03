@@ -153,7 +153,7 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 	if method == "list_todos" || method == "update_todos" {
 		return g.manageTodos(method, args)
 	}
-	seats, err := g.svc.ListSeats(ctx, g.c.Zone)
+	seats, err := g.svc.caseSeats(ctx, g.c)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +162,7 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 	}
 	switch method {
 	case "case_history":
-		return g.svc.caseHistory(ctx, g.owner, args)
+		return g.svc.workspaceCaseHistory(ctx, g.owner, args, g.c.WorkspaceID)
 	case "seat_instructions":
 		return g.svc.seatInstructions(ctx, g.owner)
 	case "team_roles":
@@ -183,7 +183,7 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 				peers = append(peers, map[string]any{"seat": id, "repo": st.RepoID, "responsibilities": roster.duties(id), "scope": st.AllowedNamespaces, "instructions": st.Instructions, "capabilities": st.EffectiveRequiredCapabilities(), "tools": st.ToolPresets, "running": busy[id]})
 			}
 		}
-		if remote := g.svc.remotePeers; remote != nil {
+		if remote := g.svc.remotePeers; remote != nil && g.remoteRepositoryAllowed() {
 			for _, st := range remote.RemoteSeats(g.c.Zone, g.owner.RepoID) {
 				peers = append(peers, map[string]any{"node": st.Node, "seat": st.Seat, "responsibilities": st.Role, "environment": st.Environment, "approval_required": true})
 			}
@@ -207,6 +207,9 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		id := fmt.Sprintf("peer-%x", sha256.Sum256([]byte(strings.Join([]string{g.c.ID, g.step, g.owner.SeatID, g.session, a.Key}, "\x00"))))[:37]
 		p := PeerWork{ChildCase: "CASE-" + id, ID: id, Step: g.step, From: g.owner.SeatID, FromSession: g.session, To: st.SeatID, Repo: st.RepoID, Request: g.svc.redactObservabilityText(a.Request), Expected: g.svc.redactObservabilityText(a.Expected), Status: "queued"}
 		if a.Node != "" {
+			if !g.remoteRepositoryAllowed() {
+				return nil, errors.New("remote repository outside workspace")
+			}
 			if g.svc.remotePeers != nil {
 				for _, candidate := range g.svc.remotePeers.RemoteSeats(g.c.Zone, g.owner.RepoID) {
 					if candidate.Node == a.Node && candidate.Seat == a.Seat {
@@ -368,7 +371,7 @@ func (g *peerGroup) ensureChild(ctx context.Context, p PeerWork) (*caseflow.Case
 	if p.ChildCase == "" {
 		return g.c, nil
 	} // Existing handoffs retain their original case.
-	opened, _ := json.Marshal(caseOpenedPayload{ParentCase: g.c.ID, Goal: DeriveCaseGoalFromDetails(p.Request, ""), Details: p.Request + "\n\n" + p.Expected, Zone: g.c.Zone, AssignedSeat: p.To, AssignedSession: p.ToSession, MaxMinutes: g.c.Appetite.MaxMinutes, MaxCostUSD: g.c.Appetite.MaxCostUSD})
+	opened, _ := json.Marshal(caseOpenedPayload{WorkspaceID: g.c.WorkspaceID, ParentCase: g.c.ID, Goal: DeriveCaseGoalFromDetails(p.Request, ""), Details: p.Request + "\n\n" + p.Expected, Zone: g.c.Zone, AssignedSeat: p.To, AssignedSession: p.ToSession, MaxMinutes: g.c.Appetite.MaxMinutes, MaxCostUSD: g.c.Appetite.MaxCostUSD})
 	err := g.svc.appendCaseIfSeq(ctx, p.ChildCase, 0, ledger.Event{CaseID: p.ChildCase, Zone: g.c.Zone, Type: ledger.CaseOpened, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: opened})
 	if err != nil && !errors.Is(err, port.ErrLedgerSeqConflict) {
 		return nil, err
@@ -893,4 +896,12 @@ func (g *peerGroup) launchRemote(p PeerWork) {
 		case <-g.ctx.Done():
 		}
 	}()
+}
+
+func (g *peerGroup) remoteRepositoryAllowed() bool {
+	if g.c.WorkspaceID == "" {
+		return true
+	}
+	ws, ok := g.svc.Workspace(g.c.WorkspaceID)
+	return ok && slices.Contains(ws.Repositories, g.owner.RepoID)
 }

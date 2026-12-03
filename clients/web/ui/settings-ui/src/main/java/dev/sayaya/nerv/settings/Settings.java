@@ -42,6 +42,10 @@ public class Settings implements EntryPoint {
 
         renderDisplayPreferencesPanel(str(payload, "zone"), str(payload, "deployment_tier"));
 
+        if (!str(payload, "workspace_id").isEmpty()) {
+            if ("admin".equals(str(payload, "workspace_role"))) renderMembershipForm(payload);
+            return;
+        }
         if (!canManage) {
             HTMLElement note = card("VIEWER SESSION", Labels.t("settings.s001", "런타임 설정 및 환경 진단 권한 안내"), Labels.t("settings.s002", "열람 전용"));
             fieldWithIcon(note, Labels.t("settings.s003", "현재 접속 구역"), str(payload, "zone"), Icons.GLOBE);
@@ -60,6 +64,28 @@ public class Settings implements EntryPoint {
         renderRuntimeConfigEditor(payload);
     }
 
+    private void renderMembershipForm(JSONObject payload) {
+        HTMLElement card = add(root(), "section", "");
+        card.className = "flow-panel";
+        add(card, "h3", str(payload, "workspace_id") + " · " + Labels.t("auth.workspaceRoles", "워크스페이스별 역할"));
+        HTMLElement form = add(card, "form", "");
+        form.className = "user-form-grid";
+        form.id = "workspace-membership";
+        HTMLElement provider = workspaceField(form, "membership-provider", "select", Labels.t("auth.identity", "로그인 방식"));
+        add(provider, "option", Labels.t("auth.local", "로컬 계정")).setAttribute("value", "urn:nerv:local");
+        String issuer = str(payload, "issuer");
+        if (!issuer.isEmpty()) add(provider, "option", "SSO").setAttribute("value", issuer);
+        workspaceField(form, "membership-subject", "input", Labels.t("auth.subject", "사용자 ID")).setAttribute("required", "");
+        HTMLElement role = workspaceField(form, "membership-role", "select", Labels.t("auth.role", "역할"));
+        for (String key : new String[]{"viewer", "operator", "admin"}) {
+            add(role, "option", Labels.t("auth." + key, key)).setAttribute("value", key);
+        }
+        add(role, "option", Labels.t("auth.noAccess", "접근 없음")).setAttribute("value", "");
+        add(form, "button", Labels.t("auth.save", "권한 저장")).setAttribute("type", "submit");
+        add(form, "output", "").id = "membership-status";
+        Host.manageUsers();
+    }
+
     private void renderAccessAndIdentityPanel() {
         HTMLElement access = add(root(), "section", "");
         access.className = "flow-panel access-panel";
@@ -72,6 +98,20 @@ public class Settings implements EntryPoint {
         headerRight.className = "access-head-actions";
         add(headerRight, "span", "").id = "user-issuer";
         actionWithIcon(headerRight, Labels.t("auth.users", "사용자 목록 새로고침"), Host::manageUsers, false, Icons.USERS, false).id = "manage-users";
+
+        HTMLElement wsPanel = add(access, "details", "");
+        add(wsPanel, "summary", Labels.t("auth.workspaceSettings", "워크스페이스 구성"));
+        HTMLElement wsForm = add(wsPanel, "form", "");
+        wsForm.id = "workspace-form";
+        wsForm.className = "user-form-grid";
+        workspaceField(wsForm, "workspace-edit", "select", Labels.t("auth.workspace", "워크스페이스"));
+        workspaceField(wsForm, "workspace-id", "input", "ID").setAttribute("required", "");
+        workspaceField(wsForm, "workspace-name", "input", Labels.t("auth.workspaceName", "이름")).setAttribute("required", "");
+        workspaceField(wsForm, "workspace-repos", "select", Labels.t("auth.repositories", "저장소")).setAttribute("multiple", "");
+        workspaceField(wsForm, "workspace-seats", "select", Labels.t("menu.seats", "담당 에이전트")).setAttribute("multiple", "");
+        HTMLElement wsSave = add(wsForm, "button", Labels.t("auth.saveWorkspace", "워크스페이스 저장"));
+        wsSave.setAttribute("type", "submit");
+        wsSave.className = "dialog-btn-primary";
 
         HTMLElement userList = add(access, "ul", "");
         userList.id = "user-list";
@@ -105,6 +145,8 @@ public class Settings implements EntryPoint {
         add(roleLabel, "span", Labels.t("auth.role", "역할"));
         HTMLElement roleSelect = add(roleLabel, "select", "");
         roleSelect.id = "user-role";
+        HTMLElement optMember = add(roleSelect, "option", Labels.t("auth.member", "워크스페이스 구성원"));
+        optMember.setAttribute("value", "member");
         HTMLElement optViewer = add(roleSelect, "option", Labels.t("auth.viewer", "조회자"));
         optViewer.setAttribute("value", "viewer");
         HTMLElement optOp = add(roleSelect, "option", Labels.t("auth.operator", "운영자"));
@@ -120,6 +162,11 @@ public class Settings implements EntryPoint {
         optOpen.setAttribute("value", "open");
         HTMLElement optSecure = add(scopeSelect, "option", "secure + open");
         optSecure.setAttribute("value", "secure");
+
+        HTMLElement workspaceRoles = add(form, "fieldset", "");
+        workspaceRoles.id = "user-workspaces";
+        add(workspaceRoles, "legend", Labels.t("auth.workspaceRoles", "워크스페이스별 역할"));
+        add(workspaceRoles, "div", "");
 
         HTMLElement seatOwners = add(form, "fieldset", "");
         seatOwners.id = "seat-owners";
@@ -193,6 +240,14 @@ public class Settings implements EntryPoint {
         oidcSave.setAttribute("type", "submit");
 
         Host.manageUsers();
+    }
+
+    private HTMLElement workspaceField(HTMLElement form, String id, String tag, String caption) {
+        HTMLElement label = add(form, "label", "");
+        add(label, "span", caption);
+        HTMLElement field = add(label, tag, "");
+        field.id = id;
+        return field;
     }
 
     private void renderDisplayPreferencesPanel(String zone, String tier) {

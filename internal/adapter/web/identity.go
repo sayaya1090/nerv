@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
@@ -90,15 +91,25 @@ func (o *oidcLogin) Identify(ctx context.Context, code, nonce, verifier string) 
 }
 
 type userGrant struct {
-	ManagedSeats []string  `json:"managed_seats,omitempty"`
-	Issuer       string    `json:"issuer"`
-	Subject      string    `json:"subject"`
-	Role         string    `json:"role"`
-	Scope        zone.Zone `json:"scope"`
+	WorkspaceRoles map[string]string `json:"workspace_roles,omitempty"`
+	ManagedSeats   []string          `json:"managed_seats,omitempty"`
+	Issuer         string            `json:"issuer"`
+	Subject        string            `json:"subject"`
+	Role           string            `json:"role"`
+	Scope          zone.Zone         `json:"scope"`
 }
 
 func (g userGrant) valid() bool {
-	return g.Issuer != "" && strings.TrimSpace(g.Subject) != "" && len(g.Subject) <= 255 && g.Scope.Valid() && (g.Role == "viewer" || g.Role == "operator" || g.Role == "admin" && g.Scope == zone.Secure)
+	if g.Role == "member" {
+		for id, role := range g.WorkspaceRoles {
+			if !workspace.ValidID(id) || !validWorkspaceRole(role) {
+				return false
+			}
+		}
+	} else if len(g.WorkspaceRoles) != 0 {
+		return false
+	}
+	return g.Issuer != "" && strings.TrimSpace(g.Subject) != "" && len(g.Subject) <= 255 && g.Scope.Valid() && (g.Role == "member" || g.Role == "viewer" || g.Role == "operator" || g.Role == "admin" && g.Scope == zone.Secure)
 }
 
 type loginSession struct {
@@ -316,7 +327,7 @@ func (s *Server) manageUsers(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, rec.userGrant)
 		}
 		u.mu.Unlock()
-		writeNoStoreJSON(w, 200, map[string]any{"issuer": u.externalIssuer(), "users": rows})
+		writeNoStoreJSON(w, 200, map[string]any{"issuer": u.externalIssuer(), "users": rows, "workspaces": s.svc.Workspaces(), "repositories": s.svc.ConfiguredRepoIDs(zone.Secure)})
 		return
 	}
 	var g userGrant
@@ -326,6 +337,18 @@ func (s *Server) manageUsers(w http.ResponseWriter, r *http.Request) {
 	if !g.valid() || (r.Method == "PUT" && g.Issuer != localIssuer && g.Issuer != u.externalIssuer()) {
 		writeJSONError(w, 400, "invalid user grant")
 		return
+	}
+	if r.Method == "PUT" {
+		if s.svc.HasWorkspaces() && g.Role != "member" && g.Role != "admin" {
+			writeJSONError(w, 400, "select workspace roles for this account")
+			return
+		}
+		for id := range g.WorkspaceRoles {
+			if _, ok := s.svc.Workspace(id); !ok {
+				writeJSONError(w, 400, "unknown workspace")
+				return
+			}
+		}
 	}
 	if r.Method == "PUT" && len(g.ManagedSeats) > 0 {
 		seats, err := s.svc.ListSeats(r.Context(), g.Scope)
@@ -395,6 +418,18 @@ func canOperate(r *http.Request) bool {
 	return s != nil && s.grant.Role == "operator"
 }
 func (s *Server) allowCaseWork(w http.ResponseWriter, r *http.Request, id string) bool {
+	if id := r.Header.Get("X-Nerv-Workspace"); id != "" {
+		c, err := s.svc.LoadCase(r.Context(), r.PathValue("caseID"))
+		z, ok := s.authorizeZoneParam(w, r)
+		if !ok {
+			return false
+		}
+		if err != nil || c == nil || c.WorkspaceID != id || z == zone.Open && c.Zone != zone.Open {
+			writeJSONError(w, 404, "case unavailable")
+			return false
+		}
+		return true
+	}
 	session := requestSession(r)
 	if session == nil || session.grant.Scope == zone.Secure {
 		return true

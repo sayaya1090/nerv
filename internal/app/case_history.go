@@ -30,6 +30,9 @@ func (s *Service) seatInstructions(ctx context.Context, seat archetype.Seat) (an
 }
 
 func (s *Service) caseHistory(ctx context.Context, seat archetype.Seat, args json.RawMessage) (any, error) {
+	return s.workspaceCaseHistory(ctx, seat, args, "")
+}
+func (s *Service) workspaceCaseHistory(ctx context.Context, seat archetype.Seat, args json.RawMessage, workspace string) (any, error) {
 	var q struct {
 		ID    string `json:"case_id"`
 		Query string `json:"query"`
@@ -42,7 +45,7 @@ func (s *Service) caseHistory(ctx context.Context, seat archetype.Seat, args jso
 			return nil, errors.New("invalid case ID")
 		}
 		c, events, err := s.LoadCaseWithEvents(ctx, q.ID)
-		if err != nil || c == nil || c.Zone != seat.Zone {
+		if err != nil || c == nil || c.WorkspaceID != workspace || c.Zone != seat.Zone {
 			return nil, errors.New("case unavailable")
 		}
 		results := []map[string]string{}
@@ -66,7 +69,7 @@ func (s *Service) caseHistory(ctx context.Context, seat archetype.Seat, args jso
 			return nil, err
 		}
 		c, err := s.LoadCase(ctx, id)
-		if err != nil || c == nil || c.Zone != seat.Zone || !strings.Contains(strings.ToLower(id+" "+c.Goal), needle) {
+		if err != nil || c == nil || c.WorkspaceID != workspace || c.Zone != seat.Zone || !strings.Contains(strings.ToLower(id+" "+c.Goal), needle) {
 			continue
 		}
 		rows = append(rows, map[string]string{"case_id": id, "goal": compactOneLineTitle(c.Goal, 300), "state": string(c.State)})

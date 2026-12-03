@@ -873,7 +873,7 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 	var chosenSeat archetype.Seat
 	var hasSeat bool
 	if seatID != "" {
-		seats, sErr := s.ListSeats(ctx, zone.Secure)
+		seats, sErr := s.caseSeats(ctx, c)
 		if sErr != nil {
 			return SteerCaseResult{}, sErr
 		}

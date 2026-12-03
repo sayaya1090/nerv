@@ -439,6 +439,13 @@ final class ReleaseProjects {
         }
         repoInput.classList.add("form-span-full");
 
+        List<String> workspaceIds = new ArrayList<>();
+        for (JSONValue value : values(payload, "workspaces")) {
+            if (value.isObject() != null) workspaceIds.add(str(value.isObject(), "workspace_id"));
+        }
+        String initialWorkspace = isUpdate ? str(editing, "workspace_id") : "";
+        HTMLElement workspaceInput = workspaceIds.isEmpty() ? null : selectField(basicGrid, "proj-workspace",
+                Labels.t("auth.workspace", "워크스페이스"), initialWorkspace, workspaceIds, true);
         String initId = isUpdate ? str(editing, "project_id").trim() : slugify(initRepo);
         String initName = isUpdate ? str(editing, "name").trim() : initRepo;
         HTMLElement nameInput = textField(basicGrid, "proj-name", Labels.t("releases.proj.name", "프로젝트 이름"), "예: 주문 서비스", initName);
@@ -764,6 +771,7 @@ final class ReleaseProjects {
             body.put("name", new JSONString(pname.isEmpty() ? pid : pname));
             body.put("description", new JSONString(fieldValue(descInput).trim()));
             body.put("repo_id", new JSONString(repo));
+            body.put("workspace_id", new JSONString(workspaceInput == null ? initialWorkspace : fieldValue(workspaceInput).trim()));
             body.put("default_branch", new JSONString(fieldValue(branchInput).trim()));
             body.put("default_env", new JSONString(fieldValue(envSelect).trim()));
             body.put("default_strategy", new JSONString(fieldValue(stratSelect).trim()));

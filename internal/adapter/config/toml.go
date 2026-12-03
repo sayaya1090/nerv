@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -104,6 +106,7 @@ type Config struct {
 	DeploymentTier string
 	Endpoints      map[string]zone.EndpointProfile
 	Repos          map[string]string
+	Workspaces     map[string]workspace.Workspace
 	Projects       map[string]delivery.Project
 	Delegates      map[string]DelegateProfile
 	Judges         map[zone.Zone]JudgeProfile
@@ -127,6 +130,7 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 	cfg := &Config{
 		Endpoints:    make(map[string]zone.EndpointProfile),
 		Repos:        make(map[string]string),
+		Workspaces:   make(map[string]workspace.Workspace),
 		Projects:     make(map[string]delivery.Project),
 		Delegates:    make(map[string]DelegateProfile),
 		Judges:       make(map[zone.Zone]JudgeProfile),
@@ -209,6 +213,17 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 				ep := cfg.Endpoints[currentSection]
 				ep.Name = currentSection
 				cfg.Endpoints[currentSection] = ep
+				continue
+			}
+			if id, ok := strings.CutPrefix(sec, "workspaces."); ok {
+				if !workspace.ValidID(id) {
+					return nil, fmt.Errorf("%s:%d: invalid workspace ID", path, lineNo)
+				}
+				if _, duplicate := cfg.Workspaces[id]; duplicate {
+					return nil, fmt.Errorf("duplicate workspace %q", id)
+				}
+				currentKind, currentSection = "workspace", id
+				cfg.Workspaces[id] = workspace.Workspace{ID: id, Name: id}
 				continue
 			}
 			if repoID, ok := strings.CutPrefix(sec, "repos."); ok && strings.TrimSpace(repoID) != "" {
@@ -325,6 +340,25 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 		}
 		key := strings.TrimSpace(k)
 		val := strings.TrimSpace(rawVal)
+		if currentKind == "workspace" {
+			ws := cfg.Workspaces[currentSection]
+			var err error
+			switch key {
+			case "name":
+				ws.Name, err = unquoteString(val)
+			case "repositories":
+				ws.Repositories, err = parseCasePreservingArray(val)
+			case "seats":
+				ws.Seats, err = parseCasePreservingArray(val)
+			default:
+				return nil, fmt.Errorf("%s:%d: unknown workspace field %q", path, lineNo, key)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+			}
+			cfg.Workspaces[currentSection] = ws
+			continue
+		}
 		if currentKind == "repo" {
 			if key == "path" {
 				s, err := unquoteString(val)
@@ -342,6 +376,8 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 			}
 			switch key {
+			case "workspace_id":
+				pr.WorkspaceID = s
 			case "name":
 				pr.Name = s
 			case "description":
@@ -828,6 +864,15 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
+	for _, p := range cfg.Projects {
+		if p.WorkspaceID == "" {
+			continue
+		}
+		ws, ok := cfg.Workspaces[p.WorkspaceID]
+		if !ok || !slices.Contains(ws.Repositories, p.RepoID) || (p.DefaultPlannerSeat != "" && !slices.Contains(ws.Seats, p.DefaultPlannerSeat)) {
+			return nil, fmt.Errorf("deployment target %s references resources outside workspace %s", p.ProjectID, p.WorkspaceID)
+		}
+	}
 	return cfg, nil
 }
 
@@ -1250,6 +1295,10 @@ func FormatTOML(c *Config) string {
 	for _, rName := range repoNames {
 		fmt.Fprintf(&b, "[repos.%s]\npath = %s\n\n", rName, strconv.Quote(strings.TrimSpace(c.Repos[rName])))
 	}
+	for _, id := range slices.Sorted(maps.Keys(c.Workspaces)) {
+		ws := c.Workspaces[id]
+		fmt.Fprintf(&b, "[workspaces.%s]\nname = %s\nrepositories = %s\nseats = %s\n\n", id, strconv.Quote(ws.Name), quoteStringSliceTOML(ws.Repositories), quoteStringSliceTOML(ws.Seats))
+	}
 	projNames := make([]string, 0, len(c.Projects))
 	for k := range c.Projects {
 		projNames = append(projNames, k)
@@ -1258,6 +1307,9 @@ func FormatTOML(c *Config) string {
 	for _, pName := range projNames {
 		pr := delivery.NormalizeProject(c.Projects[pName])
 		fmt.Fprintf(&b, "[projects.%s]\n", pr.ProjectID)
+		if pr.WorkspaceID != "" {
+			fmt.Fprintf(&b, "workspace_id = %s\n", strconv.Quote(pr.WorkspaceID))
+		}
 		if pr.Name != "" {
 			fmt.Fprintf(&b, "name = %s\n", strconv.Quote(pr.Name))
 		}

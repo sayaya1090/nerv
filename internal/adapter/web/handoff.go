@@ -12,7 +12,7 @@ import (
 func (s *Server) canManageHandoffs(r *http.Request, z zone.Zone) bool {
 	session := requestSession(r)
 	return s.nodeCatalog != nil && session != nil && session.life.Err() == nil &&
-		(session.grant.Role == "operator" || session.grant.Role == "admin") &&
+		(session.grant.Role == "operator" || session.grant.Role == "admin" || session.grant.Role == "member") &&
 		len(session.grant.ManagedSeats) > 0 && zone.CanFlowDirect(z, session.grant.Scope)
 }
 
@@ -22,7 +22,26 @@ func (s *Server) managedHandoffs(r *http.Request, z zone.Zone) []nodecatalog.Han
 	}
 	seats := requestSession(r).grant.ManagedSeats
 	return slices.DeleteFunc(s.nodeCatalog.Inbox(z), func(j nodecatalog.Handoff) bool {
-		return !slices.Contains(seats, j.Seat)
+		if !slices.Contains(seats, j.Seat) {
+			return true
+		}
+		grant := requestSession(r).grant
+		if grant.Role != "member" {
+			return false
+		}
+		// The peer protocol identifies a repository and a seat. Ambiguous bindings
+		// need an explicit workspace on the wire before they can be authorized.
+		var bound string
+		for _, ws := range s.svc.Workspaces() {
+			if slices.Contains(ws.Seats, j.Seat) && slices.Contains(ws.Repositories, j.Project) {
+				if bound != "" {
+					return true
+				}
+				bound = ws.ID
+			}
+		}
+		role := grant.WorkspaceRoles[bound]
+		return bound == "" || role != "operator" && role != "admin"
 	})
 }
 
@@ -31,7 +50,7 @@ func (s *Server) remoteInbox(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if s.authenticate(r) != privSecureManager && !canOperate(r) {
+	if s.authenticate(r) != privSecureManager && !canOperate(r) && !(requestSession(r) != nil && requestSession(r).grant.Role == "member") {
 		writeJSONError(w, 403, "work permission required")
 		return
 	}

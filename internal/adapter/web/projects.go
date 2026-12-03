@@ -35,6 +35,9 @@ func (s *Server) handleUpsertProject(w http.ResponseWriter, r *http.Request) {
 	if pathID := strings.TrimSpace(r.PathValue("projectID")); pathID != "" {
 		req.ProjectID = pathID
 	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	prev, existed := s.svc.GetProject(req.ProjectID, zone.Secure)
 	saved, err := s.svc.UpsertProject(r.Context(), req)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -45,6 +48,11 @@ func (s *Server) handleUpsertProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.persistProjectsToConfig(); err != nil {
+		if existed {
+			_, _ = s.svc.UpsertProject(r.Context(), prev)
+		} else {
+			_ = s.svc.DeleteProject(r.Context(), saved.ProjectID)
+		}
 		writeJSONError(w, http.StatusInternalServerError, "failed to persist project config: "+err.Error())
 		return
 	}
@@ -69,6 +77,8 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "missing projectID")
 		return
 	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
 	prev, existed := s.svc.GetProject(projectID, zone.Secure)
 	if !existed {
 		writeJSONError(w, http.StatusNotFound, "project not found")
@@ -123,8 +133,6 @@ func (s *Server) persistProjectsToConfig() error {
 	if strings.TrimSpace(s.configPath) == "" {
 		return nil
 	}
-	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
 	var cfg *config.Config
 	if _, err := os.Stat(s.configPath); err == nil {
 		loaded, lErr := config.Load(s.configPath)

@@ -42,6 +42,7 @@ type ProjectMilestoneSpec struct {
 // Project groups a repository, CI/GitOps/canary/doc connectors, default planner seat,
 // deployment defaults, and release milestone policy into a reusable release automation profile.
 type Project struct {
+	WorkspaceID        string                 `json:"workspace_id,omitempty"`
 	ProjectID          string                 `json:"project_id"`
 	Name               string                 `json:"name"`
 	Description        string                 `json:"description,omitempty"`

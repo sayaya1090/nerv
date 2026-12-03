@@ -49,10 +49,11 @@ type StreamEnvelope struct {
 }
 
 type streamTicket struct {
-	life    context.Context
-	priv    authPrivilege
-	zone    zone.Zone
-	expires time.Time
+	workspace string
+	life      context.Context
+	priv      authPrivilege
+	zone      zone.Zone
+	expires   time.Time
 }
 
 type streamHub struct {
@@ -74,6 +75,9 @@ func newStreamHub(ttl time.Duration) *streamHub {
 }
 
 func (h *streamHub) issue(priv authPrivilege, z zone.Zone, lifetime ...context.Context) (string, time.Time, error) {
+	return h.issueScoped("", priv, z, lifetime...)
+}
+func (h *streamHub) issueScoped(workspace string, priv authPrivilege, z zone.Zone, lifetime ...context.Context) (string, time.Time, error) {
 	tok, err := randomHexToken()
 	if err != nil {
 		return "", time.Time{}, err
@@ -91,7 +95,7 @@ func (h *streamHub) issue(priv authPrivilege, z zone.Zone, lifetime ...context.C
 	if len(lifetime) > 0 {
 		life = lifetime[0]
 	}
-	h.tickets[tok] = streamTicket{life: life, priv: priv, zone: z, expires: exp}
+	h.tickets[tok] = streamTicket{workspace: workspace, life: life, priv: priv, zone: z, expires: exp}
 	return tok, exp, nil
 }
 
@@ -108,6 +112,9 @@ func (h *streamHub) consume(tok string) (streamTicket, bool) {
 }
 
 func (s *Server) handleStreamTicket(w http.ResponseWriter, r *http.Request) {
+	s.issueStreamTicket(w, r, "")
+}
+func (s *Server) issueStreamTicket(w http.ResponseWriter, r *http.Request, workspace string) {
 	priv := s.authenticate(r)
 	if priv == privUnauthenticated {
 		writeJSONError(w, http.StatusUnauthorized, "missing or invalid session token")
@@ -121,7 +128,7 @@ func (s *Server) handleStreamTicket(w http.ResponseWriter, r *http.Request) {
 	if session := requestSession(r); session != nil {
 		life = session.life
 	}
-	tok, exp, err := s.stream.issue(priv, z, life)
+	tok, exp, err := s.stream.issueScoped(workspace, priv, z, life)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "ticket generation failed")
 		return
@@ -216,8 +223,13 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		return conn.WriteJSON(v)
 	}
-	if err := s.streamInit(ctx, z, after, cursors, send); err != nil {
-		return
+	if ticket.workspace == "" {
+		if ticket.priv != privSecureManager && s.svc.HasWorkspaces() {
+			return
+		}
+		if err := s.streamInit(ctx, z, after, cursors, send); err != nil {
+			return
+		}
 	}
 	if err := send(map[string]any{"type": "stream.ready", "zone": z, "cursors": cursors}); err != nil {
 		return
@@ -235,6 +247,21 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			}
 		case frame, ok := <-frames:
 			if !ok {
+				return
+			}
+			if ticket.workspace != "" {
+				if env, ok := frame.(StreamEnvelope); ok && env.CaseID != "" {
+					c, err := s.svc.LoadCase(ctx, env.CaseID)
+					if err != nil || c == nil || c.WorkspaceID != ticket.workspace {
+						continue
+					}
+				}
+				if err := send(map[string]string{"type": "stream.resync"}); err != nil {
+					return
+				}
+				continue
+			}
+			if ticket.priv != privSecureManager && s.svc.HasWorkspaces() {
 				return
 			}
 			if env, ok := frame.(StreamEnvelope); ok {

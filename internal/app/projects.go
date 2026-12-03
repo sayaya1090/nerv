@@ -89,6 +89,15 @@ func (s *Service) GetProject(projectID string, readerZone zone.Zone) (delivery.P
 // UpsertProject validates and registers/updates a release Project in memory.
 func (s *Service) UpsertProject(_ context.Context, p delivery.Project) (delivery.Project, error) {
 	p = delivery.NormalizeProject(p)
+	if p.WorkspaceID != "" {
+		ws, ok := s.Workspace(p.WorkspaceID)
+		if !ok || !slices.Contains(ws.Repositories, p.RepoID) {
+			return delivery.Project{}, errors.New("deployment target repository outside workspace")
+		}
+		if p.DefaultPlannerSeat != "" && !slices.Contains(ws.Seats, p.DefaultPlannerSeat) {
+			return delivery.Project{}, errors.New("planner outside workspace")
+		}
+	}
 	if err := delivery.ValidateProject(p); err != nil {
 		return delivery.Project{}, err
 	}
@@ -253,6 +262,13 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrProjectNotFound, pid)
 	}
+	if rel.Zone != "" && rel.Zone != p.Zone {
+		return errors.New("release and deployment target zones differ")
+	}
+	if rel.WorkspaceID != "" && rel.WorkspaceID != p.WorkspaceID {
+		return errors.New("release and deployment target workspaces differ")
+	}
+	rel.WorkspaceID = p.WorkspaceID
 	rel.ProjectID = p.ProjectID
 	if strings.TrimSpace(rel.TargetRepoID) == "" {
 		rel.TargetRepoID = p.RepoID

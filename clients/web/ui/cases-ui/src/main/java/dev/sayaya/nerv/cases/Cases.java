@@ -61,6 +61,9 @@ public class Cases implements EntryPoint {
             rows.add(row);
         }
 
+        if (detail.isEmpty() && bool(payload, "can_create_workspace_case")) {
+            panel("create", () -> renderWorkspaceCaseForm(payload), fields(payload, "zone", "workspace_seats"));
+        }
         if (detail.isEmpty() && Host.canManage()) {
             panel("create", () -> renderCreateCasePanel(payload), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats"));
             JSONArray targets = new JSONArray();
@@ -123,6 +126,26 @@ public class Cases implements EntryPoint {
             if (!existing.contains(cand)) return cand;
             next++;
         }
+    }
+
+    private void renderWorkspaceCaseForm(JSONObject payload) {
+        HTMLElement form = add(root(), "div", "");
+        form.className = "form-grid";
+        HTMLElement goal = textField(form, Labels.t("cases.goal", "케이스 목표"), "", Icons.PLUS);
+        HTMLElement seat = add(form, "md-outlined-select", "");
+        seat.setAttribute("label", Labels.t("cases.s196", "담당 에이전트 배속"));
+        appendSelectOption(seat, "", Labels.t("cases.unassigned", "미배정"), true);
+        for (JSONValue value : values(payload, "workspace_seats")) {
+            if (value.isString() != null) {
+                String id = value.isString().stringValue();
+                appendSelectOption(seat, id, id, false);
+            }
+        }
+        actionWithIcon(form, Labels.t("cases.s078", "새 케이스 만들기"), () -> {
+            String title = fieldValue(goal).trim();
+            if (title.isEmpty()) { goal.focus(); return; }
+            Host.createCase("", title, "", fieldValue(seat), "", str(payload, "zone"), "", 45, 2.0);
+        }, true, Icons.PLUS, false);
     }
 
     private void renderCreateCasePanel(JSONObject payload) {

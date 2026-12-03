@@ -406,6 +406,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusUnauthorized, "missing or invalid session token")
 			return
 		}
+		if session != nil && session.grant.Role == "member" || r.Header.Get("X-Nerv-Workspace") != "" {
+			if isMutatingMethod(r.Method) && !s.checkOrigin(r) {
+				writeJSONError(w, 403, "cross-origin state mutation blocked")
+				return
+			}
+			s.serveWorkspace(w, r)
+			return
+		}
+		if priv != privSecureManager && s.svc.HasWorkspaces() && r.URL.Path != "/api/logout" {
+			writeJSONError(w, 403, "workspace membership required")
+			return
+		}
 		if isMutatingMethod(r.Method) {
 			if !s.checkOrigin(r) {
 				writeJSONError(w, http.StatusForbidden, "cross-origin state mutation blocked")
@@ -439,6 +451,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /auth/callback", s.callback)
 	s.mux.HandleFunc("POST /api/logout", s.logout)
 	s.mux.HandleFunc("POST /api/users/end-sessions", s.manageUsers)
+	s.mux.HandleFunc("PUT /api/workspaces", s.saveWorkspace)
+	s.mux.HandleFunc("PUT /api/workspace/membership", s.serveWorkspace)
 	s.mux.HandleFunc("GET /api/users", s.manageUsers)
 	s.mux.HandleFunc("PUT /api/users", s.manageUsers)
 	s.mux.HandleFunc("DELETE /api/users", s.manageUsers)
@@ -549,6 +563,8 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 		"can_switch_zone": s.authenticate(r) != privOpenOnly,
 		"can_operate":     canOperate(r) || s.authenticate(r) == privSecureManager,
 		"user_management": s.authenticate(r) == privSecureManager,
+		"node_admin":      s.authenticate(r) == privSecureManager,
+		"workspaces":      s.svc.Workspaces(),
 		"external_login":  s.users.externalIssuer() != "",
 		"can_manage":      s.authenticate(r) == privSecureManager,
 		"menus":           menus,
@@ -2086,6 +2102,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		"cases":            caseList,
 		"connectors":       zoneConns,
 		"projects":         s.svc.ListProjects(z),
+		"workspaces":       s.svc.Workspaces(),
 		"seat_ids":         seatIDs,
 		"release_planners": planners,
 		"repo_heads":       repoHeads,
@@ -2567,6 +2584,7 @@ func (s *Server) handleTelemetryUsage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		WorkspaceID     string    `json:"workspace_id,omitempty"`
 		CaseID          string    `json:"case_id"`
 		Goal            string    `json:"goal"`
 		Details         string    `json:"details,omitempty"`
@@ -2603,6 +2621,7 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 		reqSess = strings.TrimSpace(req.AssignedSession)
 	}
 	c, err := s.svc.OpenCaseWithOptions(r.Context(), app.OpenCaseOptions{
+		WorkspaceID:     req.WorkspaceID,
 		ID:              strings.TrimSpace(req.CaseID),
 		AutoGenerateID:  strings.TrimSpace(req.CaseID) == "",
 		Goal:            strings.TrimSpace(req.Goal),
@@ -4514,6 +4533,8 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		Scheduler:      req.Scheduler,
 	}
 	if existing != nil {
+		nextCfg.Workspaces = existing.Workspaces
+		nextCfg.Projects = existing.Projects
 		for k, v := range existing.Repos {
 			nextCfg.Repos[k] = v
 		}

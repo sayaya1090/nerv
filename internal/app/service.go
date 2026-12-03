@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -23,6 +24,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/forecast"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -86,6 +88,7 @@ type RuntimeConfigBundle struct {
 	DeploymentTier string
 	Endpoints      []zone.EndpointProfile
 	Repos          map[string]string
+	Workspaces     map[string]workspace.Workspace
 	Projects       map[string]delivery.Project
 	Connectors     map[string]port.ExternalConnector
 	Judges         map[zone.Zone]port.JudgmentProvider
@@ -116,6 +119,7 @@ type Service struct {
 	judges                map[zone.Zone]port.JudgmentProvider
 	vaults                map[string]VaultConfig
 	repos                 map[string]string
+	workspaces            map[string]workspace.Workspace
 	projects              map[string]delivery.Project
 	endpoints             []zone.EndpointProfile
 	scheduler             *Scheduler
@@ -629,6 +633,7 @@ func (s *Service) ApplyRuntimeConfig(bundle RuntimeConfigBundle) error {
 	}
 	s.endpoints = newEps
 	s.repos = newRepos
+	s.workspaces = maps.Clone(bundle.Workspaces)
 	if bundle.Projects != nil {
 		newProjects := make(map[string]delivery.Project, len(bundle.Projects))
 		for k, p := range bundle.Projects {
@@ -963,6 +968,7 @@ func (s *Service) ConfiguredRepoPath(readerZone zone.Zone, repoID string) string
 }
 
 type caseOpenedPayload struct {
+	WorkspaceID     string            `json:"workspace_id,omitempty"`
 	ParentCase      string            `json:"parent_case,omitempty"`
 	Goal            string            `json:"goal"`
 	Details         string            `json:"details,omitempty"`
@@ -1003,6 +1009,7 @@ type decisionResolvedPayload struct {
 
 // OpenCaseOptions configures direct Case creation with optional multi-line Markdown details and explicit Seat/Session binding.
 type OpenCaseOptions struct {
+	WorkspaceID     string
 	ID              string
 	AutoGenerateID  bool
 	Goal            string
@@ -1109,6 +1116,16 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 	if err != nil {
 		return nil, err
 	}
+	c.WorkspaceID = opts.WorkspaceID
+	if c.WorkspaceID != "" {
+		ws, ok := s.Workspace(c.WorkspaceID)
+		if !ok {
+			return nil, errors.New("unknown workspace")
+		}
+		if id := strings.TrimSpace(opts.AssignedSeat); id != "" && !slices.Contains(ws.Seats, id) {
+			return nil, errors.New("seat outside workspace")
+		}
+	}
 	c.Details = cleanDetails
 	c.ExternalRef = strings.TrimSpace(opts.ExternalRef)
 
@@ -1135,22 +1152,25 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 		} else {
 			c.AssignedSession = s.PreferredSeatSessionForSeat(ctx, st)
 		}
-	} else if autoSeat, judgeErr := s.pickDefaultSeatForCase(ctx, z, c.ExternalRef, cleanGoal+" "+cleanDetails); judgeErr != nil {
-		return nil, judgeErr
-	} else if autoSeat != "" {
-		c.AssignedSeat = autoSeat
-		if explicitSess != "" {
-			c.AssignedSession = explicitSess
-		} else {
-			seats, e := s.ListSeats(ctx, z)
-			if e != nil {
-				return nil, e
+	} else if opts.WorkspaceID == "" {
+		if autoSeat, judgeErr := s.pickDefaultSeatForCase(ctx, z, c.ExternalRef, cleanGoal+" "+cleanDetails); judgeErr != nil {
+			return nil, judgeErr
+		} else if autoSeat != "" {
+			c.AssignedSeat = autoSeat
+			if explicitSess != "" {
+				c.AssignedSession = explicitSess
+			} else {
+				seats, e := s.ListSeats(ctx, z)
+				if e != nil {
+					return nil, e
+				}
+				c.AssignedSession = s.PreferredSeatSessionForSeat(ctx, seats[autoSeat])
 			}
-			c.AssignedSession = s.PreferredSeatSessionForSeat(ctx, seats[autoSeat])
 		}
-	}
 
+	}
 	openData, err := json.Marshal(caseOpenedPayload{
+		WorkspaceID:     c.WorkspaceID,
 		Goal:            cleanGoal,
 		Details:         c.Details,
 		AssignedSeat:    c.AssignedSeat,
@@ -1171,7 +1191,7 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.store.AppendCase(ctx, id,
+	if err := s.appendCaseIfSeq(ctx, id, 0,
 		ledger.Event{Type: ledger.CaseOpened, CaseID: id, Zone: z, Actor: ledger.Actor{Kind: "manager", ID: "local"}, Data: openData},
 		ledger.Event{Type: ledger.HillMoved, CaseID: id, Zone: z, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: moveData},
 	); err != nil {
@@ -1756,6 +1776,7 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			if err != nil {
 				return nil, nil, err
 			}
+			c.WorkspaceID = p.WorkspaceID
 			c.ParentCase = p.ParentCase
 			c.Details = p.Details
 			c.AssignedSeat = p.AssignedSeat

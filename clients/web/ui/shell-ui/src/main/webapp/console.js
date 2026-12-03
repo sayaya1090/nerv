@@ -25,6 +25,7 @@
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
   let openUserManagement;
+  let workspaceID = "", workspaceRole = "";
   let externalLogin = false, canOperate = false, canSwitchZone = false;
   let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", lastMainPath = "", syncPulseTimer, progressTimer;
   let connection, refreshTimer, pending, submitting = false, evidenceInvalidated, navInFlight = false;
@@ -255,7 +256,7 @@
   async function request(path, options = {}) {
     const reqUrl = path.startsWith("/") ? BASE + path : path;
     const res = await fetch(reqUrl, {...options, credentials:options.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store",
-      headers:{...(token ? {"X-Nerv-Token":token} : {}), ...options.headers}});
+      headers:{...(workspaceID ? {"X-Nerv-Workspace":workspaceID} : {}), ...(token ? {"X-Nerv-Token":token} : {}), ...options.headers}});
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       const err = new Error(body.error || t("shell.error.server","서버 응답 오류 ({status})",{status:res.status}));
@@ -430,6 +431,7 @@
   }
   function endSession(message = "", opts = {}) {
     epoch++;
+    workspaceID="";
     externalLogin = false; canOperate = false; canSwitchZone = false;
     token = ""; zone = ""; menus = []; manager = false;
     lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
@@ -850,6 +852,25 @@
   }
   function applyMenu(data) {
     zone=data.zone;
+    workspaceID=data.workspace?.workspace_id || "";
+    workspaceRole=data.workspace?.role || "";
+    const selector=$("active-workspace");
+    if(selector) {
+      const options=(data.workspaces || []).map(ws=>[ws.workspace_id,ws.name]);
+      if(data.node_admin)options.unshift(["",t("auth.node","노드 관리")]);
+      const signature=JSON.stringify(options);
+      if(selector.dataset.options!==signature) {
+        selector.replaceChildren(...options.map(([id,name])=>new Option(name,id)));
+        selector.dataset.options=signature;
+      }
+      selector.hidden=options.length<1 || (!workspaceID && options.length===1);
+      selector.value=workspaceID;
+      selector.onchange=()=>{
+        workspaceID=selector.value;
+        if(appPath().startsWith("/cases/"))history.replaceState(null,"",BASE+"/cases");
+        enter(zone);
+      };
+    }
     document.documentElement.setAttribute("data-zone", zone || "");
     menus=(data.menus || []).filter(m => Object.hasOwn(endpoints,m.id) && m.path === "/"+m.id);
     if ($("zone").value !== zone) $("zone").value=zone;
@@ -1134,7 +1155,7 @@
     openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
   }
   async function postManagerAction(path, body, opts = {}) {
-    if (submitting || !(opts.caseWork ? canOperate : manager && zone === "secure")) {
+    if (submitting || !(opts.workspaceCreate ? ["operator","admin"].includes(workspaceRole) : opts.caseWork ? canOperate : manager && zone === "secure")) {
       if (typeof opts.onError === "function") opts.onError(new Error("busy"));
       return;
     }
@@ -1231,6 +1252,9 @@
     const cleanDetails = String(details || "").trim();
     const cleanSeat = String(assignedSeat || "").trim();
     const cleanSess = String(sessionId || "").trim();
+    if(workspaceID) return postManagerAction("/api/cases?zone="+encodeURIComponent(caseZone), {
+      goal:String(goal||"").trim(),details:cleanDetails,assigned_seat:cleanSeat
+    },{workspaceCreate:true,afterRefresh:res=>go("/cases/"+encodeURIComponent(res.case_id))});
     return postManagerAction("/api/cases", {
       case_id: cleanId,
       goal: String(goal || "").trim(),
@@ -1973,7 +1997,27 @@ Use available project context. Return only JSON with title (string) and mileston
     }catch(err){if($("oidc-status"))$("oidc-status").textContent=err.message;}
   }
   function setupUserManagement() {
-    let issuer="", seats=[];
+    let issuer="", seats=[], spaces=[];
+    function workspaceOptions(selected={}) {
+      const field=$("user-workspaces");
+      if(!field)return;
+      field.hidden=$("user-role")?.value!=="member";
+      const box=field.querySelector("div");
+      box.replaceChildren();
+      for(const ws of spaces) {
+        const label=document.createElement("label"), select=document.createElement("select");
+        label.append(document.createTextNode(ws.name));
+        select.dataset.workspace=ws.workspace_id;
+        select.add(new Option(t("auth.noAccess","접근 없음"),""));
+        for(const role of ["viewer","operator","admin"])select.add(new Option(t("auth."+role,role),role));
+        select.value=selected[ws.workspace_id]||"";
+        label.append(select);box.append(label);
+      }
+    }
+    function selectedRoles(){
+      return Object.fromEntries(Array.from($("user-workspaces")?.querySelectorAll("select")||[])
+        .filter(el=>el.value).map(el=>[el.dataset.workspace,el.value]));
+    }
     function seatOptions(selected=[]) {
       const box=$("seat-owners")?.querySelector("div");
       const role=$("user-role"), scope=$("user-scope");
@@ -2001,7 +2045,7 @@ Use available project context. Return only JSON with title (string) and mileston
       const role=$("user-role"), scope=$("user-scope");
       if(!role || !scope)return;
       scope.disabled=role.value==="admin"; if(scope.disabled)scope.value="secure";
-      seatOptions(selectedSeats());
+      seatOptions(selectedSeats());workspaceOptions(selectedRoles());
     };
     async function load() {
       const current=epoch;
@@ -2009,7 +2053,46 @@ Use available project context. Return only JSON with title (string) and mileston
       if(!list || !role || !scope || !subject || !type)return;
       const [data,agents]=await Promise.all([request("/api/users"),request("/api/seats?zone=secure")]);
       if(current!==epoch || !$("user-list"))return;
+      spaces=data.workspaces||[];
+      const member=role.querySelector('[value="member"]');
+      if(member){
+        member.disabled=!spaces.length;
+        for(const nodeRole of ["operator","viewer"])role.querySelector('[value="'+nodeRole+'"]').disabled=Boolean(spaces.length);
+        if(!spaces.length && role.value==="member")role.value="viewer";
+        if(spaces.length && ["viewer","operator"].includes(role.value))role.value="member";
+      }
+      workspaceOptions(selectedRoles());
       issuer=data.issuer||""; seats=Object.values(agents.seats||{});
+      const edit=$("workspace-edit");
+      if(edit) {
+        const previous=edit.value;
+        edit.replaceChildren(new Option(t("auth.newWorkspace","새 워크스페이스"),""),...spaces.map(ws=>new Option(ws.name,ws.workspace_id)));
+        edit.value=previous;
+        function populate(){
+          const ws=spaces.find(ws=>ws.workspace_id===edit.value);
+          $("workspace-id").value=ws?.workspace_id || "";
+          $("workspace-id").readOnly=Boolean(ws);
+          $("workspace-name").value=ws?.name || "";
+          function choices(id,ids,selected){
+            $(id).replaceChildren(...ids.map(key=>new Option(key,key,false,selected.includes(key))));
+          }
+          choices("workspace-repos",data.repositories||[],ws?.repositories||[]);
+          choices("workspace-seats",seats.map(st=>st.seat_id),ws?.seats||[]);
+        }
+        edit.onchange=populate;
+        populate();
+        $("workspace-form").onsubmit=async event=>{
+          event.preventDefault();
+          const selected=id=>Array.from($(id).selectedOptions,opt=>opt.value);
+          try{
+            await request("/api/workspaces",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+              workspace_id:$("workspace-id").value.trim(),name:$("workspace-name").value.trim(),
+              repositories:selected("workspace-repos"),seats:selected("workspace-seats")
+            })});
+            await load();await refresh();
+          }catch(err){$("user-error").textContent=err.message;}
+        };
+      }
       const ssoOpt=type.querySelector('[value="sso"]');
       if(ssoOpt)ssoOpt.disabled=!issuer;
       if($("user-issuer"))$("user-issuer").textContent=issuer;
@@ -2023,7 +2106,7 @@ Use available project context. Return only JSON with title (string) and mileston
           };row.append(b);
         }
         button(user.subject+" · "+(local?t("auth.local","로컬 계정"):"SSO")+" · "+t("auth."+user.role,user.role)+" · "+user.scope,()=>{
-          subject.value=user.subject;type.value=local?"local":"sso";role.value=user.role;scope.value=user.scope;setScope();seatOptions(user.managed_seats||[]);
+          subject.value=user.subject;type.value=local?"local":"sso";role.value=user.role;scope.value=user.scope;setScope();workspaceOptions(user.workspace_roles||{});seatOptions(user.managed_seats||[]);
         });
         if(local)button(t("auth.issueCode","비밀번호 설정 코드 발급"),async()=>{
           const res=await request("/api/users/recovery",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(user)});
@@ -2039,9 +2122,22 @@ Use available project context. Return only JSON with title (string) and mileston
       if($("recovery-output"))$("recovery-output").textContent="";
       await request(method==="POST"?"/api/users/end-sessions":"/api/users",{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(user)});
       if($("user-subject"))$("user-subject").value="";
-      seatOptions();await load();
+      seatOptions();workspaceOptions();await load();
     }
     openUserManagement=async ()=>{
+      const membership=$("workspace-membership");
+      if(membership) {
+        membership.onsubmit=async event=>{
+          event.preventDefault();
+          const output=$("membership-status");
+          try {
+            await request("/api/workspace/membership",{method:"PUT",headers:{"Content-Type":"application/json"},
+              body:JSON.stringify({issuer:$("membership-provider").value,subject:$("membership-subject").value.trim(),role:$("membership-role").value})});
+            output.textContent=t("auth.membershipSaved","역할을 저장했습니다.");
+          }catch(err){output.textContent=err.message;}
+        };
+        return;
+      }
       const form=$("user-form"), role=$("user-role"), scope=$("user-scope"), subject=$("user-subject"), type=$("user-type");
       if(!form || !role || !scope || !subject || !type)return;
       if(!form.dataset.bound){
@@ -2049,7 +2145,7 @@ Use available project context. Return only JSON with title (string) and mileston
         role.onchange=setScope;scope.onchange=setScope;
         form.onsubmit=async e=>{
           e.preventDefault();
-          try {await save({issuer:type.value==="local"?"urn:nerv:local":issuer,subject:subject.value.trim(),role:role.value,scope:scope.value,managed_seats:role.value==="viewer"?[]:selectedSeats()},"PUT");}
+          try {await save({issuer:type.value==="local"?"urn:nerv:local":issuer,subject:subject.value.trim(),role:role.value,scope:scope.value,workspace_roles:role.value==="member"?selectedRoles():undefined,managed_seats:role.value==="viewer"?[]:selectedSeats()},"PUT");}
           catch(err){if($("user-error"))$("user-error").textContent=err.message;}
         };
       }

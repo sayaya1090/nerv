@@ -248,6 +248,7 @@ type HandoffResult struct {
 }
 
 type Case struct {
+	WorkspaceID     string                  `json:"workspace_id,omitempty"`
 	HandoffResult   *HandoffResult          `json:"handoff_result,omitempty"`
 	ParentCase      string                  `json:"parent_case,omitempty"`
 	ID              string                  `json:"case_id"`
