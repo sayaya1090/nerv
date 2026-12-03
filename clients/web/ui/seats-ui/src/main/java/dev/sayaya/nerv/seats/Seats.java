@@ -807,7 +807,7 @@ public class Seats implements EntryPoint {
         nsInput.classList.add("form-span-full");
         setFieldValue(nsInput, "services/**");
 
-        HTMLElement respInput = seatTextField(grid, "new-seat-responsibility", Labels.t("seats.responsibilityOpt", "담당 업무 (R&R, 선택)"), Labels.t("seats.responsibilityPlaceholder", "예: 백엔드 API 설계, 릴리즈 검증, 프론트엔드 UI"), Icons.USERS);
+        HTMLElement respInput = seatTextField(grid, "new-seat-responsibility", Labels.t("seats.responsibilityRequired", "담당 업무 (R&R, 필수)"), Labels.t("seats.responsibilityPlaceholder", "예: 백엔드 API 설계, 릴리즈 검증, 프론트엔드 UI"), Icons.USERS);
         respInput.classList.add("form-span-full");
         respInput.setAttribute("type", "textarea");
         respInput.setAttribute("rows", "3");
@@ -826,8 +826,10 @@ public class Seats implements EntryPoint {
         HTMLElement submit = actionWithIcon(actions, Labels.t("seats.s026", "담당 에이전트 등록"), () -> {
             String sid = fieldValue(idInput).trim();
             String ns = fieldValue(nsInput).trim();
+            String resp = fieldValue(respInput).trim();
             if (sid.isEmpty()) { idInput.focus(); return; }
             if (ns.isEmpty()) { nsInput.focus(); return; }
+            if (resp.isEmpty()) { respInput.focus(); return; }
             if (matches.isEmpty()) return;
             int routeIdx = 0;
             try {

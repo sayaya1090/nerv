@@ -869,7 +869,7 @@
     if (selector) {
       const options = (data.workspaces || []).map(ws => [ws.workspace_id, ws.name]);
       const placeholder = t("auth.selectWorkspace", "워크스페이스 선택");
-      const allLabel = t("auth.node", "노드 전체");
+      const allLabel = t("auth.nodeScope", "노드 전체");
       const canResetAll = Boolean(data.node_admin);
       const signature = JSON.stringify([placeholder, allLabel, options, Boolean(workspaceID), canResetAll]);
       if (selector.dataset.options !== signature) {
@@ -900,6 +900,7 @@
     canSwitchZone = Boolean(data.can_switch_zone ?? manager);
     canOperate = Boolean(data.can_operate ?? manager) && (!manager || zone === "secure");
     $("zone").disabled=!canSwitchZone;
+    $("zone").hidden=!canSwitchZone;
     syncAgentDockVisibility();
     refreshDockSeats();
   }
@@ -2015,7 +2016,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         e.preventDefault();
         try {
           await request("/api/settings/oidc",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
-            issuer:$("oidc-issuer").value.trim(),client_id:$("oidc-client").value.trim(),callback:$("oidc-callback").value.trim(),
+            issuer:$("oidc-issuer").value.trim(),client_id:$("oidc-client").value.trim(),
+            callback:$("oidc-callback").value.trim() || (location.origin+BASE+"/auth/callback"),
             client_secret:$("oidc-secret").value,keep_secret:$("keep-secret").checked})});
           $("oidc-secret").value="";
           showToast(t("auth.savedProvider","공급자를 저장했습니다. 웹 서버 재시작 후 적용됩니다."));
@@ -2145,10 +2147,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             .filter(el=>el.selected)
             .map(el=>el.dataset.value || el.label || el.getAttribute("label") || "")
             .filter(Boolean);
+          const wsNameVal = $("workspace-name").value.trim();
+          let wsIdVal = $("workspace-id").value.trim();
+          if (!wsIdVal && wsNameVal) {
+            const slug = wsNameVal.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+            wsIdVal = slug || ("ws-" + Date.now().toString(36).slice(-5));
+            $("workspace-id").value = wsIdVal;
+          }
+          const pickedSeats = selected("workspace-seats");
+          if (seats.length > 0 && pickedSeats.length === 0) {
+            showToast("워크스페이스에서 사용할 담당 에이전트를 최소 1개 이상 선택해 주세요.");
+            return;
+          }
           try{
             await request("/api/workspaces",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
-              workspace_id:$("workspace-id").value.trim(),name:$("workspace-name").value.trim(),
-              repositories:selected("workspace-repos"),seats:selected("workspace-seats")
+              workspace_id:wsIdVal,name:wsNameVal,
+              repositories:selected("workspace-repos"),seats:pickedSeats
             })});
             showToast(t("auth.workspaceSaved","워크스페이스 구성을 저장했습니다."));
             await load();await refresh();

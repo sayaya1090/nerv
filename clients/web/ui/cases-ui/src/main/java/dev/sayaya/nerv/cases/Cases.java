@@ -217,10 +217,30 @@ public class Cases implements EntryPoint {
         populateSeatsForZone.run();
         zoneSelect.addEventListener("change", evt -> populateSeatsForZone.run());
         grid.appendChild(seatSelect);
-        grid.appendChild(zoneSelect);
+
+        HTMLElement goalInput = textField(grid, Labels.t("cases.s193", "목표 요약 (필수)"),
+                Labels.t("cases.s074", "예: 결제 웹훅 지연 원인 조사 및 수정"), Icons.COMPASS_DRAFTING);
+        goalInput.id = "new-case-goal";
+        goalInput.classList.add("form-span-full");
+
+        HTMLElement detailsInput = textareaField(grid,
+                Labels.t("cases.s194", "상세 배경, 재현 조건 및 요구사항 (선택, Markdown 지원)"),
+                Labels.t("cases.s195", "배경 맥락, 수정 대상 파일, 제약 조건, 검증 방법 또는 `- [ ] 작업 단계` 체크리스트를 자유롭게 적어 주세요."),
+                4);
+        detailsInput.id = "new-case-details";
+        detailsInput.classList.add("form-span-full");
+
+        HTMLDetailsElement advPanel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        advPanel.className = "rel-advanced form-span-full";
+        HTMLElement advSum = add(advPanel, "summary", Labels.t("cases.advanced", "고급 설정 (케이스 ID, 세션, 보안 구역, 이슈 참조, 시간/비용 한도)"));
+        advSum.className = "rel-advanced-summary";
+        HTMLElement advGrid = add(advPanel, "div", "");
+        advGrid.className = "form-grid";
+
+        advGrid.appendChild(zoneSelect);
 
         SessionSuggestBox createSessBox = new SessionSuggestBox(
-                grid,
+                advGrid,
                 "new-case-session",
                 "new-case-session",
                 Labels.t("cases.s202", "에이전트 세션 (선택)"),
@@ -228,7 +248,7 @@ public class Cases implements EntryPoint {
                 picked -> createSessTouched[0] = true
         );
         createSessBoxHolder[0] = createSessBox;
-        grid.appendChild(newCaseSessInput);
+        advGrid.appendChild(newCaseSessInput);
         rebuildCreateSessions.run();
         seatSelect.addEventListener("change", evt -> {
             createSessTouched[0] = false;
@@ -236,32 +256,22 @@ public class Cases implements EntryPoint {
             rebuildCreateSessions.run();
         });
 
-        HTMLElement goalInput = textField(grid, Labels.t("cases.s193", "제목 / 핵심 요약 (선택 - 비워두면 상세 설명 첫 줄 사용)"),
-                Labels.t("cases.s074", "예: 결제 웹훅 지연 원인 조사 및 수정"), Icons.COMPASS_DRAFTING);
-        goalInput.id = "new-case-goal";
-        goalInput.classList.add("form-span-full");
-
-        HTMLElement detailsInput = textareaField(grid,
-                Labels.t("cases.s194", "상세 배경, 재현 조건 및 요구사항 (Markdown 지원)"),
-                Labels.t("cases.s195", "배경 맥락, 수정 대상 파일, 제약 조건, 검증 방법 또는 `- [ ] 작업 단계` 체크리스트를 여러 줄로 자유롭게 적어 주세요."),
-                6);
-        detailsInput.id = "new-case-details";
-        detailsInput.classList.add("form-span-full");
-
-        HTMLElement idInput = textField(grid, Labels.t("cases.s200", "케이스 ID (선택 - 비워두면 자동 채번)"),
+        HTMLElement idInput = textField(advGrid, Labels.t("cases.s200", "케이스 ID (선택 - 비워두면 자동 채번)"),
                 Labels.t("cases.s201", "자동 생성 (예: ") + suggestedId + ")", Icons.FOLDER_OPEN);
         idInput.id = "new-case-id";
 
-        HTMLElement extInput = textField(grid, Labels.t("cases.s075", "연결된 이슈 참조 (선택)"), "github:acme/orders-service#155", Icons.CODE_BRANCH);
+        HTMLElement extInput = textField(advGrid, Labels.t("cases.s075", "연결된 이슈 참조 (선택)"), "github:acme/orders-service#155", Icons.CODE_BRANCH);
         extInput.id = "new-case-ext";
 
-        HTMLElement minInput = textField(grid, Labels.t("cases.s076", "시간 한도 (분)"), "45", Icons.CLOCK);
+        HTMLElement minInput = textField(advGrid, Labels.t("cases.s076", "시간 한도 (분)"), "45", Icons.CLOCK);
         minInput.id = "new-case-minutes";
         setFieldValue(minInput, "45");
 
-        HTMLElement costInput = textField(grid, Labels.t("cases.s077", "비용 한도 (USD)"), "2.0", Icons.BOLT);
+        HTMLElement costInput = textField(advGrid, Labels.t("cases.s077", "비용 한도 (USD)"), "2.0", Icons.BOLT);
         costInput.id = "new-case-cost";
         setFieldValue(costInput, "2.0");
+
+        grid.appendChild(advPanel);
 
         HTMLElement actions = add(panel, "div", "");
         actions.className = "form-actions";
@@ -269,7 +279,7 @@ public class Cases implements EntryPoint {
             String cid = fieldValue(idInput).trim();
             String goal = fieldValue(goalInput).trim();
             String details = fieldValue(detailsInput).trim();
-            if (goal.isEmpty() && details.isEmpty()) { detailsInput.focus(); return; }
+            if (goal.isEmpty() && details.isEmpty()) { goalInput.focus(); return; }
             int mins = 45;
             try { mins = Integer.parseInt(fieldValue(minInput).trim()); } catch (Exception ignored) {}
             double cost = 2.0;
@@ -1554,10 +1564,7 @@ public class Cases implements EntryPoint {
         HTMLDetailsElement box = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         box.id = "case-steering-cockpit";
         box.className = "inquiry-box steering-cockpit";
-        boolean autoOpen = focusSteer || steerOpen
-                || "at_risk".equals(state) || "cell_running".equals(state)
-                || "gate_checking".equals(state) || "coordinating".equals(state)
-                || !activeRuns.isEmpty() || !steeringNotes.isEmpty();
+        boolean autoOpen = focusSteer || steerOpen || !activeRuns.isEmpty();
         if (autoOpen) box.open = true;
         box.addEventListener("toggle", evt -> steerOpen = box.open);
 

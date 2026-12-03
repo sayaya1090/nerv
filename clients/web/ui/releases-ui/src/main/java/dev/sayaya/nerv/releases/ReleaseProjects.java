@@ -456,8 +456,8 @@ final class ReleaseProjects {
         HTMLElement canaryWinInput = textField(deployGrid, "proj-canary-win", Labels.t("releases.proj.canaryWin", "카나리아 관찰 시간 (분)"),
                 "15", initCanaryWin > 0 ? String.valueOf(initCanaryWin) : "15");
 
-        HTMLElement descInput = textField(deployGrid, "proj-desc", Labels.t("releases.proj.desc", "배포 대상 설명 (선택)"),
-                "서비스 릴리즈 범위와 주의사항을 간단히 적어두세요", isUpdate ? str(editing, "description").trim() : "");
+        HTMLElement descInput = textField(deployGrid, "proj-desc", Labels.t("releases.proj.descRequired", "배포 대상 설명 (필수)"),
+                "서비스 릴리즈 범위, 환경 특성, 배포 시 주의사항을 적어주세요 (에이전트 테스트 계획 제안에 활용)", isUpdate ? str(editing, "description").trim() : "");
         descInput.classList.add("form-span-full");
 
         // Sub-section B: Pipeline Connectors & Planner
@@ -690,10 +690,16 @@ final class ReleaseProjects {
             }
             formErr.setAttribute("hidden", "");
 
+            String descVal = fieldValue(descInput).trim();
+            if (descVal.isEmpty()) {
+                showFormError(formErr, "배포 대상 설명을 입력해 주세요. 에이전트가 환경에 맞는 테스트 계획을 제안할 때 사용합니다.");
+                descInput.focus();
+                return;
+            }
             JSONObject body = new JSONObject();
             body.put("project_id", new JSONString(pid));
             body.put("name", new JSONString(pname.isEmpty() ? pid : pname));
-            body.put("description", new JSONString(fieldValue(descInput).trim()));
+            body.put("description", new JSONString(descVal));
             body.put("repo_id", new JSONString(repo));
             body.put("workspace_id", new JSONString(workspaceInput == null ? initialWorkspace : fieldValue(workspaceInput).trim()));
             body.put("default_branch", new JSONString(fieldValue(branchInput).trim()));

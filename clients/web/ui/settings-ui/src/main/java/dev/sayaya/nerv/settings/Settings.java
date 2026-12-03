@@ -43,17 +43,22 @@ public class Settings implements EntryPoint {
         renderDisplayPreferencesPanel(str(payload, "zone"), str(payload, "deployment_tier"));
 
         if (!str(payload, "workspace_id").isEmpty()) {
-            if ("admin".equals(str(payload, "workspace_role"))) renderMembershipForm(payload);
+            HTMLElement scopeBanner = card("WORKSPACE SCOPE",
+                    str(payload, "workspace_id") + " 워크스페이스 설정",
+                    Labels.t("auth.workspace", "워크스페이스"));
+            add(scopeBanner, "p", "현재 선택한 워크스페이스 범위의 설정을 보고 있습니다. 저장소, 커넥터, 워크스페이스 생성과 같은 노드 전체 설정은 아래 '노드 관리'에서 변경할 수 있습니다.");
             if (bool(payload, "node_admin")) {
-                action(root(), Labels.t("auth.node", "노드 관리"), Host::openNodeSettings, false).id = "open-node-settings";
+                HTMLElement foot = add(scopeBanner, "footer", "");
+                action(foot, Labels.t("auth.node", "노드 관리"), Host::openNodeSettings, true).id = "open-node-settings";
             }
+            if ("admin".equals(str(payload, "workspace_role"))) renderMembershipForm(payload);
             return;
         }
         if (!canManage) {
             HTMLElement note = card("VIEWER SESSION", Labels.t("settings.s001", "런타임 설정 및 환경 진단 권한 안내"), Labels.t("settings.s002", "열람 전용"));
             fieldWithIcon(note, Labels.t("settings.s003", "현재 접속 구역"), str(payload, "zone"), Icons.GLOBE);
             fieldWithIcon(note, Labels.t("settings.s004", "배포 보안 등급"), str(payload, "deployment_tier"), Icons.LOCK);
-            add(note, "p", Labels.t("settings.s005", "언어 및 테마 설정은 모든 세션에서 즉시 변경할 수 있습니다. nerv.toml 런타임 구성 편집과 시스템 환경 진단(Doctor)은 관리자(secure) 토큰 세션에서만 허용됩니다."));
+            add(note, "p", Labels.t("settings.s005", "언어 및 테마 설정은 모든 세션에서 즉시 변경할 수 있습니다. 런타임 구성 편집과 시스템 환경 진단(Doctor)은 관리자(secure) 토큰 세션에서만 허용됩니다."));
             if (isManagerSession) {
                 HTMLElement foot = add(note, "footer", "");
                 actionWithIcon(foot, Labels.t("settings.s052", "Secure 관리자 구역으로 전환"),
@@ -62,10 +67,10 @@ public class Settings implements EntryPoint {
             return;
         }
 
+        renderRuntimeConfigEditor(payload);
         renderWorkspaceConfigPanel();
         renderAccessAndIdentityPanel();
         renderDoctorPanel();
-        renderRuntimeConfigEditor(payload);
     }
 
     private void renderMembershipForm(JSONObject payload) {
@@ -117,9 +122,8 @@ public class Settings implements EntryPoint {
         wsForm.className = "user-form-grid";
         HTMLElement wsEdit = workspaceField(wsForm, "workspace-edit", "select", Labels.t("auth.workspace", "워크스페이스"));
         if (wsEdit.parentElement != null) wsEdit.parentElement.classList.add("form-span-full");
-        HTMLElement wsId = workspaceField(wsForm, "workspace-id", "input", "ID");
-        wsId.setAttribute("placeholder", "예: payments");
-        wsId.setAttribute("required", "");
+        HTMLElement wsId = workspaceField(wsForm, "workspace-id", "input", "ID (선택 - 비워두면 자동 생성)");
+        wsId.setAttribute("placeholder", "예: payments (비워두면 자동 생성)");
         HTMLElement wsName = workspaceField(wsForm, "workspace-name", "input", Labels.t("auth.workspaceName", "이름"));
         wsName.setAttribute("placeholder", "예: 결제 서비스 팀");
         wsName.setAttribute("required", "");
@@ -254,8 +258,7 @@ public class Settings implements EntryPoint {
 
         HTMLElement oidcCallback = add(oidcForm, "md-outlined-text-field", "");
         oidcCallback.id = "oidc-callback";
-        oidcCallback.setAttribute("label", "Callback URL");
-        oidcCallback.setAttribute("required", "required");
+        oidcCallback.setAttribute("label", "Callback URL (선택 - 비워두면 자동 설정)");
 
         HTMLElement oidcSecret = add(oidcForm, "md-outlined-text-field", "");
         oidcSecret.id = "oidc-secret";

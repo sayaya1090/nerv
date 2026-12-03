@@ -461,9 +461,6 @@ public class Inbox implements EntryPoint {
                 Host.resolve(caseId, id, key, label, snapshot, evidenceTokens.getOrDefault(cardKey, ""));
             });
         }
-        if (!alreadyResolved && !declass) {
-            renderManualDirectiveBox(c, caseId, id, cardKey, kind, row, snapshot, payload, assigneesMap);
-        }
         List<JSONValue> sysActions = values(row, "system_actions");
         if (!sysActions.isEmpty()) {
             divider(c);

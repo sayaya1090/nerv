@@ -521,15 +521,22 @@ public class Releases implements EntryPoint {
                     "계획을 수정해 저장하면 '계획 및 코드 프리즈' 단계로 되돌아가며 검증 관문과 배포 승인을 다시 받아야 합니다.");
             notice.className = "inquiry-caution";
         } else if (!projects.isEmpty()) {
+            if (selectedProjectId.isEmpty()) {
+                for (JSONObject p : projects) {
+                    if (p.containsKey("enabled") && !bool(p, "enabled")) continue;
+                    String firstPid = str(p, "project_id").trim();
+                    if (!firstPid.isEmpty()) {
+                        selectedProjectId = firstPid;
+                        selectedProj = p;
+                        break;
+                    }
+                }
+            }
             HTMLElement projBar = add(panel, "div", "");
             projBar.className = "rel-proj-picker";
             HTMLElement projSel = add(projBar, "md-outlined-select", "");
             projSel.id = "new-rel-project";
-            projSel.setAttribute("label", Labels.t("releases.proj.selectLabel", "배포 대상 선택 (선택 사항)"));
-            HTMLElement manualOpt = add(projSel, "md-select-option", "");
-            manualOpt.setAttribute("value", "");
-            if (selectedProjectId.isEmpty()) manualOpt.setAttribute("selected", "");
-            add(manualOpt, "div", Labels.t("releases.proj.selectManual", "직접 설정 (배포 대상 미선택)")).setAttribute("slot", "headline");
+            projSel.setAttribute("label", Labels.t("releases.proj.selectRequired", "배포 대상 선택 (필수)"));
             for (JSONObject p : projects) {
                 if (p.containsKey("enabled") && !bool(p, "enabled")) continue;
                 String pid = str(p, "project_id").trim();
