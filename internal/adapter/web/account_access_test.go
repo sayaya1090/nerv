@@ -149,3 +149,53 @@ func TestStoredProviderSettings(t *testing.T) {
 		t.Fatal("saved secret missing")
 	}
 }
+
+func TestLocalPasswordCookieSecureMatchesTransport(t *testing.T) {
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	userFile := filepath.Join(t.TempDir(), "users.json")
+	s, err := NewServer(app.NewService(store, declass.New()), store, Config{UserFile: userFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	grant := userGrant{Subject: "bob", Issuer: localIssuer, Role: "operator", Scope: zone.Secure}
+	if err = s.users.update(grant, false); err != nil {
+		t.Fatal(err)
+	}
+	code, err := s.users.issueRecovery(grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Plain HTTP loopback login must issue HttpOnly cookie with Secure=false so browsers send it on /api/menus.
+	recReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8570/auth/recover", strings.NewReader(`{"subject":"bob","password":"pass1234","code":"`+code+`"}`))
+	recReq.Host = "127.0.0.1:8570"
+	recReq.RemoteAddr = "127.0.0.1:54321"
+	recReq.Header.Set("Origin", "http://127.0.0.1:8570")
+	recW := httptest.NewRecorder()
+	s.ServeHTTP(recW, recReq)
+	if recW.Code != http.StatusOK {
+		t.Fatalf("plain HTTP loopback recover failed: %d %s", recW.Code, recW.Body.String())
+	}
+	cookies := recW.Result().Cookies()
+	if len(cookies) == 0 || cookies[0].Name != "nerv_sso" || !cookies[0].HttpOnly || cookies[0].Secure {
+		t.Fatalf("expected plain HTTP loopback cookie Secure=false HttpOnly=true, got %+v", cookies)
+	}
+
+	// HTTPS login must preserve Secure=true HttpOnly=true.
+	httpsReq := httptest.NewRequest(http.MethodPost, "https://localhost/auth/password", strings.NewReader(`{"subject":"bob","password":"pass1234"}`))
+	httpsReq.Header.Set("Origin", "https://localhost")
+	httpsW := httptest.NewRecorder()
+	s.ServeHTTP(httpsW, httpsReq)
+	if httpsW.Code != http.StatusOK {
+		t.Fatalf("HTTPS password login failed: %d %s", httpsW.Code, httpsW.Body.String())
+	}
+	httpsCookies := httpsW.Result().Cookies()
+	if len(httpsCookies) == 0 || httpsCookies[0].Name != "nerv_sso" || !httpsCookies[0].HttpOnly || !httpsCookies[0].Secure {
+		t.Fatalf("expected HTTPS cookie Secure=true HttpOnly=true, got %+v", httpsCookies)
+	}
+}

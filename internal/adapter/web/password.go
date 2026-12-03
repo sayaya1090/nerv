@@ -185,7 +185,7 @@ func (s *Server) localPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 500, "session unavailable")
 		return
 	}
-	http.SetCookie(w, s.authCookie("nerv_sso", key, "/api/", 0))
+	http.SetCookie(w, s.authCookieForRequest(r, "nerv_sso", key, "/api/", 0))
 	writeNoStoreJSON(w, 200, map[string]bool{"ok": true})
 }
 func (u *nodeUsers) start(ctx context.Context, subject string, until time.Time) (string, error) {

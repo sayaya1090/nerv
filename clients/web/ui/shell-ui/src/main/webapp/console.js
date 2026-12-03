@@ -428,7 +428,7 @@
     else if (typeof dlg.showModal === "function") dlg.showModal();
     else dlg.open = true;
   }
-  function endSession(message = "") {
+  function endSession(message = "", opts = {}) {
     epoch++;
     externalLogin = false; canOperate = false; canSwitchZone = false;
     token = ""; zone = ""; menus = []; manager = false;
@@ -445,8 +445,15 @@
     for (const tst of document.querySelectorAll("md-toast[open]")) tst.close?.();
     clearNav();
     $("workspace").hidden = true; $("login").hidden = false;
-    $("token").value = ""; $("login-error").textContent = message;
-    $("token").focus();
+    $("token").value = "";
+    if (opts.local && $("local-login") && !$("local-login").hidden) {
+      $("login-error").textContent = "";
+      $("local-error").textContent = message;
+      $("local-subject")?.focus?.();
+    } else {
+      $("login-error").textContent = message;
+      $("token").focus();
+    }
   }
   function fail(err) {
     hideProgress();
@@ -1000,7 +1007,13 @@
           zone=prevZone; document.documentElement.setAttribute("data-zone", prevZone || ""); menus=prevMenus; $("zone").value=prevZone; $("refresh").disabled=false;
           render(); startStream(current, prevZone); fail(err);
         } else {
-          endSession(err.status===401?t("shell.session.check_token","토큰을 확인하고 다시 연결하세요."):err.message);
+          const wasExternal = externalLogin;
+          const errMsg = err.status === 401
+            ? (wasExternal
+                ? t("auth.sessionFailed", "로그인 세션을 확인할 수 없습니다. 쿠키 설정을 확인하고 다시 시도하세요.")
+                : t("shell.session.check_token", "토큰을 확인하고 다시 연결하세요."))
+            : err.message;
+          endSession(errMsg, {local: wasExternal && !$("local-login").hidden});
         }
       }
     }
@@ -2037,16 +2050,43 @@ Use available project context. Return only JSON with title (string) and mileston
       $("local-password").setAttribute("autocomplete",code.hidden?"current-password":"new-password");
       $("local-submit").textContent=code.hidden?t("auth.signin","계정 로그인"):t("auth.reset","비밀번호 설정·복구");
     };
-    $("local-login").onsubmit=async e=>{
-      e.preventDefault();$("local-submit").disabled=true;
-      try{
-        await request($("local-code").hidden?"/auth/password":"/auth/recover",{credentials:"same-origin",method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({subject:$("local-subject").value.trim(),password:$("local-password").value,code:$("local-code").value||""})});
-        $("local-password").value="";$("local-code").value="";$("local-error").textContent="";
-        externalLogin=true;token="";await enter("");
-      }catch(err){$("local-error").textContent=err.message;}
-      finally{$("local-submit").disabled=false;}
+    const submitLocalLogin = async () => {
+      if ($("local-submit").disabled) return;
+      const subject = $("local-subject").value.trim();
+      const password = $("local-password").value;
+      const code = $("local-code").hidden ? "" : $("local-code").value;
+      if (!subject) { $("local-subject").focus(); return; }
+      if (!password) { $("local-password").focus(); return; }
+      if (!$("local-code").hidden && !code) { $("local-code").focus(); return; }
+      $("local-submit").disabled = true;
+      $("local-error").textContent = "";
+      try {
+        await request($("local-code").hidden ? "/auth/password" : "/auth/recover", {
+          credentials: "same-origin", method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({subject, password, code})
+        });
+        $("local-password").value = ""; $("local-code").value = ""; $("local-error").textContent = "";
+        externalLogin = true; token = "";
+        await enter("");
+      } catch (err) {
+        $("local-error").textContent = err.message;
+      } finally {
+        $("local-submit").disabled = false;
+      }
     };
+    $("local-login").onsubmit = e => {
+      e.preventDefault();
+      submitLocalLogin();
+    };
+    for (const id of ["local-subject", "local-password", "local-code"]) {
+      $(id).addEventListener("keydown", e => {
+        if (e.key === "Enter" && !e.isComposing) {
+          e.preventDefault();
+          submitLocalLogin();
+        }
+      });
+    }
     $("external-login").onclick=()=>location.assign(BASE+"/auth/login");
     try {
       const options=await request("/auth/options");
