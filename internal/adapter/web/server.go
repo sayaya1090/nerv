@@ -3717,7 +3717,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(ctxLines) > 0 {
 			question = "[콘솔 맥락]\n" + strings.Join(ctxLines, " | ") +
-				"\n지침: NERV 시스템 명세나 현재 워크스페이스, 설정, 케이스, 수신함, 릴리즈 상태 및 차단 사유는 nerv MCP 도구(nerv_system_guide, nerv_workspace_overview, nerv_case_overview, nerv_release_overview 등)로 직접 조회한 뒤 답하세요. 화면 위치나 특정 항목을 안내할 때는 nerv_ui_guide 도구로 navigate, highlight, attention(coachmark 또는 spotlight)을 함께 발행해 사용자가 바로 찾을 수 있게 안내하세요. 원인을 물으면 간결히 설명하고, 수정을 요청하면 필요한 부분만 변경한 뒤 무엇을 바꿨는지 첫 줄에 한 줄로 요약하세요. 대상이 모호하면 짧게 되묻고, 다음 단계까지 자동으로 진행하지 마세요.\n\n[사용자 요청]\n" + question
+				"\n지침: 추측해서 답하지 말고 반드시 nerv MCP 도구를 능동적으로 먼저 호출해 실제 상태를 확인하세요(시스템 명세/UI 위치: nerv_system_guide, 설정/워크스페이스/에이전트: nerv_workspace_overview, 케이스/수신함: nerv_case_overview, 릴리즈/차단 사유: nerv_release_overview). 화면 위치나 특정 항목을 설명할 때는 nerv_ui_guide(navigate, highlight, attention spotlight/coachmark)를 함께 호출해 콘솔에서 직접 가리켜 주세요. 수정을 요청받으면 먼저 조회한 뒤 요청한 부분만 변경(nerv_release_update_plan / nerv_release_update_milestone)하고 첫 줄에 한 줄로 요약하며, 다음 단계까지 자동으로 진행하지 마세요. 대상이 모호하면 후보를 확인한 뒤 짧게 되묻으세요.\n\n[사용자 요청]\n" + question
 		}
 	}
 	inq, err := s.svc.AskSeatDirectly(r.Context(), zone.Secure, seatID, req.SessionID, question)

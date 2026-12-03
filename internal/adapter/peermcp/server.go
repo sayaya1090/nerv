@@ -84,6 +84,15 @@ func toolsList() []any {
 	}
 	todo := schema(map[string]any{"id": map[string]string{"type": "string"}, "title": map[string]string{"type": "string"}, "status": map[string]any{"type": "string", "enum": []string{"pending", "in_progress", "done", "failed", "skipped"}}}, []string{"title", "status"})
 	text := map[string]string{"type": "string"}
+	strField := func(desc string) map[string]string {
+		return map[string]string{"type": "string", "description": desc}
+	}
+	enumField := func(vals []string, desc string) map[string]any {
+		return map[string]any{"type": "string", "enum": vals, "description": desc}
+	}
+	strArrayField := func(desc string) map[string]any {
+		return map[string]any{"type": "array", "items": text, "description": desc}
+	}
 	return []any{
 		map[string]any{"name": "open_worktree", "description": "For Git case work, open the preallocated case checkout and use the returned workdir for edits and tests. Repeated calls reuse the checkout.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "close_worktree", "description": "Finish editing the current Git case checkout after tests. NERV handles commit, integration and cleanup after the turn returns. Reopen before further edits.", "inputSchema": schema(map[string]any{}, []string{})},
@@ -98,13 +107,80 @@ func toolsList() []any {
 		map[string]any{"name": "team_roles", "description": "Read current team responsibilities (R&R) for this zone to see which teammate agent owns each area.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "list_peers", "description": "List eligible teammate agents (seats) you can hand off or delegate work to when a task belongs to another agent's responsibility, tools, or independent verification.", "inputSchema": schema(map[string]any{}, []string{})},
 		map[string]any{"name": "request_work", "description": "Hand off (delegate) a task to another teammate agent's session via NERV. Use after checking team_roles/list_peers when work belongs to another agent's R&R. Continue independent work or end the current turn to receive results. To report back on an assigned handoff, return your final answer; request_work creates another assignment.", "inputSchema": schema(props, []string{"key", "seat", "request", "expected"})},
-		map[string]any{"name": "nerv_system_guide", "description": "Read NERV's complete system specification, standard glossary (node, workspace, project, repository, connector, deployment target, release), workflow rules, and available NERV MCP tools.", "inputSchema": schema(map[string]any{"topic": map[string]any{"type": "string", "enum": []string{"all", "glossary", "cases", "releases", "settings"}}}, []string{})},
-		map[string]any{"name": "nerv_workspace_overview", "description": "Inspect current NERV zone settings: workspaces, repositories, connectors (non-secret status), deployment targets, configured agent seats, and team R&R.", "inputSchema": schema(map[string]any{}, []string{})},
-		map[string]any{"name": "nerv_case_overview", "description": "Inspect NERV cases and inbox pending decisions in the current zone. Omit case_id to list cases (optionally filtered by query), or provide case_id to inspect steps, pending decisions, and recent agent outputs.", "inputSchema": schema(map[string]any{"case_id": text, "query": text}, []string{})},
-		map[string]any{"name": "nerv_release_overview", "description": "Inspect NERV deployment targets and releases, including readiness status, blockers (why a release is blocked), test milestones, included cases/issues, and CI results. Omit release_id to list all releases, or specify release_id for full detail.", "inputSchema": schema(map[string]any{"release_id": text}, []string{})},
-		map[string]any{"name": "nerv_release_update_plan", "description": "Update mutable fields of a non-finalized release (version, title, candidate_sha, rollback_ref, included_cases, included_issues) when the operator explicitly asks to modify it.", "inputSchema": schema(map[string]any{"release_id": text, "version": text, "title": text, "candidate_sha": text, "rollback_ref": text, "included_cases": map[string]any{"type": "array", "items": text}, "included_issues": map[string]any{"type": "array", "items": text}}, []string{"release_id"})},
-		map[string]any{"name": "nerv_release_update_milestone", "description": "Update a release verification milestone's status (pending, running, passed, failed) and optional test evidence when the operator asks to record or update a check.", "inputSchema": schema(map[string]any{"release_id": text, "milestone_id": text, "status": map[string]any{"type": "string", "enum": []string{"pending", "running", "passed", "failed"}}, "artifact_uri": text, "evidence_name": text, "evidence_value": text, "evidence_url": text}, []string{"release_id", "milestone_id", "status"})},
-		map[string]any{"name": "nerv_ui_guide", "description": "Guide the operator directly on the NERV web console using UI commands (navigate, scroll, highlight, attention coachmark/spotlight, notify). Use highlight for simple pulse focus and attention (coachmark or spotlight) when showing an explanatory message on a specific UI element or item.", "inputSchema": schema(map[string]any{"commands": map[string]any{"type": "array", "items": schema(map[string]any{"type": map[string]any{"type": "string", "enum": []string{"navigate", "highlight", "attention", "scroll", "notify"}}, "path": text, "selector": text, "target_id": text, "style": map[string]any{"type": "string", "enum": []string{"coachmark", "spotlight", "pulse"}}, "message": text, "position": map[string]any{"type": "string", "enum": []string{"top", "bottom", "left", "right"}}, "level": map[string]any{"type": "string", "enum": []string{"info", "warning", "error"}}, "description": text}, []string{"type"})}}, []string{"commands"})},
+		map[string]any{
+			"name": "nerv_system_guide",
+			"description": "Call this proactively whenever you need NERV's system specification, official Korean/English terminology (node, workspace, project, repository, connector, deployment target, release repository, release/deployment), workflow rules (cases, inbox, releases, settings), release blocking rules, or canonical CSS selectors/routes for guiding the operator with nerv_ui_guide. Always prefer calling this over guessing how NERV works or where a UI control lives.",
+			"inputSchema": schema(map[string]any{
+				"topic": enumField([]string{"all", "glossary", "cases", "releases", "settings"}, "Optional focused section to retrieve. Omit or pass 'all' when you need the full specification and canonical UI selectors."),
+			}, []string{}),
+		},
+		map[string]any{
+			"name": "nerv_workspace_overview",
+			"description": "Call this proactively when the operator asks about current NERV configuration, workspaces, repositories, external connectors (GitHub/GitLab/CI/Jira/Confluence status without secrets), deployment targets (projects), provisioned agent seats, or team R&R, OR before answering any question that depends on what resources exist in the current zone.",
+			"inputSchema": schema(map[string]any{}, []string{}),
+		},
+		map[string]any{
+			"name": "nerv_case_overview",
+			"description": "Call this proactively when the operator asks 'why is this case stuck?', 'what is the status?', 'what is waiting in inbox?', or references a CASE-* ID. Omit case_id to list cases and open inbox decision cards in the current zone (useful when the target is ambiguous). Provide case_id to inspect full case state, Todo steps, pending inbox decisions, and recent agent outputs.",
+			"inputSchema": schema(map[string]any{
+				"case_id": strField("Exact case ID (e.g. CASE-18) to inspect in full detail. Omit to list cases in the current zone."),
+				"query":   strField("Optional case-insensitive substring filter applied to case ID and goal when listing cases."),
+			}, []string{}),
+		},
+		map[string]any{
+			"name": "nerv_release_overview",
+			"description": "Call this proactively when the operator asks 'why is this release blocked?', 'what checks are left?', 'what is in this release?', or references a REL-* ID or deployment target. Returns live readiness status (ready boolean and exact human-readable blockers), test milestones, included cases/issues, candidate SHA, and CI dispatches. Omit release_id to list all deployment targets and releases with their blockers.",
+			"inputSchema": schema(map[string]any{
+				"release_id": strField("Exact release ID (e.g. REL-42) to inspect in full detail including readiness blockers and test schedule. Omit to list all releases in the current zone."),
+			}, []string{}),
+		},
+		map[string]any{
+			"name": "nerv_release_update_plan",
+			"description": "Modify mutable fields of a non-finalized release (version, title, candidate_sha, rollback_ref, included_cases, included_issues). Call ONLY when the operator explicitly asks to fix, add, remove, or update a release plan. Always inspect the release with nerv_release_overview first so you do not overwrite unrelated items, change only what was requested, do NOT auto-deploy or advance to the next workflow stage, and follow up with nerv_ui_guide to point the operator to the updated release.",
+			"inputSchema": schema(map[string]any{
+				"release_id":      strField("Required target release ID (e.g. REL-42)."),
+				"version":         strField("Optional new version string (e.g. v2.4.0)."),
+				"title":           strField("Optional new release title."),
+				"candidate_sha":   strField("Optional candidate commit SHA to release."),
+				"rollback_ref":    strField("Optional rollback reference tag or commit SHA."),
+				"included_cases":  strArrayField("Complete replacement list of included case IDs when changing included cases."),
+				"included_issues": strArrayField("Complete replacement list of included issue IDs when changing included issues."),
+			}, []string{"release_id"}),
+		},
+		map[string]any{
+			"name": "nerv_release_update_milestone",
+			"description": "Record or update a release verification milestone's status (pending, running, passed, failed) and optional test evidence. Call ONLY when the operator explicitly asks to update a verification check or record manual test evidence. Inspect the release with nerv_release_overview first to get the exact milestone_id. Note: 'waived' status cannot be set directly because it requires operator approval in the inbox.",
+			"inputSchema": schema(map[string]any{
+				"release_id":     strField("Required target release ID (e.g. REL-42)."),
+				"milestone_id":   strField("Required milestone ID from nerv_release_overview's test_schedule."),
+				"status":         enumField([]string{"pending", "running", "passed", "failed"}, "New verification status for the milestone."),
+				"artifact_uri":   strField("Optional link or URI to the verification artifact or CI run."),
+				"evidence_name":  strField("Optional short label for test evidence (e.g. 'QA report' or 'CI log'). Must be paired with evidence_value."),
+				"evidence_value": strField("Optional summary or value of the test evidence. Must be paired with evidence_name."),
+				"evidence_url":   strField("Optional HTTP/HTTPS URL to supporting evidence."),
+			}, []string{"release_id", "milestone_id", "status"}),
+		},
+		map[string]any{
+			"name": "nerv_ui_guide",
+			"description": "Visually guide the operator directly inside the NERV web console! Call this proactively whenever: (1) the operator asks where a setting/menu/feature is ('어디서 설정해?', '워크스페이스 어디서 바꿔?'), (2) you explain why a specific release/case/card is blocked and want to highlight it on screen, or (3) you just modified a release and want to show the operator the exact updated item. You can chain multiple commands in order (e.g. navigate -> attention). Decision rule: use 'highlight' for a quick pulse without text; use 'attention' (style='spotlight' to dim the background or 'coachmark' for a floating explanation bubble) whenever an explanatory message helps the operator act immediately.",
+			"inputSchema": schema(map[string]any{
+				"commands": map[string]any{
+					"type":        "array",
+					"description": "Ordered list of UI guidance commands executed sequentially in the operator's browser tab.",
+					"items": schema(map[string]any{
+						"type":        enumField([]string{"navigate", "highlight", "attention", "scroll", "notify"}, "Command type: 'navigate' opens a console route, 'scroll' scrolls to an element, 'highlight' pulses an element without text, 'attention' shows a spotlight/coachmark overlay with message, 'notify' shows a toast."),
+						"path":        strField("Internal console route for 'navigate' (e.g. '/inbox', '/cases', '/cases/CASE-18', '/releases', '/seats', '/settings'). Must start with '/'."),
+						"selector":    strField("Canonical CSS selector from nerv_system_guide (e.g. '#active-workspace', '#zone', '#railNav', '#open-settings', '#refresh'). Use selector or target_id."),
+						"target_id":   strField("Domain item ID (e.g. 'REL-42', 'CASE-18', 'ISS-7') to locate and focus on the current page. Preferred over raw CSS selectors for domain cards/rows."),
+						"style":       enumField([]string{"coachmark", "spotlight", "pulse"}, "Visual style for 'attention': 'spotlight' dims everything else to draw strong focus, 'coachmark' shows a non-dimming callout bubble, 'pulse' flashes the border."),
+						"message":     strField("Concise, actionable Korean/user-language guidance text displayed inside the coachmark/spotlight bubble or notify toast."),
+						"position":    enumField([]string{"top", "bottom", "left", "right"}, "Preferred placement of the coachmark bubble relative to the target element."),
+						"level":       enumField([]string{"info", "warning", "error"}, "Severity level for 'notify' toast."),
+						"description": strField("Short human-readable description of this guidance step."),
+					}, []string{"type"}),
+				},
+			}, []string{"commands"}),
+		},
 	}
 }
 func (s *Server) serve(c io.ReadWriter) {
@@ -133,7 +209,7 @@ func (s *Server) serve(c io.ReadWriter) {
 				"protocolVersion": version,
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 				"serverInfo":      map[string]string{"name": "nerv", "version": "1"},
-				"instructions":    "NERV system, case, release, and collaboration tools. Use nerv_system_guide to understand NERV's architecture, terminology, and workflow rules. Use nerv_workspace_overview, nerv_case_overview, and nerv_release_overview to inspect live workspaces, settings, cases, inbox decisions, and release blockers before answering operator questions. Use nerv_release_update_plan or nerv_release_update_milestone only when the operator asks to change a release. For Git implementation assignments use open_worktree before editing and close_worktree after testing; work only inside that checkout. During a case assignment, use list_todos and update_todos to revise the ordered plan. When a task belongs to another teammate agent's R&R, call team_roles and list_peers and use request_work to hand it off.",
+				"instructions":    "NERV Operations Console & Multi-Agent MCP Server. PROACTIVE PLAYBOOK: (1) Never guess NERV status or UI locations — call nerv_release_overview, nerv_case_overview, nerv_workspace_overview, or nerv_system_guide FIRST to inspect live state and blockers. (2) When the operator asks where to find a menu/setting or why a specific item is blocked, call nerv_ui_guide (e.g. navigate + attention with style='spotlight' or 'coachmark') so the web console visually highlights the exact target for them. (3) When the operator explicitly asks to fix/change a release or milestone, read it first via nerv_release_overview, apply only the requested change via nerv_release_update_plan or nerv_release_update_milestone, summarize the change in one line, and call nerv_ui_guide to highlight the updated item — never auto-advance to deployment or approval. (4) If the target item is ambiguous, list candidates first and ask one short clarifying question. (5) For Git case assignments, use open_worktree before editing, close_worktree after testing, list_todos/update_todos for plan revisions, and team_roles/list_peers/request_work for peer handoffs.",
 			}
 		case "ping":
 			result = map[string]any{}
