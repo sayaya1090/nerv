@@ -2565,7 +2565,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         return;
       }
       const r = target.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return;
+      if (r.width <= 0 || r.height <= 0) {
+        hideGuideOverlay();
+        return;
+      }
       const pad = 6;
       const leftHole = Math.max(4, Math.min(window.innerWidth - 28, r.left - pad));
       const topHole = Math.max(4, Math.min(window.innerHeight - 28, r.top - pad));
@@ -2608,6 +2611,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(positionAll) : null;
     if (ro) ro.observe(target);
+    const moRoot = $("nerv-view") || document.body;
+    const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(positionAll) : null;
+    if (mo) mo.observe(moRoot, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "style", "class"]});
     window.addEventListener("resize", positionAll);
     window.addEventListener("scroll", positionAll, true);
     document.addEventListener("keydown", onKey);
@@ -2617,6 +2623,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       disposed = true;
       if (rafId) cancelAnimationFrame(rafId);
       if (ro) ro.disconnect();
+      if (mo) mo.disconnect();
       window.removeEventListener("resize", positionAll);
       window.removeEventListener("scroll", positionAll, true);
       document.removeEventListener("keydown", onKey);
@@ -2654,12 +2661,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       } else if (cmd.type === "scroll") {
         const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
         if (el) el.scrollIntoView({behavior: "auto", block: "center"});
+        else showToast("안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
       } else if (cmd.type === "highlight") {
         const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
         if (el) showGuideOverlay(el, {style: "pulse"});
+        else showToast("강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
       } else if (cmd.type === "attention") {
         const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
-        if (el) showGuideOverlay(el, {style: cmd.style || "coachmark", message: cmd.message || cmd.description, position: cmd.position});
+        if (el) {
+          showGuideOverlay(el, {style: cmd.style || "coachmark", message: cmd.message || cmd.description, position: cmd.position});
+        } else {
+          const fallbackMsg = cmd.message || cmd.description;
+          showToast(fallbackMsg ? `${fallbackMsg} (현재 화면에서 대상 항목을 찾을 수 없습니다)` : "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
+        }
       } else if (cmd.type === "notify" && cmd.message) {
         showToast(cmd.message);
       }
