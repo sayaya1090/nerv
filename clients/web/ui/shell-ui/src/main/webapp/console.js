@@ -858,14 +858,20 @@
     workspaceRole=data.workspace?.role || "";
     const selector = $("active-workspace");
     if (selector) {
-      const options=(data.workspaces || []).map(ws=>[ws.workspace_id,ws.name]);
-      if(data.node_admin)options.unshift(["",t("auth.node","노드 전체")]);
-      const signature=JSON.stringify(options);
-      if(selector.dataset.options!==signature) {
-        selector.replaceChildren(...options.map(([id,name])=>new Option(name,id)));
-        selector.dataset.options=signature;
+      const options = (data.workspaces || []).map(ws => [ws.workspace_id, ws.name]);
+      const placeholder = t("auth.selectWorkspace", "워크스페이스 선택");
+      const signature = JSON.stringify([placeholder, options, Boolean(workspaceID)]);
+      if (selector.dataset.options !== signature) {
+        const choices = options.map(([id, name]) => new Option(name, id));
+        if (!workspaceID) {
+          const prompt = new Option(placeholder, "");
+          prompt.disabled = true;
+          choices.unshift(prompt);
+        }
+        selector.replaceChildren(...choices);
+        selector.dataset.options = signature;
       }
-      selector.hidden=options.length<1 || (!workspaceID && options.length===1);
+      selector.hidden = options.length === 0;
       selector.value=workspaceID;
       selector.onchange=()=>{
         workspaceID=selector.value;
@@ -2296,6 +2302,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   window.NervConsole=Object.freeze({
     register, renderPanel, onPageCleanup, start, go, decideHandoff, manageUsers:()=>openUserManagement(), configureOIDC,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
+    openNodeSettings: () => { workspaceID = ""; evidenceInvalidated?.("*"); enter(zone); },
     switchZone: z => { if ((token || externalLogin) && canSwitchZone) enter(String(z || "secure")); },
     canOperate: () => canOperate,
     canManage: () => Boolean(manager && zone === "secure"),

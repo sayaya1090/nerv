@@ -44,6 +44,9 @@ public class Settings implements EntryPoint {
 
         if (!str(payload, "workspace_id").isEmpty()) {
             if ("admin".equals(str(payload, "workspace_role"))) renderMembershipForm(payload);
+            if (bool(payload, "node_admin")) {
+                action(root(), Labels.t("auth.node", "노드 관리"), Host::openNodeSettings, false).id = "open-node-settings";
+            }
             return;
         }
         if (!canManage) {

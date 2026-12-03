@@ -1182,6 +1182,14 @@ async function run() {
       const saved=await wsPage.request.put(url+"/api/workspaces",{headers:adminHeaders,data:{workspace_id:id,name:id}});
       assert.equal(saved.status(),200,await saved.text());
     }
+    const nodeManager = await login(tokens.secure_token, "/settings");
+    const scopePicker = nodeManager.locator("#active-workspace");
+    assert.equal(await scopePicker.locator("option:checked").innerText(), "워크스페이스 선택");
+    await scopePicker.selectOption("alpha");
+    await nodeManager.locator("#open-node-settings").click();
+    await nodeManager.locator("#active-workspace option:disabled").waitFor({state:"attached"});
+    assert.equal(await scopePicker.inputValue(), "");
+    await nodeManager.close();
     const member={issuer:"urn:nerv:local",subject:"workspace-user",role:"member",scope:"secure",workspace_roles:{alpha:"operator",beta:"viewer"}};
     assert.equal((await wsPage.request.put(url+"/api/users",{headers:adminHeaders,data:member})).status(),200);
     const recovery=await wsPage.request.post(url+"/api/users/recovery",{headers:adminHeaders,data:member});

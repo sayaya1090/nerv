@@ -106,7 +106,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/api/remote-handoffs" && (r.Method == "GET" || r.Method == "POST"):
 		s.remoteInbox(w, r)
 	case r.Method == "GET" && r.URL.Path == "/api/settings":
-		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "workspace_id": current.ID, "workspace_role": current.Role, "deployment_tier": s.svc.DeploymentTier(), "issuer": s.users.externalIssuer()})
+		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "workspace_id": current.ID, "workspace_role": current.Role, "node_admin": nodeAdmin, "deployment_tier": s.svc.DeploymentTier(), "issuer": s.users.externalIssuer()})
 	case r.Method == "GET" && r.URL.Path == "/api/inbox":
 		cards, err := s.reviewInbox(r.Context())
 		if err != nil {
