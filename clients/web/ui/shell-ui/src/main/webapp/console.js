@@ -2884,10 +2884,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       .then(async mmd => {
         const isDark = document.documentElement.dataset.theme === "dark" ||
           (!document.documentElement.dataset.theme && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+        const fontFamily = (getComputedStyle(document.documentElement).getPropertyValue("--nerv-font-sans") || "").trim()
+          || 'Inter, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
         mmd.initialize({
           startOnLoad: false,
           securityLevel: "strict",
-          theme: isDark ? "dark" : "default"
+          theme: isDark ? "dark" : "default",
+          fontFamily,
+          themeVariables: {
+            fontFamily
+          }
         });
         const id = "dock-mmd-" + (++mermaidRenderSeq);
         const out = await mmd.render(id, source);

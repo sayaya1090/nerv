@@ -6495,6 +6495,7 @@ body.dock-side-right:not(.dock-collapsed) .desk {
 .dock-mermaid-canvas svg {
   max-width: 100%;
   height: auto;
+  font-family: var(--nerv-font-sans);
 }
 .dock-mermaid-source {
   margin: 0 !important;
@@ -6559,6 +6560,7 @@ body.dock-side-right:not(.dock-collapsed) .desk {
 .mermaid-modal-canvas svg {
   max-width: none;
   height: auto;
+  font-family: var(--nerv-font-sans);
 }
 #confirm,
 #snackbar {
