@@ -27,6 +27,8 @@ import java.util.Set;
 import static dev.sayaya.nerv.components.View.*;
 
 public class Releases implements EntryPoint {
+    private String activeTab = "board";
+    private String selectedProjectId = "";
     private boolean planOpen = false;
     private boolean advancedOpen = false;
     private boolean showArchivedReleases = false;
@@ -36,6 +38,18 @@ public class Releases implements EntryPoint {
     private String selectedRepo = "";
     private String lastSource = "";
     private String lastDetail = "";
+    private final ReleaseProjects projectManager = new ReleaseProjects(
+            () -> { if (!lastSource.isEmpty()) render(lastSource, lastDetail); },
+            this::startReleaseForProject
+    );
+
+    private void startReleaseForProject(String projectId) {
+        selectedProjectId = projectId == null ? "" : projectId.trim();
+        editingReleaseId = "";
+        activeTab = "board";
+        planOpen = true;
+        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+    }
 
     private Set<String> loadArchivedReleases() {
         Set<String> out = new LinkedHashSet<>();
@@ -74,8 +88,22 @@ public class Releases implements EntryPoint {
         List<JSONObject> issues = objects(payload, "issues");
         List<JSONObject> feedbacks = objects(payload, "feedbacks");
         List<JSONObject> cases = objects(payload, "cases");
+        List<JSONObject> projects = objects(payload, "projects");
         List<JSONObject> connectorCI = objects(payload, "connector_ci");
         boolean hasConnectorCI = bool(payload, "has_connector_ci");
+
+        if (Host.canManage() || !projects.isEmpty()) {
+            panel("tabs", () -> renderTabBar(releases.size(), projects.size()),
+                    activeTab, releases.size(), projects.size(), Host.canManage());
+        } else {
+            activeTab = "board";
+        }
+        if ("projects".equals(activeTab)) {
+            panel("projects", () -> projectManager.render(payload, projects),
+                    projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"),
+                    projectManager.isFormOpen(), projectManager.editingProjectId(), projectManager.validationCount());
+            return;
+        }
 
         // Prune selectedCases that no longer exist or are already released.
         Map<String, JSONObject> caseById = new LinkedHashMap<>();
@@ -95,7 +123,9 @@ public class Releases implements EntryPoint {
         recomputeSelectedRepo(caseById);
 
         if (Host.canManage()) {
-            panel("plan", () -> renderPlanReleasePanel(payload, cases, issues), cases, issues, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"), new ArrayList<>(selectedCases), selectedRepo, planOpen, editingReleaseId);
+            panel("plan", () -> renderPlanReleasePanel(payload, cases, issues, projects),
+                    cases, issues, projects, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"),
+                    new ArrayList<>(selectedCases), selectedRepo, selectedProjectId, planOpen, editingReleaseId);
         }
 
         if (!connectorCI.isEmpty()) {
@@ -243,7 +273,49 @@ public class Releases implements EntryPoint {
         return (hasV || raw == null || raw.trim().isEmpty() ? "v" : "") + maj + "." + min + "." + pat;
     }
 
-    private void renderPlanReleasePanel(JSONObject payload, List<JSONObject> cases, List<JSONObject> issues) {
+    private void renderTabBar(int releaseCount, int projectCount) {
+        HTMLElement bar = add(root(), "div", "");
+        bar.className = "rel-tabs";
+        bar.setAttribute("role", "tablist");
+
+        HTMLElement boardTab = add(bar, "button", "");
+        boardTab.id = "rel-tab-board";
+        boardTab.setAttribute("type", "button");
+        boardTab.setAttribute("role", "tab");
+        boardTab.setAttribute("aria-selected", "board".equals(activeTab) ? "true" : "false");
+        boardTab.className = "rel-tab" + ("board".equals(activeTab) ? " is-active" : "");
+        Icons.inline(boardTab, Icons.ROCKET_SOLID);
+        add(boardTab, "span", Labels.t("releases.tab.board", "릴리즈 보드"));
+        if (releaseCount > 0) {
+            HTMLElement cnt = add(boardTab, "span", String.valueOf(releaseCount));
+            cnt.className = "rel-tab-count";
+        }
+        boardTab.addEventListener("click", evt -> {
+            if (!"board".equals(activeTab)) {
+                activeTab = "board";
+                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+            }
+        });
+
+        HTMLElement projTab = add(bar, "button", "");
+        projTab.id = "rel-tab-projects";
+        projTab.setAttribute("type", "button");
+        projTab.setAttribute("role", "tab");
+        projTab.setAttribute("aria-selected", "projects".equals(activeTab) ? "true" : "false");
+        projTab.className = "rel-tab" + ("projects".equals(activeTab) ? " is-active" : "");
+        Icons.inline(projTab, Icons.FOLDER_OPEN);
+        add(projTab, "span", Labels.t("releases.tab.projects", "프로젝트 관리"));
+        HTMLElement pCnt = add(projTab, "span", String.valueOf(projectCount));
+        pCnt.className = "rel-tab-count";
+        projTab.addEventListener("click", evt -> {
+            if (!"projects".equals(activeTab)) {
+                activeTab = "projects";
+                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+            }
+        });
+    }
+
+    private void renderPlanReleasePanel(JSONObject payload, List<JSONObject> cases, List<JSONObject> issues, List<JSONObject> projects) {
         JSONObject editingRel = null;
         if (!editingReleaseId.isEmpty()) {
             for (JSONObject row : objects(payload, "releases")) {
@@ -312,8 +384,21 @@ public class Releases implements EntryPoint {
             }
         }
 
-        // Resolve active project repo from selected cases, editing release, or fallback to first available repo.
-        String activeRepo = selectedRepo;
+        // Resolve selected project (if any) when creating a new release.
+        JSONObject selectedProj = null;
+        if (!isEditing && !selectedProjectId.isEmpty()) {
+            for (JSONObject p : projects) {
+                if (selectedProjectId.equals(str(p, "project_id").trim())) {
+                    selectedProj = p;
+                    break;
+                }
+            }
+            if (selectedProj == null) selectedProjectId = "";
+        }
+
+        // Resolve active project repo from selected project, selected cases, editing release, or fallback to first available repo.
+        String activeRepo = selectedProj != null ? str(selectedProj, "repo_id").trim() : "";
+        if (activeRepo.isEmpty()) activeRepo = selectedRepo;
         if (activeRepo.isEmpty() && isEditing) {
             activeRepo = str(editingRel, "target_repo_id").trim();
         }
@@ -327,11 +412,50 @@ public class Releases implements EntryPoint {
         String defaultHeadSha = repoDef == null ? "" : str(repoDef, "head_sha").trim();
         String defaultRepoConn = repoDef == null ? "" : str(repoDef, "connector").trim();
         if (defaultRepoConn.isEmpty()) defaultRepoConn = defaultCI;
+        if (selectedProj != null) {
+            if (!str(selectedProj, "ci_connector").trim().isEmpty()) {
+                defaultRepoConn = str(selectedProj, "ci_connector").trim();
+            }
+            if (!str(selectedProj, "gitops_connector").trim().isEmpty()) {
+                defaultGitOps = str(selectedProj, "gitops_connector").trim();
+            }
+            if (!str(selectedProj, "canary_connector").trim().isEmpty()) {
+                defaultCanary = str(selectedProj, "canary_connector").trim();
+            }
+        }
         List<String> repoWorkflows = new ArrayList<>();
-        if (repoDef != null) {
+        if (selectedProj != null) {
+            Set<String> projWfs = new LinkedHashSet<>();
+            for (JSONObject ms : objects(selectedProj, "milestones")) {
+                if (!"ci_auto".equals(str(ms, "mode").trim())) continue;
+                String wf = str(ms, "workflow").trim();
+                if (!wf.isEmpty()) projWfs.add(wf);
+                JSONObject plats = obj(ms, "platforms");
+                if (plats != null) {
+                    for (String pk : plats.keySet()) {
+                        String pwf = str(plats, pk).trim();
+                        if (!pwf.isEmpty()) projWfs.add(pwf);
+                    }
+                }
+            }
+            repoWorkflows.addAll(projWfs);
+        }
+        if (repoWorkflows.isEmpty() && repoDef != null) {
             for (JSONValue wv : values(repoDef, "workflows")) {
                 if (wv.isString() != null && !wv.isString().stringValue().trim().isEmpty()) {
                     repoWorkflows.add(wv.isString().stringValue().trim());
+                }
+            }
+        }
+        String projRollbackRef = "";
+        if (selectedProj != null) {
+            for (JSONObject row : objects(payload, "releases")) {
+                JSONObject r = obj(row, "release");
+                if (r == null || !"released".equals(str(r, "state"))) continue;
+                if (selectedProjectId.equals(str(r, "project_id").trim())
+                        || (!activeRepo.isEmpty() && activeRepo.equals(str(r, "target_repo_id").trim()))) {
+                    String ver = str(r, "version").trim();
+                    if (!ver.isEmpty()) { projRollbackRef = ver; break; }
                 }
             }
         }
@@ -408,6 +532,45 @@ public class Releases implements EntryPoint {
             HTMLElement notice = add(panel, "p",
                     "계획을 수정해 저장하면 '계획 및 코드 프리즈' 단계로 되돌아가며 검증 관문과 배포 승인을 다시 받아야 합니다.");
             notice.className = "inquiry-caution";
+        } else if (!projects.isEmpty()) {
+            HTMLElement projBar = add(panel, "div", "");
+            projBar.className = "rel-proj-picker";
+            HTMLElement projSel = add(projBar, "md-outlined-select", "");
+            projSel.id = "new-rel-project";
+            projSel.setAttribute("label", Labels.t("releases.proj.selectLabel", "릴리즈 프로젝트 선택 (선택 사항)"));
+            HTMLElement manualOpt = add(projSel, "md-select-option", "");
+            manualOpt.setAttribute("value", "");
+            if (selectedProjectId.isEmpty()) manualOpt.setAttribute("selected", "");
+            add(manualOpt, "div", Labels.t("releases.proj.selectManual", "직접 설정 (프로젝트 미선택)")).setAttribute("slot", "headline");
+            for (JSONObject p : projects) {
+                if (p.containsKey("enabled") && !bool(p, "enabled")) continue;
+                String pid = str(p, "project_id").trim();
+                String pname = str(p, "name").trim();
+                String prepo = str(p, "repo_id").trim();
+                HTMLElement opt = add(projSel, "md-select-option", "");
+                opt.setAttribute("value", pid);
+                if (pid.equals(selectedProjectId)) opt.setAttribute("selected", "");
+                String lbl = (pname.isEmpty() ? pid : pname) + (prepo.isEmpty() ? "" : " (" + prepo + ")");
+                add(opt, "div", lbl).setAttribute("slot", "headline");
+            }
+            setFieldValue(projSel, selectedProjectId);
+            projSel.addEventListener("change", evt -> {
+                selectedProjectId = fieldValue(projSel).trim();
+                planOpen = true;
+                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+            });
+            if (selectedProj != null) {
+                String pname = str(selectedProj, "name").trim();
+                String penv = str(selectedProj, "default_env").trim();
+                String pstrat = str(selectedProj, "default_strategy").trim();
+                int pms = objects(selectedProj, "milestones").size();
+                HTMLElement applied = add(projBar, "div", "");
+                applied.className = "rel-proj-applied";
+                add(applied, "strong", pname.isEmpty() ? selectedProjectId : pname);
+                add(applied, "span", "기본값 자동 적용 · 환경: " + (penv.isEmpty() ? "prod" : penv)
+                        + " · 전략: " + (pstrat.isEmpty() ? "rolling" : pstrat)
+                        + (pms > 0 ? (" · 마일스톤 " + pms + "개") : ""));
+            }
         }
 
         // Interactive visual case picker grouped/locked by project (repo_id).
@@ -500,9 +663,12 @@ public class Releases implements EntryPoint {
         String initWf = isEditing && !editingWorkflows.isEmpty()
                 ? String.join(", ", editingWorkflows)
                 : (repoWorkflows.isEmpty() ? "" : String.join(", ", repoWorkflows));
-        String initApp = (isEditing && editingDep != null) ? str(editingDep, "gitops_app").trim() : "";
+        String initApp = (isEditing && editingDep != null)
+                ? str(editingDep, "gitops_app").trim()
+                : (selectedProj != null ? str(selectedProj, "gitops_app").trim() : "");
         String initRb = (isEditing && editingDep != null && !str(editingDep, "rollback_ref").trim().isEmpty())
-                ? str(editingDep, "rollback_ref").trim() : "HEAD~1";
+                ? str(editingDep, "rollback_ref").trim()
+                : (!projRollbackRef.isEmpty() ? projRollbackRef : "HEAD~1");
 
         HTMLElement idInput = relTextField(grid, "new-rel-id", Labels.t("releases.s058", "릴리즈 ID"), initId.isEmpty() ? "REL-2026.12.15" : initId, Icons.ROCKET_SOLID);
         if (!initId.isEmpty()) setFieldValue(idInput, initId);
@@ -636,6 +802,9 @@ public class Releases implements EntryPoint {
                 body.put("candidate_sha", new JSONString(fieldValue(shaInput).trim()));
                 body.put("connector", new JSONString(fieldValue(ciInput).trim()));
                 body.put("workflows_csv", new JSONString(fieldValue(wfInput).trim()));
+                if (!selectedProjectId.isEmpty()) {
+                    body.put("project_id", new JSONString(selectedProjectId));
+                }
                 if (!finalActiveRepo.isEmpty()) {
                     body.put("target_repo_id", new JSONString(finalActiveRepo));
                 }
@@ -654,6 +823,7 @@ public class Releases implements EntryPoint {
                 planOpen = false;
                 selectedCases.clear();
                 selectedRepo = "";
+                selectedProjectId = "";
                 Host.planRelease(body.toString());
             }, true, Icons.PLUS, false).id = "submit-new-release";
         }

@@ -1,0 +1,210 @@
+package delivery
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+// MilestoneSource determines where automated release test milestone rules come from.
+type MilestoneSource string
+
+const (
+	MilestoneSourceManual               MilestoneSource = "manual"
+	MilestoneSourceProjectConfig        MilestoneSource = "project_config"
+	MilestoneSourceRepoFile             MilestoneSource = "repo_file"
+	MilestoneSourceRepoFileWithFallback MilestoneSource = "repo_file_with_fallback"
+)
+
+func (m MilestoneSource) Valid() bool {
+	switch m {
+	case "", MilestoneSourceManual, MilestoneSourceProjectConfig, MilestoneSourceRepoFile, MilestoneSourceRepoFileWithFallback:
+		return true
+	default:
+		return false
+	}
+}
+
+// ProjectMilestoneSpec defines one default release verification milestone on a Project.
+type ProjectMilestoneSpec struct {
+	MilestoneID string            `json:"milestone_id"`
+	Title       string            `json:"title"`
+	Mode        string            `json:"mode,omitempty"`      // "manual" | "ci_auto"
+	Workflow    string            `json:"workflow,omitempty"`  // CI workflow path/name when mode == "ci_auto"
+	Trigger     string            `json:"trigger,omitempty"`   // "observe" (default) | "dispatch"
+	Report      string            `json:"report,omitempty"`    // normalized report filename
+	Platforms   map[string]string `json:"platforms,omitempty"` // platform -> CI job name
+}
+
+// Project groups a repository, CI/GitOps/canary/doc connectors, default planner seat,
+// deployment defaults, and release milestone policy into a reusable release automation profile.
+type Project struct {
+	ProjectID          string                 `json:"project_id"`
+	Name               string                 `json:"name"`
+	Description        string                 `json:"description,omitempty"`
+	Zone               zone.Zone              `json:"zone"`
+	RepoID             string                 `json:"repo_id"`
+	DefaultBranch      string                 `json:"default_branch,omitempty"`
+	VersionScheme      string                 `json:"version_scheme,omitempty"`       // "semver" | "calver"
+	TagPattern         string                 `json:"tag_pattern,omitempty"`          // e.g. "v{version}"
+	CIConnector        string                 `json:"ci_connector,omitempty"`         // [integrations.<name>]
+	GitOpsConnector    string                 `json:"gitops_connector,omitempty"`     // [integrations.<name>]
+	GitOpsApp          string                 `json:"gitops_app,omitempty"`           // default Argo CD app
+	CanaryConnector    string                 `json:"canary_connector,omitempty"`     // [integrations.<name>]
+	CanaryWindow       string                 `json:"canary_window,omitempty"`        // e.g. "15m"
+	DocTarget          string                 `json:"doc_target,omitempty"`           // "confluence:<name>" or "vault:<name>"
+	DefaultPlannerSeat string                 `json:"default_planner_seat,omitempty"` // default seat for release drafting
+	DefaultEnvironment DeployEnvironment      `json:"default_environment,omitempty"`  // "production" | "staging"
+	DefaultStrategy    DeployStrategy         `json:"default_strategy,omitempty"`     // "canary" | "blue_green" | "rolling"
+	RollbackRefPolicy  string                 `json:"rollback_ref_policy,omitempty"`  // "last_deployed_tag" | "manual"
+	MilestoneSource    MilestoneSource        `json:"milestone_source,omitempty"`     // default "manual"
+	RepoMilestoneFile  string                 `json:"repo_milestone_file,omitempty"`  // default ".nerv/release-milestones.toml"
+	Milestones         []ProjectMilestoneSpec `json:"milestones,omitempty"`
+}
+
+var projectIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+// NormalizeProject trims fields and applies safe defaults without mutating secrets.
+func NormalizeProject(p Project) Project {
+	p.ProjectID = strings.TrimSpace(p.ProjectID)
+	p.Name = strings.TrimSpace(p.Name)
+	if p.Name == "" {
+		p.Name = p.ProjectID
+	}
+	p.Description = strings.TrimSpace(p.Description)
+	if p.Zone == "" {
+		p.Zone = zone.Secure
+	}
+	p.RepoID = strings.TrimSpace(p.RepoID)
+	p.DefaultBranch = strings.TrimSpace(p.DefaultBranch)
+	p.VersionScheme = strings.TrimSpace(p.VersionScheme)
+	if p.VersionScheme == "" {
+		p.VersionScheme = "semver"
+	}
+	p.TagPattern = strings.TrimSpace(p.TagPattern)
+	if p.TagPattern == "" {
+		p.TagPattern = "v{version}"
+	}
+	p.CIConnector = strings.TrimSpace(p.CIConnector)
+	p.GitOpsConnector = strings.TrimSpace(p.GitOpsConnector)
+	p.GitOpsApp = strings.TrimSpace(p.GitOpsApp)
+	p.CanaryConnector = strings.TrimSpace(p.CanaryConnector)
+	p.CanaryWindow = strings.TrimSpace(p.CanaryWindow)
+	p.DocTarget = strings.TrimSpace(p.DocTarget)
+	p.DefaultPlannerSeat = strings.TrimSpace(p.DefaultPlannerSeat)
+	if p.DefaultEnvironment == "" {
+		p.DefaultEnvironment = EnvProduction
+	}
+	if p.DefaultStrategy == "" {
+		p.DefaultStrategy = StrategyCanary
+	}
+	p.RollbackRefPolicy = strings.TrimSpace(p.RollbackRefPolicy)
+	if p.RollbackRefPolicy == "" {
+		p.RollbackRefPolicy = "last_deployed_tag"
+	}
+	if p.MilestoneSource == "" {
+		p.MilestoneSource = MilestoneSourceManual
+	}
+	p.RepoMilestoneFile = strings.TrimSpace(p.RepoMilestoneFile)
+	if p.RepoMilestoneFile == "" && (p.MilestoneSource == MilestoneSourceRepoFile || p.MilestoneSource == MilestoneSourceRepoFileWithFallback) {
+		p.RepoMilestoneFile = ".nerv/release-milestones.toml"
+	}
+	if len(p.Milestones) > 0 {
+		cleaned := make([]ProjectMilestoneSpec, 0, len(p.Milestones))
+		for _, m := range p.Milestones {
+			m.MilestoneID = strings.TrimSpace(m.MilestoneID)
+			m.Title = strings.TrimSpace(m.Title)
+			if m.Title == "" {
+				m.Title = m.MilestoneID
+			}
+			m.Mode = strings.TrimSpace(m.Mode)
+			if m.Mode == "" {
+				m.Mode = "manual"
+			}
+			m.Workflow = strings.TrimSpace(m.Workflow)
+			m.Trigger = strings.TrimSpace(m.Trigger)
+			if m.Mode == "ci_auto" && m.Trigger == "" {
+				m.Trigger = "observe"
+			}
+			m.Report = strings.TrimSpace(m.Report)
+			if len(m.Platforms) > 0 {
+				pm := make(map[string]string, len(m.Platforms))
+				for k, v := range m.Platforms {
+					ck, cv := strings.TrimSpace(k), strings.TrimSpace(v)
+					if ck != "" && cv != "" {
+						pm[ck] = cv
+					}
+				}
+				m.Platforms = pm
+			}
+			cleaned = append(cleaned, m)
+		}
+		p.Milestones = cleaned
+	}
+	return p
+}
+
+// ValidateProject enforces structural invariants for a release Project profile.
+func ValidateProject(p Project) error {
+	p = NormalizeProject(p)
+	if !projectIDPattern.MatchString(p.ProjectID) {
+		return fmt.Errorf("invalid project_id %q (use lowercase letters, digits, '.', '_', '-')", p.ProjectID)
+	}
+	if !p.Zone.Valid() {
+		return zone.ErrInvalidZone
+	}
+	if p.RepoID == "" {
+		return errors.New("repo_id is required")
+	}
+	if !p.DefaultEnvironment.Valid() {
+		return fmt.Errorf("invalid default_environment %q", p.DefaultEnvironment)
+	}
+	switch p.DefaultStrategy {
+	case StrategyCanary, StrategyBlueGreen, StrategyRolling:
+	default:
+		return fmt.Errorf("invalid default_strategy %q", p.DefaultStrategy)
+	}
+	switch p.VersionScheme {
+	case "semver", "calver":
+	default:
+		return fmt.Errorf("invalid version_scheme %q", p.VersionScheme)
+	}
+	switch p.RollbackRefPolicy {
+	case "last_deployed_tag", "manual":
+	default:
+		return fmt.Errorf("invalid rollback_ref_policy %q", p.RollbackRefPolicy)
+	}
+	if !p.MilestoneSource.Valid() {
+		return fmt.Errorf("invalid milestone_source %q", p.MilestoneSource)
+	}
+	if strings.Contains(p.RepoMilestoneFile, "..") || strings.HasPrefix(p.RepoMilestoneFile, "/") {
+		return fmt.Errorf("invalid repo_milestone_file %q (must be a relative repository path)", p.RepoMilestoneFile)
+	}
+	seen := make(map[string]bool, len(p.Milestones))
+	for _, m := range p.Milestones {
+		if m.MilestoneID == "" {
+			return errors.New("milestone_id is required for every project milestone")
+		}
+		if seen[m.MilestoneID] {
+			return fmt.Errorf("duplicate milestone_id %q", m.MilestoneID)
+		}
+		seen[m.MilestoneID] = true
+		switch m.Mode {
+		case "manual", "ci_auto":
+		default:
+			return fmt.Errorf("invalid milestone mode %q for %s", m.Mode, m.MilestoneID)
+		}
+		if m.Mode == "ci_auto" {
+			if m.Workflow == "" {
+				return fmt.Errorf("workflow is required for ci_auto milestone %q", m.MilestoneID)
+			}
+			if m.Trigger != "observe" && m.Trigger != "dispatch" {
+				return fmt.Errorf("invalid trigger %q for milestone %q", m.Trigger, m.MilestoneID)
+			}
+		}
+	}
+	return nil
+}

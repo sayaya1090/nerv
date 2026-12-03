@@ -1112,6 +1112,15 @@
     $("confirm-body").textContent=t("shell.confirm.delete_seat","등록된 담당 에이전트를 삭제합니다: ")+seatId;
     openConfirm("shell.confirm.delete_seat_title", "담당 에이전트 삭제", "shell.apply.delete_seat", "에이전트 삭제");
   }
+  function deleteProject(projectId, label) {
+    if (submitting || pending || !manager || zone!=="secure") return;
+    const pid = String(projectId || "").trim();
+    if (!pid) return;
+    const display = String(label || "").trim() ? `${label} (${pid})` : pid;
+    pending={kind:"delete_project", projectId:pid};
+    $("confirm-body").textContent=t("shell.confirm.delete_project","릴리즈 프로젝트를 삭제합니다: ")+display;
+    openConfirm("shell.confirm.delete_project_title", "프로젝트 삭제", "shell.apply.delete_project", "프로젝트 삭제");
+  }
   function deployRelease(releaseId,label) {
     if (submitting || pending || !manager || zone!=="secure") return;
     pending={kind:"deploy", releaseId};
@@ -1395,6 +1404,39 @@ Use available project context. Return only JSON with title (string) and mileston
     return postManagerAction("/api/releases", String(releaseJson || "{}"), {
       doneNotice: res => t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
     });
+  }
+  function saveProject(projectJson, isUpdate, projectId, onDone) {
+    const pid = String(projectId || "").trim();
+    const path = isUpdate && pid ? ("/api/projects/" + encodeURIComponent(pid)) : "/api/projects";
+    return postManagerAction(path, String(projectJson || "{}"), {
+      method: isUpdate && pid ? "PUT" : "POST",
+      onResult: res => { if (typeof onDone === "function") onDone(JSON.stringify(res || {})); },
+      onError: err => { if (typeof onDone === "function") onDone(JSON.stringify({__nerv_error: String(err?.message || err || "error")})); },
+      doneNotice: res => isUpdate
+        ? t("shell.done.project_updated", "릴리즈 프로젝트를 수정했습니다 ({id}).", {id: res?.project?.project_id || pid})
+        : t("shell.done.project_created", "새 릴리즈 프로젝트를 등록했습니다 ({id}).", {id: res?.project?.project_id || pid})
+    });
+  }
+  async function validateProject(projectId, onResult) {
+    const pid = String(projectId || "").trim();
+    if (!pid || !manager || zone !== "secure") {
+      if (typeof onResult === "function") onResult("{}");
+      return;
+    }
+    const current = epoch;
+    try {
+      const rep = await request("/api/projects/" + encodeURIComponent(pid) + "/validate", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: "{}"
+      });
+      if (current === epoch && typeof onResult === "function") onResult(JSON.stringify(rep || {}));
+    } catch (err) {
+      if (current === epoch) {
+        fail(err);
+        if (typeof onResult === "function") onResult(JSON.stringify({__nerv_error: String(err?.message || err || "error")}));
+      }
+    }
   }
   function updateReleasePlan(releaseId, patchJson) {
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId), String(patchJson || "{}"), {
@@ -1800,6 +1842,9 @@ Use available project context. Return only JSON with title (string) and mileston
       } else if (action.kind==="delete_seat") {
         await request("/api/seats/"+encodeURIComponent(action.seatId)+"?zone="+encodeURIComponent(action.seatZone),{method:"DELETE"});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.seat_deleted","담당 에이전트를 삭제했습니다 ({id}).",{id:action.seatId}), false, true, "success");}
+      } else if (action.kind==="delete_project") {
+        await request("/api/projects/"+encodeURIComponent(action.projectId),{method:"DELETE"});
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.project_deleted","릴리즈 프로젝트를 삭제했습니다 ({id}).",{id:action.projectId}), false, true, "success");}
       } else if (action.kind==="deploy") {
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
@@ -2129,6 +2174,7 @@ Use available project context. Return only JSON with title (string) and mileston
     createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, requestReleaseDeploy, requestMilestoneWaive,
+    saveProject, deleteProject, validateProject,
     inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,

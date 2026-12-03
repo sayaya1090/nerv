@@ -482,9 +482,33 @@
       {issuer: usersIssuer, subject: "bob@acme.example", role: "operator", scope: "secure"},
       {issuer: usersIssuer, subject: "carol@acme.example", role: "viewer", scope: "open"}
     ];
+    const projects = [
+      {
+        project_id: "orders-api",
+        name: "주문 서비스",
+        description: "주문·결제 트래픽 핵심 API 릴리즈 트레인",
+        zone: "secure",
+        repo_id: "orders-service",
+        default_branch: "main",
+        default_env: "prod",
+        default_strategy: "canary",
+        ci_connector: "github-orders",
+        gitops_connector: "argocd-prod",
+        gitops_app: "orders-service-prod",
+        canary_connector: "prom-canary",
+        canary_window_minutes: 15,
+        default_planner_seat: "orders-api",
+        milestone_source: "inline",
+        milestones: [
+          {milestone_id: "unit", title: "단위 테스트", mode: "ci_auto", workflow: "ci.yml"},
+          {milestone_id: "e2e", title: "스테이징 통합 검증", mode: "ci_auto", workflow: "e2e.yml"}
+        ],
+        enabled: true
+      }
+    ];
     return {
       cases, decisions, inquiries: {}, seatInquiries: {}, caseSteering: {}, caseOutputs, evidenceTokens: {}, docRefs, publishedDocs,
-      artifacts, seats, dossiers, feedbacks, issues, releases, agents, settings, schedulerStatus,
+      artifacts, seats, dossiers, feedbacks, issues, releases, projects, agents, settings, schedulerStatus,
       remoteNodes, remoteHandoffs, usersIssuer, users
     };
   }
@@ -914,6 +938,11 @@
       agy.state = "healthy"; delete agy.last_error; delete agy.recovery_hint;
       broadcast({type: "delegate.status_changed", zone: agy.zone, data: {delegate: "agy", state: "healthy"}});
       return "agy";
+    }
+    if (state.agents.length > 0) {
+      const first = state.agents[0];
+      broadcast({type: "delegate.status_changed", zone: first.zone || "secure", data: {delegate: first.delegate, state: first.state || "healthy"}});
+      return first.delegate || "heartbeat";
     }
     return null;
   }
@@ -2340,6 +2369,55 @@
       const reqWaiveMatch = /^\/api\/releases\/([^/]+)\/request-waive$/.exec(path);
       if (method === "POST" && reqWaiveMatch) return requestDemoMilestoneWaive(decodeURIComponent(reqWaiveMatch[1]), body);
       if (method === "POST" && path === "/api/releases") return planDemoRelease(body);
+      if (method === "POST" && path === "/api/projects") {
+        const pid = String(body.project_id || "").trim();
+        if (!pid) return json(400, {error: "project_id is required"});
+        if (!String(body.repo_id || "").trim()) return json(400, {error: "repo_id is required"});
+        const proj = {
+          zone: "secure", default_branch: "main", default_env: "prod", default_strategy: "rolling",
+          milestone_source: "inline", enabled: true, ...body, project_id: pid,
+          name: String(body.name || pid).trim()
+        };
+        const idx = state.projects.findIndex(p => p.project_id === pid);
+        if (idx >= 0) state.projects[idx] = proj;
+        else state.projects.push(proj);
+        broadcast({type: "project.updated", zone: proj.zone, data: {project_id: pid}});
+        return json(201, {project: proj});
+      }
+      const projValMatch = /^\/api\/projects\/([^/]+)\/validate$/.exec(path);
+      if (method === "POST" && projValMatch) {
+        const pid = decodeURIComponent(projValMatch[1]);
+        const proj = state.projects.find(p => p.project_id === pid);
+        if (!proj) return json(404, {error: "project not found"});
+        const checks = [
+          {name: "repo", status: "ok", message: `대상 저장소(${proj.repo_id}) 연결 확인됨`},
+          {name: "ci_connector", status: proj.ci_connector ? "ok" : "warn", message: proj.ci_connector ? `CI 커넥터(${proj.ci_connector}) 확인됨` : "CI 커넥터가 미지정 상태입니다"}
+        ];
+        if (proj.gitops_connector) checks.push({name: "gitops_connector", status: "ok", message: `GitOps 커넥터(${proj.gitops_connector}) 확인됨`});
+        if (proj.canary_connector) checks.push({name: "canary_connector", status: "ok", message: `카나리아 커넥터(${proj.canary_connector}) 확인됨`});
+        return json(200, {project_id: pid, ok: checks.every(c => c.status !== "error"), checks});
+      }
+      const projItemMatch = /^\/api\/projects\/([^/]+)$/.exec(path);
+      if (method === "PUT" && projItemMatch) {
+        const pid = decodeURIComponent(projItemMatch[1]);
+        const idx = state.projects.findIndex(p => p.project_id === pid);
+        const proj = {
+          zone: "secure", default_branch: "main", default_env: "prod", default_strategy: "rolling",
+          milestone_source: "inline", enabled: true, ...body, project_id: pid
+        };
+        if (idx >= 0) state.projects[idx] = proj;
+        else state.projects.push(proj);
+        broadcast({type: "project.updated", zone: proj.zone, data: {project_id: pid}});
+        return json(200, {project: proj});
+      }
+      if (method === "DELETE" && projItemMatch) {
+        const pid = decodeURIComponent(projItemMatch[1]);
+        const idx = state.projects.findIndex(p => p.project_id === pid);
+        if (idx < 0) return json(404, {error: "project not found"});
+        state.projects.splice(idx, 1);
+        broadcast({type: "project.deleted", zone: "secure", data: {project_id: pid}});
+        return json(200, {deleted: true, project_id: pid});
+      }
       if (method === "POST" && path === "/api/declassify") return requestDemoDeclassify(body);
       const solveMatch = /^\/api\/cases\/([^/]+)\/solve$/.exec(path);
       if (method === "POST" && solveMatch) {
@@ -2895,10 +2973,15 @@
             ]
           }
         };
+        const seat_ids = state.seats.filter(s => z === "secure" || s.zone === "open").map(s => s.seat_id).sort();
+        const projects = byZone(state.projects || [], z);
         return json(200, {
           zone: z, releases: rels, issues: iss, feedbacks: fbs, cases: cList, connectors, has_connector_ci, release_planners,
-          repo_heads, next_release_id: "REL-2026.12.15", next_version: "v2.5.0", today: "2026-12-03"
+          projects, seat_ids, repo_heads, next_release_id: "REL-2026.12.15", next_version: "v2.5.0", today: "2026-12-03"
         });
+      }
+      case "/api/projects": {
+        return json(200, {zone: z, projects: byZone(state.projects || [], z)});
       }
       case "/api/releases/ci": {
         const ghConns = state.settings.integrations.filter(i => i.provider === "github" && (z === "secure" || i.zone === "open"));

@@ -1,0 +1,330 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+var (
+	ErrProjectNotFound = errors.New("project not found")
+	ErrProjectInUse    = errors.New("project is referenced by an active release")
+)
+
+// ProjectValidationCheck reports one preflight check for a release Project.
+type ProjectValidationCheck struct {
+	Name    string `json:"name"`
+	Status  string `json:"status"` // "ok" | "warn" | "error"
+	Message string `json:"message"`
+}
+
+// ProjectValidationReport summarizes preflight readiness for a release Project.
+type ProjectValidationReport struct {
+	ProjectID string                   `json:"project_id"`
+	OK        bool                     `json:"ok"`
+	Checks    []ProjectValidationCheck `json:"checks"`
+}
+
+// WithProjects registers operator-configured release automation Projects (`[projects.<id>]` in nerv.toml).
+func (s *Service) WithProjects(projects map[string]delivery.Project) *Service {
+	next := make(map[string]delivery.Project, len(projects))
+	for k, p := range projects {
+		if strings.TrimSpace(p.ProjectID) == "" {
+			p.ProjectID = strings.TrimSpace(k)
+		}
+		norm := delivery.NormalizeProject(p)
+		if norm.ProjectID != "" {
+			next[norm.ProjectID] = norm
+		}
+	}
+	s.cfgMu.Lock()
+	s.projects = next
+	s.cfgMu.Unlock()
+	return s
+}
+
+// ListProjects returns registered Projects visible to readerZone in deterministic project_id order.
+func (s *Service) ListProjects(readerZone zone.Zone) []delivery.Project {
+	s.cfgMu.RLock()
+	out := make([]delivery.Project, 0, len(s.projects))
+	for _, p := range s.projects {
+		if readerZone == zone.Open && p.Zone != zone.Open {
+			continue
+		}
+		out = append(out, p)
+	}
+	s.cfgMu.RUnlock()
+	slices.SortFunc(out, func(a, b delivery.Project) int {
+		return strings.Compare(a.ProjectID, b.ProjectID)
+	})
+	return out
+}
+
+// GetProject returns a single Project visible to readerZone.
+func (s *Service) GetProject(projectID string, readerZone zone.Zone) (delivery.Project, bool) {
+	id := strings.TrimSpace(projectID)
+	if id == "" {
+		return delivery.Project{}, false
+	}
+	s.cfgMu.RLock()
+	p, ok := s.projects[id]
+	s.cfgMu.RUnlock()
+	if !ok {
+		return delivery.Project{}, false
+	}
+	if readerZone == zone.Open && p.Zone != zone.Open {
+		return delivery.Project{}, false
+	}
+	return p, true
+}
+
+// UpsertProject validates and registers/updates a release Project in memory.
+func (s *Service) UpsertProject(_ context.Context, p delivery.Project) (delivery.Project, error) {
+	p = delivery.NormalizeProject(p)
+	if err := delivery.ValidateProject(p); err != nil {
+		return delivery.Project{}, err
+	}
+	if err := s.checkZoneAllowedByTier(p.Zone); err != nil {
+		return delivery.Project{}, err
+	}
+	s.cfgMu.Lock()
+	if s.projects == nil {
+		s.projects = make(map[string]delivery.Project)
+	}
+	s.projects[p.ProjectID] = p
+	s.cfgMu.Unlock()
+	return p, nil
+}
+
+// DeleteProject removes a Project if no unfinalized Release currently references it.
+func (s *Service) DeleteProject(ctx context.Context, projectID string) error {
+	id := strings.TrimSpace(projectID)
+	if id == "" {
+		return ErrProjectNotFound
+	}
+	s.cfgMu.RLock()
+	_, exists := s.projects[id]
+	s.cfgMu.RUnlock()
+	if !exists {
+		return ErrProjectNotFound
+	}
+	if s.store != nil {
+		rels, err := s.ListReleases(ctx, zone.Secure)
+		if err == nil {
+			for _, rel := range rels {
+				if rel.ProjectID == id && rel.State.CanUpdateMilestones() {
+					return fmt.Errorf("%w: %s (%s)", ErrProjectInUse, rel.ReleaseID, rel.State)
+				}
+			}
+		}
+	}
+	s.cfgMu.Lock()
+	delete(s.projects, id)
+	s.cfgMu.Unlock()
+	return nil
+}
+
+// ValidateProject runs preflight checks on a Project's repository, connectors, planner seat, and milestone file.
+func (s *Service) ValidateProject(ctx context.Context, projectID string) (ProjectValidationReport, error) {
+	p, ok := s.GetProject(projectID, zone.Secure)
+	if !ok {
+		return ProjectValidationReport{}, ErrProjectNotFound
+	}
+	rep := ProjectValidationReport{ProjectID: p.ProjectID, OK: true}
+	addCheck := func(name, status, msg string) {
+		if status == "error" {
+			rep.OK = false
+		}
+		rep.Checks = append(rep.Checks, ProjectValidationCheck{Name: name, Status: status, Message: msg})
+	}
+
+	// 1. Repository binding
+	s.cfgMu.RLock()
+	repoPath := strings.TrimSpace(s.repos[p.RepoID])
+	conns := make(map[string]port.ExternalConnector, len(s.connectors))
+	for k, v := range s.connectors {
+		conns[k] = v
+	}
+	s.cfgMu.RUnlock()
+
+	if repoPath == "" {
+		addCheck("repository", "error", fmt.Sprintf("저장소 %q가 nerv.toml [repos]에 등록되어 있지 않습니다", p.RepoID))
+	} else if info, err := os.Stat(repoPath); err != nil || !info.IsDir() {
+		addCheck("repository", "error", fmt.Sprintf("저장소 경로(%s)에 접근할 수 없습니다", repoPath))
+	} else {
+		branch := p.DefaultBranch
+		if branch == "" {
+			branch = s.ResolveDefaultBranchForRepo(p.RepoID)
+		}
+		addCheck("repository", "ok", fmt.Sprintf("저장소 %s 연결 확인 (기준 브랜치: %s)", p.RepoID, branch))
+	}
+
+	// 2. CI connector
+	if p.CIConnector != "" {
+		conn, exists := conns[p.CIConnector]
+		if !exists {
+			addCheck("ci_connector", "error", fmt.Sprintf("CI 커넥터 %q가 등록되어 있지 않습니다", p.CIConnector))
+		} else if _, isCI := conn.(port.CIStatusProvider); !isCI {
+			addCheck("ci_connector", "error", fmt.Sprintf("커넥터 %q(%s)는 CI 상태 조회를 지원하지 않습니다", p.CIConnector, conn.Provider()))
+		} else {
+			addCheck("ci_connector", "ok", fmt.Sprintf("CI 커넥터 %s (%s) 연결됨", p.CIConnector, conn.Provider()))
+		}
+	} else if p.MilestoneSource != delivery.MilestoneSourceManual {
+		addCheck("ci_connector", "warn", "자동 마일스톤 검증을 사용하려면 CI 커넥터를 지정하는 것이 권장됩니다")
+	}
+
+	// 3. GitOps connector
+	if p.GitOpsConnector != "" {
+		conn, exists := conns[p.GitOpsConnector]
+		if !exists {
+			addCheck("gitops_connector", "error", fmt.Sprintf("GitOps 커넥터 %q가 등록되어 있지 않습니다", p.GitOpsConnector))
+		} else {
+			addCheck("gitops_connector", "ok", fmt.Sprintf("GitOps 커넥터 %s (%s) 연결됨", p.GitOpsConnector, conn.Provider()))
+		}
+	}
+
+	// 4. Canary connector
+	if p.CanaryConnector != "" {
+		conn, exists := conns[p.CanaryConnector]
+		if !exists {
+			addCheck("canary_connector", "error", fmt.Sprintf("카나리 커넥터 %q가 등록되어 있지 않습니다", p.CanaryConnector))
+		} else {
+			addCheck("canary_connector", "ok", fmt.Sprintf("카나리 커넥터 %s (%s) 연결됨", p.CanaryConnector, conn.Provider()))
+		}
+	}
+
+	// 5. Default planner seat
+	if p.DefaultPlannerSeat != "" {
+		seats, err := s.ListSeats(ctx, zone.Secure)
+		if err != nil {
+			addCheck("planner_seat", "warn", "에이전트 좌석 목록을 확인할 수 없습니다")
+		} else if _, exists := seats[p.DefaultPlannerSeat]; !exists {
+			addCheck("planner_seat", "error", fmt.Sprintf("기본 담당 에이전트 %q가 등록되어 있지 않습니다", p.DefaultPlannerSeat))
+		} else {
+			addCheck("planner_seat", "ok", fmt.Sprintf("기본 담당 에이전트 %s 연결됨", p.DefaultPlannerSeat))
+		}
+	}
+
+	// 6. Milestone source / repo file
+	switch p.MilestoneSource {
+	case delivery.MilestoneSourceRepoFile, delivery.MilestoneSourceRepoFileWithFallback:
+		relFile := p.RepoMilestoneFile
+		if relFile == "" {
+			relFile = ".nerv/release-milestones.toml"
+		}
+		if repoPath != "" {
+			full := filepath.Join(repoPath, filepath.FromSlash(relFile))
+			if _, err := os.Stat(full); err == nil {
+				addCheck("milestone_file", "ok", fmt.Sprintf("저장소 설정 파일 확인됨: %s", relFile))
+			} else if p.MilestoneSource == delivery.MilestoneSourceRepoFile {
+				addCheck("milestone_file", "error", fmt.Sprintf("저장소 설정 파일(%s)이 없습니다", relFile))
+			} else {
+				addCheck("milestone_file", "warn", fmt.Sprintf("저장소에 %s 없음 — 프로젝트 기본 마일스톤(%d건)으로 폴백됩니다", relFile, len(p.Milestones)))
+			}
+		}
+	case delivery.MilestoneSourceProjectConfig:
+		if len(p.Milestones) == 0 {
+			addCheck("milestones", "warn", "프로젝트 설정 모드이지만 등록된 마일스톤이 없습니다")
+		} else {
+			addCheck("milestones", "ok", fmt.Sprintf("프로젝트 기본 마일스톤 %d건 구성됨", len(p.Milestones)))
+		}
+	default:
+		addCheck("milestones", "ok", "수동 마일스톤 모드로 구성됨")
+	}
+
+	return rep, nil
+}
+
+// ResolveReleaseDefaultsFromProject populates unset fields on rel from the registered Project profile.
+func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, projectID string, rel *delivery.Release, freezeDate, relDate string) error {
+	pid := strings.TrimSpace(projectID)
+	if pid == "" || rel == nil {
+		return nil
+	}
+	p, ok := s.GetProject(pid, zone.Secure)
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrProjectNotFound, pid)
+	}
+	rel.ProjectID = p.ProjectID
+	if strings.TrimSpace(rel.TargetRepoID) == "" {
+		rel.TargetRepoID = p.RepoID
+	}
+	if rel.Zone == "" {
+		rel.Zone = p.Zone
+	}
+	if rel.Deployment.Environment == "" {
+		rel.Deployment.Environment = p.DefaultEnvironment
+	}
+	if rel.Deployment.Strategy == "" {
+		rel.Deployment.Strategy = p.DefaultStrategy
+	}
+	if strings.TrimSpace(rel.Deployment.Connector) == "" && p.CIConnector != "" {
+		rel.Deployment.Connector = p.CIConnector
+	}
+	if strings.TrimSpace(rel.Deployment.GitOpsConnector) == "" && p.GitOpsConnector != "" {
+		rel.Deployment.GitOpsConnector = p.GitOpsConnector
+	}
+	if strings.TrimSpace(rel.Deployment.GitOpsApp) == "" && p.GitOpsApp != "" {
+		rel.Deployment.GitOpsApp = p.GitOpsApp
+	}
+	if strings.TrimSpace(rel.Deployment.CanaryConnector) == "" && p.CanaryConnector != "" {
+		rel.Deployment.CanaryConnector = p.CanaryConnector
+	}
+	if strings.TrimSpace(rel.Deployment.CanaryWindow) == "" && p.CanaryWindow != "" {
+		rel.Deployment.CanaryWindow = p.CanaryWindow
+	}
+	if strings.TrimSpace(rel.Deployment.RollbackRef) == "" && p.RollbackRefPolicy == "last_deployed_tag" && s.store != nil {
+		if rels, err := s.ListReleases(ctx, zone.Secure); err == nil {
+			var latestVer string
+			for _, prev := range rels {
+				if prev.State == delivery.ReleaseReleased && (prev.ProjectID == p.ProjectID || (prev.ProjectID == "" && prev.TargetRepoID == p.RepoID)) {
+					if prev.Version > latestVer {
+						latestVer = prev.Version
+					}
+				}
+			}
+			if latestVer != "" {
+				rel.Deployment.RollbackRef = latestVer
+			}
+		}
+	}
+	if len(rel.TestSchedule) == 0 && len(p.Milestones) > 0 {
+		sched := make([]delivery.TestMilestone, 0, len(p.Milestones))
+		for _, m := range p.Milestones {
+			planned := relDate
+			if m.MilestoneID == "unit_regression" && freezeDate != "" {
+				planned = freezeDate
+			}
+			sched = append(sched, delivery.TestMilestone{
+				MilestoneID: m.MilestoneID,
+				Title:       m.Title,
+				OwnerSeat:   p.DefaultPlannerSeat,
+				PlannedDate: planned,
+				Status:      delivery.MilestonePending,
+			})
+		}
+		rel.TestSchedule = sched
+	}
+	if len(rel.Deployment.RequiredWorkflows) == 0 {
+		var wfs []string
+		seen := make(map[string]bool)
+		for _, m := range p.Milestones {
+			if m.Mode == "ci_auto" && m.Workflow != "" && !seen[m.Workflow] {
+				seen[m.Workflow] = true
+				wfs = append(wfs, m.Workflow)
+			}
+		}
+		if len(wfs) > 0 {
+			rel.Deployment.RequiredWorkflows = wfs
+		}
+	}
+	return nil
+}

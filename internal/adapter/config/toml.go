@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -103,6 +104,7 @@ type Config struct {
 	DeploymentTier string
 	Endpoints      map[string]zone.EndpointProfile
 	Repos          map[string]string
+	Projects       map[string]delivery.Project
 	Delegates      map[string]DelegateProfile
 	Judges         map[zone.Zone]JudgeProfile
 	Integrations   map[string]IntegrationProfile
@@ -125,6 +127,7 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 	cfg := &Config{
 		Endpoints:    make(map[string]zone.EndpointProfile),
 		Repos:        make(map[string]string),
+		Projects:     make(map[string]delivery.Project),
 		Delegates:    make(map[string]DelegateProfile),
 		Judges:       make(map[zone.Zone]JudgeProfile),
 		Integrations: make(map[string]IntegrationProfile),
@@ -138,6 +141,25 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 		lineNo++
 		line := strings.TrimSpace(stripTOMLComment(sc.Text()))
 		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[[") && strings.HasSuffix(line, "]]") {
+			sec := strings.TrimSpace(line[2 : len(line)-2])
+			currentSubKey = ""
+			if rest, ok := strings.CutPrefix(sec, "projects."); ok {
+				if projID, ok2 := strings.CutSuffix(rest, ".milestones"); ok2 && strings.TrimSpace(projID) != "" {
+					pid := strings.TrimSpace(projID)
+					currentKind = "project_milestone"
+					currentSection = pid
+					pr := cfg.Projects[pid]
+					pr.ProjectID = pid
+					pr.Milestones = append(pr.Milestones, delivery.ProjectMilestoneSpec{})
+					cfg.Projects[pid] = pr
+					continue
+				}
+			}
+			currentKind = ""
+			currentSection = ""
 			continue
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
@@ -192,6 +214,15 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 			if repoID, ok := strings.CutPrefix(sec, "repos."); ok && strings.TrimSpace(repoID) != "" {
 				currentKind = "repo"
 				currentSection = strings.TrimSpace(repoID)
+				continue
+			}
+			if projID, ok := strings.CutPrefix(sec, "projects."); ok && strings.TrimSpace(projID) != "" {
+				pid := strings.TrimSpace(projID)
+				currentKind = "project"
+				currentSection = pid
+				pr := cfg.Projects[pid]
+				pr.ProjectID = pid
+				cfg.Projects[pid] = pr
 				continue
 			}
 			if delName, ok := strings.CutPrefix(sec, "delegates."); ok && strings.TrimSpace(delName) != "" {
@@ -302,6 +333,90 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 				}
 				cfg.Repos[currentSection] = s
 			}
+			continue
+		}
+		if currentKind == "project" {
+			pr := cfg.Projects[currentSection]
+			s, err := unquoteString(val)
+			if err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+			}
+			switch key {
+			case "name":
+				pr.Name = s
+			case "description":
+				pr.Description = s
+			case "zone":
+				pr.Zone = zone.Zone(strings.TrimSpace(s))
+			case "repo_id":
+				pr.RepoID = strings.TrimSpace(s)
+			case "default_branch":
+				pr.DefaultBranch = strings.TrimSpace(s)
+			case "version_scheme":
+				pr.VersionScheme = strings.TrimSpace(s)
+			case "tag_pattern":
+				pr.TagPattern = strings.TrimSpace(s)
+			case "ci_connector":
+				pr.CIConnector = strings.TrimSpace(s)
+			case "gitops_connector":
+				pr.GitOpsConnector = strings.TrimSpace(s)
+			case "gitops_app":
+				pr.GitOpsApp = strings.TrimSpace(s)
+			case "canary_connector":
+				pr.CanaryConnector = strings.TrimSpace(s)
+			case "canary_window":
+				pr.CanaryWindow = strings.TrimSpace(s)
+			case "doc_target":
+				pr.DocTarget = strings.TrimSpace(s)
+			case "default_planner_seat":
+				pr.DefaultPlannerSeat = strings.TrimSpace(s)
+			case "default_environment":
+				pr.DefaultEnvironment = delivery.DeployEnvironment(strings.TrimSpace(s))
+			case "default_strategy":
+				pr.DefaultStrategy = delivery.DeployStrategy(strings.TrimSpace(s))
+			case "rollback_ref_policy":
+				pr.RollbackRefPolicy = strings.TrimSpace(s)
+			case "milestone_source":
+				pr.MilestoneSource = delivery.MilestoneSource(strings.TrimSpace(s))
+			case "repo_milestone_file":
+				pr.RepoMilestoneFile = strings.TrimSpace(s)
+			}
+			cfg.Projects[currentSection] = pr
+			continue
+		}
+		if currentKind == "project_milestone" {
+			pr := cfg.Projects[currentSection]
+			if len(pr.Milestones) == 0 {
+				continue
+			}
+			idx := len(pr.Milestones) - 1
+			if key == "platforms" {
+				pm, err := parseInlineStringMapTOML(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				pr.Milestones[idx].Platforms = pm
+			} else {
+				s, err := unquoteString(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				switch key {
+				case "milestone_id":
+					pr.Milestones[idx].MilestoneID = strings.TrimSpace(s)
+				case "title":
+					pr.Milestones[idx].Title = strings.TrimSpace(s)
+				case "mode":
+					pr.Milestones[idx].Mode = strings.TrimSpace(s)
+				case "workflow":
+					pr.Milestones[idx].Workflow = strings.TrimSpace(s)
+				case "trigger":
+					pr.Milestones[idx].Trigger = strings.TrimSpace(s)
+				case "report":
+					pr.Milestones[idx].Report = strings.TrimSpace(s)
+				}
+			}
+			cfg.Projects[currentSection] = pr
 			continue
 		}
 		if currentKind == "delegate" {
@@ -1135,6 +1250,94 @@ func FormatTOML(c *Config) string {
 	for _, rName := range repoNames {
 		fmt.Fprintf(&b, "[repos.%s]\npath = %s\n\n", rName, strconv.Quote(strings.TrimSpace(c.Repos[rName])))
 	}
+	projNames := make([]string, 0, len(c.Projects))
+	for k := range c.Projects {
+		projNames = append(projNames, k)
+	}
+	slices.Sort(projNames)
+	for _, pName := range projNames {
+		pr := delivery.NormalizeProject(c.Projects[pName])
+		fmt.Fprintf(&b, "[projects.%s]\n", pr.ProjectID)
+		if pr.Name != "" {
+			fmt.Fprintf(&b, "name = %s\n", strconv.Quote(pr.Name))
+		}
+		if pr.Description != "" {
+			fmt.Fprintf(&b, "description = %s\n", strconv.Quote(pr.Description))
+		}
+		fmt.Fprintf(&b, "zone = %s\n", strconv.Quote(string(pr.Zone)))
+		if pr.RepoID != "" {
+			fmt.Fprintf(&b, "repo_id = %s\n", strconv.Quote(pr.RepoID))
+		}
+		if pr.DefaultBranch != "" {
+			fmt.Fprintf(&b, "default_branch = %s\n", strconv.Quote(pr.DefaultBranch))
+		}
+		if pr.VersionScheme != "" {
+			fmt.Fprintf(&b, "version_scheme = %s\n", strconv.Quote(pr.VersionScheme))
+		}
+		if pr.TagPattern != "" {
+			fmt.Fprintf(&b, "tag_pattern = %s\n", strconv.Quote(pr.TagPattern))
+		}
+		if pr.CIConnector != "" {
+			fmt.Fprintf(&b, "ci_connector = %s\n", strconv.Quote(pr.CIConnector))
+		}
+		if pr.GitOpsConnector != "" {
+			fmt.Fprintf(&b, "gitops_connector = %s\n", strconv.Quote(pr.GitOpsConnector))
+		}
+		if pr.GitOpsApp != "" {
+			fmt.Fprintf(&b, "gitops_app = %s\n", strconv.Quote(pr.GitOpsApp))
+		}
+		if pr.CanaryConnector != "" {
+			fmt.Fprintf(&b, "canary_connector = %s\n", strconv.Quote(pr.CanaryConnector))
+		}
+		if pr.CanaryWindow != "" {
+			fmt.Fprintf(&b, "canary_window = %s\n", strconv.Quote(pr.CanaryWindow))
+		}
+		if pr.DocTarget != "" {
+			fmt.Fprintf(&b, "doc_target = %s\n", strconv.Quote(pr.DocTarget))
+		}
+		if pr.DefaultPlannerSeat != "" {
+			fmt.Fprintf(&b, "default_planner_seat = %s\n", strconv.Quote(pr.DefaultPlannerSeat))
+		}
+		if pr.DefaultEnvironment != "" {
+			fmt.Fprintf(&b, "default_environment = %s\n", strconv.Quote(string(pr.DefaultEnvironment)))
+		}
+		if pr.DefaultStrategy != "" {
+			fmt.Fprintf(&b, "default_strategy = %s\n", strconv.Quote(string(pr.DefaultStrategy)))
+		}
+		if pr.RollbackRefPolicy != "" {
+			fmt.Fprintf(&b, "rollback_ref_policy = %s\n", strconv.Quote(pr.RollbackRefPolicy))
+		}
+		if pr.MilestoneSource != "" {
+			fmt.Fprintf(&b, "milestone_source = %s\n", strconv.Quote(string(pr.MilestoneSource)))
+		}
+		if pr.RepoMilestoneFile != "" {
+			fmt.Fprintf(&b, "repo_milestone_file = %s\n", strconv.Quote(pr.RepoMilestoneFile))
+		}
+		b.WriteString("\n")
+		for _, m := range pr.Milestones {
+			fmt.Fprintf(&b, "[[projects.%s.milestones]]\n", pr.ProjectID)
+			fmt.Fprintf(&b, "milestone_id = %s\n", strconv.Quote(m.MilestoneID))
+			if m.Title != "" {
+				fmt.Fprintf(&b, "title = %s\n", strconv.Quote(m.Title))
+			}
+			if m.Mode != "" {
+				fmt.Fprintf(&b, "mode = %s\n", strconv.Quote(m.Mode))
+			}
+			if m.Workflow != "" {
+				fmt.Fprintf(&b, "workflow = %s\n", strconv.Quote(m.Workflow))
+			}
+			if m.Trigger != "" {
+				fmt.Fprintf(&b, "trigger = %s\n", strconv.Quote(m.Trigger))
+			}
+			if m.Report != "" {
+				fmt.Fprintf(&b, "report = %s\n", strconv.Quote(m.Report))
+			}
+			if len(m.Platforms) > 0 {
+				fmt.Fprintf(&b, "platforms = %s\n", formatInlineStringMapTOML(m.Platforms))
+			}
+			b.WriteString("\n")
+		}
+	}
 	delNames := make([]string, 0, len(c.Delegates))
 	for k := range c.Delegates {
 		delNames = append(delNames, k)
@@ -1298,4 +1501,95 @@ func SaveAtomic(path string, c *Config) error {
 		return err
 	}
 	return nil
+}
+
+func parseInlineStringMapTOML(raw string) (map[string]string, error) {
+	s := strings.TrimSpace(raw)
+	if !strings.HasPrefix(s, "{") || !strings.HasSuffix(s, "}") {
+		return nil, fmt.Errorf("expected inline table {...}, got %q", raw)
+	}
+	inner := strings.TrimSpace(s[1 : len(s)-1])
+	out := make(map[string]string)
+	if inner == "" {
+		return out, nil
+	}
+	parts := splitTopLevelCSV(inner)
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(part, "=")
+		if !ok {
+			return nil, fmt.Errorf("invalid inline table entry %q", part)
+		}
+		key := strings.TrimSpace(k)
+		if len(key) >= 2 && ((key[0] == '"' && key[len(key)-1] == '"') || (key[0] == '\'' && key[len(key)-1] == '\'')) {
+			uq, err := unquoteString(key)
+			if err != nil {
+				return nil, err
+			}
+			key = strings.TrimSpace(uq)
+		}
+		val, err := unquoteString(strings.TrimSpace(v))
+		if err != nil {
+			return nil, err
+		}
+		if key != "" && strings.TrimSpace(val) != "" {
+			out[key] = strings.TrimSpace(val)
+		}
+	}
+	return out, nil
+}
+
+func splitTopLevelCSV(s string) []string {
+	var parts []string
+	var cur strings.Builder
+	var quote byte
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if quote != 0 {
+			if ch == '\\' && quote == '"' {
+				escaped = true
+			} else if ch == quote {
+				quote = 0
+			}
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == ',' {
+			parts = append(parts, cur.String())
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	if cur.Len() > 0 {
+		parts = append(parts, cur.String())
+	}
+	return parts
+}
+
+func formatInlineStringMapTOML(m map[string]string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s = %s", strconv.Quote(k), strconv.Quote(m[k])))
+	}
+	return "{ " + strings.Join(parts, ", ") + " }"
 }

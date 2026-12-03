@@ -483,6 +483,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/seats/{seatID}/switch", s.handleSwitchSeat)
 	s.mux.HandleFunc("POST /api/seats/{seatID}/dream", s.handleDreamSeat)
 	s.mux.HandleFunc("DELETE /api/seats/{seatID}/dossier/{entryID}", s.handlePruneDossier)
+	s.mux.HandleFunc("GET /api/projects", s.handleListProjects)
+	s.mux.HandleFunc("POST /api/projects", s.handleUpsertProject)
+	s.mux.HandleFunc("PUT /api/projects/{projectID}", s.handleUpsertProject)
+	s.mux.HandleFunc("DELETE /api/projects/{projectID}", s.handleDeleteProject)
+	s.mux.HandleFunc("POST /api/projects/{projectID}/validate", s.handleValidateProject)
 	s.mux.HandleFunc("GET /api/releases", s.handleReleases)
 	s.mux.HandleFunc("GET /api/releases/ci", s.handleReleasesCI)
 	s.mux.HandleFunc("POST /api/releases", s.handlePlanRelease)
@@ -1985,6 +1990,13 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		nextRelID = fmt.Sprintf("%s-%d", baseRelID, seq)
 	}
 	nextVersion := suggestNextReleaseVersion(rels)
+	seatIDs := make([]string, 0, len(seatsByID))
+	if z == zone.Secure {
+		for sid := range seatsByID {
+			seatIDs = append(seatIDs, sid)
+		}
+		slices.Sort(seatIDs)
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":             z,
 		"releases":         out,
@@ -1992,6 +2004,8 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		"feedbacks":        fbViews,
 		"cases":            caseList,
 		"connectors":       zoneConns,
+		"projects":         s.svc.ListProjects(z),
+		"seat_ids":         seatIDs,
 		"release_planners": planners,
 		"repo_heads":       repoHeads,
 		"today":            todayStr,
@@ -3589,6 +3603,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		ProjectID         string                   `json:"project_id,omitempty"`
 		TargetRepoID      string                   `json:"target_repo_id,omitempty"`
 		ReleaseID         string                   `json:"release_id"`
 		Version           string                   `json:"version"`
@@ -3677,15 +3692,9 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 			schedule[i].PlannedDate = relDate
 		}
 	}
-	if len(schedule) == 0 {
-		schedule = []delivery.TestMilestone{
-			{MilestoneID: "unit_regression", Title: "단위 및 경합 회귀 테스트", PlannedDate: freezeDate, Status: delivery.MilestonePending},
-			{MilestoneID: "staging_e2e", Title: "스테이징 통합 시나리오 검증", PlannedDate: relDate, Status: delivery.MilestonePending},
-			{MilestoneID: "security_audit", Title: "보안 및 반출 감사", PlannedDate: relDate, Status: delivery.MilestonePending},
-		}
-	}
 	rel := delivery.Release{
 		ReleaseID:     relID,
+		ProjectID:     strings.TrimSpace(req.ProjectID),
 		TargetRepoID:  targetRepo,
 		Version:       ver,
 		Title:         title,
@@ -3696,8 +3705,8 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		IncludedIssue: incIssues,
 		TestSchedule:  schedule,
 		Deployment: delivery.DeploymentPlan{
-			Environment:       envName,
-			Strategy:          strat,
+			Environment:       delivery.DeployEnvironment(strings.TrimSpace(req.Environment)),
+			Strategy:          delivery.DeployStrategy(strings.TrimSpace(req.Strategy)),
 			PlannedWindow:     relDate,
 			CandidateSHA:      strings.TrimSpace(req.CandidateSHA),
 			Connector:         strings.TrimSpace(req.Connector),
@@ -3706,10 +3715,32 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 			GitOpsApp:         strings.TrimSpace(req.GitOpsApp),
 			CanaryConnector:   strings.TrimSpace(req.CanaryConnector),
 			CanaryWindow:      strings.TrimSpace(req.CanaryWindow),
-			RollbackRef:       rollback,
+			RollbackRef:       strings.TrimSpace(req.RollbackRef),
 			DeployCaseID:      depCase,
 			DeployDecisionID:  depDec,
 		},
+	}
+	if rel.ProjectID != "" {
+		if pErr := s.svc.ResolveReleaseDefaultsFromProject(r.Context(), rel.ProjectID, &rel, freezeDate, relDate); pErr != nil {
+			writeJSONError(w, http.StatusBadRequest, pErr.Error())
+			return
+		}
+	}
+	if rel.Deployment.Environment == "" {
+		rel.Deployment.Environment = envName
+	}
+	if rel.Deployment.Strategy == "" {
+		rel.Deployment.Strategy = strat
+	}
+	if rel.Deployment.RollbackRef == "" {
+		rel.Deployment.RollbackRef = rollback
+	}
+	if len(rel.TestSchedule) == 0 {
+		rel.TestSchedule = []delivery.TestMilestone{
+			{MilestoneID: "unit_regression", Title: "단위 및 경합 회귀 테스트", PlannedDate: freezeDate, Status: delivery.MilestonePending},
+			{MilestoneID: "staging_e2e", Title: "스테이징 통합 시나리오 검증", PlannedDate: relDate, Status: delivery.MilestonePending},
+			{MilestoneID: "security_audit", Title: "보안 및 반출 감사", PlannedDate: relDate, Status: delivery.MilestonePending},
+		}
 	}
 	artURI, err := s.svc.PlanRelease(r.Context(), rel)
 	if err != nil {
