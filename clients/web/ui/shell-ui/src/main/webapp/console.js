@@ -2333,6 +2333,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function syncDockRouteContext() {
+    hideGuideOverlay();
     const p = appPath();
     const caseMatch = p.match(/^\/cases\/([^/?#]+)/);
     if (caseMatch) {
@@ -2467,29 +2468,46 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     syncAgentDockVisibility();
   }
 
+  function revealAndCheckVisible(el) {
+    if (!el || !el.isConnected) return null;
+    let cur = el.parentElement;
+    while (cur) {
+      if (cur.tagName === "DETAILS" && !cur.open) cur.open = true;
+      cur = cur.parentElement;
+    }
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    return el;
+  }
+
   function resolveGuideTarget(selector, targetId) {
     if (selector) {
       try {
-        const direct = document.querySelector(selector);
-        if (direct) return direct;
+        const all = document.querySelectorAll(selector);
+        for (const el of all) {
+          const vis = revealAndCheckVisible(el);
+          if (vis) return vis;
+        }
       } catch { /* ignore invalid selector */ }
     }
     if (!targetId) return null;
     const view = $("nerv-view") || document.body;
     const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, "\\$&");
-    let el = view.querySelector(
+    const direct = view.querySelector(
       `[data-release-id="${escaped}"], [data-case-id="${escaped}"], [data-issue-id="${escaped}"], [data-handoff="${escaped}"], [data-node-id="${escaped}"]`
     );
-    if (!el) {
-      const candidates = view.querySelectorAll("md-outlined-card, .kanban-card, tr, .fg-node, article, li");
-      for (const c of candidates) {
-        if ((c.textContent || "").includes(targetId)) {
-          el = c;
-          break;
-        }
+    if (direct) {
+      const vis = revealAndCheckVisible(direct);
+      if (vis) return vis;
+    }
+    const candidates = view.querySelectorAll("md-outlined-card, .kanban-card, tr, .fg-node, article, li");
+    for (const c of candidates) {
+      if ((c.textContent || "").includes(targetId)) {
+        const vis = revealAndCheckVisible(c);
+        if (vis) return vis;
       }
     }
-    return el;
+    return null;
   }
 
   let activeGuideCleanup = null;
@@ -2503,14 +2521,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function showGuideOverlay(el, opts = {}) {
     hideGuideOverlay();
-    if (!el) return;
+    const target = revealAndCheckVisible(el);
+    if (!target) return;
     const style = opts.style || "coachmark";
-    el.scrollIntoView({behavior: "smooth", block: "center"});
+    target.scrollIntoView({behavior: "auto", block: "center", inline: "nearest"});
     if (style === "pulse") {
-      el.classList.remove("dock-highlight");
-      void el.offsetWidth;
-      el.classList.add("dock-highlight");
-      setTimeout(() => el.classList.remove("dock-highlight"), 2400);
+      target.classList.remove("dock-highlight");
+      void target.offsetWidth;
+      target.classList.add("dock-highlight");
+      setTimeout(() => target.classList.remove("dock-highlight"), 2400);
       return;
     }
 
@@ -2536,19 +2555,32 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     card.append(msgEl, closeBtn);
     root.append(card);
 
+    let disposed = false;
+    let rafId = 0;
+
     const positionAll = () => {
-      const r = el.getBoundingClientRect();
+      if (disposed) return;
+      if (!target.isConnected) {
+        hideGuideOverlay();
+        return;
+      }
+      const r = target.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
       const pad = 6;
-      hole.style.left = `${Math.max(4, r.left - pad)}px`;
-      hole.style.top = `${Math.max(4, r.top - pad)}px`;
-      hole.style.width = `${Math.max(24, r.width + pad * 2)}px`;
-      hole.style.height = `${Math.max(24, r.height + pad * 2)}px`;
+      const leftHole = Math.max(4, Math.min(window.innerWidth - 28, r.left - pad));
+      const topHole = Math.max(4, Math.min(window.innerHeight - 28, r.top - pad));
+      const holeW = Math.min(window.innerWidth - leftHole - 4, Math.max(24, r.width + pad * 2));
+      const holeH = Math.min(window.innerHeight - topHole - 4, Math.max(24, r.height + pad * 2));
+      hole.style.left = `${leftHole}px`;
+      hole.style.top = `${topHole}px`;
+      hole.style.width = `${holeW}px`;
+      hole.style.height = `${holeH}px`;
 
       const cardW = Math.min(340, window.innerWidth - 24);
       card.style.width = `${cardW}px`;
-      const preferTop = opts.position === "top" || (opts.position !== "bottom" && r.bottom + 140 > window.innerHeight && r.top > 140);
-      const left = Math.min(Math.max(12, r.left), Math.max(12, window.innerWidth - cardW - 12));
-      card.style.left = `${left}px`;
+      const preferTop = opts.position === "top" || (opts.position !== "bottom" && r.bottom + 148 > window.innerHeight && r.top > 148);
+      const cardLeft = Math.min(Math.max(12, r.left), Math.max(12, window.innerWidth - cardW - 12));
+      card.style.left = `${cardLeft}px`;
       if (preferTop) {
         card.style.top = `${Math.max(12, r.top - 12)}px`;
         card.style.transform = "translateY(-100%)";
@@ -2561,13 +2593,30 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const onKey = e => { if (e.key === "Escape") hideGuideOverlay(); };
     const onOutside = e => { if (e.target === root) hideGuideOverlay(); };
     document.body.append(root);
-    requestAnimationFrame(() => setTimeout(positionAll, 120));
+    positionAll();
+
+    // Track layout settling for 1.5s after route transition or scroll
+    const settleUntil = Date.now() + 1500;
+    const tick = () => {
+      if (disposed) return;
+      positionAll();
+      if (Date.now() < settleUntil) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(positionAll) : null;
+    if (ro) ro.observe(target);
     window.addEventListener("resize", positionAll);
     window.addEventListener("scroll", positionAll, true);
     document.addEventListener("keydown", onKey);
     root.addEventListener("click", onOutside);
 
     activeGuideCleanup = () => {
+      disposed = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      if (ro) ro.disconnect();
       window.removeEventListener("resize", positionAll);
       window.removeEventListener("scroll", positionAll, true);
       document.removeEventListener("keydown", onKey);
@@ -2575,11 +2624,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
-  async function waitForGuideTarget(selector, targetId, timeoutMs = 2000) {
+  async function waitForGuideTarget(selector, targetId, timeoutMs = 3000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      const el = resolveGuideTarget(selector, targetId);
-      if (el) return el;
+      if (!navInFlight) {
+        const el = resolveGuideTarget(selector, targetId);
+        if (el) return el;
+      }
       await new Promise(r => setTimeout(r, 120));
     }
     return resolveGuideTarget(selector, targetId);
@@ -2593,11 +2644,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
         if (cmd.path !== appPath()) {
           go(cmd.path);
-          await new Promise(r => setTimeout(r, 320));
+          const waitStart = Date.now();
+          await new Promise(r => setTimeout(r, 150));
+          while (navInFlight && Date.now() - waitStart < 3000) {
+            await new Promise(r => setTimeout(r, 80));
+          }
+          await new Promise(r => setTimeout(r, 180));
         }
       } else if (cmd.type === "scroll") {
         const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
-        if (el) el.scrollIntoView({behavior: "smooth", block: "center"});
+        if (el) el.scrollIntoView({behavior: "auto", block: "center"});
       } else if (cmd.type === "highlight") {
         const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
         if (el) showGuideOverlay(el, {style: "pulse"});
