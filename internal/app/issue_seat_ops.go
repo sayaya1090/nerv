@@ -1470,6 +1470,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						SkipTreeHashWhenOSSandboxed: repoLabel != "",
 					}
 					ctx = port.WithPeerTools(ctx, func(ctx context.Context, method string, args json.RawMessage) (any, error) {
+						if res, handled, err := s.handleSystemMCP(ctx, st, method, args); handled {
+							return res, err
+						}
 						if method == "seat_instructions" {
 							return s.seatInstructions(ctx, st)
 						}

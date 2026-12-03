@@ -153,6 +153,9 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 	if method == "list_todos" || method == "update_todos" {
 		return g.manageTodos(method, args)
 	}
+	if res, handled, err := g.svc.handleSystemMCP(ctx, g.owner, method, args); handled {
+		return res, err
+	}
 	seats, err := g.svc.caseSeats(ctx, g.c)
 	if err != nil {
 		return nil, err
