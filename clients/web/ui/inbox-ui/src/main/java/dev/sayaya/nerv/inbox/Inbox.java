@@ -395,8 +395,6 @@ public class Inbox implements EntryPoint {
             }
         }
 
-        renderInquiryBox(c, caseId, id, cardKey, row, highRisk, payload, inquiriesMap, assigneesMap);
-
         String snapshot = str(payload, "snapshot_token");
         HTMLElement optionsStack = add(c, "div", "");
         optionsStack.className = "inbox-options-list";

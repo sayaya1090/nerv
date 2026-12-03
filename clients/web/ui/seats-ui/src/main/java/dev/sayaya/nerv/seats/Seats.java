@@ -79,14 +79,6 @@ public class Seats implements EntryPoint {
                 add(crumb, "strong", seatId).className = "crumb-current";
                 appendAgentStatusBadge(crumb, payload, seatId, "");
             }, seatId, seatRuntimeState);
-            if (canManage) {
-                consolePayload = payload;
-                activeAskSeat = seatId;
-                askOpen = true;
-                HTMLElement console = panel("console/" + seatId, () -> renderDirectSeatConsolePanel(payload, seatId, targetSeatBucket, focusSeatOutWrapper()),
-                        seatId, payload.get("seats"));
-                if (console != null && activeRedrawTranscript != null) activeRedrawTranscript.run();
-            }
             panel("seat-detail/" + seatId, () -> renderSeatCard(payload, seatRow, dossiers, seatId, seatZone, canManage, true),
                     seatRow, obj(dossiers, seatId), payload.get("native_routes"), payload.get("runtime_providers"), seatRuntimeState, str(obj(obj(payload,"seat_runtime_states"),seatId),"workdir"));
             return;
@@ -718,12 +710,6 @@ public class Seats implements EntryPoint {
         }
         if (canManage) {
             HTMLElement foot = add(c, "footer", "");
-            if (!inDetail) {
-                HTMLElement askBtn = actionWithIcon(foot, Labels.t("seats.s043", "에이전트에게 질문"), () -> {
-                    Host.go("/seats/" + com.google.gwt.http.client.URL.encodePathSegment(seatId));
-                }, false, Icons.COMMENT_QUESTION, false);
-                askBtn.classList.add("ask-seat-shortcut-btn");
-            }
             HTMLElement dreamBtn = actionWithIcon(foot, Labels.t("seats.s030", "업무 기록 정리"),
                     () -> Host.dreamSeat(seatId, seatZone), false, Icons.LIGHTBULB, false);
             dreamBtn.classList.add("dream-seat-btn");
