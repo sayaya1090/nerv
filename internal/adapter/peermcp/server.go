@@ -121,6 +121,13 @@ func toolsList() []any {
 			"inputSchema": schema(map[string]any{}, []string{}),
 		},
 		map[string]any{
+			"name": "nerv_runtime_overview",
+			"description": "Call this proactively when the operator asks about live runtime operations: currently running cases/sessions (active_runs), running peer delegations (delegates), scheduler/cron/webhook status (scheduler), token/USD cost usage (usage), document/knowledge vaults (vaults), or system health checks (doctor, secure zone only). Pass section='all' (default) or a specific section to focus the response.",
+			"inputSchema": schema(map[string]any{
+				"section": enumField([]string{"all", "runs", "scheduler", "cost", "vaults", "doctor"}, "Optional section filter: 'all' (default), 'runs', 'scheduler', 'cost', 'vaults', or 'doctor'."),
+			}, []string{}),
+		},
+		map[string]any{
 			"name": "nerv_case_overview",
 			"description": "Call this proactively when the operator asks about cases, synced external issues (pulled from GitHub/GitLab/Jira/Linear connectors), 'why is this case stuck?', 'what is waiting in inbox?', or references a CASE-* or ISS-* ID. Omit case_id/issue_id to list both cases and synced external issues (with optional workspace_id or query filter). Provide case_id for full case details + linked issues, or issue_id for full external issue body, labels, and links.",
 			"inputSchema": schema(map[string]any{
@@ -192,10 +199,10 @@ func toolsList() []any {
 		},
 		map[string]any{
 			"name":        "nerv_render_diagram",
-			"description": "Render an interactive Mermaid diagram directly in the operator's NERV console chat drawer. Call this proactively whenever explaining architecture, workflows, case dependency graphs, release pipelines, sequence flows, or state transitions where a visual diagram is clearer than prose. Supported Mermaid types: flowchart/graph, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram.",
+			"description": "Render an interactive Mermaid diagram directly in the operator's NERV console chat drawer. Call this proactively whenever explaining architecture, workflows, case dependency graphs, release pipelines, sequence flows, or state transitions where a visual diagram is clearer than prose. Supported Mermaid types: flowchart/graph, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram. LAYOUT TIP: Because the console chat drawer is a narrow vertical sidebar (~380px wide), strongly prefer top-down layouts ('flowchart TD' / 'graph TD') over wide horizontal ('LR') chains, keep node labels concise (break long labels with <br/>), and avoid deeply nested wide subgraphs so text stays crisp and readable without heavy scrolling.",
 			"inputSchema": schema(map[string]any{
 				"title":   strField("Short human-readable title for the diagram (e.g. '릴리즈 배포 승인 흐름')."),
-				"mermaid": strField("Valid Mermaid diagram source code without triple backticks (e.g. 'flowchart LR\\n  A[후보 커밋] --> B[CI 검증] --> C[승인]'). Quote node labels containing parentheses or brackets."),
+				"mermaid": strField("Valid Mermaid diagram source code without triple backticks (prefer 'flowchart TD\\n  A[후보 커밋] --> B[CI 검증] --> C[승인]'). Quote node labels containing parentheses or brackets."),
 			}, []string{"mermaid"}),
 		},
 	}
@@ -226,7 +233,7 @@ func (s *Server) serve(c io.ReadWriter) {
 				"protocolVersion": version,
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 				"serverInfo":      map[string]string{"name": "nerv", "version": "1"},
-				"instructions":    "NERV Operations Console & Multi-Agent MCP Server. PROACTIVE PLAYBOOK: (1) Never guess NERV status or UI locations — call nerv_release_overview, nerv_case_overview, nerv_workspace_overview, or nerv_system_guide FIRST to inspect live state and blockers. (2) When the operator asks where to find a menu/setting or why a specific item is blocked, call nerv_ui_guide (e.g. navigate + attention with style='spotlight' or 'coachmark') so the web console visually highlights the exact target. When explaining a multi-step procedure, setup sequence, or onboarding flow, emit multiple navigate + attention steps in one nerv_ui_guide call — the console runs them automatically as an interactive 'Step 1/N -> Next -> Done' sequential walkthrough! (3) When the operator asks to pre-fill a form with example values or requested settings, call nerv_system_guide to verify exact selectors and use nerv_ui_guide with type='fill' (supports text, dropdowns, chips, checkboxes) followed by 'attention' on the submit button — never fill secrets/passwords and never auto-submit. (4) When the operator explicitly asks to fix/change a release or milestone, read it first via nerv_release_overview, apply only the requested change via nerv_release_update_plan or nerv_release_update_milestone, summarize the change in one line, and call nerv_ui_guide to highlight the updated item — never auto-advance to deployment or approval. (5) If the target item is ambiguous, list candidates first and ask one short clarifying question. (6) For Git case assignments, use open_worktree before editing, close_worktree after testing, list_todos/update_todos for plan revisions, and team_roles/list_peers/request_work for peer handoffs.",
+				"instructions":    "NERV Operations Console & Multi-Agent MCP Server. PROACTIVE PLAYBOOK: (1) Never guess NERV status or UI locations — call nerv_release_overview, nerv_case_overview, nerv_workspace_overview, nerv_runtime_overview, or nerv_system_guide FIRST to inspect live state, synced external issues, runtime/scheduler/cost/health, and blockers. (2) When the operator asks where to find a menu/setting or why a specific item is blocked, call nerv_ui_guide (e.g. navigate + attention with style='spotlight' or 'coachmark') so the web console visually highlights the exact target. When explaining a multi-step procedure, setup sequence, or onboarding flow, emit multiple navigate + attention steps in one nerv_ui_guide call — the console runs them automatically as an interactive 'Step 1/N -> Next -> Done' sequential walkthrough! (3) When the operator asks to pre-fill a form with example values or requested settings, call nerv_system_guide to verify exact selectors and use nerv_ui_guide with type='fill' (supports text, dropdowns, chips, checkboxes) followed by 'attention' on the submit button — never fill secrets/passwords and never auto-submit. (4) When the operator explicitly asks to fix/change a release or milestone, read it first via nerv_release_overview, apply only the requested change via nerv_release_update_plan or nerv_release_update_milestone, summarize the change in one line, and call nerv_ui_guide to highlight the updated item — never auto-advance to deployment or approval. (5) If the target item is ambiguous, list candidates first and ask one short clarifying question. (6) For Git case assignments, use open_worktree before editing, close_worktree after testing, list_todos/update_todos for plan revisions, and team_roles/list_peers/request_work for peer handoffs.",
 			}
 		case "ping":
 			result = map[string]any{}

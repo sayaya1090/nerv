@@ -3078,6 +3078,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return mermaidLoaderPromise;
   }
 
+  function parseSvgNaturalSize(svgEl) {
+    if (!svgEl) return {w: 0, h: 0};
+    const vb = svgEl.getAttribute("viewBox");
+    if (vb) {
+      const parts = vb.trim().split(/[\s,]+/).map(Number);
+      if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+        return {w: parts[2], h: parts[3]};
+      }
+    }
+    const w = parseFloat(svgEl.getAttribute("width")) || 0;
+    const h = parseFloat(svgEl.getAttribute("height")) || 0;
+    return {w, h};
+  }
+
   function openMermaidModal(svgText, title = "") {
     if (!svgText) return;
     const backdrop = document.createElement("div");
@@ -3108,6 +3122,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     zoomResetBtn.textContent = "100%";
     zoomResetBtn.title = "원래 크기 (100%)";
 
+    const zoomFitBtn = document.createElement("button");
+    zoomFitBtn.type = "button";
+    zoomFitBtn.className = "dock-icon-btn";
+    zoomFitBtn.textContent = "맞춤";
+    zoomFitBtn.title = "화면에 맞추기";
+
     const zoomInBtn = document.createElement("button");
     zoomInBtn.type = "button";
     zoomInBtn.className = "dock-icon-btn";
@@ -3119,7 +3139,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     closeBtn.className = "dock-icon-btn";
     closeBtn.textContent = "닫기";
 
-    controls.append(zoomOutBtn, zoomResetBtn, zoomInBtn, closeBtn);
+    controls.append(zoomOutBtn, zoomResetBtn, zoomFitBtn, zoomInBtn, closeBtn);
     head.append(heading, controls);
 
     const stage = document.createElement("div");
@@ -3127,6 +3147,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const canvas = document.createElement("div");
     canvas.className = "mermaid-modal-canvas";
     canvas.innerHTML = svgText;
+    const svgEl = canvas.querySelector("svg");
+    const natural = parseSvgNaturalSize(svgEl);
+    if (svgEl && natural.w > 0 && natural.h > 0) {
+      svgEl.removeAttribute("width");
+      svgEl.removeAttribute("height");
+      svgEl.style.maxWidth = "none";
+      svgEl.style.width = `${Math.round(natural.w)}px`;
+      svgEl.style.height = `${Math.round(natural.h)}px`;
+    }
     stage.append(canvas);
 
     modal.append(head, stage);
@@ -3140,12 +3169,26 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       zoomResetBtn.textContent = `${Math.round(scale * 100)}%`;
     };
     const setScale = next => {
-      scale = Math.max(0.25, Math.min(3.5, Math.round(next * 100) / 100));
+      scale = Math.max(0.25, Math.min(4.0, Math.round(next * 100) / 100));
+      applyTransform();
+    };
+    const fitToStage = () => {
+      panX = 0;
+      panY = 0;
+      if (natural.w > 0 && natural.h > 0) {
+        const stageW = Math.max(320, stage.clientWidth - 64);
+        const stageH = Math.max(240, stage.clientHeight - 64);
+        const fit = Math.min(stageW / natural.w, stageH / natural.h, 1.5);
+        scale = Math.max(0.35, Math.min(2.5, Math.round(fit * 100) / 100));
+      } else {
+        scale = 1;
+      }
       applyTransform();
     };
     zoomOutBtn.onclick = () => setScale(scale - 0.2);
     zoomInBtn.onclick = () => setScale(scale + 0.2);
     zoomResetBtn.onclick = () => { scale = 1; panX = 0; panY = 0; applyTransform(); };
+    zoomFitBtn.onclick = fitToStage;
 
     stage.addEventListener("wheel", e => {
       e.preventDefault();
@@ -3186,7 +3229,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     window.addEventListener("mouseup", onUp);
 
     document.body.append(backdrop);
-    applyTransform();
+    fitToStage();
   }
 
   function createMermaidBlock(source, title = "") {
@@ -3247,6 +3290,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           suppressErrorRendering: true,
           theme: isDark ? "dark" : "default",
           fontFamily,
+          flowchart: { useMaxWidth: false, htmlLabels: true },
+          sequence: { useMaxWidth: false },
+          state: { useMaxWidth: false },
+          class: { useMaxWidth: false },
+          er: { useMaxWidth: false },
           themeVariables: {
             fontFamily
           }
@@ -3261,8 +3309,25 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (!svgText || /Syntax error in text/i.test(svgText)) throw new Error("invalid mermaid svg");
         renderedSvg = svgText;
         canvas.innerHTML = svgText;
+        const svgEl = canvas.querySelector("svg");
+        const natural = parseSvgNaturalSize(svgEl);
+        if (svgEl && natural.w > 0 && natural.h > 0) {
+          const availW = Math.max(260, (canvas.clientWidth || 340) - 24);
+          const targetW = natural.w <= availW
+            ? Math.round(natural.w)
+            : Math.min(Math.round(natural.w), Math.max(availW, Math.round(natural.w * 0.72)));
+          const targetH = Math.round(targetW * (natural.h / natural.w));
+          svgEl.removeAttribute("width");
+          svgEl.removeAttribute("height");
+          svgEl.style.maxWidth = "none";
+          svgEl.style.width = `${targetW}px`;
+          svgEl.style.height = `${targetH}px`;
+          canvas.classList.toggle("scrollable", targetW > availW);
+        }
         canvas.classList.add("zoomable");
-        canvas.title = "클릭하여 크게 보기 (확대/축소 가능)";
+        canvas.title = canvas.classList.contains("scrollable")
+          ? "가로 스크롤 또는 클릭하여 크게 보기 (확대/축소 가능)"
+          : "클릭하여 크게 보기 (확대/축소 가능)";
         expandBtn.hidden = false;
         scrollDockToBottom(false);
       })

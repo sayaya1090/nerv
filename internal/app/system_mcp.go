@@ -76,6 +76,9 @@ func (s *Service) handleSystemMCP(ctx context.Context, st archetype.Seat, method
 	case "nerv_workspace_overview":
 		res, err := s.mcpWorkspaceOverview(ctx, st)
 		return res, true, err
+	case "nerv_runtime_overview":
+		res, err := s.mcpRuntimeOverview(ctx, st, args)
+		return res, true, err
 	case "nerv_case_overview":
 		res, err := s.mcpCaseOverview(ctx, st, args)
 		return res, true, err
@@ -276,6 +279,46 @@ func (s *Service) mcpWorkspaceOverview(ctx context.Context, st archetype.Seat) (
 		"seats":              seats,
 		"team_roles":         roles,
 	}, nil
+}
+
+func (s *Service) mcpRuntimeOverview(ctx context.Context, st archetype.Seat, args json.RawMessage) (any, error) {
+	var a struct {
+		Section string `json:"section"`
+	}
+	if len(args) > 0 {
+		_ = json.Unmarshal(args, &a)
+	}
+	sec := strings.ToLower(strings.TrimSpace(a.Section))
+	if sec == "" {
+		sec = "all"
+	}
+	z := st.Zone
+	out := map[string]any{
+		"zone":    string(z),
+		"section": sec,
+	}
+	want := func(name string) bool { return sec == "all" || sec == name }
+	if want("runs") {
+		out["active_runs"] = s.ListActiveRuns(z)
+		if fleet, err := s.ListDelegateStatuses(ctx, z); err == nil {
+			out["delegates"] = fleet
+		}
+	}
+	if want("scheduler") {
+		out["scheduler"] = s.SchedulerStatus(z)
+	}
+	if want("cost") {
+		if usage, err := s.ComputeUsageProjection(ctx, z); err == nil {
+			out["usage"] = usage
+		}
+	}
+	if want("vaults") {
+		out["vaults"] = s.ListVaults(z)
+	}
+	if want("doctor") && z == zone.Secure {
+		out["doctor"] = s.RunDoctor(ctx, s.DeploymentTier(), "", nil, nil)
+	}
+	return out, nil
 }
 
 func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args json.RawMessage) (any, error) {

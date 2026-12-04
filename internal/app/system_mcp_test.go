@@ -111,4 +111,29 @@ func TestSystemMCPGuideAndOverview(t *testing.T) {
 	if _, _, err := s.handleSystemMCP(guideCtx, secSeat, "nerv_ui_guide", json.RawMessage(`{"commands":[{"type":"fill"}]}`)); err == nil {
 		t.Fatalf("expected empty fill command to be rejected")
 	}
+
+	// nerv_runtime_overview: secure seat gets runs, scheduler, usage, vaults, and doctor
+	rtSec, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_runtime_overview", nil)
+	if !handled || err != nil {
+		t.Fatalf("nerv_runtime_overview (secure) failed: handled=%v err=%v", handled, err)
+	}
+	rtSecMap := rtSec.(map[string]any)
+	for _, key := range []string{"active_runs", "delegates", "scheduler", "usage", "vaults", "doctor"} {
+		if _, ok := rtSecMap[key]; !ok {
+			t.Fatalf("expected key %q in secure nerv_runtime_overview, got keys=%v", key, rtSecMap)
+		}
+	}
+
+	// nerv_runtime_overview: open seat gets zone-scoped runtime data but NOT host doctor diagnostics
+	rtOpen, handled, err := s.handleSystemMCP(ctx, openSeat, "nerv_runtime_overview", json.RawMessage(`{"section":"all"}`))
+	if !handled || err != nil {
+		t.Fatalf("nerv_runtime_overview (open) failed: handled=%v err=%v", handled, err)
+	}
+	rtOpenMap := rtOpen.(map[string]any)
+	if _, hasDoctor := rtOpenMap["doctor"]; hasDoctor {
+		t.Fatalf("open-zone seat must not receive host doctor diagnostics: %+v", rtOpenMap)
+	}
+	if _, ok := rtOpenMap["scheduler"]; !ok {
+		t.Fatalf("expected scheduler in open nerv_runtime_overview: %+v", rtOpenMap)
+	}
 }
