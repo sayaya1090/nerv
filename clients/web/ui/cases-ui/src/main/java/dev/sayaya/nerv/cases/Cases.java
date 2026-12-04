@@ -61,11 +61,8 @@ public class Cases implements EntryPoint {
             rows.add(row);
         }
 
-        if (detail.isEmpty() && bool(payload, "can_create_workspace_case")) {
-            panel("create", () -> renderWorkspaceCaseForm(payload), fields(payload, "zone", "workspace_seats"));
-        }
-        if (detail.isEmpty() && Host.canManage()) {
-            panel("create", () -> renderCreateCasePanel(payload), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats"));
+        if (detail.isEmpty() && (Host.canManage() || bool(payload, "can_create_workspace_case"))) {
+            panel("create", () -> renderCreateCasePanel(payload, rows.isEmpty()), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats", "workspace_seats", "zone", "can_create_workspace_case"));
         }
         if (detail.isEmpty() && (Host.canManage() || bool(payload, "can_sync_workspace_issues") || !values(payload, "issues").isEmpty())) {
             JSONArray targets = new JSONArray();
@@ -130,38 +127,19 @@ public class Cases implements EntryPoint {
         }
     }
 
-    private void renderWorkspaceCaseForm(JSONObject payload) {
-        HTMLElement form = add(root(), "div", "");
-        form.className = "form-grid";
-        HTMLElement goal = textField(form, Labels.t("cases.goal", "케이스 목표"), "", Icons.PLUS);
-        HTMLElement seat = add(form, "md-outlined-select", "");
-        seat.setAttribute("label", Labels.t("cases.s196", "담당 에이전트 배속"));
-        appendSelectOption(seat, "", Labels.t("cases.unassigned", "미배정"), true);
-        for (JSONValue value : values(payload, "workspace_seats")) {
-            if (value.isString() != null) {
-                String id = value.isString().stringValue();
-                appendSelectOption(seat, id, id, false);
-            }
-        }
-        actionWithIcon(form, Labels.t("cases.s078", "새 케이스 만들기"), () -> {
-            String title = fieldValue(goal).trim();
-            if (title.isEmpty()) { goal.focus(); return; }
-            Host.createCase("", title, "", fieldValue(seat), "", str(payload, "zone"), "", 45, 2.0);
-        }, true, Icons.PLUS, false);
-    }
-
-    private void renderCreateCasePanel(JSONObject payload) {
+    private void renderCreateCasePanel(JSONObject payload, boolean autoOpenEmptyWorkspace) {
         String deploymentTier = str(payload, "deployment_tier");
+        boolean isWorkspaceScoped = bool(payload, "can_create_workspace_case") && !Host.canManage();
         String suggestedId = suggestNextCaseId(payload);
         HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         panel.className = "flow-panel form-panel new-case-panel";
-        if (createOpen) panel.open = true;
+        if (createOpen || (isWorkspaceScoped && autoOpenEmptyWorkspace)) panel.open = true;
         panel.addEventListener("toggle", evt -> createOpen = panel.open);
 
         HTMLElement sum = add(panel, "summary", "");
         sum.className = "form-summary";
         Icons.inline(sum, Icons.PLUS);
-        add(sum, "span", Labels.t("cases.s070", "새 케이스 만들기"));
+        add(sum, "span", Labels.t("cases.createPanelTitle", "새 케이스 등록"));
 
         HTMLElement grid = add(panel, "div", "");
         grid.className = "form-grid";

@@ -433,14 +433,38 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "projects": slices.DeleteFunc(profiles, func(p delivery.Project) bool { return p.WorkspaceID != current.ID })})
 	case r.Method == "POST" && r.URL.Path == "/api/cases" && current.Role != "viewer":
 		var req struct {
-			Goal    string `json:"goal"`
-			Details string `json:"details"`
-			Seat    string `json:"assigned_seat"`
+			CaseID      string  `json:"case_id,omitempty"`
+			Goal        string  `json:"goal"`
+			Details     string  `json:"details"`
+			Seat        string  `json:"assigned_seat"`
+			ExternalRef string  `json:"external_ref,omitempty"`
+			MaxMinutes  int     `json:"max_minutes,omitempty"`
+			MaxCostUSD  float64 `json:"max_cost_usd,omitempty"`
 		}
 		if !decodeRequiredJSONBody(w, r, &req) {
 			return
 		}
-		c, err := s.svc.OpenCaseWithOptions(r.Context(), app.OpenCaseOptions{WorkspaceID: current.ID, Goal: req.Goal, Details: req.Details, AssignedSeat: req.Seat, Zone: z, AutoGenerateID: true, MaxMinutes: 45, MaxCostUSD: 2})
+		maxMin := req.MaxMinutes
+		if maxMin <= 0 {
+			maxMin = 45
+		}
+		maxCost := req.MaxCostUSD
+		if maxCost <= 0 {
+			maxCost = 2
+		}
+		cleanID := strings.TrimSpace(req.CaseID)
+		c, err := s.svc.OpenCaseWithOptions(r.Context(), app.OpenCaseOptions{
+			ID:             cleanID,
+			AutoGenerateID: cleanID == "",
+			WorkspaceID:    current.ID,
+			Goal:           req.Goal,
+			Details:        req.Details,
+			AssignedSeat:   req.Seat,
+			ExternalRef:    strings.TrimSpace(req.ExternalRef),
+			Zone:           z,
+			MaxMinutes:     maxMin,
+			MaxCostUSD:     maxCost,
+		})
 		if err != nil {
 			writeJSONError(w, 400, err.Error())
 			return

@@ -1282,8 +1282,14 @@
     const cleanSeat = String(assignedSeat || "").trim();
     const cleanSess = String(sessionId || "").trim();
     if(workspaceID) return postManagerAction("/api/cases?zone="+encodeURIComponent(caseZone), {
-      goal:String(goal||"").trim(),details:cleanDetails,assigned_seat:cleanSeat
-    },{workspaceCreate:true,afterRefresh:res=>go("/cases/"+encodeURIComponent(res.case_id))});
+      ...(cleanId ? {case_id: cleanId} : {}),
+      goal:String(goal||"").trim(),
+      ...(cleanDetails ? {details:cleanDetails} : {}),
+      ...(cleanSeat ? {assigned_seat:cleanSeat} : {}),
+      ...(String(extRef || "").trim() ? {external_ref: String(extRef || "").trim()} : {}),
+      max_minutes: Number(maxMinutes) || 45,
+      max_cost_usd: Number(maxCostUsd) || 2.0
+    },{workspaceCreate:true,afterRefresh:res=>go("/cases/"+encodeURIComponent(res.case_id)),doneNotice:res=>t("shell.done.case_created","새 케이스를 개설했습니다 ({id}).",{id:res?.case_id||cleanId})});
     return postManagerAction("/api/cases", {
       case_id: cleanId,
       goal: String(goal || "").trim(),
