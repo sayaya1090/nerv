@@ -2590,14 +2590,51 @@ func TestCaseAndAgentViewsSingleReadPerCaseAndAtomicRunIDHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	casesOverlap := doGET("/api/cases?zone=secure", "mgr-tok")
-	if occ := strings.Count(casesOverlap, liveRunID); occ != 1 {
-		t.Fatalf("expected liveRunID %q to appear exactly once on /api/cases during overlap (in active_runs, deduplicated from recent_outputs), got %d occurrences:\n%s", liveRunID, occ, casesOverlap)
+	// Steering receipts legitimately reference the run ID while it is active
+	// and after it finishes. Count actual turn records in each view.
+	assertHandoff := func(wantActive int) {
+		t.Helper()
+		type runRef struct {
+			RunID string `json:"run_id"`
+		}
+		type caseView struct {
+			Active []runRef `json:"active_runs"`
+			Recent []runRef `json:"recent_outputs"`
+		}
+		var cases struct {
+			Cases []caseView `json:"cases"`
+		}
+		if err := json.Unmarshal([]byte(doGET("/api/cases?zone=secure", "mgr-tok")), &cases); err != nil {
+			t.Fatal(err)
+		}
+		var agents struct {
+			Active []runRef `json:"active_runs"`
+			Recent map[string]runRef `json:"recent_outputs"`
+		}
+		if err := json.Unmarshal([]byte(doGET("/api/agents?zone=secure", "mgr-tok")), &agents); err != nil {
+			t.Fatal(err)
+		}
+		count := func(runs []runRef) int {
+			n := 0
+			for _, r := range runs {
+				if r.RunID == liveRunID {
+					n++
+				}
+			}
+			return n
+		}
+		var caseActive, caseRecent int
+		for _, c := range cases.Cases {
+			caseActive += count(c.Active)
+			caseRecent += count(c.Recent)
+		}
+		agentActive := count(agents.Active)
+		agentRecent := agents.Recent["secure:codex"].RunID == liveRunID
+		if caseActive != wantActive || agentActive != wantActive || (caseRecent > 0) != (wantActive == 0) || agentRecent != (wantActive == 0) {
+			t.Fatalf("run %s: want active=%d, cases active=%d recent=%d, agents active=%d recent=%t", liveRunID, wantActive, caseActive, caseRecent, agentActive, agentRecent)
+		}
 	}
-	agentsOverlap := doGET("/api/agents?zone=secure", "mgr-tok")
-	if occ := strings.Count(agentsOverlap, liveRunID); occ != 1 {
-		t.Fatalf("expected liveRunID %q to appear exactly once on /api/agents during overlap, got %d occurrences:\n%s", liveRunID, occ, agentsOverlap)
-	}
+	assertHandoff(1)
 
 	// Interrupt to finish the live run cleanly; immediately upon return, `liveRunID` must appear in `recent_outputs` (0 active, >=1 recent)!
 	if _, err := svc.SteerCase(ctx, app.SteerCaseRequest{CaseID: "CASE-CNT-SEC-1", Action: "interrupt"}); err != nil {
@@ -2605,14 +2642,7 @@ func TestCaseAndAgentViewsSingleReadPerCaseAndAtomicRunIDHandoff(t *testing.T) {
 	}
 	<-invDone
 
-	casesAfter := doGET("/api/cases?zone=secure", "mgr-tok")
-	if !strings.Contains(casesAfter, liveRunID) {
-		t.Fatalf("expected liveRunID %q to remain visible in recent_outputs immediately after completion, got:\n%s", liveRunID, casesAfter)
-	}
-	agentsAfter := doGET("/api/agents?zone=secure", "mgr-tok")
-	if !strings.Contains(agentsAfter, liveRunID) {
-		t.Fatalf("expected liveRunID %q to remain visible in /api/agents recent_outputs immediately after completion, got:\n%s", liveRunID, agentsAfter)
-	}
+	assertHandoff(0)
 }
 
 func TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHistoryAndSubpathGateway(t *testing.T) {
