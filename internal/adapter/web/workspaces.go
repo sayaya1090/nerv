@@ -76,13 +76,9 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	if current.Role != "viewer" && z == zone.Secure && (pattern == "POST /api/releases" || pattern == "POST /api/seats/{seatID}/ask") {
 		r.Header.Set("X-Nerv-Workspace", current.ID)
 		if pattern == "POST /api/seats/{seatID}/ask" {
-			role := current.Role
-			if nodeAdmin {
-				role = "node_admin"
-			}
 			r = r.WithContext(app.WithMCPCallerScope(r.Context(), app.MCPCallerScope{
 				WorkspaceID: current.ID,
-				Role:        role,
+				Role:        current.Role,
 			}))
 		}
 		s.mux.ServeHTTP(w, r)
@@ -129,7 +125,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/api/settings":
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "workspace_id": current.ID, "workspace_role": current.Role, "node_admin": nodeAdmin, "deployment_tier": s.svc.DeploymentTier(), "issuer": s.users.externalIssuer()})
 	case r.Method == "GET" && r.URL.Path == "/api/seats":
-		s.handleWorkspaceSeats(w, r, current, z, nodeAdmin)
+		s.handleWorkspaceSeats(w, r, current, z)
 	case r.Method == "GET" && r.URL.Path == "/api/inbox":
 		cards, err := s.reviewInbox(r.Context())
 		if err != nil {
@@ -693,16 +689,17 @@ func (s *Server) workspaceDecisionAllowed(r *http.Request, card caseflow.Decisio
 
 // userDockSessionID derives a stable per-user dock session ID so concurrent workspace users
 // sharing the same seat never mix their private dock conversations.
-func userDockSessionID(r *http.Request) string {
+func userDockSessionID(r *http.Request, workspaceID string) string {
 	sess := requestSession(r)
-	if sess == nil || strings.TrimSpace(sess.grant.Subject) == "" {
-		return ""
+	identity := "node" // workspace routing authenticates static node administrators before calling here
+	if sess != nil {
+		identity = sess.grant.Issuer + "\x00" + sess.grant.Subject
 	}
-	sum := sha256.Sum256([]byte(sess.grant.Issuer + "\x00" + sess.grant.Subject))
-	return "dock-u-" + hex.EncodeToString(sum[:6])
+	sum := sha256.Sum256([]byte(workspaceID + "\x00" + identity))
+	return "dock-u-" + hex.EncodeToString(sum[:16])
 }
 
-func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, current workspaceChoice, z zone.Zone, nodeAdmin bool) {
+func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, current workspaceChoice, z zone.Zone) {
 	ws, ok := s.svc.Workspace(current.ID)
 	if !ok {
 		writeJSONError(w, 404, "workspace not found")
@@ -725,18 +722,9 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 	allInquiries, _ := s.svc.ListSeatInquiries(r.Context(), z)
 	preferred := make(map[string]string, len(filteredSeats))
 	filteredInquiries := make(map[string][]app.SeatInquiry, len(filteredSeats))
-	userSessID := ""
-	if !nodeAdmin {
-		userSessID = userDockSessionID(r)
-	}
-	for id, st := range filteredSeats {
-		prefSess := userSessID
-		if prefSess == "" {
-			prefSess = s.svc.PreferredSeatSessionForSeat(r.Context(), st)
-		}
-		if prefSess != "" {
-			preferred[id] = prefSess
-		}
+	prefSess := userDockSessionID(r, current.ID)
+	for id := range filteredSeats {
+		preferred[id] = prefSess
 		var visible []app.SeatInquiry
 		caseAccess := make(map[string]bool)
 		for _, inq := range allInquiries[id] {
@@ -747,12 +735,15 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 				allowed, checked := caseAccess[cid]
 				if !checked {
 					c, lErr := s.svc.LoadCase(r.Context(), cid)
-					allowed = lErr == nil && c != nil && (nodeAdmin || c.WorkspaceID == current.ID)
+					allowed = lErr == nil && c != nil && c.WorkspaceID == current.ID
 					caseAccess[cid] = allowed
 				}
 				if !allowed {
 					continue
 				}
+			}
+			if inq.CaseID == "" && inq.WorkspaceID != current.ID {
+				continue
 			}
 			visible = append(visible, inq)
 		}
@@ -761,22 +752,11 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 		}
 	}
 	var visibleRuns []app.ActiveRunInfo
-	runCaseAccess := make(map[string]bool)
 	for _, run := range s.svc.ListActiveRuns(z) {
 		if _, ok := filteredSeats[run.SeatID]; !ok {
 			continue
 		}
-		if cid := strings.TrimSpace(run.CaseID); cid != "" {
-			allowed, checked := runCaseAccess[cid]
-			if !checked {
-				c, lErr := s.svc.LoadCase(r.Context(), cid)
-				allowed = lErr == nil && c != nil && (nodeAdmin || c.WorkspaceID == current.ID)
-				runCaseAccess[cid] = allowed
-			}
-			if !allowed {
-				continue
-			}
-		} else if pref := preferred[run.SeatID]; pref != "" && run.SessionID != pref {
+		if !workspaceRunVisible(current.ID, prefSess, run.WorkspaceID, run.SessionID, run.CaseID) {
 			continue
 		}
 		visibleRuns = append(visibleRuns, run)
@@ -789,6 +769,11 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 		"active_runs":        visibleRuns,
 		"inquiries":          filteredInquiries,
 	})
+}
+
+// The same projection governs workspace snapshots and live output.
+func workspaceRunVisible(workspaceID, dockSession, runWorkspace, runSession, caseID string) bool {
+	return workspaceID != "" && workspaceID == runWorkspace && (caseID != "" || runSession == dockSession)
 }
 
 func workspaceProjectList(ws workspace.Workspace, z zone.Zone) []workspace.Project {

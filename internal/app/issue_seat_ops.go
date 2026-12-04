@@ -40,17 +40,19 @@ var validSessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // SeatInquiry records a direct free-form consultation turn between an operator and a provisioned Seat.
 type SeatInquiry struct {
-	CaseID     string           `json:"case_id,omitempty"`
-	RunID      string           `json:"run_id,omitempty"`
-	Status     string           `json:"status,omitempty"`
-	CacheUsage *port.CacheUsage `json:"cache_usage,omitempty"`
-	InquiryID  string           `json:"inquiry_id"`
-	SeatID     string           `json:"seat_id"`
-	SessionID  string           `json:"session_id"`
-	Zone       zone.Zone        `json:"zone"`
-	Delegate   string           `json:"delegate"`
-	Question   string           `json:"question"`
-	Answer     string           `json:"answer"`
+	WorkspaceID   string           `json:"workspace_id,omitempty"`
+	RequestID     string           `json:"request_id,omitempty"`
+	CaseID        string           `json:"case_id,omitempty"`
+	RunID         string           `json:"run_id,omitempty"`
+	Status        string           `json:"status,omitempty"`
+	CacheUsage    *port.CacheUsage `json:"cache_usage,omitempty"`
+	InquiryID     string           `json:"inquiry_id"`
+	SeatID        string           `json:"seat_id"`
+	SessionID     string           `json:"session_id"`
+	Zone          zone.Zone        `json:"zone"`
+	Delegate      string           `json:"delegate"`
+	Question      string           `json:"question"`
+	Answer        string           `json:"answer"`
 	ToolCalls     []string         `json:"tool_calls,omitempty"`
 	Thinking      string           `json:"thinking,omitempty"`
 	UICommands    []UICommand      `json:"ui_commands,omitempty"`
@@ -58,8 +60,8 @@ type SeatInquiry struct {
 	ChangeSummary string           `json:"change_summary,omitempty"`
 	ChangePath    string           `json:"change_path,omitempty"`
 	Source        string           `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
-	Error      string           `json:"error,omitempty"`
-	AskedAt    string           `json:"asked_at"`
+	Error         string           `json:"error,omitempty"`
+	AskedAt       string           `json:"asked_at"`
 }
 
 // CloseIssueRequest specifies how an Issue should be resolved/closed (with an optional Agent-drafted or
@@ -1348,7 +1350,7 @@ func (s *Service) ListSeatInquiriesFast(readerZone zone.Zone, seats map[string]a
 // supporting independent multi-session threads (`sessionID`) on the same Seat without requiring an active Case
 // or Decision card. Transcripts are isolated by `(seat.Zone, seat.SeatID)`.
 func (s *Service) AskSeatDirectly(ctx context.Context, readerZone zone.Zone, seatID, sessionID, question string) (SeatInquiry, error) {
-	return s.askSeat(ctx, readerZone, seatID, sessionID, question, "")
+	return s.askSeat(ctx, readerZone, seatID, sessionID, question, "", "")
 }
 
 // ConsultPublishedSeat checks the exact approved route against the seat used by this turn.
@@ -1356,7 +1358,7 @@ func (s *Service) ConsultPublishedSeat(ctx context.Context, task port.RemoteRequ
 	if task.Project == "" {
 		return "", errors.New("missing remote project")
 	}
-	answer, err := s.askSeat(ctx, task.Zone, task.Seat, "", task.Request+"\n\n"+task.Expected, task.Project)
+	answer, err := s.askSeat(ctx, task.Zone, task.Seat, "", task.Request+"\n\n"+task.Expected, task.Project, "")
 	if err != nil {
 		return "", err
 	}
@@ -1365,7 +1367,13 @@ func (s *Service) ConsultPublishedSeat(ctx context.Context, task port.RemoteRequ
 	}
 	return answer.Answer, nil
 }
-func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, sessionID, question, project string) (SeatInquiry, error) {
+
+// AskSeatFromDock correlates a browser's pending message with live output and its final inquiry.
+func (s *Service) AskSeatFromDock(ctx context.Context, readerZone zone.Zone, seatID, sessionID, question, requestID string) (SeatInquiry, error) {
+	return s.askSeat(ctx, readerZone, seatID, sessionID, question, "", requestID)
+}
+
+func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, sessionID, question, project, requestID string) (SeatInquiry, error) {
 	if !readerZone.Valid() {
 		return SeatInquiry{}, zone.ErrInvalidZone
 	}
@@ -1441,6 +1449,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		}
 	}
 
+	scope, _ := mcpCallerScopeFrom(ctx)
 	inqID := newRandomInquiryID("seat_" + st.SeatID)
 	var cacheUsage *port.CacheUsage
 	var answer, consultErrStr string
@@ -1504,6 +1513,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					var capturedThinking []string
 					secrets := s.collectRuntimeSecretLiterals()
 					runCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+						WorkspaceID: scope.WorkspaceID, RequestID: requestID,
 						RunID:          inqID,
 						SeatID:         st.SeatID,
 						SessionID:      sessID,
@@ -1618,6 +1628,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					consultErrStr = cErr.Error()
 					if errors.Is(cErr, port.ErrConsultMutatedTree) {
 						alertInq := SeatInquiry{
+							WorkspaceID: scope.WorkspaceID, RequestID: requestID, RunID: inqID,
 							InquiryID: inqID,
 							SeatID:    st.SeatID,
 							SessionID: sessID,
@@ -1657,6 +1668,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	}
 
 	inq := SeatInquiry{
+		WorkspaceID: scope.WorkspaceID, RequestID: requestID, RunID: inqID,
 		CacheUsage: cacheUsage,
 		InquiryID:  inqID,
 		SeatID:     st.SeatID,
@@ -1741,7 +1753,7 @@ func (s *Service) ListSeatInquiries(ctx context.Context, readerZone zone.Zone) (
 		}
 	}
 	for _, r := range active {
-		if r.Mode == "peer" {
+		if r.Mode == "peer" || r.CaseID == "" {
 			continue
 		} // Projected from the handoff ledger above.
 		appendCaseTurn(SeatInquiry{CaseID: r.CaseID, RunID: r.RunID, Status: "running", InquiryID: "case_" + r.RunID, Zone: r.Zone, SeatID: r.SeatID, SessionID: r.SessionID, Delegate: r.Delegate, AskedAt: r.StartedAt, Question: firstNonEmptyStr(r.RequestSummary, r.RequestPrompt), Answer: firstNonEmptyStr(r.LatestOutput, r.OutputHeadline)})

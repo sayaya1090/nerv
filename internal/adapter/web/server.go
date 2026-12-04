@@ -3705,6 +3705,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		RequestID string `json:"request_id,omitempty"`
 		SessionID string `json:"session_id,omitempty"`
 		Question  string `json:"question"`
 		Context   *struct {
@@ -3723,8 +3724,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wsID := strings.TrimSpace(r.Header.Get("X-Nerv-Workspace"))
-	isNodeAdmin := s.authenticate(r) == privSecureManager
-	askCtx := r.Context()
+	askCtx := r.Context() // serveWorkspace binds the authenticated workspace and role.
 	if wsID != "" {
 		ws, ok := s.svc.Workspace(wsID)
 		seats, err := s.svc.ListSeats(askCtx, zone.Secure)
@@ -3737,31 +3737,13 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, 403, "planner outside workspace")
 			return
 		}
-		if req.Context == nil {
-			req.SessionID = ""
-		}
-		if !isNodeAdmin {
-			role := "operator"
-			if sess := requestSession(r); sess != nil {
-				if rRole := sess.grant.WorkspaceRoles[wsID]; validWorkspaceRole(rRole) {
-					role = rRole
-				}
-			}
-			askCtx = app.WithMCPCallerScope(askCtx, app.MCPCallerScope{
-				WorkspaceID: wsID,
-				Role:        role,
-			})
-		}
 	}
-	// Resolve dock session consistently:
-	// Non-node-admin users are always isolated to their per-user dock session (matching GET /api/seats
-	// preferred_sessions) regardless of page navigation; node admins keep their selected session or
-	// fall through to PreferredSeatSessionForSeat.
-	req.SessionID = strings.TrimSpace(req.SessionID)
-	if req.Context != nil && !isNodeAdmin {
-		if userSess := userDockSessionID(r); userSess != "" {
-			req.SessionID = userSess
-		}
+	if req.RequestID != "" && !workspace.ValidID(req.RequestID) {
+		writeJSONError(w, http.StatusBadRequest, "invalid request_id")
+		return
+	}
+	if wsID != "" {
+		req.SessionID = userDockSessionID(r, wsID)
 	}
 	question := strings.TrimSpace(req.Question)
 	if req.Context != nil {
@@ -3772,8 +3754,8 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 		if z := strings.TrimSpace(req.Context.Zone); z != "" {
 			ctxLines = append(ctxLines, "구역: "+z)
 		}
-		if ws := strings.TrimSpace(req.Context.WorkspaceID); ws != "" {
-			ctxLines = append(ctxLines, "워크스페이스: "+ws)
+		if wsID != "" {
+			ctxLines = append(ctxLines, "워크스페이스: "+wsID)
 		}
 		if fid := strings.TrimSpace(req.Context.FocusedID); fid != "" {
 			lbl := strings.TrimSpace(req.Context.FocusedLabel)
@@ -3782,8 +3764,8 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 			} else {
 				ctxLines = append(ctxLines, "가리키는 항목: "+fid)
 			}
-			if strings.EqualFold(strings.TrimSpace(req.Context.FocusedKind), "issue") || strings.HasPrefix(strings.ToUpper(fid), "ISS-") {
-				ctxLines = append(ctxLines, "참고: nerv_case_overview(issue_id="+fid+")로 이슈 본문과 동기화된 댓글(comments) 전체를 조회할 수 있습니다.")
+			if kind := strings.TrimSpace(req.Context.FocusedKind); kind != "" {
+				ctxLines = append(ctxLines, "항목 유형: "+kind)
 			}
 		}
 		if lct := strings.TrimSpace(req.Context.LastChangeTarget); lct != "" {
@@ -3799,7 +3781,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 				"\n\n[사용자 요청]\n" + question
 		}
 	}
-	inq, err := s.svc.AskSeatDirectly(askCtx, zone.Secure, seatID, req.SessionID, question)
+	inq, err := s.svc.AskSeatFromDock(askCtx, zone.Secure, seatID, req.SessionID, question, req.RequestID)
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {

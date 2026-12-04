@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,11 +50,12 @@ type StreamEnvelope struct {
 }
 
 type streamTicket struct {
-	workspace string
-	life      context.Context
-	priv      authPrivilege
-	zone      zone.Zone
-	expires   time.Time
+	workspace   string
+	dockSession string
+	life        context.Context
+	priv        authPrivilege
+	zone        zone.Zone
+	expires     time.Time
 }
 
 type streamHub struct {
@@ -75,9 +77,9 @@ func newStreamHub(ttl time.Duration) *streamHub {
 }
 
 func (h *streamHub) issue(priv authPrivilege, z zone.Zone, lifetime ...context.Context) (string, time.Time, error) {
-	return h.issueScoped("", priv, z, lifetime...)
+	return h.issueScoped("", "", priv, z, lifetime...)
 }
-func (h *streamHub) issueScoped(workspace string, priv authPrivilege, z zone.Zone, lifetime ...context.Context) (string, time.Time, error) {
+func (h *streamHub) issueScoped(workspace, dockSession string, priv authPrivilege, z zone.Zone, lifetime ...context.Context) (string, time.Time, error) {
 	tok, err := randomHexToken()
 	if err != nil {
 		return "", time.Time{}, err
@@ -95,7 +97,7 @@ func (h *streamHub) issueScoped(workspace string, priv authPrivilege, z zone.Zon
 	if len(lifetime) > 0 {
 		life = lifetime[0]
 	}
-	h.tickets[tok] = streamTicket{workspace: workspace, life: life, priv: priv, zone: z, expires: exp}
+	h.tickets[tok] = streamTicket{workspace: workspace, dockSession: dockSession, life: life, priv: priv, zone: z, expires: exp}
 	return tok, exp, nil
 }
 
@@ -128,7 +130,7 @@ func (s *Server) issueStreamTicket(w http.ResponseWriter, r *http.Request, works
 	if session := requestSession(r); session != nil {
 		life = session.life
 	}
-	tok, exp, err := s.stream.issueScoped(workspace, priv, z, life)
+	tok, exp, err := s.stream.issueScoped(workspace, userDockSessionID(r, workspace), priv, z, life)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "ticket generation failed")
 		return
@@ -250,13 +252,11 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if ticket.workspace != "" {
-				if env, ok := frame.(StreamEnvelope); ok && env.CaseID != "" {
-					c, err := s.svc.LoadCase(ctx, env.CaseID)
-					if err != nil || c == nil || c.WorkspaceID != ticket.workspace {
-						continue
-					}
+				projected := s.workspaceStreamFrame(ctx, ticket, frame)
+				if projected == nil {
+					continue
 				}
-				if err := send(map[string]string{"type": "stream.resync"}); err != nil {
+				if err := send(projected); err != nil {
 					return
 				}
 				continue
@@ -275,6 +275,37 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// Project only output for assigned seats and the ticket's case or private conversation.
+func (s *Server) workspaceStreamFrame(ctx context.Context, ticket streamTicket, frame any) any {
+	if event, ok := frame.(map[string]any); ok && event["type"] == "stream.output" {
+		tails, partial := event["tails"].([]outputTail)
+		if !partial {
+			return map[string]any{"type": "stream.output", "zone": ticket.zone}
+		}
+		ws, exists := s.svc.Workspace(ticket.workspace)
+		if !exists {
+			return nil
+		}
+		var visible []outputTail
+		for _, tail := range tails {
+			if slices.Contains(ws.Seats, tail.seatID) && workspaceRunVisible(ws.ID, ticket.dockSession, tail.workspaceID, tail.sessionID, tail.CaseID) {
+				visible = append(visible, tail)
+			}
+		}
+		if len(visible) == 0 {
+			return nil
+		}
+		return map[string]any{"type": "stream.output", "zone": ticket.zone, "tails": visible}
+	}
+	if env, ok := frame.(StreamEnvelope); ok && env.CaseID != "" {
+		c, err := s.svc.LoadCase(ctx, env.CaseID)
+		if err != nil || c == nil || c.WorkspaceID != ticket.workspace {
+			return nil
+		}
+	}
+	return map[string]string{"type": "stream.resync"}
 }
 
 // visibleStreams lists every ledger stream the subscriber zone may observe, with each stream's zone.

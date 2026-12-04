@@ -11,6 +11,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 // A feed owns one set of ledger cursors per visible zone. Individual clients replay
@@ -226,10 +227,14 @@ func (s *Server) runZoneFeed(ctx context.Context, z zone.Zone, feed *zoneFeed, w
 }
 
 type outputTail struct {
-	RunID          string `json:"run_id"`
-	LatestOutput   string `json:"latest_output"`
-	OutputHeadline string `json:"output_headline"`
-	UpdatedAt      string `json:"updated_at"`
+	workspaceID, sessionID, seatID string
+	CaseID                         string           `json:"case_id,omitempty"`
+	CacheUsage                     *port.CacheUsage `json:"cache_usage,omitempty"`
+	TokensUsed                     int              `json:"tokens_used,omitempty"`
+	RunID                          string           `json:"run_id"`
+	LatestOutput                   string           `json:"latest_output"`
+	OutputHeadline                 string           `json:"output_headline"`
+	UpdatedAt                      string           `json:"updated_at"`
 }
 
 func runtimeFrame(z zone.Zone, old, next []app.ActiveRunInfo, historyChanged bool) map[string]any {
@@ -240,14 +245,17 @@ func runtimeFrame(z zone.Zone, old, next []app.ActiveRunInfo, historyChanged boo
 	var tails []outputTail
 	for i, run := range next {
 		prev := old[i]
-		if prev == run {
-			continue
-		}
 		prev.LatestOutput, prev.OutputHeadline, prev.UpdatedAt = run.LatestOutput, run.OutputHeadline, run.UpdatedAt
+		prev.TokensUsed, prev.CacheUsage = run.TokensUsed, run.CacheUsage
 		if prev != run {
 			return frame
 		}
-		tails = append(tails, outputTail{run.RunID, run.LatestOutput, run.OutputHeadline, run.UpdatedAt})
+		before := old[i]
+		sameUsage := before.CacheUsage == run.CacheUsage || (before.CacheUsage != nil && run.CacheUsage != nil && *before.CacheUsage == *run.CacheUsage)
+		if sameUsage && before.TokensUsed == run.TokensUsed && before.LatestOutput == run.LatestOutput && before.OutputHeadline == run.OutputHeadline && before.UpdatedAt == run.UpdatedAt {
+			continue
+		}
+		tails = append(tails, outputTail{RunID: run.RunID, CaseID: run.CaseID, LatestOutput: run.LatestOutput, OutputHeadline: run.OutputHeadline, UpdatedAt: run.UpdatedAt, workspaceID: run.WorkspaceID, seatID: run.SeatID, sessionID: run.SessionID, CacheUsage: run.CacheUsage, TokensUsed: run.TokensUsed})
 	}
 	if len(tails) == 0 {
 		return nil

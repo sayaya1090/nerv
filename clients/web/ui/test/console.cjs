@@ -69,25 +69,21 @@ async function run() {
     await observer.getByText('반출 거절',{exact:true}).waitFor();
     await manager.locator('pre').getByText('공개 요약',{exact:true}).waitFor();
     await manager.locator('md-assist-chip.ext-link[href="https://github.com/acme/orders-service/issues/42"]').first().waitFor();
-    await manager.locator('md-suggestion-chip.preset-chip').first().waitFor();
+    await manager.locator('#dock-input').waitFor();
     assert.equal(await manager.locator('#confirm').getAttribute('type'), 'alert', 'confirm dialog must declare M3 alertdialog type');
     const favResp = await manager.request.get(url + '/favicon.svg');
     assert.equal(favResp.status(), 200, 'favicon.svg must be served');
     assert((favResp.headers()['content-type'] || '').includes('svg'), 'favicon must serve image/svg+xml');
     const favSvgText = await favResp.text();
     assert(!favSvgText.includes('<rect'), 'favicon.svg background must be transparent (no opaque <rect>)');
-    assert.equal(await manager.locator('.inquiry-input').first().getAttribute('type'), 'textarea', 'inquiry input must be multi-line textarea');
-    await manager.locator('.inquiry-session .session-suggest-field').first().waitFor();
-    await manager.locator('.inquiry-session .session-suggest-field').first().click();
-    await manager.locator('.inquiry-session [data-session-value="__new__"]').first().click();
-    await manager.locator('.inquiry-session-input input').first().fill('review-s2');
-    await manager.locator('.inquiry-input textarea').fill('원가율이나 내부 경로가 남았나요?\n추가 검토 조건도 함께 알려주세요.');
-    await manager.locator('.inquiry-send').click();
-    await manager.locator('details.inquiry-collapse summary').click();
-    await manager.getByText('코디네이터 요약 - 에이전트 런타임 미호출',{exact:true}).waitFor();
-    await manager.getByText('[review-s2] 질문 (orders-api 앞):', {exact: false}).first().waitFor();
-    await manager.locator('.inquiry-turn .inquiry-a').first().waitFor();
-    assert((await manager.locator('.md-toast-stack md-toast[open]').count()) >= 1, 'sayaya-ui md-toast must open upon sending/recording inquiry answer');
+    const inboxQuestion = '원가율이나 내부 경로가 남았나요?\n추가 검토 조건도 함께 알려주세요.';
+    const dockReply = manager.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/seats/orders-api/ask'));
+    await manager.locator('#dock-input').fill(inboxQuestion);
+    await manager.locator('#dock-input').press('Enter');
+    const answer = await (await dockReply).json();
+    assert(answer.inquiry_id && answer.session_id && answer.answer, 'dock reply must identify its saved inquiry and session');
+    await manager.locator('#dock-messages .assistant:not(.pending) .dock-msg-body').filter({hasText:answer.answer}).waitFor();
+    await manager.locator('#dock-collapse').click();
     const inboxText = await manager.locator('#nerv-view').innerText();
     assert(!inboxText.includes('원본 SHA-256') && !inboxText.includes('검토 해시') && !inboxText.includes('담당석'), 'raw SHA-256 labels or deprecated 담당석 must not appear on inbox cards');
     const isSingleColInbox = await manager.evaluate(() => {
@@ -496,19 +492,7 @@ async function run() {
     // Verify seats-ui Role Dossier display & interactive Prune deletion!
     await manager.locator('#railNav .dest[href="/seats"]').click();
     await manager.locator('md-list.dossier-list md-list-item.dossier-item').getByText('[patch_small] 배치 조회 우선 적용',{exact:true}).waitFor();
-    const ordersFooterBox = await manager.evaluate(() => {
-      const foot = document.querySelector('[data-seat-card="orders-api"] > footer');
-      const btns = [...foot.querySelectorAll('md-outlined-button')];
-      const fr = foot.getBoundingClientRect();
-      const b0 = btns[0].getBoundingClientRect(), b1 = btns[1].getBoundingClientRect();
-      return {
-        count: btns.length,
-        sameRow: Math.abs(b0.top - b1.top) <= 2,
-        fillsCardWidth: Math.abs((b0.width + b1.width + 8) - fr.width) <= 4
-      };
-    });
-    assert(ordersFooterBox.count === 2 && ordersFooterBox.sameRow && ordersFooterBox.fillsCardWidth,
-      'seat card footer buttons must sit side-by-side filling card width: ' + JSON.stringify(ordersFooterBox));
+    await manager.locator('[data-seat-card="orders-api"] footer .dream-seat-btn').waitFor();
     await manager.getByText('원칙 삭제',{exact:true}).click();
     const confirmHeights = await manager.evaluate(async () => {
       await new Promise(r => setTimeout(r, 240));
@@ -535,173 +519,41 @@ async function run() {
     assert(stickyCheck.tbTop === 0 && stickyCheck.stVisible && stickyCheck.znVisible,
       'top toolbar (#stream and #zone) must remain sticky at top=0 on scroll: ' + JSON.stringify(stickyCheck));
 
-    // Verify 1-depth drill-down into /seats/{seatID}, chat window layout, session auto-reuse, horizontal title-only session tabs, content search in SessionSuggestBox, bounded scroll, GFM pipe table + <br> rendering, failed-send retry icon button, and cross-screen reply md-toast!
-    await manager.locator('[data-seat-card="orders-api"] .ask-seat-shortcut-btn').click();
+    // Agent details and the unified dock read the same stored conversation.
+    await manager.locator('[data-seat-card="orders-api"] .card-link-title').click();
     await manager.locator('.depth-crumb').waitFor();
-    await manager.locator('#submit-seat-ask').waitFor();
-    // orders-api must automatically default to its active session (review-s2) from the earlier Inbox inquiry, displaying human-readable title only!
-    assert.equal(await manager.locator('#ask-seat-session-select').getAttribute('data-selected-session'), 'review-s2',
-      'seat console must default to most recently active session review-s2');
-    const selectedLabel = await manager.locator('#ask-seat-session-select .session-suggest-field input').inputValue();
-    assert(selectedLabel.includes('원가율이나 내부 경로가 남았나요?') && !selectedLabel.startsWith('review-s2') && !selectedLabel.includes('세션:'),
-      'SessionSuggestBox must display human-readable session title without session ID prefix: ' + selectedLabel);
-    assert.equal(await manager.locator('.session-tab-bar [data-session-chip]').count(), 0,
-      'saved sessions remain searchable without a resident worker tab');
-    const seatApi = '**/api/seats?zone=secure';
-    let running = ['review-s2', 'warm-only'];
-    await manager.route(seatApi, async route => {
-      const response = await route.fetch();
-      const data = await response.json();
-      await route.fulfill({response, json: {...data, resident_sessions: {'orders-api': running}}});
+    assert.equal(await manager.locator('#dock-seat').inputValue(), 'orders-api');
+    const transcript = await manager.request.get(url+'/api/seats/orders-api/sessions?q='+encodeURIComponent('추가 검토 조건'), {
+      headers:{'X-Nerv-Token':tokens.secure_token}
     });
-    const notifySessions = () => manager.evaluate(() => window.__nerv_events.next({type:'seat.sessions.changed', zone:'secure'}));
-    await notifySessions();
-    const chips = manager.locator('.session-tab-bar [data-session-chip]');
-    await chips.nth(1).waitFor();
-    assert.equal(await chips.count(), 2);
-    assert.equal((await manager.locator('[data-session-chip="review-s2"]').innerText()).trim(), selectedLabel);
-    running = [];
-    await notifySessions();
-    await chips.first().waitFor({state:'detached'});
-    await manager.unroute(seatApi);
-    // Verify server-backed full-transcript search by conversation message content inside SessionSuggestBox!
-    await manager.locator('#ask-seat-session-select .session-suggest-field').click();
-    await manager.locator('#ask-seat-session-select .session-suggest-field input').fill('추가 검토 조건');
-    await manager.locator('#ask-seat-session-select [data-session-value="review-s2"] .session-opt-sub').filter({hasText: '추가 검토 조건'}).first().waitFor();
-    await manager.locator('#ask-seat-session-select [data-session-value="review-s2"]').click();
-    await manager.locator('#ask-seat-question textarea').fill('검토 요약:\n| 항목 | 값 |\n|:---|---:|\n| 상태 | 정상<br>검증완료 |');
-    let releaseSeatAsk, markSeatAskInFlight;
-    const holdSeatAsk = new Promise(r => releaseSeatAsk = r);
-    const seatAskInFlight = new Promise(r => markSeatAskInFlight = r);
-    let askAttempt = 0;
+    assert.equal(transcript.status(), 200);
+    assert((await transcript.json()).sessions.some(s => s.session_id === answer.session_id));
+    await manager.locator('#dock-toggle').click();
+    const previousTurn = await manager.locator('#dock-messages .dock-msg.user').first().elementHandle();
+    const dockInput = manager.locator('#dock-input');
+    await dockInput.fill('검토 결과표');
+    await dockInput.press('Alt+Enter');
+    await dockInput.press('End');
+    assert.equal(await dockInput.inputValue(), '검토 결과표\n');
+    let reply;
+    const heldReply = new Promise(resolve => { reply = resolve; });
     await manager.route('**/api/seats/orders-api/ask', async route => {
-      askAttempt++;
-      if (askAttempt === 1) {
-        await route.fulfill({status: 500, contentType: 'application/json', body: JSON.stringify({error: '일시적 통신 장애'})});
-        return;
-      }
-      if (askAttempt === 2) {
-        markSeatAskInFlight();
-        await holdSeatAsk;
-      }
-      await route.continue();
+      await heldReply;
+      await route.fulfill({json:{session_id:answer.session_id, inquiry_id:'table-response', answer:'| 항목 | 값 |\n|---|---|\n| 상태 | 정상 |'}});
     });
-    // 1st attempt fails -> renders failed bubble with md-icon-button.chat-retry-btn + error md-toast!
-    await manager.locator('#submit-seat-ask').click();
-    await manager.locator('#seat-console-thread .chat-exchange-failed md-icon-button.chat-retry-btn').waitFor();
-    await manager.locator('.md-toast-stack md-toast[open][level="error"]').filter({hasText: '질문 전송 실패'}).first().waitFor();
-
-    // Click retry icon button -> transitions immediately to pending spinner + sent md-toast!
-    await manager.locator('#seat-console-thread .chat-exchange-failed md-icon-button.chat-retry-btn').click();
-    await seatAskInFlight;
-    const pendingFeedback = await manager.evaluate(() => {
-      const toasts = [...document.querySelectorAll('.md-toast-stack md-toast[open]')].map(t => (t.textContent || '').trim());
-      const notice = document.getElementById('notice');
-      const pendingTurn = document.querySelector('#seat-console-thread .chat-exchange-pending');
-      const userTable = pendingTurn?.querySelector('.chat-bubble-user table.md-table');
-      const pendingStatus = pendingTurn?.querySelector('.chat-bubble-user .chat-pending-status');
-      const spinner = pendingStatus?.querySelector('md-circular-progress.chat-pending-spinner[indeterminate]');
-      const inputVal = document.getElementById('ask-seat-question')?.value ?? 'missing';
-      return {
-        toasts,
-        topNoticeText: (notice?.textContent || '').trim(),
-        hasOptimisticUserTable: Boolean(userTable),
-        hasSpinner: Boolean(spinner),
-        hasAgent: !!pendingTurn?.querySelector('.chat-bubble-agent'),
-        pendingText: (pendingStatus?.textContent || '').trim(),
-        inputVal
-      };
-    });
-    assert(pendingFeedback.toasts.some(t => t.includes('질문을 보냈습니다')), 'sending seat question must open sayaya-ui md-toast immediately: ' + JSON.stringify(pendingFeedback));
-    assert.equal(pendingFeedback.topNoticeText, '', 'top-of-page #notice must stay empty on non-error send: ' + JSON.stringify(pendingFeedback));
-    assert.equal(pendingFeedback.hasOptimisticUserTable, true, 'sent user message must render immediately in #seat-console-thread: ' + JSON.stringify(pendingFeedback));
-    assert.equal(pendingFeedback.hasAgent, false, 'agent bubble appears only after a reply');
-    assert.equal(pendingFeedback.hasSpinner, true, 'outgoing user bubble must render indeterminate md-circular-progress spinner: ' + JSON.stringify(pendingFeedback));
-    assert(pendingFeedback.pendingText.includes('보내는 중...'), 'outgoing user bubble must show 보내는 중...: ' + JSON.stringify(pendingFeedback));
-    assert.equal(pendingFeedback.inputVal, '', 'question textarea must clear immediately upon send');
-
-    // Navigate to /hub BEFORE releasing seat ask, and verify reply md-toast pops up even on another screen!
+    await dockInput.press('Enter');
+    await manager.locator('#dock-messages .pending').waitFor();
+    await dockInput.fill('다음 질문 초안');
     await manager.locator('#railNav .dest[href="/hub"]').click();
-    await manager.locator('#nerv-view md-outlined-card, #nerv-view .flow-panel').first().waitFor();
-    releaseSeatAsk();
-    await manager.locator('.md-toast-stack md-toast[open][level="success"]').filter({hasText: '응답이 도착했습니다'}).first().waitFor();
-    await manager.locator('#railNav .dest[href="/seats"]').click();
-    await manager.locator('[data-seat-card="orders-api"] .ask-seat-shortcut-btn').click();
-    await manager.locator('#seat-console-thread').waitFor();
+    reply();
+    await manager.locator('#dock-messages table td').getByText('정상', {exact:true}).waitFor();
+    assert(await previousTurn.evaluate(el => el.isConnected));
+    assert.equal(await dockInput.inputValue(), '다음 질문 초안');
     await manager.unroute('**/api/seats/orders-api/ask');
-    await manager.locator('#seat-console-thread .inquiry-turn .chat-bubble-user table.md-table').first().waitFor();
-    await manager.locator('#seat-console-thread .inquiry-turn .chat-bubble-user table.md-table td br').first().waitFor({state: 'attached'});
-    await manager.locator('#seat-console-thread .inquiry-turn .chat-bubble-agent').first().waitFor();
-    const seatChatLayout = await manager.evaluate(() => {
-      const btn = document.getElementById('submit-seat-ask');
-      const thread = document.getElementById('seat-console-thread');
-      const composer = document.querySelector('details.seat-console-panel .chat-composer');
-      const panel = document.querySelector('details.seat-console-panel');
-      const userBubble = thread.querySelector('.chat-bubble-user');
-      const agentBubble = thread.querySelector('.chat-bubble-agent');
-      const table = thread.querySelector('table.md-table');
-      const cs = getComputedStyle(thread);
-      const br = btn.getBoundingClientRect();
-      const tr = thread.getBoundingClientRect();
-      const cr = composer.getBoundingClientRect();
-      const pr = panel.getBoundingClientRect();
-      const ur = userBubble.getBoundingClientRect();
-      const ar = agentBubble.getBoundingClientRect();
-      return {
-        overflowY: cs.overflowY,
-        maxHeight: parseFloat(cs.maxHeight),
-        threadAboveComposer: Math.round(cr.top - tr.bottom),
-        gapToPanelBottom: Math.round(pr.bottom - br.bottom),
-        userRightAligned: Math.round(tr.right - ur.right) <= Math.round(ur.left - tr.left),
-        agentLeftAligned: Math.round(ar.left - tr.left) <= Math.round(tr.right - ar.right),
-        thCount: table ? table.querySelectorAll('th').length : 0,
-        rightAlignedCell: table?.querySelector('td[data-align="right"]')?.textContent || ''
-      };
-    });
-    assert.equal(seatChatLayout.overflowY, 'auto', 'seat chat viewport must be vertically scrollable');
-    assert(seatChatLayout.maxHeight >= 260 && seatChatLayout.maxHeight <= 600,
-      'seat chat viewport must bound vertical height: ' + JSON.stringify(seatChatLayout));
-    assert(seatChatLayout.threadAboveComposer >= 10 && seatChatLayout.gapToPanelBottom >= 22,
-      'chat composer must sit below viewport with generous bottom spacing: ' + JSON.stringify(seatChatLayout));
-    assert(seatChatLayout.userRightAligned && seatChatLayout.agentLeftAligned,
-      'user and agent chat bubbles must align to opposite sides: ' + JSON.stringify(seatChatLayout));
-    assert.equal(seatChatLayout.thCount, 2, 'GFM pipe table must render <th> cells');
-    assert.equal(seatChatLayout.rightAlignedCell, '정상검증완료', 'GFM table right-aligned cell with <br> must render cleanly');
-
-    // Hold the reply while checking the real composer's keys and DOM identity across the refresh.
-    {
-      const editor = manager.locator('#ask-seat-question textarea');
-      const thread = manager.locator('#seat-console-thread');
-      const previous = await thread.locator('.inquiry-turn').first().elementHandle();
-      await editor.fill('첫째바꿈둘째');
-      await editor.evaluate(el => el.setSelectionRange(2, 4));
-      await editor.press('Alt+Enter');
-      assert.equal(await editor.inputValue(), '첫째\n둘째');
-      await editor.dispatchEvent('keydown', {key: 'Enter', isComposing: true});
-      assert.equal(await editor.inputValue(), '첫째\n둘째');
-      let resume;
-      const held = new Promise(resolve => { resume = resolve; });
-      await manager.route('**/api/seats/orders-api/ask', async route => {
-        await held;
-        await route.continue();
-      });
-      await editor.press('Enter');
-      const sent = await thread.locator('.chat-exchange-pending .chat-bubble-user').elementHandle();
-      assert(await previous.evaluate(el => el.isConnected), 'sending must preserve existing turns');
-      await editor.fill('다음 질문 초안');
-      await editor.press('Enter');
-      assert.equal(await editor.inputValue(), '다음 질문 초안');
-      resume();
-      await thread.locator('.inquiry-turn').filter({has: manager.locator('.chat-user-body', {hasText: '둘째'})})
-        .locator('.chat-bubble-agent').waitFor();
-      assert(await previous.evaluate(el => el.isConnected), 'reply refresh must preserve existing turns');
-      assert(await sent.evaluate(el => el.isConnected && !el.querySelector('.chat-pending-status')),
-        'reply must retain the outgoing bubble and clear its sending status');
-      assert.equal(await editor.inputValue(), '다음 질문 초안');
-      await editor.fill('');
-      await manager.unroute('**/api/seats/orders-api/ask');
-    }
-
+    await dockInput.fill('');
+    await manager.locator('#dock-collapse').click();
+    await manager.locator('#railNav .dest[href="/seats"]').click();
+    await manager.locator('[data-seat-card="orders-api"] .card-link-title').click();
     // Return from /seats/orders-api detail back to /seats overview via depth-up breadcrumb!
     await manager.locator('.depth-crumb .crumb-back').click();
     await manager.locator('details.new-seat-panel').waitFor();
@@ -946,7 +798,8 @@ async function run() {
     const remoteCard = create.locator('[data-remote-seat="node-b/orders-api"]');
     await remoteCard.getByText('Remote review',{exact:true}).waitFor();
     assert.equal(await remoteCard.locator('button,a,input,md-filled-button,md-outlined-button').count(),0);
-    await create.locator('[data-seat-card="orders-api"] .ask-seat-shortcut-btn').waitFor();
+    assert.equal(await create.locator("#dock-seat option[value=orders-api]").count(), 1);
+    assert.equal(await create.locator("#dock-seat option[value=\"node-b/orders-api\"]").count(), 0);
     await create.locator('details.new-seat-panel > summary').click();
     await create.locator('#new-seat-id input').fill('payment-review');
     await create.locator('#new-seat-responsibility textarea').fill('Payment review');
@@ -1187,7 +1040,7 @@ async function run() {
     assert.equal(await scopePicker.locator("option:checked").innerText(), "워크스페이스 선택");
     await scopePicker.selectOption("alpha");
     await nodeManager.locator("#open-node-settings").click();
-    await nodeManager.locator("#active-workspace option:disabled").waitFor({state:"attached"});
+    await nodeManager.waitForFunction(() => document.querySelector("#active-workspace option:checked")?.textContent === "워크스페이스 선택");
     assert.equal(await scopePicker.inputValue(), "");
     await nodeManager.close();
     const member={issuer:"urn:nerv:local",subject:"workspace-user",role:"member",scope:"secure",workspace_roles:{alpha:"operator",beta:"viewer"}};

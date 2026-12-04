@@ -36,19 +36,21 @@ var nonSessionChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 // ActiveRunInfo describes a live in-flight Delegate subprocess currently executing inside NERV,
 // including a bounded UTF-8 tail of its live normalized output so managers can read progress before steering.
 type ActiveRunInfo struct {
-	WaitingForPeers bool      `json:"waiting_for_peers,omitempty"`
-	RunID           string    `json:"run_id"`
-	CaseID          string    `json:"case_id"`
-	TaskID          string    `json:"task_id,omitempty"`
-	SeatID          string    `json:"seat_id"`
-	SessionID       string    `json:"session_id,omitempty"`
-	Delegate        string    `json:"delegate"`
-	Zone            zone.Zone `json:"zone"`
-	Mode            string    `json:"mode"` // "investigate" | "execute" | "consult_extract"
-	StartedAt       string    `json:"started_at"`
-	UpdatedAt       string    `json:"updated_at,omitempty"`
-	RequestSummary  string    `json:"request_summary,omitempty"`
-	RequestPrompt   string    `json:"request_prompt,omitempty"`
+	WorkspaceID     string           `json:"workspace_id,omitempty"`
+	RequestID       string           `json:"request_id,omitempty"`
+	WaitingForPeers bool             `json:"waiting_for_peers,omitempty"`
+	RunID           string           `json:"run_id"`
+	CaseID          string           `json:"case_id"`
+	TaskID          string           `json:"task_id,omitempty"`
+	SeatID          string           `json:"seat_id"`
+	SessionID       string           `json:"session_id,omitempty"`
+	Delegate        string           `json:"delegate"`
+	Zone            zone.Zone        `json:"zone"`
+	Mode            string           `json:"mode"` // "investigate" | "execute" | "consult_extract"
+	StartedAt       string           `json:"started_at"`
+	UpdatedAt       string           `json:"updated_at,omitempty"`
+	RequestSummary  string           `json:"request_summary,omitempty"`
+	RequestPrompt   string           `json:"request_prompt,omitempty"`
 	OutputHeadline  string           `json:"output_headline,omitempty"`
 	LatestOutput    string           `json:"latest_output,omitempty"`
 	TokensUsed      int              `json:"tokens_used,omitempty"`
@@ -388,6 +390,11 @@ func (s *Service) redactObservabilityText(text string) string {
 }
 
 func (s *Service) registerActiveRun(parent context.Context, info ActiveRunInfo) (context.Context, func()) {
+	if info.CaseID != "" && s.store != nil {
+		if c, err := s.LoadCase(parent, info.CaseID); err == nil && c != nil {
+			info.WorkspaceID = c.WorkspaceID
+		}
+	}
 	if info.StartedAt == "" {
 		info.StartedAt = time.Now().UTC().Format(time.RFC3339)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
@@ -208,4 +209,61 @@ func TestWorkspaceProjectManagement(t *testing.T) {
 		t.Fatal("missing project association")
 	}
 	request("DELETE", url, `{"project_id":"shop"}`, 409)
+}
+
+func TestWorkspaceDockBindsQuestionToItsOrigin(t *testing.T) {
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.AppendGlobal(t.Context(), zone.Secure, ledger.Event{
+		Type: ledger.SeatProvisioned, Zone: zone.Secure, Actor: ledger.Actor{Kind: "manager", ID: "test"},
+		Data: json.RawMessage(`{"seat_id":"shared","archetype_id":"code-readwrite","zone":"secure","delegate":"codex"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(store, nil)
+	svc.WithWorkspaces(map[string]workspace.Workspace{"one": {ID: "one", Seats: []string{"shared"}}, "two": {ID: "two", Seats: []string{"shared"}}})
+	s, err := NewServer(svc, store, Config{SessionToken: "test-admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	call := func(ws, method, path, body string) []byte {
+		t.Helper()
+		r := httptest.NewRequest(method, "https://localhost"+path, strings.NewReader(body))
+		r.Header.Set("Origin", "https://localhost")
+		r.Header.Set("X-Nerv-Token", "test-admin")
+		r.Header.Set("X-Nerv-Workspace", ws)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("%s %s: %s", method, path, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	var answer app.SeatInquiry
+	if err := json.Unmarshal(call("one", "POST", "/api/seats/shared/ask", `{"request_id":"r1","question":"private-one","session_id":"client-choice","context":{"page":"Inbox","workspace_id":"two"}}`), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if answer.WorkspaceID != "one" || answer.SessionID == "client-choice" || answer.RequestID != "r1" || !strings.Contains(answer.Question, "워크스페이스: one") {
+		t.Fatalf("wrong turn %+v", answer)
+	}
+	for _, ws := range []string{"one", "two"} {
+		var seats struct {
+			Preferred map[string]string            `json:"preferred_sessions"`
+			Inquiries map[string][]app.SeatInquiry `json:"inquiries"`
+		}
+		if err := json.Unmarshal(call(ws, "GET", "/api/seats?zone=secure", ""), &seats); err != nil {
+			t.Fatal(err)
+		}
+		turns := seats.Inquiries["shared"]
+		if ws == "one" && (len(turns) != 1 || turns[0].InquiryID != answer.InquiryID || seats.Preferred["shared"] != answer.SessionID) {
+			t.Fatalf("missing origin turn %+v", seats)
+		}
+		if ws == "two" && (len(turns) != 0 || seats.Preferred["shared"] == answer.SessionID) {
+			t.Fatalf("unexpected foreign turn %+v", seats)
+		}
+	}
 }

@@ -25,7 +25,7 @@
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
   let openUserManagement;
-  let workspaceID = "", workspaceRole = "", isNodeAdmin = false;
+  let workspaceID = "", workspaceRole = "";
   let externalLogin = false, canOperate = false, canSwitchZone = false;
   let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", lastMainPath = "", syncPulseTimer, progressTimer;
   let connection, refreshTimer, pending, submitting = false, evidenceInvalidated, navInFlight = false;
@@ -257,10 +257,9 @@
 
   async function request(path, options = {}) {
     const reqUrl = path.startsWith("/") ? BASE + path : path;
-    const {skipWorkspaceHeader, ...fetchOptions} = options;
-    const includeWS = Boolean(workspaceID) && !skipWorkspaceHeader;
-    const res = await fetch(reqUrl, {...fetchOptions, credentials:fetchOptions.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store",
-      headers:{...(includeWS ? {"X-Nerv-Workspace":workspaceID} : {}), ...(token ? {"X-Nerv-Token":token} : {}), ...fetchOptions.headers}});
+    const includeWS = Boolean(workspaceID);
+    const res = await fetch(reqUrl, {...options, credentials:options.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store",
+      headers:{...(includeWS ? {"X-Nerv-Workspace":workspaceID} : {}), ...(token ? {"X-Nerv-Token":token} : {}), ...options.headers}});
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       const err = new Error(body.error || t("shell.error.server","서버 응답 오류 ({status})",{status:res.status}));
@@ -437,7 +436,7 @@
   }
   function endSession(message = "", opts = {}) {
     epoch++;
-    workspaceID=""; workspaceRole=""; isNodeAdmin=false;
+    workspaceID=""; workspaceRole="";
     externalLogin = false; canOperate = false; canSwitchZone = false;
     token = ""; zone = ""; menus = []; manager = false;
     lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
@@ -696,8 +695,13 @@
       for (const run of runs || []) {
         const tail = tails.get(run.run_id);
         if (!tail || Date.parse(run.updated_at) > Date.parse(tail.updated_at)) continue;
-        if (run.latest_output === tail.latest_output && run.output_headline === tail.output_headline) continue;
-        Object.assign(run, {latest_output:tail.latest_output, output_headline:tail.output_headline, updated_at:tail.updated_at});
+        const used = tail.tokens_used ?? run.tokens_used;
+        const usage = tail.cache_usage ?? run.cache_usage;
+        if (run.latest_output === tail.latest_output && run.output_headline === tail.output_headline &&
+            run.tokens_used === used && run.cache_usage?.input_tokens === usage?.input_tokens &&
+            run.cache_usage?.read_tokens === usage?.read_tokens) continue;
+        Object.assign(run, {latest_output:tail.latest_output, output_headline:tail.output_headline,
+          updated_at:tail.updated_at, tokens_used:used, cache_usage:usage});
         changed = true;
       }
     }
@@ -732,7 +736,7 @@
   function receiveOutput(frame) {
     if (frame.zone !== zone) return;
     const tails = new Map(frame.tails.map(t => [t.run_id, t]));
-    notifyAsyncCaseStream(tails);
+    if (dockSnapshotTails) for (const [id, tail] of tails) dockSnapshotTails.set(id, tail);
     applyDockLiveTails(tails);
     if (fetchingOutput?.zone === zone) {
       for (const [id, tail] of tails) fetchingOutput.tails.set(id, tail);
@@ -870,7 +874,6 @@
     zone=data.zone;
     workspaceID=data.workspace?.workspace_id || "";
     workspaceRole=data.workspace?.role || "";
-    isNodeAdmin=Boolean(data.node_admin);
     const selector = $("active-workspace");
     if (selector) {
       const options = (data.workspaces || []).map(ws => [ws.workspace_id, ws.name]);
@@ -908,7 +911,6 @@
     $("zone").disabled=!canSwitchZone;
     $("zone").hidden=!canSwitchZone;
     syncAgentDockVisibility();
-    refreshDockSeats({incremental: dockSeats.length > 0});
   }
   function hasActiveFormInteractionInView() {
     const view = $("nerv-view");
@@ -936,6 +938,7 @@
       const data=await request("/api/menus?zone="+reqZone);
       if (current!==epoch || zone!==reqZone) return;
       applyMenu(data);
+      if (!opts.livePulse) refreshDockSeats({incremental:true});
       if (opts.livePulse && !panels.size && hasActiveFormInteractionInView()) {
         queueRefresh(300);
         return;
@@ -943,9 +946,6 @@
       if (opts.livePulse && lastMenuId === "settings") drawMenu();
       else {
         await render({silent: opts.silent !== false, livePulse: Boolean(opts.livePulse), refreshing:true});
-      }
-      if (dockSeats.length > 0) {
-        refreshDockSeats({incremental: true});
       }
       if (opts.livePulse && $("stream").classList.contains("live")) {
         $("stream").textContent = t("shell.stream.updated","실시간 연결 - 방금 갱신");
@@ -958,7 +958,7 @@
   }
   let dockLiveRefreshTimer = 0;
   function queueDockLiveRefresh(delayMs = 350) {
-    if (!zone || dockSeats.length === 0) return;
+    if (!zone) return;
     if (dockLiveRefreshTimer) return;
     dockLiveRefreshTimer = setTimeout(() => {
       dockLiveRefreshTimer = 0;
@@ -991,7 +991,7 @@
           onAction: () => go("/inbox")
         });
       }
-      if (dockSeats.length > 0) queueDockLiveRefresh(350);
+      if (env.type === "stream.output" || /^(seat|peer)\./.test(env.type)) queueDockLiveRefresh();
       if (liveEvents) liveEvents.next(env);
       else if (isRelevant(env)) queueRefresh();
     };
@@ -1022,10 +1022,11 @@
               for (const [k,v] of Object.entries(confirmed)) if (typeof v === "number") cursors[k]=v;
               ready=true;
               streamState(true); streamStatus?.next({state:"live", zone:streamZone}); delay=1000;
+              queueDockLiveRefresh();
               queueRefresh();
               return;
             }
-            if (m.type === "stream.resync") { streamStatus?.next({state:"resyncing", zone:streamZone}); queueRefresh(); return; }
+            if (m.type === "stream.resync") { streamStatus?.next({state:"resyncing", zone:streamZone}); queueDockLiveRefresh(); queueRefresh(); return; }
             if (m.stream && typeof m.seq === "number") {
               if (cursors[m.stream] >= m.seq) return;
               cursors[m.stream] = m.seq;
@@ -1055,12 +1056,13 @@
     pending=null; closeConfirm();
     streamState(false);
     connection?.abort(); resetLive(); clearTimeout(refreshTimer); refreshTimer=undefined;
+    resetAgentDock();
     clearPage(); clearNav();
     $("heading").textContent=t("shell.connecting","연결 중"); $("section-code").textContent="";
     try {
       const data=await request("/api/menus"+(selected?"?zone="+selected:""));
       if (current!==epoch) return;
-      applyMenu(data); $("refresh").disabled=false;
+      applyMenu(data); refreshDockSeats(); $("refresh").disabled=false;
       const entryPath = appPath();
       if (entryPath==="/" || (selected && !menuPath()) || (entryPath==="/inbox" && !menus.some(m=>m.id==="inbox")))
         history.replaceState(null,"",BASE + (menus[0]?.path || "/"));
@@ -2460,57 +2462,42 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!inquiriesMap || typeof inquiriesMap !== "object") return;
     for (const s of dockSeats) {
       const id = s.seat_id;
-      const existing = Array.isArray(dockMessagesBySeat[id]) ? dockMessagesBySeat[id] : [];
-      if (!incremental && existing.length > 0) continue;
-      const targetSession = dockSessionBySeat[id] || preferredSessions?.[id] || "";
+      const thread = getDockMessages(id);
+      const targetSession = dockSessionBySeat[id] || preferredSessions?.[id];
       if (!targetSession) continue;
-      const items = Array.isArray(inquiriesMap[id]) ? inquiriesMap[id] : [];
-      const source = items.filter(it => it && it.session_id === targetSession);
-      if (source.length === 0) continue;
-      const seatLabel = s.display_name || s.name || id;
-      const seenIds = new Set(existing.map(m => m.inquiryId).filter(Boolean));
-      const slice = existing.length === 0 ? source.slice(-20) : source.slice(-20);
-      const added = [];
-      for (const inq of slice) {
-        const inqId = String(inq.inquiry_id || "");
-        if (inqId && seenIds.has(inqId)) continue;
-        if (inqId) seenIds.add(inqId);
-        const parsed = parseStoredDockQuestion(inq.question);
-        const ctxLabel = parsed.contextLabel || inq.case_id || "";
-        if (parsed.text) {
-          added.push({role: "user", text: parsed.text, contextLabel: ctxLabel, inquiryId: inqId});
+      const items = (inquiriesMap[id] || []).filter(it => it?.session_id === targetSession);
+      for (const inq of items.slice(-20)) {
+        if (!inq.inquiry_id) continue;
+        const matches = m => m.inquiryId === inq.inquiry_id ||
+          (inq.request_id && m.requestId === inq.request_id) ||
+          (inq.run_id && m.liveRunId === inq.run_id);
+        const user = thread.find(m => m.role === "user" && matches(m));
+        const question = parseStoredDockQuestion(inq.question);
+        if (!user && question.text) {
+          const msg = {role:"user", inquiryId:inq.inquiry_id, text:question.text, contextLabel:question.contextLabel || inq.case_id || ""};
+          const response = thread.find(m => m.role === "assistant" && matches(m));
+          if (response) thread.splice(thread.indexOf(response), 0, msg);
+          else thread.push(msg);
+          appendDockMessage(id, msg, response);
         }
-        if (inq.answer || inq.error) {
-          added.push({
-            role: "assistant",
-            seatLabel,
-            inquiryId: inqId,
-            text: inq.answer || inq.error,
-            thinking: inq.thinking || "",
-            toolCalls: Array.isArray(inq.tool_calls) ? inq.tool_calls : [],
-            uiCommands: Array.isArray(inq.ui_commands) ? inq.ui_commands : [],
-            changeSummary: inq.change_summary || "",
-            changeTarget: inq.change_target || "",
-            changePath: inq.change_path || "",
-            cacheUsage: inq.cache_usage || null,
-            error: Boolean(inq.error && !inq.answer)
-          });
-        }
-      }
-      if (added.length === 0) continue;
-      if (existing.length === 0) {
-        dockMessagesBySeat[id] = added;
-      } else {
-        for (const msg of added) {
-          existing.push(msg);
-          if (incremental) appendDockMessage(id, msg);
-        }
-        if (!dockOpen || dockSeatId !== id) {
-          const assistantAdded = added.filter(m => m.role === "assistant").length;
-          if (assistantAdded > 0) {
-            dockUnreadBySeat[id] = (dockUnreadBySeat[id] || 0) + assistantAdded;
-            updateDockHeaderCounts();
-          }
+        // Live output belongs to active_runs. Its matching history entry can precede the final answer.
+        if (inq.status === "running" || !(inq.answer || inq.error)) continue;
+        let msg = thread.find(m => m.role === "assistant" && matches(m));
+        if (msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
+            msg.text === (inq.answer || inq.error) && msg.status === inq.status) continue;
+        const fresh = !msg;
+        if (fresh) { msg = {role:"assistant"}; thread.push(msg); }
+        Object.assign(msg, {
+          seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
+          text:inq.answer || inq.error, pending:false, liveRunId:"", thinking:inq.thinking || msg.thinking || "",
+          toolCalls:inq.tool_calls || msg.toolCalls || [], uiCommands:inq.ui_commands || [],
+          changeSummary:inq.change_summary || "", changeTarget:inq.change_target || "", changePath:inq.change_path || "",
+          cacheUsage:inq.cache_usage || msg.cacheUsage, error:Boolean(inq.error)
+        });
+        if (fresh) appendDockMessage(id, msg);
+        else replaceDockMessage(id, msg);
+        if (incremental && !msg.requestId && (!dockOpen || dockSeatId !== id)) {
+          dockUnreadBySeat[id] = (dockUnreadBySeat[id] || 0) + 1;
         }
       }
     }
@@ -2539,112 +2526,57 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
-  function buildLiveRunSignature(runId, rawOutput, stream, summaryText) {
-    const lastTool = stream.toolCalls.length > 0 ? stream.toolCalls[stream.toolCalls.length - 1] : "";
-    return `${runId}|${(rawOutput || "").length}|${stream.toolCalls.length}|${lastTool}|${stream.thinking.length}|${summaryText}`;
+  function updateLiveDockMessage(seatId, msg, run, fresh = false) {
+    if (msg.updatedAt && Date.parse(run.updated_at) < Date.parse(msg.updatedAt)) return;
+    if (run.updated_at) msg.updatedAt = run.updated_at;
+    const raw = run.latest_output || "";
+    const usage = run.cache_usage || msg.cacheUsage;
+    if (!fresh && msg.liveOutput === raw && msg.liveHeadline === run.output_headline &&
+        msg.cacheUsage?.input_tokens === usage?.input_tokens && msg.cacheUsage?.read_tokens === usage?.read_tokens) return;
+    const stream = parseLiveRunStream(raw);
+    Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline,
+      text:stream.text || run.output_headline || (run.case_id ? `${run.case_id} 처리 중입니다...` : "응답을 정리하는 중입니다..."),
+      toolCalls:stream.toolCalls, thinking:stream.thinking, cacheUsage:usage});
+    if (fresh) appendDockMessage(seatId, msg);
+    else replaceDockMessage(seatId, msg);
   }
 
   function applyDockLiveTails(tails) {
-    if (!tails || tails.size === 0 || dockSeats.length === 0) return;
-    const matchedIds = new Set();
-    for (const s of dockSeats) {
-      const id = s.seat_id;
-      const thread = Array.isArray(dockMessagesBySeat[id]) ? dockMessagesBySeat[id] : [];
-      for (const m of thread) {
-        const rid = m.liveRunId || m._boundRunId || "";
-        if (!rid || !m.pending) continue;
-        const tail = tails.get(rid);
-        if (!tail) continue;
-        matchedIds.add(rid);
-        const rawOutput = tail.latest_output || "";
-        const stream = parseLiveRunStream(rawOutput);
-        const fallbackText = m.liveCaseId ? `${m.liveCaseId} 처리 중입니다...` : "응답을 정리하는 중입니다...";
-        const summaryText = stream.text || tail.output_headline || fallbackText;
-        const sig = buildLiveRunSignature(rid, rawOutput, stream, summaryText);
-        if (m._liveSig !== sig) {
-          m._liveSig = sig;
-          m._prevEl = m._el;
-          m.toolCalls = stream.toolCalls;
-          m.thinking = stream.thinking;
-          m.text = summaryText;
-          replaceDockMessage(id, m);
-        }
-      }
-    }
-    for (const rid of tails.keys()) {
-      if (!matchedIds.has(rid)) {
-        queueDockLiveRefresh(300);
-        break;
+    for (const [id, thread] of Object.entries(dockMessagesBySeat)) {
+      for (const msg of thread) {
+        const tail = msg.pending && tails.get(msg.liveRunId);
+        if (tail) updateLiveDockMessage(id, msg, tail);
       }
     }
   }
 
   function syncDockLiveRuns(activeRuns, preferredSessions) {
-    const runs = Array.isArray(activeRuns) ? activeRuns : [];
-    const activeRunIds = new Set(runs.map(r => String(r?.run_id || "")).filter(Boolean));
-    for (const s of dockSeats) {
-      const id = s.seat_id;
-      const thread = Array.isArray(dockMessagesBySeat[id]) ? dockMessagesBySeat[id] : [];
-      // Remove finished external live-run placeholders before matching current active runs.
+    const runs = activeRuns || [];
+    const activeIds = new Set(runs.map(r => r.run_id));
+    for (const seat of dockSeats) {
+      const id = seat.seat_id;
+      const thread = getDockMessages(id);
       for (let i = thread.length - 1; i >= 0; i--) {
-        const m = thread[i];
-        if (m.liveRunId && !activeRunIds.has(m.liveRunId)) {
-          m._el?.remove();
+        const msg = thread[i];
+        if (msg.liveRunId && !msg.requestId && !activeIds.has(msg.liveRunId)) {
+          msg._el?.remove();
           thread.splice(i, 1);
-          updateDockHeaderCounts();
         }
       }
-      const targetSession = dockSessionBySeat[id] || preferredSessions?.[id] || "";
-      const matching = runs.filter(r =>
-        r && r.seat_id === id && (!targetSession || !r.session_id || r.session_id === targetSession)
-      );
-      if (matching.length === 0) continue;
-      const run = matching[matching.length - 1];
-      const rawOutput = run.latest_output || "";
-      const stream = parseLiveRunStream(rawOutput);
-      const summaryText = stream.text || run.output_headline ||
-        (run.case_id ? `${run.case_id} 처리 중입니다...` : "응답을 정리하는 중입니다...");
-      const sig = buildLiveRunSignature(run.run_id, rawOutput, stream, summaryText);
-      const localPending = thread.find(m => m.pending && !m.liveRunId);
-      if (localPending) {
-        localPending._boundRunId = run.run_id;
-        localPending.liveCaseId = run.case_id || "";
-        if (localPending._liveSig !== sig) {
-          localPending._liveSig = sig;
-          localPending._prevEl = localPending._el;
-          localPending.toolCalls = stream.toolCalls;
-          localPending.thinking = stream.thinking;
-          localPending.text = summaryText;
-          if (run.cache_usage) localPending.cacheUsage = run.cache_usage;
-          replaceDockMessage(id, localPending);
+      const session = dockSessionBySeat[id] || preferredSessions?.[id];
+      for (const run of runs) {
+        if (run.seat_id !== id || (session && run.session_id !== session)) continue;
+        let msg = thread.find(m => m.role === "assistant" &&
+          (m.liveRunId === run.run_id || (run.request_id && m.requestId === run.request_id)));
+        if (msg && !msg.pending) continue;
+        const fresh = !msg;
+        if (fresh) {
+          msg = {role:"assistant", seatLabel:seat.display_name || seat.name || id, pending:true};
+          thread.push(msg);
         }
-        continue;
-      }
-      let liveMsg = thread.find(m => m.liveRunId === run.run_id);
-      if (!liveMsg) {
-        if (!Array.isArray(dockMessagesBySeat[id])) dockMessagesBySeat[id] = [];
-        liveMsg = {
-          role: "assistant",
-          seatLabel: (s.display_name || s.name || id) + (run.case_id ? ` - ${run.case_id}` : ""),
-          liveRunId: run.run_id,
-          liveCaseId: run.case_id || "",
-          pending: true,
-          text: summaryText,
-          toolCalls: stream.toolCalls,
-          thinking: stream.thinking,
-          cacheUsage: run.cache_usage || null,
-          _liveSig: sig
-        };
-        dockMessagesBySeat[id].push(liveMsg);
-        appendDockMessage(id, liveMsg);
-      } else if (liveMsg._liveSig !== sig) {
-        liveMsg._liveSig = sig;
-        liveMsg._prevEl = liveMsg._el;
-        liveMsg.toolCalls = stream.toolCalls;
-        liveMsg.thinking = stream.thinking;
-        liveMsg.text = summaryText;
-        if (run.cache_usage) liveMsg.cacheUsage = run.cache_usage;
-        replaceDockMessage(id, liveMsg);
+        msg.liveRunId = run.run_id;
+        msg.liveCaseId = run.case_id || "";
+        updateLiveDockMessage(id, msg, run, fresh);
       }
     }
   }
@@ -2795,7 +2727,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     else syncDockPositionClasses();
   }
 
+  let dockFetchEpoch = null;
+  let dockRefreshPending = false;
+  let dockSnapshotTails = null;
   function resetAgentDock() {
+    clearTimeout(dockLiveRefreshTimer);
+    dockLiveRefreshTimer = 0;
+    dockFetchEpoch = null;
+    dockSnapshotTails = null;
+    dockRefreshPending = false;
+    pendingAsyncCases.clear();
+    if ($("dock-input")) $("dock-input").value = "";
+    if ($("dock-send")) $("dock-send").disabled = false;
     dockSeatId = "";
     dockSeats = [];
     dockMessagesBySeat = Object.create(null);
@@ -2822,11 +2765,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   async function refreshDockSeats({incremental = false} = {}) {
     const sel = $("dock-seat");
-    if (!sel) return;
+    if (!sel || !zone || (!canOperate && !manager)) return;
+    const current = epoch;
+    if (dockFetchEpoch === current) { dockRefreshPending = true; return; }
+    dockFetchEpoch = current;
+    dockSnapshotTails = new Map();
     try {
-      const data = await request("/api/seats?zone=" + encodeURIComponent(zone || "secure"), {
-        skipWorkspaceHeader: isNodeAdmin
-      });
+      const data = await request("/api/seats?zone=" + encodeURIComponent(zone));
+      if (current !== epoch) return;
       const rawSeats = data?.seats;
       let list = [];
       if (Array.isArray(rawSeats)) {
@@ -2869,17 +2815,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
         }
       }
-      const hadRendered = Boolean($("dock-messages")?.querySelector(".dock-msg"));
-      const beforeCount = Array.isArray(dockMessagesBySeat[dockSeatId]) ? dockMessagesBySeat[dockSeatId].length : 0;
-      hydrateDockSeatHistory(data?.inquiries, prefSessions, incremental && hadRendered);
+      hydrateDockSeatHistory(data?.inquiries, prefSessions, incremental);
       syncDockLiveRuns(data?.active_runs, prefSessions);
+      applyDockLiveTails(dockSnapshotTails);
+      notifyAsyncCaseStream(data?.active_runs || []);
       updateDockSeatTitle();
-      const afterCount = Array.isArray(dockMessagesBySeat[dockSeatId]) ? dockMessagesBySeat[dockSeatId].length : 0;
-      if (!hadRendered || (!incremental && afterCount !== beforeCount)) {
-        renderDockMessages();
-      }
+      if (seatsChanged) renderDockMessages();
     } catch {
-      if (!incremental) dockSeats = [];
+      if (current === epoch && !incremental) dockSeats = [];
+    } finally {
+      if (current === epoch) {
+        dockFetchEpoch = null;
+        dockSnapshotTails = null;
+        if (dockRefreshPending) {
+          dockRefreshPending = false;
+          queueDockLiveRefresh(0);
+        }
+      }
     }
     syncAgentDockVisibility();
   }
@@ -4112,13 +4064,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return item;
   }
 
-  function appendDockMessage(seatId, msg) {
+  function appendDockMessage(seatId, msg, before) {
     updateDockHeaderCounts();
     if (seatId !== dockSeatId) return;
     const box = $("dock-messages");
     if (!box) return;
     box.querySelector(".dock-empty")?.remove();
-    box.append(buildDockMessageNode(msg));
+    box.insertBefore(buildDockMessageNode(msg), before?._el?.parentNode === box ? before._el : null);
     scrollDockToBottom(true);
   }
 
@@ -4127,13 +4079,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (seatId !== dockSeatId) return;
     const box = $("dock-messages");
     if (!box) return;
+    const prev = msg._el;
     const next = buildDockMessageNode(msg);
-    if (msg._prevEl && msg._prevEl.isConnected) {
-      msg._prevEl.replaceWith(next);
+    if (prev?.isConnected) {
+      prev.replaceWith(next);
     } else {
       box.append(next);
     }
-    msg._prevEl = null;
     scrollDockToBottom(false);
   }
 
@@ -4207,7 +4159,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const msgBox = $("dock-messages");
     const view = $("nerv-view");
 
-    const draftKey = seatId => seatId ? `nerv.dock.draft.${seatId}` : "";
+    const draftKey = seatId => seatId && dockSessionBySeat[seatId] ? JSON.stringify(["nerv.dock.draft", workspaceID, zone, seatId, dockSessionBySeat[seatId]]) : "";
     const autoSizeInput = () => {
       if (!input) return;
       input.style.height = "auto";
@@ -4229,6 +4181,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         autoSizeInput();
       });
       input.addEventListener("keydown", e => {
+        if (e.key === "Enter" && e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
+          e.preventDefault();
+          input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end");
+          input.dispatchEvent(new Event("input", {bubbles:true}));
+          return;
+        }
         if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
           e.preventDefault();
           form?.requestSubmit?.();
@@ -4354,6 +4312,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           showToast("대화할 에이전트를 먼저 선택해 주세요.");
           return;
         }
+        const currentEpoch = epoch;
+        const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
         const targetSeatId = dockSeatId;
         const selectedSeat = dockSeats.find(s => s.seat_id === targetSeatId);
         const seatLabel = selectedSeat?.display_name || selectedSeat?.name || targetSeatId;
@@ -4382,10 +4342,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         setDockDrawerOpen(true);
 
         const thread = getDockMessages(targetSeatId);
-        const userMsg = {role: "user", text: question, contextLabel: contextChipText};
+        const userMsg = {role: "user", requestId, text: question, contextLabel: contextChipText};
         thread.push(userMsg);
         appendDockMessage(targetSeatId, userMsg);
-        const pendingMsg = {role: "assistant", seatLabel, text: "응답을 정리하는 중입니다...", pending: true};
+        const pendingMsg = {role: "assistant", requestId, seatLabel, text: "응답을 정리하는 중입니다...", pending: true};
         thread.push(pendingMsg);
         appendDockMessage(targetSeatId, pendingMsg);
 
@@ -4394,14 +4354,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         try {
           const res = await request(`/api/seats/${encodeURIComponent(targetSeatId)}/ask`, {
             method: "POST",
-            skipWorkspaceHeader: isNodeAdmin,
+
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({
-              session_id: requestSessionId,
+              request_id: requestId, session_id: requestSessionId,
               question,
               context: ctxPayload
             })
           });
+          if (currentEpoch !== epoch) return;
           if (!dockSessionBySeat[targetSeatId] && res?.session_id) {
             dockSessionBySeat[targetSeatId] = String(res.session_id);
           }
@@ -4409,7 +4370,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             userMsg.inquiryId = String(res.inquiry_id);
             pendingMsg.inquiryId = String(res.inquiry_id);
           }
-          pendingMsg._prevEl = pendingMsg._el;
+          pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
           pendingMsg.text = res?.answer || res?.message || "응답을 받았습니다.";
           if (res?.thinking) pendingMsg.thinking = res.thinking;
@@ -4442,15 +4403,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             await refresh({silent: true});
           }
         } catch (err) {
-          pendingMsg._prevEl = pendingMsg._el;
+          if (currentEpoch !== epoch || !pendingMsg.pending) return;
+          pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
           pendingMsg.error = true;
           pendingMsg.text = err?.message || "에이전트 응답을 불러오지 못했습니다.";
           replaceDockMessage(targetSeatId, pendingMsg);
         } finally {
-          dockBusy = false;
-          if (sendBtn) sendBtn.disabled = false;
-          input.focus();
+          if (currentEpoch === epoch) {
+            dockBusy = false;
+            if (sendBtn) sendBtn.disabled = false;
+            input.focus();
+          }
         }
       };
     }
