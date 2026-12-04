@@ -907,7 +907,7 @@
     $("zone").disabled=!canSwitchZone;
     $("zone").hidden=!canSwitchZone;
     syncAgentDockVisibility();
-    refreshDockSeats();
+    refreshDockSeats({incremental: dockSeats.length > 0});
   }
   function hasActiveFormInteractionInView() {
     const view = $("nerv-view");
@@ -955,6 +955,15 @@
       }
     } catch (err) { if (current===epoch) fail(err); }
   }
+  let dockLiveRefreshTimer = 0;
+  function queueDockLiveRefresh(delayMs = 350) {
+    if (!zone || dockSeats.length === 0) return;
+    if (dockLiveRefreshTimer) return;
+    dockLiveRefreshTimer = setTimeout(() => {
+      dockLiveRefreshTimer = 0;
+      refreshDockSeats({incremental: true});
+    }, delayMs);
+  }
   function queueRefresh(delayMs = 200) {
     if (!refreshTimer) refreshTimer=setTimeout(() => {refreshTimer=undefined;refresh({silent:true,livePulse:true});},delayMs);
   }
@@ -981,6 +990,7 @@
           onAction: () => go("/inbox")
         });
       }
+      if (dockSeats.length > 0) queueDockLiveRefresh(350);
       if (liveEvents) liveEvents.next(env);
       else if (isRelevant(env)) queueRefresh();
     };
