@@ -400,6 +400,7 @@ func NormalizeOpenCodeOutput(raw string, stripCodeFence bool) (string, int) {
 	var order []string
 	var errMsgs []string
 	var totalTokens int
+	lastToolOrderIdx := 0
 
 	sc := bufio.NewScanner(strings.NewReader(raw))
 	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
@@ -429,6 +430,9 @@ func NormalizeOpenCodeOutput(raw string, stripCodeFence bool) (string, int) {
 		if ev.Type == "error" && ev.Error != nil && strings.TrimSpace(ev.Error.Message) != "" {
 			errMsgs = append(errMsgs, strings.TrimSpace(ev.Error.Message))
 		}
+		if ev.Type == "tool_use" || ev.Part.Type == "tool" || ev.Part.Type == "tool-invocation" || ev.Part.Type == "tool_call" {
+			lastToolOrderIdx = len(order)
+		}
 		if ev.Part.Type == "text" && ev.Part.Text != "" {
 			id := ev.Part.ID
 			if id == "" {
@@ -446,8 +450,12 @@ func NormalizeOpenCodeOutput(raw string, stripCodeFence bool) (string, int) {
 
 	var text string
 	if len(order) > 0 {
+		selected := order
+		if lastToolOrderIdx > 0 && lastToolOrderIdx < len(order) {
+			selected = order[lastToolOrderIdx:]
+		}
 		var sb strings.Builder
-		for i, id := range order {
+		for i, id := range selected {
 			if i > 0 {
 				sb.WriteString("\n")
 			}

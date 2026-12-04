@@ -432,6 +432,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 		return nil
 	}
 	text := &cappedBuffer{limit: maxDelegateCaptureBytes}
+	fallbackText := ""
 	emit := func(s string) {
 		if t.output != nil && s != "" {
 			t.output(zone.RedactSecrets(s, secrets...))
@@ -473,7 +474,11 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 						out.TokensUsed = u.TotalTokens
 						out.CacheUsage = &port.CacheUsage{InputTokens: u.InputTokens + u.CachedWriteTokens + u.CachedReadTokens, ReadTokens: u.CachedReadTokens}
 					}
-					out.Text = zone.RedactSecrets(text.String(), secrets...)
+					finalText := strings.TrimSpace(text.String())
+					if finalText == "" {
+						finalText = strings.TrimSpace(fallbackText)
+					}
+					out.Text = zone.RedactSecrets(finalText, secrets...)
 					return out, nil
 				}
 				var started nativeUpdate
@@ -590,6 +595,10 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					text.Write([]byte(chunk))
 					emit(chunk)
 				case "tool_call":
+					if cur := strings.TrimSpace(text.String()); cur != "" {
+						fallbackText = cur
+					}
+					text = &cappedBuffer{limit: maxDelegateCaptureBytes}
 					if argSum := compactToolArgs(ev.Update.RawInput); argSum != "" {
 						emit("[tool] " + strings.TrimSpace(ev.Update.Title) + " | " + argSum + "\n")
 					} else {

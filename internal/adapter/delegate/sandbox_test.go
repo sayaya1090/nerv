@@ -1197,3 +1197,32 @@ func TestInjectNativeResumeArgCodexAndOpenCodeFlagOrdering(t *testing.T) {
 		t.Fatalf("expected opencode resume to strip --archived and inject --session ses_abc123, got %v", ocResumed)
 	}
 }
+
+func TestNormalizeOutputDropsPreToolNarration(t *testing.T) {
+	ocRaw := strings.Join([]string{
+		`{"type":"text","part":{"id":"p1","type":"text","text":"먼저 이슈를 조회해 보겠습니다."}}`,
+		`{"type":"tool_use","part":{"id":"t1","type":"tool","tool":"nerv_case_overview"}}`,
+		`{"type":"text","part":{"id":"p2","type":"text","text":"조회 결과 댓글이 4건 있습니다."}}`,
+	}, "\n")
+	if got, _ := delegate.NormalizeOpenCodeOutput(ocRaw, false); got != "조회 결과 댓글이 4건 있습니다." {
+		t.Fatalf("opencode kept pre-tool narration: %q", got)
+	}
+
+	cdxRaw := strings.Join([]string{
+		`{"type":"item.completed","item":{"type":"agent_message","text":"설정을 확인하겠습니다."}}`,
+		`{"type":"item.completed","item":{"type":"mcp_tool_call","name":"nerv_workspace_overview"}}`,
+		`{"type":"item.completed","item":{"type":"agent_message","text":"워크스페이스는 2개입니다."}}`,
+	}, "\n")
+	if got, _ := delegate.NormalizeCodexOutput(cdxRaw, false); got != "워크스페이스는 2개입니다." {
+		t.Fatalf("codex kept pre-tool narration: %q", got)
+	}
+
+	magiRaw := strings.Join([]string{
+		`{"sessionId":"s1","type":"part.appended","data":{"role":"assistant","part":{"kind":"text","text":"확인해 보겠습니다."}}}`,
+		`{"sessionId":"s1","type":"part.appended","data":{"role":"assistant","part":{"kind":"tool_call","text":"nerv_case_overview"}}}`,
+		`{"sessionId":"s1","type":"part.appended","data":{"role":"assistant","part":{"kind":"text","text":"최종 답변입니다."}}}`,
+	}, "\n")
+	if got, _ := delegate.NormalizeMagiOutput(magiRaw, false); got != "최종 답변입니다." {
+		t.Fatalf("magi kept pre-tool narration: %q", got)
+	}
+}

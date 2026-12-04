@@ -769,6 +769,7 @@ func NormalizeCodexOutput(raw string, stripCodeFence bool) (string, int) {
 	var messages []string
 	var totalTokens int
 	sawCodexEvent := false
+	lastToolIdx := 0
 
 	sc := bufio.NewScanner(strings.NewReader(raw))
 	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
@@ -794,8 +795,12 @@ func NormalizeCodexOutput(raw string, stripCodeFence bool) (string, int) {
 		if ev.Type == "thread.started" || ev.Type == "turn.started" || ev.Type == "item.completed" || ev.Type == "turn.completed" {
 			sawCodexEvent = true
 		}
-		if ev.Type == "item.completed" && ev.Item.Type == "agent_message" && strings.TrimSpace(ev.Item.Text) != "" {
-			messages = append(messages, strings.TrimSpace(ev.Item.Text))
+		if ev.Type == "item.completed" {
+			if ev.Item.Type == "agent_message" && strings.TrimSpace(ev.Item.Text) != "" {
+				messages = append(messages, strings.TrimSpace(ev.Item.Text))
+			} else if ev.Item.Type != "" && ev.Item.Type != "agent_message" && ev.Item.Type != "reasoning" {
+				lastToolIdx = len(messages)
+			}
 		}
 		if ev.Type == "turn.completed" {
 			totalTokens += ev.Usage.InputTokens + ev.Usage.OutputTokens
@@ -803,7 +808,11 @@ func NormalizeCodexOutput(raw string, stripCodeFence bool) (string, int) {
 	}
 	var text string
 	if len(messages) > 0 {
-		text = strings.Join(messages, "\n")
+		selected := messages
+		if lastToolIdx > 0 && lastToolIdx < len(messages) {
+			selected = messages[lastToolIdx:]
+		}
+		text = strings.Join(selected, "\n")
 	} else if !sawCodexEvent {
 		text = strings.TrimSpace(raw)
 	}
@@ -850,6 +859,7 @@ func NormalizeMagiOutput(raw string, stripCodeFence bool) (string, int) {
 	var parts []string
 	var totalTokens int
 	sawMagiEvent := false
+	lastToolIdx := 0
 
 	sc := bufio.NewScanner(strings.NewReader(raw))
 	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
@@ -876,8 +886,12 @@ func NormalizeMagiOutput(raw string, stripCodeFence bool) (string, int) {
 					Text string `json:"text"`
 				} `json:"part"`
 			}
-			if json.Unmarshal(ev.Data, &pd) == nil && pd.Role == "assistant" && pd.Part.Kind == "text" && strings.TrimSpace(pd.Part.Text) != "" {
-				parts = append(parts, strings.TrimSpace(pd.Part.Text))
+			if json.Unmarshal(ev.Data, &pd) == nil && pd.Role == "assistant" {
+				if pd.Part.Kind == "text" && strings.TrimSpace(pd.Part.Text) != "" {
+					parts = append(parts, strings.TrimSpace(pd.Part.Text))
+				} else if strings.Contains(strings.ToLower(pd.Part.Kind), "tool") {
+					lastToolIdx = len(parts)
+				}
 			}
 		case "turn.finished":
 			var td struct {
@@ -893,7 +907,11 @@ func NormalizeMagiOutput(raw string, stripCodeFence bool) (string, int) {
 	}
 	var text string
 	if len(parts) > 0 {
-		text = strings.Join(parts, "\n")
+		selected := parts
+		if lastToolIdx > 0 && lastToolIdx < len(parts) {
+			selected = parts[lastToolIdx:]
+		}
+		text = strings.Join(selected, "\n")
 	} else if !sawMagiEvent {
 		text = strings.TrimSpace(raw)
 	}
