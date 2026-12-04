@@ -4587,10 +4587,16 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 			Vaults:         make(map[string]config.VaultProfile),
 		}
 	}
+	var cfgDigest string
+	if rawBytes, rErr := os.ReadFile(cfgPath); rErr == nil {
+		sum := sha256.Sum256(rawBytes)
+		cfgDigest = hex.EncodeToString(sum[:])
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":             z,
 		"can_manage":       true,
 		"config_path":      filepath.Base(cfgPath),
+		"config_digest":    cfgDigest,
 		"persisted_tier":   s.svc.PersistedDeploymentTier(),
 		"deployment_tier":  cfg.DeploymentTier,
 		"repos":            sortedWebRepos(cfg.Repos),
@@ -4608,12 +4614,14 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		DeploymentTier string                      `json:"deployment_tier"`
-		Repos          []webRepoProfile            `json:"repos"`
-		Endpoints      []zone.EndpointProfile      `json:"endpoints"`
-		Integrations   []config.IntegrationProfile `json:"integrations"`
-		Vaults         []config.VaultProfile       `json:"vaults"`
-		Scheduler      config.SchedulerProfile     `json:"scheduler"`
+		BaseDigest             string                      `json:"base_digest,omitempty"`
+		AllowClearIntegrations bool                        `json:"allow_clear_integrations,omitempty"`
+		DeploymentTier         string                      `json:"deployment_tier"`
+		Repos                  []webRepoProfile            `json:"repos"`
+		Endpoints              []zone.EndpointProfile      `json:"endpoints"`
+		Integrations           []config.IntegrationProfile `json:"integrations"`
+		Vaults                 []config.VaultProfile       `json:"vaults"`
+		Scheduler              config.SchedulerProfile     `json:"scheduler"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -4623,6 +4631,16 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	defer s.settingsMu.Unlock()
 
 	cfgPath := s.effectiveConfigPath()
+	if base := strings.TrimSpace(req.BaseDigest); base != "" {
+		if rawBytes, rErr := os.ReadFile(cfgPath); rErr == nil {
+			sum := sha256.Sum256(rawBytes)
+			currentDigest := hex.EncodeToString(sum[:])
+			if currentDigest != base {
+				writeJSONError(w, http.StatusConflict, "서버의 nerv.toml이 다른 곳에서 변경되었습니다. 설정 화면을 새로고침한 뒤 다시 저장해 주세요.")
+				return
+			}
+		}
+	}
 	existing, existingLoadErr := config.Load(cfgPath)
 	if existingLoadErr != nil && !os.IsNotExist(existingLoadErr) {
 		writeJSONError(w, http.StatusInternalServerError, "failed to load existing runtime configuration")
@@ -4644,6 +4662,26 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		if req.Repos == nil {
 			for k, v := range existing.Repos {
 				nextCfg.Repos[k] = v
+			}
+		}
+		if req.Endpoints == nil {
+			for k, v := range existing.Endpoints {
+				nextCfg.Endpoints[k] = v
+			}
+		}
+		if req.Vaults == nil {
+			for k, v := range existing.Vaults {
+				nextCfg.Vaults[k] = v
+			}
+		}
+		if req.Integrations == nil {
+			for k, v := range existing.Integrations {
+				nextCfg.Integrations[k] = v
+			}
+		} else if len(req.Integrations) == 0 && len(existing.Integrations) > 0 && !req.AllowClearIntegrations {
+			// Guard against accidental full wipe of [integrations.*] from stale or partial UI state.
+			for k, v := range existing.Integrations {
+				nextCfg.Integrations[k] = v
 			}
 		}
 		for k, v := range existing.Delegates {

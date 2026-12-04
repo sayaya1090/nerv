@@ -3583,3 +3583,92 @@ func TestNudgeDuringAutonomousExecutionGetsAnotherTurn(t *testing.T) {
 		t.Fatalf("expected a follow-up in the same checkout; got %d turns", len(turns))
 	}
 }
+
+func TestSaveSettingsPreservesIntegrationsAndEnforcesDigestLock(t *testing.T) {
+	stateDir := t.TempDir()
+	cfgPath := filepath.Join(stateDir, "nerv.toml")
+	initialTOML := `deployment_tier = "hybrid-zones"
+
+[scheduler]
+enabled = false
+sync_interval = "5m"
+
+[integrations.gh]
+provider = "github"
+zone = "open"
+repo = "acme/payments"
+api_base_url = "https://api.github.com"
+sync_mode = "envelope_only"
+`
+	if err := os.WriteFile(cfgPath, []byte(initialTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := jsonl.New(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New())
+	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "mgr-tok", ConfigPath: cfgPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. GET /api/settings returns config_digest
+	getReq, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8570/api/settings?zone=secure", nil)
+	getReq.Header.Set("X-Nerv-Token", "mgr-tok")
+	getW := httptest.NewRecorder()
+	srv.ServeHTTP(getW, getReq)
+	if getW.Code != http.StatusOK {
+		t.Fatalf("GET /api/settings failed: %d %s", getW.Code, getW.Body.String())
+	}
+	var got struct {
+		ConfigDigest string `json:"config_digest"`
+	}
+	if err := json.Unmarshal(getW.Body.Bytes(), &got); err != nil || got.ConfigDigest == "" {
+		t.Fatalf("expected non-empty config_digest, got %q err=%v", got.ConfigDigest, err)
+	}
+
+	// 2. Stale base_digest must fail with 409 Conflict without touching [integrations.gh]
+	staleReq, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:8570/api/settings",
+		bytes.NewBufferString(`{"base_digest":"stale-digest","deployment_tier":"hybrid-zones","integrations":[]}`))
+	staleReq.Header.Set("X-Nerv-Token", "mgr-tok")
+	staleReq.Header.Set("Content-Type", "application/json")
+	staleW := httptest.NewRecorder()
+	srv.ServeHTTP(staleW, staleReq)
+	if staleW.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict for stale base_digest, got %d: %s", staleW.Code, staleW.Body.String())
+	}
+
+	// 3. Partial save without integrations (or empty integrations without allow_clear_integrations) must preserve [integrations.gh]
+	saveReq, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:8570/api/settings",
+		bytes.NewBufferString(`{"base_digest":"`+got.ConfigDigest+`","deployment_tier":"hybrid-zones","integrations":[],"scheduler":{"enabled":true,"sync_interval":"5m"}}`))
+	saveReq.Header.Set("X-Nerv-Token", "mgr-tok")
+	saveReq.Header.Set("Content-Type", "application/json")
+	saveW := httptest.NewRecorder()
+	srv.ServeHTTP(saveW, saveReq)
+	if saveW.Code != http.StatusOK {
+		t.Fatalf("POST /api/settings failed: %d %s", saveW.Code, saveW.Body.String())
+	}
+	afterBytes, _ := os.ReadFile(cfgPath)
+	if !strings.Contains(string(afterBytes), "[integrations.gh]") {
+		t.Fatalf("expected [integrations.gh] to be preserved when allow_clear_integrations is false, got:\n%s", string(afterBytes))
+	}
+
+	// 4. Explicit allow_clear_integrations with fresh digest clears [integrations.gh]
+	getW2 := httptest.NewRecorder()
+	srv.ServeHTTP(getW2, getReq)
+	_ = json.Unmarshal(getW2.Body.Bytes(), &got)
+	clearReq, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:8570/api/settings",
+		bytes.NewBufferString(`{"base_digest":"`+got.ConfigDigest+`","allow_clear_integrations":true,"deployment_tier":"hybrid-zones","integrations":[],"scheduler":{"enabled":true,"sync_interval":"5m"}}`))
+	clearReq.Header.Set("X-Nerv-Token", "mgr-tok")
+	clearReq.Header.Set("Content-Type", "application/json")
+	clearW := httptest.NewRecorder()
+	srv.ServeHTTP(clearW, clearReq)
+	if clearW.Code != http.StatusOK {
+		t.Fatalf("POST /api/settings explicit clear failed: %d %s", clearW.Code, clearW.Body.String())
+	}
+	clearedBytes, _ := os.ReadFile(cfgPath)
+	if strings.Contains(string(clearedBytes), "[integrations.gh]") {
+		t.Fatalf("expected [integrations.gh] to be removed when allow_clear_integrations=true, got:\n%s", string(clearedBytes))
+	}
+}

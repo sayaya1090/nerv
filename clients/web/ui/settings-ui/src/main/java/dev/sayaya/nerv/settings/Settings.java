@@ -655,7 +655,9 @@ public class Settings implements EntryPoint {
 
         final boolean[] iProvTouched = new boolean[]{false};
         final boolean[] iZoneTouched = new boolean[]{false};
+        final boolean[] intExplicitlyRemoved = new boolean[]{false};
         final String[] loadedIntName = new String[]{""};
+        final String baseDigest = str(payload, "config_digest");
         iProv.addEventListener("change", evt -> iProvTouched[0] = true);
         iZone.addEventListener("change", evt -> iZoneTouched[0] = true);
 
@@ -699,6 +701,7 @@ public class Settings implements EntryPoint {
                 }, Icons.COMPASS_DRAFTING);
                 textActionWithIcon(right, Labels.t("settings.s034", "제거"), () -> {
                     integrations.remove(idx);
+                    intExplicitlyRemoved[0] = true;
                     redrawInts[0].run();
                 }, Icons.TRASH_CAN);
             }
@@ -801,6 +804,10 @@ public class Settings implements EntryPoint {
             commitPendingRepo.run();
             commitPendingInt.run();
             JSONObject out = new JSONObject();
+            if (!baseDigest.isEmpty()) out.put("base_digest", new JSONString(baseDigest));
+            if (intExplicitlyRemoved[0] && integrations.isEmpty()) {
+                out.put("allow_clear_integrations", JSONBoolean.getInstance(true));
+            }
             out.put("deployment_tier", new JSONString(fieldValue(tierSelect)));
             JSONObject schedOut = sched != null ? cloneObj(sched) : new JSONObject();
             schedOut.put("enabled", JSONBoolean.getInstance("true".equals(fieldValue(schedEnabled))));
