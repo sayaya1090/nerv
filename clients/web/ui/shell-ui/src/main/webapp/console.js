@@ -2508,12 +2508,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function parseLiveRunStream(rawOutput) {
     const toolCalls = [];
     const thinkingLines = [];
-    const textLines = [];
+    let textLines = [];
     for (const rawLine of String(rawOutput || "").split("\n")) {
       const line = rawLine.trim();
       if (!line) continue;
       if (line.startsWith("[tool] ") || line.startsWith("[tool:fail] ") || line.startsWith("[cmd] ")) {
         toolCalls.push(line);
+        textLines = [];
       } else if (line.startsWith("[thinking] ")) {
         thinkingLines.push(line.slice("[thinking] ".length));
       } else {

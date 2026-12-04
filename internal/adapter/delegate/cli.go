@@ -1510,6 +1510,18 @@ func nativeTodoSnapshot(list any) string {
 	return string(b)
 }
 
+func truncateStreamField(raw string, maxBytes int) string {
+	s := strings.Join(strings.Fields(strings.ReplaceAll(raw, "\r\n", "\n")), " ")
+	if maxBytes > 0 && len(s) > maxBytes {
+		cut := maxBytes
+		for cut > 0 && (s[cut]&0xC0) == 0x80 {
+			cut--
+		}
+		s = strings.TrimSpace(s[:cut]) + "…"
+	}
+	return s
+}
+
 func normalizeAgentStreamLine(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -1580,20 +1592,51 @@ func normalizeAgentStreamLine(raw string) string {
 		}
 	}
 	if part, ok := obj["part"].(map[string]any); ok {
-		if name, _ := part["tool"].(string); strings.EqualFold(name, "todowrite") {
+		partType, _ := part["type"].(string)
+		if name, _ := part["tool"].(string); strings.TrimSpace(name) != "" {
 			state, _ := part["state"].(map[string]any)
-			if state["status"] == "completed" {
+			if strings.EqualFold(name, "todowrite") && state != nil && state["status"] == "completed" {
 				input, _ := state["input"].(map[string]any)
 				if snap := nativeTodoSnapshot(input["todos"]); snap != "" {
 					return snap
 				}
 			}
+			prefix := "[tool] "
+			if state != nil {
+				if st, _ := state["status"].(string); strings.EqualFold(st, "error") || strings.EqualFold(st, "failed") {
+					prefix = "[tool:fail] "
+				}
+			}
+			var argsStr, outStr string
+			if state != nil {
+				if inp, exists := state["input"]; exists && inp != nil {
+					if b, err := json.Marshal(inp); err == nil {
+						s := strings.TrimSpace(string(b))
+						if s != "" && s != "{}" && s != "null" {
+							argsStr = truncateStreamField(s, 160)
+						}
+					}
+				}
+				if rawOut, _ := state["output"].(string); strings.TrimSpace(rawOut) != "" {
+					outStr = truncateStreamField(rawOut, 220)
+				} else if rawErr, _ := state["error"].(string); strings.TrimSpace(rawErr) != "" {
+					outStr = truncateStreamField(rawErr, 220)
+				}
+			}
+			line := prefix + strings.TrimSpace(name)
+			if argsStr != "" {
+				line += " " + argsStr
+			}
+			if outStr != "" {
+				line += " => " + outStr
+			}
+			return line
 		}
 		if txt, _ := part["text"].(string); strings.TrimSpace(txt) != "" {
+			if strings.EqualFold(partType, "reasoning") {
+				return "[thinking] " + truncateStreamField(txt, 240)
+			}
 			return strings.TrimSpace(txt)
-		}
-		if toolName, _ := part["tool"].(string); strings.TrimSpace(toolName) != "" {
-			return "[tool] " + strings.TrimSpace(toolName)
 		}
 	}
 	if delta, ok := obj["delta"].(map[string]any); ok {
