@@ -426,6 +426,34 @@ func (g *GitLabConnector) fetchIssueNotes(ctx context.Context, encProj string, i
 	return out, nil
 }
 
+// FetchIssueByRef fetches a single GitLab issue (opened or closed) and its notes by externalRef
+// (e.g. "gitlab:group/project#42") so already-tracked issues stay up to date even after closing.
+func (g *GitLabConnector) FetchIssueByRef(ctx context.Context, externalRef string) (port.ExternalIssueEnvelope, bool, error) {
+	kind, iid, err := g.parseTargetRef(externalRef)
+	if err != nil || kind != "issue" {
+		return port.ExternalIssueEnvelope{}, false, nil
+	}
+	encProj := url.PathEscape(g.prof.Repo)
+	u := fmt.Sprintf("%s/projects/%s/issues/%d", g.prof.APIBaseURL, encProj, iid)
+	var gi glIssue
+	if _, _, err := g.doGETPage(ctx, u, &gi); err != nil {
+		return port.ExternalIssueEnvelope{}, false, err
+	}
+	if gi.IID <= 0 {
+		return port.ExternalIssueEnvelope{}, false, nil
+	}
+	env := g.mapIssue(gi)
+	if gi.UserNotesCount == 0 {
+		env.CommentsSynced = true
+	} else if gi.UserNotesCount > 0 {
+		if comments, cErr := g.fetchIssueNotes(ctx, encProj, gi.IID, gi.WebURL); cErr == nil {
+			env.Comments = comments
+			env.CommentsSynced = true
+		}
+	}
+	return env, true, nil
+}
+
 func (g *GitLabConnector) mapMR(mr glMergeRequest) port.ExternalPREnvelope {
 	state := "open"
 	switch strings.ToLower(strings.TrimSpace(mr.State)) {

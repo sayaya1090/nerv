@@ -471,9 +471,15 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 		if scoped && !s.IssueBelongsToWorkspace(iss, wsScope) {
 			return nil, fmt.Errorf("issue %q not found", iid)
 		}
+		comments := iss.Comments
+		if comments == nil {
+			comments = []delivery.IssueComment{}
+		}
 		return map[string]any{
-			"issue":        iss,
-			"workspace_id": s.ResolveIssueWorkspaceID(iss),
+			"issue":         iss,
+			"comments":      comments,
+			"comment_count": len(comments),
+			"workspace_id":  s.ResolveIssueWorkspaceID(iss),
 		}, nil
 	}
 	caseID := strings.TrimSpace(a.CaseID)
@@ -592,7 +598,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 		ExternalURL     string               `json:"external_url,omitempty"`
 		ActiveCaseID    string               `json:"active_case_id,omitempty"`
 		Labels          []string             `json:"labels,omitempty"`
-		CommentCount    int                  `json:"comment_count,omitempty"`
+		CommentCount    int                  `json:"comment_count"`
 	}
 	var issueOut []issueSummary
 	if allIssues, iErr := s.ListIssues(ctx, z); iErr == nil {

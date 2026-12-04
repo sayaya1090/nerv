@@ -138,6 +138,41 @@ func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncS
 	if err != nil {
 		return SyncSummary{}, err
 	}
+	// Also refresh already-tracked issues for this connector that were omitted from open-only polling
+	// (for example issues closed remotely or missing synced comments from an earlier version).
+	if singleFetcher, ok := conn.(interface {
+		FetchIssueByRef(context.Context, string) (port.ExternalIssueEnvelope, bool, error)
+	}); ok {
+		seen := make(map[string]bool, len(issues))
+		for _, ei := range issues {
+			seen[strings.TrimSpace(ei.ExternalRef)] = true
+		}
+		if existing, lErr := s.ListIssues(ctx, conn.Zone()); lErr == nil {
+			refreshed := 0
+			for _, iss := range existing {
+				if refreshed >= 20 {
+					break
+				}
+				extRef := strings.TrimSpace(iss.ExternalRef)
+				if extRef == "" || seen[extRef] {
+					continue
+				}
+				if iss.SourceConnector != "" && iss.SourceConnector != conn.Name() {
+					continue
+				}
+				needsRefresh := len(iss.Comments) == 0 ||
+					(iss.Status != delivery.IssueReleased && iss.Status != delivery.IssueWontFix && iss.Status != delivery.IssueVerified)
+				if !needsRefresh {
+					continue
+				}
+				if env, found, fErr := singleFetcher.FetchIssueByRef(ctx, extRef); fErr == nil && found {
+					issues = append(issues, env)
+					seen[extRef] = true
+					refreshed++
+				}
+			}
+		}
+	}
 	return s.IngestExternalItems(ctx, conn.Name(), conn.Zone(), issues, prs)
 }
 

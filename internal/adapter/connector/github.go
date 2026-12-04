@@ -422,6 +422,33 @@ func (g *GitHubConnector) fetchIssueComments(ctx context.Context, number int) ([
 	return out, nil
 }
 
+// FetchIssueByRef fetches a single GitHub issue (open or closed) and its comments by externalRef
+// (e.g. "github:owner/repo#194") so already-tracked issues stay up to date even after closing.
+func (g *GitHubConnector) FetchIssueByRef(ctx context.Context, externalRef string) (port.ExternalIssueEnvelope, bool, error) {
+	num, err := g.parseRepoIssueNumber(externalRef)
+	if err != nil {
+		return port.ExternalIssueEnvelope{}, false, nil
+	}
+	u := fmt.Sprintf("%s/repos/%s/issues/%d", g.prof.APIBaseURL, g.prof.Repo, num)
+	var gi ghIssue
+	if _, err := g.doGETPage(ctx, u, &gi); err != nil {
+		return port.ExternalIssueEnvelope{}, false, err
+	}
+	if gi.PullRequest != nil || gi.Number <= 0 {
+		return port.ExternalIssueEnvelope{}, false, nil
+	}
+	env := g.mapIssue(gi)
+	if gi.Comments == 0 {
+		env.CommentsSynced = true
+	} else if gi.Comments > 0 {
+		if comments, cErr := g.fetchIssueComments(ctx, gi.Number); cErr == nil {
+			env.Comments = comments
+			env.CommentsSynced = true
+		}
+	}
+	return env, true, nil
+}
+
 func (g *GitHubConnector) mapPull(pr ghPull) port.ExternalPREnvelope {
 	st := "open"
 	if pr.Merged {
