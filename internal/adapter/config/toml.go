@@ -350,6 +350,8 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 				ws.Repositories, err = parseCasePreservingArray(val)
 			case "seats":
 				ws.Seats, err = parseCasePreservingArray(val)
+			case "connectors":
+				ws.Connectors, err = parseCasePreservingArray(val)
 			default:
 				return nil, fmt.Errorf("%s:%d: unknown workspace field %q", path, lineNo, key)
 			}
@@ -1301,7 +1303,11 @@ func FormatTOML(c *Config) string {
 	}
 	for _, id := range slices.Sorted(maps.Keys(c.Workspaces)) {
 		ws := c.Workspaces[id]
-		fmt.Fprintf(&b, "[workspaces.%s]\nname = %s\nrepositories = %s\nseats = %s\n\n", id, strconv.Quote(ws.Name), quoteStringSliceTOML(ws.Repositories), quoteStringSliceTOML(ws.Seats))
+		fmt.Fprintf(&b, "[workspaces.%s]\nname = %s\nrepositories = %s\nseats = %s\n", id, strconv.Quote(ws.Name), quoteStringSliceTOML(ws.Repositories), quoteStringSliceTOML(ws.Seats))
+		if len(ws.Connectors) > 0 {
+			fmt.Fprintf(&b, "connectors = %s\n", quoteStringSliceTOML(ws.Connectors))
+		}
+		b.WriteString("\n")
 	}
 	projNames := make([]string, 0, len(c.Projects))
 	for k := range c.Projects {

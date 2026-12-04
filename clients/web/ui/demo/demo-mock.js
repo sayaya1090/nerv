@@ -2818,7 +2818,12 @@
       case "/api/settings/oidc": return role === "manager" ? json(200,{issuer:state.usersIssuer,client_id:"demo",environment_managed:true}) : json(403,{error:"administrator required"});
       case "/api/users": {
         if (role !== "manager") return json(403, {error: "manager privilege required"});
-        return json(200, {issuer: state.usersIssuer, users: state.users});
+        return json(200, {
+          issuer: state.usersIssuer,
+          users: state.users,
+          repositories: Object.keys(state.runtimeConfig?.repos || {}),
+          connectors: Object.keys(state.runtimeConfig?.integrations || {})
+        });
       }
       case "/api/cluster": {
         const localSeats = byZone(state.seats, z).map(s => ({

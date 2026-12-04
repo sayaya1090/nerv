@@ -2159,6 +2159,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           choices("workspace-repos",data.repositories||[],ws?.repositories||[]);
           choices("workspace-seats",seats.map(st=>st.seat_id),ws?.seats||[]);
+          choices("workspace-connectors",data.connectors||[],ws?.connectors||[]);
         }
         edit.onchange=populate;
         populate();
@@ -2183,7 +2184,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           try{
             await request("/api/workspaces",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
               workspace_id:wsIdVal,name:wsNameVal,
-              repositories:selected("workspace-repos"),seats:pickedSeats
+              repositories:selected("workspace-repos"),seats:pickedSeats,
+              connectors:selected("workspace-connectors")
             })});
             showToast(t("auth.workspaceSaved","워크스페이스 구성을 저장했습니다."));
             await load();await refresh();
@@ -2800,7 +2802,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const s = String(selector || "").toLowerCase();
     if (/archetype|provider|project|add-int-provider|user-type/.test(s)) return 0;
     if (/zone|scope|env|strategy|workspace/.test(s)) return 1;
-    if (/capabilities|rel-case-chips|workspace-repos|workspace-seats|seat-owners/.test(s)) return 2;
+    if (/capabilities|rel-case-chips|workspace-repos|workspace-seats|workspace-connectors|seat-owners/.test(s)) return 2;
     if (/model-select|route/.test(s)) return 3;
     if (/-model$/.test(s)) return 4;
     return 2;

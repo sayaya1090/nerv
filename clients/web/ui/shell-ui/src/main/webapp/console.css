@@ -5347,7 +5347,7 @@ details[open] > .doc-reader-summary,
   opacity: 0.72;
   background: var(--md-sys-color-surface-container-low, var(--md-sys-color-surface));
 }
-:is(#seat-owners, #user-workspaces, #workspace-repos, #workspace-seats) {
+:is(#seat-owners, #user-workspaces, #workspace-repos, #workspace-seats, #workspace-connectors) {
   grid-column: 1 / -1;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: 12px;
@@ -5355,16 +5355,16 @@ details[open] > .doc-reader-summary,
   margin: 0;
   background: var(--md-sys-color-surface-container-low, var(--md-sys-color-surface));
 }
-:is(#seat-owners, #user-workspaces, #workspace-repos, #workspace-seats) legend {
+:is(#seat-owners, #user-workspaces, #workspace-repos, #workspace-seats, #workspace-connectors) legend {
   padding: 0 6px;
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
 }
-:is(#seat-owners, #workspace-repos, #workspace-seats) > div {
+:is(#seat-owners, #workspace-repos, #workspace-seats, #workspace-connectors) > div {
   margin-top: 8px;
 }
-:is(#seat-owners, #workspace-repos, #workspace-seats) md-chip-set {
+:is(#seat-owners, #workspace-repos, #workspace-seats, #workspace-connectors) md-chip-set {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;

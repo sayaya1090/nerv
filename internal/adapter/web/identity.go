@@ -327,7 +327,14 @@ func (s *Server) manageUsers(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, rec.userGrant)
 		}
 		u.mu.Unlock()
-		writeNoStoreJSON(w, 200, map[string]any{"issuer": u.externalIssuer(), "users": rows, "workspaces": s.svc.Workspaces(), "repositories": s.svc.ConfiguredRepoIDs(zone.Secure)})
+		connNames := []string{}
+		if conns, cErr := s.svc.ListConnectors(zone.Secure); cErr == nil {
+			for _, c := range conns {
+				connNames = append(connNames, c.Name)
+			}
+			slices.Sort(connNames)
+		}
+		writeNoStoreJSON(w, 200, map[string]any{"issuer": u.externalIssuer(), "users": rows, "workspaces": s.svc.Workspaces(), "repositories": s.svc.ConfiguredRepoIDs(zone.Secure), "connectors": connNames})
 		return
 	}
 	var g userGrant

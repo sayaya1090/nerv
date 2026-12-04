@@ -8,6 +8,7 @@ type Workspace struct {
 	Name         string   `json:"name"`
 	Repositories []string `json:"repositories,omitempty"`
 	Seats        []string `json:"seats,omitempty"`
+	Connectors   []string `json:"connectors,omitempty"`
 }
 
 var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)

@@ -115,7 +115,7 @@ public class Settings implements EntryPoint {
         HTMLElement titles = add(header, "div", "");
         add(titles, "p", "WORKSPACES").className = "eyebrow";
         add(titles, "h3", Labels.t("auth.workspaceSettings", "워크스페이스 구성"));
-        add(wsSection, "p", Labels.t("auth.workspaceSettingsDesc", "팀 단위의 워크스페이스를 만들고 사용할 저장소와 담당 에이전트 범위를 지정합니다.")).className = "panel-sub";
+        add(wsSection, "p", Labels.t("auth.workspaceSettingsDesc", "팀 단위의 워크스페이스를 만들고 사용할 저장소, 담당 에이전트, 이슈 동기화 커넥터 범위를 지정합니다.")).className = "panel-sub";
 
         HTMLElement wsForm = add(wsSection, "form", "");
         wsForm.id = "workspace-form";
@@ -135,6 +135,10 @@ public class Settings implements EntryPoint {
         wsSeats.id = "workspace-seats";
         add(wsSeats, "legend", Labels.t("menu.seats", "포함 담당 에이전트"));
         add(wsSeats, "div", "");
+        HTMLElement wsConns = add(wsForm, "fieldset", "");
+        wsConns.id = "workspace-connectors";
+        add(wsConns, "legend", Labels.t("auth.connectors", "연결 커넥터 (이슈 동기화 스코핑)"));
+        add(wsConns, "div", "");
         HTMLElement wsActions = add(wsForm, "div", "");
         wsActions.className = "form-actions access-form-actions";
         HTMLElement wsSave = add(wsActions, "button", Labels.t("auth.saveWorkspace", "워크스페이스 저장"));

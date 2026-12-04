@@ -105,11 +105,21 @@ func repoMatchesTarget(repoID, target string) bool {
 	return false
 }
 
-// WorkspaceConnectors returns connectors belonging to repositories or deployment targets in ws.
+// WorkspaceConnectors returns connectors explicitly scoped to ws, or falls back to
+// connectors matching repositories/deployment targets in ws when ws.Connectors is empty.
 func (s *Service) WorkspaceConnectors(ws workspace.Workspace, readerZone zone.Zone) []ConnectorInfo {
 	conns, err := s.ListConnectors(readerZone)
 	if err != nil || len(conns) == 0 {
 		return nil
+	}
+	if len(ws.Connectors) > 0 {
+		var out []ConnectorInfo
+		for _, c := range conns {
+			if slices.Contains(ws.Connectors, c.Name) {
+				out = append(out, c)
+			}
+		}
+		return out
 	}
 	projConns := make(map[string]bool)
 	for _, p := range s.ListProjects(readerZone) {

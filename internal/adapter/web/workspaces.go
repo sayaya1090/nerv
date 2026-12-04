@@ -527,6 +527,23 @@ func (s *Server) saveWorkspace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(ws.Connectors) > 0 {
+		knownConns := make(map[string]bool)
+		if conns, cErr := s.svc.ListConnectors(zone.Secure); cErr == nil {
+			for _, c := range conns {
+				knownConns[c.Name] = true
+			}
+		}
+		for name := range cfg.Integrations {
+			knownConns[name] = true
+		}
+		for _, id := range ws.Connectors {
+			if !knownConns[id] {
+				writeJSONError(w, 400, "unknown connector")
+				return
+			}
+		}
+	}
 	if cfg.Workspaces == nil {
 		cfg.Workspaces = map[string]workspace.Workspace{}
 	}
