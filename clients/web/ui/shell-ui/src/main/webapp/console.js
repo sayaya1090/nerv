@@ -1305,9 +1305,11 @@
       goal:String(goal||"").trim(),
       ...(cleanDetails ? {details:cleanDetails} : {}),
       ...(cleanSeat ? {assigned_seat:cleanSeat} : {}),
+      ...(cleanSess ? {session_id: cleanSess} : {}),
       ...(String(extRef || "").trim() ? {external_ref: String(extRef || "").trim()} : {}),
       max_minutes: Number(maxMinutes) || 45,
-      max_cost_usd: Number(maxCostUsd) || 2.0
+      max_cost_usd: Number(maxCostUsd) || 2.0,
+      auto_investigate: true
     },{workspaceCreate:true,afterRefresh:res=>go("/cases/"+encodeURIComponent(res.case_id)),doneNotice:res=>t("shell.done.case_created","새 케이스를 개설했습니다 ({id}).",{id:res?.case_id||cleanId})});
     return postManagerAction("/api/cases", {
       case_id: cleanId,

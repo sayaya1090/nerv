@@ -698,22 +698,37 @@ func (s *Server) workspaceDecisionAllowed(r *http.Request, card caseflow.Decisio
 	if err != nil || c == nil || c.WorkspaceID != id || c.Zone != zone.Secure {
 		return false
 	}
-	rels, err := s.svc.ListReleases(r.Context(), zone.Secure)
-	if err != nil {
+	switch card.Kind {
+	case caseflow.KindCasePropose,
+		caseflow.KindPactRatify,
+		caseflow.KindBudgetTripped,
+		caseflow.KindRetriesExhausted,
+		caseflow.KindContest,
+		caseflow.KindContractRetire,
+		caseflow.KindDelegateFailover,
+		caseflow.KindAgentClarify:
+		return true
+	case caseflow.KindDeployApprove, caseflow.KindMilestoneWaive:
+		rels, err := s.svc.ListReleases(r.Context(), zone.Secure)
+		if err != nil {
+			return false
+		}
+		for _, rel := range rels {
+			if rel.WorkspaceID != id || rel.Zone != zone.Secure {
+				continue
+			}
+			if card.Kind == caseflow.KindDeployApprove && card.RefID == rel.ReleaseID {
+				return true
+			}
+			if card.Kind == caseflow.KindMilestoneWaive && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return card.RefID == rel.ReleaseID+":"+m.MilestoneID }) {
+				return true
+			}
+		}
+		return false
+	default:
+		// Node-level security gates (declassify, provision_seat, untaint/tainted_merge) stay node-admin only.
 		return false
 	}
-	for _, rel := range rels {
-		if rel.WorkspaceID != id || rel.Zone != zone.Secure {
-			continue
-		}
-		if card.Kind == caseflow.KindDeployApprove && card.RefID == rel.ReleaseID {
-			return true
-		}
-		if card.Kind == caseflow.KindMilestoneWaive && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return card.RefID == rel.ReleaseID+":"+m.MilestoneID }) {
-			return true
-		}
-	}
-	return false
 }
 
 // userDockSessionID derives a stable per-user dock session ID so concurrent workspace users
