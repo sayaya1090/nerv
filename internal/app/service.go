@@ -116,6 +116,8 @@ type Service struct {
 	dossiers              port.DossierStore
 	delegates             map[string]port.DelegateAdapter
 	connectors            map[string]port.ExternalConnector
+	backfillMu            sync.Mutex
+	backfillAfter         map[string]string
 	judges                map[zone.Zone]port.JudgmentProvider
 	vaults                map[string]VaultConfig
 	repos                 map[string]string

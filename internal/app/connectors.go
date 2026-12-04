@@ -148,11 +148,8 @@ func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncS
 			seen[strings.TrimSpace(ei.ExternalRef)] = true
 		}
 		if existing, lErr := s.ListIssues(ctx, conn.Zone()); lErr == nil {
-			refreshed := 0
+			var refs []string
 			for _, iss := range existing {
-				if refreshed >= 20 {
-					break
-				}
 				extRef := strings.TrimSpace(iss.ExternalRef)
 				if extRef == "" || seen[extRef] {
 					continue
@@ -160,20 +157,64 @@ func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncS
 				if iss.SourceConnector != "" && iss.SourceConnector != conn.Name() {
 					continue
 				}
-				needsRefresh := len(iss.Comments) == 0 ||
-					(iss.Status != delivery.IssueReleased && iss.Status != delivery.IssueWontFix && iss.Status != delivery.IssueVerified)
-				if !needsRefresh {
-					continue
+				refs = append(refs, extRef)
+				seen[extRef] = true
+			}
+			for _, ref := range s.nextIssueBackfill(conn.Name(), refs) {
+				if err := ctx.Err(); err != nil {
+					return SyncSummary{}, err
 				}
-				if env, found, fErr := singleFetcher.FetchIssueByRef(ctx, extRef); fErr == nil && found {
+				if env, found, err := singleFetcher.FetchIssueByRef(ctx, ref); err == nil && found {
 					issues = append(issues, env)
-					seen[extRef] = true
-					refreshed++
 				}
 			}
 		}
 	}
 	return s.IngestExternalItems(ctx, conn.Name(), conn.Zone(), issues, prs)
+}
+
+// Rotate the bounded pull window even when a provider returns errors or deletes issues.
+// A disk cursor lets independent CLI syncs continue the same rotation.
+func (s *Service) nextIssueBackfill(connector string, refs []string) []string {
+	const batch = 20
+	if len(refs) <= batch {
+		return refs
+	}
+	slices.Sort(refs)
+	s.backfillMu.Lock()
+	defer s.backfillMu.Unlock()
+	if s.backfillAfter == nil {
+		s.backfillAfter = make(map[string]string)
+	}
+	after := s.backfillAfter[connector]
+	var dir, path string
+	if s.stateRoot != "" {
+		dir = filepath.Join(s.stateRoot, "issue-sync")
+		path = filepath.Join(dir, shortRefDigest(connector)+".cursor")
+		if raw, err := os.ReadFile(path); err == nil {
+			after = string(raw)
+		}
+	}
+	start, found := slices.BinarySearch(refs, after)
+	if found {
+		start++
+	}
+	selected := make([]string, batch)
+	for i := range selected {
+		selected[i] = refs[(start+i)%len(refs)]
+	}
+	last := selected[batch-1]
+	s.backfillAfter[connector] = last
+	if path != "" && os.MkdirAll(dir, 0700) == nil {
+		if f, err := os.CreateTemp(dir, ".cursor-*"); err == nil {
+			defer os.Remove(f.Name())
+			_, werr := f.WriteString(last)
+			if cerr := f.Close(); werr == nil && cerr == nil {
+				_ = os.Rename(f.Name(), path)
+			}
+		}
+	}
+	return selected
 }
 
 // HandleExternalWebhook verifies HMAC-SHA256 webhook authenticity, enforces timestamp freshness & delivery-ID/payload
