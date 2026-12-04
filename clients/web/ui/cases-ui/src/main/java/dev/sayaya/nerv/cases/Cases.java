@@ -66,9 +66,11 @@ public class Cases implements EntryPoint {
         }
         if (detail.isEmpty() && Host.canManage()) {
             panel("create", () -> renderCreateCasePanel(payload), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats"));
+        }
+        if (detail.isEmpty() && (Host.canManage() || bool(payload, "can_sync_workspace_issues") || !values(payload, "issues").isEmpty())) {
             JSONArray targets = new JSONArray();
             for (JSONObject row : rows) targets.set(targets.size(), fields(row, "case_id", "zone", "goal", "state", "aborted"));
-            panel("triage", () -> renderIssueTriagePanel(payload, rows), targets, fields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues"));
+            panel("triage", () -> renderIssueTriagePanel(payload, rows), targets, fields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues", "can_create_workspace_case"));
         }
 
         if (rows.isEmpty()) {
@@ -560,6 +562,11 @@ public class Cases implements EntryPoint {
             issueFilters.bind(controls, list, displayIssues, issueRows, selectedIssueIds);
         };
         renderRowsRef[0].run();
+        boolean canOperateTriage = Host.canManage() || bool(payload, "can_create_workspace_case");
+        if (!canOperateTriage) {
+            root().appendChild(panel);
+            return;
+        }
         HTMLElement bulkGrid = add(panel, "div", "");
         bulkGrid.className = "issue-bulk-grid";
 
@@ -592,6 +599,10 @@ public class Cases implements EntryPoint {
             Host.proposeIssues(body.toString());
         }, true, Icons.LIGHTBULB, false).id = "submit-propose-issues";
 
+        if (!Host.canManage()) {
+            root().appendChild(panel);
+            return;
+        }
         HTMLElement bundleBox = add(bulkGrid, "div", "");
         bundleBox.className = "issue-bulk-box";
         add(bundleBox, "h4", Labels.t("cases.s122", "선택한 이슈로 케이스 만들기"));
