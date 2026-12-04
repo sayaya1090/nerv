@@ -115,7 +115,42 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && r.URL.Path == "/api/stream/ticket":
 		s.issueStreamTicket(w, r, current.ID)
 	case r.Method == "GET" && r.URL.Path == "/api/menus":
-		menus := []MenuEntry{{ID: "inbox", Title: "결정 수신함", Path: "/inbox"}, {ID: "cases", Title: "케이스", Path: "/cases"}, {ID: "releases", Title: "릴리즈 및 배포", Path: "/releases"}}
+		inboxBadge := len(s.managedHandoffs(r, z))
+		if cards, err := s.reviewInbox(r.Context()); err == nil {
+			for _, card := range cards {
+				c, err := s.svc.LoadCase(r.Context(), card.CaseID)
+				if err != nil || c == nil || c.WorkspaceID == "" {
+					continue
+				}
+				if _, ok := s.svc.Workspace(c.WorkspaceID); !ok {
+					continue
+				}
+				if !nodeAdmin && !validWorkspaceRole(session.grant.WorkspaceRoles[c.WorkspaceID]) {
+					continue
+				}
+				if z == zone.Open && (c.Zone != zone.Open || card.Zone == zone.Secure || card.Kind == caseflow.KindDeclassify) {
+					continue
+				}
+				inboxBadge++
+			}
+		}
+		caseBadge := 0
+		if caseIDs, err := s.store.ListCases(r.Context()); err == nil {
+			for _, cid := range caseIDs {
+				c, err := s.svc.LoadCase(r.Context(), cid)
+				if err != nil || c == nil || c.WorkspaceID != current.ID || c.IsDismissedProposal() {
+					continue
+				}
+				if (z == zone.Secure || c.Zone == zone.Open) && !s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived {
+					caseBadge++
+				}
+			}
+		}
+		menus := []MenuEntry{
+			{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: inboxBadge},
+			{ID: "cases", Title: "케이스", Path: "/cases", Badge: caseBadge},
+			{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases"},
+		}
 		if z == zone.Secure {
 			menus = append(menus, MenuEntry{ID: "projects", Title: "프로젝트", Path: "/projects"})
 		}
