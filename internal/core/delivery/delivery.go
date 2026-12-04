@@ -329,6 +329,7 @@ type DeploymentPlan struct {
 	CanaryConnector   string            `json:"canary_connector,omitempty"`
 	CanaryWindow      string            `json:"canary_window,omitempty"`
 	DeployedAt        string            `json:"deployed_at,omitempty"`
+	RollbackSHA       string            `json:"rollback_sha,omitempty"`
 	RollbackRef       string            `json:"rollback_ref"`
 	RollbackReason    string            `json:"rollback_reason,omitempty"`
 	RolledBackAt      string            `json:"rolled_back_at,omitempty"`

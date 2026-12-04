@@ -4165,7 +4165,12 @@ func (s *Server) handleRequestReleaseDeploy(w http.ResponseWriter, r *http.Reque
 	}
 	decID := strings.TrimSpace(req.DecisionID)
 	if decID == "" {
-		decID = "dec_deploy_" + releaseID
+		var err error
+		decID, err = s.svc.NextDeployDecisionID(r.Context(), releaseID)
+		if err != nil {
+			writeJSONError(w, 500, "cannot read prior release approvals")
+			return
+		}
 	}
 	if err := s.svc.RequestDeployApprovalWithCandidate(r.Context(), caseID, decID, releaseID, strings.TrimSpace(req.CandidateSHA)); err != nil {
 		status := http.StatusBadRequest

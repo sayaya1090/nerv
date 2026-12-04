@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
 // CI may redirect artifact downloads to object storage. Follow a signed HTTPS
@@ -30,11 +31,20 @@ func readReleaseArtifact(ctx context.Context, client *http.Client, req *http.Req
 		if err != nil || loc.Scheme != "https" || loc.User != nil || loc.Hostname() == "" {
 			return nil, errors.New("invalid artifact download location")
 		}
+		apiHost := strings.ToLower(req.URL.Hostname())
+		if apiHost != "api.github.com" && apiHost != "gitlab.com" {
+			return nil, errors.New("self-hosted CI must serve artifacts through its configured origin")
+		}
+		if err := ValidateExternalTargetURL(loc.String(), zone.Open, false); err != nil {
+			return nil, errors.New("artifact download origin is not public HTTPS")
+		}
 		download, err := http.NewRequestWithContext(ctx, http.MethodGet, loc.String(), nil)
 		if err != nil {
 			return nil, errors.New("invalid artifact URL")
 		}
-		resp, err = client.Do(download)
+		public := newSafeHTTPClient(zone.Open, false)
+		defer public.CloseIdleConnections()
+		resp, err = public.Do(download)
 		if err != nil {
 			return nil, errors.New("artifact download unavailable")
 		}

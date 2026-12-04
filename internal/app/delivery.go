@@ -402,7 +402,7 @@ func (s *Service) readSecureCrossZoneIssueBindings() (map[string]string, error) 
 
 // PlanRelease records a new Release plan & test schedule atomically via CAS and publishes its initial Markdown deliverable to Artifact Hub.
 func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string, error) {
-	if rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
+	if rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
 		return "", errors.New("deployment operations are created by the release executor")
 	}
 	if rel.State == "" {
@@ -593,6 +593,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		// and resets verification milestones & prior deploy approval so the revised scope is re-verified.
 		cur.State = delivery.ReleasePlanning
 		cur.Deployment.Rollout = nil
+		cur.Deployment.RollbackSHA = ""
 		cur.Deployment.DeployDecisionID = ""
 		for i := range cur.TestSchedule {
 			cur.TestSchedule[i].Status = delivery.MilestonePending
@@ -819,6 +820,13 @@ func (s *Service) RequestDeployApprovalWithCandidate(ctx context.Context, caseID
 	}
 	if !strings.HasPrefix(decisionID, "dec_") {
 		decisionID = "dec_" + decisionID
+	}
+	decisions, err := s.AllResolvedDecisions(ctx)
+	if err != nil {
+		return err
+	}
+	if decisions[decisionID].ConsumedByEntity != "" {
+		return errors.New("deploy approval was already consumed; request a fresh decision")
 	}
 	pinnedSHA := strings.TrimSpace(candidateSHA)
 	if pinnedSHA == "" {
@@ -1242,6 +1250,36 @@ func (s *Service) ListReleases(ctx context.Context, readerZone zone.Zone) (map[s
 	return rels, nil
 }
 
+// Consume a production approval when its external side effect is reserved. A failed
+// or unconfirmed send still consumed the authorization for that attempt.
+func consumeRolloutApproval(resolved map[string]delivery.VerifiedDecision, r delivery.Release) {
+	id := r.Deployment.DeployDecisionID
+	if r.State != delivery.ReleaseDeploying || r.Deployment.Rollout == nil || id == "" {
+		return
+	}
+	if decision, ok := resolved[id]; ok && decision.RefID == r.ReleaseID {
+		decision.ConsumedByEntity = r.ReleaseID
+		resolved[id] = decision
+	}
+}
+
+// NextDeployDecisionID returns the first unused approval ID for this release.
+func (s *Service) NextDeployDecisionID(ctx context.Context, releaseID string) (string, error) {
+	resolved, err := s.AllResolvedDecisions(ctx)
+	if err != nil {
+		return "", err
+	}
+	base := "dec_deploy_" + releaseID
+	id := base
+	for n := 2; ; n++ {
+		if _, used := resolved[id]; !used {
+			break
+		}
+		id = fmt.Sprintf("%s_%d", base, n)
+	}
+	return id, nil
+}
+
 // AllResolvedDecisions collects target-bound VerifiedDecisions (including Kind, RefID, CaseID,
 // SelectedOption, and single-use consumption tracking across global release events) so an approval
 // can NEVER be replayed across Releases, Milestones, or wrong DecisionKinds!
@@ -1284,6 +1322,7 @@ func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery
 			case ledger.ReleaseTestUpdated, ledger.ReleasePlanned:
 				var r delivery.Release
 				if json.Unmarshal(ev.Data, &r) == nil {
+					consumeRolloutApproval(resolved, r)
 					for _, ms := range r.TestSchedule {
 						targetKey := r.ReleaseID + ":" + ms.MilestoneID
 						if ms.Status == delivery.MilestoneWaived && ms.WaiveDecisionID != "" {
@@ -1505,6 +1544,7 @@ func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consisten
 				}
 				switch ev.Type {
 				case ledger.ReleasePlanned, ledger.ReleaseTestUpdated:
+					consumeRolloutApproval(snap.resolved, r)
 					for _, ms := range r.TestSchedule {
 						targetKey := r.ReleaseID + ":" + ms.MilestoneID
 						if ms.Status == delivery.MilestoneWaived && ms.WaiveDecisionID != "" {

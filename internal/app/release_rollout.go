@@ -16,6 +16,9 @@ import (
 )
 
 func (s *Service) rollbackRevision(ctx context.Context, r delivery.Release) (string, error) {
+	if delivery.ValidCommitRevision(r.Deployment.RollbackSHA) {
+		return r.Deployment.RollbackSHA, nil
+	}
 	ref := r.Deployment.RollbackRef
 	if delivery.ValidCommitRevision(ref) {
 		return ref, nil
@@ -59,6 +62,26 @@ func (s *Service) beginRollout(ctx context.Context, snap consistentDeliverySnaps
 	for _, other := range snap.releases {
 		if (other.State == delivery.ReleaseDeploying || other.State == delivery.ReleaseRollingBack) && other.Deployment.GitOpsConnector == d.GitOpsConnector && other.Deployment.GitOpsApp == d.GitOpsApp {
 			return r, fmt.Errorf("application has an active rollout in %s", other.ReleaseID)
+		}
+	}
+	if state == delivery.ReleaseDeploying {
+		anchor, err := s.rollbackRevision(ctx, r)
+		if err != nil {
+			return r, err
+		}
+		r.Deployment.RollbackSHA = anchor
+	} else {
+		report, err := s.InspectAppGitOps(ctx, r, r.Zone)
+		if err != nil {
+			return r, err
+		}
+		if report == nil || report.Error != "" || report.OperationPhase == "Running" || report.OperationPhase == "Terminating" {
+			return r, errors.New("cannot confirm the current application revision before rollback")
+		}
+		onCandidate := strings.EqualFold(report.SyncedRevision, d.CandidateSHA)
+		retryOwnRollback := r.State == delivery.ReleaseRollbackFailed && d.Rollout != nil && report.OperationID == d.Rollout.ID && strings.EqualFold(report.SyncedRevision, revision)
+		if !onCandidate && !retryOwnRollback {
+			return r, errors.New("application revision changed since this release; rollback was not dispatched")
 		}
 	}
 	r.State = state

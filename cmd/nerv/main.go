@@ -1783,7 +1783,12 @@ func cmdRelease(dataDir string, args []string) int {
 		}
 		dID := strings.TrimSpace(*decID)
 		if dID == "" {
-			dID = "dec_deploy_" + *id
+			var err error
+			dID, err = svc.NextDeployDecisionID(ctx, *id)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
 		}
 		if err := svc.RequestDeployApprovalWithCandidate(ctx, *caseID, dID, *id, strings.TrimSpace(*sha)); err != nil {
 			fmt.Fprintf(os.Stderr, "nerv release request-deploy: %v\n", err)

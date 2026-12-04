@@ -136,8 +136,63 @@ func TestPinnedRolloutRecoveryAndRollback(t *testing.T) {
 		t.Fatalf("rollback completion %s %v", done.State, err)
 	}
 	mu.Lock()
-	defer mu.Unlock()
-	if calls != 3 || revision != r.Deployment.RollbackRef {
-		t.Fatalf("calls=%d revision=%s", calls, revision)
+	initialCalls, finalRevision := calls, revision
+	mu.Unlock()
+	if initialCalls != 3 || finalRevision != r.Deployment.RollbackRef {
+		t.Fatalf("calls=%d revision=%s", initialCalls, finalRevision)
+	}
+
+	if _, err = s.UpsertProject(ctx, production); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.OpenCase(ctx, "CASE-APPROVE", "Approve rollout", zone.Secure, 10, 1); err != nil {
+		t.Fatal(err)
+	}
+	approve := func() string {
+		t.Helper()
+		decision, err := s.NextDeployDecisionID(ctx, unguarded.ReleaseID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.RequestDeployApproval(ctx, "CASE-APPROVE", decision, unguarded.ReleaseID); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.ResolveDecision(ctx, "CASE-APPROVE", decision, "approve_deploy"); err != nil {
+			t.Fatal(err)
+		}
+		return decision
+	}
+	first := approve()
+	prodRun, err := s.DeployRelease(ctx, unguarded.ReleaseID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	phase = "Failed"
+	mu.Unlock()
+	if _, err = s.ObserveReleaseRollout(ctx, prodRun); err == nil {
+		t.Fatal("expected failed deployment")
+	}
+	if _, err = s.DeployRelease(ctx, unguarded.ReleaseID, ""); err == nil {
+		t.Fatal("reused consumed approval")
+	}
+	if next := approve(); next == first {
+		t.Fatal("approval ID reused")
+	}
+	prodRun, err = s.DeployRelease(ctx, unguarded.ReleaseID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	phase = "Succeeded"
+	mu.Unlock()
+	if _, err = s.ObserveReleaseRollout(ctx, prodRun); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	revision = strings.Repeat("c", 40)
+	mu.Unlock()
+	if _, err = s.RollbackRelease(ctx, unguarded.ReleaseID, "undo older release"); err == nil {
+		t.Fatal("overwrote a newer live revision")
 	}
 }
