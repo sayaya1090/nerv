@@ -334,7 +334,7 @@ func (s *Server) manageUsers(w http.ResponseWriter, r *http.Request) {
 			}
 			slices.Sort(connNames)
 		}
-		writeNoStoreJSON(w, 200, map[string]any{"issuer": u.externalIssuer(), "users": rows, "workspaces": s.svc.Workspaces(), "repositories": s.svc.ConfiguredRepoIDs(zone.Secure), "connectors": connNames})
+		writeNoStoreJSON(w, 200, map[string]any{"issuer": u.externalIssuer(), "users": rows, "workspace_contexts": workspaceContexts(s.svc.Workspaces(), zone.Secure), "workspaces": s.svc.Workspaces(), "repositories": s.svc.ConfiguredRepoIDs(zone.Secure), "connectors": connNames})
 		return
 	}
 	var g userGrant

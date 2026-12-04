@@ -14,11 +14,11 @@
     return p;
   }
   const endpoints = {
-    inbox:"inbox", cases:"cases", seats:"seats", releases:"releases",
+    projects:"workspace/projects", inbox:"inbox", cases:"cases", seats:"seats", releases:"releases",
     agents:"agents", hub:"hub", cost:"telemetry/usage", settings:"settings"
   };
   const sections = {
-    inbox:"DECISIONS", cases:"CASES", seats:"AGENTS", releases:"RELEASES",
+    projects:"PROJECTS", inbox:"DECISIONS", cases:"CASES", seats:"AGENTS", releases:"RELEASES",
     agents:"RUNTIMES", hub:"ARTIFACTS", cost:"TELEMETRY", settings:"SETTINGS"
   };
   const modules = new Map();
@@ -74,6 +74,8 @@
       "M464.7 261.9c10.4 1.4 20.4 4.2 29.9 8.1l53-35.3 49.8 49.8-35.3 53c1.9 4.7 3.7 9.6 5 14.7s2.3 10.2 3 15.2l57.1 28.2-18.2 68-63.5-4.1c-6.3 8.2-13.7 15.6-21.9 22l4.1 63.5-68 18.2-28.2-57c-10.4-1.4-20.4-4.2-30-8.1l-52.9 35.3-49.8-49.8 35.3-53c-1.9-4.7-3.6-9.6-5-14.7s-2.3-10.2-3-15.2l-57.1-28.2 18.2-68 63.5 4.1c6.3-8.2 13.6-15.6 21.9-22l-4.1-63.4 68-18.2 28.2 57zM448.1 340a44 44 0 1 0 0 88 44 44 0 1 0 0-88zM271.7-32.9l-4.1 63.4c8.3 6.4 15.6 13.8 21.9 22l63.5-4.1 18.2 68-57.1 28.2c-.7 5.1-1.6 10.2-3 15.2-1.4 5.1-3.1 10-5 14.7l35.3 53-49.8 49.8-53-35.3c-9.5 3.9-19.6 6.6-30 8.1l-28.2 57-68-18.2 4.1-63.5c-8.3-6.4-15.6-13.8-21.9-22l-63.5 4.2-18.2-68 57.1-28.3c.7-5.1 1.7-10.2 3-15.2 1.4-5.1 3.1-10 5-14.7L42.8 28.5 92.5-21.3 145.5 14c9.5-3.9 19.6-6.6 30-8.1l28.2-57 68 18.2zM192.1 84a44 44 0 1 0 .1 88 44 44 0 1 0 -.1-88z"
     ]
   };
+  MENU_ICONS.projects = MENU_ICONS.cases;
+
   const CONFIRM_ICONS = {
     decision: ["0 0 512 512", "M267.6 4.5l207.5 80.5 19.2 7.4 1.2 20.5c2.9 50-4.9 126.3-37.3 200.9-32.7 75.2-91.1 150-189.4 192.6l-12.7 5.5-12.7-5.5C144.9 463.9 86.6 389.2 53.9 313.9 21.5 239.3 13.7 162.9 16.6 113L17.8 92.5 37 85 244.5 4.5 256 0 267.6 4.5zm45.8 165.3L227.8 287.6c-19.3-20-33.7-34.9-43.2-44.7l-34.5 33.3c6.2 6.4 27.2 28.1 63.1 65.2l19.8 20.6 16.8-23.1 102.4-140.8 14.1-19.4-38.8-28.2-14.1 19.4z"],
     prune: ["0 0 448 512", "M304-16l-160 0-24 64-120 0 0 48 448 0 0-48-120 0-24-64zM32 144l0 368 384 0 0-368-48 0 0 320-288 0 0-320-48 0zm160 72l0-24-48 0 0 224 48 0 0-200zm112 0l0-24-48 0 0 224 48 0 0-200z"],
@@ -941,6 +943,9 @@
       else {
         await render({silent: opts.silent !== false, livePulse: Boolean(opts.livePulse), refreshing:true});
       }
+      if (!dockBusy && dockSeats.length > 0) {
+        refreshDockSeats({incremental: true});
+      }
       if (opts.livePulse && $("stream").classList.contains("live")) {
         $("stream").textContent = t("shell.stream.updated","실시간 연결 - 방금 갱신");
         clearTimeout(syncPulseTimer);
@@ -1178,7 +1183,7 @@
     openConfirm("shell.confirm.deploy_title", "운영 배포 확인", "shell.apply.deploy", "배포 실행");
   }
   function rollbackRelease(releaseId,label) {
-    if (submitting || pending || !manager || zone!=="secure") return;
+    if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"rollback", releaseId, reason:"운영 콘솔 긴급 롤백"};
     $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.rollback","배포된 릴리즈를 롤백합니다: ")+label;
     openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
@@ -1276,12 +1281,13 @@
       }
     }
   }
-  function createCase(caseId, goal, details, assignedSeat, sessionId, caseZone, extRef, maxMinutes, maxCostUsd) {
+  function createCase(caseId, goal, details, assignedSeat, sessionId, caseZone, extRef, maxMinutes, maxCostUsd, projectId) {
     const cleanId = String(caseId || "").trim();
     const cleanDetails = String(details || "").trim();
     const cleanSeat = String(assignedSeat || "").trim();
     const cleanSess = String(sessionId || "").trim();
     if(workspaceID) return postManagerAction("/api/cases?zone="+encodeURIComponent(caseZone), {
+      project_id: projectId || "",
       ...(cleanId ? {case_id: cleanId} : {}),
       goal:String(goal||"").trim(),
       ...(cleanDetails ? {details:cleanDetails} : {}),
@@ -1474,6 +1480,138 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       doneNotice: res => res.test_dispatch_error || t("shell.done.release_planned", "새 릴리즈 계획을 등록했습니다 ({id}).", {id: res?.release?.release_id || ""})
     });
   }
+  register("projects", source => renderPanel($("nerv-view"), "workspace-projects", source,
+    holder => renderWorkspaceProjects(holder, source)));
+  function renderWorkspaceProjects(holder, source) {
+    const data = JSON.parse(source);
+    const scope = data.project_workspace;
+    const projects = data.workspace_projects || [];
+    const targets = data.projects || [];
+    const canEdit = data.can_manage_workspace_projects;
+    const add = (parent, tag, label) => {
+      const el = document.createElement(tag);
+      if (label) el.textContent = label;
+      parent.append(el);
+      return el;
+    };
+    const card = add(holder, "md-outlined-card");
+    card.className = "nerv-card";
+    add(card, "h2", t("releases.workProjects", "프로젝트"));
+    const picker = add(card, "select");
+    picker.setAttribute("aria-label", t("releases.workProjects", "프로젝트"));
+    for (const p of projects) picker.add(new Option(p.name, p.project_id));
+    if (canEdit) picker.add(new Option(t("projects.new", "새 프로젝트"), ""));
+    const form = add(card, "form");
+    form.className = "workspace-project-editor";
+    function render() {
+      form.replaceChildren();
+      const p = projects.find(item => item.project_id === picker.value);
+      if (!canEdit && !p) { add(form, "p", t("projects.empty", "등록된 프로젝트가 없습니다.")); return; }
+      const field = (label, tag, value) => {
+        const wrap = add(form, "label");
+        add(wrap, "span", label);
+        const control = add(wrap, tag);
+        control.value = value || "";
+        control.disabled = !canEdit;
+        return control;
+      };
+      const selection = (label, options, selected) => {
+        const group = add(form, "fieldset");
+        add(group, "legend", label);
+        const boxes = options.map(([value, title]) => {
+          const wrap = add(group, "label");
+          const input = add(wrap, "input");
+          input.type = "checkbox";
+          input.value = value;
+          input.checked = (selected || []).includes(value);
+          input.disabled = !canEdit;
+          wrap.append(document.createTextNode(title));
+          return input;
+        });
+        return () => boxes.filter(input => input.checked).map(input => input.value);
+      };
+      const id = field("ID", "input", p?.project_id);
+      id.required = true;
+      id.pattern = "[a-z0-9][a-z0-9_\\-]{0,63}";
+      if (p) id.readOnly = true;
+      const name = field(t("projects.name", "프로젝트 이름"), "input", p?.name);
+      name.required = true;
+      const description = field(t("projects.description", "프로젝트 설명"), "textarea", p?.description);
+      const repos = selection(t("projects.repositories", "저장소"), (data.project_repositories || []).map(r => [r,r]), p?.repositories);
+      const resources = add(form, "fieldset");
+      add(resources, "legend", t("projects.resources", "외부 자원"));
+      const resourceRows = add(resources, "div");
+      function addResource(connector, ref) {
+        const row = add(resourceRows, "div");
+        row.className = "project-resource-row";
+        const select = add(row, "select");
+        select.setAttribute("aria-label", t("projects.connector", "커넥터"));
+        for (const key of data.project_connectors || []) select.add(new Option(key, key));
+        if (connector) select.value = connector;
+        const input = add(row, "input");
+        input.setAttribute("aria-label", t("projects.resourceId", "자원 ID"));
+        input.placeholder = t("projects.resourceId", "자원 ID");
+        input.required = true;
+        input.value = ref;
+        select.disabled = input.disabled = !canEdit;
+        if (canEdit) {
+          const remove = add(row, "button", t("projects.removeResource", "자원 삭제"));
+          remove.type = "button";
+          remove.onclick = () => row.remove();
+        }
+      }
+      for (const item of p?.resources || []) {
+        const split = item.indexOf(":");
+        addResource(item.slice(0, split), item.slice(split + 1));
+      }
+      if (canEdit && data.project_connectors?.length) {
+        const more = add(resources, "button", t("projects.addResource", "자원 추가"));
+        more.type = "button";
+        more.onclick = () => addResource("", "");
+      }
+      const assignedElsewhere = new Set(projects.filter(project => project !== p).flatMap(project => project.deployment_targets || []));
+      const getTargets = selection(t("releases.tab.projects", "배포 대상"), targets.filter(target => !assignedElsewhere.has(target.project_id))
+        .map(target => [target.project_id, target.name + " (" + target.repo_id + ")"]), p?.deployment_targets);
+      const cases = data.project_cases?.[p?.project_id] || [];
+      if (cases.length) {
+        add(form,"h3",t("menu.cases","케이스"));
+        for (const item of cases) {
+          const link = add(form,"a",item.id + " · " + item.goal);
+          link.href = BASE + "/cases/" + encodeURIComponent(item.id);
+        }
+      }
+      if (!canEdit) return;
+      const actions = add(form, "div");
+      actions.className = "actions";
+      const save = add(actions, "button", t("projects.save", "저장"));
+      save.type = "submit";
+      const remove = p && add(actions, "button", t("projects.delete", "프로젝트 삭제"));
+      if (remove) remove.type = "button";
+      const status = add(form, "output");
+      async function persist(method) {
+        if (workspaceID !== scope || !form.isConnected || save.disabled) return;
+        const body = {project_id:id.value, name:name.value, description:description.value, repositories:repos(),
+          resources:Array.from(resourceRows.children, row => row.querySelector("select").value + ":" + row.querySelector("input").value.trim()), deployment_targets:getTargets()};
+        save.disabled = true;
+        if (remove) remove.disabled = true;
+        try {
+          await request("/api/workspace/projects", {method, headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+          if (workspaceID === scope) {
+            await refresh();
+            showToast(t("projects.saved","프로젝트에 반영했습니다."));
+          }
+        } catch (err) { status.textContent = err.message; }
+        finally { save.disabled = false; if (remove) remove.disabled = false; }
+      }
+      form.onsubmit = e => { e.preventDefault(); persist(p ? "PUT" : "POST"); };
+      if (remove) remove.onclick = () => {
+        if (window.confirm(t("projects.confirmDelete", "프로젝트를 삭제할까요?") + " " + p.name)) persist("DELETE");
+      };
+    }
+    picker.onchange = render;
+    render();
+  }
+
   function saveProject(projectJson, isUpdate, projectId, onDone) {
     const pid = String(projectId || "").trim();
     const path = isUpdate && pid ? ("/api/projects/" + encodeURIComponent(pid)) : "/api/projects";
@@ -1939,11 +2077,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/tests",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:action.confirm})});
         if (current===epoch) await refresh();
       } else if (action.kind==="deploy") {
-        await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
+        const result=await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.released === false ? t("releases.deploying","배포 반영 확인 중") : t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
       } else if (action.kind==="rollback") {
-        await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/rollback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:action.reason})});
-        if (current===epoch) {await refresh(); if(current===epoch) showNotice(t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
+        const result=await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/rollback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:action.reason})});
+        if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.rolled_back === false ? t("releases.rollingBack","롤백 반영 확인 중") : t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
       } else {
         const result=await request("/api/decisions/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action.body)});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.published?t("shell.done.published","산출물을 개방 구역에 게시했습니다."):t("shell.done.decision","결정을 기록했습니다."), false, true, "success");}
@@ -2143,6 +2281,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           $("workspace-id").value=ws?.workspace_id || "";
           $("workspace-id").readOnly=Boolean(ws);
           $("workspace-name").value=ws?.name || "";
+          $("workspace-description").value=data.workspace_contexts?.[edit.value]?.description || "";
           function choices(id,ids,selected){
             const box=$(id)?.querySelector("div");
             if(!box)return;
@@ -2191,7 +2330,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           try{
             await request("/api/workspaces",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
-              workspace_id:wsIdVal,name:wsNameVal,
+              workspace_id:wsIdVal,name:wsNameVal,description:$("workspace-description").value.trim(),
               repositories:selected("workspace-repos"),seats:pickedSeats,
               connectors:selected("workspace-connectors")
             })});
@@ -2306,27 +2445,35 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {text: body || text, contextLabel};
   }
 
-  function hydrateDockSeatHistory(inquiriesMap, preferredSessions) {
+  function hydrateDockSeatHistory(inquiriesMap, preferredSessions, incremental = false) {
     if (!inquiriesMap || typeof inquiriesMap !== "object") return;
     for (const s of dockSeats) {
       const id = s.seat_id;
-      if (Array.isArray(dockMessagesBySeat[id]) && dockMessagesBySeat[id].length > 0) continue;
+      const existing = Array.isArray(dockMessagesBySeat[id]) ? dockMessagesBySeat[id] : [];
+      if (!incremental && existing.length > 0) continue;
       const targetSession = dockSessionBySeat[id] || preferredSessions?.[id] || "";
       if (!targetSession) continue;
       const items = Array.isArray(inquiriesMap[id]) ? inquiriesMap[id] : [];
-      const source = items.filter(it => it && !it.case_id && it.session_id === targetSession);
+      const source = items.filter(it => it && it.session_id === targetSession);
       if (source.length === 0) continue;
       const seatLabel = s.display_name || s.name || id;
-      const msgs = [];
-      for (const inq of source.slice(-20)) {
+      const seenIds = new Set(existing.map(m => m.inquiryId).filter(Boolean));
+      const slice = existing.length === 0 ? source.slice(-20) : source.slice(-20);
+      const added = [];
+      for (const inq of slice) {
+        const inqId = String(inq.inquiry_id || "");
+        if (inqId && seenIds.has(inqId)) continue;
+        if (inqId) seenIds.add(inqId);
         const parsed = parseStoredDockQuestion(inq.question);
+        const ctxLabel = parsed.contextLabel || inq.case_id || "";
         if (parsed.text) {
-          msgs.push({role: "user", text: parsed.text, contextLabel: parsed.contextLabel});
+          added.push({role: "user", text: parsed.text, contextLabel: ctxLabel, inquiryId: inqId});
         }
         if (inq.answer || inq.error) {
-          msgs.push({
+          added.push({
             role: "assistant",
             seatLabel,
+            inquiryId: inqId,
             text: inq.answer || inq.error,
             thinking: inq.thinking || "",
             toolCalls: Array.isArray(inq.tool_calls) ? inq.tool_calls : [],
@@ -2339,7 +2486,22 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           });
         }
       }
-      if (msgs.length > 0) dockMessagesBySeat[id] = msgs;
+      if (added.length === 0) continue;
+      if (existing.length === 0) {
+        dockMessagesBySeat[id] = added;
+      } else {
+        for (const msg of added) {
+          existing.push(msg);
+          if (incremental) appendDockMessage(id, msg);
+        }
+        if (!dockOpen || dockSeatId !== id) {
+          const assistantAdded = added.filter(m => m.role === "assistant").length;
+          if (assistantAdded > 0) {
+            dockUnreadBySeat[id] = (dockUnreadBySeat[id] || 0) + assistantAdded;
+            updateDockHeaderCounts();
+          }
+        }
+      }
     }
   }
 
@@ -2514,7 +2676,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     titleEl.textContent = selected ? `${selected.name || selected.seat_id} (${selected.seat_id})` : "에이전트 대화";
   }
 
-  async function refreshDockSeats() {
+  async function refreshDockSeats({incremental = false} = {}) {
     const sel = $("dock-seat");
     if (!sel) return;
     try {
@@ -2533,16 +2695,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       } else if (Array.isArray(data)) {
         list = data;
       }
-      dockSeats = list
+      const nextSeats = list
         .filter(s => s && s.seat_id)
         .sort((a, b) => String(a.seat_id).localeCompare(String(b.seat_id)));
-      sel.replaceChildren();
-      for (const s of dockSeats) {
-        const opt = document.createElement("option");
-        opt.value = s.seat_id;
-        const displayName = s.display_name || s.name || "";
-        opt.textContent = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
-        sel.append(opt);
+      const seatsChanged = nextSeats.length !== dockSeats.length ||
+        nextSeats.some((s, i) => s.seat_id !== dockSeats[i]?.seat_id);
+      dockSeats = nextSeats;
+      if (!incremental || seatsChanged) {
+        sel.replaceChildren();
+        for (const s of dockSeats) {
+          const opt = document.createElement("option");
+          opt.value = s.seat_id;
+          const displayName = s.display_name || s.name || "";
+          opt.textContent = displayName && displayName !== s.seat_id ? `${displayName} (${s.seat_id})` : s.seat_id;
+          sel.append(opt);
+        }
       }
       if (!dockSeats.some(s => s.seat_id === dockSeatId)) {
         dockSeatId = dockSeats[0]?.seat_id || "";
@@ -2560,14 +2727,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       const hadRendered = Boolean($("dock-messages")?.querySelector(".dock-msg"));
       const beforeCount = Array.isArray(dockMessagesBySeat[dockSeatId]) ? dockMessagesBySeat[dockSeatId].length : 0;
-      hydrateDockSeatHistory(data?.inquiries, prefSessions);
+      hydrateDockSeatHistory(data?.inquiries, prefSessions, incremental && hadRendered);
       updateDockSeatTitle();
       const afterCount = Array.isArray(dockMessagesBySeat[dockSeatId]) ? dockMessagesBySeat[dockSeatId].length : 0;
-      if (!hadRendered || afterCount !== beforeCount) {
+      if (!hadRendered || (!incremental && afterCount !== beforeCount)) {
         renderDockMessages();
       }
     } catch {
-      dockSeats = [];
+      if (!incremental) dockSeats = [];
     }
     syncAgentDockVisibility();
   }
@@ -4092,6 +4259,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           });
           if (!dockSessionBySeat[targetSeatId] && res?.session_id) {
             dockSessionBySeat[targetSeatId] = String(res.session_id);
+          }
+          if (res?.inquiry_id) {
+            userMsg.inquiryId = String(res.inquiry_id);
+            pendingMsg.inquiryId = String(res.inquiry_id);
           }
           pendingMsg._prevEl = pendingMsg._el;
           pendingMsg.pending = false;

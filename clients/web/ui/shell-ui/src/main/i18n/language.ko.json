@@ -210,5 +210,22 @@
   "shell.apply.delete_project": "배포 대상 삭제",
   "shell.done.project_created": "새 배포 대상을 추가했습니다 ({id}).",
   "shell.done.project_updated": "배포 대상을 수정했습니다 ({id}).",
-  "shell.done.project_deleted": "배포 대상을 삭제했습니다 ({id})."
+  "shell.done.project_deleted": "배포 대상을 삭제했습니다 ({id}).",
+  "menu.projects": "프로젝트",
+  "menu.projects.short": "프로젝트",
+  "menu.projects.sub": "프로젝트별 저장소, 배포 대상과 케이스",
+  "projects.new": "새 프로젝트",
+  "projects.empty": "등록된 프로젝트가 없습니다.",
+  "projects.name": "프로젝트 이름",
+  "projects.description": "프로젝트 설명",
+  "projects.repositories": "저장소",
+  "projects.resources": "외부 자원",
+  "projects.connector": "커넥터",
+  "projects.resourceId": "자원 ID",
+  "projects.addResource": "자원 추가",
+  "projects.removeResource": "자원 삭제",
+  "projects.save": "저장",
+  "projects.delete": "프로젝트 삭제",
+  "projects.confirmDelete": "프로젝트를 삭제할까요?",
+  "projects.saved": "프로젝트에 반영했습니다."
 }

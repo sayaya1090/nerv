@@ -353,6 +353,10 @@ type CIStatusProvider interface {
 }
 
 // CIJobProvider returns job evidence from the exact run selected by CIStatusProvider.
+type CIReportProvider interface {
+	FetchReleaseReport(ctx context.Context, check delivery.CIWorkflowCheck, platform, job, path string) (delivery.TestRunReport, error)
+}
+
 type CIJobProvider interface {
 	FetchReleaseJobs(context.Context, delivery.CIWorkflowCheck) (map[string]bool, error)
 }
@@ -400,6 +404,11 @@ type GitOpsStatusProvider interface {
 	Zone() zone.Zone
 	DefaultApplication() string
 	FetchGitOpsStatus(ctx context.Context, appName, candidateSHA string) (delivery.ReleaseGitOpsReport, error)
+}
+
+// GitOpsDispatcher starts a revision-pinned sync identifiable in the provider operation history.
+type GitOpsDispatcher interface {
+	DispatchGitOpsRevision(ctx context.Context, application, revision, operationID string) error
 }
 
 // CanaryMetricsProvider is implemented by read-only observability connectors (Prometheus)

@@ -128,11 +128,12 @@ func (s *Service) DeleteProject(ctx context.Context, projectID string) error {
 	}
 	if s.store != nil {
 		rels, err := s.ListReleases(ctx, zone.Secure)
-		if err == nil {
-			for _, rel := range rels {
-				if rel.ProjectID == id && rel.State.CanUpdateMilestones() {
-					return fmt.Errorf("%w: %s (%s)", ErrProjectInUse, rel.ReleaseID, rel.State)
-				}
+		if err != nil {
+			return err
+		}
+		for _, rel := range rels {
+			if rel.ProjectID == id && (rel.State.CanUpdateMilestones() || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseRollbackFailed) {
+				return fmt.Errorf("%w: %s (%s)", ErrProjectInUse, rel.ReleaseID, rel.State)
 			}
 		}
 	}
@@ -196,6 +197,18 @@ func (s *Service) ValidateProject(ctx context.Context, projectID string) (Projec
 		conn, exists := conns[p.GitOpsConnector]
 		if !exists {
 			addCheck("gitops_connector", "error", fmt.Sprintf("GitOps 커넥터 %q가 등록되어 있지 않습니다", p.GitOpsConnector))
+		} else if _, ok := conn.(port.GitOpsStatusProvider); !ok || conn.Zone() != p.Zone {
+			addCheck("gitops_connector", "error", "배포 대상 구역에서 GitOps 상태를 조회할 수 없습니다")
+		} else if p.DeploymentMode == "sync" {
+			_, dispatch := conn.(port.GitOpsDispatcher)
+			writer, ok := conn.(outboundPolicyInspector)
+			if !dispatch || !ok || !writer.AllowsPublicPush() {
+				addCheck("gitops_connector", "error", "자동 배포에는 쓰기가 허용된 GitOps 커넥터가 필요합니다")
+			} else if err := s.enforceConnectorOutboundReadPolicy(conn, p.Zone); err != nil {
+				addCheck("gitops_connector", "error", err.Error())
+			} else {
+				addCheck("gitops_connector", "ok", fmt.Sprintf("%s · %s", p.GitOpsConnector, p.GitOpsApp))
+			}
 		} else {
 			addCheck("gitops_connector", "ok", fmt.Sprintf("GitOps 커넥터 %s (%s) 연결됨", p.GitOpsConnector, conn.Provider()))
 		}
@@ -278,12 +291,14 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 	if err := delivery.ValidateProject(p); err != nil {
 		return err
 	}
-	for _, m := range p.Milestones {
-		if m.Mode == "ci_auto" && m.Report != "" {
-			return fmt.Errorf("milestone %s requires report verification: configure its CI job to validate the report and use that job as evidence", m.MilestoneID)
-		}
-	}
 	rel.ProjectID = p.ProjectID
+	rel.Deployment.Mode = p.DeploymentMode
+	if p.DeploymentMode == "sync" {
+		if rel.Deployment.Environment != "" && rel.Deployment.Environment != p.DefaultEnvironment {
+			return errors.New("release environment does not match the configured sync target")
+		}
+		rel.Deployment.GitOpsConnector, rel.Deployment.GitOpsApp = p.GitOpsConnector, p.GitOpsApp
+	}
 	if strings.TrimSpace(rel.TargetRepoID) == "" {
 		rel.TargetRepoID = p.RepoID
 	}
@@ -342,6 +357,7 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 		m.Environment = spec.Environment
 		m.TestKind = spec.TestKind
 		m.RequiredJobs = maps.Clone(spec.Platforms)
+		m.Report, m.Required = spec.Report, slices.Clone(spec.Required)
 		m.VerifiedSHA = ""
 		if !slices.Contains(rel.Deployment.RequiredWorkflows, spec.Workflow) {
 			rel.Deployment.RequiredWorkflows = append(rel.Deployment.RequiredWorkflows, spec.Workflow)
@@ -363,6 +379,7 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 		m.Environment = spec.Environment
 		m.TestKind = spec.TestKind
 		m.RequiredJobs = maps.Clone(spec.Platforms)
+		m.Report, m.Required = spec.Report, slices.Clone(spec.Required)
 		m.Status = delivery.MilestonePending
 		m.VerifiedSHA = ""
 	}

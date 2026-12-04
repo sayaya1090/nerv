@@ -156,5 +156,17 @@
   "releases.proj.advToggle": "Detailed pipeline & milestone settings",
   "releases.proj.secDeploy": "Deploy environment & strategy",
   "releases.s101": "Select cases to include (same repository only)",
-  "releases.s104": "Select solved cases from the same repository to bundle a release"
+  "releases.s104": "Select solved cases from the same repository to bundle a release",
+  "releases.workProjects": "Projects",
+  "releases.deployMode": "Deployment mode",
+  "releases.syncHelp": "Sync deploys the approved commit to the GitOps application and tracks its health.",
+  "releases.deploying": "Verifying deployment",
+  "releases.rollingBack": "Verifying rollback",
+  "releases.deployFailed": "Deployment failed",
+  "releases.rollbackFailed": "Rollback failed",
+  "releases.reportPath": "Test report path (optional)",
+  "releases.addRequiredTest": "Add required test",
+  "releases.testID": "Test ID",
+  "releases.requiredPlatforms": "Required platforms (comma separated)",
+  "releases.fileFallback": "Repository file with console fallback"
 }

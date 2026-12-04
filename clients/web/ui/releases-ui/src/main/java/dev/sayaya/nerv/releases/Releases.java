@@ -126,7 +126,7 @@ public class Releases implements EntryPoint {
 
         if (Host.canManage() || bool(payload,"can_plan_workspace_release")) {
             panel("plan", () -> renderPlanReleasePanel(payload, cases, issues, projects),
-                    cases, issues, projects, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"), payload.get("release_targets"),
+                    cases, issues, projects, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"), payload.get("release_targets"), payload.get("workspace_contexts"), payload.get("target_projects"),
                     new ArrayList<>(selectedCases), selectedRepo, selectedProjectId, planOpen, editingReleaseId);
         }
 
@@ -155,7 +155,7 @@ public class Releases implements EntryPoint {
         boolean workspaceTests = bool(payload, "can_operate_workspace_release");
         panel("milestones", () -> renderMilestoneKanban(releases, cases, workspaceTests), releases, cases, workspaceTests, showFinalizedMilestones);
         if (!releases.isEmpty()) {
-            panel("releases", () -> renderReleaseKanban(releases, cases, Host.canManage() || workspaceTests), releases, cases, workspaceTests, showArchivedReleases, new ArrayList<>(loadArchivedReleases()));
+            panel("releases", () -> renderReleaseKanban(releases, cases, Host.canManage() || workspaceTests, Host.canManage() || bool(payload,"can_rollback_workspace_release")), releases, cases, workspaceTests, payload.get("can_rollback_workspace_release"), showArchivedReleases, new ArrayList<>(loadArchivedReleases()));
         }
         syncActiveTabPanels();
     }
@@ -752,7 +752,15 @@ public class Releases implements EntryPoint {
             JSONObject scope = new JSONObject();
             scope.put("candidate", new JSONString(fieldValue(shaInput).trim()));
             scope.put("baseline", new JSONString(fieldValue(rbInput).trim()));
-            if (targetProfile != null) scope.put("target", targetProfile);
+            if (targetProfile != null) {
+                scope.put("target", targetProfile);
+                JSONObject context = obj(payload,"workspace_contexts");
+                if (context != null && context.get(str(targetProfile,"workspace_id")) != null)
+                    scope.put("workspace",context.get(str(targetProfile,"workspace_id")));
+                JSONObject owners = obj(payload,"target_projects");
+                if (owners != null && owners.get(str(targetProfile,"project_id")) != null)
+                    scope.put("project", owners.get(str(targetProfile,"project_id")));
+            }
             if (previousPlan != null && previousPlan.get("test_schedule") != null) scope.put("previous_steps", previousPlan.get("test_schedule"));
             scope.put("cases", selectedReleaseItems(payload,"cases","case_id",fieldValue(casesInput)));
             scope.put("issues", selectedReleaseItems(payload,"issues","issue_id",fieldValue(issuesInput)));
@@ -1379,7 +1387,7 @@ public class Releases implements EntryPoint {
         finishKanban(lanes);
     }
 
-    private void renderReleaseKanban(List<JSONObject> releases, List<JSONObject> cases, boolean canManage) {
+    private void renderReleaseKanban(List<JSONObject> releases, List<JSONObject> cases, boolean canManage, boolean canRevert) {
         Set<String> archivedIds = loadArchivedReleases();
         int archivedCount = 0;
         for (JSONObject row : releases) {
@@ -1425,7 +1433,7 @@ public class Releases implements EntryPoint {
 
             HTMLElement target;
             if ("testing".equals(state)) target = laneTest;
-            else if ("ready_for_deploy".equals(state)) target = laneReady;
+            else if ("ready_for_deploy".equals(state) || "deploying".equals(state) || "rolling_back".equals(state) || state.endsWith("_failed")) target = laneReady;
             else if ("released".equals(state) || "rolled_back".equals(state)) target = laneShipped;
             else target = lanePlan;
 
@@ -1440,6 +1448,8 @@ public class Releases implements EntryPoint {
             externalLinks(c, values(row, "external_links"));
             renderCIReport(c, obj(row, "ci_report"));
             renderGitOpsReport(c, obj(row, "gitops_report"));
+            JSONObject rollout = obj(obj(r,"deployment"),"rollout");
+            if (rollout != null && !str(rollout,"error").isEmpty()) add(c,"blockquote",str(rollout,"error"));
             renderCanaryReport(c, obj(row, "canary_report"));
             renderPublishedDocs(c, values(row, "published_docs"));
             field(c, Labels.t("releases.s039", "배포 준비"), isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s029", "대기"));
@@ -1451,7 +1461,9 @@ public class Releases implements EntryPoint {
             }
             if (canManage) {
                 boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
-                if (!isReady && !isFinalized) {
+                boolean inFlight = "deploying".equals(state) || "rolling_back".equals(state);
+                boolean rollbackFailed = "rollback_failed".equals(state);
+                if (!isReady && !isFinalized && !inFlight && !rollbackFailed) {
                     JSONObject dep = obj(r, "deployment");
                     String defCase = dep == null ? "" : str(dep, "deploy_case_id");
                     if (defCase.isEmpty()) {
@@ -1486,9 +1498,9 @@ public class Releases implements EntryPoint {
                     }, true, Icons.ROCKET_SOLID, false);
                     reqBtn.classList.add("request-deploy-btn");
                 }
-                boolean canEdit = !isFinalized;
-                boolean canDeploy = isReady && !isFinalized;
-                boolean canRollback = Host.canManage() && "released".equals(state);
+                boolean canEdit = !isFinalized && !inFlight && !rollbackFailed;
+                boolean canDeploy = isReady && canEdit;
+                boolean canRollback = canRevert && ("released".equals(state) || rollbackFailed);
                 boolean canVault = bool(row, "can_export_vault");
                 boolean canWiki = bool(row, "can_publish_wiki");
                 if (canEdit || canDeploy || canRollback || canVault || canWiki || isFinalized) {
@@ -1607,6 +1619,10 @@ public class Releases implements EntryPoint {
             case "planning": return Labels.t("releases.s049", "출시 계획");
             case "code_freeze": return Labels.t("releases.s050", "코드 프리즈");
             case "testing": return Labels.t("releases.s051", "통합 검증");
+            case "deploying": return Labels.t("releases.deploying","배포 반영 확인 중");
+            case "rolling_back": return Labels.t("releases.rollingBack","롤백 반영 확인 중");
+            case "deploy_failed": return Labels.t("releases.deployFailed","배포 실패");
+            case "rollback_failed": return Labels.t("releases.rollbackFailed","롤백 실패");
             case "ready_for_deploy": return Labels.t("releases.s052", "배포 대기");
             case "released": return Labels.t("releases.s053", "배포 완료");
             case "rolled_back": return Labels.t("releases.s054", "롤백됨");

@@ -31,6 +31,7 @@ func (m MilestoneSource) Valid() bool {
 
 // ProjectMilestoneSpec defines one default release verification milestone on a Project.
 type ProjectMilestoneSpec struct {
+	Required    []TestRequirement `json:"required,omitempty"`
 	Environment string            `json:"environment,omitempty"`
 	TestKind    string            `json:"test_kind,omitempty"`
 	MilestoneID string            `json:"milestone_id"`
@@ -45,6 +46,7 @@ type ProjectMilestoneSpec struct {
 // Project groups a repository, CI/GitOps/canary/doc connectors, default planner seat,
 // deployment defaults, and release milestone policy into a reusable release automation profile.
 type Project struct {
+	DeploymentMode     string                 `json:"deployment_mode,omitempty"`
 	WorkspaceID        string                 `json:"workspace_id,omitempty"`
 	ProjectID          string                 `json:"project_id"`
 	Name               string                 `json:"name"`
@@ -68,6 +70,10 @@ type Project struct {
 	RepoMilestoneFile  string                 `json:"repo_milestone_file,omitempty"`  // default ".nerv/release-milestones.toml"
 	Milestones         []ProjectMilestoneSpec `json:"milestones,omitempty"`
 }
+
+var commitRevisionPattern = regexp.MustCompile("^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
+
+func ValidCommitRevision(value string) bool { return commitRevisionPattern.MatchString(value) }
 
 var projectIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
@@ -153,6 +159,12 @@ func NormalizeProject(p Project) Project {
 
 // ValidateProject enforces structural invariants for a release Project profile.
 func ValidateProject(p Project) error {
+	if p.DeploymentMode != "" && p.DeploymentMode != "record" && p.DeploymentMode != "sync" {
+		return errors.New("invalid deployment mode")
+	}
+	if p.DeploymentMode == "sync" && (p.GitOpsConnector == "" || p.GitOpsApp == "") {
+		return errors.New("sync requires a GitOps connector and application")
+	}
 	p = NormalizeProject(p)
 	if !projectIDPattern.MatchString(p.ProjectID) {
 		return fmt.Errorf("invalid project_id %q (use lowercase letters, digits, '.', '_', '-')", p.ProjectID)
@@ -197,6 +209,9 @@ func ValidateProject(p Project) error {
 			return fmt.Errorf("duplicate milestone_id %q", m.MilestoneID)
 		}
 		seen[m.MilestoneID] = true
+		if err := m.validateReport(); err != nil {
+			return fmt.Errorf("milestone %s: %w", m.MilestoneID, err)
+		}
 		switch m.Mode {
 		case "manual", "ci_auto":
 		default:
@@ -250,6 +265,9 @@ func (p Project) LastDeployedTag(releases map[string]Release) string {
 		if at.After(latest) || at.Equal(latest) && r.ReleaseID > chosen.ReleaseID {
 			latest, chosen = at, r
 		}
+	}
+	if p.DeploymentMode == "sync" && ValidCommitRevision(chosen.Deployment.CandidateSHA) {
+		return chosen.Deployment.CandidateSHA
 	}
 	return chosen.Version
 }

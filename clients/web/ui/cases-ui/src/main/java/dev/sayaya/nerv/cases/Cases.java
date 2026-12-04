@@ -62,7 +62,7 @@ public class Cases implements EntryPoint {
         }
 
         if (detail.isEmpty() && (Host.canManage() || bool(payload, "can_create_workspace_case"))) {
-            panel("create", () -> renderCreateCasePanel(payload, rows.isEmpty()), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats", "workspace_seats", "zone", "can_create_workspace_case"));
+            panel("create", () -> renderCreateCasePanel(payload, rows.isEmpty()), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats", "workspace_seats", "workspace_projects", "zone", "can_create_workspace_case"));
         }
         if (detail.isEmpty() && (Host.canManage() || bool(payload, "can_sync_workspace_issues") || !values(payload, "issues").isEmpty())) {
             JSONArray targets = new JSONArray();
@@ -198,6 +198,14 @@ public class Cases implements EntryPoint {
         zoneSelect.addEventListener("change", evt -> populateSeatsForZone.run());
         grid.appendChild(seatSelect);
 
+        HTMLElement project = add(grid,"md-outlined-select","");
+        project.setAttribute("label",Labels.t("menu.projects","프로젝트"));
+        appendSelectOption(project,"",Labels.t("cases.noProject","프로젝트 미지정"),true);
+        for (JSONValue value : values(payload,"workspace_projects")) {
+            JSONObject pr = value.isObject();
+            if (pr != null) appendSelectOption(project,str(pr,"project_id"),str(pr,"name"),false);
+        }
+        if (values(payload,"workspace_projects").isEmpty()) project.setAttribute("hidden","");
         HTMLElement goalInput = textField(grid, Labels.t("cases.s193", "목표 요약 (필수)"),
                 Labels.t("cases.s074", "예: 결제 웹훅 지연 원인 조사 및 수정"), Icons.COMPASS_DRAFTING);
         goalInput.id = "new-case-goal";
@@ -266,7 +274,7 @@ public class Cases implements EntryPoint {
             try { cost = Double.parseDouble(fieldValue(costInput).trim()); } catch (Exception ignored) {}
             createOpen = false;
             String pickedSess = (createSessTouched[0] || createSessBox.isCreatingNew()) ? createSessBox.currentSession() : "";
-            Host.createCase(cid, goal, details, fieldValue(seatSelect), pickedSess, fieldValue(zoneSelect), fieldValue(extInput), mins, cost);
+            Host.createCase(cid, goal, details, fieldValue(seatSelect), pickedSess, fieldValue(zoneSelect), fieldValue(extInput), mins, cost,fieldValue(project));
         }, true, Icons.PLUS, false).id = "submit-new-case";
 
         root().appendChild(panel);
@@ -1297,7 +1305,7 @@ public class Cases implements EntryPoint {
         dynamicStageStepper(track, parseCaseSteps(row), state);
 
         String resolvedDetailSess = resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
-        panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess, fields(row, "details", "assigned_seat", "assigned_session",
+        panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess, fields(row, "project_id", "details", "assigned_seat", "assigned_session",
                 "gates_passed", "gates_total", "appetite", "forecast", "max_retries", "evidence_secured", "pact_id", "gate_tasks", "decisions"));
         List<String> openDecisionIds = new ArrayList<>();
         for (JSONValue item : values(row, "decisions")) {
@@ -1472,6 +1480,7 @@ public class Cases implements EntryPoint {
         }
         HTMLElement metricsGrid = add(root(), "div", "");
         metricsGrid.className = "case-metrics-grid";
+        if (!str(row,"project_id").isEmpty()) field(metricsGrid, Labels.t("menu.projects","프로젝트"), str(row,"project_id"));
         String detailAssignedSeat = str(row, "assigned_seat");
         String detailAssignedSess = str(row, "assigned_session");
         if (!detailAssignedSeat.isEmpty()) {

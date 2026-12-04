@@ -32,6 +32,8 @@ final class ReleaseProjects {
         String mode;
         String workflow;
         String platformsCsv;
+        String report = "";
+        final List<JSONObject> required = new ArrayList<>();
         String environment = "", testKind = "", trigger = "observe";
 
         MilestoneDraft(String id, String title, String mode, String workflow, String platformsCsv) {
@@ -78,7 +80,7 @@ final class ReleaseProjects {
         draftRepoId = str(proj, "repo_id").trim();
         advancedOpen = true;
         String src = str(proj, "milestone_source").trim();
-        draftMilestoneSource = "repo_file".equals(src) ? src : "inline";
+        draftMilestoneSource = src.isEmpty() || "project_config".equals(src) ? "inline" : src;
         draftMilestones.clear();
         for (JSONObject ms : objects(proj, "milestones")) {
             draftMilestones.add(new MilestoneDraft(
@@ -92,6 +94,8 @@ final class ReleaseProjects {
             draft.environment = str(ms, "environment");
             draft.testKind = str(ms, "test_kind");
             draft.trigger = str(ms, "trigger");
+            draft.report = str(ms, "report");
+            draft.required.addAll(objects(ms, "required"));
         }
         formOpen = true;
         onRerender.run();
@@ -475,6 +479,8 @@ final class ReleaseProjects {
                 ? textField(pipeGrid, "proj-planner", Labels.t("releases.proj.plannerSeat", "기본 계획 에이전트 (선택)"), "builder", initPlanner)
                 : selectField(pipeGrid, "proj-planner", Labels.t("releases.proj.plannerSeat", "기본 계획 에이전트 (선택)"), initPlanner, seatIds, true);
 
+        HTMLElement modeInput = selectField(pipeGrid, "proj-deployment-mode", Labels.t("releases.deployMode", "배포 실행 방식"), isUpdate && "sync".equals(str(editing,"deployment_mode")) ? "sync" : "record", Arrays.asList("record","sync"), false);
+        add(pipeGrid,"small",Labels.t("releases.syncHelp","sync를 선택하면 승인된 커밋을 GitOps 앱에 배포하고 실제 반영을 확인합니다."));
         String initGitOps = isUpdate ? str(editing, "gitops_connector").trim() : "";
         HTMLElement gitOpsInput = gitOpsConns.isEmpty()
                 ? textField(pipeGrid, "proj-gitops", Labels.t("releases.proj.gitopsConn", "GitOps 커넥터 (선택)"), "argocd", initGitOps)
@@ -506,7 +512,7 @@ final class ReleaseProjects {
 
         HTMLElement msSourceSelect = selectField(msGrid, "proj-ms-source",
                 Labels.t("releases.proj.msSource", "마일스톤 정의 방식"),
-                draftMilestoneSource, Arrays.asList("inline", "repo_file"), false);
+                draftMilestoneSource, Arrays.asList("inline", "repo_file", "repo_file_with_fallback", "manual"), false);
 
         String initMsFile = isUpdate && !str(editing, "repo_milestone_file").trim().isEmpty()
                 ? str(editing, "repo_milestone_file").trim() : ".nerv/release-milestones.toml";
@@ -529,7 +535,7 @@ final class ReleaseProjects {
             String canConn = curState[5];
             String pl = curState[6];
             String msFileVal = curState[7];
-            String msDesc = "repo_file".equals(draftMilestoneSource)
+            String msDesc = draftMilestoneSource.startsWith("repo_file")
                     ? "저장소 파일 (" + (msFileVal.isEmpty() ? ".nerv/release-milestones.toml" : msFileVal) + ")"
                     : ("마일스톤 " + draftMilestones.size() + "개");
 
@@ -551,14 +557,14 @@ final class ReleaseProjects {
         };
 
         Runnable syncSourceVisibility = () -> {
-            boolean isRepoFile = "repo_file".equals(draftMilestoneSource);
+            boolean isRepoFile = draftMilestoneSource.startsWith("repo_file");
             msFileInput.style.setProperty("display", isRepoFile ? "" : "none");
-            inlineWrap.style.setProperty("display", isRepoFile ? "none" : "");
+            inlineWrap.style.setProperty("display", "repo_file".equals(draftMilestoneSource) ? "none" : "");
             refreshSummary.run();
         };
         msSourceSelect.addEventListener("change", evt -> {
             String v = fieldValue(msSourceSelect).trim();
-            draftMilestoneSource = "repo_file".equals(v) ? "repo_file" : "inline";
+            draftMilestoneSource = v;
             syncSourceVisibility.run();
         });
 
@@ -614,6 +620,15 @@ final class ReleaseProjects {
                 platWrap.className = "proj-field-with-chips";
                 HTMLElement mPlatEl = textField(platWrap, "", Labels.t("releases.proj.msPlatforms", "플랫폼 매핑 (선택, os=job)"), "linux=e2e-linux, macos=e2e-macos", m.platformsCsv);
                 mPlatEl.addEventListener("input", e -> m.platformsCsv = fieldValue(mPlatEl).trim());
+                HTMLElement report = textField(sub, "", Labels.t("releases.reportPath", "테스트 보고서 경로 (선택)"), "results.json", m.report);
+                report.addEventListener("input", e -> m.report = fieldValue(report).trim());
+                HTMLElement rules = add(sub, "div", "");
+                for (JSONObject rule : m.required) renderTestRule(rules, m, rule);
+                action(sub, Labels.t("releases.addRequiredTest", "필수 테스트 추가"), () -> {
+                    JSONObject rule = new JSONObject();
+                    m.required.add(rule);
+                    renderTestRule(rules, m, rule);
+                }, false);
                 Runnable syncRowMode = () -> {
                     boolean auto = "ci_auto".equals(m.mode);
                     sub.style.setProperty("display", auto ? "" : "none");
@@ -706,6 +721,7 @@ final class ReleaseProjects {
             body.put("default_environment", new JSONString(fieldValue(envSelect).trim()));
             body.put("default_strategy", new JSONString(fieldValue(stratSelect).trim()));
             body.put("ci_connector", new JSONString(fieldValue(ciInput).trim()));
+            body.put("deployment_mode",new JSONString(fieldValue(modeInput)));
             body.put("gitops_connector", new JSONString(fieldValue(gitOpsInput).trim()));
             body.put("gitops_app", new JSONString(fieldValue(gitOpsAppInput).trim()));
             body.put("canary_connector", new JSONString(fieldValue(canaryInput).trim()));
@@ -714,9 +730,10 @@ final class ReleaseProjects {
             if (cw > 0) body.put("canary_window", new JSONString(cw+"m"));
             body.put("default_planner_seat", new JSONString(fieldValue(plannerInput).trim()));
             body.put("milestone_source", new JSONString("inline".equals(draftMilestoneSource) ? "project_config" : draftMilestoneSource));
-            if ("repo_file".equals(draftMilestoneSource)) {
+            if (draftMilestoneSource.startsWith("repo_file")) {
                 body.put("repo_milestone_file", new JSONString(fieldValue(msFileInput).trim()));
-            } else {
+            }
+            {
                 JSONArray msArr = new JSONArray();
                 int idx = 0;
                 for (MilestoneDraft m : draftMilestones) {
@@ -731,6 +748,12 @@ final class ReleaseProjects {
                         mo.put("environment", new JSONString(m.environment));
                         mo.put("test_kind", new JSONString(m.testKind));
                         mo.put("trigger", new JSONString(m.trigger.isEmpty() ? "observe" : m.trigger));
+                    }
+                    if ("ci_auto".equals(m.mode)) {
+                        if (!m.report.isEmpty()) mo.put("report", new JSONString(m.report));
+                        JSONArray required = new JSONArray();
+                        for (JSONObject rule : m.required) required.set(required.size(), rule);
+                        if (required.size() > 0) mo.put("required", required);
                     }
                     JSONObject platMap = parsePlatformsCsv(m.platformsCsv);
                     if (platMap != null) {
@@ -840,7 +863,31 @@ final class ReleaseProjects {
         return sel;
     }
 
+    private void renderTestRule(HTMLElement parent, MilestoneDraft milestone, JSONObject rule) {
+        HTMLElement row = add(parent, "div", "");
+        row.className = "proj-form-grid";
+        HTMLElement test = textField(row, "", Labels.t("releases.testID", "테스트 ID"), "", str(rule, "test_id"));
+        test.addEventListener("input", e -> rule.put("test_id", new JSONString(fieldValue(test).trim())));
+        List<String> names = new ArrayList<>();
+        for (JSONValue value : values(rule, "platforms")) {
+            if (value.isString() != null) names.add(value.isString().stringValue());
+        }
+        HTMLElement platforms = textField(row, "", Labels.t("releases.requiredPlatforms", "필수 플랫폼 (쉼표로 구분)"), "", String.join(", ", names));
+        platforms.addEventListener("input", e -> {
+            JSONArray selected = new JSONArray();
+            for (String name : fieldValue(platforms).split(",")) {
+                if (!name.trim().isEmpty()) selected.set(selected.size(), new JSONString(name.trim()));
+            }
+            rule.put("platforms", selected);
+        });
+        action(row, Labels.t("releases.proj.msRemove", "삭제"), () -> {
+            milestone.required.remove(rule);
+            row.remove();
+        }, false);
+    }
+
     private static String optionDisplayLabel(String v) {
+        if ("repo_file_with_fallback".equals(v)) return Labels.t("releases.fileFallback", "저장소 파일 우선, 없으면 콘솔 설정 사용");
         if ("inline".equals(v)) return Labels.t("releases.proj.srcInline", "콘솔 직접 관리 (inline)");
         if ("repo_file".equals(v)) return Labels.t("releases.proj.srcRepoFile", "저장소 파일 참조 (repo_file)");
         if ("ci_auto".equals(v)) return Labels.t("releases.proj.modeAuto", "CI 자동 판정");

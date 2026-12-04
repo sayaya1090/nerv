@@ -117,19 +117,19 @@ func toolsList() []any {
 		},
 		map[string]any{
 			"name": "nerv_workspace_overview",
-			"description": "Call this proactively when the operator asks about current NERV configuration, workspaces, repositories, external connectors (GitHub/GitLab/CI/Jira/Confluence status without secrets), deployment targets (projects), provisioned agent seats, or team R&R, OR before answering any question that depends on what resources exist in the current zone.",
+			"description": "Inspect accessible workspaces, projects, repositories, connectors, deployment targets, agents and team responsibilities.",
 			"inputSchema": schema(map[string]any{}, []string{}),
 		},
 		map[string]any{
 			"name": "nerv_runtime_overview",
-			"description": "Call this proactively when the operator asks about live runtime operations: currently running cases/sessions (active_runs), running peer delegations (delegates), scheduler/cron/webhook status (scheduler), token/USD cost usage (usage), document/knowledge vaults (vaults), or system health checks (doctor, secure zone only). Pass section='all' (default) or a specific section to focus the response.",
+			"description": "Inspect current agent runs, scheduler status, usage, vaults or health. The section argument selects the relevant data.",
 			"inputSchema": schema(map[string]any{
 				"section": enumField([]string{"all", "runs", "scheduler", "cost", "vaults", "doctor"}, "Optional section filter: 'all' (default), 'runs', 'scheduler', 'cost', 'vaults', or 'doctor'."),
 			}, []string{}),
 		},
 		map[string]any{
 			"name": "nerv_case_overview",
-			"description": "Call this proactively when the operator asks about cases, synced external issues (pulled from GitHub/GitLab/Jira/Linear connectors), 'why is this case stuck?', 'what is waiting in inbox?', or references a CASE-* or ISS-* ID. Omit case_id/issue_id to list both cases and synced external issues (with optional workspace_id or query filter). Provide case_id for full case details + linked issues, or issue_id for full external issue body, labels, and links.",
+			"description": "List cases and synced issues, or inspect a case and its linked issues, decisions, steps and recent output by ID.",
 			"inputSchema": schema(map[string]any{
 				"case_id":      strField("Exact case ID (e.g. CASE-18) to inspect in full detail including linked issues, Todo steps, pending decisions, and recent outputs."),
 				"issue_id":     strField("Exact synced external issue ID (e.g. ISS-EXT-...) to inspect its full body, synced comments (discussion replies), labels, source repo, and external links."),
@@ -139,14 +139,14 @@ func toolsList() []any {
 		},
 		map[string]any{
 			"name": "nerv_release_overview",
-			"description": "Call this proactively when the operator asks 'why is this release blocked?', 'what checks are left?', 'what is in this release?', or references a REL-* ID or deployment target. Returns live readiness status (ready boolean and exact human-readable blockers), test milestones, included cases/issues, candidate SHA, and CI dispatches. Omit release_id to list all deployment targets and releases with their blockers.",
+			"description": "Inspect release readiness, blockers, verification milestones, candidate revision and included changes. Omit release_id to list targets and releases.",
 			"inputSchema": schema(map[string]any{
 				"release_id": strField("Exact release ID (e.g. REL-42) to inspect in full detail including readiness blockers and test schedule. Omit to list all releases in the current zone."),
 			}, []string{}),
 		},
 		map[string]any{
 			"name": "nerv_release_update_plan",
-			"description": "Modify mutable fields of a non-finalized release (version, title, candidate_sha, rollback_ref, included_cases, included_issues). Call ONLY when the operator explicitly asks to fix, add, remove, or update a release plan. Always inspect the release with nerv_release_overview first so you do not overwrite unrelated items, change only what was requested, do NOT auto-deploy or advance to the next workflow stage, and follow up with nerv_ui_guide to point the operator to the updated release.",
+			"description": "Apply explicitly requested fields to a non-finalized release plan. Included case and issue arrays replace their previous lists. Saves the plan without deploying.",
 			"inputSchema": schema(map[string]any{
 				"release_id":      strField("Required target release ID (e.g. REL-42)."),
 				"version":         strField("Optional new version string (e.g. v2.4.0)."),
@@ -172,7 +172,7 @@ func toolsList() []any {
 		},
 		map[string]any{
 			"name": "nerv_ui_guide",
-			"description": "Visually guide the operator, run interactive multi-step walkthroughs, or pre-fill form fields directly inside the NERV web console! Call this proactively whenever: (1) the operator asks where a setting/menu/feature is ('어디서 설정해?', '워크스페이스 어디서 바꿔?'), (2) the operator asks HOW to do a multi-step workflow or onboarding ('처음 설정 어떻게 해?', '릴리즈 절차 알려줘', '새 서비스 등록 순서 알려줘') — emit a SEQUENTIAL TOUR by putting multiple 'attention' steps (interleaved with 'navigate' or 'fill' across screens!) in one 'commands' array; the console automatically turns 2+ 'attention' commands into an interactive step-by-step walkthrough ('단계 1/3 -> 다음 -> 단계 2/3 -> 완료'), pausing for the user to click '다음' between steps! Example sequential tour: [{\"type\":\"navigate\",\"path\":\"/settings\"},{\"type\":\"attention\",\"selector\":\"#add-repo-btn\",\"style\":\"spotlight\",\"message\":\"1단계: 먼저 Git 저장소를 등록합니다.\"},{\"type\":\"navigate\",\"path\":\"/releases\"},{\"type\":\"attention\",\"selector\":\"#rel-tab-projects\",\"style\":\"spotlight\",\"message\":\"2단계: 배포 대상을 구성합니다.\"},{\"type\":\"attention\",\"selector\":\"#submit-new-release\",\"style\":\"coachmark\",\"message\":\"3단계: 새 릴리즈를 등록합니다.\"}], (3) you explain why a specific release/case/card is blocked and want to highlight it on screen, or (4) the operator asks you to fill in example values or set up a form (text, dropdowns, chips, checkboxes). SAFETY RULE: 'fill' never fills secrets/passwords and NEVER clicks submit/save/delete buttons; end with 'attention' on the submit button so the operator reviews and saves.",
+			"description": "Navigate, highlight an item, guide the operator through multiple steps, or pre-fill non-sensitive fields. Ordered attention steps form a walkthrough. The operator reviews and submits forms.",
 			"inputSchema": schema(map[string]any{
 				"commands": map[string]any{
 					"type":        "array",
@@ -199,7 +199,7 @@ func toolsList() []any {
 		},
 		map[string]any{
 			"name":        "nerv_render_diagram",
-			"description": "Render an interactive Mermaid diagram directly in the operator's NERV console chat drawer. Call this proactively whenever explaining architecture, workflows, case dependency graphs, release pipelines, sequence flows, or state transitions where a visual diagram is clearer than prose. Supported Mermaid types: flowchart/graph, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram. LAYOUT TIP: Because the console chat drawer is a narrow vertical sidebar (~380px wide), strongly prefer top-down layouts ('flowchart TD' / 'graph TD') over wide horizontal ('LR') chains, keep node labels concise (break long labels with <br/>), and avoid deeply nested wide subgraphs so text stays crisp and readable without heavy scrolling.",
+			"description": "Render a Mermaid diagram in the chat drawer. Top-down layouts and short labels fit the narrow view.",
 			"inputSchema": schema(map[string]any{
 				"title":   strField("Short human-readable title for the diagram (e.g. '릴리즈 배포 승인 흐름')."),
 				"mermaid": strField("Valid Mermaid diagram source code without triple backticks (prefer 'flowchart TD\\n  A[후보 커밋] --> B[CI 검증] --> C[승인]'). Quote node labels containing parentheses or brackets."),
@@ -233,7 +233,7 @@ func (s *Server) serve(c io.ReadWriter) {
 				"protocolVersion": version,
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 				"serverInfo":      map[string]string{"name": "nerv", "version": "1"},
-				"instructions":    "NERV Operations Console & Multi-Agent MCP Server. PROACTIVE PLAYBOOK: (1) Never guess NERV status or UI locations — call nerv_release_overview, nerv_case_overview, nerv_workspace_overview, nerv_runtime_overview, or nerv_system_guide FIRST to inspect live state, synced external issues, runtime/scheduler/cost/health, and blockers. (2) When the operator asks where to find a menu/setting or why a specific item is blocked, call nerv_ui_guide (e.g. navigate + attention with style='spotlight' or 'coachmark') so the web console visually highlights the exact target. When explaining a multi-step procedure, setup sequence, or onboarding flow, emit multiple navigate + attention steps in one nerv_ui_guide call — the console runs them automatically as an interactive 'Step 1/N -> Next -> Done' sequential walkthrough! (3) When the operator asks to pre-fill a form with example values or requested settings, call nerv_system_guide to verify exact selectors and use nerv_ui_guide with type='fill' (supports text, dropdowns, chips, checkboxes) followed by 'attention' on the submit button — never fill secrets/passwords and never auto-submit. (4) When the operator explicitly asks to fix/change a release or milestone, read it first via nerv_release_overview, apply only the requested change via nerv_release_update_plan or nerv_release_update_milestone, summarize the change in one line, and call nerv_ui_guide to highlight the updated item — never auto-advance to deployment or approval. (5) If the target item is ambiguous, list candidates first and ask one short clarifying question. (6) For Git case assignments, use open_worktree before editing, close_worktree after testing, list_todos/update_todos for plan revisions, and team_roles/list_peers/request_work for peer handoffs.",
+				"instructions": "NERV exposes console data, UI guidance and scoped release operations. Git case assignments use open_worktree and close_worktree. For a peer handoff, discover teammates with team_roles/list_peers and delegate with request_work.",
 			}
 		case "ping":
 			result = map[string]any{}

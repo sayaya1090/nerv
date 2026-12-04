@@ -366,16 +366,23 @@ func (s *Service) mcpWorkspaceOverview(ctx context.Context, st archetype.Seat) (
 		roles = TeamRoles{}
 	}
 
+	projectCatalog := map[string]map[string]workspace.Project{}
+	if z == zone.Secure {
+		for _, ws := range workspaces {
+			projectCatalog[ws.ID] = ws.Projects
+		}
+	}
 	return map[string]any{
-		"zone":               string(z),
-		"current_seat_id":    st.SeatID,
-		"deployment_tier":    s.DeploymentTier(),
-		"workspaces":         workspaces,
-		"repositories":       repos,
-		"connectors":         connectors,
-		"deployment_targets": targets,
-		"seats":              seats,
-		"team_roles":         roles,
+		"projects_by_workspace": projectCatalog,
+		"zone":                  string(z),
+		"current_seat_id":       st.SeatID,
+		"deployment_tier":       s.DeploymentTier(),
+		"workspaces":            workspaces,
+		"repositories":          repos,
+		"connectors":            connectors,
+		"deployment_targets":    targets,
+		"seats":                 seats,
+		"team_roles":            roles,
 	}, nil
 }
 
@@ -806,13 +813,13 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 		return nil, zone.ErrZoneWriteDownDenied
 	}
 	var a struct {
-		ReleaseID    string                  `json:"release_id"`
-		MilestoneID  string                  `json:"milestone_id"`
-		Status       string                  `json:"status"`
-		ArtifactURI  string                  `json:"artifact_uri"`
-		EvidenceName string                  `json:"evidence_name"`
-		EvidenceVal  string                  `json:"evidence_value"`
-		EvidenceURL  string                  `json:"evidence_url"`
+		ReleaseID    string `json:"release_id"`
+		MilestoneID  string `json:"milestone_id"`
+		Status       string `json:"status"`
+		ArtifactURI  string `json:"artifact_uri"`
+		EvidenceName string `json:"evidence_name"`
+		EvidenceVal  string `json:"evidence_value"`
+		EvidenceURL  string `json:"evidence_url"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, fmt.Errorf("invalid arguments: %w", err)

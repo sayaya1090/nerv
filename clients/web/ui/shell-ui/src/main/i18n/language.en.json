@@ -210,5 +210,22 @@
   "shell.apply.delete_project": "Delete deployment target",
   "shell.done.project_created": "Added deployment target ({id}).",
   "shell.done.project_updated": "Updated deployment target ({id}).",
-  "shell.done.project_deleted": "Deleted deployment target ({id})."
+  "shell.done.project_deleted": "Deleted deployment target ({id}).",
+  "menu.projects": "Projects",
+  "menu.projects.short": "Projects",
+  "menu.projects.sub": "Repositories, deployment targets and cases by project",
+  "projects.new": "New project",
+  "projects.empty": "No projects in this workspace.",
+  "projects.name": "Project name",
+  "projects.description": "Project description",
+  "projects.repositories": "Repositories",
+  "projects.resources": "External resources",
+  "projects.connector": "Connector",
+  "projects.resourceId": "Resource ID",
+  "projects.addResource": "Add resource",
+  "projects.removeResource": "Remove resource",
+  "projects.save": "Save",
+  "projects.delete": "Delete project",
+  "projects.confirmDelete": "Delete this project?",
+  "projects.saved": "Project changes saved."
 }

@@ -95,7 +95,11 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	if current.Role != "viewer" && (z == zone.Secure || pattern == "POST /api/releases/{releaseID}/tests") {
 		switch pattern {
-		case "POST /api/releases/{releaseID}/tests", "POST /api/releases/{releaseID}/milestones/{milestoneID}", "POST /api/releases/{releaseID}/request-deploy", "POST /api/releases/{releaseID}/request-waive", "POST /api/releases/{releaseID}/deploy", "PATCH /api/releases/{releaseID}":
+		case "POST /api/releases/{releaseID}/tests", "POST /api/releases/{releaseID}/milestones/{milestoneID}", "POST /api/releases/{releaseID}/request-deploy", "POST /api/releases/{releaseID}/request-waive", "POST /api/releases/{releaseID}/deploy", "POST /api/releases/{releaseID}/rollback", "PATCH /api/releases/{releaseID}":
+			if pattern == "POST /api/releases/{releaseID}/rollback" && current.Role != "admin" {
+				writeJSONError(w, 403, "workspace administrator required to roll back")
+				return
+			}
 			segment, _, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/api/releases/"), "/")
 			id, err := url.PathUnescape(segment)
 			if err != nil {
@@ -115,7 +119,11 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && r.URL.Path == "/api/stream/ticket":
 		s.issueStreamTicket(w, r, current.ID)
 	case r.Method == "GET" && r.URL.Path == "/api/menus":
-		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "can_operate": current.Role != "viewer", "node_admin": nodeAdmin, "workspace": current, "workspaces": choices, "can_switch_zone": s.authenticate(r) != privOpenOnly, "menus": []MenuEntry{{ID: "inbox", Title: "결정 수신함", Path: "/inbox"}, {ID: "cases", Title: "케이스", Path: "/cases"}, {ID: "releases", Title: "릴리즈 및 배포", Path: "/releases"}}})
+		menus := []MenuEntry{{ID: "inbox", Title: "결정 수신함", Path: "/inbox"}, {ID: "cases", Title: "케이스", Path: "/cases"}, {ID: "releases", Title: "릴리즈 및 배포", Path: "/releases"}}
+		if z == zone.Secure {
+			menus = append(menus, MenuEntry{ID: "projects", Title: "프로젝트", Path: "/projects"})
+		}
+		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "can_operate": current.Role != "viewer", "node_admin": nodeAdmin, "workspace": current, "workspaces": choices, "can_switch_zone": s.authenticate(r) != privOpenOnly, "menus": menus})
 	case r.URL.Path == "/api/remote-handoffs" && (r.Method == "GET" || r.Method == "POST"):
 		s.remoteInbox(w, r)
 	case r.Method == "GET" && r.URL.Path == "/api/settings":
@@ -485,13 +493,16 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				items = append(items, map[string]string{"issue_id": issue.IssueID, "title": issue.Title, "status": string(issue.Status), "active_case_id": issue.ActiveCaseID})
 			}
 		}
-		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "releases": rows, "projects": profiles, "release_targets": s.releaseTargetDefaults(r.Context(), targets, rels, z), "today": time.Now().Format("2006-01-02"), "cases": cases, "issues": items, "release_planners": planners, "can_operate_workspace_release": current.Role != "viewer" && z == zone.Secure, "can_plan_workspace_release": current.Role != "viewer" && z == zone.Secure && len(profiles) > 0})
+		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "releases": rows, "projects": profiles, "workspace_contexts": workspaceContexts([]workspace.Workspace{ws}, z), "target_projects": targetProjectMap([]workspace.Workspace{ws}, z), "release_targets": s.releaseTargetDefaults(r.Context(), targets, rels, z), "today": time.Now().Format("2006-01-02"), "cases": cases, "issues": items, "release_planners": planners, "can_rollback_workspace_release": current.Role == "admin" && z == zone.Secure, "can_operate_workspace_release": current.Role != "viewer" && z == zone.Secure, "can_plan_workspace_release": current.Role != "viewer" && z == zone.Secure && len(profiles) > 0})
 
+	case r.URL.Path == "/api/workspace/projects" && z == zone.Secure:
+		s.workspaceProjects(w, r, current)
 	case r.Method == "GET" && r.URL.Path == "/api/projects":
 		profiles := s.svc.ListProjects(z)
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "projects": slices.DeleteFunc(profiles, func(p delivery.Project) bool { return p.WorkspaceID != current.ID })})
 	case r.Method == "POST" && r.URL.Path == "/api/cases" && current.Role != "viewer":
 		var req struct {
+			ProjectID   string  `json:"project_id,omitempty"`
 			CaseID      string  `json:"case_id,omitempty"`
 			Goal        string  `json:"goal"`
 			Details     string  `json:"details"`
@@ -511,18 +522,22 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		if maxCost <= 0 {
 			maxCost = 2
 		}
+		if req.ProjectID != "" {
+			s.settingsMu.Lock()
+			defer s.settingsMu.Unlock()
+		}
 		cleanID := strings.TrimSpace(req.CaseID)
 		c, err := s.svc.OpenCaseWithOptions(r.Context(), app.OpenCaseOptions{
 			ID:             cleanID,
 			AutoGenerateID: cleanID == "",
-			WorkspaceID:    current.ID,
-			Goal:           req.Goal,
-			Details:        req.Details,
-			AssignedSeat:   req.Seat,
-			ExternalRef:    strings.TrimSpace(req.ExternalRef),
-			Zone:           z,
-			MaxMinutes:     maxMin,
-			MaxCostUSD:     maxCost,
+			WorkspaceID:    current.ID, ProjectID: req.ProjectID,
+			Goal:         req.Goal,
+			Details:      req.Details,
+			AssignedSeat: req.Seat,
+			ExternalRef:  strings.TrimSpace(req.ExternalRef),
+			Zone:         z,
+			MaxMinutes:   maxMin,
+			MaxCostUSD:   maxCost,
 		})
 		if err != nil {
 			writeJSONError(w, 400, err.Error())
@@ -574,10 +589,14 @@ func (s *Server) saveWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 403, "node administrator required")
 		return
 	}
-	var ws workspace.Workspace
-	if !decodeRequiredJSONBody(w, r, &ws) {
+	var req struct {
+		workspace.Workspace
+		Description *string `json:"description"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
+	ws := req.Workspace
 	ws.Name = strings.TrimSpace(ws.Name)
 	if !workspace.ValidID(ws.ID) || ws.Name == "" || len(ws.Name) > 255 {
 		writeJSONError(w, 400, "invalid workspace ID or name")
@@ -630,6 +649,11 @@ func (s *Server) saveWorkspace(w http.ResponseWriter, r *http.Request) {
 	if cfg.Workspaces == nil {
 		cfg.Workspaces = map[string]workspace.Workspace{}
 	}
+	ws.Description = cfg.Workspaces[ws.ID].Description
+	if req.Description != nil {
+		ws.Description = strings.TrimSpace(*req.Description)
+	}
+	ws.Projects = cfg.Workspaces[ws.ID].Projects
 	cfg.Workspaces[ws.ID] = ws
 	if err = config.SaveAtomic(path, cfg); err != nil {
 		writeJSONError(w, 400, "could not save workspace configuration: "+err.Error())
@@ -714,12 +738,21 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 			preferred[id] = prefSess
 		}
 		var visible []app.SeatInquiry
+		caseAccess := make(map[string]bool)
 		for _, inq := range allInquiries[id] {
-			if inq.CaseID != "" {
-				continue
-			}
 			if prefSess != "" && inq.SessionID != prefSess {
 				continue
+			}
+			if cid := strings.TrimSpace(inq.CaseID); cid != "" {
+				allowed, checked := caseAccess[cid]
+				if !checked {
+					c, lErr := s.svc.LoadCase(r.Context(), cid)
+					allowed = lErr == nil && c != nil && (nodeAdmin || c.WorkspaceID == current.ID)
+					caseAccess[cid] = allowed
+				}
+				if !allowed {
+					continue
+				}
 			}
 			visible = append(visible, inq)
 		}
@@ -734,4 +767,131 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 		"preferred_sessions": preferred,
 		"inquiries":          filteredInquiries,
 	})
+}
+
+func workspaceProjectList(ws workspace.Workspace, z zone.Zone) []workspace.Project {
+	var projects []workspace.Project
+	if z == zone.Secure {
+		for _, id := range slices.Sorted(maps.Keys(ws.Projects)) {
+			projects = append(projects, ws.Projects[id])
+		}
+	}
+	return projects
+}
+
+func (s *Server) workspaceProjects(w http.ResponseWriter, r *http.Request, current workspaceChoice) {
+	if r.Method == http.MethodGet {
+		ws, _ := s.svc.Workspace(current.ID)
+		ids, err := s.store.ListCases(r.Context())
+		if err != nil {
+			writeJSONError(w, 500, "cannot read project cases")
+			return
+		}
+		cases := map[string][]map[string]string{}
+		for _, id := range ids {
+			c, err := s.svc.LoadCase(r.Context(), id)
+			if err != nil {
+				writeJSONError(w, 500, "cannot read project case")
+				return
+			}
+			if c != nil && c.WorkspaceID == ws.ID && c.ProjectID != "" {
+				cases[c.ProjectID] = append(cases[c.ProjectID], map[string]string{"id": id, "goal": c.Goal, "state": string(c.State)})
+			}
+		}
+		writeNoStoreJSON(w, 200, map[string]any{"project_cases": cases, "workspace_projects": workspaceProjectList(ws, zone.Secure), "project_workspace": ws.ID, "can_manage_workspace_projects": current.Role == "admin", "project_repositories": ws.Repositories, "project_connectors": ws.Connectors, "projects": slices.DeleteFunc(s.svc.ListProjects(zone.Secure), func(p delivery.Project) bool { return p.WorkspaceID != ws.ID })})
+		return
+	}
+	if current.Role != "admin" {
+		writeJSONError(w, 403, "workspace administrator required")
+		return
+	}
+	if r.Method != http.MethodPut && r.Method != http.MethodPost && r.Method != http.MethodDelete {
+		writeJSONError(w, 405, "unsupported project operation")
+		return
+	}
+	var p workspace.Project
+	if !decodeRequiredJSONBody(w, r, &p) {
+		return
+	}
+	p.Name = strings.TrimSpace(p.Name)
+	if !workspace.ValidID(p.ID) || (r.Method != http.MethodDelete && p.Name == "") {
+		writeJSONError(w, 400, "invalid project ID or name")
+		return
+	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	path := s.effectiveConfigPath()
+	cfg, err := config.Load(path)
+	if err != nil {
+		writeJSONError(w, 500, "cannot read workspace configuration")
+		return
+	}
+	ws, exists := cfg.Workspaces[current.ID]
+	if !exists {
+		writeJSONError(w, 404, "workspace unavailable")
+		return
+	}
+	_, exists = ws.Projects[p.ID]
+	if r.Method == http.MethodPost && exists {
+		writeJSONError(w, 409, "project already exists")
+		return
+	}
+	if r.Method != http.MethodPost && !exists {
+		writeJSONError(w, 404, "project unavailable")
+		return
+	}
+	if ws.Projects == nil {
+		ws.Projects = make(map[string]workspace.Project)
+	}
+	if r.Method == http.MethodDelete {
+		ids, err := s.store.ListCases(r.Context())
+		if err != nil {
+			writeJSONError(w, 500, "cannot check project cases")
+			return
+		}
+		for _, id := range ids {
+			c, err := s.svc.LoadCase(r.Context(), id)
+			if err != nil {
+				writeJSONError(w, 500, "cannot check project case")
+				return
+			}
+			if c != nil && c.WorkspaceID == ws.ID && c.ProjectID == p.ID {
+				writeJSONError(w, 409, "project is referenced by a case")
+				return
+			}
+		}
+		delete(ws.Projects, p.ID)
+	} else {
+		ws.Projects[p.ID] = p
+	}
+	cfg.Workspaces[current.ID] = ws
+	if err := config.SaveAtomic(path, cfg); err != nil {
+		writeJSONError(w, 400, "cannot save project: "+err.Error())
+		return
+	}
+	s.svc.WithWorkspaces(cfg.Workspaces)
+	s.broadcastSSE(zone.Secure)
+	writeNoStoreJSON(w, 200, map[string]string{"project_id": p.ID})
+}
+
+func targetProjectMap(spaces []workspace.Workspace, z zone.Zone) map[string]workspace.Project {
+	owners := make(map[string]workspace.Project)
+	for _, ws := range spaces {
+		for _, p := range workspaceProjectList(ws, z) {
+			for _, target := range p.Targets {
+				owners[target] = p
+			}
+		}
+	}
+	return owners
+}
+
+func workspaceContexts(spaces []workspace.Workspace, z zone.Zone) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	if z == zone.Secure {
+		for _, ws := range spaces {
+			out[ws.ID] = map[string]string{"workspace_id": ws.ID, "name": ws.Name, "description": ws.Description}
+		}
+	}
+	return out
 }

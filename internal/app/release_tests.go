@@ -69,11 +69,12 @@ func (s *Service) StartReleaseTests(ctx context.Context, id string, retry bool, 
 			}
 			needed = check.Status == delivery.CIStatusMissing || retry && (check.Status == delivery.CIStatusFailed || check.Status == delivery.CIStatusCancelled)
 			if retry && check.Status == delivery.CIStatusPassed {
-				for _, job := range m.RequiredJobs {
-					if !check.Jobs[job] {
-						needed = true
-					}
-				}
+				projected := r
+				projected.TestSchedule = slices.Clone(r.TestSchedule)
+				projected.ProjectCIMilestones(report)
+				needed = slices.ContainsFunc(projected.TestSchedule, func(step delivery.TestMilestone) bool {
+					return step.Workflow == m.Workflow && step.Status == delivery.MilestoneFailed
+				})
 			}
 			break
 		}

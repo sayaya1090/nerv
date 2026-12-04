@@ -151,6 +151,17 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 			sec := strings.TrimSpace(line[2 : len(line)-2])
 			currentSubKey = ""
 			if rest, ok := strings.CutPrefix(sec, "projects."); ok {
+				if pid, ok := strings.CutSuffix(rest, ".milestones.required"); ok {
+					pr := cfg.Projects[pid]
+					idx := len(pr.Milestones) - 1
+					if idx < 0 {
+						return nil, fmt.Errorf("%s:%d: required test must follow its milestone", path, lineNo)
+					}
+					pr.Milestones[idx].Required = append(pr.Milestones[idx].Required, delivery.TestRequirement{})
+					cfg.Projects[pid] = pr
+					currentKind, currentSection = "milestone_requirement", pid
+					continue
+				}
 				if projID, ok2 := strings.CutSuffix(rest, ".milestones"); ok2 && strings.TrimSpace(projID) != "" {
 					pid := strings.TrimSpace(projID)
 					currentKind = "project_milestone"
@@ -216,14 +227,32 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 				continue
 			}
 			if id, ok := strings.CutPrefix(sec, "workspaces."); ok {
+				if wid, pid, nested := strings.Cut(id, ".projects."); nested {
+					if !workspace.ValidID(wid) || !workspace.ValidID(pid) {
+						return nil, fmt.Errorf("invalid workspace project %q", id)
+					}
+					ws := cfg.Workspaces[wid]
+					if ws.Projects == nil {
+						ws.Projects = map[string]workspace.Project{}
+					}
+					if _, dup := ws.Projects[pid]; dup {
+						return nil, fmt.Errorf("duplicate workspace project %q", id)
+					}
+					ws.Projects[pid] = workspace.Project{ID: pid, Name: pid}
+					cfg.Workspaces[wid] = ws
+					currentKind, currentSection, currentSubKey = "workspace_project", wid, pid
+					continue
+				}
 				if !workspace.ValidID(id) {
 					return nil, fmt.Errorf("%s:%d: invalid workspace ID", path, lineNo)
 				}
-				if _, duplicate := cfg.Workspaces[id]; duplicate {
+				ws := cfg.Workspaces[id]
+				if ws.ID != "" {
 					return nil, fmt.Errorf("duplicate workspace %q", id)
 				}
 				currentKind, currentSection = "workspace", id
-				cfg.Workspaces[id] = workspace.Workspace{ID: id, Name: id}
+				ws.ID, ws.Name = id, id
+				cfg.Workspaces[id] = ws
 				continue
 			}
 			if repoID, ok := strings.CutPrefix(sec, "repos."); ok && strings.TrimSpace(repoID) != "" {
@@ -340,12 +369,38 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 		}
 		key := strings.TrimSpace(k)
 		val := strings.TrimSpace(rawVal)
+		if currentKind == "workspace_project" {
+			ws := cfg.Workspaces[currentSection]
+			pr := ws.Projects[currentSubKey]
+			var err error
+			switch key {
+			case "name":
+				pr.Name, err = unquoteString(val)
+			case "description":
+				pr.Description, err = unquoteString(val)
+			case "repositories":
+				pr.Repositories, err = parseCasePreservingArray(val)
+			case "resources":
+				pr.Resources, err = parseCasePreservingArray(val)
+			case "deployment_targets":
+				pr.Targets, err = parseCasePreservingArray(val)
+			default:
+				return nil, fmt.Errorf("%s:%d: unknown project field %q", path, lineNo, key)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+			}
+			ws.Projects[currentSubKey] = pr
+			continue
+		}
 		if currentKind == "workspace" {
 			ws := cfg.Workspaces[currentSection]
 			var err error
 			switch key {
 			case "name":
 				ws.Name, err = unquoteString(val)
+			case "description":
+				ws.Description, err = unquoteString(val)
 			case "repositories":
 				ws.Repositories, err = parseCasePreservingArray(val)
 			case "seats":
@@ -396,6 +451,8 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 				pr.TagPattern = strings.TrimSpace(s)
 			case "ci_connector":
 				pr.CIConnector = strings.TrimSpace(s)
+			case "deployment_mode":
+				pr.DeploymentMode = s
 			case "gitops_connector":
 				pr.GitOpsConnector = strings.TrimSpace(s)
 			case "gitops_app":
@@ -420,6 +477,28 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 				pr.RepoMilestoneFile = strings.TrimSpace(s)
 			}
 			cfg.Projects[currentSection] = pr
+			continue
+		}
+		if currentKind == "milestone_requirement" {
+			pr := cfg.Projects[currentSection]
+			rules := pr.Milestones[len(pr.Milestones)-1].Required
+			rule := &rules[len(rules)-1]
+			var err error
+			switch key {
+			case "test_id":
+				rule.ID, err = unquoteString(val)
+			case "platforms":
+				rule.Platforms, err = parseCasePreservingArray(val)
+			case "requirement":
+				rule.Requirement, err = unquoteString(val)
+			case "pr":
+				rule.PR, err = strconv.Atoi(val)
+			default:
+				return nil, fmt.Errorf("%s:%d: unknown test requirement field %q", path, lineNo, key)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+			}
 			continue
 		}
 		if currentKind == "project_milestone" {
@@ -870,7 +949,44 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
+	for id, ws := range cfg.Workspaces {
+		if ws.ID != id {
+			return nil, fmt.Errorf("workspace %s has no definition", id)
+		}
+		owners := map[string]string{}
+		for pid, pr := range ws.Projects {
+			if strings.TrimSpace(pr.Name) == "" {
+				return nil, fmt.Errorf("project %s needs a name", pid)
+			}
+			for _, repo := range pr.Repositories {
+				if !slices.Contains(ws.Repositories, repo) {
+					return nil, fmt.Errorf("repository %s outside workspace %s", repo, id)
+				}
+			}
+			for _, ref := range pr.Resources {
+				conn, resource, ok := strings.Cut(ref, ":")
+				if !ok || strings.TrimSpace(resource) == "" || !slices.Contains(ws.Connectors, conn) {
+					return nil, fmt.Errorf("invalid project resource %q in %s", ref, pid)
+				}
+			}
+			for _, target := range pr.Targets {
+				t, ok := cfg.Projects[target]
+				if !ok || t.WorkspaceID != id || !slices.Contains(pr.Repositories, t.RepoID) {
+					return nil, fmt.Errorf("target %s is outside project %s repositories", target, pid)
+				}
+				if owners[target] != "" {
+					return nil, fmt.Errorf("target %s already belongs to project %s", target, owners[target])
+				}
+				owners[target] = pid
+			}
+		}
+	}
 	for _, p := range cfg.Projects {
+		if p.DeploymentMode != "" {
+			if err := delivery.ValidateProject(p); err != nil {
+				return nil, err
+			}
+		}
 		if p.WorkspaceID == "" {
 			continue
 		}
@@ -1304,10 +1420,17 @@ func FormatTOML(c *Config) string {
 	for _, id := range slices.Sorted(maps.Keys(c.Workspaces)) {
 		ws := c.Workspaces[id]
 		fmt.Fprintf(&b, "[workspaces.%s]\nname = %s\nrepositories = %s\nseats = %s\n", id, strconv.Quote(ws.Name), quoteStringSliceTOML(ws.Repositories), quoteStringSliceTOML(ws.Seats))
+		if ws.Description != "" {
+			fmt.Fprintf(&b, "description = %s\n", strconv.Quote(ws.Description))
+		}
 		if len(ws.Connectors) > 0 {
 			fmt.Fprintf(&b, "connectors = %s\n", quoteStringSliceTOML(ws.Connectors))
 		}
 		b.WriteString("\n")
+		for _, pid := range slices.Sorted(maps.Keys(ws.Projects)) {
+			p := ws.Projects[pid]
+			fmt.Fprintf(&b, "[workspaces.%s.projects.%s]\nname = %s\ndescription = %s\nrepositories = %s\nresources = %s\ndeployment_targets = %s\n\n", id, pid, strconv.Quote(p.Name), strconv.Quote(p.Description), quoteStringSliceTOML(p.Repositories), quoteStringSliceTOML(p.Resources), quoteStringSliceTOML(p.Targets))
+		}
 	}
 	projNames := make([]string, 0, len(c.Projects))
 	for k := range c.Projects {
@@ -1341,6 +1464,9 @@ func FormatTOML(c *Config) string {
 		}
 		if pr.CIConnector != "" {
 			fmt.Fprintf(&b, "ci_connector = %s\n", strconv.Quote(pr.CIConnector))
+		}
+		if pr.DeploymentMode != "" {
+			fmt.Fprintf(&b, "deployment_mode = %s\n", strconv.Quote(pr.DeploymentMode))
 		}
 		if pr.GitOpsConnector != "" {
 			fmt.Fprintf(&b, "gitops_connector = %s\n", strconv.Quote(pr.GitOpsConnector))
@@ -1402,6 +1528,15 @@ func FormatTOML(c *Config) string {
 			}
 			if len(m.Platforms) > 0 {
 				fmt.Fprintf(&b, "platforms = %s\n", formatInlineStringMapTOML(m.Platforms))
+			}
+			for _, rule := range m.Required {
+				fmt.Fprintf(&b, "[[projects.%s.milestones.required]]\ntest_id = %s\nplatforms = %s\n", pr.ProjectID, strconv.Quote(rule.ID), quoteStringSliceTOML(rule.Platforms))
+				if rule.PR != 0 {
+					fmt.Fprintf(&b, "pr = %d\n", rule.PR)
+				}
+				if rule.Requirement != "" {
+					fmt.Fprintf(&b, "requirement = %s\n", strconv.Quote(rule.Requirement))
+				}
 			}
 			b.WriteString("\n")
 		}

@@ -246,5 +246,6 @@
   "cases.queued": "Queued",
   "cases.queuedPos": "Queue #",
   "cases.issueCommentsBadge": "Comments: ",
-  "cases.issueCommentsSummary": "View synced comments ("
+  "cases.issueCommentsSummary": "View synced comments (",
+  "cases.noProject": "No project"
 }

@@ -1,14 +1,17 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -157,4 +160,63 @@ func (s *Server) persistProjectsToConfig() error {
 	}
 	cfg.Projects = next
 	return config.SaveAtomic(s.configPath, cfg)
+}
+
+// MonitorReleaseRollouts resumes provider observation after a server restart.
+func (s *Server) MonitorReleaseRollouts(ctx context.Context) {
+	for ctx.Err() == nil {
+		frames, stop, err := s.subscribeStream(zone.Secure)
+		if err == nil {
+			s.followReleaseRollouts(ctx, frames)
+			stop()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func (s *Server) followReleaseRollouts(ctx context.Context, frames <-chan any) {
+	for ctx.Err() == nil {
+		releases, err := s.svc.ListReleases(ctx, zone.Secure)
+		active := err != nil
+		for _, r := range releases {
+			if r.State != delivery.ReleaseDeploying && r.State != delivery.ReleaseRollingBack {
+				continue
+			}
+			active = true
+			updated, err := s.svc.ObserveReleaseRollout(ctx, r)
+			if err != nil || updated.ReleaseID == "" || updated.State == r.State {
+				continue
+			}
+			if updated.State == delivery.ReleaseReleased {
+				s.spawnPostReleaseCase(ctx, updated)
+			}
+			s.NotifyZone(updated.Zone)
+		}
+		var next <-chan time.Time
+		if active {
+			next = time.After(10 * time.Second)
+		}
+	waitForChange:
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-next:
+				break waitForChange
+			case frame, ok := <-frames:
+				if !ok {
+					return
+				}
+				env, ok := frame.(StreamEnvelope)
+				if ok && env.Type == string(ledger.ReleaseTestUpdated) &&
+					(env.Data["state"] == string(delivery.ReleaseDeploying) || env.Data["state"] == string(delivery.ReleaseRollingBack)) {
+					break waitForChange
+				}
+			}
+		}
+	}
 }

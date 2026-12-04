@@ -91,6 +91,7 @@ type IssueTags struct {
 	Features    []string `json:"features,omitempty"`
 	TargetRepos []string `json:"target_repos,omitempty"`
 }
+
 // IssueComment records a discussion comment synchronized from an external tracker issue
 // so operators and agents can inspect symptom details added in follow-up replies.
 type IssueComment struct {
@@ -259,6 +260,8 @@ type TestPlanReview struct {
 }
 
 type TestMilestone struct {
+	Report       string            `json:"report,omitempty"`
+	Required     []TestRequirement `json:"required,omitempty"`
 	Covers       []string          `json:"covers,omitempty"`
 	Evidence     []TestEvidence    `json:"evidence,omitempty"`
 	VerifyWith   string            `json:"verify_with,omitempty"`
@@ -304,7 +307,17 @@ const (
 // DeploymentPlan defines the target window, rollout strategy, and rollback anchor of a Release.
 // Production approval is derived strictly from the resolved DeployDecisionID in the Case/Global ledger,
 // never from an unverified boolean field in user input.
+type Rollout struct {
+	ActorKind   string    `json:"actor_kind,omitempty"`
+	ActorID     string    `json:"actor_id,omitempty"`
+	ID          string    `json:"id"`
+	Revision    string    `json:"revision"`
+	RequestedAt time.Time `json:"requested_at"`
+	Error       string    `json:"error,omitempty"`
+}
 type DeploymentPlan struct {
+	Mode              string            `json:"mode,omitempty"`
+	Rollout           *Rollout          `json:"rollout,omitempty"`
 	Environment       DeployEnvironment `json:"environment"`
 	Strategy          DeployStrategy    `json:"strategy"`
 	PlannedWindow     string            `json:"planned_window"`
@@ -338,18 +351,19 @@ const (
 // CIWorkflowCheck captures the latest or currently-running CI execution strictly matching (Repo, Workflow, CommitSHA).
 type CIWorkflowCheck struct {
 	// Evidence is optional connector-supplied context for this exact run.
-	Evidence    []TestEvidence  `json:"evidence,omitempty"`
-	Attempt     int             `json:"attempt,omitempty"`
-	Provider    string          `json:"provider"`
-	Repo        string          `json:"repo"`
-	Workflow    string          `json:"workflow"`
-	CommitSHA   string          `json:"commit_sha"`
-	Status      CIStatusState   `json:"status"`
-	Conclusion  string          `json:"conclusion,omitempty"`
-	RunID       string          `json:"run_id,omitempty"`
-	CompletedAt string          `json:"completed_at,omitempty"`
-	RunURL      string          `json:"run_url,omitempty"`
-	Jobs        map[string]bool `json:"jobs,omitempty"`
+	Evidence       []TestEvidence            `json:"evidence,omitempty"`
+	Attempt        int                       `json:"attempt,omitempty"`
+	Provider       string                    `json:"provider"`
+	Repo           string                    `json:"repo"`
+	Workflow       string                    `json:"workflow"`
+	CommitSHA      string                    `json:"commit_sha"`
+	Status         CIStatusState             `json:"status"`
+	Conclusion     string                    `json:"conclusion,omitempty"`
+	RunID          string                    `json:"run_id,omitempty"`
+	CompletedAt    string                    `json:"completed_at,omitempty"`
+	RunURL         string                    `json:"run_url,omitempty"`
+	ReportEvidence map[string][]TestEvidence `json:"report_evidence,omitempty"`
+	Jobs           map[string]bool           `json:"jobs,omitempty"`
 }
 
 // ReleaseCIReport aggregates required workflow checks for a Release's pinned candidate_sha.
@@ -387,6 +401,8 @@ const (
 
 // ReleaseGitOpsReport captures read-only Argo CD deployment sync and health state for a Release's candidate_sha.
 type ReleaseGitOpsReport struct {
+	OperationID    string             `json:"operation_id,omitempty"`
+	OperationPhase string             `json:"operation_phase,omitempty"`
 	Connector      string             `json:"connector,omitempty"`
 	Provider       string             `json:"provider"`
 	Application    string             `json:"application"`
@@ -534,19 +550,23 @@ const (
 	ReleaseCodeFreeze     ReleaseState = "code_freeze"
 	ReleaseTesting        ReleaseState = "testing"
 	ReleaseReadyForDeploy ReleaseState = "ready_for_deploy"
+	ReleaseDeploying      ReleaseState = "deploying"
+	ReleaseDeployFailed   ReleaseState = "deploy_failed"
+	ReleaseRollingBack    ReleaseState = "rolling_back"
+	ReleaseRollbackFailed ReleaseState = "rollback_failed"
 	ReleaseReleased       ReleaseState = "released"
 	ReleaseRolledBack     ReleaseState = "rolled_back"
 )
 
 // CanUpdateMilestones prevents mutating test milestones on an already finalized Release.
 func (rs ReleaseState) CanUpdateMilestones() bool {
-	return rs != ReleaseReleased && rs != ReleaseRolledBack
+	return rs.CanDeploy()
 }
 
 // CanDeploy reports whether a Release is in a pre-deployment state eligible to transition to released.
 func (rs ReleaseState) CanDeploy() bool {
 	switch rs {
-	case ReleasePlanning, ReleaseCodeFreeze, ReleaseTesting, ReleaseReadyForDeploy:
+	case ReleasePlanning, ReleaseCodeFreeze, ReleaseTesting, ReleaseReadyForDeploy, ReleaseDeployFailed:
 		return true
 	default:
 		return false
@@ -555,7 +575,7 @@ func (rs ReleaseState) CanDeploy() bool {
 
 // CanRollback reports whether a Release has actually been deployed and can be rolled back.
 func (rs ReleaseState) CanRollback() bool {
-	return rs == ReleaseReleased
+	return rs == ReleaseReleased || rs == ReleaseRollbackFailed
 }
 
 // VerifiedDecision carries the authenticated Kind, target entity RefID, pinned TargetSHA, CaseID, SelectedOption,
@@ -1011,6 +1031,18 @@ func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 					if !check.Jobs[job] {
 						m.Status = MilestoneFailed
 						break
+					}
+				}
+				if m.Report != "" {
+					result := check.ReportEvidence[m.MilestoneID]
+					m.Evidence = append(m.Evidence, result...)
+					if len(result) != len(m.RequiredJobs) || len(result) == 0 {
+						m.Status = MilestoneFailed
+					}
+					for _, e := range result {
+						if e.Value != "passed" {
+							m.Status = MilestoneFailed
+						}
 					}
 				}
 				if m.Status == MilestonePassed {

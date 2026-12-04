@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -155,4 +156,56 @@ func TestWorkspaceReleaseApprovalLifecycle(t *testing.T) {
 	call("beta", "/api/decisions/resolve", body, 403)
 	call("alpha", "/api/decisions/resolve", body, 200)
 	call("alpha", "/api/releases/release/deploy", "{}", 200)
+}
+
+func TestWorkspaceProjectManagement(t *testing.T) {
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "nerv.toml")
+	ws := workspace.Workspace{ID: "alpha", Name: "Alpha", Repositories: []string{"api"}}
+	target := delivery.Project{ProjectID: "api-staging", Zone: zone.Secure, WorkspaceID: ws.ID, RepoID: "api"}
+	cfg := &config.Config{Repos: map[string]string{"api": t.TempDir()}, Workspaces: map[string]workspace.Workspace{ws.ID: ws}, Projects: map[string]delivery.Project{target.ProjectID: target}}
+	if err := config.SaveAtomic(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil).WithProjects(cfg.Projects)
+	svc.WithWorkspaces(cfg.Workspaces)
+	s, err := NewServer(svc, st, Config{ConfigPath: path, SessionToken: "mgr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	request := func(method, url, body string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, "https://localhost"+url, strings.NewReader(body))
+		r.Header.Set("X-Nerv-Token", "mgr")
+		r.Header.Set("X-Nerv-Workspace", ws.ID)
+		r.Header.Set("Origin", "https://localhost")
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d %s", method, url, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	url := "/api/workspace/projects"
+	request("POST", url, `{"project_id":"shop","name":"Shop","description":"Orders"}`, 200)
+	request("POST", url, `{"project_id":"shop","name":"Other"}`, 409)
+	request("PUT", url, `{"project_id":"shop","name":"Shop","repositories":["outside"]}`, 400)
+	request("PUT", url, `{"project_id":"shop","name":"Shop","repositories":["api"],"deployment_targets":["api-staging"]}`, 200)
+	loaded, err := config.Load(path)
+	if err != nil || len(loaded.Workspaces[ws.ID].Projects["shop"].Targets) != 1 {
+		t.Fatalf("round trip %v", err)
+	}
+	if !strings.Contains(request("GET", url, "", 200), "api-staging") {
+		t.Fatal("missing project target")
+	}
+	request("POST", "/api/cases", `{"goal":"test","project_id":"missing"}`, 400)
+	request("POST", "/api/cases", `{"goal":"test","project_id":"shop"}`, 201)
+	if !strings.Contains(request("GET", "/api/cases", "", 200), `"project_id":"shop"`) {
+		t.Fatal("missing project association")
+	}
+	request("DELETE", url, `{"project_id":"shop"}`, 409)
 }

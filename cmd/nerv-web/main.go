@@ -301,6 +301,7 @@ func main() {
 		os.Exit(1)
 	}
 	svc.Scheduler().Start(schedCtx, srv.NotifyZone)
+	go srv.MonitorReleaseRollouts(schedCtx)
 	defer svc.CloseWorkers()
 	defer svc.Scheduler().Stop()
 	defer srv.Close()

@@ -153,7 +153,11 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 	if method == "list_todos" || method == "update_todos" {
 		return g.manageTodos(method, args)
 	}
-	if res, handled, err := g.svc.handleSystemMCP(ctx, g.owner, method, args); handled {
+	systemCtx := ctx
+	if g.c.WorkspaceID != "" {
+		systemCtx = WithMCPCallerScope(ctx, MCPCallerScope{WorkspaceID: g.c.WorkspaceID, Role: "operator"})
+	}
+	if res, handled, err := g.svc.handleSystemMCP(systemCtx, g.owner, method, args); handled {
 		return res, err
 	}
 	seats, err := g.svc.caseSeats(ctx, g.c)
@@ -374,7 +378,7 @@ func (g *peerGroup) ensureChild(ctx context.Context, p PeerWork) (*caseflow.Case
 	if p.ChildCase == "" {
 		return g.c, nil
 	} // Existing handoffs retain their original case.
-	opened, _ := json.Marshal(caseOpenedPayload{WorkspaceID: g.c.WorkspaceID, ParentCase: g.c.ID, Goal: DeriveCaseGoalFromDetails(p.Request, ""), Details: p.Request + "\n\n" + p.Expected, Zone: g.c.Zone, AssignedSeat: p.To, AssignedSession: p.ToSession, MaxMinutes: g.c.Appetite.MaxMinutes, MaxCostUSD: g.c.Appetite.MaxCostUSD})
+	opened, _ := json.Marshal(caseOpenedPayload{WorkspaceID: g.c.WorkspaceID, ProjectID: g.c.ProjectID, ParentCase: g.c.ID, Goal: DeriveCaseGoalFromDetails(p.Request, ""), Details: p.Request + "\n\n" + p.Expected, Zone: g.c.Zone, AssignedSeat: p.To, AssignedSession: p.ToSession, MaxMinutes: g.c.Appetite.MaxMinutes, MaxCostUSD: g.c.Appetite.MaxCostUSD})
 	err := g.svc.appendCaseIfSeq(ctx, p.ChildCase, 0, ledger.Event{CaseID: p.ChildCase, Zone: g.c.Zone, Type: ledger.CaseOpened, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: opened})
 	if err != nil && !errors.Is(err, port.ErrLedgerSeqConflict) {
 		return nil, err

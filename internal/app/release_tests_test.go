@@ -152,7 +152,7 @@ func TestRepoTestPolicyUsesCandidateTree(t *testing.T) {
 	git("init", "-q")
 	git("config", "user.name", "test")
 	git("config", "user.email", "test@localhost")
-	raw := "version = 1\n[milestones.cold]\nworkflow = 'power-cycle'\nenvironment = 'bench-42'\ntest_kind = '電源試験'\n"
+	raw := "version = 1\n[milestones.cold]\nworkflow = 'power-cycle'\nenvironment = 'bench-42'\ntest_kind = '電源試験'\nreport='results.json'\n[milestones.cold.platforms]\nboard='bench'\n[[milestones.cold.required]]\ntest_id='power'\nplatforms=['board']\n"
 	path := filepath.Join(dir, "policy.toml")
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
@@ -172,7 +172,7 @@ func TestRepoTestPolicyUsesCandidateTree(t *testing.T) {
 	if err := s.ResolveReleaseDefaultsFromProject(t.Context(), p.ProjectID, &r, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if len(r.TestSchedule) != 1 || r.TestSchedule[0].TestKind != "電源試験" || r.TestSchedule[0].Workflow != "power-cycle" {
+	if len(r.TestSchedule) != 1 || len(r.TestSchedule[0].Required) != 1 || r.TestSchedule[0].Report != "results.json" || r.TestSchedule[0].TestKind != "電源試験" || r.TestSchedule[0].Workflow != "power-cycle" {
 		t.Fatalf("%+v", r.TestSchedule)
 	}
 }

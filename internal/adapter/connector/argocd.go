@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,14 +21,14 @@ import (
 
 var safeArgoAppNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
-// ArgoCDConnector provides strictly read-only GitOps deployment sync and cluster health verification (`GitOpsStatusProvider`),
+// ArgoCDConnector provides GitOps revision sync and cluster health verification,
 // comparing `status.sync.revision` against NERV's approved `candidate_sha` and distinguishing `Synced + Degraded` from `Synced + Healthy`.
 type ArgoCDConnector struct {
 	prof   config.IntegrationProfile
 	client *http.Client
 }
 
-// NewArgoCDConnector validates `api_base_url` against SSRF and zone rules and constructs a read-only ArgoCDConnector.
+// NewArgoCDConnector validates `api_base_url` against SSRF and zone rules and constructs an ArgoCDConnector.
 func NewArgoCDConnector(prof config.IntegrationProfile, allowLoopbackForTest bool) (*ArgoCDConnector, error) {
 	baseURL := strings.TrimRight(strings.TrimSpace(prof.APIBaseURL), "/")
 	if baseURL == "" {
@@ -76,13 +77,7 @@ func (a *ArgoCDConnector) FetchGitOpsStatus(ctx context.Context, appName, candid
 	if err != nil {
 		return delivery.ReleaseGitOpsReport{}, err
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "nerv-governance-connector/1.0")
-	if envName := strings.TrimSpace(a.prof.AuthEnv); envName != "" {
-		if tok := strings.TrimSpace(os.Getenv(envName)); tok != "" {
-			req.Header.Set("Authorization", "Bearer "+strings.TrimPrefix(tok, "Bearer "))
-		}
-	}
+	a.setHeaders(req)
 	resp, err := a.client.Do(req)
 	if err != nil {
 		return delivery.ReleaseGitOpsReport{}, sanitizeHTTPError("argocd", http.MethodGet, endpoint, err)
@@ -107,6 +102,13 @@ func (a *ArgoCDConnector) FetchGitOpsStatus(ctx context.Context, appName, candid
 			} `json:"health"`
 			OperationState struct {
 				FinishedAt string `json:"finishedAt"`
+				Phase      string `json:"phase"`
+				Operation  struct {
+					Info []struct {
+						Name  string
+						Value string
+					} `json:"info"`
+				} `json:"operation"`
 			} `json:"operationState"`
 		} `json:"status"`
 	}
@@ -121,7 +123,14 @@ func (a *ArgoCDConnector) FetchGitOpsStatus(ctx context.Context, appName, candid
 	revMatch := gitRevisionsMatch(candRev, syncedRev)
 	appURL := delivery.SanitizeExternalHTTPURL(fmt.Sprintf("%s/applications/%s", a.prof.APIBaseURL, url.PathEscape(app)))
 
+	operationID := ""
+	for _, info := range payload.Status.OperationState.Operation.Info {
+		if info.Name == "nerv-rollout" {
+			operationID = info.Value
+		}
+	}
 	return delivery.ReleaseGitOpsReport{
+		OperationID: operationID, OperationPhase: payload.Status.OperationState.Phase,
 		Connector:      a.prof.Name,
 		Provider:       "argocd",
 		Application:    app,
@@ -177,4 +186,43 @@ func gitRevisionsMatch(cand, synced string) bool {
 		return false
 	}
 	return strings.HasPrefix(longer, shorter)
+}
+
+func (a *ArgoCDConnector) setHeaders(req *http.Request) {
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "nerv-governance-connector/1.0")
+	if envName := strings.TrimSpace(a.prof.AuthEnv); envName != "" {
+		if tok := strings.TrimSpace(os.Getenv(envName)); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+strings.TrimPrefix(tok, "Bearer "))
+		}
+	}
+}
+
+func (a *ArgoCDConnector) DispatchGitOpsRevision(ctx context.Context, application, revision, operationID string) error {
+	if !a.prof.AllowOutboundPush {
+		return fmt.Errorf("Argo CD sync disabled on connector %s", a.prof.Name)
+	}
+	if !safeArgoAppNameRe.MatchString(application) || operationID == "" || !delivery.ValidCommitRevision(revision) {
+		return fmt.Errorf("invalid application, revision or operation ID")
+	}
+	endpoint := a.prof.APIBaseURL + "/api/v1/applications/" + url.PathEscape(application) + "/sync"
+	body, err := json.Marshal(map[string]any{"revision": revision, "infos": []map[string]string{{"name": "nerv-rollout", "value": operationID}}})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	a.setHeaders(req)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return sanitizeHTTPError("argocd", http.MethodPost, endpoint, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("Argo CD sync returned HTTP %d", resp.StatusCode)
+	}
+	return nil
 }

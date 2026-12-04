@@ -402,6 +402,9 @@ func (s *Service) readSecureCrossZoneIssueBindings() (map[string]string, error) 
 
 // PlanRelease records a new Release plan & test schedule atomically via CAS and publishes its initial Markdown deliverable to Artifact Hub.
 func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string, error) {
+	if rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
+		return "", errors.New("deployment operations are created by the release executor")
+	}
 	if rel.State == "" {
 		rel.State = delivery.ReleasePlanning
 	}
@@ -501,7 +504,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		if err := s.checkZoneAllowedByTier(cur.Zone); err != nil {
 			return delivery.Release{}, err
 		}
-		if cur.State == delivery.ReleaseReleased || cur.State == delivery.ReleaseRolledBack {
+		if !cur.State.CanUpdateMilestones() {
 			return delivery.Release{}, fmt.Errorf("%w: release %s is already %s", ErrReleaseFinalized, cleanID, cur.State)
 		}
 		if patch.Version != nil {
@@ -589,6 +592,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		// Any plan modification returns the release to `planning` ("계획 및 코드 프리즈")
 		// and resets verification milestones & prior deploy approval so the revised scope is re-verified.
 		cur.State = delivery.ReleasePlanning
+		cur.Deployment.Rollout = nil
 		cur.Deployment.DeployDecisionID = ""
 		for i := range cur.TestSchedule {
 			cur.TestSchedule[i].Status = delivery.MilestonePending
@@ -958,6 +962,10 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID,
 // deploy_approve decision for production) and atomically emits release.deployed via CAS (`AppendGlobalIfSeq`),
 // while allowing idempotent Hub deliverable repair if a previous Hub write failed after ledger commit.
 func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA string) (delivery.Release, error) {
+	return s.deployRelease(ctx, releaseID, candidateSHA, "")
+}
+
+func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, observeID string) (delivery.Release, error) {
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 
@@ -970,10 +978,17 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 		if !ok {
 			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
 		}
+		if observeID != "" && (rel.State != delivery.ReleaseDeploying || rel.Deployment.Rollout == nil || rel.Deployment.Rollout.ID != observeID) {
+			return delivery.Release{}, nil
+		}
 		if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
 			return delivery.Release{}, err
 		}
-		if !rel.State.CanDeploy() {
+		observing := rel.State == delivery.ReleaseDeploying
+		if (observing || rel.Deployment.Mode == "sync") && candidateSHA != "" && candidateSHA != rel.Deployment.CandidateSHA {
+			return rel, delivery.ErrDeployCandidateMismatch
+		}
+		if !observing && !rel.State.CanDeploy() {
 			if casAttempt == 0 && rel.State == delivery.ReleaseReleased && !s.hasMatchingReleaseDeliverable(ctx, rel) {
 				if _, pubErr := s.publishReleaseDeliverable(ctx, rel); pubErr != nil {
 					return delivery.Release{}, pubErr
@@ -1001,16 +1016,37 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 			}
 			rel.Deployment.CandidateSHA = reqSHA
 		}
-		if slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
-			report, err := s.InspectCommitCI(ctx, rel, rel.Deployment.CandidateSHA, rel.Zone)
-			if err != nil {
-				return rel, err
+		if !observing {
+			requireCI := rel.Deployment.Mode == "sync" && len(rel.Deployment.RequiredWorkflows) > 0
+			if requireCI || slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
+				report, err := s.InspectCommitCI(ctx, rel, rel.Deployment.CandidateSHA, rel.Zone)
+				if err != nil {
+					return rel, err
+				}
+				if requireCI {
+					for _, workflow := range rel.Deployment.RequiredWorkflows {
+						if report == nil || report.Error != "" || !slices.ContainsFunc(report.Checks, func(check delivery.CIWorkflowCheck) bool {
+							return check.Workflow == workflow && check.CommitSHA == rel.Deployment.CandidateSHA && check.Repo == report.Repo && check.RunID != "" && check.Status == delivery.CIStatusPassed
+						}) {
+							return rel, fmt.Errorf("%w: CI workflow %s has not passed for the deployment revision", delivery.ErrReleaseNotReady, workflow)
+						}
+					}
+				}
+				rel.ProjectCIMilestones(report)
 			}
-			rel.ProjectCIMilestones(report)
+			rep := rel.CheckReadiness(issues, snap.resolved)
+			if !rep.Ready {
+				return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
+			}
 		}
-		rep := rel.CheckReadiness(issues, snap.resolved)
-		if !rep.Ready {
-			return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
+		if rel.Deployment.Mode == "sync" {
+			if !observing {
+				return s.beginRollout(ctx, snap, rel, rel.Deployment.CandidateSHA, delivery.ReleaseDeploying, ledger.Actor{Kind: "manager", ID: "local"})
+			}
+			complete, checkErr := s.rolloutComplete(ctx, snap, &rel)
+			if !complete || checkErr != nil {
+				return rel, checkErr
+			}
 		}
 		rel.State = delivery.ReleaseReleased
 		if strings.TrimSpace(rel.Deployment.DeployedAt) == "" {
@@ -1057,6 +1093,10 @@ func (s *Service) RollbackRelease(ctx context.Context, releaseID, reason string)
 
 // RollbackReleaseByActor transitions an active `released` Release to `rolled_back` with explicit actor & reason audit fields.
 func (s *Service) RollbackReleaseByActor(ctx context.Context, releaseID, reason string, actor ledger.Actor) (delivery.Release, error) {
+	return s.rollbackRelease(ctx, releaseID, reason, actor, "")
+}
+
+func (s *Service) rollbackRelease(ctx context.Context, releaseID, reason string, actor ledger.Actor, observeID string) (delivery.Release, error) {
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 
@@ -1080,10 +1120,13 @@ func (s *Service) RollbackReleaseByActor(ctx context.Context, releaseID, reason 
 		if !ok {
 			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
 		}
+		if observeID != "" && (rel.State != delivery.ReleaseRollingBack || rel.Deployment.Rollout == nil || rel.Deployment.Rollout.ID != observeID) {
+			return delivery.Release{}, nil
+		}
 		if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
 			return delivery.Release{}, err
 		}
-		if !rel.State.CanRollback() {
+		if !rel.State.CanRollback() && rel.State != delivery.ReleaseRollingBack {
 			if casAttempt == 0 && rel.State == delivery.ReleaseRolledBack && !s.hasMatchingReleaseDeliverable(ctx, rel) {
 				if _, pubErr := s.publishReleaseDeliverable(ctx, rel); pubErr != nil {
 					return delivery.Release{}, pubErr
@@ -1093,6 +1136,24 @@ func (s *Service) RollbackReleaseByActor(ctx context.Context, releaseID, reason 
 			return delivery.Release{}, fmt.Errorf("%w: cannot rollback release %s in state %s (must be released)", ErrInvalidReleaseState, releaseID, rel.State)
 		}
 		expectedSeq := snap.seqByZone[rel.Zone]
+		if rel.Deployment.Mode == "sync" {
+			if rel.State != delivery.ReleaseRollingBack {
+				revision, err := s.rollbackRevision(ctx, rel)
+				if err != nil {
+					return rel, err
+				}
+				rel.Deployment.RollbackReason = cleanReason
+				return s.beginRollout(ctx, snap, rel, revision, delivery.ReleaseRollingBack, actor)
+			}
+			complete, err := s.rolloutComplete(ctx, snap, &rel)
+			if !complete || err != nil {
+				return rel, err
+			}
+			cleanReason = rel.Deployment.RollbackReason
+			if op := rel.Deployment.Rollout; op.ActorID != "" {
+				actor = ledger.Actor{ID: op.ActorID, Kind: op.ActorKind}
+			}
+		}
 		rel.State = delivery.ReleaseRolledBack
 		rel.Deployment.RollbackReason = cleanReason
 		rel.Deployment.RolledBackAt = time.Now().UTC().Format(time.RFC3339)

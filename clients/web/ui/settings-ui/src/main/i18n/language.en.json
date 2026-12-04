@@ -68,5 +68,6 @@
   "settings.repoPath": "Local directory path",
   "settings.reposEmpty": "No repositories registered.",
   "settings.addRepo": "Add / update repository",
-  "settings.connectorsSub": "Authentication and transport connectors for external services (GitHub, GitLab, Confluence, Argo CD). Register Git repositories separately in the Repositories section above."
+  "settings.connectorsSub": "Authentication and transport connectors for external services (GitHub, GitLab, Confluence, Argo CD). Register Git repositories separately in the Repositories section above.",
+  "auth.workspaceDescription": "Workspace description"
 }

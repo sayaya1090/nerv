@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -173,5 +174,24 @@ modalities = ["text", "multimodal"]
 	}
 	if _, ok := gwEP.ResolveModel("qwen3-coder:30b"); !ok {
 		t.Fatal("expected qwen3-coder:30b to resolve on corp-gateway")
+	}
+}
+
+func TestProjectReportPolicyRoundTrip(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "nerv.toml")
+	p := delivery.Project{ProjectID: "p", RepoID: "repo", DeploymentMode: "record", Milestones: []delivery.ProjectMilestoneSpec{
+		{MilestoneID: "m", Mode: "ci_auto", Workflow: "ci", Report: "tests.json", Platforms: map[string]string{"mac": "bench"},
+			Required: []delivery.TestRequirement{{ID: "wake", Platforms: []string{"mac"}, PR: 32, Requirement: "AB-3"}}},
+	}}
+	if err := config.SaveAtomic(file, &config.Config{Projects: map[string]delivery.Project{"p": p}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := config.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := got.Projects["p"].Milestones[0].Required
+	if len(rules) != 1 || rules[0].ID != "wake" || rules[0].PR != 32 || rules[0].Requirement != "AB-3" || len(rules[0].Platforms) != 1 || rules[0].Platforms[0] != "mac" {
+		t.Fatal(rules)
 	}
 }

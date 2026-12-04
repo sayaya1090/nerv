@@ -156,5 +156,17 @@
   "releases.proj.advToggle": "세부 파이프라인 / 마일스톤 설정",
   "releases.proj.secDeploy": "배포 환경 및 전략",
   "releases.s101": "포함할 케이스 선택 (같은 저장소만 묶을 수 있습니다)",
-  "releases.s104": "해결 케이스를 체크해 같은 저장소끼리 묶어 릴리즈를 만들 수 있습니다"
+  "releases.s104": "해결 케이스를 체크해 같은 저장소끼리 묶어 릴리즈를 만들 수 있습니다",
+  "releases.workProjects": "프로젝트",
+  "releases.deployMode": "배포 실행 방식",
+  "releases.syncHelp": "sync를 선택하면 승인된 커밋을 GitOps 앱에 배포하고 실제 반영을 확인합니다.",
+  "releases.deploying": "배포 반영 확인 중",
+  "releases.rollingBack": "롤백 반영 확인 중",
+  "releases.deployFailed": "배포 실패",
+  "releases.rollbackFailed": "롤백 실패",
+  "releases.reportPath": "테스트 보고서 경로 (선택)",
+  "releases.addRequiredTest": "필수 테스트 추가",
+  "releases.testID": "테스트 ID",
+  "releases.requiredPlatforms": "필수 플랫폼 (쉼표로 구분)",
+  "releases.fileFallback": "저장소 파일 우선, 없으면 콘솔 설정 사용"
 }

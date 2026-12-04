@@ -6944,3 +6944,12 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
     flex: 1 0 100%;
   }
 }
+
+.workspace-project-editor {display:grid; gap:1rem; margin-block:1rem}
+.workspace-project-editor > label {display:grid; gap:.4rem}
+.workspace-project-editor fieldset {display:flex; flex-wrap:wrap; gap:.8rem; border:1px solid var(--md-sys-color-outline-variant); border-radius:.5rem}
+.workspace-project-editor fieldset label {display:inline-flex; align-items:center; gap:.4rem}
+.workspace-project-editor textarea {min-height:4em}
+.workspace-project-editor .actions {display:flex; gap:.7rem}
+
+.workspace-project-editor .project-resource-row {display:flex; flex-wrap:wrap; gap:.5rem; margin-block:.3rem}

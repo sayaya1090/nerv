@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -181,9 +182,50 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 			rep.OverallStatus = delivery.CIStatusMissing
 			return rep, nil
 		}
+		check.ReportEvidence = inspectMilestoneReports(ctx, ciProv, *check, rel.TestSchedule)
 	}
 	rep.OverallStatus = aggregateCIStatus(checks)
 	return rep, nil
+}
+
+func inspectMilestoneReports(ctx context.Context, ci port.CIStatusProvider, check delivery.CIWorkflowCheck, milestones []delivery.TestMilestone) map[string][]delivery.TestEvidence {
+	prov, supported := ci.(port.CIReportProvider)
+	type key struct{ platform, job, path string }
+	type result struct {
+		report delivery.TestRunReport
+		err    error
+	}
+	cache := map[key]result{}
+	evidence := map[string][]delivery.TestEvidence{}
+	for _, m := range milestones {
+		if m.Workflow != check.Workflow || m.Report == "" {
+			continue
+		}
+		for _, platform := range slices.Sorted(maps.Keys(m.RequiredJobs)) {
+			job := m.RequiredJobs[platform]
+			value := "CI job did not pass"
+			if check.Jobs[job] && supported {
+				k := key{platform, job, m.Report}
+				got, ok := cache[k]
+				if !ok {
+					got.report, got.err = prov.FetchReleaseReport(ctx, check, platform, job, m.Report)
+					cache[k] = got
+				}
+				err := got.err
+				if err == nil {
+					err = got.report.Verify(check, job, platform, m.Required)
+				}
+				value = "passed"
+				if err != nil {
+					value = err.Error()
+				}
+			} else if !supported {
+				value = "connector does not support test reports"
+			}
+			evidence[m.MilestoneID] = append(evidence[m.MilestoneID], delivery.TestEvidence{Name: platform + " · " + job, Value: value, URL: check.RunURL})
+		}
+	}
+	return evidence
 }
 
 type latestWorkflowStatusProvider interface {

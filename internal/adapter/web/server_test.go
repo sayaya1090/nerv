@@ -1332,8 +1332,15 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 	}
 	rAsk1 := doJSON(http.MethodPost, "/api/seats/payments-api/ask", "mgr-tok", `{"session_id":"default","question":"결제 재시도 기본 정책은?"}`)
 	rAsk1.Body.Close()
-	rAsk2 := doJSON(http.MethodPost, "/api/seats/payments-api/ask", "mgr-tok", `{"session_id":"arch-check","question":"별도 세션 아키텍처 점검 질문"}`)
+	rAsk2 := doJSON(http.MethodPost, "/api/seats/payments-api/ask", "mgr-tok", `{"session_id":"arch-check","question":"별도 세션 아키텍처 점검 질문","context":{"page":"케이스","path":"/cases"}}`)
+	var dockTurn app.SeatInquiry
+	if err := json.NewDecoder(rAsk2.Body).Decode(&dockTurn); err != nil {
+		t.Fatal(err)
+	}
 	rAsk2.Body.Close()
+	if want := "[콘솔 맥락]\n현재 화면: 케이스 (/cases)\n\n[사용자 요청]\n별도 세션 아키텍처 점검 질문"; dockTurn.Question != want {
+		t.Fatalf("unexpected dock question: %q", dockTurn.Question)
+	}
 	if rAsk1.StatusCode != http.StatusOK || rAsk2.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 OK on multi-session seat ask, got %d / %d", rAsk1.StatusCode, rAsk2.StatusCode)
 	}

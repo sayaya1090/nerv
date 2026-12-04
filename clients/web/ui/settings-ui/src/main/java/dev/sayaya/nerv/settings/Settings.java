@@ -127,6 +127,7 @@ public class Settings implements EntryPoint {
         HTMLElement wsName = workspaceField(wsForm, "workspace-name", "input", Labels.t("auth.workspaceName", "이름"));
         wsName.setAttribute("placeholder", "예: 결제 서비스 팀");
         wsName.setAttribute("required", "");
+        workspaceField(wsForm, "workspace-description", "textarea", Labels.t("auth.workspaceDescription", "워크스페이스 설명"));
         HTMLElement wsRepos = add(wsForm, "fieldset", "");
         wsRepos.id = "workspace-repos";
         add(wsRepos, "legend", Labels.t("auth.repositories", "포함 저장소"));

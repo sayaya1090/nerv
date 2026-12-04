@@ -246,5 +246,6 @@
   "cases.queued": "실행 대기",
   "cases.queuedPos": "대기열 #",
   "cases.issueCommentsBadge": "댓글 ",
-  "cases.issueCommentsSummary": "동기화된 댓글 보기 ("
+  "cases.issueCommentsSummary": "동기화된 댓글 보기 (",
+  "cases.noProject": "프로젝트 미지정"
 }

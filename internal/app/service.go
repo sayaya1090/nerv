@@ -968,6 +968,7 @@ func (s *Service) ConfiguredRepoPath(readerZone zone.Zone, repoID string) string
 }
 
 type caseOpenedPayload struct {
+	ProjectID       string            `json:"project_id,omitempty"`
 	WorkspaceID     string            `json:"workspace_id,omitempty"`
 	ParentCase      string            `json:"parent_case,omitempty"`
 	Goal            string            `json:"goal"`
@@ -1009,6 +1010,7 @@ type decisionResolvedPayload struct {
 
 // OpenCaseOptions configures direct Case creation with optional multi-line Markdown details and explicit Seat/Session binding.
 type OpenCaseOptions struct {
+	ProjectID       string
 	WorkspaceID     string
 	ID              string
 	AutoGenerateID  bool
@@ -1116,6 +1118,13 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 	if err != nil {
 		return nil, err
 	}
+	c.ProjectID = strings.TrimSpace(opts.ProjectID)
+	if c.ProjectID != "" {
+		ws, ok := s.Workspace(opts.WorkspaceID)
+		if !ok || ws.Projects[c.ProjectID].ID == "" || z != zone.Secure {
+			return nil, errors.New("project unavailable in workspace or zone")
+		}
+	}
 	c.WorkspaceID = opts.WorkspaceID
 	if c.WorkspaceID != "" {
 		ws, ok := s.Workspace(c.WorkspaceID)
@@ -1170,7 +1179,7 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 
 	}
 	openData, err := json.Marshal(caseOpenedPayload{
-		WorkspaceID:     c.WorkspaceID,
+		WorkspaceID: c.WorkspaceID, ProjectID: c.ProjectID,
 		Goal:            cleanGoal,
 		Details:         c.Details,
 		AssignedSeat:    c.AssignedSeat,
@@ -1777,6 +1786,7 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 				return nil, nil, err
 			}
 			c.WorkspaceID = p.WorkspaceID
+			c.ProjectID = p.ProjectID
 			c.ParentCase = p.ParentCase
 			c.Details = p.Details
 			c.AssignedSeat = p.AssignedSeat

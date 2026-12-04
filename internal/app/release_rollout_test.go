@@ -1,0 +1,143 @@
+package app_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/adapter/connector"
+	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+func TestPinnedRolloutRecoveryAndRollback(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	id, revision, phase := "", "", "Running"
+	argo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/v1/applications/shop/sync":
+			var body struct {
+				Revision string
+				Infos    []struct{ Name, Value string }
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Infos) != 1 || body.Infos[0].Name != "nerv-rollout" {
+				t.Errorf("bad sync payload %+v", body)
+				w.WriteHeader(400)
+				return
+			}
+			id, revision = body.Infos[0].Value, body.Revision
+			calls++
+		case "GET /api/v1/applications/shop":
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": map[string]any{"operationState": map[string]any{"phase": phase, "operation": map[string]any{"info": []map[string]string{{"name": "nerv-rollout", "value": id}}}}, "sync": map[string]string{"status": "Synced", "revision": revision}, "health": map[string]string{"status": "Healthy"}}})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer argo.Close()
+	c, err := connector.NewArgoCDConnector(config.IntegrationProfile{Name: "argo", APIBaseURL: argo.URL, Zone: zone.Secure, AllowOutboundPush: true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := delivery.Project{ProjectID: "shop-prod", RepoID: "shop", Zone: zone.Secure, GitOpsConnector: "argo", GitOpsApp: "shop", DefaultEnvironment: delivery.EnvStaging, DeploymentMode: "sync"}
+	start := func() *app.Service {
+		return app.NewService(st, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"argo": c}).WithProjects(map[string]delivery.Project{target.ProjectID: target})
+	}
+	s := start()
+	ctx := t.Context()
+	r := delivery.Release{ReleaseID: "release", Version: "1", Zone: zone.Secure, Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, CandidateSHA: strings.Repeat("a", 40), RollbackRef: strings.Repeat("b", 40)}, TestSchedule: []delivery.TestMilestone{{MilestoneID: "check", Status: delivery.MilestonePassed}}}
+	if err = s.ResolveReleaseDefaultsFromProject(ctx, target.ProjectID, &r, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.PlanRelease(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DeployRelease(ctx, r.ReleaseID, strings.Repeat("c", 40)); err == nil {
+		t.Fatal("deployed a different revision")
+	}
+	production := target
+	production.DefaultEnvironment = delivery.EnvProduction
+	production.ProjectID = "production"
+	if _, err = s.UpsertProject(ctx, production); err != nil {
+		t.Fatal(err)
+	}
+	unguarded := r
+	unguarded.ReleaseID = "requires-approval"
+	if err = s.ResolveReleaseDefaultsFromProject(ctx, production.ProjectID, &unguarded, "", ""); err == nil {
+		t.Fatal("accepted production as staging")
+	}
+	unguarded.Deployment.Environment = delivery.EnvProduction
+	if err = s.ResolveReleaseDefaultsFromProject(ctx, production.ProjectID, &unguarded, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.PlanRelease(ctx, unguarded); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DeployRelease(ctx, unguarded.ReleaseID, ""); err == nil {
+		t.Fatal("dispatched production without approval")
+	}
+	deploy, err := s.DeployRelease(ctx, r.ReleaseID, "")
+	if err != nil || deploy.State != delivery.ReleaseDeploying {
+		t.Fatalf("dispatch %s: %v", deploy.State, err)
+	}
+	second := r
+	second.ReleaseID = "second"
+	if _, err = s.PlanRelease(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DeployRelease(ctx, second.ReleaseID, ""); err == nil {
+		t.Fatal("dispatched over an active rollout")
+	}
+	s = start()
+	pending, err := s.ObserveReleaseRollout(ctx, deploy)
+	if err != nil || pending.State != delivery.ReleaseDeploying {
+		t.Fatalf("premature completion %+v %v", pending, err)
+	}
+	mu.Lock()
+	phase = "Failed"
+	mu.Unlock()
+	failed, err := s.ObserveReleaseRollout(ctx, deploy)
+	if err == nil || failed.State != delivery.ReleaseDeployFailed {
+		t.Fatalf("expected terminal failure: %+v %v", failed, err)
+	}
+	retry, err := s.DeployRelease(ctx, r.ReleaseID, "")
+	if err != nil || retry.Deployment.Rollout.ID == deploy.Deployment.Rollout.ID {
+		t.Fatalf("retry %+v %v", retry, err)
+	}
+	mu.Lock()
+	phase = "Succeeded"
+	mu.Unlock()
+	if stale, err := s.ObserveReleaseRollout(ctx, deploy); err != nil || stale.ReleaseID != "" {
+		t.Fatalf("stale observation %+v %v", stale, err)
+	}
+	done, err := s.ObserveReleaseRollout(ctx, retry)
+	if err != nil || done.State != delivery.ReleaseReleased {
+		t.Fatalf("completion %s %v", done.State, err)
+	}
+	rb, err := s.RollbackRelease(ctx, r.ReleaseID, "rollback check")
+	if err != nil || rb.State != delivery.ReleaseRollingBack {
+		t.Fatalf("rollback %s %v", rb.State, err)
+	}
+	done, err = s.ObserveReleaseRollout(ctx, rb)
+	if err != nil || done.State != delivery.ReleaseRolledBack {
+		t.Fatalf("rollback completion %s %v", done.State, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 3 || revision != r.Deployment.RollbackRef {
+		t.Fatalf("calls=%d revision=%s", calls, revision)
+	}
+}

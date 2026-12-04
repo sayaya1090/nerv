@@ -1,0 +1,92 @@
+package connector_test
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/adapter/connector"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+func TestReleaseArtifactsBoundToProviderAttempt(t *testing.T) {
+	for _, provider := range []string{"github", "gitlab"} {
+		t.Run(provider, func(t *testing.T) {
+			sha := strings.Repeat("a", 40)
+			wf, attempt := "ci.yml", 2
+			if provider == "gitlab" {
+				wf, attempt = "pipeline", 67
+			}
+			check := delivery.CIWorkflowCheck{Repo: "org/repo", RunID: "22", CommitSHA: sha, Workflow: wf}
+			if provider == "github" {
+				check.Attempt = attempt
+			}
+			report := map[string]any{"version": 1, "repository": check.Repo, "candidate_sha": sha, "workflow": wf, "run_id": "22", "job_id": "bench", "platform": "linux", "attempt": attempt, "job_status": "passed", "report_complete": true, "tests": []map[string]string{{"id": "boot", "outcome": "passed"}, {"id": "resume", "outcome": "skipped"}}}
+			raw, _ := json.Marshal(report)
+			var blob bytes.Buffer
+			z := zip.NewWriter(&blob)
+			entry, _ := z.Create("test/results.json")
+			_, _ = entry.Write(raw)
+			if err := z.Close(); err != nil {
+				t.Fatal(err)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/org/repo/actions/runs/22/artifacts":
+					if r.URL.Query().Get("name") != "linux-2" {
+						t.Errorf("unexpected artifact %s", r.URL.RawQuery)
+					}
+					fmt.Fprint(w, `{"total_count":1,"artifacts":[{"id":7,"name":"linux-2"}]}`)
+				case "/repos/org/repo/actions/artifacts/7/zip":
+					_, _ = w.Write(blob.Bytes())
+				case "/api/v4/projects/org/repo/pipelines/22/jobs":
+					fmt.Fprint(w, `[{"id":67,"name":"bench","status":"success"}]`)
+				case "/api/v4/projects/org/repo/jobs/67/artifacts/test/results.json":
+					_, _ = w.Write(raw)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			profile := config.IntegrationProfile{Name: "ci", Repo: check.Repo, Zone: zone.Open, APIBaseURL: srv.URL}
+			var ci port.CIReportProvider
+			var err error
+			if provider == "github" {
+				ci, err = connector.NewGitHubConnector(profile, true)
+			} else {
+				ci, err = connector.NewGitLabConnector(profile, true)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ci.FetchReleaseReport(t.Context(), check, "linux", "bench", "test/results.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				id   string
+				pass bool
+			}{{"boot", true}, {"resume", false}, {"absent", false}} {
+				err := got.Verify(check, "bench", "linux", []delivery.TestRequirement{{ID: tc.id, Platforms: []string{"linux"}}})
+				if (err == nil) != tc.pass {
+					t.Errorf("%s: %v", tc.id, err)
+				}
+			}
+			check.CommitSHA = strings.Repeat("b", 40)
+			if got.Verify(check, "bench", "linux", nil) == nil {
+				t.Fatal("accepted another candidate's report")
+			}
+			if _, err = ci.FetchReleaseReport(t.Context(), check, "linux", "bench", "missing.json"); err == nil {
+				t.Fatal("accepted missing report")
+			}
+		})
+	}
+}

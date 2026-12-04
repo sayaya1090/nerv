@@ -1827,7 +1827,7 @@ func cmdRelease(dataDir string, args []string) int {
 			fmt.Fprintf(os.Stderr, "nerv release deploy: %v\n", err)
 			return 1
 		}
-		fmt.Printf("deployed release %s (%s) -> state=%s\n", rel.ReleaseID, rel.Version, rel.State)
+		fmt.Printf("release %s (%s) -> state=%s\n", rel.ReleaseID, rel.Version, rel.State)
 		return 0
 
 	case "rollback":
@@ -1843,7 +1843,7 @@ func cmdRelease(dataDir string, args []string) int {
 			fmt.Fprintf(os.Stderr, "nerv release rollback: %v\n", err)
 			return 1
 		}
-		fmt.Printf("rolled back release %s (%s) -> state=%s (rollback_ref=%s)\n",
+		fmt.Printf("release %s (%s) -> state=%s (rollback_ref=%s)\n",
 			rel.ReleaseID, rel.Version, rel.State, rel.Deployment.RollbackRef)
 		return 0
 
