@@ -316,6 +316,9 @@ func TestOpenCodeInlineConfigAuthEnvAndProxySeparation(t *testing.T) {
 	if argvDirect[4] != "nerv/qwen-coder" {
 		t.Fatalf("expected bare model to rewrite to nerv/qwen-coder, got %v", argvDirect)
 	}
+	if !strings.Contains(cfgDirect, `"limit":{"context":128000,"output":16384}`) {
+		t.Fatalf("expected direct open config to include model context/output limits for auto-compaction, got %s", cfgDirect)
+	}
 
 	// 2. Authenticated local egress proxy MUST use proxyToken rather than {env:...}:
 	cfgProxy, _ := delegate.BuildOpenCodeInlineConfig(

@@ -90,7 +90,14 @@ func BuildOpenCodeInlineConfig(effectiveEndpointURL, proxyToken, authEnvName str
 
 	modelsMap := map[string]any{}
 	if modelKey != "" {
-		modelsMap[modelKey] = map[string]any{"name": modelKey}
+		ctxLimit, outLimit := inferOpenCodeModelLimit(modelKey)
+		modelsMap[modelKey] = map[string]any{
+			"name": modelKey,
+			"limit": map[string]int{
+				"context": ctxLimit,
+				"output":  outLimit,
+			},
+		}
 	}
 	provObj := map[string]any{
 		"npm":  "@ai-sdk/openai-compatible",
@@ -119,6 +126,24 @@ func BuildOpenCodeInlineConfig(effectiveEndpointURL, proxyToken, authEnvName str
 		return "", argv
 	}
 	return string(b), adjustedArgv
+}
+
+// inferOpenCodeModelLimit returns a conservative (context, output) token window so OpenCode's
+// automatic compaction always has a finite ceiling instead of treating custom endpoints as unknown (Infinity).
+func inferOpenCodeModelLimit(modelKey string) (int, int) {
+	low := strings.ToLower(strings.TrimSpace(modelKey))
+	switch {
+	case strings.Contains(low, "gemini"):
+		return 1000000, 65536
+	case strings.Contains(low, "claude"):
+		return 200000, 32000
+	case strings.Contains(low, "gpt-5"), strings.Contains(low, "codex"), strings.Contains(low, "o3"), strings.Contains(low, "o4"):
+		return 200000, 32000
+	case strings.Contains(low, "gpt-4"), strings.Contains(low, "qwen"), strings.Contains(low, "llama"), strings.Contains(low, "gpt-oss"), strings.Contains(low, "deepseek"):
+		return 128000, 16384
+	default:
+		return 200000, 32000
+	}
 }
 
 // startSandboxedOpenCodeServer launches an ephemeral, password-protected `opencode serve` sidecar
