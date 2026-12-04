@@ -3022,6 +3022,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     wrap.append(head, canvas, pre);
 
+    let id = "";
     ensureMermaid()
       .then(async mmd => {
         const isDark = document.documentElement.dataset.theme === "dark" ||
@@ -3031,16 +3032,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         mmd.initialize({
           startOnLoad: false,
           securityLevel: "strict",
+          suppressErrorRendering: true,
           theme: isDark ? "dark" : "default",
           fontFamily,
           themeVariables: {
             fontFamily
           }
         });
-        const id = "dock-mmd-" + (++mermaidRenderSeq);
+        if (typeof mmd.parse === "function") {
+          const valid = await mmd.parse(source, {suppressErrors: true});
+          if (!valid) throw new Error("invalid mermaid syntax");
+        }
+        id = "dock-mmd-" + (++mermaidRenderSeq);
         const out = await mmd.render(id, source);
         const svgText = typeof out === "string" ? out : out?.svg || "";
-        if (!svgText) throw new Error("empty svg");
+        if (!svgText || /Syntax error in text/i.test(svgText)) throw new Error("invalid mermaid svg");
         renderedSvg = svgText;
         canvas.innerHTML = svgText;
         canvas.classList.add("zoomable");
@@ -3051,6 +3057,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         canvas.hidden = true;
         pre.hidden = false;
         toggleBtn.hidden = true;
+      })
+      .finally(() => {
+        if (id) {
+          document.getElementById("d" + id)?.remove();
+          document.getElementById(id)?.remove();
+        }
       });
     return wrap;
   }
