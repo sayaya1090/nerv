@@ -1397,6 +1397,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 							return AutonomousSolveResult{}, err
 						}
 					}
+					_ = s.cells.Cleanup(context.WithoutCancel(ctx), committedCell)
 					mergeSHA = committedCell.HeadSHA
 					prURL = createdPR.URL
 				} else {
@@ -2130,6 +2131,7 @@ func (s *Service) solveCaseBySteps(
 							return AutonomousSolveResult{}, err
 						}
 					}
+					_ = s.cells.Cleanup(context.WithoutCancel(ctx), committedCell)
 					stepMergeSHA = committedCell.HeadSHA
 					lastMergeSHA = committedCell.HeadSHA
 					lastPRURL = createdPR.URL
