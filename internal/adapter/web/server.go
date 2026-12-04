@@ -3708,13 +3708,16 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
-	if id := r.Header.Get("X-Nerv-Workspace"); id != "" {
-		ws, ok := s.svc.Workspace(id)
-		seats, err := s.svc.ListSeats(r.Context(), zone.Secure)
+	wsID := strings.TrimSpace(r.Header.Get("X-Nerv-Workspace"))
+	isNodeAdmin := s.authenticate(r) == privSecureManager
+	askCtx := r.Context()
+	if wsID != "" {
+		ws, ok := s.svc.Workspace(wsID)
+		seats, err := s.svc.ListSeats(askCtx, zone.Secure)
 		st := seats[seatID]
 		inWS := ok && err == nil && st.Zone == zone.Secure && slices.Contains(ws.Seats, seatID)
 		isPlanner := inWS && slices.ContainsFunc(s.svc.ListProjects(zone.Secure), func(p delivery.Project) bool {
-			return p.WorkspaceID == id && p.Zone == zone.Secure && p.RepoID == st.RepoID && p.DefaultPlannerSeat == seatID
+			return p.WorkspaceID == wsID && p.Zone == zone.Secure && p.RepoID == st.RepoID && p.DefaultPlannerSeat == seatID
 		})
 		if !(inWS && (req.Context != nil || isPlanner)) {
 			writeJSONError(w, 403, "planner outside workspace")
@@ -3722,6 +3725,51 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.Context == nil {
 			req.SessionID = ""
+		}
+		if !isNodeAdmin {
+			role := "operator"
+			if sess := requestSession(r); sess != nil {
+				if rRole := sess.grant.WorkspaceRoles[wsID]; validWorkspaceRole(rRole) {
+					role = rRole
+				}
+			}
+			askCtx = app.WithMCPCallerScope(askCtx, app.MCPCallerScope{
+				WorkspaceID: wsID,
+				Role:        role,
+			})
+		}
+	}
+	// Resolve dock session safely:
+	// 1. On a Case view, reuse the Case's assigned session when the caller is authorized for that Case.
+	// 2. Otherwise, isolate non-node-admin users into their per-user dock session so concurrent users
+	//    on the same seat never share private dock history; node admins fall through to PreferredSeatSessionForSeat.
+	req.SessionID = strings.TrimSpace(req.SessionID)
+	if req.Context != nil {
+		if req.SessionID == "" && strings.EqualFold(strings.TrimSpace(req.Context.FocusedKind), "case") && strings.TrimSpace(req.Context.FocusedID) != "" {
+			if c, lErr := s.svc.LoadCase(askCtx, strings.TrimSpace(req.Context.FocusedID)); lErr == nil && c != nil {
+				wsAllowed := wsID == "" || isNodeAdmin || c.WorkspaceID == wsID
+				if wsAllowed && c.Zone == zone.Secure && c.AssignedSeat == seatID && strings.TrimSpace(c.AssignedSession) != "" {
+					req.SessionID = strings.TrimSpace(c.AssignedSession)
+				}
+			}
+		}
+		if !isNodeAdmin {
+			userSess := userDockSessionID(r)
+			if req.SessionID == "" {
+				req.SessionID = userSess
+			} else if wsID != "" && req.SessionID != userSess {
+				// Allow only the user's own dock session or an assigned session of a Case in this workspace.
+				allowedCaseSess := false
+				if strings.EqualFold(strings.TrimSpace(req.Context.FocusedKind), "case") && strings.TrimSpace(req.Context.FocusedID) != "" {
+					if c, lErr := s.svc.LoadCase(askCtx, strings.TrimSpace(req.Context.FocusedID)); lErr == nil && c != nil &&
+						c.WorkspaceID == wsID && c.Zone == zone.Secure && c.AssignedSeat == seatID && strings.TrimSpace(c.AssignedSession) == req.SessionID {
+						allowedCaseSess = true
+					}
+				}
+				if !allowedCaseSess && userSess != "" {
+					req.SessionID = userSess
+				}
+			}
 		}
 	}
 	question := strings.TrimSpace(req.Question)
@@ -3757,7 +3805,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 				"\n지침: 추측해서 답하지 말고 반드시 nerv MCP 도구를 능동적으로 먼저 호출해 실제 상태를 확인하세요(시스템 명세/UI 위치: nerv_system_guide, 설정/워크스페이스/에이전트: nerv_workspace_overview, 케이스/외부 이슈/수신함: nerv_case_overview, 릴리즈/차단 사유: nerv_release_overview, 실행 중 작업/스케줄러/비용/볼트/헬스체크: nerv_runtime_overview). 화면 위치나 특정 항목을 설명할 때는 nerv_ui_guide(navigate, highlight, attention spotlight/coachmark)를 함께 호출해 콘솔에서 직접 가리켜 주세요. 특히 사용자가 절차, 온보딩, 설정 순서, 사용법을 물으면 여러 개의 navigate + attention 명령을 순서대로 묶어 호출하세요 — 콘솔이 자동으로 '단계 1/N -> 다음 -> 완료' 인터랙티브 시퀀셜 투어로 실행합니다. 사용자가 폼에 예시 값을 채우거나 요청한 대로 입력값을 세팅해 달라고 하면 nerv_system_guide로 정확한 선택자를 확인한 뒤 nerv_ui_guide의 fill 명령(fields 맵)으로 텍스트 입력, 드롭다운 선택, 칩(chip) 선택까지 모두 설정하고, 저장/등록 버튼에 attention을 띄워 사용자가 검토 후 직접 제출하도록 안내하세요(비밀번호/시크릿 등 민감 필드 입력 금지, 저장/삭제 버튼 자동 클릭 금지). 아키텍처나 흐름, 상태 전이를 설명할 때는 nerv_render_diagram 도구 또는 ```mermaid 코드 블록을 적극 활용하되, 좁은 채팅 사이드바에서 글자가 작아지지 않도록 가로형(LR)보다 세로형(flowchart TD) 레이아웃과 간결한 라벨을 우선 사용하세요. 수정을 요청받으면 먼저 조회한 뒤 요청한 부분만 변경(nerv_release_update_plan / nerv_release_update_milestone)하고 첫 줄에 한 줄로 요약하며, 다음 단계까지 자동으로 진행하지 마세요. 대상이 모호하면 후보를 확인한 뒤 짧게 되묻으세요.\n\n[사용자 요청]\n" + question
 		}
 	}
-	inq, err := s.svc.AskSeatDirectly(r.Context(), zone.Secure, seatID, req.SessionID, question)
+	inq, err := s.svc.AskSeatDirectly(askCtx, zone.Secure, seatID, req.SessionID, question)
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied) {

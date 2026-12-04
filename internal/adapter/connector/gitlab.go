@@ -150,9 +150,12 @@ func (g *GitLabConnector) FetchOpenItems(ctx context.Context) ([]port.ExternalIs
 			continue
 		}
 		env := g.mapIssue(gi)
-		if gi.UserNotesCount > 0 {
-			if comments, cErr := g.fetchIssueNotes(ctx, encProj, gi.IID, gi.WebURL); cErr == nil && len(comments) > 0 {
+		if gi.UserNotesCount == 0 {
+			env.CommentsSynced = true
+		} else if gi.UserNotesCount > 0 {
+			if comments, cErr := g.fetchIssueNotes(ctx, encProj, gi.IID, gi.WebURL); cErr == nil {
 				env.Comments = comments
+				env.CommentsSynced = true
 			}
 		}
 		if linked := mrsByIssueRef[env.ExternalRef]; len(linked) > 0 {
@@ -377,36 +380,48 @@ func (g *GitLabConnector) mapIssue(gi glIssue) port.ExternalIssueEnvelope {
 }
 
 func (g *GitLabConnector) fetchIssueNotes(ctx context.Context, encProj string, iid int, issueWebURL string) ([]port.ExternalIssueComment, error) {
-	u := fmt.Sprintf("%s/projects/%s/issues/%d/notes?sort=asc&order_by=created_at&per_page=%d",
-		g.prof.APIBaseURL, encProj, iid, maxSyncedCommentsPerIssue)
-	var raw []glIssueNote
-	if _, _, err := g.doGETPage(ctx, u, &raw); err != nil {
-		return nil, err
-	}
-	out := make([]port.ExternalIssueComment, 0, len(raw))
-	for _, n := range raw {
-		if n.System {
-			continue
+	baseURL := fmt.Sprintf("%s/projects/%s/issues/%d/notes?sort=asc&order_by=created_at&per_page=100",
+		g.prof.APIBaseURL, encProj, iid)
+	var out []port.ExternalIssueComment
+	page := "1"
+	for i := 0; i < 10; i++ {
+		u := baseURL + "&page=" + url.QueryEscape(page)
+		var raw []glIssueNote
+		nextPage, _, err := g.doGETPage(ctx, u, &raw)
+		if err != nil {
+			return nil, err
 		}
-		body := cleanCommentBody(n.Body)
-		if body == "" || strings.HasPrefix(body, "[NERV Governance]") {
-			continue
-		}
-		cid := ""
-		noteURL := ""
-		if n.ID > 0 {
-			cid = strconv.FormatInt(n.ID, 10)
-			if strings.TrimSpace(issueWebURL) != "" {
-				noteURL = strings.TrimRight(strings.TrimSpace(issueWebURL), "/") + "#note_" + cid
+		for _, n := range raw {
+			if n.System {
+				continue
 			}
+			body := cleanCommentBody(n.Body)
+			if body == "" || strings.HasPrefix(body, "[NERV Governance]") {
+				continue
+			}
+			cid := ""
+			noteURL := ""
+			if n.ID > 0 {
+				cid = strconv.FormatInt(n.ID, 10)
+				if strings.TrimSpace(issueWebURL) != "" {
+					noteURL = strings.TrimRight(strings.TrimSpace(issueWebURL), "/") + "#note_" + cid
+				}
+			}
+			out = append(out, port.ExternalIssueComment{
+				ID:        cid,
+				Author:    strings.TrimSpace(n.Author.Username),
+				Body:      body,
+				CreatedAt: strings.TrimSpace(n.CreatedAt),
+				URL:       noteURL,
+			})
 		}
-		out = append(out, port.ExternalIssueComment{
-			ID:        cid,
-			Author:    strings.TrimSpace(n.Author.Username),
-			Body:      body,
-			CreatedAt: strings.TrimSpace(n.CreatedAt),
-			URL:       noteURL,
-		})
+		if nextPage == "" || nextPage == page {
+			break
+		}
+		page = nextPage
+	}
+	if len(out) > maxSyncedCommentsPerIssue {
+		out = out[len(out)-maxSyncedCommentsPerIssue:]
 	}
 	return out, nil
 }

@@ -144,9 +144,12 @@ func (g *GitHubConnector) FetchOpenItems(ctx context.Context) ([]port.ExternalIs
 			continue
 		}
 		env := g.mapIssue(gi)
-		if gi.Comments > 0 {
-			if comments, cErr := g.fetchIssueComments(ctx, gi.Number); cErr == nil && len(comments) > 0 {
+		if gi.Comments == 0 {
+			env.CommentsSynced = true
+		} else if gi.Comments > 0 {
+			if comments, cErr := g.fetchIssueComments(ctx, gi.Number); cErr == nil {
 				env.Comments = comments
+				env.CommentsSynced = true
 			}
 		}
 		if linked := prsByIssueRef[env.ExternalRef]; len(linked) > 0 {
@@ -364,7 +367,7 @@ func (g *GitHubConnector) mapIssue(gi ghIssue) port.ExternalIssueEnvelope {
 	}
 }
 
-const maxSyncedCommentsPerIssue = 30
+const maxSyncedCommentsPerIssue = 100
 const maxSyncedCommentBytes = 4096
 
 func cleanCommentBody(raw string) string {
@@ -398,16 +401,23 @@ func mapGitHubComment(gc ghIssueComment) (port.ExternalIssueComment, bool) {
 }
 
 func (g *GitHubConnector) fetchIssueComments(ctx context.Context, number int) ([]port.ExternalIssueComment, error) {
-	u := fmt.Sprintf("%s/repos/%s/issues/%d/comments?per_page=%d", g.prof.APIBaseURL, g.prof.Repo, number, maxSyncedCommentsPerIssue)
-	var raw []ghIssueComment
-	if _, err := g.doGETPage(ctx, u, &raw); err != nil {
-		return nil, err
-	}
-	out := make([]port.ExternalIssueComment, 0, len(raw))
-	for _, gc := range raw {
-		if c, ok := mapGitHubComment(gc); ok {
-			out = append(out, c)
+	nextURL := fmt.Sprintf("%s/repos/%s/issues/%d/comments?per_page=100", g.prof.APIBaseURL, g.prof.Repo, number)
+	var out []port.ExternalIssueComment
+	for page := 0; nextURL != "" && page < 10; page++ {
+		var raw []ghIssueComment
+		linkNext, err := g.doGETPage(ctx, nextURL, &raw)
+		if err != nil {
+			return nil, err
 		}
+		for _, gc := range raw {
+			if c, ok := mapGitHubComment(gc); ok {
+				out = append(out, c)
+			}
+		}
+		nextURL = linkNext
+	}
+	if len(out) > maxSyncedCommentsPerIssue {
+		out = out[len(out)-maxSyncedCommentsPerIssue:]
 	}
 	return out, nil
 }

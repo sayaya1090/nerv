@@ -9,6 +9,8 @@ import (
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -135,5 +137,81 @@ func TestSystemMCPGuideAndOverview(t *testing.T) {
 	}
 	if _, ok := rtOpenMap["scheduler"]; !ok {
 		t.Fatalf("expected scheduler in open nerv_runtime_overview: %+v", rtOpenMap)
+	}
+}
+
+func TestSystemMCPWorkspaceScopeEnforcement(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(store, nil)
+	s.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-a": {ID: "ws-a", Name: "Alpha", Seats: []string{"magi"}, Repositories: []string{"repo-a"}},
+		"ws-b": {ID: "ws-b", Name: "Beta", Seats: []string{"other"}, Repositories: []string{"repo-b"}},
+	})
+	if _, err := s.OpenCaseWithOptions(ctx, OpenCaseOptions{ID: "CASE-A", Goal: "Alpha work", Zone: zone.Secure, WorkspaceID: "ws-a", MaxMinutes: 10, MaxCostUSD: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OpenCaseWithOptions(ctx, OpenCaseOptions{ID: "CASE-B", Goal: "Beta secret", Zone: zone.Secure, WorkspaceID: "ws-b", MaxMinutes: 10, MaxCostUSD: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PlanRelease(ctx, delivery.Release{
+		ReleaseID:   "REL-A",
+		ProjectID:   "proj-a",
+		WorkspaceID: "ws-a",
+		Version:     "v1.0.0",
+		Zone:        zone.Secure,
+		Deployment:  delivery.DeploymentPlan{Environment: delivery.EnvStaging, RollbackRef: "v0.9.0"},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "m1", Title: "Smoke", Status: delivery.MilestonePending},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PlanRelease(ctx, delivery.Release{
+		ReleaseID:   "REL-B",
+		ProjectID:   "proj-b",
+		WorkspaceID: "ws-b",
+		Version:     "v2.0.0",
+		Zone:        zone.Secure,
+		Deployment:  delivery.DeploymentPlan{Environment: delivery.EnvStaging, RollbackRef: "v1.9.0"},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "m1", Title: "Smoke", Status: delivery.MilestonePending},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	secSeat := archetype.Seat{SeatID: "magi", Zone: zone.Secure}
+	wsACtx := WithMCPCallerScope(ctx, MCPCallerScope{WorkspaceID: "ws-a", Role: "operator"})
+	wsAViewerCtx := WithMCPCallerScope(ctx, MCPCallerScope{WorkspaceID: "ws-a", Role: "viewer"})
+
+	// Cross-workspace case and release reads must fail.
+	if _, _, err := s.handleSystemMCP(wsACtx, secSeat, "nerv_case_overview", json.RawMessage(`{"case_id":"CASE-B"}`)); err == nil {
+		t.Fatalf("expected cross-workspace case read to be denied")
+	}
+	if _, _, err := s.handleSystemMCP(wsACtx, secSeat, "nerv_release_overview", json.RawMessage(`{"release_id":"REL-B"}`)); err == nil {
+		t.Fatalf("expected cross-workspace release read to be denied")
+	}
+	// Cross-workspace release mutation must fail.
+	if _, _, err := s.handleSystemMCP(wsACtx, secSeat, "nerv_release_update_plan", json.RawMessage(`{"release_id":"REL-B","title":"hijacked"}`)); err == nil {
+		t.Fatalf("expected cross-workspace release update to be denied")
+	}
+	// Viewer role in same workspace must not mutate releases.
+	if _, _, err := s.handleSystemMCP(wsAViewerCtx, secSeat, "nerv_release_update_plan", json.RawMessage(`{"release_id":"REL-A","title":"viewer-edit"}`)); err == nil {
+		t.Fatalf("expected viewer release update to be denied")
+	}
+	// Operator in same workspace can mutate REL-A and records change summary in collector.
+	var changeCol mcpChangeCollector
+	wsAChangeCtx := withMCPChangeCollector(wsACtx, &changeCol)
+	if _, handled, err := s.handleSystemMCP(wsAChangeCtx, secSeat, "nerv_release_update_plan", json.RawMessage(`{"release_id":"REL-A","title":"Alpha updated"}`)); !handled || err != nil {
+		t.Fatalf("expected same-workspace operator release update to succeed, got handled=%v err=%v", handled, err)
+	}
+	rec := changeCol.snapshot()
+	if rec == nil || rec.Target != "REL-A" || rec.Summary == "" {
+		t.Fatalf("expected recorded MCP change for REL-A, got %+v", rec)
 	}
 }

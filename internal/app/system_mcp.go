@@ -15,6 +15,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -63,6 +64,88 @@ func (c *uiCommandCollector) snapshot() []UICommand {
 
 func withUICommandCollector(ctx context.Context, col *uiCommandCollector) context.Context {
 	return context.WithValue(ctx, uiCommandCollectorKey{}, col)
+}
+
+// MCPCallerScope binds the authenticated operator's workspace and role to an MCP turn
+// so read and write MCP tools enforce the exact same workspace isolation as the web API.
+type MCPCallerScope struct {
+	WorkspaceID string
+	Role        string // "node_admin", "admin", "operator", "viewer", ""
+}
+
+type mcpCallerScopeKey struct{}
+
+// WithMCPCallerScope attaches caller workspace/role scope to ctx for MCP tool authorization.
+func WithMCPCallerScope(ctx context.Context, scope MCPCallerScope) context.Context {
+	return context.WithValue(ctx, mcpCallerScopeKey{}, scope)
+}
+
+func mcpCallerScopeFrom(ctx context.Context) (MCPCallerScope, bool) {
+	sc, ok := ctx.Value(mcpCallerScopeKey{}).(MCPCallerScope)
+	return sc, ok
+}
+
+// mcpScopedWorkspace returns the bound workspace and role when the MCP turn is restricted
+// to a specific workspace (i.e. non-node-admin workspace user, or explicit workspace scope).
+func (s *Service) mcpScopedWorkspace(ctx context.Context) (workspace.Workspace, string, bool) {
+	sc, ok := mcpCallerScopeFrom(ctx)
+	if !ok {
+		return workspace.Workspace{}, "", false
+	}
+	wsID := strings.TrimSpace(sc.WorkspaceID)
+	role := strings.ToLower(strings.TrimSpace(sc.Role))
+	if wsID == "" || role == "node_admin" {
+		return workspace.Workspace{}, role, false
+	}
+	ws, exists := s.Workspace(wsID)
+	if !exists {
+		return workspace.Workspace{ID: wsID}, role, true
+	}
+	return ws, role, true
+}
+
+// mcpChangeRecord captures a verified mutating MCP tool result for SeatInquiry.
+type mcpChangeRecord struct {
+	Target  string
+	Summary string
+	Path    string
+}
+
+type mcpChangeCollectorKey struct{}
+
+type mcpChangeCollector struct {
+	mu   sync.Mutex
+	last *mcpChangeRecord
+}
+
+func (c *mcpChangeCollector) record(target, summary, path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.last = &mcpChangeRecord{
+		Target:  strings.TrimSpace(target),
+		Summary: strings.TrimSpace(summary),
+		Path:    strings.TrimSpace(path),
+	}
+}
+
+func (c *mcpChangeCollector) snapshot() *mcpChangeRecord {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.last == nil {
+		return nil
+	}
+	cp := *c.last
+	return &cp
+}
+
+func withMCPChangeCollector(ctx context.Context, col *mcpChangeCollector) context.Context {
+	return context.WithValue(ctx, mcpChangeCollectorKey{}, col)
+}
+
+func recordMCPChange(ctx context.Context, target, summary, path string) {
+	if col, ok := ctx.Value(mcpChangeCollectorKey{}).(*mcpChangeCollector); ok && col != nil {
+		col.record(target, summary, path)
+	}
 }
 
 // handleSystemMCP dispatches NERV system specification, operational inspection,
@@ -204,8 +287,12 @@ func (s *Service) mcpWorkspaceOverview(ctx context.Context, st archetype.Seat) (
 		RepoID         string `json:"repo_id,omitempty"`
 		Responsibility string `json:"responsibility,omitempty"`
 	}
+	wsScope, _, scoped := s.mcpScopedWorkspace(ctx)
 	seats := make([]seatSummary, 0, len(seatsMap))
 	for _, seat := range seatsMap {
+		if scoped && !slices.Contains(wsScope.Seats, seat.SeatID) {
+			continue
+		}
 		seats = append(seats, seatSummary{
 			SeatID:         seat.SeatID,
 			ArchetypeID:    string(seat.ArchetypeID),
@@ -232,6 +319,9 @@ func (s *Service) mcpWorkspaceOverview(ctx context.Context, st archetype.Seat) (
 	}
 	targets := make([]targetSummary, 0, len(projects))
 	for _, p := range projects {
+		if scoped && p.WorkspaceID != wsScope.ID {
+			continue
+		}
 		targets = append(targets, targetSummary{
 			ProjectID:     p.ProjectID,
 			Name:          p.Name,
@@ -246,6 +336,9 @@ func (s *Service) mcpWorkspaceOverview(ctx context.Context, st archetype.Seat) (
 	}
 
 	connectorsRaw, _ := s.ListConnectors(z)
+	if scoped {
+		connectorsRaw = s.WorkspaceConnectors(wsScope, z)
+	}
 	type connectorSummary struct {
 		Name        string `json:"name"`
 		Provider    string `json:"provider"`
@@ -267,6 +360,11 @@ func (s *Service) mcpWorkspaceOverview(ctx context.Context, st archetype.Seat) (
 	roles, _ := s.TeamRoles(z)
 	workspaces := s.Workspaces()
 	repos := s.ConfiguredRepoIDs(z)
+	if scoped {
+		workspaces = []workspace.Workspace{wsScope}
+		repos = slices.Clone(wsScope.Repositories)
+		roles = TeamRoles{}
+	}
 
 	return map[string]any{
 		"zone":               string(z),
@@ -293,29 +391,45 @@ func (s *Service) mcpRuntimeOverview(ctx context.Context, st archetype.Seat, arg
 		sec = "all"
 	}
 	z := st.Zone
+	wsScope, _, scoped := s.mcpScopedWorkspace(ctx)
 	out := map[string]any{
 		"zone":    string(z),
 		"section": sec,
 	}
+	if scoped {
+		out["workspace_id"] = wsScope.ID
+	}
 	want := func(name string) bool { return sec == "all" || sec == name }
 	if want("runs") {
-		out["active_runs"] = s.ListActiveRuns(z)
-		if fleet, err := s.ListDelegateStatuses(ctx, z); err == nil {
-			out["delegates"] = fleet
+		runs := s.ListActiveRuns(z)
+		if scoped {
+			var filtered []ActiveRunInfo
+			for _, run := range runs {
+				if slices.Contains(wsScope.Seats, run.SeatID) {
+					filtered = append(filtered, run)
+				}
+			}
+			runs = filtered
+		}
+		out["active_runs"] = runs
+		if !scoped {
+			if fleet, err := s.ListDelegateStatuses(ctx, z); err == nil {
+				out["delegates"] = fleet
+			}
 		}
 	}
-	if want("scheduler") {
+	if want("scheduler") && !scoped {
 		out["scheduler"] = s.SchedulerStatus(z)
 	}
-	if want("cost") {
+	if want("cost") && !scoped {
 		if usage, err := s.ComputeUsageProjection(ctx, z); err == nil {
 			out["usage"] = usage
 		}
 	}
-	if want("vaults") {
+	if want("vaults") && !scoped {
 		out["vaults"] = s.ListVaults(z)
 	}
-	if want("doctor") && z == zone.Secure {
+	if want("doctor") && z == zone.Secure && !scoped {
 		out["doctor"] = s.RunDoctor(ctx, s.DeploymentTier(), "", nil, nil)
 	}
 	return out, nil
@@ -332,6 +446,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 		_ = json.Unmarshal(args, &a)
 	}
 	z := st.Zone
+	wsScope, _, scoped := s.mcpScopedWorkspace(ctx)
 	if iid := strings.TrimSpace(a.IssueID); iid != "" {
 		allIssues, err := s.ListIssues(ctx, z)
 		if err != nil {
@@ -343,6 +458,9 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 		}
 		if z == zone.Open && iss.Zone != zone.Open {
 			return nil, zone.ErrZoneWriteDownDenied
+		}
+		if scoped && !s.IssueBelongsToWorkspace(iss, wsScope) {
+			return nil, fmt.Errorf("issue %q not found", iid)
 		}
 		return map[string]any{
 			"issue":        iss,
@@ -358,6 +476,9 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 		if z == zone.Open && c.Zone != zone.Open {
 			return nil, zone.ErrZoneWriteDownDenied
 		}
+		if scoped && c.WorkspaceID != wsScope.ID {
+			return nil, fmt.Errorf("case %q not found", caseID)
+		}
 		steps := s.ListCaseSteps(c.ID, z, c.Zone)
 		outputs, _ := s.ListCaseAgentOutputs(ctx, c.ID, z)
 		if len(outputs) > 10 {
@@ -370,7 +491,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 		var linkedIssues []delivery.Issue
 		if allIssues, iErr := s.ListIssues(ctx, z); iErr == nil {
 			for _, iss := range allIssues {
-				if iss.ActiveCaseID == c.ID {
+				if iss.ActiveCaseID == c.ID && (!scoped || s.IssueBelongsToWorkspace(iss, wsScope) || c.WorkspaceID == wsScope.ID) {
 					linkedIssues = append(linkedIssues, iss)
 				}
 			}
@@ -394,6 +515,9 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 	}
 
 	wsFilter := strings.TrimSpace(a.WorkspaceID)
+	if scoped {
+		wsFilter = wsScope.ID
+	}
 	wsObj, hasWS := s.Workspace(wsFilter)
 
 	ids, err := s.store.ListCases(ctx)
@@ -523,6 +647,7 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 		_ = json.Unmarshal(args, &a)
 	}
 	z := st.Zone
+	wsScope, _, scoped := s.mcpScopedWorkspace(ctx)
 	rels, err := s.ListReleases(ctx, z)
 	if err != nil {
 		return nil, err
@@ -536,12 +661,12 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 	relID := strings.TrimSpace(a.ReleaseID)
 	if relID != "" {
 		rel, ok := rels[relID]
-		if !ok {
+		if !ok || (scoped && rel.WorkspaceID != wsScope.ID) {
 			return nil, fmt.Errorf("release %q not found", relID)
 		}
 		readiness := rel.CheckReadiness(issues, resolved)
 		var target *delivery.Project
-		if p, found := s.GetProject(rel.ProjectID, z); found {
+		if p, found := s.GetProject(rel.ProjectID, z); found && (!scoped || p.WorkspaceID == wsScope.ID) {
 			target = &p
 		}
 		return map[string]any{
@@ -554,6 +679,7 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 	type releaseSummary struct {
 		ReleaseID      string                `json:"release_id"`
 		ProjectID      string                `json:"project_id"`
+		WorkspaceID    string                `json:"workspace_id,omitempty"`
 		Version        string                `json:"version"`
 		Title          string                `json:"title,omitempty"`
 		State          delivery.ReleaseState `json:"state"`
@@ -565,10 +691,14 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 	}
 	list := make([]releaseSummary, 0, len(rels))
 	for _, rel := range rels {
+		if scoped && rel.WorkspaceID != wsScope.ID {
+			continue
+		}
 		rep := rel.CheckReadiness(issues, resolved)
 		list = append(list, releaseSummary{
 			ReleaseID:      rel.ReleaseID,
 			ProjectID:      rel.ProjectID,
+			WorkspaceID:    rel.WorkspaceID,
 			Version:        rel.Version,
 			Title:          rel.Title,
 			State:          rel.State,
@@ -580,9 +710,19 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 		})
 	}
 	slices.SortFunc(list, func(a, b releaseSummary) int { return strings.Compare(a.ReleaseID, b.ReleaseID) })
+	projects := s.ListProjects(z)
+	if scoped {
+		var wsProjects []delivery.Project
+		for _, p := range projects {
+			if p.WorkspaceID == wsScope.ID {
+				wsProjects = append(wsProjects, p)
+			}
+		}
+		projects = wsProjects
+	}
 	return map[string]any{
 		"zone":               string(z),
-		"deployment_targets": s.ListProjects(z),
+		"deployment_targets": projects,
 		"releases":           list,
 	}, nil
 }
@@ -605,8 +745,22 @@ func (s *Service) mcpReleaseUpdatePlan(ctx context.Context, st archetype.Seat, a
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, fmt.Errorf("invalid arguments: %w", err)
 	}
-	if strings.TrimSpace(a.ReleaseID) == "" {
+	relID := strings.TrimSpace(a.ReleaseID)
+	if relID == "" {
 		return nil, errors.New("release_id is required")
+	}
+	if wsScope, role, scoped := s.mcpScopedWorkspace(ctx); scoped {
+		if role == "viewer" {
+			return nil, errors.New("viewer role cannot modify releases")
+		}
+		rels, err := s.ListReleases(ctx, st.Zone)
+		if err != nil {
+			return nil, err
+		}
+		rel, ok := rels[relID]
+		if !ok || rel.WorkspaceID != wsScope.ID {
+			return nil, fmt.Errorf("release %q not found", relID)
+		}
 	}
 	patch := ReleasePlanPatch{
 		Version:        a.Version,
@@ -618,10 +772,11 @@ func (s *Service) mcpReleaseUpdatePlan(ctx context.Context, st archetype.Seat, a
 		IncludedIssues: a.IncludedIssues,
 		HasIssues:      a.HasIssues || a.IncludedIssues != nil,
 	}
-	updated, err := s.UpdateReleasePlan(ctx, a.ReleaseID, patch)
+	updated, err := s.UpdateReleasePlan(ctx, relID, patch)
 	if err != nil {
 		return nil, err
 	}
+	recordMCPChange(ctx, updated.ReleaseID, fmt.Sprintf("릴리즈 %s (%s) 계획을 업데이트했습니다.", updated.ReleaseID, updated.Version), "/releases")
 	return map[string]any{
 		"updated":    true,
 		"release_id": updated.ReleaseID,
@@ -647,8 +802,22 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, fmt.Errorf("invalid arguments: %w", err)
 	}
-	if strings.TrimSpace(a.ReleaseID) == "" || strings.TrimSpace(a.MilestoneID) == "" {
+	relID := strings.TrimSpace(a.ReleaseID)
+	if relID == "" || strings.TrimSpace(a.MilestoneID) == "" {
 		return nil, errors.New("release_id and milestone_id are required")
+	}
+	if wsScope, role, scoped := s.mcpScopedWorkspace(ctx); scoped {
+		if role == "viewer" {
+			return nil, errors.New("viewer role cannot modify releases")
+		}
+		rels, err := s.ListReleases(ctx, st.Zone)
+		if err != nil {
+			return nil, err
+		}
+		rel, ok := rels[relID]
+		if !ok || rel.WorkspaceID != wsScope.ID {
+			return nil, fmt.Errorf("release %q not found", relID)
+		}
 	}
 	status := delivery.MilestoneStatus(strings.TrimSpace(a.Status))
 	if status == delivery.MilestoneWaived {
@@ -662,10 +831,11 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 			URL:   strings.TrimSpace(a.EvidenceURL),
 		})
 	}
-	updated, _, err := s.UpdateReleaseMilestone(ctx, a.ReleaseID, a.MilestoneID, status, a.ArtifactURI, "", "agent:"+st.SeatID, evs...)
+	updated, _, err := s.UpdateReleaseMilestone(ctx, relID, a.MilestoneID, status, a.ArtifactURI, "", "agent:"+st.SeatID, evs...)
 	if err != nil {
 		return nil, err
 	}
+	recordMCPChange(ctx, updated.ReleaseID, fmt.Sprintf("릴리즈 %s 검증 단계 %s 상태를 %s로 변경했습니다.", updated.ReleaseID, a.MilestoneID, status), "/releases")
 	return map[string]any{
 		"updated":      true,
 		"release_id":   updated.ReleaseID,

@@ -302,6 +302,7 @@ type ExternalIssueEnvelope struct {
 	LinkedPRRefs    []string               `json:"linked_pr_refs,omitempty"`
 	Comments        []ExternalIssueComment `json:"comments,omitempty"`
 	CommentsPartial bool                   `json:"comments_partial,omitempty"`
+	CommentsSynced  bool                   `json:"comments_synced,omitempty"`
 }
 
 // ExternalPREnvelope is a Thin Governance Envelope for an external pull/merge request (GitHub PR, GitLab MR).

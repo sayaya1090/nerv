@@ -120,4 +120,34 @@ func TestIssueCommentsIngestMergeAndTagging(t *testing.T) {
 	if !slices.Contains(iss.Tags.ErrorCodes, "HTTP 503") || !slices.Contains(iss.Tags.ErrorCodes, "ETIMEDOUT") {
 		t.Fatalf("expected error codes from both comments to be tagged, got %+v", iss.Tags.ErrorCodes)
 	}
+
+	// Unsynced empty comment list (e.g. transient API failure or issues webhook) preserves existing comments.
+	if _, err := svc.IngestExternalItems(ctx, "gh", zone.Secure, []port.ExternalIssueEnvelope{{
+		ExternalRef:    "github:acme/web#99",
+		Title:          "화면이 멈춤",
+		Body:           "버튼을 누르면 반응이 없습니다.",
+		State:          "open",
+		CommentsSynced: false,
+	}}, nil); err != nil {
+		t.Fatalf("unsynced empty ingest: %v", err)
+	}
+	all, _ = svc.ListIssues(ctx, zone.Secure)
+	if len(all[issID].Comments) != 2 {
+		t.Fatalf("expected unsynced empty list to preserve 2 comments, got %+v", all[issID].Comments)
+	}
+
+	// Synced empty comment list (all remote comments deleted) clears stored comments.
+	if _, err := svc.IngestExternalItems(ctx, "gh", zone.Secure, []port.ExternalIssueEnvelope{{
+		ExternalRef:    "github:acme/web#99",
+		Title:          "화면이 멈춤",
+		Body:           "버튼을 누르면 반응이 없습니다.",
+		State:          "open",
+		CommentsSynced: true,
+	}}, nil); err != nil {
+		t.Fatalf("synced empty ingest: %v", err)
+	}
+	all, _ = svc.ListIssues(ctx, zone.Secure)
+	if len(all[issID].Comments) != 0 {
+		t.Fatalf("expected synced empty list to clear comments, got %+v", all[issID].Comments)
+	}
 }

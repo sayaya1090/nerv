@@ -51,10 +51,13 @@ type SeatInquiry struct {
 	Delegate   string           `json:"delegate"`
 	Question   string           `json:"question"`
 	Answer     string           `json:"answer"`
-	ToolCalls  []string         `json:"tool_calls,omitempty"`
-	Thinking   string           `json:"thinking,omitempty"`
-	UICommands []UICommand      `json:"ui_commands,omitempty"`
-	Source     string           `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
+	ToolCalls     []string         `json:"tool_calls,omitempty"`
+	Thinking      string           `json:"thinking,omitempty"`
+	UICommands    []UICommand      `json:"ui_commands,omitempty"`
+	ChangeTarget  string           `json:"change_target,omitempty"`
+	ChangeSummary string           `json:"change_summary,omitempty"`
+	ChangePath    string           `json:"change_path,omitempty"`
+	Source        string           `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
 	Error      string           `json:"error,omitempty"`
 	AskedAt    string           `json:"asked_at"`
 }
@@ -1444,6 +1447,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	var toolCalls []string
 	var thinkingText string
 	var uiCommands []UICommand
+	var mcpChange *mcpChangeRecord
 	source := "runtime_unavailable"
 	recordedDelegate := "coordinator"
 
@@ -1493,6 +1497,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						SkipTreeHashWhenOSSandboxed: repoLabel != "",
 					}
 					var uiCmdCollector uiCommandCollector
+					var changeCol mcpChangeCollector
 					var toolMu sync.Mutex
 					var toolBuf strings.Builder
 					var capturedTools []string
@@ -1506,6 +1511,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						}
 					}
 					ctx = withUICommandCollector(ctx, &uiCmdCollector)
+					ctx = withMCPChangeCollector(ctx, &changeCol)
 					ctx = port.WithPeerTools(ctx, func(ctx context.Context, method string, args json.RawMessage) (any, error) {
 						res, handled, err := s.handleSystemMCP(ctx, st, method, args)
 						if handled {
@@ -1526,10 +1532,16 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						}
 						if method == "case_history" {
 							recordToolLine("[tool] case_history")
+							if wsScope, _, scoped := s.mcpScopedWorkspace(ctx); scoped {
+								return s.workspaceCaseHistory(ctx, st, args, wsScope.ID)
+							}
 							return s.caseHistory(ctx, st, args)
 						}
 						if method == "team_roles" {
 							recordToolLine("[tool] team_roles")
+							if _, _, scoped := s.mcpScopedWorkspace(ctx); scoped {
+								return TeamRoles{}, nil
+							}
 							return s.TeamRoles(st.Zone)
 						}
 						return nil, errors.New("peer assignments require a case")
@@ -1575,6 +1587,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						thinkingText = strings.Join(capturedThinking, "\n")
 					}
 					uiCommands = uiCmdCollector.snapshot()
+					mcpChange = changeCol.snapshot()
 					toolMu.Unlock()
 				}
 				if cErr != nil {
@@ -1634,6 +1647,11 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		Source:     source,
 		Error:      consultErrStr,
 		AskedAt:    time.Now().Format(time.RFC3339),
+	}
+	if mcpChange != nil {
+		inq.ChangeTarget = mcpChange.Target
+		inq.ChangeSummary = mcpChange.Summary
+		inq.ChangePath = mcpChange.Path
 	}
 	if err := s.appendSeatInquiryRecord(inq); err != nil {
 		return SeatInquiry{}, err

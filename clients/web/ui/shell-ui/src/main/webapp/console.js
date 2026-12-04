@@ -2263,6 +2263,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   let dockSeatId = "";
   let dockSeats = [];
   let dockMessagesBySeat = Object.create(null);
+  let dockSessionBySeat = Object.create(null);
   let dockUnreadBySeat = Object.create(null);
   let dockOpen = false;
   let dockFocused = null;
@@ -2305,14 +2306,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {text: body || text, contextLabel};
   }
 
-  function hydrateDockSeatHistory(inquiriesMap) {
+  function hydrateDockSeatHistory(inquiriesMap, preferredSessions) {
     if (!inquiriesMap || typeof inquiriesMap !== "object") return;
     for (const s of dockSeats) {
       const id = s.seat_id;
       if (Object.prototype.hasOwnProperty.call(dockMessagesBySeat, id)) continue;
+      const targetSession = dockSessionBySeat[id] || preferredSessions?.[id] || "";
+      if (!targetSession) continue;
       const items = Array.isArray(inquiriesMap[id]) ? inquiriesMap[id] : [];
-      const dockItems = items.filter(it => it && !it.case_id && (it.session_id === "console-dock" || !it.session_id));
-      const source = dockItems.length > 0 ? dockItems : items.filter(it => it && !it.case_id);
+      const source = items.filter(it => it && !it.case_id && it.session_id === targetSession);
       if (source.length === 0) continue;
       const seatLabel = s.display_name || s.name || id;
       const msgs = [];
@@ -2329,6 +2331,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             thinking: inq.thinking || "",
             toolCalls: Array.isArray(inq.tool_calls) ? inq.tool_calls : [],
             uiCommands: Array.isArray(inq.ui_commands) ? inq.ui_commands : [],
+            changeSummary: inq.change_summary || "",
+            changeTarget: inq.change_target || "",
+            changePath: inq.change_path || "",
             cacheUsage: inq.cache_usage || null,
             error: Boolean(inq.error && !inq.answer)
           });
@@ -2488,6 +2493,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     dockSeatId = "";
     dockSeats = [];
     dockMessagesBySeat = Object.create(null);
+    dockSessionBySeat = Object.create(null);
     dockUnreadBySeat = Object.create(null);
     dockFocused = null;
     dockLastChange = null;
@@ -2542,9 +2548,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         dockSeatId = dockSeats[0]?.seat_id || "";
       }
       if (dockSeatId) sel.value = dockSeatId;
-      hydrateDockSeatHistory(data?.inquiries);
+      const prefSessions = data?.preferred_sessions && typeof data.preferred_sessions === "object"
+        ? data.preferred_sessions
+        : null;
+      if (prefSessions) {
+        for (const s of dockSeats) {
+          if (!dockSessionBySeat[s.seat_id] && prefSessions[s.seat_id]) {
+            dockSessionBySeat[s.seat_id] = String(prefSessions[s.seat_id]);
+          }
+        }
+      }
+      const hadRendered = Boolean($("dock-messages")?.querySelector(".dock-msg"));
+      const beforeCount = getDockMessages(dockSeatId).length;
+      hydrateDockSeatHistory(data?.inquiries, prefSessions);
       updateDockSeatTitle();
-      renderDockMessages();
+      if (!hadRendered || getDockMessages(dockSeatId).length !== beforeCount) {
+        renderDockMessages();
+      }
     } catch {
       dockSeats = [];
     }
@@ -3591,8 +3611,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return `${total.toLocaleString()} tok`;
   }
 
-  function renderDockMessages() {
-    const box = $("dock-messages");
+  function updateDockHeaderCounts() {
     const badge = $("dock-badge");
     const count = $("dock-drawer-count");
     const messages = getDockMessages();
@@ -3603,6 +3622,212 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       badge.hidden = unread === 0;
     }
     if (count) count.textContent = String(messages.length);
+  }
+
+  function buildDockMessageNode(msg) {
+    const item = document.createElement("div");
+    item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}`;
+    if (msg.role === "user") {
+      if (msg.contextLabel) {
+        const ctx = document.createElement("span");
+        ctx.className = "dock-msg-ctx";
+        ctx.textContent = msg.contextLabel;
+        item.append(ctx);
+      }
+      const body = document.createElement("div");
+      body.className = "dock-msg-body";
+      body.textContent = msg.text;
+      item.append(body);
+    } else {
+      const head = document.createElement("div");
+      head.className = "dock-msg-head";
+      const meta = document.createElement("div");
+      meta.className = "dock-msg-meta";
+      const usageStr = formatUsageChip(msg.cacheUsage);
+      meta.textContent = (msg.seatLabel || dockSeatId || "에이전트") + (usageStr ? ` (${usageStr})` : "");
+      head.append(meta);
+
+      const parsed = msg.pending || msg.error
+        ? {thinking: "", answer: msg.text}
+        : splitThinkingFromText(msg.text, msg.thinking || "");
+
+      const body = document.createElement("div");
+      body.className = "dock-msg-body";
+
+      if (!msg.pending && !msg.error) {
+        const actions = document.createElement("div");
+        actions.className = "dock-msg-actions";
+        const sourceBtn = document.createElement("button");
+        sourceBtn.type = "button";
+        sourceBtn.className = "dock-mini-btn";
+        sourceBtn.textContent = "원문";
+        let showRaw = false;
+        sourceBtn.onclick = () => {
+          showRaw = !showRaw;
+          sourceBtn.textContent = showRaw ? "서식" : "원문";
+          if (showRaw) {
+            body.classList.remove("dock-md");
+            body.replaceChildren();
+            const pre = document.createElement("pre");
+            pre.className = "dock-raw-pre";
+            pre.textContent = parsed.answer;
+            body.append(pre);
+          } else {
+            renderDockMarkdown(body, parsed.answer);
+          }
+        };
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "dock-mini-btn";
+        copyBtn.textContent = "복사";
+        copyBtn.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(parsed.answer || msg.text || "");
+            copyBtn.textContent = "복사됨";
+            setTimeout(() => { copyBtn.textContent = "복사"; }, 1400);
+          } catch {
+            showToast("클립보드에 복사하지 못했습니다.");
+          }
+        };
+        actions.append(sourceBtn, copyBtn);
+        head.append(actions);
+      }
+      item.append(head);
+
+      if (parsed.thinking) {
+        const firstLine = parsed.thinking.split("\n").map(s => s.trim()).find(Boolean) || "";
+        const prev = firstLine.length > 68 ? firstLine.slice(0, 67) + "…" : firstLine;
+        item.append(createDockFold({
+          kind: "thinking",
+          title: "생각 과정",
+          preview: prev,
+          bodyText: parsed.thinking,
+          isMarkdown: true
+        }));
+      }
+
+      if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+        const toolsWrap = document.createElement("div");
+        toolsWrap.className = "dock-tools-list";
+        for (const line of msg.toolCalls) {
+          const tc = parseToolCallLine(line);
+          const previewSrc = tc.args || tc.out || "";
+          const preview = previewSrc.length > 60 ? previewSrc.slice(0, 59) + "…" : previewSrc;
+          const detailLines = [];
+          if (tc.args) detailLines.push(`[요청] ${tc.args}`);
+          if (tc.out) detailLines.push(`[결과] ${tc.out}`);
+          if (detailLines.length === 0) detailLines.push(tc.raw);
+          toolsWrap.append(createDockFold({
+            kind: tc.failed ? "failed" : "tool",
+            title: tc.name,
+            preview,
+            bodyText: detailLines.join("\n"),
+            failed: tc.failed
+          }));
+        }
+        item.append(toolsWrap);
+      }
+
+      if (msg.pending || msg.error) {
+        body.textContent = msg.text;
+      } else {
+        renderDockMarkdown(body, parsed.answer);
+      }
+      item.append(body);
+
+      if (msg.pending) {
+        const bar = document.createElement("md-linear-progress");
+        bar.setAttribute("indeterminate", "");
+        bar.className = "dock-runbar";
+        item.append(bar);
+      }
+      if (msg.changeSummary) {
+        const banner = document.createElement("div");
+        banner.className = "dock-change-banner";
+        const summary = document.createElement("span");
+        summary.className = "dock-change-summary";
+        summary.textContent = msg.changeSummary;
+        banner.append(summary);
+        if (msg.changePath || msg.changeTarget) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "dock-change-link";
+          btn.textContent = "변경 보기";
+          btn.onclick = async () => {
+            const targetPath = msg.changePath || appPath();
+            if (targetPath && targetPath !== appPath()) {
+              go(targetPath);
+              setTimeout(() => highlightTargetOnPage(msg.changeTarget), 350);
+            } else {
+              await refresh({silent: true});
+              highlightTargetOnPage(msg.changeTarget);
+            }
+          };
+          banner.append(btn);
+        }
+        item.append(banner);
+      }
+      if (Array.isArray(msg.uiCommands) && msg.uiCommands.length > 0) {
+        for (const cmd of msg.uiCommands) {
+          if (cmd && cmd.type === "diagram" && cmd.message) {
+            item.append(createMermaidBlock(cmd.message, cmd.description || ""));
+          }
+        }
+        const interactiveCmds = msg.uiCommands.filter(c => c && c.type !== "diagram");
+        if (interactiveCmds.length > 0) {
+          const hasFill = interactiveCmds.some(c => c.type === "fill");
+          const attentionCount = interactiveCmds.filter(c => c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
+          const hasGuide = attentionCount > 0 || interactiveCmds.some(c => c.type === "highlight" || c.type === "scroll");
+          const guideBtn = document.createElement("button");
+          guideBtn.type = "button";
+          guideBtn.className = "dock-guide-replay";
+          if (attentionCount > 1) {
+            guideBtn.textContent = hasFill
+              ? `단계별 안내 및 입력 다시 적용 (${attentionCount}단계)`
+              : `단계별 화면 안내 다시 보기 (${attentionCount}단계)`;
+          } else {
+            guideBtn.textContent = hasFill
+              ? (hasGuide ? "입력값 및 화면 안내 다시 적용" : "입력값 다시 채우기")
+              : "화면 안내 다시 보기";
+          }
+          guideBtn.onclick = () => executeDockUICommands(interactiveCmds);
+          item.append(guideBtn);
+        }
+      }
+    }
+    msg._el = item;
+    return item;
+  }
+
+  function appendDockMessage(seatId, msg) {
+    updateDockHeaderCounts();
+    if (seatId !== dockSeatId) return;
+    const box = $("dock-messages");
+    if (!box) return;
+    box.querySelector(".dock-empty")?.remove();
+    box.append(buildDockMessageNode(msg));
+    scrollDockToBottom(true);
+  }
+
+  function replaceDockMessage(seatId, msg) {
+    updateDockHeaderCounts();
+    if (seatId !== dockSeatId) return;
+    const box = $("dock-messages");
+    if (!box) return;
+    const next = buildDockMessageNode(msg);
+    if (msg._prevEl && msg._prevEl.isConnected) {
+      msg._prevEl.replaceWith(next);
+    } else {
+      box.append(next);
+    }
+    msg._prevEl = null;
+    scrollDockToBottom(false);
+  }
+
+  function renderDockMessages() {
+    updateDockHeaderCounts();
+    const box = $("dock-messages");
+    const messages = getDockMessages();
     if (!box) return;
     box.replaceChildren();
     if (messages.length === 0) {
@@ -3613,177 +3838,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       return;
     }
     for (const msg of messages) {
-      const item = document.createElement("div");
-      item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}`;
-      if (msg.role === "user") {
-        if (msg.contextLabel) {
-          const ctx = document.createElement("span");
-          ctx.className = "dock-msg-ctx";
-          ctx.textContent = msg.contextLabel;
-          item.append(ctx);
-        }
-        const body = document.createElement("div");
-        body.className = "dock-msg-body";
-        body.textContent = msg.text;
-        item.append(body);
-      } else {
-        const head = document.createElement("div");
-        head.className = "dock-msg-head";
-        const meta = document.createElement("div");
-        meta.className = "dock-msg-meta";
-        const usageStr = formatUsageChip(msg.cacheUsage);
-        meta.textContent = (msg.seatLabel || dockSeatId || "에이전트") + (usageStr ? ` (${usageStr})` : "");
-        head.append(meta);
-
-        const parsed = msg.pending || msg.error
-          ? {thinking: "", answer: msg.text}
-          : splitThinkingFromText(msg.text, msg.thinking || "");
-
-        const body = document.createElement("div");
-        body.className = "dock-msg-body";
-
-        if (!msg.pending && !msg.error) {
-          const actions = document.createElement("div");
-          actions.className = "dock-msg-actions";
-          const sourceBtn = document.createElement("button");
-          sourceBtn.type = "button";
-          sourceBtn.className = "dock-mini-btn";
-          sourceBtn.textContent = "원문";
-          let showRaw = false;
-          sourceBtn.onclick = () => {
-            showRaw = !showRaw;
-            sourceBtn.textContent = showRaw ? "서식" : "원문";
-            if (showRaw) {
-              body.classList.remove("dock-md");
-              body.replaceChildren();
-              const pre = document.createElement("pre");
-              pre.className = "dock-raw-pre";
-              pre.textContent = parsed.answer;
-              body.append(pre);
-            } else {
-              renderDockMarkdown(body, parsed.answer);
-            }
-          };
-          const copyBtn = document.createElement("button");
-          copyBtn.type = "button";
-          copyBtn.className = "dock-mini-btn";
-          copyBtn.textContent = "복사";
-          copyBtn.onclick = async () => {
-            try {
-              await navigator.clipboard.writeText(parsed.answer || msg.text || "");
-              copyBtn.textContent = "복사됨";
-              setTimeout(() => { copyBtn.textContent = "복사"; }, 1400);
-            } catch {
-              showToast("클립보드에 복사하지 못했습니다.");
-            }
-          };
-          actions.append(sourceBtn, copyBtn);
-          head.append(actions);
-        }
-        item.append(head);
-
-        if (parsed.thinking) {
-          const firstLine = parsed.thinking.split("\n").map(s => s.trim()).find(Boolean) || "";
-          const prev = firstLine.length > 68 ? firstLine.slice(0, 67) + "…" : firstLine;
-          item.append(createDockFold({
-            kind: "thinking",
-            title: "생각 과정",
-            preview: prev,
-            bodyText: parsed.thinking,
-            isMarkdown: true
-          }));
-        }
-
-        if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
-          const toolsWrap = document.createElement("div");
-          toolsWrap.className = "dock-tools-list";
-          for (const line of msg.toolCalls) {
-            const tc = parseToolCallLine(line);
-            const previewSrc = tc.args || tc.out || "";
-            const preview = previewSrc.length > 60 ? previewSrc.slice(0, 59) + "…" : previewSrc;
-            const detailLines = [];
-            if (tc.args) detailLines.push(`[요청] ${tc.args}`);
-            if (tc.out) detailLines.push(`[결과] ${tc.out}`);
-            if (detailLines.length === 0) detailLines.push(tc.raw);
-            toolsWrap.append(createDockFold({
-              kind: tc.failed ? "failed" : "tool",
-              title: tc.name,
-              preview,
-              bodyText: detailLines.join("\n"),
-              failed: tc.failed
-            }));
-          }
-          item.append(toolsWrap);
-        }
-
-        if (msg.pending || msg.error) {
-          body.textContent = msg.text;
-        } else {
-          renderDockMarkdown(body, parsed.answer);
-        }
-        item.append(body);
-
-        if (msg.pending) {
-          const bar = document.createElement("md-linear-progress");
-          bar.setAttribute("indeterminate", "");
-          bar.className = "dock-runbar";
-          item.append(bar);
-        }
-        if (msg.changeSummary) {
-          const banner = document.createElement("div");
-          banner.className = "dock-change-banner";
-          const summary = document.createElement("span");
-          summary.className = "dock-change-summary";
-          summary.textContent = msg.changeSummary;
-          banner.append(summary);
-          if (msg.changePath || msg.changeTarget) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "dock-change-link";
-            btn.textContent = "변경 보기";
-            btn.onclick = async () => {
-              const targetPath = msg.changePath || appPath();
-              if (targetPath && targetPath !== appPath()) {
-                go(targetPath);
-                setTimeout(() => highlightTargetOnPage(msg.changeTarget), 350);
-              } else {
-                await refresh({silent: true});
-                highlightTargetOnPage(msg.changeTarget);
-              }
-            };
-            banner.append(btn);
-          }
-          item.append(banner);
-        }
-        if (Array.isArray(msg.uiCommands) && msg.uiCommands.length > 0) {
-          for (const cmd of msg.uiCommands) {
-            if (cmd && cmd.type === "diagram" && cmd.message) {
-              item.append(createMermaidBlock(cmd.message, cmd.description || ""));
-            }
-          }
-          const interactiveCmds = msg.uiCommands.filter(c => c && c.type !== "diagram");
-          if (interactiveCmds.length > 0) {
-            const hasFill = interactiveCmds.some(c => c.type === "fill");
-            const attentionCount = interactiveCmds.filter(c => c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
-            const hasGuide = attentionCount > 0 || interactiveCmds.some(c => c.type === "highlight" || c.type === "scroll");
-            const guideBtn = document.createElement("button");
-            guideBtn.type = "button";
-            guideBtn.className = "dock-guide-replay";
-            if (attentionCount > 1) {
-              guideBtn.textContent = hasFill
-                ? `단계별 안내 및 입력 다시 적용 (${attentionCount}단계)`
-                : `단계별 화면 안내 다시 보기 (${attentionCount}단계)`;
-            } else {
-              guideBtn.textContent = hasFill
-                ? (hasGuide ? "입력값 및 화면 안내 다시 적용" : "입력값 다시 채우기")
-                : "화면 안내 다시 보기";
-            }
-            guideBtn.onclick = () => executeDockUICommands(interactiveCmds);
-            item.append(guideBtn);
-          }
-        }
-      }
-      box.append(item);
+      box.append(buildDockMessageNode(msg));
     }
     scrollDockToBottom(true);
   }
@@ -3855,7 +3910,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         autoSizeInput();
       });
       input.addEventListener("keydown", e => {
-        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
           e.preventDefault();
           form?.requestSubmit?.();
         }
@@ -4008,10 +4063,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         setDockDrawerOpen(true);
 
         const thread = getDockMessages(targetSeatId);
-        thread.push({role: "user", text: question, contextLabel: contextChipText});
+        const userMsg = {role: "user", text: question, contextLabel: contextChipText};
+        thread.push(userMsg);
+        appendDockMessage(targetSeatId, userMsg);
         const pendingMsg = {role: "assistant", seatLabel, text: "응답을 정리하는 중입니다...", pending: true};
         thread.push(pendingMsg);
-        renderDockMessages();
+        appendDockMessage(targetSeatId, pendingMsg);
+
+        const requestSessionId = ctxPayload.focused_kind === "case"
+          ? ""
+          : (dockSessionBySeat[targetSeatId] || "");
 
         try {
           const res = await request(`/api/seats/${encodeURIComponent(targetSeatId)}/ask`, {
@@ -4019,11 +4080,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             skipWorkspaceHeader: isNodeAdmin,
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({
-              session_id: "console-dock",
+              session_id: requestSessionId,
               question,
               context: ctxPayload
             })
           });
+          if (res?.session_id) {
+            dockSessionBySeat[targetSeatId] = String(res.session_id);
+          }
+          pendingMsg._prevEl = pendingMsg._el;
           pendingMsg.pending = false;
           pendingMsg.text = res?.answer || res?.message || "응답을 받았습니다.";
           if (res?.thinking) pendingMsg.thinking = res.thinking;
@@ -4041,15 +4106,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             pendingMsg.changeSummary = res.change_summary;
             pendingMsg.changePath = res.change_path || ctxPayload.path;
             pendingMsg.changeTarget = res.change_target || ctxPayload.focused_id || "";
-          } else if (/(고쳐|수정|바꿔|변경|적용|해결)/.test(question) && ctxPayload.focused_id && !/어떤 항목/.test(pendingMsg.text)) {
-            const firstLine = String(pendingMsg.text).split("\n").map(s => s.trim()).find(Boolean) || "";
-            if (firstLine) {
-              pendingMsg.changeSummary = firstLine.length > 90 ? firstLine.slice(0, 89) + "…" : firstLine;
-              pendingMsg.changePath = ctxPayload.path;
-              pendingMsg.changeTarget = ctxPayload.focused_id;
-            }
           }
-          renderDockMessages();
+          replaceDockMessage(targetSeatId, pendingMsg);
           if (pendingMsg.uiCommands) {
             executeDockUICommands(pendingMsg.uiCommands);
           }
@@ -4058,15 +4116,16 @@ Return JSON with title and milestones, a nonempty array of objects with descript
               target: pendingMsg.changeTarget || ctxPayload.focused_id || "",
               summary: pendingMsg.changeSummary,
               path: pendingMsg.changePath || ctxPayload.path,
-              seat_id: dockSeatId
+              seat_id: targetSeatId
             };
             await refresh({silent: true});
           }
         } catch (err) {
+          pendingMsg._prevEl = pendingMsg._el;
           pendingMsg.pending = false;
           pendingMsg.error = true;
           pendingMsg.text = err?.message || "에이전트 응답을 불러오지 못했습니다.";
-          renderDockMessages();
+          replaceDockMessage(targetSeatId, pendingMsg);
         } finally {
           dockBusy = false;
           if (sendBtn) sendBtn.disabled = false;

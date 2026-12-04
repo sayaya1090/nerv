@@ -1,8 +1,11 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"maps"
 	"net/http"
@@ -72,6 +75,16 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	if current.Role != "viewer" && z == zone.Secure && (pattern == "POST /api/releases" || pattern == "POST /api/seats/{seatID}/ask") {
 		r.Header.Set("X-Nerv-Workspace", current.ID)
+		if pattern == "POST /api/seats/{seatID}/ask" {
+			role := current.Role
+			if nodeAdmin {
+				role = "node_admin"
+			}
+			r = r.WithContext(app.WithMCPCallerScope(r.Context(), app.MCPCallerScope{
+				WorkspaceID: current.ID,
+				Role:        role,
+			}))
+		}
 		s.mux.ServeHTTP(w, r)
 		return
 	}
@@ -107,6 +120,8 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		s.remoteInbox(w, r)
 	case r.Method == "GET" && r.URL.Path == "/api/settings":
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "workspace_id": current.ID, "workspace_role": current.Role, "node_admin": nodeAdmin, "deployment_tier": s.svc.DeploymentTier(), "issuer": s.users.externalIssuer()})
+	case r.Method == "GET" && r.URL.Path == "/api/seats":
+		s.handleWorkspaceSeats(w, r, current, z, nodeAdmin)
 	case r.Method == "GET" && r.URL.Path == "/api/inbox":
 		cards, err := s.reviewInbox(r.Context())
 		if err != nil {
@@ -650,4 +665,73 @@ func (s *Server) workspaceDecisionAllowed(r *http.Request, card caseflow.Decisio
 		}
 	}
 	return false
+}
+
+// userDockSessionID derives a stable per-user dock session ID so concurrent workspace users
+// sharing the same seat never mix their private dock conversations.
+func userDockSessionID(r *http.Request) string {
+	sess := requestSession(r)
+	if sess == nil || strings.TrimSpace(sess.grant.Subject) == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(sess.grant.Issuer + "\x00" + sess.grant.Subject))
+	return "dock-u-" + hex.EncodeToString(sum[:6])
+}
+
+func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, current workspaceChoice, z zone.Zone, nodeAdmin bool) {
+	ws, ok := s.svc.Workspace(current.ID)
+	if !ok {
+		writeJSONError(w, 404, "workspace not found")
+		return
+	}
+	allSeats, err := s.svc.ListSeats(r.Context(), z)
+	if err != nil {
+		writeJSONError(w, 500, "cannot read workspace seats")
+		return
+	}
+	filteredSeats := make(map[string]archetype.Seat)
+	for id, st := range allSeats {
+		if z == zone.Open && st.Zone != zone.Open {
+			continue
+		}
+		if slices.Contains(ws.Seats, id) {
+			filteredSeats[id] = st
+		}
+	}
+	allInquiries, _ := s.svc.ListSeatInquiries(r.Context(), z)
+	preferred := make(map[string]string, len(filteredSeats))
+	filteredInquiries := make(map[string][]app.SeatInquiry, len(filteredSeats))
+	userSessID := ""
+	if !nodeAdmin {
+		userSessID = userDockSessionID(r)
+	}
+	for id, st := range filteredSeats {
+		prefSess := userSessID
+		if prefSess == "" {
+			prefSess = s.svc.PreferredSeatSessionForSeat(r.Context(), st)
+		}
+		if prefSess != "" {
+			preferred[id] = prefSess
+		}
+		var visible []app.SeatInquiry
+		for _, inq := range allInquiries[id] {
+			if inq.CaseID != "" {
+				continue
+			}
+			if prefSess != "" && inq.SessionID != prefSess {
+				continue
+			}
+			visible = append(visible, inq)
+		}
+		if len(visible) > 0 {
+			filteredInquiries[id] = visible
+		}
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"zone":               z,
+		"workspace_id":       current.ID,
+		"seats":              filteredSeats,
+		"preferred_sessions": preferred,
+		"inquiries":          filteredInquiries,
+	})
 }

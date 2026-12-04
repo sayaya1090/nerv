@@ -249,7 +249,7 @@ func (s *Service) IngestExternalItems(
 			if safeIssueURL != "" {
 				updated.ExternalURL = safeIssueURL
 			}
-			updated.Comments = mergeIssueComments(prev.Comments, ei.Comments, ei.CommentsPartial)
+			updated.Comments = mergeIssueComments(prev.Comments, ei.Comments, ei.CommentsPartial, ei.CommentsSynced)
 			updated.ExternalPRRefs = mergeUniqueStrings(updated.ExternalPRRefs, ei.LinkedPRRefs)
 			updated.ExternalPRURLs = mergePRURLMap(updated.ExternalPRURLs, updated.ExternalPRRefs, prURLByRef)
 			if ei.State == "closed" && updated.Status != delivery.IssueReleased && updated.Status != delivery.IssueWontFix {
@@ -682,33 +682,39 @@ func convertIssueComments(in []port.ExternalIssueComment) []delivery.IssueCommen
 	return out
 }
 
-func mergeIssueComments(prev []delivery.IssueComment, incoming []port.ExternalIssueComment, partial bool) []delivery.IssueComment {
+func mergeIssueComments(prev []delivery.IssueComment, incoming []port.ExternalIssueComment, partial, synced bool) []delivery.IssueComment {
 	conv := convertIssueComments(incoming)
+	if partial {
+		if len(conv) == 0 {
+			return prev
+		}
+		out := slices.Clone(prev)
+		for _, c := range conv {
+			replaced := false
+			for i := range out {
+				if (c.ID != "" && out[i].ID == c.ID) ||
+					(c.ID == "" && out[i].Author == c.Author && out[i].CreatedAt == c.CreatedAt && out[i].Body == c.Body) {
+					out[i] = c
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				out = append(out, c)
+			}
+		}
+		if len(out) > 100 {
+			out = out[len(out)-100:]
+		}
+		return out
+	}
+	if synced {
+		return conv
+	}
 	if len(conv) == 0 {
 		return prev
 	}
-	if !partial {
-		return conv
-	}
-	out := slices.Clone(prev)
-	for _, c := range conv {
-		replaced := false
-		for i := range out {
-			if (c.ID != "" && out[i].ID == c.ID) ||
-				(c.ID == "" && out[i].Author == c.Author && out[i].CreatedAt == c.CreatedAt && out[i].Body == c.Body) {
-				out[i] = c
-				replaced = true
-				break
-			}
-		}
-		if !replaced {
-			out = append(out, c)
-		}
-	}
-	if len(out) > 50 {
-		out = out[len(out)-50:]
-	}
-	return out
+	return conv
 }
 
 func equalIssueEnvelope(a, b delivery.Issue) bool {
