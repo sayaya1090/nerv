@@ -1758,6 +1758,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
   function triageIssues(bodyJson) {
     return postManagerAction("/api/issues/triage", String(bodyJson || "{}"), {
+      workspaceCreate: Boolean(workspaceID),
       doneNotice: res => res.mode === "set_handling" ? t("shell.issue_handling_saved","처리 유형을 저장했습니다.") : res.mode === "bundle_new_case"
         ? t("shell.done.issues_bundled", "선택한 이슈 {n}건으로 케이스({id})를 만들었습니다.", {n: res.count || 0, id: res.case_id || ""})
         : t("shell.done.issues_assigned", "선택한 이슈 {n}건을 기존 케이스({id})에 연결했습니다.", {n: res.count || 0, id: res.case_id || ""})
@@ -1794,6 +1795,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const iid = String(issueId || "").trim();
     if (!iid) return;
     return postManagerAction("/api/issues/" + encodeURIComponent(iid) + "/close", String(bodyJson || "{}"), {
+      workspaceCreate: Boolean(workspaceID),
       pendingNotice: t("shell.ops.closing_issue", "에이전트 종결 댓글 작성 및 이슈 닫기를 처리하는 중…"),
       doneNotice: res => res.pushed_external
         ? t("shell.done.issue_closed_ext", "이슈({id})에 종결 댓글을 남기고 외부 트래커까지 닫았습니다.", {id: iid})

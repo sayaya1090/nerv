@@ -122,10 +122,12 @@ func toolsList() []any {
 		},
 		map[string]any{
 			"name": "nerv_case_overview",
-			"description": "Call this proactively when the operator asks 'why is this case stuck?', 'what is the status?', 'what is waiting in inbox?', or references a CASE-* ID. Omit case_id to list cases and open inbox decision cards in the current zone (useful when the target is ambiguous). Provide case_id to inspect full case state, Todo steps, pending inbox decisions, and recent agent outputs.",
+			"description": "Call this proactively when the operator asks about cases, synced external issues (pulled from GitHub/GitLab/Jira/Linear connectors), 'why is this case stuck?', 'what is waiting in inbox?', or references a CASE-* or ISS-* ID. Omit case_id/issue_id to list both cases and synced external issues (with optional workspace_id or query filter). Provide case_id for full case details + linked issues, or issue_id for full external issue body, labels, and links.",
 			"inputSchema": schema(map[string]any{
-				"case_id": strField("Exact case ID (e.g. CASE-18) to inspect in full detail. Omit to list cases in the current zone."),
-				"query":   strField("Optional case-insensitive substring filter applied to case ID and goal when listing cases."),
+				"case_id":      strField("Exact case ID (e.g. CASE-18) to inspect in full detail including linked issues, Todo steps, pending decisions, and recent outputs."),
+				"issue_id":     strField("Exact synced external issue ID (e.g. ISS-1) to inspect its full body, labels, source repo, and external links."),
+				"workspace_id": strField("Optional workspace ID to filter cases and synced external issues to that workspace scope."),
+				"query":        strField("Optional case-insensitive substring filter applied to case IDs/goals and external issue titles/refs/repos."),
 			}, []string{}),
 		},
 		map[string]any{

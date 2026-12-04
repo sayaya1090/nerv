@@ -273,88 +273,132 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			s.broadcastSSE(zone.Secure)
 		}
 		writeNoStoreJSON(w, 201, map[string]any{"proposed": len(created) > 0, "count": len(created), "case_ids": created})
-	case r.Method == "GET" && r.URL.Path == "/api/cases":
-		ids, err := s.store.ListCases(r.Context())
-		if err != nil {
-			writeJSONError(w, 500, "cannot list workspace cases")
+	case r.Method == "POST" && r.URL.Path == "/api/issues/triage":
+		if current.Role == "viewer" || z != zone.Secure {
+			writeJSONError(w, 403, "workspace operator or admin in secure zone required")
 			return
 		}
-		rows := []*caseflow.Case{}
-		visibleCaseIDs := make(map[string]bool)
-		for _, id := range ids {
-			c, err := s.svc.LoadCase(r.Context(), id)
-			if err != nil {
-				writeJSONError(w, 500, "cannot read workspace cases")
+		ws, ok := s.svc.Workspace(current.ID)
+		if !ok {
+			writeJSONError(w, 404, "workspace unavailable")
+			return
+		}
+		var req struct {
+			Handling        string    `json:"handling"`
+			Mode            string    `json:"mode"`
+			IssueIDs        []string  `json:"issue_ids"`
+			CaseID          string    `json:"case_id"`
+			Goal            string    `json:"goal,omitempty"`
+			Details         string    `json:"details,omitempty"`
+			AssignedSeat    string    `json:"assigned_seat,omitempty"`
+			SessionID       string    `json:"session_id,omitempty"`
+			AssignedSession string    `json:"assigned_session,omitempty"`
+			Zone            zone.Zone `json:"zone,omitempty"`
+			MaxMinutes      int       `json:"max_minutes,omitempty"`
+			MaxCostUSD      float64   `json:"max_cost_usd,omitempty"`
+			AutoInvestigate bool      `json:"auto_investigate,omitempty"`
+		}
+		if !decodeRequiredJSONBody(w, r, &req) {
+			return
+		}
+		allIssues, err := s.svc.ListIssues(r.Context(), zone.Secure)
+		if err != nil {
+			writeJSONError(w, 500, "cannot list issues")
+			return
+		}
+		for _, raw := range req.IssueIDs {
+			id := strings.TrimSpace(raw)
+			if id == "" {
+				continue
+			}
+			iss, exists := allIssues[id]
+			if !exists || !s.svc.IssueBelongsToWorkspace(iss, ws) {
+				writeJSONError(w, 403, "issue outside workspace")
 				return
 			}
-			if c != nil && c.WorkspaceID == current.ID && (z == zone.Secure || c.Zone == z) && !c.IsDismissedProposal() {
-				c.Decisions = nil
-				visibleCaseIDs[c.ID] = true
-				rows = append(rows, c)
-			}
 		}
-		ws, _ := s.svc.Workspace(current.ID)
-		seats, err := s.svc.ListSeats(r.Context(), z)
-		if err != nil {
-			writeJSONError(w, 500, "cannot load workspace agents")
+		mode := strings.ToLower(strings.TrimSpace(req.Mode))
+		switch mode {
+		case "set_handling":
+			if len(req.IssueIDs) != 1 {
+				writeJSONError(w, 400, "one issue is required")
+				return
+			}
+			iz, hErr := s.svc.SetIssueHandling(r.Context(), req.IssueIDs[0], req.Handling)
+			if hErr != nil {
+				writeJSONError(w, 400, hErr.Error())
+				return
+			}
+			s.broadcastSSE(zone.Secure)
+			if iz == zone.Open {
+				s.broadcastSSE(zone.Open)
+			}
+			writeNoStoreJSON(w, 200, map[string]string{"mode": mode})
+		case "bundle_new_case", "bundle":
+			bundleSess := strings.TrimSpace(req.SessionID)
+			if bundleSess == "" {
+				bundleSess = strings.TrimSpace(req.AssignedSession)
+			}
+			if seat := strings.TrimSpace(req.AssignedSeat); seat != "" && !slices.Contains(ws.Seats, seat) {
+				writeJSONError(w, 403, "agent outside workspace")
+				return
+			}
+			c, updated, bErr := s.svc.BundleIssuesIntoNewCaseWithSession(
+				r.Context(), req.IssueIDs, req.CaseID, req.Goal, req.Details, req.AssignedSeat, bundleSess, req.Zone, req.MaxMinutes, req.MaxCostUSD,
+			)
+			if bErr != nil {
+				writeJSONError(w, 400, bErr.Error())
+				return
+			}
+			if req.AutoInvestigate {
+				s.startAutoInvestigationIfIdle(c.ID)
+			}
+			s.broadcastSSE(zone.Secure)
+			s.broadcastSSE(zone.Open)
+			writeNoStoreJSON(w, 201, map[string]any{"mode": "bundle_new_case", "case": c, "issues": updated, "count": len(updated), "case_id": c.ID})
+		case "assign_existing_case", "assign":
+			targetCase, lErr := s.svc.LoadCase(r.Context(), strings.TrimSpace(req.CaseID))
+			if lErr != nil || targetCase == nil || targetCase.WorkspaceID != current.ID {
+				writeJSONError(w, 403, "target case outside workspace")
+				return
+			}
+			updated, aErr := s.svc.AssignIssuesToCase(r.Context(), req.IssueIDs, req.CaseID)
+			if aErr != nil {
+				writeJSONError(w, 400, aErr.Error())
+				return
+			}
+			s.broadcastSSE(zone.Secure)
+			s.broadcastSSE(zone.Open)
+			writeNoStoreJSON(w, 200, map[string]any{"mode": "assign_existing_case", "case_id": strings.TrimSpace(req.CaseID), "issues": updated, "count": len(updated)})
+		default:
+			writeJSONError(w, 400, "invalid triage mode")
+		}
+	case r.Method == "POST" && pattern == "POST /api/issues/{issueID}/close":
+		if current.Role == "viewer" || z != zone.Secure {
+			writeJSONError(w, 403, "workspace operator or admin in secure zone required")
 			return
 		}
-		options := []string{}
-		seatList := []map[string]any{}
-		for _, id := range ws.Seats {
-			if seat, ok := seats[id]; ok && seat.Zone == z {
-				options = append(options, id)
-				seatList = append(seatList, map[string]any{
-					"seat_id":            seat.SeatID,
-					"archetype_id":       seat.ArchetypeID,
-					"delegate":           seat.Delegate,
-					"zone":               seat.Zone,
-					"allowed_namespaces": seat.AllowedNamespaces,
-				})
-			}
+		ws, ok := s.svc.Workspace(current.ID)
+		if !ok {
+			writeJSONError(w, 404, "workspace unavailable")
+			return
 		}
-		allIssues, _ := s.svc.ListIssues(r.Context(), z)
-		origins := s.svc.ConnectorProviderOrigins(z)
-		feedbacks, _ := s.svc.ListFeedback(r.Context(), z)
-		fbByID := make(map[string]delivery.Feedback, len(feedbacks))
-		for _, fb := range feedbacks {
-			fbByID[fb.FeedbackID] = fb
+		seg, _, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/api/issues/"), "/")
+		issueID, uErr := url.PathUnescape(seg)
+		if uErr != nil || strings.TrimSpace(issueID) == "" {
+			writeJSONError(w, 404, "issue unavailable")
+			return
 		}
-		type wsIssueView struct {
-			delivery.Issue
-			Tainted       bool                    `json:"tainted"`
-			ExternalLinks []delivery.ExternalLink `json:"external_links,omitempty"`
+		allIssues, lErr := s.svc.ListIssues(r.Context(), zone.Secure)
+		iss, exists := allIssues[issueID]
+		if lErr != nil || !exists || !s.svc.IssueBelongsToWorkspace(iss, ws) {
+			writeJSONError(w, 403, "issue outside workspace")
+			return
 		}
-		issList := make([]wsIssueView, 0)
-		for _, iid := range slices.Sorted(maps.Keys(allIssues)) {
-			rawIss := allIssues[iid]
-			if !s.svc.IssueBelongsToWorkspace(rawIss, ws) && !visibleCaseIDs[rawIss.ActiveCaseID] {
-				continue
-			}
-			iss, ok := delivery.ProjectIssueForZone(rawIss, z, visibleCaseIDs, nil, nil)
-			if !ok {
-				continue
-			}
-			issList = append(issList, wsIssueView{
-				Issue:         iss,
-				Tainted:       iss.IsTainted(fbByID),
-				ExternalLinks: delivery.ResolveExternalLinks(iss.ExternalRef, iss.ExternalURL, iss.ExternalPRRefs, iss.ExternalPRURLs, origins),
-			})
-		}
-		wsConns := s.svc.WorkspaceConnectors(ws, z)
-		writeNoStoreJSON(w, 200, map[string]any{
-			"zone":                      z,
-			"deployment_tier":           s.svc.DeploymentTier(),
-			"cases":                     rows,
-			"issues":                    issList,
-			"connectors":                wsConns,
-			"seats":                     seatList,
-			"workspace_seats":           options,
-			"can_create_workspace_case": current.Role != "viewer",
-			"can_sync_workspace_issues": current.Role != "viewer" && len(wsConns) > 0 && s.svc.DeploymentTier() != "airgapped",
-			"execution_enabled":         s.svc.HasExecutionEngine(),
-			"investigate_enabled":       s.svc.HasInvestigationEngine(),
-		})
+		s.mux.ServeHTTP(w, r)
+	case r.Method == "GET" && r.URL.Path == "/api/cases":
+		ws, _ := s.svc.Workspace(current.ID)
+		s.serveCases(w, r, &ws, current.Role)
 	case r.Method == "GET" && r.URL.Path == "/api/releases":
 		rels, err := s.svc.ListReleases(r.Context(), z)
 		if err != nil {

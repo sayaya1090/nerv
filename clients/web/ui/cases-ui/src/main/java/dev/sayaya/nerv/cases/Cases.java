@@ -577,10 +577,6 @@ public class Cases implements EntryPoint {
             Host.proposeIssues(body.toString());
         }, true, Icons.LIGHTBULB, false).id = "submit-propose-issues";
 
-        if (!Host.canManage()) {
-            root().appendChild(panel);
-            return;
-        }
         HTMLElement bundleBox = add(bulkGrid, "div", "");
         bundleBox.className = "issue-bulk-box";
         add(bundleBox, "h4", Labels.t("cases.s122", "선택한 이슈로 케이스 만들기"));

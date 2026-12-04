@@ -280,13 +280,32 @@ func (s *Service) mcpWorkspaceOverview(ctx context.Context, st archetype.Seat) (
 
 func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args json.RawMessage) (any, error) {
 	var a struct {
-		CaseID string `json:"case_id"`
-		Query  string `json:"query"`
+		CaseID      string `json:"case_id"`
+		IssueID     string `json:"issue_id"`
+		WorkspaceID string `json:"workspace_id"`
+		Query       string `json:"query"`
 	}
 	if len(args) > 0 {
 		_ = json.Unmarshal(args, &a)
 	}
 	z := st.Zone
+	if iid := strings.TrimSpace(a.IssueID); iid != "" {
+		allIssues, err := s.ListIssues(ctx, z)
+		if err != nil {
+			return nil, err
+		}
+		iss, ok := allIssues[iid]
+		if !ok {
+			return nil, fmt.Errorf("issue %q not found", iid)
+		}
+		if z == zone.Open && iss.Zone != zone.Open {
+			return nil, zone.ErrZoneWriteDownDenied
+		}
+		return map[string]any{
+			"issue":        iss,
+			"workspace_id": s.ResolveIssueWorkspaceID(iss),
+		}, nil
+	}
 	caseID := strings.TrimSpace(a.CaseID)
 	if caseID != "" {
 		c, err := s.LoadCase(ctx, caseID)
@@ -305,6 +324,15 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 		for _, d := range c.Decisions {
 			pending = append(pending, d)
 		}
+		var linkedIssues []delivery.Issue
+		if allIssues, iErr := s.ListIssues(ctx, z); iErr == nil {
+			for _, iss := range allIssues {
+				if iss.ActiveCaseID == c.ID {
+					linkedIssues = append(linkedIssues, iss)
+				}
+			}
+			slices.SortFunc(linkedIssues, func(a, b delivery.Issue) int { return strings.Compare(a.IssueID, b.IssueID) })
+		}
 		return map[string]any{
 			"case_id":           c.ID,
 			"workspace_id":      c.WorkspaceID,
@@ -316,10 +344,14 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 			"interrupted":       c.Interrupted,
 			"aborted":           c.Aborted,
 			"pending_decisions": pending,
+			"linked_issues":     linkedIssues,
 			"steps":             steps,
 			"recent_outputs":    outputs,
 		}, nil
 	}
+
+	wsFilter := strings.TrimSpace(a.WorkspaceID)
+	wsObj, hasWS := s.Workspace(wsFilter)
 
 	ids, err := s.store.ListCases(ctx)
 	if err != nil {
@@ -345,6 +377,9 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 		if z == zone.Open && c.Zone != zone.Open {
 			continue
 		}
+		if wsFilter != "" && c.WorkspaceID != wsFilter {
+			continue
+		}
 		if q != "" && !strings.Contains(strings.ToLower(c.ID+" "+c.Goal), q) {
 			continue
 		}
@@ -366,10 +401,72 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 			break
 		}
 	}
+
+	type issueSummary struct {
+		IssueID         string               `json:"issue_id"`
+		Title           string               `json:"title"`
+		Status          delivery.IssueStatus `json:"status"`
+		Severity        delivery.Severity    `json:"severity"`
+		Kind            string               `json:"kind"`
+		Zone            string               `json:"zone"`
+		WorkspaceID     string               `json:"workspace_id,omitempty"`
+		SourceConnector string               `json:"source_connector,omitempty"`
+		SourceRepo      string               `json:"source_repo,omitempty"`
+		ExternalRef     string               `json:"external_ref,omitempty"`
+		ExternalURL     string               `json:"external_url,omitempty"`
+		ActiveCaseID    string               `json:"active_case_id,omitempty"`
+		Labels          []string             `json:"labels,omitempty"`
+	}
+	var issueOut []issueSummary
+	if allIssues, iErr := s.ListIssues(ctx, z); iErr == nil {
+		issueIDs := make([]string, 0, len(allIssues))
+		for iid := range allIssues {
+			issueIDs = append(issueIDs, iid)
+		}
+		slices.Sort(issueIDs)
+		for _, iid := range issueIDs {
+			iss := allIssues[iid]
+			if z == zone.Open && iss.Zone != zone.Open {
+				continue
+			}
+			if wsFilter != "" {
+				if !hasWS || !s.IssueBelongsToWorkspace(iss, wsObj) {
+					continue
+				}
+			}
+			if q != "" {
+				hay := strings.ToLower(iss.IssueID + " " + iss.Title + " " + iss.ExternalRef + " " + iss.SourceRepo + " " + iss.SourceConnector)
+				if !strings.Contains(hay, q) {
+					continue
+				}
+			}
+			issueOut = append(issueOut, issueSummary{
+				IssueID:         iss.IssueID,
+				Title:           iss.Title,
+				Status:          iss.Status,
+				Severity:        iss.Severity,
+				Kind:            iss.Kind,
+				Zone:            string(iss.Zone),
+				WorkspaceID:     s.ResolveIssueWorkspaceID(iss),
+				SourceConnector: iss.SourceConnector,
+				SourceRepo:      iss.SourceRepo,
+				ExternalRef:     iss.ExternalRef,
+				ExternalURL:     iss.ExternalURL,
+				ActiveCaseID:    iss.ActiveCaseID,
+				Labels:          iss.Tags.Labels,
+			})
+			if len(issueOut) >= 50 {
+				break
+			}
+		}
+	}
+
 	return map[string]any{
-		"zone":  string(z),
-		"count": len(out),
-		"cases": out,
+		"zone":        string(z),
+		"count":       len(out),
+		"cases":       out,
+		"issue_count": len(issueOut),
+		"issues":      issueOut,
 	}, nil
 }
 

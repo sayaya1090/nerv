@@ -260,7 +260,26 @@ func (s *Service) BundleIssuesIntoNewCaseWithSession(
 
 	c := existingCase
 	if c == nil {
+		var resolvedWS string
+		wsConsistent := true
+		for _, id := range cleanIDs {
+			w := s.ResolveIssueWorkspaceID(allIssues[id])
+			if w == "" {
+				wsConsistent = false
+				break
+			}
+			if resolvedWS == "" {
+				resolvedWS = w
+			} else if resolvedWS != w {
+				wsConsistent = false
+				break
+			}
+		}
+		if !wsConsistent {
+			resolvedWS = ""
+		}
 		c, err = s.OpenCaseWithOptions(ctx, OpenCaseOptions{
+			WorkspaceID:     resolvedWS,
 			ID:              cleanCaseID,
 			AutoGenerateID:  cleanCaseID == "",
 			Goal:            cleanGoal,

@@ -42,6 +42,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/pact"
 	"github.com/sayaya1090/nerv/internal/core/telemetry"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -889,6 +890,10 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
+	s.serveCases(w, r, nil, "")
+}
+
+func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *workspace.Workspace, wsRole string) {
 	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
 		return
@@ -962,6 +967,9 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		if z == zone.Open && c.Zone != zone.Open {
 			continue
 		}
+		if wsScope != nil && c.WorkspaceID != wsScope.ID {
+			continue
+		}
 		preloaded = append(preloaded, preloadedCase{c: c, evs: evs})
 	}
 
@@ -974,7 +982,12 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	zoneIssues, _ := s.svc.ListIssuesWithOpenCases(r.Context(), z, openCaseIDs)
 	origins := s.svc.ConnectorProviderOrigins(z)
 	zoneVaults := s.svc.ListVaults(z)
-	zoneConns, _ := s.svc.ListConnectors(z)
+	var zoneConns []app.ConnectorInfo
+	if wsScope != nil {
+		zoneConns = s.svc.WorkspaceConnectors(*wsScope, z)
+	} else {
+		zoneConns, _ = s.svc.ListConnectors(z)
+	}
 	hasVaultByZone := make(map[zone.Zone]bool, len(zoneVaults))
 	for _, vc := range zoneVaults {
 		hasVaultByZone[vc.Zone] = true
@@ -1287,9 +1300,20 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		vaultNames = append(vaultNames, map[string]any{"name": vc.Name, "zone": vc.Zone})
 	}
 	var seatList []map[string]any
+	var workspaceSeatIDs []string
 	var seatsMapForSessions map[string]archetype.Seat
-	if z == zone.Secure {
-		if seatsMap, sErr := s.svc.ListSeats(r.Context(), zone.Secure); sErr == nil {
+	if z == zone.Secure || wsScope != nil {
+		if seatsMap, sErr := s.svc.ListSeats(r.Context(), z); sErr == nil {
+			if wsScope != nil {
+				filtered := make(map[string]archetype.Seat, len(wsScope.Seats))
+				for _, sid := range wsScope.Seats {
+					if st, ok := seatsMap[sid]; ok && st.Zone == z {
+						filtered[sid] = st
+						workspaceSeatIDs = append(workspaceSeatIDs, sid)
+					}
+				}
+				seatsMap = filtered
+			}
 			seatsMapForSessions = seatsMap
 			sids := make([]string, 0, len(seatsMap))
 			for sid := range seatsMap {
@@ -1334,7 +1358,11 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 	slices.Sort(issIDs)
 	issList := make([]caseIssueView, 0, len(issIDs))
 	for _, iid := range issIDs {
-		iss, ok := delivery.ProjectIssueForZone(zoneIssues[iid], z, visibleCaseIDs, openRelIDs, nil)
+		rawIss := zoneIssues[iid]
+		if wsScope != nil && !s.svc.IssueBelongsToWorkspace(rawIss, *wsScope) && !visibleCaseIDs[rawIss.ActiveCaseID] {
+			continue
+		}
+		iss, ok := delivery.ProjectIssueForZone(rawIss, z, visibleCaseIDs, openRelIDs, nil)
 		if !ok {
 			continue
 		}
@@ -1345,7 +1373,7 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seatsMapForSessions, nil, activeRunsAll, allSteeringNotes, allRecentOutputs)
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"zone":                  z,
 		"deployment_tier":       s.svc.DeploymentTier(),
 		"investigate_enabled":   z == zone.Secure && s.svc.HasInvestigationEngine(),
@@ -1361,7 +1389,16 @@ func (s *Server) handleCases(w http.ResponseWriter, r *http.Request) {
 		"repo_default_branches": s.svc.RepoDefaultBranches(z),
 		"vaults":                vaultNames,
 		"connectors":            zoneConns,
-	})
+	}
+	if wsScope != nil {
+		if workspaceSeatIDs == nil {
+			workspaceSeatIDs = []string{}
+		}
+		resp["workspace_seats"] = workspaceSeatIDs
+		resp["can_create_workspace_case"] = wsRole != "viewer"
+		resp["can_sync_workspace_issues"] = wsRole != "viewer" && len(zoneConns) > 0 && s.svc.DeploymentTier() != "airgapped"
+	}
+	writeNoStoreJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleSecureHub(w http.ResponseWriter, r *http.Request) {
