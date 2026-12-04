@@ -6779,6 +6779,13 @@ body.dock-side-right:not(.dock-collapsed) .desk {
   box-shadow: 0 0 0 6px color-mix(in srgb, var(--md-sys-color-primary) 20%, transparent);
   transition: box-shadow 250ms ease, outline-color 250ms ease;
 }
+.dock-filled {
+  outline: 2px solid var(--md-sys-color-tertiary, var(--md-sys-color-primary)) !important;
+  outline-offset: 2px;
+  border-radius: var(--md-sys-shape-corner-small);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--md-sys-color-tertiary, var(--md-sys-color-primary)) 22%, transparent);
+  transition: box-shadow 260ms ease, outline-color 260ms ease;
+}
 .dock-guide-replay {
   margin-top: 8px;
   padding: 4px 10px;

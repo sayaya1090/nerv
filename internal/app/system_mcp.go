@@ -21,15 +21,17 @@ import (
 // UICommand represents a frontend guidance command emitted by an agent via
 // the `nerv_ui_guide` MCP tool (inspired by the Agent Command Protocol).
 type UICommand struct {
-	Type        string `json:"type"`                  // navigate | highlight | attention | scroll | notify
-	Path        string `json:"path,omitempty"`        // internal console path for navigate (e.g. /releases)
-	Selector    string `json:"selector,omitempty"`    // canonical CSS selector
-	TargetID    string `json:"target_id,omitempty"`   // domain ID (REL-42, CASE-18, etc.)
-	Style       string `json:"style,omitempty"`       // coachmark | spotlight | pulse
-	Message     string `json:"message,omitempty"`     // coachmark / spotlight / notify text
-	Position    string `json:"position,omitempty"`    // top | bottom | left | right
-	Level       string `json:"level,omitempty"`       // info | warning | error (for notify)
-	Description string `json:"description,omitempty"` // human-readable step description
+	Type        string            `json:"type"`                  // navigate | highlight | attention | scroll | notify | fill
+	Path        string            `json:"path,omitempty"`        // internal console path for navigate (e.g. /releases)
+	Selector    string            `json:"selector,omitempty"`    // canonical CSS selector
+	TargetID    string            `json:"target_id,omitempty"`   // domain ID (REL-42, CASE-18, etc.)
+	Style       string            `json:"style,omitempty"`       // coachmark | spotlight | pulse
+	Message     string            `json:"message,omitempty"`     // coachmark / spotlight / notify text
+	Position    string            `json:"position,omitempty"`    // top | bottom | left | right
+	Level       string            `json:"level,omitempty"`       // info | warning | error (for notify)
+	Description string            `json:"description,omitempty"` // human-readable step description
+	Value       string            `json:"value,omitempty"`       // single value for fill (paired with selector)
+	Fields      map[string]string `json:"fields,omitempty"`      // multi-field selector->value map for fill
 }
 
 type uiCommandCollectorKey struct{}
@@ -43,7 +45,7 @@ func (c *uiCommandCollector) add(cmds ...UICommand) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, cmd := range cmds {
-		if len(c.cmds) >= 12 {
+		if len(c.cmds) >= 20 {
 			break
 		}
 		c.cmds = append(c.cmds, cmd)
@@ -531,6 +533,16 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 	}, nil
 }
 
+func isSensitiveFillSelector(sel string) bool {
+	low := strings.ToLower(strings.TrimSpace(sel))
+	for _, kw := range []string{"password", "passwd", "secret", "credential", "api-key", "apikey", "private-key", "private_key"} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, error) {
 	var a struct {
 		Commands []UICommand `json:"commands"`
@@ -553,6 +565,7 @@ func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, er
 			Position:    strings.ToLower(strings.TrimSpace(raw.Position)),
 			Level:       strings.ToLower(strings.TrimSpace(raw.Level)),
 			Description: strings.TrimSpace(raw.Description),
+			Value:       raw.Value,
 		}
 		switch cmd.Type {
 		case "navigate":
@@ -576,6 +589,37 @@ func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, er
 			}
 			if cmd.Level == "" {
 				cmd.Level = "info"
+			}
+		case "fill":
+			if len(raw.Fields) > 0 {
+				if len(raw.Fields) > 20 {
+					return nil, errors.New("fill fields cannot exceed 20 entries per command")
+				}
+				cleaned := make(map[string]string, len(raw.Fields))
+				for k, v := range raw.Fields {
+					sel := strings.TrimSpace(k)
+					if sel == "" {
+						return nil, errors.New("fill fields contains empty selector")
+					}
+					if isSensitiveFillSelector(sel) {
+						return nil, fmt.Errorf("refusing to fill sensitive field %q", sel)
+					}
+					if len(v) > 8192 {
+						return nil, fmt.Errorf("fill value for %q exceeds 8192 bytes", sel)
+					}
+					cleaned[sel] = v
+				}
+				cmd.Fields = cleaned
+			} else {
+				if cmd.Selector == "" {
+					return nil, errors.New("fill requires selector (with value) or non-empty fields map")
+				}
+				if isSensitiveFillSelector(cmd.Selector) {
+					return nil, fmt.Errorf("refusing to fill sensitive field %q", cmd.Selector)
+				}
+				if len(cmd.Value) > 8192 {
+					return nil, fmt.Errorf("fill value for %q exceeds 8192 bytes", cmd.Selector)
+				}
 			}
 		default:
 			return nil, fmt.Errorf("unsupported ui command type %q", cmd.Type)

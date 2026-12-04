@@ -92,4 +92,23 @@ func TestSystemMCPGuideAndOverview(t *testing.T) {
 	if _, _, err := s.handleSystemMCP(guideCtx, secSeat, "nerv_ui_guide", json.RawMessage(`{"commands":[{"type":"navigate","path":"https://evil.example"}]}`)); err == nil {
 		t.Fatalf("expected external navigate path to be rejected")
 	}
+
+	// fill command: single selector+value and multi-field map
+	fillRes, handled, err := s.handleSystemMCP(guideCtx, secSeat, "nerv_ui_guide", json.RawMessage(`{"commands":[{"type":"fill","selector":"#new-case-goal","value":"결제 API 타임아웃 재현 및 수정"},{"type":"fill","fields":{"#new-case-seat":"builder","#new-case-details":"재현 절차와 로그 첨부"}}]}`))
+	if !handled || err != nil {
+		t.Fatalf("nerv_ui_guide fill failed: handled=%v err=%v", handled, err)
+	}
+	if fillRes.(map[string]any)["queued"] != 2 {
+		t.Fatalf("expected 2 queued fill commands, got %+v", fillRes)
+	}
+	// sensitive field must be rejected
+	if _, _, err := s.handleSystemMCP(guideCtx, secSeat, "nerv_ui_guide", json.RawMessage(`{"commands":[{"type":"fill","selector":"#oidc-secret","value":"super-secret"}]}`)); err == nil {
+		t.Fatalf("expected sensitive fill selector to be rejected")
+	}
+	if _, _, err := s.handleSystemMCP(guideCtx, secSeat, "nerv_ui_guide", json.RawMessage(`{"commands":[{"type":"fill","fields":{"#user-password":"1234"}}]}`)); err == nil {
+		t.Fatalf("expected sensitive fill map entry to be rejected")
+	}
+	if _, _, err := s.handleSystemMCP(guideCtx, secSeat, "nerv_ui_guide", json.RawMessage(`{"commands":[{"type":"fill"}]}`)); err == nil {
+		t.Fatalf("expected empty fill command to be rejected")
+	}
 }

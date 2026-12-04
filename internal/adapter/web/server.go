@@ -3717,7 +3717,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(ctxLines) > 0 {
 			question = "[콘솔 맥락]\n" + strings.Join(ctxLines, " | ") +
-				"\n지침: 추측해서 답하지 말고 반드시 nerv MCP 도구를 능동적으로 먼저 호출해 실제 상태를 확인하세요(시스템 명세/UI 위치: nerv_system_guide, 설정/워크스페이스/에이전트: nerv_workspace_overview, 케이스/수신함: nerv_case_overview, 릴리즈/차단 사유: nerv_release_overview). 화면 위치나 특정 항목을 설명할 때는 nerv_ui_guide(navigate, highlight, attention spotlight/coachmark)를 함께 호출해 콘솔에서 직접 가리켜 주세요. 아키텍처나 흐름, 상태 전이를 설명할 때는 nerv_render_diagram 도구 또는 ```mermaid 코드 블록을 적극 활용하세요. 수정을 요청받으면 먼저 조회한 뒤 요청한 부분만 변경(nerv_release_update_plan / nerv_release_update_milestone)하고 첫 줄에 한 줄로 요약하며, 다음 단계까지 자동으로 진행하지 마세요. 대상이 모호하면 후보를 확인한 뒤 짧게 되묻으세요.\n\n[사용자 요청]\n" + question
+				"\n지침: 추측해서 답하지 말고 반드시 nerv MCP 도구를 능동적으로 먼저 호출해 실제 상태를 확인하세요(시스템 명세/UI 위치: nerv_system_guide, 설정/워크스페이스/에이전트: nerv_workspace_overview, 케이스/수신함: nerv_case_overview, 릴리즈/차단 사유: nerv_release_overview). 화면 위치나 특정 항목을 설명할 때는 nerv_ui_guide(navigate, highlight, attention spotlight/coachmark)를 함께 호출해 콘솔에서 직접 가리켜 주세요. 사용자가 폼에 예시 값을 채우거나 요청한 대로 입력값을 세팅해 달라고 하면 nerv_system_guide로 정확한 입력 필드 선택자를 확인한 뒤 nerv_ui_guide의 fill 명령(fields 맵)으로 값을 채우고, 저장/등록 버튼에 attention을 띄워 사용자가 검토 후 직접 제출하도록 안내하세요(비밀번호/시크릿 등 민감 필드 입력 금지, 자동 제출 금지). 아키텍처나 흐름, 상태 전이를 설명할 때는 nerv_render_diagram 도구 또는 ```mermaid 코드 블록을 적극 활용하세요. 수정을 요청받으면 먼저 조회한 뒤 요청한 부분만 변경(nerv_release_update_plan / nerv_release_update_milestone)하고 첫 줄에 한 줄로 요약하며, 다음 단계까지 자동으로 진행하지 마세요. 대상이 모호하면 후보를 확인한 뒤 짧게 되묻으세요.\n\n[사용자 요청]\n" + question
 		}
 	}
 	inq, err := s.svc.AskSeatDirectly(r.Context(), zone.Secure, seatID, req.SessionID, question)

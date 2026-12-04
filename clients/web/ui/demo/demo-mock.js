@@ -2103,12 +2103,34 @@
     let uiCommands = [];
 
     if (ctx) {
+      const wantsFill = /채워|세팅|예시.*입력|입력.*예시|초안.*넣|fill/i.test(q);
       const wantsGuide = /어디|설정|메뉴|안내|위치|where|guide/i.test(q);
       const wantsWhy = /왜|막혔|이유|원인|blocker|why|stuck/i.test(q);
       const wantsFix = /고쳐|수정|바꿔|해결|반영|fix|update|change/i.test(q);
       const relRow = focusedId ? state.releases.find(r => r.release.release_id === focusedId) : null;
       const caseRow = focusedId ? state.cases.find(c => c.case_id === focusedId) : null;
-      if (wantsGuide && /워크스페이스|workspace/i.test(q)) {
+      if (wantsFill) {
+        if (ctx.path === "/seats") {
+          answer = "담당 에이전트 등록 폼에 예시 값을 채워 두었습니다. 내용을 확인한 뒤 등록 버튼을 눌러 완료해 주세요.";
+          uiCommands = [
+            {type: "fill", fields: {"#new-seat-id": "payments-qa", "#new-seat-ns": "services/payments/**", "#new-seat-responsibility": "결제 API 회귀 테스트 및 릴리즈 품질 검증 담당"}},
+            {type: "attention", selector: "#submit-new-seat", style: "coachmark", message: "예시 값을 채웠습니다. 내용을 검토한 뒤 이 버튼으로 등록하세요."}
+          ];
+        } else if (ctx.path === "/settings") {
+          answer = "워크스페이스 구성 폼에 예시 값을 채워 두었습니다. 저장소와 에이전트 할당을 확인한 뒤 저장해 주세요.";
+          uiCommands = [
+            {type: "fill", fields: {"#workspace-name": "커머스팀", "#workspace-id": "commerce-team"}},
+            {type: "attention", selector: "#workspace-form", style: "coachmark", message: "예시 값을 채웠습니다. 검토 후 저장해 주세요."}
+          ];
+        } else {
+          answer = "새 케이스 등록 폼에 예시 값을 채워 두었습니다. 목표와 상세 설명을 확인한 뒤 등록 버튼을 눌러 주세요.";
+          uiCommands = [
+            {type: "navigate", path: "/cases"},
+            {type: "fill", fields: {"#new-case-goal": "결제 API 타임아웃 재현 및 재시도 정책 보완", "#new-case-details": "- 증상: 외부 PG 응답 지연 시 504 오류 발생\n- 목표: 타임아웃 5초 분리 및 멱등 재시도 테스트 추가"}},
+            {type: "attention", selector: "#submit-new-case", style: "coachmark", message: "예시 값을 채워 두었습니다. 내용을 확인한 뒤 이 버튼으로 케이스를 생성하세요."}
+          ];
+        }
+      } else if (wantsGuide && /워크스페이스|workspace/i.test(q)) {
         answer = "좌상단 워크스페이스 선택기에서 작업 범위를 전환할 수 있습니다.";
         uiCommands = [{type: "attention", selector: "#active-workspace", style: "spotlight", message: "여기에서 워크스페이스를 전환하거나 노드 전체로 돌아갈 수 있습니다.", position: "bottom"}];
       } else if (wantsGuide && /설정|저장소|커넥터|settings/i.test(q)) {

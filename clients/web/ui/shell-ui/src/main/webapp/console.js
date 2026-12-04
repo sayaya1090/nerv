@@ -2661,10 +2661,114 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return resolveGuideTarget(selector, targetId);
   }
 
+  function isSensitiveFillTarget(el, selector = "") {
+    const pattern = /password|passwd|secret|credential|api-key|apikey|private-key|private_key/i;
+    if (pattern.test(selector)) return true;
+    if (!el) return false;
+    const typeAttr = String(el.type || el.getAttribute?.("type") || "").toLowerCase();
+    if (typeAttr === "password") return true;
+    const idName = `${el.id || ""} ${el.name || ""} ${el.getAttribute?.("autocomplete") || ""}`;
+    return pattern.test(idName);
+  }
+
+  async function prepareFillContext(selector) {
+    if (!selector) return;
+    // Automatically open the deployment-target form tab/panel on /releases when filling #proj-* fields
+    if (/^#proj-/.test(selector) && appPath() === "/releases" && !$("proj-form")) {
+      const projTab = $("rel-tab-projects");
+      if (projTab && !projTab.classList.contains("active")) {
+        projTab.click();
+        await new Promise(r => setTimeout(r, 180));
+      }
+      if (!$("proj-form")) {
+        const openBtn = $("proj-new-btn") || $("proj-empty-new-btn");
+        if (openBtn) {
+          openBtn.click();
+          await new Promise(r => setTimeout(r, 180));
+        }
+      }
+    }
+  }
+
+  function applyGuideFillValue(el, rawValue, selector = "") {
+    if (!el || isSensitiveFillTarget(el, selector)) return {ok: false, reason: "sensitive"};
+    const tag = String(el.tagName || "").toUpperCase();
+    const val = rawValue == null ? "" : String(rawValue);
+    const truthy = rawValue === true || /^(true|1|yes|on)$/i.test(val.trim());
+    let mayRerender = false;
+
+    if (tag === "MD-OUTLINED-SELECT" || tag === "MD-FILLED-SELECT") {
+      const opts = Array.from(el.querySelectorAll("md-select-option"));
+      let matched = opts.find(o => (o.value ?? o.getAttribute("value") ?? "") === val);
+      if (!matched) {
+        matched = opts.find(o => (o.textContent || "").trim() === val.trim());
+      }
+      const nextVal = matched ? (matched.value ?? matched.getAttribute("value") ?? val) : val;
+      for (const o of opts) {
+        const oVal = o.value ?? o.getAttribute("value") ?? "";
+        const isSel = oVal === nextVal;
+        o.selected = isSel;
+        if (isSel) o.setAttribute("selected", "");
+        else o.removeAttribute("selected");
+      }
+      el.value = nextVal;
+      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+      mayRerender = true;
+    } else if (tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD") {
+      el.value = val;
+      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+    } else if (tag === "MD-CHECKBOX") {
+      el.checked = truthy;
+      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+    } else if (tag === "MD-SWITCH") {
+      el.selected = truthy;
+      el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+    } else if (tag === "SELECT") {
+      const opts = Array.from(el.options || []);
+      const matched = opts.find(o => o.value === val) || opts.find(o => (o.textContent || "").trim() === val.trim());
+      el.value = matched ? matched.value : val;
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true}));
+      mayRerender = true;
+    } else if (tag === "INPUT") {
+      const t = String(el.type || "text").toLowerCase();
+      if (t === "checkbox" || t === "radio") {
+        el.checked = truthy;
+      } else {
+        el.value = val;
+      }
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true}));
+    } else if (tag === "TEXTAREA") {
+      el.value = val;
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+      el.dispatchEvent(new Event("change", {bubbles: true}));
+    } else if (el.isContentEditable) {
+      el.textContent = val;
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+    } else {
+      return {ok: false, reason: "unsupported"};
+    }
+
+    el.classList.remove("dock-filled");
+    void el.offsetWidth;
+    el.classList.add("dock-filled");
+    setTimeout(() => el.classList.remove("dock-filled"), 3000);
+    return {ok: true, mayRerender};
+  }
+
   async function executeDockUICommands(commands) {
     if (!Array.isArray(commands) || commands.length === 0) return;
     hideGuideOverlay();
-    for (const cmd of commands) {
+    let totalFilled = 0;
+    let totalMissed = 0;
+    let hasFollowupFeedback = false;
+    for (let i = 0; i < commands.length; i++) {
+      const cmd = commands[i];
       if (!cmd || !cmd.type) continue;
       if (cmd.type === "navigate" && cmd.path && cmd.path.startsWith("/")) {
         if (cmd.path !== appPath()) {
@@ -2676,6 +2780,36 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           await new Promise(r => setTimeout(r, 180));
         }
+      } else if (cmd.type === "fill") {
+        const entries = (cmd.fields && typeof cmd.fields === "object" && Object.keys(cmd.fields).length > 0)
+          ? Object.entries(cmd.fields)
+          : (cmd.selector ? [[cmd.selector, cmd.value ?? ""]] : []);
+        let lastFilledEl = null;
+        for (const [sel, val] of entries) {
+          await prepareFillContext(sel);
+          const el = await waitForGuideTarget(sel, "");
+          if (!el) {
+            totalMissed++;
+            continue;
+          }
+          const res = applyGuideFillValue(el, val, sel);
+          if (res.ok) {
+            totalFilled++;
+            lastFilledEl = el;
+            if (res.mayRerender) {
+              await new Promise(r => setTimeout(r, 140));
+            }
+          } else {
+            totalMissed++;
+          }
+        }
+        if (lastFilledEl && lastFilledEl.isConnected) {
+          lastFilledEl.scrollIntoView({behavior: "auto", block: "center"});
+        }
+        if (cmd.message) {
+          showToast(cmd.message);
+          hasFollowupFeedback = true;
+        }
       } else if (cmd.type === "scroll") {
         const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
         if (el) el.scrollIntoView({behavior: "auto", block: "center"});
@@ -2685,6 +2819,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (el) showGuideOverlay(el, {style: "pulse"});
         else showToast("강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
       } else if (cmd.type === "attention") {
+        hasFollowupFeedback = true;
         const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
         if (el) {
           showGuideOverlay(el, {style: cmd.style || "coachmark", message: cmd.message || cmd.description, position: cmd.position});
@@ -2693,8 +2828,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           showToast(fallbackMsg ? `${fallbackMsg} (현재 화면에서 대상 항목을 찾을 수 없습니다)` : "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
         }
       } else if (cmd.type === "notify" && cmd.message) {
+        hasFollowupFeedback = true;
         showToast(cmd.message);
       }
+    }
+    if (totalFilled > 0 && !hasFollowupFeedback) {
+      const suffix = totalMissed > 0 ? ` (${totalMissed}개 항목은 현재 화면에서 찾지 못함)` : "";
+      showToast(`입력 항목 ${totalFilled}개를 채웠습니다. 내용을 확인한 뒤 직접 저장해 주세요.${suffix}`);
+    } else if (totalFilled === 0 && totalMissed > 0 && !hasFollowupFeedback) {
+      showToast("입력할 항목을 현재 화면에서 찾지 못했습니다. 화면 상태를 확인해 주세요.");
     }
   }
 
@@ -3330,10 +3472,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           const interactiveCmds = msg.uiCommands.filter(c => c && c.type !== "diagram");
           if (interactiveCmds.length > 0) {
+            const hasFill = interactiveCmds.some(c => c.type === "fill");
+            const hasGuide = interactiveCmds.some(c => c.type === "attention" || c.type === "highlight" || c.type === "scroll");
             const guideBtn = document.createElement("button");
             guideBtn.type = "button";
             guideBtn.className = "dock-guide-replay";
-            guideBtn.textContent = "화면 안내 다시 보기";
+            guideBtn.textContent = hasFill
+              ? (hasGuide ? "입력값 및 화면 안내 다시 적용" : "입력값 다시 채우기")
+              : "화면 안내 다시 보기";
             guideBtn.onclick = () => executeDockUICommands(interactiveCmds);
             item.append(guideBtn);
           }

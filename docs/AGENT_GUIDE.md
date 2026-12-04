@@ -49,6 +49,22 @@
 | 새 릴리즈 배포 대상 선택 / 등록 버튼 | `/releases` | `#new-rel-project`, `#submit-new-release` |
 | 특정 릴리즈, 케이스, 이슈, 핸드오프 카드 | 해당 화면 | `target_id="<REL-ID\|CASE-ID\|ISS-ID>"` (필요 시 `navigate` 먼저 호출) |
 
+### 3.1 폼 입력 필드 선택자 (`nerv_ui_guide` `fill` 전용)
+
+사용자가 예시 값 입력이나 폼 사전 세팅을 요청하면 아래 실제 선택자로 `fill` 명령(`fields` 맵)을 호출하고, 제출 버튼에 `attention`을 붙여 사용자가 검토 후 직접 저장하도록 안내하세요.
+
+| 폼 | 경로 | 입력 필드 선택자 | 제출 버튼 |
+|---|---|---|---|
+| 새 케이스 등록 | `/cases` | `#new-case-seat`, `#new-case-zone`, `#new-case-goal`, `#new-case-details`, (고급 설정) `#new-case-id`, `#new-case-ext`, `#new-case-minutes`, `#new-case-cost` | `#submit-new-case` |
+| 담당 에이전트 등록 | `/seats` | `#new-seat-id`, `#new-seat-archetype`, `#new-seat-route`, `#new-seat-start-dir`, `#new-seat-ns`, `#new-seat-responsibility`, `#new-seat-instructions` | `#submit-new-seat` |
+| 새 릴리즈 등록 | `/releases` | `#new-rel-project` (배포 대상 선택 시 기본값 자동 적용) | `#submit-new-release` |
+| 배포 대상 등록/편집 | `/releases` | `#proj-repo`, `#proj-workspace`, `#proj-name`, `#proj-id`, `#proj-branch`, `#proj-env`, `#proj-strategy`, `#proj-canary-win`, `#proj-desc`, `#proj-ci`, `#proj-planner`, `#proj-gitops`, `#proj-gitops-app`, `#proj-canary` | `#proj-submit-btn` |
+| 워크스페이스 구성 | `/settings` | `#workspace-name`, `#workspace-id` | `#workspace-form` |
+| 저장소 추가 (`[repos.*]`) | `/settings` | `#add-repo-id`, `#add-repo-path` | `#add-repo-btn` |
+| 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider`, `#add-int-name`, `#add-int-url`, `#add-int-target`, `#add-int-auth` | `#add-int-btn` |
+| 사용자 계정 추가 | `/settings` | `#user-type`, `#user-subject`, `#user-role`, `#user-scope` | `#user-form` |
+| OIDC 로그인 설정 | `/settings` | `#oidc-issuer`, `#oidc-client`, `#oidc-callback` (주의: `#oidc-secret`은 민감 필드로 자동 입력 금지) | `#oidc-save` |
+
 ## 4. 핵심 워크플로 및 차단 규칙
 
 - **보안 구역 경계**: `secure`(보안 구역)와 `open`(개방 구역)은 엄격히 분리됩니다. 개방 구역 에이전트는 보안 구역 케이스/릴리즈를 조회하거나 수정할 수 없습니다.
@@ -59,5 +75,6 @@
 - **에이전트 응답 및 UI 가이드 원칙**:
   - 추측하지 말고 `nerv_workspace_overview`, `nerv_case_overview`, `nerv_release_overview`로 실제 상태를 먼저 조회합니다.
   - 화면 위치나 특정 항목을 안내할 때는 `nerv_ui_guide`(`navigate` + `attention` spotlight/coachmark)를 함께 호출합니다.
+  - 사용자가 예시 값 입력이나 폼 세팅을 요청하면 `nerv_ui_guide`의 `fill` 명령으로 값을 채운 뒤 제출 버튼에 `attention`을 띄워 사용자가 검토하고 직접 저장하게 합니다. 비밀번호나 시크릿 필드는 채우지 않고, 폼을 자동 제출하지 않습니다.
   - 흐름, 아키텍처, 상태 전이 설명에는 `nerv_render_diagram` 또는 Mermaid 코드 블록을 활용합니다.
   - 수정 요청 시 요청한 범위만 변경하고 첫 줄에 한 줄로 요약하며, 배포 확정 등 다음 단계로 자동 진행하지 않습니다.
