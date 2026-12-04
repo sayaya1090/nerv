@@ -2405,9 +2405,41 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         badge.textContent = String(unread);
         badge.hidden = unread === 0;
       }
-      const box = $("dock-messages");
-      if (box) box.scrollTop = box.scrollHeight;
+      scrollDockToBottom(true);
     }
+  }
+
+  let dockPinnedToBottom = true;
+  let dockScrollRaf = 0;
+
+  function syncDockScrollButton() {
+    const box = $("dock-messages");
+    const btn = $("dock-scroll-bottom");
+    if (!box) return;
+    const gap = box.scrollHeight - box.scrollTop - box.clientHeight;
+    dockPinnedToBottom = gap < 64;
+    if (btn) btn.hidden = gap < 120;
+  }
+
+  function scrollDockToBottom(force = false) {
+    const box = $("dock-messages");
+    if (!box) return;
+    if (!force && !dockPinnedToBottom) return;
+    dockPinnedToBottom = true;
+    const apply = () => {
+      box.scrollTop = box.scrollHeight;
+      const btn = $("dock-scroll-bottom");
+      if (btn) btn.hidden = true;
+    };
+    apply();
+    if (dockScrollRaf) cancelAnimationFrame(dockScrollRaf);
+    dockScrollRaf = requestAnimationFrame(() => {
+      apply();
+      dockScrollRaf = requestAnimationFrame(() => {
+        dockScrollRaf = 0;
+        apply();
+      });
+    });
   }
 
   function syncAgentDockVisibility() {
@@ -3052,11 +3084,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         canvas.classList.add("zoomable");
         canvas.title = "클릭하여 크게 보기 (확대/축소 가능)";
         expandBtn.hidden = false;
+        scrollDockToBottom(false);
       })
       .catch(() => {
         canvas.hidden = true;
         pre.hidden = false;
         toggleBtn.hidden = true;
+        scrollDockToBottom(false);
       })
       .finally(() => {
         if (id) {
@@ -3499,7 +3533,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       box.append(item);
     }
-    box.scrollTop = box.scrollHeight;
+    scrollDockToBottom(true);
   }
 
   function extractFocusFromElement(target) {
@@ -3576,12 +3610,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       });
     }
     if (msgBox && scrollBottomBtn) {
-      const syncScrollBtn = () => {
-        const gap = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight;
-        scrollBottomBtn.hidden = gap < 120;
-      };
-      msgBox.addEventListener("scroll", syncScrollBtn, {passive: true});
+      msgBox.addEventListener("scroll", syncDockScrollButton, {passive: true});
+      if (typeof ResizeObserver !== "undefined") {
+        new ResizeObserver(() => {
+          if (dockPinnedToBottom) msgBox.scrollTop = msgBox.scrollHeight;
+          else syncDockScrollButton();
+        }).observe(msgBox);
+      }
       scrollBottomBtn.onclick = () => {
+        dockPinnedToBottom = true;
         msgBox.scrollTo({top: msgBox.scrollHeight, behavior: "smooth"});
       };
     }
