@@ -6100,18 +6100,23 @@ body.dock-side-right:not(.dock-collapsed) {
   overflow: hidden;
 }
 body.dock-side-right:not(.dock-collapsed) #workspace {
-  height: 100vh;
+  height: calc(100vh - var(--nerv-top-offset, 0px));
+  height: calc(100dvh - var(--nerv-top-offset, 0px));
   overflow: hidden;
 }
 body.dock-side-right:not(.dock-collapsed) .desk {
-  height: 100vh;
+  height: calc(100vh - var(--nerv-top-offset, 0px));
+  height: calc(100dvh - var(--nerv-top-offset, 0px));
   overflow-y: auto;
   overscroll-behavior: contain;
   margin-right: var(--nerv-dock-w, 380px);
   padding-bottom: 48px;
 }
-.agent-dock.pos-right:not(.collapsed) {
+body.dock-side-right:not(.dock-collapsed) .toolbar {
   top: 0;
+}
+.agent-dock.pos-right:not(.collapsed) {
+  top: var(--nerv-top-offset, 0px);
   bottom: 0;
   right: 0;
   left: auto;
