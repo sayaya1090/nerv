@@ -2310,7 +2310,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!inquiriesMap || typeof inquiriesMap !== "object") return;
     for (const s of dockSeats) {
       const id = s.seat_id;
-      if (Object.prototype.hasOwnProperty.call(dockMessagesBySeat, id)) continue;
+      if (Array.isArray(dockMessagesBySeat[id]) && dockMessagesBySeat[id].length > 0) continue;
       const targetSession = dockSessionBySeat[id] || preferredSessions?.[id] || "";
       if (!targetSession) continue;
       const items = Array.isArray(inquiriesMap[id]) ? inquiriesMap[id] : [];
@@ -2559,10 +2559,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
       const hadRendered = Boolean($("dock-messages")?.querySelector(".dock-msg"));
-      const beforeCount = getDockMessages(dockSeatId).length;
+      const beforeCount = Array.isArray(dockMessagesBySeat[dockSeatId]) ? dockMessagesBySeat[dockSeatId].length : 0;
       hydrateDockSeatHistory(data?.inquiries, prefSessions);
       updateDockSeatTitle();
-      if (!hadRendered || getDockMessages(dockSeatId).length !== beforeCount) {
+      const afterCount = Array.isArray(dockMessagesBySeat[dockSeatId]) ? dockMessagesBySeat[dockSeatId].length : 0;
+      if (!hadRendered || afterCount !== beforeCount) {
         renderDockMessages();
       }
     } catch {
@@ -4070,9 +4071,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         thread.push(pendingMsg);
         appendDockMessage(targetSeatId, pendingMsg);
 
-        const requestSessionId = ctxPayload.focused_kind === "case"
-          ? ""
-          : (dockSessionBySeat[targetSeatId] || "");
+        const requestSessionId = dockSessionBySeat[targetSeatId] || "";
 
         try {
           const res = await request(`/api/seats/${encodeURIComponent(targetSeatId)}/ask`, {
@@ -4085,7 +4084,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
               context: ctxPayload
             })
           });
-          if (res?.session_id) {
+          if (!dockSessionBySeat[targetSeatId] && res?.session_id) {
             dockSessionBySeat[targetSeatId] = String(res.session_id);
           }
           pendingMsg._prevEl = pendingMsg._el;

@@ -214,4 +214,20 @@ func TestSystemMCPWorkspaceScopeEnforcement(t *testing.T) {
 	if rec == nil || rec.Target != "REL-A" || rec.Summary == "" {
 		t.Fatalf("expected recorded MCP change for REL-A, got %+v", rec)
 	}
+
+	// Shared seat running cases from ws-a, ws-b, and a non-case direct run:
+	// ws-a scoped nerv_runtime_overview must return ONLY CASE-A's active run.
+	s.activeRunsMu.Lock()
+	s.activeRuns["run-a"] = activeRunEntry{info: ActiveRunInfo{RunID: "run-a", CaseID: "CASE-A", SeatID: "magi", Zone: zone.Secure}}
+	s.activeRuns["run-b"] = activeRunEntry{info: ActiveRunInfo{RunID: "run-b", CaseID: "CASE-B", SeatID: "magi", Zone: zone.Secure}}
+	s.activeRuns["run-direct"] = activeRunEntry{info: ActiveRunInfo{RunID: "run-direct", CaseID: "", SeatID: "magi", Zone: zone.Secure}}
+	s.activeRunsMu.Unlock()
+	rtRes, handled, err := s.handleSystemMCP(wsACtx, secSeat, "nerv_runtime_overview", json.RawMessage(`{"section":"runs"}`))
+	if !handled || err != nil {
+		t.Fatalf("nerv_runtime_overview (ws-a) failed: handled=%v err=%v", handled, err)
+	}
+	runs, _ := rtRes.(map[string]any)["active_runs"].([]ActiveRunInfo)
+	if len(runs) != 1 || runs[0].RunID != "run-a" {
+		t.Fatalf("expected only ws-a active run run-a, got %+v", runs)
+	}
 }

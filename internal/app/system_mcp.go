@@ -405,9 +405,18 @@ func (s *Service) mcpRuntimeOverview(ctx context.Context, st archetype.Seat, arg
 		if scoped {
 			var filtered []ActiveRunInfo
 			for _, run := range runs {
-				if slices.Contains(wsScope.Seats, run.SeatID) {
-					filtered = append(filtered, run)
+				if !slices.Contains(wsScope.Seats, run.SeatID) {
+					continue
 				}
+				cid := strings.TrimSpace(run.CaseID)
+				if cid == "" {
+					continue
+				}
+				c, lErr := s.LoadCase(ctx, cid)
+				if lErr != nil || c == nil || c.WorkspaceID != wsScope.ID {
+					continue
+				}
+				filtered = append(filtered, run)
 			}
 			runs = filtered
 		}

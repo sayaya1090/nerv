@@ -3739,37 +3739,14 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	// Resolve dock session safely:
-	// 1. On a Case view, reuse the Case's assigned session when the caller is authorized for that Case.
-	// 2. Otherwise, isolate non-node-admin users into their per-user dock session so concurrent users
-	//    on the same seat never share private dock history; node admins fall through to PreferredSeatSessionForSeat.
+	// Resolve dock session consistently:
+	// Non-node-admin users are always isolated to their per-user dock session (matching GET /api/seats
+	// preferred_sessions) regardless of page navigation; node admins keep their selected session or
+	// fall through to PreferredSeatSessionForSeat.
 	req.SessionID = strings.TrimSpace(req.SessionID)
-	if req.Context != nil {
-		if req.SessionID == "" && strings.EqualFold(strings.TrimSpace(req.Context.FocusedKind), "case") && strings.TrimSpace(req.Context.FocusedID) != "" {
-			if c, lErr := s.svc.LoadCase(askCtx, strings.TrimSpace(req.Context.FocusedID)); lErr == nil && c != nil {
-				wsAllowed := wsID == "" || isNodeAdmin || c.WorkspaceID == wsID
-				if wsAllowed && c.Zone == zone.Secure && c.AssignedSeat == seatID && strings.TrimSpace(c.AssignedSession) != "" {
-					req.SessionID = strings.TrimSpace(c.AssignedSession)
-				}
-			}
-		}
-		if !isNodeAdmin {
-			userSess := userDockSessionID(r)
-			if req.SessionID == "" {
-				req.SessionID = userSess
-			} else if wsID != "" && req.SessionID != userSess {
-				// Allow only the user's own dock session or an assigned session of a Case in this workspace.
-				allowedCaseSess := false
-				if strings.EqualFold(strings.TrimSpace(req.Context.FocusedKind), "case") && strings.TrimSpace(req.Context.FocusedID) != "" {
-					if c, lErr := s.svc.LoadCase(askCtx, strings.TrimSpace(req.Context.FocusedID)); lErr == nil && c != nil &&
-						c.WorkspaceID == wsID && c.Zone == zone.Secure && c.AssignedSeat == seatID && strings.TrimSpace(c.AssignedSession) == req.SessionID {
-						allowedCaseSess = true
-					}
-				}
-				if !allowedCaseSess && userSess != "" {
-					req.SessionID = userSess
-				}
-			}
+	if req.Context != nil && !isNodeAdmin {
+		if userSess := userDockSessionID(r); userSess != "" {
+			req.SessionID = userSess
 		}
 	}
 	question := strings.TrimSpace(req.Question)
