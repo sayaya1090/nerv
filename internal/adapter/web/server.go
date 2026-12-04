@@ -1598,7 +1598,8 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	inquiries, _ := s.svc.ListSeatInquiries(r.Context(), z)
+	activeRuns := s.svc.ListActiveRuns(z)
+	inquiries, _ := s.svc.SeatInquiriesForRuns(r.Context(), z, activeRuns)
 	if inquiries == nil {
 		inquiries = make(map[string][]app.SeatInquiry)
 	}
@@ -1615,14 +1616,13 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, inquiries, nil, nil, nil)
+	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seats, inquiries, activeRuns, nil, nil)
 	var remote []nodecatalog.Node
 	var localNode string
 	if s.nodeCatalog != nil {
 		localNode = s.nodeCatalog.LocalID()
 		remote = s.nodeCatalog.Nodes(z)
 	}
-	activeRuns := s.svc.ListActiveRuns(z)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":                z,
 		"remote_nodes":        remote,

@@ -124,7 +124,16 @@ async function run() {
     assert.deepEqual(steers, [{path:"/api/cases/case-b/steer", zone:"secure", ws:"one",
       data:{action:"nudge", run_id:"parallel", seat_id:seat, session_id:"native-b", directive}}]);
     assert.equal(asks, 1);
-    await messages.locator(".user").filter({hasText:"before retrying."}).waitFor();
+    const note = messages.locator(".user").filter({hasText:"before retrying."});
+    await note.getByText(/지시 접수|Instruction queued/).waitFor();
+    const receipt = {...runs[1], inquiry_id:"note-1", run_id:"", question:directive, steering_status:"delivered"};
+    history.push(receipt);
+    socket.send(JSON.stringify({type:"stream.output", zone:"secure"}));
+    await note.getByText(/에이전트에 전달됨|Delivered to agent/).waitFor();
+    receipt.steering_status = "applied";
+    socket.send(JSON.stringify({type:"stream.output", zone:"secure"}));
+    await note.getByText(/지시를 받은 턴 완료|Turn with instruction completed/).waitFor();
+    assert.equal(await note.count(), 1);
     await page.locator('[data-steer-run="parallel-c"]').click();
     await steerInput.fill("private draft");
     await page.locator("#active-workspace").selectOption("two");

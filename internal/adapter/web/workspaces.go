@@ -719,7 +719,8 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 			filteredSeats[id] = st
 		}
 	}
-	allInquiries, _ := s.svc.ListSeatInquiries(r.Context(), z)
+	activeRuns := s.svc.ListActiveRuns(z)
+	allInquiries, _ := s.svc.SeatInquiriesForRuns(r.Context(), z, activeRuns)
 	preferred := make(map[string]string, len(filteredSeats))
 	filteredInquiries := make(map[string][]app.SeatInquiry, len(filteredSeats))
 	prefSess := userDockSessionID(r, current.ID)
@@ -752,7 +753,7 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 		}
 	}
 	var visibleRuns []app.ActiveRunInfo
-	for _, run := range s.svc.ListActiveRuns(z) {
+	for _, run := range activeRuns {
 		if _, ok := filteredSeats[run.SeatID]; !ok {
 			continue
 		}

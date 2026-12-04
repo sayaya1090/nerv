@@ -63,6 +63,8 @@ type SeatInquiry struct {
 	Source        string           `json:"source"` // delegate_consult, runtime_unavailable, security_alert, or a historical source
 	Error         string           `json:"error,omitempty"`
 	AskedAt       string           `json:"asked_at"`
+
+	SteeringStatus string `json:"steering_status,omitempty"`
 }
 
 // CloseIssueRequest specifies how an Issue should be resolved/closed (with an optional Agent-drafted or
@@ -1701,6 +1703,14 @@ func (s *Service) ListSeatInquiries(ctx context.Context, readerZone zone.Zone) (
 	if !readerZone.Valid() {
 		return nil, zone.ErrInvalidZone
 	}
+	return s.SeatInquiriesForRuns(ctx, readerZone, s.ListActiveRuns(readerZone))
+}
+
+// SeatInquiriesForRuns projects history against the same live snapshot returned to the dock.
+func (s *Service) SeatInquiriesForRuns(ctx context.Context, readerZone zone.Zone, active []ActiveRunInfo) (map[string][]SeatInquiry, error) {
+	if !readerZone.Valid() {
+		return nil, zone.ErrInvalidZone
+	}
 	seats, err := s.ListSeats(ctx, readerZone)
 	if err != nil {
 		return nil, err
@@ -1716,7 +1726,6 @@ func (s *Service) ListSeatInquiries(ctx context.Context, readerZone zone.Zone) (
 		}
 	}
 	// Case work is projected from the same run and output records used by the case view.
-	active := s.ListActiveRuns(readerZone)
 	ids, err := s.store.ListCases(ctx)
 	if err != nil {
 		return nil, err
@@ -1749,13 +1758,11 @@ func (s *Service) ListSeatInquiries(ctx context.Context, readerZone zone.Zone) (
 				}
 			}
 		}
-		if readerZone == zone.Secure {
-			for _, note := range s.CaseSteeringForLoaded(c, readerZone) {
-				if note.Action == "nudge" && note.SeatID != "" && note.SessionID != "" {
-					appendCaseTurn(SeatInquiry{WorkspaceID: c.WorkspaceID, CaseID: id, InquiryID: note.SteerID,
-						Zone: note.Zone, SeatID: note.SeatID, SessionID: note.SessionID, AskedAt: note.CreatedAt,
-						Question: note.Directive, Status: note.AckSource})
-				}
+		for _, note := range s.CaseSteeringForLoaded(c, readerZone) {
+			if note.Action == "nudge" && note.SeatID != "" && note.SessionID != "" && zone.CanFlowDirect(note.Zone, readerZone) {
+				appendCaseTurn(SeatInquiry{WorkspaceID: c.WorkspaceID, CaseID: id, InquiryID: note.SteerID,
+					Zone: note.Zone, SeatID: note.SeatID, SessionID: note.SessionID, AskedAt: note.CreatedAt,
+					Question: note.Directive, SteeringStatus: firstNonEmptyStr(note.DeliveryStatus, SteeringStatusRegistered)})
 			}
 		}
 		for _, r := range s.CaseAgentOutputsForLoaded(c, readerZone, active) {

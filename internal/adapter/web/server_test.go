@@ -3617,6 +3617,19 @@ func TestNudgeDuringAutonomousExecutionGetsAnotherTurn(t *testing.T) {
 	if len(turns) != 2 || !strings.Contains(turns[1].DirectPrompt, "check narrow screens") || turns[0].CellPath != turns[1].CellPath || turns[0].Task.SessionID != turns[1].Task.SessionID {
 		t.Fatalf("expected a follow-up in the same checkout; got %d turns", len(turns))
 	}
+	inquiries, err := svc.ListSeatInquiries(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied := 0
+	for _, item := range inquiries["dev"] {
+		if item.Question == "check narrow screens" && item.SteeringStatus == app.SteeringStatusApplied {
+			applied++
+		}
+	}
+	if applied != 1 {
+		t.Fatalf("dock history contains %d applied instructions", applied)
+	}
 }
 
 func TestSaveSettingsPreservesIntegrationsAndEnforcesDigestLock(t *testing.T) {

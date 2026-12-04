@@ -216,7 +216,7 @@ func (s *Service) notifyRuntimeChange(visZone zone.Zone) {
 	}
 }
 
-// RuntimeHistoryFingerprint identifies changes to visible completed outputs and case steps.
+// RuntimeHistoryFingerprint identifies changes to visible outputs, steering updates and case steps.
 func (s *Service) RuntimeHistoryFingerprint(ctx context.Context, readerZone zone.Zone) string {
 	var openCases map[string]bool
 	if readerZone == zone.Open {
@@ -244,6 +244,20 @@ func (s *Service) RuntimeHistoryFingerprint(ctx context.Context, readerZone zone
 			}
 			fmt.Fprintf(&b, "mem:%s:%d:%s\n", k, len(list), lastID)
 		}
+		steerKeys := make([]string, 0, len(s.memCaseSteering))
+		for k := range s.memCaseSteering {
+			if readerZone == zone.Open {
+				caseID, ok := strings.CutPrefix(k, "open/")
+				if !ok || !openCases[caseID] {
+					continue
+				}
+			}
+			steerKeys = append(steerKeys, k)
+		}
+		slices.Sort(steerKeys)
+		for _, k := range steerKeys {
+			fmt.Fprintf(&b, "steering:%s:%d\n", k, len(s.memCaseSteering[k]))
+		}
 		stepKeys := make([]string, 0, len(s.memCaseSteps))
 		for k := range s.memCaseSteps {
 			stepKeys = append(stepKeys, k)
@@ -266,53 +280,27 @@ func (s *Service) RuntimeHistoryFingerprint(ctx context.Context, readerZone zone
 		if readerZone == zone.Secure {
 			zonesToScan = append(zonesToScan, zone.Secure)
 		}
-		for _, z := range zonesToScan {
-			dir := filepath.Join(s.stateRoot, "case-outputs", string(z))
-			ents, err := os.ReadDir(dir)
-			if err == nil {
-				for _, de := range ents {
-					if de.IsDir() || !strings.HasSuffix(de.Name(), ".jsonl") {
-						continue
-					}
-					if readerZone == zone.Open {
-						stem := strings.TrimSuffix(de.Name(), ".jsonl")
-						matchedOpen := false
-						for cid := range openCases {
-							if sanitizeSeatFilename(cid) == stem {
-								matchedOpen = true
-								break
-							}
-						}
-						if !matchedOpen {
-							continue
-						}
-					}
-					if fi, stErr := de.Info(); stErr == nil {
-						fmt.Fprintf(&b, "file:%s/%s:%d:%d\n", z, de.Name(), fi.Size(), fi.ModTime().UnixNano())
-					}
-				}
+		var openStems map[string]bool
+		if readerZone == zone.Open {
+			openStems = make(map[string]bool, len(openCases))
+			for cid := range openCases {
+				openStems[sanitizeSeatFilename(cid)] = true
 			}
-			stepDir := filepath.Join(s.stateRoot, "case-steps", string(z))
-			if sEnts, sErr := os.ReadDir(stepDir); sErr == nil {
-				for _, de := range sEnts {
-					if de.IsDir() || !strings.HasSuffix(de.Name(), ".json") {
+		}
+		for _, z := range zonesToScan {
+			for _, tree := range []string{"case-outputs", "case-steps", "case-steering"} {
+				ext := ".jsonl"
+				if tree == "case-steps" {
+					ext = ".json"
+				}
+				entries, _ := os.ReadDir(filepath.Join(s.stateRoot, tree, string(z)))
+				for _, entry := range entries {
+					stem, ok := strings.CutSuffix(entry.Name(), ext)
+					if !ok || entry.IsDir() || (openStems != nil && !openStems[stem]) {
 						continue
 					}
-					if readerZone == zone.Open {
-						stem := strings.TrimSuffix(de.Name(), ".json")
-						matchedOpen := false
-						for cid := range openCases {
-							if sanitizeSeatFilename(cid) == stem {
-								matchedOpen = true
-								break
-							}
-						}
-						if !matchedOpen {
-							continue
-						}
-					}
-					if fi, stErr := de.Info(); stErr == nil {
-						fmt.Fprintf(&b, "stepfile:%s/%s:%d:%d\n", z, de.Name(), fi.Size(), fi.ModTime().UnixNano())
+					if info, err := entry.Info(); err == nil {
+						fmt.Fprintf(&b, "%s:%s/%s:%d:%d\n", tree, z, entry.Name(), info.Size(), info.ModTime().UnixNano())
 					}
 				}
 			}

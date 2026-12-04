@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -267,6 +268,32 @@ func TestWorkspaceDockBindsQuestionToItsOrigin(t *testing.T) {
 	const stale = `{"action":"nudge","run_id":"run-one","seat_id":"shared","session_id":"native-case-session","directive":"stale"}`
 	call("two", "POST", "/api/cases/CASE-one/steer", stale, 404)
 	call("one", "POST", "/api/cases/CASE-one/steer", stale, 409)
+	// Parallel tasks can share a case, seat and native session. Record the selected run.
+	dir := filepath.Join(store.Root(), "active-runs")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, runID := range []string{"run-one", "sibling"} {
+		raw, err := json.Marshal(app.ActiveRunInfo{RunID: runID, CaseID: "CASE-one", SeatID: "shared", SessionID: sharedSession, Zone: zone.Secure, Mode: "execute", WorkspaceID: "one"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, runID+".json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var targeted app.SteerCaseResult
+	if err := json.Unmarshal(call("one", "POST", "/api/cases/CASE-one/steer", stale, 200), &targeted); err != nil {
+		t.Fatal(err)
+	}
+	if targeted.Entry.RunID != "run-one" || targeted.Entry.DeliveryStatus != app.SteeringStatusRegistered {
+		t.Fatalf("lost selected run: %+v", targeted.Entry)
+	}
+	for _, runID := range []string{"run-one", "sibling"} {
+		if err := os.Remove(filepath.Join(dir, runID+".json")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var note app.SteerCaseResult
 	if err := json.Unmarshal(call("one", "POST", "/api/cases/CASE-one/steer", `{"action":"nudge","seat_id":"shared","session_id":"native-case-session","directive":"check follow-up"}`, 200), &note); err != nil {
 		t.Fatal(err)
@@ -289,8 +316,8 @@ func TestWorkspaceDockBindsQuestionToItsOrigin(t *testing.T) {
 		if turn := seen["case_run-"+ws]; turn.Answer != "result-"+ws || turn.SessionID != sharedSession || turn.OutputID == "" {
 			t.Fatalf("missing case turn in %s: %+v", ws, seen)
 		}
-		if ws == "one" && (len(seen) != 3 || seen[answer.InquiryID].SessionID != seats.Preferred["shared"] ||
-			seen[note.Entry.SteerID].Question != "check follow-up") {
+		if ws == "one" && (len(seen) != 4 || seen[targeted.Entry.SteerID].SteeringStatus != app.SteeringStatusRegistered || seen[answer.InquiryID].SessionID != seats.Preferred["shared"] ||
+			seen[note.Entry.SteerID].Question != "check follow-up" || seen[note.Entry.SteerID].SteeringStatus != app.SteeringStatusRegistered) {
 			t.Fatalf("missing origin history %+v", seats)
 		}
 		if ws == "two" && (len(seen) != 1 || seats.Preferred["shared"] == answer.SessionID) {

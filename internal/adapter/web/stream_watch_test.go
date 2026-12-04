@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -57,5 +59,45 @@ func TestWorkspaceRunOutputProjection(t *testing.T) {
 	frame["tails"] = frame["tails"].([]outputTail)[2:]
 	if v := s.workspaceStreamFrame(t.Context(), ticket, frame); v != nil {
 		t.Fatalf("unauthorized frame %+v", v)
+	}
+}
+
+// CLI workers and the web server can be separate processes sharing the state directory.
+func TestSteeringOnlyChangeWakesDockHistory(t *testing.T) {
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := app.NewService(store, nil)
+	c, err := writer.OpenCase(t.Context(), "CASE-STEER", "review", zone.Secure, 15, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := app.NewService(store, nil)
+	s, err := NewServer(reader, store, Config{SessionToken: "manager"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	events, unsub, err := s.subscribeStream(zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsub()
+	openBefore := reader.RuntimeHistoryFingerprint(t.Context(), zone.Open)
+	if _, err := writer.SteerCase(t.Context(), app.SteerCaseRequest{CaseID: c.ID, Action: "nudge", Directive: "include the test result"}); err != nil {
+		t.Fatal(err)
+	}
+	if openBefore != reader.RuntimeHistoryFingerprint(t.Context(), zone.Open) {
+		t.Fatal("secure steering changed open history")
+	}
+	select {
+	case frame := <-events:
+		data, ok := frame.(map[string]any)
+		if !ok || data["type"] != "stream.output" || data["tails"] != nil {
+			t.Fatalf("expected history refresh, got %+v", frame)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("another worker recorded a directive but the dock did not receive a change")
 	}
 }

@@ -2471,9 +2471,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           (inq.request_id && m.requestId === inq.request_id) ||
           (inq.run_id && m.liveRunId === inq.run_id);
         const user = thread.find(m => m.role === "user" && matches(m));
+        if (user && inq.steering_status && user.steeringStatus !== inq.steering_status) {
+          user.steeringStatus = inq.steering_status;
+          replaceDockMessage(id, user);
+        }
         const question = inq.case_id ? {text:inq.question} : parseStoredDockQuestion(inq.question);
         if (!user && question.text) {
-          const msg = {role:"user", inquiryId:inq.inquiry_id, text:question.text, contextLabel:question.contextLabel || inq.case_id || ""};
+          const msg = {role:"user", inquiryId:inq.inquiry_id, steeringStatus:inq.steering_status, text:question.text, contextLabel:question.contextLabel || inq.case_id || ""};
           const response = thread.find(m => m.role === "assistant" && matches(m));
           if (response) thread.splice(thread.indexOf(response), 0, msg);
           else thread.push(msg);
@@ -2509,13 +2513,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const textLines = [];
     for (const rawLine of String(rawOutput || "").split("\n")) {
       const line = rawLine.trim();
-      if (!line) continue;
       if (line.startsWith("[tool] ") || line.startsWith("[tool:fail] ") || line.startsWith("[cmd] ")) {
         toolCalls.push(line);
       } else if (line.startsWith("[thinking] ")) {
         thinkingLines.push(line.slice("[thinking] ".length));
       } else {
-        textLines.push(line);
+        textLines.push(rawLine);
       }
     }
     return {
@@ -2564,7 +2567,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       const session = dockSessionBySeat[id] || preferredSessions?.[id];
       for (const run of runs) {
-        if (run.seat_id !== id || (!run.case_id && session && run.session_id !== session)) continue;
+        if (run.seat_id !== id) continue;
+        if (!run.case_id && (!session || run.session_id !== session) &&
+            !(run.request_id && thread.some(m => m.requestId === run.request_id))) continue;
         let msg = thread.find(m => m.role === "assistant" &&
           (m.liveRunId === run.run_id || m.completedRunId === run.run_id || (run.request_id && m.requestId === run.request_id)));
         if (msg && !msg.pending) continue;
@@ -3903,6 +3908,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         ctx.textContent = msg.contextLabel;
         item.append(ctx);
       }
+      if (msg.steeringStatus) {
+        const status = document.createElement("span");
+        status.className = "dock-msg-ctx";
+        status.textContent = dockSteeringLabel(msg.steeringStatus);
+        item.append(status);
+      }
       const body = document.createElement("div");
       body.className = "dock-msg-body";
       body.textContent = msg.text;
@@ -4177,6 +4188,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {kind, id, label, path: appPath()};
   }
 
+  function dockSteeringLabel(status) {
+    switch (status) {
+      case "applied": return t("dock.applied", "지시를 받은 턴 완료");
+      case "delivered": return t("dock.delivered", "에이전트에 전달됨");
+      default: return t("dock.registered", "지시 접수");
+    }
+  }
+
   let dockSteerTarget = null;
 
   function closeDockSteering() {
@@ -4185,6 +4204,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (form) {
       form.hidden = true;
       form.reset();
+      $("dock-steer-input").readOnly = false;
     }
   }
 
@@ -4205,6 +4225,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const target = dockSteerTarget;
     if (!target) return;
     const active = !target.ended && target.msg.pending && target.msg.liveRunId === target.run && getDockMessages(target.seat).includes(target.msg);
+    $("dock-steer-input").readOnly = Boolean(target.sending);
     $("dock-steer-send").disabled = !active || Boolean(target.sending);
     if (!active && !target.sending) $("dock-steer-status").textContent = t("dock.runEnded", "선택한 실행이 종료되었습니다.");
   }
@@ -4225,16 +4246,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (current !== epoch) return;
       const entry = res.entry;
       if (entry?.steer_id && !getDockMessages(target.seat).some(m => m.inquiryId === entry.steer_id)) {
-        const msg = {role:"user", inquiryId:entry.steer_id, text:entry.directive, contextLabel:target.caseId};
+        const msg = {role:"user", inquiryId:entry.steer_id, steeringStatus:entry.delivery_status || "registered", text:entry.directive, contextLabel:target.caseId};
         getDockMessages(target.seat).push(msg);
         appendDockMessage(target.seat, msg);
       }
       if (dockSteerTarget === target) closeDockSteering();
-      showToast(t("dock.steerQueued", "{id}에 추가 지시를 등록했습니다.", {id:target.caseId}));
+      showToast(target.caseId + " · " + dockSteeringLabel(entry?.delivery_status));
     } catch (err) {
       if (dockSteerTarget === target) {
-        $("dock-steer-status").textContent = err.status === 409 ? t("dock.runEnded", "선택한 실행이 종료되었습니다.") : err.message;
-        if (err.status === 409) target.ended = true;
+        if (err.status === 409) {
+          target.ended = true;
+        } else {
+          $("dock-steer-status").textContent = err.message;
+        }
       }
     } finally {
       target.sending = false;
