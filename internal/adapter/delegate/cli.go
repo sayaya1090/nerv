@@ -151,11 +151,18 @@ func (c *consultOnlyDelegate) Verify(context.Context, port.VerifyRequest) (port.
 func (c *consultOnlyDelegate) Interrupt(ctx context.Context, runID string) error {
 	return c.inner.Interrupt(ctx, runID)
 }
+func (c *consultOnlyDelegate) SteerInFlight(ctx context.Context, runID, directive string) error {
+	if st, ok := c.inner.(port.InFlightSteerer); ok {
+		return st.SteerInFlight(ctx, runID, directive)
+	}
+	return port.ErrInFlightSteerUnsupported
+}
 
 type activeProc struct {
 	pgid   int
 	cancel context.CancelFunc
 	done   chan struct{}
+	steer  func(ctx context.Context, directive string) error
 }
 
 // CLIDelegate implements port.DelegateAdapter with default-on OS sandboxing, loopback egress proxying
@@ -450,6 +457,21 @@ func (d *CLIDelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.
 	}
 	out.Verdict = &verdict
 	return out, nil
+}
+
+// SteerInFlight delivers a user directive into an already-running turn when the active harness
+// officially supports mid-turn steering (e.g. Codex app-server `turn/steer`).
+func (d *CLIDelegate) SteerInFlight(ctx context.Context, runID, directive string) error {
+	d.mu.Lock()
+	ap, ok := d.procs[runID]
+	d.mu.Unlock()
+	if !ok || ap == nil {
+		return port.ErrInFlightSteerRejected
+	}
+	if ap.steer == nil {
+		return port.ErrInFlightSteerUnsupported
+	}
+	return ap.steer(ctx, directive)
 }
 
 // Interrupt terminates the process group (-pgid) associated with runID via SIGTERM, escalating

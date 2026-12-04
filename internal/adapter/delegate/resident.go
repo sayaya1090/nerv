@@ -17,6 +17,11 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+type steerRequest struct {
+	directive string
+	reply     chan error
+}
+
 type residentTurn struct {
 	images     []string
 	question   port.NativeQuestionHandler
@@ -24,6 +29,7 @@ type residentTurn struct {
 	id, prompt string
 	output     func(string)
 	reply      chan turnResult
+	steerCh    chan steerRequest
 }
 type turnResult struct {
 	out port.RunOutput

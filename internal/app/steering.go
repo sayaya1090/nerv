@@ -129,6 +129,17 @@ func hasUnresolvedBlockingDecision(c *caseflow.Case) bool {
 	return false
 }
 
+const (
+	SteeringStatusRegistered = "registered"
+	SteeringStatusDelivered  = "delivered"
+	SteeringStatusApplied    = "applied"
+
+	SteeringModeInFlight = "in_flight"
+	SteeringModeNextTurn = "next_turn"
+
+	maxFollowUpNudgeTurns = 8
+)
+
 // CaseSteeringEntry records a pre-decision mid-flight manager intervention (nudge or interrupt+steer) on a Case.
 type CaseSteeringEntry struct {
 	SteerID           string             `json:"steer_id"`
@@ -139,12 +150,18 @@ type CaseSteeringEntry struct {
 	Action            string             `json:"action"` // "nudge" | "interrupt" | "interrupt_and_steer"
 	Directive         string             `json:"directive,omitempty"`
 	AgentAck          string             `json:"agent_ack,omitempty"`
-	AckSource         string             `json:"ack_source,omitempty"` // "delegate_consult" | "queued_directive" | "interrupt_halt"
+	AckSource         string             `json:"ack_source,omitempty"` // "delegate_consult" | "queued_directive" | "in_flight_steer" | "interrupt_halt" | "already_completed"
 	PinnedToDossier   bool               `json:"pinned_to_dossier,omitempty"`
 	InterruptedRunIDs []string           `json:"interrupted_run_ids,omitempty"`
 	PreviousState     caseflow.HillState `json:"previous_state"`
 	ResultingState    caseflow.HillState `json:"resulting_state"`
 	CreatedAt         string             `json:"created_at"`
+	DeliveryStatus    string             `json:"delivery_status,omitempty"` // "registered" | "delivered" | "applied"
+	DeliveryMode      string             `json:"delivery_mode,omitempty"`   // "in_flight" | "next_turn"
+	DeliveredRunID    string             `json:"delivered_run_id,omitempty"`
+	DeliveredAt       string             `json:"delivered_at,omitempty"`
+	AppliedRunID      string             `json:"applied_run_id,omitempty"`
+	AppliedAt         string             `json:"applied_at,omitempty"`
 }
 
 // SteerCaseRequest specifies how a manager intervenes on an in-progress Case before a Decision card is reached.
@@ -162,6 +179,8 @@ type SteerCaseResult struct {
 	Entry            CaseSteeringEntry  `json:"entry"`
 	InterruptedCount int                `json:"interrupted_count"`
 	ResultingState   caseflow.HillState `json:"resulting_state"`
+	DeliveryStatus   string             `json:"delivery_status,omitempty"`
+	DeliveryMode     string             `json:"delivery_mode,omitempty"`
 }
 
 // AddRuntimeNotifyHook registers an optional listener invoked when active run registrations, live output tails,
@@ -1116,6 +1135,7 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 
 	var agentAck string
 	ackSource := "queued_directive"
+	var deliveryStatus, deliveryMode, deliveredRunID, deliveredAt string
 	if completedBeforeInterrupt {
 		ackSource = "already_completed"
 		agentAck = fmt.Sprintf("중단 확인 대기 중 케이스 작업이 이미 완료되어 최종 상태(%s)를 유지했습니다.", nextState)
@@ -1135,7 +1155,21 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 			agentAck = "케이스 자동 진행을 일시 정지하고 관리자 조율(coordinating) 상태로 전환했습니다."
 		}
 	} else if directive != "" {
-		agentAck = "다음 실행 턴에 반영할 지시로 등록했습니다."
+		if action == "nudge" {
+			if targetRunID, ok := s.tryInFlightSteer(ctx, c.ID, chosenSeat.SeatID, sessID, directive); ok {
+				ackSource = "in_flight_steer"
+				deliveryStatus = SteeringStatusDelivered
+				deliveryMode = SteeringModeInFlight
+				deliveredRunID = targetRunID
+				deliveredAt = time.Now().Format(time.RFC3339)
+				agentAck = fmt.Sprintf("실행 중인 작업(%s)에 지시를 즉시 전달했습니다.", targetRunID)
+			}
+		}
+		if deliveryStatus == "" {
+			deliveryStatus = SteeringStatusRegistered
+			deliveryMode = SteeringModeNextTurn
+			agentAck = "다음 실행 턴에 반영할 지시로 등록했습니다."
+		}
 	}
 
 	entry := CaseSteeringEntry{
@@ -1153,15 +1187,22 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 		PreviousState:     prevState,
 		ResultingState:    nextState,
 		CreatedAt:         time.Now().Format(time.RFC3339),
+		DeliveryStatus:    deliveryStatus,
+		DeliveryMode:      deliveryMode,
+		DeliveredRunID:    deliveredRunID,
+		DeliveredAt:       deliveredAt,
 	}
-	if err := s.appendCaseSteeringEntry(entry); err != nil {
+	if err := s.appendCaseSteeringEntry(&entry); err != nil {
 		return SteerCaseResult{}, err
 	}
+	s.notifyRuntimeChange(c.Zone)
 
 	return SteerCaseResult{
 		Entry:            entry,
 		InterruptedCount: len(interruptedIDs),
 		ResultingState:   nextState,
+		DeliveryStatus:   entry.DeliveryStatus,
+		DeliveryMode:     entry.DeliveryMode,
 	}, nil
 }
 
@@ -1203,24 +1244,43 @@ func (s *Service) FormatCaseSteeringPromptForSession(caseID string, targetZone z
 	}
 	cleanSeat := strings.TrimSpace(seatID)
 	cleanSess := strings.TrimSpace(sessionID)
+	var matched []CaseSteeringEntry
+	for _, e := range entries {
+		if strings.TrimSpace(e.Directive) == "" {
+			continue
+		}
+		if steeringEntryMatchesSession(e, cleanSeat, cleanSess) {
+			matched = append(matched, e)
+		}
+	}
+	return formatSteeringEntries(matched)
+}
+
+func steeringEntryMatchesSession(e CaseSteeringEntry, seatID, sessionID string) bool {
+	cleanSeat := strings.TrimSpace(seatID)
+	cleanSess := strings.TrimSpace(sessionID)
+	if cleanSeat == "" {
+		if e.SeatID != "" {
+			return false
+		}
+	} else if e.SeatID != "" && e.SeatID != cleanSeat {
+		return false
+	}
+	if cleanSess == "" {
+		if e.SessionID != "" {
+			return false
+		}
+	} else if e.SessionID != "" && e.SessionID != cleanSess {
+		return false
+	}
+	return true
+}
+
+func formatSteeringEntries(entries []CaseSteeringEntry) string {
 	var lines []string
 	for _, e := range entries {
 		d := strings.TrimSpace(e.Directive)
 		if d == "" {
-			continue
-		}
-		if cleanSeat == "" {
-			if e.SeatID != "" {
-				continue
-			}
-		} else if e.SeatID != "" && e.SeatID != cleanSeat {
-			continue
-		}
-		if cleanSess == "" {
-			if e.SessionID != "" {
-				continue
-			}
-		} else if e.SessionID != "" && e.SessionID != cleanSess {
 			continue
 		}
 		switch {
@@ -1238,30 +1298,234 @@ func (s *Service) FormatCaseSteeringPromptForSession(caseID string, targetZone z
 	if len(lines) > 8 {
 		lines = lines[len(lines)-8:]
 	}
-	return "[관리자 실시간 방향 교정 지시 - 최우선 준수]\n" + strings.Join(lines, "\n")
+	return "[관리자 실시간 방향 교정 지시 - 최우선 준수]" + "\n" + strings.Join(lines, "\n")
+}
+
+func (s *Service) isRunActive(runID string) bool {
+	if strings.TrimSpace(runID) == "" {
+		return false
+	}
+	s.activeRunsMu.Lock()
+	_, active := s.activeRuns[runID]
+	s.activeRunsMu.Unlock()
+	if active {
+		return true
+	}
+	if s.stateRoot != "" {
+		_, runFile, _ := s.activeRunPaths(runID)
+		if runFile != "" {
+			if _, err := os.Stat(runFile); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Service) tryInFlightSteer(ctx context.Context, caseID, seatID, sessionID, directive string) (string, bool) {
+	if len(s.delegates) == 0 || strings.TrimSpace(directive) == "" {
+		return "", false
+	}
+	s.activeRunsMu.Lock()
+	var matches []ActiveRunInfo
+	for _, ent := range s.activeRuns {
+		info := ent.info
+		if info.CaseID != caseID || info.Mode == "pipeline" || info.Delegate == "" || info.Delegate == "coordinator" {
+			continue
+		}
+		if seatID != "" && info.SeatID != seatID {
+			continue
+		}
+		if sessionID != "" && info.SessionID != "" && info.SessionID != sessionID {
+			continue
+		}
+		matches = append(matches, info)
+	}
+	s.activeRunsMu.Unlock()
+	// Only inject directly when the target active run is unambiguous so parallel runs are never disrupted.
+	if len(matches) != 1 {
+		return "", false
+	}
+	target := matches[0]
+	del, ok := s.delegates[target.Delegate]
+	if !ok || del == nil {
+		return "", false
+	}
+	steerer, ok := del.(port.InFlightSteerer)
+	if !ok {
+		return "", false
+	}
+	steerCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := steerer.SteerInFlight(steerCtx, target.RunID, directive); err != nil {
+		return "", false
+	}
+	return target.RunID, true
+}
+
+func (s *Service) steeringEntryIsPending(e CaseSteeringEntry, currentRunID string) bool {
+	if strings.TrimSpace(e.Directive) == "" {
+		return false
+	}
+	if e.DeliveryStatus == SteeringStatusApplied {
+		return false
+	}
+	if e.DeliveryStatus == SteeringStatusDelivered && e.DeliveredRunID != "" && e.DeliveredRunID != currentRunID {
+		if s.isRunActive(e.DeliveredRunID) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) zonesForSteeringTarget(targetZone zone.Zone) []zone.Zone {
+	if targetZone == zone.Secure {
+		return []zone.Zone{zone.Open, zone.Secure}
+	}
+	return []zone.Zone{zone.Open}
+}
+
+// claimPendingCaseSteering atomically claims unapplied steering directives for a turn,
+// marks them as delivered (`next_turn`) for runID, and returns the formatted prompt block.
+func (s *Service) claimPendingCaseSteering(caseID string, targetZone zone.Zone, seatID, sessionID, runID string) (string, []CaseSteeringEntry) {
+	return s.claimPendingCaseSteeringFiltered(caseID, targetZone, seatID, sessionID, runID, false)
+}
+
+func (s *Service) claimPendingCaseSteeringFiltered(caseID string, targetZone zone.Zone, seatID, sessionID, runID string, requireExplicitTarget bool) (string, []CaseSteeringEntry) {
+	s.inquiryMu.Lock()
+	var claimed []CaseSteeringEntry
+	now := time.Now().Format(time.RFC3339)
+	for _, z := range s.zonesForSteeringTarget(targetZone) {
+		for _, e := range s.readCaseSteeringEntriesLocked(z, caseID) {
+			if requireExplicitTarget && e.SeatID == "" && e.SessionID == "" {
+				continue
+			}
+			if !steeringEntryMatchesSession(e, seatID, sessionID) || !s.steeringEntryIsPending(e, runID) {
+				continue
+			}
+			e.DeliveryStatus = SteeringStatusDelivered
+			e.DeliveryMode = SteeringModeNextTurn
+			e.DeliveredRunID = runID
+			e.DeliveredAt = now
+			if err := s.appendCaseSteeringEntryLocked(&e); err == nil {
+				claimed = append(claimed, e)
+			}
+		}
+	}
+	s.inquiryMu.Unlock()
+	if len(claimed) > 0 {
+		s.notifyRuntimeChange(targetZone)
+	}
+	return formatSteeringEntries(claimed), claimed
+}
+
+func (s *Service) hasPendingCaseSteering(caseID string, targetZone zone.Zone, seatID, sessionID string) bool {
+	return s.hasPendingCaseSteeringFiltered(caseID, targetZone, seatID, sessionID, false)
+}
+
+func (s *Service) hasPendingCaseSteeringFiltered(caseID string, targetZone zone.Zone, seatID, sessionID string, requireExplicitTarget bool) bool {
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+	for _, z := range s.zonesForSteeringTarget(targetZone) {
+		for _, e := range s.readCaseSteeringEntriesLocked(z, caseID) {
+			if requireExplicitTarget && e.SeatID == "" && e.SessionID == "" {
+				continue
+			}
+			if steeringEntryMatchesSession(e, seatID, sessionID) && s.steeringEntryIsPending(e, "") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Service) claimPendingPeerSteering(childCaseID, parentCaseID string, targetZone zone.Zone, seatID, sessionID, runID string) (string, []CaseSteeringEntry) {
+	_, childClaimed := s.claimPendingCaseSteeringFiltered(childCaseID, targetZone, seatID, sessionID, runID, false)
+	var all []CaseSteeringEntry
+	all = append(all, childClaimed...)
+	if parentCaseID != "" && parentCaseID != childCaseID {
+		_, parentClaimed := s.claimPendingCaseSteeringFiltered(parentCaseID, targetZone, seatID, sessionID, runID, true)
+		all = append(all, parentClaimed...)
+	}
+	return formatSteeringEntries(all), all
+}
+
+func (s *Service) hasPendingPeerSteering(childCaseID, parentCaseID string, targetZone zone.Zone, seatID, sessionID string) bool {
+	if s.hasPendingCaseSteeringFiltered(childCaseID, targetZone, seatID, sessionID, false) {
+		return true
+	}
+	if parentCaseID != "" && parentCaseID != childCaseID {
+		return s.hasPendingCaseSteeringFiltered(parentCaseID, targetZone, seatID, sessionID, true)
+	}
+	return false
+}
+
+// markCaseSteeringApplied promotes all directives delivered to runID (both in-flight and next-turn)
+// to `applied` once the turn completes successfully, preventing duplicate re-delivery.
+func (s *Service) markCaseSteeringApplied(caseID string, targetZone zone.Zone, runID string) {
+	if strings.TrimSpace(runID) == "" {
+		return
+	}
+	now := time.Now().Format(time.RFC3339)
+	updated := false
+	s.inquiryMu.Lock()
+	if s.completedSteerRuns == nil {
+		s.completedSteerRuns = make(map[string]string)
+	}
+	if len(s.completedSteerRuns) > 256 {
+		clear(s.completedSteerRuns)
+	}
+	s.completedSteerRuns[runID] = now
+	for _, z := range s.zonesForSteeringTarget(targetZone) {
+		for _, e := range s.readCaseSteeringEntriesLocked(z, caseID) {
+			if e.DeliveryStatus == SteeringStatusApplied || e.DeliveredRunID != runID {
+				continue
+			}
+			e.DeliveryStatus = SteeringStatusApplied
+			e.AppliedRunID = runID
+			e.AppliedAt = now
+			if err := s.appendCaseSteeringEntryLocked(&e); err == nil {
+				updated = true
+			}
+		}
+	}
+	s.inquiryMu.Unlock()
+	if updated {
+		s.notifyRuntimeChange(targetZone)
+	}
 }
 
 func (s *Service) caseSteeringFilePath(z zone.Zone, caseID string) string {
 	return filepath.Join(s.stateRoot, "case-steering", string(z), sanitizeSeatFilename(caseID)+".jsonl")
 }
 
-func (s *Service) appendCaseSteeringEntry(entry CaseSteeringEntry) error {
+func (s *Service) appendCaseSteeringEntry(entry *CaseSteeringEntry) error {
 	entry.Directive = s.redactObservabilityText(entry.Directive)
 	entry.AgentAck = s.redactObservabilityText(entry.AgentAck)
 
 	s.inquiryMu.Lock()
 	defer s.inquiryMu.Unlock()
+	return s.appendCaseSteeringEntryLocked(entry)
+}
 
+func (s *Service) appendCaseSteeringEntryLocked(entry *CaseSteeringEntry) error {
+	if entry.DeliveryStatus == SteeringStatusDelivered && entry.DeliveryMode == SteeringModeInFlight && entry.DeliveredRunID != "" {
+		if completedAt, ok := s.completedSteerRuns[entry.DeliveredRunID]; ok {
+			entry.DeliveryStatus = SteeringStatusApplied
+			entry.AppliedRunID = entry.DeliveredRunID
+			entry.AppliedAt = completedAt
+		}
+	}
 	memKey := string(entry.Zone) + "/" + entry.CaseID
 	if s.stateRoot == "" {
-		s.memCaseSteering[memKey] = append(s.memCaseSteering[memKey], entry)
+		s.memCaseSteering[memKey] = append(s.memCaseSteering[memKey], *entry)
 		return nil
 	}
 	p := s.caseSteeringFilePath(entry.Zone, entry.CaseID)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	line, err := json.Marshal(entry)
+	line, err := json.Marshal(*entry)
 	if err != nil {
 		return err
 	}
@@ -1279,30 +1543,49 @@ func (s *Service) appendCaseSteeringEntry(entry CaseSteeringEntry) error {
 func (s *Service) readCaseSteeringEntries(z zone.Zone, caseID string) []CaseSteeringEntry {
 	s.inquiryMu.Lock()
 	defer s.inquiryMu.Unlock()
+	return s.readCaseSteeringEntriesLocked(z, caseID)
+}
 
+func (s *Service) readCaseSteeringEntriesLocked(z zone.Zone, caseID string) []CaseSteeringEntry {
+	var raw []CaseSteeringEntry
 	memKey := string(z) + "/" + caseID
 	if s.stateRoot == "" {
-		return slices.Clone(s.memCaseSteering[memKey])
+		raw = s.memCaseSteering[memKey]
+	} else {
+		p := s.caseSteeringFilePath(z, caseID)
+		f, err := os.Open(p)
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line == "" {
+				continue
+			}
+			var item CaseSteeringEntry
+			if json.Unmarshal([]byte(line), &item) == nil && item.CaseID != "" {
+				raw = append(raw, item)
+			}
+		}
 	}
-	p := s.caseSteeringFilePath(z, caseID)
-	f, err := os.Open(p)
-	if err != nil {
+	if len(raw) == 0 {
 		return nil
 	}
-	defer f.Close()
-
-	var out []CaseSteeringEntry
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
+	out := make([]CaseSteeringEntry, 0, len(raw))
+	idxByID := make(map[string]int, len(raw))
+	for _, item := range raw {
+		if item.SteerID != "" {
+			if idx, ok := idxByID[item.SteerID]; ok {
+				out[idx] = item
+				continue
+			}
+			idxByID[item.SteerID] = len(out)
 		}
-		var item CaseSteeringEntry
-		if json.Unmarshal([]byte(line), &item) == nil && item.CaseID != "" {
-			out = append(out, item)
-		}
+		out = append(out, item)
 	}
 	return out
 }

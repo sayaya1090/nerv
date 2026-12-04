@@ -44,6 +44,28 @@ func (d *CLIDelegate) nativeTurns(w *consultWorker, exited <-chan struct{}, run 
 			stopShutdown := context.AfterFunc(w.ctx, cancel)
 			done := make(chan struct{})
 			ap := &activeProc{cancel: cancel, done: done}
+			if d.cfg.Harness == "codex" {
+				steerCh := make(chan steerRequest, 4)
+				t.steerCh = steerCh
+				ap.steer = func(sctx context.Context, directive string) error {
+					reply := make(chan error, 1)
+					select {
+					case steerCh <- steerRequest{directive: directive, reply: reply}:
+					case <-done:
+						return port.ErrInFlightSteerRejected
+					case <-sctx.Done():
+						return sctx.Err()
+					}
+					select {
+					case err := <-reply:
+						return err
+					case <-done:
+						return port.ErrInFlightSteerRejected
+					case <-sctx.Done():
+						return sctx.Err()
+					}
+				}
+			}
 			d.mu.Lock()
 			d.procs[t.id] = ap
 			d.mu.Unlock()
@@ -438,6 +460,44 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 			t.output(zone.RedactSecrets(s, secrets...))
 		}
 	}
+	pendingSteers := make(map[string]chan error)
+	var earlySteers []steerRequest
+	sendSteer := func(sr steerRequest) {
+		if cancelled {
+			sr.reply <- port.ErrInFlightSteerRejected
+			return
+		}
+		steerReqID, sErr := r.send("turn/steer", map[string]any{
+			"threadId":       id,
+			"expectedTurnId": turnID,
+			"input":          []map[string]string{{"type": "text", "text": sr.directive}},
+		}, true)
+		if sErr != nil {
+			sr.reply <- fmt.Errorf("%w: %v", port.ErrInFlightSteerRejected, sErr)
+			return
+		}
+		pendingSteers[steerReqID] = sr.reply
+	}
+	defer func() {
+		for _, sr := range earlySteers {
+			sr.reply <- port.ErrInFlightSteerRejected
+		}
+		earlySteers = nil
+		for idKey, ch := range pendingSteers {
+			ch <- port.ErrInFlightSteerRejected
+			delete(pendingSteers, idKey)
+		}
+		if t.steerCh != nil {
+			for {
+				select {
+				case sr := <-t.steerCh:
+					sr.reply <- port.ErrInFlightSteerRejected
+				default:
+					return
+				}
+			}
+		}
+	}()
 	for {
 		select {
 		case <-lifetime.Done():
@@ -445,14 +505,41 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 		case <-cancelCh:
 			cancelled = true
 			cancelCh = nil
+			for _, sr := range earlySteers {
+				sr.reply <- port.ErrInFlightSteerRejected
+			}
+			earlySteers = nil
 			if err := interrupt(); err != nil {
 				return out, err
 			}
+		case sr := <-t.steerCh:
+			if !codex {
+				sr.reply <- port.ErrInFlightSteerUnsupported
+				continue
+			}
+			if cancelled {
+				sr.reply <- port.ErrInFlightSteerRejected
+				continue
+			}
+			if turnID == "" {
+				earlySteers = append(earlySteers, sr)
+				continue
+			}
+			sendSteer(sr)
 		case m, ok := <-r.frames:
 			if !ok {
 				return out, io.ErrUnexpectedEOF
 			}
 			if m.Method == "" {
+				if reply, ok := pendingSteers[string(m.ID)]; ok {
+					delete(pendingSteers, string(m.ID))
+					if m.Error != nil {
+						reply <- fmt.Errorf("%w: %s", port.ErrInFlightSteerRejected, m.Error.Message)
+					} else {
+						reply <- nil
+					}
+					continue
+				}
 				if string(m.ID) != request {
 					continue
 				}
@@ -493,6 +580,11 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					if err := interrupt(); err != nil {
 						return out, err
 					}
+				} else if len(earlySteers) > 0 {
+					for _, sr := range earlySteers {
+						sendSteer(sr)
+					}
+					earlySteers = nil
 				}
 				continue
 			}

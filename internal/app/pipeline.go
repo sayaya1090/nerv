@@ -1389,20 +1389,19 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 	}
 	task.SessionID = effectiveSessionID
 
-	recallPrompt := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, effectiveSessionID)
-	if steerPrompt := s.FormatCaseSteeringPromptForSession(p.CaseID, seat.Zone, seat.SeatID, effectiveSessionID); steerPrompt != "" {
-		if recallPrompt != "" {
-			recallPrompt = steerPrompt + "\n\n" + recallPrompt
-		} else {
-			recallPrompt = steerPrompt
+	baseSessionCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, effectiveSessionID)
+	combineRecall := func(steerPrompt string) string {
+		var parts []string
+		if inst := strings.TrimSpace(seat.Instructions); inst != "" {
+			parts = append(parts, inst)
 		}
-	}
-	if inst := strings.TrimSpace(seat.Instructions); inst != "" {
-		if recallPrompt != "" {
-			recallPrompt = inst + "\n\n" + recallPrompt
-		} else {
-			recallPrompt = inst
+		if sp := strings.TrimSpace(steerPrompt); sp != "" {
+			parts = append(parts, sp)
 		}
+		if sc := strings.TrimSpace(baseSessionCtx); sc != "" {
+			parts = append(parts, sc)
+		}
+		return strings.Join(parts, "\n\n")
 	}
 
 	maxAttempts := task.Budget.MaxRetries + 1
@@ -1413,7 +1412,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 	if task.FanOut > 1 {
 		return s.runCompetitiveFanOutTask(
 			runCtx, isInterruptedCtx, p, digest, task, seat, repoID, prodDel, verDel, opts,
-			verdictSchemaPath, extractSchemaPath, recallPrompt, taintedMap,
+			verdictSchemaPath, extractSchemaPath, combineRecall(""), taintedMap,
 			stateMu, localScratchBlobs, localProvenance, untaintedOutputs, taskSawExternalInput,
 		)
 	}
@@ -1495,7 +1494,7 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			return waveTaskOutcome{}, fmt.Errorf("%w: failed to snapshot protected cell paths before task %s", ErrProtectedPathTampered, task.TaskID)
 		}
 
-		runID := fmt.Sprintf("%s-%s-try%d", p.CaseID, task.TaskID, attempt)
+		var runID string
 		var runOut port.RunOutput
 		modeLabel := "execute"
 		if task.Mode == pact.ModeConsultExtractOnly {
@@ -1505,163 +1504,191 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 		if reqSummary == "" {
 			reqSummary = task.TaskID
 		}
-		var reqPromptLines []string
-		reqPromptLines = append(reqPromptLines, fmt.Sprintf("Task: %s (seat=%s, mode=%s)", task.TaskID, task.Seat, task.Mode))
-		if task.Handoff.AnswerAs != "" {
-			reqPromptLines = append(reqPromptLines, "AnswerAs: "+task.Handoff.AnswerAs)
-		}
-		if task.Handoff.SoThat != "" {
-			reqPromptLines = append(reqPromptLines, "SoThat: "+task.Handoff.SoThat)
-		}
-		if len(task.NonGoals) > 0 {
-			reqPromptLines = append(reqPromptLines, "NonGoals: "+strings.Join(task.NonGoals, "; "))
-		}
-		if len(stagedInputSummary) > 0 {
-			reqPromptLines = append(reqPromptLines, "Inputs: "+strings.Join(stagedInputSummary, ", "))
-		}
-		if strings.TrimSpace(recallPrompt) != "" {
-			reqPromptLines = append(reqPromptLines, strings.TrimSpace(recallPrompt))
-		}
-		reqPromptText := strings.Join(reqPromptLines, "\n")
+		for nudgeTurn := 0; ; nudgeTurn++ {
+			runID = fmt.Sprintf("%s-%s-try%d", p.CaseID, task.TaskID, attempt)
+			if nudgeTurn > 0 {
+				runID = fmt.Sprintf("%s-%s-try%d-n%d", p.CaseID, task.TaskID, attempt, nudgeTurn)
+			}
+			claimedSteer, _ := s.claimPendingCaseSteering(p.CaseID, seat.Zone, seat.SeatID, effectiveSessionID, runID)
+			turnRecallPrompt := combineRecall(claimedSteer)
+			var reqPromptLines []string
+			reqPromptLines = append(reqPromptLines, fmt.Sprintf("Task: %s (seat=%s, mode=%s)", task.TaskID, task.Seat, task.Mode))
+			if task.Handoff.AnswerAs != "" {
+				reqPromptLines = append(reqPromptLines, "AnswerAs: "+task.Handoff.AnswerAs)
+			}
+			if task.Handoff.SoThat != "" {
+				reqPromptLines = append(reqPromptLines, "SoThat: "+task.Handoff.SoThat)
+			}
+			if len(task.NonGoals) > 0 {
+				reqPromptLines = append(reqPromptLines, "NonGoals: "+strings.Join(task.NonGoals, "; "))
+			}
+			if len(stagedInputSummary) > 0 {
+				reqPromptLines = append(reqPromptLines, "Inputs: "+strings.Join(stagedInputSummary, ", "))
+			}
+			if strings.TrimSpace(turnRecallPrompt) != "" {
+				reqPromptLines = append(reqPromptLines, strings.TrimSpace(turnRecallPrompt))
+			}
+			reqPromptText := strings.Join(reqPromptLines, "\n")
 
-		attemptCtx, finishAttemptRun := s.registerActiveRun(runCtx, ActiveRunInfo{
-			RunID:          runID,
-			CaseID:         p.CaseID,
-			TaskID:         task.TaskID,
-			SeatID:         seat.SeatID,
-			SessionID:      effectiveSessionID,
-			Delegate:       activeDelegateName,
-			Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
-			Mode:           modeLabel,
-			RequestSummary: reqSummary,
-			RequestPrompt:  reqPromptText,
-		})
-		if task.Mode == pact.ModeConsultExtractOnly {
-			consultSchema := extractSchemaPath
-			for _, vc := range task.VerifyCmds {
-				if relS, ok := vc.Args["schema"].(string); ok && strings.TrimSpace(relS) != "" {
-					cand := filepath.Join(workCell.Path, filepath.FromSlash(relS))
-					if _, stErr := os.Stat(cand); stErr == nil {
-						consultSchema = cand
-						break
+			attemptCtx, finishAttemptRun := s.registerActiveRun(runCtx, ActiveRunInfo{
+				RunID:          runID,
+				CaseID:         p.CaseID,
+				TaskID:         task.TaskID,
+				SeatID:         seat.SeatID,
+				SessionID:      effectiveSessionID,
+				Delegate:       activeDelegateName,
+				Zone:           effectiveVisibilityZone(p.Zone, task.Zone),
+				Mode:           modeLabel,
+				RequestSummary: reqSummary,
+				RequestPrompt:  reqPromptText,
+			})
+			var turnOut port.RunOutput
+			if task.Mode == pact.ModeConsultExtractOnly {
+				consultSchema := extractSchemaPath
+				for _, vc := range task.VerifyCmds {
+					if relS, ok := vc.Args["schema"].(string); ok && strings.TrimSpace(relS) != "" {
+						cand := filepath.Join(workCell.Path, filepath.FromSlash(relS))
+						if _, stErr := os.Stat(cand); stErr == nil {
+							consultSchema = cand
+							break
+						}
 					}
 				}
-			}
-			prompt := fmt.Sprintf("Task %s (%s)\nInputs: %s\nAnswerAs: %s\nNonGoals: %s",
-				task.TaskID, task.Seat, strings.Join(stagedInputSummary, ", "),
-				task.Handoff.AnswerAs, strings.Join(task.NonGoals, "; "))
-			if recallPrompt != "" {
-				prompt += "\n\n" + recallPrompt
-			}
-			seatEP, epErr := s.resolveSeatEndpoint(task.Zone, seat.EndpointProfile)
-			if epErr != nil {
-				finishAttemptRun()
-				_ = s.cells.Cleanup(runCtx, workCell)
-				return waveTaskOutcome{}, epErr
-			}
-			runOut, err = prodDel.Consult(attemptCtx, port.ConsultRequest{
-				StartDir:   seat.StartDir,
-				RunID:      runID,
-				SeatID:     seat.SeatID,
-				SessionID:  effectiveSessionID,
-				Workdir:    workCell.Path,
-				Zone:       task.Zone,
-				Prompt:     prompt,
-				ImagePaths: slices.Clone(task.ImageInputs),
-				JSONSchema: consultSchema,
-				Endpoint:   seatEP,
-				Model:      seat.Model,
-				OnOutput:   func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
-			})
-			if err == nil && len(task.LocalOutputs) > 0 {
-				outFile := filepath.Join(workCell.Path, filepath.FromSlash(task.LocalOutputs[0]))
-				if mkErr := os.MkdirAll(filepath.Dir(outFile), 0o700); mkErr != nil {
-					err = mkErr
-				} else {
-					err = os.WriteFile(outFile, []byte(runOut.Text), 0o600)
+				prompt := fmt.Sprintf("Task %s (%s)\nInputs: %s\nAnswerAs: %s\nNonGoals: %s",
+					task.TaskID, task.Seat, strings.Join(stagedInputSummary, ", "),
+					task.Handoff.AnswerAs, strings.Join(task.NonGoals, "; "))
+				if turnRecallPrompt != "" {
+					prompt += "\n\n" + turnRecallPrompt
 				}
-			}
-		} else {
-			var proj *pact.ProjectedTaskSpec
-			if task.Zone == zone.Open {
-				pr, prErr := pact.ProjectForOpenTask(p, task.TaskID)
-				if prErr != nil {
+				seatEP, epErr := s.resolveSeatEndpoint(task.Zone, seat.EndpointProfile)
+				if epErr != nil {
 					finishAttemptRun()
 					_ = s.cells.Cleanup(runCtx, workCell)
-					return waveTaskOutcome{}, prErr
+					return waveTaskOutcome{}, epErr
 				}
-				proj = &pr
+				turnOut, err = prodDel.Consult(attemptCtx, port.ConsultRequest{
+					StartDir:   seat.StartDir,
+					RunID:      runID,
+					SeatID:     seat.SeatID,
+					SessionID:  effectiveSessionID,
+					Workdir:    workCell.Path,
+					Zone:       task.Zone,
+					Prompt:     prompt,
+					ImagePaths: slices.Clone(task.ImageInputs),
+					JSONSchema: consultSchema,
+					Endpoint:   seatEP,
+					Model:      seat.Model,
+					OnOutput:   func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
+				})
+				if err == nil && len(task.LocalOutputs) > 0 {
+					outFile := filepath.Join(workCell.Path, filepath.FromSlash(task.LocalOutputs[0]))
+					if mkErr := os.MkdirAll(filepath.Dir(outFile), 0o700); mkErr != nil {
+						err = mkErr
+					} else {
+						err = os.WriteFile(outFile, []byte(turnOut.Text), 0o600)
+					}
+				}
+			} else {
+				var proj *pact.ProjectedTaskSpec
+				if task.Zone == zone.Open {
+					pr, prErr := pact.ProjectForOpenTask(p, task.TaskID)
+					if prErr != nil {
+						finishAttemptRun()
+						_ = s.cells.Cleanup(runCtx, workCell)
+						return waveTaskOutcome{}, prErr
+					}
+					proj = &pr
+				}
+				seatEP, epErr := s.resolveSeatEndpoint(task.Zone, seat.EndpointProfile)
+				if epErr != nil {
+					finishAttemptRun()
+					_ = s.cells.Cleanup(runCtx, workCell)
+					return waveTaskOutcome{}, epErr
+				}
+				turnOut, err = prodDel.Execute(attemptCtx, port.ExecuteRequest{
+					StartDir:      seat.StartDir,
+					RunID:         runID,
+					CellPath:      workCell.Path,
+					Zone:          task.Zone,
+					Task:          task,
+					ImagePaths:    slices.Clone(task.ImageInputs),
+					ProjectedSpec: proj,
+					RecallContext: turnRecallPrompt,
+					Endpoint:      seatEP,
+					Model:         seat.Model,
+					OnOutput:      func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
+				})
 			}
-			seatEP, epErr := s.resolveSeatEndpoint(task.Zone, seat.EndpointProfile)
-			if epErr != nil {
-				finishAttemptRun()
-				_ = s.cells.Cleanup(runCtx, workCell)
-				return waveTaskOutcome{}, epErr
-			}
-			runOut, err = prodDel.Execute(attemptCtx, port.ExecuteRequest{
-				StartDir:      seat.StartDir,
-				RunID:         runID,
-				CellPath:      workCell.Path,
-				Zone:          task.Zone,
-				Task:          task,
-				ImagePaths:    slices.Clone(task.ImageInputs),
-				ProjectedSpec: proj,
-				RecallContext: recallPrompt,
-				Endpoint:      seatEP,
-				Model:         seat.Model,
-				OnOutput:      func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
-			})
-		}
-		wasManagerInterrupt := isInterruptedCtx(attemptCtx, runCtx)
-		liveAttemptTail := s.ActiveRunOutputSnapshot(runID)
+			wasManagerInterrupt := isInterruptedCtx(attemptCtx, runCtx)
+			liveAttemptTail := s.ActiveRunOutputSnapshot(runID)
 
-		turnStatus := "completed"
-		turnExcerpt := strings.TrimSpace(runOut.Text)
-		if turnExcerpt == "" {
-			turnExcerpt = strings.TrimSpace(liveAttemptTail)
-		}
-		if wasManagerInterrupt || errors.Is(err, ErrManagerInterrupted) {
-			turnStatus = "interrupted"
-		} else if err != nil {
-			turnStatus = "failed"
+			turnStatus := "completed"
+			turnExcerpt := strings.TrimSpace(turnOut.Text)
 			if turnExcerpt == "" {
-				turnExcerpt = err.Error()
+				turnExcerpt = strings.TrimSpace(liveAttemptTail)
 			}
-		}
-		_ = s.RecordCaseAgentOutput(p.Zone, CaseAgentOutputEntry{
-			RunID:          runID,
-			CaseID:         p.CaseID,
-			TaskID:         task.TaskID,
-			SeatID:         seat.SeatID,
-			SessionID:      effectiveSessionID,
-			Delegate:       activeDelegateName,
-			Zone:           task.Zone,
-			Mode:           modeLabel,
-			Status:         turnStatus,
-			RequestSummary: reqSummary,
-			RequestPrompt:  reqPromptText,
-			Excerpt:        turnExcerpt,
-			TokensUsed:     runOut.TokensUsed,
-			DurationMS:     runOut.DurationMS,
-		})
-		finishAttemptRun()
+			if wasManagerInterrupt || errors.Is(err, ErrManagerInterrupted) {
+				turnStatus = "interrupted"
+			} else if err != nil {
+				turnStatus = "failed"
+				if turnExcerpt == "" {
+					turnExcerpt = err.Error()
+				}
+			}
+			_ = s.RecordCaseAgentOutput(p.Zone, CaseAgentOutputEntry{
+				RunID:          runID,
+				CaseID:         p.CaseID,
+				TaskID:         task.TaskID,
+				SeatID:         seat.SeatID,
+				SessionID:      effectiveSessionID,
+				Delegate:       activeDelegateName,
+				Zone:           task.Zone,
+				Mode:           modeLabel,
+				Status:         turnStatus,
+				RequestSummary: reqSummary,
+				RequestPrompt:  reqPromptText,
+				Excerpt:        turnExcerpt,
+				TokensUsed:     turnOut.TokensUsed,
+				DurationMS:     turnOut.DurationMS,
+			})
+			if err == nil && !wasManagerInterrupt {
+				s.markCaseSteeringApplied(p.CaseID, seat.Zone, runID)
+			}
+			finishAttemptRun()
 
-		if wasManagerInterrupt || errors.Is(err, ErrManagerInterrupted) {
-			_ = s.cells.Cleanup(context.Background(), workCell)
-			return waveTaskOutcome{}, ErrManagerInterrupted
-		}
-		if err != nil {
-			_ = s.cells.Cleanup(runCtx, workCell)
-			if runCtx.Err() != nil {
-				return waveTaskOutcome{}, runCtx.Err()
+			runOut.Text = turnOut.Text
+			runOut.ModelFamily = turnOut.ModelFamily
+			runOut.NeedsUserInput = turnOut.NeedsUserInput
+			runOut.QuestionText = turnOut.QuestionText
+			runOut.TokensUsed += turnOut.TokensUsed
+			runOut.DurationMS += turnOut.DurationMS
+			if turnOut.CacheUsage != nil {
+				runOut.CacheUsage = turnOut.CacheUsage
 			}
-			cls := telemetry.ClassifyDelegateError(err.Error())
-			if !cls.RetryableSameDelegate {
-				tCopy := task
-				tCopy.Delegate = activeDelegateName
-				return waveTaskOutcome{}, s.escalateDelegateFailover(runCtx, p, tCopy, seat.EndpointProfile, seat.Model, prodDel.ModelFamily(), cls, err.Error())
+
+			if wasManagerInterrupt || errors.Is(err, ErrManagerInterrupted) {
+				_ = s.cells.Cleanup(context.Background(), workCell)
+				return waveTaskOutcome{}, ErrManagerInterrupted
 			}
-			return waveTaskOutcome{}, err
+			if err != nil {
+				_ = s.cells.Cleanup(runCtx, workCell)
+				if runCtx.Err() != nil {
+					return waveTaskOutcome{}, runCtx.Err()
+				}
+				cls := telemetry.ClassifyDelegateError(err.Error())
+				if !cls.RetryableSameDelegate {
+					tCopy := task
+					tCopy.Delegate = activeDelegateName
+					return waveTaskOutcome{}, s.escalateDelegateFailover(runCtx, p, tCopy, seat.EndpointProfile, seat.Model, prodDel.ModelFamily(), cls, err.Error())
+				}
+				return waveTaskOutcome{}, err
+			}
+			// Consume any nudge that arrived during this Pact producer turn in the same
+			// work cell and session before committing and running verification gates.
+			if !runOut.NeedsUserInput && nudgeTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(p.CaseID, seat.Zone, seat.SeatID, effectiveSessionID) {
+				continue
+			}
+			break
 		}
 
 		if !task.AllowProtectedPaths {

@@ -511,10 +511,8 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		if err := g.moveChild(ctx, p, caseflow.CellRunning); err != nil {
 			return err
 		}
-		prompt := fmt.Sprintf("케이스 %s · %s의 협업 요청 (원래 케이스 %s)\n%s\n\n기대 결과\n%s\n\n최종 답변에 결과를 작성하세요. NERV가 요청자의 원래 세션에 전달합니다.", c.ID, p.From, g.c.ID, p.Request, p.Expected)
-		runCtx, finish := s.registerActiveRun(ctx, ActiveRunInfo{RunID: p.ID, CaseID: c.ID, TaskID: p.ID, SeatID: st.SeatID, SessionID: p.ToSession, Delegate: st.Delegate, Zone: c.Zone, Mode: "peer", RequestSummary: p.Request, RequestPrompt: prompt})
-		defer finish()
-		_, syncBack := s.StageExistingHarnessSession(runCtx, st, p.ToSession, wc.Path)
+		basePrompt := fmt.Sprintf("케이스 %s - %s의 협업 요청 (원래 케이스 %s)\n%s\n\n기대 결과\n%s\n\n최종 답변에 결과를 작성하세요. NERV가 요청자의 원래 세션에 전달합니다.", c.ID, p.From, g.c.ID, p.Request, p.Expected)
+		_, syncBack := s.StageExistingHarnessSession(ctx, st, p.ToSession, wc.Path)
 		var todoMu sync.Mutex
 		var lines todoLineBuffer
 		var todos []CaseStep
@@ -534,58 +532,92 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			}
 		}
 		secrets := s.collectRuntimeSecretLiterals()
-		outFn := func(chunk string) {
-			s.UpdateActiveRunOutput(p.ID, chunk)
-			todoMu.Lock()
-			defer todoMu.Unlock()
-			for _, record := range lines.feed(chunk) {
-				observe(zone.RedactSecrets(record, secrets...))
-			}
-		}
 		d := s.delegates[st.Delegate]
 		var out port.RunOutput
 		var before map[string]string
 		if writable {
 			before = snapshotProtectedCellPaths(wc.Path)
 		}
-		out, err = s.withCasePeers(runCtx, c, st, p.ToSession, p.ID, p.ID, wc, prompt, func(turnCtx context.Context, message string) (port.RunOutput, error) {
-			if writable {
-				return d.Execute(turnCtx, port.ExecuteRequest{StartDir: st.StartDir, ResidentSession: s.writableSessionProvider(st) != nil, RunID: p.ID, CellPath: wc.Path, Zone: st.Zone, DirectPrompt: message, Task: pact.Task{Seat: st.SeatID, TaskID: p.ID, SessionID: p.ToSession, Zone: st.Zone}, MaxCostUSD: c.Appetite.MaxCostUSD, Endpoint: ep, Model: st.Model, OnOutput: outFn})
-			} else {
-				return d.Consult(turnCtx, port.ConsultRequest{StartDir: st.StartDir, RunID: p.ID, SeatID: st.SeatID, SessionID: p.ToSession, Workdir: wc.Path, Zone: st.Zone, Prompt: message, Endpoint: ep, Model: st.Model, OnOutput: outFn})
+		for peerTurn := 0; ; peerTurn++ {
+			turnRunID := p.ID
+			if peerTurn > 0 {
+				turnRunID = fmt.Sprintf("%s-n%d", p.ID, peerTurn)
 			}
-		})
-		if writable && len(diffProtectedCellPaths(wc.Path, before)) > 0 {
-			return errors.New("peer modified a protected path")
-		}
-		if out.TokensUsed > 0 || out.DurationMS > 0 || out.CacheUsage != nil || strings.TrimSpace(out.Text) != "" {
-			peerStatus := "completed"
-			if err != nil {
-				peerStatus = "failed"
-			} else if out.NeedsUserInput {
-				peerStatus = "awaiting_input"
+			claimedSteer, _ := s.claimPendingPeerSteering(c.ID, g.c.ID, st.Zone, st.SeatID, p.ToSession, turnRunID)
+			turnPrompt := basePrompt
+			if claimedSteer != "" {
+				turnPrompt += "\n\n" + claimedSteer
 			}
-			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
-				RunID:          p.ID,
-				CaseID:         c.ID,
-				TaskID:         p.ID,
-				SeatID:         st.SeatID,
-				SessionID:      p.ToSession,
-				Delegate:       st.Delegate,
-				Zone:           st.Zone,
-				Mode:           "peer",
-				Status:         peerStatus,
-				RequestSummary: p.Request,
-				RequestPrompt:  prompt,
-				Excerpt:        strings.TrimSpace(out.Text),
-				TokensUsed:     out.TokensUsed,
-				CacheUsage:     out.CacheUsage,
-				DurationMS:     out.DurationMS,
+			runCtx, finish := s.registerActiveRun(ctx, ActiveRunInfo{RunID: turnRunID, CaseID: c.ID, TaskID: p.ID, SeatID: st.SeatID, SessionID: p.ToSession, Delegate: st.Delegate, Zone: c.Zone, Mode: "peer", RequestSummary: p.Request, RequestPrompt: turnPrompt})
+			outFn := func(chunk string) {
+				s.UpdateActiveRunOutput(turnRunID, chunk)
+				todoMu.Lock()
+				defer todoMu.Unlock()
+				for _, record := range lines.feed(chunk) {
+					observe(zone.RedactSecrets(record, secrets...))
+				}
+			}
+			var turnOut port.RunOutput
+			turnOut, err = s.withCasePeers(runCtx, c, st, p.ToSession, p.ID, turnRunID, wc, turnPrompt, func(turnCtx context.Context, message string) (port.RunOutput, error) {
+				if writable {
+					return d.Execute(turnCtx, port.ExecuteRequest{StartDir: st.StartDir, ResidentSession: s.writableSessionProvider(st) != nil, RunID: turnRunID, CellPath: wc.Path, Zone: st.Zone, DirectPrompt: message, Task: pact.Task{Seat: st.SeatID, TaskID: p.ID, SessionID: p.ToSession, Zone: st.Zone}, MaxCostUSD: c.Appetite.MaxCostUSD, Endpoint: ep, Model: st.Model, OnOutput: outFn})
+				} else {
+					return d.Consult(turnCtx, port.ConsultRequest{StartDir: st.StartDir, RunID: turnRunID, SeatID: st.SeatID, SessionID: p.ToSession, Workdir: wc.Path, Zone: st.Zone, Prompt: message, Endpoint: ep, Model: st.Model, OnOutput: outFn})
+				}
 			})
-		}
+			if writable && len(diffProtectedCellPaths(wc.Path, before)) > 0 {
+				finish()
+				return errors.New("peer modified a protected path")
+			}
+			if turnOut.TokensUsed > 0 || turnOut.DurationMS > 0 || turnOut.CacheUsage != nil || strings.TrimSpace(turnOut.Text) != "" {
+				peerStatus := "completed"
+				if err != nil {
+					peerStatus = "failed"
+				} else if turnOut.NeedsUserInput {
+					peerStatus = "awaiting_input"
+				}
+				_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+					RunID:          turnRunID,
+					CaseID:         c.ID,
+					TaskID:         p.ID,
+					SeatID:         st.SeatID,
+					SessionID:      p.ToSession,
+					Delegate:       st.Delegate,
+					Zone:           st.Zone,
+					Mode:           "peer",
+					Status:         peerStatus,
+					RequestSummary: p.Request,
+					RequestPrompt:  turnPrompt,
+					Excerpt:        strings.TrimSpace(turnOut.Text),
+					TokensUsed:     turnOut.TokensUsed,
+					CacheUsage:     turnOut.CacheUsage,
+					DurationMS:     turnOut.DurationMS,
+				})
+			}
+			if err == nil {
+				s.markCaseSteeringApplied(c.ID, st.Zone, turnRunID)
+				if g.c.ID != c.ID {
+					s.markCaseSteeringApplied(g.c.ID, st.Zone, turnRunID)
+				}
+			}
+			finish()
 
-		if err != nil {
-			return err
+			out.Text = turnOut.Text
+			out.ModelFamily = turnOut.ModelFamily
+			out.NeedsUserInput = turnOut.NeedsUserInput
+			out.QuestionText = turnOut.QuestionText
+			out.TokensUsed += turnOut.TokensUsed
+			out.DurationMS += turnOut.DurationMS
+			if turnOut.CacheUsage != nil {
+				out.CacheUsage = turnOut.CacheUsage
+			}
+			if err != nil {
+				return err
+			}
+			if !out.NeedsUserInput && peerTurn < maxFollowUpNudgeTurns && s.hasPendingPeerSteering(c.ID, g.c.ID, st.Zone, st.SeatID, p.ToSession) {
+				continue
+			}
+			break
 		}
 		if syncBack != nil {
 			syncBack()
@@ -605,7 +637,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		if reason != "" {
 			return errors.New(reason)
 		}
-		fresh, e := s.LoadCase(runCtx, c.ID)
+		fresh, e := s.LoadCase(ctx, c.ID)
 		if e != nil {
 			return e
 		}
@@ -614,7 +646,7 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		}
 		if writable && wc.RepoBacked {
 			cleanEphemeralHarnessBookkeeping(wc.Path)
-			committed, changed, e := s.cells.CommitWorkCell(runCtx, wc, "nerv: "+p.ID)
+			committed, changed, e := s.cells.CommitWorkCell(ctx, wc, "nerv: "+p.ID)
 			if e != nil {
 				return e
 			}
@@ -623,16 +655,16 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				mergeLock := s.consultSessionLock("peer-merge\x00" + st.RepoID + "\x00" + branch)
 				mergeLock.Lock()
 				defer mergeLock.Unlock()
-				integration, e := s.createRepoIntegrationCell(runCtx, st.RepoID, p.ID, branch)
+				integration, e := s.createRepoIntegrationCell(ctx, st.RepoID, p.ID, branch)
 				if e != nil {
 					return e
 				}
-				defer s.cells.Cleanup(context.WithoutCancel(runCtx), integration)
-				merged, e := s.cells.MergeIntoIntegration(runCtx, integration, p.SHA, "nerv: integrate "+p.ID)
+				defer s.cells.Cleanup(context.WithoutCancel(ctx), integration)
+				merged, e := s.cells.MergeIntoIntegration(ctx, integration, p.SHA, "nerv: integrate "+p.ID)
 				if e != nil {
 					return e
 				}
-				if e = s.advanceRepoBranch(runCtx, st.RepoID, branch, merged); e != nil {
+				if e = s.advanceRepoBranch(ctx, st.RepoID, branch, merged); e != nil {
 					return e
 				}
 				p.SHA = merged

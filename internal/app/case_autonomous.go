@@ -1076,11 +1076,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if issueCtx := s.formatLinkedCaseIssueContext(ctx, c, seat.Zone); issueCtx != "" {
 		sections = append(sections, issueCtx)
 	}
-	steerPrompt := s.FormatCaseSteeringPromptForSession(c.ID, seat.Zone, seat.SeatID, sessID)
 	if !req.ResetFresh {
-		if steerPrompt != "" {
-			sections = append(sections, steerPrompt)
-		}
 		if !s.hasPersistedNativeConsultSession(seat, sessID) {
 			if sessCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, sessID); sessCtx != "" {
 				sections = append(sections, sessCtx)
@@ -1179,8 +1175,20 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	var mergeSHA string
 
 	retried := false
-	for {
+	for nudgeTurn := 0; ; nudgeTurn++ {
 		runID = fmt.Sprintf("%s-solve-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano())
+		var claimedSteer string
+		if !req.ResetFresh || nudgeTurn > 0 {
+			claimedSteer, _ = s.claimPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID, runID)
+		}
+		if nudgeTurn == 0 {
+			turnPrompt = directPrompt
+			if claimedSteer != "" {
+				turnPrompt += "\n\n" + claimedSteer
+			}
+		} else if claimedSteer != "" {
+			turnPrompt = coreGoal + "\n\n" + claimedSteer
+		}
 		execCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
 			RunID:          runID,
 			CaseID:         c.ID,
@@ -1307,6 +1315,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			CacheUsage:     out.CacheUsage,
 			DurationMS:     out.DurationMS,
 		})
+		if execErr == nil {
+			s.markCaseSteeringApplied(c.ID, seat.Zone, runID)
+		}
 		finishRun()
 
 		turnMin := int(out.DurationMS / 60000)
@@ -1332,10 +1343,8 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		}
 
 		// A nudge can arrive after this turn's prompt was built. Give it a turn in
-		// the same checkout before accepting or integrating the previous result.
-		if latest := s.FormatCaseSteeringPromptForSession(c.ID, seat.Zone, seat.SeatID, sessID); latest != "" && latest != steerPrompt && !out.NeedsUserInput {
-			steerPrompt = latest
-			turnPrompt = coreGoal + "\n\n" + latest
+		// the same checkout and session before accepting or integrating the previous result.
+		if !out.NeedsUserInput && nudgeTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID) {
 			continue
 		}
 
@@ -1839,145 +1848,170 @@ func (s *Service) solveCaseBySteps(
 			sections = append(sections, "추가 메모:\n"+extra)
 			req.Prompt = ""
 		}
-		if steer := s.FormatCaseSteeringPromptForSession(c.ID, stepSeat.Zone, stepSeat.SeatID, stepSessID); steer != "" {
-			sections = append(sections, steer)
-		}
-		stepPrompt := strings.Join(sections, "\n\n")
-
-		runID := fmt.Sprintf("%s-%s-%x", c.ID, workingSteps[i].StepID, time.Now().UTC().UnixNano())
-		execCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
-			RunID:          runID,
-			CaseID:         c.ID,
-			TaskID:         workingSteps[i].StepID,
-			SeatID:         stepSeat.SeatID,
-			SessionID:      stepSessID,
-			Delegate:       stepSeat.Delegate,
-			Zone:           effectiveVisibilityZone(c.Zone, stepSeat.Zone),
-			Mode:           "execute",
-			RequestSummary: workingSteps[i].Title,
-			RequestPrompt:  stepPrompt,
-		})
-
+		baseStepPrompt := strings.Join(sections, "\n\n")
 		protectedBefore := snapshotProtectedCellPaths(workCell.Path)
-		execReq := port.ExecuteRequest{
-			OnQuestion:      s.nativeCaseQuestion(c, stepSeatID, stepSessID, workingSteps[i].StepID, runID),
-			ResidentSession: provider != nil,
-			RunID:           runID,
-			CellPath:        workCell.Path,
-			StartDir:        stepSeat.StartDir,
-			Zone:            stepSeat.Zone,
-			DirectPrompt:    stepPrompt,
-			Task: pact.Task{
-				TaskID:    workingSteps[i].StepID,
-				TaskClass: pact.TaskPatchSmall,
-				Seat:      stepSeat.SeatID,
-				SessionID: stepSessID,
-				Zone:      stepSeat.Zone,
-				Delegate:  stepSeat.Delegate,
-				Budget:    pact.Budget{MaxMinutes: remaining, MaxTokens: 32000, MaxRetries: 1},
-			},
-			MaxCostUSD: c.Appetite.MaxCostUSD,
-			Endpoint:   seatEP,
-			Model:      stepSeat.Model,
-			OnOutput: func(chunk string) {
-				s.UpdateActiveRunOutput(runID, chunk)
-			},
-		}
+		var runID string
+		var stepPrompt string
 		var out port.RunOutput
-		var execErr error
-		stepCase := *c
-		stepCase.Appetite.SpentMinutes += totalMinutes
-		out, execErr = s.withCasePeers(execCtx, &stepCase, stepSeat, stepSessID, workingSteps[i].StepID, runID, workCell, stepPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
-			if canWrite {
-				execReq.DirectPrompt = message
-				return del.Execute(callCtx, execReq)
-			} else {
-				return del.Consult(callCtx, port.ConsultRequest{StartDir: stepSeat.StartDir, RunID: runID, SeatID: stepSeatID, SessionID: stepSessID, Workdir: workCell.Path, Zone: stepSeat.Zone, Prompt: message, Endpoint: seatEP, Model: stepSeat.Model, OnOutput: execReq.OnOutput, OnQuestion: execReq.OnQuestion})
-			}
-		})
-		liveSnap := s.ActiveRunOutputSnapshot(runID)
-		elapsedMin := int(out.DurationMS / 60000)
-		if elapsedMin == 0 && out.DurationMS > 0 {
-			elapsedMin = 1
-		}
-		totalMinutes += elapsedMin
+		var excerptText string
+		stepReassigned := false
 
-		tampered := diffProtectedCellPaths(workCell.Path, protectedBefore)
-		excerptText := strings.TrimSpace(out.Text)
-		if excerptText == "" {
-			excerptText = liveSnap
-		}
-		statusStr := "completed"
-		if out.NeedsUserInput {
-			statusStr = "awaiting_input"
-		}
-		if len(tampered) > 0 || execErr != nil {
-			statusStr = "failed"
-		}
-		_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
-			RunID:          runID,
-			CaseID:         c.ID,
-			TaskID:         workingSteps[i].StepID,
-			SeatID:         stepSeat.SeatID,
-			SessionID:      stepSessID,
-			Delegate:       stepSeat.Delegate,
-			Zone:           stepSeat.Zone,
-			Mode:           "execute",
-			Status:         statusStr,
-			RequestSummary: workingSteps[i].Title,
-			RequestPrompt:  stepPrompt,
-			Excerpt:        excerptText,
-			TokensUsed:     out.TokensUsed,
-			CacheUsage:     out.CacheUsage,
-			DurationMS:     out.DurationMS,
-		})
-		stillAssigned := false
-		for _, step := range s.ListCaseSteps(c.ID, c.Zone, c.Zone) {
-			if step.StepID == workingSteps[i].StepID {
-				stillAssigned = step.Status == "in_progress" && step.AssignedSeat == stepSeatID && step.AssignedSession == stepSessID
-				workingSteps[i].Todos = step.Todos
+		for stepTurn := 0; ; stepTurn++ {
+			runID = fmt.Sprintf("%s-%s-%x", c.ID, workingSteps[i].StepID, time.Now().UTC().UnixNano())
+			claimedSteer, _ := s.claimPendingCaseSteering(c.ID, stepSeat.Zone, stepSeat.SeatID, stepSessID, runID)
+			if stepTurn == 0 {
+				stepPrompt = baseStepPrompt
+				if claimedSteer != "" {
+					stepPrompt += "\n\n" + claimedSteer
+				}
+			} else {
+				stepPrompt = fmt.Sprintf("현재 담당 단계 (%d/%d): %s\n\n%s", i+1, len(workingSteps), workingSteps[i].Title, claimedSteer)
+			}
+			execCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+				RunID:          runID,
+				CaseID:         c.ID,
+				TaskID:         workingSteps[i].StepID,
+				SeatID:         stepSeat.SeatID,
+				SessionID:      stepSessID,
+				Delegate:       stepSeat.Delegate,
+				Zone:           effectiveVisibilityZone(c.Zone, stepSeat.Zone),
+				Mode:           "execute",
+				RequestSummary: workingSteps[i].Title,
+				RequestPrompt:  stepPrompt,
+			})
+
+			execReq := port.ExecuteRequest{
+				OnQuestion:      s.nativeCaseQuestion(c, stepSeatID, stepSessID, workingSteps[i].StepID, runID),
+				ResidentSession: provider != nil,
+				RunID:           runID,
+				CellPath:        workCell.Path,
+				StartDir:        stepSeat.StartDir,
+				Zone:            stepSeat.Zone,
+				DirectPrompt:    stepPrompt,
+				Task: pact.Task{
+					TaskID:    workingSteps[i].StepID,
+					TaskClass: pact.TaskPatchSmall,
+					Seat:      stepSeat.SeatID,
+					SessionID: stepSessID,
+					Zone:      stepSeat.Zone,
+					Delegate:  stepSeat.Delegate,
+					Budget:    pact.Budget{MaxMinutes: remaining, MaxTokens: 32000, MaxRetries: 1},
+				},
+				MaxCostUSD: c.Appetite.MaxCostUSD,
+				Endpoint:   seatEP,
+				Model:      stepSeat.Model,
+				OnOutput: func(chunk string) {
+					s.UpdateActiveRunOutput(runID, chunk)
+				},
+			}
+			var execErr error
+			stepCase := *c
+			stepCase.Appetite.SpentMinutes += totalMinutes
+			out, execErr = s.withCasePeers(execCtx, &stepCase, stepSeat, stepSessID, workingSteps[i].StepID, runID, workCell, stepPrompt, func(callCtx context.Context, message string) (port.RunOutput, error) {
+				if canWrite {
+					execReq.DirectPrompt = message
+					return del.Execute(callCtx, execReq)
+				} else {
+					return del.Consult(callCtx, port.ConsultRequest{StartDir: stepSeat.StartDir, RunID: runID, SeatID: stepSeatID, SessionID: stepSessID, Workdir: workCell.Path, Zone: stepSeat.Zone, Prompt: message, Endpoint: seatEP, Model: stepSeat.Model, OnOutput: execReq.OnOutput, OnQuestion: execReq.OnQuestion})
+				}
+			})
+			liveSnap := s.ActiveRunOutputSnapshot(runID)
+			elapsedMin := int(out.DurationMS / 60000)
+			if elapsedMin == 0 && out.DurationMS > 0 {
+				elapsedMin = 1
+			}
+			totalMinutes += elapsedMin
+
+			tampered := diffProtectedCellPaths(workCell.Path, protectedBefore)
+			excerptText = strings.TrimSpace(out.Text)
+			if excerptText == "" {
+				excerptText = liveSnap
+			}
+			statusStr := "completed"
+			if out.NeedsUserInput {
+				statusStr = "awaiting_input"
+			}
+			if len(tampered) > 0 || execErr != nil {
+				statusStr = "failed"
+			}
+			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+				RunID:          runID,
+				CaseID:         c.ID,
+				TaskID:         workingSteps[i].StepID,
+				SeatID:         stepSeat.SeatID,
+				SessionID:      stepSessID,
+				Delegate:       stepSeat.Delegate,
+				Zone:           stepSeat.Zone,
+				Mode:           "execute",
+				Status:         statusStr,
+				RequestSummary: workingSteps[i].Title,
+				RequestPrompt:  stepPrompt,
+				Excerpt:        excerptText,
+				TokensUsed:     out.TokensUsed,
+				CacheUsage:     out.CacheUsage,
+				DurationMS:     out.DurationMS,
+			})
+			stillAssigned := false
+			for _, step := range s.ListCaseSteps(c.ID, c.Zone, c.Zone) {
+				if step.StepID == workingSteps[i].StepID {
+					stillAssigned = step.Status == "in_progress" && step.AssignedSeat == stepSeatID && step.AssignedSession == stepSessID
+					workingSteps[i].Todos = step.Todos
+					break
+				}
+			}
+			interrupted := execCtx.Err() != nil && ctx.Err() == nil
+			if len(tampered) == 0 && execErr == nil {
+				s.markCaseSteeringApplied(c.ID, stepSeat.Zone, runID)
+			}
+			finishRun()
+
+			if len(tampered) > 0 {
+				release()
+				workingSteps[i].Status = "failed"
+				_, _ = saveProgress()
+				escRes, _ := s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, "보호 경로 변조 감지: "+strings.Join(tampered, ", "))
+				return escRes, fmt.Errorf("protected cell paths tampered during step %s: %v", workingSteps[i].StepID, tampered)
+			}
+			if ctx.Err() != nil {
+				release()
+				bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer bgCancel()
+				_, _ = s.pauseCaseForShutdown(bgCtx, c, stepSeatID, stepSessID, totalMinutes, "서버 종료 또는 요청 취소로 중단됨 — 재개 가능", liveSnap)
+				return AutonomousSolveResult{}, ctx.Err()
+			}
+			if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
+				release()
+				return AutonomousSolveResult{}, err
+			} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
+				release()
+				return AutonomousSolveResult{CaseID: c.ID, SeatID: stepSeatID, SessionID: stepSessID, Mode: "execute", Output: out.Text, ResultingHillState: fresh.State, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}, nil
+			}
+			if !stillAssigned {
+				stepReassigned = true
 				break
 			}
+			if execErr != nil {
+				release()
+				if interrupted {
+					return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, execErr)
+				}
+				if errors.Is(execErr, errCaseTimeExhausted) {
+					return s.pauseForCaseTime(ctx, c, stepSeatID, stepSessID, c.Appetite.MaxMinutes-c.Appetite.SpentMinutes)
+				}
+				workingSteps[i].Status = "failed"
+				_, _ = saveProgress()
+				return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("단계 %d(%s) 실행 오류: %v", i+1, stepSeat.SeatID, execErr))
+			}
+			// A nudge can arrive during any step (including the final step). Consume it in the
+			// same checkout and session before committing, merging, or finalizing the step.
+			if !out.NeedsUserInput && stepTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(c.ID, stepSeat.Zone, stepSeat.SeatID, stepSessID) {
+				continue
+			}
+			break
 		}
-		interrupted := execCtx.Err() != nil && ctx.Err() == nil
-		finishRun()
-
-		if len(tampered) > 0 {
-			release()
-			workingSteps[i].Status = "failed"
-			_, _ = saveProgress()
-			escRes, _ := s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, "보호 경로 변조 감지: "+strings.Join(tampered, ", "))
-			return escRes, fmt.Errorf("protected cell paths tampered during step %s: %v", workingSteps[i].StepID, tampered)
-		}
-		if ctx.Err() != nil {
-			release()
-			bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer bgCancel()
-			_, _ = s.pauseCaseForShutdown(bgCtx, c, stepSeatID, stepSessID, totalMinutes, "서버 종료 또는 요청 취소로 중단됨 — 재개 가능", liveSnap)
-			return AutonomousSolveResult{}, ctx.Err()
-		}
-		if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
-			release()
-			return AutonomousSolveResult{}, err
-		} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
-			release()
-			return AutonomousSolveResult{CaseID: c.ID, SeatID: stepSeatID, SessionID: stepSessID, Mode: "execute", Output: out.Text, ResultingHillState: fresh.State, Steps: s.ListCaseSteps(c.ID, c.Zone, c.Zone)}, nil
-		}
-		if !stillAssigned {
+		if stepReassigned {
 			release()
 			continue
-		}
-		if execErr != nil {
-			release()
-			if interrupted {
-				return AutonomousSolveResult{}, fmt.Errorf("%w: %v", ErrManagerInterrupted, execErr)
-			}
-			if errors.Is(execErr, errCaseTimeExhausted) {
-				return s.pauseForCaseTime(ctx, c, stepSeatID, stepSessID, c.Appetite.MaxMinutes-c.Appetite.SpentMinutes)
-			}
-			workingSteps[i].Status = "failed"
-			_, _ = saveProgress()
-			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("단계 %d(%s) 실행 오류: %v", i+1, stepSeat.SeatID, execErr))
 		}
 
 		waiting := out.NeedsUserInput

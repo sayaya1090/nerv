@@ -17,8 +17,10 @@ var (
 	ErrLedgerSeqConflict       = errors.New("ledger stream sequence changed concurrently (compare-and-swap conflict)")
 	ErrNativeResumeUnsupported = errors.New("installed harness does not support native session resume")
 	ErrConsultMutatedTree      = errors.New("read-only Consult/Verify turn mutated files on disk")
-	ErrOpenWorkdirInsideRepo   = errors.New("open-zone delegate Workdir cannot reside inside a git repository or RepoRoot (fail-closed)")
-	ErrInvalidWebhookSignature = errors.New("webhook HMAC-SHA256 signature verification failed or secret not configured")
+	ErrOpenWorkdirInsideRepo    = errors.New("open-zone delegate Workdir cannot reside inside a git repository or RepoRoot (fail-closed)")
+	ErrInvalidWebhookSignature  = errors.New("webhook HMAC-SHA256 signature verification failed or secret not configured")
+	ErrInFlightSteerUnsupported = errors.New("installed harness does not support in-flight steering")
+	ErrInFlightSteerRejected    = errors.New("active turn cannot accept in-flight steering")
 )
 
 // ProbeResult reports a native agent harness's health, version, model family, and endpoint safety.
@@ -113,6 +115,14 @@ type TemplateRuntime interface{ TemplateCapabilities() []archetype.Capability }
 // ExecutionSurface distinguishes whether the current process surface (e.g. consult-only nerv-web vs CLI engine)
 // permits direct Execute/Verify runs without conflating surface restrictions with installed harness capabilities.
 type ExecutionSurface interface{ SurfaceCanExecuteWrite() bool }
+
+// InFlightSteerer is optionally implemented by harnesses that officially support injecting
+// a user directive into an already-running turn (e.g. Codex app-server `turn/steer`).
+// Callers must fall back to next-turn delivery in the same session and workspace when
+// ErrInFlightSteerUnsupported or ErrInFlightSteerRejected is returned.
+type InFlightSteerer interface {
+	SteerInFlight(ctx context.Context, runID, directive string) error
+}
 
 // DelegateAdapter wraps a native agent harness (magi, agy, claude, codex) behind 5 operations.
 type DelegateAdapter interface {
