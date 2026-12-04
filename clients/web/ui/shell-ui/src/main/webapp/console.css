@@ -1254,20 +1254,16 @@ blockquote {
   border-radius: var(--md-sys-shape-corner-medium);
   padding: var(--nerv-panel-pad-y, 14px) var(--nerv-panel-pad-x, 16px);
 }
+#nerv-view > details {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+}
 details.form-panel:not([open]) {
   padding: 9px 14px;
 }
-details.flow-panel.form-panel:not([open]):has(+ details.flow-panel.form-panel:not([open])) {
-  grid-column: 1 / 2;
-}
-details.flow-panel.form-panel:not([open]) + details.flow-panel.form-panel:not([open]) {
-  grid-column: 2 / -1;
-}
-@media (max-width: 820px) {
-  details.flow-panel.form-panel:not([open]):has(+ details.flow-panel.form-panel:not([open])),
-  details.flow-panel.form-panel:not([open]) + details.flow-panel.form-panel:not([open]) {
-    grid-column: 1 / -1;
-  }
+details.form-panel:not([open]) .form-summary-actions {
+  display: none;
 }
 details.form-panel[open] {
   padding: 14px 16px;
@@ -2978,9 +2974,12 @@ md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner
   display: flex;
   width: 100%;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   flex-wrap: wrap;
   gap: 8px 12px;
+}
+details.form-panel[open] > summary.form-summary.form-summary-bar::after {
+  margin-left: 4px;
 }
 .form-summary-title {
   display: inline-flex;
@@ -3010,14 +3009,24 @@ md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner
 .issue-bulk-quick {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
   gap: 10px;
+}
+.issue-bulk-quick md-filled-button,
+.issue-bulk-quick md-outlined-button,
+.issue-bulk-create-row md-filled-button,
+.issue-bulk-create-row md-outlined-button {
+  --md-filled-button-container-height: 56px;
+  --md-filled-tonal-button-container-height: 56px;
+  --md-outlined-button-container-height: 56px;
+  height: 56px;
+  align-self: stretch;
 }
 .issue-bulk-assign {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: stretch;
   gap: 8px;
   flex: 1 1 360px;
   justify-content: flex-end;
@@ -3040,7 +3049,7 @@ md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner
   display: grid;
   grid-template-columns: minmax(140px, 190px) minmax(220px, 1fr) auto;
   gap: 8px;
-  align-items: center;
+  align-items: stretch;
 }
 .issue-bulk-create-row md-outlined-text-field {
   width: 100%;
