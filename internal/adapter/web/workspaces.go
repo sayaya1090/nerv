@@ -723,26 +723,26 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 	preferred := make(map[string]string, len(filteredSeats))
 	filteredInquiries := make(map[string][]app.SeatInquiry, len(filteredSeats))
 	prefSess := userDockSessionID(r, current.ID)
+	caseAccess := make(map[string]bool)
 	for id := range filteredSeats {
 		preferred[id] = prefSess
 		var visible []app.SeatInquiry
-		caseAccess := make(map[string]bool)
 		for _, inq := range allInquiries[id] {
-			if prefSess != "" && inq.SessionID != prefSess {
+			if inq.WorkspaceID != current.ID {
 				continue
 			}
 			if cid := strings.TrimSpace(inq.CaseID); cid != "" {
 				allowed, checked := caseAccess[cid]
 				if !checked {
 					c, lErr := s.svc.LoadCase(r.Context(), cid)
-					allowed = lErr == nil && c != nil && c.WorkspaceID == current.ID
+					allowed = lErr == nil && c != nil && c.WorkspaceID == current.ID && zone.CanFlowDirect(c.Zone, z)
 					caseAccess[cid] = allowed
 				}
 				if !allowed {
 					continue
 				}
 			}
-			if inq.CaseID == "" && inq.WorkspaceID != current.ID {
+			if inq.CaseID == "" && inq.SessionID != prefSess {
 				continue
 			}
 			visible = append(visible, inq)

@@ -3370,6 +3370,7 @@ func (s *Server) handleSteerCase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		RunID        string `json:"run_id,omitempty"`
 		SeatID       string `json:"seat_id,omitempty"`
 		SessionID    string `json:"session_id,omitempty"`
 		Action       string `json:"action"` // "nudge" | "interrupt" | "interrupt_and_steer"
@@ -3378,6 +3379,24 @@ func (s *Server) handleSteerCase(w http.ResponseWriter, r *http.Request) {
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
+	}
+	// A dock nudge names the exact run the operator was watching. Reject a stale
+	// selection before queuing a directive for its case and session.
+	if req.RunID != "" {
+		if req.Action != "nudge" || req.SeatID == "" || req.SessionID == "" {
+			writeJSONError(w, http.StatusBadRequest, "a targeted nudge requires a seat and session")
+			return
+		}
+		z, ok := s.authorizeZoneParam(w, r)
+		if !ok {
+			return
+		}
+		if !slices.ContainsFunc(s.svc.ListActiveRuns(z), func(run app.ActiveRunInfo) bool {
+			return run.RunID == req.RunID && run.CaseID == caseID && run.SeatID == req.SeatID && run.SessionID == req.SessionID
+		}) {
+			writeJSONError(w, http.StatusConflict, "the selected case run is no longer active")
+			return
+		}
 	}
 	var priorExecution caseExecutionKind
 	if req.Action == "interrupt" || req.Action == "interrupt_and_steer" {

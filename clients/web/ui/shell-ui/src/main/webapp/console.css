@@ -6448,6 +6448,15 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   border-color: var(--md-sys-color-primary);
   color: var(--md-sys-color-primary);
 }
+.dock-steer-form:not([hidden]) {
+  display: grid;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+.dock-steer-form label { overflow-wrap: anywhere; }
+.dock-steer-form > div { display: flex; align-items: center; gap: 6px; }
+#dock-steer-status { flex: 1; }
 .dock-msg-head {
   display: flex;
   align-items: center;

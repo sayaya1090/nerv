@@ -65,6 +65,7 @@ func TestWorkspaceRolesAreScopedAndRevocable(t *testing.T) {
 	}
 	call("POST", "/api/cases", "alpha", `{"goal":"alpha-only"}`, 201)
 	call("POST", "/api/cases", "beta", `{"goal":"wrong"}`, 403)
+	call("POST", "/api/cases/CASE-01/steer", "beta", `{"action":"nudge","directive":"check"}`, 403)
 	call("GET", "/api/cases", "private", "", 403)
 	call("GET", "/api/cases?zone=secure", "alpha", "", 403)
 	call("GET", "/api/users", "alpha", "", 403)
@@ -230,7 +231,7 @@ func TestWorkspaceDockBindsQuestionToItsOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	call := func(ws, method, path, body string) []byte {
+	call := func(ws, method, path, body string, want int) []byte {
 		t.Helper()
 		r := httptest.NewRequest(method, "https://localhost"+path, strings.NewReader(body))
 		r.Header.Set("Origin", "https://localhost")
@@ -238,31 +239,61 @@ func TestWorkspaceDockBindsQuestionToItsOrigin(t *testing.T) {
 		r.Header.Set("X-Nerv-Workspace", ws)
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, r)
-		if w.Code != 200 {
+		if w.Code != want {
 			t.Fatalf("%s %s: %s", method, path, w.Body.String())
 		}
 		return w.Body.Bytes()
 	}
 	var answer app.SeatInquiry
-	if err := json.Unmarshal(call("one", "POST", "/api/seats/shared/ask", `{"request_id":"r1","question":"private-one","session_id":"client-choice","context":{"page":"Inbox","workspace_id":"two"}}`), &answer); err != nil {
+	if err := json.Unmarshal(call("one", "POST", "/api/seats/shared/ask", `{"request_id":"r1","question":"private-one","session_id":"client-choice","context":{"page":"Inbox","workspace_id":"two"}}`, 200), &answer); err != nil {
 		t.Fatal(err)
 	}
 	if answer.WorkspaceID != "one" || answer.SessionID == "client-choice" || answer.RequestID != "r1" || !strings.Contains(answer.Question, "워크스페이스: one") {
 		t.Fatalf("wrong turn %+v", answer)
+	}
+	const sharedSession = "native-case-session"
+	for _, ws := range []string{"one", "two"} {
+		id := "CASE-" + ws
+		if _, err := svc.OpenCaseWithOptions(t.Context(), app.OpenCaseOptions{ID: id, WorkspaceID: ws, Goal: "review", Zone: zone.Secure, MaxMinutes: 10, MaxCostUSD: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.RecordCaseAgentOutput(zone.Secure, app.CaseAgentOutputEntry{
+			CaseID: id, RunID: "run-" + ws, Zone: zone.Secure, SeatID: "shared", SessionID: sharedSession,
+			Mode: "execute", Status: "completed", Excerpt: "result-" + ws,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const stale = `{"action":"nudge","run_id":"run-one","seat_id":"shared","session_id":"native-case-session","directive":"stale"}`
+	call("two", "POST", "/api/cases/CASE-one/steer", stale, 404)
+	call("one", "POST", "/api/cases/CASE-one/steer", stale, 409)
+	var note app.SteerCaseResult
+	if err := json.Unmarshal(call("one", "POST", "/api/cases/CASE-one/steer", `{"action":"nudge","seat_id":"shared","session_id":"native-case-session","directive":"check follow-up"}`, 200), &note); err != nil {
+		t.Fatal(err)
 	}
 	for _, ws := range []string{"one", "two"} {
 		var seats struct {
 			Preferred map[string]string            `json:"preferred_sessions"`
 			Inquiries map[string][]app.SeatInquiry `json:"inquiries"`
 		}
-		if err := json.Unmarshal(call(ws, "GET", "/api/seats?zone=secure", ""), &seats); err != nil {
+		if err := json.Unmarshal(call(ws, "GET", "/api/seats?zone=secure", "", 200), &seats); err != nil {
 			t.Fatal(err)
 		}
-		turns := seats.Inquiries["shared"]
-		if ws == "one" && (len(turns) != 1 || turns[0].InquiryID != answer.InquiryID || seats.Preferred["shared"] != answer.SessionID) {
-			t.Fatalf("missing origin turn %+v", seats)
+		seen := map[string]app.SeatInquiry{}
+		for _, turn := range seats.Inquiries["shared"] {
+			if turn.WorkspaceID != ws {
+				t.Fatalf("foreign turn %+v in %s", turn, ws)
+			}
+			seen[turn.InquiryID] = turn
 		}
-		if ws == "two" && (len(turns) != 0 || seats.Preferred["shared"] == answer.SessionID) {
+		if turn := seen["case_run-"+ws]; turn.Answer != "result-"+ws || turn.SessionID != sharedSession || turn.OutputID == "" {
+			t.Fatalf("missing case turn in %s: %+v", ws, seen)
+		}
+		if ws == "one" && (len(seen) != 3 || seen[answer.InquiryID].SessionID != seats.Preferred["shared"] ||
+			seen[note.Entry.SteerID].Question != "check follow-up") {
+			t.Fatalf("missing origin history %+v", seats)
+		}
+		if ws == "two" && (len(seen) != 1 || seats.Preferred["shared"] == answer.SessionID) {
 			t.Fatalf("unexpected foreign turn %+v", seats)
 		}
 	}

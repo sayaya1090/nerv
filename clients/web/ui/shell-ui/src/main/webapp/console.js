@@ -2464,15 +2464,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const id = s.seat_id;
       const thread = getDockMessages(id);
       const targetSession = dockSessionBySeat[id] || preferredSessions?.[id];
-      if (!targetSession) continue;
-      const items = (inquiriesMap[id] || []).filter(it => it?.session_id === targetSession);
+      const items = (inquiriesMap[id] || []).filter(it => it && (it.case_id || (targetSession && it.session_id === targetSession)));
       for (const inq of items.slice(-20)) {
         if (!inq.inquiry_id) continue;
         const matches = m => m.inquiryId === inq.inquiry_id ||
           (inq.request_id && m.requestId === inq.request_id) ||
           (inq.run_id && m.liveRunId === inq.run_id);
         const user = thread.find(m => m.role === "user" && matches(m));
-        const question = parseStoredDockQuestion(inq.question);
+        const question = inq.case_id ? {text:inq.question} : parseStoredDockQuestion(inq.question);
         if (!user && question.text) {
           const msg = {role:"user", inquiryId:inq.inquiry_id, text:question.text, contextLabel:question.contextLabel || inq.case_id || ""};
           const response = thread.find(m => m.role === "assistant" && matches(m));
@@ -2484,12 +2483,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (inq.status === "running" || !(inq.answer || inq.error)) continue;
         let msg = thread.find(m => m.role === "assistant" && matches(m));
         if (msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
-            msg.text === (inq.answer || inq.error) && msg.status === inq.status) continue;
+            msg.preview === (inq.answer || inq.error) && msg.status === inq.status) continue;
         const fresh = !msg;
         if (fresh) { msg = {role:"assistant"}; thread.push(msg); }
         Object.assign(msg, {
           seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
-          text:inq.answer || inq.error, pending:false, liveRunId:"", thinking:inq.thinking || msg.thinking || "",
+          text:inq.answer || inq.error, preview:inq.answer || inq.error, pending:false, liveRunId:"",
+          caseId:inq.case_id, outputId:inq.output_id, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
           toolCalls:inq.tool_calls || msg.toolCalls || [], uiCommands:inq.ui_commands || [],
           changeSummary:inq.change_summary || "", changeTarget:inq.change_target || "", changePath:inq.change_path || "",
           cacheUsage:inq.cache_usage || msg.cacheUsage, error:Boolean(inq.error)
@@ -2506,13 +2506,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function parseLiveRunStream(rawOutput) {
     const toolCalls = [];
     const thinkingLines = [];
-    let textLines = [];
+    const textLines = [];
     for (const rawLine of String(rawOutput || "").split("\n")) {
       const line = rawLine.trim();
       if (!line) continue;
       if (line.startsWith("[tool] ") || line.startsWith("[tool:fail] ") || line.startsWith("[cmd] ")) {
         toolCalls.push(line);
-        textLines = [];
       } else if (line.startsWith("[thinking] ")) {
         thinkingLines.push(line.slice("[thinking] ".length));
       } else {
@@ -2520,9 +2519,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }
     return {
-      toolCalls: toolCalls.slice(-24),
-      thinking: thinkingLines.slice(-12).join("\n"),
-      text: textLines.slice(-6).join("\n")
+      toolCalls,
+      thinking: thinkingLines.join("\n"),
+      text: textLines.join("\n")
     };
   }
 
@@ -2565,9 +2564,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       const session = dockSessionBySeat[id] || preferredSessions?.[id];
       for (const run of runs) {
-        if (run.seat_id !== id || (session && run.session_id !== session)) continue;
+        if (run.seat_id !== id || (!run.case_id && session && run.session_id !== session)) continue;
         let msg = thread.find(m => m.role === "assistant" &&
-          (m.liveRunId === run.run_id || (run.request_id && m.requestId === run.request_id)));
+          (m.liveRunId === run.run_id || m.completedRunId === run.run_id || (run.request_id && m.requestId === run.request_id)));
         if (msg && !msg.pending) continue;
         const fresh = !msg;
         if (fresh) {
@@ -2575,7 +2574,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           thread.push(msg);
         }
         msg.liveRunId = run.run_id;
-        msg.liveCaseId = run.case_id || "";
+        msg.caseId = run.case_id || "";
+        msg.runSession = run.session_id;
+        msg.taskId = run.task_id;
         updateLiveDockMessage(id, msg, run, fresh);
       }
     }
@@ -2737,6 +2738,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     dockSnapshotTails = null;
     dockRefreshPending = false;
     pendingAsyncCases.clear();
+    closeDockSteering();
     if ($("dock-input")) $("dock-input").value = "";
     if ($("dock-send")) $("dock-send").disabled = false;
     dockSeatId = "";
@@ -2802,6 +2804,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
       if (!dockSeats.some(s => s.seat_id === dockSeatId)) {
+        closeDockSteering();
         dockSeatId = dockSeats[0]?.seat_id || "";
       }
       if (dockSeatId) sel.value = dockSeatId;
@@ -2817,6 +2820,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       hydrateDockSeatHistory(data?.inquiries, prefSessions, incremental);
       syncDockLiveRuns(data?.active_runs, prefSessions);
+      syncDockSteering();
       applyDockLiveTails(dockSnapshotTails);
       notifyAsyncCaseStream(data?.active_runs || []);
       updateDockSeatTitle();
@@ -3909,8 +3913,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const meta = document.createElement("div");
       meta.className = "dock-msg-meta";
       const usageStr = formatUsageChip(msg.cacheUsage);
-      meta.textContent = (msg.seatLabel || dockSeatId || "에이전트") + (usageStr ? ` (${usageStr})` : "");
+      meta.textContent = [msg.caseId, msg.taskId, msg.seatLabel || dockSeatId || "에이전트"].filter(Boolean).join(" · ") + (usageStr ? ` (${usageStr})` : "");
       head.append(meta);
+      if (msg.pending && msg.caseId && msg.runSession && canOperate) {
+        const steerBtn = document.createElement("button");
+        steerBtn.type = "button";
+        steerBtn.className = "dock-mini-btn";
+        steerBtn.dataset.steerRun = msg.liveRunId;
+        steerBtn.textContent = t("dock.steer", "추가 지시");
+        steerBtn.onclick = () => openDockSteering(msg);
+        head.append(steerBtn);
+      }
 
       const parsed = msg.pending || msg.error
         ? {thinking: msg.thinking || "", answer: msg.text}
@@ -3955,6 +3968,29 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
         };
         actions.append(sourceBtn, copyBtn);
+        if (msg.caseId && msg.outputId && !msg.fullReportLoaded) {
+          const reportBtn = document.createElement("button");
+          reportBtn.type = "button";
+          reportBtn.className = "dock-mini-btn";
+          reportBtn.textContent = t("dock.report", "전체 보고서");
+          reportBtn.onclick = async () => {
+            reportBtn.disabled = true;
+            const seat = dockSeatId, current = epoch;
+            try {
+              const data = await request("/api/cases?zone=" + encodeURIComponent(zone) + "&report_case=" + encodeURIComponent(msg.caseId));
+              if (current !== epoch) return;
+              const entry = data.cases?.find(c => c.case_id === msg.caseId)?.recent_outputs?.find(o => o.output_id === msg.outputId && o.seat_id === seat);
+              if (!entry) throw new Error(t("dock.reportMissing", "이 보고서를 불러올 수 없습니다."));
+              msg.text = entry.report || entry.excerpt || msg.text;
+              msg.fullReportLoaded = true;
+              replaceDockMessage(seat, msg);
+            } catch (err) {
+              if (current === epoch) showToast(err.message, {level:"error"});
+              reportBtn.disabled = false;
+            }
+          };
+          actions.prepend(reportBtn);
+        }
         head.append(actions);
       }
       item.append(head);
@@ -4141,6 +4177,71 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {kind, id, label, path: appPath()};
   }
 
+  let dockSteerTarget = null;
+
+  function closeDockSteering() {
+    dockSteerTarget = null;
+    const form = $("dock-steer-form");
+    if (form) {
+      form.hidden = true;
+      form.reset();
+    }
+  }
+
+  function openDockSteering(msg) {
+    const form = $("dock-steer-form");
+    if (dockSteerTarget?.msg !== msg) {
+      form.reset();
+      $("dock-steer-status").textContent = "";
+      dockSteerTarget = {msg, seat:dockSeatId, run:msg.liveRunId, session:msg.runSession, caseId:msg.caseId};
+    }
+    $("dock-steer-target").textContent = [msg.caseId, msg.taskId, dockSeatId, msg.runSession].filter(Boolean).join(" · ");
+    form.hidden = false;
+    syncDockSteering();
+    $("dock-steer-input").focus();
+  }
+
+  function syncDockSteering() {
+    const target = dockSteerTarget;
+    if (!target) return;
+    const active = !target.ended && target.msg.pending && target.msg.liveRunId === target.run && getDockMessages(target.seat).includes(target.msg);
+    $("dock-steer-send").disabled = !active || Boolean(target.sending);
+    if (!active && !target.sending) $("dock-steer-status").textContent = t("dock.runEnded", "선택한 실행이 종료되었습니다.");
+  }
+
+  async function sendDockSteering(e) {
+    e.preventDefault();
+    const target = dockSteerTarget;
+    const directive = $("dock-steer-input").value.trim();
+    if (!target || !directive || $("dock-steer-send").disabled || !canOperate) return;
+    target.sending = true;
+    syncDockSteering();
+    const current = epoch;
+    try {
+      const res = await request("/api/cases/" + encodeURIComponent(target.caseId) + "/steer?zone=" + encodeURIComponent(zone), {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action:"nudge", run_id:target.run, seat_id:target.seat, session_id:target.session, directive})
+      });
+      if (current !== epoch) return;
+      const entry = res.entry;
+      if (entry?.steer_id && !getDockMessages(target.seat).some(m => m.inquiryId === entry.steer_id)) {
+        const msg = {role:"user", inquiryId:entry.steer_id, text:entry.directive, contextLabel:target.caseId};
+        getDockMessages(target.seat).push(msg);
+        appendDockMessage(target.seat, msg);
+      }
+      if (dockSteerTarget === target) closeDockSteering();
+      showToast(t("dock.steerQueued", "{id}에 추가 지시를 등록했습니다.", {id:target.caseId}));
+    } catch (err) {
+      if (dockSteerTarget === target) {
+        $("dock-steer-status").textContent = err.status === 409 ? t("dock.runEnded", "선택한 실행이 종료되었습니다.") : err.message;
+        if (err.status === 409) target.ended = true;
+      }
+    } finally {
+      target.sending = false;
+      if (dockSteerTarget === target) syncDockSteering();
+    }
+  }
+
   function setupAgentDock() {
     const toggle = $("dock-toggle");
     const collapse = $("dock-collapse");
@@ -4159,6 +4260,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const msgBox = $("dock-messages");
     const view = $("nerv-view");
 
+    $("dock-steer-form").onsubmit = sendDockSteering;
+    $("dock-steer-cancel").onclick = closeDockSteering;
     const draftKey = seatId => seatId && dockSessionBySeat[seatId] ? JSON.stringify(["nerv.dock.draft", workspaceID, zone, seatId, dockSessionBySeat[seatId]]) : "";
     const autoSizeInput = () => {
       if (!input) return;
@@ -4180,16 +4283,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
         autoSizeInput();
       });
-      input.addEventListener("keydown", e => {
+    }
+    for (const field of [input, $("dock-steer-input")]) {
+      field?.addEventListener("keydown", e => {
         if (e.key === "Enter" && e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
           e.preventDefault();
-          input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end");
-          input.dispatchEvent(new Event("input", {bubbles:true}));
+          field.setRangeText("\n", field.selectionStart, field.selectionEnd, "end");
+          field.dispatchEvent(new Event("input", {bubbles:true}));
           return;
         }
         if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
           e.preventDefault();
-          form?.requestSubmit?.();
+          field.form.requestSubmit();
         }
       });
     }
@@ -4279,6 +4384,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (toggle) toggle.onclick = () => setDockDrawerOpen(!dockOpen);
     if (collapse) collapse.onclick = () => setDockDrawerOpen(false);
     if (clearBtn) clearBtn.onclick = () => {
+      closeDockSteering();
       if (dockSeatId) {
         dockMessagesBySeat[dockSeatId] = [];
         dockUnreadBySeat[dockSeatId] = 0;
@@ -4286,6 +4392,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       renderDockMessages();
     };
     if (seatSel) seatSel.onchange = () => {
+      closeDockSteering();
       dockSeatId = seatSel.value;
       if (dockOpen) markDockSeatRead(dockSeatId);
       updateDockSeatTitle();
@@ -4413,7 +4520,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (currentEpoch === epoch) {
             dockBusy = false;
             if (sendBtn) sendBtn.disabled = false;
-            input.focus();
+            if (!dockSteerTarget) input.focus();
           }
         }
       };

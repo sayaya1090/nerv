@@ -40,6 +40,7 @@ var validSessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // SeatInquiry records a direct free-form consultation turn between an operator and a provisioned Seat.
 type SeatInquiry struct {
+	OutputID      string           `json:"output_id,omitempty"`
 	WorkspaceID   string           `json:"workspace_id,omitempty"`
 	RequestID     string           `json:"request_id,omitempty"`
 	CaseID        string           `json:"case_id,omitempty"`
@@ -1741,22 +1742,31 @@ func (s *Service) ListSeatInquiries(ctx context.Context, readerZone zone.Zone) (
 				if p.Node != "" {
 					source = p.Node + "/" + p.To
 				} else {
-					appendCaseTurn(SeatInquiry{CaseID: firstNonEmptyStr(p.ChildCase, id), InquiryID: p.ID, RunID: p.ID, AskedAt: p.UpdatedAt, Zone: c.Zone, SeatID: p.To, SessionID: p.ToSession, Question: p.Request + "\n" + p.Expected, Answer: p.Result, Status: p.Status})
+					appendCaseTurn(SeatInquiry{WorkspaceID: c.WorkspaceID, CaseID: firstNonEmptyStr(p.ChildCase, id), InquiryID: p.ID, RunID: p.ID, AskedAt: p.UpdatedAt, Zone: c.Zone, SeatID: p.To, SessionID: p.ToSession, Question: p.Request + "\n" + p.Expected, Answer: p.Result, Status: p.Status})
 				}
 				if p.Status == "delivering" || p.Status == "delivered" {
-					appendCaseTurn(SeatInquiry{CaseID: id, InquiryID: p.ID + "-reply", RunID: p.ID + "-reply", AskedAt: p.UpdatedAt, Zone: c.Zone, SeatID: p.From, SessionID: p.FromSession, Question: source + " → " + p.From, Answer: p.Result, Status: p.Status})
+					appendCaseTurn(SeatInquiry{WorkspaceID: c.WorkspaceID, CaseID: id, InquiryID: p.ID + "-reply", RunID: p.ID + "-reply", AskedAt: p.UpdatedAt, Zone: c.Zone, SeatID: p.From, SessionID: p.FromSession, Question: source + " → " + p.From, Answer: p.Result, Status: p.Status})
+				}
+			}
+		}
+		if readerZone == zone.Secure {
+			for _, note := range s.CaseSteeringForLoaded(c, readerZone) {
+				if note.Action == "nudge" && note.SeatID != "" && note.SessionID != "" {
+					appendCaseTurn(SeatInquiry{WorkspaceID: c.WorkspaceID, CaseID: id, InquiryID: note.SteerID,
+						Zone: note.Zone, SeatID: note.SeatID, SessionID: note.SessionID, AskedAt: note.CreatedAt,
+						Question: note.Directive, Status: note.AckSource})
 				}
 			}
 		}
 		for _, r := range s.CaseAgentOutputsForLoaded(c, readerZone, active) {
-			appendCaseTurn(SeatInquiry{CaseID: c.ID, RunID: r.RunID, Status: r.Status, InquiryID: "case_" + firstNonEmptyStr(r.RunID, r.OutputID), Zone: r.Zone, SeatID: r.SeatID, SessionID: r.SessionID, Delegate: r.Delegate, AskedAt: r.CreatedAt, Question: firstNonEmptyStr(r.RequestSummary, r.RequestPrompt), Answer: firstNonEmptyStr(r.Excerpt, r.Headline)})
+			appendCaseTurn(SeatInquiry{WorkspaceID: c.WorkspaceID, OutputID: r.OutputID, CacheUsage: r.CacheUsage, CaseID: c.ID, RunID: r.RunID, Status: r.Status, InquiryID: "case_" + firstNonEmptyStr(r.RunID, r.OutputID), Zone: r.Zone, SeatID: r.SeatID, SessionID: r.SessionID, Delegate: r.Delegate, AskedAt: r.CreatedAt, Question: firstNonEmptyStr(r.RequestSummary, r.RequestPrompt), Answer: firstNonEmptyStr(r.Excerpt, r.Headline)})
 		}
 	}
 	for _, r := range active {
 		if r.Mode == "peer" || r.CaseID == "" {
 			continue
 		} // Projected from the handoff ledger above.
-		appendCaseTurn(SeatInquiry{CaseID: r.CaseID, RunID: r.RunID, Status: "running", InquiryID: "case_" + r.RunID, Zone: r.Zone, SeatID: r.SeatID, SessionID: r.SessionID, Delegate: r.Delegate, AskedAt: r.StartedAt, Question: firstNonEmptyStr(r.RequestSummary, r.RequestPrompt), Answer: firstNonEmptyStr(r.LatestOutput, r.OutputHeadline)})
+		appendCaseTurn(SeatInquiry{WorkspaceID: r.WorkspaceID, CaseID: r.CaseID, RunID: r.RunID, Status: "running", InquiryID: "case_" + r.RunID, Zone: r.Zone, SeatID: r.SeatID, SessionID: r.SessionID, Delegate: r.Delegate, AskedAt: r.StartedAt, Question: firstNonEmptyStr(r.RequestSummary, r.RequestPrompt), Answer: firstNonEmptyStr(r.LatestOutput, r.OutputHeadline)})
 	}
 	for _, turns := range out {
 		slices.SortStableFunc(turns, func(a, b SeatInquiry) int {

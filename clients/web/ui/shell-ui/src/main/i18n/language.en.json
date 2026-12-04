@@ -1,4 +1,10 @@
 {
+  "dock.steer": "Add instruction",
+  "dock.queue": "Queue instruction",
+  "dock.report": "Full report",
+  "dock.reportMissing": "This report is unavailable.",
+  "dock.runEnded": "The selected run has ended.",
+  "dock.steerQueued": "Instruction queued for {id}.",
   "releases.dispatch.sending": "Sending",
   "releases.dispatch.accepted": "Accepted by CI",
   "releases.dispatch.unconfirmed": "Receipt unconfirmed",

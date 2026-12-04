@@ -53,6 +53,14 @@
         </div>
       </header>
       <div id="dock-messages" class="dock-messages" role="log" aria-live="polite"></div>
+      <form id="dock-steer-form" class="dock-steer-form" hidden>
+        <label for="dock-steer-input"><strong data-i18n="dock.steer">추가 지시</strong> · <span id="dock-steer-target"></span></label>
+        <textarea id="dock-steer-input" class="dock-input" rows="2" required></textarea>
+        <div><span id="dock-steer-status" role="status"></span>
+          <button type="button" class="dock-mini-btn" id="dock-steer-cancel" data-i18n="shell.cancel">취소</button>
+          <button type="submit" class="dock-send" id="dock-steer-send" data-i18n="dock.queue">지시 등록</button>
+        </div>
+      </form>
       <button type="button" id="dock-scroll-bottom" class="dock-scroll-bottom" hidden aria-label="최신 메시지로 이동" title="최신 메시지로 이동">↓</button>
     </div>
     <div id="dock-bar" class="dock-bar">

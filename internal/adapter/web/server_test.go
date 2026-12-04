@@ -3572,13 +3572,41 @@ func TestNudgeDuringAutonomousExecutionGetsAnotherTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv, err := web.NewServer(svc, st, web.Config{SessionToken: "manager"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	post := func(req port.ExecuteRequest, session string, want int) app.SteerCaseResult {
+		t.Helper()
+		body, err := json.Marshal(map[string]string{"run_id": req.RunID, "seat_id": "dev", "session_id": session, "action": "nudge", "directive": "check narrow screens"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "https://localhost/api/cases/"+c.ID+"/steer?zone=secure", strings.NewReader(string(body)))
+		r.Header.Set("X-Nerv-Token", "manager")
+		r.Header.Set("Origin", "https://localhost")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("steer: %d %s", w.Code, w.Body)
+		}
+		var result app.SteerCaseResult
+		if want == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
 	var turns []port.ExecuteRequest
 	del.turn = func(req port.ExecuteRequest) {
 		turns = append(turns, req)
 		if len(turns) == 1 {
-			res, err := svc.SteerCase(ctx, app.SteerCaseRequest{CaseID: c.ID, SeatID: "dev", SessionID: req.Task.SessionID, Action: "nudge", Directive: "check narrow screens"})
-			if err != nil || res.Entry.AckSource != "queued_directive" {
-				t.Fatalf("nudge: %+v %v", res, err)
+			post(req, "wrong-session", 409)
+			res := post(req, req.Task.SessionID, 200)
+			if res.Entry.AckSource != "queued_directive" || res.InterruptedCount != 0 {
+				t.Fatalf("nudge: %+v", res)
 			}
 		}
 	}
@@ -3586,7 +3614,7 @@ func TestNudgeDuringAutonomousExecutionGetsAnotherTurn(t *testing.T) {
 	if err != nil || result.ResultingHillState != caseflow.Verified {
 		t.Fatalf("solve: %+v %v", result, err)
 	}
-	if len(turns) != 2 || !strings.Contains(turns[1].DirectPrompt, "check narrow screens") || turns[0].CellPath != turns[1].CellPath {
+	if len(turns) != 2 || !strings.Contains(turns[1].DirectPrompt, "check narrow screens") || turns[0].CellPath != turns[1].CellPath || turns[0].Task.SessionID != turns[1].Task.SessionID {
 		t.Fatalf("expected a follow-up in the same checkout; got %d turns", len(turns))
 	}
 }
