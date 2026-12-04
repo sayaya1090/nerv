@@ -91,6 +91,16 @@ type IssueTags struct {
 	Features    []string `json:"features,omitempty"`
 	TargetRepos []string `json:"target_repos,omitempty"`
 }
+// IssueComment records a discussion comment synchronized from an external tracker issue
+// so operators and agents can inspect symptom details added in follow-up replies.
+type IssueComment struct {
+	ID        string `json:"id,omitempty"`
+	Author    string `json:"author,omitempty"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at,omitempty"`
+	URL       string `json:"url,omitempty"`
+}
+
 type Issue struct {
 	HandlingOverride   string            `json:"handling_override,omitempty"`
 	SourceConnector    string            `json:"source_connector,omitempty"`
@@ -101,6 +111,7 @@ type Issue struct {
 	IssueID            string            `json:"issue_id"`
 	Title              string            `json:"title"`
 	Body               string            `json:"body,omitempty"`
+	Comments           []IssueComment    `json:"comments,omitempty"`
 	Kind               string            `json:"kind"` // bug | regression | perf | security | feature | stale_artifact
 	Severity           Severity          `json:"severity"`
 	Status             IssueStatus       `json:"status"`

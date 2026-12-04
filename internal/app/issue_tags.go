@@ -84,13 +84,38 @@ func setIssueSource(iss *delivery.Issue, connectorName string) {
 	}
 }
 
+func issueCommentsText(comments []delivery.IssueComment) string {
+	if len(comments) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, c := range comments {
+		if body := strings.TrimSpace(c.Body); body != "" {
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			if c.Author != "" {
+				b.WriteString(c.Author)
+				b.WriteString(": ")
+			}
+			b.WriteString(body)
+		}
+	}
+	return b.String()
+}
+
 func (s *Service) tagImportedIssue(ctx context.Context, iss *delivery.Issue, ei port.ExternalIssueEnvelope, connectorName string) {
 	setIssueSource(iss, connectorName)
 	if created := sourceIssueTime(ei.CreatedAt); created != "" {
 		iss.SourceCreatedAt = created
 	}
 	old := iss.Tags
-	iss.Tags = observedIssueTags(iss.Title+"\n"+iss.Body, ei)
+	commentsText := issueCommentsText(iss.Comments)
+	fullText := iss.Title + "\n" + iss.Body
+	if commentsText != "" {
+		fullText += "\n" + commentsText
+	}
+	iss.Tags = observedIssueTags(fullText, ei)
 	j := s.judgeFor(iss.Zone)
 	if j == nil {
 		// Keep the last successful semantic assessment when the connector is disabled.
@@ -109,6 +134,9 @@ func (s *Service) tagImportedIssue(ctx context.Context, iss *delivery.Issue, ei 
 	}
 	repos := s.ConfiguredRepoIDs(iss.Zone)
 	data := map[string]any{"title": iss.Title, "body": iss.Body, "labels": iss.Tags.Labels, "source_repository": iss.SourceRepo, "features": features, "target_repositories": repos}
+	if commentsText != "" {
+		data["comments"] = commentsText
+	}
 	keyBytes, _ := json.Marshal([]any{"issue-tags-v1", model, data})
 	key := fmt.Sprintf("%x", sha256.Sum256(keyBytes))
 	if iss.ClassificationKey == key {

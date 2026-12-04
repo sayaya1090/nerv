@@ -459,6 +459,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 		ExternalURL     string               `json:"external_url,omitempty"`
 		ActiveCaseID    string               `json:"active_case_id,omitempty"`
 		Labels          []string             `json:"labels,omitempty"`
+		CommentCount    int                  `json:"comment_count,omitempty"`
 	}
 	var issueOut []issueSummary
 	if allIssues, iErr := s.ListIssues(ctx, z); iErr == nil {
@@ -478,7 +479,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 				}
 			}
 			if q != "" {
-				hay := strings.ToLower(iss.IssueID + " " + iss.Title + " " + iss.ExternalRef + " " + iss.SourceRepo + " " + iss.SourceConnector)
+				hay := strings.ToLower(iss.IssueID + " " + iss.Title + " " + iss.Body + " " + issueCommentsText(iss.Comments) + " " + iss.ExternalRef + " " + iss.SourceRepo + " " + iss.SourceConnector)
 				if !strings.Contains(hay, q) {
 					continue
 				}
@@ -497,6 +498,7 @@ func (s *Service) mcpCaseOverview(ctx context.Context, st archetype.Seat, args j
 				ExternalURL:     iss.ExternalURL,
 				ActiveCaseID:    iss.ActiveCaseID,
 				Labels:          iss.Tags.Labels,
+				CommentCount:    len(iss.Comments),
 			})
 			if len(issueOut) >= 50 {
 				break

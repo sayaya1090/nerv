@@ -2,6 +2,9 @@ package connector_test
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -495,5 +498,106 @@ func TestGitHubAndGitLabPaginationFetchesAllPagesAndBlocksCrossOriginLinkSSRF(t 
 		},
 	}, true); err == nil {
 		t.Fatalf("expected NewPrometheusConnector to reject empty PromQL query")
+	}
+}
+
+func TestGitHubAndGitLabIssueCommentSyncAndWebhooks(t *testing.T) {
+	ctx := context.Background()
+
+	// GitHub: polling fetches issue comments when comments > 0 and filters [NERV Governance] noise.
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/acme/web/issues":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"number": 7, "title": "로그인 실패", "body": "가끔 실패합니다.", "state": "open", "comments": 2, "html_url": "https://github.com/acme/web/issues/7", "user": map[string]any{"login": "alice"}},
+			})
+		case "/repos/acme/web/pulls":
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+		case "/repos/acme/web/issues/7/comments":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": 101, "body": "Safari 17에서 HTTP 502가 뜨며 세션이 풀립니다.", "created_at": "2026-12-04T01:00:00Z", "html_url": "https://github.com/acme/web/issues/7#issuecomment-101", "user": map[string]any{"login": "bob"}},
+				{"id": 102, "body": "[NERV Governance] `CASE-1` - 상태=`active`", "created_at": "2026-12-04T01:05:00Z", "user": map[string]any{"login": "nerv-bot"}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ghSrv.Close()
+
+	t.Setenv("TEST_GH_COMMENT_SECRET", "top-secret")
+	ghConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+		Name: "gh-comments", Provider: "github", Repo: "acme/web", Zone: zone.Secure,
+		APIBaseURL: ghSrv.URL, WebhookSecretEnv: "TEST_GH_COMMENT_SECRET", SyncMode: "envelope_only",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues, _, err := ghConn.FetchOpenItems(ctx)
+	if err != nil {
+		t.Fatalf("GitHub FetchOpenItems: %v", err)
+	}
+	if len(issues) != 1 || len(issues[0].Comments) != 1 || issues[0].Comments[0].Author != "bob" || !strings.Contains(issues[0].Comments[0].Body, "HTTP 502") {
+		t.Fatalf("expected 1 filtered GitHub user comment, got %+v", issues)
+	}
+
+	// GitHub issue_comment webhook produces partial comment update.
+	ghHookBody := []byte(`{"action":"created","issue":{"number":7,"title":"로그인 실패","body":"가끔 실패합니다.","state":"open","html_url":"https://github.com/acme/web/issues/7","user":{"login":"alice"}},"comment":{"id":103,"body":"크롬에서도 재현됩니다.","created_at":"2026-12-04T02:00:00Z","html_url":"https://github.com/acme/web/issues/7#issuecomment-103","user":{"login":"carol"}}}`)
+	mac := hmac.New(sha256.New, []byte("top-secret"))
+	_, _ = mac.Write(ghHookBody)
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	whIss, _, err := ghConn.VerifyAndParseWebhook(map[string]string{
+		"X-GitHub-Event":      "issue_comment",
+		"X-Hub-Signature-256": sig,
+	}, ghHookBody)
+	if err != nil {
+		t.Fatalf("GitHub issue_comment webhook: %v", err)
+	}
+	if len(whIss) != 1 || !whIss[0].CommentsPartial || len(whIss[0].Comments) != 1 || whIss[0].Comments[0].ID != "103" {
+		t.Fatalf("unexpected GitHub issue_comment webhook result: %+v", whIss)
+	}
+
+	// GitLab: polling fetches user notes (skipping system notes) and Note Hook parses partial comment.
+	glSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/issues"):
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"iid": 9, "title": "결제 지연", "description": "느립니다.", "state": "opened", "user_notes_count": 2, "web_url": "https://gitlab.example/corp/pay/-/issues/9", "author": map[string]any{"username": "dana"}},
+			})
+		case strings.HasSuffix(r.URL.Path, "/merge_requests"):
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+		case strings.HasSuffix(r.URL.Path, "/issues/9/notes"):
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": 501, "body": "added label ~bug", "system": true, "created_at": "2026-12-04T01:00:00Z", "author": map[string]any{"username": "dana"}},
+				{"id": 502, "body": "ETIMEDOUT 로그가 10초마다 발생합니다.", "system": false, "created_at": "2026-12-04T01:10:00Z", "author": map[string]any{"username": "erin"}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer glSrv.Close()
+
+	t.Setenv("TEST_GL_COMMENT_SECRET", "gl-secret")
+	glConn, err := connector.NewGitLabConnector(config.IntegrationProfile{
+		Name: "gl-comments", Provider: "gitlab", Repo: "corp/pay", Zone: zone.Secure,
+		APIBaseURL: glSrv.URL + "/api/v4", WebhookSecretEnv: "TEST_GL_COMMENT_SECRET", SyncMode: "envelope_only",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	glIss, _, err := glConn.FetchOpenItems(ctx)
+	if err != nil {
+		t.Fatalf("GitLab FetchOpenItems: %v", err)
+	}
+	if len(glIss) != 1 || len(glIss[0].Comments) != 1 || glIss[0].Comments[0].Author != "erin" {
+		t.Fatalf("expected 1 non-system GitLab note, got %+v", glIss)
+	}
+
+	glNoteHook := []byte(`{"object_kind":"note","user":{"username":"frank"},"object_attributes":{"id":503,"note":"재시도 시 중복 결제됩니다.","noteable_type":"Issue","system":false,"created_at":"2026-12-04T02:10:00Z","url":"https://gitlab.example/corp/pay/-/issues/9#note_503"},"issue":{"iid":9,"title":"결제 지연","description":"느립니다.","state":"opened","url":"https://gitlab.example/corp/pay/-/issues/9"}}`)
+	glWh, _, err := glConn.VerifyAndParseWebhook(map[string]string{"X-Gitlab-Token": "gl-secret"}, glNoteHook)
+	if err != nil {
+		t.Fatalf("GitLab Note Hook: %v", err)
+	}
+	if len(glWh) != 1 || !glWh[0].CommentsPartial || len(glWh[0].Comments) != 1 || glWh[0].Comments[0].ID != "503" {
+		t.Fatalf("unexpected GitLab Note Hook result: %+v", glWh)
 	}
 }

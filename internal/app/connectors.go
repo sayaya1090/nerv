@@ -249,6 +249,7 @@ func (s *Service) IngestExternalItems(
 			if safeIssueURL != "" {
 				updated.ExternalURL = safeIssueURL
 			}
+			updated.Comments = mergeIssueComments(prev.Comments, ei.Comments, ei.CommentsPartial)
 			updated.ExternalPRRefs = mergeUniqueStrings(updated.ExternalPRRefs, ei.LinkedPRRefs)
 			updated.ExternalPRURLs = mergePRURLMap(updated.ExternalPRURLs, updated.ExternalPRRefs, prURLByRef)
 			if ei.State == "closed" && updated.Status != delivery.IssueReleased && updated.Status != delivery.IssueWontFix {
@@ -333,6 +334,7 @@ func (s *Service) IngestExternalItems(
 			IssueID:            issID,
 			Title:              ei.Title,
 			Body:               strings.TrimSpace(ei.Body),
+			Comments:           convertIssueComments(ei.Comments),
 			Kind:               kind,
 			Severity:           sev,
 			Status:             status,
@@ -656,9 +658,63 @@ func mergeUniqueStrings(base, extra []string) []string {
 	return slices.Compact(out)
 }
 
+func convertIssueComments(in []port.ExternalIssueComment) []delivery.IssueComment {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]delivery.IssueComment, 0, len(in))
+	for _, c := range in {
+		body := strings.TrimSpace(c.Body)
+		if body == "" {
+			continue
+		}
+		out = append(out, delivery.IssueComment{
+			ID:        strings.TrimSpace(c.ID),
+			Author:    strings.TrimSpace(c.Author),
+			Body:      body,
+			CreatedAt: strings.TrimSpace(c.CreatedAt),
+			URL:       delivery.SanitizeExternalHTTPURL(c.URL),
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func mergeIssueComments(prev []delivery.IssueComment, incoming []port.ExternalIssueComment, partial bool) []delivery.IssueComment {
+	conv := convertIssueComments(incoming)
+	if len(conv) == 0 {
+		return prev
+	}
+	if !partial {
+		return conv
+	}
+	out := slices.Clone(prev)
+	for _, c := range conv {
+		replaced := false
+		for i := range out {
+			if (c.ID != "" && out[i].ID == c.ID) ||
+				(c.ID == "" && out[i].Author == c.Author && out[i].CreatedAt == c.CreatedAt && out[i].Body == c.Body) {
+				out[i] = c
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			out = append(out, c)
+		}
+	}
+	if len(out) > 50 {
+		out = out[len(out)-50:]
+	}
+	return out
+}
+
 func equalIssueEnvelope(a, b delivery.Issue) bool {
 	return a.SourceConnector == b.SourceConnector && a.SourceRepo == b.SourceRepo && a.SourceCreatedAt == b.SourceCreatedAt && a.ClassificationKey == b.ClassificationKey && reflect.DeepEqual(a.Tags, b.Tags) && a.Title == b.Title &&
 		a.Body == b.Body &&
+		slices.Equal(a.Comments, b.Comments) &&
 		a.Status == b.Status &&
 		a.ExternallyVerified == b.ExternallyVerified &&
 		a.ExternalURL == b.ExternalURL &&

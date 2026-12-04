@@ -244,5 +244,7 @@
   "cases.issueTag.auto": "Use automatic classification",
   "cases.issueTag.clearFilters": "Clear filters",
   "cases.queued": "Queued",
-  "cases.queuedPos": "Queue #"
+  "cases.queuedPos": "Queue #",
+  "cases.issueCommentsBadge": "Comments: ",
+  "cases.issueCommentsSummary": "View synced comments ("
 }

@@ -72,3 +72,52 @@ func TestIssueImportTaggingTimeAndReplay(t *testing.T) {
 		t.Fatalf("source collision: %+v", s)
 	}
 }
+
+func TestIssueCommentsIngestMergeAndTagging(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New())
+	first := port.ExternalIssueEnvelope{
+		ExternalRef: "github:acme/web#99",
+		Title:       "화면이 멈춤",
+		Body:        "버튼을 누르면 반응이 없습니다.",
+		State:       "open",
+		Comments: []port.ExternalIssueComment{
+			{ID: "1", Author: "alice", Body: "콘솔에 HTTP 503 오류가 찍힙니다.", CreatedAt: "2026-12-04T01:00:00Z"},
+		},
+	}
+	sum, err := svc.IngestExternalItems(ctx, "gh", zone.Secure, []port.ExternalIssueEnvelope{first}, nil)
+	if err != nil || len(sum.SyncedIssueID) != 1 {
+		t.Fatalf("initial ingest: sum=%+v err=%v", sum, err)
+	}
+	issID := sum.SyncedIssueID[0]
+
+	// Partial webhook comment appends without losing comment #1 and updates error code tags.
+	partial := port.ExternalIssueEnvelope{
+		ExternalRef:     "github:acme/web#99",
+		Title:           "화면이 멈춤",
+		Body:            "버튼을 누르면 반응이 없습니다.",
+		State:           "open",
+		CommentsPartial: true,
+		Comments: []port.ExternalIssueComment{
+			{ID: "2", Author: "bob", Body: "로그에 ETIMEDOUT도 같이 나옵니다.", CreatedAt: "2026-12-04T01:10:00Z"},
+		},
+	}
+	if _, err := svc.IngestExternalItems(ctx, "gh", zone.Secure, []port.ExternalIssueEnvelope{partial}, nil); err != nil {
+		t.Fatalf("partial comment ingest: %v", err)
+	}
+	all, err := svc.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iss := all[issID]
+	if len(iss.Comments) != 2 || iss.Comments[0].ID != "1" || iss.Comments[1].ID != "2" {
+		t.Fatalf("expected 2 merged comments, got %+v", iss.Comments)
+	}
+	if !slices.Contains(iss.Tags.ErrorCodes, "HTTP 503") || !slices.Contains(iss.Tags.ErrorCodes, "ETIMEDOUT") {
+		t.Fatalf("expected error codes from both comments to be tagged, got %+v", iss.Tags.ErrorCodes)
+	}
+}

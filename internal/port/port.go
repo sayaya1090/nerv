@@ -277,20 +277,31 @@ type Declassifier interface {
 	Scan(text string) ScanReceipt
 }
 
+// ExternalIssueComment represents a single discussion comment attached to an external tracker issue.
+type ExternalIssueComment struct {
+	ID        string `json:"id,omitempty"`
+	Author    string `json:"author,omitempty"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at,omitempty"`
+	URL       string `json:"url,omitempty"`
+}
+
 // ExternalIssueEnvelope is a Thin Governance Envelope for an external tracker issue (GitHub Issues, Jira, Linear).
 type ExternalIssueEnvelope struct {
-	CreatedAt    string   `json:"created_at,omitempty"`
-	Attachments  []string `json:"attachments,omitempty"` // source attachment filenames
-	ExternalRef  string   `json:"external_ref"`          // e.g. "github:acme/orders#142" or "jira:ORD-42"
-	Title        string   `json:"title"`
-	Body         string   `json:"body,omitempty"`
-	Kind         string   `json:"kind,omitempty"`     // bug | regression | perf | security | feature
-	Severity     string   `json:"severity,omitempty"` // critical | high | medium | low
-	State        string   `json:"state"`              // open | closed
-	Reporter     string   `json:"reporter,omitempty"`
-	URL          string   `json:"url,omitempty"`
-	Labels       []string `json:"labels,omitempty"`
-	LinkedPRRefs []string `json:"linked_pr_refs,omitempty"`
+	CreatedAt       string                 `json:"created_at,omitempty"`
+	Attachments     []string               `json:"attachments,omitempty"` // source attachment filenames
+	ExternalRef     string                 `json:"external_ref"`          // e.g. "github:acme/orders#142" or "jira:ORD-42"
+	Title           string                 `json:"title"`
+	Body            string                 `json:"body,omitempty"`
+	Kind            string                 `json:"kind,omitempty"`     // bug | regression | perf | security | feature
+	Severity        string                 `json:"severity,omitempty"` // critical | high | medium | low
+	State           string                 `json:"state"`              // open | closed
+	Reporter        string                 `json:"reporter,omitempty"`
+	URL             string                 `json:"url,omitempty"`
+	Labels          []string               `json:"labels,omitempty"`
+	LinkedPRRefs    []string               `json:"linked_pr_refs,omitempty"`
+	Comments        []ExternalIssueComment `json:"comments,omitempty"`
+	CommentsPartial bool                   `json:"comments_partial,omitempty"`
 }
 
 // ExternalPREnvelope is a Thin Governance Envelope for an external pull/merge request (GitHub PR, GitLab MR).

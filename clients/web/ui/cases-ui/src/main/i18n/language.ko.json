@@ -244,5 +244,7 @@
   "cases.issueTag.auto": "자동 분류 사용",
   "cases.issueTag.clearFilters": "필터 초기화",
   "cases.queued": "실행 대기",
-  "cases.queuedPos": "대기열 #"
+  "cases.queuedPos": "대기열 #",
+  "cases.issueCommentsBadge": "댓글 ",
+  "cases.issueCommentsSummary": "동기화된 댓글 보기 ("
 }

@@ -113,7 +113,11 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 
 		var issueTexts []string
 		for _, iss := range selected {
-			issueTexts = append(issueTexts, iss.Title+"\n"+iss.Body)
+			txt := iss.Title + "\n" + iss.Body
+			if ct := issueCommentsText(iss.Comments); ct != "" {
+				txt += "\n" + ct
+			}
+			issueTexts = append(issueTexts, txt)
 		}
 		issueContext := strings.Join(issueTexts, "\n\n")
 		suggestedSeat, err = s.recommendedSeat(ctx, targetZone, issueContext, seats, suggestedSeat)

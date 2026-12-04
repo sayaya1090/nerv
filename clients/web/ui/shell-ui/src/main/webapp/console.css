@@ -3665,6 +3665,46 @@ details > summary {
   font-size: var(--md-sys-typescale-body-small-size);
   overflow-wrap: anywhere;
 }
+.issue-comments-box {
+  background: var(--md-sys-color-surface-container-low);
+  border-radius: var(--md-sys-shape-corner-small);
+  padding: 6px 10px;
+  font-size: var(--md-sys-typescale-body-small-size);
+}
+.issue-comments-box > summary {
+  cursor: pointer;
+  color: var(--md-sys-color-on-surface-variant);
+  font-weight: 500;
+}
+.issue-comments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.issue-comment-item {
+  background: var(--md-sys-color-surface-container-high);
+  border-radius: var(--md-sys-shape-corner-extra-small);
+  padding: 8px 10px;
+}
+.issue-comment-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-small-size);
+}
+.issue-comment-meta strong {
+  color: var(--md-sys-color-on-surface);
+}
+.issue-comment-body {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--md-sys-color-on-surface);
+  line-height: 1.45;
+}
 .issue-bulk-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));

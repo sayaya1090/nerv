@@ -78,9 +78,18 @@ type ghIssue struct {
 	HTMLURL     string    `json:"html_url"`
 	User        ghUser    `json:"user"`
 	Labels      []ghLabel `json:"labels"`
+	Comments    int       `json:"comments"`
 	PullRequest *struct {
 		URL string `json:"url"`
 	} `json:"pull_request,omitempty"`
+}
+
+type ghIssueComment struct {
+	ID        int64  `json:"id"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at"`
+	HTMLURL   string `json:"html_url"`
+	User      ghUser `json:"user"`
 }
 
 type ghPull struct {
@@ -135,6 +144,11 @@ func (g *GitHubConnector) FetchOpenItems(ctx context.Context) ([]port.ExternalIs
 			continue
 		}
 		env := g.mapIssue(gi)
+		if gi.Comments > 0 {
+			if comments, cErr := g.fetchIssueComments(ctx, gi.Number); cErr == nil && len(comments) > 0 {
+				env.Comments = comments
+			}
+		}
 		if linked := prsByIssueRef[env.ExternalRef]; len(linked) > 0 {
 			slices.Sort(linked)
 			env.LinkedPRRefs = slices.Compact(linked)
@@ -172,6 +186,28 @@ func (g *GitHubConnector) VerifyAndParseWebhook(headers map[string]string, body 
 			return nil, nil, nil
 		}
 		return []port.ExternalIssueEnvelope{g.mapIssue(payload.Issue)}, nil, nil
+
+	case "issue_comment":
+		var payload struct {
+			Action  string         `json:"action"`
+			Issue   ghIssue        `json:"issue"`
+			Comment ghIssueComment `json:"comment"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return nil, nil, fmt.Errorf("invalid github issue_comment payload: %w", err)
+		}
+		if payload.Issue.Number <= 0 || payload.Issue.PullRequest != nil {
+			return nil, nil, nil
+		}
+		if payload.Action != "created" && payload.Action != "edited" {
+			return nil, nil, nil
+		}
+		env := g.mapIssue(payload.Issue)
+		if c, ok := mapGitHubComment(payload.Comment); ok {
+			env.Comments = []port.ExternalIssueComment{c}
+			env.CommentsPartial = true
+		}
+		return []port.ExternalIssueEnvelope{env}, nil, nil
 
 	case "pull_request":
 		var payload struct {
@@ -326,6 +362,54 @@ func (g *GitHubConnector) mapIssue(gi ghIssue) port.ExternalIssueEnvelope {
 		URL:         strings.TrimSpace(gi.HTMLURL),
 		Labels:      labels,
 	}
+}
+
+const maxSyncedCommentsPerIssue = 30
+const maxSyncedCommentBytes = 4096
+
+func cleanCommentBody(raw string) string {
+	s := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
+	if len(s) > maxSyncedCommentBytes {
+		cut := maxSyncedCommentBytes
+		for cut > 0 && (s[cut]&0xC0) == 0x80 {
+			cut--
+		}
+		s = strings.TrimSpace(s[:cut])
+	}
+	return s
+}
+
+func mapGitHubComment(gc ghIssueComment) (port.ExternalIssueComment, bool) {
+	body := cleanCommentBody(gc.Body)
+	if body == "" || strings.HasPrefix(body, "[NERV Governance]") {
+		return port.ExternalIssueComment{}, false
+	}
+	id := ""
+	if gc.ID > 0 {
+		id = strconv.FormatInt(gc.ID, 10)
+	}
+	return port.ExternalIssueComment{
+		ID:        id,
+		Author:    strings.TrimSpace(gc.User.Login),
+		Body:      body,
+		CreatedAt: strings.TrimSpace(gc.CreatedAt),
+		URL:       strings.TrimSpace(gc.HTMLURL),
+	}, true
+}
+
+func (g *GitHubConnector) fetchIssueComments(ctx context.Context, number int) ([]port.ExternalIssueComment, error) {
+	u := fmt.Sprintf("%s/repos/%s/issues/%d/comments?per_page=%d", g.prof.APIBaseURL, g.prof.Repo, number, maxSyncedCommentsPerIssue)
+	var raw []ghIssueComment
+	if _, err := g.doGETPage(ctx, u, &raw); err != nil {
+		return nil, err
+	}
+	out := make([]port.ExternalIssueComment, 0, len(raw))
+	for _, gc := range raw {
+		if c, ok := mapGitHubComment(gc); ok {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }
 
 func (g *GitHubConnector) mapPull(pr ghPull) port.ExternalPREnvelope {

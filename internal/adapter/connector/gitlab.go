@@ -74,13 +74,24 @@ func (g *GitLabConnector) SupportsIssueClose(targetRef string) bool {
 }
 
 type glIssue struct {
-	CreatedAt string   `json:"created_at"`
-	IID       int      `json:"iid"`
-	Title     string   `json:"title"`
-	Desc      string   `json:"description"`
-	State     string   `json:"state"` // "opened" | "closed"
-	WebURL    string   `json:"web_url"`
-	Labels    []string `json:"labels"`
+	CreatedAt      string   `json:"created_at"`
+	IID            int      `json:"iid"`
+	Title          string   `json:"title"`
+	Desc           string   `json:"description"`
+	State          string   `json:"state"` // "opened" | "closed"
+	WebURL         string   `json:"web_url"`
+	Labels         []string `json:"labels"`
+	UserNotesCount int      `json:"user_notes_count"`
+	Author         struct {
+		Username string `json:"username"`
+	} `json:"author"`
+}
+
+type glIssueNote struct {
+	ID        int64  `json:"id"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at"`
+	System    bool   `json:"system"`
 	Author    struct {
 		Username string `json:"username"`
 	} `json:"author"`
@@ -139,6 +150,11 @@ func (g *GitLabConnector) FetchOpenItems(ctx context.Context) ([]port.ExternalIs
 			continue
 		}
 		env := g.mapIssue(gi)
+		if gi.UserNotesCount > 0 {
+			if comments, cErr := g.fetchIssueNotes(ctx, encProj, gi.IID, gi.WebURL); cErr == nil && len(comments) > 0 {
+				env.Comments = comments
+			}
+		}
 		if linked := mrsByIssueRef[env.ExternalRef]; len(linked) > 0 {
 			slices.Sort(linked)
 			env.LinkedPRRefs = slices.Compact(linked)
@@ -180,9 +196,13 @@ func (g *GitLabConnector) VerifyAndParseWebhook(headers map[string]string, body 
 		} `json:"labels"`
 		ObjectAttributes struct {
 			CreatedAt    string `json:"created_at"`
+			ID           int64  `json:"id"`
 			IID          int    `json:"iid"`
 			Title        string `json:"title"`
 			Description  string `json:"description"`
+			Note         string `json:"note"`
+			NoteableType string `json:"noteable_type"`
+			System       bool   `json:"system"`
 			State        string `json:"state"`
 			URL          string `json:"url"`
 			SourceBranch string `json:"source_branch"`
@@ -191,15 +211,53 @@ func (g *GitLabConnector) VerifyAndParseWebhook(headers map[string]string, body 
 				ID string `json:"id"`
 			} `json:"last_commit"`
 		} `json:"object_attributes"`
+		Issue struct {
+			CreatedAt   string `json:"created_at"`
+			IID         int    `json:"iid"`
+			Title       string `json:"title"`
+			Description string `json:"description"`
+			State       string `json:"state"`
+			URL         string `json:"url"`
+		} `json:"issue"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return nil, nil, fmt.Errorf("invalid gitlab webhook JSON: %w", err)
 	}
 	oa := envelope.ObjectAttributes
+	kind := strings.ToLower(strings.TrimSpace(envelope.ObjectKind))
+	if kind == "note" {
+		if !strings.EqualFold(strings.TrimSpace(oa.NoteableType), "Issue") || envelope.Issue.IID <= 0 || oa.System {
+			return nil, nil, nil
+		}
+		gi := glIssue{
+			CreatedAt: envelope.Issue.CreatedAt,
+			IID:       envelope.Issue.IID,
+			Title:     envelope.Issue.Title,
+			Desc:      envelope.Issue.Description,
+			State:     envelope.Issue.State,
+			WebURL:    envelope.Issue.URL,
+		}
+		env := g.mapIssue(gi)
+		if cleanBody := cleanCommentBody(oa.Note); cleanBody != "" && !strings.HasPrefix(cleanBody, "[NERV Governance]") {
+			cid := ""
+			if oa.ID > 0 {
+				cid = strconv.FormatInt(oa.ID, 10)
+			}
+			env.Comments = []port.ExternalIssueComment{{
+				ID:        cid,
+				Author:    strings.TrimSpace(envelope.User.Username),
+				Body:      cleanBody,
+				CreatedAt: strings.TrimSpace(oa.CreatedAt),
+				URL:       strings.TrimSpace(oa.URL),
+			}}
+			env.CommentsPartial = true
+		}
+		return []port.ExternalIssueEnvelope{env}, nil, nil
+	}
 	if oa.IID <= 0 {
 		return nil, nil, nil
 	}
-	switch strings.ToLower(strings.TrimSpace(envelope.ObjectKind)) {
+	switch kind {
 	case "issue":
 		var lbls []string
 		for _, l := range envelope.Labels {
@@ -316,6 +374,41 @@ func (g *GitLabConnector) mapIssue(gi glIssue) port.ExternalIssueEnvelope {
 		URL:          gi.WebURL,
 		LinkedPRRefs: slices.Compact(mrRefs),
 	}
+}
+
+func (g *GitLabConnector) fetchIssueNotes(ctx context.Context, encProj string, iid int, issueWebURL string) ([]port.ExternalIssueComment, error) {
+	u := fmt.Sprintf("%s/projects/%s/issues/%d/notes?sort=asc&order_by=created_at&per_page=%d",
+		g.prof.APIBaseURL, encProj, iid, maxSyncedCommentsPerIssue)
+	var raw []glIssueNote
+	if _, _, err := g.doGETPage(ctx, u, &raw); err != nil {
+		return nil, err
+	}
+	out := make([]port.ExternalIssueComment, 0, len(raw))
+	for _, n := range raw {
+		if n.System {
+			continue
+		}
+		body := cleanCommentBody(n.Body)
+		if body == "" || strings.HasPrefix(body, "[NERV Governance]") {
+			continue
+		}
+		cid := ""
+		noteURL := ""
+		if n.ID > 0 {
+			cid = strconv.FormatInt(n.ID, 10)
+			if strings.TrimSpace(issueWebURL) != "" {
+				noteURL = strings.TrimRight(strings.TrimSpace(issueWebURL), "/") + "#note_" + cid
+			}
+		}
+		out = append(out, port.ExternalIssueComment{
+			ID:        cid,
+			Author:    strings.TrimSpace(n.Author.Username),
+			Body:      body,
+			CreatedAt: strings.TrimSpace(n.CreatedAt),
+			URL:       noteURL,
+		})
+	}
+	return out, nil
 }
 
 func (g *GitLabConnector) mapMR(mr glMergeRequest) port.ExternalPREnvelope {

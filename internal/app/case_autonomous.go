@@ -2361,6 +2361,23 @@ func (s *Service) formatLinkedCaseIssueContext(ctx context.Context, c *caseflow.
 			b.WriteString("\n  원문:\n  ")
 			b.WriteString(strings.ReplaceAll(body, "\n", "\n  "))
 		}
+		if len(iss.Comments) > 0 && canIncludeBody {
+			b.WriteString("\n  댓글:")
+			for _, cm := range iss.Comments {
+				author := strings.TrimSpace(cm.Author)
+				if author == "" {
+					author = "unknown"
+				}
+				b.WriteString("\n  - [")
+				b.WriteString(author)
+				if ts := strings.TrimSpace(cm.CreatedAt); ts != "" {
+					b.WriteString(" @ ")
+					b.WriteString(ts)
+				}
+				b.WriteString("] ")
+				b.WriteString(strings.ReplaceAll(strings.TrimSpace(cm.Body), "\n", "\n    "))
+			}
+		}
 	}
 	return b.String()
 }

@@ -418,6 +418,11 @@ public class Cases implements EntryPoint {
                     HTMLElement caseBadge = add(head, "small", Labels.t("cases.s131", "연결 케이스: ") + activeCase);
                     caseBadge.setAttribute("data-tone", "active");
                 }
+                List<JSONValue> issueComments = values(iss, "comments");
+                if (!issueComments.isEmpty()) {
+                    add(head, "small", Labels.t("cases.issueCommentsBadge", "댓글 ") + issueComments.size() + Labels.t("cases.s005", "건"))
+                            .setAttribute("data-tone", "neutral");
+                }
                 if (!finalized) {
                     HTMLElement quickDel = add(head, "md-text-button", Labels.t("cases.quickDismissIssue", "제거"));
                     quickDel.className = "quick-close-issue-btn";
@@ -435,6 +440,30 @@ public class Cases implements EntryPoint {
 
                 add(row, "strong", title).className = "issue-triage-title";
                 externalLinks(row, values(iss, "external_links"));
+
+                if (!issueComments.isEmpty()) {
+                    HTMLDetailsElement commentsBox = (HTMLDetailsElement) add(row, "details", "");
+                    commentsBox.className = "issue-comments-box";
+                    add(commentsBox, "summary", Labels.t("cases.issueCommentsSummary", "동기화된 댓글 보기 (")
+                            + issueComments.size() + Labels.t("cases.s005", "건") + ")");
+                    HTMLElement commentsList = add(commentsBox, "div", "");
+                    commentsList.className = "issue-comments-list";
+                    for (JSONValue cv : issueComments) {
+                        JSONObject cm = cv.isObject();
+                        if (cm == null) continue;
+                        HTMLElement item = add(commentsList, "div", "");
+                        item.className = "issue-comment-item";
+                        HTMLElement meta = add(item, "div", "");
+                        meta.className = "issue-comment-meta";
+                        String author = str(cm, "author");
+                        add(meta, "strong", author.isEmpty() ? "unknown" : author);
+                        String createdAt = str(cm, "created_at");
+                        if (!createdAt.isEmpty()) {
+                            add(meta, "small", createdAt);
+                        }
+                        add(item, "p", str(cm, "body")).className = "issue-comment-body";
+                    }
+                }
 
                 if (!resNote.isEmpty()) {
                     String prefix = closedBy.isEmpty() ? "" : ("[" + closedBy + "] ");
