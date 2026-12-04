@@ -693,12 +693,16 @@ func (s *Service) runCompetitiveFanOutTask(
 			reqSummary = fmt.Sprintf("[후보 %d/%d %s] %s", slot+1, len(producers), prodDel.Name(), reqSummary)
 			var runID string
 			var runOut port.RunOutput
+			ownedRunIDs := make(map[string]struct{})
+			defer s.releaseSteeringLoopRuns(ownedRunIDs)
 			for candTurn := 0; ; candTurn++ {
 				runID = fmt.Sprintf("%s-%s-fan%d", p.CaseID, task.TaskID, slot+1)
 				if candTurn > 0 {
 					runID = fmt.Sprintf("%s-%s-fan%d-n%d", p.CaseID, task.TaskID, slot+1, candTurn)
 				}
-				claimedSteer, _ := s.claimPendingCaseSteering(p.CaseID, seat.Zone, seat.SeatID, task.SessionID, runID)
+				ownedRunIDs[runID] = struct{}{}
+				s.registerSteeringLoopRun(runID)
+				claimedSteer, _ := s.claimPendingCaseSteering(p.CaseID, seat.Zone, seat.SeatID, task.SessionID, runID, ownedRunIDs)
 				turnRecall := recallPrompt
 				if claimedSteer != "" {
 					if turnRecall != "" {
@@ -837,11 +841,12 @@ func (s *Service) runCompetitiveFanOutTask(
 					results[slot] = cr
 					return
 				}
-				if !runOut.NeedsUserInput && candTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(p.CaseID, seat.Zone, seat.SeatID, task.SessionID) {
+				if !runOut.NeedsUserInput && candTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(p.CaseID, seat.Zone, seat.SeatID, task.SessionID, ownedRunIDs) {
 					continue
 				}
 				break
 			}
+			s.releaseSteeringLoopRuns(ownedRunIDs)
 
 			if !task.AllowProtectedPaths {
 				if tampered := diffProtectedCellPaths(wc.Path, protectedBefore); len(tampered) > 0 {

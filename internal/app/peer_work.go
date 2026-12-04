@@ -538,12 +538,16 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 		if writable {
 			before = snapshotProtectedCellPaths(wc.Path)
 		}
+		ownedRunIDs := make(map[string]struct{})
+		defer s.releaseSteeringLoopRuns(ownedRunIDs)
 		for peerTurn := 0; ; peerTurn++ {
 			turnRunID := p.ID
 			if peerTurn > 0 {
 				turnRunID = fmt.Sprintf("%s-n%d", p.ID, peerTurn)
 			}
-			claimedSteer, _ := s.claimPendingPeerSteering(c.ID, g.c.ID, st.Zone, st.SeatID, p.ToSession, turnRunID)
+			ownedRunIDs[turnRunID] = struct{}{}
+			s.registerSteeringLoopRun(turnRunID)
+			claimedSteer, _ := s.claimPendingPeerSteering(c.ID, g.c.ID, st.Zone, st.SeatID, p.ToSession, turnRunID, ownedRunIDs)
 			turnPrompt := basePrompt
 			if claimedSteer != "" {
 				turnPrompt += "\n\n" + claimedSteer
@@ -614,11 +618,12 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			if err != nil {
 				return err
 			}
-			if !out.NeedsUserInput && peerTurn < maxFollowUpNudgeTurns && s.hasPendingPeerSteering(c.ID, g.c.ID, st.Zone, st.SeatID, p.ToSession) {
+			if !out.NeedsUserInput && peerTurn < maxFollowUpNudgeTurns && s.hasPendingPeerSteering(c.ID, g.c.ID, st.Zone, st.SeatID, p.ToSession, ownedRunIDs) {
 				continue
 			}
 			break
 		}
+		s.releaseSteeringLoopRuns(ownedRunIDs)
 		if syncBack != nil {
 			syncBack()
 		}

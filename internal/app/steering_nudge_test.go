@@ -624,6 +624,331 @@ func TestNudgePersistsAcrossRestartAndNoLoss(t *testing.T) {
 	}
 }
 
+func TestNudgeRunIDDisambiguatesParallelRunsOnSameSeatAndSession(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	repo, _ := initBillingRepo(t)
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewMultiRepoProvider(map[string]string{"billing": repo}, "billing", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	prod1 := &steerRecordingDelegate{name: "codex", family: "openai-gpt"}
+	prod2 := &steerRecordingDelegate{name: "agy", family: "google-gemini"}
+	ver := &steerRecordingDelegate{name: "claude", family: "anthropic-claude"}
+	svc := app.NewService(store, declass.New()).
+		WithRepos(map[string]string{"billing": repo}).
+		WithEndpoints([]zone.EndpointProfile{ep}).
+		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
+		WithExecutionEngine(cells, &noopPassRunner{}, map[string]port.DelegateAdapter{"codex": prod1, "agy": prod2, "claude": ver})
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "dev", Zone: zone.Secure, ArchetypeID: archetype.BackendDev, Delegate: "codex",
+		EndpointProfile: ep.Name, RepoID: "billing", AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	c, err := svc.OpenCase(ctx, "CASE-PAR-RUNID", "fan out run_id disambiguation", zone.Secure, 30, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := pact.Pact{
+		SchemaVersion: 1,
+		PactID:        "PACT-PAR-RUNID",
+		Revision:      1,
+		CaseID:        c.ID,
+		Zone:          zone.Secure,
+		OutcomeForecast: pact.OutcomeForecast{
+			Baseline:      map[string]any{},
+			Target:        map[string]any{},
+			BlastRadius:   []string{"services/**"},
+			Compatibility: "backward_compatible",
+			Rollback:      "instant_git_revert",
+		},
+		Tasks: []pact.Task{{
+			TaskID:       "T1",
+			TaskClass:    pact.TaskPatchSmall,
+			Seat:         "dev",
+			SessionID:    "sess-par-1",
+			Zone:         zone.Secure,
+			Mode:         pact.ModeCellExecute,
+			Delegate:     "codex",
+			FanOut:       2,
+			WinnerMetric: "latency_ms",
+			DependsOn:    []string{},
+			HubInputs:    []string{},
+			LocalInputs:  []string{},
+			NonGoals:     []string{"no schema changes"},
+			LocalOutputs: []string{},
+			Handoff:      pact.HandoffSpec{AnswerAs: "patch", SoThat: "tests pass"},
+			Budget:       pact.Budget{MaxMinutes: 15, MaxTokens: 50000, MaxRetries: 0},
+			VerifyCmds:   []pact.VerifyCmd{{RunnerID: "go-test", Cwd: "services/billing"}},
+		}},
+	}
+	ratSHA, err := svc.RatifyPact(ctx, p, "manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fan1Ready := make(chan string, 1)
+	fan2Ready := make(chan string, 1)
+	releaseFan2 := make(chan struct{})
+	releaseFan1 := make(chan struct{})
+	var mu sync.Mutex
+	var fan1Turns, fan2Turns []port.ExecuteRequest
+
+	prod1.execFn = func(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+		mu.Lock()
+		fan1Turns = append(fan1Turns, req)
+		n := len(fan1Turns)
+		mu.Unlock()
+		if n == 1 {
+			fan1Ready <- req.RunID
+			<-releaseFan1
+		}
+		_ = os.WriteFile(filepath.Join(req.CellPath, "services", "fan1.txt"), []byte(fmt.Sprintf("turn-%d", n)), 0o600)
+		return port.RunOutput{Text: fmt.Sprintf("fan1 turn %d", n), ModelFamily: "openai-gpt"}, nil
+	}
+	prod2.execFn = func(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+		mu.Lock()
+		fan2Turns = append(fan2Turns, req)
+		n := len(fan2Turns)
+		mu.Unlock()
+		if n == 1 {
+			fan2Ready <- req.RunID
+			<-releaseFan2
+		}
+		_ = os.WriteFile(filepath.Join(req.CellPath, "services", "fan2.txt"), []byte(fmt.Sprintf("turn-%d", n)), 0o600)
+		return port.RunOutput{Text: fmt.Sprintf("fan2 turn %d", n), ModelFamily: "google-gemini"}, nil
+	}
+
+	var steerRes app.SteerCaseResult
+	var steerErr error
+	var fan1RunID string
+	donePact := make(chan error, 1)
+	go func() {
+		_, err := svc.ExecutePact(ctx, p, ratSHA, app.ExecuteOptions{TargetBranch: "main", DefaultVerifier: "claude"})
+		donePact <- err
+	}()
+
+	fan1RunID = <-fan1Ready
+	<-fan2Ready
+	// Both fan1 and fan2 are running concurrently on the exact same (case_id, seat_id, session_id).
+	steerRes, steerErr = svc.SteerCase(ctx, app.SteerCaseRequest{
+		CaseID: c.ID, RunID: fan1RunID, SeatID: "dev", SessionID: "sess-par-1",
+		Action: "nudge", Directive: "only for fan1 candidate",
+	})
+	// Let fan2 finish FIRST to prove fan2 does NOT steal fan1's run_id-targeted nudge.
+	close(releaseFan2)
+	time.Sleep(60 * time.Millisecond)
+	close(releaseFan1)
+
+	if err := <-donePact; err != nil {
+		t.Fatalf("ExecutePact: %v", err)
+	}
+	if steerErr != nil {
+		t.Fatalf("SteerCase: %v", steerErr)
+	}
+	if steerRes.RunID != fan1RunID || steerRes.TargetRunState != app.TargetRunStateRunning || steerRes.DeliveryStatus != app.SteeringStatusRegistered {
+		t.Fatalf("unexpected steerRes: %+v", steerRes)
+	}
+	if len(fan2Turns) != 1 {
+		t.Fatalf("sibling parallel fan2 must NOT steal fan1's run_id nudge; got %d turns", len(fan2Turns))
+	}
+	if strings.Contains(fan2Turns[0].RecallContext, "only for fan1 candidate") {
+		t.Fatalf("sibling fan2 unexpectedly received fan1 directive")
+	}
+	if len(fan1Turns) != 2 || !strings.Contains(fan1Turns[1].RecallContext, "only for fan1 candidate") {
+		t.Fatalf("expected fan1 to consume its targeted nudge on turn 2; got %d turns: %+v", len(fan1Turns), fan1Turns)
+	}
+	entries, err := svc.ListCaseSteering(ctx, c.ID, zone.Secure)
+	if err != nil || len(entries) != 1 || entries[0].DeliveryStatus != app.SteeringStatusApplied || entries[0].RunID != fan1RunID || entries[0].AppliedRunID != fan1Turns[1].RunID {
+		t.Fatalf("expected applied entry linked to fan1 follow-up run, got %+v err=%v", entries, err)
+	}
+}
+
+func TestNudgeWithCompletedRunIDTracksOutcomeAndRecoversOnNextTurn(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	repo, _ := initBillingRepo(t)
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells, err := cell.NewMultiRepoProvider(map[string]string{"billing": repo}, "billing", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	del := &steerRecordingDelegate{name: "magi"}
+	svc := app.NewService(store, declass.New()).
+		WithRepos(map[string]string{"billing": repo}).
+		WithEndpoints([]zone.EndpointProfile{ep}).
+		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
+		WithExecutionEngine(cells, nil, map[string]port.DelegateAdapter{"magi": del})
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "dev", Zone: zone.Secure, ArchetypeID: archetype.BackendDev, Delegate: "magi",
+		EndpointProfile: ep.Name, RepoID: "billing", AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	c, err := svc.OpenCase(ctx, "CASE-COMP-RUNID", "completed run_id tracking", zone.Secure, 30, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveCaseSteps(c.ID, zone.Secure, []app.CaseStep{
+		{StepID: "step-1", Title: "first step", AssignedSeat: "dev", AssignedSession: "sess-comp-1", Status: "pending"},
+		{StepID: "step-2", Title: "second step", AssignedSeat: "dev", AssignedSession: "sess-comp-1", Status: "pending"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var step1RunID string
+	var lateSteerRes app.SteerCaseResult
+	var step2Turns []port.ExecuteRequest
+	del.execFn = func(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+		if req.Task.TaskID == "step-1" {
+			step1RunID = req.RunID
+		}
+		if req.Task.TaskID == "step-2" {
+			step2Turns = append(step2Turns, req)
+			if len(step2Turns) == 1 {
+				// Simulate a nudge arriving targeting step-1's already-completed run_id!
+				var sErr error
+				lateSteerRes, sErr = svc.SteerCase(ctx, app.SteerCaseRequest{
+					CaseID: c.ID, RunID: step1RunID, SeatID: "dev", SessionID: req.Task.SessionID,
+					Action: "nudge", Directive: "late nudge targeting finished step-1",
+				})
+				if sErr != nil {
+					return port.RunOutput{}, sErr
+				}
+			}
+		}
+		_ = os.WriteFile(filepath.Join(req.CellPath, "services", req.Task.TaskID+".txt"), []byte("ok"), 0o600)
+		return port.RunOutput{Text: "done " + req.Task.TaskID, ModelFamily: "openai-gpt"}, nil
+	}
+
+	res, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: "dev", SessionID: "sess-comp-1"})
+	if err != nil || res.ResultingHillState != caseflow.Verified {
+		t.Fatalf("solve: %+v err=%v", res, err)
+	}
+	if lateSteerRes.RunID != step1RunID || lateSteerRes.TargetRunState != app.TargetRunStateCompleted || lateSteerRes.DeliveryStatus != app.SteeringStatusRegistered {
+		t.Fatalf("expected TargetRunState=completed and DeliveryStatus=registered for late nudge, got %+v", lateSteerRes)
+	}
+	if len(step2Turns) != 2 || !strings.Contains(step2Turns[1].DirectPrompt, "late nudge targeting finished step-1") {
+		t.Fatalf("expected step-2 follow-up to recover late nudge, got %d turns", len(step2Turns))
+	}
+	entries, err := svc.ListCaseSteering(ctx, c.ID, zone.Secure)
+	if err != nil || len(entries) != 1 || entries[0].DeliveryStatus != app.SteeringStatusApplied || entries[0].AppliedRunID != step2Turns[1].RunID {
+		t.Fatalf("expected late nudge to transition to applied on step-2 follow-up, got %+v err=%v", entries, err)
+	}
+}
+
+func TestNudgeBatchLimitLeavesOverflowRegisteredUntilNextTurn(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	del := &steerRecordingDelegate{name: "codex"}
+	svc := app.NewService(store, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{ep}).
+		WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true }).
+		WithExecutionEngine(&noopSteerCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del})
+
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "dev", Zone: zone.Secure, ArchetypeID: archetype.BackendDev, Delegate: "codex",
+		EndpointProfile: ep.Name, AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	c, err := svc.OpenCase(ctx, "CASE-NUDGE-OVERFLOW", "overflow batch test", zone.Secure, 30, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Register 10 directives before the run starts (more than the 8-per-turn prompt cap).
+	for i := 1; i <= 10; i++ {
+		if _, err := svc.SteerCase(ctx, app.SteerCaseRequest{
+			CaseID: c.ID, SeatID: "dev", SessionID: "sess-ovf-1",
+			Action: "nudge", Directive: fmt.Sprintf("DIRECTIVE_ITEM_%02d", i),
+		}); err != nil {
+			t.Fatalf("SteerCase %d: %v", i, err)
+		}
+	}
+
+	var midTurnSnapshot []app.CaseSteeringEntry
+	var turnPrompts []string
+	del.execFn = func(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+		turnPrompts = append(turnPrompts, req.DirectPrompt)
+		if len(turnPrompts) == 1 {
+			// Inspect persisted status during turn 1: ONLY directives 1..8 must be delivered;
+			// directives 9..10 must still be registered (pending)!
+			midTurnSnapshot, _ = svc.ListCaseSteering(ctx, c.ID, zone.Secure)
+		}
+		return port.RunOutput{Text: fmt.Sprintf("turn %d ok", len(turnPrompts)), ModelFamily: "openai-gpt"}, nil
+	}
+
+	res, err := svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: "dev", SessionID: "sess-ovf-1"})
+	if err != nil || res.ResultingHillState != caseflow.Verified {
+		t.Fatalf("solve: %+v err=%v", res, err)
+	}
+	if len(turnPrompts) != 2 {
+		t.Fatalf("expected 2 turns (8 directives + 2 overflow directives), got %d", len(turnPrompts))
+	}
+	if len(midTurnSnapshot) != 10 {
+		t.Fatalf("expected 10 steering entries in snapshot, got %d", len(midTurnSnapshot))
+	}
+	for i := 0; i < 8; i++ {
+		want := fmt.Sprintf("DIRECTIVE_ITEM_%02d", i+1)
+		if !strings.Contains(turnPrompts[0], want) {
+			t.Fatalf("turn 1 prompt missing %s", want)
+		}
+		if midTurnSnapshot[i].DeliveryStatus != app.SteeringStatusDelivered {
+			t.Fatalf("directive %d should be delivered during turn 1, got %+v", i+1, midTurnSnapshot[i])
+		}
+	}
+	for i := 8; i < 10; i++ {
+		want := fmt.Sprintf("DIRECTIVE_ITEM_%02d", i+1)
+		if strings.Contains(turnPrompts[0], want) {
+			t.Fatalf("turn 1 prompt should NOT include overflow %s", want)
+		}
+		if midTurnSnapshot[i].DeliveryStatus != app.SteeringStatusRegistered {
+			t.Fatalf("overflow directive %d MUST remain registered during turn 1, got %+v", i+1, midTurnSnapshot[i])
+		}
+		if !strings.Contains(turnPrompts[1], want) {
+			t.Fatalf("turn 2 prompt missing overflow %s", want)
+		}
+	}
+
+	finalEntries, err := svc.ListCaseSteering(ctx, c.ID, zone.Secure)
+	if err != nil || len(finalEntries) != 10 {
+		t.Fatalf("expected 10 final steering entries, got %+v err=%v", finalEntries, err)
+	}
+	for i, e := range finalEntries {
+		if e.DeliveryStatus != app.SteeringStatusApplied || e.AppliedRunID == "" {
+			t.Fatalf("directive %d not applied after 2 turns: %+v", i+1, e)
+		}
+	}
+	if finalEntries[0].AppliedRunID == finalEntries[8].AppliedRunID {
+		t.Fatalf("expected turn 1 and turn 2 to record distinct AppliedRunIDs: %s vs %s", finalEntries[0].AppliedRunID, finalEntries[8].AppliedRunID)
+	}
+}
+
 type noopSteerCellProvider struct{ root string }
 
 func (p *noopSteerCellProvider) CreateWorkCell(_ context.Context, caseID, taskID string, z zone.Zone, _ string) (port.Cell, error) {
@@ -654,7 +979,7 @@ type noopPassRunner struct{}
 func (r *noopPassRunner) RunTaskChecks(_ context.Context, _ string, t pact.Task) ([]port.RunnerResult, error) {
 	out := make([]port.RunnerResult, 0, len(t.VerifyCmds))
 	for _, vc := range t.VerifyCmds {
-		out = append(out, port.RunnerResult{RunnerID: vc.RunnerID, Passed: true})
+		out = append(out, port.RunnerResult{RunnerID: vc.RunnerID, Passed: true, Output: "latency_ms=12\n"})
 	}
 	return out, nil
 }

@@ -137,13 +137,19 @@ const (
 	SteeringModeInFlight = "in_flight"
 	SteeringModeNextTurn = "next_turn"
 
-	maxFollowUpNudgeTurns = 8
+	TargetRunStateRunning   = "running"
+	TargetRunStateCompleted = "completed"
+	TargetRunStateUnknown   = "unknown"
+
+	maxSteeringDirectivesPerTurn = 8
+	maxFollowUpNudgeTurns        = 8
 )
 
 // CaseSteeringEntry records a pre-decision mid-flight manager intervention (nudge or interrupt+steer) on a Case.
 type CaseSteeringEntry struct {
 	SteerID           string             `json:"steer_id"`
 	CaseID            string             `json:"case_id"`
+	RunID             string             `json:"run_id,omitempty"`
 	SeatID            string             `json:"seat_id,omitempty"`
 	SessionID         string             `json:"session_id,omitempty"`
 	Zone              zone.Zone          `json:"zone"`
@@ -156,8 +162,9 @@ type CaseSteeringEntry struct {
 	PreviousState     caseflow.HillState `json:"previous_state"`
 	ResultingState    caseflow.HillState `json:"resulting_state"`
 	CreatedAt         string             `json:"created_at"`
-	DeliveryStatus    string             `json:"delivery_status,omitempty"` // "registered" | "delivered" | "applied"
-	DeliveryMode      string             `json:"delivery_mode,omitempty"`   // "in_flight" | "next_turn"
+	TargetRunState    string             `json:"target_run_state,omitempty"` // "running" | "completed" | "unknown"
+	DeliveryStatus    string             `json:"delivery_status,omitempty"`  // "registered" | "delivered" | "applied"
+	DeliveryMode      string             `json:"delivery_mode,omitempty"`    // "in_flight" | "next_turn"
 	DeliveredRunID    string             `json:"delivered_run_id,omitempty"`
 	DeliveredAt       string             `json:"delivered_at,omitempty"`
 	AppliedRunID      string             `json:"applied_run_id,omitempty"`
@@ -167,6 +174,7 @@ type CaseSteeringEntry struct {
 // SteerCaseRequest specifies how a manager intervenes on an in-progress Case before a Decision card is reached.
 type SteerCaseRequest struct {
 	CaseID       string `json:"case_id"`
+	RunID        string `json:"run_id,omitempty"`
 	SeatID       string `json:"seat_id,omitempty"`
 	SessionID    string `json:"session_id,omitempty"`
 	Action       string `json:"action"` // "nudge" | "interrupt" | "interrupt_and_steer"
@@ -179,6 +187,8 @@ type SteerCaseResult struct {
 	Entry            CaseSteeringEntry  `json:"entry"`
 	InterruptedCount int                `json:"interrupted_count"`
 	ResultingState   caseflow.HillState `json:"resulting_state"`
+	RunID            string             `json:"run_id,omitempty"`
+	TargetRunState   string             `json:"target_run_state,omitempty"`
 	DeliveryStatus   string             `json:"delivery_status,omitempty"`
 	DeliveryMode     string             `json:"delivery_mode,omitempty"`
 }
@@ -1133,9 +1143,10 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 		}
 	}
 
+	targetRunID := strings.TrimSpace(req.RunID)
 	var agentAck string
 	ackSource := "queued_directive"
-	var deliveryStatus, deliveryMode, deliveredRunID, deliveredAt string
+	var targetRunState, deliveryStatus, deliveryMode, deliveredRunID, deliveredAt string
 	if completedBeforeInterrupt {
 		ackSource = "already_completed"
 		agentAck = fmt.Sprintf("중단 확인 대기 중 케이스 작업이 이미 완료되어 최종 상태(%s)를 유지했습니다.", nextState)
@@ -1155,26 +1166,37 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 			agentAck = "케이스 자동 진행을 일시 정지하고 관리자 조율(coordinating) 상태로 전환했습니다."
 		}
 	} else if directive != "" {
+		if targetRunID != "" {
+			targetRunState = s.resolveTargetRunState(c.ID, c.Zone, targetRunID)
+		}
 		if action == "nudge" {
-			if targetRunID, ok := s.tryInFlightSteer(ctx, c.ID, chosenSeat.SeatID, sessID, directive); ok {
+			if inFlightRunID, ok := s.tryInFlightSteer(ctx, c.ID, targetRunID, chosenSeat.SeatID, sessID, directive); ok {
 				ackSource = "in_flight_steer"
 				deliveryStatus = SteeringStatusDelivered
 				deliveryMode = SteeringModeInFlight
-				deliveredRunID = targetRunID
+				deliveredRunID = inFlightRunID
 				deliveredAt = time.Now().Format(time.RFC3339)
-				agentAck = fmt.Sprintf("실행 중인 작업(%s)에 지시를 즉시 전달했습니다.", targetRunID)
+				if targetRunID != "" {
+					targetRunState = TargetRunStateRunning
+				}
+				agentAck = fmt.Sprintf("실행 중인 작업(%s)에 지시를 즉시 전달했습니다.", inFlightRunID)
 			}
 		}
 		if deliveryStatus == "" {
 			deliveryStatus = SteeringStatusRegistered
 			deliveryMode = SteeringModeNextTurn
-			agentAck = "다음 실행 턴에 반영할 지시로 등록했습니다."
+			if targetRunID != "" && targetRunState == TargetRunStateCompleted {
+				agentAck = fmt.Sprintf("대상 실행(%s)이 종료되어 같은 세션의 다음 실행 턴에 반영할 지시로 등록했습니다.", targetRunID)
+			} else {
+				agentAck = "다음 실행 턴에 반영할 지시로 등록했습니다."
+			}
 		}
 	}
 
 	entry := CaseSteeringEntry{
 		SteerID:           steerID,
 		CaseID:            c.ID,
+		RunID:             targetRunID,
 		SeatID:            chosenSeat.SeatID,
 		SessionID:         sessID,
 		Zone:              c.Zone,
@@ -1187,6 +1209,7 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 		PreviousState:     prevState,
 		ResultingState:    nextState,
 		CreatedAt:         time.Now().Format(time.RFC3339),
+		TargetRunState:    targetRunState,
 		DeliveryStatus:    deliveryStatus,
 		DeliveryMode:      deliveryMode,
 		DeliveredRunID:    deliveredRunID,
@@ -1201,6 +1224,8 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 		Entry:            entry,
 		InterruptedCount: len(interruptedIDs),
 		ResultingState:   nextState,
+		RunID:            entry.RunID,
+		TargetRunState:   entry.TargetRunState,
 		DeliveryStatus:   entry.DeliveryStatus,
 		DeliveryMode:     entry.DeliveryMode,
 	}, nil
@@ -1295,8 +1320,8 @@ func formatSteeringEntries(entries []CaseSteeringEntry) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	if len(lines) > 8 {
-		lines = lines[len(lines)-8:]
+	if len(lines) > maxSteeringDirectivesPerTurn {
+		lines = lines[len(lines)-maxSteeringDirectivesPerTurn:]
 	}
 	return "[관리자 실시간 방향 교정 지시 - 최우선 준수]" + "\n" + strings.Join(lines, "\n")
 }
@@ -1322,7 +1347,62 @@ func (s *Service) isRunActive(runID string) bool {
 	return false
 }
 
-func (s *Service) tryInFlightSteer(ctx context.Context, caseID, seatID, sessionID, directive string) (string, bool) {
+func (s *Service) registerSteeringLoopRun(runID string) {
+	if strings.TrimSpace(runID) == "" {
+		return
+	}
+	s.inquiryMu.Lock()
+	if s.activeSteeringLoops == nil {
+		s.activeSteeringLoops = make(map[string]struct{})
+	}
+	s.activeSteeringLoops[runID] = struct{}{}
+	s.inquiryMu.Unlock()
+}
+
+func (s *Service) releaseSteeringLoopRuns(owned map[string]struct{}) {
+	if len(owned) == 0 {
+		return
+	}
+	s.inquiryMu.Lock()
+	for id := range owned {
+		delete(s.activeSteeringLoops, id)
+	}
+	s.inquiryMu.Unlock()
+}
+
+func (s *Service) isSteeringLoopActive(runID string) bool {
+	if strings.TrimSpace(runID) == "" {
+		return false
+	}
+	s.inquiryMu.Lock()
+	_, ok := s.activeSteeringLoops[runID]
+	s.inquiryMu.Unlock()
+	return ok
+}
+
+func (s *Service) resolveTargetRunState(caseID string, caseZone zone.Zone, runID string) string {
+	cleanRunID := strings.TrimSpace(runID)
+	if cleanRunID == "" {
+		return ""
+	}
+	if s.isRunActive(cleanRunID) || s.isSteeringLoopActive(cleanRunID) {
+		return TargetRunStateRunning
+	}
+	s.inquiryMu.Lock()
+	_, done := s.completedSteerRuns[cleanRunID]
+	s.inquiryMu.Unlock()
+	if done {
+		return TargetRunStateCompleted
+	}
+	for _, out := range s.readCaseOutputEntries(caseZone, caseID) {
+		if out.RunID == cleanRunID {
+			return TargetRunStateCompleted
+		}
+	}
+	return TargetRunStateUnknown
+}
+
+func (s *Service) tryInFlightSteer(ctx context.Context, caseID, targetRunID, seatID, sessionID, directive string) (string, bool) {
 	if len(s.delegates) == 0 || strings.TrimSpace(directive) == "" {
 		return "", false
 	}
@@ -1331,6 +1411,9 @@ func (s *Service) tryInFlightSteer(ctx context.Context, caseID, seatID, sessionI
 	for _, ent := range s.activeRuns {
 		info := ent.info
 		if info.CaseID != caseID || info.Mode == "pipeline" || info.Delegate == "" || info.Delegate == "coordinator" {
+			continue
+		}
+		if targetRunID != "" && info.RunID != targetRunID {
 			continue
 		}
 		if seatID != "" && info.SeatID != seatID {
@@ -1363,6 +1446,28 @@ func (s *Service) tryInFlightSteer(ctx context.Context, caseID, seatID, sessionI
 	return target.RunID, true
 }
 
+func (s *Service) steeringEntryMatchesRunLocked(e CaseSteeringEntry, ownedRunIDs map[string]struct{}) bool {
+	targetRunID := strings.TrimSpace(e.RunID)
+	if targetRunID == "" {
+		return true
+	}
+	if ownedRunIDs != nil {
+		if _, ok := ownedRunIDs[targetRunID]; ok {
+			return true
+		}
+	}
+	// If another live parallel run/loop owns targetRunID, never steal it into a sibling run.
+	if _, liveLoop := s.activeSteeringLoops[targetRunID]; liveLoop {
+		return false
+	}
+	if s.isRunActive(targetRunID) {
+		return false
+	}
+	// Target run/loop is no longer alive (e.g., finished before case ended or crashed before restart):
+	// allow the next turn in the same case/seat/session to recover and apply it cleanly.
+	return true
+}
+
 func (s *Service) steeringEntryIsPending(e CaseSteeringEntry, currentRunID string) bool {
 	if strings.TrimSpace(e.Directive) == "" {
 		return false
@@ -1385,22 +1490,32 @@ func (s *Service) zonesForSteeringTarget(targetZone zone.Zone) []zone.Zone {
 	return []zone.Zone{zone.Open}
 }
 
-// claimPendingCaseSteering atomically claims unapplied steering directives for a turn,
-// marks them as delivered (`next_turn`) for runID, and returns the formatted prompt block.
-func (s *Service) claimPendingCaseSteering(caseID string, targetZone zone.Zone, seatID, sessionID, runID string) (string, []CaseSteeringEntry) {
-	return s.claimPendingCaseSteeringFiltered(caseID, targetZone, seatID, sessionID, runID, false)
+// claimPendingCaseSteering atomically claims up to maxSteeringDirectivesPerTurn unapplied steering directives
+// for a turn, marks ONLY those prompt-included directives as delivered (`next_turn`) for runID, and leaves any
+// overflow directives in `registered` state for subsequent turns.
+func (s *Service) claimPendingCaseSteering(caseID string, targetZone zone.Zone, seatID, sessionID, runID string, ownedRunIDs map[string]struct{}) (string, []CaseSteeringEntry) {
+	return s.claimPendingCaseSteeringFiltered(caseID, targetZone, seatID, sessionID, runID, ownedRunIDs, false, maxSteeringDirectivesPerTurn)
 }
 
-func (s *Service) claimPendingCaseSteeringFiltered(caseID string, targetZone zone.Zone, seatID, sessionID, runID string, requireExplicitTarget bool) (string, []CaseSteeringEntry) {
+func (s *Service) claimPendingCaseSteeringFiltered(caseID string, targetZone zone.Zone, seatID, sessionID, runID string, ownedRunIDs map[string]struct{}, requireExplicitTarget bool, limit int) (string, []CaseSteeringEntry) {
+	if limit <= 0 {
+		return "", nil
+	}
 	s.inquiryMu.Lock()
 	var claimed []CaseSteeringEntry
 	now := time.Now().Format(time.RFC3339)
 	for _, z := range s.zonesForSteeringTarget(targetZone) {
+		if len(claimed) >= limit {
+			break
+		}
 		for _, e := range s.readCaseSteeringEntriesLocked(z, caseID) {
-			if requireExplicitTarget && e.SeatID == "" && e.SessionID == "" {
+			if len(claimed) >= limit {
+				break
+			}
+			if requireExplicitTarget && e.SeatID == "" && e.SessionID == "" && e.RunID == "" {
 				continue
 			}
-			if !steeringEntryMatchesSession(e, seatID, sessionID) || !s.steeringEntryIsPending(e, runID) {
+			if !steeringEntryMatchesSession(e, seatID, sessionID) || !s.steeringEntryMatchesRunLocked(e, ownedRunIDs) || !s.steeringEntryIsPending(e, runID) {
 				continue
 			}
 			e.DeliveryStatus = SteeringStatusDelivered
@@ -1419,19 +1534,19 @@ func (s *Service) claimPendingCaseSteeringFiltered(caseID string, targetZone zon
 	return formatSteeringEntries(claimed), claimed
 }
 
-func (s *Service) hasPendingCaseSteering(caseID string, targetZone zone.Zone, seatID, sessionID string) bool {
-	return s.hasPendingCaseSteeringFiltered(caseID, targetZone, seatID, sessionID, false)
+func (s *Service) hasPendingCaseSteering(caseID string, targetZone zone.Zone, seatID, sessionID string, ownedRunIDs map[string]struct{}) bool {
+	return s.hasPendingCaseSteeringFiltered(caseID, targetZone, seatID, sessionID, ownedRunIDs, false)
 }
 
-func (s *Service) hasPendingCaseSteeringFiltered(caseID string, targetZone zone.Zone, seatID, sessionID string, requireExplicitTarget bool) bool {
+func (s *Service) hasPendingCaseSteeringFiltered(caseID string, targetZone zone.Zone, seatID, sessionID string, ownedRunIDs map[string]struct{}, requireExplicitTarget bool) bool {
 	s.inquiryMu.Lock()
 	defer s.inquiryMu.Unlock()
 	for _, z := range s.zonesForSteeringTarget(targetZone) {
 		for _, e := range s.readCaseSteeringEntriesLocked(z, caseID) {
-			if requireExplicitTarget && e.SeatID == "" && e.SessionID == "" {
+			if requireExplicitTarget && e.SeatID == "" && e.SessionID == "" && e.RunID == "" {
 				continue
 			}
-			if steeringEntryMatchesSession(e, seatID, sessionID) && s.steeringEntryIsPending(e, "") {
+			if steeringEntryMatchesSession(e, seatID, sessionID) && s.steeringEntryMatchesRunLocked(e, ownedRunIDs) && s.steeringEntryIsPending(e, "") {
 				return true
 			}
 		}
@@ -1439,23 +1554,24 @@ func (s *Service) hasPendingCaseSteeringFiltered(caseID string, targetZone zone.
 	return false
 }
 
-func (s *Service) claimPendingPeerSteering(childCaseID, parentCaseID string, targetZone zone.Zone, seatID, sessionID, runID string) (string, []CaseSteeringEntry) {
-	_, childClaimed := s.claimPendingCaseSteeringFiltered(childCaseID, targetZone, seatID, sessionID, runID, false)
+func (s *Service) claimPendingPeerSteering(childCaseID, parentCaseID string, targetZone zone.Zone, seatID, sessionID, runID string, ownedRunIDs map[string]struct{}) (string, []CaseSteeringEntry) {
+	_, childClaimed := s.claimPendingCaseSteeringFiltered(childCaseID, targetZone, seatID, sessionID, runID, ownedRunIDs, false, maxSteeringDirectivesPerTurn)
 	var all []CaseSteeringEntry
 	all = append(all, childClaimed...)
-	if parentCaseID != "" && parentCaseID != childCaseID {
-		_, parentClaimed := s.claimPendingCaseSteeringFiltered(parentCaseID, targetZone, seatID, sessionID, runID, true)
+	remaining := maxSteeringDirectivesPerTurn - len(all)
+	if remaining > 0 && parentCaseID != "" && parentCaseID != childCaseID {
+		_, parentClaimed := s.claimPendingCaseSteeringFiltered(parentCaseID, targetZone, seatID, sessionID, runID, ownedRunIDs, true, remaining)
 		all = append(all, parentClaimed...)
 	}
 	return formatSteeringEntries(all), all
 }
 
-func (s *Service) hasPendingPeerSteering(childCaseID, parentCaseID string, targetZone zone.Zone, seatID, sessionID string) bool {
-	if s.hasPendingCaseSteeringFiltered(childCaseID, targetZone, seatID, sessionID, false) {
+func (s *Service) hasPendingPeerSteering(childCaseID, parentCaseID string, targetZone zone.Zone, seatID, sessionID string, ownedRunIDs map[string]struct{}) bool {
+	if s.hasPendingCaseSteeringFiltered(childCaseID, targetZone, seatID, sessionID, ownedRunIDs, false) {
 		return true
 	}
 	if parentCaseID != "" && parentCaseID != childCaseID {
-		return s.hasPendingCaseSteeringFiltered(parentCaseID, targetZone, seatID, sessionID, true)
+		return s.hasPendingCaseSteeringFiltered(parentCaseID, targetZone, seatID, sessionID, ownedRunIDs, true)
 	}
 	return false
 }

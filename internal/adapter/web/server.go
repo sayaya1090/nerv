@@ -3404,6 +3404,7 @@ func (s *Server) handleSteerCase(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.svc.SteerCase(r.Context(), app.SteerCaseRequest{
 		CaseID:       caseID,
+		RunID:        req.RunID,
 		SeatID:       req.SeatID,
 		SessionID:    req.SessionID,
 		Action:       req.Action,

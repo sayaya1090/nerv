@@ -133,6 +133,7 @@ type Service struct {
 	memSeatInquiries      map[string][]SeatInquiry
 	memCaseSteering       map[string][]CaseSteeringEntry
 	completedSteerRuns    map[string]string
+	activeSteeringLoops   map[string]struct{}
 	memCaseOutputs        map[string][]CaseAgentOutputEntry
 	memCaseSteps          map[string][]CaseStep
 	memCaseArchives       map[string]CaseArchiveMeta
@@ -205,6 +206,7 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 		memSeatInquiries:    make(map[string][]SeatInquiry),
 		memCaseSteering:     make(map[string][]CaseSteeringEntry),
 		completedSteerRuns:  make(map[string]string),
+		activeSteeringLoops: make(map[string]struct{}),
 		memCaseOutputs:      make(map[string][]CaseAgentOutputEntry),
 		memCaseSteps:        make(map[string][]CaseStep),
 		memCaseArchives:     make(map[string]CaseArchiveMeta),

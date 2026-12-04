@@ -1504,12 +1504,16 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 		if reqSummary == "" {
 			reqSummary = task.TaskID
 		}
+		ownedRunIDs := make(map[string]struct{})
+		defer s.releaseSteeringLoopRuns(ownedRunIDs)
 		for nudgeTurn := 0; ; nudgeTurn++ {
 			runID = fmt.Sprintf("%s-%s-try%d", p.CaseID, task.TaskID, attempt)
 			if nudgeTurn > 0 {
 				runID = fmt.Sprintf("%s-%s-try%d-n%d", p.CaseID, task.TaskID, attempt, nudgeTurn)
 			}
-			claimedSteer, _ := s.claimPendingCaseSteering(p.CaseID, seat.Zone, seat.SeatID, effectiveSessionID, runID)
+			ownedRunIDs[runID] = struct{}{}
+			s.registerSteeringLoopRun(runID)
+			claimedSteer, _ := s.claimPendingCaseSteering(p.CaseID, seat.Zone, seat.SeatID, effectiveSessionID, runID, ownedRunIDs)
 			turnRecallPrompt := combineRecall(claimedSteer)
 			var reqPromptLines []string
 			reqPromptLines = append(reqPromptLines, fmt.Sprintf("Task: %s (seat=%s, mode=%s)", task.TaskID, task.Seat, task.Mode))
@@ -1685,11 +1689,12 @@ func (s *Service) runSinglePactTask(env *pactExecutionEnv, runCtx context.Contex
 			}
 			// Consume any nudge that arrived during this Pact producer turn in the same
 			// work cell and session before committing and running verification gates.
-			if !runOut.NeedsUserInput && nudgeTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(p.CaseID, seat.Zone, seat.SeatID, effectiveSessionID) {
+			if !runOut.NeedsUserInput && nudgeTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(p.CaseID, seat.Zone, seat.SeatID, effectiveSessionID, ownedRunIDs) {
 				continue
 			}
 			break
 		}
+		s.releaseSteeringLoopRuns(ownedRunIDs)
 
 		if !task.AllowProtectedPaths {
 			if tampered := diffProtectedCellPaths(workCell.Path, protectedBefore); len(tampered) > 0 {

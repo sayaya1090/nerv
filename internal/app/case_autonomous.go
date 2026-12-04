@@ -1174,12 +1174,16 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	var incompleteReason string
 	var mergeSHA string
 
+	ownedRunIDs := make(map[string]struct{})
+	defer s.releaseSteeringLoopRuns(ownedRunIDs)
 	retried := false
 	for nudgeTurn := 0; ; nudgeTurn++ {
 		runID = fmt.Sprintf("%s-solve-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano())
+		ownedRunIDs[runID] = struct{}{}
+		s.registerSteeringLoopRun(runID)
 		var claimedSteer string
 		if !req.ResetFresh || nudgeTurn > 0 {
-			claimedSteer, _ = s.claimPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID, runID)
+			claimedSteer, _ = s.claimPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID, runID, ownedRunIDs)
 		}
 		if nudgeTurn == 0 {
 			turnPrompt = directPrompt
@@ -1344,7 +1348,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 		// A nudge can arrive after this turn's prompt was built. Give it a turn in
 		// the same checkout and session before accepting or integrating the previous result.
-		if !out.NeedsUserInput && nudgeTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID) {
+		if !out.NeedsUserInput && nudgeTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID, ownedRunIDs) {
 			continue
 		}
 
@@ -1855,10 +1859,14 @@ func (s *Service) solveCaseBySteps(
 		var out port.RunOutput
 		var excerptText string
 		stepReassigned := false
+		stepOwnedRunIDs := make(map[string]struct{})
+		defer s.releaseSteeringLoopRuns(stepOwnedRunIDs)
 
 		for stepTurn := 0; ; stepTurn++ {
 			runID = fmt.Sprintf("%s-%s-%x", c.ID, workingSteps[i].StepID, time.Now().UTC().UnixNano())
-			claimedSteer, _ := s.claimPendingCaseSteering(c.ID, stepSeat.Zone, stepSeat.SeatID, stepSessID, runID)
+			stepOwnedRunIDs[runID] = struct{}{}
+			s.registerSteeringLoopRun(runID)
+			claimedSteer, _ := s.claimPendingCaseSteering(c.ID, stepSeat.Zone, stepSeat.SeatID, stepSessID, runID, stepOwnedRunIDs)
 			if stepTurn == 0 {
 				stepPrompt = baseStepPrompt
 				if claimedSteer != "" {
@@ -2004,11 +2012,12 @@ func (s *Service) solveCaseBySteps(
 			}
 			// A nudge can arrive during any step (including the final step). Consume it in the
 			// same checkout and session before committing, merging, or finalizing the step.
-			if !out.NeedsUserInput && stepTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(c.ID, stepSeat.Zone, stepSeat.SeatID, stepSessID) {
+			if !out.NeedsUserInput && stepTurn < maxFollowUpNudgeTurns && s.hasPendingCaseSteering(c.ID, stepSeat.Zone, stepSeat.SeatID, stepSessID, stepOwnedRunIDs) {
 				continue
 			}
 			break
 		}
+		s.releaseSteeringLoopRuns(stepOwnedRunIDs)
 		if stepReassigned {
 			release()
 			continue
