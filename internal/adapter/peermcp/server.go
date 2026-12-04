@@ -176,7 +176,7 @@ func toolsList() []any {
 						"value":       strField("Single value to populate when type='fill' with 'selector'. Works for text inputs, dropdowns (option value or label), checkboxes/switches ('true'/'false'), individual chips ('true'/'false'), or chip containers (comma-separated chip keys/labels, e.g. 'vision_input,image_gen' or 'CASE-18,CASE-19')."),
 						"fields": map[string]any{
 							"type":                 "object",
-							"description":          "Map of {CSS selector: value} to populate multiple form controls (text fields, dropdowns, chips, checkboxes) in one 'fill' command (e.g. {'#new-seat-provider': 'google', '#new-seat-capabilities': 'vision_input', '#new-seat-responsibility': '...'}). Parent dropdowns are applied before dependent selects automatically. Sensitive password/secret fields are rejected.",
+							"description":          "Map of {CSS selector: value} to populate multiple form controls (text fields, dropdowns, chips, checkboxes) in one 'fill' command (e.g. {'#workspace-name': '커머스팀', '#workspace-repos': 'nerv', '#workspace-seats': 'magi'}). Always inspect live IDs via nerv_workspace_overview first so you populate ALL required fields including chip groups and dropdowns, not just text inputs. Parent dropdowns are applied before dependent selects automatically. Sensitive password/secret fields are rejected.",
 							"additionalProperties": map[string]any{"type": "string"},
 						},
 						"style":       enumField([]string{"coachmark", "spotlight", "pulse"}, "Visual style for 'attention': 'spotlight' dims everything else to draw strong focus, 'coachmark' shows a non-dimming callout bubble, 'pulse' flashes the border."),

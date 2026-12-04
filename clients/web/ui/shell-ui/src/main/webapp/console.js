@@ -2763,6 +2763,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
     }
+    // Wait for async workspace/user chip sets on /settings to finish hydrating before filling
+    if (/^#(workspace-|seat-owners)/.test(selector) && appPath() === "/settings") {
+      const start = Date.now();
+      while (Date.now() - start < 2500) {
+        const seatsBox = $("workspace-seats");
+        const reposBox = $("workspace-repos");
+        const ready =
+          (seatsBox && seatsBox.querySelector("md-filter-chip, .panel-sub")) ||
+          (reposBox && reposBox.querySelector("md-filter-chip, .panel-sub"));
+        if (ready) break;
+        await new Promise(r => setTimeout(r, 100));
+      }
+    }
   }
 
   function fillFieldPriority(selector) {

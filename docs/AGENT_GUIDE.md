@@ -59,7 +59,7 @@
 | 담당 에이전트 등록 | `/seats` | `#new-seat-id`, `#new-seat-archetype` (드롭다운), `#new-seat-route` (드롭다운), `#new-seat-provider` (드롭다운), `#new-seat-model-select` (드롭다운), `#new-seat-model`, `#new-seat-start-dir`, `#new-seat-capabilities` (칩 그룹, 예: `vision_input,image_gen`), `#new-seat-ns`, `#new-seat-responsibility`, `#new-seat-instructions` | `#submit-new-seat` |
 | 새 릴리즈 등록 | `/releases` | `#new-rel-project` (배포 대상 드롭다운), `.rel-case-chips` (포함 케이스 칩 그룹, 예: `CASE-18,CASE-19`) | `#submit-new-release` |
 | 배포 대상 등록/편집 | `/releases` | `#proj-repo` (드롭다운/텍스트), `#proj-workspace` (드롭다운), `#proj-name`, `#proj-id`, `#proj-branch`, `#proj-env` (드롭다운), `#proj-strategy` (드롭다운), `#proj-canary-win`, `#proj-desc`, `#proj-ci` (드롭다운), `#proj-planner` (드롭다운), `#proj-gitops` (드롭다운), `#proj-gitops-app`, `#proj-canary` (드롭다운) | `#proj-submit-btn` |
-| 워크스페이스 구성 | `/settings` | `#workspace-name`, `#workspace-id`, `#workspace-repos` (저장소 칩 그룹, 쉼표 구분), `#workspace-seats` (에이전트 칩 그룹, 쉼표 구분) | `#workspace-form` |
+| 워크스페이스 구성 | `/settings` | `#workspace-name` (필수), `#workspace-id` (비우면 자동 생성), `#workspace-repos` (저장소 칩 그룹, `nerv_workspace_overview`로 실제 저장소 ID 조회 후 쉼표 구분 지정), `#workspace-seats` (에이전트 칩 그룹, **최소 1개 필수**, `nerv_workspace_overview`로 실제 에이전트 ID 조회 후 쉼표 구분 지정) | `#workspace-form` |
 | 저장소 추가 (`[repos.*]`) | `/settings` | `#add-repo-id`, `#add-repo-path` | `#add-repo-btn` |
 | 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider` (드롭다운), `#add-int-name`, `#add-int-url`, `#add-int-target`, `#add-int-auth` | `#add-int-btn` |
 | 사용자 계정 추가 | `/settings` | `#user-type` (드롭다운), `#user-subject`, `#user-role` (드롭다운), `#user-scope` (드롭다운), `#seat-owners` (담당 에이전트 칩 그룹) | `#user-form` |
@@ -76,6 +76,6 @@
   - 추측하지 말고 `nerv_workspace_overview`, `nerv_case_overview`, `nerv_release_overview`로 실제 상태를 먼저 조회합니다.
   - 화면 위치나 특정 항목을 안내할 때는 `nerv_ui_guide`(`navigate` + `attention` spotlight/coachmark)를 함께 호출합니다.
   - 절차, 온보딩, 설정 순서, 워크플로를 설명할 때는 `nerv_ui_guide`의 `commands` 배열에 여러 `navigate` + `attention`(필요 시 `fill` 포함)을 순서대로 담아 **시퀀셜 단계별 투어**로 제공합니다. `attention`이 2개 이상이면 콘솔이 자동으로 `단계 1/N -> 다음 -> 완료` 인터랙티브 안내를 실행합니다.
-  - 사용자가 예시 값 입력이나 폼 세팅을 요청하면 `nerv_ui_guide`의 `fill` 명령으로 값을 채운 뒤 제출 버튼에 `attention`을 띄워 사용자가 검토하고 직접 저장하게 합니다. 비밀번호나 시크릿 필드는 채우지 않고, 폼을 자동 제출하지 않습니다.
+  - 사용자가 예시 값 입력이나 폼 세팅을 요청하면 먼저 `nerv_workspace_overview` 등으로 실제 저장소/에이전트/배포 대상 ID를 조회한 뒤, `nerv_ui_guide`의 `fill` 명령으로 텍스트 필드뿐 아니라 필수 드롭다운과 칩 그룹(`#workspace-repos`, `#workspace-seats`, `#new-seat-capabilities` 등)까지 빠짐없이 채우고 제출 버튼에 `attention`을 띄웁니다. 비밀번호나 시크릿 필드는 채우지 않고, 폼을 자동 제출하지 않습니다.
   - 흐름, 아키텍처, 상태 전이 설명에는 `nerv_render_diagram` 또는 Mermaid 코드 블록을 활용합니다.
   - 수정 요청 시 요청한 범위만 변경하고 첫 줄에 한 줄로 요약하며, 배포 확정 등 다음 단계로 자동 진행하지 않습니다.
