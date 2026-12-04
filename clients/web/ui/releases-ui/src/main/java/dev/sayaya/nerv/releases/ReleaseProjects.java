@@ -134,7 +134,8 @@ final class ReleaseProjects {
             if (!registeredRepos.contains(r)) unregisteredRepos.add(r);
         }
 
-        if (Host.canManage() && !formOpen) {
+        boolean canManage = Host.canManage() || bool(payload, "can_manage_workspace_targets");
+        if (canManage && !formOpen) {
             String firstSuggestion = unregisteredRepos.isEmpty()
                     ? (allRepos.isEmpty() ? "" : allRepos.get(0))
                     : unregisteredRepos.get(0);
@@ -143,7 +144,7 @@ final class ReleaseProjects {
         }
 
         // Quick-add recommendation strip for unregistered repositories
-        if (Host.canManage() && !formOpen && !unregisteredRepos.isEmpty()) {
+        if (canManage && !formOpen && !unregisteredRepos.isEmpty()) {
             HTMLElement suggestBar = add(section, "div", "");
             suggestBar.className = "proj-suggest-bar";
             add(suggestBar, "span", Labels.t("releases.proj.unregisteredHint", "추천 - 미등록 저장소로 배포 대상 추가:")).className = "proj-suggest-label";
@@ -158,7 +159,7 @@ final class ReleaseProjects {
             }
         }
 
-        if (Host.canManage() && formOpen) {
+        if (canManage && formOpen) {
             JSONObject editing = null;
             if (!editingProjectId.isEmpty()) {
                 for (JSONObject p : projects) {
@@ -178,7 +179,7 @@ final class ReleaseProjects {
             add(emptyCard, "h3", Labels.t("releases.proj.emptyTitle", "등록된 배포 대상이 없습니다"));
             add(emptyCard, "p", Labels.t("releases.proj.emptyDesc",
                     "릴리즈 저장소를 선택하면 커넥터와 검증 마일스톤을 자동으로 추천해 드립니다. 한 번 추가하면 릴리즈를 1클릭으로 시작할 수 있습니다."));
-            if (Host.canManage()) {
+            if (canManage) {
                 String first = allRepos.isEmpty() ? "" : allRepos.get(0);
                 actionWithIcon(emptyCard, Labels.t("releases.proj.emptyCta", "배포 대상 추가"),
                         () -> openNewForm(payload, first), true, Icons.PLUS, false).id = "proj-empty-new-btn";
@@ -190,12 +191,12 @@ final class ReleaseProjects {
             HTMLElement grid = add(section, "div", "");
             grid.className = "proj-grid";
             for (JSONObject p : projects) {
-                renderProjectCard(grid, p);
+                renderProjectCard(grid, p, canManage);
             }
         }
     }
 
-    private void renderProjectCard(HTMLElement grid, JSONObject proj) {
+    private void renderProjectCard(HTMLElement grid, JSONObject proj, boolean canManage) {
         String pid = str(proj, "project_id").trim();
         String name = str(proj, "name").trim();
         if (name.isEmpty()) name = pid;
@@ -291,7 +292,7 @@ final class ReleaseProjects {
             renderValidationReport(card, report);
         }
 
-        if (Host.canManage()) {
+        if (canManage) {
             HTMLElement actions = add(card, "div", "");
             actions.className = "proj-card-actions";
             final String targetPid = pid;

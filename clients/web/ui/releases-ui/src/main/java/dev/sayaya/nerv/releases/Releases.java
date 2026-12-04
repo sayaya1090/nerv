@@ -93,15 +93,16 @@ public class Releases implements EntryPoint {
         List<JSONObject> connectorCI = objects(payload, "connector_ci");
         boolean hasConnectorCI = bool(payload, "has_connector_ci");
 
-        if (Host.canManage() || !projects.isEmpty()) {
+        boolean canManageTargets = Host.canManage() || bool(payload, "can_manage_workspace_targets");
+        if (canManageTargets || !projects.isEmpty()) {
             panel("tabs", () -> renderTabBar(releases.size(), projects.size()),
-                    activeTab, releases.size(), projects.size(), Host.canManage());
+                    activeTab, releases.size(), projects.size(), canManageTargets);
         } else {
             activeTab = "board";
         }
         if ("projects".equals(activeTab)) {
             panel("projects", () -> projectManager.render(payload, projects),
-                    projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"),
+                    projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"), canManageTargets,
                     projectManager.isFormOpen(), projectManager.editingProjectId(), projectManager.draftRepoId(), projectManager.validationCount());
             syncActiveTabPanels();
             return;

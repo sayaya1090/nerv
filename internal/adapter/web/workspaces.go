@@ -159,9 +159,6 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			{ID: "cases", Title: "케이스", Path: "/cases", Badge: caseBadge},
 			{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases"},
 		}
-		if z == zone.Secure {
-			menus = append(menus, MenuEntry{ID: "projects", Title: "프로젝트", Path: "/projects"})
-		}
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "can_operate": current.Role != "viewer", "node_admin": nodeAdmin, "workspace": current, "workspaces": choices, "can_switch_zone": s.authenticate(r) != privOpenOnly, "menus": menus})
 	case r.URL.Path == "/api/remote-handoffs" && (r.Method == "GET" || r.Method == "POST"):
 		s.remoteInbox(w, r)
@@ -517,7 +514,18 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		profiles := slices.DeleteFunc(s.svc.ListProjects(z), func(p delivery.Project) bool { return p.WorkspaceID != current.ID })
 		ws, _ := s.svc.Workspace(current.ID)
 		targets := slices.DeleteFunc(slices.Clone(profiles), func(p delivery.Project) bool { return !slices.Contains(ws.Repositories, p.RepoID) })
-		planners := map[string]string{}
+		wsConns := s.svc.WorkspaceConnectors(ws, z)
+		allSeats, _ := s.svc.ListSeats(r.Context(), z)
+		wsSeats := map[string]archetype.Seat{}
+		wsSeatIDs := make([]string, 0, len(ws.Seats))
+		for _, sid := range ws.Seats {
+			if st, ok := allSeats[sid]; ok {
+				wsSeats[sid] = st
+				wsSeatIDs = append(wsSeatIDs, sid)
+			}
+		}
+		slices.Sort(wsSeatIDs)
+		repoHeads, planners := s.buildRepoReleaseDefaults(r.Context(), z, ws.Repositories, wsConns, wsSeats)
 		for _, p := range profiles {
 			if p.DefaultPlannerSeat != "" && p.Zone == z {
 				planners[p.RepoID] = p.DefaultPlannerSeat
@@ -548,13 +556,62 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				items = append(items, map[string]string{"issue_id": issue.IssueID, "title": issue.Title, "status": string(issue.Status), "active_case_id": issue.ActiveCaseID})
 			}
 		}
-		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "releases": rows, "projects": profiles, "workspace_contexts": workspaceContexts([]workspace.Workspace{ws}, z), "target_projects": targetProjectMap([]workspace.Workspace{ws}, z), "release_targets": s.releaseTargetDefaults(r.Context(), targets, rels, z), "today": time.Now().Format("2006-01-02"), "cases": cases, "issues": items, "release_planners": planners, "can_rollback_workspace_release": current.Role == "admin" && z == zone.Secure, "can_operate_workspace_release": current.Role != "viewer" && z == zone.Secure, "can_plan_workspace_release": current.Role != "viewer" && z == zone.Secure && len(profiles) > 0})
+		writeNoStoreJSON(w, 200, map[string]any{
+			"zone":                           z,
+			"releases":                       rows,
+			"projects":                       profiles,
+			"connectors":                     wsConns,
+			"workspaces":                     []workspace.Workspace{ws},
+			"seat_ids":                       wsSeatIDs,
+			"repo_heads":                     repoHeads,
+			"workspace_contexts":             workspaceContexts([]workspace.Workspace{ws}, z),
+			"target_projects":                targetProjectMap([]workspace.Workspace{ws}, z),
+			"release_targets":                s.releaseTargetDefaults(r.Context(), targets, rels, z),
+			"today":                          time.Now().Format("2006-01-02"),
+			"cases":                          cases,
+			"issues":                         items,
+			"release_planners":               planners,
+			"can_rollback_workspace_release": current.Role == "admin" && z == zone.Secure,
+			"can_manage_workspace_targets":   current.Role == "admin" && z == zone.Secure,
+			"can_operate_workspace_release":  current.Role != "viewer" && z == zone.Secure,
+			"can_plan_workspace_release":     current.Role != "viewer" && z == zone.Secure && len(profiles) > 0,
+		})
 
 	case r.URL.Path == "/api/workspace/projects" && z == zone.Secure:
 		s.workspaceProjects(w, r, current)
 	case r.Method == "GET" && r.URL.Path == "/api/projects":
 		profiles := s.svc.ListProjects(z)
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "projects": slices.DeleteFunc(profiles, func(p delivery.Project) bool { return p.WorkspaceID != current.ID })})
+	case r.Method == "POST" && r.URL.Path == "/api/projects" && current.Role == "admin" && z == zone.Secure:
+		ws, ok := s.svc.Workspace(current.ID)
+		if !ok {
+			writeJSONError(w, 404, "workspace not found")
+			return
+		}
+		s.upsertProject(w, r, &ws)
+	case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/api/projects/") && !strings.Contains(strings.TrimPrefix(r.URL.Path, "/api/projects/"), "/") && current.Role == "admin" && z == zone.Secure:
+		ws, ok := s.svc.Workspace(current.ID)
+		if !ok {
+			writeJSONError(w, 404, "workspace not found")
+			return
+		}
+		r.SetPathValue("projectID", strings.TrimPrefix(r.URL.Path, "/api/projects/"))
+		s.upsertProject(w, r, &ws)
+	case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/api/projects/") && !strings.Contains(strings.TrimPrefix(r.URL.Path, "/api/projects/"), "/") && current.Role == "admin" && z == zone.Secure:
+		ws, ok := s.svc.Workspace(current.ID)
+		if !ok {
+			writeJSONError(w, 404, "workspace not found")
+			return
+		}
+		s.deleteProject(w, r, strings.TrimPrefix(r.URL.Path, "/api/projects/"), &ws)
+	case r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/api/projects/") && strings.HasSuffix(r.URL.Path, "/validate") && current.Role == "admin" && z == zone.Secure:
+		ws, ok := s.svc.Workspace(current.ID)
+		if !ok {
+			writeJSONError(w, 404, "workspace not found")
+			return
+		}
+		pid := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/projects/"), "/validate")
+		s.validateProject(w, r, pid, &ws)
 	case r.Method == "PUT" && r.URL.Path == "/api/workspace/membership" && current.Role == "admin" && s.users != nil:
 		var req struct{ Issuer, Subject, Role string }
 		if !decodeRequiredJSONBody(w, r, &req) {

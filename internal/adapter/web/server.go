@@ -18,7 +18,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -2035,98 +2034,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Offer a deterministic, repository-bound internal agent and repo HEAD/workflow/project defaults for each release target.
-	type repoReleaseDefaults struct {
-		HeadSHA          string              `json:"head_sha,omitempty"`
-		ShortSHA         string              `json:"short_sha,omitempty"`
-		DefaultBranch    string              `json:"default_branch,omitempty"`
-		Commits          []repoCommitSummary `json:"commits,omitempty"`
-		Workflows        []string            `json:"workflows,omitempty"`
-		Connector        string              `json:"connector,omitempty"`
-		GitOpsConnector  string              `json:"gitops_connector,omitempty"`
-		GitOpsApp        string              `json:"gitops_app,omitempty"`
-		CanaryConnector  string              `json:"canary_connector,omitempty"`
-		PlannerSeat      string              `json:"planner_seat,omitempty"`
-		HasMilestoneFile bool                `json:"has_milestone_file,omitempty"`
-	}
-	planners := map[string]string{}
-	repoHeads := map[string]repoReleaseDefaults{}
-	if z == zone.Secure {
-		var firstCI, firstGitOps, firstCanary string
-		for _, cs := range zoneConns {
-			if firstCI == "" && (cs.Provider == "github" || cs.Provider == "gitlab") {
-				firstCI = cs.Name
-			} else if firstGitOps == "" && cs.Provider == "argocd" {
-				firstGitOps = cs.Name
-			} else if firstCanary == "" && cs.Provider == "prometheus" {
-				firstCanary = cs.Name
-			}
-		}
-		for _, repo := range s.svc.ConfiguredRepoIDs(z) {
-			planners[repo] = ""
-			def := repoReleaseDefaults{
-				DefaultBranch:   "main",
-				GitOpsConnector: firstGitOps,
-				CanaryConnector: firstCanary,
-			}
-			for _, cs := range zoneConns {
-				if (cs.Provider == "github" || cs.Provider == "gitlab") && (strings.HasSuffix(strings.ToLower(cs.Target), "/"+strings.ToLower(repo)) || strings.EqualFold(cs.Target, repo)) {
-					def.Connector = cs.Name
-					break
-				}
-			}
-			if def.Connector == "" {
-				def.Connector = firstCI
-			}
-			if def.GitOpsConnector != "" {
-				def.GitOpsApp = repo + "-prod"
-			}
-			if repoPath := s.svc.ConfiguredRepoPath(z, repo); repoPath != "" {
-				gitCtx, gitCancel := context.WithTimeout(r.Context(), 2*time.Second)
-				if rawBranch, bErr := exec.CommandContext(gitCtx, "git", "-C", repoPath, "symbolic-ref", "--short", "HEAD").Output(); bErr == nil {
-					if br := strings.TrimSpace(string(rawBranch)); br != "" {
-						def.DefaultBranch = br
-					}
-				}
-				def.Commits = releaseCommits(gitCtx, repoPath, "HEAD")
-				if len(def.Commits) > 0 {
-					def.HeadSHA = def.Commits[0].SHA
-					def.ShortSHA = def.Commits[0].ShortSHA
-				}
-				gitCancel()
-				if st, sErr := os.Stat(filepath.Join(repoPath, ".nerv", "release-milestones.toml")); sErr == nil && !st.IsDir() {
-					def.HasMilestoneFile = true
-				}
-				if entries, wErr := os.ReadDir(filepath.Join(repoPath, ".github", "workflows")); wErr == nil {
-					for _, ent := range entries {
-						if ent.IsDir() {
-							continue
-						}
-						n := ent.Name()
-						if strings.HasSuffix(n, ".yml") || strings.HasSuffix(n, ".yaml") {
-							def.Workflows = append(def.Workflows, n)
-						}
-					}
-					slices.Sort(def.Workflows)
-				}
-			}
-			repoHeads[repo] = def
-		}
-		for id, seat := range seatsByID {
-			current, configured := planners[seat.RepoID]
-			if configured && seat.Zone == zone.Secure && (current == "" || id < current) {
-				planners[seat.RepoID] = id
-			}
-		}
-		for repo, seatID := range planners {
-			if seatID == "" {
-				continue
-			}
-			if def, ok := repoHeads[repo]; ok {
-				def.PlannerSeat = seatID
-				repoHeads[repo] = def
-			}
-		}
-	}
+	repoHeads, planners := s.buildRepoReleaseDefaults(r.Context(), z, s.svc.ConfiguredRepoIDs(z), zoneConns, seatsByID)
 	todayStr := time.Now().Format("2006-01-02")
 	baseRelID := "REL-" + time.Now().Format("2006.01.02")
 	nextRelID := baseRelID

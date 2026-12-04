@@ -1181,7 +1181,7 @@
     openConfirm("shell.confirm.delete_seat_title", "담당 에이전트 삭제", "shell.apply.delete_seat", "에이전트 삭제");
   }
   function deleteProject(projectId, label) {
-    if (submitting || pending || !manager || zone!=="secure") return;
+    if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     const pid = String(projectId || "").trim();
     if (!pid) return;
     const display = String(label || "").trim() ? `${label} (${pid})` : pid;
@@ -1202,7 +1202,7 @@
     openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
   }
   async function postManagerAction(path, body, opts = {}) {
-    if (submitting || !(opts.workspaceCreate ? ["operator","admin"].includes(workspaceRole) : opts.caseWork ? canOperate : manager && zone === "secure")) {
+    if (submitting || !(opts.workspaceAdmin ? (workspaceRole === "admin" && zone === "secure") : opts.workspaceCreate ? ["operator","admin"].includes(workspaceRole) : opts.caseWork ? canOperate : manager && zone === "secure")) {
       if (typeof opts.onError === "function") opts.onError(new Error("busy"));
       return;
     }
@@ -2006,6 +2006,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const pid = String(projectId || "").trim();
     const path = isUpdate && pid ? ("/api/projects/" + encodeURIComponent(pid)) : "/api/projects";
     return postManagerAction(path, String(projectJson || "{}"), {
+      workspaceAdmin: Boolean(workspaceID),
       method: isUpdate && pid ? "PUT" : "POST",
       onResult: res => { if (typeof onDone === "function") onDone(JSON.stringify(res || {})); },
       onError: err => { if (typeof onDone === "function") onDone(JSON.stringify({__nerv_error: String(err?.message || err || "error")})); },
@@ -2016,7 +2017,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
   async function validateProject(projectId, onResult) {
     const pid = String(projectId || "").trim();
-    if (!pid || !manager || zone !== "secure") {
+    if (!pid || (!manager && workspaceRole !== "admin") || zone !== "secure") {
       if (typeof onResult === "function") onResult("{}");
       return;
     }

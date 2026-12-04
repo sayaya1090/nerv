@@ -5,13 +5,18 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
@@ -31,6 +36,10 @@ func (s *Server) handleUpsertProject(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "manager privilege required to manage projects")
 		return
 	}
+	s.upsertProject(w, r, nil)
+}
+
+func (s *Server) upsertProject(w http.ResponseWriter, r *http.Request, ws *workspace.Workspace) {
 	var req delivery.Project
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -38,9 +47,31 @@ func (s *Server) handleUpsertProject(w http.ResponseWriter, r *http.Request) {
 	if pathID := strings.TrimSpace(r.PathValue("projectID")); pathID != "" {
 		req.ProjectID = pathID
 	}
+	if ws != nil {
+		req.WorkspaceID = ws.ID
+		req.Zone = zone.Secure
+		if repo := strings.TrimSpace(req.RepoID); repo != "" && !slices.Contains(ws.Repositories, repo) {
+			writeJSONError(w, http.StatusForbidden, "repository is not assigned to this workspace")
+			return
+		}
+		for _, connName := range []string{req.CIConnector, req.GitOpsConnector, req.CanaryConnector} {
+			if c := strings.TrimSpace(connName); c != "" && !slices.Contains(ws.Connectors, c) {
+				writeJSONError(w, http.StatusForbidden, "connector "+c+" is not assigned to this workspace")
+				return
+			}
+		}
+		if seat := strings.TrimSpace(req.DefaultPlannerSeat); seat != "" && !slices.Contains(ws.Seats, seat) {
+			writeJSONError(w, http.StatusForbidden, "planner seat "+seat+" is not assigned to this workspace")
+			return
+		}
+	}
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	prev, existed := s.svc.GetProject(req.ProjectID, zone.Secure)
+	if ws != nil && existed && prev.WorkspaceID != ws.ID {
+		writeJSONError(w, http.StatusForbidden, "deployment target belongs to another workspace")
+		return
+	}
 	saved, err := s.svc.UpsertProject(r.Context(), req)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -75,7 +106,11 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "manager privilege required to delete projects")
 		return
 	}
-	projectID := strings.TrimSpace(r.PathValue("projectID"))
+	s.deleteProject(w, r, strings.TrimSpace(r.PathValue("projectID")), nil)
+}
+
+func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request, projectID string, ws *workspace.Workspace) {
+	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing projectID")
 		return
@@ -83,7 +118,7 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	prev, existed := s.svc.GetProject(projectID, zone.Secure)
-	if !existed {
+	if !existed || (ws != nil && prev.WorkspaceID != ws.ID) {
 		writeJSONError(w, http.StatusNotFound, "project not found")
 		return
 	}
@@ -115,10 +150,21 @@ func (s *Server) handleValidateProject(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "manager privilege required to validate projects")
 		return
 	}
-	projectID := strings.TrimSpace(r.PathValue("projectID"))
+	s.validateProject(w, r, strings.TrimSpace(r.PathValue("projectID")), nil)
+}
+
+func (s *Server) validateProject(w http.ResponseWriter, r *http.Request, projectID string, ws *workspace.Workspace) {
+	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing projectID")
 		return
+	}
+	if ws != nil {
+		prev, existed := s.svc.GetProject(projectID, zone.Secure)
+		if !existed || prev.WorkspaceID != ws.ID {
+			writeJSONError(w, http.StatusNotFound, "project not found")
+			return
+		}
 	}
 	rep, err := s.svc.ValidateProject(r.Context(), projectID)
 	if err != nil {
@@ -130,6 +176,104 @@ func (s *Server) handleValidateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeNoStoreJSON(w, http.StatusOK, rep)
+}
+
+type repoReleaseDefaults struct {
+	HeadSHA          string              `json:"head_sha,omitempty"`
+	ShortSHA         string              `json:"short_sha,omitempty"`
+	DefaultBranch    string              `json:"default_branch,omitempty"`
+	Commits          []repoCommitSummary `json:"commits,omitempty"`
+	Workflows        []string            `json:"workflows,omitempty"`
+	Connector        string              `json:"connector,omitempty"`
+	GitOpsConnector  string              `json:"gitops_connector,omitempty"`
+	GitOpsApp        string              `json:"gitops_app,omitempty"`
+	CanaryConnector  string              `json:"canary_connector,omitempty"`
+	PlannerSeat      string              `json:"planner_seat,omitempty"`
+	HasMilestoneFile bool                `json:"has_milestone_file,omitempty"`
+}
+
+func (s *Server) buildRepoReleaseDefaults(ctx context.Context, z zone.Zone, repoIDs []string, zoneConns []app.ConnectorInfo, seatsByID map[string]archetype.Seat) (map[string]repoReleaseDefaults, map[string]string) {
+	planners := map[string]string{}
+	repoHeads := map[string]repoReleaseDefaults{}
+	if z != zone.Secure {
+		return repoHeads, planners
+	}
+	var firstCI, firstGitOps, firstCanary string
+	for _, cs := range zoneConns {
+		if firstCI == "" && (cs.Provider == "github" || cs.Provider == "gitlab") {
+			firstCI = cs.Name
+		} else if firstGitOps == "" && cs.Provider == "argocd" {
+			firstGitOps = cs.Name
+		} else if firstCanary == "" && cs.Provider == "prometheus" {
+			firstCanary = cs.Name
+		}
+	}
+	for _, repo := range repoIDs {
+		planners[repo] = ""
+		def := repoReleaseDefaults{
+			DefaultBranch:   "main",
+			GitOpsConnector: firstGitOps,
+			CanaryConnector: firstCanary,
+		}
+		for _, cs := range zoneConns {
+			if (cs.Provider == "github" || cs.Provider == "gitlab") && (strings.HasSuffix(strings.ToLower(cs.Target), "/"+strings.ToLower(repo)) || strings.EqualFold(cs.Target, repo)) {
+				def.Connector = cs.Name
+				break
+			}
+		}
+		if def.Connector == "" {
+			def.Connector = firstCI
+		}
+		if def.GitOpsConnector != "" {
+			def.GitOpsApp = repo + "-prod"
+		}
+		if repoPath := s.svc.ConfiguredRepoPath(z, repo); repoPath != "" {
+			gitCtx, gitCancel := context.WithTimeout(ctx, 2*time.Second)
+			if rawBranch, bErr := exec.CommandContext(gitCtx, "git", "-C", repoPath, "symbolic-ref", "--short", "HEAD").Output(); bErr == nil {
+				if br := strings.TrimSpace(string(rawBranch)); br != "" {
+					def.DefaultBranch = br
+				}
+			}
+			def.Commits = releaseCommits(gitCtx, repoPath, "HEAD")
+			if len(def.Commits) > 0 {
+				def.HeadSHA = def.Commits[0].SHA
+				def.ShortSHA = def.Commits[0].ShortSHA
+			}
+			gitCancel()
+			if st, sErr := os.Stat(filepath.Join(repoPath, ".nerv", "release-milestones.toml")); sErr == nil && !st.IsDir() {
+				def.HasMilestoneFile = true
+			}
+			if entries, wErr := os.ReadDir(filepath.Join(repoPath, ".github", "workflows")); wErr == nil {
+				for _, ent := range entries {
+					if ent.IsDir() {
+						continue
+					}
+					n := ent.Name()
+					if strings.HasSuffix(n, ".yml") || strings.HasSuffix(n, ".yaml") {
+						def.Workflows = append(def.Workflows, n)
+					}
+				}
+				slices.Sort(def.Workflows)
+			}
+		}
+		repoHeads[repo] = def
+	}
+	for id, seat := range seatsByID {
+		cur, configured := planners[seat.RepoID]
+		if configured && seat.Zone == zone.Secure && (cur == "" || id < cur) {
+			planners[seat.RepoID] = id
+		}
+	}
+	for repo, seatID := range planners {
+		if seatID == "" {
+			continue
+		}
+		if def, ok := repoHeads[repo]; ok {
+			def.PlannerSeat = seatID
+			repoHeads[repo] = def
+		}
+	}
+	return repoHeads, planners
 }
 
 func (s *Server) persistProjectsToConfig() error {
