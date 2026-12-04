@@ -14,12 +14,15 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
+	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 func TestWorkspaceRolesAreScopedAndRevocable(t *testing.T) {
@@ -329,5 +332,139 @@ func TestWorkspaceDockBindsQuestionToItsOrigin(t *testing.T) {
 		if ws == "two" && (len(seen) != 1 || seats.Preferred["shared"] == answer.SessionID) {
 			t.Fatalf("unexpected foreign turn %+v", seats)
 		}
+	}
+}
+
+type wsAutoCaseDelegate struct {
+	onExec func(port.ExecuteRequest)
+}
+
+func (d *wsAutoCaseDelegate) Name() string        { return "codex" }
+func (d *wsAutoCaseDelegate) ModelFamily() string { return "openai-gpt" }
+func (d *wsAutoCaseDelegate) Probe(context.Context) (port.ProbeResult, error) {
+	return port.ProbeResult{Delegate: "codex", Version: "1.0", ModelFamily: "openai-gpt", Healthy: true}, nil
+}
+func (d *wsAutoCaseDelegate) Consult(context.Context, port.ConsultRequest) (port.RunOutput, error) {
+	return port.RunOutput{Text: "ok", ModelFamily: "openai-gpt"}, nil
+}
+func (d *wsAutoCaseDelegate) Execute(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+	if d.onExec != nil {
+		d.onExec(req)
+	}
+	return port.RunOutput{Text: "done", ModelFamily: "openai-gpt"}, nil
+}
+func (d *wsAutoCaseDelegate) Verify(context.Context, port.VerifyRequest) (port.RunOutput, error) {
+	return port.RunOutput{Text: "ok", ModelFamily: "openai-gpt"}, nil
+}
+func (d *wsAutoCaseDelegate) Interrupt(context.Context, string) error { return nil }
+
+type wsNoopCellProvider struct{ root string }
+
+func (p *wsNoopCellProvider) CreateWorkCell(_ context.Context, caseID, taskID string, z zone.Zone, _ string) (port.Cell, error) {
+	dir := filepath.Join(p.root, caseID+"-"+taskID)
+	_ = os.MkdirAll(dir, 0o700)
+	return port.Cell{ID: caseID + "-" + taskID, Kind: port.CellWork, Zone: z, Path: dir}, nil
+}
+func (p *wsNoopCellProvider) CommitWorkCell(_ context.Context, c port.Cell, _ string) (port.Cell, bool, error) {
+	return c, false, nil
+}
+func (p *wsNoopCellProvider) CreateVerifyCell(_ context.Context, c port.Cell) (port.Cell, error) {
+	return c, nil
+}
+func (p *wsNoopCellProvider) CreateIntegrationCell(_ context.Context, _, _ string) (port.Cell, error) {
+	return port.Cell{Path: p.root}, nil
+}
+func (p *wsNoopCellProvider) MergeIntoIntegration(_ context.Context, _ port.Cell, _, _ string) (string, error) {
+	return "sha", nil
+}
+func (p *wsNoopCellProvider) AdvanceBranch(_ context.Context, _, _ string) error { return nil }
+func (p *wsNoopCellProvider) TreeHash(_ context.Context, _ string) (string, error) {
+	return "hash", nil
+}
+func (p *wsNoopCellProvider) Cleanup(_ context.Context, _ port.Cell) error { return nil }
+
+func TestWorkspaceCaseCreateAutoInvestigatesInDockSession(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	dispatched := make(chan port.ExecuteRequest, 1)
+	del := &wsAutoCaseDelegate{
+		onExec: func(req port.ExecuteRequest) {
+			dispatched <- req
+		},
+	}
+	svc := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{ep}).
+		WithExecutionEngine(&wsNoopCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del})
+	if err := svc.ApplyRuntimeConfig(app.RuntimeConfigBundle{
+		Workspaces: map[string]workspace.Workspace{
+			"nerv": {ID: "nerv", Name: "NERV", Seats: []string{"agy"}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "agy", Zone: zone.Secure, ArchetypeID: archetype.BackendDev, Delegate: "codex",
+		EndpointProfile: ep.Name, AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(svc, st, Config{SessionToken: "mgr-tok", UserFile: filepath.Join(t.TempDir(), "users.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	// Check workspace preferred dock session for this user.
+	reqSeats := httptest.NewRequest("GET", "http://127.0.0.1/api/seats?zone=secure", nil)
+	reqSeats.Header.Set("X-Nerv-Token", "mgr-tok")
+	reqSeats.Header.Set("X-Nerv-Workspace", "nerv")
+	wSeats := httptest.NewRecorder()
+	srv.ServeHTTP(wSeats, reqSeats)
+	if wSeats.Code != http.StatusOK {
+		t.Fatalf("GET /api/seats: %d %s", wSeats.Code, wSeats.Body.String())
+	}
+	var seatsResp struct {
+		Preferred map[string]string `json:"preferred_sessions"`
+	}
+	if err := json.Unmarshal(wSeats.Body.Bytes(), &seatsResp); err != nil {
+		t.Fatal(err)
+	}
+	dockSess := seatsResp.Preferred["agy"]
+	if dockSess == "" {
+		t.Fatalf("expected non-empty preferred dock session for agy")
+	}
+
+	// Open a case inside workspace `nerv` with auto_investigate=true and no explicit assigned_session.
+	body := `{"goal":"widen workspace description","details":"make it wider","assigned_seat":"agy","auto_investigate":true}`
+	reqCreate := httptest.NewRequest("POST", "http://127.0.0.1/api/cases?zone=secure", strings.NewReader(body))
+	reqCreate.Header.Set("X-Nerv-Token", "mgr-tok")
+	reqCreate.Header.Set("X-Nerv-Workspace", "nerv")
+	reqCreate.Header.Set("Content-Type", "application/json")
+	wCreate := httptest.NewRecorder()
+	srv.ServeHTTP(wCreate, reqCreate)
+	if wCreate.Code != http.StatusCreated {
+		t.Fatalf("POST /api/cases: %d %s", wCreate.Code, wCreate.Body.String())
+	}
+	var created struct {
+		ID              string `json:"id"`
+		AssignedSeat    string `json:"assigned_seat"`
+		AssignedSession string `json:"assigned_session"`
+	}
+	if err := json.Unmarshal(wCreate.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.AssignedSession != dockSess {
+		t.Fatalf("expected workspace case to share dock session %q, got %q", dockSess, created.AssignedSession)
+	}
+	select {
+	case execReq := <-dispatched:
+		if execReq.Task.SessionID != dockSess {
+			t.Fatalf("expected auto-dispatched execute turn to run in dock session %q, got %q", dockSess, execReq.Task.SessionID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("workspace POST /api/cases with auto_investigate=true never dispatched %s", created.ID)
 	}
 }

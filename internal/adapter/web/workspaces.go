@@ -358,6 +358,9 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			if bundleSess == "" {
 				bundleSess = strings.TrimSpace(req.AssignedSession)
 			}
+			if bundleSess == "" {
+				bundleSess = userDockSessionID(r, current.ID)
+			}
 			if seat := strings.TrimSpace(req.AssignedSeat); seat != "" && !slices.Contains(ws.Seats, seat) {
 				writeJSONError(w, 403, "agent outside workspace")
 				return
@@ -498,17 +501,26 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "projects": slices.DeleteFunc(profiles, func(p delivery.Project) bool { return p.WorkspaceID != current.ID })})
 	case r.Method == "POST" && r.URL.Path == "/api/cases" && current.Role != "viewer":
 		var req struct {
-			ProjectID   string  `json:"project_id,omitempty"`
-			CaseID      string  `json:"case_id,omitempty"`
-			Goal        string  `json:"goal"`
-			Details     string  `json:"details"`
-			Seat        string  `json:"assigned_seat"`
-			ExternalRef string  `json:"external_ref,omitempty"`
-			MaxMinutes  int     `json:"max_minutes,omitempty"`
-			MaxCostUSD  float64 `json:"max_cost_usd,omitempty"`
+			ProjectID       string  `json:"project_id,omitempty"`
+			CaseID          string  `json:"case_id,omitempty"`
+			Goal            string  `json:"goal"`
+			Details         string  `json:"details"`
+			Seat            string  `json:"assigned_seat"`
+			SessionID       string  `json:"session_id,omitempty"`
+			AssignedSession string  `json:"assigned_session,omitempty"`
+			ExternalRef     string  `json:"external_ref,omitempty"`
+			MaxMinutes      int     `json:"max_minutes,omitempty"`
+			MaxCostUSD      float64 `json:"max_cost_usd,omitempty"`
+			AutoInvestigate bool    `json:"auto_investigate,omitempty"`
 		}
 		if !decodeRequiredJSONBody(w, r, &req) {
 			return
+		}
+		if seat := strings.TrimSpace(req.Seat); seat != "" {
+			if ws, ok := s.svc.Workspace(current.ID); !ok || !slices.Contains(ws.Seats, seat) {
+				writeJSONError(w, 403, "agent outside workspace")
+				return
+			}
 		}
 		maxMin := req.MaxMinutes
 		if maxMin <= 0 {
@@ -518,26 +530,43 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		if maxCost <= 0 {
 			maxCost = 2
 		}
-		if req.ProjectID != "" {
-			s.settingsMu.Lock()
-			defer s.settingsMu.Unlock()
+		assignedSess := strings.TrimSpace(req.AssignedSession)
+		if assignedSess == "" {
+			assignedSess = strings.TrimSpace(req.SessionID)
+		}
+		if assignedSess == "" {
+			assignedSess = userDockSessionID(r, current.ID)
 		}
 		cleanID := strings.TrimSpace(req.CaseID)
+		if req.ProjectID != "" {
+			s.settingsMu.Lock()
+		}
 		c, err := s.svc.OpenCaseWithOptions(r.Context(), app.OpenCaseOptions{
-			ID:             cleanID,
-			AutoGenerateID: cleanID == "",
-			WorkspaceID:    current.ID, ProjectID: req.ProjectID,
-			Goal:         req.Goal,
-			Details:      req.Details,
-			AssignedSeat: req.Seat,
-			ExternalRef:  strings.TrimSpace(req.ExternalRef),
-			Zone:         z,
-			MaxMinutes:   maxMin,
-			MaxCostUSD:   maxCost,
+			ID:              cleanID,
+			AutoGenerateID:  cleanID == "",
+			WorkspaceID:     current.ID, ProjectID: req.ProjectID,
+			Goal:            req.Goal,
+			Details:         req.Details,
+			AssignedSeat:    strings.TrimSpace(req.Seat),
+			AssignedSession: assignedSess,
+			ExternalRef:     strings.TrimSpace(req.ExternalRef),
+			Zone:            z,
+			MaxMinutes:      maxMin,
+			MaxCostUSD:      maxCost,
 		})
+		if req.ProjectID != "" {
+			s.settingsMu.Unlock()
+		}
 		if err != nil {
 			writeJSONError(w, 400, err.Error())
 			return
+		}
+		if req.AutoInvestigate {
+			s.startAutoInvestigationIfIdle(c.ID)
+		}
+		s.broadcastSSE(zone.Secure)
+		if c.Zone == zone.Open {
+			s.broadcastSSE(zone.Open)
 		}
 		writeNoStoreJSON(w, 201, c)
 	case r.Method == "PUT" && r.URL.Path == "/api/workspace/membership" && current.Role == "admin" && s.users != nil:
