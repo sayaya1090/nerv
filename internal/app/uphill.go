@@ -138,9 +138,6 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if inst := strings.TrimSpace(seat.Instructions); inst != "" {
 		prompt = inst + "\n\n" + prompt
 	}
-	if steerPrompt := s.FormatCaseSteeringPromptForSession(c.ID, seat.Zone, seat.SeatID, sessID); steerPrompt != "" {
-		prompt += "\n\n" + steerPrompt
-	}
 	if sessCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, sessID); sessCtx != "" {
 		prompt += "\n\n" + sessCtx
 	}
@@ -148,107 +145,47 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if err != nil {
 		return InvestigateResult{}, err
 	}
-	runID := fmt.Sprintf("%s-uphill-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano())
-	invCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
-		RunID:          runID,
-		CaseID:         c.ID,
-		TaskID:         "uphill_consult",
-		SeatID:         seat.SeatID,
-		SessionID:      sessID,
-		Delegate:       seat.Delegate,
-		Zone:           effectiveVisibilityZone(c.Zone, seat.Zone),
-		Mode:           "investigate",
-		RequestSummary: req.Question,
-		RequestPrompt:  prompt,
-	})
-	var handleQuestion port.NativeQuestionHandler
-	if req.autonomous {
-		handleQuestion = s.nativeCaseQuestion(c, seat.SeatID, sessID, "uphill_consult", runID)
-	}
-	_, syncBack := s.StageExistingHarnessSession(invCtx, seat, sessID, workCell.Path)
-	consult := func(callCtx context.Context, message string) (port.RunOutput, error) {
-		return del.Consult(callCtx, port.ConsultRequest{StartDir: seat.StartDir, OnQuestion: handleQuestion,
-			RunID:     runID,
-			SeatID:    seat.SeatID,
-			SessionID: sessID,
-			Workdir:   workCell.Path,
-			Zone:      seat.Zone,
-			Prompt:    message,
-			Endpoint:  seatEP,
-			Model:     seat.Model,
-			OnOutput:  func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
-		})
-	}
+	_, syncBack := s.StageExistingHarnessSession(ctx, seat, sessID, workCell.Path)
+	owned := make(map[string]struct{})
+	defer s.releaseSteeringLoopRuns(owned)
 	var out port.RunOutput
-	if req.autonomous {
-		out, err = s.withCasePeers(invCtx, c, seat, sessID, "uphill_consult", runID, workCell, prompt, consult)
-	} else {
-		out, err = consult(invCtx, prompt)
-	}
-
-	if err == nil && syncBack != nil {
-		syncBack()
-	}
-	interrupted := errors.Is(invCtx.Err(), context.Canceled) && ctx.Err() == nil
-	liveTail := s.ActiveRunOutputSnapshot(runID)
-
-	outStatus := "completed"
-	outText := strings.TrimSpace(out.Text)
-	if outText == "" {
-		outText = strings.TrimSpace(liveTail)
-	}
-	if out.NeedsUserInput {
-		outStatus = "awaiting_input"
-		if outText == "" {
-			outText = out.QuestionText
+	var runID string
+	var elapsedMS int64
+	for turn := 0; ; turn++ {
+		nextID := fmt.Sprintf("%s-uphill-%s-%x", c.ID, seat.SeatID, time.Now().UTC().UnixNano())
+		owned[nextID] = struct{}{}
+		s.registerSteeringLoopRun(nextID)
+		steering, _ := s.claimPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID, nextID, owned)
+		message := steering
+		if turn == 0 {
+			message = prompt
+			if steering != "" {
+				message += "\n\n" + steering
+			}
+		} else if steering == "" {
+			break
 		}
-	}
-	if interrupted {
-		outStatus = "interrupted"
-	} else if err != nil {
-		outStatus = "failed"
-		if outText == "" {
-			outText = err.Error()
-		}
-	}
-	// Persist completed/interrupted output BEFORE removing active run so `/cases` and `/agents`
-	// never observe a transient disappearance gap; `CaseAgentOutputsForLoaded` deduplicates `run_id` while active!
-	_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
-		RunID:          runID,
-		CaseID:         c.ID,
-		TaskID:         "uphill_consult",
-		SeatID:         seat.SeatID,
-		SessionID:      sessID,
-		Delegate:       seat.Delegate,
-		Zone:           seat.Zone,
-		Mode:           "investigate",
-		Status:         outStatus,
-		RequestSummary: req.Question,
-		RequestPrompt:  prompt,
-		Excerpt:        outText,
-		TokensUsed:     out.TokensUsed,
-		CacheUsage:     out.CacheUsage,
-		DurationMS:     out.DurationMS,
-	})
-	finishRun()
-
-	if err != nil {
-		if interrupted {
-			return InvestigateResult{}, ErrManagerInterrupted
-		}
-		return InvestigateResult{}, err
-	}
-	if interrupted {
-		return InvestigateResult{}, ErrManagerInterrupted
-	}
-
-	if req.autonomous {
-		fresh, err := s.LoadCase(ctx, c.ID)
+		runID = nextID
+		out, err = s.runInvestigationTurn(ctx, req, c, seat, sessID, runID, workCell, seatEP, del, message)
 		if err != nil {
 			return InvestigateResult{}, err
 		}
-		if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
-			return InvestigateResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, RunID: runID, Findings: out.Text, ResultingHillState: fresh.State}, nil
+		elapsedMS += out.DurationMS
+		if syncBack != nil {
+			syncBack()
+		}
+		more := turn < maxFollowUpNudgeTurns && !out.NeedsUserInput && s.hasPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID, owned)
+		if req.autonomous || more {
+			fresh, err := s.LoadCase(ctx, c.ID)
+			if err != nil {
+				return InvestigateResult{}, err
+			}
+			if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) {
+				return InvestigateResult{CaseID: c.ID, SeatID: seat.SeatID, SessionID: sessID, RunID: runID, Findings: out.Text, ResultingHillState: fresh.State}, nil
+			}
+		}
+		if !more || (c.Appetite.MaxMinutes > 0 && c.Appetite.SpentMinutes+int((elapsedMS+59999)/60000) >= c.Appetite.MaxMinutes) {
+			break
 		}
 	}
 	prevState := c.State
@@ -263,7 +200,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		c.RecordEvidence()
 	}
 
-	spentMin := int((out.DurationMS + 59999) / 60000)
+	spentMin := int((elapsedMS + 59999) / 60000)
 	if spentMin < 1 {
 		spentMin = 1
 	}
@@ -312,9 +249,99 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		CaseID:    c.ID,
 		SeatID:    seat.SeatID,
 		SessionID: sessID,
-		Findings:  outText, NeedsUserInput: out.NeedsUserInput,
+		Findings:  out.Text, NeedsUserInput: out.NeedsUserInput,
 		ResultingHillState: nextState,
 	}, nil
+}
+
+func (s *Service) runInvestigationTurn(ctx context.Context, req InvestigateRequest, c *caseflow.Case, seat archetype.Seat, sessID, runID string, workCell port.Cell, seatEP *zone.EndpointProfile, del port.DelegateAdapter, prompt string) (port.RunOutput, error) {
+	invCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+		RunID:          runID,
+		CaseID:         c.ID,
+		TaskID:         "uphill_consult",
+		SeatID:         seat.SeatID,
+		SessionID:      sessID,
+		Delegate:       seat.Delegate,
+		Zone:           effectiveVisibilityZone(c.Zone, seat.Zone),
+		Mode:           "investigate",
+		RequestSummary: req.Question,
+		RequestPrompt:  prompt,
+	})
+	var handleQuestion port.NativeQuestionHandler
+	if req.autonomous {
+		handleQuestion = s.nativeCaseQuestion(c, seat.SeatID, sessID, "uphill_consult", runID)
+	}
+	consult := func(callCtx context.Context, message string) (port.RunOutput, error) {
+		return del.Consult(callCtx, port.ConsultRequest{StartDir: seat.StartDir, OnQuestion: handleQuestion,
+			RunID:     runID,
+			SeatID:    seat.SeatID,
+			SessionID: sessID,
+			Workdir:   workCell.Path,
+			Zone:      seat.Zone,
+			Prompt:    message,
+			Endpoint:  seatEP,
+			Model:     seat.Model,
+			OnOutput:  func(chunk string) { s.UpdateActiveRunOutput(runID, chunk) },
+		})
+	}
+	var out port.RunOutput
+	var err error
+	if req.autonomous {
+		out, err = s.withCasePeers(invCtx, c, seat, sessID, "uphill_consult", runID, workCell, prompt, consult)
+	} else {
+		out, err = consult(invCtx, prompt)
+	}
+
+	interrupted := errors.Is(invCtx.Err(), context.Canceled) && ctx.Err() == nil
+	liveTail := s.ActiveRunOutputSnapshot(runID)
+
+	outStatus := "completed"
+	outText := strings.TrimSpace(out.Text)
+	if outText == "" {
+		outText = strings.TrimSpace(liveTail)
+	}
+	if out.NeedsUserInput {
+		outStatus = "awaiting_input"
+		if outText == "" {
+			outText = out.QuestionText
+		}
+	}
+	if interrupted {
+		outStatus = "interrupted"
+	} else if err != nil {
+		outStatus = "failed"
+		if outText == "" {
+			outText = err.Error()
+		}
+	}
+	// Persist completed/interrupted output BEFORE removing active run so `/cases` and `/agents`
+	// never observe a transient disappearance gap; `CaseAgentOutputsForLoaded` deduplicates `run_id` while active!
+	_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+		RunID:          runID,
+		CaseID:         c.ID,
+		TaskID:         "uphill_consult",
+		SeatID:         seat.SeatID,
+		SessionID:      sessID,
+		Delegate:       seat.Delegate,
+		Zone:           seat.Zone,
+		Mode:           "investigate",
+		Status:         outStatus,
+		RequestSummary: req.Question,
+		RequestPrompt:  prompt,
+		Excerpt:        outText,
+		TokensUsed:     out.TokensUsed,
+		CacheUsage:     out.CacheUsage,
+		DurationMS:     out.DurationMS,
+	})
+	if err == nil && !interrupted && invCtx.Err() == nil {
+		s.markCaseSteeringApplied(c.ID, seat.Zone, runID)
+	}
+	finishRun()
+	if interrupted {
+		return out, ErrManagerInterrupted
+	}
+	out.Text = outText
+	return out, err
 }
 
 // RunDreamConsolidation executes offline Dream consolidation for seatID, recording dream.consolidated

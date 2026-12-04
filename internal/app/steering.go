@@ -27,6 +27,7 @@ import (
 
 var (
 	ErrManagerInterrupted   = errors.New("execution interrupted by manager mid-flight steering")
+	ErrSteeringRunEnded     = errors.New("the selected case run is no longer active")
 	ErrCaseFinalized        = errors.New("cannot steer or interrupt an already verified or closed case")
 	ErrInterruptUnconfirmed = errors.New("active run owner did not confirm interruption before timeout")
 )
@@ -173,13 +174,14 @@ type CaseSteeringEntry struct {
 
 // SteerCaseRequest specifies how a manager intervenes on an in-progress Case before a Decision card is reached.
 type SteerCaseRequest struct {
-	CaseID       string `json:"case_id"`
-	RunID        string `json:"run_id,omitempty"`
-	SeatID       string `json:"seat_id,omitempty"`
-	SessionID    string `json:"session_id,omitempty"`
-	Action       string `json:"action"` // "nudge" | "interrupt" | "interrupt_and_steer"
-	Directive    string `json:"directive,omitempty"`
-	PinToDossier bool   `json:"pin_to_dossier,omitempty"`
+	RequireActiveRun bool   `json:"-"` // The operator selected a live run in the dock.
+	CaseID           string `json:"case_id"`
+	RunID            string `json:"run_id,omitempty"`
+	SeatID           string `json:"seat_id,omitempty"`
+	SessionID        string `json:"session_id,omitempty"`
+	Action           string `json:"action"` // "nudge" | "interrupt" | "interrupt_and_steer"
+	Directive        string `json:"directive,omitempty"`
+	PinToDossier     bool   `json:"pin_to_dossier,omitempty"`
 }
 
 // SteerCaseResult returns the recorded steering entry, interrupted run count, and updated HillState.
@@ -1203,7 +1205,7 @@ func (s *Service) SteerCase(ctx context.Context, req SteerCaseRequest) (SteerCas
 		DeliveredRunID:    deliveredRunID,
 		DeliveredAt:       deliveredAt,
 	}
-	if err := s.appendCaseSteeringEntry(&entry); err != nil {
+	if err := s.appendCaseSteeringEntry(&entry, req.RequireActiveRun); err != nil {
 		return SteerCaseResult{}, err
 	}
 	s.notifyRuntimeChange(c.Zone)
@@ -1529,17 +1531,26 @@ func (s *Service) hasPendingCaseSteering(caseID string, targetZone zone.Zone, se
 func (s *Service) hasPendingCaseSteeringFiltered(caseID string, targetZone zone.Zone, seatID, sessionID string, ownedRunIDs map[string]struct{}, requireExplicitTarget bool) bool {
 	s.inquiryMu.Lock()
 	defer s.inquiryMu.Unlock()
-	for _, z := range s.zonesForSteeringTarget(targetZone) {
-		for _, e := range s.readCaseSteeringEntriesLocked(z, caseID) {
-			if requireExplicitTarget && e.SeatID == "" && e.SessionID == "" && e.RunID == "" {
-				continue
-			}
-			if steeringEntryMatchesSession(e, seatID, sessionID) && s.steeringEntryMatchesRunLocked(e, ownedRunIDs) && s.steeringEntryIsPending(e, "") {
-				return true
+	found := false
+	scan := func() error {
+		for _, z := range s.zonesForSteeringTarget(targetZone) {
+			for _, e := range s.readCaseSteeringEntriesLocked(z, caseID) {
+				if requireExplicitTarget && e.SeatID == "" && e.SessionID == "" && e.RunID == "" {
+					continue
+				}
+				if steeringEntryMatchesSession(e, seatID, sessionID) && s.steeringEntryMatchesRunLocked(e, ownedRunIDs) && s.steeringEntryIsPending(e, "") {
+					found = true
+					return nil
+				}
 			}
 		}
+		return nil
 	}
-	return false
+	if err := s.withSteeringQueueLock(scan); err != nil {
+		// Preserve existing, readable instructions if the lock file is unavailable.
+		_ = scan()
+	}
+	return found
 }
 
 func (s *Service) claimPendingPeerSteering(childCaseID, parentCaseID string, targetZone zone.Zone, seatID, sessionID, runID string, ownedRunIDs map[string]struct{}) (string, []CaseSteeringEntry) {
@@ -1603,12 +1614,30 @@ func (s *Service) caseSteeringFilePath(z zone.Zone, caseID string) string {
 	return filepath.Join(s.stateRoot, "case-steering", string(z), sanitizeSeatFilename(caseID)+".jsonl")
 }
 
-func (s *Service) appendCaseSteeringEntry(entry *CaseSteeringEntry) error {
+// The last check for queued input runs after the owner retires the run. Share
+// its lock with registration so an owner in another process cannot miss an
+// instruction that the web process acknowledged.
+func (s *Service) withSteeringQueueLock(fn func() error) error {
+	if s.stateRoot == "" {
+		return fn()
+	}
+	return withExclusiveFileLock(filepath.Join(s.stateRoot, ".steering-queue.lock"), fn)
+}
+
+func (s *Service) appendCaseSteeringEntry(entry *CaseSteeringEntry, requireActive bool) error {
 	entry.Directive = s.redactObservabilityText(entry.Directive)
 	entry.AgentAck = s.redactObservabilityText(entry.AgentAck)
 
 	s.inquiryMu.Lock()
 	defer s.inquiryMu.Unlock()
+	if requireActive && entry.DeliveryStatus == SteeringStatusRegistered {
+		return s.withSteeringQueueLock(func() error {
+			if !s.isRunActive(entry.RunID) {
+				return ErrSteeringRunEnded
+			}
+			return s.appendCaseSteeringEntryLocked(entry)
+		})
+	}
 	return s.appendCaseSteeringEntryLocked(entry)
 }
 

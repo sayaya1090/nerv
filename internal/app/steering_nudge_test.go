@@ -474,6 +474,45 @@ func TestNudgeInFlightDeliveryAndNoDuplicateFollowUp(t *testing.T) {
 	}
 }
 
+func TestInvestigationConsumesDockInstructionBeforeReturning(t *testing.T) {
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://localhost/v1", ApprovedForSecure: true}
+	agent := &steerRecordingDelegate{name: "codex"}
+	svc := app.NewService(st, declass.New()).WithEndpoints([]zone.EndpointProfile{ep}).
+		WithExecutionEngine(&noopSteerCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": agent})
+	seat := archetype.Seat{SeatID: "dev", Zone: zone.Secure, ArchetypeID: archetype.BackendDev, Delegate: "codex", EndpointProfile: ep.Name, AllowedNamespaces: []string{"services/**"}}
+	if err := svc.ProvisionSeat(t.Context(), seat, ep); err != nil {
+		t.Fatal(err)
+	}
+	c, err := svc.OpenCase(t.Context(), "CASE-REVIEW", "inspect", zone.Secure, 30, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var turns []port.ConsultRequest
+	agent.consultFn = func(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
+		turns = append(turns, req)
+		if len(turns) == 1 {
+			_, err := svc.SteerCase(ctx, app.SteerCaseRequest{RequireActiveRun: true, CaseID: c.ID, SeatID: seat.SeatID, SessionID: req.SessionID, RunID: req.RunID, Action: "nudge", Directive: "include the failure logs"})
+			return port.RunOutput{Text: "initial findings"}, err
+		}
+		return port.RunOutput{Text: "findings with failure logs"}, nil
+	}
+	res, err := svc.InvestigateCase(t.Context(), app.InvestigateRequest{CaseID: c.ID, SeatID: seat.SeatID, SessionID: "review", Question: "check the rollout"})
+	if err != nil || res.Findings != "findings with failure logs" || len(turns) != 2 {
+		t.Fatalf("investigation returned before including the instruction: %+v, turns=%d, err=%v", res, len(turns), err)
+	}
+	if turns[1].SessionID != turns[0].SessionID || turns[1].Workdir != turns[0].Workdir || !strings.Contains(turns[1].Prompt, "include the failure logs") {
+		t.Fatalf("wrong session or follow-up: %+v", turns[1])
+	}
+	entries, err := svc.ListCaseSteering(t.Context(), c.ID, c.Zone)
+	if err != nil || len(entries) != 1 || entries[0].DeliveryStatus != app.SteeringStatusApplied || entries[0].RunID != turns[0].RunID || entries[0].AppliedRunID != res.RunID {
+		t.Fatalf("wrong delivery receipt: %+v, err=%v", entries, err)
+	}
+}
+
 func TestNudgeRaceBetweenCompletionAndArrival(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -542,6 +581,55 @@ func TestNudgeRaceBetweenCompletionAndArrival(t *testing.T) {
 	// Once finalized (Verified), a late nudge must be rejected cleanly with ErrCaseFinalized.
 	if _, err := svc.SteerCase(ctx, app.SteerCaseRequest{CaseID: c.ID, Action: "nudge", Directive: "too late"}); !errors.Is(err, app.ErrCaseFinalized) {
 		t.Fatalf("expected ErrCaseFinalized after case Verified, got %v", err)
+	}
+
+	// The run can also disappear while the harness is answering the steering RPC.
+	// In that case the dock must keep the draft and receive a conflict, not a receipt.
+	late, err := svc.OpenCase(ctx, "CASE-DOCK-LATE", "finish during a steering RPC", zone.Secure, 30, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan string, 1)
+	rpcStarted := make(chan struct{})
+	solveDone := make(chan struct{})
+	rec.execFn = func(_ context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
+		started <- req.RunID
+		select {
+		case <-rpcStarted:
+			return port.RunOutput{Text: "finished"}, nil
+		case <-ctx.Done():
+			return port.RunOutput{}, ctx.Err()
+		}
+	}
+	rec.steerFn = func(context.Context, string, string) error {
+		close(rpcStarted)
+		select {
+		case <-solveDone:
+			return port.ErrInFlightSteerRejected
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	var solveErr error
+	go func() {
+		defer close(solveDone)
+		_, solveErr = svc.SolveCaseAutonomously(ctx, app.AutonomousSolveRequest{CaseID: late.ID, SeatID: "dev", SessionID: "late-session"})
+	}()
+	var runID string
+	select {
+	case runID = <-started:
+	case <-solveDone:
+		t.Fatalf("case exited before starting: %v", solveErr)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	_, err = svc.SteerCase(ctx, app.SteerCaseRequest{RequireActiveRun: true, CaseID: late.ID, SeatID: "dev", SessionID: "late-session", RunID: runID, Action: "nudge", Directive: "arrives too late"})
+	<-solveDone
+	if !errors.Is(err, app.ErrSteeringRunEnded) || solveErr != nil {
+		t.Fatalf("late steering error=%v, solve error=%v", err, solveErr)
+	}
+	if entries, err := svc.ListCaseSteering(ctx, late.ID, zone.Secure); err != nil || len(entries) != 0 {
+		t.Fatalf("acknowledged an undeliverable instruction: %+v, %v", entries, err)
 	}
 }
 

@@ -3403,20 +3403,21 @@ func (s *Server) handleSteerCase(w http.ResponseWriter, r *http.Request) {
 		priorExecution = s.cancelQueuedCaseSolve(caseID)
 	}
 	res, err := s.svc.SteerCase(r.Context(), app.SteerCaseRequest{
-		CaseID:       caseID,
-		RunID:        req.RunID,
-		SeatID:       req.SeatID,
-		SessionID:    req.SessionID,
-		Action:       req.Action,
-		Directive:    req.Directive,
-		PinToDossier: req.PinToDossier,
+		RequireActiveRun: req.RunID != "",
+		CaseID:           caseID,
+		RunID:            req.RunID,
+		SeatID:           req.SeatID,
+		SessionID:        req.SessionID,
+		Action:           req.Action,
+		Directive:        req.Directive,
+		PinToDossier:     req.PinToDossier,
 	})
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
 		case errors.Is(err, app.ErrTierForbidsOpenZone) || errors.Is(err, zone.ErrZoneWriteDownDenied):
 			status = http.StatusForbidden
-		case errors.Is(err, app.ErrCaseFinalized):
+		case errors.Is(err, app.ErrCaseFinalized), errors.Is(err, app.ErrSteeringRunEnded):
 			status = http.StatusConflict
 		case errors.Is(err, app.ErrInterruptUnconfirmed):
 			status = http.StatusGatewayTimeout

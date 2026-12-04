@@ -2,7 +2,9 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -273,12 +275,16 @@ func TestWorkspaceDockBindsQuestionToItsOrigin(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
+	runPath := func(id string) string {
+		hash := sha256.Sum256([]byte(id))
+		return filepath.Join(dir, fmt.Sprintf("%x.json", hash[:12]))
+	}
 	for _, runID := range []string{"run-one", "sibling"} {
 		raw, err := json.Marshal(app.ActiveRunInfo{RunID: runID, CaseID: "CASE-one", SeatID: "shared", SessionID: sharedSession, Zone: zone.Secure, Mode: "execute", WorkspaceID: "one"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, runID+".json"), raw, 0600); err != nil {
+		if err := os.WriteFile(runPath(runID), raw, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -290,7 +296,7 @@ func TestWorkspaceDockBindsQuestionToItsOrigin(t *testing.T) {
 		t.Fatalf("lost selected run: %+v", targeted.Entry)
 	}
 	for _, runID := range []string{"run-one", "sibling"} {
-		if err := os.Remove(filepath.Join(dir, runID+".json")); err != nil {
+		if err := os.Remove(runPath(runID)); err != nil {
 			t.Fatal(err)
 		}
 	}
