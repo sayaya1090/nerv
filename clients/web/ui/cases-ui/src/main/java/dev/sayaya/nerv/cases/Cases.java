@@ -68,7 +68,7 @@ public class Cases implements EntryPoint {
             panel("create", () -> renderCreateCasePanel(payload), suggestNextCaseId(payload), fields(payload, "deployment_tier", "seats"));
             JSONArray targets = new JSONArray();
             for (JSONObject row : rows) targets.set(targets.size(), fields(row, "case_id", "zone", "goal", "state", "aborted"));
-            panel("triage", () -> renderIssueTriagePanel(payload, rows), targets, fields(payload, "issues", "seats", "deployment_tier", "connectors"));
+            panel("triage", () -> renderIssueTriagePanel(payload, rows), targets, fields(payload, "issues", "seats", "deployment_tier", "connectors", "can_sync_workspace_issues"));
         }
 
         if (rows.isEmpty()) {
@@ -309,14 +309,15 @@ public class Cases implements EntryPoint {
             }
         }
         selectedIssueIds.retainAll(presentAssignable);
-        if (issues.isEmpty()) return;
+        boolean canSyncWsIssues = bool(payload, "can_sync_workspace_issues");
+        boolean hasAnyConnector = !values(payload, "connectors").isEmpty();
+        if (issues.isEmpty() && !canSyncWsIssues) return;
 
         String tier = str(payload, "deployment_tier");
         List<JSONObject> seats = new ArrayList<>();
         for (JSONValue sv : values(payload, "seats")) {
             if (sv.isObject() != null) seats.add(sv.isObject());
         }
-        boolean hasAnyConnector = !values(payload, "connectors").isEmpty();
         Set<String> verifiedCaseIds = new LinkedHashSet<>();
         for (JSONObject cr : caseRows) {
             String cst = str(cr, "state");
@@ -335,6 +336,21 @@ public class Cases implements EntryPoint {
         Icons.inline(sum, Icons.BUG);
         add(sum, "span", Labels.t("cases.s110", "인입 이슈 분류, 다중 묶음 발행 및 에이전트 종결 (")
                 + activeIssues + Labels.t("cases.s111", "건 미종결 / 전체 ") + issues.size() + Labels.t("cases.s005", "건") + ")");
+
+        if (canSyncWsIssues || (hasAnyConnector && !"airgapped".equals(tier) && !payload.containsKey("can_create_workspace_case"))) {
+            HTMLElement syncBar = add(panel, "div", "");
+            syncBar.className = "form-actions";
+            syncBar.style.setProperty("margin-top", "6px");
+            syncBar.style.setProperty("margin-bottom", "8px");
+            HTMLElement syncBtn = actionWithIcon(syncBar, Labels.t("cases.syncIssuesNow", "외부 이슈 지금 동기화"),
+                    Host::syncWorkspaceIssues, false, Icons.ARROWS_ROTATE, false);
+            syncBtn.id = "sync-issues-btn";
+        }
+        if (issues.isEmpty()) {
+            add(panel, "p", Labels.t("cases.noSyncedIssuesYet", "아직 동기화된 외부 이슈가 없습니다. 위 버튼으로 소속 저장소의 이슈를 지금 가져올 수 있습니다.")).className = "panel-sub";
+            root().appendChild(panel);
+            return;
+        }
 
         HTMLElement controls = add(panel, "div", "");
         controls.className = "issue-filter-controls";

@@ -55,7 +55,7 @@
 
 | 폼 | 경로 | 입력 필드 / 드롭다운 / 칩 선택자 | 제출 버튼 |
 |---|---|---|---|
-| 새 케이스 등록 | `/cases` | `#new-case-seat` (드롭다운), `#new-case-zone` (드롭다운), `#new-case-goal`, `#new-case-details`, (고급 설정) `#new-case-id`, `#new-case-ext`, `#new-case-minutes`, `#new-case-cost` | `#submit-new-case` |
+| 새 케이스 등록 | `/cases` | `#new-case-seat` (드롭다운), `#new-case-zone` (드롭다운), `#new-case-goal`, `#new-case-details`, (고급 설정) `#new-case-id`, `#new-case-ext`, `#new-case-minutes`, `#new-case-cost` | `#submit-new-case` (이슈 수동 동기화: `#sync-issues-btn`) |
 | 담당 에이전트 등록 | `/seats` | `#new-seat-id`, `#new-seat-archetype` (드롭다운), `#new-seat-route` (드롭다운), `#new-seat-provider` (드롭다운), `#new-seat-model-select` (드롭다운), `#new-seat-model`, `#new-seat-start-dir`, `#new-seat-capabilities` (칩 그룹, 예: `vision_input,image_gen`), `#new-seat-ns`, `#new-seat-responsibility`, `#new-seat-instructions` | `#submit-new-seat` |
 | 새 릴리즈 등록 | `/releases` | `#new-rel-project` (배포 대상 드롭다운), `.rel-case-chips` (포함 케이스 칩 그룹, 예: `CASE-18,CASE-19`) | `#submit-new-release` |
 | 배포 대상 등록/편집 | `/releases` | `#proj-repo` (드롭다운/텍스트), `#proj-workspace` (드롭다운), `#proj-name`, `#proj-id`, `#proj-branch`, `#proj-env` (드롭다운), `#proj-strategy` (드롭다운), `#proj-canary-win`, `#proj-desc`, `#proj-ci` (드롭다운), `#proj-planner` (드롭다운), `#proj-gitops` (드롭다운), `#proj-gitops-app`, `#proj-canary` (드롭다운) | `#proj-submit-btn` |

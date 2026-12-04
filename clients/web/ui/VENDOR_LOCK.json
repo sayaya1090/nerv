@@ -15,6 +15,13 @@
       "sha256": "2152e8a794982170a4c1dae32a74e31a81218fd74781c27b0d628a02bf532413"
     },
     {
+      "path": "shell-ui/src/main/webapp/vendor/mermaid.min.js",
+      "artifact": "mermaid",
+      "version": "11.17.2",
+      "upstream": "Mermaid.js browser bundle (MIT, local zero-CDN distribution for console chat diagrams)",
+      "sha256": "581ed7d74bd9048d0e3a91363927d72ef22942d7722546b27f7cc29e35390eb8"
+    },
+    {
       "path": "shell-ui/src/main/webapp/vendor/fontawesome/LICENSE.txt",
       "artifact": "Font Awesome Pro+ SVG",
       "version": "7.3.1",

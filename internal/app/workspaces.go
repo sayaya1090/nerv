@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -90,4 +91,90 @@ func (s *Service) HasWorkspaces() bool {
 	s.cfgMu.RLock()
 	defer s.cfgMu.RUnlock()
 	return len(s.workspaces) > 0
+}
+
+func repoMatchesTarget(repoID, target string) bool {
+	r := strings.ToLower(strings.TrimSpace(repoID))
+	t := strings.ToLower(strings.TrimSpace(target))
+	if r == "" || t == "" {
+		return false
+	}
+	if t == r || strings.HasSuffix(t, "/"+r) {
+		return true
+	}
+	return false
+}
+
+// WorkspaceConnectors returns connectors belonging to repositories or deployment targets in ws.
+func (s *Service) WorkspaceConnectors(ws workspace.Workspace, readerZone zone.Zone) []ConnectorInfo {
+	conns, err := s.ListConnectors(readerZone)
+	if err != nil || len(conns) == 0 {
+		return nil
+	}
+	projConns := make(map[string]bool)
+	for _, p := range s.ListProjects(readerZone) {
+		if p.WorkspaceID == ws.ID && strings.TrimSpace(p.CIConnector) != "" {
+			projConns[strings.TrimSpace(p.CIConnector)] = true
+		}
+	}
+	var out []ConnectorInfo
+	for _, c := range conns {
+		if projConns[c.Name] {
+			out = append(out, c)
+			continue
+		}
+		matched := false
+		for _, repoID := range ws.Repositories {
+			if repoMatchesTarget(repoID, c.Target) || strings.EqualFold(strings.TrimSpace(repoID), strings.TrimSpace(c.Name)) {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// IssueBelongsToWorkspace reports whether an external issue is scoped to ws via target repos,
+// source repository, owner seat, or workspace-linked connector.
+func (s *Service) IssueBelongsToWorkspace(iss delivery.Issue, ws workspace.Workspace) bool {
+	for _, tr := range iss.Tags.TargetRepos {
+		if slices.Contains(ws.Repositories, tr) {
+			return true
+		}
+	}
+	if sr := strings.TrimSpace(iss.SourceRepo); sr != "" {
+		for _, repoID := range ws.Repositories {
+			if repoMatchesTarget(repoID, sr) {
+				return true
+			}
+		}
+	}
+	if owner := strings.TrimSpace(iss.OwnerSeat); owner != "" && slices.Contains(ws.Seats, owner) {
+		return true
+	}
+	if sc := strings.TrimSpace(iss.SourceConnector); sc != "" {
+		for _, c := range s.WorkspaceConnectors(ws, zone.Secure) {
+			if c.Name == sc {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ResolveIssueWorkspaceID returns the unique workspace ID owning iss, or "" when unowned or ambiguous.
+func (s *Service) ResolveIssueWorkspaceID(iss delivery.Issue) string {
+	var matched string
+	for _, ws := range s.Workspaces() {
+		if s.IssueBelongsToWorkspace(iss, ws) {
+			if matched != "" {
+				return "" // ambiguous across multiple workspaces
+			}
+			matched = ws.ID
+		}
+	}
+	return matched
 }

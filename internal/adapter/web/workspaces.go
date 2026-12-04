@@ -140,6 +140,139 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			visible = append(visible, map[string]any{"case_id": c.ID, "workspace_id": c.WorkspaceID, "decision_id": card.DecisionID, "kind": card.Kind, "headline": card.Headline, "blocking_impact": card.BlockingImpact})
 		}
 		writeNoStoreJSON(w, 200, map[string]any{"snapshot_token": webInboxSnapshot(cards), "items": visible, "remote_requests": s.managedHandoffs(r, z)})
+	case r.Method == "POST" && r.URL.Path == "/api/workspace/sync-issues":
+		if current.Role == "viewer" {
+			writeJSONError(w, 403, "workspace operator or admin required")
+			return
+		}
+		if s.svc.DeploymentTier() == "airgapped" {
+			writeJSONError(w, 403, "external connector sync is disabled in airgapped tier")
+			return
+		}
+		ws, ok := s.svc.Workspace(current.ID)
+		if !ok {
+			writeJSONError(w, 404, "workspace unavailable")
+			return
+		}
+		wsConns := s.svc.WorkspaceConnectors(ws, z)
+		synced := 0
+		opened := 0
+		updated := 0
+		var syncErrs []string
+		for _, c := range wsConns {
+			switch c.Provider {
+			case "confluence", "argocd", "prometheus", "slack", "webhook":
+				continue
+			}
+			sum, pErr := s.svc.PullExternalConnector(r.Context(), c.Name)
+			if pErr != nil {
+				syncErrs = append(syncErrs, c.Name+": "+pErr.Error())
+				continue
+			}
+			synced++
+			opened += sum.IssuesOpened
+			updated += sum.IssuesUpdated
+		}
+		proposedCount := 0
+		if s.svc.AutoProposeCasesEnabled() {
+			if allIssues, lErr := s.svc.ListIssues(r.Context(), z); lErr == nil {
+				for _, iid := range slices.Sorted(maps.Keys(allIssues)) {
+					iss := allIssues[iid]
+					if !s.svc.IssueBelongsToWorkspace(iss, ws) {
+						continue
+					}
+					if strings.TrimSpace(iss.ActiveCaseID) != "" {
+						continue
+					}
+					if iss.Status != delivery.IssueOpen && iss.Status != delivery.IssueTriaged {
+						continue
+					}
+					if c, _, pErr := s.svc.ProposeCaseForIssues(r.Context(), []string{iid}); pErr == nil && c != nil {
+						proposedCount++
+					}
+				}
+			}
+		}
+		s.broadcastSSE(zone.Secure)
+		if z == zone.Open {
+			s.broadcastSSE(zone.Open)
+		}
+		writeNoStoreJSON(w, 200, map[string]any{
+			"workspace_id": current.ID,
+			"synced":       synced,
+			"opened":       opened,
+			"updated":      updated,
+			"proposed":     proposedCount,
+			"errors":       syncErrs,
+		})
+	case r.Method == "POST" && r.URL.Path == "/api/issues/propose":
+		if current.Role == "viewer" || z != zone.Secure {
+			writeJSONError(w, 403, "workspace operator or admin in secure zone required")
+			return
+		}
+		ws, ok := s.svc.Workspace(current.ID)
+		if !ok {
+			writeJSONError(w, 404, "workspace unavailable")
+			return
+		}
+		var req struct {
+			IssueIDs []string `json:"issue_ids,omitempty"`
+		}
+		if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+			writeJSONDecodeError(w, err)
+			return
+		}
+		allIssues, err := s.svc.ListIssues(r.Context(), zone.Secure)
+		if err != nil {
+			writeJSONError(w, 500, "cannot list issues")
+			return
+		}
+		var cleanIDs []string
+		for _, raw := range req.IssueIDs {
+			id := strings.TrimSpace(raw)
+			if id == "" {
+				continue
+			}
+			iss, exists := allIssues[id]
+			if !exists || !s.svc.IssueBelongsToWorkspace(iss, ws) {
+				writeJSONError(w, 403, "issue outside workspace")
+				return
+			}
+			cleanIDs = append(cleanIDs, id)
+		}
+		if len(cleanIDs) > 0 {
+			c, dec, pErr := s.svc.ProposeCaseForIssues(r.Context(), cleanIDs)
+			if pErr != nil {
+				writeJSONError(w, 400, pErr.Error())
+				return
+			}
+			s.broadcastSSE(zone.Secure)
+			writeNoStoreJSON(w, 201, map[string]any{
+				"proposed":    true,
+				"count":       1,
+				"case_id":     c.ID,
+				"decision_id": dec.DecisionID,
+				"case_ids":    []string{c.ID},
+			})
+			return
+		}
+		var created []string
+		for _, iid := range slices.Sorted(maps.Keys(allIssues)) {
+			iss := allIssues[iid]
+			if !s.svc.IssueBelongsToWorkspace(iss, ws) || strings.TrimSpace(iss.ActiveCaseID) != "" {
+				continue
+			}
+			if iss.Status != delivery.IssueOpen && iss.Status != delivery.IssueTriaged {
+				continue
+			}
+			if c, _, pErr := s.svc.ProposeCaseForIssues(r.Context(), []string{iid}); pErr == nil && c != nil {
+				created = append(created, c.ID)
+			}
+		}
+		if len(created) > 0 {
+			s.broadcastSSE(zone.Secure)
+		}
+		writeNoStoreJSON(w, 201, map[string]any{"proposed": len(created) > 0, "count": len(created), "case_ids": created})
 	case r.Method == "GET" && r.URL.Path == "/api/cases":
 		ids, err := s.store.ListCases(r.Context())
 		if err != nil {
@@ -147,6 +280,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rows := []*caseflow.Case{}
+		visibleCaseIDs := make(map[string]bool)
 		for _, id := range ids {
 			c, err := s.svc.LoadCase(r.Context(), id)
 			if err != nil {
@@ -155,6 +289,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			}
 			if c != nil && c.WorkspaceID == current.ID && (z == zone.Secure || c.Zone == z) && !c.IsDismissedProposal() {
 				c.Decisions = nil
+				visibleCaseIDs[c.ID] = true
 				rows = append(rows, c)
 			}
 		}
@@ -165,12 +300,61 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		options := []string{}
+		seatList := []map[string]any{}
 		for _, id := range ws.Seats {
 			if seat, ok := seats[id]; ok && seat.Zone == z {
 				options = append(options, id)
+				seatList = append(seatList, map[string]any{
+					"seat_id":            seat.SeatID,
+					"archetype_id":       seat.ArchetypeID,
+					"delegate":           seat.Delegate,
+					"zone":               seat.Zone,
+					"allowed_namespaces": seat.AllowedNamespaces,
+				})
 			}
 		}
-		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "cases": rows, "workspace_seats": options, "can_create_workspace_case": current.Role != "viewer", "execution_enabled": s.svc.HasExecutionEngine(), "investigate_enabled": s.svc.HasInvestigationEngine()})
+		allIssues, _ := s.svc.ListIssues(r.Context(), z)
+		origins := s.svc.ConnectorProviderOrigins(z)
+		feedbacks, _ := s.svc.ListFeedback(r.Context(), z)
+		fbByID := make(map[string]delivery.Feedback, len(feedbacks))
+		for _, fb := range feedbacks {
+			fbByID[fb.FeedbackID] = fb
+		}
+		type wsIssueView struct {
+			delivery.Issue
+			Tainted       bool                    `json:"tainted"`
+			ExternalLinks []delivery.ExternalLink `json:"external_links,omitempty"`
+		}
+		issList := make([]wsIssueView, 0)
+		for _, iid := range slices.Sorted(maps.Keys(allIssues)) {
+			rawIss := allIssues[iid]
+			if !s.svc.IssueBelongsToWorkspace(rawIss, ws) && !visibleCaseIDs[rawIss.ActiveCaseID] {
+				continue
+			}
+			iss, ok := delivery.ProjectIssueForZone(rawIss, z, visibleCaseIDs, nil, nil)
+			if !ok {
+				continue
+			}
+			issList = append(issList, wsIssueView{
+				Issue:         iss,
+				Tainted:       iss.IsTainted(fbByID),
+				ExternalLinks: delivery.ResolveExternalLinks(iss.ExternalRef, iss.ExternalURL, iss.ExternalPRRefs, iss.ExternalPRURLs, origins),
+			})
+		}
+		wsConns := s.svc.WorkspaceConnectors(ws, z)
+		writeNoStoreJSON(w, 200, map[string]any{
+			"zone":                      z,
+			"deployment_tier":           s.svc.DeploymentTier(),
+			"cases":                     rows,
+			"issues":                    issList,
+			"connectors":                wsConns,
+			"seats":                     seatList,
+			"workspace_seats":           options,
+			"can_create_workspace_case": current.Role != "viewer",
+			"can_sync_workspace_issues": current.Role != "viewer" && len(wsConns) > 0 && s.svc.DeploymentTier() != "airgapped",
+			"execution_enabled":         s.svc.HasExecutionEngine(),
+			"investigate_enabled":       s.svc.HasInvestigationEngine(),
+		})
 	case r.Method == "GET" && r.URL.Path == "/api/releases":
 		rels, err := s.svc.ListReleases(r.Context(), z)
 		if err != nil {

@@ -139,6 +139,24 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 		}
 		c.ExternalPRRefs = mergedPRs
 		c.ExternalPRURLs = mergedPRURLs
+		var resolvedWS string
+		wsConsistent := true
+		for _, iss := range selected {
+			w := s.ResolveIssueWorkspaceID(iss)
+			if w == "" {
+				wsConsistent = false
+				break
+			}
+			if resolvedWS == "" {
+				resolvedWS = w
+			} else if resolvedWS != w {
+				wsConsistent = false
+				break
+			}
+		}
+		if wsConsistent && resolvedWS != "" {
+			c.WorkspaceID = resolvedWS
+		}
 
 		var evidence []string
 		for _, iss := range selected {
@@ -231,6 +249,7 @@ func (s *Service) ProposeCaseForIssues(ctx context.Context, issueIDs []string) (
 		}
 
 		openData, err := json.Marshal(caseOpenedPayload{
+			WorkspaceID:     c.WorkspaceID,
 			Goal:            c.Goal,
 			AssignedSeat:    c.AssignedSeat,
 			AssignedSession: c.AssignedSession,

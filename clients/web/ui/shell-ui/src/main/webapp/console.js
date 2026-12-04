@@ -1759,11 +1759,29 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
   function proposeIssues(bodyJson) {
     return postManagerAction("/api/issues/propose", String(bodyJson || "{}"), {
+      workspaceCreate: Boolean(workspaceID),
       doneNotice: res => res?.case_id
         ? t("shell.done.issue_proposed_one", "케이스 제안({id})을 결정 수신함에 올렸습니다.", {id: res.case_id})
         : ((res?.count || 0) > 0
           ? t("shell.done.issues_proposed", "미연결 이슈 {n}건의 케이스 제안을 결정 수신함에 올렸습니다.", {n: res.count})
           : t("shell.done.issues_proposed_none", "새로 케이스를 제안할 미연결 이슈가 없습니다."))
+    });
+  }
+  function syncWorkspaceIssues() {
+    if (!workspaceID) return runSchedulerJob("connector_sync");
+    return postManagerAction("/api/workspace/sync-issues", {}, {
+      workspaceCreate: true,
+      pendingNotice: t("shell.ops.syncing_ws_issues", "워크스페이스 소속 저장소의 외부 이슈를 동기화하는 중…"),
+      doneNotice: res => {
+        const synced = res?.synced || 0;
+        const opened = res?.opened || 0;
+        const updated = res?.updated || 0;
+        const proposed = res?.proposed || 0;
+        if (proposed > 0) {
+          return t("shell.done.ws_issues_synced_proposed", "커넥터 {s}개 동기화 완료 (신규 {o}건, 갱신 {u}건, 케이스 제안 {p}건)", {s: synced, o: opened, u: updated, p: proposed});
+        }
+        return t("shell.done.ws_issues_synced", "커넥터 {s}개 동기화 완료 (신규 {o}건, 갱신 {u}건)", {s: synced, o: opened, u: updated});
+      }
     });
   }
   function closeIssue(issueId, bodyJson) {
@@ -4120,7 +4138,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
-    triageIssues, proposeIssues, closeIssue, askSeat,
+    triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
     ask, inspectEvidence, onEvidenceInvalidated
   });
 })();

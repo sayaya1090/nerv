@@ -81,6 +81,7 @@ public final class Host {
     public static native void runDoctor(JsonCallback onResult);
     public static native void triageIssues(String bodyJson);
     public static native void proposeIssues(String bodyJson);
+    public static native void syncWorkspaceIssues();
     public static native void closeIssue(String issueId, String bodyJson);
     public static native void askSeat(String seatId, String sessionId, String question, JsonCallback onDone);
     public static native void steerCase(String caseId, String bodyJson, JsonCallback onDone);
