@@ -3881,13 +3881,52 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {name: name || "tool", args, out, failed, raw};
   }
 
-  function formatUsageChip(u) {
-    if (!u || typeof u !== "object") return "";
+  function fmtCompactTok(n) {
+    const v = Math.max(0, Math.round(Number(n) || 0));
+    if (v >= 100000) return `${Math.round(v / 1000)}k`;
+    if (v >= 10000) return `${(v / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+    if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+    return v.toLocaleString();
+  }
+
+  function formatUsageInfo(u) {
+    if (!u || typeof u !== "object") return {label: "", tooltip: ""};
     const inp = Number(u.input_tokens || u.prompt_tokens || 0);
+    const read = Number(u.read_tokens || u.cache_read_tokens || 0);
     const out = Number(u.output_tokens || u.completion_tokens || 0);
-    const total = inp + out;
-    if (!total) return "";
-    return `${total.toLocaleString()} tok`;
+    const lastIn = Number(u.last_input_tokens || 0);
+    if (!inp && !out && !lastIn) return {label: "", tooltip: ""};
+
+    const uncached = Math.max(0, inp - read);
+    const cachePct = inp > 0 && read > 0 ? Math.round((read / inp) * 100) : 0;
+
+    const parts = [];
+    if (lastIn > 0) {
+      parts.push(`컨텍스트 ${fmtCompactTok(lastIn)}`);
+      if (out > 0) parts.push(`출력 ${fmtCompactTok(out)}`);
+      if (cachePct > 0) parts.push(`캐시 ${cachePct}%`);
+    } else if (read > 0) {
+      parts.push(`신규 ${fmtCompactTok(uncached)}`);
+      if (out > 0) parts.push(`출력 ${fmtCompactTok(out)}`);
+      parts.push(`캐시 ${cachePct}%`);
+    } else {
+      if (inp > 0) parts.push(`입력 ${fmtCompactTok(inp)}`);
+      if (out > 0) parts.push(`출력 ${fmtCompactTok(out)}`);
+    }
+
+    const tip = [];
+    if (lastIn > 0) tip.push(`현재 컨텍스트: ${lastIn.toLocaleString()} tok`);
+    if (read > 0) {
+      tip.push(`신규 입력(비캐시): ${uncached.toLocaleString()} tok`);
+      tip.push(`캐시 재사용: ${read.toLocaleString()} tok (${cachePct}%)`);
+    } else if (inp > 0 && lastIn === 0) {
+      tip.push(`입력: ${inp.toLocaleString()} tok`);
+    }
+    if (out > 0) tip.push(`응답 출력: ${out.toLocaleString()} tok`);
+    if (inp > 0 && lastIn > 0 && inp > lastIn) {
+      tip.push(`전체 스텝 누적 입력: ${inp.toLocaleString()} tok`);
+    }
+    return {label: parts.join(" / "), tooltip: tip.join("\n")};
   }
 
   function updateDockHeaderCounts() {
@@ -3928,8 +3967,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       head.className = "dock-msg-head";
       const meta = document.createElement("div");
       meta.className = "dock-msg-meta";
-      const usageStr = formatUsageChip(msg.cacheUsage);
-      meta.textContent = [msg.caseId, msg.taskId, msg.seatLabel || dockSeatId || "에이전트"].filter(Boolean).join(" · ") + (usageStr ? ` (${usageStr})` : "");
+      const metaLabel = document.createElement("span");
+      metaLabel.textContent = [msg.caseId, msg.taskId, msg.seatLabel || dockSeatId || "에이전트"].filter(Boolean).join(" / ");
+      meta.append(metaLabel);
+      const usageInfo = formatUsageInfo(msg.cacheUsage);
+      if (usageInfo.label) {
+        const chip = document.createElement("span");
+        chip.className = "dock-usage-chip";
+        chip.textContent = usageInfo.label;
+        if (usageInfo.tooltip) chip.title = usageInfo.tooltip;
+        meta.append(chip);
+      }
       head.append(meta);
       if (msg.pending && msg.caseId && msg.runSession && canOperate) {
         const steerBtn = document.createElement("button");

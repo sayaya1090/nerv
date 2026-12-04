@@ -92,10 +92,12 @@ type VerifyVerdict struct {
 	Citations []string `json:"citations"`
 }
 
-// CacheUsage describes measured input tokens in a turn.
+// CacheUsage describes measured token usage in a turn.
 type CacheUsage struct {
-	InputTokens int `json:"input_tokens"` // all measured input, including cached reads
-	ReadTokens  int `json:"read_tokens"`
+	InputTokens     int `json:"input_tokens"`                // cumulative measured input across steps, including cached reads
+	ReadTokens      int `json:"read_tokens"`                 // cumulative cached prompt read tokens across steps
+	OutputTokens    int `json:"output_tokens,omitempty"`     // cumulative model output tokens in the turn
+	LastInputTokens int `json:"last_input_tokens,omitempty"` // final step context/input token count (not summed across tool steps)
 }
 
 // RunOutput captures normalized output and resource consumption from a Delegate turn.

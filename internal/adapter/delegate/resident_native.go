@@ -159,6 +159,10 @@ func (d *CLIDelegate) serveOpenCodeTurns(w *consultWorker, home, bin, cwd string
 						}
 						liveCache.InputTokens += cu.InputTokens
 						liveCache.ReadTokens += cu.ReadTokens
+						liveCache.OutputTokens += cu.OutputTokens
+						if cu.LastInputTokens > 0 {
+							liveCache.LastInputTokens = cu.LastInputTokens
+						}
 					}
 					port.ReportLiveUsage(ctx, liveTokens, liveCache)
 				}
@@ -396,7 +400,7 @@ type nativeUpdate struct {
 		Arguments                                      json.RawMessage
 	}
 	TokenUsage struct {
-		Last struct{ TotalTokens, InputTokens, CachedInputTokens int }
+		Last struct{ TotalTokens, InputTokens, CachedInputTokens, OutputTokens int }
 	}
 	Questions []struct{ ID, Question string }
 	Update    struct {
@@ -549,7 +553,7 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				if !codex {
 					var result struct {
 						StopReason string
-						Usage      *struct{ TotalTokens, InputTokens, CachedReadTokens, CachedWriteTokens int }
+						Usage      *struct{ TotalTokens, InputTokens, OutputTokens, CachedReadTokens, CachedWriteTokens int }
 					}
 					if err := json.Unmarshal(m.Result, &result); err != nil {
 						return out, err
@@ -559,7 +563,17 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 					}
 					if u := result.Usage; u != nil {
 						out.TokensUsed = u.TotalTokens
-						out.CacheUsage = &port.CacheUsage{InputTokens: u.InputTokens + u.CachedWriteTokens + u.CachedReadTokens, ReadTokens: u.CachedReadTokens}
+						inTok := u.InputTokens + u.CachedWriteTokens + u.CachedReadTokens
+						outTok := u.OutputTokens
+						if outTok == 0 && u.TotalTokens > inTok {
+							outTok = u.TotalTokens - inTok
+						}
+						out.CacheUsage = &port.CacheUsage{
+							InputTokens:     inTok,
+							ReadTokens:      u.CachedReadTokens,
+							OutputTokens:    outTok,
+							LastInputTokens: inTok,
+						}
 					}
 					finalText := strings.TrimSpace(text.String())
 					if finalText == "" {
@@ -637,6 +651,14 @@ func (r *nativeRPC) turn(ctx, lifetime context.Context, harness, id string, args
 				}
 				out.CacheUsage.InputTokens += u.InputTokens
 				out.CacheUsage.ReadTokens += u.CachedInputTokens
+				outTok := u.OutputTokens
+				if outTok == 0 && u.TotalTokens > u.InputTokens {
+					outTok = u.TotalTokens - u.InputTokens
+				}
+				out.CacheUsage.OutputTokens += outTok
+				if u.InputTokens > 0 {
+					out.CacheUsage.LastInputTokens = u.InputTokens
+				}
 				port.ReportLiveUsage(ctx, out.TokensUsed, out.CacheUsage)
 			case "turn/plan/updated":
 				line, _ := json.Marshal(map[string]any{"plan": ev.Plan})

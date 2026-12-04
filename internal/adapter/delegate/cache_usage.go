@@ -14,7 +14,8 @@ import (
 // Input accounting differs across providers. An absent counter is unknown, not zero.
 func readCacheUsage(harness, raw string) *port.CacheUsage {
 	var total *port.CacheUsage
-	add := func(input, read int) {
+	var lastClaudeStepIn int
+	add := func(input, read, output, lastIn int) {
 		if read < 0 || input < read {
 			return
 		}
@@ -23,28 +24,43 @@ func readCacheUsage(harness, raw string) *port.CacheUsage {
 		}
 		total.InputTokens += input
 		total.ReadTokens += read
+		if output > 0 {
+			total.OutputTokens += output
+		}
+		if lastIn > 0 {
+			total.LastInputTokens = lastIn
+		}
 	}
 	scan := bufio.NewScanner(strings.NewReader(raw))
 	scan.Buffer(make([]byte, 4096), maxDelegateCaptureBytes)
 	for scan.Scan() {
 		var e struct {
-			Type  string
+			Type    string
+			Message struct {
+				Usage struct {
+					Input    int `json:"input_tokens"`
+					Creation int `json:"cache_creation_input_tokens"`
+					Read     int `json:"cache_read_input_tokens"`
+				} `json:"usage"`
+			} `json:"message"`
 			Usage struct {
 				Input    int  `json:"input_tokens"`
+				Output   int  `json:"output_tokens"`
 				Creation int  `json:"cache_creation_input_tokens"`
 				Claude   *int `json:"cache_read_input_tokens"`
 				Codex    *int `json:"cached_input_tokens"`
 			}
 			Data struct {
 				Usage struct {
-					In, Cached    int
-					CacheReported bool
+					In, Out, Cached int
+					CacheReported   bool
 				}
 			}
 			Part struct {
 				Tokens struct {
-					Input int
-					Cache struct {
+					Input  int
+					Output int
+					Cache  struct {
 						Read  *int
 						Write int
 					}
@@ -57,23 +73,35 @@ func readCacheUsage(harness, raw string) *port.CacheUsage {
 		u := e.Usage
 		switch harness {
 		case "claude":
+			if e.Type == "assistant" {
+				mu := e.Message.Usage
+				if stepIn := mu.Input + mu.Creation + mu.Read; stepIn > 0 {
+					lastClaudeStepIn = stepIn
+				}
+			}
 			if e.Type == "result" && u.Claude != nil {
-				add(u.Input+u.Creation+*u.Claude, *u.Claude)
+				totIn := u.Input + u.Creation + *u.Claude
+				lastIn := lastClaudeStepIn
+				if lastIn == 0 {
+					lastIn = totIn
+				}
+				add(totIn, *u.Claude, u.Output, lastIn)
 			}
 
 		case "codex":
 			if e.Type == "turn.completed" && u.Codex != nil {
-				add(u.Input, *u.Codex)
+				add(u.Input, *u.Codex, u.Output, u.Input)
 			}
 		case "magi":
 			v := e.Data.Usage
 			if e.Type == "turn.finished" && v.CacheReported {
-				add(v.In, v.Cached)
+				add(v.In, v.Cached, v.Out, v.In)
 			}
 		case "opencode":
 			v := e.Part.Tokens
 			if e.Type == "step_finish" && v.Cache.Read != nil {
-				add(v.Input+v.Cache.Write+*v.Cache.Read, *v.Cache.Read)
+				stepIn := v.Input + v.Cache.Write + *v.Cache.Read
+				add(stepIn, *v.Cache.Read, v.Output, stepIn)
 			}
 		}
 	}
@@ -104,9 +132,10 @@ func agyTranscriptUsage(path string, offset int64) *port.CacheUsage {
 	seen := map[int]bool{}
 	for scan.Scan() {
 		var step struct {
-			Index int  `json:"step_index"`
-			Input *int `json:"input_tokens"`
-			Read  *int `json:"cache_read_tokens"`
+			Index  int  `json:"step_index"`
+			Input  *int `json:"input_tokens"`
+			Read   *int `json:"cache_read_tokens"`
+			Output *int `json:"output_tokens"`
 		}
 		if json.Unmarshal(scan.Bytes(), &step) != nil || step.Input == nil || step.Read == nil || seen[step.Index] {
 			continue
@@ -115,8 +144,15 @@ func agyTranscriptUsage(path string, offset int64) *port.CacheUsage {
 		if result == nil {
 			result = &port.CacheUsage{}
 		}
-		result.InputTokens += *step.Input + *step.Read
+		stepIn := *step.Input + *step.Read
+		result.InputTokens += stepIn
 		result.ReadTokens += *step.Read
+		if stepIn > 0 {
+			result.LastInputTokens = stepIn
+		}
+		if step.Output != nil && *step.Output > 0 {
+			result.OutputTokens += *step.Output
+		}
 	}
 	if scan.Err() != nil {
 		return nil
