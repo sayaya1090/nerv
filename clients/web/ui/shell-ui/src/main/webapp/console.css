@@ -1443,7 +1443,17 @@ details.form-panel[open] {
   background: var(--md-sys-color-error-container);
   color: var(--md-sys-color-on-error-container);
 }
-.lane-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.lane-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  max-height: clamp(360px, 62vh, 680px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding-right: 2px;
+}
 .lane-empty {
   padding: 20px 12px;
   text-align: center;
@@ -2963,6 +2973,103 @@ md-outlined-card { --md-outlined-card-container-shape: var(--md-sys-shape-corner
   line-height: var(--md-sys-typescale-title-small-line-height);
   font-weight: var(--md-sys-typescale-title-small-weight);
   color: var(--md-sys-color-primary);
+}
+.form-panel summary.form-summary.form-summary-bar {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.form-summary-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.form-summary-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.form-summary-action-slot {
+  display: inline-flex;
+  align-items: center;
+}
+.issue-bulk-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+.issue-bulk-quick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.issue-bulk-assign {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 360px;
+  justify-content: flex-end;
+}
+.issue-bulk-assign md-outlined-select {
+  flex: 1 1 240px;
+  max-width: 420px;
+  min-width: 0;
+}
+.issue-bulk-create {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+.issue-bulk-create-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 190px) minmax(220px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.issue-bulk-create-row md-outlined-text-field {
+  width: 100%;
+  min-width: 0;
+}
+.issue-bulk-more {
+  font-size: 0.82rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.issue-bulk-more > summary {
+  cursor: pointer;
+  user-select: none;
+  font-weight: 600;
+  padding: 2px 0;
+}
+.issue-bulk-more[open] > summary {
+  margin-bottom: 8px;
+  color: var(--md-sys-color-on-surface);
+}
+@media (max-width: 820px) {
+  .issue-bulk-create-row {
+    grid-template-columns: 1fr;
+  }
+  .issue-bulk-assign {
+    justify-content: stretch;
+  }
+  .issue-bulk-assign md-outlined-select {
+    max-width: none;
+  }
 }
 .form-panel summary.form-summary::-webkit-details-marker,
 .attach-doc-panel summary.form-summary::-webkit-details-marker {

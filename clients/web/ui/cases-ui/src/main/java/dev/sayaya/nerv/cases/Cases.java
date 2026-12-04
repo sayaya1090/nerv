@@ -320,20 +320,32 @@ public class Cases implements EntryPoint {
         panel.addEventListener("toggle", evt -> triageOpen = panel.open);
 
         HTMLElement sum = add(panel, "summary", "");
-        sum.className = "form-summary";
-        Icons.inline(sum, Icons.BUG);
-        add(sum, "span", Labels.t("cases.s110", "인입 이슈 분류, 다중 묶음 발행 및 에이전트 종결 (")
+        sum.className = "form-summary form-summary-bar";
+        HTMLElement sumTitle = add(sum, "span", "");
+        sumTitle.className = "form-summary-title";
+        Icons.inline(sumTitle, Icons.BUG);
+        add(sumTitle, "span", Labels.t("cases.s110", "인입 이슈 분류, 다중 묶음 발행 및 에이전트 종결 (")
                 + activeIssues + Labels.t("cases.s111", "건 미종결 / 전체 ") + issues.size() + Labels.t("cases.s005", "건") + ")");
 
+        HTMLElement sumActions = add(sum, "span", "");
+        sumActions.className = "form-summary-actions";
+        sumActions.addEventListener("click", evt -> evt.stopPropagation());
+
         if (canSyncWsIssues || (hasAnyConnector && !"airgapped".equals(tier) && !payload.containsKey("can_create_workspace_case"))) {
-            HTMLElement syncBar = add(panel, "div", "");
-            syncBar.className = "form-actions";
-            syncBar.style.setProperty("margin-top", "6px");
-            syncBar.style.setProperty("margin-bottom", "8px");
-            HTMLElement syncBtn = actionWithIcon(syncBar, Labels.t("cases.syncIssuesNow", "외부 이슈 지금 동기화"),
+            HTMLElement syncBtn = actionWithIcon(sumActions, Labels.t("cases.syncIssuesNow", "외부 이슈 지금 동기화"),
                     Host::syncWorkspaceIssues, false, Icons.ARROWS_ROTATE, false);
             syncBtn.id = "sync-issues-btn";
+            syncBtn.addEventListener("click", evt -> {
+                evt.preventDefault();
+                evt.stopPropagation();
+            });
         }
+        int finalizedCount = issues.size() - activeIssues;
+        HTMLElement toggleClosedWrap = finalizedCount > 0 ? add(sumActions, "span", "") : null;
+        if (toggleClosedWrap != null) {
+            toggleClosedWrap.className = "form-summary-action-slot";
+        }
+
         if (issues.isEmpty()) {
             add(panel, "p", Labels.t("cases.noSyncedIssuesYet", "아직 동기화된 외부 이슈가 없습니다. 위 버튼으로 소속 저장소의 이슈를 지금 가져올 수 있습니다.")).className = "panel-sub";
             root().appendChild(panel);
@@ -342,13 +354,6 @@ public class Cases implements EntryPoint {
 
         HTMLElement controls = add(panel, "div", "");
         controls.className = "issue-filter-controls";
-        int finalizedCount = issues.size() - activeIssues;
-        HTMLElement toggleClosedWrap = finalizedCount > 0 ? add(panel, "div", "") : null;
-        if (toggleClosedWrap != null) {
-            toggleClosedWrap.className = "form-actions";
-            toggleClosedWrap.style.setProperty("margin-top", "4px");
-            toggleClosedWrap.style.setProperty("margin-bottom", "8px");
-        }
         Map<String, HTMLElement> issueRows = new HashMap<>();
         HTMLElement list = add(panel, "div", "");
         list.className = "issue-triage-list";
@@ -366,7 +371,13 @@ public class Cases implements EntryPoint {
                 tglBtn.id = "toggle-closed-issues-btn";
                 Icons.slot(tglBtn, "icon", Icons.CIRCLE_CHECK);
                 tglBtn.addEventListener("click", evt -> {
+                    evt.preventDefault();
+                    evt.stopPropagation();
                     showClosedIssues = !showClosedIssues;
+                    if (!panel.open) {
+                        panel.open = true;
+                        triageOpen = true;
+                    }
                     renderRowsRef[0].run();
                 });
             }
@@ -582,16 +593,14 @@ public class Cases implements EntryPoint {
             root().appendChild(panel);
             return;
         }
-        HTMLElement bulkGrid = add(panel, "div", "");
-        bulkGrid.className = "issue-bulk-grid";
+        HTMLElement bulkBar = add(panel, "div", "");
+        bulkBar.className = "issue-bulk-bar";
 
-        HTMLElement proposeBox = add(bulkGrid, "div", "");
-        proposeBox.className = "issue-bulk-box";
-        add(proposeBox, "h4", Labels.t("cases.s181", "케이스 자동 제안 받기"));
-        add(proposeBox, "p", Labels.t("cases.s182", "체크한 이슈가 있으면 묶어서 한 건으로 제안하고, 없으면 미연결 이슈 전체를 결정 수신함에 제안합니다.")).className = "panel-sub";
-        HTMLElement pActions = add(proposeBox, "div", "");
-        pActions.className = "form-actions";
-        actionWithIcon(pActions, Labels.t("cases.s183", "결정 수신함에 케이스 제안 올리기"), () -> {
+        // Row 1: 1-click Auto-propose + inline Assign to existing case
+        HTMLElement quickRow = add(bulkBar, "div", "");
+        quickRow.className = "issue-bulk-quick";
+
+        HTMLElement proposeBtn = actionWithIcon(quickRow, Labels.t("cases.s183", "결정 수신함에 케이스 제안 올리기"), () -> {
             JSONObject body = new JSONObject();
             if (selectedIssueIds.isEmpty() && issueFilters.active()) {
                 for (JSONObject issue : issues) {
@@ -612,17 +621,79 @@ public class Cases implements EntryPoint {
             }
             triageOpen = true;
             Host.proposeIssues(body.toString());
-        }, true, Icons.LIGHTBULB, false).id = "submit-propose-issues";
+        }, true, Icons.LIGHTBULB, false);
+        proposeBtn.id = "submit-propose-issues";
+        proposeBtn.setAttribute("title", Labels.t("cases.s182", "체크한 이슈가 있으면 묶어서 한 건으로 제안하고, 없으면 미연결 이슈 전체를 결정 수신함에 제안합니다."));
 
-        HTMLElement bundleBox = add(bulkGrid, "div", "");
-        bundleBox.className = "issue-bulk-box";
-        add(bundleBox, "h4", Labels.t("cases.s122", "선택한 이슈로 케이스 만들기"));
+        List<JSONObject> activeCases = new ArrayList<>();
+        for (JSONObject cr : caseRows) {
+            String st = str(cr, "state");
+            if (!"closed".equals(st) && !bool(cr, "aborted")) {
+                activeCases.add(cr);
+            }
+        }
+        if (!activeCases.isEmpty()) {
+            HTMLElement assignInline = add(quickRow, "div", "");
+            assignInline.className = "issue-bulk-assign";
 
-        HTMLElement bForm = add(bundleBox, "div", "");
-        bForm.className = "form-grid";
-        HTMLElement bCaseId = textField(bForm, Labels.t("cases.s200", "케이스 ID (선택 - 비워두면 자동 채번)"),
-                Labels.t("cases.s201", "자동 생성 (예: ") + suggestNextCaseId(payload) + ")", Icons.FOLDER_OPEN);
+            HTMLElement targetSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+            targetSelect.id = "assign-target-case";
+            targetSelect.setAttribute("label", Labels.t("cases.s128", "연결할 기존 케이스"));
+            Icons.slot(targetSelect, "leading-icon", Icons.DIAGRAM_PROJECT);
+            boolean matchedTarget = false;
+            for (JSONObject cr : activeCases) {
+                if (!selectedAssignTargetCase.isEmpty() && selectedAssignTargetCase.equals(str(cr, "case_id"))) {
+                    matchedTarget = true;
+                    break;
+                }
+            }
+            for (int ci = 0; ci < activeCases.size(); ci++) {
+                JSONObject cr = activeCases.get(ci);
+                String cid = str(cr, "case_id");
+                boolean isSel = matchedTarget ? cid.equals(selectedAssignTargetCase) : (ci == 0);
+                appendSelectOption(targetSelect, cid, cid + " [" + str(cr, "zone") + "] - " + str(cr, "goal"), isSel);
+            }
+            targetSelect.addEventListener("change", evt -> selectedAssignTargetCase = fieldValue(targetSelect).trim());
+            assignInline.appendChild(targetSelect);
+
+            actionWithIcon(assignInline, Labels.t("cases.s129", "기존 케이스에 연결"), () -> {
+                if (selectedIssueIds.isEmpty()) return;
+                String targetCid = fieldValue(targetSelect).trim();
+                if (targetCid.isEmpty()) return;
+                JSONObject body = new JSONObject();
+                body.put("mode", new JSONString("assign_existing_case"));
+                JSONArray idsArr = new JSONArray();
+                int idx = 0;
+                for (String selId : selectedIssueIds) idsArr.set(idx++, new JSONString(selId));
+                body.put("issue_ids", idsArr);
+                body.put("case_id", new JSONString(targetCid));
+                selectedIssueIds.clear();
+                triageOpen = true;
+                Host.triageIssues(body.toString());
+            }, false, Icons.ARROW_RIGHT, false).id = "submit-assign-issues";
+        }
+
+        // Row 2: Compact inline "Create new case from selected issues" + collapsible advanced options
+        HTMLElement bundleBox = add(bulkBar, "div", "");
+        bundleBox.className = "issue-bulk-create";
+
+        HTMLElement bPrimary = add(bundleBox, "div", "");
+        bPrimary.className = "issue-bulk-create-row";
+
+        HTMLElement bCaseId = textField(bPrimary, Labels.t("cases.s200", "케이스 ID (선택)"),
+                suggestNextCaseId(payload), Icons.FOLDER_OPEN);
         bCaseId.id = "bundle-case-id";
+
+        HTMLElement bGoal = textField(bPrimary, Labels.t("cases.s124", "선택한 이슈로 새 케이스 만들기 — 해결 목표"),
+                Labels.t("cases.s125", "예: 주문 목록 타임아웃 및 지연 관련 유사 이슈 통합 해결"), Icons.COMPASS_DRAFTING);
+        bGoal.id = "bundle-case-goal";
+
+        HTMLDetailsElement bMore = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        bMore.className = "issue-bulk-more";
+        add(bMore, "summary", Labels.t("cases.bulkMoreOptions", "세부 옵션 (구역 · 담당 에이전트 · 세션 · 상세 배경)"));
+
+        HTMLElement bForm = add(bMore, "div", "");
+        bForm.className = "form-grid";
 
         HTMLElement bZone = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
         bZone.id = "bundle-case-zone";
@@ -696,11 +767,6 @@ public class Cases implements EntryPoint {
             rebuildBundleSessions.run();
         });
 
-        HTMLElement bGoal = textField(bForm, Labels.t("cases.s124", "해결 목표"),
-                Labels.t("cases.s125", "예: 주문 목록 타임아웃 및 지연 관련 유사 이슈 통합 해결"), Icons.COMPASS_DRAFTING);
-        bGoal.id = "bundle-case-goal";
-        bGoal.classList.add("form-span-full");
-
         HTMLElement bDetails = textareaField(bForm,
                 Labels.t("cases.s199", "추가 상세 배경 및 제약사항 (선택, Markdown 지원)"),
                 Labels.t("cases.s195", "배경 맥락, 수정 대상 파일, 제약 조건, 검증 방법 또는 `- [ ] 작업 단계` 체크리스트를 여러 줄로 자유롭게 적어 주세요."),
@@ -708,9 +774,7 @@ public class Cases implements EntryPoint {
         bDetails.id = "bundle-case-details";
         bDetails.classList.add("form-span-full");
 
-        HTMLElement bActions = add(bundleBox, "div", "");
-        bActions.className = "form-actions";
-        actionWithIcon(bActions, Labels.t("cases.s126", "선택한 이슈로 케이스 만들기"), () -> {
+        actionWithIcon(bPrimary, Labels.t("cases.s126", "선택한 이슈로 케이스 만들기"), () -> {
             if (selectedIssueIds.isEmpty()) return;
             String cid = fieldValue(bCaseId).trim();
             String goal = fieldValue(bGoal).trim();
@@ -737,59 +801,7 @@ public class Cases implements EntryPoint {
             Host.triageIssues(body.toString());
         }, true, Icons.PLUS, false).id = "submit-bundle-issues";
 
-        List<JSONObject> activeCases = new ArrayList<>();
-        for (JSONObject cr : caseRows) {
-            String st = str(cr, "state");
-            if (!"closed".equals(st) && !bool(cr, "aborted")) {
-                activeCases.add(cr);
-            }
-        }
-        if (!activeCases.isEmpty()) {
-            HTMLElement assignBox = add(bulkGrid, "div", "");
-            assignBox.className = "issue-bulk-box";
-            add(assignBox, "h4", Labels.t("cases.s127", "기존 케이스에 연결"));
-
-            HTMLElement aForm = add(assignBox, "div", "");
-            aForm.className = "form-grid";
-            HTMLElement targetSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
-            targetSelect.id = "assign-target-case";
-            targetSelect.classList.add("form-span-full");
-            targetSelect.setAttribute("label", Labels.t("cases.s128", "연결할 기존 케이스"));
-            Icons.slot(targetSelect, "leading-icon", Icons.DIAGRAM_PROJECT);
-            boolean matchedTarget = false;
-            for (JSONObject cr : activeCases) {
-                if (!selectedAssignTargetCase.isEmpty() && selectedAssignTargetCase.equals(str(cr, "case_id"))) {
-                    matchedTarget = true;
-                    break;
-                }
-            }
-            for (int ci = 0; ci < activeCases.size(); ci++) {
-                JSONObject cr = activeCases.get(ci);
-                String cid = str(cr, "case_id");
-                boolean isSel = matchedTarget ? cid.equals(selectedAssignTargetCase) : (ci == 0);
-                appendSelectOption(targetSelect, cid, cid + " [" + str(cr, "zone") + "] - " + str(cr, "goal"), isSel);
-            }
-            targetSelect.addEventListener("change", evt -> selectedAssignTargetCase = fieldValue(targetSelect).trim());
-            aForm.appendChild(targetSelect);
-
-            HTMLElement aActions = add(assignBox, "div", "");
-            aActions.className = "form-actions";
-            actionWithIcon(aActions, Labels.t("cases.s129", "기존 케이스에 연결"), () -> {
-                if (selectedIssueIds.isEmpty()) return;
-                String targetCid = fieldValue(targetSelect).trim();
-                if (targetCid.isEmpty()) return;
-                JSONObject body = new JSONObject();
-                body.put("mode", new JSONString("assign_existing_case"));
-                JSONArray idsArr = new JSONArray();
-                int idx = 0;
-                for (String selId : selectedIssueIds) idsArr.set(idx++, new JSONString(selId));
-                body.put("issue_ids", idsArr);
-                body.put("case_id", new JSONString(targetCid));
-                selectedIssueIds.clear();
-                triageOpen = true;
-                Host.triageIssues(body.toString());
-            }, false, Icons.ARROW_RIGHT, false).id = "submit-assign-issues";
-        }
+        bundleBox.appendChild(bMore);
 
         root().appendChild(panel);
     }
