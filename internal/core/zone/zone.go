@@ -23,9 +23,11 @@ func (z Zone) Valid() bool {
 // EndpointModel declares a model identifier exposed on an EndpointProfile along with its supported
 // modalities ("text", "multimodal", "image_gen") and optional explicit capabilities (e.g. "vision_input", "external_publish").
 type EndpointModel struct {
-	Name         string   `json:"name"`
-	Modalities   []string `json:"modalities,omitempty"`
-	Capabilities []string `json:"capabilities,omitempty"`
+	ContextTokens int      `json:"context_tokens,omitempty"`
+	OutputTokens  int      `json:"output_tokens,omitempty"`
+	Name          string   `json:"name"`
+	Modalities    []string `json:"modalities,omitempty"`
+	Capabilities  []string `json:"capabilities,omitempty"`
 }
 
 // EndpointProfile describes where a Delegate sends model prompts and tool context.
@@ -110,16 +112,18 @@ func (ep EndpointProfile) DeclaredModels() []EndpointModel {
 			mods = ep.ModelModalities
 		}
 		entry := EndpointModel{
+			ContextTokens: m.ContextTokens, OutputTokens: m.OutputTokens,
 			Name:         name,
 			Modalities:   effectiveModalities(mods),
 			Capabilities: mergeUniqueStrings(ep.Capabilities, m.Capabilities),
 		}
 		if idx, exists := seen[name]; exists {
-			normalized[idx] = EndpointModel{
-				Name:         name,
-				Modalities:   mergeUniqueStrings(normalized[idx].Modalities, entry.Modalities),
-				Capabilities: mergeUniqueStrings(normalized[idx].Capabilities, entry.Capabilities),
+			entry.Modalities = mergeUniqueStrings(normalized[idx].Modalities, entry.Modalities)
+			entry.Capabilities = mergeUniqueStrings(normalized[idx].Capabilities, entry.Capabilities)
+			if entry.ContextTokens == 0 {
+				entry.ContextTokens, entry.OutputTokens = normalized[idx].ContextTokens, normalized[idx].OutputTokens
 			}
+			normalized[idx] = entry
 			continue
 		}
 		seen[name] = len(normalized)

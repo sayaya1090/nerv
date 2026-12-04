@@ -644,6 +644,16 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 				mIdx = len(ep.Models) - 1
 			}
 			switch key {
+			case "context_tokens", "output_tokens":
+				n, err := strconv.Atoi(val)
+				if err != nil || n < 1 {
+					return nil, fmt.Errorf("%s:%d: %s must be a positive integer", path, lineNo, key)
+				}
+				if key == "context_tokens" {
+					ep.Models[mIdx].ContextTokens = n
+				} else {
+					ep.Models[mIdx].OutputTokens = n
+				}
 			case "modalities", "model_modalities":
 				list, err := parseStringOrArray(val)
 				if err != nil {
@@ -910,6 +920,13 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 			return nil, fmt.Errorf("%s: [vaults.%s]: %w (%q)", path, name, zone.ErrInvalidZone, vp.Zone)
 		}
 		cfg.Vaults[name] = vp
+	}
+	for _, ep := range cfg.Endpoints {
+		for _, model := range ep.Models {
+			if (model.ContextTokens == 0) != (model.OutputTokens == 0) || model.OutputTokens > model.ContextTokens {
+				return nil, fmt.Errorf("%s: endpoint %s model %s requires both token limits with output_tokens <= context_tokens", path, ep.Name, model.Name)
+			}
+		}
 	}
 	for k, jp := range cfg.Judges {
 		if jp.Zone == "" {
@@ -1400,6 +1417,12 @@ func FormatTOML(c *Config) string {
 				continue
 			}
 			fmt.Fprintf(&b, "[endpoints.%s.models.%s]\n", ep.Name, strconv.Quote(strings.TrimSpace(m.Name)))
+			if m.ContextTokens != 0 {
+				fmt.Fprintf(&b, "context_tokens = %d\n", m.ContextTokens)
+			}
+			if m.OutputTokens != 0 {
+				fmt.Fprintf(&b, "output_tokens = %d\n", m.OutputTokens)
+			}
 			if len(m.Modalities) > 0 {
 				fmt.Fprintf(&b, "modalities = %s\n", quoteStringSliceTOML(m.Modalities))
 			}

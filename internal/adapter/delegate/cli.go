@@ -1049,7 +1049,7 @@ func (d *CLIDelegate) runProcessInternal(
 		if strings.TrimSpace(effectiveEP.FallbackModel) != "" && !hasFlagArg(execArgv, "--model", "-m") {
 			execArgv = append(execArgv, "--model", strings.TrimSpace(effectiveEP.FallbackModel))
 		}
-		if inlineCfg, adjusted := BuildOpenCodeInlineConfig(openCodeEndpointURL, proxy.ProxyToken, effectiveEP.AuthEnv, execArgv); inlineCfg != "" {
+		if inlineCfg, adjusted := BuildOpenCodeInlineConfig(openCodeEndpointURL, proxy.ProxyToken, effectiveEP, execArgv); inlineCfg != "" {
 			childEnv = append(childEnv, "OPENCODE_CONFIG_CONTENT="+inlineCfg)
 			execArgv = adjusted
 		}

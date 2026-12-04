@@ -195,3 +195,31 @@ func TestProjectReportPolicyRoundTrip(t *testing.T) {
 		t.Fatal(rules)
 	}
 }
+
+func TestEndpointModelTokenLimitRoundTrip(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "nerv.toml")
+	const model = "[endpoints.gateway]\nzone = \"secure\"\nbase_url = \"http://localhost:11434\"\napproved_for_secure = true\n[endpoints.gateway.models.\"local/qwen\"]\n"
+	for _, limits := range []string{"context_tokens = 32768\noutput_tokens = 4096", "context_tokens = 4096", "context_tokens = 8000\noutput_tokens = 8100"} {
+		if err := os.WriteFile(p, []byte(model+limits), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(p)
+		if limits != "context_tokens = 32768\noutput_tokens = 4096" {
+			if err == nil {
+				t.Fatalf("accepted invalid limits %q", limits)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err = config.ValidateRoundTrip(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := cfg.Endpoints["gateway"].ResolveModel("local/qwen")
+		if !ok || got.ContextTokens != 32768 || got.OutputTokens != 4096 {
+			t.Fatalf("wrong model limits %+v", got)
+		}
+	}
+}

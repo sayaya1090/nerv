@@ -230,3 +230,16 @@ git revert -m 1 <merge_commit_sha>
 - 실행 요약의 `learning_error`는 종료된 케이스의 직무 학습 저장 오류입니다. 원인을 해소한 뒤 `nerv case retry-learning CASE-ID`를 실행하면 완료된 좌석의 집계와 영수증을 재사용합니다.
 - 5건 누적 전에도 유휴 시간에 에이전트 지식을 즉시 정리하려면 `nerv seat dream -id <seat_id>`(또는 전체 `-all`, 웹 `POST /api/seats/{seatID}/dream`)를 실행하며, 상위 정본 갱신으로 발생한 `stale` 산출물 일괄 점검은 `nerv hub triage-stale [-open-cases]`로 수행합니다. `nerv.toml`의 `[scheduler]`에 주기를 설정하면 `nerv-web`이 커넥터 동기화, 유휴 에이전트 지식 정리, `stale` 점검을 배경에서 자동 실행합니다.
 - 토큰, 재시도 낭비, 첫 시도 관문 통과율 및 고무도장 승인 품질(`RubberStampWarning`)은 `nerv usage [-zone secure|open] [-json]`, 웹 `/cost` 화면 또는 `GET /api/telemetry/usage`로 조회하며, 외부 커넥터는 `github`, `gitlab`(MR `!N` 포함), `argocd`, `prometheus`, `confluence`, `jira`, `linear`, `sentry`, `alertmanager`, `slack`, `webhook` 11종 프로바이더와 로컬 옵시디언 호환 마크다운 Vault(`[vaults.<name>]`)를 지원합니다.
+
+
+### OpenCode 모델의 토큰 한도
+
+OpenCode는 공급자 카탈로그와 기존 OpenCode 설정의 모델 한도를 사용한다. 사내 게이트웨이에서 모델별 실제 한도를 따로 운영하면 `nerv.toml`의 모델 항목에 두 값을 함께 지정한다. 컨텍스트와 출력의 단위는 토큰이다. 출력 한도는 컨텍스트 한도 이하여야 한다.
+
+```toml
+[endpoints.gateway.models."internal-coder"]
+context_tokens = 32768
+output_tokens = 4096
+```
+
+이 값은 해당 모델을 실행할 때 OpenCode에 전달된다. 공급자가 한도를 제공하지 않는 사용자 정의 모델에서는 이 설정으로 자동 압축에 필요한 한도를 알려줄 수 있다.

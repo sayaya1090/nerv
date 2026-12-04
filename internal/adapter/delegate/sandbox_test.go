@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -308,7 +307,7 @@ func TestOpenAllowedDomainsWithEmptyBaseURLEnforcesAllowlistProxy(t *testing.T) 
 func TestOpenCodeInlineConfigAuthEnvAndProxySeparation(t *testing.T) {
 	// 1. Direct open endpoint with auth_env MUST reference {env:<auth_env>} instead of "nerv-local":
 	cfgDirect, argvDirect := delegate.BuildOpenCodeInlineConfig(
-		"https://openrouter.example/api/v1", "", "OPENROUTER_API_KEY",
+		"https://openrouter.example/api/v1", "", zone.EndpointProfile{AuthEnv: "OPENROUTER_API_KEY", Models: []zone.EndpointModel{{Name: "qwen-coder", ContextTokens: 32768, OutputTokens: 4096}}},
 		[]string{"run", "--format", "json", "--model", "qwen-coder", "hi"},
 	)
 	if !strings.Contains(cfgDirect, `"{env:OPENROUTER_API_KEY}"`) || strings.Contains(cfgDirect, `"nerv-local"`) {
@@ -317,13 +316,13 @@ func TestOpenCodeInlineConfigAuthEnvAndProxySeparation(t *testing.T) {
 	if argvDirect[4] != "nerv/qwen-coder" {
 		t.Fatalf("expected bare model to rewrite to nerv/qwen-coder, got %v", argvDirect)
 	}
-	if !strings.Contains(cfgDirect, `"limit":{"context":128000,"output":16384}`) {
+	if !strings.Contains(cfgDirect, `"limit":{"context":32768,"output":4096}`) {
 		t.Fatalf("expected direct open config to include model context/output limits for auto-compaction, got %s", cfgDirect)
 	}
 
 	// 2. Authenticated local egress proxy MUST use proxyToken rather than {env:...}:
 	cfgProxy, _ := delegate.BuildOpenCodeInlineConfig(
-		"http://127.0.0.1:54321/v1", "pxy_cap_token_99", "CORP_SECRET_KEY",
+		"http://127.0.0.1:54321/v1", "pxy_cap_token_99", zone.EndpointProfile{AuthEnv: "CORP_SECRET_KEY"},
 		[]string{"run", "--model", "openai/gpt-5", "hi"},
 	)
 	if !strings.Contains(cfgProxy, `"pxy_cap_token_99"`) || strings.Contains(cfgProxy, "CORP_SECRET_KEY") {
@@ -332,7 +331,7 @@ func TestOpenCodeInlineConfigAuthEnvAndProxySeparation(t *testing.T) {
 
 	// 3. Default upstream provider URL (empty baseURL) with explicit open auth_env binds apiKey onto provider without baseURL:
 	cfgNoBase, _ := delegate.BuildOpenCodeInlineConfig(
-		"", "", "CUSTOM_OPENAI_KEY",
+		"", "", zone.EndpointProfile{AuthEnv: "CUSTOM_OPENAI_KEY"},
 		[]string{"run", "--model", "openai/gpt-5", "hi"},
 	)
 	if !strings.Contains(cfgNoBase, `"{env:CUSTOM_OPENAI_KEY}"`) || strings.Contains(cfgNoBase, `"baseURL"`) {
@@ -341,52 +340,15 @@ func TestOpenCodeInlineConfigAuthEnvAndProxySeparation(t *testing.T) {
 
 	// 4. Unauthenticated local endpoint (empty proxyToken & empty auth_env) falls back to nerv-local:
 	cfgLocal, _ := delegate.BuildOpenCodeInlineConfig(
-		"http://127.0.0.1:11434/v1", "", "",
+		"http://127.0.0.1:11434/v1", "", zone.EndpointProfile{},
 		[]string{"run", "--model", "llama3", "hi"},
 	)
 	if !strings.Contains(cfgLocal, `"nerv-local"`) {
 		t.Fatalf("expected unauthenticated local config to use nerv-local, got %s", cfgLocal)
 	}
 
-	// 5. EnsureOpenCodeSandboxModelLimits fills missing limit.context/output in copied opencode.jsonc
-	//    while preserving explicitly declared limits.
-	sbHome := t.TempDir()
-	cfgDir := filepath.Join(sbHome, ".config", "opencode")
-	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	jsonc := `{
-  // custom providers without context limits
-  "providers": {
-    "magi-claude": {
-      "models": {
-        "claude-sonnet-5-5": { "name": "Claude Sonnet" },
-        "custom-explicit": { "name": "Explicit", "limit": { "context": 64000, "output": 8192 } }
-      }
-    }
-  }
-}`
-	cfgPath := filepath.Join(cfgDir, "opencode.jsonc")
-	if err := os.WriteFile(cfgPath, []byte(jsonc), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	delegate.EnsureOpenCodeSandboxModelLimits(sbHome)
-	updated, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var parsed map[string]any
-	if err := json.Unmarshal(updated, &parsed); err != nil {
-		t.Fatalf("expected valid JSON after limit injection: %v\n%s", err, string(updated))
-	}
-	models := parsed["providers"].(map[string]any)["magi-claude"].(map[string]any)["models"].(map[string]any)
-	sonnetLim := models["claude-sonnet-5-5"].(map[string]any)["limit"].(map[string]any)
-	if sonnetLim["context"].(float64) != 200000 || sonnetLim["output"].(float64) != 32000 {
-		t.Fatalf("expected inferred limit for claude-sonnet-5-5, got %+v", sonnetLim)
-	}
-	explicitLim := models["custom-explicit"].(map[string]any)["limit"].(map[string]any)
-	if explicitLim["context"].(float64) != 64000 || explicitLim["output"].(float64) != 8192 {
-		t.Fatalf("expected explicit limit to be preserved, got %+v", explicitLim)
+	if strings.Contains(cfgLocal, `"limit"`) || strings.Contains(cfgProxy, `"limit"`) {
+		t.Fatal("unspecified token limits must be resolved by OpenCode")
 	}
 }
 
