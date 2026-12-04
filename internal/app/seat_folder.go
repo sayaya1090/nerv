@@ -100,7 +100,7 @@ func (s *Service) directSeatFolder(seat archetype.Seat) (port.Cell, func(), erro
 	}
 	lock := s.consultSessionLock("folder:" + seat.Folder)
 	if !lock.TryLock() {
-		return port.Cell{}, nil, fmt.Errorf("working folder already in use: %s", seat.Folder)
+		return port.Cell{}, nil, fmt.Errorf("%w: %s", port.ErrSeatWorkspaceBusy, seat.Folder)
 	}
 	return port.Cell{Path: seat.Folder, Zone: zone.Secure, Kind: port.CellWork, RepoID: seat.RepoID}, lock.Unlock, nil
 }

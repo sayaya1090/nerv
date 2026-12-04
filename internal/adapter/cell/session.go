@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -51,7 +52,10 @@ func (p *GitWorktreeProvider) AcquireSeatWorkspace(ctx context.Context, repo, se
 	}
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		lock.Close()
-		return port.Cell{}, nil, fmt.Errorf("session workspace is busy: %w", err)
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return port.Cell{}, nil, fmt.Errorf("%w: %w", port.ErrSeatWorkspaceBusy, err)
+		}
+		return port.Cell{}, nil, err
 	}
 	release := func() { lock.Close() }
 	failed := func(err error) (port.Cell, func(), error) { release(); return port.Cell{}, nil, err }

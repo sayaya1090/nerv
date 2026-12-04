@@ -1402,9 +1402,6 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	if project != "" && (st.RepoID != project || st.Zone != readerZone) {
 		return SeatInquiry{}, errors.New("remote seat scope changed")
 	}
-	if !explicitSessProvided {
-		sessID = s.PreferredSeatSessionForSeat(ctx, st)
-	}
 	if err := s.checkZoneAllowedByTier(st.Zone); err != nil {
 		return SeatInquiry{}, err
 	}
@@ -1413,6 +1410,27 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 			return SeatInquiry{}, fmt.Errorf("%w: outbound question to open seat %q blocked by declassification scanner (%s)",
 				zone.ErrZoneWriteDownDenied, st.SeatID, strings.Join(scan.Findings, "; "))
 		}
+	}
+
+	// A seat can share one writable checkout across its private conversations.
+	// Wait before reading history or acquiring that checkout, keeping the authenticated
+	// session and prompt of each request. Case nudges use a separate execution path.
+	if requestID != "" {
+		slot, _ := s.dockTurns.LoadOrStore(st.SeatID, make(chan struct{}, 1))
+		turn := slot.(chan struct{})
+		select {
+		case turn <- struct{}{}:
+			defer func() { <-turn }()
+		case <-ctx.Done():
+			return SeatInquiry{}, ctx.Err()
+		}
+		if err := ctx.Err(); err != nil {
+			return SeatInquiry{}, err
+		}
+	}
+
+	if !explicitSessProvided {
+		sessID = s.PreferredSeatSessionForSeat(ctx, st)
 	}
 
 	loadTurns := sync.OnceValue(func() []SeatInquiry {
@@ -1466,15 +1484,16 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	if len(s.delegates) > 0 {
 		if del, hasDel := s.delegates[st.Delegate]; hasDel {
 			provider := s.writableSessionProvider(st)
-			var askDir, repoLabel string
-			var cleanupDir func()
-			var dErr error
-			if provider != nil {
-				var c port.Cell
-				c, cleanupDir, dErr = s.acquireSeatCell(ctx, provider, st, "", false)
-				askDir = c.Path
-			} else {
-				askDir, repoLabel, cleanupDir, dErr = s.preparePersistentSeatSessionWorkspace(ctx, st, sessID, inqID)
+			askDir, repoLabel, cleanupDir, dErr := s.preparePersistentSeatSessionWorkspace(ctx, st, sessID, inqID)
+			// A case or another NERV process may own this checkout. An explicit
+			// private message waits for its lease without disturbing the case.
+			for delay := 100 * time.Millisecond; requestID != "" && errors.Is(dErr, port.ErrSeatWorkspaceBusy); delay = min(delay*2, time.Second) {
+				select {
+				case <-ctx.Done():
+					return SeatInquiry{}, ctx.Err()
+				case <-time.After(delay):
+					askDir, repoLabel, cleanupDir, dErr = s.preparePersistentSeatSessionWorkspace(ctx, st, sessID, inqID)
+				}
 			}
 			if dErr != nil {
 				consultErrStr = dErr.Error()

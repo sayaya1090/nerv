@@ -18,7 +18,8 @@ async function run() {
     const old = {inquiry_id:"old", session_id:"session-one", question:"Earlier", answer:"Earlier answer"};
     const turn = { ...base, inquiry_id:"case_run-a", status:"running", question:"Review", answer:"Preview"};
     const steers = [];
-    let asks = 0;
+    const privateRequests = [];
+    let asks = 0, rejectRun;
     let runs = [{...base, latest_output:"Preview"}];
     let history = [old, turn], reads = 0, socket, pendingPost;
     const askReceived = new Promise(resolve => { pendingPost = resolve; });
@@ -43,14 +44,19 @@ async function run() {
       }
       if (url.pathname.endsWith("/steer")) {
         const data = req.postDataJSON();
+        if (data.run_id === rejectRun) {
+          runs = runs.filter(run => run.run_id !== rejectRun);
+          return route.fulfill({status:409, json:{error:"run ended"}});
+        }
         steers.push({path:url.pathname, ws, zone:url.searchParams.get("zone"), data});
-        return route.fulfill({json:{entry:{steer_id:"note-1", directive:data.directive, ack_source:"queued_directive"}}});
+        return route.fulfill({json:{entry:{steer_id:"note-"+steers.length, directive:data.directive, ack_source:"queued_directive"}}});
       }
       if (url.pathname === "/api/cases" && url.searchParams.get("report_case") === base.case_id) {
         return route.fulfill({json:{cases:[{case_id:base.case_id,recent_outputs:[{output_id:"output-a", seat_id:seat, report:"Complete report from disk"}]}]}});
       }
       if (url.pathname.endsWith("/ask")) {
         asks++;
+        privateRequests.push(req.postDataJSON());
         pendingPost(req.postDataJSON());
         return route.fulfill({json:await askReply});
       }
@@ -74,30 +80,40 @@ async function run() {
     await bubble("Progress").waitFor();
     await page.waitForTimeout(500);
     assert.equal(reads, baseline);
-    await page.locator('[data-steer-run="run-a"]').click();
-    const steerInput = page.locator("#dock-steer-input");
-    await steerInput.fill("unfinished draft");
+    const input = page.locator("#dock-input");
+    const destination = page.locator("#dock-destination");
+    assert.equal(await destination.inputValue(), "run-a");
+    await input.fill("First instruction from the main composer");
+    await input.press("Enter");
+    await bubble("First instruction from the main composer").waitFor();
+    assert.equal(steers[0].data.run_id, "run-a");
+    assert.equal(asks, 0);
+    await input.fill("unfinished draft");
     runs = [];
     history = [old, {...turn, status:"completed", output_id:"output-a", answer:"Final report"}];
     socket.send(JSON.stringify({type:"stream.output", zone:"secure"}));
     await bubble("Final report").waitFor();
-    assert(await page.locator("#dock-steer-send").isDisabled());
-    assert.equal(await steerInput.inputValue(), "unfinished draft");
-    await steerInput.press("Enter");
-    assert.equal(steers.length, 0);
+    assert(await page.locator("#dock-send").isDisabled());
+    assert.equal(await input.inputValue(), "unfinished draft");
+    await input.press("Enter");
+    assert.equal(steers.length, 1);
     assert.equal(asks, 0);
-    await page.locator("#dock-steer-cancel").click();
+    await destination.selectOption("chat");
     await messages.locator(".assistant").filter({hasText:"Final report"}).getByRole("button", {name:/전체 보고서|Full report/}).click();
     await bubble("Complete report from disk").waitFor();
     assert.equal(await messages.locator(".assistant").count(), 2);
     assert.equal(await messages.locator(".pending").count(), 0);
     assert(await previous.evaluate(el => el.isConnected));
-    const input = page.locator("#dock-input");
     await input.fill("Private question");
     await input.press("Enter");
     const request = await askReceived;
     assert.equal(request.session_id, "session-one");
     assert.match(request.request_id, /^[a-f0-9]{32}$/);
+    const nextAsk = page.waitForRequest(req => req.url().endsWith("/ask") && req.postDataJSON().question === "One more detail");
+    await input.fill("One more detail");
+    await input.press("Enter");
+    await nextAsk;
+    await bubble("One more detail").waitFor();
     runs = [
       {...base, case_id:"", session_id:"session-one", run_id:"mine", request_id:request.request_id, latest_output:"My progress"},
       {...base, case_id:"case-b", session_id:"native-b", run_id:"parallel", latest_output:"Other case progress"},
@@ -107,26 +123,35 @@ async function run() {
     await bubble("My progress").waitFor();
     await bubble("Other case progress").waitFor();
     await bubble("C progress").waitFor();
-    assert.equal(await messages.locator(".pending").count(), 3);
+    assert.equal(await messages.locator(".pending").count(), 4);
+    assert.equal(await destination.inputValue(), "");
     await page.locator('[data-steer-run="parallel"]').click();
-    assert.match(await page.locator("#dock-steer-target").textContent(), /case-b.*native-b/);
-    await steerInput.fill("Check the logs");
-    await steerInput.press("Alt+Enter");
-    await steerInput.pressSequentially("before retrying.");
+    assert.equal(await destination.inputValue(), "parallel");
+    await input.fill("Check the logs");
+    await input.press("Alt+Enter");
+    await input.pressSequentially("before retrying.");
     const progress = ["first","second","third","fourth","fifth","sixth","seventh","eighth"].join("\n");
     socket.send(JSON.stringify({type:"stream.output", zone:"secure", tails:[{...runs[1], latest_output:progress}]}));
     await messages.getByText("eighth", {exact:false}).waitFor();
     assert.match(await messages.locator(".pending").filter({hasText:"eighth"}).textContent(), /first/);
     const directive = "Check the logs\nbefore retrying.";
-    assert.equal(await steerInput.inputValue(), directive);
-    await steerInput.press("Enter");
-    await page.locator("#dock-steer-form").waitFor({state:"hidden"});
-    assert.deepEqual(steers, [{path:"/api/cases/case-b/steer", zone:"secure", ws:"one",
+    assert.equal(await input.inputValue(), directive);
+    await input.press("Enter");
+    await bubble(directive).waitFor();
+    assert.deepEqual(steers.slice(1), [{path:"/api/cases/case-b/steer", zone:"secure", ws:"one",
       data:{action:"nudge", run_id:"parallel", seat_id:seat, session_id:"native-b", directive}}]);
-    assert.equal(asks, 1);
+    assert.equal(asks, 2);
+    assert.equal(privateRequests[1].session_id, request.session_id);
+    assert.notEqual(privateRequests[1].request_id, request.request_id);
+    assert.equal(await destination.inputValue(), "");
+    await input.fill("choose only once");
+    await input.press("Enter");
+    assert.equal(await input.inputValue(), "choose only once");
+    assert.equal(asks, 2);
+    assert.equal(steers.length, 2);
     const note = messages.locator(".user").filter({hasText:"before retrying."});
     await note.getByText(/지시 접수|Instruction queued/).waitFor();
-    const receipt = {...runs[1], inquiry_id:"note-1", run_id:"", question:directive, steering_status:"delivered"};
+    const receipt = {...runs[1], inquiry_id:"note-2", run_id:"", question:directive, steering_status:"delivered"};
     history.push(receipt);
     socket.send(JSON.stringify({type:"stream.output", zone:"secure"}));
     await note.getByText(/에이전트에 전달됨|Delivered to agent/).waitFor();
@@ -135,17 +160,25 @@ async function run() {
     await note.getByText(/지시를 받은 턴 완료|Turn with instruction completed/).waitFor();
     assert.equal(await note.count(), 1);
     await page.locator('[data-steer-run="parallel-c"]').click();
-    await steerInput.fill("private draft");
+    await input.fill("late case instruction");
+    rejectRun = "parallel-c";
+    const rejected = page.waitForResponse(res => res.url().includes("/case-c/steer") && res.status() === 409);
+    await input.press("Enter");
+    await rejected;
+    await page.waitForFunction(() => !document.querySelector("#dock-input").readOnly && document.querySelector("#dock-send").disabled);
+    assert.equal(await input.inputValue(), "late case instruction");
+    assert.equal(steers.length, 2);
+    assert.equal(asks, 2);
     await page.locator("#active-workspace").selectOption("two");
     await page.waitForFunction(() => document.querySelector("#active-workspace").value === "two" && !document.querySelector("#agent-dock").hidden);
     finishAsk({inquiry_id:"mine", answer:"Late private answer", session_id:"session-one"});
     await page.locator("#dock-toggle").click();
     await page.waitForTimeout(150);
     assert.equal(await messages.locator(".dock-msg").count(), 0);
-    assert(await page.locator("#dock-steer-form").isHidden());
-    assert.equal(await steerInput.inputValue(), "");
+    assert(await destination.isHidden());
+    assert.equal(await input.inputValue(), "");
     assert.deepEqual(errors, []);
-    console.log("PASS dock stream, final answer reconciliation, concurrent requests and workspace switch");
+    console.log("PASS dock live output, targeted steering from the composer, busy-agent follow-ups and workspace isolation");
   } finally { await browser.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,4 +1,10 @@
 {
+  "dock.destination": "Message destination",
+  "dock.choose": "Choose a running task",
+  "dock.private": "Direct chat",
+  "dock.send": "Send",
+  "dock.noReceipt": "No receipt was returned for this instruction.",
+  "dock.waitTurn": "Waiting for the previous conversation turn…",
   "dock.steer": "Add instruction",
   "dock.queue": "Queue instruction",
   "dock.report": "Full report",

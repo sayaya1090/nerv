@@ -19,6 +19,7 @@ var (
 	ErrConsultMutatedTree      = errors.New("read-only Consult/Verify turn mutated files on disk")
 	ErrOpenWorkdirInsideRepo    = errors.New("open-zone delegate Workdir cannot reside inside a git repository or RepoRoot (fail-closed)")
 	ErrInvalidWebhookSignature  = errors.New("webhook HMAC-SHA256 signature verification failed or secret not configured")
+	ErrSeatWorkspaceBusy        = errors.New("seat workspace is in use")
 	ErrInFlightSteerUnsupported = errors.New("installed harness does not support in-flight steering")
 	ErrInFlightSteerRejected    = errors.New("active turn cannot accept in-flight steering")
 )

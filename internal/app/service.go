@@ -130,6 +130,7 @@ type Service struct {
 	proposalMu            sync.Mutex
 	inquiryMu             sync.Mutex
 	inflightInquiries     map[string]int
+	dockTurns             sync.Map // provisioned seat ID -> chan struct{}
 	memSeatInquiries      map[string][]SeatInquiry
 	memCaseSteering       map[string][]CaseSteeringEntry
 	completedSteerRuns    map[string]string

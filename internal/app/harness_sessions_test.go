@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"unicode/utf8"
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
@@ -339,6 +341,87 @@ func TestHarnessResumeSessionsDiscoveryTranscriptAndZoneIsolation(t *testing.T) 
 	if _, openErr := svc.SearchSeatSessions(ctx, zone.Open, "alpha-magi", "캐시"); openErr == nil {
 		t.Fatalf("expected open-zone reader to be blocked from searching secure seat sessions")
 	}
+}
+
+// Exercise both a checkout already leased by another turn and two browser
+// messages that arrive before the first one's answer has been recorded.
+func TestDockFollowUpsWhileSeatBusy(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		gate := make(chan struct{})
+		defer close(gate)
+		started := make(chan port.ConsultRequest, 4)
+		runtime := &templateTestRuntime{
+			scriptedDelegate: scriptedDelegate{name: "codex", onConsult: func(req port.ConsultRequest) (string, error) {
+				started <- req
+				if req.Prompt == "hold checkout" || strings.HasSuffix(req.Prompt, "first message") {
+					<-gate
+				}
+				return "answer to " + req.Prompt, nil
+			}},
+			caps: []archetype.Capability{archetype.CapRepoRead},
+		}
+		ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, Harnesses: []string{"codex"}, BaseURL: "http://localhost/v1", ApprovedForSecure: true, FallbackModel: "model"}
+		svc := app.NewService(store, nil).WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{"codex": runtime}).
+			WithEndpointAuthAvailability(func(zone.EndpointProfile) bool { return true })
+		svc.WithEndpoints([]zone.EndpointProfile{ep})
+		st := archetype.Seat{SeatID: "review", Zone: zone.Secure, ArchetypeID: archetype.CodeReadOnly, Delegate: "codex", Folder: folder, EndpointProfile: ep.Name, AllowedNamespaces: []string{"services/**"}}
+		if err := svc.ProvisionSeat(t.Context(), st, ep); err != nil {
+			t.Fatal(err)
+		}
+		type result struct {
+			turn app.SeatInquiry
+			err  error
+		}
+		ask := func(ctx context.Context, session, question, id string) <-chan result {
+			out := make(chan result, 1)
+			go func() {
+				turn, err := svc.AskSeatFromDock(ctx, zone.Secure, st.SeatID, session, question, id)
+				out <- result{turn, err}
+			}()
+			synctest.Wait()
+			return out
+		}
+		checkout := ask(t.Context(), "elsewhere", "hold checkout", "")
+		if req := <-started; req.SessionID != "elsewhere" {
+			t.Fatal(req)
+		}
+		first := ask(t.Context(), "conversation", "first message", "one")
+		ctx, cancel := context.WithCancel(t.Context())
+		withdrawn := ask(ctx, "conversation", "withdrawn message", "withdraw")
+		cancel()
+		if res := <-withdrawn; !errors.Is(res.err, context.Canceled) {
+			t.Fatalf("cancel while queued: %+v", res)
+		}
+		second := ask(t.Context(), "conversation", "second message", "two")
+		select {
+		case res := <-first:
+			t.Fatalf("busy checkout dropped the first message: %+v", res)
+		default:
+		}
+		gate <- struct{}{}
+		if res := <-checkout; res.err != nil || res.turn.Error != "" {
+			t.Fatalf("checkout owner: %+v", res)
+		}
+		if req := <-started; req.SessionID != "conversation" || req.Prompt != "first message" {
+			t.Fatalf("first message: %+v", req)
+		}
+		gate <- struct{}{}
+		if res := <-first; res.err != nil || res.turn.Error != "" || res.turn.RequestID != "one" {
+			t.Fatalf("first result: %+v", res)
+		}
+		if req := <-started; req.SessionID != "conversation" || !strings.Contains(req.Prompt, "answer to first message") || !strings.HasSuffix(req.Prompt, "second message") {
+			t.Fatalf("follow-up did not use the completed turn: %+v", req)
+		}
+		if res := <-second; res.err != nil || res.turn.Error != "" || res.turn.RequestID != "two" {
+			t.Fatalf("follow-up: %+v", res)
+		}
+	})
 }
 
 func TestSessionStickyReuseAcrossSeatCaseAndInbox(t *testing.T) {

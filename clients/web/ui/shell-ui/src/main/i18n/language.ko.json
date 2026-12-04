@@ -1,4 +1,10 @@
 {
+  "dock.destination": "메시지 받는 대상",
+  "dock.choose": "받는 작업 선택",
+  "dock.private": "일반 대화",
+  "dock.send": "전송",
+  "dock.noReceipt": "추가 지시의 접수를 확인할 수 없습니다.",
+  "dock.waitTurn": "앞선 대화 턴의 응답을 기다리는 중…",
   "dock.steer": "추가 지시",
   "dock.queue": "지시 등록",
   "dock.report": "전체 보고서",

@@ -2420,7 +2420,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   let dockOpen = false;
   let dockFocused = null;
   let dockLastChange = null;
-  let dockBusy = false;
+  let dockCaseRuns = [];
+  let dockDestination = null;
+  let dockSteerSubmission = null;
 
   function totalUnreadDockCount() {
     let total = 0;
@@ -2487,12 +2489,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (inq.status === "running" || !(inq.answer || inq.error)) continue;
         let msg = thread.find(m => m.role === "assistant" && matches(m));
         if (msg && !msg.pending && msg.inquiryId === inq.inquiry_id &&
-            msg.preview === (inq.answer || inq.error) && msg.status === inq.status) continue;
+            msg.preview === (inq.error || inq.answer) && msg.status === inq.status) continue;
         const fresh = !msg;
         if (fresh) { msg = {role:"assistant"}; thread.push(msg); }
         Object.assign(msg, {
           seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
-          text:inq.answer || inq.error, preview:inq.answer || inq.error, pending:false, liveRunId:"",
+          text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
           caseId:inq.case_id, outputId:inq.output_id, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
           toolCalls:inq.tool_calls || msg.toolCalls || [], uiCommands:inq.ui_commands || [],
           changeSummary:inq.change_summary || "", changeTarget:inq.change_target || "", changePath:inq.change_path || "",
@@ -2554,6 +2556,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function syncDockLiveRuns(activeRuns, preferredSessions) {
     const runs = activeRuns || [];
+    dockCaseRuns = runs.filter(run => run.case_id && run.session_id);
     const activeIds = new Set(runs.map(r => r.run_id));
     for (const seat of dockSeats) {
       const id = seat.seat_id;
@@ -2596,6 +2599,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function updateDockContextChip() {
+    syncDockDestination();
     const labelEl = $("dock-context-label");
     const clearEl = $("dock-context-clear");
     const boxEl = $("dock-context");
@@ -2743,7 +2747,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     dockSnapshotTails = null;
     dockRefreshPending = false;
     pendingAsyncCases.clear();
-    closeDockSteering();
+    resetDockDestination();
     if ($("dock-input")) $("dock-input").value = "";
     if ($("dock-send")) $("dock-send").disabled = false;
     dockSeatId = "";
@@ -2753,7 +2757,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     dockUnreadBySeat = Object.create(null);
     dockFocused = null;
     dockLastChange = null;
-    dockBusy = false;
+    dockCaseRuns = [];
     setDockDrawerOpen(false);
     const dock = $("agent-dock");
     if (dock) dock.hidden = true;
@@ -2809,7 +2813,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       }
       if (!dockSeats.some(s => s.seat_id === dockSeatId)) {
-        closeDockSteering();
+        resetDockDestination();
+        $("dock-input").value = "";
         dockSeatId = dockSeats[0]?.seat_id || "";
       }
       if (dockSeatId) sel.value = dockSeatId;
@@ -2825,7 +2830,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       hydrateDockSeatHistory(data?.inquiries, prefSessions, incremental);
       syncDockLiveRuns(data?.active_runs, prefSessions);
-      syncDockSteering();
+      syncDockDestination();
       applyDockLiveTails(dockSnapshotTails);
       notifyAsyncCaseStream(data?.active_runs || []);
       updateDockSeatTitle();
@@ -3932,7 +3937,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         steerBtn.className = "dock-mini-btn";
         steerBtn.dataset.steerRun = msg.liveRunId;
         steerBtn.textContent = t("dock.steer", "추가 지시");
-        steerBtn.onclick = () => openDockSteering(msg);
+        steerBtn.onclick = () => selectDockDestination(msg.liveRunId);
         head.append(steerBtn);
       }
 
@@ -4196,73 +4201,103 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
-  let dockSteerTarget = null;
-
-  function closeDockSteering() {
-    dockSteerTarget = null;
-    const form = $("dock-steer-form");
-    if (form) {
-      form.hidden = true;
-      form.reset();
-      $("dock-steer-input").readOnly = false;
+  // Pin a draft to its destination as soon as typing begins. A stream update
+  // must never redirect a private question or move a directive to a new run.
+  function syncDockDestination() {
+    const sel = $("dock-destination");
+    if (!sel) return;
+    const runs = canOperate ? dockCaseRuns.filter(run => run.seat_id === dockSeatId) : [];
+    const focused = dockFocused?.kind === "case" ? runs.filter(run => run.case_id === dockFocused.id) : runs;
+    let value = dockDestination;
+    if (value === null || (value === "" && !$("dock-input").value)) {
+      value = focused.length === 1 ? focused[0].run_id : runs.length ? "" : "chat";
     }
-  }
-
-  function openDockSteering(msg) {
-    const form = $("dock-steer-form");
-    if (dockSteerTarget?.msg !== msg) {
-      form.reset();
-      $("dock-steer-status").textContent = "";
-      dockSteerTarget = {msg, seat:dockSeatId, run:msg.liveRunId, session:msg.runSession, caseId:msg.caseId};
+    const options = [];
+    if (value === "") options.push(["", t("dock.choose", "받는 작업 선택")]);
+    options.push(["chat", t("dock.private", "일반 대화")]);
+    for (const run of runs) {
+      const parts = [run.case_id, run.task_id, run.delegate].filter(Boolean);
+      if (runs.some(other => other !== run && other.case_id === run.case_id && other.task_id === run.task_id && other.delegate === run.delegate)) parts.push(run.run_id);
+      options.push([run.run_id, parts.join(" · ")]);
     }
-    $("dock-steer-target").textContent = [msg.caseId, msg.taskId, dockSeatId, msg.runSession].filter(Boolean).join(" · ");
-    form.hidden = false;
-    syncDockSteering();
-    $("dock-steer-input").focus();
+    const expired = value && value !== "chat" && !runs.some(run => run.run_id === value);
+    if (expired) options.push([value, t("dock.runEnded", "선택한 실행이 종료되었습니다.")]);
+    const signature = JSON.stringify(options);
+    if (sel.dataset.options !== signature) {
+      sel.replaceChildren(...options.map(([id, label]) => new Option(label, id)));
+      sel.dataset.options = signature;
+    }
+    sel.value = value;
+    sel.title = sel.selectedOptions[0]?.textContent || "";
+    sel.disabled = Boolean(dockSteerSubmission);
+    sel.hidden = runs.length === 0 && !expired && value === "chat";
+    $("dock-send").disabled = Boolean(expired || dockSteerSubmission);
+    $("dock-input").readOnly = Boolean(dockSteerSubmission);
+    $("dock-send").textContent = value && value !== "chat" ? t("dock.queue", "지시 등록") : t("dock.send", "전송");
   }
 
-  function syncDockSteering() {
-    const target = dockSteerTarget;
-    if (!target) return;
-    const active = !target.ended && target.msg.pending && target.msg.liveRunId === target.run && getDockMessages(target.seat).includes(target.msg);
-    $("dock-steer-input").readOnly = Boolean(target.sending);
-    $("dock-steer-send").disabled = !active || Boolean(target.sending);
-    if (!active && !target.sending) $("dock-steer-status").textContent = t("dock.runEnded", "선택한 실행이 종료되었습니다.");
+  function dockDraftKey() {
+    const session = dockSessionBySeat[dockSeatId];
+    return session ? JSON.stringify(["nerv.dock.draft", workspaceID, zone, dockSeatId, session]) : "";
   }
 
-  async function sendDockSteering(e) {
-    e.preventDefault();
-    const target = dockSteerTarget;
-    const directive = $("dock-steer-input").value.trim();
-    if (!target || !directive || $("dock-steer-send").disabled || !canOperate) return;
-    target.sending = true;
-    syncDockSteering();
+  function selectDockDestination(value) {
+    if (dockSteerSubmission) return;
+    dockDestination = value;
+    syncDockDestination();
+    const input = $("dock-input");
+    const key = dockDraftKey();
+    if (key && input.value) {
+      if (value === "chat") localStorage.setItem(key, input.value);
+      else localStorage.removeItem(key);
+    }
+    input.focus();
+  }
+
+  function resetDockDestination() {
+    dockDestination = null;
+    dockSteerSubmission = null;
+  }
+
+  async function sendDockSteering(run, directive) {
     const current = epoch;
+    dockSteerSubmission = run;
+    dockDestination = run.run_id;
+    syncDockDestination();
+    setDockDrawerOpen(true);
     try {
-      const res = await request("/api/cases/" + encodeURIComponent(target.caseId) + "/steer?zone=" + encodeURIComponent(zone), {
+      const res = await request("/api/cases/" + encodeURIComponent(run.case_id) + "/steer?zone=" + encodeURIComponent(zone), {
         method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({action:"nudge", run_id:target.run, seat_id:target.seat, session_id:target.session, directive})
+        body:JSON.stringify({action:"nudge", run_id:run.run_id, seat_id:run.seat_id, session_id:run.session_id, directive})
       });
       if (current !== epoch) return;
       const entry = res.entry;
-      if (entry?.steer_id && !getDockMessages(target.seat).some(m => m.inquiryId === entry.steer_id)) {
-        const msg = {role:"user", inquiryId:entry.steer_id, steeringStatus:entry.delivery_status || "registered", text:entry.directive, contextLabel:target.caseId};
-        getDockMessages(target.seat).push(msg);
-        appendDockMessage(target.seat, msg);
+      if (!entry?.steer_id) throw new Error(t("dock.noReceipt", "추가 지시의 접수를 확인할 수 없습니다."));
+      const thread = getDockMessages(run.seat_id);
+      if (!thread.some(m => m.inquiryId === entry.steer_id)) {
+        const msg = {role:"user", inquiryId:entry.steer_id, steeringStatus:entry.delivery_status || "registered", text:entry.directive, contextLabel:run.case_id};
+        thread.push(msg);
+        appendDockMessage(run.seat_id, msg);
       }
-      if (dockSteerTarget === target) closeDockSteering();
-      showToast(target.caseId + " · " + dockSteeringLabel(entry?.delivery_status));
+      if (dockSteerSubmission === run) {
+        $("dock-input").value = "";
+        $("dock-input").dispatchEvent(new Event("input"));
+        dockDestination = null;
+      }
+      showToast(run.case_id + " · " + dockSteeringLabel(entry.delivery_status));
     } catch (err) {
-      if (dockSteerTarget === target) {
+      if (current === epoch) {
         if (err.status === 409) {
-          target.ended = true;
-        } else {
-          $("dock-steer-status").textContent = err.message;
+          dockCaseRuns = dockCaseRuns.filter(r => r.run_id !== run.run_id);
+          queueDockLiveRefresh(0);
         }
+        showToast(err.status === 409 ? t("dock.runEnded", "선택한 실행이 종료되었습니다.") : err.message, {level:"error"});
       }
     } finally {
-      target.sending = false;
-      if (dockSteerTarget === target) syncDockSteering();
+      if (dockSteerSubmission === run) {
+        dockSteerSubmission = null;
+        syncDockDestination();
+      }
     }
   }
 
@@ -4284,9 +4319,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const msgBox = $("dock-messages");
     const view = $("nerv-view");
 
-    $("dock-steer-form").onsubmit = sendDockSteering;
-    $("dock-steer-cancel").onclick = closeDockSteering;
-    const draftKey = seatId => seatId && dockSessionBySeat[seatId] ? JSON.stringify(["nerv.dock.draft", workspaceID, zone, seatId, dockSessionBySeat[seatId]]) : "";
+    const destination = $("dock-destination");
+    destination.onchange = () => selectDockDestination(destination.value);
     const autoSizeInput = () => {
       if (!input) return;
       input.style.height = "auto";
@@ -4294,31 +4328,36 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
     const restoreSeatDraft = () => {
       if (!input) return;
-      const key = draftKey(dockSeatId);
+      const key = dockDraftKey();
       input.value = key ? (localStorage.getItem(key) || "") : "";
+      if (input.value) dockDestination = "chat";
+      syncDockDestination();
       autoSizeInput();
     };
     if (input) {
       input.addEventListener("input", () => {
-        const key = draftKey(dockSeatId);
+        if (input.value && dockDestination === null) dockDestination = destination.value;
+        if (!input.value && !dockSteerSubmission) {
+          dockDestination = null;
+          syncDockDestination();
+        }
+        const key = dockDraftKey();
         if (key) {
-          if (input.value) localStorage.setItem(key, input.value);
-          else localStorage.removeItem(key);
+          if (!input.value) localStorage.removeItem(key);
+          else if (destination.value === "chat") localStorage.setItem(key, input.value);
         }
         autoSizeInput();
       });
-    }
-    for (const field of [input, $("dock-steer-input")]) {
-      field?.addEventListener("keydown", e => {
+      input.addEventListener("keydown", e => {
         if (e.key === "Enter" && e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
           e.preventDefault();
-          field.setRangeText("\n", field.selectionStart, field.selectionEnd, "end");
-          field.dispatchEvent(new Event("input", {bubbles:true}));
+          input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end");
+          input.dispatchEvent(new Event("input", {bubbles:true}));
           return;
         }
         if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
           e.preventDefault();
-          field.form.requestSubmit();
+          form.requestSubmit();
         }
       });
     }
@@ -4408,7 +4447,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (toggle) toggle.onclick = () => setDockDrawerOpen(!dockOpen);
     if (collapse) collapse.onclick = () => setDockDrawerOpen(false);
     if (clearBtn) clearBtn.onclick = () => {
-      closeDockSteering();
       if (dockSeatId) {
         dockMessagesBySeat[dockSeatId] = [];
         dockUnreadBySeat[dockSeatId] = 0;
@@ -4416,7 +4454,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       renderDockMessages();
     };
     if (seatSel) seatSel.onchange = () => {
-      closeDockSteering();
+      resetDockDestination();
       dockSeatId = seatSel.value;
       if (dockOpen) markDockSeatRead(dockSeatId);
       updateDockSeatTitle();
@@ -4436,11 +4474,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (form) {
       form.onsubmit = async e => {
         e.preventDefault();
-        if (dockBusy || !input) return;
+        if (!input || dockSteerSubmission || sendBtn.disabled) return;
         const question = input.value.trim();
         if (!question) { input.focus(); return; }
         if (!dockSeatId) {
           showToast("대화할 에이전트를 먼저 선택해 주세요.");
+          return;
+        }
+        if (!destination.value) {
+          showToast(t("dock.choose", "받는 작업 선택"));
+          destination.focus();
+          return;
+        }
+        if (destination.value !== "chat") {
+          const run = dockCaseRuns.find(r => r.run_id === destination.value && r.seat_id === dockSeatId);
+          if (run && canOperate) await sendDockSteering(run, question);
           return;
         }
         const currentEpoch = epoch;
@@ -4459,24 +4507,25 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           ctxPayload.focused_id = dockFocused.id;
           ctxPayload.focused_label = dockFocused.label;
         }
-        if (dockLastChange && dockLastChange.target) {
+        if (dockLastChange?.seat_id === targetSeatId && dockLastChange.target) {
           ctxPayload.last_change_target = dockLastChange.target;
           ctxPayload.last_change_summary = dockLastChange.summary || "";
         }
         const contextChipText = dockFocused?.id ? dockFocused.id : ctxPayload.page;
         input.value = "";
-        const dKey = draftKey(targetSeatId);
+        const dKey = dockDraftKey();
         if (dKey) localStorage.removeItem(dKey);
         autoSizeInput();
-        dockBusy = true;
-        if (sendBtn) sendBtn.disabled = true;
+        dockDestination = null;
+        syncDockDestination();
         setDockDrawerOpen(true);
 
         const thread = getDockMessages(targetSeatId);
+        const waitingForAnswer = thread.some(m => m.role === "assistant" && m.pending && !m.caseId);
         const userMsg = {role: "user", requestId, text: question, contextLabel: contextChipText};
         thread.push(userMsg);
         appendDockMessage(targetSeatId, userMsg);
-        const pendingMsg = {role: "assistant", requestId, seatLabel, text: "응답을 정리하는 중입니다...", pending: true};
+        const pendingMsg = {role: "assistant", requestId, seatLabel, text: waitingForAnswer ? t("dock.waitTurn", "앞선 대화 턴의 응답을 기다리는 중…") : "응답을 정리하는 중입니다...", pending: true};
         thread.push(pendingMsg);
         appendDockMessage(targetSeatId, pendingMsg);
 
@@ -4503,7 +4552,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
           pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
-          pendingMsg.text = res?.answer || res?.message || "응답을 받았습니다.";
+          pendingMsg.error = Boolean(res?.error);
+          pendingMsg.text = res?.error || res?.answer || res?.message || "응답을 받았습니다.";
           if (res?.thinking) pendingMsg.thinking = res.thinking;
           if (Array.isArray(res?.tool_calls) && res.tool_calls.length > 0) {
             pendingMsg.toolCalls = res.tool_calls;
@@ -4521,10 +4571,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             pendingMsg.changeTarget = res.change_target || ctxPayload.focused_id || "";
           }
           replaceDockMessage(targetSeatId, pendingMsg);
-          if (pendingMsg.uiCommands) {
+          if (dockSeatId === targetSeatId && pendingMsg.uiCommands && appPath() === ctxPayload.path) {
             executeDockUICommands(pendingMsg.uiCommands);
           }
-          if (pendingMsg.changeSummary) {
+          if (dockSeatId === targetSeatId && pendingMsg.changeSummary) {
             dockLastChange = {
               target: pendingMsg.changeTarget || ctxPayload.focused_id || "",
               summary: pendingMsg.changeSummary,
@@ -4541,11 +4591,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           pendingMsg.text = err?.message || "에이전트 응답을 불러오지 못했습니다.";
           replaceDockMessage(targetSeatId, pendingMsg);
         } finally {
-          if (currentEpoch === epoch) {
-            dockBusy = false;
-            if (sendBtn) sendBtn.disabled = false;
-            if (!dockSteerTarget) input.focus();
-          }
+          if (currentEpoch === epoch && dockSeatId === targetSeatId) syncDockDestination();
         }
       };
     }
