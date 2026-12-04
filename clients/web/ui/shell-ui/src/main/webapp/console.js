@@ -733,6 +733,7 @@
     if (frame.zone !== zone) return;
     const tails = new Map(frame.tails.map(t => [t.run_id, t]));
     notifyAsyncCaseStream(tails);
+    applyDockLiveTails(tails);
     if (fetchingOutput?.zone === zone) {
       for (const [id, tail] of tails) fetchingOutput.tails.set(id, tail);
     }
@@ -2538,6 +2539,46 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     };
   }
 
+  function buildLiveRunSignature(runId, rawOutput, stream, summaryText) {
+    const lastTool = stream.toolCalls.length > 0 ? stream.toolCalls[stream.toolCalls.length - 1] : "";
+    return `${runId}|${(rawOutput || "").length}|${stream.toolCalls.length}|${lastTool}|${stream.thinking.length}|${summaryText}`;
+  }
+
+  function applyDockLiveTails(tails) {
+    if (!tails || tails.size === 0 || dockSeats.length === 0) return;
+    const matchedIds = new Set();
+    for (const s of dockSeats) {
+      const id = s.seat_id;
+      const thread = Array.isArray(dockMessagesBySeat[id]) ? dockMessagesBySeat[id] : [];
+      for (const m of thread) {
+        const rid = m.liveRunId || m._boundRunId || "";
+        if (!rid || !m.pending) continue;
+        const tail = tails.get(rid);
+        if (!tail) continue;
+        matchedIds.add(rid);
+        const rawOutput = tail.latest_output || "";
+        const stream = parseLiveRunStream(rawOutput);
+        const fallbackText = m.liveCaseId ? `${m.liveCaseId} 처리 중입니다...` : "응답을 정리하는 중입니다...";
+        const summaryText = stream.text || tail.output_headline || fallbackText;
+        const sig = buildLiveRunSignature(rid, rawOutput, stream, summaryText);
+        if (m._liveSig !== sig) {
+          m._liveSig = sig;
+          m._prevEl = m._el;
+          m.toolCalls = stream.toolCalls;
+          m.thinking = stream.thinking;
+          m.text = summaryText;
+          replaceDockMessage(id, m);
+        }
+      }
+    }
+    for (const rid of tails.keys()) {
+      if (!matchedIds.has(rid)) {
+        queueDockLiveRefresh(300);
+        break;
+      }
+    }
+  }
+
   function syncDockLiveRuns(activeRuns, preferredSessions) {
     const runs = Array.isArray(activeRuns) ? activeRuns : [];
     const activeRunIds = new Set(runs.map(r => String(r?.run_id || "")).filter(Boolean));
@@ -2559,12 +2600,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       );
       if (matching.length === 0) continue;
       const run = matching[matching.length - 1];
-      const stream = parseLiveRunStream(run.latest_output || "");
+      const rawOutput = run.latest_output || "";
+      const stream = parseLiveRunStream(rawOutput);
       const summaryText = stream.text || run.output_headline ||
         (run.case_id ? `${run.case_id} 처리 중입니다...` : "응답을 정리하는 중입니다...");
-      const sig = `${run.run_id}|${stream.toolCalls.length}|${stream.thinking.length}|${summaryText}`;
+      const sig = buildLiveRunSignature(run.run_id, rawOutput, stream, summaryText);
       const localPending = thread.find(m => m.pending && !m.liveRunId);
       if (localPending) {
+        localPending._boundRunId = run.run_id;
+        localPending.liveCaseId = run.case_id || "";
         if (localPending._liveSig !== sig) {
           localPending._liveSig = sig;
           localPending._prevEl = localPending._el;
@@ -2583,6 +2627,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           role: "assistant",
           seatLabel: (s.display_name || s.name || id) + (run.case_id ? ` - ${run.case_id}` : ""),
           liveRunId: run.run_id,
+          liveCaseId: run.case_id || "",
           pending: true,
           text: summaryText,
           toolCalls: stream.toolCalls,
@@ -3916,7 +3961,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       head.append(meta);
 
       const parsed = msg.pending || msg.error
-        ? {thinking: "", answer: msg.text}
+        ? {thinking: msg.thinking || "", answer: msg.text}
         : splitThinkingFromText(msg.text, msg.thinking || "");
 
       const body = document.createElement("div");
