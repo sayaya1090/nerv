@@ -2722,6 +2722,47 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
+  function fillFieldPriority(selector) {
+    const s = String(selector || "").toLowerCase();
+    if (/archetype|provider|project|add-int-provider|user-type/.test(s)) return 0;
+    if (/zone|scope|env|strategy|workspace/.test(s)) return 1;
+    if (/capabilities|rel-case-chips|workspace-repos|workspace-seats|seat-owners/.test(s)) return 2;
+    if (/model-select|route/.test(s)) return 3;
+    if (/-model$/.test(s)) return 4;
+    return 2;
+  }
+
+  function matchSelectOption(opts, rawVal, getVal, getLabel) {
+    const val = String(rawVal ?? "").trim();
+    const low = val.toLowerCase();
+    return (
+      opts.find(o => String(getVal(o) ?? "") === val) ||
+      opts.find(o => String(getVal(o) ?? "").toLowerCase() === low) ||
+      opts.find(o => String(getLabel(o) ?? "").trim() === val) ||
+      opts.find(o => String(getLabel(o) ?? "").trim().toLowerCase() === low) ||
+      (low ? opts.find(o => String(getLabel(o) ?? "").toLowerCase().includes(low)) : null) ||
+      null
+    );
+  }
+
+  function isChipSelected(chip) {
+    const tag = String(chip?.tagName || "").toUpperCase();
+    if (tag === "MD-FILTER-CHIP") return Boolean(chip.selected || chip.hasAttribute("selected"));
+    return chip.classList.contains("is-selected") || chip.classList.contains("selected") || chip.getAttribute("aria-pressed") === "true";
+  }
+
+  function chipMatchesToken(chip, tokenLow) {
+    const candidates = [
+      chip.getAttribute("data-capability"),
+      chip.getAttribute("data-case-id"),
+      chip.getAttribute("data-value"),
+      chip.getAttribute("value"),
+      chip.getAttribute("label"),
+      chip.textContent
+    ].filter(Boolean).map(v => String(v).trim().toLowerCase());
+    return candidates.some(c => c === tokenLow || (tokenLow.length >= 2 && c.includes(tokenLow)));
+  }
+
   function applyGuideFillValue(el, rawValue, selector = "") {
     if (!el || isSensitiveFillTarget(el, selector)) return {ok: false, reason: "sensitive"};
     const tag = String(el.tagName || "").toUpperCase();
@@ -2731,17 +2772,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     if (tag === "MD-OUTLINED-SELECT" || tag === "MD-FILLED-SELECT") {
       const opts = Array.from(el.querySelectorAll("md-select-option"));
-      let matched = opts.find(o => (o.value ?? o.getAttribute("value") ?? "") === val);
-      if (!matched) {
-        matched = opts.find(o => (o.textContent || "").trim() === val.trim());
-      }
+      const matched = matchSelectOption(
+        opts,
+        val,
+        o => o.value ?? o.getAttribute("value") ?? "",
+        o => o.textContent || o.getAttribute("headline") || ""
+      );
       const nextVal = matched ? (matched.value ?? matched.getAttribute("value") ?? val) : val;
+      const idx = matched ? opts.indexOf(matched) : -1;
       for (const o of opts) {
         const oVal = o.value ?? o.getAttribute("value") ?? "";
         const isSel = oVal === nextVal;
         o.selected = isSel;
         if (isSel) o.setAttribute("selected", "");
         else o.removeAttribute("selected");
+      }
+      if (idx >= 0 && typeof el.selectIndex === "function") {
+        try { el.selectIndex(idx); } catch { /* ignore */ }
       }
       el.value = nextVal;
       el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
@@ -2751,6 +2798,19 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       el.value = val;
       el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
       el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+    } else if (tag === "MD-FILTER-CHIP") {
+      const cur = isChipSelected(el);
+      if (cur !== truthy) {
+        el.click();
+        // Fallback if click did not toggle selected property synchronously
+        if (isChipSelected(el) !== truthy) {
+          el.selected = truthy;
+          if (truthy) el.setAttribute("selected", "");
+          else el.removeAttribute("selected");
+          el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
+        }
+      }
+      mayRerender = true;
     } else if (tag === "MD-CHECKBOX") {
       el.checked = truthy;
       el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
@@ -2761,7 +2821,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
     } else if (tag === "SELECT") {
       const opts = Array.from(el.options || []);
-      const matched = opts.find(o => o.value === val) || opts.find(o => (o.textContent || "").trim() === val.trim());
+      const matched = matchSelectOption(opts, val, o => o.value, o => o.textContent || "");
       el.value = matched ? matched.value : val;
       el.dispatchEvent(new Event("input", {bubbles: true}));
       el.dispatchEvent(new Event("change", {bubbles: true}));
@@ -2779,11 +2839,34 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       el.value = val;
       el.dispatchEvent(new Event("input", {bubbles: true}));
       el.dispatchEvent(new Event("change", {bubbles: true}));
+    } else if (tag === "BUTTON" && (el.hasAttribute("data-case-id") || el.classList.contains("rel-case-chip") || el.hasAttribute("aria-pressed"))) {
+      const cur = isChipSelected(el);
+      if (cur !== truthy) {
+        el.click();
+      }
+      mayRerender = true;
     } else if (el.isContentEditable) {
       el.textContent = val;
       el.dispatchEvent(new Event("input", {bubbles: true}));
     } else {
-      return {ok: false, reason: "unsupported"};
+      // Chip container / multi-select fieldset (#new-seat-capabilities, #workspace-repos, #workspace-seats, .rel-case-chips, etc.)
+      const chips = Array.from(el.querySelectorAll("md-filter-chip, button[data-case-id], button.rel-case-chip"));
+      if (chips.length === 0) return {ok: false, reason: "unsupported"};
+      const wanted = val.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+      let touched = 0;
+      for (const chip of chips) {
+        const shouldSelect = wanted.some(tok => chipMatchesToken(chip, tok));
+        if (isChipSelected(chip) !== shouldSelect) {
+          chip.click();
+          if (String(chip.tagName || "").toUpperCase() === "MD-FILTER-CHIP" && isChipSelected(chip) !== shouldSelect) {
+            chip.selected = shouldSelect;
+            if (shouldSelect) chip.setAttribute("selected", "");
+            else chip.removeAttribute("selected");
+          }
+          touched++;
+        }
+      }
+      mayRerender = touched > 0;
     }
 
     el.classList.remove("dock-filled");
@@ -2814,7 +2897,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       } else if (cmd.type === "fill") {
         const entries = (cmd.fields && typeof cmd.fields === "object" && Object.keys(cmd.fields).length > 0)
-          ? Object.entries(cmd.fields)
+          ? Object.entries(cmd.fields).sort((a, b) => fillFieldPriority(a[0]) - fillFieldPriority(b[0]))
           : (cmd.selector ? [[cmd.selector, cmd.value ?? ""]] : []);
         let lastFilledEl = null;
         for (const [sel, val] of entries) {

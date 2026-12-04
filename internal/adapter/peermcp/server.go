@@ -169,14 +169,14 @@ func toolsList() []any {
 					"type":        "array",
 					"description": "Ordered list of UI guidance commands executed sequentially in the operator's browser tab.",
 					"items": schema(map[string]any{
-						"type":        enumField([]string{"navigate", "fill", "highlight", "attention", "scroll", "notify"}, "Command type: 'navigate' opens a console route, 'fill' populates form inputs (text fields, selects, checkboxes, switches) without submitting, 'scroll' scrolls to an element, 'highlight' pulses an element without text, 'attention' shows a spotlight/coachmark overlay with message, 'notify' shows a toast."),
+						"type":        enumField([]string{"navigate", "fill", "highlight", "attention", "scroll", "notify"}, "Command type: 'navigate' opens a console route, 'fill' populates form controls (text fields, dropdowns/selects, filter chips and chip groups via comma-separated values, checkboxes, switches) without clicking submit/save buttons, 'scroll' scrolls to an element, 'highlight' pulses an element without text, 'attention' shows a spotlight/coachmark overlay with message, 'notify' shows a toast."),
 						"path":        strField("Internal console route for 'navigate' (e.g. '/inbox', '/cases', '/cases/CASE-18', '/releases', '/seats', '/settings'). Must start with '/'."),
-						"selector":    strField("Canonical CSS selector from nerv_system_guide (e.g. '#new-case-goal', '#active-workspace', '#zone'). Use selector or target_id."),
+						"selector":    strField("Canonical CSS selector from nerv_system_guide (e.g. '#new-case-goal', '#new-seat-provider', '#new-seat-capabilities', '#workspace-repos'). Use selector or target_id."),
 						"target_id":   strField("Domain item ID (e.g. 'REL-42', 'CASE-18', 'ISS-7') to locate and focus on the current page. Preferred over raw CSS selectors for domain cards/rows."),
-						"value":       strField("Single value to populate when type='fill' with 'selector'. For checkboxes/switches, pass 'true' or 'false'."),
+						"value":       strField("Single value to populate when type='fill' with 'selector'. Works for text inputs, dropdowns (option value or label), checkboxes/switches ('true'/'false'), individual chips ('true'/'false'), or chip containers (comma-separated chip keys/labels, e.g. 'vision_input,image_gen' or 'CASE-18,CASE-19')."),
 						"fields": map[string]any{
 							"type":                 "object",
-							"description":          "Map of {CSS selector: value} to populate multiple form controls in one 'fill' command (e.g. {'#new-case-goal': '...', '#new-case-details': '...'}). Preferred when filling several fields in a form. Sensitive password/secret fields are rejected.",
+							"description":          "Map of {CSS selector: value} to populate multiple form controls (text fields, dropdowns, chips, checkboxes) in one 'fill' command (e.g. {'#new-seat-provider': 'google', '#new-seat-capabilities': 'vision_input', '#new-seat-responsibility': '...'}). Parent dropdowns are applied before dependent selects automatically. Sensitive password/secret fields are rejected.",
 							"additionalProperties": map[string]any{"type": "string"},
 						},
 						"style":       enumField([]string{"coachmark", "spotlight", "pulse"}, "Visual style for 'attention': 'spotlight' dims everything else to draw strong focus, 'coachmark' shows a non-dimming callout bubble, 'pulse' flashes the border."),
