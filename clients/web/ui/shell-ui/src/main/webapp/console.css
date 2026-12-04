@@ -162,8 +162,9 @@ body {
   color: var(--md-sys-color-on-surface);
 }
 [hidden] { display: none !important; }
-button, input, select { font: inherit; }
+button, input, select, textarea, optgroup, option { font: inherit; }
 button, select, summary { cursor: pointer; }
+svg text { font-family: inherit; }
 h1, h2, h3, p { margin: 0; }
 h1 {
   font-size: var(--md-sys-typescale-headline-large-size);
@@ -183,7 +184,7 @@ h3 {
   font-weight: var(--md-sys-typescale-title-small-weight);
   color: var(--md-sys-color-on-surface-variant);
 }
-code, .eyebrow, .wordmark, .wire, small {
+code, pre, kbd, samp, .eyebrow, .wordmark, .wire, small {
   font-family: var(--nerv-font-mono);
   font-variant-numeric: tabular-nums;
 }
@@ -3910,7 +3911,7 @@ md-outlined-card.kcard .case-session-pill {
   word-break: break-word;
   background: var(--md-sys-color-surface-container-highest);
   border-radius: var(--md-sys-shape-corner-extra-small);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--nerv-font-mono);
   font-size: 12px;
   line-height: 1.5;
   color: var(--md-sys-color-on-surface);
@@ -3932,7 +3933,7 @@ md-outlined-card.kcard .case-session-pill {
   word-break: break-word;
   background: var(--md-sys-color-surface-container-highest);
   border-radius: var(--md-sys-shape-corner-extra-small);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--nerv-font-mono);
   font-size: 12px;
   line-height: 1.5;
   color: var(--md-sys-color-on-surface);
@@ -6750,10 +6751,14 @@ body.dock-side-right:not(.dock-collapsed) .desk {
   border: none;
   background: transparent;
   color: var(--md-sys-color-on-surface);
+  font-family: var(--nerv-font-sans);
   font-size: 0.9rem;
   line-height: 1.4;
   resize: none;
   overflow-y: auto;
+}
+.dock-input::placeholder {
+  color: var(--md-sys-color-on-surface-variant);
 }
 .dock-input:focus {
   outline: none;
