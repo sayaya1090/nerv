@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -144,6 +146,119 @@ func inferOpenCodeModelLimit(modelKey string) (int, int) {
 	default:
 		return 200000, 32000
 	}
+}
+
+// EnsureOpenCodeSandboxModelLimits fills missing `limit.context` / `limit.output` fields on custom
+// provider models inside `sandboxHome`'s copied `opencode.json` / `opencode.jsonc` (never modifying
+// the host's config files) so OpenCode's automatic compaction triggers reliably for custom providers.
+func EnsureOpenCodeSandboxModelLimits(sandboxHome string) {
+	for _, rel := range []string{
+		filepath.Join(".config", "opencode", "opencode.json"),
+		filepath.Join(".config", "opencode", "opencode.jsonc"),
+	} {
+		p := filepath.Join(sandboxHome, rel)
+		raw, err := os.ReadFile(p)
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(stripJSONCComments(raw), &doc); err != nil || doc == nil {
+			continue
+		}
+		changed := false
+		for _, rootKey := range []string{"providers", "provider"} {
+			provs, ok := doc[rootKey].(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, rawProv := range provs {
+				provMap, ok := rawProv.(map[string]any)
+				if !ok {
+					continue
+				}
+				models, ok := provMap["models"].(map[string]any)
+				if !ok {
+					continue
+				}
+				for modelKey, rawModel := range models {
+					modelMap, ok := rawModel.(map[string]any)
+					if !ok {
+						continue
+					}
+					limMap, _ := modelMap["limit"].(map[string]any)
+					hasCtx := false
+					if limMap != nil {
+						if v, ok := limMap["context"].(float64); ok && v > 0 {
+							hasCtx = true
+						}
+					}
+					if hasCtx {
+						continue
+					}
+					ctxLim, outLim := inferOpenCodeModelLimit(modelKey)
+					if limMap == nil {
+						limMap = map[string]any{}
+					}
+					limMap["context"] = ctxLim
+					if v, ok := limMap["output"].(float64); !ok || v <= 0 {
+						limMap["output"] = outLim
+					}
+					modelMap["limit"] = limMap
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			continue
+		}
+		if out, err := json.MarshalIndent(doc, "", "  "); err == nil {
+			_ = os.WriteFile(p, out, 0o600)
+		}
+	}
+}
+
+func stripJSONCComments(in []byte) []byte {
+	var out []byte
+	inStr := false
+	esc := false
+	for i := 0; i < len(in); i++ {
+		c := in[i]
+		if inStr {
+			out = append(out, c)
+			if esc {
+				esc = false
+			} else if c == '\\' {
+				esc = true
+			} else if c == '"' {
+				inStr = false
+			}
+			continue
+		}
+		if c == '"' {
+			inStr = true
+			out = append(out, c)
+			continue
+		}
+		if c == '/' && i+1 < len(in) && in[i+1] == '/' {
+			for i < len(in) && in[i] != '\n' {
+				i++
+			}
+			if i < len(in) {
+				out = append(out, '\n')
+			}
+			continue
+		}
+		if c == '/' && i+1 < len(in) && in[i+1] == '*' {
+			i += 2
+			for i+1 < len(in) && !(in[i] == '*' && in[i+1] == '/') {
+				i++
+			}
+			i++
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // startSandboxedOpenCodeServer launches an ephemeral, password-protected `opencode serve` sidecar

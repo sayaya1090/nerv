@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -345,6 +346,47 @@ func TestOpenCodeInlineConfigAuthEnvAndProxySeparation(t *testing.T) {
 	)
 	if !strings.Contains(cfgLocal, `"nerv-local"`) {
 		t.Fatalf("expected unauthenticated local config to use nerv-local, got %s", cfgLocal)
+	}
+
+	// 5. EnsureOpenCodeSandboxModelLimits fills missing limit.context/output in copied opencode.jsonc
+	//    while preserving explicitly declared limits.
+	sbHome := t.TempDir()
+	cfgDir := filepath.Join(sbHome, ".config", "opencode")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	jsonc := `{
+  // custom providers without context limits
+  "providers": {
+    "magi-claude": {
+      "models": {
+        "claude-sonnet-5-5": { "name": "Claude Sonnet" },
+        "custom-explicit": { "name": "Explicit", "limit": { "context": 64000, "output": 8192 } }
+      }
+    }
+  }
+}`
+	cfgPath := filepath.Join(cfgDir, "opencode.jsonc")
+	if err := os.WriteFile(cfgPath, []byte(jsonc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	delegate.EnsureOpenCodeSandboxModelLimits(sbHome)
+	updated, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(updated, &parsed); err != nil {
+		t.Fatalf("expected valid JSON after limit injection: %v\n%s", err, string(updated))
+	}
+	models := parsed["providers"].(map[string]any)["magi-claude"].(map[string]any)["models"].(map[string]any)
+	sonnetLim := models["claude-sonnet-5-5"].(map[string]any)["limit"].(map[string]any)
+	if sonnetLim["context"].(float64) != 200000 || sonnetLim["output"].(float64) != 32000 {
+		t.Fatalf("expected inferred limit for claude-sonnet-5-5, got %+v", sonnetLim)
+	}
+	explicitLim := models["custom-explicit"].(map[string]any)["limit"].(map[string]any)
+	if explicitLim["context"].(float64) != 64000 || explicitLim["output"].(float64) != 8192 {
+		t.Fatalf("expected explicit limit to be preserved, got %+v", explicitLim)
 	}
 }
 

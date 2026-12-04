@@ -586,6 +586,7 @@ func StageNativeHarnessCredentials(harness, sandboxHome string) (allowHostKeycha
 		copyFile0600(filepath.Join(home, ".local", "share", "opencode", "auth.json"), filepath.Join(sandboxHome, ".local", "share", "opencode", "auth.json"))
 		copyFile0600(filepath.Join(home, ".config", "opencode", "opencode.json"), filepath.Join(sandboxHome, ".config", "opencode", "opencode.json"))
 		copyFile0600(filepath.Join(home, ".config", "opencode", "opencode.jsonc"), filepath.Join(sandboxHome, ".config", "opencode", "opencode.jsonc"))
+		EnsureOpenCodeSandboxModelLimits(sandboxHome)
 	}
 	return false
 }
