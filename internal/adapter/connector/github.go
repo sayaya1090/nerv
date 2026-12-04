@@ -55,6 +55,13 @@ func (g *GitHubConnector) Target() string              { return g.prof.Repo }
 func (g *GitHubConnector) Zone() zone.Zone             { return g.prof.Zone }
 func (g *GitHubConnector) EndpointOrigin() string      { return RedactedOrigin(g.prof.APIBaseURL) }
 func (g *GitHubConnector) AllowsPublicPush() bool      { return g.prof.AllowOutboundPush }
+func (g *GitHubConnector) AutoPR() bool                { return g.prof.AutoPR }
+func (g *GitHubConnector) PushAuthToken() string {
+	if envName := strings.TrimSpace(g.prof.AuthEnv); envName != "" {
+		return strings.TrimSpace(os.Getenv(envName))
+	}
+	return ""
+}
 func (g *GitHubConnector) RequiredWorkflows() []string { return slices.Clone(g.prof.RequiredWorkflows) }
 func (g *GitHubConnector) SupportsIssueClose(targetRef string) bool {
 	_, err := g.parseRepoIssueNumber(targetRef)
@@ -893,4 +900,74 @@ func (g *GitHubConnector) DispatchReleaseWorkflow(ctx context.Context, workflow,
 		return errors.New("workflow ref no longer matches candidate SHA")
 	}
 	return g.doPOST(ctx, fmt.Sprintf("%s/repos/%s/actions/workflows/%s/dispatches", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(file)), map[string]string{"ref": branch})
+}
+
+// CreatePullRequest opens a GitHub Pull Request for a NERV-managed work branch, or reuses an
+// existing open PR for the same (head, base) pair idempotently.
+func (g *GitHubConnector) CreatePullRequest(ctx context.Context, req port.CreatePRRequest) (port.CreatedPR, error) {
+	if !g.prof.AllowOutboundPush {
+		return port.CreatedPR{}, errors.New("pull request creation requires allow_outbound_push")
+	}
+	head := strings.TrimSpace(req.HeadBranch)
+	base := strings.TrimSpace(req.BaseBranch)
+	title := strings.TrimSpace(req.Title)
+	if head == "" || base == "" || title == "" {
+		return port.CreatedPR{}, errors.New("head_branch, base_branch, and title are required")
+	}
+	payload := map[string]any{
+		"title": title,
+		"head":  head,
+		"base":  base,
+		"body":  req.Body,
+		"draft": req.Draft,
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return port.CreatedPR{}, err
+	}
+	fullURL := fmt.Sprintf("%s/repos/%s/pulls", g.prof.APIBaseURL, g.prof.Repo)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(b))
+	if err != nil {
+		return port.CreatedPR{}, err
+	}
+	g.applyHeaders(httpReq)
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := g.client.Do(httpReq)
+	if err != nil {
+		return port.CreatedPR{}, sanitizeHTTPError("github", http.MethodPost, fullURL, err)
+	}
+	defer resp.Body.Close()
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		var created ghPull
+		if err := json.Unmarshal(bodyBytes, &created); err != nil {
+			return port.CreatedPR{}, fmt.Errorf("decode github create PR response: %w", err)
+		}
+		return port.CreatedPR{
+			Number:  created.Number,
+			URL:     created.HTMLURL,
+			HeadRef: created.Head.Ref,
+			BaseRef: created.Base.Ref,
+		}, nil
+	}
+	// HTTP 422 often means an open PR already exists for this head branch; check idempotently.
+	if resp.StatusCode == http.StatusUnprocessableEntity {
+		owner := g.prof.Repo
+		if idx := strings.Index(owner, "/"); idx > 0 {
+			owner = owner[:idx]
+		}
+		lookupURL := fmt.Sprintf("%s/repos/%s/pulls?state=open&head=%s&base=%s&per_page=5",
+			g.prof.APIBaseURL, g.prof.Repo, url.QueryEscape(owner+":"+head), url.QueryEscape(base))
+		var existing []ghPull
+		if _, err := g.doGETPage(ctx, lookupURL, &existing); err == nil && len(existing) > 0 {
+			return port.CreatedPR{
+				Number:  existing[0].Number,
+				URL:     existing[0].HTMLURL,
+				HeadRef: existing[0].Head.Ref,
+				BaseRef: existing[0].Base.Ref,
+				Reused:  true,
+			}, nil
+		}
+	}
+	return port.CreatedPR{}, fmt.Errorf("github API POST %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
 }

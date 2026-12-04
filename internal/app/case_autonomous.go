@@ -58,6 +58,7 @@ type AutonomousSolveResult struct {
 	Mode               string             `json:"mode"` // "execute" | "consult"
 	Output             string             `json:"output"`
 	MergeCommitSHA     string             `json:"merge_commit_sha,omitempty"`
+	PullRequestURL     string             `json:"pull_request_url,omitempty"`
 	ResultingHillState caseflow.HillState `json:"resulting_hill_state"`
 	Steps              []CaseStep         `json:"steps,omitempty"`
 }
@@ -1163,6 +1164,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		Data:   moveRunBytes,
 	})
 
+	prConn, prCreator, usePR := s.findPRConnectorForRepo(ctx, c.WorkspaceID, seat.RepoID)
+	if usePR {
+		directPrompt += "\n\n" + prWorkflowPromptNote(prConn.Name(), prConn.Target(), targetBranch, c.ID)
+	}
 	protectedBefore := snapshotProtectedCellPaths(workCell.Path)
 	maxMin := c.Appetite.MaxMinutes - c.Appetite.SpentMinutes
 	turnPrompt := directPrompt
@@ -1173,6 +1178,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	var waiting bool
 	var incompleteReason string
 	var mergeSHA string
+	var prURL string
 
 	ownedRunIDs := make(map[string]struct{})
 	defer s.releaseSteeringLoopRuns(ownedRunIDs)
@@ -1381,24 +1387,38 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				workCell = committedCell
 			}
 			if incompleteReason == "" && !waiting && changed && strings.TrimSpace(committedCell.HeadSHA) != "" {
-				integCell, iErr := s.createRepoIntegrationCell(ctx, seat.RepoID, c.ID, targetBranch)
-				if iErr != nil {
-					return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("통합 작업공간 생성 오류: %v", iErr))
-				}
-				mergedHead, mErr := s.cells.MergeIntoIntegration(ctx, integCell, committedCell.HeadSHA, fmt.Sprintf("nerv(%s): integrate %s", c.ID, seat.SeatID))
-				_ = s.cells.Cleanup(ctx, integCell)
-				if mErr != nil {
-					return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("브랜치 병합 충돌 또는 오류: %v", mErr))
-				}
-				if aErr := s.advanceRepoBranch(ctx, seat.RepoID, targetBranch, mergedHead); aErr != nil {
-					return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", targetBranch, aErr))
-				}
-				if checkpoint.Head != "" {
-					if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
-						return AutonomousSolveResult{}, err
+				if usePR {
+					createdPR, prErr := s.deliverCasePR(ctx, c, seat, sessID, "case_solve", committedCell, targetBranch, excerptText, prConn, prCreator)
+					if prErr != nil {
+						return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, prErr.Error())
 					}
+					if checkpoint.Head != "" {
+						if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
+							return AutonomousSolveResult{}, err
+						}
+					}
+					mergeSHA = committedCell.HeadSHA
+					prURL = createdPR.URL
+				} else {
+					integCell, iErr := s.createRepoIntegrationCell(ctx, seat.RepoID, c.ID, targetBranch)
+					if iErr != nil {
+						return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("통합 작업공간 생성 오류: %v", iErr))
+					}
+					mergedHead, mErr := s.cells.MergeIntoIntegration(ctx, integCell, committedCell.HeadSHA, fmt.Sprintf("nerv(%s): integrate %s", c.ID, seat.SeatID))
+					_ = s.cells.Cleanup(ctx, integCell)
+					if mErr != nil {
+						return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("브랜치 병합 충돌 또는 오류: %v", mErr))
+					}
+					if aErr := s.advanceRepoBranch(ctx, seat.RepoID, targetBranch, mergedHead); aErr != nil {
+						return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", targetBranch, aErr))
+					}
+					if checkpoint.Head != "" {
+						if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
+							return AutonomousSolveResult{}, err
+						}
+					}
+					mergeSHA = mergedHead
 				}
-				mergeSHA = mergedHead
 			}
 		}
 
@@ -1460,6 +1480,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		Mode:               "execute",
 		Output:             out.Text,
 		MergeCommitSHA:     mergeSHA,
+		PullRequestURL:     prURL,
 		ResultingHillState: caseflow.Verified,
 		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
 	}, nil
@@ -1710,6 +1731,8 @@ func (s *Service) solveCaseBySteps(
 	var lastSeatID = leadSeat.SeatID
 	var lastSessID = leadSessID
 	var lastMergeSHA string
+	var lastPRURL string
+	prHeadByRepo := map[string]string{}
 	var outputs []string
 	var prevSummary string
 	totalMinutes := 0
@@ -1792,7 +1815,12 @@ func (s *Service) solveCaseBySteps(
 			return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, "이 단계에는 실행 권한이 있는 좌석이 필요합니다")
 		}
 		provider := s.writableSessionProvider(stepSeat)
-		workCell, release, checkpoint, cellErr := s.acquireCaseWorkspace(ctx, c, stepSeat, stepSessID, workingSteps[i].StepID, stepTargetBranch)
+		stepPRConn, stepPRCreator, stepUsePR := s.findPRConnectorForRepo(ctx, c.WorkspaceID, stepSeat.RepoID)
+		checkoutBase := stepTargetBranch
+		if stepUsePR && prHeadByRepo[stepSeat.RepoID] != "" {
+			checkoutBase = prHeadByRepo[stepSeat.RepoID]
+		}
+		workCell, release, checkpoint, cellErr := s.acquireCaseWorkspace(ctx, c, stepSeat, stepSessID, workingSteps[i].StepID, checkoutBase)
 		if cellErr != nil {
 			workingSteps[i].Status = "failed"
 			_, _ = saveProgress()
@@ -1851,6 +1879,9 @@ func (s *Service) solveCaseBySteps(
 		if extra := strings.TrimSpace(req.Prompt); extra != "" {
 			sections = append(sections, "추가 메모:\n"+extra)
 			req.Prompt = ""
+		}
+		if stepUsePR {
+			sections = append(sections, prWorkflowPromptNote(stepPRConn.Name(), stepPRConn.Target(), stepTargetBranch, c.ID))
 		}
 		baseStepPrompt := strings.Join(sections, "\n\n")
 		protectedBefore := snapshotProtectedCellPaths(workCell.Path)
@@ -2075,47 +2106,77 @@ func (s *Service) solveCaseBySteps(
 				}
 			}
 			if incompleteReason == "" && !waiting && changed && strings.TrimSpace(committedCell.HeadSHA) != "" {
-				integCell, iErr := s.createRepoIntegrationCell(ctx, stepSeat.RepoID, c.ID, stepTargetBranch)
-				if iErr != nil {
-					release()
-					workingSteps[i].Status = "failed"
-					_, _ = saveProgress()
-					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("통합 작업공간 생성 오류: %v", iErr))
-				}
-				mergedHead, mErr := s.cells.MergeIntoIntegration(ctx, integCell, committedCell.HeadSHA, fmt.Sprintf("nerv(%s/%s): integrate %s", c.ID, workingSteps[i].StepID, stepSeat.SeatID))
-				_ = s.cells.Cleanup(ctx, integCell)
-				if mErr != nil {
-					release()
-					workingSteps[i].Status = "failed"
-					_, _ = saveProgress()
-					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("브랜치 병합 충돌 또는 오류: %v", mErr))
-				}
-				if condition == "go-test" || condition == "change+go-test" {
-					candidate := committedCell
-					candidate.HeadSHA = mergedHead
-					if testErr := s.checkStepTests(ctx, candidate, workingSteps[i].StepID); testErr != nil {
-						saveErr := checkpoint.record(ctx, s, c, committedCell)
-						release()
-						if saveErr != nil {
-							return AutonomousSolveResult{}, saveErr
+				if stepUsePR {
+					if condition == "go-test" || condition == "change+go-test" {
+						if testErr := s.checkStepTests(ctx, committedCell, workingSteps[i].StepID); testErr != nil {
+							saveErr := checkpoint.record(ctx, s, c, committedCell)
+							release()
+							if saveErr != nil {
+								return AutonomousSolveResult{}, saveErr
+							}
+							return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, testErr.Error(), out.Text)
 						}
-						return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, testErr.Error(), out.Text)
 					}
-				}
-				if aErr := s.advanceRepoBranch(ctx, stepSeat.RepoID, stepTargetBranch, mergedHead); aErr != nil {
-					release()
-					workingSteps[i].Status = "failed"
-					_, _ = saveProgress()
-					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", stepTargetBranch, aErr))
-				}
-				if checkpoint.Head != "" {
-					if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
+					createdPR, prErr := s.deliverCasePR(ctx, c, stepSeat, stepSessID, workingSteps[i].StepID, committedCell, stepTargetBranch, excerptText, stepPRConn, stepPRCreator)
+					if prErr != nil {
 						release()
-						return AutonomousSolveResult{}, err
+						workingSteps[i].Status = "failed"
+						_, _ = saveProgress()
+						return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, prErr.Error())
 					}
+					if checkpoint.Head != "" {
+						if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
+							release()
+							return AutonomousSolveResult{}, err
+						}
+					}
+					stepMergeSHA = committedCell.HeadSHA
+					lastMergeSHA = committedCell.HeadSHA
+					lastPRURL = createdPR.URL
+					prHeadByRepo[stepSeat.RepoID] = committedCell.HeadSHA
+				} else {
+					integCell, iErr := s.createRepoIntegrationCell(ctx, stepSeat.RepoID, c.ID, stepTargetBranch)
+					if iErr != nil {
+						release()
+						workingSteps[i].Status = "failed"
+						_, _ = saveProgress()
+						return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("통합 작업공간 생성 오류: %v", iErr))
+					}
+					mergedHead, mErr := s.cells.MergeIntoIntegration(ctx, integCell, committedCell.HeadSHA, fmt.Sprintf("nerv(%s/%s): integrate %s", c.ID, workingSteps[i].StepID, stepSeat.SeatID))
+					_ = s.cells.Cleanup(ctx, integCell)
+					if mErr != nil {
+						release()
+						workingSteps[i].Status = "failed"
+						_, _ = saveProgress()
+						return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("브랜치 병합 충돌 또는 오류: %v", mErr))
+					}
+					if condition == "go-test" || condition == "change+go-test" {
+						candidate := committedCell
+						candidate.HeadSHA = mergedHead
+						if testErr := s.checkStepTests(ctx, candidate, workingSteps[i].StepID); testErr != nil {
+							saveErr := checkpoint.record(ctx, s, c, committedCell)
+							release()
+							if saveErr != nil {
+								return AutonomousSolveResult{}, saveErr
+							}
+							return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, totalMinutes, testErr.Error(), out.Text)
+						}
+					}
+					if aErr := s.advanceRepoBranch(ctx, stepSeat.RepoID, stepTargetBranch, mergedHead); aErr != nil {
+						release()
+						workingSteps[i].Status = "failed"
+						_, _ = saveProgress()
+						return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, fmt.Sprintf("대상 브랜치(%s) 반영 오류: %v", stepTargetBranch, aErr))
+					}
+					if checkpoint.Head != "" {
+						if err := checkpoint.record(ctx, s, c, port.Cell{}); err != nil {
+							release()
+							return AutonomousSolveResult{}, err
+						}
+					}
+					stepMergeSHA = mergedHead
+					lastMergeSHA = mergedHead
 				}
-				stepMergeSHA = mergedHead
-				lastMergeSHA = mergedHead
 			}
 		}
 		release()
@@ -2179,6 +2240,7 @@ func (s *Service) solveCaseBySteps(
 		Mode:               "execute",
 		Output:             strings.Join(outputs, "\n\n"),
 		MergeCommitSHA:     lastMergeSHA,
+		PullRequestURL:     lastPRURL,
 		ResultingHillState: caseflow.Verified,
 		Steps:              s.ListCaseSteps(c.ID, c.Zone, c.Zone),
 	}, nil

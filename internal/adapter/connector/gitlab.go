@@ -67,6 +67,8 @@ func (g *GitLabConnector) Target() string              { return g.prof.Repo }
 func (g *GitLabConnector) Zone() zone.Zone             { return g.prof.Zone }
 func (g *GitLabConnector) EndpointOrigin() string      { return RedactedOrigin(g.prof.APIBaseURL) }
 func (g *GitLabConnector) AllowsPublicPush() bool      { return g.prof.AllowOutboundPush }
+func (g *GitLabConnector) AutoPR() bool                { return g.prof.AutoPR }
+func (g *GitLabConnector) PushAuthToken() string       { return g.authToken() }
 func (g *GitLabConnector) RequiredWorkflows() []string { return slices.Clone(g.prof.RequiredWorkflows) }
 func (g *GitLabConnector) SupportsIssueClose(targetRef string) bool {
 	_, _, err := g.parseTargetRef(targetRef)
@@ -867,6 +869,77 @@ func (g *GitLabConnector) DispatchReleaseWorkflow(ctx context.Context, workflow,
 		return fmt.Errorf("pipeline ref no longer matches candidate SHA")
 	}
 	return g.doPOST(ctx, base+"/pipeline", map[string]string{"ref": branch})
+}
+
+// CreatePullRequest opens a GitLab Merge Request for a NERV-managed work branch, or reuses an
+// existing open MR for the same (source_branch, target_branch) pair idempotently.
+func (g *GitLabConnector) CreatePullRequest(ctx context.Context, req port.CreatePRRequest) (port.CreatedPR, error) {
+	if !g.prof.AllowOutboundPush {
+		return port.CreatedPR{}, fmt.Errorf("merge request creation requires allow_outbound_push")
+	}
+	head := strings.TrimSpace(req.HeadBranch)
+	base := strings.TrimSpace(req.BaseBranch)
+	title := strings.TrimSpace(req.Title)
+	if head == "" || base == "" || title == "" {
+		return port.CreatedPR{}, fmt.Errorf("head_branch, base_branch, and title are required")
+	}
+	if req.Draft && !strings.HasPrefix(strings.ToLower(title), "draft:") {
+		title = "Draft: " + title
+	}
+	payload := map[string]any{
+		"source_branch": head,
+		"target_branch": base,
+		"title":         title,
+		"description":   req.Body,
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return port.CreatedPR{}, err
+	}
+	encProj := url.PathEscape(g.prof.Repo)
+	fullURL := fmt.Sprintf("%s/projects/%s/merge_requests", g.prof.APIBaseURL, encProj)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(b))
+	if err != nil {
+		return port.CreatedPR{}, err
+	}
+	if tok := g.authToken(); tok != "" {
+		httpReq.Header.Set("PRIVATE-TOKEN", tok)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("User-Agent", "nerv-governance-connector/1.0")
+	resp, err := g.client.Do(httpReq)
+	if err != nil {
+		return port.CreatedPR{}, sanitizeHTTPError("gitlab", http.MethodPost, fullURL, err)
+	}
+	defer resp.Body.Close()
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, maxConnectorResponseBytes))
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		var created glMergeRequest
+		if err := json.Unmarshal(bodyBytes, &created); err != nil {
+			return port.CreatedPR{}, fmt.Errorf("decode gitlab create MR response: %w", err)
+		}
+		return port.CreatedPR{
+			Number:  created.IID,
+			URL:     created.WebURL,
+			HeadRef: created.SourceBranch,
+			BaseRef: created.TargetBranch,
+		}, nil
+	}
+	if resp.StatusCode == http.StatusConflict {
+		lookupURL := fmt.Sprintf("%s/projects/%s/merge_requests?state=opened&source_branch=%s&target_branch=%s&per_page=5",
+			g.prof.APIBaseURL, encProj, url.QueryEscape(head), url.QueryEscape(base))
+		var existing []glMergeRequest
+		if _, _, err := g.doGETPage(ctx, lookupURL, &existing); err == nil && len(existing) > 0 {
+			return port.CreatedPR{
+				Number:  existing[0].IID,
+				URL:     existing[0].WebURL,
+				HeadRef: existing[0].SourceBranch,
+				BaseRef: existing[0].TargetBranch,
+				Reused:  true,
+			}, nil
+		}
+	}
+	return port.CreatedPR{}, fmt.Errorf("gitlab API POST %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
 }
 
 func (g *GitLabConnector) FetchReleaseJobs(ctx context.Context, check delivery.CIWorkflowCheck) (map[string]bool, error) {

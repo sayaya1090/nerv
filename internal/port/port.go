@@ -374,6 +374,40 @@ type CIJobProvider interface {
 	FetchReleaseJobs(context.Context, delivery.CIWorkflowCheck) (map[string]bool, error)
 }
 
+// CreatePRRequest describes a Pull Request / Merge Request opened by NERV outside the agent sandbox.
+type CreatePRRequest struct {
+	HeadBranch string `json:"head_branch"`
+	BaseBranch string `json:"base_branch"`
+	Title      string `json:"title"`
+	Body       string `json:"body"`
+	Draft      bool   `json:"draft,omitempty"`
+}
+
+// CreatedPR summarizes a Pull Request / Merge Request created or reused on the remote forge.
+type CreatedPR struct {
+	Number  int    `json:"number"`
+	URL     string `json:"url"`
+	HeadRef string `json:"head_ref"`
+	BaseRef string `json:"base_ref"`
+	Reused  bool   `json:"reused,omitempty"`
+}
+
+// PullRequestCreator is optionally implemented by GitHub/GitLab connectors that support
+// NERV-managed remote branch push and Pull Request / Merge Request creation.
+type PullRequestCreator interface {
+	AutoPR() bool
+	AllowsPublicPush() bool
+	PushAuthToken() string
+	CreatePullRequest(ctx context.Context, req CreatePRRequest) (CreatedPR, error)
+}
+
+// WorkBranchPusher is optionally implemented by Git-backed CellProviders to push a committed
+// Work Cell SHA to a remote branch outside the agent sandbox without modifying local target branches.
+type WorkBranchPusher interface {
+	RemoteRepoSlug(ctx context.Context, repoID string) (string, error)
+	PushWorkBranch(ctx context.Context, c Cell, remoteBranch, token string) error
+}
+
 // ReleaseWorkflowDispatcher starts a configured workflow for a candidate at a named ref.
 type ReleaseWorkflowDispatcher interface {
 	DispatchReleaseWorkflow(ctx context.Context, workflow, ref, sha string) error

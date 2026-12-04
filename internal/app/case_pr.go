@@ -1,0 +1,150 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+// findPRConnectorForRepo returns an outbound-push, auto_pr-enabled GitHub/GitLab connector
+// whose target repository slug matches the local Git origin of repoID.
+func (s *Service) findPRConnectorForRepo(ctx context.Context, workspaceID, repoID string) (port.ExternalConnector, port.PullRequestCreator, bool) {
+	pusher, ok := s.cells.(port.WorkBranchPusher)
+	if !ok {
+		return nil, nil, false
+	}
+	slug, err := pusher.RemoteRepoSlug(ctx, repoID)
+	if err != nil || strings.TrimSpace(slug) == "" {
+		return nil, nil, false
+	}
+	snap := s.connectorsSnapshot()
+	if len(snap) == 0 {
+		return nil, nil, false
+	}
+	var allowed map[string]bool
+	if wsID := strings.TrimSpace(workspaceID); wsID != "" {
+		if ws, ok := s.Workspace(wsID); ok && len(ws.Connectors) > 0 {
+			allowed = make(map[string]bool, len(ws.Connectors))
+			for _, name := range ws.Connectors {
+				allowed[strings.TrimSpace(name)] = true
+			}
+		}
+	}
+	for name, conn := range snap {
+		if allowed != nil && !allowed[name] {
+			continue
+		}
+		prCreator, ok := conn.(port.PullRequestCreator)
+		if !ok || !prCreator.AutoPR() || !prCreator.AllowsPublicPush() {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(conn.Target()), strings.TrimSpace(slug)) {
+			return conn, prCreator, true
+		}
+	}
+	return nil, nil, false
+}
+
+func prWorkflowPromptNote(connName, repoSlug, baseBranch, caseID string) string {
+	return fmt.Sprintf(
+		"[NERV 자동 PR 워크플로우 안내]\n"+
+			"이 저장소(%s, 커넥터: %s)는 NERV 자동 PR 워크플로우가 활성화되어 있습니다.\n"+
+			"코드 수정과 테스트 검증을 마친 뒤 `close_worktree`를 호출해 작업을 마무리하면, "+
+			"NERV 코디네이터가 샌드박스 밖에서 커밋, 원격 브랜치(`%s`) 푸시, `%s` 대상 PR 생성까지 자동으로 처리합니다.\n"+
+			"에이전트가 직접 `git push`, `gh pr create`를 실행하거나 로컬 토큰 파일에 접근하지 마세요. "+
+			"PR 생성은 턴 종료 후 NERV가 수행하므로 PR 미생성은 미완료 사유가 아닙니다.",
+		repoSlug, connName, casePRBranchName(caseID), baseBranch,
+	)
+}
+
+func casePRBranchName(caseID string) string {
+	id := strings.ToLower(strings.TrimSpace(caseID))
+	id = strings.ReplaceAll(id, " ", "-")
+	if id == "" {
+		id = "work"
+	}
+	return "nerv/" + id
+}
+
+func (s *Service) deliverCasePR(
+	ctx context.Context,
+	c *caseflow.Case,
+	seat archetype.Seat,
+	sessID string,
+	taskID string,
+	committedCell port.Cell,
+	baseBranch string,
+	summary string,
+	conn port.ExternalConnector,
+	prCreator port.PullRequestCreator,
+) (port.CreatedPR, error) {
+	pusher, ok := s.cells.(port.WorkBranchPusher)
+	if !ok {
+		return port.CreatedPR{}, fmt.Errorf("cell provider does not support remote branch push")
+	}
+	remoteBranch := casePRBranchName(c.ID)
+	if err := pusher.PushWorkBranch(ctx, committedCell, remoteBranch, prCreator.PushAuthToken()); err != nil {
+		return port.CreatedPR{}, fmt.Errorf("원격 브랜치(%s) 푸시 실패: %w", remoteBranch, err)
+	}
+	title := fmt.Sprintf("[%s] %s", c.ID, compactOneLineTitle(c.Goal, 72))
+	var body strings.Builder
+	body.WriteString(fmt.Sprintf("## %s\n\n", c.ID))
+	body.WriteString(strings.TrimSpace(c.Goal))
+	body.WriteString("\n")
+	if det := strings.TrimSpace(c.Details); det != "" {
+		body.WriteString("\n### 요구사항\n")
+		body.WriteString(det)
+		body.WriteString("\n")
+	}
+	if sum := strings.TrimSpace(summary); sum != "" {
+		if len(sum) > 3500 {
+			sum = sum[:3500] + "\n..."
+		}
+		body.WriteString("\n### 작업 요약\n")
+		body.WriteString(sum)
+		body.WriteString("\n")
+	}
+	body.WriteString(fmt.Sprintf("\n---\nCreated automatically by NERV (`%s`, commit `%s`).\n", seat.SeatID, shortSHA(committedCell.HeadSHA)))
+
+	created, err := prCreator.CreatePullRequest(ctx, port.CreatePRRequest{
+		HeadBranch: remoteBranch,
+		BaseBranch: baseBranch,
+		Title:      title,
+		Body:       body.String(),
+	})
+	if err != nil {
+		return port.CreatedPR{}, fmt.Errorf("PR 생성 실패(%s): %w", conn.Name(), err)
+	}
+	headline := fmt.Sprintf("PR #%d 생성 완료 (%s -> %s)", created.Number, remoteBranch, baseBranch)
+	if created.Reused {
+		headline = fmt.Sprintf("PR #%d 브랜치 업데이트 완료 (%s -> %s)", created.Number, remoteBranch, baseBranch)
+	}
+	_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+		RunID:          fmt.Sprintf("%s-pr-%x", c.ID, time.Now().UTC().UnixNano()),
+		CaseID:         c.ID,
+		TaskID:         taskID,
+		SeatID:         seat.SeatID,
+		SessionID:      sessID,
+		Delegate:       "nerv",
+		Zone:           effectiveVisibilityZone(c.Zone, seat.Zone),
+		Mode:           "execute",
+		Status:         "completed",
+		RequestSummary: title,
+		Headline:       headline,
+		Excerpt:        fmt.Sprintf("%s\nURL: %s\n브랜치: %s -> %s (커밋 %s)", headline, created.URL, remoteBranch, baseBranch, shortSHA(committedCell.HeadSHA)),
+	})
+	return created, nil
+}
+
+func shortSHA(sha string) string {
+	sha = strings.TrimSpace(sha)
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
+}

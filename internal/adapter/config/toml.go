@@ -70,6 +70,7 @@ type IntegrationProfile struct {
 	Labels            []string                    `json:"labels,omitempty"`
 	RequiredWorkflows []string                    `json:"required_workflows,omitempty"`  // required CI workflow/job names for candidate_sha verification
 	AllowOutboundPush bool                        `json:"allow_outbound_push,omitempty"` // required to push secure metadata to non-private SaaS hosts
+	AutoPR            bool                        `json:"auto_pr,omitempty"`             // push case work branch and open PR/MR instead of local merge
 }
 
 // JudgeProfile configures a dedicated LLM judge agent for a security zone (`[judges.<zone>]` in nerv.toml).
@@ -727,6 +728,12 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 					return nil, fmt.Errorf("%s:%d: invalid bool for allow_outbound_push: %w", path, lineNo, err)
 				}
 				ip.AllowOutboundPush = b
+			case "auto_pr":
+				b, err := strconv.ParseBool(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: invalid bool for auto_pr: %w", path, lineNo, err)
+				}
+				ip.AutoPR = b
 			default:
 				s, err := unquoteString(val)
 				if err != nil {
@@ -1625,6 +1632,9 @@ func FormatTOML(c *Config) string {
 		}
 		if ip.AllowOutboundPush {
 			b.WriteString("allow_outbound_push = true\n")
+		}
+		if ip.AutoPR {
+			b.WriteString("auto_pr = true\n")
 		}
 		if strings.TrimSpace(ip.AuthEnv) != "" {
 			fmt.Fprintf(&b, "auth_env = %s\n", strconv.Quote(strings.TrimSpace(ip.AuthEnv)))

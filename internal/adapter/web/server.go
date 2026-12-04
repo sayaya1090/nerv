@@ -5289,6 +5289,9 @@ func enforceWebSettingsSecurityPolicy(existing, next *config.Config, allowLoopba
 			if webhookEnv != "" && webhookEnv != strings.TrimSpace(prev.WebhookSecretEnv) && !allowedWebhookByOrigin[orig][webhookEnv] {
 				return errors.New("binding an unapproved webhook_secret_env credential to connector host via web API is forbidden; configure webhook_secret_env in nerv.toml")
 			}
+			if ip.AutoPR && !ip.AllowOutboundPush {
+				return errors.New("auto_pr requires allow_outbound_push = true in nerv.toml")
+			}
 			if ip.AllowOutboundPush {
 				if !prev.AllowOutboundPush ||
 					strings.TrimSpace(prev.Repo) != strings.TrimSpace(ip.Repo) ||
@@ -5298,6 +5301,9 @@ func enforceWebSettingsSecurityPolicy(existing, next *config.Config, allowLoopba
 				}
 			}
 		} else {
+			if ip.AutoPR {
+				return errors.New("enabling auto_pr on a new connector via web API is forbidden; configure it in nerv.toml")
+			}
 			if ip.AllowOutboundPush {
 				return errors.New("enabling allow_outbound_push via web API is forbidden; configure it in nerv.toml")
 			}

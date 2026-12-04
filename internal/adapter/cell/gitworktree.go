@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -495,6 +497,68 @@ func (p *GitWorktreeProvider) ReleaseCaseWorktree(ctx context.Context, c port.Ce
 	// and unfinished branches remain available to the operator.
 	_, err := p.git(ctx, p.repoRoot, "branch", "-d", c.Branch)
 	return err
+}
+
+// RemoteRepoSlug parses `git remote get-url origin` into a normalized `owner/repo` (or `group/project`) slug.
+func (p *GitWorktreeProvider) RemoteRepoSlug(ctx context.Context, _ string) (string, error) {
+	raw, err := p.git(ctx, p.repoRoot, "remote", "get-url", "origin")
+	if err != nil {
+		return "", err
+	}
+	return normalizeGitRemoteSlug(raw), nil
+}
+
+func normalizeGitRemoteSlug(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	// SCP-style SSH URL: git@github.com:owner/repo.git
+	if !strings.Contains(s, "://") {
+		if idx := strings.Index(s, ":"); idx > 0 {
+			s = s[idx+1:]
+		}
+	} else if u, err := url.Parse(s); err == nil {
+		s = u.Path
+	}
+	s = strings.TrimPrefix(s, "/")
+	s = strings.TrimSuffix(s, "/")
+	s = strings.TrimSuffix(s, ".git")
+	return strings.TrimSpace(s)
+}
+
+// PushWorkBranch pushes a committed Work Cell SHA to `origin/refs/heads/<remoteBranch>` outside
+// the agent sandbox. When pushing over HTTPS with a connector token, credentials are passed via
+// an ephemeral `http.extraHeader` (never written to `.git/config`) and scrubbed from errors.
+func (p *GitWorktreeProvider) PushWorkBranch(ctx context.Context, c port.Cell, remoteBranch, token string) error {
+	if !c.RepoBacked || strings.TrimSpace(c.HeadSHA) == "" {
+		return ErrNotRepoBackedCell
+	}
+	remoteBranch = strings.TrimSpace(remoteBranch)
+	if remoteBranch == "" || !strings.HasPrefix(remoteBranch, "nerv/") || strings.ContainsAny(remoteBranch, " \t\n\r~^:?*[\\") || strings.Contains(remoteBranch, "..") {
+		return fmt.Errorf("refusing to push invalid or non-nerv remote branch %q", remoteBranch)
+	}
+	remoteURL, err := p.git(ctx, p.repoRoot, "remote", "get-url", "origin")
+	if err != nil {
+		return fmt.Errorf("resolve origin remote: %w", err)
+	}
+	args := []string{}
+	tok := strings.TrimSpace(token)
+	var extraSecrets []string
+	if tok != "" && (strings.HasPrefix(strings.ToLower(remoteURL), "https://") || strings.HasPrefix(strings.ToLower(remoteURL), "http://")) {
+		b64 := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
+		args = append(args, "-c", "http.extraHeader=AUTHORIZATION: basic "+b64)
+		extraSecrets = append(extraSecrets, tok, b64)
+	}
+	args = append(args, "push", "--force", "origin", c.HeadSHA+":refs/heads/"+remoteBranch)
+	if _, err := p.git(ctx, p.repoRoot, args...); err != nil {
+		msg := err.Error()
+		if len(extraSecrets) > 0 {
+			msg = zone.RedactSecrets(msg, extraSecrets...)
+		}
+		return errors.New(msg)
+	}
+	return nil
 }
 
 // Cleanup removes an ephemeral cell worktree (and temporary work branch if applicable) or scratch directory.
