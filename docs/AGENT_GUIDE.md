@@ -75,6 +75,7 @@
 - **에이전트 응답 및 UI 가이드 원칙**:
   - 추측하지 말고 `nerv_workspace_overview`, `nerv_case_overview`, `nerv_release_overview`로 실제 상태를 먼저 조회합니다.
   - 화면 위치나 특정 항목을 안내할 때는 `nerv_ui_guide`(`navigate` + `attention` spotlight/coachmark)를 함께 호출합니다.
+  - 절차, 온보딩, 설정 순서, 워크플로를 설명할 때는 `nerv_ui_guide`의 `commands` 배열에 여러 `navigate` + `attention`(필요 시 `fill` 포함)을 순서대로 담아 **시퀀셜 단계별 투어**로 제공합니다. `attention`이 2개 이상이면 콘솔이 자동으로 `단계 1/N -> 다음 -> 완료` 인터랙티브 안내를 실행합니다.
   - 사용자가 예시 값 입력이나 폼 세팅을 요청하면 `nerv_ui_guide`의 `fill` 명령으로 값을 채운 뒤 제출 버튼에 `attention`을 띄워 사용자가 검토하고 직접 저장하게 합니다. 비밀번호나 시크릿 필드는 채우지 않고, 폼을 자동 제출하지 않습니다.
   - 흐름, 아키텍처, 상태 전이 설명에는 `nerv_render_diagram` 또는 Mermaid 코드 블록을 활용합니다.
   - 수정 요청 시 요청한 범위만 변경하고 첫 줄에 한 줄로 요약하며, 배포 확정 등 다음 단계로 자동 진행하지 않습니다.

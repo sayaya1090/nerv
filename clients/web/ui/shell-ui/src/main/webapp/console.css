@@ -6837,13 +6837,33 @@ body.dock-side-right:not(.dock-collapsed) .desk {
   flex-direction: column;
   gap: 10px;
 }
+.guide-coachmark-step {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--md-sys-color-primary);
+}
 .guide-coachmark-msg {
   font-size: 0.88rem;
   line-height: 1.5;
   white-space: pre-wrap;
 }
+.guide-coachmark-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.guide-coachmark-skip {
+  padding: 4px 10px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
 .guide-coachmark-close {
-  align-self: flex-end;
   padding: 4px 12px;
   border: none;
   border-radius: var(--md-sys-shape-corner-full);

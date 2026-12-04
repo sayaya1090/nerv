@@ -2572,7 +2572,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function showGuideOverlay(el, opts = {}) {
     hideGuideOverlay();
     const target = revealAndCheckVisible(el);
-    if (!target) return;
+    if (!target) return Promise.resolve("next");
     const style = opts.style || "coachmark";
     target.scrollIntoView({behavior: "auto", block: "center", inline: "nearest"});
     if (style === "pulse") {
@@ -2580,105 +2580,143 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       void target.offsetWidth;
       target.classList.add("dock-highlight");
       setTimeout(() => target.classList.remove("dock-highlight"), 2400);
-      return;
+      return Promise.resolve("next");
     }
 
-    const root = document.createElement("div");
-    root.className = `guide-overlay-root style-${style}`;
-    root.setAttribute("role", "dialog");
-    root.setAttribute("aria-label", "에이전트 화면 안내");
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = outcome => {
+        if (settled) return;
+        settled = true;
+        resolve(outcome);
+      };
 
-    const hole = document.createElement("div");
-    hole.className = "guide-spotlight-hole";
-    root.append(hole);
+      const stepTotal = Number(opts.stepTotal || 1);
+      const stepIndex = Number(opts.stepIndex || 1);
+      const isSeq = stepTotal > 1;
+      const isLast = stepIndex >= stepTotal;
 
-    const card = document.createElement("div");
-    card.className = "guide-coachmark";
-    const msgEl = document.createElement("div");
-    msgEl.className = "guide-coachmark-msg";
-    msgEl.textContent = opts.message || opts.description || "여기를 확인해 주세요.";
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.className = "guide-coachmark-close";
-    closeBtn.textContent = "확인";
-    closeBtn.onclick = hideGuideOverlay;
-    card.append(msgEl, closeBtn);
-    root.append(card);
+      const root = document.createElement("div");
+      root.className = `guide-overlay-root style-${style}`;
+      root.setAttribute("role", "dialog");
+      root.setAttribute("aria-label", isSeq ? `에이전트 화면 안내 (${stepIndex}/${stepTotal}단계)` : "에이전트 화면 안내");
 
-    let disposed = false;
-    let rafId = 0;
+      const hole = document.createElement("div");
+      hole.className = "guide-spotlight-hole";
+      root.append(hole);
 
-    const positionAll = () => {
-      if (disposed) return;
-      if (!target.isConnected) {
-        hideGuideOverlay();
-        return;
+      const card = document.createElement("div");
+      card.className = "guide-coachmark";
+      if (isSeq) {
+        const stepBadge = document.createElement("div");
+        stepBadge.className = "guide-coachmark-step";
+        stepBadge.textContent = `단계 ${stepIndex} / ${stepTotal}`;
+        card.append(stepBadge);
       }
-      const r = target.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) {
-        hideGuideOverlay();
-        return;
+      const msgEl = document.createElement("div");
+      msgEl.className = "guide-coachmark-msg";
+      msgEl.textContent = opts.message || opts.description || "여기를 확인해 주세요.";
+
+      const actions = document.createElement("div");
+      actions.className = "guide-coachmark-actions";
+      if (isSeq && !isLast) {
+        const skipBtn = document.createElement("button");
+        skipBtn.type = "button";
+        skipBtn.className = "guide-coachmark-skip";
+        skipBtn.textContent = "건너뛰기";
+        skipBtn.onclick = () => { finish("cancel"); hideGuideOverlay(); };
+        actions.append(skipBtn);
       }
-      const pad = 6;
-      const leftHole = Math.max(4, Math.min(window.innerWidth - 28, r.left - pad));
-      const topHole = Math.max(4, Math.min(window.innerHeight - 28, r.top - pad));
-      const holeW = Math.min(window.innerWidth - leftHole - 4, Math.max(24, r.width + pad * 2));
-      const holeH = Math.min(window.innerHeight - topHole - 4, Math.max(24, r.height + pad * 2));
-      hole.style.left = `${leftHole}px`;
-      hole.style.top = `${topHole}px`;
-      hole.style.width = `${holeW}px`;
-      hole.style.height = `${holeH}px`;
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "guide-coachmark-close";
+      closeBtn.textContent = isSeq ? (isLast ? "완료" : "다음 →") : "확인";
+      closeBtn.onclick = () => { finish("next"); hideGuideOverlay(); };
+      actions.append(closeBtn);
+      card.append(msgEl, actions);
+      root.append(card);
 
-      const cardW = Math.min(340, window.innerWidth - 24);
-      card.style.width = `${cardW}px`;
-      const preferTop = opts.position === "top" || (opts.position !== "bottom" && r.bottom + 148 > window.innerHeight && r.top > 148);
-      const cardLeft = Math.min(Math.max(12, r.left), Math.max(12, window.innerWidth - cardW - 12));
-      card.style.left = `${cardLeft}px`;
-      if (preferTop) {
-        card.style.top = `${Math.max(12, r.top - 12)}px`;
-        card.style.transform = "translateY(-100%)";
-      } else {
-        card.style.top = `${Math.min(window.innerHeight - 96, r.bottom + 12)}px`;
-        card.style.transform = "none";
-      }
-    };
+      let disposed = false;
+      let rafId = 0;
 
-    const onKey = e => { if (e.key === "Escape") hideGuideOverlay(); };
-    const onOutside = e => { if (e.target === root) hideGuideOverlay(); };
-    document.body.append(root);
-    positionAll();
+      const positionAll = () => {
+        if (disposed) return;
+        if (!target.isConnected) {
+          finish("next");
+          hideGuideOverlay();
+          return;
+        }
+        const r = target.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) {
+          finish("next");
+          hideGuideOverlay();
+          return;
+        }
+        const pad = 6;
+        const leftHole = Math.max(4, Math.min(window.innerWidth - 28, r.left - pad));
+        const topHole = Math.max(4, Math.min(window.innerHeight - 28, r.top - pad));
+        const holeW = Math.min(window.innerWidth - leftHole - 4, Math.max(24, r.width + pad * 2));
+        const holeH = Math.min(window.innerHeight - topHole - 4, Math.max(24, r.height + pad * 2));
+        hole.style.left = `${leftHole}px`;
+        hole.style.top = `${topHole}px`;
+        hole.style.width = `${holeW}px`;
+        hole.style.height = `${holeH}px`;
 
-    // Track layout settling for 1.5s after route transition or scroll
-    const settleUntil = Date.now() + 1500;
-    const tick = () => {
-      if (disposed) return;
+        const cardW = Math.min(340, window.innerWidth - 24);
+        card.style.width = `${cardW}px`;
+        const preferTop = opts.position === "top" || (opts.position !== "bottom" && r.bottom + 148 > window.innerHeight && r.top > 148);
+        const cardLeft = Math.min(Math.max(12, r.left), Math.max(12, window.innerWidth - cardW - 12));
+        card.style.left = `${cardLeft}px`;
+        if (preferTop) {
+          card.style.top = `${Math.max(12, r.top - 12)}px`;
+          card.style.transform = "translateY(-100%)";
+        } else {
+          card.style.top = `${Math.min(window.innerHeight - 96, r.bottom + 12)}px`;
+          card.style.transform = "none";
+        }
+      };
+
+      const onKey = e => {
+        if (e.key === "Escape") { finish("cancel"); hideGuideOverlay(); }
+        else if (e.key === "Enter" && isSeq) { e.preventDefault(); finish("next"); hideGuideOverlay(); }
+      };
+      const onOutside = e => { if (e.target === root) { finish("cancel"); hideGuideOverlay(); } };
+      document.body.append(root);
       positionAll();
-      if (Date.now() < settleUntil) {
-        rafId = requestAnimationFrame(tick);
-      }
-    };
-    rafId = requestAnimationFrame(tick);
 
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(positionAll) : null;
-    if (ro) ro.observe(target);
-    const moRoot = $("nerv-view") || document.body;
-    const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(positionAll) : null;
-    if (mo) mo.observe(moRoot, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "style", "class"]});
-    window.addEventListener("resize", positionAll);
-    window.addEventListener("scroll", positionAll, true);
-    document.addEventListener("keydown", onKey);
-    root.addEventListener("click", onOutside);
+      // Track layout settling for 1.5s after route transition or scroll
+      const settleUntil = Date.now() + 1500;
+      const tick = () => {
+        if (disposed) return;
+        positionAll();
+        if (Date.now() < settleUntil) {
+          rafId = requestAnimationFrame(tick);
+        }
+      };
+      rafId = requestAnimationFrame(tick);
 
-    activeGuideCleanup = () => {
-      disposed = true;
-      if (rafId) cancelAnimationFrame(rafId);
-      if (ro) ro.disconnect();
-      if (mo) mo.disconnect();
-      window.removeEventListener("resize", positionAll);
-      window.removeEventListener("scroll", positionAll, true);
-      document.removeEventListener("keydown", onKey);
-      root.remove();
-    };
+      const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(positionAll) : null;
+      if (ro) ro.observe(target);
+      const moRoot = $("nerv-view") || document.body;
+      const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(positionAll) : null;
+      if (mo) mo.observe(moRoot, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "style", "class"]});
+      window.addEventListener("resize", positionAll);
+      window.addEventListener("scroll", positionAll, true);
+      document.addEventListener("keydown", onKey);
+      root.addEventListener("click", onOutside);
+
+      activeGuideCleanup = () => {
+        disposed = true;
+        if (rafId) cancelAnimationFrame(rafId);
+        if (ro) ro.disconnect();
+        if (mo) mo.disconnect();
+        window.removeEventListener("resize", positionAll);
+        window.removeEventListener("scroll", positionAll, true);
+        document.removeEventListener("keydown", onKey);
+        root.remove();
+        finish("cancel");
+      };
+    });
   }
 
   async function waitForGuideTarget(selector, targetId, timeoutMs = 3000) {
@@ -2882,6 +2920,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     let totalFilled = 0;
     let totalMissed = 0;
     let hasFollowupFeedback = false;
+    const attentionTotal = commands.filter(c => c && c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
+    let attentionIdx = 0;
     for (let i = 0; i < commands.length; i++) {
       const cmd = commands[i];
       if (!cmd || !cmd.type) continue;
@@ -2935,9 +2975,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         else showToast("강조할 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
       } else if (cmd.type === "attention") {
         hasFollowupFeedback = true;
+        const style = cmd.style || "coachmark";
+        if (style !== "pulse") attentionIdx++;
         const el = await waitForGuideTarget(cmd.selector, cmd.target_id);
         if (el) {
-          showGuideOverlay(el, {style: cmd.style || "coachmark", message: cmd.message || cmd.description, position: cmd.position});
+          const outcome = await showGuideOverlay(el, {
+            style,
+            message: cmd.message || cmd.description,
+            position: cmd.position,
+            stepIndex: attentionIdx,
+            stepTotal: attentionTotal
+          });
+          if (attentionTotal > 1 && outcome === "cancel") {
+            break;
+          }
         } else {
           const fallbackMsg = cmd.message || cmd.description;
           showToast(fallbackMsg ? `${fallbackMsg} (현재 화면에서 대상 항목을 찾을 수 없습니다)` : "안내 대상 항목이 현재 화면에 없습니다. 상태가 변경되었을 수 있습니다.");
@@ -3602,13 +3653,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const interactiveCmds = msg.uiCommands.filter(c => c && c.type !== "diagram");
           if (interactiveCmds.length > 0) {
             const hasFill = interactiveCmds.some(c => c.type === "fill");
-            const hasGuide = interactiveCmds.some(c => c.type === "attention" || c.type === "highlight" || c.type === "scroll");
+            const attentionCount = interactiveCmds.filter(c => c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
+            const hasGuide = attentionCount > 0 || interactiveCmds.some(c => c.type === "highlight" || c.type === "scroll");
             const guideBtn = document.createElement("button");
             guideBtn.type = "button";
             guideBtn.className = "dock-guide-replay";
-            guideBtn.textContent = hasFill
-              ? (hasGuide ? "입력값 및 화면 안내 다시 적용" : "입력값 다시 채우기")
-              : "화면 안내 다시 보기";
+            if (attentionCount > 1) {
+              guideBtn.textContent = hasFill
+                ? `단계별 안내 및 입력 다시 적용 (${attentionCount}단계)`
+                : `단계별 화면 안내 다시 보기 (${attentionCount}단계)`;
+            } else {
+              guideBtn.textContent = hasFill
+                ? (hasGuide ? "입력값 및 화면 안내 다시 적용" : "입력값 다시 채우기")
+                : "화면 안내 다시 보기";
+            }
             guideBtn.onclick = () => executeDockUICommands(interactiveCmds);
             item.append(guideBtn);
           }

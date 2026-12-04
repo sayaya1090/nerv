@@ -2104,12 +2104,22 @@
 
     if (ctx) {
       const wantsFill = /채워|세팅|예시.*입력|입력.*예시|초안.*넣|fill/i.test(q);
+      const wantsTour = /순서|절차|튜토리얼|온보딩|어떻게 시작|단계별|walkthrough|tour/i.test(q);
       const wantsGuide = /어디|설정|메뉴|안내|위치|where|guide/i.test(q);
       const wantsWhy = /왜|막혔|이유|원인|blocker|why|stuck/i.test(q);
       const wantsFix = /고쳐|수정|바꿔|해결|반영|fix|update|change/i.test(q);
       const relRow = focusedId ? state.releases.find(r => r.release.release_id === focusedId) : null;
       const caseRow = focusedId ? state.cases.find(c => c.case_id === focusedId) : null;
-      if (wantsFill) {
+      if (wantsTour) {
+        answer = "NERV 기본 운영 흐름을 3단계 화면 투어로 안내해 드립니다. 각 단계에서 '다음' 버튼을 눌러 따라와 주세요.\n1. 설정에서 Git 저장소 등록\n2. 릴리즈 화면에서 배포 대상 구성\n3. 새 릴리즈 등록 및 검증 확인";
+        uiCommands = [
+          {type: "navigate", path: "/settings"},
+          {type: "attention", selector: "#add-repo-btn", style: "spotlight", message: "1단계: 먼저 설정 및 진단 화면에서 작업할 Git 저장소를 등록합니다."},
+          {type: "navigate", path: "/releases"},
+          {type: "attention", selector: "#rel-tab-projects", style: "spotlight", message: "2단계: 배포 대상 관리 탭에서 저장소별 환경과 검증 정책을 구성합니다."},
+          {type: "attention", selector: "#new-rel-project", style: "coachmark", message: "3단계: 배포 대상을 선택해 새 릴리즈를 등록하고 검증 관문을 관리합니다."}
+        ];
+      } else if (wantsFill) {
         if (ctx.path === "/seats") {
           answer = "담당 에이전트 등록 폼에 예시 값을 채워 두었습니다. 내용을 확인한 뒤 등록 버튼을 눌러 완료해 주세요.";
           uiCommands = [
