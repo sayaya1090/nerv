@@ -3768,6 +3768,9 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 			} else {
 				ctxLines = append(ctxLines, "가리키는 항목: "+fid)
 			}
+			if strings.EqualFold(strings.TrimSpace(req.Context.FocusedKind), "issue") || strings.HasPrefix(strings.ToUpper(fid), "ISS-") {
+				ctxLines = append(ctxLines, "참고: nerv_case_overview(issue_id="+fid+")로 이슈 본문과 동기화된 댓글(comments) 전체를 조회할 수 있습니다.")
+			}
 		}
 		if lct := strings.TrimSpace(req.Context.LastChangeTarget); lct != "" {
 			lcs := strings.TrimSpace(req.Context.LastChangeSummary)

@@ -3847,15 +3847,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function extractFocusFromElement(target) {
     const view = $("nerv-view");
     if (!view || !target || !view.contains(target)) return null;
-    const attrEl = target.closest("[data-release-id], [data-case-id], [data-issue-id], [data-handoff], [data-node-id]");
+    const attrEl = target.closest("[data-release-id], [data-case-id], [data-issue-id], [data-issue-row], [data-handoff], [data-node-id]");
     if (attrEl) {
       if (attrEl.dataset.releaseId) return {kind: "release", id: attrEl.dataset.releaseId, label: attrEl.dataset.releaseId, path: appPath()};
       if (attrEl.dataset.caseId) return {kind: "case", id: attrEl.dataset.caseId, label: attrEl.dataset.caseId, path: appPath()};
-      if (attrEl.dataset.issueId) return {kind: "issue", id: attrEl.dataset.issueId, label: attrEl.dataset.issueId, path: appPath()};
+      if (attrEl.dataset.issueId || attrEl.dataset.issueRow) {
+        const iid = attrEl.dataset.issueId || attrEl.dataset.issueRow;
+        const rowEl = attrEl.dataset.issueRow ? attrEl : attrEl.closest("[data-issue-row]");
+        const titleEl = rowEl?.querySelector(".issue-triage-title");
+        const title = (titleEl?.textContent || "").trim();
+        return {kind: "issue", id: iid, label: title && title.length <= 48 ? title : iid, path: appPath()};
+      }
       if (attrEl.dataset.handoff) return {kind: "handoff", id: attrEl.dataset.handoff, label: attrEl.dataset.handoff, path: appPath()};
       if (attrEl.dataset.nodeId) return {kind: "node", id: attrEl.dataset.nodeId, label: attrEl.dataset.nodeId, path: appPath()};
     }
-    const card = target.closest("md-outlined-card, .kanban-card, tr, .fg-node, article");
+    const card = target.closest("md-outlined-card, .kanban-card, .issue-triage-row, tr, .fg-node, article");
     if (!card) return null;
     const text = (card.textContent || "").trim();
     const m = text.match(/\b(REL-[A-Za-z0-9._-]+|CASE-[A-Za-z0-9._-]+|ISS-[A-Za-z0-9._-]+|dec_[A-Za-z0-9._-]+)\b/);
