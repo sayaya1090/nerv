@@ -1117,7 +1117,7 @@
     return resolveDirective(caseId,decisionId,option,snapshot,answer,"","","");
   }
   async function resolveDirective(caseId,decisionId,option,snapshot,answer,seatId,sessionId,directive) {
-    if (submitting || pending || !manager || zone!=="secure") return;
+    if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     const current=epoch, opt=String(option||"");
     const cleanSeat=String(seatId||"").trim();
     const cleanSess=String(sessionId||"").trim();
@@ -1299,30 +1299,22 @@
     const cleanDetails = String(details || "").trim();
     const cleanSeat = String(assignedSeat || "").trim();
     const cleanSess = String(sessionId || "").trim();
-    if(workspaceID) return postManagerAction("/api/cases?zone="+encodeURIComponent(caseZone), {
-      project_id: projectId || "",
+    const cleanExtRef = String(extRef || "").trim();
+    const targetZone = String(caseZone || "secure").trim();
+    return postManagerAction("/api/cases?zone=" + encodeURIComponent(targetZone), {
+      ...(projectId ? {project_id: projectId} : {}),
       ...(cleanId ? {case_id: cleanId} : {}),
-      goal:String(goal||"").trim(),
-      ...(cleanDetails ? {details:cleanDetails} : {}),
-      ...(cleanSeat ? {assigned_seat:cleanSeat} : {}),
-      ...(cleanSess ? {session_id: cleanSess} : {}),
-      ...(String(extRef || "").trim() ? {external_ref: String(extRef || "").trim()} : {}),
-      max_minutes: Number(maxMinutes) || 45,
-      max_cost_usd: Number(maxCostUsd) || 2.0,
-      auto_investigate: true
-    },{workspaceCreate:true,afterRefresh:res=>go("/cases/"+encodeURIComponent(res.case_id)),doneNotice:res=>t("shell.done.case_created","새 케이스를 개설했습니다 ({id}).",{id:res?.case_id||cleanId})});
-    return postManagerAction("/api/cases", {
-      case_id: cleanId,
       goal: String(goal || "").trim(),
       ...(cleanDetails ? {details: cleanDetails} : {}),
       ...(cleanSeat ? {assigned_seat: cleanSeat} : {}),
       ...(cleanSess ? {session_id: cleanSess} : {}),
-      zone: String(caseZone || "secure").trim(),
-      external_ref: String(extRef || "").trim(),
+      zone: targetZone,
+      ...(cleanExtRef ? {external_ref: cleanExtRef} : {}),
       max_minutes: Number(maxMinutes) || 45,
       max_cost_usd: Number(maxCostUsd) || 2.0,
       auto_investigate: true
     }, {
+      workspaceCreate: Boolean(workspaceID),
       afterRefresh: res => go("/cases/" + encodeURIComponent(res?.case_id || cleanId)),
       doneNotice: res => t("shell.done.case_created", "새 케이스를 개설했습니다 ({id}).", {id: res?.case_id || cleanId})
     });
@@ -1344,6 +1336,7 @@
       question: String(question || "").trim(),
       evidence_ref: String(evidenceRef || "").trim()
     }, {
+      caseWork: true,
       interruptible: true,
       targetPath: "/cases/" + encodeURIComponent(caseId),
       pendingNotice: t("shell.ops.investigating", "격리 작업공간에서 원인 및 해법 조사를 실행하는 중…"),
@@ -1407,6 +1400,7 @@
     return postManagerAction("/api/cases/" + encodeURIComponent(caseId) + "/steps", {
       steps: Array.isArray(parsed) ? parsed : []
     }, {
+      caseWork: true,
       onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
       doneNotice: t("shell.done.steps_updated", "케이스 진행 단계(Todo)를 갱신했습니다 ({id}).", {id: caseId})
     });
@@ -1418,6 +1412,7 @@
       ...(cleanSeat ? {seat_id: cleanSeat} : {}),
       ...(cleanSess ? {session_id: cleanSess} : {})
     }, {
+      caseWork: true,
       targetPath: "/cases/" + encodeURIComponent(caseId),
       pendingNotice: t("shell.ops.planning_steps", "리드 에이전트가 투두(Todo) 초안을 작성 중입니다…"),
       onResult: res => { if (typeof onResult === "function") onResult(JSON.stringify(res || {})); },
@@ -1431,6 +1426,7 @@
       ...(cleanBranch ? {target_branch: cleanBranch} : {}),
       ...(cleanSess ? {session_id: cleanSess} : {})
     }, {
+      caseWork: true,
       interruptible: true,
       targetPath: "/cases/" + encodeURIComponent(caseId),
       pendingNotice: t("shell.ops.running_case", "격리 작업공간 실행 및 검증 관문을 수행하는 중…"),
@@ -1960,6 +1956,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!cid) return;
     const arch = Boolean(archived);
     return postManagerAction("/api/cases/" + encodeURIComponent(cid) + "/archive", {archived: arch}, {
+      caseWork: true,
       doneNotice: arch
         ? t("shell.done.case_archived", "케이스({id})를 아카이브했습니다.", {id: cid})
         : t("shell.done.case_unarchived", "케이스({id}) 아카이브를 해제했습니다.", {id: cid})
@@ -1967,11 +1964,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
   function archiveCompletedCases() {
     return postManagerAction("/api/cases/archive-completed", {zone: String(zone || "secure")}, {
+      caseWork: true,
       doneNotice: res => t("shell.done.cases_archived_bulk", "완료 및 종결된 케이스 {n}건을 아카이브했습니다.", {n: res?.count ?? 0})
     });
   }
   async function runAsyncInquiry(spec) {
-    if (!manager || zone !== "secure") {
+    if ((!manager && !canOperate) || zone !== "secure") {
       if (typeof spec.onError === "function") spec.onError(new Error(t("shell.session.check_token", "권한을 확인하세요.")));
       return;
     }

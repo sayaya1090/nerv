@@ -611,9 +611,25 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seats, _ := s.svc.ListSeats(r.Context(), zone.Secure)
-	allIssues, _ := s.svc.ListIssues(r.Context(), zone.Secure)
-	allRels, _ := s.svc.ListReleases(r.Context(), zone.Secure)
-	origins := s.svc.ConnectorProviderOrigins(zone.Secure)
+	writeNoStoreJSON(w, http.StatusOK, s.buildInboxPayload(r, zone.Secure, items, items, nil, seats, nil))
+}
+
+// buildInboxPayload constructs the unified GET /api/inbox response used by both the global
+// node-admin view and workspace-scoped views so decision metadata never drifts between them.
+func (s *Server) buildInboxPayload(
+	r *http.Request,
+	z zone.Zone,
+	snapshotSource []caseflow.DecisionItem,
+	fullCards []caseflow.DecisionItem,
+	summaryCards []any,
+	seats map[string]archetype.Seat,
+	preferredOverride map[string]string,
+) map[string]any {
+	ctx := r.Context()
+	remote := s.managedHandoffs(r, z)
+	allIssues, _ := s.svc.ListIssues(ctx, z)
+	allRels, _ := s.svc.ListReleases(ctx, z)
+	origins := s.svc.ConnectorProviderOrigins(z)
 	inquiriesByDec := make(map[string][]app.DecisionInquiry)
 	assigneesByDec := make(map[string][]string)
 	caseLinksByCase := make(map[string][]delivery.ExternalLink)
@@ -627,14 +643,14 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	eventsByCase := make(map[string][]ledger.Event)
 	inquiriesByCase := make(map[string][]app.DecisionInquiry)
 	docsByCase := make(map[string][]delivery.DocReference)
-	for _, it := range items {
+	for _, it := range fullCards {
 		evs, loaded := eventsByCase[it.CaseID]
 		if !loaded {
-			evs, _ = s.store.ReadCase(r.Context(), it.CaseID, 0)
+			evs, _ = s.store.ReadCase(ctx, it.CaseID, 0)
 			eventsByCase[it.CaseID] = evs
 			inquiriesByCase[it.CaseID] = app.ExtractDecisionInquiries(evs)
-			docsByCase[it.CaseID], _ = s.svc.ListCaseDocReferences(r.Context(), it.CaseID, zone.Secure, true)
-			if cObj, lErr := s.svc.LoadCase(r.Context(), it.CaseID); lErr == nil {
+			docsByCase[it.CaseID], _ = s.svc.ListCaseDocReferences(ctx, it.CaseID, z, true)
+			if cObj, lErr := s.svc.LoadCase(ctx, it.CaseID); lErr == nil && cObj != nil {
 				if strings.TrimSpace(cObj.Goal) != "" {
 					caseGoals[it.CaseID] = strings.TrimSpace(cObj.Goal)
 				}
@@ -642,7 +658,7 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 					caseSeats[it.CaseID] = cObj.AssignedSeat
 					caseSessionsByCase[it.CaseID] = strings.TrimSpace(cObj.AssignedSession)
 				}
-				if links := s.svc.ResolveCaseExternalLinks(cObj, allIssues, origins, zone.Secure); len(links) > 0 {
+				if links := s.svc.ResolveCaseExternalLinks(cObj, allIssues, origins, z); len(links) > 0 {
 					caseLinksByCase[it.CaseID] = links
 				}
 			}
@@ -664,30 +680,30 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 				if candSHA == "" {
 					candSHA = strings.TrimSpace(rel.Deployment.CandidateSHA)
 				}
-				if ciRep, ciErr := s.svc.InspectCommitCI(r.Context(), rel, candSHA, zone.Secure); ciErr == nil && ciRep != nil {
+				if ciRep, ciErr := s.svc.InspectCommitCI(ctx, rel, candSHA, z); ciErr == nil && ciRep != nil {
 					ciByDec[it.DecisionID] = ciRep
 				}
-				if goRep, goErr := s.svc.InspectAppGitOps(r.Context(), rel, zone.Secure); goErr == nil && goRep != nil {
+				if goRep, goErr := s.svc.InspectAppGitOps(ctx, rel, z); goErr == nil && goRep != nil {
 					gitopsByDec[it.DecisionID] = goRep
 				}
-				if canRep, canErr := s.svc.InspectPlanCanary(r.Context(), rel, zone.Secure); canErr == nil && canRep != nil {
+				if canRep, canErr := s.svc.InspectPlanCanary(ctx, rel, z); canErr == nil && canRep != nil {
 					canaryByDec[it.DecisionID] = canRep
 				}
 			}
 		}
 	}
-	seatInquiries, _ := s.svc.ListSeatInquiries(r.Context(), zone.Secure)
-	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), zone.Secure, seats, seatInquiries, nil, nil, nil)
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"snapshot_token":      webInboxSnapshot(items),
+	visibleItems := make([]any, 0, len(fullCards)+len(summaryCards))
+	for _, card := range fullCards {
+		visibleItems = append(visibleItems, card)
+	}
+	visibleItems = append(visibleItems, summaryCards...)
+	payload := map[string]any{
+		"snapshot_token":      webInboxSnapshot(snapshotSource),
 		"remote_requests":     remote,
-		"items":               items,
+		"items":               visibleItems,
 		"inquiries":           inquiriesByDec,
 		"assignees":           assigneesByDec,
-		"seat_sessions":       seatSessions,
-		"seat_session_meta":   seatSessionMeta,
-		"preferred_sessions":  s.svc.PreferredSessions(zone.Secure, seatSessionMeta),
-		"seat_runtime_states": s.svc.SeatRuntimeStates(zone.Secure, s.svc.ListActiveRuns(zone.Secure)),
+		"seat_runtime_states": s.svc.SeatRuntimeStates(z, s.svc.ListActiveRuns(z)),
 		"case_sessions":       caseSessionsByCase,
 		"case_seats":          caseSeats,
 		"case_goals":          caseGoals,
@@ -696,7 +712,17 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 		"gitops_reports":      gitopsByDec,
 		"canary_reports":      canaryByDec,
 		"doc_refs":            docRefsByDec,
-	})
+	}
+	if preferredOverride != nil {
+		payload["preferred_sessions"] = preferredOverride
+	} else {
+		seatInquiries, _ := s.svc.ListSeatInquiries(ctx, z)
+		seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(ctx, z, seats, seatInquiries, nil, nil, nil)
+		payload["seat_sessions"] = seatSessions
+		payload["seat_session_meta"] = seatSessionMeta
+		payload["preferred_sessions"] = s.svc.PreferredSessions(z, seatSessionMeta)
+	}
+	return payload
 }
 
 func (s *Server) handleAskDecision(w http.ResponseWriter, r *http.Request) {
@@ -709,6 +735,13 @@ func (s *Server) handleAskDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
+	}
+	if wsID := strings.TrimSpace(r.Header.Get("X-Nerv-Workspace")); wsID != "" {
+		c, lErr := s.svc.LoadCase(r.Context(), strings.TrimSpace(req.CaseID))
+		if lErr != nil || c == nil || c.WorkspaceID != wsID {
+			writeJSONError(w, http.StatusNotFound, "case unavailable")
+			return
+		}
 	}
 	inq, err := s.svc.AskDecisionOwnerInSession(r.Context(), req.CaseID, req.DecisionID, req.TargetSeat, req.SessionID, req.Question)
 	if err != nil {
@@ -2613,6 +2646,7 @@ func (s *Server) handleTelemetryUsage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		WorkspaceID     string    `json:"workspace_id,omitempty"`
+		ProjectID       string    `json:"project_id,omitempty"`
 		CaseID          string    `json:"case_id"`
 		Goal            string    `json:"goal"`
 		Details         string    `json:"details,omitempty"`
@@ -2632,7 +2666,22 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "goal or details is required")
 		return
 	}
+	wsID := strings.TrimSpace(r.Header.Get("X-Nerv-Workspace"))
 	z := req.Zone
+	if wsID != "" {
+		authZ, ok := s.authorizeZoneParam(w, r)
+		if !ok {
+			return
+		}
+		z = authZ
+		req.WorkspaceID = wsID
+		if seat := strings.TrimSpace(req.AssignedSeat); seat != "" {
+			if ws, ok := s.svc.Workspace(wsID); !ok || !slices.Contains(ws.Seats, seat) {
+				writeJSONError(w, http.StatusForbidden, "agent outside workspace")
+				return
+			}
+		}
+	}
 	if z == "" {
 		z = zone.Secure
 	}
@@ -2648,8 +2697,15 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 	if reqSess == "" {
 		reqSess = strings.TrimSpace(req.AssignedSession)
 	}
+	if reqSess == "" && wsID != "" {
+		reqSess = userDockSessionID(r, wsID)
+	}
+	if req.ProjectID != "" {
+		s.settingsMu.Lock()
+	}
 	c, err := s.svc.OpenCaseWithOptions(r.Context(), app.OpenCaseOptions{
 		WorkspaceID:     req.WorkspaceID,
+		ProjectID:       strings.TrimSpace(req.ProjectID),
 		ID:              strings.TrimSpace(req.CaseID),
 		AutoGenerateID:  strings.TrimSpace(req.CaseID) == "",
 		Goal:            strings.TrimSpace(req.Goal),
@@ -2661,6 +2717,9 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 		MaxMinutes:      maxMin,
 		MaxCostUSD:      maxCost,
 	})
+	if req.ProjectID != "" {
+		s.settingsMu.Unlock()
+	}
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, app.ErrTierForbidsOpenZone) {
@@ -3047,6 +3106,9 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleArchiveCase(w http.ResponseWriter, r *http.Request) {
 	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
 	if caseID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing caseID")
 		return
@@ -3087,10 +3149,40 @@ func (s *Server) handleArchiveCompletedCases(w http.ResponseWriter, r *http.Requ
 	if strings.TrimSpace(req.Zone) == "open" {
 		targetZone = zone.Open
 	}
-	count, err := s.svc.ArchiveCompletedCases(r.Context(), targetZone)
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
+	var count int
+	var err error
+	if wsID := strings.TrimSpace(r.Header.Get("X-Nerv-Workspace")); wsID != "" {
+		authZ, ok := s.authorizeZoneParam(w, r)
+		if !ok {
+			return
+		}
+		targetZone = authZ
+		caseIDs, lErr := s.store.ListCases(r.Context())
+		if lErr != nil {
+			writeJSONError(w, http.StatusInternalServerError, lErr.Error())
+			return
+		}
+		for _, cid := range caseIDs {
+			c, cErr := s.svc.LoadCase(r.Context(), cid)
+			if cErr != nil || c == nil || c.WorkspaceID != wsID {
+				continue
+			}
+			if targetZone == zone.Open && c.Zone != zone.Open {
+				continue
+			}
+			if s.svc.GetCaseArchive(c.ID, targetZone, c.Zone).Archived || !app.CanArchiveCase(c, false) {
+				continue
+			}
+			if _, aErr := s.svc.SetCaseArchived(r.Context(), c.ID, true); aErr == nil {
+				count++
+			}
+		}
+	} else {
+		count, err = s.svc.ArchiveCompletedCases(r.Context(), targetZone)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	s.broadcastSSE(zone.Secure)
 	if targetZone == zone.Open {
@@ -3104,6 +3196,9 @@ func (s *Server) handleArchiveCompletedCases(w http.ResponseWriter, r *http.Requ
 
 func (s *Server) handleUpdateCaseSteps(w http.ResponseWriter, r *http.Request) {
 	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
 	if caseID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing caseID")
 		return
@@ -3136,6 +3231,9 @@ func (s *Server) handleUpdateCaseSteps(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePlanCaseSteps(w http.ResponseWriter, r *http.Request) {
 	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
 	if caseID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing caseID")
 		return
@@ -3163,6 +3261,9 @@ func (s *Server) handlePlanCaseSteps(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleInvestigateCase(w http.ResponseWriter, r *http.Request) {
 	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
 	if caseID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing caseID")
 		return
@@ -3289,6 +3390,9 @@ func (s *Server) handleRatifyCasePact(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRunCase(w http.ResponseWriter, r *http.Request) {
 	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
 	if caseID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing caseID")
 		return

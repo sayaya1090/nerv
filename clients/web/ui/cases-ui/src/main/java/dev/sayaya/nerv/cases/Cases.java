@@ -911,7 +911,7 @@ public class Cases implements EntryPoint {
             panel("empty-active", () -> empty(Labels.t("cases.archiveEmpty", "현재 활성 칸반 보드의 케이스가 모두 아카이브되었습니다.")));
         }
 
-        if (!archivedRows.isEmpty() || (Host.canManage() && finalizedCount > 0)) {
+        if (!archivedRows.isEmpty() || (Host.canOperate() && finalizedCount > 0)) {
             JSONArray archInputs = new JSONArray();
             for (JSONObject r : archivedRows) {
                 archInputs.set(archInputs.size(), fields(r, "case_id", "goal", "details", "state", "aborted", "assigned_seat", "external_ref", "archived_at"));
@@ -947,7 +947,7 @@ public class Cases implements EntryPoint {
             setFieldValue(searchField, archiveQuery);
         }
 
-        if (Host.canManage() && finalizedUnarchivedCount > 0) {
+        if (Host.canOperate() && finalizedUnarchivedCount > 0) {
             HTMLElement bulkBtn = actionWithIcon(bar,
                     Labels.t("cases.archiveBulk", "완료 및 종결 일괄 아카이브") + " (" + finalizedUnarchivedCount + ")",
                     Host::archiveCompletedCases, false, Icons.BOX_ARCHIVE, false);
@@ -999,7 +999,7 @@ public class Cases implements EntryPoint {
 
                 HTMLElement acts = add(item, "div", "");
                 acts.className = "archived-case-actions";
-                if (Host.canManage()) {
+                if (Host.canOperate()) {
                     HTMLElement unarchBtn = actionWithIcon(acts, Labels.t("cases.unarchive", "아카이브 해제"),
                             () -> Host.archiveCase(id, false), false, Icons.ROTATE_LEFT, false);
                     unarchBtn.classList.add("unarchive-case-btn");
@@ -1080,12 +1080,12 @@ public class Cases implements EntryPoint {
         populateCaseMetrics(c, row, false);
         HTMLElement cardFoot = add(c, "footer", "");
         boolean isFinal = "verified".equals(state) || "closed".equals(state) || bool(row, "aborted");
-        if (Host.canManage() && !isFinal) {
+        if (Host.canOperate() && !isFinal) {
             HTMLElement steerBtn = actionWithIcon(cardFoot, Labels.t("cases.s148", "추가 지시 보내기"),
                     () -> Host.openCaseSteer(id), "at_risk".equals(state), Icons.COMPASS_DRAFTING, false);
             steerBtn.classList.add("case-steer-shortcut-btn");
         }
-        if (Host.canManage() && bool(row, "can_archive")) {
+        if (Host.canOperate() && bool(row, "can_archive")) {
             HTMLElement archBtn = actionWithIcon(cardFoot, Labels.t("cases.archive", "아카이브"),
                     () -> Host.archiveCase(id, true), false, Icons.BOX_ARCHIVE, false);
             archBtn.classList.add("archive-case-btn");
@@ -1368,7 +1368,7 @@ public class Cases implements EntryPoint {
                     fields(row, "state", "aborted", "zone", "assigned_seat", "assigned_session", "goal", "steering_notes", "pact_id", "pact_ratified", "can_ratify_pact", "ratify_decision_id"));
         }
         if (feedParent != null) {
-            renderAgentOutputFeed(feedParent, Host.canManage() && !finalized ? active : new ArrayList<>(), recent);
+            renderAgentOutputFeed(feedParent, Host.canOperate() && !finalized ? active : new ArrayList<>(), recent);
         }
         int runsCount = active.size() + recent.size() + values(row, "steering_notes").size();
         int resourcesCount = values(row, "submitted_results").size() + linked.size() + values(row, "doc_refs").size() + values(row, "published_docs").size();
@@ -1397,7 +1397,7 @@ public class Cases implements EntryPoint {
             }
         }, row.get("parent_case"),row.get("peer_work"),row.get("handoff_result"));
         panel("graph", () -> {
-            HTMLElement graph = renderDynamicCaseStageGraph(id, state, parseCaseSteps(row), values(row,"peer_work"), !finalized && Host.canManage());
+            HTMLElement graph = renderDynamicCaseStageGraph(id, state, parseCaseSteps(row), values(row,"peer_work"), !finalized && Host.canOperate());
             graph.classList.add("case-stage-panel");
             List<JSONValue> removed = values(row, "removed_steps");
             if (!removed.isEmpty()) {
@@ -1540,7 +1540,7 @@ public class Cases implements EntryPoint {
         actionWithIcon(detailActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
         boolean isArchived = bool(row, "archived");
         boolean hasReports = bool(row, "can_export_retro") || bool(row, "can_publish_wiki");
-        boolean canArchive = Host.canManage() && (isArchived || bool(row, "can_archive"));
+        boolean canArchive = Host.canOperate() && (isArchived || bool(row, "can_archive"));
         if (!hasReports && !canArchive) return;
         HTMLElement reports = add(detailActions, "div", "");
         reports.className = "case-report-actions";

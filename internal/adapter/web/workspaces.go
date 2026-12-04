@@ -68,12 +68,20 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, pattern := s.mux.Handler(r)
-	if current.Role != "viewer" && (pattern == "POST /api/cases/{caseID}/solve" || pattern == "POST /api/cases/{caseID}/steer") {
+	if current.Role != "viewer" && (pattern == "POST /api/cases" ||
+		pattern == "POST /api/cases/archive-completed" ||
+		pattern == "POST /api/cases/{caseID}/solve" ||
+		pattern == "POST /api/cases/{caseID}/steer" ||
+		pattern == "POST /api/cases/{caseID}/archive" ||
+		pattern == "POST /api/cases/{caseID}/steps" ||
+		pattern == "POST /api/cases/{caseID}/plan-steps" ||
+		pattern == "POST /api/cases/{caseID}/investigate" ||
+		pattern == "POST /api/cases/{caseID}/run") {
 		r.Header.Set("X-Nerv-Workspace", current.ID)
 		s.mux.ServeHTTP(w, r)
 		return
 	}
-	if current.Role != "viewer" && z == zone.Secure && (pattern == "POST /api/releases" || pattern == "POST /api/seats/{seatID}/ask") {
+	if current.Role != "viewer" && z == zone.Secure && (pattern == "POST /api/releases" || pattern == "POST /api/seats/{seatID}/ask" || pattern == "POST /api/decisions/ask") {
 		r.Header.Set("X-Nerv-Workspace", current.ID)
 		if pattern == "POST /api/seats/{seatID}/ask" {
 			r = r.WithContext(app.WithMCPCallerScope(r.Context(), app.MCPCallerScope{
@@ -167,7 +175,16 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, 500, "cannot read workspace inbox")
 			return
 		}
-		visible := []any{}
+		wsObj, _ := s.svc.Workspace(current.ID)
+		allSeats, _ := s.svc.ListSeats(r.Context(), z)
+		wsSeats := make(map[string]archetype.Seat)
+		for id, st := range allSeats {
+			if slices.Contains(wsObj.Seats, id) {
+				wsSeats[id] = st
+			}
+		}
+		var fullCards []caseflow.DecisionItem
+		var summaryCards []any
 		for _, card := range cards {
 			c, err := s.svc.LoadCase(r.Context(), card.CaseID)
 			if err != nil {
@@ -187,13 +204,17 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if current.Role == "admin" && z == zone.Secure && c.WorkspaceID == current.ID && s.workspaceDecisionAllowed(r, card) {
-				card.SystemActions = nil
-				visible = append(visible, card)
+				fullCards = append(fullCards, card)
 				continue
 			}
-			visible = append(visible, map[string]any{"case_id": c.ID, "workspace_id": c.WorkspaceID, "decision_id": card.DecisionID, "kind": card.Kind, "headline": card.Headline, "blocking_impact": card.BlockingImpact})
+			summaryCards = append(summaryCards, map[string]any{"case_id": c.ID, "workspace_id": c.WorkspaceID, "decision_id": card.DecisionID, "kind": card.Kind, "headline": card.Headline, "blocking_impact": card.BlockingImpact})
 		}
-		writeNoStoreJSON(w, 200, map[string]any{"snapshot_token": webInboxSnapshot(cards), "items": visible, "remote_requests": s.managedHandoffs(r, z)})
+		prefSess := userDockSessionID(r, current.ID)
+		preferred := make(map[string]string, len(wsSeats))
+		for id := range wsSeats {
+			preferred[id] = prefSess
+		}
+		writeNoStoreJSON(w, 200, s.buildInboxPayload(r, z, cards, fullCards, summaryCards, wsSeats, preferred))
 	case r.Method == "POST" && r.URL.Path == "/api/workspace/sync-issues":
 		if current.Role == "viewer" {
 			writeJSONError(w, 403, "workspace operator or admin required")
@@ -534,76 +555,6 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/api/projects":
 		profiles := s.svc.ListProjects(z)
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "projects": slices.DeleteFunc(profiles, func(p delivery.Project) bool { return p.WorkspaceID != current.ID })})
-	case r.Method == "POST" && r.URL.Path == "/api/cases" && current.Role != "viewer":
-		var req struct {
-			ProjectID       string  `json:"project_id,omitempty"`
-			CaseID          string  `json:"case_id,omitempty"`
-			Goal            string  `json:"goal"`
-			Details         string  `json:"details"`
-			Seat            string  `json:"assigned_seat"`
-			SessionID       string  `json:"session_id,omitempty"`
-			AssignedSession string  `json:"assigned_session,omitempty"`
-			ExternalRef     string  `json:"external_ref,omitempty"`
-			MaxMinutes      int     `json:"max_minutes,omitempty"`
-			MaxCostUSD      float64 `json:"max_cost_usd,omitempty"`
-			AutoInvestigate bool    `json:"auto_investigate,omitempty"`
-		}
-		if !decodeRequiredJSONBody(w, r, &req) {
-			return
-		}
-		if seat := strings.TrimSpace(req.Seat); seat != "" {
-			if ws, ok := s.svc.Workspace(current.ID); !ok || !slices.Contains(ws.Seats, seat) {
-				writeJSONError(w, 403, "agent outside workspace")
-				return
-			}
-		}
-		maxMin := req.MaxMinutes
-		if maxMin <= 0 {
-			maxMin = 45
-		}
-		maxCost := req.MaxCostUSD
-		if maxCost <= 0 {
-			maxCost = 2
-		}
-		assignedSess := strings.TrimSpace(req.AssignedSession)
-		if assignedSess == "" {
-			assignedSess = strings.TrimSpace(req.SessionID)
-		}
-		if assignedSess == "" {
-			assignedSess = userDockSessionID(r, current.ID)
-		}
-		cleanID := strings.TrimSpace(req.CaseID)
-		if req.ProjectID != "" {
-			s.settingsMu.Lock()
-		}
-		c, err := s.svc.OpenCaseWithOptions(r.Context(), app.OpenCaseOptions{
-			ID:              cleanID,
-			AutoGenerateID:  cleanID == "",
-			WorkspaceID:     current.ID, ProjectID: req.ProjectID,
-			Goal:            req.Goal,
-			Details:         req.Details,
-			AssignedSeat:    strings.TrimSpace(req.Seat),
-			AssignedSession: assignedSess,
-			ExternalRef:     strings.TrimSpace(req.ExternalRef),
-			Zone:            z,
-			MaxMinutes:      maxMin,
-			MaxCostUSD:      maxCost,
-		})
-		if req.ProjectID != "" {
-			s.settingsMu.Unlock()
-		}
-		if err != nil {
-			writeJSONError(w, 400, err.Error())
-			return
-		}
-		if req.AutoInvestigate {
-			s.startAutoInvestigationIfIdle(c.ID)
-		}
-		s.broadcastSSE(zone.Secure)
-		if c.Zone == zone.Open {
-			s.broadcastSSE(zone.Open)
-		}
-		writeNoStoreJSON(w, 201, c)
 	case r.Method == "PUT" && r.URL.Path == "/api/workspace/membership" && current.Role == "admin" && s.users != nil:
 		var req struct{ Issuer, Subject, Role string }
 		if !decodeRequiredJSONBody(w, r, &req) {
