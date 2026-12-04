@@ -180,6 +180,18 @@ func (s *Service) handleSystemMCP(ctx context.Context, st archetype.Seat, method
 	case "nerv_render_diagram":
 		res, err := s.mcpRenderDiagram(ctx, args)
 		return res, true, err
+	case "nerv_github_issue_comment":
+		res, err := s.mcpGitHubIssueComment(ctx, st, args)
+		return res, true, err
+	case "nerv_github_issue_update":
+		res, err := s.mcpGitHubIssueUpdate(ctx, st, args)
+		return res, true, err
+	case "nerv_github_pr_inspect":
+		res, err := s.mcpGitHubPRInspect(ctx, st, args)
+		return res, true, err
+	case "nerv_github_pr_review":
+		res, err := s.mcpGitHubPRReview(ctx, st, args)
+		return res, true, err
 	default:
 		return nil, false, nil
 	}

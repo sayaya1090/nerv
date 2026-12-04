@@ -49,7 +49,7 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 	initRes := request("initialize", 1)
 	instr, _ := initRes["instructions"].(string)
 	toolsRes := request("tools/list", 2)["tools"].([]any)
-	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "handoff") || len(toolsRes) != 22 {
+	if initRes["serverInfo"] == nil || !strings.Contains(instr, "request_work") || !strings.Contains(strings.ToLower(instr), "handoff") || len(toolsRes) != 26 {
 		t.Fatalf("missing discovery or handoff instructions: init=%+v tools=%d", initRes, len(toolsRes))
 	}
 	newTools := map[string]bool{
@@ -59,6 +59,8 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 		"nerv_case_overview": false, "nerv_release_overview": false,
 		"nerv_release_update_plan": false, "nerv_release_update_milestone": false,
 		"nerv_ui_guide": false, "nerv_render_diagram": false,
+		"nerv_github_issue_comment": false, "nerv_github_issue_update": false,
+		"nerv_github_pr_inspect": false, "nerv_github_pr_review": false,
 	}
 	foundHandoff := false
 	for _, rawTool := range toolsRes {

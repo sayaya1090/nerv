@@ -205,6 +205,63 @@ func toolsList() []any {
 				"mermaid": strField("Valid Mermaid diagram source code without triple backticks (prefer 'flowchart TD\\n  A[후보 커밋] --> B[CI 검증] --> C[승인]'). Quote node labels containing parentheses or brackets."),
 			}, []string{"mermaid"}),
 		},
+		map[string]any{
+			"name":        "nerv_github_issue_comment",
+			"description": "Post a comment on a GitHub issue or pull request through NERV's governed GitHub connector without accessing raw tokens.",
+			"inputSchema": schema(map[string]any{
+				"connector": strField("Optional GitHub connector name (auto-resolved when the workspace has a single eligible GitHub connector)."),
+				"number":    map[string]any{"type": "integer", "description": "GitHub issue or pull request number (e.g. 12)."},
+				"body":      strField("Markdown comment body to post."),
+			}, []string{"number", "body"}),
+		},
+		map[string]any{
+			"name":        "nerv_github_issue_update",
+			"description": "Create or update a GitHub issue: edit title/body/state/milestone, add or remove labels, assign or unassign users, or pin/unpin the issue.",
+			"inputSchema": schema(map[string]any{
+				"connector":    strField("Optional GitHub connector name (auto-resolved when unambiguous)."),
+				"action":       enumField([]string{"create", "update", "add_labels", "remove_label", "assign", "unassign", "pin", "unpin"}, "Operation to perform on the GitHub issue."),
+				"number":       map[string]any{"type": "integer", "description": "Target issue number (required for all actions except 'create')."},
+				"title":        strField("Issue title (for 'create' or 'update')."),
+				"body":         strField("Issue markdown body (for 'create' or 'update')."),
+				"state":        enumField([]string{"open", "closed"}, "Target issue state (for 'update')."),
+				"state_reason": enumField([]string{"completed", "not_planned", "reopened"}, "Optional GitHub state_reason when changing state."),
+				"labels":       strArrayField("Label names (for 'create', 'update' replacement, or 'add_labels')."),
+				"label":        strField("Single label name (for 'remove_label' or 'add_labels')."),
+				"assignees":    strArrayField("GitHub usernames (for 'create', 'update', 'assign', or 'unassign')."),
+				"milestone":    map[string]any{"type": "integer", "description": "Optional milestone number (0 clears milestone on 'update')."},
+			}, []string{"action"}),
+		},
+		map[string]any{
+			"name":        "nerv_github_pr_inspect",
+			"description": "Inspect a GitHub pull request in detail: metadata, changed files with diff patches, existing reviews, and inline review comments.",
+			"inputSchema": schema(map[string]any{
+				"connector": strField("Optional GitHub connector name (auto-resolved when unambiguous)."),
+				"number":    map[string]any{"type": "integer", "description": "Target pull request number."},
+			}, []string{"number"}),
+		},
+		map[string]any{
+			"name":        "nerv_github_pr_review",
+			"description": "Review or manage a GitHub pull request: submit APPROVE/REQUEST_CHANGES/COMMENT reviews with optional inline diff comments, request reviewers, update metadata, or merge.",
+			"inputSchema": schema(map[string]any{
+				"connector":      strField("Optional GitHub connector name (auto-resolved when unambiguous)."),
+				"action":         enumField([]string{"review", "request_reviewers", "update", "merge"}, "Operation to perform on the pull request."),
+				"number":         map[string]any{"type": "integer", "description": "Target pull request number."},
+				"event":          enumField([]string{"APPROVE", "REQUEST_CHANGES", "COMMENT"}, "Review verdict for action='review'."),
+				"body":           strField("Review summary body (for 'review') or PR body fallback (for 'update')."),
+				"commit_id":      strField("Optional head commit SHA to bind the review to."),
+				"comments":       map[string]any{"type": "array", "description": "Optional inline diff comments for action='review'.", "items": schema(map[string]any{"path": strField("Relative file path in the PR diff."), "line": map[string]any{"type": "integer", "description": "Line number in the diff."}, "side": enumField([]string{"RIGHT", "LEFT"}, "Diff side (default RIGHT)."), "body": strField("Inline review comment text.")}, []string{"path", "line", "body"})},
+				"reviewers":      strArrayField("GitHub usernames to request as reviewers (for 'request_reviewers')."),
+				"team_reviewers": strArrayField("GitHub team slugs to request as reviewers (for 'request_reviewers')."),
+				"title":          strField("Updated PR title (for 'update')."),
+				"pr_body":        strField("Updated PR description body (for 'update')."),
+				"state":          enumField([]string{"open", "closed"}, "Updated PR state (for 'update')."),
+				"base":           strField("Updated base branch name (for 'update')."),
+				"merge_method":   enumField([]string{"merge", "squash", "rebase"}, "Merge method for action='merge' (default 'squash')."),
+				"commit_title":   strField("Optional merge commit title."),
+				"commit_message": strField("Optional merge commit message."),
+				"sha":            strField("Optional expected head SHA guard for merge."),
+			}, []string{"action", "number"}),
+		},
 	}
 }
 func (s *Server) serve(c io.ReadWriter) {
