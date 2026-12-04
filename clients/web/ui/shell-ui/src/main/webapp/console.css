@@ -5509,7 +5509,7 @@ details[open] > .doc-reader-summary,
   font-weight: 600;
   color: var(--md-sys-color-on-surface-variant);
 }
-.user-form-grid :is(input, select) {
+.user-form-grid :is(input, select, textarea) {
   width: 100%;
   min-width: 0;
   font: inherit;
@@ -5523,13 +5523,18 @@ details[open] > .doc-reader-summary,
   min-height: 42px;
   box-sizing: border-box;
 }
-.user-form-grid :is(input, select):focus {
+.user-form-grid textarea {
+  min-height: 88px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.user-form-grid :is(input, select, textarea):focus {
   outline: 2px solid var(--md-sys-color-primary);
   outline-offset: -1px;
   border-color: var(--md-sys-color-primary);
 }
-.user-form-grid :is(input, select):disabled,
-.user-form-grid input[readonly] {
+.user-form-grid :is(input, select, textarea):disabled,
+.user-form-grid :is(input, textarea)[readonly] {
   opacity: 0.72;
   background: var(--md-sys-color-surface-container-low, var(--md-sys-color-surface));
 }
