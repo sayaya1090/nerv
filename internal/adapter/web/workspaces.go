@@ -760,11 +760,33 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 			filteredInquiries[id] = visible
 		}
 	}
+	var visibleRuns []app.ActiveRunInfo
+	runCaseAccess := make(map[string]bool)
+	for _, run := range s.svc.ListActiveRuns(z) {
+		if _, ok := filteredSeats[run.SeatID]; !ok {
+			continue
+		}
+		if cid := strings.TrimSpace(run.CaseID); cid != "" {
+			allowed, checked := runCaseAccess[cid]
+			if !checked {
+				c, lErr := s.svc.LoadCase(r.Context(), cid)
+				allowed = lErr == nil && c != nil && (nodeAdmin || c.WorkspaceID == current.ID)
+				runCaseAccess[cid] = allowed
+			}
+			if !allowed {
+				continue
+			}
+		} else if pref := preferred[run.SeatID]; pref != "" && run.SessionID != pref {
+			continue
+		}
+		visibleRuns = append(visibleRuns, run)
+	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
 		"zone":               z,
 		"workspace_id":       current.ID,
 		"seats":              filteredSeats,
 		"preferred_sessions": preferred,
+		"active_runs":        visibleRuns,
 		"inquiries":          filteredInquiries,
 	})
 }

@@ -1503,14 +1503,26 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					var capturedTools []string
 					var capturedThinking []string
 					secrets := s.collectRuntimeSecretLiterals()
+					runCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
+						RunID:          inqID,
+						SeatID:         st.SeatID,
+						SessionID:      sessID,
+						Delegate:       st.Delegate,
+						Zone:           st.Zone,
+						Mode:           "consult",
+						RequestSummary: compactOneLineTitle(q, 140),
+					})
+					defer finishRun()
 					recordToolLine := func(line string) {
+						redacted := zone.RedactSecrets(line, secrets...)
 						toolMu.Lock()
-						defer toolMu.Unlock()
 						if len(capturedTools) < 64 {
-							capturedTools = append(capturedTools, zone.RedactSecrets(line, secrets...))
+							capturedTools = append(capturedTools, redacted)
 						}
+						toolMu.Unlock()
+						s.UpdateActiveRunOutput(inqID, redacted+"\n")
 					}
-					ctx = withUICommandCollector(ctx, &uiCmdCollector)
+					ctx = withUICommandCollector(runCtx, &uiCmdCollector)
 					ctx = withMCPChangeCollector(ctx, &changeCol)
 					ctx = port.WithPeerTools(ctx, func(ctx context.Context, method string, args json.RawMessage) (any, error) {
 						res, handled, err := s.handleSystemMCP(ctx, st, method, args)
@@ -1522,7 +1534,18 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 							if err != nil {
 								recordToolLine(fmt.Sprintf("[tool:fail] %s %s => %s", method, argPreview, err.Error()))
 							} else {
-								recordToolLine(fmt.Sprintf("[tool] %s %s", method, argPreview))
+								resPreview := ""
+								if rb, mErr := json.Marshal(res); mErr == nil && len(rb) > 0 {
+									resPreview = strings.TrimSpace(string(rb))
+									if len(resPreview) > 180 {
+										resPreview = resPreview[:179] + "…"
+									}
+								}
+								if resPreview != "" {
+									recordToolLine(fmt.Sprintf("[tool] %s %s => %s", method, argPreview, resPreview))
+								} else {
+									recordToolLine(fmt.Sprintf("[tool] %s %s", method, argPreview))
+								}
 							}
 							return res, err
 						}
@@ -1550,6 +1573,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						if chunk == "" {
 							return
 						}
+						s.UpdateActiveRunOutput(inqID, zone.RedactSecrets(chunk, secrets...))
 						toolMu.Lock()
 						defer toolMu.Unlock()
 						toolBuf.WriteString(chunk)
