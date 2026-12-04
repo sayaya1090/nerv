@@ -25,7 +25,7 @@
   const loading = new Map();
   let token = "", zone = "", manager = false, menus = [], epoch = 0, page = 0;
   let openUserManagement;
-  let workspaceID = "", workspaceRole = "";
+  let workspaceID = "", workspaceRole = "", isNodeAdmin = false;
   let externalLogin = false, canOperate = false, canSwitchZone = false;
   let lastMenuId = "", lastMenuIdx = -1, lastDetail = "", lastMainPath = "", syncPulseTimer, progressTimer;
   let connection, refreshTimer, pending, submitting = false, evidenceInvalidated, navInFlight = false;
@@ -255,8 +255,10 @@
 
   async function request(path, options = {}) {
     const reqUrl = path.startsWith("/") ? BASE + path : path;
-    const res = await fetch(reqUrl, {...options, credentials:options.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store",
-      headers:{...(workspaceID ? {"X-Nerv-Workspace":workspaceID} : {}), ...(token ? {"X-Nerv-Token":token} : {}), ...options.headers}});
+    const {skipWorkspaceHeader, ...fetchOptions} = options;
+    const includeWS = Boolean(workspaceID) && !skipWorkspaceHeader;
+    const res = await fetch(reqUrl, {...fetchOptions, credentials:fetchOptions.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store",
+      headers:{...(includeWS ? {"X-Nerv-Workspace":workspaceID} : {}), ...(token ? {"X-Nerv-Token":token} : {}), ...fetchOptions.headers}});
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       const err = new Error(body.error || t("shell.error.server","서버 응답 오류 ({status})",{status:res.status}));
@@ -433,7 +435,7 @@
   }
   function endSession(message = "", opts = {}) {
     epoch++;
-    workspaceID=""; workspaceRole="";
+    workspaceID=""; workspaceRole=""; isNodeAdmin=false;
     externalLogin = false; canOperate = false; canSwitchZone = false;
     token = ""; zone = ""; menus = []; manager = false;
     lastMenuId = ""; lastMenuIdx = -1; lastDetail = ""; navInFlight = false;
@@ -865,6 +867,7 @@
     zone=data.zone;
     workspaceID=data.workspace?.workspace_id || "";
     workspaceRole=data.workspace?.role || "";
+    isNodeAdmin=Boolean(data.node_admin);
     const selector = $("active-workspace");
     if (selector) {
       const options = (data.workspaces || []).map(ws => [ws.workspace_id, ws.name]);
@@ -2481,7 +2484,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const sel = $("dock-seat");
     if (!sel) return;
     try {
-      const data = await request("/api/seats?zone=" + encodeURIComponent(zone || "secure"));
+      const data = await request("/api/seats?zone=" + encodeURIComponent(zone || "secure"), {
+        skipWorkspaceHeader: isNodeAdmin
+      });
       const rawSeats = data?.seats;
       let list = [];
       if (Array.isArray(rawSeats)) {
@@ -3905,6 +3910,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         try {
           const res = await request(`/api/seats/${encodeURIComponent(targetSeatId)}/ask`, {
             method: "POST",
+            skipWorkspaceHeader: isNodeAdmin,
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({
               session_id: "console-dock",
