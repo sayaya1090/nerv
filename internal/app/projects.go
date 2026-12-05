@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -379,39 +380,69 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 	}
 	if strings.TrimSpace(rel.Deployment.RollbackRef) == "" && p.RollbackRefPolicy == "last_deployed_tag" && s.store != nil {
 		if rels, err := s.ListReleases(ctx, zone.Secure); err == nil {
-			rel.Deployment.RollbackRef = p.LastDeployedTag(rels)
+			ref := p.LastDeployedTag(rels)
+			if ref != "" && !delivery.ValidCommitRevision(ref) {
+				if repoPath := strings.TrimSpace(s.repos[p.RepoID]); repoPath != "" {
+					if err := exec.CommandContext(ctx, "git", "-C", repoPath, "rev-parse", "--verify", "--quiet", "refs/tags/"+ref).Run(); err != nil {
+						if sha := p.LastDeployedCommit(rels); sha != "" {
+							ref = sha
+						}
+					}
+				}
+			}
+			rel.Deployment.RollbackRef = ref
 		}
 	}
 	if rel.TargetRepoID != p.RepoID {
 		return errors.New("selected repository does not match deployment target")
 	}
+
+	// Expand rel.TargetIDs to automatically include all transitive upstream stages
+	// in topological order (upstreams before downstreams) so sequential promotion
+	// gates and upstream stage milestones are never silently skipped.
+	orderedStages := s.expandStagesTopologically(p, rel.TargetIDs)
+	rel.TargetIDs = make([]string, 0, len(orderedStages))
+	for _, st := range orderedStages {
+		rel.TargetIDs = append(rel.TargetIDs, st.ProjectID)
+	}
+
 	supplied := len(rel.TestSchedule) > 0
-	for _, spec := range p.Milestones {
-		pos := slices.IndexFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.MilestoneID == spec.MilestoneID })
-		if pos < 0 {
-			if supplied && spec.Mode != "ci_auto" {
+	for _, st := range orderedStages {
+		for _, spec := range st.Milestones {
+			pos := slices.IndexFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.MilestoneID == spec.MilestoneID })
+			if pos < 0 {
+				if supplied && spec.Mode != "ci_auto" {
+					continue
+				}
+				ownerSeat := st.DefaultPlannerSeat
+				if ownerSeat == "" {
+					ownerSeat = p.DefaultPlannerSeat
+				}
+				rel.TestSchedule = append(rel.TestSchedule, delivery.TestMilestone{MilestoneID: spec.MilestoneID, Title: spec.Title, OwnerSeat: ownerSeat, PlannedDate: relDate, Status: delivery.MilestonePending})
+				pos = len(rel.TestSchedule) - 1
+			}
+			if spec.Mode != "ci_auto" {
 				continue
 			}
-			rel.TestSchedule = append(rel.TestSchedule, delivery.TestMilestone{MilestoneID: spec.MilestoneID, Title: spec.Title, OwnerSeat: p.DefaultPlannerSeat, PlannedDate: relDate, Status: delivery.MilestonePending})
-			pos = len(rel.TestSchedule) - 1
-		}
-		if spec.Mode != "ci_auto" {
-			continue
-		}
-		m := &rel.TestSchedule[pos]
-		m.Status = delivery.MilestonePending
-		if p.CIConnector == "" || rel.Deployment.Connector != p.CIConnector {
-			return errors.New("automatic release tests require the CI connector configured on the deployment target")
-		}
-		m.Trigger = spec.Trigger
-		m.Workflow = spec.Workflow
-		m.Environment = spec.Environment
-		m.TestKind = spec.TestKind
-		m.RequiredJobs = maps.Clone(spec.Platforms)
-		m.Report, m.Required = spec.Report, slices.Clone(spec.Required)
-		m.VerifiedSHA = ""
-		if !slices.Contains(rel.Deployment.RequiredWorkflows, spec.Workflow) {
-			rel.Deployment.RequiredWorkflows = append(rel.Deployment.RequiredWorkflows, spec.Workflow)
+			m := &rel.TestSchedule[pos]
+			m.Status = delivery.MilestonePending
+			stageCI := st.CIConnector
+			if stageCI == "" {
+				stageCI = p.CIConnector
+			}
+			if stageCI == "" || rel.Deployment.Connector != stageCI {
+				return errors.New("automatic release tests require the CI connector configured on the deployment target")
+			}
+			m.Trigger = spec.Trigger
+			m.Workflow = spec.Workflow
+			m.Environment = spec.Environment
+			m.TestKind = spec.TestKind
+			m.RequiredJobs = maps.Clone(spec.Platforms)
+			m.Report, m.Required = spec.Report, slices.Clone(spec.Required)
+			m.VerifiedSHA = ""
+			if !slices.Contains(rel.Deployment.RequiredWorkflows, spec.Workflow) {
+				rel.Deployment.RequiredWorkflows = append(rel.Deployment.RequiredWorkflows, spec.Workflow)
+			}
 		}
 	}
 	for i := range rel.TestSchedule {
@@ -435,4 +466,54 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 		m.VerifiedSHA = ""
 	}
 	return nil
+}
+
+// expandStagesTopologically resolves primary + targetIDs along with all
+// transitive UpstreamTargets in the same zone/workspace/repo, returning them
+// in topological order (upstreams before downstreams).
+func (s *Service) expandStagesTopologically(primary delivery.Project, targetIDs []string) []delivery.Project {
+	seed := make([]string, 0, len(targetIDs)+1)
+	for _, id := range targetIDs {
+		id = strings.TrimSpace(id)
+		if id != "" && !slices.Contains(seed, id) {
+			seed = append(seed, id)
+		}
+	}
+	if !slices.Contains(seed, primary.ProjectID) {
+		seed = append(seed, primary.ProjectID)
+	}
+	visited := map[string]bool{}
+	visiting := map[string]bool{}
+	var ordered []delivery.Project
+	var visit func(id string)
+	visit = func(id string) {
+		if visited[id] || visiting[id] {
+			return
+		}
+		st, ok := s.GetProject(id, primary.Zone)
+		if !ok {
+			if id == primary.ProjectID {
+				st = primary
+			} else {
+				return
+			}
+		}
+		if st.WorkspaceID != primary.WorkspaceID || st.RepoID != primary.RepoID {
+			return
+		}
+		visiting[id] = true
+		for _, up := range st.UpstreamTargets {
+			up = strings.TrimSpace(up)
+			if up != "" {
+				visit(up)
+			}
+		}
+		delete(visiting, id)
+		visited[id] = true
+		ordered = append(ordered, st)
+	}
+	for _, id := range seed {
+		visit(id)
+	}
+	return ordered
 }

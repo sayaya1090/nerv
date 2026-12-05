@@ -272,3 +272,27 @@ func (p Project) LastDeployedTag(releases map[string]Release) string {
 	}
 	return chosen.Version
 }
+
+// LastDeployedCommit returns the verified candidate commit SHA of the most
+// recently deployed release for this stage, used as a safe rollback fallback
+// when a version tag does not exist in Git.
+func (p Project) LastDeployedCommit(releases map[string]Release) string {
+	var latest time.Time
+	var chosen Release
+	for _, r := range releases {
+		if r.ProjectID != p.ProjectID || r.Zone != p.Zone || r.WorkspaceID != p.WorkspaceID || r.TargetRepoID != p.RepoID || r.State != ReleaseReleased {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, r.Deployment.DeployedAt)
+		if err != nil {
+			continue
+		}
+		if at.After(latest) || at.Equal(latest) && r.ReleaseID > chosen.ReleaseID {
+			latest, chosen = at, r
+		}
+	}
+	if ValidCommitRevision(chosen.Deployment.CandidateSHA) {
+		return chosen.Deployment.CandidateSHA
+	}
+	return ""
+}

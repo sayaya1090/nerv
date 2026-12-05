@@ -614,11 +614,29 @@ public class Releases implements EntryPoint {
             selectedTargetIds.retainAll(enabledTargets.keySet());
             if (selectedTargetIds.isEmpty()) {
                 if (!selectedProjectId.isEmpty() && enabledTargets.containsKey(selectedProjectId)) {
-                    selectedTargetIds.add(selectedProjectId);
+                    addStageWithUpstreams(selectedProjectId, enabledTargets, selectedTargetIds);
                 } else if (!enabledTargets.isEmpty()) {
-                    String firstPid = enabledTargets.keySet().iterator().next();
-                    selectedProjectId = firstPid;
-                    selectedTargetIds.add(firstPid);
+                    // Default to the full promotion chain of the first repo (all stages for that repo)
+                    String defaultRepo = "";
+                    for (JSONObject p : enabledTargets.values()) {
+                        String r = str(p, "repo_id").trim();
+                        if (!r.isEmpty()) { defaultRepo = r; break; }
+                    }
+                    for (Map.Entry<String, JSONObject> ent : enabledTargets.entrySet()) {
+                        String r = str(ent.getValue(), "repo_id").trim();
+                        if (defaultRepo.isEmpty() || r.isEmpty() || defaultRepo.equals(r)) {
+                            addStageWithUpstreams(ent.getKey(), enabledTargets, selectedTargetIds);
+                        }
+                    }
+                    if (!selectedTargetIds.isEmpty()) {
+                        selectedProjectId = selectedTargetIds.iterator().next();
+                    }
+                }
+            } else {
+                // Ensure all upstream stages of currently selected stages are included
+                List<String> snapshot = new ArrayList<>(selectedTargetIds);
+                for (String pid : snapshot) {
+                    addStageWithUpstreams(pid, enabledTargets, selectedTargetIds);
                 }
             }
             if (!selectedTargetIds.isEmpty() && !selectedTargetIds.contains(selectedProjectId)) {
@@ -730,18 +748,16 @@ public class Releases implements EntryPoint {
                         node.addEventListener("click", evt -> {
                             planOpen = true;
                             if (selectedTargetIds.contains(pid)) {
-                                if (selectedTargetIds.size() > 1) {
-                                    selectedTargetIds.remove(pid);
-                                    if (pid.equals(selectedProjectId)) selectedProjectId = selectedTargetIds.iterator().next();
-                                }
-                            } else {
-                                selectedTargetIds.add(pid);
-                                for (String up : ups) {
-                                    JSONObject upObj = enabledTargets.get(up);
-                                    if (upObj != null && (prepo.isEmpty() || prepo.equals(str(upObj, "repo_id").trim()))) {
-                                        selectedTargetIds.add(up);
+                                Set<String> toRemove = new LinkedHashSet<>();
+                                collectStageWithDownstreams(pid, enabledTargets, toRemove);
+                                if (selectedTargetIds.size() > toRemove.size()) {
+                                    selectedTargetIds.removeAll(toRemove);
+                                    if (!selectedTargetIds.contains(selectedProjectId)) {
+                                        selectedProjectId = selectedTargetIds.iterator().next();
                                     }
                                 }
+                            } else {
+                                addStageWithUpstreams(pid, enabledTargets, selectedTargetIds);
                                 if (selectedProjectId.isEmpty()) selectedProjectId = pid;
                             }
                             if (!lastSource.isEmpty()) render(lastSource, lastDetail);
@@ -2000,6 +2016,31 @@ public class Releases implements EntryPoint {
             }
         }
         return out;
+    }
+
+    private void addStageWithUpstreams(String pid, Map<String, JSONObject> enabledTargets, Set<String> targetSet) {
+        if (pid == null || pid.isEmpty() || !enabledTargets.containsKey(pid)) return;
+        JSONObject p = enabledTargets.get(pid);
+        String prepo = str(p, "repo_id").trim();
+        for (String up : strings(p, "upstream_targets")) {
+            JSONObject upObj = enabledTargets.get(up);
+            if (upObj != null && !up.equals(pid) && !targetSet.contains(up)
+                    && (prepo.isEmpty() || prepo.equals(str(upObj, "repo_id").trim()))) {
+                addStageWithUpstreams(up, enabledTargets, targetSet);
+            }
+        }
+        targetSet.add(pid);
+    }
+
+    private void collectStageWithDownstreams(String pid, Map<String, JSONObject> enabledTargets, Set<String> out) {
+        if (pid == null || pid.isEmpty() || !out.add(pid)) return;
+        for (Map.Entry<String, JSONObject> ent : enabledTargets.entrySet()) {
+            String otherId = ent.getKey();
+            if (out.contains(otherId)) continue;
+            if (strings(ent.getValue(), "upstream_targets").contains(pid)) {
+                collectStageWithDownstreams(otherId, enabledTargets, out);
+            }
+        }
     }
 
     private int computeStageDepth(String pid, Map<String, JSONObject> stageById, Set<String> visiting) {
