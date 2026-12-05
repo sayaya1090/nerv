@@ -4239,7 +4239,7 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 		s.broadcastSSE(zone.Open)
 	}
 	dispatchError := ""
-	if patch.CandidateSHA != nil && updated.ProjectID != "" {
+	if strings.TrimSpace(updated.Deployment.CandidateSHA) != "" && (updated.ProjectID != "" || len(updated.TargetIDs) > 0) {
 		if err := s.svc.StartReleaseTests(r.Context(), updated.ReleaseID, false); err != nil {
 			dispatchError = err.Error()
 		} else {
