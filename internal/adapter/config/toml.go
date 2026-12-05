@@ -530,13 +530,13 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 				}
 				pr.Milestones[idx].WorkflowInputs = wm
 			} else if key == "labels" {
-				ll, err := parseStringOrArray(val)
+				ll, err := parseStringArrayPreserveCase(val)
 				if err != nil {
 					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 				}
 				pr.Milestones[idx].Labels = ll
 			} else if key == "checklist" {
-				cl, err := parseStringOrArray(val)
+				cl, err := parseStringArrayPreserveCase(val)
 				if err != nil {
 					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 				}
@@ -1202,6 +1202,77 @@ func isLoopbackOrPrivateEndpoint(rawURL string) bool {
 	return false
 }
 
+func splitTOMLCommaItems(inner string) []string {
+	var parts []string
+	var cur strings.Builder
+	var quote byte
+	escaped := false
+	for i := 0; i < len(inner); i++ {
+		ch := inner[i]
+		if escaped {
+			cur.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if quote != 0 {
+			if quote == '"' && ch == '\\' {
+				cur.WriteByte(ch)
+				escaped = true
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == ',' {
+			parts = append(parts, cur.String())
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	if strings.TrimSpace(cur.String()) != "" {
+		parts = append(parts, cur.String())
+	}
+	return parts
+}
+
+func parseStringArrayPreserveCase(val string) ([]string, error) {
+	trimmed := strings.TrimSpace(val)
+	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		inner := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+		if inner == "" {
+			return nil, nil
+		}
+		var out []string
+		for _, item := range splitTOMLCommaItems(inner) {
+			s, err := unquoteString(strings.TrimSpace(item))
+			if err != nil {
+				return nil, err
+			}
+			if clean := strings.TrimSpace(s); clean != "" {
+				out = append(out, clean)
+			}
+		}
+		return out, nil
+	}
+	s, err := unquoteString(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	if clean := strings.TrimSpace(s); clean != "" {
+		return []string{clean}, nil
+	}
+	return nil, nil
+}
+
 func parseStringOrArray(val string) ([]string, error) {
 	trimmed := strings.TrimSpace(val)
 	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
@@ -1210,7 +1281,7 @@ func parseStringOrArray(val string) ([]string, error) {
 			return nil, nil
 		}
 		var out []string
-		for _, item := range strings.Split(inner, ",") {
+		for _, item := range splitTOMLCommaItems(inner) {
 			s, err := unquoteString(strings.TrimSpace(item))
 			if err != nil {
 				return nil, err
