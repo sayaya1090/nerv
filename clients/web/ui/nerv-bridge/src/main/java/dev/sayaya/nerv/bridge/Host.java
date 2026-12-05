@@ -89,4 +89,5 @@ public final class Host {
     public static native void openCaseSteer(String caseId);
     public static native String consumeSteerFocusCase();
     public static native void ask(String caseId, String decisionId, String targetSeat, String sessionId, String question, JsonCallback onDone);
+    public static native void setContextFocus(String kind, String id, String label);
 }

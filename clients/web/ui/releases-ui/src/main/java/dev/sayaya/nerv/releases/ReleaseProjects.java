@@ -72,12 +72,14 @@ final class ReleaseProjects {
         draftMilestones.clear();
         draftMilestoneSource = "inline";
         formOpen = true;
+        Host.setContextFocus("stage", "new", Labels.t("releases.proj.createTitle", "새 배포 스테이지"));
         onRerender.run();
     }
 
     private void openEditForm(JSONObject proj) {
         editingProjectId = str(proj, "project_id").trim();
         draftRepoId = str(proj, "repo_id").trim();
+        String projName = str(proj, "name").trim();
         advancedOpen = true;
         String src = str(proj, "milestone_source").trim();
         draftMilestoneSource = src.isEmpty() || "project_config".equals(src) ? "inline" : src;
@@ -98,6 +100,7 @@ final class ReleaseProjects {
             draft.required.addAll(objects(ms, "required"));
         }
         formOpen = true;
+        Host.setContextFocus("stage", editingProjectId, projName.isEmpty() ? editingProjectId : projName);
         onRerender.run();
     }
 
@@ -107,6 +110,7 @@ final class ReleaseProjects {
         editingProjectId = "";
         draftRepoId = "";
         draftMilestones.clear();
+        Host.setContextFocus("", "", "");
         onRerender.run();
     }
 
@@ -442,6 +446,7 @@ final class ReleaseProjects {
                 HTMLElement chip = add(chipSet, "md-filter-chip", "");
                 String lbl = (otName.isEmpty() ? otId : otName) + " (" + otId + (otEnv.isEmpty() ? "" : " / " + otEnv) + ")";
                 chip.setAttribute("label", lbl);
+                chip.setAttribute("data-value", otId);
                 if (selectedUpstreams.contains(otId)) chip.setAttribute("selected", "");
                 chip.addEventListener("click", evt -> {
                     if (selectedUpstreams.contains(otId)) selectedUpstreams.remove(otId);

@@ -3072,7 +3072,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     }
   }
 
-  function setContextFocus(focus) {
+  function setContextFocus(focus, id, label) {
+    if (typeof focus === "string") {
+      focus = (focus && id) ? {kind: focus, id, label: label || id, path: appPath()} : null;
+    }
     if (focus && focus.id) {
       dockFocused = {
         kind: String(focus.kind || "item"),
@@ -3561,10 +3564,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const s = String(selector || "").toLowerCase();
     if (/archetype|provider|project|add-int-provider|user-type/.test(s)) return 0;
     if (/zone|scope|env|strategy|workspace/.test(s)) return 1;
-    if (/capabilities|rel-case-chips|workspace-repos|workspace-seats|workspace-connectors|seat-owners/.test(s)) return 2;
+    if (/capabilities|rel-case-chips|proj-upstream-targets|workspace-repos|workspace-seats|workspace-connectors|seat-owners/.test(s)) return 2;
     if (/model-select|route/.test(s)) return 3;
     if (/-model$/.test(s)) return 4;
     return 2;
+  }
+
+  function openAncestorDetails(el) {
+    let cur = el ? el.parentElement : null;
+    while (cur) {
+      if (String(cur.tagName || "").toUpperCase() === "DETAILS" && !cur.open) {
+        cur.open = true;
+      }
+      cur = cur.parentElement;
+    }
   }
 
   function matchSelectOption(opts, rawVal, getVal, getLabel) {
@@ -3744,6 +3757,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             totalMissed++;
             continue;
           }
+          openAncestorDetails(el);
           const res = applyGuideFillValue(el, val, sel);
           if (res.ok) {
             totalFilled++;
