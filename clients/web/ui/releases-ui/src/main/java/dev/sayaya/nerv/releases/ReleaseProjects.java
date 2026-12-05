@@ -479,7 +479,20 @@ final class ReleaseProjects {
         HTMLElement branchInput = textField(deployGrid, "proj-branch", Labels.t("releases.proj.branch", "기본 브랜치"), "main", initBranch);
 
         String initEnv = isUpdate && !str(editing, "default_environment").trim().isEmpty() ? str(editing, "default_environment").trim() : "production";
-        HTMLElement envSelect = selectField(deployGrid, "proj-env", Labels.t("releases.proj.env", "기본 환경"), initEnv, Arrays.asList("production", "staging"), false);
+        HTMLElement envSelect = add(deployGrid, "md-outlined-select", "");
+        envSelect.id = "proj-env";
+        envSelect.setAttribute("label", Labels.t("releases.proj.env", "환경 및 승인 정책"));
+        String[][] envOpts = new String[][]{
+                {"production", "운영 (관리자 배포 승인 및 커밋 SHA 고정 필수)"},
+                {"staging", "스테이징 (마일스톤 통과 후 별도 승인 없이 배포)"}
+        };
+        for (String[] eo : envOpts) {
+            HTMLElement opt = add(envSelect, "md-select-option", "");
+            opt.setAttribute("value", eo[0]);
+            if (eo[0].equals(initEnv)) opt.setAttribute("selected", "");
+            add(opt, "div", eo[1]).setAttribute("slot", "headline");
+        }
+        setFieldValue(envSelect, initEnv);
 
         String initGitOps = isUpdate ? str(editing, "gitops_connector").trim() : "";
         String initGitOpsApp = isUpdate ? str(editing, "gitops_app").trim() : "";
