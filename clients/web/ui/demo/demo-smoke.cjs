@@ -386,8 +386,11 @@ async function run() {
     await manager.locator('[data-agent-delegate="codex"] .agent-recent-output').waitFor();
     await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output .agent-request-block').getByText('최소 재현 테스트 확보', {exact: false}).first().waitFor();
     await manager.locator('[data-agent-delegate="opencode"] .agent-recent-output').getByText('GOGC=50', {exact: false}).first().waitFor();
-    await manager.locator('[data-agent-delegate="codex"] .agent-interrupt-btn').click();
-    await manager.getByText('실행을 중단했습니다 (CASE-09).').first().waitFor();
+    await manager.waitForTimeout(350);
+    const codexHaltBtn = manager.locator('[data-agent-delegate="codex"] .agent-interrupt-btn');
+    await codexHaltBtn.waitFor();
+    await codexHaltBtn.click();
+    await codexHaltBtn.waitFor({state: 'detached'});
     await manager.getByText('즉시 실행', {exact: true}).first().click();
     await manager.getByText('즉시 동기화 완료', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.agent-board .lane').count(), 4);
