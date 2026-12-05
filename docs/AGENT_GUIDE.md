@@ -38,14 +38,19 @@
 | 좌측 내비게이션 레일 | 전역 | `#railNav` |
 | 설정 및 진단 메뉴 (좌하단) | 전역 | `#open-settings` |
 | 새로고침 버튼 | 전역 | `#refresh` |
-| 워크스페이스 구성 (생성/저장소/에이전트 할당) | `/settings` | `#workspace-form`, `#workspace-repos`, `#workspace-seats` |
-| 사용자 및 로그인 (계정 추가/목록/OIDC) | `/settings` | `#user-form`, `#user-list`, `#oidc-panel` |
+| 수신함 결정 지시 / 질의 폼 | `/inbox` | `#inbox-directive-form`, `#inquiry-form`, `#apply` (확인 모달 적용) |
+| 케이스 상세 제어 (자율 수행 / 스티어링 / 단계) | `/cases/<CASE-ID>` | `#solve-case-btn`, `#case-steering-cockpit`, `#steer-directive-input`, `#case-steps-textarea`, `#save-case-steps-btn`, `#inv-question`, `#run-investigate-btn`, `#submit-pact-btn`, `#ratify-pact-btn`, `#run-case-btn` |
+| 런타임 매트릭스 / 스케줄러 | `/agents` | `.squad-matrix`, `.scheduler-panel`, `.agent-board` |
+| 산출물 허브 반출 요청 | `/hub` | `#declass-case-input`, `#submit-declass-btn` |
+| 사용량/비용 KPI | `/cost` | `.cost-kpi-panel` |
+| 워크스페이스 구성 (생성/설명/저장소/에이전트 할당) | `/settings` | `#workspace-form`, `#workspace-description`, `#workspace-repos`, `#workspace-seats`, `#workspace-connectors` |
+| 사용자 및 로그인 (계정 추가/목록/OIDC) | `/settings` | `#user-form`, `#user-list`, `#oidc-panel`, `#workspace-membership` |
 | 환경 진단 (Doctor) | `/settings` | `#run-doctor-btn` |
 | NERV 저장소 추가 (`[repos.*]`) | `/settings` | `#add-repo-btn` |
-| 외부 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider` |
+| 외부 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider`, `#add-int-btn` |
 | 런타임 설정 저장 | `/settings` | `#save-settings-btn` |
 | 릴리즈 보드 탭 / 배포 스테이지 관리 탭 | `/releases`, `/releases/stages` | `#rel-tab-board`, `#rel-tab-projects`, `#rel-new-btn` |
-| 새 릴리즈 작성 / 릴리즈 편집 전용 화면 | `/releases/new`, `/releases/<REL-ID>/edit` | `#submit-new-release`, `#rel-back-btn` |
+| 새 릴리즈 작성 / 릴리즈 편집 전용 화면 | `/releases/new`, `/releases/<REL-ID>/edit` | `#submit-new-release`, `#propose-release`, `#edit-rel-reset-stage`, `#rel-back-btn` |
 | 배포 스테이지 등록 / 편집 전용 화면 | `/releases/stages/new`, `/releases/stages/<STAGE-ID>` | `#proj-form`, `#proj-submit-btn`, `#proj-back-btn` |
 | 특정 릴리즈, 케이스, 이슈, 핸드오프 카드 | 해당 화면 | `target_id="<REL-ID\|CASE-ID\|ISS-ID>"` (필요 시 `navigate` 먼저 호출) |
 
@@ -56,23 +61,27 @@
 | 폼 | 경로 | 입력 필드 / 드롭다운 / 칩 선택자 | 제출 버튼 |
 |---|---|---|---|
 | 새 케이스 등록 | `/cases` | `#new-case-seat` (드롭다운), `#new-case-zone` (드롭다운), `#new-case-goal`, `#new-case-details`, (고급 설정) `#new-case-id`, `#new-case-ext`, `#new-case-minutes`, `#new-case-cost` | `#submit-new-case` (이슈 수동 동기화: `#sync-issues-btn`) |
-| 담당 에이전트 등록 | `/seats` | `#new-seat-id`, `#new-seat-archetype` (드롭다운), `#new-seat-route` (드롭다운), `#new-seat-provider` (드롭다운), `#new-seat-model-select` (드롭다운), `#new-seat-model`, `#new-seat-start-dir`, `#new-seat-capabilities` (칩 그룹, 예: `vision_input,image_gen`), `#new-seat-ns`, `#new-seat-responsibility`, `#new-seat-instructions` | `#submit-new-seat` |
-| 새 릴리즈 등록 / 편집 | `/releases/new`, `/releases/<REL-ID>/edit` | `#new-rel-version`, `#new-rel-title`, `#new-rel-date`, `.rel-case-chips` (포함 케이스 칩 그룹, 예: `CASE-18,CASE-19`) | `#submit-new-release` |
-| 배포 스테이지 등록 / 편집 | `/releases/stages/new`, `/releases/stages/<STAGE-ID>` | `#proj-repo` (드롭다운/텍스트), `#proj-name`, `#proj-id`, `#proj-upstream-targets` (선행 스테이지 칩 그룹, 예: `staging`), `#proj-desc` (여러 줄 설명), (고급 설정) `#proj-branch`, `#proj-env` (운영/스테이징 정책 드롭다운), `#proj-ci` (드롭다운), `#proj-planner` (드롭다운), `#proj-milestones` (검증 마일스톤 동적 행 JSON 배열, 예: `[{"milestone_id":"ci","title":"CI 테스트","mode":"ci_auto","workflow":"ci.yml"},{"milestone_id":"smoke","title":"스모크 검증","mode":"manual"}]`, 기존 행에 추가하려면 `{"append":true,"items":[...]}`), (해당 커넥터 연결 시) `#proj-strategy`, `#proj-canary-win`, `#proj-gitops`, `#proj-gitops-app`, `#proj-canary` | `#proj-submit-btn` |
-| 워크스페이스 구성 | `/settings` | `#workspace-name` (필수), `#workspace-id` (비우면 자동 생성), `#workspace-repos` (저장소 칩 그룹, `nerv_workspace_overview`로 실제 저장소 ID 조회 후 쉼표 구분 지정), `#workspace-seats` (에이전트 칩 그룹, **최소 1개 필수**, `nerv_workspace_overview`로 실제 에이전트 ID 조회 후 쉼표 구분 지정), `#workspace-connectors` (이슈 동기화 커넥터 칩 그룹, 선택) | `#workspace-form` |
+| 케이스 상세 지시 / 조사 / 단계 | `/cases/<CASE-ID>` | `#solve-seat`, `#solve-memo-input`, `#solve-target-branch`, `#steer-seat-select`, `#steer-directive-input`, `#case-steps-textarea`, `#inv-seat`, `#inv-question`, `#inv-evidence`, `#pact-json-input`, `#attach-doc-provider`, `#attach-doc-source`, `#attach-doc-path` | `#solve-case-btn`, `#submit-steer-nudge`, `#save-case-steps-btn`, `#run-investigate-btn`, `#submit-pact-btn`, `#submit-attach-doc` |
+| 담당 에이전트 등록 | `/seats` | `#new-seat-id`, `#new-seat-archetype` (드롭다운), `#new-seat-route` (런타임/모델 경로 드롭다운), `#new-seat-start-dir`, `#new-seat-capabilities` (칩 그룹, 예: `vision_input,image_gen`), `#new-seat-ns`, `#new-seat-responsibility`, `#new-seat-instructions` | `#submit-new-seat` |
+| 새 릴리즈 등록 / 편집 | `/releases/new`, `/releases/<REL-ID>/edit` | `#new-rel-version`, `#new-rel-title`, `#new-rel-date`, `.rel-case-chips` (포함 케이스 칩 그룹, 예: `CASE-18,CASE-19`), (고급 설정) `#new-rel-id`, `#new-rel-sha`, `#new-rel-rollback`, (편집 시 부분 재검증) `#edit-rel-reset-stage` (초기화 시작 스테이지 드롭다운), `#edit-rel-reset-reason` | `#submit-new-release` (AI 초안 제안: `#propose-release`) |
+| 배포 스테이지 등록 / 편집 | `/releases/stages/new`, `/releases/stages/<STAGE-ID>` | `#proj-repo` (드롭다운/텍스트), `#proj-name`, `#proj-id`, `#proj-upstream-targets` (선행 스테이지 칩 그룹, 예: `staging`), `#proj-desc` (여러 줄 설명), (고급 설정) `#proj-branch`, `#proj-env` (운영/스테이징 정책 드롭다운), `#proj-ci` (드롭다운), `#proj-planner` (드롭다운), `#proj-milestones` (검증 관문 동적 행 JSON 배열: `milestone_id`, `title`, `mode`(`ci_auto`\|`manual`), `workflow`, `trigger`(`observe`\|`dispatch`), `workflow_inputs`(맵 또는 `k=v` 쉼표 구분), `labels`(문자열 배열), `checklist`(문자열 배열), `attachments`(`[{"title","url"}]`); 기존 행에 추가하려면 `{"append":true,"items":[...]}`), (해당 커넥터 연결 시) `#proj-strategy`, `#proj-canary-win`, `#proj-gitops`, `#proj-gitops-app`, `#proj-canary` | `#proj-submit-btn` |
+| 산출물 개방 구역 반출 | `/hub` | `#declass-case-input` | `#submit-declass-btn` |
+| 워크스페이스 구성 | `/settings` | `#workspace-name` (필수), `#workspace-id` (비우면 자동 생성), `#workspace-description` (워크스페이스 설명), `#workspace-repos` (저장소 칩 그룹, `nerv_workspace_overview`로 실제 저장소 ID 조회 후 쉼표 구분 지정), `#workspace-seats` (에이전트 칩 그룹, **최소 1개 필수**, `nerv_workspace_overview`로 실제 에이전트 ID 조회 후 쉼표 구분 지정), `#workspace-connectors` (이슈 동기화 커넥터 칩 그룹, 선택) | `#workspace-form` |
+| 런타임 보안 등급 / 스케줄러 | `/settings` | `#cfg-tier` (드롭다운), `#cfg-sched-enabled` (스위치), `#cfg-sched-autopropose` (스위치) | `#save-settings-btn` |
 | 저장소 추가 (`[repos.*]`) | `/settings` | `#add-repo-id`, `#add-repo-path` | `#add-repo-btn` |
 | 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider` (드롭다운), `#add-int-name`, `#add-int-url`, `#add-int-target`, `#add-int-auth` | `#add-int-btn` |
-| 사용자 계정 추가 | `/settings` | `#user-type` (드롭다운), `#user-subject`, `#user-role` (드롭다운), `#user-scope` (드롭다운), `#seat-owners` (담당 에이전트 칩 그룹) | `#user-form` |
+| 사용자 계정 추가 | `/settings` | `#user-type` (드롭다운), `#user-subject`, `#user-role` (드롭다운), `#user-scope` (드롭다운), `#seat-owners` (담당 에이전트 칩 그룹), `#user-workspaces` (워크스페이스 칩 그룹) | `#user-form` |
 | OIDC 로그인 설정 | `/settings` | `#oidc-issuer`, `#oidc-client`, `#oidc-callback` (주의: `#oidc-secret`은 민감 필드로 자동 입력 금지) | `#oidc-save` |
 
 ## 4. 핵심 워크플로 및 차단 규칙
 
 - **보안 구역 경계**: `secure`(보안 구역)와 `open`(개방 구역)은 엄격히 분리됩니다. 개방 구역 에이전트는 보안 구역 케이스/릴리즈를 조회하거나 수정할 수 없습니다.
-- **릴리즈 배포 차단 규칙**:
-  1. 필수 검증 단계(milestone)가 모두 `passed` 또는 수신함에서 승인된 `waived` 상태여야 합니다.
-  2. 후보 커밋(`candidate_sha`)이 바뀌거나 포함된 변경에 대응하는 검증이 빠지면 배포 준비가 차단됩니다.
-  3. 운영(`production`) 스테이지는 수신함에서 워크스페이스 관리자 배포 승인과 커밋 SHA 고정이 완료되어야 합니다.
-  4. 선행 스테이지(`upstream_targets`)가 지정된 스테이지는 선행 스테이지의 배포가 완료되어야 승격 배포할 수 있습니다.
+- **릴리즈 배포 및 승격 규칙**:
+  1. 필수 검증 관문(milestone)이 모두 `passed` 또는 수신함에서 승인된 `waived` 상태여야 합니다. 하나라도 `failed`이면 스테이지가 실패로 표시되고 승격이 차단됩니다.
+  2. 비운영(`staging`/`dev`) 스테이지는 선행 스테이지와 해당 스테이지의 모든 검증 관문이 통과하면 자동 승격(`AutoPromoteNonProdStages`)되며, 운영(`production`) 스테이지는 수신함에서 워크스페이스 관리자 배포 승인과 커밋 SHA 고정 후 수동 배포합니다.
+  3. 선행 스테이지(`upstream_targets`)가 지정된 스테이지는 선행 스테이지의 배포가 완료되어야 승격 배포할 수 있습니다.
+  4. 배포 스크립트나 워크플로 수정처럼 선행 스테이지와 무관한 변경은 전체 릴리즈 계획을 초기화하지 않고 **CI 카드의 `이 워크플로만 재실행`**(`POST /api/releases/{releaseID}/tests`) 또는 편집 화면의 **`초기화 시작 스테이지` (`reset_from_stage`)**로 해당 스테이지부터만 부분 재검증할 수 있습니다.
+  5. 각 검증 관문 카드(수동 및 CI 자동 모두)는 트렐로형 상세 모달에서 라벨, 마감일, 담당자, 인터랙티브 체크리스트, 댓글, 링크/파일 첨부를 관리할 수 있습니다.
 - **GitHub 거버넌스 MCP 도구**:
   - `nerv_github_issue_comment`, `nerv_github_issue_update`, `nerv_github_pr_inspect`, `nerv_github_pr_review`는 워크스페이스 범위와 `allow_outbound_push` 정책 안에서만 동작합니다.
 - **에이전트 응답 및 UI 가이드 원칙**:

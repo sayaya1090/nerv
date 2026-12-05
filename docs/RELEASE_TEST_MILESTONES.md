@@ -122,4 +122,10 @@ PR #128에서는 “실행 중 받은 지시가 같은 작업 폴더의 후속 �
 
 워크스페이스에서 배포 대상을 선택하면 콘솔은 그 대상에 설정된 저장소와 로컬 브랜치에서 후보 커밋을 제안한다. 다른 브랜치가 체크아웃되어 있어도 대상 브랜치를 사용한다. 해당 브랜치가 로컬에 없으면 후보 SHA를 직접 입력할 수 있다.
 
-롤백 정책이 `last_deployed_tag`이면 같은 워크스페이스·배포 대상·저장소에서 가장 최근에 배포를 완료한 릴리즈의 버전을 기준으로 사용한다. 자동 배포에서는 이전에 배포한 정확한 커밋을 우선 사용한다. 첫 배포이거나 롤백 정책이 `manual`이면 사용할 태그나 커밋을 입력한다. CLI에서도 배포 대상을 지정하면 동일한 정책을 적용한다.
+롤백 정책이 `last_deployed_tag`이면 같은 워크스페이스/배포 대상/저장소에서 가장 최근에 배포를 완료한 릴리즈의 버전을 기준으로 사용한다. 자동 배포에서는 이전에 배포한 정확한 커밋을 우선 사용한다. 첫 배포이거나 롤백 정책이 `manual`이면 사용할 태그나 커밋을 입력한다. CLI에서도 배포 대상을 지정하면 동일한 정책을 적용한다.
+
+### 워크플로 입력 변수, 체크리스트, 파일 첨부, 부분 재검증
+
+- **CI 파라미터 (`workflow_inputs`)**: `dispatch` 모드의 CI 검증 관문에 `workflow_inputs`를 지정하면 릴리즈 트리거 시 `{version}`, `{release_id}`, `{stage_id}`, `{candidate_sha}`, `{branch}`, `{last_deployed_tag}` 등 18종 내장 변수가 자동 치환되어 GitHub Actions / GitLab CI 입력으로 전달된다.
+- **검증 카드 협업 기능 (수동/자동 공통)**: 각 검증 관문 카드는 라벨(`labels`), 마감일(`due_date`), 담당자(`owner_seat`), 인터랙티브 체크리스트(`checklist`), 댓글(`comments`), 외부 링크 및 인증 파일 첨부(`POST /api/releases/{releaseID}/milestones/{milestoneID}/attachments`, `GET .../attachments/{fileID}`)를 지원한다. 수동 관문에서 첫 체크리스트 항목을 체크하면 상태가 `pending`에서 `running`으로 자동 전환된다.
+- **부분 재검증 및 워크플로 단위 재실행**: 배포 스크립트나 워크플로 수정처럼 선행 스테이지와 무관한 변경은 전체 릴리즈 계획을 초기화하지 않고 `POST /api/releases/{releaseID}/tests` (`stage_id`, `workflow`, `force`)로 개별 워크플로만 재실행하거나, 릴리즈 편집 시 `reset_from_stage`를 지정해 선택한 스테이지부터만 재검증할 수 있다.

@@ -16,8 +16,11 @@
 - 각 스테이지에 `upstream_targets`를 지정해 선행 스테이지 의존성 DAG를 구성한다. 저장 시 백엔드(`UpsertProject`)가 순환 의존을 검증하며, 편집 UI에서도 하위 스테이지는 선택 목록에서 제외한다.
 - 릴리즈는 `target_ids`(포함 스테이지 목록), `stage_states`(스테이지별 배포 상태), `stage_strategies`(GitOps/카나리 커넥터 연결 시 스테이지별 전략)를 보관한다.
 - `DeployReleaseStage`는 지정한 스테이지의 모든 선행 스테이지가 배포 완료(`released`)되었는지 검증한 뒤 스테이지별 배포를 진행한다.
+- 비운영(`staging`/`dev`) 스테이지는 선행 스테이지 완료 및 해당 스테이지의 모든 검증 관문 통과 시 `AutoPromoteNonProdStages`로 자동 승격되며, 운영(`production`) 스테이지는 수신함 관리자 승인 후 수동 배포한다.
+- 스테이지 검증 관문(`ProjectMilestoneSpec`)은 수동 및 CI 자동 관문 모두에 `labels`, `checklist`, `attachments`(링크/런북)를 템플릿으로 선언할 수 있으며, CI 자동(`dispatch`) 관문에는 `{version}`, `{stage_id}`, `{candidate_sha}` 등 18종 치환 변수를 쓰는 `workflow_inputs`를 지정할 수 있다.
+- 릴리즈 계획 수정(`PATCH /api/releases/{releaseID}`) 시 `reset_from_stage`와 `reset_reason`을 지정하면 선행 스테이지의 통과 이력과 체크리스트를 유지한 채 선택한 스테이지부터만 재검증할 수 있으며, `POST /api/releases/{releaseID}/tests` (`stage_id`, `workflow`, `force`)로 개별 워크플로만 강제 재실행할 수 있다.
 - GitOps나 카나리 커넥터가 설정되지 않은 환경에서는 롤링/카나리/블루-그린 전략 선택 UI와 배지를 숨겨 배포 스크립트와의 혼선을 줄인다.
-- 에이전트 독(`nerv_ui_guide` `fill`)은 `#proj-upstream-targets` 선행 스테이지 칩과 `#proj-milestones` JSON 동적 행 입력을 모두 지원한다.
+- 에이전트 독(`nerv_ui_guide` `fill`)은 `#proj-upstream-targets` 선행 스테이지 칩과 `#proj-milestones` JSON 동적 행 입력(`workflow_inputs`, `labels`, `checklist`, `attachments` 포함)을 모두 지원한다.
 
 ## 배포 실행 방식 (`sync` vs `record`)
 
