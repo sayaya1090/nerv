@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -107,7 +108,17 @@ func (s *Service) StartReleaseTests(ctx context.Context, id string, retry bool, 
 		if err := s.recordTestDispatch(ctx, r, m.Workflow, last, receipt); err != nil {
 			return err
 		}
-		sendErr := dispatch.DispatchReleaseWorkflow(ctx, m.Workflow, branch, r.Deployment.CandidateSHA)
+		stageProj := p
+		if m.StageID != "" {
+			if sp, hasSP := s.GetProject(m.StageID, r.Zone); hasSP {
+				stageProj = sp
+			}
+		}
+		expandedInputs, expErr := delivery.ExpandWorkflowInputs(m.WorkflowInputs, buildWorkflowInputVars(r, stageProj, m, branch))
+		if expErr != nil {
+			return expErr
+		}
+		sendErr := dispatch.DispatchReleaseWorkflow(ctx, m.Workflow, branch, r.Deployment.CandidateSHA, expandedInputs)
 		final := receipt
 		final.State = "accepted"
 		if sendErr != nil {
@@ -174,3 +185,53 @@ func (s *Service) RecoverReleaseTests(ctx context.Context) error {
 type UnconfirmedTestRequest struct{ Token, Workflow string }
 
 func (e *UnconfirmedTestRequest) Error() string { return "no new CI run observed for " + e.Workflow }
+
+func buildWorkflowInputVars(r delivery.Release, stage delivery.Project, m delivery.TestMilestone, branch string) map[string]string {
+	sha := strings.TrimSpace(r.Deployment.CandidateSHA)
+	shortSHA := sha
+	if len(shortSHA) > 7 {
+		shortSHA = shortSHA[:7]
+	}
+	stageID := strings.TrimSpace(m.StageID)
+	if stageID == "" {
+		stageID = stage.ProjectID
+	}
+	stageName := strings.TrimSpace(stage.Name)
+	if stageName == "" {
+		stageName = stageID
+	}
+	env := string(stage.DefaultEnvironment)
+	if env == "" {
+		env = string(r.Deployment.Environment)
+	}
+	strategy := string(r.Deployment.Strategy)
+	if r.StageStrategies != nil && stageID != "" && r.StageStrategies[stageID] != "" {
+		strategy = string(r.StageStrategies[stageID])
+	} else if stage.DefaultStrategy != "" && strategy == "" {
+		strategy = string(stage.DefaultStrategy)
+	}
+	repoID := strings.TrimSpace(r.TargetRepoID)
+	if repoID == "" {
+		repoID = stage.RepoID
+	}
+	return map[string]string{
+		"release_id":       r.ReleaseID,
+		"version":          r.Version,
+		"title":            r.Title,
+		"release_date":     r.ReleaseDate,
+		"candidate_sha":    sha,
+		"short_sha":        shortSHA,
+		"previous_tag":     strings.TrimSpace(r.Deployment.RollbackRef),
+		"stage_id":         stageID,
+		"stage_name":       stageName,
+		"environment":      env,
+		"strategy":         strategy,
+		"repo_id":          repoID,
+		"branch":           strings.TrimSpace(branch),
+		"gate_id":          m.MilestoneID,
+		"gate_title":       m.Title,
+		"test_environment": m.Environment,
+		"included_cases":   strings.Join(r.IncludedCases, ","),
+		"included_issues":  strings.Join(r.IncludedIssue, ","),
+	}
+}

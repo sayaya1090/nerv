@@ -458,6 +458,16 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 			m.Environment = spec.Environment
 			m.TestKind = spec.TestKind
 			m.RequiredJobs = maps.Clone(spec.Platforms)
+			if len(spec.WorkflowInputs) > 0 || len(m.WorkflowInputs) > 0 {
+				merged := maps.Clone(spec.WorkflowInputs)
+				if merged == nil {
+					merged = make(map[string]string, len(m.WorkflowInputs))
+				}
+				for k, v := range m.WorkflowInputs {
+					merged[k] = v
+				}
+				m.WorkflowInputs = merged
+			}
 			m.Report, m.Required = spec.Report, slices.Clone(spec.Required)
 			m.VerifiedSHA = ""
 			if !slices.Contains(rel.Deployment.RequiredWorkflows, spec.Workflow) {

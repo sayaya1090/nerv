@@ -410,7 +410,7 @@ type WorkBranchPusher interface {
 
 // ReleaseWorkflowDispatcher starts a configured workflow for a candidate at a named ref.
 type ReleaseWorkflowDispatcher interface {
-	DispatchReleaseWorkflow(ctx context.Context, workflow, ref, sha string) error
+	DispatchReleaseWorkflow(ctx context.Context, workflow, ref, sha string, inputs map[string]string) error
 }
 
 // KnowledgeDocProvider is implemented by document/runbook connectors (e.g. Confluence)

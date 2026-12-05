@@ -884,7 +884,7 @@ func (g *GitHubConnector) FetchReleaseJobs(ctx context.Context, check delivery.C
 
 // DispatchReleaseWorkflow uses the configured branch only when it still points
 // to the candidate. A branch moving after dispatch cannot satisfy the SHA gate.
-func (g *GitHubConnector) DispatchReleaseWorkflow(ctx context.Context, workflow, branch, sha string) error {
+func (g *GitHubConnector) DispatchReleaseWorkflow(ctx context.Context, workflow, branch, sha string, inputs map[string]string) error {
 	if !g.prof.AllowOutboundPush {
 		return errors.New("release workflow dispatch requires allow_outbound_push")
 	}
@@ -899,7 +899,11 @@ func (g *GitHubConnector) DispatchReleaseWorkflow(ctx context.Context, workflow,
 	if sha == "" || !strings.EqualFold(commit.SHA, sha) {
 		return errors.New("workflow ref no longer matches candidate SHA")
 	}
-	return g.doPOST(ctx, fmt.Sprintf("%s/repos/%s/actions/workflows/%s/dispatches", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(file)), map[string]string{"ref": branch})
+	body := map[string]any{"ref": branch}
+	if len(inputs) > 0 {
+		body["inputs"] = inputs
+	}
+	return g.doPOST(ctx, fmt.Sprintf("%s/repos/%s/actions/workflows/%s/dispatches", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(file)), body)
 }
 
 // CreatePullRequest opens a GitHub Pull Request for a NERV-managed work branch, or reuses an

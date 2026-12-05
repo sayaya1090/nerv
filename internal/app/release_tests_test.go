@@ -21,9 +21,10 @@ import (
 // used by the built-in GitHub and GitLab adapters.
 type labCI struct {
 	port.ExternalConnector
-	state delivery.CIStatusState
-	jobs  map[string]bool
-	calls int
+	state      delivery.CIStatusState
+	jobs       map[string]bool
+	calls      int
+	lastInputs map[string]string
 }
 
 func (*labCI) Name() string                { return "lab" }
@@ -41,8 +42,9 @@ func (c *labCI) FetchCommitCIStatus(_ context.Context, sha string, _ []string) (
 func (c *labCI) FetchReleaseJobs(context.Context, delivery.CIWorkflowCheck) (map[string]bool, error) {
 	return c.jobs, nil
 }
-func (c *labCI) DispatchReleaseWorkflow(context.Context, string, string, string) error {
+func (c *labCI) DispatchReleaseWorkflow(_ context.Context, _ string, _ string, _ string, inputs map[string]string) error {
 	c.calls++
+	c.lastInputs = inputs
 	return nil
 }
 
@@ -54,7 +56,7 @@ func TestReleaseCandidateRequiresUserDefinedJobs(t *testing.T) {
 	}
 	ci := &labCI{state: delivery.CIStatusMissing}
 	s := app.NewService(st, nil).WithConnectors(map[string]port.ExternalConnector{"lab": ci})
-	p := delivery.Project{ProjectID: "controller", RepoID: "board", Zone: zone.Open, DefaultBranch: "next", CIConnector: "lab", Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: "bench", Title: "Cold boot", Workflow: "power-cycle", Trigger: "dispatch", Mode: "ci_auto", Environment: "chamber-43", TestKind: "thermal cycling", Platforms: map[string]string{"rev-c": "bench-12", "rev-d": "bench-13"}}}}
+	p := delivery.Project{ProjectID: "controller", RepoID: "board", Zone: zone.Open, DefaultBranch: "next", CIConnector: "lab", Milestones: []delivery.ProjectMilestoneSpec{{MilestoneID: "bench", Title: "Cold boot", Workflow: "power-cycle", Trigger: "dispatch", Mode: "ci_auto", Environment: "chamber-43", TestKind: "thermal cycling", Platforms: map[string]string{"rev-c": "bench-12", "rev-d": "bench-13"}, WorkflowInputs: map[string]string{"target_version": "rel-{version}", "stage": "{stage_id}", "sha7": "{short_sha}", "dry_run": "false"}}}}
 	if _, err = s.UpsertProject(ctx, p); err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +88,9 @@ func TestReleaseCandidateRequiresUserDefinedJobs(t *testing.T) {
 	}
 	if ci.calls != 1 {
 		t.Fatalf("expected a single dispatch, got %d", ci.calls)
+	}
+	if ci.lastInputs["target_version"] != "rel-1" || ci.lastInputs["stage"] != "controller" || ci.lastInputs["sha7"] != "aaaaaaa" || ci.lastInputs["dry_run"] != "false" {
+		t.Fatalf("unexpected expanded workflow inputs: %+v", ci.lastInputs)
 	}
 	if _, _, err = s.UpdateReleaseMilestone(ctx, r.ReleaseID, "bench", delivery.MilestonePassed, "", "", "operator"); err == nil {
 		t.Fatal("manual pass accepted")

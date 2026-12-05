@@ -35,6 +35,7 @@ final class ReleaseProjects {
         String mode;
         String workflow;
         String platformsCsv;
+        String workflowInputsCsv = "";
         String report = "";
         final List<JSONObject> required = new ArrayList<>();
         String environment = "", testKind = "", trigger = "observe";
@@ -105,6 +106,7 @@ final class ReleaseProjects {
             draft.environment = str(ms, "environment");
             draft.testKind = str(ms, "test_kind");
             draft.trigger = str(ms, "trigger");
+            draft.workflowInputsCsv = formatPlatformsCsv(obj(ms, "workflow_inputs"));
             draft.report = str(ms, "report");
             draft.required.addAll(objects(ms, "required"));
         }
@@ -226,7 +228,7 @@ final class ReleaseProjects {
             Icons.inline(emptyCard, Icons.FOLDER_OPEN);
             add(emptyCard, "h3", Labels.t("releases.proj.emptyTitle", "등록된 배포 스테이지가 없습니다"));
             add(emptyCard, "p", Labels.t("releases.proj.emptyDesc",
-                    "릴리즈 저장소를 선택하면 커넥터와 검증 마일스톤을 자동으로 추천해 드립니다. 한 번 추가하면 릴리즈를 1클릭으로 시작할 수 있습니다."));
+                    "릴리즈 저장소를 선택하면 커넥터와 검증 관문을 자동으로 추천해 드립니다. 한 번 추가하면 릴리즈를 1클릭으로 시작할 수 있습니다."));
             if (canManage) {
                 String first = allRepos.isEmpty() ? "" : allRepos.get(0);
                 actionWithIcon(emptyCard, Labels.t("releases.proj.emptyCta", "배포 스테이지 추가"),
@@ -318,10 +320,10 @@ final class ReleaseProjects {
                     + (msFile.isEmpty() ? ".nerv/release-milestones.toml" : msFile));
             srcChip.className = "badge neutral";
         } else if (milestones.isEmpty()) {
-            add(msBox, "span", Labels.t("releases.proj.msEmpty", "기본 검증 마일스톤 없음 (릴리즈 생성 시 기본값 적용)"))
+            add(msBox, "span", Labels.t("releases.proj.msEmpty", "등록된 검증 관문 없음 (릴리즈 생성 시 기본값 적용)"))
                     .className = "proj-ms-muted";
         } else {
-            add(msBox, "span", Labels.t("releases.proj.msLabel", "검증 마일스톤")).className = "proj-ms-title";
+            add(msBox, "span", Labels.t("releases.proj.msLabel", "검증 관문")).className = "proj-ms-title";
             for (JSONObject ms : milestones) {
                 String mt = str(ms, "title").trim();
                 if (mt.isEmpty()) mt = str(ms, "milestone_id").trim();
@@ -658,7 +660,7 @@ final class ReleaseProjects {
             String msFileVal = curState[7];
             String msDesc = draftMilestoneSource.startsWith("repo_file")
                     ? "저장소 파일 (" + (msFileVal.isEmpty() ? ".nerv/release-milestones.toml" : msFileVal) + ")"
-                    : ("마일스톤 " + draftMilestones.size() + "개");
+                    : ("검증 항목 " + draftMilestones.size() + "개");
 
             recSummaryEl.innerHTML = "";
             recPill(recSummaryEl, "브랜치", br.isEmpty() ? "main" : br, true);
@@ -670,12 +672,12 @@ final class ReleaseProjects {
             if (!pl.isEmpty()) recPill(recSummaryEl, "에이전트", pl, true);
             recPill(recSummaryEl, "검증", msDesc, true);
 
-            advSummaryEl.textContent = Labels.t("releases.proj.advToggle", "세부 파이프라인 / 마일스톤 설정")
+            advSummaryEl.textContent = Labels.t("releases.proj.advToggle", "세부 파이프라인 / 검증 관문 설정")
                     + " (" + (br.isEmpty() ? "main" : br)
-                    + " · " + (env.isEmpty() ? "prod" : env)
-                    + " · " + strategyLabel(strat)
-                    + (ci.isEmpty() ? "" : " · CI: " + ci)
-                    + " · " + msDesc + ")";
+                    + " / " + (isProdSummary ? "운영" : "스테이징")
+                    + " / " + strategyLabel(strat)
+                    + (ci.isEmpty() ? "" : " / CI: " + ci)
+                    + " / " + msDesc + ")";
         };
 
         Runnable syncSourceVisibility = () -> {
@@ -701,7 +703,7 @@ final class ReleaseProjects {
 
                 HTMLElement top = add(row, "div", "");
                 top.className = "proj-ms-card-top";
-                HTMLElement mTitleEl = textField(top, "", Labels.t("releases.proj.msTitle", "마일스톤 이름"), "예: 크로스 플랫폼 E2E", m.title);
+                HTMLElement mTitleEl = textField(top, "", Labels.t("releases.proj.msTitle", "검증 항목 이름"), "예: 크로스 플랫폼 E2E", m.title);
                 mTitleEl.addEventListener("input", e -> m.title = fieldValue(mTitleEl).trim());
 
                 HTMLElement mModeEl = selectField(top, "", Labels.t("releases.proj.msMode", "방식"), m.mode, Arrays.asList("ci_auto", "manual"), false);
@@ -738,6 +740,37 @@ final class ReleaseProjects {
                 HTMLElement trigger = selectField(sub, "", Labels.t("releases.testTrigger", "CI 실행 방식"), m.trigger,
                         Arrays.asList("observe", "dispatch"), false);
                 trigger.addEventListener("change", e -> m.trigger = fieldValue(trigger));
+
+                HTMLElement inputsWrap = add(sub, "div", "");
+                inputsWrap.className = "proj-field-with-chips form-span-full";
+                HTMLElement mInputsEl = textField(inputsWrap, "", Labels.t("releases.proj.msWorkflowInputs", "CI 워크플로 파라미터 (key=value, 상수 또는 {변수명})"),
+                        "version={version}, stage={stage_id}, sha={short_sha}, dry_run=false", m.workflowInputsCsv);
+                mInputsEl.addEventListener("input", e -> m.workflowInputsCsv = fieldValue(mInputsEl).trim());
+                HTMLElement varChips = add(inputsWrap, "div", "");
+                varChips.className = "proj-mini-chips";
+                String[] predefinedVars = new String[]{
+                        "version", "candidate_sha", "short_sha", "stage_id", "environment",
+                        "branch", "release_id", "previous_tag", "strategy", "gate_id"
+                };
+                for (String vName : predefinedVars) {
+                    miniChip(varChips, "{" + vName + "}", () -> {
+                        String cur = fieldValue(mInputsEl);
+                        String trimmed = cur == null ? "" : cur.trim();
+                        String next;
+                        if (trimmed.isEmpty()) {
+                            next = vName + "={" + vName + "}";
+                        } else if (trimmed.endsWith("=") || trimmed.endsWith("-") || trimmed.endsWith("_") || trimmed.endsWith("/")) {
+                            next = cur + "{" + vName + "}";
+                        } else if (trimmed.endsWith(",")) {
+                            next = trimmed + " " + vName + "={" + vName + "}";
+                        } else {
+                            next = trimmed + ", " + vName + "={" + vName + "}";
+                        }
+                        m.workflowInputsCsv = next;
+                        setFieldValue(mInputsEl, next);
+                    });
+                }
+
                 HTMLElement platWrap = add(sub, "div", "");
                 platWrap.className = "proj-field-with-chips";
                 HTMLElement mPlatEl = textField(platWrap, "", Labels.t("releases.proj.msPlatforms", "플랫폼 매핑 (선택, os=job)"), "linux=e2e-linux, macos=e2e-macos", m.platformsCsv);
@@ -948,6 +981,10 @@ final class ReleaseProjects {
                     JSONObject platMap = parsePlatformsCsv(m.platformsCsv);
                     if (platMap != null) {
                         mo.put("platforms", platMap);
+                    }
+                    JSONObject wfInputsMap = parsePlatformsCsv(m.workflowInputsCsv);
+                    if (wfInputsMap != null) {
+                        mo.put("workflow_inputs", wfInputsMap);
                     }
                     msArr.set(idx++, mo);
                 }

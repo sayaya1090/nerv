@@ -2120,7 +2120,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       artifact_uri: String(artifactUri || "").trim(),
       waive_decision_id: String(waiveDecisionId || "").trim()
     }, {
-      workspaceCreate:Boolean(workspaceID), doneNotice: t("shell.done.milestone_updated", "마일스톤 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
+      workspaceCreate:Boolean(workspaceID), doneNotice: t("shell.done.milestone_updated", "검증 항목 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
     });
   }
   function requestReleaseDeploy(releaseId, caseId, candidateSha) {
@@ -2137,7 +2137,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       case_id: String(caseId || "").trim(),
       reason: String(reason || "").trim()
     }, {
-      workspaceCreate:Boolean(workspaceID), doneNotice: res => t("shell.done.waive_requested", "마일스톤 면제를 요청했습니다 ({id}).", {id: res?.decision_id || milestoneId})
+      workspaceCreate:Boolean(workspaceID), doneNotice: res => t("shell.done.waive_requested", "검증 관문 면제를 요청했습니다 ({id}).", {id: res?.decision_id || milestoneId})
     });
   }
   function saveTeamRoles(zone, revision, text) { return postManagerAction("/api/team-roles", {zone, revision, text}, {doneNotice:t("roles.saved","업무 분장을 저장했습니다.")}); }

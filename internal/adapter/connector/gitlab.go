@@ -853,7 +853,7 @@ func glStatusIsInProgress(status string) bool {
 
 // GitLab dispatches pipelines, with environment-specific jobs selected by the
 // repository CI definition. Individual status names remain observe-only.
-func (g *GitLabConnector) DispatchReleaseWorkflow(ctx context.Context, workflow, branch, sha string) error {
+func (g *GitLabConnector) DispatchReleaseWorkflow(ctx context.Context, workflow, branch, sha string, inputs map[string]string) error {
 	if !g.prof.AllowOutboundPush {
 		return fmt.Errorf("pipeline dispatch requires allow_outbound_push")
 	}
@@ -868,7 +868,20 @@ func (g *GitLabConnector) DispatchReleaseWorkflow(ctx context.Context, workflow,
 	if sha == "" || !strings.EqualFold(commit.ID, sha) {
 		return fmt.Errorf("pipeline ref no longer matches candidate SHA")
 	}
-	return g.doPOST(ctx, base+"/pipeline", map[string]string{"ref": branch})
+	body := map[string]any{"ref": branch}
+	if len(inputs) > 0 {
+		keys := make([]string, 0, len(inputs))
+		for k := range inputs {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		vars := make([]map[string]string, 0, len(keys))
+		for _, k := range keys {
+			vars = append(vars, map[string]string{"key": k, "value": inputs[k]})
+		}
+		body["variables"] = vars
+	}
+	return g.doPOST(ctx, base+"/pipeline", body)
 }
 
 // CreatePullRequest opens a GitLab Merge Request for a NERV-managed work branch, or reuses an

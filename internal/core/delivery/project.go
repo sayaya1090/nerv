@@ -38,9 +38,10 @@ type ProjectMilestoneSpec struct {
 	Title       string            `json:"title"`
 	Mode        string            `json:"mode,omitempty"`      // "manual" | "ci_auto"
 	Workflow    string            `json:"workflow,omitempty"`  // CI workflow path/name when mode == "ci_auto"
-	Trigger     string            `json:"trigger,omitempty"`   // "observe" (default) | "dispatch"
-	Report      string            `json:"report,omitempty"`    // normalized report filename
-	Platforms   map[string]string `json:"platforms,omitempty"` // platform -> CI job name
+	Trigger        string            `json:"trigger,omitempty"`         // "observe" (default) | "dispatch"
+	Report         string            `json:"report,omitempty"`          // normalized report filename
+	Platforms      map[string]string `json:"platforms,omitempty"`       // platform -> CI job name
+	WorkflowInputs map[string]string `json:"workflow_inputs,omitempty"` // CI workflow dispatch inputs (constants or {var} templates)
 }
 
 // Project groups a repository, CI/GitOps/canary/doc connectors, default planner seat,
@@ -151,6 +152,16 @@ func NormalizeProject(p Project) Project {
 				}
 				m.Platforms = pm
 			}
+			if len(m.WorkflowInputs) > 0 {
+				wm := make(map[string]string, len(m.WorkflowInputs))
+				for k, v := range m.WorkflowInputs {
+					ck, cv := strings.TrimSpace(k), strings.TrimSpace(v)
+					if ck != "" {
+						wm[ck] = cv
+					}
+				}
+				m.WorkflowInputs = wm
+			}
 			cleaned = append(cleaned, m)
 		}
 		p.Milestones = cleaned
@@ -211,6 +222,9 @@ func ValidateProject(p Project) error {
 		}
 		seen[m.MilestoneID] = true
 		if err := m.validateReport(); err != nil {
+			return fmt.Errorf("milestone %s: %w", m.MilestoneID, err)
+		}
+		if err := ValidateWorkflowInputTemplates(m.WorkflowInputs); err != nil {
 			return fmt.Errorf("milestone %s: %w", m.MilestoneID, err)
 		}
 		switch m.Mode {
@@ -295,4 +309,64 @@ func (p Project) LastDeployedCommit(releases map[string]Release) string {
 		return chosen.Deployment.CandidateSHA
 	}
 	return ""
+}
+
+// PredefinedWorkflowInputVars lists all supported {variable} placeholders for CI workflow_inputs.
+var PredefinedWorkflowInputVars = map[string]bool{
+	"release_id":       true,
+	"version":          true,
+	"title":            true,
+	"release_date":     true,
+	"candidate_sha":    true,
+	"short_sha":        true,
+	"previous_tag":     true,
+	"stage_id":         true,
+	"stage_name":       true,
+	"environment":      true,
+	"strategy":         true,
+	"repo_id":          true,
+	"branch":           true,
+	"gate_id":          true,
+	"gate_title":       true,
+	"test_environment": true,
+	"included_cases":   true,
+	"included_issues":  true,
+}
+
+var workflowVarPattern = regexp.MustCompile(`\{([a-zA-Z0-9_]+)\}`)
+
+// ValidateWorkflowInputTemplates rejects unknown {var} placeholders at configuration time.
+func ValidateWorkflowInputTemplates(inputs map[string]string) error {
+	for k, tmpl := range inputs {
+		if strings.TrimSpace(k) == "" {
+			return errors.New("workflow_inputs key cannot be empty")
+		}
+		for _, m := range workflowVarPattern.FindAllStringSubmatch(tmpl, -1) {
+			if len(m) < 2 {
+				continue
+			}
+			if !PredefinedWorkflowInputVars[m[1]] {
+				return fmt.Errorf("workflow_inputs[%s]: unknown variable {%s}", k, m[1])
+			}
+		}
+	}
+	return nil
+}
+
+// ExpandWorkflowInputs resolves {variable} placeholders against vars while preserving constants.
+func ExpandWorkflowInputs(templates map[string]string, vars map[string]string) (map[string]string, error) {
+	if len(templates) == 0 {
+		return nil, nil
+	}
+	if err := ValidateWorkflowInputTemplates(templates); err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(templates))
+	for k, tmpl := range templates {
+		out[k] = workflowVarPattern.ReplaceAllStringFunc(tmpl, func(match string) string {
+			name := match[1 : len(match)-1]
+			return vars[name]
+		})
+	}
+	return out, nil
 }

@@ -1514,7 +1514,7 @@ public class Releases implements EntryPoint {
         if (allMilestones.isEmpty() && hiddenFinalized > 0) {
             HTMLElement bar = add(root(), "div", "");
             bar.className = "flow-panel rel-archive-bar";
-            add(bar, "span", "진행 중인 테스트 마일스톤이 없습니다. (종료된 릴리즈 관문 " + hiddenFinalized + "건 아카이브됨)");
+            add(bar, "span", "진행 중인 검증 항목이 없습니다. (종료된 릴리즈 관문 " + hiddenFinalized + "건 아카이브됨)");
             action(bar, "종료된 관문 보기", () -> {
                 showFinalizedMilestones = true;
                 if (!lastSource.isEmpty()) render(lastSource, lastDetail);
@@ -1525,7 +1525,7 @@ public class Releases implements EntryPoint {
         HTMLElement lanes = kanbanBoard(
                 root(),
                 "TEST MILESTONE KANBAN",
-                Labels.t("releases.s018", "테스트 마일스톤 검증 관문 칸반"),
+                Labels.t("releases.s018", "검증 관문 보드"),
                 Labels.t("releases.s019", "총 ") + allMilestones.size() + Labels.t("releases.s020", "개 관문"),
                 "milestone-board"
         );
@@ -1630,6 +1630,14 @@ public class Releases implements EntryPoint {
                     fieldExternalLink(card, "CI", wfName, wfUrl);
                 } else {
                     field(card, "CI", wfName);
+                }
+                JSONObject wfInputs = obj(m, "workflow_inputs");
+                if (wfInputs != null && !wfInputs.keySet().isEmpty()) {
+                    List<String> kvList = new ArrayList<>();
+                    for (String k : wfInputs.keySet()) {
+                        kvList.add(k + "=" + str(wfInputs, k));
+                    }
+                    field(card, Labels.t("releases.workflowInputs", "CI 파라미터"), String.join(", ", kvList));
                 }
                 if (!stageLocked) {
                     JSONObject receipt = dispatches.get(i);

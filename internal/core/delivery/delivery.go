@@ -268,9 +268,10 @@ type TestMilestone struct {
 	Trigger      string            `json:"trigger,omitempty"`
 	Workflow     string            `json:"workflow,omitempty"`
 	Environment  string            `json:"environment,omitempty"`
-	TestKind     string            `json:"test_kind,omitempty"`
-	RequiredJobs map[string]string `json:"required_jobs,omitempty"`
-	VerifiedSHA  string            `json:"verified_sha,omitempty"`
+	TestKind       string            `json:"test_kind,omitempty"`
+	RequiredJobs   map[string]string `json:"required_jobs,omitempty"`
+	WorkflowInputs map[string]string `json:"workflow_inputs,omitempty"`
+	VerifiedSHA    string            `json:"verified_sha,omitempty"`
 
 	MilestoneID     string          `json:"milestone_id"`
 	StageID         string          `json:"stage_id,omitempty"`
