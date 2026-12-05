@@ -281,8 +281,9 @@ final class ReleaseProjects {
 
         HTMLElement badges = add(cardHead, "div", "");
         badges.className = "proj-card-badges";
-        HTMLElement envBadge = add(badges, "span", env.toUpperCase());
-        envBadge.className = "badge " + ("prod".equalsIgnoreCase(env) ? "active" : "neutral");
+        boolean isProdCard = "production".equalsIgnoreCase(env) || "prod".equalsIgnoreCase(env);
+        HTMLElement envBadge = add(badges, "span", isProdCard ? "운영 (승인 배포)" : "스테이징 (자동 승격)");
+        envBadge.className = "badge " + (isProdCard ? "active" : "neutral");
         HTMLElement stratBadge = add(badges, "span", strategyLabel(strategy));
         stratBadge.className = "badge neutral";
         if (!enabled) {
@@ -537,15 +538,15 @@ final class ReleaseProjects {
         deployGrid.className = "proj-form-grid";
 
         String initBranch = isUpdate && !str(editing, "default_branch").trim().isEmpty() ? str(editing, "default_branch").trim() : recBranch;
-        HTMLElement branchInput = textField(deployGrid, "proj-branch", Labels.t("releases.proj.branch", "기본 브랜치"), "main", initBranch);
+        HTMLElement branchInput = textField(deployGrid, "proj-branch", Labels.t("releases.proj.branch", "배포 브랜치"), "main", initBranch);
 
         String initEnv = isUpdate && !str(editing, "default_environment").trim().isEmpty() ? str(editing, "default_environment").trim() : "production";
         HTMLElement envSelect = add(deployGrid, "md-outlined-select", "");
         envSelect.id = "proj-env";
-        envSelect.setAttribute("label", Labels.t("releases.proj.env", "환경 및 승인 정책"));
+        envSelect.setAttribute("label", Labels.t("releases.proj.env", "배포 승인 정책"));
         String[][] envOpts = new String[][]{
-                {"production", "운영 (관리자 배포 승인 및 커밋 SHA 고정 필수)"},
-                {"staging", "스테이징 (마일스톤 통과 후 별도 승인 없이 배포)"}
+                {"production", "운영 (승인 후 수동 배포)"},
+                {"staging", "스테이징 (관문 통과 시 자동 승격)"}
         };
         for (String[] eo : envOpts) {
             HTMLElement opt = add(envSelect, "md-select-option", "");
@@ -661,7 +662,8 @@ final class ReleaseProjects {
 
             recSummaryEl.innerHTML = "";
             recPill(recSummaryEl, "브랜치", br.isEmpty() ? "main" : br, true);
-            recPill(recSummaryEl, "환경/전략", (env.isEmpty() ? "prod" : env) + " · " + strategyLabel(strat), true);
+            boolean isProdSummary = "production".equalsIgnoreCase(env) || "prod".equalsIgnoreCase(env) || env.isEmpty();
+            recPill(recSummaryEl, "승인 정책 / 전략", (isProdSummary ? "운영 (승인 배포)" : "스테이징 (자동 승격)") + " / " + strategyLabel(strat), true);
             recPill(recSummaryEl, "CI", ci.isEmpty() ? "미연결" : ci, !ci.isEmpty());
             if (!goConn.isEmpty()) recPill(recSummaryEl, "GitOps", goConn, true);
             if (!canConn.isEmpty()) recPill(recSummaryEl, "카나리아", canConn, true);

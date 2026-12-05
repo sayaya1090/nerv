@@ -772,9 +772,9 @@ public class Releases implements EntryPoint {
                     add(top, "strong", pname.isEmpty() ? pid : pname).className = "kargo-node-title";
                     if (!penv.isEmpty()) {
                         boolean isProdEnv = "production".equals(penv) || "prod".equals(penv);
-                        HTMLElement eb = add(top, "span", isProdEnv ? "운영 (승인 필수)" : "스테이징 (즉시 배포)");
+                        HTMLElement eb = add(top, "span", isProdEnv ? "운영 (승인 배포)" : "스테이징 (자동 승격)");
                         eb.className = "badge " + (isProdEnv ? "active" : "neutral");
-                        eb.setAttribute("title", isProdEnv ? "결정 수신함의 관리자 배포 승인 및 커밋 SHA 일치 필수" : "검증 마일스톤 통과 후 별도 승인 없이 배포 가능");
+                        eb.setAttribute("title", isProdEnv ? "결정 수신함의 관리자 승인 및 커밋 SHA 일치 후 수동 배포" : "검증 관문 통과 시 자동 배포 후 다음 스테이지로 승격");
                     }
 
                     if (isSel && stageSupportsStrategy(p)) {
@@ -1938,9 +1938,9 @@ public class Releases implements EntryPoint {
                 String env = proj == null ? "" : str(proj, "default_environment").trim();
                 if (!env.isEmpty()) {
                     boolean isProdEnv = "production".equals(env) || "prod".equals(env);
-                    HTMLElement eb = add(top, "span", isProdEnv ? "운영 (승인 필수)" : "스테이징 (즉시 배포)");
+                    HTMLElement eb = add(top, "span", isProdEnv ? "운영 (승인 배포)" : "스테이징 (자동 승격)");
                     eb.className = "badge " + (isProdEnv ? "active" : "neutral");
-                    eb.setAttribute("title", isProdEnv ? "결정 수신함의 관리자 배포 승인 및 커밋 SHA 일치 필수" : "검증 마일스톤 통과 후 별도 승인 없이 배포 가능");
+                    eb.setAttribute("title", isProdEnv ? "결정 수신함의 관리자 승인 및 커밋 SHA 일치 후 수동 배포" : "검증 관문 통과 시 자동 배포 후 다음 스테이지로 승격");
                 }
 
                 // Live released freight & active candidate freight (stage-aware!)

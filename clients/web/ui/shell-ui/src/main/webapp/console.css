@@ -5345,7 +5345,9 @@ details.md-tool-call > summary.md-tool-summary:hover {
 }
 .kargo-graph-canvas {
   position: relative;
-  min-width: max-content;
+  width: max-content;
+  min-width: 100%;
+  margin: 0 auto;
 }
 .kargo-edges {
   position: absolute;
@@ -5376,15 +5378,16 @@ details.md-tool-call > summary.md-tool-summary:hover {
   position: relative;
   z-index: 1;
   display: flex;
+  justify-content: center;
   align-items: flex-start;
   gap: 64px;
-  padding: 4px 8px;
+  padding: 4px 16px;
 }
 .kargo-col {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  flex: 1 1 320px;
+  flex: 0 1 380px;
   min-width: 300px;
   max-width: 440px;
 }
