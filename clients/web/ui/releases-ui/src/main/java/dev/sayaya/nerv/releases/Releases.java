@@ -1323,7 +1323,8 @@ public class Releases implements EntryPoint {
 
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
-            JSONObject ready = obj(row, "readiness");
+            String cardStage = "__unassigned__".equals(selectedGraphStage) ? "" : selectedGraphStage;
+        JSONObject ready = stageReadinessFor(row, cardStage);
             if (r == null) continue;
             String rid = str(r, "release_id");
             if (archivedRelIds.contains(rid)) continue;
@@ -1845,7 +1846,7 @@ public class Releases implements EntryPoint {
             }
             if (!validUps.isEmpty()) {
                 for (String up : validUps) {
-                    edges.add(new String[]{"st:" + up, "st:" + pid, stageTone(stageReleases.get(pid))});
+                    edges.add(new String[]{"st:" + up, "st:" + pid, stageTone(stageReleases.get(pid), pid)});
                 }
             } else {
                 String repo = p != null ? str(p, "repo_id").trim() : "";
@@ -1853,7 +1854,7 @@ public class Releases implements EntryPoint {
                     repo = str(obj(stageReleases.get(pid).get(0), "release"), "target_repo_id").trim();
                 }
                 if (!repo.isEmpty()) {
-                    edges.add(new String[]{"wh:" + repo, "st:" + pid, stageTone(stageReleases.get(pid))});
+                    edges.add(new String[]{"wh:" + repo, "st:" + pid, stageTone(stageReleases.get(pid), pid)});
                 }
             }
         }
@@ -1907,7 +1908,7 @@ public class Releases implements EntryPoint {
                 String pid = ent.getKey();
                 JSONObject proj = stageById.get(pid);
                 List<JSONObject> rows = stageReleases.get(pid);
-                String tone = stageTone(rows);
+                String tone = stageTone(rows, pid);
                 boolean isSel = pid.equals(selectedGraphStage);
 
                 HTMLElement node = add(stCol, "div", "");
@@ -1956,7 +1957,7 @@ public class Releases implements EntryPoint {
                 List<String> blockingUps = new ArrayList<>();
                 if (activeRow != null) {
                     JSONObject ar = obj(activeRow, "release");
-                    JSONObject arReady = obj(activeRow, "readiness");
+                    JSONObject arReady = stageReadinessFor(activeRow, pid);
                     blockingUps = pendingUpstreamStages(ar, pid, proj);
                     HTMLElement cand = add(node, "div", "");
                     cand.className = "kargo-candidate";
@@ -1986,7 +1987,7 @@ public class Releases implements EntryPoint {
 
                 // Micro action footer on stage node (only when ready to deploy this stage)
                 if (canManage && !"__unassigned__".equals(pid)
-                        && activeRow != null && bool(obj(activeRow, "readiness"), "ready") && blockingUps.isEmpty()) {
+                        && activeRow != null && bool(stageReadinessFor(activeRow, pid), "ready") && blockingUps.isEmpty()) {
                     HTMLElement foot = add(node, "div", "");
                     foot.className = "kargo-node-actions";
                     JSONObject ar = obj(activeRow, "release");
@@ -2125,17 +2126,28 @@ public class Releases implements EntryPoint {
         return maxUp + 1;
     }
 
-    private String stageTone(List<JSONObject> rows) {
+    private JSONObject stageReadinessFor(JSONObject row, String stageId) {
+        if (row != null && stageId != null && !stageId.isEmpty() && !"__unassigned__".equals(stageId)) {
+            JSONObject srMap = obj(row, "stage_readiness");
+            if (srMap != null) {
+                JSONObject sr = obj(srMap, stageId);
+                if (sr != null) return sr;
+            }
+        }
+        return obj(row, "readiness");
+    }
+
+    private String stageTone(List<JSONObject> rows, String stageId) {
         if (rows == null || rows.isEmpty()) return "neutral";
         for (JSONObject row : rows) {
             String st = str(obj(row, "release"), "state");
             if (st.endsWith("_failed") || "rolled_back".equals(st)) return "error";
         }
-        JSONObject active = findFirstActive(rows);
+        JSONObject active = findFirstPendingForStage(rows, stageId);
         if (active != null) {
-            return bool(obj(active, "readiness"), "ready") ? "active" : "warn";
+            return bool(stageReadinessFor(active, stageId), "ready") ? "active" : "warn";
         }
-        if (findLatestByState(rows, "released") != null) return "done";
+        if (findLatestReleasedForStage(rows, stageId) != null) return "done";
         return "neutral";
     }
 
@@ -2345,7 +2357,8 @@ public class Releases implements EntryPoint {
 
     private void renderReleaseDetailCard(HTMLElement target, JSONObject row, List<JSONObject> cases, Map<String, JSONObject> stageById, boolean canManage, boolean canRevert, Set<String> archivedIds) {
         JSONObject r = obj(row, "release");
-        JSONObject ready = obj(row, "readiness");
+        String cardStage = "__unassigned__".equals(selectedGraphStage) ? "" : selectedGraphStage;
+        JSONObject ready = stageReadinessFor(row, cardStage);
         if (r == null) return;
         String state = str(r, "state");
         String relId = str(r, "release_id");

@@ -1885,9 +1885,10 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type releaseView struct {
-		Release                delivery.Release               `json:"release"`
-		Readiness              delivery.ReadinessReport       `json:"readiness"`
-		CIReport               *delivery.ReleaseCIReport      `json:"ci_report,omitempty"`
+		Release                delivery.Release                    `json:"release"`
+		Readiness              delivery.ReadinessReport            `json:"readiness"`
+		StageReadiness         map[string]delivery.ReadinessReport `json:"stage_readiness,omitempty"`
+		CIReport               *delivery.ReleaseCIReport           `json:"ci_report,omitempty"`
 		GitOpsReport           *delivery.ReleaseGitOpsReport  `json:"gitops_report,omitempty"`
 		CanaryReport           *delivery.ReleaseCanaryReport  `json:"canary_report,omitempty"`
 		PublishedDocs          []delivery.PublishedDocReceipt `json:"published_docs,omitempty"`
@@ -2010,9 +2011,25 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		var stageReadiness map[string]delivery.ReadinessReport
+		stageTargets := rel.TargetIDs
+		if len(stageTargets) == 0 && strings.TrimSpace(rel.ProjectID) != "" {
+			stageTargets = []string{strings.TrimSpace(rel.ProjectID)}
+		}
+		if len(stageTargets) > 0 {
+			stageReadiness = make(map[string]delivery.ReadinessReport, len(stageTargets))
+			for _, stID := range stageTargets {
+				stageEnv := rel.Deployment.Environment
+				if proj, ok := s.svc.GetProject(stID, rel.Zone); ok && proj.DefaultEnvironment != "" {
+					stageEnv = proj.DefaultEnvironment
+				}
+				stageReadiness[stID] = rel.CheckStageReadiness(stID, stageEnv, issues, resolved)
+			}
+		}
 		out = append(out, releaseView{
 			Release:                rel,
 			Readiness:              rel.CheckReadiness(issues, resolved),
+			StageReadiness:         stageReadiness,
 			CIReport:               ciRep,
 			GitOpsReport:           goRep,
 			CanaryReport:           canRep,
