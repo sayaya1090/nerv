@@ -6998,7 +6998,11 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   right: 16px;
   left: auto;
   bottom: 16px;
-  max-width: min(640px, calc(100vw - var(--nerv-rail-w, 96px) - 32px));
+  width: min(680px, calc(100vw - var(--nerv-rail-w, 96px) - 32px));
+  max-width: calc(100vw - var(--nerv-rail-w, 96px) - 32px);
+}
+.agent-dock.pos-right.collapsed .dock-input {
+  min-width: 220px;
 }
 @media (max-width: 960px) {
   body.dock-side-right:not(.dock-collapsed),
