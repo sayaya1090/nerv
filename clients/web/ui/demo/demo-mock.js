@@ -1028,7 +1028,7 @@
       }
     }
     const c09 = state.cases.find(c => c.case_id === "CASE-09");
-    if (c09 && c09.state === "integrating") {
+    if (c09 && c09.state === "integrating" && !state.agents.some(a => a.active_case_id === "CASE-09")) {
       c09.gates_passed = c09.gates_total; c09.state = "verified";
       broadcast({type: "gate.evaluated", case_id: c09.case_id, zone: c09.zone, data: {scope: "integration", passed: true}});
       broadcast({type: "hill.moved", case_id: c09.case_id, zone: c09.zone, data: {from: "integrating", to: "verified"}});
