@@ -413,6 +413,12 @@ type ReleaseWorkflowDispatcher interface {
 	DispatchReleaseWorkflow(ctx context.Context, workflow, ref, sha string, inputs map[string]string) error
 }
 
+// ReleaseRunDispatcher returns the provider's immutable run ID for this dispatch.
+type ReleaseRunDispatcher interface {
+	DispatchReleaseRun(ctx context.Context, workflow, ref, sha string, inputs map[string]string) (string, error)
+	FetchReleaseRun(ctx context.Context, workflow, sha, runID string) (delivery.CIWorkflowCheck, error)
+}
+
 // KnowledgeDocProvider is implemented by document/runbook connectors (e.g. Confluence)
 // to pin page versions and content hashes onto Case/Decision references without treating them as approved canon.
 type KnowledgeDocProvider interface {

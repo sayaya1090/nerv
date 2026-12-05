@@ -1,6 +1,8 @@
 package web
 
 import (
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -105,5 +107,16 @@ func TestSteeringOnlyChangeWakesDockHistory(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("another worker recorded a directive but the dock did not receive a change")
+	}
+}
+
+func TestStageReceiptKeepsPendingCIWatch(t *testing.T) {
+	rel := delivery.Release{State: delivery.ReleaseTesting, Deployment: delivery.DeploymentPlan{CandidateSHA: "a"}, TestSchedule: []delivery.TestMilestone{{StageID: "prod", Workflow: "ci.yml", Status: delivery.MilestonePending}}, TestDispatches: map[string]delivery.TestDispatch{"prod:ci.yml": {CandidateSHA: "a", State: "accepted", RunID: "42"}}}
+	if !releaseHasActiveCITests(rel) {
+		t.Fatal("CI watcher exited before stage run appeared")
+	}
+	rel.Deployment.CandidateSHA = "b"
+	if releaseHasActiveCITests(rel) {
+		t.Fatal("receipt from previous candidate kept watcher alive")
 	}
 }

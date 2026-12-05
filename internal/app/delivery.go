@@ -402,7 +402,7 @@ func (s *Service) readSecureCrossZoneIssueBindings() (map[string]string, error) 
 
 // PlanRelease records a new Release plan & test schedule atomically via CAS and publishes its initial Markdown deliverable to Artifact Hub.
 func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string, error) {
-	if rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
+	if len(rel.StageRollouts) > 0 || rel.Deployment.RollbackSHA != "" || rel.Deployment.Rollout != nil || rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack || rel.State == delivery.ReleaseDeployFailed || rel.State == delivery.ReleaseRollbackFailed {
 		return "", errors.New("deployment operations are created by the release executor")
 	}
 	if rel.State == "" {
@@ -1513,6 +1513,12 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 			return delivery.Release{}, err
 		}
 		observing := rel.State == delivery.ReleaseDeploying
+		if observing && observeID == "" {
+			return rel, fmt.Errorf("%w: deployment is already in progress", ErrInvalidReleaseState)
+		}
+		if observing && stageID == "" && len(rel.TargetIDs) > 1 {
+			return rel, errors.New("cannot identify stage of legacy rollout")
+		}
 		if (observing || rel.Deployment.Mode == "sync") && candidateSHA != "" && candidateSHA != rel.Deployment.CandidateSHA {
 			return rel, delivery.ErrDeployCandidateMismatch
 		}
@@ -1590,8 +1596,14 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 			}
 		}
 
+		targetMode := rel.Deployment.Mode
+		if targetStage != "" {
+			if proj, ok := s.GetProject(targetStage, rel.Zone); ok {
+				targetMode = proj.DeploymentMode
+			}
+		}
 		if !observing {
-			requireCI := rel.Deployment.Mode == "sync" && len(rel.Deployment.RequiredWorkflows) > 0
+			requireCI := targetMode == "sync" && len(rel.Deployment.RequiredWorkflows) > 0
 			if requireCI || slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
 				report, err := s.InspectCommitCI(ctx, rel, rel.Deployment.CandidateSHA, rel.Zone)
 				if err != nil {
@@ -1599,6 +1611,10 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 				}
 				if requireCI {
 					for _, workflow := range rel.Deployment.RequiredWorkflows {
+						// Stage-owned workflows are checked by CheckStageReadiness using the stage's run.
+						if targetStage != "" && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow == workflow && m.StageID != "" }) {
+							continue
+						}
 						if report == nil || report.Error != "" || !slices.ContainsFunc(report.Checks, func(check delivery.CIWorkflowCheck) bool {
 							return check.Workflow == workflow && check.CommitSHA == rel.Deployment.CandidateSHA && check.Repo == report.Repo && check.RunID != "" && check.Status == delivery.CIStatusPassed
 						}) {
@@ -1623,13 +1639,7 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 			}
 		}
 
-		targetMode := rel.Deployment.Mode
-		if targetStage != "" {
-			if proj, ok := s.GetProject(targetStage, rel.Zone); ok {
-				targetMode = proj.DeploymentMode
-			}
-		}
-		if targetMode == "sync" {
+		if observing || targetMode == "sync" {
 			if !observing {
 				return s.beginRollout(ctx, snap, rel, targetStage, rel.Deployment.CandidateSHA, delivery.ReleaseDeploying, ledger.Actor{Kind: "manager", ID: "local"})
 			}
@@ -1637,6 +1647,8 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 			if !complete || checkErr != nil {
 				return rel, checkErr
 			}
+			op := rel.Deployment.Rollout
+			rel.StageRollouts = append(rel.StageRollouts, delivery.StageRollout{StageID: op.StageID, Connector: op.GitOpsConnector, Application: op.GitOpsApp, CandidateSHA: op.Revision, RollbackSHA: rel.Deployment.RollbackSHA})
 			rel.Deployment.Rollout = nil
 		}
 
@@ -1762,22 +1774,42 @@ func (s *Service) rollbackRelease(ctx context.Context, releaseID, reason string,
 			return delivery.Release{}, fmt.Errorf("%w: cannot rollback release %s in state %s (must be released)", ErrInvalidReleaseState, releaseID, rel.State)
 		}
 		expectedSeq := snap.seqByZone[rel.Zone]
-		if rel.Deployment.Mode == "sync" {
-			if rel.State != delivery.ReleaseRollingBack {
+		if rel.State == delivery.ReleaseRollingBack {
+			complete, err := s.rolloutComplete(ctx, snap, &rel)
+			if !complete || err != nil {
+				return rel, err
+			}
+			op := rel.Deployment.Rollout
+			cleanReason = rel.Deployment.RollbackReason
+			actor = ledger.Actor{Kind: op.ActorKind, ID: op.ActorID}
+			if n := len(rel.StageRollouts); n > 0 {
+				if op.StageID != "" && rel.StageStates != nil {
+					rel.StageStates[op.StageID] = delivery.ReleaseRolledBack
+				}
+				rel.StageRollouts = rel.StageRollouts[:n-1]
+			}
+		}
+		if n := len(rel.StageRollouts); n > 0 {
+			target := rel.StageRollouts[n-1]
+			rel.Deployment.RollbackReason = cleanReason
+			return s.beginRollout(ctx, snap, rel, target.StageID, target.RollbackSHA, delivery.ReleaseRollingBack, actor)
+		}
+		if rel.State != delivery.ReleaseRollingBack {
+			if len(rel.TargetIDs) > 1 {
+				for _, stage := range rel.TargetIDs {
+					target, ok := s.GetProject(stage, rel.Zone)
+					if !ok || target.DeploymentMode == "sync" || rel.Deployment.Mode == "sync" {
+						return rel, errors.New("cannot identify deployed apps for legacy multi-stage rollback")
+					}
+				}
+			}
+			if rel.Deployment.Mode == "sync" {
 				revision, err := s.rollbackRevision(ctx, rel)
 				if err != nil {
 					return rel, err
 				}
 				rel.Deployment.RollbackReason = cleanReason
 				return s.beginRollout(ctx, snap, rel, "", revision, delivery.ReleaseRollingBack, actor)
-			}
-			complete, err := s.rolloutComplete(ctx, snap, &rel)
-			if !complete || err != nil {
-				return rel, err
-			}
-			cleanReason = rel.Deployment.RollbackReason
-			if op := rel.Deployment.Rollout; op.ActorID != "" {
-				actor = ledger.Actor{ID: op.ActorID, Kind: op.ActorKind}
 			}
 		}
 		rel.State = delivery.ReleaseRolledBack

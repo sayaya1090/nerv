@@ -306,6 +306,21 @@ func (s *Server) persistProjectsToConfig() error {
 	return config.SaveAtomic(s.configPath, cfg)
 }
 
+// RecoverReleaseTests reconciles pending sends before resuming their CI watches.
+func (s *Server) RecoverReleaseTests(ctx context.Context) error {
+	recoveryErr := s.svc.RecoverReleaseTests(ctx)
+	rels, err := s.svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return errors.Join(recoveryErr, err)
+	}
+	for _, rel := range rels {
+		if releaseHasActiveCITests(rel) {
+			s.watchReleaseTests(rel.ReleaseID)
+		}
+	}
+	return recoveryErr
+}
+
 // MonitorReleaseRollouts resumes provider observation after a server restart.
 func (s *Server) MonitorReleaseRollouts(ctx context.Context) {
 	for ctx.Err() == nil {
@@ -334,6 +349,9 @@ func (s *Server) followReleaseRollouts(ctx context.Context, frames <-chan any) {
 			updated, err := s.svc.ObserveReleaseRollout(ctx, r)
 			if err != nil || updated.ReleaseID == "" || updated.State == r.State {
 				continue
+			}
+			if updated.State == delivery.ReleaseReadyForDeploy {
+				s.watchReleaseTests(updated.ReleaseID)
 			}
 			if updated.State == delivery.ReleaseReleased {
 				s.spawnPostReleaseCase(ctx, updated)

@@ -240,7 +240,7 @@ func TestProjectCIMilestones_SkipsStalePreviousRunAfterRerun(t *testing.T) {
 		t.Fatalf("expected stg-ci to stay pending while only stale PreviousRun exists, got %s", rel.TestSchedule[0].Status)
 	}
 
-	// Once a new run arrives with a different RunID, stg-ci passes.
+	// A different run must first be bound to the requesting stage.
 	fresh := &delivery.ReleaseCIReport{
 		Connector:    "github",
 		Repo:         "org/repo",
@@ -251,6 +251,16 @@ func TestProjectCIMilestones_SkipsStalePreviousRunAfterRerun(t *testing.T) {
 		},
 	}
 	rel.ProjectCIMilestones(fresh)
+	if rel.TestSchedule[0].Status != delivery.MilestonePending || rel.TestSchedule[1].Status != delivery.MilestonePending {
+		t.Fatal("unbound run was accepted")
+	}
+	receipt := rel.TestDispatches["st-stg:ci.yml"]
+	receipt.RunID = "run-101"
+	rel.TestDispatches["st-stg:ci.yml"] = receipt
+	rel.ProjectCIMilestones(fresh)
+	if rel.TestSchedule[1].Status != delivery.MilestonePending {
+		t.Fatal("staging run accepted for production")
+	}
 	if rel.TestSchedule[0].Status != delivery.MilestonePassed {
 		t.Fatalf("expected stg-ci to pass on run-101, got status=%s", rel.TestSchedule[0].Status)
 	}

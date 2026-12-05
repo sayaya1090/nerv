@@ -169,6 +169,22 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 		rep.Error = err.Error()
 		return rep, nil
 	}
+	if runs, ok := ciProv.(port.ReleaseRunDispatcher); ok {
+		for _, m := range rel.TestSchedule {
+			receipt, found := rel.TestDispatchFor(m.StageID, m.Workflow)
+			if !found || receipt.CandidateSHA != cleanSHA || receipt.RunID == "" || slices.ContainsFunc(checks, func(c delivery.CIWorkflowCheck) bool { return c.Workflow == m.Workflow && c.RunID == receipt.RunID }) {
+				continue
+			}
+			check, fetchErr := runs.FetchReleaseRun(ctx, m.Workflow, cleanSHA, receipt.RunID)
+			if fetchErr != nil {
+				rep.Error = fetchErr.Error()
+				rep.OverallStatus = delivery.CIStatusMissing
+				return rep, nil
+			}
+			checks = append(checks, check)
+		}
+		rep.Checks = checks
+	}
 	for i := range checks {
 		check := &checks[i]
 		if check.Status != delivery.CIStatusPassed || !slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow == check.Workflow && len(m.RequiredJobs) > 0 }) {

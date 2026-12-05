@@ -143,6 +143,7 @@ func TestStageMilestoneGatingBlocksDownstreamCIUntilUpstreamReleased(t *testing.
 		},
 	}
 
+	rel.TestDispatches = map[string]delivery.TestDispatch{"nerv-staging:console-demo-pages.yml": {CandidateSHA: rel.Deployment.CandidateSHA, RunID: "999"}}
 	// While nerv-staging is not yet released, nerv-prod's milestone MUST stay pending.
 	rel.ProjectCIMilestones(ciRep)
 	if rel.TestSchedule[0].Status != delivery.MilestoneRunning {
@@ -152,11 +153,11 @@ func TestStageMilestoneGatingBlocksDownstreamCIUntilUpstreamReleased(t *testing.
 		t.Fatalf("expected blocked prod milestone to stay pending, got %s", rel.TestSchedule[1].Status)
 	}
 
-	// Once nerv-staging is released, nerv-prod becomes unblocked and projects CI status.
+	// Once unblocked, production still needs its own dispatch.
 	rel.StageStates = map[string]delivery.ReleaseState{"nerv-staging": delivery.ReleaseReleased}
 	rel.ProjectCIMilestones(ciRep)
-	if rel.TestSchedule[1].Status != delivery.MilestoneRunning {
-		t.Fatalf("expected unblocked prod milestone to project running, got %s", rel.TestSchedule[1].Status)
+	if rel.TestSchedule[1].Status != delivery.MilestonePending {
+		t.Fatalf("expected unbound production milestone to remain pending, got %s", rel.TestSchedule[1].Status)
 	}
 }
 

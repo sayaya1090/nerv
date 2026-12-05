@@ -51,7 +51,14 @@ func (s *Service) beginRollout(ctx context.Context, snap consistentDeliverySnaps
 	p, ok := s.GetProject(projID, r.Zone)
 	gitopsConn := d.GitOpsConnector
 	gitopsApp := d.GitOpsApp
-	if stageID != "" && stageID != r.ProjectID {
+	if state == delivery.ReleaseRollingBack && len(r.StageRollouts) > 0 {
+		target := r.StageRollouts[len(r.StageRollouts)-1]
+		gitopsConn, gitopsApp = target.Connector, target.Application
+		d.CandidateSHA = target.CandidateSHA
+		if gitopsConn == "" || gitopsApp == "" {
+			return r, errors.New("missing recorded GitOps target")
+		}
+	} else if stageID != "" && stageID != r.ProjectID {
 		if !ok || p.Zone != r.Zone || p.WorkspaceID != r.WorkspaceID || p.RepoID != r.TargetRepoID || p.DeploymentMode != "sync" || p.GitOpsConnector == "" || p.GitOpsApp == "" {
 			return r, errors.New("stage deployment target or sync configuration changed")
 		}
@@ -78,6 +85,9 @@ func (s *Service) beginRollout(ctx context.Context, snap consistentDeliverySnaps
 		return r, err
 	}
 	for _, other := range snap.releases {
+		if other.ReleaseID == r.ReleaseID && r.State == delivery.ReleaseRollingBack {
+			continue
+		}
 		if other.State != delivery.ReleaseDeploying && other.State != delivery.ReleaseRollingBack {
 			continue
 		}
@@ -96,7 +106,20 @@ func (s *Service) beginRollout(ctx context.Context, snap consistentDeliverySnaps
 		}
 	}
 	if state == delivery.ReleaseDeploying {
-		anchor, err := s.rollbackRevision(ctx, probe)
+		var anchor string
+		var err error
+		if len(r.TargetIDs) > 1 {
+			report, readErr := s.InspectAppGitOps(ctx, probe, r.Zone)
+			if readErr != nil {
+				return r, readErr
+			}
+			if report == nil || report.Error != "" || !delivery.ValidCommitRevision(report.SyncedRevision) || report.OperationPhase == "Running" || report.OperationPhase == "Terminating" {
+				return r, errors.New("cannot establish stage rollback revision")
+			}
+			anchor = report.SyncedRevision
+		} else {
+			anchor, err = s.rollbackRevision(ctx, probe)
+		}
 		if err != nil {
 			return r, err
 		}
@@ -198,7 +221,11 @@ func (s *Service) ObserveReleaseRollout(ctx context.Context, r delivery.Release)
 	}
 	switch r.State {
 	case delivery.ReleaseDeploying:
-		return s.deployRelease(ctx, r.ReleaseID, "", op.ID, op.StageID)
+		updated, err := s.deployRelease(ctx, r.ReleaseID, "", op.ID, op.StageID)
+		if err == nil && updated.State == delivery.ReleaseReadyForDeploy {
+			err = s.StartReleaseTests(ctx, updated.ReleaseID, false)
+		}
+		return updated, err
 	case delivery.ReleaseRollingBack:
 		return s.rollbackRelease(ctx, r.ReleaseID, r.Deployment.RollbackReason, ledger.Actor{Kind: "coordinator", ID: "release-rollout"}, op.ID)
 	}

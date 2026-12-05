@@ -88,24 +88,29 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 				return errors.New("candidate CI unavailable for dispatch")
 			}
 		}
+		shared := r.SharedWorkflow(m.StageID, m.Workflow)
+		last, hasReceipt := r.TestDispatchFor(m.StageID, m.Workflow)
 		needed := false
 		previousRun := ""
 		for _, check := range report.Checks {
 			if check.Workflow != m.Workflow || check.CommitSHA != r.Deployment.CandidateSHA {
 				continue
 			}
+			if last.CandidateSHA == r.Deployment.CandidateSHA && last.RunID != "" && check.RunID != last.RunID {
+				continue
+			}
 			previousRun = check.RunID
-			last, _ := r.TestDispatchFor(m.StageID, m.Workflow)
-			if last.CandidateSHA == check.CommitSHA && check.RunID != "" && check.RunID != last.PreviousRun && last.RunID != check.RunID {
+			if !shared && last.RunID == "" && last.CandidateSHA == check.CommitSHA && check.RunID != "" && check.RunID != last.PreviousRun {
 				observed := last
 				observed.State, observed.RunID = "observed", check.RunID
-				if err := s.recordTestDispatch(ctx, r, dispatchKey, m.Workflow, last, observed); err != nil {
+				if err := s.recordTestDispatch(ctx, r, dispatchKey, m.StageID, m.Workflow, last, observed); err != nil {
 					return err
 				}
 				if r.TestDispatches == nil {
 					r.TestDispatches = map[string]delivery.TestDispatch{}
 				}
 				r.TestDispatches[dispatchKey] = observed
+				last = observed
 			}
 			needed = opts.Force || check.Status == delivery.CIStatusMissing || retry && (check.Status == delivery.CIStatusFailed || check.Status == delivery.CIStatusCancelled)
 			if !needed && retry && check.Status == delivery.CIStatusPassed {
@@ -117,6 +122,9 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 				})
 			}
 			break
+		}
+		if shared && (!hasReceipt || last.CandidateSHA != r.Deployment.CandidateSHA) {
+			needed = true
 		}
 		if opts.Force {
 			needed = true
@@ -133,7 +141,6 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 		if branch == "" {
 			branch = s.ResolveDefaultBranchForRepo(p.RepoID)
 		}
-		last, _ := r.TestDispatchFor(m.StageID, m.Workflow)
 		if !opts.Force && last.CandidateSHA == r.Deployment.CandidateSHA && last.PreviousRun == previousRun && (!retry || time.Since(last.RequestedAt) < time.Minute) {
 			continue
 		}
@@ -143,9 +150,9 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 				return &UnconfirmedTestRequest{Token: token, Workflow: m.Workflow}
 			}
 		}
-		receipt := delivery.TestDispatch{State: "sending", CandidateSHA: r.Deployment.CandidateSHA, PreviousRun: previousRun, RequestedAt: time.Now().UTC()}
-		if err := s.recordTestDispatch(ctx, r, dispatchKey, m.Workflow, last, receipt); err != nil {
-			return err
+		runDispatch, supportsRun := conn.(port.ReleaseRunDispatcher)
+		if shared && !supportsRun {
+			return errors.New("shared workflows require a CI provider that returns run IDs")
 		}
 		stageProj := p
 		if m.StageID != "" {
@@ -157,13 +164,29 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 		if expErr != nil {
 			return expErr
 		}
-		sendErr := dispatch.DispatchReleaseWorkflow(ctx, m.Workflow, branch, r.Deployment.CandidateSHA, expandedInputs)
+		receipt := delivery.TestDispatch{State: "sending", CandidateSHA: r.Deployment.CandidateSHA, PreviousRun: previousRun, RequestedAt: time.Now().UTC()}
+		if err := s.recordTestDispatch(ctx, r, dispatchKey, m.StageID, m.Workflow, last, receipt); err != nil {
+			return err
+		}
+		var finalRunID string
+		var sendErr error
+		if shared {
+			receiptID, err := runDispatch.DispatchReleaseRun(ctx, m.Workflow, branch, r.Deployment.CandidateSHA, expandedInputs)
+			sendErr = err
+			if sendErr == nil && receiptID == "" {
+				sendErr = errors.New("dispatch response missing run ID")
+			}
+			finalRunID = receiptID
+		} else {
+			sendErr = dispatch.DispatchReleaseWorkflow(ctx, m.Workflow, branch, r.Deployment.CandidateSHA, expandedInputs)
+		}
 		final := receipt
+		final.RunID = finalRunID
 		final.State = "accepted"
 		if sendErr != nil {
 			final.State = "unconfirmed"
 		}
-		if err := s.recordTestDispatch(ctx, r, dispatchKey, m.Workflow, receipt, final); err != nil {
+		if err := s.recordTestDispatch(ctx, r, dispatchKey, m.StageID, m.Workflow, receipt, final); err != nil {
 			return errors.Join(sendErr, err)
 		}
 		if sendErr != nil {
@@ -176,7 +199,7 @@ func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, o
 
 // A reservation is conditional on both the current plan and the prior receipt.
 // Provider calls run outside the ledger transaction.
-func (s *Service) recordTestDispatch(ctx context.Context, plan delivery.Release, dispatchKey, workflow string, before, after delivery.TestDispatch) error {
+func (s *Service) recordTestDispatch(ctx context.Context, plan delivery.Release, dispatchKey, stage, workflow string, before, after delivery.TestDispatch) error {
 	for range 4 {
 		snap, err := s.loadConsistentDeliverySnapshot(ctx)
 		if err != nil {
@@ -184,10 +207,12 @@ func (s *Service) recordTestDispatch(ctx context.Context, plan delivery.Release,
 		}
 		r, ok := snap.releases[plan.ReleaseID]
 		curDisp := r.TestDispatches[dispatchKey]
-		if curDisp == (delivery.TestDispatch{}) && dispatchKey != workflow {
+		if curDisp == (delivery.TestDispatch{}) && dispatchKey != workflow && !plan.SharedWorkflow(stage, workflow) {
 			curDisp = r.TestDispatches[workflow]
 		}
-		if !ok || !r.State.CanDeploy() || r.Deployment.CandidateSHA != plan.Deployment.CandidateSHA || r.Deployment.Connector != plan.Deployment.Connector || curDisp != before || !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow == workflow && m.Trigger == "dispatch" }) {
+		if !ok || !r.State.CanDeploy() || r.Deployment.CandidateSHA != plan.Deployment.CandidateSHA || r.Deployment.Connector != plan.Deployment.Connector || curDisp != before || !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
+			return m.Workflow == workflow && m.StageID == stage && m.Trigger == "dispatch"
+		}) {
 			return port.ErrLedgerSeqConflict
 		}
 		if r.TestDispatches == nil {

@@ -337,6 +337,14 @@ const (
 // DeploymentPlan defines the target window, rollout strategy, and rollback anchor of a Release.
 // Production approval is derived strictly from the resolved DeployDecisionID in the Case/Global ledger,
 // never from an unverified boolean field in user input.
+type StageRollout struct {
+	StageID      string `json:"stage_id"`
+	Connector    string `json:"connector"`
+	Application  string `json:"application"`
+	CandidateSHA string `json:"candidate_sha"`
+	RollbackSHA  string `json:"rollback_sha"`
+}
+
 type Rollout struct {
 	ActorKind       string    `json:"actor_kind,omitempty"`
 	ActorID         string    `json:"actor_id,omitempty"`
@@ -641,6 +649,7 @@ type Release struct {
 	ProjectID       string                    `json:"project_id,omitempty"`
 	TargetIDs       []string                  `json:"target_ids,omitempty"`
 	StageStates      map[string]ReleaseState   `json:"stage_states,omitempty"`
+	StageRollouts    []StageRollout            `json:"stage_rollouts,omitempty"`
 	StageDeployedSHA map[string]string         `json:"stage_deployed_sha,omitempty"`
 	StageStrategies  map[string]DeployStrategy `json:"stage_strategies,omitempty"`
 	StageUpstreams  map[string][]string       `json:"stage_upstreams,omitempty"`
@@ -1113,12 +1122,20 @@ func (r *Release) TestDispatchFor(stageID, workflow string) (TestDispatch, bool)
 			return d, true
 		}
 	}
+	if r.SharedWorkflow(stageID, workflow) && stageID != "" {
+		return TestDispatch{}, false
+	}
 	if wf := strings.TrimSpace(workflow); wf != "" {
 		if d, ok := r.TestDispatches[wf]; ok {
 			return d, true
 		}
 	}
 	return TestDispatch{}, false
+}
+
+// SharedWorkflow reports whether workflow evidence needs a stage-specific dispatch receipt.
+func (r *Release) SharedWorkflow(stage, workflow string) bool {
+	return slices.ContainsFunc(r.TestSchedule, func(m TestMilestone) bool { return m.VerifyWith == "" && m.Workflow == workflow && m.StageID != stage })
 }
 
 func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
@@ -1129,16 +1146,33 @@ func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 		}
 		m.Evidence = nil
 		m.Status, m.VerifiedSHA, m.CompletedAt, m.ArtifactURI = MilestonePending, "", "", ""
-		if m.StageID != "" && r.StageBlockedByUpstream(m.StageID) {
+		stage := m.StageID
+		trigger := m.Trigger
+		if m.VerifyWith != "" {
+			for _, source := range r.TestSchedule {
+				if source.MilestoneID == m.VerifyWith {
+					stage = source.StageID
+					trigger = source.Trigger
+					break
+				}
+			}
+		}
+		if stage != "" && r.StageBlockedByUpstream(stage) {
 			continue
 		}
 		if report == nil || report.Error != "" || report.CandidateSHA == "" || report.CandidateSHA != r.Deployment.CandidateSHA || report.Connector != r.Deployment.Connector {
 			continue
 		}
-		disp, hasDisp := r.TestDispatchFor(m.StageID, m.Workflow)
+		disp, hasDisp := r.TestDispatchFor(stage, m.Workflow)
+		if r.SharedWorkflow(stage, m.Workflow) && (trigger == "dispatch" || hasDisp) && (!hasDisp || disp.RunID == "" || disp.CandidateSHA != report.CandidateSHA) {
+			continue
+		}
 		awaitingNewRun := hasDisp && disp.CandidateSHA == report.CandidateSHA && disp.RunID == "" && disp.PreviousRun != ""
 		for _, check := range report.Checks {
 			if check.Workflow != m.Workflow || check.CommitSHA != report.CandidateSHA || check.Repo != report.Repo || check.RunID == "" {
+				continue
+			}
+			if hasDisp && disp.CandidateSHA == report.CandidateSHA && disp.RunID != "" && check.RunID != disp.RunID {
 				continue
 			}
 			if awaitingNewRun && check.RunID == disp.PreviousRun {

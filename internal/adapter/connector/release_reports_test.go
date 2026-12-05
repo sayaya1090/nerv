@@ -90,3 +90,58 @@ func TestReleaseArtifactsBoundToProviderAttempt(t *testing.T) {
 		})
 	}
 }
+
+func TestStageDispatchReturnsQueryableRun(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	for _, provider := range []string{"github", "gitlab"} {
+		t.Run(provider, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/org/repo/commits/main", "/api/v4/projects/org/repo/repository/commits/main":
+					_ = json.NewEncoder(w).Encode(map[string]string{"sha": sha, "id": sha})
+				case "/repos/org/repo/actions/workflows/ci.yml/dispatches":
+					var body struct {
+						ReturnDetails bool `json:"return_run_details"`
+					}
+					if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&body) != nil || !body.ReturnDetails {
+						t.Error("missing run detail request")
+					}
+					fmt.Fprint(w, `{"workflow_run_id":22}`)
+				case "/api/v4/projects/org/repo/pipeline":
+					fmt.Fprint(w, `{"id":22}`)
+				case "/api/v4/projects/org/repo/pipelines/22":
+					_ = json.NewEncoder(w).Encode(map[string]any{"id": 22, "status": "success", "sha": sha})
+				case "/repos/org/repo/actions/runs/22":
+					_ = json.NewEncoder(w).Encode(map[string]any{"id": 22, "repository": map[string]string{"full_name": "org/repo"}, "head_sha": sha, "status": "completed", "conclusion": "success", "path": ".github/workflows/ci.yml"})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			profile := config.IntegrationProfile{Name: "ci", Repo: "org/repo", Zone: zone.Open, APIBaseURL: srv.URL, AllowOutboundPush: true}
+			var ci port.ReleaseRunDispatcher
+			var err error
+			wf := "ci.yml"
+			if provider == "github" {
+				ci, err = connector.NewGitHubConnector(profile, true)
+			} else {
+				ci, err = connector.NewGitLabConnector(profile, true)
+				wf = "pipeline"
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, err := ci.DispatchReleaseRun(t.Context(), wf, "main", sha, nil)
+			if err != nil || id != "22" {
+				t.Fatalf("run %q: %v", id, err)
+			}
+			check, err := ci.FetchReleaseRun(t.Context(), wf, sha, id)
+			if err != nil || check.RunID != id || check.Status != delivery.CIStatusPassed {
+				t.Fatalf("check %+v: %v", check, err)
+			}
+			if _, err := ci.FetchReleaseRun(t.Context(), wf, strings.Repeat("b", 40), id); err == nil {
+				t.Fatal("run from wrong revision accepted")
+			}
+		})
+	}
+}

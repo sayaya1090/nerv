@@ -334,7 +334,7 @@ func main() {
 		}
 	}
 	go func() {
-		if err := svc.RecoverReleaseTests(schedCtx); err != nil && schedCtx.Err() == nil {
+		if err := srv.RecoverReleaseTests(schedCtx); err != nil && schedCtx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "release test recovery:", err)
 		}
 	}()

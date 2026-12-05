@@ -196,3 +196,113 @@ func TestPinnedRolloutRecoveryAndRollback(t *testing.T) {
 		t.Fatal("overwrote a newer live revision")
 	}
 }
+
+type rolloutCI struct{ *labCI }
+
+func (*rolloutCI) AllowsPublicPush() bool { return false }
+func (*rolloutCI) EndpointOrigin() string { return "http://ci.internal" }
+func (*rolloutCI) Zone() zone.Zone        { return zone.Secure }
+
+func TestStageRolloutTracksActualAppsAcrossRestart(t *testing.T) {
+	ctx := t.Context()
+	candidate := strings.Repeat("a", 40)
+	before := map[string]string{"east": strings.Repeat("b", 40), "west": strings.Repeat("c", 40)}
+	current := map[string]string{"east": before["east"], "west": before["west"]}
+	operations := map[string]string{}
+	var writes []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/applications/"), "/sync")
+		if _, ok := current[name]; !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method == "POST" {
+			var op struct {
+				Revision string
+				Infos    []struct{ Name, Value string }
+			}
+			if err := json.NewDecoder(r.Body).Decode(&op); err != nil || len(op.Infos) != 1 {
+				http.Error(w, "invalid operation", 400)
+				return
+			}
+			current[name] = op.Revision
+			operations[name] = op.Infos[0].Value
+			writes = append(writes, name)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": map[string]any{"operationState": map[string]any{"phase": "Succeeded", "operation": map[string]any{"info": []map[string]string{{"name": "nerv-rollout", "value": operations[name]}}}}, "sync": map[string]string{"status": "Synced", "revision": current[name]}, "health": map[string]string{"status": "Healthy"}}})
+	}))
+	defer api.Close()
+	argo, err := connector.NewArgoCDConnector(config.IntegrationProfile{Name: "argo", APIBaseURL: api.URL, Zone: zone.Secure, AllowOutboundPush: true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci := &labCI{state: delivery.CIStatusMissing, jobs: map[string]bool{"bench": true}}
+	targets := map[string]delivery.Project{}
+	for _, id := range []string{"manual", "east", "west"} {
+		p := delivery.Project{ProjectID: id, RepoID: "shop", Zone: zone.Secure, DefaultEnvironment: delivery.EnvStaging}
+		if id != "manual" {
+			p.GitOpsConnector = "argo"
+			p.GitOpsApp = id
+			p.DeploymentMode = "sync"
+		}
+		if id == "manual" {
+			p.UpstreamTargets = []string{"west"}
+			p.CIConnector = "lab"
+			p.Milestones = []delivery.ProjectMilestoneSpec{{MilestoneID: "after-west", Title: "Post-rollout CI", Workflow: "power-cycle", Mode: "ci_auto", Trigger: "dispatch", Platforms: map[string]string{"host": "bench"}}}
+		}
+		targets[id] = p
+	}
+	start := func() *app.Service {
+		return app.NewService(store, nil).WithDeploymentTier("hybrid-zones").WithConnectors(map[string]port.ExternalConnector{"argo": argo, "lab": &rolloutCI{ci}}).WithProjects(targets)
+	}
+	svc := start()
+	rel := delivery.Release{ReleaseID: "mixed", Version: "1", Zone: zone.Secure, TargetIDs: []string{"manual", "east", "west"}, Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, CandidateSHA: candidate, RollbackRef: before["east"]}, TestSchedule: []delivery.TestMilestone{{MilestoneID: "check", Status: delivery.MilestonePassed}}}
+	if err := svc.ResolveReleaseDefaultsFromProject(ctx, "manual", &rel, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"east", "west"} {
+		rel, err = svc.DeployReleaseStage(ctx, "mixed", "", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = svc.DeployReleaseStage(ctx, "mixed", "", "manual"); err == nil {
+			t.Fatal("cross-stage deploy while observing was accepted")
+		}
+		rel, err = start().ObserveReleaseRollout(ctx, rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ci.calls != 1 {
+		t.Fatalf("async stage completion dispatched downstream CI %d times", ci.calls)
+	}
+	ci.state = delivery.CIStatusPassed
+	rel, err = svc.DeployReleaseStage(ctx, "mixed", "", "manual")
+	if err != nil || rel.State != delivery.ReleaseReleased {
+		t.Fatalf("%s: %v", rel.State, err)
+	}
+	rel, err = start().RollbackRelease(ctx, "mixed", "restore both apps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"west", "east"} {
+		if rel.State != delivery.ReleaseRollingBack || rel.Deployment.Rollout.StageID != id {
+			t.Fatalf("expected rollback of %s, got %+v", id, rel.Deployment.Rollout)
+		}
+		rel, err = start().ObserveReleaseRollout(ctx, rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rel.State != delivery.ReleaseRolledBack || strings.Join(writes, ",") != "east,west,west,east" || current["east"] != before["east"] || current["west"] != before["west"] {
+		t.Fatalf("final state %s, writes %v, revisions %v", rel.State, writes, current)
+	}
+}

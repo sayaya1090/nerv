@@ -48,14 +48,14 @@ func NewGitHubConnector(prof config.IntegrationProfile, allowLoopbackForTest boo
 	}, nil
 }
 
-func (g *GitHubConnector) IssueFeatures() []string     { return slices.Clone(g.prof.IssueFeatures) }
-func (g *GitHubConnector) Name() string                { return g.prof.Name }
-func (g *GitHubConnector) Provider() string            { return "github" }
-func (g *GitHubConnector) Target() string              { return g.prof.Repo }
-func (g *GitHubConnector) Zone() zone.Zone             { return g.prof.Zone }
-func (g *GitHubConnector) EndpointOrigin() string      { return RedactedOrigin(g.prof.APIBaseURL) }
-func (g *GitHubConnector) AllowsPublicPush() bool      { return g.prof.AllowOutboundPush }
-func (g *GitHubConnector) AutoPR() bool                { return g.prof.AutoPR }
+func (g *GitHubConnector) IssueFeatures() []string { return slices.Clone(g.prof.IssueFeatures) }
+func (g *GitHubConnector) Name() string            { return g.prof.Name }
+func (g *GitHubConnector) Provider() string        { return "github" }
+func (g *GitHubConnector) Target() string          { return g.prof.Repo }
+func (g *GitHubConnector) Zone() zone.Zone         { return g.prof.Zone }
+func (g *GitHubConnector) EndpointOrigin() string  { return RedactedOrigin(g.prof.APIBaseURL) }
+func (g *GitHubConnector) AllowsPublicPush() bool  { return g.prof.AllowOutboundPush }
+func (g *GitHubConnector) AutoPR() bool            { return g.prof.AutoPR }
 func (g *GitHubConnector) PushAuthToken() string {
 	if envName := strings.TrimSpace(g.prof.AuthEnv); envName != "" {
 		return strings.TrimSpace(os.Getenv(envName))
@@ -576,6 +576,10 @@ func (g *GitHubConnector) doPOST(ctx context.Context, fullURL string, payload an
 }
 
 func (g *GitHubConnector) doMethod(ctx context.Context, method, fullURL string, payload any) error {
+	return g.doMethodResult(ctx, method, fullURL, payload, nil)
+}
+
+func (g *GitHubConnector) doMethodResult(ctx context.Context, method, fullURL string, payload, result any) error {
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -591,10 +595,14 @@ func (g *GitHubConnector) doMethod(ctx context.Context, method, fullURL string, 
 		return sanitizeHTTPError("github", method, fullURL, err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
+
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("github API %s %s failed: HTTP %d", method, RedactedOrigin(fullURL), resp.StatusCode)
 	}
+	if result != nil {
+		return json.NewDecoder(io.LimitReader(resp.Body, maxConnectorResponseBytes)).Decode(result)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	return nil
 }
 
@@ -720,6 +728,10 @@ func (g *GitHubConnector) FetchCommitCIStatus(ctx context.Context, commitSHA str
 		}
 	}
 
+	return g.workflowChecks(cleanSHA, workflows, allRuns), nil
+}
+
+func (g *GitHubConnector) workflowChecks(cleanSHA string, workflows []string, allRuns []ghWorkflowRun) []delivery.CIWorkflowCheck {
 	checks := make([]delivery.CIWorkflowCheck, 0, len(workflows))
 	for _, wf := range workflows {
 		var activeRun *ghWorkflowRun
@@ -774,7 +786,7 @@ func (g *GitHubConnector) FetchCommitCIStatus(ctx context.Context, commitSHA str
 		}
 		checks = append(checks, chk)
 	}
-	return checks, nil
+	return checks
 }
 
 func ghCanonicalWorkflowName(r ghWorkflowRun) string {
@@ -885,25 +897,63 @@ func (g *GitHubConnector) FetchReleaseJobs(ctx context.Context, check delivery.C
 // DispatchReleaseWorkflow uses the configured branch only when it still points
 // to the candidate. A branch moving after dispatch cannot satisfy the SHA gate.
 func (g *GitHubConnector) DispatchReleaseWorkflow(ctx context.Context, workflow, branch, sha string, inputs map[string]string) error {
+	_, err := g.dispatchRelease(ctx, workflow, branch, sha, inputs, false)
+	return err
+}
+func (g *GitHubConnector) FetchReleaseRun(ctx context.Context, workflow, sha, runID string) (delivery.CIWorkflowCheck, error) {
+	id, err := strconv.ParseInt(runID, 10, 64)
+	if err != nil || id <= 0 {
+		return delivery.CIWorkflowCheck{}, fmt.Errorf("invalid run ID")
+	}
+	var run ghWorkflowRun
+	_, err = g.doGETPage(ctx, fmt.Sprintf("%s/repos/%s/actions/runs/%d", g.prof.APIBaseURL, g.prof.Repo, id), &run)
+	if err != nil {
+		return delivery.CIWorkflowCheck{}, err
+	}
+	if run.ID != id || !strings.EqualFold(run.HeadSHA, sha) || !strings.EqualFold(run.Repository.FullName, g.prof.Repo) || !ghRunMatchesWorkflow(run, workflow) {
+		return delivery.CIWorkflowCheck{}, fmt.Errorf("unexpected workflow run identity")
+	}
+	return g.workflowChecks(sha, []string{workflow}, []ghWorkflowRun{run})[0], nil
+}
+
+func (g *GitHubConnector) DispatchReleaseRun(ctx context.Context, workflow, branch, sha string, inputs map[string]string) (string, error) {
+	return g.dispatchRelease(ctx, workflow, branch, sha, inputs, true)
+}
+
+func (g *GitHubConnector) dispatchRelease(ctx context.Context, workflow, branch, sha string, inputs map[string]string, details bool) (string, error) {
 	if !g.prof.AllowOutboundPush {
-		return errors.New("release workflow dispatch requires allow_outbound_push")
+		return "", errors.New("release workflow dispatch requires allow_outbound_push")
 	}
 	file := strings.TrimPrefix(workflow, ".github/workflows/")
 	if file == "" || path.Base(file) != file || !(strings.HasSuffix(file, ".yml") || strings.HasSuffix(file, ".yaml")) {
-		return errors.New("dispatch requires a workflow file name")
+		return "", errors.New("dispatch requires a workflow file name")
 	}
 	var commit struct{ SHA string }
 	if _, err := g.doGETPage(ctx, fmt.Sprintf("%s/repos/%s/commits/%s", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(branch)), &commit); err != nil {
-		return err
+		return "", err
 	}
 	if sha == "" || !strings.EqualFold(commit.SHA, sha) {
-		return errors.New("workflow ref no longer matches candidate SHA")
+		return "", errors.New("workflow ref no longer matches candidate SHA")
 	}
 	body := map[string]any{"ref": branch}
 	if len(inputs) > 0 {
 		body["inputs"] = inputs
 	}
-	return g.doPOST(ctx, fmt.Sprintf("%s/repos/%s/actions/workflows/%s/dispatches", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(file)), body)
+	endpoint := fmt.Sprintf("%s/repos/%s/actions/workflows/%s/dispatches", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(file))
+	if !details {
+		return "", g.doPOST(ctx, endpoint, body)
+	}
+	body["return_run_details"] = true
+	var result struct {
+		ID int64 `json:"workflow_run_id"`
+	}
+	if err := g.doMethodResult(ctx, http.MethodPost, endpoint, body, &result); err != nil {
+		return "", err
+	}
+	if result.ID <= 0 {
+		return "", errors.New("dispatch response missing run ID")
+	}
+	return strconv.FormatInt(result.ID, 10), nil
 }
 
 // CreatePullRequest opens a GitHub Pull Request for a NERV-managed work branch, or reuses an

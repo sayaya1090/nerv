@@ -633,6 +633,10 @@ func (g *GitLabConnector) doPOST(ctx context.Context, rawURL string, payload any
 }
 
 func (g *GitLabConnector) doMethod(ctx context.Context, method, rawURL string, payload any) error {
+	return g.doMethodResult(ctx, method, rawURL, payload, nil)
+}
+
+func (g *GitLabConnector) doMethodResult(ctx context.Context, method, rawURL string, payload, result any) error {
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -650,10 +654,14 @@ func (g *GitLabConnector) doMethod(ctx context.Context, method, rawURL string, p
 		return sanitizeHTTPError("gitlab", method, rawURL, err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
+
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("gitlab %s %s failed: HTTP %d", method, RedactedOrigin(rawURL), resp.StatusCode)
 	}
+	if result != nil {
+		return json.NewDecoder(io.LimitReader(resp.Body, maxConnectorResponseBytes)).Decode(result)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxConnectorResponseBytes))
 	return nil
 }
 
@@ -783,6 +791,10 @@ func (g *GitLabConnector) FetchCommitCIStatus(ctx context.Context, commitSHA str
 		}
 	}
 
+	return g.workflowChecks(cleanSHA, workflows, statuses), nil
+}
+
+func (g *GitLabConnector) workflowChecks(cleanSHA string, workflows []string, statuses []glCommitStatus) []delivery.CIWorkflowCheck {
 	checks := make([]delivery.CIWorkflowCheck, 0, len(workflows))
 	for _, wf := range workflows {
 		var active *glCommitStatus
@@ -839,7 +851,7 @@ func (g *GitLabConnector) FetchCommitCIStatus(ctx context.Context, commitSHA str
 		}
 		checks = append(checks, chk)
 	}
-	return checks, nil
+	return checks
 }
 
 func glStatusIsInProgress(status string) bool {
@@ -854,19 +866,39 @@ func glStatusIsInProgress(status string) bool {
 // GitLab dispatches pipelines, with environment-specific jobs selected by the
 // repository CI definition. Individual status names remain observe-only.
 func (g *GitLabConnector) DispatchReleaseWorkflow(ctx context.Context, workflow, branch, sha string, inputs map[string]string) error {
+	_, err := g.DispatchReleaseRun(ctx, workflow, branch, sha, inputs)
+	return err
+}
+func (g *GitLabConnector) FetchReleaseRun(ctx context.Context, workflow, sha, runID string) (delivery.CIWorkflowCheck, error) {
+	id, err := strconv.ParseInt(runID, 10, 64)
+	if err != nil || id <= 0 {
+		return delivery.CIWorkflowCheck{}, fmt.Errorf("invalid run ID")
+	}
+	var run glPipeline
+	_, _, err = g.doGETPage(ctx, fmt.Sprintf("%s/projects/%s/pipelines/%d", g.prof.APIBaseURL, url.PathEscape(g.prof.Repo), id), &run)
+	if err != nil {
+		return delivery.CIWorkflowCheck{}, err
+	}
+	if run.ID != id || !strings.EqualFold(run.SHA, sha) {
+		return delivery.CIWorkflowCheck{}, fmt.Errorf("unexpected pipeline identity")
+	}
+	return g.workflowChecks(sha, []string{workflow}, []glCommitStatus{{Pipeline: true, ID: id, SHA: sha, Name: "gitlab-ci/pipeline", Status: run.Status, TargetURL: run.WebURL, FinishedAt: run.UpdatedAt}})[0], nil
+}
+
+func (g *GitLabConnector) DispatchReleaseRun(ctx context.Context, workflow, branch, sha string, inputs map[string]string) (string, error) {
 	if !g.prof.AllowOutboundPush {
-		return fmt.Errorf("pipeline dispatch requires allow_outbound_push")
+		return "", fmt.Errorf("pipeline dispatch requires allow_outbound_push")
 	}
 	if workflow != "pipeline" && workflow != "gitlab-ci/pipeline" {
-		return fmt.Errorf("use pipeline for GitLab dispatch")
+		return "", fmt.Errorf("use pipeline for GitLab dispatch")
 	}
 	base := fmt.Sprintf("%s/projects/%s", g.prof.APIBaseURL, url.PathEscape(g.prof.Repo))
 	var commit struct{ ID string }
 	if _, _, err := g.doGETPage(ctx, base+"/repository/commits/"+url.PathEscape(branch), &commit); err != nil {
-		return err
+		return "", err
 	}
 	if sha == "" || !strings.EqualFold(commit.ID, sha) {
-		return fmt.Errorf("pipeline ref no longer matches candidate SHA")
+		return "", fmt.Errorf("pipeline ref no longer matches candidate SHA")
 	}
 	body := map[string]any{"ref": branch}
 	if len(inputs) > 0 {
@@ -881,7 +913,16 @@ func (g *GitLabConnector) DispatchReleaseWorkflow(ctx context.Context, workflow,
 		}
 		body["variables"] = vars
 	}
-	return g.doPOST(ctx, base+"/pipeline", body)
+	var result struct {
+		ID int64 `json:"id"`
+	}
+	if err := g.doMethodResult(ctx, http.MethodPost, base+"/pipeline", body, &result); err != nil {
+		return "", err
+	}
+	if result.ID <= 0 {
+		return "", fmt.Errorf("dispatch response missing run ID")
+	}
+	return strconv.FormatInt(result.ID, 10), nil
 }
 
 // CreatePullRequest opens a GitLab Merge Request for a NERV-managed work branch, or reuses an

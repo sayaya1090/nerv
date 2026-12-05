@@ -2200,6 +2200,12 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 		writeNoStoreJSON(w, http.StatusAccepted, map[string]any{"released": false, "release": rel})
 		return
 	}
+	if rel.State == delivery.ReleaseReadyForDeploy {
+		s.watchReleaseTests(rel.ReleaseID)
+		s.NotifyZone(rel.Zone)
+		writeNoStoreJSON(w, http.StatusOK, map[string]any{"released": false, "release": rel})
+		return
+	}
 	postCaseID := s.spawnPostReleaseCase(r.Context(), rel)
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
@@ -4275,7 +4281,7 @@ func releaseHasActiveCITests(rel delivery.Release) bool {
 			return true
 		}
 		if m.Status == delivery.MilestonePending {
-			if d, ok := rel.TestDispatches[m.Workflow]; ok && (d.State == "accepted" || d.State == "sending") && d.CandidateSHA == rel.Deployment.CandidateSHA {
+			if d, ok := rel.TestDispatchFor(m.StageID, m.Workflow); ok && (d.State == "accepted" || d.State == "sending" || d.State == "observed") && d.CandidateSHA == rel.Deployment.CandidateSHA {
 				return true
 			}
 		}
