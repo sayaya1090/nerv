@@ -1677,35 +1677,9 @@ func (s *Server) handleTeamRoles(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
-	if updated, rErr := s.svc.TeamRoles(req.Zone); rErr == nil && updated.Revision > req.Revision {
-		s.announceTeamRolesToSeats(req.Zone, updated)
-	}
 	writeNoStoreJSON(w, 200, map[string]bool{"saved": true})
 }
 
-func (s *Server) announceTeamRolesToSeats(z zone.Zone, roster app.TeamRoles) {
-	if s.svc == nil || !s.svc.HasInvestigationEngine() || s.bgCtx == nil || s.bgCtx.Err() != nil {
-		return
-	}
-	seats, err := s.svc.ListSeats(s.bgCtx, z)
-	if err != nil || len(seats) == 0 {
-		return
-	}
-	for _, st := range seats {
-		if st.Zone != z {
-			continue
-		}
-		seat := st
-		s.bgWG.Add(1)
-		go func() {
-			defer s.bgWG.Done()
-			ctx, cancel := context.WithTimeout(s.bgCtx, 2*time.Minute)
-			defer cancel()
-			sess := s.svc.PreferredSeatSessionForSeat(ctx, seat)
-			_, _ = s.svc.AskSeatDirectly(ctx, seat.Zone, seat.SeatID, sess, fmt.Sprintf("팀 업무 분장이 업데이트되었습니다. 당신은 '%s' 에이전트입니다. 위 [팀 업무 분장 R&R]에서 본인 담당 업무와 동료 에이전트 역할을 숙지하고 확인만 간략히 답하세요. 별도 코드 수정이나 도구 실행은 하지 마세요.", seat.SeatID))
-		}()
-	}
-}
 func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 	z, ok := s.authorizeZoneParam(w, r)
 	if !ok {
@@ -4878,9 +4852,7 @@ func (s *Server) handleProvisionSeat(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
-	if updated, changed, rErr := s.svc.SyncTeamRolesFromSeats(r.Context(), seat.Zone); rErr == nil && changed {
-		s.announceTeamRolesToSeats(seat.Zone, updated)
-	}
+	_, _, _ = s.svc.SyncTeamRolesFromSeats(r.Context(), seat.Zone)
 	s.broadcastSSE(zone.Secure)
 	if seat.Zone == zone.Open {
 		s.broadcastSSE(zone.Open)
@@ -4964,9 +4936,7 @@ func (s *Server) handleSwitchSeat(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
-	if updated, changed, rErr := s.svc.SyncTeamRolesFromSeats(r.Context(), seatZone); rErr == nil && changed {
-		s.announceTeamRolesToSeats(seatZone, updated)
-	}
+	_, _, _ = s.svc.SyncTeamRolesFromSeats(r.Context(), seatZone)
 	s.broadcastSSE(zone.Secure)
 	if seatZone == zone.Open {
 		s.broadcastSSE(zone.Open)
@@ -5006,9 +4976,7 @@ func (s *Server) handleDeleteSeat(w http.ResponseWriter, r *http.Request) {
 		syncZones = []zone.Zone{seatZone}
 	}
 	for _, sz := range syncZones {
-		if updated, changed, rErr := s.svc.SyncTeamRolesFromSeats(r.Context(), sz); rErr == nil && changed {
-			s.announceTeamRolesToSeats(sz, updated)
-		}
+		_, _, _ = s.svc.SyncTeamRolesFromSeats(r.Context(), sz)
 	}
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)

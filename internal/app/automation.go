@@ -271,8 +271,8 @@ func (s *Service) PropagateUpstreamArtifactSupersede(ctx context.Context, publis
 }
 
 // TriageStaleArtifacts scans visible Hub artifacts marked `stale == true` and idempotently opens a zone-matched
-// re-verification `Issue` (and an optional `Case` when `openCases == true`), never crossing `secure -> open`.
-func (s *Service) TriageStaleArtifacts(ctx context.Context, openCases bool) ([]delivery.Issue, error) {
+// re-verification `Issue`, never crossing `secure -> open` and never auto-spawning hardcoded Cases.
+func (s *Service) TriageStaleArtifacts(ctx context.Context, _ bool) ([]delivery.Issue, error) {
 	if s.artifacts == nil {
 		return nil, ErrEngineNotConfigured
 	}
@@ -296,21 +296,7 @@ func (s *Service) TriageStaleArtifacts(ctx context.Context, openCases bool) ([]d
 		verURI := fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version)
 		digest := strings.ToUpper(sha256Hex([]byte("stale:" + string(rec.OriginZone) + ":" + verURI))[:8])
 		issID := "ISS-STALE-" + digest
-		if prev, exists := existingIssues[issID]; exists {
-			if openCases && prev.ActiveCaseID == "" {
-				cid := "CASE-STALE-" + digest
-				if _, cErr := s.LoadCase(ctx, cid); cErr != nil {
-					if _, oErr := s.OpenCase(ctx, cid, fmt.Sprintf("구버전 의존 산출물 재검증: %s", verURI), rec.OriginZone, 25, 1.5); oErr != nil {
-						return opened, oErr
-					}
-				}
-				prev.ActiveCaseID = cid
-				prev.Status = delivery.IssueInCase
-				if uErr := s.UpdateIssue(ctx, prev); uErr != nil {
-					return opened, uErr
-				}
-				opened = append(opened, prev)
-			}
+		if _, exists := existingIssues[issID]; exists {
 			continue
 		}
 
@@ -328,28 +314,14 @@ func (s *Service) TriageStaleArtifacts(ctx context.Context, openCases bool) ([]d
 			LinkedIssueID: issID,
 		})
 
-		activeCaseID := ""
-		status := delivery.IssueOpen
-		if openCases {
-			cid := "CASE-STALE-" + digest
-			if _, lErr := s.LoadCase(ctx, cid); lErr != nil {
-				if _, oErr := s.OpenCase(ctx, cid, fmt.Sprintf("구버전 의존 산출물 재검증: %s", verURI), rec.OriginZone, 25, 1.5); oErr != nil {
-					return opened, oErr
-				}
-			}
-			activeCaseID = cid
-			status = delivery.IssueInCase
-		}
-
 		newIss := delivery.Issue{
-			IssueID:      issID,
-			Title:        fmt.Sprintf("상위 정본 변경에 따른 산출물 재검증: %s", verURI),
-			Kind:         "stale_artifact",
-			Severity:     delivery.SeverityMedium,
-			Status:       status,
-			Zone:         rec.OriginZone,
-			FeedbackIDs:  []string{fbID},
-			ActiveCaseID: activeCaseID,
+			IssueID:     issID,
+			Title:       fmt.Sprintf("상위 정본 변경에 따른 산출물 재검증: %s", verURI),
+			Kind:        "stale_artifact",
+			Severity:    delivery.SeverityMedium,
+			Status:      delivery.IssueOpen,
+			Zone:        rec.OriginZone,
+			FeedbackIDs: []string{fbID},
 		}
 		if err := s.OpenIssue(ctx, newIss); err != nil {
 			return opened, err
