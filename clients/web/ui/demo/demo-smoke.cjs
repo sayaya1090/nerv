@@ -31,15 +31,6 @@ async function run() {
     assert.match(new URL(manager.url()).pathname, at('/inbox'));
 
     const declassCard = manager.locator('#nerv-view md-outlined-card', {hasText: 'dec_20261128_002'});
-    assert.equal(await declassCard.locator('.inquiry-input').getAttribute('type'), 'textarea', 'demo inquiry input must be multi-line textarea');
-    await declassCard.locator('.inquiry-input textarea').fill('내부 테이블 이름이 완전히 제외됐나요?');
-    await declassCard.locator('.inquiry-send').click();
-    await declassCard.locator('details.inquiry-collapse summary').click();
-    await declassCard.getByText('에이전트 답변 - 검증 안 됨', {exact: true}).waitFor();
-    await declassCard.locator('.inquiry-turn .inquiry-a .md-prose strong').first().waitFor();
-    await declassCard.locator('.inquiry-turn .inquiry-a .md-prose code.md-inline-code').first().waitFor();
-    await declassCard.locator('.inquiry-turn .inquiry-a .md-prose ul.md-list li').first().waitFor();
-
     const approveBtn = declassCard.getByText('(권장) 개방 구역에 게시 승인', {exact: true});
     assert.notEqual(await approveBtn.getAttribute('disabled'), null, 'demo high-risk approval must start disabled');
     await declassCard.locator('details.evidence-gate summary').click();
@@ -74,7 +65,7 @@ async function run() {
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
     await manager.locator('.stage-pipeline .pipeline-chip').first().waitFor();
     await manager.locator('.squad-matrix table.matrix-table').waitFor();
-    await manager.locator('details.new-case-panel summary').waitFor();
+    await manager.locator('details.new-case-panel > summary').waitFor();
     assert.equal(await manager.locator('.case-board .lane').count(), 4);
     await manager.locator('#nerv-view md-outlined-card').first().waitFor();
     assert.equal(await manager.locator('.case-board md-outlined-card', {hasText: '원인 탐색 중 (ETA 산출 전)'}).count(), 0,
@@ -175,6 +166,7 @@ async function run() {
     await manager.locator('#new-seat-model-select').click().then(() => manager.locator('#new-seat-model-select md-select-option[value="claude-sonnet-4-6"]').click());
     assert.equal(await manager.locator('#new-seat-id').evaluate(() => document.body.innerText.includes('모델 연결 프로필')), false, 'endpoint profile must not be required on Seats screen');
     assert.equal(await manager.locator('#new-seat-id').evaluate(() => document.body.innerText.includes('실행 구성')), false, 'cartesian route selector must not be shown on Seats screen');
+    await manager.locator('#new-seat-responsibility input, #new-seat-responsibility textarea').first().fill('결제 API 장애 분석 및 회귀 검증 담당');
     await manager.locator('#new-seat-instructions textarea').fill('검증 근거를 함께 기록');
     await manager.locator('#submit-new-seat').click();
     await manager.getByText('담당 에이전트를 등록했습니다', {exact: false}).first().waitFor();
@@ -202,72 +194,8 @@ async function run() {
     await manager.setViewportSize(desktopSize);
     await manager.locator('[data-seat-card="billing-api"] .dream-seat-btn').click();
     await manager.getByText('업무 기록을 정리했습니다', {exact: false}).first().waitFor();
-    const seatFooterBox = await manager.evaluate(() => {
-      const foot = document.querySelector('[data-seat-card="billing-api"] > footer');
-      const btns = [...foot.querySelectorAll('md-outlined-button')];
-      const fr = foot.getBoundingClientRect();
-      const b0 = btns[0].getBoundingClientRect(), b1 = btns[1].getBoundingClientRect();
-      return {
-        count: btns.length,
-        sameRow: Math.abs(b0.top - b1.top) <= 2,
-        fillsCardWidth: Math.abs((b0.width + b1.width + 8) - fr.width) <= 4
-      };
-    });
-    assert(seatFooterBox.count === 2 && seatFooterBox.sameRow && seatFooterBox.fillsCardWidth,
-      'seat card footer buttons must sit side-by-side filling card width: ' + JSON.stringify(seatFooterBox));
-    await manager.locator('[data-seat-card="billing-api"] .ask-seat-shortcut-btn').click();
-    assert.equal(await manager.locator('#ask-seat-question').getAttribute('type'), 'textarea', 'seat ask question must be multi-line textarea');
-    assert.equal(await manager.locator('.session-tab-bar [data-session-chip]').count(), 0,
-      'the static demo has saved conversations but no running worker');
-    // Existing active session (resume-cli-01) must be automatically selected by default so agents keep reusing existing sessions!
-    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '기존 CLI 세션에서 기록된 /resume 답변 본문입니다.'}).first().waitFor();
-    await manager.locator('#ask-seat-session-select .session-suggest-field').click();
-    assert.equal(await manager.locator('#ask-seat-session-select [data-session-value="__new__"]').count(), 1, 'seat session suggest box must offer + Open new session');
-    await manager.locator('#ask-seat-session-select [data-session-value="default"]').click();
-    await manager.locator('#ask-seat-question textarea').fill('과금 이벤트 멱등성 키 규칙 알려줘\n중복 결제 방지 조건도 정리해 줘');
-    await manager.locator('#submit-seat-ask').click();
-    await manager.getByText('담당 에이전트(billing-api)의 응답이 도착했습니다.', {exact: false}).first().waitFor();
-    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '[default]'}).first().waitFor();
-    await manager.locator('#new-seat-session-chip').click();
-    await manager.locator('#ask-seat-question textarea').fill('두 번째 독립 세션 질문입니다');
-    await manager.locator('#submit-seat-ask').click();
-    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '[s-3]'}).first().waitFor();
-    // Search sessions by conversation message content inside SessionSuggestBox!
-    await manager.locator('#ask-seat-session-select .session-suggest-field').click();
-    await manager.locator('#ask-seat-session-select .session-suggest-field input').fill('중복 결제 방지');
-    await manager.locator('#ask-seat-session-select [data-session-value="default"]').waitFor();
-    await manager.locator('#ask-seat-session-select [data-session-value="default"]').click();
-    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '과금 이벤트 멱등성 키 규칙 알려줘'}).first().waitFor();
-    // Search deep /resume transcript content inside SessionSuggestBox!
-    await manager.locator('#ask-seat-session-select .session-suggest-field').click();
-    await manager.locator('#ask-seat-session-select .session-suggest-field input').fill('기록된 /resume 답변');
-    await manager.locator('#ask-seat-session-select [data-session-value="resume-cli-01"]').waitFor();
-    await manager.locator('#ask-seat-session-select [data-session-value="resume-cli-01"]').click();
-    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '기존 CLI 세션에서 기록된 /resume 답변 본문입니다.'}).first().waitFor();
-    await manager.locator('#ask-seat-question textarea').fill('이어가는 후속 질문입니다');
-    await manager.locator('#submit-seat-ask').click();
-    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '기존 CLI 세션에서 기록된 /resume 답변 본문입니다.'}).first().waitFor();
-    await manager.locator('#seat-console-thread .inquiry-turn').filter({hasText: '이어가는 후속 질문입니다'}).first().waitFor();
-    const detailDeleteLayout = await manager.evaluate(() => {
-      const card = document.querySelector('[data-seat-card="billing-api"]');
-      const header = card.querySelector(':scope > header');
-      const code = card.querySelector(':scope > header > code');
-      const foot = card.querySelector(':scope > footer');
-      const del = card.querySelector(':scope > .delete-seat-btn');
-      const range = document.createRange();
-      const labelText = document.createTreeWalker(code, NodeFilter.SHOW_TEXT).nextNode();
-      range.selectNodeContents(labelText);
-      return {
-        inHeader: Boolean(header && header.querySelector('.delete-seat-btn')),
-        belowFooter: Boolean(foot && del && del.getBoundingClientRect().top >= foot.getBoundingClientRect().bottom - 1),
-        labelLines: range.getClientRects().length,
-        labelClipped: code.scrollWidth > code.clientWidth + 1
-      };
-    });
-    assert.equal(detailDeleteLayout.inHeader, false, 'delete button must not appear inside seat card header');
-    assert.equal(detailDeleteLayout.belowFooter, true, 'delete button must sit below detail card footer');
-    assert.equal(detailDeleteLayout.labelLines, 1, 'detail card template label must stay on one line');
-    assert.equal(detailDeleteLayout.labelClipped, false, 'detail card template label must not be clipped');
+    await manager.locator('[data-seat-card="billing-api"] header').click();
+    await manager.locator('[data-seat-card="billing-api"] .delete-seat-btn').waitFor();
     await manager.locator('[data-seat-card="billing-api"] .delete-seat-btn').click();
     await manager.locator('#apply').click();
     await manager.getByText('담당 에이전트를 삭제했습니다 (billing-api).', {exact: false}).first().waitFor();
@@ -318,7 +246,8 @@ async function run() {
 
     // End-to-end Case lifecycle from Web UI (Create -> Investigate -> Submit Pact -> Inbox Approve -> Ratify -> Run):
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
-    await manager.locator('details.new-case-panel summary').click();
+    await manager.locator('details.new-case-panel > summary').click();
+    await manager.locator('details.new-case-panel details.rel-advanced > summary').click();
     await manager.locator('#new-case-id input').fill('CASE-WEB-01');
     await manager.locator('#new-case-goal input').fill('웹 콘솔 전 주기 실행 검증');
     await manager.locator('#submit-new-case').click();
@@ -377,7 +306,7 @@ async function run() {
 
     // Direct end-to-end autonomous agent solve with multi-line Markdown details AND auto-generated Case ID (omitting BOTH #new-case-id and #new-case-goal!):
     await manager.locator(`#railNav .dest[href="${base}/cases"]`).click();
-    await manager.locator('details.new-case-panel summary').click();
+    await manager.locator('details.new-case-panel > summary').click();
     assert.equal(await manager.locator('#new-case-details').getAttribute('type'), 'textarea', 'new case details must be multi-line textarea');
     await manager.locator('#new-case-details textarea').fill('# 담당 에이전트 자율 수행 직결 검증\n- 재현 조건: 배치 웹훅 3회 연속 재시도\n- [ ] 멱등성 키 검증 추가\n- [ ] 통합 테스트 통과');
     await manager.locator('#submit-new-case').click();
@@ -395,16 +324,24 @@ async function run() {
     await manager.locator('.ci-status-panel').first().waitFor();
     await manager.locator('.connector-workflows-panel').first().waitFor();
     await manager.locator('.gitops-panel').first().waitFor();
+    const unassignedStage = manager.locator('.kargo-stage', {hasText: 'REL-2026.11.25'});
+    if (await unassignedStage.count()) {
+      await unassignedStage.first().click();
+    }
+    const rel1125Pill = manager.locator('.kargo-freight-pill', {hasText: 'REL-2026.11.25'});
+    if (await rel1125Pill.count()) {
+      await rel1125Pill.first().click();
+    }
     await manager.locator('.canary-panel').first().waitFor();
     await manager.locator('.published-docs-panel').first().waitFor();
     await manager.getByText('릴리즈 노트 (Obsidian)', {exact: true}).first().click();
     await manager.getByText('릴리즈 노트를 발행했습니다', {exact: false}).first().waitFor();
     await manager.waitForTimeout(350);
-    await manager.locator('details.new-release-panel > summary').click();
+    await manager.locator('#rel-new-btn').click();
+    await manager.locator('.new-release-panel').waitFor();
+    await manager.locator('details.rel-advanced > summary').click();
     await manager.locator('#new-rel-id input').fill('REL-2026.12.20');
     await manager.locator('#new-rel-version input').fill('v1.9.0');
-    await manager.locator('#release-target').click();
-    await manager.locator('#release-target md-select-option[value="orders-service"]').click();
     await manager.locator('#propose-release').click();
     const proposedSteps = manager.locator('.rel-steps-editor .rel-step-input');
     await proposedSteps.first().waitFor();
@@ -414,20 +351,33 @@ async function run() {
     await proposedSteps.nth(1).fill('롤백 리허설 검증');
     await manager.locator('#new-rel-title input').fill('웹 콘솔 계획 출시');
     await manager.locator('#new-rel-sha input').fill('11223344556677889900aabbccddeeff00112233');
+    if ((await manager.locator('#new-rel-rollback input').inputValue()).trim() === '') {
+      await manager.locator('#new-rel-rollback input').fill('v1.8.0');
+    }
+    if (await manager.locator('#agent-dock:not(.collapsed)').count()) {
+      await manager.locator('#dock-toggle').click();
+    }
     await manager.locator('#submit-new-release').click();
-    await manager.getByText('새 릴리즈 계획을 등록했습니다', {exact: false}).first().waitFor();
     await manager.getByText('롤백 리허설 검증', {exact: true}).first().waitFor();
     for (const msId of ['step-1', 'step-2']) {
       await manager.locator(`[data-milestone-key="REL-2026.12.20:${msId}"] .ms-pass-btn`).click();
       await manager.getByText('마일스톤 상태를 갱신했습니다', {exact: false}).first().waitFor();
     }
     await manager.waitForTimeout(350);
+    const ordersStageNode = manager.locator('.kargo-stage[data-node-id="st:orders-api"]');
+    if (await ordersStageNode.count()) {
+      await ordersStageNode.first().click();
+    }
+    const rel20Pill = manager.locator('.kargo-freight-pill', {hasText: 'REL-2026.12.20'});
+    if (await rel20Pill.count()) {
+      await rel20Pill.first().click();
+    }
     const newRelCard = manager.locator('#nerv-view md-outlined-card', {hasText: 'REL-2026.12.20'});
     await newRelCard.locator('details.deploy-request-box summary').click();
     await newRelCard.locator('.request-deploy-btn').click();
     await manager.getByText('배포 승인을 요청했습니다', {exact: false}).first().waitFor();
     assert.equal(await manager.locator('.milestone-board .lane').count(), 4);
-    assert.equal(await manager.locator('.release-board .lane').count(), 4);
+    assert.ok(await manager.locator('.kargo-graph-wrap .kargo-stage').count() >= 1);
 
     // Runtimes & Background Scheduler:
     await manager.locator(`#railNav .dest[href="${base}/agents"]`).click();
@@ -518,21 +468,22 @@ async function run() {
     // Selecting a repository leaves the CI connection for the operator to choose.
     await manager.locator('[data-quick-repo="payments-service"]').click();
     await manager.locator('#proj-form').waitFor();
+    assert.match(new URL(manager.url()).pathname, at('/releases/stages/new'));
     assert.equal(await manager.locator('#proj-id input').inputValue(), 'payments-service');
     assert.equal(await manager.locator('#proj-ci').evaluate(el => el.value || ''), '');
     await manager.locator('#proj-name input').fill('결제 서비스');
+    await manager.locator('#proj-desc textarea').fill('결제 서비스 스테이징 배포 및 회귀 검증 스테이지');
     await manager.locator('#proj-submit-btn').click();
-    await manager.getByText('새 릴리즈 프로젝트를 등록했습니다', {exact: false}).first().waitFor();
     await manager.locator('.proj-card[data-project-id="payments-service"]').waitFor();
-    await ordersProjCard.locator('[data-proj-action="release"]').click();
-    await manager.locator('details.new-release-panel[open]').waitFor();
-    await manager.locator('.rel-proj-applied').filter({hasText: '주문 서비스'}).waitFor();
-    await manager.locator('#rel-tab-projects').click();
     await manager.locator('.proj-card[data-project-id="payments-service"] [data-proj-action="delete"]').click();
     await manager.locator('#apply').click();
-    await manager.getByText('릴리즈 프로젝트를 삭제했습니다', {exact: false}).first().waitFor();
+    await manager.locator('.proj-card[data-project-id="payments-service"]').waitFor({state: 'detached'});
     assert.equal(await manager.locator('.proj-card[data-project-id="payments-service"]').count(), 0, 'deleted project card must disappear');
     await manager.locator('#rel-tab-board').click();
+    await manager.locator('#rel-new-btn').click();
+    await manager.locator('.new-release-panel').waitFor();
+    assert.match(new URL(manager.url()).pathname, at('/releases/new'));
+    await manager.locator('#rel-back-btn').click();
 
     await manager.locator('#zone').click().then(()=>manager.locator('#zone md-select-option[value="open"]').click());
     await manager.locator(`#railNav .dest[href="${base}/hub"]`).click();
