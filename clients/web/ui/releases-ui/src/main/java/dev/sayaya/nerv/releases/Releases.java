@@ -687,8 +687,27 @@ public class Releases implements EntryPoint {
         action(bumpRow, "+Major", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 0)), false);
 
         HTMLElement titleInput = relTextField(grid, "new-rel-title", Labels.t("releases.s060", "릴리즈 제목"), "정기 기능 출시 트레인", Icons.COMPASS_DRAFTING);
-        titleInput.classList.add("form-span-full");
         if (!initTitle.isEmpty()) setFieldValue(titleInput, initTitle);
+
+        String initStrat = (isEditing && editingDep != null && !str(editingDep, "strategy").trim().isEmpty())
+                ? str(editingDep, "strategy").trim()
+                : (selectedProj != null && !str(selectedProj, "default_strategy").trim().isEmpty()
+                    ? str(selectedProj, "default_strategy").trim() : "rolling");
+        HTMLElement stratSelect = add(grid, "md-outlined-select", "");
+        stratSelect.id = "new-rel-strategy";
+        stratSelect.setAttribute("label", Labels.t("releases.strategy", "배포 전략 (이번 릴리즈)"));
+        String[][] stratOpts = new String[][]{
+                {"rolling", "롤링 (Rolling)"},
+                {"canary", "카나리 (Canary)"},
+                {"blue_green", "블루-그린 (Blue-Green)"}
+        };
+        for (String[] opt : stratOpts) {
+            HTMLElement mo = add(stratSelect, "md-select-option", "");
+            mo.setAttribute("value", opt[0]);
+            if (opt[0].equals(initStrat)) mo.setAttribute("selected", "");
+            add(mo, "div", opt[1]).setAttribute("slot", "headline");
+        }
+        setFieldValue(stratSelect, initStrat);
 
         HTMLElement shaWrap = add(grid, "div", "");
         shaWrap.className = "rel-sha-group form-span-full";
@@ -735,8 +754,10 @@ public class Releases implements EntryPoint {
         if (!initCI.isEmpty()) setFieldValue(ciInput, initCI);
         HTMLElement wfInput = relTextField(advGrid, "new-rel-workflows", Labels.t("releases.s064", "필수 CI 워크플로 (쉼표 구분)"), initWf.isEmpty() ? "ci.yml" : initWf, Icons.GEARS);
         if (!initWf.isEmpty()) setFieldValue(wfInput, initWf);
-        HTMLElement appInput = relTextField(advGrid, "new-rel-gitops-app", Labels.t("releases.s065", "Argo CD 앱 이름 (선택)"), "orders-service-prod", Icons.ARROWS_ROTATE);
-        if (!initApp.isEmpty()) setFieldValue(appInput, initApp);
+        final HTMLElement appInput = (!defaultGitOps.isEmpty() || !initApp.isEmpty())
+                ? relTextField(advGrid, "new-rel-gitops-app", Labels.t("releases.s065", "Argo CD 앱 이름 (선택)"), "orders-service-prod", Icons.ARROWS_ROTATE)
+                : null;
+        if (appInput != null && !initApp.isEmpty()) setFieldValue(appInput, initApp);
         HTMLElement rbInput = relTextField(advGrid, "new-rel-rollback", Labels.t("releases.s066", "롤백 기준 태그/커밋"), "HEAD~1", Icons.ROTATE_LEFT);
         setFieldValue(rbInput, initRb);
         HTMLElement casesInput = relTextField(advGrid, "new-rel-cases", Labels.t("releases.s067", "포함 케이스 ID (쉼표 구분)"), initialCasesCsv.isEmpty() ? "CASE-18" : initialCasesCsv, Icons.FOLDER_OPEN);
@@ -832,6 +853,8 @@ public class Releases implements EntryPoint {
                 body.put("version", new JSONString(ver));
                 body.put("title", new JSONString(ttl));
                 body.put("release_date", new JSONString(fieldValue(dateInput).trim()));
+                String chosenStrat = fieldValue(stratSelect).trim();
+                if (!chosenStrat.isEmpty()) body.put("strategy", new JSONString(chosenStrat));
                 body.put("candidate_sha", new JSONString(fieldValue(shaInput).trim()));
                 body.put("connector", new JSONString(fieldValue(ciInput).trim()));
                 body.put("workflows_csv", new JSONString(fieldValue(wfInput).trim()));
@@ -841,10 +864,13 @@ public class Releases implements EntryPoint {
                 if (!finalActiveRepo.isEmpty()) {
                     body.put("target_repo_id", new JSONString(finalActiveRepo));
                 }
-                if (!autoGitOps.isEmpty() && !fieldValue(appInput).trim().isEmpty()) {
+                String gitOpsAppVal = appInput == null ? "" : fieldValue(appInput).trim();
+                if (!autoGitOps.isEmpty() && !gitOpsAppVal.isEmpty()) {
                     body.put("gitops_connector", new JSONString(autoGitOps));
                 }
-                body.put("gitops_app", new JSONString(fieldValue(appInput).trim()));
+                if (!gitOpsAppVal.isEmpty()) {
+                    body.put("gitops_app", new JSONString(gitOpsAppVal));
+                }
                 if (!autoCanary.isEmpty()) {
                     body.put("canary_connector", new JSONString(autoCanary));
                 }
@@ -1538,7 +1564,7 @@ public class Releases implements EntryPoint {
         if (!repoSet.isEmpty()) {
             HTMLElement whCol = add(cols, "div", "");
             whCol.className = "kargo-col";
-            add(whCol, "div", "WAREHOUSE / SOURCE").className = "kargo-col-head";
+            add(whCol, "div", Labels.t("releases.graph.sourceCol", "소스 저장소")).className = "kargo-col-head";
             for (String repo : repoSet) {
                 JSONObject rdef = repoHeads == null ? null : obj(repoHeads, repo);
                 String branch = rdef == null || str(rdef, "default_branch").isEmpty() ? "main" : str(rdef, "default_branch");
@@ -1569,7 +1595,7 @@ public class Releases implements EntryPoint {
         for (int depth = 1; depth <= maxDepth; depth++) {
             HTMLElement stCol = add(cols, "div", "");
             stCol.className = "kargo-col";
-            add(stCol, "div", maxDepth == 1 ? "STAGE / 배포 대상" : ("STAGE " + depth)).className = "kargo-col-head";
+            add(stCol, "div", maxDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 대상") : (depth + "단계 배포 대상")).className = "kargo-col-head";
             for (Map.Entry<String, Integer> ent : stageDepth.entrySet()) {
                 if (ent.getValue() != depth) continue;
                 String pid = ent.getKey();

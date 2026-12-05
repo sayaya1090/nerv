@@ -455,11 +455,15 @@ final class ReleaseProjects {
         HTMLElement envSelect = selectField(deployGrid, "proj-env", Labels.t("releases.proj.env", "기본 환경"), initEnv, Arrays.asList("production", "staging"), false);
 
         String initStrat = isUpdate && !str(editing, "default_strategy").trim().isEmpty() ? str(editing, "default_strategy").trim() : "rolling";
-        HTMLElement stratSelect = selectField(deployGrid, "proj-strategy", Labels.t("releases.proj.strategy", "배포 전략"), initStrat, Arrays.asList("rolling", "canary", "blue_green"), false);
+        HTMLElement stratSelect = selectField(deployGrid, "proj-strategy", Labels.t("releases.proj.strategy", "기본 배포 전략"), initStrat, Arrays.asList("rolling", "canary", "blue_green"), false);
 
+        String initCanary = isUpdate ? str(editing, "canary_connector").trim() : "";
+        boolean hasCanaryControl = !canaryConns.isEmpty() || !initCanary.isEmpty();
         int initCanaryWin = isUpdate ? (int) num(editing, "canary_window_minutes") : 15;
-        HTMLElement canaryWinInput = textField(deployGrid, "proj-canary-win", Labels.t("releases.proj.canaryWin", "카나리아 관찰 시간 (분)"),
-                "15", initCanaryWin > 0 ? String.valueOf(initCanaryWin) : "15");
+        final HTMLElement canaryWinInput = hasCanaryControl
+                ? textField(deployGrid, "proj-canary-win", Labels.t("releases.proj.canaryWin", "카나리 관찰 시간 (분)"),
+                    "15", initCanaryWin > 0 ? String.valueOf(initCanaryWin) : "15")
+                : null;
 
         String initUpstreams = isUpdate ? String.join(", ", strings(editing, "upstream_targets")) : "";
         HTMLElement upstreamInput = textField(deployGrid, "proj-upstream-targets",
@@ -485,31 +489,45 @@ final class ReleaseProjects {
                 ? textField(pipeGrid, "proj-planner", Labels.t("releases.proj.plannerSeat", "기본 계획 에이전트 (선택)"), "builder", initPlanner)
                 : selectField(pipeGrid, "proj-planner", Labels.t("releases.proj.plannerSeat", "기본 계획 에이전트 (선택)"), initPlanner, seatIds, true);
 
-        HTMLElement modeInput = selectField(pipeGrid, "proj-deployment-mode", Labels.t("releases.deployMode", "배포 실행 방식"), isUpdate && "sync".equals(str(editing,"deployment_mode")) ? "sync" : "record", Arrays.asList("record","sync"), false);
-        add(pipeGrid,"small",Labels.t("releases.syncHelp","sync를 선택하면 승인된 커밋을 GitOps 앱에 배포하고 실제 반영을 확인합니다."));
         String initGitOps = isUpdate ? str(editing, "gitops_connector").trim() : "";
-        HTMLElement gitOpsInput = gitOpsConns.isEmpty()
-                ? textField(pipeGrid, "proj-gitops", Labels.t("releases.proj.gitopsConn", "GitOps 커넥터 (선택)"), "argocd", initGitOps)
-                : selectField(pipeGrid, "proj-gitops", Labels.t("releases.proj.gitopsConn", "GitOps 커넥터 (선택)"), initGitOps, gitOpsConns, true);
-
-        HTMLElement gitOpsAppWrap = add(pipeGrid, "div", "");
-        gitOpsAppWrap.className = "proj-field-with-chips";
         String initGitOpsApp = isUpdate ? str(editing, "gitops_app").trim() : "";
-        HTMLElement gitOpsAppInput = textField(gitOpsAppWrap, "proj-gitops-app", Labels.t("releases.proj.gitopsApp", "Argo CD 앱 이름 (선택)"),
-                "orders-prod", initGitOpsApp);
-        if (!initRepo.isEmpty()) {
-            HTMLElement appChips = add(gitOpsAppWrap, "div", "");
-            appChips.className = "proj-mini-chips";
-            for (String sug : Arrays.asList(initRepo + "-prod", initRepo + "-staging")) {
-                miniChip(appChips, sug, () -> setFieldValue(gitOpsAppInput, sug));
+        boolean hasGitOpsControl = !gitOpsConns.isEmpty() || !initGitOps.isEmpty() || !initGitOpsApp.isEmpty();
+        final HTMLElement modeInput;
+        final HTMLElement gitOpsInput;
+        final HTMLElement gitOpsAppInput;
+        if (hasGitOpsControl) {
+            modeInput = selectField(pipeGrid, "proj-deployment-mode", Labels.t("releases.deployMode", "배포 실행 방식"), isUpdate && "sync".equals(str(editing,"deployment_mode")) ? "sync" : "record", Arrays.asList("record","sync"), false);
+            add(pipeGrid,"small",Labels.t("releases.syncHelp","sync를 선택하면 승인된 커밋을 GitOps 앱에 배포하고 실제 반영을 확인합니다."));
+            gitOpsInput = gitOpsConns.isEmpty()
+                    ? textField(pipeGrid, "proj-gitops", Labels.t("releases.proj.gitopsConn", "GitOps 커넥터 (선택)"), "argocd", initGitOps)
+                    : selectField(pipeGrid, "proj-gitops", Labels.t("releases.proj.gitopsConn", "GitOps 커넥터 (선택)"), initGitOps, gitOpsConns, true);
+
+            HTMLElement gitOpsAppWrap = add(pipeGrid, "div", "");
+            gitOpsAppWrap.className = "proj-field-with-chips";
+            gitOpsAppInput = textField(gitOpsAppWrap, "proj-gitops-app", Labels.t("releases.proj.gitopsApp", "Argo CD 앱 이름 (선택)"),
+                    "orders-prod", initGitOpsApp);
+            if (!initRepo.isEmpty()) {
+                HTMLElement appChips = add(gitOpsAppWrap, "div", "");
+                appChips.className = "proj-mini-chips";
+                for (String sug : Arrays.asList(initRepo + "-prod", initRepo + "-staging")) {
+                    miniChip(appChips, sug, () -> setFieldValue(gitOpsAppInput, sug));
+                }
             }
+        } else {
+            modeInput = null;
+            gitOpsInput = null;
+            gitOpsAppInput = null;
         }
 
-        String initCanary = isUpdate ? str(editing, "canary_connector").trim() : "";
-        HTMLElement canaryInput = canaryConns.isEmpty()
-                ? textField(pipeGrid, "proj-canary", Labels.t("releases.proj.canaryConn", "카나리아 커넥터 (선택)"), "prometheus", initCanary)
-                : selectField(pipeGrid, "proj-canary", Labels.t("releases.proj.canaryConn", "카나리아 커넥터 (선택)"), initCanary, canaryConns, true);
-        canaryInput.classList.add("form-span-full");
+        final HTMLElement canaryInput;
+        if (hasCanaryControl) {
+            canaryInput = canaryConns.isEmpty()
+                    ? textField(pipeGrid, "proj-canary", Labels.t("releases.proj.canaryConn", "카나리 커넥터 (선택)"), "prometheus", initCanary)
+                    : selectField(pipeGrid, "proj-canary", Labels.t("releases.proj.canaryConn", "카나리 커넥터 (선택)"), initCanary, canaryConns, true);
+            canaryInput.classList.add("form-span-full");
+        } else {
+            canaryInput = null;
+        }
 
         // Sub-section C: Verification Milestones
         add(advBody, "div", Labels.t("releases.proj.secMilestones", "테스트 마일스톤 정책")).className = "proj-form-section-title";
@@ -663,6 +681,7 @@ final class ReleaseProjects {
         for (int wi = 0; wi < watched.length; wi++) {
             final int slot = wi;
             final HTMLElement el = watched[wi];
+            if (el == null) continue;
             el.addEventListener("change", evt -> {
                 curState[slot] = fieldValue(el).trim();
                 refreshSummary.run();
@@ -727,13 +746,15 @@ final class ReleaseProjects {
             body.put("default_environment", new JSONString(fieldValue(envSelect).trim()));
             body.put("default_strategy", new JSONString(fieldValue(stratSelect).trim()));
             body.put("ci_connector", new JSONString(fieldValue(ciInput).trim()));
-            body.put("deployment_mode",new JSONString(fieldValue(modeInput)));
-            body.put("gitops_connector", new JSONString(fieldValue(gitOpsInput).trim()));
-            body.put("gitops_app", new JSONString(fieldValue(gitOpsAppInput).trim()));
-            body.put("canary_connector", new JSONString(fieldValue(canaryInput).trim()));
+            body.put("deployment_mode", new JSONString(modeInput == null ? "record" : fieldValue(modeInput)));
+            body.put("gitops_connector", new JSONString(gitOpsInput == null ? "" : fieldValue(gitOpsInput).trim()));
+            body.put("gitops_app", new JSONString(gitOpsAppInput == null ? "" : fieldValue(gitOpsAppInput).trim()));
+            body.put("canary_connector", new JSONString(canaryInput == null ? "" : fieldValue(canaryInput).trim()));
             int cw = 15;
-            try { cw = Integer.parseInt(fieldValue(canaryWinInput).trim()); } catch (Exception ignored) {}
-            if (cw > 0) body.put("canary_window", new JSONString(cw+"m"));
+            if (canaryWinInput != null) {
+                try { cw = Integer.parseInt(fieldValue(canaryWinInput).trim()); } catch (Exception ignored) {}
+                if (cw > 0) body.put("canary_window", new JSONString(cw + "m"));
+            }
             body.put("default_planner_seat", new JSONString(fieldValue(plannerInput).trim()));
             String rawUp = fieldValue(upstreamInput).trim();
             if (!rawUp.isEmpty()) {

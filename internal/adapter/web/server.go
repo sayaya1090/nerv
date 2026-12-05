@@ -3898,8 +3898,8 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		envName = delivery.EnvProduction
 	}
 	strat := delivery.DeployStrategy(strings.TrimSpace(req.Strategy))
-	if strat == "" {
-		strat = delivery.StrategyCanary
+	if strat == "" && strings.TrimSpace(req.ProjectID) == "" {
+		strat = delivery.StrategyRolling
 	}
 	wfs := slices.Clone(req.RequiredWorkflows)
 	if len(wfs) == 0 && strings.TrimSpace(req.WorkflowsCSV) != "" {
