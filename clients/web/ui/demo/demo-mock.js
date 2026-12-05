@@ -1748,6 +1748,13 @@
     if (!row) return json(404, {error: "release not found"});
     const ms = (row.release.test_schedule || []).find(m => m.milestone_id === msId);
     if (!ms) return json(404, {error: "milestone not found"});
+    if (body.owner_seat !== undefined) {
+      ms.owner_seat = String(body.owner_seat || "").trim();
+      if (!String(body.status || "").trim()) {
+        broadcast({type: "release.test_updated", zone: "secure", data: {release_id: rid}});
+        return json(200, {updated: true, release: row.release});
+      }
+    }
     const st = String(body.status || "passed").trim();
     if (st === "waived" && !body.waive_decision_id) {
       return json(403, {error: "waived milestone requires an approved milestone_waive decision"});

@@ -14,9 +14,12 @@ import dev.sayaya.nerv.components.FlowGraph;
 import com.google.gwt.json.client.JSONString;
 import elemental2.dom.DOMRect;
 import elemental2.dom.DomGlobal;
+import elemental2.dom.DragEvent;
 import elemental2.dom.Element;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
+import elemental2.dom.HTMLInputElement;
+import elemental2.dom.KeyboardEvent;
 import elemental2.dom.NodeList;
 
 import java.util.ArrayList;
@@ -43,6 +46,9 @@ public class Releases implements EntryPoint {
     private String selectedRepo = "";
     private String selectedGraphStage = "";
     private String selectedGraphReleaseId = "";
+    private String draggingMsRelId = "";
+    private String draggingMsId = "";
+    private String draggingMsStatus = "";
     private String lastSource = "";
     private String lastDetail = "";
     private final ReleaseProjects projectManager = new ReleaseProjects(
@@ -1544,6 +1550,12 @@ public class Releases implements EntryPoint {
         HTMLElement laneFailed = kanbanLaneWithIcon(lanes, Labels.t("releases.s024", "실패 및 차단"), "error", Icons.BAN);
 
         boolean canManage = Host.canManage() || workspaceTests;
+        if (canManage) {
+            wireKanbanDropLane(lanePending, "pending");
+            wireKanbanDropLane(laneRunning, "running");
+            wireKanbanDropLane(lanePassed, "passed");
+            wireKanbanDropLane(laneFailed, "failed");
+        }
         for (int i = 0; i < allMilestones.size(); i++) {
             JSONObject m = allMilestones.get(i);
             JSONObject mRel = milestoneRels.get(i);
@@ -1579,6 +1591,33 @@ public class Releases implements EntryPoint {
                     str(m, "title"), badge, tone);
             card.setAttribute("data-milestone-key", relId + ":" + msId);
             if (stageLocked) card.classList.add("is-stage-locked");
+            boolean isManualEditable = canManage && !relFin && !stageLocked && str(m, "workflow").isEmpty();
+            if (isManualEditable) {
+                final String curStatus = status.isEmpty() ? "pending" : status;
+                card.setAttribute("draggable", "true");
+                card.classList.add("is-draggable");
+                card.addEventListener("dragstart", evt -> {
+                    draggingMsRelId = relId;
+                    draggingMsId = msId;
+                    draggingMsStatus = curStatus;
+                    card.classList.add("is-dragging");
+                    DragEvent de = (DragEvent) evt;
+                    if (de.dataTransfer != null) {
+                        de.dataTransfer.effectAllowed = "move";
+                        de.dataTransfer.setData("text/plain", relId + ":" + msId);
+                    }
+                });
+                card.addEventListener("dragend", evt -> {
+                    draggingMsRelId = "";
+                    draggingMsId = "";
+                    draggingMsStatus = "";
+                    card.classList.remove("is-dragging");
+                    NodeList<Element> dropped = DomGlobal.document.querySelectorAll(".lane.is-drop-target");
+                    for (int di = 0; di < dropped.length; di++) {
+                        dropped.item(di).classList.remove("is-drop-target");
+                    }
+                });
+            }
             if (!stageId.isEmpty()) {
                 HTMLElement stRow = add(card, "div", "");
                 stRow.className = "ms-stage-row";
@@ -1595,8 +1634,37 @@ public class Releases implements EntryPoint {
                 add(lockBanner, "span", "선행 스테이지(" + String.join(", ", blockingUps) + ") 배포 완료 후 검증이 열립니다");
             }
             String ownerSeat = str(m, "owner_seat").trim();
-            if (!ownerSeat.isEmpty()) {
-                fieldInternalLink(card, Labels.t("releases.s030", "담당 에이전트"), ownerSeat, "/seats/" + URL.encodePathSegment(ownerSeat));
+            if (isManualEditable) {
+                HTMLElement ownerRow = add(card, "div", "");
+                ownerRow.className = "ms-owner-row";
+                add(ownerRow, "span", Labels.t("releases.s030", "담당자")).className = "ms-owner-label";
+                HTMLInputElement ownerInput = (HTMLInputElement) DomGlobal.document.createElement("input");
+                ownerInput.type = "text";
+                ownerInput.className = "ms-owner-input";
+                ownerInput.value = ownerSeat;
+                ownerInput.placeholder = "담당자 입력...";
+                ownerInput.setAttribute("aria-label", "담당자");
+                ownerInput.addEventListener("mousedown", evt -> evt.stopPropagation());
+                ownerInput.addEventListener("dragstart", evt -> { evt.preventDefault(); evt.stopPropagation(); });
+                final String[] savedOwner = new String[]{ownerSeat};
+                Runnable commitOwner = () -> {
+                    String next = ownerInput.value == null ? "" : ownerInput.value.trim();
+                    if (!next.equals(savedOwner[0])) {
+                        savedOwner[0] = next;
+                        Host.setMilestoneOwner(relId, msId, next);
+                    }
+                };
+                ownerInput.addEventListener("blur", evt -> commitOwner.run());
+                ownerInput.addEventListener("keydown", evt -> {
+                    KeyboardEvent ke = (KeyboardEvent) evt;
+                    if ("Enter".equals(ke.key)) {
+                        ke.preventDefault();
+                        ownerInput.blur();
+                    }
+                });
+                ownerRow.appendChild(ownerInput);
+            } else if (!ownerSeat.isEmpty()) {
+                fieldInternalLink(card, Labels.t("releases.s030", "담당자"), ownerSeat, "/seats/" + URL.encodePathSegment(ownerSeat));
             }
             field(card, Labels.t("releases.s031", "목표 일정"), str(m, "planned_date"));
             String artUri = str(m, "artifact_uri").trim();
@@ -1733,6 +1801,38 @@ public class Releases implements EntryPoint {
             }
         }
         finishKanban(lanes);
+    }
+
+    private void wireKanbanDropLane(HTMLElement laneBody, String targetStatus) {
+        if (laneBody == null) return;
+        Element dropZone = laneBody.closest(".lane");
+        if (dropZone == null) dropZone = laneBody;
+        final Element zoneEl = dropZone;
+        zoneEl.addEventListener("dragover", evt -> {
+            if (draggingMsId.isEmpty() || targetStatus.equals(draggingMsStatus)) return;
+            evt.preventDefault();
+            DragEvent de = (DragEvent) evt;
+            if (de.dataTransfer != null) de.dataTransfer.dropEffect = "move";
+            zoneEl.classList.add("is-drop-target");
+        });
+        zoneEl.addEventListener("dragleave", evt -> {
+            DragEvent de = (DragEvent) evt;
+            if (de.relatedTarget instanceof elemental2.dom.Node && zoneEl.contains((elemental2.dom.Node) de.relatedTarget)) {
+                return;
+            }
+            zoneEl.classList.remove("is-drop-target");
+        });
+        zoneEl.addEventListener("drop", evt -> {
+            zoneEl.classList.remove("is-drop-target");
+            if (draggingMsId.isEmpty() || targetStatus.equals(draggingMsStatus)) return;
+            evt.preventDefault();
+            String rId = draggingMsRelId;
+            String mId = draggingMsId;
+            draggingMsRelId = "";
+            draggingMsId = "";
+            draggingMsStatus = "";
+            Host.updateReleaseMilestone(rId, mId, targetStatus, "", "");
+        });
     }
 
     private void renderReleaseGraph(JSONObject payload, List<JSONObject> projects, List<JSONObject> releases, List<JSONObject> cases, boolean canManage, boolean canRevert) {

@@ -4387,6 +4387,7 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 	}
 	var req struct {
 		Status          string                  `json:"status"`
+		OwnerSeat       *string                 `json:"owner_seat,omitempty"`
 		Evidence        []delivery.TestEvidence `json:"evidence,omitempty"`
 		ArtifactURI     string                  `json:"artifact_uri,omitempty"`
 		WaiveDecisionID string                  `json:"waive_decision_id,omitempty"`
@@ -4394,15 +4395,27 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
-	rel, uri, err := s.svc.UpdateReleaseMilestone(
-		r.Context(),
-		releaseID,
-		milestoneID,
-		delivery.MilestoneStatus(strings.TrimSpace(req.Status)),
-		strings.TrimSpace(req.ArtifactURI),
-		strings.TrimSpace(req.WaiveDecisionID),
-		s.webActorID(r), req.Evidence...,
+	var (
+		rel delivery.Release
+		uri string
+		err error
 	)
+	if req.OwnerSeat != nil && strings.TrimSpace(req.Status) == "" {
+		rel, err = s.svc.UpdateReleaseMilestoneOwner(r.Context(), releaseID, milestoneID, *req.OwnerSeat, s.webActorID(r))
+	} else {
+		if req.OwnerSeat != nil {
+			_, _ = s.svc.UpdateReleaseMilestoneOwner(r.Context(), releaseID, milestoneID, *req.OwnerSeat, s.webActorID(r))
+		}
+		rel, uri, err = s.svc.UpdateReleaseMilestone(
+			r.Context(),
+			releaseID,
+			milestoneID,
+			delivery.MilestoneStatus(strings.TrimSpace(req.Status)),
+			strings.TrimSpace(req.ArtifactURI),
+			strings.TrimSpace(req.WaiveDecisionID),
+			s.webActorID(r), req.Evidence...,
+		)
+	}
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {

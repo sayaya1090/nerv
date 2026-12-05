@@ -765,6 +765,8 @@ func (s *Service) UpdateReleaseMilestone(
 				}
 				if status == delivery.MilestonePassed || status == delivery.MilestoneWaived {
 					rel.TestSchedule[i].CompletedAt = time.Now().Format(time.RFC3339)
+				} else {
+					rel.TestSchedule[i].CompletedAt = ""
 				}
 				found = true
 				break
@@ -794,6 +796,59 @@ func (s *Service) UpdateReleaseMilestone(
 		return rel, uri, err
 	}
 	return delivery.Release{}, "", port.ErrLedgerSeqConflict
+}
+
+// UpdateReleaseMilestoneOwner sets or clears the free-text assignee (person or seat) on a milestone.
+func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, milestoneID, ownerSeat, actorID string) (delivery.Release, error) {
+	if strings.TrimSpace(actorID) == "" {
+		actorID = "local"
+	}
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+
+	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		snap, err := s.loadConsistentDeliverySnapshot(ctx)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		rel, ok := snap.releases[releaseID]
+		if !ok {
+			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
+		}
+		if !rel.State.CanUpdateMilestones() {
+			return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+		}
+		found := false
+		for i := range rel.TestSchedule {
+			if rel.TestSchedule[i].MilestoneID == milestoneID {
+				rel.TestSchedule[i].OwnerSeat = strings.TrimSpace(ownerSeat)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return delivery.Release{}, fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
+		}
+		b, err := json.Marshal(rel)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, snap.seqByZone[rel.Zone], ledger.Event{
+			Type:  ledger.ReleaseTestUpdated,
+			Zone:  rel.Zone,
+			Actor: ledger.Actor{Kind: "manager", ID: actorID},
+			Data:  b,
+		})
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+			continue
+		}
+		if appErr != nil {
+			return delivery.Release{}, appErr
+		}
+		_, _ = s.publishReleaseDeliverable(ctx, rel)
+		return rel, nil
+	}
+	return delivery.Release{}, port.ErrLedgerSeqConflict
 }
 
 // RequestDeployApproval queues a target-bound `deploy_approve` DecisionItem (`ref_id == releaseID`,

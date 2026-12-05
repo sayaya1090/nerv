@@ -1553,6 +1553,51 @@ details.form-panel[open] {
   --md-text-button-icon-color: var(--md-sys-color-error);
   --md-text-button-hover-icon-color: var(--md-sys-color-error);
 }
+.milestone-board .subcard.is-draggable {
+  cursor: grab;
+  transition: transform 120ms ease, box-shadow 120ms ease, opacity 120ms ease;
+}
+.milestone-board .subcard.is-draggable:active {
+  cursor: grabbing;
+}
+.milestone-board .subcard.is-dragging {
+  opacity: 0.45;
+  transform: scale(0.98);
+}
+.milestone-board .lane.is-drop-target {
+  outline: 2px dashed var(--md-sys-color-primary);
+  outline-offset: -3px;
+  background: color-mix(in srgb, var(--md-sys-color-primary) 7%, var(--md-sys-color-surface-container));
+}
+.ms-owner-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  margin-top: 2px;
+}
+.ms-owner-label {
+  flex: 0 0 auto;
+  color: var(--md-sys-color-on-surface-variant);
+  font-weight: 500;
+}
+.ms-owner-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 6px;
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font-family: var(--nerv-font-sans);
+  font-size: 0.78rem;
+  transition: border-color 140ms ease;
+}
+.ms-owner-input:focus {
+  outline: none;
+  border-color: var(--md-sys-color-primary);
+}
 .lane {
   min-width: var(--nerv-lane-min-w, 280px);
   box-sizing: border-box;
