@@ -9,6 +9,7 @@ import com.google.gwt.json.client.JSONParser;
 import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
+import dev.sayaya.nerv.components.FlowGraph;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import elemental2.dom.DomGlobal;
@@ -248,11 +249,126 @@ final class ReleaseProjects {
             return;
         }
 
+        renderStageDependencyGraph(section, projects, canManage);
+
         HTMLElement grid = add(section, "div", "");
         grid.className = "proj-grid";
         for (JSONObject p : projects) {
             renderProjectCard(grid, p, canManage);
         }
+    }
+
+    private void renderStageDependencyGraph(HTMLElement parent, List<JSONObject> projects, boolean canManage) {
+        if (projects == null || projects.isEmpty()) return;
+        Map<String, JSONObject> byId = new LinkedHashMap<>();
+        Set<String> repos = new LinkedHashSet<>();
+        for (JSONObject p : projects) {
+            String pid = str(p, "project_id").trim();
+            if (pid.isEmpty()) continue;
+            byId.put(pid, p);
+            String repo = str(p, "repo_id").trim();
+            if (!repo.isEmpty()) repos.add(repo);
+        }
+        if (byId.isEmpty()) return;
+
+        Map<String, Integer> depths = new LinkedHashMap<>();
+        int maxDepth = 1;
+        for (String pid : byId.keySet()) {
+            int d = computeStageDepth(pid, byId, new LinkedHashSet<>());
+            depths.put(pid, d);
+            if (d > maxDepth) maxDepth = d;
+        }
+
+        List<FlowGraph.Node> nodes = new ArrayList<>();
+        List<FlowGraph.Edge> edges = new ArrayList<>();
+        for (String repo : repos) {
+            nodes.add(new FlowGraph.Node(
+                    "repo:" + repo,
+                    repo,
+                    "릴리즈 소스 저장소",
+                    "",
+                    "저장소",
+                    "neutral",
+                    0,
+                    null
+            ));
+        }
+        for (Map.Entry<String, JSONObject> ent : byId.entrySet()) {
+            String pid = ent.getKey();
+            JSONObject p = ent.getValue();
+            String name = str(p, "name").trim();
+            if (name.isEmpty()) name = pid;
+            String env = str(p, "default_environment").trim();
+            boolean isProd = "production".equals(env) || "prod".equals(env);
+            String badge = isProd ? "운영 (승인 배포)" : "스테이징 (자동 승격)";
+            String tone = isProd ? "active" : "done";
+            int gates = objects(p, "milestones").size();
+            String repo = str(p, "repo_id").trim();
+            String branch = str(p, "default_branch").trim();
+            if (branch.isEmpty()) branch = "main";
+            String meta = (repo.isEmpty() ? "" : repo + " / " + branch) + (gates > 0 ? " (검증 " + gates + "개)" : "");
+            int col = depths.getOrDefault(pid, 1);
+            Runnable onClick = canManage ? () -> openEditForm(p) : null;
+            nodes.add(new FlowGraph.Node(
+                    "st:" + pid,
+                    pid,
+                    name,
+                    meta,
+                    badge,
+                    tone,
+                    col,
+                    onClick
+            ));
+
+            List<String> validUps = new ArrayList<>();
+            for (String up : strings(p, "upstream_targets")) {
+                String u = up.trim();
+                if (!u.isEmpty() && byId.containsKey(u) && !u.equals(pid)) {
+                    validUps.add(u);
+                }
+            }
+            if (!validUps.isEmpty()) {
+                for (String up : validUps) {
+                    edges.add(new FlowGraph.Edge("st:" + up, "st:" + pid, isProd ? "active" : "normal", "승격"));
+                }
+            } else if (!repo.isEmpty()) {
+                edges.add(new FlowGraph.Edge("repo:" + repo, "st:" + pid, "normal", ""));
+            }
+        }
+
+        String[] colHeaders = new String[maxDepth + 1];
+        colHeaders[0] = "소스 저장소";
+        for (int c = 1; c <= maxDepth; c++) {
+            colHeaders[c] = maxDepth == 1 ? "배포 스테이지" : (c + "단계 스테이지");
+        }
+        FlowGraph.render(
+                parent,
+                "STAGE DEPENDENCY GRAPH",
+                "배포 스테이지 의존관계",
+                canManage ? "스테이지 노드를 클릭하면 해당 스테이지 편집 화면으로 이동합니다" : "저장소에서 각 배포 스테이지로의 승격 의존관계입니다",
+                "stage-dep-graph",
+                colHeaders,
+                nodes,
+                edges
+        );
+    }
+
+    private int computeStageDepth(String pid, Map<String, JSONObject> byId, Set<String> visiting) {
+        if (visiting.contains(pid)) return 1;
+        visiting.add(pid);
+        JSONObject p = byId.get(pid);
+        int best = 1;
+        if (p != null) {
+            for (String up : strings(p, "upstream_targets")) {
+                String u = up.trim();
+                if (!u.isEmpty() && byId.containsKey(u) && !u.equals(pid)) {
+                    int d = computeStageDepth(u, byId, visiting) + 1;
+                    if (d > best) best = d;
+                }
+            }
+        }
+        visiting.remove(pid);
+        return best;
     }
 
     private void renderProjectCard(HTMLElement grid, JSONObject proj, boolean canManage) {

@@ -1791,7 +1791,14 @@ public class Releases implements EntryPoint {
                     milestoneRels.add(r);
                     milestoneRows.add(row);
                     JSONObject receipts = obj(r,"test_dispatches");
-                    dispatches.add(receipts == null ? null : obj(receipts,str(mObj,"workflow")));
+                    String mStageId = str(mObj, "stage_id").trim();
+                    String mWf = str(mObj, "workflow").trim();
+                    JSONObject dispObj = null;
+                    if (receipts != null && !mWf.isEmpty()) {
+                        if (!mStageId.isEmpty()) dispObj = obj(receipts, mStageId + ":" + mWf);
+                        if (dispObj == null) dispObj = obj(receipts, mWf);
+                    }
+                    dispatches.add(dispObj);
                     owners.add(relLabel);
                     relIds.add(rid);
                     finalizedFlags.add(fin);

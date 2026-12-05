@@ -322,17 +322,28 @@ func TestUpdateReleasePlan_ResetFromStagePreservesUpstream(t *testing.T) {
 		t.Fatalf("fail prod-smoke: %v", err)
 	}
 
+	// Changing candidate_sha while trying to preserve upstream stages MUST be rejected.
 	newSHA := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	updated, err := svc.UpdateReleasePlan(ctx, "REL-PARTIAL-1", ReleasePlanPatch{
+	if _, err := svc.UpdateReleasePlan(ctx, "REL-PARTIAL-1", ReleasePlanPatch{
 		CandidateSHA:   &newSHA,
+		ResetFromStage: "st-prod",
+		ResetReason:    "코드 변경 시 선행 스테이지 건너뛰기 금지",
+	}); err == nil {
+		t.Fatalf("expected UpdateReleasePlan with changed candidate_sha + reset_from_stage to fail")
+	}
+
+	// Updating release plan on the same candidate_sha with reset_from_stage preserves upstream staging.
+	newTitle := "Partial Reset Test (updated)"
+	updated, err := svc.UpdateReleasePlan(ctx, "REL-PARTIAL-1", ReleasePlanPatch{
+		Title:          &newTitle,
 		ResetFromStage: "st-prod",
 		ResetReason:    "배포 스크립트 수정 (스테이징 무관)",
 	})
 	if err != nil {
 		t.Fatalf("UpdateReleasePlan partial reset: %v", err)
 	}
-	if updated.StageStates["st-stg"] != delivery.ReleaseReleased {
-		t.Fatalf("expected st-stg to stay released, got %+v", updated.StageStates)
+	if updated.StageStates["st-stg"] != delivery.ReleaseReleased || updated.StageDeployedSHA["st-stg"] != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
+		t.Fatalf("expected st-stg to stay released with deployed SHA, got states=%+v shas=%+v", updated.StageStates, updated.StageDeployedSHA)
 	}
 	if _, hasProd := updated.StageStates["st-prod"]; hasProd {
 		t.Fatalf("expected st-prod stage state to be cleared, got %+v", updated.StageStates)
@@ -345,5 +356,57 @@ func TestUpdateReleasePlan_ResetFromStagePreservesUpstream(t *testing.T) {
 	}
 	if len(updated.TestSchedule[1].Comments) != 1 || !strings.Contains(updated.TestSchedule[1].Comments[0].Text, "배포 스크립트 수정") {
 		t.Fatalf("expected audit comment on reset stage milestone, got %+v", updated.TestSchedule[1].Comments)
+	}
+}
+
+func TestUpdateReleaseMilestoneWithMeta_AtomicRejection(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+	rel := delivery.Release{
+		ReleaseID: "REL-ATOMIC-1", Version: "v1.0.0", Title: "Atomic Milestone Test",
+		Zone: zone.Secure, State: delivery.ReleasePlanning, TargetRepoID: "repo-1", ReleaseDate: "2026-12-10",
+		Deployment: delivery.DeploymentPlan{Environment: delivery.EnvStaging, Strategy: delivery.StrategyRolling, RollbackRef: "HEAD~1"},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "m1", Title: "Smoke", OwnerSeat: "qa", PlannedDate: "2026-12-10", Status: delivery.MilestonePending},
+		},
+	}
+	raw, _ := json.Marshal(rel)
+	if _, err := svc.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.ReleasePlanned,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "manager", ID: "local"},
+		Data:  raw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Invalid status alongside a valid comment must fail atomically without persisting the comment.
+	if _, _, err := svc.UpdateReleaseMilestoneWithMeta(ctx, "REL-ATOMIC-1", "m1", delivery.MilestoneStatus("bogus"), "", "", "", &MilestoneMetaPatch{
+		AddComment: "should not persist",
+	}); err == nil {
+		t.Fatalf("expected invalid status to fail")
+	}
+	rels, err := svc.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		t.Fatalf("ListReleases lookup failed: %v", err)
+	}
+	got := rels["REL-ATOMIC-1"]
+	if got.TestSchedule[0].Status != delivery.MilestonePending || len(got.TestSchedule[0].Comments) != 0 {
+		t.Fatalf("expected neither status nor comment persisted on failure, got %+v", got.TestSchedule[0])
+	}
+
+	// Valid status + comment commits both in a single write.
+	updated, _, err := svc.UpdateReleaseMilestoneWithMeta(ctx, "REL-ATOMIC-1", "m1", delivery.MilestonePassed, "evidence", "", "", &MilestoneMetaPatch{
+		AddComment: "verified ok",
+	})
+	if err != nil {
+		t.Fatalf("atomic update failed: %v", err)
+	}
+	if updated.TestSchedule[0].Status != delivery.MilestonePassed || len(updated.TestSchedule[0].Comments) != 1 {
+		t.Fatalf("expected both status and comment persisted, got %+v", updated.TestSchedule[0])
 	}
 }

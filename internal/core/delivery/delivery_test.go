@@ -209,3 +209,69 @@ func TestProjectIssuesForZoneUnifiesListAndReleaseVisibility(t *testing.T) {
 		t.Fatal("expected secure projection to retain ISS-SEC-ONLY")
 	}
 }
+
+func TestProjectCIMilestones_SkipsStalePreviousRunAfterRerun(t *testing.T) {
+	rel := delivery.Release{
+		ReleaseID:    "REL-CI-1",
+		TargetRepoID: "repo-1",
+		TargetIDs:    []string{"st-stg", "st-prod"},
+		Deployment:   delivery.DeploymentPlan{Connector: "github", CandidateSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "stg-ci", StageID: "st-stg", Title: "Staging CI", Workflow: "ci.yml", Status: delivery.MilestonePending},
+			{MilestoneID: "prod-ci", StageID: "st-prod", Title: "Prod CI", Workflow: "ci.yml", Status: delivery.MilestonePending},
+		},
+		TestDispatches: map[string]delivery.TestDispatch{
+			"st-stg:ci.yml":  {CandidateSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", PreviousRun: "run-100"},
+			"st-prod:ci.yml": {CandidateSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", PreviousRun: "run-200"},
+		},
+	}
+
+	// Only stale PreviousRun exists: stg-ci must remain pending (awaiting new run), NOT passed.
+	stale := &delivery.ReleaseCIReport{
+		Connector:    "github",
+		Repo:         "org/repo",
+		CandidateSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Checks: []delivery.CIWorkflowCheck{
+			{RunID: "run-100", Repo: "org/repo", Workflow: "ci.yml", CommitSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Status: delivery.CIStatusPassed},
+		},
+	}
+	rel.ProjectCIMilestones(stale)
+	if rel.TestSchedule[0].Status != delivery.MilestonePending {
+		t.Fatalf("expected stg-ci to stay pending while only stale PreviousRun exists, got %s", rel.TestSchedule[0].Status)
+	}
+
+	// Once a new run arrives with a different RunID, stg-ci passes.
+	fresh := &delivery.ReleaseCIReport{
+		Connector:    "github",
+		Repo:         "org/repo",
+		CandidateSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Checks: []delivery.CIWorkflowCheck{
+			{RunID: "run-101", Repo: "org/repo", Workflow: "ci.yml", CommitSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Status: delivery.CIStatusPassed},
+			{RunID: "run-100", Repo: "org/repo", Workflow: "ci.yml", CommitSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Status: delivery.CIStatusPassed},
+		},
+	}
+	rel.ProjectCIMilestones(fresh)
+	if rel.TestSchedule[0].Status != delivery.MilestonePassed {
+		t.Fatalf("expected stg-ci to pass on run-101, got status=%s", rel.TestSchedule[0].Status)
+	}
+}
+
+func TestStageBlockedByUpstream_ChecksDeployedSHA(t *testing.T) {
+	rel := delivery.Release{
+		ReleaseID:      "REL-SHA-1",
+		TargetIDs:      []string{"st-stg", "st-prod"},
+		StageUpstreams: map[string][]string{"st-prod": {"st-stg"}},
+		StageStates:    map[string]delivery.ReleaseState{"st-stg": delivery.ReleaseReleased},
+		StageDeployedSHA: map[string]string{
+			"st-stg": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		},
+		Deployment: delivery.DeploymentPlan{CandidateSHA: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+	}
+	if !rel.StageBlockedByUpstream("st-prod") {
+		t.Fatalf("expected st-prod blocked when st-stg deployed different SHA")
+	}
+	rel.StageDeployedSHA["st-stg"] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if rel.StageBlockedByUpstream("st-prod") {
+		t.Fatalf("expected st-prod unblocked when st-stg deployed matching SHA")
+	}
+}

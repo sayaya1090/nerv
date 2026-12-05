@@ -583,7 +583,7 @@
         description: "주문/결제 핵심 API 운영 카나리 배포 스테이지 (관리자 승인 후 수동 승격)",
         zone: "secure",
         repo_id: "orders-service",
-        upstream_stages: ["orders-staging"],
+        upstream_targets: ["orders-staging"],
         default_branch: "main",
         default_env: "prod",
         default_strategy: "canary",
@@ -1288,7 +1288,7 @@
       const projMap = new Map((state.projects || []).map(p => [p.project_id, p]));
       for (const sid of stageIds) {
         const proj = projMap.get(sid);
-        const upstreams = Array.isArray(proj?.upstream_stages) ? proj.upstream_stages.filter(u => stageIds.includes(u)) : [];
+        const upstreams = Array.isArray(proj?.upstream_targets) ? proj.upstream_targets.filter(u => stageIds.includes(u)) : [];
         const upstreamSatisfied = upstreams.every(u => r.stage_states[u]?.state === "deployed");
         const stSchedule = schedule.filter(m => !m.stage_id || m.stage_id === sid);
         const stPassed = stSchedule.filter(m => m.status === "passed" || m.status === "waived").length;

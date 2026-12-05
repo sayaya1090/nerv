@@ -98,9 +98,28 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
+	if pattern == "GET /api/releases/{releaseID}/milestones/{milestoneID}/attachments/{fileID}" {
+		segment, _, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/api/releases/"), "/")
+		id, err := url.PathUnescape(segment)
+		if err != nil {
+			writeJSONError(w, 404, "release unavailable")
+			return
+		}
+		rels, err := s.svc.ListReleases(r.Context(), z)
+		if err != nil {
+			writeJSONError(w, 500, "cannot read workspace releases")
+			return
+		}
+		if rel, ok := rels[id]; !ok || rel.WorkspaceID != current.ID || (z != zone.Secure && rel.Zone != zone.Open) {
+			writeJSONError(w, 404, "attachment not found")
+			return
+		}
+		s.mux.ServeHTTP(w, r)
+		return
+	}
 	if current.Role != "viewer" && (z == zone.Secure || pattern == "POST /api/releases/{releaseID}/tests") {
 		switch pattern {
-		case "POST /api/releases/{releaseID}/tests", "POST /api/releases/{releaseID}/milestones/{milestoneID}", "POST /api/releases/{releaseID}/request-deploy", "POST /api/releases/{releaseID}/request-waive", "POST /api/releases/{releaseID}/deploy", "POST /api/releases/{releaseID}/rollback", "PATCH /api/releases/{releaseID}":
+		case "POST /api/releases/{releaseID}/tests", "POST /api/releases/{releaseID}/milestones/{milestoneID}", "POST /api/releases/{releaseID}/milestones/{milestoneID}/attachments", "POST /api/releases/{releaseID}/request-deploy", "POST /api/releases/{releaseID}/request-waive", "POST /api/releases/{releaseID}/deploy", "POST /api/releases/{releaseID}/rollback", "PATCH /api/releases/{releaseID}":
 			if pattern == "POST /api/releases/{releaseID}/rollback" && current.Role != "admin" {
 				writeJSONError(w, 403, "workspace administrator required to roll back")
 				return
@@ -507,21 +526,6 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				if rel.State.CanDeploy() && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
 					ciRep, _ = s.svc.InspectCommitCI(r.Context(), rel, rel.Deployment.CandidateSHA, z)
 					rel.ProjectCIMilestones(ciRep)
-				}
-				if z == zone.Secure && rel.State.CanDeploy() {
-					if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(r.Context(), rel.ReleaseID, ciRep); pErr == nil && len(promoted) > 0 {
-						rel = promotedRel
-						if ciRep != nil {
-							rel.ProjectCIMilestones(ciRep)
-						}
-						s.notifyReleaseCI(zone.Secure)
-						if rel.Zone == zone.Open {
-							s.notifyReleaseCI(zone.Open)
-						}
-					}
-					if releaseHasActiveCITests(rel) {
-						s.watchReleaseTests(rel.ReleaseID)
-					}
 				}
 				waives := map[string]string{}
 				for id, d := range resolved {

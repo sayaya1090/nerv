@@ -1988,19 +1988,6 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		}
 		if rel.State.CanDeploy() {
 			rel.ProjectCIMilestones(ciRep)
-			if z == zone.Secure {
-				if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(r.Context(), rel.ReleaseID, ciRep); pErr == nil && len(promoted) > 0 {
-					rel = promotedRel
-					rel.ProjectCIMilestones(ciRep)
-					s.notifyReleaseCI(zone.Secure)
-					if rel.Zone == zone.Open {
-						s.notifyReleaseCI(zone.Open)
-					}
-				}
-			}
-			if releaseHasActiveCITests(rel) {
-				s.watchReleaseTests(rel.ReleaseID)
-			}
 		}
 		var goRep *delivery.ReleaseGitOpsReport
 		if rep, goErr := s.svc.InspectAppGitOps(r.Context(), rel, z); goErr == nil && rep != nil {
@@ -4433,34 +4420,31 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 		err error
 	)
 	hasMeta := req.OwnerSeat != nil || req.DueDate != nil || req.Labels != nil || strings.TrimSpace(req.AddComment) != "" || req.Attachments != nil || req.Checklist != nil
+	metaPatch := app.MilestoneMetaPatch{
+		OwnerSeat:   req.OwnerSeat,
+		DueDate:     req.DueDate,
+		Labels:      req.Labels,
+		AddComment:  req.AddComment,
+		Attachments: req.Attachments,
+		Checklist:   req.Checklist,
+	}
 	if hasMeta && strings.TrimSpace(req.Status) == "" {
-		rel, err = s.svc.UpdateReleaseMilestoneMeta(r.Context(), releaseID, milestoneID, app.MilestoneMetaPatch{
-			OwnerSeat:   req.OwnerSeat,
-			DueDate:     req.DueDate,
-			Labels:      req.Labels,
-			AddComment:  req.AddComment,
-			Attachments: req.Attachments,
-			Checklist:   req.Checklist,
-		}, s.webActorID(r))
+		rel, err = s.svc.UpdateReleaseMilestoneMeta(r.Context(), releaseID, milestoneID, metaPatch, s.webActorID(r))
 	} else {
+		var mp *app.MilestoneMetaPatch
 		if hasMeta {
-			_, _ = s.svc.UpdateReleaseMilestoneMeta(r.Context(), releaseID, milestoneID, app.MilestoneMetaPatch{
-				OwnerSeat:   req.OwnerSeat,
-				DueDate:     req.DueDate,
-				Labels:      req.Labels,
-				AddComment:  req.AddComment,
-				Attachments: req.Attachments,
-				Checklist:   req.Checklist,
-			}, s.webActorID(r))
+			mp = &metaPatch
 		}
-		rel, uri, err = s.svc.UpdateReleaseMilestone(
+		rel, uri, err = s.svc.UpdateReleaseMilestoneWithMeta(
 			r.Context(),
 			releaseID,
 			milestoneID,
 			delivery.MilestoneStatus(strings.TrimSpace(req.Status)),
 			strings.TrimSpace(req.ArtifactURI),
 			strings.TrimSpace(req.WaiveDecisionID),
-			s.webActorID(r), req.Evidence...,
+			s.webActorID(r),
+			mp,
+			req.Evidence...,
 		)
 	}
 	if err != nil {
@@ -4626,7 +4610,8 @@ func (s *Server) handleUploadMilestoneAttachment(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) handleGetMilestoneAttachment(w http.ResponseWriter, r *http.Request) {
-	if s.authenticate(r) == privUnauthenticated {
+	priv := s.authenticate(r)
+	if priv == privUnauthenticated && strings.TrimSpace(r.Header.Get("X-Nerv-Workspace")) == "" {
 		writeJSONError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
@@ -4635,6 +4620,24 @@ func (s *Server) handleGetMilestoneAttachment(w http.ResponseWriter, r *http.Req
 	fileID := strings.TrimSpace(r.PathValue("fileID"))
 	if releaseID == "" || milestoneID == "" || !validAttachIDRe.MatchString(fileID) {
 		writeJSONError(w, http.StatusBadRequest, "invalid attachment reference")
+		return
+	}
+	allowedZone := zone.Secure
+	if priv == privOpenOnly {
+		allowedZone = zone.Open
+	}
+	rels, err := s.svc.ListReleases(r.Context(), allowedZone)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to verify release access")
+		return
+	}
+	rel, ok := rels[releaseID]
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "attachment not found")
+		return
+	}
+	if wsID := strings.TrimSpace(r.Header.Get("X-Nerv-Workspace")); wsID != "" && rel.WorkspaceID != wsID {
+		writeJSONError(w, http.StatusNotFound, "attachment not found")
 		return
 	}
 	dir := s.releaseAttachmentDir(releaseID, milestoneID)

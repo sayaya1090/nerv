@@ -338,12 +338,15 @@ const (
 // Production approval is derived strictly from the resolved DeployDecisionID in the Case/Global ledger,
 // never from an unverified boolean field in user input.
 type Rollout struct {
-	ActorKind   string    `json:"actor_kind,omitempty"`
-	ActorID     string    `json:"actor_id,omitempty"`
-	ID          string    `json:"id"`
-	Revision    string    `json:"revision"`
-	RequestedAt time.Time `json:"requested_at"`
-	Error       string    `json:"error,omitempty"`
+	ActorKind       string    `json:"actor_kind,omitempty"`
+	ActorID         string    `json:"actor_id,omitempty"`
+	ID              string    `json:"id"`
+	StageID         string    `json:"stage_id,omitempty"`
+	GitOpsConnector string    `json:"gitops_connector,omitempty"`
+	GitOpsApp       string    `json:"gitops_app,omitempty"`
+	Revision        string    `json:"revision"`
+	RequestedAt     time.Time `json:"requested_at"`
+	Error           string    `json:"error,omitempty"`
 }
 type DeploymentPlan struct {
 	Mode              string            `json:"mode,omitempty"`
@@ -637,8 +640,9 @@ type Release struct {
 	WorkspaceID    string                  `json:"workspace_id,omitempty"`
 	ProjectID       string                    `json:"project_id,omitempty"`
 	TargetIDs       []string                  `json:"target_ids,omitempty"`
-	StageStates     map[string]ReleaseState   `json:"stage_states,omitempty"`
-	StageStrategies map[string]DeployStrategy `json:"stage_strategies,omitempty"`
+	StageStates      map[string]ReleaseState   `json:"stage_states,omitempty"`
+	StageDeployedSHA map[string]string         `json:"stage_deployed_sha,omitempty"`
+	StageStrategies  map[string]DeployStrategy `json:"stage_strategies,omitempty"`
 	StageUpstreams  map[string][]string       `json:"stage_upstreams,omitempty"`
 	TargetRepoID    string                    `json:"target_repo_id,omitempty"`
 	ReleaseID      string                  `json:"release_id"`
@@ -721,6 +725,11 @@ func (r Release) StageBlockedByUpstream(stageID string) bool {
 		}
 		if r.StageStates == nil || r.StageStates[up] != ReleaseReleased {
 			return true
+		}
+		if r.Deployment.CandidateSHA != "" && r.StageDeployedSHA != nil {
+			if deployedSHA := strings.TrimSpace(r.StageDeployedSHA[up]); deployedSHA != "" && !strings.EqualFold(deployedSHA, r.Deployment.CandidateSHA) {
+				return true
+			}
 		}
 	}
 	return false
@@ -1082,6 +1091,36 @@ func buildExternalLink(ref, explicitURL string, isPR bool, origins map[string]st
 }
 
 // ProjectCIMilestones derives automatic test results solely from the pinned candidate's CI runs.
+// TestDispatchKey scopes CI dispatch receipts by stage and workflow so two stages
+// sharing the same workflow with different inputs never overwrite each other's run state.
+func TestDispatchKey(stageID, workflow string) string {
+	wf := strings.TrimSpace(workflow)
+	st := strings.TrimSpace(stageID)
+	if st != "" && wf != "" {
+		return st + ":" + wf
+	}
+	return wf
+}
+
+// TestDispatchFor returns the dispatch receipt for a stage+workflow, falling back to
+// legacy workflow-only keys stored before per-stage scoping was introduced.
+func (r *Release) TestDispatchFor(stageID, workflow string) (TestDispatch, bool) {
+	if r == nil || len(r.TestDispatches) == 0 {
+		return TestDispatch{}, false
+	}
+	if key := TestDispatchKey(stageID, workflow); key != "" {
+		if d, ok := r.TestDispatches[key]; ok {
+			return d, true
+		}
+	}
+	if wf := strings.TrimSpace(workflow); wf != "" {
+		if d, ok := r.TestDispatches[wf]; ok {
+			return d, true
+		}
+	}
+	return TestDispatch{}, false
+}
+
 func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 	for i := range r.TestSchedule {
 		m := &r.TestSchedule[i]
@@ -1096,8 +1135,13 @@ func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 		if report == nil || report.Error != "" || report.CandidateSHA == "" || report.CandidateSHA != r.Deployment.CandidateSHA || report.Connector != r.Deployment.Connector {
 			continue
 		}
+		disp, hasDisp := r.TestDispatchFor(m.StageID, m.Workflow)
+		awaitingNewRun := hasDisp && disp.CandidateSHA == report.CandidateSHA && disp.RunID == "" && disp.PreviousRun != ""
 		for _, check := range report.Checks {
 			if check.Workflow != m.Workflow || check.CommitSHA != report.CandidateSHA || check.Repo != report.Repo || check.RunID == "" {
+				continue
+			}
+			if awaitingNewRun && check.RunID == disp.PreviousRun {
 				continue
 			}
 			m.ArtifactURI = check.RunURL

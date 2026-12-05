@@ -512,12 +512,17 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		resetFromStage := strings.TrimSpace(patch.ResetFromStage)
 		var resetStages map[string]bool
 		preservedMilestones := map[string]delivery.TestMilestone{}
+		origCandidateSHA := strings.TrimSpace(cur.Deployment.CandidateSHA)
+		shaChanged := patch.CandidateSHA != nil && strings.TrimSpace(*patch.CandidateSHA) != origCandidateSHA
 		if resetFromStage != "" {
 			resetIdx := slices.Index(cur.TargetIDs, resetFromStage)
 			if resetIdx < 0 {
 				return delivery.Release{}, fmt.Errorf("reset_from_stage %q not found in release stages", resetFromStage)
 			}
 			if resetIdx > 0 {
+				if shaChanged {
+					return delivery.Release{}, errors.New("cannot preserve upstream stage pass state when candidate_sha changes; reset from the first stage")
+				}
 				resetStages = make(map[string]bool, len(cur.TargetIDs)-resetIdx)
 				for _, sid := range cur.TargetIDs[resetIdx:] {
 					resetStages[sid] = true
@@ -621,6 +626,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		if len(resetStages) == 0 {
 			cur.State = delivery.ReleasePlanning
 			cur.StageStates = nil
+			cur.StageDeployedSHA = nil
 			cur.TestDispatches = nil
 			for i := range cur.TestSchedule {
 				cur.TestSchedule[i].Status = delivery.MilestonePending
@@ -642,6 +648,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			cur.State = delivery.ReleaseTesting
 			for sid := range resetStages {
 				delete(cur.StageStates, sid)
+				delete(cur.StageDeployedSHA, sid)
 			}
 			resetReason := strings.TrimSpace(patch.ResetReason)
 			reasonRecorded := false
@@ -654,6 +661,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 					continue
 				}
 				if m.Workflow != "" && cur.TestDispatches != nil {
+					delete(cur.TestDispatches, delivery.TestDispatchKey(m.StageID, m.Workflow))
 					delete(cur.TestDispatches, m.Workflow)
 				}
 				cur.TestSchedule[i].Status = delivery.MilestonePending
@@ -761,6 +769,19 @@ func (s *Service) UpdateReleaseMilestone(
 	artifactURI, waiveDecisionID, actorID string,
 	evidence ...delivery.TestEvidence,
 ) (delivery.Release, string, error) {
+	return s.UpdateReleaseMilestoneWithMeta(ctx, releaseID, milestoneID, status, artifactURI, waiveDecisionID, actorID, nil, evidence...)
+}
+
+// UpdateReleaseMilestoneWithMeta atomically validates and applies both metadata (labels, comments,
+// attachments, due date, owner, checklist) and status/evidence changes in a single ledger CAS write.
+func (s *Service) UpdateReleaseMilestoneWithMeta(
+	ctx context.Context,
+	releaseID, milestoneID string,
+	status delivery.MilestoneStatus,
+	artifactURI, waiveDecisionID, actorID string,
+	meta *MilestoneMetaPatch,
+	evidence ...delivery.TestEvidence,
+) (delivery.Release, string, error) {
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
 		return delivery.Release{}, "", err
@@ -822,6 +843,15 @@ func (s *Service) UpdateReleaseMilestone(
 				}
 				if len(evidence) > 0 && rel.TestSchedule[i].Status != status {
 					return delivery.Release{}, "", errors.New("test status changed; refresh before recording evidence")
+				}
+				if meta != nil {
+					metaActor := strings.TrimSpace(actorID)
+					if metaActor == "" {
+						metaActor = "local"
+					}
+					if err := applyMilestoneMetaPatch(&rel.TestSchedule[i], *meta, metaActor, time.Now().UTC().Format(time.RFC3339), false); err != nil {
+						return delivery.Release{}, "", err
+					}
 				}
 				rel.TestSchedule[i].Status = status
 				if evidence != nil {
@@ -931,6 +961,103 @@ type MilestoneMetaPatch struct {
 	AddComment  string
 	Attachments *[]delivery.MilestoneAttachment
 	Checklist   *[]delivery.ChecklistItem
+}
+
+func applyMilestoneMetaPatch(m *delivery.TestMilestone, patch MilestoneMetaPatch, actorID, now string, autoAdvancePending bool) error {
+	if patch.OwnerSeat != nil {
+		m.OwnerSeat = strings.TrimSpace(*patch.OwnerSeat)
+	}
+	if patch.DueDate != nil {
+		m.DueDate = strings.TrimSpace(*patch.DueDate)
+	}
+	if patch.Labels != nil {
+		seen := make(map[string]bool, len(*patch.Labels))
+		clean := make([]string, 0, len(*patch.Labels))
+		for _, raw := range *patch.Labels {
+			lbl := strings.TrimSpace(raw)
+			if lbl != "" && !seen[lbl] {
+				seen[lbl] = true
+				clean = append(clean, lbl)
+			}
+		}
+		m.Labels = clean
+	}
+	if txt := strings.TrimSpace(patch.AddComment); txt != "" {
+		m.Comments = append(m.Comments, delivery.MilestoneComment{
+			ID:        fmt.Sprintf("cmt-%d", len(m.Comments)+1),
+			Author:    actorID,
+			Text:      txt,
+			CreatedAt: now,
+		})
+	}
+	if patch.Attachments != nil {
+		cleanAtt := make([]delivery.MilestoneAttachment, 0, len(*patch.Attachments))
+		for idx, att := range *patch.Attachments {
+			rawURL := strings.TrimSpace(att.URL)
+			u := delivery.SanitizeExternalHTTPURL(rawURL)
+			if u == "" && strings.HasPrefix(rawURL, "/api/releases/") && strings.Contains(rawURL, "/attachments/") && !strings.Contains(rawURL, "..") {
+				u = rawURL
+			}
+			if u == "" {
+				return errors.New("attachment requires a valid http(s) URL or uploaded file path")
+			}
+			title := strings.TrimSpace(att.Title)
+			if title == "" {
+				title = u
+			}
+			id := strings.TrimSpace(att.ID)
+			if id == "" {
+				id = fmt.Sprintf("att-%d", idx+1)
+			}
+			addedBy := strings.TrimSpace(att.AddedBy)
+			if addedBy == "" {
+				addedBy = actorID
+			}
+			addedAt := strings.TrimSpace(att.AddedAt)
+			if addedAt == "" {
+				addedAt = now
+			}
+			cleanAtt = append(cleanAtt, delivery.MilestoneAttachment{
+				ID: id, Title: title, URL: u, AddedBy: addedBy, AddedAt: addedAt,
+			})
+		}
+		m.Attachments = cleanAtt
+	}
+	if patch.Checklist != nil {
+		prevByID := make(map[string]delivery.ChecklistItem, len(m.Checklist))
+		for _, prev := range m.Checklist {
+			prevByID[prev.ID] = prev
+		}
+		cleaned := make([]delivery.ChecklistItem, 0, len(*patch.Checklist))
+		anyChecked := false
+		for idx, it := range *patch.Checklist {
+			lbl := strings.TrimSpace(it.Label)
+			if lbl == "" {
+				continue
+			}
+			id := strings.TrimSpace(it.ID)
+			if id == "" {
+				id = fmt.Sprintf("chk-%d", idx+1)
+			}
+			item := delivery.ChecklistItem{ID: id, Label: lbl, Checked: it.Checked}
+			if it.Checked {
+				anyChecked = true
+				if prev, existed := prevByID[id]; existed && prev.Checked {
+					item.CheckedBy = prev.CheckedBy
+					item.CheckedAt = prev.CheckedAt
+				} else {
+					item.CheckedBy = actorID
+					item.CheckedAt = now
+				}
+			}
+			cleaned = append(cleaned, item)
+		}
+		m.Checklist = cleaned
+		if autoAdvancePending && m.Workflow == "" && anyChecked && (m.Status == "" || m.Status == delivery.MilestonePending) {
+			m.Status = delivery.MilestoneRunning
+		}
+	}
+	return nil
 }
 
 // UpdateReleaseMilestoneMeta updates non-status metadata (labels, comments, attachments, due date,
@@ -1496,14 +1623,21 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 			}
 		}
 
-		if rel.Deployment.Mode == "sync" {
+		targetMode := rel.Deployment.Mode
+		if targetStage != "" {
+			if proj, ok := s.GetProject(targetStage, rel.Zone); ok {
+				targetMode = proj.DeploymentMode
+			}
+		}
+		if targetMode == "sync" {
 			if !observing {
-				return s.beginRollout(ctx, snap, rel, rel.Deployment.CandidateSHA, delivery.ReleaseDeploying, ledger.Actor{Kind: "manager", ID: "local"})
+				return s.beginRollout(ctx, snap, rel, targetStage, rel.Deployment.CandidateSHA, delivery.ReleaseDeploying, ledger.Actor{Kind: "manager", ID: "local"})
 			}
 			complete, checkErr := s.rolloutComplete(ctx, snap, &rel)
 			if !complete || checkErr != nil {
 				return rel, checkErr
 			}
+			rel.Deployment.Rollout = nil
 		}
 
 		allStagesReleased := true
@@ -1511,11 +1645,20 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 			if rel.StageStates == nil {
 				rel.StageStates = make(map[string]delivery.ReleaseState, len(stages))
 			}
+			if rel.StageDeployedSHA == nil {
+				rel.StageDeployedSHA = make(map[string]string, len(stages))
+			}
 			if targetStage != "" {
 				rel.StageStates[targetStage] = delivery.ReleaseReleased
+				if strings.TrimSpace(rel.Deployment.CandidateSHA) != "" {
+					rel.StageDeployedSHA[targetStage] = strings.TrimSpace(rel.Deployment.CandidateSHA)
+				}
 			} else {
 				for _, st := range stages {
 					rel.StageStates[st] = delivery.ReleaseReleased
+					if strings.TrimSpace(rel.Deployment.CandidateSHA) != "" {
+						rel.StageDeployedSHA[st] = strings.TrimSpace(rel.Deployment.CandidateSHA)
+					}
 				}
 			}
 			for _, st := range stages {
@@ -1626,7 +1769,7 @@ func (s *Service) rollbackRelease(ctx context.Context, releaseID, reason string,
 					return rel, err
 				}
 				rel.Deployment.RollbackReason = cleanReason
-				return s.beginRollout(ctx, snap, rel, revision, delivery.ReleaseRollingBack, actor)
+				return s.beginRollout(ctx, snap, rel, "", revision, delivery.ReleaseRollingBack, actor)
 			}
 			complete, err := s.rolloutComplete(ctx, snap, &rel)
 			if !complete || err != nil {
