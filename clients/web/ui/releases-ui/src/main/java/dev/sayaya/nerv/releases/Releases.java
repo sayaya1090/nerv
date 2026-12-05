@@ -92,9 +92,32 @@ public class Releases implements EntryPoint {
 
     private void setReleaseArchived(String relId, boolean archived) {
         if (relId == null || relId.trim().isEmpty()) return;
+        String clean = relId.trim();
         Set<String> cur = loadArchivedReleases();
-        if (archived) cur.add(relId.trim());
-        else cur.remove(relId.trim());
+        if (archived) {
+            cur.add(clean);
+            if (clean.equals(selectedGraphReleaseId)) selectedGraphReleaseId = "";
+            showArchivedReleases = false;
+        } else {
+            cur.remove(clean);
+        }
+        try {
+            Storage store = Storage.getLocalStorageIfSupported();
+            if (store != null) store.setItem("nerv.archivedReleases", String.join(",", cur));
+        } catch (Exception ignored) {}
+        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+    }
+
+    private void archiveReleasesBatch(List<String> relIdsToArchive) {
+        if (relIdsToArchive == null || relIdsToArchive.isEmpty()) return;
+        Set<String> cur = loadArchivedReleases();
+        for (String id : relIdsToArchive) {
+            if (id != null && !id.trim().isEmpty()) {
+                cur.add(id.trim());
+                if (id.trim().equals(selectedGraphReleaseId)) selectedGraphReleaseId = "";
+            }
+        }
+        showArchivedReleases = false;
         try {
             Storage store = Storage.getLocalStorageIfSupported();
             if (store != null) store.setItem("nerv.archivedReleases", String.join(",", cur));
@@ -156,6 +179,41 @@ public class Releases implements EntryPoint {
                 if (r.get(k) != null) rs.put(k, r.get(k));
             }
             out.set(idx++, rs);
+        }
+        return out.toString();
+    }
+
+    private String caseIdsSignature(List<JSONObject> cases) {
+        JSONArray out = new JSONArray();
+        int idx = 0;
+        for (JSONObject c : cases) {
+            out.set(idx++, new JSONString(str(c, "case_id")));
+        }
+        return out.toString();
+    }
+
+    private String planCasesSignature(List<JSONObject> cases) {
+        JSONArray out = new JSONArray();
+        int idx = 0;
+        for (JSONObject c : cases) {
+            JSONObject item = new JSONObject();
+            for (String k : new String[]{"case_id", "goal", "state", "repo_id", "archived", "released", "aborted"}) {
+                if (c.get(k) != null) item.put(k, c.get(k));
+            }
+            out.set(idx++, item);
+        }
+        return out.toString();
+    }
+
+    private String planIssuesSignature(List<JSONObject> issues) {
+        JSONArray out = new JSONArray();
+        int idx = 0;
+        for (JSONObject iss : issues) {
+            JSONObject item = new JSONObject();
+            for (String k : new String[]{"issue_id", "title", "status", "severity", "active_case_id", "target_release_id"}) {
+                if (iss.get(k) != null) item.put(k, iss.get(k));
+            }
+            out.set(idx++, item);
         }
         return out.toString();
     }
@@ -262,7 +320,7 @@ public class Releases implements EntryPoint {
                 return;
             }
             panel("plan", () -> renderPlanReleasePanel(payload, cases, issues, projects),
-                    cases, issues, projects, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"), payload.get("release_targets"), payload.get("workspace_contexts"), payload.get("target_projects"),
+                    planCasesSignature(cases), planIssuesSignature(issues), projects, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"), payload.get("release_targets"), payload.get("workspace_contexts"), payload.get("target_projects"),
                     new ArrayList<>(selectedCases), new ArrayList<>(selectedTargetIds), new ArrayList<>(planStageStrategies.entrySet()), selectedRepo, selectedProjectId, editingReleaseId);
             return;
         }
@@ -285,7 +343,7 @@ public class Releases implements EntryPoint {
         boolean workspaceTests = bool(payload, "can_operate_workspace_release");
         if (!releases.isEmpty() || !projects.isEmpty()) {
             panel("releases", () -> renderReleaseGraph(payload, projects, releases, cases, Host.canManage() || workspaceTests, Host.canManage() || bool(payload, "can_rollback_workspace_release")),
-                    projects, releaseGraphSignature(releases), cases, payload.get("repo_heads"), workspaceTests, payload.get("can_rollback_workspace_release"), showArchivedReleases, selectedGraphStage, selectedGraphReleaseId, new ArrayList<>(loadArchivedReleases()));
+                    projects, releaseGraphSignature(releases), caseIdsSignature(cases), payload.get("repo_heads"), workspaceTests, payload.get("can_rollback_workspace_release"), showArchivedReleases, selectedGraphStage, selectedGraphReleaseId, new ArrayList<>(loadArchivedReleases()));
         }
         renderOrPatchMilestoneKanban(releases, cases, objects(payload, "connectors"), workspaceTests);
         panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, traceReleaseSignature(releases), new ArrayList<>(loadArchivedReleases()));
@@ -1667,6 +1725,7 @@ public class Releases implements EntryPoint {
         List<String> waiveDecIds = new ArrayList<>();
         List<String> defaultCaseIds = new ArrayList<>();
         String fallbackCase = cases.isEmpty() ? "" : str(cases.get(0), "case_id");
+        Set<String> archivedRelIds = loadArchivedReleases();
         int hiddenFinalized = 0;
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
@@ -1674,7 +1733,7 @@ public class Releases implements EntryPoint {
             String rid = str(r, "release_id");
             String rState = str(r, "state");
             boolean fin = "released".equals(rState) || "rolled_back".equals(rState);
-            if (fin && !showFinalizedMilestones) {
+            if (fin && (archivedRelIds.contains(rid) || !showFinalizedMilestones)) {
                 hiddenFinalized += values(r, "test_schedule").size();
                 continue;
             }
@@ -2700,8 +2759,9 @@ public class Releases implements EntryPoint {
         head.className = "panel-head";
         add(head, "p", "RELEASE PIPELINE GRAPH").className = "panel-kicker";
         add(head, "h2", Labels.t("releases.graph.title", "릴리즈 승격 파이프라인")).className = "panel-title";
+        int visibleReleases = showArchivedReleases ? releases.size() : Math.max(0, releases.size() - archivedCount);
         String metaText = Labels.t("releases.graph.stages", "배포 스테이지 ") + projects.size() + "개 / "
-                + Labels.t("releases.s019", "릴리즈 ") + releases.size() + Labels.t("releases.s034", "건")
+                + Labels.t("releases.s019", "릴리즈 ") + visibleReleases + Labels.t("releases.s034", "건")
                 + (archivedCount > 0 && !showArchivedReleases ? (" (아카이브 " + archivedCount + "건 숨김)") : "");
         add(head, "span", metaText).className = "panel-meta";
         if (archivedCount > 0) {
@@ -3036,6 +3096,7 @@ public class Releases implements EntryPoint {
         final String selectedNodeId = selectedGraphStage.isEmpty() ? "" : ("st:" + selectedGraphStage);
         DomGlobal.requestAnimationFrame(ts -> drawKargoEdges(canvas, edges, selectedNodeId));
 
+        final int finalArchivedCount = archivedCount;
         // Selected Stage Detail Panel directly below the graph (re-rendered in-place without redrawing the whole page!)
         refreshDetail[0] = () -> {
             detailHost.innerHTML = "";
@@ -3059,9 +3120,27 @@ public class Releases implements EntryPoint {
                 if (!repo.isEmpty()) add(dhLeft, "span", repo + (br.isEmpty() ? "" : " / " + br)).className = "badge neutral";
             }
             if (selRows.isEmpty()) {
-                HTMLElement emptyNote = add(detailBox, "p", "이 스테이지에 등록된 릴리즈가 아직 없습니다. 상단의 새 릴리즈 계획 패널에서 릴리즈를 등록해 보세요.");
-                emptyNote.className = "kargo-detail-empty";
+                if (finalArchivedCount == 0 || showArchivedReleases) {
+                    HTMLElement emptyNote = add(detailBox, "p", "이 스테이지에 등록된 릴리즈가 아직 없습니다. 상단의 새 릴리즈 계획 패널에서 릴리즈를 등록해 보세요.");
+                    emptyNote.className = "kargo-detail-empty";
+                } else {
+                    detailHost.innerHTML = "";
+                }
             } else {
+                if ("__unassigned__".equals(selectedGraphStage)) {
+                    List<String> finUnassigned = new ArrayList<>();
+                    for (JSONObject ur : selRows) {
+                        JSONObject urRel = obj(ur, "release");
+                        String ust = str(urRel, "state");
+                        if ("released".equals(ust) || "rolled_back".equals(ust)) {
+                            finUnassigned.add(str(urRel, "release_id"));
+                        }
+                    }
+                    if (finUnassigned.size() > 1) {
+                        action(detailHead, "종료된 미지정 릴리즈 " + finUnassigned.size() + "건 모두 아카이브",
+                                () -> archiveReleasesBatch(finUnassigned), false);
+                    }
+                }
                 JSONObject selectedRow = null;
                 if (!selectedGraphReleaseId.isEmpty()) {
                     for (JSONObject row : selRows) {

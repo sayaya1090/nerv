@@ -5,6 +5,7 @@ import dev.sayaya.nerv.components.Labels;
 
 import com.google.gwt.core.client.EntryPoint;
 import com.google.gwt.http.client.URL;
+import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONObject;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
@@ -70,8 +71,16 @@ public class Hub implements EntryPoint {
         }
         final int hiddenOld = supersededCount;
 
-        panel("lineage", () -> renderLineageGraph(rows, maxVerByKey), payload.get("artifacts"), showAllVersions);
-        panel("board", () -> renderHubKanban(rows, payload, maxVerByKey, hiddenOld), fields(payload, "artifacts", "cases", "deployment_tier"), showAllVersions);
+        JSONArray lineageSig = new JSONArray();
+        for (JSONObject row : rows) {
+            lineageSig.set(lineageSig.size(), fields(row, "artifact_uri", "version", "origin_zone", "tainted", "stale", "derived_from"));
+        }
+        JSONArray casesSig = new JSONArray();
+        for (JSONValue cv : values(payload, "cases")) {
+            if (cv.isObject() != null) casesSig.set(casesSig.size(), fields(cv.isObject(), "case_id", "goal"));
+        }
+        panel("lineage", () -> renderLineageGraph(rows, maxVerByKey), lineageSig, showAllVersions);
+        panel("board", () -> renderHubKanban(rows, payload, maxVerByKey, hiddenOld), fields(payload, "artifacts", "deployment_tier"), casesSig, showAllVersions);
     }
 
     private void renderLineageGraph(List<JSONObject> rows, Map<String, Integer> maxVerByKey) {
