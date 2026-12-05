@@ -203,10 +203,9 @@ public class Releases implements EntryPoint {
                     activeTab, releases.size(), projects.size(), canManageTargets, canPlan);
         }
 
-        if (releases.isEmpty() && projects.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()) {
-            if (connectorCI.isEmpty() && !hasConnectorCI) {
-                panel("empty", () -> empty(Labels.t("releases.s001", "등록된 릴리즈가 없습니다.")));
-            }
+        if (releases.isEmpty() && projects.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()
+                && connectorCI.isEmpty() && !hasConnectorCI) {
+            panel("empty", () -> empty(Labels.t("releases.s001", "등록된 릴리즈가 없습니다.")));
             return;
         }
 
