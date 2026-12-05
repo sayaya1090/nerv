@@ -465,10 +465,35 @@ final class ReleaseProjects {
                     "15", initCanaryWin > 0 ? String.valueOf(initCanaryWin) : "15")
                 : null;
 
-        String initUpstreams = isUpdate ? String.join(", ", strings(editing, "upstream_targets")) : "";
-        HTMLElement upstreamInput = textField(deployGrid, "proj-upstream-targets",
-                Labels.t("releases.proj.upstreams", "상위 배포 대상 (승격 출발지, 쉼표 구분)"),
-                "예: staging (비워두면 저장소에서 직접 시작)", initUpstreams);
+        final Set<String> selectedUpstreams = new LinkedHashSet<>();
+        if (isUpdate) selectedUpstreams.addAll(strings(editing, "upstream_targets"));
+        List<JSONObject> otherTargets = new ArrayList<>();
+        for (JSONObject p : objects(payload, "projects")) {
+            String otherId = str(p, "project_id").trim();
+            if (!otherId.isEmpty() && !otherId.equals(initId)) {
+                otherTargets.add(p);
+            }
+        }
+        if (!otherTargets.isEmpty()) {
+            HTMLElement upWrap = add(deployGrid, "div", "");
+            upWrap.className = "proj-field-with-chips form-span-full";
+            add(upWrap, "div", Labels.t("releases.proj.upstreams", "선행 배포 대상 (전후관계 - 이 대상들이 먼저 배포된 뒤 승격)")).className = "proj-meta-label";
+            HTMLElement chipSet = add(upWrap, "md-chip-set", "");
+            chipSet.id = "proj-upstream-targets";
+            for (JSONObject ot : otherTargets) {
+                String otId = str(ot, "project_id").trim();
+                String otName = str(ot, "name").trim();
+                String otEnv = str(ot, "default_environment").trim();
+                HTMLElement chip = add(chipSet, "md-filter-chip", "");
+                String lbl = (otName.isEmpty() ? otId : otName) + " (" + otId + (otEnv.isEmpty() ? "" : " / " + otEnv) + ")";
+                chip.setAttribute("label", lbl);
+                if (selectedUpstreams.contains(otId)) chip.setAttribute("selected", "");
+                chip.addEventListener("click", evt -> {
+                    if (selectedUpstreams.contains(otId)) selectedUpstreams.remove(otId);
+                    else selectedUpstreams.add(otId);
+                });
+            }
+        }
 
         HTMLElement descInput = textField(deployGrid, "proj-desc", Labels.t("releases.proj.descRequired", "배포 대상 설명 (필수)"),
                 "서비스 릴리즈 범위, 환경 특성, 배포 시 주의사항을 적어주세요 (에이전트 테스트 계획 제안에 활용)", isUpdate ? str(editing, "description").trim() : "");
@@ -756,12 +781,10 @@ final class ReleaseProjects {
                 if (cw > 0) body.put("canary_window", new JSONString(cw + "m"));
             }
             body.put("default_planner_seat", new JSONString(fieldValue(plannerInput).trim()));
-            String rawUp = fieldValue(upstreamInput).trim();
-            if (!rawUp.isEmpty()) {
+            if (!selectedUpstreams.isEmpty()) {
                 JSONArray upArr = new JSONArray();
                 int upIdx = 0;
-                for (String part : rawUp.split(",")) {
-                    String u = part.trim();
+                for (String u : selectedUpstreams) {
                     if (!u.isEmpty() && !u.equals(pid)) {
                         upArr.set(upIdx++, new JSONString(u));
                     }

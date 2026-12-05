@@ -3835,6 +3835,7 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ProjectID         string                   `json:"project_id,omitempty"`
+		TargetIDs         []string                 `json:"target_ids,omitempty"`
 		TargetRepoID      string                   `json:"target_repo_id,omitempty"`
 		ReleaseID         string                   `json:"release_id"`
 		Version           string                   `json:"version"`
@@ -3924,9 +3925,25 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 			schedule[i].PlannedDate = relDate
 		}
 	}
+	projID := strings.TrimSpace(req.ProjectID)
+	var cleanTargets []string
+	seenT := map[string]bool{}
+	for _, t := range req.TargetIDs {
+		t = strings.TrimSpace(t)
+		if t != "" && !seenT[t] {
+			seenT[t] = true
+			cleanTargets = append(cleanTargets, t)
+		}
+	}
+	if projID == "" && len(cleanTargets) > 0 {
+		projID = cleanTargets[0]
+	} else if projID != "" && !seenT[projID] {
+		cleanTargets = append([]string{projID}, cleanTargets...)
+	}
 	rel := delivery.Release{
 		ReleaseID:     relID,
-		ProjectID:     strings.TrimSpace(req.ProjectID),
+		ProjectID:     projID,
+		TargetIDs:     cleanTargets,
 		TargetRepoID:  targetRepo,
 		Version:       ver,
 		Title:         title,

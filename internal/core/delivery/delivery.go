@@ -606,6 +606,8 @@ type Release struct {
 	TestDispatches map[string]TestDispatch `json:"test_dispatches,omitempty"`
 	WorkspaceID    string                  `json:"workspace_id,omitempty"`
 	ProjectID      string                  `json:"project_id,omitempty"`
+	TargetIDs      []string                `json:"target_ids,omitempty"`
+	StageStates    map[string]ReleaseState `json:"stage_states,omitempty"`
 	TargetRepoID   string                  `json:"target_repo_id,omitempty"`
 	ReleaseID      string                  `json:"release_id"`
 	Version        string                  `json:"version"`

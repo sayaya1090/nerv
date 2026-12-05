@@ -31,6 +31,7 @@ import static dev.sayaya.nerv.components.View.*;
 public class Releases implements EntryPoint {
     private String activeTab = "board";
     private String selectedProjectId = "";
+    private final Set<String> selectedTargetIds = new LinkedHashSet<>();
     private boolean planOpen = false;
     private boolean advancedOpen = false;
     private boolean showArchivedReleases = false;
@@ -49,6 +50,8 @@ public class Releases implements EntryPoint {
 
     private void startReleaseForProject(String projectId) {
         selectedProjectId = projectId == null ? "" : projectId.trim();
+        selectedTargetIds.clear();
+        if (!selectedProjectId.isEmpty()) selectedTargetIds.add(selectedProjectId);
         editingReleaseId = "";
         activeTab = "board";
         planOpen = true;
@@ -131,21 +134,7 @@ public class Releases implements EntryPoint {
         if (Host.canManage() || bool(payload,"can_plan_workspace_release")) {
             panel("plan", () -> renderPlanReleasePanel(payload, cases, issues, projects),
                     cases, issues, projects, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"), payload.get("release_targets"), payload.get("workspace_contexts"), payload.get("target_projects"),
-                    new ArrayList<>(selectedCases), selectedRepo, selectedProjectId, planOpen, editingReleaseId);
-        }
-
-        if (!connectorCI.isEmpty()) {
-            panel("ci", () -> renderConnectorWorkflowsPanel(connectorCI, false), connectorCI);
-        } else if (hasConnectorCI) {
-            panel("ci", () -> {
-                HTMLElement asyncSection = renderConnectorWorkflowsPanel(new ArrayList<>(), true);
-                Host.loadConnectorCI(json -> {
-                    if (!asyncSection.isConnected) return;
-                    JSONObject ciPayload = parse(json);
-                    List<JSONObject> loaded = objects(ciPayload, "connector_ci");
-                    populateConnectorWorkflowsBody(asyncSection, loaded, false);
-                });
-            });
+                    new ArrayList<>(selectedCases), new ArrayList<>(selectedTargetIds), selectedRepo, selectedProjectId, planOpen, editingReleaseId);
         }
 
         if (releases.isEmpty() && projects.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()) {
@@ -162,6 +151,20 @@ public class Releases implements EntryPoint {
         }
         panel("milestones", () -> renderMilestoneKanban(releases, cases, workspaceTests), releases, cases, workspaceTests, showFinalizedMilestones);
         panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases, new ArrayList<>(loadArchivedReleases()));
+
+        if (!connectorCI.isEmpty()) {
+            panel("ci", () -> renderConnectorWorkflowsPanel(connectorCI, false), connectorCI);
+        } else if (hasConnectorCI) {
+            panel("ci", () -> {
+                HTMLElement asyncSection = renderConnectorWorkflowsPanel(new ArrayList<>(), true);
+                Host.loadConnectorCI(json -> {
+                    if (!asyncSection.isConnected) return;
+                    JSONObject ciPayload = parse(json);
+                    List<JSONObject> loaded = objects(ciPayload, "connector_ci");
+                    populateConnectorWorkflowsBody(asyncSection, loaded, false);
+                });
+            });
+        }
         syncActiveTabPanels();
     }
 
@@ -526,50 +529,78 @@ public class Releases implements EntryPoint {
                     "계획을 수정해 저장하면 '계획 및 코드 프리즈' 단계로 되돌아가며 검증 관문과 배포 승인을 다시 받아야 합니다.");
             notice.className = "inquiry-caution";
         } else if (!projects.isEmpty()) {
-            if (selectedProjectId.isEmpty()) {
-                for (JSONObject p : projects) {
-                    if (p.containsKey("enabled") && !bool(p, "enabled")) continue;
-                    String firstPid = str(p, "project_id").trim();
-                    if (!firstPid.isEmpty()) {
-                        selectedProjectId = firstPid;
-                        selectedProj = p;
-                        break;
-                    }
-                }
-            }
-            HTMLElement projBar = add(panel, "div", "");
-            projBar.className = "rel-proj-picker";
-            HTMLElement projSel = add(projBar, "md-outlined-select", "");
-            projSel.id = "new-rel-project";
-            projSel.setAttribute("label", Labels.t("releases.proj.selectRequired", "배포 대상 선택 (필수)"));
+            Map<String, JSONObject> enabledTargets = new LinkedHashMap<>();
             for (JSONObject p : projects) {
                 if (p.containsKey("enabled") && !bool(p, "enabled")) continue;
                 String pid = str(p, "project_id").trim();
+                if (!pid.isEmpty()) enabledTargets.put(pid, p);
+            }
+            selectedTargetIds.retainAll(enabledTargets.keySet());
+            if (selectedTargetIds.isEmpty()) {
+                if (!selectedProjectId.isEmpty() && enabledTargets.containsKey(selectedProjectId)) {
+                    selectedTargetIds.add(selectedProjectId);
+                } else if (!enabledTargets.isEmpty()) {
+                    String firstPid = enabledTargets.keySet().iterator().next();
+                    selectedProjectId = firstPid;
+                    selectedTargetIds.add(firstPid);
+                }
+            }
+            if (!selectedTargetIds.isEmpty() && !selectedTargetIds.contains(selectedProjectId)) {
+                selectedProjectId = selectedTargetIds.iterator().next();
+            }
+            selectedProj = enabledTargets.get(selectedProjectId);
+            String lockedRepo = selectedProj == null ? "" : str(selectedProj, "repo_id").trim();
+
+            HTMLElement projBar = add(panel, "div", "");
+            projBar.className = "rel-case-picker";
+            HTMLElement projHead = add(projBar, "div", "");
+            projHead.className = "rel-picker-head";
+            add(projHead, "span", Labels.t("releases.proj.selectMulti", "배포 대상 선택 (복수 선택 가능 / 전후관계 자동 반영)") + " (" + selectedTargetIds.size() + "개 선택)").className = "rel-picker-label";
+            HTMLElement chipRow = add(projBar, "div", "");
+            chipRow.className = "rel-case-chips";
+            for (Map.Entry<String, JSONObject> ent : enabledTargets.entrySet()) {
+                String pid = ent.getKey();
+                JSONObject p = ent.getValue();
                 String pname = str(p, "name").trim();
                 String prepo = str(p, "repo_id").trim();
-                HTMLElement opt = add(projSel, "md-select-option", "");
-                opt.setAttribute("value", pid);
-                if (pid.equals(selectedProjectId)) opt.setAttribute("selected", "");
-                String lbl = (pname.isEmpty() ? pid : pname) + (prepo.isEmpty() ? "" : " (" + prepo + ")");
-                add(opt, "div", lbl).setAttribute("slot", "headline");
-            }
-            setFieldValue(projSel, selectedProjectId);
-            projSel.addEventListener("change", evt -> {
-                selectedProjectId = fieldValue(projSel).trim();
-                planOpen = true;
-                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
-            });
-            if (selectedProj != null) {
-                String pname = str(selectedProj, "name").trim();
-                String penv = str(selectedProj, "default_env").trim();
-                String pstrat = str(selectedProj, "default_strategy").trim();
-                int pms = objects(selectedProj, "milestones").size();
-                HTMLElement applied = add(projBar, "div", "");
-                applied.className = "rel-proj-applied";
-                add(applied, "strong", pname.isEmpty() ? selectedProjectId : pname);
-                add(applied, "span", "기본값 자동 적용 · 환경: " + (penv.isEmpty() ? "prod" : penv)
-                        + " · 전략: " + (pstrat.isEmpty() ? "rolling" : pstrat)
-                        + (pms > 0 ? (" · 마일스톤 " + pms + "개") : ""));
+                String penv = str(p, "default_environment").trim();
+                List<String> ups = strings(p, "upstream_targets");
+                boolean isSel = selectedTargetIds.contains(pid);
+                boolean repoMismatch = !lockedRepo.isEmpty() && !prepo.isEmpty() && !lockedRepo.equals(prepo);
+
+                HTMLElement chip = add(chipRow, "button", "");
+                chip.setAttribute("type", "button");
+                chip.className = "rel-case-chip" + (isSel ? " is-selected" : "") + (repoMismatch ? " is-disabled" : "");
+                if (repoMismatch) {
+                    chip.setAttribute("disabled", "disabled");
+                    chip.setAttribute("title", "같은 저장소(" + lockedRepo + ")의 배포 대상만 하나의 릴리즈에 묶을 수 있습니다");
+                }
+                add(chip, "span", isSel ? "✓" : "○").className = "rel-case-chip-check";
+                add(chip, "strong", pname.isEmpty() ? pid : pname);
+                if (!penv.isEmpty()) add(chip, "span", penv).className = "badge neutral";
+                if (!ups.isEmpty()) add(chip, "span", "선행: " + String.join(", ", ups)).className = "rel-case-chip-goal";
+                chip.addEventListener("click", evt -> {
+                    planOpen = true;
+                    if (selectedTargetIds.contains(pid)) {
+                        if (selectedTargetIds.size() > 1) {
+                            selectedTargetIds.remove(pid);
+                            if (pid.equals(selectedProjectId)) {
+                                selectedProjectId = selectedTargetIds.iterator().next();
+                            }
+                        }
+                    } else {
+                        selectedTargetIds.add(pid);
+                        // Auto-include upstream targets from the same repository so promotion order is intact.
+                        for (String up : ups) {
+                            JSONObject upObj = enabledTargets.get(up);
+                            if (upObj != null && (prepo.isEmpty() || prepo.equals(str(upObj, "repo_id").trim()))) {
+                                selectedTargetIds.add(up);
+                            }
+                        }
+                        if (selectedProjectId.isEmpty()) selectedProjectId = pid;
+                    }
+                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                });
             }
         }
 
@@ -860,6 +891,14 @@ public class Releases implements EntryPoint {
                 body.put("workflows_csv", new JSONString(fieldValue(wfInput).trim()));
                 if (!selectedProjectId.isEmpty()) {
                     body.put("project_id", new JSONString(selectedProjectId));
+                }
+                if (!selectedTargetIds.isEmpty()) {
+                    JSONArray tArr = new JSONArray();
+                    int tIdx = 0;
+                    for (String tid : selectedTargetIds) {
+                        tArr.set(tIdx++, new JSONString(tid));
+                    }
+                    body.put("target_ids", tArr);
                 }
                 if (!finalActiveRepo.isEmpty()) {
                     body.put("target_repo_id", new JSONString(finalActiveRepo));
@@ -1476,15 +1515,24 @@ public class Releases implements EntryPoint {
             boolean isFinalizedRow = "released".equals(state) || "rolled_back".equals(state);
             if (isFinalizedRow && archivedIds.contains(relId) && !showArchivedReleases) continue;
 
+            List<String> targetIds = strings(r, "target_ids");
             String pid = str(r, "project_id").trim();
+            if (targetIds.isEmpty() && !pid.isEmpty()) targetIds.add(pid);
             String repo = str(r, "target_repo_id").trim();
             if (!repo.isEmpty()) repoSet.add(repo);
-            if (!pid.isEmpty() && stageReleases.containsKey(pid)) {
-                stageReleases.get(pid).add(row);
-            } else if (!repo.isEmpty() && targetsByRepo.containsKey(repo) && targetsByRepo.get(repo).size() == 1) {
-                stageReleases.get(targetsByRepo.get(repo).get(0)).add(row);
-            } else {
-                unassignedReleases.add(row);
+            boolean matchedAny = false;
+            for (String tid : targetIds) {
+                if (stageReleases.containsKey(tid)) {
+                    stageReleases.get(tid).add(row);
+                    matchedAny = true;
+                }
+            }
+            if (!matchedAny) {
+                if (!repo.isEmpty() && targetsByRepo.containsKey(repo) && targetsByRepo.get(repo).size() == 1) {
+                    stageReleases.get(targetsByRepo.get(repo).get(0)).add(row);
+                } else {
+                    unassignedReleases.add(row);
+                }
             }
         }
         if (!unassignedReleases.isEmpty()) {
@@ -2004,10 +2052,11 @@ public class Releases implements EntryPoint {
     }
 
     private HTMLElement renderConnectorWorkflowsPanel(List<JSONObject> connectorCI, boolean loading) {
-        HTMLElement section = add(root(), "section", "");
+        HTMLDetailsElement section = (HTMLDetailsElement) DomGlobal.document.createElement("details");
         section.className = "flow-panel connector-workflows-panel";
-        HTMLElement head = add(section, "div", "");
-        head.className = "panel-head";
+        root().appendChild(section);
+        HTMLElement head = add(section, "summary", "");
+        head.className = "panel-head form-summary";
         add(head, "p", "REPOSITORY WORKFLOWS").className = "panel-kicker";
         add(head, "h2", Labels.t("releases.s080", "연결 저장소 GitHub 워크플로 현황")).className = "panel-title";
         HTMLElement bodyWrap = add(section, "div", "");

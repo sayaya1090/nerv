@@ -109,6 +109,57 @@ func (s *Service) UpsertProject(_ context.Context, p delivery.Project) (delivery
 	if s.projects == nil {
 		s.projects = make(map[string]delivery.Project)
 	}
+	if len(p.UpstreamTargets) > 0 {
+		cleanUps := make([]string, 0, len(p.UpstreamTargets))
+		seenUp := map[string]bool{}
+		for _, raw := range p.UpstreamTargets {
+			up := strings.TrimSpace(raw)
+			if up == "" || seenUp[up] {
+				continue
+			}
+			if up == p.ProjectID {
+				s.cfgMu.Unlock()
+				return delivery.Project{}, errors.New("upstream_targets cannot reference the deployment target itself")
+			}
+			targetProj, exists := s.projects[up]
+			if !exists {
+				s.cfgMu.Unlock()
+				return delivery.Project{}, fmt.Errorf("upstream deployment target %q not found", up)
+			}
+			if p.WorkspaceID != "" && targetProj.WorkspaceID != p.WorkspaceID {
+				s.cfgMu.Unlock()
+				return delivery.Project{}, fmt.Errorf("upstream deployment target %q belongs to another workspace", up)
+			}
+			seenUp[up] = true
+			cleanUps = append(cleanUps, up)
+		}
+		p.UpstreamTargets = cleanUps
+		// Detect dependency cycles across upstream_targets.
+		var hasCycle func(cur string, visited map[string]bool) bool
+		hasCycle = func(cur string, visited map[string]bool) bool {
+			if cur == p.ProjectID {
+				return true
+			}
+			if visited[cur] {
+				return false
+			}
+			visited[cur] = true
+			if proj, ok := s.projects[cur]; ok {
+				for _, nxt := range proj.UpstreamTargets {
+					if hasCycle(nxt, visited) {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		for _, up := range p.UpstreamTargets {
+			if hasCycle(up, map[string]bool{}) {
+				s.cfgMu.Unlock()
+				return delivery.Project{}, fmt.Errorf("cyclic upstream_targets detected via %q", up)
+			}
+		}
+	}
 	s.projects[p.ProjectID] = p
 	s.cfgMu.Unlock()
 	return p, nil
