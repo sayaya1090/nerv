@@ -1522,7 +1522,8 @@ details.form-panel[open] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
+  justify-content: flex-end;
+  gap: 4px;
   padding-top: 8px;
   margin-top: 2px;
   border-top: 1px dashed var(--md-sys-color-outline-variant);
@@ -1534,11 +1535,23 @@ details.form-panel[open] {
   --md-text-button-label-text-size: 0.78rem;
   --md-text-button-leading-space: 8px;
   --md-text-button-trailing-space: 8px;
+  --md-text-button-with-leading-icon-leading-space: 6px;
+  --md-text-button-with-leading-icon-trailing-space: 10px;
+  --md-text-button-icon-size: 15px;
+  flex: 0 0 auto;
 }
 .ms-card-footer .ms-pass-btn {
   --md-text-button-label-text-color: var(--nerv-green, var(--md-sys-color-primary));
   --md-text-button-hover-label-text-color: var(--nerv-green, var(--md-sys-color-primary));
+  --md-text-button-icon-color: var(--nerv-green, var(--md-sys-color-primary));
+  --md-text-button-hover-icon-color: var(--nerv-green, var(--md-sys-color-primary));
   font-weight: 700;
+}
+.ms-card-footer .ms-fail-btn {
+  --md-text-button-label-text-color: var(--md-sys-color-error);
+  --md-text-button-hover-label-text-color: var(--md-sys-color-error);
+  --md-text-button-icon-color: var(--md-sys-color-error);
+  --md-text-button-hover-icon-color: var(--md-sys-color-error);
 }
 .lane {
   min-width: var(--nerv-lane-min-w, 280px);

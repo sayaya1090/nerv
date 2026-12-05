@@ -1696,12 +1696,13 @@ public class Releases implements EntryPoint {
                     passBtn.classList.add("ms-pass-btn");
                 }
                 if (!"running".equals(status) && !"passed".equals(status) && !"waived".equals(status)) {
-                    textActionWithIcon(foot, Labels.t("releases.s072", "진행 기록"),
+                    textActionWithIcon(foot, Labels.t("releases.s072", "진행 시작"),
                             () -> Host.updateReleaseMilestone(relId, msId, "running", "", ""), Icons.GEARS);
                 }
                 if (!"failed".equals(status) && !"passed".equals(status) && !"waived".equals(status)) {
-                    textActionWithIcon(foot, Labels.t("releases.s073", "실패 기록"),
+                    HTMLElement failBtn = textActionWithIcon(foot, Labels.t("releases.s073", "실패 처리"),
                             () -> Host.updateReleaseMilestone(relId, msId, "failed", "", ""), Icons.BAN);
+                    failBtn.classList.add("ms-fail-btn");
                 }
                 if (!approvedWaiveId.isEmpty() && !"waived".equals(status) && !"passed".equals(status)) {
                     textActionWithIcon(foot, Labels.t("releases.s074", "승인 면제 적용"),
