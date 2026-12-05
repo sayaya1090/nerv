@@ -38,6 +38,7 @@ public final class Host {
     public static native void resolveDirective(String caseId, String decisionId, String option, String snapshot, String answer, String seatId, String sessionId, String directive);
     public static native void prune(String seatId, String seatZone, String entryId, String label);
     public static native void deployRelease(String releaseId, String label);
+    public static native void deployReleaseStage(String releaseId, String label, String stageId);
     public static native void rollbackRelease(String releaseId, String label);
     public static native void exportRetro(String caseId, String label);
     public static native void publishCaseReport(String caseId, String provider, String target);

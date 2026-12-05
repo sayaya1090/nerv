@@ -1,0 +1,114 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+func TestDeployReleaseStageEnforcesUpstreamOrderAndSequentialPromotion(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID:          "staging",
+		Name:               "Staging",
+		Zone:               zone.Secure,
+		RepoID:             "nerv",
+		DefaultBranch:      "main",
+		DefaultEnvironment: delivery.EnvStaging,
+		DefaultStrategy:    delivery.StrategyRolling,
+	}); err != nil {
+		t.Fatalf("UpsertProject(staging): %v", err)
+	}
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID:          "prod",
+		Name:               "Production",
+		Zone:               zone.Secure,
+		RepoID:             "nerv",
+		DefaultBranch:      "main",
+		DefaultEnvironment: delivery.EnvProduction,
+		DefaultStrategy:    delivery.StrategyCanary,
+		UpstreamTargets:    []string{"staging"},
+	}); err != nil {
+		t.Fatalf("UpsertProject(prod): %v", err)
+	}
+
+	// Cycle detection: staging -> prod -> staging MUST fail.
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID:          "staging",
+		Name:               "Staging",
+		Zone:               zone.Secure,
+		RepoID:             "nerv",
+		DefaultBranch:      "main",
+		DefaultEnvironment: delivery.EnvStaging,
+		UpstreamTargets:    []string{"prod"},
+	}); err == nil {
+		t.Fatalf("expected cyclic upstream_targets to be rejected")
+	}
+
+	rel := delivery.Release{
+		ReleaseID:       "REL-STAGE-1",
+		ProjectID:       "staging",
+		TargetIDs:       []string{"staging", "prod"},
+		StageStrategies: map[string]delivery.DeployStrategy{"staging": delivery.StrategyRolling, "prod": delivery.StrategyCanary},
+		Version:         "v1.0.0",
+		Title:           "Multi-stage release",
+		Zone:            zone.Secure,
+		State:           delivery.ReleaseReadyForDeploy,
+		ReleaseDate:     "2026-12-05",
+		Deployment: delivery.DeploymentPlan{
+			Environment: delivery.EnvStaging,
+			Strategy:    delivery.StrategyRolling,
+			RollbackRef: "HEAD~1",
+		},
+	}
+	raw, err := json.Marshal(rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.ReleasePlanned,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "manager", ID: "local"},
+		Data:  raw,
+	}); err != nil {
+		t.Fatalf("append ready release: %v", err)
+	}
+
+	// 1. Attempting to deploy prod before staging MUST be rejected.
+	if _, err := svc.DeployReleaseStage(ctx, "REL-STAGE-1", "", "prod"); !errors.Is(err, ErrInvalidReleaseState) {
+		t.Fatalf("expected ErrInvalidReleaseState when deploying prod before staging, got %v", err)
+	}
+
+	// 2. Deploying staging succeeds, marks stage_states[staging]=released, keeps release open for prod.
+	afterStaging, err := svc.DeployReleaseStage(ctx, "REL-STAGE-1", "", "staging")
+	if err != nil {
+		t.Fatalf("DeployReleaseStage(staging): %v", err)
+	}
+	if afterStaging.StageStates["staging"] != delivery.ReleaseReleased {
+		t.Fatalf("expected staging stage released, got %+v", afterStaging.StageStates)
+	}
+	if afterStaging.State == delivery.ReleaseReleased {
+		t.Fatalf("expected overall release to remain open until prod is deployed, got %s", afterStaging.State)
+	}
+
+	// 3. Now deploying prod succeeds and finalizes the release.
+	afterProd, err := svc.DeployReleaseStage(ctx, "REL-STAGE-1", "", "prod")
+	if err != nil {
+		t.Fatalf("DeployReleaseStage(prod): %v", err)
+	}
+	if afterProd.StageStates["prod"] != delivery.ReleaseReleased || afterProd.State != delivery.ReleaseReleased {
+		t.Fatalf("expected prod released and overall release finalized, got state=%s stages=%+v", afterProd.State, afterProd.StageStates)
+	}
+}

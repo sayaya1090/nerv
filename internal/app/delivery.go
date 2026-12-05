@@ -970,10 +970,16 @@ func (s *Service) RequestMilestoneWaive(ctx context.Context, caseID, decisionID,
 // deploy_approve decision for production) and atomically emits release.deployed via CAS (`AppendGlobalIfSeq`),
 // while allowing idempotent Hub deliverable repair if a previous Hub write failed after ledger commit.
 func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA string) (delivery.Release, error) {
-	return s.deployRelease(ctx, releaseID, candidateSHA, "")
+	return s.deployRelease(ctx, releaseID, candidateSHA, "", "")
 }
 
-func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, observeID string) (delivery.Release, error) {
+// DeployReleaseStage deploys a specific stage (or the next eligible upstream-ready stage)
+// of a multi-stage Release, enforcing upstream_targets completion order before downstream promotion.
+func (s *Service) DeployReleaseStage(ctx context.Context, releaseID, candidateSHA, stageID string) (delivery.Release, error) {
+	return s.deployRelease(ctx, releaseID, candidateSHA, "", strings.TrimSpace(stageID))
+}
+
+func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, observeID, stageID string) (delivery.Release, error) {
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 
@@ -1047,6 +1053,54 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 				return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
 			}
 		}
+		// Resolve target stage and enforce upstream stage completion order for multi-stage releases.
+		stages := rel.TargetIDs
+		if len(stages) == 0 && strings.TrimSpace(rel.ProjectID) != "" {
+			stages = []string{strings.TrimSpace(rel.ProjectID)}
+		}
+		targetStage := strings.TrimSpace(stageID)
+		if len(stages) > 1 || targetStage != "" {
+			if targetStage != "" {
+				if !slices.Contains(stages, targetStage) {
+					return delivery.Release{}, fmt.Errorf("%w: stage %q is not included in release %s", ErrInvalidReleaseState, targetStage, releaseID)
+				}
+				if rel.StageStates != nil && rel.StageStates[targetStage] == delivery.ReleaseReleased {
+					return delivery.Release{}, fmt.Errorf("%w: stage %q is already released for %s", ErrInvalidReleaseState, targetStage, releaseID)
+				}
+			} else {
+				// Auto-pick the first unreleased stage whose in-release upstreams are all released.
+				for _, cand := range stages {
+					if rel.StageStates != nil && rel.StageStates[cand] == delivery.ReleaseReleased {
+						continue
+					}
+					readyStage := true
+					if proj, ok := s.GetProject(cand, rel.Zone); ok {
+						for _, up := range proj.UpstreamTargets {
+							if slices.Contains(stages, up) && (rel.StageStates == nil || rel.StageStates[up] != delivery.ReleaseReleased) {
+								readyStage = false
+								break
+							}
+						}
+					}
+					if readyStage {
+						targetStage = cand
+						break
+					}
+				}
+				if targetStage == "" {
+					return delivery.Release{}, fmt.Errorf("%w: no eligible stage ready to deploy for %s", ErrInvalidReleaseState, releaseID)
+				}
+			}
+			// Enforce upstream_targets gate on the chosen stage.
+			if proj, ok := s.GetProject(targetStage, rel.Zone); ok {
+				for _, up := range proj.UpstreamTargets {
+					if slices.Contains(stages, up) && (rel.StageStates == nil || rel.StageStates[up] != delivery.ReleaseReleased) {
+						return delivery.Release{}, fmt.Errorf("%w: 선행 스테이지(%s)가 먼저 배포 완료되어야 %s 스테이지를 진행할 수 있습니다", ErrInvalidReleaseState, up, targetStage)
+					}
+				}
+			}
+		}
+
 		if rel.Deployment.Mode == "sync" {
 			if !observing {
 				return s.beginRollout(ctx, snap, rel, rel.Deployment.CandidateSHA, delivery.ReleaseDeploying, ledger.Actor{Kind: "manager", ID: "local"})
@@ -1056,9 +1110,33 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 				return rel, checkErr
 			}
 		}
-		rel.State = delivery.ReleaseReleased
-		if strings.TrimSpace(rel.Deployment.DeployedAt) == "" {
-			rel.Deployment.DeployedAt = time.Now().UTC().Format(time.RFC3339)
+
+		allStagesReleased := true
+		if len(stages) > 0 {
+			if rel.StageStates == nil {
+				rel.StageStates = make(map[string]delivery.ReleaseState, len(stages))
+			}
+			if targetStage != "" {
+				rel.StageStates[targetStage] = delivery.ReleaseReleased
+			} else {
+				for _, st := range stages {
+					rel.StageStates[st] = delivery.ReleaseReleased
+				}
+			}
+			for _, st := range stages {
+				if rel.StageStates[st] != delivery.ReleaseReleased {
+					allStagesReleased = false
+					break
+				}
+			}
+		}
+		if allStagesReleased {
+			rel.State = delivery.ReleaseReleased
+			if strings.TrimSpace(rel.Deployment.DeployedAt) == "" {
+				rel.Deployment.DeployedAt = time.Now().UTC().Format(time.RFC3339)
+			}
+		} else {
+			rel.State = delivery.ReleaseReadyForDeploy
 		}
 		b, err := json.Marshal(rel)
 		if err != nil {
@@ -1076,17 +1154,19 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 		if appErr != nil {
 			return delivery.Release{}, appErr
 		}
-		for _, iid := range rel.IncludedIssue {
-			if iss, hasIss := issues[iid]; hasIss && (iss.Status == delivery.IssueVerified || iss.Status == delivery.IssueScheduled) {
-				iss.Status = delivery.IssueReleased
-				_ = s.UpdateIssue(ctx, iss)
+		if allStagesReleased {
+			for _, iid := range rel.IncludedIssue {
+				if iss, hasIss := issues[iid]; hasIss && (iss.Status == delivery.IssueVerified || iss.Status == delivery.IssueScheduled) {
+					iss.Status = delivery.IssueReleased
+					_ = s.UpdateIssue(ctx, iss)
+				}
 			}
-		}
-		for _, cid := range rel.IncludedCases {
-			_, _ = s.SetCaseArchived(ctx, cid, true)
-		}
-		if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
-			return delivery.Release{}, err
+			for _, cid := range rel.IncludedCases {
+				_, _ = s.SetCaseArchived(ctx, cid, true)
+			}
+			if _, err := s.publishReleaseDeliverable(ctx, rel); err != nil {
+				return delivery.Release{}, err
+			}
 		}
 		return rel, nil
 	}

@@ -152,7 +152,7 @@ func (s *Service) ObserveReleaseRollout(ctx context.Context, r delivery.Release)
 	}
 	switch r.State {
 	case delivery.ReleaseDeploying:
-		return s.deployRelease(ctx, r.ReleaseID, "", op.ID)
+		return s.deployRelease(ctx, r.ReleaseID, "", op.ID, "")
 	case delivery.ReleaseRollingBack:
 		return s.rollbackRelease(ctx, r.ReleaseID, r.Deployment.RollbackReason, ledger.Actor{Kind: "coordinator", ID: "release-rollout"}, op.ID)
 	}

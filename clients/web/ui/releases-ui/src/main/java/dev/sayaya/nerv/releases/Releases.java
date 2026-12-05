@@ -1559,7 +1559,7 @@ public class Releases implements EntryPoint {
         head.className = "panel-head";
         add(head, "p", "RELEASE PIPELINE GRAPH").className = "panel-kicker";
         add(head, "h2", Labels.t("releases.graph.title", "릴리즈 승격 파이프라인")).className = "panel-title";
-        String metaText = Labels.t("releases.graph.stages", "배포 대상 ") + projects.size() + "개 / "
+        String metaText = Labels.t("releases.graph.stages", "배포 스테이지 ") + projects.size() + "개 / "
                 + Labels.t("releases.s019", "릴리즈 ") + releases.size() + Labels.t("releases.s034", "건")
                 + (archivedCount > 0 && !showArchivedReleases ? (" (아카이브 " + archivedCount + "건 숨김)") : "");
         add(head, "span", metaText).className = "panel-meta";
@@ -1725,7 +1725,7 @@ public class Releases implements EntryPoint {
         for (int depth = 1; depth <= maxDepth; depth++) {
             HTMLElement stCol = add(cols, "div", "");
             stCol.className = "kargo-col";
-            add(stCol, "div", maxDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 대상") : (depth + "단계 배포 대상")).className = "kargo-col-head";
+            add(stCol, "div", maxDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 스테이지") : (depth + "단계 스테이지")).className = "kargo-col-head";
             for (Map.Entry<String, Integer> ent : stageDepth.entrySet()) {
                 if (ent.getValue() != depth) continue;
                 String pid = ent.getKey();
@@ -1755,14 +1755,14 @@ public class Releases implements EntryPoint {
                     add(top, "span", env).className = "badge " + ("production".equals(env) || "prod".equals(env) ? "active" : "neutral");
                 }
 
-                // Live released freight & active candidate freight
-                JSONObject liveRow = findLatestByState(rows, "released");
-                JSONObject activeRow = findFirstActive(rows);
+                // Live released freight & active candidate freight (stage-aware!)
+                JSONObject liveRow = findLatestReleasedForStage(rows, pid);
+                JSONObject activeRow = findFirstPendingForStage(rows, pid);
                 if (liveRow != null) {
                     JSONObject lr = obj(liveRow, "release");
                     HTMLElement fl = add(node, "div", "");
                     fl.className = "kargo-freight-line";
-                    add(fl, "span", "현재 운영").className = "kargo-freight-k";
+                    add(fl, "span", "현재 배포").className = "kargo-freight-k";
                     add(fl, "strong", str(lr, "version")).className = "kargo-ver";
                     String sha = str(obj(lr, "deployment"), "candidate_sha");
                     if (sha.length() > 7) sha = sha.substring(0, 7);
@@ -1770,13 +1770,15 @@ public class Releases implements EntryPoint {
                 } else {
                     HTMLElement fl = add(node, "div", "");
                     fl.className = "kargo-freight-line is-muted";
-                    add(fl, "span", "현재 운영").className = "kargo-freight-k";
+                    add(fl, "span", "현재 배포").className = "kargo-freight-k";
                     add(fl, "span", "미배포");
                 }
 
+                List<String> blockingUps = new ArrayList<>();
                 if (activeRow != null) {
                     JSONObject ar = obj(activeRow, "release");
                     JSONObject arReady = obj(activeRow, "readiness");
+                    blockingUps = pendingUpstreamStages(ar, pid, proj);
                     HTMLElement cand = add(node, "div", "");
                     cand.className = "kargo-candidate";
                     HTMLElement candHead = add(cand, "div", "");
@@ -1788,7 +1790,11 @@ public class Releases implements EntryPoint {
                         String sLbl = "canary".equals(stStrat) ? "카나리" : ("blue_green".equals(stStrat) ? "블루-그린" : "롤링");
                         add(candHead, "span", sLbl).className = "badge neutral";
                     }
-                    add(candHead, "span", releaseStateLabel(str(ar, "state"))).className = "badge " + (bool(arReady, "ready") ? "active" : "warn");
+                    if (!blockingUps.isEmpty()) {
+                        add(candHead, "span", "선행 대기: " + String.join(", ", blockingUps)).className = "badge warn";
+                    } else {
+                        add(candHead, "span", releaseStateLabel(str(ar, "state"))).className = "badge " + (bool(arReady, "ready") ? "active" : "warn");
+                    }
                     int passed = (int) num(arReady, "milestones_passed");
                     int total = (int) num(arReady, "milestones_total");
                     if (total > 0) {
@@ -1802,6 +1808,18 @@ public class Releases implements EntryPoint {
                 if (canManage && !"__unassigned__".equals(pid)) {
                     HTMLElement foot = add(node, "div", "");
                     foot.className = "kargo-node-actions";
+                    if (activeRow != null && bool(obj(activeRow, "readiness"), "ready") && blockingUps.isEmpty()) {
+                        JSONObject ar = obj(activeRow, "release");
+                        String arId = str(ar, "release_id");
+                        String arLabel = arId + " (" + str(ar, "version") + ") [" + stageName + "]";
+                        HTMLElement depBtn = add(foot, "button", "이 스테이지 배포");
+                        depBtn.setAttribute("type", "button");
+                        depBtn.className = "kargo-mini-btn is-promote";
+                        depBtn.addEventListener("click", evt -> {
+                            evt.stopPropagation();
+                            Host.deployReleaseStage(arId, arLabel, pid);
+                        });
+                    }
                     HTMLElement newBtn = add(foot, "button", "+ 새 릴리즈");
                     newBtn.setAttribute("type", "button");
                     newBtn.className = "kargo-mini-btn";
@@ -1809,18 +1827,6 @@ public class Releases implements EntryPoint {
                         evt.stopPropagation();
                         startReleaseForProject(pid);
                     });
-                    if (downstreams != null && !downstreams.isEmpty() && liveRow != null) {
-                        String nextStage = downstreams.get(0);
-                        String nextName = stageById.containsKey(nextStage) && !str(stageById.get(nextStage), "name").isEmpty()
-                                ? str(stageById.get(nextStage), "name") : nextStage;
-                        HTMLElement promBtn = add(foot, "button", "승격 -> " + nextName);
-                        promBtn.setAttribute("type", "button");
-                        promBtn.className = "kargo-mini-btn is-promote";
-                        promBtn.addEventListener("click", evt -> {
-                            evt.stopPropagation();
-                            startReleaseForProject(nextStage);
-                        });
-                    }
                 }
             }
         }
@@ -1896,7 +1902,7 @@ public class Releases implements EntryPoint {
 
                 HTMLElement cardHost = add(detailBox, "div", "");
                 cardHost.className = "kargo-detail-card-host";
-                renderReleaseDetailCard(cardHost, selectedRow, cases, canManage, canRevert, archivedIds);
+                renderReleaseDetailCard(cardHost, selectedRow, cases, stageById, canManage, canRevert, archivedIds);
             }
         }
     }
@@ -1940,6 +1946,44 @@ public class Releases implements EntryPoint {
         }
         if (findLatestByState(rows, "released") != null) return "done";
         return "neutral";
+    }
+
+    private boolean isStageReleased(JSONObject rel, String stageId) {
+        if (rel == null) return false;
+        if ("released".equals(str(rel, "state"))) return true;
+        if (stageId == null || stageId.isEmpty() || "__unassigned__".equals(stageId)) return false;
+        JSONObject stMap = obj(rel, "stage_states");
+        return stMap != null && "released".equals(str(stMap, stageId));
+    }
+
+    private List<String> pendingUpstreamStages(JSONObject rel, String stageId, JSONObject stageProj) {
+        List<String> blocked = new ArrayList<>();
+        if (rel == null || stageProj == null) return blocked;
+        List<String> relTargets = strings(rel, "target_ids");
+        for (String up : strings(stageProj, "upstream_targets")) {
+            if (relTargets.contains(up) && !isStageReleased(rel, up)) {
+                blocked.add(up);
+            }
+        }
+        return blocked;
+    }
+
+    private JSONObject findLatestReleasedForStage(List<JSONObject> rows, String stageId) {
+        if (rows == null) return null;
+        for (JSONObject row : rows) {
+            if (isStageReleased(obj(row, "release"), stageId)) return row;
+        }
+        return null;
+    }
+
+    private JSONObject findFirstPendingForStage(List<JSONObject> rows, String stageId) {
+        if (rows == null) return null;
+        for (JSONObject row : rows) {
+            JSONObject r = obj(row, "release");
+            String st = str(r, "state");
+            if (!"rolled_back".equals(st) && !isStageReleased(r, stageId)) return row;
+        }
+        return null;
     }
 
     private JSONObject findFirstActive(List<JSONObject> rows) {
@@ -2018,7 +2062,7 @@ public class Releases implements EntryPoint {
         canvas.insertBefore(svg, canvas.firstChild);
     }
 
-    private void renderReleaseDetailCard(HTMLElement target, JSONObject row, List<JSONObject> cases, boolean canManage, boolean canRevert, Set<String> archivedIds) {
+    private void renderReleaseDetailCard(HTMLElement target, JSONObject row, List<JSONObject> cases, Map<String, JSONObject> stageById, boolean canManage, boolean canRevert, Set<String> archivedIds) {
         JSONObject r = obj(row, "release");
         JSONObject ready = obj(row, "readiness");
         if (r == null) return;
@@ -2120,7 +2164,18 @@ public class Releases implements EntryPoint {
                     }, false, Icons.COMPASS_DRAFTING, false);
                 }
                 if (canDeploy) {
-                    actionWithIcon(controls, Labels.t("releases.s042", "배포 실행"), () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
+                    String activeStage = "__unassigned__".equals(selectedGraphStage) ? "" : selectedGraphStage;
+                    List<String> blockedUps = activeStage.isEmpty() ? new ArrayList<>() : pendingUpstreamStages(r, activeStage, stageById.get(activeStage));
+                    boolean stageDone = !activeStage.isEmpty() && isStageReleased(r, activeStage);
+                    if (stageDone) {
+                        add(controls, "span", "이 스테이지 배포 완료").className = "badge done";
+                    } else if (!blockedUps.isEmpty()) {
+                        add(controls, "span", "선행 스테이지 완료 대기 (" + String.join(", ", blockedUps) + ")").className = "badge warn";
+                    } else if (!activeStage.isEmpty()) {
+                        actionWithIcon(controls, Labels.t("releases.deployStage", "이 스테이지 배포 실행"), () -> Host.deployReleaseStage(relId, relLabel + " [" + activeStage + "]", activeStage), true, Icons.ROCKET_SOLID, false);
+                    } else {
+                        actionWithIcon(controls, Labels.t("releases.s042", "배포 실행"), () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
+                    }
                 } else if (canRollback) {
                     actionWithIcon(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
                 }

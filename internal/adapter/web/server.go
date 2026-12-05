@@ -2115,12 +2115,17 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		CandidateSHA string `json:"candidate_sha,omitempty"`
+		StageID      string `json:"stage_id,omitempty"`
 	}
 	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
 		writeJSONDecodeError(w, err)
 		return
 	}
-	rel, err := s.svc.DeployRelease(r.Context(), releaseID, strings.TrimSpace(req.CandidateSHA))
+	stageID := strings.TrimSpace(req.StageID)
+	if stageID == "" {
+		stageID = strings.TrimSpace(r.URL.Query().Get("stage"))
+	}
+	rel, err := s.svc.DeployReleaseStage(r.Context(), releaseID, strings.TrimSpace(req.CandidateSHA), stageID)
 	if err != nil {
 		status := http.StatusBadRequest
 		switch {
