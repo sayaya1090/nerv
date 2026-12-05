@@ -450,6 +450,12 @@ final class ReleaseProjects {
             }
         }
 
+        HTMLElement descInput = textField(basicGrid, "proj-desc", Labels.t("releases.proj.descRequired", "스테이지 설명 (필수)"),
+                "서비스 릴리즈 범위, 환경 특성, 배포 절차 및 주의사항을 자유롭게 적어주세요 (에이전트 테스트 계획 제안에 활용)", isUpdate ? str(editing, "description").trim() : "");
+        descInput.setAttribute("type", "textarea");
+        descInput.setAttribute("rows", "5");
+        descInput.classList.add("form-span-full", "proj-desc-textarea");
+
         // === SMART RECOMMENDATION SUMMARY & 1-CLICK PRESETS ===
         HTMLElement recBox = add(form, "div", "");
         recBox.className = "proj-rec-box";
@@ -511,10 +517,6 @@ final class ReleaseProjects {
                 ? textField(deployGrid, "proj-canary-win", Labels.t("releases.proj.canaryWin", "카나리 관찰 시간 (분)"),
                     "15", initCanaryWin > 0 ? String.valueOf(initCanaryWin) : "15")
                 : null;
-
-        HTMLElement descInput = textField(deployGrid, "proj-desc", Labels.t("releases.proj.descRequired", "스테이지 설명 (필수)"),
-                "서비스 릴리즈 범위, 환경 특성, 배포 시 주의사항을 적어주세요 (에이전트 테스트 계획 제안에 활용)", isUpdate ? str(editing, "description").trim() : "");
-        descInput.classList.add("form-span-full");
 
         // Sub-section B: Pipeline Connectors & Planner
         add(advBody, "div", Labels.t("releases.proj.secPipeline", "파이프라인 커넥터 및 담당 에이전트")).className = "proj-form-section-title";
