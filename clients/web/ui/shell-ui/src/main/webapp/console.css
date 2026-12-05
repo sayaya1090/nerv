@@ -7250,12 +7250,19 @@ details[open] > .doc-reader-summary,
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  width: 100%;
 }
 .proj-field-with-chips {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+  width: 100%;
+}
+.proj-field-with-chips > md-outlined-text-field,
+.proj-ms-card-sub md-outlined-text-field,
+.proj-ms-card-sub md-outlined-select {
+  width: 100%;
 }
 .proj-mini-chip {
   padding: 4px 10px;
@@ -7328,6 +7335,34 @@ details[open] > .doc-reader-summary,
   gap: 10px;
   align-items: start;
 }
+.proj-ms-card-sub > .form-span-full {
+  grid-column: 1 / -1;
+}
+.proj-ms-meta-3col {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+.proj-rules-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.proj-rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.proj-rules-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.proj-rules-actions md-text-button {
+  --md-text-button-container-height: 32px;
+  --md-text-button-label-text-size: 0.8rem;
+  --md-text-button-icon-size: 15px;
+}
 .proj-form-error {
   margin: 0;
   padding: 8px 12px;
@@ -7340,7 +7375,8 @@ details[open] > .doc-reader-summary,
 @media (max-width: 720px) {
   .proj-form-grid,
   .proj-ms-card-top,
-  .proj-ms-card-sub {
+  .proj-ms-card-sub,
+  .proj-ms-meta-3col {
     grid-template-columns: 1fr;
   }
 }

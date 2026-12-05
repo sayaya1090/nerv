@@ -730,7 +730,7 @@ final class ReleaseProjects {
                 sub.className = "proj-ms-card-sub";
 
                 HTMLElement wfWrap = add(sub, "div", "");
-                wfWrap.className = "proj-field-with-chips";
+                wfWrap.className = "proj-field-with-chips form-span-full";
                 HTMLElement mWfEl = textField(wfWrap, "", Labels.t("releases.proj.msWorkflow", "CI 워크플로"), "ci.yml", m.workflow);
                 mWfEl.addEventListener("input", e -> m.workflow = fieldValue(mWfEl).trim());
                 if (!detectedWorkflows.isEmpty()) {
@@ -744,13 +744,15 @@ final class ReleaseProjects {
                     }
                 }
 
-                HTMLElement env = textField(sub, "", Labels.t("releases.testEnvironment", "테스트 환경"), "staging-eu", m.environment);
-                env.addEventListener("input", e -> m.environment = fieldValue(env).trim());
-                HTMLElement kind = textField(sub, "", Labels.t("releases.testKind", "테스트 종류 (선택)"), "", m.testKind);
-                kind.addEventListener("input", e -> m.testKind = fieldValue(kind).trim());
-                HTMLElement trigger = selectField(sub, "", Labels.t("releases.testTrigger", "CI 실행 방식"), m.trigger,
+                HTMLElement ciMetaRow = add(sub, "div", "");
+                ciMetaRow.className = "proj-ms-meta-3col form-span-full";
+                HTMLElement trigger = selectField(ciMetaRow, "", Labels.t("releases.testTrigger", "CI 실행 방식"), m.trigger,
                         Arrays.asList("observe", "dispatch"), false);
                 trigger.addEventListener("change", e -> m.trigger = fieldValue(trigger));
+                HTMLElement env = textField(ciMetaRow, "", Labels.t("releases.testEnvironment", "테스트 환경"), "staging-eu", m.environment);
+                env.addEventListener("input", e -> m.environment = fieldValue(env).trim());
+                HTMLElement kind = textField(ciMetaRow, "", Labels.t("releases.testKind", "테스트 종류 (선택)"), "", m.testKind);
+                kind.addEventListener("input", e -> m.testKind = fieldValue(kind).trim());
 
                 HTMLElement inputsWrap = add(sub, "div", "");
                 inputsWrap.className = "proj-field-with-chips form-span-full";
@@ -788,13 +790,19 @@ final class ReleaseProjects {
                 mPlatEl.addEventListener("input", e -> m.platformsCsv = fieldValue(mPlatEl).trim());
                 HTMLElement report = textField(sub, "", Labels.t("releases.reportPath", "테스트 보고서 경로 (선택)"), "results.json", m.report);
                 report.addEventListener("input", e -> m.report = fieldValue(report).trim());
-                HTMLElement rules = add(sub, "div", "");
+
+                HTMLElement rulesBox = add(sub, "div", "");
+                rulesBox.className = "proj-rules-box form-span-full";
+                HTMLElement rules = add(rulesBox, "div", "");
+                rules.className = "proj-rules-list";
                 for (JSONObject rule : m.required) renderTestRule(rules, m, rule);
-                action(sub, Labels.t("releases.addRequiredTest", "필수 테스트 추가"), () -> {
+                HTMLElement rulesAct = add(rulesBox, "div", "");
+                rulesAct.className = "proj-rules-actions";
+                textActionWithIcon(rulesAct, Labels.t("releases.addRequiredTest", "필수 테스트 규칙 추가"), () -> {
                     JSONObject rule = new JSONObject();
                     m.required.add(rule);
                     renderTestRule(rules, m, rule);
-                }, false);
+                }, Icons.PLUS);
                 // Trello-style Labels, Checklist, and Attachments template (available for BOTH manual & CI-auto gates!)
                 HTMLElement trelloBox = add(row, "div", "");
                 trelloBox.className = "proj-ms-trello";
