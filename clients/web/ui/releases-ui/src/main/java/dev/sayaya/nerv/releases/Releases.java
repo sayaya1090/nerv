@@ -2273,6 +2273,52 @@ public class Releases implements EntryPoint {
         return stMap != null && "released".equals(str(stMap, stageId));
     }
 
+    private static JSONObject filterCIReportForStage(JSONObject ciReport, JSONObject rel, String stageId, boolean stageLocked) {
+        if (ciReport == null || stageId == null || stageId.isEmpty() || "__unassigned__".equals(stageId)) {
+            return ciReport;
+        }
+        if (stageLocked) return null;
+        Set<String> stageWorkflows = new LinkedHashSet<>();
+        for (JSONObject m : objects(rel, "test_schedule")) {
+            String mStage = str(m, "stage_id").trim();
+            boolean match = stageId.equals(mStage) || (mStage.isEmpty() && stageId.equals(str(rel, "project_id").trim()));
+            if (!match) continue;
+            String wf = str(m, "workflow").trim();
+            if (!wf.isEmpty()) stageWorkflows.add(wf);
+        }
+        if (stageWorkflows.isEmpty()) return null;
+
+        JSONArray filteredChecks = new JSONArray();
+        boolean anyFailed = false;
+        boolean anyRunning = false;
+        boolean anyPassed = false;
+        boolean anyMissing = false;
+        for (JSONValue cv : values(ciReport, "checks")) {
+            JSONObject chk = cv == null ? null : cv.isObject();
+            if (chk == null) continue;
+            if (!stageWorkflows.contains(str(chk, "workflow").trim())) continue;
+            filteredChecks.set(filteredChecks.size(), chk);
+            String st = str(chk, "status").trim();
+            if ("failed".equals(st) || "cancelled".equals(st)) anyFailed = true;
+            else if ("running".equals(st) || "queued".equals(st) || "pending".equals(st)) anyRunning = true;
+            else if ("passed".equals(st)) anyPassed = true;
+            else anyMissing = true;
+        }
+        if (filteredChecks.size() == 0 && str(ciReport, "error").isEmpty()) return null;
+
+        JSONObject out = new JSONObject();
+        for (String k : ciReport.keySet()) {
+            out.put(k, ciReport.get(k));
+        }
+        out.put("checks", filteredChecks);
+        String overall = anyFailed ? "failed"
+                : (anyRunning ? "running"
+                : (anyMissing ? "missing"
+                : (anyPassed ? "passed" : "missing")));
+        out.put("overall_status", new JSONString(overall));
+        return out;
+    }
+
     private static String extractUrlOrigin(String raw) {
         if (!isSafeHttpUrl(raw)) return "";
         int schemeEnd = raw.indexOf("://");
@@ -2552,7 +2598,7 @@ public class Releases implements EntryPoint {
             field(c, Labels.t("releases.target", "릴리즈 저장소"), str(r, "target_repo_id"));
         }
         externalLinks(c, values(row, "external_links"));
-        renderCIReport(c, obj(row, "ci_report"));
+        renderCIReport(c, filterCIReportForStage(obj(row, "ci_report"), r, cardStage, !blockedUps.isEmpty()));
         renderGitOpsReport(c, obj(row, "gitops_report"));
         JSONObject rollout = obj(obj(r, "deployment"), "rollout");
         if (rollout != null && !str(rollout, "error").isEmpty()) add(c, "blockquote", str(rollout, "error"));
