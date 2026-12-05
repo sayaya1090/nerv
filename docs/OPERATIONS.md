@@ -120,7 +120,8 @@ zone = "open"                                 # 인바운드 외부 텍스트는
 sync_mode = "envelope_only"                   # 오염, 승인, 관문 영수증은 NERV 원장이 소유
 required_workflows = ["ci.yml", "e2e.yml"]    # 후보 SHA 기준 필수 GitHub Actions / GitLab CI 워크플로 이름
 allow_outbound_push = false                   # secure 커넥터가 퍼블릭 호스트로 상태를 내보내려면 hybrid-zones에서 명시적 true 필요
-auth_env = "GITHUB_TOKEN"                     # 시크릿 원문 기재 금지 — 환경변수 이름만 참조
+auto_pr = false                               # true 시 케이스 검증 통과 후 NERV가 원격 브랜치 푸시 및 PR/MR 자동 생성 후 임시 nerv/work/* 브랜치 정리
+auth_env = "GITHUB_TOKEN"                     # 시크릿 원문 기재 금지 — 환경변수 이름만 참조 (nerv_github_* MCP 도구도 이 토큰과 워크스페이스 경계 준수)
 webhook_secret_env = "GITHUB_WEBHOOK_SECRET"  # POST /webhooks/github HMAC-SHA256 서명 검증용
 
 # 선택: 읽기 전용 Argo CD GitOps 배포 정합성 관측

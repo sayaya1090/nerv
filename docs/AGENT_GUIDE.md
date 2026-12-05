@@ -8,12 +8,11 @@
 |---|---|---|
 | 노드 / Node | NERV가 실행되는 인스턴스 | 사내 테스트 머신 |
 | 워크스페이스 / Workspace | 팀이 함께 일하고 사용자별 역할과 저장소/에이전트 범위를 정하는 공간 | 커머스팀 |
-| 프로젝트 / Project | 팀이 만드는 제품/서비스 또는 수행하는 업무 (현재 백엔드 `delivery.Project`와 `/api/projects`는 배포 대상을 가리킴) | 결제 서비스 |
 | 저장소 / Repository | NERV 인스턴스에 등록되어 케이스와 릴리즈에 사용하는 Git 저장소 (`[repos.*]`) | payments-api |
 | 커넥터 / Connector | GitHub, GitLab, Jira, Confluence, CI 등 외부 서비스 인증 및 통신 설정 (`[integrations.*]`) | 사내 GitHub 연결 |
-| 배포 대상 / Deployment target | 출시할 위치와 브랜치, 환경, 릴리즈 저장소, 검증 정책 프로필 | 일본 스테이징, 일본 운영 |
+| 배포 스테이지 / Deployment stage | 출시할 환경, 브랜치, 릴리즈 저장소, 선행 승격 순서(`upstream_targets`), 승인 및 검증 정책 프로필 (백엔드 `delivery.Project`, `/api/projects`) | 스테이징, 운영 |
 | 릴리즈 저장소 / Release repository | 이번 릴리즈의 후보 커밋을 가져오는 대상 저장소 (`target_repo_id`) | payments-api |
-| 릴리즈 / Release, 배포 / Deployment | 릴리즈는 함께 내보낼 변경과 버전/검증 계획, 배포는 그 버전을 대상 환경에 반영하는 일 | v2.4.0을 일본 운영에 배포 |
+| 릴리즈 / Release, 배포 / Deployment | 릴리즈는 함께 내보낼 변경과 버전/검증 계획, 배포는 그 버전을 각 배포 스테이지에 순차 반영하는 일 | v2.4.0을 스테이징 후 운영에 배포 |
 
 ## 2. 콘솔 화면 및 실제 경로 (8개 메뉴)
 
@@ -22,8 +21,7 @@
 | `/inbox` | 수신함 (`DECISIONS`) | 에이전트 질문, 원격 노드 핸드오프 승인, 릴리즈 배포/예외 승인 결정 카드 처리 |
 | `/cases` | 케이스 (`CASES`) | 업무 케이스 생성, 칸반/목록 조회, 상세(`/cases/<CASE-ID>`)에서 단계/실행 계획/산출물 확인 |
 | `/seats` | 담당 에이전트 (`AGENTS`) | 에이전트 생성/삭제, R&R, 모델/엔드포인트 설정, 업무 기록 정리(Dream), 원격 노드 확인 |
-| `/projects` | 프로젝트 | 선택한 워크스페이스의 프로젝트와 연결 자원, 케이스를 조회한다. 관리자에게 프로젝트 편집이 열린다. |
-| `/releases` | 릴리즈 (`RELEASES`) | 릴리즈 보드(`#rel-tab-board`), 배포 대상 관리(`#rel-tab-projects`), 테스트 계획 제안 및 검증/승인 |
+| `/releases` | 릴리즈 (`RELEASES`) | 릴리즈 파이프라인 보드(`/releases`), 새 릴리즈 작성(`/releases/new`), 릴리즈 편집(`/releases/<REL-ID>/edit`), 배포 스테이지 목록(`/releases/stages`), 스테이지 등록/편집(`/releases/stages/new`, `/releases/stages/<STAGE-ID>`) |
 | `/agents` | 런타임 (`RUNTIMES`) | 실행 중인 에이전트 프로세스 및 실시간 작업 상태 모니터링 |
 | `/hub` | 산출물 허브 (`ARTIFACTS`) | 외부 커넥터 동기화 이슈, 문서 반출 및 공개 관리 |
 | `/cost` | 사용량/비용 (`TELEMETRY`) | 에이전트/모델별 토큰 사용량 및 비용 통계 |
@@ -73,11 +71,14 @@
 - **릴리즈 배포 차단 규칙**:
   1. 필수 검증 단계(milestone)가 모두 `passed` 또는 수신함에서 승인된 `waived` 상태여야 합니다.
   2. 후보 커밋(`candidate_sha`)이 바뀌거나 포함된 변경에 대응하는 검증이 빠지면 배포 준비가 차단됩니다.
-  3. 운영 배포 승인이 필요한 대상은 수신함에서 워크스페이스 관리자 승인이 완료되어야 합니다.
+  3. 운영(`production`) 스테이지는 수신함에서 워크스페이스 관리자 배포 승인과 커밋 SHA 고정이 완료되어야 합니다.
+  4. 선행 스테이지(`upstream_targets`)가 지정된 스테이지는 선행 스테이지의 배포가 완료되어야 승격 배포할 수 있습니다.
+- **GitHub 거버넌스 MCP 도구**:
+  - `nerv_github_issue_comment`, `nerv_github_issue_update`, `nerv_github_pr_inspect`, `nerv_github_pr_review`는 워크스페이스 범위와 `allow_outbound_push` 정책 안에서만 동작합니다.
 - **에이전트 응답 및 UI 가이드 원칙**:
   - 추측하지 말고 `nerv_workspace_overview`, `nerv_case_overview`, `nerv_release_overview`로 실제 상태를 먼저 조회합니다.
   - 화면 위치나 특정 항목을 안내할 때는 `nerv_ui_guide`(`navigate` + `attention` spotlight/coachmark)를 함께 호출합니다.
   - 절차, 온보딩, 설정 순서, 워크플로를 설명할 때는 `nerv_ui_guide`의 `commands` 배열에 여러 `navigate` + `attention`(필요 시 `fill` 포함)을 순서대로 담아 **시퀀셜 단계별 투어**로 제공합니다. `attention`이 2개 이상이면 콘솔이 자동으로 `단계 1/N -> 다음 -> 완료` 인터랙티브 안내를 실행합니다.
-  - 사용자가 예시 값 입력이나 폼 세팅을 요청하면 먼저 `nerv_workspace_overview` 등으로 실제 저장소/에이전트/배포 대상 ID를 조회한 뒤, `nerv_ui_guide`의 `fill` 명령으로 텍스트 필드뿐 아니라 필수 드롭다운과 칩 그룹(`#workspace-repos`, `#workspace-seats`, `#new-seat-capabilities` 등)까지 빠짐없이 채우고 제출 버튼에 `attention`을 띄웁니다. 비밀번호나 시크릿 필드는 채우지 않고, 폼을 자동 제출하지 않습니다.
+  - 사용자가 예시 값 입력이나 폼 세팅을 요청하면 먼저 `nerv_workspace_overview` 등으로 실제 저장소/에이전트/배포 스테이지 ID를 조회한 뒤, `nerv_ui_guide`의 `fill` 명령으로 텍스트 필드, 드롭다운, 칩 그룹(`#workspace-repos`, `#workspace-seats`, `#new-seat-capabilities`, `#proj-upstream-targets` 등), 동적 행(`#proj-milestones` JSON 배열)까지 빠짐없이 채우고 제출 버튼에 `attention`을 띄웁니다. 비밀번호나 시크릿 필드는 채우지 않고, 폼을 자동 제출하지 않습니다.
   - 흐름, 아키텍처, 상태 전이 설명에는 `nerv_render_diagram` 또는 Mermaid 코드 블록을 활용합니다.
   - 수정 요청 시 요청한 범위만 변경하고 첫 줄에 한 줄로 요약하며, 배포 확정 등 다음 단계로 자동 진행하지 않습니다.
