@@ -3351,6 +3351,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (cur.tagName === "DETAILS" && !cur.open) cur.open = true;
       cur = cur.parentElement;
     }
+    if (el.hasAttribute("data-guide-json")) return el;
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return null;
     return el;
