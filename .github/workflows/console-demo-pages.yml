@@ -14,6 +14,11 @@ name: console-demo-pages
 #       - ".github/workflows/console-demo-pages.yml"
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "데모에 표시할 릴리즈 버전 (예: v0.2.0)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -48,7 +53,9 @@ jobs:
         run: ./gradlew assembleConsole --no-daemon --console=plain
 
       - name: Build static demo
-        run: node demo/build-demo.mjs build/console build/demo "$DEMO_BASE"
+        env:
+          DEMO_VERSION: ${{ inputs.version }}
+        run: node demo/build-demo.mjs build/console build/demo "$DEMO_BASE" "$DEMO_VERSION"
 
       - name: Smoke test demo in Chromium
         run: |

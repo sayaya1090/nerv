@@ -1,14 +1,15 @@
 // 운영 콘솔 빌드 산출물(build/console)을 복사해 GitHub Pages용 정적 데모를 만듭니다.
 // 원본 콘솔 소스는 건드리지 않고, 복사본에만 하위 경로 접두어와 가짜 API(demo-mock.js) 및 캐시 무효화 해시를 주입합니다.
-// 사용법: node demo/build-demo.mjs <console-dir> <out-dir> <base-path, 예: /nerv>
+// 사용법: node demo/build-demo.mjs <console-dir> <out-dir> [base-path, 예: /nerv] [version, 예: v0.2.0]
 import {cpSync, readFileSync, writeFileSync, rmSync, existsSync, readdirSync, statSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {join, dirname} from "node:path";
 import {fileURLToPath} from "node:url";
 
-const [src, out, rawBase = ""] = process.argv.slice(2);
-if (!src || !out) { console.error("usage: build-demo.mjs <console-dir> <out-dir> [base-path]"); process.exit(2); }
+const [src, out, rawBase = "", rawVersion = process.env.DEMO_VERSION || ""] = process.argv.slice(2);
+if (!src || !out) { console.error("usage: build-demo.mjs <console-dir> <out-dir> [base-path] [version]"); process.exit(2); }
 const base = rawBase.replace(/\/+$/, "");
+const demoVersion = String(rawVersion || "").trim().replace(/[^A-Za-z0-9._+-]/g, "");
 if (base && !/^\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(base)) { console.error(`invalid base path ${rawBase}`); process.exit(2); }
 if (!existsSync(join(src, "index.html"))) { console.error(`${src}/index.html not found — run ./gradlew assembleConsole first`); process.exit(1); }
 const here = dirname(fileURLToPath(import.meta.url));
@@ -39,7 +40,8 @@ patch(join(out, "console.js"), [
   ['script.src = BASE + "/" + id + "/" + id + ".nocache.js"', `script.src = BASE + "/" + id + "/" + id + ".nocache.js?v=${ver}"`, 1],
 ]);
 
-const mockTag = `<script src="${base}/demo-mock.js?v=${ver}" data-base="${base}"></script>`;
+const verAttr = demoVersion ? ` data-version="${demoVersion}"` : "";
+const mockTag = `<script src="${base}/demo-mock.js?v=${ver}" data-base="${base}"${verAttr}></script>`;
 patch(join(out, "index.html"), [
   ['href="/favicon.svg"', `href="${base}/favicon.svg?v=${ver}"`, 1],
   ['href="/console.css">', `href="${base}/console.css?v=${ver}"><link rel="stylesheet" href="${base}/demo.css?v=${ver}">`, 1],

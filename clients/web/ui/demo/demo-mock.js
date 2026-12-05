@@ -5,6 +5,7 @@
 (() => {
   "use strict";
   const BASE = (document.currentScript?.dataset.base || "").replace(/\/+$/, "");
+  const DEMO_VERSION = (document.currentScript?.dataset.version || "").trim();
   const TOKENS = {"demo-manager": "manager", "demo-viewer": "viewer"};
 
   window.__nervBase = BASE;
@@ -3188,7 +3189,8 @@
     const banner = document.createElement("div");
     banner.id = "demo-banner";
     banner.setAttribute("role", "note");
-    banner.textContent = "데모 — 모든 데이터는 가짜이며 실제 NERV 서버나 에이전트, 토큰과 연결되지 않습니다. 새로고침하면 처음 상태로 돌아갑니다.";
+    const verPrefix = DEMO_VERSION ? `데모 (${DEMO_VERSION})` : "데모";
+    banner.textContent = `${verPrefix} — 모든 데이터는 가짜이며 실제 NERV 서버나 에이전트, 토큰과 연결되지 않습니다. 새로고침하면 처음 상태로 돌아갑니다.`;
     document.body.prepend(banner);
     const hint = document.querySelector("#login-form .hint");
     if (hint) hint.textContent = "데모 토큰 — 관리자: demo-manager | 열람자(open 구역): demo-viewer";
