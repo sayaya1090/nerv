@@ -1949,8 +1949,8 @@ public class Releases implements EntryPoint {
                 if (liveRow != null) {
                     JSONObject lr = obj(liveRow, "release");
                     HTMLElement fl = add(node, "div", "");
-                    fl.className = "kargo-freight-line";
-                    add(fl, "span", "현재 배포").className = "kargo-freight-k";
+                    fl.className = "kargo-freight-line is-live";
+                    add(fl, "span", "✓ 배포 완료").className = "badge done";
                     add(fl, "strong", str(lr, "version")).className = "kargo-ver";
                     String sha = str(obj(lr, "deployment"), "candidate_sha");
                     if (sha.length() > 7) sha = sha.substring(0, 7);
@@ -1982,8 +1982,10 @@ public class Releases implements EntryPoint {
                     }
                     if (!blockingUps.isEmpty()) {
                         add(candHead, "span", "선행 대기: " + String.join(", ", blockingUps)).className = "badge warn";
+                    } else if (bool(arReady, "ready")) {
+                        add(candHead, "span", "배포 준비 완료").className = "badge done";
                     } else {
-                        add(candHead, "span", releaseStateLabel(str(ar, "state"))).className = "badge " + (bool(arReady, "ready") ? "active" : "warn");
+                        add(candHead, "span", releaseStateLabel(str(ar, "state"))).className = "badge warn";
                     }
                     int passed = (int) num(arReady, "milestones_passed");
                     int total = (int) num(arReady, "milestones_total");

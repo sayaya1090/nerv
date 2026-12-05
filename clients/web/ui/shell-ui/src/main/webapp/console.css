@@ -5461,8 +5461,19 @@ details.md-tool-call > summary.md-tool-summary:hover {
 .kargo-freight-line {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   font-size: 0.78rem;
+}
+.kargo-freight-line.is-live {
+  padding: 6px 9px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  background: color-mix(in srgb, var(--nerv-green, var(--md-sys-color-primary)) 10%, var(--md-sys-color-surface-container));
+  border: 1px solid color-mix(in srgb, var(--nerv-green, var(--md-sys-color-primary)) 30%, transparent);
+}
+.kargo-stage.tone-done {
+  border-left: 4px solid var(--nerv-green, var(--md-sys-color-primary));
+  background: color-mix(in srgb, var(--nerv-green, var(--md-sys-color-primary)) 4%, var(--md-sys-color-surface-container-low));
 }
 .kargo-freight-line.is-muted {
   color: var(--md-sys-color-on-surface-variant);
