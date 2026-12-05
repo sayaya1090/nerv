@@ -1803,29 +1803,20 @@ public class Releases implements EntryPoint {
                     }
                 }
 
-                // Micro action footer on stage node
-                List<String> downstreams = downstreamMap.get(pid);
-                if (canManage && !"__unassigned__".equals(pid)) {
+                // Micro action footer on stage node (only when ready to deploy this stage)
+                if (canManage && !"__unassigned__".equals(pid)
+                        && activeRow != null && bool(obj(activeRow, "readiness"), "ready") && blockingUps.isEmpty()) {
                     HTMLElement foot = add(node, "div", "");
                     foot.className = "kargo-node-actions";
-                    if (activeRow != null && bool(obj(activeRow, "readiness"), "ready") && blockingUps.isEmpty()) {
-                        JSONObject ar = obj(activeRow, "release");
-                        String arId = str(ar, "release_id");
-                        String arLabel = arId + " (" + str(ar, "version") + ") [" + stageName + "]";
-                        HTMLElement depBtn = add(foot, "button", "이 스테이지 배포");
-                        depBtn.setAttribute("type", "button");
-                        depBtn.className = "kargo-mini-btn is-promote";
-                        depBtn.addEventListener("click", evt -> {
-                            evt.stopPropagation();
-                            Host.deployReleaseStage(arId, arLabel, pid);
-                        });
-                    }
-                    HTMLElement newBtn = add(foot, "button", "+ 새 릴리즈");
-                    newBtn.setAttribute("type", "button");
-                    newBtn.className = "kargo-mini-btn";
-                    newBtn.addEventListener("click", evt -> {
+                    JSONObject ar = obj(activeRow, "release");
+                    String arId = str(ar, "release_id");
+                    String arLabel = arId + " (" + str(ar, "version") + ") [" + stageName + "]";
+                    HTMLElement depBtn = add(foot, "button", "이 스테이지 배포");
+                    depBtn.setAttribute("type", "button");
+                    depBtn.className = "kargo-mini-btn is-promote";
+                    depBtn.addEventListener("click", evt -> {
                         evt.stopPropagation();
-                        startReleaseForProject(pid);
+                        Host.deployReleaseStage(arId, arLabel, pid);
                     });
                 }
             }
@@ -1854,14 +1845,8 @@ public class Releases implements EntryPoint {
                 String br = str(selProj, "default_branch");
                 if (!repo.isEmpty()) add(dhLeft, "span", repo + (br.isEmpty() ? "" : " / " + br)).className = "badge neutral";
             }
-            if (canManage && !"__unassigned__".equals(selectedGraphStage)) {
-                HTMLElement dhActs = add(detailHead, "div", "");
-                dhActs.className = "kargo-detail-actions";
-                actionWithIcon(dhActs, "이 배포 대상으로 릴리즈", () -> startReleaseForProject(selectedGraphStage), true, Icons.ROCKET_SOLID, false);
-            }
-
             if (selRows.isEmpty()) {
-                HTMLElement emptyNote = add(detailBox, "p", "이 배포 대상에 등록된 릴리즈가 아직 없습니다. 위 버튼으로 첫 릴리즈 계획을 시작해 보세요.");
+                HTMLElement emptyNote = add(detailBox, "p", "이 스테이지에 등록된 릴리즈가 아직 없습니다. 상단의 새 릴리즈 계획 패널에서 릴리즈를 등록해 보세요.");
                 emptyNote.className = "kargo-detail-empty";
             } else {
                 // Freight / Release switcher strip

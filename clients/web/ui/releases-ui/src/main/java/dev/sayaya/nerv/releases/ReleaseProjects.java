@@ -297,9 +297,6 @@ final class ReleaseProjects {
             actions.className = "proj-card-actions";
             final String targetPid = pid;
             final String targetName = name;
-            HTMLElement releaseBtn = actionWithIcon(actions, Labels.t("releases.proj.releaseNow", "이 배포 대상으로 릴리즈"),
-                    () -> onReleaseWithProject.accept(targetPid), true, Icons.ROCKET_SOLID, false);
-            releaseBtn.setAttribute("data-proj-action", "release");
 
             HTMLElement validateBtn = actionWithIcon(actions, Labels.t("releases.proj.validate", "연결 진단"), () -> {
                 Host.validateProject(targetPid, raw -> {
