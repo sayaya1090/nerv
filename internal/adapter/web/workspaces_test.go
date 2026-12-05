@@ -541,14 +541,17 @@ func TestWorkspaceHubIsolation(t *testing.T) {
 	}
 	defer srv.Close()
 
-	// Workspace menus include hub.
+	// Workspace menus include releases before hub (matching node-level menu order).
 	reqMenus := httptest.NewRequest("GET", "http://127.0.0.1/api/menus?zone=secure", nil)
 	reqMenus.Header.Set("X-Nerv-Token", "mgr-tok")
 	reqMenus.Header.Set("X-Nerv-Workspace", "alpha")
 	wMenus := httptest.NewRecorder()
 	srv.ServeHTTP(wMenus, reqMenus)
-	if wMenus.Code != http.StatusOK || !strings.Contains(wMenus.Body.String(), `"id":"hub"`) {
-		t.Fatalf("expected hub menu in workspace /api/menus, got %d %s", wMenus.Code, wMenus.Body.String())
+	menusBody := wMenus.Body.String()
+	relIdx := strings.Index(menusBody, `"id":"releases"`)
+	hubIdx := strings.Index(menusBody, `"id":"hub"`)
+	if wMenus.Code != http.StatusOK || relIdx < 0 || hubIdx < 0 || relIdx > hubIdx {
+		t.Fatalf("expected releases before hub in workspace /api/menus, got %d %s", wMenus.Code, menusBody)
 	}
 
 	// Workspace secure hub returns only alpha's artifacts and alpha's cases.
