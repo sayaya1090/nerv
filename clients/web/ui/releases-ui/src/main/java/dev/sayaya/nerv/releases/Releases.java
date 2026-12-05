@@ -552,11 +552,18 @@ public class Releases implements EntryPoint {
             selectedProj = enabledTargets.get(selectedProjectId);
             String lockedRepo = selectedProj == null ? "" : str(selectedProj, "repo_id").trim();
 
+            boolean anyPlanStrategy = false;
+            for (JSONObject p : enabledTargets.values()) {
+                if (stageSupportsStrategy(p)) { anyPlanStrategy = true; break; }
+            }
             HTMLElement projBar = add(panel, "div", "");
             projBar.className = "rel-case-picker";
             HTMLElement projHead = add(projBar, "div", "");
             projHead.className = "rel-picker-head";
-            add(projHead, "span", Labels.t("releases.proj.selectMulti", "배포 스테이지 및 전략 그래프 (노드를 클릭해 포함 여부와 전략을 선택)") + " (" + selectedTargetIds.size() + "개 선택)").className = "rel-picker-label";
+            String pickerTitle = anyPlanStrategy
+                    ? Labels.t("releases.proj.selectMulti", "배포 스테이지 및 전략 그래프 (노드를 클릭해 포함 여부와 전략을 선택)")
+                    : Labels.t("releases.proj.selectStages", "배포 스테이지 선택 (노드를 클릭해 이번 릴리즈에 포함할 스테이지를 선택)");
+            add(projHead, "span", pickerTitle + " (" + selectedTargetIds.size() + "개 선택)").className = "rel-picker-label";
 
             // Build topological depth & edges for interactive plan preview graph
             Map<String, Integer> planDepth = new LinkedHashMap<>();
@@ -674,7 +681,7 @@ public class Releases implements EntryPoint {
                     add(top, "strong", pname.isEmpty() ? pid : pname).className = "kargo-node-title";
                     if (!penv.isEmpty()) add(top, "span", penv).className = "badge " + ("production".equals(penv) || "prod".equals(penv) ? "active" : "neutral");
 
-                    if (isSel) {
+                    if (isSel && stageSupportsStrategy(p)) {
                         String curStrat = planStageStrategies.getOrDefault(pid, "rolling");
                         HTMLElement sRow = add(node, "div", "");
                         sRow.className = "kargo-strat-pills";
@@ -689,6 +696,8 @@ public class Releases implements EntryPoint {
                                 if (!lastSource.isEmpty()) render(lastSource, lastDetail);
                             });
                         }
+                    } else if (isSel) {
+                        add(node, "span", "이번 릴리즈에 포함됨").className = "kargo-node-sub";
                     } else {
                         add(node, "span", "클릭하여 이 릴리즈에 포함").className = "kargo-node-sub";
                     }
@@ -1784,11 +1793,13 @@ public class Releases implements EntryPoint {
                     HTMLElement candHead = add(cand, "div", "");
                     candHead.className = "kargo-candidate-head";
                     add(candHead, "span", str(ar, "version")).className = "kargo-ver";
-                    JSONObject stStrats = obj(ar, "stage_strategies");
-                    String stStrat = stStrats != null && !str(stStrats, pid).isEmpty() ? str(stStrats, pid) : str(obj(ar, "deployment"), "strategy");
-                    if (!stStrat.isEmpty()) {
-                        String sLbl = "canary".equals(stStrat) ? "카나리" : ("blue_green".equals(stStrat) ? "블루-그린" : "롤링");
-                        add(candHead, "span", sLbl).className = "badge neutral";
+                    if (stageSupportsStrategy(proj)) {
+                        JSONObject stStrats = obj(ar, "stage_strategies");
+                        String stStrat = stStrats != null && !str(stStrats, pid).isEmpty() ? str(stStrats, pid) : str(obj(ar, "deployment"), "strategy");
+                        if (!stStrat.isEmpty()) {
+                            String sLbl = "canary".equals(stStrat) ? "카나리" : ("blue_green".equals(stStrat) ? "블루-그린" : "롤링");
+                            add(candHead, "span", sLbl).className = "badge neutral";
+                        }
                     }
                     if (!blockingUps.isEmpty()) {
                         add(candHead, "span", "선행 대기: " + String.join(", ", blockingUps)).className = "badge warn";
@@ -1931,6 +1942,13 @@ public class Releases implements EntryPoint {
         }
         if (findLatestByState(rows, "released") != null) return "done";
         return "neutral";
+    }
+
+    private static boolean stageSupportsStrategy(JSONObject stageProj) {
+        if (stageProj == null) return false;
+        return !str(stageProj, "gitops_connector").trim().isEmpty()
+                || !str(stageProj, "canary_connector").trim().isEmpty()
+                || "sync".equals(str(stageProj, "deployment_mode").trim());
     }
 
     private boolean isStageReleased(JSONObject rel, String stageId) {

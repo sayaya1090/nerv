@@ -481,11 +481,18 @@ final class ReleaseProjects {
         String initEnv = isUpdate && !str(editing, "default_environment").trim().isEmpty() ? str(editing, "default_environment").trim() : "production";
         HTMLElement envSelect = selectField(deployGrid, "proj-env", Labels.t("releases.proj.env", "기본 환경"), initEnv, Arrays.asList("production", "staging"), false);
 
-        String initStrat = isUpdate && !str(editing, "default_strategy").trim().isEmpty() ? str(editing, "default_strategy").trim() : "rolling";
-        HTMLElement stratSelect = selectField(deployGrid, "proj-strategy", Labels.t("releases.proj.strategy", "기본 배포 전략"), initStrat, Arrays.asList("rolling", "canary", "blue_green"), false);
-
+        String initGitOps = isUpdate ? str(editing, "gitops_connector").trim() : "";
+        String initGitOpsApp = isUpdate ? str(editing, "gitops_app").trim() : "";
         String initCanary = isUpdate ? str(editing, "canary_connector").trim() : "";
+        boolean hasGitOpsControl = !gitOpsConns.isEmpty() || !initGitOps.isEmpty() || !initGitOpsApp.isEmpty();
         boolean hasCanaryControl = !canaryConns.isEmpty() || !initCanary.isEmpty();
+        boolean hasStrategyControl = hasGitOpsControl || hasCanaryControl;
+
+        String initStrat = isUpdate && !str(editing, "default_strategy").trim().isEmpty() ? str(editing, "default_strategy").trim() : "rolling";
+        final HTMLElement stratSelect = hasStrategyControl
+                ? selectField(deployGrid, "proj-strategy", Labels.t("releases.proj.strategy", "기본 배포 전략"), initStrat, Arrays.asList("rolling", "canary", "blue_green"), false)
+                : null;
+
         int initCanaryWin = isUpdate ? (int) num(editing, "canary_window_minutes") : 15;
         final HTMLElement canaryWinInput = hasCanaryControl
                 ? textField(deployGrid, "proj-canary-win", Labels.t("releases.proj.canaryWin", "카나리 관찰 시간 (분)"),
@@ -511,9 +518,6 @@ final class ReleaseProjects {
                 ? textField(pipeGrid, "proj-planner", Labels.t("releases.proj.plannerSeat", "기본 계획 에이전트 (선택)"), "builder", initPlanner)
                 : selectField(pipeGrid, "proj-planner", Labels.t("releases.proj.plannerSeat", "기본 계획 에이전트 (선택)"), initPlanner, seatIds, true);
 
-        String initGitOps = isUpdate ? str(editing, "gitops_connector").trim() : "";
-        String initGitOpsApp = isUpdate ? str(editing, "gitops_app").trim() : "";
-        boolean hasGitOpsControl = !gitOpsConns.isEmpty() || !initGitOps.isEmpty() || !initGitOpsApp.isEmpty();
         final HTMLElement modeInput;
         final HTMLElement gitOpsInput;
         final HTMLElement gitOpsAppInput;
@@ -766,7 +770,7 @@ final class ReleaseProjects {
             body.put("workspace_id", new JSONString(workspaceInput == null ? initialWorkspace : fieldValue(workspaceInput).trim()));
             body.put("default_branch", new JSONString(fieldValue(branchInput).trim()));
             body.put("default_environment", new JSONString(fieldValue(envSelect).trim()));
-            body.put("default_strategy", new JSONString(fieldValue(stratSelect).trim()));
+            body.put("default_strategy", new JSONString(stratSelect == null ? initStrat : fieldValue(stratSelect).trim()));
             body.put("ci_connector", new JSONString(fieldValue(ciInput).trim()));
             body.put("deployment_mode", new JSONString(modeInput == null ? "record" : fieldValue(modeInput)));
             body.put("gitops_connector", new JSONString(gitOpsInput == null ? "" : fieldValue(gitOpsInput).trim()));
