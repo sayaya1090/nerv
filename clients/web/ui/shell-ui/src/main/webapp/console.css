@@ -5224,8 +5224,9 @@ details.md-tool-call > summary.md-tool-summary:hover {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  min-width: 248px;
-  max-width: 280px;
+  flex: 1 1 320px;
+  min-width: 300px;
+  max-width: 440px;
 }
 .kargo-col-head {
   font-family: var(--nerv-font-mono);
@@ -5440,8 +5441,9 @@ details.md-tool-call > summary.md-tool-summary:hover {
   padding: 12px 10px 14px;
 }
 .kargo-plan-col {
-  min-width: 220px;
-  max-width: 260px;
+  flex: 1 1 280px;
+  min-width: 260px;
+  max-width: 400px;
 }
 .kargo-plan-node.is-disabled {
   opacity: 0.45;
@@ -6198,7 +6200,7 @@ details[open] > .doc-reader-summary,
 
 .proj-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
   gap: 16px;
   width: 100%;
   min-width: 0;
@@ -6250,6 +6252,8 @@ details[open] > .doc-reader-summary,
 .proj-card-desc {
   margin: 0;
   font-size: 0.86rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
   color: var(--md-sys-color-on-surface-variant);
 }
 .proj-meta-grid {
@@ -6342,7 +6346,6 @@ details[open] > .doc-reader-summary,
 
 .proj-form-card {
   width: 100%;
-  max-width: 880px;
   min-width: 0;
   display: flex;
   flex-direction: column;
