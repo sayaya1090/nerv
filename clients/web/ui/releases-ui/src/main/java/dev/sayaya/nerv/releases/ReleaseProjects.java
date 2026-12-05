@@ -5,6 +5,7 @@ import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONBoolean;
 import com.google.gwt.json.client.JSONNumber;
 import com.google.gwt.json.client.JSONObject;
+import com.google.gwt.json.client.JSONParser;
 import com.google.gwt.json.client.JSONString;
 import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
@@ -786,6 +787,61 @@ final class ReleaseProjects {
                 refreshSummary.run();
             });
         }
+
+        inlineRows.id = "proj-milestones";
+        inlineRows.setAttribute("data-guide-json", "true");
+        inlineRows.addEventListener("nerv-guide-fill", evt -> {
+            String rawJson = inlineRows.getAttribute("data-guide-value");
+            if (rawJson == null || rawJson.trim().isEmpty()) return;
+            try {
+                JSONValue parsed = JSONParser.parseStrict(rawJson.trim());
+                boolean append = false;
+                JSONArray arr = parsed.isArray();
+                if (arr == null && parsed.isObject() != null) {
+                    JSONObject obj = parsed.isObject();
+                    if (obj.containsKey("items") && obj.get("items").isArray() != null) {
+                        append = bool(obj, "append");
+                        arr = obj.get("items").isArray();
+                    } else {
+                        arr = new JSONArray();
+                        arr.set(0, obj);
+                        append = true;
+                    }
+                }
+                if (arr == null) return;
+                if (!append) draftMilestones.clear();
+                for (int i = 0; i < arr.size(); i++) {
+                    JSONValue item = arr.get(i);
+                    if (item == null || item.isObject() == null) continue;
+                    JSONObject mo = item.isObject();
+                    String mid = str(mo, "milestone_id").trim();
+                    if (mid.isEmpty()) mid = str(mo, "id").trim();
+                    if (mid.isEmpty()) mid = "ms-" + (draftMilestones.size() + 1);
+                    String title = str(mo, "title").trim();
+                    if (title.isEmpty()) title = str(mo, "name").trim();
+                    String wf = str(mo, "workflow").trim();
+                    String mode = str(mo, "mode").trim();
+                    if (mode.isEmpty()) mode = wf.isEmpty() ? "manual" : "ci_auto";
+                    String platCsv = str(mo, "platforms_csv").trim();
+                    if (platCsv.isEmpty()) platCsv = formatPlatformsCsv(obj(mo, "platforms"));
+                    MilestoneDraft draft = new MilestoneDraft(mid, title, mode, wf, platCsv);
+                    draft.environment = str(mo, "environment").trim();
+                    draft.testKind = str(mo, "test_kind").trim();
+                    String trig = str(mo, "trigger").trim();
+                    draft.trigger = trig.isEmpty() ? "observe" : trig;
+                    draft.report = str(mo, "report").trim();
+                    draft.required.addAll(objects(mo, "required"));
+                    draftMilestones.add(draft);
+                }
+                if ("repo_file".equals(draftMilestoneSource)) {
+                    draftMilestoneSource = "inline";
+                    setFieldValue(msSourceSelect, "inline");
+                    syncSourceVisibility.run();
+                }
+                rebuildRows[0].run();
+            } catch (Exception ignored) {
+            }
+        });
 
         HTMLElement addMsRow = add(inlineWrap, "div", "");
         addMsRow.className = "proj-ms-add";

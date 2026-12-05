@@ -3651,7 +3651,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const truthy = rawValue === true || /^(true|1|yes|on)$/i.test(val.trim());
     let mayRerender = false;
 
-    if (tag === "MD-OUTLINED-SELECT" || tag === "MD-FILLED-SELECT") {
+    if (el.hasAttribute("data-guide-json")) {
+      el.setAttribute("data-guide-value", val);
+      el.dispatchEvent(new CustomEvent("nerv-guide-fill", {bubbles: true, detail: {value: val}}));
+      mayRerender = true;
+    } else if (tag === "MD-OUTLINED-SELECT" || tag === "MD-FILLED-SELECT") {
       const opts = Array.from(el.querySelectorAll("md-select-option"));
       const matched = matchSelectOption(
         opts,
