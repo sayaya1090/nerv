@@ -976,7 +976,12 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 // DeployReleaseStage deploys a specific stage (or the next eligible upstream-ready stage)
 // of a multi-stage Release, enforcing upstream_targets completion order before downstream promotion.
 func (s *Service) DeployReleaseStage(ctx context.Context, releaseID, candidateSHA, stageID string) (delivery.Release, error) {
-	return s.deployRelease(ctx, releaseID, candidateSHA, "", strings.TrimSpace(stageID))
+	rel, err := s.deployRelease(ctx, releaseID, candidateSHA, "", strings.TrimSpace(stageID))
+	if err == nil && rel.State.CanDeploy() && rel.ProjectID != "" {
+		// Trigger dispatch tests for any downstream stages newly unblocked by this stage's completion.
+		_ = s.StartReleaseTests(ctx, rel.ReleaseID, false)
+	}
+	return rel, err
 }
 
 func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, observeID, stageID string) (delivery.Release, error) {
@@ -1030,30 +1035,7 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 			}
 			rel.Deployment.CandidateSHA = reqSHA
 		}
-		if !observing {
-			requireCI := rel.Deployment.Mode == "sync" && len(rel.Deployment.RequiredWorkflows) > 0
-			if requireCI || slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
-				report, err := s.InspectCommitCI(ctx, rel, rel.Deployment.CandidateSHA, rel.Zone)
-				if err != nil {
-					return rel, err
-				}
-				if requireCI {
-					for _, workflow := range rel.Deployment.RequiredWorkflows {
-						if report == nil || report.Error != "" || !slices.ContainsFunc(report.Checks, func(check delivery.CIWorkflowCheck) bool {
-							return check.Workflow == workflow && check.CommitSHA == rel.Deployment.CandidateSHA && check.Repo == report.Repo && check.RunID != "" && check.Status == delivery.CIStatusPassed
-						}) {
-							return rel, fmt.Errorf("%w: CI workflow %s has not passed for the deployment revision", delivery.ErrReleaseNotReady, workflow)
-						}
-					}
-				}
-				rel.ProjectCIMilestones(report)
-			}
-			rep := rel.CheckReadiness(issues, snap.resolved)
-			if !rep.Ready {
-				return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
-			}
-		}
-		// Resolve target stage and enforce upstream stage completion order for multi-stage releases.
+		// Resolve target stage and enforce upstream stage completion order before readiness checks.
 		stages := rel.TargetIDs
 		if len(stages) == 0 && strings.TrimSpace(rel.ProjectID) != "" {
 			stages = []string{strings.TrimSpace(rel.ProjectID)}
@@ -1068,7 +1050,6 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 					return delivery.Release{}, fmt.Errorf("%w: stage %q is already released for %s", ErrInvalidReleaseState, targetStage, releaseID)
 				}
 			} else {
-				// Auto-pick the first unreleased stage whose in-release upstreams are all released.
 				for _, cand := range stages {
 					if rel.StageStates != nil && rel.StageStates[cand] == delivery.ReleaseReleased {
 						continue
@@ -1091,13 +1072,45 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 					return delivery.Release{}, fmt.Errorf("%w: no eligible stage ready to deploy for %s", ErrInvalidReleaseState, releaseID)
 				}
 			}
-			// Enforce upstream_targets gate on the chosen stage.
 			if proj, ok := s.GetProject(targetStage, rel.Zone); ok {
 				for _, up := range proj.UpstreamTargets {
 					if slices.Contains(stages, up) && (rel.StageStates == nil || rel.StageStates[up] != delivery.ReleaseReleased) {
 						return delivery.Release{}, fmt.Errorf("%w: 선행 스테이지(%s)가 먼저 배포 완료되어야 %s 스테이지를 진행할 수 있습니다", ErrInvalidReleaseState, up, targetStage)
 					}
 				}
+			}
+		}
+
+		if !observing {
+			requireCI := rel.Deployment.Mode == "sync" && len(rel.Deployment.RequiredWorkflows) > 0
+			if requireCI || slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
+				report, err := s.InspectCommitCI(ctx, rel, rel.Deployment.CandidateSHA, rel.Zone)
+				if err != nil {
+					return rel, err
+				}
+				if requireCI {
+					for _, workflow := range rel.Deployment.RequiredWorkflows {
+						if report == nil || report.Error != "" || !slices.ContainsFunc(report.Checks, func(check delivery.CIWorkflowCheck) bool {
+							return check.Workflow == workflow && check.CommitSHA == rel.Deployment.CandidateSHA && check.Repo == report.Repo && check.RunID != "" && check.Status == delivery.CIStatusPassed
+						}) {
+							return rel, fmt.Errorf("%w: CI workflow %s has not passed for the deployment revision", delivery.ErrReleaseNotReady, workflow)
+						}
+					}
+				}
+				rel.ProjectCIMilestones(report)
+			}
+			var rep delivery.ReadinessReport
+			if targetStage != "" {
+				stageEnv := rel.Deployment.Environment
+				if proj, ok := s.GetProject(targetStage, rel.Zone); ok && proj.DefaultEnvironment != "" {
+					stageEnv = proj.DefaultEnvironment
+				}
+				rep = rel.CheckStageReadiness(targetStage, stageEnv, issues, snap.resolved)
+			} else {
+				rep = rel.CheckReadiness(issues, snap.resolved)
+			}
+			if !rep.Ready {
+				return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))
 			}
 		}
 

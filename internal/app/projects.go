@@ -402,8 +402,26 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 	// gates and upstream stage milestones are never silently skipped.
 	orderedStages := s.expandStagesTopologically(p, rel.TargetIDs)
 	rel.TargetIDs = make([]string, 0, len(orderedStages))
+	stageUpstreams := make(map[string][]string, len(orderedStages))
 	for _, st := range orderedStages {
 		rel.TargetIDs = append(rel.TargetIDs, st.ProjectID)
+	}
+	for _, st := range orderedStages {
+		var ups []string
+		for _, up := range st.UpstreamTargets {
+			up = strings.TrimSpace(up)
+			if up != "" && slices.Contains(rel.TargetIDs, up) && !slices.Contains(ups, up) {
+				ups = append(ups, up)
+			}
+		}
+		if len(ups) > 0 {
+			stageUpstreams[st.ProjectID] = ups
+		}
+	}
+	if len(stageUpstreams) > 0 {
+		rel.StageUpstreams = stageUpstreams
+	} else {
+		rel.StageUpstreams = nil
 	}
 
 	supplied := len(rel.TestSchedule) > 0
@@ -418,8 +436,10 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 				if ownerSeat == "" {
 					ownerSeat = p.DefaultPlannerSeat
 				}
-				rel.TestSchedule = append(rel.TestSchedule, delivery.TestMilestone{MilestoneID: spec.MilestoneID, Title: spec.Title, OwnerSeat: ownerSeat, PlannedDate: relDate, Status: delivery.MilestonePending})
+				rel.TestSchedule = append(rel.TestSchedule, delivery.TestMilestone{MilestoneID: spec.MilestoneID, StageID: st.ProjectID, Title: spec.Title, OwnerSeat: ownerSeat, PlannedDate: relDate, Status: delivery.MilestonePending})
 				pos = len(rel.TestSchedule) - 1
+			} else if rel.TestSchedule[pos].StageID == "" {
+				rel.TestSchedule[pos].StageID = st.ProjectID
 			}
 			if spec.Mode != "ci_auto" {
 				continue

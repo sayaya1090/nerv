@@ -37,7 +37,7 @@ func TestDeployReleaseStageEnforcesUpstreamOrderAndSequentialPromotion(t *testin
 		Zone:               zone.Secure,
 		RepoID:             "nerv",
 		DefaultBranch:      "main",
-		DefaultEnvironment: delivery.EnvProduction,
+		DefaultEnvironment: delivery.EnvStaging,
 		DefaultStrategy:    delivery.StrategyCanary,
 		UpstreamTargets:    []string{"staging"},
 	}); err != nil {
@@ -110,5 +110,51 @@ func TestDeployReleaseStageEnforcesUpstreamOrderAndSequentialPromotion(t *testin
 	}
 	if afterProd.StageStates["prod"] != delivery.ReleaseReleased || afterProd.State != delivery.ReleaseReleased {
 		t.Fatalf("expected prod released and overall release finalized, got state=%s stages=%+v", afterProd.State, afterProd.StageStates)
+	}
+}
+
+func TestStageMilestoneGatingBlocksDownstreamCIUntilUpstreamReleased(t *testing.T) {
+	rel := delivery.Release{
+		ReleaseID:      "REL-GATE-1",
+		TargetIDs:      []string{"nerv-staging", "nerv-prod"},
+		StageUpstreams: map[string][]string{"nerv-prod": {"nerv-staging"}},
+		Deployment: delivery.DeploymentPlan{
+			CandidateSHA: "1234567890abcdef1234567890abcdef12345678",
+			Connector:    "github-nerv",
+		},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "console-build", StageID: "nerv-staging", Workflow: "console-demo-pages.yml", Trigger: "dispatch", Status: delivery.MilestonePending},
+			{MilestoneID: "demo-deploy", StageID: "nerv-prod", Workflow: "console-demo-pages.yml", Trigger: "dispatch", Status: delivery.MilestonePending},
+		},
+	}
+	ciRep := &delivery.ReleaseCIReport{
+		Connector:    "github-nerv",
+		Repo:         "sayaya1090/nerv",
+		CandidateSHA: rel.Deployment.CandidateSHA,
+		Checks: []delivery.CIWorkflowCheck{
+			{
+				Workflow:  "console-demo-pages.yml",
+				CommitSHA: rel.Deployment.CandidateSHA,
+				Repo:      "sayaya1090/nerv",
+				RunID:     "999",
+				Status:    delivery.CIStatusRunning,
+			},
+		},
+	}
+
+	// While nerv-staging is not yet released, nerv-prod's milestone MUST stay pending.
+	rel.ProjectCIMilestones(ciRep)
+	if rel.TestSchedule[0].Status != delivery.MilestoneRunning {
+		t.Fatalf("expected staging milestone running, got %s", rel.TestSchedule[0].Status)
+	}
+	if rel.TestSchedule[1].Status != delivery.MilestonePending {
+		t.Fatalf("expected blocked prod milestone to stay pending, got %s", rel.TestSchedule[1].Status)
+	}
+
+	// Once nerv-staging is released, nerv-prod becomes unblocked and projects CI status.
+	rel.StageStates = map[string]delivery.ReleaseState{"nerv-staging": delivery.ReleaseReleased}
+	rel.ProjectCIMilestones(ciRep)
+	if rel.TestSchedule[1].Status != delivery.MilestoneRunning {
+		t.Fatalf("expected unblocked prod milestone to project running, got %s", rel.TestSchedule[1].Status)
 	}
 }

@@ -273,6 +273,7 @@ type TestMilestone struct {
 	VerifiedSHA  string            `json:"verified_sha,omitempty"`
 
 	MilestoneID     string          `json:"milestone_id"`
+	StageID         string          `json:"stage_id,omitempty"`
 	Title           string          `json:"title"`
 	OwnerSeat       string          `json:"owner_seat,omitempty"`
 	PlannedDate     string          `json:"planned_date"`
@@ -609,6 +610,7 @@ type Release struct {
 	TargetIDs       []string                  `json:"target_ids,omitempty"`
 	StageStates     map[string]ReleaseState   `json:"stage_states,omitempty"`
 	StageStrategies map[string]DeployStrategy `json:"stage_strategies,omitempty"`
+	StageUpstreams  map[string][]string       `json:"stage_upstreams,omitempty"`
 	TargetRepoID    string                    `json:"target_repo_id,omitempty"`
 	ReleaseID      string                  `json:"release_id"`
 	Version        string                  `json:"version"`
@@ -673,6 +675,50 @@ func ValidateRelease(r Release) error {
 // CheckReadiness evaluates all scheduled test milestones (requiring target-bound, single-use approve_waive
 // decisions for waived milestones), linked issue verification states, and target-bound, single-use
 // deploy_approve -> approve_deploy decisions for production deployments.
+// StageBlockedByUpstream reports whether stageID cannot run its tests or deploy
+// yet because at least one in-release upstream stage has not reached released.
+func (r Release) StageBlockedByUpstream(stageID string) bool {
+	stageID = strings.TrimSpace(stageID)
+	if stageID == "" || len(r.StageUpstreams) == 0 {
+		return false
+	}
+	ups := r.StageUpstreams[stageID]
+	if len(ups) == 0 {
+		return false
+	}
+	for _, up := range ups {
+		if len(r.TargetIDs) > 0 && !slices.Contains(r.TargetIDs, up) {
+			continue
+		}
+		if r.StageStates == nil || r.StageStates[up] != ReleaseReleased {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckStageReadiness evaluates readiness strictly for a single stage in a
+// multi-stage release: only milestones belonging to stageID (or untagged
+// release-wide milestones) and stageEnv's approval policy are checked.
+func (r Release) CheckStageReadiness(stageID string, stageEnv DeployEnvironment, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {
+	stageID = strings.TrimSpace(stageID)
+	if stageID == "" {
+		return r.CheckReadiness(issues, resolvedDecisions)
+	}
+	scoped := r
+	var filtered []TestMilestone
+	for _, m := range r.TestSchedule {
+		if m.StageID == "" || m.StageID == stageID {
+			filtered = append(filtered, m)
+		}
+	}
+	scoped.TestSchedule = filtered
+	if stageEnv != "" {
+		scoped.Deployment.Environment = stageEnv
+	}
+	return scoped.CheckReadiness(issues, resolvedDecisions)
+}
+
 func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {
 	rep := ReadinessReport{
 		MilestonesTotal: len(r.TestSchedule),
@@ -1015,6 +1061,9 @@ func (r *Release) ProjectCIMilestones(report *ReleaseCIReport) {
 		}
 		m.Evidence = nil
 		m.Status, m.VerifiedSHA, m.CompletedAt, m.ArtifactURI = MilestonePending, "", "", ""
+		if m.StageID != "" && r.StageBlockedByUpstream(m.StageID) {
+			continue
+		}
 		if report == nil || report.Error != "" || report.CandidateSHA == "" || report.CandidateSHA != r.Deployment.CandidateSHA || report.Connector != r.Deployment.Connector {
 			continue
 		}

@@ -39,6 +39,9 @@ func (s *Service) StartReleaseTests(ctx context.Context, id string, retry bool, 
 		if m.Workflow == "" || m.Trigger != "dispatch" || dispatched[m.Workflow] {
 			continue
 		}
+		if m.StageID != "" && r.StageBlockedByUpstream(m.StageID) {
+			continue
+		}
 		if p.CIConnector == "" || p.CIConnector != r.Deployment.Connector {
 			return errors.New("target CI connector mismatch")
 		}
