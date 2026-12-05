@@ -634,7 +634,7 @@ public class Releases implements EntryPoint {
             for (int depth = 1; depth <= maxPlanDepth; depth++) {
                 HTMLElement stCol = add(pCols, "div", "");
                 stCol.className = "kargo-col kargo-plan-col";
-                add(stCol, "div", maxPlanDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 대상") : (depth + "단계 배포 대상")).className = "kargo-col-head";
+                add(stCol, "div", maxPlanDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 스테이지") : (depth + "단계 스테이지")).className = "kargo-col-head";
                 for (Map.Entry<String, Integer> ent : planDepth.entrySet()) {
                     if (ent.getValue() != depth) continue;
                     String pid = ent.getKey();
