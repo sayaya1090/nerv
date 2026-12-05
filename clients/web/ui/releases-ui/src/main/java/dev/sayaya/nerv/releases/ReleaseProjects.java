@@ -461,6 +461,11 @@ final class ReleaseProjects {
         HTMLElement canaryWinInput = textField(deployGrid, "proj-canary-win", Labels.t("releases.proj.canaryWin", "카나리아 관찰 시간 (분)"),
                 "15", initCanaryWin > 0 ? String.valueOf(initCanaryWin) : "15");
 
+        String initUpstreams = isUpdate ? String.join(", ", strings(editing, "upstream_targets")) : "";
+        HTMLElement upstreamInput = textField(deployGrid, "proj-upstream-targets",
+                Labels.t("releases.proj.upstreams", "상위 배포 대상 (승격 출발지, 쉼표 구분)"),
+                "예: staging (비워두면 저장소에서 직접 시작)", initUpstreams);
+
         HTMLElement descInput = textField(deployGrid, "proj-desc", Labels.t("releases.proj.descRequired", "배포 대상 설명 (필수)"),
                 "서비스 릴리즈 범위, 환경 특성, 배포 시 주의사항을 적어주세요 (에이전트 테스트 계획 제안에 활용)", isUpdate ? str(editing, "description").trim() : "");
         descInput.classList.add("form-span-full");
@@ -730,6 +735,18 @@ final class ReleaseProjects {
             try { cw = Integer.parseInt(fieldValue(canaryWinInput).trim()); } catch (Exception ignored) {}
             if (cw > 0) body.put("canary_window", new JSONString(cw+"m"));
             body.put("default_planner_seat", new JSONString(fieldValue(plannerInput).trim()));
+            String rawUp = fieldValue(upstreamInput).trim();
+            if (!rawUp.isEmpty()) {
+                JSONArray upArr = new JSONArray();
+                int upIdx = 0;
+                for (String part : rawUp.split(",")) {
+                    String u = part.trim();
+                    if (!u.isEmpty() && !u.equals(pid)) {
+                        upArr.set(upIdx++, new JSONString(u));
+                    }
+                }
+                if (upIdx > 0) body.put("upstream_targets", upArr);
+            }
             body.put("milestone_source", new JSONString("inline".equals(draftMilestoneSource) ? "project_config" : draftMilestoneSource));
             if (draftMilestoneSource.startsWith("repo_file")) {
                 body.put("repo_milestone_file", new JSONString(fieldValue(msFileInput).trim()));

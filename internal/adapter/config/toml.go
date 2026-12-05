@@ -429,6 +429,15 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 		}
 		if currentKind == "project" {
 			pr := cfg.Projects[currentSection]
+			if key == "upstream_targets" {
+				arr, err := parseStringOrArray(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				pr.UpstreamTargets = arr
+				cfg.Projects[currentSection] = pr
+				continue
+			}
 			s, err := unquoteString(val)
 			if err != nil {
 				return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
@@ -1515,6 +1524,9 @@ func FormatTOML(c *Config) string {
 		}
 		if pr.DefaultPlannerSeat != "" {
 			fmt.Fprintf(&b, "default_planner_seat = %s\n", strconv.Quote(pr.DefaultPlannerSeat))
+		}
+		if len(pr.UpstreamTargets) > 0 {
+			fmt.Fprintf(&b, "upstream_targets = %s\n", quoteStringSliceTOML(pr.UpstreamTargets))
 		}
 		if pr.DefaultEnvironment != "" {
 			fmt.Fprintf(&b, "default_environment = %s\n", strconv.Quote(string(pr.DefaultEnvironment)))

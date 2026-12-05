@@ -12,6 +12,7 @@ import com.google.gwt.storage.client.Storage;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.FlowGraph;
 import com.google.gwt.json.client.JSONString;
+import elemental2.dom.DOMRect;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.Element;
 import elemental2.dom.HTMLDetailsElement;
@@ -37,6 +38,8 @@ public class Releases implements EntryPoint {
     private String editingReleaseId = "";
     private final Set<String> selectedCases = new LinkedHashSet<>();
     private String selectedRepo = "";
+    private String selectedGraphStage = "";
+    private String selectedGraphReleaseId = "";
     private String lastSource = "";
     private String lastDetail = "";
     private final ReleaseProjects projectManager = new ReleaseProjects(
@@ -145,19 +148,20 @@ public class Releases implements EntryPoint {
             });
         }
 
-        if (releases.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()) {
+        if (releases.isEmpty() && projects.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()) {
             if (connectorCI.isEmpty() && !hasConnectorCI) {
                 panel("empty", () -> empty(detail.isEmpty() ? Labels.t("releases.s001", "등록된 릴리즈가 없습니다.") : Labels.t("releases.s002", "이 보안 구역에서 해당 항목을 찾을 수 없습니다.")));
             }
             return;
         }
 
-        panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases, new ArrayList<>(loadArchivedReleases()));
         boolean workspaceTests = bool(payload, "can_operate_workspace_release");
-        panel("milestones", () -> renderMilestoneKanban(releases, cases, workspaceTests), releases, cases, workspaceTests, showFinalizedMilestones);
-        if (!releases.isEmpty()) {
-            panel("releases", () -> renderReleaseKanban(releases, cases, Host.canManage() || workspaceTests, Host.canManage() || bool(payload,"can_rollback_workspace_release")), releases, cases, workspaceTests, payload.get("can_rollback_workspace_release"), showArchivedReleases, new ArrayList<>(loadArchivedReleases()));
+        if (!releases.isEmpty() || !projects.isEmpty()) {
+            panel("releases", () -> renderReleaseGraph(payload, projects, releases, cases, Host.canManage() || workspaceTests, Host.canManage() || bool(payload, "can_rollback_workspace_release")),
+                    projects, releases, cases, payload.get("repo_heads"), workspaceTests, payload.get("can_rollback_workspace_release"), showArchivedReleases, selectedGraphStage, selectedGraphReleaseId, new ArrayList<>(loadArchivedReleases()));
         }
+        panel("milestones", () -> renderMilestoneKanban(releases, cases, workspaceTests), releases, cases, workspaceTests, showFinalizedMilestones);
+        panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases, new ArrayList<>(loadArchivedReleases()));
         syncActiveTabPanels();
     }
 
@@ -1390,7 +1394,7 @@ public class Releases implements EntryPoint {
         finishKanban(lanes);
     }
 
-    private void renderReleaseKanban(List<JSONObject> releases, List<JSONObject> cases, boolean canManage, boolean canRevert) {
+    private void renderReleaseGraph(JSONObject payload, List<JSONObject> projects, List<JSONObject> releases, List<JSONObject> cases, boolean canManage, boolean canRevert) {
         Set<String> archivedIds = loadArchivedReleases();
         int archivedCount = 0;
         for (JSONObject row : releases) {
@@ -1401,157 +1405,576 @@ public class Releases implements EntryPoint {
                 archivedCount++;
             }
         }
-        HTMLElement lanes = kanbanBoard(
-                root(),
-                "RELEASE TRAIN KANBAN",
-                Labels.t("releases.s033", "릴리즈 트레인 단계별 칸반"),
-                Labels.t("releases.s019", "총 ") + releases.size() + Labels.t("releases.s034", "건")
-                        + (archivedCount > 0 && !showArchivedReleases ? (" (아카이브 " + archivedCount + "건 숨김)") : ""),
-                "release-board"
-        );
+
+        HTMLElement section = add(root(), "section", "");
+        section.className = "flow-panel kargo-pipeline-panel";
+        HTMLElement head = add(section, "div", "");
+        head.className = "panel-head";
+        add(head, "p", "RELEASE PIPELINE GRAPH").className = "panel-kicker";
+        add(head, "h2", Labels.t("releases.graph.title", "릴리즈 승격 파이프라인")).className = "panel-title";
+        String metaText = Labels.t("releases.graph.stages", "배포 대상 ") + projects.size() + "개 / "
+                + Labels.t("releases.s019", "릴리즈 ") + releases.size() + Labels.t("releases.s034", "건")
+                + (archivedCount > 0 && !showArchivedReleases ? (" (아카이브 " + archivedCount + "건 숨김)") : "");
+        add(head, "span", metaText).className = "panel-meta";
         if (archivedCount > 0) {
-            Element panelHead = lanes.parentElement == null ? null : lanes.parentElement.querySelector(".panel-head");
-            if (panelHead != null) {
-                action(panelHead, showArchivedReleases ? "아카이브된 릴리즈 숨기기" : ("아카이브된 릴리즈 " + archivedCount + "건 보기"), () -> {
-                    showArchivedReleases = !showArchivedReleases;
-                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
-                }, false);
+            action(head, showArchivedReleases ? "아카이브 숨기기" : ("아카이브 " + archivedCount + "건 보기"), () -> {
+                showArchivedReleases = !showArchivedReleases;
+                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+            }, false);
+        }
+
+        // Index deployment targets (Stages) and map each release to its stage.
+        Map<String, JSONObject> stageById = new LinkedHashMap<>();
+        Map<String, List<String>> targetsByRepo = new LinkedHashMap<>();
+        Set<String> repoSet = new LinkedHashSet<>();
+        for (JSONObject p : projects) {
+            String pid = str(p, "project_id").trim();
+            if (pid.isEmpty()) continue;
+            stageById.put(pid, p);
+            String repo = str(p, "repo_id").trim();
+            if (!repo.isEmpty()) {
+                repoSet.add(repo);
+                targetsByRepo.computeIfAbsent(repo, k -> new ArrayList<>()).add(pid);
             }
         }
-        HTMLElement lanePlan = kanbanLaneWithIcon(lanes, Labels.t("releases.s035", "계획 및 코드 프리즈"), "neutral", Icons.COMPASS_DRAFTING);
-        HTMLElement laneTest = kanbanLaneWithIcon(lanes, Labels.t("releases.s036", "통합 검증 중"), "warn", Icons.SHIELD_CHECK);
-        HTMLElement laneReady = kanbanLaneWithIcon(lanes, Labels.t("releases.s037", "배포 준비 완료"), "active", Icons.BOLT);
-        HTMLElement laneShipped = kanbanLaneWithIcon(lanes, Labels.t("releases.s038", "배포 완료 및 롤백"), "done", Icons.ROCKET_SOLID);
+
+        Map<String, List<JSONObject>> stageReleases = new LinkedHashMap<>();
+        for (String pid : stageById.keySet()) stageReleases.put(pid, new ArrayList<>());
+        List<JSONObject> unassignedReleases = new ArrayList<>();
 
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
-            JSONObject ready = obj(row, "readiness");
             if (r == null) continue;
             String state = str(r, "state");
             String relId = str(r, "release_id");
             boolean isFinalizedRow = "released".equals(state) || "rolled_back".equals(state);
-            boolean isArchived = isFinalizedRow && archivedIds.contains(relId);
-            if (isArchived && !showArchivedReleases) continue;
-            boolean isReady = bool(ready, "ready");
+            if (isFinalizedRow && archivedIds.contains(relId) && !showArchivedReleases) continue;
 
-            HTMLElement target;
-            if ("testing".equals(state)) target = laneTest;
-            else if ("ready_for_deploy".equals(state) || "deploying".equals(state) || "rolling_back".equals(state) || state.endsWith("_failed")) target = laneReady;
-            else if ("released".equals(state) || "rolled_back".equals(state)) target = laneShipped;
-            else target = lanePlan;
-
-            String tone = "rolled_back".equals(state) ? "error"
-                    : ("released".equals(state) ? "done" : (isReady ? "active" : "warn"));
-            String relLabel = relId + " (" + str(r, "version") + ")";
-            HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
-                    str(r, "title"), releaseStateLabel(state), tone);
-            if (!str(r, "target_repo_id").isEmpty()) {
-                field(c, Labels.t("releases.target", "릴리즈 저장소"), str(r, "target_repo_id"));
+            String pid = str(r, "project_id").trim();
+            String repo = str(r, "target_repo_id").trim();
+            if (!repo.isEmpty()) repoSet.add(repo);
+            if (!pid.isEmpty() && stageReleases.containsKey(pid)) {
+                stageReleases.get(pid).add(row);
+            } else if (!repo.isEmpty() && targetsByRepo.containsKey(repo) && targetsByRepo.get(repo).size() == 1) {
+                stageReleases.get(targetsByRepo.get(repo).get(0)).add(row);
+            } else {
+                unassignedReleases.add(row);
             }
-            externalLinks(c, values(row, "external_links"));
-            renderCIReport(c, obj(row, "ci_report"));
-            renderGitOpsReport(c, obj(row, "gitops_report"));
-            JSONObject rollout = obj(obj(r,"deployment"),"rollout");
-            if (rollout != null && !str(rollout,"error").isEmpty()) add(c,"blockquote",str(rollout,"error"));
-            renderCanaryReport(c, obj(row, "canary_report"));
-            renderPublishedDocs(c, values(row, "published_docs"));
-            field(c, Labels.t("releases.s039", "배포 준비"), isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s029", "대기"));
-            field(c, Labels.t("releases.s040", "검증 관문"), str(ready, "milestones_passed") + " / " + str(ready, "milestones_total"));
-            progress(c, num(ready, "milestones_passed"), num(ready, "milestones_total"));
-            field(c, Labels.t("releases.s041", "릴리즈 일정"), str(r, "release_date"));
-            for (JSONValue item : values(ready, "blockers")) {
-                if (item.isString() != null) add(c, "blockquote", item.isString().stringValue());
-            }
-            if (canManage) {
-                boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
-                boolean inFlight = "deploying".equals(state) || "rolling_back".equals(state);
-                boolean rollbackFailed = "rollback_failed".equals(state);
-                if (!isReady && !isFinalized && !inFlight && !rollbackFailed) {
-                    JSONObject dep = obj(r, "deployment");
-                    String defCase = dep == null ? "" : str(dep, "deploy_case_id");
-                    if (defCase.isEmpty()) {
-                        List<JSONValue> inc = values(r, "included_cases");
-                        if (!inc.isEmpty() && inc.get(0).isString() != null) defCase = inc.get(0).isString().stringValue();
-                    }
-                    if (defCase.isEmpty() && !cases.isEmpty()) defCase = str(cases.get(0), "case_id");
-                    String defSha = dep == null ? "" : str(dep, "candidate_sha");
+        }
+        if (!unassignedReleases.isEmpty()) {
+            stageReleases.put("__unassigned__", unassignedReleases);
+        }
 
-                    HTMLElement dBox = add(c, "details", "");
-                    dBox.className = "inquiry-box deploy-request-box";
-                    HTMLElement dSum = add(dBox, "summary", "");
-                    dSum.className = "form-summary";
-                    Icons.inline(dSum, Icons.ROCKET_SOLID);
-                    add(dSum, "span", Labels.t("releases.s078", "운영 배포 승인 요청"));
-
-                    HTMLElement dGrid = add(dBox, "div", "");
-                    dGrid.className = "form-grid";
-                    HTMLElement dCase = relTextField(dGrid, "", Labels.t("releases.s069", "배포 주관 케이스 ID"), defCase.isEmpty() ? "CASE-18" : defCase, Icons.FOLDER_OPEN);
-                    dCase.classList.add("req-deploy-case");
-                    if (!defCase.isEmpty()) setFieldValue(dCase, defCase);
-                    HTMLElement dSha = relTextField(dGrid, "", Labels.t("releases.s062", "배포 후보 커밋 SHA"), defSha.isEmpty() ? "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7" : defSha, Icons.SHIELD_CHECK);
-                    dSha.classList.add("req-deploy-sha");
-                    if (!defSha.isEmpty()) setFieldValue(dSha, defSha);
-
-                    HTMLElement dAct = add(dBox, "div", "");
-                    dAct.className = "form-actions";
-                    HTMLElement reqBtn = actionWithIcon(dAct, Labels.t("releases.s079", "배포 승인 카드 상정"), () -> {
-                        String cid = fieldValue(dCase).trim();
-                        if (cid.isEmpty()) { dCase.focus(); return; }
-                        Host.requestReleaseDeploy(relId, cid, fieldValue(dSha).trim());
-                    }, true, Icons.ROCKET_SOLID, false);
-                    reqBtn.classList.add("request-deploy-btn");
-                }
-                boolean canEdit = !isFinalized && !inFlight && !rollbackFailed;
-                boolean canDeploy = isReady && canEdit;
-                boolean canRollback = canRevert && ("released".equals(state) || rollbackFailed);
-                boolean canVault = bool(row, "can_export_vault");
-                boolean canWiki = bool(row, "can_publish_wiki");
-                if (canEdit || canDeploy || canRollback || canVault || canWiki || isFinalized) {
-                    divider(c);
-                    HTMLElement controls = add(c, "footer", "");
-                    if (canEdit) {
-                        final JSONObject editTarget = r;
-                        actionWithIcon(controls, Labels.t("releases.s110", "계획 수정"), () -> {
-                            editingReleaseId = relId;
-                            selectedCases.clear();
-                            for (JSONValue cv : values(editTarget, "included_cases")) {
-                                if (cv.isString() != null && !cv.isString().stringValue().trim().isEmpty()) {
-                                    selectedCases.add(cv.isString().stringValue().trim());
-                                }
-                            }
-                            selectedRepo = str(editTarget, "target_repo_id").trim();
-                            if (selectedRepo.isEmpty()) {
-                                Map<String, JSONObject> caseMap = new LinkedHashMap<>();
-                                for (JSONObject cs : cases) caseMap.put(str(cs, "case_id"), cs);
-                                recomputeSelectedRepo(caseMap);
-                            }
-                            planOpen = true;
-                            advancedOpen = true;
-                            if (!lastSource.isEmpty()) render(lastSource, lastDetail);
-                            Element planEl = DomGlobal.document.querySelector("details.new-release-panel");
-                            if (planEl != null) planEl.scrollIntoView();
-                        }, false, Icons.COMPASS_DRAFTING, false);
-                    }
-                    if (canDeploy) {
-                        actionWithIcon(controls, Labels.t("releases.s042", "배포 실행"), () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
-                    } else if (canRollback) {
-                        actionWithIcon(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
-                    }
-                    if (isFinalized) {
-                        action(controls, isArchived ? "아카이브 해제" : "아카이브", () -> setReleaseArchived(relId, !isArchived), false);
-                    }
-                    if (canVault) {
-                        actionWithIcon(controls, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),
-                                () -> Host.publishReleaseDoc(relId, "obsidian", ""), false, Icons.FILE_LINES, false);
-                    }
-                    if (canWiki) {
-                        actionWithIcon(controls, Labels.t("releases.s056", "릴리즈 노트 (Confluence)"),
-                                () -> Host.publishReleaseDoc(relId, "confluence", ""), false, Icons.EXTERNAL_LINK, false);
+        // Compute topological depth for each Stage using upstream_targets (cycle-safe).
+        Map<String, Integer> stageDepth = new LinkedHashMap<>();
+        Map<String, List<String>> downstreamMap = new LinkedHashMap<>();
+        int maxDepth = 1;
+        for (String pid : stageReleases.keySet()) {
+            int d = computeStageDepth(pid, stageById, new LinkedHashSet<>());
+            stageDepth.put(pid, d);
+            if (d > maxDepth) maxDepth = d;
+            JSONObject p = stageById.get(pid);
+            if (p != null) {
+                for (String up : strings(p, "upstream_targets")) {
+                    if (stageById.containsKey(up) && !up.equals(pid)) {
+                        downstreamMap.computeIfAbsent(up, k -> new ArrayList<>()).add(pid);
                     }
                 }
             }
         }
-        finishKanban(lanes);
+
+        // Default selected stage: keep current if valid, else first stage with an active release, else first stage.
+        if (selectedGraphStage.isEmpty() || !stageReleases.containsKey(selectedGraphStage)) {
+            selectedGraphStage = "";
+            for (Map.Entry<String, List<JSONObject>> ent : stageReleases.entrySet()) {
+                for (JSONObject row : ent.getValue()) {
+                    String st = str(obj(row, "release"), "state");
+                    if (!"released".equals(st) && !"rolled_back".equals(st)) {
+                        selectedGraphStage = ent.getKey();
+                        break;
+                    }
+                }
+                if (!selectedGraphStage.isEmpty()) break;
+            }
+            if (selectedGraphStage.isEmpty() && !stageReleases.isEmpty()) {
+                selectedGraphStage = stageReleases.keySet().iterator().next();
+            }
+        }
+
+        // Build graph edges: [fromNodeId, toNodeId, edgeState]
+        List<String[]> edges = new ArrayList<>();
+        for (String pid : stageReleases.keySet()) {
+            JSONObject p = stageById.get(pid);
+            List<String> validUps = new ArrayList<>();
+            if (p != null) {
+                for (String up : strings(p, "upstream_targets")) {
+                    if (stageById.containsKey(up) && !up.equals(pid)) validUps.add(up);
+                }
+            }
+            if (!validUps.isEmpty()) {
+                for (String up : validUps) {
+                    edges.add(new String[]{"st:" + up, "st:" + pid, stageTone(stageReleases.get(pid))});
+                }
+            } else {
+                String repo = p != null ? str(p, "repo_id").trim() : "";
+                if (repo.isEmpty() && !stageReleases.get(pid).isEmpty()) {
+                    repo = str(obj(stageReleases.get(pid).get(0), "release"), "target_repo_id").trim();
+                }
+                if (!repo.isEmpty()) {
+                    edges.add(new String[]{"wh:" + repo, "st:" + pid, stageTone(stageReleases.get(pid))});
+                }
+            }
+        }
+
+        // Render Kargo-style horizontal DAG canvas.
+        HTMLElement graphWrap = add(section, "div", "");
+        graphWrap.className = "kargo-graph-wrap";
+        HTMLElement canvas = add(graphWrap, "div", "");
+        canvas.className = "kargo-graph-canvas";
+        HTMLElement cols = add(canvas, "div", "");
+        cols.className = "kargo-columns";
+
+        JSONObject repoHeads = obj(payload, "repo_heads");
+        if (!repoSet.isEmpty()) {
+            HTMLElement whCol = add(cols, "div", "");
+            whCol.className = "kargo-col";
+            add(whCol, "div", "WAREHOUSE / SOURCE").className = "kargo-col-head";
+            for (String repo : repoSet) {
+                JSONObject rdef = repoHeads == null ? null : obj(repoHeads, repo);
+                String branch = rdef == null || str(rdef, "default_branch").isEmpty() ? "main" : str(rdef, "default_branch");
+                String shortSha = rdef == null ? "" : str(rdef, "short_sha");
+                HTMLElement node = add(whCol, "div", "");
+                node.className = "kargo-node kargo-warehouse";
+                node.setAttribute("data-node-id", "wh:" + repo);
+                HTMLElement top = add(node, "div", "");
+                top.className = "kargo-node-top";
+                Icons.inline(top, Icons.CODE_BRANCH);
+                add(top, "strong", repo).className = "kargo-node-title";
+                add(top, "span", branch).className = "badge neutral";
+                if (!shortSha.isEmpty()) {
+                    HTMLElement commitLine = add(node, "div", "");
+                    commitLine.className = "kargo-freight-line";
+                    add(commitLine, "span", "HEAD").className = "kargo-freight-k";
+                    add(commitLine, "code", shortSha).className = "kargo-sha";
+                    List<JSONObject> cms = rdef == null ? new ArrayList<>() : objects(rdef, "commits");
+                    if (!cms.isEmpty()) {
+                        String subj = str(cms.get(0), "subject");
+                        if (subj.length() > 34) subj = subj.substring(0, 34) + "...";
+                        add(node, "p", subj).className = "kargo-node-sub";
+                    }
+                }
+            }
+        }
+
+        for (int depth = 1; depth <= maxDepth; depth++) {
+            HTMLElement stCol = add(cols, "div", "");
+            stCol.className = "kargo-col";
+            add(stCol, "div", maxDepth == 1 ? "STAGE / 배포 대상" : ("STAGE " + depth)).className = "kargo-col-head";
+            for (Map.Entry<String, Integer> ent : stageDepth.entrySet()) {
+                if (ent.getValue() != depth) continue;
+                String pid = ent.getKey();
+                JSONObject proj = stageById.get(pid);
+                List<JSONObject> rows = stageReleases.get(pid);
+                String tone = stageTone(rows);
+                boolean isSel = pid.equals(selectedGraphStage);
+
+                HTMLElement node = add(stCol, "div", "");
+                node.className = "kargo-node kargo-stage tone-" + tone + (isSel ? " is-selected" : "");
+                node.setAttribute("data-node-id", "st:" + pid);
+                node.addEventListener("click", evt -> {
+                    selectedGraphStage = pid;
+                    selectedGraphReleaseId = "";
+                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                });
+
+                HTMLElement top = add(node, "div", "");
+                top.className = "kargo-node-top";
+                add(top, "span", "").className = "kargo-status-dot tone-" + tone;
+                String stageName = "__unassigned__".equals(pid)
+                        ? "미지정 배포 대상"
+                        : (proj != null && !str(proj, "name").isEmpty() ? str(proj, "name") : pid);
+                add(top, "strong", stageName).className = "kargo-node-title";
+                String env = proj == null ? "" : str(proj, "default_environment").trim();
+                if (!env.isEmpty()) {
+                    add(top, "span", env).className = "badge " + ("production".equals(env) || "prod".equals(env) ? "active" : "neutral");
+                }
+
+                // Live released freight & active candidate freight
+                JSONObject liveRow = findLatestByState(rows, "released");
+                JSONObject activeRow = findFirstActive(rows);
+                if (liveRow != null) {
+                    JSONObject lr = obj(liveRow, "release");
+                    HTMLElement fl = add(node, "div", "");
+                    fl.className = "kargo-freight-line";
+                    add(fl, "span", "현재 운영").className = "kargo-freight-k";
+                    add(fl, "strong", str(lr, "version")).className = "kargo-ver";
+                    String sha = str(obj(lr, "deployment"), "candidate_sha");
+                    if (sha.length() > 7) sha = sha.substring(0, 7);
+                    if (!sha.isEmpty()) add(fl, "code", sha).className = "kargo-sha";
+                } else {
+                    HTMLElement fl = add(node, "div", "");
+                    fl.className = "kargo-freight-line is-muted";
+                    add(fl, "span", "현재 운영").className = "kargo-freight-k";
+                    add(fl, "span", "미배포");
+                }
+
+                if (activeRow != null) {
+                    JSONObject ar = obj(activeRow, "release");
+                    JSONObject arReady = obj(activeRow, "readiness");
+                    HTMLElement cand = add(node, "div", "");
+                    cand.className = "kargo-candidate";
+                    HTMLElement candHead = add(cand, "div", "");
+                    candHead.className = "kargo-candidate-head";
+                    add(candHead, "span", str(ar, "version")).className = "kargo-ver";
+                    add(candHead, "span", releaseStateLabel(str(ar, "state"))).className = "badge " + (bool(arReady, "ready") ? "active" : "warn");
+                    int passed = (int) num(arReady, "milestones_passed");
+                    int total = (int) num(arReady, "milestones_total");
+                    if (total > 0) {
+                        add(candHead, "span", passed + "/" + total).className = "kargo-ms-ratio";
+                        progress(cand, passed, total);
+                    }
+                }
+
+                // Micro action footer on stage node
+                List<String> downstreams = downstreamMap.get(pid);
+                if (canManage && !"__unassigned__".equals(pid)) {
+                    HTMLElement foot = add(node, "div", "");
+                    foot.className = "kargo-node-actions";
+                    HTMLElement newBtn = add(foot, "button", "+ 새 릴리즈");
+                    newBtn.setAttribute("type", "button");
+                    newBtn.className = "kargo-mini-btn";
+                    newBtn.addEventListener("click", evt -> {
+                        evt.stopPropagation();
+                        startReleaseForProject(pid);
+                    });
+                    if (downstreams != null && !downstreams.isEmpty() && liveRow != null) {
+                        String nextStage = downstreams.get(0);
+                        String nextName = stageById.containsKey(nextStage) && !str(stageById.get(nextStage), "name").isEmpty()
+                                ? str(stageById.get(nextStage), "name") : nextStage;
+                        HTMLElement promBtn = add(foot, "button", "승격 -> " + nextName);
+                        promBtn.setAttribute("type", "button");
+                        promBtn.className = "kargo-mini-btn is-promote";
+                        promBtn.addEventListener("click", evt -> {
+                            evt.stopPropagation();
+                            startReleaseForProject(nextStage);
+                        });
+                    }
+                }
+            }
+        }
+
+        final String selectedNodeId = selectedGraphStage.isEmpty() ? "" : ("st:" + selectedGraphStage);
+        DomGlobal.requestAnimationFrame(ts -> drawKargoEdges(canvas, edges, selectedNodeId));
+
+        // Selected Stage Detail Panel directly below the graph.
+        if (!selectedGraphStage.isEmpty() && stageReleases.containsKey(selectedGraphStage)) {
+            JSONObject selProj = stageById.get(selectedGraphStage);
+            List<JSONObject> selRows = stageReleases.get(selectedGraphStage);
+            HTMLElement detailBox = add(section, "div", "");
+            detailBox.className = "kargo-detail";
+
+            HTMLElement detailHead = add(detailBox, "div", "");
+            detailHead.className = "kargo-detail-head";
+            String selTitle = "__unassigned__".equals(selectedGraphStage)
+                    ? "미지정 배포 대상"
+                    : (selProj != null && !str(selProj, "name").isEmpty() ? str(selProj, "name") : selectedGraphStage);
+            HTMLElement dhLeft = add(detailHead, "div", "");
+            dhLeft.className = "kargo-detail-title";
+            add(dhLeft, "h3", selTitle);
+            if (selProj != null) {
+                String repo = str(selProj, "repo_id");
+                String br = str(selProj, "default_branch");
+                if (!repo.isEmpty()) add(dhLeft, "span", repo + (br.isEmpty() ? "" : " / " + br)).className = "badge neutral";
+            }
+            if (canManage && !"__unassigned__".equals(selectedGraphStage)) {
+                HTMLElement dhActs = add(detailHead, "div", "");
+                dhActs.className = "kargo-detail-actions";
+                actionWithIcon(dhActs, "이 배포 대상으로 릴리즈", () -> startReleaseForProject(selectedGraphStage), true, Icons.ROCKET_SOLID, false);
+            }
+
+            if (selRows.isEmpty()) {
+                HTMLElement emptyNote = add(detailBox, "p", "이 배포 대상에 등록된 릴리즈가 아직 없습니다. 위 버튼으로 첫 릴리즈 계획을 시작해 보세요.");
+                emptyNote.className = "kargo-detail-empty";
+            } else {
+                // Freight / Release switcher strip
+                JSONObject selectedRow = null;
+                if (!selectedGraphReleaseId.isEmpty()) {
+                    for (JSONObject row : selRows) {
+                        if (selectedGraphReleaseId.equals(str(obj(row, "release"), "release_id"))) {
+                            selectedRow = row;
+                            break;
+                        }
+                    }
+                }
+                if (selectedRow == null) {
+                    selectedRow = findFirstActive(selRows);
+                    if (selectedRow == null) selectedRow = selRows.get(0);
+                    selectedGraphReleaseId = str(obj(selectedRow, "release"), "release_id");
+                }
+
+                HTMLElement strip = add(detailBox, "div", "");
+                strip.className = "kargo-freight-strip";
+                for (JSONObject row : selRows) {
+                    JSONObject r = obj(row, "release");
+                    String rid = str(r, "release_id");
+                    String ver = str(r, "version");
+                    String st = str(r, "state");
+                    boolean active = rid.equals(selectedGraphReleaseId);
+                    HTMLElement pill = add(strip, "button", "");
+                    pill.setAttribute("type", "button");
+                    pill.className = "kargo-freight-pill" + (active ? " is-selected" : "");
+                    add(pill, "strong", ver.isEmpty() ? rid : ver);
+                    add(pill, "span", rid).className = "kargo-freight-id";
+                    add(pill, "span", releaseStateLabel(st)).className = "badge " + ("released".equals(st) ? "done" : ("rolled_back".equals(st) ? "error" : "active"));
+                    pill.addEventListener("click", evt -> {
+                        selectedGraphReleaseId = rid;
+                        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                    });
+                }
+
+                HTMLElement cardHost = add(detailBox, "div", "");
+                cardHost.className = "kargo-detail-card-host";
+                renderReleaseDetailCard(cardHost, selectedRow, cases, canManage, canRevert, archivedIds);
+            }
+        }
+    }
+
+    private static List<String> strings(JSONObject o, String key) {
+        List<String> out = new ArrayList<>();
+        if (o == null) return out;
+        for (JSONValue v : values(o, key)) {
+            if (v != null && v.isString() != null) {
+                String s = v.isString().stringValue().trim();
+                if (!s.isEmpty()) out.add(s);
+            }
+        }
+        return out;
+    }
+
+    private int computeStageDepth(String pid, Map<String, JSONObject> stageById, Set<String> visiting) {
+        if (!stageById.containsKey(pid) || visiting.contains(pid)) return 1;
+        visiting.add(pid);
+        int maxUp = 0;
+        JSONObject p = stageById.get(pid);
+        for (String up : strings(p, "upstream_targets")) {
+            if (stageById.containsKey(up) && !up.equals(pid)) {
+                int d = computeStageDepth(up, stageById, visiting);
+                if (d > maxUp) maxUp = d;
+            }
+        }
+        visiting.remove(pid);
+        return maxUp + 1;
+    }
+
+    private String stageTone(List<JSONObject> rows) {
+        if (rows == null || rows.isEmpty()) return "neutral";
+        for (JSONObject row : rows) {
+            String st = str(obj(row, "release"), "state");
+            if (st.endsWith("_failed") || "rolled_back".equals(st)) return "error";
+        }
+        JSONObject active = findFirstActive(rows);
+        if (active != null) {
+            return bool(obj(active, "readiness"), "ready") ? "active" : "warn";
+        }
+        if (findLatestByState(rows, "released") != null) return "done";
+        return "neutral";
+    }
+
+    private JSONObject findFirstActive(List<JSONObject> rows) {
+        if (rows == null) return null;
+        for (JSONObject row : rows) {
+            String st = str(obj(row, "release"), "state");
+            if (!"released".equals(st) && !"rolled_back".equals(st)) return row;
+        }
+        return null;
+    }
+
+    private JSONObject findLatestByState(List<JSONObject> rows, String state) {
+        if (rows == null) return null;
+        for (JSONObject row : rows) {
+            if (state.equals(str(obj(row, "release"), "state"))) return row;
+        }
+        return null;
+    }
+
+    private void drawKargoEdges(HTMLElement canvas, List<String[]> edges, String selectedNodeId) {
+        if (canvas == null || !canvas.isConnected) return;
+        Element oldSvg = canvas.querySelector("svg.kargo-edges");
+        if (oldSvg != null) oldSvg.remove();
+        if (edges == null || edges.isEmpty()) return;
+
+        DOMRect cr = canvas.getBoundingClientRect();
+        double w = Math.max(canvas.scrollWidth, cr.width);
+        double h = Math.max(canvas.scrollHeight, cr.height);
+        String ns = "http://www.w3.org/2000/svg";
+        Element svg = DomGlobal.document.createElementNS(ns, "svg");
+        svg.setAttribute("class", "kargo-edges");
+        svg.setAttribute("width", String.valueOf((int) Math.ceil(w)));
+        svg.setAttribute("height", String.valueOf((int) Math.ceil(h)));
+        svg.setAttribute("viewBox", "0 0 " + (int) Math.ceil(w) + " " + (int) Math.ceil(h));
+
+        Element defs = DomGlobal.document.createElementNS(ns, "defs");
+        for (String kind : new String[]{"default", "active"}) {
+            Element marker = DomGlobal.document.createElementNS(ns, "marker");
+            marker.setAttribute("id", "kargo-arrow-" + kind);
+            marker.setAttribute("viewBox", "0 0 10 10");
+            marker.setAttribute("refX", "8");
+            marker.setAttribute("refY", "5");
+            marker.setAttribute("markerWidth", "6");
+            marker.setAttribute("markerHeight", "6");
+            marker.setAttribute("orient", "auto-start-reverse");
+            Element arrow = DomGlobal.document.createElementNS(ns, "path");
+            arrow.setAttribute("d", "M 0 1 L 10 5 L 0 9 z");
+            arrow.setAttribute("class", "kargo-arrow-" + kind);
+            marker.appendChild(arrow);
+            defs.appendChild(marker);
+        }
+        svg.appendChild(defs);
+
+        for (String[] edge : edges) {
+            Element fromEl = canvas.querySelector("[data-node-id=\"" + edge[0] + "\"]");
+            Element toEl = canvas.querySelector("[data-node-id=\"" + edge[1] + "\"]");
+            if (fromEl == null || toEl == null) continue;
+            DOMRect fr = fromEl.getBoundingClientRect();
+            DOMRect tr = toEl.getBoundingClientRect();
+            double x1 = (fr.right - cr.left) + canvas.scrollLeft;
+            double y1 = (fr.top - cr.top) + fr.height / 2.0 + canvas.scrollTop;
+            double x2 = (tr.left - cr.left) + canvas.scrollLeft - 4;
+            double y2 = (tr.top - cr.top) + tr.height / 2.0 + canvas.scrollTop;
+            double dx = Math.max(36, Math.abs(x2 - x1) * 0.45);
+            String d = "M " + Math.round(x1) + " " + Math.round(y1)
+                    + " C " + Math.round(x1 + dx) + " " + Math.round(y1)
+                    + ", " + Math.round(x2 - dx) + " " + Math.round(y2)
+                    + ", " + Math.round(x2) + " " + Math.round(y2);
+            boolean highlighted = !selectedNodeId.isEmpty() && (selectedNodeId.equals(edge[0]) || selectedNodeId.equals(edge[1]));
+            Element path = DomGlobal.document.createElementNS(ns, "path");
+            path.setAttribute("d", d);
+            path.setAttribute("class", "kargo-edge" + (highlighted ? " is-highlighted" : ""));
+            path.setAttribute("marker-end", "url(#kargo-arrow-" + (highlighted ? "active" : "default") + ")");
+            svg.appendChild(path);
+        }
+        canvas.insertBefore(svg, canvas.firstChild);
+    }
+
+    private void renderReleaseDetailCard(HTMLElement target, JSONObject row, List<JSONObject> cases, boolean canManage, boolean canRevert, Set<String> archivedIds) {
+        JSONObject r = obj(row, "release");
+        JSONObject ready = obj(row, "readiness");
+        if (r == null) return;
+        String state = str(r, "state");
+        String relId = str(r, "release_id");
+        boolean isFinalizedRow = "released".equals(state) || "rolled_back".equals(state);
+        boolean isArchived = isFinalizedRow && archivedIds.contains(relId);
+        boolean isReady = bool(ready, "ready");
+        String tone = "rolled_back".equals(state) ? "error"
+                : ("released".equals(state) ? "done" : (isReady ? "active" : "warn"));
+        String relLabel = relId + " (" + str(r, "version") + ")";
+        HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
+                str(r, "title"), releaseStateLabel(state), tone);
+        if (!str(r, "target_repo_id").isEmpty()) {
+            field(c, Labels.t("releases.target", "릴리즈 저장소"), str(r, "target_repo_id"));
+        }
+        externalLinks(c, values(row, "external_links"));
+        renderCIReport(c, obj(row, "ci_report"));
+        renderGitOpsReport(c, obj(row, "gitops_report"));
+        JSONObject rollout = obj(obj(r, "deployment"), "rollout");
+        if (rollout != null && !str(rollout, "error").isEmpty()) add(c, "blockquote", str(rollout, "error"));
+        renderCanaryReport(c, obj(row, "canary_report"));
+        renderPublishedDocs(c, values(row, "published_docs"));
+        field(c, Labels.t("releases.s039", "배포 준비"), isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s029", "대기"));
+        field(c, Labels.t("releases.s040", "검증 관문"), str(ready, "milestones_passed") + " / " + str(ready, "milestones_total"));
+        progress(c, num(ready, "milestones_passed"), num(ready, "milestones_total"));
+        field(c, Labels.t("releases.s041", "릴리즈 일정"), str(r, "release_date"));
+        for (JSONValue item : values(ready, "blockers")) {
+            if (item.isString() != null) add(c, "blockquote", item.isString().stringValue());
+        }
+        if (canManage) {
+            boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
+            boolean inFlight = "deploying".equals(state) || "rolling_back".equals(state);
+            boolean rollbackFailed = "rollback_failed".equals(state);
+            if (!isReady && !isFinalized && !inFlight && !rollbackFailed) {
+                JSONObject dep = obj(r, "deployment");
+                String defCase = dep == null ? "" : str(dep, "deploy_case_id");
+                if (defCase.isEmpty()) {
+                    List<JSONValue> inc = values(r, "included_cases");
+                    if (!inc.isEmpty() && inc.get(0).isString() != null) defCase = inc.get(0).isString().stringValue();
+                }
+                if (defCase.isEmpty() && !cases.isEmpty()) defCase = str(cases.get(0), "case_id");
+                String defSha = dep == null ? "" : str(dep, "candidate_sha");
+
+                HTMLElement dBox = add(c, "details", "");
+                dBox.className = "inquiry-box deploy-request-box";
+                HTMLElement dSum = add(dBox, "summary", "");
+                dSum.className = "form-summary";
+                Icons.inline(dSum, Icons.ROCKET_SOLID);
+                add(dSum, "span", Labels.t("releases.s078", "운영 배포 승인 요청"));
+
+                HTMLElement dGrid = add(dBox, "div", "");
+                dGrid.className = "form-grid";
+                HTMLElement dCase = relTextField(dGrid, "", Labels.t("releases.s069", "배포 주관 케이스 ID"), defCase.isEmpty() ? "CASE-18" : defCase, Icons.FOLDER_OPEN);
+                dCase.classList.add("req-deploy-case");
+                if (!defCase.isEmpty()) setFieldValue(dCase, defCase);
+                HTMLElement dSha = relTextField(dGrid, "", Labels.t("releases.s062", "배포 후보 커밋 SHA"), defSha.isEmpty() ? "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7" : defSha, Icons.SHIELD_CHECK);
+                dSha.classList.add("req-deploy-sha");
+                if (!defSha.isEmpty()) setFieldValue(dSha, defSha);
+
+                HTMLElement dAct = add(dBox, "div", "");
+                dAct.className = "form-actions";
+                HTMLElement reqBtn = actionWithIcon(dAct, Labels.t("releases.s079", "배포 승인 카드 상정"), () -> {
+                    String cid = fieldValue(dCase).trim();
+                    if (cid.isEmpty()) { dCase.focus(); return; }
+                    Host.requestReleaseDeploy(relId, cid, fieldValue(dSha).trim());
+                }, true, Icons.ROCKET_SOLID, false);
+                reqBtn.classList.add("request-deploy-btn");
+            }
+            boolean canEdit = !isFinalized && !inFlight && !rollbackFailed;
+            boolean canDeploy = isReady && canEdit;
+            boolean canRollback = canRevert && ("released".equals(state) || rollbackFailed);
+            boolean canVault = bool(row, "can_export_vault");
+            boolean canWiki = bool(row, "can_publish_wiki");
+            if (canEdit || canDeploy || canRollback || canVault || canWiki || isFinalized) {
+                divider(c);
+                HTMLElement controls = add(c, "footer", "");
+                if (canEdit) {
+                    final JSONObject editTarget = r;
+                    actionWithIcon(controls, Labels.t("releases.s110", "계획 수정"), () -> {
+                        editingReleaseId = relId;
+                        selectedCases.clear();
+                        for (JSONValue cv : values(editTarget, "included_cases")) {
+                            if (cv.isString() != null && !cv.isString().stringValue().trim().isEmpty()) {
+                                selectedCases.add(cv.isString().stringValue().trim());
+                            }
+                        }
+                        selectedRepo = str(editTarget, "target_repo_id").trim();
+                        if (selectedRepo.isEmpty()) {
+                            Map<String, JSONObject> caseMap = new LinkedHashMap<>();
+                            for (JSONObject cs : cases) caseMap.put(str(cs, "case_id"), cs);
+                            recomputeSelectedRepo(caseMap);
+                        }
+                        planOpen = true;
+                        advancedOpen = true;
+                        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                        Element planEl = DomGlobal.document.querySelector("details.new-release-panel");
+                        if (planEl != null) planEl.scrollIntoView();
+                    }, false, Icons.COMPASS_DRAFTING, false);
+                }
+                if (canDeploy) {
+                    actionWithIcon(controls, Labels.t("releases.s042", "배포 실행"), () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
+                } else if (canRollback) {
+                    actionWithIcon(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
+                }
+                if (isFinalized) {
+                    action(controls, isArchived ? "아카이브 해제" : "아카이브", () -> setReleaseArchived(relId, !isArchived), false);
+                }
+                if (canVault) {
+                    actionWithIcon(controls, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),
+                            () -> Host.publishReleaseDoc(relId, "obsidian", ""), false, Icons.FILE_LINES, false);
+                }
+                if (canWiki) {
+                    actionWithIcon(controls, Labels.t("releases.s056", "릴리즈 노트 (Confluence)"),
+                            () -> Host.publishReleaseDoc(relId, "confluence", ""), false, Icons.EXTERNAL_LINK, false);
+                }
+            }
+        }
     }
 
     private HTMLElement renderConnectorWorkflowsPanel(List<JSONObject> connectorCI, boolean loading) {

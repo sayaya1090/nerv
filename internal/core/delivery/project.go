@@ -53,6 +53,7 @@ type Project struct {
 	Description        string                 `json:"description,omitempty"`
 	Zone               zone.Zone              `json:"zone"`
 	RepoID             string                 `json:"repo_id"`
+	UpstreamTargets    []string               `json:"upstream_targets,omitempty"`
 	DefaultBranch      string                 `json:"default_branch,omitempty"`
 	VersionScheme      string                 `json:"version_scheme,omitempty"`       // "semver" | "calver"
 	TagPattern         string                 `json:"tag_pattern,omitempty"`          // e.g. "v{version}"
