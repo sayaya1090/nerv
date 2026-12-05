@@ -32,6 +32,7 @@ public class Releases implements EntryPoint {
     private String activeTab = "board";
     private String selectedProjectId = "";
     private final Set<String> selectedTargetIds = new LinkedHashSet<>();
+    private final Map<String, String> planStageStrategies = new LinkedHashMap<>();
     private boolean planOpen = false;
     private boolean advancedOpen = false;
     private boolean showArchivedReleases = false;
@@ -134,7 +135,7 @@ public class Releases implements EntryPoint {
         if (Host.canManage() || bool(payload,"can_plan_workspace_release")) {
             panel("plan", () -> renderPlanReleasePanel(payload, cases, issues, projects),
                     cases, issues, projects, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"), payload.get("release_targets"), payload.get("workspace_contexts"), payload.get("target_projects"),
-                    new ArrayList<>(selectedCases), new ArrayList<>(selectedTargetIds), selectedRepo, selectedProjectId, planOpen, editingReleaseId);
+                    new ArrayList<>(selectedCases), new ArrayList<>(selectedTargetIds), new ArrayList<>(planStageStrategies.entrySet()), selectedRepo, selectedProjectId, planOpen, editingReleaseId);
         }
 
         if (releases.isEmpty() && projects.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()) {
@@ -555,53 +556,146 @@ public class Releases implements EntryPoint {
             projBar.className = "rel-case-picker";
             HTMLElement projHead = add(projBar, "div", "");
             projHead.className = "rel-picker-head";
-            add(projHead, "span", Labels.t("releases.proj.selectMulti", "배포 대상 선택 (복수 선택 가능 / 전후관계 자동 반영)") + " (" + selectedTargetIds.size() + "개 선택)").className = "rel-picker-label";
-            HTMLElement chipRow = add(projBar, "div", "");
-            chipRow.className = "rel-case-chips";
+            add(projHead, "span", Labels.t("releases.proj.selectMulti", "배포 스테이지 및 전략 그래프 (노드를 클릭해 포함 여부와 전략을 선택)") + " (" + selectedTargetIds.size() + "개 선택)").className = "rel-picker-label";
+
+            // Build topological depth & edges for interactive plan preview graph
+            Map<String, Integer> planDepth = new LinkedHashMap<>();
+            int maxPlanDepth = 1;
+            Set<String> planRepos = new LinkedHashSet<>();
+            List<String[]> planEdges = new ArrayList<>();
             for (Map.Entry<String, JSONObject> ent : enabledTargets.entrySet()) {
                 String pid = ent.getKey();
                 JSONObject p = ent.getValue();
-                String pname = str(p, "name").trim();
                 String prepo = str(p, "repo_id").trim();
-                String penv = str(p, "default_environment").trim();
-                List<String> ups = strings(p, "upstream_targets");
-                boolean isSel = selectedTargetIds.contains(pid);
-                boolean repoMismatch = !lockedRepo.isEmpty() && !prepo.isEmpty() && !lockedRepo.equals(prepo);
-
-                HTMLElement chip = add(chipRow, "button", "");
-                chip.setAttribute("type", "button");
-                chip.className = "rel-case-chip" + (isSel ? " is-selected" : "") + (repoMismatch ? " is-disabled" : "");
-                if (repoMismatch) {
-                    chip.setAttribute("disabled", "disabled");
-                    chip.setAttribute("title", "같은 저장소(" + lockedRepo + ")의 배포 대상만 하나의 릴리즈에 묶을 수 있습니다");
+                if (!prepo.isEmpty()) planRepos.add(prepo);
+                int d = computeStageDepth(pid, enabledTargets, new LinkedHashSet<>());
+                planDepth.put(pid, d);
+                if (d > maxPlanDepth) maxPlanDepth = d;
+                if (!planStageStrategies.containsKey(pid)) {
+                    String defS = str(p, "default_strategy").trim();
+                    planStageStrategies.put(pid, defS.isEmpty() ? "rolling" : defS);
                 }
-                add(chip, "span", isSel ? "✓" : "○").className = "rel-case-chip-check";
-                add(chip, "strong", pname.isEmpty() ? pid : pname);
-                if (!penv.isEmpty()) add(chip, "span", penv).className = "badge neutral";
-                if (!ups.isEmpty()) add(chip, "span", "선행: " + String.join(", ", ups)).className = "rel-case-chip-goal";
-                chip.addEventListener("click", evt -> {
-                    planOpen = true;
-                    if (selectedTargetIds.contains(pid)) {
-                        if (selectedTargetIds.size() > 1) {
-                            selectedTargetIds.remove(pid);
-                            if (pid.equals(selectedProjectId)) {
-                                selectedProjectId = selectedTargetIds.iterator().next();
+                List<String> validUps = new ArrayList<>();
+                for (String up : strings(p, "upstream_targets")) {
+                    if (enabledTargets.containsKey(up) && !up.equals(pid)) validUps.add(up);
+                }
+                if (!validUps.isEmpty()) {
+                    for (String up : validUps) planEdges.add(new String[]{"p-st:" + up, "p-st:" + pid, selectedTargetIds.contains(pid) ? "active" : "neutral"});
+                } else if (!prepo.isEmpty()) {
+                    planEdges.add(new String[]{"p-wh:" + prepo, "p-st:" + pid, selectedTargetIds.contains(pid) ? "active" : "neutral"});
+                }
+            }
+
+            HTMLElement pGraphWrap = add(projBar, "div", "");
+            pGraphWrap.className = "kargo-graph-wrap is-plan-preview";
+            HTMLElement pCanvas = add(pGraphWrap, "div", "");
+            pCanvas.className = "kargo-graph-canvas";
+            HTMLElement pCols = add(pCanvas, "div", "");
+            pCols.className = "kargo-columns";
+
+            JSONObject pRepoHeads = obj(payload, "repo_heads");
+            if (!planRepos.isEmpty()) {
+                HTMLElement whCol = add(pCols, "div", "");
+                whCol.className = "kargo-col kargo-plan-col";
+                add(whCol, "div", Labels.t("releases.graph.sourceCol", "소스 저장소")).className = "kargo-col-head";
+                for (String repo : planRepos) {
+                    JSONObject rdef = pRepoHeads == null ? null : obj(pRepoHeads, repo);
+                    String br = rdef == null || str(rdef, "default_branch").isEmpty() ? "main" : str(rdef, "default_branch");
+                    String sha = rdef == null ? "" : str(rdef, "short_sha");
+                    HTMLElement whNode = add(whCol, "div", "");
+                    whNode.className = "kargo-node kargo-warehouse";
+                    whNode.setAttribute("data-node-id", "p-wh:" + repo);
+                    HTMLElement top = add(whNode, "div", "");
+                    top.className = "kargo-node-top";
+                    Icons.inline(top, Icons.CODE_BRANCH);
+                    add(top, "strong", repo).className = "kargo-node-title";
+                    add(top, "span", br).className = "badge neutral";
+                    if (!sha.isEmpty()) {
+                        HTMLElement fl = add(whNode, "div", "");
+                        fl.className = "kargo-freight-line";
+                        add(fl, "span", "HEAD").className = "kargo-freight-k";
+                        add(fl, "code", sha).className = "kargo-sha";
+                    }
+                }
+            }
+
+            String[][] stratPills = new String[][]{
+                    {"rolling", "롤링"},
+                    {"canary", "카나리"},
+                    {"blue_green", "블루-그린"}
+            };
+            for (int depth = 1; depth <= maxPlanDepth; depth++) {
+                HTMLElement stCol = add(pCols, "div", "");
+                stCol.className = "kargo-col kargo-plan-col";
+                add(stCol, "div", maxPlanDepth == 1 ? Labels.t("releases.graph.targetCol", "배포 대상") : (depth + "단계 배포 대상")).className = "kargo-col-head";
+                for (Map.Entry<String, Integer> ent : planDepth.entrySet()) {
+                    if (ent.getValue() != depth) continue;
+                    String pid = ent.getKey();
+                    JSONObject p = enabledTargets.get(pid);
+                    String pname = str(p, "name").trim();
+                    String prepo = str(p, "repo_id").trim();
+                    String penv = str(p, "default_environment").trim();
+                    List<String> ups = strings(p, "upstream_targets");
+                    boolean isSel = selectedTargetIds.contains(pid);
+                    boolean repoMismatch = !lockedRepo.isEmpty() && !prepo.isEmpty() && !lockedRepo.equals(prepo);
+
+                    HTMLElement node = add(stCol, "div", "");
+                    node.className = "kargo-node kargo-stage kargo-plan-node"
+                            + (isSel ? " is-selected tone-active" : " tone-neutral")
+                            + (repoMismatch ? " is-disabled" : "");
+                    node.setAttribute("data-node-id", "p-st:" + pid);
+                    if (!repoMismatch) {
+                        node.addEventListener("click", evt -> {
+                            planOpen = true;
+                            if (selectedTargetIds.contains(pid)) {
+                                if (selectedTargetIds.size() > 1) {
+                                    selectedTargetIds.remove(pid);
+                                    if (pid.equals(selectedProjectId)) selectedProjectId = selectedTargetIds.iterator().next();
+                                }
+                            } else {
+                                selectedTargetIds.add(pid);
+                                for (String up : ups) {
+                                    JSONObject upObj = enabledTargets.get(up);
+                                    if (upObj != null && (prepo.isEmpty() || prepo.equals(str(upObj, "repo_id").trim()))) {
+                                        selectedTargetIds.add(up);
+                                    }
+                                }
+                                if (selectedProjectId.isEmpty()) selectedProjectId = pid;
                             }
+                            if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                        });
+                    } else {
+                        node.setAttribute("title", "같은 저장소(" + lockedRepo + ")의 배포 대상만 하나의 릴리즈에 묶을 수 있습니다");
+                    }
+
+                    HTMLElement top = add(node, "div", "");
+                    top.className = "kargo-node-top";
+                    add(top, "span", isSel ? "✓" : "○").className = "rel-case-chip-check";
+                    add(top, "strong", pname.isEmpty() ? pid : pname).className = "kargo-node-title";
+                    if (!penv.isEmpty()) add(top, "span", penv).className = "badge " + ("production".equals(penv) || "prod".equals(penv) ? "active" : "neutral");
+
+                    if (isSel) {
+                        String curStrat = planStageStrategies.getOrDefault(pid, "rolling");
+                        HTMLElement sRow = add(node, "div", "");
+                        sRow.className = "kargo-strat-pills";
+                        for (String[] sp : stratPills) {
+                            HTMLElement pill = add(sRow, "button", sp[1]);
+                            pill.setAttribute("type", "button");
+                            pill.className = "kargo-strat-pill" + (sp[0].equals(curStrat) ? " is-active" : "");
+                            pill.addEventListener("click", evt -> {
+                                evt.stopPropagation();
+                                planStageStrategies.put(pid, sp[0]);
+                                planOpen = true;
+                                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                            });
                         }
                     } else {
-                        selectedTargetIds.add(pid);
-                        // Auto-include upstream targets from the same repository so promotion order is intact.
-                        for (String up : ups) {
-                            JSONObject upObj = enabledTargets.get(up);
-                            if (upObj != null && (prepo.isEmpty() || prepo.equals(str(upObj, "repo_id").trim()))) {
-                                selectedTargetIds.add(up);
-                            }
-                        }
-                        if (selectedProjectId.isEmpty()) selectedProjectId = pid;
+                        add(node, "span", "클릭하여 이 릴리즈에 포함").className = "kargo-node-sub";
                     }
-                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
-                });
+                }
             }
+            final String hlPlanNode = selectedProjectId.isEmpty() ? "" : ("p-st:" + selectedProjectId);
+            DomGlobal.requestAnimationFrame(ts -> drawKargoEdges(pCanvas, planEdges, hlPlanNode));
         }
 
         // Interactive visual case picker grouped/locked by project (repo_id).
@@ -718,27 +812,8 @@ public class Releases implements EntryPoint {
         action(bumpRow, "+Major", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 0)), false);
 
         HTMLElement titleInput = relTextField(grid, "new-rel-title", Labels.t("releases.s060", "릴리즈 제목"), "정기 기능 출시 트레인", Icons.COMPASS_DRAFTING);
+        titleInput.classList.add("form-span-full");
         if (!initTitle.isEmpty()) setFieldValue(titleInput, initTitle);
-
-        String initStrat = (isEditing && editingDep != null && !str(editingDep, "strategy").trim().isEmpty())
-                ? str(editingDep, "strategy").trim()
-                : (selectedProj != null && !str(selectedProj, "default_strategy").trim().isEmpty()
-                    ? str(selectedProj, "default_strategy").trim() : "rolling");
-        HTMLElement stratSelect = add(grid, "md-outlined-select", "");
-        stratSelect.id = "new-rel-strategy";
-        stratSelect.setAttribute("label", Labels.t("releases.strategy", "배포 전략 (이번 릴리즈)"));
-        String[][] stratOpts = new String[][]{
-                {"rolling", "롤링 (Rolling)"},
-                {"canary", "카나리 (Canary)"},
-                {"blue_green", "블루-그린 (Blue-Green)"}
-        };
-        for (String[] opt : stratOpts) {
-            HTMLElement mo = add(stratSelect, "md-select-option", "");
-            mo.setAttribute("value", opt[0]);
-            if (opt[0].equals(initStrat)) mo.setAttribute("selected", "");
-            add(mo, "div", opt[1]).setAttribute("slot", "headline");
-        }
-        setFieldValue(stratSelect, initStrat);
 
         HTMLElement shaWrap = add(grid, "div", "");
         shaWrap.className = "rel-sha-group form-span-full";
@@ -884,8 +959,15 @@ public class Releases implements EntryPoint {
                 body.put("version", new JSONString(ver));
                 body.put("title", new JSONString(ttl));
                 body.put("release_date", new JSONString(fieldValue(dateInput).trim()));
-                String chosenStrat = fieldValue(stratSelect).trim();
-                if (!chosenStrat.isEmpty()) body.put("strategy", new JSONString(chosenStrat));
+                String primaryStrat = planStageStrategies.getOrDefault(selectedProjectId, "rolling");
+                if (!primaryStrat.isEmpty()) body.put("strategy", new JSONString(primaryStrat));
+                if (!selectedTargetIds.isEmpty()) {
+                    JSONObject stratMap = new JSONObject();
+                    for (String tid : selectedTargetIds) {
+                        stratMap.put(tid, new JSONString(planStageStrategies.getOrDefault(tid, "rolling")));
+                    }
+                    body.put("stage_strategies", stratMap);
+                }
                 body.put("candidate_sha", new JSONString(fieldValue(shaInput).trim()));
                 body.put("connector", new JSONString(fieldValue(ciInput).trim()));
                 body.put("workflows_csv", new JSONString(fieldValue(wfInput).trim()));
@@ -1700,6 +1782,12 @@ public class Releases implements EntryPoint {
                     HTMLElement candHead = add(cand, "div", "");
                     candHead.className = "kargo-candidate-head";
                     add(candHead, "span", str(ar, "version")).className = "kargo-ver";
+                    JSONObject stStrats = obj(ar, "stage_strategies");
+                    String stStrat = stStrats != null && !str(stStrats, pid).isEmpty() ? str(stStrats, pid) : str(obj(ar, "deployment"), "strategy");
+                    if (!stStrat.isEmpty()) {
+                        String sLbl = "canary".equals(stStrat) ? "카나리" : ("blue_green".equals(stStrat) ? "블루-그린" : "롤링");
+                        add(candHead, "span", sLbl).className = "badge neutral";
+                    }
                     add(candHead, "span", releaseStateLabel(str(ar, "state"))).className = "badge " + (bool(arReady, "ready") ? "active" : "warn");
                     int passed = (int) num(arReady, "milestones_passed");
                     int total = (int) num(arReady, "milestones_total");

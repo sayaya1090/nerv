@@ -3836,6 +3836,7 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ProjectID         string                   `json:"project_id,omitempty"`
 		TargetIDs         []string                 `json:"target_ids,omitempty"`
+		StageStrategies   map[string]string        `json:"stage_strategies,omitempty"`
 		TargetRepoID      string                   `json:"target_repo_id,omitempty"`
 		ReleaseID         string                   `json:"release_id"`
 		Version           string                   `json:"version"`
@@ -3940,10 +3941,22 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	} else if projID != "" && !seenT[projID] {
 		cleanTargets = append([]string{projID}, cleanTargets...)
 	}
+	var stageStrats map[string]delivery.DeployStrategy
+	if len(req.StageStrategies) > 0 {
+		stageStrats = make(map[string]delivery.DeployStrategy, len(req.StageStrategies))
+		for k, v := range req.StageStrategies {
+			k = strings.TrimSpace(k)
+			v = strings.TrimSpace(v)
+			if k != "" && v != "" {
+				stageStrats[k] = delivery.DeployStrategy(v)
+			}
+		}
+	}
 	rel := delivery.Release{
-		ReleaseID:     relID,
-		ProjectID:     projID,
-		TargetIDs:     cleanTargets,
+		ReleaseID:       relID,
+		ProjectID:       projID,
+		TargetIDs:       cleanTargets,
+		StageStrategies: stageStrats,
 		TargetRepoID:  targetRepo,
 		Version:       ver,
 		Title:         title,
