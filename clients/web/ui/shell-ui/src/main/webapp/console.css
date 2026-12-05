@@ -5561,24 +5561,58 @@ details.md-tool-call > summary.md-tool-summary:hover {
   background: color-mix(in srgb, var(--md-sys-color-error) 16%, transparent);
   color: var(--md-sys-color-error);
 }
-.kargo-detail-card-host > .card.card-stage-done {
+.kargo-detail-card-host > md-outlined-card.card-stage-done {
   border-left: 4px solid var(--nerv-green, #16a34a);
-  background: color-mix(in srgb, var(--nerv-green, #16a34a) 4%, var(--md-sys-color-surface-container-low));
+  --md-outlined-card-container-color: color-mix(in srgb, var(--nerv-green, #16a34a) 5%, var(--md-sys-color-surface-container-low));
 }
-.kargo-detail-card-host > .card.card-stage-ready {
+.kargo-detail-card-host > md-outlined-card.card-stage-ready {
   border-left: 4px solid var(--md-sys-color-primary);
-  background: color-mix(in srgb, var(--md-sys-color-primary) 4%, var(--md-sys-color-surface-container-low));
+  --md-outlined-card-container-color: color-mix(in srgb, var(--md-sys-color-primary) 5%, var(--md-sys-color-surface-container-low));
 }
-.kargo-detail-card-host > .card.card-stage-locked {
+.kargo-detail-card-host > md-outlined-card.card-stage-locked {
   border-left: 4px dashed var(--nerv-orange, #d97706);
   opacity: 0.92;
 }
-.kargo-detail-card-host > .card.card-stage-pending {
+.kargo-detail-card-host > md-outlined-card.card-stage-pending {
   border-left: 4px solid var(--nerv-orange, #d97706);
 }
-.kargo-detail-card-host > .card.card-stage-error {
+.kargo-detail-card-host > md-outlined-card.card-stage-error {
   border-left: 4px solid var(--md-sys-color-error);
-  background: color-mix(in srgb, var(--md-sys-color-error) 4%, var(--md-sys-color-surface-container-low));
+  --md-outlined-card-container-color: color-mix(in srgb, var(--md-sys-color-error) 5%, var(--md-sys-color-surface-container-low));
+}
+.rel-detail-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 8px;
+  padding-top: 4px;
+}
+.rel-detail-footer md-text-button {
+  --md-text-button-container-height: 34px;
+  --md-text-button-label-text-size: 0.8125rem;
+  --md-text-button-leading-space: 10px;
+  --md-text-button-trailing-space: 10px;
+  --md-text-button-with-leading-icon-leading-space: 8px;
+  --md-text-button-with-leading-icon-trailing-space: 12px;
+  --md-text-button-icon-size: 16px;
+}
+.rel-detail-footer md-outlined-button {
+  --md-outlined-button-container-height: 34px;
+  --md-outlined-button-label-text-size: 0.8125rem;
+  --md-outlined-button-leading-space: 14px;
+  --md-outlined-button-trailing-space: 14px;
+  --md-outlined-button-icon-size: 16px;
+}
+.rel-detail-footer md-filled-button,
+.rel-detail-footer md-filled-tonal-button {
+  --md-filled-button-container-height: 36px;
+  --md-filled-button-label-text-size: 0.8125rem;
+  --md-filled-button-leading-space: 16px;
+  --md-filled-button-trailing-space: 16px;
+  --md-filled-button-icon-size: 16px;
+  --md-filled-tonal-button-container-height: 36px;
+  --md-filled-tonal-button-label-text-size: 0.8125rem;
 }
 .kargo-freight-line.is-muted {
   color: var(--md-sys-color-on-surface-variant);

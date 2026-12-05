@@ -2127,28 +2127,49 @@ public class Releases implements EntryPoint {
                     selectedGraphReleaseId = str(obj(selectedRow, "release"), "release_id");
                 }
 
-                HTMLElement strip = add(detailBox, "div", "");
-                strip.className = "kargo-freight-strip";
-                for (JSONObject row : selRows) {
-                    JSONObject r = obj(row, "release");
-                    String rid = str(r, "release_id");
-                    String ver = str(r, "version");
-                    String st = str(r, "state");
-                    boolean pillStageDone = !"__unassigned__".equals(selectedGraphStage) && isStageReleased(r, selectedGraphStage);
-                    boolean active = rid.equals(selectedGraphReleaseId);
-                    HTMLElement pill = add(strip, "button", "");
-                    pill.setAttribute("type", "button");
-                    pill.className = "kargo-freight-pill" + (active ? " is-selected" : "");
-                    add(pill, "strong", ver.isEmpty() ? rid : ver);
-                    add(pill, "span", rid).className = "kargo-freight-id";
-                    String pillLabel = pillStageDone ? "배포 완료" : releaseStateLabel(st);
-                    String pillTone = (pillStageDone || "released".equals(st)) ? "done" : ("rolled_back".equals(st) ? "error" : "active");
-                    add(pill, "span", pillLabel).className = "badge " + pillTone;
-                    pill.addEventListener("click", evt -> {
-                        if (rid.equals(selectedGraphReleaseId)) return;
-                        selectedGraphReleaseId = rid;
-                        refreshDetail[0].run();
-                    });
+                if (selRows.size() > 1) {
+                    HTMLElement strip = add(detailBox, "div", "");
+                    strip.className = "kargo-freight-strip";
+                    for (JSONObject row : selRows) {
+                        JSONObject r = obj(row, "release");
+                        String rid = str(r, "release_id");
+                        String ver = str(r, "version");
+                        String st = str(r, "state");
+                        String pillStage = "__unassigned__".equals(selectedGraphStage) ? "" : selectedGraphStage;
+                        boolean pillStageDone = !pillStage.isEmpty() && isStageReleased(r, pillStage);
+                        List<String> pillBlockedUps = pillStage.isEmpty() ? new ArrayList<>() : pendingUpstreamStages(r, pillStage, stageById.get(pillStage));
+                        boolean pillReady = bool(stageReadinessFor(row, pillStage), "ready");
+                        boolean active = rid.equals(selectedGraphReleaseId);
+                        HTMLElement pill = add(strip, "button", "");
+                        pill.setAttribute("type", "button");
+                        pill.className = "kargo-freight-pill" + (active ? " is-selected" : "");
+                        add(pill, "strong", ver.isEmpty() ? rid : ver);
+                        add(pill, "span", rid).className = "kargo-freight-id";
+                        String pillLabel;
+                        String pillTone;
+                        if ("rolled_back".equals(st) || "rollback_failed".equals(st)) {
+                            pillLabel = releaseStateLabel(st);
+                            pillTone = "error";
+                        } else if (pillStageDone || "released".equals(st)) {
+                            pillLabel = "배포 완료";
+                            pillTone = "done";
+                        } else if (!pillBlockedUps.isEmpty()) {
+                            pillLabel = "선행 대기";
+                            pillTone = "warn";
+                        } else if (pillReady) {
+                            pillLabel = "배포 준비";
+                            pillTone = "active";
+                        } else {
+                            pillLabel = "검증 중";
+                            pillTone = "warn";
+                        }
+                        add(pill, "span", pillLabel).className = "badge " + pillTone;
+                        pill.addEventListener("click", evt -> {
+                            if (rid.equals(selectedGraphReleaseId)) return;
+                            selectedGraphReleaseId = rid;
+                            refreshDetail[0].run();
+                        });
+                    }
                 }
 
                 HTMLElement cardHost = add(detailBox, "div", "");
@@ -2593,11 +2614,23 @@ public class Releases implements EntryPoint {
             if (canEdit || canDeploy || canRollback || canVault || canWiki || isFinalized) {
                 divider(c);
                 HTMLElement controls = add(c, "footer", "");
+                controls.className = "rel-detail-footer";
                 if (canEdit) {
-                    actionWithIcon(controls, Labels.t("releases.s110", "계획 수정"), () -> {
+                    textActionWithIcon(controls, Labels.t("releases.s110", "계획 수정"), () -> {
                         hydratedEditReleaseId = "";
                         Host.go("/releases/" + URL.encodePathSegment(relId) + "/edit");
-                    }, false, Icons.COMPASS_DRAFTING, false);
+                    }, Icons.COMPASS_DRAFTING);
+                }
+                if (isFinalized) {
+                    textAction(controls, isArchived ? "아카이브 해제" : "아카이브", () -> setReleaseArchived(relId, !isArchived));
+                }
+                if (canVault) {
+                    textActionWithIcon(controls, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),
+                            () -> Host.publishReleaseDoc(relId, "obsidian", ""), Icons.FILE_LINES);
+                }
+                if (canWiki) {
+                    textActionWithIcon(controls, Labels.t("releases.s056", "릴리즈 노트 (Confluence)"),
+                            () -> Host.publishReleaseDoc(relId, "confluence", ""), Icons.EXTERNAL_LINK);
                 }
                 if (canDeploy && !stageDone && blockedUps.isEmpty()) {
                     if (!cardStage.isEmpty()) {
@@ -2607,17 +2640,6 @@ public class Releases implements EntryPoint {
                     }
                 } else if (canRollback) {
                     actionWithIcon(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
-                }
-                if (isFinalized) {
-                    action(controls, isArchived ? "아카이브 해제" : "아카이브", () -> setReleaseArchived(relId, !isArchived), false);
-                }
-                if (canVault) {
-                    actionWithIcon(controls, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),
-                            () -> Host.publishReleaseDoc(relId, "obsidian", ""), false, Icons.FILE_LINES, false);
-                }
-                if (canWiki) {
-                    actionWithIcon(controls, Labels.t("releases.s056", "릴리즈 노트 (Confluence)"),
-                            () -> Host.publishReleaseDoc(relId, "confluence", ""), false, Icons.EXTERNAL_LINK, false);
                 }
             }
         }
