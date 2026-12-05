@@ -1037,11 +1037,7 @@ public class View {
                         driftNotice + Labels.t("view.s027", " — 승인 전 원문이 변경되었습니다")));
             }
             if (!excerpt.isEmpty()) {
-                HTMLDetailsElement det = (HTMLDetailsElement) DomGlobal.document.createElement("details");
-                det.className = "doc-reader doc-snapshot-reader";
-                add(det, "summary", Labels.t("view.s028", "검토 당시 고정 본문 스냅샷 열람"));
-                add(det, "pre", excerpt);
-                item.appendChild(det);
+                renderMarkdownDocReader(item, Labels.t("view.s028", "검토 당시 고정 본문 스냅샷 열람"), null, excerpt, "doc-snapshot-reader");
             }
         }
     }
@@ -1079,9 +1075,60 @@ public class View {
     }
 
     /**
-     * Renders GitHub-flavored Markdown prose (`**bold**`, `` `code` ``, fenced code blocks, headings,
-     * bullet/numbered lists, blockquotes, and `http(s)` links) strictly via safe DOM element construction
-     * (NEVER `innerHTML`), preventing XSS on untrusted/unverified agent output.
+     * Renders a collapsible `<details class="doc-reader">` viewer that lazily renders Markdown
+     * (including Mermaid diagrams) when opened and provides a raw-source toggle.
+     */
+    public static HTMLElement renderMarkdownDocReader(Element parent, String summaryText, Icons.Icon icon, String content, String extraClass) {
+        HTMLDetailsElement det = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        det.className = (extraClass == null || extraClass.trim().isEmpty())
+                ? "doc-reader"
+                : ("doc-reader " + extraClass.trim());
+        HTMLElement sum = add(det, "summary", "");
+        if (icon != null) Icons.inline(sum, icon);
+        add(sum, "span", summaryText == null ? "" : summaryText);
+
+        HTMLElement body = add(det, "div", "");
+        body.className = "doc-reader-body";
+        final boolean[] rendered = new boolean[]{false};
+        Runnable mountBody = () -> {
+            if (rendered[0]) return;
+            rendered[0] = true;
+            HTMLElement toolbar = add(body, "div", "");
+            toolbar.className = "doc-reader-toolbar";
+            HTMLElement toggleBtn = add(toolbar, "button", Labels.t("docReader.viewRaw", "원문 보기"));
+            toggleBtn.className = "doc-reader-toggle";
+            toggleBtn.setAttribute("type", "button");
+
+            HTMLElement mdWrap = renderMarkdown(body, content);
+            HTMLElement rawPre = add(body, "pre", content == null ? "" : content);
+            rawPre.className = "doc-reader-raw";
+            rawPre.setAttribute("hidden", "");
+
+            toggleBtn.addEventListener("click", evt -> {
+                boolean showRaw = rawPre.hasAttribute("hidden");
+                if (showRaw) {
+                    rawPre.removeAttribute("hidden");
+                    mdWrap.setAttribute("hidden", "");
+                } else {
+                    rawPre.setAttribute("hidden", "");
+                    mdWrap.removeAttribute("hidden");
+                }
+                toggleBtn.textContent = showRaw
+                        ? Labels.t("docReader.viewRendered", "서식 보기")
+                        : Labels.t("docReader.viewRaw", "원문 보기");
+            });
+        };
+        det.addEventListener("toggle", evt -> {
+            if (det.open) mountBody.run();
+        });
+        parent.appendChild(det);
+        return det;
+    }
+
+    /**
+     * Renders GitHub-flavored Markdown prose (`**bold**`, `` `code` ``, fenced code blocks, Mermaid diagrams,
+     * headings, tables, task/bullet/numbered lists, blockquotes, and `http(s)` links) strictly via safe DOM
+     * element construction (NEVER `innerHTML`), preventing XSS on untrusted/unverified agent output.
      */
     public static HTMLElement renderMarkdown(Element parent, String markdown) {
         HTMLElement rootEl = add(parent, "div", "");
@@ -1108,6 +1155,10 @@ public class View {
                     i++;
                 }
                 if (i < lines.length && lines[i].trim().startsWith("```")) i++;
+                if ("mermaid".equalsIgnoreCase(lang) || "mmd".equalsIgnoreCase(lang)) {
+                    dev.sayaya.nerv.bridge.Host.renderMermaid(rootEl, codeBuf.toString(), "");
+                    continue;
+                }
                 HTMLElement pre = add(rootEl, "pre", "");
                 pre.className = "md-code-block";
                 if (!lang.isEmpty()) pre.setAttribute("data-lang", lang);
@@ -1131,20 +1182,21 @@ public class View {
                 renderCollapsibleToolCalls(rootEl, toolLines);
                 continue;
             }
-            // 2. Horizontal rule
-            if ("---".equals(trimmed) || "***".equals(trimmed) || "___".equals(trimmed)) {
+            // 2. Horizontal rule (---, ***, ___, or longer)
+            if (isHorizontalRule(trimmed)) {
                 add(rootEl, "hr", "").className = "md-hr";
                 i++;
                 continue;
             }
-            // 3. Heading (# .. ####)
+            // 3. Heading (# .. ######)
             if (trimmed.startsWith("#")) {
                 int level = 0;
                 while (level < trimmed.length() && level < 6 && trimmed.charAt(level) == '#') level++;
                 if (level < trimmed.length() && trimmed.charAt(level) == ' ') {
-                    String tag = level <= 2 ? "h4" : "h5";
+                    String tag = level <= 2 ? "h3" : (level == 3 ? "h4" : "h5");
                     HTMLElement h = add(rootEl, tag, "");
                     h.className = "md-heading";
+                    h.setAttribute("data-level", String.valueOf(level));
                     appendInlineMarkdown(h, trimmed.substring(level + 1).trim());
                     i++;
                     continue;
@@ -1205,14 +1257,29 @@ public class View {
                 }
                 continue;
             }
-            // 5. Unordered list (- ... or * ...)
+            // 5. Unordered list (- ... or * ... or + ..., including GFM task items)
             if (isBulletItem(trimmed)) {
                 HTMLElement ul = add(rootEl, "ul", "");
                 ul.className = "md-list";
                 while (i < lines.length && isBulletItem(lines[i].trim())) {
+                    int depth = leadingIndentLevel(lines[i]);
                     String itemTxt = lines[i].trim().substring(2).trim();
                     HTMLElement li = add(ul, "li", "");
-                    appendInlineMarkdown(li, itemTxt);
+                    if (depth > 0) li.setAttribute("data-depth", String.valueOf(depth));
+                    if (itemTxt.startsWith("[ ] ") || itemTxt.startsWith("[x] ") || itemTxt.startsWith("[X] ")) {
+                        boolean checked = itemTxt.charAt(1) == 'x' || itemTxt.charAt(1) == 'X';
+                        li.className = "md-task-item";
+                        HTMLInputElement cb = (HTMLInputElement) DomGlobal.document.createElement("input");
+                        cb.type = "checkbox";
+                        cb.className = "md-task-check";
+                        cb.disabled = true;
+                        cb.checked = checked;
+                        li.appendChild(cb);
+                        HTMLElement span = add(li, "span", "");
+                        appendInlineMarkdown(span, itemTxt.substring(4).trim());
+                    } else {
+                        appendInlineMarkdown(li, itemTxt);
+                    }
                     i++;
                 }
                 continue;
@@ -1225,7 +1292,9 @@ public class View {
                     String cur = lines[i].trim();
                     int pLen = orderedPrefixLen(cur);
                     if (pLen <= 0) break;
+                    int depth = leadingIndentLevel(lines[i]);
                     HTMLElement li = add(ol, "li", "");
+                    if (depth > 0) li.setAttribute("data-depth", String.valueOf(depth));
                     appendInlineMarkdown(li, cur.substring(pLen).trim());
                     i++;
                 }
@@ -1239,7 +1308,7 @@ public class View {
                 String cur = lines[i];
                 String curTrim = cur.trim();
                 if (curTrim.isEmpty() || curTrim.startsWith("```") || curTrim.startsWith(">")
-                        || "---".equals(curTrim) || "***".equals(curTrim)
+                        || isHorizontalRule(curTrim)
                         || isBulletItem(curTrim) || orderedPrefixLen(curTrim) > 0
                         || isHeadingLine(curTrim) || isTableStart(lines, i)) {
                     break;
@@ -1251,6 +1320,33 @@ public class View {
             }
         }
         return rootEl;
+    }
+
+    private static boolean isHorizontalRule(String t) {
+        if (t == null || t.length() < 3) return false;
+        char marker = 0;
+        int count = 0;
+        for (int i = 0; i < t.length(); i++) {
+            char ch = t.charAt(i);
+            if (ch == ' ' || ch == '\t') continue;
+            if (ch != '-' && ch != '*' && ch != '_') return false;
+            if (marker == 0) marker = ch;
+            else if (ch != marker) return false;
+            count++;
+        }
+        return count >= 3;
+    }
+
+    private static int leadingIndentLevel(String line) {
+        if (line == null) return 0;
+        int spaces = 0;
+        for (int i = 0; i < line.length(); i++) {
+            char ch = line.charAt(i);
+            if (ch == ' ') spaces++;
+            else if (ch == '\t') spaces += 2;
+            else break;
+        }
+        return Math.min(4, spaces / 2);
     }
 
     private static boolean isBulletItem(String t) {
@@ -1388,13 +1484,26 @@ public class View {
                     continue;
                 }
             }
-            // Bold: **...** (supports nested `code` inside bold!)
-            if (c == '*' && i + 1 < n && text.charAt(i + 1) == '*') {
-                int end = text.indexOf("**", i + 2);
+            // Bold: **...** or __...__ (supports nested `code` inside bold!)
+            if ((c == '*' || c == '_') && i + 1 < n && text.charAt(i + 1) == c) {
+                String delim = c == '*' ? "**" : "__";
+                int end = text.indexOf(delim, i + 2);
                 if (end > i + 2) {
                     flushPlain(parent, plain);
                     HTMLElement strong = add(parent, "strong", "");
                     appendInlineMarkdown(strong, text.substring(i + 2, end));
+                    i = end + 2;
+                    continue;
+                }
+            }
+            // Strikethrough: ~~...~~
+            if (c == '~' && i + 1 < n && text.charAt(i + 1) == '~') {
+                int end = text.indexOf("~~", i + 2);
+                if (end > i + 2) {
+                    flushPlain(parent, plain);
+                    HTMLElement del = add(parent, "del", "");
+                    del.className = "md-del";
+                    appendInlineMarkdown(del, text.substring(i + 2, end));
                     i = end + 2;
                     continue;
                 }
