@@ -1915,6 +1915,11 @@ public class Releases implements EntryPoint {
             }
         }
 
+        Map<String, HTMLElement> stageNodes = new LinkedHashMap<>();
+        HTMLElement detailHost = add(section, "div", "");
+        detailHost.className = "kargo-detail-host";
+        Runnable[] refreshDetail = new Runnable[1];
+
         for (int depth = 1; depth <= maxDepth; depth++) {
             HTMLElement stCol = add(cols, "div", "");
             stCol.className = "kargo-col";
@@ -1930,10 +1935,17 @@ public class Releases implements EntryPoint {
                 HTMLElement node = add(stCol, "div", "");
                 node.className = "kargo-node kargo-stage tone-" + tone + (isSel ? " is-selected" : "");
                 node.setAttribute("data-node-id", "st:" + pid);
+                stageNodes.put(pid, node);
                 node.addEventListener("click", evt -> {
+                    if (pid.equals(selectedGraphStage)) return;
                     selectedGraphStage = pid;
                     selectedGraphReleaseId = "";
-                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                    for (Map.Entry<String, HTMLElement> ne : stageNodes.entrySet()) {
+                        if (pid.equals(ne.getKey())) ne.getValue().classList.add("is-selected");
+                        else ne.getValue().classList.remove("is-selected");
+                    }
+                    drawKargoEdges(canvas, edges, "st:" + pid);
+                    if (refreshDetail[0] != null) refreshDetail[0].run();
                 });
 
                 HTMLElement top = add(node, "div", "");
@@ -2003,6 +2015,55 @@ public class Releases implements EntryPoint {
                     }
                 }
 
+                // Collapsible per-stage verification items directly on the stage node
+                JSONObject gateRow = activeRow != null ? activeRow : liveRow;
+                if (gateRow != null) {
+                    JSONObject gr = obj(gateRow, "release");
+                    List<JSONObject> stageGates = new ArrayList<>();
+                    int gatePassed = 0;
+                    for (JSONObject m : objects(gr, "test_schedule")) {
+                        String mStage = str(m, "stage_id").trim();
+                        boolean match = "__unassigned__".equals(pid)
+                                ? mStage.isEmpty()
+                                : (pid.equals(mStage) || (mStage.isEmpty() && pid.equals(str(gr, "project_id").trim())));
+                        if (!match) continue;
+                        stageGates.add(m);
+                        String st = str(m, "status").trim();
+                        if ("passed".equals(st) || "waived".equals(st)) gatePassed++;
+                    }
+                    if (!stageGates.isEmpty()) {
+                        HTMLElement gateBox = add(node, "details", "");
+                        gateBox.className = "kargo-node-gates";
+                        gateBox.addEventListener("click", evt -> evt.stopPropagation());
+                        gateBox.addEventListener("toggle", evt -> DomGlobal.requestAnimationFrame(ts ->
+                                drawKargoEdges(canvas, edges, selectedGraphStage.isEmpty() ? "" : ("st:" + selectedGraphStage))));
+                        HTMLElement gSum = add(gateBox, "summary", "검증 항목 " + stageGates.size() + "개 (" + gatePassed + "/" + stageGates.size() + ")");
+                        gSum.className = "kargo-node-gates-sum";
+                        HTMLElement gList = add(gateBox, "ul", "");
+                        gList.className = "kargo-node-gate-list";
+                        boolean stageLockedNode = !blockingUps.isEmpty();
+                        for (JSONObject gm : stageGates) {
+                            HTMLElement li = add(gList, "li", "");
+                            li.className = "kargo-node-gate-item";
+                            String gst = str(gm, "status").trim();
+                            String gTone = stageLockedNode ? "locked"
+                                    : (("passed".equals(gst) || "waived".equals(gst)) ? "done"
+                                    : ("failed".equals(gst) ? "error"
+                                    : ("running".equals(gst) ? "active" : "warn")));
+                            String gLbl = stageLockedNode ? "선행 대기"
+                                    : ("passed".equals(gst) ? "통과"
+                                    : ("waived".equals(gst) ? "면제"
+                                    : ("failed".equals(gst) ? "실패"
+                                    : ("running".equals(gst) ? "진행중" : "대기"))));
+                            add(li, "span", "").className = "kargo-gate-dot tone-" + gTone;
+                            String gTitle = str(gm, "title").trim();
+                            if (gTitle.isEmpty()) gTitle = str(gm, "milestone_id").trim();
+                            add(li, "span", gTitle).className = "kargo-gate-name";
+                            add(li, "span", gLbl).className = "kargo-gate-st tone-" + gTone;
+                        }
+                    }
+                }
+
                 // Micro action footer on stage node (only when ready to deploy this stage)
                 if (canManage && !"__unassigned__".equals(pid)
                         && activeRow != null && bool(stageReadinessFor(activeRow, pid), "ready") && blockingUps.isEmpty()) {
@@ -2025,17 +2086,19 @@ public class Releases implements EntryPoint {
         final String selectedNodeId = selectedGraphStage.isEmpty() ? "" : ("st:" + selectedGraphStage);
         DomGlobal.requestAnimationFrame(ts -> drawKargoEdges(canvas, edges, selectedNodeId));
 
-        // Selected Stage Detail Panel directly below the graph.
-        if (!selectedGraphStage.isEmpty() && stageReleases.containsKey(selectedGraphStage)) {
+        // Selected Stage Detail Panel directly below the graph (re-rendered in-place without redrawing the whole page!)
+        refreshDetail[0] = () -> {
+            detailHost.innerHTML = "";
+            if (selectedGraphStage.isEmpty() || !stageReleases.containsKey(selectedGraphStage)) return;
             JSONObject selProj = stageById.get(selectedGraphStage);
             List<JSONObject> selRows = stageReleases.get(selectedGraphStage);
-            HTMLElement detailBox = add(section, "div", "");
+            HTMLElement detailBox = add(detailHost, "div", "");
             detailBox.className = "kargo-detail";
 
             HTMLElement detailHead = add(detailBox, "div", "");
             detailHead.className = "kargo-detail-head";
             String selTitle = "__unassigned__".equals(selectedGraphStage)
-                    ? "미지정 배포 대상"
+                    ? "미지정 배포 스테이지"
                     : (selProj != null && !str(selProj, "name").isEmpty() ? str(selProj, "name") : selectedGraphStage);
             HTMLElement dhLeft = add(detailHead, "div", "");
             dhLeft.className = "kargo-detail-title";
@@ -2049,7 +2112,6 @@ public class Releases implements EntryPoint {
                 HTMLElement emptyNote = add(detailBox, "p", "이 스테이지에 등록된 릴리즈가 아직 없습니다. 상단의 새 릴리즈 계획 패널에서 릴리즈를 등록해 보세요.");
                 emptyNote.className = "kargo-detail-empty";
             } else {
-                // Freight / Release switcher strip
                 JSONObject selectedRow = null;
                 if (!selectedGraphReleaseId.isEmpty()) {
                     for (JSONObject row : selRows) {
@@ -2072,16 +2134,20 @@ public class Releases implements EntryPoint {
                     String rid = str(r, "release_id");
                     String ver = str(r, "version");
                     String st = str(r, "state");
+                    boolean pillStageDone = !"__unassigned__".equals(selectedGraphStage) && isStageReleased(r, selectedGraphStage);
                     boolean active = rid.equals(selectedGraphReleaseId);
                     HTMLElement pill = add(strip, "button", "");
                     pill.setAttribute("type", "button");
                     pill.className = "kargo-freight-pill" + (active ? " is-selected" : "");
                     add(pill, "strong", ver.isEmpty() ? rid : ver);
                     add(pill, "span", rid).className = "kargo-freight-id";
-                    add(pill, "span", releaseStateLabel(st)).className = "badge " + ("released".equals(st) ? "done" : ("rolled_back".equals(st) ? "error" : "active"));
+                    String pillLabel = pillStageDone ? "배포 완료" : releaseStateLabel(st);
+                    String pillTone = (pillStageDone || "released".equals(st)) ? "done" : ("rolled_back".equals(st) ? "error" : "active");
+                    add(pill, "span", pillLabel).className = "badge " + pillTone;
                     pill.addEventListener("click", evt -> {
+                        if (rid.equals(selectedGraphReleaseId)) return;
                         selectedGraphReleaseId = rid;
-                        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                        refreshDetail[0].run();
                     });
                 }
 
@@ -2089,7 +2155,8 @@ public class Releases implements EntryPoint {
                 cardHost.className = "kargo-detail-card-host";
                 renderReleaseDetailCard(cardHost, selectedRow, cases, stageById, canManage, canRevert, archivedIds);
             }
-        }
+        };
+        refreshDetail[0].run();
     }
 
     private static List<String> strings(JSONObject o, String key) {
@@ -2429,11 +2496,36 @@ public class Releases implements EntryPoint {
         boolean isFinalizedRow = "released".equals(state) || "rolled_back".equals(state);
         boolean isArchived = isFinalizedRow && archivedIds.contains(relId);
         boolean isReady = bool(ready, "ready");
-        String tone = "rolled_back".equals(state) ? "error"
-                : ("released".equals(state) ? "done" : (isReady ? "active" : "warn"));
+        List<String> blockedUps = cardStage.isEmpty() ? new ArrayList<>() : pendingUpstreamStages(r, cardStage, stageById.get(cardStage));
+        boolean stageDone = !cardStage.isEmpty() && isStageReleased(r, cardStage);
+        String tone;
+        String cardBadge;
+        String stageAccentClass;
+        if ("rolled_back".equals(state) || "rollback_failed".equals(state)) {
+            tone = "error";
+            cardBadge = releaseStateLabel(state);
+            stageAccentClass = "card-stage-error";
+        } else if (stageDone || "released".equals(state)) {
+            tone = "done";
+            cardBadge = stageDone ? "✓ 배포 완료" : releaseStateLabel(state);
+            stageAccentClass = "card-stage-done";
+        } else if (!blockedUps.isEmpty()) {
+            tone = "warn";
+            cardBadge = "선행 대기 (" + String.join(", ", blockedUps) + ")";
+            stageAccentClass = "card-stage-locked";
+        } else if (isReady) {
+            tone = "active";
+            cardBadge = "배포 준비 완료";
+            stageAccentClass = "card-stage-ready";
+        } else {
+            tone = "warn";
+            cardBadge = releaseStateLabel(state);
+            stageAccentClass = "card-stage-pending";
+        }
         String relLabel = relId + " (" + str(r, "version") + ")";
         HTMLElement c = cardIn(target, relId + " / " + str(r, "version"),
-                str(r, "title"), releaseStateLabel(state), tone);
+                str(r, "title"), cardBadge, tone);
+        c.classList.add(stageAccentClass);
         if (!str(r, "target_repo_id").isEmpty()) {
             field(c, Labels.t("releases.target", "릴리즈 저장소"), str(r, "target_repo_id"));
         }
@@ -2444,7 +2536,10 @@ public class Releases implements EntryPoint {
         if (rollout != null && !str(rollout, "error").isEmpty()) add(c, "blockquote", str(rollout, "error"));
         renderCanaryReport(c, obj(row, "canary_report"));
         renderPublishedDocs(c, values(row, "published_docs"));
-        field(c, Labels.t("releases.s039", "배포 준비"), isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s029", "대기"));
+        String deployStatusText = stageDone ? "배포 완료"
+                : (!blockedUps.isEmpty() ? "선행 스테이지 대기 (" + String.join(", ", blockedUps) + ")"
+                : (isReady ? Labels.t("releases.s009", "준비 완료") : Labels.t("releases.s029", "대기")));
+        field(c, Labels.t("releases.s039", "배포 상태"), deployStatusText);
         field(c, Labels.t("releases.s040", "검증 관문"), str(ready, "milestones_passed") + " / " + str(ready, "milestones_total"));
         progress(c, num(ready, "milestones_passed"), num(ready, "milestones_total"));
         field(c, Labels.t("releases.s041", "릴리즈 일정"), str(r, "release_date"));
@@ -2455,7 +2550,7 @@ public class Releases implements EntryPoint {
             boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
             boolean inFlight = "deploying".equals(state) || "rolling_back".equals(state);
             boolean rollbackFailed = "rollback_failed".equals(state);
-            if (!isReady && !isFinalized && !inFlight && !rollbackFailed) {
+            if (!isReady && !stageDone && blockedUps.isEmpty() && !isFinalized && !inFlight && !rollbackFailed) {
                 JSONObject dep = obj(r, "deployment");
                 String defCase = dep == null ? "" : str(dep, "deploy_case_id");
                 if (defCase.isEmpty()) {
@@ -2504,16 +2599,9 @@ public class Releases implements EntryPoint {
                         Host.go("/releases/" + URL.encodePathSegment(relId) + "/edit");
                     }, false, Icons.COMPASS_DRAFTING, false);
                 }
-                if (canDeploy) {
-                    String activeStage = "__unassigned__".equals(selectedGraphStage) ? "" : selectedGraphStage;
-                    List<String> blockedUps = activeStage.isEmpty() ? new ArrayList<>() : pendingUpstreamStages(r, activeStage, stageById.get(activeStage));
-                    boolean stageDone = !activeStage.isEmpty() && isStageReleased(r, activeStage);
-                    if (stageDone) {
-                        add(controls, "span", "이 스테이지 배포 완료").className = "badge done";
-                    } else if (!blockedUps.isEmpty()) {
-                        add(controls, "span", "선행 스테이지 완료 대기 (" + String.join(", ", blockedUps) + ")").className = "badge warn";
-                    } else if (!activeStage.isEmpty()) {
-                        actionWithIcon(controls, Labels.t("releases.deployStage", "이 스테이지 배포 실행"), () -> Host.deployReleaseStage(relId, relLabel + " [" + activeStage + "]", activeStage), true, Icons.ROCKET_SOLID, false);
+                if (canDeploy && !stageDone && blockedUps.isEmpty()) {
+                    if (!cardStage.isEmpty()) {
+                        actionWithIcon(controls, Labels.t("releases.deployStage", "이 스테이지 배포 실행"), () -> Host.deployReleaseStage(relId, relLabel + " [" + cardStage + "]", cardStage), true, Icons.ROCKET_SOLID, false);
                     } else {
                         actionWithIcon(controls, Labels.t("releases.s042", "배포 실행"), () -> Host.deployRelease(relId, relLabel), true, Icons.ROCKET_SOLID, false);
                     }
