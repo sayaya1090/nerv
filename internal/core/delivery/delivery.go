@@ -267,12 +267,31 @@ type ChecklistItem struct {
 	CheckedAt string `json:"checked_at,omitempty"`
 }
 
+type MilestoneComment struct {
+	ID        string `json:"id"`
+	Author    string `json:"author"`
+	Text      string `json:"text"`
+	CreatedAt string `json:"created_at"`
+}
+
+type MilestoneAttachment struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	AddedBy string `json:"added_by,omitempty"`
+	AddedAt string `json:"added_at,omitempty"`
+}
+
 type TestMilestone struct {
-	Report       string            `json:"report,omitempty"`
-	Required     []TestRequirement `json:"required,omitempty"`
-	Covers       []string          `json:"covers,omitempty"`
-	Evidence     []TestEvidence    `json:"evidence,omitempty"`
-	Checklist    []ChecklistItem   `json:"checklist,omitempty"`
+	Report       string                `json:"report,omitempty"`
+	Required     []TestRequirement     `json:"required,omitempty"`
+	Covers       []string              `json:"covers,omitempty"`
+	Evidence     []TestEvidence        `json:"evidence,omitempty"`
+	Checklist    []ChecklistItem       `json:"checklist,omitempty"`
+	Labels       []string              `json:"labels,omitempty"`
+	Comments     []MilestoneComment    `json:"comments,omitempty"`
+	Attachments  []MilestoneAttachment `json:"attachments,omitempty"`
+	DueDate      string                `json:"due_date,omitempty"`
 	VerifyWith   string            `json:"verify_with,omitempty"`
 	Trigger      string            `json:"trigger,omitempty"`
 	Workflow     string            `json:"workflow,omitempty"`

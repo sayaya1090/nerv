@@ -1748,21 +1748,31 @@
     if (!row) return json(404, {error: "release not found"});
     const ms = (row.release.test_schedule || []).find(m => m.milestone_id === msId);
     if (!ms) return json(404, {error: "milestone not found"});
-    if (Array.isArray(body.checklist) && !String(body.status || "").trim()) {
-      ms.checklist = body.checklist.filter(it => String(it?.label || "").trim()).map((it, idx) => ({
-        id: String(it.id || `chk-${idx + 1}`),
-        label: String(it.label).trim(),
-        checked: Boolean(it.checked),
-        checked_by: it.checked ? (it.checked_by || "demo-manager") : ""
-      }));
-      if (ms.checklist.some(it => it.checked) && (!ms.status || ms.status === "pending")) {
-        ms.status = "running";
+    const hasMeta = body.owner_seat !== undefined || body.due_date !== undefined || Array.isArray(body.labels) || Boolean(String(body.add_comment || "").trim()) || Array.isArray(body.attachments) || Array.isArray(body.checklist);
+    if (hasMeta) {
+      if (body.owner_seat !== undefined) ms.owner_seat = String(body.owner_seat || "").trim();
+      if (body.due_date !== undefined) ms.due_date = String(body.due_date || "").trim();
+      if (Array.isArray(body.labels)) ms.labels = body.labels.map(s => String(s || "").trim()).filter(Boolean);
+      if (String(body.add_comment || "").trim()) {
+        ms.comments = Array.isArray(ms.comments) ? ms.comments : [];
+        ms.comments.push({id: `cmt-${ms.comments.length + 1}`, author: "demo-manager", text: String(body.add_comment).trim(), created_at: new Date().toISOString()});
       }
-      broadcast({type: "release.test_updated", zone: "secure", data: {release_id: rid}});
-      return json(200, {updated: true, release: row.release});
-    }
-    if (body.owner_seat !== undefined) {
-      ms.owner_seat = String(body.owner_seat || "").trim();
+      if (Array.isArray(body.attachments)) {
+        ms.attachments = body.attachments.filter(a => a && a.url).map((a, idx) => ({
+          id: String(a.id || `att-${idx + 1}`), title: String(a.title || a.url).trim(), url: String(a.url).trim(), added_by: a.added_by || "demo-manager"
+        }));
+      }
+      if (Array.isArray(body.checklist)) {
+        ms.checklist = body.checklist.filter(it => String(it?.label || "").trim()).map((it, idx) => ({
+          id: String(it.id || `chk-${idx + 1}`),
+          label: String(it.label).trim(),
+          checked: Boolean(it.checked),
+          checked_by: it.checked ? (it.checked_by || "demo-manager") : ""
+        }));
+        if (!ms.workflow && ms.checklist.some(it => it.checked) && (!ms.status || ms.status === "pending")) {
+          ms.status = "running";
+        }
+      }
       if (!String(body.status || "").trim()) {
         broadcast({type: "release.test_updated", zone: "secure", data: {release_id: rid}});
         return json(200, {updated: true, release: row.release});

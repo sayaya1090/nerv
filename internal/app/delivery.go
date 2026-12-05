@@ -856,10 +856,19 @@ func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, mi
 	return delivery.Release{}, port.ErrLedgerSeqConflict
 }
 
-// UpdateReleaseMilestoneChecklist updates manual checklist items on a milestone.
-// Checking any item while the milestone is pending automatically moves it to running;
-// manual pass/fail remains flexible (B-mode).
-func (s *Service) UpdateReleaseMilestoneChecklist(ctx context.Context, releaseID, milestoneID string, items []delivery.ChecklistItem, actorID string) (delivery.Release, error) {
+// MilestoneMetaPatch carries Trello-style metadata updates that apply to both manual and CI-auto gates.
+type MilestoneMetaPatch struct {
+	OwnerSeat   *string
+	DueDate     *string
+	Labels      *[]string
+	AddComment  string
+	Attachments *[]delivery.MilestoneAttachment
+	Checklist   *[]delivery.ChecklistItem
+}
+
+// UpdateReleaseMilestoneMeta updates non-status metadata (labels, comments, attachments, due date,
+// owner, checklist) on either manual or CI-automated verification gates without mutating CI status.
+func (s *Service) UpdateReleaseMilestoneMeta(ctx context.Context, releaseID, milestoneID string, patch MilestoneMetaPatch, actorID string) (delivery.Release, error) {
 	if strings.TrimSpace(actorID) == "" {
 		actorID = "local"
 	}
@@ -879,22 +888,75 @@ func (s *Service) UpdateReleaseMilestoneChecklist(ctx context.Context, releaseID
 			return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
 		}
 		found := false
+		now := time.Now().UTC().Format(time.RFC3339)
 		for i := range rel.TestSchedule {
-			if rel.TestSchedule[i].MilestoneID == milestoneID {
-				if rel.TestSchedule[i].StageID != "" && rel.StageBlockedByUpstream(rel.TestSchedule[i].StageID) {
-					return delivery.Release{}, fmt.Errorf("%w: 선행 스테이지가 배포 완료되기 전에는 %s 스테이지 검증 항목을 변경할 수 없습니다", ErrInvalidReleaseState, rel.TestSchedule[i].StageID)
+			if rel.TestSchedule[i].MilestoneID != milestoneID {
+				continue
+			}
+			m := &rel.TestSchedule[i]
+			if patch.OwnerSeat != nil {
+				m.OwnerSeat = strings.TrimSpace(*patch.OwnerSeat)
+			}
+			if patch.DueDate != nil {
+				m.DueDate = strings.TrimSpace(*patch.DueDate)
+			}
+			if patch.Labels != nil {
+				seen := make(map[string]bool, len(*patch.Labels))
+				clean := make([]string, 0, len(*patch.Labels))
+				for _, raw := range *patch.Labels {
+					lbl := strings.TrimSpace(raw)
+					if lbl != "" && !seen[lbl] {
+						seen[lbl] = true
+						clean = append(clean, lbl)
+					}
 				}
-				if rel.TestSchedule[i].Workflow != "" {
-					return delivery.Release{}, errors.New("checklist is only supported for manual verification gates")
+				m.Labels = clean
+			}
+			if txt := strings.TrimSpace(patch.AddComment); txt != "" {
+				m.Comments = append(m.Comments, delivery.MilestoneComment{
+					ID:        fmt.Sprintf("cmt-%d", len(m.Comments)+1),
+					Author:    actorID,
+					Text:      txt,
+					CreatedAt: now,
+				})
+			}
+			if patch.Attachments != nil {
+				cleanAtt := make([]delivery.MilestoneAttachment, 0, len(*patch.Attachments))
+				for idx, att := range *patch.Attachments {
+					u := delivery.SanitizeExternalHTTPURL(strings.TrimSpace(att.URL))
+					if u == "" {
+						return delivery.Release{}, errors.New("attachment requires a valid http(s) URL")
+					}
+					title := strings.TrimSpace(att.Title)
+					if title == "" {
+						title = u
+					}
+					id := strings.TrimSpace(att.ID)
+					if id == "" {
+						id = fmt.Sprintf("att-%d", idx+1)
+					}
+					addedBy := strings.TrimSpace(att.AddedBy)
+					if addedBy == "" {
+						addedBy = actorID
+					}
+					addedAt := strings.TrimSpace(att.AddedAt)
+					if addedAt == "" {
+						addedAt = now
+					}
+					cleanAtt = append(cleanAtt, delivery.MilestoneAttachment{
+						ID: id, Title: title, URL: u, AddedBy: addedBy, AddedAt: addedAt,
+					})
 				}
-				prevByID := make(map[string]delivery.ChecklistItem, len(rel.TestSchedule[i].Checklist))
-				for _, prev := range rel.TestSchedule[i].Checklist {
+				m.Attachments = cleanAtt
+			}
+			if patch.Checklist != nil {
+				prevByID := make(map[string]delivery.ChecklistItem, len(m.Checklist))
+				for _, prev := range m.Checklist {
 					prevByID[prev.ID] = prev
 				}
-				now := time.Now().UTC().Format(time.RFC3339)
-				cleaned := make([]delivery.ChecklistItem, 0, len(items))
+				cleaned := make([]delivery.ChecklistItem, 0, len(*patch.Checklist))
 				anyChecked := false
-				for idx, it := range items {
+				for idx, it := range *patch.Checklist {
 					lbl := strings.TrimSpace(it.Label)
 					if lbl == "" {
 						continue
@@ -916,14 +978,14 @@ func (s *Service) UpdateReleaseMilestoneChecklist(ctx context.Context, releaseID
 					}
 					cleaned = append(cleaned, item)
 				}
-				rel.TestSchedule[i].Checklist = cleaned
-				if anyChecked && rel.TestSchedule[i].Status == delivery.MilestonePending {
-					rel.TestSchedule[i].Status = delivery.MilestoneRunning
+				m.Checklist = cleaned
+				if m.Workflow == "" && anyChecked && m.Status == delivery.MilestonePending {
+					m.Status = delivery.MilestoneRunning
 					rel.State = delivery.ReleaseTesting
 				}
-				found = true
-				break
 			}
+			found = true
+			break
 		}
 		if !found {
 			return delivery.Release{}, fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
@@ -948,6 +1010,13 @@ func (s *Service) UpdateReleaseMilestoneChecklist(ctx context.Context, releaseID
 		return rel, nil
 	}
 	return delivery.Release{}, port.ErrLedgerSeqConflict
+}
+
+// UpdateReleaseMilestoneChecklist updates checklist items on a milestone.
+// Checking any item while a manual milestone is pending automatically moves it to running;
+// manual pass/fail remains flexible (B-mode).
+func (s *Service) UpdateReleaseMilestoneChecklist(ctx context.Context, releaseID, milestoneID string, items []delivery.ChecklistItem, actorID string) (delivery.Release, error) {
+	return s.UpdateReleaseMilestoneMeta(ctx, releaseID, milestoneID, MilestoneMetaPatch{Checklist: &items}, actorID)
 }
 
 // RequestDeployApproval queues a target-bound `deploy_approve` DecisionItem (`ref_id == releaseID`,

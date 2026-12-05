@@ -46,6 +46,15 @@ public class Releases implements EntryPoint {
     private String selectedRepo = "";
     private String selectedGraphStage = "";
     private String selectedGraphReleaseId = "";
+    private static final class CustomGateDraft {
+        String stageId = "";
+        String title = "";
+        String owner = "";
+        String labelsCsv = "";
+        String dueDate = "";
+        String checklistText = "";
+    }
+    private final List<CustomGateDraft> customPlanGates = new ArrayList<>();
     private String draggingMsRelId = "";
     private String draggingMsId = "";
     private String draggingMsStatus = "";
@@ -986,6 +995,82 @@ public class Releases implements EntryPoint {
 
         panel.appendChild(adv);
 
+        // Custom one-off manual verification gates + checklists for this release
+        HTMLElement customGatesBox = add(panel, "div", "");
+        customGatesBox.className = "rel-custom-gates";
+        HTMLElement cgHead = add(customGatesBox, "div", "");
+        cgHead.className = "rel-custom-gates-head";
+        add(cgHead, "strong", "추가 수동 검증 항목 (선택)");
+        HTMLElement cgRows = add(customGatesBox, "div", "");
+        cgRows.className = "rel-custom-gates-rows";
+        List<String> availStages = new ArrayList<>();
+        if (!selectedTargetIds.isEmpty()) {
+            availStages.addAll(selectedTargetIds);
+        } else if (!selectedProjectId.isEmpty()) {
+            availStages.add(selectedProjectId);
+        } else if (editingRel != null) {
+            availStages.addAll(strings(editingRel, "target_ids"));
+            if (availStages.isEmpty() && !str(editingRel, "project_id").isEmpty()) availStages.add(str(editingRel, "project_id"));
+        }
+        Runnable[] rebuildCustomGates = new Runnable[1];
+        rebuildCustomGates[0] = () -> {
+            cgRows.innerHTML = "";
+            for (int ci = 0; ci < customPlanGates.size(); ci++) {
+                final int idx = ci;
+                CustomGateDraft g = customPlanGates.get(ci);
+                if (g.stageId.isEmpty() && !availStages.isEmpty()) g.stageId = availStages.get(0);
+                HTMLElement row = add(cgRows, "div", "");
+                row.className = "rel-custom-gate-row";
+                HTMLElement top = add(row, "div", "");
+                top.className = "rel-custom-gate-top";
+                if (!availStages.isEmpty()) {
+                    HTMLElement stSel = add(top, "md-outlined-select", "");
+                    stSel.setAttribute("label", "스테이지");
+                    for (String sid : availStages) {
+                        HTMLElement opt = add(stSel, "md-select-option", "");
+                        opt.setAttribute("value", sid);
+                        if (sid.equals(g.stageId)) opt.setAttribute("selected", "");
+                        add(opt, "div", sid).setAttribute("slot", "headline");
+                    }
+                    setFieldValue(stSel, g.stageId);
+                    stSel.addEventListener("change", e -> g.stageId = fieldValue(stSel).trim());
+                }
+                HTMLElement ttlEl = relTextField(top, "", "검증 항목 이름", "예: DB 마이그레이션 백업 확인", Icons.CIRCLE_CHECK_SOLID);
+                if (!g.title.isEmpty()) setFieldValue(ttlEl, g.title);
+                ttlEl.addEventListener("input", e -> g.title = fieldValue(ttlEl).trim());
+                HTMLElement ownEl = relTextField(top, "", "담당자 (선택)", "이름 또는 에이전트", Icons.USERS);
+                if (!g.owner.isEmpty()) setFieldValue(ownEl, g.owner);
+                ownEl.addEventListener("input", e -> g.owner = fieldValue(ownEl).trim());
+                HTMLElement lblEl = relTextField(top, "", "라벨 (쉼표 구분)", "보안, DB, QA", Icons.SHIELD_CHECK);
+                if (!g.labelsCsv.isEmpty()) setFieldValue(lblEl, g.labelsCsv);
+                lblEl.addEventListener("input", e -> g.labelsCsv = fieldValue(lblEl).trim());
+                HTMLElement dueEl = relTextField(top, "", "마감일 (YYYY-MM-DD)", initDate, Icons.CLOCK);
+                if (!g.dueDate.isEmpty()) setFieldValue(dueEl, g.dueDate);
+                dueEl.addEventListener("input", e -> g.dueDate = fieldValue(dueEl).trim());
+                action(top, "삭제", () -> {
+                    customPlanGates.remove(idx);
+                    rebuildCustomGates[0].run();
+                }, false);
+
+                HTMLElement chkEl = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+                chkEl.setAttribute("type", "textarea");
+                chkEl.setAttribute("rows", "2");
+                chkEl.setAttribute("label", "체크리스트 (줄바꿈으로 구분, 선택)");
+                chkEl.setAttribute("placeholder", "스냅샷 백업 완료 확인\n롤백 스크립트 리허설");
+                chkEl.className = "form-span-full";
+                row.appendChild(chkEl);
+                if (!g.checklistText.isEmpty()) setFieldValue(chkEl, g.checklistText);
+                chkEl.addEventListener("input", e -> g.checklistText = fieldValue(chkEl));
+            }
+        };
+        action(cgHead, "+ 수동 검증 항목 추가", () -> {
+            CustomGateDraft g = new CustomGateDraft();
+            if (!availStages.isEmpty()) g.stageId = availStages.get(0);
+            customPlanGates.add(g);
+            rebuildCustomGates[0].run();
+        }, false);
+        rebuildCustomGates[0].run();
+
         final JSONObject targetProfile=selectedProj;
         final JSONObject previousPlan = editingRel;
         JSONObject planners = obj(payload, "release_planners");
@@ -1044,6 +1129,8 @@ public class Releases implements EntryPoint {
                 selectedCases.clear();
                 selectedRepo = "";
                 if (proposal.hasReview()) proposal.addTo(patch);
+                appendCustomGatesToPayload(patch, previousPlan, null, fieldValue(dateInput).trim());
+                customPlanGates.clear();
                 Host.updateReleasePlan(targetEditId, patch.toString());
                 Host.go("/releases");
             }, true, Icons.CIRCLE_CHECK_SOLID, false).id = "submit-new-release";
@@ -1114,6 +1201,8 @@ public class Releases implements EntryPoint {
                 body.put("issues_csv", new JSONString(fieldValue(issuesInput).trim()));
                 body.put("deploy_case_id", new JSONString(fieldValue(depCaseInput).trim()));
                 if (proposal != null) proposal.addTo(body);
+                appendCustomGatesToPayload(body, null, projects, fieldValue(dateInput).trim());
+                customPlanGates.clear();
                 planOpen = false;
                 selectedCases.clear();
                 selectedRepo = "";
@@ -1618,14 +1707,28 @@ public class Releases implements EntryPoint {
                     }
                 });
             }
-            if (!stageId.isEmpty()) {
+            List<String> cardLabels = strings(m, "labels");
+            String dueDate = str(m, "due_date").trim();
+            if (!stageId.isEmpty() || !cardLabels.isEmpty() || !dueDate.isEmpty()) {
                 HTMLElement stRow = add(card, "div", "");
                 stRow.className = "ms-stage-row";
-                HTMLElement stChip = add(stRow, "button", stageId);
-                stChip.setAttribute("type", "button");
-                stChip.className = "ms-stage-chip is-link";
-                stChip.setAttribute("title", "배포 스테이지 편집 화면으로 이동");
-                stChip.addEventListener("click", evt -> Host.go("/releases/stages/" + URL.encodePathSegment(stageId)));
+                if (!stageId.isEmpty()) {
+                    HTMLElement stChip = add(stRow, "button", stageId);
+                    stChip.setAttribute("type", "button");
+                    stChip.className = "ms-stage-chip is-link";
+                    stChip.setAttribute("title", "배포 스테이지 편집 화면으로 이동");
+                    stChip.addEventListener("click", evt -> Host.go("/releases/stages/" + URL.encodePathSegment(stageId)));
+                }
+                for (String lbl : cardLabels) {
+                    HTMLElement lc = add(stRow, "span", lbl);
+                    lc.className = "ms-label-chip " + labelColorClass(lbl);
+                }
+                if (!dueDate.isEmpty()) {
+                    String dueTone = dueDateUrgencyTone(dueDate, "passed".equals(status) || "waived".equals(status));
+                    HTMLElement dc = add(stRow, "span", dueDate);
+                    dc.className = "ms-due-chip " + dueTone;
+                    dc.setAttribute("title", "마감일: " + dueDate);
+                }
             }
             if (stageLocked) {
                 HTMLElement lockBanner = add(card, "div", "");
@@ -1667,8 +1770,37 @@ public class Releases implements EntryPoint {
                 fieldInternalLink(card, Labels.t("releases.s030", "담당자"), ownerSeat, "/seats/" + URL.encodePathSegment(ownerSeat));
             }
             List<JSONObject> checklist = objects(m, "checklist");
-            if (!checklist.isEmpty() || isManualEditable) {
-                renderMilestoneChecklist(card, relId, msId, checklist, isManualEditable);
+            if (!checklist.isEmpty()) {
+                renderMilestoneChecklist(card, relId, msId, checklist, canManage && !relFin && !stageLocked);
+            }
+            List<JSONObject> comments = objects(m, "comments");
+            List<JSONObject> attachments = objects(m, "attachments");
+            {
+                HTMLElement trelloBar = add(card, "div", "");
+                trelloBar.className = "ms-trello-bar";
+                HTMLElement metaCounts = add(trelloBar, "div", "");
+                metaCounts.className = "ms-trello-counts";
+                if (!checklist.isEmpty()) {
+                    int chkDone = 0;
+                    for (JSONObject ci : checklist) if (bool(ci, "checked")) chkDone++;
+                    HTMLElement cp = add(metaCounts, "span", "☑ " + chkDone + "/" + checklist.size());
+                    cp.className = "ms-meta-pill" + (chkDone == checklist.size() ? " is-done" : "");
+                }
+                if (!comments.isEmpty()) {
+                    add(metaCounts, "span", "💬 " + comments.size()).className = "ms-meta-pill";
+                }
+                if (!attachments.isEmpty()) {
+                    add(metaCounts, "span", "📎 " + attachments.size()).className = "ms-meta-pill";
+                }
+                final boolean modalEditable = canManage && !relFin && !stageLocked;
+                HTMLElement openModalBtn = add(trelloBar, "button", modalEditable ? "상세 / 편집" : "상세 보기");
+                openModalBtn.setAttribute("type", "button");
+                openModalBtn.className = "ms-detail-open-btn";
+                openModalBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
+                openModalBtn.addEventListener("click", evt -> {
+                    evt.stopPropagation();
+                    openMilestoneDetailModal(relId, msId, stageId, m, badge, tone, modalEditable);
+                });
             }
             field(card, Labels.t("releases.s031", "목표 일정"), str(m, "planned_date"));
             String artUri = str(m, "artifact_uri").trim();
@@ -1805,6 +1937,404 @@ public class Releases implements EntryPoint {
             }
         }
         finishKanban(lanes);
+    }
+
+    private void appendCustomGatesToPayload(JSONObject target, JSONObject existingRel, List<JSONObject> projects, String relDate) {
+        if (customPlanGates.isEmpty()) return;
+        JSONArray sched = target.get("test_schedule") != null && target.get("test_schedule").isArray() != null
+                ? target.get("test_schedule").isArray() : new JSONArray();
+        if (sched.size() == 0 && existingRel != null) {
+            for (JSONObject m : objects(existingRel, "test_schedule")) {
+                sched.set(sched.size(), m);
+            }
+        } else if (sched.size() == 0 && projects != null) {
+            // Preserve stage default manual milestones when adding custom gates on new release
+            for (JSONObject p : projects) {
+                String pid = str(p, "project_id").trim();
+                if (!selectedTargetIds.contains(pid) && !pid.equals(selectedProjectId)) continue;
+                for (JSONObject ms : objects(p, "milestones")) {
+                    if ("ci_auto".equals(str(ms, "mode"))) continue;
+                    JSONObject item = new JSONObject();
+                    item.put("milestone_id", new JSONString(str(ms, "milestone_id")));
+                    item.put("stage_id", new JSONString(pid));
+                    item.put("title", new JSONString(str(ms, "title")));
+                    item.put("planned_date", new JSONString(relDate));
+                    item.put("status", new JSONString("pending"));
+                    List<String> chk = strings(ms, "checklist");
+                    if (!chk.isEmpty()) {
+                        JSONArray ca = new JSONArray();
+                        for (int k = 0; k < chk.size(); k++) {
+                            JSONObject co = new JSONObject();
+                            co.put("id", new JSONString("chk-" + (k + 1)));
+                            co.put("label", new JSONString(chk.get(k)));
+                            co.put("checked", com.google.gwt.json.client.JSONBoolean.getInstance(false));
+                            ca.set(k, co);
+                        }
+                        item.put("checklist", ca);
+                    }
+                    sched.set(sched.size(), item);
+                }
+            }
+        }
+        int seq = sched.size() + 1;
+        for (CustomGateDraft g : customPlanGates) {
+            if (g.title == null || g.title.trim().isEmpty()) continue;
+            JSONObject mo = new JSONObject();
+            mo.put("milestone_id", new JSONString("custom-" + seq++));
+            if (!g.stageId.isEmpty()) mo.put("stage_id", new JSONString(g.stageId));
+            mo.put("title", new JSONString(g.title.trim()));
+            if (!g.owner.isEmpty()) mo.put("owner_seat", new JSONString(g.owner.trim()));
+            mo.put("planned_date", new JSONString(relDate));
+            if (!g.dueDate.isEmpty()) mo.put("due_date", new JSONString(g.dueDate.trim()));
+            mo.put("status", new JSONString("pending"));
+            if (!g.labelsCsv.isEmpty()) {
+                JSONArray la = new JSONArray();
+                for (String raw : g.labelsCsv.split(",")) {
+                    String t = raw.trim();
+                    if (!t.isEmpty()) la.set(la.size(), new JSONString(t));
+                }
+                if (la.size() > 0) mo.put("labels", la);
+            }
+            if (!g.checklistText.trim().isEmpty()) {
+                JSONArray ca = new JSONArray();
+                int ci = 0;
+                for (String line : g.checklistText.split("\\r?\\n")) {
+                    String t = line.trim();
+                    if (t.isEmpty()) continue;
+                    JSONObject co = new JSONObject();
+                    co.put("id", new JSONString("chk-" + (++ci)));
+                    co.put("label", new JSONString(t));
+                    co.put("checked", com.google.gwt.json.client.JSONBoolean.getInstance(false));
+                    ca.set(ca.size(), co);
+                }
+                if (ca.size() > 0) mo.put("checklist", ca);
+            }
+            sched.set(sched.size(), mo);
+        }
+        if (sched.size() > 0) {
+            target.put("test_schedule", sched);
+        }
+    }
+
+    private static String labelColorClass(String label) {
+        if (label == null) return "tone-neutral";
+        String l = label.trim().toLowerCase();
+        if (l.contains("보안") || l.contains("sec") || l.contains("긴급") || l.contains("hotfix")) return "tone-error";
+        if (l.contains("qa") || l.contains("테스트") || l.contains("test")) return "tone-blue";
+        if (l.contains("db") || l.contains("마이그레이션") || l.contains("data")) return "tone-amber";
+        if (l.contains("성능") || l.contains("perf")) return "tone-purple";
+        if (l.contains("인프라") || l.contains("infra") || l.contains("ops")) return "tone-teal";
+        return "tone-neutral";
+    }
+
+    private static String dueDateUrgencyTone(String dueDate, boolean done) {
+        if (done || dueDate == null || dueDate.length() < 10) return "is-normal";
+        String today = currentIsoDate();
+        int cmp = dueDate.substring(0, 10).compareTo(today);
+        if (cmp < 0) return "is-overdue";
+        if (cmp == 0) return "is-soon";
+        return "is-normal";
+    }
+
+    private static native String currentIsoDate() /*-{
+        var d = new Date();
+        var y = d.getFullYear();
+        var m = String(d.getMonth() + 1); if (m.length < 2) m = "0" + m;
+        var day = String(d.getDate()); if (day.length < 2) day = "0" + day;
+        return y + "-" + m + "-" + day;
+    }-*/;
+
+    private void openMilestoneDetailModal(String relId, String msId, String stageId, JSONObject m, String badgeText, String badgeTone, boolean editable) {
+        Element existing = DomGlobal.document.getElementById("ms-detail-modal");
+        if (existing != null) existing.remove();
+
+        HTMLElement backdrop = (HTMLElement) DomGlobal.document.createElement("div");
+        backdrop.id = "ms-detail-modal";
+        backdrop.className = "ms-modal-backdrop";
+        Runnable close = () -> {
+            if (backdrop.parentNode != null) backdrop.parentNode.removeChild(backdrop);
+        };
+        backdrop.addEventListener("click", evt -> {
+            if (evt.target == backdrop) close.run();
+        });
+
+        HTMLElement modal = add(backdrop, "div", "");
+        modal.className = "ms-modal";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+
+        HTMLElement head = add(modal, "header", "");
+        head.className = "ms-modal-head";
+        HTMLElement headLeft = add(head, "div", "");
+        headLeft.className = "ms-modal-title-wrap";
+        HTMLElement subMeta = add(headLeft, "div", "");
+        subMeta.className = "ms-modal-sub";
+        if (!stageId.isEmpty()) add(subMeta, "span", stageId).className = "ms-stage-chip";
+        add(subMeta, "code", relId + " / " + msId);
+        add(subMeta, "span", badgeText).className = "badge " + badgeTone;
+        add(headLeft, "h3", str(m, "title").isEmpty() ? msId : str(m, "title"));
+        HTMLElement closeBtn = add(head, "button", "×");
+        closeBtn.setAttribute("type", "button");
+        closeBtn.className = "ms-modal-close";
+        closeBtn.setAttribute("aria-label", "닫기");
+        closeBtn.addEventListener("click", evt -> close.run());
+
+        HTMLElement body = add(modal, "div", "");
+        body.className = "ms-modal-body";
+
+        // 1. Assignee + Due Date row
+        HTMLElement metaGrid = add(body, "div", "");
+        metaGrid.className = "ms-modal-meta-grid";
+        HTMLElement ownerWrap = add(metaGrid, "label", "");
+        ownerWrap.className = "ms-modal-field";
+        add(ownerWrap, "span", "담당자");
+        HTMLInputElement ownerIn = (HTMLInputElement) DomGlobal.document.createElement("input");
+        ownerIn.type = "text";
+        ownerIn.className = "ms-owner-input";
+        ownerIn.value = str(m, "owner_seat").trim();
+        ownerIn.placeholder = "담당자 이름 또는 에이전트";
+        ownerIn.disabled = !editable;
+        if (editable) {
+            final String[] lastOwner = new String[]{ownerIn.value};
+            ownerIn.addEventListener("blur", evt -> {
+                String v = ownerIn.value == null ? "" : ownerIn.value.trim();
+                if (!v.equals(lastOwner[0])) {
+                    lastOwner[0] = v;
+                    JSONObject p = new JSONObject();
+                    p.put("owner_seat", new JSONString(v));
+                    Host.updateMilestoneMeta(relId, msId, p.toString());
+                }
+            });
+        }
+        ownerWrap.appendChild(ownerIn);
+
+        HTMLElement dueWrap = add(metaGrid, "label", "");
+        dueWrap.className = "ms-modal-field";
+        add(dueWrap, "span", "마감일");
+        HTMLInputElement dueIn = (HTMLInputElement) DomGlobal.document.createElement("input");
+        dueIn.type = "date";
+        dueIn.className = "ms-owner-input";
+        dueIn.value = str(m, "due_date").trim();
+        dueIn.disabled = !editable;
+        if (editable) {
+            dueIn.addEventListener("change", evt -> {
+                JSONObject p = new JSONObject();
+                p.put("due_date", new JSONString(dueIn.value == null ? "" : dueIn.value.trim()));
+                Host.updateMilestoneMeta(relId, msId, p.toString());
+            });
+        }
+        dueWrap.appendChild(dueIn);
+
+        // 2. Labels section (works on BOTH manual and CI-auto!)
+        HTMLElement lblSec = add(body, "section", "");
+        lblSec.className = "ms-modal-section";
+        add(lblSec, "h4", "라벨");
+        Set<String> activeLabels = new LinkedHashSet<>(strings(m, "labels"));
+        HTMLElement lblWrap = add(lblSec, "div", "");
+        lblWrap.className = "ms-modal-labels";
+        Runnable saveLabels = () -> {
+            JSONArray la = new JSONArray();
+            int idx = 0;
+            for (String l : activeLabels) la.set(idx++, new JSONString(l));
+            JSONObject p = new JSONObject();
+            p.put("labels", la);
+            Host.updateMilestoneMeta(relId, msId, p.toString());
+        };
+        Runnable[] rebuildLabels = new Runnable[1];
+        rebuildLabels[0] = () -> {
+            lblWrap.innerHTML = "";
+            Set<String> allChoices = new LinkedHashSet<>(java.util.Arrays.asList("보안", "QA", "DB", "성능", "인프라", "긴급"));
+            allChoices.addAll(activeLabels);
+            for (String choice : allChoices) {
+                boolean on = activeLabels.contains(choice);
+                if (!editable && !on) continue;
+                HTMLElement chip = add(lblWrap, "button", (on ? "✓ " : "+ ") + choice);
+                chip.setAttribute("type", "button");
+                chip.className = "ms-label-chip " + labelColorClass(choice) + (on ? " is-active" : " is-inactive");
+                if (editable) {
+                    chip.addEventListener("click", evt -> {
+                        if (activeLabels.contains(choice)) activeLabels.remove(choice);
+                        else activeLabels.add(choice);
+                        rebuildLabels[0].run();
+                        saveLabels.run();
+                    });
+                }
+            }
+            if (editable) {
+                HTMLInputElement customLbl = (HTMLInputElement) DomGlobal.document.createElement("input");
+                customLbl.type = "text";
+                customLbl.className = "ms-chk-add ms-label-custom-in";
+                customLbl.placeholder = "+ 커스텀 라벨 (Enter)";
+                customLbl.addEventListener("keydown", evt -> {
+                    KeyboardEvent ke = (KeyboardEvent) evt;
+                    if ("Enter".equals(ke.key)) {
+                        ke.preventDefault();
+                        String v = customLbl.value == null ? "" : customLbl.value.trim();
+                        if (!v.isEmpty()) {
+                            activeLabels.add(v);
+                            rebuildLabels[0].run();
+                            saveLabels.run();
+                        }
+                    }
+                });
+                lblWrap.appendChild(customLbl);
+            }
+        };
+        rebuildLabels[0].run();
+
+        // 3. Checklist section (works on BOTH manual and CI-auto!)
+        HTMLElement chkSec = add(body, "section", "");
+        chkSec.className = "ms-modal-section";
+        renderMilestoneChecklist(chkSec, relId, msId, objects(m, "checklist"), editable);
+
+        // 4. Attachments section (external links)
+        HTMLElement attSec = add(body, "section", "");
+        attSec.className = "ms-modal-section";
+        add(attSec, "h4", "첨부 링크");
+        List<JSONObject> atts = new ArrayList<>();
+        for (JSONObject a : objects(m, "attachments")) {
+            JSONObject copy = new JSONObject();
+            copy.put("id", new JSONString(str(a, "id")));
+            copy.put("title", new JSONString(str(a, "title")));
+            copy.put("url", new JSONString(str(a, "url")));
+            atts.add(copy);
+        }
+        HTMLElement attList = add(attSec, "div", "");
+        attList.className = "ms-att-list";
+        Runnable saveAtts = () -> {
+            JSONArray aa = new JSONArray();
+            for (int i = 0; i < atts.size(); i++) aa.set(i, atts.get(i));
+            JSONObject p = new JSONObject();
+            p.put("attachments", aa);
+            Host.updateMilestoneMeta(relId, msId, p.toString());
+        };
+        Runnable[] rebuildAtts = new Runnable[1];
+        rebuildAtts[0] = () -> {
+            attList.innerHTML = "";
+            if (atts.isEmpty()) {
+                add(attList, "span", "등록된 첨부 링크가 없습니다.").className = "ms-empty-muted";
+            }
+            for (int i = 0; i < atts.size(); i++) {
+                final int pos = i;
+                JSONObject a = atts.get(i);
+                String u = str(a, "url");
+                String t = str(a, "title").isEmpty() ? u : str(a, "title");
+                HTMLElement row = add(attList, "div", "");
+                row.className = "ms-att-item";
+                if (isSafeHttpUrl(u)) {
+                    HTMLElement link = add(row, "a", "📎 " + t);
+                    link.setAttribute("href", u);
+                    link.setAttribute("target", "_blank");
+                    link.setAttribute("rel", "noopener noreferrer");
+                } else {
+                    add(row, "span", "📎 " + t);
+                }
+                if (editable) {
+                    HTMLElement del = add(row, "button", "×");
+                    del.setAttribute("type", "button");
+                    del.className = "ms-chk-del";
+                    del.addEventListener("click", evt -> {
+                        atts.remove(pos);
+                        rebuildAtts[0].run();
+                        saveAtts.run();
+                    });
+                }
+            }
+        };
+        rebuildAtts[0].run();
+        if (editable) {
+            HTMLElement attForm = add(attSec, "div", "");
+            attForm.className = "ms-att-form";
+            HTMLInputElement attTitle = (HTMLInputElement) DomGlobal.document.createElement("input");
+            attTitle.type = "text";
+            attTitle.className = "ms-owner-input";
+            attTitle.placeholder = "링크 제목 (예: 대시보드)";
+            HTMLInputElement attUrl = (HTMLInputElement) DomGlobal.document.createElement("input");
+            attUrl.type = "url";
+            attUrl.className = "ms-owner-input";
+            attUrl.placeholder = "https://...";
+            HTMLElement attBtn = add(attForm, "button", "첨부");
+            attBtn.setAttribute("type", "button");
+            attBtn.className = "ms-detail-open-btn";
+            attBtn.addEventListener("click", evt -> {
+                String u = attUrl.value == null ? "" : attUrl.value.trim();
+                if (!isSafeHttpUrl(u)) { attUrl.focus(); return; }
+                String t = attTitle.value == null ? "" : attTitle.value.trim();
+                JSONObject na = new JSONObject();
+                na.put("id", new JSONString("att-" + (atts.size() + 1) + "-" + System.currentTimeMillis()));
+                na.put("title", new JSONString(t.isEmpty() ? u : t));
+                na.put("url", new JSONString(u));
+                atts.add(na);
+                attTitle.value = "";
+                attUrl.value = "";
+                rebuildAtts[0].run();
+                saveAtts.run();
+            });
+            attForm.appendChild(attTitle);
+            attForm.appendChild(attUrl);
+            attForm.appendChild(attBtn);
+        }
+
+        // 5. Comments / Activity Log section
+        HTMLElement cmtSec = add(body, "section", "");
+        cmtSec.className = "ms-modal-section";
+        add(cmtSec, "h4", "코멘트 / 진행 메모");
+        List<JSONObject> comments = new ArrayList<>(objects(m, "comments"));
+        HTMLElement cmtList = add(cmtSec, "div", "");
+        cmtList.className = "ms-cmt-list";
+        Runnable[] rebuildCmts = new Runnable[1];
+        rebuildCmts[0] = () -> {
+            cmtList.innerHTML = "";
+            if (comments.isEmpty()) {
+                add(cmtList, "span", "작성된 코멘트가 없습니다.").className = "ms-empty-muted";
+            }
+            for (JSONObject c : comments) {
+                HTMLElement item = add(cmtList, "div", "");
+                item.className = "ms-cmt-item";
+                HTMLElement ch = add(item, "div", "");
+                ch.className = "ms-cmt-head";
+                add(ch, "strong", str(c, "author").isEmpty() ? "operator" : str(c, "author"));
+                String ts = str(c, "created_at");
+                if (ts.length() > 16) ts = ts.substring(0, 16).replace("T", " ");
+                if (!ts.isEmpty()) add(ch, "span", ts).className = "ms-cmt-time";
+                add(item, "p", str(c, "text")).className = "ms-cmt-text";
+            }
+        };
+        rebuildCmts[0].run();
+        if (editable) {
+            HTMLElement cmtForm = add(cmtSec, "div", "");
+            cmtForm.className = "ms-cmt-form";
+            HTMLInputElement cmtIn = (HTMLInputElement) DomGlobal.document.createElement("input");
+            cmtIn.type = "text";
+            cmtIn.className = "ms-owner-input";
+            cmtIn.placeholder = "코멘트 또는 진행 메모 입력 (Enter)";
+            HTMLElement cmtBtn = add(cmtForm, "button", "등록");
+            cmtBtn.setAttribute("type", "button");
+            cmtBtn.className = "ms-detail-open-btn";
+            Runnable postComment = () -> {
+                String txt = cmtIn.value == null ? "" : cmtIn.value.trim();
+                if (txt.isEmpty()) return;
+                JSONObject nc = new JSONObject();
+                nc.put("author", new JSONString("나"));
+                nc.put("text", new JSONString(txt));
+                nc.put("created_at", new JSONString(currentIsoDate()));
+                comments.add(nc);
+                cmtIn.value = "";
+                rebuildCmts[0].run();
+                JSONObject p = new JSONObject();
+                p.put("add_comment", new JSONString(txt));
+                Host.updateMilestoneMeta(relId, msId, p.toString());
+            };
+            cmtBtn.addEventListener("click", evt -> postComment.run());
+            cmtIn.addEventListener("keydown", evt -> {
+                KeyboardEvent ke = (KeyboardEvent) evt;
+                if ("Enter".equals(ke.key)) { ke.preventDefault(); postComment.run(); }
+            });
+            cmtForm.appendChild(cmtIn);
+            cmtForm.appendChild(cmtBtn);
+        }
+
+        DomGlobal.document.body.appendChild(backdrop);
     }
 
     private void renderMilestoneChecklist(HTMLElement card, String relId, String msId, List<JSONObject> initialItems, boolean editable) {

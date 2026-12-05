@@ -4386,12 +4386,16 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req struct {
-		Status          string                   `json:"status"`
-		OwnerSeat       *string                  `json:"owner_seat,omitempty"`
-		Checklist       []delivery.ChecklistItem `json:"checklist,omitempty"`
-		Evidence        []delivery.TestEvidence  `json:"evidence,omitempty"`
-		ArtifactURI     string                   `json:"artifact_uri,omitempty"`
-		WaiveDecisionID string                   `json:"waive_decision_id,omitempty"`
+		Status          string                         `json:"status"`
+		OwnerSeat       *string                        `json:"owner_seat,omitempty"`
+		DueDate         *string                        `json:"due_date,omitempty"`
+		Labels          *[]string                      `json:"labels,omitempty"`
+		AddComment      string                         `json:"add_comment,omitempty"`
+		Attachments     *[]delivery.MilestoneAttachment `json:"attachments,omitempty"`
+		Checklist       *[]delivery.ChecklistItem      `json:"checklist,omitempty"`
+		Evidence        []delivery.TestEvidence        `json:"evidence,omitempty"`
+		ArtifactURI     string                         `json:"artifact_uri,omitempty"`
+		WaiveDecisionID string                         `json:"waive_decision_id,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -4401,13 +4405,26 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 		uri string
 		err error
 	)
-	if req.Checklist != nil && strings.TrimSpace(req.Status) == "" {
-		rel, err = s.svc.UpdateReleaseMilestoneChecklist(r.Context(), releaseID, milestoneID, req.Checklist, s.webActorID(r))
-	} else if req.OwnerSeat != nil && strings.TrimSpace(req.Status) == "" {
-		rel, err = s.svc.UpdateReleaseMilestoneOwner(r.Context(), releaseID, milestoneID, *req.OwnerSeat, s.webActorID(r))
+	hasMeta := req.OwnerSeat != nil || req.DueDate != nil || req.Labels != nil || strings.TrimSpace(req.AddComment) != "" || req.Attachments != nil || req.Checklist != nil
+	if hasMeta && strings.TrimSpace(req.Status) == "" {
+		rel, err = s.svc.UpdateReleaseMilestoneMeta(r.Context(), releaseID, milestoneID, app.MilestoneMetaPatch{
+			OwnerSeat:   req.OwnerSeat,
+			DueDate:     req.DueDate,
+			Labels:      req.Labels,
+			AddComment:  req.AddComment,
+			Attachments: req.Attachments,
+			Checklist:   req.Checklist,
+		}, s.webActorID(r))
 	} else {
-		if req.OwnerSeat != nil {
-			_, _ = s.svc.UpdateReleaseMilestoneOwner(r.Context(), releaseID, milestoneID, *req.OwnerSeat, s.webActorID(r))
+		if hasMeta {
+			_, _ = s.svc.UpdateReleaseMilestoneMeta(r.Context(), releaseID, milestoneID, app.MilestoneMetaPatch{
+				OwnerSeat:   req.OwnerSeat,
+				DueDate:     req.DueDate,
+				Labels:      req.Labels,
+				AddComment:  req.AddComment,
+				Attachments: req.Attachments,
+				Checklist:   req.Checklist,
+			}, s.webActorID(r))
 		}
 		rel, uri, err = s.svc.UpdateReleaseMilestone(
 			r.Context(),
