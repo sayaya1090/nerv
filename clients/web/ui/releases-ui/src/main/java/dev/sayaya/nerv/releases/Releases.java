@@ -1709,7 +1709,8 @@ public class Releases implements EntryPoint {
             }
             List<String> cardLabels = strings(m, "labels");
             String dueDate = str(m, "due_date").trim();
-            if (!stageId.isEmpty() || !cardLabels.isEmpty() || !dueDate.isEmpty()) {
+            final boolean modalEditable = canManage && !relFin && !stageLocked;
+            {
                 HTMLElement stRow = add(card, "div", "");
                 stRow.className = "ms-stage-row";
                 if (!stageId.isEmpty()) {
@@ -1729,6 +1730,14 @@ public class Releases implements EntryPoint {
                     dc.className = "ms-due-chip " + dueTone;
                     dc.setAttribute("title", "마감일: " + dueDate);
                 }
+                HTMLElement openModalBtn = add(stRow, "button", modalEditable ? "상세 / 편집" : "상세 보기");
+                openModalBtn.setAttribute("type", "button");
+                openModalBtn.className = "ms-detail-open-btn ms-stage-row-action";
+                openModalBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
+                openModalBtn.addEventListener("click", evt -> {
+                    evt.stopPropagation();
+                    openMilestoneDetailModal(relId, msId, stageId, m, badge, tone, modalEditable);
+                });
             }
             if (stageLocked) {
                 HTMLElement lockBanner = add(card, "div", "");
@@ -1771,36 +1780,21 @@ public class Releases implements EntryPoint {
             }
             List<JSONObject> checklist = objects(m, "checklist");
             if (!checklist.isEmpty()) {
-                renderMilestoneChecklist(card, relId, msId, checklist, canManage && !relFin && !stageLocked);
+                renderMilestoneChecklist(card, relId, msId, checklist, modalEditable);
             }
             List<JSONObject> comments = objects(m, "comments");
             List<JSONObject> attachments = objects(m, "attachments");
-            {
+            if (!comments.isEmpty() || !attachments.isEmpty()) {
                 HTMLElement trelloBar = add(card, "div", "");
                 trelloBar.className = "ms-trello-bar";
                 HTMLElement metaCounts = add(trelloBar, "div", "");
                 metaCounts.className = "ms-trello-counts";
-                if (!checklist.isEmpty()) {
-                    int chkDone = 0;
-                    for (JSONObject ci : checklist) if (bool(ci, "checked")) chkDone++;
-                    HTMLElement cp = add(metaCounts, "span", "☑ " + chkDone + "/" + checklist.size());
-                    cp.className = "ms-meta-pill" + (chkDone == checklist.size() ? " is-done" : "");
-                }
                 if (!comments.isEmpty()) {
                     add(metaCounts, "span", "💬 " + comments.size()).className = "ms-meta-pill";
                 }
                 if (!attachments.isEmpty()) {
                     add(metaCounts, "span", "📎 " + attachments.size()).className = "ms-meta-pill";
                 }
-                final boolean modalEditable = canManage && !relFin && !stageLocked;
-                HTMLElement openModalBtn = add(trelloBar, "button", modalEditable ? "상세 / 편집" : "상세 보기");
-                openModalBtn.setAttribute("type", "button");
-                openModalBtn.className = "ms-detail-open-btn";
-                openModalBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
-                openModalBtn.addEventListener("click", evt -> {
-                    evt.stopPropagation();
-                    openMilestoneDetailModal(relId, msId, stageId, m, badge, tone, modalEditable);
-                });
             }
             field(card, Labels.t("releases.s031", "목표 일정"), str(m, "planned_date"));
             String artUri = str(m, "artifact_uri").trim();
