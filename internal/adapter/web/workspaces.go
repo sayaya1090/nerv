@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -558,17 +559,43 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, 500, "cannot read workspace cases")
 			return
 		}
+		releasedCases := map[string]bool{}
+		for _, rel := range rels {
+			if rel.State == delivery.ReleaseReleased {
+				for _, cid := range rel.IncludedCases {
+					releasedCases[cid] = true
+				}
+			}
+		}
 		visibleCases := map[string]bool{}
-		cases := []map[string]string{}
+		cases := []map[string]any{}
 		for _, id := range caseIDs {
 			c, err := s.svc.LoadCase(r.Context(), id)
 			if err != nil {
 				writeJSONError(w, 500, "cannot read workspace case")
 				return
 			}
-			if c != nil && c.WorkspaceID == current.ID && (z == zone.Secure || c.Zone == z) {
+			if c != nil && !c.IsDismissedProposal() && c.WorkspaceID == current.ID && (z == zone.Secure || c.Zone == z) {
 				visibleCases[c.ID] = true
-				cases = append(cases, map[string]string{"case_id": c.ID, "goal": c.Goal, "state": string(c.State), "zone": string(c.Zone)})
+				repoID := ""
+				if c.AssignedSeat != "" {
+					if st, ok := wsSeats[c.AssignedSeat]; ok {
+						repoID = strings.TrimSpace(st.RepoID)
+						if repoID == "" && strings.TrimSpace(st.Folder) != "" {
+							repoID = filepath.Base(strings.TrimSpace(st.Folder))
+						}
+					}
+				}
+				arch := s.svc.GetCaseArchive(c.ID, z, c.Zone)
+				cases = append(cases, map[string]any{
+					"case_id":  c.ID,
+					"goal":     c.Goal,
+					"state":    string(c.State),
+					"zone":     string(c.Zone),
+					"repo_id":  repoID,
+					"archived": arch.Archived,
+					"released": releasedCases[c.ID],
+				})
 			}
 		}
 		items := []map[string]string{}
