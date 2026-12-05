@@ -419,9 +419,39 @@ final class ReleaseProjects {
                 Labels.t("auth.workspace", "워크스페이스"), initialWorkspace, workspaceIds, true);
         String initId = isUpdate ? str(editing, "project_id").trim() : slugify(initRepo);
         String initName = isUpdate ? str(editing, "name").trim() : initRepo;
-        HTMLElement nameInput = textField(basicGrid, "proj-name", Labels.t("releases.proj.name", "배포 대상 이름"), "예: 일본 운영", initName);
-        HTMLElement idInput = textField(basicGrid, "proj-id", Labels.t("releases.proj.id", "배포 대상 ID"), "예: jp-prod", initId);
+        HTMLElement nameInput = textField(basicGrid, "proj-name", Labels.t("releases.proj.name", "스테이지 이름"), "예: 일본 운영", initName);
+        HTMLElement idInput = textField(basicGrid, "proj-id", Labels.t("releases.proj.id", "스테이지 ID"), "예: jp-prod", initId);
         if (isUpdate) idInput.setAttribute("disabled", "disabled");
+
+        final Set<String> selectedUpstreams = new LinkedHashSet<>();
+        if (isUpdate) selectedUpstreams.addAll(strings(editing, "upstream_targets"));
+        List<JSONObject> otherTargets = new ArrayList<>();
+        for (JSONObject p : objects(payload, "projects")) {
+            String otherId = str(p, "project_id").trim();
+            if (!otherId.isEmpty() && (!isUpdate || !otherId.equals(initId))) {
+                otherTargets.add(p);
+            }
+        }
+        if (!otherTargets.isEmpty()) {
+            HTMLElement upWrap = add(basicGrid, "div", "");
+            upWrap.className = "proj-field-with-chips form-span-full";
+            add(upWrap, "div", Labels.t("releases.proj.upstreams", "선행 스테이지 (선택 - 지정한 스테이지가 먼저 배포 완료되어야 승격)")).className = "proj-meta-label";
+            HTMLElement chipSet = add(upWrap, "md-chip-set", "");
+            chipSet.id = "proj-upstream-targets";
+            for (JSONObject ot : otherTargets) {
+                String otId = str(ot, "project_id").trim();
+                String otName = str(ot, "name").trim();
+                String otEnv = str(ot, "default_environment").trim();
+                HTMLElement chip = add(chipSet, "md-filter-chip", "");
+                String lbl = (otName.isEmpty() ? otId : otName) + " (" + otId + (otEnv.isEmpty() ? "" : " / " + otEnv) + ")";
+                chip.setAttribute("label", lbl);
+                if (selectedUpstreams.contains(otId)) chip.setAttribute("selected", "");
+                chip.addEventListener("click", evt -> {
+                    if (selectedUpstreams.contains(otId)) selectedUpstreams.remove(otId);
+                    else selectedUpstreams.add(otId);
+                });
+            }
+        }
 
         // === SMART RECOMMENDATION SUMMARY & 1-CLICK PRESETS ===
         HTMLElement recBox = add(form, "div", "");
@@ -465,37 +495,7 @@ final class ReleaseProjects {
                     "15", initCanaryWin > 0 ? String.valueOf(initCanaryWin) : "15")
                 : null;
 
-        final Set<String> selectedUpstreams = new LinkedHashSet<>();
-        if (isUpdate) selectedUpstreams.addAll(strings(editing, "upstream_targets"));
-        List<JSONObject> otherTargets = new ArrayList<>();
-        for (JSONObject p : objects(payload, "projects")) {
-            String otherId = str(p, "project_id").trim();
-            if (!otherId.isEmpty() && !otherId.equals(initId)) {
-                otherTargets.add(p);
-            }
-        }
-        if (!otherTargets.isEmpty()) {
-            HTMLElement upWrap = add(deployGrid, "div", "");
-            upWrap.className = "proj-field-with-chips form-span-full";
-            add(upWrap, "div", Labels.t("releases.proj.upstreams", "선행 배포 대상 (전후관계 - 이 대상들이 먼저 배포된 뒤 승격)")).className = "proj-meta-label";
-            HTMLElement chipSet = add(upWrap, "md-chip-set", "");
-            chipSet.id = "proj-upstream-targets";
-            for (JSONObject ot : otherTargets) {
-                String otId = str(ot, "project_id").trim();
-                String otName = str(ot, "name").trim();
-                String otEnv = str(ot, "default_environment").trim();
-                HTMLElement chip = add(chipSet, "md-filter-chip", "");
-                String lbl = (otName.isEmpty() ? otId : otName) + " (" + otId + (otEnv.isEmpty() ? "" : " / " + otEnv) + ")";
-                chip.setAttribute("label", lbl);
-                if (selectedUpstreams.contains(otId)) chip.setAttribute("selected", "");
-                chip.addEventListener("click", evt -> {
-                    if (selectedUpstreams.contains(otId)) selectedUpstreams.remove(otId);
-                    else selectedUpstreams.add(otId);
-                });
-            }
-        }
-
-        HTMLElement descInput = textField(deployGrid, "proj-desc", Labels.t("releases.proj.descRequired", "배포 대상 설명 (필수)"),
+        HTMLElement descInput = textField(deployGrid, "proj-desc", Labels.t("releases.proj.descRequired", "스테이지 설명 (필수)"),
                 "서비스 릴리즈 범위, 환경 특성, 배포 시 주의사항을 적어주세요 (에이전트 테스트 계획 제안에 활용)", isUpdate ? str(editing, "description").trim() : "");
         descInput.classList.add("form-span-full");
 
