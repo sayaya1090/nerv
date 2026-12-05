@@ -353,9 +353,6 @@ func (s *Server) followReleaseRollouts(ctx context.Context, frames <-chan any) {
 			if updated.State == delivery.ReleaseReadyForDeploy {
 				s.watchReleaseTests(updated.ReleaseID)
 			}
-			if updated.State == delivery.ReleaseReleased {
-				s.spawnPostReleaseCase(ctx, updated)
-			}
 			s.NotifyZone(updated.Zone)
 		}
 		var next <-chan time.Time

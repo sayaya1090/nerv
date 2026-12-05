@@ -68,7 +68,7 @@ type Project struct {
 	CanaryWindow       string                 `json:"canary_window,omitempty"`        // e.g. "15m"
 	DocTarget          string                 `json:"doc_target,omitempty"`           // "confluence:<name>" or "vault:<name>"
 	DefaultPlannerSeat string                 `json:"default_planner_seat,omitempty"` // default seat for release drafting
-	DefaultEnvironment DeployEnvironment      `json:"default_environment,omitempty"`  // "production" | "staging"
+	DefaultEnvironment DeployEnvironment      `json:"default_environment,omitempty"`  // "production" | "staging" | "post_release"
 	DefaultStrategy    DeployStrategy         `json:"default_strategy,omitempty"`     // "canary" | "blue_green" | "rolling"
 	RollbackRefPolicy  string                 `json:"rollback_ref_policy,omitempty"`  // "last_deployed_tag" | "manual"
 	MilestoneSource    MilestoneSource        `json:"milestone_source,omitempty"`     // default "manual"

@@ -317,12 +317,13 @@ type TestMilestone struct {
 type DeployEnvironment string
 
 const (
-	EnvStaging    DeployEnvironment = "staging"
-	EnvProduction DeployEnvironment = "production"
+	EnvStaging     DeployEnvironment = "staging"
+	EnvProduction  DeployEnvironment = "production"
+	EnvPostRelease DeployEnvironment = "post_release"
 )
 
 func (e DeployEnvironment) Valid() bool {
-	return e == EnvStaging || e == EnvProduction
+	return e == EnvStaging || e == EnvProduction || e == EnvPostRelease
 }
 
 // DeployStrategy enumerates supported rollout patterns.

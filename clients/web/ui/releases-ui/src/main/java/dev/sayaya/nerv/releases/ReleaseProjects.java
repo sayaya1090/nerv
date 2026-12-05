@@ -300,8 +300,9 @@ final class ReleaseProjects {
             if (name.isEmpty()) name = pid;
             String env = str(p, "default_environment").trim();
             boolean isProd = "production".equals(env) || "prod".equals(env);
-            String badge = isProd ? "운영 (승인 배포)" : "스테이징 (자동 승격)";
-            String tone = isProd ? "active" : "done";
+            boolean isPost = "post_release".equals(env);
+            String badge = isProd ? "운영 (승인 배포)" : (isPost ? "후처리 (자동 완료)" : "스테이징 (자동 승격)");
+            String tone = isProd ? "active" : (isPost ? "warn" : "done");
             int gates = objects(p, "milestones").size();
             String repo = str(p, "repo_id").trim();
             String branch = str(p, "default_branch").trim();
@@ -411,8 +412,9 @@ final class ReleaseProjects {
         HTMLElement badges = add(cardHead, "div", "");
         badges.className = "proj-card-badges";
         boolean isProdCard = "production".equalsIgnoreCase(env) || "prod".equalsIgnoreCase(env);
-        HTMLElement envBadge = add(badges, "span", isProdCard ? "운영 (승인 배포)" : "스테이징 (자동 승격)");
-        envBadge.className = "badge " + (isProdCard ? "active" : "neutral");
+        boolean isPostCard = "post_release".equalsIgnoreCase(env);
+        HTMLElement envBadge = add(badges, "span", isProdCard ? "운영 (승인 배포)" : (isPostCard ? "후처리 (자동 완료)" : "스테이징 (자동 승격)"));
+        envBadge.className = "badge " + (isProdCard ? "active" : (isPostCard ? "warn" : "neutral"));
         HTMLElement stratBadge = add(badges, "span", strategyLabel(strategy));
         stratBadge.className = "badge neutral";
         if (!enabled) {
@@ -675,7 +677,8 @@ final class ReleaseProjects {
         envSelect.setAttribute("label", Labels.t("releases.proj.env", "배포 승인 정책"));
         String[][] envOpts = new String[][]{
                 {"production", "운영 (승인 후 수동 배포)"},
-                {"staging", "스테이징 (관문 통과 시 자동 승격)"}
+                {"staging", "스테이징 (관문 통과 시 자동 승격)"},
+                {"post_release", "후처리 (선행 배포 완료 후 관문 통과 시 자동 완료)"}
         };
         for (String[] eo : envOpts) {
             HTMLElement opt = add(envSelect, "md-select-option", "");
@@ -792,7 +795,10 @@ final class ReleaseProjects {
             recSummaryEl.innerHTML = "";
             recPill(recSummaryEl, "브랜치", br.isEmpty() ? "main" : br, true);
             boolean isProdSummary = "production".equalsIgnoreCase(env) || "prod".equalsIgnoreCase(env) || env.isEmpty();
-            recPill(recSummaryEl, "승인 정책 / 전략", (isProdSummary ? "운영 (승인 배포)" : "스테이징 (자동 승격)") + " / " + strategyLabel(strat), true);
+            boolean isPostSummary = "post_release".equalsIgnoreCase(env);
+            String envLabel = isProdSummary ? "운영 (승인 배포)" : (isPostSummary ? "후처리 (자동 완료)" : "스테이징 (자동 승격)");
+            String envShort = isProdSummary ? "운영" : (isPostSummary ? "후처리" : "스테이징");
+            recPill(recSummaryEl, "승인 정책 / 전략", envLabel + " / " + strategyLabel(strat), true);
             recPill(recSummaryEl, "CI", ci.isEmpty() ? "미연결" : ci, !ci.isEmpty());
             if (!goConn.isEmpty()) recPill(recSummaryEl, "GitOps", goConn, true);
             if (!canConn.isEmpty()) recPill(recSummaryEl, "카나리아", canConn, true);
@@ -801,7 +807,7 @@ final class ReleaseProjects {
 
             advSummaryEl.textContent = Labels.t("releases.proj.advToggle", "세부 파이프라인 / 검증 관문 설정")
                     + " (" + (br.isEmpty() ? "main" : br)
-                    + " / " + (isProdSummary ? "운영" : "스테이징")
+                    + " / " + envShort
                     + " / " + strategyLabel(strat)
                     + (ci.isEmpty() ? "" : " / CI: " + ci)
                     + " / " + msDesc + ")";
