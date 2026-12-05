@@ -1494,15 +1494,55 @@ func (s *Server) handleSecureHub(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "secure hub requires secure zone access")
 		return
 	}
-	s.serveHubForZone(w, r, zone.Secure)
+	s.serveHubForZone(w, r, zone.Secure, "")
 }
 
 func (s *Server) handleOpenHub(w http.ResponseWriter, r *http.Request) {
 	// SECURITY INVARIANT (WEB_UI.md §4.3): /api/open/hub reads ONLY ledger/open/global.jsonl!
-	s.serveHubForZone(w, r, zone.Open)
+	s.serveHubForZone(w, r, zone.Open, "")
 }
 
-func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZone zone.Zone) {
+func (s *Server) workspaceArtifactScope(ctx context.Context, readerZone zone.Zone, workspaceID string) (wsCases, wsReleases, wsSeats map[string]bool) {
+	wsCases = make(map[string]bool)
+	wsReleases = make(map[string]bool)
+	wsSeats = make(map[string]bool)
+	if workspaceID == "" {
+		return
+	}
+	if ws, ok := s.svc.Workspace(workspaceID); ok {
+		for _, seatID := range ws.Seats {
+			wsSeats[seatID] = true
+		}
+	}
+	if cids, err := s.store.ListCases(ctx); err == nil {
+		for _, cid := range cids {
+			if cObj, lErr := s.svc.LoadCase(ctx, cid); lErr == nil && cObj != nil && cObj.WorkspaceID == workspaceID {
+				wsCases[cid] = true
+			}
+		}
+	}
+	if rels, err := s.svc.ListReleases(ctx, readerZone); err == nil {
+		for id, rel := range rels {
+			if rel.WorkspaceID == workspaceID {
+				wsReleases[id] = true
+			}
+		}
+	}
+	return
+}
+
+func artifactBelongsToWorkspace(rec port.ArtifactRecord, wsCases, wsReleases, wsSeats map[string]bool) bool {
+	if rec.SourceCaseID != "" {
+		return wsCases[rec.SourceCaseID]
+	}
+	if strings.HasPrefix(rec.ArtifactURI, "releases/") {
+		relID, _, _ := strings.Cut(strings.TrimPrefix(rec.ArtifactURI, "releases/"), "/")
+		return relID != "" && wsReleases[relID]
+	}
+	return rec.ProducerSeat != "" && wsSeats[rec.ProducerSeat]
+}
+
+func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZone zone.Zone, workspaceID string) {
 	if s.svc.Artifacts() == nil {
 		writeNoStoreJSON(w, http.StatusOK, map[string]any{"zone": readerZone, "artifacts": []any{}})
 		return
@@ -1557,8 +1597,15 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 		ReadRecordPreview(rec port.ArtifactRecord, maxBytes int) (string, error)
 	})
 	const maxPreviewBytes = 8192
+	var wsCases, wsReleases, wsSeats map[string]bool
+	if workspaceID != "" {
+		wsCases, wsReleases, wsSeats = s.workspaceArtifactScope(r.Context(), readerZone, workspaceID)
+	}
 	out := make([]hubItem, 0, len(list))
 	for _, rec := range list {
+		if workspaceID != "" && !artifactBelongsToWorkspace(rec, wsCases, wsReleases, wsSeats) {
+			continue
+		}
 		key := fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version)
 		if rec.Content == "" {
 			if hasFastPreview {
@@ -1598,7 +1645,7 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 		var secCases []string
 		if cids, cErr := s.store.ListCases(r.Context()); cErr == nil {
 			for _, cid := range cids {
-				if cObj, lErr := s.svc.LoadCase(r.Context(), cid); lErr == nil && cObj.Zone == zone.Secure && cObj.State != caseflow.Closed {
+				if cObj, lErr := s.svc.LoadCase(r.Context(), cid); lErr == nil && cObj.Zone == zone.Secure && cObj.State != caseflow.Closed && (workspaceID == "" || cObj.WorkspaceID == workspaceID) {
 					secCases = append(secCases, cObj.ID)
 				}
 			}

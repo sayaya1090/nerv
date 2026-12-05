@@ -1,12 +1,15 @@
 package web
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -185,6 +188,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		menus := []MenuEntry{
 			{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: inboxBadge},
 			{ID: "cases", Title: "케이스", Path: "/cases", Badge: caseBadge},
+			{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
 			{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases", Badge: releaseBadge},
 		}
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "can_operate": current.Role != "viewer", "node_admin": nodeAdmin, "workspace": current, "workspaces": choices, "can_switch_zone": s.authenticate(r) != privOpenOnly, "menus": menus})
@@ -499,6 +503,47 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/api/cases":
 		ws, _ := s.svc.Workspace(current.ID)
 		s.serveCases(w, r, &ws, current.Role)
+	case r.Method == "GET" && r.URL.Path == "/api/secure/hub":
+		if z != zone.Secure {
+			writeJSONError(w, http.StatusForbidden, "secure hub requires secure zone access")
+			return
+		}
+		s.serveHubForZone(w, r, zone.Secure, current.ID)
+	case r.Method == "GET" && r.URL.Path == "/api/open/hub":
+		s.serveHubForZone(w, r, zone.Open, current.ID)
+	case r.Method == "POST" && r.URL.Path == "/api/declassify":
+		if current.Role == "viewer" || z != zone.Secure {
+			writeJSONError(w, http.StatusForbidden, "workspace operator access in secure zone required")
+			return
+		}
+		rawBody, readErr := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if readErr != nil {
+			writeJSONError(w, http.StatusBadRequest, "cannot read request body")
+			return
+		}
+		var req struct {
+			CaseID    string `json:"case_id"`
+			SourceURI string `json:"source_uri"`
+		}
+		if err := json.Unmarshal(rawBody, &req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+		cObj, cErr := s.svc.LoadCase(r.Context(), strings.TrimSpace(req.CaseID))
+		if cErr != nil || cObj == nil || cObj.WorkspaceID != current.ID {
+			writeJSONError(w, http.StatusForbidden, "case outside workspace")
+			return
+		}
+		if s.svc.Artifacts() != nil {
+			rec, ok, lErr := s.svc.Artifacts().Lookup(r.Context(), zone.Secure, strings.TrimSpace(req.SourceURI))
+			wsCases, wsReleases, wsSeats := s.workspaceArtifactScope(r.Context(), zone.Secure, current.ID)
+			if lErr != nil || !ok || !artifactBelongsToWorkspace(rec, wsCases, wsReleases, wsSeats) {
+				writeJSONError(w, http.StatusForbidden, "artifact outside workspace")
+				return
+			}
+		}
+		r.Body = io.NopCloser(bytes.NewReader(rawBody))
+		s.handleRequestDeclassify(w, r)
 	case r.Method == "GET" && r.URL.Path == "/api/releases":
 		rels, err := s.svc.ListReleases(r.Context(), z)
 		if err != nil {

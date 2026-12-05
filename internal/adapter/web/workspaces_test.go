@@ -501,3 +501,82 @@ func TestWorkspaceCaseCreateAutoInvestigatesInDockSession(t *testing.T) {
 		t.Fatalf("workspace POST /api/cases with auto_investigate=true never dispatched %s", created.ID)
 	}
 }
+
+func TestWorkspaceHubIsolation(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, declass.New()).WithDeploymentTier("hybrid-zones")
+	if err := svc.ApplyRuntimeConfig(app.RuntimeConfigBundle{
+		Workspaces: map[string]workspace.Workspace{
+			"alpha": {ID: "alpha", Name: "Alpha", Seats: []string{"seat-a"}},
+			"beta":  {ID: "beta", Name: "Beta", Seats: []string{"seat-b"}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{WorkspaceID: "alpha", ID: "CASE-A", Goal: "Alpha case", Zone: zone.Secure, MaxMinutes: 20, MaxCostUSD: 1.0}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{WorkspaceID: "beta", ID: "CASE-B", Goal: "Beta case", Zone: zone.Secure, MaxMinutes: 20, MaxCostUSD: 1.0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Artifacts().Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "specs/alpha-doc", Version: 1, SHA256: strings.Repeat("a", 64), Title: "Alpha Doc",
+		Kind: "markdown_deliverable", Canonical: true, ProducerSeat: "seat-a", SourceCaseID: "CASE-A", OriginZone: zone.Secure, Content: "alpha",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Artifacts().Publish(ctx, port.ArtifactRecord{
+		ArtifactURI: "specs/beta-doc", Version: 1, SHA256: strings.Repeat("b", 64), Title: "Beta Doc",
+		Kind: "markdown_deliverable", Canonical: true, ProducerSeat: "seat-b", SourceCaseID: "CASE-B", OriginZone: zone.Secure, Content: "beta",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(svc, st, Config{SessionToken: "mgr-tok", UserFile: filepath.Join(t.TempDir(), "users.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// Workspace menus include hub.
+	reqMenus := httptest.NewRequest("GET", "http://127.0.0.1/api/menus?zone=secure", nil)
+	reqMenus.Header.Set("X-Nerv-Token", "mgr-tok")
+	reqMenus.Header.Set("X-Nerv-Workspace", "alpha")
+	wMenus := httptest.NewRecorder()
+	srv.ServeHTTP(wMenus, reqMenus)
+	if wMenus.Code != http.StatusOK || !strings.Contains(wMenus.Body.String(), `"id":"hub"`) {
+		t.Fatalf("expected hub menu in workspace /api/menus, got %d %s", wMenus.Code, wMenus.Body.String())
+	}
+
+	// Workspace secure hub returns only alpha's artifacts and alpha's cases.
+	reqHub := httptest.NewRequest("GET", "http://127.0.0.1/api/secure/hub?zone=secure", nil)
+	reqHub.Header.Set("X-Nerv-Token", "mgr-tok")
+	reqHub.Header.Set("X-Nerv-Workspace", "alpha")
+	wHub := httptest.NewRecorder()
+	srv.ServeHTTP(wHub, reqHub)
+	if wHub.Code != http.StatusOK {
+		t.Fatalf("GET /api/secure/hub: %d %s", wHub.Code, wHub.Body.String())
+	}
+	body := wHub.Body.String()
+	if !strings.Contains(body, "specs/alpha-doc") || strings.Contains(body, "specs/beta-doc") {
+		t.Fatalf("workspace secure hub leaked or missed artifacts: %s", body)
+	}
+	if !strings.Contains(body, "CASE-A") || strings.Contains(body, "CASE-B") {
+		t.Fatalf("workspace secure hub leaked or missed cases: %s", body)
+	}
+
+	// Cross-workspace declassify attempt is forbidden.
+	reqDeclass := httptest.NewRequest("POST", "http://127.0.0.1/api/declassify?zone=secure",
+		strings.NewReader(`{"case_id":"CASE-A","source_uri":"specs/beta-doc@v1","summary":"leak"}`))
+	reqDeclass.Header.Set("X-Nerv-Token", "mgr-tok")
+	reqDeclass.Header.Set("X-Nerv-Workspace", "alpha")
+	reqDeclass.Header.Set("Content-Type", "application/json")
+	wDeclass := httptest.NewRecorder()
+	srv.ServeHTTP(wDeclass, reqDeclass)
+	if wDeclass.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-workspace declassify, got %d %s", wDeclass.Code, wDeclass.Body.String())
+	}
+}
