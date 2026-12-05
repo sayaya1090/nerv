@@ -237,4 +237,17 @@ func TestAutoPromoteNonProdStagesSkipsProduction(t *testing.T) {
 	if updated.State == delivery.ReleaseReleased {
 		t.Fatalf("expected overall release not finalized while prod is pending")
 	}
+
+	// Editing the release plan MUST reset completed staging stage_states so staging is re-verified!
+	newTitle := "Revised plan after staging"
+	revised, err := svc.UpdateReleasePlan(ctx, "REL-AUTO-1", ReleasePlanPatch{Title: &newTitle})
+	if err != nil {
+		t.Fatalf("UpdateReleasePlan: %v", err)
+	}
+	if revised.State != delivery.ReleasePlanning {
+		t.Fatalf("expected state planning after edit, got %s", revised.State)
+	}
+	if len(revised.StageStates) != 0 {
+		t.Fatalf("expected stage_states reset after plan edit, got %+v", revised.StageStates)
+	}
 }

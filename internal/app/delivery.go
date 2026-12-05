@@ -590,8 +590,11 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			cur.Deployment.DeployCaseID = strings.TrimSpace(*patch.DeployCaseID)
 		}
 		// Any plan modification returns the release to `planning` ("계획 및 코드 프리즈")
-		// and resets verification milestones & prior deploy approval so the revised scope is re-verified.
+		// and resets stage deployment states, test dispatches, verification milestones,
+		// and prior deploy approval so the revised scope is re-verified from the first stage.
 		cur.State = delivery.ReleasePlanning
+		cur.StageStates = nil
+		cur.TestDispatches = nil
 		cur.Deployment.Rollout = nil
 		cur.Deployment.RollbackSHA = ""
 		cur.Deployment.DeployDecisionID = ""
