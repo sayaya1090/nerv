@@ -5141,10 +5141,32 @@ details.md-tool-call > summary.md-tool-summary:hover {
 .rel-case-chip-goal {
   color: var(--md-sys-color-on-surface-variant);
 }
+.rel-primary-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px 16px;
+}
+@media (max-width: 720px) {
+  .rel-primary-grid {
+    grid-template-columns: 1fr;
+  }
+}
 .rel-version-group, .rel-sha-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
+}
+.rel-version-group .rel-bump-row {
+  margin-top: 2px;
+  gap: 6px;
+}
+.rel-version-group .rel-bump-row md-outlined-button,
+.rel-version-group .rel-bump-row md-filled-tonal-button {
+  --md-outlined-button-container-height: 28px;
+  --md-outlined-button-leading-space: 10px;
+  --md-outlined-button-trailing-space: 10px;
+  --md-outlined-button-label-text-size: 12px;
 }
 .rel-advanced {
   margin-top: 18px;

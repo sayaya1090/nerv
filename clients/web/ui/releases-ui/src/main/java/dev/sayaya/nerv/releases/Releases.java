@@ -670,12 +670,14 @@ public class Releases implements EntryPoint {
         if (!initId.isEmpty()) setFieldValue(idInput, initId);
         if (isEditing) idInput.setAttribute("disabled", "disabled");
 
-        HTMLElement verInput = relTextField(grid, "new-rel-version", Labels.t("releases.s059", "버전 (SemVer)"), initVer.isEmpty() ? "v0.1.0" : initVer, Icons.CODE_BRANCH);
+        HTMLElement verWrap = add(grid, "div", "");
+        verWrap.className = "rel-version-group";
+        HTMLElement verInput = relTextField(verWrap, "new-rel-version", Labels.t("releases.s059", "버전 (SemVer)"), initVer.isEmpty() ? "v0.1.0" : initVer, Icons.CODE_BRANCH);
         if (!initVer.isEmpty()) setFieldValue(verInput, initVer);
 
-        HTMLElement bumpRow = add(grid, "div", "");
-        bumpRow.className = "rel-bump-row form-span-full";
-        add(bumpRow, "span", "버전 빠른 올림:").className = "rel-bump-label";
+        HTMLElement bumpRow = add(verWrap, "div", "");
+        bumpRow.className = "rel-bump-row";
+        add(bumpRow, "span", "빠른 올림").className = "rel-bump-label";
         action(bumpRow, "+Patch", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 2)), false);
         action(bumpRow, "+Minor", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 1)), false);
         action(bumpRow, "+Major", () -> setFieldValue(verInput, bumpSemVer(fieldValue(verInput), 0)), false);
