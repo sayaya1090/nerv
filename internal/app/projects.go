@@ -343,6 +343,9 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 	if err := delivery.ValidateProject(p); err != nil {
 		return err
 	}
+	if rel.ProjectID != "" && rel.ProjectID != p.ProjectID {
+		rel.TargetIDs = nil
+	}
 	rel.ProjectID = p.ProjectID
 	rel.Deployment.Mode = p.DeploymentMode
 	if p.DeploymentMode == "sync" {
@@ -535,11 +538,13 @@ func (s *Service) expandStagesTopologically(primary delivery.Project, targetIDs 
 		if visited[id] || visiting[id] {
 			return
 		}
-		st, ok := s.GetProject(id, primary.Zone)
-		if !ok {
-			if id == primary.ProjectID {
-				st = primary
-			} else {
+		var st delivery.Project
+		if id == primary.ProjectID {
+			st = primary
+		} else {
+			var ok bool
+			st, ok = s.GetProject(id, primary.Zone)
+			if !ok {
 				return
 			}
 		}

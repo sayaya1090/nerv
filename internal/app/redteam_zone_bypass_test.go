@@ -768,6 +768,9 @@ func TestRepoLocalCellsRootOpenTaskEndToEndWithCLIDelegate(t *testing.T) {
 	}
 	res, err := svc.ExecutePact(ctx, openPact, openSHA, app.ExecuteOptions{TargetBranch: "main", DefaultVerifier: "claude"})
 	if err != nil {
+		if runtime.GOOS == "linux" && strings.Contains(err.Error(), "open Linux network sandbox requires") {
+			t.Skipf("skipping live Linux open-zone network sandbox e2e without rootlesskit/slirp4netns: %v", err)
+		}
 		t.Fatalf("expected open-zone ExecutePact with repo-local .nerv/cells to succeed end-to-end, got: %v", err)
 	}
 	if len(res.PublishedArtifacts) != 1 || res.PublishedArtifacts[0] != "market/competitors@v1" {
