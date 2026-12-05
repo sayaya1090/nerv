@@ -1429,8 +1429,36 @@ details.form-panel[open] {
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 999px;
+  border: 1px solid transparent;
   background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface-variant);
+}
+.ms-stage-chip.is-link {
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.ms-stage-chip.is-link:hover {
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-primary);
+}
+.ms-link {
+  color: var(--md-sys-color-primary);
+  text-decoration: none;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.ms-link:hover {
+  text-decoration: underline;
+}
+.ms-link.is-external::after {
+  content: " ↗";
+  font-size: 0.72rem;
+  opacity: 0.8;
+}
+.ms-link-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
 }
 .ms-lock-banner {
   display: flex;

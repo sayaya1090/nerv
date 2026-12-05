@@ -1579,8 +1579,11 @@ public class Releases implements EntryPoint {
             if (!stageId.isEmpty()) {
                 HTMLElement stRow = add(card, "div", "");
                 stRow.className = "ms-stage-row";
-                HTMLElement stChip = add(stRow, "span", stageId);
-                stChip.className = "ms-stage-chip";
+                HTMLElement stChip = add(stRow, "button", stageId);
+                stChip.setAttribute("type", "button");
+                stChip.className = "ms-stage-chip is-link";
+                stChip.setAttribute("title", "배포 스테이지 편집 화면으로 이동");
+                stChip.addEventListener("click", evt -> Host.go("/releases/stages/" + URL.encodePathSegment(stageId)));
             }
             if (stageLocked) {
                 HTMLElement lockBanner = add(card, "div", "");
@@ -1588,15 +1591,34 @@ public class Releases implements EntryPoint {
                 Icons.inline(lockBanner, Icons.LOCK);
                 add(lockBanner, "span", "선행 스테이지(" + String.join(", ", blockingUps) + ") 배포 완료 후 검증이 열립니다");
             }
-            field(card, Labels.t("releases.s030", "담당 에이전트"), str(m, "owner_seat"));
+            String ownerSeat = str(m, "owner_seat").trim();
+            if (!ownerSeat.isEmpty()) {
+                fieldInternalLink(card, Labels.t("releases.s030", "담당 에이전트"), ownerSeat, "/seats/" + URL.encodePathSegment(ownerSeat));
+            }
             field(card, Labels.t("releases.s031", "목표 일정"), str(m, "planned_date"));
-            field(card, Labels.t("releases.s032", "증적 산출물"), str(m, "artifact_uri"));
+            String artUri = str(m, "artifact_uri").trim();
+            if (!artUri.isEmpty()) {
+                if (isSafeHttpUrl(artUri)) {
+                    fieldExternalLink(card, Labels.t("releases.s032", "증적 산출물"), formatExternalLinkLabel(artUri), artUri);
+                } else {
+                    field(card, Labels.t("releases.s032", "증적 산출물"), artUri);
+                }
+            }
             List<String> covered = new ArrayList<>();
-            for (JSONValue id : values(m, "covers")) if (id.isString() != null) covered.add(id.isString().stringValue());
-            if (!covered.isEmpty()) field(card, Labels.t("releases.covers","검증 대상"), String.join(", ", covered));
+            for (JSONValue id : values(m, "covers")) if (id.isString() != null && !id.isString().stringValue().trim().isEmpty()) covered.add(id.isString().stringValue().trim());
+            if (!covered.isEmpty()) {
+                fieldCaseLinks(card, Labels.t("releases.covers", "검증 대상"), covered);
+            }
             for (JSONObject ev : objects(m,"evidence")) {
                 field(card,str(ev,"name"),(str(ev,"value")+" "+str(ev,"unit")).trim());
-                if (!str(ev,"url").isEmpty()) field(card,Labels.t("releases.evidenceURL","보고서 URL"),str(ev,"url"));
+                String evUrl = str(ev, "url").trim();
+                if (!evUrl.isEmpty()) {
+                    if (isSafeHttpUrl(evUrl)) {
+                        fieldExternalLink(card, Labels.t("releases.evidenceURL", "보고서 URL"), formatExternalLinkLabel(evUrl), evUrl);
+                    } else {
+                        field(card, Labels.t("releases.evidenceURL", "보고서 URL"), evUrl);
+                    }
+                }
             }
             if (!str(m,"workflow").isEmpty()) {
                 field(card, "CI", str(m,"workflow"));
@@ -1605,7 +1627,14 @@ public class Releases implements EntryPoint {
                     if (receipt != null && !str(receipt,"state").isEmpty()) {
                         String state = str(receipt,"state");
                         field(card,Labels.t("releases.dispatchState","CI 실행 요청"),Labels.t("releases.dispatch."+state,state));
-                        if (!str(receipt,"run_id").isEmpty()) field(card,"Run ID",str(receipt,"run_id"));
+                        String runId = str(receipt, "run_id").trim();
+                        if (!runId.isEmpty()) {
+                            if (isSafeHttpUrl(artUri)) {
+                                fieldExternalLink(card, "Run ID", "#" + runId, artUri);
+                            } else {
+                                field(card, "Run ID", runId);
+                            }
+                        }
                     }
                 }
                 if (!str(m,"environment").isEmpty()) field(card, Labels.t("releases.testEnvironment","테스트 환경"),str(m,"environment"));
@@ -2123,6 +2152,75 @@ public class Releases implements EntryPoint {
         if (stageId == null || stageId.isEmpty() || "__unassigned__".equals(stageId)) return false;
         JSONObject stMap = obj(rel, "stage_states");
         return stMap != null && "released".equals(str(stMap, stageId));
+    }
+
+    private static boolean isSafeHttpUrl(String raw) {
+        if (raw == null) return false;
+        String s = raw.trim().toLowerCase();
+        return s.startsWith("https://") || s.startsWith("http://");
+    }
+
+    private static String formatExternalLinkLabel(String url) {
+        if (url == null) return "";
+        int runIdx = url.indexOf("/actions/runs/");
+        if (runIdx >= 0) {
+            String rest = url.substring(runIdx + 14);
+            int slash = rest.indexOf('/');
+            String id = slash > 0 ? rest.substring(0, slash) : rest;
+            return "GitHub Actions #" + id;
+        }
+        String clean = url.replaceFirst("^https?://", "");
+        return clean.length() > 42 ? clean.substring(0, 41) + "…" : clean;
+    }
+
+    private static void fieldInternalLink(HTMLElement parent, String label, String text, String route) {
+        if (text == null || text.trim().isEmpty()) return;
+        HTMLElement p = add(parent, "p", "");
+        p.className = "field";
+        add(p, "span", label).className = "k";
+        HTMLElement a = add(p, "a", text);
+        a.className = "ms-link";
+        a.setAttribute("href", "#");
+        a.addEventListener("click", evt -> {
+            evt.preventDefault();
+            Host.go(route);
+        });
+    }
+
+    private static void fieldExternalLink(HTMLElement parent, String label, String text, String href) {
+        if (href == null || !isSafeHttpUrl(href)) return;
+        HTMLElement p = add(parent, "p", "");
+        p.className = "field";
+        add(p, "span", label).className = "k";
+        HTMLElement a = add(p, "a", text);
+        a.className = "ms-link is-external";
+        a.setAttribute("href", href);
+        a.setAttribute("target", "_blank");
+        a.setAttribute("rel", "noopener noreferrer");
+        a.setAttribute("title", href);
+    }
+
+    private static void fieldCaseLinks(HTMLElement parent, String label, List<String> ids) {
+        HTMLElement p = add(parent, "p", "");
+        p.className = "field";
+        add(p, "span", label).className = "k";
+        HTMLElement span = add(p, "span", "");
+        span.className = "ms-link-group";
+        for (int idx = 0; idx < ids.size(); idx++) {
+            String id = ids.get(idx);
+            if (idx > 0) add(span, "span", ", ");
+            if (id.startsWith("CASE-")) {
+                HTMLElement a = add(span, "a", id);
+                a.className = "ms-link";
+                a.setAttribute("href", "#");
+                a.addEventListener("click", evt -> {
+                    evt.preventDefault();
+                    Host.go("/cases/" + URL.encodePathSegment(id));
+                });
+            } else {
+                add(span, "span", id);
+            }
+        }
     }
 
     private List<String> pendingUpstreamStagesForMilestone(JSONObject rel, String stageId) {
