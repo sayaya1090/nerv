@@ -40,9 +40,11 @@ type ProjectMilestoneSpec struct {
 	Workflow    string            `json:"workflow,omitempty"`  // CI workflow path/name when mode == "ci_auto"
 	Trigger        string            `json:"trigger,omitempty"`         // "observe" (default) | "dispatch"
 	Report         string            `json:"report,omitempty"`          // normalized report filename
-	Platforms      map[string]string `json:"platforms,omitempty"`       // platform -> CI job name
-	WorkflowInputs map[string]string `json:"workflow_inputs,omitempty"` // CI workflow dispatch inputs (constants or {var} templates)
-	Checklist      []string          `json:"checklist,omitempty"`       // manual verification checklist item labels
+	Platforms      map[string]string     `json:"platforms,omitempty"`       // platform -> CI job name
+	WorkflowInputs map[string]string     `json:"workflow_inputs,omitempty"` // CI workflow dispatch inputs (constants or {var} templates)
+	Labels         []string              `json:"labels,omitempty"`          // Trello-style tags inherited by releases
+	Checklist      []string              `json:"checklist,omitempty"`       // verification checklist item labels
+	Attachments    []MilestoneAttachment `json:"attachments,omitempty"`     // runbook/dashboard links inherited by releases
 }
 
 // Project groups a repository, CI/GitOps/canary/doc connectors, default planner seat,
@@ -163,6 +165,17 @@ func NormalizeProject(p Project) Project {
 				}
 				m.WorkflowInputs = wm
 			}
+			if len(m.Labels) > 0 {
+				seenLbl := make(map[string]bool, len(m.Labels))
+				ll := make([]string, 0, len(m.Labels))
+				for _, item := range m.Labels {
+					if t := strings.TrimSpace(item); t != "" && !seenLbl[t] {
+						seenLbl[t] = true
+						ll = append(ll, t)
+					}
+				}
+				m.Labels = ll
+			}
 			if len(m.Checklist) > 0 {
 				cl := make([]string, 0, len(m.Checklist))
 				for _, item := range m.Checklist {
@@ -171,6 +184,25 @@ func NormalizeProject(p Project) Project {
 					}
 				}
 				m.Checklist = cl
+			}
+			if len(m.Attachments) > 0 {
+				al := make([]MilestoneAttachment, 0, len(m.Attachments))
+				for idx, a := range m.Attachments {
+					u := SanitizeExternalHTTPURL(strings.TrimSpace(a.URL))
+					if u == "" {
+						continue
+					}
+					t := strings.TrimSpace(a.Title)
+					if t == "" {
+						t = u
+					}
+					id := strings.TrimSpace(a.ID)
+					if id == "" {
+						id = fmt.Sprintf("att-%d", idx+1)
+					}
+					al = append(al, MilestoneAttachment{ID: id, Title: t, URL: u})
+				}
+				m.Attachments = al
 			}
 			cleaned = append(cleaned, m)
 		}

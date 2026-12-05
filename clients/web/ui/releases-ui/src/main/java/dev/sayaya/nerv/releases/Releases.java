@@ -2036,6 +2036,10 @@ public class Releases implements EntryPoint {
         return "is-normal";
     }
 
+    private static native String basePathPrefix() /*-{
+        return ($wnd.__nervBase || "");
+    }-*/;
+
     private static native String currentIsoDate() /*-{
         var d = new Date();
         var y = d.getFullYear();
@@ -2221,9 +2225,20 @@ public class Releases implements EntryPoint {
                 String t = str(a, "title").isEmpty() ? u : str(a, "title");
                 HTMLElement row = add(attList, "div", "");
                 row.className = "ms-att-item";
-                if (isSafeHttpUrl(u)) {
-                    HTMLElement link = add(row, "a", "📎 " + t);
-                    link.setAttribute("href", u);
+                boolean isLocalApi = u.startsWith("/api/releases/") && u.contains("/attachments/");
+                String href = isLocalApi ? (basePathPrefix() + u) : u;
+                if (isSafeHttpUrl(u) || isLocalApi) {
+                    HTMLElement leftWrap = add(row, "div", "");
+                    leftWrap.className = "ms-att-left";
+                    String lowerTitle = t.toLowerCase();
+                    if (isLocalApi && (lowerTitle.endsWith(".png") || lowerTitle.endsWith(".jpg") || lowerTitle.endsWith(".jpeg") || lowerTitle.endsWith(".gif") || lowerTitle.endsWith(".webp"))) {
+                        HTMLElement img = add(leftWrap, "img", "");
+                        img.setAttribute("src", href);
+                        img.setAttribute("alt", t);
+                        img.className = "ms-att-thumb";
+                    }
+                    HTMLElement link = add(leftWrap, "a", "📎 " + t);
+                    link.setAttribute("href", href);
                     link.setAttribute("target", "_blank");
                     link.setAttribute("rel", "noopener noreferrer");
                 } else {
@@ -2273,6 +2288,31 @@ public class Releases implements EntryPoint {
             attForm.appendChild(attTitle);
             attForm.appendChild(attUrl);
             attForm.appendChild(attBtn);
+
+            HTMLInputElement fileIn = (HTMLInputElement) DomGlobal.document.createElement("input");
+            fileIn.type = "file";
+            fileIn.style.setProperty("display", "none");
+            HTMLElement fileBtn = add(attForm, "button", "📁 파일 첨부");
+            fileBtn.setAttribute("type", "button");
+            fileBtn.className = "ms-detail-open-btn";
+            fileBtn.addEventListener("click", evt -> fileIn.click());
+            fileIn.addEventListener("change", evt -> {
+                if (fileIn.files == null || fileIn.files.length == 0) return;
+                Object f = fileIn.files.item(0);
+                Host.uploadMilestoneAttachment(relId, msId, f, raw -> {
+                    fileIn.value = "";
+                    try {
+                        JSONValue parsed = com.google.gwt.json.client.JSONParser.parseStrict(raw);
+                        JSONObject res = parsed == null ? null : parsed.isObject();
+                        JSONObject added = res == null ? null : obj(res, "attachment");
+                        if (added != null) {
+                            atts.add(added);
+                            rebuildAtts[0].run();
+                        }
+                    } catch (Exception ignored) {}
+                });
+            });
+            attForm.appendChild(fileIn);
         }
 
         // 5. Comments / Activity Log section

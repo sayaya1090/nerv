@@ -2143,6 +2143,31 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       workspaceCreate:Boolean(workspaceID), doneNotice: ""
     });
   }
+  function uploadMilestoneAttachment(releaseId, milestoneId, file, onDone) {
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    const headers = {};
+    if (token) headers["Authorization"] = "Bearer " + token;
+    if (workspaceID) headers["X-Nerv-Workspace"] = workspaceID;
+    const url = (BASE || "") + "/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId) + "/attachments";
+    fetch(url, {method: "POST", body: fd, headers, credentials: "same-origin"})
+      .then(async res => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          toast(data.error || ("파일 업로드 실패 (" + res.status + ")"), true);
+          if (typeof onDone === "function") onDone(JSON.stringify({__nerv_error: data.error || "upload failed"}));
+          return;
+        }
+        toast("파일을 첨부했습니다.");
+        if (typeof onDone === "function") onDone(JSON.stringify(data));
+        refreshCurrentView();
+      })
+      .catch(err => {
+        toast("파일 업로드 오류: " + (err && err.message || err), true);
+        if (typeof onDone === "function") onDone(JSON.stringify({__nerv_error: String(err)}));
+      });
+  }
   function requestReleaseDeploy(releaseId, caseId, candidateSha) {
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/request-deploy", {
       case_id: String(caseId || "").trim(),
@@ -5319,7 +5344,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     recordTestEvidence:updateReleaseMilestone,
     createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
-    proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, requestReleaseDeploy, requestMilestoneWaive,
+    proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
     inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,

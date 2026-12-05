@@ -923,9 +923,13 @@ func (s *Service) UpdateReleaseMilestoneMeta(ctx context.Context, releaseID, mil
 			if patch.Attachments != nil {
 				cleanAtt := make([]delivery.MilestoneAttachment, 0, len(*patch.Attachments))
 				for idx, att := range *patch.Attachments {
-					u := delivery.SanitizeExternalHTTPURL(strings.TrimSpace(att.URL))
+					rawURL := strings.TrimSpace(att.URL)
+					u := delivery.SanitizeExternalHTTPURL(rawURL)
+					if u == "" && strings.HasPrefix(rawURL, "/api/releases/") && strings.Contains(rawURL, "/attachments/") && !strings.Contains(rawURL, "..") {
+						u = rawURL
+					}
 					if u == "" {
-						return delivery.Release{}, errors.New("attachment requires a valid http(s) URL")
+						return delivery.Release{}, errors.New("attachment requires a valid http(s) URL or uploaded file path")
 					}
 					title := strings.TrimSpace(att.Title)
 					if title == "" {

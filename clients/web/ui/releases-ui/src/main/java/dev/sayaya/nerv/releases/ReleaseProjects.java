@@ -14,6 +14,8 @@ import dev.sayaya.nerv.components.Labels;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
+import elemental2.dom.HTMLInputElement;
+import elemental2.dom.KeyboardEvent;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -36,7 +38,9 @@ final class ReleaseProjects {
         String workflow;
         String platformsCsv;
         String workflowInputsCsv = "";
-        String checklistText = "";
+        final Set<String> labels = new LinkedHashSet<>();
+        final List<String> checklist = new ArrayList<>();
+        final List<String[]> attachments = new ArrayList<>();
         String report = "";
         final List<JSONObject> required = new ArrayList<>();
         String environment = "", testKind = "", trigger = "observe";
@@ -108,8 +112,12 @@ final class ReleaseProjects {
             draft.testKind = str(ms, "test_kind");
             draft.trigger = str(ms, "trigger");
             draft.workflowInputsCsv = formatPlatformsCsv(obj(ms, "workflow_inputs"));
-            List<String> chkItems = strings(ms, "checklist");
-            draft.checklistText = chkItems.isEmpty() ? "" : String.join("\n", chkItems);
+            draft.labels.addAll(strings(ms, "labels"));
+            draft.checklist.addAll(strings(ms, "checklist"));
+            for (JSONObject a : objects(ms, "attachments")) {
+                String u = str(a, "url").trim();
+                if (!u.isEmpty()) draft.attachments.add(new String[]{str(a, "title").trim(), u});
+            }
             draft.report = str(ms, "report");
             draft.required.addAll(objects(ms, "required"));
         }
@@ -787,21 +795,166 @@ final class ReleaseProjects {
                     m.required.add(rule);
                     renderTestRule(rules, m, rule);
                 }, false);
-                HTMLElement manualSub = add(row, "div", "");
-                manualSub.className = "proj-ms-manual-sub";
-                HTMLElement chkEl = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
-                chkEl.setAttribute("type", "textarea");
-                chkEl.setAttribute("rows", "3");
-                chkEl.setAttribute("label", Labels.t("releases.proj.msChecklist", "체크리스트 (줄바꿈으로 항목 구분, 선택)"));
-                chkEl.setAttribute("placeholder", "헬스체크 200 응답 확인\n롤백 태그 존재 여부 확인");
-                manualSub.appendChild(chkEl);
-                if (!m.checklistText.isEmpty()) setFieldValue(chkEl, m.checklistText);
-                chkEl.addEventListener("input", e -> m.checklistText = fieldValue(chkEl));
+                // Trello-style Labels, Checklist, and Attachments template (available for BOTH manual & CI-auto gates!)
+                HTMLElement trelloBox = add(row, "div", "");
+                trelloBox.className = "proj-ms-trello";
+
+                // 1. Labels
+                HTMLElement lblSection = add(trelloBox, "div", "");
+                lblSection.className = "proj-trello-sec";
+                add(lblSection, "span", "라벨").className = "proj-trello-k";
+                HTMLElement lblRow = add(lblSection, "div", "");
+                lblRow.className = "ms-modal-labels";
+                Runnable[] rebuildLbls = new Runnable[1];
+                rebuildLbls[0] = () -> {
+                    lblRow.innerHTML = "";
+                    Set<String> choices = new LinkedHashSet<>(Arrays.asList("보안", "QA", "DB", "성능", "인프라", "긴급"));
+                    choices.addAll(m.labels);
+                    for (String c : choices) {
+                        boolean on = m.labels.contains(c);
+                        HTMLElement chip = add(lblRow, "button", (on ? "✓ " : "+ ") + c);
+                        chip.setAttribute("type", "button");
+                        chip.className = "ms-label-chip " + labelColorClass(c) + (on ? " is-active" : " is-inactive");
+                        chip.addEventListener("click", evt -> {
+                            if (m.labels.contains(c)) m.labels.remove(c);
+                            else m.labels.add(c);
+                            rebuildLbls[0].run();
+                        });
+                    }
+                    HTMLInputElement customIn = (HTMLInputElement) DomGlobal.document.createElement("input");
+                    customIn.type = "text";
+                    customIn.className = "ms-chk-add ms-label-custom-in";
+                    customIn.placeholder = "+ 라벨 (Enter)";
+                    customIn.addEventListener("keydown", evt -> {
+                        KeyboardEvent ke = (KeyboardEvent) evt;
+                        if ("Enter".equals(ke.key)) {
+                            ke.preventDefault();
+                            String v = customIn.value == null ? "" : customIn.value.trim();
+                            if (!v.isEmpty()) {
+                                m.labels.add(v);
+                                rebuildLbls[0].run();
+                            }
+                        }
+                    });
+                    lblRow.appendChild(customIn);
+                };
+                rebuildLbls[0].run();
+
+                // 2. Interactive Checklist
+                HTMLElement chkSection = add(trelloBox, "div", "");
+                chkSection.className = "proj-trello-sec";
+                HTMLElement chkListWrap = add(chkSection, "div", "");
+                chkListWrap.className = "ms-checklist";
+                Runnable[] rebuildChk = new Runnable[1];
+                rebuildChk[0] = () -> {
+                    chkListWrap.innerHTML = "";
+                    HTMLElement ch = add(chkListWrap, "div", "");
+                    ch.className = "ms-chk-head";
+                    add(ch, "span", "체크리스트 템플릿").className = "ms-chk-title";
+                    if (!m.checklist.isEmpty()) {
+                        add(ch, "span", m.checklist.size() + "개").className = "ms-chk-ratio";
+                    }
+                    if (!m.checklist.isEmpty()) {
+                        HTMLElement list = add(chkListWrap, "div", "");
+                        list.className = "ms-chk-list";
+                        for (int ci = 0; ci < m.checklist.size(); ci++) {
+                            final int cIdx = ci;
+                            HTMLElement item = add(list, "div", "");
+                            item.className = "ms-chk-item";
+                            add(item, "span", "☐").className = "proj-chk-icon";
+                            HTMLInputElement ed = (HTMLInputElement) DomGlobal.document.createElement("input");
+                            ed.type = "text";
+                            ed.className = "proj-chk-edit";
+                            ed.value = m.checklist.get(ci);
+                            ed.addEventListener("input", evt -> m.checklist.set(cIdx, ed.value == null ? "" : ed.value.trim()));
+                            item.appendChild(ed);
+                            HTMLElement del = add(item, "button", "×");
+                            del.setAttribute("type", "button");
+                            del.className = "ms-chk-del";
+                            del.addEventListener("click", evt -> {
+                                m.checklist.remove(cIdx);
+                                rebuildChk[0].run();
+                            });
+                        }
+                    }
+                    HTMLInputElement addIn = (HTMLInputElement) DomGlobal.document.createElement("input");
+                    addIn.type = "text";
+                    addIn.className = "ms-chk-add";
+                    addIn.placeholder = "+ 체크 항목 추가 (Enter)";
+                    addIn.addEventListener("keydown", evt -> {
+                        KeyboardEvent ke = (KeyboardEvent) evt;
+                        if ("Enter".equals(ke.key)) {
+                            ke.preventDefault();
+                            String v = addIn.value == null ? "" : addIn.value.trim();
+                            if (!v.isEmpty()) {
+                                m.checklist.add(v);
+                                rebuildChk[0].run();
+                            }
+                        }
+                    });
+                    chkListWrap.appendChild(addIn);
+                };
+                rebuildChk[0].run();
+
+                // 3. Attachments (Runbook / Dashboard links)
+                HTMLElement attSection = add(trelloBox, "div", "");
+                attSection.className = "proj-trello-sec";
+                add(attSection, "span", "첨부 링크 (런북 / 대시보드)").className = "proj-trello-k";
+                HTMLElement attList = add(attSection, "div", "");
+                attList.className = "ms-att-list";
+                Runnable[] rebuildAtt = new Runnable[1];
+                rebuildAtt[0] = () -> {
+                    attList.innerHTML = "";
+                    for (int ai = 0; ai < m.attachments.size(); ai++) {
+                        final int aIdx = ai;
+                        String[] a = m.attachments.get(ai);
+                        HTMLElement aRow = add(attList, "div", "");
+                        aRow.className = "ms-att-item";
+                        String u = a[1];
+                        String t = a[0].isEmpty() ? u : a[0];
+                        HTMLElement link = add(aRow, "a", "📎 " + t);
+                        link.setAttribute("href", u);
+                        link.setAttribute("target", "_blank");
+                        link.setAttribute("rel", "noopener noreferrer");
+                        HTMLElement del = add(aRow, "button", "×");
+                        del.setAttribute("type", "button");
+                        del.className = "ms-chk-del";
+                        del.addEventListener("click", evt -> {
+                            m.attachments.remove(aIdx);
+                            rebuildAtt[0].run();
+                        });
+                    }
+                };
+                rebuildAtt[0].run();
+                HTMLElement attForm = add(attSection, "div", "");
+                attForm.className = "ms-att-form";
+                HTMLInputElement attTitleIn = (HTMLInputElement) DomGlobal.document.createElement("input");
+                attTitleIn.type = "text";
+                attTitleIn.className = "ms-owner-input";
+                attTitleIn.placeholder = "제목 (예: 장애 복구 런북)";
+                HTMLInputElement attUrlIn = (HTMLInputElement) DomGlobal.document.createElement("input");
+                attUrlIn.type = "url";
+                attUrlIn.className = "ms-owner-input";
+                attUrlIn.placeholder = "https://...";
+                HTMLElement attAddBtn = add(attForm, "button", "첨부");
+                attAddBtn.setAttribute("type", "button");
+                attAddBtn.className = "ms-detail-open-btn";
+                attAddBtn.addEventListener("click", evt -> {
+                    String u = attUrlIn.value == null ? "" : attUrlIn.value.trim();
+                    if (!(u.startsWith("https://") || u.startsWith("http://"))) { attUrlIn.focus(); return; }
+                    String t = attTitleIn.value == null ? "" : attTitleIn.value.trim();
+                    m.attachments.add(new String[]{t.isEmpty() ? u : t, u});
+                    attTitleIn.value = "";
+                    attUrlIn.value = "";
+                    rebuildAtt[0].run();
+                });
+                attForm.appendChild(attTitleIn);
+                attForm.appendChild(attUrlIn);
+                attForm.appendChild(attAddBtn);
 
                 Runnable syncRowMode = () -> {
                     boolean auto = "ci_auto".equals(m.mode);
                     sub.style.setProperty("display", auto ? "" : "none");
-                    manualSub.style.setProperty("display", auto ? "none" : "");
                 };
                 mModeEl.addEventListener("change", e -> {
                     m.mode = fieldValue(mModeEl).trim();
@@ -883,11 +1036,21 @@ final class ReleaseProjects {
                     if (wfInputsCsv.isEmpty()) wfInputsCsv = formatPlatformsCsv(obj(mo, "workflow_inputs"));
                     if (wfInputsCsv.isEmpty()) wfInputsCsv = str(mo, "workflow_inputs").trim();
                     draft.workflowInputsCsv = wfInputsCsv;
+                    draft.labels.addAll(strings(mo, "labels"));
                     List<String> chkList = strings(mo, "checklist");
                     if (!chkList.isEmpty()) {
-                        draft.checklistText = String.join("\n", chkList);
+                        draft.checklist.addAll(chkList);
                     } else {
-                        draft.checklistText = str(mo, "checklist").trim();
+                        String rawChk = str(mo, "checklist").trim();
+                        if (!rawChk.isEmpty()) {
+                            for (String ln : rawChk.split("\\r?\\n")) {
+                                if (!ln.trim().isEmpty()) draft.checklist.add(ln.trim());
+                            }
+                        }
+                    }
+                    for (JSONObject a : objects(mo, "attachments")) {
+                        String u = str(a, "url").trim();
+                        if (!u.isEmpty()) draft.attachments.add(new String[]{str(a, "title").trim(), u});
                     }
                     draft.report = str(mo, "report").trim();
                     draft.required.addAll(objects(mo, "required"));
@@ -1011,14 +1174,34 @@ final class ReleaseProjects {
                     if (wfInputsMap != null) {
                         mo.put("workflow_inputs", wfInputsMap);
                     }
-                    if (!"ci_auto".equals(m.mode) && m.checklistText != null && !m.checklistText.trim().isEmpty()) {
+                    if (!m.labels.isEmpty()) {
+                        JSONArray la = new JSONArray();
+                        int li = 0;
+                        for (String l : m.labels) {
+                            if (!l.trim().isEmpty()) la.set(li++, new JSONString(l.trim()));
+                        }
+                        if (li > 0) mo.put("labels", la);
+                    }
+                    if (!m.checklist.isEmpty()) {
                         JSONArray chkArr = new JSONArray();
                         int ci = 0;
-                        for (String line : m.checklistText.split("\\r?\\n")) {
-                            String trimmed = line.trim();
+                        for (String line : m.checklist) {
+                            String trimmed = line == null ? "" : line.trim();
                             if (!trimmed.isEmpty()) chkArr.set(ci++, new JSONString(trimmed));
                         }
                         if (ci > 0) mo.put("checklist", chkArr);
+                    }
+                    if (!m.attachments.isEmpty()) {
+                        JSONArray aa = new JSONArray();
+                        int ai = 0;
+                        for (String[] a : m.attachments) {
+                            if (a.length < 2 || a[1].trim().isEmpty()) continue;
+                            JSONObject ao = new JSONObject();
+                            ao.put("title", new JSONString(a[0].trim().isEmpty() ? a[1].trim() : a[0].trim()));
+                            ao.put("url", new JSONString(a[1].trim()));
+                            aa.set(ai++, ao);
+                        }
+                        if (ai > 0) mo.put("attachments", aa);
                     }
                     msArr.set(idx++, mo);
                 }
@@ -1185,6 +1368,17 @@ final class ReleaseProjects {
         if ("canary".equals(v)) return "Canary";
         if ("blue_green".equals(v)) return "Blue / Green";
         return v;
+    }
+
+    private static String labelColorClass(String label) {
+        if (label == null) return "tone-neutral";
+        String l = label.trim().toLowerCase();
+        if (l.contains("보안") || l.contains("sec") || l.contains("긴급") || l.contains("hotfix")) return "tone-error";
+        if (l.contains("qa") || l.contains("테스트") || l.contains("test")) return "tone-blue";
+        if (l.contains("db") || l.contains("마이그레이션") || l.contains("data")) return "tone-amber";
+        if (l.contains("성능") || l.contains("perf")) return "tone-purple";
+        if (l.contains("인프라") || l.contains("infra") || l.contains("ops")) return "tone-teal";
+        return "tone-neutral";
     }
 
     private static String strategyLabel(String s) {

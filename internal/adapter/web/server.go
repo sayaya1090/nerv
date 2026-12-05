@@ -532,6 +532,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/releases", s.handlePlanRelease)
 	s.mux.HandleFunc("PATCH /api/releases/{releaseID}", s.handleUpdateReleasePlan)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/milestones/{milestoneID}", s.handleUpdateReleaseMilestone)
+	s.mux.HandleFunc("POST /api/releases/{releaseID}/milestones/{milestoneID}/attachments", s.handleUploadMilestoneAttachment)
+	s.mux.HandleFunc("GET /api/releases/{releaseID}/milestones/{milestoneID}/attachments/{fileID}", s.handleGetMilestoneAttachment)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-deploy", s.handleRequestReleaseDeploy)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-waive", s.handleRequestMilestoneWaive)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/deploy", s.handleDeployRelease)
@@ -4464,6 +4466,181 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 		"release":      rel,
 		"artifact_uri": uri,
 	})
+}
+
+var validAttachIDRe = regexp.MustCompile(`^att_[0-9a-f]{16}$`)
+
+func (s *Server) releaseAttachmentDir(releaseID, milestoneID string) string {
+	base := filepath.Join(os.TempDir(), "nerv-release-attachments")
+	if strings.TrimSpace(s.configPath) != "" {
+		base = filepath.Join(filepath.Dir(s.configPath), "state", "release-attachments")
+	}
+	cleanSeg := func(v string) string {
+		var b strings.Builder
+		for _, r := range strings.TrimSpace(v) {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+				b.WriteRune(r)
+			} else {
+				b.WriteByte('_')
+			}
+		}
+		res := strings.Trim(b.String(), ".")
+		if res == "" {
+			return "item"
+		}
+		return res
+	}
+	return filepath.Join(base, cleanSeg(releaseID), cleanSeg(milestoneID))
+}
+
+func (s *Server) handleUploadMilestoneAttachment(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-Nerv-Workspace") == "" && s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "manager privilege required to upload attachment")
+		return
+	}
+	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
+	milestoneID := strings.TrimSpace(r.PathValue("milestoneID"))
+	if releaseID == "" || milestoneID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing releaseID or milestoneID")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
+	if err := r.ParseMultipartForm(10 << 20); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "file too large or invalid multipart form (max 10MB)")
+		return
+	}
+	file, hdr, err := r.FormFile("file")
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "missing file field")
+		return
+	}
+	defer file.Close()
+
+	origName := filepath.Base(strings.TrimSpace(hdr.Filename))
+	if origName == "" || origName == "." || origName == "/" {
+		origName = "attachment.bin"
+	}
+	safeName := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, origName)
+	if len(safeName) > 80 {
+		safeName = safeName[len(safeName)-80:]
+	}
+	var rnd [8]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to allocate file id")
+		return
+	}
+	fileID := "att_" + hex.EncodeToString(rnd[:])
+	dir := s.releaseAttachmentDir(releaseID, milestoneID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to create attachment directory")
+		return
+	}
+	dstPath := filepath.Join(dir, fileID+"_"+safeName)
+	outFile, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to write attachment")
+		return
+	}
+	if _, err := io.Copy(outFile, file); err != nil {
+		outFile.Close()
+		_ = os.Remove(dstPath)
+		writeJSONError(w, http.StatusInternalServerError, "failed to save attachment")
+		return
+	}
+	_ = outFile.Close()
+
+	// Append to milestone's existing attachments list
+	rels, err := s.svc.ListReleases(r.Context(), zone.Secure)
+	if err != nil {
+		_ = os.Remove(dstPath)
+		writeJSONError(w, http.StatusInternalServerError, "failed to load release")
+		return
+	}
+	curRel, ok := rels[releaseID]
+	if !ok {
+		_ = os.Remove(dstPath)
+		writeJSONError(w, http.StatusNotFound, "release not found")
+		return
+	}
+	var existingAtts []delivery.MilestoneAttachment
+	for _, m := range curRel.TestSchedule {
+		if m.MilestoneID == milestoneID {
+			existingAtts = slices.Clone(m.Attachments)
+			break
+		}
+	}
+	attURL := fmt.Sprintf("/api/releases/%s/milestones/%s/attachments/%s", url.PathEscape(releaseID), url.PathEscape(milestoneID), fileID)
+	newAtt := delivery.MilestoneAttachment{
+		ID:      fileID,
+		Title:   origName,
+		URL:     attURL,
+		AddedBy: s.webActorID(r),
+		AddedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	existingAtts = append(existingAtts, newAtt)
+	updatedRel, err := s.svc.UpdateReleaseMilestoneMeta(r.Context(), releaseID, milestoneID, app.MilestoneMetaPatch{
+		Attachments: &existingAtts,
+	}, s.webActorID(r))
+	if err != nil {
+		_ = os.Remove(dstPath)
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"uploaded":   true,
+		"attachment": newAtt,
+		"release":    updatedRel,
+	})
+}
+
+func (s *Server) handleGetMilestoneAttachment(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) == privUnauthenticated {
+		writeJSONError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
+	milestoneID := strings.TrimSpace(r.PathValue("milestoneID"))
+	fileID := strings.TrimSpace(r.PathValue("fileID"))
+	if releaseID == "" || milestoneID == "" || !validAttachIDRe.MatchString(fileID) {
+		writeJSONError(w, http.StatusBadRequest, "invalid attachment reference")
+		return
+	}
+	dir := s.releaseAttachmentDir(releaseID, milestoneID)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "attachment not found")
+		return
+	}
+	prefix := fileID + "_"
+	var foundName string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), prefix) {
+			foundName = e.Name()
+			break
+		}
+	}
+	if foundName == "" {
+		writeJSONError(w, http.StatusNotFound, "attachment not found")
+		return
+	}
+	origName := strings.TrimPrefix(foundName, prefix)
+	ext := strings.ToLower(filepath.Ext(origName))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", origName))
+	default:
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", origName))
+	}
+	http.ServeFile(w, r, filepath.Join(dir, foundName))
 }
 
 func (s *Server) computeStageReadiness(rel delivery.Release, issues map[string]delivery.Issue, resolved map[string]delivery.VerifiedDecision) map[string]delivery.ReadinessReport {

@@ -529,12 +529,33 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 				}
 				pr.Milestones[idx].WorkflowInputs = wm
+			} else if key == "labels" {
+				ll, err := parseStringOrArray(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				pr.Milestones[idx].Labels = ll
 			} else if key == "checklist" {
 				cl, err := parseStringOrArray(val)
 				if err != nil {
 					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 				}
 				pr.Milestones[idx].Checklist = cl
+			} else if key == "attachments" {
+				am, err := parseInlineStringMapTOML(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				keys := make([]string, 0, len(am))
+				for k := range am {
+					keys = append(keys, k)
+				}
+				slices.Sort(keys)
+				var atts []delivery.MilestoneAttachment
+				for _, title := range keys {
+					atts = append(atts, delivery.MilestoneAttachment{Title: title, URL: am[title]})
+				}
+				pr.Milestones[idx].Attachments = atts
 			} else {
 				s, err := unquoteString(val)
 				if err != nil {
@@ -1586,8 +1607,22 @@ func FormatTOML(c *Config) string {
 			if len(m.WorkflowInputs) > 0 {
 				fmt.Fprintf(&b, "workflow_inputs = %s\n", formatInlineStringMapTOML(m.WorkflowInputs))
 			}
+			if len(m.Labels) > 0 {
+				fmt.Fprintf(&b, "labels = %s\n", quoteStringSliceTOML(m.Labels))
+			}
 			if len(m.Checklist) > 0 {
 				fmt.Fprintf(&b, "checklist = %s\n", quoteStringSliceTOML(m.Checklist))
+			}
+			if len(m.Attachments) > 0 {
+				am := make(map[string]string, len(m.Attachments))
+				for _, a := range m.Attachments {
+					if a.Title != "" && a.URL != "" {
+						am[a.Title] = a.URL
+					}
+				}
+				if len(am) > 0 {
+					fmt.Fprintf(&b, "attachments = %s\n", formatInlineStringMapTOML(am))
+				}
 			}
 			for _, rule := range m.Required {
 				fmt.Fprintf(&b, "[[projects.%s.milestones.required]]\ntest_id = %s\nplatforms = %s\n", pr.ProjectID, strconv.Quote(rule.ID), quoteStringSliceTOML(rule.Platforms))

@@ -441,6 +441,9 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 			} else if rel.TestSchedule[pos].StageID == "" {
 				rel.TestSchedule[pos].StageID = st.ProjectID
 			}
+			if len(rel.TestSchedule[pos].Labels) == 0 && len(spec.Labels) > 0 {
+				rel.TestSchedule[pos].Labels = slices.Clone(spec.Labels)
+			}
 			if len(rel.TestSchedule[pos].Checklist) == 0 && len(spec.Checklist) > 0 {
 				cl := make([]delivery.ChecklistItem, 0, len(spec.Checklist))
 				for ci, lbl := range spec.Checklist {
@@ -449,6 +452,9 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 					}
 				}
 				rel.TestSchedule[pos].Checklist = cl
+			}
+			if len(rel.TestSchedule[pos].Attachments) == 0 && len(spec.Attachments) > 0 {
+				rel.TestSchedule[pos].Attachments = slices.Clone(spec.Attachments)
 			}
 			if spec.Mode != "ci_auto" {
 				continue

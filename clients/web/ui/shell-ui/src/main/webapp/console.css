@@ -1985,6 +1985,61 @@ button.ms-label-chip.is-inactive {
   color: var(--md-sys-color-on-surface-variant);
   opacity: 0.75;
 }
+.proj-ms-trello {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--md-sys-color-outline-variant);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.proj-trello-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.proj-trello-k {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.proj-chk-icon {
+  flex: 0 0 auto;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.85rem;
+}
+.proj-chk-edit {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font-family: var(--nerv-font-sans);
+  font-size: 0.78rem;
+}
+.proj-chk-edit:hover,
+.proj-chk-edit:focus {
+  outline: none;
+  border-color: var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface);
+}
+.ms-att-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ms-att-thumb {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  flex: 0 0 auto;
+}
 .lane {
   min-width: var(--nerv-lane-min-w, 280px);
   box-sizing: border-box;
