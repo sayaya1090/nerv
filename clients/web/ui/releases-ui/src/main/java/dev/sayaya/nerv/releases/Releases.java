@@ -1434,6 +1434,24 @@ public class Releases implements EntryPoint {
             if (bool(c, "archived")) archivedCaseIds.add(cid);
         }
         Set<String> archivedRelIds = loadArchivedReleases();
+        Set<String> archivedRelIssueIds = new LinkedHashSet<>();
+        for (JSONObject row : releases) {
+            JSONObject r = obj(row, "release");
+            if (r == null) continue;
+            if (!archivedRelIds.contains(str(r, "release_id"))) continue;
+            for (JSONValue cref : values(r, "included_cases")) {
+                if (cref.isString() != null && !cref.isString().stringValue().trim().isEmpty()) {
+                    archivedCaseIds.add(cref.isString().stringValue().trim());
+                }
+            }
+            String depCid = str(obj(r, "deployment"), "deploy_case_id").trim();
+            if (!depCid.isEmpty()) archivedCaseIds.add(depCid);
+            for (JSONValue iref : values(r, "included_issues")) {
+                if (iref.isString() != null && !iref.isString().stringValue().trim().isEmpty()) {
+                    archivedRelIssueIds.add(iref.isString().stringValue().trim());
+                }
+            }
+        }
 
         Map<String, Boolean> placedCases = new LinkedHashMap<>();
         Map<String, Boolean> knownNodes = new LinkedHashMap<>();
@@ -1442,7 +1460,10 @@ public class Releases implements EntryPoint {
         Map<String, Boolean> visibleFeedbacks = new LinkedHashMap<>();
         for (JSONObject iss : issues) {
             String iid = str(iss, "issue_id");
-            boolean visible = isVisibleGraphIssue(iss);
+            String issTargetRel = str(iss, "target_release_id").trim();
+            boolean visible = isVisibleGraphIssue(iss)
+                    && !archivedRelIssueIds.contains(iid)
+                    && (issTargetRel.isEmpty() || !archivedRelIds.contains(issTargetRel));
             if (!visible) {
                 hiddenIssues.put(iid, true);
             }
@@ -1621,7 +1642,7 @@ public class Releases implements EntryPoint {
         // Also place unreleased, non-archived cases so operators can check them directly in the graph to bundle a release.
         for (JSONObject c : cases) {
             String cid = str(c, "case_id");
-            if (cid.isEmpty() || bool(c, "released") || bool(c, "archived")) continue;
+            if (cid.isEmpty() || bool(c, "released") || bool(c, "archived") || archivedCaseIds.contains(cid)) continue;
             ensureCaseNode(cid, caseById, placedCases, knownNodes, nodes);
         }
 
