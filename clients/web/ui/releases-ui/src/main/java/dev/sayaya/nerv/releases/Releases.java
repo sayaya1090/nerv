@@ -38,6 +38,7 @@ public class Releases implements EntryPoint {
     private boolean showArchivedReleases = false;
     private boolean showFinalizedMilestones = false;
     private String editingReleaseId = "";
+    private String hydratedEditReleaseId = "";
     private final Set<String> selectedCases = new LinkedHashSet<>();
     private String selectedRepo = "";
     private String selectedGraphStage = "";
@@ -54,9 +55,9 @@ public class Releases implements EntryPoint {
         selectedTargetIds.clear();
         if (!selectedProjectId.isEmpty()) selectedTargetIds.add(selectedProjectId);
         editingReleaseId = "";
-        activeTab = "board";
+        hydratedEditReleaseId = "";
         planOpen = true;
-        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+        Host.go("/releases/new");
     }
 
     private Set<String> loadArchivedReleases() {
@@ -90,7 +91,7 @@ public class Releases implements EntryPoint {
 
     private void render(String source, String detail) {
         lastSource = source;
-        lastDetail = detail;
+        lastDetail = detail == null ? "" : detail;
         JSONObject payload = parse(source);
         List<JSONObject> releases = objects(payload, "releases");
         List<JSONObject> issues = objects(payload, "issues");
@@ -101,17 +102,40 @@ public class Releases implements EntryPoint {
         boolean hasConnectorCI = bool(payload, "has_connector_ci");
 
         boolean canManageTargets = Host.canManage() || bool(payload, "can_manage_workspace_targets");
-        if (canManageTargets || !projects.isEmpty()) {
-            panel("tabs", () -> renderTabBar(releases.size(), projects.size()),
-                    activeTab, releases.size(), projects.size(), canManageTargets);
-        } else {
-            activeTab = "board";
+        boolean canPlan = Host.canManage() || bool(payload, "can_plan_workspace_release");
+
+        // Parse sub-routes under /releases:
+        // "" -> board, "new" -> release_new, "<id>/edit" -> release_edit,
+        // "stages" -> stages list, "stages/new" -> stage_new, "stages/<id>" -> stage_edit
+        String trimmedDetail = lastDetail.trim();
+        while (trimmedDetail.endsWith("/")) {
+            trimmedDetail = trimmedDetail.substring(0, trimmedDetail.length() - 1);
         }
-        if ("projects".equals(activeTab)) {
+
+        if ("stages/new".equals(trimmedDetail)) {
+            activeTab = "projects";
+            panel("stage-form", () -> projectManager.renderFormPage(payload, projects, "new"),
+                    projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"), canManageTargets,
+                    projectManager.draftRepoId());
+            return;
+        }
+        if (trimmedDetail.startsWith("stages/")) {
+            activeTab = "projects";
+            String stageId = URL.decodePathSegment(trimmedDetail.substring(7));
+            panel("stage-form", () -> projectManager.renderFormPage(payload, projects, stageId),
+                    projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"), canManageTargets,
+                    stageId);
+            return;
+        }
+        if ("stages".equals(trimmedDetail)) {
+            activeTab = "projects";
+            if (canManageTargets || !projects.isEmpty()) {
+                panel("tabs", () -> renderTabBar(releases.size(), projects.size(), canPlan),
+                        activeTab, releases.size(), projects.size(), canManageTargets, canPlan);
+            }
             panel("projects", () -> projectManager.render(payload, projects),
                     projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"), canManageTargets,
-                    projectManager.isFormOpen(), projectManager.editingProjectId(), projectManager.draftRepoId(), projectManager.validationCount());
-            syncActiveTabPanels();
+                    projectManager.validationCount());
             return;
         }
 
@@ -123,7 +147,6 @@ public class Releases implements EntryPoint {
             caseById.put(cid, c);
             if (bool(c, "archived")) archivedCaseIds.add(cid);
         }
-        Set<String> archivedRelIds = loadArchivedReleases();
         List<String> stale = new ArrayList<>();
         for (String cid : selectedCases) {
             JSONObject c = caseById.get(cid);
@@ -132,15 +155,57 @@ public class Releases implements EntryPoint {
         selectedCases.removeAll(stale);
         recomputeSelectedRepo(caseById);
 
-        if (Host.canManage() || bool(payload,"can_plan_workspace_release")) {
+        boolean isReleaseNew = "new".equals(trimmedDetail);
+        boolean isReleaseEdit = !trimmedDetail.isEmpty() && trimmedDetail.endsWith("/edit") && !trimmedDetail.startsWith("stages/");
+        if (isReleaseNew || isReleaseEdit) {
+            activeTab = "board";
+            if (isReleaseEdit) {
+                String routeRelId = URL.decodePathSegment(trimmedDetail.substring(0, trimmedDetail.length() - 5));
+                editingReleaseId = routeRelId;
+                if (!routeRelId.equals(hydratedEditReleaseId)) {
+                    hydratedEditReleaseId = routeRelId;
+                    selectedCases.clear();
+                    for (JSONObject row : releases) {
+                        JSONObject r = obj(row, "release");
+                        if (r != null && routeRelId.equals(str(r, "release_id"))) {
+                            for (JSONValue cv : values(r, "included_cases")) {
+                                if (cv.isString() != null && !cv.isString().stringValue().trim().isEmpty()) {
+                                    selectedCases.add(cv.isString().stringValue().trim());
+                                }
+                            }
+                            selectedRepo = str(r, "target_repo_id").trim();
+                            if (selectedRepo.isEmpty()) recomputeSelectedRepo(caseById);
+                            break;
+                        }
+                    }
+                }
+            } else {
+                editingReleaseId = "";
+                hydratedEditReleaseId = "";
+            }
+            planOpen = true;
+            if (!canPlan) {
+                panel("plan-denied", () -> empty(Labels.t("releases.planDenied", "릴리즈 계획을 작성하거나 수정할 권한이 없습니다.")));
+                return;
+            }
             panel("plan", () -> renderPlanReleasePanel(payload, cases, issues, projects),
                     cases, issues, projects, payload.get("connectors"), payload.get("release_planners"), payload.get("repo_heads"), payload.get("release_targets"), payload.get("workspace_contexts"), payload.get("target_projects"),
-                    new ArrayList<>(selectedCases), new ArrayList<>(selectedTargetIds), new ArrayList<>(planStageStrategies.entrySet()), selectedRepo, selectedProjectId, planOpen, editingReleaseId);
+                    new ArrayList<>(selectedCases), new ArrayList<>(selectedTargetIds), new ArrayList<>(planStageStrategies.entrySet()), selectedRepo, selectedProjectId, editingReleaseId);
+            return;
+        }
+
+        // Default: /releases pipeline board
+        activeTab = "board";
+        editingReleaseId = "";
+        hydratedEditReleaseId = "";
+        if (canManageTargets || !projects.isEmpty() || canPlan) {
+            panel("tabs", () -> renderTabBar(releases.size(), projects.size(), canPlan),
+                    activeTab, releases.size(), projects.size(), canManageTargets, canPlan);
         }
 
         if (releases.isEmpty() && projects.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()) {
             if (connectorCI.isEmpty() && !hasConnectorCI) {
-                panel("empty", () -> empty(detail.isEmpty() ? Labels.t("releases.s001", "등록된 릴리즈가 없습니다.") : Labels.t("releases.s002", "이 보안 구역에서 해당 항목을 찾을 수 없습니다.")));
+                panel("empty", () -> empty(Labels.t("releases.s001", "등록된 릴리즈가 없습니다.")));
             }
             return;
         }
@@ -166,7 +231,6 @@ public class Releases implements EntryPoint {
                 });
             });
         }
-        syncActiveTabPanels();
     }
 
     private void syncActiveTabPanels() {
@@ -307,7 +371,7 @@ public class Releases implements EntryPoint {
         return (hasV || raw == null || raw.trim().isEmpty() ? "v" : "") + maj + "." + min + "." + pat;
     }
 
-    private void renderTabBar(int releaseCount, int projectCount) {
+    private void renderTabBar(int releaseCount, int projectCount, boolean canPlan) {
         HTMLElement wrap = add(root(), "div", "");
         wrap.className = "rel-tabs-bar";
         HTMLElement bar = add(wrap, "div", "");
@@ -328,8 +392,7 @@ public class Releases implements EntryPoint {
         }
         boardTab.addEventListener("click", evt -> {
             if (!"board".equals(activeTab)) {
-                activeTab = "board";
-                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                Host.go("/releases");
             }
         });
 
@@ -340,15 +403,21 @@ public class Releases implements EntryPoint {
         projTab.setAttribute("aria-selected", "projects".equals(activeTab) ? "true" : "false");
         projTab.className = "rel-tab" + ("projects".equals(activeTab) ? " is-active" : "");
         Icons.inline(projTab, Icons.FOLDER_OPEN);
-        add(projTab, "span", Labels.t("releases.tab.projects", "배포 대상"));
+        add(projTab, "span", Labels.t("releases.tab.projects", "배포 스테이지"));
         HTMLElement pCnt = add(projTab, "span", String.valueOf(projectCount));
         pCnt.className = "rel-tab-count";
         projTab.addEventListener("click", evt -> {
             if (!"projects".equals(activeTab)) {
-                activeTab = "projects";
-                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                Host.go("/releases/stages");
             }
         });
+
+        if (canPlan && "board".equals(activeTab)) {
+            HTMLElement newBtn = actionWithIcon(wrap, Labels.t("releases.s057", "새 릴리즈 계획"),
+                    () -> Host.go("/releases/new"), true, Icons.PLUS, false);
+            newBtn.id = "rel-new-btn";
+            newBtn.style.setProperty("margin-left", "auto");
+        }
     }
 
     private void renderPlanReleasePanel(JSONObject payload, List<JSONObject> cases, List<JSONObject> issues, List<JSONObject> projects) {
@@ -503,12 +572,19 @@ public class Releases implements EntryPoint {
             }
         }
 
-        HTMLDetailsElement panel = (HTMLDetailsElement) DomGlobal.document.createElement("details");
-        panel.className = "flow-panel form-panel new-release-panel" + (isEditing ? " is-editing" : "");
-        if (planOpen || isEditing) panel.open = true;
-        panel.addEventListener("toggle", evt -> planOpen = panel.open);
+        HTMLElement pageHead = add(root(), "div", "");
+        pageHead.className = "proj-manager-head";
+        actionWithIcon(pageHead, Labels.t("releases.backToBoard", "릴리즈 보드"), () -> {
+            editingReleaseId = "";
+            hydratedEditReleaseId = "";
+            planOpen = false;
+            Host.go("/releases");
+        }, false, Icons.ARROW_LEFT, false).id = "rel-back-btn";
 
-        HTMLElement sum = add(panel, "summary", "");
+        HTMLElement panel = (HTMLElement) DomGlobal.document.createElement("section");
+        panel.className = "flow-panel form-panel new-release-panel" + (isEditing ? " is-editing" : "");
+
+        HTMLElement sum = add(panel, "div", "");
         sum.className = "form-summary";
         Icons.inline(sum, isEditing ? Icons.COMPASS_DRAFTING : Icons.PLUS);
         add(sum, "span", isEditing
@@ -942,18 +1018,21 @@ public class Releases implements EntryPoint {
                 patch.put("issues_csv", new JSONString(fieldValue(issuesInput).trim()));
                 patch.put("deploy_case_id", new JSONString(fieldValue(depCaseInput).trim()));
                 editingReleaseId = "";
+                hydratedEditReleaseId = "";
                 planOpen = false;
                 selectedCases.clear();
                 selectedRepo = "";
                 if (proposal.hasReview()) proposal.addTo(patch);
                 Host.updateReleasePlan(targetEditId, patch.toString());
+                Host.go("/releases");
             }, true, Icons.CIRCLE_CHECK_SOLID, false).id = "submit-new-release";
             action(actions, "수정 취소", () -> {
                 editingReleaseId = "";
+                hydratedEditReleaseId = "";
                 planOpen = false;
                 selectedCases.clear();
                 selectedRepo = "";
-                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                Host.go("/releases");
             }, false);
         } else {
             actionWithIcon(actions, Labels.t("releases.s070", "릴리즈 계획 등록"), () -> {
@@ -1019,7 +1098,12 @@ public class Releases implements EntryPoint {
                 selectedRepo = "";
                 selectedProjectId = "";
                 Host.planRelease(body.toString());
+                Host.go("/releases");
             }, true, Icons.PLUS, false).id = "submit-new-release";
+            action(actions, Labels.t("releases.proj.cancel", "취소"), () -> {
+                planOpen = false;
+                Host.go("/releases");
+            }, false);
         }
 
         root().appendChild(panel);
@@ -1296,11 +1380,7 @@ public class Releases implements EntryPoint {
                 barBtns.className = "trace-select-actions";
                 HTMLElement createBtn = actionWithIcon(barBtns, "선택한 " + selectedCases.size() + "개 케이스로 릴리즈 만들기", () -> {
                     planOpen = true;
-                    if (!lastSource.isEmpty()) render(lastSource, lastDetail);
-                    Element formEl = DomGlobal.document.querySelector("details.new-release-panel");
-                    if (formEl != null) {
-                        formEl.scrollIntoView();
-                    }
+                    Host.go("/releases/new");
                 }, true, Icons.ROCKET_SOLID, false);
                 createBtn.classList.add("trace-create-rel-btn");
                 action(barBtns, Labels.t("releases.s102", "선택 해제"), () -> {
@@ -2152,26 +2232,9 @@ public class Releases implements EntryPoint {
                 divider(c);
                 HTMLElement controls = add(c, "footer", "");
                 if (canEdit) {
-                    final JSONObject editTarget = r;
                     actionWithIcon(controls, Labels.t("releases.s110", "계획 수정"), () -> {
-                        editingReleaseId = relId;
-                        selectedCases.clear();
-                        for (JSONValue cv : values(editTarget, "included_cases")) {
-                            if (cv.isString() != null && !cv.isString().stringValue().trim().isEmpty()) {
-                                selectedCases.add(cv.isString().stringValue().trim());
-                            }
-                        }
-                        selectedRepo = str(editTarget, "target_repo_id").trim();
-                        if (selectedRepo.isEmpty()) {
-                            Map<String, JSONObject> caseMap = new LinkedHashMap<>();
-                            for (JSONObject cs : cases) caseMap.put(str(cs, "case_id"), cs);
-                            recomputeSelectedRepo(caseMap);
-                        }
-                        planOpen = true;
-                        advancedOpen = true;
-                        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
-                        Element planEl = DomGlobal.document.querySelector("details.new-release-panel");
-                        if (planEl != null) planEl.scrollIntoView();
+                        hydratedEditReleaseId = "";
+                        Host.go("/releases/" + URL.encodePathSegment(relId) + "/edit");
                     }, false, Icons.COMPASS_DRAFTING, false);
                 }
                 if (canDeploy) {

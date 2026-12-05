@@ -473,7 +473,8 @@
     if (path === "/settings") return {id: "settings", title: t("menu.settings", "설정 및 환경 진단"), path: "/settings"};
     return menus.find(m => m.path === path ||
       (m.id === "cases" && path.startsWith("/cases/")) ||
-      (m.id === "seats" && path.startsWith("/seats/")));
+      (m.id === "seats" && path.startsWith("/seats/")) ||
+      (m.id === "releases" && path.startsWith("/releases/")));
   }
   function makeRailIconSlot(slotName, viewBox, pathD) {
     const wrap = document.createElement("span");
@@ -791,7 +792,8 @@
       fetchingOutput = pendingOutput;
       const curAppPath = appPath();
       const detail = menu.id === "cases" && curAppPath.startsWith("/cases/") ? decodeURIComponent(curAppPath.slice(7))
-        : (menu.id === "seats" && curAppPath.startsWith("/seats/") ? decodeURIComponent(curAppPath.slice(7)) : "");
+        : (menu.id === "seats" && curAppPath.startsWith("/seats/") ? decodeURIComponent(curAppPath.slice(7))
+        : (menu.id === "releases" && curAppPath.startsWith("/releases/") ? curAppPath.slice(10) : ""));
       const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
       const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+reportQuery),screen(menu.id)]);
       if (page !== version) return;
@@ -898,6 +900,7 @@
       selector.onchange=()=>{
         workspaceID=selector.value;
         if(appPath().startsWith("/cases/"))history.replaceState(null,"",BASE+"/cases");
+        if(appPath().startsWith("/releases/"))history.replaceState(null,"",BASE+"/releases");
         evidenceInvalidated?.("*");
         enter(zone);
       };
@@ -3104,6 +3107,28 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       setContextFocus({kind: "seat", id, label: id, path: p});
       return;
     }
+    const stageNewMatch = p.match(/^\/releases\/stages\/new(?:$|[?#])/);
+    if (stageNewMatch) {
+      setContextFocus({kind: "stage", id: "new", label: t("releases.proj.createTitle", "새 배포 스테이지"), path: p});
+      return;
+    }
+    const stageEditMatch = p.match(/^\/releases\/stages\/([^/?#]+)/);
+    if (stageEditMatch) {
+      const id = decodeURIComponent(stageEditMatch[1]);
+      setContextFocus({kind: "stage", id, label: id, path: p});
+      return;
+    }
+    const relNewMatch = p.match(/^\/releases\/new(?:$|[?#])/);
+    if (relNewMatch) {
+      setContextFocus({kind: "release", id: "new", label: t("releases.plan", "새 릴리즈 계획"), path: p});
+      return;
+    }
+    const relEditMatch = p.match(/^\/releases\/([^/?#]+)\/edit(?:$|[?#])/);
+    if (relEditMatch) {
+      const id = decodeURIComponent(relEditMatch[1]);
+      setContextFocus({kind: "release", id, label: id, path: p});
+      return;
+    }
     if (dockFocused && dockFocused.path && dockFocused.path !== p) {
       dockFocused = null;
     }
@@ -3530,20 +3555,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   async function prepareFillContext(selector) {
     if (!selector) return;
-    // Automatically open the deployment-target form tab/panel on /releases when filling #proj-* fields
-    if (/^#proj-/.test(selector) && appPath() === "/releases" && !$("proj-form")) {
-      const projTab = $("rel-tab-projects");
-      if (projTab && !projTab.classList.contains("active")) {
-        projTab.click();
-        await new Promise(r => setTimeout(r, 180));
-      }
-      if (!$("proj-form")) {
-        const openBtn = $("proj-new-btn") || $("proj-empty-new-btn");
-        if (openBtn) {
-          openBtn.click();
-          await new Promise(r => setTimeout(r, 180));
-        }
-      }
+    // Automatically navigate to the dedicated stage/release form route when filling #proj-* or #new-rel-* fields
+    if (/^#proj-/.test(selector) && appPath().startsWith("/releases") && !$("proj-form")) {
+      go("/releases/stages/new");
+      await new Promise(r => setTimeout(r, 220));
+    }
+    if (/^#new-rel-/.test(selector) && appPath().startsWith("/releases") && !$("submit-new-release")) {
+      go("/releases/new");
+      await new Promise(r => setTimeout(r, 220));
     }
     // Wait for async workspace/user chip sets on /settings to finish hydrating before filling
     if (/^#(workspace-|seat-owners)/.test(selector) && appPath() === "/settings") {

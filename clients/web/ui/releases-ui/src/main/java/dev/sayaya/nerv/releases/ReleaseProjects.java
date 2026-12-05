@@ -1,5 +1,6 @@
 package dev.sayaya.nerv.releases;
 
+import com.google.gwt.http.client.URL;
 import com.google.gwt.json.client.JSONArray;
 import com.google.gwt.json.client.JSONBoolean;
 import com.google.gwt.json.client.JSONNumber;
@@ -13,6 +14,7 @@ import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -49,6 +51,7 @@ final class ReleaseProjects {
     private boolean advancedOpen = false;
     private String editingProjectId = "";
     private String draftRepoId = "";
+    private String loadedFormKey = "";
     private final Map<String, JSONObject> validationReports = new LinkedHashMap<>();
     private final List<MilestoneDraft> draftMilestones = new ArrayList<>();
     private String draftMilestoneSource = "inline";
@@ -71,15 +74,20 @@ final class ReleaseProjects {
         draftRepoId = preferredRepo == null ? "" : preferredRepo.trim();
         draftMilestones.clear();
         draftMilestoneSource = "inline";
+        loadedFormKey = "new:" + draftRepoId;
         formOpen = true;
-        Host.setContextFocus("stage", "new", Labels.t("releases.proj.createTitle", "새 배포 스테이지"));
-        onRerender.run();
+        Host.go("/releases/stages/new");
     }
 
     private void openEditForm(JSONObject proj) {
+        String pid = str(proj, "project_id").trim();
+        loadedFormKey = "";
+        Host.go("/releases/stages/" + URL.encodePathSegment(pid));
+    }
+
+    private void hydrateEditDraft(JSONObject proj) {
         editingProjectId = str(proj, "project_id").trim();
         draftRepoId = str(proj, "repo_id").trim();
-        String projName = str(proj, "name").trim();
         advancedOpen = true;
         String src = str(proj, "milestone_source").trim();
         draftMilestoneSource = src.isEmpty() || "project_config".equals(src) ? "inline" : src;
@@ -100,8 +108,6 @@ final class ReleaseProjects {
             draft.required.addAll(objects(ms, "required"));
         }
         formOpen = true;
-        Host.setContextFocus("stage", editingProjectId, projName.isEmpty() ? editingProjectId : projName);
-        onRerender.run();
     }
 
     private void closeForm() {
@@ -109,12 +115,62 @@ final class ReleaseProjects {
         advancedOpen = false;
         editingProjectId = "";
         draftRepoId = "";
+        loadedFormKey = "";
         draftMilestones.clear();
-        Host.setContextFocus("", "", "");
-        onRerender.run();
+        Host.go("/releases/stages");
+    }
+
+    void renderFormPage(JSONObject payload, List<JSONObject> projects, String stageId) {
+        boolean canManage = Host.canManage() || bool(payload, "can_manage_workspace_targets");
+        HTMLElement section = add(root(), "section", "");
+        section.className = "proj-manager";
+
+        HTMLElement head = add(section, "div", "");
+        head.className = "proj-manager-head";
+        actionWithIcon(head, Labels.t("releases.proj.backToList", "배포 스테이지 목록"),
+                this::closeForm, false, Icons.ARROW_LEFT, false).id = "proj-back-btn";
+
+        if (!canManage) {
+            add(section, "p", Labels.t("releases.proj.noPerm", "배포 스테이지를 편집할 권한이 없습니다.")).className = "panel-sub";
+            return;
+        }
+
+        boolean isNew = stageId == null || stageId.trim().isEmpty() || "new".equals(stageId.trim());
+        JSONObject editing = null;
+        if (!isNew) {
+            String targetId = stageId.trim();
+            for (JSONObject p : projects) {
+                if (targetId.equals(str(p, "project_id").trim())) {
+                    editing = p;
+                    break;
+                }
+            }
+            if (editing == null) {
+                add(section, "p", Labels.t("releases.proj.notFound", "해당 배포 스테이지를 찾을 수 없습니다: ") + targetId).className = "panel-sub";
+                return;
+            }
+            String key = "edit:" + targetId;
+            if (!key.equals(loadedFormKey)) {
+                hydrateEditDraft(editing);
+                loadedFormKey = key;
+            }
+        } else {
+            String key = "new:" + draftRepoId;
+            if (!key.equals(loadedFormKey)) {
+                editingProjectId = "";
+                advancedOpen = false;
+                draftMilestones.clear();
+                draftMilestoneSource = "inline";
+                formOpen = true;
+                loadedFormKey = key;
+            }
+        }
+        renderProjectForm(section, payload, editing);
     }
 
     void render(JSONObject payload, List<JSONObject> projects) {
+        formOpen = false;
+        loadedFormKey = "";
         HTMLElement section = add(root(), "section", "");
         section.className = "proj-manager";
 
@@ -122,9 +178,9 @@ final class ReleaseProjects {
         head.className = "proj-manager-head";
         HTMLElement titleBox = add(head, "div", "");
         titleBox.className = "proj-manager-title";
-        add(titleBox, "h2", Labels.t("releases.proj.title", "배포 대상"));
+        add(titleBox, "h2", Labels.t("releases.proj.title", "배포 스테이지"));
         add(titleBox, "p", Labels.t("releases.proj.subtitle",
-                "릴리즈 저장소, 브랜치, 환경, 커넥터 및 검증 정책을 배포 대상 단위로 관리합니다. 릴리즈 생성 시 선택한 배포 대상의 설정이 자동으로 채워집니다."))
+                "릴리즈 저장소, 브랜치, 환경, 커넥터 및 검증 정책을 배포 스테이지 단위로 관리합니다. 릴리즈 생성 시 선택한 배포 스테이지의 설정이 자동으로 채워집니다."))
                 .className = "proj-manager-desc";
 
         List<String> allRepos = collectRepoIds(payload);
@@ -139,19 +195,19 @@ final class ReleaseProjects {
         }
 
         boolean canManage = Host.canManage() || bool(payload, "can_manage_workspace_targets");
-        if (canManage && !formOpen) {
+        if (canManage) {
             String firstSuggestion = unregisteredRepos.isEmpty()
                     ? (allRepos.isEmpty() ? "" : allRepos.get(0))
                     : unregisteredRepos.get(0);
-            actionWithIcon(head, Labels.t("releases.proj.new", "배포 대상 추가"),
+            actionWithIcon(head, Labels.t("releases.proj.new", "배포 스테이지 추가"),
                     () -> openNewForm(payload, firstSuggestion), true, Icons.PLUS, false).id = "proj-new-btn";
         }
 
         // Quick-add recommendation strip for unregistered repositories
-        if (canManage && !formOpen && !unregisteredRepos.isEmpty()) {
+        if (canManage && !unregisteredRepos.isEmpty()) {
             HTMLElement suggestBar = add(section, "div", "");
             suggestBar.className = "proj-suggest-bar";
-            add(suggestBar, "span", Labels.t("releases.proj.unregisteredHint", "추천 - 미등록 저장소로 배포 대상 추가:")).className = "proj-suggest-label";
+            add(suggestBar, "span", Labels.t("releases.proj.unregisteredHint", "추천 - 미등록 저장소로 배포 스테이지 추가:")).className = "proj-suggest-label";
             HTMLElement chips = add(suggestBar, "div", "");
             chips.className = "proj-suggest-chips";
             for (String repo : unregisteredRepos) {
@@ -163,40 +219,25 @@ final class ReleaseProjects {
             }
         }
 
-        if (canManage && formOpen) {
-            JSONObject editing = null;
-            if (!editingProjectId.isEmpty()) {
-                for (JSONObject p : projects) {
-                    if (editingProjectId.equals(str(p, "project_id").trim())) {
-                        editing = p;
-                        break;
-                    }
-                }
-            }
-            renderProjectForm(section, payload, editing);
-        }
-
-        if (projects.isEmpty() && !formOpen) {
+        if (projects.isEmpty()) {
             HTMLElement emptyCard = add(section, "div", "");
             emptyCard.className = "proj-empty";
             Icons.inline(emptyCard, Icons.FOLDER_OPEN);
-            add(emptyCard, "h3", Labels.t("releases.proj.emptyTitle", "등록된 배포 대상이 없습니다"));
+            add(emptyCard, "h3", Labels.t("releases.proj.emptyTitle", "등록된 배포 스테이지가 없습니다"));
             add(emptyCard, "p", Labels.t("releases.proj.emptyDesc",
                     "릴리즈 저장소를 선택하면 커넥터와 검증 마일스톤을 자동으로 추천해 드립니다. 한 번 추가하면 릴리즈를 1클릭으로 시작할 수 있습니다."));
             if (canManage) {
                 String first = allRepos.isEmpty() ? "" : allRepos.get(0);
-                actionWithIcon(emptyCard, Labels.t("releases.proj.emptyCta", "배포 대상 추가"),
+                actionWithIcon(emptyCard, Labels.t("releases.proj.emptyCta", "배포 스테이지 추가"),
                         () -> openNewForm(payload, first), true, Icons.PLUS, false).id = "proj-empty-new-btn";
             }
             return;
         }
 
-        if (!projects.isEmpty()) {
-            HTMLElement grid = add(section, "div", "");
-            grid.className = "proj-grid";
-            for (JSONObject p : projects) {
-                renderProjectCard(grid, p, canManage);
-            }
+        HTMLElement grid = add(section, "div", "");
+        grid.className = "proj-grid";
+        for (JSONObject p : projects) {
+            renderProjectCard(grid, p, canManage);
         }
     }
 
@@ -426,32 +467,40 @@ final class ReleaseProjects {
 
         final Set<String> selectedUpstreams = new LinkedHashSet<>();
         if (isUpdate) selectedUpstreams.addAll(strings(editing, "upstream_targets"));
+        List<JSONObject> allStages = objects(payload, "projects");
+        Set<String> blockedByCycle = isUpdate ? collectDescendantStages(initId, allStages) : Collections.emptySet();
+        selectedUpstreams.removeAll(blockedByCycle);
         List<JSONObject> otherTargets = new ArrayList<>();
-        for (JSONObject p : objects(payload, "projects")) {
+        for (JSONObject p : allStages) {
             String otherId = str(p, "project_id").trim();
-            if (!otherId.isEmpty() && (!isUpdate || !otherId.equals(initId))) {
-                otherTargets.add(p);
-            }
+            if (otherId.isEmpty()) continue;
+            if (isUpdate && (otherId.equals(initId) || blockedByCycle.contains(otherId))) continue;
+            otherTargets.add(p);
         }
-        if (!otherTargets.isEmpty()) {
+        if (!otherTargets.isEmpty() || !blockedByCycle.isEmpty()) {
             HTMLElement upWrap = add(basicGrid, "div", "");
             upWrap.className = "proj-field-with-chips form-span-full";
             add(upWrap, "div", Labels.t("releases.proj.upstreams", "선행 스테이지 (선택 - 지정한 스테이지가 먼저 배포 완료되어야 승격)")).className = "proj-meta-label";
-            HTMLElement chipSet = add(upWrap, "md-chip-set", "");
-            chipSet.id = "proj-upstream-targets";
-            for (JSONObject ot : otherTargets) {
-                String otId = str(ot, "project_id").trim();
-                String otName = str(ot, "name").trim();
-                String otEnv = str(ot, "default_environment").trim();
-                HTMLElement chip = add(chipSet, "md-filter-chip", "");
-                String lbl = (otName.isEmpty() ? otId : otName) + " (" + otId + (otEnv.isEmpty() ? "" : " / " + otEnv) + ")";
-                chip.setAttribute("label", lbl);
-                chip.setAttribute("data-value", otId);
-                if (selectedUpstreams.contains(otId)) chip.setAttribute("selected", "");
-                chip.addEventListener("click", evt -> {
-                    if (selectedUpstreams.contains(otId)) selectedUpstreams.remove(otId);
-                    else selectedUpstreams.add(otId);
-                });
+            if (!otherTargets.isEmpty()) {
+                HTMLElement chipSet = add(upWrap, "md-chip-set", "");
+                chipSet.id = "proj-upstream-targets";
+                for (JSONObject ot : otherTargets) {
+                    String otId = str(ot, "project_id").trim();
+                    String otName = str(ot, "name").trim();
+                    String otEnv = str(ot, "default_environment").trim();
+                    HTMLElement chip = add(chipSet, "md-filter-chip", "");
+                    String lbl = (otName.isEmpty() ? otId : otName) + " (" + otId + (otEnv.isEmpty() ? "" : " / " + otEnv) + ")";
+                    chip.setAttribute("label", lbl);
+                    chip.setAttribute("data-value", otId);
+                    if (selectedUpstreams.contains(otId)) chip.setAttribute("selected", "");
+                    chip.addEventListener("click", evt -> {
+                        if (selectedUpstreams.contains(otId)) selectedUpstreams.remove(otId);
+                        else selectedUpstreams.add(otId);
+                    });
+                }
+            }
+            if (!blockedByCycle.isEmpty()) {
+                add(upWrap, "p", "하위 스테이지(" + String.join(", ", blockedByCycle) + ")는 순환 의존 방지를 위해 선행 스테이지 선택에서 제외됩니다.").className = "proj-form-hint";
             }
         }
 
@@ -861,6 +910,34 @@ final class ReleaseProjects {
         }, true, Icons.CIRCLE_CHECK_SOLID, false).id = "proj-submit-btn";
 
         action(actions, Labels.t("releases.proj.cancel", "취소"), this::closeForm, false).id = "proj-cancel-btn";
+    }
+
+    private static Set<String> collectDescendantStages(String stageId, List<JSONObject> allProjects) {
+        Set<String> descendants = new LinkedHashSet<>();
+        if (stageId == null || stageId.isEmpty()) return descendants;
+        Map<String, List<String>> downstreams = new LinkedHashMap<>();
+        for (JSONObject p : allProjects) {
+            String pid = str(p, "project_id").trim();
+            if (pid.isEmpty()) continue;
+            for (String up : strings(p, "upstream_targets")) {
+                if (!up.isEmpty()) {
+                    downstreams.computeIfAbsent(up, k -> new ArrayList<>()).add(pid);
+                }
+            }
+        }
+        ArrayDeque<String> queue = new ArrayDeque<>();
+        queue.add(stageId);
+        while (!queue.isEmpty()) {
+            String cur = queue.poll();
+            List<String> children = downstreams.get(cur);
+            if (children == null) continue;
+            for (String ch : children) {
+                if (descendants.add(ch)) {
+                    queue.add(ch);
+                }
+            }
+        }
+        return descendants;
     }
 
     private static List<String> collectRepoIds(JSONObject payload) {

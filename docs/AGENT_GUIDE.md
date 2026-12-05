@@ -46,8 +46,9 @@
 | NERV 저장소 추가 (`[repos.*]`) | `/settings` | `#add-repo-btn` |
 | 외부 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider` |
 | 런타임 설정 저장 | `/settings` | `#save-settings-btn` |
-| 릴리즈 보드 탭 / 배포 스테이지 관리 탭 | `/releases` | `#rel-tab-board`, `#rel-tab-projects` |
-| 새 릴리즈 배포 스테이지 선택 / 등록 버튼 | `/releases` | `#new-rel-project`, `#submit-new-release` |
+| 릴리즈 보드 탭 / 배포 스테이지 관리 탭 | `/releases`, `/releases/stages` | `#rel-tab-board`, `#rel-tab-projects`, `#rel-new-btn` |
+| 새 릴리즈 작성 / 릴리즈 편집 전용 화면 | `/releases/new`, `/releases/<REL-ID>/edit` | `#submit-new-release`, `#rel-back-btn` |
+| 배포 스테이지 등록 / 편집 전용 화면 | `/releases/stages/new`, `/releases/stages/<STAGE-ID>` | `#proj-form`, `#proj-submit-btn`, `#proj-back-btn` |
 | 특정 릴리즈, 케이스, 이슈, 핸드오프 카드 | 해당 화면 | `target_id="<REL-ID\|CASE-ID\|ISS-ID>"` (필요 시 `navigate` 먼저 호출) |
 
 ### 3.1 폼 입력 필드 선택자 (`nerv_ui_guide` `fill` 전용)
@@ -58,8 +59,8 @@
 |---|---|---|---|
 | 새 케이스 등록 | `/cases` | `#new-case-seat` (드롭다운), `#new-case-zone` (드롭다운), `#new-case-goal`, `#new-case-details`, (고급 설정) `#new-case-id`, `#new-case-ext`, `#new-case-minutes`, `#new-case-cost` | `#submit-new-case` (이슈 수동 동기화: `#sync-issues-btn`) |
 | 담당 에이전트 등록 | `/seats` | `#new-seat-id`, `#new-seat-archetype` (드롭다운), `#new-seat-route` (드롭다운), `#new-seat-provider` (드롭다운), `#new-seat-model-select` (드롭다운), `#new-seat-model`, `#new-seat-start-dir`, `#new-seat-capabilities` (칩 그룹, 예: `vision_input,image_gen`), `#new-seat-ns`, `#new-seat-responsibility`, `#new-seat-instructions` | `#submit-new-seat` |
-| 새 릴리즈 등록 | `/releases` | `#new-rel-project` (배포 스테이지 드롭다운), `.rel-case-chips` (포함 케이스 칩 그룹, 예: `CASE-18,CASE-19`) | `#submit-new-release` |
-| 배포 스테이지 등록/편집 | `/releases` | `#proj-repo` (드롭다운/텍스트), `#proj-name`, `#proj-id`, `#proj-upstream-targets` (선행 스테이지 칩 그룹, 예: `staging`), `#proj-desc` (여러 줄 설명), (고급 설정) `#proj-branch`, `#proj-env` (운영/스테이징 정책 드롭다운), `#proj-ci` (드롭다운), `#proj-planner` (드롭다운), (해당 커넥터 연결 시) `#proj-strategy`, `#proj-canary-win`, `#proj-gitops`, `#proj-gitops-app`, `#proj-canary` | `#proj-submit-btn` |
+| 새 릴리즈 등록 / 편집 | `/releases/new`, `/releases/<REL-ID>/edit` | `#new-rel-version`, `#new-rel-title`, `#new-rel-date`, `.rel-case-chips` (포함 케이스 칩 그룹, 예: `CASE-18,CASE-19`) | `#submit-new-release` |
+| 배포 스테이지 등록 / 편집 | `/releases/stages/new`, `/releases/stages/<STAGE-ID>` | `#proj-repo` (드롭다운/텍스트), `#proj-name`, `#proj-id`, `#proj-upstream-targets` (선행 스테이지 칩 그룹, 예: `staging`), `#proj-desc` (여러 줄 설명), (고급 설정) `#proj-branch`, `#proj-env` (운영/스테이징 정책 드롭다운), `#proj-ci` (드롭다운), `#proj-planner` (드롭다운), (해당 커넥터 연결 시) `#proj-strategy`, `#proj-canary-win`, `#proj-gitops`, `#proj-gitops-app`, `#proj-canary` | `#proj-submit-btn` |
 | 워크스페이스 구성 | `/settings` | `#workspace-name` (필수), `#workspace-id` (비우면 자동 생성), `#workspace-repos` (저장소 칩 그룹, `nerv_workspace_overview`로 실제 저장소 ID 조회 후 쉼표 구분 지정), `#workspace-seats` (에이전트 칩 그룹, **최소 1개 필수**, `nerv_workspace_overview`로 실제 에이전트 ID 조회 후 쉼표 구분 지정), `#workspace-connectors` (이슈 동기화 커넥터 칩 그룹, 선택) | `#workspace-form` |
 | 저장소 추가 (`[repos.*]`) | `/settings` | `#add-repo-id`, `#add-repo-path` | `#add-repo-btn` |
 | 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider` (드롭다운), `#add-int-name`, `#add-int-url`, `#add-int-target`, `#add-int-auth` | `#add-int-btn` |
