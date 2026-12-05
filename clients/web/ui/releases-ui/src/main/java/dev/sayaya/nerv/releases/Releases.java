@@ -102,6 +102,64 @@ public class Releases implements EntryPoint {
         if (!lastSource.isEmpty()) render(lastSource, lastDetail);
     }
 
+    private HTMLElement kanbanLanesEl;
+    private HTMLElement kanbanLanePending;
+    private HTMLElement kanbanLaneRunning;
+    private HTMLElement kanbanLanePassed;
+    private HTMLElement kanbanLaneFailed;
+    private final Map<String, HTMLElement> kanbanCardEls = new LinkedHashMap<>();
+    private final Map<String, String> kanbanCardSigs = new LinkedHashMap<>();
+    private final Map<String, String> kanbanCardLanes = new LinkedHashMap<>();
+
+    private String releaseGraphSignature(List<JSONObject> releases) {
+        JSONArray out = new JSONArray();
+        int idx = 0;
+        for (JSONObject row : releases) {
+            JSONObject item = new JSONObject();
+            JSONObject r = obj(row, "release");
+            if (r != null) {
+                JSONObject rs = new JSONObject();
+                for (String k : new String[]{"release_id", "version", "title", "state", "project_id", "stages", "target_ids",
+                        "stage_states", "stage_upstreams", "deployment", "release_date", "freeze_date", "included_cases", "included_issues"}) {
+                    if (r.get(k) != null) rs.put(k, r.get(k));
+                }
+                JSONArray ms = new JSONArray();
+                int mi = 0;
+                for (JSONValue mv : values(r, "test_schedule")) {
+                    if (mv.isObject() == null) continue;
+                    JSONObject m = mv.isObject();
+                    JSONObject mSig = new JSONObject();
+                    for (String mk : new String[]{"milestone_id", "stage_id", "title", "status", "workflow"}) {
+                        if (m.get(mk) != null) mSig.put(mk, m.get(mk));
+                    }
+                    ms.set(mi++, mSig);
+                }
+                rs.put("test_schedule", ms);
+                item.put("release", rs);
+            }
+            for (String k : new String[]{"stage_readiness", "readiness", "ci_report", "gitops_report", "canary_report", "published_docs", "approved_waive_decisions"}) {
+                if (row.get(k) != null) item.put(k, row.get(k));
+            }
+            out.set(idx++, item);
+        }
+        return out.toString();
+    }
+
+    private String traceReleaseSignature(List<JSONObject> releases) {
+        JSONArray out = new JSONArray();
+        int idx = 0;
+        for (JSONObject row : releases) {
+            JSONObject r = obj(row, "release");
+            if (r == null) continue;
+            JSONObject rs = new JSONObject();
+            for (String k : new String[]{"release_id", "version", "state", "included_cases", "included_issues"}) {
+                if (r.get(k) != null) rs.put(k, r.get(k));
+            }
+            out.set(idx++, rs);
+        }
+        return out.toString();
+    }
+
     public void onModuleLoad() { Host.register("releases", this::render); }
 
     private void render(String source, String detail) {
@@ -227,10 +285,10 @@ public class Releases implements EntryPoint {
         boolean workspaceTests = bool(payload, "can_operate_workspace_release");
         if (!releases.isEmpty() || !projects.isEmpty()) {
             panel("releases", () -> renderReleaseGraph(payload, projects, releases, cases, Host.canManage() || workspaceTests, Host.canManage() || bool(payload, "can_rollback_workspace_release")),
-                    projects, releases, cases, payload.get("repo_heads"), workspaceTests, payload.get("can_rollback_workspace_release"), showArchivedReleases, selectedGraphStage, selectedGraphReleaseId, new ArrayList<>(loadArchivedReleases()));
+                    projects, releaseGraphSignature(releases), cases, payload.get("repo_heads"), workspaceTests, payload.get("can_rollback_workspace_release"), showArchivedReleases, selectedGraphStage, selectedGraphReleaseId, new ArrayList<>(loadArchivedReleases()));
         }
-        panel("milestones", () -> renderMilestoneKanban(releases, cases, objects(payload, "connectors"), workspaceTests), releases, cases, payload.get("connectors"), workspaceTests, showFinalizedMilestones);
-        panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases, new ArrayList<>(loadArchivedReleases()));
+        renderOrPatchMilestoneKanban(releases, cases, objects(payload, "connectors"), workspaceTests);
+        panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, traceReleaseSignature(releases), new ArrayList<>(loadArchivedReleases()));
 
         if (!connectorCI.isEmpty()) {
             panel("ci", () -> renderConnectorWorkflowsPanel(connectorCI, false), connectorCI);
@@ -1598,7 +1656,7 @@ public class Releases implements EntryPoint {
         ).withChips(caseChips));
     }
 
-    private void renderMilestoneKanban(List<JSONObject> releases, List<JSONObject> cases, List<JSONObject> connectors, boolean workspaceTests) {
+    private void renderOrPatchMilestoneKanban(List<JSONObject> releases, List<JSONObject> cases, List<JSONObject> connectors, boolean workspaceTests) {
         List<JSONObject> allMilestones = new ArrayList<>();
         List<JSONObject> milestoneRels = new ArrayList<>();
         List<JSONObject> milestoneRows = new ArrayList<>();
@@ -1645,47 +1703,74 @@ public class Releases implements EntryPoint {
                 }
             }
         }
-        if (allMilestones.isEmpty() && hiddenFinalized == 0) return;
-
-        if (allMilestones.isEmpty() && hiddenFinalized > 0) {
-            HTMLElement bar = add(root(), "div", "");
-            bar.className = "flow-panel rel-archive-bar";
-            add(bar, "span", "진행 중인 검증 항목이 없습니다. (종료된 릴리즈 관문 " + hiddenFinalized + "건 아카이브됨)");
-            action(bar, "종료된 관문 보기", () -> {
-                showFinalizedMilestones = true;
-                if (!lastSource.isEmpty()) render(lastSource, lastDetail);
-            }, false);
+        if (allMilestones.isEmpty() && hiddenFinalized == 0) {
+            kanbanLanesEl = null;
+            kanbanCardEls.clear();
+            kanbanCardSigs.clear();
+            kanbanCardLanes.clear();
             return;
         }
 
-        HTMLElement lanes = kanbanBoard(
-                root(),
-                "TEST MILESTONE KANBAN",
-                Labels.t("releases.s018", "검증 관문 보드"),
-                Labels.t("releases.s019", "총 ") + allMilestones.size() + Labels.t("releases.s020", "개 관문"),
-                "milestone-board"
-        );
-        if (hiddenFinalized > 0 || showFinalizedMilestones) {
-            Element panelHead = lanes.parentElement == null ? null : lanes.parentElement.querySelector(".panel-head");
-            if (panelHead != null) {
-                action(panelHead, showFinalizedMilestones ? "종료된 관문 숨기기" : ("종료된 관문 " + hiddenFinalized + "건 보기"), () -> {
-                    showFinalizedMilestones = !showFinalizedMilestones;
+        final int finalHidden = hiddenFinalized;
+        if (allMilestones.isEmpty() && hiddenFinalized > 0) {
+            kanbanLanesEl = null;
+            kanbanCardEls.clear();
+            kanbanCardSigs.clear();
+            kanbanCardLanes.clear();
+            panel("milestones", () -> {
+                HTMLElement bar = add(root(), "div", "");
+                bar.className = "flow-panel rel-archive-bar";
+                add(bar, "span", "진행 중인 검증 항목이 없습니다. (종료된 릴리즈 관문 " + finalHidden + "건 아카이브됨)");
+                action(bar, "종료된 관문 보기", () -> {
+                    showFinalizedMilestones = true;
                     if (!lastSource.isEmpty()) render(lastSource, lastDetail);
                 }, false);
-            }
+            }, "empty-archived", hiddenFinalized);
+            return;
         }
-        HTMLElement lanePending = kanbanLaneWithIcon(lanes, Labels.t("releases.s021", "대기 (Pending)"), "neutral", Icons.CLOCK);
-        HTMLElement laneRunning = kanbanLaneWithIcon(lanes, Labels.t("releases.s022", "검증 진행 (Running)"), "active", Icons.GEARS);
-        HTMLElement lanePassed = kanbanLaneWithIcon(lanes, Labels.t("releases.s023", "통과 및 면제"), "done", Icons.CIRCLE_CHECK_SOLID);
-        HTMLElement laneFailed = kanbanLaneWithIcon(lanes, Labels.t("releases.s024", "실패 및 차단"), "error", Icons.BAN);
 
         boolean canManage = Host.canManage() || workspaceTests;
-        if (canManage) {
-            wireKanbanDropLane(lanePending, "pending");
-            wireKanbanDropLane(laneRunning, "running");
-            wireKanbanDropLane(lanePassed, "passed");
-            wireKanbanDropLane(laneFailed, "failed");
-        }
+        panel("milestones", () -> {
+            kanbanCardEls.clear();
+            kanbanCardSigs.clear();
+            kanbanCardLanes.clear();
+            HTMLElement lanes = kanbanBoard(
+                    root(),
+                    "TEST MILESTONE KANBAN",
+                    Labels.t("releases.s018", "검증 관문 보드"),
+                    Labels.t("releases.s019", "총 ") + allMilestones.size() + Labels.t("releases.s020", "개 관문"),
+                    "milestone-board"
+            );
+            if (finalHidden > 0 || showFinalizedMilestones) {
+                Element panelHead = lanes.parentElement == null ? null : lanes.parentElement.querySelector(".panel-head");
+                if (panelHead != null) {
+                    action(panelHead, showFinalizedMilestones ? "종료된 관문 숨기기" : ("종료된 관문 " + finalHidden + "건 보기"), () -> {
+                        showFinalizedMilestones = !showFinalizedMilestones;
+                        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
+                    }, false);
+                }
+            }
+            kanbanLanesEl = lanes;
+            kanbanLanePending = kanbanLaneWithIcon(lanes, Labels.t("releases.s021", "대기 (Pending)"), "neutral", Icons.CLOCK);
+            kanbanLaneRunning = kanbanLaneWithIcon(lanes, Labels.t("releases.s022", "검증 진행 (Running)"), "active", Icons.GEARS);
+            kanbanLanePassed = kanbanLaneWithIcon(lanes, Labels.t("releases.s023", "통과 및 면제"), "done", Icons.CIRCLE_CHECK_SOLID);
+            kanbanLaneFailed = kanbanLaneWithIcon(lanes, Labels.t("releases.s024", "실패 및 차단"), "error", Icons.BAN);
+            if (canManage) {
+                wireKanbanDropLane(kanbanLanePending, "pending");
+                wireKanbanDropLane(kanbanLaneRunning, "running");
+                wireKanbanDropLane(kanbanLanePassed, "passed");
+                wireKanbanDropLane(kanbanLaneFailed, "failed");
+            }
+            finishKanban(lanes);
+        }, "board", showFinalizedMilestones, finalHidden > 0, canManage, workspaceTests);
+
+        if (kanbanLanesEl == null) return;
+        HTMLElement lanePending = kanbanLanePending;
+        HTMLElement laneRunning = kanbanLaneRunning;
+        HTMLElement lanePassed = kanbanLanePassed;
+        HTMLElement laneFailed = kanbanLaneFailed;
+        Set<String> seenKeys = new LinkedHashSet<>();
+        int[] laneCounts = new int[4];
         for (int i = 0; i < allMilestones.size(); i++) {
             JSONObject m = allMilestones.get(i);
             JSONObject mRel = milestoneRels.get(i);
@@ -1699,27 +1784,38 @@ public class Releases implements EntryPoint {
             String defCase = defaultCaseIds.get(i);
             String status = str(m, "status");
             HTMLElement target;
+            String laneKey;
             String tone;
             String badge;
             if (stageLocked) {
-                target = lanePending; tone = "neutral"; badge = Labels.t("releases.msLocked", "선행 스테이지 대기");
+                target = lanePending; laneKey = "pending"; laneCounts[0]++; tone = "neutral"; badge = Labels.t("releases.msLocked", "선행 스테이지 대기");
             } else {
                 switch (status) {
                     case "running":
-                        target = laneRunning; tone = "active"; badge = Labels.t("releases.s025", "진행 중"); break;
+                        target = laneRunning; laneKey = "running"; laneCounts[1]++; tone = "active"; badge = Labels.t("releases.s025", "진행 중"); break;
                     case "passed":
-                        target = lanePassed; tone = "done"; badge = Labels.t("releases.s026", "통과"); break;
+                        target = lanePassed; laneKey = "passed"; laneCounts[2]++; tone = "done"; badge = Labels.t("releases.s026", "통과"); break;
                     case "waived":
-                        target = lanePassed; tone = "warn"; badge = Labels.t("releases.s027", "승인 면제"); break;
+                        target = lanePassed; laneKey = "passed"; laneCounts[2]++; tone = "warn"; badge = Labels.t("releases.s027", "승인 면제"); break;
                     case "failed":
-                        target = laneFailed; tone = "error"; badge = Labels.t("releases.s028", "실패"); break;
+                        target = laneFailed; laneKey = "failed"; laneCounts[3]++; tone = "error"; badge = Labels.t("releases.s028", "실패"); break;
                     default:
-                        target = lanePending; tone = "neutral"; badge = Labels.t("releases.s029", "대기"); break;
+                        target = lanePending; laneKey = "pending"; laneCounts[0]++; tone = "neutral"; badge = Labels.t("releases.s029", "대기"); break;
                 }
             }
-            HTMLElement card = subCardIn(target, owners.get(i) + " / " + msId,
+            String cardKey = relId + ":" + msId;
+            seenKeys.add(cardKey);
+            JSONObject receiptSig = dispatches.get(i);
+            String cardSig = m.toString() + "|" + laneKey + "|" + badge + "|" + stageLocked + "|" + String.join(",", blockingUps)
+                    + "|" + relFin + "|" + approvedWaiveId + "|" + defCase + "|" + owners.get(i) + "|" + (receiptSig == null ? "" : receiptSig.toString());
+            HTMLElement existingEl = kanbanCardEls.get(cardKey);
+            if (existingEl != null && existingEl.isConnected && cardSig.equals(kanbanCardSigs.get(cardKey)) && laneKey.equals(kanbanCardLanes.get(cardKey))) {
+                continue;
+            }
+            HTMLElement stagingHost = (HTMLElement) DomGlobal.document.createElement("div");
+            HTMLElement card = subCardIn(stagingHost, owners.get(i) + " / " + msId,
                     str(m, "title"), badge, tone);
-            card.setAttribute("data-milestone-key", relId + ":" + msId);
+            card.setAttribute("data-milestone-key", cardKey);
             if (stageLocked) card.classList.add("is-stage-locked");
             boolean isManualEditable = canManage && !relFin && !stageLocked && str(m, "workflow").isEmpty();
             if (isManualEditable) {
@@ -1973,8 +2069,36 @@ public class Releases implements EntryPoint {
                     }, false, Icons.SHIELD_CHECK, false);
                 }
             }
+            if (existingEl != null && existingEl.isConnected && laneKey.equals(kanbanCardLanes.get(cardKey)) && existingEl.parentNode != null) {
+                existingEl.parentNode.replaceChild(card, existingEl);
+            } else {
+                if (existingEl != null && existingEl.parentNode != null) {
+                    existingEl.parentNode.removeChild(existingEl);
+                }
+                target.appendChild(card);
+            }
+            kanbanCardEls.put(cardKey, card);
+            kanbanCardSigs.put(cardKey, cardSig);
+            kanbanCardLanes.put(cardKey, laneKey);
         }
-        finishKanban(lanes);
+        List<String> staleCardKeys = new ArrayList<>();
+        for (String existingKey : kanbanCardEls.keySet()) {
+            if (!seenKeys.contains(existingKey)) staleCardKeys.add(existingKey);
+        }
+        for (String staleKey : staleCardKeys) {
+            HTMLElement el = kanbanCardEls.remove(staleKey);
+            if (el != null && el.parentNode != null) el.parentNode.removeChild(el);
+            kanbanCardSigs.remove(staleKey);
+            kanbanCardLanes.remove(staleKey);
+        }
+        if (kanbanLanesEl.parentElement instanceof HTMLElement) {
+            updateBoardCounts(
+                    (HTMLElement) kanbanLanesEl.parentElement,
+                    new HTMLElement[]{lanePending, laneRunning, lanePassed, laneFailed},
+                    laneCounts,
+                    Labels.t("releases.s019", "총 ") + allMilestones.size() + Labels.t("releases.s020", "개 관문")
+            );
+        }
     }
 
     private void appendCustomGatesToPayload(JSONObject target, JSONObject existingRel, List<JSONObject> projects, String relDate) {
