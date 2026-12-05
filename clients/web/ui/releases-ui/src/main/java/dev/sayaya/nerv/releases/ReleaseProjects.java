@@ -879,6 +879,16 @@ final class ReleaseProjects {
                     draft.testKind = str(mo, "test_kind").trim();
                     String trig = str(mo, "trigger").trim();
                     draft.trigger = trig.isEmpty() ? "observe" : trig;
+                    String wfInputsCsv = str(mo, "workflow_inputs_csv").trim();
+                    if (wfInputsCsv.isEmpty()) wfInputsCsv = formatPlatformsCsv(obj(mo, "workflow_inputs"));
+                    if (wfInputsCsv.isEmpty()) wfInputsCsv = str(mo, "workflow_inputs").trim();
+                    draft.workflowInputsCsv = wfInputsCsv;
+                    List<String> chkList = strings(mo, "checklist");
+                    if (!chkList.isEmpty()) {
+                        draft.checklistText = String.join("\n", chkList);
+                    } else {
+                        draft.checklistText = str(mo, "checklist").trim();
+                    }
                     draft.report = str(mo, "report").trim();
                     draft.required.addAll(objects(mo, "required"));
                     draftMilestones.add(draft);
