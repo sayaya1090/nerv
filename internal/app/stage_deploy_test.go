@@ -250,4 +250,16 @@ func TestAutoPromoteNonProdStagesSkipsProduction(t *testing.T) {
 	if len(revised.StageStates) != 0 {
 		t.Fatalf("expected stage_states reset after plan edit, got %+v", revised.StageStates)
 	}
+
+	// Checklist toggle auto-moves pending -> running while still allowing flexible manual pass.
+	withChk, err := svc.UpdateReleaseMilestoneChecklist(ctx, "REL-AUTO-1", "staging-smoke", []delivery.ChecklistItem{
+		{ID: "chk-1", Label: "헬스체크 확인", Checked: true},
+		{ID: "chk-2", Label: "롤백 태그 확인", Checked: false},
+	}, "alice")
+	if err != nil {
+		t.Fatalf("UpdateReleaseMilestoneChecklist: %v", err)
+	}
+	if withChk.TestSchedule[0].Status != delivery.MilestoneRunning || len(withChk.TestSchedule[0].Checklist) != 2 || withChk.TestSchedule[0].Checklist[0].CheckedBy != "alice" {
+		t.Fatalf("unexpected checklist milestone state: %+v", withChk.TestSchedule[0])
+	}
 }

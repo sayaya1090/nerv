@@ -36,6 +36,7 @@ final class ReleaseProjects {
         String workflow;
         String platformsCsv;
         String workflowInputsCsv = "";
+        String checklistText = "";
         String report = "";
         final List<JSONObject> required = new ArrayList<>();
         String environment = "", testKind = "", trigger = "observe";
@@ -107,6 +108,8 @@ final class ReleaseProjects {
             draft.testKind = str(ms, "test_kind");
             draft.trigger = str(ms, "trigger");
             draft.workflowInputsCsv = formatPlatformsCsv(obj(ms, "workflow_inputs"));
+            List<String> chkItems = strings(ms, "checklist");
+            draft.checklistText = chkItems.isEmpty() ? "" : String.join("\n", chkItems);
             draft.report = str(ms, "report");
             draft.required.addAll(objects(ms, "required"));
         }
@@ -784,9 +787,21 @@ final class ReleaseProjects {
                     m.required.add(rule);
                     renderTestRule(rules, m, rule);
                 }, false);
+                HTMLElement manualSub = add(row, "div", "");
+                manualSub.className = "proj-ms-manual-sub";
+                HTMLElement chkEl = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+                chkEl.setAttribute("type", "textarea");
+                chkEl.setAttribute("rows", "3");
+                chkEl.setAttribute("label", Labels.t("releases.proj.msChecklist", "체크리스트 (줄바꿈으로 항목 구분, 선택)"));
+                chkEl.setAttribute("placeholder", "헬스체크 200 응답 확인\n롤백 태그 존재 여부 확인");
+                manualSub.appendChild(chkEl);
+                if (!m.checklistText.isEmpty()) setFieldValue(chkEl, m.checklistText);
+                chkEl.addEventListener("input", e -> m.checklistText = fieldValue(chkEl));
+
                 Runnable syncRowMode = () -> {
                     boolean auto = "ci_auto".equals(m.mode);
                     sub.style.setProperty("display", auto ? "" : "none");
+                    manualSub.style.setProperty("display", auto ? "none" : "");
                 };
                 mModeEl.addEventListener("change", e -> {
                     m.mode = fieldValue(mModeEl).trim();
@@ -985,6 +1000,15 @@ final class ReleaseProjects {
                     JSONObject wfInputsMap = parsePlatformsCsv(m.workflowInputsCsv);
                     if (wfInputsMap != null) {
                         mo.put("workflow_inputs", wfInputsMap);
+                    }
+                    if (!"ci_auto".equals(m.mode) && m.checklistText != null && !m.checklistText.trim().isEmpty()) {
+                        JSONArray chkArr = new JSONArray();
+                        int ci = 0;
+                        for (String line : m.checklistText.split("\\r?\\n")) {
+                            String trimmed = line.trim();
+                            if (!trimmed.isEmpty()) chkArr.set(ci++, new JSONString(trimmed));
+                        }
+                        if (ci > 0) mo.put("checklist", chkArr);
                     }
                     msArr.set(idx++, mo);
                 }

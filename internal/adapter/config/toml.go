@@ -529,6 +529,12 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
 				}
 				pr.Milestones[idx].WorkflowInputs = wm
+			} else if key == "checklist" {
+				cl, err := parseStringOrArray(val)
+				if err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				pr.Milestones[idx].Checklist = cl
 			} else {
 				s, err := unquoteString(val)
 				if err != nil {
@@ -1579,6 +1585,9 @@ func FormatTOML(c *Config) string {
 			}
 			if len(m.WorkflowInputs) > 0 {
 				fmt.Fprintf(&b, "workflow_inputs = %s\n", formatInlineStringMapTOML(m.WorkflowInputs))
+			}
+			if len(m.Checklist) > 0 {
+				fmt.Fprintf(&b, "checklist = %s\n", quoteStringSliceTOML(m.Checklist))
 			}
 			for _, rule := range m.Required {
 				fmt.Fprintf(&b, "[[projects.%s.milestones.required]]\ntest_id = %s\nplatforms = %s\n", pr.ProjectID, strconv.Quote(rule.ID), quoteStringSliceTOML(rule.Platforms))

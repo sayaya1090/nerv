@@ -66,6 +66,7 @@ public final class Host {
     public static native void loadConnectorCI(JsonCallback onResult);
     public static native void updateReleaseMilestone(String releaseId, String milestoneId, String status, String artifactUri, String waiveDecisionId);
     public static native void setMilestoneOwner(String releaseId, String milestoneId, String ownerSeat);
+    public static native void saveMilestoneChecklist(String releaseId, String milestoneId, String checklistJson);
     public static native void requestReleaseDeploy(String releaseId, String caseId, String candidateSha);
     public static native void requestMilestoneWaive(String releaseId, String milestoneId, String caseId, String reason);
     public static native void inspectSeatFolder(String path, TokenCallback callback);

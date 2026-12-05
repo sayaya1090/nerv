@@ -2130,6 +2130,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       workspaceCreate:Boolean(workspaceID), doneNotice: t("shell.done.milestone_owner", "검증 담당자를 지정했습니다 ({ms}).", {ms: milestoneId})
     });
   }
+  function saveMilestoneChecklist(releaseId, milestoneId, checklistJson) {
+    return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), {
+      checklist: checklistJson ? JSON.parse(checklistJson) : []
+    }, {
+      workspaceCreate:Boolean(workspaceID), doneNotice: ""
+    });
+  }
   function requestReleaseDeploy(releaseId, caseId, candidateSha) {
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/request-deploy", {
       case_id: String(caseId || "").trim(),
@@ -5306,7 +5313,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     recordTestEvidence:updateReleaseMilestone,
     createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
-    proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, requestReleaseDeploy, requestMilestoneWaive,
+    proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
     inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, dreamSeat,
     runSchedulerJob, saveSettings, runDoctor,

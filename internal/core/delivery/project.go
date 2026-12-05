@@ -42,6 +42,7 @@ type ProjectMilestoneSpec struct {
 	Report         string            `json:"report,omitempty"`          // normalized report filename
 	Platforms      map[string]string `json:"platforms,omitempty"`       // platform -> CI job name
 	WorkflowInputs map[string]string `json:"workflow_inputs,omitempty"` // CI workflow dispatch inputs (constants or {var} templates)
+	Checklist      []string          `json:"checklist,omitempty"`       // manual verification checklist item labels
 }
 
 // Project groups a repository, CI/GitOps/canary/doc connectors, default planner seat,
@@ -161,6 +162,15 @@ func NormalizeProject(p Project) Project {
 					}
 				}
 				m.WorkflowInputs = wm
+			}
+			if len(m.Checklist) > 0 {
+				cl := make([]string, 0, len(m.Checklist))
+				for _, item := range m.Checklist {
+					if t := strings.TrimSpace(item); t != "" {
+						cl = append(cl, t)
+					}
+				}
+				m.Checklist = cl
 			}
 			cleaned = append(cleaned, m)
 		}

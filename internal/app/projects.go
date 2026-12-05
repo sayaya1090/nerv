@@ -441,6 +441,15 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 			} else if rel.TestSchedule[pos].StageID == "" {
 				rel.TestSchedule[pos].StageID = st.ProjectID
 			}
+			if len(rel.TestSchedule[pos].Checklist) == 0 && len(spec.Checklist) > 0 {
+				cl := make([]delivery.ChecklistItem, 0, len(spec.Checklist))
+				for ci, lbl := range spec.Checklist {
+					if t := strings.TrimSpace(lbl); t != "" {
+						cl = append(cl, delivery.ChecklistItem{ID: fmt.Sprintf("chk-%d", ci+1), Label: t})
+					}
+				}
+				rel.TestSchedule[pos].Checklist = cl
+			}
 			if spec.Mode != "ci_auto" {
 				continue
 			}

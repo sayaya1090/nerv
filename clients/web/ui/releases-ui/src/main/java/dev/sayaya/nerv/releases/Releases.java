@@ -1666,6 +1666,10 @@ public class Releases implements EntryPoint {
             } else if (!ownerSeat.isEmpty()) {
                 fieldInternalLink(card, Labels.t("releases.s030", "담당자"), ownerSeat, "/seats/" + URL.encodePathSegment(ownerSeat));
             }
+            List<JSONObject> checklist = objects(m, "checklist");
+            if (!checklist.isEmpty() || isManualEditable) {
+                renderMilestoneChecklist(card, relId, msId, checklist, isManualEditable);
+            }
             field(card, Labels.t("releases.s031", "목표 일정"), str(m, "planned_date"));
             String artUri = str(m, "artifact_uri").trim();
             if (!artUri.isEmpty()) {
@@ -1801,6 +1805,117 @@ public class Releases implements EntryPoint {
             }
         }
         finishKanban(lanes);
+    }
+
+    private void renderMilestoneChecklist(HTMLElement card, String relId, String msId, List<JSONObject> initialItems, boolean editable) {
+        HTMLElement box = add(card, "div", "");
+        box.className = "ms-checklist";
+        box.addEventListener("mousedown", evt -> evt.stopPropagation());
+        box.addEventListener("dragstart", evt -> { evt.preventDefault(); evt.stopPropagation(); });
+
+        List<JSONObject> items = new ArrayList<>();
+        for (JSONObject it : initialItems) {
+            JSONObject copy = new JSONObject();
+            copy.put("id", new JSONString(str(it, "id")));
+            copy.put("label", new JSONString(str(it, "label")));
+            copy.put("checked", com.google.gwt.json.client.JSONBoolean.getInstance(bool(it, "checked")));
+            if (!str(it, "checked_by").isEmpty()) copy.put("checked_by", new JSONString(str(it, "checked_by")));
+            if (!str(it, "checked_at").isEmpty()) copy.put("checked_at", new JSONString(str(it, "checked_at")));
+            items.add(copy);
+        }
+
+        Runnable saveAll = () -> {
+            JSONArray arr = new JSONArray();
+            for (int i = 0; i < items.size(); i++) arr.set(i, items.get(i));
+            Host.saveMilestoneChecklist(relId, msId, arr.toString());
+        };
+
+        Runnable[] rebuild = new Runnable[1];
+        rebuild[0] = () -> {
+            box.innerHTML = "";
+            int doneCount = 0;
+            for (JSONObject it : items) if (bool(it, "checked")) doneCount++;
+            HTMLElement head = add(box, "div", "");
+            head.className = "ms-chk-head";
+            add(head, "span", "체크리스트").className = "ms-chk-title";
+            if (!items.isEmpty()) {
+                add(head, "span", doneCount + "/" + items.size()).className = "ms-chk-ratio" + (doneCount == items.size() ? " is-done" : "");
+            }
+            if (!items.isEmpty()) {
+                HTMLElement list = add(box, "div", "");
+                list.className = "ms-chk-list";
+                for (int idx = 0; idx < items.size(); idx++) {
+                    final int pos = idx;
+                    JSONObject it = items.get(idx);
+                    boolean isChecked = bool(it, "checked");
+                    HTMLElement row = add(list, "div", "");
+                    row.className = "ms-chk-item" + (isChecked ? " is-checked" : "");
+                    HTMLInputElement cb = (HTMLInputElement) DomGlobal.document.createElement("input");
+                    cb.type = "checkbox";
+                    cb.className = "ms-chk-box";
+                    cb.checked = isChecked;
+                    cb.disabled = !editable;
+                    if (editable) {
+                        cb.addEventListener("change", evt -> {
+                            it.put("checked", com.google.gwt.json.client.JSONBoolean.getInstance(cb.checked));
+                            rebuild[0].run();
+                            saveAll.run();
+                        });
+                    }
+                    row.appendChild(cb);
+                    HTMLElement lbl = add(row, "span", str(it, "label"));
+                    lbl.className = "ms-chk-label";
+                    if (editable) {
+                        lbl.addEventListener("click", evt -> {
+                            cb.checked = !cb.checked;
+                            it.put("checked", com.google.gwt.json.client.JSONBoolean.getInstance(cb.checked));
+                            rebuild[0].run();
+                            saveAll.run();
+                        });
+                    }
+                    String by = str(it, "checked_by").trim();
+                    if (isChecked && !by.isEmpty()) {
+                        add(row, "span", by).className = "ms-chk-by";
+                    }
+                    if (editable) {
+                        HTMLElement del = add(row, "button", "×");
+                        del.setAttribute("type", "button");
+                        del.className = "ms-chk-del";
+                        del.setAttribute("title", "항목 삭제");
+                        del.addEventListener("click", evt -> {
+                            evt.stopPropagation();
+                            items.remove(pos);
+                            rebuild[0].run();
+                            saveAll.run();
+                        });
+                    }
+                }
+            }
+            if (editable) {
+                HTMLInputElement addInput = (HTMLInputElement) DomGlobal.document.createElement("input");
+                addInput.type = "text";
+                addInput.className = "ms-chk-add";
+                addInput.placeholder = "+ 체크 항목 추가 (Enter)";
+                addInput.setAttribute("aria-label", "체크 항목 추가");
+                addInput.addEventListener("keydown", evt -> {
+                    KeyboardEvent ke = (KeyboardEvent) evt;
+                    if ("Enter".equals(ke.key)) {
+                        ke.preventDefault();
+                        String txt = addInput.value == null ? "" : addInput.value.trim();
+                        if (txt.isEmpty()) return;
+                        JSONObject next = new JSONObject();
+                        next.put("id", new JSONString("chk-" + (items.size() + 1) + "-" + System.currentTimeMillis()));
+                        next.put("label", new JSONString(txt));
+                        next.put("checked", com.google.gwt.json.client.JSONBoolean.getInstance(false));
+                        items.add(next);
+                        rebuild[0].run();
+                        saveAll.run();
+                    }
+                });
+                box.appendChild(addInput);
+            }
+        };
+        rebuild[0].run();
     }
 
     private void wireKanbanDropLane(HTMLElement laneBody, String targetStatus) {

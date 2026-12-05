@@ -605,6 +605,11 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			cur.TestSchedule[i].CompletedAt = ""
 			cur.TestSchedule[i].ArtifactURI = ""
 			cur.TestSchedule[i].WaiveDecisionID = ""
+			for j := range cur.TestSchedule[i].Checklist {
+				cur.TestSchedule[i].Checklist[j].Checked = false
+				cur.TestSchedule[i].Checklist[j].CheckedBy = ""
+				cur.TestSchedule[i].Checklist[j].CheckedAt = ""
+			}
 			if strings.TrimSpace(cur.ReleaseDate) != "" {
 				cur.TestSchedule[i].PlannedDate = cur.ReleaseDate
 			}
@@ -822,6 +827,100 @@ func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, mi
 		for i := range rel.TestSchedule {
 			if rel.TestSchedule[i].MilestoneID == milestoneID {
 				rel.TestSchedule[i].OwnerSeat = strings.TrimSpace(ownerSeat)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return delivery.Release{}, fmt.Errorf("milestone %q not found in release %s", milestoneID, releaseID)
+		}
+		b, err := json.Marshal(rel)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		appErr := s.appendGlobalIfSeq(ctx, rel.Zone, snap.seqByZone[rel.Zone], ledger.Event{
+			Type:  ledger.ReleaseTestUpdated,
+			Zone:  rel.Zone,
+			Actor: ledger.Actor{Kind: "manager", ID: actorID},
+			Data:  b,
+		})
+		if errors.Is(appErr, port.ErrLedgerSeqConflict) && casAttempt < 2 {
+			continue
+		}
+		if appErr != nil {
+			return delivery.Release{}, appErr
+		}
+		_, _ = s.publishReleaseDeliverable(ctx, rel)
+		return rel, nil
+	}
+	return delivery.Release{}, port.ErrLedgerSeqConflict
+}
+
+// UpdateReleaseMilestoneChecklist updates manual checklist items on a milestone.
+// Checking any item while the milestone is pending automatically moves it to running;
+// manual pass/fail remains flexible (B-mode).
+func (s *Service) UpdateReleaseMilestoneChecklist(ctx context.Context, releaseID, milestoneID string, items []delivery.ChecklistItem, actorID string) (delivery.Release, error) {
+	if strings.TrimSpace(actorID) == "" {
+		actorID = "local"
+	}
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+
+	for casAttempt := 0; casAttempt < 3; casAttempt++ {
+		snap, err := s.loadConsistentDeliverySnapshot(ctx)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		rel, ok := snap.releases[releaseID]
+		if !ok {
+			return delivery.Release{}, fmt.Errorf("release %q not found", releaseID)
+		}
+		if !rel.State.CanUpdateMilestones() {
+			return delivery.Release{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+		}
+		found := false
+		for i := range rel.TestSchedule {
+			if rel.TestSchedule[i].MilestoneID == milestoneID {
+				if rel.TestSchedule[i].StageID != "" && rel.StageBlockedByUpstream(rel.TestSchedule[i].StageID) {
+					return delivery.Release{}, fmt.Errorf("%w: 선행 스테이지가 배포 완료되기 전에는 %s 스테이지 검증 항목을 변경할 수 없습니다", ErrInvalidReleaseState, rel.TestSchedule[i].StageID)
+				}
+				if rel.TestSchedule[i].Workflow != "" {
+					return delivery.Release{}, errors.New("checklist is only supported for manual verification gates")
+				}
+				prevByID := make(map[string]delivery.ChecklistItem, len(rel.TestSchedule[i].Checklist))
+				for _, prev := range rel.TestSchedule[i].Checklist {
+					prevByID[prev.ID] = prev
+				}
+				now := time.Now().UTC().Format(time.RFC3339)
+				cleaned := make([]delivery.ChecklistItem, 0, len(items))
+				anyChecked := false
+				for idx, it := range items {
+					lbl := strings.TrimSpace(it.Label)
+					if lbl == "" {
+						continue
+					}
+					id := strings.TrimSpace(it.ID)
+					if id == "" {
+						id = fmt.Sprintf("chk-%d", idx+1)
+					}
+					item := delivery.ChecklistItem{ID: id, Label: lbl, Checked: it.Checked}
+					if it.Checked {
+						anyChecked = true
+						if prev, existed := prevByID[id]; existed && prev.Checked {
+							item.CheckedBy = prev.CheckedBy
+							item.CheckedAt = prev.CheckedAt
+						} else {
+							item.CheckedBy = actorID
+							item.CheckedAt = now
+						}
+					}
+					cleaned = append(cleaned, item)
+				}
+				rel.TestSchedule[i].Checklist = cleaned
+				if anyChecked && rel.TestSchedule[i].Status == delivery.MilestonePending {
+					rel.TestSchedule[i].Status = delivery.MilestoneRunning
+					rel.State = delivery.ReleaseTesting
+				}
 				found = true
 				break
 			}

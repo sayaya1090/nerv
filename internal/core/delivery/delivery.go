@@ -259,11 +259,20 @@ type TestPlanReview struct {
 	Baseline     string `json:"baseline"`
 }
 
+type ChecklistItem struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Checked   bool   `json:"checked"`
+	CheckedBy string `json:"checked_by,omitempty"`
+	CheckedAt string `json:"checked_at,omitempty"`
+}
+
 type TestMilestone struct {
 	Report       string            `json:"report,omitempty"`
 	Required     []TestRequirement `json:"required,omitempty"`
 	Covers       []string          `json:"covers,omitempty"`
 	Evidence     []TestEvidence    `json:"evidence,omitempty"`
+	Checklist    []ChecklistItem   `json:"checklist,omitempty"`
 	VerifyWith   string            `json:"verify_with,omitempty"`
 	Trigger      string            `json:"trigger,omitempty"`
 	Workflow     string            `json:"workflow,omitempty"`
