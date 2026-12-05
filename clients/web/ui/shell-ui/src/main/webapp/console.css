@@ -2110,8 +2110,6 @@ button.ms-label-chip.is-inactive {
   max-height: clamp(360px, 62vh, 680px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  padding-right: 2px;
 }
 .lane-empty {
   padding: 20px 12px;
