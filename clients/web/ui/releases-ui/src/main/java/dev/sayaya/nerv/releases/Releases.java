@@ -1465,6 +1465,7 @@ public class Releases implements EntryPoint {
     private void renderMilestoneKanban(List<JSONObject> releases, List<JSONObject> cases, boolean workspaceTests) {
         List<JSONObject> allMilestones = new ArrayList<>();
         List<JSONObject> milestoneRels = new ArrayList<>();
+        List<JSONObject> milestoneRows = new ArrayList<>();
         List<String> owners = new ArrayList<>();
         List<String> relIds = new ArrayList<>();
         List<JSONObject> dispatches = new ArrayList<>();
@@ -1497,6 +1498,7 @@ public class Releases implements EntryPoint {
                     JSONObject mObj = mv.isObject();
                     allMilestones.add(mObj);
                     milestoneRels.add(r);
+                    milestoneRows.add(row);
                     JSONObject receipts = obj(r,"test_dispatches");
                     dispatches.add(receipts == null ? null : obj(receipts,str(mObj,"workflow")));
                     owners.add(relLabel);
@@ -1622,7 +1624,13 @@ public class Releases implements EntryPoint {
                 }
             }
             if (!str(m,"workflow").isEmpty()) {
-                field(card, "CI", str(m,"workflow"));
+                String wfName = str(m, "workflow").trim();
+                String wfUrl = buildWorkflowBlobUrl(milestoneRows.get(i), mRel, wfName, artUri);
+                if (isSafeHttpUrl(wfUrl)) {
+                    fieldExternalLink(card, "CI", wfName, wfUrl);
+                } else {
+                    field(card, "CI", wfName);
+                }
                 if (!stageLocked) {
                     JSONObject receipt = dispatches.get(i);
                     if (receipt != null && !str(receipt,"state").isEmpty()) {
@@ -2164,6 +2172,31 @@ public class Releases implements EntryPoint {
         if (stageId == null || stageId.isEmpty() || "__unassigned__".equals(stageId)) return false;
         JSONObject stMap = obj(rel, "stage_states");
         return stMap != null && "released".equals(str(stMap, stageId));
+    }
+
+    private static String buildWorkflowBlobUrl(JSONObject row, JSONObject rel, String workflow, String artUri) {
+        if (workflow == null || workflow.trim().isEmpty()) return "";
+        JSONObject dep = obj(rel, "deployment");
+        String sha = dep == null ? "" : str(dep, "candidate_sha").trim();
+        if (sha.isEmpty()) sha = "main";
+        JSONObject ciRep = obj(row, "ci_report");
+        String provider = ciRep == null ? "" : str(ciRep, "provider").trim();
+        String repo = ciRep == null ? "" : str(ciRep, "repo").trim();
+        if (repo.isEmpty() && artUri != null && artUri.startsWith("https://github.com/")) {
+            String rest = artUri.substring("https://github.com/".length());
+            String[] parts = rest.split("/");
+            if (parts.length >= 2 && !parts[0].isEmpty() && !parts[1].isEmpty()) {
+                repo = parts[0] + "/" + parts[1];
+                provider = "github";
+            }
+        }
+        if (repo.isEmpty()) return "";
+        String cleanWf = workflow.trim().replaceFirst("^/+", "");
+        if ("gitlab".equalsIgnoreCase(provider)) {
+            return "https://gitlab.com/" + repo + "/-/blob/" + sha + "/" + cleanWf;
+        }
+        String path = cleanWf.contains("/") ? cleanWf : (".github/workflows/" + cleanWf);
+        return "https://github.com/" + repo + "/blob/" + sha + "/" + path;
     }
 
     private static boolean isSafeHttpUrl(String raw) {
