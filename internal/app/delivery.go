@@ -480,6 +480,8 @@ type ReleasePlanPatch struct {
 	IncludedIssues    []string
 	HasIssues         bool
 	DeployCaseID      *string
+	ResetFromStage    string
+	ResetReason       string
 }
 
 // UpdateReleasePlan updates mutable fields (version, title, schedule dates, included cases/issues,
@@ -506,6 +508,26 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		}
 		if !cur.State.CanUpdateMilestones() {
 			return delivery.Release{}, fmt.Errorf("%w: release %s is already %s", ErrReleaseFinalized, cleanID, cur.State)
+		}
+		resetFromStage := strings.TrimSpace(patch.ResetFromStage)
+		var resetStages map[string]bool
+		preservedMilestones := map[string]delivery.TestMilestone{}
+		if resetFromStage != "" {
+			resetIdx := slices.Index(cur.TargetIDs, resetFromStage)
+			if resetIdx < 0 {
+				return delivery.Release{}, fmt.Errorf("reset_from_stage %q not found in release stages", resetFromStage)
+			}
+			if resetIdx > 0 {
+				resetStages = make(map[string]bool, len(cur.TargetIDs)-resetIdx)
+				for _, sid := range cur.TargetIDs[resetIdx:] {
+					resetStages[sid] = true
+				}
+				for _, m := range cur.TestSchedule {
+					if m.StageID != "" && !resetStages[m.StageID] {
+						preservedMilestones[m.MilestoneID] = m
+					}
+				}
+			}
 		}
 		if patch.Version != nil {
 			if v := strings.TrimSpace(*patch.Version); v != "" {
@@ -589,29 +611,74 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		if patch.DeployCaseID != nil {
 			cur.Deployment.DeployCaseID = strings.TrimSpace(*patch.DeployCaseID)
 		}
-		// Any plan modification returns the release to `planning` ("계획 및 코드 프리즈")
-		// and resets stage deployment states, test dispatches, verification milestones,
-		// and prior deploy approval so the revised scope is re-verified from the first stage.
-		cur.State = delivery.ReleasePlanning
-		cur.StageStates = nil
-		cur.TestDispatches = nil
+		// Any plan modification resets stage deployment states, test dispatches, verification milestones,
+		// and prior deploy approval. When reset_from_stage is specified for a downstream stage (e.g.,
+		// deploy-script/workflow fix unrelated to upstream stages), preserve upstream stages and reset
+		// only from reset_from_stage onward.
 		cur.Deployment.Rollout = nil
 		cur.Deployment.RollbackSHA = ""
 		cur.Deployment.DeployDecisionID = ""
-		for i := range cur.TestSchedule {
-			cur.TestSchedule[i].Status = delivery.MilestonePending
-			cur.TestSchedule[i].Evidence = nil
-			cur.TestSchedule[i].VerifiedSHA = ""
-			cur.TestSchedule[i].CompletedAt = ""
-			cur.TestSchedule[i].ArtifactURI = ""
-			cur.TestSchedule[i].WaiveDecisionID = ""
-			for j := range cur.TestSchedule[i].Checklist {
-				cur.TestSchedule[i].Checklist[j].Checked = false
-				cur.TestSchedule[i].Checklist[j].CheckedBy = ""
-				cur.TestSchedule[i].Checklist[j].CheckedAt = ""
+		if len(resetStages) == 0 {
+			cur.State = delivery.ReleasePlanning
+			cur.StageStates = nil
+			cur.TestDispatches = nil
+			for i := range cur.TestSchedule {
+				cur.TestSchedule[i].Status = delivery.MilestonePending
+				cur.TestSchedule[i].Evidence = nil
+				cur.TestSchedule[i].VerifiedSHA = ""
+				cur.TestSchedule[i].CompletedAt = ""
+				cur.TestSchedule[i].ArtifactURI = ""
+				cur.TestSchedule[i].WaiveDecisionID = ""
+				for j := range cur.TestSchedule[i].Checklist {
+					cur.TestSchedule[i].Checklist[j].Checked = false
+					cur.TestSchedule[i].Checklist[j].CheckedBy = ""
+					cur.TestSchedule[i].Checklist[j].CheckedAt = ""
+				}
+				if strings.TrimSpace(cur.ReleaseDate) != "" {
+					cur.TestSchedule[i].PlannedDate = cur.ReleaseDate
+				}
 			}
-			if strings.TrimSpace(cur.ReleaseDate) != "" {
-				cur.TestSchedule[i].PlannedDate = cur.ReleaseDate
+		} else {
+			cur.State = delivery.ReleaseTesting
+			for sid := range resetStages {
+				delete(cur.StageStates, sid)
+			}
+			resetReason := strings.TrimSpace(patch.ResetReason)
+			reasonRecorded := false
+			for i := range cur.TestSchedule {
+				m := cur.TestSchedule[i]
+				if m.StageID != "" && !resetStages[m.StageID] {
+					if prev, ok := preservedMilestones[m.MilestoneID]; ok {
+						cur.TestSchedule[i] = prev
+					}
+					continue
+				}
+				if m.Workflow != "" && cur.TestDispatches != nil {
+					delete(cur.TestDispatches, m.Workflow)
+				}
+				cur.TestSchedule[i].Status = delivery.MilestonePending
+				cur.TestSchedule[i].Evidence = nil
+				cur.TestSchedule[i].VerifiedSHA = ""
+				cur.TestSchedule[i].CompletedAt = ""
+				cur.TestSchedule[i].ArtifactURI = ""
+				cur.TestSchedule[i].WaiveDecisionID = ""
+				for j := range cur.TestSchedule[i].Checklist {
+					cur.TestSchedule[i].Checklist[j].Checked = false
+					cur.TestSchedule[i].Checklist[j].CheckedBy = ""
+					cur.TestSchedule[i].Checklist[j].CheckedAt = ""
+				}
+				if strings.TrimSpace(cur.ReleaseDate) != "" {
+					cur.TestSchedule[i].PlannedDate = cur.ReleaseDate
+				}
+				if resetReason != "" && !reasonRecorded && m.StageID == resetFromStage {
+					cur.TestSchedule[i].Comments = append(cur.TestSchedule[i].Comments, delivery.MilestoneComment{
+						ID:        fmt.Sprintf("cmt-reset-%d", time.Now().UTC().UnixNano()),
+						Author:    "manager",
+						Text:      fmt.Sprintf("[%s 부터 부분 재검증] %s", resetFromStage, resetReason),
+						CreatedAt: time.Now().UTC().Format(time.RFC3339),
+					})
+					reasonRecorded = true
+				}
 			}
 		}
 		if err := s.validateReleaseWorkspace(ctx, cur); err != nil {

@@ -16,9 +16,31 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+// ReleaseTestStartOptions controls targeted or forced re-dispatch of release CI workflows.
+type ReleaseTestStartOptions struct {
+	StageID  string
+	Workflow string
+	Retry    bool
+	Force    bool
+	Confirm  []string
+}
+
 // StartReleaseTests dispatches only operator-configured workflows. Environment
 // targets and stress-test limits belong to the reviewed CI workflow.
 func (s *Service) StartReleaseTests(ctx context.Context, id string, retry bool, confirmed ...string) error {
+	return s.StartReleaseTestsWithOptions(ctx, id, ReleaseTestStartOptions{
+		Retry:   retry,
+		Confirm: confirmed,
+	})
+}
+
+// StartReleaseTestsWithOptions dispatches operator-configured workflows, optionally scoped to
+// a single stage or workflow (and optionally forced) without resetting upstream stages.
+func (s *Service) StartReleaseTestsWithOptions(ctx context.Context, id string, opts ReleaseTestStartOptions) error {
+	retry := opts.Retry || opts.Force
+	confirmed := opts.Confirm
+	filterStage := strings.TrimSpace(opts.StageID)
+	filterWorkflow := strings.TrimSpace(opts.Workflow)
 	snap, err := s.loadConsistentDeliverySnapshot(ctx)
 	if err != nil {
 		return err
@@ -38,6 +60,12 @@ func (s *Service) StartReleaseTests(ctx context.Context, id string, retry bool, 
 	dispatched := map[string]bool{}
 	for _, m := range r.TestSchedule {
 		if m.Workflow == "" || m.Trigger != "dispatch" || dispatched[m.Workflow] {
+			continue
+		}
+		if filterStage != "" && m.StageID != filterStage {
+			continue
+		}
+		if filterWorkflow != "" && m.Workflow != filterWorkflow {
 			continue
 		}
 		if m.StageID != "" && r.StageBlockedByUpstream(m.StageID) {
@@ -71,8 +99,8 @@ func (s *Service) StartReleaseTests(ctx context.Context, id string, retry bool, 
 				}
 				r.TestDispatches[m.Workflow] = observed
 			}
-			needed = check.Status == delivery.CIStatusMissing || retry && (check.Status == delivery.CIStatusFailed || check.Status == delivery.CIStatusCancelled)
-			if retry && check.Status == delivery.CIStatusPassed {
+			needed = opts.Force || check.Status == delivery.CIStatusMissing || retry && (check.Status == delivery.CIStatusFailed || check.Status == delivery.CIStatusCancelled)
+			if !needed && retry && check.Status == delivery.CIStatusPassed {
 				projected := r
 				projected.TestSchedule = slices.Clone(r.TestSchedule)
 				projected.ProjectCIMilestones(report)
@@ -81,6 +109,9 @@ func (s *Service) StartReleaseTests(ctx context.Context, id string, retry bool, 
 				})
 			}
 			break
+		}
+		if opts.Force {
+			needed = true
 		}
 		if !needed {
 			continue
@@ -95,7 +126,7 @@ func (s *Service) StartReleaseTests(ctx context.Context, id string, retry bool, 
 			branch = s.ResolveDefaultBranchForRepo(p.RepoID)
 		}
 		last := r.TestDispatches[m.Workflow]
-		if last.CandidateSHA == r.Deployment.CandidateSHA && last.PreviousRun == previousRun && (!retry || time.Since(last.RequestedAt) < time.Minute) {
+		if !opts.Force && last.CandidateSHA == r.Deployment.CandidateSHA && last.PreviousRun == previousRun && (!retry || time.Since(last.RequestedAt) < time.Minute) {
 			continue
 		}
 		if last.CandidateSHA == r.Deployment.CandidateSHA && last.PreviousRun == previousRun && last.RunID == "" {

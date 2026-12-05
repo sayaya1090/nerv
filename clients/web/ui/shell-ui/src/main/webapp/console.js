@@ -5336,7 +5336,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       onError:err=>{
         if (!err.confirm) return;
         pending={kind:"retry_release_tests",releaseId:id,confirm:err.confirm};
-        $("confirm-body").textContent=err.workflow+" · "+t("releases.retryUnknown");
+        $("confirm-body").textContent=err.workflow+" - "+t("releases.retryUnknown");
+        openConfirm("releases.runTests","테스트 재시도","shell.apply","적용");
+        return true;
+      }
+    }),
+    rerunReleaseTest:(id,stageId,workflow,force)=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{
+      stage_id:stageId||"",
+      workflow:workflow||"",
+      force:Boolean(force)
+    },{
+      workspaceCreate:Boolean(workspaceID),
+      onError:err=>{
+        if (!err.confirm) return;
+        pending={kind:"retry_release_tests",releaseId:id,confirm:err.confirm};
+        $("confirm-body").textContent=err.workflow+" - "+t("releases.retryUnknown");
         openConfirm("releases.runTests","테스트 재시도","shell.apply","적용");
         return true;
       }

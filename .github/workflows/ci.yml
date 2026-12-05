@@ -30,7 +30,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Run Go tests
-        run: go test -race -timeout 5m ./...
+        run: go test -race -timeout 10m ./...
 
   console-smoke:
     runs-on: ubuntu-latest

@@ -509,14 +509,27 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/releases/ci", s.handleReleasesCI)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/tests", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Confirm string `json:"confirm,omitempty"`
+			Confirm  string `json:"confirm,omitempty"`
+			StageID  string `json:"stage_id,omitempty"`
+			Workflow string `json:"workflow,omitempty"`
+			Force    bool   `json:"force,omitempty"`
 		}
 		if err := decodeOptionalJSONBody(w, r, &req); err != nil {
 			writeJSONDecodeError(w, err)
 			return
 		}
 		relID := r.PathValue("releaseID")
-		if err := s.svc.StartReleaseTests(r.Context(), relID, true, req.Confirm); err != nil {
+		var confirmSlice []string
+		if strings.TrimSpace(req.Confirm) != "" {
+			confirmSlice = []string{req.Confirm}
+		}
+		if err := s.svc.StartReleaseTestsWithOptions(r.Context(), relID, app.ReleaseTestStartOptions{
+			StageID:  req.StageID,
+			Workflow: req.Workflow,
+			Retry:    true,
+			Force:    req.Force,
+			Confirm:  confirmSlice,
+		}); err != nil {
 			var unknown *app.UnconfirmedTestRequest
 			if errors.As(err, &unknown) {
 				writeNoStoreJSON(w, 409, map[string]string{"error": err.Error(), "confirm": unknown.Token, "workflow": unknown.Workflow})
@@ -4186,6 +4199,8 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 		IncludedIssues    []string                 `json:"included_issues,omitempty"`
 		IssuesCSV         *string                  `json:"issues_csv,omitempty"`
 		DeployCaseID      *string                  `json:"deploy_case_id,omitempty"`
+		ResetFromStage    string                   `json:"reset_from_stage,omitempty"`
+		ResetReason       string                   `json:"reset_reason,omitempty"`
 	}
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
@@ -4194,14 +4209,16 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 		req.Connector = nil // Workspace plans inherit the configured target connection.
 	}
 	patch := app.ReleasePlanPatch{TestPlanReview: req.TestPlanReview, TestSchedule: req.TestSchedule,
-		Version:      req.Version,
-		Title:        req.Title,
-		FreezeDate:   req.FreezeDate,
-		ReleaseDate:  req.ReleaseDate,
-		CandidateSHA: req.CandidateSHA,
-		RollbackRef:  req.RollbackRef,
-		Connector:    req.Connector,
-		DeployCaseID: req.DeployCaseID,
+		Version:        req.Version,
+		Title:          req.Title,
+		FreezeDate:     req.FreezeDate,
+		ReleaseDate:    req.ReleaseDate,
+		CandidateSHA:   req.CandidateSHA,
+		RollbackRef:    req.RollbackRef,
+		Connector:      req.Connector,
+		DeployCaseID:   req.DeployCaseID,
+		ResetFromStage: req.ResetFromStage,
+		ResetReason:    req.ResetReason,
 	}
 	if req.WorkflowsCSV != nil {
 		patch.HasWorkflows = true

@@ -358,7 +358,7 @@ async function run() {
       await manager.locator('#dock-toggle').click();
     }
     await manager.locator('#submit-new-release').click();
-    await manager.getByText('롤백 리허설 검증', {exact: true}).first().waitFor();
+    await manager.locator('.milestone-board').getByText('롤백 리허설 검증', {exact: true}).first().waitFor();
     for (const msId of ['step-1', 'step-2']) {
       await manager.locator(`[data-milestone-key="REL-2026.12.20:${msId}"] .ms-pass-btn`).click();
       await manager.getByText('검증 항목 상태를 갱신했습니다', {exact: false}).first().waitFor();

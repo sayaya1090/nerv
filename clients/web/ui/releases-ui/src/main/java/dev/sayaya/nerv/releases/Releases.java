@@ -1104,10 +1104,43 @@ public class Releases implements EntryPoint {
         final String autoCanary = defaultCanary;
         final String finalActiveRepo = activeRepo;
         final String targetEditId = editingReleaseId;
+        final HTMLElement[] resetStageSelHolder = new HTMLElement[1];
+        final HTMLElement[] resetReasonHolder = new HTMLElement[1];
+        if (isEditing && availStages.size() > 1) {
+            HTMLElement resetBox = add(panel, "div", "");
+            resetBox.className = "proj-ms-card";
+            resetBox.style.setProperty("margin-top", "4px");
+            add(resetBox, "strong", "재검증 범위 (선택적 초기화)").className = "proj-ms-label";
+            add(resetBox, "p", "배포 스크립트나 워크플로 수정처럼 선행 스테이지와 무관한 변경은 해당 스테이지부터만 재검증할 수 있습니다.").className = "hint";
+            HTMLElement resetGrid = add(resetBox, "div", "");
+            resetGrid.className = "proj-ms-card-sub";
+            HTMLElement resetSel = add(resetGrid, "md-outlined-select", "");
+            resetSel.id = "edit-rel-reset-stage";
+            resetSel.setAttribute("label", "초기화 시작 스테이지");
+            HTMLElement optAll = add(resetSel, "md-select-option", "");
+            optAll.setAttribute("value", "");
+            optAll.setAttribute("selected", "");
+            add(optAll, "div", "전체 스테이지 초기화 (기본, 권장)").setAttribute("slot", "headline");
+            for (int si = 1; si < availStages.size(); si++) {
+                String sid = availStages.get(si);
+                HTMLElement optSt = add(resetSel, "md-select-option", "");
+                optSt.setAttribute("value", sid);
+                add(optSt, "div", sid + " 부터만 재검증 (선행 스테이지 통과 이력 유지)").setAttribute("slot", "headline");
+            }
+            HTMLElement reasonEl = relTextField(resetGrid, "edit-rel-reset-reason", "부분 재검증 사유 (선택)",
+                    "예: 배포 스크립트/워크플로 수정 (선행 스테이지 무관)", Icons.FILE_LINES);
+            reasonEl.style.setProperty("display", "none");
+            resetSel.addEventListener("change", evt -> {
+                String v = fieldValue(resetSel).trim();
+                reasonEl.style.setProperty("display", v.isEmpty() ? "none" : "");
+            });
+            resetStageSelHolder[0] = resetSel;
+            resetReasonHolder[0] = reasonEl;
+        }
         HTMLElement actions = add(panel, "div", "");
         actions.className = "form-actions";
         if (isEditing) {
-            actionWithIcon(actions, Labels.t("releases.s111", "계획 수정 저장 (재검토로 전환)"), () -> {
+            actionWithIcon(actions, Labels.t("releases.s111", "계획 수정 저장"), () -> {
                 String ver = fieldValue(verInput).trim();
                 String ttl = fieldValue(titleInput).trim();
                 if (ver.isEmpty()) { verInput.focus(); return; }
@@ -1123,6 +1156,14 @@ public class Releases implements EntryPoint {
                 patch.put("cases_csv", new JSONString(fieldValue(casesInput).trim()));
                 patch.put("issues_csv", new JSONString(fieldValue(issuesInput).trim()));
                 patch.put("deploy_case_id", new JSONString(fieldValue(depCaseInput).trim()));
+                if (resetStageSelHolder[0] != null) {
+                    String rst = fieldValue(resetStageSelHolder[0]).trim();
+                    if (!rst.isEmpty()) {
+                        patch.put("reset_from_stage", new JSONString(rst));
+                        String rsn = resetReasonHolder[0] != null ? fieldValue(resetReasonHolder[0]).trim() : "";
+                        if (!rsn.isEmpty()) patch.put("reset_reason", new JSONString(rsn));
+                    }
+                }
                 editingReleaseId = "";
                 hydratedEditReleaseId = "";
                 planOpen = false;
@@ -1857,7 +1898,10 @@ public class Releases implements EntryPoint {
                 if (!stageLocked && !relFin && (canManage || workspaceTests)) {
                     HTMLElement ciFoot = add(card, "footer", "");
                     ciFoot.className = "ms-card-footer";
-                    textActionWithIcon(ciFoot, Labels.t("releases.runTests","테스트 실행 확인 및 재시도"), () -> Host.startReleaseTests(relId), Icons.GEARS);
+                    final String targetWf = str(m, "workflow");
+                    final String targetSt = stageId;
+                    textActionWithIcon(ciFoot, Labels.t("releases.rerunWorkflow", "이 워크플로만 재실행"),
+                            () -> Host.rerunReleaseTest(relId, targetSt, targetWf, true), Icons.GEARS);
                 }
             } else if (!stageLocked && canManage && !relFin) {
                 HTMLElement evidenceBox = add(card, "details", "");

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
@@ -261,5 +262,88 @@ func TestAutoPromoteNonProdStagesSkipsProduction(t *testing.T) {
 	}
 	if withChk.TestSchedule[0].Status != delivery.MilestoneRunning || len(withChk.TestSchedule[0].Checklist) != 2 || withChk.TestSchedule[0].Checklist[0].CheckedBy != "alice" {
 		t.Fatalf("unexpected checklist milestone state: %+v", withChk.TestSchedule[0])
+	}
+}
+
+func TestUpdateReleasePlan_ResetFromStagePreservesUpstream(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID: "st-stg", Name: "Staging", Zone: zone.Secure, RepoID: "repo-1",
+		DefaultBranch: "main", DefaultEnvironment: delivery.EnvStaging, DefaultStrategy: delivery.StrategyRolling,
+	}); err != nil {
+		t.Fatalf("UpsertProject st-stg: %v", err)
+	}
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID: "st-prod", Name: "Prod", Zone: zone.Secure, RepoID: "repo-1",
+		DefaultBranch: "main", DefaultEnvironment: delivery.EnvProduction, DefaultStrategy: delivery.StrategyRolling,
+		UpstreamTargets: []string{"st-stg"},
+	}); err != nil {
+		t.Fatalf("UpsertProject st-prod: %v", err)
+	}
+
+	rel := delivery.Release{
+		ReleaseID: "REL-PARTIAL-1", Version: "v2.0.0", Title: "Partial Reset Test",
+		Zone: zone.Secure, State: delivery.ReleasePlanning, ProjectID: "st-prod", TargetIDs: []string{"st-stg", "st-prod"},
+		StageUpstreams: map[string][]string{"st-prod": {"st-stg"}},
+		TargetRepoID:   "repo-1", ReleaseDate: "2026-12-10",
+		Deployment: delivery.DeploymentPlan{Environment: delivery.EnvProduction, Strategy: delivery.StrategyRolling, RollbackRef: "HEAD~1", CandidateSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "stg-smoke", StageID: "st-stg", Title: "Staging smoke", OwnerSeat: "qa", PlannedDate: "2026-12-10", Status: delivery.MilestonePending,
+				Checklist: []delivery.ChecklistItem{{ID: "c1", Label: "check 1"}}},
+			{MilestoneID: "prod-smoke", StageID: "st-prod", Title: "Prod smoke", OwnerSeat: "qa", PlannedDate: "2026-12-10", Status: delivery.MilestonePending,
+				Checklist: []delivery.ChecklistItem{{ID: "c2", Label: "check 2"}}},
+		},
+	}
+	raw, _ := json.Marshal(rel)
+	if _, err := svc.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.ReleasePlanned,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "manager", ID: "local"},
+		Data:  raw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateReleaseMilestoneChecklist(ctx, "REL-PARTIAL-1", "stg-smoke", []delivery.ChecklistItem{{ID: "c1", Label: "check 1", Checked: true}}, "alice"); err != nil {
+		t.Fatalf("checklist stg: %v", err)
+	}
+	if _, _, err := svc.UpdateReleaseMilestone(ctx, "REL-PARTIAL-1", "stg-smoke", delivery.MilestonePassed, "", "", ""); err != nil {
+		t.Fatalf("pass stg-smoke: %v", err)
+	}
+	if _, _, err := svc.AutoPromoteNonProdStages(ctx, "REL-PARTIAL-1", nil); err != nil {
+		t.Fatalf("AutoPromoteNonProdStages: %v", err)
+	}
+	if _, _, err := svc.UpdateReleaseMilestone(ctx, "REL-PARTIAL-1", "prod-smoke", delivery.MilestoneFailed, "", "", ""); err != nil {
+		t.Fatalf("fail prod-smoke: %v", err)
+	}
+
+	newSHA := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	updated, err := svc.UpdateReleasePlan(ctx, "REL-PARTIAL-1", ReleasePlanPatch{
+		CandidateSHA:   &newSHA,
+		ResetFromStage: "st-prod",
+		ResetReason:    "배포 스크립트 수정 (스테이징 무관)",
+	})
+	if err != nil {
+		t.Fatalf("UpdateReleasePlan partial reset: %v", err)
+	}
+	if updated.StageStates["st-stg"] != delivery.ReleaseReleased {
+		t.Fatalf("expected st-stg to stay released, got %+v", updated.StageStates)
+	}
+	if _, hasProd := updated.StageStates["st-prod"]; hasProd {
+		t.Fatalf("expected st-prod stage state to be cleared, got %+v", updated.StageStates)
+	}
+	if updated.TestSchedule[0].Status != delivery.MilestonePassed || !updated.TestSchedule[0].Checklist[0].Checked {
+		t.Fatalf("expected stg-smoke milestone & checklist preserved, got %+v", updated.TestSchedule[0])
+	}
+	if updated.TestSchedule[1].Status != delivery.MilestonePending {
+		t.Fatalf("expected prod-smoke reset to pending, got %+v", updated.TestSchedule[1])
+	}
+	if len(updated.TestSchedule[1].Comments) != 1 || !strings.Contains(updated.TestSchedule[1].Comments[0].Text, "배포 스크립트 수정") {
+		t.Fatalf("expected audit comment on reset stage milestone, got %+v", updated.TestSchedule[1].Comments)
 	}
 }

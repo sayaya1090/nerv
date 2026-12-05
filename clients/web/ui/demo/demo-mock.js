@@ -223,14 +223,45 @@
     ];
     const releases = [
       {release: {release_id: "REL-2026.12.01", version: "v1.8.0", title: "팀 요금제 출시 트레인", zone: "secure", state: "testing", release_date: "2026-12-01",
+        project_id: "orders-api", stages: ["orders-staging", "orders-api"],
+        stage_states: {
+          "orders-staging": {stage_id: "orders-staging", state: "verifying"},
+          "orders-api": {stage_id: "orders-api", state: "pending"}
+        },
         included_cases: ["CASE-18", "CASE-11"], included_issues: ["ISS-42", "ISS-45"],
         deployment: {environment: "production", strategy: "canary", connector: "github-orders", gitops_connector: "argocd-prod", gitops_app: "orders-service-prod",
           candidate_sha: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7", required_workflows: ["ci.yml", "e2e-canary.yml"], rollback_ref: "v1.7.2"},
         test_schedule: [
-          {milestone_id: "m1_unit", title: "단위 및 경합 회귀 테스트", owner_seat: "orders-api", planned_date: "2026-11-29", status: "passed", artifact_uri: "qa/unit-regression@v1"},
-          {milestone_id: "m2_contract", title: "OpenAPI 하위호환 검증", owner_seat: "platform-architect", planned_date: "2026-11-30", status: "passed", artifact_uri: "contracts/billing-tier-api@v1"},
-          {milestone_id: "m3_perf", title: "주문 배치 쿼리 카나리 벤치", owner_seat: "orders-api", planned_date: "2026-12-01", status: "running", artifact_uri: "perf/orders-batch-query-bench@v1"},
-          {milestone_id: "m4_e2e", title: "스테이징 통합 시나리오 검증", owner_seat: "release-coordinator", planned_date: "2026-12-02", status: "pending"}
+          {milestone_id: "m1_unit", stage_id: "orders-staging", title: "단위 및 경합 회귀 테스트", owner_seat: "orders-api", planned_date: "2026-11-29", status: "passed",
+            workflow: "ci.yml", workflow_inputs: {stage: "orders-staging", version: "v1.8.0"},
+            labels: ["ci", "regression"], artifact_uri: "qa/unit-regression@v1",
+            attachments: [{id: "att-u1", title: "CI 실행 로그", url: "https://github.com/acme/orders-service/actions/runs/910421", added_by: "orders-api"}]},
+          {milestone_id: "m2_contract", stage_id: "orders-staging", title: "OpenAPI 하위호환 검증", owner_seat: "platform-architect", planned_date: "2026-11-30", status: "passed",
+            workflow: "e2e-canary.yml", workflow_inputs: {stage: "orders-staging", ref: "7f4e2a9c18b304d5e6f7a8b9c0d1e2f3a4b5c6d7"},
+            labels: ["api", "contract"], artifact_uri: "contracts/billing-tier-api@v1"},
+          {milestone_id: "m3_perf", stage_id: "orders-staging", title: "주문 배치 쿼리 카나리 벤치", owner_seat: "orders-api", planned_date: "2026-12-01", due_date: "2026-12-01", status: "running",
+            labels: ["perf", "p99"], artifact_uri: "perf/orders-batch-query-bench@v1",
+            checklist: [
+              {id: "chk-1", label: "p99 지연 200ms 이하 실측 확인 (현재 95ms)", checked: true, checked_by: "orders-api"},
+              {id: "chk-2", label: "DB 커넥션 풀 대기 시간 정상 범위 확인", checked: true, checked_by: "orders-api"},
+              {id: "chk-3", label: "아이템 1,000건 초과 주문 500건 청크 분할 경계값 검증", checked: false}
+            ],
+            comments: [
+              {id: "cmt-1", author: "orders-api", text: "IN 배치 500건 청크 적용 후 스테이징 p99가 480ms에서 95ms로 내려왔습니다. 대량 주문 경계값만 마무리 중입니다.", created_at: "2026-11-30T14:20:00Z"}
+            ],
+            attachments: [
+              {id: "att-p1", title: "Grafana p99 대시보드", url: "https://grafana.example.com/d/orders-p99", added_by: "orders-api"}
+            ]},
+          {milestone_id: "m4_e2e", stage_id: "orders-api", title: "운영 승격 스모크 및 롤백 검증", owner_seat: "release-coordinator", planned_date: "2026-12-02", due_date: "2026-12-02", status: "pending",
+            labels: ["prod", "rollback"],
+            checklist: [
+              {id: "chk-4", label: "스테이징 전체 검증 통과 및 후보 커밋 SHA 일치 확인", checked: false},
+              {id: "chk-5", label: "직전 롤백 태그(v1.7.2) 체크아웃 및 즉시 복구 경로 점검", checked: false},
+              {id: "chk-6", label: "운영 카나리 15분 에러율 0.5% 미만 및 p95 200ms 이하 확인", checked: false}
+            ],
+            attachments: [
+              {id: "att-e1", title: "운영 승격 런북", url: "https://confluence.example.com/spaces/OPS/pages/983041", added_by: "release-coordinator"}
+            ]}
         ]},
         ci_report: {
           connector: "github-orders", provider: "github", repo: "acme/orders-service",
@@ -248,18 +279,41 @@
           health_status: "Progressing", finished_at: "2026-11-28T16:50:00Z",
           app_url: "https://argocd.example.com/applications/orders-service-prod"
         },
+        stage_readiness: {
+          "orders-staging": {stage_id: "orders-staging", ready: false, upstream_satisfied: true, milestones_passed: 2, milestones_total: 3, blockers: [
+            "검증 미통과: 주문 배치 쿼리 카나리 벤치 (running, 담당: orders-api, 예정: 2026-12-01)"
+          ]},
+          "orders-api": {stage_id: "orders-api", ready: false, upstream_satisfied: false, milestones_passed: 0, milestones_total: 1, blockers: [
+            "선행 스테이지(orders-staging) 미완료",
+            "검증 미통과: 운영 승격 스모크 및 롤백 검증 (pending, 담당: release-coordinator, 예정: 2026-12-02)",
+            "관리자 운영 배포 결정(deploy_approve -> approve_deploy, 대상 Release 일치 및 미사용) 미승인"
+          ]}
+        },
         readiness: {ready: false, milestones_passed: 2, milestones_total: 4, blockers: [
-          "테스트 일정 미통과: 스테이징 통합 시나리오 검증 (pending, 담당: qa-release, 예정: 2026-12-02)",
+          "테스트 일정 미통과: 주문 배치 쿼리 카나리 벤치 (running, 담당: orders-api, 예정: 2026-12-01)",
+          "테스트 일정 미통과: 운영 승격 스모크 및 롤백 검증 (pending, 담당: release-coordinator, 예정: 2026-12-02)",
           "관리자 운영 배포 결정(deploy_approve → approve_deploy, 대상 Release 일치 및 미사용) 미승인"]}},
       {release: {release_id: "REL-2026.11.25", version: "v1.7.2", title: "인증 토큰 갱신 경합 핫픽스", zone: "secure", state: "released", release_date: "2026-11-25",
+        project_id: "orders-api", stages: ["orders-staging", "orders-api"],
+        stage_states: {
+          "orders-staging": {stage_id: "orders-staging", state: "deployed", deployed_at: "2026-11-25T10:40:00Z"},
+          "orders-api": {stage_id: "orders-api", state: "deployed", deployed_at: "2026-11-25T11:24:00Z"}
+        },
         included_cases: ["CASE-09", "CASE-07"], included_issues: ["ISS-39"],
         deployment: {environment: "production", strategy: "rolling", connector: "github-auth", gitops_connector: "argocd-prod", gitops_app: "auth-service-prod",
           canary_connector: "prom-canary", canary_window: "15m", deployed_at: "2026-11-25T11:24:00Z",
           candidate_sha: "3b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c", required_workflows: ["ci.yml", "sec-audit.yml"], rollback_ref: "v1.7.1"},
         test_schedule: [
-          {milestone_id: "m1_race", title: "동시 갱신 경합 검증", owner_seat: "orders-api", planned_date: "2026-11-24", status: "passed", artifact_uri: "qa/auth-race@v1"},
-          {milestone_id: "m2_sec", title: "토큰 폐기 감사", owner_seat: "release-coordinator", planned_date: "2026-11-25", status: "passed", artifact_uri: "sec/token-audit@v1"},
-          {milestone_id: "m3_smoke", title: "운영 스모크 검증", owner_seat: "release-coordinator", planned_date: "2026-11-25", status: "passed", artifact_uri: "qa/prod-smoke@v1"}
+          {milestone_id: "m1_race", stage_id: "orders-staging", title: "동시 갱신 경합 검증", owner_seat: "orders-api", planned_date: "2026-11-24", status: "passed",
+            workflow: "ci.yml", labels: ["ci", "race"], artifact_uri: "qa/auth-race@v1"},
+          {milestone_id: "m2_sec", stage_id: "orders-staging", title: "토큰 폐기 감사", owner_seat: "release-coordinator", planned_date: "2026-11-25", status: "passed",
+            workflow: "sec-audit.yml", labels: ["security"], artifact_uri: "sec/token-audit@v1"},
+          {milestone_id: "m3_smoke", stage_id: "orders-api", title: "운영 스모크 검증", owner_seat: "release-coordinator", planned_date: "2026-11-25", status: "passed",
+            labels: ["prod", "smoke"], artifact_uri: "qa/prod-smoke@v1",
+            checklist: [
+              {id: "chk-s1", label: "운영 로그인 및 토큰 회전 5xx 0건 확인", checked: true, checked_by: "release-coordinator"},
+              {id: "chk-s2", label: "직전 태그(v1.7.1) 롤백 경로 검증 완료", checked: true, checked_by: "release-coordinator"}
+            ]}
         ]},
         ci_report: {
           connector: "github-auth", provider: "github", repo: "acme/auth-service",
@@ -285,6 +339,10 @@
             {key: "error_rate_5xx", unit: "%", baseline: 1.2, has_before: true, current: 0.04, has_after: true, threshold: 0.5, direction: "max", breached: false},
             {key: "p95_latency_ms", unit: "ms", baseline: 210, has_before: true, current: 84, has_after: true, threshold: 200, direction: "max", breached: false}
           ]
+        },
+        stage_readiness: {
+          "orders-staging": {stage_id: "orders-staging", ready: true, upstream_satisfied: true, milestones_passed: 2, milestones_total: 2, blockers: []},
+          "orders-api": {stage_id: "orders-api", ready: true, upstream_satisfied: true, milestones_passed: 1, milestones_total: 1, blockers: []}
         },
         readiness: {ready: true, milestones_passed: 3, milestones_total: 3, blockers: []}}
     ];
@@ -489,11 +547,43 @@
     ];
     const projects = [
       {
-        project_id: "orders-api",
-        name: "주문 서비스",
-        description: "주문·결제 트래픽 핵심 API 릴리즈 트레인",
+        project_id: "orders-staging",
+        name: "주문 API 스테이징",
+        description: "주문/결제 핵심 API 스테이징 자동 검증 스테이지 (관문 통과 시 자동 승격)",
         zone: "secure",
         repo_id: "orders-service",
+        default_branch: "main",
+        default_env: "staging",
+        default_strategy: "rolling",
+        ci_connector: "github-orders",
+        default_planner_seat: "orders-api",
+        milestone_source: "inline",
+        milestones: [
+          {milestone_id: "unit", title: "단위 및 경합 회귀 테스트", mode: "ci_auto", workflow: "ci.yml",
+            workflow_inputs: {stage: "{stage_id}", version: "{version}"},
+            labels: ["ci", "regression"],
+            attachments: [{title: "GitHub Actions CI", url: "https://github.com/acme/orders-service/actions"}]},
+          {milestone_id: "contract", title: "OpenAPI 하위호환 검증", mode: "ci_auto", workflow: "e2e-canary.yml",
+            workflow_inputs: {stage: "{stage_id}", ref: "{candidate_sha}"},
+            labels: ["api", "contract"]},
+          {milestone_id: "perf_bench", title: "주문 배치 쿼리 카나리 벤치", mode: "manual",
+            labels: ["perf", "p99"],
+            checklist: [
+              "p99 지연 200ms 이하 실측 확인",
+              "DB 커넥션 풀 대기 시간 정상 범위 확인",
+              "아이템 1,000건 초과 주문 500건 청크 분할 경계값 검증"
+            ],
+            attachments: [{title: "Grafana p99 대시보드", url: "https://grafana.example.com/d/orders-p99"}]}
+        ],
+        enabled: true
+      },
+      {
+        project_id: "orders-api",
+        name: "주문 API 운영",
+        description: "주문/결제 핵심 API 운영 카나리 배포 스테이지 (관리자 승인 후 수동 승격)",
+        zone: "secure",
+        repo_id: "orders-service",
+        upstream_stages: ["orders-staging"],
         default_branch: "main",
         default_env: "prod",
         default_strategy: "canary",
@@ -505,8 +595,14 @@
         default_planner_seat: "orders-api",
         milestone_source: "inline",
         milestones: [
-          {milestone_id: "unit", title: "단위 테스트", mode: "ci_auto", workflow: "ci.yml"},
-          {milestone_id: "e2e", title: "스테이징 통합 검증", mode: "ci_auto", workflow: "e2e.yml"}
+          {milestone_id: "prod_smoke", title: "운영 승격 스모크 및 롤백 검증", mode: "manual",
+            labels: ["prod", "rollback"],
+            checklist: [
+              "스테이징 전체 검증 통과 및 후보 커밋 SHA 일치 확인",
+              "직전 롤백 태그({last_deployed_tag}) 체크아웃 및 복구 경로 점검",
+              "운영 카나리 15분 에러율 0.5% 미만 및 p95 200ms 이하 확인"
+            ],
+            attachments: [{title: "운영 승격 런북", url: "https://confluence.example.com/spaces/OPS/pages/983041"}]}
         ],
         enabled: true
       }
@@ -1185,6 +1281,59 @@
       milestones_total: schedule.length,
       blockers
     };
+    const stageIds = Array.isArray(r.stages) && r.stages.length > 0 ? r.stages : (r.project_id ? [r.project_id] : []);
+    if (stageIds.length > 0) {
+      r.stage_states = r.stage_states || {};
+      const srMap = {};
+      const projMap = new Map((state.projects || []).map(p => [p.project_id, p]));
+      for (const sid of stageIds) {
+        const proj = projMap.get(sid);
+        const upstreams = Array.isArray(proj?.upstream_stages) ? proj.upstream_stages.filter(u => stageIds.includes(u)) : [];
+        const upstreamSatisfied = upstreams.every(u => r.stage_states[u]?.state === "deployed");
+        const stSchedule = schedule.filter(m => !m.stage_id || m.stage_id === sid);
+        const stPassed = stSchedule.filter(m => m.status === "passed" || m.status === "waived").length;
+        const stBlockers = [];
+        if (!upstreamSatisfied) {
+          for (const u of upstreams) {
+            if (r.stage_states[u]?.state !== "deployed") stBlockers.push(`선행 스테이지(${u}) 미완료`);
+          }
+        }
+        for (const m of stSchedule) {
+          if (m.status !== "passed" && m.status !== "waived") {
+            stBlockers.push(`검증 미통과: ${m.title} (${m.status}, 담당: ${m.owner_seat || "-"}, 예정: ${m.planned_date || "-"})`);
+          }
+        }
+        const stEnv = proj?.default_env || env;
+        const isProd = stEnv === "prod" || stEnv === "production";
+        if (isProd && r.state !== "released") {
+          const approvedDeploy = state.decisions.find(d =>
+            d.kind === "deploy_approve" && d.ref_id === r.release_id && d.resolved && d.selected_option === "approve_deploy" && !d.consumed_by_deploy
+          );
+          if (!approvedDeploy) {
+            stBlockers.push("관리자 운영 배포 결정(deploy_approve -> approve_deploy, 대상 Release 일치 및 미사용) 미승인");
+          }
+        }
+        const curSt = r.stage_states[sid] || {stage_id: sid, state: "pending"};
+        if (r.state === "released") {
+          curSt.state = "deployed";
+        } else if (!isProd && upstreamSatisfied && stSchedule.length > 0 && stPassed === stSchedule.length) {
+          curSt.state = "deployed";
+          if (!curSt.deployed_at) curSt.deployed_at = new Date().toISOString();
+        } else if (curSt.state !== "deployed") {
+          curSt.state = stPassed > 0 || stSchedule.some(m => m.status === "running" || m.status === "failed") ? "verifying" : "pending";
+        }
+        r.stage_states[sid] = curSt;
+        srMap[sid] = {
+          stage_id: sid,
+          ready: stBlockers.length === 0,
+          upstream_satisfied: upstreamSatisfied,
+          milestones_passed: stPassed,
+          milestones_total: stSchedule.length,
+          blockers: stBlockers
+        };
+      }
+      row.stage_readiness = srMap;
+    }
     if (r.state !== "released" && r.state !== "rolled_back") {
       r.state = blockers.length === 0 ? "ready_for_deploy" : (passed > 0 ? "testing" : "planning");
     }
@@ -1709,9 +1858,32 @@
     const incCases = Array.isArray(body.included_cases) && body.included_cases.length > 0 ? body.included_cases : splitCsv(body.cases_csv);
     const incIssues = Array.isArray(body.included_issues) && body.included_issues.length > 0 ? body.included_issues : splitCsv(body.issues_csv);
     const depCase = String(body.deploy_case_id || incCases[0] || "CASE-18").trim();
+    const rawStages = Array.isArray(body.stages) && body.stages.length > 0
+      ? body.stages.map(s => String(s || "").trim()).filter(Boolean)
+      : [];
+    let stages = rawStages;
+    if (stages.length === 0) {
+      const reqProj = String(body.project_id || "").trim();
+      if (reqProj === "orders-api" || reqProj === "orders-staging" || !reqProj) {
+        stages = ["orders-staging", "orders-api"];
+      } else {
+        stages = [reqProj];
+      }
+    }
+    const projId = (stages.includes("orders-api") ? "orders-api" : String(body.project_id || stages[stages.length - 1] || "orders-api").trim());
+    const defaultStageId = stages[0] || projId;
+    const rawSchedule = body.test_schedule?.length ? body.test_schedule : [
+      {milestone_id: "unit_regression", title: "단위 및 경합 회귀 테스트", owner_seat: "orders-api", planned_date: relDate, status: "pending"},
+      {milestone_id: "staging_e2e", title: "스테이징 통합 시나리오 검증", owner_seat: "release-coordinator", planned_date: relDate, status: "pending"},
+      {milestone_id: "security_audit", title: "보안 및 반출 감사", owner_seat: "platform-architect", planned_date: relDate, status: "pending"}
+    ];
+    const schedule = rawSchedule.map(m => ({...m, stage_id: String(m.stage_id || defaultStageId).trim()}));
+    const stageStates = {};
+    for (const sid of stages) stageStates[sid] = {stage_id: sid, state: "pending"};
     const newRow = {
       release: {
         release_id: rid, version: ver, title, zone: "secure", state: "planning", release_date: relDate,
+        project_id: projId, stages, stage_states: stageStates,
         target_repo_id: body.target_repo_id || "",
         included_cases: incCases, included_issues: incIssues,
         deployment: {
@@ -1725,11 +1897,7 @@
           deploy_case_id: depCase,
           deploy_decision_id: "dec_deploy_" + rid
         },
-        test_schedule: body.test_schedule?.length ? body.test_schedule : [
-          {milestone_id: "unit_regression", title: "단위 및 경합 회귀 테스트", owner_seat: "orders-api", planned_date: relDate, status: "pending"},
-          {milestone_id: "staging_e2e", title: "스테이징 통합 시나리오 검증", owner_seat: "release-coordinator", planned_date: relDate, status: "pending"},
-          {milestone_id: "security_audit", title: "보안 및 반출 감사", owner_seat: "platform-architect", planned_date: relDate, status: "pending"}
-        ]
+        test_schedule: schedule
       },
       ci_report: candSha ? {
         connector: String(body.connector || "github-orders").trim(), provider: "github", repo: "acme/orders-service",
@@ -2411,6 +2579,34 @@
     }
     if (method !== "GET") {
       if (role !== "manager") return json(403, {error: "mutation requires secure manager session token"});
+      const relAttMatch = /^\/api\/releases\/([^/]+)\/milestones\/([^/]+)\/attachments$/.exec(path);
+      if (method === "POST" && relAttMatch && typeof FormData !== "undefined" && init.body instanceof FormData) {
+        const rid = decodeURIComponent(relAttMatch[1]);
+        const msId = decodeURIComponent(relAttMatch[2]);
+        const row = state.releases.find(r => r.release.release_id === rid);
+        if (!row) return json(404, {error: "release not found"});
+        const ms = (row.release.test_schedule || []).find(m => m.milestone_id === msId);
+        if (!ms) return json(404, {error: "milestone not found"});
+        const file = init.body.get("file");
+        const titleVal = String(init.body.get("title") || "").trim();
+        if (!file || typeof file === "string") return json(400, {error: "file is required"});
+        const attId = "att-up-" + Date.now().toString(36);
+        const url = URL.createObjectURL(file);
+        const att = {
+          id: attId,
+          title: titleVal || file.name || "첨부파일",
+          url,
+          filename: file.name || "attachment",
+          content_type: file.type || "application/octet-stream",
+          size_bytes: file.size || 0,
+          added_by: "demo-manager",
+          created_at: new Date().toISOString()
+        };
+        ms.attachments = Array.isArray(ms.attachments) ? ms.attachments : [];
+        ms.attachments.push(att);
+        broadcast({type: "release.test_updated", zone: "secure", data: {release_id: rid}});
+        return json(201, {attachment: att, release: row.release});
+      }
       let body = {};
       try { if (init.body) body = JSON.parse(init.body); } catch { return json(400, {error: "invalid JSON body"}); }
 
@@ -2516,6 +2712,22 @@
       if (method === "POST" && rollbackMatch) return rollbackDemoRelease(decodeURIComponent(rollbackMatch[1]));
       const relDocsMatch = /^\/api\/releases\/([^/]+)\/docs$/.exec(path);
       if (method === "POST" && relDocsMatch) return publishDemoReleaseDoc(decodeURIComponent(relDocsMatch[1]), body);
+      const relTestsMatch = /^\/api\/releases\/([^/]+)\/tests$/.exec(path);
+      if (method === "POST" && relTestsMatch) {
+        const rid = decodeURIComponent(relTestsMatch[1]);
+        const row = state.releases.find(r => r.release.release_id === rid);
+        if (!row) return json(404, {error: "release not found"});
+        const wf = String(body.workflow || "").trim();
+        const stId = String(body.stage_id || "").trim();
+        for (const m of row.release.test_schedule || []) {
+          if (wf && m.workflow !== wf) continue;
+          if (stId && m.stage_id !== stId) continue;
+          if (m.workflow) m.status = "running";
+        }
+        recomputeDemoReleaseReadiness(row);
+        broadcast({type: "release.test_updated", zone: "secure", data: {release_id: rid}});
+        return json(200, {checked: true});
+      }
       const relMsMatch = /^\/api\/releases\/([^/]+)\/milestones\/([^/]+)$/.exec(path);
       if (method === "POST" && relMsMatch) return updateDemoReleaseMilestone(decodeURIComponent(relMsMatch[1]), decodeURIComponent(relMsMatch[2]), body);
       const reqDeployMatch = /^\/api\/releases\/([^/]+)\/request-deploy$/.exec(path);
