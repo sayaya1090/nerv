@@ -1463,6 +1463,7 @@ public class Releases implements EntryPoint {
 
     private void renderMilestoneKanban(List<JSONObject> releases, List<JSONObject> cases, boolean workspaceTests) {
         List<JSONObject> allMilestones = new ArrayList<>();
+        List<JSONObject> milestoneRels = new ArrayList<>();
         List<String> owners = new ArrayList<>();
         List<String> relIds = new ArrayList<>();
         List<JSONObject> dispatches = new ArrayList<>();
@@ -1494,6 +1495,7 @@ public class Releases implements EntryPoint {
                 if (mv.isObject() != null) {
                     JSONObject mObj = mv.isObject();
                     allMilestones.add(mObj);
+                    milestoneRels.add(r);
                     JSONObject receipts = obj(r,"test_dispatches");
                     dispatches.add(receipts == null ? null : obj(receipts,str(mObj,"workflow")));
                     owners.add(relLabel);
@@ -1541,8 +1543,12 @@ public class Releases implements EntryPoint {
         boolean canManage = Host.canManage() || workspaceTests;
         for (int i = 0; i < allMilestones.size(); i++) {
             JSONObject m = allMilestones.get(i);
+            JSONObject mRel = milestoneRels.get(i);
             String relId = relIds.get(i);
             String msId = str(m, "milestone_id");
+            String stageId = str(m, "stage_id").trim();
+            List<String> blockingUps = pendingUpstreamStagesForMilestone(mRel, stageId);
+            boolean stageLocked = !blockingUps.isEmpty();
             boolean relFin = finalizedFlags.get(i);
             String approvedWaiveId = waiveDecIds.get(i);
             String defCase = defaultCaseIds.get(i);
@@ -1550,21 +1556,38 @@ public class Releases implements EntryPoint {
             HTMLElement target;
             String tone;
             String badge;
-            switch (status) {
-                case "running":
-                    target = laneRunning; tone = "active"; badge = Labels.t("releases.s025", "진행 중"); break;
-                case "passed":
-                    target = lanePassed; tone = "done"; badge = Labels.t("releases.s026", "통과"); break;
-                case "waived":
-                    target = lanePassed; tone = "warn"; badge = Labels.t("releases.s027", "승인 면제"); break;
-                case "failed":
-                    target = laneFailed; tone = "error"; badge = Labels.t("releases.s028", "실패"); break;
-                default:
-                    target = lanePending; tone = "neutral"; badge = Labels.t("releases.s029", "대기"); break;
+            if (stageLocked) {
+                target = lanePending; tone = "neutral"; badge = Labels.t("releases.msLocked", "선행 스테이지 대기");
+            } else {
+                switch (status) {
+                    case "running":
+                        target = laneRunning; tone = "active"; badge = Labels.t("releases.s025", "진행 중"); break;
+                    case "passed":
+                        target = lanePassed; tone = "done"; badge = Labels.t("releases.s026", "통과"); break;
+                    case "waived":
+                        target = lanePassed; tone = "warn"; badge = Labels.t("releases.s027", "승인 면제"); break;
+                    case "failed":
+                        target = laneFailed; tone = "error"; badge = Labels.t("releases.s028", "실패"); break;
+                    default:
+                        target = lanePending; tone = "neutral"; badge = Labels.t("releases.s029", "대기"); break;
+                }
             }
             HTMLElement card = subCardIn(target, owners.get(i) + " / " + msId,
                     str(m, "title"), badge, tone);
             card.setAttribute("data-milestone-key", relId + ":" + msId);
+            if (stageLocked) card.classList.add("is-stage-locked");
+            if (!stageId.isEmpty()) {
+                HTMLElement stRow = add(card, "div", "");
+                stRow.className = "ms-stage-row";
+                HTMLElement stChip = add(stRow, "span", stageId);
+                stChip.className = "ms-stage-chip";
+            }
+            if (stageLocked) {
+                HTMLElement lockBanner = add(card, "div", "");
+                lockBanner.className = "ms-lock-banner";
+                Icons.inline(lockBanner, Icons.LOCK);
+                add(lockBanner, "span", "선행 스테이지(" + String.join(", ", blockingUps) + ") 배포 완료 후 검증이 열립니다");
+            }
             field(card, Labels.t("releases.s030", "담당 에이전트"), str(m, "owner_seat"));
             field(card, Labels.t("releases.s031", "목표 일정"), str(m, "planned_date"));
             field(card, Labels.t("releases.s032", "증적 산출물"), str(m, "artifact_uri"));
@@ -1577,23 +1600,37 @@ public class Releases implements EntryPoint {
             }
             if (!str(m,"workflow").isEmpty()) {
                 field(card, "CI", str(m,"workflow"));
-                JSONObject receipt = dispatches.get(i);
-                if (receipt != null && !str(receipt,"state").isEmpty()) {
-                    String state = str(receipt,"state");
-                    field(card,Labels.t("releases.dispatchState","CI 실행 요청"),Labels.t("releases.dispatch."+state,state));
-                    if (!str(receipt,"run_id").isEmpty()) field(card,"Run ID",str(receipt,"run_id"));
+                if (!stageLocked) {
+                    JSONObject receipt = dispatches.get(i);
+                    if (receipt != null && !str(receipt,"state").isEmpty()) {
+                        String state = str(receipt,"state");
+                        field(card,Labels.t("releases.dispatchState","CI 실행 요청"),Labels.t("releases.dispatch."+state,state));
+                        if (!str(receipt,"run_id").isEmpty()) field(card,"Run ID",str(receipt,"run_id"));
+                    }
                 }
                 if (!str(m,"environment").isEmpty()) field(card, Labels.t("releases.testEnvironment","테스트 환경"),str(m,"environment"));
                 if (!str(m,"test_kind").isEmpty()) field(card, Labels.t("releases.testKind","테스트 종류"),str(m,"test_kind"));
-                if (!relFin && (canManage || workspaceTests)) action(card,Labels.t("releases.runTests","테스트 실행 확인 및 재시도"),()->Host.startReleaseTests(relId),false);
-            } else if (canManage && !relFin) {
+                if (!stageLocked && !relFin && (canManage || workspaceTests)) {
+                    HTMLElement ciFoot = add(card, "footer", "");
+                    ciFoot.className = "ms-card-footer";
+                    textActionWithIcon(ciFoot, Labels.t("releases.runTests","테스트 실행 확인 및 재시도"), () -> Host.startReleaseTests(relId), Icons.GEARS);
+                }
+            } else if (!stageLocked && canManage && !relFin) {
                 HTMLElement evidenceBox = add(card, "details", "");
-                add(evidenceBox, "summary", Labels.t("releases.recordEvidence","측정 결과 기록"));
-                HTMLElement name = relTextField(evidenceBox,"",Labels.t("releases.metric","측정 항목"),"",Icons.FILE_LINES);
-                HTMLElement value = relTextField(evidenceBox,"",Labels.t("releases.value","결과값"),"",Icons.FILE_LINES);
-                HTMLElement unit = relTextField(evidenceBox,"",Labels.t("releases.unit","단위"),"",Icons.FILE_LINES);
-                HTMLElement url = relTextField(evidenceBox,"",Labels.t("releases.evidenceURL","보고서 URL"),"",Icons.FILE_LINES);
-                action(evidenceBox, Labels.t("releases.saveEvidence","결과 저장"), () -> {
+                evidenceBox.className = "ms-drawer-box";
+                HTMLElement evSum = add(evidenceBox, "summary", "");
+                evSum.className = "ms-drawer-summary";
+                Icons.inline(evSum, Icons.FILE_LINES);
+                add(evSum, "span", Labels.t("releases.recordEvidence","측정 결과 기록"));
+                HTMLElement evBody = add(evidenceBox, "div", "");
+                evBody.className = "ms-drawer-body";
+                HTMLElement name = relTextField(evBody,"",Labels.t("releases.metric","측정 항목"),"",Icons.FILE_LINES);
+                HTMLElement value = relTextField(evBody,"",Labels.t("releases.value","결과값"),"",Icons.FILE_LINES);
+                HTMLElement unit = relTextField(evBody,"",Labels.t("releases.unit","단위"),"",Icons.FILE_LINES);
+                HTMLElement url = relTextField(evBody,"",Labels.t("releases.evidenceURL","보고서 URL"),"",Icons.FILE_LINES);
+                HTMLElement evAct = add(evBody, "div", "");
+                evAct.className = "ms-drawer-actions";
+                action(evAct, Labels.t("releases.saveEvidence","결과 저장"), () -> {
                     if (fieldValue(name).trim().isEmpty()) {name.focus(); return;}
                     if (fieldValue(value).trim().isEmpty()) {value.focus(); return;}
                     JSONObject ev = new JSONObject();
@@ -1606,6 +1643,7 @@ public class Releases implements EntryPoint {
                     Host.recordTestEvidence(relId,msId,status,"",approvedWaiveId,entries.toString());
                 },false);
                 HTMLElement foot = add(card, "footer", "");
+                foot.className = "ms-card-footer";
                 if (!"passed".equals(status)) {
                     HTMLElement passBtn = textActionWithIcon(foot, Labels.t("releases.s071", "통과 처리"),
                             () -> Host.updateReleaseMilestone(relId, msId, "passed", "", ""), Icons.CIRCLE_CHECK_SOLID);
@@ -1625,18 +1663,18 @@ public class Releases implements EntryPoint {
                 }
                 if (!"passed".equals(status) && !"waived".equals(status) && approvedWaiveId.isEmpty()) {
                     HTMLElement wBox = add(card, "details", "");
-                    wBox.className = "inquiry-box waive-request-box";
+                    wBox.className = "ms-drawer-box waive-request-box";
                     HTMLElement wSum = add(wBox, "summary", "");
-                    wSum.className = "form-summary";
+                    wSum.className = "ms-drawer-summary";
                     Icons.inline(wSum, Icons.SHIELD_CHECK);
                     add(wSum, "span", Labels.t("releases.s075", "면제 승인 요청"));
                     HTMLElement wGrid = add(wBox, "div", "");
-                    wGrid.className = "form-grid";
+                    wGrid.className = "ms-drawer-body";
                     HTMLElement wCase = relTextField(wGrid, "", Labels.t("releases.s069", "배포 주관 케이스 ID"), defCase.isEmpty() ? "CASE-18" : defCase, Icons.FOLDER_OPEN);
                     if (!defCase.isEmpty()) setFieldValue(wCase, defCase);
                     HTMLElement wReason = relTextField(wGrid, "", Labels.t("releases.s076", "면제 사유"), "긴급 보안 핫픽스 우선 배포", Icons.FILE_LINES);
-                    HTMLElement wAct = add(wBox, "div", "");
-                    wAct.className = "form-actions";
+                    HTMLElement wAct = add(wGrid, "div", "");
+                    wAct.className = "ms-drawer-actions";
                     actionWithIcon(wAct, Labels.t("releases.s077", "면제 결정 상정"), () -> {
                         String cid = fieldValue(wCase).trim();
                         String rsn = fieldValue(wReason).trim();
@@ -2085,6 +2123,20 @@ public class Releases implements EntryPoint {
         if (stageId == null || stageId.isEmpty() || "__unassigned__".equals(stageId)) return false;
         JSONObject stMap = obj(rel, "stage_states");
         return stMap != null && "released".equals(str(stMap, stageId));
+    }
+
+    private List<String> pendingUpstreamStagesForMilestone(JSONObject rel, String stageId) {
+        List<String> blocking = new ArrayList<>();
+        if (rel == null || stageId == null || stageId.isEmpty()) return blocking;
+        JSONObject upMap = obj(rel, "stage_upstreams");
+        if (upMap == null) return blocking;
+        List<String> relTargets = strings(rel, "target_ids");
+        for (String up : strings(upMap, stageId)) {
+            if ((relTargets.isEmpty() || relTargets.contains(up)) && !isStageReleased(rel, up)) {
+                blocking.add(up);
+            }
+        }
+        return blocking;
     }
 
     private List<String> pendingUpstreamStages(JSONObject rel, String stageId, JSONObject stageProj) {
