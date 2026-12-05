@@ -1404,7 +1404,27 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			ExternalLinks: delivery.ResolveExternalLinks(iss.ExternalRef, iss.ExternalURL, iss.ExternalPRRefs, iss.ExternalPRURLs, origins),
 		})
 	}
-	seatSessions, seatSessionMeta := s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seatsMapForSessions, nil, activeRunsAll, allSteeringNotes, allRecentOutputs)
+	var seatSessions map[string][]string
+	var seatSessionMeta map[string][]app.SeatSessionSummary
+	var preferred map[string]string
+	if wsScope == nil {
+		seatSessions, seatSessionMeta = s.svc.BuildSeatSessionsAndMeta(r.Context(), z, seatsMapForSessions, nil, activeRunsAll, allSteeringNotes, allRecentOutputs)
+		preferred = s.svc.PreferredSessions(z, seatSessionMeta)
+	} else {
+		seatSessions = make(map[string][]string)
+		preferred = make(map[string]string)
+		for seat := range seatsMapForSessions {
+			primary := workspace.SeatSessionID(wsScope.ID, seat)
+			preferred[seat] = primary
+			seatSessions[seat] = []string{primary}
+		}
+		for _, pc := range preloaded {
+			seat, session := pc.c.AssignedSeat, pc.c.AssignedSession
+			if primary := preferred[seat]; primary != "" && strings.HasPrefix(session, primary+"-") && !slices.Contains(seatSessions[seat], session) {
+				seatSessions[seat] = append(seatSessions[seat], session)
+			}
+		}
+	}
 	resp := map[string]any{
 		"zone":                  z,
 		"deployment_tier":       s.svc.DeploymentTier(),
@@ -1416,7 +1436,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		"seats":                 seatList,
 		"seat_sessions":         seatSessions,
 		"seat_session_meta":     seatSessionMeta,
-		"preferred_sessions":    s.svc.PreferredSessions(z, seatSessionMeta),
+		"preferred_sessions":    preferred,
 		"seat_runtime_states":   s.svc.SeatRuntimeStates(z, activeRunsAll),
 		"repo_default_branches": s.svc.RepoDefaultBranches(z),
 		"vaults":                vaultNames,
@@ -1656,17 +1676,17 @@ func (s *Server) handleSeats(w http.ResponseWriter, r *http.Request) {
 		remote = s.nodeCatalog.Nodes(z)
 	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"zone":                z,
-		"remote_nodes":        remote,
-		"local_node":          localNode,
-		"deployment_tier":     s.svc.DeploymentTier(),
-		"templates":           archetype.All(),
-		"template_routes":     s.svc.TemplateRoutes(z),
-		"native_routes":       s.svc.NativeTemplateRoutes(z),
-		"runtime_providers":   delegate.DiscoverRuntimeProviders(r.Context()),
-		"endpoints":           s.svc.ConfiguredEndpointNames(z),
-		"endpoint_profiles":   s.svc.VisibleEndpointProfiles(z),
-		"team_roles":          roles, "judges": s.configuredJudges(z),
+		"zone":              z,
+		"remote_nodes":      remote,
+		"local_node":        localNode,
+		"deployment_tier":   s.svc.DeploymentTier(),
+		"templates":         archetype.All(),
+		"template_routes":   s.svc.TemplateRoutes(z),
+		"native_routes":     s.svc.NativeTemplateRoutes(z),
+		"runtime_providers": delegate.DiscoverRuntimeProviders(r.Context()),
+		"endpoints":         s.svc.ConfiguredEndpointNames(z),
+		"endpoint_profiles": s.svc.VisibleEndpointProfiles(z),
+		"team_roles":        roles, "judges": s.configuredJudges(z),
 		"repos":               s.svc.ConfiguredRepoIDs(z),
 		"seats":               seats,
 		"seat_sessions":       seatSessions,
@@ -2610,8 +2630,8 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 	if reqSess == "" {
 		reqSess = strings.TrimSpace(req.AssignedSession)
 	}
-	if reqSess == "" && wsID != "" {
-		reqSess = userDockSessionID(r, wsID)
+	if wsID != "" {
+		reqSess = workspaceCaseSession(wsID, req.AssignedSeat, reqSess)
 	}
 	if req.ProjectID != "" {
 		s.settingsMu.Lock()
@@ -2987,6 +3007,19 @@ func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {
 		TargetBranch: strings.TrimSpace(req.TargetBranch),
 		Prompt:       strings.TrimSpace(req.Prompt),
 		ResetFresh:   req.ResetFresh,
+	}
+	if wsID := r.Header.Get("X-Nerv-Workspace"); wsID != "" {
+		seat := solveReq.SeatID
+		if seat == "" {
+			seat = cLoaded.AssignedSeat
+		}
+		if seat == cLoaded.AssignedSeat && (solveReq.SessionID == "" || solveReq.SessionID == cLoaded.AssignedSession) && cLoaded.AssignedSession != "" && !s.workspaceSessionAccessible(r, wsID, seat, cLoaded.AssignedSession) {
+			writeJSONError(w, 409, "case session is unavailable to this user")
+			return
+		}
+		if seat != cLoaded.AssignedSeat || solveReq.SessionID != "" && solveReq.SessionID != cLoaded.AssignedSession {
+			solveReq.SessionID = workspaceCaseSession(wsID, seat, solveReq.SessionID)
+		}
 	}
 	requestID, queued, queuePos, accepted := s.enqueueOrDispatchSolve(cLoaded, solveReq)
 	if !accepted {
@@ -3397,6 +3430,23 @@ func (s *Server) handleSteerCase(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequiredJSONBody(w, r, &req) {
 		return
 	}
+	if ws := r.Header.Get("X-Nerv-Workspace"); ws != "" {
+		c, err := s.svc.LoadCase(r.Context(), caseID)
+		if err != nil || c == nil {
+			writeJSONError(w, 404, "case unavailable")
+			return
+		}
+		seat := strings.TrimSpace(req.SeatID)
+		if seat == "" {
+			seat = c.AssignedSeat
+		}
+		for _, binding := range []struct{ seat, session string }{{seat, strings.TrimSpace(req.SessionID)}, {c.AssignedSeat, c.AssignedSession}} {
+			if binding.session != "" && !s.workspaceSessionAccessible(r, ws, binding.seat, binding.session) {
+				writeJSONError(w, 409, "case session is unavailable to this user")
+				return
+			}
+		}
+	}
 	// A dock nudge names the exact run the operator was watching. Reject a stale
 	// selection before queuing a directive for its case and session.
 	if req.RunID != "" {
@@ -3743,10 +3793,12 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		RequestID string `json:"request_id,omitempty"`
-		SessionID string `json:"session_id,omitempty"`
-		Question  string `json:"question"`
-		Context   *struct {
+		Conversation string `json:"conversation,omitempty"`
+		CaseID       string `json:"case_id,omitempty"`
+		RequestID    string `json:"request_id,omitempty"`
+		SessionID    string `json:"session_id,omitempty"`
+		Question     string `json:"question"`
+		Context      *struct {
 			Page              string `json:"page,omitempty"`
 			Path              string `json:"path,omitempty"`
 			Zone              string `json:"zone,omitempty"`
@@ -3781,7 +3833,32 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if wsID != "" {
-		req.SessionID = userDockSessionID(r, wsID)
+		primary := workspace.SeatSessionID(wsID, seatID)
+		switch req.Conversation {
+		case "", "private": // Older clients only offered private direct chat.
+			req.SessionID = userDockSessionID(r, wsID)
+		case "workspace":
+			req.SessionID = primary
+		case "case":
+			c, err := s.svc.LoadCase(askCtx, req.CaseID)
+			if err != nil || c == nil || c.WorkspaceID != wsID || c.Zone != zone.Secure || c.AssignedSeat != seatID {
+				writeJSONError(w, 404, "case conversation unavailable")
+				return
+			}
+			bound := c.AssignedSession
+			if !s.workspaceSessionAccessible(r, wsID, seatID, bound) {
+				writeJSONError(w, 409, "legacy session has no workspace ownership binding")
+				return
+			}
+			if req.SessionID != "" && req.SessionID != bound {
+				writeJSONError(w, 409, "assigned session changed")
+				return
+			}
+			req.SessionID = bound
+		default:
+			writeJSONError(w, 400, "unknown conversation")
+			return
+		}
 	}
 	question := strings.TrimSpace(req.Question)
 	if req.Context != nil {
@@ -3962,15 +4039,15 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 		ProjectID:       projID,
 		TargetIDs:       cleanTargets,
 		StageStrategies: stageStrats,
-		TargetRepoID:  targetRepo,
-		Version:       ver,
-		Title:         title,
-		Zone:          relZone,
-		FreezeDate:    freezeDate,
-		ReleaseDate:   relDate,
-		IncludedCases: incCases,
-		IncludedIssue: incIssues,
-		TestSchedule:  schedule, TestPlanReview: req.TestPlanReview,
+		TargetRepoID:    targetRepo,
+		Version:         ver,
+		Title:           title,
+		Zone:            relZone,
+		FreezeDate:      freezeDate,
+		ReleaseDate:     relDate,
+		IncludedCases:   incCases,
+		IncludedIssue:   incIssues,
+		TestSchedule:    schedule, TestPlanReview: req.TestPlanReview,
 		Deployment: delivery.DeploymentPlan{
 			Environment:       delivery.DeployEnvironment(strings.TrimSpace(req.Environment)),
 			Strategy:          delivery.DeployStrategy(strings.TrimSpace(req.Strategy)),

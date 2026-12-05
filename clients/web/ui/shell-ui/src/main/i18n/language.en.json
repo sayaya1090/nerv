@@ -1,4 +1,7 @@
 {
+  "dock.shared": "Workspace chat",
+  "dock.privateMode": "Private chat",
+  "dock.caseChat": "Case conversation",
   "dock.destination": "Message destination",
   "dock.choose": "Choose a running task",
   "dock.private": "Direct chat",

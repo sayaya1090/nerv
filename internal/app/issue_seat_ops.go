@@ -18,6 +18,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/pact"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -672,9 +673,16 @@ func (s *Service) caseRunSession(ctx context.Context, explicit string, c *casefl
 		raw = strings.TrimSpace(c.AssignedSession)
 	}
 	if raw == "" {
-		raw = s.PreferredSeatSessionForSeat(ctx, seat)
+		raw = s.preferredCaseSession(ctx, c, seat)
 	}
 	return normalizeSeatSessionID(raw)
+}
+
+func (s *Service) preferredCaseSession(ctx context.Context, c *caseflow.Case, st archetype.Seat) string {
+	if c != nil && c.WorkspaceID != "" {
+		return workspace.SeatSessionID(c.WorkspaceID, st.SeatID)
+	}
+	return s.PreferredSeatSessionForSeat(ctx, st)
 }
 
 func (s *Service) consultSessionLock(key string) *sync.Mutex {

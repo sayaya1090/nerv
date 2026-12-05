@@ -1166,7 +1166,7 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 		if explicitSess != "" {
 			c.AssignedSession = explicitSess
 		} else {
-			c.AssignedSession = s.PreferredSeatSessionForSeat(ctx, st)
+			c.AssignedSession = s.preferredCaseSession(ctx, c, st)
 		}
 	} else if opts.WorkspaceID == "" {
 		if autoSeat, judgeErr := s.pickDefaultSeatForCase(ctx, z, c.ExternalRef, cleanGoal+" "+cleanDetails); judgeErr != nil {
@@ -1737,7 +1737,7 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 					if e != nil {
 						return e
 					}
-					c.AssignedSession = s.PreferredSeatSessionForSeat(ctx, seats[moveSeat])
+					c.AssignedSession = s.preferredCaseSession(ctx, c, seats[moveSeat])
 				}
 				moveSess = c.AssignedSession
 			}
@@ -2152,7 +2152,7 @@ func (s *Service) AskDecisionOwnerInSession(ctx context.Context, caseID, decisio
 			inherited = strings.TrimSpace(c.AssignedSession)
 		}
 		if inherited == "" && seatExists && st.Zone == c.Zone {
-			inherited = s.PreferredSeatSessionForSeat(ctx, st)
+			inherited = s.preferredCaseSession(ctx, c, st)
 		}
 		if inherited != "" {
 			if norm, nErr := normalizeSeatSessionID(inherited); nErr == nil {

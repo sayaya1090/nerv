@@ -1684,7 +1684,7 @@ func (s *Service) PlanCaseSteps(ctx context.Context, req PlanCaseStepsRequest) (
 			step.Status = "pending"
 			step.AssignedSession = sessID
 			if st.SeatID != leadSeat.SeatID {
-				step.AssignedSession = s.PreferredSeatSessionForSeat(ctx, st)
+				step.AssignedSession = s.preferredCaseSession(ctx, c, st)
 			}
 		}
 		if j := s.judgeFor(c.Zone); j != nil {
@@ -1779,7 +1779,7 @@ func (s *Service) solveCaseBySteps(
 		}
 		stepSessID := leadSessID
 		if stepSeat.SeatID != leadSeat.SeatID {
-			stepSessID = s.PreferredSeatSessionForSeat(ctx, stepSeat)
+			stepSessID = s.preferredCaseSession(ctx, c, stepSeat)
 		}
 		if workingSteps[i].AssignedSession != "" {
 			stepSessID = workingSteps[i].AssignedSession
@@ -2713,7 +2713,7 @@ func (s *Service) ReconcileStalledAgentClarifyCases(ctx context.Context) error {
 		sess := strings.TrimSpace(c.AssignedSession)
 		if sess == "" {
 			if st, ok := seats[c.AssignedSeat]; ok {
-				sess = s.PreferredSeatSessionForSeat(ctx, st)
+				sess = s.preferredCaseSession(ctx, c, st)
 			}
 		}
 		if len(outs) == 0 {

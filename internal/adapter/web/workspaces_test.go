@@ -251,11 +251,15 @@ func TestWorkspaceDockBindsQuestionToItsOrigin(t *testing.T) {
 		return w.Body.Bytes()
 	}
 	var answer app.SeatInquiry
-	if err := json.Unmarshal(call("one", "POST", "/api/seats/shared/ask", `{"request_id":"r1","question":"private-one","session_id":"client-choice","context":{"page":"Inbox","workspace_id":"two"}}`, 200), &answer); err != nil {
+	if err := json.Unmarshal(call("one", "POST", "/api/seats/shared/ask", `{"request_id":"r1","conversation":"workspace","question":"workspace-one","session_id":"client-choice","context":{"page":"Inbox","workspace_id":"two"}}`, 200), &answer); err != nil {
 		t.Fatal(err)
 	}
 	if answer.WorkspaceID != "one" || answer.SessionID == "client-choice" || answer.RequestID != "r1" || !strings.Contains(answer.Question, "워크스페이스: one") {
 		t.Fatalf("wrong turn %+v", answer)
+	}
+	var private app.SeatInquiry
+	if err := json.Unmarshal(call("one", "POST", "/api/seats/shared/ask", `{"request_id":"private","conversation":"private","question":"private note","context":{"page":"Inbox"}}`, 200), &private); err != nil || private.SessionID == answer.SessionID || !strings.HasPrefix(private.SessionID, "dock-u-") {
+		t.Fatalf("private routing: %+v %v", private, err)
 	}
 	const sharedSession = "native-case-session"
 	for _, ws := range []string{"one", "two"} {
@@ -325,7 +329,7 @@ func TestWorkspaceDockBindsQuestionToItsOrigin(t *testing.T) {
 		if turn := seen["case_run-"+ws]; turn.Answer != "result-"+ws || turn.SessionID != sharedSession || turn.OutputID == "" {
 			t.Fatalf("missing case turn in %s: %+v", ws, seen)
 		}
-		if ws == "one" && (len(seen) != 4 || seen[targeted.Entry.SteerID].SteeringStatus != app.SteeringStatusRegistered || seen[answer.InquiryID].SessionID != seats.Preferred["shared"] ||
+		if ws == "one" && (len(seen) != 5 || seen[private.InquiryID].SessionID != private.SessionID || seen[targeted.Entry.SteerID].SteeringStatus != app.SteeringStatusRegistered || seen[answer.InquiryID].SessionID != seats.Preferred["shared"] ||
 			seen[note.Entry.SteerID].Question != "check follow-up" || seen[note.Entry.SteerID].SteeringStatus != app.SteeringStatusRegistered) {
 			t.Fatalf("missing origin history %+v", seats)
 		}
@@ -333,6 +337,21 @@ func TestWorkspaceDockBindsQuestionToItsOrigin(t *testing.T) {
 			t.Fatalf("unexpected foreign turn %+v", seats)
 		}
 	}
+	// Resume the recorded case session, including an explicitly named workspace thread.
+	var created struct {
+		ID      string `json:"case_id"`
+		Session string `json:"assigned_session"`
+	}
+	if err := json.Unmarshal(call("one", "POST", "/api/cases", `{"case_id":"CASE-NAMED","goal":"review","assigned_seat":"shared","session_id":"audit"}`, 201), &created); err != nil || created.Session == "" || created.Session == answer.SessionID {
+		t.Fatalf("named case: %+v %v", created, err)
+	}
+	payload := `{"case_id":"CASE-NAMED","conversation":"case","request_id":"follow","question":"what did you find?","context":{"page":"Cases"}}`
+	var follow app.SeatInquiry
+	if err := json.Unmarshal(call("one", "POST", "/api/seats/shared/ask", payload, 200), &follow); err != nil || follow.SessionID != created.Session {
+		t.Fatalf("case follow-up: %+v %v", follow, err)
+	}
+	call("two", "POST", "/api/seats/shared/ask", payload, 404)
+	call("one", "POST", "/api/seats/shared/ask", strings.Replace(payload, `"case_id"`, `"session_id":"wrong","case_id"`, 1), 409)
 }
 
 type wsAutoCaseDelegate struct {

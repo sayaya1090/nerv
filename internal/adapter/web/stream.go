@@ -290,7 +290,7 @@ func (s *Server) workspaceStreamFrame(ctx context.Context, ticket streamTicket, 
 		}
 		var visible []outputTail
 		for _, tail := range tails {
-			if slices.Contains(ws.Seats, tail.seatID) && workspaceRunVisible(ws.ID, ticket.dockSession, tail.workspaceID, tail.sessionID, tail.CaseID) {
+			if slices.Contains(ws.Seats, tail.seatID) && workspaceRunVisible(ws.ID, ticket.dockSession, tail.workspaceID, tail.sessionID, tail.seatID, tail.CaseID) {
 				visible = append(visible, tail)
 			}
 		}

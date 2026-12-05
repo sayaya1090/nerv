@@ -206,10 +206,9 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			}
 			summaryCards = append(summaryCards, map[string]any{"case_id": c.ID, "workspace_id": c.WorkspaceID, "decision_id": card.DecisionID, "kind": card.Kind, "headline": card.Headline, "blocking_impact": card.BlockingImpact})
 		}
-		prefSess := userDockSessionID(r, current.ID)
 		preferred := make(map[string]string, len(wsSeats))
 		for id := range wsSeats {
-			preferred[id] = prefSess
+			preferred[id] = workspace.SeatSessionID(current.ID, id)
 		}
 		writeNoStoreJSON(w, 200, s.buildInboxPayload(r, z, cards, fullCards, summaryCards, wsSeats, preferred))
 	case r.Method == "POST" && r.URL.Path == "/api/workspace/sync-issues":
@@ -411,9 +410,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			if bundleSess == "" {
 				bundleSess = strings.TrimSpace(req.AssignedSession)
 			}
-			if bundleSess == "" {
-				bundleSess = userDockSessionID(r, current.ID)
-			}
+			bundleSess = workspaceCaseSession(current.ID, req.AssignedSeat, bundleSess)
 			if seat := strings.TrimSpace(req.AssignedSeat); seat != "" && !slices.Contains(ws.Seats, seat) {
 				writeJSONError(w, 403, "agent outside workspace")
 				return
@@ -774,6 +771,39 @@ func (s *Server) workspaceDecisionAllowed(r *http.Request, card caseflow.Decisio
 	}
 }
 
+// Namespace explicitly named conversations too, so names cannot select another
+// workspace's session or a user's private transcript.
+func workspaceCaseSession(ws, seat, name string) string {
+	if strings.TrimSpace(seat) == "" {
+		return ""
+	}
+	primary := workspace.SeatSessionID(ws, strings.TrimSpace(seat))
+	name = strings.TrimSpace(name)
+	if name == "" || name == "default" || name == primary {
+		return primary
+	}
+	if strings.HasPrefix(name, primary+"-") && workspace.ValidID(name) {
+		return name
+	}
+	if workspace.ValidID(name) && len(primary)+1+len(name) <= 64 {
+		return primary + "-" + name
+	}
+	sum := sha256.Sum256([]byte(name))
+	return primary + "-" + hex.EncodeToString(sum[:8])
+}
+
+func (s *Server) workspaceSessionAccessible(r *http.Request, ws, seat, session string) bool {
+	primary := workspace.SeatSessionID(ws, seat)
+	if session == primary || strings.HasPrefix(session, primary+"-") {
+		return true
+	}
+	if strings.HasPrefix(session, "dock-u-") {
+		return session == userDockSessionID(r, ws)
+	}
+	// Only a node manager may resume older sessions without a workspace binding.
+	return !strings.HasPrefix(session, "ws-") && s.authenticate(r) == privSecureManager
+}
+
 // userDockSessionID derives a stable per-user dock session ID so concurrent workspace users
 // sharing the same seat never mix their private dock conversations.
 func userDockSessionID(r *http.Request, workspaceID string) string {
@@ -813,7 +843,7 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 	prefSess := userDockSessionID(r, current.ID)
 	caseAccess := make(map[string]bool)
 	for id := range filteredSeats {
-		preferred[id] = prefSess
+		preferred[id] = workspace.SeatSessionID(current.ID, id)
 		var visible []app.SeatInquiry
 		for _, inq := range allInquiries[id] {
 			if inq.WorkspaceID != current.ID {
@@ -830,7 +860,7 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 					continue
 				}
 			}
-			if inq.CaseID == "" && inq.SessionID != prefSess {
+			if inq.CaseID == "" && !workspaceRunVisible(current.ID, prefSess, inq.WorkspaceID, inq.SessionID, id, "") {
 				continue
 			}
 			visible = append(visible, inq)
@@ -844,7 +874,7 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 		if _, ok := filteredSeats[run.SeatID]; !ok {
 			continue
 		}
-		if !workspaceRunVisible(current.ID, prefSess, run.WorkspaceID, run.SessionID, run.CaseID) {
+		if !workspaceRunVisible(current.ID, prefSess, run.WorkspaceID, run.SessionID, run.SeatID, run.CaseID) {
 			continue
 		}
 		visibleRuns = append(visibleRuns, run)
@@ -854,14 +884,16 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 		"workspace_id":       current.ID,
 		"seats":              filteredSeats,
 		"preferred_sessions": preferred,
+		"private_session":    prefSess,
 		"active_runs":        visibleRuns,
 		"inquiries":          filteredInquiries,
 	})
 }
 
 // The same projection governs workspace snapshots and live output.
-func workspaceRunVisible(workspaceID, dockSession, runWorkspace, runSession, caseID string) bool {
-	return workspaceID != "" && workspaceID == runWorkspace && (caseID != "" || runSession == dockSession)
+func workspaceRunVisible(workspaceID, dockSession, runWorkspace, runSession, seat, caseID string) bool {
+	shared := workspace.SeatSessionID(workspaceID, seat)
+	return workspaceID != "" && workspaceID == runWorkspace && (caseID != "" || runSession == dockSession || runSession == shared || strings.HasPrefix(runSession, shared+"-"))
 }
 
 func workspaceProjectList(ws workspace.Workspace, z zone.Zone) []workspace.Project {

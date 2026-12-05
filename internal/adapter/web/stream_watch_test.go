@@ -45,7 +45,8 @@ func TestWorkspaceRunOutputProjection(t *testing.T) {
 	frame := map[string]any{"type": "stream.output", "tails": []outputTail{
 		{RunID: "approved-case", CaseID: "case", workspaceID: "one", seatID: "seat"},
 		{RunID: "own-chat", workspaceID: "one", sessionID: session, seatID: "seat"},
-		{RunID: "other-user", workspaceID: "one", sessionID: "other", seatID: "seat"},
+		{RunID: "shared", workspaceID: "one", sessionID: workspace.SeatSessionID("one", "seat"), seatID: "seat"},
+		{RunID: "other-user", workspaceID: "one", sessionID: userDockSessionID(member("bob"), "one"), seatID: "seat"},
 		{RunID: "other-workspace", CaseID: "other", workspaceID: "two", seatID: "seat"},
 		{RunID: "unassigned-seat", CaseID: "case", workspaceID: "one", seatID: "other"},
 		{RunID: "legacy-unscoped", sessionID: session, seatID: "seat"},
@@ -53,10 +54,15 @@ func TestWorkspaceRunOutputProjection(t *testing.T) {
 	ticket := streamTicket{workspace: "one", dockSession: session, zone: zone.Secure}
 	result := s.workspaceStreamFrame(t.Context(), ticket, frame).(map[string]any)
 	tails := result["tails"].([]outputTail)
-	if len(tails) != 2 || tails[0].RunID != "approved-case" || tails[1].RunID != "own-chat" {
+	if len(tails) != 3 || tails[2].RunID != "shared" || tails[0].RunID != "approved-case" || tails[1].RunID != "own-chat" {
 		t.Fatalf("unexpected tails %+v", tails)
 	}
-	frame["tails"] = frame["tails"].([]outputTail)[2:]
+	ticket.dockSession = userDockSessionID(member("charlie"), "one")
+	peer := s.workspaceStreamFrame(t.Context(), ticket, frame).(map[string]any)["tails"].([]outputTail)
+	if len(peer) != 2 || peer[0].RunID != "approved-case" || peer[1].RunID != "shared" {
+		t.Fatalf("unexpected second-user visibility: %+v", peer)
+	}
+	frame["tails"] = frame["tails"].([]outputTail)[3:]
 	if v := s.workspaceStreamFrame(t.Context(), ticket, frame); v != nil {
 		t.Fatalf("unauthorized frame %+v", v)
 	}

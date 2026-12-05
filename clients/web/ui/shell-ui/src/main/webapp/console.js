@@ -823,6 +823,15 @@
           return;
         }
         swapped = true;
+        if (menu.id === "cases") {
+          dockCaseBindings = new Map((body.cases || []).filter(c => c.assigned_seat && c.assigned_session).map(c => [c.case_id, c]));
+          const assigned = detail && dockCaseBindings.get(detail)?.assigned_seat;
+          if (!sameRoute && assigned && !$("dock-input").value && dockSeats.some(st => st.seat_id === assigned)) {
+            $("dock-seat").value = assigned;
+            $("dock-seat").dispatchEvent(new Event("change"));
+          }
+          syncDockDestination();
+        }
         if (pendingOutput) mergeOutput(menu.id, body, pendingOutput.tails);
         if (fetchingOutput === pendingOutput) fetchingOutput = undefined;
         const source = JSON.stringify(body);
@@ -1461,11 +1470,9 @@
     let pendingMsg = null;
     if (targetSeatId) {
       if (dockSeatId !== targetSeatId) {
-        dockSeatId = targetSeatId;
-        const seatSel = $("dock-seat-select");
-        if (seatSel) seatSel.value = targetSeatId;
-        updateDockSeatTitle();
-        renderDockMessages();
+        const seatSel = $("dock-seat");
+        seatSel.value = targetSeatId;
+        seatSel.dispatchEvent(new Event("change"));
       }
       setDockDrawerOpen(true);
       const thread = getDockMessages(targetSeatId);
@@ -1492,7 +1499,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({
           request_id: requestId,
-          session_id: requestSessionId,
+          session_id: requestSessionId, conversation: "workspace",
           question,
           context: {page: currentPageLabel(), path: appPath(), zone: zone || "secure", workspace_id: workspaceID || ""}
         })
@@ -2871,6 +2878,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   let dockSeats = [];
   let dockMessagesBySeat = Object.create(null);
   let dockSessionBySeat = Object.create(null);
+  let dockPrivateSession = "";
+  let dockPrivateSelected = false;
+  let dockCaseBindings = new Map();
   let dockUnreadBySeat = Object.create(null);
   let dockOpen = false;
   let dockFocused = null;
@@ -2921,7 +2931,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const id = s.seat_id;
       const thread = getDockMessages(id);
       const targetSession = dockSessionBySeat[id] || preferredSessions?.[id];
-      const items = (inquiriesMap[id] || []).filter(it => it && (it.case_id || (targetSession && it.session_id === targetSession)));
+      const items = (inquiriesMap[id] || []).filter(it => it && (it.case_id || (targetSession && it.session_id === targetSession) || (dockPrivateSession && it.session_id === dockPrivateSession) || (it.request_id && it.session_id?.startsWith(targetSession + "-"))));
       for (const inq of items.slice(-20)) {
         if (!inq.inquiry_id) continue;
         const matches = m => m.inquiryId === inq.inquiry_id ||
@@ -2932,9 +2942,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           user.steeringStatus = inq.steering_status;
           replaceDockMessage(id, user);
         }
+        const audience = dockPrivateSession && !inq.case_id ? (inq.session_id === dockPrivateSession ? t("dock.privateMode","개인 대화") : t("dock.shared","워크스페이스 대화")) : "";
         const question = inq.case_id ? {text:inq.question} : parseStoredDockQuestion(inq.question);
         if (!user && question.text) {
-          const msg = {role:"user", inquiryId:inq.inquiry_id, steeringStatus:inq.steering_status, text:question.text, contextLabel:question.contextLabel || inq.case_id || ""};
+          const msg = {role:"user", inquiryId:inq.inquiry_id, steeringStatus:inq.steering_status, text:question.text, contextLabel:[audience,question.contextLabel || inq.case_id].filter(Boolean).join(" · ")};
           const response = thread.find(m => m.role === "assistant" && matches(m));
           if (response) thread.splice(thread.indexOf(response), 0, msg);
           else thread.push(msg);
@@ -3026,7 +3037,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const session = dockSessionBySeat[id] || preferredSessions?.[id];
       for (const run of runs) {
         if (run.seat_id !== id) continue;
-        if (!run.case_id && (!session || run.session_id !== session) &&
+        if (!run.case_id && (!session || run.session_id !== session) && run.session_id !== dockPrivateSession && !run.session_id?.startsWith(session + "-") &&
             !(run.request_id && thread.some(m => m.requestId === run.request_id))) continue;
         let msg = thread.find(m => m.role === "assistant" &&
           (m.liveRunId === run.run_id || m.completedRunId === run.run_id || (run.request_id && m.requestId === run.request_id)));
@@ -3234,6 +3245,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     dockSeats = [];
     dockMessagesBySeat = Object.create(null);
     dockSessionBySeat = Object.create(null);
+    dockPrivateSession = "";
+    dockCaseBindings.clear();
     dockUnreadBySeat = Object.create(null);
     dockFocused = null;
     dockLastChange = null;
@@ -3264,6 +3277,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     try {
       const data = await request("/api/seats?zone=" + encodeURIComponent(zone));
       if (current !== epoch) return;
+      dockPrivateSession = data?.private_session || "";
       const rawSeats = data?.seats;
       let list = [];
       if (Array.isArray(rawSeats)) {
@@ -4741,19 +4755,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!sel) return;
     const runs = canOperate ? dockCaseRuns.filter(run => run.seat_id === dockSeatId) : [];
     const focused = dockFocused?.kind === "case" ? runs.filter(run => run.case_id === dockFocused.id) : runs;
+    const shared = Boolean(dockPrivateSession);
+    const bound = dockFocused?.kind === "case" ? dockCaseBindings.get(dockFocused.id) : null;
+    const caseTarget = shared && bound?.assigned_seat === dockSeatId ? "case:" + bound.case_id : "";
     let value = dockDestination;
     if (value === null || (value === "" && !$("dock-input").value)) {
-      value = focused.length === 1 ? focused[0].run_id : runs.length ? "" : "chat";
+      if (dockPrivateSelected) value = "chat";
+      else if (focused.length === 1) value = focused[0].run_id;
+      else if (!focused.length && caseTarget) value = caseTarget;
+      else value = runs.length ? "" : shared ? "workspace" : "chat";
     }
     const options = [];
     if (value === "") options.push(["", t("dock.choose", "받는 작업 선택")]);
-    options.push(["chat", t("dock.private", "일반 대화")]);
+    if (shared) options.push(["workspace", t("dock.shared", "워크스페이스 대화")]);
+    options.push(["chat", shared ? t("dock.privateMode","개인 대화") : t("dock.private", "일반 대화")]);
+    if (caseTarget) options.push([caseTarget, bound.case_id + " · " + t("dock.caseChat","케이스 대화")]);
     for (const run of runs) {
       const parts = [run.case_id, run.task_id, run.delegate].filter(Boolean);
       if (runs.some(other => other !== run && other.case_id === run.case_id && other.task_id === run.task_id && other.delegate === run.delegate)) parts.push(run.run_id);
       options.push([run.run_id, parts.join(" · ")]);
     }
-    const expired = value && value !== "chat" && !runs.some(run => run.run_id === value);
+    const expired = value && !options.some(([id]) => id === value);
     if (expired) options.push([value, t("dock.runEnded", "선택한 실행이 종료되었습니다.")]);
     const signature = JSON.stringify(options);
     if (sel.dataset.options !== signature) {
@@ -4763,20 +4785,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     sel.value = value;
     sel.title = sel.selectedOptions[0]?.textContent || "";
     sel.disabled = Boolean(dockSteerSubmission);
-    sel.hidden = runs.length === 0 && !expired && value === "chat";
+    sel.hidden = options.length === 1;
     $("dock-send").disabled = Boolean(expired || dockSteerSubmission);
     $("dock-input").readOnly = Boolean(dockSteerSubmission);
-    $("dock-send").textContent = value && value !== "chat" ? t("dock.queue", "지시 등록") : t("dock.send", "전송");
+    $("dock-send").textContent = runs.some(r => r.run_id === value) ? t("dock.queue", "지시 등록") : t("dock.send", "전송");
   }
 
   function dockDraftKey() {
-    const session = dockSessionBySeat[dockSeatId];
+    const session = dockPrivateSession || dockSessionBySeat[dockSeatId];
     return session ? JSON.stringify(["nerv.dock.draft", workspaceID, zone, dockSeatId, session]) : "";
   }
 
   function selectDockDestination(value) {
     if (dockSteerSubmission) return;
     dockDestination = value;
+    dockPrivateSelected = Boolean(dockPrivateSession && value === "chat");
     syncDockDestination();
     const input = $("dock-input");
     const key = dockDraftKey();
@@ -4788,6 +4811,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   }
 
   function resetDockDestination() {
+    dockPrivateSelected = false;
     dockDestination = null;
     dockSteerSubmission = null;
   }
@@ -4863,7 +4887,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (!input) return;
       const key = dockDraftKey();
       input.value = key ? (localStorage.getItem(key) || "") : "";
-      if (input.value) dockDestination = "chat";
+      if (input.value) {
+        dockDestination = "chat";
+        dockPrivateSelected = Boolean(dockPrivateSession);
+      }
       syncDockDestination();
       autoSizeInput();
     };
@@ -5019,7 +5046,10 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           destination.focus();
           return;
         }
-        if (destination.value !== "chat") {
+        const recipient = destination.value;
+        const caseID = recipient.startsWith("case:") ? recipient.slice(5) : "";
+        const conversation = caseID ? "case" : recipient === "workspace" ? "workspace" : "private";
+        if (!caseID && recipient !== "chat" && recipient !== "workspace") {
           const run = dockCaseRuns.find(r => r.run_id === destination.value && r.seat_id === dockSeatId);
           if (run && canOperate) await sendDockSteering(run, question);
           return;
@@ -5027,6 +5057,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const currentEpoch = epoch;
         const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
         const targetSeatId = dockSeatId;
+        const requestSessionId = caseID ? dockCaseBindings.get(caseID)?.assigned_session : (conversation === "private" && dockPrivateSession) || dockSessionBySeat[targetSeatId] || "";
         const selectedSeat = dockSeats.find(s => s.seat_id === targetSeatId);
         const seatLabel = selectedSeat?.display_name || selectedSeat?.name || targetSeatId;
         const ctxPayload = {
@@ -5040,11 +5071,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           ctxPayload.focused_id = dockFocused.id;
           ctxPayload.focused_label = dockFocused.label;
         }
-        if (dockLastChange?.seat_id === targetSeatId && dockLastChange.target) {
+        if (dockLastChange?.seat_id === targetSeatId && dockLastChange.session_id === requestSessionId && dockLastChange.target) {
           ctxPayload.last_change_target = dockLastChange.target;
           ctxPayload.last_change_summary = dockLastChange.summary || "";
         }
-        const contextChipText = dockFocused?.id ? dockFocused.id : ctxPayload.page;
+        const audience = dockPrivateSession ? destination.selectedOptions[0]?.textContent : "";
+        const contextChipText = [audience, dockFocused?.id || ctxPayload.page].filter(Boolean).join(" · ");
         input.value = "";
         const dKey = dockDraftKey();
         if (dKey) localStorage.removeItem(dKey);
@@ -5062,7 +5094,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         thread.push(pendingMsg);
         appendDockMessage(targetSeatId, pendingMsg);
 
-        const requestSessionId = dockSessionBySeat[targetSeatId] || "";
+
 
         try {
           const res = await request(`/api/seats/${encodeURIComponent(targetSeatId)}/ask`, {
@@ -5070,7 +5102,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({
-              request_id: requestId, session_id: requestSessionId,
+              request_id: requestId, session_id: requestSessionId, conversation, ...(caseID ? {case_id:caseID} : {}),
               question,
               context: ctxPayload
             })
@@ -5112,7 +5144,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
               target: pendingMsg.changeTarget || ctxPayload.focused_id || "",
               summary: pendingMsg.changeSummary,
               path: pendingMsg.changePath || ctxPayload.path,
-              seat_id: targetSeatId
+              seat_id: targetSeatId, session_id: requestSessionId
             };
             await refresh({silent: true});
           }

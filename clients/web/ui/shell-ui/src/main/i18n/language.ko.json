@@ -1,4 +1,7 @@
 {
+  "dock.shared": "워크스페이스 대화",
+  "dock.privateMode": "개인 대화",
+  "dock.caseChat": "케이스 대화",
   "dock.destination": "메시지 받는 대상",
   "dock.choose": "받는 작업 선택",
   "dock.private": "일반 대화",

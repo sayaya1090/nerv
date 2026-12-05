@@ -1,7 +1,11 @@
 // Package workspace defines the operating scope shared by cases and deployment targets.
 package workspace
 
-import "regexp"
+import (
+	"crypto/sha256"
+	"fmt"
+	"regexp"
+)
 
 // Project describes a product or body of work within a workspace.
 type Project struct {
@@ -27,3 +31,9 @@ type Workspace struct {
 var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 func ValidID(id string) bool { return idPattern.MatchString(id) }
+
+// SeatSessionID identifies the shared conversation for one workspace and agent.
+func SeatSessionID(ws, seat string) string {
+	sum := sha256.Sum256([]byte(ws + "\x00" + seat))
+	return fmt.Sprintf("ws-%x", sum[:16])
+}

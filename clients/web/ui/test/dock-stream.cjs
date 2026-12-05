@@ -39,7 +39,7 @@ async function run() {
       }});
       if (url.pathname === "/api/seats") {
         reads++;
-        return route.fulfill({json:{seats:{[seat]:{seat_id:seat}}, preferred_sessions:{[seat]:"session-"+ws},
+        return route.fulfill({json:{seats:{[seat]:{seat_id:seat}}, private_session:"private-"+ws, preferred_sessions:{[seat]:"session-"+ws},
           active_runs:ws === "one" ? runs : [], inquiries:{[seat]:ws === "one" ? history : []}}});
       }
       if (url.pathname.endsWith("/steer")) {
@@ -107,7 +107,8 @@ async function run() {
     await input.fill("Private question");
     await input.press("Enter");
     const request = await askReceived;
-    assert.equal(request.session_id, "session-one");
+    assert.equal(request.session_id, "private-one");
+    assert.equal(request.conversation, "private");
     assert.match(request.request_id, /^[a-f0-9]{32}$/);
     const nextAsk = page.waitForRequest(req => req.url().endsWith("/ask") && req.postDataJSON().question === "One more detail");
     await input.fill("One more detail");
@@ -115,7 +116,7 @@ async function run() {
     await nextAsk;
     await bubble("One more detail").waitFor();
     runs = [
-      {...base, case_id:"", session_id:"session-one", run_id:"mine", request_id:request.request_id, latest_output:"My progress"},
+      {...base, case_id:"", session_id:"private-one", run_id:"mine", request_id:request.request_id, latest_output:"My progress"},
       {...base, case_id:"case-b", session_id:"native-b", run_id:"parallel", latest_output:"Other case progress"},
       {...base, case_id:"case-c", session_id:"native-c", run_id:"parallel-c", latest_output:"C progress"}
     ];
@@ -124,7 +125,7 @@ async function run() {
     await bubble("Other case progress").waitFor();
     await bubble("C progress").waitFor();
     assert.equal(await messages.locator(".pending").count(), 4);
-    assert.equal(await destination.inputValue(), "");
+    assert.equal(await destination.inputValue(), "chat");
     await page.locator('[data-steer-run="parallel"]').click();
     assert.equal(await destination.inputValue(), "parallel");
     await input.fill("Check the logs");
@@ -175,8 +176,13 @@ async function run() {
     await page.locator("#dock-toggle").click();
     await page.waitForTimeout(150);
     assert.equal(await messages.locator(".dock-msg").count(), 0);
-    assert(await destination.isHidden());
-    assert.equal(await input.inputValue(), "");
+    assert.equal(await destination.inputValue(), "workspace");
+    const sharedPost = page.waitForRequest(req => req.url().endsWith("/ask"));
+    await input.fill("Shared follow-up");
+    await input.press("Enter");
+    const shared = (await sharedPost).postDataJSON();
+    assert.equal(shared.conversation, "workspace");
+    assert.equal(shared.session_id, "session-two");
     assert.deepEqual(errors, []);
     console.log("PASS dock live output, targeted steering from the composer, busy-agent follow-ups and workspace isolation");
   } finally { await browser.close(); }

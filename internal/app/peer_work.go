@@ -240,7 +240,7 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 			p.ChildCase = ""
 			p.Expires = deadline.UTC().Format(time.RFC3339Nano)
 		} else {
-			p.ToSession = g.svc.PreferredSeatSessionForSeat(ctx, st)
+			p.ToSession = g.svc.preferredCaseSession(ctx, g.c, st)
 		}
 
 		if a.TodoID != "" {
