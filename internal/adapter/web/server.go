@@ -144,6 +144,8 @@ type Server struct {
 	bgCtx       context.Context
 	bgCancel    context.CancelFunc
 	bgWG        sync.WaitGroup
+	ciWatchMu   sync.Mutex
+	ciWatching  map[string]bool
 	subMu       sync.Mutex
 	stream      *streamHub
 
@@ -277,6 +279,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		caseQueued:           make(map[string]string),
 		bgCtx:                bgCtx,
 		bgCancel:             bgCancel,
+		ciWatching:           make(map[string]bool),
 		stream:               newStreamHub(cfg.StreamTicketTTL),
 		mux:                  http.NewServeMux(),
 	}
@@ -512,7 +515,8 @@ func (s *Server) registerRoutes() {
 			writeJSONDecodeError(w, err)
 			return
 		}
-		if err := s.svc.StartReleaseTests(r.Context(), r.PathValue("releaseID"), true, req.Confirm); err != nil {
+		relID := r.PathValue("releaseID")
+		if err := s.svc.StartReleaseTests(r.Context(), relID, true, req.Confirm); err != nil {
 			var unknown *app.UnconfirmedTestRequest
 			if errors.As(err, &unknown) {
 				writeNoStoreJSON(w, 409, map[string]string{"error": err.Error(), "confirm": unknown.Token, "workflow": unknown.Workflow})
@@ -521,6 +525,8 @@ func (s *Server) registerRoutes() {
 			writeJSONError(w, 409, err.Error())
 			return
 		}
+		s.broadcastSSE(zone.Secure)
+		s.watchReleaseTests(relID)
 		writeNoStoreJSON(w, 200, map[string]bool{"checked": true})
 	})
 	s.mux.HandleFunc("POST /api/releases", s.handlePlanRelease)
@@ -1958,6 +1964,9 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		}
 		if rel.State.CanDeploy() {
 			rel.ProjectCIMilestones(ciRep)
+			if releaseHasActiveCITests(rel) {
+				s.watchReleaseTests(rel.ReleaseID)
+			}
 		}
 		var goRep *delivery.ReleaseGitOpsReport
 		if rep, goErr := s.svc.InspectAppGitOps(r.Context(), rel, z); goErr == nil && rep != nil {
@@ -4123,6 +4132,8 @@ func (s *Server) handlePlanRelease(w http.ResponseWriter, r *http.Request) {
 	if rel.ProjectID != "" {
 		if err := s.svc.StartReleaseTests(r.Context(), rel.ReleaseID, false); err != nil {
 			dispatchError = err.Error()
+		} else {
+			s.watchReleaseTests(rel.ReleaseID)
 		}
 	}
 	writeNoStoreJSON(w, http.StatusCreated, map[string]any{
@@ -4218,9 +4229,123 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 	if patch.CandidateSHA != nil && updated.ProjectID != "" {
 		if err := s.svc.StartReleaseTests(r.Context(), updated.ReleaseID, false); err != nil {
 			dispatchError = err.Error()
+		} else {
+			s.watchReleaseTests(updated.ReleaseID)
 		}
 	}
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"release": updated, "test_dispatch_error": dispatchError})
+}
+
+func releaseHasActiveCITests(rel delivery.Release) bool {
+	if !rel.State.CanDeploy() {
+		return false
+	}
+	for _, m := range rel.TestSchedule {
+		if m.Workflow == "" {
+			continue
+		}
+		if m.Status == delivery.MilestoneRunning {
+			return true
+		}
+		if m.Status == delivery.MilestonePending {
+			if d, ok := rel.TestDispatches[m.Workflow]; ok && (d.State == "accepted" || d.State == "sending") && d.CandidateSHA == rel.Deployment.CandidateSHA {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func releaseCIMilestoneSignature(rel delivery.Release) string {
+	var b strings.Builder
+	for _, m := range rel.TestSchedule {
+		if m.Workflow == "" {
+			continue
+		}
+		b.WriteString(m.MilestoneID)
+		b.WriteByte(':')
+		b.WriteString(string(m.Status))
+		b.WriteByte(':')
+		b.WriteString(m.ArtifactURI)
+		b.WriteByte(';')
+	}
+	return b.String()
+}
+
+// watchReleaseTests polls GitHub/GitLab CI status in the background while a
+// release has dispatched or running CI milestones, pushing SSE updates whenever
+// any milestone transitions (e.g. pending -> running -> passed/failed).
+func (s *Server) watchReleaseTests(releaseID string) {
+	releaseID = strings.TrimSpace(releaseID)
+	if releaseID == "" || s.svc == nil || s.bgCtx == nil || s.bgCtx.Err() != nil {
+		return
+	}
+	s.ciWatchMu.Lock()
+	if s.ciWatching == nil {
+		s.ciWatching = make(map[string]bool)
+	}
+	if s.ciWatching[releaseID] {
+		s.ciWatchMu.Unlock()
+		return
+	}
+	s.ciWatching[releaseID] = true
+	s.ciWatchMu.Unlock()
+
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		defer func() {
+			s.ciWatchMu.Lock()
+			delete(s.ciWatching, releaseID)
+			s.ciWatchMu.Unlock()
+		}()
+
+		const pollInterval = 15 * time.Second
+		const maxWatch = 30 * time.Minute
+		deadline := time.Now().Add(maxWatch)
+		ticker := time.NewTicker(pollInterval)
+		defer ticker.Stop()
+
+		lastSig := ""
+		for {
+			select {
+			case <-s.bgCtx.Done():
+				return
+			case <-ticker.C:
+			}
+			if time.Now().After(deadline) {
+				return
+			}
+			pollCtx, cancel := context.WithTimeout(s.bgCtx, 20*time.Second)
+			rels, err := s.svc.ListReleases(pollCtx, zone.Secure)
+			if err != nil {
+				cancel()
+				continue
+			}
+			rel, ok := rels[releaseID]
+			if !ok || !rel.State.CanDeploy() {
+				cancel()
+				return
+			}
+			rep, ciErr := s.svc.InspectCommitCI(pollCtx, rel, rel.Deployment.CandidateSHA, rel.Zone)
+			cancel()
+			if ciErr != nil || rep == nil {
+				continue
+			}
+			rel.ProjectCIMilestones(rep)
+			sig := releaseCIMilestoneSignature(rel)
+			if sig != lastSig {
+				lastSig = sig
+				s.broadcastSSE(zone.Secure)
+				if rel.Zone == zone.Open {
+					s.broadcastSSE(zone.Open)
+				}
+			}
+			if !releaseHasActiveCITests(rel) {
+				return
+			}
+		}
+	}()
 }
 
 func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Request) {
