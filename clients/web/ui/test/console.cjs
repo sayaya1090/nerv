@@ -605,7 +605,7 @@ async function run() {
 
     // P2-1 & P2-3: /releases loads asynchronously from /api/releases/ci and renders missing auth_env as 조회 오류!
     await manager.locator('#railNav .dest[href="/releases"]').click();
-    await manager.locator('.connector-workflows-panel').waitFor();
+    await manager.locator('.connector-workflows-panel > summary').click();
     await manager.locator('.connector-workflows-panel').getByText('조회 오류', {exact: true}).first().waitFor();
     await manager.locator('.connector-workflows-panel').getByText('NERV_MISSING_GH_TOKEN_P23', {exact: false}).first().waitFor();
 
