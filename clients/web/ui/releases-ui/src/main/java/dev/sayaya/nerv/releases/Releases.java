@@ -2103,6 +2103,8 @@ public class Releases implements EntryPoint {
                     }
                     if (!blockingUps.isEmpty()) {
                         add(candHead, "span", "선행 대기: " + String.join(", ", blockingUps)).className = "badge warn";
+                    } else if (stageHasFailedGate(ar, pid)) {
+                        add(candHead, "span", "검증 실패").className = "badge error";
                     } else if (bool(arReady, "ready")) {
                         add(candHead, "span", "배포 준비 완료").className = "badge done";
                     } else {
@@ -2257,6 +2259,9 @@ public class Releases implements EntryPoint {
                         } else if (!pillBlockedUps.isEmpty()) {
                             pillLabel = "선행 대기";
                             pillTone = "warn";
+                        } else if (stageHasFailedGate(r, pillStage)) {
+                            pillLabel = "검증 실패";
+                            pillTone = "error";
                         } else if (pillReady) {
                             pillLabel = "배포 준비";
                             pillTone = "active";
@@ -2347,15 +2352,30 @@ public class Releases implements EntryPoint {
     private String stageTone(List<JSONObject> rows, String stageId) {
         if (rows == null || rows.isEmpty()) return "neutral";
         for (JSONObject row : rows) {
-            String st = str(obj(row, "release"), "state");
+            JSONObject rel = obj(row, "release");
+            String st = str(rel, "state");
             if (st.endsWith("_failed") || "rolled_back".equals(st)) return "error";
         }
         JSONObject active = findFirstPendingForStage(rows, stageId);
         if (active != null) {
+            if (stageHasFailedGate(obj(active, "release"), stageId)) return "error";
             return bool(stageReadinessFor(active, stageId), "ready") ? "active" : "warn";
         }
         if (findLatestReleasedForStage(rows, stageId) != null) return "done";
         return "neutral";
+    }
+
+    private static boolean stageHasFailedGate(JSONObject rel, String stageId) {
+        if (rel == null) return false;
+        for (JSONObject m : objects(rel, "test_schedule")) {
+            if (!"failed".equals(str(m, "status").trim())) continue;
+            if (stageId == null || stageId.isEmpty() || "__unassigned__".equals(stageId)) return true;
+            String mStage = str(m, "stage_id").trim();
+            if (stageId.equals(mStage) || (mStage.isEmpty() && stageId.equals(str(rel, "project_id").trim()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean stageSupportsStrategy(JSONObject stageProj) {
@@ -2681,6 +2701,10 @@ public class Releases implements EntryPoint {
             tone = "warn";
             cardBadge = "선행 대기 (" + String.join(", ", blockedUps) + ")";
             stageAccentClass = "card-stage-locked";
+        } else if (stageHasFailedGate(r, cardStage)) {
+            tone = "error";
+            cardBadge = "검증 실패";
+            stageAccentClass = "card-stage-error";
         } else if (isReady) {
             tone = "active";
             cardBadge = "배포 준비 완료";
