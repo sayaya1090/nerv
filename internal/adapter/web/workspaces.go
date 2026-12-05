@@ -155,10 +155,18 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		releaseBadge := 0
+		if rels, err := s.svc.ListReleases(r.Context(), z); err == nil {
+			for _, rel := range rels {
+				if rel.WorkspaceID == current.ID && (z == zone.Secure || rel.Zone == zone.Open) && rel.State.CanDeploy() {
+					releaseBadge++
+				}
+			}
+		}
 		menus := []MenuEntry{
 			{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: inboxBadge},
 			{ID: "cases", Title: "케이스", Path: "/cases", Badge: caseBadge},
-			{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases"},
+			{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases", Badge: releaseBadge},
 		}
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "can_operate": current.Role != "viewer", "node_admin": nodeAdmin, "workspace": current, "workspaces": choices, "can_switch_zone": s.authenticate(r) != privOpenOnly, "menus": menus})
 	case r.URL.Path == "/api/remote-handoffs" && (r.Method == "GET" || r.Method == "POST"):

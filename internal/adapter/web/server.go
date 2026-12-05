@@ -590,9 +590,17 @@ func (s *Server) handleMenus(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	activeReleases := 0
+	if rels, err := s.svc.ListReleases(r.Context(), z); err == nil {
+		for _, rel := range rels {
+			if (z == zone.Secure || rel.Zone == zone.Open) && rel.State.CanDeploy() {
+				activeReleases++
+			}
+		}
+	}
 	menus = append(menus,
 		MenuEntry{ID: "cases", Title: "케이스", Path: "/cases", Badge: visibleCases},
-		MenuEntry{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases"},
+		MenuEntry{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases", Badge: activeReleases},
 		MenuEntry{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
 		MenuEntry{ID: "seats", Title: "담당 에이전트", Path: "/seats"},
 		MenuEntry{ID: "agents", Title: "런타임 상태", Path: "/agents"},

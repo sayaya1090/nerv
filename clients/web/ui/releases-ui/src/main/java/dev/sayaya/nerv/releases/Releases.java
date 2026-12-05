@@ -220,6 +220,21 @@ public class Releases implements EntryPoint {
 
     public void onModuleLoad() { Host.register("releases", this::render); }
 
+    private int countVisibleReleases(List<JSONObject> releases) {
+        if (showArchivedReleases) return releases.size();
+        Set<String> archivedIds = loadArchivedReleases();
+        int count = 0;
+        for (JSONObject row : releases) {
+            JSONObject r = obj(row, "release");
+            if (r == null) continue;
+            String st = str(r, "state");
+            boolean fin = "released".equals(st) || "rolled_back".equals(st);
+            if (fin && archivedIds.contains(str(r, "release_id"))) continue;
+            count++;
+        }
+        return count;
+    }
+
     private void render(String source, String detail) {
         lastSource = source;
         lastDetail = detail == null ? "" : detail;
@@ -260,9 +275,10 @@ public class Releases implements EntryPoint {
         }
         if ("stages".equals(trimmedDetail)) {
             activeTab = "projects";
+            int visibleRelCount = countVisibleReleases(releases);
             if (canManageTargets || !projects.isEmpty()) {
-                panel("tabs", () -> renderTabBar(releases.size(), projects.size(), canPlan),
-                        activeTab, releases.size(), projects.size(), canManageTargets, canPlan);
+                panel("tabs", () -> renderTabBar(visibleRelCount, projects.size(), canPlan),
+                        activeTab, visibleRelCount, projects.size(), canManageTargets, canPlan);
             }
             panel("projects", () -> projectManager.render(payload, projects),
                     projects, payload.get("connectors"), payload.get("repo_heads"), payload.get("seat_ids"), canManageTargets,
@@ -329,9 +345,10 @@ public class Releases implements EntryPoint {
         activeTab = "board";
         editingReleaseId = "";
         hydratedEditReleaseId = "";
+        int visibleRelCount = countVisibleReleases(releases);
         if (canManageTargets || !projects.isEmpty() || canPlan) {
-            panel("tabs", () -> renderTabBar(releases.size(), projects.size(), canPlan),
-                    activeTab, releases.size(), projects.size(), canManageTargets, canPlan);
+            panel("tabs", () -> renderTabBar(visibleRelCount, projects.size(), canPlan),
+                    activeTab, visibleRelCount, projects.size(), canManageTargets, canPlan);
         }
 
         if (releases.isEmpty() && projects.isEmpty() && issues.isEmpty() && feedbacks.isEmpty()
