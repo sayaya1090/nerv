@@ -50,6 +50,25 @@ func (s *Server) NotifyNodeCatalog(z zone.Zone) {
 	}
 }
 
+// notifyReleaseCI pushes a synthetic release.ci.changed frame directly to
+// active zone stream listeners so /releases refreshes immediately when remote
+// CI status transitions without a ledger append.
+func (s *Server) notifyReleaseCI(z zone.Zone) {
+	s.subMu.Lock()
+	defer s.subMu.Unlock()
+	feed := s.stream.feeds[z]
+	if feed == nil {
+		return
+	}
+	frame := map[string]any{"type": "release.ci.changed", "zone": z}
+	for ch := range feed.listeners {
+		select {
+		case ch <- frame:
+		default:
+		}
+	}
+}
+
 func (s *Server) subscribeStream(z zone.Zone) (<-chan any, func(), error) {
 	s.subMu.Lock()
 	defer s.subMu.Unlock()

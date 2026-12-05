@@ -4300,18 +4300,19 @@ func (s *Server) watchReleaseTests(releaseID string) {
 			s.ciWatchMu.Unlock()
 		}()
 
+		const initialDelay = 5 * time.Second
 		const pollInterval = 15 * time.Second
 		const maxWatch = 30 * time.Minute
 		deadline := time.Now().Add(maxWatch)
-		ticker := time.NewTicker(pollInterval)
-		defer ticker.Stop()
+		timer := time.NewTimer(initialDelay)
+		defer timer.Stop()
 
 		lastSig := ""
 		for {
 			select {
 			case <-s.bgCtx.Done():
 				return
-			case <-ticker.C:
+			case <-timer.C:
 			}
 			if time.Now().After(deadline) {
 				return
@@ -4320,6 +4321,7 @@ func (s *Server) watchReleaseTests(releaseID string) {
 			rels, err := s.svc.ListReleases(pollCtx, zone.Secure)
 			if err != nil {
 				cancel()
+				timer.Reset(pollInterval)
 				continue
 			}
 			rel, ok := rels[releaseID]
@@ -4330,20 +4332,22 @@ func (s *Server) watchReleaseTests(releaseID string) {
 			rep, ciErr := s.svc.InspectCommitCI(pollCtx, rel, rel.Deployment.CandidateSHA, rel.Zone)
 			cancel()
 			if ciErr != nil || rep == nil {
+				timer.Reset(pollInterval)
 				continue
 			}
 			rel.ProjectCIMilestones(rep)
 			sig := releaseCIMilestoneSignature(rel)
 			if sig != lastSig {
 				lastSig = sig
-				s.broadcastSSE(zone.Secure)
+				s.notifyReleaseCI(zone.Secure)
 				if rel.Zone == zone.Open {
-					s.broadcastSSE(zone.Open)
+					s.notifyReleaseCI(zone.Open)
 				}
 			}
 			if !releaseHasActiveCITests(rel) {
 				return
 			}
+			timer.Reset(pollInterval)
 		}
 	}()
 }
