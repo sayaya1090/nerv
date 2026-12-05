@@ -626,6 +626,7 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		if len(resetStages) == 0 {
 			cur.State = delivery.ReleasePlanning
 			cur.StageStates = nil
+			cur.StageRollouts = nil
 			cur.StageDeployedSHA = nil
 			cur.TestDispatches = nil
 			for i := range cur.TestSchedule {
@@ -649,6 +650,15 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 			for sid := range resetStages {
 				delete(cur.StageStates, sid)
 				delete(cur.StageDeployedSHA, sid)
+			}
+			if len(cur.StageRollouts) > 0 {
+				kept := cur.StageRollouts[:0]
+				for _, sr := range cur.StageRollouts {
+					if !resetStages[sr.StageID] {
+						kept = append(kept, sr)
+					}
+				}
+				cur.StageRollouts = kept
 			}
 			resetReason := strings.TrimSpace(patch.ResetReason)
 			reasonRecorded := false
@@ -1764,6 +1774,9 @@ func (s *Service) rollbackRelease(ctx context.Context, releaseID, reason string,
 		if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
 			return delivery.Release{}, err
 		}
+		if rel.State == delivery.ReleaseRollingBack && observeID == "" {
+			return rel, fmt.Errorf("%w: rollback is already in progress", ErrInvalidReleaseState)
+		}
 		if !rel.State.CanRollback() && rel.State != delivery.ReleaseRollingBack {
 			if casAttempt == 0 && rel.State == delivery.ReleaseRolledBack && !s.hasMatchingReleaseDeliverable(ctx, rel) {
 				if _, pubErr := s.publishReleaseDeliverable(ctx, rel); pubErr != nil {
@@ -1785,6 +1798,9 @@ func (s *Service) rollbackRelease(ctx context.Context, releaseID, reason string,
 			if n := len(rel.StageRollouts); n > 0 {
 				if op.StageID != "" && rel.StageStates != nil {
 					rel.StageStates[op.StageID] = delivery.ReleaseRolledBack
+				}
+				if op.StageID != "" && rel.StageDeployedSHA != nil {
+					delete(rel.StageDeployedSHA, op.StageID)
 				}
 				rel.StageRollouts = rel.StageRollouts[:n-1]
 			}
@@ -1812,6 +1828,7 @@ func (s *Service) rollbackRelease(ctx context.Context, releaseID, reason string,
 				return s.beginRollout(ctx, snap, rel, "", revision, delivery.ReleaseRollingBack, actor)
 			}
 		}
+		rel.Deployment.Rollout = nil
 		rel.State = delivery.ReleaseRolledBack
 		rel.Deployment.RollbackReason = cleanReason
 		rel.Deployment.RolledBackAt = time.Now().UTC().Format(time.RFC3339)

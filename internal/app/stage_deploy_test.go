@@ -411,3 +411,102 @@ func TestUpdateReleaseMilestoneWithMeta_AtomicRejection(t *testing.T) {
 		t.Fatalf("expected both status and comment persisted, got %+v", updated.TestSchedule[0])
 	}
 }
+
+func TestUpdateReleasePlan_ClearsAndFiltersStageRollouts(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+	for _, p := range []delivery.Project{
+		{ProjectID: "st-stg", Name: "Staging", Zone: zone.Secure, RepoID: "repo-1", DefaultBranch: "main", DefaultEnvironment: delivery.EnvStaging, DefaultStrategy: delivery.StrategyRolling},
+		{ProjectID: "st-prod", Name: "Prod", Zone: zone.Secure, RepoID: "repo-1", DefaultBranch: "main", DefaultEnvironment: delivery.EnvProduction, DefaultStrategy: delivery.StrategyRolling, UpstreamTargets: []string{"st-stg"}},
+	} {
+		if _, err := svc.UpsertProject(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shaA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	shaB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	rel := delivery.Release{
+		ReleaseID: "REL-ROLLOUT-RESET", Version: "v1.0.0", Title: "Rollout Reset",
+		Zone: zone.Secure, State: delivery.ReleaseTesting, ProjectID: "st-prod", TargetIDs: []string{"st-stg", "st-prod"},
+		StageUpstreams:   map[string][]string{"st-prod": {"st-stg"}},
+		StageStates:      map[string]delivery.ReleaseState{"st-stg": delivery.ReleaseReleased},
+		StageDeployedSHA: map[string]string{"st-stg": shaA},
+		StageRollouts: []delivery.StageRollout{
+			{StageID: "st-stg", Connector: "argo", Application: "app-stg", CandidateSHA: shaA, RollbackSHA: "1111111111111111111111111111111111111111"},
+			{StageID: "st-prod", Connector: "argo", Application: "app-prod", CandidateSHA: shaA, RollbackSHA: "2222222222222222222222222222222222222222"},
+		},
+		TargetRepoID: "repo-1", ReleaseDate: "2026-12-10",
+		Deployment: delivery.DeploymentPlan{Environment: delivery.EnvProduction, Strategy: delivery.StrategyRolling, RollbackRef: "HEAD~1", CandidateSHA: shaA},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "m-stg", StageID: "st-stg", Title: "stg", OwnerSeat: "qa", PlannedDate: "2026-12-10", Status: delivery.MilestonePassed},
+			{MilestoneID: "m-prod", StageID: "st-prod", Title: "prod", OwnerSeat: "qa", PlannedDate: "2026-12-10", Status: delivery.MilestoneFailed},
+		},
+	}
+	raw, _ := json.Marshal(rel)
+	if _, err := svc.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.ReleasePlanned,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "manager", ID: "local"},
+		Data:  raw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Partial reset from st-prod keeps st-stg rollout and drops st-prod rollout.
+	title := "Partial"
+	partial, err := svc.UpdateReleasePlan(ctx, "REL-ROLLOUT-RESET", ReleasePlanPatch{
+		Title:          &title,
+		ResetFromStage: "st-prod",
+		ResetReason:    "re-verify prod",
+	})
+	if err != nil {
+		t.Fatalf("partial reset failed: %v", err)
+	}
+	if len(partial.StageRollouts) != 1 || partial.StageRollouts[0].StageID != "st-stg" {
+		t.Fatalf("expected only st-stg StageRollout preserved, got %+v", partial.StageRollouts)
+	}
+
+	// Full reset (candidate SHA change) clears StageRollouts completely.
+	full, err := svc.UpdateReleasePlan(ctx, "REL-ROLLOUT-RESET", ReleasePlanPatch{
+		CandidateSHA: &shaB,
+	})
+	if err != nil {
+		t.Fatalf("full reset failed: %v", err)
+	}
+	if len(full.StageRollouts) != 0 {
+		t.Fatalf("expected StageRollouts cleared on full reset, got %+v", full.StageRollouts)
+	}
+}
+
+func TestRollbackRelease_RejectsDuplicateWhileRollingBack(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+	rel := delivery.Release{
+		ReleaseID: "REL-RB-DUP", Version: "v1.0.0", Title: "Rollback Dup",
+		Zone: zone.Secure, State: delivery.ReleaseRollingBack, TargetRepoID: "repo-1", ReleaseDate: "2026-12-10",
+		Deployment: delivery.DeploymentPlan{
+			Environment: delivery.EnvProduction, Strategy: delivery.StrategyRolling, RollbackRef: "HEAD~1",
+			Rollout: &delivery.Rollout{ID: "op-1", Revision: "1111111111111111111111111111111111111111"},
+		},
+	}
+	raw, _ := json.Marshal(rel)
+	if _, err := svc.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.ReleasePlanned,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "manager", ID: "local"},
+		Data:  raw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RollbackRelease(ctx, "REL-RB-DUP", "duplicate click"); !errors.Is(err, ErrInvalidReleaseState) {
+		t.Fatalf("expected ErrInvalidReleaseState on duplicate rollback, got %v", err)
+	}
+}
