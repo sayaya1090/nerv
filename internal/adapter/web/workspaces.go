@@ -494,9 +494,25 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		for _, id := range slices.Sorted(maps.Keys(rels)) {
 			rel := rels[id]
 			if rel.WorkspaceID == current.ID {
+				var ciRep *delivery.ReleaseCIReport
 				if rel.State.CanDeploy() && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
-					report, _ := s.svc.InspectCommitCI(r.Context(), rel, rel.Deployment.CandidateSHA, z)
-					rel.ProjectCIMilestones(report)
+					ciRep, _ = s.svc.InspectCommitCI(r.Context(), rel, rel.Deployment.CandidateSHA, z)
+					rel.ProjectCIMilestones(ciRep)
+				}
+				if z == zone.Secure && rel.State.CanDeploy() {
+					if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(r.Context(), rel.ReleaseID, ciRep); pErr == nil && len(promoted) > 0 {
+						rel = promotedRel
+						if ciRep != nil {
+							rel.ProjectCIMilestones(ciRep)
+						}
+						s.notifyReleaseCI(zone.Secure)
+						if rel.Zone == zone.Open {
+							s.notifyReleaseCI(zone.Open)
+						}
+					}
+					if releaseHasActiveCITests(rel) {
+						s.watchReleaseTests(rel.ReleaseID)
+					}
 				}
 				waives := map[string]string{}
 				for id, d := range resolved {
@@ -504,7 +520,16 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 						waives[mid] = id
 					}
 				}
-				rows = append(rows, map[string]any{"release": rel, "readiness": rel.CheckReadiness(issues, resolved), "approved_waive_decisions": waives})
+				row := map[string]any{
+					"release":                  rel,
+					"readiness":                rel.CheckReadiness(issues, resolved),
+					"stage_readiness":          s.computeStageReadiness(rel, issues, resolved),
+					"approved_waive_decisions": waives,
+				}
+				if ciRep != nil {
+					row["ci_report"] = ciRep
+				}
+				rows = append(rows, row)
 
 			}
 		}

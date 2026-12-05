@@ -158,3 +158,83 @@ func TestStageMilestoneGatingBlocksDownstreamCIUntilUpstreamReleased(t *testing.
 		t.Fatalf("expected unblocked prod milestone to project running, got %s", rel.TestSchedule[1].Status)
 	}
 }
+
+func TestAutoPromoteNonProdStagesSkipsProduction(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID:          "nerv-staging",
+		Name:               "Staging",
+		Zone:               zone.Secure,
+		RepoID:             "nerv",
+		DefaultBranch:      "main",
+		DefaultEnvironment: delivery.EnvStaging,
+		DefaultStrategy:    delivery.StrategyRolling,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID:          "nerv-prod",
+		Name:               "Production",
+		Zone:               zone.Secure,
+		RepoID:             "nerv",
+		DefaultBranch:      "main",
+		DefaultEnvironment: delivery.EnvProduction,
+		DefaultStrategy:    delivery.StrategyCanary,
+		UpstreamTargets:    []string{"nerv-staging"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rel := delivery.Release{
+		ReleaseID:      "REL-AUTO-1",
+		ProjectID:      "nerv-staging",
+		TargetIDs:      []string{"nerv-staging", "nerv-prod"},
+		StageUpstreams: map[string][]string{"nerv-prod": {"nerv-staging"}},
+		Version:        "v1.2.0",
+		Title:          "Auto promote staging only",
+		Zone:           zone.Secure,
+		State:          delivery.ReleaseReadyForDeploy,
+		ReleaseDate:    "2026-12-05",
+		Deployment: delivery.DeploymentPlan{
+			Environment: delivery.EnvProduction,
+			Strategy:    delivery.StrategyCanary,
+			RollbackRef: "HEAD~1",
+		},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "staging-smoke", StageID: "nerv-staging", Status: delivery.MilestonePassed},
+			{MilestoneID: "prod-smoke", StageID: "nerv-prod", Status: delivery.MilestonePending},
+		},
+	}
+	raw, _ := json.Marshal(rel)
+	if _, err := svc.store.AppendGlobal(ctx, zone.Secure, ledger.Event{
+		Type:  ledger.ReleasePlanned,
+		Zone:  zone.Secure,
+		Actor: ledger.Actor{Kind: "manager", ID: "local"},
+		Data:  raw,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	updated, promoted, err := svc.AutoPromoteNonProdStages(ctx, "REL-AUTO-1", nil)
+	if err != nil {
+		t.Fatalf("AutoPromoteNonProdStages: %v", err)
+	}
+	if len(promoted) != 1 || promoted[0] != "nerv-staging" {
+		t.Fatalf("expected only nerv-staging auto-promoted, got %v", promoted)
+	}
+	if updated.StageStates["nerv-staging"] != delivery.ReleaseReleased {
+		t.Fatalf("expected nerv-staging released, got %+v", updated.StageStates)
+	}
+	if updated.StageStates["nerv-prod"] == delivery.ReleaseReleased {
+		t.Fatalf("expected nerv-prod NOT auto-promoted")
+	}
+	if updated.State == delivery.ReleaseReleased {
+		t.Fatalf("expected overall release not finalized while prod is pending")
+	}
+}

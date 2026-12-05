@@ -214,7 +214,7 @@ public class Releases implements EntryPoint {
             panel("releases", () -> renderReleaseGraph(payload, projects, releases, cases, Host.canManage() || workspaceTests, Host.canManage() || bool(payload, "can_rollback_workspace_release")),
                     projects, releases, cases, payload.get("repo_heads"), workspaceTests, payload.get("can_rollback_workspace_release"), showArchivedReleases, selectedGraphStage, selectedGraphReleaseId, new ArrayList<>(loadArchivedReleases()));
         }
-        panel("milestones", () -> renderMilestoneKanban(releases, cases, workspaceTests), releases, cases, workspaceTests, showFinalizedMilestones);
+        panel("milestones", () -> renderMilestoneKanban(releases, cases, objects(payload, "connectors"), workspaceTests), releases, cases, payload.get("connectors"), workspaceTests, showFinalizedMilestones);
         panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, releases, new ArrayList<>(loadArchivedReleases()));
 
         if (!connectorCI.isEmpty()) {
@@ -1462,7 +1462,7 @@ public class Releases implements EntryPoint {
         ).withChips(caseChips));
     }
 
-    private void renderMilestoneKanban(List<JSONObject> releases, List<JSONObject> cases, boolean workspaceTests) {
+    private void renderMilestoneKanban(List<JSONObject> releases, List<JSONObject> cases, List<JSONObject> connectors, boolean workspaceTests) {
         List<JSONObject> allMilestones = new ArrayList<>();
         List<JSONObject> milestoneRels = new ArrayList<>();
         List<JSONObject> milestoneRows = new ArrayList<>();
@@ -1625,7 +1625,7 @@ public class Releases implements EntryPoint {
             }
             if (!str(m,"workflow").isEmpty()) {
                 String wfName = str(m, "workflow").trim();
-                String wfUrl = buildWorkflowBlobUrl(milestoneRows.get(i), mRel, wfName, artUri);
+                String wfUrl = buildWorkflowBlobUrl(milestoneRows.get(i), mRel, connectors, wfName, artUri);
                 if (isSafeHttpUrl(wfUrl)) {
                     fieldExternalLink(card, "CI", wfName, wfUrl);
                 } else {
@@ -2176,29 +2176,50 @@ public class Releases implements EntryPoint {
         return stMap != null && "released".equals(str(stMap, stageId));
     }
 
-    private static String buildWorkflowBlobUrl(JSONObject row, JSONObject rel, String workflow, String artUri) {
+    private static String extractUrlOrigin(String raw) {
+        if (!isSafeHttpUrl(raw)) return "";
+        int schemeEnd = raw.indexOf("://");
+        int slash = raw.indexOf('/', schemeEnd + 3);
+        return slash > 0 ? raw.substring(0, slash) : raw;
+    }
+
+    private static String buildWorkflowBlobUrl(JSONObject row, JSONObject rel, List<JSONObject> connectors, String workflow, String artUri) {
         if (workflow == null || workflow.trim().isEmpty()) return "";
         JSONObject dep = obj(rel, "deployment");
         String sha = dep == null ? "" : str(dep, "candidate_sha").trim();
         if (sha.isEmpty()) sha = "main";
+        String connName = dep == null ? "" : str(dep, "connector").trim();
         JSONObject ciRep = obj(row, "ci_report");
         String provider = ciRep == null ? "" : str(ciRep, "provider").trim();
         String repo = ciRep == null ? "" : str(ciRep, "repo").trim();
-        if (repo.isEmpty() && artUri != null && artUri.startsWith("https://github.com/")) {
-            String rest = artUri.substring("https://github.com/".length());
+        String webBase = extractUrlOrigin(artUri);
+        if (connectors != null && !connName.isEmpty()) {
+            for (JSONObject c : connectors) {
+                if (connName.equals(str(c, "name").trim())) {
+                    if (provider.isEmpty()) provider = str(c, "provider").trim();
+                    if (repo.isEmpty()) repo = str(c, "target").trim();
+                    if (webBase.isEmpty()) webBase = str(c, "web_base_url").trim();
+                    break;
+                }
+            }
+        }
+        if (repo.isEmpty() && !webBase.isEmpty() && artUri != null && artUri.startsWith(webBase + "/")) {
+            String rest = artUri.substring(webBase.length() + 1);
             String[] parts = rest.split("/");
             if (parts.length >= 2 && !parts[0].isEmpty() && !parts[1].isEmpty()) {
                 repo = parts[0] + "/" + parts[1];
-                provider = "github";
             }
         }
         if (repo.isEmpty()) return "";
+        if (webBase.isEmpty()) {
+            webBase = "gitlab".equalsIgnoreCase(provider) ? "https://gitlab.com" : "https://github.com";
+        }
         String cleanWf = workflow.trim().replaceFirst("^/+", "");
         if ("gitlab".equalsIgnoreCase(provider)) {
-            return "https://gitlab.com/" + repo + "/-/blob/" + sha + "/" + cleanWf;
+            return webBase + "/" + repo + "/-/blob/" + sha + "/" + cleanWf;
         }
         String path = cleanWf.contains("/") ? cleanWf : (".github/workflows/" + cleanWf);
-        return "https://github.com/" + repo + "/blob/" + sha + "/" + path;
+        return webBase + "/" + repo + "/blob/" + sha + "/" + path;
     }
 
     private static boolean isSafeHttpUrl(String raw) {

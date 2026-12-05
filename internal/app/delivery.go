@@ -980,11 +980,93 @@ func (s *Service) DeployRelease(ctx context.Context, releaseID, candidateSHA str
 // of a multi-stage Release, enforcing upstream_targets completion order before downstream promotion.
 func (s *Service) DeployReleaseStage(ctx context.Context, releaseID, candidateSHA, stageID string) (delivery.Release, error) {
 	rel, err := s.deployRelease(ctx, releaseID, candidateSHA, "", strings.TrimSpace(stageID))
-	if err == nil && rel.State.CanDeploy() && rel.ProjectID != "" {
+	if err == nil && rel.State.CanDeploy() && (rel.ProjectID != "" || len(rel.TargetIDs) > 0) {
 		// Trigger dispatch tests for any downstream stages newly unblocked by this stage's completion.
 		_ = s.StartReleaseTests(ctx, rel.ReleaseID, false)
 	}
 	return rel, err
+}
+
+// AutoPromoteNonProdStages automatically deploys any non-production (dev/staging) stages
+// whose upstream stages are released and whose stage-scoped verification gates have all passed.
+// Production stages are never auto-promoted and always require explicit operator deployment.
+func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string, ciReport *delivery.ReleaseCIReport) (delivery.Release, []string, error) {
+	var promoted []string
+	var lastRel delivery.Release
+	for pass := 0; pass < 16; pass++ {
+		rels, err := s.ListReleases(ctx, zone.Secure)
+		if err != nil {
+			return lastRel, promoted, err
+		}
+		rel, ok := rels[releaseID]
+		if !ok || !rel.State.CanDeploy() {
+			return rel, promoted, nil
+		}
+		lastRel = rel
+		stages := rel.TargetIDs
+		if len(stages) == 0 && strings.TrimSpace(rel.ProjectID) != "" {
+			stages = []string{strings.TrimSpace(rel.ProjectID)}
+		}
+		if len(stages) == 0 {
+			return rel, promoted, nil
+		}
+		if ciReport != nil {
+			rel.ProjectCIMilestones(ciReport)
+		} else if slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
+			if rep, ciErr := s.InspectCommitCI(ctx, rel, rel.Deployment.CandidateSHA, rel.Zone); ciErr == nil && rep != nil {
+				rel.ProjectCIMilestones(rep)
+			}
+		}
+		issues, _ := s.ListIssues(ctx, zone.Secure)
+		resolved, _ := s.AllResolvedDecisions(ctx)
+		nextStage := ""
+		for _, stID := range stages {
+			if rel.StageStates != nil && rel.StageStates[stID] == delivery.ReleaseReleased {
+				continue
+			}
+			stageEnv := rel.Deployment.Environment
+			var ups []string
+			if proj, hasProj := s.GetProject(stID, rel.Zone); hasProj {
+				if proj.DefaultEnvironment != "" {
+					stageEnv = proj.DefaultEnvironment
+				}
+				ups = proj.UpstreamTargets
+			}
+			if stageEnv == delivery.EnvProduction {
+				continue
+			}
+			if len(ups) == 0 && rel.StageUpstreams != nil {
+				ups = rel.StageUpstreams[stID]
+			}
+			upBlocked := false
+			for _, up := range ups {
+				if slices.Contains(stages, up) && (rel.StageStates == nil || rel.StageStates[up] != delivery.ReleaseReleased) {
+					upBlocked = true
+					break
+				}
+			}
+			if upBlocked {
+				continue
+			}
+			rep := rel.CheckStageReadiness(stID, stageEnv, issues, resolved)
+			if !rep.Ready {
+				continue
+			}
+			nextStage = stID
+			break
+		}
+		if nextStage == "" {
+			return lastRel, promoted, nil
+		}
+		updated, err := s.DeployReleaseStage(ctx, releaseID, rel.Deployment.CandidateSHA, nextStage)
+		if err != nil {
+			return lastRel, promoted, err
+		}
+		lastRel = updated
+		promoted = append(promoted, nextStage)
+		ciReport = nil
+	}
+	return lastRel, promoted, nil
 }
 
 func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, observeID, stageID string) (delivery.Release, error) {

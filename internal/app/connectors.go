@@ -45,6 +45,7 @@ type ConnectorInfo struct {
 	Name        string    `json:"name"`
 	Provider    string    `json:"provider"`
 	Target      string    `json:"target"`
+	WebBaseURL  string    `json:"web_base_url,omitempty"`
 	Zone        zone.Zone `json:"zone"`
 }
 
@@ -103,11 +104,25 @@ func (s *Service) ListConnectors(readerZone zone.Zone) ([]ConnectorInfo, error) 
 		c := snap[name]
 		_, ci := c.(port.CIStatusProvider)
 		_, dispatch := c.(port.ReleaseWorkflowDispatcher)
+		webBase := ""
+		if ep, ok := c.(interface{ EndpointOrigin() string }); ok {
+			orig := strings.TrimRight(strings.TrimSpace(ep.EndpointOrigin()), "/")
+			lower := strings.ToLower(orig)
+			switch {
+			case lower == "https://api.github.com":
+				webBase = "https://github.com"
+			case strings.HasPrefix(lower, "https://api.") && strings.HasSuffix(lower, ".ghe.com"):
+				webBase = "https://" + orig[len("https://api."):]
+			case strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://"):
+				webBase = orig
+			}
+		}
 		out = append(out, ConnectorInfo{CIStatus: ci, CanDispatch: dispatch,
-			Name:     c.Name(),
-			Provider: c.Provider(),
-			Target:   c.Target(),
-			Zone:     c.Zone(),
+			Name:       c.Name(),
+			Provider:   c.Provider(),
+			Target:     c.Target(),
+			WebBaseURL: webBase,
+			Zone:       c.Zone(),
 		})
 	}
 	return out, nil

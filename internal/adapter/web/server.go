@@ -1965,6 +1965,16 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		}
 		if rel.State.CanDeploy() {
 			rel.ProjectCIMilestones(ciRep)
+			if z == zone.Secure {
+				if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(r.Context(), rel.ReleaseID, ciRep); pErr == nil && len(promoted) > 0 {
+					rel = promotedRel
+					rel.ProjectCIMilestones(ciRep)
+					s.notifyReleaseCI(zone.Secure)
+					if rel.Zone == zone.Open {
+						s.notifyReleaseCI(zone.Open)
+					}
+				}
+			}
 			if releaseHasActiveCITests(rel) {
 				s.watchReleaseTests(rel.ReleaseID)
 			}
@@ -2011,21 +2021,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		var stageReadiness map[string]delivery.ReadinessReport
-		stageTargets := rel.TargetIDs
-		if len(stageTargets) == 0 && strings.TrimSpace(rel.ProjectID) != "" {
-			stageTargets = []string{strings.TrimSpace(rel.ProjectID)}
-		}
-		if len(stageTargets) > 0 {
-			stageReadiness = make(map[string]delivery.ReadinessReport, len(stageTargets))
-			for _, stID := range stageTargets {
-				stageEnv := rel.Deployment.Environment
-				if proj, ok := s.svc.GetProject(stID, rel.Zone); ok && proj.DefaultEnvironment != "" {
-					stageEnv = proj.DefaultEnvironment
-				}
-				stageReadiness[stID] = rel.CheckStageReadiness(stID, stageEnv, issues, resolved)
-			}
-		}
+		stageReadiness := s.computeStageReadiness(rel, issues, resolved)
 		out = append(out, releaseView{
 			Release:                rel,
 			Readiness:              rel.CheckReadiness(issues, resolved),
@@ -4353,12 +4349,25 @@ func (s *Server) watchReleaseTests(releaseID string) {
 				continue
 			}
 			rel.ProjectCIMilestones(rep)
-			sig := releaseCIMilestoneSignature(rel)
-			if sig != lastSig {
-				lastSig = sig
+			promoteCtx, promoteCancel := context.WithTimeout(s.bgCtx, 20*time.Second)
+			promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(promoteCtx, rel.ReleaseID, rep)
+			promoteCancel()
+			if pErr == nil && len(promoted) > 0 {
+				rel = promotedRel
+				rel.ProjectCIMilestones(rep)
+				lastSig = releaseCIMilestoneSignature(rel)
 				s.notifyReleaseCI(zone.Secure)
 				if rel.Zone == zone.Open {
 					s.notifyReleaseCI(zone.Open)
+				}
+			} else {
+				sig := releaseCIMilestoneSignature(rel)
+				if sig != lastSig {
+					lastSig = sig
+					s.notifyReleaseCI(zone.Secure)
+					if rel.Zone == zone.Open {
+						s.notifyReleaseCI(zone.Open)
+					}
 				}
 			}
 			if !releaseHasActiveCITests(rel) {
@@ -4407,6 +4416,14 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, status, err.Error())
 		return
 	}
+	if rel.State.CanDeploy() {
+		if promotedRel, promoted, pErr := s.svc.AutoPromoteNonProdStages(r.Context(), rel.ReleaseID, nil); pErr == nil && len(promoted) > 0 {
+			rel = promotedRel
+			if releaseHasActiveCITests(rel) {
+				s.watchReleaseTests(rel.ReleaseID)
+			}
+		}
+	}
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
@@ -4414,6 +4431,25 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 		"release":      rel,
 		"artifact_uri": uri,
 	})
+}
+
+func (s *Server) computeStageReadiness(rel delivery.Release, issues map[string]delivery.Issue, resolved map[string]delivery.VerifiedDecision) map[string]delivery.ReadinessReport {
+	stageTargets := rel.TargetIDs
+	if len(stageTargets) == 0 && strings.TrimSpace(rel.ProjectID) != "" {
+		stageTargets = []string{strings.TrimSpace(rel.ProjectID)}
+	}
+	if len(stageTargets) == 0 {
+		return nil
+	}
+	out := make(map[string]delivery.ReadinessReport, len(stageTargets))
+	for _, stID := range stageTargets {
+		stageEnv := rel.Deployment.Environment
+		if proj, ok := s.svc.GetProject(stID, rel.Zone); ok && proj.DefaultEnvironment != "" {
+			stageEnv = proj.DefaultEnvironment
+		}
+		out[stID] = rel.CheckStageReadiness(stID, stageEnv, issues, resolved)
+	}
+	return out
 }
 
 func (s *Server) handleRequestReleaseDeploy(w http.ResponseWriter, r *http.Request) {
