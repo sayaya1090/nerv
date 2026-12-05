@@ -261,6 +261,20 @@ func TestWorkspaceDockBindsQuestionToItsOrigin(t *testing.T) {
 	if err := json.Unmarshal(call("one", "POST", "/api/seats/shared/ask", `{"request_id":"private","conversation":"private","question":"private note","context":{"page":"Inbox"}}`, 200), &private); err != nil || private.SessionID == answer.SessionID || !strings.HasPrefix(private.SessionID, "dock-u-") {
 		t.Fatalf("private routing: %+v %v", private, err)
 	}
+	svc.SetResidentDirectoryState(zone.Secure, "shared", "dock-u-other", "working", "/another-user")
+	svc.SetResidentDirectoryState(zone.Secure, "shared", answer.SessionID, "idle", "/shared")
+	for _, path := range []string{"/api/cases", "/api/inbox"} {
+		var snapshot struct {
+			States map[string]app.SeatRuntimeState `json:"seat_runtime_states"`
+		}
+		if err := json.Unmarshal(call("one", "GET", path, "", 200), &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		state := snapshot.States["shared"]
+		if state.Workdir != "/shared" || state.State != "idle" || len(state.Sessions) != 1 || state.Sessions[answer.SessionID] != "idle" {
+			t.Fatalf("%s contains incorrect runtime metadata: %+v", path, state)
+		}
+	}
 	const sharedSession = "native-case-session"
 	for _, ws := range []string{"one", "two"} {
 		id := "CASE-" + ws

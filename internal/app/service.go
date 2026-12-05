@@ -359,6 +359,11 @@ func (s *Service) SetResidentDirectoryState(z zone.Zone, seat, session, state, c
 
 // SeatRuntimeStates merges resident worker process states and active runs per seat.
 func (s *Service) SeatRuntimeStates(reader zone.Zone, activeRuns []ActiveRunInfo) map[string]SeatRuntimeState {
+	return s.VisibleSeatRuntimeStates(reader, activeRuns, nil)
+}
+
+// VisibleSeatRuntimeStates applies session visibility before aggregating counts and directories.
+func (s *Service) VisibleSeatRuntimeStates(reader zone.Zone, activeRuns []ActiveRunInfo, visible func(seat, session string) bool) map[string]SeatRuntimeState {
 	out := make(map[string]SeatRuntimeState)
 	apply := func(seat, session, state string) {
 		if seat == "" || state == "" || state == "stopped" {
@@ -379,7 +384,7 @@ func (s *Service) SeatRuntimeStates(reader zone.Zone, activeRuns []ActiveRunInfo
 	}
 	s.runtimeNotifyMu.Lock()
 	for key, state := range s.residentStates {
-		if reader == zone.Secure || reader == key.zone {
+		if (reader == zone.Secure || reader == key.zone) && (visible == nil || visible(key.seat, key.session)) {
 			apply(key.seat, key.session, state)
 			if dir := s.residentDirs[key]; dir != "" && reader == zone.Secure {
 				cur := out[key.seat]
@@ -389,13 +394,13 @@ func (s *Service) SeatRuntimeStates(reader zone.Zone, activeRuns []ActiveRunInfo
 		}
 	}
 	for key := range s.residentSessions {
-		if reader == zone.Secure || reader == key.zone {
+		if (reader == zone.Secure || reader == key.zone) && (visible == nil || visible(key.seat, key.session)) {
 			apply(key.seat, key.session, "idle")
 		}
 	}
 	s.runtimeNotifyMu.Unlock()
 	for _, ar := range activeRuns {
-		if ar.SeatID == "" {
+		if ar.SeatID == "" || (visible != nil && !visible(ar.SeatID, ar.SessionID)) {
 			continue
 		}
 		if reader != zone.Secure && ar.Zone != "" && ar.Zone != reader {

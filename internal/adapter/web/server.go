@@ -702,7 +702,7 @@ func (s *Server) buildInboxPayload(
 		"items":               visibleItems,
 		"inquiries":           inquiriesByDec,
 		"assignees":           assigneesByDec,
-		"seat_runtime_states": s.svc.SeatRuntimeStates(z, s.svc.ListActiveRuns(z)),
+		"seat_runtime_states": s.seatRuntimeStatesForRequest(r, z, seats, s.svc.ListActiveRuns(z)),
 		"case_sessions":       caseSessionsByCase,
 		"case_seats":          caseSeats,
 		"case_goals":          caseGoals,
@@ -1006,6 +1006,12 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 	}
 
 	activeRunsAll := s.svc.ListActiveRunsWithOpenCases(z, openCaseIDs)
+	if wsScope != nil {
+		private := userDockSessionID(r, wsScope.ID)
+		activeRunsAll = slices.DeleteFunc(activeRunsAll, func(run app.ActiveRunInfo) bool {
+			return !slices.Contains(wsScope.Seats, run.SeatID) || !workspaceRunVisible(wsScope.ID, private, run.WorkspaceID, run.SessionID, run.SeatID, run.CaseID)
+		})
+	}
 	activeRunsByCase := make(map[string][]app.ActiveRunInfo)
 	for _, ar := range activeRunsAll {
 		activeRunsByCase[ar.CaseID] = append(activeRunsByCase[ar.CaseID], ar)
@@ -1437,7 +1443,7 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		"seat_sessions":         seatSessions,
 		"seat_session_meta":     seatSessionMeta,
 		"preferred_sessions":    preferred,
-		"seat_runtime_states":   s.svc.SeatRuntimeStates(z, activeRunsAll),
+		"seat_runtime_states":   s.seatRuntimeStatesForRequest(r, z, seatsMapForSessions, activeRunsAll),
 		"repo_default_branches": s.svc.RepoDefaultBranches(z),
 		"vaults":                vaultNames,
 		"connectors":            zoneConns,

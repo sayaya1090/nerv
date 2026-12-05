@@ -890,6 +890,18 @@ func (s *Server) handleWorkspaceSeats(w http.ResponseWriter, r *http.Request, cu
 	})
 }
 
+func (s *Server) seatRuntimeStatesForRequest(r *http.Request, z zone.Zone, seats map[string]archetype.Seat, runs []app.ActiveRunInfo) map[string]app.SeatRuntimeState {
+	ws := r.Header.Get("X-Nerv-Workspace")
+	if ws == "" {
+		return s.svc.SeatRuntimeStates(z, runs)
+	}
+	private := userDockSessionID(r, ws)
+	return s.svc.VisibleSeatRuntimeStates(z, runs, func(seat, session string) bool {
+		_, ok := seats[seat]
+		return ok && workspaceRunVisible(ws, private, ws, session, seat, "")
+	})
+}
+
 // The same projection governs workspace snapshots and live output.
 func workspaceRunVisible(workspaceID, dockSession, runWorkspace, runSession, seat, caseID string) bool {
 	shared := workspace.SeatSessionID(workspaceID, seat)
