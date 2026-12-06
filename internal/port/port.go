@@ -235,6 +235,7 @@ type ArtifactRecord struct {
 	ProducerSeat            string      `json:"producer_seat"`
 	ProducerArchetype       string      `json:"producer_archetype"`
 	SourceCaseID            string      `json:"source_case_id"`
+	WorkspaceID             string      `json:"workspace_id,omitempty"`
 	OriginZone              zone.Zone   `json:"origin_zone"`
 	ExternalSourced         bool        `json:"external_sourced"`
 	UntaintedVia            string      `json:"untainted_via,omitempty"`

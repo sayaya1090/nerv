@@ -538,7 +538,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		if s.svc.Artifacts() != nil {
 			rec, ok, lErr := s.svc.Artifacts().Lookup(r.Context(), zone.Secure, strings.TrimSpace(req.SourceURI))
 			wsCases, wsReleases, wsSeats := s.workspaceArtifactScope(r.Context(), zone.Secure, current.ID)
-			if lErr != nil || !ok || !artifactBelongsToWorkspace(rec, wsCases, wsReleases, wsSeats) {
+			if lErr != nil || !ok || !artifactBelongsToWorkspace(rec, current.ID, wsCases, wsReleases, wsSeats) {
 				writeJSONError(w, http.StatusForbidden, "artifact outside workspace")
 				return
 			}

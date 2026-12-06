@@ -1530,23 +1530,67 @@ func (s *Server) workspaceArtifactScope(ctx context.Context, readerZone zone.Zon
 			}
 		}
 	}
-	if rels, err := s.svc.ListReleases(ctx, readerZone); err == nil {
+	if rels, err := s.svc.ListReleases(ctx, zone.Secure); err == nil {
 		for id, rel := range rels {
 			if rel.WorkspaceID == workspaceID {
 				wsReleases[id] = true
+				continue
+			}
+			if rel.WorkspaceID == "" {
+				if rel.ProjectID != "" {
+					if p, ok := s.svc.GetProject(rel.ProjectID, zone.Secure); ok && p.WorkspaceID == workspaceID {
+						wsReleases[id] = true
+						continue
+					}
+				}
+				for _, cid := range rel.IncludedCases {
+					if wsCases[cid] {
+						wsReleases[id] = true
+						break
+					}
+				}
 			}
 		}
 	}
 	return
 }
 
-func artifactBelongsToWorkspace(rec port.ArtifactRecord, wsCases, wsReleases, wsSeats map[string]bool) bool {
+func matchesWorkspaceReleaseURI(uri string, wsReleases map[string]bool) bool {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(uri), "releases/")
+	if !ok || rest == "" {
+		return false
+	}
+	if idx := strings.IndexByte(rest, '@'); idx >= 0 {
+		rest = rest[:idx]
+	}
+	if wsReleases[rest] {
+		return true
+	}
+	for relID := range wsReleases {
+		if relID != "" && strings.HasPrefix(rest, relID+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func artifactBelongsToWorkspace(rec port.ArtifactRecord, workspaceID string, wsCases, wsReleases, wsSeats map[string]bool) bool {
+	if rec.WorkspaceID != "" {
+		return rec.WorkspaceID == workspaceID
+	}
 	if rec.SourceCaseID != "" {
 		return wsCases[rec.SourceCaseID]
 	}
+	if matchesWorkspaceReleaseURI(rec.ArtifactURI, wsReleases) {
+		return true
+	}
+	for _, ref := range rec.DerivedFrom {
+		if matchesWorkspaceReleaseURI(ref, wsReleases) {
+			return true
+		}
+	}
 	if strings.HasPrefix(rec.ArtifactURI, "releases/") {
-		relID, _, _ := strings.Cut(strings.TrimPrefix(rec.ArtifactURI, "releases/"), "/")
-		return relID != "" && wsReleases[relID]
+		return false
 	}
 	return rec.ProducerSeat != "" && wsSeats[rec.ProducerSeat]
 }
@@ -1612,7 +1656,7 @@ func (s *Server) serveHubForZone(w http.ResponseWriter, r *http.Request, readerZ
 	}
 	out := make([]hubItem, 0, len(list))
 	for _, rec := range list {
-		if workspaceID != "" && !artifactBelongsToWorkspace(rec, wsCases, wsReleases, wsSeats) {
+		if workspaceID != "" && !artifactBelongsToWorkspace(rec, workspaceID, wsCases, wsReleases, wsSeats) {
 			continue
 		}
 		key := fmt.Sprintf("%s@v%d", rec.ArtifactURI, rec.Version)

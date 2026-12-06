@@ -498,6 +498,12 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 	if prodArch == "" {
 		prodArch = srcRec.ProducerArchetype
 	}
+	wsID := strings.TrimSpace(srcRec.WorkspaceID)
+	if wsID == "" && strings.TrimSpace(req.CaseID) != "" {
+		if cObj, cErr := s.LoadCase(ctx, req.CaseID); cErr == nil && cObj != nil {
+			wsID = cObj.WorkspaceID
+		}
+	}
 	pubRec := port.ArtifactRecord{
 		ArtifactURI:             baseURI,
 		Version:                 ver,
@@ -508,6 +514,7 @@ func (s *Service) ApproveDeclassification(ctx context.Context, req DeclassifyApp
 		ProducerSeat:            prodSeat,
 		ProducerArchetype:       prodArch,
 		SourceCaseID:            req.CaseID,
+		WorkspaceID:             wsID,
 		OriginZone:              zone.Open,
 		ExternalSourced:         false,
 		DeclassifiedFromDeclass: req.DeclassID,
@@ -2429,8 +2436,15 @@ func (s *Service) publishAndAdvancePactRepos(env *pactExecutionEnv, repoOrder []
 	}
 
 	// Publish canonical artifacts (with physical file Content) BEFORE advancing TargetBranch!
+	var caseWS string
+	if cObj, cErr := s.LoadCase(ctx, p.CaseID); cErr == nil && cObj != nil {
+		caseWS = cObj.WorkspaceID
+	}
 	var pubURIs []string
 	for _, rec := range pendingPublishes {
+		if rec.WorkspaceID == "" && caseWS != "" {
+			rec.WorkspaceID = caseWS
+		}
 		if isPipelineInterrupted() {
 			s.markPublishedArtifactsStale(context.Background(), p.CaseID, opts.TargetBranch, pendingPublishes)
 			return ExecuteSummary{}, ErrManagerInterrupted

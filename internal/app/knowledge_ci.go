@@ -267,6 +267,7 @@ func (s *Service) publishMilestoneCIArtifacts(ctx context.Context, ci port.CISta
 			Canonical:         true,
 			ProducerSeat:      "ci-" + check.Provider,
 			ProducerArchetype: "qa-release",
+			WorkspaceID:       rel.WorkspaceID,
 			OriginZone:        rel.Zone,
 			DerivedFrom:       []string{"releases/" + rel.ReleaseID},
 			Content:           string(raw),

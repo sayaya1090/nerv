@@ -2028,6 +2028,7 @@ func (s *Service) publishReleaseDeliverable(ctx context.Context, rel delivery.Re
 		Canonical:         true,
 		ProducerSeat:      "release-coordinator",
 		ProducerArchetype: "qa-release",
+		WorkspaceID:       rel.WorkspaceID,
 		OriginZone:        rel.Zone,
 		DerivedFrom:       []string{},
 		Content:           md,
