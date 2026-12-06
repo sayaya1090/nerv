@@ -41,6 +41,7 @@ public final class Host {
     public static native void deployReleaseStage(String releaseId, String label, String stageId);
     public static native void mergeReleasePRs(String releaseId, int prNumber, String mergeMethod, String label);
     public static native void rollbackRelease(String releaseId, String label);
+    public static native void archiveRelease(String releaseId, boolean archived);
     public static native void exportRetro(String caseId, String label);
     public static native void publishCaseReport(String caseId, String provider, String target);
     public static native void publishReleaseDoc(String releaseId, String provider, String target);

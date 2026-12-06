@@ -39,6 +39,7 @@ public class Releases implements EntryPoint {
     private boolean planOpen = false;
     private boolean advancedOpen = false;
     private boolean showArchivedReleases = false;
+    private final Set<String> serverArchivedReleases = new LinkedHashSet<>();
     private boolean showFinalizedMilestones = false;
     private String editingReleaseId = "";
     private String hydratedEditReleaseId = "";
@@ -76,7 +77,7 @@ public class Releases implements EntryPoint {
     }
 
     private Set<String> loadArchivedReleases() {
-        Set<String> out = new LinkedHashSet<>();
+        Set<String> out = new LinkedHashSet<>(serverArchivedReleases);
         try {
             Storage store = Storage.getLocalStorageIfSupported();
             String raw = store == null ? null : store.getItem("nerv.archivedReleases");
@@ -96,25 +97,32 @@ public class Releases implements EntryPoint {
         Set<String> cur = loadArchivedReleases();
         if (archived) {
             cur.add(clean);
+            serverArchivedReleases.add(clean);
             if (clean.equals(selectedGraphReleaseId)) selectedGraphReleaseId = "";
             showArchivedReleases = false;
         } else {
             cur.remove(clean);
+            serverArchivedReleases.remove(clean);
         }
         try {
             Storage store = Storage.getLocalStorageIfSupported();
             if (store != null) store.setItem("nerv.archivedReleases", String.join(",", cur));
         } catch (Exception ignored) {}
+        Host.archiveRelease(clean, archived);
         if (!lastSource.isEmpty()) render(lastSource, lastDetail);
     }
 
     private void archiveReleasesBatch(List<String> relIdsToArchive) {
         if (relIdsToArchive == null || relIdsToArchive.isEmpty()) return;
         Set<String> cur = loadArchivedReleases();
+        List<String> cleanIds = new ArrayList<>();
         for (String id : relIdsToArchive) {
             if (id != null && !id.trim().isEmpty()) {
-                cur.add(id.trim());
-                if (id.trim().equals(selectedGraphReleaseId)) selectedGraphReleaseId = "";
+                String clean = id.trim();
+                cur.add(clean);
+                serverArchivedReleases.add(clean);
+                cleanIds.add(clean);
+                if (clean.equals(selectedGraphReleaseId)) selectedGraphReleaseId = "";
             }
         }
         showArchivedReleases = false;
@@ -122,6 +130,9 @@ public class Releases implements EntryPoint {
             Storage store = Storage.getLocalStorageIfSupported();
             if (store != null) store.setItem("nerv.archivedReleases", String.join(",", cur));
         } catch (Exception ignored) {}
+        for (String clean : cleanIds) {
+            Host.archiveRelease(clean, true);
+        }
         if (!lastSource.isEmpty()) render(lastSource, lastDetail);
     }
 
@@ -247,6 +258,14 @@ public class Releases implements EntryPoint {
         List<JSONObject> connectorCI = objects(payload, "connector_ci");
         boolean hasConnectorCI = bool(payload, "has_connector_ci");
 
+        serverArchivedReleases.clear();
+        for (JSONObject row : releases) {
+            JSONObject r = obj(row, "release");
+            if (r != null && bool(row, "archived")) {
+                String rid = str(r, "release_id").trim();
+                if (!rid.isEmpty()) serverArchivedReleases.add(rid);
+            }
+        }
         boolean canManageTargets = Host.canManage() || bool(payload, "can_manage_workspace_targets");
         boolean canPlan = Host.canManage() || bool(payload, "can_plan_workspace_release");
 
@@ -1481,6 +1500,7 @@ public class Releases implements EntryPoint {
             String issTargetRel = str(iss, "target_release_id").trim();
             String issActiveCase = str(iss, "active_case_id").trim();
             boolean visible = isVisibleGraphIssue(iss)
+                    && !bool(iss, "archived")
                     && !archivedRelIssueIds.contains(iid)
                     && (issTargetRel.isEmpty() || !archivedRelIds.contains(issTargetRel))
                     && (issActiveCase.isEmpty() || !archivedCaseIds.contains(issActiveCase));
@@ -1500,6 +1520,7 @@ public class Releases implements EntryPoint {
             String rawFid = str(fb, "feedback_id");
             String linkedIss = str(fb, "linked_issue_id");
             String fbStatus = str(fb, "status").trim().toLowerCase();
+            if (bool(fb, "archived")) continue;
             if ("closed".equals(fbStatus) || "wontfix".equals(fbStatus)) continue;
             if (!linkedIss.isEmpty() && hiddenIssues.containsKey(linkedIss)) continue;
             if (hiddenFeedbacks.containsKey(rawFid) && !visibleFeedbacks.containsKey(rawFid)) continue;

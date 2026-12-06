@@ -123,7 +123,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	if current.Role != "viewer" && (z == zone.Secure || pattern == "POST /api/releases/{releaseID}/tests") {
 		switch pattern {
-		case "POST /api/releases/{releaseID}/tests", "POST /api/releases/{releaseID}/milestones/{milestoneID}", "POST /api/releases/{releaseID}/milestones/{milestoneID}/attachments", "POST /api/releases/{releaseID}/request-deploy", "POST /api/releases/{releaseID}/request-waive", "POST /api/releases/{releaseID}/deploy", "POST /api/releases/{releaseID}/merge-prs", "POST /api/releases/{releaseID}/rollback", "PATCH /api/releases/{releaseID}":
+		case "POST /api/releases/{releaseID}/tests", "POST /api/releases/{releaseID}/milestones/{milestoneID}", "POST /api/releases/{releaseID}/milestones/{milestoneID}/attachments", "POST /api/releases/{releaseID}/request-deploy", "POST /api/releases/{releaseID}/request-waive", "POST /api/releases/{releaseID}/deploy", "POST /api/releases/{releaseID}/merge-prs", "POST /api/releases/{releaseID}/rollback", "POST /api/releases/{releaseID}/archive", "PATCH /api/releases/{releaseID}":
 			if pattern == "POST /api/releases/{releaseID}/rollback" && current.Role != "admin" {
 				writeJSONError(w, 403, "workspace administrator required to roll back")
 				return
@@ -621,6 +621,10 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				if prRep != nil {
 					row["pr_report"] = prRep
 				}
+				if relArch := s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone); relArch.Archived {
+					row["archived"] = true
+					row["archived_at"] = relArch.ArchivedAt
+				}
 				rows = append(rows, row)
 
 			}
@@ -717,6 +721,10 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				continue
 			}
+			if issArch := s.svc.GetIssueArchive(proj.IssueID, z, proj.Zone); issArch.Archived {
+				proj.Archived = true
+				proj.ArchivedAt = issArch.ArchivedAt
+			}
 			visibleIssues[proj.IssueID] = true
 			items = append(items, wsIssueView{
 				Issue:         proj,
@@ -739,6 +747,10 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				linkedPtr = &iss
 			}
 			fb.Status = delivery.DeriveFeedbackStatus(fb, linkedPtr)
+			if fbArch := s.svc.GetFeedbackArchive(fb.FeedbackID, z, fb.OriginZone); fbArch.Archived {
+				fb.Archived = true
+				fb.ArchivedAt = fbArch.ArchivedAt
+			}
 			fbViews = append(fbViews, wsFeedbackView{
 				Feedback:      fb,
 				Tainted:       fb.IsTainted(),
