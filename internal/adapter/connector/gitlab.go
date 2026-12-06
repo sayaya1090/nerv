@@ -885,6 +885,32 @@ func (g *GitLabConnector) FetchReleaseRun(ctx context.Context, workflow, sha, ru
 	return g.workflowChecks(sha, []string{workflow}, []glCommitStatus{{Pipeline: true, ID: id, SHA: sha, Name: "gitlab-ci/pipeline", Status: run.Status, TargetURL: run.WebURL, FinishedAt: run.UpdatedAt}})[0], nil
 }
 
+func (g *GitLabConnector) ensureFreightTag(ctx context.Context, base, sha string) (string, error) {
+	cleanSHA := strings.TrimSpace(sha)
+	if !delivery.ValidCommitRevision(cleanSHA) {
+		return "", fmt.Errorf("pipeline ref no longer matches candidate SHA")
+	}
+	tag := "nerv-freight-" + strings.ToLower(cleanSHA[:12])
+	var existing struct {
+		Commit struct {
+			ID string `json:"id"`
+		} `json:"commit"`
+	}
+	if _, _, err := g.doGETPage(ctx, base+"/repository/tags/"+url.PathEscape(tag), &existing); err == nil && existing.Commit.ID != "" {
+		if !strings.EqualFold(existing.Commit.ID, cleanSHA) {
+			return "", fmt.Errorf("freight tag %s points to unexpected SHA", tag)
+		}
+		return tag, nil
+	}
+	if err := g.doPOST(ctx, base+"/repository/tags", map[string]string{
+		"tag_name": tag,
+		"ref":      cleanSHA,
+	}); err != nil {
+		return "", fmt.Errorf("pin freight tag %s: %w", tag, err)
+	}
+	return tag, nil
+}
+
 func (g *GitLabConnector) DispatchReleaseRun(ctx context.Context, workflow, branch, sha string, inputs map[string]string) (string, error) {
 	if !g.prof.AllowOutboundPush {
 		return "", fmt.Errorf("pipeline dispatch requires allow_outbound_push")
@@ -892,15 +918,23 @@ func (g *GitLabConnector) DispatchReleaseRun(ctx context.Context, workflow, bran
 	if workflow != "pipeline" && workflow != "gitlab-ci/pipeline" {
 		return "", fmt.Errorf("use pipeline for GitLab dispatch")
 	}
-	base := fmt.Sprintf("%s/projects/%s", g.prof.APIBaseURL, url.PathEscape(g.prof.Repo))
-	var commit struct{ ID string }
-	if _, _, err := g.doGETPage(ctx, base+"/repository/commits/"+url.PathEscape(branch), &commit); err != nil {
-		return "", err
-	}
-	if sha == "" || !strings.EqualFold(commit.ID, sha) {
+	if strings.TrimSpace(sha) == "" {
 		return "", fmt.Errorf("pipeline ref no longer matches candidate SHA")
 	}
-	body := map[string]any{"ref": branch}
+	base := fmt.Sprintf("%s/projects/%s", g.prof.APIBaseURL, url.PathEscape(g.prof.Repo))
+	ref := branch
+	var commit struct{ ID string }
+	if _, _, err := g.doGETPage(ctx, base+"/repository/commits/"+url.PathEscape(branch), &commit); err != nil || !strings.EqualFold(commit.ID, sha) {
+		tag, tagErr := g.ensureFreightTag(ctx, base, sha)
+		if tagErr != nil {
+			if err != nil {
+				return "", err
+			}
+			return "", tagErr
+		}
+		ref = tag
+	}
+	body := map[string]any{"ref": ref}
 	if len(inputs) > 0 {
 		keys := make([]string, 0, len(inputs))
 		for k := range inputs {

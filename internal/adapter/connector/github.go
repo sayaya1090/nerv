@@ -920,6 +920,32 @@ func (g *GitHubConnector) DispatchReleaseRun(ctx context.Context, workflow, bran
 	return g.dispatchRelease(ctx, workflow, branch, sha, inputs, true)
 }
 
+func (g *GitHubConnector) ensureFreightTag(ctx context.Context, sha string) (string, error) {
+	cleanSHA := strings.TrimSpace(sha)
+	if !delivery.ValidCommitRevision(cleanSHA) {
+		return "", errors.New("workflow ref no longer matches candidate SHA")
+	}
+	tag := "nerv-freight-" + strings.ToLower(cleanSHA[:12])
+	var existing struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if _, err := g.doGETPage(ctx, fmt.Sprintf("%s/repos/%s/git/ref/tags/%s", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(tag)), &existing); err == nil && existing.Object.SHA != "" {
+		if !strings.EqualFold(existing.Object.SHA, cleanSHA) {
+			return "", fmt.Errorf("freight tag %s points to unexpected SHA", tag)
+		}
+		return tag, nil
+	}
+	if err := g.doPOST(ctx, fmt.Sprintf("%s/repos/%s/git/refs", g.prof.APIBaseURL, g.prof.Repo), map[string]string{
+		"ref": "refs/tags/" + tag,
+		"sha": cleanSHA,
+	}); err != nil {
+		return "", fmt.Errorf("pin freight tag %s: %w", tag, err)
+	}
+	return tag, nil
+}
+
 func (g *GitHubConnector) dispatchRelease(ctx context.Context, workflow, branch, sha string, inputs map[string]string, details bool) (string, error) {
 	if !g.prof.AllowOutboundPush {
 		return "", errors.New("release workflow dispatch requires allow_outbound_push")
@@ -928,14 +954,25 @@ func (g *GitHubConnector) dispatchRelease(ctx context.Context, workflow, branch,
 	if file == "" || path.Base(file) != file || !(strings.HasSuffix(file, ".yml") || strings.HasSuffix(file, ".yaml")) {
 		return "", errors.New("dispatch requires a workflow file name")
 	}
-	var commit struct{ SHA string }
-	if _, err := g.doGETPage(ctx, fmt.Sprintf("%s/repos/%s/commits/%s", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(branch)), &commit); err != nil {
-		return "", err
-	}
-	if sha == "" || !strings.EqualFold(commit.SHA, sha) {
+	if strings.TrimSpace(sha) == "" {
 		return "", errors.New("workflow ref no longer matches candidate SHA")
 	}
-	body := map[string]any{"ref": branch}
+	ref := branch
+	var commit struct{ SHA string }
+	if _, err := g.doGETPage(ctx, fmt.Sprintf("%s/repos/%s/commits/%s", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(branch)), &commit); err != nil || !strings.EqualFold(commit.SHA, sha) {
+		// When the moving branch head has advanced past the release freight SHA
+		// (e.g. while promoting from staging to production), pin and dispatch an
+		// immutable freight tag pointing strictly to the inherited candidate SHA.
+		tag, tagErr := g.ensureFreightTag(ctx, sha)
+		if tagErr != nil {
+			if err != nil {
+				return "", err
+			}
+			return "", tagErr
+		}
+		ref = tag
+	}
+	body := map[string]any{"ref": ref}
 	if len(inputs) > 0 {
 		body["inputs"] = inputs
 	}

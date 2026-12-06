@@ -145,3 +145,52 @@ func TestStageDispatchReturnsQueryableRun(t *testing.T) {
 		})
 	}
 }
+
+func TestGitHubDispatchUsesImmutableFreightTagWhenBranchAdvances(t *testing.T) {
+	freightSHA := "e23b0bb883ecde93c0539fd051d609add76d4930"
+	newerMainSHA := "6dcf43a000000000000000000000000000000000"
+	expectedTag := "nerv-freight-e23b0bb883ec"
+	var createdRef, createdSHA, dispatchedRef string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/commits/main":
+			_ = json.NewEncoder(w).Encode(map[string]string{"sha": newerMainSHA})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/git/ref/tags/"+expectedTag:
+			http.NotFound(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/org/repo/git/refs":
+			var body struct {
+				Ref string `json:"ref"`
+				SHA string `json:"sha"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			createdRef, createdSHA = body.Ref, body.SHA
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ref": body.Ref, "object": map[string]string{"sha": body.SHA}})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/org/repo/actions/workflows/deploy.yml/dispatches":
+			var body struct {
+				Ref string `json:"ref"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			dispatchedRef = body.Ref
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	gh, err := connector.NewGitHubConnector(config.IntegrationProfile{
+		Name: "gh", Repo: "org/repo", Zone: zone.Secure, APIBaseURL: srv.URL, AllowOutboundPush: true,
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gh.DispatchReleaseWorkflow(t.Context(), "deploy.yml", "main", freightSHA, nil); err != nil {
+		t.Fatalf("DispatchReleaseWorkflow failed: %v", err)
+	}
+	if createdRef != "refs/tags/"+expectedTag || createdSHA != freightSHA {
+		t.Fatalf("expected freight tag refs/tags/%s -> %s, got %s -> %s", expectedTag, freightSHA, createdRef, createdSHA)
+	}
+	if dispatchedRef != expectedTag {
+		t.Fatalf("expected workflow dispatched on freight tag %s, got %s", expectedTag, dispatchedRef)
+	}
+}
