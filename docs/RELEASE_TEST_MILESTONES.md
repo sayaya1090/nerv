@@ -105,7 +105,7 @@ PR #128에서는 “실행 중 받은 지시가 같은 작업 폴더의 후속 �
 
 릴리즈 계획 제안은 선택한 케이스·이슈, 기준 리비전, 후보 SHA, 배포 대상의 마일스톤을 계획 담당 에이전트에게 전달한다. 운영자는 초안의 단계를 편집하고 자동 검증 항목 ID를 연결할 수 있다. 연결이 없는 단계는 수동 검토 항목이다. 노드 콘솔의 설정에서 사용자별 워크스페이스 역할을 정할 수 있다.
 
-- `observe`는 기존 CI가 실행한 결과를 가져온다. `dispatch`는 배포 대상의 브랜치가 후보 SHA를 가리키는지 확인한 뒤 GitHub Actions 워크플로나 GitLab 파이프라인 실행을 요청한다. 실행 요청에는 쓰기가 허용된 커넥터가 필요하다.
+- `observe`는 기존 CI가 실행한 결과를 가져온다. `dispatch`는 배포 대상의 브랜치가 후보 SHA를 가리키는지 확인한 뒤(브랜치가 이미 앞선 경우 불변 태그 `nerv-freight-<sha[:12]>`를 생성해 정확한 프레이트 커밋으로 고정) GitHub Actions 워크플로나 GitLab 파이프라인 실행을 요청한다. 실행 요청에는 쓰기가 허용된 커넥터가 필요하다.
 - GitHub에서는 워크플로 파일을 지정한다. GitLab에서 파이프라인 생성 및 작업별 검증을 사용하려면 워크플로에 `pipeline`을 지정한다. 플랫폼 매핑의 키는 운영자가 정한 이름이고 값은 CI에 표시되는 정확한 작업 이름이다.
 - 배포 직전에 현재 후보의 실행 결과를 다시 조회한다. 필수 작업 누락, 건너뜀, 취소 또는 실패는 자동 통과를 막는다. 테스트 코드 내부의 단언과 성능 임계값은 해당 CI 작업의 종료 결과로 반영해야 한다.
 - 다른 실행기를 추가할 때는 `port.CIStatusProvider`, 작업별 증거를 제공하는 `port.CIJobProvider`, 실행 요청을 지원하는 `port.ReleaseWorkflowDispatcher` 계약을 사용한다. 테스트 종류에 따라 NERV 코드를 분기할 필요가 없다.
@@ -117,6 +117,12 @@ PR #128에서는 “실행 중 받은 지시가 같은 작업 폴더의 후속 �
 - GitHub Actions는 `<플랫폼>-<GITHUB_RUN_ATTEMPT>` 이름의 아티팩트 안에 설정한 경로로 JSON을 업로드한다. 예를 들어 `linux-2` 안에 `e2e-results.json`을 넣는다. JSON의 `run_id`는 문자열로 쓴 `GITHUB_RUN_ID`, `attempt`는 숫자로 쓴 `GITHUB_RUN_ATTEMPT`다.
 - GitLab은 플랫폼에 매핑된 작업의 `artifacts.paths`에 JSON을 넣는다. `workflow`는 설정한 파이프라인 이름, `run_id`는 문자열로 쓴 `CI_PIPELINE_ID`, `attempt`는 재시도마다 달라지는 숫자 `CI_JOB_ID`다.
 - 보고서가 없거나 잘못됐으면 해당 플랫폼에 이유를 표시하고 배포를 막는다. 콘솔을 갱신하거나 배포를 다시 요청하면 현재 실행의 증거를 다시 읽는다. 셀프호스팅 CI에서는 아티팩트를 설정한 API 호스트로 제공한다.
+
+### 산출물 허브 자동 수집 (`publish_artifact` 및 첨부 파일)
+
+- **CI 산출물 Pull 수집**: 마일스톤에 `publish_artifact`(`artifact_name`, `artifact_path`, `artifact_uri`, `title`)를 설정하면 CI 통과 시 NERV가 커넥터의 `FetchReleaseArtifact`로 결과 파일(예: 릴리즈 노트 `release-notes.md`)을 가져와 산출물 허브(`/hub`)에 멱등 게시한다.
+- **수동 업로드 첨부 연동**: 검증 관문 상세 모달에서 파일을 첨부 업로드하면 해당 파일도 산출물 허브(`/hub`, `releases/<release_id>/<milestone_id>/<file>`)에 함께 등록되어 마크다운/Mermaid 뷰어로 바로 열람할 수 있다.
+- **스테이지 지정**: 다중 스테이지 릴리즈에서는 릴리즈 제안 및 관문 상세 모달에서 각 마일스톤의 대상 `stage_id`를 지정하거나 변경할 수 있다.
 
 테스트를 통과한 후 실제 환경에 반영하려면 배포 대상에서 `sync`를 선택하고 쓰기가 허용된 Argo CD 앱을 연결한다. 운영 환경의 배포 요청을 보내는 순간 해당 승인이 소비된다. 실패 후 재시도하려면 새 승인 카드를 상정한다. [배포 대상 및 롤백 운영 절차](RELEASE_PROJECTS.md)
 

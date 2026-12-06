@@ -79,7 +79,7 @@ flowchart LR
 | 기본 | `name` | `string` | 화면 표시 이름 |
 | 기본 | `zone` | `secure` \| `open` | 프로젝트 보안 구역 (기본값 `secure`) |
 | 저장소 | `repo_id` | `string` | 기존 `[repos.<id>]` 참조 (1차는 1:1 매핑, 추후 다중 저장소 확장 가능) |
-| 저장소 | `default_branch` | `string` | 릴리즈 기준 브랜치 (미지정 시 저장소 기본 브랜치 자동 감지) |
+| 저장소 | `default_branch` | `string` | 릴리즈 기준 브랜치 (미지정 시 저장소 기본 브랜치 자동 감지; 선행 스테이지가 있는 하위 스테이지는 상위 프레이트 커밋을 상속하며 `nerv-freight-<sha[:12]>` 불변 태그로 고정하므로 편집 폼에서 숨김) |
 | 저장소 | `version_scheme` | `semver` \| `calver` | 버전 제안 규칙 (기본값 `semver`) |
 | 저장소 | `tag_pattern` | `string` | 릴리즈 태그 형식 (예: `v{version}`) |
 | 연동 | `ci_connector` | `string` | CI 조회·아티팩트 수집·재실행에 사용할 커넥터 이름 (`github` / `gitlab`) |
@@ -89,13 +89,13 @@ flowchart LR
 | 연동 | `canary_window` | `string` | 기본 카나리 관측 창 (예: `15m`) |
 | 연동 | `doc_target` | `string` | 릴리즈 노트 기본 발행 대상 (`confluence:<name>` 또는 `vault:<name>`, 선택) |
 | 연동 | `default_planner_seat` | `string` | 릴리즈 초안 제안·검증 조율 기본 담당 에이전트 좌석 ID (선택) |
-| 배포 정책 | `default_environment` | `staging` \| `production` | 기본 배포 환경 (기본값 `production`, 운영은 관리자 배포 승인 및 커밋 SHA 고정 필수) |
+| 배포 정책 | `default_environment` | `staging` \| `production` \| `post_release` | 기본 배포 환경 (기본값 `production`; `staging`은 관문 통과 시 자동 승격, `production`은 관리자 배포 승인 및 커밋 SHA 고정 필수, `post_release`는 선행 배포 완료 후 릴리즈 노트 생성 등 후처리 관문 통과 시 자동 완료) |
 | 배포 정책 | `upstream_targets` | `[]string` | 선행 배포 스테이지 ID 목록 (순환 의존 금지, 선행 스테이지 완료 후 승격 배포) |
 | 배포 정책 | `default_strategy` | `canary` \| `blue_green` \| `rolling` | 기본 배포 전략 (GitOps/카나리 커넥터 연결 시 노출) |
 | 배포 정책 | `rollback_ref_policy` | `last_deployed_tag` \| `manual` | 기본 롤백 기준 자동 채움 규칙 |
 | 마일스톤 | `milestone_source` | `manual` \| `project_config` \| `repo_file` \| `repo_file_with_fallback` | 마일스톤 검증 규칙 출처 (기본값 `manual`) |
 | 마일스톤 | `repo_milestone_file` | `string` | 저장소 내 설정 파일 경로 (기본값 `.nerv/release-milestones.toml`) |
-| 마일스톤 | `milestones` | `[]ProjectMilestoneSpec` | NERV에 직접 선언하는 기본 마일스톤 목록 |
+| 마일스톤 | `milestones` | `[]ProjectMilestoneSpec` | NERV에 직접 선언하는 기본 마일스톤 목록 (`publish_artifact` 지정 시 CI 완료 후 산출물 허브 `/hub`로 자동 Pull 수집) |
 
 ### 2.2 프로젝트 설정 예시 (`nerv.toml`)
 
