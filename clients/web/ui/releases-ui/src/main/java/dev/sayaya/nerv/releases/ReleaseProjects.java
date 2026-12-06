@@ -610,6 +610,7 @@ final class ReleaseProjects {
             if (isUpdate && (otherId.equals(initId) || blockedByCycle.contains(otherId))) continue;
             otherTargets.add(p);
         }
+        final Runnable[] syncUpstreamRef = new Runnable[1];
         if (!otherTargets.isEmpty() || !blockedByCycle.isEmpty()) {
             HTMLElement upWrap = add(basicGrid, "div", "");
             upWrap.className = "proj-field-with-chips form-span-full";
@@ -629,6 +630,7 @@ final class ReleaseProjects {
                     chip.addEventListener("click", evt -> {
                         if (selectedUpstreams.contains(otId)) selectedUpstreams.remove(otId);
                         else selectedUpstreams.add(otId);
+                        if (syncUpstreamRef[0] != null) syncUpstreamRef[0].run();
                     });
                 }
             }
@@ -793,7 +795,10 @@ final class ReleaseProjects {
                     : ("검증 항목 " + draftMilestones.size() + "개");
 
             recSummaryEl.innerHTML = "";
-            recPill(recSummaryEl, "브랜치", br.isEmpty() ? "main" : br, true);
+            boolean hasUpstreams = !selectedUpstreams.isEmpty();
+            branchInput.style.setProperty("display", hasUpstreams ? "none" : "");
+            String sourceLabel = hasUpstreams ? "프레이트 상속 (" + String.join(", ", selectedUpstreams) + ")" : (br.isEmpty() ? "main" : br);
+            recPill(recSummaryEl, hasUpstreams ? "배포 소스" : "브랜치", sourceLabel, true);
             boolean isProdSummary = "production".equalsIgnoreCase(env) || "prod".equalsIgnoreCase(env) || env.isEmpty();
             boolean isPostSummary = "post_release".equalsIgnoreCase(env);
             String envLabel = isProdSummary ? "운영 (승인 배포)" : (isPostSummary ? "후처리 (자동 완료)" : "스테이징 (자동 승격)");
@@ -806,12 +811,13 @@ final class ReleaseProjects {
             recPill(recSummaryEl, "검증", msDesc, true);
 
             advSummaryEl.textContent = Labels.t("releases.proj.advToggle", "세부 파이프라인 / 검증 관문 설정")
-                    + " (" + (br.isEmpty() ? "main" : br)
+                    + " (" + sourceLabel
                     + " / " + envShort
                     + " / " + strategyLabel(strat)
                     + (ci.isEmpty() ? "" : " / CI: " + ci)
                     + " / " + msDesc + ")";
         };
+        syncUpstreamRef[0] = refreshSummary;
 
         Runnable syncSourceVisibility = () -> {
             boolean isRepoFile = draftMilestoneSource.startsWith("repo_file");
@@ -1246,7 +1252,7 @@ final class ReleaseProjects {
             body.put("description", new JSONString(descVal));
             body.put("repo_id", new JSONString(repo));
             body.put("workspace_id", new JSONString(workspaceInput == null ? initialWorkspace : fieldValue(workspaceInput).trim()));
-            body.put("default_branch", new JSONString(fieldValue(branchInput).trim()));
+            body.put("default_branch", new JSONString(selectedUpstreams.isEmpty() ? fieldValue(branchInput).trim() : ""));
             body.put("default_environment", new JSONString(fieldValue(envSelect).trim()));
             body.put("default_strategy", new JSONString(stratSelect == null ? initStrat : fieldValue(stratSelect).trim()));
             body.put("ci_connector", new JSONString(fieldValue(ciInput).trim()));

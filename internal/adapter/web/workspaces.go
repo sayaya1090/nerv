@@ -655,12 +655,56 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				})
 			}
 		}
-		items := []map[string]string{}
+		visibleRels := make(map[string]bool, len(rels))
+		for id, rel := range rels {
+			if rel.WorkspaceID == current.ID && (z == zone.Secure || rel.Zone == zone.Open) {
+				visibleRels[id] = true
+			}
+		}
+		feedbacks, _ := s.svc.ListFeedback(r.Context(), z)
+		fbByID := make(map[string]delivery.Feedback, len(feedbacks))
+		for _, fb := range feedbacks {
+			fbByID[fb.FeedbackID] = fb
+		}
+		origins := s.svc.ConnectorProviderOrigins(z)
+		type wsIssueView struct {
+			delivery.Issue
+			Tainted       bool                    `json:"tainted"`
+			ExternalLinks []delivery.ExternalLink `json:"external_links,omitempty"`
+		}
+		visibleIssues := make(map[string]bool)
+		items := make([]wsIssueView, 0)
 		for _, key := range slices.Sorted(maps.Keys(issues)) {
 			issue := issues[key]
-			if visibleCases[issue.ActiveCaseID] {
-				items = append(items, map[string]string{"issue_id": issue.IssueID, "title": issue.Title, "status": string(issue.Status), "active_case_id": issue.ActiveCaseID})
+			if !visibleCases[issue.ActiveCaseID] && !s.svc.IssueBelongsToWorkspace(issue, ws) {
+				continue
 			}
+			proj, ok := delivery.ProjectIssueForZone(issue, z, visibleCases, visibleRels, nil)
+			if !ok {
+				continue
+			}
+			visibleIssues[proj.IssueID] = true
+			items = append(items, wsIssueView{
+				Issue:         proj,
+				Tainted:       proj.IsTainted(fbByID),
+				ExternalLinks: delivery.ResolveExternalLinks(proj.ExternalRef, proj.ExternalURL, proj.ExternalPRRefs, proj.ExternalPRURLs, origins),
+			})
+		}
+		type wsFeedbackView struct {
+			delivery.Feedback
+			Tainted       bool                    `json:"tainted"`
+			ExternalLinks []delivery.ExternalLink `json:"external_links,omitempty"`
+		}
+		fbViews := make([]wsFeedbackView, 0)
+		for _, fb := range feedbacks {
+			if fb.LinkedIssueID == "" || !visibleIssues[fb.LinkedIssueID] {
+				continue
+			}
+			fbViews = append(fbViews, wsFeedbackView{
+				Feedback:      fb,
+				Tainted:       fb.IsTainted(),
+				ExternalLinks: delivery.ResolveExternalLinks(fb.ExternalRef, fb.ExternalURL, nil, nil, origins),
+			})
 		}
 		writeNoStoreJSON(w, 200, map[string]any{
 			"zone":                           z,
@@ -676,6 +720,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			"today":                          time.Now().Format("2006-01-02"),
 			"cases":                          cases,
 			"issues":                         items,
+			"feedbacks":                      fbViews,
 			"release_planners":               planners,
 			"can_rollback_workspace_release": current.Role == "admin" && z == zone.Secure,
 			"can_manage_workspace_targets":   current.Role == "admin" && z == zone.Secure,
