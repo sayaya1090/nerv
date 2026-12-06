@@ -3601,6 +3601,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (vis) return vis;
       }
     }
+    const projEl = view.querySelector(`[data-project-id="${escaped}"]`);
+    if (projEl) {
+      const vis = revealAndCheckVisible(projEl);
+      if (vis) return vis;
+    }
     return null;
   }
 
@@ -5011,7 +5016,15 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!card) return null;
     const text = (card.textContent || "").trim();
     const m = text.match(/\b(REL-[A-Za-z0-9._-]+|CASE-[A-Za-z0-9._-]+|ISS-[A-Za-z0-9._-]+|dec_[A-Za-z0-9._-]+)\b/);
-    if (!m) return null;
+    if (!m) {
+      const projEl = target.closest("[data-project-id]");
+      if (projEl?.dataset?.projectId) {
+        const titleEl = projEl.querySelector("h3, h4, .title, strong");
+        const title = (titleEl?.textContent || "").trim();
+        return {kind: "stage", id: projEl.dataset.projectId, label: title && title.length <= 48 ? title : projEl.dataset.projectId, path: appPath()};
+      }
+      return null;
+    }
     const id = m[1];
     const kind = id.startsWith("REL-") ? "release"
       : id.startsWith("CASE-") ? "case"

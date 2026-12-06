@@ -12,6 +12,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 func TestSystemMCPGuideAndOverview(t *testing.T) {
@@ -229,5 +230,128 @@ func TestSystemMCPWorkspaceScopeEnforcement(t *testing.T) {
 	runs, _ := rtRes.(map[string]any)["active_runs"].([]ActiveRunInfo)
 	if len(runs) != 1 || runs[0].RunID != "run-a" {
 		t.Fatalf("expected only ws-a active run run-a, got %+v", runs)
+	}
+}
+
+type stubMCPArtifactStore struct {
+	recs []port.ArtifactRecord
+}
+
+func (st *stubMCPArtifactStore) Publish(_ context.Context, rec port.ArtifactRecord) error {
+	st.recs = append(st.recs, rec)
+	return nil
+}
+func (st *stubMCPArtifactStore) ListVisible(_ context.Context, readerZone zone.Zone) ([]port.ArtifactRecord, error) {
+	var out []port.ArtifactRecord
+	for _, r := range st.recs {
+		if readerZone == zone.Open && r.OriginZone != zone.Open {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+func (st *stubMCPArtifactStore) Lookup(_ context.Context, readerZone zone.Zone, uriWithVersion string) (port.ArtifactRecord, bool, error) {
+	return port.ArtifactRecord{}, false, nil
+}
+func (st *stubMCPArtifactStore) ReadContent(_ context.Context, readerZone zone.Zone, uriWithVersion string) ([]byte, port.ArtifactRecord, error) {
+	for _, r := range st.recs {
+		if readerZone == zone.Open && r.OriginZone != zone.Open {
+			continue
+		}
+		if uriWithVersion == r.ArtifactURI+"@v1" || uriWithVersion == r.ArtifactURI+"@v2" {
+			return []byte(r.Content), r, nil
+		}
+	}
+	return nil, port.ArtifactRecord{}, errors.New("not found")
+}
+
+func TestSystemMCPHubOverview(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	artStore := &stubMCPArtifactStore{
+		recs: []port.ArtifactRecord{
+			{
+				ArtifactURI:  "specs/team-plan-features",
+				Version:      1,
+				Title:        "팀 요금제 명세 v1",
+				OriginZone:   zone.Secure,
+				WorkspaceID:  "ws-a",
+				SourceCaseID: "CASE-A",
+				ProducerSeat: "magi",
+				Content:      "# v1 명세",
+			},
+			{
+				ArtifactURI:  "specs/team-plan-features",
+				Version:      2,
+				Title:        "팀 요금제 명세 v2",
+				OriginZone:   zone.Secure,
+				WorkspaceID:  "ws-a",
+				SourceCaseID: "CASE-A",
+				ProducerSeat: "magi",
+				DerivedFrom:  []string{"specs/team-plan-features@v1"},
+				Content:      "# v2 최신 명세",
+			},
+			{
+				ArtifactURI:  "specs/ws-b-only",
+				Version:      1,
+				Title:        "B팀 전용 문서",
+				OriginZone:   zone.Secure,
+				WorkspaceID:  "ws-b",
+				SourceCaseID: "CASE-B",
+				Content:      "# B팀 기밀",
+			},
+			{
+				ArtifactURI:  "market/competitor-pricing",
+				Version:      1,
+				Title:        "공개 요금제 비교",
+				OriginZone:   zone.Open,
+				WorkspaceID:  "ws-a",
+				ProducerSeat: "open-scout",
+				Content:      "| SaaS | Price |",
+			},
+		},
+	}
+	s := NewService(store, nil)
+	s.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-a": {ID: "ws-a", Name: "Alpha", Seats: []string{"magi"}},
+		"ws-b": {ID: "ws-b", Name: "Beta", Seats: []string{"magi"}},
+	})
+	s.artifacts = artStore
+	secSeat := archetype.Seat{SeatID: "magi", Zone: zone.Secure}
+	openSeat := archetype.Seat{SeatID: "open-scout", Zone: zone.Open}
+
+	// Secure list & query
+	listRes, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_hub_overview", json.RawMessage(`{"query":"요금제"}`))
+	if !handled || err != nil {
+		t.Fatalf("nerv_hub_overview list failed: handled=%v err=%v", handled, err)
+	}
+	if cnt, _ := listRes.(map[string]any)["count"].(int); cnt != 3 {
+		t.Fatalf("expected 3 matching artifacts, got %+v", listRes)
+	}
+
+	// Detail lookup without @v returns latest version (v2) + versions list
+	detLatest, handled, err := s.handleSystemMCP(ctx, secSeat, "nerv_hub_overview", json.RawMessage(`{"artifact_uri":"specs/team-plan-features"}`))
+	if !handled || err != nil {
+		t.Fatalf("nerv_hub_overview detail failed: handled=%v err=%v", handled, err)
+	}
+	detMap := detLatest.(map[string]any)
+	if detMap["version"] != 2 || detMap["content"] != "# v2 최신 명세" {
+		t.Fatalf("expected latest v2 content, got %+v", detMap)
+	}
+
+	// Open seat cannot read secure artifact
+	if _, _, err := s.handleSystemMCP(ctx, openSeat, "nerv_hub_overview", json.RawMessage(`{"artifact_uri":"specs/team-plan-features@v1"}`)); !errors.Is(err, zone.ErrZoneWriteDownDenied) {
+		t.Fatalf("expected ErrZoneWriteDownDenied for open seat reading secure artifact, got %v", err)
+	}
+
+	// Workspace-scoped caller cannot read ws-b artifact
+	wsACtx := WithMCPCallerScope(ctx, MCPCallerScope{WorkspaceID: "ws-a", Role: "operator"})
+	if _, _, err := s.handleSystemMCP(wsACtx, secSeat, "nerv_hub_overview", json.RawMessage(`{"artifact_uri":"specs/ws-b-only"}`)); err == nil {
+		t.Fatalf("expected cross-workspace artifact read to be denied")
 	}
 }

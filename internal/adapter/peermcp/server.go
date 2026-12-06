@@ -145,6 +145,15 @@ func toolsList() []any {
 			}, []string{}),
 		},
 		map[string]any{
+			"name": "nerv_hub_overview",
+			"description": "List published artifacts in the /hub artifact wiki or inspect a specific artifact's metadata, lineage (derived_from), taint/stale status, versions, and Markdown content.",
+			"inputSchema": schema(map[string]any{
+				"artifact_uri": strField("Optional artifact URI (e.g. 'specs/team-plan-features' or 'specs/team-plan-features@v1') to inspect full metadata, lineage, and Markdown content."),
+				"workspace_id": strField("Optional workspace ID to filter artifacts to that workspace scope."),
+				"query":        strField("Optional case-insensitive substring filter applied to artifact URIs, titles, source cases, and producer seats."),
+			}, []string{}),
+		},
+		map[string]any{
 			"name": "nerv_release_update_plan",
 			"description": "Apply explicitly requested fields to a non-finalized release plan. Included case and issue arrays replace their previous lists. Saves the plan without deploying.",
 			"inputSchema": schema(map[string]any{
