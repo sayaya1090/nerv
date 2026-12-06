@@ -3762,6 +3762,13 @@ public class Releases implements EntryPoint {
 
                 HTMLElement dBox = add(c, "details", "");
                 dBox.className = "inquiry-box deploy-request-box";
+                JSONObject cardStageObj = cardStage.isEmpty() ? null : stageById.get(cardStage);
+                String cardStageEnv = cardStageObj != null ? str(cardStageObj, "default_environment").trim() : (dep == null ? "" : str(dep, "environment").trim());
+                boolean isProdCardStage = cardStageEnv.isEmpty() || "production".equals(cardStageEnv) || "prod".equals(cardStageEnv);
+                String existingDecId = dep == null ? "" : str(dep, "deploy_decision_id").trim();
+                if (isProdCardStage && existingDecId.isEmpty()) {
+                    dBox.setAttribute("open", "");
+                }
                 HTMLElement dSum = add(dBox, "summary", "");
                 dSum.className = "form-summary";
                 Icons.inline(dSum, Icons.ROCKET_SOLID);
