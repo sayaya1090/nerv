@@ -2081,11 +2081,15 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	fbViews := make([]feedbackView, 0, len(feedbacks))
 	for _, fb := range feedbacks {
 		fbByID[fb.FeedbackID] = fb
-		if z == zone.Open && fb.LinkedIssueID != "" {
-			if _, ok := issues[fb.LinkedIssueID]; !ok {
+		var linkedPtr *delivery.Issue
+		if fb.LinkedIssueID != "" {
+			if iss, ok := issues[fb.LinkedIssueID]; ok {
+				linkedPtr = &iss
+			} else if z == zone.Open {
 				fb.LinkedIssueID = ""
 			}
 		}
+		fb.Status = delivery.DeriveFeedbackStatus(fb, linkedPtr)
 		fbViews = append(fbViews, feedbackView{
 			Feedback:      fb,
 			Tainted:       fb.IsTainted(),

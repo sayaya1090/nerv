@@ -34,6 +34,20 @@ func (ch FeedbackChannel) IsExternal() bool {
 }
 
 // Feedback represents an inbound user or operational signal prior to or linked with an Issue.
+// FeedbackStatus tracks an inbound Feedback signal across Issue triage, Case execution, and completion.
+type FeedbackStatus string
+
+const (
+	FeedbackOpen      FeedbackStatus = "open"
+	FeedbackTriaged   FeedbackStatus = "triaged"
+	FeedbackInCase    FeedbackStatus = "in_case"
+	FeedbackVerified  FeedbackStatus = "verified"
+	FeedbackScheduled FeedbackStatus = "scheduled"
+	FeedbackReleased  FeedbackStatus = "released"
+	FeedbackClosed    FeedbackStatus = "closed"
+	FeedbackWontFix   FeedbackStatus = "wontfix"
+)
+
 type Feedback struct {
 	FeedbackID      string          `json:"feedback_id"`
 	Channel         FeedbackChannel `json:"channel"`
@@ -45,7 +59,36 @@ type Feedback struct {
 	Reporter        string          `json:"reporter"`
 	Summary         string          `json:"summary"`
 	LinkedIssueID   string          `json:"linked_issue_id,omitempty"`
+	Status          FeedbackStatus  `json:"status,omitempty"`
 	CreatedAt       string          `json:"created_at"`
+}
+
+// DeriveFeedbackStatus computes the live FeedbackStatus synchronized with its linked Issue (when present).
+func DeriveFeedbackStatus(fb Feedback, linked *Issue) FeedbackStatus {
+	if linked != nil {
+		switch linked.Status {
+		case IssueTriaged:
+			return FeedbackTriaged
+		case IssueInCase:
+			return FeedbackInCase
+		case IssueVerified:
+			return FeedbackVerified
+		case IssueScheduled:
+			return FeedbackScheduled
+		case IssueReleased:
+			return FeedbackReleased
+		case IssueClosed:
+			return FeedbackClosed
+		case IssueWontFix:
+			return FeedbackWontFix
+		case IssueOpen:
+			return FeedbackOpen
+		}
+	}
+	if fb.Status != "" {
+		return fb.Status
+	}
+	return FeedbackOpen
 }
 
 // IsTainted evaluates whether this feedback carries untrusted external prose that must pass
@@ -78,6 +121,7 @@ const (
 	IssueVerified  IssueStatus = "verified"
 	IssueScheduled IssueStatus = "scheduled"
 	IssueReleased  IssueStatus = "released"
+	IssueClosed    IssueStatus = "closed"
 	IssueWontFix   IssueStatus = "wontfix"
 )
 

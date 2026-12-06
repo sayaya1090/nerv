@@ -1499,6 +1499,8 @@ public class Releases implements EntryPoint {
         for (JSONObject fb : feedbacks) {
             String rawFid = str(fb, "feedback_id");
             String linkedIss = str(fb, "linked_issue_id");
+            String fbStatus = str(fb, "status").trim().toLowerCase();
+            if ("closed".equals(fbStatus) || "wontfix".equals(fbStatus)) continue;
             if (!linkedIss.isEmpty() && hiddenIssues.containsKey(linkedIss)) continue;
             if (hiddenFeedbacks.containsKey(rawFid) && !visibleFeedbacks.containsKey(rawFid)) continue;
             String fid = "fb:" + rawFid;
@@ -1506,14 +1508,18 @@ public class Releases implements EntryPoint {
             List<FlowGraph.Chip> fbChips = new ArrayList<>();
             String ch = str(fb, "channel").trim();
             if (!ch.isEmpty()) fbChips.add(new FlowGraph.Chip(ch, "neutral", null));
+            String fbStLabel = fbStatus.isEmpty() ? "접수됨" : issueStatusLabel(fbStatus);
+            String fbStTone = ("verified".equals(fbStatus) || "released".equals(fbStatus)) ? "done"
+                    : ("in_case".equals(fbStatus) ? "active" : "warn");
+            fbChips.add(new FlowGraph.Chip(fbStLabel, fbStTone, null));
             fbChips.add(new FlowGraph.Chip(tainted ? "오염 격리" : "내부 신호", tainted ? "warn" : "done", null));
             nodes.add(new FlowGraph.Node(
                     fid,
                     rawFid,
                     str(fb, "summary"),
                     ch,
-                    tainted ? Labels.t("releases.s003", "오염 격리") : Labels.t("releases.s004", "내부 신호"),
-                    tainted ? "warn" : "neutral",
+                    fbStLabel,
+                    tainted ? "warn" : fbStTone,
                     0,
                     null
             ).withChips(fbChips));

@@ -702,6 +702,11 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			if fb.LinkedIssueID == "" || !visibleIssues[fb.LinkedIssueID] {
 				continue
 			}
+			var linkedPtr *delivery.Issue
+			if iss, ok := issues[fb.LinkedIssueID]; ok {
+				linkedPtr = &iss
+			}
+			fb.Status = delivery.DeriveFeedbackStatus(fb, linkedPtr)
 			fbViews = append(fbViews, wsFeedbackView{
 				Feedback:      fb,
 				Tainted:       fb.IsTainted(),
