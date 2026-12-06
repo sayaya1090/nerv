@@ -1,0 +1,359 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+// ReleaseArchiveMeta stores reversible archive state for a finalized Release without mutating the release ledger.
+type ReleaseArchiveMeta struct {
+	ReleaseID  string `json:"release_id"`
+	Archived   bool   `json:"archived"`
+	ArchivedAt string `json:"archived_at,omitempty"`
+}
+
+// IssueArchiveMeta stores reversible archive state for an Issue without mutating historical ledger entries.
+type IssueArchiveMeta struct {
+	IssueID    string `json:"issue_id"`
+	Archived   bool   `json:"archived"`
+	ArchivedAt string `json:"archived_at,omitempty"`
+}
+
+// FeedbackArchiveMeta stores reversible archive state for a Feedback signal without mutating the feedback ledger.
+type FeedbackArchiveMeta struct {
+	FeedbackID string `json:"feedback_id"`
+	Archived   bool   `json:"archived"`
+	ArchivedAt string `json:"archived_at,omitempty"`
+}
+
+func (s *Service) releaseArchiveFilePath(z zone.Zone, releaseID string) string {
+	return filepath.Join(s.stateRoot, "release-archives", string(z), sanitizeSeatFilename(releaseID)+".json")
+}
+
+func (s *Service) issueArchiveFilePath(z zone.Zone, issueID string) string {
+	return filepath.Join(s.stateRoot, "issue-archives", string(z), sanitizeSeatFilename(issueID)+".json")
+}
+
+func (s *Service) feedbackArchiveFilePath(z zone.Zone, feedbackID string) string {
+	return filepath.Join(s.stateRoot, "feedback-archives", string(z), sanitizeSeatFilename(feedbackID)+".json")
+}
+
+// GetReleaseArchive returns the persisted archive metadata for `releaseID`, enforcing strict Zone isolation.
+func (s *Service) GetReleaseArchive(releaseID string, readerZone, relZone zone.Zone) ReleaseArchiveMeta {
+	cleanID := strings.TrimSpace(releaseID)
+	if cleanID == "" || !relZone.Valid() || (readerZone == zone.Open && relZone != zone.Open) {
+		return ReleaseArchiveMeta{}
+	}
+	memKey := string(relZone) + "/" + cleanID
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+	if s.stateRoot == "" {
+		return s.memReleaseArchives[memKey]
+	}
+	raw, err := os.ReadFile(s.releaseArchiveFilePath(relZone, cleanID))
+	if err != nil {
+		return ReleaseArchiveMeta{}
+	}
+	var meta ReleaseArchiveMeta
+	if json.Unmarshal(raw, &meta) != nil || !meta.Archived {
+		return ReleaseArchiveMeta{}
+	}
+	return meta
+}
+
+// GetIssueArchive returns the persisted archive metadata for `issueID`, enforcing strict Zone isolation.
+func (s *Service) GetIssueArchive(issueID string, readerZone, issueZone zone.Zone) IssueArchiveMeta {
+	cleanID := strings.TrimSpace(issueID)
+	if cleanID == "" || !issueZone.Valid() || (readerZone == zone.Open && issueZone != zone.Open) {
+		return IssueArchiveMeta{}
+	}
+	memKey := string(issueZone) + "/" + cleanID
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+	if s.stateRoot == "" {
+		return s.memIssueArchives[memKey]
+	}
+	raw, err := os.ReadFile(s.issueArchiveFilePath(issueZone, cleanID))
+	if err != nil {
+		return IssueArchiveMeta{}
+	}
+	var meta IssueArchiveMeta
+	if json.Unmarshal(raw, &meta) != nil || !meta.Archived {
+		return IssueArchiveMeta{}
+	}
+	return meta
+}
+
+// GetFeedbackArchive returns the persisted archive metadata for `feedbackID`, enforcing strict Zone isolation.
+func (s *Service) GetFeedbackArchive(feedbackID string, readerZone, fbZone zone.Zone) FeedbackArchiveMeta {
+	cleanID := strings.TrimSpace(feedbackID)
+	if cleanID == "" || !fbZone.Valid() || (readerZone == zone.Open && fbZone != zone.Open) {
+		return FeedbackArchiveMeta{}
+	}
+	memKey := string(fbZone) + "/" + cleanID
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+	if s.stateRoot == "" {
+		return s.memFeedbackArchives[memKey]
+	}
+	raw, err := os.ReadFile(s.feedbackArchiveFilePath(fbZone, cleanID))
+	if err != nil {
+		return FeedbackArchiveMeta{}
+	}
+	var meta FeedbackArchiveMeta
+	if json.Unmarshal(raw, &meta) != nil || !meta.Archived {
+		return FeedbackArchiveMeta{}
+	}
+	return meta
+}
+
+func writeArchiveFileAtomically(path string, archived bool, payload any) error {
+	if !archived {
+		_ = os.Remove(path)
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, encoded, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func (s *Service) setIssueArchiveFlag(issueID string, z zone.Zone, archived bool) {
+	cleanID := strings.TrimSpace(issueID)
+	if cleanID == "" || !z.Valid() {
+		return
+	}
+	meta := IssueArchiveMeta{IssueID: cleanID, Archived: archived}
+	if archived {
+		meta.ArchivedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	memKey := string(z) + "/" + cleanID
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+	if s.stateRoot == "" {
+		if archived {
+			s.memIssueArchives[memKey] = meta
+		} else {
+			delete(s.memIssueArchives, memKey)
+		}
+		return
+	}
+	_ = writeArchiveFileAtomically(s.issueArchiveFilePath(z, cleanID), archived, meta)
+}
+
+func (s *Service) setFeedbackArchiveFlag(feedbackID string, z zone.Zone, archived bool) {
+	cleanID := strings.TrimSpace(feedbackID)
+	if cleanID == "" || !z.Valid() {
+		return
+	}
+	meta := FeedbackArchiveMeta{FeedbackID: cleanID, Archived: archived}
+	if archived {
+		meta.ArchivedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	memKey := string(z) + "/" + cleanID
+	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
+	if s.stateRoot == "" {
+		if archived {
+			s.memFeedbackArchives[memKey] = meta
+		} else {
+			delete(s.memFeedbackArchives, memKey)
+		}
+		return
+	}
+	_ = writeArchiveFileAtomically(s.feedbackArchiveFilePath(z, cleanID), archived, meta)
+}
+
+// cascadeArchiveForCase archives (or unarchives) all Issues linked to `caseID` and all Feedbacks linked to those Issues.
+func (s *Service) cascadeArchiveForCase(ctx context.Context, caseID string, z zone.Zone, archived bool) {
+	cleanCase := strings.TrimSpace(caseID)
+	if cleanCase == "" || !z.Valid() {
+		return
+	}
+	issues, err := s.ListIssues(ctx, z)
+	if err != nil {
+		return
+	}
+	linkedIssues := make(map[string]delivery.Issue)
+	linkedFeedbackIDs := make(map[string]bool)
+	for _, iss := range issues {
+		if strings.TrimSpace(iss.ActiveCaseID) != cleanCase {
+			continue
+		}
+		linkedIssues[iss.IssueID] = iss
+		for _, fid := range iss.FeedbackIDs {
+			if cleanFid := strings.TrimSpace(fid); cleanFid != "" {
+				linkedFeedbackIDs[cleanFid] = true
+			}
+		}
+	}
+	for _, iss := range linkedIssues {
+		s.setIssueArchiveFlag(iss.IssueID, iss.Zone, archived)
+		if archived && iss.Status != delivery.IssueReleased && iss.Status != delivery.IssueClosed && iss.Status != delivery.IssueWontFix {
+			iss.Status = delivery.IssueClosed
+			_ = s.UpdateIssue(ctx, iss)
+		}
+	}
+	if len(linkedIssues) == 0 {
+		return
+	}
+	feedbacks, err := s.ListFeedback(ctx, z)
+	if err != nil {
+		return
+	}
+	for _, fb := range feedbacks {
+		if linkedFeedbackIDs[fb.FeedbackID] || (fb.LinkedIssueID != "" && linkedIssues[fb.LinkedIssueID].IssueID != "") {
+			s.setFeedbackArchiveFlag(fb.FeedbackID, fb.OriginZone, archived)
+		}
+	}
+}
+
+// SetReleaseArchived persists the reversible archive flag for a finalized Release and cascades
+// archive/unarchive to all linked Cases, Issues, and Feedbacks.
+func (s *Service) SetReleaseArchived(ctx context.Context, releaseID string, archived bool) (ReleaseArchiveMeta, error) {
+	cleanID := strings.TrimSpace(releaseID)
+	if cleanID == "" {
+		return ReleaseArchiveMeta{}, errors.New("release_id is required")
+	}
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return ReleaseArchiveMeta{}, err
+	}
+	rel, ok := rels[cleanID]
+	if !ok {
+		return ReleaseArchiveMeta{}, fmt.Errorf("release %q not found", cleanID)
+	}
+	if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
+		return ReleaseArchiveMeta{}, err
+	}
+	if archived && rel.State != delivery.ReleaseReleased && rel.State != delivery.ReleaseRolledBack {
+		return ReleaseArchiveMeta{}, errors.New("archive requires a finalized (released or rolled_back) release")
+	}
+
+	meta := ReleaseArchiveMeta{
+		ReleaseID: rel.ReleaseID,
+		Archived:  archived,
+	}
+	if archived {
+		meta.ArchivedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+
+	memKey := string(rel.Zone) + "/" + rel.ReleaseID
+	s.inquiryMu.Lock()
+	if s.stateRoot == "" {
+		if archived {
+			s.memReleaseArchives[memKey] = meta
+		} else {
+			delete(s.memReleaseArchives, memKey)
+		}
+		s.inquiryMu.Unlock()
+	} else {
+		writeErr := writeArchiveFileAtomically(s.releaseArchiveFilePath(rel.Zone, rel.ReleaseID), archived, meta)
+		s.inquiryMu.Unlock()
+		if writeErr != nil {
+			return ReleaseArchiveMeta{}, writeErr
+		}
+	}
+
+	s.cascadeArchiveForRelease(ctx, rel, archived)
+	s.notifyRuntimeChange(rel.Zone)
+	return meta, nil
+}
+
+func (s *Service) cascadeArchiveForRelease(ctx context.Context, rel delivery.Release, archived bool) {
+	linkedCaseIDs := make(map[string]bool)
+	for _, cid := range rel.IncludedCases {
+		if clean := strings.TrimSpace(cid); clean != "" {
+			linkedCaseIDs[clean] = true
+		}
+	}
+	if dep := strings.TrimSpace(rel.Deployment.DeployCaseID); dep != "" {
+		linkedCaseIDs[dep] = true
+	}
+
+	includedIssueIDs := make(map[string]bool)
+	for _, iid := range rel.IncludedIssue {
+		if clean := strings.TrimSpace(iid); clean != "" {
+			includedIssueIDs[clean] = true
+		}
+	}
+
+	issues, _ := s.ListIssues(ctx, rel.Zone)
+	linkedIssues := make(map[string]delivery.Issue)
+	linkedFeedbackIDs := make(map[string]bool)
+	for _, iss := range issues {
+		matchesRel := includedIssueIDs[iss.IssueID] || strings.TrimSpace(iss.TargetReleaseID) == rel.ReleaseID
+		matchesCase := iss.ActiveCaseID != "" && linkedCaseIDs[strings.TrimSpace(iss.ActiveCaseID)]
+		if !matchesRel && !matchesCase {
+			continue
+		}
+		linkedIssues[iss.IssueID] = iss
+		if cid := strings.TrimSpace(iss.ActiveCaseID); cid != "" {
+			linkedCaseIDs[cid] = true
+		}
+		for _, fid := range iss.FeedbackIDs {
+			if cleanFid := strings.TrimSpace(fid); cleanFid != "" {
+				linkedFeedbackIDs[cleanFid] = true
+			}
+		}
+	}
+
+	// Second pass: capture any additional issues linked to newly discovered cases.
+	for _, iss := range issues {
+		if _, already := linkedIssues[iss.IssueID]; already {
+			continue
+		}
+		if iss.ActiveCaseID != "" && linkedCaseIDs[strings.TrimSpace(iss.ActiveCaseID)] {
+			linkedIssues[iss.IssueID] = iss
+			for _, fid := range iss.FeedbackIDs {
+				if cleanFid := strings.TrimSpace(fid); cleanFid != "" {
+					linkedFeedbackIDs[cleanFid] = true
+				}
+			}
+		}
+	}
+
+	for cid := range linkedCaseIDs {
+		_, _ = s.SetCaseArchived(ctx, cid, archived)
+	}
+	for _, iss := range linkedIssues {
+		s.setIssueArchiveFlag(iss.IssueID, iss.Zone, archived)
+		if archived && iss.Status != delivery.IssueReleased && iss.Status != delivery.IssueClosed && iss.Status != delivery.IssueWontFix {
+			iss.Status = delivery.IssueClosed
+			_ = s.UpdateIssue(ctx, iss)
+		}
+	}
+	if len(linkedIssues) == 0 {
+		return
+	}
+	feedbacks, err := s.ListFeedback(ctx, rel.Zone)
+	if err != nil {
+		return
+	}
+	for _, fb := range feedbacks {
+		if linkedFeedbackIDs[fb.FeedbackID] || (fb.LinkedIssueID != "" && linkedIssues[fb.LinkedIssueID].IssueID != "") {
+			s.setFeedbackArchiveFlag(fb.FeedbackID, fb.OriginZone, archived)
+		}
+	}
+}

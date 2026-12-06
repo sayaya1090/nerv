@@ -2621,6 +2621,17 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         : t("shell.done.case_unarchived", "케이스({id}) 아카이브를 해제했습니다.", {id: cid})
     });
   }
+  function archiveRelease(releaseId, archived = true) {
+    const rid = String(releaseId || "").trim();
+    if (!rid) return;
+    const arch = Boolean(archived);
+    return postManagerAction("/api/releases/" + encodeURIComponent(rid) + "/archive", {archived: arch}, {
+      workspaceCreate: Boolean(workspaceID),
+      doneNotice: arch
+        ? t("shell.done.release_archived", "릴리즈({id})와 연결된 케이스·이슈·피드백을 아카이브했습니다.", {id: rid})
+        : t("shell.done.release_unarchived", "릴리즈({id}) 아카이브를 해제했습니다.", {id: rid})
+    });
+  }
   function archiveCompletedCases() {
     return postManagerAction("/api/cases/archive-completed", {zone: String(zone || "secure")}, {
       caseWork: true,
@@ -5589,7 +5600,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     getHazardBar,
     setHazardBar,
     syncPreferenceControls: applyStaticLabels,
-    resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, rollbackRelease,
+    resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, rollbackRelease, archiveRelease,
     exportRetro, publishCaseReport, publishReleaseDoc,
     startReleaseTests:id=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{},{
       workspaceCreate:Boolean(workspaceID),

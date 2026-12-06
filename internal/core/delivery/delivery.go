@@ -60,6 +60,8 @@ type Feedback struct {
 	Summary         string          `json:"summary"`
 	LinkedIssueID   string          `json:"linked_issue_id,omitempty"`
 	Status          FeedbackStatus  `json:"status,omitempty"`
+	Archived        bool            `json:"archived,omitempty"`
+	ArchivedAt      string          `json:"archived_at,omitempty"`
 	CreatedAt       string          `json:"created_at"`
 }
 
@@ -174,6 +176,8 @@ type Issue struct {
 	ResolutionKind     string            `json:"resolution_kind,omitempty"`
 	ResolutionNote     string            `json:"resolution_note,omitempty"`
 	ClosedBySeat       string            `json:"closed_by_seat,omitempty"`
+	Archived           bool              `json:"archived,omitempty"`
+	ArchivedAt         string            `json:"archived_at,omitempty"`
 	CreatedAt          string            `json:"created_at"`
 }
 

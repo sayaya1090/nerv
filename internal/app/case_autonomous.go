@@ -695,9 +695,7 @@ func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived b
 			delete(s.memCaseArchives, memKey)
 		}
 		s.inquiryMu.Unlock()
-		if archived {
-			s.closeIssuesForArchivedCase(ctx, c.ID, c.Zone)
-		}
+		s.cascadeArchiveForCase(ctx, c.ID, c.Zone, archived)
 		s.notifyRuntimeChange(c.Zone)
 		return meta, nil
 	}
@@ -706,6 +704,7 @@ func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived b
 	if !archived {
 		_ = os.Remove(p)
 		s.inquiryMu.Unlock()
+		s.cascadeArchiveForCase(ctx, c.ID, c.Zone, false)
 		s.notifyRuntimeChange(c.Zone)
 		return meta, nil
 	}
@@ -729,26 +728,9 @@ func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived b
 		return CaseArchiveMeta{}, err
 	}
 	s.inquiryMu.Unlock()
-	s.closeIssuesForArchivedCase(ctx, c.ID, c.Zone)
+	s.cascadeArchiveForCase(ctx, c.ID, c.Zone, true)
 	s.notifyRuntimeChange(c.Zone)
 	return meta, nil
-}
-
-func (s *Service) closeIssuesForArchivedCase(ctx context.Context, caseID string, z zone.Zone) {
-	issues, err := s.ListIssues(ctx, z)
-	if err != nil {
-		return
-	}
-	for _, iss := range issues {
-		if iss.ActiveCaseID != caseID {
-			continue
-		}
-		if iss.Status == delivery.IssueReleased || iss.Status == delivery.IssueClosed || iss.Status == delivery.IssueWontFix {
-			continue
-		}
-		iss.Status = delivery.IssueClosed
-		_ = s.UpdateIssue(ctx, iss)
-	}
 }
 
 // ArchiveCompletedCases archives all unarchived finalized (`verified` / `closed` / `aborted`) Cases in `targetZone`.

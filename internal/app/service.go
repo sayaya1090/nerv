@@ -138,6 +138,9 @@ type Service struct {
 	memCaseOutputs        map[string][]CaseAgentOutputEntry
 	memCaseSteps          map[string][]CaseStep
 	memCaseArchives       map[string]CaseArchiveMeta
+	memReleaseArchives    map[string]ReleaseArchiveMeta
+	memIssueArchives      map[string]IssueArchiveMeta
+	memFeedbackArchives   map[string]FeedbackArchiveMeta
 	consultLocksMu        sync.Mutex
 	consultLocks          map[string]*sync.Mutex
 	memSecureIssueCases   map[string]string
@@ -211,6 +214,9 @@ func NewService(store port.LedgerStore, declass port.Declassifier) *Service {
 		memCaseOutputs:      make(map[string][]CaseAgentOutputEntry),
 		memCaseSteps:        make(map[string][]CaseStep),
 		memCaseArchives:     make(map[string]CaseArchiveMeta),
+		memReleaseArchives:  make(map[string]ReleaseArchiveMeta),
+		memIssueArchives:    make(map[string]IssueArchiveMeta),
+		memFeedbackArchives: make(map[string]FeedbackArchiveMeta),
 		consultLocks:        make(map[string]*sync.Mutex),
 		memSecureIssueCases: make(map[string]string),
 		activeRuns:          make(map[string]activeRunEntry),

@@ -554,6 +554,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/deploy", s.handleDeployRelease)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/merge-prs", s.handleMergeReleasePRs)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/rollback", s.handleRollbackRelease)
+	s.mux.HandleFunc("POST /api/releases/{releaseID}/archive", s.handleArchiveRelease)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/docs", s.handlePublishReleaseDocs)
 	s.mux.HandleFunc("GET /api/connectors", s.handleConnectors)
 	s.mux.HandleFunc("POST /api/connectors/{name}/sync", s.handleConnectorSync)
@@ -1442,6 +1443,10 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		if !ok {
 			continue
 		}
+		if issArch := s.svc.GetIssueArchive(iss.IssueID, z, iss.Zone); issArch.Archived {
+			iss.Archived = true
+			iss.ArchivedAt = issArch.ArchivedAt
+		}
 		issList = append(issList, caseIssueView{
 			Issue:         iss,
 			Tainted:       iss.IsTainted(fbByID),
@@ -1994,6 +1999,8 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		ApprovedWaiveDecisions  map[string]string                   `json:"approved_waive_decisions,omitempty"`
 		CanExportVault          bool                                `json:"can_export_vault,omitempty"`
 		CanPublishWiki          bool                                `json:"can_publish_wiki,omitempty"`
+		Archived                bool                                `json:"archived,omitempty"`
+		ArchivedAt              string                              `json:"archived_at,omitempty"`
 		ExternalLinks           []delivery.ExternalLink             `json:"external_links,omitempty"`
 	}
 	pendingDeployDecs := s.pendingDeployDecisionIDs(r.Context(), z)
@@ -2121,6 +2128,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 				stageReadiness[stID] = stRep
 			}
 		}
+		relArch := s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone)
 		out = append(out, releaseView{
 			Release:                 rel,
 			Readiness:               readiness,
@@ -2134,6 +2142,8 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 			ApprovedWaiveDecisions: approvedWaives,
 			CanExportVault:         z == zone.Secure && hasVaultForRel(rel.Zone),
 			CanPublishWiki:         z == zone.Secure && hasWikiForRel(rel.Zone),
+			Archived:               relArch.Archived,
+			ArchivedAt:             relArch.ArchivedAt,
 			ExternalLinks:          rLinks,
 		})
 	}
@@ -2156,6 +2166,10 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		fb.Status = delivery.DeriveFeedbackStatus(fb, linkedPtr)
+		if fbArch := s.svc.GetFeedbackArchive(fb.FeedbackID, z, fb.OriginZone); fbArch.Archived {
+			fb.Archived = true
+			fb.ArchivedAt = fbArch.ArchivedAt
+		}
 		fbViews = append(fbViews, feedbackView{
 			Feedback:      fb,
 			Tainted:       fb.IsTainted(),
@@ -2178,6 +2192,10 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		iss, ok := delivery.ProjectIssueForZone(issues[id], z, visibleCases, visibleRels, nil)
 		if !ok {
 			continue
+		}
+		if issArch := s.svc.GetIssueArchive(iss.IssueID, z, iss.Zone); issArch.Archived {
+			iss.Archived = true
+			iss.ArchivedAt = issArch.ArchivedAt
 		}
 		issViews = append(issViews, issueView{
 			Issue:         iss,
@@ -3205,6 +3223,36 @@ func (s *Server) handleArchiveCase(w http.ResponseWriter, r *http.Request) {
 		s.cancelQueuedCaseSolve(caseID)
 	}
 	meta, err := s.svc.SetCaseArchived(r.Context(), caseID, target)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, meta)
+}
+
+func (s *Server) handleArchiveRelease(w http.ResponseWriter, r *http.Request) {
+	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
+	if releaseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing releaseID")
+		return
+	}
+	var req struct {
+		Archived *bool `json:"archived"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	target := true
+	if req.Archived != nil {
+		target = *req.Archived
+	}
+	meta, err := s.svc.SetReleaseArchived(r.Context(), releaseID, target)
 	if err != nil {
 		status := http.StatusBadRequest
 		if strings.Contains(err.Error(), "not found") {

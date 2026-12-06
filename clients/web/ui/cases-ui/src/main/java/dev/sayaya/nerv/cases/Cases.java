@@ -288,7 +288,7 @@ public class Cases implements EntryPoint {
         Set<String> presentAssignable = new LinkedHashSet<>();
         for (JSONValue v : values(payload, "issues")) {
             JSONObject iss = v.isObject();
-            if (iss == null) continue;
+            if (iss == null || bool(iss, "archived")) continue;
             issues.add(iss);
             String st = str(iss, "status");
             String iid = str(iss, "issue_id");
