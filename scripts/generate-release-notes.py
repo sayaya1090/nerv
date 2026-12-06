@@ -31,13 +31,17 @@ def resolve_target_sha(raw_sha: str) -> str:
     return git("rev-parse", ref)
 
 
+def has_parent(sha: str) -> bool:
+    res = subprocess.run(["git", "rev-parse", "--verify", f"{sha}~1"], capture_output=True, text=True)
+    return res.returncode == 0
+
+
 def resolve_previous_tag(raw_prev: str, target_sha: str) -> tuple[str, str]:
     prev = raw_prev.strip()
     if prev:
         git("rev-parse", "--verify", prev)
         return prev, f"{prev}..{target_sha}"
 
-    # Try nearest annotated/lightweight v* tag reachable before target_sha
     probe = subprocess.run(
         ["git", "describe", "--tags", "--abbrev=0", "--match", "v*", f"{target_sha}~1"],
         capture_output=True,
@@ -47,7 +51,6 @@ def resolve_previous_tag(raw_prev: str, target_sha: str) -> tuple[str, str]:
         tag = probe.stdout.strip()
         return tag, f"{tag}..{target_sha}"
 
-    # Fallback: up to last 30 commits when no v* tags exist yet
     fallback = subprocess.run(
         ["git", "rev-list", "--max-count=30", target_sha],
         capture_output=True,
@@ -59,11 +62,6 @@ def resolve_previous_tag(raw_prev: str, target_sha: str) -> tuple[str, str]:
         short_oldest = oldest[:8]
         return short_oldest, f"{oldest}~1..{target_sha}" if has_parent(oldest) else target_sha
     return "initial", target_sha
-
-
-def has_parent(sha: str) -> bool:
-    res = subprocess.run(["git", "rev-parse", "--verify", f"{sha}~1"], capture_output=True, text=True)
-    return res.returncode == 0
 
 
 def collect_commits(rev_range: str) -> list[tuple[str, str]]:
