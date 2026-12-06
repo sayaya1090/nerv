@@ -359,6 +359,29 @@ public class Settings implements EntryPoint {
         themeWrap.insertBefore(themeTip, themeDesc);
         themeWrap.insertBefore(themeBtn, themeTip);
 
+        HTMLElement hazardWrap = add(grid, "label", "");
+        hazardWrap.className = "theme-control-box hazard-control-box";
+        elemental2.dom.HTMLInputElement hazardToggle = (elemental2.dom.HTMLInputElement) DomGlobal.document.createElement("input");
+        hazardToggle.id = "hazard-bar-toggle";
+        hazardToggle.type = "checkbox";
+        hazardToggle.className = "hazard-switch";
+        hazardToggle.setAttribute("role", "switch");
+        hazardToggle.checked = Host.getHazardBar();
+        hazardWrap.appendChild(hazardToggle);
+        HTMLElement hazardDesc = add(hazardWrap, "span", "");
+        hazardDesc.className = "theme-mode-label";
+        Runnable updateHazardDesc = () -> {
+            boolean on = hazardToggle.checked;
+            hazardDesc.textContent = on
+                    ? Labels.t("settings.hazardBarOn", "해저드 바: 표시")
+                    : Labels.t("settings.hazardBarOff", "해저드 바: 숨김");
+        };
+        updateHazardDesc.run();
+        hazardToggle.addEventListener("change", evt -> {
+            Host.setHazardBar(hazardToggle.checked);
+            updateHazardDesc.run();
+        });
+
         HTMLElement scopeBox = add(grid, "div", "");
         scopeBox.className = "inbox-summary-cell";
         HTMLElement scopeLbl = add(scopeBox, "span", "");
