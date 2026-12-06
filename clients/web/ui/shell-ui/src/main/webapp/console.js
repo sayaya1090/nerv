@@ -1639,6 +1639,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (Array.isArray(response?.tool_calls) && response.tool_calls.length > 0) {
             pendingMsg.toolCalls = response.tool_calls;
           }
+          if (Array.isArray(response?.stream_blocks) && response.stream_blocks.length > 0) {
+            pendingMsg.streamBlocks = response.stream_blocks;
+          }
           if (response?.cache_usage) pendingMsg.cacheUsage = response.cache_usage;
         }
       }
@@ -3204,7 +3207,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           seatLabel:s.display_name || s.name || id, inquiryId:inq.inquiry_id, status:inq.status,
           text:inq.error || inq.answer, preview:inq.error || inq.answer, pending:false, liveRunId:"",
           caseId:inq.case_id, outputId:inq.output_id, completedRunId:inq.run_id, thinking:inq.thinking || msg.thinking || "",
-          toolCalls:inq.tool_calls || msg.toolCalls || [], uiCommands:inq.ui_commands || [],
+          toolCalls:inq.tool_calls || msg.toolCalls || [],
+          streamBlocks:Array.isArray(inq.stream_blocks) && inq.stream_blocks.length > 0 ? inq.stream_blocks : null,
+          uiCommands:inq.ui_commands || [],
           changeSummary:inq.change_summary || "", changeTarget:inq.change_target || "", changePath:inq.change_path || "",
           cacheUsage:inq.cache_usage || msg.cacheUsage, error:Boolean(inq.error)
         });
@@ -3221,17 +3226,44 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const toolCalls = [];
     const thinkingLines = [];
     const textLines = [];
+    const blocks = [];
+    let curKind = "";
+    let curBuf = [];
+    const flushBlock = () => {
+      if (!curKind || curBuf.length === 0) { curKind = ""; curBuf = []; return; }
+      if (curKind === "tool") {
+        blocks.push({kind: "tool", lines: curBuf.slice()});
+      } else if (curKind === "thinking") {
+        const joined = curBuf.join("\n").trim();
+        if (joined) blocks.push({kind: "thinking", text: joined});
+      } else {
+        const joined = curBuf.join("\n").trim();
+        if (joined) blocks.push({kind: "text", text: joined});
+      }
+      curKind = "";
+      curBuf = [];
+    };
     for (const rawLine of String(rawOutput || "").split("\n")) {
       const line = rawLine.trim();
       if (line.startsWith("[tool] ") || line.startsWith("[tool:fail] ") || line.startsWith("[cmd] ")) {
         toolCalls.push(line);
+        if (curKind !== "tool") { flushBlock(); curKind = "tool"; }
+        if (curBuf[curBuf.length - 1] !== line) curBuf.push(line);
       } else if (line.startsWith("[thinking] ")) {
-        thinkingLines.push(line.slice("[thinking] ".length));
+        const tLine = line.slice("[thinking] ".length);
+        thinkingLines.push(tLine);
+        if (curKind !== "thinking") { flushBlock(); curKind = "thinking"; }
+        curBuf.push(tLine);
       } else {
         textLines.push(rawLine);
+        if (line === "" && curKind !== "text") continue;
+        if (curKind !== "text") { flushBlock(); curKind = "text"; }
+        curBuf.push(rawLine);
       }
     }
+    flushBlock();
     return {
+      blocks,
       toolCalls,
       thinking: thinkingLines.join("\n"),
       text: textLines.join("\n")
@@ -3248,7 +3280,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const stream = parseLiveRunStream(raw);
     Object.assign(msg, {liveOutput:raw, liveHeadline:run.output_headline,
       text:stream.text || run.output_headline || (run.case_id ? `${run.case_id} 처리 중입니다...` : "응답을 정리하는 중입니다..."),
-      toolCalls:stream.toolCalls, thinking:stream.thinking, cacheUsage:usage});
+      toolCalls:stream.toolCalls, thinking:stream.thinking, streamBlocks:stream.blocks, cacheUsage:usage});
     if (fresh) appendDockMessage(seatId, msg);
     else replaceDockMessage(seatId, msg);
   }
@@ -4894,22 +4926,23 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
       item.append(head);
 
-      if (parsed.thinking) {
-        const firstLine = parsed.thinking.split("\n").map(s => s.trim()).find(Boolean) || "";
+      const appendThinkingBlock = (parent, thinkingText) => {
+        if (!thinkingText) return;
+        const firstLine = thinkingText.split("\n").map(s => s.trim()).find(Boolean) || "";
         const prev = firstLine.length > 68 ? firstLine.slice(0, 67) + "…" : firstLine;
-        item.append(createDockFold({
+        parent.append(createDockFold({
           kind: "thinking",
           title: "생각 과정",
           preview: prev,
-          bodyText: parsed.thinking,
+          bodyText: thinkingText,
           isMarkdown: true
         }));
-      }
-
-      if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+      };
+      const appendToolCallsBlock = (parent, lines) => {
+        if (!Array.isArray(lines) || lines.length === 0) return;
         const toolsWrap = document.createElement("div");
         toolsWrap.className = "dock-tools-list";
-        for (const line of msg.toolCalls) {
+        for (const line of lines) {
           const tc = parseToolCallLine(line);
           const previewSrc = tc.args || tc.out || "";
           const preview = previewSrc.length > 60 ? previewSrc.slice(0, 59) + "…" : previewSrc;
@@ -4925,15 +4958,35 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             failed: tc.failed
           }));
         }
-        item.append(toolsWrap);
-      }
+        parent.append(toolsWrap);
+      };
 
-      if (msg.pending || msg.error) {
-        body.textContent = msg.text;
+      const hasStreamBlocks = !msg.error && Array.isArray(msg.streamBlocks) && msg.streamBlocks.length > 0;
+      if (hasStreamBlocks) {
+        for (const blk of msg.streamBlocks) {
+          if (!blk || !blk.kind) continue;
+          if (blk.kind === "thinking") {
+            appendThinkingBlock(item, blk.text);
+          } else if (blk.kind === "tool") {
+            appendToolCallsBlock(item, blk.lines);
+          } else if (blk.kind === "text" && blk.text) {
+            const segBody = document.createElement("div");
+            segBody.className = "dock-msg-body";
+            renderDockMarkdown(segBody, blk.text);
+            item.append(segBody);
+          }
+        }
       } else {
-        renderDockMarkdown(body, parsed.answer);
+        appendThinkingBlock(item, parsed.thinking);
+        appendToolCallsBlock(item, msg.toolCalls);
+
+        if (msg.pending || msg.error) {
+          body.textContent = msg.text;
+        } else {
+          renderDockMarkdown(body, parsed.answer);
+        }
+        item.append(body);
       }
-      item.append(body);
 
       if (msg.pending) {
         const bar = document.createElement("md-linear-progress");
@@ -5479,6 +5532,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           if (Array.isArray(res?.tool_calls) && res.tool_calls.length > 0) {
             pendingMsg.toolCalls = res.tool_calls;
           }
+          pendingMsg.streamBlocks = Array.isArray(res?.stream_blocks) && res.stream_blocks.length > 0
+            ? res.stream_blocks
+            : null;
           if (res?.cache_usage) pendingMsg.cacheUsage = res.cache_usage;
           if (!dockOpen || dockSeatId !== targetSeatId) {
             dockUnreadBySeat[targetSeatId] = (dockUnreadBySeat[targetSeatId] || 0) + 1;
