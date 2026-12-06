@@ -498,21 +498,16 @@ public class Inbox implements EntryPoint {
                 Host.resolve(caseId, id, key, label, snapshot, evidenceTokens.getOrDefault(cardKey, ""));
             });
         }
-        if (!clarifySecondary.isEmpty()) {
-            HTMLElement secBar = add(optionsStack, "div", "");
-            secBar.className = "inbox-clarify-secondary";
+        List<JSONValue> sysActions = values(row, "system_actions");
+        if (!clarifySecondary.isEmpty() || !sysActions.isEmpty()) {
+            divider(c);
+            HTMLElement controls = add(c, "footer", "");
             for (JSONObject opt : clarifySecondary) {
                 String key = str(opt, "option_id");
                 String label = str(opt, "label");
-                HTMLElement btn = add(secBar, "md-outlined-button", label);
-                Icons.slot(btn, "icon", "complete_without_changes".equals(key) ? Icons.CHECK : Icons.ARROW_RIGHT);
-                btn.addEventListener("click", evt -> Host.resolveQuick(caseId, id, key, snapshot, ""));
+                actionWithIcon(controls, label, () -> Host.resolveQuick(caseId, id, key, snapshot, ""), false,
+                        "complete_without_changes".equals(key) ? Icons.CHECK : Icons.ARROW_RIGHT, false);
             }
-        }
-        List<JSONValue> sysActions = values(row, "system_actions");
-        if (!sysActions.isEmpty()) {
-            divider(c);
-            HTMLElement controls = add(c, "footer", "");
             for (JSONValue item : sysActions) {
                 String key = item.isString().stringValue();
                 String label = key.equals("defer")
