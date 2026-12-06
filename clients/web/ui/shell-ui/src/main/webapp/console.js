@@ -1266,6 +1266,15 @@
     $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.deploy","배포를 실행합니다: ")+label;
     openConfirm("shell.confirm.deploy_title", "배포 실행 확인", "shell.apply.deploy", "배포 실행");
   }
+  function mergeReleasePRs(releaseId, prNumber, mergeMethod, label) {
+    if (submitting || pending || (!manager && !["admin","operator"].includes(workspaceRole)) || zone!=="secure") return;
+    const num = Number(prNumber) || 0;
+    const method = String(mergeMethod || "squash").trim() || "squash";
+    pending = {kind:"merge_release_prs", releaseId, prNumber: num, mergeMethod: method};
+    const scope = num > 0 ? ("PR #" + num) : t("releases.prMergeAllScope", "포함된 모든 미머지 PR");
+    $("confirm-body").textContent = releaseId + "\n" + scope + " (" + method + ") — " + (label || "") + "\n" + t("shell.confirm.merge_prs_desc", "머지 완료 후 최신 커밋 SHA로 candidate_sha를 자동 갱신합니다.");
+    openConfirm("shell.confirm.merge_prs_title", "릴리즈 PR 머지 확인", "shell.apply.merge_prs", "PR 머지 실행");
+  }
   function rollbackRelease(releaseId,label) {
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
     pending={kind:"rollback", releaseId, reason:"운영 콘솔 긴급 롤백"};
@@ -2666,6 +2675,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         const body = action.stageId ? {stage_id: action.stageId} : {};
         const result=await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/deploy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.released === false ? t("releases.deploying","배포 반영 확인 중") : (action.stageId ? t("shell.done.deploy_stage","스테이지 배포를 완료했습니다 ({id} / {stage}).",{id:action.releaseId, stage:action.stageId}) : t("shell.done.deploy","릴리즈 배포를 기록했습니다 ({id}).",{id:action.releaseId})), false, true, "success");}
+      } else if (action.kind==="merge_release_prs") {
+        const body = {merge_method: action.mergeMethod || "squash"};
+        if (action.prNumber > 0) body.pr_number = action.prNumber;
+        const result = await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/merge-prs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+        if (current===epoch) {
+          await refresh();
+          if (current===epoch) {
+            const count = Array.isArray(result.merged) ? result.merged.filter(m => m && m.merged).length : 0;
+            const sha = result.candidate_sha ? String(result.candidate_sha).slice(0, 7) : "";
+            const msg = sha
+              ? t("shell.done.merge_prs_sha", "PR {count}건 머지 완료 · candidate_sha 갱신 ({sha})", {count, sha})
+              : t("shell.done.merge_prs", "PR {count}건 머지를 완료했습니다.", {count});
+            showNotice(msg, false, true, "success");
+          }
+        }
       } else if (action.kind==="rollback") {
         const result=await request("/api/releases/"+encodeURIComponent(action.releaseId)+"/rollback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:action.reason})});
         if (current===epoch) {await refresh(); if(current===epoch) showNotice(result.rolled_back === false ? t("releases.rollingBack","롤백 반영 확인 중") : t("shell.done.rollback","릴리즈 롤백을 기록했습니다 ({id}).",{id:action.releaseId}), false, true, "success");}
@@ -5468,7 +5492,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     getTheme: () => effectiveTheme(),
     toggleTheme,
     syncPreferenceControls: applyStaticLabels,
-    resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, rollbackRelease,
+    resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, rollbackRelease,
     exportRetro, publishCaseReport, publishReleaseDoc,
     startReleaseTests:id=>postManagerAction("/api/releases/"+encodeURIComponent(id)+"/tests",{},{
       workspaceCreate:Boolean(workspaceID),

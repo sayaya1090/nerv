@@ -274,6 +274,18 @@ type HandoffResult struct {
 	Commit string `json:"commit,omitempty"`
 }
 
+// CasePullRequest records a Pull Request / Merge Request opened or linked for a Case.
+type CasePullRequest struct {
+	Connector  string `json:"connector,omitempty"`
+	Repo       string `json:"repo,omitempty"`
+	Number     int    `json:"number"`
+	URL        string `json:"url,omitempty"`
+	HeadBranch string `json:"head_branch,omitempty"`
+	BaseBranch string `json:"base_branch,omitempty"`
+	HeadSHA    string `json:"head_sha,omitempty"`
+	Title      string `json:"title,omitempty"`
+}
+
 type Case struct {
 	ProjectID       string                  `json:"project_id,omitempty"`
 	WorkspaceID     string                  `json:"workspace_id,omitempty"`
@@ -288,6 +300,7 @@ type Case struct {
 	ExternalURL     string                  `json:"external_url,omitempty"`
 	ExternalPRRefs  []string                `json:"external_pr_refs,omitempty"`
 	ExternalPRURLs  map[string]string       `json:"external_pr_urls,omitempty"`
+	PullRequests    []CasePullRequest       `json:"pull_requests,omitempty"`
 	Zone            zone.Zone               `json:"zone"`
 	State           HillState               `json:"state"`
 	Interrupted     bool                    `json:"interrupted,omitempty"`

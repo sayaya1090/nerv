@@ -160,7 +160,7 @@ public class Releases implements EntryPoint {
                 rs.put("test_schedule", ms);
                 item.put("release", rs);
             }
-            for (String k : new String[]{"stage_readiness", "readiness", "deploy_approval_requested", "ci_report", "gitops_report", "canary_report", "published_docs", "approved_waive_decisions"}) {
+            for (String k : new String[]{"stage_readiness", "readiness", "deploy_approval_requested", "ci_report", "pr_report", "gitops_report", "canary_report", "published_docs", "approved_waive_decisions"}) {
                 if (row.get(k) != null) item.put(k, row.get(k));
             }
             out.set(idx++, item);
@@ -3738,6 +3738,7 @@ public class Releases implements EntryPoint {
             field(c, Labels.t("releases.target", "릴리즈 저장소"), str(r, "target_repo_id"));
         }
         externalLinks(c, values(row, "external_links"));
+        renderReleasePRGate(c, relId, state, canManage, obj(row, "pr_report"));
         renderCIReport(c, filterCIReportForStage(obj(row, "ci_report"), r, cardStage, !blockedUps.isEmpty()));
         renderGitOpsReport(c, obj(row, "gitops_report"));
         JSONObject rollout = obj(obj(r, "deployment"), "rollout");
@@ -3833,6 +3834,151 @@ public class Releases implements EntryPoint {
                 } else if (canRollback) {
                     actionWithIcon(controls, Labels.t("releases.s043", "긴급 롤백 실행"), () -> Host.rollbackRelease(relId, relLabel), false, Icons.ROTATE_LEFT, false);
                 }
+            }
+        }
+    }
+
+    private void renderReleasePRGate(HTMLElement card, String relId, String relState, boolean canManage, JSONObject prRep) {
+        if (prRep == null) return;
+        List<JSONObject> prs = objects(prRep, "pull_requests");
+        if (prs.isEmpty()) return;
+        int openCount = (int) num(prRep, "open_count");
+        int mergedCount = (int) num(prRep, "merged_count");
+        int conflictCount = (int) num(prRep, "conflict_count");
+        boolean allMerged = bool(prRep, "all_merged");
+        boolean deployable = !"released".equals(relState) && !"rolled_back".equals(relState)
+                && !"deploying".equals(relState) && !"rolling_back".equals(relState);
+
+        HTMLElement box = add(card, "div", "");
+        box.className = "inquiry-box release-pr-gate-box";
+        box.style.setProperty("margin", "8px 0");
+        box.style.setProperty("padding", "10px 12px");
+
+        HTMLElement head = add(box, "div", "");
+        head.style.setProperty("display", "flex");
+        head.style.setProperty("align-items", "center");
+        head.style.setProperty("justify-content", "space-between");
+        head.style.setProperty("gap", "8px");
+        head.style.setProperty("flex-wrap", "wrap");
+
+        String summaryBadge = allMerged
+                ? Labels.t("releases.prAllMerged", "PR 모두 머지됨") + " (" + mergedCount + "/" + prs.size() + ")"
+                : Labels.t("releases.prOpenCount", "미머지 PR") + " " + openCount + "건"
+                    + (conflictCount > 0 ? " · 충돌 " + conflictCount + "건" : "");
+        HTMLElement title = add(head, "strong", Labels.t("releases.prGateTitle", "포함 케이스 PR 머지 게이트") + " — " + summaryBadge);
+        title.style.setProperty("font-size", "0.84rem");
+
+        if (canManage && deployable && openCount > 0 && conflictCount == 0) {
+            HTMLElement mergeAllBtn = actionWithIcon(head,
+                    Labels.t("releases.prMergeAll", "미머지 PR 일괄 머지 + SHA 갱신"),
+                    () -> Host.mergeReleasePRs(relId, 0, "squash", openCount + "건 일괄 머지"),
+                    true, Icons.CODE_BRANCH, false);
+            mergeAllBtn.id = "merge-all-prs-btn";
+        }
+
+        HTMLElement list = add(box, "div", "");
+        list.style.setProperty("display", "flex");
+        list.style.setProperty("flex-direction", "column");
+        list.style.setProperty("gap", "6px");
+        list.style.setProperty("margin-top", "8px");
+
+        for (JSONObject pr : prs) {
+            String cid = str(pr, "case_id");
+            int number = (int) num(pr, "number");
+            String prUrl = str(pr, "url");
+            String prState = str(pr, "state");
+            boolean merged = bool(pr, "merged");
+            boolean draft = bool(pr, "draft");
+            boolean hasConflict = pr.containsKey("mergeable") && pr.get("mergeable").isBoolean() != null
+                    && !pr.get("mergeable").isBoolean().booleanValue();
+            String headBr = str(pr, "head_branch");
+            String baseBr = str(pr, "base_branch");
+            String ciStatus = str(pr, "ci_status");
+            String ciSummary = str(pr, "ci_summary");
+            String errMsg = str(pr, "error");
+
+            HTMLElement rowEl = add(list, "div", "");
+            rowEl.className = "release-pr-row";
+            rowEl.style.setProperty("display", "flex");
+            rowEl.style.setProperty("align-items", "center");
+            rowEl.style.setProperty("justify-content", "space-between");
+            rowEl.style.setProperty("gap", "8px");
+            rowEl.style.setProperty("flex-wrap", "wrap");
+            rowEl.style.setProperty("font-size", "0.82rem");
+
+            HTMLElement left = add(rowEl, "div", "");
+            left.style.setProperty("display", "flex");
+            left.style.setProperty("align-items", "center");
+            left.style.setProperty("gap", "6px");
+            left.style.setProperty("flex-wrap", "wrap");
+
+            if (!cid.isEmpty()) {
+                HTMLElement cidPill = add(left, "span", cid);
+                cidPill.className = "tone-info";
+                cidPill.style.setProperty("padding", "2px 6px");
+                cidPill.style.setProperty("border-radius", "6px");
+                cidPill.style.setProperty("font-weight", "600");
+            }
+            if (!prUrl.isEmpty()) {
+                HTMLElement link = add(left, "a", "PR #" + number);
+                link.setAttribute("href", prUrl);
+                link.setAttribute("target", "_blank");
+                link.setAttribute("rel", "noopener noreferrer");
+                link.style.setProperty("font-weight", "600");
+            } else {
+                add(left, "strong", "PR #" + number);
+            }
+            if (!headBr.isEmpty() && !baseBr.isEmpty()) {
+                add(left, "span", headBr + " → " + baseBr).style.setProperty("opacity", "0.8");
+            }
+
+            String stateLabel;
+            String stateTone;
+            if (merged) {
+                stateLabel = "머지 완료";
+                stateTone = "tone-done";
+            } else if (!errMsg.isEmpty()) {
+                stateLabel = "조회 오류";
+                stateTone = "tone-error";
+            } else if ("open".equals(prState) && hasConflict) {
+                stateLabel = "병합 충돌";
+                stateTone = "tone-error";
+            } else if ("open".equals(prState) && draft) {
+                stateLabel = "Draft";
+                stateTone = "tone-warn";
+            } else if ("open".equals(prState)) {
+                stateLabel = "미머지 (open)";
+                stateTone = "tone-warn";
+            } else if ("closed".equals(prState)) {
+                stateLabel = "미머지 닫힘";
+                stateTone = "tone-error";
+            } else {
+                stateLabel = prState.isEmpty() ? "미확인" : prState;
+                stateTone = "tone-warn";
+            }
+            HTMLElement stPill = add(left, "span", stateLabel);
+            stPill.className = stateTone;
+            stPill.style.setProperty("padding", "2px 7px");
+            stPill.style.setProperty("border-radius", "999px");
+            stPill.style.setProperty("font-weight", "600");
+
+            if (!merged && !ciStatus.isEmpty() && !"unknown".equals(ciStatus)) {
+                String ciLabel = "CI " + ("passed".equals(ciStatus) ? "통과" : ("failed".equals(ciStatus) ? "실패" : "진행 중"));
+                if (!ciSummary.isEmpty()) ciLabel += " (" + ciSummary + ")";
+                HTMLElement ciPill = add(left, "span", ciLabel);
+                ciPill.className = "passed".equals(ciStatus) ? "tone-done" : ("failed".equals(ciStatus) ? "tone-error" : "tone-active");
+                ciPill.style.setProperty("padding", "2px 7px");
+                ciPill.style.setProperty("border-radius", "999px");
+            }
+
+            if (canManage && deployable && !merged && "open".equals(prState) && !draft && !hasConflict) {
+                final int targetNum = number;
+                final String targetLabel = cid + " PR #" + number;
+                HTMLElement mergeBtn = actionWithIcon(rowEl,
+                        Labels.t("releases.prMergeOne", "머지 (squash)"),
+                        () -> Host.mergeReleasePRs(relId, targetNum, "squash", targetLabel),
+                        false, Icons.CODE_BRANCH, false);
+                mergeBtn.id = "merge-pr-" + number + "-btn";
             }
         }
     }

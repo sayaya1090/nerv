@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
@@ -119,6 +121,26 @@ func (s *Service) deliverCasePR(
 	})
 	if err != nil {
 		return port.CreatedPR{}, fmt.Errorf("PR 생성 실패(%s): %w", conn.Name(), err)
+	}
+	if s.store != nil {
+		if prPayload, mErr := json.Marshal(caseflow.CasePullRequest{
+			Connector:  strings.TrimSpace(conn.Name()),
+			Repo:       strings.TrimSpace(conn.Target()),
+			Number:     created.Number,
+			URL:        strings.TrimSpace(created.URL),
+			HeadBranch: remoteBranch,
+			BaseBranch: baseBranch,
+			HeadSHA:    strings.TrimSpace(committedCell.HeadSHA),
+			Title:      title,
+		}); mErr == nil {
+			_, _ = s.store.AppendCase(ctx, c.ID, ledger.Event{
+				Type:   ledger.CasePRLinked,
+				CaseID: c.ID,
+				Zone:   c.Zone,
+				Actor:  ledger.Actor{Kind: "coordinator", ID: "auto_pr"},
+				Data:   prPayload,
+			})
+		}
 	}
 	headline := fmt.Sprintf("PR #%d 생성 완료 (%s -> %s)", created.Number, remoteBranch, baseBranch)
 	if created.Reused {

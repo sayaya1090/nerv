@@ -1417,6 +1417,9 @@ func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string
 				continue
 			}
 			rep := rel.CheckStageReadiness(stID, stageEnv, issues, resolved)
+			if prRep := s.InspectReleasePRs(ctx, rel); prRep != nil {
+				delivery.ApplyPRReadinessBlockers(&rep, prRep)
+			}
 			if !rep.Ready {
 				continue
 			}
@@ -1577,6 +1580,9 @@ func (s *Service) deployRelease(ctx context.Context, releaseID, candidateSHA, ob
 				rep = rel.CheckStageReadiness(targetStage, stageEnv, issues, snap.resolved)
 			} else {
 				rep = rel.CheckReadiness(issues, snap.resolved)
+			}
+			if prRep := s.InspectReleasePRs(ctx, rel); prRep != nil {
+				delivery.ApplyPRReadinessBlockers(&rep, prRep)
 			}
 			if !rep.Ready {
 				return rel, fmt.Errorf("%w: %s", delivery.ErrReleaseNotReady, strings.Join(rep.Blockers, "; "))

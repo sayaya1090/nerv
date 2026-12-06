@@ -36,6 +36,7 @@ const (
 	ReleaseDeployed         Type = "release.deployed"
 	ReleaseRolledBack       Type = "release.rolled_back"
 	ReleaseDocPublished     Type = "release.doc_published"
+	ReleasePRMerged         Type = "release.pr_merged"
 	RuntimeConfigured       Type = "runtime.configured"
 )
 
@@ -59,6 +60,7 @@ const (
 	HandoffRated              Type = "handoff.rated"
 	DocReferenced             Type = "doc.referenced"
 	RetroExported             Type = "retro.exported"
+	CasePRLinked              Type = "case.pr_linked"
 )
 
 // GlobalFactTypes returns the canonical global ledger vocabulary.
@@ -70,7 +72,7 @@ func GlobalFactTypes() []Type {
 		ArtifactPublished, ArtifactDeclassified, ArtifactDeclassRejected,
 		ArtifactRead, ArtifactStaleMarked,
 		FeedbackRecorded, IssueOpened, IssueUpdated, IssueHandlingSet,
-		ReleasePlanned, ReleaseTestUpdated, ReleaseDeployed, ReleaseRolledBack, ReleaseDocPublished,
+		ReleasePlanned, ReleaseTestUpdated, ReleaseDeployed, ReleaseRolledBack, ReleaseDocPublished, ReleasePRMerged,
 		RuntimeConfigured,
 	}
 }
@@ -82,7 +84,7 @@ func CaseFactTypes() []Type {
 		DecisionRequested, DecisionInquired, DecisionResolved,
 		PactDrafted, PactRevised, PactRatified,
 		CellCheckpoint, CellCompleted, GateEvaluated, HandoffRated, PeerWorkUpdated, AssignmentResultSubmitted,
-		DocReferenced, RetroExported,
+		DocReferenced, RetroExported, CasePRLinked,
 	}
 }
 
