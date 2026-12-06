@@ -41,25 +41,34 @@ type externalIssueCloser interface {
 
 var validSessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
+// InquiryStreamBlock preserves chronological interleaving of thinking, tool calls,
+// and intermediate/final text blocks emitted during an agent turn.
+type InquiryStreamBlock struct {
+	Kind  string   `json:"kind"` // "thinking" | "tool" | "text"
+	Text  string   `json:"text,omitempty"`
+	Lines []string `json:"lines,omitempty"`
+}
+
 // SeatInquiry records a direct free-form consultation turn between an operator and a provisioned Seat.
 type SeatInquiry struct {
-	OutputID      string           `json:"output_id,omitempty"`
-	WorkspaceID   string           `json:"workspace_id,omitempty"`
-	RequestID     string           `json:"request_id,omitempty"`
-	CaseID        string           `json:"case_id,omitempty"`
-	RunID         string           `json:"run_id,omitempty"`
-	Status        string           `json:"status,omitempty"`
-	CacheUsage    *port.CacheUsage `json:"cache_usage,omitempty"`
-	InquiryID     string           `json:"inquiry_id"`
-	SeatID        string           `json:"seat_id"`
-	SessionID     string           `json:"session_id"`
-	Zone          zone.Zone        `json:"zone"`
-	Delegate      string           `json:"delegate"`
-	Question      string           `json:"question"`
-	Answer        string           `json:"answer"`
-	ToolCalls     []string         `json:"tool_calls,omitempty"`
-	Thinking      string           `json:"thinking,omitempty"`
-	UICommands    []UICommand      `json:"ui_commands,omitempty"`
+	OutputID      string               `json:"output_id,omitempty"`
+	WorkspaceID   string               `json:"workspace_id,omitempty"`
+	RequestID     string               `json:"request_id,omitempty"`
+	CaseID        string               `json:"case_id,omitempty"`
+	RunID         string               `json:"run_id,omitempty"`
+	Status        string               `json:"status,omitempty"`
+	CacheUsage    *port.CacheUsage     `json:"cache_usage,omitempty"`
+	InquiryID     string               `json:"inquiry_id"`
+	SeatID        string               `json:"seat_id"`
+	SessionID     string               `json:"session_id"`
+	Zone          zone.Zone            `json:"zone"`
+	Delegate      string               `json:"delegate"`
+	Question      string               `json:"question"`
+	Answer        string               `json:"answer"`
+	ToolCalls     []string             `json:"tool_calls,omitempty"`
+	Thinking      string               `json:"thinking,omitempty"`
+	StreamBlocks  []InquiryStreamBlock `json:"stream_blocks,omitempty"`
+	UICommands    []UICommand          `json:"ui_commands,omitempty"`
 	ChangeTarget  string           `json:"change_target,omitempty"`
 	ChangeSummary string           `json:"change_summary,omitempty"`
 	ChangePath    string           `json:"change_path,omitempty"`
@@ -1514,6 +1523,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	var answer, consultErrStr string
 	var toolCalls []string
 	var thinkingText string
+	var timelineLines []string
 	var uiCommands []UICommand
 	var mcpChange *mcpChangeRecord
 	source := "runtime_unavailable"
@@ -1571,6 +1581,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					var toolBuf strings.Builder
 					var capturedTools []string
 					var capturedThinking []string
+					var capturedTimeline []string
 					secrets := s.collectRuntimeSecretLiterals()
 					runCtx, finishRun := s.registerActiveRun(ctx, ActiveRunInfo{
 						WorkspaceID: scope.WorkspaceID, RequestID: requestID,
@@ -1588,6 +1599,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						toolMu.Lock()
 						if len(capturedTools) < 64 {
 							capturedTools = append(capturedTools, redacted)
+						}
+						if len(capturedTimeline) < 600 {
+							capturedTimeline = append(capturedTimeline, redacted)
 						}
 						toolMu.Unlock()
 						s.UpdateActiveRunOutput(inqID, redacted+"\n")
@@ -1653,9 +1667,14 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 							if nl < 0 {
 								break
 							}
-							line := strings.TrimSpace(cur[:nl])
+							rawLine := cur[:nl]
+							line := strings.TrimSpace(rawLine)
 							toolBuf.Reset()
 							toolBuf.WriteString(cur[nl+1:])
+							redactedRaw := zone.RedactSecrets(strings.TrimRight(rawLine, "\r"), secrets...)
+							if len(capturedTimeline) < 600 {
+								capturedTimeline = append(capturedTimeline, redactedRaw)
+							}
 							if len(capturedTools) < 64 && (strings.HasPrefix(line, "[tool] ") || strings.HasPrefix(line, "[cmd] ") || strings.HasPrefix(line, "[tool:fail] ")) {
 								capturedTools = append(capturedTools, zone.RedactSecrets(line, secrets...))
 							} else if strings.HasPrefix(line, "[thinking] ") && len(capturedThinking) < 120 {
@@ -1673,10 +1692,17 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 						}
 					})
 					toolMu.Lock()
-					if tail := strings.TrimSpace(toolBuf.String()); len(capturedTools) < 64 && (strings.HasPrefix(tail, "[tool] ") || strings.HasPrefix(tail, "[cmd] ")) {
-						capturedTools = append(capturedTools, zone.RedactSecrets(tail, secrets...))
+					if tail := strings.TrimSpace(toolBuf.String()); tail != "" {
+						redactedTail := zone.RedactSecrets(tail, secrets...)
+						if len(capturedTimeline) < 600 {
+							capturedTimeline = append(capturedTimeline, redactedTail)
+						}
+						if len(capturedTools) < 64 && (strings.HasPrefix(tail, "[tool] ") || strings.HasPrefix(tail, "[cmd] ") || strings.HasPrefix(tail, "[tool:fail] ")) {
+							capturedTools = append(capturedTools, redactedTail)
+						}
 					}
 					toolCalls = append([]string(nil), capturedTools...)
+					timelineLines = append([]string(nil), capturedTimeline...)
 					if len(capturedThinking) > 0 {
 						thinkingText = strings.Join(capturedThinking, "\n")
 					}
@@ -1728,22 +1754,24 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		}
 	}
 
+	streamBlocks := buildInquiryStreamBlocks(timelineLines, answer)
 	inq := SeatInquiry{
-		WorkspaceID: scope.WorkspaceID, RequestID: requestID, RunID: inqID,
-		CacheUsage: cacheUsage,
-		InquiryID:  inqID,
-		SeatID:     st.SeatID,
-		SessionID:  sessID,
-		Zone:       st.Zone,
-		Delegate:   recordedDelegate,
-		Question:   q,
-		Answer:     answer,
-		ToolCalls:  toolCalls,
-		Thinking:   thinkingText,
-		UICommands: uiCommands,
-		Source:     source,
-		Error:      consultErrStr,
-		AskedAt:    time.Now().Format(time.RFC3339),
+		WorkspaceID:  scope.WorkspaceID, RequestID: requestID, RunID: inqID,
+		CacheUsage:   cacheUsage,
+		InquiryID:    inqID,
+		SeatID:       st.SeatID,
+		SessionID:    sessID,
+		Zone:         st.Zone,
+		Delegate:     recordedDelegate,
+		Question:     q,
+		Answer:       answer,
+		ToolCalls:    toolCalls,
+		Thinking:     thinkingText,
+		StreamBlocks: streamBlocks,
+		UICommands:   uiCommands,
+		Source:       source,
+		Error:        consultErrStr,
+		AskedAt:      time.Now().Format(time.RFC3339),
 	}
 	if mcpChange != nil {
 		inq.ChangeTarget = mcpChange.Target
@@ -1917,4 +1945,95 @@ func (s *Service) readSeatInquiriesForSeat(z zone.Zone, seatID string) []SeatInq
 		}
 	}
 	return out
+}
+
+func buildInquiryStreamBlocks(timeline []string, finalAnswer string) []InquiryStreamBlock {
+	if len(timeline) == 0 {
+		return nil
+	}
+	var blocks []InquiryStreamBlock
+	curKind := ""
+	var curBuf []string
+	flush := func() {
+		if curKind == "" || len(curBuf) == 0 {
+			curKind = ""
+			curBuf = nil
+			return
+		}
+		switch curKind {
+		case "tool":
+			blocks = append(blocks, InquiryStreamBlock{Kind: "tool", Lines: slices.Clone(curBuf)})
+		case "thinking":
+			if joined := strings.TrimSpace(strings.Join(curBuf, "\n")); joined != "" {
+				blocks = append(blocks, InquiryStreamBlock{Kind: "thinking", Text: joined})
+			}
+		case "text":
+			if joined := strings.TrimSpace(strings.Join(curBuf, "\n")); joined != "" {
+				blocks = append(blocks, InquiryStreamBlock{Kind: "text", Text: joined})
+			}
+		}
+		curKind = ""
+		curBuf = nil
+	}
+	for _, rawLine := range timeline {
+		trimmed := strings.TrimSpace(rawLine)
+		switch {
+		case strings.HasPrefix(trimmed, "[tool] "), strings.HasPrefix(trimmed, "[tool:fail] "), strings.HasPrefix(trimmed, "[cmd] "):
+			if curKind != "tool" {
+				flush()
+				curKind = "tool"
+			}
+			if len(curBuf) == 0 || curBuf[len(curBuf)-1] != trimmed {
+				curBuf = append(curBuf, trimmed)
+			}
+		case strings.HasPrefix(trimmed, "[thinking] "):
+			tLine := strings.TrimPrefix(trimmed, "[thinking] ")
+			if curKind != "thinking" {
+				flush()
+				curKind = "thinking"
+			}
+			curBuf = append(curBuf, tLine)
+		default:
+			if trimmed == "" && curKind != "text" {
+				continue
+			}
+			if curKind != "text" {
+				flush()
+				curKind = "text"
+			}
+			curBuf = append(curBuf, rawLine)
+		}
+	}
+	flush()
+
+	hasTool := false
+	hasText := false
+	lastTextIdx := -1
+	for i, b := range blocks {
+		if b.Kind == "tool" {
+			hasTool = true
+		} else if b.Kind == "text" {
+			hasText = true
+			lastTextIdx = i
+		}
+	}
+	// Only persist stream_blocks when tools and text are interleaved (or multiple blocks exist),
+	// keeping simple text-only inquiries compact.
+	if !hasTool {
+		return nil
+	}
+	cleanAnswer := strings.TrimSpace(finalAnswer)
+	if cleanAnswer != "" {
+		if !hasText {
+			blocks = append(blocks, InquiryStreamBlock{Kind: "text", Text: cleanAnswer})
+		} else if lastTextIdx >= 0 {
+			lastTxt := strings.TrimSpace(blocks[lastTextIdx].Text)
+			// If the final answer wasn't streamed at the end (e.g. only intermediate text before last tool),
+			// append it as the final text block.
+			if lastTextIdx < len(blocks)-1 && !strings.HasSuffix(lastTxt, cleanAnswer) && !strings.Contains(cleanAnswer, lastTxt) {
+				blocks = append(blocks, InquiryStreamBlock{Kind: "text", Text: cleanAnswer})
+			}
+		}
+	}
+	return blocks
 }
