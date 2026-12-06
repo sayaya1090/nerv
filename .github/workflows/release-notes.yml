@@ -1,0 +1,71 @@
+# nerv-post-prod(post_release) 스테이지의 release-notes-generate 게이트와 연동합니다.
+# docs/templates/release-notes.md 템플릿과 Git 커밋 이력으로 release-notes.md를 생성하고,
+# NERV FetchReleaseArtifact("release-notes:release-notes.md")가 /hub로 자동 수집할 수 있도록 업로드합니다.
+name: release-notes
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "릴리즈 버전 (예: v0.3.0)"
+        required: false
+        default: ""
+      stage:
+        description: "배포 스테이지 ID"
+        required: false
+        default: "nerv-post-prod"
+      sha:
+        description: "대상 배포 커밋 SHA (비우면 현재 ref HEAD 사용)"
+        required: false
+        default: ""
+      previous_tag:
+        description: "비교 기준 직전 태그/커밋 (비우면 직전 v* 태그 자동 탐색)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-notes-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Generate release notes from template
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_STAGE: ${{ inputs.stage }}
+          INPUT_SHA: ${{ inputs.sha }}
+          INPUT_PREVIOUS_TAG: ${{ inputs.previous_tag }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 scripts/generate-release-notes.py \
+            --template docs/templates/release-notes.md \
+            --output release-notes.md \
+            --version "${INPUT_VERSION}" \
+            --stage "${INPUT_STAGE}" \
+            --sha "${INPUT_SHA}" \
+            --previous-tag "${INPUT_PREVIOUS_TAG}" \
+            --repo "${GITHUB_REPOSITORY}"
+
+      - name: Publish preview to GitHub Step Summary
+        run: cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release-notes artifact for NERV Hub
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+          retention-days: 90
