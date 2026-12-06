@@ -1105,6 +1105,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			}
 		}
 	}
+	sections = append(sections, "사용자 확인이나 방향 선택이 필요하면 일반 텍스트로만 묻고 종료하지 말고, 가능한 경우 구조화된 질문 도구(ask_user 등)로 구체적인 선택지 2~3개를 제시해 바로 선택받을 수 있게 하세요.")
 	directPrompt := strings.Join(sections, "\n\n")
 
 	if !s.CanSeatExecuteCaseAutonomously(seat) {
@@ -2668,6 +2669,47 @@ func (s *Service) EscalateCaseForAgentClarify(
 		excerpt = "담당 에이전트가 추가 확인 또는 지시를 요청하며 대기 중입니다."
 	}
 	decID := fmt.Sprintf("dec_clarify_%s_%x", strings.ToLower(sanitizeSeatFilename(c.ID)), time.Now().UTC().UnixNano()&0xffffff)
+	ref := caseflow.NativeQuestionRef{
+		NextTurn:  true,
+		StepID:    "case_solve",
+		SessionID: sessID,
+	}
+	if len(refs) == 1 {
+		ref = refs[0]
+		ref.NextTurn = true
+		if strings.TrimSpace(ref.SessionID) == "" {
+			ref.SessionID = sessID
+		}
+	}
+
+	var opts []caseflow.DecisionOption
+	var approveOpts []string
+	if extracted := s.extractClarifyChoicesWithJudge(ctx, c.Zone, c.Goal, excerpt); len(extracted) > 0 {
+		for i, label := range extracted {
+			optID := fmt.Sprintf("answer_%d", i+1)
+			opts = append(opts, caseflow.DecisionOption{
+				OptionID: optID,
+				Label:    label,
+			})
+			approveOpts = append(approveOpts, optID)
+		}
+	}
+	opts = append(opts,
+		caseflow.DecisionOption{
+			OptionID: "answer_text",
+			Label:    "직접 답변 입력 후 재개",
+		},
+		caseflow.DecisionOption{
+			OptionID: "resume_autonomous",
+			Label:    "추가 답변 없이 그대로 재개",
+		},
+		caseflow.DecisionOption{
+			OptionID: "complete_without_changes",
+			Label:    "코드 변경 없이 완료 처리",
+		},
+	)
+	approveOpts = append(approveOpts, "answer_text", "resume_autonomous", "complete_without_changes")
+
 	dec := caseflow.DecisionItem{
 		DecisionID:       decID,
 		Zone:             c.Zone,
@@ -2676,31 +2718,14 @@ func (s *Service) EscalateCaseForAgentClarify(
 		RiskTier:         caseflow.RiskLow,
 		RefID:            seatID,
 		BlockingCase:     true,
-		Headline:         fmt.Sprintf("담당 에이전트(%s) 확인 및 입력 대기: %s", seatID, compactOneLineTitle(c.Goal, 72)),
-		BlockingImpact:   "결정 수신함에서 에이전트에게 답변한 뒤 자율 수행을 재개하거나, 코드 변경 없이 완료 처리할 수 있습니다",
+		NativeQuestion:   &ref,
+		Headline:         fmt.Sprintf("담당 에이전트(%s) 확인 요청: %s", seatID, compactOneLineTitle(c.Goal, 72)),
+		BlockingImpact:   "답변을 선택하거나 직접 입력하면 같은 세션에서 자율 수행이 이어집니다",
 		TriedAndEvidence: []string{excerpt},
-		Options: []caseflow.DecisionOption{
-			{
-				OptionID:        "resume_autonomous",
-				Label:           "(권장) 답변 및 지시 반영해 수행 재개",
-				ExpectedOutcome: "수신함 문답 및 추가 지시를 동일 세션에 포함하여 담당 에이전트 자율 수행을 즉시 이어갑니다",
-				Risk:            "추가 토큰 소모",
-			},
-			{
-				OptionID:        "complete_without_changes",
-				Label:           "코드 변경 불필요 - 이대로 완료 처리",
-				ExpectedOutcome: "추가 코드 패치 없이 케이스를 검증 완료(Verified) 상태로 마무리합니다",
-				Risk:            "저장소 커밋 없음",
-			},
-		},
-		ApproveOptions: []string{"resume_autonomous", "complete_without_changes"},
-		SystemActions:  []string{"defer", "abort_case"},
-		Recommendation: "resume_autonomous",
-	}
-	if len(refs) == 1 {
-		dec.NativeQuestion = &refs[0]
-		dec.Options = append([]caseflow.DecisionOption{{OptionID: "answer_text", Label: "같은 세션으로 답변하고 재개"}}, dec.Options...)
-		dec.Recommendation = "answer_text"
+		Options:          opts,
+		ApproveOptions:   approveOpts,
+		SystemActions:    []string{"defer", "abort_case"},
+		Recommendation:   "answer_text",
 	}
 	decBytes, _ := json.Marshal(dec)
 	mvBytes, _ := json.Marshal(hillMovedPayload{
@@ -2717,6 +2742,37 @@ func (s *Service) EscalateCaseForAgentClarify(
 		ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes},
 	)
 	return appendErr
+}
+
+func (s *Service) extractClarifyChoicesWithJudge(ctx context.Context, z zone.Zone, goal, excerpt string) []string {
+	j := s.judgeFor(z)
+	if j == nil || strings.TrimSpace(excerpt) == "" {
+		return nil
+	}
+	jCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	prompt := "Extract 2 to 3 concise, concrete action choices for the manager in the same language as the agent message (Korean if Korean). Put each choice label (max 80 chars, no leading numbering) as a string in the 'ids' array. If no clear discrete choices are implied, return an empty ids array."
+	res, err := j.Judge(jCtx, prompt, map[string]any{
+		"goal":          compactOneLineTitle(goal, 160),
+		"agent_message": excerpt,
+	})
+	if err != nil || len(res.IDs) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, 3)
+	out := make([]string, 0, 3)
+	for _, raw := range res.IDs {
+		clean := compactOneLineTitle(raw, 96)
+		if clean == "" || seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, clean)
+		if len(out) >= 3 {
+			break
+		}
+	}
+	return out
 }
 
 // ResolveDefaultBranchForRepo inspects the configured Git repository for `repoID` (or `"default"`) to determine

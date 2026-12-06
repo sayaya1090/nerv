@@ -1736,6 +1736,13 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 		replyNote = s.redactObservabilityText(nativeText[0])
 	} else if fallbackReply != "" {
 		replyNote = s.redactObservabilityText(fallbackReply)
+	} else if decItem.NativeQuestion != nil && decItem.NativeQuestion.NextTurn && strings.HasPrefix(option, "answer_") {
+		for _, opt := range decItem.Options {
+			if opt.OptionID == option && strings.TrimSpace(opt.Label) != "" {
+				replyNote = s.redactObservabilityText(strings.TrimSpace(opt.Label))
+				break
+			}
+		}
 	}
 	resData, _ := json.Marshal(decisionResolvedPayload{CorrectionNote: replyNote,
 		DecisionID:           decisionID,

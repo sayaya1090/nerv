@@ -925,6 +925,13 @@ md-divider {
 .inbox-answer-send {
   align-self: flex-end;
 }
+.inbox-clarify-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
 .inbox-option-detail { min-width: 0; }
 .inbox-option-detail .field:first-child { border-top: none; padding-top: 0; }
 .inbox-option-detail .field:last-child { padding-bottom: 0; }

@@ -398,11 +398,16 @@ public class Inbox implements EntryPoint {
         String snapshot = str(payload, "snapshot_token");
         HTMLElement optionsStack = add(c, "div", "");
         optionsStack.className = "inbox-options-list";
+        List<JSONObject> clarifySecondary = new ArrayList<>();
         int answerIdx = 0;
         for (JSONValue item : values(row, "options")) {
             JSONObject option = item.isObject();
             String key = str(option, "option_id"), label = str(option, "label");
             if (declass && !reviewable && isApprovalChoice(row, key)) continue;
+            if ("agent_clarify".equals(kind) && ("resume_autonomous".equals(key) || "complete_without_changes".equals(key))) {
+                clarifySecondary.add(option);
+                continue;
+            }
             if ("answer_text".equals(key) && "agent_clarify".equals(kind)) {
                 HTMLElement form = add(optionsStack, "div", "");
                 form.className = "inbox-answer-form";
@@ -492,6 +497,17 @@ public class Inbox implements EntryPoint {
                 }
                 Host.resolve(caseId, id, key, label, snapshot, evidenceTokens.getOrDefault(cardKey, ""));
             });
+        }
+        if (!clarifySecondary.isEmpty()) {
+            HTMLElement secBar = add(optionsStack, "div", "");
+            secBar.className = "inbox-clarify-secondary";
+            for (JSONObject opt : clarifySecondary) {
+                String key = str(opt, "option_id");
+                String label = str(opt, "label");
+                HTMLElement btn = add(secBar, "md-outlined-button", label);
+                Icons.slot(btn, "icon", "complete_without_changes".equals(key) ? Icons.CHECK : Icons.ARROW_RIGHT);
+                btn.addEventListener("click", evt -> Host.resolveQuick(caseId, id, key, snapshot, ""));
+            }
         }
         List<JSONValue> sysActions = values(row, "system_actions");
         if (!sysActions.isEmpty()) {
