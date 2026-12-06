@@ -456,6 +456,25 @@ func (g *GitLabConnector) FetchIssueByRef(ctx context.Context, externalRef strin
 	return env, true, nil
 }
 
+// FetchPRByRef fetches a single GitLab Merge Request (opened, closed, or merged) by externalRef
+// (e.g. "gitlab:group/project!14") so already-tracked MR issues stay up to date after merge or close.
+func (g *GitLabConnector) FetchPRByRef(ctx context.Context, externalRef string) (port.ExternalPREnvelope, bool, error) {
+	kind, iid, err := g.parseTargetRef(externalRef)
+	if err != nil || kind != "mr" {
+		return port.ExternalPREnvelope{}, false, nil
+	}
+	encProj := url.PathEscape(g.prof.Repo)
+	u := fmt.Sprintf("%s/projects/%s/merge_requests/%d", g.prof.APIBaseURL, encProj, iid)
+	var mr glMergeRequest
+	if _, _, err := g.doGETPage(ctx, u, &mr); err != nil {
+		return port.ExternalPREnvelope{}, false, err
+	}
+	if mr.IID <= 0 {
+		return port.ExternalPREnvelope{}, false, nil
+	}
+	return g.mapMR(mr), true, nil
+}
+
 func (g *GitLabConnector) mapMR(mr glMergeRequest) port.ExternalPREnvelope {
 	state := "open"
 	switch strings.ToLower(strings.TrimSpace(mr.State)) {

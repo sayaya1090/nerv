@@ -153,14 +153,21 @@ func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncS
 	if err != nil {
 		return SyncSummary{}, err
 	}
-	// Also refresh already-tracked issues for this connector that were omitted from open-only polling
-	// (for example issues closed remotely or missing synced comments from an earlier version).
-	if singleFetcher, ok := conn.(interface {
+	// Also refresh already-tracked issues and PR-backed issues for this connector that were omitted
+	// from open-only polling (for example issues/PRs closed or merged remotely).
+	singleFetcher, hasIssueFetcher := conn.(interface {
 		FetchIssueByRef(context.Context, string) (port.ExternalIssueEnvelope, bool, error)
-	}); ok {
-		seen := make(map[string]bool, len(issues))
+	})
+	prFetcher, hasPRFetcher := conn.(interface {
+		FetchPRByRef(context.Context, string) (port.ExternalPREnvelope, bool, error)
+	})
+	if hasIssueFetcher || hasPRFetcher {
+		seen := make(map[string]bool, len(issues)+len(prs))
 		for _, ei := range issues {
 			seen[strings.TrimSpace(ei.ExternalRef)] = true
+		}
+		for _, pr := range prs {
+			seen[strings.TrimSpace(pr.ExternalRef)] = true
 		}
 		if existing, lErr := s.ListIssues(ctx, conn.Zone()); lErr == nil {
 			var refs []string
@@ -179,8 +186,16 @@ func (s *Service) PullExternalConnector(ctx context.Context, name string) (SyncS
 				if err := ctx.Err(); err != nil {
 					return SyncSummary{}, err
 				}
-				if env, found, err := singleFetcher.FetchIssueByRef(ctx, ref); err == nil && found {
-					issues = append(issues, env)
+				if hasIssueFetcher {
+					if env, found, err := singleFetcher.FetchIssueByRef(ctx, ref); err == nil && found {
+						issues = append(issues, env)
+						continue
+					}
+				}
+				if hasPRFetcher {
+					if prEnv, found, err := prFetcher.FetchPRByRef(ctx, ref); err == nil && found {
+						prs = append(prs, prEnv)
+					}
 				}
 			}
 		}
@@ -343,7 +358,7 @@ func (s *Service) IngestExternalItems(
 			updated.Comments = mergeIssueComments(prev.Comments, ei.Comments, ei.CommentsPartial, ei.CommentsSynced)
 			updated.ExternalPRRefs = mergeUniqueStrings(updated.ExternalPRRefs, ei.LinkedPRRefs)
 			updated.ExternalPRURLs = mergePRURLMap(updated.ExternalPRURLs, updated.ExternalPRRefs, prURLByRef)
-			if ei.State == "closed" && updated.Status != delivery.IssueReleased && updated.Status != delivery.IssueWontFix {
+			if ei.State == "closed" && updated.Status != delivery.IssueReleased && updated.Status != delivery.IssueWontFix && updated.Status != delivery.IssueClosed {
 				if prev.Status != delivery.IssueVerified || !s.isCaseClosedOrVerified(ctx, prev.ActiveCaseID) {
 					updated.ExternallyVerified = true
 				}
@@ -474,7 +489,7 @@ func (s *Service) IngestExternalItems(
 			nextPRURLs := mergePRURLMap(iss.ExternalPRURLs, nextPRs, prURLByRef)
 			nextStatus := iss.Status
 			nextExtVer := iss.ExternallyVerified
-			if pr.State == "merged" && nextStatus != delivery.IssueReleased {
+			if pr.State == "merged" && nextStatus != delivery.IssueReleased && nextStatus != delivery.IssueClosed && nextStatus != delivery.IssueWontFix {
 				if iss.Status != delivery.IssueVerified || !s.isCaseClosedOrVerified(ctx, iss.ActiveCaseID) {
 					nextExtVer = true
 				}
@@ -514,12 +529,18 @@ func (s *Service) IngestExternalItems(
 				}
 				updated.ExternalPRRefs = mergeUniqueStrings(updated.ExternalPRRefs, []string{prRef})
 				updated.ExternalPRURLs = mergePRURLMap(updated.ExternalPRURLs, updated.ExternalPRRefs, prURLByRef)
-				if pr.State == "merged" && updated.Status != delivery.IssueReleased {
+				if pr.State == "merged" && updated.Status != delivery.IssueReleased && updated.Status != delivery.IssueClosed && updated.Status != delivery.IssueWontFix {
 					if prev.Status != delivery.IssueVerified || !s.isCaseClosedOrVerified(ctx, prev.ActiveCaseID) {
 						updated.ExternallyVerified = true
 					}
-					updated.Status = delivery.IssueVerified
-				} else if pr.State == "open" && prev.Status == delivery.IssueVerified && (prev.ExternallyVerified || !s.isCaseClosedOrVerified(ctx, prev.ActiveCaseID)) {
+					if s.isPRLinkedCaseArchived(connZone, updated.ActiveCaseID, pr.LinkedIssueRefs) {
+						updated.Status = delivery.IssueClosed
+					} else {
+						updated.Status = delivery.IssueVerified
+					}
+				} else if pr.State == "closed" && updated.Status != delivery.IssueReleased && updated.Status != delivery.IssueClosed && updated.Status != delivery.IssueWontFix {
+					updated.Status = delivery.IssueClosed
+				} else if pr.State == "open" && (prev.Status == delivery.IssueVerified || prev.Status == delivery.IssueClosed) && (prev.ExternallyVerified || !s.isCaseClosedOrVerified(ctx, prev.ActiveCaseID)) {
 					updated.ExternallyVerified = false
 					if strings.TrimSpace(updated.ActiveCaseID) != "" {
 						updated.Status = delivery.IssueInCase
@@ -563,8 +584,14 @@ func (s *Service) IngestExternalItems(
 				st := delivery.IssueOpen
 				extVer := false
 				if pr.State == "merged" {
-					st = delivery.IssueVerified
+					if s.isPRLinkedCaseArchived(connZone, "", pr.LinkedIssueRefs) {
+						st = delivery.IssueClosed
+					} else {
+						st = delivery.IssueVerified
+					}
 					extVer = true
+				} else if pr.State == "closed" {
+					st = delivery.IssueClosed
 				}
 				newIss := delivery.Issue{
 					IssueID:            issID,
@@ -1270,4 +1297,19 @@ func (s *Service) isCaseClosedOrVerified(ctx context.Context, caseID string) boo
 		return false
 	}
 	return c.State == caseflow.Closed || c.State == caseflow.Verified
+}
+
+func (s *Service) isPRLinkedCaseArchived(z zone.Zone, activeCaseID string, linkedRefs []string) bool {
+	if cid := strings.TrimSpace(activeCaseID); cid != "" {
+		if s.GetCaseArchive(cid, z, z).Archived {
+			return true
+		}
+	}
+	for _, ref := range linkedRefs {
+		clean := strings.TrimSpace(ref)
+		if clean != "" && !strings.ContainsAny(clean, ":#/") && s.GetCaseArchive(clean, z, z).Archived {
+			return true
+		}
+	}
+	return false
 }

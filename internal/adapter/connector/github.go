@@ -456,6 +456,24 @@ func (g *GitHubConnector) FetchIssueByRef(ctx context.Context, externalRef strin
 	return env, true, nil
 }
 
+// FetchPRByRef fetches a single GitHub Pull Request (open, closed, or merged) by externalRef
+// (e.g. "github:owner/repo#14") so already-tracked PR issues stay up to date after merge or close.
+func (g *GitHubConnector) FetchPRByRef(ctx context.Context, externalRef string) (port.ExternalPREnvelope, bool, error) {
+	num, err := g.parseRepoIssueNumber(externalRef)
+	if err != nil {
+		return port.ExternalPREnvelope{}, false, nil
+	}
+	u := fmt.Sprintf("%s/repos/%s/pulls/%d", g.prof.APIBaseURL, g.prof.Repo, num)
+	var pr ghPull
+	if _, err := g.doGETPage(ctx, u, &pr); err != nil {
+		return port.ExternalPREnvelope{}, false, err
+	}
+	if pr.Number <= 0 {
+		return port.ExternalPREnvelope{}, false, nil
+	}
+	return g.mapPull(pr), true, nil
+}
+
 func (g *GitHubConnector) mapPull(pr ghPull) port.ExternalPREnvelope {
 	st := "open"
 	if pr.Merged {
