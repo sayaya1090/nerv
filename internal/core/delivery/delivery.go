@@ -748,16 +748,37 @@ func (r Release) StageBlockedByUpstream(stageID string) bool {
 // CheckStageReadiness evaluates readiness strictly for a single stage in a
 // multi-stage release: only milestones belonging to stageID (and untagged
 // release-wide milestones only on the primary stage) and stageEnv's approval policy are checked.
+// Release-wide TestPlanReview coverage is evaluated against the full release TestSchedule so
+// downstream stages (e.g. prod/post-release) are not falsely blocked when cases are covered
+// by upstream stage verification steps.
 func (r Release) CheckStageReadiness(stageID string, stageEnv DeployEnvironment, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {
 	stageID = strings.TrimSpace(stageID)
 	if stageID == "" {
 		return r.CheckReadiness(issues, resolvedDecisions)
+	}
+	var reviewBlockers []string
+	if rev := r.TestPlanReview; rev != nil {
+		if rev.CandidateSHA == "" || rev.CandidateSHA != r.Deployment.CandidateSHA || (rev.Baseline != "" && rev.Baseline != r.Deployment.RollbackRef) {
+			reviewBlockers = append(reviewBlockers, "기준 리비전 또는 후보 커밋이 변경되었습니다. 테스트 계획을 다시 검토하세요.")
+		}
+		covered := map[string]bool{}
+		for _, m := range r.TestSchedule {
+			for _, id := range m.Covers {
+				covered[id] = true
+			}
+		}
+		for _, id := range append(slices.Clone(r.IncludedCases), r.IncludedIssue...) {
+			if !covered[id] {
+				reviewBlockers = append(reviewBlockers, "검증 단계가 없는 변경: "+id)
+			}
+		}
 	}
 	primaryStage := strings.TrimSpace(r.ProjectID)
 	if primaryStage == "" && len(r.TargetIDs) > 0 {
 		primaryStage = strings.TrimSpace(r.TargetIDs[len(r.TargetIDs)-1])
 	}
 	scoped := r
+	scoped.TestPlanReview = nil
 	var filtered []TestMilestone
 	for _, m := range r.TestSchedule {
 		if m.StageID == stageID || (m.StageID == "" && (len(r.TargetIDs) <= 1 || stageID == primaryStage)) {
@@ -768,7 +789,12 @@ func (r Release) CheckStageReadiness(stageID string, stageEnv DeployEnvironment,
 	if stageEnv != "" {
 		scoped.Deployment.Environment = stageEnv
 	}
-	return scoped.CheckReadiness(issues, resolvedDecisions)
+	rep := scoped.CheckReadiness(issues, resolvedDecisions)
+	if len(reviewBlockers) > 0 {
+		rep.Blockers = append(reviewBlockers, rep.Blockers...)
+		rep.Ready = false
+	}
+	return rep
 }
 
 func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {

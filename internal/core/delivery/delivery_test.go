@@ -305,3 +305,36 @@ func TestCheckStageReadiness_DoesNotDuplicateUntaggedAcrossStages(t *testing.T) 
 		t.Fatalf("expected primary stage st-prod to own untagged milestone (1/1), got %d/%d", prodRep.MilestonesPassed, prodRep.MilestonesTotal)
 	}
 }
+
+func TestCheckStageReadiness_EvaluatesTestPlanReviewAcrossFullRelease(t *testing.T) {
+	sha := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	rel := delivery.Release{
+		ReleaseID:      "REL-REVIEW-MULTI",
+		ProjectID:      "st-stg",
+		TargetIDs:      []string{"st-stg", "st-prod"},
+		IncludedCases:  []string{"CASE-26"},
+		TestPlanReview: &delivery.TestPlanReview{CandidateSHA: sha, Baseline: "HEAD~1"},
+		Deployment: delivery.DeploymentPlan{
+			CandidateSHA:     sha,
+			RollbackRef:      "HEAD~1",
+			DeployDecisionID: "dec_deploy_1",
+		},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "step-1", StageID: "st-stg", Title: "Verify CASE-26", Status: delivery.MilestonePassed, Covers: []string{"CASE-26"}},
+			{MilestoneID: "prod-ci", StageID: "st-prod", Title: "Prod deploy check", Status: delivery.MilestonePassed},
+		},
+	}
+	resolved := map[string]delivery.VerifiedDecision{
+		"dec_deploy_1": {
+			DecisionID:     "dec_deploy_1",
+			Kind:           "deploy_approve",
+			RefID:          "REL-REVIEW-MULTI",
+			SelectedOption: "approve_deploy",
+			TargetSHA:      sha,
+		},
+	}
+	prodRep := rel.CheckStageReadiness("st-prod", delivery.EnvProduction, nil, resolved)
+	if !prodRep.Ready {
+		t.Fatalf("expected st-prod ready when CASE-26 is covered in st-stg, got blockers=%v", prodRep.Blockers)
+	}
+}
