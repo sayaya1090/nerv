@@ -338,7 +338,7 @@
   const pageCleanups = [];
   let cleanupScope = pageCleanups;
   let mountedRoute = "", lastBody = "";
-  let mountedOutput, fetchingOutput;
+  let mountedOutput, fetchingOutput, mountedReleases;
   const panels = new Map();
   let visitedPanels, deferEditingPanel, panelDeferred;
   let editRetry = new AbortController();
@@ -402,6 +402,7 @@
     visitedPanels = undefined;
     mountedOutput = undefined;
     fetchingOutput = undefined;
+    mountedReleases = undefined;
     mountedRoute = "";
     lastBody = "";
     dispose(pageCleanups);
@@ -847,7 +848,7 @@
       const focusCase = motion === "depth-down" ? detail : (motion === "depth-up" ? lastDetail : "");
       const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
-      if (opts.livePulse && !panels.size && hasActiveFormInteractionInView()) {
+      if (opts.livePulse && ((submitting || managerActionQueue.length > 0) || (!panels.size && hasActiveFormInteractionInView()))) {
         if (version === page) {
         navInFlight = false;
         hideProgress();
@@ -860,7 +861,7 @@
       let swapped = false;
       const commitSwap = () => {
         if (page !== version) return;
-        if (opts.livePulse && !panels.size && hasActiveFormInteractionInView()) {
+        if (opts.livePulse && ((submitting || managerActionQueue.length > 0) || (!panels.size && hasActiveFormInteractionInView()))) {
           queueRefresh(300);
           return;
         }
@@ -887,6 +888,7 @@
         drawSnapshot(draw, source, detail, update && opts.livePulse);
         mountedRoute = routeKey;
         mountedOutput = outputView ? {menu:menu.id, body, draw, detail, zone} : undefined;
+        mountedReleases = menu.id === "releases" ? {body, draw, detail, zone} : undefined;
         if (!silent && (menu.id !== lastMenuId || detail !== lastDetail)) {
           window.scrollTo(0, 0);
         }
@@ -988,7 +990,7 @@
   async function refresh(opts = {}) {
     if (!zone) return;
     clearTimeout(refreshTimer); refreshTimer=undefined;
-    if (opts.livePulse && !panels.size && hasActiveFormInteractionInView()) {
+    if (opts.livePulse && ((submitting || managerActionQueue.length > 0) || (!panels.size && hasActiveFormInteractionInView()))) {
       queueRefresh(300);
       return;
     }
@@ -2219,14 +2221,55 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       doneNotice: res => t("shell.done.release_updated", "릴리즈 계획을 수정했습니다 ({id}).", {id: res?.release?.release_id || releaseId})
     });
   }
+  function optimisticUpdateReleaseMilestone(releaseId, milestoneId, patch) {
+    const view = mountedReleases;
+    if (!view || view.zone !== zone || $("nerv-view")?.dataset?.screen !== "releases") return;
+    const rows = Array.isArray(view.body?.releases) ? view.body.releases : [];
+    let changed = false;
+    for (const row of rows) {
+      const rel = row?.release || row;
+      if (!rel || rel.release_id !== releaseId) continue;
+      const sched = Array.isArray(rel.test_schedule) ? rel.test_schedule : [];
+      for (const m of sched) {
+        if (!m || m.milestone_id !== milestoneId) continue;
+        if (patch.status && m.status !== patch.status) { m.status = patch.status; changed = true; }
+        if (patch.artifact_uri) { m.artifact_uri = patch.artifact_uri; changed = true; }
+        if (patch.waive_decision_id) { m.waive_decision_id = patch.waive_decision_id; changed = true; }
+        break;
+      }
+      break;
+    }
+    if (!changed) return;
+    const source = JSON.stringify(view.body);
+    const update = panels.size > 0;
+    if (!update) {
+      runPageCleanups();
+      $("nerv-view").replaceChildren();
+    }
+    $("nerv-view").dataset.screen = "releases";
+    drawSnapshot(view.draw, source, view.detail, false);
+    mountedReleases = view;
+  }
   function updateReleaseMilestone(releaseId, milestoneId, status, artifactUri, waiveDecisionId, evidenceJSON) {
+    const nextStatus = String(status || "").trim();
+    const nextArtifact = String(artifactUri || "").trim();
+    const nextWaive = String(waiveDecisionId || "").trim();
+    const canAct = Boolean(workspaceID) ? ["operator","admin"].includes(workspaceRole) : (manager && zone === "secure");
+    if (canAct && nextStatus) {
+      optimisticUpdateReleaseMilestone(releaseId, milestoneId, {
+        status: nextStatus,
+        artifact_uri: nextArtifact,
+        waive_decision_id: nextWaive
+      });
+    }
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), {
       evidence: evidenceJSON ? JSON.parse(evidenceJSON) : undefined,
-      status: String(status || "").trim(),
-      artifact_uri: String(artifactUri || "").trim(),
-      waive_decision_id: String(waiveDecisionId || "").trim()
+      status: nextStatus,
+      artifact_uri: nextArtifact,
+      waive_decision_id: nextWaive
     }, {
-      workspaceCreate:Boolean(workspaceID), queueable: true, doneNotice: t("shell.done.milestone_updated", "검증 항목 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
+      workspaceCreate:Boolean(workspaceID), queueable: true, refreshOnError: true,
+      doneNotice: t("shell.done.milestone_updated", "검증 항목 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
     });
   }
   function setMilestoneOwner(releaseId, milestoneId, ownerSeat) {
