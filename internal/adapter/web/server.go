@@ -2340,6 +2340,10 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
+	if res.UpdatedSHA && res.TestDispatchError == "" && strings.TrimSpace(res.CandidateSHA) != "" &&
+		(strings.TrimSpace(res.Release.ProjectID) != "" || len(res.Release.TargetIDs) > 0) {
+		s.watchReleaseTests(res.Release.ReleaseID)
+	}
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
 	writeNoStoreJSON(w, http.StatusOK, res)

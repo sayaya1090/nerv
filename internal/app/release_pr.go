@@ -43,11 +43,12 @@ type MergedPRItem struct {
 
 // MergeReleasePRsResult reports the merged PRs, refreshed candidate_sha, and updated PR status report.
 type MergeReleasePRsResult struct {
-	Release      delivery.Release          `json:"release"`
-	Merged       []MergedPRItem            `json:"merged"`
-	CandidateSHA string                    `json:"candidate_sha,omitempty"`
-	UpdatedSHA   bool                      `json:"updated_sha"`
-	PRReport     *delivery.ReleasePRReport `json:"pr_report,omitempty"`
+	Release           delivery.Release          `json:"release"`
+	Merged            []MergedPRItem            `json:"merged"`
+	CandidateSHA      string                    `json:"candidate_sha,omitempty"`
+	UpdatedSHA        bool                      `json:"updated_sha"`
+	PRReport          *delivery.ReleasePRReport `json:"pr_report,omitempty"`
+	TestDispatchError string                    `json:"test_dispatch_error,omitempty"`
 }
 
 // collectCasePullRequests gathers structured PR metadata from a Case, falling back to
@@ -485,12 +486,25 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		}
 	}
 
+	var dispatchErr string
+	if updatedSHA && strings.TrimSpace(updatedRel.Deployment.CandidateSHA) != "" &&
+		(strings.TrimSpace(updatedRel.ProjectID) != "" || len(updatedRel.TargetIDs) > 0) {
+		if dErr := s.StartReleaseTests(ctx, updatedRel.ReleaseID, false); dErr != nil {
+			dispatchErr = dErr.Error()
+		} else if rels, lErr := s.ListReleases(ctx, updatedRel.Zone); lErr == nil {
+			if latest, ok := rels[updatedRel.ReleaseID]; ok {
+				updatedRel = latest
+			}
+		}
+	}
+
 	refreshedPRs := s.InspectReleasePRs(ctx, updatedRel)
 	return MergeReleasePRsResult{
-		Release:      updatedRel,
-		Merged:       mergedItems,
-		CandidateSHA: updatedRel.Deployment.CandidateSHA,
-		UpdatedSHA:   updatedSHA,
-		PRReport:     refreshedPRs,
+		Release:           updatedRel,
+		Merged:            mergedItems,
+		CandidateSHA:      updatedRel.Deployment.CandidateSHA,
+		UpdatedSHA:        updatedSHA,
+		PRReport:          refreshedPRs,
+		TestDispatchError: dispatchErr,
 	}, firstErr
 }
