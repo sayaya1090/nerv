@@ -3,6 +3,8 @@ package app
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -719,6 +721,33 @@ func (s *Service) hasPersistedNativeConsultSession(st archetype.Seat, sessionID 
 		NativeSessionID string `json:"native_session_id"`
 	}
 	return json.Unmarshal(raw, &b) == nil && b.Harness == del && strings.TrimSpace(b.NativeSessionID) != ""
+}
+
+// seatInstructionsForTurn returns seat.Instructions only when they are not yet present in the
+// persisted native session context or have changed since the last delivered digest.
+// Callers must invoke markDelivered() after the delegate turn completes cleanly.
+func (s *Service) seatInstructionsForTurn(st archetype.Seat, sessionID string, resetFresh bool) (string, func()) {
+	inst := strings.TrimSpace(st.Instructions)
+	if inst == "" {
+		return "", func() {}
+	}
+	sessionHome := s.resolveSeatSessionHome(st, sessionID)
+	if sessionHome == "" {
+		return inst, func() {}
+	}
+	sum := sha256.Sum256([]byte(inst))
+	digest := hex.EncodeToString(sum[:])
+	markerPath := filepath.Join(sessionHome, ".nerv-instructions.sha256")
+	if !resetFresh && s.hasPersistedNativeConsultSession(st, sessionID) {
+		if raw, err := os.ReadFile(markerPath); err == nil && strings.TrimSpace(string(raw)) == digest {
+			return "", func() {}
+		}
+	}
+	return inst, func() {
+		if os.MkdirAll(sessionHome, 0o700) == nil {
+			_ = os.WriteFile(markerPath, []byte(digest+"\n"), 0o600)
+		}
+	}
 }
 
 // preparePersistentSeatSessionWorkspace binds read-only `secure` Seat Consult turns directly to the Seat's
@@ -1459,8 +1488,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		return sessionTurns
 	})
 	var contextSections []string
-	if inst := strings.TrimSpace(st.Instructions); inst != "" {
-		contextSections = append(contextSections, inst)
+	instForTurn, markInstDelivered := s.seatInstructionsForTurn(st, sessID, false)
+	if instForTurn != "" {
+		contextSections = append(contextSections, instForTurn)
 	}
 	if caseCtx := s.buildLinkedCaseContextForSession(ctx, st, sessID); caseCtx != "" {
 		contextSections = append(contextSections, caseCtx)
@@ -1677,6 +1707,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					if syncBackHostSess != nil {
 						syncBackHostSess()
 					}
+					markInstDelivered()
 					cacheUsage = out.CacheUsage
 					answer = strings.TrimSpace(out.Text)
 					source = "delegate_consult"

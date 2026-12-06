@@ -1088,8 +1088,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		}
 	}
 	var sections []string
-	if inst := strings.TrimSpace(seat.Instructions); inst != "" {
-		sections = append(sections, inst)
+	instForTurn, markInstDelivered := s.seatInstructionsForTurn(seat, sessID, req.ResetFresh)
+	if instForTurn != "" {
+		sections = append(sections, instForTurn)
 	}
 	sections = append(sections, coreGoal)
 	if det := strings.TrimSpace(c.Details); det != "" && !strings.Contains(coreGoal, det) {
@@ -1323,6 +1324,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			return AutonomousSolveResult{}, ctx.Err()
 		}
 
+		if execErr == nil {
+			markInstDelivered()
+		}
 		excerptText = strings.TrimSpace(out.Text)
 		if excerptText == "" {
 			excerptText = liveSnap
@@ -1895,8 +1899,9 @@ func (s *Service) solveCaseBySteps(
 		c.State = caseflow.CellRunning
 
 		var sections []string
-		if inst := strings.TrimSpace(stepSeat.Instructions); inst != "" {
-			sections = append(sections, inst)
+		stepInstForTurn, markStepInstDelivered := s.seatInstructionsForTurn(stepSeat, stepSessID, req.ResetFresh)
+		if stepInstForTurn != "" {
+			sections = append(sections, stepInstForTurn)
 		}
 		sections = append(sections, fmt.Sprintf("케이스(%s) 목표: %s", c.ID, strings.TrimSpace(c.Goal)))
 		if det := strings.TrimSpace(c.Details); det != "" {
@@ -2034,6 +2039,7 @@ func (s *Service) solveCaseBySteps(
 			}
 			interrupted := execCtx.Err() != nil && ctx.Err() == nil
 			if len(tampered) == 0 && execErr == nil {
+				markStepInstDelivered()
 				s.markCaseSteeringApplied(c.ID, stepSeat.Zone, runID)
 			}
 			finishRun()

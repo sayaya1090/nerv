@@ -135,8 +135,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 	if det := strings.TrimSpace(c.Details); det != "" && !strings.Contains(prompt, det) {
 		prompt += "\n\n케이스 상세 설명 및 요구사항:\n" + det
 	}
-	if inst := strings.TrimSpace(seat.Instructions); inst != "" {
-		prompt = inst + "\n\n" + prompt
+	instForTurn, markInstDelivered := s.seatInstructionsForTurn(seat, sessID, false)
+	if instForTurn != "" {
+		prompt = instForTurn + "\n\n" + prompt
 	}
 	if sessCtx := s.BuildSeatSessionContext(seat.Zone, seat.SeatID, sessID); sessCtx != "" {
 		prompt += "\n\n" + sessCtx
@@ -174,6 +175,7 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		if syncBack != nil {
 			syncBack()
 		}
+		markInstDelivered()
 		more := turn < maxFollowUpNudgeTurns && !out.NeedsUserInput && s.hasPendingCaseSteering(c.ID, seat.Zone, seat.SeatID, sessID, owned)
 		if req.autonomous || more {
 			fresh, err := s.LoadCase(ctx, c.ID)
