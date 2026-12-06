@@ -39,7 +39,8 @@ type ProjectMilestoneSpec struct {
 	Mode        string            `json:"mode,omitempty"`      // "manual" | "ci_auto"
 	Workflow    string            `json:"workflow,omitempty"`  // CI workflow path/name when mode == "ci_auto"
 	Trigger        string            `json:"trigger,omitempty"`         // "observe" (default) | "dispatch"
-	Report         string            `json:"report,omitempty"`          // normalized report filename
+	Report          string                `json:"report,omitempty"`           // normalized report filename
+	PublishArtifact string                `json:"publish_artifact,omitempty"` // CI artifact deliverable to pull & publish to Hub ("<artifact>:<path>" or "<path>")
 	Platforms      map[string]string     `json:"platforms,omitempty"`       // platform -> CI job name
 	WorkflowInputs map[string]string     `json:"workflow_inputs,omitempty"` // CI workflow dispatch inputs (constants or {var} templates)
 	Labels         []string              `json:"labels,omitempty"`          // Trello-style tags inherited by releases

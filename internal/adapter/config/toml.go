@@ -578,6 +578,8 @@ func loadReader(r io.Reader, path string) (*Config, error) {
 					pr.Milestones[idx].Trigger = strings.TrimSpace(s)
 				case "report":
 					pr.Milestones[idx].Report = strings.TrimSpace(s)
+				case "publish_artifact":
+					pr.Milestones[idx].PublishArtifact = strings.TrimSpace(s)
 				}
 			}
 			cfg.Projects[currentSection] = pr
@@ -1665,6 +1667,9 @@ func FormatTOML(c *Config) string {
 			}
 			if m.Report != "" {
 				fmt.Fprintf(&b, "report = %s\n", strconv.Quote(m.Report))
+			}
+			if m.PublishArtifact != "" {
+				fmt.Fprintf(&b, "publish_artifact = %s\n", strconv.Quote(m.PublishArtifact))
 			}
 			if m.Environment != "" {
 				fmt.Fprintf(&b, "environment = %s\n", strconv.Quote(m.Environment))

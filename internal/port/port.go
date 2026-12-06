@@ -370,6 +370,12 @@ type CIReportProvider interface {
 	FetchReleaseReport(ctx context.Context, check delivery.CIWorkflowCheck, platform, job, path string) (delivery.TestRunReport, error)
 }
 
+// CIDeliverableProvider pulls a named deliverable file (e.g. release notes markdown)
+// produced by a passed CI workflow run so NERV can publish it into Artifact Hub without push tokens.
+type CIDeliverableProvider interface {
+	FetchReleaseArtifact(ctx context.Context, check delivery.CIWorkflowCheck, artifactSpec string) (filename string, content []byte, err error)
+}
+
 type CIJobProvider interface {
 	FetchReleaseJobs(context.Context, delivery.CIWorkflowCheck) (map[string]bool, error)
 }

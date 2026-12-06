@@ -194,3 +194,44 @@ func TestGitHubDispatchUsesImmutableFreightTagWhenBranchAdvances(t *testing.T) {
 		t.Fatalf("expected workflow dispatched on freight tag %s, got %s", expectedTag, dispatchedRef)
 	}
 }
+
+func TestGitHubFetchReleaseArtifact(t *testing.T) {
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	fw, err := zw.Create("docs/release-notes.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write([]byte("# v0.3.0 Release Notes\n- Markdown Hub\n"))
+	_ = zw.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/org/repo/actions/runs/55/artifacts":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"total_count": 1,
+				"artifacts":   []map[string]any{{"id": 9, "name": "release-notes", "expired": false}},
+			})
+		case "/repos/org/repo/actions/artifacts/9/zip":
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(zipBuf.Bytes())
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	gh, err := connector.NewGitHubConnector(config.IntegrationProfile{
+		Name: "gh", Repo: "org/repo", Zone: zone.Secure, APIBaseURL: srv.URL,
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := delivery.CIWorkflowCheck{RunID: "55", Repo: "org/repo", Workflow: "post.yml", Status: delivery.CIStatusPassed}
+	fname, raw, err := gh.FetchReleaseArtifact(t.Context(), check, "release-notes:docs/release-notes.md")
+	if err != nil {
+		t.Fatalf("FetchReleaseArtifact failed: %v", err)
+	}
+	if fname != "release-notes.md" || !strings.Contains(string(raw), "v0.3.0 Release Notes") {
+		t.Fatalf("unexpected artifact: fname=%q body=%q", fname, string(raw))
+	}
+}

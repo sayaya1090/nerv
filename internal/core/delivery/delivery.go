@@ -283,7 +283,8 @@ type MilestoneAttachment struct {
 }
 
 type TestMilestone struct {
-	Report       string                `json:"report,omitempty"`
+	Report          string                `json:"report,omitempty"`
+	PublishArtifact string                `json:"publish_artifact,omitempty"`
 	Required     []TestRequirement     `json:"required,omitempty"`
 	Covers       []string              `json:"covers,omitempty"`
 	Evidence     []TestEvidence        `json:"evidence,omitempty"`

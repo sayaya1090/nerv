@@ -487,6 +487,7 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 				m.WorkflowInputs = merged
 			}
 			m.Report, m.Required = spec.Report, slices.Clone(spec.Required)
+			m.PublishArtifact = strings.TrimSpace(spec.PublishArtifact)
 			m.VerifiedSHA = ""
 			if !slices.Contains(rel.Deployment.RequiredWorkflows, spec.Workflow) {
 				rel.Deployment.RequiredWorkflows = append(rel.Deployment.RequiredWorkflows, spec.Workflow)

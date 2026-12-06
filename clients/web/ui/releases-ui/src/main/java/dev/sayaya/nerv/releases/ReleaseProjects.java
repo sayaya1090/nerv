@@ -43,6 +43,7 @@ final class ReleaseProjects {
         final List<String> checklist = new ArrayList<>();
         final List<String[]> attachments = new ArrayList<>();
         String report = "";
+        String publishArtifact = "";
         final List<JSONObject> required = new ArrayList<>();
         String environment = "", testKind = "", trigger = "observe";
 
@@ -120,6 +121,7 @@ final class ReleaseProjects {
                 if (!u.isEmpty()) draft.attachments.add(new String[]{str(a, "title").trim(), u});
             }
             draft.report = str(ms, "report");
+            draft.publishArtifact = str(ms, "publish_artifact");
             draft.required.addAll(objects(ms, "required"));
         }
         formOpen = true;
@@ -918,6 +920,8 @@ final class ReleaseProjects {
                 mPlatEl.addEventListener("input", e -> m.platformsCsv = fieldValue(mPlatEl).trim());
                 HTMLElement report = textField(sub, "", Labels.t("releases.reportPath", "테스트 보고서 경로 (선택)"), "results.json", m.report);
                 report.addEventListener("input", e -> m.report = fieldValue(report).trim());
+                HTMLElement pubArt = textField(sub, "", "산출물 자동 수집 (CI 아티팩트, 선택)", "release-notes:release-notes.md", m.publishArtifact);
+                pubArt.addEventListener("input", e -> m.publishArtifact = fieldValue(pubArt).trim());
 
                 HTMLElement rulesBox = add(sub, "div", "");
                 rulesBox.className = "proj-rules-box form-span-full";
@@ -1189,6 +1193,7 @@ final class ReleaseProjects {
                         if (!u.isEmpty()) draft.attachments.add(new String[]{str(a, "title").trim(), u});
                     }
                     draft.report = str(mo, "report").trim();
+                    draft.publishArtifact = str(mo, "publish_artifact").trim();
                     draft.required.addAll(objects(mo, "required"));
                     draftMilestones.add(draft);
                 }
@@ -1298,6 +1303,7 @@ final class ReleaseProjects {
                     }
                     if ("ci_auto".equals(m.mode)) {
                         if (!m.report.isEmpty()) mo.put("report", new JSONString(m.report));
+                        if (!m.publishArtifact.isEmpty()) mo.put("publish_artifact", new JSONString(m.publishArtifact));
                         JSONArray required = new JSONArray();
                         for (JSONObject rule : m.required) required.set(required.size(), rule);
                         if (required.size() > 0) mo.put("required", required);

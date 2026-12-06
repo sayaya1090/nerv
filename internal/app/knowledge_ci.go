@@ -199,9 +199,80 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 			return rep, nil
 		}
 		check.ReportEvidence = inspectMilestoneReports(ctx, ciProv, *check, rel.TestSchedule)
+		s.publishMilestoneCIArtifacts(ctx, ciProv, rel, *check)
 	}
 	rep.OverallStatus = aggregateCIStatus(checks)
 	return rep, nil
+}
+
+func (s *Service) publishMilestoneCIArtifacts(ctx context.Context, ci port.CIStatusProvider, rel delivery.Release, check delivery.CIWorkflowCheck) {
+	if s.artifacts == nil || check.Status != delivery.CIStatusPassed || check.RunID == "" {
+		return
+	}
+	prov, ok := ci.(port.CIDeliverableProvider)
+	if !ok {
+		return
+	}
+	for _, m := range rel.TestSchedule {
+		spec := strings.TrimSpace(m.PublishArtifact)
+		if spec == "" || m.Workflow != check.Workflow {
+			continue
+		}
+		if m.StageID != "" && rel.StageBlockedByUpstream(m.StageID) {
+			continue
+		}
+		disp, hasDisp := rel.TestDispatchFor(m.StageID, m.Workflow)
+		if hasDisp && disp.CandidateSHA == rel.Deployment.CandidateSHA && disp.RunID != "" && disp.RunID != check.RunID {
+			continue
+		}
+		artURI := "releases/" + rel.ReleaseID + "/" + m.MilestoneID
+		receiptID := "ci-artifact:" + check.RunID
+		existing, _ := s.artifacts.ListVisible(ctx, rel.Zone)
+		alreadyPublished := false
+		for _, rec := range existing {
+			if rec.ArtifactURI == artURI && rec.GateReceipt.ReceiptID == receiptID {
+				alreadyPublished = true
+				break
+			}
+		}
+		if alreadyPublished {
+			continue
+		}
+		fname, raw, err := prov.FetchReleaseArtifact(ctx, check, spec)
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		sha := sha256Hex(raw)
+		for _, rec := range existing {
+			if rec.ArtifactURI == artURI && rec.SHA256 == sha {
+				alreadyPublished = true
+				break
+			}
+		}
+		if alreadyPublished {
+			continue
+		}
+		title := fmt.Sprintf("[%s] %s (%s)", rel.Version, m.Title, fname)
+		if strings.TrimSpace(m.Title) == "" {
+			title = fmt.Sprintf("[%s] %s", rel.Version, fname)
+		}
+		_ = s.artifacts.Publish(ctx, port.ArtifactRecord{
+			ArtifactURI:       artURI,
+			Version:           0,
+			SHA256:            sha,
+			Title:             title,
+			Kind:              "markdown_deliverable",
+			Canonical:         true,
+			ProducerSeat:      "ci-" + check.Provider,
+			ProducerArchetype: "qa-release",
+			OriginZone:        rel.Zone,
+			DerivedFrom:       []string{"releases/" + rel.ReleaseID},
+			Content:           string(raw),
+			GateReceipt: port.GateReceipt{
+				ReceiptID: receiptID,
+			},
+		})
+	}
 }
 
 func inspectMilestoneReports(ctx context.Context, ci port.CIStatusProvider, check delivery.CIWorkflowCheck, milestones []delivery.TestMilestone) map[string][]delivery.TestEvidence {

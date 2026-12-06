@@ -27,6 +27,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/delegate"
@@ -4556,13 +4557,49 @@ func (s *Server) handleUploadMilestoneAttachment(w http.ResponseWriter, r *http.
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	artURI := ""
+	if s.svc.Artifacts() != nil {
+		if rawBytes, rErr := os.ReadFile(dstPath); rErr == nil {
+			artURI = fmt.Sprintf("releases/%s/%s/%s", releaseID, milestoneID, safeName)
+			ext := strings.ToLower(filepath.Ext(origName))
+			isTextExt := ext == ".md" || ext == ".markdown" || ext == ".txt" || ext == ".json" || ext == ".yaml" || ext == ".yml" || ext == ".toml" || ext == ".csv" || ext == ".log" || ext == ".html" || ext == ".xml"
+			kind := "attachment"
+			content := fmt.Sprintf("# %s\n\n- 릴리즈: `%s` (%s)\n- 검증 항목: `%s`\n- 파일 다운로드: [%s](%s)\n", origName, releaseID, updatedRel.Version, milestoneID, origName, attURL)
+			if isTextExt && len(rawBytes) <= 256*1024 && utf8.Valid(rawBytes) {
+				content = string(rawBytes)
+				if ext == ".md" || ext == ".markdown" {
+					kind = "markdown_deliverable"
+				} else {
+					kind = "text_attachment"
+				}
+			}
+			sum := sha256.Sum256(rawBytes)
+			_ = s.svc.Artifacts().Publish(r.Context(), port.ArtifactRecord{
+				ArtifactURI:       artURI,
+				Version:           0,
+				SHA256:            hex.EncodeToString(sum[:]),
+				Title:             fmt.Sprintf("[%s] %s - %s", updatedRel.Version, milestoneID, origName),
+				Kind:              kind,
+				Canonical:         true,
+				ProducerSeat:      s.webActorID(r),
+				ProducerArchetype: "qa-release",
+				OriginZone:        updatedRel.Zone,
+				DerivedFrom:       []string{},
+				Content:           content,
+			})
+		}
+	}
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
-	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"uploaded":   true,
 		"attachment": newAtt,
 		"release":    updatedRel,
-	})
+	}
+	if artURI != "" {
+		resp["artifact_uri"] = artURI
+	}
+	writeNoStoreJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleGetMilestoneAttachment(w http.ResponseWriter, r *http.Request) {

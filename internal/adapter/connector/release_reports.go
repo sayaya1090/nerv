@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 
@@ -187,4 +188,150 @@ func (g *GitLabConnector) FetchReleaseReport(ctx context.Context, check delivery
 		return report, errors.New("report belongs to a different job attempt")
 	}
 	return report, nil
+}
+
+func extractFileFromZip(raw []byte, targetPath string) (string, []byte, error) {
+	archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return "", nil, errors.New("invalid CI artifact archive")
+	}
+	cleanTarget := strings.TrimPrefix(strings.TrimSpace(targetPath), "./")
+	var entry *zip.File
+	for _, f := range archive.File {
+		if !f.Mode().IsRegular() {
+			continue
+		}
+		if f.Name == cleanTarget || path.Base(f.Name) == cleanTarget {
+			if entry != nil && f.Name != cleanTarget {
+				continue
+			}
+			entry = f
+			if f.Name == cleanTarget {
+				break
+			}
+		}
+	}
+	if entry == nil {
+		return "", nil, errors.New("deliverable file missing from workflow artifact")
+	}
+	rc, err := entry.Open()
+	if err != nil {
+		return "", nil, err
+	}
+	defer rc.Close()
+	data, err := readBoundedReport(rc, maxConnectorResponseBytes)
+	if err != nil {
+		return "", nil, err
+	}
+	return path.Base(entry.Name), data, nil
+}
+
+// FetchReleaseArtifact pulls a deliverable file (e.g. release-notes.md) from a passed GitHub Actions run.
+// artifactSpec may be "<artifact-name>:<file-path>" or just "<file-path>" (scans non-expired run artifacts).
+func (g *GitHubConnector) FetchReleaseArtifact(ctx context.Context, check delivery.CIWorkflowCheck, artifactSpec string) (string, []byte, error) {
+	id, err := strconv.ParseInt(check.RunID, 10, 64)
+	if err != nil || id <= 0 || check.Repo != g.Target() {
+		return "", nil, errors.New("invalid artifact pull request")
+	}
+	spec := strings.TrimSpace(artifactSpec)
+	if spec == "" {
+		return "", nil, errors.New("empty publish_artifact spec")
+	}
+	artName, filePath, hasColon := strings.Cut(spec, ":")
+	if !hasColon {
+		filePath = spec
+		artName = ""
+	}
+	filePath = strings.TrimPrefix(strings.TrimSpace(filePath), "./")
+	if !fs.ValidPath(filePath) {
+		return "", nil, errors.New("invalid deliverable file path")
+	}
+	base := fmt.Sprintf("%s/repos/%s/actions", g.prof.APIBaseURL, g.Target())
+	var artifacts struct {
+		Items []struct {
+			ID      int64
+			Name    string
+			Expired bool
+		} `json:"artifacts"`
+	}
+	endpoint := fmt.Sprintf("%s/runs/%d/artifacts?per_page=30", base, id)
+	if strings.TrimSpace(artName) != "" {
+		endpoint = fmt.Sprintf("%s/runs/%d/artifacts?name=%s&per_page=5", base, id, url.QueryEscape(strings.TrimSpace(artName)))
+	}
+	if _, err := g.doGETPage(ctx, endpoint, &artifacts); err != nil {
+		return "", nil, err
+	}
+	for _, item := range artifacts.Items {
+		if item.Expired || item.ID <= 0 {
+			continue
+		}
+		if strings.TrimSpace(artName) != "" && item.Name != strings.TrimSpace(artName) {
+			continue
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/artifacts/%d/zip", base, item.ID), nil)
+		if err != nil {
+			return "", nil, err
+		}
+		g.applyHeaders(req)
+		raw, err := readReleaseArtifact(ctx, g.client, req)
+		if err != nil {
+			continue
+		}
+		if name, data, zErr := extractFileFromZip(raw, filePath); zErr == nil {
+			return name, data, nil
+		}
+	}
+	return "", nil, errors.New("deliverable file not found in workflow artifacts")
+}
+
+// FetchReleaseArtifact pulls a deliverable file from a passed GitLab pipeline job.
+// artifactSpec may be "<job-name>:<file-path>" or "<file-path>".
+func (g *GitLabConnector) FetchReleaseArtifact(ctx context.Context, check delivery.CIWorkflowCheck, artifactSpec string) (string, []byte, error) {
+	id, err := strconv.ParseInt(check.RunID, 10, 64)
+	if err != nil || id <= 0 || check.Repo != g.Target() {
+		return "", nil, errors.New("invalid pipeline artifact request")
+	}
+	spec := strings.TrimSpace(artifactSpec)
+	jobName, filePath, hasColon := strings.Cut(spec, ":")
+	if !hasColon {
+		filePath = spec
+		jobName = ""
+	}
+	filePath = strings.TrimPrefix(strings.TrimSpace(filePath), "./")
+	if !fs.ValidPath(filePath) {
+		return "", nil, errors.New("invalid deliverable file path")
+	}
+	base := fmt.Sprintf("%s/projects/%s", g.prof.APIBaseURL, url.PathEscape(g.Target()))
+	var jobs []struct {
+		ID           int64
+		Name, Status string
+	}
+	if _, _, err := g.doGETPage(ctx, fmt.Sprintf("%s/pipelines/%d/jobs?per_page=100", base, id), &jobs); err != nil {
+		return "", nil, err
+	}
+	parts := strings.Split(filePath, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	escapedFile := strings.Join(parts, "/")
+	for _, j := range jobs {
+		if j.Status != "success" || j.ID <= 0 {
+			continue
+		}
+		if strings.TrimSpace(jobName) != "" && j.Name != strings.TrimSpace(jobName) {
+			continue
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/jobs/%d/artifacts/%s", base, j.ID, escapedFile), nil)
+		if err != nil {
+			return "", nil, err
+		}
+		if token := g.authToken(); token != "" {
+			req.Header.Set("PRIVATE-TOKEN", token)
+		}
+		raw, err := readReleaseArtifact(ctx, g.client, req)
+		if err == nil && len(raw) > 0 {
+			return path.Base(filePath), raw, nil
+		}
+	}
+	return "", nil, errors.New("deliverable file not found in pipeline artifacts")
 }
