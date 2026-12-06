@@ -6180,7 +6180,7 @@ details.md-tool-call > summary.md-tool-summary:hover {
 .kargo-node-actions {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: center;
   gap: 6px;
   padding-top: 6px;
   border-top: 1px dashed var(--md-sys-color-outline-variant);
@@ -6200,6 +6200,11 @@ details.md-tool-call > summary.md-tool-summary:hover {
   color: var(--md-sys-color-primary);
 }
 .kargo-mini-btn.is-promote {
+  width: 100%;
+  text-align: center;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.78rem;
   background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);
   border-color: transparent;
