@@ -1479,9 +1479,11 @@ public class Releases implements EntryPoint {
         for (JSONObject iss : issues) {
             String iid = str(iss, "issue_id");
             String issTargetRel = str(iss, "target_release_id").trim();
+            String issActiveCase = str(iss, "active_case_id").trim();
             boolean visible = isVisibleGraphIssue(iss)
                     && !archivedRelIssueIds.contains(iid)
-                    && (issTargetRel.isEmpty() || !archivedRelIds.contains(issTargetRel));
+                    && (issTargetRel.isEmpty() || !archivedRelIds.contains(issTargetRel))
+                    && (issActiveCase.isEmpty() || !archivedCaseIds.contains(issActiveCase));
             if (!visible) {
                 hiddenIssues.put(iid, true);
             }
