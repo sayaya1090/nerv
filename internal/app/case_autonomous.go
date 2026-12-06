@@ -743,7 +743,7 @@ func (s *Service) closeIssuesForArchivedCase(ctx context.Context, caseID string,
 		if iss.ActiveCaseID != caseID {
 			continue
 		}
-		if iss.Status == delivery.IssueClosed || iss.Status == delivery.IssueWontFix {
+		if iss.Status == delivery.IssueReleased || iss.Status == delivery.IssueClosed || iss.Status == delivery.IssueWontFix {
 			continue
 		}
 		iss.Status = delivery.IssueClosed
