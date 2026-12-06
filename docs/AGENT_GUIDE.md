@@ -33,13 +33,13 @@
 
 | 대상 | 경로 | Canonical Selector |
 |---|---|---|
-| 워크스페이스 선택기 (좌상단) | 전역 | `#active-workspace` |
+| 워크스페이스 선택기 (좌상단) | 전역 (`?ws=<id>`) | `#active-workspace` (선택 시 URL `?ws=<id>` 자동 동기화, 노드 전체 모드는 파라미터 생략) |
 | 보안 구역 선택기 (우상단) | 전역 | `#zone` |
 | 좌측 내비게이션 레일 | 전역 | `#railNav` |
 | 설정 및 진단 메뉴 (좌하단) | 전역 | `#open-settings` |
 | 새로고침 버튼 | 전역 | `#refresh` |
-| 수신함 결정 지시 / 질의 폼 | `/inbox` | `#inbox-directive-form`, `#inquiry-form`, `#apply` (확인 모달 적용) |
-| 케이스 상세 제어 (자율 수행 / 스티어링 / 단계) | `/cases/<CASE-ID>` | `#solve-case-btn`, `#case-steering-cockpit`, `#steer-directive-input`, `#case-steps-textarea`, `#save-case-steps-btn`, `#inv-question`, `#run-investigate-btn`, `#submit-pact-btn`, `#ratify-pact-btn`, `#run-case-btn` |
+| 수신함 결정 지시 / 질의 폼 | `/inbox` | `#inbox-directive-form`, `#inquiry-form`, `.inbox-option-row`, `.inbox-answer-form`, `#apply` (확인 모달 적용) |
+| 케이스 상세 제어 (자율 수행 / 보호 경로 승인 / 스티어링 / 단계 / 시각적 Pact 편집기) | `/cases/<CASE-ID>` | `#solve-case-btn`, `#request-protected-paths-btn`, `#pending-protected-paths-btn`, `#case-steering-cockpit`, `#steer-directive-input`, `#case-steps-textarea`, `#save-case-steps-btn`, `#inv-question`, `#run-investigate-btn`, `#pact-visual-id`, `#pact-visual-blast`, `#pact-visual-compat`, `#pact-visual-rollback`, `.pact-task-card`, `.pact-protected-toggle`, `#pact-decision-id`, `.pact-raw-details`, `#submit-pact-btn`, `#ratify-pact-btn`, `#run-case-btn` |
 | 런타임 매트릭스 / 스케줄러 | `/agents` | `.squad-matrix`, `.scheduler-panel`, `.agent-board` |
 | 산출물 허브 반출 요청 | `/hub` | `#declass-case-input`, `#submit-declass-btn` |
 | 사용량/비용 KPI | `/cost` | `.cost-kpi-panel` |
@@ -61,7 +61,7 @@
 | 폼 | 경로 | 입력 필드 / 드롭다운 / 칩 선택자 | 제출 버튼 |
 |---|---|---|---|
 | 새 케이스 등록 | `/cases` | `#new-case-seat` (드롭다운), `#new-case-zone` (드롭다운), `#new-case-goal`, `#new-case-details`, (고급 설정) `#new-case-id`, `#new-case-ext`, `#new-case-minutes`, `#new-case-cost` | `#submit-new-case` (이슈 수동 동기화: `#sync-issues-btn`) |
-| 케이스 상세 지시 / 조사 / 단계 | `/cases/<CASE-ID>` | `#solve-seat`, `#solve-memo-input`, `#solve-target-branch`, `#steer-seat-select`, `#steer-directive-input`, `#case-steps-textarea`, `#inv-seat`, `#inv-question`, `#inv-evidence`, `#pact-json-input`, `#attach-doc-provider`, `#attach-doc-source`, `#attach-doc-path` | `#solve-case-btn`, `#submit-steer-nudge`, `#save-case-steps-btn`, `#run-investigate-btn`, `#submit-pact-btn`, `#submit-attach-doc` |
+| 케이스 상세 지시 / 조사 / 단계 / 실행 계획(Pact) | `/cases/<CASE-ID>` | `#solve-seat`, `#solve-memo-input`, `#solve-target-branch`, `#steer-seat-select`, `#steer-directive-input`, `#case-steps-textarea`, `#inv-seat`, `#inv-question`, `#inv-evidence`, (시각적 실행 계획 편집기) `#pact-visual-id`, `#pact-visual-blast` (영향 범위 쉼표 구분), `#pact-visual-compat` (호환성 정책 드롭다운), `#pact-visual-rollback` (롤백 전략 드롭다운), `#pact-decision-id`, `.pact-task-card` (작업 카드별 ID/에이전트/유형/모드/시간 한도/검증 러너/금지 사항/보호 경로 쓰기 예외 체크박스), (고급 원본 JSON 토글 내부) `#pact-json-input`, `#attach-doc-provider`, `#attach-doc-source`, `#attach-doc-path` | `#solve-case-btn`, `#request-protected-paths-btn`, `#submit-steer-nudge`, `#save-case-steps-btn`, `#run-investigate-btn`, `#submit-pact-btn`, `#submit-attach-doc` |
 | 담당 에이전트 등록 | `/seats` | `#new-seat-id`, `#new-seat-archetype` (드롭다운), `#new-seat-route` (런타임/모델 경로 드롭다운), `#new-seat-start-dir`, `#new-seat-capabilities` (칩 그룹, 예: `vision_input,image_gen`), `#new-seat-ns`, `#new-seat-responsibility`, `#new-seat-instructions` | `#submit-new-seat` |
 | 새 릴리즈 등록 / 편집 | `/releases/new`, `/releases/<REL-ID>/edit` | `#new-rel-version`, `#new-rel-title`, `#new-rel-date`, `.rel-case-chips` (포함 케이스 칩 그룹, 예: `CASE-18,CASE-19`), (고급 설정) `#new-rel-id`, `#new-rel-sha`, `#new-rel-rollback`, (편집 시 부분 재검증) `#edit-rel-reset-stage` (초기화 시작 스테이지 드롭다운), `#edit-rel-reset-reason` | `#submit-new-release` (AI 초안 제안: `#propose-release`) |
 | 배포 스테이지 등록 / 편집 | `/releases/stages/new`, `/releases/stages/<STAGE-ID>` | `#proj-repo` (드롭다운/텍스트), `#proj-name`, `#proj-id`, `#proj-upstream-targets` (선행 스테이지 칩 그룹, 예: `staging`), `#proj-desc` (여러 줄 설명), (고급 설정) `#proj-branch`, `#proj-env` (운영/스테이징/후처리 정책 드롭다운), `#proj-ci` (드롭다운), `#proj-planner` (드롭다운), `#proj-ms-source`, `#proj-ms-file`, `#proj-milestones` (검증 관문 동적 행 JSON 배열: `milestone_id`, `title`, `mode`(`ci_auto`\|`manual`), `workflow`, `trigger`(`observe`\|`dispatch`), `workflow_inputs`(맵 또는 `k=v` 쉼표 구분), `labels`(문자열 배열), `checklist`(문자열 배열), `attachments`(`[{"title","url"}]`), `publish_artifact`(`{"artifact_name","artifact_path","artifact_uri","title"}`); 기존 행에 추가하려면 `{"append":true,"items":[...]}`), (해당 커넥터 연결 시) `#proj-strategy`, `#proj-canary-win`, `#proj-gitops`, `#proj-gitops-app`, `#proj-canary` | `#proj-submit-btn` |
@@ -75,13 +75,19 @@
 
 ## 4. 핵심 워크플로 및 차단 규칙
 
-- **보안 구역 경계**: `secure`(보안 구역)와 `open`(개방 구역)은 엄격히 분리됩니다. 개방 구역 에이전트는 보안 구역 케이스/릴리즈를 조회하거나 수정할 수 없습니다.
+- **보안 구역 및 보호 경로 정책**:
+  - `secure`(보안 구역)와 `open`(개방 구역)은 엄격히 분리됩니다. 개방 구역 에이전트는 보안 구역 케이스/릴리즈를 조회하거나 수정할 수 없습니다.
+  - `.github/workflows`, `.git`, `.nerv`, `nerv.toml`, `AGENTS.md` 등 보호 경로는 OS 샌드박스에서 기본 읽기 전용으로 차단됩니다. 보안 구역 케이스에서 수정이 필요하면 케이스 상세의 **`보호 경로 쓰기 승인 요청`**(`#request-protected-paths-btn`) 또는 시각적 Pact 편집기의 **보호 경로 쓰기 예외 체크박스**(`.pact-protected-toggle`)로 수신함에 고위험(`RiskHigh`) 승인 카드를 올려 관리자 승인 후 진행합니다.
+- **수신함 에이전트 확인 요청(`agent_clarify`) 및 복구**:
+  - 에이전트 확인 요청 카드는 구체적 번호 선택지(1/2/3 + `선택`), 직접 답변 입력창(`.inbox-answer-form`), 하단 통합 보조 버튼(`추가 답변 없이 그대로 재개`, `코드 변경 없이 완료 처리`, `결정 보류`, `케이스 중단`)으로 구성됩니다.
+  - 서버 재기동 등으로 실시간 질문 소켓이 닫힌 뒤에도 선택지나 직접 답변을 제출하면 원장에 기록된 답변을 다음 턴 프롬프트에 자동 주입해 같은 세션에서 이어서 실행합니다.
 - **릴리즈 배포 및 승격 규칙**:
   1. 필수 검증 관문(milestone)이 모두 `passed` 또는 수신함에서 승인된 `waived` 상태여야 합니다. 하나라도 `failed`이면 스테이지가 실패로 표시되고 승격이 차단됩니다.
-  2. 비운영(`staging`/`dev`) 스테이지는 선행 스테이지와 해당 스테이지의 모든 검증 관문이 통과하면 자동 승격(`AutoPromoteNonProdStages`)되며, 운영(`production`) 스테이지는 수신함에서 워크스페이스 관리자 배포 승인과 커밋 SHA 고정 후 수동 배포합니다.
+  2. 비운영(`staging`/`dev`) 및 후처리(`post_release`) 스테이지는 선행 스테이지와 해당 스테이지의 모든 검증 관문이 통과하면 자동 승격/완료(`AutoPromoteNonProdStages`)되며, 운영(`production`) 스테이지는 수신함에서 워크스페이스 관리자 배포 승인과 커밋 SHA 고정 후 수동 배포합니다.
   3. 선행 스테이지(`upstream_targets`)가 지정된 스테이지는 선행 스테이지의 배포가 완료되어야 승격 배포할 수 있습니다.
   4. 배포 스크립트나 워크플로 수정처럼 선행 스테이지와 무관한 변경은 전체 릴리즈 계획을 초기화하지 않고 **CI 카드의 `이 워크플로만 재실행`**(`POST /api/releases/{releaseID}/tests`) 또는 편집 화면의 **`초기화 시작 스테이지` (`reset_from_stage`)**로 해당 스테이지부터만 부분 재검증할 수 있습니다.
-  5. 각 검증 관문 카드(수동 및 CI 자동 모두)는 트렐로형 상세 모달에서 라벨, 마감일, 담당자, 인터랙티브 체크리스트, 댓글, 링크/파일 첨부를 관리할 수 있습니다.
+  5. 각 검증 관문 카드(수동 및 CI 자동 모두)는 트렐로형 상세 모달에서 라벨, 마감일, 담당자, 인터랙티브 체크리스트, 댓글, 링크/파일 첨부를 관리할 수 있으며, 첨부 파일 및 CI `publish_artifact` 산출물은 산출물 허브(`/hub`)에 자동 등록됩니다.
+  6. 케이스가 아카이브되거나 외부 PR/이슈가 닫히면 연결된 이슈와 피드백 상태도 `closed`로 동기화되어 추적 그래프에서 자동 정리됩니다.
 - **GitHub 거버넌스 MCP 도구**:
   - `nerv_github_issue_comment`, `nerv_github_issue_update`, `nerv_github_pr_inspect`, `nerv_github_pr_review`는 워크스페이스 범위와 `allow_outbound_push` 정책 안에서만 동작합니다.
 - **에이전트 응답 및 UI 가이드 원칙**:
