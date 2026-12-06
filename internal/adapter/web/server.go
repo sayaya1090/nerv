@@ -2716,11 +2716,41 @@ func (s *Server) activeSeatSet() map[string]bool {
 		return busy
 	}
 	for _, ar := range s.svc.ListActiveRuns(zone.Secure) {
+		// Standalone dock consultations (CaseID == "") do not drain seatQueues and must not block case dispatch.
+		if strings.TrimSpace(ar.CaseID) == "" {
+			continue
+		}
 		if id := strings.TrimSpace(ar.SeatID); id != "" {
 			busy[id] = true
 		}
 	}
 	return busy
+}
+
+// ResumeShutdownPausedCases automatically re-enqueues cases that were cleanly paused by
+// server shutdown (app.ShutdownPauseReason) so restarts do not strand active work.
+func (s *Server) ResumeShutdownPausedCases(ctx context.Context) int {
+	if s.svc == nil {
+		return 0
+	}
+	paused, err := s.svc.ListShutdownPausedCases(ctx)
+	if err != nil || len(paused) == 0 {
+		return 0
+	}
+	resumed := 0
+	for _, c := range paused {
+		if _, _, _, ok := s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{
+			CaseID:    c.ID,
+			SeatID:    c.AssignedSeat,
+			SessionID: c.AssignedSession,
+		}); ok {
+			resumed++
+		}
+	}
+	if resumed > 0 {
+		log.Printf("auto-resumed %d shutdown-paused case(s)", resumed)
+	}
+	return resumed
 }
 
 func (s *Server) resolveSolveSeatKey(c *caseflow.Case, req app.AutonomousSolveRequest) string {
@@ -3856,6 +3886,9 @@ func (s *Server) handleAskSeat(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, 400, "unknown conversation")
 			return
 		}
+	} else if req.Context != nil && strings.TrimSpace(req.CaseID) == "" && (req.Conversation == "" || req.Conversation == "private") && (strings.TrimSpace(req.SessionID) == "" || strings.TrimSpace(req.SessionID) == "default") {
+		// Isolate general node-mode dock consultations from autonomous case runs on the "default" session.
+		req.SessionID = userDockSessionID(r, "")
 	}
 	question := strings.TrimSpace(req.Question)
 	if req.Context != nil {

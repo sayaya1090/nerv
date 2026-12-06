@@ -1311,7 +1311,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			finishRun()
 			bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer bgCancel()
-			_, _ = s.pauseCaseForShutdown(bgCtx, c, seat.SeatID, sessID, minutesElapsed, "서버 종료 또는 요청 취소로 중단됨 — 재개 가능", liveSnap)
+			_, _ = s.pauseCaseForShutdown(bgCtx, c, seat.SeatID, sessID, minutesElapsed, ShutdownPauseReason, liveSnap)
 			return AutonomousSolveResult{}, ctx.Err()
 		}
 
@@ -2037,7 +2037,7 @@ func (s *Service) solveCaseBySteps(
 				release()
 				bgCtx, bgCancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer bgCancel()
-				_, _ = s.pauseCaseForShutdown(bgCtx, c, stepSeatID, stepSessID, totalMinutes, "서버 종료 또는 요청 취소로 중단됨 — 재개 가능", liveSnap)
+				_, _ = s.pauseCaseForShutdown(bgCtx, c, stepSeatID, stepSessID, totalMinutes, ShutdownPauseReason, liveSnap)
 				return AutonomousSolveResult{}, ctx.Err()
 			}
 			if fresh, err := s.LoadCase(ctx, c.ID); err != nil {
@@ -2293,6 +2293,53 @@ func (s *Service) runStepTests(ctx context.Context, cell port.Cell, step string)
 		return errors.New("go-test 검증을 통과하지 못했습니다")
 	}
 	return nil
+}
+
+// ShutdownPauseReason is recorded on HillMoved when a running case is paused cleanly during server shutdown.
+const ShutdownPauseReason = "서버 종료 또는 요청 취소로 중단됨 — 재개 가능"
+
+// ListShutdownPausedCases returns active, non-archived cases whose latest HillMoved transition
+// paused execution due to server shutdown so the web server can auto-resume them on startup.
+func (s *Service) ListShutdownPausedCases(ctx context.Context) ([]*caseflow.Case, error) {
+	ids, err := s.store.ListCases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(ids)
+	var out []*caseflow.Case
+	for _, id := range ids {
+		evs, err := s.store.ReadCase(ctx, id, 0)
+		if err != nil || len(evs) == 0 {
+			continue
+		}
+		c, err := s.LoadCase(ctx, id)
+		if err != nil || c == nil || c.Aborted || c.State != caseflow.Coordinating {
+			continue
+		}
+		if strings.TrimSpace(c.AssignedSeat) == "" || hasUnresolvedBlockingDecision(c) {
+			continue
+		}
+		if s.GetCaseArchive(c.ID, zone.Secure, c.Zone).Archived {
+			continue
+		}
+		var lastMove *hillMovedPayload
+		for i := len(evs) - 1; i >= 0; i-- {
+			if evs[i].Type == ledger.HillMoved {
+				var p hillMovedPayload
+				if json.Unmarshal(evs[i].Data, &p) == nil {
+					lastMove = &p
+				}
+				break
+			}
+		}
+		if lastMove == nil {
+			continue
+		}
+		if lastMove.From == caseflow.CellRunning && lastMove.To == caseflow.Coordinating && lastMove.Reason == ShutdownPauseReason {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) pauseCaseForShutdown(ctx context.Context, c *caseflow.Case, seat, session string, minutes int, reason, output string) (AutonomousSolveResult, error) {
