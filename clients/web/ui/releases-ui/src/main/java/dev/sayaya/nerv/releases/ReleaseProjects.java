@@ -658,6 +658,7 @@ final class ReleaseProjects {
 
         // === COLLAPSIBLE ADVANCED SETTINGS (auto-filled, out of the way) ===
         HTMLDetailsElement adv = (HTMLDetailsElement) DomGlobal.document.createElement("details");
+        adv.id = "proj-advanced";
         adv.className = "proj-advanced";
         if (advancedOpen) adv.open = true;
         adv.addEventListener("toggle", evt -> advancedOpen = adv.open);
@@ -668,7 +669,9 @@ final class ReleaseProjects {
         advBody.className = "proj-advanced-body";
 
         // Sub-section A: Branch, Env, Strategy, Description
-        add(advBody, "div", Labels.t("releases.proj.secDeploy", "배포 환경 및 전략")).className = "proj-form-section-title";
+        HTMLElement secDeployTitle = add(advBody, "div", Labels.t("releases.proj.secDeploy", "배포 환경 및 전략"));
+        secDeployTitle.id = "proj-sec-deploy";
+        secDeployTitle.className = "proj-form-section-title";
         HTMLElement deployGrid = add(advBody, "div", "");
         deployGrid.className = "proj-form-grid";
 
@@ -711,7 +714,9 @@ final class ReleaseProjects {
                 : null;
 
         // Sub-section B: Pipeline Connectors & Planner
-        add(advBody, "div", Labels.t("releases.proj.secPipeline", "파이프라인 커넥터 및 담당 에이전트")).className = "proj-form-section-title";
+        HTMLElement secPipeTitle = add(advBody, "div", Labels.t("releases.proj.secPipeline", "파이프라인 커넥터 및 담당 에이전트"));
+        secPipeTitle.id = "proj-sec-pipeline";
+        secPipeTitle.className = "proj-form-section-title";
         HTMLElement pipeGrid = add(advBody, "div", "");
         pipeGrid.className = "proj-form-grid";
 
@@ -763,7 +768,9 @@ final class ReleaseProjects {
         }
 
         // Sub-section C: Verification Milestones
-        add(advBody, "div", Labels.t("releases.proj.secMilestones", "테스트 마일스톤 정책")).className = "proj-form-section-title";
+        HTMLElement secMsTitle = add(advBody, "div", Labels.t("releases.proj.secMilestones", "테스트 마일스톤 정책"));
+        secMsTitle.id = "proj-sec-milestones";
+        secMsTitle.className = "proj-form-section-title";
         HTMLElement msGrid = add(advBody, "div", "");
         msGrid.className = "proj-form-grid";
 

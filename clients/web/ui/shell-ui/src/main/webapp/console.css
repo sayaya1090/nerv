@@ -8339,6 +8339,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .guide-coachmark {
   position: fixed;
   z-index: 71;
+  max-height: calc(100vh - 24px);
   padding: 12px 14px;
   border-radius: var(--md-sys-shape-corner-medium);
   border: 1px solid var(--md-sys-color-primary);
@@ -8359,6 +8360,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   font-size: 0.88rem;
   line-height: 1.5;
   white-space: pre-wrap;
+  overflow-y: auto;
+  min-height: 0;
 }
 .guide-coachmark-actions {
   display: flex;

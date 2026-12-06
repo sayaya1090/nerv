@@ -3446,7 +3446,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const target = revealAndCheckVisible(el);
     if (!target) return Promise.resolve("next");
     const style = opts.style || "coachmark";
-    target.scrollIntoView({behavior: "auto", block: "center", inline: "nearest"});
+    const initRect = target.getBoundingClientRect();
+    const scrollBlock = initRect.height > window.innerHeight * 0.7 ? "start" : "center";
+    target.scrollIntoView({behavior: "auto", block: scrollBlock, inline: "nearest"});
     if (style === "pulse") {
       target.classList.remove("dock-highlight");
       void target.offsetWidth;
@@ -3525,27 +3527,58 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           return;
         }
         const pad = 6;
-        const leftHole = Math.max(4, Math.min(window.innerWidth - 28, r.left - pad));
-        const topHole = Math.max(4, Math.min(window.innerHeight - 28, r.top - pad));
-        const holeW = Math.min(window.innerWidth - leftHole - 4, Math.max(24, r.width + pad * 2));
-        const holeH = Math.min(window.innerHeight - topHole - 4, Math.max(24, r.height + pad * 2));
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const visLeft = Math.max(4, r.left - pad);
+        const visTop = Math.max(4, r.top - pad);
+        const visRight = Math.min(vw - 4, r.right + pad);
+        const visBottom = Math.min(vh - 4, r.bottom + pad);
+        const leftHole = Math.min(vw - 28, visLeft);
+        const topHole = Math.min(vh - 28, visTop);
+        const holeW = Math.max(24, visRight - leftHole);
+        const holeH = Math.max(24, visBottom - topHole);
         hole.style.left = `${leftHole}px`;
         hole.style.top = `${topHole}px`;
         hole.style.width = `${holeW}px`;
         hole.style.height = `${holeH}px`;
 
-        const cardW = Math.min(340, window.innerWidth - 24);
+        const margin = 12;
+        const gap = 12;
+        const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+        const cardW = Math.min(340, vw - margin * 2);
         card.style.width = `${cardW}px`;
-        const preferTop = opts.position === "top" || (opts.position !== "bottom" && r.bottom + 148 > window.innerHeight && r.top > 148);
-        const cardLeft = Math.min(Math.max(12, r.left), Math.max(12, window.innerWidth - cardW - 12));
-        card.style.left = `${cardLeft}px`;
-        if (preferTop) {
-          card.style.top = `${Math.max(12, r.top - 12)}px`;
-          card.style.transform = "translateY(-100%)";
+        card.style.transform = "none";
+        const cardH = Math.min(card.offsetHeight || 160, vh - margin * 2);
+
+        const fitsBottom = r.bottom + gap + cardH <= vh - margin;
+        const fitsTop = r.top - gap - cardH >= margin;
+        const fitsRight = r.right + gap + cardW <= vw - margin;
+        const fitsLeft = r.left - gap - cardW >= margin;
+
+        let cardLeft = clamp(r.left, margin, vw - cardW - margin);
+        let cardTop;
+        if (opts.position === "top" && fitsTop) {
+          cardTop = r.top - gap - cardH;
+        } else if (opts.position === "bottom" && fitsBottom) {
+          cardTop = r.bottom + gap;
+        } else if (opts.position !== "top" && fitsBottom) {
+          cardTop = r.bottom + gap;
+        } else if (opts.position !== "bottom" && fitsTop) {
+          cardTop = r.top - gap - cardH;
+        } else if (fitsRight) {
+          cardLeft = r.right + gap;
+          cardTop = clamp(Math.max(r.top, margin), margin, vh - cardH - margin);
+        } else if (fitsLeft) {
+          cardLeft = r.left - gap - cardW;
+          cardTop = clamp(Math.max(r.top, margin), margin, vh - cardH - margin);
         } else {
-          card.style.top = `${Math.min(window.innerHeight - 96, r.bottom + 12)}px`;
-          card.style.transform = "none";
+          // Target spans most of the viewport (e.g., tall stage editor card):
+          // pin the coachmark cleanly inside the visible top-right corner of the target.
+          cardLeft = clamp(Math.min(r.right, vw) - cardW - gap, margin, vw - cardW - margin);
+          cardTop = clamp(Math.max(r.top, 0) + gap, margin, vh - cardH - margin);
         }
+        card.style.left = `${Math.round(clamp(cardLeft, margin, vw - cardW - margin))}px`;
+        card.style.top = `${Math.round(clamp(cardTop, margin, vh - cardH - margin))}px`;
       };
 
       const onKey = e => {
