@@ -105,6 +105,15 @@ func TestSystemMCPGuideAndOverview(t *testing.T) {
 		t.Fatalf("expected 2 queued fill commands, got %+v", fillRes)
 	}
 	// sensitive field must be rejected
+	// Quoted keys in fields map (e.g. from tool-call serializers) must be normalized cleanly.
+	quotedFillRes, handled, err := s.handleSystemMCP(guideCtx, secSeat, "nerv_ui_guide", json.RawMessage(`{"commands":[{"type":"fill","fields":{"\"#new-rel-id\"":"REL-2026.12.07-v0.5.1","'#new-rel-version'":"v0.5.1"}}]}`))
+	if !handled || err != nil {
+		t.Fatalf("nerv_ui_guide quoted fields failed: handled=%v err=%v", handled, err)
+	}
+	if cmds, ok := quotedFillRes.(map[string]any)["commands"].([]UICommand); !ok || len(cmds) != 1 || cmds[0].Fields["#new-rel-id"] != "REL-2026.12.07-v0.5.1" || cmds[0].Fields["#new-rel-version"] != "v0.5.1" {
+		t.Fatalf("expected normalized selector keys in fill fields, got %+v", quotedFillRes)
+	}
+
 	if _, _, err := s.handleSystemMCP(guideCtx, secSeat, "nerv_ui_guide", json.RawMessage(`{"commands":[{"type":"fill","selector":"#oidc-secret","value":"super-secret"}]}`)); err == nil {
 		t.Fatalf("expected sensitive fill selector to be rejected")
 	}

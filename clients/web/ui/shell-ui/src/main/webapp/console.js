@@ -663,8 +663,11 @@
       else history.pushState(null, "", next);
     }
   }
+  let dockGuideExecuting = false;
+  let dockFilledPath = "";
   function go(path) {
     if (!zone) return;
+    dockFilledPath = "";
     history.pushState(null,"",buildAppURL(path));
     render();
   }
@@ -988,6 +991,8 @@
     syncAgentDockVisibility();
   }
   function hasActiveFormInteractionInView() {
+    if (dockGuideExecuting) return true;
+    if (dockFilledPath && dockFilledPath === appPath()) return true;
     const view = $("nerv-view");
     if (!view) return false;
     for (const sel of view.querySelectorAll("md-outlined-select, md-filled-select")) {
@@ -1004,6 +1009,7 @@
   async function refresh(opts = {}) {
     if (!zone) return;
     clearTimeout(refreshTimer); refreshTimer=undefined;
+    if (!opts.livePulse) dockFilledPath = "";
     if (opts.livePulse && ((submitting || managerActionQueue.length > 0) || (!panels.size && hasActiveFormInteractionInView()))) {
       queueRefresh(300);
       return;
@@ -1337,6 +1343,7 @@
         body: rawBody
       });
       if (current === epoch) {
+        dockFilledPath = "";
         if (typeof opts.onResult === "function") opts.onResult(res);
         // If more queued actions are waiting, defer refresh until the queue drains so rapid clicks stay responsive.
         if (managerActionQueue.length === 0) {
@@ -3931,9 +3938,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function fillFieldPriority(selector) {
     const s = String(selector || "").toLowerCase();
-    if (/archetype|provider|project|add-int-provider|user-type/.test(s)) return 0;
+    if (/archetype|provider|project|add-int-provider|user-type|rel-case-chips/.test(s)) return 0;
     if (/zone|scope|env|strategy|workspace/.test(s)) return 1;
-    if (/capabilities|rel-case-chips|proj-upstream-targets|workspace-repos|workspace-seats|workspace-connectors|seat-owners/.test(s)) return 2;
+    if (/capabilities|proj-upstream-targets|workspace-repos|workspace-seats|workspace-connectors|seat-owners/.test(s)) return 2;
     if (/model-select|route/.test(s)) return 3;
     if (/-model$/.test(s)) return 4;
     return 2;
@@ -4017,6 +4024,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       mayRerender = true;
     } else if (tag === "MD-OUTLINED-TEXT-FIELD" || tag === "MD-FILLED-TEXT-FIELD") {
       el.value = val;
+      el.setAttribute("value", val);
       el.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
       el.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
     } else if (tag === "MD-FILTER-CHIP") {
@@ -4097,14 +4105,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     return {ok: true, mayRerender};
   }
 
+  function normalizeGuideSelector(raw) {
+    let s = String(raw || "").trim();
+    while (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
+      s = s.slice(1, -1).trim();
+    }
+    return s;
+  }
+
   async function executeDockUICommands(commands) {
     if (!Array.isArray(commands) || commands.length === 0) return;
     hideGuideOverlay();
+    dockGuideExecuting = true;
     let totalFilled = 0;
     let totalMissed = 0;
     let hasFollowupFeedback = false;
     const attentionTotal = commands.filter(c => c && c.type === "attention" && (c.style || "coachmark") !== "pulse").length;
     let attentionIdx = 0;
+    try {
     for (let i = 0; i < commands.length; i++) {
       const cmd = commands[i];
       if (!cmd || !cmd.type) continue;
@@ -4120,8 +4138,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         }
       } else if (cmd.type === "fill") {
         const entries = (cmd.fields && typeof cmd.fields === "object" && Object.keys(cmd.fields).length > 0)
-          ? Object.entries(cmd.fields).sort((a, b) => fillFieldPriority(a[0]) - fillFieldPriority(b[0]))
-          : (cmd.selector ? [[cmd.selector, cmd.value ?? ""]] : []);
+          ? Object.entries(cmd.fields)
+              .map(([k, v]) => [normalizeGuideSelector(k), v])
+              .filter(([k]) => Boolean(k))
+              .sort((a, b) => fillFieldPriority(a[0]) - fillFieldPriority(b[0]))
+          : (cmd.selector ? [[normalizeGuideSelector(cmd.selector), cmd.value ?? ""]] : []);
         let lastFilledEl = null;
         for (const [sel, val] of entries) {
           await prepareFillContext(sel);
@@ -4134,6 +4155,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           const res = applyGuideFillValue(el, val, sel);
           if (res.ok) {
             totalFilled++;
+            dockFilledPath = appPath();
             lastFilledEl = el;
             if (res.mayRerender) {
               await new Promise(r => setTimeout(r, 140));
@@ -4187,6 +4209,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       showToast(`입력 항목 ${totalFilled}개를 채웠습니다. 내용을 확인한 뒤 직접 저장해 주세요.${suffix}`);
     } else if (totalFilled === 0 && totalMissed > 0 && !hasFollowupFeedback) {
       showToast("입력할 항목을 현재 화면에서 찾지 못했습니다. 화면 상태를 확인해 주세요.");
+    }
+    } finally {
+      dockGuideExecuting = false;
     }
   }
 
