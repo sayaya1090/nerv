@@ -898,8 +898,16 @@ func (s *Service) mcpReleaseUpdateMilestone(ctx context.Context, st archetype.Se
 	}, nil
 }
 
+func normalizeGuideSelector(sel string) string {
+	s := strings.TrimSpace(sel)
+	for len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	return s
+}
+
 func isSensitiveFillSelector(sel string) bool {
-	low := strings.ToLower(strings.TrimSpace(sel))
+	low := strings.ToLower(normalizeGuideSelector(sel))
 	for _, kw := range []string{"password", "passwd", "secret", "credential", "api-key", "apikey", "private-key", "private_key"} {
 		if strings.Contains(low, kw) {
 			return true
@@ -923,7 +931,7 @@ func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, er
 		cmd := UICommand{
 			Type:        strings.ToLower(strings.TrimSpace(raw.Type)),
 			Path:        strings.TrimSpace(raw.Path),
-			Selector:    strings.TrimSpace(raw.Selector),
+			Selector:    normalizeGuideSelector(raw.Selector),
 			TargetID:    strings.TrimSpace(raw.TargetID),
 			Style:       strings.ToLower(strings.TrimSpace(raw.Style)),
 			Message:     strings.TrimSpace(raw.Message),
@@ -962,7 +970,7 @@ func (s *Service) mcpUIGuide(ctx context.Context, args json.RawMessage) (any, er
 				}
 				cleaned := make(map[string]string, len(raw.Fields))
 				for k, v := range raw.Fields {
-					sel := strings.TrimSpace(k)
+					sel := normalizeGuideSelector(k)
 					if sel == "" {
 						return nil, errors.New("fill fields contains empty selector")
 					}
