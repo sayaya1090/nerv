@@ -973,6 +973,23 @@ md-divider {
   padding: 0;
   accent-color: var(--md-sys-color-primary);
 }
+.case-protected-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: var(--md-sys-shape-corner-full);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 55%, transparent);
+  color: var(--md-sys-color-on-primary-container);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.case-protected-pill svg.fa-icon {
+  color: var(--md-sys-color-primary);
+}
 .pact-raw-details {
   margin-top: 12px;
   padding: 8px 12px;
