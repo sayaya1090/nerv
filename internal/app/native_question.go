@@ -78,7 +78,7 @@ func (s *Service) pendingTurnAnswer(ctx context.Context, c *caseflow.Case, seat,
 				return "", err
 			}
 			card := c.Decisions[d.DecisionID]
-			if card.NativeQuestion != nil && card.NativeQuestion.NextTurn && card.NativeQuestion.StepID == step && card.RefID == seat && card.NativeQuestion.SessionID == session && d.Action == "answer_text" {
+			if card.NativeQuestion != nil && card.NativeQuestion.StepID == step && card.RefID == seat && card.NativeQuestion.SessionID == session && strings.HasPrefix(d.Action, "answer_") && strings.TrimSpace(d.CorrectionNote) != "" {
 				return d.CorrectionNote, nil
 			}
 		}

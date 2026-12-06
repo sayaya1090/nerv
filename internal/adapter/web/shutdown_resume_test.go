@@ -133,3 +133,104 @@ func TestNodeModeDockConsultIsolatesFromDefaultCaseSession(t *testing.T) {
 	}
 	_ = consulted
 }
+
+func TestClosedLiveQuestionAnswerFallsBackToNextTurnResume(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	dispatched := make(chan port.ExecuteRequest, 2)
+	del := &wsAutoCaseDelegate{
+		onExec: func(req port.ExecuteRequest) {
+			dispatched <- req
+		},
+	}
+	svc := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{ep}).
+		WithExecutionEngine(&wsNoopCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "agy", Zone: zone.Secure, ArchetypeID: archetype.BackendDev, Delegate: "codex",
+		EndpointProfile: ep.Name, AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+
+	c, err := svc.OpenCase(ctx, "CASE-Q-FALLBACK", "workflow setup", zone.Secure, 15, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decID := "dec_question_closed_socket"
+	dec := caseflow.DecisionItem{
+		DecisionID:   decID,
+		Zone:         zone.Secure,
+		RefID:        "agy",
+		CaseID:       c.ID,
+		Kind:         caseflow.KindAgentClarify,
+		RiskTier:         caseflow.RiskLow,
+		BlockingCase:     true,
+		Headline:         "어떻게 마무리할까요?",
+		BlockingImpact:   "답변 대기 중",
+		TriedAndEvidence: []string{"샌드박스 정책 확인"},
+		NativeQuestion: &caseflow.NativeQuestionRef{
+			RunID:     "run-before-restart",
+			StepID:    "case_solve",
+			SessionID: "default",
+			CallID:    "call-before-restart",
+			NextTurn:  false,
+		},
+		Options: []caseflow.DecisionOption{
+			{OptionID: "answer_1", Label: "옵션 1: 템플릿만 PR"},
+			{OptionID: "answer_2", Label: "옵션 2: docs/templates 경로에 저장"},
+			{OptionID: "resume_autonomous", Label: "질문 연결 종료 후 같은 세션에서 재개"},
+		},
+	}
+	decRaw, _ := json.Marshal(dec)
+	if _, err := st.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: zone.Secure, Data: decRaw}); err != nil {
+		t.Fatal(err)
+	}
+	mvRaw, _ := json.Marshal(map[string]any{"from": caseflow.CellRunning, "to": caseflow.BlockedOnDecision, "assigned_seat": "agy", "assigned_session": "default", "resume_target": caseflow.Coordinating})
+	if _, err := st.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: zone.Secure, Data: mvRaw}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := NewServer(svc, st, Config{SessionToken: "mgr-tok", UserFile: filepath.Join(t.TempDir(), "users.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	reqInbox := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/inbox?zone=secure", nil)
+	reqInbox.Header.Set("X-Nerv-Token", "mgr-tok")
+	wInbox := httptest.NewRecorder()
+	srv.ServeHTTP(wInbox, reqInbox)
+	if wInbox.Code != http.StatusOK {
+		t.Fatalf("GET /api/inbox failed: %d %s", wInbox.Code, wInbox.Body.String())
+	}
+	var inboxResp struct {
+		SnapshotToken string `json:"snapshot_token"`
+	}
+	if err := json.Unmarshal(wInbox.Body.Bytes(), &inboxResp); err != nil {
+		t.Fatal(err)
+	}
+
+	body := `{"case_id":"` + c.ID + `","decision_id":"` + decID + `","option":"answer_2","snapshot_token":"` + inboxResp.SnapshotToken + `"}`
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/decisions/resolve", strings.NewReader(body))
+	req.Header.Set("X-Nerv-Token", "mgr-tok")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/decisions/resolve failed: %d %s", w.Code, w.Body.String())
+	}
+
+	select {
+	case execReq := <-dispatched:
+		if !strings.Contains(execReq.DirectPrompt, "옵션 2: docs/templates 경로에 저장") {
+			t.Fatalf("expected resumed prompt to include chosen answer label, got:\n%s", execReq.DirectPrompt)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for closed-socket answer to auto-resume case")
+	}
+}

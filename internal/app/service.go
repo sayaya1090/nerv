@@ -1575,6 +1575,12 @@ func (s *Service) AnswerNativeQuestion(ctx context.Context, caseID, decisionID, 
 	return s.resolveDecisionRecordOnly(ctx, c, caseID, decisionID, "answer_text", "native_question", "", answer)
 }
 
+// HasLiveQuestion reports whether decisionID currently has an open in-memory MCP question channel.
+func (s *Service) HasLiveQuestion(decisionID string) bool {
+	_, live := s.liveQuestions.Load(decisionID)
+	return live
+}
+
 func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string, nativeText ...string) error {
 	decItem := c.Decisions[decisionID]
 	if decItem.Resolved && decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil && decItem.SelectedOption == option {
@@ -1583,6 +1589,8 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 	if decItem.NativeQuestion != nil && option == "answer_text" && len(nativeText) != 1 {
 		return errors.New("답변을 입력하세요")
 	}
+	answeredLive := false
+	fallbackReply := ""
 	if decItem.NativeQuestion != nil && !decItem.NativeQuestion.NextTurn && option != "defer" && option != "abort_case" {
 		if option == "resume_autonomous" {
 			for _, run := range s.ListActiveRuns(c.Zone) {
@@ -1596,22 +1604,43 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 		} else if strings.HasPrefix(option, "answer_") {
 			value, live := s.liveQuestions.Load(decisionID)
 			if !live {
-				return errors.New("원래 질문이 종료되었습니다. 같은 세션에서 수행을 재개하세요")
+				// Live MCP question socket closed (e.g. after server restart): fall back to recording
+				// the chosen answer on the ledger so the next autonomous turn resumes with it.
+				for _, run := range s.ListActiveRuns(c.Zone) {
+					if run.RunID == decItem.NativeQuestion.RunID {
+						return errors.New("질문을 발행한 실행이 아직 진행 중입니다")
+					}
+				}
+				if option == "answer_text" && len(nativeText) == 1 {
+					fallbackReply = strings.TrimSpace(nativeText[0])
+				} else {
+					for _, opt := range decItem.Options {
+						if opt.OptionID == option && strings.TrimSpace(opt.Label) != "" {
+							fallbackReply = strings.TrimSpace(opt.Label)
+							break
+						}
+					}
+					if fallbackReply == "" {
+						fallbackReply = option
+					}
+				}
+			} else {
+				q := value.(*liveQuestion)
+				q.mu.Lock()
+				defer q.mu.Unlock()
+				idx, ok := q.choices[option]
+				if option == "answer_text" && len(nativeText) == 1 {
+					idx, ok = nativeText[0], true
+				}
+				if decItem.Resolved || !ok || q.closed || q.sent {
+					return errors.New("이 질문은 이미 종료되었거나 응답했습니다")
+				}
+				if err := q.answer(ctx, idx); err != nil {
+					return err
+				}
+				q.sent = true
+				answeredLive = true
 			}
-			q := value.(*liveQuestion)
-			q.mu.Lock()
-			defer q.mu.Unlock()
-			idx, ok := q.choices[option]
-			if option == "answer_text" && len(nativeText) == 1 {
-				idx, ok = nativeText[0], true
-			}
-			if decItem.Resolved || !ok || q.closed || q.sent {
-				return errors.New("이 질문은 이미 종료되었거나 응답했습니다")
-			}
-			if err := q.answer(ctx, idx); err != nil {
-				return err
-			}
-			q.sent = true
 		}
 	}
 	if decItem.Kind == caseflow.KindAgentClarify && option == "complete_without_changes" {
@@ -1705,6 +1734,8 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 	var replyNote string
 	if len(nativeText) == 1 {
 		replyNote = s.redactObservabilityText(nativeText[0])
+	} else if fallbackReply != "" {
+		replyNote = s.redactObservabilityText(fallbackReply)
 	}
 	resData, _ := json.Marshal(decisionResolvedPayload{CorrectionNote: replyNote,
 		DecisionID:           decisionID,
@@ -1718,7 +1749,7 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 		Type: ledger.DecisionResolved, CaseID: caseID, Zone: c.Zone,
 		Actor: ledger.Actor{Kind: "manager", ID: "local"}, Data: resData,
 	}}
-	if decItem.NativeQuestion != nil && !decItem.NativeQuestion.NextTurn && strings.HasPrefix(option, "answer_") && c.State == caseflow.Coordinating {
+	if answeredLive && c.State == caseflow.Coordinating {
 		c.State = caseflow.CellRunning
 	}
 	if c.State != prev {

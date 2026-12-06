@@ -894,6 +894,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "원본과 개방 구역 게시본의 검토 해시가 필요합니다. 반출 승인을 다시 요청하세요.")
 		return
 	}
+	wasLiveQuestion := card.NativeQuestion != nil && !card.NativeQuestion.NextTurn && s.svc.HasLiveQuestion(req.DecisionID)
 	if req.Option == "answer_text" && card.NativeQuestion != nil {
 		err = s.svc.AnswerNativeQuestion(r.Context(), req.CaseID, req.DecisionID, req.Answer)
 	} else {
@@ -929,7 +930,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		(card.Kind == caseflow.KindCasePropose && req.Option == "admit_case") ||
 		(card.Kind == caseflow.KindRetriesExhausted && req.Option == "retry_autonomous") ||
 		(card.Kind == caseflow.KindBudgetTripped && card.RefID == "autonomous_time" && req.Option == "extend_15m") ||
-		(card.Kind == caseflow.KindAgentClarify && (req.Option == "resume_autonomous" || (req.Option == "answer_text" && card.NativeQuestion != nil && card.NativeQuestion.NextTurn)))
+		(card.Kind == caseflow.KindAgentClarify && (req.Option == "resume_autonomous" || (strings.HasPrefix(req.Option, "answer_") && card.NativeQuestion != nil && (card.NativeQuestion.NextTurn || !wasLiveQuestion))))
 	if shouldDispatch {
 		if cLoaded, lErr := s.svc.LoadCase(r.Context(), req.CaseID); lErr == nil && cLoaded != nil {
 			if targetSeat != "" {
