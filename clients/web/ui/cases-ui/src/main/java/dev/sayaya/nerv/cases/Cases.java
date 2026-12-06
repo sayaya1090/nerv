@@ -2427,6 +2427,22 @@ public class Cases implements EntryPoint {
             }
             Host.solveCase(caseId, sid, sess, fieldValue(solveBranchInput), fieldValue(solveMemo), resetFresh, jsonStr -> {});
         }, true, Icons.ROCKET_SOLID, false).id = "solve-case-btn";
+        if ("secure".equals(caseZone) && !bool(row, "aborted") && !"closed".equals(str(row, "state")) && !"verified".equals(str(row, "state"))) {
+            if (bool(row, "protected_paths_allowed")) {
+                HTMLElement badge = add(solveActions, "span", Labels.t("cases.protectedAllowed", "보호 경로 쓰기 승인됨 (.github 등)"));
+                badge.className = "tone-done";
+                badge.style.setProperty("padding", "6px 10px");
+                badge.style.setProperty("border-radius", "999px");
+                badge.style.setProperty("font-size", "0.78rem");
+                badge.style.setProperty("font-weight", "600");
+            } else if (bool(row, "protected_paths_pending")) {
+                actionWithIcon(solveActions, Labels.t("cases.protectedPending", "보호 경로 승인 대기 중 (수신함)"),
+                        () -> Host.go("/inbox"), false, Icons.SHIELD_CHECK, false).id = "pending-protected-paths-btn";
+            } else {
+                actionWithIcon(solveActions, Labels.t("cases.requestProtectedPaths", "보호 경로 쓰기 승인 요청 (.github 등)"),
+                        () -> Host.requestProtectedPaths(caseId, ""), false, Icons.SHIELD_CHECK, false).id = "request-protected-paths-btn";
+            }
+        }
     }
 
     private void renderAdvancedCaseOpsPanel(HTMLElement cardEl, String caseId, JSONObject row, JSONObject payload) {

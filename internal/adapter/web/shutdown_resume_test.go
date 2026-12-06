@@ -234,3 +234,109 @@ func TestClosedLiveQuestionAnswerFallsBackToNextTurnResume(t *testing.T) {
 		t.Fatalf("timed out waiting for closed-socket answer to auto-resume case")
 	}
 }
+
+func TestAutonomousProtectedPathsHighRiskApprovalFlow(t *testing.T) {
+	ctx := t.Context()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	dispatched := make(chan port.ExecuteRequest, 2)
+	del := &wsAutoCaseDelegate{
+		onExec: func(req port.ExecuteRequest) {
+			dispatched <- req
+		},
+	}
+	svc := app.NewService(st, declass.New()).
+		WithEndpoints([]zone.EndpointProfile{ep}).
+		WithExecutionEngine(&wsNoopCellProvider{root: t.TempDir()}, nil, map[string]port.DelegateAdapter{"codex": del})
+	if err := svc.ProvisionSeat(ctx, archetype.Seat{
+		SeatID: "agy", Zone: zone.Secure, ArchetypeID: archetype.BackendDev, Delegate: "codex",
+		EndpointProfile: ep.Name, AllowedNamespaces: []string{"services/**"},
+	}, ep); err != nil {
+		t.Fatal(err)
+	}
+	c, err := svc.OpenCase(ctx, "CASE-PROT-1", "add release-notes.yml workflow", zone.Secure, 15, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mvRaw, _ := json.Marshal(map[string]any{"from": caseflow.Triage, "to": caseflow.Coordinating, "assigned_seat": "agy", "assigned_session": "default"})
+	if _, err := st.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: zone.Secure, Data: mvRaw}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := NewServer(svc, st, Config{SessionToken: "mgr-tok", UserFile: filepath.Join(t.TempDir(), "users.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	// 1. Request protected-path approval -> creates RiskHigh decision card in Inbox.
+	reqAsk := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/cases/"+c.ID+"/protected-paths/request", strings.NewReader(`{"reason":".github/workflows/release-notes.yml 생성"}`))
+	reqAsk.Header.Set("X-Nerv-Token", "mgr-tok")
+	reqAsk.Header.Set("Content-Type", "application/json")
+	wAsk := httptest.NewRecorder()
+	srv.ServeHTTP(wAsk, reqAsk)
+	if wAsk.Code != http.StatusCreated {
+		t.Fatalf("POST protected-paths/request failed: %d %s", wAsk.Code, wAsk.Body.String())
+	}
+	var askResp struct {
+		DecisionID string `json:"decision_id"`
+	}
+	if err := json.Unmarshal(wAsk.Body.Bytes(), &askResp); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Fetch Inbox snapshot token & mint high-risk evidence token.
+	reqInbox := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/inbox?zone=secure", nil)
+	reqInbox.Header.Set("X-Nerv-Token", "mgr-tok")
+	wInbox := httptest.NewRecorder()
+	srv.ServeHTTP(wInbox, reqInbox)
+	var inboxResp struct {
+		SnapshotToken string `json:"snapshot_token"`
+	}
+	if err := json.Unmarshal(wInbox.Body.Bytes(), &inboxResp); err != nil {
+		t.Fatal(err)
+	}
+
+	reqEv := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/decisions/evidence",
+		strings.NewReader(`{"case_id":"`+c.ID+`","decision_id":"`+askResp.DecisionID+`"}`))
+	reqEv.Header.Set("X-Nerv-Token", "mgr-tok")
+	reqEv.Header.Set("Content-Type", "application/json")
+	wEv := httptest.NewRecorder()
+	srv.ServeHTTP(wEv, reqEv)
+	if wEv.Code != http.StatusOK {
+		t.Fatalf("POST evidence-viewed failed: %d %s", wEv.Code, wEv.Body.String())
+	}
+	var evResp struct {
+		EvidenceToken string `json:"evidence_token"`
+	}
+	if err := json.Unmarshal(wEv.Body.Bytes(), &evResp); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Approve with evidence token -> ProtectedPathsAllowed() becomes true and autonomous solve runs with AllowProtectedPaths=true.
+	reqRes := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/decisions/resolve",
+		strings.NewReader(`{"case_id":"`+c.ID+`","decision_id":"`+askResp.DecisionID+`","option":"approve_protected_paths","snapshot_token":"`+inboxResp.SnapshotToken+`","evidence_token":"`+evResp.EvidenceToken+`"}`))
+	reqRes.Header.Set("X-Nerv-Token", "mgr-tok")
+	reqRes.Header.Set("Content-Type", "application/json")
+	wRes := httptest.NewRecorder()
+	srv.ServeHTTP(wRes, reqRes)
+	if wRes.Code != http.StatusOK {
+		t.Fatalf("POST resolve failed: %d %s", wRes.Code, wRes.Body.String())
+	}
+
+	loaded, err := svc.LoadCase(ctx, c.ID)
+	if err != nil || !loaded.ProtectedPathsAllowed() {
+		t.Fatalf("expected ProtectedPathsAllowed=true after approval, err=%v", err)
+	}
+	select {
+	case execReq := <-dispatched:
+		if !execReq.Task.AllowProtectedPaths {
+			t.Fatalf("expected dispatched autonomous task to have AllowProtectedPaths=true")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for autonomous dispatch after protected-paths approval")
+	}
+}

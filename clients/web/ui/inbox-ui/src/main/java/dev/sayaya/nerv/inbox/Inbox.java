@@ -1073,6 +1073,7 @@ public class Inbox implements EntryPoint {
             case "deploy_approve": return Labels.t("inbox.s052", "운영 배포 승인");
             case "milestone_waive": return Labels.t("inbox.s053", "검증 일정 면제");
             case "delegate_failover": return Labels.t("inbox.s054", "에이전트 전환");
+            case "protected_paths": return Labels.t("inbox.s066", "보호 경로 쓰기 예외");
             default: return kind;
         }
     }

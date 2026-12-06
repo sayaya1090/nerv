@@ -1189,6 +1189,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 	if usePR {
 		directPrompt += "\n\n" + prWorkflowPromptNote(prConn.Name(), prConn.Target(), targetBranch, c.ID)
 	}
+	allowProtected := c.ProtectedPathsAllowed()
+	if allowProtected {
+		directPrompt += "\n\n[Protected Paths Approved] 관리자 고위험 승인으로 이 케이스의 자율 수행에서 .github/workflows 등 보호 경로 쓰기가 허용되었습니다."
+	}
 	protectedBefore := snapshotProtectedCellPaths(workCell.Path)
 	maxMin := c.Appetite.MaxMinutes - c.Appetite.SpentMinutes
 	turnPrompt := directPrompt
@@ -1245,14 +1249,15 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 				Zone:            seat.Zone,
 				DirectPrompt:    message,
 				Task: pact.Task{
-					TaskID:    "case_solve",
-					TaskClass: pact.TaskPatchSmall,
-					Seat:      seat.SeatID,
-					SessionID: sessID,
-					Zone:      seat.Zone,
-					Mode:      pact.ModeCellExecute,
-					Delegate:  seat.Delegate,
-					Budget:    pact.Budget{MaxMinutes: maxMin, MaxTokens: 120000},
+					TaskID:              "case_solve",
+					TaskClass:           pact.TaskPatchSmall,
+					Seat:                seat.SeatID,
+					SessionID:           sessID,
+					Zone:                seat.Zone,
+					Mode:                pact.ModeCellExecute,
+					Delegate:            seat.Delegate,
+					AllowProtectedPaths: allowProtected,
+					Budget:              pact.Budget{MaxMinutes: maxMin, MaxTokens: 120000},
 				},
 				MaxCostUSD: max(0, c.Appetite.MaxCostUSD-c.Appetite.SpentCostUSD),
 				Endpoint:   seatEP,
@@ -1264,26 +1269,28 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		})
 		liveSnap := s.ActiveRunOutputSnapshot(runID)
 
-		if tampered := diffProtectedCellPaths(workCell.Path, protectedBefore); len(tampered) > 0 {
-			finishRun()
-			reasonMsg := "변조된 보호 경로: " + strings.Join(tampered, ", ")
-			_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
-				RunID:          runID,
-				CaseID:         c.ID,
-				TaskID:         "case_solve",
-				SeatID:         seat.SeatID,
-				SessionID:      sessID,
-				Delegate:       seat.Delegate,
-				Zone:           seat.Zone,
-				Mode:           "execute",
-				Status:         "failed",
-				RequestSummary: coreGoal,
-				RequestPrompt:  turnPrompt,
-				Headline:       "보안 경보: 보호 경로 변조 감지 — 작업공간 변경 폐기",
-				Excerpt:        reasonMsg,
-			})
-			escRes, _ := s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 1, "보호 경로 변조 감지 — "+reasonMsg)
-			return escRes, fmt.Errorf("protected cell paths tampered during autonomous solve: %v", tampered)
+		if !allowProtected {
+			if tampered := diffProtectedCellPaths(workCell.Path, protectedBefore); len(tampered) > 0 {
+				finishRun()
+				reasonMsg := "변조된 보호 경로: " + strings.Join(tampered, ", ")
+				_ = s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{
+					RunID:          runID,
+					CaseID:         c.ID,
+					TaskID:         "case_solve",
+					SeatID:         seat.SeatID,
+					SessionID:      sessID,
+					Delegate:       seat.Delegate,
+					Zone:           seat.Zone,
+					Mode:           "execute",
+					Status:         "failed",
+					RequestSummary: coreGoal,
+					RequestPrompt:  turnPrompt,
+					Headline:       "보안 경보: 보호 경로 변조 감지 — 작업공간 변경 폐기",
+					Excerpt:        reasonMsg,
+				})
+				escRes, _ := s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 1, "보호 경로 변조 감지 — "+reasonMsg)
+				return escRes, fmt.Errorf("protected cell paths tampered during autonomous solve: %v", tampered)
+			}
 		}
 
 		if execErr != nil && execCtx.Err() != nil && ctx.Err() == nil {
@@ -1950,10 +1957,11 @@ func (s *Service) solveCaseBySteps(
 				Zone:            stepSeat.Zone,
 				DirectPrompt:    stepPrompt,
 				Task: pact.Task{
-					TaskID:    workingSteps[i].StepID,
-					TaskClass: pact.TaskPatchSmall,
-					Seat:      stepSeat.SeatID,
-					SessionID: stepSessID,
+					TaskID:              workingSteps[i].StepID,
+					TaskClass:           pact.TaskPatchSmall,
+					Seat:                stepSeat.SeatID,
+					SessionID:           stepSessID,
+					AllowProtectedPaths: c.ProtectedPathsAllowed(),
 					Zone:      stepSeat.Zone,
 					Delegate:  stepSeat.Delegate,
 					Budget:    pact.Budget{MaxMinutes: remaining, MaxTokens: 32000, MaxRetries: 1},
@@ -1983,7 +1991,10 @@ func (s *Service) solveCaseBySteps(
 			}
 			totalMinutes += elapsedMin
 
-			tampered := diffProtectedCellPaths(workCell.Path, protectedBefore)
+			var tampered []string
+			if !c.ProtectedPathsAllowed() {
+				tampered = diffProtectedCellPaths(workCell.Path, protectedBefore)
+			}
 			excerptText = strings.TrimSpace(out.Text)
 			if excerptText == "" {
 				excerptText = liveSnap
@@ -2293,6 +2304,85 @@ func (s *Service) runStepTests(ctx context.Context, cell port.Cell, step string)
 		return errors.New("go-test 검증을 통과하지 못했습니다")
 	}
 	return nil
+}
+
+// RequestProtectedPathsApproval creates a high-risk `protected_paths` decision card in the
+// Manager Decision Inbox so an operator can explicitly authorize writes to protected harness/CI
+// paths (such as `.github/workflows`) for a secure-zone case's autonomous execution.
+func (s *Service) RequestProtectedPathsApproval(ctx context.Context, caseID, reason string) (caseflow.DecisionItem, error) {
+	c, err := s.LoadCase(ctx, strings.TrimSpace(caseID))
+	if err != nil {
+		return caseflow.DecisionItem{}, err
+	}
+	if c.Zone != zone.Secure {
+		return caseflow.DecisionItem{}, errors.New("보호 경로 쓰기 예외는 보안 구역(secure) 케이스에서만 요청할 수 있습니다")
+	}
+	if c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified {
+		return caseflow.DecisionItem{}, fmt.Errorf("케이스 %s는 이미 종료 상태(%s)입니다", c.ID, c.State)
+	}
+	for _, d := range c.Decisions {
+		if d.Kind == caseflow.KindProtectedPaths && (d.Resolved && d.IsApprovalOption(d.SelectedOption) || !d.Resolved) {
+			return d, nil
+		}
+	}
+	cleanReason := strings.TrimSpace(reason)
+	if cleanReason == "" {
+		cleanReason = "CI 워크플로(.github/workflows) 등 보호 경로 파일 생성 또는 수정 필요"
+	}
+	decID := "dec_protected_paths_" + strings.ToLower(c.ID)
+	if _, exists := c.Decisions[decID]; exists {
+		decID = fmt.Sprintf("dec_protected_paths_%s_%d", strings.ToLower(c.ID), time.Now().Unix())
+	}
+	dec := caseflow.DecisionItem{
+		DecisionID:     decID,
+		Zone:           zone.Secure,
+		RefID:          c.ID,
+		CaseID:         c.ID,
+		Kind:           caseflow.KindProtectedPaths,
+		RiskTier:       caseflow.RiskHigh,
+		BlockingCase:   false,
+		Headline:       fmt.Sprintf("보호 경로 쓰기 예외 승인: %s (%s)", c.ID, compactOneLineTitle(c.Goal, 80)),
+		BlockingImpact: "승인 전까지 OS 샌드박스가 .github/workflows, .git, .nerv 등 보호 경로 쓰기를 차단합니다",
+		TriedAndEvidence: []string{
+			fmt.Sprintf("대상 케이스: %s — %s", c.ID, compactOneLineTitle(c.Goal, 160)),
+			"요청 사유: " + compactOneLineTitle(cleanReason, 240),
+			"보안 주의: 승인 시 이 케이스의 자율 수행 세션에서 .github/workflows 등 보호 경로 쓰기가 허용됩니다. PR/커밋 변경 범위를 반드시 검토하세요.",
+		},
+		Options: []caseflow.DecisionOption{
+			{
+				OptionID:        "approve_protected_paths",
+				Label:           "이 케이스의 보호 경로 쓰기 허용",
+				ExpectedOutcome: fmt.Sprintf("%s 자율 수행에서 .github/workflows 등 보호 경로 쓰기를 허용합니다", c.ID),
+				Risk:            "CI 워크플로 또는 설정 파일 변경이 가능해지므로 PR 검토가 필수입니다",
+			},
+			{
+				OptionID:        "reject_protected_paths",
+				Label:           "거부 — 보호 경로 쓰기 차단 유지",
+				ExpectedOutcome: "샌드박스 보호 경로 차단을 그대로 유지합니다",
+				Risk:            "보호 경로 파일은 운영자가 직접 추가해야 합니다",
+			},
+		},
+		ApproveOptions: []string{"approve_protected_paths"},
+		SystemActions:  []string{"defer"},
+		Recommendation: "",
+	}
+	if err := c.RequestDecision(dec); err != nil {
+		return caseflow.DecisionItem{}, err
+	}
+	raw, err := json.Marshal(c.Decisions[decID])
+	if err != nil {
+		return caseflow.DecisionItem{}, err
+	}
+	if _, err := s.store.AppendCase(ctx, c.ID, ledger.Event{
+		Type:   ledger.DecisionRequested,
+		CaseID: c.ID,
+		Zone:   c.Zone,
+		Actor:  ledger.Actor{Kind: "manager", ID: "local"},
+		Data:   raw,
+	}); err != nil {
+		return caseflow.DecisionItem{}, err
+	}
+	return c.Decisions[decID], nil
 }
 
 // ShutdownPauseReason is recorded on HillMoved when a running case is paused cleanly during server shutdown.

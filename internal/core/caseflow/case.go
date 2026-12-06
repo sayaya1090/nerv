@@ -57,6 +57,7 @@ const (
 	KindMilestoneWaive      DecisionKind = "milestone_waive"
 	KindDelegateFailover    DecisionKind = "delegate_failover"
 	KindAgentClarify        DecisionKind = "agent_clarify"
+	KindProtectedPaths      DecisionKind = "protected_paths"
 )
 
 // Valid reports whether k is one of the canonical DecisionKind values.
@@ -66,7 +67,7 @@ func (k DecisionKind) Valid() bool {
 		KindBudgetTripped, KindRetriesExhausted, KindContest,
 		KindContractRetire, KindUntaintApprove, KindTaintedMergeApprove,
 		KindDeployApprove, KindMilestoneWaive, KindDelegateFailover,
-		KindAgentClarify:
+		KindAgentClarify, KindProtectedPaths:
 		return true
 	default:
 		return false
@@ -93,7 +94,7 @@ const (
 // DefaultRiskTier assigns canonical risk tiers based on blast radius and security boundary impact.
 func DefaultRiskTier(kind DecisionKind) RiskTier {
 	switch kind {
-	case KindDeclassify, KindTaintedMergeApprove, KindContractRetire, KindDeployApprove, KindMilestoneWaive, KindContest:
+	case KindDeclassify, KindTaintedMergeApprove, KindContractRetire, KindDeployApprove, KindMilestoneWaive, KindContest, KindProtectedPaths:
 		return RiskHigh
 	case KindPactRatify, KindUntaintApprove:
 		return RiskMedium
@@ -169,6 +170,32 @@ func (d DecisionItem) EffectiveRiskTier() RiskTier {
 		return d.RiskTier
 	}
 	return DefaultRiskTier(d.Kind)
+}
+
+// HasUnresolvedDecision reports whether any decision card is still pending on this Case.
+func (c *Case) ProtectedPathsAllowed() bool {
+	if c == nil || c.Zone != zone.Secure {
+		return false
+	}
+	for _, d := range c.Decisions {
+		if d.Kind == KindProtectedPaths && d.Resolved && d.IsApprovalOption(d.SelectedOption) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasPendingProtectedPathsRequest reports whether a protected_paths approval card is awaiting resolution.
+func (c *Case) HasPendingProtectedPathsRequest() bool {
+	if c == nil {
+		return false
+	}
+	for _, d := range c.Decisions {
+		if d.Kind == KindProtectedPaths && !d.Resolved {
+			return true
+		}
+	}
+	return false
 }
 
 // IsApprovalOption reports whether option is an affirmative approval choice rather than a rejection,

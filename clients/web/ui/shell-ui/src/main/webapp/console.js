@@ -2523,6 +2523,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       doneNotice: res => t("shell.done.cases_archived_bulk", "완료 및 종결된 케이스 {n}건을 아카이브했습니다.", {n: res?.count ?? 0})
     });
   }
+  function requestProtectedPaths(caseId, reason = "") {
+    const cid = String(caseId || "").trim();
+    if (!cid) return;
+    return postManagerAction("/api/cases/" + encodeURIComponent(cid) + "/protected-paths/request", {reason: String(reason || "").trim()}, {
+      caseWork: true,
+      doneNotice: () => t("shell.done.protected_paths_requested", "수신함에 케이스({id})의 보호 경로 쓰기 승인(고위험) 요청을 올렸습니다.", {id: cid})
+    });
+  }
   async function runAsyncInquiry(spec) {
     if ((!manager && !canOperate) || zone !== "secure") {
       if (typeof spec.onError === "function") spec.onError(new Error(t("shell.session.check_token", "권한을 확인하세요.")));
@@ -5487,7 +5495,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       }
     }),
     recordTestEvidence:updateReleaseMilestone,
-    createCase, archiveCase, archiveCompletedCases, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
+    createCase, archiveCase, archiveCompletedCases, requestProtectedPaths, solveCase, updateCaseSteps, planCaseSteps, investigateCase, submitCasePact, ratifyCasePact, runCase,
     attachCaseDoc, requestDeclassify,
     proposeRelease, planRelease, updateReleasePlan, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,

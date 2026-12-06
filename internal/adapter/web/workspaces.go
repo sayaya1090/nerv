@@ -77,6 +77,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		pattern == "POST /api/cases/{caseID}/solve" ||
 		pattern == "POST /api/cases/{caseID}/steer" ||
 		pattern == "POST /api/cases/{caseID}/archive" ||
+		pattern == "POST /api/cases/{caseID}/protected-paths/request" ||
 		pattern == "POST /api/cases/{caseID}/steps" ||
 		pattern == "POST /api/cases/{caseID}/plan-steps" ||
 		pattern == "POST /api/cases/{caseID}/investigate" ||

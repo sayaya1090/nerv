@@ -472,6 +472,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/cases", s.handleCreateCase)
 	s.mux.HandleFunc("POST /api/cases/archive-completed", s.handleArchiveCompletedCases)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/archive", s.handleArchiveCase)
+	s.mux.HandleFunc("POST /api/cases/{caseID}/protected-paths/request", s.handleRequestProtectedPaths)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/solve", s.handleSolveCase)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/steps", s.handleUpdateCaseSteps)
 	s.mux.HandleFunc("POST /api/cases/{caseID}/plan-steps", s.handlePlanCaseSteps)
@@ -930,6 +931,7 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		(card.Kind == caseflow.KindCasePropose && req.Option == "admit_case") ||
 		(card.Kind == caseflow.KindRetriesExhausted && req.Option == "retry_autonomous") ||
 		(card.Kind == caseflow.KindBudgetTripped && card.RefID == "autonomous_time" && req.Option == "extend_15m") ||
+		(card.Kind == caseflow.KindProtectedPaths && card.IsApprovalOption(req.Option)) ||
 		(card.Kind == caseflow.KindAgentClarify && (req.Option == "resume_autonomous" || (strings.HasPrefix(req.Option, "answer_") && card.NativeQuestion != nil && (card.NativeQuestion.NextTurn || !wasLiveQuestion))))
 	if shouldDispatch {
 		if cLoaded, lErr := s.svc.LoadCase(r.Context(), req.CaseID); lErr == nil && cLoaded != nil {
@@ -1002,9 +1004,11 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 		Steps            []app.CaseStep                 `json:"steps,omitempty"`
 		SubmittedResults []app.AssignmentResult         `json:"submitted_results,omitempty"`
 		RemovedSteps     []app.CaseStep                 `json:"removed_steps,omitempty"`
-		CanArchive       bool                           `json:"can_archive"`
-		Archived         bool                           `json:"archived,omitempty"`
-		ArchivedAt       string                         `json:"archived_at,omitempty"`
+		CanArchive            bool                           `json:"can_archive"`
+		Archived              bool                           `json:"archived,omitempty"`
+		ArchivedAt            string                         `json:"archived_at,omitempty"`
+		ProtectedPathsAllowed bool                           `json:"protected_paths_allowed,omitempty"`
+		ProtectedPathsPending bool                           `json:"protected_paths_pending,omitempty"`
 		Queued           bool                           `json:"queued,omitempty"`
 		QueuePosition    int                            `json:"queue_position,omitempty"`
 		CanExportRetro   bool                           `json:"can_export_retro,omitempty"`
@@ -1342,9 +1346,11 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			RemovedSteps:     removedSteps,
 			SubmittedResults: submissions,
 			PeerWork:         app.CasePeerWork(pc.evs),
-			CanArchive:       app.CanArchiveCase(c, len(caseActiveRuns) > 0),
-			Archived:         archMeta.Archived,
-			ArchivedAt:       archMeta.ArchivedAt,
+			CanArchive:            app.CanArchiveCase(c, len(caseActiveRuns) > 0),
+			Archived:              archMeta.Archived,
+			ArchivedAt:            archMeta.ArchivedAt,
+			ProtectedPathsAllowed: c.ProtectedPathsAllowed(),
+			ProtectedPathsPending: c.HasPendingProtectedPathsRequest(),
 			Queued:           queuedPositions[c.ID] > 0,
 			QueuePosition:    queuedPositions[c.ID],
 			CanExportRetro:   canRetro,
@@ -3112,6 +3118,36 @@ func (s *Server) handleArchiveCase(w http.ResponseWriter, r *http.Request) {
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
 	writeNoStoreJSON(w, http.StatusOK, meta)
+}
+
+func (s *Server) handleRequestProtectedPaths(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	dec, err := s.svc.RequestProtectedPathsApproval(r.Context(), caseID, req.Reason)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	writeNoStoreJSON(w, http.StatusCreated, map[string]any{
+		"case_id":     caseID,
+		"decision_id": dec.DecisionID,
+		"resolved":    dec.Resolved,
+	})
 }
 
 func (s *Server) handleArchiveCompletedCases(w http.ResponseWriter, r *http.Request) {
