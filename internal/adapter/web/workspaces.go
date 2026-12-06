@@ -188,8 +188,8 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		menus := []MenuEntry{
 			{ID: "inbox", Title: "결정 수신함", Path: "/inbox", Badge: inboxBadge},
 			{ID: "cases", Title: "케이스", Path: "/cases", Badge: caseBadge},
-			{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
 			{ID: "releases", Title: "릴리즈 및 배포", Path: "/releases", Badge: releaseBadge},
+			{ID: "hub", Title: "산출물 저장소", Path: "/hub"},
 		}
 		writeNoStoreJSON(w, 200, map[string]any{"zone": z, "can_operate": current.Role != "viewer", "node_admin": nodeAdmin, "workspace": current, "workspaces": choices, "can_switch_zone": s.authenticate(r) != privOpenOnly, "menus": menus})
 	case r.URL.Path == "/api/remote-handoffs" && (r.Method == "GET" || r.Method == "POST"):
