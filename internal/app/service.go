@@ -1937,6 +1937,37 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			if json.Unmarshal(ev.Data, &p) == nil && p.Resolution == "aborted" {
 				c.Aborted = true
 			}
+		case ledger.CasePRLinked:
+			if c == nil {
+				continue
+			}
+			var pr caseflow.CasePullRequest
+			if json.Unmarshal(ev.Data, &pr) == nil && pr.Number > 0 {
+				updated := false
+				for i := range c.PullRequests {
+					if c.PullRequests[i].Number == pr.Number &&
+						(c.PullRequests[i].Connector == pr.Connector || c.PullRequests[i].Repo == pr.Repo) {
+						c.PullRequests[i] = pr
+						updated = true
+						break
+					}
+				}
+				if !updated {
+					c.PullRequests = append(c.PullRequests, pr)
+				}
+				if repo := strings.TrimSpace(pr.Repo); repo != "" {
+					ref := fmt.Sprintf("github:%s#%d", repo, pr.Number)
+					if !slices.Contains(c.ExternalPRRefs, ref) {
+						c.ExternalPRRefs = append(c.ExternalPRRefs, ref)
+					}
+					if strings.TrimSpace(pr.URL) != "" {
+						if c.ExternalPRURLs == nil {
+							c.ExternalPRURLs = make(map[string]string)
+						}
+						c.ExternalPRURLs[ref] = strings.TrimSpace(pr.URL)
+					}
+				}
+			}
 		case ledger.DecisionRequested:
 			if c == nil {
 				continue

@@ -1,0 +1,496 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
+)
+
+var (
+	githubPRURLRe = regexp.MustCompile(`https?://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)`)
+	githubPRRefRe = regexp.MustCompile(`(?i)^github:([^/\s#]+/[^/\s#]+)#(\d+)$`)
+)
+
+// MergeReleasePRsRequest requests merging one or all open Pull Requests belonging to a Release's included cases.
+type MergeReleasePRsRequest struct {
+	PRNumber    int    `json:"pr_number,omitempty"`    // 0 merges all open PRs in the release
+	MergeMethod string `json:"merge_method,omitempty"` // "squash" (default) | "merge" | "rebase"
+	ActorID     string `json:"-"`
+}
+
+// MergedPRItem summarizes the merge outcome of a single Pull Request.
+type MergedPRItem struct {
+	CaseID    string `json:"case_id"`
+	Connector string `json:"connector"`
+	Number    int    `json:"number"`
+	URL       string `json:"url,omitempty"`
+	Merged    bool   `json:"merged"`
+	MergeSHA  string `json:"merge_sha,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// MergeReleasePRsResult reports the merged PRs, refreshed candidate_sha, and updated PR status report.
+type MergeReleasePRsResult struct {
+	Release      delivery.Release          `json:"release"`
+	Merged       []MergedPRItem            `json:"merged"`
+	CandidateSHA string                    `json:"candidate_sha,omitempty"`
+	UpdatedSHA   bool                      `json:"updated_sha"`
+	PRReport     *delivery.ReleasePRReport `json:"pr_report,omitempty"`
+}
+
+// collectCasePullRequests gathers structured PR metadata from a Case, falling back to
+// external PR refs/URLs and recorded auto-PR agent outputs for backwards compatibility.
+func (s *Service) collectCasePullRequests(ctx context.Context, c *caseflow.Case) []caseflow.CasePullRequest {
+	if c == nil {
+		return nil
+	}
+	var out []caseflow.CasePullRequest
+	seen := make(map[string]bool)
+	addPR := func(pr caseflow.CasePullRequest) {
+		if pr.Number <= 0 {
+			return
+		}
+		key := fmt.Sprintf("%s#%d", strings.ToLower(strings.TrimSpace(pr.Repo)), pr.Number)
+		if pr.Repo == "" && pr.Connector != "" {
+			key = fmt.Sprintf("conn:%s#%d", strings.ToLower(strings.TrimSpace(pr.Connector)), pr.Number)
+		}
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, pr)
+	}
+	for _, pr := range c.PullRequests {
+		addPR(pr)
+	}
+	for _, ref := range c.ExternalPRRefs {
+		if m := githubPRRefRe.FindStringSubmatch(strings.TrimSpace(ref)); len(m) == 3 {
+			if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
+				url := ""
+				if c.ExternalPRURLs != nil {
+					url = strings.TrimSpace(c.ExternalPRURLs[ref])
+				}
+				if url == "" {
+					url = fmt.Sprintf("https://github.com/%s/pull/%d", m[1], num)
+				}
+				addPR(caseflow.CasePullRequest{
+					Repo:   m[1],
+					Number: num,
+					URL:    url,
+				})
+			}
+		}
+	}
+	for ref, rawURL := range c.ExternalPRURLs {
+		if m := githubPRURLRe.FindStringSubmatch(strings.TrimSpace(rawURL)); len(m) == 3 {
+			if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
+				addPR(caseflow.CasePullRequest{
+					Repo:   m[1],
+					Number: num,
+					URL:    strings.TrimSpace(rawURL),
+					Title:  strings.TrimSpace(ref),
+				})
+			}
+		}
+	}
+	if len(out) == 0 {
+		if entries, err := s.ListCaseAgentOutputs(ctx, c.ID, c.Zone); err == nil {
+			for _, entry := range entries {
+				for _, m := range githubPRURLRe.FindAllStringSubmatch(entry.Excerpt, -1) {
+					if len(m) == 3 {
+						if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
+							addPR(caseflow.CasePullRequest{
+								Repo:   m[1],
+								Number: num,
+								URL:    m[0],
+								Title:  strings.TrimSpace(entry.RequestSummary),
+							})
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (s *Service) resolveGitHubOpsConnector(rel delivery.Release, preferredConn, repoSlug string) (port.ExternalConnector, port.GitHubOperations, bool) {
+	snap := s.connectorsSnapshot()
+	if len(snap) == 0 {
+		return nil, nil, false
+	}
+	var allowed map[string]bool
+	if wsID := strings.TrimSpace(rel.WorkspaceID); wsID != "" {
+		if ws, ok := s.Workspace(wsID); ok && len(ws.Connectors) > 0 {
+			allowed = make(map[string]bool, len(ws.Connectors))
+			for _, name := range ws.Connectors {
+				allowed[strings.TrimSpace(name)] = true
+			}
+		}
+	}
+	tryConn := func(name string) (port.ExternalConnector, port.GitHubOperations, bool) {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return nil, nil, false
+		}
+		if allowed != nil && !allowed[name] {
+			return nil, nil, false
+		}
+		conn, ok := snap[name]
+		if !ok {
+			return nil, nil, false
+		}
+		ops, ok := conn.(port.GitHubOperations)
+		if !ok {
+			return nil, nil, false
+		}
+		return conn, ops, true
+	}
+	if conn, ops, ok := tryConn(preferredConn); ok {
+		return conn, ops, true
+	}
+	if slug := strings.TrimSpace(repoSlug); slug != "" {
+		names := make([]string, 0, len(snap))
+		for n := range snap {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		for _, n := range names {
+			if allowed != nil && !allowed[n] {
+				continue
+			}
+			conn := snap[n]
+			ops, ok := conn.(port.GitHubOperations)
+			if !ok {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(conn.Target()), slug) {
+				return conn, ops, true
+			}
+		}
+	}
+	if conn, ops, ok := tryConn(rel.Deployment.Connector); ok {
+		return conn, ops, true
+	}
+	return nil, nil, false
+}
+
+func summarizePRCI(checks []delivery.CIWorkflowCheck) (string, string) {
+	if len(checks) == 0 {
+		return "unknown", ""
+	}
+	passed, failed, running := 0, 0, 0
+	for _, chk := range checks {
+		switch strings.ToLower(strings.TrimSpace(string(chk.Status))) {
+		case "passed", "success", "completed":
+			passed++
+		case "failed", "failure", "cancelled", "timed_out", "error":
+			failed++
+		default:
+			running++
+		}
+	}
+	total := len(checks)
+	if failed > 0 {
+		return "failed", fmt.Sprintf("%d/%d 실패", failed, total)
+	}
+	if running > 0 {
+		return "running", fmt.Sprintf("%d/%d 진행 중", running, total)
+	}
+	return "passed", fmt.Sprintf("%d/%d 통과", passed, total)
+}
+
+// InspectReleasePRs inspects live Pull Request states (open/merged/closed, mergeable/conflict, CI status)
+// for all Cases included in rel. Returns nil when no included Case has a linked PR.
+func (s *Service) InspectReleasePRs(ctx context.Context, rel delivery.Release) *delivery.ReleasePRReport {
+	if len(rel.IncludedCases) == 0 {
+		return nil
+	}
+	var items []delivery.ReleasePRStatus
+	seenGlobal := make(map[string]bool)
+	for _, cid := range rel.IncludedCases {
+		c, err := s.LoadCase(ctx, cid)
+		if err != nil || c == nil {
+			continue
+		}
+		if rel.Zone == zone.Open && c.Zone != zone.Open {
+			continue
+		}
+		prs := s.collectCasePullRequests(ctx, c)
+		for _, pr := range prs {
+			dedupKey := fmt.Sprintf("%s#%d", strings.ToLower(strings.TrimSpace(pr.Repo)), pr.Number)
+			if pr.Repo == "" {
+				dedupKey = fmt.Sprintf("conn:%s#%d", strings.ToLower(strings.TrimSpace(pr.Connector)), pr.Number)
+			}
+			if seenGlobal[dedupKey] {
+				continue
+			}
+			seenGlobal[dedupKey] = true
+
+			st := delivery.ReleasePRStatus{
+				CaseID:     c.ID,
+				Connector:  strings.TrimSpace(pr.Connector),
+				Repo:       strings.TrimSpace(pr.Repo),
+				Number:     pr.Number,
+				Title:      strings.TrimSpace(pr.Title),
+				URL:        strings.TrimSpace(pr.URL),
+				HeadBranch: strings.TrimSpace(pr.HeadBranch),
+				BaseBranch: strings.TrimSpace(pr.BaseBranch),
+				HeadSHA:    strings.TrimSpace(pr.HeadSHA),
+				State:      "unknown",
+			}
+			conn, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
+			if !ok {
+				st.Error = "연결된 GitHub 커넥터를 찾을 수 없습니다"
+				items = append(items, st)
+				continue
+			}
+			st.Connector = conn.Name()
+			if st.Repo == "" {
+				st.Repo = strings.TrimSpace(conn.Target())
+			}
+			detail, err := ops.GetPullRequestDetail(ctx, pr.Number)
+			if err != nil {
+				st.Error = err.Error()
+				items = append(items, st)
+				continue
+			}
+			st.Title = firstNonEmptyString(strings.TrimSpace(detail.Title), st.Title)
+			st.URL = firstNonEmptyString(strings.TrimSpace(detail.URL), st.URL)
+			st.HeadBranch = firstNonEmptyString(strings.TrimSpace(detail.HeadRef), st.HeadBranch)
+			st.BaseBranch = firstNonEmptyString(strings.TrimSpace(detail.BaseRef), st.BaseBranch)
+			st.HeadSHA = firstNonEmptyString(strings.TrimSpace(detail.HeadSHA), st.HeadSHA)
+			st.Draft = detail.Draft
+			st.Merged = detail.Merged
+			st.Mergeable = detail.Mergeable
+			if detail.Merged {
+				st.State = "merged"
+			} else {
+				st.State = strings.ToLower(strings.TrimSpace(detail.State))
+				if st.State == "" {
+					st.State = "unknown"
+				}
+			}
+			if !detail.Merged && st.State == "open" && st.HeadSHA != "" {
+				if ciProv, hasCI := conn.(port.CIStatusProvider); hasCI {
+					if checks, ciErr := ciProv.FetchCommitCIStatus(ctx, st.HeadSHA, nil); ciErr == nil {
+						st.CIStatus, st.CISummary = summarizePRCI(checks)
+					}
+				}
+			}
+			items = append(items, st)
+		}
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	rep := &delivery.ReleasePRReport{
+		PullRequests: items,
+		AllMerged:    true,
+		CheckedAt:    time.Now().UTC(),
+	}
+	for _, it := range items {
+		if it.Merged {
+			rep.MergedCount++
+			continue
+		}
+		rep.AllMerged = false
+		if it.State == "open" {
+			rep.OpenCount++
+			if it.Mergeable != nil && !*it.Mergeable {
+				rep.ConflictCount++
+			}
+		}
+	}
+	return rep
+}
+
+func firstNonEmptyString(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// MergeReleasePRs merges one or all open Pull Requests linked to a Release's included cases
+// via NERV's governed GitHub connector, records audit events, and updates candidate_sha to the
+// latest merge commit SHA on the target branch.
+func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req MergeReleasePRsRequest) (MergeReleasePRsResult, error) {
+	releaseID = strings.TrimSpace(releaseID)
+	if releaseID == "" {
+		return MergeReleasePRsResult{}, errors.New("release_id is required")
+	}
+	method := strings.ToLower(strings.TrimSpace(req.MergeMethod))
+	if method == "" {
+		method = "squash"
+	}
+	switch method {
+	case "squash", "merge", "rebase":
+	default:
+		return MergeReleasePRsResult{}, fmt.Errorf("unsupported merge_method %q (must be squash, merge, or rebase)", method)
+	}
+
+	rels, err := s.ListReleases(ctx, zone.Secure)
+	if err != nil {
+		return MergeReleasePRsResult{}, err
+	}
+	rel, ok := rels[releaseID]
+	if !ok {
+		return MergeReleasePRsResult{}, fmt.Errorf("release %q not found", releaseID)
+	}
+	if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
+		return MergeReleasePRsResult{}, err
+	}
+	if !rel.State.CanDeploy() {
+		return MergeReleasePRsResult{}, fmt.Errorf("%w: %s is %s", ErrReleaseFinalized, releaseID, rel.State)
+	}
+
+	prRep := s.InspectReleasePRs(ctx, rel)
+	if prRep == nil || len(prRep.PullRequests) == 0 {
+		return MergeReleasePRsResult{}, errors.New("이 릴리즈의 포함 케이스에 연결된 PR이 없습니다")
+	}
+
+	var targets []delivery.ReleasePRStatus
+	for _, pr := range prRep.PullRequests {
+		if req.PRNumber > 0 {
+			if pr.Number == req.PRNumber {
+				targets = append(targets, pr)
+			}
+			continue
+		}
+		if !pr.Merged && pr.State == "open" {
+			targets = append(targets, pr)
+		}
+	}
+	if len(targets) == 0 {
+		if req.PRNumber > 0 {
+			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d is not linked to release %s", req.PRNumber, releaseID)
+		}
+		return MergeReleasePRsResult{
+			Release:      rel,
+			CandidateSHA: rel.Deployment.CandidateSHA,
+			PRReport:     prRep,
+		}, nil
+	}
+
+	// Pre-validate targets before mutating GitHub state.
+	for _, pr := range targets {
+		if pr.Merged {
+			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s)는 이미 머지되었습니다", pr.Number, pr.CaseID)
+		}
+		if pr.State != "open" {
+			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s) 상태가 open이 아닙니다 (%s)", pr.Number, pr.CaseID, pr.State)
+		}
+		if pr.Draft {
+			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s)는 Draft 상태이므로 머지할 수 없습니다", pr.Number, pr.CaseID)
+		}
+		if pr.Mergeable != nil && !*pr.Mergeable {
+			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s)에 병합 충돌이 있어 머지할 수 없습니다", pr.Number, pr.CaseID)
+		}
+		_, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
+		if !ok {
+			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s)의 GitHub 커넥터를 찾을 수 없습니다", pr.Number, pr.CaseID)
+		}
+		if !ops.AllowsPublicPush() {
+			return MergeReleasePRsResult{}, fmt.Errorf("커넥터 %q에 외부 쓰기(allow_outbound_push) 권한이 없어 PR #%d를 머지할 수 없습니다", pr.Connector, pr.Number)
+		}
+	}
+
+	actorID := strings.TrimSpace(req.ActorID)
+	if actorID == "" {
+		actorID = "operator"
+	}
+
+	var mergedItems []MergedPRItem
+	var latestMergeSHA string
+	var firstErr error
+	for _, pr := range targets {
+		conn, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
+		if !ok {
+			item := MergedPRItem{CaseID: pr.CaseID, Connector: pr.Connector, Number: pr.Number, URL: pr.URL, Error: "connector unavailable"}
+			mergedItems = append(mergedItems, item)
+			if firstErr == nil {
+				firstErr = errors.New(item.Error)
+			}
+			continue
+		}
+		mRes, mErr := ops.MergePullRequest(ctx, pr.Number, port.GitHubPRMergeRequest{
+			MergeMethod: method,
+			SHA:         pr.HeadSHA,
+		})
+		if mErr != nil {
+			item := MergedPRItem{CaseID: pr.CaseID, Connector: conn.Name(), Number: pr.Number, URL: pr.URL, Error: mErr.Error()}
+			mergedItems = append(mergedItems, item)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("PR #%d 머지 실패: %w", pr.Number, mErr)
+			}
+			continue
+		}
+		mergeSHA := strings.TrimSpace(mRes.SHA)
+		mergedItems = append(mergedItems, MergedPRItem{
+			CaseID:    pr.CaseID,
+			Connector: conn.Name(),
+			Number:    pr.Number,
+			URL:       pr.URL,
+			Merged:    mRes.Merged,
+			MergeSHA:  mergeSHA,
+		})
+		if mRes.Merged && mergeSHA != "" {
+			latestMergeSHA = mergeSHA
+		}
+		if evData, jErr := json.Marshal(map[string]any{
+			"release_id":   rel.ReleaseID,
+			"case_id":      pr.CaseID,
+			"connector":    conn.Name(),
+			"repo":         pr.Repo,
+			"pr_number":    pr.Number,
+			"pr_url":       pr.URL,
+			"merge_method": method,
+			"merge_sha":    mergeSHA,
+			"merged":       mRes.Merged,
+		}); jErr == nil {
+			_, _ = s.store.AppendGlobal(ctx, rel.Zone, ledger.Event{
+				Type:  ledger.ReleasePRMerged,
+				Zone:  rel.Zone,
+				Actor: ledger.Actor{Kind: "manager", ID: actorID},
+				Data:  evData,
+			})
+		}
+	}
+
+	updatedRel := rel
+	updatedSHA := false
+	if latestMergeSHA != "" && latestMergeSHA != strings.TrimSpace(rel.Deployment.CandidateSHA) {
+		if patched, pErr := s.UpdateReleasePlan(ctx, releaseID, ReleasePlanPatch{
+			CandidateSHA: &latestMergeSHA,
+		}); pErr == nil {
+			updatedRel = patched
+			updatedSHA = true
+		} else if firstErr == nil {
+			firstErr = fmt.Errorf("PR 머지는 완료되었으나 candidate_sha 갱신 실패: %w", pErr)
+		}
+	}
+
+	refreshedPRs := s.InspectReleasePRs(ctx, updatedRel)
+	return MergeReleasePRsResult{
+		Release:      updatedRel,
+		Merged:       mergedItems,
+		CandidateSHA: updatedRel.Deployment.CandidateSHA,
+		UpdatedSHA:   updatedSHA,
+		PRReport:     refreshedPRs,
+	}, firstErr
+}

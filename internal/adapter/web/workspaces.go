@@ -123,7 +123,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	if current.Role != "viewer" && (z == zone.Secure || pattern == "POST /api/releases/{releaseID}/tests") {
 		switch pattern {
-		case "POST /api/releases/{releaseID}/tests", "POST /api/releases/{releaseID}/milestones/{milestoneID}", "POST /api/releases/{releaseID}/milestones/{milestoneID}/attachments", "POST /api/releases/{releaseID}/request-deploy", "POST /api/releases/{releaseID}/request-waive", "POST /api/releases/{releaseID}/deploy", "POST /api/releases/{releaseID}/rollback", "PATCH /api/releases/{releaseID}":
+		case "POST /api/releases/{releaseID}/tests", "POST /api/releases/{releaseID}/milestones/{milestoneID}", "POST /api/releases/{releaseID}/milestones/{milestoneID}/attachments", "POST /api/releases/{releaseID}/request-deploy", "POST /api/releases/{releaseID}/request-waive", "POST /api/releases/{releaseID}/deploy", "POST /api/releases/{releaseID}/merge-prs", "POST /api/releases/{releaseID}/rollback", "PATCH /api/releases/{releaseID}":
 			if pattern == "POST /api/releases/{releaseID}/rollback" && current.Role != "admin" {
 				writeJSONError(w, 403, "workspace administrator required to roll back")
 				return
@@ -580,15 +580,31 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 						waives[mid] = id
 					}
 				}
+				prRep := s.svc.InspectReleasePRs(r.Context(), rel)
+				readiness := rel.CheckReadiness(issues, resolved)
+				stageReadiness := s.computeStageReadiness(rel, issues, resolved)
+				if rel.State.CanDeploy() && prRep != nil {
+					delivery.ApplyPRReadinessBlockers(&readiness, prRep)
+					for stID, stRep := range stageReadiness {
+						if rel.StageStates != nil && rel.StageStates[stID] == delivery.ReleaseReleased {
+							continue
+						}
+						delivery.ApplyPRReadinessBlockers(&stRep, prRep)
+						stageReadiness[stID] = stRep
+					}
+				}
 				row := map[string]any{
 					"release":                   rel,
-					"readiness":                 rel.CheckReadiness(issues, resolved),
-					"stage_readiness":           s.computeStageReadiness(rel, issues, resolved),
+					"readiness":                 readiness,
+					"stage_readiness":           stageReadiness,
 					"deploy_approval_requested": isDeployApprovalRequested(rel, pendingDeployDecs, resolved),
 					"approved_waive_decisions":  waives,
 				}
 				if ciRep != nil {
 					row["ci_report"] = ciRep
+				}
+				if prRep != nil {
+					row["pr_report"] = prRep
 				}
 				rows = append(rows, row)
 

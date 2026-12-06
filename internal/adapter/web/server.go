@@ -552,6 +552,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-deploy", s.handleRequestReleaseDeploy)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/request-waive", s.handleRequestMilestoneWaive)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/deploy", s.handleDeployRelease)
+	s.mux.HandleFunc("POST /api/releases/{releaseID}/merge-prs", s.handleMergeReleasePRs)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/rollback", s.handleRollbackRelease)
 	s.mux.HandleFunc("POST /api/releases/{releaseID}/docs", s.handlePublishReleaseDocs)
 	s.mux.HandleFunc("GET /api/connectors", s.handleConnectors)
@@ -1942,6 +1943,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		StageReadiness          map[string]delivery.ReadinessReport `json:"stage_readiness,omitempty"`
 		DeployApprovalRequested bool                                `json:"deploy_approval_requested,omitempty"`
 		CIReport                *delivery.ReleaseCIReport           `json:"ci_report,omitempty"`
+		PRReport                *delivery.ReleasePRReport           `json:"pr_report,omitempty"`
 		GitOpsReport            *delivery.ReleaseGitOpsReport       `json:"gitops_report,omitempty"`
 		CanaryReport            *delivery.ReleaseCanaryReport       `json:"canary_report,omitempty"`
 		PublishedDocs           []delivery.PublishedDocReceipt      `json:"published_docs,omitempty"`
@@ -2062,14 +2064,27 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		prRep := s.svc.InspectReleasePRs(r.Context(), rel)
+		readiness := rel.CheckReadiness(issues, resolved)
 		stageReadiness := s.computeStageReadiness(rel, issues, resolved)
+		if rel.State.CanDeploy() && prRep != nil {
+			delivery.ApplyPRReadinessBlockers(&readiness, prRep)
+			for stID, stRep := range stageReadiness {
+				if rel.StageStates != nil && rel.StageStates[stID] == delivery.ReleaseReleased {
+					continue
+				}
+				delivery.ApplyPRReadinessBlockers(&stRep, prRep)
+				stageReadiness[stID] = stRep
+			}
+		}
 		out = append(out, releaseView{
 			Release:                 rel,
-			Readiness:               rel.CheckReadiness(issues, resolved),
+			Readiness:               readiness,
 			StageReadiness:          stageReadiness,
 			DeployApprovalRequested: isDeployApprovalRequested(rel, pendingDeployDecs, resolved),
 			CIReport:                ciRep,
-			GitOpsReport:           goRep,
+			PRReport:                prRep,
+			GitOpsReport:            goRep,
 			CanaryReport:           canRep,
 			PublishedDocs:          relPubDocs,
 			ApprovedWaiveDecisions: approvedWaives,
@@ -2245,6 +2260,45 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 	s.broadcastSSE(zone.Secure)
 	s.broadcastSSE(zone.Open)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{"released": true, "release": rel})
+}
+
+func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
+	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
+	if releaseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing releaseID")
+		return
+	}
+	var req struct {
+		PRNumber    int    `json:"pr_number,omitempty"`
+		MergeMethod string `json:"merge_method,omitempty"`
+	}
+	if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+		writeJSONDecodeError(w, err)
+		return
+	}
+	actorID := "operator"
+	if sess := s.externalSession(r); sess != nil && strings.TrimSpace(sess.grant.Subject) != "" {
+		actorID = strings.TrimSpace(sess.grant.Subject)
+	}
+	res, err := s.svc.MergeReleasePRs(r.Context(), releaseID, app.MergeReleasePRsRequest{
+		PRNumber:    req.PRNumber,
+		MergeMethod: req.MergeMethod,
+		ActorID:     actorID,
+	})
+	if err != nil {
+		status := http.StatusBadRequest
+		switch {
+		case errors.Is(err, app.ErrReleaseFinalized), errors.Is(err, app.ErrInvalidReleaseState):
+			status = http.StatusConflict
+		case strings.Contains(err.Error(), "not found"):
+			status = http.StatusNotFound
+		}
+		writeJSONError(w, status, err.Error())
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	s.broadcastSSE(zone.Open)
+	writeNoStoreJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleRollbackRelease(w http.ResponseWriter, r *http.Request) {

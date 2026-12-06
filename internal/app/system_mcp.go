@@ -699,15 +699,23 @@ func (s *Service) mcpReleaseOverview(ctx context.Context, st archetype.Seat, arg
 			return nil, fmt.Errorf("release %q not found", relID)
 		}
 		readiness := rel.CheckReadiness(issues, resolved)
+		prRep := s.InspectReleasePRs(ctx, rel)
+		if rel.State.CanDeploy() && prRep != nil {
+			delivery.ApplyPRReadinessBlockers(&readiness, prRep)
+		}
 		var target *delivery.Project
 		if p, found := s.GetProject(rel.ProjectID, z); found && (!scoped || p.WorkspaceID == wsScope.ID) {
 			target = &p
 		}
-		return map[string]any{
+		res := map[string]any{
 			"release":           rel,
 			"deployment_target": target,
 			"readiness":         readiness,
-		}, nil
+		}
+		if prRep != nil {
+			res["pr_report"] = prRep
+		}
+		return res, nil
 	}
 
 	type releaseSummary struct {

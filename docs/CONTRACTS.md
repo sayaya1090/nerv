@@ -58,6 +58,7 @@
 | | `release.deployed` | 해당 구역 원장 (`release_id`, `version`, `candidate_sha`, `deploy_decision_id`) |
 | | `release.rolled_back` | 해당 구역 원장 (`release_id`, `rolled_back_to_ref`, `rolled_back_at`, `reason`, `actor`) |
 | | `release.doc_published` | 대상 문서 구역 원장 (`entity_kind: "release"`, `entity_id`, `provider`: `obsidian`\|`confluence`, `source_name`, `doc_id`, `version`, `url`, `rel_path`, `sha256`, `authority: "release_notes_draft"`, `preserved_existing`) |
+| | `release.pr_merged` | `release_id`, `case_id`, `connector`, `repo`, `pr_number`, `pr_url`, `merge_method`, `merge_sha`, `merged` (릴리즈 준비 단계에서 포함 케이스 PR을 머지하고 감사 기록을 남김) |
 | **런타임 구성 감사** | `runtime.configured` | **`secure` 전역 원장** (`deployment_tier`, `config_sha256`, `scheduler_enabled`, `changed_sections[]` — 웹 설정 저장 감사 기록) |
 
 ### 1.2 케이스 원장(`cases/<id>/events.jsonl`) 확정 사실 이벤트
@@ -82,6 +83,7 @@
 | | `handoff.rated` | `from_seat`, `from_zone`, `to_seat`, `to_zone`, `score`(`useful`\|`incomplete`\|`contradictory`), `note` |
 | **문서 근거/회고** | `doc.referenced` | `ref_id`, `provider`(`obsidian`\|`confluence`), `source_name`, `doc_id`, `title`, `decision_id`, `origin_zone`, `authority`(`reference_only` — 승인 지식과 엄격 분리), `reviewed_version`, `reviewed_sha256`, `snapshot_excerpt` |
 | | `retro.exported` | `case_id`, `vault`, `rel_path`, `sha256`, `zone`, `authority`(`retrospective_draft` — 미승인 마크다운 회고 노트 내보내기 기록) |
+| | `case.pr_linked` | `connector`, `repo`, `number`, `url`, `head_branch`, `base_branch`, `head_sha`, `title` (자동 PR 워크플로우로 생성·갱신된 케이스 PR 메타데이터 기록) |
 
 ---
 

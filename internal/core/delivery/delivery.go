@@ -721,6 +721,72 @@ type ReadinessReport struct {
 	Blockers         []string `json:"blockers"`
 }
 
+// ReleasePRStatus summarizes the live GitHub/GitLab Pull Request state for an included Case.
+type ReleasePRStatus struct {
+	CaseID     string `json:"case_id"`
+	Connector  string `json:"connector,omitempty"`
+	Repo       string `json:"repo,omitempty"`
+	Number     int    `json:"number"`
+	Title      string `json:"title,omitempty"`
+	URL        string `json:"url,omitempty"`
+	HeadBranch string `json:"head_branch,omitempty"`
+	BaseBranch string `json:"base_branch,omitempty"`
+	HeadSHA    string `json:"head_sha,omitempty"`
+	State      string `json:"state"` // "open" | "merged" | "closed" | "unknown"
+	Draft      bool   `json:"draft,omitempty"`
+	Merged     bool   `json:"merged"`
+	Mergeable  *bool  `json:"mergeable,omitempty"`
+	CIStatus   string `json:"ci_status,omitempty"` // "passed" | "running" | "failed" | "unknown"
+	CISummary  string `json:"ci_summary,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// ReleasePRReport aggregates Pull Request merge-gate readiness across all included Cases of a Release.
+type ReleasePRReport struct {
+	PullRequests  []ReleasePRStatus `json:"pull_requests"`
+	OpenCount     int               `json:"open_count"`
+	MergedCount   int               `json:"merged_count"`
+	ConflictCount int               `json:"conflict_count"`
+	AllMerged     bool              `json:"all_merged"`
+	CheckedAt     time.Time         `json:"checked_at"`
+}
+
+// ApplyPRReadinessBlockers adds human-readable blockers to rep when any included Case PR
+// is not yet merged, has merge conflicts, is still a draft, closed without merge, or failed inspection.
+func ApplyPRReadinessBlockers(rep *ReadinessReport, prRep *ReleasePRReport) {
+	if rep == nil || prRep == nil || len(prRep.PullRequests) == 0 {
+		return
+	}
+	var added []string
+	for _, pr := range prRep.PullRequests {
+		if pr.Merged {
+			continue
+		}
+		switch {
+		case pr.Error != "":
+			added = append(added, fmt.Sprintf("포함된 케이스 %s의 PR #%d 상태 조회 실패: %s", pr.CaseID, pr.Number, pr.Error))
+		case pr.State == "open" && pr.Draft:
+			added = append(added, fmt.Sprintf("포함된 케이스 %s의 PR #%d가 Draft 상태입니다 (머지 필요)", pr.CaseID, pr.Number))
+		case pr.State == "open" && pr.Mergeable != nil && !*pr.Mergeable:
+			added = append(added, fmt.Sprintf("포함된 케이스 %s의 PR #%d에 병합 충돌이 있습니다", pr.CaseID, pr.Number))
+		case pr.State == "open":
+			if pr.HeadBranch != "" && pr.BaseBranch != "" {
+				added = append(added, fmt.Sprintf("포함된 케이스 %s의 PR #%d가 아직 머지되지 않았습니다 (%s -> %s)", pr.CaseID, pr.Number, pr.HeadBranch, pr.BaseBranch))
+			} else {
+				added = append(added, fmt.Sprintf("포함된 케이스 %s의 PR #%d가 아직 머지되지 않았습니다", pr.CaseID, pr.Number))
+			}
+		case pr.State == "closed":
+			added = append(added, fmt.Sprintf("포함된 케이스 %s의 PR #%d가 머지 없이 닫혔습니다", pr.CaseID, pr.Number))
+		default:
+			added = append(added, fmt.Sprintf("포함된 케이스 %s의 PR #%d 머지 상태 미확인 (%s)", pr.CaseID, pr.Number, pr.State))
+		}
+	}
+	if len(added) > 0 {
+		rep.Blockers = append(added, rep.Blockers...)
+		rep.Ready = false
+	}
+}
+
 var (
 	ErrReleaseNotReady         = errors.New("release readiness gate blocked deployment")
 	ErrCandidateSHARequired    = errors.New("production deploy requires non-empty candidate_sha")
