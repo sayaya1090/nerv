@@ -173,3 +173,121 @@ func TestClosedAndMergedPRBackfillReconcilesIssueStatus(t *testing.T) {
 		t.Fatalf("merged PR without archived case: want status=%q, got %q", delivery.IssueVerified, got)
 	}
 }
+
+func TestCaseOwnedPRsNotCollectedAsFeedback(t *testing.T) {
+	ctx := t.Context()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := app.NewService(store, nil)
+
+	// 1. Direct NERV case with recorded CasePullRequest (custom branch name).
+	cLinked, err := s.OpenCase(ctx, "CASE-101", "recorded case PR", zone.Secure, 10, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prPayload, _ := json.Marshal(caseflow.CasePullRequest{
+		Connector:  "github-nerv",
+		Repo:       "sayaya1090/nerv",
+		Number:     201,
+		URL:        "https://github.com/sayaya1090/nerv/pull/201",
+		HeadBranch: "feat/case-101-custom",
+		BaseBranch: "main",
+		Title:      "custom branch PR",
+	})
+	if _, err := store.AppendCase(ctx, cLinked.ID, ledger.Event{
+		Type:   ledger.CasePRLinked,
+		CaseID: cLinked.ID,
+		Zone:   cLinked.Zone,
+		Data:   prPayload,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Direct NERV case referenced by ID in a PR title/body.
+	cRef, err := s.OpenCase(ctx, "CASE-102", "referenced case PR", zone.Secure, 10, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Existing external issue already bound to CASE-103: PR should link onto it, not duplicate.
+	if err := s.OpenIssue(ctx, delivery.Issue{
+		IssueID:         "ISS-EXT-103",
+		Title:           "Customer bug",
+		ExternalRef:     "github:sayaya1090/nerv#103",
+		Zone:            zone.Secure,
+		Severity:        delivery.SeverityMedium,
+		Status:          delivery.IssueInCase,
+		ActiveCaseID:    "CASE-103",
+		SourceConnector: "github-nerv",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sum, err := s.IngestExternalItems(ctx, "github-nerv", zone.Secure, nil, []port.ExternalPREnvelope{
+		{
+			ExternalRef:     "github:sayaya1090/nerv#200",
+			Title:           "[CASE-35] auto PR branch",
+			HeadRef:         "nerv/case-35",
+			URL:             "https://github.com/sayaya1090/nerv/pull/200",
+			State:           "open",
+			LinkedIssueRefs: []string{"CASE-35"},
+		},
+		{
+			ExternalRef: "github:sayaya1090/nerv#201",
+			Title:       "custom branch PR",
+			HeadRef:     "feat/case-101-custom",
+			URL:         "https://github.com/sayaya1090/nerv/pull/201",
+			State:       "open",
+		},
+		{
+			ExternalRef:     "github:sayaya1090/nerv#202",
+			Title:           "feat(web): UI update (" + cRef.ID + ")",
+			HeadRef:         "feat/ui-update",
+			URL:             "https://github.com/sayaya1090/nerv/pull/202",
+			State:           "open",
+			LinkedIssueRefs: []string{cRef.ID},
+		},
+		{
+			ExternalRef:     "github:sayaya1090/nerv#203",
+			Title:           "[CASE-103] fix customer bug",
+			HeadRef:         "nerv/case-103",
+			URL:             "https://github.com/sayaya1090/nerv/pull/203",
+			State:           "open",
+			LinkedIssueRefs: []string{"CASE-103"},
+		},
+		{
+			ExternalRef: "github:sayaya1090/nerv#204",
+			Title:       "docs: external contributor typo fix",
+			HeadRef:     "fix/typo",
+			URL:         "https://github.com/sayaya1090/nerv/pull/204",
+			State:       "open",
+		},
+	})
+	if err != nil {
+		t.Fatalf("IngestExternalItems failed: %v", err)
+	}
+	if sum.IssuesOpened != 1 {
+		t.Fatalf("want only 1 standalone external PR opened (PR #204), got IssuesOpened=%d Synced=%v", sum.IssuesOpened, sum.SyncedIssueID)
+	}
+
+	issues, err := s.ListIssues(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 2 {
+		t.Fatalf("want 2 issues total (ISS-EXT-103 + standalone PR #204), got %d: %+v", len(issues), issues)
+	}
+	iss103 := issues["ISS-EXT-103"]
+	if len(iss103.ExternalPRRefs) != 1 || iss103.ExternalPRRefs[0] != "github:sayaya1090/nerv#203" {
+		t.Fatalf("expected PR #203 linked onto ISS-EXT-103, got %+v", iss103.ExternalPRRefs)
+	}
+	fbs, err := s.ListFeedback(ctx, zone.Secure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fbs) != 1 || fbs[0].ExternalRef != "github:sayaya1090/nerv#204" {
+		t.Fatalf("expected only standalone external PR #204 to record feedback, got %+v", fbs)
+	}
+}

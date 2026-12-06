@@ -463,6 +463,7 @@ func (s *Service) IngestExternalItems(
 		sum.SyncedIssueID = append(sum.SyncedIssueID, issID)
 	}
 
+	var casePRs casePRIndex
 	for _, pr := range extPRs {
 		prRef := strings.TrimSpace(pr.ExternalRef)
 		if prRef == "" {
@@ -556,7 +557,7 @@ func (s *Service) IngestExternalItems(
 					byExtRef[prRef] = updated
 					sum.PRsLinked++
 				}
-			} else {
+			} else if !s.isCaseOwnedPR(ctx, connZone, connectorName, pr, &casePRs) {
 				sourceKey := connectorName + "\x00" + prRef
 				issID := deterministicExternalIssueID(sourceKey)
 				fbID := "fb_ext_" + shortRefDigest(sourceKey)
@@ -1308,6 +1309,74 @@ func (s *Service) isPRLinkedCaseArchived(z zone.Zone, activeCaseID string, linke
 	for _, ref := range linkedRefs {
 		clean := strings.TrimSpace(ref)
 		if clean != "" && !strings.ContainsAny(clean, ":#/") && s.GetCaseArchive(clean, z, z).Archived {
+			return true
+		}
+	}
+	return false
+}
+
+type casePRIndex struct {
+	loaded   bool
+	caseIDs  map[string]bool
+	branches map[string]bool
+	prURLs   map[string]bool
+	prRefs   map[string]bool
+}
+
+// isCaseOwnedPR reports whether an external PR/MR was opened by or for an existing NERV Case
+// (via NERV's `nerv/case-*` auto-PR branch convention, `Case.PullRequests`, or a Case ID reference),
+// so NERV does not re-ingest its own Case PRs as new customer Feedback / Issues.
+func (s *Service) isCaseOwnedPR(ctx context.Context, connZone zone.Zone, connectorName string, pr port.ExternalPREnvelope, idx *casePRIndex) bool {
+	headRef := strings.ToLower(strings.TrimSpace(pr.HeadRef))
+	if strings.HasPrefix(headRef, "nerv/case-") {
+		return true
+	}
+	if !idx.loaded {
+		idx.loaded = true
+		idx.caseIDs = make(map[string]bool)
+		idx.branches = make(map[string]bool)
+		idx.prURLs = make(map[string]bool)
+		idx.prRefs = make(map[string]bool)
+		if s.store != nil {
+			if caseIDs, err := s.store.ListCases(ctx); err == nil {
+				for _, cid := range caseIDs {
+					c, err := s.LoadCase(ctx, cid)
+					if err != nil || c == nil || c.Zone != connZone {
+						continue
+					}
+					idx.caseIDs[c.ID] = true
+					idx.branches[strings.ToLower(casePRBranchName(c.ID))] = true
+					for _, cpr := range c.PullRequests {
+						if cpr.Connector != "" && cpr.Connector != connectorName {
+							continue
+						}
+						if u := delivery.SanitizeExternalHTTPURL(cpr.URL); u != "" {
+							idx.prURLs[u] = true
+						}
+						if b := strings.ToLower(strings.TrimSpace(cpr.HeadBranch)); b != "" {
+							idx.branches[b] = true
+						}
+						if cpr.Number > 0 && strings.TrimSpace(cpr.Repo) != "" {
+							repo := strings.ToLower(strings.TrimSpace(cpr.Repo))
+							idx.prRefs[fmt.Sprintf("github:%s#%d", repo, cpr.Number)] = true
+							idx.prRefs[fmt.Sprintf("gitlab:%s!%d", repo, cpr.Number)] = true
+						}
+					}
+				}
+			}
+		}
+	}
+	if headRef != "" && idx.branches[headRef] {
+		return true
+	}
+	if prRef := strings.ToLower(strings.TrimSpace(pr.ExternalRef)); prRef != "" && idx.prRefs[prRef] {
+		return true
+	}
+	if prURL := delivery.SanitizeExternalHTTPURL(pr.URL); prURL != "" && idx.prURLs[prURL] {
+		return true
+	}
+	for _, ref := range pr.LinkedIssueRefs {
+		if idx.caseIDs[strings.TrimSpace(ref)] {
 			return true
 		}
 	}
