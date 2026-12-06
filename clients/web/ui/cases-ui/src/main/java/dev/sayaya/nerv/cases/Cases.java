@@ -482,7 +482,9 @@ public class Cases implements EntryPoint {
                         if (!createdAt.isEmpty()) {
                             add(meta, "small", createdAt);
                         }
-                        add(item, "p", str(cm, "body")).className = "issue-comment-body";
+                        HTMLElement commentBody = add(item, "div", "");
+                        commentBody.className = "issue-comment-body";
+                        renderMarkdown(commentBody, str(cm, "body"));
                     }
                 }
 
