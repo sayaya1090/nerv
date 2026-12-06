@@ -606,9 +606,48 @@
     syncActive();
     window.__nervRail?.syncExpanded?.();
   }
+  const WS_STORAGE_KEY = "nerv.workspace";
+  function urlWorkspaceID() {
+    try { return String(new URLSearchParams(location.search).get("ws") || "").trim(); } catch { return ""; }
+  }
+  function savedWorkspaceID() {
+    try { return String(localStorage.getItem(WS_STORAGE_KEY) || "").trim(); } catch { return ""; }
+  }
+  function saveWorkspaceID(id) {
+    try {
+      if (id) localStorage.setItem(WS_STORAGE_KEY, id);
+      else localStorage.removeItem(WS_STORAGE_KEY);
+    } catch {}
+  }
+  function buildAppURL(path, ws = workspaceID) {
+    const raw = String(path || "/");
+    const hashIdx = raw.indexOf("#");
+    const hash = hashIdx >= 0 ? raw.slice(hashIdx) : "";
+    const withoutHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+    const qIdx = withoutHash.indexOf("?");
+    const pathname = qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash;
+    const params = new URLSearchParams(qIdx >= 0 ? withoutHash.slice(qIdx + 1) : "");
+    if (ws) params.set("ws", ws);
+    else params.delete("ws");
+    const qs = params.toString();
+    return BASE + pathname + (qs ? "?" + qs : "") + hash;
+  }
+  function syncWorkspaceURL(replace = true, targetPath = null) {
+    const pathname = targetPath != null ? targetPath : appPath();
+    const params = new URLSearchParams(targetPath != null ? "" : location.search);
+    if (workspaceID) params.set("ws", workspaceID);
+    else params.delete("ws");
+    const qs = params.toString();
+    const next = BASE + pathname + (qs ? "?" + qs : "") + (targetPath != null ? "" : location.hash);
+    const cur = location.pathname + location.search + location.hash;
+    if (next !== cur) {
+      if (replace) history.replaceState(null, "", next);
+      else history.pushState(null, "", next);
+    }
+  }
   function go(path) {
     if (!zone) return;
-    history.pushState(null,"",BASE + path);
+    history.pushState(null,"",buildAppURL(path));
     render();
   }
   function register(id, fn) {
@@ -885,6 +924,8 @@
     zone=data.zone;
     workspaceID=data.workspace?.workspace_id || "";
     workspaceRole=data.workspace?.role || "";
+    saveWorkspaceID(workspaceID);
+    syncWorkspaceURL(true);
     const selector = $("active-workspace");
     if (selector) {
       const options = (data.workspaces || []).map(ws => [ws.workspace_id, ws.name]);
@@ -908,8 +949,11 @@
       selector.value=workspaceID;
       selector.onchange=()=>{
         workspaceID=selector.value;
-        if(appPath().startsWith("/cases/"))history.replaceState(null,"",BASE+"/cases");
-        if(appPath().startsWith("/releases/"))history.replaceState(null,"",BASE+"/releases");
+        saveWorkspaceID(workspaceID);
+        let nextPath = null;
+        if(appPath().startsWith("/cases/")) nextPath = "/cases";
+        else if(appPath().startsWith("/releases/")) nextPath = "/releases";
+        syncWorkspaceURL(false, nextPath);
         evidenceInvalidated?.("*");
         enter(zone);
       };
@@ -1072,12 +1116,27 @@
     clearPage(); clearNav();
     $("heading").textContent=t("shell.connecting","연결 중"); $("section-code").textContent="";
     try {
-      const data=await request("/api/menus"+(selected?"?zone="+selected:""));
+      if (!prevZone && !workspaceID) {
+        workspaceID = urlWorkspaceID() || savedWorkspaceID();
+      }
+      let data;
+      try {
+        data = await request("/api/menus"+(selected?"?zone="+selected:""));
+      } catch (err) {
+        if (workspaceID && (err.status === 403 || err.status === 404)) {
+          workspaceID = "";
+          saveWorkspaceID("");
+          syncWorkspaceURL(true);
+          data = await request("/api/menus"+(selected?"?zone="+selected:""));
+        } else {
+          throw err;
+        }
+      }
       if (current!==epoch) return;
       applyMenu(data); refreshDockSeats(); $("refresh").disabled=false;
       const entryPath = appPath();
       if (entryPath==="/" || (selected && !menuPath()) || (entryPath==="/inbox" && !menus.some(m=>m.id==="inbox")))
-        history.replaceState(null,"",BASE + (menus[0]?.path || "/"));
+        history.replaceState(null,"",buildAppURL(menus[0]?.path || "/"));
       $("login").hidden=true; $("workspace").hidden=false;
       syncAgentDockVisibility();
       streamState(false); render(); startStream(current, data.zone);
@@ -5374,13 +5433,24 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     $("cancel").onclick=()=>closeConfirm();
     $("confirm").addEventListener("close",()=>{pending=null;});
     $("apply").onclick=submitDecision;
-    window.addEventListener("popstate",()=>{if(token || externalLogin)render();});
+    window.addEventListener("popstate",()=>{
+      if (!(token || externalLogin)) return;
+      const nextWS = urlWorkspaceID();
+      if (nextWS !== workspaceID) {
+        workspaceID = nextWS;
+        saveWorkspaceID(workspaceID);
+        evidenceInvalidated?.("*");
+        enter(zone);
+        return;
+      }
+      render();
+    });
   }
   window.NervConsole=Object.freeze({
     register, renderPanel, onPageCleanup, start, go, decideHandoff, manageUsers:()=>openUserManagement(), configureOIDC,
     setContextFocus,
     goBack: () => go(lastMainPath || menus[0]?.path || "/cases"),
-    openNodeSettings: () => { workspaceID = ""; evidenceInvalidated?.("*"); enter(zone); },
+    openNodeSettings: () => { workspaceID = ""; saveWorkspaceID(""); syncWorkspaceURL(false, "/settings"); evidenceInvalidated?.("*"); enter(zone); },
     switchZone: z => { if ((token || externalLogin) && canSwitchZone) enter(String(z || "secure")); },
     canOperate: () => canOperate,
     canManage: () => Boolean(manager && zone === "secure"),
