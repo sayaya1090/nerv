@@ -285,3 +285,23 @@ func TestStageBlockedByUpstream_ChecksDeployedSHA(t *testing.T) {
 		t.Fatalf("expected st-prod unblocked when st-stg deployed matching SHA")
 	}
 }
+
+func TestCheckStageReadiness_DoesNotDuplicateUntaggedAcrossStages(t *testing.T) {
+	rel := delivery.Release{
+		ReleaseID: "REL-STAGE-COUNT",
+		ProjectID: "st-prod",
+		TargetIDs: []string{"st-stg", "st-prod"},
+		TestSchedule: []delivery.TestMilestone{
+			{MilestoneID: "m-stg", StageID: "st-stg", Title: "Staging smoke", Status: delivery.MilestoneFailed},
+			{MilestoneID: "m-global", StageID: "", Title: "Release manual gate", Status: delivery.MilestonePassed},
+		},
+	}
+	stgRep := rel.CheckStageReadiness("st-stg", delivery.EnvStaging, nil, nil)
+	if stgRep.MilestonesTotal != 1 || stgRep.MilestonesPassed != 0 {
+		t.Fatalf("expected st-stg to count only its own milestone (0/1), got %d/%d", stgRep.MilestonesPassed, stgRep.MilestonesTotal)
+	}
+	prodRep := rel.CheckStageReadiness("st-prod", delivery.EnvProduction, nil, nil)
+	if prodRep.MilestonesTotal != 1 || prodRep.MilestonesPassed != 1 {
+		t.Fatalf("expected primary stage st-prod to own untagged milestone (1/1), got %d/%d", prodRep.MilestonesPassed, prodRep.MilestonesTotal)
+	}
+}

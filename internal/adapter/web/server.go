@@ -4352,6 +4352,7 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 	}
 	var req struct {
 		Status          string                         `json:"status"`
+		StageID         *string                        `json:"stage_id,omitempty"`
 		OwnerSeat       *string                        `json:"owner_seat,omitempty"`
 		DueDate         *string                        `json:"due_date,omitempty"`
 		Labels          *[]string                      `json:"labels,omitempty"`
@@ -4370,8 +4371,9 @@ func (s *Server) handleUpdateReleaseMilestone(w http.ResponseWriter, r *http.Req
 		uri string
 		err error
 	)
-	hasMeta := req.OwnerSeat != nil || req.DueDate != nil || req.Labels != nil || strings.TrimSpace(req.AddComment) != "" || req.Attachments != nil || req.Checklist != nil
+	hasMeta := req.StageID != nil || req.OwnerSeat != nil || req.DueDate != nil || req.Labels != nil || strings.TrimSpace(req.AddComment) != "" || req.Attachments != nil || req.Checklist != nil
 	metaPatch := app.MilestoneMetaPatch{
+		StageID:     req.StageID,
 		OwnerSeat:   req.OwnerSeat,
 		DueDate:     req.DueDate,
 		Labels:      req.Labels,

@@ -746,17 +746,21 @@ func (r Release) StageBlockedByUpstream(stageID string) bool {
 }
 
 // CheckStageReadiness evaluates readiness strictly for a single stage in a
-// multi-stage release: only milestones belonging to stageID (or untagged
-// release-wide milestones) and stageEnv's approval policy are checked.
+// multi-stage release: only milestones belonging to stageID (and untagged
+// release-wide milestones only on the primary stage) and stageEnv's approval policy are checked.
 func (r Release) CheckStageReadiness(stageID string, stageEnv DeployEnvironment, issues map[string]Issue, resolvedDecisions map[string]VerifiedDecision) ReadinessReport {
 	stageID = strings.TrimSpace(stageID)
 	if stageID == "" {
 		return r.CheckReadiness(issues, resolvedDecisions)
 	}
+	primaryStage := strings.TrimSpace(r.ProjectID)
+	if primaryStage == "" && len(r.TargetIDs) > 0 {
+		primaryStage = strings.TrimSpace(r.TargetIDs[len(r.TargetIDs)-1])
+	}
 	scoped := r
 	var filtered []TestMilestone
 	for _, m := range r.TestSchedule {
-		if m.StageID == "" || m.StageID == stageID {
+		if m.StageID == stageID || (m.StageID == "" && (len(r.TargetIDs) <= 1 || stageID == primaryStage)) {
 			filtered = append(filtered, m)
 		}
 	}

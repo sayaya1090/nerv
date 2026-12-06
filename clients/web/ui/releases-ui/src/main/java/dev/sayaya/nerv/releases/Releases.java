@@ -1232,7 +1232,7 @@ public class Releases implements EntryPoint {
         }, () -> {
             advancedOpen = true;
             adv.open = true;
-        });
+        }, () -> availStages);
         if (targetProfile != null) proposal.selectRepo(activeRepo);
         final String autoGitOps = defaultGitOps;
         final String autoCanary = defaultCanary;
@@ -1978,7 +1978,7 @@ public class Releases implements EntryPoint {
                 openModalBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
                 openModalBtn.addEventListener("click", evt -> {
                     evt.stopPropagation();
-                    openMilestoneDetailModal(relId, msId, stageId, m, badge, tone, modalEditable);
+                    openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, modalEditable);
                 });
             }
             if (stageLocked) {
@@ -2315,7 +2315,7 @@ public class Releases implements EntryPoint {
         return y + "-" + m + "-" + day;
     }-*/;
 
-    private void openMilestoneDetailModal(String relId, String msId, String stageId, JSONObject m, String badgeText, String badgeTone, boolean editable) {
+    private void openMilestoneDetailModal(String relId, String msId, String stageId, JSONObject mRel, JSONObject m, String badgeText, String badgeTone, boolean editable) {
         Element existing = DomGlobal.document.getElementById("ms-detail-modal");
         if (existing != null) existing.remove();
 
@@ -2395,6 +2395,41 @@ public class Releases implements EntryPoint {
             });
         }
         dueWrap.appendChild(dueIn);
+
+        // Stage assignment selector for manual milestones
+        if (str(m, "workflow").trim().isEmpty() && mRel != null) {
+            List<String> relStages = new ArrayList<>(strings(mRel, "target_ids"));
+            String relProj = str(mRel, "project_id").trim();
+            if (!relProj.isEmpty() && !relStages.contains(relProj)) relStages.add(relProj);
+            if (!relStages.isEmpty()) {
+                HTMLElement stWrap = add(metaGrid, "label", "");
+                stWrap.className = "ms-modal-field";
+                add(stWrap, "span", "소속 스테이지");
+                elemental2.dom.HTMLSelectElement stSel = (elemental2.dom.HTMLSelectElement) DomGlobal.document.createElement("select");
+                stSel.className = "ms-owner-input";
+                stSel.disabled = !editable;
+                for (String sid : relStages) {
+                    elemental2.dom.HTMLOptionElement opt = (elemental2.dom.HTMLOptionElement) DomGlobal.document.createElement("option");
+                    opt.value = sid;
+                    opt.text = sid;
+                    if (sid.equals(stageId)) opt.selected = true;
+                    stSel.appendChild(opt);
+                }
+                elemental2.dom.HTMLOptionElement globalOpt = (elemental2.dom.HTMLOptionElement) DomGlobal.document.createElement("option");
+                globalOpt.value = "";
+                globalOpt.text = "공통 (전체)";
+                if (stageId == null || stageId.isEmpty()) globalOpt.selected = true;
+                stSel.appendChild(globalOpt);
+                if (editable) {
+                    stSel.addEventListener("change", evt -> {
+                        JSONObject p = new JSONObject();
+                        p.put("stage_id", new JSONString(stSel.value == null ? "" : stSel.value.trim()));
+                        Host.updateMilestoneMeta(relId, msId, p.toString());
+                    });
+                }
+                stWrap.appendChild(stSel);
+            }
+        }
 
         // 2. Labels section (works on BOTH manual and CI-auto!)
         HTMLElement lblSec = add(body, "section", "");

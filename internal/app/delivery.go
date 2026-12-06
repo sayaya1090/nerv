@@ -859,7 +859,7 @@ func (s *Service) UpdateReleaseMilestoneWithMeta(
 					if metaActor == "" {
 						metaActor = "local"
 					}
-					if err := applyMilestoneMetaPatch(&rel.TestSchedule[i], *meta, metaActor, time.Now().UTC().Format(time.RFC3339), false); err != nil {
+					if err := applyMilestoneMetaPatch(&rel, &rel.TestSchedule[i], *meta, metaActor, time.Now().UTC().Format(time.RFC3339), false); err != nil {
 						return delivery.Release{}, "", err
 					}
 				}
@@ -965,6 +965,7 @@ func (s *Service) UpdateReleaseMilestoneOwner(ctx context.Context, releaseID, mi
 
 // MilestoneMetaPatch carries Trello-style metadata updates that apply to both manual and CI-auto gates.
 type MilestoneMetaPatch struct {
+	StageID     *string
 	OwnerSeat   *string
 	DueDate     *string
 	Labels      *[]string
@@ -973,7 +974,20 @@ type MilestoneMetaPatch struct {
 	Checklist   *[]delivery.ChecklistItem
 }
 
-func applyMilestoneMetaPatch(m *delivery.TestMilestone, patch MilestoneMetaPatch, actorID, now string, autoAdvancePending bool) error {
+func applyMilestoneMetaPatch(rel *delivery.Release, m *delivery.TestMilestone, patch MilestoneMetaPatch, actorID, now string, autoAdvancePending bool) error {
+	if patch.StageID != nil {
+		if strings.TrimSpace(m.Workflow) != "" {
+			return errors.New("cannot change stage_id on CI-auto milestone")
+		}
+		cleanStage := strings.TrimSpace(*patch.StageID)
+		if cleanStage != "" && rel != nil {
+			allowed := rel.ProjectID == cleanStage || slices.Contains(rel.TargetIDs, cleanStage)
+			if !allowed {
+				return fmt.Errorf("stage %q is not included in release %s", cleanStage, rel.ReleaseID)
+			}
+		}
+		m.StageID = cleanStage
+	}
 	if patch.OwnerSeat != nil {
 		m.OwnerSeat = strings.TrimSpace(*patch.OwnerSeat)
 	}
@@ -1097,100 +1111,12 @@ func (s *Service) UpdateReleaseMilestoneMeta(ctx context.Context, releaseID, mil
 			if rel.TestSchedule[i].MilestoneID != milestoneID {
 				continue
 			}
-			m := &rel.TestSchedule[i]
-			if patch.OwnerSeat != nil {
-				m.OwnerSeat = strings.TrimSpace(*patch.OwnerSeat)
+			prevStatus := rel.TestSchedule[i].Status
+			if err := applyMilestoneMetaPatch(&rel, &rel.TestSchedule[i], patch, actorID, now, true); err != nil {
+				return delivery.Release{}, err
 			}
-			if patch.DueDate != nil {
-				m.DueDate = strings.TrimSpace(*patch.DueDate)
-			}
-			if patch.Labels != nil {
-				seen := make(map[string]bool, len(*patch.Labels))
-				clean := make([]string, 0, len(*patch.Labels))
-				for _, raw := range *patch.Labels {
-					lbl := strings.TrimSpace(raw)
-					if lbl != "" && !seen[lbl] {
-						seen[lbl] = true
-						clean = append(clean, lbl)
-					}
-				}
-				m.Labels = clean
-			}
-			if txt := strings.TrimSpace(patch.AddComment); txt != "" {
-				m.Comments = append(m.Comments, delivery.MilestoneComment{
-					ID:        fmt.Sprintf("cmt-%d", len(m.Comments)+1),
-					Author:    actorID,
-					Text:      txt,
-					CreatedAt: now,
-				})
-			}
-			if patch.Attachments != nil {
-				cleanAtt := make([]delivery.MilestoneAttachment, 0, len(*patch.Attachments))
-				for idx, att := range *patch.Attachments {
-					rawURL := strings.TrimSpace(att.URL)
-					u := delivery.SanitizeExternalHTTPURL(rawURL)
-					if u == "" && strings.HasPrefix(rawURL, "/api/releases/") && strings.Contains(rawURL, "/attachments/") && !strings.Contains(rawURL, "..") {
-						u = rawURL
-					}
-					if u == "" {
-						return delivery.Release{}, errors.New("attachment requires a valid http(s) URL or uploaded file path")
-					}
-					title := strings.TrimSpace(att.Title)
-					if title == "" {
-						title = u
-					}
-					id := strings.TrimSpace(att.ID)
-					if id == "" {
-						id = fmt.Sprintf("att-%d", idx+1)
-					}
-					addedBy := strings.TrimSpace(att.AddedBy)
-					if addedBy == "" {
-						addedBy = actorID
-					}
-					addedAt := strings.TrimSpace(att.AddedAt)
-					if addedAt == "" {
-						addedAt = now
-					}
-					cleanAtt = append(cleanAtt, delivery.MilestoneAttachment{
-						ID: id, Title: title, URL: u, AddedBy: addedBy, AddedAt: addedAt,
-					})
-				}
-				m.Attachments = cleanAtt
-			}
-			if patch.Checklist != nil {
-				prevByID := make(map[string]delivery.ChecklistItem, len(m.Checklist))
-				for _, prev := range m.Checklist {
-					prevByID[prev.ID] = prev
-				}
-				cleaned := make([]delivery.ChecklistItem, 0, len(*patch.Checklist))
-				anyChecked := false
-				for idx, it := range *patch.Checklist {
-					lbl := strings.TrimSpace(it.Label)
-					if lbl == "" {
-						continue
-					}
-					id := strings.TrimSpace(it.ID)
-					if id == "" {
-						id = fmt.Sprintf("chk-%d", idx+1)
-					}
-					item := delivery.ChecklistItem{ID: id, Label: lbl, Checked: it.Checked}
-					if it.Checked {
-						anyChecked = true
-						if prev, existed := prevByID[id]; existed && prev.Checked {
-							item.CheckedBy = prev.CheckedBy
-							item.CheckedAt = prev.CheckedAt
-						} else {
-							item.CheckedBy = actorID
-							item.CheckedAt = now
-						}
-					}
-					cleaned = append(cleaned, item)
-				}
-				m.Checklist = cleaned
-				if m.Workflow == "" && anyChecked && m.Status == delivery.MilestonePending {
-					m.Status = delivery.MilestoneRunning
-					rel.State = delivery.ReleaseTesting
-				}
+			if prevStatus == delivery.MilestonePending && rel.TestSchedule[i].Status == delivery.MilestoneRunning {
+				rel.State = delivery.ReleaseTesting
 			}
 			found = true
 			break

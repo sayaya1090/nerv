@@ -8,6 +8,8 @@ import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import elemental2.dom.HTMLElement;
 import elemental2.dom.HTMLInputElement;
+import elemental2.dom.HTMLOptionElement;
+import elemental2.dom.HTMLSelectElement;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -23,15 +25,18 @@ final class ReleaseProposal {
     private HTMLElement stepsWrap;
     private HTMLElement stepsList;
     private final List<String> stepItems = new ArrayList<>();
+    private final List<String> stageIds = new ArrayList<>();
     private JSONObject review;
     private final List<String> coverage = new ArrayList<>();
     private final List<String> bindings = new ArrayList<>();
     private final JSONObject planners;
     private final HTMLElement date;
+    private final java.util.function.Supplier<List<String>> stagesSupplier;
 
-    ReleaseProposal(HTMLElement panel, JSONObject planners, HTMLElement title, HTMLElement version, HTMLElement date, java.util.function.Supplier<String> scope, Runnable onDraftApplied) {
+    ReleaseProposal(HTMLElement panel, JSONObject planners, HTMLElement title, HTMLElement version, HTMLElement date, java.util.function.Supplier<String> scope, Runnable onDraftApplied, java.util.function.Supplier<List<String>> stagesSupplier) {
         this.planners = planners;
         this.date = date;
+        this.stagesSupplier = stagesSupplier;
 
 
         HTMLElement group = add(panel, "section", "");
@@ -83,6 +88,8 @@ final class ReleaseProposal {
 
         HTMLElement addRow = add(stepsWrap, "div", "");
         addRow.className = "rel-steps-add-row";
+        HTMLSelectElement newStepStage = buildStageSelect(defaultStage());
+        if (newStepStage != null) addRow.appendChild(newStepStage);
         HTMLElement newStepInput = add(addRow, "md-outlined-text-field", "");
         newStepInput.setAttribute("label", "새 검증 단계 추가");
         newStepInput.setAttribute("placeholder", "예: 스테이징 스모크 테스트 및 로그 확인");
@@ -90,7 +97,9 @@ final class ReleaseProposal {
             String v = fieldValue(newStepInput).trim();
             if (v.isEmpty()) { newStepInput.focus(); return; }
             stepItems.add(v);
+            stageIds.add(newStepStage != null ? newStepStage.value.trim() : defaultStage());
             bindings.add("");
+            coverage.add("");
             setFieldValue(newStepInput, "");
             renderSteps();
         }, false, Icons.PLUS, false);
@@ -118,11 +127,16 @@ final class ReleaseProposal {
                     setFieldValue(title, generatedTitle);
                 }
                 stepItems.clear();
+                stageIds.clear();
                 bindings.clear();
                 coverage.clear();
+                String defSt = defaultStage();
                 for (String line : str(draft, "steps").split("\n")) {
                     String clean = line.trim();
-                    if (!clean.isEmpty()) stepItems.add(clean);
+                    if (!clean.isEmpty()) {
+                        stepItems.add(clean);
+                        stageIds.add(defSt);
+                    }
                 }
                 for (com.google.gwt.json.client.JSONValue binding : values(draft, "bindings"))
                     bindings.add(binding.isString() == null ? "" : binding.isString().stringValue());
@@ -150,6 +164,7 @@ final class ReleaseProposal {
             if (hasAgent) button.removeAttribute("disabled");
             else button.setAttribute("disabled", "");
             stepItems.clear();
+            stageIds.clear();
             bindings.clear();
             coverage.clear();
             review = null;
@@ -164,6 +179,37 @@ final class ReleaseProposal {
         });
     }
 
+    private List<String> availableStages() {
+        List<String> list = stagesSupplier == null ? null : stagesSupplier.get();
+        return list == null ? Collections.emptyList() : list;
+    }
+
+    private String defaultStage() {
+        List<String> list = availableStages();
+        return list.isEmpty() ? "" : list.get(0);
+    }
+
+    private HTMLSelectElement buildStageSelect(String currentValue) {
+        List<String> list = availableStages();
+        if (list.isEmpty()) return null;
+        HTMLSelectElement sel = (HTMLSelectElement) elemental2.dom.DomGlobal.document.createElement("select");
+        sel.className = "rel-step-stage";
+        sel.setAttribute("aria-label", "소속 스테이지");
+        for (String sid : list) {
+            HTMLOptionElement opt = (HTMLOptionElement) elemental2.dom.DomGlobal.document.createElement("option");
+            opt.value = sid;
+            opt.text = sid;
+            if (sid.equals(currentValue)) opt.selected = true;
+            sel.appendChild(opt);
+        }
+        HTMLOptionElement globalOpt = (HTMLOptionElement) elemental2.dom.DomGlobal.document.createElement("option");
+        globalOpt.value = "";
+        globalOpt.text = "공통 (전체)";
+        if (currentValue == null || currentValue.isEmpty()) globalOpt.selected = true;
+        sel.appendChild(globalOpt);
+        return sel;
+    }
+
     private void syncHiddenField() {
         setFieldValue(stepsHidden, String.join("\n", stepItems));
     }
@@ -176,6 +222,14 @@ final class ReleaseProposal {
             HTMLElement itemRow = add(stepsList, "div", "");
             itemRow.className = "rel-step-row";
             add(itemRow, "span", String.valueOf(i + 1)).className = "rel-step-num";
+            while (stageIds.size() <= i) stageIds.add(defaultStage());
+            HTMLSelectElement stSel = buildStageSelect(stageIds.get(i));
+            if (stSel != null) {
+                stSel.addEventListener("change", evt -> {
+                    if (idx >= 0 && idx < stageIds.size()) stageIds.set(idx, stSel.value.trim());
+                });
+                itemRow.appendChild(stSel);
+            }
             HTMLInputElement inp = (HTMLInputElement) add(itemRow, "input", "");
             inp.type = "text";
             inp.className = "rel-step-input";
@@ -205,8 +259,9 @@ final class ReleaseProposal {
             delBtn.addEventListener("click", evt -> {
                 if (idx >= 0 && idx < stepItems.size()) {
                     stepItems.remove(idx);
-                    bindings.remove(idx);
-                    coverage.remove(idx);
+                    if (idx < stageIds.size()) stageIds.remove(idx);
+                    if (idx < bindings.size()) bindings.remove(idx);
+                    if (idx < coverage.size()) coverage.remove(idx);
                     renderSteps();
                 }
             });
@@ -242,6 +297,9 @@ final class ReleaseProposal {
             if (line.trim().isEmpty()) continue;
             JSONObject item = new JSONObject();
             item.put("milestone_id", new JSONString("step-" + (schedule.size() + 1)));
+            if (i < stageIds.size() && !stageIds.get(i).isEmpty()) {
+                item.put("stage_id", new JSONString(stageIds.get(i)));
+            }
             item.put("title", new JSONString(line.trim()));
             if (i < bindings.size() && !bindings.get(i).isEmpty()) item.put("verify_with",new JSONString(bindings.get(i)));
             JSONArray ids = new JSONArray();
