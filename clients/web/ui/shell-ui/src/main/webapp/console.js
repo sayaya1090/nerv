@@ -196,7 +196,21 @@
       }, 560);
     }
   }
+  function getHazardBar() {
+    let saved = null;
+    try { saved = localStorage.getItem("nerv.hazardBar"); } catch { /* storage blocked */ }
+    return saved !== "off" && saved !== "false";
+  }
+  function applySavedHazardBar() {
+    document.documentElement.setAttribute("data-hazard-bar", getHazardBar() ? "on" : "off");
+  }
+  function setHazardBar(enabled) {
+    const next = Boolean(enabled);
+    document.documentElement.setAttribute("data-hazard-bar", next ? "on" : "off");
+    try { localStorage.setItem("nerv.hazardBar", next ? "on" : "off"); } catch { /* storage blocked */ }
+  }
   applySavedTheme();
+  applySavedHazardBar();
 
   async function loadLabels(next) {
     let pack = {};
@@ -5572,6 +5586,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     setLang,
     getTheme: () => effectiveTheme(),
     toggleTheme,
+    getHazardBar,
+    setHazardBar,
     syncPreferenceControls: applyStaticLabels,
     resolve, resolveQuick, resolveDirective, prune, deployRelease, deployReleaseStage: deployRelease, mergeReleasePRs, rollbackRelease,
     exportRetro, publishCaseReport, publishReleaseDoc,

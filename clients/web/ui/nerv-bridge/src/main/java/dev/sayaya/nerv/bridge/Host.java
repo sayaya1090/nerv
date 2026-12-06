@@ -30,6 +30,8 @@ public final class Host {
     public static native void setLang(String lang);
     public static native String getTheme();
     public static native void toggleTheme();
+    public static native boolean getHazardBar();
+    public static native void setHazardBar(boolean enabled);
     public static native void syncPreferenceControls();
     public static native void inspectEvidence(String caseId, String decisionId, TokenCallback onToken);
     public static native void onEvidenceInvalidated(InvalidationCallback onInvalidated);
