@@ -46,6 +46,7 @@
 | 워크스페이스 구성 (생성/설명/저장소/에이전트 할당) | `/settings` | `#workspace-form`, `#workspace-description`, `#workspace-repos`, `#workspace-seats`, `#workspace-connectors` |
 | 사용자 및 로그인 (계정 추가/목록/OIDC) | `/settings` | `#user-form`, `#user-list`, `#oidc-panel`, `#workspace-membership` |
 | 환경 진단 (Doctor) | `/settings` | `#run-doctor-btn` |
+| 화면 표시 설정 (언어/테마/해저드 바) | `/settings` | `#hazard-bar-toggle` (해저드 바 표시/숨김 스위치) |
 | NERV 저장소 추가 (`[repos.*]`) | `/settings` | `#add-repo-btn` |
 | 외부 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider`, `#add-int-btn` |
 | 런타임 설정 저장 | `/settings` | `#save-settings-btn` |
@@ -72,6 +73,7 @@
 | 커넥터 추가 (`[integrations.*]`) | `/settings` | `#add-int-provider` (드롭다운), `#add-int-name`, `#add-int-url`, `#add-int-target`, `#add-int-auth` | `#add-int-btn` |
 | 사용자 계정 추가 | `/settings` | `#user-type` (드롭다운), `#user-subject`, `#user-role` (드롭다운), `#user-scope` (드롭다운), `#seat-owners` (담당 에이전트 칩 그룹), `#user-workspaces` (워크스페이스 칩 그룹) | `#user-form` |
 | OIDC 로그인 설정 | `/settings` | `#oidc-issuer`, `#oidc-client`, `#oidc-callback` (주의: `#oidc-secret`은 민감 필드로 자동 입력 금지) | `#oidc-save` |
+| 화면 표시 (해저드 바 토글) | `/settings` | `#hazard-bar-toggle` (체크박스 스위치: `true`/`false`) | (즉시 적용) |
 
 ## 4. 핵심 워크플로 및 차단 규칙
 
@@ -87,11 +89,12 @@
   3. 선행 스테이지(`upstream_targets`)가 지정된 스테이지는 선행 스테이지의 배포가 완료되어야 승격 배포할 수 있습니다.
   4. 배포 스크립트나 워크플로 수정처럼 선행 스테이지와 무관한 변경은 전체 릴리즈 계획을 초기화하지 않고 **CI 카드의 `이 워크플로만 재실행`**(`POST /api/releases/{releaseID}/tests`) 또는 편집 화면의 **`초기화 시작 스테이지` (`reset_from_stage`)**로 해당 스테이지부터만 부분 재검증할 수 있습니다.
   5. 각 검증 관문 카드(수동 및 CI 자동 모두)는 트렐로형 상세 모달에서 라벨, 마감일, 담당자, 인터랙티브 체크리스트, 댓글, 링크/파일 첨부를 관리할 수 있으며, 첨부 파일 및 CI `publish_artifact` 산출물은 산출물 허브(`/hub`)에 자동 등록됩니다.
-  6. 케이스가 아카이브되거나 외부 PR/이슈가 닫히면 연결된 이슈와 피드백 상태도 `closed`로 동기화되어 추적 그래프에서 자동 정리됩니다.
+  6. 종결된 릴리즈(`released`/`rolled_back`)를 아카이브(`POST /api/releases/{releaseID}/archive`)하면 연결된 모든 케이스·이슈·피드백이 함께 아카이브(및 복원)되며, 케이스를 아카이브하거나 외부 PR/이슈가 닫히면 연결된 이슈와 피드백도 연쇄 아카이브/`closed`로 정리됩니다.
+  7. 케이스의 자동 PR(`nerv/case-*`), `Case.PullRequests`에 기록된 PR, 또는 기존 케이스 ID를 참조하는 PR은 외부 피드백/신규 이슈로 중복 수집되지 않습니다.
 - **GitHub 거버넌스 MCP 도구**:
   - `nerv_github_issue_comment`, `nerv_github_issue_update`, `nerv_github_pr_inspect`, `nerv_github_pr_review`는 워크스페이스 범위와 `allow_outbound_push` 정책 안에서만 동작합니다.
 - **에이전트 응답 및 UI 가이드 원칙**:
-  - 추측하지 말고 `nerv_workspace_overview`, `nerv_case_overview`, `nerv_release_overview`로 실제 상태를 먼저 조회합니다.
+  - 추측하지 말고 `nerv_workspace_overview`, `nerv_case_overview`, `nerv_release_overview`, `nerv_hub_overview`, `nerv_runtime_overview`로 실제 상태를 먼저 조회합니다. 특히 `/hub` 산출물 위키에서 문서 요약·계보·버전 질문을 받으면 `nerv_hub_overview(artifact_uri=...)`로 실제 마크다운 본문과 파생 계보를 조회하세요.
   - 화면 위치나 특정 항목을 안내할 때는 `nerv_ui_guide`(`navigate` + `attention` spotlight/coachmark)를 함께 호출합니다.
   - `attention`은 화면을 가득 채우는 대형 폼 카드 전체(`#proj-form`, `#workspace-form`, `#user-form` 등)를 가리키지 말고, 사용자가 실제로 보고 조작해야 할 **구체적인 입력 필드, 섹션 제목, 또는 버튼**(`#proj-env`, `#proj-upstream-targets`, `#proj-milestones`, `#proj-submit-btn` 등)을 가리키세요. 접힌 `<details>` 내부 요소도 콘솔이 자동으로 펼쳐서 강조합니다.
   - 절차, 온보딩, 설정 순서, 워크플로를 설명할 때는 `nerv_ui_guide`의 `commands` 배열에 여러 `navigate` + `attention`(필요 시 `fill` 포함)을 순서대로 담아 **시퀀셜 단계별 투어**로 제공합니다. `attention`이 2개 이상이면 콘솔이 자동으로 `단계 1/N -> 다음 -> 완료` 인터랙티브 안내를 실행합니다.

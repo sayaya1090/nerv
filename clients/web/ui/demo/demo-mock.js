@@ -156,13 +156,24 @@
         derived_from: [], content: "# 팀 요금제 사내 정본 명세\n\n- [x] 공유 보드 동시 편집\n- [x] **90일 감사 로그** CSV 내보내기\n- [ ] 엔터프라이즈 SSO 권한 매핑\n\n> 정본 승격 시 `billing-tier-api` 계약과 자동 연동됩니다.\n\n```mermaid\nflowchart LR\n  A[팀 요금제 명세] --> B[OpenAPI 3.1 계약]\n  B --> C[스테이징 검증]\n  C --> D[운영 배포]\n```"},
       {artifact_uri: "contracts/billing-tier-api", version: 1, title: "하위호환 팀 요금제 OpenAPI 3.1 계약", origin_zone: "secure",
         producer_seat: "platform-architect", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.contractSha,
-        derived_from: ["specs/team-plan-features@v1"], gate_receipt: {producer_delegate: "claude", verifier_delegate: "codex"}},
+        derived_from: ["specs/team-plan-features@v1"], gate_receipt: {producer_delegate: "claude", verifier_delegate: "codex"},
+        content: "# OpenAPI 3.1 팀 요금제 계약\n\n## 변경 엔드포인트\n- `GET /v2/billing/tiers` — 팀 플랜 좌석/감사 로그 정책 조회\n- `POST /v2/billing/subscriptions/{id}/upgrade` — 무중단 하위호환 플랜 전환\n\n> 기존 `v1` 응답 스키마는 `deprecated: false` 상태로 90일간 유지합니다."},
       {artifact_uri: "perf/orders-batch-query-bench", version: 1, title: "주문 조회 배치 전환 벤치마크", origin_zone: "secure",
         producer_seat: "orders-api", source_case_id: "CASE-11", tainted: false, stale: true, sha256: h.benchSha,
-        derived_from: []},
+        derived_from: [],
+        content: "# 주문 조회 배치 전환 벤치마크\n\n| 시나리오 | 기존 p99 | 배치 전환 후 p99 | 개선율 |\n|---|---:|---:|---:|\n| 20명 팀 보드 주문 목록 | 480ms | 112ms | -76.7% |\n| 100건 일괄 상세 조회 | 910ms | 148ms | -83.7% |\n\n- 청크 크기: `500`건 단위 `IN` 배치 조회\n- 후속 확인: 스테이징 카나리아 부하 테스트 재측정 필요 (`stale`)"},
+      {artifact_uri: "releases/REL-2026.12.01", version: 2, title: "v1.8.0 릴리즈 및 테스트 배포 계획서 (초안)", origin_zone: "secure",
+        producer_seat: "release-coordinator", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.releaseSha,
+        derived_from: ["contracts/billing-tier-api@v1"],
+        content: "# v1.8.0 릴리즈 계획서 (v2 초안)\n\n- 포함 케이스: `CASE-18`, `CASE-11`\n- 대상 스테이지: `orders-api` 카나리아 10% -> 100%"},
       {artifact_uri: "releases/REL-2026.12.01", version: 3, title: "v1.8.0 릴리즈 및 테스트 배포 계획서", origin_zone: "secure",
         producer_seat: "release-coordinator", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.releaseSha,
-        derived_from: ["contracts/billing-tier-api@v1", "perf/orders-batch-query-bench@v1"]}
+        derived_from: ["contracts/billing-tier-api@v1", "perf/orders-batch-query-bench@v1"],
+        content: "# v1.8.0 릴리즈 및 테스트 배포 계획서\n\n## 포함 변경\n- `CASE-18`: 팀 요금제 하위호환 OpenAPI 3.1 계약 및 명세\n- `CASE-11`: 주문 조회 N+1 배치 전환 (`p99 480ms -> 112ms`)\n\n## 검증 관문\n- [x] 단위·회귀 테스트 (`ci.yml`)\n- [x] API 계약 호환성 검증\n- [ ] 카나리아 성능 벤치마크 최종 통과"},
+      {artifact_uri: "releases/REL-2026.12.01/release-notes", version: 1, title: "v1.8.0 자동 생성 릴리즈 노트", origin_zone: "secure",
+        producer_seat: "release-coordinator", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.releaseSha,
+        derived_from: ["releases/REL-2026.12.01@v3"],
+        content: "# Release v1.8.0\n\n## 주요 개선\n- 주문 목록 조회 N+1 쿼리를 배치 조회로 전환해 지연 시간을 76% 이상 단축했습니다.\n- 팀 요금제 사내 정본 명세 및 하위호환 계약을 반영했습니다."}
     ];
     const seats = [
       {seat_id: "orders-api", archetype_id: "backend-dev", zone: "secure", delegate: "codex", model: "gpt-5-codex", endpoint_profile: "corp-gateway", repo_id: "orders-service", allowed_namespaces: ["services/orders/**", "perf/**"]},
@@ -637,7 +648,7 @@
     list.push(
       {id: "cases", title: "케이스", path: "/cases", badge: visibleCases(z).filter(c => !c.archived).length},
       {id: "releases", title: "릴리즈 및 배포", path: "/releases", badge: state.releases.filter(r => (z === "secure" || r.release.zone === "open") && r.release.state !== "released" && r.release.state !== "rolled_back").length},
-      {id: "hub", title: "산출물 저장소", path: "/hub"},
+      {id: "hub", title: "산출물 위키", path: "/hub"},
       {id: "seats", title: "담당 에이전트", path: "/seats"},
       {id: "agents", title: "런타임 상태", path: "/agents"},
       {id: "cost", title: "비용 및 승인 품질", path: "/cost"}
@@ -2310,6 +2321,10 @@
       const wantsFix = /고쳐|수정|바꿔|해결|반영|fix|update|change/i.test(q);
       const relRow = focusedId ? state.releases.find(r => r.release.release_id === focusedId) : null;
       const caseRow = focusedId ? state.cases.find(c => c.case_id === focusedId) : null;
+      const stageRow = focusedId && focusedKind === "stage" ? state.projects.find(p => p.project_id === focusedId) : null;
+      const artRow = focusedId && focusedKind === "artifact"
+        ? state.artifacts.find(a => `${a.artifact_uri}@v${a.version}` === focusedId || a.artifact_uri === focusedId)
+        : null;
       if (wantsTour) {
         answer = "NERV 기본 운영 흐름을 3단계 화면 투어로 안내해 드립니다. 각 단계에서 '다음' 버튼을 눌러 따라와 주세요.\n1. 설정에서 Git 저장소 등록\n2. 릴리즈 화면에서 배포 대상 구성\n3. 새 릴리즈 등록 및 검증 확인";
         uiCommands = [
@@ -2340,6 +2355,18 @@
             {type: "attention", selector: "#submit-new-case", style: "coachmark", message: "예시 값을 채워 두었습니다. 내용을 확인한 뒤 이 버튼으로 케이스를 생성하세요."}
           ];
         }
+      } else if (/해저드|hazard/i.test(q)) {
+        answer = "설정 및 진단 화면의 화면 표시 영역에서 해저드 바 토글(#hazard-bar-toggle)로 줄무늬 해저드 바를 켜거나 끌 수 있습니다.";
+        uiCommands = [
+          {type: "navigate", path: "/settings"},
+          {type: "attention", selector: "#hazard-bar-toggle", style: "spotlight", message: "이 스위치로 상단·툴바 해저드 바 표시 여부를 즉시 전환할 수 있습니다.", position: "bottom"}
+        ];
+      } else if (wantsGuide && /산출물|위키|허브|artifact|hub/i.test(q)) {
+        answer = "산출물 위키(/hub)에서 좌측 경로 트리·검색으로 문서를 찾고, 우측 마크다운 본문과 하단 파생 계보 그래프를 확인할 수 있습니다.";
+        uiCommands = [
+          {type: "navigate", path: "/hub"},
+          {type: "attention", selector: "#hub-wiki-search", style: "spotlight", message: "여기서 제목·경로·케이스 ID로 산출물 문서를 즉시 검색할 수 있습니다.", position: "bottom"}
+        ];
       } else if (wantsGuide && /워크스페이스|workspace/i.test(q)) {
         answer = "좌상단 워크스페이스 선택기에서 작업 범위를 전환할 수 있습니다.";
         uiCommands = [{type: "attention", selector: "#active-workspace", style: "spotlight", message: "여기에서 워크스페이스를 전환하거나 노드 전체로 돌아갈 수 있습니다.", position: "bottom"}];
@@ -2379,6 +2406,13 @@
         } else {
           answer = `${focusedId} (${caseRow.goal}) 맥락을 확인했습니다. 필요한 조치나 질문을 이어서 말씀해 주세요.`;
         }
+      } else if (artRow) {
+        const ref = `${artRow.artifact_uri}@v${artRow.version}`;
+        const derivedText = (artRow.derived_from || []).length ? artRow.derived_from.join(", ") : "없음 (최상위 정본)";
+        const flags = [artRow.tainted ? "tainted" : "", artRow.stale ? "stale" : ""].filter(Boolean).join(", ") || "정상";
+        answer = `산출물 **${artRow.title}** (\`${ref}\`)을 확인했습니다.\n- 출처 구역: \`${artRow.origin_zone}\` · 작성 에이전트: \`${artRow.producer_seat || "—"}\` · 케이스: \`${artRow.source_case_id || "—"}\`\n- 상태: ${flags} · 파생 원본: ${derivedText}`;
+      } else if (stageRow) {
+        answer = `배포 스테이지 **${stageRow.name || stageRow.project_id}** (\`${stageRow.project_id}\`) 설정을 확인했습니다.\n- 대상 저장소: \`${stageRow.repo_id}\` · 환경: \`${stageRow.default_environment || stageRow.default_env || "production"}\` · 검증 관문: ${(stageRow.milestones || []).length}건`;
       } else if (focusedId) {
         if (wantsFix) {
           changeSummary = `${focusedId} (${focusedKind || pageName || "항목"}) 요청 사항을 반영했습니다.`;
@@ -2403,7 +2437,11 @@
       change_target: changeTarget || undefined,
       thinking: ctx ? `현재 화면(${pageName || ctx.path || "/"})과 포커스 항목(${focusedId || "없음"})을 기준으로 NERV 상태를 확인했습니다.` : undefined,
       tool_calls: ctx ? [
-        focusedId && focusedId.startsWith("REL-")
+        focusedId && focusedKind === "artifact"
+          ? `[tool] nerv_hub_overview {"artifact_uri":"${focusedId}"}`
+          : focusedId && focusedKind === "stage"
+          ? `[tool] nerv_workspace_overview {}`
+          : focusedId && focusedId.startsWith("REL-")
           ? `[tool] nerv_release_overview {"release_id":"${focusedId}"}`
           : focusedId && focusedId.startsWith("CASE-")
           ? `[tool] nerv_case_overview {"case_id":"${focusedId}"}`
@@ -2733,6 +2771,50 @@
       if (method === "POST" && relMsMatch) return updateDemoReleaseMilestone(decodeURIComponent(relMsMatch[1]), decodeURIComponent(relMsMatch[2]), body);
       const reqDeployMatch = /^\/api\/releases\/([^/]+)\/request-deploy$/.exec(path);
       if (method === "POST" && reqDeployMatch) return requestDemoReleaseDeploy(decodeURIComponent(reqDeployMatch[1]), body);
+      const archRelMatch = /^\/api\/releases\/([^/]+)\/archive$/.exec(path);
+      if (method === "POST" && archRelMatch) {
+        const rid = decodeURIComponent(archRelMatch[1]);
+        const relRow = state.releases.find(r => r.release.release_id === rid);
+        if (!relRow) return json(404, {error: "release not found"});
+        const wantArch = body.archived === undefined ? true : Boolean(body.archived);
+        const st = relRow.release.state;
+        if (wantArch && st !== "released" && st !== "rolled_back") {
+          return json(400, {error: "only finalized releases can be archived"});
+        }
+        const nowIso = wantArch ? new Date().toISOString() : "";
+        relRow.archived = wantArch;
+        relRow.archived_at = nowIso;
+        const linkedCaseIds = new Set(relRow.release.included_cases || []);
+        if (relRow.release.deploy_case_id) linkedCaseIds.add(relRow.release.deploy_case_id);
+        const linkedIssueIds = new Set(relRow.release.included_issues || []);
+        for (const iss of state.issues) {
+          if (iss.target_release_id === rid) {
+            linkedIssueIds.add(iss.issue_id);
+            if (iss.active_case_id) linkedCaseIds.add(iss.active_case_id);
+          }
+        }
+        for (const c of state.cases) {
+          if (!linkedCaseIds.has(c.case_id)) continue;
+          c.archived = wantArch;
+          c.archived_at = nowIso;
+        }
+        const linkedFbIds = new Set();
+        for (const iss of state.issues) {
+          if (!linkedIssueIds.has(iss.issue_id) && !linkedCaseIds.has(iss.active_case_id)) continue;
+          iss.archived = wantArch;
+          iss.archived_at = nowIso;
+          if (wantArch && iss.status !== "released" && iss.status !== "closed" && iss.status !== "wontfix") iss.status = "closed";
+          for (const fid of (iss.feedback_ids || [])) linkedFbIds.add(fid);
+        }
+        for (const fb of state.feedbacks) {
+          if (linkedFbIds.has(fb.feedback_id) || linkedIssueIds.has(fb.linked_issue_id)) {
+            fb.archived = wantArch;
+            fb.archived_at = nowIso;
+          }
+        }
+        broadcast({type: "release.updated", zone: relRow.release.zone || "secure", data: {release_id: rid, archived: wantArch}});
+        return json(200, {release_id: rid, archived: wantArch, archived_at: nowIso});
+      }
       const reqWaiveMatch = /^\/api\/releases\/([^/]+)\/request-waive$/.exec(path);
       if (method === "POST" && reqWaiveMatch) return requestDemoMilestoneWaive(decodeURIComponent(reqWaiveMatch[1]), body);
       if (method === "POST" && path === "/api/releases") return planDemoRelease(body);
@@ -2868,6 +2950,24 @@
       if (method === "POST" && path === "/api/issues/propose") return proposeDemoIssues(body);
       const closeIssMatch = /^\/api\/issues\/([^/]+)\/close$/.exec(path);
       if (method === "POST" && closeIssMatch) return closeDemoIssue(decodeURIComponent(closeIssMatch[1]), body);
+      function cascadeDemoCaseArchive(cid, wantArch, nowIso) {
+        const linkedIssIds = new Set();
+        const linkedFbIds = new Set();
+        for (const iss of state.issues) {
+          if (iss.active_case_id !== cid) continue;
+          iss.archived = wantArch;
+          iss.archived_at = nowIso;
+          if (wantArch && iss.status !== "released" && iss.status !== "closed" && iss.status !== "wontfix") iss.status = "closed";
+          linkedIssIds.add(iss.issue_id);
+          for (const fid of (iss.feedback_ids || [])) linkedFbIds.add(fid);
+        }
+        for (const fb of state.feedbacks) {
+          if (linkedFbIds.has(fb.feedback_id) || linkedIssIds.has(fb.linked_issue_id)) {
+            fb.archived = wantArch;
+            fb.archived_at = nowIso;
+          }
+        }
+      }
       if (method === "POST" && path === "/api/cases/archive-completed") {
         const targetZone = String(body.zone || "secure") === "open" ? "open" : "secure";
         let count = 0;
@@ -2878,6 +2978,7 @@
           if (isFin && !c.archived) {
             c.archived = true;
             c.archived_at = nowIso;
+            cascadeDemoCaseArchive(c.case_id, true, nowIso);
             count++;
           }
         }
@@ -2890,8 +2991,10 @@
         if (!c) return json(404, {error: "case not found"});
         const wantArch = body.archived === undefined ? true : Boolean(body.archived);
         if (wantArch && !canArchiveCase(c, activeRunsFor("secure", cid))) return json(400, {error: "case cannot be archived"});
+        const nowIso = wantArch ? new Date().toISOString() : "";
         c.archived = wantArch;
-        c.archived_at = wantArch ? new Date().toISOString() : "";
+        c.archived_at = nowIso;
+        cascadeDemoCaseArchive(cid, wantArch, nowIso);
         return json(200, {case_id: cid, archived: c.archived, archived_at: c.archived_at});
       }
       if (method === "POST" && path === "/api/cases") return createDemoCase(body);
@@ -3314,6 +3417,9 @@
           }
           return {
             ...r,
+            archived: Boolean(r.archived),
+            archived_at: r.archived_at || "",
+            can_archive: r.release.state === "released" || r.release.state === "rolled_back",
             published_docs,
             approved_waive_decisions,
             can_export_vault: z === "secure" && state.settings.vaults.length > 0,
