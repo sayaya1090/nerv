@@ -38,5 +38,12 @@
   "hub.s037": "Declassification request to publish to open zone",
   "hub.s038": "Governing Case ID",
   "hub.s039": "De-identified summary (no secrets, internal hosts, or >5 code lines)",
-  "hub.s040": "Declassification request"
+  "hub.s040": "Declassification request",
+  "hub.wikiSpace": "Artifact Wiki",
+  "hub.wikiShowTree": "Show pages",
+  "hub.wikiHideTree": "Hide pages",
+  "hub.wikiSearchPlaceholder": "Search title, path, or case...",
+  "hub.wikiJumpLineage": "View lineage graph",
+  "hub.wikiLineageLabel": "Lineage",
+  "hub.wikiNoContent": "No content preview is stored for this artifact."
 }

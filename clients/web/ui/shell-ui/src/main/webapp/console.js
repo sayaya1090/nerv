@@ -3613,9 +3613,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const view = $("nerv-view") || document.body;
     const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, "\\$&");
     const direct = view.querySelector(
-      `[data-release-id="${escaped}"], [data-case-id="${escaped}"], [data-issue-id="${escaped}"], [data-handoff="${escaped}"], [data-node-id="${escaped}"]`
+      `[data-release-id="${escaped}"], [data-case-id="${escaped}"], [data-issue-id="${escaped}"], [data-handoff="${escaped}"], [data-artifact-ref="${escaped}"], [data-node-id="${escaped}"]`
     );
     if (direct) {
+      if (direct.classList?.contains("hub-wiki-tree-item") && !direct.classList.contains("is-selected")) {
+        direct.click();
+      }
       const vis = revealAndCheckVisible(direct);
       if (vis) return vis;
     }
@@ -5018,7 +5021,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function extractFocusFromElement(target) {
     const view = $("nerv-view");
     if (!view || !target || !view.contains(target)) return null;
-    const attrEl = target.closest("[data-release-id], [data-case-id], [data-issue-id], [data-issue-row], [data-handoff], [data-node-id]");
+    const attrEl = target.closest("[data-release-id], [data-case-id], [data-issue-id], [data-issue-row], [data-handoff], [data-artifact-ref], [data-node-id]");
     if (attrEl) {
       if (attrEl.dataset.releaseId) return {kind: "release", id: attrEl.dataset.releaseId, label: attrEl.dataset.releaseId, path: appPath()};
       if (attrEl.dataset.caseId) return {kind: "case", id: attrEl.dataset.caseId, label: attrEl.dataset.caseId, path: appPath()};
@@ -5030,6 +5033,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         return {kind: "issue", id: iid, label: title && title.length <= 48 ? title : iid, path: appPath()};
       }
       if (attrEl.dataset.handoff) return {kind: "handoff", id: attrEl.dataset.handoff, label: attrEl.dataset.handoff, path: appPath()};
+      if (attrEl.dataset.artifactRef) {
+        const ref = attrEl.dataset.artifactRef;
+        const rawTitle = (attrEl.dataset.artifactTitle || attrEl.querySelector(".hub-wiki-item-title, .hub-wiki-doc-title")?.textContent || "").trim();
+        return {kind: "artifact", id: ref, label: rawTitle && rawTitle.length <= 48 ? rawTitle : ref, path: appPath()};
+      }
       if (attrEl.dataset.nodeId) return {kind: "node", id: attrEl.dataset.nodeId, label: attrEl.dataset.nodeId, path: appPath()};
     }
     const card = target.closest("md-outlined-card, .kanban-card, .issue-triage-row, tr, .fg-node, article");
