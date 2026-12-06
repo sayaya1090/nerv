@@ -1929,18 +1929,20 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type releaseView struct {
-		Release                delivery.Release                    `json:"release"`
-		Readiness              delivery.ReadinessReport            `json:"readiness"`
-		StageReadiness         map[string]delivery.ReadinessReport `json:"stage_readiness,omitempty"`
-		CIReport               *delivery.ReleaseCIReport           `json:"ci_report,omitempty"`
-		GitOpsReport           *delivery.ReleaseGitOpsReport  `json:"gitops_report,omitempty"`
-		CanaryReport           *delivery.ReleaseCanaryReport  `json:"canary_report,omitempty"`
-		PublishedDocs          []delivery.PublishedDocReceipt `json:"published_docs,omitempty"`
-		ApprovedWaiveDecisions map[string]string              `json:"approved_waive_decisions,omitempty"`
-		CanExportVault         bool                           `json:"can_export_vault,omitempty"`
-		CanPublishWiki         bool                           `json:"can_publish_wiki,omitempty"`
-		ExternalLinks          []delivery.ExternalLink        `json:"external_links,omitempty"`
+		Release                 delivery.Release                    `json:"release"`
+		Readiness               delivery.ReadinessReport            `json:"readiness"`
+		StageReadiness          map[string]delivery.ReadinessReport `json:"stage_readiness,omitempty"`
+		DeployApprovalRequested bool                                `json:"deploy_approval_requested,omitempty"`
+		CIReport                *delivery.ReleaseCIReport           `json:"ci_report,omitempty"`
+		GitOpsReport            *delivery.ReleaseGitOpsReport       `json:"gitops_report,omitempty"`
+		CanaryReport            *delivery.ReleaseCanaryReport       `json:"canary_report,omitempty"`
+		PublishedDocs           []delivery.PublishedDocReceipt      `json:"published_docs,omitempty"`
+		ApprovedWaiveDecisions  map[string]string                   `json:"approved_waive_decisions,omitempty"`
+		CanExportVault          bool                                `json:"can_export_vault,omitempty"`
+		CanPublishWiki          bool                                `json:"can_publish_wiki,omitempty"`
+		ExternalLinks           []delivery.ExternalLink             `json:"external_links,omitempty"`
 	}
+	pendingDeployDecs := s.pendingDeployDecisionIDs(r.Context(), z)
 	pubByRel, _ := s.svc.ListReleasePublishedDocs(r.Context(), z)
 	zoneVaults := s.svc.ListVaults(z)
 	zoneConns, _ := s.svc.ListConnectors(z)
@@ -2054,10 +2056,11 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		}
 		stageReadiness := s.computeStageReadiness(rel, issues, resolved)
 		out = append(out, releaseView{
-			Release:                rel,
-			Readiness:              rel.CheckReadiness(issues, resolved),
-			StageReadiness:         stageReadiness,
-			CIReport:               ciRep,
+			Release:                 rel,
+			Readiness:               rel.CheckReadiness(issues, resolved),
+			StageReadiness:          stageReadiness,
+			DeployApprovalRequested: isDeployApprovalRequested(rel, pendingDeployDecs, resolved),
+			CIReport:                ciRep,
 			GitOpsReport:           goRep,
 			CanaryReport:           canRep,
 			PublishedDocs:          relPubDocs,
@@ -4641,6 +4644,38 @@ func (s *Server) computeStageReadiness(rel delivery.Release, issues map[string]d
 		out[stID] = rel.CheckStageReadiness(stID, stageEnv, issues, resolved)
 	}
 	return out
+}
+
+func (s *Server) pendingDeployDecisionIDs(ctx context.Context, z zone.Zone) map[string]bool {
+	out := make(map[string]bool)
+	if z != zone.Secure {
+		return out
+	}
+	cards, err := s.reviewInbox(ctx)
+	if err != nil {
+		return out
+	}
+	for _, card := range cards {
+		if card.Kind == caseflow.KindDeployApprove && card.DecisionID != "" {
+			out[card.DecisionID] = true
+		}
+	}
+	return out
+}
+
+func isDeployApprovalRequested(rel delivery.Release, pending map[string]bool, resolved map[string]delivery.VerifiedDecision) bool {
+	decID := strings.TrimSpace(rel.Deployment.DeployDecisionID)
+	if decID == "" {
+		return false
+	}
+	if pending[decID] {
+		return true
+	}
+	if vd, ok := resolved[decID]; ok && vd.Kind == string(caseflow.KindDeployApprove) && vd.SelectedOption == "approve_deploy" &&
+		(vd.TargetSHA == "" || vd.TargetSHA == rel.Deployment.CandidateSHA) {
+		return true
+	}
+	return false
 }
 
 func (s *Server) handleRequestReleaseDeploy(w http.ResponseWriter, r *http.Request) {

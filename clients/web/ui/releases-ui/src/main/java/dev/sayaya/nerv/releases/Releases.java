@@ -160,7 +160,7 @@ public class Releases implements EntryPoint {
                 rs.put("test_schedule", ms);
                 item.put("release", rs);
             }
-            for (String k : new String[]{"stage_readiness", "readiness", "ci_report", "gitops_report", "canary_report", "published_docs", "approved_waive_decisions"}) {
+            for (String k : new String[]{"stage_readiness", "readiness", "deploy_approval_requested", "ci_report", "gitops_report", "canary_report", "published_docs", "approved_waive_decisions"}) {
                 if (row.get(k) != null) item.put(k, row.get(k));
             }
             out.set(idx++, item);
@@ -3750,8 +3750,12 @@ public class Releases implements EntryPoint {
             boolean isFinalized = "released".equals(state) || "rolled_back".equals(state);
             boolean inFlight = "deploying".equals(state) || "rolling_back".equals(state);
             boolean rollbackFailed = "rollback_failed".equals(state);
-            if (!isReady && !stageDone && blockedUps.isEmpty() && !isFinalized && !inFlight && !rollbackFailed) {
-                JSONObject dep = obj(r, "deployment");
+            JSONObject dep = obj(r, "deployment");
+            JSONObject cardStageObj = cardStage.isEmpty() ? null : stageById.get(cardStage);
+            String cardStageEnv = cardStageObj != null ? str(cardStageObj, "default_environment").trim() : (dep == null ? "" : str(dep, "environment").trim());
+            boolean isProdCardStage = cardStageEnv.isEmpty() || "production".equals(cardStageEnv) || "prod".equals(cardStageEnv);
+            boolean deployApprovalRequested = bool(row, "deploy_approval_requested");
+            if (isProdCardStage && !deployApprovalRequested && !isReady && !stageDone && blockedUps.isEmpty() && !isFinalized && !inFlight && !rollbackFailed) {
                 String defCase = dep == null ? "" : str(dep, "deploy_case_id");
                 if (defCase.isEmpty()) {
                     List<JSONValue> inc = values(r, "included_cases");
@@ -3762,13 +3766,7 @@ public class Releases implements EntryPoint {
 
                 HTMLElement dBox = add(c, "details", "");
                 dBox.className = "inquiry-box deploy-request-box";
-                JSONObject cardStageObj = cardStage.isEmpty() ? null : stageById.get(cardStage);
-                String cardStageEnv = cardStageObj != null ? str(cardStageObj, "default_environment").trim() : (dep == null ? "" : str(dep, "environment").trim());
-                boolean isProdCardStage = cardStageEnv.isEmpty() || "production".equals(cardStageEnv) || "prod".equals(cardStageEnv);
-                String existingDecId = dep == null ? "" : str(dep, "deploy_decision_id").trim();
-                if (isProdCardStage && existingDecId.isEmpty()) {
-                    dBox.setAttribute("open", "");
-                }
+                dBox.setAttribute("open", "");
                 HTMLElement dSum = add(dBox, "summary", "");
                 dSum.className = "form-summary";
                 Icons.inline(dSum, Icons.ROCKET_SOLID);

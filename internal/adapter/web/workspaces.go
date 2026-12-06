@@ -563,6 +563,7 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		pendingDeployDecs := s.pendingDeployDecisionIDs(r.Context(), z)
 		rows := []map[string]any{}
 		for _, id := range slices.Sorted(maps.Keys(rels)) {
 			rel := rels[id]
@@ -579,10 +580,11 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				row := map[string]any{
-					"release":                  rel,
-					"readiness":                rel.CheckReadiness(issues, resolved),
-					"stage_readiness":          s.computeStageReadiness(rel, issues, resolved),
-					"approved_waive_decisions": waives,
+					"release":                   rel,
+					"readiness":                 rel.CheckReadiness(issues, resolved),
+					"stage_readiness":           s.computeStageReadiness(rel, issues, resolved),
+					"deploy_approval_requested": isDeployApprovalRequested(rel, pendingDeployDecs, resolved),
+					"approved_waive_decisions":  waives,
 				}
 				if ciRep != nil {
 					row["ci_report"] = ciRep

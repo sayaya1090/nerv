@@ -1966,6 +1966,7 @@
     if (!sha) return json(400, {error: "candidate_sha is required before requesting production deploy approval"});
     row.release.deployment.candidate_sha = sha;
     row.release.deployment.deploy_case_id = cid;
+    row.deploy_approval_requested = true;
     const decId = "dec_deploy_" + rid;
     state.decisions = state.decisions.filter(d => d.decision_id !== decId);
     state.decisions.unshift({
