@@ -362,7 +362,7 @@ public class Releases implements EntryPoint {
             panel("releases", () -> renderReleaseGraph(payload, projects, releases, cases, Host.canManage() || workspaceTests, Host.canManage() || bool(payload, "can_rollback_workspace_release")),
                     projects, releaseGraphSignature(releases), caseIdsSignature(cases), payload.get("repo_heads"), workspaceTests, payload.get("can_rollback_workspace_release"), showArchivedReleases, selectedGraphStage, selectedGraphReleaseId, new ArrayList<>(loadArchivedReleases()));
         }
-        renderOrPatchMilestoneKanban(releases, cases, objects(payload, "connectors"), workspaceTests);
+        renderOrPatchMilestoneKanban(projects, releases, cases, objects(payload, "connectors"), workspaceTests);
         panel("trace", () -> renderTraceabilityGraph(feedbacks, issues, cases, releases), feedbacks, issues, cases, traceReleaseSignature(releases), new ArrayList<>(loadArchivedReleases()));
 
         if (!connectorCI.isEmpty()) {
@@ -1761,7 +1761,14 @@ public class Releases implements EntryPoint {
         ).withChips(caseChips));
     }
 
-    private void renderOrPatchMilestoneKanban(List<JSONObject> releases, List<JSONObject> cases, List<JSONObject> connectors, boolean workspaceTests) {
+    private void renderOrPatchMilestoneKanban(List<JSONObject> projects, List<JSONObject> releases, List<JSONObject> cases, List<JSONObject> connectors, boolean workspaceTests) {
+        Map<String, JSONObject> projectById = new LinkedHashMap<>();
+        if (projects != null) {
+            for (JSONObject p : projects) {
+                String pid = str(p, "project_id").trim();
+                if (!pid.isEmpty()) projectById.put(pid, p);
+            }
+        }
         List<JSONObject> allMilestones = new ArrayList<>();
         List<JSONObject> milestoneRels = new ArrayList<>();
         List<JSONObject> milestoneRows = new ArrayList<>();
@@ -2040,10 +2047,62 @@ public class Releases implements EntryPoint {
                 HTMLElement metaCounts = add(trelloBar, "div", "");
                 metaCounts.className = "ms-trello-counts";
                 if (!comments.isEmpty()) {
-                    add(metaCounts, "span", "💬 " + comments.size()).className = "ms-meta-pill";
+                    JSONObject lastComment = comments.get(comments.size() - 1);
+                    String lastPreview = str(lastComment, "body").trim();
+                    HTMLElement cBtn = add(metaCounts, "button", "💬 " + comments.size());
+                    cBtn.setAttribute("type", "button");
+                    cBtn.className = "ms-meta-pill ms-meta-btn";
+                    cBtn.setAttribute("title", lastPreview.isEmpty() ? ("코멘트 " + comments.size() + "건 보기") : lastPreview);
+                    cBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
+                    cBtn.addEventListener("click", evt -> {
+                        evt.stopPropagation();
+                        openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, modalEditable);
+                    });
                 }
                 if (!attachments.isEmpty()) {
-                    add(metaCounts, "span", "📎 " + attachments.size()).className = "ms-meta-pill";
+                    int maxInlineAtts = 3;
+                    int shown = Math.min(attachments.size(), maxInlineAtts);
+                    for (int ai = 0; ai < shown; ai++) {
+                        JSONObject att = attachments.get(ai);
+                        String u = str(att, "url").trim();
+                        String title = str(att, "title").trim();
+                        if (title.isEmpty()) title = formatExternalLinkLabel(u);
+                        if (title.isEmpty()) title = "첨부파일 " + (ai + 1);
+                        boolean isLocalApi = u.startsWith("/api/releases/") && u.contains("/attachments/");
+                        if (isSafeHttpUrl(u) || isLocalApi) {
+                            String href = isLocalApi ? (basePathPrefix() + u) : u;
+                            HTMLElement aLink = add(metaCounts, "a", "📎 " + title);
+                            aLink.className = "ms-meta-pill ms-meta-link";
+                            aLink.setAttribute("href", href);
+                            aLink.setAttribute("target", "_blank");
+                            aLink.setAttribute("rel", "noopener noreferrer");
+                            aLink.setAttribute("title", title + " 열기");
+                            aLink.addEventListener("mousedown", evt -> evt.stopPropagation());
+                            aLink.addEventListener("click", evt -> evt.stopPropagation());
+                        } else {
+                            HTMLElement aBtn = add(metaCounts, "button", "📎 " + title);
+                            aBtn.setAttribute("type", "button");
+                            aBtn.className = "ms-meta-pill ms-meta-btn";
+                            aBtn.setAttribute("title", title + " 상세 보기");
+                            aBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
+                            aBtn.addEventListener("click", evt -> {
+                                evt.stopPropagation();
+                                openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, modalEditable);
+                            });
+                        }
+                    }
+                    if (attachments.size() > maxInlineAtts) {
+                        int extra = attachments.size() - maxInlineAtts;
+                        HTMLElement moreBtn = add(metaCounts, "button", "📎 +" + extra);
+                        moreBtn.setAttribute("type", "button");
+                        moreBtn.className = "ms-meta-pill ms-meta-btn";
+                        moreBtn.setAttribute("title", "첨부파일 " + attachments.size() + "건 전체 보기");
+                        moreBtn.addEventListener("mousedown", evt -> evt.stopPropagation());
+                        moreBtn.addEventListener("click", evt -> {
+                            evt.stopPropagation();
+                            openMilestoneDetailModal(relId, msId, stageId, mRel, m, badge, tone, modalEditable);
+                        });
+                    }
                 }
             }
             field(card, Labels.t("releases.s031", "목표 일정"), str(m, "planned_date"));
@@ -2081,9 +2140,13 @@ public class Releases implements EntryPoint {
                 }
                 JSONObject wfInputs = obj(m, "workflow_inputs");
                 if (wfInputs != null && !wfInputs.keySet().isEmpty()) {
+                    String mStageKey = str(m, "stage_id").trim();
+                    if (mStageKey.isEmpty()) mStageKey = str(mRel, "project_id").trim();
+                    JSONObject stageProj = mStageKey.isEmpty() ? null : projectById.get(mStageKey);
+                    Map<String, String> inputVars = buildWorkflowInputVars(mRel, stageProj, m);
                     List<String> kvList = new ArrayList<>();
                     for (String k : wfInputs.keySet()) {
-                        kvList.add(k + "=" + str(wfInputs, k));
+                        kvList.add(k + "=" + resolveWorkflowInputTemplate(str(wfInputs, k), inputVars));
                     }
                     field(card, Labels.t("releases.workflowInputs", "CI 파라미터"), String.join(", ", kvList));
                 }
@@ -2828,6 +2891,72 @@ public class Releases implements EntryPoint {
             draggingMsStatus = "";
             Host.updateReleaseMilestone(rId, mId, targetStatus, "", "");
         });
+    }
+
+    private static Map<String, String> buildWorkflowInputVars(JSONObject rel, JSONObject stage, JSONObject ms) {
+        Map<String, String> vars = new LinkedHashMap<>();
+        JSONObject dep = rel == null ? null : obj(rel, "deployment");
+        String sha = dep == null ? "" : str(dep, "candidate_sha").trim();
+        String shortSha = sha.length() > 7 ? sha.substring(0, 7) : sha;
+        String stageId = ms == null ? "" : str(ms, "stage_id").trim();
+        if (stageId.isEmpty() && stage != null) stageId = str(stage, "project_id").trim();
+        String stageName = stage == null ? "" : str(stage, "name").trim();
+        if (stageName.isEmpty()) stageName = stageId;
+        String env = stage == null ? "" : str(stage, "default_environment").trim();
+        if (env.isEmpty() && dep != null) env = str(dep, "environment").trim();
+        String strategy = dep == null ? "" : str(dep, "strategy").trim();
+        JSONObject stageStrats = rel == null ? null : obj(rel, "stage_strategies");
+        if (stageStrats != null && !stageId.isEmpty() && !str(stageStrats, stageId).trim().isEmpty()) {
+            strategy = str(stageStrats, stageId).trim();
+        } else if (strategy.isEmpty() && stage != null) {
+            strategy = str(stage, "default_strategy").trim();
+        }
+        String repoId = rel == null ? "" : str(rel, "target_repo_id").trim();
+        if (repoId.isEmpty() && stage != null) repoId = str(stage, "repo_id").trim();
+        String branch = stage == null ? "" : str(stage, "default_branch").trim();
+        List<String> incCases = new ArrayList<>();
+        if (rel != null) {
+            for (JSONValue v : values(rel, "included_cases")) {
+                if (v.isString() != null && !v.isString().stringValue().trim().isEmpty()) incCases.add(v.isString().stringValue().trim());
+            }
+        }
+        List<String> incIssues = new ArrayList<>();
+        if (rel != null) {
+            for (JSONValue v : values(rel, "included_issues")) {
+                if (v.isString() != null && !v.isString().stringValue().trim().isEmpty()) incIssues.add(v.isString().stringValue().trim());
+            }
+        }
+        vars.put("release_id", rel == null ? "" : str(rel, "release_id").trim());
+        vars.put("version", rel == null ? "" : str(rel, "version").trim());
+        vars.put("title", rel == null ? "" : str(rel, "title").trim());
+        vars.put("release_date", rel == null ? "" : str(rel, "release_date").trim());
+        vars.put("candidate_sha", sha);
+        vars.put("short_sha", shortSha);
+        vars.put("previous_tag", dep == null ? "" : str(dep, "rollback_ref").trim());
+        vars.put("stage_id", stageId);
+        vars.put("stage_name", stageName);
+        vars.put("environment", env);
+        vars.put("strategy", strategy);
+        vars.put("repo_id", repoId);
+        vars.put("branch", branch);
+        vars.put("gate_id", ms == null ? "" : str(ms, "milestone_id").trim());
+        vars.put("gate_title", ms == null ? "" : str(ms, "title").trim());
+        vars.put("test_environment", ms == null ? "" : str(ms, "environment").trim());
+        vars.put("included_cases", String.join(",", incCases));
+        vars.put("included_issues", String.join(",", incIssues));
+        return vars;
+    }
+
+    private static String resolveWorkflowInputTemplate(String tmpl, Map<String, String> vars) {
+        if (tmpl == null || tmpl.isEmpty() || !tmpl.contains("{")) return tmpl == null ? "" : tmpl;
+        String out = tmpl;
+        for (Map.Entry<String, String> e : vars.entrySet()) {
+            String val = e.getValue();
+            if (val != null && !val.isEmpty()) {
+                out = out.replace("{" + e.getKey() + "}", val);
+            }
+        }
+        return out;
     }
 
     private void renderReleaseGraph(JSONObject payload, List<JSONObject> projects, List<JSONObject> releases, List<JSONObject> cases, boolean canManage, boolean canRevert) {

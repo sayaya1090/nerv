@@ -1942,6 +1942,27 @@ button.ms-label-chip.is-inactive {
   background: color-mix(in srgb, var(--nerv-green, #16a34a) 16%, transparent);
   color: var(--nerv-green, #15803d);
 }
+.ms-meta-link,
+.ms-meta-btn {
+  display: inline-flex;
+  align-items: center;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-primary);
+  text-decoration: none;
+  cursor: pointer;
+  line-height: 1.3;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.ms-meta-link:hover,
+.ms-meta-btn:hover {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 10%, var(--md-sys-color-surface));
+  border-color: var(--md-sys-color-primary);
+}
 .ms-detail-open-btn {
   flex: 0 0 auto;
   padding: 3px 9px;
