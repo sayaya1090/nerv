@@ -8940,14 +8940,51 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   font-weight: 600;
 }
 
-@media (max-width: 720px) {
-  .desk {
-    padding-bottom: calc(168px + env(safe-area-inset-bottom));
+@media (max-width: 760px) {
+  html {
+    scroll-padding-bottom: calc(var(--nerv-dock-clearance, 152px) + env(safe-area-inset-bottom));
   }
-  .agent-dock {
+  .desk {
+    padding-bottom: calc(var(--nerv-dock-clearance, 152px) + env(safe-area-inset-bottom));
+  }
+  .agent-dock,
+  .agent-dock.pos-right:not(.collapsed) {
+    position: fixed;
+    top: auto;
     left: 10px;
     right: 10px;
+    width: auto;
+    max-width: none;
+    margin: 0;
     bottom: calc(74px + env(safe-area-inset-bottom));
+    background: transparent;
+    border-left: none;
+    box-shadow: none;
+  }
+  .agent-dock.collapsed,
+  .agent-dock.pos-right.collapsed {
+    left: auto;
+    right: 14px;
+    width: auto;
+    max-width: calc(100vw - 28px);
+    margin: 0;
+    bottom: calc(74px + env(safe-area-inset-bottom));
+  }
+  .agent-dock.collapsed .dock-bar {
+    padding: 4px;
+    gap: 0;
+    border-radius: 999px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24);
+  }
+  .agent-dock.collapsed .dock-seat,
+  .agent-dock.collapsed .dock-context,
+  .agent-dock.collapsed .dock-form {
+    display: none !important;
+  }
+  .agent-dock.collapsed .dock-toggle {
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
   }
   .dock-bar {
     flex-wrap: wrap;
