@@ -881,6 +881,50 @@ md-divider {
   border-left: 3px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-small);
 }
+.inbox-option-row.is-clarify-choice {
+  border-left-color: var(--md-sys-color-primary);
+}
+.inbox-option-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.inbox-option-index {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.inbox-option-title {
+  font-size: var(--md-sys-typescale-body-medium-size);
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface);
+  overflow-wrap: anywhere;
+}
+.inbox-answer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+}
+.inbox-answer-form .agent-prompt-textarea {
+  width: 100%;
+}
+.inbox-answer-send {
+  align-self: flex-end;
+}
 .inbox-option-detail { min-width: 0; }
 .inbox-option-detail .field:first-child { border-top: none; padding-top: 0; }
 .inbox-option-detail .field:last-child { padding-bottom: 0; }

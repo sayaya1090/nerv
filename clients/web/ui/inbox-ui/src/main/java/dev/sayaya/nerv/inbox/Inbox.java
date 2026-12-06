@@ -398,12 +398,14 @@ public class Inbox implements EntryPoint {
         String snapshot = str(payload, "snapshot_token");
         HTMLElement optionsStack = add(c, "div", "");
         optionsStack.className = "inbox-options-list";
+        int answerIdx = 0;
         for (JSONValue item : values(row, "options")) {
             JSONObject option = item.isObject();
             String key = str(option, "option_id"), label = str(option, "label");
             if (declass && !reviewable && isApprovalChoice(row, key)) continue;
             if ("answer_text".equals(key) && "agent_clarify".equals(kind)) {
                 HTMLElement form = add(optionsStack, "div", "");
+                form.className = "inbox-answer-form";
                 HTMLElement input = add(form, "md-outlined-text-field", "");
                 input.className = "inquiry-input agent-prompt-textarea";
                 input.setAttribute("type","textarea");
@@ -411,6 +413,7 @@ public class Inbox implements EntryPoint {
                 input.setAttribute("label",Labels.t("inbox.instructionLabel", "에이전트에게 전달할 지시사항"));
                 setFieldValue(input,draftInstructions.getOrDefault(cardKey,""));
                 HTMLElement send = add(form,"md-filled-button",Labels.t("inbox.sendInstruction", "지시사항 보내기"));
+                send.className = "inbox-answer-send";
                 if (fieldValue(input).trim().isEmpty()) send.setAttribute("disabled","");
                 input.addEventListener("input", evt -> {
                     String draft=fieldValue(input);
@@ -425,17 +428,46 @@ public class Inbox implements EntryPoint {
                 continue;
             }
             boolean isApproval = isApprovalChoice(row, key);
+            boolean isClarifyAnswer = "agent_clarify".equals(kind) && key.startsWith("answer_");
             HTMLElement choice = add(optionsStack, "section", "");
-            choice.className = "inbox-option-row";
+            choice.className = isClarifyAnswer ? "inbox-option-row is-clarify-choice" : "inbox-option-row";
             HTMLElement detailCol = add(choice, "div", "");
             detailCol.className = "inbox-option-detail";
-            fieldWithIcon(detailCol, Labels.t("inbox.s017", "예상 결과"), str(option, "expected_outcome"), Icons.ARROW_RIGHT);
-            fieldWithIcon(detailCol, Labels.t("inbox.s018", "검토 위험"), str(option, "risk"), Icons.SHIELD_CHECK);
+            String outcome = str(option, "expected_outcome").trim();
+            String risk = str(option, "risk").trim();
+            if (isClarifyAnswer) {
+                answerIdx++;
+                HTMLElement titleRow = add(detailCol, "div", "");
+                titleRow.className = "inbox-option-title-row";
+                add(titleRow, "span", String.valueOf(answerIdx)).className = "inbox-option-index";
+                add(titleRow, "div", label).className = "inbox-option-title";
+                if (!outcome.isEmpty() && !"현재 에이전트 호출에 답변".equals(outcome)) {
+                    fieldWithIcon(detailCol, Labels.t("inbox.s017", "예상 결과"), outcome, Icons.ARROW_RIGHT);
+                }
+                if (!risk.isEmpty()) {
+                    fieldWithIcon(detailCol, Labels.t("inbox.s018", "검토 위험"), risk, Icons.SHIELD_CHECK);
+                }
+            } else {
+                if (!outcome.isEmpty()) {
+                    fieldWithIcon(detailCol, Labels.t("inbox.s017", "예상 결과"), outcome, Icons.ARROW_RIGHT);
+                }
+                if (!risk.isEmpty()) {
+                    fieldWithIcon(detailCol, Labels.t("inbox.s018", "검토 위험"), risk, Icons.SHIELD_CHECK);
+                }
+            }
             HTMLElement actionCol = add(choice, "div", "");
             actionCol.className = "inbox-option-action";
             boolean primary = key.equals(str(row, "recommendation"));
-            HTMLElement btn = add(actionCol, primary ? "md-filled-button" : "md-filled-tonal-button", label);
+            String btnLabel = isClarifyAnswer ? Labels.t("inbox.selectChoice", "선택") : label;
+            HTMLElement btn = add(actionCol, primary ? "md-filled-button" : "md-filled-tonal-button", btnLabel);
+            if (isClarifyAnswer) {
+                btn.setAttribute("aria-label", label);
+            }
             if (primary) {
+                Icons.slot(btn, "icon", Icons.CHECK);
+            } else if (isClarifyAnswer || "resume_autonomous".equals(key)) {
+                Icons.slot(btn, "icon", Icons.ARROW_RIGHT);
+            } else if ("complete_without_changes".equals(key)) {
                 Icons.slot(btn, "icon", Icons.CHECK);
             } else {
                 Icons.slot(btn, "icon", (isApproval || key.startsWith("merge_case:")) ? Icons.CODE_BRANCH : Icons.BAN);
