@@ -3390,6 +3390,25 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   let dockPosition = (localStorage.getItem("nerv.dock.pos") === "right" || localStorage.getItem("nerv.dock.pos") === "left") ? "right" : "bottom";
 
+  function syncDockClearance() {
+    const dock = $("agent-dock");
+    const rootStyle = document.documentElement.style;
+    const isMobile = window.innerWidth <= 760;
+    const isSideRight = document.body.classList.contains("dock-side-right") && !document.body.classList.contains("dock-collapsed") && window.innerWidth > 960;
+    if (!dock || dock.hidden || isSideRight) {
+      rootStyle.setProperty("--nerv-dock-clearance", isMobile ? "96px" : "32px");
+      return;
+    }
+    const rect = dock.getBoundingClientRect();
+    if (rect.height <= 0) {
+      rootStyle.setProperty("--nerv-dock-clearance", isMobile ? "144px" : "96px");
+      return;
+    }
+    const bottomOccupied = Math.max(0, Math.ceil(window.innerHeight - rect.top));
+    const clamped = Math.min(Math.round(window.innerHeight * 0.65), bottomOccupied + 24);
+    rootStyle.setProperty("--nerv-dock-clearance", `${Math.max(isMobile ? 140 : 96, clamped)}px`);
+  }
+
   function syncDockPositionClasses() {
     const dock = $("agent-dock");
     const posBtn = $("dock-position");
@@ -3405,6 +3424,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       posBtn.textContent = isRight ? "하단 도킹" : "우측 도킹";
       posBtn.title = isRight ? "하단 고정 도크로 전환" : "우측 사이드 패널로 도킹 (본문과 나란히 보기)";
     }
+    requestAnimationFrame(syncDockClearance);
   }
 
   function setDockDrawerOpen(open) {
@@ -5236,6 +5256,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           form.requestSubmit();
         }
       });
+    }
+    if (dockEl && !dockEl.dataset.clearanceObserved) {
+      dockEl.dataset.clearanceObserved = "1";
+      if (typeof ResizeObserver !== "undefined") {
+        new ResizeObserver(() => syncDockClearance()).observe(dockEl);
+      }
+      window.addEventListener("resize", syncDockClearance, {passive: true});
     }
     if (msgBox && scrollBottomBtn) {
       msgBox.addEventListener("scroll", syncDockScrollButton, {passive: true});
