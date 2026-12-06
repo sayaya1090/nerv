@@ -436,6 +436,9 @@
   }
   function endSession(message = "", opts = {}) {
     epoch++;
+    managerActionQueue.length = 0;
+    managerActionNeedsRefresh = false;
+    activeManagerActionKey = "";
     workspaceID=""; workspaceRole="";
     externalLogin = false; canOperate = false; canSwitchZone = false;
     token = ""; zone = ""; menus = []; manager = false;
@@ -1281,17 +1284,37 @@
     $("confirm-body").textContent=releaseId+"\n"+t("shell.confirm.rollback","배포된 릴리즈를 롤백합니다: ")+label;
     openConfirm("shell.confirm.rollback_title", "긴급 롤백 확인", "shell.apply.rollback", "롤백 실행");
   }
+  const managerActionQueue = [];
+  let activeManagerActionKey = "";
+  let managerActionNeedsRefresh = false;
   async function postManagerAction(path, body, opts = {}) {
-    if (submitting || !(opts.workspaceAdmin ? (workspaceRole === "admin" && zone === "secure") : opts.workspaceCreate ? ["operator","admin"].includes(workspaceRole) : opts.caseWork ? canOperate : manager && zone === "secure")) {
+    const allowed = opts.workspaceAdmin ? (workspaceRole === "admin" && zone === "secure")
+      : opts.workspaceCreate ? ["operator","admin"].includes(workspaceRole)
+      : opts.caseWork ? canOperate
+      : manager && zone === "secure";
+    if (!allowed) {
+      if (typeof opts.onError === "function") opts.onError(new Error("forbidden"));
+      return;
+    }
+    const rawBody = typeof body === "string" ? body : JSON.stringify(body ?? {});
+    const actionKey = (opts.method || "POST") + " " + path + "\n" + rawBody;
+    if (submitting) {
+      if (opts.queueable) {
+        const dup = actionKey === activeManagerActionKey || managerActionQueue.some(item => item.actionKey === actionKey);
+        if (!dup) {
+          managerActionQueue.push({path, body, rawBody, actionKey, opts, queuedEpoch: epoch});
+        }
+        return;
+      }
       if (typeof opts.onError === "function") opts.onError(new Error("busy"));
       return;
     }
     const current = epoch;
     const startPath = location.pathname;
     submitting = true;
+    activeManagerActionKey = actionKey;
     if (opts.pendingNotice) showToast(opts.pendingNotice, {level: "info"});
     try {
-      const rawBody = typeof body === "string" ? body : JSON.stringify(body ?? {});
       const res = await request(path, {
         method: opts.method || "POST",
         headers: {"Content-Type": "application/json"},
@@ -1299,7 +1322,13 @@
       });
       if (current === epoch) {
         if (typeof opts.onResult === "function") opts.onResult(res);
-        await refresh(opts.loudRefresh ? {} : {silent: true});
+        // If more queued actions are waiting, defer refresh until the queue drains so rapid clicks stay responsive.
+        if (managerActionQueue.length === 0) {
+          managerActionNeedsRefresh = false;
+          await refresh(opts.loudRefresh ? {} : {silent: true});
+        } else {
+          managerActionNeedsRefresh = true;
+        }
         if (current === epoch) {
           if (typeof opts.afterRefresh === "function") opts.afterRefresh(res);
           const msg = typeof opts.doneNotice === "function" ? opts.doneNotice(res) : opts.doneNotice;
@@ -1318,7 +1347,8 @@
     } catch (err) {
       if (current === epoch && typeof opts.onError === "function" && opts.onError(err) === true) return;
       if (current === epoch) {
-        if (opts.refreshOnError) {
+        if (opts.refreshOnError || (managerActionNeedsRefresh && managerActionQueue.length === 0)) {
+          managerActionNeedsRefresh = false;
           await refresh({silent: true});
           if (current === epoch) fail(err);
         } else if (opts.interruptible && err.status === 409 && /interrupt/i.test(String(err.message || ""))) {
@@ -1329,6 +1359,14 @@
       }
     } finally {
       submitting = false;
+      activeManagerActionKey = "";
+      while (managerActionQueue.length > 0 && managerActionQueue[0].queuedEpoch !== epoch) {
+        managerActionQueue.shift();
+      }
+      if (managerActionQueue.length > 0) {
+        const next = managerActionQueue.shift();
+        void postManagerAction(next.path, next.body, next.opts);
+      }
     }
   }
   function publishCaseReport(caseId, provider, target) {
@@ -2188,27 +2226,27 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       artifact_uri: String(artifactUri || "").trim(),
       waive_decision_id: String(waiveDecisionId || "").trim()
     }, {
-      workspaceCreate:Boolean(workspaceID), doneNotice: t("shell.done.milestone_updated", "검증 항목 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
+      workspaceCreate:Boolean(workspaceID), queueable: true, doneNotice: t("shell.done.milestone_updated", "검증 항목 상태를 갱신했습니다 ({ms}: {st}).", {ms: milestoneId, st: status})
     });
   }
   function setMilestoneOwner(releaseId, milestoneId, ownerSeat) {
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), {
       owner_seat: String(ownerSeat || "").trim()
     }, {
-      workspaceCreate:Boolean(workspaceID), doneNotice: t("shell.done.milestone_owner", "검증 담당자를 지정했습니다 ({ms}).", {ms: milestoneId})
+      workspaceCreate:Boolean(workspaceID), queueable: true, doneNotice: t("shell.done.milestone_owner", "검증 담당자를 지정했습니다 ({ms}).", {ms: milestoneId})
     });
   }
   function saveMilestoneChecklist(releaseId, milestoneId, checklistJson) {
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), {
       checklist: checklistJson ? JSON.parse(checklistJson) : []
     }, {
-      workspaceCreate:Boolean(workspaceID), doneNotice: ""
+      workspaceCreate:Boolean(workspaceID), queueable: true, doneNotice: ""
     });
   }
   function updateMilestoneMeta(releaseId, milestoneId, patchJson) {
     const body = patchJson ? JSON.parse(patchJson) : {};
     return postManagerAction("/api/releases/" + encodeURIComponent(releaseId) + "/milestones/" + encodeURIComponent(milestoneId), body, {
-      workspaceCreate:Boolean(workspaceID), doneNotice: ""
+      workspaceCreate:Boolean(workspaceID), queueable: true, doneNotice: ""
     });
   }
   function uploadMilestoneAttachment(releaseId, milestoneId, file, onDone) {
