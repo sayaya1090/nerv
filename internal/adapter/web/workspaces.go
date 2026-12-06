@@ -565,14 +565,29 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		pendingDeployDecs := s.pendingDeployDecisionIDs(r.Context(), z)
+		existingArtifacts := map[string]bool{}
+		if s.svc.Artifacts() != nil {
+			if list, aErr := s.svc.Artifacts().ListVisible(r.Context(), z); aErr == nil {
+				for _, rec := range list {
+					existingArtifacts[rec.ArtifactURI] = true
+				}
+			}
+		}
 		rows := []map[string]any{}
 		for _, id := range slices.Sorted(maps.Keys(rels)) {
 			rel := rels[id]
 			if rel.WorkspaceID == current.ID {
 				var ciRep *delivery.ReleaseCIReport
-				if rel.State.CanDeploy() && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
+				needsArtifactBackfill := rel.State == delivery.ReleaseReleased &&
+					slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool {
+						return m.Workflow != "" && strings.TrimSpace(m.PublishArtifact) != "" &&
+							!existingArtifacts["releases/"+rel.ReleaseID+"/"+m.MilestoneID]
+					})
+				if (rel.State.CanDeploy() && slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" })) || needsArtifactBackfill {
 					ciRep, _ = s.svc.InspectCommitCI(r.Context(), rel, rel.Deployment.CandidateSHA, z)
-					rel.ProjectCIMilestones(ciRep)
+					if rel.State.CanDeploy() {
+						rel.ProjectCIMilestones(ciRep)
+					}
 				}
 				waives := map[string]string{}
 				for id, d := range resolved {
