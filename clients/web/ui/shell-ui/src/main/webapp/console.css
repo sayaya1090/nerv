@@ -2357,6 +2357,44 @@ md-list-item.dossier-item .prune-btn {
   color: var(--md-sys-color-primary);
 }
 .doc-reader summary::-webkit-details-marker { display: none; }
+.doc-reader-body {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  max-height: 520px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.doc-reader-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+.doc-reader-toggle {
+  padding: 3px 10px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.doc-reader-toggle:hover {
+  border-color: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-surface);
+}
+.doc-reader-body > pre.doc-reader-raw {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--nerv-font-mono);
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--md-sys-color-on-surface);
+}
 
 /* Pre-Decision Assignee Inquiry Thread & Composer */
 .inquiry-box {
@@ -2537,7 +2575,26 @@ md-outlined-card .inquiry-send {
   font-size: var(--md-sys-typescale-title-small-size);
   font-weight: 600;
   color: var(--md-sys-color-on-surface);
-  margin-top: 4px;
+  margin-top: 6px;
+}
+.md-prose .md-heading[data-level="1"] {
+  font-size: 1.12rem;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+.md-prose .md-heading[data-level="2"] {
+  font-size: 1.02rem;
+}
+.md-prose .md-quote {
+  padding: 8px 12px;
+  border-left: 3px solid var(--md-sys-color-primary);
+  border-radius: 0 var(--md-sys-shape-corner-small) var(--md-sys-shape-corner-small) 0;
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.md-prose .md-del {
+  text-decoration: line-through;
+  opacity: 0.78;
 }
 .md-prose .md-list {
   margin: 0;
@@ -2545,6 +2602,25 @@ md-outlined-card .inquiry-send {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+.md-prose .md-list li[data-depth="1"] { margin-left: 16px; }
+.md-prose .md-list li[data-depth="2"] { margin-left: 32px; }
+.md-prose .md-list li[data-depth="3"] { margin-left: 48px; }
+.md-prose .md-list li[data-depth="4"] { margin-left: 64px; }
+.md-prose .md-task-item {
+  list-style: none;
+  margin-left: -18px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.md-prose .md-task-check {
+  margin-top: 4px;
+  accent-color: var(--md-sys-color-primary);
+}
+.md-prose .dock-mermaid-wrap {
+  width: 100%;
+  box-sizing: border-box;
 }
 .md-prose .md-inline-code {
   font-family: var(--nerv-font-mono);
@@ -3378,6 +3454,7 @@ html[data-transition="depth-up"]::view-transition-new(root) { animation-name: ne
   transition: background-color 180ms ease, border-color 180ms ease;
 }
 details.doc-reader[open] > pre,
+details.doc-reader[open] > .doc-reader-body,
 details.evidence-gate[open] > blockquote,
 details.inquiry-collapse[open] > .inquiry-thread {
   animation: nerv-details-open 200ms cubic-bezier(0.22, 1, 0.36, 1) both;

@@ -689,7 +689,9 @@ async function run() {
     await manager.getByText('정본 내용 고정됨',{exact:true}).waitFor();
     assert(!(await manager.locator('#nerv-view').innerText()).includes(hash('공개 요약')), 'raw SHA-256 hex must not be displayed on hub cards');
     await manager.locator('details.doc-reader summary').click();
-    await manager.locator('details.doc-reader pre').getByText('공개 요약',{exact:true}).waitFor();
+    await manager.locator('details.doc-reader .md-prose').getByText('공개 요약',{exact:true}).waitFor();
+    await manager.locator('details.doc-reader .doc-reader-toggle').click();
+    await manager.locator('details.doc-reader pre.doc-reader-raw').getByText('공개 요약',{exact:true}).waitFor();
     assert.equal(readFileSync(join(state,'hub/open/test/sample.public/v1/deliverable.md'),'utf8'),'공개 요약');
     await manager.locator('#railNav .dest[href="/inbox"]').waitFor({state:'detached'});
 

@@ -257,12 +257,7 @@ public class Hub implements EntryPoint {
 
             String content = str(row, "content");
             if (!content.isEmpty()) {
-                HTMLElement reader = add(c, "details", "");
-                reader.className = "doc-reader";
-                HTMLElement sum = add(reader, "summary", "");
-                Icons.inline(sum, Icons.FILE_LINES);
-                add(sum, "span", Labels.t("hub.s033", "산출물 본문 열람"));
-                add(reader, "pre", content);
+                renderMarkdownDocReader(c, Labels.t("hub.s033", "산출물 본문 열람"), Icons.FILE_LINES, content, "");
             }
 
             if (allowDeclass && "secure".equals(originZone) && !tainted && !uri.endsWith(".public")) {

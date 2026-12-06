@@ -4080,7 +4080,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     fitToStage();
   }
 
-  function createMermaidBlock(source, title = "") {
+  function createMermaidBlock(source, title = "", opts = {}) {
+    const scrollDock = opts.scrollDock !== false;
     const wrap = document.createElement("div");
     wrap.className = "dock-mermaid-wrap";
     const head = document.createElement("div");
@@ -4125,73 +4126,100 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
     wrap.append(head, canvas, pre);
 
-    let id = "";
-    ensureMermaid()
-      .then(async mmd => {
-        const isDark = document.documentElement.dataset.theme === "dark" ||
-          (!document.documentElement.dataset.theme && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
-        const fontFamily = (getComputedStyle(document.documentElement).getPropertyValue("--nerv-font-sans") || "").trim()
-          || 'Inter, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
-        mmd.initialize({
-          startOnLoad: false,
-          securityLevel: "strict",
-          suppressErrorRendering: true,
-          theme: isDark ? "dark" : "default",
-          fontFamily,
-          flowchart: { useMaxWidth: false, htmlLabels: true },
-          sequence: { useMaxWidth: false },
-          state: { useMaxWidth: false },
-          class: { useMaxWidth: false },
-          er: { useMaxWidth: false },
-          themeVariables: {
-            fontFamily
+    let renderStarted = false;
+    const runRender = () => {
+      if (renderStarted) return;
+      renderStarted = true;
+      let id = "";
+      ensureMermaid()
+        .then(async mmd => {
+          const isDark = document.documentElement.dataset.theme === "dark" ||
+            (!document.documentElement.dataset.theme && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+          const fontFamily = (getComputedStyle(document.documentElement).getPropertyValue("--nerv-font-sans") || "").trim()
+            || 'Inter, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+          mmd.initialize({
+            startOnLoad: false,
+            securityLevel: "strict",
+            suppressErrorRendering: true,
+            theme: isDark ? "dark" : "default",
+            fontFamily,
+            flowchart: { useMaxWidth: false, htmlLabels: true },
+            sequence: { useMaxWidth: false },
+            state: { useMaxWidth: false },
+            class: { useMaxWidth: false },
+            er: { useMaxWidth: false },
+            themeVariables: {
+              fontFamily
+            }
+          });
+          if (typeof mmd.parse === "function") {
+            const valid = await mmd.parse(source, {suppressErrors: true});
+            if (!valid) throw new Error("invalid mermaid syntax");
+          }
+          id = "dock-mmd-" + (++mermaidRenderSeq);
+          const out = await mmd.render(id, source);
+          const svgText = typeof out === "string" ? out : out?.svg || "";
+          if (!svgText || /Syntax error in text/i.test(svgText)) throw new Error("invalid mermaid svg");
+          renderedSvg = svgText;
+          canvas.innerHTML = svgText;
+          const svgEl = canvas.querySelector("svg");
+          const natural = parseSvgNaturalSize(svgEl);
+          if (svgEl && natural.w > 0 && natural.h > 0) {
+            const availW = Math.max(260, (canvas.clientWidth || 340) - 24);
+            const targetW = natural.w <= availW
+              ? Math.round(natural.w)
+              : Math.min(Math.round(natural.w), Math.max(availW, Math.round(natural.w * 0.72)));
+            const targetH = Math.round(targetW * (natural.h / natural.w));
+            svgEl.removeAttribute("width");
+            svgEl.removeAttribute("height");
+            svgEl.style.maxWidth = "none";
+            svgEl.style.width = `${targetW}px`;
+            svgEl.style.height = `${targetH}px`;
+            canvas.classList.toggle("scrollable", targetW > availW);
+          }
+          canvas.classList.add("zoomable");
+          canvas.title = canvas.classList.contains("scrollable")
+            ? "가로 스크롤 또는 클릭하여 크게 보기 (확대/축소 가능)"
+            : "클릭하여 크게 보기 (확대/축소 가능)";
+          expandBtn.hidden = false;
+          if (scrollDock) scrollDockToBottom(false);
+        })
+        .catch(() => {
+          canvas.hidden = true;
+          pre.hidden = false;
+          toggleBtn.hidden = true;
+          if (scrollDock) scrollDockToBottom(false);
+        })
+        .finally(() => {
+          if (id) {
+            document.getElementById("d" + id)?.remove();
+            const orphan = document.getElementById(id);
+            if (orphan && !canvas.contains(orphan)) orphan.remove();
           }
         });
-        if (typeof mmd.parse === "function") {
-          const valid = await mmd.parse(source, {suppressErrors: true});
-          if (!valid) throw new Error("invalid mermaid syntax");
-        }
-        id = "dock-mmd-" + (++mermaidRenderSeq);
-        const out = await mmd.render(id, source);
-        const svgText = typeof out === "string" ? out : out?.svg || "";
-        if (!svgText || /Syntax error in text/i.test(svgText)) throw new Error("invalid mermaid svg");
-        renderedSvg = svgText;
-        canvas.innerHTML = svgText;
-        const svgEl = canvas.querySelector("svg");
-        const natural = parseSvgNaturalSize(svgEl);
-        if (svgEl && natural.w > 0 && natural.h > 0) {
-          const availW = Math.max(260, (canvas.clientWidth || 340) - 24);
-          const targetW = natural.w <= availW
-            ? Math.round(natural.w)
-            : Math.min(Math.round(natural.w), Math.max(availW, Math.round(natural.w * 0.72)));
-          const targetH = Math.round(targetW * (natural.h / natural.w));
-          svgEl.removeAttribute("width");
-          svgEl.removeAttribute("height");
-          svgEl.style.maxWidth = "none";
-          svgEl.style.width = `${targetW}px`;
-          svgEl.style.height = `${targetH}px`;
-          canvas.classList.toggle("scrollable", targetW > availW);
-        }
-        canvas.classList.add("zoomable");
-        canvas.title = canvas.classList.contains("scrollable")
-          ? "가로 스크롤 또는 클릭하여 크게 보기 (확대/축소 가능)"
-          : "클릭하여 크게 보기 (확대/축소 가능)";
-        expandBtn.hidden = false;
-        scrollDockToBottom(false);
-      })
-      .catch(() => {
-        canvas.hidden = true;
-        pre.hidden = false;
-        toggleBtn.hidden = true;
-        scrollDockToBottom(false);
-      })
-      .finally(() => {
-        if (id) {
-          document.getElementById("d" + id)?.remove();
-          document.getElementById(id)?.remove();
-        }
-      });
+    };
+
+    const scheduleRender = () => {
+      const closedDetails = wrap.closest?.("details:not([open])");
+      if (closedDetails) {
+        const onToggle = () => {
+          if (closedDetails.open) {
+            closedDetails.removeEventListener("toggle", onToggle);
+            scheduleRender();
+          }
+        };
+        closedDetails.addEventListener("toggle", onToggle);
+        return;
+      }
+      runRender();
+    };
+    queueMicrotask(scheduleRender);
     return wrap;
+  }
+
+  function renderMermaid(parent, source, title = "") {
+    if (!parent) return;
+    parent.append(createMermaidBlock(String(source || ""), String(title || ""), {scrollDock: false}));
   }
 
   function appendInlineMarkdown(parent, text) {
@@ -5364,6 +5392,6 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     runSchedulerJob, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
-    ask, inspectEvidence, onEvidenceInvalidated
+    ask, inspectEvidence, onEvidenceInvalidated, renderMermaid
   });
 })();

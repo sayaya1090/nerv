@@ -153,7 +153,7 @@
         derived_from: [], content: "| 서비스 | 팀 플랜 월 단가 | 비고 |\n|---|---|---|\n| SaaS A | $12 | 감사 로그 포함 |\n| SaaS B | $15 | SSO 기본 |"},
       {artifact_uri: "specs/team-plan-features", version: 1, title: "팀 요금제 기능 명세 (사내)", origin_zone: "secure",
         producer_seat: "product-designer", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.sourceSha,
-        derived_from: [], content: "# 팀 요금제 사내 정본 명세\n- 공유 보드 동시 편집\n- 90일 감사 로그 CSV 내보내기"},
+        derived_from: [], content: "# 팀 요금제 사내 정본 명세\n\n- [x] 공유 보드 동시 편집\n- [x] **90일 감사 로그** CSV 내보내기\n- [ ] 엔터프라이즈 SSO 권한 매핑\n\n> 정본 승격 시 `billing-tier-api` 계약과 자동 연동됩니다.\n\n```mermaid\nflowchart LR\n  A[팀 요금제 명세] --> B[OpenAPI 3.1 계약]\n  B --> C[스테이징 검증]\n  C --> D[운영 배포]\n```"},
       {artifact_uri: "contracts/billing-tier-api", version: 1, title: "하위호환 팀 요금제 OpenAPI 3.1 계약", origin_zone: "secure",
         producer_seat: "platform-architect", source_case_id: "CASE-18", tainted: false, stale: false, sha256: h.contractSha,
         derived_from: ["specs/team-plan-features@v1"], gate_receipt: {producer_delegate: "claude", verifier_delegate: "codex"}},
