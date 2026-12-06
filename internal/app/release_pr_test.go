@@ -21,8 +21,14 @@ type fakeReleasePRConnector struct {
 	allowPush bool
 	prs       map[int]port.GitHubPRDetail
 	ciChecks  map[string][]delivery.CIWorkflowCheck
-	mergeSHA  string
-	mergedLog []port.GitHubPRMergeRequest
+	mergeSHA     string
+	mergedLog    []port.GitHubPRMergeRequest
+	dispatchLog  []struct {
+		Workflow string
+		Ref      string
+		SHA      string
+		Inputs   map[string]string
+	}
 }
 
 func (f *fakeReleasePRConnector) Name() string   { return f.name }
@@ -39,6 +45,7 @@ func (f *fakeReleasePRConnector) PushGovernanceStatus(_ context.Context, _ port.
 	return nil
 }
 func (f *fakeReleasePRConnector) AllowsPublicPush() bool { return f.allowPush }
+func (f *fakeReleasePRConnector) EndpointOrigin() string { return "https://api.github.com" }
 func (f *fakeReleasePRConnector) CommentOnIssue(_ context.Context, _ int, _ string) (port.GitHubCommentResult, error) {
 	return port.GitHubCommentResult{}, nil
 }
@@ -95,6 +102,15 @@ func (f *fakeReleasePRConnector) MergePullRequest(_ context.Context, number int,
 func (f *fakeReleasePRConnector) RequiredWorkflows() []string { return nil }
 func (f *fakeReleasePRConnector) FetchCommitCIStatus(_ context.Context, commitSHA string, _ []string) ([]delivery.CIWorkflowCheck, error) {
 	return f.ciChecks[commitSHA], nil
+}
+func (f *fakeReleasePRConnector) DispatchReleaseWorkflow(_ context.Context, workflow, ref, candidateSHA string, inputs map[string]string) error {
+	f.dispatchLog = append(f.dispatchLog, struct {
+		Workflow string
+		Ref      string
+		SHA      string
+		Inputs   map[string]string
+	}{Workflow: workflow, Ref: ref, SHA: candidateSHA, Inputs: inputs})
+	return nil
 }
 
 func boolPtr(v bool) *bool { return &v }
@@ -304,5 +320,150 @@ func TestReleasePRGateBlocksConflictAndDraft(t *testing.T) {
 	}
 	if _, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{}); err == nil || !strings.Contains(err.Error(), "병합 충돌") {
 		t.Fatalf("expected conflict error on MergeReleasePRs, got %v", err)
+	}
+}
+
+func TestMergeReleasePRsAutoDispatchesCITests(t *testing.T) {
+	ctx := context.Background()
+	st, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonl.New: %v", err)
+	}
+	svc := NewService(st, nil).WithDeploymentTier("hybrid-zones")
+
+	const (
+		prHeadSHA  = "1111111111111111111111111111111111111111"
+		oldCandSHA = "2222222222222222222222222222222222222222"
+		mergeSHA   = "3333333333333333333333333333333333333333"
+	)
+	conn := &fakeReleasePRConnector{
+		name:      "github-nerv",
+		target:    "sayaya1090/nerv",
+		allowPush: true,
+		mergeSHA:  mergeSHA,
+		prs: map[int]port.GitHubPRDetail{
+			30: {
+				Number:    30,
+				Title:     "[CASE-37] auto dispatch after PR merge",
+				State:     "open",
+				Mergeable: boolPtr(true),
+				HeadRef:   "nerv/case-37",
+				BaseRef:   "main",
+				HeadSHA:   prHeadSHA,
+				URL:       "https://github.com/sayaya1090/nerv/pull/30",
+			},
+		},
+		ciChecks: map[string][]delivery.CIWorkflowCheck{
+			prHeadSHA: {
+				{Workflow: "ci.yml", CommitSHA: prHeadSHA, Status: delivery.CIStatusPassed},
+			},
+			mergeSHA: {
+				{Workflow: "ci.yml", CommitSHA: mergeSHA, Status: delivery.CIStatusMissing},
+			},
+		},
+	}
+	svc.WithConnectors(map[string]port.ExternalConnector{"github-nerv": conn})
+
+	if _, err := svc.UpsertProject(ctx, delivery.Project{
+		ProjectID:     "nerv-staging",
+		Name:          "nerv-staging",
+		RepoID:        "nerv",
+		Zone:          zone.Secure,
+		DefaultBranch: "main",
+		CIConnector:   "github-nerv",
+		Milestones: []delivery.ProjectMilestoneSpec{
+			{
+				MilestoneID:    "console-build",
+				Title:          "Go 테스트(-race) · GWT 콘솔 빌드 · 데모 스모크",
+				Mode:           "ci_auto",
+				Workflow:       "ci.yml",
+				Trigger:        "dispatch",
+				WorkflowInputs: map[string]string{"stage": "{stage_id}", "version": "{version}"},
+			},
+		},
+	}); err != nil {
+		t.Fatalf("UpsertProject: %v", err)
+	}
+
+	c, err := svc.OpenCase(ctx, "CASE-37", "auto dispatch after merge", zone.Secure, 10, 1.0)
+	if err != nil {
+		t.Fatalf("OpenCase: %v", err)
+	}
+	prPayload, _ := json.Marshal(caseflow.CasePullRequest{
+		Connector:  "github-nerv",
+		Repo:       "sayaya1090/nerv",
+		Number:     30,
+		URL:        "https://github.com/sayaya1090/nerv/pull/30",
+		HeadBranch: "nerv/case-37",
+		BaseBranch: "main",
+		HeadSHA:    prHeadSHA,
+		Title:      "[CASE-37] auto dispatch after PR merge",
+	})
+	if _, err := svc.store.AppendCase(ctx, c.ID, ledger.Event{
+		Type:   ledger.CasePRLinked,
+		CaseID: c.ID,
+		Zone:   zone.Secure,
+		Actor:  ledger.Actor{Kind: "coordinator", ID: "auto_pr"},
+		Data:   prPayload,
+	}); err != nil {
+		t.Fatalf("AppendCase CasePRLinked: %v", err)
+	}
+
+	rel := delivery.Release{
+		ReleaseID:     "REL-PR-DISPATCH-1",
+		ProjectID:     "nerv-staging",
+		TargetIDs:     []string{"nerv-staging"},
+		TargetRepoID:  "nerv",
+		Version:       "v0.5.0",
+		Title:         "PR 머지 후 자동 CI 디스패치 검증",
+		Zone:          zone.Secure,
+		IncludedCases: []string{"CASE-37"},
+		TestSchedule: []delivery.TestMilestone{
+			{
+				MilestoneID:    "console-build",
+				StageID:        "nerv-staging",
+				Title:          "Go 테스트(-race) · GWT 콘솔 빌드 · 데모 스모크",
+				Workflow:       "ci.yml",
+				Trigger:        "dispatch",
+				WorkflowInputs: map[string]string{"stage": "{stage_id}", "version": "{version}"},
+				Status:         delivery.MilestonePending,
+			},
+		},
+		Deployment: delivery.DeploymentPlan{
+			Environment:       delivery.EnvStaging,
+			Strategy:          delivery.StrategyRolling,
+			Connector:         "github-nerv",
+			CandidateSHA:      oldCandSHA,
+			RequiredWorkflows: []string{"ci.yml"},
+			RollbackRef:       "v0.4.0",
+		},
+	}
+	if _, err := svc.PlanRelease(ctx, rel); err != nil {
+		t.Fatalf("PlanRelease: %v", err)
+	}
+
+	mRes, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{ActorID: "alice"})
+	if err != nil {
+		t.Fatalf("MergeReleasePRs failed: %v", err)
+	}
+	if !mRes.UpdatedSHA || mRes.CandidateSHA != mergeSHA {
+		t.Fatalf("expected UpdatedSHA=true and CandidateSHA=%s, got %+v", mergeSHA, mRes)
+	}
+	if mRes.TestDispatchError != "" {
+		t.Fatalf("unexpected TestDispatchError: %q", mRes.TestDispatchError)
+	}
+	if len(conn.dispatchLog) != 1 {
+		t.Fatalf("expected 1 automatic CI workflow dispatch after PR merge, got %d (%+v)", len(conn.dispatchLog), conn.dispatchLog)
+	}
+	d := conn.dispatchLog[0]
+	if d.Workflow != "ci.yml" || d.Ref != "main" || d.SHA != mergeSHA {
+		t.Fatalf("unexpected dispatch args: %+v", d)
+	}
+	if d.Inputs["stage"] != "nerv-staging" || d.Inputs["version"] != "v0.5.0" {
+		t.Fatalf("expected expanded workflow inputs, got %+v", d.Inputs)
+	}
+	disp, ok := mRes.Release.TestDispatchFor("nerv-staging", "ci.yml")
+	if !ok || disp.CandidateSHA != mergeSHA || disp.State != "accepted" {
+		t.Fatalf("expected recorded accepted TestDispatch for mergeSHA, got ok=%v disp=%+v", ok, disp)
 	}
 }
