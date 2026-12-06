@@ -1923,12 +1923,14 @@ button.ms-label-chip.is-inactive {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 4px;
+  margin: 8px 0 6px;
 }
 .ms-trello-counts {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 .ms-meta-pill {
   font-size: 0.72rem;
@@ -1944,9 +1946,11 @@ button.ms-label-chip.is-inactive {
 }
 .ms-meta-link,
 .ms-meta-btn {
-  display: inline-flex;
-  align-items: center;
-  max-width: 210px;
+  display: inline-block;
+  vertical-align: middle;
+  max-width: min(220px, 100%);
+  padding: 4px 10px;
+  margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
