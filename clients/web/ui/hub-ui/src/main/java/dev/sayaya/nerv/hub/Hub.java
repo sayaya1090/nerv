@@ -28,6 +28,7 @@ import static dev.sayaya.nerv.components.View.*;
 
 public class Hub implements EntryPoint {
     private boolean showAllVersions = false;
+    private boolean mobileTreeOpen = false;
     private String selectedKey = "";
     private String searchQuery = "";
     private final Set<String> activeFilters = new HashSet<>();
@@ -189,7 +190,7 @@ public class Hub implements EntryPoint {
 
         // --- Left Sidebar (Confluence-style Page Tree) ---
         HTMLElement sidebar = add(shell, "aside", "");
-        sidebar.className = "hub-wiki-sidebar";
+        sidebar.className = "hub-wiki-sidebar" + (mobileTreeOpen ? " is-mobile-open" : "");
 
         HTMLElement sideHead = add(sidebar, "div", "");
         sideHead.className = "hub-wiki-side-head";
@@ -197,11 +198,30 @@ public class Hub implements EntryPoint {
         spaceTitle.className = "hub-wiki-space-title";
         Icons.inline(spaceTitle, Icons.FILE_LINES);
         add(spaceTitle, "span", Labels.t("hub.wikiSpace", "산출물 위키"));
-        HTMLElement countPill = add(sideHead, "span", rows.size() + Labels.t("hub.s017", "건"));
+        HTMLElement sideHeadRight = add(sideHead, "div", "");
+        sideHeadRight.className = "hub-wiki-side-head-right";
+        HTMLElement countPill = add(sideHeadRight, "span", rows.size() + Labels.t("hub.s017", "건"));
         countPill.className = "hub-wiki-count";
+        HTMLElement mobileToggle = add(sideHeadRight, "button",
+                mobileTreeOpen ? Labels.t("hub.wikiHideTree", "목록 접기") : Labels.t("hub.wikiShowTree", "목록 열기"));
+        mobileToggle.setAttribute("type", "button");
+        mobileToggle.className = "hub-wiki-mobile-toggle";
+        mobileToggle.setAttribute("aria-expanded", String.valueOf(mobileTreeOpen));
+
+        HTMLElement sideBody = add(sidebar, "div", "");
+        sideBody.className = "hub-wiki-side-body";
+        mobileToggle.addEventListener("click", evt -> {
+            mobileTreeOpen = !mobileTreeOpen;
+            if (mobileTreeOpen) sidebar.classList.add("is-mobile-open");
+            else sidebar.classList.remove("is-mobile-open");
+            mobileToggle.textContent = mobileTreeOpen
+                    ? Labels.t("hub.wikiHideTree", "목록 접기")
+                    : Labels.t("hub.wikiShowTree", "목록 열기");
+            mobileToggle.setAttribute("aria-expanded", String.valueOf(mobileTreeOpen));
+        });
 
         if (supersededCount > 0) {
-            HTMLElement verToggle = add(sidebar, "button", showAllVersions
+            HTMLElement verToggle = add(sideBody, "button", showAllVersions
                     ? Labels.t("hub.wikiLatestOnly", "최신 정본만 보기")
                     : ("이전 버전 " + supersededCount + "건 포함 보기"));
             verToggle.setAttribute("type", "button");
@@ -213,9 +233,10 @@ public class Hub implements EntryPoint {
         }
 
         // Quick Search
-        HTMLElement searchWrap = add(sidebar, "div", "");
+        HTMLElement searchWrap = add(sideBody, "div", "");
         searchWrap.className = "hub-wiki-search-wrap";
         HTMLInputElement searchInput = (HTMLInputElement) DomGlobal.document.createElement("input");
+        searchInput.id = "hub-wiki-search";
         searchInput.type = "search";
         searchInput.className = "hub-wiki-search";
         searchInput.placeholder = Labels.t("hub.wikiSearchPlaceholder", "문서 제목, 경로, 케이스 검색...");
@@ -224,7 +245,7 @@ public class Hub implements EntryPoint {
         searchWrap.appendChild(searchInput);
 
         // M3 Status Filter Chips
-        HTMLElement filterSet = add(sidebar, "md-chip-set", "");
+        HTMLElement filterSet = add(sideBody, "md-chip-set", "");
         filterSet.className = "hub-filters";
         filterSet.setAttribute("aria-label", Labels.t("hub.s034", "산출물 상태 필터"));
         String[][] filterDefs = new String[][]{
@@ -233,11 +254,11 @@ public class Hub implements EntryPoint {
                 {"clean", Labels.t("hub.s035", "검증 정본 및 공개본")}
         };
 
-        HTMLElement treeHost = add(sidebar, "nav", "");
+        HTMLElement treeHost = add(sideBody, "nav", "");
         treeHost.className = "hub-wiki-tree";
         treeHost.setAttribute("aria-label", Labels.t("hub.wikiTreeLabel", "산출물 문서 트리"));
 
-        HTMLElement sideFoot = add(sidebar, "div", "");
+        HTMLElement sideFoot = add(sideBody, "div", "");
         sideFoot.className = "hub-wiki-side-foot";
         HTMLElement jumpLineage = add(sideFoot, "button", Labels.t("hub.wikiJumpLineage", "파생 계보 그래프 보기"));
         jumpLineage.setAttribute("type", "button");
@@ -287,7 +308,16 @@ public class Hub implements EntryPoint {
                 TreeNode rootNode = buildTree(visibleRows);
                 renderTreeChildren(treeHost, rootNode, maxVerByKey, 0, key -> {
                     selectedKey = key;
+                    if (DomGlobal.window.innerWidth <= 900 && mobileTreeOpen) {
+                        mobileTreeOpen = false;
+                        sidebar.classList.remove("is-mobile-open");
+                        mobileToggle.textContent = Labels.t("hub.wikiShowTree", "목록 열기");
+                        mobileToggle.setAttribute("aria-expanded", "false");
+                    }
                     refreshWiki[0].run();
+                    if (DomGlobal.window.innerWidth <= 900) {
+                        canvas.scrollIntoView();
+                    }
                 });
             }
 
@@ -482,6 +512,11 @@ public class Hub implements EntryPoint {
         String tone = rowTone(row, isLatest);
         String badgeText = rowBadge(row, isLatest);
         String content = str(row, "content");
+        String docTitle = str(row, "title").trim();
+        if (docTitle.isEmpty()) docTitle = uri;
+        canvas.setAttribute("data-artifact-ref", fullKey);
+        canvas.setAttribute("data-artifact-title", docTitle);
+        Host.setContextFocus("artifact", fullKey, docTitle);
 
         // 1. Top Breadcrumb & Toolbar
         HTMLElement topBar = add(canvas, "div", "");
@@ -525,8 +560,6 @@ public class Hub implements EntryPoint {
         // 2. Document Title + Status Badges
         HTMLElement docHead = add(canvas, "header", "");
         docHead.className = "hub-wiki-doc-header";
-        String docTitle = str(row, "title").trim();
-        if (docTitle.isEmpty()) docTitle = uri;
         HTMLElement h1 = add(docHead, "h2", docTitle);
         h1.className = "hub-wiki-doc-title";
 
@@ -604,7 +637,7 @@ public class Hub implements EntryPoint {
                         mdWrap.removeAttribute("hidden");
                     }
                     toggleEl.textContent = showRaw
-                            ? Labels.t("docReader.viewFormatted", "서식 보기")
+                            ? Labels.t("docReader.viewRendered", "서식 보기")
                             : Labels.t("docReader.viewRaw", "원문 보기");
                 });
             }
@@ -637,6 +670,7 @@ public class Hub implements EntryPoint {
             dGrid.appendChild(caseInput);
 
             HTMLElement sumInput = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
+            sumInput.setAttribute("id", "declass-summary-input");
             sumInput.className = "declass-summary-input form-span-full";
             sumInput.setAttribute("type", "textarea");
             sumInput.setAttribute("rows", "3");

@@ -38,5 +38,12 @@
   "hub.s037": "개방 구역 게시를 위한 반출 승인 요청",
   "hub.s038": "심사 연결 케이스 ID",
   "hub.s039": "비식별 요약문 (시크릿 / 사내 호스트 / 5줄 초과 코드 금지)",
-  "hub.s040": "반출 승인 요청"
+  "hub.s040": "반출 승인 요청",
+  "hub.wikiSpace": "산출물 위키",
+  "hub.wikiShowTree": "목록 열기",
+  "hub.wikiHideTree": "목록 접기",
+  "hub.wikiSearchPlaceholder": "문서 제목, 경로, 케이스 검색...",
+  "hub.wikiJumpLineage": "파생 계보 그래프 보기",
+  "hub.wikiLineageLabel": "참조 계보",
+  "hub.wikiNoContent": "이 산출물에는 저장된 본문 미리보기가 없습니다."
 }
