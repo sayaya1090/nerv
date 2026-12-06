@@ -776,7 +776,7 @@ func (r Release) CheckReadiness(issues map[string]Issue, resolvedDecisions map[s
 		MilestonesTotal: len(r.TestSchedule),
 	}
 	if rev := r.TestPlanReview; rev != nil {
-		if rev.CandidateSHA == "" || rev.CandidateSHA != r.Deployment.CandidateSHA || rev.Baseline != r.Deployment.RollbackRef {
+		if rev.CandidateSHA == "" || rev.CandidateSHA != r.Deployment.CandidateSHA || (rev.Baseline != "" && rev.Baseline != r.Deployment.RollbackRef) {
 			rep.Blockers = append(rep.Blockers, "기준 리비전 또는 후보 커밋이 변경되었습니다. 테스트 계획을 다시 검토하세요.")
 		}
 		covered := map[string]bool{}

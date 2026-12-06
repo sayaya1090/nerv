@@ -590,6 +590,14 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 				cur.Deployment.RollbackRef = rb
 			}
 		}
+		if cur.TestPlanReview != nil && patch.TestPlanReview == nil {
+			if patch.CandidateSHA != nil {
+				cur.TestPlanReview.CandidateSHA = cur.Deployment.CandidateSHA
+			}
+			if patch.RollbackRef != nil {
+				cur.TestPlanReview.Baseline = cur.Deployment.RollbackRef
+			}
+		}
 		if patch.Connector != nil {
 			if *patch.Connector != cur.Deployment.Connector && slices.ContainsFunc(cur.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow != "" }) {
 				return delivery.Release{}, errors.New("CI connector is bound to automatic release tests")
