@@ -6180,8 +6180,9 @@ details.md-tool-call > summary.md-tool-summary:hover {
 .kargo-node-actions {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
-  padding-top: 4px;
+  padding-top: 6px;
   border-top: 1px dashed var(--md-sys-color-outline-variant);
 }
 .kargo-mini-btn {
