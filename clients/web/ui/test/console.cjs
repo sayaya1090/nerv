@@ -684,14 +684,13 @@ async function run() {
     { const gs=await manager.evaluate(()=>(()=>{const gs=[...document.querySelectorAll('svg.flow-svg')].map(svg=>({cls:svg.getAttribute('class'),vb:svg.viewBox.baseVal.width,w:Math.round(svg.getBoundingClientRect().width),box:Math.round(svg.parentElement.clientWidth)}));return gs;})());
       assert(gs.some(g=>g.vb<g.box-40),'hub lineage: need a graph narrower than its panel to test upscaling: '+JSON.stringify(gs));
       assert(gs.every(g=>g.w<=g.vb+1),'hub lineage: flow graph upscaled beyond its drawn size: '+JSON.stringify(gs)); }
-    assert.equal(await manager.locator('.hub-board .lane').count(), 3);
-    assert.equal(await manager.locator('.hub-filters md-filter-chip').count(), 3, 'hub board must provide M3 filter chips');
+    assert.ok(await manager.locator('.hub-wiki-tree-item').count() >= 1, 'hub wiki sidebar must list artifact pages');
+    assert.equal(await manager.locator('.hub-filters md-filter-chip').count(), 3, 'hub wiki must provide M3 filter chips');
     await manager.getByText('정본 내용 고정됨',{exact:true}).waitFor();
     assert(!(await manager.locator('#nerv-view').innerText()).includes(hash('공개 요약')), 'raw SHA-256 hex must not be displayed on hub cards');
-    await manager.locator('details.doc-reader summary').click();
-    await manager.locator('details.doc-reader .md-prose').getByText('공개 요약',{exact:true}).waitFor();
-    await manager.locator('details.doc-reader .doc-reader-toggle').click();
-    await manager.locator('details.doc-reader pre.doc-reader-raw').getByText('공개 요약',{exact:true}).waitFor();
+    await manager.locator('.hub-wiki-body .md-prose').getByText('공개 요약',{exact:true}).waitFor();
+    await manager.locator('.hub-wiki-main .doc-reader-toggle').click();
+    await manager.locator('.hub-wiki-body pre.doc-reader-raw').getByText('공개 요약',{exact:true}).waitFor();
     assert.equal(readFileSync(join(state,'hub/open/test/sample.public/v1/deliverable.md'),'utf8'),'공개 요약');
     await manager.locator('#railNav .dest[href="/inbox"]').waitFor({state:'detached'});
 

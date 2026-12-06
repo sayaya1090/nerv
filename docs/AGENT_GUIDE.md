@@ -23,7 +23,7 @@
 | `/seats` | 담당 에이전트 (`AGENTS`) | 에이전트 생성/삭제, R&R, 모델/엔드포인트 설정, 업무 기록 정리(Dream), 원격 노드 확인 |
 | `/releases` | 릴리즈 (`RELEASES`) | 릴리즈 파이프라인 보드(`/releases`), 새 릴리즈 작성(`/releases/new`), 릴리즈 편집(`/releases/<REL-ID>/edit`), 배포 스테이지 목록(`/releases/stages`), 스테이지 등록/편집(`/releases/stages/new`, `/releases/stages/<STAGE-ID>`) |
 | `/agents` | 런타임 (`RUNTIMES`) | 실행 중인 에이전트 프로세스 및 실시간 작업 상태 모니터링 |
-| `/hub` | 산출물 허브 (`ARTIFACTS`) | 외부 커넥터 동기화 이슈, 문서 반출 및 공개 관리 |
+| `/hub` | 산출물 위키 (`ARTIFACTS`) | 좌측 경로 트리(검색/상태 필터/버전 전환)와 우측 컨플루언스형 마크다운 문서 본문 열람, 비식별 반출 요청, 하단 파생 계보 그래프 |
 | `/cost` | 사용량/비용 (`TELEMETRY`) | 에이전트/모델별 토큰 사용량 및 비용 통계 |
 | `/settings` | 설정 및 진단 (`SETTINGS`) | 화면 표시 -> 런타임 설정(저장소, 커넥터, 엔드포인트) -> 워크스페이스 구성 -> 사용자 및 로그인 -> 환경 진단(Doctor) |
 
