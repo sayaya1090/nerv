@@ -5252,6 +5252,9 @@ details > summary {
   background: var(--md-sys-color-surface-container-high);
   border-radius: var(--md-sys-shape-corner-extra-small);
   padding: 8px 10px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .issue-comment-meta {
   display: flex;
@@ -5266,10 +5269,30 @@ details > summary {
 }
 .issue-comment-body {
   margin: 0;
-  white-space: pre-wrap;
+  min-width: 0;
+  max-width: 100%;
   overflow-wrap: anywhere;
   color: var(--md-sys-color-on-surface);
-  line-height: 1.45;
+  line-height: 1.5;
+}
+.issue-comment-body .md-prose {
+  font-size: var(--md-sys-typescale-body-small-size);
+  line-height: 1.5;
+  min-width: 0;
+}
+.issue-comment-body .md-prose > :first-child { margin-top: 0; }
+.issue-comment-body .md-prose > :last-child { margin-bottom: 0; }
+.issue-comment-body .md-prose h1,
+.issue-comment-body .md-prose h2,
+.issue-comment-body .md-prose h3,
+.issue-comment-body .md-prose h4 {
+  font-size: 0.95em;
+  margin: 8px 0 4px;
+}
+.issue-comment-body .md-prose pre,
+.issue-comment-body .md-prose table {
+  max-width: 100%;
+  overflow-x: auto;
 }
 .issue-bulk-grid {
   display: grid;

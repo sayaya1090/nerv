@@ -221,7 +221,15 @@
         external_ref: "github:acme/public-docs#19", tainted: true},
       {issue_id: "ISS-58", title: "주문 목록 CSV 내보내기 시 504 타임아웃 발생", kind: "perf", severity: "high", status: "open",
         zone: "secure", feedback_ids: ["FB-101"], active_case_id: "", target_release_id: "",
-        external_ref: "github:acme/orders-service#158", tainted: true},
+        external_ref: "github:acme/orders-service#158", tainted: true,
+        comments: [
+          {
+            id: "gh-cm-158-1",
+            author: "minji-ops",
+            created_at: "2026-11-28T09:12:00Z",
+            body: "### 재현 조건\n- 기간: 최근 **90일** 주문 (`> 20,000건`)\n- 엔드포인트: `GET /api/orders/export.csv`\n\n| 구간 | 소요 시간 | 상태 |\n|---|---:|---|\n| DB 조회 | 28.4s | 지연 |\n| 직렬화 | 4.1s | 504 |\n\n```sql\nSELECT * FROM orders WHERE created_at >= NOW() - INTERVAL '90 days';\n```"
+          }
+        ]},
       {issue_id: "ISS-59", title: "대량 주문 검색 시 커넥션 풀 대기 지연", kind: "perf", severity: "high", status: "open",
         zone: "secure", feedback_ids: ["FB-104"], active_case_id: "", target_release_id: "",
         external_ref: "github:acme/orders-service#159", tainted: false},
