@@ -925,6 +925,58 @@ md-divider {
 .inbox-answer-send {
   align-self: flex-end;
 }
+.pact-tasks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  margin-bottom: 8px;
+}
+.pact-tasks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pact-task-card {
+  padding: 12px 14px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+.pact-task-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.pact-task-badge {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--md-sys-color-primary);
+}
+.pact-protected-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+}
+.pact-raw-details {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px dashed var(--md-sys-color-outline-variant);
+}
+.pact-raw-details > summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
 .inbox-option-detail { min-width: 0; }
 .inbox-option-detail .field:first-child { border-top: none; padding-top: 0; }
 .inbox-option-detail .field:last-child { padding-bottom: 0; }

@@ -2591,33 +2591,230 @@ public class Cases implements EntryPoint {
 
         divider(box);
 
-        // 2. Pact Draft & Submit
-        add(box, "h4", Labels.t("cases.s096", "2. 실행 계획 (Pact JSON) 작성 및 승인 요청")).className = "settings-subhead";
-        HTMLElement pactGrid = add(box, "div", "");
-        pactGrid.className = "form-grid";
-
+        // 2. Pact Draft & Submit (Structured Visual Builder + Collapsible Raw JSON)
+        add(box, "h4", Labels.t("cases.s096", "2. 실행 계획 (Pact) 작성 및 승인 요청")).className = "settings-subhead";
         String suggestedPactId = pactId.isEmpty() ? ("pact_" + caseId.toLowerCase().replace('-', '_')) : pactId;
+
+        HTMLElement pactMetaGrid = add(box, "div", "");
+        pactMetaGrid.className = "form-grid";
+        HTMLElement pactIdField = textField(pactMetaGrid, Labels.t("cases.pactId", "실행 계획 ID"), suggestedPactId, Icons.FILE_LINES);
+        pactIdField.id = "pact-visual-id";
+        setFieldValue(pactIdField, suggestedPactId);
+
+        HTMLElement pactBlastField = textField(pactMetaGrid, Labels.t("cases.pactBlast", "영향 범위 (쉼표 구분)"), "services/**", Icons.FOLDER_OPEN);
+        pactBlastField.id = "pact-visual-blast";
+        setFieldValue(pactBlastField, "services/**");
+
+        HTMLElement pactCompatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        pactCompatSelect.id = "pact-visual-compat";
+        pactCompatSelect.setAttribute("label", Labels.t("cases.pactCompat", "호환성 정책"));
+        appendSelectOption(pactCompatSelect, "backward_compatible", Labels.t("cases.pactCompatBack", "하위 호환 유지"), true);
+        appendSelectOption(pactCompatSelect, "breaking", Labels.t("cases.pactCompatBreak", "호환성 변경 포함 (Breaking)"), false);
+        pactMetaGrid.appendChild(pactCompatSelect);
+
+        HTMLElement pactRollbackSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+        pactRollbackSelect.id = "pact-visual-rollback";
+        pactRollbackSelect.setAttribute("label", Labels.t("cases.pactRollback", "롤백 전략"));
+        appendSelectOption(pactRollbackSelect, "instant_git_revert", Labels.t("cases.pactRbGit", "즉시 Git 되돌리기"), true);
+        appendSelectOption(pactRollbackSelect, "feature_flag_off", Labels.t("cases.pactRbFlag", "기능 플래그 끄기"), false);
+        appendSelectOption(pactRollbackSelect, "manual_rollback", Labels.t("cases.pactRbManual", "수동 롤백"), false);
+        pactMetaGrid.appendChild(pactRollbackSelect);
+
+        HTMLElement pactDecInput = textField(pactMetaGrid, Labels.t("cases.s098", "승인 결정 ID (선택)"), "dec_ratify_" + suggestedPactId, Icons.SHIELD_CHECK);
+        pactDecInput.id = "pact-decision-id";
+        pactDecInput.classList.add("form-span-full");
+
+        // Task list builder
+        HTMLElement taskListHeader = add(box, "div", "");
+        taskListHeader.className = "pact-tasks-head";
+        add(taskListHeader, "strong", Labels.t("cases.pactTasksTitle", "실행 작업 (Tasks)"));
+        HTMLElement taskListWrap = add(box, "div", "");
+        taskListWrap.className = "pact-tasks-list";
+
+        // Raw JSON textarea kept behind a collapsible toggle for power users & automation compatibility.
+        HTMLElement rawBox = add(box, "div", "");
+        rawBox.className = "pact-raw-details";
+        HTMLElement rawWrap = add(rawBox, "div", "");
+        rawWrap.style.display = "none";
+        HTMLElement rawToggle = actionWithIcon(rawBox, Labels.t("cases.pactRawToggle", "고급: 원본 Pact JSON 보기 / 직접 편집"), () -> {
+            rawWrap.style.display = "none".equals(rawWrap.style.display) ? "" : "none";
+        }, false, Icons.FILE_LINES, false);
+        rawBox.insertBefore(rawToggle, rawWrap);
         HTMLElement pactArea = (HTMLElement) DomGlobal.document.createElement("md-outlined-text-field");
         pactArea.id = "pact-json-input";
         pactArea.className = "form-span-full";
         pactArea.setAttribute("type", "textarea");
-        pactArea.setAttribute("rows", "6");
+        pactArea.setAttribute("rows", "8");
         pactArea.setAttribute("label", Labels.t("cases.s097", "실행 계획 (Pact JSON)"));
         pactArea.setAttribute("aria-label", Labels.t("cases.s097", "실행 계획 (Pact JSON)"));
-        String starterJson = buildStarterPactJson(caseId, caseZone, suggestedPactId, defaultSeat, defaultDel, invSessPicker.currentSession());
-        lastStarterPactRef[0] = starterJson;
-        pactAreaHolder[0] = pactArea;
-        setFieldValue(pactArea, starterJson);
-        pactGrid.appendChild(pactArea);
+        pactArea.style.setProperty("width", "100%");
+        pactArea.style.setProperty("margin-top", "10px");
+        rawWrap.appendChild(pactArea);
 
-        HTMLElement pactDecInput = textField(pactGrid, Labels.t("cases.s098", "승인 결정 ID (선택)"), "dec_ratify_" + suggestedPactId, Icons.SHIELD_CHECK);
-        pactDecInput.id = "pact-decision-id";
+        final List<JSONObject> draftTasks = new ArrayList<>();
+        {
+            JSONObject t0 = new JSONObject();
+            t0.put("task_id", new JSONString("t1_impl"));
+            t0.put("task_class", new JSONString("patch_small"));
+            t0.put("seat", new JSONString(defaultSeat));
+            t0.put("delegate", new JSONString(defaultDel));
+            t0.put("mode", new JSONString("cell_execute"));
+            t0.put("max_minutes", new JSONString("15"));
+            t0.put("max_retries", new JSONString("1"));
+            t0.put("verify_runner", new JSONString("go-test"));
+            t0.put("non_goals", new JSONString("비호환 스키마 변경 금지"));
+            t0.put("allow_protected_paths", JSONBoolean.getInstance(bool(row, "protected_paths_allowed")));
+            draftTasks.add(t0);
+        }
+
+        Runnable syncVisualToJson = () -> {
+            String curPactId = fieldValue(pactIdField).trim();
+            if (curPactId.isEmpty()) curPactId = suggestedPactId;
+            String curCompat = fieldValue(pactCompatSelect).trim();
+            if (curCompat.isEmpty()) curCompat = "backward_compatible";
+            String curRollback = fieldValue(pactRollbackSelect).trim();
+            if (curRollback.isEmpty()) curRollback = "instant_git_revert";
+            String curSess = invSessPicker.currentSession();
+            String json = buildStructuredPactJson(
+                    caseId, caseZone, curPactId,
+                    fieldValue(pactBlastField), curCompat, curRollback,
+                    curSess, draftTasks
+            );
+            lastStarterPactRef[0] = json;
+            setFieldValue(pactArea, json);
+        };
+
+        pactAreaHolder[0] = pactArea;
+        Runnable[] renderTaskCards = new Runnable[1];
+        renderTaskCards[0] = () -> {
+            taskListWrap.textContent = "";
+            for (int idx = 0; idx < draftTasks.size(); idx++) {
+                final int ti = idx;
+                JSONObject td = draftTasks.get(ti);
+                HTMLElement tCard = add(taskListWrap, "div", "");
+                tCard.className = "pact-task-card";
+
+                HTMLElement tHead = add(tCard, "div", "");
+                tHead.className = "pact-task-card-head";
+                add(tHead, "span", Labels.t("cases.pactTaskItem", "작업 #") + (ti + 1)).className = "pact-task-badge";
+                if (draftTasks.size() > 1) {
+                    actionWithIcon(tHead, Labels.t("cases.pactTaskDel", "삭제"), () -> {
+                        draftTasks.remove(ti);
+                        renderTaskCards[0].run();
+                        syncVisualToJson.run();
+                    }, false, Icons.BAN, false);
+                }
+
+                HTMLElement tGrid = add(tCard, "div", "");
+                tGrid.className = "form-grid";
+
+                HTMLElement tidInput = textField(tGrid, Labels.t("cases.pactTaskId", "작업 ID"), "t" + (ti + 1) + "_impl", Icons.CODE_BRANCH);
+                setFieldValue(tidInput, str(td, "task_id"));
+                tidInput.addEventListener("input", evt -> { td.put("task_id", new JSONString(fieldValue(tidInput).trim())); syncVisualToJson.run(); });
+
+                HTMLElement tSeatSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+                tSeatSelect.setAttribute("label", Labels.t("cases.pactTaskSeat", "담당 에이전트"));
+                String curSeatVal = str(td, "seat");
+                if (compatibleSeats.isEmpty()) {
+                    appendSelectOption(tSeatSelect, curSeatVal.isEmpty() ? defaultSeat : curSeatVal, curSeatVal.isEmpty() ? defaultSeat : curSeatVal, true);
+                } else {
+                    for (int si = 0; si < compatibleSeats.size(); si++) {
+                        JSONObject st = compatibleSeats.get(si);
+                        String sid = str(st, "seat_id");
+                        String del = str(st, "delegate");
+                        appendSelectOption(tSeatSelect, sid, sid + " (" + del + ")", sid.equals(curSeatVal) || (curSeatVal.isEmpty() && si == 0));
+                    }
+                }
+                tSeatSelect.addEventListener("change", evt -> {
+                    String nextSid = fieldValue(tSeatSelect).trim();
+                    td.put("seat", new JSONString(nextSid));
+                    for (JSONObject st : compatibleSeats) {
+                        if (nextSid.equals(str(st, "seat_id"))) {
+                            td.put("delegate", new JSONString(str(st, "delegate")));
+                            break;
+                        }
+                    }
+                    syncVisualToJson.run();
+                });
+                tGrid.appendChild(tSeatSelect);
+
+                HTMLElement tClassSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+                tClassSelect.setAttribute("label", Labels.t("cases.pactTaskClass", "작업 유형"));
+                String curCls = str(td, "task_class");
+                appendSelectOption(tClassSelect, "patch_small", Labels.t("cases.pactClsPatch", "소규모 패치 (patch_small)"), "patch_small".equals(curCls) || curCls.isEmpty());
+                appendSelectOption(tClassSelect, "feature_impl", Labels.t("cases.pactClsFeat", "기능 구현 (feature_impl)"), "feature_impl".equals(curCls));
+                appendSelectOption(tClassSelect, "refactor", Labels.t("cases.pactClsRef", "리팩터링 (refactor)"), "refactor".equals(curCls));
+                appendSelectOption(tClassSelect, "verify_only", Labels.t("cases.pactClsVer", "검증 전용 (verify_only)"), "verify_only".equals(curCls));
+                tClassSelect.addEventListener("change", evt -> { td.put("task_class", new JSONString(fieldValue(tClassSelect).trim())); syncVisualToJson.run(); });
+                tGrid.appendChild(tClassSelect);
+
+                HTMLElement tModeSelect = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
+                tModeSelect.setAttribute("label", Labels.t("cases.pactTaskMode", "실행 모드"));
+                String curMode = str(td, "mode");
+                appendSelectOption(tModeSelect, "cell_execute", Labels.t("cases.pactModeExec", "격리 코드 수정 (cell_execute)"), !"read_only".equals(curMode));
+                appendSelectOption(tModeSelect, "read_only", Labels.t("cases.pactModeRead", "읽기 전용 분석 (read_only)"), "read_only".equals(curMode));
+                tModeSelect.addEventListener("change", evt -> { td.put("mode", new JSONString(fieldValue(tModeSelect).trim())); syncVisualToJson.run(); });
+                tGrid.appendChild(tModeSelect);
+
+                HTMLElement tMinInput = textField(tGrid, Labels.t("cases.pactTaskMin", "시간 한도 (분)"), "15", Icons.CLOCK);
+                tMinInput.setAttribute("type", "number");
+                setFieldValue(tMinInput, str(td, "max_minutes").isEmpty() ? "15" : str(td, "max_minutes"));
+                tMinInput.addEventListener("input", evt -> { td.put("max_minutes", new JSONString(fieldValue(tMinInput).trim())); syncVisualToJson.run(); });
+
+                HTMLElement tRunnerInput = textField(tGrid, Labels.t("cases.pactTaskVerify", "검증 러너 (선택)"), "go-test", Icons.CIRCLE_CHECK_SOLID);
+                setFieldValue(tRunnerInput, str(td, "verify_runner"));
+                tRunnerInput.addEventListener("input", evt -> { td.put("verify_runner", new JSONString(fieldValue(tRunnerInput).trim())); syncVisualToJson.run(); });
+
+                HTMLElement tNonGoalsInput = textField(tGrid, Labels.t("cases.pactTaskNonGoals", "금지 사항 (쉼표 구분)"), "비호환 스키마 변경 금지", Icons.BAN);
+                tNonGoalsInput.classList.add("form-span-full");
+                setFieldValue(tNonGoalsInput, str(td, "non_goals"));
+                tNonGoalsInput.addEventListener("input", evt -> { td.put("non_goals", new JSONString(fieldValue(tNonGoalsInput))); syncVisualToJson.run(); });
+
+                if ("secure".equals(caseZone)) {
+                    HTMLElement protLabel = add(tGrid, "label", "");
+                    protLabel.className = "pact-protected-toggle form-span-full";
+                    HTMLInputElement protCb = (HTMLInputElement) DomGlobal.document.createElement("input");
+                    protCb.type = "checkbox";
+                    protCb.checked = bool(td, "allow_protected_paths");
+                    protCb.addEventListener("change", evt -> {
+                        td.put("allow_protected_paths", JSONBoolean.getInstance(protCb.checked));
+                        syncVisualToJson.run();
+                    });
+                    protLabel.appendChild(protCb);
+                    add(protLabel, "span", Labels.t("cases.pactAllowProtected", ".github/workflows 등 보호 경로 쓰기 예외 포함 (수신함 고위험 승인 필수)"));
+                }
+            }
+        };
+
+        actionWithIcon(taskListHeader, Labels.t("cases.pactTaskAdd", "작업 추가"), () -> {
+            JSONObject nt = new JSONObject();
+            nt.put("task_id", new JSONString("t" + (draftTasks.size() + 1) + "_impl"));
+            nt.put("task_class", new JSONString("patch_small"));
+            nt.put("seat", new JSONString(defaultSeat));
+            nt.put("delegate", new JSONString(defaultDel));
+            nt.put("mode", new JSONString("cell_execute"));
+            nt.put("max_minutes", new JSONString("15"));
+            nt.put("max_retries", new JSONString("1"));
+            nt.put("verify_runner", new JSONString("go-test"));
+            nt.put("non_goals", new JSONString(""));
+            nt.put("allow_protected_paths", JSONBoolean.getInstance(false));
+            draftTasks.add(nt);
+            renderTaskCards[0].run();
+            syncVisualToJson.run();
+        }, false, Icons.PLUS, false);
+
+        pactIdField.addEventListener("input", evt -> syncVisualToJson.run());
+        pactBlastField.addEventListener("input", evt -> syncVisualToJson.run());
+        pactCompatSelect.addEventListener("change", evt -> syncVisualToJson.run());
+        pactRollbackSelect.addEventListener("change", evt -> syncVisualToJson.run());
+        renderTaskCards[0].run();
+        syncVisualToJson.run();
 
         HTMLElement pactActions = add(box, "div", "");
         pactActions.className = "form-actions";
         actionWithIcon(pactActions, Labels.t("cases.s099", "실행 계획 승인 요청"), () -> {
             String raw = fieldValue(pactArea).trim();
-            if (raw.isEmpty()) { pactArea.focus(); return; }
+            if (raw.isEmpty()) { rawWrap.style.display = ""; pactArea.focus(); return; }
             opsOpen = true;
             Host.submitCasePact(caseId, raw, fieldValue(pactDecInput));
         }, false, Icons.CODE_BRANCH, false).id = "submit-pact-btn";
@@ -2698,6 +2895,106 @@ public class Cases implements EntryPoint {
             }
         }
         return "main";
+    }
+
+    private static String buildStructuredPactJson(
+            String caseId, String caseZone, String pactId,
+            String blastCsv, String compat, String rollback,
+            String sessionId, List<JSONObject> tasks
+    ) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\n")
+          .append("  \"schema_version\": 1,\n")
+          .append("  \"pact_id\": \"").append(escapeJsonStr(pactId)).append("\",\n")
+          .append("  \"revision\": 1,\n")
+          .append("  \"case_id\": \"").append(escapeJsonStr(caseId)).append("\",\n")
+          .append("  \"zone\": \"").append(escapeJsonStr(caseZone)).append("\",\n")
+          .append("  \"outcome_forecast\": {\n")
+          .append("    \"baseline\": {},\n")
+          .append("    \"target\": {},\n")
+          .append("    \"blast_radius\": ").append(csvToJsonStringArray(blastCsv, "services/**")).append(",\n")
+          .append("    \"compatibility\": \"").append(escapeJsonStr(compat)).append("\",\n")
+          .append("    \"rollback\": \"").append(escapeJsonStr(rollback)).append("\"\n")
+          .append("  },\n")
+          .append("  \"tasks\": [\n");
+        String cleanSess = sessionId == null ? "" : sessionId.trim();
+        for (int i = 0; i < tasks.size(); i++) {
+            JSONObject t = tasks.get(i);
+            String tid = str(t, "task_id").trim();
+            if (tid.isEmpty()) tid = "t" + (i + 1) + "_impl";
+            String tcls = str(t, "task_class").trim();
+            if (tcls.isEmpty()) tcls = "patch_small";
+            String tseat = str(t, "seat").trim();
+            String tdel = str(t, "delegate").trim();
+            String tmode = str(t, "mode").trim();
+            if (tmode.isEmpty()) tmode = "cell_execute";
+            int mins = parsePositiveInt(str(t, "max_minutes"), 15);
+            int retries = parsePositiveInt(str(t, "max_retries"), 1);
+            String runner = str(t, "verify_runner").trim();
+            boolean allowProt = bool(t, "allow_protected_paths");
+            sb.append("    {\n")
+              .append("      \"task_id\": \"").append(escapeJsonStr(tid)).append("\",\n")
+              .append("      \"task_class\": \"").append(escapeJsonStr(tcls)).append("\",\n")
+              .append("      \"seat\": \"").append(escapeJsonStr(tseat)).append("\",\n");
+            if (!cleanSess.isEmpty() && !"default".equals(cleanSess)) {
+                sb.append("      \"session_id\": \"").append(escapeJsonStr(cleanSess)).append("\",\n");
+            }
+            sb.append("      \"zone\": \"").append(escapeJsonStr(caseZone)).append("\",\n")
+              .append("      \"mode\": \"").append(escapeJsonStr(tmode)).append("\",\n")
+              .append("      \"delegate\": \"").append(escapeJsonStr(tdel)).append("\",\n");
+            if (allowProt) {
+                sb.append("      \"allow_protected_paths\": true,\n");
+            }
+            sb.append("      \"depends_on\": [],\n")
+              .append("      \"hub_inputs\": [],\n")
+              .append("      \"local_inputs\": [],\n")
+              .append("      \"non_goals\": ").append(csvToJsonStringArray(str(t, "non_goals"), "")).append(",\n")
+              .append("      \"local_outputs\": [],\n")
+              .append("      \"publish_artifacts\": [],\n")
+              .append("      \"handoff\": {\n")
+              .append("        \"answer_as\": \"diff_and_test_report\",\n")
+              .append("        \"so_that\": \"이종 교차 검증 및 통합 병합\"\n")
+              .append("      },\n")
+              .append("      \"budget\": {\"max_minutes\": ").append(mins).append(", \"max_tokens\": 24000, \"max_retries\": ").append(retries).append("},\n");
+            if (!runner.isEmpty()) {
+                sb.append("      \"verify_cmds\": [{\"runner_id\": \"").append(escapeJsonStr(runner)).append("\", \"cwd\": \".\"}]\n");
+            } else {
+                sb.append("      \"verify_cmds\": []\n");
+            }
+            sb.append("    }").append(i + 1 < tasks.size() ? "," : "").append("\n");
+        }
+        sb.append("  ]\n}");
+        return sb.toString();
+    }
+
+    private static int parsePositiveInt(String raw, int fallback) {
+        if (raw == null || raw.trim().isEmpty()) return fallback;
+        try {
+            int v = Integer.parseInt(raw.trim());
+            return v > 0 ? v : fallback;
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private static String csvToJsonStringArray(String csv, String fallbackItem) {
+        List<String> parts = new ArrayList<>();
+        if (csv != null) {
+            for (String raw : csv.split(",")) {
+                String clean = raw.trim();
+                if (!clean.isEmpty()) parts.add(clean);
+            }
+        }
+        if (parts.isEmpty() && fallbackItem != null && !fallbackItem.isEmpty()) {
+            parts.add(fallbackItem);
+        }
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) sb.append(", ");
+            sb.append("\"").append(escapeJsonStr(parts.get(i))).append("\"");
+        }
+        sb.append("]");
+        return sb.toString();
     }
 
     private static String buildStarterPactJson(String caseId, String caseZone, String pactId, String seatId, String delegate, String sessionId) {
