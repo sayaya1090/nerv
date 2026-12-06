@@ -187,18 +187,20 @@ func (s *Service) InspectCommitCI(ctx context.Context, rel delivery.Release, com
 	}
 	for i := range checks {
 		check := &checks[i]
-		if check.Status != delivery.CIStatusPassed || !slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow == check.Workflow && len(m.RequiredJobs) > 0 }) {
+		if check.Status != delivery.CIStatusPassed {
 			continue
 		}
-		if jobs, ok := ciProv.(port.CIJobProvider); ok {
-			check.Jobs, err = jobs.FetchReleaseJobs(ctx, *check)
+		if slices.ContainsFunc(rel.TestSchedule, func(m delivery.TestMilestone) bool { return m.Workflow == check.Workflow && len(m.RequiredJobs) > 0 }) {
+			if jobs, ok := ciProv.(port.CIJobProvider); ok {
+				check.Jobs, err = jobs.FetchReleaseJobs(ctx, *check)
+			}
+			if err != nil {
+				rep.Error = err.Error()
+				rep.OverallStatus = delivery.CIStatusMissing
+				return rep, nil
+			}
+			check.ReportEvidence = inspectMilestoneReports(ctx, ciProv, *check, rel.TestSchedule)
 		}
-		if err != nil {
-			rep.Error = err.Error()
-			rep.OverallStatus = delivery.CIStatusMissing
-			return rep, nil
-		}
-		check.ReportEvidence = inspectMilestoneReports(ctx, ciProv, *check, rel.TestSchedule)
 		s.publishMilestoneCIArtifacts(ctx, ciProv, rel, *check)
 	}
 	rep.OverallStatus = aggregateCIStatus(checks)
