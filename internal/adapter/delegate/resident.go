@@ -238,9 +238,11 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 			total int
 			in    int
 			read  int
+			out   int
 		}
 		claudeByMsg := map[string]claudeStepUsage{}
 		claudeSeq := 0
+		lastClaudeStepIn := 0
 		emit := func(line string) {
 			if d.cfg.Harness == "claude" && strings.Contains(line, `"usage"`) {
 				var ev struct {
@@ -265,7 +267,8 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 					switch ev.Type {
 					case "assistant":
 						u := ev.Message.Usage
-						tot := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens + u.OutputTokens
+						stepIn := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
+						tot := stepIn + u.OutputTokens
 						if tot > 0 {
 							key := ev.Message.ID
 							if key == "" {
@@ -274,28 +277,48 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 							}
 							claudeByMsg[key] = claudeStepUsage{
 								total: tot,
-								in:    u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
+								in:    stepIn,
 								read:  u.CacheReadInputTokens,
+								out:   u.OutputTokens,
 							}
-							var sumTot, sumIn, sumRead int
+							if stepIn > 0 {
+								lastClaudeStepIn = stepIn
+							}
+							var sumTot, sumIn, sumRead, sumOut int
 							for _, s := range claudeByMsg {
 								sumTot += s.total
 								sumIn += s.in
 								sumRead += s.read
+								sumOut += s.out
 							}
 							var cu *port.CacheUsage
 							if sumIn > 0 {
-								cu = &port.CacheUsage{InputTokens: sumIn, ReadTokens: sumRead}
+								cu = &port.CacheUsage{
+									InputTokens:     sumIn,
+									ReadTokens:      sumRead,
+									OutputTokens:    sumOut,
+									LastInputTokens: lastClaudeStepIn,
+								}
 							}
 							port.ReportLiveUsage(ctx, sumTot, cu)
 						}
 					case "result":
 						u := ev.Usage
-						tot := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens + u.OutputTokens
+						in := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
+						tot := in + u.OutputTokens
 						if tot > 0 {
 							var cu *port.CacheUsage
-							if in := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens; in > 0 {
-								cu = &port.CacheUsage{InputTokens: in, ReadTokens: u.CacheReadInputTokens}
+							if in > 0 {
+								lastIn := lastClaudeStepIn
+								if lastIn == 0 {
+									lastIn = in
+								}
+								cu = &port.CacheUsage{
+									InputTokens:     in,
+									ReadTokens:      u.CacheReadInputTokens,
+									OutputTokens:    u.OutputTokens,
+									LastInputTokens: lastIn,
+								}
 							}
 							port.ReportLiveUsage(ctx, tot, cu)
 						}
@@ -324,6 +347,9 @@ func (d *CLIDelegate) serveResident(w *consultWorker, cmd *exec.Cmd, socketDir, 
 			}
 			out.Text, out.TokensUsed = NormalizeHarnessOutput(d.cfg.Harness, raw, false)
 			out.CacheUsage = readCacheUsage(d.cfg.Harness, raw)
+			if d.cfg.Harness == "claude" && out.CacheUsage != nil && lastClaudeStepIn > 0 {
+				out.CacheUsage.LastInputTokens = lastClaudeStepIn
+			}
 			out.QuestionText = zone.RedactSecrets(questionText, secrets...)
 			out.NeedsUserInput = needsInput || ((t.question == nil || d.cfg.Harness != "magi") && DetectHarnessUserInputRequest(raw))
 			out.Text = zone.RedactSecrets(out.Text, secrets...)

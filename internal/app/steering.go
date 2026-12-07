@@ -724,7 +724,12 @@ func (s *Service) UpdateActiveRunUsage(runID string, tokensUsed int, cache *port
 		}
 		if cache != nil {
 			c := *cache
-			if ent.info.CacheUsage == nil || c.InputTokens > ent.info.CacheUsage.InputTokens || c.ReadTokens > ent.info.CacheUsage.ReadTokens {
+			prev := ent.info.CacheUsage
+			if prev == nil ||
+				c.InputTokens > prev.InputTokens ||
+				c.ReadTokens > prev.ReadTokens ||
+				c.OutputTokens > prev.OutputTokens ||
+				(c.LastInputTokens > 0 && c.LastInputTokens != prev.LastInputTokens) {
 				ent.info.CacheUsage = &c
 				changed = true
 			}
