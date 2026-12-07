@@ -2206,19 +2206,21 @@ func (s *Service) NextDeployDecisionID(ctx context.Context, releaseID string) (s
 	return id, nil
 }
 
-// AllResolvedDecisions collects target-bound VerifiedDecisions (including Kind, RefID, CaseID,
-// SelectedOption, and single-use consumption tracking across global release events) so an approval
-// can NEVER be replayed across Releases, Milestones, or wrong DecisionKinds!
-func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery.VerifiedDecision, error) {
+// collectCaseResolvedDecisions loads all resolved case decisions alongside the set of open-zone case IDs.
+func (s *Service) collectCaseResolvedDecisions(ctx context.Context) (map[string]delivery.VerifiedDecision, map[string]bool, error) {
 	ids, err := s.store.ListCases(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	resolved := make(map[string]delivery.VerifiedDecision)
+	openCaseIDs := make(map[string]bool)
 	for _, cid := range ids {
 		c, err := s.LoadCase(ctx, cid)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		if c.Zone == zone.Open {
+			openCaseIDs[c.ID] = true
 		}
 		for decID, d := range c.Decisions {
 			if d.Resolved && d.SelectedOption != "" {
@@ -2233,6 +2235,64 @@ func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery
 			}
 		}
 	}
+	return resolved, openCaseIDs, nil
+}
+
+// applyReleaseDecisionReplay updates single-use consumption/revocation state on resolved decisions
+// for a single global release ledger event. Shared by AllResolvedDecisions and loadConsistentDeliverySnapshot.
+func (s *Service) applyReleaseDecisionReplay(evType ledger.Type, r delivery.Release, resolved map[string]delivery.VerifiedDecision, activeWaiveByTarget map[string]string) {
+	switch evType {
+	case ledger.ReleasePlanned, ledger.ReleaseTestUpdated:
+		s.consumeRolloutApproval(resolved, r)
+		for _, ms := range r.TestSchedule {
+			targetKey := r.ReleaseID + ":" + ms.MilestoneID
+			if ms.Status == delivery.MilestoneWaived && ms.WaiveDecisionID != "" {
+				if prevDec, hadPrev := activeWaiveByTarget[targetKey]; hadPrev && prevDec != ms.WaiveDecisionID {
+					if pvd, ok := resolved[prevDec]; ok {
+						pvd.ConsumedByEntity = "revoked:" + targetKey
+						resolved[prevDec] = pvd
+					}
+				}
+				if vd, ok := resolved[ms.WaiveDecisionID]; ok && !strings.HasPrefix(vd.ConsumedByEntity, "revoked:") {
+					if vd.ConsumedByEntity == "" {
+						vd.ConsumedByEntity = targetKey
+						resolved[ms.WaiveDecisionID] = vd
+					}
+				}
+				activeWaiveByTarget[targetKey] = ms.WaiveDecisionID
+			} else if prevDec, hadPrev := activeWaiveByTarget[targetKey]; hadPrev {
+				if pvd, ok := resolved[prevDec]; ok {
+					pvd.ConsumedByEntity = "revoked:" + targetKey
+					resolved[prevDec] = pvd
+				}
+				delete(activeWaiveByTarget, targetKey)
+			}
+		}
+	case ledger.ReleaseDeployed:
+		if releaseConsumedDeployDecision(r) {
+			if vd, ok := resolved[r.Deployment.DeployDecisionID]; ok {
+				vd.ConsumedByEntity = r.ReleaseID
+				resolved[r.Deployment.DeployDecisionID] = vd
+			}
+		}
+	case ledger.ReleaseRolledBack:
+		if r.Deployment.DeployDecisionID != "" {
+			if vd, ok := resolved[r.Deployment.DeployDecisionID]; ok {
+				vd.ConsumedByEntity = "rolled_back:" + r.ReleaseID
+				resolved[r.Deployment.DeployDecisionID] = vd
+			}
+		}
+	}
+}
+
+// AllResolvedDecisions collects target-bound VerifiedDecisions (including Kind, RefID, CaseID,
+// SelectedOption, and single-use consumption tracking across global release events) so an approval
+// can NEVER be replayed across Releases, Milestones, or wrong DecisionKinds!
+func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery.VerifiedDecision, error) {
+	resolved, _, err := s.collectCaseResolvedDecisions(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	// Scan global ledgers to mark decisions already consumed by deployed/rolled-back releases or waived milestones.
 	// If a milestone that previously consumed a waive decision later transitions away from `waived`
@@ -2245,50 +2305,10 @@ func (s *Service) AllResolvedDecisions(ctx context.Context) (map[string]delivery
 		}
 		for _, ev := range evs {
 			switch ev.Type {
-			case ledger.ReleaseTestUpdated, ledger.ReleasePlanned:
+			case ledger.ReleaseTestUpdated, ledger.ReleasePlanned, ledger.ReleaseDeployed, ledger.ReleaseRolledBack:
 				var r delivery.Release
 				if json.Unmarshal(ev.Data, &r) == nil {
-					s.consumeRolloutApproval(resolved, r)
-					for _, ms := range r.TestSchedule {
-						targetKey := r.ReleaseID + ":" + ms.MilestoneID
-						if ms.Status == delivery.MilestoneWaived && ms.WaiveDecisionID != "" {
-							if prevDec, hadPrev := activeWaiveByTarget[targetKey]; hadPrev && prevDec != ms.WaiveDecisionID {
-								if pvd, ok := resolved[prevDec]; ok {
-									pvd.ConsumedByEntity = "revoked:" + targetKey
-									resolved[prevDec] = pvd
-								}
-							}
-							if vd, ok := resolved[ms.WaiveDecisionID]; ok && !strings.HasPrefix(vd.ConsumedByEntity, "revoked:") {
-								if vd.ConsumedByEntity == "" {
-									vd.ConsumedByEntity = targetKey
-									resolved[ms.WaiveDecisionID] = vd
-								}
-							}
-							activeWaiveByTarget[targetKey] = ms.WaiveDecisionID
-						} else if prevDec, hadPrev := activeWaiveByTarget[targetKey]; hadPrev {
-							if pvd, ok := resolved[prevDec]; ok {
-								pvd.ConsumedByEntity = "revoked:" + targetKey
-								resolved[prevDec] = pvd
-							}
-							delete(activeWaiveByTarget, targetKey)
-						}
-					}
-				}
-			case ledger.ReleaseDeployed:
-				var r delivery.Release
-				if json.Unmarshal(ev.Data, &r) == nil && releaseConsumedDeployDecision(r) {
-					if vd, ok := resolved[r.Deployment.DeployDecisionID]; ok {
-						vd.ConsumedByEntity = r.ReleaseID
-						resolved[r.Deployment.DeployDecisionID] = vd
-					}
-				}
-			case ledger.ReleaseRolledBack:
-				var r delivery.Release
-				if json.Unmarshal(ev.Data, &r) == nil && r.Deployment.DeployDecisionID != "" {
-					if vd, ok := resolved[r.Deployment.DeployDecisionID]; ok {
-						vd.ConsumedByEntity = "rolled_back:" + r.ReleaseID
-						resolved[r.Deployment.DeployDecisionID] = vd
-					}
+					s.applyReleaseDecisionReplay(ev.Type, r, resolved, activeWaiveByTarget)
 				}
 			}
 		}
@@ -2391,32 +2411,11 @@ func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consisten
 		openIssue: make(map[string]delivery.Issue),
 		resolved:  make(map[string]delivery.VerifiedDecision),
 	}
-	ids, err := s.store.ListCases(ctx)
+	resolved, openCaseIDs, err := s.collectCaseResolvedDecisions(ctx)
 	if err != nil {
 		return snap, err
 	}
-	openCaseIDs := make(map[string]bool)
-	for _, cid := range ids {
-		c, err := s.LoadCase(ctx, cid)
-		if err != nil {
-			return snap, err
-		}
-		if c.Zone == zone.Open {
-			openCaseIDs[c.ID] = true
-		}
-		for decID, d := range c.Decisions {
-			if d.Resolved && d.SelectedOption != "" {
-				snap.resolved[decID] = delivery.VerifiedDecision{
-					DecisionID:     decID,
-					CaseID:         cid,
-					Kind:           string(d.Kind),
-					RefID:          d.RefID,
-					TargetSHA:      strings.TrimSpace(d.TargetSHA256),
-					SelectedOption: d.SelectedOption,
-				}
-			}
-		}
-	}
+	snap.resolved = resolved
 
 	rawAllIssues := make(map[string]delivery.Issue)
 	rawOpenIssues := make(map[string]delivery.Issue)
@@ -2469,48 +2468,7 @@ func (s *Service) loadConsistentDeliverySnapshot(ctx context.Context) (consisten
 				if z == zone.Open && r.Zone == zone.Open && r.ReleaseID != "" {
 					openReleaseIDs[r.ReleaseID] = true
 				}
-				switch ev.Type {
-				case ledger.ReleasePlanned, ledger.ReleaseTestUpdated:
-					s.consumeRolloutApproval(snap.resolved, r)
-					for _, ms := range r.TestSchedule {
-						targetKey := r.ReleaseID + ":" + ms.MilestoneID
-						if ms.Status == delivery.MilestoneWaived && ms.WaiveDecisionID != "" {
-							if prevDec, hadPrev := activeWaiveByTarget[targetKey]; hadPrev && prevDec != ms.WaiveDecisionID {
-								if pvd, ok := snap.resolved[prevDec]; ok {
-									pvd.ConsumedByEntity = "revoked:" + targetKey
-									snap.resolved[prevDec] = pvd
-								}
-							}
-							if vd, ok := snap.resolved[ms.WaiveDecisionID]; ok && !strings.HasPrefix(vd.ConsumedByEntity, "revoked:") {
-								if vd.ConsumedByEntity == "" {
-									vd.ConsumedByEntity = targetKey
-									snap.resolved[ms.WaiveDecisionID] = vd
-								}
-							}
-							activeWaiveByTarget[targetKey] = ms.WaiveDecisionID
-						} else if prevDec, hadPrev := activeWaiveByTarget[targetKey]; hadPrev {
-							if pvd, ok := snap.resolved[prevDec]; ok {
-								pvd.ConsumedByEntity = "revoked:" + targetKey
-								snap.resolved[prevDec] = pvd
-							}
-							delete(activeWaiveByTarget, targetKey)
-						}
-					}
-				case ledger.ReleaseDeployed:
-					if releaseConsumedDeployDecision(r) {
-						if vd, ok := snap.resolved[r.Deployment.DeployDecisionID]; ok {
-							vd.ConsumedByEntity = r.ReleaseID
-							snap.resolved[r.Deployment.DeployDecisionID] = vd
-						}
-					}
-				case ledger.ReleaseRolledBack:
-					if r.Deployment.DeployDecisionID != "" {
-						if vd, ok := snap.resolved[r.Deployment.DeployDecisionID]; ok {
-							vd.ConsumedByEntity = "rolled_back:" + r.ReleaseID
-							snap.resolved[r.Deployment.DeployDecisionID] = vd
-						}
-					}
-				}
+				s.applyReleaseDecisionReplay(ev.Type, r, snap.resolved, activeWaiveByTarget)
 			}
 		}
 	}
