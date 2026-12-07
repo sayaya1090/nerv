@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -20,12 +21,13 @@ import (
 )
 
 var (
-	githubPRURLRe = regexp.MustCompile(`https?://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)`)
+	githubPRURLRe = regexp.MustCompile(`https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)`)
 	githubPRRefRe = regexp.MustCompile(`(?i)^github:([^/\s#]+/[^/\s#]+)#(\d+)$`)
 )
 
 // MergeReleasePRsRequest requests merging one or all open Pull Requests belonging to a Release's included cases.
 type MergeReleasePRsRequest struct {
+	Repo        string `json:"repo,omitempty"`
 	PRNumber    int    `json:"pr_number,omitempty"`    // 0 merges all open PRs in the release
 	MergeMethod string `json:"merge_method,omitempty"` // "squash" (default) | "merge" | "rebase"
 	ActorID     string `json:"-"`
@@ -49,12 +51,13 @@ type MergeReleasePRsResult struct {
 	CandidateSHA      string                    `json:"candidate_sha,omitempty"`
 	UpdatedSHA        bool                      `json:"updated_sha"`
 	PRReport          *delivery.ReleasePRReport `json:"pr_report,omitempty"`
+	TestsChecked      bool                      `json:"tests_checked,omitempty"`
 	TestDispatchError string                    `json:"test_dispatch_error,omitempty"`
 }
 
 // collectCasePullRequests gathers structured PR metadata from a Case, falling back to
-// external PR refs/URLs and recorded auto-PR agent outputs for backwards compatibility.
-func (s *Service) collectCasePullRequests(ctx context.Context, c *caseflow.Case) []caseflow.CasePullRequest {
+// external PR refs/URLs for backwards compatibility.
+func collectCasePullRequests(c *caseflow.Case) []caseflow.CasePullRequest {
 	if c == nil {
 		return nil
 	}
@@ -107,24 +110,6 @@ func (s *Service) collectCasePullRequests(ctx context.Context, c *caseflow.Case)
 			}
 		}
 	}
-	if len(out) == 0 {
-		if entries, err := s.ListCaseAgentOutputs(ctx, c.ID, c.Zone); err == nil {
-			for _, entry := range entries {
-				for _, m := range githubPRURLRe.FindAllStringSubmatch(entry.Excerpt, -1) {
-					if len(m) == 3 {
-						if num, err := strconv.Atoi(m[2]); err == nil && num > 0 {
-							addPR(caseflow.CasePullRequest{
-								Repo:   m[1],
-								Number: num,
-								URL:    m[0],
-								Title:  strings.TrimSpace(entry.RequestSummary),
-							})
-						}
-					}
-				}
-			}
-		}
-	}
 	return out
 }
 
@@ -135,11 +120,13 @@ func (s *Service) resolveGitHubOpsConnector(rel delivery.Release, preferredConn,
 	}
 	var allowed map[string]bool
 	if wsID := strings.TrimSpace(rel.WorkspaceID); wsID != "" {
-		if ws, ok := s.Workspace(wsID); ok && len(ws.Connectors) > 0 {
-			allowed = make(map[string]bool, len(ws.Connectors))
-			for _, name := range ws.Connectors {
-				allowed[strings.TrimSpace(name)] = true
-			}
+		ws, ok := s.Workspace(wsID)
+		if !ok {
+			return nil, nil, false
+		}
+		allowed = map[string]bool{}
+		for _, conn := range s.WorkspaceConnectors(ws, rel.Zone) {
+			allowed[conn.Name] = true
 		}
 	}
 	tryConn := func(name string) (port.ExternalConnector, port.GitHubOperations, bool) {
@@ -160,7 +147,11 @@ func (s *Service) resolveGitHubOpsConnector(rel delivery.Release, preferredConn,
 		}
 		return conn, ops, true
 	}
-	if conn, ops, ok := tryConn(preferredConn); ok {
+	if strings.TrimSpace(preferredConn) != "" {
+		conn, ops, ok := tryConn(preferredConn)
+		if !ok || (repoSlug != "" && !strings.EqualFold(conn.Target(), repoSlug)) {
+			return nil, nil, false
+		}
 		return conn, ops, true
 	}
 	if slug := strings.TrimSpace(repoSlug); slug != "" {
@@ -182,9 +173,6 @@ func (s *Service) resolveGitHubOpsConnector(rel delivery.Release, preferredConn,
 				return conn, ops, true
 			}
 		}
-	}
-	if conn, ops, ok := tryConn(rel.Deployment.Connector); ok {
-		return conn, ops, true
 	}
 	return nil, nil, false
 }
@@ -229,7 +217,11 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 	type prJob struct {
 		caseID string
 		pr     caseflow.CasePullRequest
+		conn   port.ExternalConnector
+		ops    port.GitHubOperations
+		ok     bool
 	}
+	referenceURLs := map[string]bool{}
 	var jobs []prJob
 	seenGlobal := make(map[string]bool)
 	for _, cid := range rel.IncludedCases {
@@ -247,8 +239,19 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 		if rel.Zone == zone.Open && c.Zone != zone.Open {
 			continue
 		}
-		prs := s.collectCasePullRequests(ctx, c)
+		prs := collectCasePullRequests(c)
+		if len(prs) == 0 {
+			for _, entry := range s.CaseAgentOutputsForLoaded(c, c.Zone, nil) {
+				for _, match := range githubPRURLRe.FindAllStringSubmatch(entry.Excerpt, -1) {
+					referenceURLs["https://github.com/"+match[1]+"/pull/"+match[2]] = true
+				}
+			}
+		}
 		for _, pr := range prs {
+			conn, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
+			if ok && pr.Repo == "" {
+				pr.Repo = conn.Target()
+			}
 			dedupKey := fmt.Sprintf("%s#%d", strings.ToLower(strings.TrimSpace(pr.Repo)), pr.Number)
 			if pr.Repo == "" {
 				dedupKey = fmt.Sprintf("conn:%s#%d", strings.ToLower(strings.TrimSpace(pr.Connector)), pr.Number)
@@ -257,10 +260,10 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 				continue
 			}
 			seenGlobal[dedupKey] = true
-			jobs = append(jobs, prJob{caseID: c.ID, pr: pr})
+			jobs = append(jobs, prJob{caseID: c.ID, pr: pr, conn: conn, ops: ops, ok: ok})
 		}
 	}
-	if len(jobs) == 0 {
+	if len(jobs) == 0 && len(referenceURLs) == 0 {
 		return nil
 	}
 	items := make([]delivery.ReleasePRStatus, len(jobs))
@@ -274,6 +277,7 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			defer wg.Done()
 			defer func() { <-sem }()
 			pr := j.pr
+			conn, ops, ok := j.conn, j.ops, j.ok
 			st := delivery.ReleasePRStatus{
 				CaseID:     j.caseID,
 				Connector:  strings.TrimSpace(pr.Connector),
@@ -286,7 +290,6 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 				HeadSHA:    strings.TrimSpace(pr.HeadSHA),
 				State:      "unknown",
 			}
-			conn, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
 			if !ok {
 				st.Error = "연결된 GitHub 커넥터를 찾을 수 없습니다"
 				items[i] = st
@@ -315,10 +318,13 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 			st.Title = firstNonEmptyString(strings.TrimSpace(detail.Title), st.Title)
 			st.URL = firstNonEmptyString(strings.TrimSpace(detail.URL), st.URL)
 			st.HeadBranch = firstNonEmptyString(strings.TrimSpace(detail.HeadRef), st.HeadBranch)
-			st.BaseBranch = firstNonEmptyString(strings.TrimSpace(detail.BaseRef), st.BaseBranch)
+			st.BaseBranch = strings.TrimSpace(detail.BaseRef)
 			st.HeadSHA = firstNonEmptyString(strings.TrimSpace(detail.HeadSHA), st.HeadSHA)
 			st.Draft = detail.Draft
 			st.Merged = detail.Merged
+			if detail.Merged {
+				st.MergeSHA = detail.MergeSHA
+			}
 			st.Mergeable = detail.Mergeable
 			if detail.Merged {
 				st.State = "merged"
@@ -339,13 +345,14 @@ func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.R
 		}(idx, job)
 	}
 	wg.Wait()
-	if len(items) == 0 {
+	if len(items) == 0 && len(referenceURLs) == 0 {
 		return nil
 	}
 	rep := &delivery.ReleasePRReport{
-		PullRequests: items,
-		AllMerged:    true,
-		CheckedAt:    time.Now().UTC(),
+		ReferenceURLs: slices.Sorted(maps.Keys(referenceURLs)),
+		PullRequests:  items,
+		AllMerged:     len(items) > 0,
+		CheckedAt:     time.Now().UTC(),
 	}
 	for _, it := range items {
 		if it.Merged {
@@ -410,17 +417,26 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		return MergeReleasePRsResult{}, errors.New("이 릴리즈의 포함 케이스에 연결된 PR이 없습니다")
 	}
 
+	if req.PRNumber < 0 || (req.Repo != "" && req.PRNumber == 0) {
+		return MergeReleasePRsResult{}, errors.New("invalid PR selector")
+	}
 	var targets []delivery.ReleasePRStatus
 	for _, pr := range prRep.PullRequests {
 		if req.PRNumber > 0 {
-			if pr.Number == req.PRNumber {
+			if pr.Number == req.PRNumber && (req.Repo == "" || strings.EqualFold(pr.Repo, req.Repo)) {
 				targets = append(targets, pr)
 			}
 			continue
 		}
-		if !pr.Merged && pr.State == "open" {
+		if pr.Error != "" {
+			return MergeReleasePRsResult{}, fmt.Errorf("%s#%d: %s", pr.Repo, pr.Number, pr.Error)
+		}
+		if pr.Merged || pr.State == "open" {
 			targets = append(targets, pr)
 		}
+	}
+	if req.PRNumber > 0 && len(targets) > 1 {
+		return MergeReleasePRsResult{}, fmt.Errorf("PR #%d is ambiguous; specify its repository", req.PRNumber)
 	}
 	if len(targets) == 0 {
 		if req.PRNumber > 0 {
@@ -436,7 +452,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	// Pre-validate targets before mutating GitHub state.
 	for _, pr := range targets {
 		if pr.Merged {
-			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s)는 이미 머지되었습니다", pr.Number, pr.CaseID)
+			continue
 		}
 		if pr.State != "open" {
 			return MergeReleasePRsResult{}, fmt.Errorf("PR #%d (%s) 상태가 open이 아닙니다 (%s)", pr.Number, pr.CaseID, pr.State)
@@ -464,7 +480,20 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 	var mergedItems []MergedPRItem
 	var latestMergeSHA string
 	var firstErr error
+	deployConn := s.connectorsSnapshot()[rel.Deployment.Connector]
+	branch := s.ResolveDefaultBranchForRepo(rel.TargetRepoID)
+	if p, ok := s.GetProject(rel.ProjectID, rel.Zone); ok && p.DefaultBranch != "" {
+		branch = p.DefaultBranch
+	}
+	var targetMergeSHAs []string
 	for _, pr := range targets {
+		candidateTarget := deployConn != nil && deployConn.Provider() == "github" && strings.EqualFold(pr.Repo, deployConn.Target()) && pr.BaseBranch == branch
+		if pr.Merged {
+			if candidateTarget {
+				targetMergeSHAs = append(targetMergeSHAs, pr.MergeSHA)
+			}
+			continue
+		}
 		conn, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
 		if !ok {
 			item := MergedPRItem{CaseID: pr.CaseID, Connector: pr.Connector, Number: pr.Number, URL: pr.URL, Error: "connector unavailable"}
@@ -478,6 +507,9 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			MergeMethod: method,
 			SHA:         pr.HeadSHA,
 		})
+		if mErr == nil && (!mRes.Merged || mRes.SHA == "") {
+			mErr = fmt.Errorf("PR #%d: unconfirmed merge: %s", pr.Number, mRes.Message)
+		}
 		if mErr != nil {
 			item := MergedPRItem{CaseID: pr.CaseID, Connector: conn.Name(), Number: pr.Number, URL: pr.URL, Error: mErr.Error()}
 			mergedItems = append(mergedItems, item)
@@ -495,8 +527,8 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			Merged:    mRes.Merged,
 			MergeSHA:  mergeSHA,
 		})
-		if mRes.Merged && mergeSHA != "" {
-			latestMergeSHA = mergeSHA
+		if candidateTarget {
+			targetMergeSHAs = append(targetMergeSHAs, mergeSHA)
 		}
 		if evData, jErr := json.Marshal(map[string]any{
 			"release_id":   rel.ReleaseID,
@@ -509,31 +541,55 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			"merge_sha":    mergeSHA,
 			"merged":       mRes.Merged,
 		}); jErr == nil {
-			_, _ = s.store.AppendGlobal(ctx, rel.Zone, ledger.Event{
+			_, auditErr := s.store.AppendGlobal(ctx, rel.Zone, ledger.Event{
 				Type:  ledger.ReleasePRMerged,
 				Zone:  rel.Zone,
 				Actor: ledger.Actor{Kind: "manager", ID: actorID},
 				Data:  evData,
 			})
+			if auditErr != nil {
+				firstErr = errors.Join(firstErr, auditErr)
+			}
 		}
 	}
 
+	// A retry may follow a successful remote merge and a failed local write.
+	// Only recover a linked merge that is still the deployment branch tip.
+	if len(targetMergeSHAs) > 0 {
+		reader, ok := deployConn.(interface {
+			BranchHead(context.Context, string) (string, error)
+		})
+		if !ok {
+			return MergeReleasePRsResult{}, errors.New("deployment connector cannot verify the merged branch")
+		}
+		head, err := reader.BranchHead(ctx, branch)
+		if err != nil {
+			return MergeReleasePRsResult{}, errors.Join(firstErr, err)
+		}
+		if head != "" && slices.Contains(targetMergeSHAs, head) {
+			latestMergeSHA = head
+		} else {
+			firstErr = errors.Join(firstErr, fmt.Errorf("cannot recover candidate: branch %s does not point to a selected merge", branch))
+		}
+	}
 	updatedRel := rel
 	updatedSHA := false
 	if latestMergeSHA != "" && latestMergeSHA != strings.TrimSpace(rel.Deployment.CandidateSHA) {
 		if patched, pErr := s.UpdateReleasePlan(ctx, releaseID, ReleasePlanPatch{
-			CandidateSHA: &latestMergeSHA,
+			CandidateSHA:       &latestMergeSHA,
+			expectedDeployment: &rel.Deployment,
 		}); pErr == nil {
 			updatedRel = patched
 			updatedSHA = true
-		} else if firstErr == nil {
-			firstErr = fmt.Errorf("PR 머지는 완료되었으나 candidate_sha 갱신 실패: %w", pErr)
+		} else {
+			firstErr = errors.Join(firstErr, fmt.Errorf("PR 머지는 완료되었으나 candidate_sha 갱신 실패: %w", pErr))
 		}
 	}
 
 	var dispatchErr string
-	if updatedSHA && strings.TrimSpace(updatedRel.Deployment.CandidateSHA) != "" &&
-		(strings.TrimSpace(updatedRel.ProjectID) != "" || len(updatedRel.TargetIDs) > 0) {
+	checkTests := latestMergeSHA != "" && latestMergeSHA == updatedRel.Deployment.CandidateSHA &&
+		(strings.TrimSpace(updatedRel.ProjectID) != "" || len(updatedRel.TargetIDs) > 0)
+	if checkTests {
 		if dErr := s.StartReleaseTests(ctx, updatedRel.ReleaseID, false); dErr != nil {
 			dispatchErr = dErr.Error()
 		} else if rels, lErr := s.ListReleases(ctx, updatedRel.Zone); lErr == nil {
@@ -550,6 +606,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		CandidateSHA:      updatedRel.Deployment.CandidateSHA,
 		UpdatedSHA:        updatedSHA,
 		PRReport:          refreshedPRs,
+		TestsChecked:      checkTests,
 		TestDispatchError: dispatchErr,
 	}, firstErr
 }

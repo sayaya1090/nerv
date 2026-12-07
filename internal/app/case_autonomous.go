@@ -658,6 +658,8 @@ func CanArchiveCase(c *caseflow.Case, hasActiveRun bool) bool {
 
 // SetCaseArchived changes the reversible archive flag without changing the case ledger.
 func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived bool) (CaseArchiveMeta, error) {
+	s.archiveMu.Lock()
+	defer s.archiveMu.Unlock()
 	cleanID := strings.TrimSpace(caseID)
 	if cleanID == "" {
 		return CaseArchiveMeta{}, errors.New("case_id is required")
@@ -669,15 +671,32 @@ func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived b
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
 		return CaseArchiveMeta{}, err
 	}
+	if err := s.validateCaseArchive(c, archived); err != nil {
+		return CaseArchiveMeta{}, err
+	}
+	meta, err := s.persistCaseArchive(c, archived)
+	if err != nil {
+		return meta, err
+	}
+	err = s.cascadeArchiveForCase(ctx, c.ID, c.Zone, archived)
+	s.notifyRuntimeChange(c.Zone)
+	return meta, err
+}
+
+func (s *Service) validateCaseArchive(c *caseflow.Case, archived bool) error {
 	if archived {
 		hasRun := false
 		if c.State == caseflow.AtRisk && strings.TrimSpace(c.AssignedSeat) == "" {
 			hasRun = slices.ContainsFunc(s.ListActiveRuns(zone.Secure), func(run ActiveRunInfo) bool { return run.CaseID == c.ID })
 		}
 		if !CanArchiveCase(c, hasRun) {
-			return CaseArchiveMeta{}, errors.New("archive requires a finalized or interrupted case, or an unassigned at-risk case with no active run")
+			return errors.New("archive requires a finalized or interrupted case, or an unassigned at-risk case with no active run")
 		}
 	}
+	return nil
+}
+
+func (s *Service) persistCaseArchive(c *caseflow.Case, archived bool) (CaseArchiveMeta, error) {
 	meta := CaseArchiveMeta{
 		CaseID:   c.ID,
 		Archived: archived,
@@ -687,49 +706,16 @@ func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived b
 	}
 
 	s.inquiryMu.Lock()
+	defer s.inquiryMu.Unlock()
 	memKey := string(c.Zone) + "/" + c.ID
-	if s.stateRoot == "" {
-		if archived {
-			s.memCaseArchives[memKey] = meta
-		} else {
-			delete(s.memCaseArchives, memKey)
-		}
-		s.inquiryMu.Unlock()
-		s.cascadeArchiveForCase(ctx, c.ID, c.Zone, archived)
-		s.notifyRuntimeChange(c.Zone)
-		return meta, nil
+	if s.stateRoot != "" {
+		return meta, writeArchiveFileAtomically(s.caseArchiveFilePath(c.Zone, c.ID), archived, meta)
 	}
-
-	p := s.caseArchiveFilePath(c.Zone, c.ID)
-	if !archived {
-		_ = os.Remove(p)
-		s.inquiryMu.Unlock()
-		s.cascadeArchiveForCase(ctx, c.ID, c.Zone, false)
-		s.notifyRuntimeChange(c.Zone)
-		return meta, nil
+	if archived {
+		s.memCaseArchives[memKey] = meta
+	} else {
+		delete(s.memCaseArchives, memKey)
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		s.inquiryMu.Unlock()
-		return CaseArchiveMeta{}, err
-	}
-	encoded, err := json.Marshal(meta)
-	if err != nil {
-		s.inquiryMu.Unlock()
-		return CaseArchiveMeta{}, err
-	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, encoded, 0o600); err != nil {
-		s.inquiryMu.Unlock()
-		return CaseArchiveMeta{}, err
-	}
-	if err := os.Rename(tmp, p); err != nil {
-		_ = os.Remove(tmp)
-		s.inquiryMu.Unlock()
-		return CaseArchiveMeta{}, err
-	}
-	s.inquiryMu.Unlock()
-	s.cascadeArchiveForCase(ctx, c.ID, c.Zone, true)
-	s.notifyRuntimeChange(c.Zone)
 	return meta, nil
 }
 

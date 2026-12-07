@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
@@ -188,11 +190,11 @@ func TestSetReleaseArchivedCascadesToCasesIssuesAndFeedbacks(t *testing.T) {
 
 	// Non-finalized release cannot be archived.
 	if _, err := s.PlanRelease(ctx, delivery.Release{
-		ReleaseID:   "REL-PLAN-1",
-		Version:     "v0.9.0",
-		Title:       "planning release",
-		Zone:        zone.Secure,
-		State:       delivery.ReleasePlanning,
+		ReleaseID:    "REL-PLAN-1",
+		Version:      "v0.9.0",
+		Title:        "planning release",
+		Zone:         zone.Secure,
+		State:        delivery.ReleasePlanning,
 		ReleaseDate:  "2026-12-06",
 		TestSchedule: []delivery.TestMilestone{{MilestoneID: "m1", Title: "smoke", Status: delivery.MilestonePending}},
 		Deployment:   delivery.DeploymentPlan{Environment: "staging", RollbackRef: "v0.8.0"},
@@ -226,6 +228,37 @@ func TestSetReleaseArchivedCascadesToCasesIssuesAndFeedbacks(t *testing.T) {
 		t.Fatalf("AppendGlobal ReleaseDeployed: %v", err)
 	}
 
+	// A running case must block the whole cascade before any writes.
+	blocked := rel
+	blocked.ReleaseID = "REL-BLOCKED"
+	active, err := s.OpenCase(ctx, "CASE-ACTIVE", "working", zone.Secure, 10, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked.IncludedCases = []string{"CASE-REL-INC", active.ID}
+	if _, err := store.AppendGlobal(ctx, rel.Zone, coreledger.Event{Type: coreledger.ReleaseDeployed, Zone: rel.Zone, Data: mustJSONArchive(t, blocked)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetReleaseArchived(ctx, blocked.ReleaseID, true); err == nil || !strings.Contains(err.Error(), active.ID) {
+		t.Fatalf("expected named blocking case: %v", err)
+	}
+	if s.GetCaseArchive("CASE-REL-INC", rel.Zone, rel.Zone).Archived || s.GetReleaseArchive(blocked.ReleaseID, rel.Zone, rel.Zone).Archived || s.GetIssueArchive("ISS-INC", rel.Zone, rel.Zone).Archived {
+		t.Fatal("blocked release partially archived")
+	}
+	// A failed child write must remain observable and the same request retryable.
+	flagPath := s.issueArchiveFilePath(zone.Secure, "ISS-INC")
+	if err := os.MkdirAll(flagPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetReleaseArchived(ctx, rel.ReleaseID, true); err == nil || !strings.Contains(err.Error(), "ISS-INC") {
+		t.Fatalf("expected failed issue identity: %v", err)
+	}
+	if s.GetReleaseArchive(rel.ReleaseID, rel.Zone, rel.Zone).Archived {
+		t.Fatal("release hidden after partial archive")
+	}
+	if err := os.Remove(flagPath); err != nil {
+		t.Fatal(err)
+	}
 	// Archive release -> all linked cases, issues, and feedbacks must be archived.
 	meta, err := s.SetReleaseArchived(ctx, "REL-ARCH-1", true)
 	if err != nil {

@@ -126,6 +126,7 @@ type Service struct {
 	endpoints             []zone.EndpointProfile
 	scheduler             *Scheduler
 	runnerAllow           map[string]bool
+	archiveMu             sync.Mutex
 	releaseMu             sync.Mutex
 	proposalMu            sync.Mutex
 	inquiryMu             sync.Mutex
@@ -1951,8 +1952,10 @@ func (s *Service) LoadCaseWithEvents(ctx context.Context, caseID string) (*casef
 			if json.Unmarshal(ev.Data, &pr) == nil && pr.Number > 0 {
 				updated := false
 				for i := range c.PullRequests {
-					if c.PullRequests[i].Number == pr.Number &&
-						(c.PullRequests[i].Connector == pr.Connector || c.PullRequests[i].Repo == pr.Repo) {
+					previous := c.PullRequests[i]
+					sameRepo := pr.Repo != "" && strings.EqualFold(previous.Repo, pr.Repo)
+					sameConnector := (previous.Repo == "" || pr.Repo == "") && pr.Connector != "" && previous.Connector == pr.Connector
+					if previous.Number == pr.Number && (sameRepo || sameConnector) {
 						c.PullRequests[i] = pr
 						updated = true
 						break

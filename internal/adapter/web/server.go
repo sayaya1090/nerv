@@ -2396,6 +2396,7 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Repo        string `json:"repo,omitempty"`
 		PRNumber    int    `json:"pr_number,omitempty"`
 		MergeMethod string `json:"merge_method,omitempty"`
 	}
@@ -2408,6 +2409,7 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 		actorID = strings.TrimSpace(sess.grant.Subject)
 	}
 	res, err := s.svc.MergeReleasePRs(r.Context(), releaseID, app.MergeReleasePRsRequest{
+		Repo:        req.Repo,
 		PRNumber:    req.PRNumber,
 		MergeMethod: req.MergeMethod,
 		ActorID:     actorID,
@@ -2424,8 +2426,7 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidateReleaseExternalCache(releaseID)
-	if res.UpdatedSHA && res.TestDispatchError == "" && strings.TrimSpace(res.CandidateSHA) != "" &&
-		(strings.TrimSpace(res.Release.ProjectID) != "" || len(res.Release.TargetIDs) > 0) {
+	if res.TestsChecked && res.TestDispatchError == "" {
 		s.watchReleaseTests(res.Release.ReleaseID)
 	}
 	s.broadcastSSE(zone.Secure)

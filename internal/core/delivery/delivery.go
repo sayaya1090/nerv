@@ -727,6 +727,7 @@ type ReadinessReport struct {
 
 // ReleasePRStatus summarizes the live GitHub/GitLab Pull Request state for an included Case.
 type ReleasePRStatus struct {
+	MergeSHA   string `json:"merge_sha,omitempty"`
 	CaseID     string `json:"case_id"`
 	Connector  string `json:"connector,omitempty"`
 	Repo       string `json:"repo,omitempty"`
@@ -747,6 +748,7 @@ type ReleasePRStatus struct {
 
 // ReleasePRReport aggregates Pull Request merge-gate readiness across all included Cases of a Release.
 type ReleasePRReport struct {
+	ReferenceURLs []string `json:"reference_urls,omitempty"`
 	PullRequests  []ReleasePRStatus `json:"pull_requests"`
 	OpenCount     int               `json:"open_count"`
 	MergedCount   int               `json:"merged_count"`

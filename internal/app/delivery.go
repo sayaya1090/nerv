@@ -464,24 +464,25 @@ func (s *Service) PlanRelease(ctx context.Context, rel delivery.Release) (string
 
 // ReleasePlanPatch specifies editable fields for an existing non-finalized Release plan.
 type ReleasePlanPatch struct {
-	TestPlanReview    *delivery.TestPlanReview
-	TestSchedule      []delivery.TestMilestone
-	Version           *string
-	Title             *string
-	FreezeDate        *string
-	ReleaseDate       *string
-	CandidateSHA      *string
-	RollbackRef       *string
-	Connector         *string
-	RequiredWorkflows []string
-	HasWorkflows      bool
-	IncludedCases     []string
-	HasCases          bool
-	IncludedIssues    []string
-	HasIssues         bool
-	DeployCaseID      *string
-	ResetFromStage    string
-	ResetReason       string
+	expectedDeployment *delivery.DeploymentPlan
+	TestPlanReview     *delivery.TestPlanReview
+	TestSchedule       []delivery.TestMilestone
+	Version            *string
+	Title              *string
+	FreezeDate         *string
+	ReleaseDate        *string
+	CandidateSHA       *string
+	RollbackRef        *string
+	Connector          *string
+	RequiredWorkflows  []string
+	HasWorkflows       bool
+	IncludedCases      []string
+	HasCases           bool
+	IncludedIssues     []string
+	HasIssues          bool
+	DeployCaseID       *string
+	ResetFromStage     string
+	ResetReason        string
 }
 
 // UpdateReleasePlan updates mutable fields (version, title, schedule dates, included cases/issues,
@@ -508,6 +509,9 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 		}
 		if !cur.State.CanUpdateMilestones() {
 			return delivery.Release{}, fmt.Errorf("%w: release %s is already %s", ErrReleaseFinalized, cleanID, cur.State)
+		}
+		if expected := patch.expectedDeployment; expected != nil && (expected.CandidateSHA != cur.Deployment.CandidateSHA || expected.Connector != cur.Deployment.Connector) {
+			return delivery.Release{}, errors.New("release candidate changed concurrently; retry merge reconciliation")
 		}
 		resetFromStage := strings.TrimSpace(patch.ResetFromStage)
 		var resetStages map[string]bool

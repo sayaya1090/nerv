@@ -309,6 +309,7 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 		State              string    `json:"state"`
 		Draft              bool      `json:"draft"`
 		Merged             bool      `json:"merged"`
+		MergeCommitSHA     string    `json:"merge_commit_sha"`
 		Mergeable          *bool     `json:"mergeable"`
 		HTMLURL            string    `json:"html_url"`
 		User               ghUser    `json:"user"`
@@ -333,6 +334,7 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 		State:     rawPR.State,
 		Draft:     rawPR.Draft,
 		Merged:    rawPR.Merged,
+		MergeSHA:  strings.TrimSpace(rawPR.MergeCommitSHA),
 		Mergeable: rawPR.Mergeable,
 		URL:       rawPR.HTMLURL,
 		Author:    rawPR.User.Login,
@@ -349,12 +351,29 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 	return detail, nil
 }
 
+func (g *GitHubConnector) BranchHead(ctx context.Context, branch string) (string, error) {
+	var ref struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	endpoint := fmt.Sprintf("%s/repos/%s/branches/%s", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(branch))
+	if err := g.doJSON(ctx, http.MethodGet, endpoint, nil, &ref); err != nil {
+		return "", err
+	}
+	if !commitSHARe.MatchString(ref.Commit.SHA) {
+		return "", errors.New("missing branch commit SHA")
+	}
+	return ref.Commit.SHA, nil
+}
+
 func (g *GitHubConnector) GetPullRequestDetail(ctx context.Context, number int) (port.GitHubPRDetail, error) {
 	if number <= 0 {
 		return port.GitHubPRDetail{}, errors.New("positive PR number is required")
 	}
 	prURL := fmt.Sprintf("%s/repos/%s/pulls/%d", g.prof.APIBaseURL, g.prof.Repo, number)
 	var rawPR struct {
+		MergeSHA           string    `json:"merge_commit_sha"`
 		Number             int       `json:"number"`
 		Title              string    `json:"title"`
 		Body               string    `json:"body"`
@@ -385,6 +404,7 @@ func (g *GitHubConnector) GetPullRequestDetail(ctx context.Context, number int) 
 		State:     rawPR.State,
 		Draft:     rawPR.Draft,
 		Merged:    rawPR.Merged,
+		MergeSHA:  rawPR.MergeSHA,
 		Mergeable: rawPR.Mergeable,
 		URL:       rawPR.HTMLURL,
 		Author:    rawPR.User.Login,

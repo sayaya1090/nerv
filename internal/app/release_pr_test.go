@@ -90,6 +90,7 @@ func (f *fakeReleasePRConnector) MergePullRequest(_ context.Context, number int,
 		return port.GitHubPRMergeResult{}, errors.New("pr not found")
 	}
 	f.mergedLog = append(f.mergedLog, req)
+	pr.MergeSHA = f.mergeSHA
 	pr.Merged = true
 	pr.State = "closed"
 	f.prs[number] = pr
@@ -465,5 +466,9 @@ func TestMergeReleasePRsAutoDispatchesCITests(t *testing.T) {
 	disp, ok := mRes.Release.TestDispatchFor("nerv-staging", "ci.yml")
 	if !ok || disp.CandidateSHA != mergeSHA || disp.State != "accepted" {
 		t.Fatalf("expected recorded accepted TestDispatch for mergeSHA, got ok=%v disp=%+v", ok, disp)
+	}
+	retry, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{Repo: conn.target, PRNumber: 30})
+	if err != nil || retry.TestDispatchError != "" || !retry.TestsChecked || retry.UpdatedSHA || len(conn.dispatchLog) != 1 || len(conn.mergedLog) != 1 {
+		t.Fatalf("repeat merge should reconcile without duplicate merge or CI dispatch: %+v, %v", retry, err)
 	}
 }
