@@ -691,15 +691,14 @@ public class Releases implements EntryPoint {
             repoWorkflows.addAll(projWfs);
         }
         String projRollbackRef = str(targetDefaults, "rollback_ref").trim();
-        if (projRollbackRef.isEmpty() && !rows.isEmpty()) {
-            String matchRepo = !defaultTargetRepo.isEmpty() ? defaultTargetRepo : selectedRepo;
+        if (projRollbackRef.isEmpty()) {
             String bestAt = "";
             String bestRef = "";
-            for (JSONObject row : rows) {
+            for (JSONObject row : objects(payload, "releases")) {
                 JSONObject r = obj(row, "release");
                 if (r == null || !"released".equals(str(r, "state").trim())) continue;
                 String rRepo = str(r, "target_repo_id").trim();
-                if (!matchRepo.isEmpty() && !rRepo.isEmpty() && !matchRepo.equals(rRepo)) continue;
+                if (!activeRepo.isEmpty() && !rRepo.isEmpty() && !activeRepo.equals(rRepo)) continue;
                 JSONObject dep = obj(r, "deployment");
                 String depAt = dep != null ? str(dep, "deployed_at").trim() : "";
                 String cand = str(r, "version").trim();
