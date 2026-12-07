@@ -309,6 +309,7 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 		State              string    `json:"state"`
 		Draft              bool      `json:"draft"`
 		Merged             bool      `json:"merged"`
+		MergeCommitSHA     string    `json:"merge_commit_sha"`
 		Mergeable          *bool     `json:"mergeable"`
 		HTMLURL            string    `json:"html_url"`
 		User               ghUser    `json:"user"`
@@ -333,6 +334,7 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 		State:     rawPR.State,
 		Draft:     rawPR.Draft,
 		Merged:    rawPR.Merged,
+		MergeSHA:  strings.TrimSpace(rawPR.MergeCommitSHA),
 		Mergeable: rawPR.Mergeable,
 		URL:       rawPR.HTMLURL,
 		Author:    rawPR.User.Login,
@@ -349,12 +351,29 @@ func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int)
 	return detail, nil
 }
 
+func (g *GitHubConnector) BranchHead(ctx context.Context, branch string) (string, error) {
+	var ref struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	endpoint := fmt.Sprintf("%s/repos/%s/branches/%s", g.prof.APIBaseURL, g.prof.Repo, url.PathEscape(branch))
+	if err := g.doJSON(ctx, http.MethodGet, endpoint, nil, &ref); err != nil {
+		return "", err
+	}
+	if !commitSHARe.MatchString(ref.Commit.SHA) {
+		return "", errors.New("missing branch commit SHA")
+	}
+	return ref.Commit.SHA, nil
+}
+
 func (g *GitHubConnector) GetPullRequestDetail(ctx context.Context, number int) (port.GitHubPRDetail, error) {
 	if number <= 0 {
 		return port.GitHubPRDetail{}, errors.New("positive PR number is required")
 	}
 	prURL := fmt.Sprintf("%s/repos/%s/pulls/%d", g.prof.APIBaseURL, g.prof.Repo, number)
 	var rawPR struct {
+		MergeSHA           string    `json:"merge_commit_sha"`
 		Number             int       `json:"number"`
 		Title              string    `json:"title"`
 		Body               string    `json:"body"`
@@ -385,6 +404,7 @@ func (g *GitHubConnector) GetPullRequestDetail(ctx context.Context, number int) 
 		State:     rawPR.State,
 		Draft:     rawPR.Draft,
 		Merged:    rawPR.Merged,
+		MergeSHA:  rawPR.MergeSHA,
 		Mergeable: rawPR.Mergeable,
 		URL:       rawPR.HTMLURL,
 		Author:    rawPR.User.Login,
@@ -642,4 +662,37 @@ func (g *GitHubConnector) MergePullRequest(ctx context.Context, number int, req 
 		return port.GitHubPRMergeResult{}, err
 	}
 	return out, nil
+}
+
+// DeleteBranch deletes a remote NERV-owned head branch (`nerv/*`) after PR merge.
+// Refuses non-nerv branches (e.g. main/master/develop) fail-closed and treats
+// already-deleted branches (HTTP 404/422) as idempotent success.
+func (g *GitHubConnector) DeleteBranch(ctx context.Context, branch string) error {
+	if !g.prof.AllowOutboundPush {
+		return errors.New("github branch deletion requires allow_outbound_push")
+	}
+	clean := strings.TrimPrefix(strings.TrimSpace(branch), "refs/heads/")
+	if clean == "" || !strings.HasPrefix(clean, "nerv/") || strings.Contains(clean, "..") || strings.ContainsAny(clean, " \t\n\r") {
+		return fmt.Errorf("refusing to delete non-nerv or invalid remote branch %q", branch)
+	}
+	parts := strings.Split(clean, "/")
+	for i, seg := range parts {
+		parts[i] = url.PathEscape(seg)
+	}
+	fullURL := fmt.Sprintf("%s/repos/%s/git/refs/heads/%s", g.prof.APIBaseURL, g.prof.Repo, strings.Join(parts, "/"))
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, fullURL, nil)
+	if err != nil {
+		return err
+	}
+	g.applyHeaders(req)
+	resp, err := g.client.Do(req)
+	if err != nil {
+		return sanitizeHTTPError("github", http.MethodDelete, fullURL, err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if (resp.StatusCode >= 200 && resp.StatusCode < 300) || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnprocessableEntity {
+		return nil
+	}
+	return fmt.Errorf("github API DELETE %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)
 }

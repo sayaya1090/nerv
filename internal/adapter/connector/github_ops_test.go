@@ -61,6 +61,8 @@ func TestGitHubConnectorOperationsFullSuite(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			lastGQLQuery = body.Query
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"pinIssue": map[string]any{"issue": map[string]any{"id": "I_kwDO12345"}}}})
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/repos/acme/nerv/branches/release%2Fstable":
+			_ = json.NewEncoder(w).Encode(map[string]any{"commit": map[string]string{"sha": "deadbeef"}})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/nerv/pulls/12":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"number": 12, "title": "UI 개편", "state": "open", "html_url": "https://github.com/acme/nerv/pull/12",
@@ -96,6 +98,10 @@ func TestGitHubConnectorOperationsFullSuite(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
+
+	if sha, err := conn.BranchHead(ctx, "release/stable"); err != nil || sha != "deadbeef" {
+		t.Fatalf("BranchHead: %s, %v", sha, err)
+	}
 
 	cm, err := conn.CommentOnIssue(ctx, 10, "확인했습니다")
 	if err != nil || cm.ID != 901 {

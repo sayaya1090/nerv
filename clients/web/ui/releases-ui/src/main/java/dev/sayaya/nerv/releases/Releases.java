@@ -3990,6 +3990,16 @@ public class Releases implements EntryPoint {
 
     private void renderReleasePRGate(HTMLElement card, String relId, String relState, boolean canManage, JSONObject prRep) {
         if (prRep == null) return;
+        List<String> references = strings(prRep, "reference_urls");
+        if (!references.isEmpty()) {
+            HTMLElement refs = add(card, "div", Labels.t("releases.prReferences", "케이스 답변의 참고 PR"));
+            for (String url : references) {
+                HTMLElement link = add(refs, "a", " " + url);
+                link.setAttribute("href", url);
+                link.setAttribute("target", "_blank");
+                link.setAttribute("rel", "noopener noreferrer");
+            }
+        }
         List<JSONObject> prs = objects(prRep, "pull_requests");
         if (prs.isEmpty()) return;
         int openCount = (int) num(prRep, "open_count");
@@ -4021,7 +4031,7 @@ public class Releases implements EntryPoint {
         if (canManage && deployable && openCount > 0 && conflictCount == 0) {
             HTMLElement mergeAllBtn = actionWithIcon(head,
                     Labels.t("releases.prMergeAll", "미머지 PR 일괄 머지 + SHA 갱신"),
-                    () -> Host.mergeReleasePRs(relId, 0, "squash", openCount + "건 일괄 머지"),
+                    () -> Host.mergeReleasePRs(relId, 0, "", "squash", openCount + "건 일괄 머지"),
                     true, Icons.CODE_BRANCH, false);
             mergeAllBtn.id = "merge-all-prs-btn";
         }
@@ -4035,6 +4045,8 @@ public class Releases implements EntryPoint {
         for (JSONObject pr : prs) {
             String cid = str(pr, "case_id");
             int number = (int) num(pr, "number");
+            String repo = str(pr, "repo");
+            String prLabel = repo.isEmpty() ? "PR #" + number : repo + "#" + number;
             String prUrl = str(pr, "url");
             String prState = str(pr, "state");
             boolean merged = bool(pr, "merged");
@@ -4070,13 +4082,13 @@ public class Releases implements EntryPoint {
                 cidPill.style.setProperty("font-weight", "600");
             }
             if (!prUrl.isEmpty()) {
-                HTMLElement link = add(left, "a", "PR #" + number);
+                HTMLElement link = add(left, "a", prLabel);
                 link.setAttribute("href", prUrl);
                 link.setAttribute("target", "_blank");
                 link.setAttribute("rel", "noopener noreferrer");
                 link.style.setProperty("font-weight", "600");
             } else {
-                add(left, "strong", "PR #" + number);
+                add(left, "strong", prLabel);
             }
             if (!headBr.isEmpty() && !baseBr.isEmpty()) {
                 add(left, "span", headBr + " → " + baseBr).style.setProperty("opacity", "0.8");
@@ -4121,14 +4133,14 @@ public class Releases implements EntryPoint {
                 ciPill.style.setProperty("border-radius", "999px");
             }
 
-            if (canManage && deployable && !merged && "open".equals(prState) && !draft && !hasConflict) {
+            if (canManage && deployable && (merged || ("open".equals(prState) && !draft && !hasConflict))) {
                 final int targetNum = number;
-                final String targetLabel = cid + " PR #" + number;
+                final String targetLabel = merged ? Labels.t("releases.prReconcile", "병합 결과 동기화") : cid;
                 HTMLElement mergeBtn = actionWithIcon(rowEl,
-                        Labels.t("releases.prMergeOne", "머지 (squash)"),
-                        () -> Host.mergeReleasePRs(relId, targetNum, "squash", targetLabel),
+                        merged ? Labels.t("releases.prReconcile", "병합 결과 동기화") : Labels.t("releases.prMergeOne", "머지 (squash)"),
+                        () -> Host.mergeReleasePRs(relId, targetNum, repo, "squash", targetLabel),
                         false, Icons.CODE_BRANCH, false);
-                mergeBtn.id = "merge-pr-" + number + "-btn";
+                mergeBtn.id = "merge-pr-" + str(pr, "repo") + "-" + number + "-btn";
             }
         }
     }

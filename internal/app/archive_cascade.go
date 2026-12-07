@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -118,8 +120,11 @@ func (s *Service) GetFeedbackArchive(feedbackID string, readerZone, fbZone zone.
 
 func writeArchiveFileAtomically(path string, archived bool, payload any) error {
 	if !archived {
-		_ = os.Remove(path)
-		return nil
+		err := os.Remove(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -139,10 +144,10 @@ func writeArchiveFileAtomically(path string, archived bool, payload any) error {
 	return nil
 }
 
-func (s *Service) setIssueArchiveFlag(issueID string, z zone.Zone, archived bool) {
+func (s *Service) setIssueArchiveFlag(issueID string, z zone.Zone, archived bool) error {
 	cleanID := strings.TrimSpace(issueID)
 	if cleanID == "" || !z.Valid() {
-		return
+		return errors.New("invalid archive identity")
 	}
 	meta := IssueArchiveMeta{IssueID: cleanID, Archived: archived}
 	if archived {
@@ -157,15 +162,15 @@ func (s *Service) setIssueArchiveFlag(issueID string, z zone.Zone, archived bool
 		} else {
 			delete(s.memIssueArchives, memKey)
 		}
-		return
+		return nil
 	}
-	_ = writeArchiveFileAtomically(s.issueArchiveFilePath(z, cleanID), archived, meta)
+	return writeArchiveFileAtomically(s.issueArchiveFilePath(z, cleanID), archived, meta)
 }
 
-func (s *Service) setFeedbackArchiveFlag(feedbackID string, z zone.Zone, archived bool) {
+func (s *Service) setFeedbackArchiveFlag(feedbackID string, z zone.Zone, archived bool) error {
 	cleanID := strings.TrimSpace(feedbackID)
 	if cleanID == "" || !z.Valid() {
-		return
+		return errors.New("invalid archive identity")
 	}
 	meta := FeedbackArchiveMeta{FeedbackID: cleanID, Archived: archived}
 	if archived {
@@ -180,20 +185,20 @@ func (s *Service) setFeedbackArchiveFlag(feedbackID string, z zone.Zone, archive
 		} else {
 			delete(s.memFeedbackArchives, memKey)
 		}
-		return
+		return nil
 	}
-	_ = writeArchiveFileAtomically(s.feedbackArchiveFilePath(z, cleanID), archived, meta)
+	return writeArchiveFileAtomically(s.feedbackArchiveFilePath(z, cleanID), archived, meta)
 }
 
 // cascadeArchiveForCase archives (or unarchives) all Issues linked to `caseID` and all Feedbacks linked to those Issues.
-func (s *Service) cascadeArchiveForCase(ctx context.Context, caseID string, z zone.Zone, archived bool) {
+func (s *Service) cascadeArchiveForCase(ctx context.Context, caseID string, z zone.Zone, archived bool) error {
 	cleanCase := strings.TrimSpace(caseID)
 	if cleanCase == "" || !z.Valid() {
-		return
+		return errors.New("invalid case identity")
 	}
 	issues, err := s.ListIssues(ctx, z)
 	if err != nil {
-		return
+		return err
 	}
 	linkedIssues := make(map[string]delivery.Issue)
 	linkedFeedbackIDs := make(map[string]bool)
@@ -208,30 +213,47 @@ func (s *Service) cascadeArchiveForCase(ctx context.Context, caseID string, z zo
 			}
 		}
 	}
-	for _, iss := range linkedIssues {
-		s.setIssueArchiveFlag(iss.IssueID, iss.Zone, archived)
+	return s.archiveLinkedIssues(ctx, z, archived, linkedIssues, linkedFeedbackIDs)
+}
+
+func (s *Service) archiveLinkedIssues(ctx context.Context, z zone.Zone, archived bool, linkedIssues map[string]delivery.Issue, linkedFeedbackIDs map[string]bool) error {
+	ids := slices.Sorted(maps.Keys(linkedIssues))
+	for i, id := range ids {
+		iss := linkedIssues[id]
+		if err := s.setIssueArchiveFlag(iss.IssueID, iss.Zone, archived); err != nil {
+			return fmt.Errorf("processed issues %v; issue %s archive: %w", ids[:i], id, err)
+		}
 		if archived && iss.Status != delivery.IssueReleased && iss.Status != delivery.IssueClosed && iss.Status != delivery.IssueWontFix {
 			iss.Status = delivery.IssueClosed
-			_ = s.UpdateIssue(ctx, iss)
+			if err := s.UpdateIssue(ctx, iss); err != nil {
+				return fmt.Errorf("processed issues %v; issue %s archive flag saved, status update: %w", ids[:i], id, err)
+			}
 		}
 	}
 	if len(linkedIssues) == 0 {
-		return
+		return nil
 	}
+	var completedFeedback []string
 	feedbacks, err := s.ListFeedback(ctx, z)
 	if err != nil {
-		return
+		return err
 	}
 	for _, fb := range feedbacks {
 		if linkedFeedbackIDs[fb.FeedbackID] || (fb.LinkedIssueID != "" && linkedIssues[fb.LinkedIssueID].IssueID != "") {
-			s.setFeedbackArchiveFlag(fb.FeedbackID, fb.OriginZone, archived)
+			if err := s.setFeedbackArchiveFlag(fb.FeedbackID, fb.OriginZone, archived); err != nil {
+				return fmt.Errorf("processed issues %v, feedback %v; feedback %s archive: %w", ids, completedFeedback, fb.FeedbackID, err)
+			}
+			completedFeedback = append(completedFeedback, fb.FeedbackID)
 		}
 	}
+	return nil
 }
 
 // SetReleaseArchived persists the reversible archive flag for a finalized Release and cascades
 // archive/unarchive to all linked Cases, Issues, and Feedbacks.
 func (s *Service) SetReleaseArchived(ctx context.Context, releaseID string, archived bool) (ReleaseArchiveMeta, error) {
+	s.archiveMu.Lock()
+	defer s.archiveMu.Unlock()
 	cleanID := strings.TrimSpace(releaseID)
 	if cleanID == "" {
 		return ReleaseArchiveMeta{}, errors.New("release_id is required")
@@ -259,6 +281,10 @@ func (s *Service) SetReleaseArchived(ctx context.Context, releaseID string, arch
 		meta.ArchivedAt = time.Now().UTC().Format(time.RFC3339)
 	}
 
+	if err := s.cascadeArchiveForRelease(ctx, rel, archived); err != nil {
+		s.notifyRuntimeChange(rel.Zone)
+		return ReleaseArchiveMeta{}, err
+	}
 	memKey := string(rel.Zone) + "/" + rel.ReleaseID
 	s.inquiryMu.Lock()
 	if s.stateRoot == "" {
@@ -272,16 +298,16 @@ func (s *Service) SetReleaseArchived(ctx context.Context, releaseID string, arch
 		writeErr := writeArchiveFileAtomically(s.releaseArchiveFilePath(rel.Zone, rel.ReleaseID), archived, meta)
 		s.inquiryMu.Unlock()
 		if writeErr != nil {
-			return ReleaseArchiveMeta{}, writeErr
+			s.notifyRuntimeChange(rel.Zone)
+			return ReleaseArchiveMeta{}, fmt.Errorf("linked items processed; release %s archive: %w", rel.ReleaseID, writeErr)
 		}
 	}
 
-	s.cascadeArchiveForRelease(ctx, rel, archived)
 	s.notifyRuntimeChange(rel.Zone)
 	return meta, nil
 }
 
-func (s *Service) cascadeArchiveForRelease(ctx context.Context, rel delivery.Release, archived bool) {
+func (s *Service) cascadeArchiveForRelease(ctx context.Context, rel delivery.Release, archived bool) error {
 	linkedCaseIDs := make(map[string]bool)
 	for _, cid := range rel.IncludedCases {
 		if clean := strings.TrimSpace(cid); clean != "" {
@@ -299,7 +325,10 @@ func (s *Service) cascadeArchiveForRelease(ctx context.Context, rel delivery.Rel
 		}
 	}
 
-	issues, _ := s.ListIssues(ctx, rel.Zone)
+	issues, err := s.ListIssues(ctx, rel.Zone)
+	if err != nil {
+		return err
+	}
 	linkedIssues := make(map[string]delivery.Issue)
 	linkedFeedbackIDs := make(map[string]bool)
 	for _, iss := range issues {
@@ -334,26 +363,36 @@ func (s *Service) cascadeArchiveForRelease(ctx context.Context, rel delivery.Rel
 		}
 	}
 
-	for cid := range linkedCaseIDs {
-		_, _ = s.SetCaseArchived(ctx, cid, archived)
-	}
-	for _, iss := range linkedIssues {
-		s.setIssueArchiveFlag(iss.IssueID, iss.Zone, archived)
-		if archived && iss.Status != delivery.IssueReleased && iss.Status != delivery.IssueClosed && iss.Status != delivery.IssueWontFix {
-			iss.Status = delivery.IssueClosed
-			_ = s.UpdateIssue(ctx, iss)
+	ids := slices.Sorted(maps.Keys(linkedCaseIDs))
+	for _, cid := range ids {
+		c, err := s.LoadCase(ctx, cid)
+		if err != nil || c == nil {
+			return fmt.Errorf("cannot load linked case %s: %v", cid, err)
+		}
+		if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
+			return err
+		}
+		if rel.Zone == zone.Open && c.Zone != zone.Open {
+			return fmt.Errorf("case %s is outside release zone", cid)
+		}
+		if err := s.validateCaseArchive(c, archived); err != nil {
+			return fmt.Errorf("case %s: %w", cid, err)
 		}
 	}
-	if len(linkedIssues) == 0 {
-		return
-	}
-	feedbacks, err := s.ListFeedback(ctx, rel.Zone)
-	if err != nil {
-		return
-	}
-	for _, fb := range feedbacks {
-		if linkedFeedbackIDs[fb.FeedbackID] || (fb.LinkedIssueID != "" && linkedIssues[fb.LinkedIssueID].IssueID != "") {
-			s.setFeedbackArchiveFlag(fb.FeedbackID, fb.OriginZone, archived)
+	for index, cid := range ids {
+		c, err := s.LoadCase(ctx, cid)
+		if err == nil && c != nil {
+			err = s.validateCaseArchive(c, archived)
+			if err == nil {
+				_, err = s.persistCaseArchive(c, archived)
+			}
+		}
+		if err != nil || c == nil {
+			return fmt.Errorf("processed cases %v; case %s: %v", ids[:index], cid, err)
 		}
 	}
+	if err := s.archiveLinkedIssues(ctx, rel.Zone, archived, linkedIssues, linkedFeedbackIDs); err != nil {
+		return fmt.Errorf("processed cases %v: %w", ids, err)
+	}
+	return nil
 }

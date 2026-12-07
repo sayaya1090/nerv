@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -37,10 +38,12 @@ var (
 // and empty isolated scratch directories (zero repository mount, always located outside any git repository)
 // for open-zone tasks.
 type GitWorktreeProvider struct {
-	repoRoot      string
-	cellsRoot     string
-	openCellsRoot string
-	seq           atomic.Uint64
+	repoRoot         string
+	cellsRoot        string
+	openCellsRoot    string
+	seq              atomic.Uint64
+	pushedMu         sync.Mutex
+	pushedBranchSHAs map[string]string
 }
 
 // NewGitWorktreeProvider creates a provider rooted at repoRoot storing ephemeral secure cells under cellsRoot.
@@ -485,18 +488,99 @@ func (p *GitWorktreeProvider) PruneCaseCheckpoints(ctx context.Context, caseID s
 	return nil
 }
 
-// ReleaseCaseWorktree keeps dirty worktrees and unmerged commits recoverable.
+// ReleaseCaseWorktree removes completed/pushed case worktrees cleanly (even when
+// untracked build artifacts remain) while keeping uncommitted tracked edits and
+// unintegrated, unpushed local commits recoverable.
 func (p *GitWorktreeProvider) ReleaseCaseWorktree(ctx context.Context, c port.Cell) error {
 	if !c.RepoBacked || c.Kind != port.CellWork || !strings.HasPrefix(c.Branch, "nerv/work/") {
 		return errors.New("not a case worktree")
 	}
-	if _, err := p.git(ctx, p.repoRoot, "worktree", "remove", c.Path); err != nil {
+	branchHead, _ := p.git(ctx, p.repoRoot, "rev-parse", "--verify", "refs/heads/"+c.Branch)
+	branchHead = strings.TrimSpace(branchHead)
+
+	// Refuse to destroy a worktree that still has uncommitted tracked/staged edits
+	// unless its branch HEAD was already pushed to a remote PR branch.
+	pushed := p.isBranchHeadPushed(c.Branch, branchHead)
+	if !pushed && c.Path != "" {
+		if trackedDirty, err := p.git(ctx, c.Path, "status", "--porcelain", "--untracked-files=no"); err == nil && strings.TrimSpace(trackedDirty) != "" {
+			return fmt.Errorf("worktree %s has uncommitted tracked changes; keeping recoverable", c.Path)
+		}
+	}
+
+	// Use --force so untracked build outputs (e.g. Gradle build/, GWT artifacts) never
+	// leave orphaned worktree directories behind.
+	if c.Path != "" {
+		if _, err := p.git(ctx, p.repoRoot, "worktree", "remove", "--force", c.Path); err != nil {
+			_ = os.RemoveAll(c.Path)
+		}
+	}
+	_, _ = p.git(ctx, p.repoRoot, "worktree", "prune")
+
+	// Drop the temporary nerv/work/* branch when its commits are already safely preserved
+	// (pushed to remote PR, merged into HEAD, or unchanged from BaseSHA). Otherwise keep
+	// the unintegrated checkpoint branch recoverable for the operator.
+	if branchHead == "" {
+		return nil
+	}
+	mergedIntoHead := false
+	if _, err := p.git(ctx, p.repoRoot, "merge-base", "--is-ancestor", branchHead, "HEAD"); err == nil {
+		mergedIntoHead = true
+	}
+	noNewCommits := strings.TrimSpace(c.BaseSHA) != "" && branchHead == strings.TrimSpace(c.BaseSHA)
+	if pushed || mergedIntoHead || noNewCommits {
+		p.clearPushedBranch(c.Branch)
+		_, err := p.git(ctx, p.repoRoot, "branch", "-D", c.Branch)
 		return err
 	}
-	// -d refuses to drop a branch that hasn't been integrated. Checkpointed
-	// and unfinished branches remain available to the operator.
-	_, err := p.git(ctx, p.repoRoot, "branch", "-d", c.Branch)
-	return err
+	return nil
+}
+
+func (p *GitWorktreeProvider) recordPushedBranch(branch, sha string) {
+	if strings.TrimSpace(branch) == "" || strings.TrimSpace(sha) == "" {
+		return
+	}
+	p.pushedMu.Lock()
+	defer p.pushedMu.Unlock()
+	if p.pushedBranchSHAs == nil {
+		p.pushedBranchSHAs = make(map[string]string)
+	}
+	p.pushedBranchSHAs[branch] = strings.TrimSpace(sha)
+}
+
+func (p *GitWorktreeProvider) isBranchHeadPushed(branch, sha string) bool {
+	if strings.TrimSpace(branch) == "" || strings.TrimSpace(sha) == "" {
+		return false
+	}
+	p.pushedMu.Lock()
+	defer p.pushedMu.Unlock()
+	return p.pushedBranchSHAs != nil && p.pushedBranchSHAs[branch] == strings.TrimSpace(sha)
+}
+
+func (p *GitWorktreeProvider) clearPushedBranch(branch string) {
+	p.pushedMu.Lock()
+	defer p.pushedMu.Unlock()
+	delete(p.pushedBranchSHAs, branch)
+}
+
+// PruneCaseWorkBranches prunes stale git worktree metadata and removes any leftover
+// non-checked-out `nerv/work/<caseID>-*` branches for a completed or archived case.
+func (p *GitWorktreeProvider) PruneCaseWorkBranches(ctx context.Context, caseID string) error {
+	_, _ = p.git(ctx, p.repoRoot, "worktree", "prune")
+	cleanID := sanitizeToken(caseID)
+	if cleanID == "" {
+		return nil
+	}
+	out, err := p.git(ctx, p.repoRoot, "for-each-ref", "--format=%(refname:short)", "refs/heads/nerv/work/")
+	if err != nil || strings.TrimSpace(out) == "" {
+		return err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		br := strings.TrimSpace(line)
+		if strings.HasPrefix(br, "nerv/work/"+cleanID+"-") {
+			_, _ = p.git(ctx, p.repoRoot, "branch", "-D", br)
+		}
+	}
+	return nil
 }
 
 // RemoteRepoSlug parses `git remote get-url origin` into a normalized `owner/repo` (or `group/project`) slug.
@@ -558,6 +642,7 @@ func (p *GitWorktreeProvider) PushWorkBranch(ctx context.Context, c port.Cell, r
 		}
 		return errors.New(msg)
 	}
+	p.recordPushedBranch(c.Branch, c.HeadSHA)
 	return nil
 }
 
@@ -568,6 +653,7 @@ func (p *GitWorktreeProvider) Cleanup(ctx context.Context, c port.Cell) error {
 	}
 	if c.RepoBacked {
 		_, _ = p.git(ctx, p.repoRoot, "worktree", "remove", "--force", c.Path)
+		_, _ = p.git(ctx, p.repoRoot, "worktree", "prune")
 		if c.Kind == port.CellWork && strings.HasPrefix(c.Branch, "nerv/work/") {
 			_, _ = p.git(ctx, p.repoRoot, "branch", "-D", c.Branch)
 		}

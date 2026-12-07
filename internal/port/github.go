@@ -76,6 +76,7 @@ type GitHubPRReviewComment struct {
 
 // GitHubPRDetail provides a complete read-only view of a Pull Request for code review.
 type GitHubPRDetail struct {
+	MergeSHA  string                  `json:"merge_sha,omitempty"`
 	Number    int                     `json:"number"`
 	Title     string                  `json:"title"`
 	Body      string                  `json:"body,omitempty"`
