@@ -727,7 +727,7 @@ func WrapWithOSSandbox(binPath string, argv []string, spec SandboxSpec) (string,
 		if err != nil || spec.Zone != zone.Open || spec.EnforceOpenProxy {
 			return bin, args, err
 		}
-		return wrapOpenNetwork(bin, args)
+		return wrapOpenNetwork(bin, args, spec.SandboxTmp)
 
 	default:
 		return "", nil, fmt.Errorf("OS sandbox unsupported on GOOS=%s", runtime.GOOS)
@@ -751,12 +751,22 @@ func OSSandboxSupported() bool {
 
 // RootlessKit configures outbound networking in a private network namespace.
 // slirp4netns refuses host loopback forwarding, while its DNS remains available.
-func wrapOpenNetwork(bin string, args []string) (string, []string, error) {
+func wrapOpenNetwork(bin string, args []string, sandboxTmp string) (string, []string, error) {
 	kit, err := exec.LookPath("rootlesskit")
 	if err != nil {
 		return "", nil, fmt.Errorf("open Linux network sandbox requires rootlesskit and slirp4netns: %w", err)
 	}
-	return kit, append([]string{"--net=slirp4netns", "--disable-host-loopback", "--copy-up=/etc", "--", bin}, args...), nil
+	// RootlessKit creates its private API socket below TMPDIR. Keep that path
+	// short, then restore the delegate's per-run TMPDIR inside bubblewrap.
+	// The delegate runs as namespace root under RootlessKit. Drop its inherited
+	// capabilities so directory permissions also apply to that process.
+	wrapped := []string{"TMPDIR=/tmp", kit, "--net=slirp4netns", "--disable-host-loopback", "--copy-up=/etc", "--", bin, "--cap-drop", "ALL"}
+	if sandboxTmp != "" {
+		wrapped = append(wrapped, "--setenv", "TMPDIR", sandboxTmp)
+	} else {
+		wrapped = append(wrapped, "--unsetenv", "TMPDIR")
+	}
+	return "/usr/bin/env", append(wrapped, args...), nil
 }
 
 func buildLinuxBwrapCommand(
@@ -781,7 +791,8 @@ func buildLinuxBwrapCommand(
 		if hostHome, err := os.UserHomeDir(); err == nil && hostHome != "" {
 			realHostHome := evalOrAbs(hostHome)
 			if realHostHome != "" && realHostHome != "/" {
-				wrapped = append(wrapped, "--tmpfs", realHostHome)
+				// Allow traversal to explicitly mounted children without listing the host home.
+				wrapped = append(wrapped, "--perms", "0111", "--tmpfs", realHostHome)
 				realBin := evalOrAbs(binPath)
 				if strings.HasPrefix(realBin, strings.TrimRight(realHostHome, "/")+"/") {
 					bindHostBin = realBin
@@ -795,7 +806,7 @@ func buildLinuxBwrapCommand(
 		}
 		if info, stErr := os.Stat(dp); stErr == nil {
 			if info.IsDir() {
-				wrapped = append(wrapped, "--tmpfs", dp)
+				wrapped = append(wrapped, "--perms", "0111", "--tmpfs", dp)
 			} else {
 				wrapped = append(wrapped, "--ro-bind", "/dev/null", dp)
 			}
@@ -875,7 +886,7 @@ func buildLinuxBwrapCommand(
 	}
 
 	// Keep the credential vault hidden even when a workdir bind exposes part of /tmp or ~.
-	wrapped = append(wrapped, "--tmpfs", webcred.Directory())
+	wrapped = append(wrapped, "--perms", "0000", "--tmpfs", webcred.Directory())
 
 	// Linux network namespace isolation (`--unshare-net`) applies when `IsolateSecureNetwork` (airgapped / vpc-private)
 	// or `EnforceOpenProxy` (open zone with `allowed_domains`) is active; in hybrid-zones default mode, public outbound

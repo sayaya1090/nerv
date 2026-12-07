@@ -72,15 +72,24 @@ func TestLinuxBwrapAlwaysUnsharesNetworkInSecureZone(t *testing.T) {
 func TestOpenNetworkRequiresIsolatedPublicEgress(t *testing.T) {
 	binDir := t.TempDir()
 	t.Setenv("PATH", binDir)
-	if _, _, err := wrapOpenNetwork("bwrap", nil); err == nil {
+	if _, _, err := wrapOpenNetwork("bwrap", nil, ""); err == nil {
 		t.Fatal("missing network isolation helper accepted")
 	}
 	if err := os.WriteFile(filepath.Join(binDir, "rootlesskit"), []byte("#!/bin/sh\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	_, argv, err := wrapOpenNetwork("bwrap", []string{"--", "delegate"})
-	if err != nil || !slices.Equal(argv, []string{"--net=slirp4netns", "--disable-host-loopback", "--copy-up=/etc", "--", "bwrap", "--", "delegate"}) {
-		t.Fatalf("unexpected isolated network command: %v %v", argv, err)
+	for _, tmp := range []string{"", filepath.Join(binDir, strings.Repeat("long-path-", 16))} {
+		cmd, argv, err := wrapOpenNetwork("bwrap", []string{"--", "delegate"}, tmp)
+		want := []string{"TMPDIR=/tmp", filepath.Join(binDir, "rootlesskit"), "--net=slirp4netns", "--disable-host-loopback", "--copy-up=/etc", "--", "bwrap", "--cap-drop", "ALL"}
+		if tmp == "" {
+			want = append(want, "--unsetenv", "TMPDIR")
+		} else {
+			want = append(want, "--setenv", "TMPDIR", tmp)
+		}
+		want = append(want, "--", "delegate")
+		if err != nil || cmd != "/usr/bin/env" || !slices.Equal(argv, want) {
+			t.Fatalf("unexpected isolated network command: %s %v %v", cmd, argv, err)
+		}
 	}
 }
 
