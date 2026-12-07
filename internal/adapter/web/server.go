@@ -2329,8 +2329,7 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, app.ErrReleaseFinalized),
 			errors.Is(err, app.ErrInvalidReleaseState),
 			errors.Is(err, delivery.ErrDeployDecisionReused),
-			errors.Is(err, delivery.ErrStaleRollout),
-			errors.Is(err, delivery.ErrDeployCandidateMismatch):
+			errors.Is(err, delivery.ErrStaleRollout):
 			status = http.StatusConflict
 		case strings.Contains(err.Error(), "not found"):
 			status = http.StatusNotFound
