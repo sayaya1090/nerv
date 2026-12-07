@@ -1040,6 +1040,10 @@ md-divider {
 .case-solve-meta-chip {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 2px 9px;
   border-radius: var(--md-sys-shape-corner-full);
   background: var(--md-sys-color-surface-container-highest);
@@ -1054,8 +1058,10 @@ md-divider {
 }
 .case-solve-fold-summary {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
   cursor: pointer;
   font-size: 0.84rem;
   font-weight: 600;
@@ -1095,6 +1101,9 @@ md-divider {
   display: none;
 }
 @media (max-width: 640px) {
+  .autonomous-solve-box.is-compact {
+    padding: 10px 12px;
+  }
   .case-solve-actions {
     gap: 8px;
   }
@@ -2163,7 +2172,7 @@ button.ms-label-chip.is-inactive {
 }
 .ms-modal-meta-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 12px;
 }
 .ms-modal-field {
@@ -6685,8 +6694,11 @@ details.md-tool-call > summary.md-tool-summary:hover {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
+  min-width: 0;
   min-height: 36px;
   padding: 8px 14px;
+  text-align: left;
   border-radius: var(--md-sys-shape-corner-small, 8px);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-lowest, var(--md-sys-color-surface));
@@ -6714,6 +6726,8 @@ details.md-tool-call > summary.md-tool-summary:hover {
 }
 .rel-case-chip-goal {
   color: var(--md-sys-color-on-surface-variant);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .rel-primary-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -6751,6 +6765,8 @@ details.md-tool-call > summary.md-tool-summary:hover {
 }
 .kargo-graph-wrap {
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   padding: 16px 12px 18px;
   border-radius: var(--md-sys-shape-corner-medium, 12px);
   background: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent) 1px, transparent 0);
@@ -7980,10 +7996,43 @@ details[open] > .doc-reader-summary,
   .kargo-plan-col {
     min-width: min(100%, 260px);
   }
+  .kargo-graph-wrap {
+    padding: 10px 6px 12px;
+  }
+  .kargo-detail {
+    padding: 10px 12px;
+  }
+  .kargo-freight-pill {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .rel-blocker-item {
+    min-height: 40px;
+    padding: 8px 10px;
+  }
+  .rel-tabs {
+    width: 100%;
+  }
   .rel-tab {
+    flex: 1 1 0;
+    justify-content: center;
     padding: 7px 11px;
     font-size: 0.84rem;
     gap: 6px;
+  }
+  .rel-steps-add-row {
+    flex-wrap: wrap;
+  }
+  .rel-steps-add-row > md-outlined-button {
+    width: 100%;
+    min-height: 44px;
+  }
+  .ms-modal-backdrop {
+    padding: 10px;
+  }
+  .ms-modal-head,
+  .ms-modal-body {
+    padding: 12px 14px;
   }
   main.desk {
     overflow-x: clip;
@@ -8101,7 +8150,7 @@ details[open] > .doc-reader-summary,
 }
 .proj-manager-title {
   min-width: 0;
-  flex: 1 1 320px;
+  flex: 1 1 min(100%, 260px);
 }
 .proj-manager-title h2 {
   margin: 0 0 4px;
@@ -9549,6 +9598,12 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   .desk {
     padding-bottom: calc(var(--nerv-dock-clearance, 152px) + env(safe-area-inset-bottom));
   }
+  .toolbar select.workspace-picker {
+    max-width: min(38vw, 11rem);
+    margin-inline-end: 0;
+    padding: 0 26px 0 10px;
+    font-size: 0.8rem;
+  }
   .agent-dock,
   .agent-dock.pos-right:not(.collapsed) {
     position: fixed;
@@ -9558,10 +9613,53 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
     width: auto;
     max-width: none;
     margin: 0;
+    gap: 8px;
     bottom: calc(74px + env(safe-area-inset-bottom));
     background: transparent;
     border-left: none;
     box-shadow: none;
+  }
+  .agent-dock.pos-right:not(.collapsed) .dock-drawer {
+    flex: 0 0 auto;
+    height: min(52dvh, 420px) !important;
+    max-height: 68dvh;
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: var(--md-sys-shape-corner-large);
+    background: color-mix(in srgb, var(--md-sys-color-surface-container-low) 96%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+  }
+  .agent-dock.pos-right:not(.collapsed) .dock-drawer.expanded {
+    height: min(68dvh, 560px) !important;
+  }
+  .agent-dock.pos-right:not(.collapsed) .dock-resize-handle {
+    position: static;
+    width: auto;
+    height: 12px;
+    cursor: ns-resize;
+    background: var(--md-sys-color-surface-container);
+  }
+  .agent-dock.pos-right:not(.collapsed) .dock-resize-handle span {
+    width: 44px;
+    height: 4px;
+  }
+  .agent-dock.pos-right:not(.collapsed) .dock-bar {
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: var(--md-sys-shape-corner-large);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+    background: color-mix(in srgb, var(--md-sys-color-surface-container-low) 96%, transparent);
+    padding: 8px 10px;
+  }
+  .agent-dock.pos-right:not(.collapsed) .dock-form {
+    margin-top: 0;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+  }
+  #dock-position {
+    display: none;
   }
   .agent-dock.collapsed,
   .agent-dock.pos-right.collapsed {
@@ -9593,7 +9691,12 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
     border-radius: var(--md-sys-shape-corner-large);
   }
   .dock-seat {
-    max-width: 140px;
+    max-width: 112px;
+  }
+  .dock-context {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 100%;
   }
   .dock-form {
     flex: 1 0 100%;
@@ -9913,6 +10016,11 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   --md-outlined-button-outline-color: color-mix(in srgb, var(--md-sys-color-error) 55%, var(--md-sys-color-outline));
 }
 @media (max-width: 640px) {
+  .wp-search-wrap {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 100%;
+  }
   .workspace-project-editor .project-resource-row {
     grid-template-columns: 1fr;
   }
