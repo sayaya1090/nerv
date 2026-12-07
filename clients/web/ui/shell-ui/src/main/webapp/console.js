@@ -901,7 +901,7 @@
         if (menu.id === "cases") {
           dockCaseBindings = new Map((body.cases || []).filter(c => c.assigned_seat && c.assigned_session).map(c => [c.case_id, c]));
           const assigned = detail && dockCaseBindings.get(detail)?.assigned_seat;
-          if (!sameRoute && assigned && !$("dock-input").value && dockSeats.some(st => st.seat_id === assigned)) {
+          if (!sameRoute && assigned && assigned !== dockSeatId && !$("dock-input").value && dockSeats.some(st => st.seat_id === assigned)) {
             $("dock-seat").value = assigned;
             $("dock-seat").dispatchEvent(new Event("change"));
           }
@@ -3542,8 +3542,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   let dockPinnedToBottom = true;
   let dockScrollRaf = 0;
+  let dockSuppressScrollSync = 0;
+
+  function withDockScrollGuard(fn) {
+    dockSuppressScrollSync++;
+    try {
+      fn();
+    } finally {
+      requestAnimationFrame(() => {
+        dockSuppressScrollSync = Math.max(0, dockSuppressScrollSync - 1);
+      });
+    }
+  }
 
   function syncDockScrollButton() {
+    if (dockSuppressScrollSync > 0) return;
     const box = $("dock-messages");
     const btn = $("dock-scroll-bottom");
     if (!box) return;
@@ -3558,7 +3571,9 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (!force && !dockPinnedToBottom) return;
     dockPinnedToBottom = true;
     const apply = () => {
-      box.scrollTop = box.scrollHeight;
+      withDockScrollGuard(() => {
+        box.scrollTop = box.scrollHeight;
+      });
       const btn = $("dock-scroll-bottom");
       if (btn) btn.hidden = true;
     };
@@ -5168,9 +5183,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (seatId !== dockSeatId) return;
     const box = $("dock-messages");
     if (!box) return;
-    box.querySelector(".dock-empty")?.remove();
-    box.insertBefore(buildDockMessageNode(msg), before?._el?.parentNode === box ? before._el : null);
-    scrollDockToBottom(true);
+    const wasPinned = dockPinnedToBottom;
+    const prevScrollTop = box.scrollTop;
+    const prevScrollHeight = box.scrollHeight;
+    withDockScrollGuard(() => {
+      box.querySelector(".dock-empty")?.remove();
+      box.insertBefore(buildDockMessageNode(msg), before?._el?.parentNode === box ? before._el : null);
+      if (!wasPinned && before) {
+        const delta = box.scrollHeight - prevScrollHeight;
+        box.scrollTop = prevScrollTop + (delta > 0 ? delta : 0);
+      }
+    });
+    if (!before || wasPinned) {
+      scrollDockToBottom(!before && wasPinned);
+    }
     syncDockStopButton();
   }
 
@@ -5179,14 +5205,21 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (seatId !== dockSeatId) return;
     const box = $("dock-messages");
     if (!box) return;
-    const prev = msg._el;
-    const next = buildDockMessageNode(msg);
-    if (prev?.isConnected) {
-      prev.replaceWith(next);
-    } else {
-      box.append(next);
-    }
-    scrollDockToBottom(false);
+    const wasPinned = dockPinnedToBottom;
+    const prevScrollTop = box.scrollTop;
+    withDockScrollGuard(() => {
+      const prev = msg._el;
+      const next = buildDockMessageNode(msg);
+      if (prev?.isConnected) {
+        prev.replaceWith(next);
+      } else {
+        box.append(next);
+      }
+      if (!wasPinned) {
+        box.scrollTop = prevScrollTop;
+      }
+    });
+    if (wasPinned) scrollDockToBottom(true);
     syncDockStopButton();
   }
 
@@ -5195,19 +5228,20 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const box = $("dock-messages");
     const messages = getDockMessages();
     if (!box) return;
-    box.replaceChildren();
-    if (messages.length === 0) {
-      const empty = document.createElement("p");
-      empty.className = "dock-empty";
-      empty.textContent = "현재 화면이나 선택한 항목에 대해 질문하거나 수정을 요청해 보세요.";
-      box.append(empty);
-      syncDockStopButton();
-      return;
-    }
-    for (const msg of messages) {
-      box.append(buildDockMessageNode(msg));
-    }
-    scrollDockToBottom(true);
+    withDockScrollGuard(() => {
+      box.replaceChildren();
+      if (messages.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "dock-empty";
+        empty.textContent = "현재 화면이나 선택한 항목에 대해 질문하거나 수정을 요청해 보세요.";
+        box.append(empty);
+        return;
+      }
+      for (const msg of messages) {
+        box.append(buildDockMessageNode(msg));
+      }
+    });
+    if (messages.length > 0) scrollDockToBottom(true);
     syncDockStopButton();
   }
 
