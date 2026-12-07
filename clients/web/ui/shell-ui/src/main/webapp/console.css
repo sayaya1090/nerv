@@ -9222,6 +9222,53 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   opacity: 0.55;
   cursor: default;
 }
+.dock-stop {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-error) 40%, transparent);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dock-stop:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--md-sys-color-error) 18%, var(--md-sys-color-error-container));
+}
+.dock-stop:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.dock-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.dock-mini-btn.dock-stop-btn {
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 38%, transparent);
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+.dock-mini-btn.dock-stop-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--md-sys-color-error) 18%, var(--md-sys-color-error-container));
+}
+.dock-msg.cancelled {
+  border-color: color-mix(in srgb, var(--md-sys-color-outline) 50%, transparent);
+  opacity: 0.9;
+}
+.dock-status-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface-variant);
+}
 .dock-highlight {
   outline: 2px solid var(--md-sys-color-primary) !important;
   outline-offset: 2px;

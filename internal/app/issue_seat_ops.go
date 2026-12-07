@@ -892,7 +892,7 @@ func (s *Service) buildLinkedCaseContextForSession(ctx context.Context, st arche
 }
 
 func isSubstantiveSessionTurn(turn SeatInquiry) bool {
-	if turn.Source == "security_alert" {
+	if turn.Source == "security_alert" || turn.Source == "cancelled" || turn.Status == "cancelled" {
 		return false
 	}
 	if (turn.Source == "runtime_unavailable" || turn.Source == "dossier_brief" || turn.Source == "context_brief") && turn.Delegate == "coordinator" {
@@ -1526,6 +1526,8 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	var timelineLines []string
 	var uiCommands []UICommand
 	var mcpChange *mcpChangeRecord
+	var inquiryStatus string
+	var cancelled bool
 	source := "runtime_unavailable"
 	recordedDelegate := "coordinator"
 
@@ -1691,6 +1693,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 							return del.Consult(ctx, req)
 						}
 					})
+					if errors.Is(cErr, context.Canceled) || errors.Is(runCtx.Err(), context.Canceled) {
+						cancelled = true
+					}
 					toolMu.Lock()
 					if tail := strings.TrimSpace(toolBuf.String()); tail != "" {
 						redactedTail := zone.RedactSecrets(tail, secrets...)
@@ -1710,7 +1715,17 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					mcpChange = changeCol.snapshot()
 					toolMu.Unlock()
 				}
-				if cErr != nil {
+				if cancelled {
+					inquiryStatus = "cancelled"
+					source = "cancelled"
+					recordedDelegate = st.Delegate
+					consultErrStr = ""
+					if partial := strings.TrimSpace(out.Text); partial != "" {
+						answer = partial + "\n\n(사용자에 의해 실행이 중단되었습니다.)"
+					} else {
+						answer = "사용자에 의해 실행이 중단되었습니다."
+					}
+				} else if cErr != nil {
 					consultErrStr = cErr.Error()
 					if errors.Is(cErr, port.ErrConsultMutatedTree) {
 						alertInq := SeatInquiry{
@@ -1757,6 +1772,7 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 	streamBlocks := buildInquiryStreamBlocks(timelineLines, answer)
 	inq := SeatInquiry{
 		WorkspaceID:  scope.WorkspaceID, RequestID: requestID, RunID: inqID,
+		Status:       inquiryStatus,
 		CacheUsage:   cacheUsage,
 		InquiryID:    inqID,
 		SeatID:       st.SeatID,
@@ -1782,6 +1798,174 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 		return SeatInquiry{}, err
 	}
 	return inq, nil
+}
+
+// CancelSeatRunRequest identifies active direct/dock consultation run(s) on a Seat to interrupt.
+type CancelSeatRunRequest struct {
+	SeatID                string
+	RunID                 string
+	RequestID             string
+	SessionID             string
+	WorkspaceID           string
+	AllowedPrivateSession string
+}
+
+// CancelSeatRunResult reports which direct/dock runs were interrupted on a Seat.
+type CancelSeatRunResult struct {
+	SeatID           string   `json:"seat_id"`
+	CancelledRunIDs  []string `json:"cancelled_run_ids"`
+	InterruptedCount int      `json:"interrupted_count"`
+}
+
+// CancelSeatRun interrupts active non-case consultation run(s) on a Seat, respecting zone, workspace,
+// and per-user private dock session boundaries, and waits briefly for cleanup confirmation.
+func (s *Service) CancelSeatRun(ctx context.Context, readerZone zone.Zone, req CancelSeatRunRequest) (CancelSeatRunResult, error) {
+	if !readerZone.Valid() {
+		return CancelSeatRunResult{}, zone.ErrInvalidZone
+	}
+	cleanSeatID := strings.TrimSpace(req.SeatID)
+	if cleanSeatID == "" {
+		return CancelSeatRunResult{}, errors.New("seat_id is required")
+	}
+	seats, err := s.ListSeats(ctx, readerZone)
+	if err != nil {
+		return CancelSeatRunResult{}, err
+	}
+	st, exists := seats[cleanSeatID]
+	if !exists || (readerZone == zone.Open && st.Zone != zone.Open) {
+		return CancelSeatRunResult{}, fmt.Errorf("seat %q is not provisioned", cleanSeatID)
+	}
+	if err := s.checkZoneAllowedByTier(st.Zone); err != nil {
+		return CancelSeatRunResult{}, err
+	}
+
+	targetRunID := strings.TrimSpace(req.RunID)
+	targetReqID := strings.TrimSpace(req.RequestID)
+	targetSessID := strings.TrimSpace(req.SessionID)
+	wsID := strings.TrimSpace(req.WorkspaceID)
+	allowedPrivate := strings.TrimSpace(req.AllowedPrivateSession)
+
+	matches := func(info ActiveRunInfo) bool {
+		if info.SeatID != st.SeatID || info.CaseID != "" || info.Zone != st.Zone {
+			return false
+		}
+		if wsID != "" && info.WorkspaceID != wsID {
+			return false
+		}
+		if strings.HasPrefix(info.SessionID, "dock-u-") && allowedPrivate != "" && info.SessionID != allowedPrivate {
+			return false
+		}
+		if targetRunID != "" {
+			return info.RunID == targetRunID
+		}
+		if targetReqID != "" {
+			return info.RequestID == targetReqID
+		}
+		if targetSessID != "" {
+			return info.SessionID == targetSessID
+		}
+		return true
+	}
+
+	var toStopLocal []activeRunEntry
+	cancelledSet := make(map[string]struct{})
+	var cancelledIDs []string
+
+	s.activeRunsMu.Lock()
+	for _, ent := range s.activeRuns {
+		if matches(ent.info) {
+			toStopLocal = append(toStopLocal, ent)
+			if _, seen := cancelledSet[ent.info.RunID]; !seen {
+				cancelledSet[ent.info.RunID] = struct{}{}
+				cancelledIDs = append(cancelledIDs, ent.info.RunID)
+			}
+		}
+	}
+	s.activeRunsMu.Unlock()
+
+	var directInterruptErr error
+	var confirmLocalIDs []string
+	for _, ent := range toStopLocal {
+		confirmLocalIDs = append(confirmLocalIDs, ent.info.RunID)
+		ent.cancel()
+		if len(s.delegates) > 0 && ent.info.Delegate != "" && ent.info.Delegate != "coordinator" {
+			if del, ok := s.delegates[ent.info.Delegate]; ok && del != nil {
+				intCtx, intCancel := context.WithTimeout(ctx, delegateInterruptCallTimeout)
+				iErr := del.Interrupt(intCtx, ent.info.RunID)
+				intCancel()
+				if iErr != nil && !strings.Contains(strings.ToLower(iErr.Error()), "not found") {
+					directInterruptErr = iErr
+				}
+			}
+		}
+	}
+
+	var confirmFiles []string
+	for _, rec := range s.readCrossProcessActiveRuns() {
+		if rec.OwnerID == s.instanceID || !matches(rec.ActiveRunInfo) {
+			continue
+		}
+		_, runFile, cancelFile := s.activeRunPaths(rec.RunID)
+		if cancelFile == "" {
+			continue
+		}
+		if err := os.WriteFile(cancelFile, []byte("interrupt\n"), 0o600); err != nil {
+			return CancelSeatRunResult{}, fmt.Errorf("signal active run %s: %w", rec.RunID, err)
+		}
+		if _, seen := cancelledSet[rec.RunID]; !seen {
+			cancelledSet[rec.RunID] = struct{}{}
+			cancelledIDs = append(cancelledIDs, rec.RunID)
+		}
+		if runFile != "" {
+			confirmFiles = append(confirmFiles, runFile)
+		}
+	}
+
+	if len(confirmLocalIDs) > 0 || len(confirmFiles) > 0 {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			allCleared := true
+			if len(confirmLocalIDs) > 0 {
+				s.activeRunsMu.Lock()
+				for _, lid := range confirmLocalIDs {
+					if _, still := s.activeRuns[lid]; still {
+						allCleared = false
+						break
+					}
+				}
+				s.activeRunsMu.Unlock()
+			}
+			if allCleared {
+				for _, rf := range confirmFiles {
+					if _, statErr := os.Stat(rf); !errors.Is(statErr, os.ErrNotExist) {
+						allCleared = false
+						break
+					}
+				}
+			}
+			if allCleared {
+				break
+			}
+			if time.Now().After(deadline) {
+				if directInterruptErr != nil {
+					return CancelSeatRunResult{}, fmt.Errorf("%w: seat %s still has running consultation (%v)", ErrInterruptUnconfirmed, st.SeatID, directInterruptErr)
+				}
+				return CancelSeatRunResult{}, fmt.Errorf("%w: seat %s still has running consultation", ErrInterruptUnconfirmed, st.SeatID)
+			}
+			select {
+			case <-ctx.Done():
+				return CancelSeatRunResult{}, ctx.Err()
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}
+
+	slices.Sort(cancelledIDs)
+	return CancelSeatRunResult{
+		SeatID:           st.SeatID,
+		CancelledRunIDs:  cancelledIDs,
+		InterruptedCount: len(cancelledIDs),
+	}, nil
 }
 
 // ListSeatInquiries returns direct consultation transcripts keyed by SeatID for all Seats visible to readerZone.

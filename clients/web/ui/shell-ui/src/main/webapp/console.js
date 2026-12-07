@@ -3357,6 +3357,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         updateLiveDockMessage(id, msg, run, fresh);
       }
     }
+    syncDockStopButton();
   }
 
   function currentPageLabel() {
@@ -4854,7 +4855,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
   function buildDockMessageNode(msg) {
     const item = document.createElement("div");
-    item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}`;
+    item.className = `dock-msg ${msg.role}${msg.pending ? " pending" : ""}${msg.error ? " error" : ""}${msg.status === "cancelled" ? " cancelled" : ""}`;
     if (msg.role === "user") {
       if (msg.contextLabel) {
         const ctx = document.createElement("span");
@@ -4888,15 +4889,35 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (usageInfo.tooltip) chip.title = usageInfo.tooltip;
         meta.append(chip);
       }
+      if (msg.status === "cancelled") {
+        const badge = document.createElement("span");
+        badge.className = "dock-status-chip";
+        badge.textContent = t("dock.cancelledBadge", "중단됨");
+        meta.append(badge);
+      }
       head.append(meta);
-      if (msg.pending && msg.caseId && msg.runSession && canOperate) {
-        const steerBtn = document.createElement("button");
-        steerBtn.type = "button";
-        steerBtn.className = "dock-mini-btn";
-        steerBtn.dataset.steerRun = msg.liveRunId;
-        steerBtn.textContent = t("dock.steer", "추가 지시");
-        steerBtn.onclick = () => selectDockDestination(msg.liveRunId);
-        head.append(steerBtn);
+      if (msg.pending && canOperate) {
+        const headActions = document.createElement("div");
+        headActions.className = "dock-head-actions";
+        if (msg.caseId && msg.runSession) {
+          const steerBtn = document.createElement("button");
+          steerBtn.type = "button";
+          steerBtn.className = "dock-mini-btn";
+          steerBtn.dataset.steerRun = msg.liveRunId;
+          steerBtn.textContent = t("dock.steer", "추가 지시");
+          steerBtn.onclick = () => selectDockDestination(msg.liveRunId);
+          headActions.append(steerBtn);
+        }
+        const stopBtn = document.createElement("button");
+        stopBtn.type = "button";
+        stopBtn.className = "dock-mini-btn dock-stop-btn";
+        if (msg.liveRunId) stopBtn.dataset.stopRun = msg.liveRunId;
+        if (msg.requestId) stopBtn.dataset.stopRequest = msg.requestId;
+        stopBtn.disabled = Boolean(msg._stopping);
+        stopBtn.textContent = msg._stopping ? t("dock.stopping", "중단 중…") : t("dock.stop", "중단");
+        stopBtn.onclick = () => stopDockMessage(dockSeatId, msg);
+        headActions.append(stopBtn);
+        head.append(headActions);
       }
 
       const parsed = msg.pending || msg.error
@@ -5103,6 +5124,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     box.querySelector(".dock-empty")?.remove();
     box.insertBefore(buildDockMessageNode(msg), before?._el?.parentNode === box ? before._el : null);
     scrollDockToBottom(true);
+    syncDockStopButton();
   }
 
   function replaceDockMessage(seatId, msg) {
@@ -5118,6 +5140,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       box.append(next);
     }
     scrollDockToBottom(false);
+    syncDockStopButton();
   }
 
   function renderDockMessages() {
@@ -5131,12 +5154,14 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       empty.className = "dock-empty";
       empty.textContent = "현재 화면이나 선택한 항목에 대해 질문하거나 수정을 요청해 보세요.";
       box.append(empty);
+      syncDockStopButton();
       return;
     }
     for (const msg of messages) {
       box.append(buildDockMessageNode(msg));
     }
     scrollDockToBottom(true);
+    syncDockStopButton();
   }
 
   function extractFocusFromElement(target) {
@@ -5234,6 +5259,87 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     $("dock-send").disabled = Boolean(expired || dockSteerSubmission);
     $("dock-input").readOnly = Boolean(dockSteerSubmission);
     $("dock-send").textContent = runs.some(r => r.run_id === value) ? t("dock.queue", "지시 등록") : t("dock.send", "전송");
+    syncDockStopButton();
+  }
+
+  function findDockStoppableMsg(seatId) {
+    if (!seatId || !canOperate) return null;
+    const thread = getDockMessages(seatId);
+    const dest = $("dock-destination")?.value || "";
+    if (dest && dest !== "chat" && dest !== "workspace" && !dest.startsWith("case:")) {
+      const selected = thread.find(m => m.role === "assistant" && m.pending && m.liveRunId === dest);
+      if (selected) return selected;
+    }
+    const activeConsult = thread.find(m => m.role === "assistant" && m.pending && !m.caseId && m.liveRunId);
+    if (activeConsult) return activeConsult;
+    const queuedConsult = thread.find(m => m.role === "assistant" && m.pending && !m.caseId);
+    if (queuedConsult) return queuedConsult;
+    return null;
+  }
+
+  function syncDockStopButton() {
+    const stopBtn = $("dock-stop");
+    if (!stopBtn) return;
+    const target = findDockStoppableMsg(dockSeatId);
+    stopBtn.hidden = !target;
+    stopBtn.disabled = Boolean(target?._stopping);
+    stopBtn.textContent = target?._stopping ? t("dock.stopping", "중단 중…") : t("dock.stop", "중단");
+  }
+
+  async function stopDockMessage(seatId, msg) {
+    if (!seatId || !msg || !msg.pending || msg._stopping || !canOperate) return;
+    const current = epoch;
+    msg._stopping = true;
+    msg._stoppedByUser = true;
+    replaceDockMessage(seatId, msg);
+    syncDockStopButton();
+    try {
+      if (msg.caseId) {
+        await request("/api/cases/" + encodeURIComponent(msg.caseId) + "/steer?zone=" + encodeURIComponent(zone), {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            action: "interrupt",
+            run_id: msg.liveRunId || "",
+            seat_id: seatId,
+            session_id: msg.runSession || ""
+          })
+        });
+        if (current !== epoch) return;
+        showToast(`${msg.caseId} · ${t("dock.stopped", "사용자에 의해 실행이 중단되었습니다.")}`);
+        queueDockLiveRefresh(0);
+        return;
+      }
+      const res = await request(`/api/seats/${encodeURIComponent(seatId)}/cancel`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          run_id: msg.liveRunId || "",
+          request_id: msg.requestId || "",
+          session_id: msg.runSession || dockSessionBySeat[seatId] || ""
+        })
+      });
+      if (current !== epoch) return;
+      if (!res?.interrupted_count && msg._abortController) {
+        msg._abortController.abort();
+      } else if (!msg._abortController) {
+        queueDockLiveRefresh(0);
+      }
+      showToast(t("dock.stopped", "사용자에 의해 실행이 중단되었습니다."));
+    } catch (err) {
+      if (current !== epoch) return;
+      if (msg._abortController) {
+        msg._abortController.abort();
+        showToast(t("dock.stopped", "사용자에 의해 실행이 중단되었습니다."));
+      } else {
+        msg._stopping = false;
+        msg._stoppedByUser = false;
+        replaceDockMessage(seatId, msg);
+        showToast(err?.message || t("dock.stopFailed", "실행 중단에 실패했습니다."), {level: "error"});
+      }
+    } finally {
+      if (current === epoch) syncDockStopButton();
+    }
   }
 
   function dockDraftKey() {
@@ -5317,6 +5423,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     const form = $("dock-form");
     const input = $("dock-input");
     const sendBtn = $("dock-send");
+    const stopBtn = $("dock-stop");
+    if (stopBtn) {
+      stopBtn.onclick = () => {
+        const target = findDockStoppableMsg(dockSeatId);
+        if (target) stopDockMessage(dockSeatId, target);
+      };
+    }
     const scrollBottomBtn = $("dock-scroll-bottom");
     const msgBox = $("dock-messages");
     const view = $("nerv-view");
@@ -5539,10 +5652,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
 
         const thread = getDockMessages(targetSeatId);
         const waitingForAnswer = thread.some(m => m.role === "assistant" && m.pending && !m.caseId);
+        const abortController = new AbortController();
         const userMsg = {role: "user", requestId, text: question, contextLabel: contextChipText};
         thread.push(userMsg);
         appendDockMessage(targetSeatId, userMsg);
-        const pendingMsg = {role: "assistant", requestId, seatLabel, text: waitingForAnswer ? t("dock.waitTurn", "앞선 대화 턴의 응답을 기다리는 중…") : "응답을 정리하는 중입니다...", pending: true};
+        const pendingMsg = {role: "assistant", requestId, seatLabel, text: waitingForAnswer ? t("dock.waitTurn", "앞선 대화 턴의 응답을 기다리는 중…") : "응답을 정리하는 중입니다...", pending: true, _abortController: abortController};
         thread.push(pendingMsg);
         appendDockMessage(targetSeatId, pendingMsg);
 
@@ -5551,7 +5665,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         try {
           const res = await request(`/api/seats/${encodeURIComponent(targetSeatId)}/ask`, {
             method: "POST",
-
+            signal: abortController.signal,
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({
               request_id: requestId, session_id: requestSessionId, conversation, ...(caseID ? {case_id:caseID} : {}),
@@ -5567,8 +5681,11 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             userMsg.inquiryId = String(res.inquiry_id);
             pendingMsg.inquiryId = String(res.inquiry_id);
           }
+          pendingMsg._abortController = null;
+          pendingMsg._stopping = false;
           pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
+          pendingMsg.status = res?.status || "";
           pendingMsg.error = Boolean(res?.error);
           pendingMsg.text = res?.error || res?.answer || res?.message || "응답을 받았습니다.";
           if (res?.thinking) pendingMsg.thinking = res.thinking;
@@ -5605,10 +5722,18 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           }
         } catch (err) {
           if (currentEpoch !== epoch || !pendingMsg.pending) return;
+          pendingMsg._abortController = null;
+          pendingMsg._stopping = false;
           pendingMsg.liveRunId = "";
           pendingMsg.pending = false;
-          pendingMsg.error = true;
-          pendingMsg.text = err?.message || "에이전트 응답을 불러오지 못했습니다.";
+          if (err?.name === "AbortError" || pendingMsg._stoppedByUser) {
+            pendingMsg.status = "cancelled";
+            pendingMsg.error = false;
+            pendingMsg.text = t("dock.stopped", "사용자에 의해 실행이 중단되었습니다.");
+          } else {
+            pendingMsg.error = true;
+            pendingMsg.text = err?.message || "에이전트 응답을 불러오지 못했습니다.";
+          }
           replaceDockMessage(targetSeatId, pendingMsg);
         } finally {
           if (currentEpoch === epoch && dockSeatId === targetSeatId) syncDockDestination();

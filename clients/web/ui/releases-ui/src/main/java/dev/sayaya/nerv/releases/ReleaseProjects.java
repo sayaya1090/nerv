@@ -258,13 +258,49 @@ final class ReleaseProjects {
             return;
         }
 
-        renderStageDependencyGraph(section, projects, canManage);
+        List<JSONObject> orderedProjects = sortStagesByDependency(projects);
+        renderStageDependencyGraph(section, orderedProjects, canManage);
 
         HTMLElement grid = add(section, "div", "");
         grid.className = "proj-grid";
-        for (JSONObject p : projects) {
+        for (JSONObject p : orderedProjects) {
             renderProjectCard(grid, p, canManage);
         }
+    }
+
+    private List<JSONObject> sortStagesByDependency(List<JSONObject> projects) {
+        if (projects == null || projects.size() <= 1) {
+            return projects == null ? new ArrayList<>() : new ArrayList<>(projects);
+        }
+        Map<String, JSONObject> byId = new LinkedHashMap<>();
+        for (JSONObject p : projects) {
+            String pid = str(p, "project_id").trim();
+            if (!pid.isEmpty()) byId.put(pid, p);
+        }
+        Map<String, Integer> depths = new LinkedHashMap<>();
+        for (String pid : byId.keySet()) {
+            depths.put(pid, computeStageDepth(pid, byId, new LinkedHashSet<>()));
+        }
+        List<JSONObject> sorted = new ArrayList<>(projects);
+        sorted.sort((a, b) -> {
+            String idA = str(a, "project_id").trim();
+            String idB = str(b, "project_id").trim();
+            int depthCmp = Integer.compare(depths.getOrDefault(idA, 1), depths.getOrDefault(idB, 1));
+            if (depthCmp != 0) return depthCmp;
+            int repoCmp = str(a, "repo_id").trim().compareToIgnoreCase(str(b, "repo_id").trim());
+            if (repoCmp != 0) return repoCmp;
+            int envCmp = Integer.compare(stageEnvSortRank(str(a, "default_environment").trim()),
+                    stageEnvSortRank(str(b, "default_environment").trim()));
+            if (envCmp != 0) return envCmp;
+            return idA.compareToIgnoreCase(idB);
+        });
+        return sorted;
+    }
+
+    private static int stageEnvSortRank(String env) {
+        if ("post_release".equalsIgnoreCase(env)) return 2;
+        if ("production".equalsIgnoreCase(env) || "prod".equalsIgnoreCase(env)) return 1;
+        return 0;
     }
 
     private void renderStageDependencyGraph(HTMLElement parent, List<JSONObject> projects, boolean canManage) {
