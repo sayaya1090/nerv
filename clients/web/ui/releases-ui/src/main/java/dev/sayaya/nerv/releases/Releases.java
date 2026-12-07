@@ -238,9 +238,7 @@ public class Releases implements EntryPoint {
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
             if (r == null) continue;
-            String st = str(r, "state");
-            boolean fin = "released".equals(st) || "rolled_back".equals(st);
-            if (fin && archivedIds.contains(str(r, "release_id"))) continue;
+            if (archivedIds.contains(str(r, "release_id"))) continue;
             count++;
         }
         return count;
@@ -1828,7 +1826,7 @@ public class Releases implements EntryPoint {
             String rid = str(r, "release_id");
             String rState = str(r, "state");
             boolean fin = "released".equals(rState) || "rolled_back".equals(rState);
-            if (fin && (archivedRelIds.contains(rid) || !showFinalizedMilestones)) {
+            if (archivedRelIds.contains(rid) || (fin && !showFinalizedMilestones)) {
                 hiddenFinalized += values(r, "test_schedule").size();
                 continue;
             }
@@ -3018,8 +3016,7 @@ public class Releases implements EntryPoint {
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
             if (r == null) continue;
-            String st = str(r, "state");
-            if (("released".equals(st) || "rolled_back".equals(st)) && archivedIds.contains(str(r, "release_id"))) {
+            if (archivedIds.contains(str(r, "release_id"))) {
                 archivedCount++;
             }
         }
@@ -3066,8 +3063,7 @@ public class Releases implements EntryPoint {
             if (r == null) continue;
             String state = str(r, "state");
             String relId = str(r, "release_id");
-            boolean isFinalizedRow = "released".equals(state) || "rolled_back".equals(state);
-            if (isFinalizedRow && archivedIds.contains(relId) && !showArchivedReleases) continue;
+            if (archivedIds.contains(relId) && !showArchivedReleases) continue;
 
             List<String> targetIds = strings(r, "target_ids");
             String pid = str(r, "project_id").trim();
@@ -3927,8 +3923,7 @@ public class Releases implements EntryPoint {
         if (r == null) return;
         String state = str(r, "state");
         String relId = str(r, "release_id");
-        boolean isFinalizedRow = "released".equals(state) || "rolled_back".equals(state);
-        boolean isArchived = isFinalizedRow && archivedIds.contains(relId);
+        boolean isArchived = archivedIds.contains(relId);
         boolean isReady = bool(ready, "ready");
         List<String> blockedUps = cardStage.isEmpty() ? new ArrayList<>() : pendingUpstreamStages(r, cardStage, stageById.get(cardStage));
         boolean stageDone = !cardStage.isEmpty() && isStageReleased(r, cardStage);
@@ -3974,7 +3969,7 @@ public class Releases implements EntryPoint {
         boolean canRollback = canManage && canRevert && ("released".equals(state) || rollbackFailed);
         boolean canVault = canManage && bool(row, "can_export_vault");
         boolean canWiki = canManage && bool(row, "can_publish_wiki");
-        if (canEdit || canDeploy || canRollback || canVault || canWiki || (canManage && isFinalized)) {
+        if (canEdit || canDeploy || canRollback || canVault || canWiki || (canManage && !inFlight)) {
             HTMLElement topActions = add(c, "div", "");
             topActions.className = "rel-detail-top-actions";
             if (canDeploy) {
@@ -3995,8 +3990,14 @@ public class Releases implements EntryPoint {
                     Host.go("/releases/" + URL.encodePathSegment(relId) + "/edit");
                 }, Icons.COMPASS_DRAFTING);
             }
-            if (canManage && isFinalized) {
-                textAction(topActions, isArchived ? "아카이브 해제" : "아카이브", () -> setReleaseArchived(relId, !isArchived));
+            if (canManage && !inFlight) {
+                String archLabel = isArchived
+                        ? "아카이브 해제"
+                        : (isFinalized ? "아카이브" : "릴리즈만 아카이브");
+                HTMLElement archBtn = textAction(topActions, archLabel, () -> setReleaseArchived(relId, !isArchived));
+                if (!isFinalized && !isArchived) {
+                    archBtn.setAttribute("title", "미종결 릴리즈만 단독 아카이브합니다 (연결된 케이스·이슈는 유지됨)");
+                }
             }
             if (canVault) {
                 textActionWithIcon(topActions, Labels.t("releases.s055", "릴리즈 노트 (Obsidian)"),

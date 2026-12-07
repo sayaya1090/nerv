@@ -1466,7 +1466,7 @@ func (s *Service) AutoPromoteNonProdStages(ctx context.Context, releaseID string
 			return lastRel, promoted, err
 		}
 		rel, ok := rels[releaseID]
-		if !ok || !rel.State.CanDeploy() {
+		if !ok || !rel.State.CanDeploy() || s.GetReleaseArchive(rel.ReleaseID, zone.Secure, rel.Zone).Archived {
 			return rel, promoted, nil
 		}
 		lastRel = rel

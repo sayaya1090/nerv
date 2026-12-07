@@ -188,21 +188,58 @@ func TestSetReleaseArchivedCascadesToCasesIssuesAndFeedbacks(t *testing.T) {
 		}
 	}
 
-	// Non-finalized release cannot be archived.
+	// Non-finalized (planning / testing) release CAN be archived standalone without cascading to linked cases/issues.
 	if _, err := s.PlanRelease(ctx, delivery.Release{
-		ReleaseID:    "REL-PLAN-1",
-		Version:      "v0.9.0",
-		Title:        "planning release",
-		Zone:         zone.Secure,
-		State:        delivery.ReleasePlanning,
-		ReleaseDate:  "2026-12-06",
-		TestSchedule: []delivery.TestMilestone{{MilestoneID: "m1", Title: "smoke", Status: delivery.MilestonePending}},
-		Deployment:   delivery.DeploymentPlan{Environment: "staging", RollbackRef: "v0.8.0"},
+		ReleaseID:     "REL-PLAN-1",
+		Version:       "v0.9.0",
+		Title:         "planning release",
+		Zone:          zone.Secure,
+		State:         delivery.ReleaseTesting,
+		ReleaseDate:   "2026-12-06",
+		IncludedCases: []string{"CASE-REL-INC"},
+		IncludedIssue: []string{"ISS-INC"},
+		TestSchedule:  []delivery.TestMilestone{{MilestoneID: "m1", Title: "smoke", Status: delivery.MilestonePending}},
+		Deployment:    delivery.DeploymentPlan{Environment: "staging", RollbackRef: "v0.8.0"},
 	}); err != nil {
 		t.Fatalf("PlanRelease planning: %v", err)
 	}
-	if _, err := s.SetReleaseArchived(ctx, "REL-PLAN-1", true); err == nil {
-		t.Fatalf("expected error archiving non-finalized release")
+	planArch, err := s.SetReleaseArchived(ctx, "REL-PLAN-1", true)
+	if err != nil {
+		t.Fatalf("expected non-finalized release standalone archive to succeed, got: %v", err)
+	}
+	if !planArch.Archived || !s.GetReleaseArchive("REL-PLAN-1", zone.Secure, zone.Secure).Archived {
+		t.Fatalf("expected REL-PLAN-1 archived")
+	}
+	if s.GetCaseArchive("CASE-REL-INC", zone.Secure, zone.Secure).Archived || s.GetIssueArchive("ISS-INC", zone.Secure, zone.Secure).Archived {
+		t.Fatalf("non-finalized release archive must NOT cascade to linked cases or issues")
+	}
+	if _, err := s.SetReleaseArchived(ctx, "REL-PLAN-1", false); err != nil {
+		t.Fatalf("unarchive REL-PLAN-1: %v", err)
+	}
+	if s.GetReleaseArchive("REL-PLAN-1", zone.Secure, zone.Secure).Archived {
+		t.Fatalf("expected REL-PLAN-1 unarchived")
+	}
+
+	// In-flight (deploying) release MUST still reject archive.
+	inFlightRel := delivery.Release{
+		ReleaseID:   "REL-DEPLOYING-1",
+		Version:     "v0.9.1",
+		Title:       "deploying release",
+		Zone:        zone.Secure,
+		State:       delivery.ReleaseDeploying,
+		ReleaseDate: "2026-12-06",
+		Deployment:  delivery.DeploymentPlan{Environment: "production", RollbackRef: "v0.8.0"},
+	}
+	if _, err := store.AppendGlobal(ctx, zone.Secure, coreledger.Event{
+		Type:  coreledger.ReleasePlanned,
+		Zone:  zone.Secure,
+		Actor: coreledger.Actor{Kind: "manager", ID: "test"},
+		Data:  mustJSONArchive(t, inFlightRel),
+	}); err != nil {
+		t.Fatalf("AppendGlobal deploying release: %v", err)
+	}
+	if _, err := s.SetReleaseArchived(ctx, "REL-DEPLOYING-1", true); err == nil {
+		t.Fatalf("expected error archiving in-flight deploying release")
 	}
 
 	// Finalized (released) release.

@@ -249,8 +249,11 @@ func (s *Service) archiveLinkedIssues(ctx context.Context, z zone.Zone, archived
 	return nil
 }
 
-// SetReleaseArchived persists the reversible archive flag for a finalized Release and cascades
-// archive/unarchive to all linked Cases, Issues, and Feedbacks.
+// SetReleaseArchived persists the reversible archive flag for a Release.
+// Finalized (released / rolled_back) releases cascade archive/unarchive to all linked Cases,
+// Issues, and Feedbacks. Non-finalized releases (planning / testing / ready_for_deploy / rollback_failed)
+// are archived standalone without cascading so linked cases remain active for replacement releases.
+// In-flight releases (deploying / rolling_back) cannot be archived.
 func (s *Service) SetReleaseArchived(ctx context.Context, releaseID string, archived bool) (ReleaseArchiveMeta, error) {
 	s.archiveMu.Lock()
 	defer s.archiveMu.Unlock()
@@ -269,9 +272,10 @@ func (s *Service) SetReleaseArchived(ctx context.Context, releaseID string, arch
 	if err := s.checkZoneAllowedByTier(rel.Zone); err != nil {
 		return ReleaseArchiveMeta{}, err
 	}
-	if archived && rel.State != delivery.ReleaseReleased && rel.State != delivery.ReleaseRolledBack {
-		return ReleaseArchiveMeta{}, errors.New("archive requires a finalized (released or rolled_back) release")
+	if archived && (rel.State == delivery.ReleaseDeploying || rel.State == delivery.ReleaseRollingBack) {
+		return ReleaseArchiveMeta{}, errors.New("cannot archive a release while deployment or rollback is in flight")
 	}
+	isFinalized := rel.State == delivery.ReleaseReleased || rel.State == delivery.ReleaseRolledBack
 
 	meta := ReleaseArchiveMeta{
 		ReleaseID: rel.ReleaseID,
@@ -281,9 +285,11 @@ func (s *Service) SetReleaseArchived(ctx context.Context, releaseID string, arch
 		meta.ArchivedAt = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	if err := s.cascadeArchiveForRelease(ctx, rel, archived); err != nil {
-		s.notifyRuntimeChange(rel.Zone)
-		return ReleaseArchiveMeta{}, err
+	if isFinalized {
+		if err := s.cascadeArchiveForRelease(ctx, rel, archived); err != nil {
+			s.notifyRuntimeChange(rel.Zone)
+			return ReleaseArchiveMeta{}, err
+		}
 	}
 	memKey := string(rel.Zone) + "/" + rel.ReleaseID
 	s.inquiryMu.Lock()

@@ -348,7 +348,7 @@ func (s *Service) ReconcileAllScriptReceipts(ctx context.Context) ([]delivery.Re
 	var updated []delivery.Release
 	var errs []error
 	for _, rel := range rels {
-		if !rel.State.CanUpdateMilestones() {
+		if !rel.State.CanUpdateMilestones() || s.GetReleaseArchive(rel.ReleaseID, zone.Secure, rel.Zone).Archived {
 			continue
 		}
 		hasRunningScript := false
