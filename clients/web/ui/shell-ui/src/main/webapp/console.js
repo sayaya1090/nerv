@@ -866,7 +866,8 @@
         : (menu.id === "seats" && curAppPath.startsWith("/seats/") ? decodeURIComponent(curAppPath.slice(7))
         : (menu.id === "releases" && curAppPath.startsWith("/releases/") ? curAppPath.slice(10) : ""));
       const reportQuery = menu.id==="cases" && detail ? "&report_case="+encodeURIComponent(detail) : "";
-      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+reportQuery),screen(menu.id)]);
+      const releaseQuery = menu.id==="releases" ? (opts.forceExternalRefresh ? "&refresh=1" : "&async=1") : "";
+      const [body, draw] = await Promise.all([request("/api/"+route+"?zone="+zone+reportQuery+releaseQuery),screen(menu.id)]);
       if (page !== version) return;
       hideProgress();
       const nextIdx = menus.findIndex(m => m.id === menu.id);
@@ -881,6 +882,9 @@
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
+        if (menu.id === "releases" && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
+          queueRefresh(1500);
+        }
       }
         queueRefresh(300);
         return;
@@ -950,6 +954,9 @@
         navInFlight = false;
         hideProgress();
         syncDockRouteContext();
+        if (menu.id === "releases" && body?.external_refreshing && !$("stream")?.classList.contains("live")) {
+          queueRefresh(1500);
+        }
       }
     } catch (err) { if (version === page) { navInFlight = false; hideProgress(); fail(err); } }
   }
@@ -1037,7 +1044,7 @@
       }
       if (opts.livePulse && lastMenuId === "settings") drawMenu();
       else {
-        await render({silent: opts.silent !== false, livePulse: Boolean(opts.livePulse), refreshing:true});
+        await render({silent: opts.silent !== false, livePulse: Boolean(opts.livePulse), refreshing:true, forceExternalRefresh: Boolean(opts.forceExternalRefresh)});
       }
       if (opts.livePulse && $("stream").classList.contains("live")) {
         $("stream").textContent = t("shell.stream.updated","실시간 연결 - 방금 갱신");
@@ -5705,7 +5712,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     if (settingsBtn) settingsBtn.addEventListener("click", openSettings);
     const mobSettingsBtn = $("mobile-settings");
     if (mobSettingsBtn) mobSettingsBtn.addEventListener("click", openSettings);
-    $("refresh").onclick=refresh;
+    $("refresh").onclick=()=>refresh({silent:false, forceExternalRefresh:true});
     $("cancel").onclick=()=>closeConfirm();
     $("confirm").addEventListener("close",()=>{pending=null;});
     $("apply").onclick=submitDecision;

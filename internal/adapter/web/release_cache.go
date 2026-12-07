@@ -1,0 +1,308 @@
+package web
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/zone"
+)
+
+const (
+	defaultReleaseExternalCacheTTL    = 45 * time.Second
+	releaseExternalRefreshTimeout     = 25 * time.Second
+	releaseExternalMaxConcurrentRels  = 4
+)
+
+type releaseExternalSnapshot struct {
+	Fingerprint  string
+	FetchedAt    time.Time
+	CIReport     *delivery.ReleaseCIReport
+	PRReport     *delivery.ReleasePRReport
+	GitOpsReport *delivery.ReleaseGitOpsReport
+	CanaryReport *delivery.ReleaseCanaryReport
+}
+
+type releaseExternalTarget struct {
+	Release  delivery.Release
+	Archived bool
+}
+
+type releaseExternalCache struct {
+	mu       sync.Mutex
+	ttl      time.Duration
+	entries  map[string]releaseExternalSnapshot
+	inflight map[string]bool
+}
+
+func newReleaseExternalCache(ttl time.Duration) *releaseExternalCache {
+	if ttl <= 0 {
+		ttl = defaultReleaseExternalCacheTTL
+	}
+	return &releaseExternalCache{
+		ttl:      ttl,
+		entries:  make(map[string]releaseExternalSnapshot),
+		inflight: make(map[string]bool),
+	}
+}
+
+func releaseExternalCacheKey(z zone.Zone, releaseID string) string {
+	return string(z) + ":" + releaseID
+}
+
+func releaseExternalFingerprint(rel delivery.Release, archived bool) string {
+	var b strings.Builder
+	b.WriteString(string(rel.State))
+	b.WriteByte('|')
+	if archived {
+		b.WriteString("arch")
+	}
+	b.WriteByte('|')
+	b.WriteString(strings.TrimSpace(rel.Deployment.CandidateSHA))
+	b.WriteByte('|')
+	b.WriteString(strings.TrimSpace(rel.Deployment.Connector))
+	b.WriteByte('|')
+	b.WriteString(strings.TrimSpace(rel.Deployment.GitOpsApp))
+	b.WriteByte('|')
+	b.WriteString(strings.TrimSpace(rel.Deployment.CanaryConnector))
+	b.WriteByte('|')
+	b.WriteString(strings.Join(rel.IncludedCases, ","))
+	b.WriteByte('|')
+	b.WriteString(strconv.Itoa(len(rel.TestDispatches)))
+	b.WriteByte('|')
+	b.WriteString(strings.TrimSpace(rel.Deployment.DeployedAt))
+	return b.String()
+}
+
+// releaseExternalProbes decides which external API probes are needed for a release.
+// Archived releases skip all live external queries. Already finalized (released/rolled_back)
+// releases skip CI and PR polling so historical releases never block /api/releases.
+func releaseExternalProbes(rel delivery.Release, archived bool) (wantCI, wantPR, wantGitOps, wantCanary bool) {
+	if archived {
+		return false, false, false, false
+	}
+	if rel.State == delivery.ReleaseReleased || rel.State == delivery.ReleaseRolledBack {
+		wantGitOps = strings.TrimSpace(rel.Deployment.GitOpsApp) != ""
+		wantCanary = rel.State == delivery.ReleaseReleased && strings.TrimSpace(rel.Deployment.CanaryConnector) != ""
+		return false, false, wantGitOps, wantCanary
+	}
+	wantCI = strings.TrimSpace(rel.Deployment.CandidateSHA) != ""
+	wantPR = len(rel.IncludedCases) > 0
+	wantGitOps = true
+	wantCanary = strings.TrimSpace(rel.Deployment.DeployedAt) != ""
+	return wantCI, wantPR, wantGitOps, wantCanary
+}
+
+func (s *Server) fetchReleaseExternalSnapshot(ctx context.Context, z zone.Zone, target releaseExternalTarget, preloaded map[string]*caseflow.Case) releaseExternalSnapshot {
+	rel := target.Release
+	snap := releaseExternalSnapshot{
+		Fingerprint: releaseExternalFingerprint(rel, target.Archived),
+		FetchedAt:   time.Now().UTC(),
+	}
+	wantCI, wantPR, wantGitOps, wantCanary := releaseExternalProbes(rel, target.Archived)
+	if !wantCI && !wantPR && !wantGitOps && !wantCanary {
+		return snap
+	}
+
+	var wg sync.WaitGroup
+	if wantCI {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if rep, err := s.svc.InspectCommitCI(ctx, rel, rel.Deployment.CandidateSHA, z); err == nil && rep != nil {
+				snap.CIReport = rep
+			}
+		}()
+	}
+	if wantPR {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			snap.PRReport = s.svc.InspectReleasePRsWithCases(ctx, rel, preloaded)
+		}()
+	}
+	if wantGitOps {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if rep, err := s.svc.InspectAppGitOps(ctx, rel, z); err == nil && rep != nil {
+				snap.GitOpsReport = rep
+			}
+		}()
+	}
+	if wantCanary {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if rep, err := s.svc.InspectPlanCanary(ctx, rel, z); err == nil && rep != nil {
+				snap.CanaryReport = rep
+			}
+		}()
+	}
+	wg.Wait()
+	return snap
+}
+
+func (s *Server) invalidateReleaseExternalCache(releaseID string) {
+	if s == nil || s.releaseExtCache == nil {
+		return
+	}
+	id := strings.TrimSpace(releaseID)
+	s.releaseExtCache.mu.Lock()
+	defer s.releaseExtCache.mu.Unlock()
+	if id == "" {
+		clear(s.releaseExtCache.entries)
+		return
+	}
+	delete(s.releaseExtCache.entries, releaseExternalCacheKey(zone.Secure, id))
+	delete(s.releaseExtCache.entries, releaseExternalCacheKey(zone.Open, id))
+}
+
+func (s *Server) resolveReleaseExternalSnapshots(
+	ctx context.Context,
+	z zone.Zone,
+	targets []releaseExternalTarget,
+	preloaded map[string]*caseflow.Case,
+	asyncMode bool,
+	forceRefresh bool,
+) (map[string]releaseExternalSnapshot, bool) {
+	result := make(map[string]releaseExternalSnapshot, len(targets))
+	if len(targets) == 0 {
+		return result, false
+	}
+	cache := s.releaseExtCache
+	if cache == nil {
+		cache = newReleaseExternalCache(defaultReleaseExternalCacheTTL)
+	}
+	now := time.Now().UTC()
+	var toFetch []releaseExternalTarget
+
+	cache.mu.Lock()
+	for _, t := range targets {
+		wantCI, wantPR, wantGitOps, wantCanary := releaseExternalProbes(t.Release, t.Archived)
+		if !wantCI && !wantPR && !wantGitOps && !wantCanary {
+			continue
+		}
+		key := releaseExternalCacheKey(z, t.Release.ReleaseID)
+		fp := releaseExternalFingerprint(t.Release, t.Archived)
+		entry, ok := cache.entries[key]
+		if !forceRefresh && ok && entry.Fingerprint == fp && now.Sub(entry.FetchedAt) < cache.ttl {
+			result[t.Release.ReleaseID] = entry
+			continue
+		}
+		if asyncMode && !forceRefresh && ok {
+			// Stale-while-revalidate: serve stale snapshot immediately while refreshing in background.
+			result[t.Release.ReleaseID] = entry
+		}
+		toFetch = append(toFetch, t)
+	}
+	cache.mu.Unlock()
+
+	if len(toFetch) == 0 {
+		return result, false
+	}
+
+	if asyncMode && !forceRefresh {
+		s.triggerAsyncReleaseExternalRefresh(z, toFetch, preloaded)
+		return result, true
+	}
+
+	// Synchronous parallel fetch (bounded concurrency) for default API callers and explicit force refresh.
+	fetched := s.fetchReleaseExternalBatch(ctx, z, toFetch, preloaded)
+	cache.mu.Lock()
+	for id, snap := range fetched {
+		cache.entries[releaseExternalCacheKey(z, id)] = snap
+		result[id] = snap
+	}
+	cache.mu.Unlock()
+	return result, false
+}
+
+func (s *Server) fetchReleaseExternalBatch(
+	ctx context.Context,
+	z zone.Zone,
+	targets []releaseExternalTarget,
+	preloaded map[string]*caseflow.Case,
+) map[string]releaseExternalSnapshot {
+	out := make(map[string]releaseExternalSnapshot, len(targets))
+	var mu sync.Mutex
+	sem := make(chan struct{}, releaseExternalMaxConcurrentRels)
+	var wg sync.WaitGroup
+	for _, target := range targets {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(t releaseExternalTarget) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			snap := s.fetchReleaseExternalSnapshot(ctx, z, t, preloaded)
+			mu.Lock()
+			out[t.Release.ReleaseID] = snap
+			mu.Unlock()
+		}(target)
+	}
+	wg.Wait()
+	return out
+}
+
+func (s *Server) triggerAsyncReleaseExternalRefresh(
+	z zone.Zone,
+	targets []releaseExternalTarget,
+	preloaded map[string]*caseflow.Case,
+) {
+	cache := s.releaseExtCache
+	if cache == nil || len(targets) == 0 {
+		return
+	}
+	var pending []releaseExternalTarget
+	cache.mu.Lock()
+	for _, t := range targets {
+		key := releaseExternalCacheKey(z, t.Release.ReleaseID)
+		if cache.inflight[key] {
+			continue
+		}
+		cache.inflight[key] = true
+		pending = append(pending, t)
+	}
+	cache.mu.Unlock()
+	if len(pending) == 0 {
+		return
+	}
+
+	// Shallow-copy preloaded map so background goroutine doesn't share map references with request handler.
+	casesCopy := make(map[string]*caseflow.Case, len(preloaded))
+	for k, v := range preloaded {
+		casesCopy[k] = v
+	}
+
+	parentCtx := s.bgCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		defer func() {
+			cache.mu.Lock()
+			for _, t := range pending {
+				delete(cache.inflight, releaseExternalCacheKey(z, t.Release.ReleaseID))
+			}
+			cache.mu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(parentCtx, releaseExternalRefreshTimeout)
+		defer cancel()
+		fetched := s.fetchReleaseExternalBatch(ctx, z, pending, casesCopy)
+		if ctx.Err() != nil && len(fetched) == 0 {
+			return
+		}
+		cache.mu.Lock()
+		for id, snap := range fetched {
+			cache.entries[releaseExternalCacheKey(z, id)] = snap
+		}
+		cache.mu.Unlock()
+		s.notifyReleaseCI(z)
+	}()
+}
