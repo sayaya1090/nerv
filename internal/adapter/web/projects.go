@@ -314,6 +314,9 @@ func (s *Server) RecoverReleaseTests(ctx context.Context) error {
 		return errors.Join(recoveryErr, err)
 	}
 	for _, rel := range rels {
+		if s.svc.GetReleaseArchive(rel.ReleaseID, zone.Secure, rel.Zone).Archived {
+			continue
+		}
 		if releaseHasActiveCITests(rel) {
 			s.watchReleaseTests(rel.ReleaseID)
 		}

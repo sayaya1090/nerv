@@ -4655,7 +4655,7 @@ func (s *Server) watchReleaseTests(releaseID string) {
 				continue
 			}
 			rel, ok := rels[releaseID]
-			if !ok {
+			if !ok || s.svc.GetReleaseArchive(rel.ReleaseID, zone.Secure, rel.Zone).Archived {
 				cancel()
 				return
 			}

@@ -276,6 +276,9 @@ func (s *Service) RecoverReleaseTests(ctx context.Context) error {
 	}
 	for _, id := range slices.Sorted(maps.Keys(rels)) {
 		r := rels[id]
+		if s.GetReleaseArchive(r.ReleaseID, zone.Secure, r.Zone).Archived {
+			continue
+		}
 		if r.State.CanDeploy() && slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool { return m.Trigger == "dispatch" }) {
 			if err := s.StartReleaseTests(ctx, id, false); err != nil {
 				failures = append(failures, fmt.Errorf("%s: %w", id, err))
