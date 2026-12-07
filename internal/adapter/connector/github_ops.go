@@ -295,6 +295,60 @@ func (g *GitHubConnector) SetIssuePinned(ctx context.Context, number int, pinned
 	return res, nil
 }
 
+// GetPullRequestSummary fetches only the lightweight PR metadata endpoint
+// (1 HTTP call instead of 4), omitting diff files, reviews, and inline comments.
+func (g *GitHubConnector) GetPullRequestSummary(ctx context.Context, number int) (port.GitHubPRDetail, error) {
+	if number <= 0 {
+		return port.GitHubPRDetail{}, errors.New("positive PR number is required")
+	}
+	prURL := fmt.Sprintf("%s/repos/%s/pulls/%d", g.prof.APIBaseURL, g.prof.Repo, number)
+	var rawPR struct {
+		Number             int       `json:"number"`
+		Title              string    `json:"title"`
+		Body               string    `json:"body"`
+		State              string    `json:"state"`
+		Draft              bool      `json:"draft"`
+		Merged             bool      `json:"merged"`
+		Mergeable          *bool     `json:"mergeable"`
+		HTMLURL            string    `json:"html_url"`
+		User               ghUser    `json:"user"`
+		Labels             []ghLabel `json:"labels"`
+		Assignees          []ghUser  `json:"assignees"`
+		RequestedReviewers []ghUser  `json:"requested_reviewers"`
+		Head               struct {
+			Ref string `json:"ref"`
+			SHA string `json:"sha"`
+		} `json:"head"`
+		Base struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
+	}
+	if err := g.doJSON(ctx, http.MethodGet, prURL, nil, &rawPR); err != nil {
+		return port.GitHubPRDetail{}, err
+	}
+	detail := port.GitHubPRDetail{
+		Number:    rawPR.Number,
+		Title:     rawPR.Title,
+		Body:      rawPR.Body,
+		State:     rawPR.State,
+		Draft:     rawPR.Draft,
+		Merged:    rawPR.Merged,
+		Mergeable: rawPR.Mergeable,
+		URL:       rawPR.HTMLURL,
+		Author:    rawPR.User.Login,
+		HeadRef:   rawPR.Head.Ref,
+		HeadSHA:   rawPR.Head.SHA,
+		BaseRef:   rawPR.Base.Ref,
+	}
+	for _, l := range rawPR.Labels {
+		detail.Labels = append(detail.Labels, l.Name)
+	}
+	for _, a := range rawPR.Assignees {
+		detail.Assignees = append(detail.Assignees, a.Login)
+	}
+	return detail, nil
+}
+
 func (g *GitHubConnector) GetPullRequestDetail(ctx context.Context, number int) (port.GitHubPRDetail, error) {
 	if number <= 0 {
 		return port.GitHubPRDetail{}, errors.New("positive PR number is required")

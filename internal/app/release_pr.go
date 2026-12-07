@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -216,15 +217,32 @@ func summarizePRCI(checks []delivery.CIWorkflowCheck) (string, string) {
 // InspectReleasePRs inspects live Pull Request states (open/merged/closed, mergeable/conflict, CI status)
 // for all Cases included in rel. Returns nil when no included Case has a linked PR.
 func (s *Service) InspectReleasePRs(ctx context.Context, rel delivery.Release) *delivery.ReleasePRReport {
+	return s.InspectReleasePRsWithCases(ctx, rel, nil)
+}
+
+// InspectReleasePRsWithCases inspects live Pull Request states in parallel using optional preloaded cases
+// to avoid redundant ledger disk replays across multiple releases.
+func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.Release, preloaded map[string]*caseflow.Case) *delivery.ReleasePRReport {
 	if len(rel.IncludedCases) == 0 {
 		return nil
 	}
-	var items []delivery.ReleasePRStatus
+	type prJob struct {
+		caseID string
+		pr     caseflow.CasePullRequest
+	}
+	var jobs []prJob
 	seenGlobal := make(map[string]bool)
 	for _, cid := range rel.IncludedCases {
-		c, err := s.LoadCase(ctx, cid)
-		if err != nil || c == nil {
-			continue
+		var c *caseflow.Case
+		if preloaded != nil {
+			c = preloaded[cid]
+		}
+		if c == nil {
+			var err error
+			c, err = s.LoadCase(ctx, cid)
+			if err != nil || c == nil {
+				continue
+			}
 		}
 		if rel.Zone == zone.Open && c.Zone != zone.Open {
 			continue
@@ -239,9 +257,25 @@ func (s *Service) InspectReleasePRs(ctx context.Context, rel delivery.Release) *
 				continue
 			}
 			seenGlobal[dedupKey] = true
-
+			jobs = append(jobs, prJob{caseID: c.ID, pr: pr})
+		}
+	}
+	if len(jobs) == 0 {
+		return nil
+	}
+	items := make([]delivery.ReleasePRStatus, len(jobs))
+	const maxPRConcurrency = 6
+	sem := make(chan struct{}, maxPRConcurrency)
+	var wg sync.WaitGroup
+	for idx, job := range jobs {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, j prJob) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			pr := j.pr
 			st := delivery.ReleasePRStatus{
-				CaseID:     c.ID,
+				CaseID:     j.caseID,
 				Connector:  strings.TrimSpace(pr.Connector),
 				Repo:       strings.TrimSpace(pr.Repo),
 				Number:     pr.Number,
@@ -255,18 +289,28 @@ func (s *Service) InspectReleasePRs(ctx context.Context, rel delivery.Release) *
 			conn, ops, ok := s.resolveGitHubOpsConnector(rel, pr.Connector, pr.Repo)
 			if !ok {
 				st.Error = "연결된 GitHub 커넥터를 찾을 수 없습니다"
-				items = append(items, st)
-				continue
+				items[i] = st
+				return
 			}
 			st.Connector = conn.Name()
 			if st.Repo == "" {
 				st.Repo = strings.TrimSpace(conn.Target())
 			}
-			detail, err := ops.GetPullRequestDetail(ctx, pr.Number)
+			var (
+				detail port.GitHubPRDetail
+				err    error
+			)
+			if summaryOps, ok := ops.(interface {
+				GetPullRequestSummary(ctx context.Context, number int) (port.GitHubPRDetail, error)
+			}); ok {
+				detail, err = summaryOps.GetPullRequestSummary(ctx, pr.Number)
+			} else {
+				detail, err = ops.GetPullRequestDetail(ctx, pr.Number)
+			}
 			if err != nil {
 				st.Error = err.Error()
-				items = append(items, st)
-				continue
+				items[i] = st
+				return
 			}
 			st.Title = firstNonEmptyString(strings.TrimSpace(detail.Title), st.Title)
 			st.URL = firstNonEmptyString(strings.TrimSpace(detail.URL), st.URL)
@@ -291,9 +335,10 @@ func (s *Service) InspectReleasePRs(ctx context.Context, rel delivery.Release) *
 					}
 				}
 			}
-			items = append(items, st)
-		}
+			items[i] = st
+		}(idx, job)
 	}
+	wg.Wait()
 	if len(items) == 0 {
 		return nil
 	}

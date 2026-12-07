@@ -145,10 +145,11 @@ type Server struct {
 	bgCtx       context.Context
 	bgCancel    context.CancelFunc
 	bgWG        sync.WaitGroup
-	ciWatchMu   sync.Mutex
-	ciWatching  map[string]bool
-	subMu       sync.Mutex
-	stream      *streamHub
+	ciWatchMu       sync.Mutex
+	ciWatching      map[string]bool
+	releaseExtCache *releaseExternalCache
+	subMu           sync.Mutex
+	stream          *streamHub
 
 	mux *http.ServeMux
 }
@@ -281,6 +282,7 @@ func NewServer(svc *app.Service, store port.LedgerStore, cfg Config) (*Server, e
 		bgCtx:                bgCtx,
 		bgCancel:             bgCancel,
 		ciWatching:           make(map[string]bool),
+		releaseExtCache:      newReleaseExternalCache(defaultReleaseExternalCacheTTL),
 		stream:               newStreamHub(cfg.StreamTicketTTL),
 		mux:                  http.NewServeMux(),
 	}
@@ -1950,6 +1952,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		ExternalLinks []delivery.ExternalLink `json:"external_links,omitempty"`
 	}
 	visibleCases := make(map[string]bool)
+	loadedCases := make(map[string]*caseflow.Case)
 	caseLinksByID := make(map[string][]delivery.ExternalLink)
 	var caseList []caseSummary
 	if caseIDs, cErr := s.store.ListCases(r.Context()); cErr == nil {
@@ -1959,6 +1962,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			visibleCases[c.ID] = true
+			loadedCases[c.ID] = c
 			cLinks := s.svc.ResolveCaseExternalLinks(c, issues, origins, z)
 			caseLinksByID[c.ID] = cLinks
 			repoID := ""
@@ -2028,6 +2032,22 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		relIDs = append(relIDs, id)
 	}
 	slices.Sort(relIDs)
+
+	relArchiveByID := make(map[string]app.ReleaseArchiveMeta, len(relIDs))
+	extTargets := make([]releaseExternalTarget, 0, len(relIDs))
+	for _, id := range relIDs {
+		rel := rels[id]
+		relArch := s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone)
+		relArchiveByID[id] = relArch
+		extTargets = append(extTargets, releaseExternalTarget{
+			Release:  rel,
+			Archived: relArch.Archived,
+		})
+	}
+	asyncMode := r.URL.Query().Get("async") == "1"
+	forceRefresh := r.URL.Query().Get("refresh") == "1"
+	extSnapshots, extRefreshing := s.resolveReleaseExternalSnapshots(r.Context(), z, extTargets, loadedCases, asyncMode, forceRefresh)
+
 	out := make([]releaseView, 0, len(relIDs))
 	visibleRels := make(map[string]bool, len(relIDs))
 	for _, id := range relIDs {
@@ -2051,14 +2071,14 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		for _, cid := range rel.IncludedCases {
 			addUniq(caseLinksByID[cid])
 		}
-		var ciRep *delivery.ReleaseCIReport
-		if rep, ciErr := s.svc.InspectCommitCI(r.Context(), rel, rel.Deployment.CandidateSHA, z); ciErr == nil && rep != nil {
-			ciRep = rep
-			shortSHA := rep.CandidateSHA
+		extSnap := extSnapshots[rel.ReleaseID]
+		ciRep := extSnap.CIReport
+		if ciRep != nil {
+			shortSHA := ciRep.CandidateSHA
 			if len(shortSHA) > 7 {
 				shortSHA = shortSHA[:7]
 			}
-			for _, chk := range rep.Checks {
+			for _, chk := range ciRep.Checks {
 				if chk.RunURL != "" {
 					addUniq([]delivery.ExternalLink{{
 						Provider: chk.Provider,
@@ -2073,23 +2093,17 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		if rel.State.CanDeploy() {
 			rel.ProjectCIMilestones(ciRep)
 		}
-		var goRep *delivery.ReleaseGitOpsReport
-		if rep, goErr := s.svc.InspectAppGitOps(r.Context(), rel, z); goErr == nil && rep != nil {
-			goRep = rep
-			if rep.AppURL != "" {
-				addUniq([]delivery.ExternalLink{{
-					Provider: "argocd",
-					Kind:     "gitops",
-					Ref:      "argocd:" + rep.Application,
-					Label:    fmt.Sprintf("Argo CD %s (%s/%s)", rep.Application, rep.SyncStatus, rep.HealthStatus),
-					URL:      rep.AppURL,
-				}})
-			}
+		goRep := extSnap.GitOpsReport
+		if goRep != nil && goRep.AppURL != "" {
+			addUniq([]delivery.ExternalLink{{
+				Provider: "argocd",
+				Kind:     "gitops",
+				Ref:      "argocd:" + goRep.Application,
+				Label:    fmt.Sprintf("Argo CD %s (%s/%s)", goRep.Application, goRep.SyncStatus, goRep.HealthStatus),
+				URL:      goRep.AppURL,
+			}})
 		}
-		var canRep *delivery.ReleaseCanaryReport
-		if rep, canErr := s.svc.InspectPlanCanary(r.Context(), rel, z); canErr == nil && rep != nil {
-			canRep = rep
-		}
+		canRep := extSnap.CanaryReport
 		relPubDocs := pubByRel[rel.ReleaseID]
 		for _, pd := range relPubDocs {
 			if pd.URL != "" {
@@ -2115,7 +2129,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		prRep := s.svc.InspectReleasePRs(r.Context(), rel)
+		prRep := extSnap.PRReport
 		readiness := rel.CheckReadiness(issues, resolved)
 		stageReadiness := s.computeStageReadiness(rel, issues, resolved)
 		if rel.State.CanDeploy() && prRep != nil {
@@ -2128,7 +2142,7 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 				stageReadiness[stID] = stRep
 			}
 		}
-		relArch := s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone)
+		relArch := relArchiveByID[id]
 		out = append(out, releaseView{
 			Release:                 rel,
 			Readiness:               readiness,
@@ -2220,25 +2234,27 @@ func (s *Server) handleReleases(w http.ResponseWriter, r *http.Request) {
 		}
 		slices.Sort(seatIDs)
 	}
+	projects := s.svc.ListProjects(z)
 	writeNoStoreJSON(w, http.StatusOK, map[string]any{
-		"zone":               z,
-		"releases":           out,
-		"issues":             issViews,
-		"feedbacks":          fbViews,
-		"cases":              caseList,
-		"connectors":         zoneConns,
-		"projects":           s.svc.ListProjects(z),
-		"release_targets":    s.releaseTargetDefaults(r.Context(), s.svc.ListProjects(z), rels, z),
-		"workspaces":         s.svc.Workspaces(),
-		"workspace_contexts": workspaceContexts(s.svc.Workspaces(), z),
-		"target_projects":    targetProjectMap(s.svc.Workspaces(), z),
-		"seat_ids":           seatIDs,
-		"release_planners":   planners,
-		"repo_heads":         repoHeads,
-		"today":              todayStr,
-		"next_release_id":    nextRelID,
-		"next_version":       nextVersion,
-		"has_connector_ci":   s.svc.HasLatestWorkflowConnectors(z),
+		"zone":                z,
+		"releases":            out,
+		"issues":              issViews,
+		"feedbacks":           fbViews,
+		"cases":               caseList,
+		"connectors":          zoneConns,
+		"projects":            projects,
+		"release_targets":     s.releaseTargetDefaults(r.Context(), projects, rels, z),
+		"workspaces":          s.svc.Workspaces(),
+		"workspace_contexts":  workspaceContexts(s.svc.Workspaces(), z),
+		"target_projects":     targetProjectMap(s.svc.Workspaces(), z),
+		"seat_ids":            seatIDs,
+		"release_planners":    planners,
+		"repo_heads":          repoHeads,
+		"today":               todayStr,
+		"next_release_id":     nextRelID,
+		"next_version":        nextVersion,
+		"has_connector_ci":    s.svc.HasLatestWorkflowConnectors(z),
+		"external_refreshing": extRefreshing,
 	})
 }
 
@@ -2308,6 +2324,7 @@ func (s *Server) handleDeployRelease(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
+	s.invalidateReleaseExternalCache(releaseID)
 	if rel.State == delivery.ReleaseDeploying {
 		s.NotifyZone(rel.Zone)
 		writeNoStoreJSON(w, http.StatusAccepted, map[string]any{"released": false, "release": rel})
@@ -2358,6 +2375,7 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
+	s.invalidateReleaseExternalCache(releaseID)
 	if res.UpdatedSHA && res.TestDispatchError == "" && strings.TrimSpace(res.CandidateSHA) != "" &&
 		(strings.TrimSpace(res.Release.ProjectID) != "" || len(res.Release.TargetIDs) > 0) {
 		s.watchReleaseTests(res.Release.ReleaseID)
@@ -4427,6 +4445,7 @@ func (s *Server) handleUpdateReleasePlan(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, status, err.Error())
 		return
 	}
+	s.invalidateReleaseExternalCache(releaseID)
 	s.broadcastSSE(zone.Secure)
 	if updated.Zone == zone.Open {
 		s.broadcastSSE(zone.Open)
