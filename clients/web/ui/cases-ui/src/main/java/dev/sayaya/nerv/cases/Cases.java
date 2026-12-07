@@ -2345,26 +2345,92 @@ public class Cases implements EntryPoint {
 
     private void renderAutonomousSolvePanel(HTMLElement cardEl, String caseId, JSONObject row, JSONObject payload) {
         String caseZone = str(row, "zone").isEmpty() ? "secure" : str(row, "zone");
+        String state = str(row, "state").trim();
+        boolean isAborted = bool(row, "aborted");
+        boolean isCompleted = "verified".equals(state) || "closed".equals(state);
+        boolean isRunning = "cell_running".equals(state);
+        boolean compactFold = !isAborted && (isRunning || isCompleted);
+
         List<JSONObject> compatibleSeats = compatibleSeatsForCase(payload, caseZone);
         String assignedSeat = str(row, "assigned_seat");
-        String assignedSess = str(row, "assigned_session");
         String[] seatAndDel = resolveDefaultSeatAndDelegate(compatibleSeats, assignedSeat);
         final String defaultSeat = seatAndDel[0];
+        String defaultSolveSess = sessionForSeat(row, payload, defaultSeat);
+        String initDefaultBranch = resolveDefaultBranchForSeat(payload, defaultSeat);
 
-        // Primary Autonomous Agent Solve Box (direct end-to-end execution without prompt doctoring or manual Pact JSON)
         HTMLElement solveBox = add(cardEl, "div", "");
-        solveBox.className = "inquiry-box autonomous-solve-box";
-        HTMLElement solveHead = add(solveBox, "div", "");
-        solveHead.className = "inquiry-head";
-        HTMLElement sh3 = add(solveHead, "h3", "");
-        Icons.inline(sh3, Icons.ROCKET_SOLID);
-        add(sh3, "span", Labels.t("cases.solveHead", "담당 에이전트 자율 수행 (끝까지 해결)"));
-        add(solveBox, "p", Labels.t("cases.solveLead",
-                "별도의 가공 프롬프트나 수동 실행 계획(Pact) 없이 케이스 목표 원문을 담당 에이전트에게 그대로 전달해 끝까지 수행하고, 에이전트가 작성하는 투두(Todo) 목록을 진행 단계로 실시간 반영합니다."))
-                .className = "steering-lead";
+        solveBox.className = "inquiry-box autonomous-solve-box" + (compactFold ? " is-compact" : "");
 
-        HTMLElement solveGrid = add(solveBox, "div", "");
-        solveGrid.className = "form-grid";
+        // Helper to render protected-path status pill or action button into a target row.
+        java.util.function.Consumer<HTMLElement> appendProtectedPathControl = target -> {
+            if (!"secure".equals(caseZone) || isAborted || isCompleted) return;
+            if (bool(row, "protected_paths_allowed")) {
+                HTMLElement badge = add(target, "span", "");
+                badge.className = "case-protected-pill";
+                badge.setAttribute("title", Labels.t("cases.protectedAllowed", "보호 경로 쓰기 승인됨 (.github 등)"));
+                Icons.inline(badge, Icons.SHIELD_CHECK_SOLID);
+                badge.appendChild(DomGlobal.document.createTextNode(Labels.t("cases.protectedAllowedShort", "보호 경로 승인됨")));
+            } else if (bool(row, "protected_paths_pending")) {
+                HTMLElement pendBtn = actionWithIcon(target, Labels.t("cases.protectedPendingShort", "보호 경로 대기 중"),
+                        () -> Host.go("/inbox"), false, Icons.SHIELD_CHECK, false);
+                pendBtn.id = "pending-protected-paths-btn";
+                pendBtn.setAttribute("title", Labels.t("cases.protectedPending", "보호 경로 승인 대기 중 (수신함)"));
+            } else {
+                HTMLElement reqBtn = actionWithIcon(target, Labels.t("cases.requestProtectedPathsShort", "보호 경로 요청"),
+                        () -> Host.requestProtectedPaths(caseId, ""), false, Icons.SHIELD_CHECK, false);
+                reqBtn.id = "request-protected-paths-btn";
+                reqBtn.setAttribute("title", Labels.t("cases.requestProtectedPaths", "보호 경로 쓰기 승인 요청 (.github 등)"));
+            }
+        };
+
+        HTMLElement formHost;
+        if (compactFold) {
+            HTMLElement topBar = add(solveBox, "div", "");
+            topBar.className = "form-actions case-solve-actions";
+            HTMLElement inlineBack = actionWithIcon(topBar, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
+            inlineBack.classList.add("case-solve-back-btn");
+
+            HTMLElement topRight = add(topBar, "div", "");
+            topRight.className = "case-solve-actions-right";
+            appendProtectedPathControl.accept(topRight);
+
+            HTMLElement fold = add(solveBox, "details", "");
+            fold.className = "case-solve-fold";
+            HTMLElement foldSum = add(fold, "summary", "");
+            foldSum.className = "case-solve-fold-summary";
+            Icons.inline(foldSum, Icons.ROCKET_SOLID);
+            add(foldSum, "span", isCompleted
+                    ? Labels.t("cases.solveRerunCompleted", "다시 수행 / 에이전트·세션 변경")
+                    : Labels.t("cases.solveRerunRunning", "재실행 / 에이전트·세션 변경"));
+            String metaSummary = defaultSeat + (initDefaultBranch.isEmpty() ? "" : " · " + initDefaultBranch);
+            add(foldSum, "span", metaSummary).className = "case-solve-meta-chip";
+            formHost = add(fold, "div", "");
+            formHost.className = "case-solve-fold-body";
+        } else {
+            HTMLElement solveHead = add(solveBox, "div", "");
+            solveHead.className = "inquiry-head case-solve-head";
+            HTMLElement sh3 = add(solveHead, "h3", "");
+            Icons.inline(sh3, Icons.ROCKET_SOLID);
+            add(sh3, "span", Labels.t("cases.solveHeadCompact", "에이전트 자율 수행"));
+            String metaSummary = defaultSeat + (initDefaultBranch.isEmpty() ? "" : " · " + initDefaultBranch);
+            add(solveHead, "span", metaSummary).className = "case-solve-meta-chip";
+            formHost = solveBox;
+        }
+
+        HTMLElement solveMemo = textareaField(formHost, Labels.t("cases.solveMemoShort", "추가 전달 메모 (선택)"),
+                str(row, "goal"), 2);
+        solveMemo.id = "solve-memo-input";
+        solveMemo.classList.add("form-span-full");
+
+        HTMLElement advDetails = add(formHost, "details", "");
+        advDetails.className = "case-solve-adv";
+        HTMLElement advSummary = add(advDetails, "summary", "");
+        advSummary.className = "case-solve-adv-summary";
+        String advMeta = defaultSeat + (initDefaultBranch.isEmpty() ? "" : " / " + initDefaultBranch);
+        advSummary.textContent = Labels.t("cases.solveAdvOptions", "고급 실행 옵션") + " (" + advMeta + ")";
+
+        HTMLElement solveGrid = add(advDetails, "div", "");
+        solveGrid.className = "form-grid case-solve-adv-grid";
         HTMLElement solveSeatField;
         if (!compatibleSeats.isEmpty()) {
             solveSeatField = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
@@ -2383,7 +2449,6 @@ public class Cases implements EntryPoint {
             setFieldValue(solveSeatField, defaultSeat);
         }
 
-        String defaultSolveSess = sessionForSeat(row, payload, defaultSeat);
         SessionPicker solveSessPicker = buildSessionPicker(
                 solveGrid,
                 "solve-session-select",
@@ -2394,7 +2459,6 @@ public class Cases implements EntryPoint {
                 defaultSolveSess,
                 null
         );
-        String initDefaultBranch = resolveDefaultBranchForSeat(payload, defaultSeat);
         HTMLElement solveBranchInput = textField(solveGrid, Labels.t("cases.s107", "통합 대상 브랜치"), initDefaultBranch, Icons.CODE_BRANCH);
         solveBranchInput.id = "solve-target-branch";
 
@@ -2407,24 +2471,14 @@ public class Cases implements EntryPoint {
             String curSeat = fieldValue(solveSeatField).trim();
             if (!curSeat.isEmpty()) {
                 String nextSess = sessionForSeat(row, payload, curSeat);
+                String nextBranch = resolveDefaultBranchForSeat(payload, curSeat);
                 solveSessPicker.refreshOptions(curSeat, collectSessionsForCaseAndSeat(row, payload, curSeat, nextSess), nextSess);
-                solveBranchInput.setAttribute("placeholder", resolveDefaultBranchForSeat(payload, curSeat));
+                solveBranchInput.setAttribute("placeholder", nextBranch);
+                advSummary.textContent = Labels.t("cases.solveAdvOptions", "고급 실행 옵션") + " (" + curSeat + (nextBranch.isEmpty() ? "" : " / " + nextBranch) + ")";
             }
         });
 
-        HTMLElement solveMemo = textareaField(solveGrid, Labels.t("cases.solveMemo", "추가 전달 메모 (선택 — 비워두면 케이스 목표 원문 그대로 전달)"),
-                str(row, "goal"), 3);
-        solveMemo.id = "solve-memo-input";
-        solveMemo.classList.add("form-span-full");
-
-        HTMLElement solveActions = add(solveBox, "div", "");
-        solveActions.className = "form-actions case-solve-actions";
-        HTMLElement inlineBack = actionWithIcon(solveActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
-        inlineBack.classList.add("case-solve-back-btn");
-
-        HTMLElement solveRight = add(solveActions, "div", "");
-        solveRight.className = "case-solve-actions-right";
-        HTMLElement solveBtn = actionWithIcon(solveRight, Labels.t("cases.solveBtnShort", "수행 맡기기"), () -> {
+        Runnable triggerSolve = () -> {
             String sid = fieldValue(solveSeatField).trim();
             if (sid.isEmpty()) sid = defaultSeat;
             boolean resetFresh = Boolean.TRUE.equals(Js.asPropertyMap(resetChip).get("selected"));
@@ -2435,27 +2489,29 @@ public class Cases implements EntryPoint {
                 solveSessPicker.box.selectExisting(sess);
             }
             Host.solveCase(caseId, sid, sess, fieldValue(solveBranchInput), fieldValue(solveMemo), resetFresh, jsonStr -> {});
-        }, true, Icons.ROCKET_SOLID, false);
-        solveBtn.id = "solve-case-btn";
-        solveBtn.setAttribute("title", Labels.t("cases.solveBtn", "담당 에이전트에게 끝까지 수행 맡기기"));
-        if ("secure".equals(caseZone) && !bool(row, "aborted") && !"closed".equals(str(row, "state")) && !"verified".equals(str(row, "state"))) {
-            if (bool(row, "protected_paths_allowed")) {
-                HTMLElement badge = add(solveRight, "span", "");
-                badge.className = "case-protected-pill";
-                badge.setAttribute("title", Labels.t("cases.protectedAllowed", "보호 경로 쓰기 승인됨 (.github 등)"));
-                Icons.inline(badge, Icons.SHIELD_CHECK_SOLID);
-                badge.appendChild(DomGlobal.document.createTextNode(Labels.t("cases.protectedAllowedShort", "보호 경로 승인됨")));
-            } else if (bool(row, "protected_paths_pending")) {
-                HTMLElement pendBtn = actionWithIcon(solveRight, Labels.t("cases.protectedPendingShort", "보호 경로 대기 중"),
-                        () -> Host.go("/inbox"), false, Icons.SHIELD_CHECK, false);
-                pendBtn.id = "pending-protected-paths-btn";
-                pendBtn.setAttribute("title", Labels.t("cases.protectedPending", "보호 경로 승인 대기 중 (수신함)"));
-            } else {
-                HTMLElement reqBtn = actionWithIcon(solveRight, Labels.t("cases.requestProtectedPathsShort", "보호 경로 요청"),
-                        () -> Host.requestProtectedPaths(caseId, ""), false, Icons.SHIELD_CHECK, false);
-                reqBtn.id = "request-protected-paths-btn";
-                reqBtn.setAttribute("title", Labels.t("cases.requestProtectedPaths", "보호 경로 쓰기 승인 요청 (.github 등)"));
-            }
+        };
+
+        if (compactFold) {
+            HTMLElement foldActions = add(formHost, "div", "");
+            foldActions.className = "form-actions";
+            HTMLElement solveBtn = actionWithIcon(foldActions,
+                    Labels.t("cases.solveRerunBtn", "다시 수행"),
+                    triggerSolve, true, Icons.ROCKET_SOLID, false);
+            solveBtn.id = "solve-case-btn";
+            solveBtn.setAttribute("title", Labels.t("cases.solveBtn", "담당 에이전트에게 끝까지 수행 맡기기"));
+        } else {
+            HTMLElement solveActions = add(solveBox, "div", "");
+            solveActions.className = "form-actions case-solve-actions";
+            HTMLElement inlineBack = actionWithIcon(solveActions, Labels.t("cases.s022", "목록으로"), () -> Host.go("/cases"), false, Icons.ARROW_LEFT, false);
+            inlineBack.classList.add("case-solve-back-btn");
+
+            HTMLElement solveRight = add(solveActions, "div", "");
+            solveRight.className = "case-solve-actions-right";
+            HTMLElement solveBtn = actionWithIcon(solveRight, Labels.t("cases.solveBtnShort", "수행 맡기기"),
+                    triggerSolve, true, Icons.ROCKET_SOLID, false);
+            solveBtn.id = "solve-case-btn";
+            solveBtn.setAttribute("title", Labels.t("cases.solveBtn", "담당 에이전트에게 끝까지 수행 맡기기"));
+            appendProtectedPathControl.accept(solveRight);
         }
     }
 
